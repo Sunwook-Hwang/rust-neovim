@@ -53,20 +53,15 @@ impl TrustAction {
     }
 }
 
-unsafe fn secure_function(state: *mut State, name: *const u8) {
-    unsafe {
-        lua_getfield(state, -10002, c"vim".as_ptr().cast());
-        lua_getfield(state, -1, c"secure".as_ptr().cast());
-        lua_getfield(state, -1, name);
-    }
-}
 /// # Safety
 /// Action/path are borrowed C strings; Lua stack cleanup follows protected calls.
 pub unsafe extern "C-unwind" fn reovim_lua_trust(action: *const u8, path: *const u8) -> bool {
     unsafe {
         let state = executor::reovim_lua_get_global();
         let top = lua_gettop(state);
-        secure_function(state, c"trust".as_ptr().cast());
+        lua_getfield(state, -10002, c"vim".as_ptr().cast());
+        lua_getfield(state, -1, c"secure".as_ptr().cast());
+        lua_getfield(state, -1, c"trust".as_ptr().cast());
         lua_createtable(state, 0, 0);
         lua_pushstring(state, c"action".as_ptr().cast());
         lua_pushstring(state, action);

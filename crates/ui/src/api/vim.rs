@@ -1464,7 +1464,7 @@ unsafe fn runtime_named(
             crate::runtime::named::reovim_runtime_get_named((*opts).is_lua, patterns, all, arena);
         if (*opts).do_source {
             for i in 0..out.size {
-                do_source_const(
+                crate::runtime::retired::c_do_source(
                     (*out.items.add(i)).data.string.data,
                     false,
                     SOURCE_NONE,
@@ -2551,7 +2551,9 @@ unsafe fn eval_statusline(
                 &mut number_id,
             );
             column.signs = signs.as_mut_ptr();
-            column.fold = fold_info_screen(win, line);
+            column.fold = mem::transmute::<crate::fold::FoldInfo, crate::screen::FoldInfo>(
+                fold_info(win, line),
+            );
             let mut fold = mem::zeroed();
             screen::reovim_win_update_cursorline(win, &mut fold);
             column.sign_cursorline = if crate::drawline::reovim_use_cursor_line_highlight(
@@ -2896,12 +2898,3 @@ native_callback_export!(reovim_api_vim_term_write_native,term_write,(bytes:*cons
 native_callback!(reovim_api_vim_term_resize_native,term_resize,(width:u16,height:u16,ch:*mut c_void));
 native_callback!(reovim_api_vim_term_resume_native,term_resume,(ch:*mut c_void));
 native_callback!(reovim_api_vim_term_close_native,term_close,(ch:*mut c_void));
-
-#[inline(always)]
-unsafe fn do_source_const(path: *const u8, check: bool, is_vimrc: i32, ret_sid: *mut i32) -> i32 {
-    unsafe { crate::runtime::retired::c_do_source(path.cast_mut(), check, is_vimrc, ret_sid) }
-}
-#[inline(always)]
-unsafe fn fold_info_screen(wp: *mut c_void, lnum: i32) -> crate::screen::FoldInfo {
-    unsafe { mem::transmute::<crate::fold::FoldInfo, crate::screen::FoldInfo>(fold_info(wp, lnum)) }
-}

@@ -73,18 +73,6 @@ unsafe fn api_luarefs_free_keydict(value: *mut c_void, table: *mut Key) {
 }
 
 #[inline(always)]
-unsafe fn arena_finish(arena: *mut Arena) -> *mut c_void {
-    // SAFETY: `arena` is a valid stack-owned `Arena` for this API call.
-    unsafe { crate::allocation::reovim_arena_finish(arena).cast() }
-}
-
-#[inline(always)]
-unsafe fn arena_mem_free(mem: *mut c_void) {
-    // SAFETY: `mem` is a block chain returned by `arena_finish`.
-    unsafe { crate::allocation::reovim_arena_mem_free(mem.cast()) }
-}
-
-#[inline(always)]
 unsafe fn nlua_pop_keydict(
     state: *mut State,
     output: *mut c_void,
@@ -336,7 +324,7 @@ unsafe fn nlua_api_finish(
     // per-call `Arena`, `ApiError`, and optional static NUL-terminated `err_param`.
     unsafe {
         if !(*arena).block.is_null() {
-            arena_mem_free(arena_finish(arena));
+            crate::allocation::reovim_arena_mem_free(crate::allocation::reovim_arena_finish(arena));
         }
         if (*err).kind != -1 {
             return nlua_api_error_cold(lstate, err, err_param);

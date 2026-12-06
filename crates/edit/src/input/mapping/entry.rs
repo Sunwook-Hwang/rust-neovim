@@ -1,12 +1,5 @@
 //! Mapping entry controllers compose existing Rust map argument and table kernels.
 use super::*;
-#[inline]
-unsafe fn show_secure_command(command: *const u8) {
-    unsafe {
-        crate::message::reovim_msg_outtrans(command, 0, false);
-        crate::message::reovim_msg_putchar(b'\n' as i32);
-    }
-}
 /// # Safety
 /// Strings and mapping state remain live through keycode expansion and table insertion.
 pub unsafe extern "C" fn reovim_mapping_add(lhs: *mut u8, rhs: *mut u8, mode: i32, buffer: bool) {
@@ -88,7 +81,8 @@ pub unsafe extern "C" fn reovim_mapping_ex(command: *mut c_void, kind: i32, _hos
                 .cast::<u8>()
                 .add(crate::options::COMPLETION_EX_COMMAND)
                 .cast::<*const u8>();
-            show_secure_command(text);
+            crate::message::reovim_msg_outtrans(text, 0, false);
+            crate::message::reovim_msg_putchar(b'\n' as i32);
         }
         reovim_do_exmap(command, 0);
     }

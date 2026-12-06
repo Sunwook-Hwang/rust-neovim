@@ -998,10 +998,6 @@ unsafe fn nofill(w: *mut c_void, n: i32, limit: bool) -> i32 {
     }
 }
 #[inline(never)]
-unsafe fn nofold(w: *mut c_void, n: i32) -> i32 {
-    unsafe { nofold_limited(w, n, None) }
-}
-#[inline(never)]
 unsafe fn nofold_limited(w: *mut c_void, n: i32, limit_lines: Option<i32>) -> i32 {
     unsafe {
         let text = line(w, n);
@@ -1128,7 +1124,7 @@ export!(reovim_win_may_fill,(w:*mut c_void)->bool,{
 export!(reovim_win_get_fill,(w:*mut c_void,n:i32)->i32,{fill(w,n)});
 export!(reovim_plines_win,(w:*mut c_void,n:i32,limit:bool)->i32,{nofill(w,n,limit)+fill(w,n)});
 export!(reovim_plines_win_nofill,(w:*mut c_void,n:i32,limit:bool)->i32,{nofill(w,n,limit)});
-export!(reovim_plines_win_nofold,(w:*mut c_void,n:i32)->i32,{nofold(w,n)});
+export!(reovim_plines_win_nofold,(w:*mut c_void,n:i32)->i32,{nofold_limited(w,n,None)});
 export!(reovim_plines_win_full,(w:*mut c_void,n:i32,next:*mut i32,folded:*mut bool,cache:bool,limit:bool)->i32,{full(w,n,next,folded,cache,limit)});
 export!(reovim_plines_m_win,(w:*mut c_void,first:i32,last:i32,maximum:i32)->i32,{
     let mut first=first;let mut count=0;while first<=last&&count<maximum {let mut next=first;count+=full(w,first,&mut next,ptr::null_mut(),false,false);first=next+1;}

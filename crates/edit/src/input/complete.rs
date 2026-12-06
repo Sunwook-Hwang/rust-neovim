@@ -157,16 +157,12 @@ unsafe fn compl_index_rebuild(first: *mut Match) {
 }
 
 #[inline]
-unsafe fn compl_index_find(text: *const u8, length: usize) -> Option<*mut Match> {
-    // SAFETY: `entry` / `text` borrows a live completion node or caller-validated C string.
-    let key = unsafe { MatchTextKey::from_raw(text, length) };
+fn compl_index_find(key: MatchTextKey) -> Option<*mut Match> {
     COMPL_INDEX.with_borrow(|idx| idx.by_text.get(&key).copied())
 }
 
 #[inline]
-unsafe fn compl_index_insert_text(entry: *mut Match) {
-    // SAFETY: `entry` / `text` borrows a live completion node or caller-validated C string.
-    let key = unsafe { MatchTextKey::from_raw((*entry).text.data, (*entry).text.size) };
+fn compl_index_insert_text(key: MatchTextKey, entry: *mut Match) {
     COMPL_INDEX.with_borrow_mut(|idx| {
         idx.by_text.entry(key).or_insert(entry);
     });
@@ -1927,7 +1923,7 @@ export!(reovim_ins_compl_add,(text:*mut u8,length:i32,filename:*mut u8,display:*
         compl_index_clear();
         match_arena_clear();
     } else if !allow_duplicate
-        && let Some(entry) = compl_index_find(text, length as usize)
+        && let Some(entry) = compl_index_find(MatchTextKey::from_raw(text, length as usize))
     {
         if (*host::autocomplete() || completion_flags() & host::nearest() != 0)
             && !fuzzy()
@@ -2012,7 +2008,10 @@ export!(reovim_ins_compl_add,(text:*mut u8,length:i32,filename:*mut u8,display:*
     });
     LAST_FUZZY_SCORE.with_borrow_mut(|last| *last=None);
     if flags & 1 == 0 {
-        compl_index_insert_text(entry);
+        compl_index_insert_text(
+            MatchTextKey::from_raw((*entry).text.data, (*entry).text.size),
+            entry,
+        );
     }
     if (*host::first()).is_null() {(*entry).next=ptr::null_mut();(*entry).previous=ptr::null_mut();}
     else if fuzzy() && score!=i32::MIN && *host::longest() {
@@ -2271,18 +2270,12 @@ unsafe fn preinsert_effect() -> bool {
         (*cursor).col < *host::insertion_end()
     }
 }
-unsafe fn need_restart() -> bool {
-    // SAFETY: Native completion pointers and offsets are valid for the active editor state.
-    unsafe {
-        *host::was_interrupted() || (matches!(*host::mode(), 12 | 13) && *host::refresh_always())
-    }
-}
 export!(reovim_ins_compl_addleader,(character:i32)->(),{
     if preinsert_effect() {reovim_ins_compl_delete(false);}
     if crate::input::edit::arrow::reovim_stop_arrow()==0 {return;}
     let mut bytes=[0u8;7];let length=crate::unicode::reovim_utf_char2bytes(character,bytes.as_mut_ptr());
     if length>1 {bytes[length as usize]=0;crate::storage::change::reovim_change_insert_character_bytes(bytes.as_mut_ptr(),length as usize);} else {crate::storage::change::reovim_change_insert_character(character);}
-    if need_restart() {reovim_ins_compl_restart();}
+    if *host::was_interrupted() || (matches!(*host::mode(), 12 | 13) && *host::refresh_always()) {reovim_ins_compl_restart();}
     clear_string(host::leader());
     let cursor=(*crate::input::buffer::buffer_hf::current_window()).cast::<u8>().add(crate::input::buffer::WINDOW_CURSOR).cast::<crate::value::mbyte::Position>();
     let length=((*cursor).col-*host::column()) as usize;let line=host::current_line();

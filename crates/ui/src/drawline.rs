@@ -121,9 +121,7 @@ use crate::highlight::core::abi::reovim_hlcore_hl_blend_attrs as blend;
 use crate::highlight::core::abi::reovim_hlcore_hl_combine_attr as combine;
 use crate::highlight::core::abi::reovim_hlcore_syn_attr2entry as attribute_entry;
 use crate::highlight_group::boundary::reovim_group_syn_id2attr as group_attribute;
-unsafe fn global_attribute(kind: i32) -> i32 {
-    unsafe { *crate::highlight::core::attributes().offset(kind as isize) }
-}
+use crate::statusline::retired::reovim_status_global_attribute as global_attribute;
 pub(super) unsafe fn text_cells(p: *const u8) -> i32 {
     // SAFETY: Caller passes a valid NUL-terminated UTF-8 pointer.
     unsafe {

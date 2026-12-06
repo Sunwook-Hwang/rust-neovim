@@ -53,11 +53,11 @@ pub(super) const CONCEAL_ATTRIBUTE: i32 = 36;
 pub(super) const FOLDED_ATTRIBUTE: i32 = 28;
 
 #[inline]
-pub(super) unsafe fn screen_search() -> *mut crate::matches::Search {
+pub(super) fn screen_search() -> *mut crate::matches::Search {
     globals::screen_search_hl.get().cast()
 }
 #[inline]
-pub(super) unsafe fn spell_attributes() -> *const i32 {
+pub(super) fn spell_attributes() -> *const i32 {
     globals::highlight_attr.get().cast_const().cast()
 }
 

@@ -555,7 +555,7 @@ unsafe fn cin_islabel() -> bool {
 
         // Exclude "default" from labels, since it should be indented
         // like a switch label.  Same for C++ scope declarations.
-        if cin_isdefault(s) != 0 {
+        if cin_isdefault_bytes(cstr_bytes(s), curbuf_hash_comment()) {
             return false;
         }
         if cin_isscopedecl(s) {
@@ -782,12 +782,6 @@ fn cin_isdefault_bytes(bytes: &[u8], hash_comment: bool) -> bool {
     };
     let rest = &rest[cin_skipcomment_offset(rest, hash_comment)..];
     rest.first() == Some(&b':') && rest.get(1) != Some(&b':')
-}
-
-/// Recognize a "default" switch label.
-unsafe fn cin_isdefault(s: *const u8) -> i32 {
-    // SAFETY: `s` is a valid NUL-terminated line and `curbuf` is initialized.
-    unsafe { i32::from(cin_isdefault_bytes(cstr_bytes(s), curbuf_hash_comment())) }
 }
 
 /// Recognize a scope declaration label from the 'cinscopedecls' option.

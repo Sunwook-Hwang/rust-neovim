@@ -1837,9 +1837,6 @@ const K_CMDWIN: usize = 15;
 
 // The production `oneleft` and `oneright` callbacks are C relays to these Rust
 // owners. `h`, `l` and `<Space>` run them once per counted step, so they call them directly.
-unsafe fn oneleft() -> bool {
-    unsafe { crate::input::edit::motion::reovim_oneleft() != 0 }
-}
 unsafe fn oneright() -> bool {
     unsafe { crate::input::edit::motion::reovim_oneright() != 0 }
 }
@@ -1862,7 +1859,7 @@ unsafe fn nv_left(cap: *mut c_void) {
         set_inclusive(cap, false);
         let mut n = *count1(cap);
         while n > 0 {
-            if !oneleft() {
+            if crate::input::edit::motion::reovim_oneleft() == 0 {
                 // <BS> and <Del> wrap to previous line if 'whichwrap' has 'b'.
                 //                 'h' wraps to previous line if 'whichwrap' has 'h'.
                 //         CURS_LEFT wraps to previous line if 'whichwrap' has '<'.

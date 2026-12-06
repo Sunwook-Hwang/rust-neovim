@@ -148,14 +148,6 @@ unsafe extern "C-unwind" fn visit(ctx: *mut c_void, word: *const u8, score: i32)
         }
     }
 }
-/// Find suggestions by evaluating expression `expr`.
-unsafe fn suggest_expr(su: *mut SugInfo, expr: *mut u8) {
-    unsafe {
-        // First evaluate the expression and get the resulting list.
-        reovim_spell_sugdrive_expr_each((*su).badword.as_mut_ptr(), expr, visit, su.cast());
-        finish_list(su);
-    }
-}
 /// Find suggestions in file `fname`: lines of "bad/good".
 unsafe fn suggest_file(su: *mut SugInfo, fname: *const u8) {
     unsafe {
@@ -491,7 +483,13 @@ pub unsafe fn find_suggest(
             let item = bytes(buf.as_ptr());
             if item.starts_with(b"expr:") {
                 if !EXPR_BUSY.swap(true, Ordering::Relaxed) {
-                    suggest_expr(su, buf.as_mut_ptr().add(5));
+                    reovim_spell_sugdrive_expr_each(
+                        (*su).badword.as_mut_ptr(),
+                        buf.as_mut_ptr().add(5),
+                        visit,
+                        su.cast(),
+                    );
+                    finish_list(su);
                     EXPR_BUSY.store(false, Ordering::Relaxed);
                 }
             } else if item.starts_with(b"file:") {

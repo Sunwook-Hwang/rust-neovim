@@ -34,10 +34,6 @@ const MOTION_BLOCK: i32 = 2;
 use crate::message::reovim_msg as msg;
 use crate::message::reovim_redirecting as redirecting;
 
-unsafe fn clipboard_available() -> bool {
-    // SAFETY: NUL-terminated provider name; called on main editor thread.
-    unsafe { dn_eval_has_provider(c"clipboard".as_ptr().cast(), false) }
-}
 unsafe fn clipboard_message(kind: i32) {
     unsafe {
         if kind == 0 {
@@ -94,7 +90,7 @@ pub(crate) unsafe fn reovim_clipboard_adjust(
         if !explicit && !implicit {
             return ptr::null_mut();
         }
-        if !clipboard_available() {
+        if !dn_eval_has_provider(c"clipboard".as_ptr().cast(), false) {
             if *BATCH_CHANGE_COUNT.get() <= 1
                 && !quiet
                 && (!*CLIPBOARD_DIDWARN.get() || (explicit && redirecting() == 0))

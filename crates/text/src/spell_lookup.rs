@@ -66,13 +66,7 @@ use crate::spell_dictionary::field;
 unsafe fn advance(p: *mut u8) -> *mut u8 {
     unsafe { characters::advance(p).cast_mut() }
 }
-unsafe fn back(base: *mut u8, p: *mut u8) -> *mut u8 {
-    // SAFETY: caller guarantees `base < p` within a live UTF-8 byte buffer.
-    unsafe {
-        let p = p.sub(1);
-        p.sub(utf_head_off(base, p) as usize)
-    }
-}
+use crate::spell_navigation::back;
 unsafe fn languages(w: *mut c_void) -> *mut GArray {
     // SAFETY: caller guarantees `w` is a live window pointer.
     unsafe { field(characters::syntax(w), OFF_B_LANGP) }

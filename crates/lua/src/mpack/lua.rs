@@ -216,21 +216,6 @@ unsafe fn lua_isfunction(l: *mut State, idx: i32) -> bool {
 }
 
 #[inline]
-unsafe fn lua_isboolean(l: *mut State, idx: i32) -> bool {
-    unsafe { lua_type(l, idx) == LUA_TBOOLEAN }
-}
-
-#[inline]
-unsafe fn lua_isuserdata(l: *mut State, idx: i32) -> bool {
-    unsafe { lua_type(l, idx) == LUA_TUSERDATA }
-}
-
-#[inline]
-unsafe fn lua_isnoneornil(l: *mut State, idx: i32) -> bool {
-    unsafe { lua_type(l, idx) <= 0 }
-}
-
-#[inline]
 unsafe fn lua_error_msg(l: *mut State, msg: &CStr) -> i32 {
     unsafe { luaL_error(l, c"%s".as_ptr().cast(), msg.as_ptr()) }
 }
@@ -276,7 +261,7 @@ unsafe fn lmpack_shallow_copy(l: *mut State) {
 
 unsafe fn lmpack_isunpacker(l: *mut State, index: i32) -> bool {
     unsafe {
-        if !lua_isuserdata(l, index) || lua_getmetatable(l, index) == 0 {
+        if lua_type(l, index) != LUA_TUSERDATA || lua_getmetatable(l, index) == 0 {
             return false;
         }
         lua_getfield(l, LUA_REGISTRYINDEX, UNPACKER_META_NAME.as_ptr().cast());
@@ -1127,7 +1112,7 @@ unsafe extern "C-unwind" fn lmpack_packer_new(l: *mut State) -> i32 {
             ext = lmpack_ref(l, reg);
             lua_getfield(l, 1, c"is_bin".as_ptr().cast());
             if !lua_isnil(l, -1) {
-                if !lua_isboolean(l, -1) && !lua_isfunction(l, -1) {
+                if lua_type(l, -1) != LUA_TBOOLEAN && !lua_isfunction(l, -1) {
                     luaL_unref(l, LUA_REGISTRYINDEX, reg);
                     return lua_error_msg(l, c"\"is_bin\" option must be a boolean or function");
                 }
@@ -1363,7 +1348,7 @@ unsafe extern "C-unwind" fn lmpack_session_request(l: *mut State) -> i32 {
             return lua_error_msg(l, c"expecting 1 or 2 arguments");
         }
         let s = check_session(l, 1);
-        let data = if lua_isnoneornil(l, 2) {
+        let data = if lua_type(l, 2) <= 0 {
             LUA_NOREF
         } else {
             lmpack_ref(l, s.reg)

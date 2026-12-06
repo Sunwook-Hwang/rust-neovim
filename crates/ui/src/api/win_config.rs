@@ -1056,12 +1056,6 @@ unsafe fn new_float(win: *mut c_void, c: &Config, e: *mut Error) -> *mut c_void 
         window::reovim_win_new_float(win, false, ptr::addr_of_mut!(snapshot).cast(), e.cast())
     }
 }
-unsafe fn configure_float(win: *mut c_void, c: &Config) {
-    unsafe {
-        let mut snapshot = *c;
-        window::reovim_win_config_float(win, ptr::addr_of_mut!(snapshot).cast())
-    }
-}
 unsafe fn minimal_style(win: *mut c_void) {
     unsafe {
         window::reovim_win_set_minimal_style(win);
@@ -1412,7 +1406,8 @@ unsafe fn config_float(win: *mut c_void, o: &Options, c: &Config, e: *mut Error)
             crate::screen::reovim_redraw_later(win, 40i32);
             crate::screen::reovim_set_must_redraw(40i32);
         }
-        configure_float(win, c);
+        let mut snapshot = *c;
+        window::reovim_win_config_float(win, ptr::addr_of_mut!(snapshot).cast());
         true
     }
 }

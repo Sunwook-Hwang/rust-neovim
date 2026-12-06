@@ -65,7 +65,7 @@ unsafe fn line(w: *mut c_void, n: i32) -> *mut u8 {
     // SAFETY: `buffer(w)` is a live buffer and `n` is a valid 1-based line number.
     unsafe { ml_get_buf(buffer(w), n) }
 }
-unsafe fn back(base: *const u8, p: *mut u8) -> *mut u8 {
+pub(crate) unsafe fn back(base: *const u8, p: *mut u8) -> *mut u8 {
     // SAFETY: `p > base` points within the NUL-terminated UTF-8 line starting at `base`.
     unsafe { p.sub(utf_head_off(base, p.sub(1)) as usize + 1) }
 }

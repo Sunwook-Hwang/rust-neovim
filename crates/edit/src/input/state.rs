@@ -41,7 +41,7 @@ pub(crate) use crate::autocmd::dispatch::reovim_autocmd_apply as apply_event;
 pub(crate) use crate::autocmd::dispatch::reovim_autocmd_has_event as has_event;
 pub(crate) use crate::options::lifecycle::reovim_get_ve_flags as virtual_flags;
 #[inline]
-pub(crate) unsafe fn log_key(key: i32) {
+pub(crate) fn log_key(key: i32) {
     let _ = key;
 }
 

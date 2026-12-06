@@ -267,49 +267,6 @@ unsafe fn adjust_grid(view: *mut c_void, row: *mut i32, column: *mut i32) -> *mu
     // SAFETY: Caller passes valid grid view and writable row/column pointers.
     unsafe { crate::grid::controller::grid_adjust(view.cast(), row, column).cast() }
 }
-unsafe fn start_grid(grid: *mut c_void, row: i32, column: i32) {
-    // SAFETY: Caller passes a valid screen grid pointer and coordinates.
-    unsafe {
-        crate::grid::controller::abi::reovim_grid_screengrid_line_start(grid.cast(), row, column)
-    }
-}
-unsafe fn shorten_directory(text: *mut u8) {
-    // SAFETY: Caller passes a valid NUL-terminated mutable path buffer.
-    unsafe {
-        crate::paths::reovim_path_shorten_dir(
-            text,
-            1,
-            status_hf::path_flags(),
-            status_hf::path_alpha(),
-            crate::options::retired::utf8proc_grapheme_break_stateful,
-            *crate::options::host::arabic_shape() != 0
-                && *crate::options::host::terminal_bidi() == 0,
-        );
-    }
-}
-unsafe fn set_window_id(id: i64) {
-    // SAFETY: Editor variable runtime host is live when evaluating statusline expressions.
-    unsafe {
-        let name = c"g:statusline_winid";
-        crate::value::expression::evaluator::vars::reovim_vars_set(
-            name.as_ptr().cast(),
-            name.to_bytes().len(),
-            &mut number_value(id),
-            false,
-        );
-    }
-}
-unsafe fn reset_option(index: i32, scope: i32) {
-    // SAFETY: `index` and `scope` name a valid option in the live options host.
-    unsafe {
-        let default = crate::options::reovim_get_option_default(index, scope);
-        crate::options::reovim_set_option_direct(index, default, scope, ERROR_SCRIPT_ID);
-    }
-}
-unsafe fn duplicate_bytes(text: *const u8, length: usize) -> *mut u8 {
-    // SAFETY: Caller passes a readable byte slice of `length` bytes and live allocator host.
-    unsafe { crate::allocation::reovim_xmemdupz(text.cast(), length).cast() }
-}
 unsafe fn text_width(text: *const u8, limit: i32) -> i32 {
     // SAFETY: Caller passes a valid NUL-terminated UTF-8 string and live options host.
     unsafe {
@@ -843,7 +800,7 @@ export!(reovim_win_redr_custom, (win: *mut c_void, draw_winbar: bool, draw_ruler
     let buffer = scratch.buffer.as_slice();
     let length = buffer.iter().position(|&b| b == 0).unwrap_or(buffer.len());
     let start_column = column;
-    if !ui_event { start_grid(grid, row, 0); }
+    if !ui_event { crate::grid::controller::abi::reovim_grid_screengrid_line_start(grid.cast(), row, 0); }
     let mut text = buffer.as_ptr();
     let mut current_attribute = attribute;
     let mut current_group = group;
@@ -1033,7 +990,15 @@ export!(reovim_draw_tabline, () -> (), {
             let room = start - column + tab_width - 1;
             if room > 0 {
                 reovim_get_trans_bufname(reovim_state::typed_refs::WindowRef::from_raw_unchecked(current_window).read(reovim_state::typed_refs::win::BUFFER).cast());
-                shorten_directory(status_hf::name_buffer());
+                crate::paths::reovim_path_shorten_dir(
+                    status_hf::name_buffer(),
+                    1,
+                    status_hf::path_flags(),
+                    status_hf::path_alpha(),
+                    crate::options::retired::utf8proc_grapheme_break_stateful,
+                    *crate::options::host::arabic_shape() != 0
+                        && *crate::options::host::terminal_bidi() == 0,
+                );
                 let mut length = string_width(status_hf::name_buffer());
                 let mut name = status_hf::name_buffer().cast_const();
                 while length > room {
@@ -1638,7 +1603,7 @@ pub unsafe extern "C" fn reovim_stl_item_prefix(
             (*item).kind = 9;
             (*item).start = output;
             (*item).command = if capture_clicks {
-                duplicate_bytes(begin, label_len)
+                crate::allocation::reovim_xmemdupz(begin.cast(), label_len).cast()
             } else {
                 ptr::null_mut()
             };
@@ -2585,7 +2550,14 @@ export!(reovim_build_stl_str_hl, (win: *mut c_void, out: *mut u8, capacity: usiz
     if *screen.updating_screen() { *status_hf::redraw_forbidden() = true; }
     let sandbox = option != INVALID_OPTION && (crate::options::reovim_was_set_insecurely(win, option, scope) != 0);
     if *format == b'%' && *format.add(1) == b'!' {
-        set_window_id(reovim_state::typed_refs::WindowRef::from_raw_unchecked(win).read(reovim_state::typed_refs::win::HANDLE) as i64);
+        let win_id = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win).read(reovim_state::typed_refs::win::HANDLE) as i64;
+        let name = c"g:statusline_winid";
+        crate::value::expression::evaluator::vars::reovim_vars_set(
+            name.as_ptr().cast(),
+            name.to_bytes().len(),
+            &mut number_value(win_id),
+            false,
+        );
         used_format = crate::value::expression::evaluator::parser::reovim_eval_to_string_safe(format.add(2), sandbox, false);
         if used_format.is_null() { used_format = format; }
         crate::value::expression::evaluator::parser::reovim_do_unlet(c"g:statusline_winid".as_ptr().cast(), c"g:statusline_winid".to_bytes().len(), true);
@@ -2689,7 +2661,10 @@ export!(reovim_build_stl_str_hl, (win: *mut c_void, out: *mut u8, capacity: usiz
         statuscolumn, (*state).items_ptr(), evaluation_start, &mut count, (*state).highlights_ptr(),
         highlights, highlight_length, (*state).clicks_ptr(), clicks, (*state).separators_ptr());
     *status_hf::redraw_forbidden() = saved_forbidden;
-    if option != INVALID_OPTION && *status_hf::message_error_count() > saved_errors { reset_option(option, scope); }
+    if option != INVALID_OPTION && *status_hf::message_error_count() > saved_errors {
+        let default = crate::options::reovim_get_option_default(option, scope);
+        crate::options::reovim_set_option_direct(option, default, scope, ERROR_SCRIPT_ID);
+    }
     *status_hf::typed_key() = saved_typed_key;
     width
 });

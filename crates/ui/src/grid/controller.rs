@@ -388,10 +388,6 @@ pub fn schar_get_ascii(sc: u32) -> i8 {
         0
     }
 }
-unsafe fn schar_in_arabic_block(sc: u32, h: &GridCtl) -> bool {
-    // SAFETY: `sc` is a valid inline or cached glyph handle.
-    unsafe { is_arabic_first_byte(schar_get_first_byte(sc, h) as u8) }
-}
 unsafe fn glyph_with<T>(sc: u32, _h: &GridCtl, f: impl FnOnce(*const u8) -> T) -> T {
     unsafe {
         if schar_high(sc) {
@@ -471,9 +467,6 @@ pub unsafe extern "C" fn grid_clear_line(g: *mut Grid, off: usize, width: i32, v
 /// Arguments retain the corresponding Native grid controller contract.
 pub unsafe extern "C" fn grid_invalidate(g: *mut Grid) {
     unsafe { ptr::write_bytes((*g).attrs, 255, (*g).rows as usize * (*g).cols as usize) }
-}
-unsafe fn grid_invalid_row(g: *mut Grid, row: i32) -> bool {
-    unsafe { *(*g).attrs.add(*(*g).line_offset.offset(row as isize)) < 0 }
 }
 /// # Safety
 /// Arguments retain the corresponding Native grid controller contract.
@@ -780,7 +773,9 @@ unsafe fn grid_put_linebuf(
         if (*g).chars.is_null() || row < 0 || row >= (*g).rows || coloff >= (*g).cols {
             return;
         }
-        let invalid = g != h.default() && grid_invalid_row(g, row) && col == 0;
+        let invalid = g != h.default()
+            && *(*g).attrs.add(*(*g).line_offset.offset(row as isize)) < 0
+            && col == 0;
         let base = *(*g).line_offset.offset(row as isize);
         let off = base + coloff as usize;
         let max = base + (*g).cols as usize;
@@ -1146,7 +1141,7 @@ unsafe fn line_do_arabic_shape(buf: *mut u32, cols: i32, h: &GridCtl) {
         while i < cols {
             let c = *buf.offset(i as isize);
             // Single-byte ASCII cells (`< 0x80`) are never in the Arabic block.
-            if c >= 0x80 && schar_in_arabic_block(c, h) {
+            if c >= 0x80 && is_arabic_first_byte(schar_get_first_byte(c, h) as u8) {
                 break;
             }
             i += 1;
@@ -1228,7 +1223,7 @@ unsafe fn win_grid_alloc(w: *mut c_void, h: &GridCtl) {
             *field::<i32>(w, o[5]) = 0;
             let lines = field::<*mut c_void>(w, o[6]);
             free(h, *lines);
-            *lines = calloc(h, height as usize + 1, LINE_SIZE);
+            *lines = crate::allocation::reovim_xcalloc(height as usize + 1, LINE_SIZE);
             *field::<i32>(w, o[4]) = height;
         }
         let mut resized = false;
@@ -1444,9 +1439,6 @@ unsafe fn malloc(_h: &GridCtl, n: usize) -> *mut c_void {
 }
 unsafe fn free(_h: &GridCtl, p: *mut c_void) {
     unsafe { crate::allocation::reovim_xfree(p) }
-}
-unsafe fn calloc(_h: &GridCtl, n: usize, size: usize) -> *mut c_void {
-    unsafe { crate::allocation::reovim_xcalloc(n, size) }
 }
 
 /// Borrowed API text uses the same glyph owner and composing policy as Native screen characters.

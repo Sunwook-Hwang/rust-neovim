@@ -1342,7 +1342,7 @@ screen_export!(reovim_screen_resize, (width: i32, height: i32) -> (), h, {
     if *h.state() != 0x3000 && *h.state() != 0x5000 { clear_screen(h); }
     if *STARTING != 2 {
         crate::value::window::reovim_maketitle(); crate::cursor::viewport::reovim_changed_line_abv_curs(); h.invalidate_bottom(*crate::value::window::host::current_win());
-        if *h.state() == 0x3000 || *h.state() == 0x5000 || *EXMODE || ((*h.state() & 8) != 0 && command_one_key(h)) {
+        if *h.state() == 0x3000 || *h.state() == 0x5000 || *EXMODE || ((*h.state() & 8) != 0 && *field::<bool>(crate::completion::boundary::reovim_get_cmdline_info(), *crate::options::host::cmdline_offsets().add(23))) {
             if (*h.state() & 8) != 0 { reovim_update_screen(); }
             if !(*h.message_grid()).chars.is_null() { crate::message::reovim_msg_grid_validate(); }
             crate::compositor::reovim_ui_comp_set_screen_valid(true); crate::message::reovim_repeat_message();
@@ -3617,7 +3617,13 @@ pub unsafe extern "C" fn reovim_check_screensize(
 pub unsafe extern "C" fn reovim_cmdline_number_prompt(mode: i32) -> bool {
     unsafe {
         let h = &Screen;
-        !*crate::ui::ui_hf::extensions().add(4) && *h.state() & mode != 0 && command_mouse_used(h)
+        !*crate::ui::ui_hf::extensions().add(4)
+            && *h.state() & mode != 0
+            && !(*field::<*mut bool>(
+                crate::completion::boundary::reovim_get_cmdline_info(),
+                *crate::options::host::cmdline_offsets().add(24),
+            ))
+            .is_null()
     }
 }
 screen_export!(reovim_msg_pos_mode, () -> (), h, { *h.message_col()=0;*h.message_row()=*h.rows()-1; });
@@ -3637,19 +3643,6 @@ unsafe fn check_size(minimum: i32, min_columns: i32, h: &Screen) {
     unsafe {
         *h.rows().cast_mut() = (*h.rows()).max(minimum).min(1000);
         *h.columns().cast_mut() = (*h.columns()).clamp(min_columns, 10000);
-    }
-}
-
-unsafe fn command_one_key(_h: &Screen) -> bool {
-    unsafe {
-        let line = crate::completion::boundary::reovim_get_cmdline_info();
-        *field::<bool>(line, *crate::options::host::cmdline_offsets().add(23))
-    }
-}
-unsafe fn command_mouse_used(_h: &Screen) -> bool {
-    unsafe {
-        let line = crate::completion::boundary::reovim_get_cmdline_info();
-        !(*field::<*mut bool>(line, *crate::options::host::cmdline_offsets().add(24))).is_null()
     }
 }
 
