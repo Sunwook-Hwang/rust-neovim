@@ -40,7 +40,6 @@ pub struct SourceFrame {
     pub kind: i32,
     pub info: *mut c_void,
 }
-use crate::ffi::libc_ext::snprintf;
 #[repr(C)]
 pub struct MessageData {
     pub source: ApiString,
@@ -2805,10 +2804,11 @@ unsafe fn error_source() -> *mut u8 {
             } else {
                 owned
             };
-            let format = c"Error in %s:".as_ptr().cast();
-            let capacity = crate::garray::string_len(name) + crate::garray::string_len(format) + 1;
+            let name_bytes = core::ffi::CStr::from_ptr(name.cast()).to_bytes();
+            let capacity = name_bytes.len() + b"Error in :".len() + 1;
             let buffer = reovim_base::allocation::ops::malloc(capacity).cast::<u8>();
-            snprintf(buffer, capacity, format, name);
+            let out = core::slice::from_raw_parts_mut(buffer, capacity);
+            let _ = format_error_in_name(name_bytes, out);
             reovim_base::allocation::ops::free(owned.cast());
             return buffer;
         }
@@ -2822,10 +2822,10 @@ unsafe fn error_line() -> *mut u8 {
             && (other_source() || (*source_frame()).line != *host::last_source_line())
             && (*source_frame()).line != 0
         {
-            let format = c"line %4d:".as_ptr().cast();
-            let capacity = 20 + crate::garray::string_len(format);
+            let capacity = 32usize;
             let buffer = reovim_base::allocation::ops::malloc(capacity).cast::<u8>();
-            snprintf(buffer, capacity, format, (*source_frame()).line);
+            let out = core::slice::from_raw_parts_mut(buffer, capacity);
+            let _ = format_error_line_num((*source_frame()).line, out);
             return buffer;
         }
         ptr::null_mut()
@@ -3177,12 +3177,7 @@ unsafe fn progress_format(message: Highlighted, data: *mut MessageData) -> Highl
         }
         if (*data).percent > 0 {
             let mut buffer = [0u8; 10];
-            snprintf(
-                buffer.as_mut_ptr(),
-                buffer.len(),
-                c"%3ld%% ".as_ptr().cast(),
-                (*data).percent,
-            );
+            let _ = format_progress_percent((*data).percent, &mut buffer);
             let text = copied_string(api_string(buffer.as_ptr()));
             let highlight = crate::upcalls_l2::reovim_upcall_l2_syn_check_group(
                 c"WarningMsg".as_ptr().cast(),
@@ -3651,18 +3646,12 @@ unsafe fn dialog_alloc(text: *const u8, buttons: *const u8, hotkeys: *mut bool) 
             retired::MB_MAXBYTES as usize,
             |s| crate::utf8::reovim_utf_ptr2len(s.as_ptr()) as usize,
         );
-        let text_length = crate::garray::string_len(text) + 3;
-        *host::confirm_text() = reovim_base::allocation::ops::malloc(text_length).cast();
-        snprintf(
-            *host::confirm_text(),
-            text_length,
-            if *host::ui_ext().add(4) {
-                c"%s".as_ptr().cast()
-            } else {
-                c"\n%s\n".as_ptr().cast()
-            },
-            text,
-        );
+        let text_bytes = core::ffi::CStr::from_ptr(text.cast()).to_bytes();
+        let text_length = text_bytes.len() + 3;
+        let confirm_buf = reovim_base::allocation::ops::malloc(text_length).cast::<u8>();
+        *host::confirm_text() = confirm_buf;
+        let out = core::slice::from_raw_parts_mut(confirm_buf, text_length);
+        let _ = format_confirm_text(text_bytes, *host::ui_ext().add(4), out);
         reovim_base::allocation::ops::free((*host::confirm_buttons()).cast());
         *host::confirm_buttons() = reovim_base::allocation::ops::malloc(button_length).cast();
         reovim_base::allocation::ops::malloc(hotkey_length).cast()
@@ -4742,6 +4731,67 @@ pub fn format_into_stack_buf<const N: usize>(
 // - 1 host table: `reovim_message_core_host` (move to `message/retired.rs` on C removal).
 // - 2 internal helpers (`reovim_semsgv`, `reovim_message_format`): drop with `message.c`.
 
+/// Pure Safe Rust formatter for `"Error in <name>:\0"`.
+fn format_error_in_name(name: &[u8], out: &mut [u8]) -> usize {
+    if out.is_empty() {
+        return 0;
+    }
+    let cap = out.len() - 1;
+    let mut pos = 0usize;
+    for part in [b"Error in ".as_slice(), name, b":".as_slice()] {
+        let n = part.len().min(cap - pos);
+        out[pos..pos + n].copy_from_slice(&part[..n]);
+        pos += n;
+    }
+    out[pos] = 0;
+    pos
+}
+
+/// Pure Safe Rust formatter for `"line %4d:\0"`.
+fn format_error_line_num(line: i32, out: &mut [u8]) -> usize {
+    if out.is_empty() {
+        return 0;
+    }
+    let cap = out.len() - 1;
+    let mut cursor = std::io::Cursor::new(&mut out[..cap]);
+    let _ = std::io::Write::write_fmt(&mut cursor, format_args!("line {line:>4}:"));
+    let pos = (cursor.position() as usize).min(cap);
+    out[pos] = 0;
+    pos
+}
+
+/// Pure Safe Rust formatter for `"%3ld%% \0"`.
+fn format_progress_percent(percent: i64, out: &mut [u8; 10]) -> usize {
+    let cap = out.len() - 1;
+    let mut cursor = std::io::Cursor::new(&mut out[..cap]);
+    let _ = std::io::Write::write_fmt(&mut cursor, format_args!("{percent:>3}% "));
+    let pos = (cursor.position() as usize).min(cap);
+    out[pos] = 0;
+    pos
+}
+
+/// Pure Safe Rust formatter for `:confirm` text (`"<text>\0"` or `"\n<text>\n\0"`).
+fn format_confirm_text(text: &[u8], ext_messages: bool, out: &mut [u8]) -> usize {
+    if out.is_empty() {
+        return 0;
+    }
+    let cap = out.len() - 1;
+    let mut pos = 0usize;
+    if !ext_messages && pos < cap {
+        out[pos] = b'\n';
+        pos += 1;
+    }
+    let n = text.len().min(cap - pos);
+    out[pos..pos + n].copy_from_slice(&text[..n]);
+    pos += n;
+    if !ext_messages && pos < cap {
+        out[pos] = b'\n';
+        pos += 1;
+    }
+    out[pos] = 0;
+    pos
+}
+
 /// Pure Safe Rust 1-based hotkey lookup in a `:confirm` dialog hotkey string.
 fn find_dialog_hotkey(
     hotkeys: &[u8],
@@ -5337,5 +5387,28 @@ mod tests {
             super::find_dialog_hotkey(b"ync", i32::from(b'x'), utf8_char, utf8_len),
             None
         );
+    }
+
+    #[test]
+    fn safe_message_formatters_replace_snprintf() {
+        let mut buf = [0xffu8; 32];
+        let n = super::format_error_in_name(b"init.lua", &mut buf);
+        assert_eq!(&buf[..n + 1], b"Error in init.lua:\0");
+
+        let n = super::format_error_line_num(7, &mut buf);
+        assert_eq!(&buf[..n + 1], b"line    7:\0");
+        let n = super::format_error_line_num(12345, &mut buf);
+        assert_eq!(&buf[..n + 1], b"line 12345:\0");
+
+        let mut pct = [0xffu8; 10];
+        let n = super::format_progress_percent(5, &mut pct);
+        assert_eq!(&pct[..n + 1], b"  5% \0");
+        let n = super::format_progress_percent(100, &mut pct);
+        assert_eq!(&pct[..n + 1], b"100% \0");
+
+        let n = super::format_confirm_text(b"Save?", false, &mut buf);
+        assert_eq!(&buf[..n + 1], b"\nSave?\n\0");
+        let n = super::format_confirm_text(b"Save?", true, &mut buf);
+        assert_eq!(&buf[..n + 1], b"Save?\0");
     }
 }
