@@ -635,18 +635,11 @@ pub unsafe fn in_list(flagtype: i32, afflist: *mut u8, flag: u32) -> bool {
                 );
             }
             AFT_CAPLONG | AFT_LONG => {
-                let mut p = afflist;
-                while *p != 0 {
-                    let mut n = char_adv(&mut p) as u32;
-                    if (flagtype == AFT_LONG || (u32::from(b'A')..=u32::from(b'Z')).contains(&n))
-                        && *p != 0
-                    {
-                        n = (char_adv(&mut p) as u32).wrapping_add(n.wrapping_shl(16));
-                    }
-                    if n == flag {
-                        return true;
-                    }
-                }
+                return flag_in_long_list(
+                    core::ffi::CStr::from_ptr(afflist.cast()).to_bytes(),
+                    flagtype,
+                    flag,
+                );
             }
             AFT_NUM => {
                 return flag_in_num_list(
@@ -659,27 +652,95 @@ pub unsafe fn in_list(flagtype: i32, afflist: *mut u8, flag: u32) -> bool {
         false
     }
 }
+/// Pure Safe Rust membership check for `AFT_LONG` / `AFT_CAPLONG` affix flag lists.
+fn flag_in_long_list(afflist: &[u8], flagtype: i32, flag: u32) -> bool {
+    let mut i = 0usize;
+    while i < afflist.len() {
+        let (step, c) = reovim_base::utf8::decode_with_length_slice(&afflist[i..]);
+        let mut n = c as u32;
+        i += step.max(1);
+        if (flagtype == AFT_LONG || (u32::from(b'A')..=u32::from(b'Z')).contains(&n))
+            && i < afflist.len()
+        {
+            let (step2, c2) = reovim_base::utf8::decode_with_length_slice(&afflist[i..]);
+            n = (c2 as u32).wrapping_add(n.wrapping_shl(16));
+            i += step2.max(1);
+        }
+        if n == flag {
+            return true;
+        }
+    }
+    false
+}
+
+/// Pure Safe Rust O(N) single-pass compaction for `process_flags`: strips `comppermit` and
+/// `compforbid` flags from `flags` in place, returning `(new_len, saw_permit, saw_forbid)`.
+fn process_flags_in_place(
+    flags: &mut [u8],
+    flagtype: i32,
+    comppermit: u32,
+    compforbid: u32,
+    next_item: impl Fn(&[u8]) -> (u32, usize),
+) -> (usize, bool, bool) {
+    let len = flags.len();
+    let mut read = 0usize;
+    let mut write = 0usize;
+    let mut saw_permit = false;
+    let mut saw_forbid = false;
+    while read < len {
+        let (flag, consumed) = next_item(&flags[read..]);
+        let item_end = (read + consumed).min(len);
+        let removed = flag == comppermit || flag == compforbid;
+        if removed {
+            if flag == comppermit {
+                saw_permit = true;
+            } else {
+                saw_forbid = true;
+            }
+            read = item_end;
+        } else {
+            if write != read {
+                flags.copy_within(read..item_end, write);
+            }
+            write += item_end - read;
+            read = item_end;
+        }
+        if flagtype == AFT_NUM && read < len && flags[read] == b',' {
+            if !removed {
+                flags[write] = b',';
+                write += 1;
+            }
+            read += 1;
+        }
+    }
+    (write, saw_permit, saw_forbid)
+}
+
 unsafe fn process_flags(affile: *mut AffFile, entry: *mut AffEntry) {
     unsafe {
         if !(*entry).flags.is_null() && ((*affile).compforbid != 0 || (*affile).comppermit != 0) {
-            let mut p = (*entry).flags;
-            while *p != 0 {
-                let prevp = p;
-                let flag = get_item((*affile).flagtype, &mut p);
-                if flag == (*affile).comppermit || flag == (*affile).compforbid {
-                    ptr::copy(p, prevp, strlen(p) + 1);
-                    p = prevp;
-                    if flag == (*affile).comppermit {
-                        (*entry).comppermit = 1;
-                    } else {
-                        (*entry).compforbid = 1;
-                    }
-                }
-                if (*affile).flagtype == AFT_NUM && *p == b',' {
-                    p = p.add(1);
-                }
+            let len = strlen((*entry).flags);
+            let slice = core::slice::from_raw_parts_mut((*entry).flags, len);
+            let flagtype = (*affile).flagtype;
+            let (new_len, saw_permit, saw_forbid) = process_flags_in_place(
+                slice,
+                flagtype,
+                (*affile).comppermit,
+                (*affile).compforbid,
+                |tail| {
+                    let mut p = tail.as_ptr().cast_mut();
+                    let f = get_item(flagtype, &mut p);
+                    (f, p.offset_from(tail.as_ptr()) as usize)
+                },
+            );
+            *(*entry).flags.add(new_len) = 0;
+            if saw_permit {
+                (*entry).comppermit = 1;
             }
-            if *(*entry).flags == 0 {
+            if saw_forbid {
+                (*entry).compforbid = 1;
+            }
+            if new_len == 0 {
                 (*entry).flags = ptr::null_mut();
             }
         }
@@ -1659,5 +1720,34 @@ mod spell_affix_safe_tests {
         assert!(!super::flag_in_num_list(b"12,34,56", 99));
         assert!(super::flag_in_num_list(b"0,7", super::ZERO_FLAG as u32));
         assert!(!super::flag_in_num_list(b"", 1));
+
+        let ab = (u32::from(b'A') << 16) + u32::from(b'b');
+        let cd = (u32::from(b'c') << 16) + u32::from(b'd');
+        assert!(super::flag_in_long_list(b"Abcd", super::AFT_LONG, ab));
+        assert!(super::flag_in_long_list(b"Abcd", super::AFT_LONG, cd));
+        assert!(!super::flag_in_long_list(
+            b"Abcd",
+            super::AFT_LONG,
+            u32::from(b'c')
+        ));
+        assert!(super::flag_in_long_list(b"Abcd", super::AFT_CAPLONG, ab));
+        assert!(super::flag_in_long_list(
+            b"Abcd",
+            super::AFT_CAPLONG,
+            u32::from(b'c')
+        ));
+
+        let mut flags = *b"APFX";
+        let (new_len, permit, forbid) = super::process_flags_in_place(
+            &mut flags,
+            super::AFT_CHAR,
+            u32::from(b'P'),
+            u32::from(b'F'),
+            |s| (u32::from(s[0]), 1),
+        );
+        assert_eq!(
+            (&flags[..new_len], permit, forbid),
+            (&b"AX"[..], true, true)
+        );
     }
 }
