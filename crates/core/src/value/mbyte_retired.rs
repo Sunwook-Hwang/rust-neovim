@@ -724,6 +724,7 @@ pub unsafe extern "C" fn reovim_input_unicode_raw_property(c: i32) -> u32 {
     crate::utf8proc::raw_property_bits(c)
 }
 
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_unicode_property(c: i32) -> u32 {
     crate::utf8proc::unicode_property_bits(c)
 }
