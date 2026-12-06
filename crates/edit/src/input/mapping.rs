@@ -1591,7 +1591,7 @@ export!(reovim_keymap_array,(mode:ApiString,buffer:*mut c_void,arena:*mut crate:
 });
 export!(reovim_do_exmap,(command:*mut c_void,abbreviation:i32)->(),h,{
     let mut text= *command.cast::<u8>().add(crate::options::COMPLETION_EX_COMMAND).cast::<*mut u8>();
-    let force= *command.cast::<u8>().add(crate::options::EX_FORCE).cast::<bool>();let mode=reovim_get_map_mode(&mut text,i32::from(force || abbreviation!=0),h);
+    let force= *command.cast::<u8>().add(crate::options::EX_FORCE).cast::<i32>()!=0;let mode=reovim_get_map_mode(&mut text,i32::from(force || abbreviation!=0),h);
     let map_type=match *text {b'n'=>2,b'u'=>1,_=>0};let mut args:MapArguments=core::mem::zeroed();
     let argument= *command.cast::<u8>().add(crate::input::EX_ARGUMENT).cast::<*mut u8>();
     let parsed=reovim_str_to_mapargs(argument,map_type==1,&mut args,h);

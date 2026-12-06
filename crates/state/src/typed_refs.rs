@@ -1022,7 +1022,7 @@ pub mod win {
         FieldOffset::new(window::WIN_SAVED_CURSOR);
     pub const SAVED_TOPLINE: FieldOffset<WindowTag, i32> =
         FieldOffset::new(window::WIN_SAVED_TOPLINE);
-    pub const SCROLL_LNUM: FieldOffset<WindowTag, i64> = FieldOffset::new(window::WIN_SCROLL_LNUM);
+    pub const SCROLL_LNUM: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_SCROLL_LNUM);
     pub const SCROLL_SID: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_SCROLL_SID);
     pub const TAGSTACK: FieldOffset<WindowTag, c_void> = FieldOffset::new(window::WIN_TAGSTACK);
     pub const TAGSTACK_INDEX: FieldOffset<WindowTag, i32> =

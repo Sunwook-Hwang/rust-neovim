@@ -83,7 +83,8 @@ pub unsafe extern "C" fn reovim_mapping_ex(command: *mut c_void, kind: i32, _hos
                     *command
                         .cast::<u8>()
                         .add(crate::options::EX_FORCE)
-                        .cast::<bool>(),
+                        .cast::<i32>()
+                        != 0,
                 )
             };
             reovim_mapping_clear(text, argument, force, i32::from(kind == 1), h);
