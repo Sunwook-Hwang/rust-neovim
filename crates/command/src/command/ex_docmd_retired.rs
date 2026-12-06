@@ -2287,10 +2287,7 @@ pub(crate) mod commandline_native {
             f(name, line)
         }
     }
-    #[inline]
-    pub(crate) unsafe fn wait_return(redraw: i32) {
-        unsafe { super::wait_return(redraw) }
-    }
+    pub(crate) use crate::message::reovim_wait_return as wait_return;
 }
 
 // ---------------------------------------------------------------------------

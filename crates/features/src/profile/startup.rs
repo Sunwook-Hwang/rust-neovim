@@ -216,6 +216,4 @@ pub unsafe extern "C" fn reovim_startup_finish() {
     }
 }
 
-pub unsafe fn time_push(relative: *mut u64, start: *mut u64) {
-    unsafe { reovim_startup_push(relative, start) }
-}
+pub use reovim_startup_push as time_push;

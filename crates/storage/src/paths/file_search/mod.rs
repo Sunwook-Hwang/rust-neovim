@@ -103,11 +103,7 @@ pub(super) unsafe extern "C" fn fs_full_name(
     }
 }
 
-#[inline]
-pub(super) unsafe fn fs_init_error(invalid_depth: bool) {
-    // SAFETY: Delegates to `reovim_upcall_l2_fs_init_error`.
-    unsafe { crate::upcalls::reovim_upcall_l2_fs_init_error(invalid_depth) }
-}
+pub(super) use crate::upcalls::reovim_upcall_l2_fs_init_error as fs_init_error;
 
 #[inline]
 pub(super) unsafe fn cstr_as_api_string(p: *mut u8) -> ApiString {

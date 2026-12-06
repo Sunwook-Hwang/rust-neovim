@@ -93,7 +93,7 @@ fn empty_context() -> Context {
         funcs: empty_array(),
     }
 }
-unsafe fn free(ctx: *mut Context) {
+pub unsafe extern "C" fn free(ctx: *mut Context) {
     unsafe {
         ctx_free_string((*ctx).regs);
         ctx_free_string((*ctx).jumps);
@@ -237,9 +237,7 @@ pub unsafe extern "C" fn ctx_get(index: usize) -> *mut Context {
 
 /// # Safety
 /// Direct C entry point for `ctx_free`.
-pub unsafe extern "C" fn ctx_free(ctx: *mut Context) {
-    unsafe { free(ctx) }
-}
+pub use free as ctx_free;
 
 /// # Safety
 /// Direct C entry point for `ctx_save`.

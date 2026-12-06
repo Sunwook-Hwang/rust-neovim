@@ -392,7 +392,7 @@ unsafe fn open_new(s: *mut Stack, height: i32) -> i32 {
         1
     }
 }
-unsafe fn open(e: *mut Exarg) {
+pub unsafe fn open(e: *mut Exarg) {
     unsafe {
         let s = command::reovim_qf_command_stack(e, true);
         if s.is_null() {
@@ -458,6 +458,4 @@ export!(reovim_qf_open_new,open_new,(s:*mut Stack,height:i32)->i32);
 export!(reovim_qf_open,open,(e:*mut Exarg)->());
 /// # Safety
 /// Native supplies a live Ex command and the canonical Quickfix owner.
-pub unsafe extern "C-unwind" fn reovim_qf_open_native(e: *mut Exarg) {
-    unsafe { open(e) }
-}
+pub use open as reovim_qf_open_native;

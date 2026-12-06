@@ -219,9 +219,7 @@ fn id(i: usize) -> i32 {
 }
 use super::ranges::cur_buffer as buffer;
 use super::ranges::cur_window as window;
-unsafe fn position() -> *mut Position {
-    unsafe { cursor() }
-}
+use cursor as position;
 /// # Safety
 /// Native print services borrow the current line only for the duration of each callback.
 pub(crate) unsafe extern "C-unwind" fn reovim_print_line_body(line: i32, number: bool, list: bool) {

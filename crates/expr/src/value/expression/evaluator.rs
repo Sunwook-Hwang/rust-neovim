@@ -2743,9 +2743,7 @@ evaluation!(f_char2nr, reovim_f_char2nr, (e, args: *mut Value, ret: *mut Value) 
         (*ret).data.number = i64::from(crate::utf8::reovim_utf_ptr2char(s));
     }
 });
-unsafe extern "C" fn evaluator_escape_remove(p: *const u8) -> bool {
-    unsafe { crate::value::expression::text::reovim_rem_backslash(p) }
-}
+use crate::value::expression::text::reovim_rem_backslash as evaluator_escape_remove;
 evaluation!(f_escape, reovim_f_escape, (e, args: *mut Value, ret: *mut Value) -> (), {
     // SAFETY: both temporary number buffers stay live through the directly connected Rust escape kernel.
     unsafe {

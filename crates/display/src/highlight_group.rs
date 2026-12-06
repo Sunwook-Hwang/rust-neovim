@@ -1878,7 +1878,7 @@ pub unsafe extern "C" fn group_dict(
         true
     }
 }
-unsafe fn current_final_id(mut id: i32) -> i32 {
+pub unsafe extern "C" fn current_final_id(mut id: i32) -> i32 {
     unsafe {
         let mut ns = *(*crate::value::window::host::current_win())
             .cast::<u8>()

@@ -548,36 +548,4 @@ pub unsafe extern "C" fn f_searchcount(argvars: *mut Value, rettv: *mut Value, _
 
 /// # Safety
 /// Retains the C entry point of the retired `search.c`; same contract as the C function.
-#[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn entry_find_pattern_in_path(
-    ptr: *mut u8,
-    dir: i32,
-    len: usize,
-    whole: bool,
-    skip_comments: bool,
-    kind: i32,
-    count: i32,
-    action: i32,
-    start_lnum: i32,
-    end_lnum: i32,
-    forceit: bool,
-    silent: bool,
-) {
-    // SAFETY: C entry point caller provides valid `ptr` with `len` readable bytes on the main thread.
-    unsafe {
-        super::reovim_find_pattern_in_path(
-            ptr,
-            dir,
-            len,
-            whole,
-            skip_comments,
-            kind,
-            count,
-            action,
-            start_lnum,
-            end_lnum,
-            forceit,
-            silent,
-        )
-    }
-}
+pub use super::reovim_find_pattern_in_path as entry_find_pattern_in_path;

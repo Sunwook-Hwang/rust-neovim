@@ -166,9 +166,7 @@ pub(crate) fn block_offsets() -> [usize; 4] {
 ///
 /// # Safety
 /// `x` points to the four-word xoshiro state.
-pub unsafe extern "C" fn reovim_expression_seed(x: *mut u32) {
-    unsafe { reovim_builtin_init_srand(x) }
-}
+pub use super::reovim_builtin_init_srand as reovim_expression_seed;
 
 funcs_retired::builtin_wrappers!(@nohost;
     f_changenr => reovim_builtin_changenr,

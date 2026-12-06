@@ -775,9 +775,9 @@ function!(handle_defer_one,reovim_user_handle_defer_one,(fc:*mut Call)->(),{
                 ptr::write(ptr::addr_of_mut!((*result.as_mut_ptr()).kind),UNKNOWN);
                 let key=(*item).name;(*item).name=ptr::null_mut();
                 let mut state=core::mem::MaybeUninit::<ExceptionState>::uninit();
-                retired::exception_state_save(state.as_mut_ptr());retired::exception_state_clear();
+                retired::exception_state_save(state.as_mut_ptr().cast());retired::exception_state_clear();
                 call_func(key,-1,result.as_mut_ptr(),(*item).count,ptr::addr_of_mut!((*item).args).cast::<Value>(),&mut execution);
-                retired::exception_state_restore(state.as_mut_ptr());
+                retired::exception_state_restore(state.as_mut_ptr().cast());
                 crate::value::typval_retired::entry_tv_clear(result.as_mut_ptr());crate::allocation::xfree(key.cast());
                 for i in (0..(*item).count).rev(){crate::value::typval_retired::entry_tv_clear(ptr::addr_of_mut!((*item).args).cast::<Value>().add(i as usize));}
             }
@@ -799,9 +799,7 @@ function!(invoke_all_defer,reovim_user_invoke_all_defer,()->(),{
     }
 });
 
-pub unsafe fn invoke_all_defer_native() {
-    unsafe { reovim_user_invoke_all_defer() }
-}
+pub use reovim_user_invoke_all_defer as invoke_all_defer_native;
 function!(call_user_func_check,reovim_user_call_user_func_check,(fp:*mut Function,count:i32,args:*mut Value,result:*mut Value,execution:*mut FuncExec,selfdict:*mut Dict)->i32,{
     unsafe {
         if (*fp).flags&0x800!=0 {return retired::typval_exec_lua_callable((*fp).lua_ref,count,args,result);}
@@ -1788,7 +1786,7 @@ function!(call_user_func,reovim_user_call_user_func,(fp:*mut Function,count:i32,
     unsafe {
         let r=&*fn_host::runtime();        if i64::from(*r.depth)>=*r.max_depth{(crate::value::typval_retired::reovim_value_message)(c"E132: Function call depth is higher than 'maxfuncdepth'".as_ptr().cast());(*result).kind=NUMBER;(*result).data.number= -1;return;}
         *r.depth+=1;crate::search::patterns::retired::entry_save_search_patterns();let mut redo=core::mem::MaybeUninit::<SavedRedo>::uninit();let saved_redo=!retired::ins_compl_active();
-        if saved_redo{retired::saveRedobuff(redo.as_mut_ptr());}
+        if saved_redo{retired::saveRedobuff(redo.as_mut_ptr().cast());}
         (*fp).calls+=1;crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck();let fc=create_funccal(fp,result);
         (*fc).level= *r.nesting;(*fc).breakpoint=retired::reovim_userfunc_find_breakpoint(name(fp),0);(*fc).debug_tick= *fn_host::debug_tick();
         garray::reovim_ga_init(ptr::addr_of_mut!((*fc).functions),size_of::<*mut Function>() as i32,1);
@@ -1884,7 +1882,7 @@ if sandbox{*super::eval_host::sandbox().cast_mut()-=1;}
         if *fn_host::verbose()>=12 && !retired::reovim_userfunc_source_name().is_null(){*r.no_wait+=1;retired::verbose_enter_scroll();retired::reovim_userfunc_print_message(4,ptr::null(),0);crate::message::reovim_msg_puts(c"\n".as_ptr().cast());retired::verbose_leave_scroll();*r.no_wait-=1;}
         *fn_host::did_emsg().cast_mut()|=saved_error;*r.depth-=1;for value in &defaults[..defaults_len]{crate::value::typval_retired::entry_tv_clear(*value);}cleanup_function_call(fc);
         (*fp).calls-=1;if (*fp).calls<=0 && (*fp).refs<=0{func_clear_free(fp,false);}
-        if saved_redo{retired::restoreRedobuff(redo.as_mut_ptr());}crate::search::patterns::retired::entry_restore_search_patterns();
+        if saved_redo{retired::restoreRedobuff(redo.as_mut_ptr().cast());}crate::search::patterns::retired::entry_restore_search_patterns();
     }
 });
 

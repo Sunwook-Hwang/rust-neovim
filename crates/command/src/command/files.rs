@@ -50,13 +50,10 @@ const ALTERNATE_READ: u8 = 97;
 fn pressed_return() -> *mut bool {
     super::ex_docmd_retired::ex_pressedreturn.get()
 }
-#[inline(always)]
-unsafe fn recover(checkext: bool) {
-    unsafe { crate::storage::memline::native::ml_recover(checkext) }
-}
 use super::ranges::cur_buffer as buffer;
 use crate::command::ex_cmds_retired::retired_check_fname as check_name;
 use crate::storage::memline::native::ml_get as line;
+use crate::storage::memline::native::ml_recover as recover;
 fn id(i: usize) -> i32 {
     super::ex_docmd_retired::reovim_ex_file_ids[i]
 }

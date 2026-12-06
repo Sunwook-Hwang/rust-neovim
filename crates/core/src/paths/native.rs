@@ -5,7 +5,6 @@ use super::retired::{
     MAXPATHL, PATHSEP_BYTE, PATHSEP_CHAR, PATHSEP_STR, PLATFORM, isalpha,
     utf8proc_grapheme_break_stateful,
 };
-use super::wildcard::reovim_path_free_wild;
 
 pub use tail as path_tail;
 
@@ -157,10 +156,7 @@ pub unsafe fn gen_expand_wildcards(
     unsafe { reovim_path_generate(count, patterns, num, files, flags, PLATFORM) }
 }
 
-pub unsafe fn free_wild(count: i32, files: *mut *mut u8) {
-    // SAFETY: `files` holds `count` heap-allocated strings from `gen_expand_wildcards`.
-    unsafe { reovim_path_free_wild(count, files) }
-}
+pub use super::wildcard::reovim_path_free_wild as free_wild;
 
 pub use super::compare::reovim_path_with_extension as path_with_extension;
 

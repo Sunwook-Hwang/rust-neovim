@@ -78,9 +78,7 @@ pub(crate) fn need_check() -> *mut bool {
 pub(crate) fn version() -> *const *mut u8 {
     crate::value::abi_types::Versions.get().cast_const().cast()
 }
-unsafe fn line_state(b: *mut c_void) -> *mut Lines {
-    unsafe { lines(b) }
-}
+use lines as line_state;
 unsafe fn boolean(b: *mut c_void, o: usize) -> bool {
     unsafe { *field::<bool>(b, o) }
 }

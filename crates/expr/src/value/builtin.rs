@@ -67,7 +67,7 @@ builtin!(reovim_builtin_serverstop, (args, ret), {
         (*ret).data.number = i64::from(crate::event::server::reovim_server_stop(address, false));
     }
 });
-unsafe fn state_char(array: *mut GArray, include: *const u8, character: u8) {
+pub unsafe extern "C" fn state_char(array: *mut GArray, include: *const u8, character: u8) {
     // SAFETY: `array` is a live `garray_T*` and `include` is null or a NUL-terminated string.
     unsafe {
         if include.is_null()
@@ -79,14 +79,7 @@ unsafe fn state_char(array: *mut GArray, include: *const u8, character: u8) {
 }
 /// # Safety
 /// Native growarray and optional NUL terminated inclusion string are valid.
-pub unsafe extern "C" fn reovim_builtin_state_char(
-    array: *mut GArray,
-    include: *const u8,
-    character: u8,
-) {
-    // SAFETY: Caller guarantees `array` and `include` obey the contract.
-    unsafe { state_char(array, include, character) }
-}
+pub use state_char as reovim_builtin_state_char;
 builtin!(reovim_builtin_state, (args, ret), {
     let mut array = core::mem::MaybeUninit::<GArray>::uninit();
     garray::reovim_ga_init(array.as_mut_ptr(), 1, 20);

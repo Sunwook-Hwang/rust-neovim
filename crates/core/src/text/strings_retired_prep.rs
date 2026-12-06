@@ -59,9 +59,7 @@ unsafe extern "C" fn compare_bounded(mut a: *const u8, mut b: *const u8, mut len
     }
 }
 
-unsafe extern "C" fn compare_bounded_insensitive(a: *const u8, b: *const u8, len: usize) -> i32 {
-    unsafe { case_compare::strncasecmp(a, b, len) }
-}
+use case_compare::strncasecmp as compare_bounded_insensitive;
 
 /// Drop-in Rust backing for `cmp_keyvalue_value`.
 pub(crate) unsafe fn cmp_keyvalue_value(a: *const c_void, b: *const c_void) -> i32 {

@@ -85,7 +85,7 @@ pub unsafe fn valid_window(window: *mut c_void) -> bool {
 }
 control!(reovim_window_layout_lock,()->(),{*retired::reovim_window_split_lock()+=1;*retired::reovim_window_close_lock()+=1;});
 control!(reovim_window_layout_unlock,()->(),{*retired::reovim_window_split_lock()-=1;*retired::reovim_window_close_lock()-=1;});
-unsafe fn log_frame(frame: *mut c_void) {
+pub unsafe extern "C" fn log_frame(frame: *mut c_void) {
     unsafe {
         // `log_frame` traced through `reovim_window_frame_trace` only in debug builds (the host
         // field was NULL otherwise).
@@ -130,9 +130,7 @@ unsafe fn log_frame(frame: *mut c_void) {
 }
 /// # Safety
 /// The borrowed frame tree is live and trace is a non-mutating Native logging sink.
-pub unsafe extern "C" fn reovim_log_frame_layout(frame: *mut c_void) {
-    unsafe { log_frame(frame) }
-}
+pub use log_frame as reovim_log_frame_layout;
 /// # Safety
 /// Output is writable for capacity usize values or null for a size query.
 pub unsafe extern "C" fn reovim_window_control_layout(out: *mut usize, capacity: usize) -> usize {

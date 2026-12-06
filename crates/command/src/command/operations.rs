@@ -67,10 +67,7 @@ fn magic() -> *mut i32 {
         .get()
         .cast::<i32>()
 }
-#[inline(always)]
-unsafe fn write(name: *const u8, forceit: bool, buf: *mut c_void, hash: *mut u8) {
-    unsafe { crate::storage::undo::retired::entry_u_write_undo(name, forceit, buf, hash) }
-}
+use crate::storage::undo::retired::entry_u_write_undo as write;
 unsafe fn operation_error(kind: i32, arg: *const u8) {
     unsafe {
         match kind {

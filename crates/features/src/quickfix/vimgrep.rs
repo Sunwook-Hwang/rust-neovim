@@ -539,7 +539,7 @@ unsafe fn files(
         status
     }
 }
-unsafe fn execute(e: *mut Exarg) {
+pub unsafe fn execute(e: *mut Exarg) {
     unsafe {
         if !window::reovim_check_can_set_curbuf_forceit((*e).forceit) {
             return;
@@ -625,6 +625,4 @@ export!(reovim_qf_vgr_files,files,(win:*mut c_void,s:*mut Stack,a:*mut Arguments
 export!(reovim_qf_vimgrep,execute,(e:*mut Exarg)->());
 /// # Safety
 /// Native Ex caller supplies the live command and canonical host.
-pub unsafe extern "C-unwind" fn reovim_qf_vimgrep_native(e: *mut Exarg) {
-    unsafe { execute(e) }
-}
+pub use execute as reovim_qf_vimgrep_native;

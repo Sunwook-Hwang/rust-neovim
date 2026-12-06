@@ -189,7 +189,7 @@ unsafe fn win_config_float(window: *mut c_void, config: *mut c_void) {
     }
 }
 export!(internal reovim_win_config_float, win_config_float, (window: *mut c_void, config: *mut c_void) -> ());
-unsafe fn float_zindex_cmp(a: *const c_void, b: *const c_void) -> i32 {
+unsafe extern "C" fn float_zindex_cmp(a: *const c_void, b: *const c_void) -> i32 {
     unsafe {
         let za = load::<i32>(
             field::<c_void>(*a.cast::<*mut c_void>(), crate::value::window::WIN_CONFIG),
@@ -414,9 +414,7 @@ unsafe fn win_border_width(window: *mut c_void) -> i32 {
 export!(entry "win_border_height", entry_win_border_height, win_border_height, (window: *mut c_void) -> i32);
 export!(entry "win_border_width", entry_win_border_width, win_border_width, (window: *mut c_void) -> i32);
 
-unsafe extern "C" fn float_zindex_cmp_native(a: *const c_void, b: *const c_void) -> i32 {
-    unsafe { float_zindex_cmp(a, b) }
-}
+use float_zindex_cmp as float_zindex_cmp_native;
 
 /// # Safety
 /// Sorts `items[..count]` using libc `qsort` to preserve tie-breaking order.

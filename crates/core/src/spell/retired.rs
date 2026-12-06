@@ -19,7 +19,6 @@ use crate::{
     storage::{
         buffer_retired::buflist_findname_exp as buffer_findname_exp,
         memline::native::{ml_get_buf as memline_get_buf, ml_get_buf_len},
-        undo::retired::entry_bufIsChanged as bufIsChanged,
     },
     upcalls_l4_eval::{
         reovim_upcall_l4e_alist_exp as get_arglist_exp,
@@ -529,10 +528,7 @@ pub(crate) unsafe extern "C" fn reovim_spell_wordlist_find_buffer(fname: *mut u8
     }
 }
 
-pub(crate) unsafe extern "C" fn reovim_spell_wordlist_changed(buf: *mut c_void) -> bool {
-    // SAFETY: Caller passes a valid `buf_T` pointer.
-    unsafe { bufIsChanged(buf) }
-}
+pub(crate) use crate::storage::undo::retired::entry_bufIsChanged as reovim_spell_wordlist_changed;
 
 pub(crate) unsafe extern "C-unwind" fn reovim_spell_wordlist_reload(buf: *mut c_void) {
     // SAFETY: `buf` points to a valid `buf_T` whose `b_orig_mode` is at `BUF_ORIG_MODE`.

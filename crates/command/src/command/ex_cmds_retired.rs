@@ -404,15 +404,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_file_edit_autocmd_retval(
 
 pub(super) use crate::fileio::retired::c_buf_check_timestamp as reovim_buffer_check_timestamp;
 
-pub(super) unsafe extern "C" fn reovim_buffer_full_name(
-    fname: *const u8,
-    buf: *mut u8,
-    len: usize,
-    force: bool,
-) -> i32 {
-    // SAFETY: Caller passes valid NUL-terminated `fname` and writable `buf` of `len` bytes.
-    unsafe { entry_vim_full_name(fname, buf, len, force) }
-}
+pub(super) use crate::paths::retired::entry_vim_full_name as reovim_buffer_full_name;
 
 // ============================================================================
 // Exported host tables.

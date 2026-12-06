@@ -254,17 +254,7 @@ pub unsafe extern "C-unwind" fn reovim_change_bytes(line: i32, col: i32) {
     }
 }
 
-pub unsafe fn changed_lines(
-    b: *mut c_void,
-    line: i32,
-    col: i32,
-    end: i32,
-    extra: i32,
-    do_buf_event: bool,
-) {
-    // SAFETY: Delegates directly to `reovim_change_lines` with identical contract.
-    unsafe { reovim_change_lines(b, line, col, end, extra, do_buf_event) }
-}
+pub use reovim_change_lines as changed_lines;
 
 #[cfg(test)]
 mod tests {

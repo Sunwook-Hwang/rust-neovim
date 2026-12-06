@@ -197,7 +197,7 @@ pub(super) unsafe fn swap(b: *const c_void) -> bool {
         false
     }
 }
-unsafe fn wipe_stack(s: *mut Stack) {
+pub unsafe fn wipe_stack(s: *mut Stack) {
     unsafe {
         if (*s).buffer == 0 {
             return;
@@ -270,6 +270,4 @@ export!(reovim_qf_dummy_wipe_stack,wipe_stack,(s:*mut Stack)->());
 export!(reovim_qf_dummy_free_all,free_all,()->());
 /// # Safety
 /// Native Quickfix supplies the live stack and canonical host.
-pub unsafe extern "C-unwind" fn reovim_qf_dummy_wipe_stack_native(s: *mut Stack) {
-    unsafe { wipe_stack(s) }
-}
+pub use wipe_stack as reovim_qf_dummy_wipe_stack_native;

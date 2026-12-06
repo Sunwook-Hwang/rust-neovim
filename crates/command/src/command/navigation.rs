@@ -129,10 +129,7 @@ pub(crate) fn tag_preview() -> *mut i32 {
         .get()
         .cast::<i32>()
 }
-#[inline(always)]
-pub(crate) unsafe fn split_view(e: *mut Exarg) {
-    unsafe { super::ex_docmd_retired::ex_splitview(e) }
-}
+pub(crate) use super::ex_docmd_retired::ex_splitview as split_view;
 unsafe fn nav_error(kind: i32, arg: *const u8) -> *mut u8 {
     unsafe {
         match kind {

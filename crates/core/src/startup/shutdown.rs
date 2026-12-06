@@ -334,8 +334,5 @@ pub(crate) mod exitfree {
     ///
     /// # Safety
     /// Called once at exit by `main.c`, on the main thread.
-    pub unsafe extern "C" fn free_all_mem() {
-        // SAFETY: Called once at editor exit on the main thread.
-        unsafe { reovim_free_all_mem() }
-    }
+    pub use reovim_free_all_mem as free_all_mem;
 }

@@ -411,10 +411,7 @@ pub(super) unsafe fn open_patch(e: *mut Exarg, old: *mut c_void, path: *mut u8) 
     }
 }
 
-pub(crate) unsafe fn diff_win_options(win: *mut c_void, add_buffer: bool) {
-    // SAFETY: Caller passes a live window pointer `win`.
-    unsafe { reovim_diff_win_options(win, add_buffer) }
-}
+pub(crate) use reovim_diff_win_options as diff_win_options;
 
 #[cfg(test)]
 mod tests {

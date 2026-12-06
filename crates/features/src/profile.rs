@@ -481,9 +481,7 @@ pub unsafe extern "C" fn reovim_profile_child_exit(time: *mut u64) {
 
 pub mod startup;
 
-pub unsafe fn time_finish() {
-    unsafe { startup::reovim_startup_finish() }
-}
+pub use startup::reovim_startup_finish as time_finish;
 pub use startup::{reovim_startup_finish, reovim_startup_message};
 
 /// # Safety

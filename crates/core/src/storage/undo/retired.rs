@@ -62,7 +62,6 @@ pub(super) use crate::storage::change::retired::{change_warning, changed};
 use crate::storage::memline::native::resolve_symlink;
 pub(super) use crate::upcalls_features::reovim_upcall_feat_fold_open_cursor as foldOpenCursor;
 use crate::upcalls_l4_display::reovim_upcall_l4d_em_apply_undo as extmark_apply_undo;
-use crate::value::typval_retired::entry_tv_get_string as tv_get_string;
 
 /// `FileInfo` (a libuv `uv_stat_t`): only the owner fields are read.
 #[cfg(unix)]
@@ -332,12 +331,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_undo_native_make_directory(
         true
     }
 }
-pub(super) unsafe extern "C-unwind" fn reovim_undo_native_metadata_string(
-    value: *mut Value,
-) -> *const u8 {
-    // SAFETY: Caller passes a live `typval_T*` (`Value*`).
-    unsafe { tv_get_string(value) }
-}
+pub(super) use crate::value::typval_retired::entry_tv_get_string as reovim_undo_native_metadata_string;
 pub(super) unsafe extern "C" fn reovim_undo_native_resolve(name: *const u8, out: *mut u8) -> i32 {
     #[cfg(unix)]
     // SAFETY: Caller passes valid NUL-terminated `name` and writable `MAXPATHL` `out` buffer.

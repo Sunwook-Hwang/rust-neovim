@@ -1079,71 +1079,14 @@ pub use crate::upcalls_l6_screen::{
 };
 use crate::upcalls_l6_ui::reovim_upcall_l6u_has as ui_has;
 
-pub(crate) unsafe extern "C" fn reovim_api_indirect_reovim_window_create_preview_buffer(
-    a0: *mut c_void,
-) -> i32 {
-    // SAFETY: Caller passes a valid `Error*` pointer.
-    unsafe {
-        crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_window_create_preview_buffer(a0.cast())
-    }
-}
-pub(crate) unsafe extern "C" fn reovim_api_indirect_reovim_window_find_for_float(
-    a0: i32,
-    a1: *mut c_void,
-) -> *mut c_void {
-    // SAFETY: Caller passes a window handle and valid `Error*` pointer.
-    unsafe {
-        crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_window_find_for_float(
-            a0,
-            a1.cast(),
-        )
-    }
-}
-pub(crate) unsafe extern "C" fn reovim_api_indirect_reovim_window_find_preview_buffer(
-    a0: i32,
-    a1: *mut c_void,
-) -> *mut c_void {
-    // SAFETY: Caller passes a buffer handle and valid `Error*` pointer.
-    unsafe {
-        crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_window_find_preview_buffer(a0, a1.cast())
-    }
-}
-pub(crate) unsafe extern "C" fn reovim_api_indirect_reovim_window_float_error(
-    a0: *mut c_void,
-    a1: bool,
-) {
-    // SAFETY: Caller passes a valid `Error*` pointer.
-    unsafe {
-        crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_window_float_error(
-            a0.cast(),
-            a1,
-        )
-    }
-}
-pub(crate) unsafe extern "C" fn reovim_api_indirect_reovim_window_switch_error(
-    a0: *mut c_void,
-    a1: i32,
-) {
-    // SAFETY: Caller passes a valid `Error*` pointer.
-    unsafe {
-        crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_window_switch_error(
-            a0.cast(),
-            a1,
-        )
-    }
-}
-pub(crate) unsafe extern "C" fn reovim_api_indirect_reovim_window_try_leave(
-    a0: *mut c_void,
-    a1: *mut c_void,
-) {
-    // SAFETY: Caller passes valid `TryEnterState*` and `Error*` pointers.
-    unsafe {
-        crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_window_try_leave(
-            a0,
-            a1.cast(),
-        )
-    }
-}
+pub(crate) use crate::upcalls_l6_api::{
+    reovim_upcall_l6a_reovim_api_indirect_reovim_window_create_preview_buffer as reovim_api_indirect_reovim_window_create_preview_buffer,
+    reovim_upcall_l6a_reovim_api_indirect_reovim_window_find_for_float as reovim_api_indirect_reovim_window_find_for_float,
+    reovim_upcall_l6a_reovim_api_indirect_reovim_window_find_preview_buffer as reovim_api_indirect_reovim_window_find_preview_buffer,
+    reovim_upcall_l6a_reovim_api_indirect_reovim_window_float_error as reovim_api_indirect_reovim_window_float_error,
+    reovim_upcall_l6a_reovim_api_indirect_reovim_window_switch_error as reovim_api_indirect_reovim_window_switch_error,
+    reovim_upcall_l6a_reovim_api_indirect_reovim_window_try_leave as reovim_api_indirect_reovim_window_try_leave,
+};
 unsafe extern "C" fn grid_clear(a0: *mut c_void, a1: i32, a2: i32, a3: i32, a4: i32, a5: i32) {
     // SAFETY: Caller passes a live `ScreenGrid*` and valid clear bounds.
     unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_grid_clear(a0.cast(), a1, a2, a3, a4, a5) }

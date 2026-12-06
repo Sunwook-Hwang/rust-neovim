@@ -115,6 +115,4 @@ boundary!(reovim_get_mapclear_arg,(context:*mut c_void,index:i32)->*mut u8, {let
 boundary!(reovim_get_messages_arg,(context:*mut c_void,index:i32)->*mut u8, {let _=context;if index==0 {c"clear".as_ptr().cast_mut().cast()} else {ptr::null_mut()}});
 boundary!(reovim_get_retab_arg,(context:*mut c_void,index:i32)->*mut u8, {let _=context;if index==0 {c"-indentonly".as_ptr().cast_mut().cast()} else {ptr::null_mut()}});
 
-pub unsafe fn cmdline_init() {
-    unsafe { reovim_cmdline_init() }
-}
+pub use reovim_cmdline_init as cmdline_init;
