@@ -4,44 +4,28 @@ use crate::value::Value;
 use crate::value::abi_types::Exarg;
 /// # Safety
 /// Arguments and host obey the corresponding Native match controller contract.
-pub unsafe extern "C" fn reovim_match_ex_match(eap: *mut Exarg) {
-    unsafe { builtins::ex_match(eap) }
-}
+pub use builtins::ex_match as reovim_match_ex_match;
 /// # Safety
 /// Arguments and host obey the corresponding Native match controller contract.
-pub unsafe extern "C" fn reovim_match_f_matchdelete(argvars: *mut Value, rettv: *mut Value) {
-    unsafe { builtins::f_matchdelete(argvars, rettv) }
-}
+pub use builtins::f_clearmatches as reovim_match_f_clearmatches;
 /// # Safety
 /// Arguments and host obey the corresponding Native match controller contract.
-pub unsafe extern "C" fn reovim_match_f_matcharg(argvars: *mut Value, rettv: *mut Value) {
-    unsafe { builtins::f_matcharg(argvars, rettv) }
-}
+pub use builtins::f_getmatches as reovim_match_f_getmatches;
 /// # Safety
 /// Arguments and host obey the corresponding Native match controller contract.
-pub unsafe extern "C" fn reovim_match_f_matchaddpos(argvars: *mut Value, rettv: *mut Value) {
-    unsafe { builtins::f_matchaddpos(argvars, rettv) }
-}
+pub use builtins::f_matchadd as reovim_match_f_matchadd;
 /// # Safety
 /// Arguments and host obey the corresponding Native match controller contract.
-pub unsafe extern "C" fn reovim_match_f_matchadd(argvars: *mut Value, rettv: *mut Value) {
-    unsafe { builtins::f_matchadd(argvars, rettv) }
-}
+pub use builtins::f_matchaddpos as reovim_match_f_matchaddpos;
 /// # Safety
 /// Arguments and host obey the corresponding Native match controller contract.
-pub unsafe extern "C" fn reovim_match_f_setmatches(argvars: *mut Value, rettv: *mut Value) {
-    unsafe { builtins::f_setmatches(argvars, rettv) }
-}
+pub use builtins::f_matcharg as reovim_match_f_matcharg;
 /// # Safety
 /// Arguments and host obey the corresponding Native match controller contract.
-pub unsafe extern "C" fn reovim_match_f_getmatches(argvars: *mut Value, rettv: *mut Value) {
-    unsafe { builtins::f_getmatches(argvars, rettv) }
-}
+pub use builtins::f_matchdelete as reovim_match_f_matchdelete;
 /// # Safety
 /// Arguments and host obey the corresponding Native match controller contract.
-pub unsafe extern "C" fn reovim_match_f_clearmatches(argvars: *mut Value, rettv: *mut Value) {
-    unsafe { builtins::f_clearmatches(argvars, rettv) }
-}
+pub use builtins::f_setmatches as reovim_match_f_setmatches;
 /// # Safety
 /// Arguments and host obey the corresponding Native match controller contract.
 pub unsafe extern "C" fn reovim_match_matchadd_dict_arg(
@@ -53,23 +37,10 @@ pub unsafe extern "C" fn reovim_match_matchadd_dict_arg(
 }
 /// # Safety
 /// Arguments and host obey the corresponding Native match controller contract.
-pub unsafe extern "C" fn reovim_match_get_search_match_hl(
-    wp: *mut c_void,
-    search_hl: *mut Search,
-    col: i32,
-    char_attr: *mut i32,
-) {
-    unsafe { get_search_match_hl(wp, search_hl, col, char_attr) }
-}
+pub use super::get_prevcol_hl_flag as reovim_match_get_prevcol_hl_flag;
 /// # Safety
 /// Arguments and host obey the corresponding Native match controller contract.
-pub unsafe extern "C" fn reovim_match_get_prevcol_hl_flag(
-    wp: *mut c_void,
-    search_hl: *mut Search,
-    curcol: i32,
-) -> bool {
-    unsafe { get_prevcol_hl_flag(wp, search_hl, curcol) }
-}
+pub use super::get_search_match_hl as reovim_match_get_search_match_hl;
 /// # Safety
 /// Arguments and host obey the corresponding Native match controller contract.
 pub unsafe extern "C" fn reovim_match_update_search_hl(
@@ -124,18 +95,10 @@ pub unsafe extern "C" fn reovim_match_prepare_search_hl_line(
 }
 /// # Safety
 /// Arguments and host obey the corresponding Native match controller contract.
-pub unsafe extern "C" fn reovim_match_check_cur_search_hl(wp: *mut c_void, shl: *mut Search) {
-    unsafe { check_cur_search_hl(wp, shl) }
-}
+pub use super::check_cur_search_hl as reovim_match_check_cur_search_hl;
 /// # Safety
 /// Arguments and host obey the corresponding Native match controller contract.
-pub unsafe extern "C" fn reovim_match_prepare_search_hl(
-    wp: *mut c_void,
-    search_hl: *mut Search,
-    lnum: i32,
-) {
-    unsafe { prepare_search_hl(wp, search_hl, lnum) }
-}
+pub use super::prepare_search_hl as reovim_match_prepare_search_hl;
 /// # Safety
 /// Arguments and host obey the corresponding Native match controller contract.
 pub unsafe extern "C" fn reovim_match_next_search_hl(
@@ -160,34 +123,16 @@ pub unsafe extern "C" fn reovim_match_next_search_hl_pos(
 }
 /// # Safety
 /// Arguments and host obey the corresponding Native match controller contract.
-pub unsafe extern "C" fn reovim_match_init_search_hl(wp: *mut c_void, search_hl: *mut Search) {
-    unsafe { init_search_hl(wp, search_hl) }
-}
+pub use super::clear_matches as reovim_match_clear_matches;
 /// # Safety
 /// Arguments and host obey the corresponding Native match controller contract.
-pub unsafe extern "C" fn reovim_match_get_match(wp: *mut c_void, id: i32) -> *mut Item {
-    unsafe { get_match(wp, id) }
-}
+pub use super::get_match as reovim_match_get_match;
 /// # Safety
 /// Arguments and host obey the corresponding Native match controller contract.
-pub unsafe extern "C" fn reovim_match_clear_matches(wp: *mut c_void) {
-    unsafe { clear_matches(wp) }
-}
+pub use super::init_search_hl as reovim_match_init_search_hl;
 /// # Safety
 /// Arguments and host obey the corresponding Native match controller contract.
-pub unsafe extern "C" fn reovim_match_match_delete(wp: *mut c_void, id: i32, perr: bool) -> i32 {
-    unsafe { match_delete(wp, id, perr) }
-}
+pub use super::match_add as reovim_match_match_add;
 /// # Safety
 /// Arguments and host obey the corresponding Native match controller contract.
-pub unsafe extern "C" fn reovim_match_match_add(
-    wp: *mut c_void,
-    grp: *const u8,
-    pat: *const u8,
-    prio: i32,
-    id: i32,
-    pos_list: *mut List,
-    conceal_char: *const u8,
-) -> i32 {
-    unsafe { match_add(wp, grp, pat, prio, id, pos_list, conceal_char) }
-}
+pub use super::match_delete as reovim_match_match_delete;

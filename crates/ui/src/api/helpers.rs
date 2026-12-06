@@ -535,7 +535,7 @@ unsafe fn string_cstr(s: String) -> *mut u8 {
 unsafe fn cstrn(p: *const u8, n: usize) -> String {
     unsafe { cbuf(p, bounded(p, n).len()) }
 }
-unsafe fn borrowed_n(p: *mut u8, n: usize) -> String {
+pub unsafe fn borrowed_n(p: *mut u8, n: usize) -> String {
     unsafe {
         String {
             data: p,
@@ -543,7 +543,7 @@ unsafe fn borrowed_n(p: *mut u8, n: usize) -> String {
         }
     }
 }
-unsafe fn ga_take(g: *mut GArray) -> String {
+pub unsafe fn ga_take(g: *mut GArray) -> String {
     unsafe {
         let s = String {
             data: (*g).data,
@@ -626,7 +626,7 @@ fn normalize_col_range(line_len: i64, mut start: i64, mut end: i64) -> Option<(u
     Some((start as usize, (end - start) as usize))
 }
 
-unsafe fn lines(s: String, crlf: bool, arena: *mut Arena) -> Array {
+pub unsafe fn lines(s: String, crlf: bool, arena: *mut Arena) -> Array {
     // SAFETY: `s.data` is valid for `s.size` bytes when `s.size > 0`, and `arena` is valid or null.
     unsafe {
         let mut inline = [(0usize, 0usize); 16];
@@ -707,7 +707,7 @@ unsafe fn text(buf: *mut c_void, lnum: i64, start: i64, end: i64, err: *mut Erro
         }
     }
 }
-pub(crate) unsafe fn free_object(o: Object) {
+pub unsafe fn free_object(o: Object) {
     unsafe {
         match o.kind {
             4 => allocation::reovim_xfree(o.data.string.data.cast()),
@@ -742,7 +742,7 @@ pub unsafe fn free_dict(d: Dict) {
         allocation::reovim_xfree(d.items.cast());
     }
 }
-unsafe fn clear_error(e: *mut Error) {
+pub unsafe fn clear_error(e: *mut Error) {
     unsafe {
         if (*e).kind != -1 {
             allocation::reovim_xfree((*e).message.cast());
@@ -751,7 +751,7 @@ unsafe fn clear_error(e: *mut Error) {
         }
     }
 }
-pub(crate) unsafe fn copy_object(o: Object, arena: *mut Arena) -> Object {
+pub unsafe fn copy_object(o: Object, arena: *mut Arena) -> Object {
     unsafe {
         match o.kind {
             4 => Object {
@@ -792,7 +792,7 @@ pub(crate) unsafe fn copy_object(o: Object, arena: *mut Arena) -> Object {
         }
     }
 }
-unsafe fn copy_array(a: Array, arena: *mut Arena) -> Array {
+pub unsafe fn copy_array(a: Array, arena: *mut Arena) -> Array {
     unsafe {
         let mut result = arena_array(arena, a.size);
         for i in 0..a.size {
@@ -805,7 +805,7 @@ unsafe fn copy_array(a: Array, arena: *mut Arena) -> Array {
         result
     }
 }
-unsafe fn copy_dict(d: Dict, arena: *mut Arena) -> Dict {
+pub unsafe fn copy_dict(d: Dict, arena: *mut Arena) -> Dict {
     unsafe {
         let mut result = arena_dict(arena, d.size);
         for i in 0..d.size {
@@ -1357,7 +1357,7 @@ unsafe fn dict_set(
         ret
     }
 }
-unsafe fn metadata() -> Object {
+pub unsafe fn metadata() -> Object {
     unsafe {
         if (*helpers_hf::metadata()).kind == 0 {
             let mut arena = Arena {
@@ -1662,15 +1662,11 @@ export!(entry "api_err_required", entry_api_err_required, reovim_api_api_err_req
 export!(entry "api_err_conflict", entry_api_err_conflict, reovim_api_api_err_conflict, conflict, (err: *mut Error, name: *const u8, other: *const u8) -> ());
 export!(entry "check_string_array", entry_check_string_array, reovim_api_check_string_array, check_strings, (a: Array, name: *const u8, no_newline: bool, err: *mut Error) -> bool);
 /// # Safety
-/// Follow the original Native bounded string contract.
-pub unsafe extern "C" fn reovim_api_cstrn_as_string(p: *mut u8, n: usize) -> String {
-    unsafe { borrowed_n(p, n) }
-}
-/// # Safety
 /// Pointer is NULL or a readable NUL-terminated borrowed string.
-pub unsafe extern "C" fn reovim_api_cstr_as_string(p: *const u8) -> String {
-    unsafe { borrowed(p) }
-}
+pub use crate::script::api_object::borrowed as reovim_api_cstr_as_string;
+/// # Safety
+/// Follow the original Native bounded string contract.
+pub use borrowed_n as reovim_api_cstrn_as_string;
 /// # Safety
 /// Kind is a valid Native ObjectType.
 pub unsafe extern "C" fn reovim_api_api_typename(kind: i32) -> *const u8 {
@@ -1698,55 +1694,35 @@ pub unsafe extern "C" fn reovim_api_api_free_string(s: String) {
 
 /// # Safety
 /// Arguments obey the original Native API layout and ownership.
-pub unsafe extern "C" fn reovim_api_string_to_array_native(
-    s: String,
-    crlf: bool,
-    arena: *mut Arena,
-) -> Array {
-    unsafe { lines(s, crlf, arena) }
-}
+pub use lines as reovim_api_string_to_array_native;
 
 /// # Safety
 /// Arguments obey the original Native API layout and ownership.
-pub unsafe extern "C" fn reovim_api_api_free_object_native(o: Object) {
-    unsafe { free_object(o) }
-}
+pub use free_object as reovim_api_api_free_object_native;
 
 /// # Safety
 /// Arguments obey the original Native API layout and ownership.
-pub unsafe extern "C" fn reovim_api_api_free_dict_native(d: Dict) {
-    unsafe { free_dict(d) }
-}
+pub use free_dict as reovim_api_api_free_dict_native;
 
 /// # Safety
 /// Arguments obey the original Native API layout and ownership.
-pub unsafe extern "C" fn reovim_api_api_clear_error_native(err: *mut Error) {
-    unsafe { clear_error(err) }
-}
+pub use clear_error as reovim_api_api_clear_error_native;
 
 /// # Safety
 /// Arguments obey the original Native API layout and ownership.
-pub unsafe extern "C" fn reovim_api_api_metadata_native() -> Object {
-    unsafe { metadata() }
-}
+pub use metadata as reovim_api_api_metadata_native;
 
 /// # Safety
 /// Arguments obey the original Native API layout and ownership.
-pub unsafe extern "C" fn reovim_api_copy_array_native(a: Array, arena: *mut Arena) -> Array {
-    unsafe { copy_array(a, arena) }
-}
+pub use copy_array as reovim_api_copy_array_native;
 
 /// # Safety
 /// Arguments obey the original Native API layout and ownership.
-pub unsafe extern "C" fn reovim_api_copy_dict_native(d: Dict, arena: *mut Arena) -> Dict {
-    unsafe { copy_dict(d, arena) }
-}
+pub use copy_dict as reovim_api_copy_dict_native;
 
 /// # Safety
 /// Arguments obey the original Native API layout and ownership.
-pub unsafe extern "C" fn reovim_api_copy_object_native(o: Object, arena: *mut Arena) -> Object {
-    unsafe { copy_object(o, arena) }
-}
+pub use copy_object as reovim_api_copy_object_native;
 
 // `api/private/helpers.c` is not compiled under REOVIM_RUST_CORE: its Host table, metadata
 // state and C entry points live here.
@@ -1828,20 +1804,14 @@ pub unsafe extern "C" fn entry_find_tab_by_handle(id: i32, e: *mut Error) -> *mu
     unsafe { handle(id, 2, e) }
 }
 /// # Safety
-/// Retains Neovim's `cstrn_as_string` C entry point contract.
-pub unsafe extern "C" fn entry_cstrn_as_string(p: *mut u8, n: usize) -> String {
-    unsafe { borrowed_n(p, n) }
-}
-/// # Safety
 /// Retains Neovim's `cstr_as_string` C entry point contract.
-pub unsafe extern "C" fn entry_cstr_as_string(p: *const u8) -> String {
-    unsafe { borrowed(p) }
-}
+pub use crate::script::api_object::borrowed as entry_cstr_as_string;
+/// # Safety
+/// Retains Neovim's `cstrn_as_string` C entry point contract.
+pub use borrowed_n as entry_cstrn_as_string;
 /// # Safety
 /// Retains Neovim's `ga_take_string` C entry point contract.
-pub unsafe extern "C" fn entry_ga_take_string(g: *mut GArray) -> String {
-    unsafe { ga_take(g) }
-}
+pub use ga_take as entry_ga_take_string;
 /// # Safety
 /// Retains Neovim's `api_free_string` C entry point contract.
 pub unsafe extern "C" fn entry_api_free_string(s: String) {
@@ -1862,7 +1832,7 @@ pub unsafe extern "C" fn entry_api_metadata_raw() -> String {
 }
 /// # Safety
 /// Retains Neovim's variadic `api_set_error` C entry point contract.
-pub unsafe extern "C" fn entry_api_set_error(
+pub unsafe extern "C-unwind" fn entry_api_set_error(
     err: *mut Error,
     kind: i32,
     format: *const u8,

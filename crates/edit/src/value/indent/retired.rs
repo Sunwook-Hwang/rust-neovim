@@ -47,7 +47,7 @@ pub(crate) use crate::value::cindent::retired::native_in_cinkeys as in_cinkeys;
 pub(super) use crate::value::cindent::retired::{
     native_cindent_on as cindent_on, native_do_c_expr_indent as do_c_expr_indent,
 };
-use crate::value::expression::entry_tv_get_lnum as tv_get_lnum;
+pub(crate) use crate::value::expression::entry_tv_get_lnum as tv_get_lnum;
 use crate::value::expression::evaluator::vars::set_vim_var_nr;
 pub(super) use crate::value::expression::text::retired::entry_byte2cells as byte2cells;
 pub(crate) use crate::value::expression::text::retired::entry_getwhitecols_curline as getwhitecols_curline;
@@ -60,8 +60,8 @@ pub(super) unsafe fn eval_to_number(expr: *mut u8, simple: bool) -> i64 {
 }
 
 use crate::message::retired::msg::msg_progress;
-use crate::options::option_retired::c_get_flp_value as get_flp_value;
-use crate::options::option_retired::c_get_showbreak_value as get_showbreak_value;
+pub(crate) use crate::options::option_retired::c_get_flp_value as get_flp_value;
+pub(crate) use crate::options::option_retired::c_get_showbreak_value as get_showbreak_value;
 use crate::options::option_retired::c_set_option_direct as set_option_direct;
 use crate::options::option_retired::c_was_set_insecurely as was_set_insecurely;
 use crate::search::patterns::retired::entry_findmatch as findmatch;
@@ -155,30 +155,21 @@ pub(crate) unsafe extern "C" fn native_tabstop() -> i32 {
 }
 
 // reovim_indent_edit_host
-pub(super) unsafe extern "C" fn native_edit_line(b: *mut c_void, n: i32) -> *mut u8 {
-    unsafe { ml_get_buf(b, n) }
-}
-pub(super) unsafe extern "C" fn native_edit_len(b: *mut c_void, n: i32) -> i32 {
-    unsafe { ml_get_buf_len(b, n) }
-}
-pub(super) unsafe extern "C" fn native_edit_flp(b: *mut c_void) -> *mut u8 {
-    unsafe { get_flp_value(b) }
-}
+pub(super) use crate::storage::memline::native::{
+    ml_get_buf as native_edit_line, ml_get_buf_len as native_edit_len,
+};
+pub(super) use get_flp_value as native_edit_flp;
 pub(super) unsafe extern "C" fn native_edit_tick(b: *mut c_void) -> i64 {
     unsafe { *b.cast::<u8>().add(B_CHANGEDTICK).cast::<i64>() }
 }
-pub(super) unsafe extern "C" fn native_edit_showbreak(w: *mut c_void) -> *mut u8 {
-    unsafe { get_showbreak_value(w) }
-}
+pub(super) use get_showbreak_value as native_edit_showbreak;
 pub(super) unsafe extern "C" fn native_edit_format() -> bool {
     unsafe { has_format_option(FO_Q_COMS) }
 }
 pub(super) unsafe extern "C" fn native_edit_leader(s: *mut u8) -> i32 {
     unsafe { get_leader_len(s, ptr::null_mut(), false, true) }
 }
-pub(super) unsafe extern "C" fn native_edit_lnum(a: *mut Value) -> i32 {
-    unsafe { tv_get_lnum(a) }
-}
+pub(super) use tv_get_lnum as native_edit_lnum;
 pub(super) unsafe extern "C" fn native_edit_option_part(
     s: *mut *mut u8,
     buf: *mut u8,
@@ -273,13 +264,9 @@ pub(super) unsafe extern "C" fn native_edit_vartabs(s: *mut u8) {
         set_option_direct(OPT_VARTABSTOP, value, OPT_LOCAL, 0);
     }
 }
-pub(super) unsafe extern "C" fn native_edit_undo_clear(b: *mut c_void) {
-    unsafe { u_clearline(b) }
-}
+pub(super) use crate::storage::undo::retired::entry_u_clearline as native_edit_undo_clear;
 /// `emsg_text_too_long()`.
-pub(super) unsafe extern "C" fn native_text_too_long() {
-    unsafe { options::emsg_text_too_long() }
-}
+pub(super) use options::emsg_text_too_long as native_text_too_long;
 
 // Direct helpers for indent_options (previously IndentOptionHost).
 pub(crate) unsafe fn paste_flag() -> i32 {
@@ -310,12 +297,8 @@ pub(crate) use crate::regex::reovim_tabstop_at as native_option_tabstop_at;
 pub(crate) unsafe extern "C" fn native_option_size(p: *const u8, ts: i64, vts: *mut i32) -> i32 {
     unsafe { super::indent_size_ts(p, ts, vts) }
 }
-unsafe extern "C-unwind" fn native_option_line(line: i32) -> *mut u8 {
-    unsafe { ml_get_unwind(line) }
-}
-unsafe extern "C-unwind" fn native_option_buf_line(buf: *mut c_void, line: i32) -> *mut u8 {
-    unsafe { ml_get_buf_unwind(buf, line) }
-}
+use ml_get_buf_unwind as native_option_buf_line;
+use ml_get_unwind as native_option_line;
 pub(crate) unsafe extern "C-unwind" fn native_option_too_long() {
     unsafe {
         emsg((&raw const e_resulting_text_too_long).cast());

@@ -107,7 +107,7 @@ use crate::input::buffer::retired::ResetRedobuff;
 pub(crate) use crate::input::buffer::retired::beep_flush;
 pub(crate) use crate::input::buffer::retired::stuffReadbuff;
 pub(crate) use crate::input::buffer::retired::stuffcharReadbuff;
-use crate::input::buffer::retired::stuffnumReadbuff;
+pub(crate) use crate::input::buffer::retired::stuffnumReadbuff;
 use crate::input::clipboard::set_clipboard;
 pub(crate) use crate::input::edit::retired::entry_beginline as beginline;
 pub(crate) use crate::input::edit::retired::entry_display_dollar as display_dollar;
@@ -127,7 +127,7 @@ use crate::message::retired::msg::msg;
 use crate::message::retired::msg::msg_keep;
 use crate::message::retired::msg::msg_start;
 pub(crate) use crate::message::retired::msg::msgmore;
-use crate::options::option_retired::c_get_equalprg as get_equalprg;
+pub(crate) use crate::options::option_retired::c_get_equalprg as get_equalprg;
 use crate::options::option_retired::c_get_fileformat as get_fileformat;
 use crate::options::option_retired::c_option_set_callback_func as option_set_callback_func;
 use crate::storage::buffer_retired::col_print;
@@ -147,12 +147,12 @@ pub(crate) use crate::storage::memline::native::decl;
 pub(crate) use crate::storage::memline::native::gchar_pos;
 pub(crate) use crate::storage::memline::native::inc;
 use crate::storage::memline::native::ml_append;
-use crate::storage::memline::native::ml_get;
-use crate::storage::memline::native::ml_get_buf_len;
+pub(crate) use crate::storage::memline::native::ml_get;
+pub(crate) use crate::storage::memline::native::ml_get_buf_len;
 use crate::storage::memline::native::ml_get_buf_mut;
 pub(crate) use crate::storage::memline::native::ml_get_len;
-use crate::storage::memline::native::ml_get_pos;
-use crate::storage::memline::native::ml_get_pos_len;
+pub(crate) use crate::storage::memline::native::ml_get_pos;
+pub(crate) use crate::storage::memline::native::ml_get_pos_len;
 use crate::storage::memline::native::ml_replace;
 use crate::storage::memline::native::ml_replace_len;
 use crate::storage::undo::retired::entry_u_clearline as u_clearline;
@@ -161,7 +161,7 @@ pub(crate) use crate::storage::undo::retired::entry_u_save_cursor as u_save_curs
 use crate::text_unicode::entry_vim_strchr as vim_strchr;
 use crate::upcalls_l4_display::reovim_upcall_l4d_em_splice as extmark_splice;
 use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later as redraw_curbuf_later;
-use crate::upcalls_l6_screen::reovim_upcall_l6s_update_screen as update_screen;
+pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_update_screen as update_screen;
 use crate::upcalls_l6_ui::reovim_upcall_l6u_vim_beep as vim_beep;
 use crate::value::cindent::retired::get_c_indent_c as get_c_indent;
 use crate::value::expression::entry_callback_free as callback_free;
@@ -183,7 +183,7 @@ pub(crate) use crate::value::indent::retired::entry_preprocs_left as preprocs_le
 use crate::value::indent::retired::entry_set_indent as set_indent;
 pub(crate) use crate::value::indent::retired::entry_tabstop_fromto as tabstop_fromto;
 use crate::value::indent::retired::entry_use_indentexpr_for_lisp as use_indentexpr_for_lisp;
-use crate::value::mbyte::retired::bomb_size;
+pub(crate) use crate::value::mbyte::retired::bomb_size;
 pub(crate) use crate::value::mbyte::retired::mb_islower;
 pub(crate) use crate::value::mbyte::retired::mb_isupper;
 pub(crate) use crate::value::mbyte::retired::mb_tolower;
@@ -195,12 +195,12 @@ use crate::value::mbyte::retired::utf_eat_space;
 pub(crate) use crate::value::mbyte::retired::utf_head_off;
 use crate::value::mbyte::retired::utf_ptr2CharInfo_impl;
 pub(crate) use crate::value::mbyte::retired::utf_ptr2char;
-use crate::value::mbyte::retired::utf_ptr2len;
+pub(crate) use crate::value::mbyte::retired::utf_ptr2len;
 use crate::value::mbyte::retired::utf8len_tab;
 use crate::value::mbyte::retired::utfc_next_impl;
-use crate::value::mbyte::retired::utfc_ptr2len;
-use crate::value::normal_mode::retired::entry_clearop as clearop;
-use crate::value::normal_mode::retired::entry_clearopbeep as clearopbeep;
+pub(crate) use crate::value::mbyte::retired::utfc_ptr2len;
+pub(crate) use crate::value::normal_mode::retired::entry_clearop as clearop;
+pub(crate) use crate::value::normal_mode::retired::entry_clearopbeep as clearopbeep;
 use crate::value::normal_mode::retired::entry_may_clear_cmdline as may_clear_cmdline;
 pub(crate) use crate::value::normal_mode::retired::entry_prep_redo as prep_redo;
 pub(crate) use crate::value::normal_mode::retired::entry_prep_redo_num2 as prep_redo_num2;
@@ -208,8 +208,8 @@ use crate::value::normal_mode::retired::entry_restore_visual_mode as restore_vis
 pub(crate) use crate::value::normal_mode::retired::entry_unadjust_for_sel as unadjust_for_sel;
 use crate::value::textformat::retired::entry_auto_format as auto_format;
 pub(crate) use crate::value::textformat::retired::entry_has_format_option as has_format_option;
-use crate::value::textformat::retired::entry_op_format as op_format;
-use crate::value::textformat::retired::entry_op_formatexpr as op_formatexpr;
+pub(crate) use crate::value::textformat::retired::entry_op_format as op_format;
+pub(crate) use crate::value::textformat::retired::entry_op_formatexpr as op_formatexpr;
 use crate::value::typval_retired::entry_tv_clear as tv_clear;
 use crate::value::typval_retired::entry_tv_dict_add_nr as tv_dict_add_nr;
 
@@ -505,18 +505,9 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_sw_value_indent(left: bool) ->
     }
 }
 
-pub(crate) unsafe extern "C-unwind" fn reovim_ops_block_prep(
-    oap: *mut c_void,
-    bdp: *mut BlockDef,
-    lnum: i32,
-    is_del: bool,
-) {
-    unsafe { block_prep(oap, bdp, lnum, is_del) };
-}
+pub(crate) use block_prep as reovim_ops_block_prep;
 
-pub(crate) unsafe extern "C-unwind" fn reovim_ops_ptr2len(p: *const u8) -> i32 {
-    unsafe { utfc_ptr2len(p) }
-}
+pub(crate) use utfc_ptr2len as reovim_ops_ptr2len;
 
 pub(crate) unsafe extern "C-unwind" fn reovim_ops_white_right(
     textstart: *mut u8,
@@ -647,9 +638,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_splice_cols(
     };
 }
 
-pub(crate) unsafe extern "C-unwind" fn reovim_ops_line(lnum: i32) -> *mut u8 {
-    unsafe { ml_get(lnum) }
-}
+pub(crate) use ml_get as reovim_ops_line;
 
 pub(crate) unsafe extern "C-unwind" fn reovim_ops_line_mut(lnum: i32) -> *mut u8 {
     unsafe {
@@ -671,13 +660,9 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_splice_pending() -> bool {
     }
 }
 
-pub(crate) unsafe extern "C-unwind" fn reovim_ops_pos_len(pos: *mut Position) -> i32 {
-    unsafe { ml_get_pos_len(pos) }
-}
+pub(crate) use ml_get_pos_len as reovim_ops_pos_len;
 
-pub(crate) unsafe extern "C-unwind" fn reovim_ops_pos_ptr(pos: *mut Position) -> *mut u8 {
-    unsafe { ml_get_pos(pos) }
-}
+pub(crate) use ml_get_pos as reovim_ops_pos_ptr;
 
 pub(crate) unsafe extern "C-unwind" fn reovim_ops_changed_lines_col(
     lnum: i32,
@@ -720,9 +705,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_del_bytes(count: i32) {
     }
 }
 
-pub(crate) unsafe extern "C-unwind" fn reovim_ops_char_len(p: *const u8) -> i32 {
-    unsafe { utf_ptr2len(p) }
-}
+pub(crate) use utf_ptr2len as reovim_ops_char_len;
 
 pub(crate) unsafe extern "C-unwind" fn reovim_ops_ve_state() -> u32 {
     unsafe {
@@ -1022,15 +1005,9 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_has_formatexpr() -> bool {
     }
 }
 
-pub(crate) unsafe extern "C-unwind" fn reovim_ops_op_formatexpr(oap: *mut c_void) {
-    unsafe {
-        op_formatexpr(oap);
-    }
-}
+pub(crate) use op_formatexpr as reovim_ops_op_formatexpr;
 
-pub(crate) unsafe extern "C-unwind" fn reovim_ops_op_format(oap: *mut c_void, keep_cursor: bool) {
-    unsafe { op_format(oap, keep_cursor) };
-}
+pub(crate) use op_format as reovim_ops_op_format;
 
 pub(crate) unsafe extern "C-unwind" fn reovim_ops_fold_create(
     start: *mut Position,
@@ -1084,13 +1061,9 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_fold_delete(
     };
 }
 
-pub(crate) unsafe extern "C-unwind" fn reovim_ops_clearopbeep(oap: *mut c_void) {
-    unsafe { clearopbeep(oap) };
-}
+pub(crate) use clearopbeep as reovim_ops_clearopbeep;
 
-pub(crate) unsafe extern "C-unwind" fn reovim_ops_clearop(oap: *mut c_void) {
-    unsafe { clearop(oap) };
-}
+pub(crate) use clearop as reovim_ops_clearop;
 
 pub(crate) unsafe extern "C-unwind" fn reovim_ops_modifiable() -> bool {
     unsafe {
@@ -1270,9 +1243,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_extmark_splice(
     }
 }
 
-pub(crate) unsafe extern "C-unwind" fn reovim_ops_update_screen() {
-    unsafe { update_screen() };
-}
+pub(crate) use update_screen as reovim_ops_update_screen;
 
 pub(crate) unsafe extern "C-unwind" fn reovim_ops_coladvance_force_ve_all(vcol: i32) {
     unsafe {
@@ -1403,9 +1374,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_buf_no_eol() -> bool {
     }
 }
 
-pub(crate) unsafe extern "C-unwind" fn reovim_ops_bomb_size() -> i32 {
-    unsafe { bomb_size() }
-}
+pub(crate) use bomb_size as reovim_ops_bomb_size;
 
 pub(crate) unsafe extern "C-unwind" fn reovim_ops_pos_info_message(
     l_visual_active: bool,
@@ -1785,9 +1754,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_buf_empty() -> bool {
     }
 }
 
-pub(crate) unsafe extern "C-unwind" fn reovim_ops_op_delete(oap: *mut c_void) -> i32 {
-    unsafe { op_delete(oap) }
-}
+pub(crate) use op_delete as reovim_ops_op_delete;
 
 pub(crate) unsafe extern "C-unwind" fn reovim_ops_coladvance_force_viscol() {
     unsafe {
@@ -2007,9 +1974,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_coladvance(vcol: i32) {
     }
 }
 
-pub(crate) unsafe extern "C-unwind" fn reovim_ops_stuffnum(n: i32) {
-    unsafe { stuffnumReadbuff(n) };
-}
+pub(crate) use stuffnumReadbuff as reovim_ops_stuffnum;
 
 pub(crate) unsafe extern "C-unwind" fn reovim_ops_has_folding(lnum: i32, lastp: *mut i32) -> bool {
     unsafe {
@@ -2024,9 +1989,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_has_folding(lnum: i32, lastp: 
     }
 }
 
-pub(crate) unsafe extern "C-unwind" fn reovim_ops_equalprg() -> *const u8 {
-    unsafe { get_equalprg() }
-}
+pub(crate) use get_equalprg as reovim_ops_equalprg;
 
 pub(crate) unsafe extern "C-unwind" fn reovim_ops_leader_len(
     line: *mut u8,
@@ -2078,9 +2041,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_opfunc_set_ref(copy_id: i32) -
     }
 }
 
-pub(crate) unsafe extern "C-unwind" fn reovim_ops_buf_line_len(buf: *mut c_void, lnum: i32) -> i32 {
-    unsafe { ml_get_buf_len(buf, lnum) }
-}
+pub(crate) use ml_get_buf_len as reovim_ops_buf_line_len;
 
 pub(crate) unsafe extern "C-unwind" fn reovim_ops_vcol_range(
     pos: *mut Position,
