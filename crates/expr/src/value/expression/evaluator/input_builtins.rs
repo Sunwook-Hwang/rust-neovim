@@ -29,10 +29,17 @@ unsafe fn string(tv: *const Value, buf: *mut u8) -> *const u8 {
         if p.is_null() { values().empty() } else { p }
     }
 }
-input_builtin!(f_input,reovim_f_input,(h,args:*mut Value,ret:*mut Value)->(),{unsafe{crate::completion::reovim_get_user_input(args,ret,false,inputsecret_get(),OPTIONS)}});
-input_builtin!(f_inputdialog,reovim_f_inputdialog,(h,args:*mut Value,ret:*mut Value)->(),{unsafe{crate::completion::reovim_get_user_input(args,ret,true,inputsecret_get(),OPTIONS)}});
+input_builtin!(f_input,reovim_f_input,(h,args:*mut Value,ret:*mut Value)->(),{
+    // SAFETY: Caller passes valid Vimscript `args`/`ret` pointers for `input()`.
+    unsafe{crate::completion::reovim_get_user_input(args,ret,false,inputsecret_get(),OPTIONS)}
+});
+input_builtin!(f_inputdialog,reovim_f_inputdialog,(h,args:*mut Value,ret:*mut Value)->(),{
+    // SAFETY: Caller passes valid Vimscript `args`/`ret` pointers for `inputdialog()`.
+    unsafe{crate::completion::reovim_get_user_input(args,ret,true,inputsecret_get(),OPTIONS)}
+});
 input_builtin!(f_inputsecret,reovim_f_inputsecret,(h,args:*mut Value,ret:*mut Value)->(),{
- unsafe{*STARS+=1;inputsecret_set(true);f_input(args,ret);*STARS-=1;inputsecret_set(false);}
+    // SAFETY: Main-thread `STARS` counter and `args`/`ret` are valid for `inputsecret()`.
+    unsafe{*STARS+=1;inputsecret_set(true);f_input(args,ret);*STARS-=1;inputsecret_set(false);}
 });
 input_builtin!(f_inputlist,reovim_f_inputlist,(h,args:*mut Value,ret:*mut Value)->(),{
  unsafe{let _v=values();if (*args).kind!=LIST{(crate::value::typval_retired::reovim_value_string_error)(c"E686: Argument of %s must be a List".as_ptr().cast(),c"inputlist()".as_ptr().cast());return;}
