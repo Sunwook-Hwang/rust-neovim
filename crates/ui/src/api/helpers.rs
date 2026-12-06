@@ -1876,27 +1876,10 @@ pub use reovim_api_api_clear_error as api_clear_error;
 pub use reovim_api_api_free_object as api_free_object;
 pub use reovim_api_api_free_string as api_free_string;
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) unsafe fn dict_set_var(
-    d: *mut VimDict,
-    key: String,
-    value: Object,
-    del: bool,
-    retval: bool,
-    arena: *mut Arena,
-    err: *mut Error,
-) -> Object {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { reovim_api_dict_set_var(d, key, value, del, retval, arena, err) }
-}
+pub(crate) use reovim_api_dict_set_var as dict_set_var;
 
 pub(crate) mod direct {
-    use super::{Arena, String, reovim_api_copy_string};
-
-    pub(crate) unsafe fn copy_string(s: String, arena: *mut Arena) -> String {
-        // SAFETY: Caller passes a valid API string and arena pointer.
-        unsafe { reovim_api_copy_string(s, arena) }
-    }
+    pub(crate) use super::reovim_api_copy_string as copy_string;
 }
 
 #[cfg(test)]

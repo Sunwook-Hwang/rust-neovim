@@ -77,14 +77,7 @@ unsafe fn languages(w: *mut c_void) -> *mut GArray {
     // SAFETY: caller guarantees `w` is a live window pointer.
     unsafe { field(characters::syntax(w), OFF_B_LANGP) }
 }
-unsafe fn word(p: *const u8, w: *mut c_void) -> bool {
-    // SAFETY: caller guarantees `p` is NUL-terminated and `w` is a live window pointer.
-    unsafe { characters::reovim_spell_isword(p, w) }
-}
-unsafe fn word_nmw(p: *const u8, w: *mut c_void) -> bool {
-    // SAFETY: caller guarantees `p` is NUL-terminated and `w` is a live window pointer.
-    unsafe { characters::reovim_spell_isword_nmw(p, w) }
-}
+use characters::{reovim_spell_isword as word, reovim_spell_isword_nmw as word_nmw};
 /// Pure Safe Rust C `strncmp(a, b, n) == 0` on NUL-trimmed byte slices.
 pub fn cstr_prefix_eq(a: &[u8], b: &[u8], n: usize) -> bool {
     let a_prefix = &a[..a.len().min(n)];

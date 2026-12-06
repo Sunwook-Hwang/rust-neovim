@@ -529,15 +529,11 @@ pub(crate) mod host {
         // SAFETY: `CompleteHost` FFI call; caller guarantees valid native editor state and pointers.
         unsafe { crate::paths::native::expand_wildcards(1, &mut name, count, files, 0x02 | 0x20) }
     }
+    pub(crate) use crate::ffi::libc_ext::fclose as close_dictionary;
     pub(crate) use crate::filesystem::reovim_os_fopen as open_dictionary;
-    pub(crate) use crate::spell::incoming::reovim_spell_dump_direct as spell_dump;
-    #[inline]
-    pub(crate) unsafe fn close_dictionary(file: *mut c_void) -> i32 {
-        // SAFETY: `CompleteHost` FFI call; caller guarantees valid native editor state and pointers.
-        unsafe { fclose(file) }
-    }
     pub(crate) use crate::os_time::entry_os_delay as delay;
     pub(crate) use crate::os_time::entry_os_hrtime as clock;
+    pub(crate) use crate::spell::incoming::reovim_spell_dump_direct as spell_dump;
     pub(crate) use crate::spell::incoming::reovim_spell_expand_direct as spelling_completion;
     pub(crate) use crate::spell::incoming::reovim_spell_previous_direct as spell_previous;
     pub(crate) use crate::value::cindent::retired::native_do_c_expr_indent as cindent;
@@ -1623,12 +1619,7 @@ unsafe fn local_function(buffer: *mut c_void, index: usize) -> *mut u8 {
             .cast::<*mut u8>()
     }
 }
-unsafe fn free_callback(callback: *mut Callback) {
-    // SAFETY: Native completion pointers and offsets are valid for the active editor state.
-    unsafe {
-        crate::value::expression::reovim_callback_free(callback);
-    }
-}
+use crate::value::expression::reovim_callback_free as free_callback;
 export!(reovim_clear_cpt_callbacks,(callbacks:*mut *mut Callback,count:i32)->(),{
     if callbacks.is_null() || (*callbacks).is_null() {return;}
     for index in 0..count {free_callback((*callbacks).add(index as usize));}

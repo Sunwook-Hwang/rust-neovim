@@ -1580,11 +1580,7 @@ unsafe fn inspect_cell(grid: i64, row: i64, col: i64, arena: *mut Arena, err: *m
         out
     }
 }
-unsafe fn screenshot(path: String) {
-    unsafe {
-        ui_call_screenshot(path);
-    }
-}
+use ui_call_screenshot as screenshot;
 unsafe fn invalidate_glyphs() {
     unsafe {
         crate::grid::controller::abi::reovim_grid_schar_cache_clear();

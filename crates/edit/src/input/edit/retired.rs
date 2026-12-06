@@ -113,51 +113,23 @@ pub static reovim_edit_native_callbacks: [NativeCallback; 4] = [
 ];
 
 // Globals another host already exposes; the collapsed host fields above read these.
-pub(super) unsafe fn arrow_used() -> *mut bool {
+pub(super) fn arrow_used() -> *mut bool {
     crate::input::buffer::buffer_hf::arrow_used().cast_mut()
 }
-pub(super) unsafe fn no_abbr() -> *const bool {
-    crate::options::host::cmdline_no_abbreviation()
-}
-pub(super) unsafe fn km_startsel() -> *const bool {
-    crate::options::host::keymodel_start()
-}
-pub(super) unsafe fn ins_at_eol() -> *mut bool {
-    crate::value::normal_mode::host::ins_at_eol()
-}
-pub(super) unsafe fn p_sol() -> *const i32 {
-    crate::value::window::host::start_of_line()
-}
-pub(super) unsafe fn did_cursorhold() -> *mut bool {
-    crate::input::os::os_hf::hold_triggered()
-}
-pub(super) unsafe fn test_disable_char_avail() -> *const bool {
-    crate::input::buffer::buffer_hf::disable_available()
-}
-pub(super) unsafe fn reg_recording() -> *const i32 {
-    crate::input::buffer::buffer_hf::recording_register()
-}
-pub(super) unsafe fn p_ch() -> *const i64 {
-    crate::value::window::host::command_height()
-}
-pub(super) unsafe fn force_restart_edit() -> *mut bool {
-    crate::command::ex_docmd_retired::normal_native::force_restart()
-}
-pub(super) unsafe fn p_ari() -> *const i32 {
-    crate::options::host::cmdline_allow_reverse()
-}
-pub(super) unsafe fn cmdwin_type() -> *const i32 {
-    crate::value::window::host::cmdwin_type()
-}
-pub(super) unsafe fn cmdwin_result() -> *mut i32 {
-    crate::value::window::host::cmdwin_result()
-}
-pub(super) unsafe fn edit_submode_extra() -> *mut *mut u8 {
-    crate::input::complete::host::extra_submode()
-}
-pub(super) unsafe fn p_sta() -> *const i32 {
-    crate::value::normal_mode::host::smarttab()
-}
+pub(super) use crate::command::ex_docmd_retired::normal_native::force_restart as force_restart_edit;
+pub(super) use crate::input::buffer::buffer_hf::{
+    disable_available as test_disable_char_avail, recording_register as reg_recording,
+};
+pub(super) use crate::input::complete::host::extra_submode as edit_submode_extra;
+pub(super) use crate::input::os::os_hf::hold_triggered as did_cursorhold;
+pub(super) use crate::options::host::{
+    cmdline_allow_reverse as p_ari, cmdline_no_abbreviation as no_abbr,
+    keymodel_start as km_startsel,
+};
+pub(super) use crate::value::normal_mode::host::{ins_at_eol, smarttab as p_sta};
+pub(super) use crate::value::window::host::{
+    cmdwin_result, cmdwin_type, command_height as p_ch, start_of_line as p_sol,
+};
 
 // C entry points of the retired file.
 macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{

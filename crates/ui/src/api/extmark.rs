@@ -814,11 +814,7 @@ unsafe fn buffer_has_namespace(win: *mut c_void, ns: u32) -> bool {
         !maps::reovim_map_ref(map, ptr::addr_of!(ns).cast(), 4, 0, 4, ptr::null_mut()).is_null()
     }
 }
-unsafe fn changed_window(win: *mut c_void) {
-    unsafe {
-        crate::cursor::viewport::reovim_changed_window_setting(win);
-    }
-}
+use crate::cursor::viewport::reovim_changed_window_setting as changed_window;
 unsafe fn ns_set(ns: i64, opts: *const NamespaceOptions, err: *mut Error) {
     unsafe {
         if !validate_namespace(ns, err) {

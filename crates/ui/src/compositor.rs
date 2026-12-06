@@ -858,10 +858,7 @@ pub unsafe extern "C" fn reovim_ui_comp_syn_init() {
     }
 }
 
-pub(crate) unsafe fn ui_comp_syn_init() {
-    // SAFETY: Native compositor and highlight group storage are live.
-    unsafe { reovim_ui_comp_syn_init() }
-}
+pub(crate) use reovim_ui_comp_syn_init as ui_comp_syn_init;
 
 #[cfg(test)]
 mod tests {

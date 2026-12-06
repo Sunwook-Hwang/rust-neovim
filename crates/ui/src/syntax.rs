@@ -6479,12 +6479,7 @@ mod layout_tests {
 }
 
 pub mod direct {
-    use super::reovim_syn_maybe_enable;
-
-    pub(crate) unsafe fn syn_maybe_enable() {
-        // SAFETY: `syn_maybe_enable` upholds native syntax pointer, GArray, and host lifetime invariants.
-        unsafe { reovim_syn_maybe_enable() }
-    }
+    pub(crate) use super::reovim_syn_maybe_enable as syn_maybe_enable;
 }
 
 #[cfg(test)]

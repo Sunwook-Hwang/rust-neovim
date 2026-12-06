@@ -4183,12 +4183,7 @@ unsafe fn do_pending_operator(cap: *mut c_void, old_col: i32, gui_yank: bool) {
 export!(reovim_do_pending_operator,do_pending_operator,(cap:*mut c_void,old_col:i32,gui_yank:bool) -> ());
 
 pub mod direct {
-    use super::{c_void, reovim_clear_oparg};
-
-    pub unsafe fn clear_oparg(oap: *mut c_void) {
-        // SAFETY: Caller passes a valid live `oparg_T` pointer.
-        unsafe { reovim_clear_oparg(oap) }
-    }
+    pub use super::reovim_clear_oparg as clear_oparg;
 }
 
 #[cfg(test)]

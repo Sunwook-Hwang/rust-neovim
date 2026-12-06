@@ -962,18 +962,7 @@ use crate::autocmd::retired::{
     aupat_get_buflocal_nr, aupat_is_buflocal, aupat_normalize_buflocal_pat, autocmd_delete_id,
     autocmd_register, do_autocmd_event, event_name2nr_str, event_nr2name,
 };
-unsafe fn apply_autocmds_group_direct(
-    event: i32,
-    fname: *mut u8,
-    fname_io: *mut u8,
-    force: bool,
-    group: i32,
-    buf: *mut c_void,
-    eap: *mut c_void,
-    data: *mut Object,
-) -> bool {
-    unsafe { apply_autocmds_group(event, fname, fname_io, force, group, buf, eap, data) }
-}
+use apply_autocmds_group as apply_autocmds_group_direct;
 macro_rules! entry{($symbol:literal,$name:ident,$f:ident,($($arg:ident:$ty:ty),*)->$result:ty)=>{
  /// # Safety
  /// Retains Neovim's `api/autocmd.c` C entry point contract.

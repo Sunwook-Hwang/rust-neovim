@@ -114,10 +114,8 @@ unsafe fn cluster(p: *const u8) -> i32 {
         crate::grapheme::reovim_utfc_ptr2len(p, crate::value::mbyte::retired::utf_composinglike)
     }
 }
+use crate::input::edit::lifecycle::cursor_character as character;
 use crate::value::mbyte::reovim_utf_head_off as head;
-unsafe fn character() -> i32 {
-    unsafe { crate::utf8::reovim_utf_ptr2char(cursor_text()) }
-}
 unsafe fn append(n: i32, p: *mut u8, len: i32) -> i32 {
     // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { memline::reovim_ml_append_current(n, p, len, 0) }

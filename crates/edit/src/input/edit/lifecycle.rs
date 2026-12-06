@@ -14,13 +14,7 @@ pub(crate) use crate::value::normal_mode::reovim_start_selection as selection;
 pub(crate) use crate::value::textformat::retired::entry_auto_format as auto_format;
 pub(crate) use crate::value::textformat::retired::entry_check_auto_format as check_auto_format;
 // Keep the large character-size scratch out of callers on nonvirtual cursor paths.
-#[inline(never)]
-pub(crate) unsafe fn advance(window: *mut core::ffi::c_void, column: i32) -> i32 {
-    unsafe {
-        let mut context = core::mem::MaybeUninit::<super::text::CharacterSizeContext>::uninit();
-        crate::cursor::reovim_coladvance(window, column, context.as_mut_ptr().cast())
-    }
-}
+pub(crate) use crate::cursor::viewport::scroll::advance;
 #[inline]
 pub(crate) unsafe fn cursor_character() -> i32 {
     unsafe { crate::utf8::reovim_utf_ptr2char(cursor_text()) }

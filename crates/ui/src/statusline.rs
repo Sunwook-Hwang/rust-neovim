@@ -170,11 +170,7 @@ pub(crate) mod status_hf {
     pub(crate) fn message_view() -> *mut c_void {
         crate::startup::globals_retired::msg_grid_adj.get().cast()
     }
-    #[inline(always)]
-    pub(crate) unsafe fn global_attribute(group: i32) -> i32 {
-        // SAFETY: `group` is a valid HLF index into the live highlight table.
-        unsafe { retired::reovim_status_global_attribute(group) }
-    }
+    pub(crate) use retired::reovim_status_global_attribute as global_attribute;
     #[inline(always)]
     pub(super) fn builder() -> *mut retired::StatusBuilder {
         retired::builder_ptr()

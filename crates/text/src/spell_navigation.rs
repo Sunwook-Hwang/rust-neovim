@@ -69,14 +69,8 @@ unsafe fn back(base: *const u8, p: *mut u8) -> *mut u8 {
     // SAFETY: `p > base` points within the NUL-terminated UTF-8 line starting at `base`.
     unsafe { p.sub(utf_head_off(base, p.sub(1)) as usize + 1) }
 }
-unsafe fn can_syntax(w: *mut c_void, n: i32, col: i32) -> bool {
-    // SAFETY: `w` is a live window pointer.
-    unsafe { syn_can_spell(w, n, col) }
-}
-unsafe fn decor_column(w: *mut c_void, n: i32, previous: *mut i32, col: i32) -> i32 {
-    // SAFETY: `w` is a live window pointer and `previous` is writable.
-    unsafe { decor_spell_col(w, n, previous, col) }
-}
+use decor_spell_col as decor_column;
+use syn_can_spell as can_syntax;
 unsafe fn needs_cap(w: *mut c_void, n: i32, col: i32) -> bool {
     // SAFETY: `w` is a live window pointer and `n` is a valid 1-based line number.
     unsafe {

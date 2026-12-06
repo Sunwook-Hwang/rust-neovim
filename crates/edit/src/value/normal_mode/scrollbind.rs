@@ -164,9 +164,5 @@ pub(super) unsafe fn do_check_scrollbind(check: bool) {
 export!(reovim_do_check_scrollbind,do_check_scrollbind,(check:bool) -> ());
 
 pub(crate) mod direct {
-    use super::reovim_check_scrollbind;
-
-    pub(crate) unsafe fn check_scrollbind(vertical: i32, horizontal: i32) {
-        unsafe { reovim_check_scrollbind(vertical, horizontal) }
-    }
+    pub(crate) use super::reovim_check_scrollbind as check_scrollbind;
 }

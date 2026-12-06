@@ -45,15 +45,6 @@ pub struct DeleteOptions {
     pub force: bool,
     pub unload: bool,
 }
-unsafe fn lua_createtable(state: *mut c_void, array: i32, record: i32) {
-    unsafe { crate::ffi::luajit::lua_createtable(state.cast(), array, record) }
-}
-unsafe fn lua_pushlstring(state: *mut c_void, text: *const u8, len: usize) {
-    unsafe { crate::ffi::luajit::lua_pushlstring(state.cast(), text, len) }
-}
-unsafe fn lua_rawseti(state: *mut c_void, index: i32, key: i32) {
-    unsafe { crate::ffi::luajit::lua_rawseti(state.cast(), index, key) }
-}
 use super::helpers::{
     reovim_api_find_buffer_by_handle as find, set_exception as error, set_out_of_range as range,
     set_validation as invalid,
@@ -155,7 +146,7 @@ unsafe fn detach(c: u64, id: i32, e: *mut Error) -> bool {
 unsafe fn init_lines(state: *mut c_void, a: *mut Array, size: usize, arena: *mut Arena) {
     unsafe {
         if !state.is_null() {
-            lua_createtable(state, size as i32, 0);
+            crate::ffi::luajit::lua_createtable(state.cast(), size as i32, 0);
         } else {
             *a = helpers::reovim_api_arena_array(arena, size);
         }
@@ -192,7 +183,7 @@ unsafe fn push_replaced_line(state: *mut c_void, s: *const u8, len: usize, first
             crate::text::reovim_text_memsub(p.add(first + 1), b'\n' as _, 0, prefix - first - 1);
             p
         };
-        lua_pushlstring(state, tmp, len);
+        crate::ffi::luajit::lua_pushlstring(state.cast(), tmp, len);
         if len > 4096 {
             allocation::reovim_xfree(tmp.cast());
         }
@@ -228,9 +219,9 @@ unsafe fn push_line(
             if first < len {
                 push_replaced_line(state, s, len, first);
             } else {
-                lua_pushlstring(state, s, len);
+                crate::ffi::luajit::lua_pushlstring(state.cast(), s, len);
             }
-            lua_rawseti(state, -2, idx + 1);
+            crate::ffi::luajit::lua_rawseti(state.cast(), -2, idx + 1);
         } else {
             let mut text = helpers::empty_string();
             if len > 0 {

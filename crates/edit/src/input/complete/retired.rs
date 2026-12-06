@@ -798,10 +798,7 @@ pub mod host_retired {
     pub fn spell_offset() -> usize {
         1036
     }
-    #[inline(always)]
-    pub unsafe fn read_dictionary(a0: *mut u8, a1: i32, a2: *mut c_void) -> bool {
-        unsafe { vim_fgets(a0, a1, a2) }
-    }
+    pub(crate) use crate::fileio::retired::c_vim_fgets as read_dictionary;
     #[inline(always)]
     pub fn timeout_option() -> *const i64 {
         crate::startup::globals_retired::p_cto
@@ -937,17 +934,7 @@ pub mod host_retired {
     pub fn buffer_filename_offset() -> usize {
         160
     }
-    #[inline(always)]
-    pub unsafe fn find_tags(
-        a0: *mut u8,
-        a1: *mut i32,
-        a2: *mut *mut *mut u8,
-        a3: i32,
-        a4: i32,
-        a5: *mut u8,
-    ) -> i32 {
-        unsafe { super::find_tags(a0, a1, a2, a3, a4, a5) }
-    }
+    pub(crate) use crate::upcalls_features::reovim_upcall_feat_tag_find_tags as find_tags;
     #[inline(always)]
     pub fn command_expansion() -> *mut c_void {
         compl_xp.get().cast()

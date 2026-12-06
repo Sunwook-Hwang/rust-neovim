@@ -210,8 +210,4 @@ pub mod controller;
 pub mod retired;
 pub mod tui;
 
-pub(crate) unsafe fn line_flush() {
-    unsafe {
-        controller::abi::reovim_grid_grid_line_flush();
-    }
-}
+pub(crate) use controller::abi::reovim_grid_grid_line_flush as line_flush;

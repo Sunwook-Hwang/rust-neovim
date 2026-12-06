@@ -238,18 +238,7 @@ unsafe fn message(kind: i32, fname: *const u8, lnum: i32, text: *const u8, count
         }
     }
 }
-unsafe fn store(
-    spin: *mut c_void,
-    word: *mut u8,
-    flags: i32,
-    region: i32,
-    pfxlist: *const u8,
-    need_affix: bool,
-) -> i32 {
-    unsafe {
-        wordtree::reovim_spell_tree_store_word(spin, word, flags, region, pfxlist, need_affix)
-    }
-}
+use wordtree::reovim_spell_tree_store_word as store;
 /// `xstrlcpy(dst, src, MAXWLEN)`.
 unsafe fn lcpy(dst: *mut u8, src: *const u8) {
     unsafe {

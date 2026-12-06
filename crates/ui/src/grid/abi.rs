@@ -277,9 +277,5 @@ pub unsafe extern "C" fn reovim_grid_grid_free_all_mem() {
 }
 
 pub(crate) mod direct {
-    use super::reovim_grid_schar_get_adv;
-
-    pub(crate) unsafe fn schar_get_adv(buf_out: *mut *mut u8, sc: u32) -> usize {
-        unsafe { reovim_grid_schar_get_adv(buf_out, sc) }
-    }
+    pub(crate) use super::reovim_grid_schar_get_adv as schar_get_adv;
 }

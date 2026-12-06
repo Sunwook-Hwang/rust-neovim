@@ -84,12 +84,7 @@ pub(crate) unsafe fn case_equal(a: *const u8, b: *const u8, n: usize) -> bool {
         ) == 0
     }
 }
-unsafe fn append(n: i32, p: *mut u8) {
-    // SAFETY: Caller passes valid line number and NUL-terminated buffer.
-    unsafe {
-        ml_append_current(n, p);
-    }
-}
+use ml_append_current as append;
 unsafe fn format(parts: &[*const u8]) {
     unsafe {
         language::join(iobuff_ptr(), IOSIZE, parts);

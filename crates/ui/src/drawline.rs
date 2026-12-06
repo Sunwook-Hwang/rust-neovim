@@ -226,7 +226,7 @@ fn ascii_digit(cell: u32) -> bool {
 fn ascii_cell(c: u8) -> u32 {
     u32::from_ne_bytes([c, 0, 0, 0])
 }
-unsafe fn advance_color(line: *mut LineVars, column: i32) {
+pub(crate) unsafe fn advance_color(line: *mut LineVars, column: i32) {
     unsafe {
         if !(*line).color_columns.is_null() {
             while *(*line).color_columns >= 0 && column > *(*line).color_columns {
@@ -290,7 +290,7 @@ unsafe fn put_character(
         cells
     }
 }
-unsafe fn fill_column(line: *mut LineVars, cell: u32, width: i32, attr: i32) {
+pub(crate) unsafe fn fill_column(line: *mut LineVars, cell: u32, width: i32, attr: i32) {
     unsafe {
         for _ in 0..width {
             *retired::linebuf_char().add((*line).offset as usize) = cell;
@@ -384,11 +384,7 @@ pub(crate) unsafe fn reovim_get_extra_buf(size: usize) -> *mut u8 {
         *retired::extra_buf.get()
     }
 }
-pub(crate) unsafe fn reovim_advance_color_col(line: *mut LineVars, column: i32) {
-    unsafe {
-        advance_color(line, column);
-    }
-}
+pub(crate) use advance_color as reovim_advance_color_col;
 pub(crate) unsafe fn reovim_margin_columns_win(win: *mut c_void, left: *mut i32, right: *mut i32) {
     unsafe {
         let offset = column_offset(win);
@@ -479,11 +475,7 @@ pub(crate) unsafe fn reovim_draw_col_buf(
         }
     }
 }
-pub(crate) unsafe fn reovim_draw_col_fill(line: *mut LineVars, cell: u32, width: i32, attr: i32) {
-    unsafe {
-        fill_column(line, cell, width, attr);
-    }
-}
+pub(crate) use fill_column as reovim_draw_col_fill;
 #[allow(clippy::too_many_arguments)]
 pub(crate) unsafe fn reovim_fill_foldcolumn(
     win: *mut c_void,

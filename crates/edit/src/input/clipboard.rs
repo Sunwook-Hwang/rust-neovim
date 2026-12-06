@@ -9,12 +9,6 @@ use crate::{
 };
 use core::{ffi::CStr, ptr};
 use reovim_base::SyncCell;
-// passb-adapter:eval_has_provider
-#[inline]
-unsafe fn eval_has_provider(name: *const core::ffi::c_char, fast: bool) -> bool {
-    unsafe { dn_eval_has_provider(name as _, fast as _) as _ }
-}
-
 // passb-adapter:eval_call_provider
 #[inline]
 unsafe fn eval_call_provider(
@@ -41,7 +35,8 @@ use crate::message::reovim_msg as msg;
 use crate::message::reovim_redirecting as redirecting;
 
 unsafe fn clipboard_available() -> bool {
-    unsafe { eval_has_provider(c"clipboard".as_ptr(), false) }
+    // SAFETY: NUL-terminated provider name; called on main editor thread.
+    unsafe { dn_eval_has_provider(c"clipboard".as_ptr().cast(), false) }
 }
 unsafe fn clipboard_message(kind: i32) {
     unsafe {
