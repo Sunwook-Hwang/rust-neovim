@@ -415,8 +415,9 @@ unsafe fn ignorecase_opt(pat: *mut u8, ic_in: i32, scs: i32) -> i32 {
 }
 export_abi!(reovim_ignorecase_opt,ignorecase_opt,(pat:*mut u8,ic_in:i32,scs:i32) -> i32);
 unsafe fn first_submatch(rp: *mut crate::regex::MultiMatch) -> i32 {
-    // SAFETY: Caller passes a valid `MultiMatch` pointer with initialized submatch arrays.
-    first_submatch_ref(unsafe { &*rp })
+    // SAFETY: Caller guarantees `rp` points to an initialized `MultiMatch` for this call.
+    let mm = unsafe { &*rp };
+    first_submatch_ref(mm)
 }
 export!(reovim_first_submatch,first_submatch,(rp:*mut crate::regex::MultiMatch) -> i32);
 unsafe fn check_prevcol(line: *mut u8, col: i32, ch: i32, prev: *mut i32) -> bool {
