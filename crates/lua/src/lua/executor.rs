@@ -1073,6 +1073,19 @@ mod embedded_stdlib {
     include!(concat!(env!("OUT_DIR"), "/embedded_stdlib.rs"));
 }
 
+/// Pure Safe Rust relative-path resolver for embedded Lua stdlib files under `$VIMRUNTIME`.
+pub fn embedded_stdlib_rel_path<'a>(vimruntime: &str, path: &'a str) -> Option<&'a str> {
+    let rt_str = vimruntime.trim_end_matches('/');
+    if rt_str.is_empty() || !path.starts_with(rt_str) {
+        return None;
+    }
+    let rest = &path[rt_str.len()..];
+    if !rest.starts_with('/') {
+        return None;
+    }
+    Some(rest.trim_start_matches('/'))
+}
+
 unsafe fn try_load_embedded_stdlib(state: *mut State, path_bytes: &[u8]) -> bool {
     // SAFETY: Caller supplies a live Lua state and valid path bytes.
     unsafe {
@@ -1094,15 +1107,9 @@ unsafe fn try_load_embedded_stdlib(state: *mut State, path_bytes: &[u8]) -> bool
         let Ok(rt_raw) = std::ffi::CStr::from_ptr(rt_ptr.cast()).to_str() else {
             return false;
         };
-        let rt_str = rt_raw.trim_end_matches('/');
-        if rt_str.is_empty() || !path_str.starts_with(rt_str) {
+        let Some(rel) = embedded_stdlib_rel_path(rt_raw, path_str) else {
             return false;
-        }
-        let rest = &path_str[rt_str.len()..];
-        if !rest.starts_with('/') {
-            return false;
-        }
-        let rel = rest.trim_start_matches('/');
+        };
         let Ok(idx) = embedded_stdlib::EMBEDDED_STDLIB.binary_search_by_key(&rel, |e| e.rel_path)
         else {
             return false;

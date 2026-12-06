@@ -30,7 +30,10 @@ export!(reovim_regex_free_scratch,()->(),r,{
 });
 export!(reovim_regex_cpo_flags,()->(),r,{
     let cpo: *mut u8 = *crate::upcalls::reovim_upcall_l3_regex_p_cpo_ptr();
-    *super::reg_cpo_lit()=i32::from(!super::strchr(cpo,i32::from(b'l')).is_null());
+    *super::reg_cpo_lit() = i32::from(
+        !cpo.is_null()
+            && super::cpo_has_literal_backslash(core::ffi::CStr::from_ptr(cpo.cast()).to_bytes()),
+    );
 });
 export!(reovim_regex_multiline,(prog:*const Prog)->i32,_r,{((*prog).flags&4)as i32});
 export!(reovim_regex_breakcheck,()->(),r,{super::reg_breakcheck()});

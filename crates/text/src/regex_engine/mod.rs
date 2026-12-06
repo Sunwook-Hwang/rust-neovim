@@ -31,7 +31,7 @@ use reovim_base::{
     allocation,
     garray::{self, GArray},
     grapheme,
-    libc_ext::{atoi, malloc, strchr, strncmp, strnlen, strtol},
+    libc_ext::{malloc, strnlen},
     text, text_unicode, unicode, utf8,
 };
 
@@ -907,10 +907,25 @@ unsafe fn duplicate(s: *const u8, n: usize) -> *mut u8 {
         p
     }
 }
+/// Pure Safe Rust C `strncmp(a, b, n)` on NUL-trimmed byte slices (`-1` / `0` / `1`).
+pub fn cstr_strncmp_bytes(a: &[u8], b: &[u8], n: usize) -> i32 {
+    let left = &a[..a.len().min(n)];
+    let right = &b[..b.len().min(n)];
+    match left.cmp(right) {
+        core::cmp::Ordering::Less => -1,
+        core::cmp::Ordering::Equal => 0,
+        core::cmp::Ordering::Greater => 1,
+    }
+}
+
 #[inline]
 unsafe fn compare_bytes(a: *const u8, b: *const u8, n: usize) -> i32 {
-    // SAFETY: Caller guarantees `a` and `b` are readable up to NUL or `n` bytes.
-    unsafe { strncmp(a.cast(), b.cast(), n) }
+    // SAFETY: Caller guarantees `a` and `b` are valid NUL-terminated strings.
+    unsafe {
+        let left = core::ffi::CStr::from_ptr(a.cast()).to_bytes();
+        let right = core::ffi::CStr::from_ptr(b.cast()).to_bytes();
+        cstr_strncmp_bytes(left, right, n)
+    }
 }
 
 #[inline]
@@ -2674,6 +2689,91 @@ unsafe fn tabstop_set(var: *mut u8, array: *mut *mut i32) -> bool {
         )
     }
 }
+/// Pure Safe Rust base-10 `strtol` parser returning `(value, bytes_consumed)`.
+pub fn parse_c_strtol10_bytes(bytes: &[u8]) -> (i64, usize) {
+    let mut i = 0usize;
+    while i < bytes.len() && matches!(bytes[i], b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c) {
+        i += 1;
+    }
+    let sign_idx = i;
+    let neg = match bytes.get(i).copied() {
+        Some(b'-') => {
+            i += 1;
+            true
+        }
+        Some(b'+') => {
+            i += 1;
+            false
+        }
+        _ => false,
+    };
+    let digits_start = i;
+    let mut acc: i64 = 0;
+    while i < bytes.len() && bytes[i].is_ascii_digit() {
+        let d = i64::from(bytes[i] - b'0');
+        acc = if neg {
+            acc.saturating_mul(10).saturating_sub(d)
+        } else {
+            acc.saturating_mul(10).saturating_add(d)
+        };
+        i += 1;
+    }
+    if i == digits_start {
+        let _ = sign_idx;
+        return (0, 0);
+    }
+    (acc, i)
+}
+
+/// Diagnostic error from parsing Vim's `'vartabstop'` / `'varsofttabstop'` option string.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TabstopParseError {
+    /// `E487: Argument must be positive`
+    MustBePositive,
+    /// `E475: Invalid argument: %s` starting at the given byte offset in the input spec.
+    InvalidAt(usize),
+}
+
+/// Pure Safe Rust parser for Vim's `'vartabstop'` / `'varsofttabstop'` comma-separated list.
+pub fn parse_tabstop_spec_bytes(spec: &[u8]) -> Result<Option<Vec<i32>>, TabstopParseError> {
+    if spec.is_empty() || spec == b"0" {
+        return Ok(None);
+    }
+    for (idx, &b) in spec.iter().enumerate() {
+        if idx == 0 || spec[idx - 1] == b',' {
+            let (val, consumed) = parse_c_strtol10_bytes(&spec[idx..]);
+            if val <= 0 {
+                if consumed > 0 {
+                    return Err(TabstopParseError::MustBePositive);
+                }
+                return Err(TabstopParseError::InvalidAt(idx));
+            }
+        }
+        if !b.is_ascii_digit() {
+            if b == b',' && idx > 0 && spec[idx - 1] != b',' && idx + 1 < spec.len() {
+                continue;
+            }
+            return Err(TabstopParseError::InvalidAt(0));
+        }
+    }
+    let mut values = Vec::new();
+    let mut start = 0usize;
+    while start < spec.len() {
+        let end = spec[start..]
+            .iter()
+            .position(|&b| b == b',')
+            .map_or(spec.len(), |off| start + off);
+        let (val, _) = parse_c_strtol10_bytes(&spec[start..end]);
+        let n = val as i32;
+        if n <= 0 || n > 9999 {
+            return Err(TabstopParseError::InvalidAt(start));
+        }
+        values.push(n);
+        start = if end < spec.len() { end + 1 } else { end };
+    }
+    Ok(Some(values))
+}
+
 unsafe fn tabstop_set_with(
     var: *mut u8,
     array: *mut *mut i32,
@@ -2682,56 +2782,32 @@ unsafe fn tabstop_set_with(
 ) -> bool {
     // SAFETY: Caller upholds the regex engine pointer and lifetime invariants.
     unsafe {
-        if *var == 0 || (*var == b'0' && *var.add(1) == 0) {
-            *array = ptr::null_mut();
-            return true;
-        }
-        let mut count = 1usize;
-        let mut p = var;
-        while *p != 0 {
-            if p == var || *p.sub(1) == b',' {
-                let mut end = ptr::null_mut();
-                if strtol(p, &mut end, 10) <= 0 {
-                    if end != p {
-                        message(c"E487: Argument must be positive".as_ptr().cast())
-                    } else {
-                        message_arg(c"E475: Invalid argument: %s".as_ptr().cast(), p)
-                    }
-                    return false;
-                }
-            }
-            if !(*p).is_ascii_digit() {
-                if *p == b',' && p > var && *p.sub(1) != b',' && *p.add(1) != 0 {
-                    count += 1
-                } else {
-                    message_arg(c"E475: Invalid argument: %s".as_ptr().cast(), var);
-                    return false;
-                }
-            }
-            p = p.add(1);
-        }
-        *array = malloc((count + 1) * size_of::<i32>()).cast();
-        **array = count as i32;
-        p = var;
-        let mut i = 1;
-        while *p != 0 {
-            let n = atoi(p);
-            if n <= 0 || n > 9999 {
-                message_arg(c"E475: Invalid argument: %s".as_ptr().cast(), p);
-                free((*array).cast());
+        let spec = core::ffi::CStr::from_ptr(var.cast()).to_bytes();
+        match parse_tabstop_spec_bytes(spec) {
+            Ok(None) => {
                 *array = ptr::null_mut();
-                return false;
+                true
             }
-            *(*array).add(i) = n;
-            i += 1;
-            while *p != 0 && *p != b',' {
-                p = p.add(1)
+            Ok(Some(values)) => {
+                let count = values.len();
+                let buf = malloc((count + 1) * size_of::<i32>()).cast::<i32>();
+                *buf = count as i32;
+                ptr::copy_nonoverlapping(values.as_ptr(), buf.add(1), count);
+                *array = buf;
+                true
             }
-            if *p != 0 {
-                p = p.add(1)
+            Err(TabstopParseError::MustBePositive) => {
+                message(c"E487: Argument must be positive".as_ptr().cast());
+                false
+            }
+            Err(TabstopParseError::InvalidAt(offset)) => {
+                message_arg(
+                    c"E475: Invalid argument: %s".as_ptr().cast(),
+                    var.add(offset),
+                );
+                false
             }
         }
-        true
     }
 }
 fn tabstop_at_slice(col: i32, ts: i64, vts: &[i32], left: bool) -> i32 {
@@ -2990,6 +3066,39 @@ mod indent_host_tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn safe_cstr_cpo_and_tabstop_helpers() {
+        assert_eq!(cstr_strncmp_bytes(b"abcdef", b"abcxyz", 3), 0);
+        assert_eq!(cstr_strncmp_bytes(b"abcdef", b"abcxyz", 4), -1);
+        assert_eq!(cstr_strncmp_bytes(b"abcxyz", b"abcdef", 4), 1);
+        assert_eq!(cstr_strncmp_bytes(b"ab", b"abc", 5), -1);
+        assert_eq!(cstr_strncmp_bytes(b"ab", b"ab", 5), 0);
+
+        assert!(cpo_has_literal_backslash(b"aABceFs_l"));
+        assert!(!cpo_has_literal_backslash(b"aABceFs_"));
+        assert!(!cpo_has_literal_backslash(b""));
+
+        assert_eq!(parse_c_strtol10_bytes(b"  -42abc"), (-42, 5));
+        assert_eq!(parse_c_strtol10_bytes(b"+17"), (17, 3));
+        assert_eq!(parse_c_strtol10_bytes(b"xyz"), (0, 0));
+        assert_eq!(parse_c_strtol10_bytes(b"-"), (0, 0));
+
+        assert_eq!(parse_tabstop_spec_bytes(b""), Ok(None));
+        assert_eq!(parse_tabstop_spec_bytes(b"0"), Ok(None));
+        assert_eq!(
+            parse_tabstop_spec_bytes(b"4,8,12"),
+            Ok(Some(vec![4, 8, 12]))
+        );
+        assert_eq!(
+            parse_tabstop_spec_bytes(b"-1"),
+            Err(TabstopParseError::MustBePositive)
+        );
+        assert_eq!(
+            parse_tabstop_spec_bytes(b"1,,2"),
+            Err(TabstopParseError::InvalidAt(2))
+        );
     }
 }
 
@@ -4075,11 +4184,17 @@ unsafe fn report_re_switch(pattern: *const u8) {
         }
     }
 }
+/// Pure Safe Rust check for whether `'cpoptions'` includes `'l'` (literal backslash in `[]`).
+pub fn cpo_has_literal_backslash(cpo: &[u8]) -> bool {
+    cpo.contains(&b'l')
+}
+
 unsafe fn cpo_literal() -> bool {
     // SAFETY: the editor thread owns the live NUL-terminated option string.
     unsafe {
         let cpo = *crate::upcalls::reovim_upcall_l3_regex_p_cpo_ptr();
-        !cpo.is_null() && !strchr(cpo, i32::from(b'l')).is_null()
+        !cpo.is_null()
+            && cpo_has_literal_backslash(core::ffi::CStr::from_ptr(cpo.cast()).to_bytes())
     }
 }
 
