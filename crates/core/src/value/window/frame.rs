@@ -2,8 +2,8 @@
 use super::*;
 use reovim_base::SyncCell;
 use reovim_base::typed_refs::{
-    FrameLayout, FrameRef, LiveFrame, LiveTabpageMut, LiveWindowMut, TabpageIter, TabpageRef,
-    WindowIter, WindowRef,
+    FrameLayout, FrameRef, LiveFrame, LiveTabpageMut, LiveWindow, LiveWindowMut, TabpageIter,
+    TabpageRef, WindowIter, WindowRef,
 };
 /// Pure Safe Rust calculation of available rows for window frames.
 #[inline]
@@ -858,66 +858,79 @@ export!(reovim_win_remove,win_remove,(wp:*mut c_void,tp:*mut c_void)->());
 unsafe fn frame_flatten(fr: *mut c_void) {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
-        if !load::<*mut c_void>(fr, crate::value::window::FRAME_NEXT).is_null()
-            || !load::<*mut c_void>(fr, super::FRAME_PREV).is_null()
-        {
+        let Some(live_fr) = LiveFrame::from_raw(fr) else {
+            return;
+        };
+        if live_fr.next().is_some() || live_fr.prev().is_some() {
             return;
         }
-        let parent = load::<*mut c_void>(fr, crate::value::window::FRAME_PARENT);
-        let child = load::<*mut c_void>(fr, crate::value::window::FRAME_CHILD);
-        let wp = load::<*mut c_void>(fr, crate::value::window::FRAME_WIN);
-        *field::<u8>(parent, crate::value::window::FRAME_LAYOUT) =
-            load(fr, crate::value::window::FRAME_LAYOUT);
-        *field::<*mut c_void>(parent, crate::value::window::FRAME_CHILD) = child;
-        let mut node = child;
-        while !node.is_null() {
-            *field::<*mut c_void>(node, crate::value::window::FRAME_PARENT) = parent;
-            node = load(node, crate::value::window::FRAME_NEXT)
+        let Some(parent_live) = live_fr.parent() else {
+            return;
+        };
+        let parent_ref = parent_live.raw();
+        let mut parent = parent_ref.as_live_mut();
+        let child_ref = live_fr.child().map(LiveFrame::raw);
+        let wp_ref = live_fr.win().map(LiveWindow::raw);
+        if let Some(layout) = live_fr.layout() {
+            parent.set_layout(layout);
         }
-        *field::<*mut c_void>(parent, crate::value::window::FRAME_WIN) = wp;
-        if !wp.is_null() {
-            *field::<*mut c_void>(wp, crate::value::window::WIN_FRAME) = parent
+        parent.set_child(child_ref);
+        let mut node = child_ref;
+        while let Some(n_ref) = node {
+            let mut n = n_ref.as_live_mut();
+            n.set_parent(Some(parent_ref));
+            node = n.as_ref().next().map(LiveFrame::raw);
         }
-        if load::<*mut c_void>(*super::host::topframe(), crate::value::window::FRAME_CHILD) == fr {
-            *field::<*mut c_void>(*super::host::topframe(), crate::value::window::FRAME_CHILD) =
-                parent
+        parent.set_win(wp_ref);
+        if let Some(mut wp) = wp_ref.map(|r| r.as_live_mut()) {
+            wp.set_frame(Some(parent_ref));
+        }
+        if let Some(mut top) =
+            reovim_base::typed_refs::LiveFrameMut::from_raw(*super::host::topframe())
+            && top.as_ref().child().map(LiveFrame::raw) == Some(live_fr.raw())
+        {
+            top.set_child(Some(parent_ref));
         }
         crate::allocation::xfree(fr);
-        let grand = load::<*mut c_void>(parent, crate::value::window::FRAME_PARENT);
-        if !grand.is_null()
-            && load::<u8>(grand, crate::value::window::FRAME_LAYOUT)
-                == load::<u8>(parent, crate::value::window::FRAME_LAYOUT)
-        {
-            let children = load::<*mut c_void>(parent, crate::value::window::FRAME_CHILD);
-            if load::<*mut c_void>(grand, crate::value::window::FRAME_CHILD) == parent {
-                *field::<*mut c_void>(grand, crate::value::window::FRAME_CHILD) = children
+        let Some(grand_live) = parent.as_ref().parent() else {
+            return;
+        };
+        if grand_live.layout_raw() == parent.as_ref().layout_raw() {
+            let grand_ref = grand_live.raw();
+            let mut grand = grand_ref.as_live_mut();
+            let children_ref = parent.as_ref().child().map(LiveFrame::raw);
+            if grand.as_ref().child().map(LiveFrame::raw) == Some(parent_ref) {
+                grand.set_child(children_ref);
             }
-            let prev = load::<*mut c_void>(parent, super::FRAME_PREV);
-            let next = load::<*mut c_void>(parent, crate::value::window::FRAME_NEXT);
-            *field::<*mut c_void>(children, super::FRAME_PREV) = prev;
-            if !prev.is_null() {
-                *field::<*mut c_void>(prev, crate::value::window::FRAME_NEXT) = children
+            let prev_ref = parent.as_ref().prev().map(LiveFrame::raw);
+            let next_ref = parent.as_ref().next().map(LiveFrame::raw);
+            if let Some(mut children) = children_ref.map(|r| r.as_live_mut()) {
+                children.set_prev(prev_ref);
             }
-            node = children;
-            loop {
-                *field::<*mut c_void>(node, crate::value::window::FRAME_PARENT) = grand;
-                let sibling = load::<*mut c_void>(node, crate::value::window::FRAME_NEXT);
-                if sibling.is_null() {
-                    *field::<*mut c_void>(node, crate::value::window::FRAME_NEXT) = next;
-                    if !next.is_null() {
-                        *field::<*mut c_void>(next, super::FRAME_PREV) = node
+            if let Some(mut prev) = prev_ref.map(|r| r.as_live_mut()) {
+                prev.set_next(children_ref);
+            }
+            let mut cur = children_ref;
+            while let Some(n_ref) = cur {
+                let mut n = n_ref.as_live_mut();
+                n.set_parent(Some(grand_ref));
+                let sibling = n.as_ref().next().map(LiveFrame::raw);
+                if sibling.is_none() {
+                    n.set_next(next_ref);
+                    if let Some(mut next) = next_ref.map(|r| r.as_live_mut()) {
+                        next.set_prev(Some(n_ref));
                     }
                     break;
                 }
-                node = sibling
+                cur = sibling;
             }
-            if load::<*mut c_void>(*super::host::topframe(), crate::value::window::FRAME_CHILD)
-                == parent
+            if let Some(mut top) =
+                reovim_base::typed_refs::LiveFrameMut::from_raw(*super::host::topframe())
+                && top.as_ref().child().map(LiveFrame::raw) == Some(parent_ref)
             {
-                *field::<*mut c_void>(*super::host::topframe(), crate::value::window::FRAME_CHILD) =
-                    grand
+                top.set_child(Some(grand_ref));
             }
-            crate::allocation::xfree(parent);
+            crate::allocation::xfree(parent_ref.as_ptr());
         }
     }
 }
@@ -2492,31 +2505,33 @@ export!(reovim_buf_jump_open_tab,buf_jump_open_tab,(buffer:*mut c_void)->*mut c_
 unsafe fn tabpage_check_windows(old: *mut c_void) {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
-        let mut window = load::<*mut c_void>(old, crate::value::window::TAB_FIRST);
-        while !window.is_null() {
-            let next = load::<*mut c_void>(window, crate::value::window::WIN_NEXT);
-            if load::<bool>(window, crate::value::window::WIN_FLOATING) {
-                if load::<bool>(window, super::WIN_EXTERNAL) {
-                    win_remove(window, old);
-                    win_append(lastwin_nofloating(ptr::null_mut()), window, ptr::null_mut());
+        let mut window = reovim_base::typed_refs::LiveTabpage::from_raw(old)
+            .and_then(|tp| tp.first_win())
+            .map(LiveWindow::raw);
+        while let Some(w_ref) = window {
+            let live_w = w_ref.as_live();
+            let next = live_w.next().map(LiveWindow::raw);
+            let w_ptr = w_ref.as_ptr();
+            if live_w.is_floating() {
+                if load::<bool>(w_ptr, super::WIN_EXTERNAL) {
+                    win_remove(w_ptr, old);
+                    win_append(lastwin_nofloating(ptr::null_mut()), w_ptr, ptr::null_mut());
                 } else {
                     super::host::remove_grid(
-                        field::<u8>(window, crate::value::window::WIN_GRID).cast(),
+                        field::<u8>(w_ptr, crate::value::window::WIN_GRID).cast(),
                     );
                 }
             }
-            *field::<bool>(window, super::WIN_POS_CHANGED) = true;
+            *field::<bool>(w_ptr, super::WIN_POS_CHANGED) = true;
             window = next;
         }
-        window = *super::host::first_win();
-        while !window.is_null() {
-            if load::<bool>(window, crate::value::window::WIN_FLOATING)
-                && !load::<bool>(window, super::WIN_EXTERNAL)
-            {
-                configure_float_copy(window, field(window, crate::value::window::WIN_CONFIG));
+        for w_ref in WindowIter::from_raw(*super::host::first_win()) {
+            let live_w = w_ref.as_live();
+            let w_ptr = w_ref.as_ptr();
+            if live_w.is_floating() && !load::<bool>(w_ptr, super::WIN_EXTERNAL) {
+                configure_float_copy(w_ptr, field(w_ptr, crate::value::window::WIN_CONFIG));
             }
-            *field::<bool>(window, super::WIN_POS_CHANGED) = true;
-            window = load(window, crate::value::window::WIN_NEXT);
+            *field::<bool>(w_ptr, super::WIN_POS_CHANGED) = true;
         }
     }
 }
