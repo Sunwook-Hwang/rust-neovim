@@ -663,6 +663,128 @@ pub mod buf {
         FieldOffset::new(window::BUFFER_UPDATE_CHANNELS_SIZE);
     pub const USER_COMMANDS: FieldOffset<BufferTag, c_void> =
         FieldOffset::new(window::BUFFER_USER_COMMANDS);
+
+    // Wave 2B `buf_T` descriptors (1:1 verified against `spec/buffer_defs.h`).
+    /// `offsetof(buf_T, b_ffname)` (`char *`)
+    pub const FULL_NAME: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(160);
+    /// `offsetof(buf_T, b_changed_invalid)` (`bool`)
+    pub const CHANGED_INVALID: FieldOffset<BufferTag, bool> = FieldOffset::new(212);
+    /// `offsetof(buf_T, changedtick_di.di_tv.vval.v_number)` (`varnumber_T` / `i64`)
+    pub const CHANGEDTICK: FieldOffset<BufferTag, i64> = FieldOffset::new(224);
+    /// `offsetof(buf_T, b_mod_set)` (`bool`)
+    pub const MOD_SET: FieldOffset<BufferTag, bool> = FieldOffset::new(273);
+    /// `offsetof(buf_T, b_mod_top)` (`linenr_T` / `i32`)
+    pub const MOD_TOP: FieldOffset<BufferTag, i32> = FieldOffset::new(276);
+    /// `offsetof(buf_T, b_mod_bot)` (`linenr_T` / `i32`)
+    pub const MOD_BOT: FieldOffset<BufferTag, i32> = FieldOffset::new(280);
+    /// `offsetof(buf_T, b_mod_xlines)` (`linenr_T` / `i32`)
+    pub const MOD_XLINES: FieldOffset<BufferTag, i32> = FieldOffset::new(284);
+    /// `offsetof(buf_T, b_mod_tick_syn)` (`disptick_T` / `u64`)
+    pub const MOD_TICK_SYN: FieldOffset<BufferTag, u64> = FieldOffset::new(312);
+    /// `offsetof(buf_T, b_mod_tick_decor)` (`disptick_T` / `u64`)
+    pub const MOD_TICK_DECOR: FieldOffset<BufferTag, u64> = FieldOffset::new(320);
+    /// `offsetof(buf_T, b_visual)` (`visualinfo_T`)
+    pub const VISUAL: FieldOffset<BufferTag, c_void> = FieldOffset::new(1424);
+    /// `offsetof(buf_T, b_visual.vi_curswant)` (`colnr_T` / `i32`)
+    pub const VISUAL_CURSWANT: FieldOffset<BufferTag, i32> = FieldOffset::new(1452);
+    /// `offsetof(buf_T, b_new_change)` (`bool`)
+    pub const NEW_CHANGE: FieldOffset<BufferTag, bool> = FieldOffset::new(5588);
+    /// `offsetof(buf_T, b_chartab)` (`uint64_t[4]`)
+    pub const CHARTAB: FieldOffset<BufferTag, [u64; 4]> = FieldOffset::new(5592);
+    /// `offsetof(buf_T, b_maphash)` (`mapblock_T *[MAX_MAPHASH]`)
+    pub const MAPHASH: FieldOffset<BufferTag, c_void> = FieldOffset::new(5624);
+    /// `offsetof(buf_T, b_first_abbr)` (`mapblock_T *`)
+    pub const FIRST_ABBR: FieldOffset<BufferTag, *mut c_void> = FieldOffset::new(7672);
+    /// `offsetof(buf_T, b_keep_filetype)` (`bool`)
+    pub const KEEP_FILETYPE: FieldOffset<BufferTag, bool> = FieldOffset::new(7743);
+    /// `offsetof(buf_T, b_u_oldhead)` (`u_header_T *`)
+    pub const U_OLDHEAD: FieldOffset<BufferTag, *mut c_void> = FieldOffset::new(7752);
+    /// `offsetof(buf_T, b_u_newhead)` (`u_header_T *`)
+    pub const U_NEWHEAD: FieldOffset<BufferTag, *mut c_void> = FieldOffset::new(7760);
+    /// `offsetof(buf_T, b_u_curhead)` (`u_header_T *`)
+    pub const U_CURHEAD: FieldOffset<BufferTag, *mut c_void> = FieldOffset::new(7768);
+    /// `offsetof(buf_T, b_u_numhead)` (`int`)
+    pub const U_NUMHEAD: FieldOffset<BufferTag, i32> = FieldOffset::new(7776);
+    /// `offsetof(buf_T, b_u_seq_last)` (`int`)
+    pub const U_SEQ_LAST: FieldOffset<BufferTag, i32> = FieldOffset::new(7784);
+    /// `offsetof(buf_T, b_u_save_nr_last)` (`int`)
+    pub const U_SAVE_NR_LAST: FieldOffset<BufferTag, i32> = FieldOffset::new(7788);
+    /// `offsetof(buf_T, b_u_seq_cur)` (`int`)
+    pub const U_SEQ_CUR: FieldOffset<BufferTag, i32> = FieldOffset::new(7792);
+    /// `offsetof(buf_T, b_u_time_cur)` (`time_t` / `i64`)
+    pub const U_TIME_CUR: FieldOffset<BufferTag, i64> = FieldOffset::new(7800);
+    /// `offsetof(buf_T, b_u_save_nr_cur)` (`int`)
+    pub const U_SAVE_NR_CUR: FieldOffset<BufferTag, i32> = FieldOffset::new(7808);
+    /// `offsetof(buf_T, b_u_line_ptr)` (`char *`)
+    pub const U_LINE_PTR: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(7816);
+    /// `offsetof(buf_T, b_u_line_lnum)` (`linenr_T` / `i32`)
+    pub const U_LINE_LNUM: FieldOffset<BufferTag, i32> = FieldOffset::new(7824);
+    /// `offsetof(buf_T, b_u_line_colnr)` (`colnr_T` / `i32`)
+    pub const U_LINE_COLNR: FieldOffset<BufferTag, i32> = FieldOffset::new(7828);
+    /// `offsetof(buf_T, b_p_ai)` (`int`)
+    pub const AUTOINDENT: FieldOffset<BufferTag, i32> = FieldOffset::new(10108);
+    /// `offsetof(buf_T, b_has_qf_entry)` (`int`)
+    pub const HAS_QF_ENTRY: FieldOffset<BufferTag, i32> = FieldOffset::new(10168);
+    /// `offsetof(buf_T, b_p_cin)` (`int`)
+    pub const CINDENT: FieldOffset<BufferTag, i32> = FieldOffset::new(10184);
+    /// `offsetof(buf_T, b_p_com)` (`char *`)
+    pub const COMMENTS: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10224);
+    /// `offsetof(buf_T, b_p_cms)` (`char *`)
+    pub const COMMENTSTRING: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10232);
+    /// `offsetof(buf_T, b_p_tfu)` (`char *`)
+    pub const TAGFUNC: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10328);
+    /// `offsetof(buf_T, b_tfu_cb)` (`Callback`)
+    pub const TAGFUNC_CB: FieldOffset<BufferTag, c_void> = FieldOffset::new(10336);
+    /// `offsetof(buf_T, b_p_et)` (`int`)
+    pub const EXPANDTAB: FieldOffset<BufferTag, i32> = FieldOffset::new(10388);
+    /// `offsetof(buf_T, b_p_fo)` (`char *`)
+    pub const FORMATOPTIONS: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10424);
+    /// `offsetof(buf_T, b_p_inde)` (`char *`)
+    pub const INDENTEXPR: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10488);
+    /// `offsetof(buf_T, b_p_fex)` (`char *`)
+    pub const FORMATEXPR: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10520);
+    /// `offsetof(buf_T, b_p_lisp)` (`int`)
+    pub const LISP: FieldOffset<BufferTag, i32> = FieldOffset::new(10544);
+    /// `offsetof(buf_T, b_p_pi)` (`int`)
+    pub const PRESERVEINDENT: FieldOffset<BufferTag, i32> = FieldOffset::new(10600);
+    /// `offsetof(buf_T, b_p_si)` (`int`)
+    pub const SMARTINDENT: FieldOffset<BufferTag, i32> = FieldOffset::new(10640);
+    /// `offsetof(buf_T, b_p_sts)` (`OptInt` / `i64`)
+    pub const SOFT_TABSTOP: FieldOffset<BufferTag, i64> = FieldOffset::new(10648);
+    /// `offsetof(buf_T, b_p_path)` (`char *`)
+    pub const PATH: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10840);
+    /// `offsetof(buf_T, b_p_tags)` (`char *`)
+    pub const TAGS: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10856);
+    /// `offsetof(buf_T, b_ind_maxparen)` (`int`)
+    pub const IND_MAXPAREN: FieldOffset<BufferTag, i32> = FieldOffset::new(11052);
+    /// `offsetof(buf_T, b_ind_maxcomment)` (`int`)
+    pub const IND_MAXCOMMENT: FieldOffset<BufferTag, i32> = FieldOffset::new(11056);
+    /// `offsetof(buf_T, b_ind_hash_comment)` (`int`)
+    pub const IND_HASH_COMMENT: FieldOffset<BufferTag, i32> = FieldOffset::new(11080);
+    /// `offsetof(buf_T, b_start_ffc)` (`int`)
+    pub const START_FFC: FieldOffset<BufferTag, i32> = FieldOffset::new(11112);
+    /// `offsetof(buf_T, b_may_swap)` (`bool`)
+    pub const MAY_SWAP: FieldOffset<BufferTag, bool> = FieldOffset::new(11168);
+    /// `offsetof(buf_T, b_s.b_syn_sync_linebreaks)` (`linenr_T` / `i32`)
+    pub const SYN_SYNC_LINEBREAKS: FieldOffset<BufferTag, i32> = FieldOffset::new(11948);
+    /// `offsetof(buf_T, b_signcols.last_max)` (`int`)
+    pub const SIGNCOLS_LAST_MAX: FieldOffset<BufferTag, i32> = FieldOffset::new(12436);
+    /// `offsetof(buf_T, b_mapped_ctrl_c)` (`int`)
+    pub const MAPPED_CTRL_C: FieldOffset<BufferTag, i32> = FieldOffset::new(12496);
+    /// `offsetof(buf_T, b_marktree)` (`MarkTree[1]`)
+    pub const MARKTREE: FieldOffset<BufferTag, c_void> = FieldOffset::new(12504);
+    /// `offsetof(buf_T, b_prev_line_count)` (`int`)
+    pub const PREV_LINE_COUNT: FieldOffset<BufferTag, i32> = FieldOffset::new(12648);
+    /// `offsetof(buf_T, update_need_codepoints)` (`bool`)
+    pub const UPDATE_NEED_CODEPOINTS: FieldOffset<BufferTag, bool> = FieldOffset::new(12704);
+    /// `offsetof(buf_T, deleted_bytes2)` (`size_t`)
+    pub const DELETED_BYTES2: FieldOffset<BufferTag, usize> = FieldOffset::new(12720);
+    /// `offsetof(buf_T, deleted_codepoints)` (`size_t`)
+    pub const DELETED_CODEPOINTS: FieldOffset<BufferTag, usize> = FieldOffset::new(12728);
+    /// `offsetof(buf_T, deleted_codeunits)` (`size_t`)
+    pub const DELETED_CODEUNITS: FieldOffset<BufferTag, usize> = FieldOffset::new(12736);
+    /// `offsetof(buf_T, flush_count)` (`int`)
+    pub const FLUSH_COUNT: FieldOffset<BufferTag, i32> = FieldOffset::new(12744);
 }
 
 /// Typed `win_T` field offsets derived from the single-source-of-truth constants.
@@ -918,6 +1040,123 @@ pub mod win {
     pub const VIEWPORT_TOPLINE: FieldOffset<WindowTag, i32> =
         FieldOffset::new(window::WIN_VIEWPORT_TOPLINE);
     pub const WINVAR: FieldOffset<WindowTag, c_void> = FieldOffset::new(window::WIN_WINVAR);
+
+    // Wave 2B `win_T` descriptors (1:1 verified against `spec/buffer_defs.h`).
+    /// `offsetof(win_T, w_ns_hl_attr)` (`int *`)
+    pub const NS_HL_ATTR: FieldOffset<WindowTag, *mut i32> = FieldOffset::new(40);
+    /// `offsetof(win_T, w_cursor)` (`pos_T`)
+    pub const CURSOR: FieldOffset<WindowTag, crate::value::mbyte::Position> = FieldOffset::new(136);
+    /// `offsetof(win_T, w_cursorline)` (`linenr_T` / `i32`)
+    pub const CURSORLINE_ROW: FieldOffset<WindowTag, i32> = FieldOffset::new(156);
+    /// `offsetof(win_T, w_last_cursorline)` (`linenr_T` / `i32`)
+    pub const LAST_CURSORLINE: FieldOffset<WindowTag, i32> = FieldOffset::new(160);
+    /// `offsetof(win_T, w_old_cursor_lnum)` (`linenr_T` / `i32`)
+    pub const OLD_CURSOR_LNUM: FieldOffset<WindowTag, i32> = FieldOffset::new(168);
+    /// `offsetof(win_T, w_old_visual_lnum)` (`linenr_T` / `i32`)
+    pub const OLD_VISUAL_LNUM: FieldOffset<WindowTag, i32> = FieldOffset::new(180);
+    /// `offsetof(win_T, w_last_cursor_lnum_rnu)` (`linenr_T` / `i32`)
+    pub const LAST_CURSOR_LNUM_RNU: FieldOffset<WindowTag, i32> = FieldOffset::new(192);
+    /// `offsetof(win_T, w_p_fcs_chars.lastline)` (`schar_T` / `u32`)
+    pub const FILL_LASTLINE: FieldOffset<WindowTag, u32> = FieldOffset::new(352);
+    /// `offsetof(win_T, w_old_topfill)` (`int`)
+    pub const OLD_TOPFILL: FieldOffset<WindowTag, i32> = FieldOffset::new(376);
+    /// `offsetof(win_T, w_botfill)` (`bool`)
+    pub const BOTFILL: FieldOffset<WindowTag, bool> = FieldOffset::new(380);
+    /// `offsetof(win_T, w_old_botfill)` (`bool`)
+    pub const OLD_BOTFILL: FieldOffset<WindowTag, bool> = FieldOffset::new(381);
+    /// `offsetof(win_T, w_valid_cursor)` (`pos_T`)
+    pub const VALID_CURSOR: FieldOffset<WindowTag, crate::value::mbyte::Position> =
+        FieldOffset::new(544);
+    /// `offsetof(win_T, w_valid_leftcol)` (`colnr_T` / `i32`)
+    pub const VALID_LEFTCOL: FieldOffset<WindowTag, i32> = FieldOffset::new(556);
+    /// `offsetof(win_T, w_valid_skipcol)` (`colnr_T` / `i32`)
+    pub const VALID_SKIPCOL: FieldOffset<WindowTag, i32> = FieldOffset::new(560);
+    /// `offsetof(win_T, w_cline_height)` (`int`)
+    pub const CLINE_HEIGHT: FieldOffset<WindowTag, i32> = FieldOffset::new(584);
+    /// `offsetof(win_T, w_cline_folded)` (`bool`)
+    pub const CLINE_FOLDED: FieldOffset<WindowTag, bool> = FieldOffset::new(588);
+    /// `offsetof(win_T, w_cline_row)` (`int`)
+    pub const CLINE_ROW: FieldOffset<WindowTag, i32> = FieldOffset::new(592);
+    /// `offsetof(win_T, w_filler_rows)` (`int`)
+    pub const FILLER_ROWS: FieldOffset<WindowTag, i32> = FieldOffset::new(616);
+    /// `offsetof(win_T, w_nrwidth)` (`int`)
+    pub const NRWIDTH: FieldOffset<WindowTag, i32> = FieldOffset::new(668);
+    /// `offsetof(win_T, w_upd_rows)` (`int`)
+    pub const UPD_ROWS: FieldOffset<WindowTag, i32> = FieldOffset::new(688);
+    /// `offsetof(win_T, w_redraw_top)` (`linenr_T` / `i32`)
+    pub const REDRAW_TOP: FieldOffset<WindowTag, i32> = FieldOffset::new(692);
+    /// `offsetof(win_T, w_redraw_bot)` (`linenr_T` / `i32`)
+    pub const REDRAW_BOT: FieldOffset<WindowTag, i32> = FieldOffset::new(696);
+    /// `offsetof(win_T, w_redr_statuscol)` (`bool`)
+    pub const REDR_STATUSCOL: FieldOffset<WindowTag, bool> = FieldOffset::new(702);
+    /// `offsetof(win_T, w_display_tick)` (`disptick_T` / `u64`)
+    pub const DISPLAY_TICK: FieldOffset<WindowTag, u64> = FieldOffset::new(704);
+    /// `offsetof(win_T, w_stl_cursor)` (`pos_T`)
+    pub const STL_CURSOR: FieldOffset<WindowTag, crate::value::mbyte::Position> =
+        FieldOffset::new(712);
+    /// `offsetof(win_T, w_stl_virtcol)` (`colnr_T` / `i32`)
+    pub const STL_VIRTCOL: FieldOffset<WindowTag, i32> = FieldOffset::new(724);
+    /// `offsetof(win_T, w_stl_topline)` (`linenr_T` / `i32`)
+    pub const STL_TOPLINE: FieldOffset<WindowTag, i32> = FieldOffset::new(728);
+    /// `offsetof(win_T, w_stl_line_count)` (`linenr_T` / `i32`)
+    pub const STL_LINE_COUNT: FieldOffset<WindowTag, i32> = FieldOffset::new(732);
+    /// `offsetof(win_T, w_stl_topfill)` (`int`)
+    pub const STL_TOPFILL: FieldOffset<WindowTag, i32> = FieldOffset::new(736);
+    /// `offsetof(win_T, w_stl_empty)` (`char`)
+    pub const STL_EMPTY: FieldOffset<WindowTag, u8> = FieldOffset::new(740);
+    /// `offsetof(win_T, w_stl_recording)` (`int`)
+    pub const STL_RECORDING: FieldOffset<WindowTag, i32> = FieldOffset::new(744);
+    /// `offsetof(win_T, w_stl_state)` (`int`)
+    pub const STL_STATE: FieldOffset<WindowTag, i32> = FieldOffset::new(748);
+    /// `offsetof(win_T, w_stl_visual_mode)` (`int`)
+    pub const STL_VISUAL_MODE: FieldOffset<WindowTag, i32> = FieldOffset::new(752);
+    /// `offsetof(win_T, w_stl_visual_pos)` (`pos_T`)
+    pub const STL_VISUAL_POS: FieldOffset<WindowTag, crate::value::mbyte::Position> =
+        FieldOffset::new(756);
+    /// `offsetof(win_T, w_onebuf_opt.wo_arab)` (`int`)
+    pub const ARABIC: FieldOffset<WindowTag, i32> = FieldOffset::new(808);
+    /// `offsetof(win_T, w_onebuf_opt.wo_bri)` (`int`)
+    pub const BREAKINDENT: FieldOffset<WindowTag, i32> = FieldOffset::new(812);
+    /// `offsetof(win_T, w_onebuf_opt.wo_fen)` (`int`)
+    pub const FOLDENABLE: FieldOffset<WindowTag, i32> = FieldOffset::new(856);
+    /// `offsetof(win_T, w_onebuf_opt.wo_fdi)` (`char *`)
+    pub const FOLDIGNORE: FieldOffset<WindowTag, *mut u8> = FieldOffset::new(864);
+    /// `offsetof(win_T, w_onebuf_opt.wo_fdm)` (`char *`)
+    pub const FOLDMETHOD: FieldOffset<WindowTag, *mut u8> = FieldOffset::new(888);
+    /// `offsetof(win_T, w_onebuf_opt.wo_fml)` (`OptInt` / `i64`)
+    pub const FOLDMINLINES: FieldOffset<WindowTag, i64> = FieldOffset::new(904);
+    /// `offsetof(win_T, w_onebuf_opt.wo_fdn)` (`OptInt` / `i64`)
+    pub const FOLDNESTMAX: FieldOffset<WindowTag, i64> = FieldOffset::new(912);
+    /// `offsetof(win_T, w_onebuf_opt.wo_fdt)` (`char *`)
+    pub const FOLDTEXT: FieldOffset<WindowTag, *mut u8> = FieldOffset::new(928);
+    /// `offsetof(win_T, w_onebuf_opt.wo_fmr)` (`char *`)
+    pub const FOLDMARKER: FieldOffset<WindowTag, *mut u8> = FieldOffset::new(936);
+    /// `offsetof(win_T, w_onebuf_opt.wo_lbr)` (`int`)
+    pub const LINEBREAK: FieldOffset<WindowTag, i32> = FieldOffset::new(944);
+    /// `offsetof(win_T, w_onebuf_opt.wo_nuw)` (`OptInt` / `i64`)
+    pub const NUMBERWIDTH: FieldOffset<WindowTag, i64> = FieldOffset::new(976);
+    /// `offsetof(win_T, w_onebuf_opt.wo_lhi)` (`OptInt` / `i64`)
+    pub const LHISTORY: FieldOffset<WindowTag, i64> = FieldOffset::new(1000);
+    /// `offsetof(win_T, w_onebuf_opt.wo_rl)` (`int`)
+    pub const RIGHTLEFT: FieldOffset<WindowTag, i32> = FieldOffset::new(1008);
+    /// `offsetof(win_T, w_onebuf_opt.wo_cocu)` (`char *`)
+    pub const CONCEALCURSOR: FieldOffset<WindowTag, *mut u8> = FieldOffset::new(1120);
+    /// `offsetof(win_T, w_briopt_min)` (`int`)
+    pub const BRIOPT_MIN: FieldOffset<WindowTag, i32> = FieldOffset::new(4100);
+    /// `offsetof(win_T, w_briopt_shift)` (`int`)
+    pub const BRIOPT_SHIFT: FieldOffset<WindowTag, i32> = FieldOffset::new(4104);
+    /// `offsetof(win_T, w_briopt_sbr)` (`bool`)
+    pub const BRIOPT_SBR: FieldOffset<WindowTag, bool> = FieldOffset::new(4108);
+    /// `offsetof(win_T, w_briopt_vcol)` (`int`)
+    pub const BRIOPT_VCOL: FieldOffset<WindowTag, i32> = FieldOffset::new(4116);
+    /// `offsetof(win_T, w_match_head)` (`matchitem_T *`)
+    pub const MATCH_HEAD: FieldOffset<WindowTag, *mut c_void> = FieldOffset::new(9000);
+    /// `offsetof(win_T, w_grid_alloc.valid)` (`bool`)
+    pub const GRID_VALID: FieldOffset<WindowTag, bool> = FieldOffset::new(10376);
+    /// `offsetof(win_T, w_statuscol_line_count)` (`linenr_T` / `i32`)
+    pub const STATUSCOL_LINE_COUNT: FieldOffset<WindowTag, i32> = FieldOffset::new(10916);
+    /// `offsetof(win_T, w_nrwidth_width)` (`int`)
+    pub const NRWIDTH_WIDTH: FieldOffset<WindowTag, i32> = FieldOffset::new(10920);
 }
 
 /// Typed `tabpage_T` field offsets derived from the single-source-of-truth constants.
@@ -939,6 +1178,8 @@ pub mod tab {
     pub const CLOSED_PRE: FieldOffset<TabpageTag, bool> = FieldOffset::new(window::TAB_CLOSED_PRE);
     pub const DIFF_INVALID: FieldOffset<TabpageTag, i32> =
         FieldOffset::new(window::TAB_DIFF_INVALID);
+    /// `offsetof(tabpage_T, tp_diff_update)` (`int`)
+    pub const DIFF_UPDATE: FieldOffset<TabpageTag, i32> = FieldOffset::new(164);
     pub const SNAPSHOT: FieldOffset<TabpageTag, *mut c_void> =
         FieldOffset::new(window::TAB_SNAPSHOT);
     pub const WINVAR: FieldOffset<TabpageTag, c_void> = FieldOffset::new(window::TAB_WINVAR);
@@ -1794,5 +2035,121 @@ mod tests {
             crate::value::window::WIN_VIEWPORT_TOPLINE
         );
         assert_eq!(win::WINVAR.offset(), crate::value::window::WIN_WINVAR);
+
+        // Wave 2B buffer & window descriptors (`spec/buffer_defs.h`): alignment checks.
+        assert_aligned(buf::FULL_NAME);
+        assert_aligned(buf::CHANGED_INVALID);
+        assert_aligned(buf::CHANGEDTICK);
+        assert_aligned(buf::MOD_SET);
+        assert_aligned(buf::MOD_TOP);
+        assert_aligned(buf::MOD_BOT);
+        assert_aligned(buf::MOD_XLINES);
+        assert_aligned(buf::MOD_TICK_SYN);
+        assert_aligned(buf::MOD_TICK_DECOR);
+        assert_aligned(buf::VISUAL_CURSWANT);
+        assert_aligned(buf::NEW_CHANGE);
+        assert_aligned(buf::CHARTAB);
+        assert_aligned(buf::FIRST_ABBR);
+        assert_aligned(buf::KEEP_FILETYPE);
+        assert_aligned(buf::U_OLDHEAD);
+        assert_aligned(buf::U_NEWHEAD);
+        assert_aligned(buf::U_CURHEAD);
+        assert_aligned(buf::U_NUMHEAD);
+        assert_aligned(buf::U_SEQ_LAST);
+        assert_aligned(buf::U_SAVE_NR_LAST);
+        assert_aligned(buf::U_SEQ_CUR);
+        assert_aligned(buf::U_TIME_CUR);
+        assert_aligned(buf::U_SAVE_NR_CUR);
+        assert_aligned(buf::U_LINE_PTR);
+        assert_aligned(buf::U_LINE_LNUM);
+        assert_aligned(buf::U_LINE_COLNR);
+        assert_aligned(buf::AUTOINDENT);
+        assert_aligned(buf::HAS_QF_ENTRY);
+        assert_aligned(buf::CINDENT);
+        assert_aligned(buf::COMMENTS);
+        assert_aligned(buf::COMMENTSTRING);
+        assert_aligned(buf::TAGFUNC);
+        assert_aligned(buf::EXPANDTAB);
+        assert_aligned(buf::FORMATOPTIONS);
+        assert_aligned(buf::INDENTEXPR);
+        assert_aligned(buf::FORMATEXPR);
+        assert_aligned(buf::LISP);
+        assert_aligned(buf::PRESERVEINDENT);
+        assert_aligned(buf::SMARTINDENT);
+        assert_aligned(buf::SOFT_TABSTOP);
+        assert_aligned(buf::PATH);
+        assert_aligned(buf::TAGS);
+        assert_aligned(buf::IND_MAXPAREN);
+        assert_aligned(buf::IND_MAXCOMMENT);
+        assert_aligned(buf::IND_HASH_COMMENT);
+        assert_aligned(buf::START_FFC);
+        assert_aligned(buf::MAY_SWAP);
+        assert_aligned(buf::SYN_SYNC_LINEBREAKS);
+        assert_aligned(buf::SIGNCOLS_LAST_MAX);
+        assert_aligned(buf::MAPPED_CTRL_C);
+        assert_aligned(buf::PREV_LINE_COUNT);
+        assert_aligned(buf::UPDATE_NEED_CODEPOINTS);
+        assert_aligned(buf::DELETED_BYTES2);
+        assert_aligned(buf::DELETED_CODEPOINTS);
+        assert_aligned(buf::DELETED_CODEUNITS);
+        assert_aligned(buf::FLUSH_COUNT);
+
+        assert_aligned(win::NS_HL_ATTR);
+        assert_aligned(win::CURSOR);
+        assert_aligned(win::CURSORLINE_ROW);
+        assert_aligned(win::LAST_CURSORLINE);
+        assert_aligned(win::OLD_CURSOR_LNUM);
+        assert_aligned(win::OLD_VISUAL_LNUM);
+        assert_aligned(win::LAST_CURSOR_LNUM_RNU);
+        assert_aligned(win::FILL_LASTLINE);
+        assert_aligned(win::OLD_TOPFILL);
+        assert_aligned(win::BOTFILL);
+        assert_aligned(win::OLD_BOTFILL);
+        assert_aligned(win::VALID_CURSOR);
+        assert_aligned(win::VALID_LEFTCOL);
+        assert_aligned(win::VALID_SKIPCOL);
+        assert_aligned(win::CLINE_HEIGHT);
+        assert_aligned(win::CLINE_FOLDED);
+        assert_aligned(win::CLINE_ROW);
+        assert_aligned(win::FILLER_ROWS);
+        assert_aligned(win::NRWIDTH);
+        assert_aligned(win::UPD_ROWS);
+        assert_aligned(win::REDRAW_TOP);
+        assert_aligned(win::REDRAW_BOT);
+        assert_aligned(win::REDR_STATUSCOL);
+        assert_aligned(win::DISPLAY_TICK);
+        assert_aligned(win::STL_CURSOR);
+        assert_aligned(win::STL_VIRTCOL);
+        assert_aligned(win::STL_TOPLINE);
+        assert_aligned(win::STL_LINE_COUNT);
+        assert_aligned(win::STL_TOPFILL);
+        assert_aligned(win::STL_EMPTY);
+        assert_aligned(win::STL_RECORDING);
+        assert_aligned(win::STL_STATE);
+        assert_aligned(win::STL_VISUAL_MODE);
+        assert_aligned(win::STL_VISUAL_POS);
+        assert_aligned(win::ARABIC);
+        assert_aligned(win::BREAKINDENT);
+        assert_aligned(win::FOLDENABLE);
+        assert_aligned(win::FOLDIGNORE);
+        assert_aligned(win::FOLDMETHOD);
+        assert_aligned(win::FOLDMINLINES);
+        assert_aligned(win::FOLDNESTMAX);
+        assert_aligned(win::FOLDTEXT);
+        assert_aligned(win::FOLDMARKER);
+        assert_aligned(win::LINEBREAK);
+        assert_aligned(win::NUMBERWIDTH);
+        assert_aligned(win::LHISTORY);
+        assert_aligned(win::RIGHTLEFT);
+        assert_aligned(win::CONCEALCURSOR);
+        assert_aligned(win::BRIOPT_MIN);
+        assert_aligned(win::BRIOPT_SHIFT);
+        assert_aligned(win::BRIOPT_SBR);
+        assert_aligned(win::BRIOPT_VCOL);
+        assert_aligned(win::MATCH_HEAD);
+        assert_aligned(win::GRID_VALID);
+        assert_aligned(win::STATUSCOL_LINE_COUNT);
+        assert_aligned(win::NRWIDTH_WIDTH);
+        assert_aligned(tab::DIFF_UPDATE);
     }
 }
