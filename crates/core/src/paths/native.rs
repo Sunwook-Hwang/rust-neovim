@@ -8,10 +8,7 @@ use super::retired::{
 };
 use super::wildcard::reovim_path_free_wild;
 
-pub unsafe fn path_tail(path: *const u8) -> *mut u8 {
-    // SAFETY: Caller passes null or a valid NUL-terminated path string.
-    unsafe { tail(path) }
-}
+pub use tail as path_tail;
 
 pub unsafe fn path_tail_with_sep(path: *mut u8) -> *mut u8 {
     // SAFETY: Caller guarantees `path` is NULL or a valid NUL-terminated path buffer.
@@ -31,15 +28,9 @@ pub unsafe fn add_pathsep(path: *mut u8) -> bool {
     unsafe { reovim_path_add_separator(path, MAXPATHL, PLATFORM, PATHSEP_CHAR) }
 }
 
-pub unsafe fn after_pathsep(base: *const u8, end: *const u8) -> bool {
-    // SAFETY: Caller guarantees `base` and `end` point within the same path buffer.
-    unsafe { after_separator(base, end) }
-}
+pub use after_separator as after_pathsep;
 
-pub unsafe fn full_name_save(path: *const u8, force: bool) -> *mut u8 {
-    // SAFETY: Caller passes a valid NUL-terminated path string.
-    unsafe { full_name(path, force) }
-}
+pub use full_name as full_name_save;
 
 pub unsafe fn directory_exists(path: *mut u8) -> bool {
     // SAFETY: Caller passes a valid NUL-terminated path buffer.
@@ -214,4 +205,39 @@ pub unsafe fn fnamencmp(a: *const u8, b: *const u8, n: usize) -> i32 {
 pub unsafe fn concat_fnames(a: *const u8, b: *const u8) -> *mut u8 {
     // SAFETY: Caller guarantees `a` and `b` are valid NUL-terminated path strings.
     unsafe { super::directory::reovim_path_concat(a, b, true, PLATFORM, PATHSEP_CHAR) }
+}
+
+/// Returns the byte slice after the last path separator in `path` (matching POSIX/platform rules).
+pub fn path_tail_slice(path: &[u8]) -> &[u8] {
+    match path.iter().rposition(|&b| is_separator(b)) {
+        Some(idx) => &path[idx + 1..],
+        None => path,
+    }
+}
+
+/// Returns true when `offset` is immediately preceded by a path separator in `path`.
+pub fn is_after_pathsep_slice(path: &[u8], offset: usize) -> bool {
+    offset > 0 && offset <= path.len() && is_separator(path[offset - 1])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{is_after_pathsep_slice, is_separator, path_tail_slice};
+
+    #[test]
+    fn path_tail_and_after_pathsep_handle_empty_root_and_nested_paths() {
+        assert_eq!(path_tail_slice(b""), b"");
+        assert_eq!(path_tail_slice(b"file.rs"), b"file.rs");
+        assert_eq!(path_tail_slice(b"/usr/local/bin/rvi"), b"rvi");
+        assert_eq!(path_tail_slice(b"/usr/local/"), b"");
+        assert_eq!(path_tail_slice(b"/"), b"");
+
+        assert!(!is_after_pathsep_slice(b"", 0));
+        assert!(!is_after_pathsep_slice(b"/abc", 0));
+        assert!(is_after_pathsep_slice(b"/abc", 1));
+        assert!(!is_after_pathsep_slice(b"/abc", 2));
+        assert!(is_after_pathsep_slice(b"dir/", 4));
+        assert!(!is_after_pathsep_slice(b"dir/", 5));
+        assert!(is_separator(b'/'));
+    }
 }

@@ -5,12 +5,10 @@ use crate::allocation::xstrdup;
 use crate::allocation::{xfree, xmemdupz, xrealloc};
 use crate::filesystem::tempdir;
 use crate::text::{length, reovim_text_memsub, reovim_text_strlcpy};
-use core::{ffi::CStr, ptr, slice};
+use core::{ffi::CStr, ptr};
 
 const CONFIG: usize = 0;
 const DATA: usize = 1;
-#[allow(dead_code)]
-const CACHE: usize = 2;
 const STATE: usize = 3;
 const RUNTIME: usize = 4;
 const CONFIG_DIRS: usize = 5;
@@ -75,7 +73,68 @@ const XDG_DEFAULTS: [Option<&CStr>; 7] = [
 #[cfg(windows)]
 use crate::autocmd::retired::p_ssl;
 
+fn appname_bytes_valid(bytes: &[u8], is_absolute: bool, windows: bool) -> bool {
+    !is_absolute
+        && !matches!(bytes, b"/" | b"\\" | b"." | b"..")
+        && !bytes
+            .windows(3)
+            .any(|s| matches!(s, b"/.." | b"../") || (windows && matches!(s, b"\\.." | b"..\\")))
+}
+
+fn dedup_xdg_paths(
+    list: &[u8],
+    separators: &[u8],
+    mut same_path: impl FnMut(&[u8], &[u8]) -> bool,
+) -> Option<Vec<u8>> {
+    let mut paths: Vec<&[u8]> = Vec::new();
+    for path in list
+        .split(|b| separators.contains(b))
+        .filter(|p| !p.is_empty())
+    {
+        if !paths.iter().any(|existing| same_path(existing, path)) {
+            paths.push(path);
+        }
+    }
+    if paths.is_empty() {
+        return None;
+    }
+    let mut joined = Vec::with_capacity(list.len());
+    for path in paths {
+        if !joined.is_empty() {
+            joined.extend_from_slice(separators);
+        }
+        joined.extend_from_slice(path);
+    }
+    Some(joined)
+}
+
+fn format_state_subpath(
+    base: &[u8],
+    trailing: usize,
+    escape_commas: bool,
+    pathsep: u8,
+) -> Option<Vec<u8>> {
+    let commas = if escape_commas {
+        base.iter().filter(|&&b| b == b',').count()
+    } else {
+        0
+    };
+    if commas == 0 && trailing == 0 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(base.len() + commas + trailing);
+    for &byte in base {
+        if escape_commas && byte == b',' {
+            out.push(b'\\');
+        }
+        out.push(byte);
+    }
+    out.resize(out.len() + trailing, pathsep);
+    Some(out)
+}
+
 unsafe fn concat_fnames_realloc(first: *mut u8, second: *const u8) -> *mut u8 {
+    // SAFETY: Caller passes a heap-allocated NUL-terminated `first` and NUL-terminated `second`.
     unsafe {
         let (len1, len2) = (length(first), length(second));
         let dest: *mut u8 = xrealloc(first.cast(), len1 + len2 + 3).cast();
@@ -91,6 +150,7 @@ unsafe fn concat_fnames_realloc(first: *mut u8, second: *const u8) -> *mut u8 {
 
 #[cfg(windows)]
 unsafe fn slash_adjust(path: *mut u8) {
+    // SAFETY: Caller passes a writable NUL-terminated path buffer on the main thread.
     unsafe {
         let len = length(path);
         if crate::paths::reovim_path_with_url(path) != 0
@@ -114,6 +174,7 @@ unsafe fn slash_adjust(path: *mut u8) {
 }
 
 pub unsafe fn store_display_name(name: &[u8]) {
+    // SAFETY: Main-thread write into static `IObuff` bounded by `IO_BUFF_SIZE`.
     unsafe {
         if name.len() < IO_BUFF_SIZE {
             let io = crate::startup::globals_retired::IObuff.get().cast::<u8>();
@@ -124,6 +185,7 @@ pub unsafe fn store_display_name(name: &[u8]) {
 }
 
 pub unsafe extern "C" fn reovim_get_appname(namelike: bool) -> *const u8 {
+    // SAFETY: Main-thread access to static `NameBuff` bounded by `NAME_BUFF_SIZE`.
     unsafe {
         let name = crate::startup::globals_retired::NameBuff.get().cast::<u8>();
         if access::reovim_os_getenv_noalloc(c"NVIM_APPNAME".as_ptr().cast()).is_null() {
@@ -138,54 +200,43 @@ pub unsafe extern "C" fn reovim_get_appname(namelike: bool) -> *const u8 {
     }
 }
 
-unsafe extern "C" fn reovim_appname_is_valid() -> bool {
+pub(crate) unsafe extern "C" fn appname_is_valid() -> bool {
+    // SAFETY: `reovim_get_appname` returns a NUL-terminated static buffer.
     unsafe {
         let name = reovim_get_appname(false);
         let bytes = CStr::from_ptr(name.cast()).to_bytes();
-        !crate::paths::native::is_absolute(name)
-            && !matches!(bytes, b"/" | b"\\" | b"." | b"..")
-            && !bytes.windows(3).any(|s| {
-                matches!(s, b"/.." | b"../") || cfg!(windows) && matches!(s, b"\\.." | b"..\\")
-            })
+        appname_bytes_valid(
+            bytes,
+            crate::paths::native::is_absolute(name),
+            cfg!(windows),
+        )
     }
 }
 
 unsafe extern "C" fn reovim_xdg_remove_duplicate(list: *mut u8, sep: *const u8) -> *mut u8 {
+    // SAFETY: Caller transfers ownership of heap-allocated NUL-terminated `list` and valid `sep`.
     unsafe {
         let separators = CStr::from_ptr(sep.cast()).to_bytes();
-        let bytes = slice::from_raw_parts_mut(list, length(list) + 1);
-        for byte in bytes.iter_mut() {
-            if separators.contains(byte) {
-                *byte = 0;
-            }
-        }
-        let mut paths: Vec<&[u8]> = Vec::new();
-        for path in bytes.split_inclusive(|&b| b == 0).filter(|p| p.len() > 1) {
-            if !paths
-                .iter()
-                .any(|p| crate::paths::native::fnamecmp(p.as_ptr(), path.as_ptr()) == 0)
-            {
-                paths.push(path);
-            }
-        }
-        let result = if paths.is_empty() {
-            ptr::null_mut()
-        } else {
-            let mut joined = Vec::with_capacity(bytes.len());
-            for path in paths {
-                if !joined.is_empty() {
-                    joined.extend_from_slice(separators);
-                }
-                joined.extend_from_slice(&path[..path.len() - 1]);
-            }
+        let list_bytes = CStr::from_ptr(list.cast()).to_bytes();
+        let result = dedup_xdg_paths(list_bytes, separators, |a, b| {
+            let mut a_z = Vec::with_capacity(a.len() + 1);
+            a_z.extend_from_slice(a);
+            a_z.push(0);
+            let mut b_z = Vec::with_capacity(b.len() + 1);
+            b_z.extend_from_slice(b);
+            b_z.push(0);
+            crate::paths::native::fnamecmp(a_z.as_ptr(), b_z.as_ptr()) == 0
+        })
+        .map_or(ptr::null_mut(), |joined| {
             xmemdupz(joined.as_ptr().cast(), joined.len()).cast()
-        };
+        });
         xfree(list.cast());
         result
     }
 }
 
 pub unsafe extern "C" fn reovim_stdpaths_get_xdg_var(index: usize) -> *mut u8 {
+    // SAFETY: Caller passes a valid XDG index in `0..XDG_ENV_VARS.len()` on the main thread.
     unsafe {
         let env = XDG_ENV_VARS[index].as_ptr().cast::<u8>();
         let mut value = access::reovim_os_getenv(env);
@@ -220,6 +271,7 @@ pub unsafe extern "C" fn reovim_stdpaths_get_xdg_var(index: usize) -> *mut u8 {
 }
 
 pub unsafe extern "C" fn reovim_get_xdg_home(index: usize) -> *mut u8 {
+    // SAFETY: Caller passes a valid XDG index on the main thread.
     unsafe {
         let dir = reovim_stdpaths_get_xdg_var(index);
         let app = reovim_get_appname(false);
@@ -251,21 +303,13 @@ pub unsafe extern "C" fn reovim_get_xdg_home(index: usize) -> *mut u8 {
 }
 
 unsafe fn user_subpath(index: usize, name: *const u8) -> *mut u8 {
+    // SAFETY: Caller passes a valid XDG index and NUL-terminated `name`.
     unsafe { concat_fnames_realloc(reovim_get_xdg_home(index), name) }
 }
 
-#[allow(dead_code)]
-unsafe extern "C" fn reovim_stdpaths_user_cache_subpath(name: *const u8) -> *mut u8 {
-    unsafe { user_subpath(CACHE, name) }
-}
-
-unsafe extern "C" fn reovim_stdpaths_user_conf_subpath(name: *const u8) -> *mut u8 {
+pub unsafe extern "C" fn stdpaths_user_conf_subpath(name: *const u8) -> *mut u8 {
+    // SAFETY: Caller passes a valid NUL-terminated `name`.
     unsafe { user_subpath(CONFIG, name) }
-}
-
-#[allow(dead_code)]
-unsafe extern "C" fn reovim_stdpaths_user_data_subpath(name: *const u8) -> *mut u8 {
-    unsafe { user_subpath(DATA, name) }
 }
 
 pub unsafe extern "C" fn reovim_stdpaths_user_state_subpath(
@@ -274,99 +318,33 @@ pub unsafe extern "C" fn reovim_stdpaths_user_state_subpath(
     escape_commas: bool,
     pathsep: u8,
 ) -> *mut u8 {
+    // SAFETY: Caller passes a valid NUL-terminated `name`; `user_subpath` returns a heap string.
     unsafe {
-        let mut path = user_subpath(STATE, name);
+        let path = user_subpath(STATE, name);
         let bytes = CStr::from_ptr(path.cast()).to_bytes();
-        let len = bytes.len();
-        let commas = if escape_commas {
-            bytes.iter().filter(|&&b| b == b',').count()
-        } else {
-            0
-        };
-        if commas == 0 && trailing == 0 {
+        let Some(formatted) = format_state_subpath(bytes, trailing, escape_commas, pathsep) else {
             return path;
-        }
-        let end = len + commas;
-        path = xrealloc(path.cast(), end + trailing + 1).cast();
-        let mut index = 0;
-        while index < end {
-            if *path.add(index) == b',' {
-                ptr::copy(path.add(index), path.add(index + 1), end - index);
-                *path.add(index) = b'\\';
-                index += 1;
-            }
-            index += 1;
-        }
-        ptr::write_bytes(path.add(end), pathsep, trailing);
-        *path.add(end + trailing) = 0;
-        path
+        };
+        xfree(path.cast());
+        xmemdupz(formatted.as_ptr().cast(), formatted.len()).cast()
     }
 }
 
-pub(crate) unsafe fn appname_is_valid() -> bool {
-    unsafe { reovim_appname_is_valid() }
-}
-
-pub(crate) unsafe fn get_appname(namelike: bool) -> *const u8 {
-    unsafe { reovim_get_appname(namelike) }
-}
-
-pub unsafe fn stdpaths_user_conf_subpath(name: *const u8) -> *mut u8 {
-    unsafe { reovim_stdpaths_user_conf_subpath(name) }
-}
-
-pub unsafe fn stdpaths_user_state_subpath(
-    name: *const u8,
-    trailing: usize,
-    escape_commas: bool,
-) -> *mut u8 {
-    unsafe { reovim_stdpaths_user_state_subpath(name, trailing, escape_commas, PATHSEP) }
-}
-
-/// # Safety
-/// Retains Neovim's `get_appname` C entry point contract.
-pub unsafe extern "C" fn entry_get_appname(namelike: bool) -> *const u8 {
-    unsafe { reovim_get_appname(namelike) }
-}
-
-/// # Safety
-/// Retains Neovim's `appname_is_valid` C entry point contract.
-#[allow(dead_code)]
-pub unsafe extern "C" fn entry_appname_is_valid() -> bool {
-    unsafe { reovim_appname_is_valid() }
-}
+pub(crate) use reovim_get_appname as get_appname;
+pub use reovim_get_appname as entry_get_appname;
 
 /// # Safety
 /// Retains Neovim's `stdpaths_get_xdg_var` C entry point contract.
 pub unsafe extern "C" fn entry_stdpaths_get_xdg_var(idx: i32) -> *mut u8 {
+    // SAFETY: Caller passes a valid XDG index enum value.
     unsafe { reovim_stdpaths_get_xdg_var(idx as usize) }
 }
 
 /// # Safety
 /// Retains Neovim's `get_xdg_home` C entry point contract.
 pub unsafe extern "C" fn entry_get_xdg_home(idx: i32) -> *mut u8 {
+    // SAFETY: Caller passes a valid XDG index enum value.
     unsafe { reovim_get_xdg_home(idx as usize) }
-}
-
-/// # Safety
-/// Retains Neovim's `stdpaths_user_cache_subpath` C entry point contract.
-#[allow(dead_code)]
-pub unsafe extern "C" fn entry_stdpaths_user_cache_subpath(fname: *const u8) -> *mut u8 {
-    unsafe { reovim_stdpaths_user_cache_subpath(fname) }
-}
-
-/// # Safety
-/// Retains Neovim's `stdpaths_user_conf_subpath` C entry point contract.
-#[allow(dead_code)]
-pub unsafe extern "C" fn entry_stdpaths_user_conf_subpath(fname: *const u8) -> *mut u8 {
-    unsafe { reovim_stdpaths_user_conf_subpath(fname) }
-}
-
-/// # Safety
-/// Retains Neovim's `stdpaths_user_data_subpath` C entry point contract.
-#[allow(dead_code)]
-pub unsafe extern "C" fn entry_stdpaths_user_data_subpath(fname: *const u8) -> *mut u8 {
-    unsafe { reovim_stdpaths_user_data_subpath(fname) }
 }
 
 /// # Safety
@@ -376,5 +354,53 @@ pub unsafe extern "C" fn entry_stdpaths_user_state_subpath(
     trailing_pathseps: usize,
     escape_commas: bool,
 ) -> *mut u8 {
+    // SAFETY: Caller passes a valid NUL-terminated `fname`.
     unsafe { reovim_stdpaths_user_state_subpath(fname, trailing_pathseps, escape_commas, PATHSEP) }
+}
+
+pub use entry_stdpaths_user_state_subpath as stdpaths_user_state_subpath;
+
+#[cfg(test)]
+mod tests {
+    use super::{appname_bytes_valid, dedup_xdg_paths, format_state_subpath};
+
+    #[test]
+    fn appname_validation_rejects_absolute_and_parent_traversal() {
+        assert!(appname_bytes_valid(b"rvim", false, false));
+        assert!(appname_bytes_valid(b"sub/rvim", false, false));
+        assert!(!appname_bytes_valid(b"/abs", true, false));
+        assert!(!appname_bytes_valid(b".", false, false));
+        assert!(!appname_bytes_valid(b"..", false, false));
+        assert!(!appname_bytes_valid(b"a/../b", false, false));
+        assert!(appname_bytes_valid(b"a\\..\\b", false, false));
+        assert!(!appname_bytes_valid(b"a\\..\\b", false, true));
+    }
+
+    #[test]
+    fn dedup_xdg_paths_preserves_order_and_drops_empty_and_duplicate_entries() {
+        assert_eq!(dedup_xdg_paths(b"", b":", |a, b| a == b), None);
+        assert_eq!(dedup_xdg_paths(b":::", b":", |a, b| a == b), None);
+        assert_eq!(
+            dedup_xdg_paths(b"/a::/b:/a:/c:/b", b":", |a, b| a == b),
+            Some(b"/a:/b:/c".to_vec())
+        );
+        assert_eq!(
+            dedup_xdg_paths(b"/A:/a:/b", b":", |a, b| a.eq_ignore_ascii_case(b)),
+            Some(b"/A:/b".to_vec())
+        );
+    }
+
+    #[test]
+    fn format_state_subpath_escapes_commas_only_when_requested() {
+        assert_eq!(format_state_subpath(b"/tmp/state", 0, false, b'/'), None);
+        assert_eq!(format_state_subpath(b"/tmp/state", 0, true, b'/'), None);
+        assert_eq!(
+            format_state_subpath(b"/tmp/a,b", 2, false, b'/'),
+            Some(b"/tmp/a,b//".to_vec())
+        );
+        assert_eq!(
+            format_state_subpath(b"/tmp/a,b", 2, true, b'/'),
+            Some(b"/tmp/a\\,b//".to_vec())
+        );
+    }
 }

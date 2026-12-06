@@ -6,6 +6,7 @@ use super::*;
 use crate::{grapheme, unicode, utf8, utf8proc};
 #[inline]
 pub unsafe fn isprintc_direct(c: i32) -> bool {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         if c < 0x100 {
             c > 0
@@ -16,10 +17,7 @@ pub unsafe fn isprintc_direct(c: i32) -> bool {
         }
     }
 }
-#[inline]
-pub unsafe fn ptr2cells_direct(p: *const u8) -> i32 {
-    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_t_ptr2cells(p) }
-}
+pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_ptr2cells as ptr2cells_direct;
 #[inline]
 pub unsafe fn iscomposing_legacy_direct(c: i32) -> bool {
     grapheme::reovim_utf_iscomposing_legacy(utf8proc::category(c))
@@ -74,28 +72,126 @@ macro_rules! export {
         /// # Safety
         /// Borrowed host state and arguments satisfy the corresponding pinned C contract.
         pub unsafe extern "C" fn $symbol($($arg: $ty),*) -> $ret {
+            // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
             unsafe { $kernel($($arg),*) }
         }
     };
 }
-unsafe fn bytes_eq(mut a: *const u8, mut b: *const u8) -> bool {
-    unsafe {
-        loop {
-            if *a != *b {
-                return false;
-            }
-            if *a == 0 {
-                return true;
-            }
-            a = a.add(1);
-            b = b.add(1);
-        }
+fn encoding_prefix_len(name: &[u8]) -> usize {
+    if name.starts_with(b"2byte-") {
+        6
+    } else if name.starts_with(b"8bit-") {
+        5
+    } else {
+        0
     }
 }
-unsafe fn prefix(p: *const u8, s: &[u8]) -> bool {
-    unsafe { s.iter().enumerate().all(|(i, c)| *p.add(i) == *c) }
+
+fn fallback_encoding_props(name: &[u8]) -> i32 {
+    if name.starts_with(b"2byte-") {
+        2
+    } else if name.starts_with(b"8bit-") || name.starts_with(b"iso-8859-") {
+        1
+    } else {
+        0
+    }
 }
+
+fn normalize_encoding_name(input: &[u8]) -> (Vec<u8>, usize) {
+    let mut out: Vec<u8> = input
+        .iter()
+        .map(|&c| {
+            if c == b'_' {
+                b'-'
+            } else {
+                c.to_ascii_lowercase()
+            }
+        })
+        .collect();
+    let skip = encoding_prefix_len(&out);
+    if out[skip..].starts_with(b"microsoft-cp") {
+        out.drain(skip..skip + 10);
+    }
+    if out[skip..].starts_with(b"iso8859") {
+        out.insert(skip + 3, b'-');
+    }
+    if out[skip..].starts_with(b"iso-8859") && out.get(skip + 8).copied() != Some(b'-') {
+        out.insert(skip + 8, b'-');
+    }
+    if out[skip..].starts_with(b"latin-") {
+        out.remove(skip + 5);
+    }
+    (out, skip)
+}
+
+fn normalize_locale_encoding(locale: &[u8], is_alnum: impl Fn(u8) -> bool) -> [u8; 50] {
+    let mut buf = [0u8; 50];
+    let dot_idx = locale.iter().position(|&b| b == b'.');
+    if let Some(dot) = dot_idx {
+        let after = &locale[dot + 1..];
+        let next_after_euc = after.get(3).copied().unwrap_or(0);
+        if dot > 2
+            && after.len() >= 3
+            && after[..3].eq_ignore_ascii_case(b"EUC")
+            && !is_alnum(next_after_euc)
+            && next_after_euc != b'-'
+            && locale[dot - 3] == b'_'
+        {
+            buf[..4].copy_from_slice(b"euc-");
+            buf[4] = if locale[dot - 2].is_ascii_alphanumeric() {
+                locale[dot - 2].to_ascii_lowercase()
+            } else {
+                0
+            };
+            buf[5] = if locale[dot - 1].is_ascii_alphanumeric() {
+                locale[dot - 1].to_ascii_lowercase()
+            } else {
+                0
+            };
+            return buf;
+        }
+    }
+    let src = match dot_idx {
+        Some(dot) => &locale[dot + 1..],
+        None => locale,
+    };
+    for (&c, dest) in src.iter().zip(buf[..49].iter_mut()) {
+        if matches!(c, b'_' | b'-') {
+            *dest = b'-';
+        } else if c.is_ascii_alphanumeric() {
+            *dest = c.to_ascii_lowercase();
+        } else {
+            break;
+        }
+    }
+    buf
+}
+
+fn intable_slice(table: &[Interval], c: i32) -> bool {
+    let Some(first) = table.first() else {
+        return false;
+    };
+    if c < first.first {
+        return false;
+    }
+    let mut low = 0;
+    let mut high = table.len();
+    while low < high {
+        let mid = low + (high - low) / 2;
+        let item = &table[mid];
+        if item.last < c {
+            low = mid + 1;
+        } else if item.first > c {
+            high = mid;
+        } else {
+            return true;
+        }
+    }
+    false
+}
+
 unsafe fn duplicate(s: *const u8) -> *mut u8 {
+    // SAFETY: Caller passes a valid NUL-terminated byte string.
     unsafe {
         let n = garray::string_len(s);
         let p = crate::allocation::xmalloc(n + 1).cast::<u8>();
@@ -103,21 +199,31 @@ unsafe fn duplicate(s: *const u8) -> *mut u8 {
         p
     }
 }
-unsafe fn enc_canon_search(name: *const u8) -> i32 {
+unsafe fn enc_canon_search_bytes(name: &[u8]) -> i32 {
+    // SAFETY: `retired::mbyte_hf::encodings()` holds `encodings_len()` static entries with valid C names.
     unsafe {
-        for i in 0..retired::mbyte_hf::encodings_len() {
-            if bytes_eq(name, (*retired::mbyte_hf::encodings().add(i)).name) {
+        let table = core::slice::from_raw_parts(
+            retired::mbyte_hf::encodings(),
+            retired::mbyte_hf::encodings_len(),
+        );
+        for (i, entry) in table.iter().enumerate() {
+            if core::ffi::CStr::from_ptr(entry.name.cast()).to_bytes() == name {
                 return i as i32;
             }
         }
         -1
     }
 }
-unsafe fn enc_alias_search(name: *const u8) -> i32 {
+unsafe fn enc_canon_search(name: *const u8) -> i32 {
+    // SAFETY: Caller passes a valid NUL-terminated encoding name.
+    unsafe { enc_canon_search_bytes(core::ffi::CStr::from_ptr(name.cast()).to_bytes()) }
+}
+unsafe fn enc_alias_search_bytes(name: &[u8]) -> i32 {
+    // SAFETY: `retired::mbyte_hf::aliases()` is a NUL-entry-terminated static table with valid C names.
     unsafe {
         let mut row = retired::mbyte_hf::aliases();
         while !(*row).name.is_null() {
-            if bytes_eq(name, (*row).name) {
+            if core::ffi::CStr::from_ptr((*row).name.cast()).to_bytes() == name {
                 return (*row).canonical;
             }
             row = row.add(1);
@@ -125,77 +231,50 @@ unsafe fn enc_alias_search(name: *const u8) -> i32 {
         -1
     }
 }
+unsafe fn enc_alias_search(name: *const u8) -> i32 {
+    // SAFETY: Caller passes a valid NUL-terminated encoding name.
+    unsafe { enc_alias_search_bytes(core::ffi::CStr::from_ptr(name.cast()).to_bytes()) }
+}
 unsafe fn enc_canon_props(name: *const u8) -> i32 {
+    // SAFETY: Caller passes a valid NUL-terminated encoding name.
     unsafe {
-        let i = enc_canon_search(name);
+        let bytes = core::ffi::CStr::from_ptr(name.cast()).to_bytes();
+        let i = enc_canon_search_bytes(bytes);
         if i >= 0 {
             (*retired::mbyte_hf::encodings().add(i as usize)).props
-        } else if prefix(name, b"2byte-") {
-            2
-        } else if prefix(name, b"8bit-") || prefix(name, b"iso-8859-") {
-            1
         } else {
-            0
+            fallback_encoding_props(bytes)
         }
     }
 }
 unsafe fn skip_encoding(p: *mut u8) -> *mut u8 {
+    // SAFETY: Caller passes a valid NUL-terminated encoding name.
     unsafe {
-        if prefix(p, b"2byte-") {
-            p.add(6)
-        } else if prefix(p, b"8bit-") {
-            p.add(5)
-        } else {
-            p
-        }
+        let bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
+        p.add(encoding_prefix_len(bytes))
     }
 }
 unsafe fn enc_canonize(name: *mut u8) -> *mut u8 {
+    // SAFETY: Caller passes a valid NUL-terminated encoding name.
     unsafe {
-        if bytes_eq(name, c"default".as_ptr().cast()) {
+        let input = core::ffi::CStr::from_ptr(name.cast()).to_bytes();
+        if input == b"default" {
             return duplicate(*retired::mbyte_hf::default_encoding());
         }
-        let n = garray::string_len(name);
-        let mut out = crate::allocation::xmalloc(n + 3).cast::<u8>();
-        for i in 0..n {
-            let c = *name.add(i);
-            *out.add(i) = if c == b'_' {
-                b'-'
-            } else {
-                c.to_ascii_lowercase()
-            };
+        let (normalized, skip) = normalize_encoding_name(input);
+        let suffix = &normalized[skip..];
+        if enc_canon_search_bytes(suffix) >= 0 {
+            return crate::allocation::xmemdupz(suffix.as_ptr().cast(), suffix.len()).cast();
         }
-        *out.add(n) = 0;
-        let p = skip_encoding(out);
-        if prefix(p, b"microsoft-cp") {
-            ptr::copy(p.add(10), p, garray::string_len(p.add(10)) + 1);
+        let alias_idx = enc_alias_search_bytes(suffix);
+        if alias_idx >= 0 {
+            return duplicate((*retired::mbyte_hf::encodings().add(alias_idx as usize)).name);
         }
-        if prefix(p, b"iso8859") {
-            ptr::copy(p.add(3), p.add(4), garray::string_len(p.add(3)) + 1);
-            *p.add(3) = b'-';
-        }
-        if prefix(p, b"iso-8859") && *p.add(8) != b'-' {
-            ptr::copy(p.add(8), p.add(9), garray::string_len(p.add(8)) + 1);
-            *p.add(8) = b'-';
-        }
-        if prefix(p, b"latin-") {
-            ptr::copy(p.add(6), p.add(5), garray::string_len(p.add(6)) + 1);
-        }
-        if enc_canon_search(p) >= 0 {
-            if p != out {
-                ptr::copy(p, out, garray::string_len(p) + 1);
-            }
-        } else {
-            let i = enc_alias_search(p);
-            if i >= 0 {
-                crate::allocation::xfree(out.cast());
-                out = duplicate((*retired::mbyte_hf::encodings().add(i as usize)).name);
-            }
-        }
-        out
+        crate::allocation::xmemdupz(normalized.as_ptr().cast(), normalized.len()).cast()
     }
 }
 unsafe fn enc_locale() -> *mut u8 {
+    // SAFETY: Queries locale C strings via `mbyte_hf` and normalizes into a stack buffer.
     unsafe {
         let mut s = retired::mbyte_hf::locale_codeset();
         if s.is_null() || *s == 0 {
@@ -213,55 +292,15 @@ unsafe fn enc_locale() -> *mut u8 {
         if s.is_null() {
             return ptr::null_mut();
         }
-        let mut p = s;
-        while *p != 0 && *p != b'.' {
-            p = p.add(1);
-        }
-        let mut buf = [0u8; 50];
-        if *p == b'.'
-            && p.offset_from(s) > 2
-            && prefix_case(p.add(1), b"EUC")
-            && !retired::mbyte_hf::locale_alnum(*p.add(4) as i32)
-            && *p.add(4) != b'-'
-            && *p.sub(3) == b'_'
-        {
-            buf[..4].copy_from_slice(b"euc-");
-            buf[4] = if (*p.sub(2)).is_ascii_alphanumeric() {
-                (*p.sub(2)).to_ascii_lowercase()
-            } else {
-                0
-            };
-            buf[5] = if (*p.sub(1)).is_ascii_alphanumeric() {
-                (*p.sub(1)).to_ascii_lowercase()
-            } else {
-                0
-            };
-        } else {
-            if *p == b'.' {
-                s = p.add(1);
-            }
-            for (i, dest) in buf[..49].iter_mut().enumerate() {
-                let c = *s.add(i);
-                if matches!(c, b'_' | b'-') {
-                    *dest = b'-';
-                } else if c.is_ascii_alphanumeric() {
-                    *dest = c.to_ascii_lowercase();
-                } else {
-                    break;
-                }
-            }
-        }
+        let locale_bytes = core::ffi::CStr::from_ptr(s.cast()).to_bytes();
+        let mut buf = normalize_locale_encoding(locale_bytes, |b| {
+            retired::mbyte_hf::locale_alnum(i32::from(b))
+        });
         enc_canonize(buf.as_mut_ptr())
     }
 }
-unsafe fn prefix_case(p: *const u8, s: &[u8]) -> bool {
-    unsafe {
-        s.iter()
-            .enumerate()
-            .all(|(i, c)| (*p.add(i)).eq_ignore_ascii_case(c))
-    }
-}
 unsafe fn mb_toupper(c: i32) -> i32 {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let cmp_flags = *crate::startup::globals_retired::cmp_flags
             .get()
@@ -280,6 +319,7 @@ unsafe fn mb_toupper(c: i32) -> i32 {
     }
 }
 unsafe fn mb_tolower(c: i32) -> i32 {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let cmp_flags = *crate::startup::globals_retired::cmp_flags
             .get()
@@ -298,6 +338,7 @@ unsafe fn mb_tolower(c: i32) -> i32 {
     }
 }
 unsafe fn schar_from_buf_first(buf: *const u8, len: usize, first: bool) -> u32 {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         if first {
             let mut prefixed = [0u8; 32];
@@ -310,26 +351,10 @@ unsafe fn schar_from_buf_first(buf: *const u8, len: usize, first: bool) -> u32 {
     }
 }
 unsafe fn intable(table: *const Interval, len: usize, c: i32) -> bool {
-    unsafe {
-        assert!(len > 0);
-        if c < (*table).first {
-            return false;
-        }
-        let mut low = 0;
-        let mut high = len;
-        while low < high {
-            let mid = low + (high - low) / 2;
-            let item = &*table.add(mid);
-            if item.last < c {
-                low = mid + 1;
-            } else if item.first > c {
-                high = mid;
-            } else {
-                return true;
-            }
-        }
-        false
-    }
+    assert!(len > 0);
+    // SAFETY: Caller passes a valid sorted `Interval` table of `len` elements.
+    let slice = unsafe { core::slice::from_raw_parts(table, len) };
+    intable_slice(slice, c)
 }
 unsafe fn utf_head_off(base: *const u8, p: *const u8) -> i32 {
     unsafe {
@@ -404,6 +429,7 @@ unsafe fn utf_head_off(base: *const u8, p: *const u8) -> i32 {
     }
 }
 unsafe fn mb_off_next(base: *const u8, p: *const u8) -> i32 {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let off = utf_head_off(base, p);
         if off == 0 {
@@ -415,6 +441,7 @@ unsafe fn mb_off_next(base: *const u8, p: *const u8) -> i32 {
     }
 }
 unsafe fn show_utf8() {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let line = cursor_text();
         let len = grapheme::reovim_utfc_ptr2len(line, retired::utf_composinglike);
@@ -450,6 +477,7 @@ unsafe fn show_utf8() {
     }
 }
 unsafe fn mb_check_adjust_col(window: *mut c_void) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let cursor = window
             .cast::<u8>()
@@ -497,6 +525,7 @@ export!(reovim_mb_off_next, mb_off_next, (base: *const u8, p: *const u8) -> i32)
 export!(reovim_show_utf8, show_utf8, () -> ());
 export!(reovim_mb_check_adjust_col, mb_check_adjust_col, (window: *mut c_void) -> ());
 unsafe fn my_iconv_open(to: *mut u8, from: *mut u8) -> *mut c_void {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let bad = usize::MAX as *mut c_void;
         if *retired::mbyte_hf::iconv_status() == 2 {
@@ -526,6 +555,7 @@ unsafe fn convert_setup_ext(
     to: *mut u8,
     to_unicode: bool,
 ) -> i32 {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         if (*conv).kind == 5 && (*conv).fd != usize::MAX as *mut c_void {
             retired::mbyte_hf::iconv_close((*conv).fd);
@@ -536,7 +566,13 @@ unsafe fn convert_setup_ext(
             fd: ptr::null_mut(),
             fail: false,
         };
-        if from.is_null() || *from == 0 || to.is_null() || *to == 0 || bytes_eq(from, to) {
+        if from.is_null()
+            || *from == 0
+            || to.is_null()
+            || *to == 0
+            || core::ffi::CStr::from_ptr(from.cast()).to_bytes()
+                == core::ffi::CStr::from_ptr(to.cast()).to_bytes()
+        {
             return 1;
         }
         let a = enc_canon_props(from);
@@ -581,6 +617,7 @@ unsafe fn iconv_string(
     unconverted: *mut usize,
     converted: *mut usize,
 ) -> *mut u8 {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let mut from = text;
         let mut left = len;
@@ -645,6 +682,7 @@ unsafe fn string_convert_ext(
     lenp: *mut usize,
     unconverted: *mut usize,
 ) -> *mut u8 {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let len = if lenp.is_null() {
             garray::string_len(text)
@@ -753,6 +791,7 @@ unsafe fn string_convert_ext(
     }
 }
 unsafe fn as_string(value: *const Value, buf: *mut u8) -> *const u8 {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let s = value_string(value, buf);
         if s.is_null() {
@@ -763,6 +802,7 @@ unsafe fn as_string(value: *const Value, buf: *mut u8) -> *const u8 {
     }
 }
 unsafe fn f_iconv(args: *mut Value, ret: *mut Value, _data: *mut c_void) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         (*ret).kind = STRING;
         (*ret).data.string = ptr::null_mut();
@@ -794,6 +834,7 @@ unsafe fn f_iconv(args: *mut Value, ret: *mut Value, _data: *mut c_void) {
     }
 }
 unsafe fn cursor() -> *mut Position {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         (*retired::mbyte_hf::current_win())
             .cast::<u8>()
@@ -802,6 +843,7 @@ unsafe fn cursor() -> *mut Position {
     }
 }
 unsafe fn utf_find_illegal() {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let saved = ptr::read(cursor());
         let mut conv = Conversion {
@@ -885,6 +927,7 @@ export!(reovim_f_iconv, f_iconv, (args: *mut Value, ret: *mut Value, data: *mut 
 export!(reovim_utf_find_illegal, utf_find_illegal, () -> ());
 
 unsafe fn f_getcellwidths(_args: *mut Value, ret: *mut Value, _data: *mut c_void) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         list_alloc_ret(ret, *retired::mbyte_hf::widths_len() as isize);
         for i in 0..*retired::mbyte_hf::widths_len() {
@@ -898,6 +941,7 @@ unsafe fn f_getcellwidths(_args: *mut Value, ret: *mut Value, _data: *mut c_void
     }
 }
 unsafe fn f_setcellwidths(args: *mut Value, _ret: *mut Value, _data: *mut c_void) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         if (*args).kind != LIST || (*args).data.list.is_null() {
             retired::mbyte_hf::width_error(0, 0);
@@ -1003,6 +1047,7 @@ export!(reovim_f_getcellwidths, f_getcellwidths, (args: *mut Value, ret: *mut Va
 export!(reovim_f_setcellwidths, f_setcellwidths, (args: *mut Value, ret: *mut Value, data: *mut c_void) -> ());
 
 unsafe fn encoding_name(index: i32) -> *mut u8 {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         if index >= retired::mbyte_hf::encodings_len() as i32 {
             ptr::null_mut()
@@ -1015,6 +1060,7 @@ unsafe fn encoding_name(index: i32) -> *mut u8 {
 }
 export!(reovim_get_encoding_name,encoding_name,(index:i32)->*mut u8);
 unsafe fn previous_pointer(base: *mut u8, text: *mut u8) -> *mut u8 {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         if text > base {
             text.sub(utf_head_off(base, text.sub(1)) as usize + 1)
@@ -1025,12 +1071,15 @@ unsafe fn previous_pointer(base: *mut u8, text: *mut u8) -> *mut u8 {
 }
 export!(reovim_mb_prevptr,previous_pointer,(base:*mut u8,text:*mut u8)->*mut u8);
 unsafe fn lowercase(character: i32) -> bool {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe { mb_toupper(character) != character }
 }
 unsafe fn uppercase(character: i32) -> bool {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe { mb_tolower(character) != character }
 }
 unsafe fn alphabetic(character: i32) -> bool {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe { lowercase(character) || uppercase(character) }
 }
 export!(reovim_mb_islower,lowercase,(character:i32)->bool);
@@ -1039,6 +1088,7 @@ export!(reovim_mb_isalpha,alphabetic,(character:i32)->bool);
 /// # Safety
 /// The comparator's two slots address nonempty lists with numeric first items.
 pub unsafe extern "C" fn reovim_tv_nr_compare(left: *const c_void, right: *const c_void) -> i32 {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let a = (*(**left.cast::<*const List>()).first).value.data.number;
         let b = (*(**right.cast::<*const List>()).first).value.data.number;
@@ -1064,6 +1114,7 @@ pub unsafe extern "C" fn reovim_utf16_to_utf8(
     convert: WideToBytes,
     error: ConversionError,
 ) -> i32 {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let count = convert(input, length, ptr::null_mut(), 0);
         if count == 0 {
@@ -1090,6 +1141,7 @@ pub unsafe extern "C" fn reovim_utf8_to_utf16(
     convert: BytesToWide,
     error: ConversionError,
 ) -> i32 {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let count = convert(input, length, ptr::null_mut(), 0);
         if count == 0 {
@@ -1144,6 +1196,7 @@ unsafe extern "C" fn windows_wide_to_bytes(
     output: *mut u8,
     capacity: i32,
 ) -> i32 {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         WideCharToMultiByte(
             CP_UTF8,
@@ -1165,16 +1218,19 @@ unsafe extern "C" fn windows_bytes_to_wide(
     output: *mut u16,
     capacity: i32,
 ) -> i32 {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe { MultiByteToWideChar(CP_UTF8, 0, input, length, output, capacity) }
 }
 
 #[cfg(windows)]
 unsafe extern "C" fn windows_conversion_error() -> i32 {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe { crate::filesystem::translate_sys_error(GetLastError() as i32) }
 }
 
 #[cfg(windows)]
 pub(crate) unsafe fn utf16_to_utf8(input: *const u16, length: i32, output: *mut *mut u8) -> i32 {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         reovim_utf16_to_utf8(
             input,
@@ -1188,6 +1244,7 @@ pub(crate) unsafe fn utf16_to_utf8(input: *const u16, length: i32, output: *mut 
 
 #[cfg(windows)]
 pub(crate) unsafe fn utf8_to_utf16(input: *const u8, length: i32, output: *mut *mut u16) -> i32 {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         reovim_utf8_to_utf16(
             input,
@@ -1208,6 +1265,7 @@ pub unsafe extern "C" fn reovim_mb_strcmp_ic(
     decompose: crate::text_unicode::Decompose,
     compare: unsafe extern "C" fn(*const u8, *const u8) -> i32,
 ) -> i32 {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         if ignore_case {
             crate::text_unicode::reovim_text_utf_compare(
@@ -1224,16 +1282,11 @@ pub unsafe extern "C" fn reovim_mb_strcmp_ic(
     }
 }
 
-#[inline]
-pub(crate) unsafe fn cursor_text() -> *mut u8 {
-    unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_get_cursor_pos_ptr() }
-}
-#[inline]
-pub(crate) unsafe fn changed_windows() {
-    unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_window_setting_all() }
-}
+pub(crate) use crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_window_setting_all as changed_windows;
+pub(crate) use crate::upcalls_l5_cursor::reovim_upcall_l5c_get_cursor_pos_ptr as cursor_text;
 
 pub unsafe fn convert_setup(conv: *mut Conversion, from: *mut u8, to: *mut u8) -> i32 {
+    // SAFETY: Caller passes valid `Conversion` and NUL-terminated encoding names.
     unsafe { reovim_convert_setup_ext(conv, from, true, to, true) }
 }
 
@@ -1243,9 +1296,87 @@ pub unsafe fn string_convert(conv: *const Conversion, text: *mut u8, len: *mut u
 }
 
 pub mod direct {
-    use super::{c_void, reovim_mb_check_adjust_col};
+    pub use super::reovim_mb_check_adjust_col as mb_check_adjust_col;
+}
 
-    pub unsafe fn mb_check_adjust_col(window: *mut c_void) {
-        unsafe { reovim_mb_check_adjust_col(window) }
+#[cfg(test)]
+mod tests {
+    use super::{
+        Interval, encoding_prefix_len, fallback_encoding_props, intable_slice,
+        normalize_encoding_name, normalize_locale_encoding,
+    };
+
+    #[test]
+    fn encoding_prefix_and_fallback_props_classify_prefixes() {
+        assert_eq!(encoding_prefix_len(b"2byte-cp932"), 6);
+        assert_eq!(encoding_prefix_len(b"8bit-latin1"), 5);
+        assert_eq!(encoding_prefix_len(b"utf-8"), 0);
+
+        assert_eq!(fallback_encoding_props(b"2byte-cp932"), 2);
+        assert_eq!(fallback_encoding_props(b"8bit-latin1"), 1);
+        assert_eq!(fallback_encoding_props(b"iso-8859-15"), 1);
+        assert_eq!(fallback_encoding_props(b"utf-8"), 0);
+    }
+
+    #[test]
+    fn normalize_encoding_name_handles_prefixes_and_aliases() {
+        let (norm, skip) = normalize_encoding_name(b"UTF_8");
+        assert_eq!((&norm[skip..], skip), (&b"utf-8"[..], 0));
+
+        let (norm, skip) = normalize_encoding_name(b"2byte-Microsoft_CP932");
+        assert_eq!((&norm[..], skip), (&b"2byte-cp932"[..], 6));
+
+        let (norm, skip) = normalize_encoding_name(b"ISO885915");
+        assert_eq!((&norm[skip..], skip), (&b"iso-8859-15"[..], 0));
+
+        let (norm, skip) = normalize_encoding_name(b"8bit-LATIN_1");
+        assert_eq!((&norm[skip..], skip), (&b"latin1"[..], 5));
+    }
+
+    #[test]
+    fn normalize_locale_encoding_handles_euc_and_codeset_suffix() {
+        let euc = normalize_locale_encoding(b"ja_JP.euc", |b| b.is_ascii_alphanumeric());
+        let euc_str = core::ffi::CStr::from_bytes_until_nul(&euc)
+            .unwrap()
+            .to_bytes();
+        assert_eq!(euc_str, b"euc-jp");
+
+        let utf8 = normalize_locale_encoding(b"en_US.UTF_8@euro", |b| b.is_ascii_alphanumeric());
+        let utf8_str = core::ffi::CStr::from_bytes_until_nul(&utf8)
+            .unwrap()
+            .to_bytes();
+        assert_eq!(utf8_str, b"utf-8");
+
+        let plain = normalize_locale_encoding(b"UTF_8", |b| b.is_ascii_alphanumeric());
+        let plain_str = core::ffi::CStr::from_bytes_until_nul(&plain)
+            .unwrap()
+            .to_bytes();
+        assert_eq!(plain_str, b"utf-8");
+    }
+
+    #[test]
+    fn intable_slice_binary_searches_sorted_intervals() {
+        let table = [
+            Interval {
+                first: 0x0300,
+                last: 0x036F,
+            },
+            Interval {
+                first: 0x1100,
+                last: 0x115F,
+            },
+            Interval {
+                first: 0x200B,
+                last: 0x200B,
+            },
+        ];
+        assert!(!intable_slice(&[], 0x0300));
+        assert!(!intable_slice(&table, 0x02FF));
+        assert!(intable_slice(&table, 0x0300));
+        assert!(intable_slice(&table, 0x036F));
+        assert!(!intable_slice(&table, 0x0370));
+        assert!(intable_slice(&table, 0x1120));
+        assert!(intable_slice(&table, 0x200B));
+        assert!(!intable_slice(&table, 0x200C));
     }
 }
