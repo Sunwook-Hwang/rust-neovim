@@ -36,14 +36,8 @@ pub(crate) unsafe fn no_text() {
         );
     }
 }
+pub(crate) use crate::input::complete::host::check_cursor;
 pub(crate) use crate::value::expression::evaluator::vars::reovim_vars_get_string as variable_string;
-#[inline]
-pub(crate) unsafe fn check_cursor(window: *mut core::ffi::c_void) {
-    unsafe {
-        crate::cursor::reovim_check_cursor_lnum(window);
-        crate::cursor::reovim_check_cursor_col(window)
-    }
-}
 
 #[inline]
 pub(crate) unsafe fn show_character(character: i32) {

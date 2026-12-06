@@ -13,20 +13,10 @@ pub(super) const FUNCTIONS: &[Method] = &[
     (c"prepare_stop", luv_prepare_stop),
 ];
 
-const METHODS: &[Method] = &[(c"start", luv_prepare_start), (c"stop", luv_prepare_stop)];
+pub(super) const METHODS: &[Method] = &[(c"start", luv_prepare_start), (c"stop", luv_prepare_stop)];
 
 /// Register `uv_prepare` metatable and module functions.
 ///
-/// # Safety
-/// `l` must be a valid Lua state with the `luv` module table at the top of the stack.
-pub(super) unsafe fn register(l: *mut State) {
-    // SAFETY: Caller guarantees `l` is valid with module table at stack top.
-    unsafe {
-        handle::register_metatable(l, HandleKind::Prepare, METHODS);
-        super::register_functions(l, FUNCTIONS);
-    }
-}
-
 unsafe extern "C" fn prepare_cb(raw: *mut c_void) {
     // SAFETY: `raw` is an initialized `uv_prepare_t` whose data was set by `handle::setup`.
     unsafe {

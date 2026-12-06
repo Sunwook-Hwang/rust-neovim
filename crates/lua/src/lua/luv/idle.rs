@@ -13,20 +13,10 @@ pub(super) const FUNCTIONS: &[Method] = &[
     (c"idle_stop", luv_idle_stop),
 ];
 
-const METHODS: &[Method] = &[(c"start", luv_idle_start), (c"stop", luv_idle_stop)];
+pub(super) const METHODS: &[Method] = &[(c"start", luv_idle_start), (c"stop", luv_idle_stop)];
 
 /// Register `uv_idle` metatable and module functions.
 ///
-/// # Safety
-/// `l` must be a valid Lua state with the `luv` module table at the top of the stack.
-pub(super) unsafe fn register(l: *mut State) {
-    // SAFETY: Caller guarantees `l` is valid with module table at stack top.
-    unsafe {
-        handle::register_metatable(l, HandleKind::Idle, METHODS);
-        super::register_functions(l, FUNCTIONS);
-    }
-}
-
 unsafe extern "C" fn idle_cb(raw: *mut c_void) {
     // SAFETY: `raw` is an initialized `uv_idle_t` whose data was set by `handle::setup`.
     unsafe {

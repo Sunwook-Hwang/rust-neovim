@@ -1,19 +1,9 @@
 //! Menu tree navigation and recursive mode changes keep Native error services.
 use super::ownership::{Menu, reovim_free_menu, reovim_free_menu_string, reovim_menu_name_skip};
+use super::registry::equal;
 use super::retired;
 use crate::allocation::reovim_xstrdup;
 use core::ptr;
-unsafe fn equal(name: *const u8, menu: *const Menu) -> bool {
-    unsafe {
-        super::reovim_menu_name_equal(
-            name,
-            (*menu).name,
-            (*menu).displayed,
-            (*menu).english,
-            (*menu).english_displayed,
-        )
-    }
-}
 /// # Safety
 /// Host carries the Native menu lock counter and error service.
 pub(crate) unsafe fn reovim_is_menus_locked() -> i32 {

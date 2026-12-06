@@ -35,15 +35,6 @@ pub(super) const FUNCTIONS: &[Method] = &[
 
 /// Register loop and metrics module functions.
 ///
-/// # Safety
-/// `l` must be a valid Lua state with the `luv` module table at the top of the stack.
-pub(super) unsafe fn register(l: *mut State) {
-    // SAFETY: Caller guarantees `l` is valid with module table at stack top.
-    unsafe {
-        super::register_functions(l, FUNCTIONS);
-    }
-}
-
 unsafe extern "C-unwind" fn luv_loop_close(l: *mut State) -> i32 {
     // SAFETY: `l` is a valid Lua state; `context(l)` returns its `LuvCtx`.
     unsafe {

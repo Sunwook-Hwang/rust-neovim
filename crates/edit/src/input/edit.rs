@@ -54,14 +54,7 @@ macro_rules! export {
  pub unsafe fn $name($($arg:$typ),*)->$ret{unsafe{$body}}
  };
 }
-unsafe fn cursor() -> *mut Position {
-    unsafe {
-        (*crate::input::buffer::buffer_hf::current_window())
-            .cast::<u8>()
-            .add(crate::input::buffer::WINDOW_CURSOR)
-            .cast()
-    }
-}
+use crate::value::cindent::cursor;
 // Rust definitions of the C symbols this module calls (formerly `extern` declarations).
 #[allow(unused_imports)]
 pub(crate) use crate::value::mbyte::retired::pack_unicode_property;

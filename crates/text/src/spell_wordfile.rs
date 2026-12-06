@@ -92,35 +92,7 @@ unsafe fn mb_charlen(mut s: *const u8) -> i32 {
     }
 }
 unsafe fn message(kind: i32, fname: *const u8, lnum: i32, text: *const u8, count: i32) {
-    enum FormatArg {
-        Str(*const u8),
-        Unsigned(u64),
-    }
-    unsafe fn semsg_fmt(fmt: *const u8, args: &[FormatArg]) {
-        // SAFETY: caller guarantees NUL-terminated format and string argument.
-        if let [FormatArg::Str(s1)] = *args {
-            unsafe { crate::upcalls::reovim_upcall_l3_semsg_str(fmt, s1) }
-        }
-    }
-    unsafe fn smsg_fmt(_: i32, fmt: *const u8, args: &[FormatArg]) {
-        // SAFETY: caller guarantees NUL-terminated format and string arguments.
-        unsafe {
-            match *args {
-                [FormatArg::Str(s1), FormatArg::Str(s2), FormatArg::Str(s3)] => {
-                    crate::upcalls::reovim_upcall_l3_smsg_sss(fmt, s1, s2, s3)
-                }
-                [FormatArg::Unsigned(n), FormatArg::Str(s1)] => {
-                    crate::upcalls::reovim_upcall_l3_smsg_us(fmt, n, s1)
-                }
-                [
-                    FormatArg::Str(s1),
-                    FormatArg::Unsigned(n),
-                    FormatArg::Str(s2),
-                ] => crate::upcalls::reovim_upcall_l3_smsg_sus(fmt, s1, n, s2),
-                _ => {}
-            }
-        }
-    }
+    use crate::spell_affix::{FormatArg, semsg_fmt, smsg_fmt};
     let s = FormatArg::Str;
     let u = |v: i32| FormatArg::Unsigned(v as u64);
     unsafe {

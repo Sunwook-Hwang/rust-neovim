@@ -1,8 +1,6 @@
 //! Lua pipe handles, named connections, and descriptor pairs.
 
-use super::{
-    HandleKind, Method, ReqKind, context, error, handle, register_functions, req, result, stream,
-};
+use super::{HandleKind, Method, ReqKind, context, error, handle, req, result, stream};
 use crate::{
     ffi::luajit as lua,
     lua::converter::State,
@@ -247,41 +245,34 @@ unsafe extern "C-unwind" fn pipe(l: *mut State) -> i32 {
     }
 }
 
-pub(super) unsafe fn register(l: *mut State) {
-    const FUNCTIONS: &[Method] = &[
-        (c"new_pipe", new),
-        (c"pipe", pipe),
-        (c"pipe_open", open),
-        (c"pipe_bind", bind),
-        (c"pipe_connect", connect),
-        (c"pipe_bind2", bind2),
-        (c"pipe_connect2", connect2),
-        (c"pipe_getsockname", getsockname),
-        (c"pipe_getpeername", getpeername),
-        (c"pipe_pending_instances", pending_instances),
-        (c"pipe_pending_count", pending_count),
-        (c"pipe_pending_type", pending_type),
-        (c"pipe_chmod", chmod),
-    ];
-    const METHODS: &[Method] = &[
-        (c"open", open),
-        (c"bind", bind),
-        (c"connect", connect),
-        (c"bind2", bind2),
-        (c"connect2", connect2),
-        (c"getsockname", getsockname),
-        (c"getpeername", getpeername),
-        (c"pending_instances", pending_instances),
-        (c"pending_count", pending_count),
-        (c"pending_type", pending_type),
-        (c"chmod", chmod),
-    ];
-    // SAFETY: The caller initialized common handle and stream membership and left the module on top.
-    unsafe {
-        register_functions(l, FUNCTIONS);
-        stream::register_metatable(l, KIND, METHODS);
-    }
-}
+pub(super) const FUNCTIONS: &[Method] = &[
+    (c"new_pipe", new),
+    (c"pipe", pipe),
+    (c"pipe_open", open),
+    (c"pipe_bind", bind),
+    (c"pipe_connect", connect),
+    (c"pipe_bind2", bind2),
+    (c"pipe_connect2", connect2),
+    (c"pipe_getsockname", getsockname),
+    (c"pipe_getpeername", getpeername),
+    (c"pipe_pending_instances", pending_instances),
+    (c"pipe_pending_count", pending_count),
+    (c"pipe_pending_type", pending_type),
+    (c"pipe_chmod", chmod),
+];
+pub(super) const METHODS: &[Method] = &[
+    (c"open", open),
+    (c"bind", bind),
+    (c"connect", connect),
+    (c"bind2", bind2),
+    (c"connect2", connect2),
+    (c"getsockname", getsockname),
+    (c"getpeername", getpeername),
+    (c"pending_instances", pending_instances),
+    (c"pending_count", pending_count),
+    (c"pending_type", pending_type),
+    (c"chmod", chmod),
+];
 
 #[cfg(test)]
 mod pipe_safe_tests {

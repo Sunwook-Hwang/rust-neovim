@@ -1,8 +1,8 @@
 //! Lua process arguments, stream inheritance, and child exit notifications.
 
 use super::{
-    CallbackSlot, HandleKind, RawHandle, check_callable, context, error, handle,
-    register_functions, result, signal, stream,
+    CallbackSlot, HandleKind, Method, RawHandle, check_callable, context, error, handle, result,
+    signal, stream,
 };
 use crate::{
     ffi::luajit as lua,
@@ -289,22 +289,14 @@ unsafe extern "C-unwind" fn disable_inheritance(_: *mut State) -> i32 {
     0
 }
 
-pub(super) unsafe fn register(l: *mut State) {
-    // SAFETY: the caller has pushed the module table and initialized its handle membership table.
-    unsafe {
-        register_functions(
-            l,
-            &[
-                (c"disable_stdio_inheritance", disable_inheritance),
-                (c"spawn", spawn),
-                (c"process_kill", kill_process),
-                (c"process_get_pid", get_pid),
-                (c"kill", kill),
-            ],
-        );
-        handle::register_metatable(l, KIND, &[(c"kill", kill_process), (c"get_pid", get_pid)]);
-    }
-}
+pub(super) const FUNCTIONS: &[Method] = &[
+    (c"disable_stdio_inheritance", disable_inheritance),
+    (c"spawn", spawn),
+    (c"process_kill", kill_process),
+    (c"process_get_pid", get_pid),
+    (c"kill", kill),
+];
+pub(super) const METHODS: &[Method] = &[(c"kill", kill_process), (c"get_pid", get_pid)];
 
 #[cfg(all(test, unix))]
 mod tests;

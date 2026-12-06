@@ -404,7 +404,7 @@ unsafe extern "C-unwind" fn get_type(l: *mut State) -> i32 {
     2
 }
 
-const METHODS: &[Method] = &[
+pub(super) const METHODS: &[Method] = &[
     (c"is_active", is_active),
     (c"is_closing", is_closing),
     (c"close", close),
@@ -415,13 +415,7 @@ const METHODS: &[Method] = &[
     (c"recv_buffer_size", recv_buffer_size),
     (c"fileno", fileno),
 ];
-pub(super) unsafe fn register_module(l: *mut State) {
-    // SAFETY: the module table is on top of the live Lua stack.
-    unsafe {
-        register_functions(l, METHODS);
-        register_functions(l, &[(c"handle_get_type", get_type)]);
-    }
-}
+pub(super) const MODULE_FUNCTIONS: &[Method] = &[(c"handle_get_type", get_type)];
 
 #[inline(never)]
 pub(super) unsafe fn register_metatable(l: *mut State, kind: HandleKind, methods: &[Method]) {

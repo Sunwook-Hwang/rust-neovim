@@ -69,11 +69,19 @@ pub(super) unsafe fn open_common(l: *mut State) -> i32 {
         }
         handle::register_metatable(l, HandleKind::Handle, &[]);
         handle::register_metatable(l, HandleKind::Stream, &[]);
-        handle::register_module(l);
-        stream::register_module(l);
-        signal::register(l);
-        fs_event::register(l);
-        fs_poll::register(l);
+        register_functions(l, handle::METHODS);
+        register_functions(l, handle::MODULE_FUNCTIONS);
+        register_functions(l, stream::METHODS);
+        register_functions(l, stream::MODULE_FUNCTIONS);
+        for (kind, funcs, methods) in [
+            (HandleKind::Signal, signal::FUNCTIONS, signal::METHODS),
+            (HandleKind::FsEvent, fs_event::FUNCTIONS, fs_event::METHODS),
+            (HandleKind::FsPoll, fs_poll::FUNCTIONS, fs_poll::METHODS),
+            (HandleKind::Process, process::FUNCTIONS, process::METHODS),
+        ] {
+            register_functions(l, funcs);
+            handle::register_metatable(l, kind, methods);
+        }
         req::register_metatables(l, fs::scandir_gc);
         register_functions(
             l,
@@ -81,9 +89,13 @@ pub(super) unsafe fn open_common(l: *mut State) -> i32 {
         );
         fs::register_dir_metatable(l);
         register_functions(l, fs::FUNCTIONS);
-        pipe::register(l);
-        tty::register(l);
-        process::register(l);
+        for (kind, funcs, methods) in [
+            (HandleKind::Pipe, pipe::FUNCTIONS, pipe::METHODS),
+            (HandleKind::Tty, tty::FUNCTIONS, tty::METHODS),
+        ] {
+            register_functions(l, funcs);
+            stream::register_metatable(l, kind, methods);
+        }
         super::f1::register(l);
     }
     1

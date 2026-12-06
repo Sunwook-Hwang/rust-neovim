@@ -159,17 +159,7 @@ pub(crate) mod host {
     ) -> *mut u8 {
         unsafe { crate::completion::boundary::reovim_getcmdline(first, count, indent) }
     }
-    #[inline]
-    pub(crate) unsafe fn evaluate(source: *mut u8, join: bool, simple: bool) -> *mut u8 {
-        unsafe {
-            crate::value::expression::evaluator::reovim_eval_to_string_eap(
-                source,
-                join,
-                ptr::null_mut(),
-                simple,
-            )
-        }
-    }
+    pub(crate) use crate::input::digraph::evaluate_string as evaluate;
     #[inline]
     pub(crate) unsafe fn cells(text: *const u8, size: usize) -> usize {
         unsafe {
@@ -244,10 +234,7 @@ pub(crate) mod host {
             ));
         }
     }
-    #[inline]
-    pub(crate) unsafe fn ui_messages() -> bool {
-        unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_has(4) }
-    }
+    pub(crate) use crate::input::prompt::external_messages as ui_messages;
     pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_showmode as show_mode;
     #[inline]
     pub(crate) unsafe fn clear_recording_message() {

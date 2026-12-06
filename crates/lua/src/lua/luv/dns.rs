@@ -35,15 +35,6 @@ pub(super) const FUNCTIONS: &[Method] = &[
 
 /// Register DNS module functions.
 ///
-/// # Safety
-/// `l` must be a valid Lua state with the `luv` module table at the top of the stack.
-pub(super) unsafe fn register(l: *mut State) {
-    // SAFETY: Caller guarantees `l` is valid with module table at stack top.
-    unsafe {
-        super::register_functions(l, FUNCTIONS);
-    }
-}
-
 pub(super) fn af_string_to_num(s: &[u8]) -> i32 {
     super::tcp::parse_address_family(s).unwrap_or(libc::AF_UNSPEC)
 }

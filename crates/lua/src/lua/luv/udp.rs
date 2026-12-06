@@ -65,7 +65,7 @@ pub(super) const FUNCTIONS: &[Method] = &[
     (c"udp_get_send_queue_count", luv_udp_get_send_queue_count),
 ];
 
-const METHODS: &[Method] = &[
+pub(super) const METHODS: &[Method] = &[
     (c"open", luv_udp_open),
     (c"bind", luv_udp_bind),
     (c"connect", luv_udp_connect),
@@ -89,16 +89,6 @@ const METHODS: &[Method] = &[
 
 /// Register `uv_udp` metatable and module functions.
 ///
-/// # Safety
-/// `l` must be a valid Lua state with the `luv` module table at the top of the stack.
-pub(super) unsafe fn register(l: *mut State) {
-    // SAFETY: Caller guarantees `l` is valid with module table at stack top.
-    unsafe {
-        handle::register_metatable(l, HandleKind::Udp, METHODS);
-        super::register_functions(l, FUNCTIONS);
-    }
-}
-
 unsafe extern "C" fn udp_alloc_cb(raw: *mut c_void, suggested: usize, buf: *mut c_void) {
     // SAFETY: `buf` points to a writable `uv_buf_t`; allocated with `libc::malloc` and freed in `udp_recv_cb`.
     unsafe {

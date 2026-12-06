@@ -1,8 +1,6 @@
 //! Lua signal watchers following luv 1.52.1-0.
 
-use super::{
-    CallbackSlot, HandleKind, Method, RawHandle, context, error, handle, register_functions, result,
-};
+use super::{CallbackSlot, HandleKind, Method, RawHandle, context, error, handle, result};
 use crate::{ffi::luajit as lua, lua::converter::State, runtime_rs::uv::luv_watch as uv};
 use core::{ffi::CStr, ptr};
 
@@ -200,19 +198,13 @@ unsafe extern "C-unwind" fn stop(l: *mut State) -> i32 {
     unsafe { result(l, uv::signal_stop(handle::check_kind(l, 1, KIND))) }
 }
 
-pub(super) unsafe fn register(l: *mut State) {
-    const FUNCTIONS: &[Method] = &[
-        (c"new_signal", new),
-        (c"signal_start", start),
-        (c"signal_start_oneshot", start_oneshot),
-        (c"signal_stop", stop),
-    ];
-    // SAFETY: The caller initialized common handle membership and left the module on top.
-    unsafe {
-        register_functions(l, FUNCTIONS);
-        handle::register_metatable(l, KIND, &[(c"start", start), (c"stop", stop)]);
-    }
-}
+pub(super) const FUNCTIONS: &[Method] = &[
+    (c"new_signal", new),
+    (c"signal_start", start),
+    (c"signal_start_oneshot", start_oneshot),
+    (c"signal_stop", stop),
+];
+pub(super) const METHODS: &[Method] = &[(c"start", start), (c"stop", stop)];
 
 #[cfg(test)]
 mod signal_safe_tests {

@@ -315,7 +315,7 @@ unsafe extern "C-unwind" fn queue_size(l: *mut State) -> i32 {
     1
 }
 
-const METHODS: &[Method] = &[
+pub(super) const METHODS: &[Method] = &[
     (c"shutdown", shutdown),
     (c"listen", listen),
     (c"accept", accept),
@@ -329,19 +329,10 @@ const METHODS: &[Method] = &[
     (c"is_writable", writable),
 ];
 
-pub(super) unsafe fn register_module(l: *mut State) {
-    // SAFETY: the caller places the live module table on top.
-    unsafe {
-        register_functions(l, METHODS);
-        register_functions(
-            l,
-            &[
-                (c"stream_set_blocking", set_blocking),
-                (c"stream_get_write_queue_size", queue_size),
-            ],
-        );
-    }
-}
+pub(super) const MODULE_FUNCTIONS: &[Method] = &[
+    (c"stream_set_blocking", set_blocking),
+    (c"stream_get_write_queue_size", queue_size),
+];
 
 #[inline(never)]
 pub(super) unsafe fn register_metatable(l: *mut State, kind: HandleKind, methods: &[Method]) {

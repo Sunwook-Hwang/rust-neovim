@@ -13,20 +13,10 @@ pub(super) const FUNCTIONS: &[Method] = &[
     (c"check_stop", luv_check_stop),
 ];
 
-const METHODS: &[Method] = &[(c"start", luv_check_start), (c"stop", luv_check_stop)];
+pub(super) const METHODS: &[Method] = &[(c"start", luv_check_start), (c"stop", luv_check_stop)];
 
 /// Register `uv_check` metatable and module functions.
 ///
-/// # Safety
-/// `l` must be a valid Lua state with the `luv` module table at the top of the stack.
-pub(super) unsafe fn register(l: *mut State) {
-    // SAFETY: Caller guarantees `l` is valid with module table at stack top.
-    unsafe {
-        handle::register_metatable(l, HandleKind::Check, METHODS);
-        super::register_functions(l, FUNCTIONS);
-    }
-}
-
 unsafe extern "C" fn check_cb(raw: *mut c_void) {
     // SAFETY: `raw` is an initialized `uv_check_t` whose data was set by `handle::setup`.
     unsafe {

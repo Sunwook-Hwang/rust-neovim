@@ -25,13 +25,7 @@ const BACKWARD: i32 = -1;
 const FAIL: i32 = 0;
 const OK: i32 = 1;
 
-use crate::value::cindent::cursor;
-unsafe fn lines() -> i32 {
-    unsafe {
-        reovim_state::typed_refs::BufferRef::from_raw_unchecked(*retired::curbuf())
-            .read(reovim_state::typed_refs::buf::LINES)
-    }
-}
+use crate::value::cindent::{cursor, line_count as lines};
 fn white(c: i32) -> bool {
     c == 32 || c == 9
 }

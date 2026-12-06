@@ -6,7 +6,8 @@ use core::{
     mem::{MaybeUninit, size_of},
     ptr,
 };
-unsafe fn equal(name: *const u8, menu: *const Menu) -> bool {
+pub(super) unsafe fn equal(name: *const u8, menu: *const Menu) -> bool {
+    // SAFETY: Caller supplies a valid NUL-terminated `name` and live `Menu` pointer.
     unsafe {
         super::reovim_menu_name_equal(
             name,

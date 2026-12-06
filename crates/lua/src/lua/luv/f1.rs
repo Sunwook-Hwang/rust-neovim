@@ -75,8 +75,71 @@ const STATELESS_FUNCTIONS: &[Method] = &[
 
 /// Register all `f1`-owned `luv` tables, metatables, and module functions.
 ///
-/// # Safety
-/// `l` must be a valid Lua state with the `luv` module table at the top of the stack.
+enum ModuleKind {
+    Handle(super::HandleKind),
+    Stream(super::HandleKind),
+    Plain,
+}
+
+struct ModuleSpec {
+    kind: ModuleKind,
+    methods: &'static [Method],
+    functions: &'static [Method],
+}
+
+const F1_MODULES: &[ModuleSpec] = &[
+    ModuleSpec {
+        kind: ModuleKind::Handle(super::HandleKind::Timer),
+        methods: timer::METHODS,
+        functions: timer::FUNCTIONS,
+    },
+    ModuleSpec {
+        kind: ModuleKind::Handle(super::HandleKind::Idle),
+        methods: idle::METHODS,
+        functions: idle::FUNCTIONS,
+    },
+    ModuleSpec {
+        kind: ModuleKind::Handle(super::HandleKind::Check),
+        methods: check::METHODS,
+        functions: check::FUNCTIONS,
+    },
+    ModuleSpec {
+        kind: ModuleKind::Handle(super::HandleKind::Prepare),
+        methods: prepare::METHODS,
+        functions: prepare::FUNCTIONS,
+    },
+    ModuleSpec {
+        kind: ModuleKind::Handle(super::HandleKind::Async),
+        methods: async_handle::METHODS,
+        functions: async_handle::FUNCTIONS,
+    },
+    ModuleSpec {
+        kind: ModuleKind::Handle(super::HandleKind::Poll),
+        methods: poll::METHODS,
+        functions: poll::FUNCTIONS,
+    },
+    ModuleSpec {
+        kind: ModuleKind::Plain,
+        methods: &[],
+        functions: loop_api::FUNCTIONS,
+    },
+    ModuleSpec {
+        kind: ModuleKind::Stream(super::HandleKind::Tcp),
+        methods: tcp::METHODS,
+        functions: tcp::FUNCTIONS,
+    },
+    ModuleSpec {
+        kind: ModuleKind::Handle(super::HandleKind::Udp),
+        methods: udp::METHODS,
+        functions: udp::FUNCTIONS,
+    },
+    ModuleSpec {
+        kind: ModuleKind::Plain,
+        methods: &[],
+        functions: dns::FUNCTIONS,
+    },
+];
+
 pub(super) unsafe fn register(l: *mut State) {
     // SAFETY: Caller guarantees `l` is valid with module table at stack top.
     unsafe {
@@ -86,17 +149,40 @@ pub(super) unsafe fn register(l: *mut State) {
         luajit::lua_setfield(l, -2, c"errno".as_ptr().cast());
 
         register_functions(l, STATELESS_FUNCTIONS);
-        timer::register(l);
-        idle::register(l);
-        check::register(l);
-        prepare::register(l);
-        async_handle::register(l);
-        poll::register(l);
-        loop_api::register(l);
-        tcp::register(l);
-        udp::register(l);
-        dns::register(l);
+        for spec in F1_MODULES {
+            match spec.kind {
+                ModuleKind::Handle(kind) => {
+                    super::handle::register_metatable(l, kind, spec.methods)
+                }
+                ModuleKind::Stream(kind) => {
+                    super::stream::register_metatable(l, kind, spec.methods)
+                }
+                ModuleKind::Plain => {}
+            }
+            register_functions(l, spec.functions);
+        }
         work::register(l);
         thread::register(l);
+    }
+}
+
+#[cfg(test)]
+mod f1_module_spec_tests {
+    use super::{F1_MODULES, ModuleKind};
+
+    #[test]
+    fn f1_module_specs_match_kind_invariants() {
+        assert_eq!(F1_MODULES.len(), 10);
+        for spec in F1_MODULES {
+            assert!(!spec.functions.is_empty());
+            match spec.kind {
+                ModuleKind::Handle(_) | ModuleKind::Stream(_) => {
+                    assert!(!spec.methods.is_empty());
+                }
+                ModuleKind::Plain => {
+                    assert!(spec.methods.is_empty());
+                }
+            }
+        }
     }
 }

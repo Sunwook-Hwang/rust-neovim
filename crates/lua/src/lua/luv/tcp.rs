@@ -27,7 +27,7 @@ pub(super) const FUNCTIONS: &[Method] = &[
     (c"socketpair", luv_socketpair),
 ];
 
-const METHODS: &[Method] = &[
+pub(super) const METHODS: &[Method] = &[
     (c"open", luv_tcp_open),
     (c"nodelay", luv_tcp_nodelay),
     (c"keepalive", luv_tcp_keepalive),
@@ -42,16 +42,6 @@ const METHODS: &[Method] = &[
 
 /// Register `uv_tcp` metatable (inheriting `uv_stream` + `uv_handle`) and module functions.
 ///
-/// # Safety
-/// `l` must be a valid Lua state with the `luv` module table at the top of the stack.
-pub(super) unsafe fn register(l: *mut State) {
-    // SAFETY: Caller guarantees `l` is valid with module table at stack top.
-    unsafe {
-        stream::register_metatable(l, HandleKind::Tcp, METHODS);
-        super::register_functions(l, FUNCTIONS);
-    }
-}
-
 /// Parse an IPv4 or IPv6 address + port into a `libc::sockaddr_storage`.
 #[inline(never)]
 pub(super) unsafe fn parse_sockaddr(

@@ -348,18 +348,8 @@ pub(crate) mod host {
         }
     }
     pub(crate) use crate::decoration::clear_api_error as clear_error;
+    pub(crate) use crate::input::digraph::evaluate_string as eval_string;
     pub(crate) use crate::value::control::reovim_value_bool as boolean;
-    #[inline]
-    pub(crate) unsafe fn eval_string(source: *mut u8, join: bool, simple: bool) -> *mut u8 {
-        unsafe {
-            crate::value::expression::evaluator::reovim_eval_to_string_eap(
-                source,
-                join,
-                ptr::null_mut(),
-                simple,
-            )
-        }
-    }
 
     pub(crate) use crate::message::reovim_message_filtered as filter_message;
     pub(crate) use crate::message::reovim_msg_clr_eos as clear_message;

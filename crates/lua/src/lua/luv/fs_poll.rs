@@ -1,8 +1,8 @@
 //! Lua filesystem poll watchers following luv 1.52.1-0.
 
 use super::{
-    CallbackSlot, HandleKind, Method, RawHandle, context, error, handle, push_status,
-    register_functions, result, stat::push_stat,
+    CallbackSlot, HandleKind, Method, RawHandle, context, error, handle, push_status, result,
+    stat::push_stat,
 };
 use crate::{
     ffi::luajit as lua, filesystem::Stat, lua::converter::State, runtime_rs::uv::luv_watch as uv,
@@ -80,20 +80,10 @@ unsafe extern "C-unwind" fn getpath(l: *mut State) -> i32 {
     }
 }
 
-pub(super) unsafe fn register(l: *mut State) {
-    const FUNCTIONS: &[Method] = &[
-        (c"new_fs_poll", new),
-        (c"fs_poll_start", start),
-        (c"fs_poll_stop", stop),
-        (c"fs_poll_getpath", getpath),
-    ];
-    // SAFETY: The caller initialized common handle membership and left the module on top.
-    unsafe {
-        register_functions(l, FUNCTIONS);
-        handle::register_metatable(
-            l,
-            KIND,
-            &[(c"start", start), (c"stop", stop), (c"getpath", getpath)],
-        );
-    }
-}
+pub(super) const FUNCTIONS: &[Method] = &[
+    (c"new_fs_poll", new),
+    (c"fs_poll_start", start),
+    (c"fs_poll_stop", stop),
+    (c"fs_poll_getpath", getpath),
+];
+pub(super) const METHODS: &[Method] = &[(c"start", start), (c"stop", stop), (c"getpath", getpath)];

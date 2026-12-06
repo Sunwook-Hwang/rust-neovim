@@ -19,20 +19,10 @@ pub(super) const FUNCTIONS: &[Method] = &[
     (c"poll_stop", luv_poll_stop),
 ];
 
-const METHODS: &[Method] = &[(c"start", luv_poll_start), (c"stop", luv_poll_stop)];
+pub(super) const METHODS: &[Method] = &[(c"start", luv_poll_start), (c"stop", luv_poll_stop)];
 
 /// Register `uv_poll` metatable and module functions.
 ///
-/// # Safety
-/// `l` must be a valid Lua state with the `luv` module table at the top of the stack.
-pub(super) unsafe fn register(l: *mut State) {
-    // SAFETY: Caller guarantees `l` is valid with module table at stack top.
-    unsafe {
-        handle::register_metatable(l, HandleKind::Poll, METHODS);
-        super::register_functions(l, FUNCTIONS);
-    }
-}
-
 pub fn parse_poll_events(spec: &[u8]) -> Option<i32> {
     match spec {
         b"r" => Some(UV_READABLE),

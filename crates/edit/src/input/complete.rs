@@ -869,16 +869,8 @@ pub(crate) mod host {
     pub(crate) use crate::upcalls_l4_display::reovim_upcall_l4d_fuzzy_search_for_match as fuzzy_search;
     pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_winline as redraw_line;
 
-    unsafe fn position() -> *mut crate::value::mbyte::Position {
-        // SAFETY: `CompleteHost` FFI call; caller guarantees valid native editor state and pointers.
-        unsafe {
-            (*crate::input::buffer::buffer_hf::current_window())
-                .cast::<u8>()
-                .add(crate::input::buffer::WINDOW_CURSOR)
-                .cast()
-        }
-    }
     pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_pum_get_height as popup_height;
+    use crate::value::cindent::cursor as position;
     #[inline]
     pub(crate) unsafe fn identifier(c: i32) -> bool {
         // SAFETY: `CompleteHost` FFI call; caller guarantees valid native editor state and pointers.
@@ -2640,15 +2632,7 @@ unsafe fn strings_equal(a: *const u8, b: *const u8) -> bool {
         }
     }
 }
-unsafe fn completion_cursor() -> *mut crate::value::mbyte::Position {
-    // SAFETY: Native completion pointers and offsets are valid for the active editor state.
-    unsafe {
-        (*crate::input::buffer::buffer_hf::current_window())
-            .cast::<u8>()
-            .add(crate::input::buffer::WINDOW_CURSOR)
-            .cast()
-    }
-}
+use crate::value::cindent::cursor as completion_cursor;
 unsafe fn leader_text() -> ApiString {
     // SAFETY: Native completion pointers and offsets are valid for the active editor state.
     unsafe {

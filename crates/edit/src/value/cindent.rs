@@ -986,7 +986,7 @@ unsafe fn ends_in_backslash(line: *const u8) -> bool {
     // SAFETY: `line` is a valid NUL-terminated line.
     unsafe { ends_in_backslash_bytes(cstr_bytes(line)) }
 }
-unsafe fn line_count() -> i32 {
+pub(crate) unsafe fn line_count() -> i32 {
     // SAFETY: Caller upholds the enclosing unsafe fn and `curbuf` is initialized.
     unsafe {
         reovim_state::typed_refs::BufferRef::from_raw_unchecked(*retired::curbuf())

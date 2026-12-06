@@ -1,6 +1,6 @@
 //! Lua terminal handles and virtual-terminal state.
 
-use super::{HandleKind, Method, context, error, handle, register_functions, result, stream};
+use super::{HandleKind, Method, context, error, handle, result};
 use crate::{ffi::luajit as lua, lua::converter::State, runtime_rs::uv::luv_pipe_tty as uv};
 use core::{ffi::CStr, ptr};
 
@@ -151,25 +151,15 @@ pub(super) unsafe extern "C-unwind" fn get_vterm_state(l: *mut State) -> i32 {
     }
 }
 
-pub(super) unsafe fn register(l: *mut State) {
-    const FUNCTIONS: &[Method] = &[
-        (c"new_tty", new),
-        (c"tty_set_mode", set_mode),
-        (c"tty_reset_mode", reset_mode),
-        (c"tty_get_winsize", get_winsize),
-        (c"tty_set_vterm_state", set_vterm_state),
-        (c"tty_get_vterm_state", get_vterm_state),
-    ];
-    // SAFETY: The caller initialized common handle and stream membership and left the module on top.
-    unsafe {
-        register_functions(l, FUNCTIONS);
-        stream::register_metatable(
-            l,
-            KIND,
-            &[(c"set_mode", set_mode), (c"get_winsize", get_winsize)],
-        );
-    }
-}
+pub(super) const FUNCTIONS: &[Method] = &[
+    (c"new_tty", new),
+    (c"tty_set_mode", set_mode),
+    (c"tty_reset_mode", reset_mode),
+    (c"tty_get_winsize", get_winsize),
+    (c"tty_set_vterm_state", set_vterm_state),
+    (c"tty_get_vterm_state", get_vterm_state),
+];
+pub(super) const METHODS: &[Method] = &[(c"set_mode", set_mode), (c"get_winsize", get_winsize)];
 
 #[cfg(test)]
 mod tty_safe_tests {
