@@ -93,15 +93,6 @@ pub fn cstr_prefix_eq(a: &[u8], b: &[u8], n: usize) -> bool {
     let b_prefix = &b[..b.len().min(n)];
     a_prefix == b_prefix
 }
-
-unsafe fn equal(a: *const u8, b: *const u8, n: i32) -> bool {
-    // SAFETY: Caller supplies valid NUL-terminated strings `a` and `b`.
-    unsafe {
-        let left = core::ffi::CStr::from_ptr(a.cast()).to_bytes();
-        let right = core::ffi::CStr::from_ptr(b.cast()).to_bytes();
-        cstr_prefix_eq(left, right, n.max(0) as usize)
-    }
-}
 /// Pure Safe Rust ascending-byte binary search over a spell trie node's child byte slice.
 #[inline]
 pub fn find_sorted_child(children: &[u8], code: u8) -> Option<usize> {
@@ -120,7 +111,9 @@ unsafe fn child(bytes: *const u8, first: i32, len: i32, code: u8) -> Option<i32>
 }
 unsafe fn corresponding(folded: *mut u8, original: *mut u8, len: i32) -> *mut u8 {
     unsafe {
-        if equal(folded, original, len) {
+        let left = core::ffi::CStr::from_ptr(folded.cast()).to_bytes();
+        let right = core::ffi::CStr::from_ptr(original.cast()).to_bytes();
+        if cstr_prefix_eq(left, right, len.max(0) as usize) {
             return original.add(len as usize);
         }
         let mut s = folded;

@@ -48,8 +48,35 @@ const SCORE_FILE: i32 = 30;
 const SCORE_MAXINIT: i32 = 350;
 const SCORE_SFMAX: [i32; 3] = [200, 300, 400];
 
-unsafe fn bytes<'a>(s: *const u8) -> &'a [u8] {
+pub(crate) unsafe fn bytes<'a>(s: *const u8) -> &'a [u8] {
+    // SAFETY: caller supplies a NUL-terminated C string pointer.
     unsafe { CStr::from_ptr(s.cast()).to_bytes() }
+}
+
+/// Pure Safe Rust domain classification for a single `'spellsuggest'` option entry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpsOptionKind {
+    Method(i32),
+    External,
+}
+
+/// Pure Safe Rust validator for non-numeric `'spellsuggest'` option items.
+pub fn parse_sps_non_numeric_item(item: &[u8]) -> Option<SpsOptionKind> {
+    let digit = |i: usize| item.get(i).is_some_and(u8::is_ascii_digit);
+    if item == b"best" {
+        Some(SpsOptionKind::Method(SPS_BEST))
+    } else if item == b"fast" {
+        Some(SpsOptionKind::Method(SPS_FAST))
+    } else if item == b"double" {
+        Some(SpsOptionKind::Method(SPS_DOUBLE))
+    } else if item.starts_with(b"expr:")
+        || item.starts_with(b"file:")
+        || (item.starts_with(b"timeout:") && (digit(8) || (item.get(8) == Some(&b'-') && digit(9))))
+    {
+        Some(SpsOptionKind::External)
+    } else {
+        None
+    }
 }
 /// Check the 'spellsuggest' option and set the method flags and the limit.
 unsafe fn check_sps() -> i32 {
@@ -66,26 +93,19 @@ unsafe fn check_sps() -> i32 {
                 c",".as_ptr().cast_mut().cast(),
             );
             let item = bytes(buf.as_ptr());
-            let digit = |i: usize| item.get(i).is_some_and(u8::is_ascii_digit);
             let mut f = 0;
-            if digit(0) {
+            if item.first().is_some_and(u8::is_ascii_digit) {
                 let mut s = buf.as_mut_ptr();
                 *sps_limit.get() = getdigits_int(&mut s, true, 0);
                 if *s != 0 && !(*s).is_ascii_digit() {
                     f = -1;
                 }
-            } else if item == b"best" {
-                f = SPS_BEST;
-            } else if item == b"fast" {
-                f = SPS_FAST;
-            } else if item == b"double" {
-                f = SPS_DOUBLE;
-            } else if !item.starts_with(b"expr:")
-                && !item.starts_with(b"file:")
-                && (!item.starts_with(b"timeout:")
-                    || (!digit(8) && !(item.get(8) == Some(&b'-') && digit(9))))
-            {
-                f = -1;
+            } else {
+                match parse_sps_non_numeric_item(item) {
+                    Some(SpsOptionKind::Method(method)) => f = method,
+                    Some(SpsOptionKind::External) => {}
+                    None => f = -1,
+                }
             }
             if f == -1 || (*sps_flags.get() != 0 && f != 0) {
                 *sps_flags.get() = SPS_BEST;
@@ -535,4 +555,44 @@ pub unsafe extern "C-unwind" fn reovim_spell_sugdrive_list(
     interactive: bool,
 ) {
     unsafe { suggest_list_of(gap, word, maxcount, need_cap, interactive) }
+}
+
+#[cfg(test)]
+mod spell_suggest_drive_safe_tests {
+    use super::{SPS_BEST, SPS_DOUBLE, SPS_FAST, SpsOptionKind, parse_sps_non_numeric_item};
+
+    #[test]
+    fn parse_sps_non_numeric_item_classifies_methods_and_external_sources() {
+        assert_eq!(
+            parse_sps_non_numeric_item(b"best"),
+            Some(SpsOptionKind::Method(SPS_BEST))
+        );
+        assert_eq!(
+            parse_sps_non_numeric_item(b"fast"),
+            Some(SpsOptionKind::Method(SPS_FAST))
+        );
+        assert_eq!(
+            parse_sps_non_numeric_item(b"double"),
+            Some(SpsOptionKind::Method(SPS_DOUBLE))
+        );
+        assert_eq!(
+            parse_sps_non_numeric_item(b"expr:MyFunc()"),
+            Some(SpsOptionKind::External)
+        );
+        assert_eq!(
+            parse_sps_non_numeric_item(b"file:/tmp/words"),
+            Some(SpsOptionKind::External)
+        );
+        assert_eq!(
+            parse_sps_non_numeric_item(b"timeout:500"),
+            Some(SpsOptionKind::External)
+        );
+        assert_eq!(
+            parse_sps_non_numeric_item(b"timeout:-1"),
+            Some(SpsOptionKind::External)
+        );
+        assert_eq!(parse_sps_non_numeric_item(b"timeout:abc"), None);
+        assert_eq!(parse_sps_non_numeric_item(b"timeout:-"), None);
+        assert_eq!(parse_sps_non_numeric_item(b"unknown"), None);
+    }
 }

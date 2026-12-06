@@ -26,7 +26,7 @@ use crate::upcalls::{
     reovim_upcall_l3_sugcmd_visual_select as sugcmd_visual_select,
     reovim_upcall_l3_utf_head_off as utf_head_off,
 };
-use core::{ffi::CStr, mem, ptr};
+use core::{mem, ptr};
 use reovim_base::{allocation, text};
 
 const MAXWLEN: usize = 254;
@@ -49,10 +49,7 @@ pub struct Pos {
     pub coladd: i32,
 }
 
-unsafe fn bytes<'a>(s: *const u8) -> &'a [u8] {
-    // SAFETY: caller supplies a NUL-terminated C string pointer.
-    unsafe { CStr::from_ptr(s.cast()).to_bytes() }
-}
+use crate::spell_suggest_drive::bytes;
 
 /// Show the numbered list of suggestions and return the number the user picked.
 unsafe fn choose(sug: &SugInfo, msg_scroll_save: i32, verbose_level: i32) -> i32 {

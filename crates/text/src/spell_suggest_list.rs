@@ -97,11 +97,27 @@ pub fn skip_non_whitespace_len(bytes: &[u8]) -> usize {
         .position(|&b| b == b' ' || b == b'\t')
         .unwrap_or(bytes.len())
 }
-unsafe fn skiptowhite(p: *mut u8) -> *mut u8 {
-    unsafe {
-        let len = skip_non_whitespace_len(CStr::from_ptr(p.cast()).to_bytes());
-        p.add(len)
+/// Pure Safe Rust in-place removal of ASCII spaces and tabs (`' '`, `'\t'`) from a NUL-terminated buffer.
+pub fn strip_ascii_spaces_in_place(buf: &mut [u8]) {
+    let mut read = 0;
+    let mut write = 0;
+    while read < buf.len() {
+        let b = buf[read];
+        if b == 0 {
+            buf[write] = 0;
+            return;
+        }
+        if b != b' ' && b != b'\t' {
+            buf[write] = b;
+            write += 1;
+        }
+        read += 1;
     }
+}
+
+/// Pure Safe Rust check for whether a byte slice contains an ASCII space or tab.
+pub fn has_ascii_whitespace(bytes: &[u8]) -> bool {
+    bytes.iter().any(|&b| b == b' ' || b == b'\t')
 }
 /// The first language of the current window that has sound folding.
 unsafe fn first_sal_lang() -> *mut Slang {
@@ -148,12 +164,9 @@ unsafe fn sal_score(
             // "t h" while "the" sounds like "@". Avoid that by removing the space. Don't do
             // it when the good word also contains a space.
             let after = *badptr.add(badlen as usize);
-            if (after == b' ' || after == b'\t') && *skiptowhite((*stp).word) == 0 {
-                let mut p = skiptowhite(fword.as_mut_ptr());
-                while *p != 0 {
-                    ptr::copy(p.add(1), p, strlen(p.add(1)) + 1);
-                    p = skiptowhite(p);
-                }
+            let good_word = CStr::from_ptr((*stp).word.cast()).to_bytes();
+            if (after == b' ' || after == b'\t') && !has_ascii_whitespace(good_word) {
+                strip_ascii_spaces_in_place(&mut fword);
             }
             phonetic::reovim_spell_phonetic_fold(
                 slang,
@@ -597,7 +610,9 @@ pub unsafe fn go_deeper(stack: *mut u8, depth: i32, score_add: i32) {
 
 #[cfg(test)]
 mod spell_suggest_list_safe_tests {
-    use super::{bytes_prefix_eq, skip_non_whitespace_len};
+    use super::{
+        bytes_prefix_eq, has_ascii_whitespace, skip_non_whitespace_len, strip_ascii_spaces_in_place,
+    };
 
     #[test]
     fn bytes_prefix_eq_matches_c_strncmp_semantics() {
@@ -612,5 +627,13 @@ mod spell_suggest_list_safe_tests {
         assert_eq!(skip_non_whitespace_len(b" word"), 0);
         assert_eq!(skip_non_whitespace_len(b"solid"), 5);
         assert_eq!(skip_non_whitespace_len(b""), 0);
+
+        assert!(has_ascii_whitespace(b"a b"));
+        assert!(has_ascii_whitespace(b"a\tb"));
+        assert!(!has_ascii_whitespace(b"solid"));
+
+        let mut buf = *b"t he\tword\0trailing";
+        strip_ascii_spaces_in_place(&mut buf);
+        assert_eq!(&buf[..8], b"theword\0");
     }
 }
