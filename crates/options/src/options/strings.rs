@@ -68,7 +68,3 @@ string_callback!(reovim_expand_set_str_generic,(args:*mut c_void,count:*mut i32,
 string_callback!(reovim_get_fileformat_name,(context:*mut c_void,index:i32)->*mut u8,h,{let _=(context,h);if index>=FILEFORMAT_COUNT as i32 {ptr::null_mut()} else {(*(&raw mut crate::startup::globals_retired::opt_ff_values).cast_const().cast::<*const u8>().offset(index as isize)).cast_mut()}});
 string_callback!(reovim_get_fillchars_name,(context:*mut c_void,index:i32)->*mut u8,h,{let _=context;if index<0 || index>=super::FILL_CHAR_TABLE_COUNT as i32 {ptr::null_mut()} else {(*super::FILL_CHAR_TABLE.add(index as usize)).name.data}});
 string_callback!(reovim_get_listchars_name,(context:*mut c_void,index:i32)->*mut u8,h,{let _=context;if index<0 || index>=super::LIST_CHAR_TABLE_COUNT as i32 {ptr::null_mut()} else {(*super::LIST_CHAR_TABLE.add(index as usize)).name.data}});
-
-pub unsafe fn free_string_option(value: *mut u8) {
-    unsafe { reovim_free_string_option(value) }
-}

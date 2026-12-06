@@ -3,9 +3,8 @@ use super::*;
 use crate::typed_refs::{BufferRef, buf};
 macro_rules! startup {
     ($name:ident,($($arg:ident:$typ:ty),*),$h:ident,$body:block)=>{
-        /// # Safety
-        /// Native host storage and services obey the original startup/teardown contracts.
-        pub unsafe extern "C" fn $name($($arg:$typ,)*) {
+        pub extern "C" fn $name($($arg:$typ,)*) {
+            // SAFETY: Startup/teardown controllers run on the main thread against the process-lifetime `OptionHost`.
             unsafe {let $h=&super::retired::REOVIM_OPTION_HOST.0;$body}
         }
     };
@@ -61,7 +60,7 @@ startup!(reovim_set_init_2,(headless:bool),h,{
     let _=headless;
     // ILOG("startup runtimepath/packpath value: %s", p_rtp): empty without NVIM_LOG_DEBUG.
     if !lifecycle::reovim_option_was_set(super::SCROLL_INDEX) {reovim_set_option_default(super::SCROLL_INDEX,2,h);}
-    h.compute_columns();
+    crate::upcalls_l6_screen::reovim_upcall_l6s_comp_col();
     let index=super::option_retired::STARTUP_INDICES[8];
     let window_value = (&raw mut crate::startup::globals_retired::p_window).cast::<i64>();
     if !lifecycle::reovim_option_was_set(index) {*window_value= *(*h.windows()).rows() as i64-1;}
@@ -118,7 +117,7 @@ startup!(reovim_set_init_3, (), h, {
     if (*h.windows()).buffer_empty(*(*h.windows()).current_buf())
         && lifecycle::reovim_option_was_set(super::FILEFORMATS_INDEX)
     {
-        reovim_set_fileformat(reovim_default_fileformat(h), 2, h);
+        reovim_set_fileformat(reovim_default_fileformat(), 2);
     }
     lifecycle::reovim_set_title_defaults();
 });

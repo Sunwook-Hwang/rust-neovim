@@ -38,7 +38,8 @@ macro_rules! initial {
         }
     };
 }
-unsafe fn shell_contains(needle: &[u8]) -> bool {
+fn shell_contains(needle: &[u8]) -> bool {
+    // SAFETY: Main-thread read of the initialized NUL-terminated `'shell'` global `p_sh`.
     unsafe {
         let name = crate::paths::retired::entry_path_tail(
             *(&raw mut crate::startup::globals_retired::p_sh).cast::<*mut u8>(),
@@ -46,8 +47,12 @@ unsafe fn shell_contains(needle: &[u8]) -> bool {
         bytes(name).windows(needle.len()).any(|part| part == needle)
     }
 }
-initial!(reovim_csh_like_shell,()->i32,h,{let _=h;i32::from(shell_contains(b"csh"))});
-initial!(reovim_fish_like_shell,()->bool,h,{let _=h;shell_contains(b"fish")});
+pub extern "C" fn reovim_csh_like_shell() -> i32 {
+    i32::from(shell_contains(b"csh"))
+}
+pub extern "C" fn reovim_fish_like_shell() -> bool {
+    shell_contains(b"fish")
+}
 initial!(reovim_is_tty_option,(name:*const u8)->bool,h,{!reovim_find_tty_option_end(name,h).is_null()});
 initial!(reovim_did_set_shellslash,()->*const u8,h,{
     let _=h;

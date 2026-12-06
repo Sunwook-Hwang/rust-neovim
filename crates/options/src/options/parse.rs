@@ -282,6 +282,69 @@ pub(super) fn parse_signcolumn_range(
     }
 }
 
+/// Validates `'varsofttabstop'` / `'vartabstop'` syntax: ASCII digits separated by single commas
+/// (no leading comma, no consecutive commas).
+pub(super) fn validate_variable_tabstops(text: &[u8]) -> bool {
+    text.iter().enumerate().all(|(index, &ch)| {
+        ch.is_ascii_digit() || (ch == b',' && index > 0 && text[index - 1] != b',')
+    })
+}
+
+/// Formats an optional `'-'` prefix followed by `name` as a NUL-terminated string into `out`,
+/// truncating to `out.len().saturating_sub(1)` bytes.
+pub(super) fn format_event_name_into(out: &mut [u8], subtract: bool, name: &[u8]) {
+    if out.is_empty() {
+        return;
+    }
+    let max = out.len() - 1;
+    let mut pos = 0;
+    if subtract && pos < max {
+        out[pos] = b'-';
+        pos += 1;
+    }
+    let take = name.len().min(max - pos);
+    out[pos..pos + take].copy_from_slice(&name[..take]);
+    out[pos + take] = 0;
+}
+
+/// Copies one separator-delimited option part from `input` into `out` (NUL-terminated),
+/// handling leading `'.'` and backslash-escaped separators. Returns `(written_len, consumed_len)`
+/// where `consumed_len` advances past a non-comma terminator byte matching `copy_option_part`.
+pub(super) fn copy_option_part_bytes(
+    input: &[u8],
+    separators: &[u8],
+    out: &mut [u8],
+) -> (usize, usize) {
+    if out.is_empty() {
+        return (0, 0);
+    }
+    let max = out.len() - 1;
+    let mut len = 0;
+    let mut pos = 0;
+    if input.first() == Some(&b'.') {
+        if len < max {
+            out[len] = b'.';
+            len += 1;
+        }
+        pos += 1;
+    }
+    while pos < input.len() && !separators.contains(&input[pos]) {
+        if input[pos] == b'\\' && pos + 1 < input.len() && separators.contains(&input[pos + 1]) {
+            pos += 1;
+        }
+        if len < max {
+            out[len] = input[pos];
+            len += 1;
+        }
+        pos += 1;
+    }
+    out[len] = 0;
+    if pos < input.len() && input[pos] != b',' {
+        pos += 1;
+    }
+    (len, pos)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -401,5 +464,50 @@ mod tests {
         );
         assert_eq!(parse_signcolumn_range(b"auto:5-2", false, false), None);
         assert_eq!(parse_signcolumn_range(b"auto:0-3", false, false), None);
+    }
+
+    #[test]
+    fn validate_variable_tabstops_accepts_digits_and_single_commas() {
+        assert!(validate_variable_tabstops(b"4,8,12"));
+        assert!(validate_variable_tabstops(b"8"));
+        assert!(validate_variable_tabstops(b"8,"));
+        assert!(!validate_variable_tabstops(b",8"));
+        assert!(!validate_variable_tabstops(b"4,,8"));
+        assert!(!validate_variable_tabstops(b"4,a"));
+    }
+
+    #[test]
+    fn format_event_name_into_handles_prefix_and_truncation() {
+        let mut buf = [0xAAu8; 16];
+        format_event_name_into(&mut buf, false, b"BufRead");
+        assert_eq!(&buf[..8], b"BufRead\0");
+
+        format_event_name_into(&mut buf, true, b"BufRead");
+        assert_eq!(&buf[..9], b"-BufRead\0");
+
+        let mut small = [0xAAu8; 4];
+        format_event_name_into(&mut small, true, b"BufRead");
+        assert_eq!(&small, b"-Bu\0");
+    }
+
+    #[test]
+    fn copy_option_part_bytes_handles_dot_escapes_and_separators() {
+        let mut out = [0xAAu8; 16];
+        let (len, consumed) = copy_option_part_bytes(b"foo\\,bar,baz", b",", &mut out);
+        assert_eq!((len, consumed), (7, 8));
+        assert_eq!(&out[..8], b"foo,bar\0");
+
+        let (len, consumed) = copy_option_part_bytes(b".,next", b",", &mut out);
+        assert_eq!((len, consumed), (1, 1));
+        assert_eq!(&out[..2], b".\0");
+
+        let (len, consumed) = copy_option_part_bytes(b"abc:def", b":,", &mut out);
+        assert_eq!((len, consumed), (3, 4));
+        assert_eq!(&out[..4], b"abc\0");
+
+        let mut tiny = [0xAAu8; 4];
+        let (len, consumed) = copy_option_part_bytes(b"abcdef,x", b",", &mut tiny);
+        assert_eq!((len, consumed), (3, 6));
+        assert_eq!(&tiny, b"abc\0");
     }
 }

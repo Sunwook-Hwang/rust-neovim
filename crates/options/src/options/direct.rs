@@ -12,140 +12,12 @@ static CMDLINE_COLOR_PREVIOUS_ERRORS: SyncCell<i32> = SyncCell::new(0);
 static COMPLETION_FIRST_MATCH: SyncCell<i32> = SyncCell::new(0);
 static CMDLINE_LEVEL: SyncCell<i32> = SyncCell::new(0);
 
-#[inline]
-fn optval_type_name(kind: i32) -> *const u8 {
-    match kind {
-        -1 => c"nil".as_ptr().cast(),
-        0 => c"boolean".as_ptr().cast(),
-        1 => c"number".as_ptr().cast(),
-        2 => c"string".as_ptr().cast(),
-        _ => unreachable!(),
-    }
-}
-
 impl OptionHost {
     #[inline(always)]
     pub fn messages(&self) -> *const crate::message::Host {
         (&raw const crate::message::retired::reovim_message_core_host).cast()
     }
     // ── Formatting & error string helpers ───────────────────────────────────
-    #[inline]
-    pub unsafe fn format_illegal(&self, out: *mut u8, capacity: usize, character: i32) {
-        unsafe {
-            let fmt =
-                crate::options::retired::translate(c"E539: Illegal character <%s>".as_ptr().cast());
-            let ch = crate::options::retired::transchar(character);
-            snprintf(out, capacity, fmt, ch);
-        }
-    }
-    #[inline]
-    pub unsafe fn format_after(&self, out: *mut u8, capacity: usize, character: i32) {
-        unsafe {
-            let fmt = crate::options::retired::translate(
-                c"E535: Illegal character after <%c>".as_ptr().cast(),
-            );
-            snprintf(out, capacity, fmt, character);
-        }
-    }
-    #[inline]
-    pub unsafe fn format_field(
-        &self,
-        out: *mut u8,
-        capacity: usize,
-        format: *const u8,
-        field: *const u8,
-    ) {
-        unsafe {
-            let fmt = crate::options::retired::translate(format);
-            snprintf(out, capacity, fmt, field);
-        }
-    }
-    #[inline]
-    pub unsafe fn format_missing(&self, out: *mut u8, capacity: usize, character: i32) {
-        unsafe {
-            let fmt = crate::options::retired::translate(
-                c"E526: Missing number after <%s>".as_ptr().cast(),
-            );
-            let ch = self.completion_translate_byte(character);
-            snprintf(out, capacity, fmt, ch);
-        }
-    }
-    #[inline]
-    pub unsafe fn format_event_name(
-        &self,
-        out: *mut u8,
-        size: usize,
-        subtract: bool,
-        name: *const u8,
-    ) {
-        unsafe {
-            let prefix: *const u8 = if subtract {
-                c"-".as_ptr().cast()
-            } else {
-                c"".as_ptr().cast()
-            };
-            snprintf(out, size, c"%s%s".as_ptr().cast(), prefix, name);
-        }
-    }
-    #[inline]
-    pub unsafe fn format_minimum(&self, out: *mut u8, size: usize, rows: bool, count: i32) {
-        unsafe {
-            let raw: *const u8 = if rows {
-                c"E593: Need at least %d lines".as_ptr().cast()
-            } else {
-                c"E594: Need at least %d columns".as_ptr().cast()
-            };
-            let fmt = crate::options::retired::translate(raw);
-            snprintf(out, size, fmt, count);
-        }
-    }
-    #[inline]
-    pub unsafe fn format_type_error(
-        &self,
-        out: *mut u8,
-        size: usize,
-        name: *const u8,
-        expected: i32,
-        actual: i32,
-        representation: *const u8,
-    ) {
-        unsafe {
-            let fmt = crate::options::retired::translate(
-                c"Invalid value for option '%s': expected %s, got %s %s"
-                    .as_ptr()
-                    .cast(),
-            );
-            snprintf(
-                out,
-                size,
-                fmt,
-                name,
-                optval_type_name(expected),
-                optval_type_name(actual),
-                representation,
-            );
-        }
-    }
-    #[inline]
-    pub unsafe fn format_unknown_option(&self, out: *mut u8, size: usize, name: *const u8) {
-        unsafe {
-            let fmt =
-                crate::options::retired::translate(c"E355: Unknown option: %s".as_ptr().cast());
-            snprintf(out, size, fmt, name);
-        }
-    }
-    #[inline]
-    pub unsafe fn format_option_error(
-        &self,
-        out: *mut u8,
-        capacity: usize,
-        error: *const u8,
-    ) -> i32 {
-        unsafe {
-            let translated = crate::options::retired::translate(error);
-            snprintf(out, capacity, c"%s".as_ptr().cast(), translated)
-        }
-    }
     #[inline]
     pub unsafe fn preview_window_error(&self) -> *const u8 {
         c"E590: A preview window already exists".as_ptr().cast()
@@ -184,17 +56,6 @@ impl OptionHost {
     }
 
     // ── Pure Rust / libc / static-counter helpers ───────────────────────────
-    #[inline]
-    pub unsafe fn user_id(&self) -> u32 {
-        #[cfg(unix)]
-        unsafe {
-            getuid()
-        }
-        #[cfg(not(unix))]
-        {
-            1
-        }
-    }
     #[inline]
     pub unsafe fn option_write_header(
         &self,
@@ -262,18 +123,6 @@ impl OptionHost {
 
     // ── Direct Spell & API incoming / native exports ────────────────────────
     #[inline]
-    pub unsafe fn spell_language(&self, window: *mut c_void) -> *const u8 {
-        unsafe { crate::upcalls_l3::reovim_upcall_l3_spell_option_language(window) }
-    }
-    #[inline]
-    pub unsafe fn valid_spellfile(&self, path: *const u8) -> bool {
-        unsafe { crate::upcalls_l3::reovim_upcall_l3_spell_valid_file(path) }
-    }
-    #[inline]
-    pub unsafe fn valid_spelllang(&self, path: *const u8) -> bool {
-        unsafe { crate::upcalls_l3::reovim_upcall_l3_spell_valid_language(path) }
-    }
-    #[inline]
     pub unsafe fn clear_error(&self, err: *mut ApiError) {
         unsafe { crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_api_clear_error_native(err) }
     }
@@ -287,14 +136,6 @@ impl OptionHost {
             crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_option_arena_dict(
                 arena.cast(),
                 size,
-            )
-        }
-    }
-    #[inline]
-    pub unsafe fn option_api_error(&self, err: *mut ApiError, text: *const u8) {
-        unsafe {
-            crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_option_api_error(
-                err, text,
             )
         }
     }
@@ -357,10 +198,6 @@ impl OptionHost {
         unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(kind) }
     }
     #[inline]
-    pub unsafe fn compute_columns(&self) {
-        unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_comp_col() }
-    }
-    #[inline]
     pub unsafe fn completion_grid_puts(
         &self,
         col: i32,
@@ -370,10 +207,6 @@ impl OptionHost {
     ) -> i32 {
         // SAFETY: caller upholds valid grid column and string slice preconditions of `grid_line_puts`.
         unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_puts(col, text, len, attr) }
-    }
-    #[inline]
-    pub unsafe fn init_highlight(&self, both: bool, reset: bool) {
-        unsafe { crate::upcalls_l2::reovim_upcall_l2_init_highlight(both, reset) }
     }
     #[inline]
     pub unsafe fn popup_height(&self) -> i32 {
@@ -459,14 +292,6 @@ impl OptionHost {
         unsafe { crate::message::reovim_msg_grid_validate(self.messages()) }
     }
     #[inline]
-    pub unsafe fn verbose_stop(&self) {
-        unsafe { crate::message::reovim_verbose_stop(self.messages()) }
-    }
-    #[inline]
-    pub unsafe fn verbose_open(&self) -> i32 {
-        unsafe { crate::message::reovim_verbose_open(self.messages()) }
-    }
-    #[inline]
     pub unsafe fn message_goto(&self, row: i32, col: i32) {
         unsafe { crate::message::reovim_msg_cursor_goto(row, col, self.messages()) }
     }
@@ -524,28 +349,9 @@ impl OptionHost {
         unsafe { crate::message::reovim_msg_ext_set_kind(kind, self.messages()) }
     }
     #[inline]
-    pub unsafe fn option_title(&self, kind: i32) {
-        unsafe {
-            let raw: *const u8 = match kind {
-                0 => c"\n--- Options ---".as_ptr().cast(),
-                1 => c"\n--- Global option values ---".as_ptr().cast(),
-                _ => c"\n--- Local option values ---".as_ptr().cast(),
-            };
-            let title = crate::options::retired::translate(raw);
-            crate::message::reovim_msg_puts_title(title, self.messages());
-        }
-    }
-    #[inline]
     pub unsafe fn empty_message(&self) {
         unsafe {
             let _ = crate::message::reovim_msg(c"".as_ptr().cast(), 0, self.messages());
-        }
-    }
-    #[inline]
-    pub unsafe fn variable_error(&self) {
-        unsafe {
-            let msg = crate::options::retired::translate(c"E356: get_varp ERROR".as_ptr().cast());
-            crate::message::reovim_iemsg(msg, self.messages());
         }
     }
     #[inline]
@@ -579,45 +385,7 @@ impl OptionHost {
     }
 
     // ── Options / Completion / Syntax / Search / Mbyte / Text / UTF8 ────────
-    #[inline]
-    pub unsafe fn set_fileformat_string(&self, s: *const u8, flags: i32) {
-        unsafe {
-            let value = OptionValue {
-                kind: 2,
-                data: OptionData {
-                    string: OptionString {
-                        data: s.cast_mut(),
-                        size: bytes(s).len(),
-                    },
-                },
-            };
-            reovim_set_option_direct(super::FILEFORMAT_INDEX, value, flags, 0, self);
-        }
-    }
-    #[inline]
     #[allow(clippy::too_many_arguments)]
-    pub unsafe fn expand_generic(
-        &self,
-        pattern: *const u8,
-        xp: *mut c_void,
-        regmatch: *mut c_void,
-        out: *mut *mut *mut u8,
-        count: *mut i32,
-        getter: OptionGetter,
-        escape: bool,
-    ) {
-        unsafe {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_expand_generic(
-                pattern,
-                xp,
-                regmatch.cast(),
-                out,
-                count,
-                getter,
-                escape,
-            )
-        }
-    }
     #[inline]
     pub unsafe fn completion_wildcard_context(
         &self,
@@ -1007,10 +775,6 @@ impl OptionHost {
 
     // ── Fold / Storage / Memline / Undo / Normal Mode / Extmark ─────────────
     #[inline]
-    pub unsafe fn prompt_buffer(&self, b: *mut c_void) -> bool {
-        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_type(b, 4) }
-    }
-    #[inline]
     pub unsafe fn buffer_is_changed(&self) -> bool {
         unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_undo_current_changed() }
     }
@@ -1063,10 +827,6 @@ impl OptionHost {
     pub unsafe fn cmdwin_replace_line(&self, lnum: i32, line: *mut u8, copy: bool) -> i32 {
         // SAFETY: caller upholds valid line number and C string preconditions of `ml_replace_current`.
         unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_ml_replace_current(lnum, line, copy) }
-    }
-    #[inline]
-    pub unsafe fn check_scrollbind(&self, check: bool) {
-        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_nm_do_check_scrollbind(check) }
     }
     #[inline]
     pub unsafe fn cmdwin_normal_enter(&self, cmdwin: bool, noexmode: bool) {
@@ -1131,25 +891,6 @@ impl OptionHost {
         }
     }
     #[inline]
-    pub unsafe fn option_context_prepare(&self, state: *mut c_void, buf: *mut c_void) {
-        unsafe {
-            crate::autocmd::context::reovim_autocmd_prepare(
-                state.cast(),
-                buf,
-                &raw const reovim_autocmd_context_host,
-            )
-        }
-    }
-    #[inline]
-    pub unsafe fn option_context_restore(&self, state: *mut c_void) {
-        unsafe {
-            crate::autocmd::context::reovim_autocmd_restore(
-                state.cast(),
-                &raw const reovim_autocmd_context_host,
-            )
-        }
-    }
-    #[inline]
     pub unsafe fn cmdpreview_prepare_buffer(&self, state: *mut c_void, buf: *mut c_void) {
         unsafe {
             crate::autocmd::context::reovim_autocmd_prepare(
@@ -1165,17 +906,6 @@ impl OptionHost {
             crate::autocmd::context::reovim_autocmd_restore(
                 state.cast(),
                 &raw const reovim_autocmd_context_host,
-            )
-        }
-    }
-    #[inline]
-    pub unsafe fn event_name(&self, xp: *mut c_void, index: i32, window: bool) -> *mut u8 {
-        unsafe {
-            crate::autocmd::groups::reovim_autocmd_event_no_group(
-                xp,
-                index,
-                window,
-                core::ptr::null(),
             )
         }
     }
@@ -1269,12 +999,6 @@ impl OptionHost {
         }
     }
     #[inline]
-    pub unsafe fn replace_home(&self, source: *const u8, destination: *mut u8, size: usize) {
-        unsafe {
-            crate::environment::reovim_home_replace(false, source, destination, size, false);
-        }
-    }
-    #[inline]
     pub unsafe fn completion_home_display(
         &self,
         source: *const u8,
@@ -1287,70 +1011,4 @@ impl OptionHost {
     }
 
     // ── Pass-2 collapsed callbacks ──────────────────────────────────────────
-    #[inline]
-    pub unsafe fn buflisted_event(&self, buffer: *mut c_void, listed: bool) {
-        const EVENT_BUFADD: i32 = 0;
-        const EVENT_BUFDELETE: i32 = 2;
-        unsafe {
-            crate::autocmd::dispatch::reovim_autocmd_apply(
-                if listed {
-                    EVENT_BUFADD
-                } else {
-                    EVENT_BUFDELETE
-                },
-                ptr::null_mut(),
-                ptr::null_mut(),
-                true,
-                buffer,
-                &raw const reovim_autocmd_dispatch_host,
-            );
-        }
-    }
-    #[inline]
-    pub unsafe fn free_filemark(&self, mark: *mut c_void) {
-        unsafe {
-            let value = ptr::read(mark.cast::<crate::value::abi_types::Mark>());
-            crate::upcalls_l5_edit::reovim_upcall_l5e_m_free_fmark(value);
-        }
-    }
-    #[inline]
-    pub unsafe fn configure_float(&self, window: *mut c_void) {
-        // SAFETY: Caller passes a live `win_T*`; `win::CONFIG` is `offsetof(win_T, w_config)`.
-        unsafe {
-            let win = crate::typed_refs::WindowRef::from_raw_unchecked(window);
-            crate::value::window::reovim_win_config_float(
-                win.as_ptr(),
-                win.field(crate::typed_refs::win::CONFIG),
-                self.windows(),
-            );
-        }
-    }
-    #[inline]
-    pub unsafe fn ui_option_set(&self, name: OptionString, value: ApiObject) {
-        unsafe {
-            crate::upcalls_l6_ui::reovim_upcall_l6u_c_option_set(
-                ApiString {
-                    data: name.data,
-                    size: name.size,
-                },
-                value,
-            );
-        }
-    }
-    #[inline]
-    pub unsafe fn arabic_warning(&self) {
-        const HLF_W: i32 = 26;
-        const VV_WARNINGMSG: i32 = 4;
-        unsafe {
-            let warning = crate::options::retired::translate(
-                c"W17: Arabic requires UTF-8, do ':set encoding=utf-8'"
-                    .as_ptr()
-                    .cast(),
-            );
-            let msgs = self.messages();
-            crate::message::reovim_msg_source(HLF_W, msgs);
-            crate::message::reovim_msg(warning, HLF_W, msgs);
-            crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(VV_WARNINGMSG, warning, -1);
-        }
-    }
 }

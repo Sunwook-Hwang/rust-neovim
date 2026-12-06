@@ -115,22 +115,13 @@ use crate::startup::globals_retired::p_udf;
 use crate::startup::globals_retired::p_vsts;
 use crate::startup::globals_retired::p_wm;
 use crate::startup::globals_retired::spo_flags;
-pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_map_langmap_init as langmap_init;
-#[cfg(feature = "exitfree")]
-pub(super) unsafe extern "C" fn free_operatorfunc_option() {
-    unsafe { crate::upcalls_l5_edit::reovim_upcall_l5e_op_free_operatorfunc() }
-}
 #[cfg(feature = "exitfree")]
 pub(super) use crate::upcalls_l3::reovim_upcall_l3_free_tagfunc_option as free_tagfunc_option;
 #[cfg(feature = "exitfree")]
-pub(super) unsafe extern "C" fn free_findfunc_option() {
-    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_free_findfunc_opt() }
-}
-
-#[inline]
-fn option_host() -> *const OptionHost {
-    crate::host_tables::option().cast()
-}
+pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_free_findfunc_opt as free_findfunc_option;
+#[cfg(feature = "exitfree")]
+pub(super) use crate::upcalls_l5_edit::reovim_upcall_l5e_op_free_operatorfunc as free_operatorfunc_option;
+pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_map_langmap_init as langmap_init;
 
 // File-scope state of option.c.
 static P_TERM: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
@@ -521,44 +512,11 @@ pub use startup::reovim_set_init_1 as c_set_init_1;
 pub use startup::reovim_set_init_2 as c_set_init_2;
 pub use startup::reovim_set_init_3 as c_set_init_3;
 
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn ex_set(command: *mut c_void) {
-    unsafe { reovim_ex_set(command, option_host()) }
-}
-
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn c_do_set(argument: *mut u8, flags: i32) -> i32 {
-    unsafe { reovim_do_set(argument, flags, option_host()) }
-}
-
-pub use lifecycle::reovim_did_set_title as did_set_title;
-
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn c_set_options_bin(old: i32, new: i32, flags: i32) {
-    unsafe { reovim_set_options_bin(old, new, flags, option_host()) }
-}
-
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn c_was_set_insecurely(window: *mut c_void, index: i32, flags: i32) -> i32 {
-    unsafe { reovim_was_set_insecurely(window, index, flags, option_host()) }
-}
-
-pub use lifecycle::reovim_redraw_titles as c_redraw_titles;
-
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn c_valid_name(value: *const u8, allowed: *const u8) -> bool {
-    // SAFETY: Caller passes valid C string pointers per `option.c` contract.
-    unsafe { reovim_valid_name(value, allowed, option_host()) }
-}
-
+pub use super::ex_set;
 pub use lifecycle::reovim_check_blending as c_check_blending;
+pub use lifecycle::reovim_did_set_title as did_set_title;
 pub use lifecycle::reovim_get_option_sctx as c_get_option_sctx;
+pub use lifecycle::reovim_redraw_titles as c_redraw_titles;
 
 pub use super::reovim_did_set_arabic as did_set_arabic;
 
@@ -656,216 +614,27 @@ pub use super::reovim_did_set_wrap as did_set_wrap;
 
 pub use super::reovim_did_set_xhistory as did_set_xhistory;
 
-pub use initial::reovim_is_tty_option as c_is_tty_option;
-pub use lifecycle::reovim_check_redraw as c_check_redraw;
-pub use lookup::reovim_find_option_len as c_find_option_len;
-
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn c_optval_free(value: OptionValue) {
-    // SAFETY: Caller passes a valid `OptionValue` per `option.c` contract.
-    unsafe { reovim_optval_free(value, option_host()) }
-}
-
-pub use lifecycle::reovim_is_option_hidden as c_is_option_hidden;
-pub use lifecycle::reovim_option_has_type as c_option_has_type;
-
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn c_option_has_scope(index: i32, scope: i32) -> bool {
-    // SAFETY: Caller passes valid option index and scope per `option.c` contract.
-    unsafe { reovim_option_has_scope(index, scope, option_host()) }
-}
-
-pub use lifecycle::reovim_get_option_flags as c_get_option_flags;
-pub use lifecycle::reovim_option_scope_idx as c_option_scope_idx;
-
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn c_get_option_value(index: i32, flags: i32) -> OptionValue {
-    // SAFETY: Caller passes valid option index and flags per `option.c` contract.
-    unsafe { reovim_get_option_value(index, flags, option_host()) }
-}
-
-pub use lifecycle::reovim_get_option as c_get_option;
-
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn c_set_option_direct(
-    index: i32,
-    value: OptionValue,
-    flags: i32,
-    script_id: i32,
-) {
-    unsafe { reovim_set_option_direct(index, value, flags, script_id, option_host()) }
-}
-
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn c_set_option_value(
-    index: i32,
-    value: OptionValue,
-    flags: i32,
-) -> *const u8 {
-    unsafe { reovim_set_option_value(index, value, flags, option_host()) }
-}
-
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn c_set_option_value_give_err(index: i32, value: OptionValue, flags: i32) {
-    unsafe { reovim_set_option_value_give_err(index, value, flags, option_host()) }
-}
-
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn c_makeset(stream: *mut c_void, flags: i32, local_only: i32) -> i32 {
-    unsafe { reovim_makeset(stream, flags, local_only, option_host()) }
-}
-
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn c_makefoldset(stream: *mut c_void) -> i32 {
-    unsafe { reovim_makefoldset(stream, option_host()) }
-}
-
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn c_get_varp_scope_from(
-    option: *mut c_void,
-    flags: i32,
-    buffer: *mut c_void,
-    window: *mut c_void,
-) -> *mut c_void {
-    unsafe { reovim_get_varp_scope_from(option, flags, buffer, window, option_host()) }
-}
-
-pub use lifecycle::reovim_get_option_varp_scope_from as c_get_option_varp_scope_from;
-pub use lifecycle::reovim_get_varp_scope as c_get_varp_scope;
-
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn c_get_varp_from(
-    option: *mut c_void,
-    buffer: *mut c_void,
-    window: *mut c_void,
-) -> *mut c_void {
-    unsafe { reovim_get_varp_from(option, buffer, window, option_host()) }
-}
-
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn c_get_equalprg() -> *mut u8 {
-    unsafe { reovim_get_equalprg(option_host()) }
-}
-
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn c_get_findfunc() -> *mut u8 {
-    unsafe { reovim_get_findfunc(option_host()) }
-}
-
-pub use lifecycle::reovim_win_copy_options as c_win_copy_options;
-
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn c_didset_window_options(window: *mut c_void, valid_cursor: bool) {
-    // SAFETY: Caller passes valid window pointer per `option.c` contract.
-    unsafe { reovim_didset_window_options(window, valid_cursor, option_host()) }
-}
-
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn c_buf_copy_options(buffer: *mut c_void, flags: i32) {
-    // SAFETY: Caller passes valid buffer pointer per `option.c` contract.
-    unsafe { reovim_buf_copy_options(buffer, flags, option_host()) }
-}
-
-pub use lifecycle::reovim_reset_modifiable as c_reset_modifiable;
-pub use lifecycle::reovim_set_iminsert_global as c_set_iminsert_global;
-pub use lifecycle::reovim_set_imsearch_global as c_set_imsearch_global;
-
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn c_shortmess(character: i32) -> bool {
-    // SAFETY: Main-thread option lookup via static `OptionHost`.
-    unsafe { reovim_shortmess(character, option_host()) }
-}
-
-pub use lifecycle::reovim_option_was_set as c_option_was_set;
-pub use lifecycle::reovim_reset_option_was_set as c_reset_option_was_set;
-
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn c_magic_isset() -> bool {
-    unsafe { reovim_magic_isset(option_host()) }
-}
-
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn c_option_set_callback_func(
-    value: *mut u8,
-    callback: *mut crate::value::Callback,
-) -> i32 {
-    unsafe { reovim_option_set_callback_func(value, callback, option_host()) }
-}
-
-pub use lifecycle::reovim_get_bkc_flags as c_get_bkc_flags;
-
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn c_get_flp_value(buffer: *mut c_void) -> *mut u8 {
-    // SAFETY: Caller passes valid buffer pointer per `option.c` contract.
-    unsafe { reovim_get_flp_value(buffer, option_host()) }
-}
-
-pub use lifecycle::reovim_get_ve_flags as c_get_ve_flags;
-
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn c_get_showbreak_value(window: *mut c_void) -> *mut u8 {
-    unsafe { reovim_get_showbreak_value(window, option_host()) }
-}
-
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn c_get_fileformat(buffer: *const c_void) -> i32 {
-    unsafe { reovim_get_fileformat(buffer, option_host()) }
-}
-
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn c_set_fileformat(style: i32, flags: i32) {
-    unsafe { reovim_set_fileformat(style, flags, option_host()) }
-}
-
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn c_skip_to_option_part(value: *const u8) -> *mut u8 {
-    unsafe { reovim_skip_to_option_part(value, option_host()) }
-}
-
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn c_copy_option_part(
-    option: *mut *mut u8,
-    buffer: *mut u8,
-    capacity: usize,
-    separators: *mut u8,
-) -> usize {
-    unsafe { reovim_copy_option_part(option, buffer, capacity, separators, option_host()) }
-}
-
 pub use initial::reovim_csh_like_shell as c_csh_like_shell;
 pub use initial::reovim_fish_like_shell as c_fish_like_shell;
-
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn c_get_scrolloff_value(window: *mut c_void) -> i64 {
-    // SAFETY: Caller passes valid window pointer per `option.c` contract.
-    unsafe { reovim_get_scrolloff_value(window, option_host()) }
-}
-
+pub use initial::reovim_is_tty_option as c_is_tty_option;
+pub use lifecycle::reovim_check_redraw as c_check_redraw;
+pub use lifecycle::reovim_get_bkc_flags as c_get_bkc_flags;
+pub use lifecycle::reovim_get_option as c_get_option;
+pub use lifecycle::reovim_get_option_flags as c_get_option_flags;
+pub use lifecycle::reovim_get_option_varp_scope_from as c_get_option_varp_scope_from;
 pub use lifecycle::reovim_get_sidescrolloff_value as c_get_sidescrolloff_value;
+pub use lifecycle::reovim_get_varp_scope as c_get_varp_scope;
+pub use lifecycle::reovim_get_ve_flags as c_get_ve_flags;
+pub use lifecycle::reovim_is_option_hidden as c_is_option_hidden;
+pub use lifecycle::reovim_option_has_type as c_option_has_type;
+pub use lifecycle::reovim_option_scope_idx as c_option_scope_idx;
+pub use lifecycle::reovim_option_was_set as c_option_was_set;
+pub use lifecycle::reovim_reset_modifiable as c_reset_modifiable;
+pub use lifecycle::reovim_reset_option_was_set as c_reset_option_was_set;
+pub use lifecycle::reovim_set_iminsert_global as c_set_iminsert_global;
+pub use lifecycle::reovim_set_imsearch_global as c_set_imsearch_global;
+pub use lifecycle::reovim_win_copy_options as c_win_copy_options;
+pub use lookup::reovim_find_option_len as c_find_option_len;
 
 #[cfg(test)]
 mod option_ids_tests {
