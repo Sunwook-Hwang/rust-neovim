@@ -147,6 +147,36 @@ pub unsafe extern "C" fn reovim_utf_ptr2len_len(p: *const u8, size: c_int) -> c_
     unsafe { byte_length(p, size.max(1) as usize) as c_int }
 }
 
+/// Safe slice core for [`reovim_utf_skip_valid`].
+pub fn skip_valid_utf8(bytes: &[u8]) -> usize {
+    const NONASCII: u64 = u64::from_ne_bytes([0x80; 8]);
+    let mut i = 0;
+    loop {
+        for chunk in bytes[i..].as_chunks::<8>().0 {
+            if u64::from_ne_bytes(*chunk) & NONASCII != 0 {
+                break;
+            }
+            i += 8;
+        }
+        if i == bytes.len() {
+            return i;
+        }
+        let b = bytes[i];
+        if b < 0x80 {
+            i += 1;
+            continue;
+        }
+        let len = lead_length(b);
+        if len == 1 || len > bytes.len() - i {
+            return i;
+        }
+        if bytes[i + 1..i + len].iter().any(|&c| c & 0xc0 != 0x80) {
+            return i;
+        }
+        i += len;
+    }
+}
+
 /// Skip the bytes that file reading accepts as UTF-8 without further work:
 /// ASCII, and every sequence whose `reovim_utf_ptr2len_len` length is above
 /// one and fits before `end`. Returns `end` or the first byte that needs the
@@ -154,30 +184,12 @@ pub unsafe extern "C" fn reovim_utf_ptr2len_len(p: *const u8, size: c_int) -> c_
 ///
 /// # Safety
 /// `p..end` must be one readable range with `p <= end`.
-pub unsafe extern "C" fn reovim_utf_skip_valid(mut p: *const u8, end: *const u8) -> *const u8 {
-    const NONASCII: u64 = u64::from_ne_bytes([0x80; 8]);
-    // SAFETY: every read stays below end, which bounds the caller's buffer.
+pub unsafe extern "C" fn reovim_utf_skip_valid(p: *const u8, end: *const u8) -> *const u8 {
+    // SAFETY: `p..end` is a single readable range with `p <= end`.
     unsafe {
-        loop {
-            while end.offset_from(p) >= 8 && p.cast::<u64>().read_unaligned() & NONASCII == 0 {
-                p = p.add(8);
-            }
-            if p == end {
-                return p;
-            }
-            if *p < 0x80 {
-                p = p.add(1);
-                continue;
-            }
-            let len = lead_length(*p);
-            if len == 1 || len > end.offset_from(p) as usize {
-                return p;
-            }
-            if (1..len).any(|i| *p.add(i) & 0xc0 != 0x80) {
-                return p;
-            }
-            p = p.add(len);
-        }
+        let len = end.offset_from(p) as usize;
+        let bytes = core::slice::from_raw_parts(p, len);
+        p.add(skip_valid_utf8(bytes))
     }
 }
 
@@ -194,6 +206,7 @@ mod tests {
             // Includes invalid continuation and NUL boundaries at every byte.
             for tail in [0u8, 0x7f, 0x80, 0xbf, 0xc0, 0xff] {
                 bytes[2..6].fill(tail);
+                // SAFETY: `bytes` is 7 bytes with NUL terminator at `bytes[6]`.
                 unsafe {
                     assert_eq!(
                         decode_with_length(bytes.as_ptr()),
@@ -292,6 +305,7 @@ mod tests {
         ] {
             // SAFETY: each input is NUL-terminated.
             assert_eq!(
+                // SAFETY: `bytes` is 7 bytes with NUL terminator at `bytes[6]`.
                 unsafe { reovim_utf_ptr2char(bytes.as_ptr().cast()) },
                 expected
             );

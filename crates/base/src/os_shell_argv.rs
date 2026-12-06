@@ -1,7 +1,7 @@
 //! Building and displaying shell argument vectors with Vim's quote rules.
 use crate::{
     allocation::{xcalloc, xfree, xmalloc, xstrdup},
-    text::{length, reovim_text_skipwhite, reovim_text_strlcat},
+    text::length,
     text_unicode::reovim_text_unquote,
 };
 use core::{
@@ -20,36 +20,41 @@ pub unsafe fn escape_text(text: *const u8, esc_chars: *const u8, cc: c_char, bsl
     // SAFETY: caller guarantees `text` and `esc_chars` are valid NUL-terminated C strings.
     unsafe { crate::upcalls::reovim_upcall_l0_escape_text(text, esc_chars, cc, bsl) }
 }
-unsafe extern "C" fn reovim_word_length(word: *const u8) -> usize {
-    unsafe {
-        let mut p = word;
-        let mut quoted = false;
-        while *p != 0 && (quoted || !matches!(*p, b' ' | b'\t')) {
-            if *p == b'"' {
-                quoted = !quoted;
-            } else if quoted && *p == b'\\' && *p.add(1) != 0 {
-                p = p.add(1);
-            }
-            p = p.add(1);
+
+fn word_length(bytes: &[u8]) -> usize {
+    let mut i = 0;
+    let mut quoted = false;
+    while i < bytes.len() && (quoted || !matches!(bytes[i], b' ' | b'\t')) {
+        if bytes[i] == b'"' {
+            quoted = !quoted;
+        } else if quoted && bytes[i] == b'\\' && i + 1 < bytes.len() {
+            i += 1;
         }
-        p.offset_from(word) as usize
+        i += 1;
     }
+    i
 }
-unsafe extern "C" fn reovim_tokenize(mut p: *const u8, out: *mut *mut u8) -> usize {
-    unsafe {
-        let mut count = 0;
-        while *p != 0 {
-            let len = reovim_word_length(p);
-            if !out.is_null() {
-                *out.add(count) = reovim_text_unquote(p, len, alloc);
+
+fn tokenize_words(mut bytes: &[u8]) -> Vec<&[u8]> {
+    let mut words = Vec::new();
+    while !bytes.is_empty() {
+        let len = word_length(bytes);
+        words.push(&bytes[..len]);
+        let mut rest = &bytes[len..];
+        while let Some((&b, tail)) = rest.split_first() {
+            if matches!(b, b' ' | b'\t') {
+                rest = tail;
+            } else {
+                break;
             }
-            count += 1;
-            p = reovim_text_skipwhite(p.add(len));
         }
-        count
+        bytes = rest;
     }
+    words
 }
-unsafe extern "C" fn reovim_shell_xescape_xquote(cmd: *const u8) -> *mut u8 {
+
+unsafe fn shell_xescape_xquote(cmd: *const u8) -> *mut u8 {
+    // SAFETY: `p_sxq`/`p_sxe` are live editor option C strings; `cmd` is NUL-terminated.
     unsafe {
         let p_sxq = *(&raw const crate::startup::globals_retired::p_sxq).cast::<*mut u8>();
         let p_sxe = *(&raw const crate::startup::globals_retired::p_sxe).cast::<*mut u8>();
@@ -68,36 +73,50 @@ unsafe extern "C" fn reovim_shell_xescape_xquote(cmd: *const u8) -> *mut u8 {
             _ => quote,
         };
         let len = length(text);
-        let out = alloc(quote.len() + len + suffix.len() + 1);
-        ptr::copy_nonoverlapping(quote.as_ptr(), out, quote.len());
-        ptr::copy_nonoverlapping(text, out.add(quote.len()), len);
-        ptr::copy_nonoverlapping(suffix.as_ptr(), out.add(quote.len() + len), suffix.len());
-        *out.add(quote.len() + len + suffix.len()) = 0;
+        let total = quote.len() + len + suffix.len() + 1;
+        let out = alloc(total);
+        let dst = core::slice::from_raw_parts_mut(out, total);
+        dst[..quote.len()].copy_from_slice(quote);
+        dst[quote.len()..quote.len() + len].copy_from_slice(core::slice::from_raw_parts(text, len));
+        dst[quote.len() + len..quote.len() + len + suffix.len()].copy_from_slice(suffix);
+        dst[total - 1] = 0;
         if text.cast_const() != cmd {
             xfree(text.cast());
         }
         out
     }
 }
+
 /// # Safety
-/// `cmd` and `extra_args` must be null or valid NUL-terminated strings.
+/// `cmd` and `extra` must be null or valid NUL-terminated strings.
 pub unsafe extern "C" fn reovim_shell_build_argv(cmd: *const u8, extra: *const u8) -> *mut *mut u8 {
+    // SAFETY: `p_sh`/`p_shcf` are live editor option C strings; `cmd`/`extra` are null or NUL-terminated.
     unsafe {
         let p_sh = *(&raw const crate::startup::globals_retired::p_sh).cast::<*mut u8>();
         let p_shcf = *(&raw const crate::startup::globals_retired::p_shcf).cast::<*mut u8>();
-        let mut argc = reovim_tokenize(p_sh, ptr::null_mut());
-        if !cmd.is_null() {
-            argc += reovim_tokenize(p_shcf, ptr::null_mut());
-        }
+        let sh_words = tokenize_words(CStr::from_ptr(p_sh.cast()).to_bytes());
+        let shcf_words = if !cmd.is_null() {
+            tokenize_words(CStr::from_ptr(p_shcf.cast()).to_bytes())
+        } else {
+            Vec::new()
+        };
+        let argc = sh_words.len() + shcf_words.len();
         let out = alloc((argc + 4) * size_of::<*mut u8>()).cast::<*mut u8>();
-        let mut i = reovim_tokenize(p_sh, out);
+        let mut i = 0;
+        for word in sh_words {
+            *out.add(i) = reovim_text_unquote(word.as_ptr(), word.len(), alloc);
+            i += 1;
+        }
         if !extra.is_null() {
             *out.add(i) = xstrdup(extra);
             i += 1;
         }
         if !cmd.is_null() {
-            i += reovim_tokenize(p_shcf, out.add(i));
-            *out.add(i) = reovim_shell_xescape_xquote(cmd);
+            for word in shcf_words {
+                *out.add(i) = reovim_text_unquote(word.as_ptr(), word.len(), alloc);
+                i += 1;
+            }
+            *out.add(i) = shell_xescape_xquote(cmd);
             i += 1;
         }
         *out.add(i) = ptr::null_mut();
@@ -105,39 +124,21 @@ pub unsafe extern "C" fn reovim_shell_build_argv(cmd: *const u8, extra: *const u
         out
     }
 }
+
 /// # Safety
 /// `argv` must be null or a NUL-terminated array allocated by `reovim_shell_build_argv`.
 pub unsafe extern "C" fn reovim_shell_free_argv(argv: *mut *mut u8) {
+    if argv.is_null() {
+        return;
+    }
+    // SAFETY: `argv` is a NULL-terminated array of editor-allocated strings.
     unsafe {
-        if argv.is_null() {
-            return;
-        }
         let mut p = argv;
         while !(*p).is_null() {
             xfree((*p).cast());
             p = p.add(1);
         }
         xfree(argv.cast());
-    }
-}
-unsafe extern "C" fn reovim_shell_argv_to_str(mut argv: *const *const u8) -> *mut u8 {
-    unsafe {
-        let out = xcalloc(256, 1).cast::<u8>();
-        let mut used = 0;
-        while !(*argv).is_null() {
-            reovim_text_strlcat(out, c"'".as_ptr().cast(), 256);
-            reovim_text_strlcat(out, *argv, 256);
-            used = reovim_text_strlcat(out, c"' ".as_ptr().cast(), 256);
-            if used >= 256 {
-                ptr::copy_nonoverlapping(c"...".as_ptr().cast(), out.add(252), 4);
-                return out;
-            }
-            argv = argv.add(1);
-        }
-        if used > 0 {
-            *out.add(used - 1) = 0;
-        }
-        out
     }
 }
 
@@ -147,17 +148,53 @@ pub unsafe extern "C" fn entry_shell_build_argv(
     cmd: *const u8,
     extra_args: *const u8,
 ) -> *mut *mut u8 {
+    // SAFETY: Caller upholds `shell_build_argv` C contract.
     unsafe { reovim_shell_build_argv(cmd, extra_args) }
 }
 
 /// # Safety
 /// Retains Neovim's `shell_free_argv` C entry point contract.
 pub unsafe extern "C" fn entry_shell_free_argv(argv: *mut *mut u8) {
+    // SAFETY: Caller upholds `shell_free_argv` C contract.
     unsafe { reovim_shell_free_argv(argv) }
 }
 
 /// # Safety
 /// Retains Neovim's `shell_argv_to_str` C entry point contract.
-pub unsafe extern "C" fn entry_shell_argv_to_str(argv: *const *const u8) -> *mut u8 {
-    unsafe { reovim_shell_argv_to_str(argv) }
+pub unsafe extern "C" fn entry_shell_argv_to_str(mut argv: *const *const u8) -> *mut u8 {
+    let mut buf = Vec::with_capacity(256);
+    let mut truncated = false;
+    // SAFETY: `argv` is a NULL-terminated array of NUL-terminated C strings; `out` is 256-byte editor allocation.
+    unsafe {
+        while !(*argv).is_null() {
+            let arg = CStr::from_ptr((*argv).cast()).to_bytes();
+            let needed = buf.len() + 1 + arg.len() + 2;
+            if needed >= 256 {
+                // Match `strlcat` truncation into 256-byte buffer followed by `"..."` at 252..256.
+                for &b in b"'".iter().chain(arg.iter()).chain(b"' ".iter()) {
+                    if buf.len() < 255 {
+                        buf.push(b);
+                    }
+                }
+                truncated = true;
+                break;
+            }
+            buf.push(b'\'');
+            buf.extend_from_slice(arg);
+            buf.extend_from_slice(b"' ");
+            argv = argv.add(1);
+        }
+        let out = xcalloc(256, 1).cast::<u8>();
+        let dst = core::slice::from_raw_parts_mut(out, 256);
+        if truncated {
+            let copy_len = buf.len().min(252);
+            dst[..copy_len].copy_from_slice(&buf[..copy_len]);
+            dst[252..256].copy_from_slice(b"...\0");
+        } else if !buf.is_empty() {
+            // Strip trailing space.
+            let len = buf.len() - 1;
+            dst[..len].copy_from_slice(&buf[..len]);
+        }
+        out
+    }
 }
