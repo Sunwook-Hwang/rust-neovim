@@ -2311,6 +2311,44 @@ unsafe fn did_set_winminwidth(_args: *mut c_void) -> *const u8 {
 export!(reovim_did_set_winminheight,did_set_winminheight,(args:*mut c_void)->*const u8);
 export!(reovim_did_set_winminwidth,did_set_winminwidth,(args:*mut c_void)->*const u8);
 
+/// Pure Safe Rust tabpage navigation target selection for `goto_tabpage`.
+fn resolve_goto_tabpage<'a>(
+    first: reovim_base::typed_refs::LiveTabpage<'a>,
+    cur: reovim_base::typed_refs::LiveTabpage<'a>,
+    count: i32,
+) -> Option<reovim_base::typed_refs::LiveTabpage<'a>> {
+    if count == 0 {
+        return Some(cur.next().unwrap_or(first));
+    }
+    if count < 0 {
+        let mut previous = cur;
+        let mut target = first;
+        for _ in count..0 {
+            target = first;
+            while let Some(next) = target.next() {
+                if next == previous {
+                    break;
+                }
+                target = next;
+            }
+            previous = target;
+        }
+        return Some(target);
+    }
+    if count == 9999 {
+        let mut target = first;
+        while let Some(next) = target.next() {
+            target = next;
+        }
+        return Some(target);
+    }
+    let mut target = first;
+    for _ in 1..count {
+        target = target.next()?;
+    }
+    Some(target)
+}
+
 unsafe fn goto_tabpage_tp(tab: *mut c_void, enter: bool, leave: bool) {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
@@ -2320,15 +2358,11 @@ unsafe fn goto_tabpage_tp(tab: *mut c_void, enter: bool, leave: bool) {
         }
         super::host::clear_keep_msg();
         reovim_base::editor_globals::set_skip_win_fix_scroll(true);
-        if tab != *super::host::current_tab()
-            && leave_tabpage(
-                load(
-                    load(tab, crate::value::window::TAB_CURRENT),
-                    crate::value::window::WIN_BUFFER,
-                ),
-                leave,
-            ) != 0
-        {
+        let new_buf = reovim_base::typed_refs::LiveTabpage::from_raw(tab)
+            .and_then(|tp| tp.current_win())
+            .and_then(|w| w.buffer())
+            .map_or(ptr::null_mut(), |b| b.as_ptr());
+        if tab != *super::host::current_tab() && leave_tabpage(new_buf, leave) != 0 {
             let target = if valid_tabpage(tab) {
                 tab
             } else {
@@ -2347,47 +2381,25 @@ unsafe fn goto_tabpage(count: i32) {
             eval_retired::text_locked_msg();
             return;
         }
-        if load::<*mut c_void>(*super::host::first_tab(), crate::value::window::TAB_NEXT).is_null()
-        {
+        let Some(first) = reovim_base::typed_refs::LiveTabpage::from_raw(*super::host::first_tab())
+        else {
+            return;
+        };
+        if first.next().is_none() {
             if count > 1 {
                 crate::upcalls_l5_input::reovim_upcall_l5i_buf_beep_flush();
             }
             return;
         }
-        let mut target;
-        if count == 0 {
-            target =
-                load::<*mut c_void>(*super::host::current_tab(), crate::value::window::TAB_NEXT);
-            if target.is_null() {
-                target = *super::host::first_tab();
-            }
-        } else if count < 0 {
-            let mut previous = *super::host::current_tab();
-            target = ptr::null_mut();
-            for _ in count..0 {
-                target = *super::host::first_tab();
-                loop {
-                    let next = load::<*mut c_void>(target, crate::value::window::TAB_NEXT);
-                    if next == previous || next.is_null() {
-                        break;
-                    }
-                    target = next;
-                }
-                previous = target;
-            }
-        } else if count == 9999 {
-            target = *super::host::first_tab();
-            while !load::<*mut c_void>(target, crate::value::window::TAB_NEXT).is_null() {
-                target = load(target, crate::value::window::TAB_NEXT);
-            }
-        } else {
-            target = find_tabpage(count);
-            if target.is_null() {
-                crate::upcalls_l5_input::reovim_upcall_l5i_buf_beep_flush();
-                return;
-            }
-        }
-        goto_tabpage_tp(target, true, true);
+        let Some(cur) = reovim_base::typed_refs::LiveTabpage::from_raw(*super::host::current_tab())
+        else {
+            return;
+        };
+        let Some(target) = resolve_goto_tabpage(first, cur, count) else {
+            crate::upcalls_l5_input::reovim_upcall_l5i_buf_beep_flush();
+            return;
+        };
+        goto_tabpage_tp(target.as_ptr(), true, true);
     }
 }
 export!(reovim_goto_tabpage,goto_tabpage,(count:i32)->());
