@@ -130,13 +130,39 @@ pub const NIL: Event = Event {
     handler: None,
     argv: [ptr::null_mut(); 10],
 };
+impl Queue {
+    #[inline]
+    fn is_empty(&self) -> bool {
+        self.headtail.next.cast_const() == &raw const self.headtail
+    }
+
+    #[inline]
+    fn len(&self) -> usize {
+        self.size
+    }
+
+    #[inline]
+    fn set_parent(&mut self, parent: *mut Queue) {
+        assert!(self.is_empty());
+        self.parent = parent;
+    }
+}
+
+#[inline]
+fn node_data(node: *mut Node) -> *mut Item {
+    node.wrapping_byte_sub(mem::offset_of!(Item, node)).cast()
+}
+
 unsafe fn unlink(node: *mut Node) {
+    // SAFETY: `node` is linked into a well-formed circular doubly-linked list.
     unsafe {
         (*(*node).previous).next = (*node).next;
         (*(*node).next).previous = (*node).previous;
     }
 }
+
 unsafe fn append(head: *mut Node, node: *mut Node) {
+    // SAFETY: `head` is a live circular list sentinel and `node` is a writable unlinked node.
     unsafe {
         (*node).next = head;
         (*node).previous = (*head).previous;
@@ -144,17 +170,15 @@ unsafe fn append(head: *mut Node, node: *mut Node) {
         (*head).previous = node;
     }
 }
-unsafe fn node_data(node: *mut Node, _: *const AllocationHost) -> *mut Item {
-    unsafe { node.byte_sub(mem::offset_of!(Item, node)).cast() }
-}
-unsafe fn create(
+
+unsafe fn init_queue(
+    q: *mut Queue,
     parent: *mut Queue,
     on_put: Option<unsafe extern "C" fn(*mut Queue, *mut c_void)>,
     data: *mut c_void,
-    h: *const AllocationHost,
-) -> *mut Queue {
+) {
+    // SAFETY: `q` points to freshly allocated writable `Queue` storage.
     unsafe {
-        let q = reovim_xmalloc(mem::size_of::<Queue>(), h).cast::<Queue>();
         ptr::addr_of_mut!((*q).parent).write(parent);
         ptr::addr_of_mut!((*q).on_put).write(on_put);
         ptr::addr_of_mut!((*q).data).write(data);
@@ -164,31 +188,42 @@ unsafe fn create(
             next: head,
             previous: head,
         });
-        q
     }
 }
+
 unsafe fn new(
     on_put: Option<unsafe extern "C" fn(*mut Queue, *mut c_void)>,
     data: *mut c_void,
     h: *const AllocationHost,
 ) -> *mut Queue {
-    unsafe { create(ptr::null_mut(), on_put, data, h) }
+    // SAFETY: `h` is a valid allocation host; initializes a new root `Queue`.
+    unsafe {
+        let q = reovim_xmalloc(mem::size_of::<Queue>(), h).cast::<Queue>();
+        init_queue(q, ptr::null_mut(), on_put, data);
+        q
+    }
 }
+
 unsafe fn child(parent: *mut Queue, h: *const AllocationHost) -> *mut Queue {
+    // SAFETY: `parent` is a live root `Queue` and `h` is a valid allocation host.
     unsafe {
         assert!((*parent).parent.is_null());
         (*parent).size = (*parent).size.wrapping_add(1);
-        create(parent, None, ptr::null_mut(), h)
+        let q = reovim_xmalloc(mem::size_of::<Queue>(), h).cast::<Queue>();
+        init_queue(q, parent, None, ptr::null_mut());
+        q
     }
 }
+
 unsafe fn free(q: *mut Queue, h: *const AllocationHost) {
+    assert!(!q.is_null());
+    // SAFETY: `q` is a live `Queue` exclusively owned for teardown under `h`.
     unsafe {
-        assert!(!q.is_null());
         let head = ptr::addr_of_mut!((*q).headtail);
         let mut node = (*head).next;
         while node != head {
             let next = (*node).next;
-            let item = node_data(node, h);
+            let item = node_data(node);
             if !(*q).parent.is_null() {
                 let parent = (*item).data.item.parent_item;
                 unlink(ptr::addr_of_mut!((*parent).node));
@@ -201,53 +236,50 @@ unsafe fn free(q: *mut Queue, h: *const AllocationHost) {
         reovim_xfree(q.cast(), h);
     }
 }
+
 unsafe fn empty(q: *mut Queue, _: *const AllocationHost) -> bool {
-    unsafe {
-        assert!(!q.is_null());
-        (*q).headtail.next == ptr::addr_of_mut!((*q).headtail)
-    }
+    assert!(!q.is_null());
+    // SAFETY: Caller supplies a live `Queue`.
+    unsafe { (&*q).is_empty() }
 }
-unsafe fn item_event(item: *mut Item, remove: bool, h: *const AllocationHost) -> Event {
+
+unsafe fn get(q: *mut Queue, h: *const AllocationHost) -> Event {
+    assert!(!q.is_null());
+    // SAFETY: Caller supplies a live `Queue` and valid `AllocationHost`.
     unsafe {
-        assert!(!item.is_null());
-        if (*item).link {
+        if (&*q).is_empty() {
+            return NIL;
+        }
+        let node = (*q).headtail.next;
+        unlink(node);
+        let item = node_data(node);
+        assert!(!(*item).link || (*q).parent.is_null());
+        let event = if (*item).link {
             let linked = (*item).data.queue;
-            assert!(!empty(linked, h));
-            let child = node_data((*linked).headtail.next, h);
-            let event = (*child).data.item.event;
-            if remove {
-                unlink(ptr::addr_of_mut!((*child).node));
-                free_item(child, h);
-            }
-            event
+            assert!(!(&*linked).is_empty());
+            let child = node_data((*linked).headtail.next);
+            let ev = (*child).data.item.event;
+            unlink(ptr::addr_of_mut!((*child).node));
+            free_item(child, h);
+            ev
         } else {
             let parent = (*item).data.item.parent_item;
-            if remove && !parent.is_null() {
+            if !parent.is_null() {
                 unlink(ptr::addr_of_mut!((*parent).node));
                 free_item(parent, h);
                 (*item).data.item.parent_item = ptr::null_mut();
             }
             (*item).data.item.event
-        }
-    }
-}
-unsafe fn remove(q: *mut Queue, h: *const AllocationHost) -> Event {
-    unsafe {
-        assert!(!empty(q, h));
-        let node = (*q).headtail.next;
-        unlink(node);
-        let item = node_data(node, h);
-        assert!(!(*item).link || (*q).parent.is_null());
-        let event = item_event(item, true, h);
+        };
         (*q).size = (*q).size.wrapping_sub(1);
         free_item(item, h);
         event
     }
 }
-unsafe fn get(q: *mut Queue, h: *const AllocationHost) -> Event {
-    unsafe { if empty(q, h) { NIL } else { remove(q, h) } }
-}
-unsafe fn push(q: *mut Queue, event: Event, h: *const AllocationHost) {
+
+unsafe fn put(q: *mut Queue, event: Event, h: *const AllocationHost) {
+    assert!(!q.is_null());
+    // SAFETY: Caller supplies a live `Queue` and valid `AllocationHost`.
     unsafe {
         let item = alloc_item(h);
         ptr::addr_of_mut!((*item).link).write(false);
@@ -273,13 +305,6 @@ unsafe fn push(q: *mut Queue, event: Event, h: *const AllocationHost) {
             );
         }
         (*q).size = (*q).size.wrapping_add(1);
-    }
-}
-unsafe fn put(q: *mut Queue, event: Event, h: *const AllocationHost) {
-    unsafe {
-        assert!(!q.is_null());
-        push(q, event, h);
-        let parent = (*q).parent;
         if !parent.is_null()
             && let Some(callback) = (*parent).on_put
         {
@@ -287,9 +312,11 @@ unsafe fn put(q: *mut Queue, event: Event, h: *const AllocationHost) {
         }
     }
 }
+
 unsafe fn move_events(destination: *mut Queue, source: *mut Queue, h: *const AllocationHost) {
+    // SAFETY: Caller supplies live `destination`/`source` queues and valid `AllocationHost`.
     unsafe {
-        if empty(source, h) {
+        if (&*source).is_empty() {
             return;
         }
         // Root-only nodes need neither parent notification nor a new allocation.
@@ -298,7 +325,7 @@ unsafe fn move_events(destination: *mut Queue, source: *mut Queue, h: *const All
             let head = ptr::addr_of_mut!((*source).headtail);
             let mut node = (*head).next;
             let mut count = 0usize;
-            while node != head && !(*node_data(node, h)).link {
+            while node != head && !(*node_data(node)).link {
                 count += 1;
                 node = (*node).next;
             }
@@ -322,6 +349,7 @@ unsafe fn move_events(destination: *mut Queue, source: *mut Queue, h: *const All
         move_linked_events(destination, source, h);
     }
 }
+
 // Keep the established root splice path separate from callback-capable moves.
 #[inline(never)]
 unsafe fn move_linked_events(
@@ -329,17 +357,18 @@ unsafe fn move_linked_events(
     source: *mut Queue,
     h: *const AllocationHost,
 ) {
+    // SAFETY: Caller supplies live `destination`/`source` queues and valid `AllocationHost`.
     unsafe {
-        while !empty(source, h) {
+        while !(&*source).is_empty() {
             let source_node = (*source).headtail.next;
-            let source_item = node_data(source_node, h);
+            let source_item = node_data(source_node);
             let (item, node, mut link) = if (*source_item).link {
                 // Root extraction consumes the child's head without changing its
-                // registered size, exactly as item_event/remove. Reuse both nodes.
+                // registered size, exactly as `get`. Reuse both nodes.
                 let child = (*source_item).data.queue;
-                assert!(!empty(child, h));
+                assert!(!(&*child).is_empty());
                 let node = (*child).headtail.next;
-                let item = node_data(node, h);
+                let item = node_data(node);
                 unlink(source_node);
                 unlink(node);
                 (item, node, source_item)
@@ -382,35 +411,44 @@ unsafe fn move_linked_events(
         }
     }
 }
+
 unsafe fn process(q: *mut Queue, h: *const AllocationHost) {
+    assert!(!q.is_null());
+    // SAFETY: Caller supplies a live `Queue` and valid `AllocationHost`.
     unsafe {
-        assert!(!q.is_null());
-        while !empty(q, h) {
-            let mut event = remove(q, h);
+        while !(&*q).is_empty() {
+            let mut event = get(q, h);
             if let Some(callback) = event.handler {
                 callback(event.argv.as_mut_ptr());
             }
         }
     }
 }
+
 unsafe fn purge(q: *mut Queue, h: *const AllocationHost) {
+    assert!(!q.is_null());
+    // SAFETY: Caller supplies a live `Queue` and valid `AllocationHost`.
     unsafe {
-        assert!(!q.is_null());
-        while !empty(q, h) {
-            remove(q, h);
+        while !(&*q).is_empty() {
+            let _ = get(q, h);
         }
     }
 }
-unsafe fn replace_parent(q: *mut Queue, parent: *mut Queue, h: *const AllocationHost) {
-    unsafe {
-        assert!(empty(q, h));
-        (*q).parent = parent;
-    }
+
+unsafe fn replace_parent(q: *mut Queue, parent: *mut Queue, _: *const AllocationHost) {
+    // SAFETY: Caller supplies a live `Queue`.
+    let q = unsafe { &mut *q };
+    q.set_parent(parent);
 }
+
 unsafe fn size(q: *mut Queue, _: *const AllocationHost) -> usize {
-    unsafe { (*q).size }
+    // SAFETY: Caller supplies a live `Queue`.
+    unsafe { (&*q).len() }
 }
+
 unsafe extern "C" fn oneshot(argv: *mut *mut c_void) {
+    // SAFETY: `argv[0]` points to a `Multicast` allocated by `create_oneshot` whose refcount
+    // tracks remaining queued invocations.
     unsafe {
         let data = (*argv).cast::<Multicast>();
         if !(*data).fired {
@@ -426,8 +464,10 @@ unsafe extern "C" fn oneshot(argv: *mut *mut c_void) {
         }
     }
 }
+
 unsafe fn create_oneshot(event: Event, count: i32, h: *const AllocationHost) -> Event {
-    unsafe {
+    // SAFETY: `h` is a valid allocation host that outlives all `count` queued invocations.
+    let data = unsafe {
         let data = reovim_xmalloc(mem::size_of::<Multicast>(), h).cast::<Multicast>();
         data.write(Multicast {
             event,
@@ -435,18 +475,21 @@ unsafe fn create_oneshot(event: Event, count: i32, h: *const AllocationHost) -> 
             refcount: count,
             allocation: h,
         });
-        let mut result = NIL;
-        result.handler = Some(oneshot);
-        result.argv[0] = data.cast();
-        result
-    }
+        data
+    };
+    let mut result = NIL;
+    result.handler = Some(oneshot);
+    result.argv[0] = data.cast();
+    result
 }
+
 macro_rules! export {
     ($name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
         /// # Safety
         /// Queue/list storage and the allocation host are valid and externally synchronized.
         /// Callbacks obey Native lifetime contracts; the host outlives queued one-shot events.
         pub unsafe extern "C" fn $name($($arg:$ty,)*allocation:*const AllocationHost)->$ret {
+            // SAFETY: Caller upholds the multiqueue pointer/synchronization contract.
             unsafe {$kernel($($arg,)*allocation)}
         }
     }
@@ -471,6 +514,7 @@ macro_rules! c_entry {
         /// Retains Neovim's `event/multiqueue.c` C entry point contract.
         #[unsafe(export_name = $c_name)]
         pub unsafe extern "C" fn $entry($($arg: $ty),*) -> $ret {
+            // SAFETY: Caller upholds Neovim's `event/multiqueue.c` C entry contract.
             unsafe { $kernel($($arg,)* &raw const reovim_allocation_host) }
         }
     };

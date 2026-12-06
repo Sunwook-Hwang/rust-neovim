@@ -154,7 +154,7 @@ pub static mut default_gridview: DefaultGridView = DefaultGridView(
     MutPtr((&raw mut default_grid).cast()),
     [0, 0, 0, 0, 0, 0, 0, 0],
 );
-pub static mut default_lib_dir: MutPtr = cstr_mut(b"/usr/local/lib/nvim\0");
+pub static default_lib_dir: MutPtr = cstr_mut(b"/usr/local/lib/nvim\0");
 pub static mut default_vim_dir: MutPtr = cstr_mut(b"/usr/local/share/nvim\0");
 pub static mut default_vimruntime_dir: MutPtr = cstr_mut(b"\0");
 pub static mut deferred_events: Align8<8> = Align8([0; 8]);
@@ -1085,7 +1085,7 @@ pub static hl_mode_str: [Ptr; 4] = [
     cstr(b"combine\0"),
     cstr(b"blend\0"),
 ];
-pub static mut hlf_names: [MutPtr; 76] = [
+pub static hlf_names: [MutPtr; 76] = [
     MutPtr(ptr::null_mut()),
     cstr_mut(b"SpecialKey\0"),
     cstr_mut(b"EndOfBuffer\0"),
@@ -1216,7 +1216,6 @@ pub static mut msg_col: Align8<4> = Align8([0; 4]);
 pub static mut msg_did_scroll: Align8<6> = Align8([0; 6]);
 pub static mut msg_didany: Align8<1> = Align8([0; 1]);
 pub static mut msg_didout: Align8<1> = Align8([0; 1]);
-pub static mut msg_ext_need_clear: Align8<1> = Align8([0; 1]);
 pub static mut msg_ext_overwrite: Align8<1> = Align8([0; 1]);
 pub static mut msg_ext_skip_flush: Align8<1> = Align8([0; 1]);
 pub static mut msg_ext_skip_verbose: Align8<1> = Align8([0; 1]);
@@ -1231,10 +1230,10 @@ pub static mut msg_grid_scroll_discount: Align8<4> = Align8([0; 4]);
 pub static mut msg_hist_off: Align8<1> = Align8([0; 1]);
 pub static mut msg_list: Align8<8> = Align8([0; 8]);
 pub static mut msg_listdo_overwrite: Align8<4> = Align8([0; 4]);
-pub static mut msg_loclist: MutPtr = cstr_mut(b"[Location List]\0");
+pub static msg_loclist: MutPtr = cstr_mut(b"[Location List]\0");
 pub static mut msg_no_more: Align8<2> = Align8([0; 2]);
 pub static mut msg_nowait: Align8<2> = Align8([0; 2]);
-pub static mut msg_qflist: MutPtr = cstr_mut(b"[Quickfix List]\0");
+pub static msg_qflist: MutPtr = cstr_mut(b"[Quickfix List]\0");
 pub static mut msg_row: Align8<4> = Align8([0; 4]);
 pub static mut msg_scroll: Align8<4> = Align8([0; 4]);
 #[unsafe(no_mangle)]
@@ -1266,7 +1265,7 @@ pub static mut nlua_global_refs: Align8<8> = Align8([0; 8]);
 pub static mut no_abbr: Align8<1> = Align8([1]);
 pub static mut no_check_timestamps: Align8<4> = Align8([0; 4]);
 pub static mut no_hlsearch: Align8<1> = Align8([0; 1]);
-pub static mut no_lines_msg: Align8<24> = Align8([
+pub static no_lines_msg: Align8<24> = Align8([
     45, 45, 78, 111, 32, 108, 105, 110, 101, 115, 32, 105, 110, 32, 98, 117, 102, 102, 101, 114,
     45, 45, 0, 0,
 ]);
@@ -1277,7 +1276,7 @@ pub static mut no_u_sync: Align8<4> = Align8([0; 4]);
 #[unsafe(no_mangle)]
 pub static mut no_wait_return: Align8<4> = Align8([0; 4]);
 pub static mut no_zero_mapping: Align8<4> = Align8([0; 4]);
-pub static mut noargs: Align8<24> = Align8([0; 24]);
+pub static noargs: Align8<24> = Align8([0; 24]);
 #[unsafe(no_mangle)]
 pub static mut normal_bg: Align8<4> = Align8([255, 255, 255, 255]);
 #[unsafe(no_mangle)]
@@ -2095,8 +2094,6 @@ pub static mut pum_want: Align8<12> = Align8([0; 12]);
 pub static mut quit_more: Align8<2> = Align8([0; 2]);
 pub static mut rc_did_emsg: Align8<3> = Align8([0; 3]);
 pub static mut rdb_flags: Align8<4> = Align8([0; 4]);
-pub static mut re_extmatch_in: Align8<8> = Align8([0; 8]);
-pub static mut re_extmatch_out: Align8<8> = Align8([0; 8]);
 pub static mut readonlymode: Align8<1> = Align8([0; 1]);
 pub static mut recoverymode: Align8<3> = Align8([0; 3]);
 pub static mut redir_fd: Align8<8> = Align8([0; 8]);
@@ -2109,7 +2106,6 @@ pub static mut redraw_mode: Align8<1> = Align8([0; 1]);
 pub static mut redraw_not_allowed: Align8<7> = Align8([0; 7]);
 pub static mut redraw_tabline: Align8<8> = Align8([0; 8]);
 pub static mut redrawing_cmdline: Align8<1> = Align8([0; 1]);
-pub static mut reg_do_extmatch: Align8<4> = Align8([0; 4]);
 pub static mut reg_executing: Align8<4> = Align8([0; 4]);
 pub static mut reg_recorded: Align8<4> = Align8([0; 4]);
 pub static mut reg_recording: Align8<4> = Align8([0; 4]);
@@ -2164,7 +2160,7 @@ pub static mut suppress_errthrow: Align8<8> = Align8([0; 8]);
 pub static mut swap_exists_action: Align8<4> = Align8([0; 4]);
 pub static mut swap_exists_did_quit: Align8<4> = Align8([0; 4]);
 pub static mut swb_flags: Align8<4> = Align8([0; 4]);
-pub static mut sys_menu: Align8<8> = Align8([0; 8]);
+pub static sys_menu: Align8<8> = Align8([0; 8]);
 #[unsafe(no_mangle)]
 pub static mut t_colors: Align8<4> = Align8([0, 1, 0, 0]);
 pub static mut tab_page_click_defs: Align8<8> = Align8([0; 8]);
@@ -2173,7 +2169,7 @@ pub static mut tabpage_handles: Align8<48> = Align8([0; 48]);
 pub static mut tabpage_move_disallowed: Align8<4> = Align8([0; 4]);
 pub static mut tc_flags: Align8<4> = Align8([0; 4]);
 pub static mut tcl_flags: Align8<4> = Align8([0; 4]);
-pub static mut test_disable_char_avail: Align8<4> = Align8([0; 4]);
+pub static test_disable_char_avail: Align8<4> = Align8([0; 4]);
 #[unsafe(no_mangle)]
 pub static mut textlock: Align8<4> = Align8([0; 4]);
 pub static mut time_fd: Align8<8> = Align8([0; 8]);
@@ -2197,7 +2193,7 @@ pub static mut ui_client_error_exit: Align8<4> = Align8([255, 255, 255, 255]);
 pub static mut ui_client_exit_status: Align8<4> = Align8([0; 4]);
 pub static mut ui_client_forward_stdin: Align8<3> = Align8([0; 3]);
 pub static mut ui_event_ns_id: Align8<8> = Align8([0; 8]);
-pub static mut ui_ext_names: [MutPtr; 10] = [
+pub static ui_ext_names: [MutPtr; 10] = [
     cstr_mut(b"ext_cmdline\0"),
     cstr_mut(b"ext_popupmenu\0"),
     cstr_mut(b"ext_tabline\0"),
@@ -2245,7 +2241,7 @@ pub static win_opt_idx: Align8<204> = Align8([
     107, 1, 0, 0, 111, 1, 0, 0,
 ]);
 pub static mut window_handles: Align8<48> = Align8([0; 48]);
-pub static mut windowsVersion: Align8<22> = Align8([0; 22]);
+pub static windowsVersion: Align8<22> = Align8([0; 22]);
 pub static mut wop_flags: Align8<4> = Align8([0; 4]);
 
 #[cfg(windows)]
