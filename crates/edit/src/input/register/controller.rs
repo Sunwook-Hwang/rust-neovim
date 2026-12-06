@@ -39,10 +39,7 @@ pub(crate) unsafe fn has_event() -> bool {
         crate::autocmd::dispatch::reovim_autocmd_has_event(super::reg_hf::recording_events()[2])
     }
 }
-#[inline]
-pub(crate) unsafe fn operation_character(optype: i32) -> i32 {
-    unsafe { crate::value::operators::reovim_get_op_char(optype) }
-}
+pub(crate) use crate::value::operators::reovim_get_op_char as operation_character;
 #[inline]
 pub(crate) unsafe fn autocommands() {
     unsafe {
@@ -55,10 +52,7 @@ pub(crate) unsafe fn autocommands() {
         );
     }
 }
-#[inline]
-pub(crate) unsafe fn update_screen() -> i32 {
-    unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_update_screen() }
-}
+pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_update_screen as update_screen;
 #[inline]
 pub(crate) unsafe fn yank_message(lines: usize, motion: i32, name: i32) {
     unsafe {
@@ -92,10 +86,7 @@ pub(crate) unsafe fn yank_message(lines: usize, motion: i32, name: i32) {
         crate::message::reovim_smsg(0);
     }
 }
-#[inline]
-pub(crate) unsafe fn message_kind(text: *const u8) {
-    unsafe { crate::message::reovim_msg_ext_set_kind(text) }
-}
+pub(crate) use crate::message::reovim_msg_ext_set_kind as message_kind;
 #[inline]
 pub(crate) unsafe fn title() {
     unsafe {
@@ -104,22 +95,10 @@ pub(crate) unsafe fn title() {
         ))
     }
 }
-#[inline]
-pub(crate) unsafe fn put_character(code: i32) {
-    unsafe { crate::message::reovim_msg_putchar(code) }
-}
-#[inline]
-pub(crate) unsafe fn put_string(text: *const u8) {
-    unsafe { crate::message::reovim_msg_puts(text) }
-}
-#[inline]
-pub(crate) unsafe fn put_highlight(text: *const u8, highlight: i32, history: bool) {
-    unsafe { crate::message::reovim_msg_puts_hl(text, highlight, history) }
-}
-#[inline]
-pub(crate) unsafe fn filter(text: *const u8) -> bool {
-    unsafe { crate::message::reovim_message_filtered(text) }
-}
+pub(crate) use crate::message::reovim_message_filtered as filter;
+pub(crate) use crate::message::reovim_msg_putchar as put_character;
+pub(crate) use crate::message::reovim_msg_puts as put_string;
+pub(crate) use crate::message::reovim_msg_puts_hl as put_highlight;
 #[inline]
 pub(crate) unsafe fn alternate_name(name: *mut *mut u8) -> bool {
     unsafe {
@@ -597,7 +576,4 @@ pub unsafe extern "C" fn reovim_ex_display(ex: *mut c_void) {
     }
 }
 
-#[inline]
-pub(crate) unsafe fn update_top(a0: *mut c_void) {
-    unsafe { crate::cursor::viewport::scroll::reovim_update_topline(a0) }
-}
+pub(crate) use crate::cursor::viewport::scroll::reovim_update_topline as update_top;

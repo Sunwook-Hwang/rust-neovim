@@ -49,76 +49,18 @@ pub(crate) const CHANGED_TICK_OFFSET: usize = 224;
 pub(crate) const INPUT_MODE_OFFSET: usize = 7840;
 /// `K_EVENT`.
 pub(crate) const EVENT_KEY: i32 = -26365;
-#[inline]
-pub(crate) unsafe fn may_smart_indent() -> bool {
-    unsafe { crate::value::indent::retired::entry_may_do_si() }
-}
-#[inline]
-pub(crate) unsafe fn indent_key(keytyped: i32, when: i32, line_is_empty: bool) -> bool {
-    unsafe { crate::value::cindent::retired::native_in_cinkeys(keytyped, when, line_is_empty) }
-}
-#[inline]
-pub(crate) unsafe fn expression_indent() {
-    unsafe { crate::value::cindent::retired::native_do_c_expr_indent() }
-}
-#[inline]
-pub(crate) unsafe fn join(
-    count: usize,
-    insert_space: bool,
-    save_undo: bool,
-    use_formatoptions: bool,
-    setmark: bool,
-) -> i32 {
-    unsafe {
-        crate::value::operators::reovim_do_join(
-            count,
-            insert_space,
-            save_undo,
-            use_formatoptions,
-            setmark,
-        )
-    }
-}
-#[inline]
-pub(crate) unsafe fn autocommands(
-    event: i32,
-    fname: *mut u8,
-    io: *mut u8,
-    force: bool,
-    buf: *mut c_void,
-) -> bool {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { crate::autocmd::dispatch::reovim_autocmd_apply(event, fname, io, force, buf) }
-}
-#[inline]
-pub(crate) unsafe fn indent_on() -> bool {
-    unsafe { crate::value::cindent::retired::native_cindent_on() }
-}
-#[inline]
-pub(crate) unsafe fn show_mode() -> i32 {
-    unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_showmode() }
-}
-#[inline]
-pub(crate) unsafe fn status_buffer() {
-    unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_status_redraw_curbuf() }
-}
-#[inline]
-pub(crate) unsafe fn backspace_allowed(kind: i32) -> bool {
-    unsafe { crate::options::reovim_can_bs(kind) }
-}
-#[inline]
-pub(crate) unsafe fn set_variable(index: i32, value: *const u8, length: isize) {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { crate::value::expression::evaluator::reovim_set_vim_var_string(index, value, length) }
-}
-#[inline]
-pub(crate) unsafe fn cursor_shape() {
-    unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_cursor_shape() }
-}
-#[inline]
-pub(crate) unsafe fn set_cursor() {
-    unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_setcursor() }
-}
+pub(crate) use crate::autocmd::dispatch::reovim_autocmd_apply as autocommands;
+pub(crate) use crate::options::reovim_can_bs as backspace_allowed;
+pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_setcursor as set_cursor;
+pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_showmode as show_mode;
+pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_status_redraw_curbuf as status_buffer;
+pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_cursor_shape as cursor_shape;
+pub(crate) use crate::value::cindent::retired::native_cindent_on as indent_on;
+pub(crate) use crate::value::cindent::retired::native_do_c_expr_indent as expression_indent;
+pub(crate) use crate::value::cindent::retired::native_in_cinkeys as indent_key;
+pub(crate) use crate::value::expression::evaluator::reovim_set_vim_var_string as set_variable;
+pub(crate) use crate::value::indent::retired::entry_may_do_si as may_smart_indent;
+pub(crate) use crate::value::operators::reovim_do_join as join;
 
 /// # Safety
 /// InsertState and completion globals must follow the Native nested-completion contract.

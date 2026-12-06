@@ -17,44 +17,15 @@ pub(crate) const CHARACTER_PRE_EVENT: i32 = 72;
 pub(crate) const FORMAT_EXPRESSION_OFFSET: usize = 10520;
 /// `offsetof(buf_T,b_chartab)`.
 pub(crate) const KEYWORD_OFFSET: usize = 5592;
-#[inline]
-pub(crate) unsafe fn text_width(ff: bool) -> i32 {
-    unsafe { crate::value::textformat::retired::entry_comp_textwidth(ff) }
-}
-#[inline]
-pub(crate) unsafe fn expression_format(lnum: i32, count: core::ffi::c_long, c: i32) -> i32 {
-    unsafe { crate::value::textformat::retired::entry_fex_format(lnum, count, c) }
-}
-#[inline]
-pub(crate) unsafe fn internal_format(
-    textwidth: i32,
-    second_indent: i32,
-    flags: i32,
-    format_only: bool,
-    c: i32,
-) {
-    unsafe {
-        crate::value::textformat::retired::entry_internal_format(
-            textwidth,
-            second_indent,
-            flags,
-            format_only,
-            c,
-        )
-    }
-}
-#[inline]
-pub(crate) unsafe fn has_event(event: i32) -> bool {
-    unsafe { crate::autocmd::dispatch::reovim_autocmd_has_event(event) }
-}
+pub(crate) use crate::autocmd::dispatch::reovim_autocmd_has_event as has_event;
+pub(crate) use crate::value::textformat::retired::entry_comp_textwidth as text_width;
+pub(crate) use crate::value::textformat::retired::entry_fex_format as expression_format;
+pub(crate) use crate::value::textformat::retired::entry_internal_format as internal_format;
 #[inline]
 pub(crate) fn alphanumeric(c: i32) -> bool {
     (0..=255).contains(&c) && (c as u8).is_ascii_alphanumeric()
 }
-#[inline]
-pub(crate) unsafe fn clear_show() {
-    unsafe { crate::value::normal_mode::showcmd::reovim_clear_showcmd() }
-}
+pub(crate) use crate::value::normal_mode::showcmd::reovim_clear_showcmd as clear_show;
 #[inline]
 pub(crate) unsafe fn no_text() {
     unsafe {
@@ -65,10 +36,7 @@ pub(crate) unsafe fn no_text() {
         );
     }
 }
-#[inline]
-pub(crate) unsafe fn variable_string(index: i32) -> *mut u8 {
-    unsafe { crate::value::expression::evaluator::vars::reovim_vars_get_string(index) }
-}
+pub(crate) use crate::value::expression::evaluator::vars::reovim_vars_get_string as variable_string;
 #[inline]
 pub(crate) unsafe fn check_cursor(window: *mut core::ffi::c_void) {
     unsafe {
@@ -85,10 +53,7 @@ pub(crate) unsafe fn show_character(character: i32) {
     }
 }
 
-#[inline]
-pub(crate) unsafe fn redrawing() -> bool {
-    unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_redrawing() }
-}
+pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_redrawing as redrawing;
 
 macro_rules! text {
  ($name:ident,($($arg:ident:$typ:ty),*)->$ret:ty,$h:ident,$body:block)=>{
@@ -303,11 +268,5 @@ if super::arrow::reovim_stop_arrow()==0{return;}buffer::reovim_AppendCharToRedob
  *crate::startup::globals_retired::did_si.get().cast::<bool>()=false;*crate::startup::globals_retired::can_si.get().cast::<bool>()=false;*crate::startup::globals_retired::can_si_back.get().cast::<bool>()=false;*crate::input::edit::edit_hf::cindent()=false;
 });
 
-#[inline]
-pub(crate) unsafe fn scroll_down() {
-    unsafe { crate::cursor::viewport::scroll::reovim_scrolldown_clamp() }
-}
-#[inline]
-pub(crate) unsafe fn scroll_up() {
-    unsafe { crate::cursor::viewport::scroll::reovim_scrollup_clamp() }
-}
+pub(crate) use crate::cursor::viewport::scroll::reovim_scrolldown_clamp as scroll_down;
+pub(crate) use crate::cursor::viewport::scroll::reovim_scrollup_clamp as scroll_up;

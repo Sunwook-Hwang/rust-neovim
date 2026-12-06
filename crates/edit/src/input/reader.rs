@@ -100,14 +100,8 @@ pub(crate) unsafe fn recursive_error() {
         ));
     }
 }
-#[inline]
-pub(crate) unsafe fn redraw_command_line() {
-    unsafe { crate::completion::reovim_redrawcmdline() }
-}
-#[inline]
-pub(crate) unsafe fn redraw_command() {
-    unsafe { crate::completion::reovim_redrawcmd() }
-}
+pub(crate) use crate::completion::reovim_redrawcmd as redraw_command;
+pub(crate) use crate::completion::reovim_redrawcmdline as redraw_command_line;
 #[inline]
 pub(crate) unsafe fn beep() {
     unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_vim_beep(BEEP_FLAGS) }
@@ -597,22 +591,10 @@ pub(crate) mod rh_hf {
             .cast::<bool>()
     }
 }
-#[inline]
-pub(crate) unsafe fn push_show() {
-    unsafe { crate::value::normal_mode::showcmd::reovim_push_showcmd() }
-}
-#[inline]
-pub(crate) unsafe fn pop_show() {
-    unsafe { crate::value::normal_mode::showcmd::reovim_pop_showcmd() }
-}
-#[inline]
-pub(crate) unsafe fn hide_mode(force: bool) {
-    unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_unshowmode(force) }
-}
-#[inline]
-pub(crate) unsafe fn display_mode() -> i32 {
-    unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_showmode() }
-}
+pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_showmode as display_mode;
+pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_unshowmode as hide_mode;
+pub(crate) use crate::value::normal_mode::showcmd::reovim_pop_showcmd as pop_show;
+pub(crate) use crate::value::normal_mode::showcmd::reovim_push_showcmd as push_show;
 #[inline]
 pub(crate) unsafe fn command_active() -> bool {
     unsafe {
@@ -624,18 +606,9 @@ pub(crate) unsafe fn command_active() -> bool {
         .is_null()
     }
 }
-#[inline]
-pub(crate) unsafe fn put_command(character: i8, shift: bool) {
-    unsafe { crate::completion::reovim_putcmdline(character, shift) }
-}
-#[inline]
-pub(crate) unsafe fn unput_command() {
-    unsafe { crate::completion::reovim_unputcmdline() }
-}
-#[inline]
-pub(crate) unsafe fn column_offset(a0: *mut core::ffi::c_void) -> i32 {
-    unsafe { crate::cursor::viewport::reovim_win_col_off(a0) }
-}
+pub(crate) use crate::completion::reovim_putcmdline as put_command;
+pub(crate) use crate::completion::reovim_unputcmdline as unput_command;
+pub(crate) use crate::cursor::viewport::reovim_win_col_off as column_offset;
 
 unsafe fn window() -> *mut u8 {
     unsafe { *crate::input::buffer::buffer_hf::current_window() as *mut u8 }

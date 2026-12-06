@@ -10,18 +10,9 @@ pub(crate) const SELECTION_KEYS: [i32; 12] = [
 /// `offsetof(buf_T,b_p_fo)`.
 pub(crate) const FORMAT_OPTION_OFFSET: usize = 10424;
 pub(crate) const MARKS: [usize; 3] = [7704, 7716, 7728];
-#[inline]
-pub(crate) unsafe fn auto_format(trailblank: bool, prev_line: bool) {
-    unsafe { crate::value::textformat::retired::entry_auto_format(trailblank, prev_line) }
-}
-#[inline]
-pub(crate) unsafe fn check_auto_format(end_insert: bool) {
-    unsafe { crate::value::textformat::retired::entry_check_auto_format(end_insert) }
-}
-#[inline]
-pub(crate) unsafe fn selection() {
-    unsafe { crate::value::normal_mode::reovim_start_selection() }
-}
+pub(crate) use crate::value::normal_mode::reovim_start_selection as selection;
+pub(crate) use crate::value::textformat::retired::entry_auto_format as auto_format;
+pub(crate) use crate::value::textformat::retired::entry_check_auto_format as check_auto_format;
 // Keep the large character-size scratch out of callers on nonvirtual cursor paths.
 #[inline(never)]
 pub(crate) unsafe fn advance(window: *mut core::ffi::c_void, column: i32) -> i32 {
@@ -34,32 +25,15 @@ pub(crate) unsafe fn advance(window: *mut core::ffi::c_void, column: i32) -> i32
 pub(crate) unsafe fn cursor_character() -> i32 {
     unsafe { crate::utf8::reovim_utf_ptr2char(cursor_text()) }
 }
-#[inline]
-pub(crate) unsafe fn character_at(position: *mut Position) -> i32 {
-    unsafe { crate::storage::memline::reovim_ml_position_char(position) }
-}
+pub(crate) use crate::storage::memline::reovim_ml_position_char as character_at;
 #[inline]
 pub(crate) unsafe fn increment() -> i32 {
     unsafe { crate::storage::memline::reovim_ml_increment(cursor()) }
 }
-#[inline]
-pub(crate) unsafe fn check_column(window: *mut core::ffi::c_void) {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { crate::cursor::reovim_check_cursor_col(window) }
-}
-#[inline]
-pub(crate) unsafe fn delete_character(fix: bool) -> i32 {
-    unsafe { crate::storage::change::reovim_change_delete_character(fix) }
-}
-#[inline]
-pub(crate) unsafe fn check_visual() {
-    unsafe { crate::cursor::reovim_check_visual_pos() }
-}
-#[inline]
-pub(crate) unsafe fn delete_bytes(count: i32, fix: bool, combine: bool) -> i32 {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { crate::storage::change::reovim_change_delete_bytes(count, fix, combine) }
-}
+pub(crate) use crate::cursor::reovim_check_cursor_col as check_column;
+pub(crate) use crate::cursor::reovim_check_visual_pos as check_visual;
+pub(crate) use crate::storage::change::reovim_change_delete_bytes as delete_bytes;
+pub(crate) use crate::storage::change::reovim_change_delete_character as delete_character;
 #[inline]
 pub(crate) unsafe fn format_option(character: i32) -> bool {
     unsafe {
@@ -76,9 +50,7 @@ pub(crate) unsafe fn format_option(character: i32) -> bool {
     }
 }
 
-pub(super) unsafe fn virtual_active(win: *mut core::ffi::c_void) -> bool {
-    unsafe { crate::input::state::reovim_virtual_active(win) }
-}
+pub(super) use crate::input::state::reovim_virtual_active as virtual_active;
 pub(super) unsafe fn adjust_cursor() {
     unsafe {
         crate::value::marks::reovim_mark_mb_adjustpos(buffer().cast(), cursor());
@@ -206,7 +178,7 @@ pub unsafe extern "C" fn reovim_stop_insert(end: *mut Position, escape: i32, no_
                 } else if (*cursor()).col < previous_column {
                     saved = *cursor();
                     saved.col += 1;
-                    if character != 0 && character_at(&mut saved) == 0 {
+                    if character != 0 && character_at(&saved) == 0 {
                         (*cursor()).col += 1;
                     }
                 }
@@ -442,22 +414,6 @@ pub unsafe extern "C" fn reovim_backspace_until_column(column: i32) {
     }
 }
 
-#[inline]
-pub(crate) unsafe fn visual_column() -> i32 {
-    unsafe { crate::cursor::reovim_getviscol() }
-}
-#[inline]
-pub(crate) unsafe fn virtual_column(
-    a0: *mut core::ffi::c_void,
-    a1: *mut Position,
-    a2: *mut i32,
-    a3: *mut i32,
-    a4: *mut i32,
-) {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { crate::cursor::plines::reovim_getvcol(a0, a1, a2, a3, a4) }
-}
-#[inline]
-pub(crate) unsafe fn cell_width(a0: *mut core::ffi::c_void, a1: *mut u8, a2: i32) -> i32 {
-    unsafe { crate::cursor::plines::reovim_win_chartabsize(a0, a1, a2) }
-}
+pub(crate) use crate::cursor::plines::reovim_getvcol as virtual_column;
+pub(crate) use crate::cursor::plines::reovim_win_chartabsize as cell_width;
+pub(crate) use crate::cursor::reovim_getviscol as visual_column;

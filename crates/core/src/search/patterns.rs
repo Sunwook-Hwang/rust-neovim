@@ -3505,11 +3505,7 @@ unsafe fn f_setcharsearch(args: *mut crate::value::Value) {
 }
 export_abi!(reovim_f_setcharsearch,f_setcharsearch,(args:*mut crate::value::Value)->());
 
-#[inline]
-pub(crate) unsafe fn setmouse() {
-    // SAFETY: Called on the editor main thread with initialized UI state.
-    unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_setmouse() }
-}
+pub(crate) use crate::upcalls_l5_cursor::reovim_upcall_l5c_setmouse as setmouse;
 
 #[inline]
 pub(crate) unsafe fn match_col(a0: *mut crate::value::mbyte::Position) -> i32 {
@@ -3551,21 +3547,9 @@ unsafe fn errno_ptr() -> *mut i32 {
     }
 }
 
-#[inline]
-unsafe fn time() -> u64 {
-    // SAFETY: `reovim_os_time` reads the system clock without preconditions.
-    unsafe { crate::os_time::reovim_os_time() }
-}
-#[inline]
-unsafe fn error(msg: *const u8) {
-    // SAFETY: Caller passes a valid NUL-terminated error message on the main thread.
-    unsafe { crate::message::reovim_iemsg(msg) }
-}
-#[inline]
-unsafe fn upper(c: i32) -> bool {
-    // SAFETY: Delegates to the editor's multibyte uppercase predicate.
-    unsafe { crate::value::mbyte::reovim_mb_isupper(c) }
-}
+use crate::message::reovim_iemsg as error;
+use crate::os_time::reovim_os_time as time;
+use crate::value::mbyte::reovim_mb_isupper as upper;
 #[inline]
 unsafe fn magic(pat: *mut u8) -> i32 {
     // SAFETY: Caller passes a valid NUL-terminated regex pattern on the main thread.
@@ -3592,11 +3576,7 @@ unsafe fn pairs() -> *mut u8 {
             .cast::<*mut u8>()
     }
 }
-#[inline]
-pub unsafe fn magic_set() -> bool {
-    // SAFETY: Called on the editor main thread where global options are initialized.
-    unsafe { crate::options::reovim_magic_isset() }
-}
+pub use crate::options::reovim_magic_isset as magic_set;
 #[inline]
 pub unsafe fn history(pat: *mut u8, len: usize) {
     // SAFETY: Caller passes `pat` readable for `len` bytes on the main thread.
@@ -3682,26 +3662,10 @@ unsafe fn beep_match() {
     // SAFETY: Called on the editor main thread with initialized UI state.
     unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_vim_beep(0x2000) }
 }
-#[inline]
-unsafe fn cursor_shape() {
-    // SAFETY: Called on the editor main thread with initialized UI state.
-    unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_cursor_shape() }
-}
-#[inline]
-unsafe fn flush() {
-    // SAFETY: Called on the editor main thread with initialized UI state.
-    unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_flush() }
-}
-#[inline]
-unsafe fn char_available() -> bool {
-    // SAFETY: Called on the editor main thread to query the input buffer.
-    unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_buf_char_avail() }
-}
-#[inline]
-unsafe fn delay(ms: u64, ignore_input: bool) {
-    // SAFETY: Called on the editor main thread to sleep for `ms` milliseconds.
-    unsafe { crate::os_time::reovim_os_delay(ms, ignore_input) }
-}
+use crate::os_time::reovim_os_delay as delay;
+use crate::upcalls_l5_input::reovim_upcall_l5i_buf_char_avail as char_available;
+use crate::upcalls_l6_ui::reovim_upcall_l6u_cursor_shape as cursor_shape;
+use crate::upcalls_l6_ui::reovim_upcall_l6u_flush as flush;
 #[inline]
 unsafe fn move_position(pos: *mut crate::value::mbyte::Position, forward: bool, skipnul: bool) {
     // SAFETY: Caller passes a valid mutable `Position` pointer on the main thread.
@@ -3719,11 +3683,7 @@ unsafe fn move_position(pos: *mut crate::value::mbyte::Position, forward: bool, 
         }
     }
 }
-#[inline]
-unsafe fn fold_open() {
-    // SAFETY: Called on the editor main thread with a valid current window.
-    unsafe { crate::upcalls_features::reovim_upcall_feat_fold_open_cursor() }
-}
+use crate::upcalls_features::reovim_upcall_feat_fold_open_cursor as fold_open;
 #[inline]
 unsafe fn start_select() {
     // SAFETY: Called on the editor main thread to start select mode if configured.
@@ -3768,21 +3728,9 @@ unsafe fn time_limit(msec: i64) -> u64 {
         )
     }
 }
-#[inline]
-unsafe fn fast_breakcheck() {
-    // SAFETY: Called on the editor main thread to poll for user interrupts.
-    unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_os_fast_breakcheck() }
-}
-#[inline]
-unsafe fn message_char(c: i32) {
-    // SAFETY: Called on the editor main thread with initialized message state.
-    unsafe { crate::message::reovim_msg_putchar(c) }
-}
-#[inline]
-unsafe fn goto_cmdline(clr: bool) {
-    // SAFETY: Called on the editor main thread with initialized cmdline state.
-    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_gotocmdline(clr) }
-}
+use crate::message::reovim_msg_putchar as message_char;
+use crate::upcalls_l4_eval::reovim_upcall_l4e_gotocmdline as goto_cmdline;
+use crate::upcalls_l5_input::reovim_upcall_l5i_os_fast_breakcheck as fast_breakcheck;
 #[inline]
 unsafe fn path_numbers(count: i32, lnum: i32) {
     // SAFETY: `buf` is a 64-byte stack buffer formatted with fixed `%3d`/`%4d` C format strings.
@@ -3845,16 +3793,8 @@ unsafe fn search_error(kind: i32, pattern: *const u8) {
         }
     }
 }
-#[inline]
-unsafe fn line_breakcheck() {
-    // SAFETY: Called on the editor main thread to poll for user interrupts.
-    unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck() }
-}
-#[inline]
-unsafe fn messaging() -> bool {
-    // SAFETY: Called on the editor main thread with initialized message state.
-    unsafe { crate::message::reovim_messaging() }
-}
+use crate::message::reovim_messaging as messaging;
+use crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck as line_breakcheck;
 #[inline]
 unsafe fn external_messages() -> bool {
     // SAFETY: Called on the editor main thread with initialized UI capabilities.
@@ -3943,11 +3883,7 @@ unsafe fn wrapped_autocmd() {
         );
     }
 }
-#[inline]
-unsafe fn previous_mark() {
-    // SAFETY: Called on the editor main thread with a valid current window.
-    unsafe { crate::upcalls_l5_edit::reovim_upcall_l5e_m_setpcmark() }
-}
+use crate::upcalls_l5_edit::reovim_upcall_l5e_m_setpcmark as previous_mark;
 
 #[cfg(test)]
 mod tests {

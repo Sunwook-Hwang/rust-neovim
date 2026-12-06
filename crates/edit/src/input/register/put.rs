@@ -1,5 +1,6 @@
 //! Character, line and block puts own their mutation sequence in Rust.
 use super::YankRegister;
+pub(crate) use crate::fold::reovim_fold_has as fold;
 use crate::{
     decoration::ApiString,
     input::{buffer, edit},
@@ -11,48 +12,15 @@ use core::{
     ptr,
 };
 #[inline]
-pub(crate) unsafe fn fold(window: *mut c_void, line: i32, first: *mut i32, last: *mut i32) -> bool {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { crate::fold::reovim_fold_has(window, line, first, last) }
-}
-#[inline]
 pub(crate) unsafe fn terminal_paste(count: i32, lines: *mut ApiString, size: usize) {
     unsafe {
         crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_paste(count, lines.cast_const(), size)
     }
 }
-#[inline]
-pub(crate) unsafe fn preprocessor_left() -> bool {
-    unsafe { crate::value::indent::retired::entry_preprocs_left() }
-}
-#[inline]
-pub(crate) unsafe fn adjust_eol() {
-    unsafe { crate::value::operators::reovim_adjust_cursor_eol() }
-}
-#[inline]
-pub(crate) unsafe fn virtual_flags(window: *mut c_void) -> u32 {
-    unsafe { crate::options::lifecycle::reovim_get_ve_flags(window) }
-}
-#[inline]
-#[allow(clippy::too_many_arguments)]
-pub(crate) unsafe fn splice(
-    buffer: *mut c_void,
-    row: i32,
-    col: i32,
-    old_row: i32,
-    old_col: i32,
-    old_bytes: isize,
-    new_row: i32,
-    new_col: i32,
-    new_bytes: isize,
-    op: i32,
-) {
-    unsafe {
-        crate::upcalls_l4_display::reovim_upcall_l4d_em_splice(
-            buffer, row, col, old_row, old_col, old_bytes, new_row, new_col, new_bytes, op,
-        )
-    }
-}
+pub(crate) use crate::options::lifecycle::reovim_get_ve_flags as virtual_flags;
+pub(crate) use crate::upcalls_l4_display::reovim_upcall_l4d_em_splice as splice;
+pub(crate) use crate::value::indent::retired::entry_preprocs_left as preprocessor_left;
+pub(crate) use crate::value::operators::reovim_adjust_cursor_eol as adjust_eol;
 #[inline]
 pub(crate) unsafe fn get_indent() -> i32 {
     unsafe {
@@ -84,10 +52,7 @@ pub(crate) unsafe fn too_long() {
         ));
     }
 }
-#[inline]
-pub(crate) unsafe fn more_lines(count: i32) {
-    unsafe { crate::message::reovim_msgmore(count) }
-}
+pub(crate) use crate::message::reovim_msgmore as more_lines;
 unsafe fn buffer() -> *mut c_void {
     unsafe { *super::reg_hf::current_buffer() }
 }
@@ -156,9 +121,7 @@ unsafe fn cluster(p: *const u8) -> i32 {
         crate::grapheme::reovim_utfc_ptr2len(p, crate::value::mbyte::retired::utf_composinglike)
     }
 }
-unsafe fn head(base: *const u8, p: *const u8) -> i32 {
-    unsafe { crate::value::mbyte::reovim_utf_head_off(base, p) }
-}
+use crate::value::mbyte::reovim_utf_head_off as head;
 unsafe fn character() -> i32 {
     unsafe { crate::utf8::reovim_utf_ptr2char(cursor_text()) }
 }
@@ -1084,15 +1047,8 @@ pub(crate) unsafe fn virtual_position(a0: *mut c_void, a1: *mut Position, a2: i3
         crate::cursor::reovim_getvpos(a0, a1, a2, scratch.as_mut_ptr().cast())
     }
 }
-#[inline]
-pub(crate) unsafe fn before_cursor(a0: *mut c_void) {
-    unsafe { crate::cursor::viewport::reovim_changed_cline_bef_curs(a0) }
-}
-#[inline]
-pub(crate) unsafe fn invalidate_bottom(a0: *mut c_void) {
-    // SAFETY: Caller passes a valid live `win_T` pointer.
-    unsafe { crate::cursor::viewport::reovim_invalidate_botline_win(a0) }
-}
+pub(crate) use crate::cursor::viewport::reovim_changed_cline_bef_curs as before_cursor;
+pub(crate) use crate::cursor::viewport::reovim_invalidate_botline_win as invalidate_bottom;
 
 #[cfg(test)]
 mod tests {

@@ -149,16 +149,7 @@ pub(crate) mod host {
             );
         }
     }
-    #[inline]
-    pub(crate) unsafe fn cursor_identifier(
-        text: *mut *mut u8,
-        flags: i32,
-        offset: *mut i32,
-    ) -> usize {
-        unsafe {
-            crate::value::normal_mode::ident::reovim_find_ident_under_cursor(text, flags, offset)
-        }
-    }
+    pub(crate) use crate::value::normal_mode::ident::reovim_find_ident_under_cursor as cursor_identifier;
     #[inline]
     pub(crate) unsafe fn command_line(
         first: i32,
@@ -195,10 +186,7 @@ pub(crate) mod host {
             )
         }
     }
-    #[inline]
-    pub(crate) unsafe fn reallocate(allocation: *mut c_void, size: usize) -> *mut c_void {
-        unsafe { crate::allocation::reovim_xrealloc(allocation, size) }
-    }
+    pub(crate) use crate::allocation::reovim_xrealloc as reallocate;
     #[inline]
     pub(crate) unsafe fn character_cells(text: *const u8, size: i32) -> i32 {
         unsafe {
@@ -214,30 +202,13 @@ pub(crate) mod host {
             )
         }
     }
-    #[inline]
-    pub(crate) unsafe fn invalid_register(name: i32) {
-        unsafe { crate::message::reovim_emsg_invreg(name) }
-    }
+    pub(crate) use crate::message::reovim_emsg_invreg as invalid_register;
     #[inline]
     pub(crate) unsafe fn set_search(text: *const u8) {
         unsafe { crate::search::patterns::reovim_set_last_search_pat(text, 0, 1, true) }
     }
-    #[inline]
-    pub(crate) unsafe fn buffer_number(number: i32) -> *mut c_void {
-        unsafe { crate::value::window::reovim_buflist_findnr(number) }
-    }
-    #[inline]
-    pub(crate) unsafe fn buffer_pattern(
-        pattern: *const u8,
-        end: *const u8,
-        unlisted: bool,
-        diff: bool,
-        current_tab: bool,
-    ) -> i32 {
-        unsafe {
-            crate::value::window::reovim_buflist_findpat(pattern, end, unlisted, diff, current_tab)
-        }
-    }
+    pub(crate) use crate::value::window::reovim_buflist_findnr as buffer_number;
+    pub(crate) use crate::value::window::reovim_buflist_findpat as buffer_pattern;
     #[inline]
     pub(crate) unsafe fn missing_buffer(number: i32) {
         unsafe {
@@ -277,24 +248,15 @@ pub(crate) mod host {
     pub(crate) unsafe fn ui_messages() -> bool {
         unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_has(4) }
     }
-    #[inline]
-    pub(crate) unsafe fn show_mode() -> i32 {
-        unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_showmode() }
-    }
+    pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_showmode as show_mode;
     #[inline]
     pub(crate) unsafe fn clear_recording_message() {
         unsafe {
             crate::message::reovim_msg(c"".as_ptr().cast(), 0);
         }
     }
-    #[inline]
-    pub(crate) unsafe fn check_filename() -> i32 {
-        unsafe { crate::command::ex_cmds_retired::retired_check_fname() }
-    }
-    #[inline]
-    pub(crate) unsafe fn alternate_filename(message: bool) -> *mut u8 {
-        unsafe { crate::value::window::reovim_getaltfname(message) }
-    }
+    pub(crate) use crate::command::ex_cmds_retired::retired_check_fname as check_filename;
+    pub(crate) use crate::value::window::reovim_getaltfname as alternate_filename;
     #[inline]
     pub(crate) unsafe fn cursor_line() -> *mut u8 {
         unsafe {
@@ -308,14 +270,8 @@ pub(crate) mod host {
             crate::storage::memline::reovim_ml_get_buf(buffer, (*position).line)
         }
     }
-    #[inline]
-    pub(crate) unsafe fn save_cursor() -> i32 {
-        unsafe { crate::storage::undo::reovim_undo_save_cursor() }
-    }
-    #[inline]
-    pub(crate) unsafe fn delete_characters(count: i32, fix: i32) -> i32 {
-        unsafe { crate::storage::change::reovim_change_delete_characters(count, fix) }
-    }
+    pub(crate) use crate::storage::change::reovim_change_delete_characters as delete_characters;
+    pub(crate) use crate::storage::undo::reovim_undo_save_cursor as save_cursor;
     #[inline]
     pub(crate) unsafe fn character_count(text: *const u8) -> i32 {
         unsafe {
@@ -344,15 +300,7 @@ pub(crate) mod host {
             }
         }
     }
-    #[inline]
-    pub(crate) unsafe fn outtrans(
-        text: *const u8,
-        length: i32,
-        highlight: i32,
-        history: bool,
-    ) -> i32 {
-        unsafe { crate::message::reovim_msg_outtrans_len(text, length, highlight, history) }
-    }
+    pub(crate) use crate::message::reovim_msg_outtrans_len as outtrans;
 }
 fn number_value(number: i64) -> crate::value::Value {
     crate::value::Value {

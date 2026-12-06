@@ -55,10 +55,7 @@ pub(crate) mod host {
             fputc(character, file);
         }
     }
-    #[inline]
-    pub(crate) unsafe fn expand_environment(src: *mut u8, dst: *mut u8, dstlen: i32) -> usize {
-        unsafe { crate::environment::expand::reovim_expand_env(src, dst, dstlen) }
-    }
+    pub(crate) use crate::environment::expand::reovim_expand_env as expand_environment;
     #[inline]
     pub(crate) unsafe fn open_file(
         fp: *mut c_void,
@@ -88,10 +85,7 @@ pub(crate) mod host {
     pub(crate) unsafe fn normal_command(oap: *mut OperatorArguments, toplevel: bool) {
         unsafe { crate::value::normal_mode::state::reovim_normal_cmd(oap.cast(), toplevel) }
     }
-    #[inline]
-    pub(crate) unsafe fn show_character(c: i32) -> bool {
-        unsafe { crate::value::normal_mode::showcmd::reovim_add_to_showcmd(c) }
-    }
+    pub(crate) use crate::value::normal_mode::showcmd::reovim_add_to_showcmd as show_character;
     #[inline]
     pub(crate) unsafe fn paste(
         text: crate::decoration::ApiString,
@@ -106,18 +100,8 @@ pub(crate) mod host {
             )
         }
     }
-    #[inline]
-    pub(crate) unsafe fn undo_sync(force: bool) {
-        unsafe { crate::storage::undo::reovim_undo_sync(force) }
-    }
-    #[inline]
-    pub(crate) unsafe fn file_sync(check_file: i32, check_char: i32, fsync: bool) {
-        unsafe {
-            crate::storage::memline::lifecycle::reovim_storage_sync_all(
-                check_file, check_char, fsync,
-            )
-        }
-    }
+    pub(crate) use crate::storage::memline::lifecycle::reovim_storage_sync_all as file_sync;
+    pub(crate) use crate::storage::undo::reovim_undo_sync as undo_sync;
     #[inline]
     pub(crate) unsafe fn collect(testing: bool) -> bool {
         unsafe {
@@ -138,10 +122,7 @@ pub(crate) mod host {
             format_error(buffer_hf::open_error_format(), args.as_mut_ptr())
         }
     }
-    #[inline]
-    pub(crate) unsafe fn update_topline() {
-        unsafe { crate::command::display::reovim_update_topline_cursor() }
-    }
+    pub(crate) use crate::command::display::reovim_update_topline_cursor as update_topline;
     #[inline]
     pub(crate) unsafe fn invalid_number_option() {
         unsafe {
@@ -171,18 +152,12 @@ pub(crate) mod host {
     pub(crate) unsafe fn internal_message(text: *const u8) {
         unsafe { crate::message::reovim_iemsg((crate::input::prompt::prompt_hf::translate)(text)) }
     }
-    #[inline]
-    pub(crate) unsafe fn internal_error(where_: *const u8) {
-        unsafe { crate::message::reovim_internal_error(where_) }
-    }
+    pub(crate) use crate::message::reovim_internal_error as internal_error;
     #[inline]
     pub(crate) unsafe fn error(text: *const u8) -> bool {
         unsafe { crate::message::reovim_emsg((crate::input::prompt::prompt_hf::translate)(text)) }
     }
-    #[inline]
-    pub(crate) unsafe fn set_cursor() {
-        unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_setcursor() }
-    }
+    pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_setcursor as set_cursor;
     #[inline]
     pub(crate) unsafe fn call_lua(reference: i32, error: *mut crate::decoration::ApiError) {
         unsafe {
@@ -202,22 +177,13 @@ pub(crate) mod host {
             }
         }
     }
-    #[inline]
-    pub(crate) unsafe fn report_lua_error(text: *const u8) {
-        unsafe { crate::input::mapping::host::report_lua_error(text) }
-    }
-    #[inline]
-    pub(crate) unsafe fn clear_error(error: *mut crate::decoration::ApiError) {
-        unsafe { crate::decoration::clear_api_error(error) }
-    }
+    pub(crate) use crate::decoration::clear_api_error as clear_error;
+    pub(crate) use crate::input::mapping::host::report_lua_error;
     #[inline]
     pub(crate) unsafe fn read_input(bytes: *mut u8, length: i32, wait: i32, change: i32) -> i32 {
         unsafe { super::super::os::reovim_input_get(bytes, length, wait, change, ptr::null_mut()) }
     }
-    #[inline]
-    pub(crate) unsafe fn flush_ui() {
-        unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_flush() }
-    }
+    pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_flush as flush_ui;
     #[inline]
     pub(crate) unsafe fn on_key(key: i32, typed: *mut u8) -> bool {
         unsafe {
@@ -226,13 +192,7 @@ pub(crate) mod host {
             discard
         }
     }
-    #[inline]
-    pub(crate) unsafe fn check_dictionary_argument(
-        value: *const crate::value::Value,
-        number: i32,
-    ) -> i32 {
-        unsafe { crate::value::control::reovim_value_check_optional_dict(value, number) }
-    }
+    pub(crate) use crate::value::control::reovim_value_check_optional_dict as check_dictionary_argument;
     #[inline]
     pub(crate) unsafe fn busy(busy: bool) {
         unsafe {
@@ -243,14 +203,8 @@ pub(crate) mod host {
             }
         }
     }
-    #[inline]
-    pub(crate) unsafe fn cursor(row: i32, column: i32) {
-        unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_cursor_goto(row, column) }
-    }
-    #[inline]
-    pub(crate) unsafe fn set_variable(index: i32, value: i64) {
-        unsafe { crate::value::expression::evaluator::vars::reovim_vars_set_number(index, value) }
-    }
+    pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_cursor_goto as cursor;
+    pub(crate) use crate::value::expression::evaluator::vars::reovim_vars_set_number as set_variable;
 }
 
 fn string_value(text: *const u8) -> crate::value::Value {

@@ -31,26 +31,10 @@ pub(crate) const ALLOCATED_CHARACTERS: usize = 10328;
 pub(crate) unsafe fn grid_start(view: *mut c_void, row: i32) {
     unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_start(view.cast(), row) }
 }
-#[inline]
-pub(crate) unsafe fn grid_character(column: i32, attribute: *mut i32) -> u32 {
-    unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_getchar(column, attribute) }
-}
-#[inline]
-pub(crate) unsafe fn grid_put(column: i32, character: u32, attribute: i32) {
-    unsafe {
-        crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_put_schar(column, character, attribute)
-    }
-}
-#[inline]
-pub(crate) unsafe fn grid_text(column: i32, text: *const u8, length: i32, attribute: i32) -> i32 {
-    unsafe {
-        crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_puts(column, text, length, attribute)
-    }
-}
-#[inline]
-pub(crate) unsafe fn grid_flush() {
-    unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_flush() }
-}
+pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_flush as grid_flush;
+pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_getchar as grid_character;
+pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_put_schar as grid_put;
+pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_puts as grid_text;
 
 unsafe fn window() -> *mut u8 {
     unsafe { *crate::input::buffer::buffer_hf::current_window() as *mut u8 }
@@ -98,19 +82,7 @@ let buf= *window().add(WINDOW_BUFFER).cast::<*mut u8>();
  validate_virtual(window().cast());*window().add(VIRTUAL_COLUMN).cast::<i32>()
 });
 
-#[inline]
-pub(crate) unsafe fn update_top(a0: *mut c_void) {
-    unsafe { crate::cursor::viewport::scroll::reovim_update_topline(a0) }
-}
-#[inline]
-pub(crate) unsafe fn validate_cursor(a0: *mut c_void) {
-    unsafe { crate::cursor::viewport::reovim_validate_cursor(a0) }
-}
-#[inline]
-pub(crate) unsafe fn columns(a0: *mut c_void, a1: i32) {
-    unsafe { crate::cursor::viewport::scroll::reovim_curs_columns(a0, a1) }
-}
-#[inline]
-pub(crate) unsafe fn validate_virtual(a0: *mut c_void) {
-    unsafe { crate::cursor::viewport::reovim_validate_virtcol(a0) }
-}
+pub(crate) use crate::cursor::viewport::reovim_validate_cursor as validate_cursor;
+pub(crate) use crate::cursor::viewport::reovim_validate_virtcol as validate_virtual;
+pub(crate) use crate::cursor::viewport::scroll::reovim_curs_columns as columns;
+pub(crate) use crate::cursor::viewport::scroll::reovim_update_topline as update_top;
