@@ -1508,21 +1508,25 @@ unsafe fn tabpage_move(nr: i32) {
     }
 }
 export!(reovim_tabpage_move,tabpage_move,(nr:i32)->());
+/// Pure Safe Rust parser for `'foldcolumn'` width (`"0"`..`"9"`, `"auto"`, `"auto:N"`).
+fn parse_foldcolumn_width(bytes: &[u8], deepest_nesting: impl FnOnce() -> i32) -> i32 {
+    if let Some(rest) = bytes.strip_prefix(b"auto") {
+        let requested = match rest {
+            [b':', d, ..] => i32::from(*d) - i32::from(b'0'),
+            _ => 1,
+        };
+        requested.min(deepest_nesting())
+    } else {
+        i32::from(bytes.first().copied().unwrap_or(0)) - i32::from(b'0')
+    }
+}
+
 unsafe fn win_fdccol_count(window: *mut c_void) -> i32 {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let column = load::<*const u8>(window, crate::value::window::WIN_FOLDCOLUMN);
         let bytes = CStr::from_ptr(column.cast()).to_bytes();
-        if bytes.starts_with(b"auto") {
-            let requested = if *column.add(4) == b':' {
-                i32::from(*column.add(5)) - i32::from(b'0')
-            } else {
-                1
-            };
-            requested.min(super::host::deepest_nesting(window))
-        } else {
-            i32::from(*column) - i32::from(b'0')
-        }
+        parse_foldcolumn_width(bytes, || super::host::deepest_nesting(window))
     }
 }
 export!(reovim_win_fdccol_count,win_fdccol_count,(window:*mut c_void)->i32);
@@ -1795,6 +1799,26 @@ unsafe fn win_comp_scroll(window: *mut c_void) {
     }
 }
 export!(reovim_win_comp_scroll,win_comp_scroll,(window:*mut c_void)->());
+/// Pure Safe Rust target row and skipcol adjustment when a wrapped cursor line
+/// overflows `height` during `scroll_to_fraction`. Returns `(new_row, added_skipcol)`.
+fn compute_overflow_skipcol(
+    mut row: i32,
+    height: i32,
+    first_width: i32,
+    cont_width: i32,
+) -> (i32, i32) {
+    if row < height || first_width <= 0 {
+        return (row, 0);
+    }
+    let mut added = first_width;
+    row -= 1;
+    while row >= height {
+        added += cont_width;
+        row -= 1;
+    }
+    (row, added)
+}
+
 unsafe fn scroll_to_fraction(window: *mut c_void, previous_height: i32) {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
@@ -1828,21 +1852,21 @@ unsafe fn scroll_to_fraction(window: *mut c_void, previous_height: i32) {
             }
             if screen_line < 0 {
                 row = line_size;
+                let view_height = load::<i32>(window, crate::value::window::WIN_VIEW_HEIGHT);
+                let view_width = load::<i32>(window, crate::value::window::WIN_VIEW_WIDTH);
+                let col_off = crate::upcalls_l5_cursor::reovim_upcall_l5c_win_col_off(window);
+                let first_width = view_width - col_off;
+                let cont_width = if row > view_height && first_width > 0 {
+                    first_width + crate::upcalls_l5_cursor::reovim_upcall_l5c_win_col_off2(window)
+                } else {
+                    0
+                };
+                let (new_row, added_skipcol) =
+                    compute_overflow_skipcol(row, view_height, first_width, cont_width);
+                row = new_row;
                 *field::<i32>(window, crate::value::window::WIN_WROW) = row;
-                let width = load::<i32>(window, crate::value::window::WIN_VIEW_WIDTH)
-                    - crate::upcalls_l5_cursor::reovim_upcall_l5c_win_col_off(window);
-                if row >= load::<i32>(window, crate::value::window::WIN_VIEW_HEIGHT) && width > 0 {
-                    *field::<i32>(window, crate::value::window::WIN_SKIPCOL) += width;
-                    row -= 1;
-                    *field::<i32>(window, crate::value::window::WIN_WROW) = row;
-                    while row >= load::<i32>(window, crate::value::window::WIN_VIEW_HEIGHT) {
-                        *field::<i32>(window, crate::value::window::WIN_SKIPCOL) +=
-                            load::<i32>(window, crate::value::window::WIN_VIEW_WIDTH)
-                                - crate::upcalls_l5_cursor::reovim_upcall_l5c_win_col_off(window)
-                                + crate::upcalls_l5_cursor::reovim_upcall_l5c_win_col_off2(window);
-                        row -= 1;
-                        *field::<i32>(window, crate::value::window::WIN_WROW) = row;
-                    }
+                if added_skipcol != 0 {
+                    *field::<i32>(window, crate::value::window::WIN_SKIPCOL) += added_skipcol;
                 }
             } else if screen_line > 0 {
                 while screen_line > 0 && line > 1 {
@@ -6986,7 +7010,8 @@ pub mod direct {
 mod frame_geometry_tests {
     use super::{
         clamp_win_height, clamp_win_width, compute_available_rows, compute_max_wincount,
-        default_scroll_amount, frame_outer_height, frame_outer_width, parse_colorcolumns,
+        compute_overflow_skipcol, default_scroll_amount, frame_outer_height, frame_outer_width,
+        parse_colorcolumns, parse_foldcolumn_width,
     };
 
     #[test]
@@ -7028,5 +7053,18 @@ mod frame_geometry_tests {
         assert_eq!(parse_colorcolumns(b"80,", 0, &mut out), Err(()));
         assert_eq!(parse_colorcolumns(b"+", 80, &mut out), Err(()));
         assert_eq!(parse_colorcolumns(b"abc", 80, &mut out), Err(()));
+    }
+
+    #[test]
+    fn foldcolumn_width_and_overflow_skipcol_compute_correctly() {
+        assert_eq!(parse_foldcolumn_width(b"3", || 9), 3);
+        assert_eq!(parse_foldcolumn_width(b"auto", || 5), 1);
+        assert_eq!(parse_foldcolumn_width(b"auto", || 0), 0);
+        assert_eq!(parse_foldcolumn_width(b"auto:4", || 2), 2);
+        assert_eq!(parse_foldcolumn_width(b"auto:4", || 7), 4);
+
+        assert_eq!(compute_overflow_skipcol(3, 5, 80, 76), (3, 0));
+        assert_eq!(compute_overflow_skipcol(5, 5, 80, 76), (4, 80));
+        assert_eq!(compute_overflow_skipcol(7, 5, 80, 76), (4, 80 + 76 + 76));
     }
 }
