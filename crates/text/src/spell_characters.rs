@@ -289,13 +289,16 @@ pub unsafe fn encoding() -> *mut u8 {
         }
     }
 }
+/// Pure Safe Rust check for whether a non-NUL ASCII/byte code `n` occurs in `bytes`.
+pub fn byte_in_cstr_bytes(bytes: &[u8], n: i32) -> bool {
+    u8::try_from(n)
+        .ok()
+        .is_some_and(|b| b != 0 && bytes.contains(&b))
+}
+
 unsafe fn byte_in_string(p: *mut u8, n: i32) -> bool {
-    use reovim_base::libc_ext::strchr;
-    unsafe {
-        let first = *p;
-        first != 0
-            && (i32::from(first) == n || ((1..=255).contains(&n) && !strchr(p.add(1), n).is_null()))
-    }
+    // SAFETY: Caller passes a valid NUL-terminated string pointer `p`.
+    unsafe { byte_in_cstr_bytes(core::ffi::CStr::from_ptr(p.cast()).to_bytes(), n) }
 }
 unsafe fn clear_table(t: *mut Table) {
     unsafe {

@@ -308,39 +308,32 @@ stdlib!(reovim_lua_std_byteindex,(state:*mut State)->i32,{
     }
     1
 });
-stdlib!(reovim_lua_std_stricmp,(state:*mut State)->i32,{
-    let (mut left_len, mut right_len) = (0, 0);
-    let mut left = luaL_checklstring(state, 1, &mut left_len);
-    let mut right = luaL_checklstring(state, 2, &mut right_len);
-    let result;
-    loop {
-        let nul_left = core::slice::from_raw_parts(left, left_len)
-            .iter()
-            .position(|&b| b == 0);
-        let nul_right = core::slice::from_raw_parts(right, right_len)
-            .iter()
-            .position(|&b| b == 0);
-        let compared = crate::ffi::libc_ext::strcasecmp(left, right);
-        if compared != 0 {
-            result = compared;
-            break;
-        }
-        if nul_left.is_some() != nul_right.is_some() {
-            result = i32::from(nul_left.is_some()) - i32::from(nul_right.is_some());
-            break;
-        }
-        if let (Some(a), Some(b)) = (nul_left, nul_right) {
-            left_len -= a + 1;
-            right_len -= b + 1;
-            left = left.add(a + 1);
-            right = right.add(b + 1);
-        } else {
-            result = 0;
-            break;
+/// Pure Safe Rust ASCII case-insensitive byte-slice comparison (including embedded NUL bytes)
+/// matching Neovim's `vim.stricmp` contract (`-1` / `0` / `1`).
+pub fn vim_stricmp_bytes(left: &[u8], right: &[u8]) -> i32 {
+    for (&a, &b) in left.iter().zip(right.iter()) {
+        match a.to_ascii_lowercase().cmp(&b.to_ascii_lowercase()) {
+            core::cmp::Ordering::Less => return -1,
+            core::cmp::Ordering::Greater => return 1,
+            core::cmp::Ordering::Equal => {}
         }
     }
+    match left.len().cmp(&right.len()) {
+        core::cmp::Ordering::Less => -1,
+        core::cmp::Ordering::Equal => 0,
+        core::cmp::Ordering::Greater => 1,
+    }
+}
+
+stdlib!(reovim_lua_std_stricmp,(state:*mut State)->i32,{
+    let (mut left_len, mut right_len) = (0, 0);
+    let left = luaL_checklstring(state, 1, &mut left_len);
+    let right = luaL_checklstring(state, 2, &mut right_len);
+    let left_bytes = core::slice::from_raw_parts(left, left_len);
+    let right_bytes = core::slice::from_raw_parts(right, right_len);
+    let result = vim_stricmp_bytes(left_bytes, right_bytes);
     pop(state, 2);
-    lua_pushnumber(state, f64::from(result.signum()));
+    lua_pushnumber(state, f64::from(result));
     1
 });
 stdlib!(reovim_lua_std_regex_check,(state:*mut State)->*mut *mut c_void,{
@@ -832,3 +825,20 @@ stdlib!(reovim_lua_std_push_error_va,(state:*mut State,format:*const u8,args:*mu
     (push_vformat())(state, format, args);
     lua_concat(state, 2);
 });
+
+#[cfg(test)]
+mod stdlib_safe_tests {
+    use super::vim_stricmp_bytes;
+
+    #[test]
+    fn vim_stricmp_bytes_handles_case_length_and_embedded_nuls() {
+        assert_eq!(vim_stricmp_bytes(b"Hello", b"hELLO"), 0);
+        assert_eq!(vim_stricmp_bytes(b"abc", b"ABD"), -1);
+        assert_eq!(vim_stricmp_bytes(b"ABD", b"abc"), 1);
+        assert_eq!(vim_stricmp_bytes(b"a\0b", b"A\0B"), 0);
+        assert_eq!(vim_stricmp_bytes(b"a\0b", b"a\0c"), -1);
+        assert_eq!(vim_stricmp_bytes(b"a\0", b"a"), 1);
+        assert_eq!(vim_stricmp_bytes(b"a", b"a\0"), -1);
+        assert_eq!(vim_stricmp_bytes(b"a\0", b"ab"), -1);
+    }
+}

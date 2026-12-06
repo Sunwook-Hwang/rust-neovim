@@ -64,7 +64,6 @@ pub struct Node {
     // In SPELL_PRINTTREE builds C uses this otherwise unused tail padding.
     pub number: i32,
 }
-use reovim_base::libc_ext::strcmp;
 unsafe fn strlen(s: *const u8) -> usize {
     unsafe { core::ffi::CStr::from_ptr(s.cast()).count_bytes() }
 }
@@ -474,8 +473,22 @@ export!(reovim_spell_tree_store_word(spin: *mut c_void, word: *mut u8, flags: i3
     }
     res
 });
+/// Pure Safe Rust lexicographical byte-slice comparison returning `-1`/`0`/`1` (C `strcmp` contract).
+pub fn cmp_cstr_bytes(a: &[u8], b: &[u8]) -> i32 {
+    match a.cmp(b) {
+        core::cmp::Ordering::Less => -1,
+        core::cmp::Ordering::Equal => 0,
+        core::cmp::Ordering::Greater => 1,
+    }
+}
+
 /// # Safety
 /// Both arguments point to `fromto_T` records whose first field is a NUL-terminated string.
 pub unsafe extern "C" fn reovim_spell_tree_rep_compare(a: *const c_void, b: *const c_void) -> i32 {
-    unsafe { strcmp(*a.cast::<*const u8>(), *b.cast::<*const u8>()) }
+    // SAFETY: Caller supplies two valid pointers to `*const u8` NUL-terminated strings.
+    unsafe {
+        let left = core::ffi::CStr::from_ptr((*a.cast::<*const u8>()).cast()).to_bytes();
+        let right = core::ffi::CStr::from_ptr((*b.cast::<*const u8>()).cast()).to_bytes();
+        cmp_cstr_bytes(left, right)
+    }
 }

@@ -246,10 +246,30 @@ unsafe fn init_syllables(p: *mut Slang) -> i32 {
         1
     }
 }
-use reovim_base::libc_ext::strncmp as native_strncmp;
-unsafe fn strncmp(a: *const u8, b: *const u8, n: usize) -> i32 {
-    unsafe { native_strncmp(a.cast(), b.cast(), n) }
+/// Pure Safe Rust lookup of a 2-byte spell region code inside a packed region list.
+pub fn match_region_code(regions: &[u8], code: &[u8]) -> i32 {
+    if code.len() < 2 {
+        return 255;
+    }
+    for (idx, pair) in regions.as_chunks::<2>().0.iter().enumerate() {
+        if pair[0] == 0 {
+            return 255;
+        }
+        if pair[0] == code[0] && pair[1] == code[1] {
+            return idx as i32;
+        }
+    }
+    255
 }
+
+/// Pure Safe Rust check for whether `(left_pat, right_pat)` matches across `word[..split]` / `word[split..]`.
+pub fn compound_pair_matches(word: &[u8], split: usize, left_pat: &[u8], right_pat: &[u8]) -> bool {
+    split <= word.len()
+        && word[split..].starts_with(right_pat)
+        && left_pat.len() <= split
+        && word[split - left_pat.len()..split] == *left_pat
+}
+
 unsafe fn syllables(p: *mut Slang, word: *const u8) -> i32 {
     unsafe {
         if (*p).sl_syllable.is_null() {
@@ -264,13 +284,14 @@ unsafe fn syllables(p: *mut Slang, word: *const u8) -> i32 {
                 count = 0;
                 continue;
             }
+            let remaining = core::ffi::CStr::from_ptr(s.cast()).to_bytes();
             let mut length = 0;
             let mut i = 0;
             while i < (*p).sl_syl_items.len {
                 let syl = (*p).sl_syl_items.data.cast::<Syllable>().add(i as usize);
-                if (*syl).sy_len > length
-                    && strncmp(s, (*syl).sy_chars.as_ptr(), (*syl).sy_len as usize) == 0
-                {
+                let syl_len = (*syl).sy_len as usize;
+                let syl_bytes = core::slice::from_raw_parts((*syl).sy_chars.as_ptr(), syl_len);
+                if (*syl).sy_len > length && remaining.starts_with(syl_bytes) {
                     length = (*syl).sy_len;
                 }
                 i += 1;
@@ -331,31 +352,23 @@ unsafe fn midword(p: *mut Slang, w: *mut c_void) {
 }
 unsafe fn region(r: *const u8, name: *const u8) -> i32 {
     unsafe {
-        let mut i = 0;
-        loop {
-            if *r.add(i) == 0 {
-                return 255;
-            }
-            if *r.add(i) == *name && *r.add(i + 1) == *name.add(1) {
-                return (i / 2) as i32;
-            }
-            i += 2;
-        }
+        let regions = core::ffi::CStr::from_ptr(r.cast()).to_bytes();
+        let code = core::slice::from_raw_parts(name, 2);
+        match_region_code(regions, code)
     }
 }
 unsafe fn compound_pattern(p: *mut u8, length: i32, a: *mut GArray) -> bool {
     unsafe {
+        let word = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
+        let split = length as usize;
         let mut i = 0;
         while i + 1 < (*a).len {
             let strings = (*a).data.cast::<*mut u8>();
-            let mut pattern = *strings.add(i as usize + 1);
-            if strncmp(p.offset(length as isize), pattern, text::length(pattern)) == 0 {
-                pattern = *strings.add(i as usize);
-                let n = text::length(pattern) as i32;
-                if n <= length && strncmp(p.offset((length - n) as isize), pattern, n as usize) == 0
-                {
-                    return true;
-                }
+            let left_pat = core::ffi::CStr::from_ptr((*strings.add(i as usize)).cast()).to_bytes();
+            let right_pat =
+                core::ffi::CStr::from_ptr((*strings.add(i as usize + 1)).cast()).to_bytes();
+            if compound_pair_matches(word, split, left_pat, right_pat) {
+                return true;
             }
             i += 2;
         }
@@ -557,3 +570,44 @@ export!(reovim_spell_dictionary_wordlist_name,wordlist_filename,(b:*mut u8)->())
 export!(reovim_spell_dictionary_wordlist_delete,delete_wordlist,()->());
 export!(reovim_spell_dictionary_free_all,free_all,()->());
 export!(reovim_spell_dictionary_reload,reload,()->());
+
+#[cfg(test)]
+mod spell_safe_helper_tests {
+    use super::{compound_pair_matches, match_region_code};
+    use crate::spell_characters::byte_in_cstr_bytes;
+    use crate::spell_file_read::is_spell_add_filename;
+    use crate::spell_wordlist::matches_wordlist_entry;
+    use crate::spell_wordtree::cmp_cstr_bytes;
+
+    #[test]
+    fn spell_safe_string_and_pattern_helpers() {
+        assert!(is_spell_add_filename(b"en.utf-8.add.spl"));
+        assert!(!is_spell_add_filename(b"en.utf-8.spl"));
+        assert!(!is_spell_add_filename(b"short"));
+
+        assert!(byte_in_cstr_bytes(b"abc", i32::from(b'a')));
+        assert!(byte_in_cstr_bytes(b"abc", i32::from(b'c')));
+        assert!(!byte_in_cstr_bytes(b"abc", 0));
+        assert!(!byte_in_cstr_bytes(b"abc", 256));
+        assert!(!byte_in_cstr_bytes(b"", i32::from(b'a')));
+
+        assert!(matches_wordlist_entry(b"hello\n", b"hello"));
+        assert!(matches_wordlist_entry(b"hello/!\n", b"hello"));
+        assert!(!matches_wordlist_entry(b"hello world\n", b"hello"));
+        assert!(!matches_wordlist_entry(b"hell\n", b"hello"));
+
+        assert_eq!(match_region_code(b"usgbcauz", b"us"), 0);
+        assert_eq!(match_region_code(b"usgbcauz", b"ca"), 2);
+        assert_eq!(match_region_code(b"usgbcauz", b"fr"), 255);
+        assert_eq!(match_region_code(b"us", b"u"), 255);
+
+        assert!(compound_pair_matches(b"foobar", 3, b"oo", b"ba"));
+        assert!(!compound_pair_matches(b"foobar", 3, b"xx", b"ba"));
+        assert!(!compound_pair_matches(b"foobar", 1, b"foo", b"oo"));
+        assert!(!compound_pair_matches(b"foobar", 9, b"o", b""));
+
+        assert_eq!(cmp_cstr_bytes(b"abc", b"abd"), -1);
+        assert_eq!(cmp_cstr_bytes(b"abc", b"abc"), 0);
+        assert_eq!(cmp_cstr_bytes(b"abd", b"abc"), 1);
+    }
+}

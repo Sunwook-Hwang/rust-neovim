@@ -10,10 +10,7 @@ use crate::upcalls::{
     reovim_upcall_l3_spell_sugtable_append as reovim_spell_sugtable_append,
 };
 use core::ptr;
-use reovim_base::{
-    garray::GArray,
-    libc_ext::{fclose, strrchr},
-};
+use reovim_base::{garray::GArray, libc_ext::fclose};
 
 const VIMSUGMAGIC: &[u8; 6] = b"VIMsug";
 const VIMSUGVERSION: i32 = 1;
@@ -99,8 +96,12 @@ unsafe fn load() {
             // Change ".spl" to ".sug" and open the file. When the file isn't found silently
             // skip it. Do set "sl_sugloaded" so that we don't try again and again.
             (*slang).sl_sugloaded = true;
-            let dotp = strrchr((*slang).sl_fname, i32::from(b'.'));
-            if dotp.is_null() || fnamecmp(dotp, c".spl".as_ptr().cast()) != 0 {
+            let fname_bytes = core::ffi::CStr::from_ptr((*slang).sl_fname.cast()).to_bytes();
+            let Some(dot_idx) = fname_bytes.iter().rposition(|&b| b == b'.') else {
+                continue;
+            };
+            let dotp = (*slang).sl_fname.add(dot_idx);
+            if fnamecmp(dotp, c".spl".as_ptr().cast()) != 0 {
                 continue;
             }
             ptr::copy_nonoverlapping(c".sug".as_ptr().cast(), dotp, 5);

@@ -23,7 +23,7 @@ use reovim_base::{
     grapheme::utf8proc_grapheme_break_stateful,
     hash::reovim_hash_hash,
     hashtab,
-    libc_ext::{fclose, ferror, fread, strerror, strstr},
+    libc_ext::{fclose, ferror, fread, strerror},
     text, text_unicode, unicode,
 };
 
@@ -1111,7 +1111,9 @@ unsafe fn load(name: *mut u8, lang: *mut u8, old: *mut Slang, silent: bool) -> *
             p = if old.is_null() {
                 let q = dictionary::reovim_spell_dictionary_alloc(lang);
                 (*q).sl_fname = allocation::reovim_xstrdup(name);
-                (*q).sl_add = !strstr(path_tail(name), c".add.spl".as_ptr().cast()).is_null();
+                (*q).sl_add = is_spell_add_filename(
+                    core::ffi::CStr::from_ptr(path_tail(name).cast()).to_bytes(),
+                );
                 q
             } else {
                 old
@@ -1154,4 +1156,9 @@ export!(reovim_spell_file_wide,wide,(s:*const u8)->*mut i32);
 export!(reovim_spell_file_set_charflags,charflags,(f:*const u8,n:i32,t:*const u8)->());
 export!(reovim_spell_file_finish,finish,(t:*mut Table)->i32);
 export!(reovim_spell_file_map,map,(p:*mut Slang,s:*const u8)->());
+/// Pure Safe Rust check for whether a spell filename tail denotes an `.add.spl` user wordlist.
+pub fn is_spell_add_filename(tail: &[u8]) -> bool {
+    tail.windows(8).any(|w| w == b".add.spl")
+}
+
 export!(reovim_spell_file_load,load,(f:*mut u8,l:*mut u8,p:*mut Slang,s:bool)->*mut Slang);

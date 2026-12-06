@@ -23,7 +23,7 @@ use core::{ffi::CStr, ffi::c_void, ptr};
 use reovim_base::allocation;
 use reovim_base::{
     garray::GArray,
-    libc_ext::{fclose, fputc, fseek, ftell, fwrite, strncmp},
+    libc_ext::{fclose, fputc, fseek, ftell, fwrite},
 };
 
 const OFF_B_P_SPF: usize = 1096;
@@ -197,9 +197,8 @@ unsafe fn add_word(word: *mut u8, len: i32, what: i32, idx: i32, undo: bool) {
                         break; // should never happen
                     }
                     let n = len as usize;
-                    if strncmp(word.cast(), line.as_ptr().cast(), n) == 0
-                        && (line[n] == b'/' || line[n] < b' ')
-                    {
+                    let word_bytes = core::slice::from_raw_parts(word, n);
+                    if matches_wordlist_entry(&line, word_bytes) {
                         // Found duplicate word. Remove it by writing a '#' at the start of
                         // the line. Mixing reading and writing doesn't work for all systems,
                         // close the file first.
@@ -292,6 +291,15 @@ unsafe fn add_word(word: *mut u8, len: i32, what: i32, idx: i32, undo: bool) {
         }
     }
 }
+/// Pure Safe Rust check for whether a spell `.add` wordlist `line` starts with `word`
+/// followed by a flag separator (`'/'`) or control/newline delimiter (`< b' '`).
+pub fn matches_wordlist_entry(line: &[u8], word: &[u8]) -> bool {
+    line.starts_with(word)
+        && line
+            .get(word.len())
+            .is_some_and(|&next| next == b'/' || next < b' ')
+}
+
 /// # Safety
 /// `word` holds at least `len` bytes and is NUL-terminated.
 pub unsafe extern "C-unwind" fn reovim_spell_wordlist_add(
