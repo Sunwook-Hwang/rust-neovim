@@ -18,12 +18,12 @@ pub unsafe fn undo_time(step: i32, mut seconds: bool, mut file: bool, absolute: 
         if !*field::<bool>(current(u), B_U_SYNCED) {
             reovim_undo_sync(true, u);
         }
-        retired::u_newcount = 0;
-        retired::u_oldcount = if (*state(current(u), u)).flags & 1 != 0 {
+        retired::set_u_newcount(0);
+        retired::set_u_oldcount(if (*state(current(u), u)).flags & 1 != 0 {
             -1
         } else {
             0
-        };
+        });
         let mut header: *mut Header = ptr::null_mut();
         let mut above = false;
         let mut did_undo = true;
@@ -79,14 +79,12 @@ pub unsafe fn undo_time(step: i32, mut seconds: bool, mut file: bool, absolute: 
         }
         let closest_start = closest;
         let mut closest_sequence = *field::<i32>(current(u), save::B_U_SEQ_CUR);
-        let mut mark = retired::lastmark;
+        let mut mark = retired::get_lastmark();
         let mut no_mark = 0;
         if target != 0 {
             for round in 1..=2 {
-                retired::lastmark = retired::lastmark.wrapping_add(1);
-                mark = retired::lastmark;
-                retired::lastmark = retired::lastmark.wrapping_add(1);
-                no_mark = retired::lastmark;
+                mark = retired::next_lastmark();
+                no_mark = retired::next_lastmark();
                 header = *field::<*mut Header>(current(u), B_U_CURHEAD);
                 if header.is_null() {
                     header = *field::<*mut Header>(current(u), B_U_NEWHEAD);

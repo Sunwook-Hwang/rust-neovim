@@ -17,8 +17,12 @@ impl SaveHost {
         &super::retired::reovim_storage_undo_host
     }
     #[inline(always)]
-    pub fn undo_undoes(&self) -> *mut bool {
-        super::retired::undo_undoes_ptr()
+    pub fn undo_undoes(&self) -> bool {
+        super::retired::get_undo_undoes()
+    }
+    #[inline(always)]
+    pub fn set_undo_undoes(&self, v: bool) {
+        super::retired::set_undo_undoes(v);
     }
 }
 /// # Safety
@@ -211,7 +215,7 @@ pub unsafe extern "C-unwind" fn reovim_undo_save_common(
             (*newest).flags |= 4;
         }
         *field::<bool>(b, B_U_SYNCED) = false;
-        *h.undo_undoes() = false;
+        h.set_undo_undoes(false);
         super::retired::reovim_undo_native_check(false);
         1
     }

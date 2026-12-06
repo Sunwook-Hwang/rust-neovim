@@ -9,19 +9,19 @@ pub unsafe fn undo_do(count: i32, quiet: bool, event: bool) {
         if !reovim_undo_allowed(current(u), u) {
             return;
         }
-        retired::u_newcount = 0;
-        retired::u_oldcount = if (*state(current(u), u)).flags & 1 != 0 {
+        retired::set_u_newcount(0);
+        retired::set_u_oldcount(if (*state(current(u), u)).flags & 1 != 0 {
             -1
         } else {
             0
-        };
+        });
         retired::msg_ext_set_kind(c"undo".as_ptr().cast());
         let mut left = count;
         while left != 0 {
             left = left.wrapping_sub(1);
             super::retired::change_warning(current(u), 0);
             let b = current(u);
-            if *s.undo_undoes() {
+            if s.undo_undoes() {
                 let current_header = *field::<*mut Header>(b, B_U_CURHEAD);
                 if current_header.is_null() {
                     *field::<*mut Header>(b, B_U_CURHEAD) = *field::<*mut Header>(b, B_U_NEWHEAD);
@@ -59,7 +59,7 @@ pub unsafe fn undo_do(count: i32, quiet: bool, event: bool) {
                 *field::<*mut Header>(b, B_U_CURHEAD) = (*header).previous.pointer;
             }
         }
-        super::report::undo_end(*s.undo_undoes(), false, quiet);
+        super::report::undo_end(s.undo_undoes(), false, quiet);
     }
 }
 /// # Safety
@@ -67,7 +67,7 @@ pub unsafe fn undo_do(count: i32, quiet: bool, event: bool) {
 pub unsafe fn undo_command(mut count: i32, redo: bool) {
     unsafe {
         let u = &retired::reovim_storage_undo_host;
-        let flag = (*u.save()).undo_undoes();
+        let s = &*u.save();
         if !redo && !*field::<bool>(current(u), B_U_SYNCED) {
             reovim_undo_sync(true, u);
             count = 1;
@@ -77,10 +77,10 @@ pub unsafe fn undo_command(mut count: i32, redo: bool) {
             .contains(&b'u');
         if redo {
             if !vi {
-                *flag = false;
+                s.set_undo_undoes(false);
             }
         } else {
-            *flag = if vi { !*flag } else { true };
+            s.set_undo_undoes(if vi { !s.undo_undoes() } else { true });
         }
         undo_do(count, false, true);
     }
@@ -95,7 +95,7 @@ pub unsafe fn undo_forget(mut count: i32, event: bool) -> bool {
             reovim_undo_sync(true, u);
             count = 1;
         }
-        *s.undo_undoes() = true;
+        s.set_undo_undoes(true);
         undo_do(count, true, event);
         let b = current(u);
         let forget = *field::<*mut Header>(b, B_U_CURHEAD);

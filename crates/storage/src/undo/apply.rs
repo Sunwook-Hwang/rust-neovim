@@ -196,8 +196,8 @@ pub unsafe fn undo_apply(undo: bool, event: bool) {
             } else if top + new_size > (*end).line {
                 (*end).line = top + new_size;
             }
-            retired::u_newcount += new_size;
-            retired::u_oldcount += old_size;
+            retired::add_u_newcount(new_size);
+            retired::add_u_oldcount(old_size);
             (*entry).size = old_size;
             (*entry).lines = new_array;
             (*entry).bottom = top + new_size + 1;

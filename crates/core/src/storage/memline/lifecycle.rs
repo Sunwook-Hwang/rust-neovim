@@ -545,7 +545,7 @@ unsafe fn preserve(
             (*l).flags &= !1;
             (*l).number = 0;
             (*l).chunk_count = -1;
-            *(*h.lines()).last_buffer() = ptr::null_mut();
+            (*h.lines()).clear_last_buffer();
             let _ =
                 reovim_storage::large_file::materialize_and_detach(b, |lnum, ptr, len_with_nul| {
                     if lnum == 1 {

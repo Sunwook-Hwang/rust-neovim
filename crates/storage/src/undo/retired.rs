@@ -7,13 +7,52 @@ use core::ffi::c_void;
 pub(super) const reovim_storage_undo_host: UndoHost = UndoHost(0);
 pub(super) const reovim_storage_undo_save_host: SaveHost = SaveHost(0);
 
-pub(super) static mut u_newcount: i32 = 0;
-pub(super) static mut u_oldcount: i32 = 0;
-pub(super) static mut undo_undoes: bool = false;
-pub(super) static mut lastmark: i32 = 0;
+use core::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
-pub(super) fn undo_undoes_ptr() -> *mut bool {
-    &raw mut undo_undoes
+static U_NEWCOUNT: AtomicI32 = AtomicI32::new(0);
+static U_OLDCOUNT: AtomicI32 = AtomicI32::new(0);
+static UNDO_UNDOES: AtomicBool = AtomicBool::new(false);
+static LASTMARK: AtomicI32 = AtomicI32::new(0);
+
+#[inline(always)]
+pub(super) fn get_u_newcount() -> i32 {
+    U_NEWCOUNT.load(Ordering::Relaxed)
+}
+#[inline(always)]
+pub(super) fn set_u_newcount(v: i32) {
+    U_NEWCOUNT.store(v, Ordering::Relaxed);
+}
+#[inline(always)]
+pub(super) fn add_u_newcount(delta: i32) {
+    U_NEWCOUNT.fetch_add(delta, Ordering::Relaxed);
+}
+#[inline(always)]
+pub(super) fn get_u_oldcount() -> i32 {
+    U_OLDCOUNT.load(Ordering::Relaxed)
+}
+#[inline(always)]
+pub(super) fn set_u_oldcount(v: i32) {
+    U_OLDCOUNT.store(v, Ordering::Relaxed);
+}
+#[inline(always)]
+pub(super) fn add_u_oldcount(delta: i32) {
+    U_OLDCOUNT.fetch_add(delta, Ordering::Relaxed);
+}
+#[inline(always)]
+pub(super) fn get_undo_undoes() -> bool {
+    UNDO_UNDOES.load(Ordering::Relaxed)
+}
+#[inline(always)]
+pub(super) fn set_undo_undoes(v: bool) {
+    UNDO_UNDOES.store(v, Ordering::Relaxed);
+}
+#[inline(always)]
+pub(super) fn get_lastmark() -> i32 {
+    LASTMARK.load(Ordering::Relaxed)
+}
+#[inline(always)]
+pub(super) fn next_lastmark() -> i32 {
+    LASTMARK.fetch_add(1, Ordering::Relaxed).wrapping_add(1)
 }
 
 pub(super) const FDO_FLAG_UNDO: u32 = 512;

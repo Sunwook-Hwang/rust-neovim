@@ -37,19 +37,21 @@ pub unsafe fn undo_end(mut did_undo: bool, absolute: bool, quiet: bool) {
             return;
         }
         if (*state(current(u), u)).flags & 1 != 0 {
-            retired::u_newcount -= 1;
+            retired::add_u_newcount(-1);
         }
-        retired::u_oldcount -= retired::u_newcount;
-        let kind = match retired::u_oldcount {
+        let newcount = retired::get_u_newcount();
+        let mut oldcount = retired::get_u_oldcount() - newcount;
+        let kind = match oldcount {
             -1 => 0,
             n if n < 0 => 1,
             1 => 2,
             n if n > 1 => 3,
             _ => {
-                retired::u_oldcount = retired::u_newcount;
-                if retired::u_newcount == 1 { 4 } else { 5 }
+                oldcount = newcount;
+                if newcount == 1 { 4 } else { 5 }
             }
         };
+        retired::set_u_oldcount(oldcount);
         let cur = *field::<*mut Header>(current(u), B_U_CURHEAD);
         let header = if !cur.is_null() {
             if absolute && !(*cur).next.pointer.is_null() {
@@ -81,7 +83,7 @@ pub unsafe fn undo_end(mut did_undo: bool, absolute: bool, quiet: bool) {
         }
         retired::reovim_undo_native_summary(
             kind,
-            i64::from(retired::u_oldcount).abs(),
+            i64::from(oldcount).abs(),
             did_undo,
             if header.is_null() {
                 0
@@ -101,10 +103,8 @@ pub unsafe fn undo_list() {
         let io_buffer: *mut u8 = super::retired::global_ptr::<u8>(9);
         let io_capacity = retired::IOSIZE;
         let mut changes = 1;
-        retired::lastmark = retired::lastmark.wrapping_add(1);
-        let mark = retired::lastmark;
-        retired::lastmark = retired::lastmark.wrapping_add(1);
-        let no_mark = retired::lastmark;
+        let mark = retired::next_lastmark();
+        let no_mark = retired::next_lastmark();
         let mut storage = core::mem::MaybeUninit::<GArray>::uninit();
         garray::reovim_ga_init(array, storage.as_mut_ptr(), size_of::<*mut u8>() as i32, 20);
         let mut storage = storage.assume_init();
