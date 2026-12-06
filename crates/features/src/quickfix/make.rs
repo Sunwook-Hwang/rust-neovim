@@ -93,23 +93,18 @@ unsafe fn errorfile() -> *mut u8 {
                 *retired::reovim_qf_make_offset.get() =
                     (*retired::reovim_qf_make_offset.get()).wrapping_add(19);
             }
-            let p = crate::allocation::xmalloc(string_len(*retired::p_mef_ptr()) + 30).cast::<u8>();
-            ptr::copy_nonoverlapping(
-                *retired::p_mef_ptr(),
-                p,
-                string_len(*retired::p_mef_ptr()) + 1,
-            );
+            let template = core::ffi::CStr::from_ptr((*retired::p_mef_ptr()).cast()).to_bytes();
             let index = marker.offset_from(*retired::p_mef_ptr()) as usize;
-            // The original capacity is the full copied pattern length, not the suffix capacity.
-            snprintf(
-                p.add(index),
-                string_len(p),
-                c"%d%d".as_ptr().cast(),
+            let cap = template.len() + 30;
+            let p = crate::allocation::xmalloc(cap).cast::<u8>();
+            let out_buf = core::slice::from_raw_parts_mut(p, cap);
+            format_errorfile_candidate(
+                out_buf,
+                template,
+                index,
                 *retired::reovim_qf_make_start.get(),
                 *retired::reovim_qf_make_offset.get(),
             );
-            let n = string_len(p);
-            ptr::copy_nonoverlapping(marker.add(2), p.add(n), string_len(marker.add(2)) + 1);
             if !retired::reovim_qf_make_exists(p) {
                 return p;
             }
@@ -241,6 +236,58 @@ export!(reovim_qf_make_internal,internal,(cmd:i32)->i32);
 export!(reovim_qf_make,run,(e:*mut Exarg)->());
 /// # Safety
 /// Returns a static NUL-terminated command name or null.
+fn push_i32(dst: &mut [u8], pos: &mut usize, value: i32) {
+    let mut tmp = [0u8; 16];
+    let mut start = tmp.len();
+    let mut mag = value.unsigned_abs();
+    loop {
+        start -= 1;
+        tmp[start] = b'0' + (mag % 10) as u8;
+        mag /= 10;
+        if mag == 0 {
+            break;
+        }
+    }
+    if value < 0 {
+        start -= 1;
+        tmp[start] = b'-';
+    }
+    let max_len = dst.len().saturating_sub(1);
+    let digits = &tmp[start..];
+    let take = digits.len().min(max_len.saturating_sub(*pos));
+    dst[*pos..*pos + take].copy_from_slice(&digits[..take]);
+    *pos += take;
+}
+
+/// Formats a `:make` errorfile candidate by replacing the 2-byte `##` marker at
+/// `marker_offset` in `template` with decimal `start` + `offset`.
+fn format_errorfile_candidate(
+    dst: &mut [u8],
+    template: &[u8],
+    marker_offset: usize,
+    start: i32,
+    offset: i32,
+) -> usize {
+    if dst.is_empty() {
+        return 0;
+    }
+    let max_len = dst.len() - 1;
+    let mut pos = 0usize;
+    let push_bytes = |dst: &mut [u8], pos: &mut usize, bytes: &[u8]| {
+        let take = bytes.len().min(max_len.saturating_sub(*pos));
+        dst[*pos..*pos + take].copy_from_slice(&bytes[..take]);
+        *pos += take;
+    };
+    let prefix = &template[..marker_offset.min(template.len())];
+    let suffix = template.get(marker_offset + 2..).unwrap_or(b"");
+    push_bytes(dst, &mut pos, prefix);
+    push_i32(dst, &mut pos, start);
+    push_i32(dst, &mut pos, offset);
+    push_bytes(dst, &mut pos, suffix);
+    dst[pos] = 0;
+    pos
+}
+
 pub unsafe extern "C" fn reovim_qf_make_name(cmd: i32) -> *mut u8 {
     name(cmd)
 }
@@ -258,5 +305,12 @@ mod make_format_tests {
         let mut small = [0xffu8; 5];
         let n = format_quoted_command(&mut small, b"'", b"make");
         assert_eq!(&small[..n + 1], b"'mak\0");
+    }
+
+    #[test]
+    fn format_errorfile_candidate_expands_marker_preserving_raw_bytes() {
+        let mut buf = [0xffu8; 64];
+        let n = super::format_errorfile_candidate(&mut buf, b"err_##_\xfe.log", 4, 123, 19);
+        assert_eq!(&buf[..n + 1], b"err_12319_\xfe.log\0");
     }
 }

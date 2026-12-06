@@ -274,13 +274,10 @@ unsafe fn buffer(e: *mut Exarg) {
             .field(reovim_state::typed_refs::buf::SFNAME);
         if !short.is_null() {
             let io = retired::iobuff_ptr();
-            snprintf(
-                io,
-                retired::IOSIZE,
-                c"%s (%s)".as_ptr().cast(),
-                title,
-                short,
-            );
+            let io_buf = core::slice::from_raw_parts_mut(io, retired::IOSIZE);
+            let title_bytes = core::ffi::CStr::from_ptr(title.cast()).to_bytes();
+            let short_bytes = core::ffi::CStr::from_ptr(short.cast()).to_bytes();
+            format_buffer_title(io_buf, title_bytes, short_bytes);
             title = io;
         }
         super::reovim_qf_increment_busy();
@@ -391,6 +388,21 @@ export!(reovim_qf_intake_expr_pre,expr_pre,(cmd:i32)->i32);
 export!(reovim_qf_intake_expr_core,expr_core,(e:*const Exarg,tv:*mut Value)->i32);
 export!(reovim_qf_intake_expr,expr,(e:*mut Exarg)->());
 
+fn format_buffer_title(dst: &mut [u8], title: &[u8], short_name: &[u8]) -> usize {
+    if dst.is_empty() {
+        return 0;
+    }
+    let max_len = dst.len() - 1;
+    let mut pos = 0usize;
+    for part in [title, b" (".as_slice(), short_name, b")".as_slice()] {
+        let take = part.len().min(max_len - pos);
+        dst[pos..pos + take].copy_from_slice(&part[..take]);
+        pos += take;
+    }
+    dst[pos] = 0;
+    pos
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -432,5 +444,16 @@ mod tests {
             Some(c"E777: String or List expected")
         );
         assert_eq!(intake_error_message(99), None);
+    }
+
+    #[test]
+    fn format_buffer_title_preserves_raw_bytes_and_truncates() {
+        let mut buf = [0xffu8; 32];
+        let n = super::format_buffer_title(&mut buf, b":cbuffer", b"a\xff.txt");
+        assert_eq!(&buf[..n + 1], b":cbuffer (a\xff.txt)\0");
+
+        let mut small = [0xffu8; 8];
+        let n = super::format_buffer_title(&mut small, b":cb", b"file");
+        assert_eq!(&small[..n + 1], b":cb (fi\0");
     }
 }

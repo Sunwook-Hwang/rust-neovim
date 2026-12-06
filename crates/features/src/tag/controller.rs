@@ -50,38 +50,68 @@ unsafe fn error(id: usize) {
         crate::message::reovim_emsg(super::display::translate(ERRORS[id].as_ptr().cast()));
     }
 }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TagLookupMessage {
+    NotFound,
+    FileMissingError,
+    FileMissingNotice,
+}
+
+fn format_tag_lookup_message(dst: &mut [u8], kind: TagLookupMessage, name: Option<&[u8]>) -> usize {
+    if dst.is_empty() {
+        return 0;
+    }
+    let max_len = dst.len() - 1;
+    let mut pos = 0usize;
+    let mut push = |bytes: &[u8]| {
+        let take = bytes.len().min(max_len - pos);
+        dst[pos..pos + take].copy_from_slice(&bytes[..take]);
+        pos += take;
+    };
+    let arg = name.unwrap_or(b"[NULL]");
+    match kind {
+        TagLookupMessage::NotFound => {
+            push(b"E426: Tag not found: ");
+            push(arg);
+        }
+        TagLookupMessage::FileMissingError => {
+            push(b"E429: File \"");
+            push(arg);
+            push(b"\" does not exist");
+        }
+        TagLookupMessage::FileMissingNotice => {
+            push(b"File \"");
+            push(arg);
+            push(b"\" does not exist");
+        }
+    }
+    dst[pos] = 0;
+    pos
+}
+
 unsafe fn formatted(code: i32, name: *const u8) {
     unsafe {
-        let arg = if name.is_null() {
-            c"[NULL]".as_ptr().cast()
-        } else {
-            name
-        };
+        let cap = crate::message::host::io_capacity();
+        if cap == 0 {
+            return;
+        }
+        let name_bytes =
+            (!name.is_null()).then(|| core::ffi::CStr::from_ptr(name.cast()).to_bytes());
         if code == 0 || code == 1 {
             if crate::message::reovim_emsg_not_now() != 0 {
                 return;
             }
-            let raw = if code == 0 {
-                c"E426: Tag not found: %s".as_ptr().cast()
+            let dst = core::slice::from_raw_parts_mut(crate::message::host::error_buffer(), cap);
+            let kind = if code == 0 {
+                TagLookupMessage::NotFound
             } else {
-                c"E429: File \"%s\" does not exist".as_ptr().cast()
+                TagLookupMessage::FileMissingError
             };
-            let fmt = raw;
-            snprintf(
-                crate::message::host::error_buffer(),
-                crate::message::host::io_capacity(),
-                fmt,
-                arg,
-            );
+            format_tag_lookup_message(dst, kind, name_bytes);
             crate::message::reovim_semsg();
         } else {
-            let fmt = c"File \"%s\" does not exist".as_ptr().cast();
-            snprintf(
-                crate::message::host::io_buffer(),
-                crate::message::host::io_capacity(),
-                fmt,
-                arg,
-            );
+            let dst = core::slice::from_raw_parts_mut(crate::message::host::io_buffer(), cap);
+            format_tag_lookup_message(dst, TagLookupMessage::FileMissingNotice, name_bytes);
             crate::message::reovim_smsg(0);
         }
     }
@@ -791,5 +821,20 @@ mod swap_message_tests {
             &buf[..n + 1],
             b"tag 2 of 5 or more  Using tag with different case!\0"
         );
+    }
+
+    #[test]
+    fn format_tag_lookup_message_handles_all_variants_and_raw_bytes() {
+        use super::{TagLookupMessage, format_tag_lookup_message};
+        let mut buf = [0xffu8; 64];
+        let n = format_tag_lookup_message(&mut buf, TagLookupMessage::NotFound, Some(b"my\xfftag"));
+        assert_eq!(&buf[..n + 1], b"E426: Tag not found: my\xfftag\0");
+
+        let n = format_tag_lookup_message(&mut buf, TagLookupMessage::FileMissingError, None);
+        assert_eq!(&buf[..n + 1], b"E429: File \"[NULL]\" does not exist\0");
+
+        let n =
+            format_tag_lookup_message(&mut buf, TagLookupMessage::FileMissingNotice, Some(b"a.c"));
+        assert_eq!(&buf[..n + 1], b"File \"a.c\" does not exist\0");
     }
 }
