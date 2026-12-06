@@ -216,6 +216,18 @@ pub(crate) fn channel_mode_name(is_rpc: bool, has_term: bool) -> &'static CStr {
         c"bytes"
     }
 }
+
+/// Allocates the channel id for a newly created channel of `kind`.
+/// Stdio (kind 2) uses reserved id 1, stderr (kind 3) uses reserved id 2,
+/// and all other kinds consume and increment `next_id`.
+#[inline]
+pub(crate) fn alloc_channel_id(kind: i32, next_id: u64) -> (u64, u64) {
+    match kind {
+        2 => (1, next_id),
+        3 => (2, next_id),
+        _ => (next_id, next_id.wrapping_add(1)),
+    }
+}
 unsafe fn rpc_state(ch: Channel) -> *mut rpc::State {
     // SAFETY: `ch` is a live `Channel` allocation of `CHANNEL_SIZE` bytes; `RPC_OFFSET` is in-bounds.
     unsafe { ch.byte_add(RPC_OFFSET).cast() }
@@ -308,15 +320,8 @@ pub(crate) unsafe fn alloc(kind: i32) -> Channel {
     // SAFETY: Main thread; allocates a zeroed `Channel` of `CHANNEL_SIZE` bytes and registers it.
     unsafe {
         let ch = reovim_xcalloc(1, CHANNEL_SIZE);
-        let id = match kind {
-            2 => 1,
-            3 => 2,
-            _ => {
-                let n = *channel_hf::next_id();
-                *channel_hf::next_id() = n.wrapping_add(1);
-                n
-            }
-        };
+        let (id, next) = alloc_channel_id(kind, *channel_hf::next_id());
+        *channel_hf::next_id() = next;
         assert!(id <= i64::MAX as u64);
         write(ch, ID, id);
         write(
@@ -1466,4 +1471,47 @@ pub(crate) unsafe fn from_stdio(rpc_mode: bool, out: Reader, error: *mut *const 
 unsafe extern "C" fn free_bytes(p: *mut c_void) {
     // SAFETY: Wstream buffer callback frees payload allocated by `reovim_xmemdup`/`xmalloc`.
     unsafe { reovim_xfree(p) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn instream_offset_and_main_part() {
+        assert_eq!(
+            instream_offset(0),
+            Some(PROCESS + crate::event::proc_host::INPUT)
+        );
+        assert_eq!(instream_offset(1), Some(SOCKET_OFFSET));
+        assert_eq!(instream_offset(2), Some(STDIO_OUT));
+        assert_eq!(instream_offset(3), None);
+
+        assert!(is_main_part(3));
+        assert!(is_main_part(4));
+        assert!(!is_main_part(0));
+        assert!(!is_main_part(2));
+    }
+
+    #[test]
+    fn stream_kind_and_channel_mode_names() {
+        assert_eq!(stream_kind_name(0), c"job");
+        assert_eq!(stream_kind_name(2), c"stdio");
+        assert_eq!(stream_kind_name(3), c"stderr");
+        assert_eq!(stream_kind_name(1), c"socket");
+        assert_eq!(stream_kind_name(99), c"socket");
+
+        assert_eq!(channel_mode_name(true, false), c"rpc");
+        assert_eq!(channel_mode_name(true, true), c"rpc");
+        assert_eq!(channel_mode_name(false, true), c"terminal");
+        assert_eq!(channel_mode_name(false, false), c"bytes");
+    }
+
+    #[test]
+    fn alloc_channel_id_reserved_and_sequential() {
+        assert_eq!(alloc_channel_id(2, 3), (1, 3));
+        assert_eq!(alloc_channel_id(3, 3), (2, 3));
+        assert_eq!(alloc_channel_id(0, 3), (3, 4));
+        assert_eq!(alloc_channel_id(1, 10), (10, 11));
+    }
 }

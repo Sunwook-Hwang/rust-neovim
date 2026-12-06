@@ -45,6 +45,59 @@ fn decode_u32(bytes: [u8; 4], little: bool) -> u32 {
     }
 }
 
+/// Decodes one UTF-16 or UCS-2 code point backwards from `data[..*end]`, updating `*end`
+/// and returning `(codepoint, is_invalid)`.
+fn decode_utf16_or_ucs2_back(
+    data: &[u8],
+    end: &mut usize,
+    is_utf16: bool,
+    little: bool,
+) -> (u32, bool) {
+    *end -= 2;
+    let low = decode_u16([data[*end], data[*end + 1]], little);
+    if is_utf16 && (0xdc00..=0xdfff).contains(&low) {
+        if *end < 2 {
+            (u32::from(low), true)
+        } else {
+            *end -= 2;
+            let high = decode_u16([data[*end], data[*end + 1]], little);
+            let invalid = !(0xd800..=0xdbff).contains(&high);
+            let cp = 0x10000 + ((u32::from(high) & 0x3ff) << 10) + (u32::from(low) & 0x3ff);
+            (cp, invalid)
+        }
+    } else {
+        (u32::from(low), false)
+    }
+}
+
+/// Decodes one UCS-4 code point backwards from `data[..*end]`, clamping values above `i32::MAX` to U+FFFD.
+fn decode_ucs4_back(data: &[u8], end: &mut usize, little: bool) -> u32 {
+    *end -= 4;
+    let value = decode_u32(
+        [data[*end], data[*end + 1], data[*end + 2], data[*end + 3]],
+        little,
+    );
+    if value > i32::MAX as u32 {
+        0xfffd
+    } else {
+        value
+    }
+}
+
+/// Applies the `bad` byte replacement/drop policy at `rem[0]`, returning `(advance_bytes, shrink_bytes)`.
+#[inline]
+fn apply_bad_byte(rem: &mut [u8], bad: i32) -> (usize, usize) {
+    if bad == DROP {
+        rem.copy_within(1.., 0);
+        (0, 1)
+    } else {
+        if bad != KEEP {
+            rem[0] = bad as u8;
+        }
+        (1, 0)
+    }
+}
+
 /// Computes the byte length of the complete leading code-unit prefix in `data`,
 /// leaving any trailing incomplete sequence to be carried into the next read.
 fn complete_prefix_len(data: &[u8], flags: i32, utf8_byte_len: impl Fn(u8) -> usize) -> usize {
@@ -187,36 +240,22 @@ impl Decoder {
                 let mut invalid = false;
                 let mut code = if flags & LATIN1 != 0 {
                     end -= 1;
-                    u32::from(*base.add(end))
+                    u32::from(input_slice[end])
                 } else if flags & (UTF16 | UCS2) != 0 {
-                    end -= 2;
-                    let low = decode_u16([*base.add(end), *base.add(end + 1)], little);
-                    if flags & UTF16 != 0 && (0xdc00..=0xdfff).contains(&low) {
-                        if end < 2 {
-                            invalid = true;
-                            u32::from(low)
-                        } else {
-                            end -= 2;
-                            let high = decode_u16([*base.add(end), *base.add(end + 1)], little);
-                            invalid = !(0xd800..=0xdbff).contains(&high);
-                            0x10000 + ((u32::from(high) & 0x3ff) << 10) + (u32::from(low) & 0x3ff)
-                        }
-                    } else {
-                        u32::from(low)
-                    }
+                    let (cp, inv) = decode_utf16_or_ucs2_back(
+                        input_slice,
+                        &mut end,
+                        flags & UTF16 != 0,
+                        little,
+                    );
+                    invalid = inv;
+                    cp
                 } else if flags & UCS4 != 0 {
-                    end -= 4;
-                    let bytes = base.add(end).cast::<[u8; 4]>().read();
-                    let value = decode_u32(bytes, little);
-                    if value > i32::MAX as u32 {
-                        0xfffd
-                    } else {
-                        value
-                    }
+                    decode_ucs4_back(input_slice, &mut end, little)
                 } else {
                     end -= 1;
-                    if *base.add(end) < 0x80 {
-                        u32::from(*base.add(end))
+                    if input_slice[end] < 0x80 {
+                        u32::from(input_slice[end])
                     } else {
                         let head =
                             reovim_upcall_l2_fileio_utf_head_off(base, base.add(end)) as usize;
@@ -296,15 +335,10 @@ impl Decoder {
                 if block.conv_error == 0 && block.illegal == 0 {
                     block.illegal = err_line();
                 }
-                if self.bad == DROP {
-                    ptr::copy(p.add(1), p, left as usize - 1);
-                    block.size -= 1;
-                } else {
-                    if self.bad != KEEP {
-                        *p = self.bad as u8;
-                    }
-                    p = p.add(1);
-                }
+                let (advance, shrink) =
+                    apply_bad_byte(slice::from_raw_parts_mut(p, left as usize), self.bad);
+                p = p.add(advance);
+                block.size -= shrink as isize;
             }
             false
         }
@@ -370,5 +404,69 @@ mod tests {
     fn count_line_number_counts_newlines() {
         assert_eq!(count_line_number(10, b"a\nb\nc", 12), 5);
         assert_eq!(count_line_number(10, b"", 10), 1);
+    }
+
+    #[test]
+    fn decode_utf16_or_ucs2_back_handles_bmp_surrogates_and_errors() {
+        // U+1F600 (😀) in UTF-16LE: 0xD83D 0xDE00 -> [0x3d, 0xd8, 0x00, 0xde]
+        let mut end = 4;
+        assert_eq!(
+            decode_utf16_or_ucs2_back(&[0x3d, 0xd8, 0x00, 0xde], &mut end, true, true),
+            (0x1F600, false)
+        );
+        assert_eq!(end, 0);
+
+        // Lone low surrogate at start of buffer -> invalid
+        let mut end = 2;
+        assert_eq!(
+            decode_utf16_or_ucs2_back(&[0x00, 0xde], &mut end, true, true),
+            (0xde00, true)
+        );
+        assert_eq!(end, 0);
+
+        // UCS-2 mode does not combine surrogates
+        let mut end = 4;
+        assert_eq!(
+            decode_utf16_or_ucs2_back(&[0x3d, 0xd8, 0x00, 0xde], &mut end, false, true),
+            (0xde00, false)
+        );
+        assert_eq!(end, 2);
+
+        // UTF-16BE BMP 'A' (0x0041)
+        let mut end = 2;
+        assert_eq!(
+            decode_utf16_or_ucs2_back(&[0x00, 0x41], &mut end, true, false),
+            (0x41, false)
+        );
+        assert_eq!(end, 0);
+    }
+
+    #[test]
+    fn decode_ucs4_back_handles_endianness_and_replacement() {
+        let mut end = 4;
+        assert_eq!(decode_ucs4_back(&[0x41, 0, 0, 0], &mut end, true), 0x41);
+        assert_eq!(end, 0);
+
+        let mut end = 4;
+        assert_eq!(decode_ucs4_back(&[0, 0, 0, 0x42], &mut end, false), 0x42);
+
+        // Value > i32::MAX clamps to U+FFFD
+        let mut end = 4;
+        assert_eq!(decode_ucs4_back(&[0x80, 0, 0, 0], &mut end, false), 0xfffd);
+    }
+
+    #[test]
+    fn apply_bad_byte_supports_drop_keep_and_replace() {
+        let mut buf = *b"Xabc";
+        assert_eq!(apply_bad_byte(&mut buf, DROP), (0, 1));
+        assert_eq!(&buf[..3], b"abc");
+
+        let mut buf = *b"Xabc";
+        assert_eq!(apply_bad_byte(&mut buf, KEEP), (1, 0));
+        assert_eq!(&buf, b"Xabc");
+
+        let mut buf = *b"Xabc";
+        assert_eq!(apply_bad_byte(&mut buf, i32::from(b'?')), (1, 0));
+        assert_eq!(&buf, b"?abc");
     }
 }

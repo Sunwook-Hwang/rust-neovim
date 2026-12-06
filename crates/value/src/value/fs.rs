@@ -46,6 +46,61 @@ unsafe fn duplicate(_h: Fs, text: *const u8) -> *mut u8 {
 fn is_mode(mode: u64, index: usize) -> bool {
     mode & FILE_MODES[0] == FILE_MODES[index]
 }
+
+fn parse_chdir_scope(bytes: &[u8]) -> Option<i32> {
+    match bytes {
+        b"global" => Some(2),
+        b"tabpage" => Some(1),
+        b"window" => Some(0),
+        _ => None,
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DeleteMode {
+    File,
+    Dir,
+    Recursive,
+}
+
+fn parse_delete_mode(bytes: &[u8]) -> Option<DeleteMode> {
+    match bytes {
+        b"" => Some(DeleteMode::File),
+        b"d" => Some(DeleteMode::Dir),
+        b"rf" => Some(DeleteMode::Recursive),
+        _ => None,
+    }
+}
+
+fn format_permissions(permission: i32) -> [u8; 10] {
+    let mut out = *b"---------\0";
+    for (index, slot) in out[..9].iter_mut().enumerate() {
+        if permission & (1 << (8 - index)) != 0 {
+            *slot = b"rwx"[index % 3];
+        }
+    }
+    out
+}
+
+fn file_size_result(is_dir: bool, size: u64) -> i64 {
+    if is_dir {
+        0
+    } else {
+        i64::try_from(size).unwrap_or(-2)
+    }
+}
+
+fn file_type_name(mode: u64) -> &'static core::ffi::CStr {
+    const NAMES: [&core::ffi::CStr; 7] = [
+        c"file", c"dir", c"link", c"bdev", c"cdev", c"fifo", c"socket",
+    ];
+    for (index, candidate) in NAMES.into_iter().enumerate() {
+        if is_mode(mode, index + 1) {
+            return candidate;
+        }
+    }
+    c"other"
+}
 filesystem!(reovim_fs_chdir,(h,args:*mut Value,result:*mut Value)->(),{
     (*result).kind = STRING;
     (*result).data.string = ptr::null_mut();
@@ -64,15 +119,11 @@ filesystem!(reovim_fs_chdir,(h,args:*mut Value,result:*mut Value)->(),{
     if (*args.add(1)).kind != UNKNOWN {
         let name = control::reovim_value_get_string(args.add(1));
         let bytes = std::ffi::CStr::from_ptr(name.cast()).to_bytes();
-        scope = match bytes {
-            b"global" => 2,
-            b"tabpage" => 1,
-            b"window" => 0,
-            _ => {
-                retired::fs_scope_error(name);
-                return;
-            }
+        let Some(parsed) = parse_chdir_scope(bytes) else {
+            retired::fs_scope_error(name);
+            return;
         };
+        scope = parsed;
     } else if !h.window_directory().is_null() {
         scope = 0;
     } else if !h.tab_directory().is_null() {
@@ -100,11 +151,21 @@ filesystem!(reovim_fs_delete,(h,args:*mut Value,result:*mut Value)->(),{
         c"".as_ptr().cast()
     };
     let bytes = std::ffi::CStr::from_ptr(flags.cast()).to_bytes();
-    match bytes {
-        b"" => (*result).data.number = if crate::filesystem::operations::reovim_os_remove(name) == 0 { 0 } else { -1 },
-        b"d" => (*result).data.number = if retired::os_rmdir(name) == 0 { 0 } else { -1 },
-        b"rf" => (*result).data.number = i64::from(retired::delete_recursive(name)),
-        _ => (crate::value::typval_retired::reovim_value_string_error)(INVALID_EXPRESSION, flags),
+    match parse_delete_mode(bytes) {
+        Some(DeleteMode::File) => {
+            (*result).data.number = if crate::filesystem::operations::reovim_os_remove(name) == 0 {
+                0
+            } else {
+                -1
+            };
+        }
+        Some(DeleteMode::Dir) => {
+            (*result).data.number = if retired::os_rmdir(name) == 0 { 0 } else { -1 };
+        }
+        Some(DeleteMode::Recursive) => {
+            (*result).data.number = i64::from(retired::delete_recursive(name));
+        }
+        None => (crate::value::typval_retired::reovim_value_string_error)(INVALID_EXPRESSION, flags),
     }
 });
 filesystem!(reovim_fs_executable,(h,args:*mut Value,result:*mut Value)->(),{
@@ -146,12 +207,8 @@ filesystem!(reovim_fs_getfperm,(h,args:*mut Value,result:*mut Value)->(),{
     let permission = crate::filesystem::reovim_os_getperm(control::reovim_value_get_string(args));
     let mut text = ptr::null_mut();
     if permission >= 0 {
-        text = duplicate(h, c"---------".as_ptr().cast());
-        for index in 0..9 {
-            if permission & (1 << (8 - index)) != 0 {
-                *text.add(index) = b"rwx"[index % 3];
-            }
-        }
+        let formatted = format_permissions(permission);
+        text = duplicate(h, formatted.as_ptr());
     }
     (*result).kind = STRING;
     (*result).data.string = text;
@@ -162,12 +219,7 @@ filesystem!(reovim_fs_getfsize,(h,args:*mut Value,result:*mut Value)->(),{
     let mut data = core::mem::MaybeUninit::<FileData>::uninit();
     if h.stat(name, data.as_mut_ptr()) {
         let size = (*data.as_ptr()).size;
-        (*result).data.number = if crate::filesystem::reovim_os_isdir(name) {
-            0
-        } else {
-            let signed = size as i64;
-            if signed as u64 != size { -2 } else { signed }
-        };
+        (*result).data.number = file_size_result(crate::filesystem::reovim_os_isdir(name), size);
     } else {
         (*result).data.number = -1;
     }
@@ -185,17 +237,7 @@ filesystem!(reovim_fs_getftype,(h,args:*mut Value,result:*mut Value)->(),{
     let mut text = ptr::null_mut();
     let mut data = core::mem::MaybeUninit::<FileData>::uninit();
     if retired::fs_lstat(control::reovim_value_get_string(args), data.as_mut_ptr()) {
-        let mode = (*data.as_ptr()).mode;
-        let names = [
-            c"file", c"dir", c"link", c"bdev", c"cdev", c"fifo", c"socket",
-        ];
-        let mut name = c"other";
-        for (index, candidate) in names.into_iter().enumerate() {
-            if is_mode(mode, index + 1) {
-                name = candidate;
-                break;
-            }
-        }
+        let name = file_type_name((*data.as_ptr()).mode);
         text = duplicate(h, name.as_ptr().cast());
     }
     (*result).data.string = text;
@@ -1797,5 +1839,77 @@ impl Fs {
             let _ = (path, buf, cap);
             -1
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn format_permissions_formats_posix_mode_bits() {
+        assert_eq!(&format_permissions(0o000), b"---------\0");
+        assert_eq!(&format_permissions(0o755), b"rwxr-xr-x\0");
+        assert_eq!(&format_permissions(0o644), b"rw-r--r--\0");
+        assert_eq!(&format_permissions(0o777), b"rwxrwxrwx\0");
+        assert_eq!(&format_permissions(0o100700), b"rwx------\0");
+    }
+
+    #[test]
+    fn file_type_name_maps_all_posix_file_types_and_fallback() {
+        assert_eq!(file_type_name(0o100644), c"file");
+        assert_eq!(file_type_name(0o040755), c"dir");
+        assert_eq!(file_type_name(0o120777), c"link");
+        assert_eq!(file_type_name(0o060600), c"bdev");
+        assert_eq!(file_type_name(0o020600), c"cdev");
+        assert_eq!(file_type_name(0o010644), c"fifo");
+        assert_eq!(file_type_name(0o140755), c"socket");
+        assert_eq!(file_type_name(0o000000), c"other");
+    }
+
+    #[test]
+    fn parse_chdir_scope_and_delete_mode_validate_inputs() {
+        assert_eq!(parse_chdir_scope(b"global"), Some(2));
+        assert_eq!(parse_chdir_scope(b"tabpage"), Some(1));
+        assert_eq!(parse_chdir_scope(b"window"), Some(0));
+        assert_eq!(parse_chdir_scope(b"local"), None);
+
+        assert_eq!(parse_delete_mode(b""), Some(DeleteMode::File));
+        assert_eq!(parse_delete_mode(b"d"), Some(DeleteMode::Dir));
+        assert_eq!(parse_delete_mode(b"rf"), Some(DeleteMode::Recursive));
+        assert_eq!(parse_delete_mode(b"r"), None);
+    }
+
+    #[test]
+    fn file_size_result_handles_dirs_normal_sizes_and_overflow() {
+        assert_eq!(file_size_result(true, 4096), 0);
+        assert_eq!(file_size_result(false, 0), 0);
+        assert_eq!(file_size_result(false, 1024), 1024);
+        assert_eq!(file_size_result(false, i64::MAX as u64), i64::MAX);
+        assert_eq!(file_size_result(false, (i64::MAX as u64) + 1), -2);
+        assert_eq!(file_size_result(false, u64::MAX), -2);
+    }
+
+    #[test]
+    fn find_byte_swar_and_readfile_special_handle_chunks_and_tails() {
+        let data = b"0123456789abcdef\nghi";
+        assert_eq!(find_byte_swar(data, b'\n'), Some(16));
+        assert_eq!(find_byte_swar(data, b'z'), None);
+        assert_eq!(find_byte_swar(b"", b'\n'), None);
+
+        assert_eq!(find_readfile_special(b"abcdefgh\xbfxyz", false), Some(8));
+        assert_eq!(find_readfile_special(b"abcdefgh\xbfxyz", true), None);
+        assert_eq!(find_readfile_special(b"abcdefgh\0xyz", true), Some(8));
+    }
+
+    #[test]
+    fn append_line_encoded_maps_newlines_to_nuls() {
+        let mut out = Vec::new();
+        append_line_encoded(&mut out, b"line1\nline2\n");
+        assert_eq!(out, b"line1\0line2\0");
+
+        out.clear();
+        append_line_encoded(&mut out, b"no_newline_here");
+        assert_eq!(out, b"no_newline_here");
     }
 }

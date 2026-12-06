@@ -109,6 +109,49 @@ pub(crate) fn outstream_offset(streamtype: i32) -> Option<usize> {
         _ => None,
     }
 }
+
+/// Allocates the next non-zero RPC request id (0 denotes a notification on the wire).
+/// Returns `(request_id, next_state)`.
+#[inline]
+pub(crate) fn next_request_id(current: u32) -> (u32, u32) {
+    let request = current.max(1);
+    (request, request.wrapping_add(1))
+}
+
+/// Computes the next frame-stack capacity when growing an RPC channel's call stack.
+#[inline]
+pub(crate) fn next_frame_capacity(current: usize) -> usize {
+    if current == 0 { 2 } else { current * 2 }
+}
+
+/// Returns the 2-byte msgpack-rpc framing prefix for a request (`request != 0`)
+/// or notification (`request == 0`).
+#[inline]
+pub(crate) fn request_header_bytes(request: u32) -> [u8; 2] {
+    if request != 0 { [0x94, 0] } else { [0x93, 2] }
+}
+
+/// Maps a libuv write error code to the Neovim RPC close log level (`INFO` for `UV_EPIPE`, `ERROR` otherwise).
+#[inline]
+pub(crate) fn close_error_log_level(uv_err: i32) -> i32 {
+    if uv_err == retired::UV_EPIPE { 2 } else { 4 }
+}
+
+/// Pure Safe Rust policy deciding whether closing an RPC channel should terminate the editor.
+#[inline]
+pub(crate) fn should_exit_on_close(
+    streamtype: i32,
+    detach: bool,
+    is_ui_channel: bool,
+    ui_reattached: bool,
+    ui_error_exit: i32,
+) -> bool {
+    if is_ui_channel {
+        !(ui_reattached || (streamtype == 0 && ui_error_exit < 0))
+    } else {
+        streamtype == 2 && !detach
+    }
+}
 unsafe fn state(ch: Channel) -> *mut State {
     // SAFETY: `ch` is a live `Channel` allocation; `CHANNEL_RPC` is the verified `rpc` field offset.
     unsafe { ch.byte_add(retired::CHANNEL_RPC).cast() }
@@ -159,6 +202,10 @@ impl Message {
         let n = bytes.len().min(255 - self.len);
         self.bytes[self.len..self.len + n].copy_from_slice(&bytes[..n]);
         self.len += n;
+    }
+    #[cfg(test)]
+    pub(crate) fn as_bytes(&self) -> &[u8] {
+        &self.bytes[..self.len]
     }
 }
 impl Write for Message {
@@ -282,8 +329,8 @@ pub(crate) unsafe fn send_call(
         channel::incref(ch);
         let rpc = state(ch);
         // Zero denotes a notification on the wire, never a synchronous request.
-        let request = (*rpc).next_request.max(1);
-        (*rpc).next_request = request.wrapping_add(1);
+        let (request, next) = next_request_id((*rpc).next_request);
+        (*rpc).next_request = next;
         let mut channel = ch;
         serialize_request(&mut channel, 1, request, name, args);
         let mut frame = Frame {
@@ -295,11 +342,7 @@ pub(crate) unsafe fn send_call(
         };
         let stack = ptr::addr_of_mut!((*rpc).frames);
         if (*stack).size == (*stack).capacity {
-            let n = if (*stack).capacity == 0 {
-                2
-            } else {
-                (*stack).capacity * 2
-            };
+            let n = next_frame_capacity((*stack).capacity);
             (*stack).items =
                 reovim_xrealloc((*stack).items.cast(), n * mem::size_of::<*mut Frame>()).cast();
             (*stack).capacity = n;
@@ -590,11 +633,7 @@ unsafe fn channel_write(ch: Channel, buffer: *mut wstream::Buffer) -> bool {
             let _ = write!(msg, "ch {}: stream write failed: ", id(ch));
             msg.append(text(UvError(err).message_ptr()));
             msg.append(b". RPC canceled; closing channel");
-            close_error(
-                ch,
-                msg.bytes.as_ptr(),
-                if err == retired::UV_EPIPE { 2 } else { 4 },
-            );
+            close_error(ch, msg.bytes.as_ptr(), close_error_log_level(err));
         }
         err == 0
     }
@@ -697,18 +736,19 @@ unsafe extern "C" fn close_event(argv: *mut *mut c_void) {
         assert!(!ch.is_null());
         channel::decref(ch);
         reovim_upcall_l6a_reovim_api_direct_remote_ui_disconnect(id(ch), ptr::null_mut(), false);
-        if *retired::ui_channel() != 0 && id(ch) == *retired::ui_channel() {
+        let streamtype = read::<i32>(ch, retired::CHANNEL_STREAMTYPE);
+        let is_ui = *retired::ui_channel() != 0 && id(ch) == *retired::ui_channel();
+        if is_ui {
             ui_client_attach_to_restarted_server();
-            if *retired::ui_channel() != id(ch)
-                || (read::<i32>(ch, retired::CHANNEL_STREAMTYPE) == 0
-                    && *retired::ui_error_exit() < 0)
-            {
-                return;
-            }
-            proc::exit_on_closed_native(0);
-        } else if read::<i32>(ch, retired::CHANNEL_STREAMTYPE) == 2
-            && !read::<bool>(ch, retired::CHANNEL_DETACH)
-        {
+        }
+        let ui_reattached = is_ui && *retired::ui_channel() != id(ch);
+        if should_exit_on_close(
+            streamtype,
+            read::<bool>(ch, retired::CHANNEL_DETACH),
+            is_ui,
+            ui_reattached,
+            *retired::ui_error_exit(),
+        ) {
             proc::exit_on_closed_native(0);
         }
     }
@@ -839,8 +879,9 @@ unsafe fn serialize_request(
         let mut buffer = mem::MaybeUninit::uninit();
         buffer_init(chans, count, buffer.as_mut_ptr());
         let mut buffer = buffer.assume_init();
-        header(&mut buffer, if request != 0 { 0x94 } else { 0x93 });
-        header(&mut buffer, if request != 0 { 0 } else { 2 });
+        let [h0, h1] = request_header_bytes(request);
+        header(&mut buffer, h0);
+        header(&mut buffer, h1);
         if request != 0 {
             packer::uint(&mut buffer.cursor, request);
         }
@@ -955,4 +996,80 @@ pub(crate) unsafe fn set_info(channel_id: u64, info: Dict) {
 pub(crate) unsafe fn free_all() {
     // SAFETY: Runs under `exitfree` shutdown; frees `ch_before_blocking_events`.
     unsafe { q::reovim_multiqueue_free(*retired::before_blocking()) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn client_type_from_bytes_all_known_and_unknown() {
+        assert_eq!(client_type_from_bytes(b"remote"), 0);
+        assert_eq!(client_type_from_bytes(b"ui"), 1);
+        assert_eq!(client_type_from_bytes(b"embedder"), 2);
+        assert_eq!(client_type_from_bytes(b"host"), 3);
+        assert_eq!(client_type_from_bytes(b"plugin"), 4);
+        assert_eq!(client_type_from_bytes(b"msgpack-rpc"), 5);
+        assert_eq!(client_type_from_bytes(b"unknown"), -1);
+        assert_eq!(client_type_from_bytes(b""), -1);
+    }
+
+    #[test]
+    fn stream_offsets_valid_and_invalid() {
+        assert_eq!(instream_offset(0), Some(retired::CHANNEL_PROC_IN));
+        assert_eq!(instream_offset(1), Some(retired::CHANNEL_SOCKET));
+        assert_eq!(instream_offset(2), Some(retired::CHANNEL_STDIO_OUT));
+        assert_eq!(instream_offset(3), None);
+
+        assert_eq!(outstream_offset(0), Some(retired::CHANNEL_PROC_OUT));
+        assert_eq!(outstream_offset(1), Some(retired::CHANNEL_SOCKET));
+        assert_eq!(outstream_offset(2), Some(retired::CHANNEL_STDIO_IN));
+        assert_eq!(outstream_offset(4), None);
+    }
+
+    #[test]
+    fn message_truncation_and_nul_termination() {
+        let mut msg = Message::new();
+        let _ = write!(msg, "Invalid channel: {}", 42);
+        assert_eq!(msg.as_bytes(), b"Invalid channel: 42");
+        assert_eq!(msg.bytes[msg.len], 0);
+
+        let mut big = Message::new();
+        big.append(&[b'a'; 300]);
+        assert_eq!(big.len, 255);
+        assert_eq!(big.as_bytes(), &[b'a'; 255]);
+        assert_eq!(big.bytes[255], 0);
+    }
+
+    #[test]
+    fn request_id_capacity_headers_and_log_level() {
+        assert_eq!(next_request_id(0), (1, 2));
+        assert_eq!(next_request_id(1), (1, 2));
+        assert_eq!(next_request_id(u32::MAX), (u32::MAX, 0));
+
+        assert_eq!(next_frame_capacity(0), 2);
+        assert_eq!(next_frame_capacity(2), 4);
+        assert_eq!(next_frame_capacity(8), 16);
+
+        assert_eq!(request_header_bytes(1), [0x94, 0]);
+        assert_eq!(request_header_bytes(0), [0x93, 2]);
+
+        assert_eq!(close_error_log_level(retired::UV_EPIPE), 2);
+        assert_eq!(close_error_log_level(retired::UV_EPIPE - 1), 4);
+    }
+
+    #[test]
+    fn should_exit_on_close_policy() {
+        // UI channel exits unless reattached or proc with negative ui_error_exit
+        assert!(should_exit_on_close(1, false, true, false, 0));
+        assert!(!should_exit_on_close(1, false, true, true, 0));
+        assert!(!should_exit_on_close(0, false, true, false, -1));
+        assert!(should_exit_on_close(0, false, true, false, 0));
+        // Non-UI stdio channel exits unless detached
+        assert!(should_exit_on_close(2, false, false, false, 0));
+        assert!(!should_exit_on_close(2, true, false, false, 0));
+        // Non-UI socket/proc does not exit
+        assert!(!should_exit_on_close(1, false, false, false, 0));
+        assert!(!should_exit_on_close(0, false, false, false, 0));
+    }
 }

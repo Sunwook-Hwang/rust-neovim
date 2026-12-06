@@ -2,7 +2,7 @@
 pub use super::identity::FileId;
 pub use reovim_base::api_string::ApiString;
 pub use reovim_base::grapheme::Break;
-pub use reovim_base::libc_ext::{isalpha, strtol};
+pub use reovim_base::libc_ext::isalpha;
 
 pub mod cursor;
 pub mod find;

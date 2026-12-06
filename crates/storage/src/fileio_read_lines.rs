@@ -21,6 +21,33 @@ fn replace_nuls_with_newlines(line: &mut [u8]) {
     }
 }
 
+/// Translates embedded NUL (`0 -> b'\n'`) and LF (`b'\n' -> b'\r'`) in `rem` up to the first
+/// CR (`b'\r'`), returning the index of that CR if found.
+fn scan_mac_segment(rem: &mut [u8]) -> Option<usize> {
+    for (idx, byte) in rem.iter_mut().enumerate() {
+        match *byte {
+            0 => *byte = b'\n',
+            b'\n' => *byte = b'\r',
+            b'\r' => return Some(idx),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// If `line` ends with `b'\r'`, replaces it with NUL and returns `true`.
+#[inline]
+fn strip_dos_cr(line: &mut [u8]) -> bool {
+    if let Some(last) = line.last_mut()
+        && *last == b'\r'
+    {
+        *last = 0;
+        true
+    } else {
+        false
+    }
+}
+
 /// The enabled formats are counts while guessing, and boolean options thereafter.
 #[derive(Clone, Copy)]
 #[repr(C)]
@@ -133,10 +160,10 @@ impl LineBlock {
                 return ScanResult::Continue;
             }
             *self.cursor = 0;
-            let mut len = self.cursor.offset_from(self.start) as i32 + 1;
+            let line_len = self.cursor.offset_from(self.start) as usize;
+            let mut len = line_len as i32 + 1;
             if self.format == DOS {
-                if self.cursor > self.start && *self.cursor.sub(1) == b'\r' {
-                    *self.cursor.sub(1) = 0;
+                if strip_dos_cr(slice::from_raw_parts_mut(self.start, line_len)) {
                     len -= 1;
                 } else if self.format_error != DOS {
                     if input.try_unix && !input.stdin && (input.buffer || (input.rewind)(input.fd))
@@ -172,20 +199,22 @@ impl LineBlock {
         unsafe {
             if self.format == MAC {
                 while self.size > 0 {
+                    let rem_len = self.size as usize;
+                    let rem_slice = slice::from_raw_parts_mut(self.cursor, rem_len);
+                    let cr_pos = scan_mac_segment(rem_slice);
+                    let advance = cr_pos.unwrap_or(rem_len);
+                    self.cursor = self.cursor.add(advance);
+                    self.size -= advance as isize;
+                    if cr_pos.is_none() {
+                        break;
+                    }
                     self.size -= 1;
-                    match *self.cursor {
-                        0 => *self.cursor = b'\n',
-                        b'\n' => *self.cursor = b'\r',
-                        b'\r' => {
-                            let result = self.append(input);
-                            if !matches!(result, ScanResult::Continue) {
-                                return result;
-                            }
-                            self.start = self.cursor.add(1);
-                        }
-                        _ => {}
+                    let result = self.append(input);
+                    if !matches!(result, ScanResult::Continue) {
+                        return result;
                     }
                     self.cursor = self.cursor.add(1);
+                    self.start = self.cursor;
                 }
                 self.size = -1;
             } else {
@@ -257,5 +286,54 @@ mod tests {
         let mut buf = *b"a\0b\0\0c";
         replace_nuls_with_newlines(&mut buf);
         assert_eq!(&buf, b"a\nb\n\nc");
+    }
+
+    #[test]
+    fn scan_mac_segment_translates_nul_and_lf_up_to_cr() {
+        let mut buf = *b"a\0b\nc\rd\0";
+        assert_eq!(scan_mac_segment(&mut buf), Some(5));
+        assert_eq!(&buf, b"a\nb\rc\rd\0");
+
+        let mut no_cr = *b"x\0y\nz";
+        assert_eq!(scan_mac_segment(&mut no_cr), None);
+        assert_eq!(&no_cr, b"x\ny\rz");
+    }
+
+    #[test]
+    fn strip_dos_cr_trims_trailing_cr_only() {
+        let mut with_cr = *b"hello\r";
+        assert!(strip_dos_cr(&mut with_cr));
+        assert_eq!(&with_cr, b"hello\0");
+
+        let mut without_cr = *b"hello";
+        assert!(!strip_dos_cr(&mut without_cr));
+        assert_eq!(&without_cr, b"hello");
+
+        let mut empty = [];
+        assert!(!strip_dos_cr(&mut empty));
+    }
+
+    #[test]
+    fn detect_bytes_handles_single_format_and_empty_inputs() {
+        let mut dos_only = Formats {
+            unix: 0,
+            dos: 1,
+            mac: 0,
+        };
+        assert_eq!(dos_only.detect_bytes(b"line\n"), Some(DOS));
+
+        let mut mac_only = Formats {
+            unix: 0,
+            dos: 0,
+            mac: 1,
+        };
+        assert_eq!(mac_only.detect_bytes(b"plain"), Some(MAC));
+
+        let mut none_enabled = Formats {
+            unix: 0,
+            dos: 0,
+            mac: 0,
+        };
+        assert_eq!(none_enabled.detect_bytes(b"hello\n"), None);
     }
 }

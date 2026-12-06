@@ -588,6 +588,10 @@ entry_fn!(
     event_nr2name(event: i32) -> *const u8,
     super::reovim_autocmd_event_name(event, NO_HOST)
 );
+entry_fn!(
+    get_event_name_no_group(xp: *mut c_void, idx: i32, win: bool) -> *mut u8,
+    groups::reovim_autocmd_event_no_group(xp, idx, win, NO_HOST)
+);
 
 entries! {
     autocmd_init() -> () = commands::reovim_autocmd_queue_init[NO_HOST];
@@ -647,8 +651,6 @@ entries! {
     set_context_in_autocmd(xp: *mut c_void, arg: *mut u8, doautocmd: bool) -> *mut u8 =
         commands::reovim_autocmd_context[NO_HOST];
     expand_get_event_name(xp: *mut c_void, idx: i32) -> *mut u8 = groups::reovim_autocmd_expand_event[NO_HOST];
-    get_event_name_no_group(xp: *mut c_void, idx: i32, win: bool) -> *mut u8 =
-        groups::reovim_autocmd_event_no_group[NO_HOST];
     autocmd_supported(event: *const u8) -> bool = super::reovim_autocmd_supported[NO_HOST];
     au_exists(arg: *const u8) -> bool = groups::reovim_autocmd_exists[NO_HOST];
     aupat_is_buflocal(pat: *const u8, patlen: i32) -> bool = super::reovim_autocmd_local_pattern[NO_HOST];

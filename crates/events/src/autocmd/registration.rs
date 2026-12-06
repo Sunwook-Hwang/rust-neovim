@@ -192,10 +192,27 @@ unsafe fn duplicate(text: *const u8, length: usize) -> *mut u8 {
         p
     }
 }
-pub(super) const FAST_PAT_ANY: i8 = -1;
-pub(super) const FAST_PAT_SUFFIX: i8 = -2;
-pub(super) const FAST_PAT_LITERAL: i8 = -3;
-pub(super) const FAST_PAT_PREFIX: i8 = -4;
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(i8)]
+pub(crate) enum FastPatternKind {
+    Any = -1,
+    Suffix = -2,
+    Literal = -3,
+    Prefix = -4,
+}
+
+impl FastPatternKind {
+    #[inline]
+    pub(crate) fn from_allow_dirs(value: i8) -> Option<Self> {
+        match value {
+            -1 => Some(Self::Any),
+            -2 => Some(Self::Suffix),
+            -3 => Some(Self::Literal),
+            -4 => Some(Self::Prefix),
+            _ => None,
+        }
+    }
+}
 
 #[inline]
 fn is_plain_ascii_pat_byte(b: u8) -> bool {
@@ -203,26 +220,46 @@ fn is_plain_ascii_pat_byte(b: u8) -> bool {
 }
 
 #[inline]
-fn classify_fast_pattern(pat: &[u8]) -> Option<i8> {
+pub(crate) fn classify_fast_pattern(pat: &[u8]) -> Option<FastPatternKind> {
     if !pat.is_empty() && pat.iter().all(|&b| b == b'*') {
-        Some(FAST_PAT_ANY)
+        Some(FastPatternKind::Any)
     } else if pat.is_empty() || pat.iter().all(|&b| is_plain_ascii_pat_byte(b)) {
-        Some(FAST_PAT_LITERAL)
+        Some(FastPatternKind::Literal)
     } else if pat.len() >= 2
         && pat[0] == b'*'
         && pat[1..].iter().all(|&b| is_plain_ascii_pat_byte(b))
     {
-        Some(FAST_PAT_SUFFIX)
+        Some(FastPatternKind::Suffix)
     } else if pat.len() >= 2
         && pat[pat.len() - 1] == b'*'
         && pat[..pat.len() - 1]
             .iter()
             .all(|&b| is_plain_ascii_pat_byte(b))
     {
-        Some(FAST_PAT_PREFIX)
+        Some(FastPatternKind::Prefix)
     } else {
         None
     }
+}
+
+#[inline]
+pub(crate) fn resolve_group(group: i32, current: i32) -> i32 {
+    if group == -3 { current } else { group }
+}
+
+#[inline]
+pub(crate) fn next_command_capacity(current: usize) -> usize {
+    if current == 0 { 8 } else { current * 2 }
+}
+
+#[inline]
+pub(crate) fn matches_pattern_entry(
+    pat_group: i32,
+    pat_bytes: &[u8],
+    findgroup: i32,
+    target: &[u8],
+) -> bool {
+    pat_group == findgroup && pat_bytes == target
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -238,16 +275,13 @@ unsafe fn register(
     command: *const u8,
     callback: *mut Callback,
 ) -> i32 {
+    // SAFETY: Caller upholds the Neovim `autocmd` registration C ABI and main-thread invariants.
     unsafe {
         debug_assert!(group != 0);
         if length > string_len(text) as i32 {
             return 0;
         }
-        let findgroup = if group == -3 {
-            *crate::autocmd::groups::CURRENT
-        } else {
-            group
-        };
+        let findgroup = resolve_group(group, *crate::autocmd::groups::CURRENT);
         let local = local_pattern(text, length);
         let mut number = 0;
         let mut normalized = [0u8; 25];
@@ -258,6 +292,7 @@ unsafe fn register(
             length = string_len(text) as i32;
         }
         let commands = crate::autocmd::registry::COMMANDS.add(event as usize);
+        let target_bytes = core::slice::from_raw_parts(text, length as usize);
         let mut pat = ptr::null_mut::<Pattern>();
         let mut i = (*commands).size;
         while i > 0 {
@@ -266,11 +301,8 @@ unsafe fn register(
             if pat.is_null() {
                 continue;
             }
-            if (*pat).group != findgroup
-                || (*pat).len != length
-                || core::slice::from_raw_parts(text, length as usize)
-                    != core::slice::from_raw_parts((*pat).pattern, length as usize)
-            {
+            let pat_bytes = core::slice::from_raw_parts((*pat).pattern, (*pat).len as usize);
+            if !matches_pattern_entry((*pat).group, pat_bytes, findgroup, target_bytes) {
                 pat = ptr::null_mut();
             }
             break;
@@ -291,10 +323,9 @@ unsafe fn register(
                 (*pat).allow_dirs = 0;
             } else {
                 (*pat).buffer = 0;
-                let pat_slice = core::slice::from_raw_parts(text, length as usize);
-                if let Some(fast_kind) = classify_fast_pattern(pat_slice) {
+                if let Some(fast_kind) = classify_fast_pattern(target_bytes) {
                     (*pat).regex = ptr::null_mut();
-                    (*pat).allow_dirs = fast_kind;
+                    (*pat).allow_dirs = fast_kind as i8;
                 } else if let Some((prog, allow_dirs)) =
                     intern_or_compile_regex(text, length as usize)
                 {
@@ -336,19 +367,11 @@ unsafe fn register(
                 super::retired::unuse_tabpage(*TAB);
                 super::retired::use_tabpage(saved);
             }
-            (*pat).group = if group == -3 {
-                *crate::autocmd::groups::CURRENT
-            } else {
-                group
-            };
+            (*pat).group = resolve_group(group, *crate::autocmd::groups::CURRENT);
         }
         (*pat).refs += 1;
         if (*commands).size == (*commands).capacity {
-            let capacity = if (*commands).capacity == 0 {
-                8
-            } else {
-                (*commands).capacity * 2
-            };
+            let capacity = next_command_capacity((*commands).capacity);
             (*commands).items = reovim_base::array_host::realloc(
                 (*commands).items.cast(),
                 capacity * size_of::<Command>(),
@@ -402,14 +425,11 @@ unsafe fn event(
     del: bool,
     group: i32,
 ) -> i32 {
+    // SAFETY: Caller upholds the Neovim `autocmd` event-modify C ABI and main-thread invariants.
     unsafe {
         debug_assert!(*text != 0 || del);
         let adding = *command != 0;
-        let findgroup = if group == -3 {
-            *crate::autocmd::groups::CURRENT
-        } else {
-            group
-        };
+        let findgroup = resolve_group(group, *crate::autocmd::groups::CURRENT);
         if *text == 0 && del {
             registry::reovim_autocmd_delete_group_event(event, findgroup, ptr::null());
             return 1;
@@ -427,17 +447,17 @@ unsafe fn event(
             if del {
                 debug_assert!(*text != 0);
                 let commands = crate::autocmd::registry::COMMANDS.add(event as usize);
+                let target_bytes = core::slice::from_raw_parts(text, length as usize);
                 let mut i = 0;
                 while i < (*commands).size {
                     let ac = (*commands).items.add(i);
                     let pat = (*ac).pattern;
-                    if !pat.is_null()
-                        && (*pat).group == findgroup
-                        && (*pat).len == length
-                        && core::slice::from_raw_parts(text, length as usize)
-                            == core::slice::from_raw_parts((*pat).pattern, length as usize)
-                    {
-                        registry::release(ac);
+                    if !pat.is_null() {
+                        let pat_bytes =
+                            core::slice::from_raw_parts((*pat).pattern, (*pat).len as usize);
+                        if matches_pattern_entry((*pat).group, pat_bytes, findgroup, target_bytes) {
+                            registry::release(ac);
+                        }
                     }
                     i += 1;
                 }
@@ -582,3 +602,76 @@ pub(crate) const VERBOSE: *const i64 = crate::startup::globals_retired::p_verbos
     .get()
     .cast_const()
     .cast();
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fast_pattern_kind_roundtrip() {
+        for (raw, expected) in [
+            (-1, Some(FastPatternKind::Any)),
+            (-2, Some(FastPatternKind::Suffix)),
+            (-3, Some(FastPatternKind::Literal)),
+            (-4, Some(FastPatternKind::Prefix)),
+            (0, None),
+            (1, None),
+            (-5, None),
+        ] {
+            assert_eq!(FastPatternKind::from_allow_dirs(raw), expected);
+            if let Some(kind) = expected {
+                assert_eq!(kind as i8, raw);
+            }
+        }
+    }
+
+    #[test]
+    fn classify_fast_pattern_variants() {
+        assert_eq!(classify_fast_pattern(b"*"), Some(FastPatternKind::Any));
+        assert_eq!(classify_fast_pattern(b"***"), Some(FastPatternKind::Any));
+        assert_eq!(classify_fast_pattern(b""), Some(FastPatternKind::Literal));
+        assert_eq!(
+            classify_fast_pattern(b"Makefile"),
+            Some(FastPatternKind::Literal)
+        );
+        assert_eq!(
+            classify_fast_pattern(b"a_b-c+d.e:1"),
+            Some(FastPatternKind::Literal)
+        );
+        assert_eq!(
+            classify_fast_pattern(b"*.rs"),
+            Some(FastPatternKind::Suffix)
+        );
+        assert_eq!(
+            classify_fast_pattern(b"term://*"),
+            None, // contains '/'
+        );
+        assert_eq!(
+            classify_fast_pattern(b"foo*"),
+            Some(FastPatternKind::Prefix)
+        );
+        assert_eq!(classify_fast_pattern(b"a*b"), None);
+        assert_eq!(classify_fast_pattern(b"*.{c,h}"), None);
+        assert_eq!(classify_fast_pattern(b"foo?"), None);
+        assert_eq!(classify_fast_pattern(b"*.[ch]"), None);
+        assert_eq!(classify_fast_pattern("*.한글".as_bytes()), None);
+    }
+
+    #[test]
+    fn resolve_group_and_capacity_helpers() {
+        assert_eq!(resolve_group(-3, 7), 7);
+        assert_eq!(resolve_group(4, 7), 4);
+        assert_eq!(resolve_group(-1, 7), -1);
+
+        assert_eq!(next_command_capacity(0), 8);
+        assert_eq!(next_command_capacity(8), 16);
+        assert_eq!(next_command_capacity(32), 64);
+    }
+
+    #[test]
+    fn matches_pattern_entry_checks_group_and_bytes() {
+        assert!(matches_pattern_entry(2, b"*.rs", 2, b"*.rs"));
+        assert!(!matches_pattern_entry(2, b"*.rs", 3, b"*.rs"));
+        assert!(!matches_pattern_entry(2, b"*.rs", 2, b"*.ts"));
+    }
+}

@@ -1,10 +1,80 @@
 //! Group identity maps and command/query parsing share the registry owner.
-use super::{field, parse, registry, white};
+use super::{field, parse_event, registry, white};
 use crate::{garray::string_len, maps, script::api_object::ApiString};
-use core::{ffi::c_void, mem::size_of, ptr};
+use core::{
+    ffi::{CStr, c_void},
+    mem::size_of,
+    ptr,
+};
 const ERROR: i32 = -2;
 const ALL: i32 = -3;
 const DELETED: i32 = -4;
+
+/// Pure Safe Rust scanner for a leading augroup name token (stopped by whitespace or `|`).
+/// Returns `(token_len, next_offset_after_whitespace)`.
+pub(crate) fn scan_group_token(input: &[u8]) -> (usize, usize) {
+    let token_len = input
+        .iter()
+        .position(|&b| white(b) || b == b'|')
+        .unwrap_or(input.len());
+    let mut next = token_len;
+    while next < input.len() && white(input[next]) {
+        next += 1;
+    }
+    (token_len, next)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum EventScanError {
+    WildcardTrailing,
+    UnknownEvent(usize),
+}
+
+/// Pure Safe Rust validator/scanner for the event list in `:autocmd` / `:doautocmd`.
+/// Returns `Ok(end_offset)` on success, or `Err(EventScanError)` on invalid wildcard or unknown event.
+pub(crate) fn scan_event_list(input: &[u8]) -> Result<usize, EventScanError> {
+    if input.first() == Some(&b'*') {
+        if let Some(&next) = input.get(1)
+            && !white(next)
+        {
+            return Err(EventScanError::WildcardTrailing);
+        }
+        return Ok(1);
+    }
+    let mut pos = 0;
+    while pos < input.len() && input[pos] != b'|' && !white(input[pos]) {
+        let (event, adv) = parse_event(&input[pos..]);
+        if event >= super::COUNT {
+            return Err(EventScanError::UnknownEvent(pos));
+        }
+        pos += adv;
+    }
+    Ok(pos)
+}
+
+/// Pure Safe Rust lookup of the first `#` separator in an `exists('#group#event#pat')` query.
+#[inline]
+pub(crate) fn split_hash_offset(input: &[u8]) -> Option<usize> {
+    input.iter().position(|&b| b == b'#')
+}
+
+/// Pure Safe Rust lookup of the `index`-th event name (optionally restricted to window-local events).
+pub(crate) fn event_entry_by_index(index: i32, window_only: bool) -> Option<usize> {
+    if !(0..super::COUNT).contains(&index) {
+        return None;
+    }
+    if !window_only {
+        return Some(index as usize);
+    }
+    let mut j = 0i32;
+    for i in 0..super::COUNT as usize {
+        j += i32::from(super::retired::EVENT_NAMES[i].event <= 0);
+        if j == index + 1 {
+            return Some(i);
+        }
+    }
+    None
+}
 unsafe fn duplicate(text: *const u8, length: usize) -> *mut u8 {
     unsafe {
         let p = reovim_base::array_host::alloc(length + 1).cast::<u8>();
@@ -225,59 +295,53 @@ pub(super) unsafe fn delete(text: *const u8, legacy: bool) {
     }
 }
 pub(super) unsafe fn argument_group(input: *mut *mut u8) -> i32 {
+    // SAFETY: Caller guarantees `*input` is a valid NUL-terminated C string.
     unsafe {
         let start = *input;
-        let mut p = start;
-        while *p != 0 && !white(*p) && *p != b'|' {
-            p = p.add(1);
-        }
-        if p == start {
+        let bytes = CStr::from_ptr(start.cast()).to_bytes();
+        let (token_len, next_off) = scan_group_token(bytes);
+        if token_len == 0 {
             return ALL;
         }
-        let copy = duplicate(start, p.offset_from(start) as usize);
+        let copy = duplicate(start, token_len);
         let group = find(copy);
         if group != ERROR {
-            while white(*p) {
-                p = p.add(1);
-            }
-            *input = p;
+            *input = start.add(next_off);
         }
         reovim_base::array_host::free(copy.cast());
         if group == ERROR { ALL } else { group }
     }
 }
 pub(super) unsafe fn event_skip(input: *mut u8, have_group: bool) -> *mut u8 {
+    // SAFETY: Caller guarantees `input` is a valid NUL-terminated C string.
     unsafe {
-        if *input == b'*' {
-            if *input.add(1) != 0 && !white(*input.add(1)) {
+        let bytes = CStr::from_ptr(input.cast()).to_bytes();
+        match scan_event_list(bytes) {
+            Ok(end_off) => input.add(end_off),
+            Err(EventScanError::WildcardTrailing) => {
                 super::retired::reovim_autocmd_group_message(3, input);
-                return ptr::null_mut();
+                ptr::null_mut()
             }
-            return input.add(1);
-        }
-        let mut p = input;
-        while *p != 0 && *p != b'|' && !white(*p) {
-            let mut end = ptr::null_mut();
-            if parse(p, &mut end) >= super::COUNT {
-                super::retired::reovim_autocmd_group_message(if have_group { 4 } else { 5 }, p);
-                return ptr::null_mut();
+            Err(EventScanError::UnknownEvent(off)) => {
+                super::retired::reovim_autocmd_group_message(
+                    if have_group { 4 } else { 5 },
+                    input.add(off),
+                );
+                ptr::null_mut()
             }
-            p = end;
         }
-        p
     }
 }
 unsafe fn split(text: *mut u8) -> *mut u8 {
+    // SAFETY: Caller guarantees `text` is a mutable NUL-terminated C string.
     unsafe {
-        let mut p = text;
-        while *p != 0 {
-            if *p == b'#' {
-                *p = 0;
-                return p.add(1);
-            }
-            p = p.add(1);
+        let bytes = CStr::from_ptr(text.cast()).to_bytes();
+        if let Some(off) = split_hash_offset(bytes) {
+            *text.add(off) = 0;
+            text.add(off + 1)
+        } else {
+            ptr::null_mut()
         }
-        ptr::null_mut()
     }
 }
 unsafe fn exists(input: *const u8) -> bool {
@@ -297,8 +361,7 @@ unsafe fn exists(input: *const u8) -> bool {
             event_name = pattern;
             pattern = split(event_name);
         }
-        let mut end = ptr::null_mut();
-        let event = parse(event_name, &mut end);
+        let event = parse_event(CStr::from_ptr(event_name.cast()).to_bytes()).0;
         let mut result = false;
         if event != super::COUNT {
             let commands = crate::autocmd::registry::COMMANDS.add(event as usize);
@@ -355,17 +418,17 @@ export!(reovim_autocmd_expand_event,(_xp:*mut c_void,index:i32)->*mut u8,|| {
     let i=index-*NEXT;
     if !(0..super::COUNT).contains(&i) {ptr::null_mut()} else {(*super::NAMES.add(i as usize)).name.cast_mut()}
 });
-export!(reovim_autocmd_event_no_group,(_xp:*mut c_void,index:i32,window:bool)->*mut u8,|| {
-
-    if !(0..super::COUNT).contains(&index){return ptr::null_mut();}
-    if !window{return (*super::NAMES.add(index as usize)).name.cast_mut();}
-    let mut j=0;
-    for i in 0..super::COUNT {
-        j+=i32::from((*super::NAMES.add(i as usize)).event<=0);
-        if j==index+1{return (*super::NAMES.add(i as usize)).name.cast_mut();}
+pub fn reovim_autocmd_event_no_group(
+    _xp: *mut c_void,
+    index: i32,
+    window: bool,
+    _h: *const c_void,
+) -> *mut u8 {
+    match event_entry_by_index(index, window) {
+        Some(i) => super::retired::EVENT_NAMES[i].name.cast_mut(),
+        None => ptr::null_mut(),
     }
-    ptr::null_mut()
-});
+}
 
 // Compile-time values that replaced `GroupHost` fields (batch 21 h2). Each doc comment is the
 // C initializer expression of the removed field in the retired `autocmd.c`.
@@ -379,3 +442,55 @@ pub(crate) const GROUP_DELETED: *mut *const u8 = crate::autocmd::retired::delete
 pub(crate) const INCLUDE: *const bool = crate::autocmd::retired::autocmd_include_groups
     .get()
     .cast_const();
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scan_group_token_boundaries() {
+        assert_eq!(scan_group_token(b"MyGroup   BufRead"), (7, 10));
+        assert_eq!(scan_group_token(b"MyGroup|echo"), (7, 7));
+        assert_eq!(scan_group_token(b"MyGroup"), (7, 7));
+        assert_eq!(scan_group_token(b"  leading"), (0, 2));
+        assert_eq!(scan_group_token(b""), (0, 0));
+    }
+
+    #[test]
+    fn scan_event_list_valid_and_errors() {
+        assert_eq!(scan_event_list(b"*"), Ok(1));
+        assert_eq!(scan_event_list(b"* *.rs"), Ok(1));
+        assert_eq!(
+            scan_event_list(b"*foo"),
+            Err(EventScanError::WildcardTrailing)
+        );
+        assert_eq!(scan_event_list(b"BufRead,BufWrite *.rs"), Ok(16));
+        assert_eq!(scan_event_list(b"BufRead|echo"), Ok(7));
+        assert_eq!(
+            scan_event_list(b"BufRead,Bogus *.rs"),
+            Err(EventScanError::UnknownEvent(8))
+        );
+        assert_eq!(scan_event_list(b""), Ok(0));
+    }
+
+    #[test]
+    fn split_hash_offset_cases() {
+        assert_eq!(split_hash_offset(b"MyGroup#BufRead#*.rs"), Some(7));
+        assert_eq!(split_hash_offset(b"#leading"), Some(0));
+        assert_eq!(split_hash_offset(b"nohash"), None);
+        assert_eq!(split_hash_offset(b""), None);
+    }
+
+    #[test]
+    fn event_entry_by_index_bounds_and_window_filter() {
+        assert_eq!(event_entry_by_index(-1, false), None);
+        assert_eq!(event_entry_by_index(super::super::COUNT, false), None);
+        assert_eq!(event_entry_by_index(0, false), Some(0));
+
+        // Window-only filter must only return entries with `event <= 0`
+        if let Some(idx) = event_entry_by_index(0, true) {
+            assert!(super::super::retired::EVENT_NAMES[idx].event <= 0);
+        }
+        assert_eq!(event_entry_by_index(super::super::COUNT, true), None);
+    }
+}

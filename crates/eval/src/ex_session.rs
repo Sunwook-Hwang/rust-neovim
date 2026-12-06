@@ -45,6 +45,44 @@ pub unsafe extern "C" fn reovim_put_view_curpos(
         i32::from(result >= 0)
     }
 }
+pub(crate) fn is_non_editable_buftype(buftype: &[u8]) -> bool {
+    (buftype.first() == Some(&b'n') && buftype.get(2) == Some(&b'f'))
+        || matches!(buftype.first(), Some(b'a' | b'p'))
+}
+
+fn ses_do_win_decision(
+    is_floating: bool,
+    has_fname: bool,
+    has_terminal: bool,
+    is_help: bool,
+    buftype: &[u8],
+    ssop_flags: u32,
+) -> i32 {
+    if is_floating {
+        return 0;
+    }
+    if !has_fname || (!has_terminal && is_non_editable_buftype(buftype)) {
+        return (ssop_flags & 128) as i32;
+    }
+    if is_help {
+        return (ssop_flags & 64) as i32;
+    }
+    if buftype.first() == Some(&b't') {
+        return (ssop_flags & 65536) as i32;
+    }
+    1
+}
+
+fn ses_frame_split_commands(
+    frame_layout: u8,
+) -> (&'static core::ffi::CStr, &'static core::ffi::CStr) {
+    if frame_layout == 2 {
+        (c"split\n", c"%dwincmd k\n")
+    } else {
+        (c"vsplit\n", c"%dwincmd h\n")
+    }
+}
+
 /// # Safety
 /// Window and buffer are live Native objects with valid Native buftype strings.
 pub unsafe extern "C" fn reovim_ses_do_win(window: *const c_void) -> i32 {
@@ -54,21 +92,20 @@ pub unsafe extern "C" fn reovim_ses_do_win(window: *const c_void) -> i32 {
             return 0;
         }
         let buffer = field::<*const c_void>(window, 8);
-        if field::<*const u8>(buffer, 14).is_null()
-            || (field::<*const c_void>(buffer, 15).is_null() && {
-                let kind = field::<*const u8>(buffer, 17);
-                (*kind == b'n' && *kind.add(2) == b'f') || *kind == b'a' || *kind == b'p'
-            })
-        {
-            return (*retired::ssop_flags_ptr() & 128) as i32;
-        }
-        if field::<bool>(buffer, 16) {
-            return (*retired::ssop_flags_ptr() & 64) as i32;
-        }
-        if *field::<*const u8>(buffer, 17) == b't' {
-            return (*retired::ssop_flags_ptr() & 65536) as i32;
-        }
-        1
+        let kind = field::<*const u8>(buffer, 17);
+        let buftype = if kind.is_null() {
+            b""
+        } else {
+            core::ffi::CStr::from_ptr(kind.cast()).to_bytes()
+        };
+        ses_do_win_decision(
+            false,
+            !field::<*const u8>(buffer, 14).is_null(),
+            !field::<*const c_void>(buffer, 15).is_null(),
+            field::<bool>(buffer, 16),
+            buftype,
+            *retired::ssop_flags_ptr(),
+        )
     }
 }
 /// # Safety
@@ -158,10 +195,13 @@ pub unsafe extern "C" fn reovim_ses_winsizes(
 /// # Safety
 /// File/frame/window graph and session services follow ses_win_rec's contract.
 pub unsafe extern "C" fn reovim_ses_win_rec(file: *mut c_void, frame: *const c_void) -> i32 {
+    // SAFETY: Caller guarantees `file` and `frame` graph satisfy `ses_win_rec`'s contract.
     unsafe {
-        if field::<u8>(frame, 9) == 0 {
+        let layout = field::<u8>(frame, 9);
+        if layout == 0 {
             return 1;
         }
+        let (split, move_back) = ses_frame_split_commands(layout);
         let mut count = 0;
         let mut child = reovim_ses_skipframe(field(frame, 10));
         if !child.is_null() {
@@ -170,11 +210,6 @@ pub unsafe extern "C" fn reovim_ses_win_rec(file: *mut c_void, frame: *const c_v
                 if child.is_null() {
                     break;
                 }
-                let split = if field::<u8>(frame, 9) == 2 {
-                    c"split\n"
-                } else {
-                    c"vsplit\n"
-                };
                 if fprintf(
                     file,
                     c"%s%s".as_ptr().cast(),
@@ -187,15 +222,8 @@ pub unsafe extern "C" fn reovim_ses_win_rec(file: *mut c_void, frame: *const c_v
                 count += 1;
             }
         }
-        if count > 0 {
-            let format = if field::<u8>(frame, 9) == 2 {
-                c"%dwincmd k\n"
-            } else {
-                c"%dwincmd h\n"
-            };
-            if fprintf(file, format.as_ptr().cast(), count) < 0 {
-                return 0;
-            }
+        if count > 0 && fprintf(file, move_back.as_ptr().cast(), count) < 0 {
+            return 0;
         }
         child = reovim_ses_skipframe(field(frame, 10));
         while !child.is_null() {
@@ -220,3 +248,61 @@ pub mod opens;
 pub mod write;
 
 pub mod retired;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn is_non_editable_buftype_handles_all_vim_buftypes_and_short_strings() {
+        assert!(is_non_editable_buftype(b"nofile"));
+        assert!(is_non_editable_buftype(b"acwrite"));
+        assert!(is_non_editable_buftype(b"prompt"));
+        assert!(!is_non_editable_buftype(b"nowrite"));
+        assert!(!is_non_editable_buftype(b"quickfix"));
+        assert!(!is_non_editable_buftype(b"terminal"));
+        assert!(!is_non_editable_buftype(b""));
+        assert!(!is_non_editable_buftype(b"n"));
+        assert!(!is_non_editable_buftype(b"no"));
+    }
+
+    #[test]
+    fn ses_do_win_decision_respects_floating_blank_help_terminal_precedence() {
+        assert_eq!(
+            ses_do_win_decision(true, true, false, false, b"", u32::MAX),
+            0
+        );
+        // Blank/nofile uses SSOP_BLANK (128)
+        assert_eq!(
+            ses_do_win_decision(false, false, false, false, b"", 128),
+            128
+        );
+        assert_eq!(ses_do_win_decision(false, false, false, false, b"", 0), 0);
+        assert_eq!(
+            ses_do_win_decision(false, true, false, false, b"nofile", 128),
+            128
+        );
+        // Terminal buffer with b_term != null ignores nofile check and uses SSOP_TERMINAL (65536)
+        assert_eq!(
+            ses_do_win_decision(false, true, true, false, b"terminal", 65536),
+            65536
+        );
+        assert_eq!(
+            ses_do_win_decision(false, true, true, false, b"terminal", 0),
+            0
+        );
+        // Help buffer uses SSOP_HELP (64)
+        assert_eq!(
+            ses_do_win_decision(false, true, false, true, b"help", 64),
+            64
+        );
+        // Normal editable buffer returns 1
+        assert_eq!(ses_do_win_decision(false, true, false, false, b"", 0), 1);
+    }
+
+    #[test]
+    fn ses_frame_split_commands_maps_column_and_row_frames() {
+        assert_eq!(ses_frame_split_commands(2), (c"split\n", c"%dwincmd k\n"));
+        assert_eq!(ses_frame_split_commands(1), (c"vsplit\n", c"%dwincmd h\n"));
+    }
+}

@@ -1,7 +1,48 @@
 //! Event gates and Ex dispatch preserve actual Native state and reentrant services.
 use super::{groups, parse, white};
 use crate::{garray::string_len, script::api_object::ApiString};
-use core::{ffi::c_void, ptr};
+use core::{
+    ffi::{CStr, c_void},
+    ptr,
+};
+
+/// Selects `EVENT_CURSORHOLD` in `MODE_NORMAL_BUSY`, otherwise `EVENT_CURSORHOLDI`.
+#[inline]
+pub(crate) fn cursorhold_event_for_state(real_state: i32) -> i32 {
+    EVENTS[usize::from(real_state != NORMAL)]
+}
+
+/// Pure Safe Rust predicate for `trigger_cursorhold`.
+#[inline]
+pub(crate) fn should_trigger_cursorhold(
+    did_hold: bool,
+    has_hold: bool,
+    recording: i32,
+    type_length: i32,
+    compl_active: bool,
+    real_state: i32,
+) -> bool {
+    !did_hold
+        && has_hold
+        && recording == 0
+        && type_length == 0
+        && !compl_active
+        && (real_state == NORMAL || real_state & INSERT != 0)
+}
+
+/// Pure Safe Rust builder for temporarily appending `what` to `'eventignore'`.
+/// Returns a NUL-terminated byte vector, stripping a leading `,` when `ignored` is empty.
+pub(crate) fn build_disabled_eventignore(ignored: &[u8], what: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(ignored.len() + what.len() + 1);
+    if ignored.is_empty() && what.starts_with(b",") {
+        out.extend_from_slice(&what[1..]);
+    } else {
+        out.extend_from_slice(ignored);
+        out.extend_from_slice(what);
+    }
+    out.push(0);
+    out
+}
 /// Address token: `aborting` is the direct `aborting()` call and `engine` the constant
 /// `context::ENGINE` now; the type stays because entry points and other hosts still pass
 /// `&reovim_autocmd_dispatch_host`.
@@ -43,15 +84,8 @@ pub(super) unsafe fn apply_group(
     unsafe { super::engine::apply(event, fname, io, force, group, buf, eap, data.cast()) }
 }
 unsafe fn cursorhold() -> bool {
-    unsafe {
-        has_event(
-            EVENTS[if super::retired::get_real_state() == NORMAL {
-                0
-            } else {
-                1
-            }],
-        )
-    }
+    // SAFETY: Queries editor real state and autocmd registry on the main thread.
+    unsafe { has_event(cursorhold_event_for_state(super::retired::get_real_state())) }
 }
 macro_rules! export {
  ($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$h:ident,$body:block)=>{
@@ -63,7 +97,9 @@ pub unsafe fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
 export!(reovim_autocmd_has_event,(event:i32)->bool,h,{has_event(event)});
 export!(reovim_autocmd_has_cursorhold,()->bool,h,{cursorhold()});
 export!(reovim_autocmd_trigger_cursorhold,()->bool,h,{
- if !*DID_HOLD && cursorhold() && *RECORDING==0 && *TYPE_LENGTH==0 && !super::retired::ins_compl_active(){let state=super::retired::get_real_state();state==NORMAL || state & INSERT!=0}else{false}
+ if !*DID_HOLD && cursorhold() && *RECORDING==0 && *TYPE_LENGTH==0 && !super::retired::ins_compl_active(){
+  should_trigger_cursorhold(false, true, 0, 0, false, super::retired::get_real_state())
+ }else{false}
 });
 export!(reovim_autocmd_apply,(event:i32,fname:*mut u8,io:*mut u8,force:bool,buf:*mut c_void)->bool,h,{apply(event,fname,io,force,buf,ptr::null_mut())});
 export!(reovim_autocmd_apply_exarg,(event:i32,fname:*mut u8,io:*mut u8,force:bool,buf:*mut c_void,eap:*mut c_void)->bool,h,{apply(event,fname,io,force,buf,eap)});
@@ -86,11 +122,13 @@ export!(reovim_autocmd_unblock,()->(),h,{
  }
 });
 export!(reovim_autocmd_disable_event,(what:*mut u8)->*mut u8,h,{
- let ignored=*super::IGNORED;let length=string_len(ignored);let size=string_len(what);
- let saved=duplicate(ignored,length);let new=reovim_base::array_host::alloc(length+size+1).cast::<u8>();
- ptr::copy_nonoverlapping(ignored,new,length);
- if *what==b',' && *ignored==0{ptr::copy_nonoverlapping(what.add(1),new,size);}else{ptr::copy_nonoverlapping(what,new.add(length),size+1);}
- super::retired::reovim_autocmd_set_ignore(new);reovim_base::array_host::free(new.cast());saved
+ let ignored=*super::IGNORED;
+ let ignored_bytes=CStr::from_ptr(ignored.cast()).to_bytes();
+ let what_bytes=CStr::from_ptr(what.cast()).to_bytes();
+ let saved=duplicate(ignored,ignored_bytes.len());
+ let mut new=build_disabled_eventignore(ignored_bytes,what_bytes);
+ super::retired::reovim_autocmd_set_ignore(new.as_mut_ptr());
+ saved
 });
 export!(reovim_autocmd_restore_event,(old:*mut u8)->(),h,{if !old.is_null(){super::retired::reovim_autocmd_set_ignore(old);reovim_base::array_host::free(old.cast());}});
 export!(reovim_autocmd_do,(start:*mut u8,message:bool,did:*mut bool)->i32,h,{
@@ -148,3 +186,50 @@ pub(crate) const EVENTS: [i32; 3] = [37, 38, 123];
 pub(crate) const NORMAL: i32 = 4097;
 /// `MODE_INSERT`
 pub(crate) const INSERT: i32 = 16;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cursorhold_event_and_trigger_predicates() {
+        assert_eq!(cursorhold_event_for_state(NORMAL), EVENTS[0]);
+        assert_eq!(cursorhold_event_for_state(INSERT), EVENTS[1]);
+        assert_eq!(cursorhold_event_for_state(0), EVENTS[1]);
+
+        assert!(should_trigger_cursorhold(false, true, 0, 0, false, NORMAL));
+        assert!(should_trigger_cursorhold(
+            false,
+            true,
+            0,
+            0,
+            false,
+            INSERT | 1
+        ));
+        assert!(!should_trigger_cursorhold(true, true, 0, 0, false, NORMAL));
+        assert!(!should_trigger_cursorhold(
+            false, false, 0, 0, false, NORMAL
+        ));
+        assert!(!should_trigger_cursorhold(false, true, 1, 0, false, NORMAL));
+        assert!(!should_trigger_cursorhold(false, true, 0, 2, false, NORMAL));
+        assert!(!should_trigger_cursorhold(false, true, 0, 0, true, NORMAL));
+        assert!(!should_trigger_cursorhold(false, true, 0, 0, false, 0));
+    }
+
+    #[test]
+    fn build_disabled_eventignore_strips_leading_comma_when_empty() {
+        assert_eq!(
+            build_disabled_eventignore(b"", b",BufRead"),
+            b"BufRead\0".to_vec()
+        );
+        assert_eq!(
+            build_disabled_eventignore(b"BufEnter", b",BufRead"),
+            b"BufEnter,BufRead\0".to_vec()
+        );
+        assert_eq!(
+            build_disabled_eventignore(b"", b"BufRead"),
+            b"BufRead\0".to_vec()
+        );
+        assert_eq!(build_disabled_eventignore(b"", b""), b"\0".to_vec());
+    }
+}

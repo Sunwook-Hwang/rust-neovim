@@ -24,12 +24,23 @@ unsafe fn buffer_name(buffer: *const c_void, index: usize) -> *mut u8 {
             .read()
     }
 }
+fn should_use_short_name(
+    has_short: bool,
+    same_flags: bool,
+    ssop_flags: u32,
+    autochdir: i32,
+    did_lcd: i32,
+) -> bool {
+    has_short && same_flags && ssop_flags & (4096 | 2048) != 0 && autochdir == 0 && did_lcd == 0
+}
+
 /// # Safety
 /// Native buffer names, flag identity and session globals are live.
 pub unsafe extern "C-unwind" fn reovim_ses_get_fname(
     buffer: *const c_void,
     flags: *const u32,
 ) -> *mut u8 {
+    // SAFETY: Caller guarantees `buffer`, `flags`, and session globals are live.
     unsafe {
         let short = buffer_name(buffer, 0);
         let ssop_ptr = super::retired::ssop_flags_ptr();
@@ -37,12 +48,13 @@ pub unsafe extern "C-unwind" fn reovim_ses_get_fname(
             .get()
             .cast_const()
             .cast::<i32>();
-        if !short.is_null()
-            && flags == ssop_ptr
-            && *ssop_ptr & (4096 | 2048) != 0
-            && autochdir == 0
-            && *super::retired::did_lcd.get() == 0
-        {
+        if should_use_short_name(
+            !short.is_null(),
+            flags == ssop_ptr,
+            *ssop_ptr,
+            autochdir,
+            *super::retired::did_lcd.get(),
+        ) {
             short
         } else {
             buffer_name(buffer, 1)
@@ -154,6 +166,19 @@ pub unsafe extern "C-unwind" fn reovim_ses_arglist(
         1
     }
 }
+fn count_view_name_extra<const UNIX: bool>(name: &[u8], flags: u32) -> usize {
+    name.iter()
+        .filter(|&&byte| {
+            byte == b'='
+                || if UNIX {
+                    byte == b'/'
+                } else {
+                    crate::paths::reovim_path_separator(i32::from(byte), flags, false)
+                }
+        })
+        .count()
+}
+
 // Platform metadata is immutable, so Unix separator checks can be selected
 // outside both loops. Writes the encoded view name into `output` and returns bytes written.
 fn encode_view_name<const UNIX: bool>(name: &[u8], output: &mut [u8], flags: u32) -> usize {
@@ -202,16 +227,9 @@ pub unsafe extern "C-unwind" fn reovim_get_view_file(character: u8) -> *mut u8 {
         let flags = PATH_FLAGS;
         let unix = flags & 1 != 0;
         let extra = if unix {
-            name.iter()
-                .filter(|&&byte| matches!(byte, b'=' | b'/'))
-                .count()
+            count_view_name_extra::<true>(name, flags)
         } else {
-            name.iter()
-                .filter(|&&byte| {
-                    byte == b'='
-                        || crate::paths::reovim_path_separator(i32::from(byte), flags, false)
-                })
-                .count()
+            count_view_name_extra::<false>(name, flags)
         };
         let name_length = name.len();
         let view_dir = *crate::startup::globals_retired::p_vdir
@@ -262,5 +280,43 @@ pub unsafe extern "C-unwind" fn reovim_ex_loadview(character: u8) {
             );
         }
         reovim_base::allocation::ops::free(name.cast());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn encode_view_name_unix_escapes_slashes_and_equals() {
+        let input = b"~/src/a=b/file.rs";
+        let extra = count_view_name_extra::<true>(input, 1);
+        assert_eq!(extra, 4);
+        let mut out = vec![0u8; input.len() + extra];
+        let written = encode_view_name::<true>(input, &mut out, 1);
+        assert_eq!(written, input.len() + extra);
+        assert_eq!(&out[..written], b"~=+src=+a==b=+file.rs");
+    }
+
+    #[test]
+    fn encode_view_name_windows_escapes_colon_and_backslashes() {
+        let input = br"C:\work\a=b\foo.txt";
+        let flags = 2 | 4;
+        let extra = count_view_name_extra::<false>(input, flags);
+        let mut out = vec![0u8; input.len() + extra];
+        let written = encode_view_name::<false>(input, &mut out, flags);
+        assert_eq!(written, input.len() + extra);
+        assert_eq!(&out[..written], b"C=-=+work=+a==b=+foo.txt");
+    }
+
+    #[test]
+    fn should_use_short_name_checks_all_session_preconditions() {
+        assert!(should_use_short_name(true, true, 2048, 0, 0));
+        assert!(should_use_short_name(true, true, 4096, 0, 0));
+        assert!(!should_use_short_name(false, true, 2048, 0, 0));
+        assert!(!should_use_short_name(true, false, 2048, 0, 0));
+        assert!(!should_use_short_name(true, true, 0, 0, 0));
+        assert!(!should_use_short_name(true, true, 2048, 1, 0));
+        assert!(!should_use_short_name(true, true, 2048, 0, 1));
     }
 }

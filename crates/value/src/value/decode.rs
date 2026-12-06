@@ -55,6 +55,10 @@ pub unsafe extern "C" fn reovim_decode_map(output: *mut Value, length: isize) ->
         list
     }
 }
+fn should_decode_as_blob(bytes: Option<&[u8]>, force_blob: bool) -> bool {
+    force_blob || bytes.is_some_and(|slice| slice.contains(&0))
+}
+
 /// # Safety
 /// Source is readable for length bytes; ownership is transferred when allocated.
 pub unsafe extern "C" fn reovim_decode_string(
@@ -63,10 +67,10 @@ pub unsafe extern "C" fn reovim_decode_string(
     force_blob: bool,
     allocated: bool,
 ) -> Value {
+    // SAFETY: Caller guarantees `text` is either null or readable for `length` bytes, and ownership matches `allocated`.
     unsafe {
-        let blob = force_blob
-            || (!text.is_null() && core::slice::from_raw_parts(text, length).contains(&0));
-        if blob {
+        let bytes = (!text.is_null()).then(|| core::slice::from_raw_parts(text, length));
+        if should_decode_as_blob(bytes, force_blob) {
             let mut result = Value {
                 kind: 0,
                 lock: 0,
@@ -113,4 +117,19 @@ pub unsafe fn decode_string(
 ) -> Value {
     // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { reovim_decode_string(text, length, force_blob, allocated) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn should_decode_as_blob_detects_forced_blob_and_embedded_nuls() {
+        assert!(should_decode_as_blob(None, true));
+        assert!(!should_decode_as_blob(None, false));
+        assert!(!should_decode_as_blob(Some(b"plain utf8"), false));
+        assert!(should_decode_as_blob(Some(b"has\0nul"), false));
+        assert!(should_decode_as_blob(Some(b""), true));
+        assert!(!should_decode_as_blob(Some(b""), false));
+    }
 }

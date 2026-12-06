@@ -14,19 +14,60 @@ use reovim_base::text::length;
 use reovim_base::text_unicode::reovim_text_strchr;
 use reovim_base::utf8::reovim_utf_ptr2char;
 
-use reovim_base::libc_ext::strncmp;
-
 #[inline]
 pub unsafe fn ignore_case() -> bool {
     // SAFETY: `reovim_upcall_l2_path_option_var(0)` returns the valid `p_fic` option slot.
     unsafe { *(crate::upcalls::reovim_upcall_l2_path_option_var(0).cast::<i32>()) != 0 }
 }
 
+/// Returns `true` if `c` is a path separator (`/` or, when `BACKSLASH` is set, `\`).
+#[inline]
+fn is_path_slash(c: i32, flags: u32) -> bool {
+    c == i32::from(b'/') || (flags & BACKSLASH != 0 && c == i32::from(b'\\'))
+}
+
+/// Compares up to `max_len` bytes of two NUL-free slices with C `strncmp` unsigned-byte semantics.
+#[inline]
+fn compare_bytes_n(a: &[u8], b: &[u8], max_len: usize) -> i32 {
+    let limit_a = a.len().min(max_len);
+    let limit_b = b.len().min(max_len);
+    let common = limit_a.min(limit_b);
+    for i in 0..common {
+        if a[i] != b[i] {
+            return i32::from(a[i]) - i32::from(b[i]);
+        }
+    }
+    if limit_a == limit_b {
+        0
+    } else if limit_a < limit_b {
+        -i32::from(b[common])
+    } else {
+        i32::from(a[common])
+    }
+}
+
+/// Returns the byte offset immediately after the last `.` in `name`, if any.
+#[inline]
+fn extension_offset(name: &[u8]) -> Option<usize> {
+    name.iter().rposition(|&c| c == b'.').map(|dot| dot + 1)
+}
+
+/// Maps an ASCII drive letter (`A..=Z` or `a..=z`) to its 1-based Windows drive number (`1..=26`).
+#[inline]
+fn ascii_drive_number(c: i32) -> Option<i32> {
+    if (65..=90).contains(&c) {
+        Some(c - 65 + 1)
+    } else if (97..=122).contains(&c) {
+        Some(c - 97 + 1)
+    } else {
+        None
+    }
+}
+
 /// Compares two ASCII path bytes respecting separator equivalence, case folding, and separator ordering.
 #[inline]
 fn compare_ascii_bytes(ba: u8, bb: u8, flags: u32, ic: bool) -> i32 {
-    let slash = |c: i32| c == 47 || (flags & BACKSLASH != 0 && c == 92);
-    if ba == bb || (slash(i32::from(ba)) && slash(i32::from(bb))) {
+    if ba == bb || (is_path_slash(i32::from(ba), flags) && is_path_slash(i32::from(bb), flags)) {
         return 0;
     }
     let fa = i32::from(if ic { ba.to_ascii_uppercase() } else { ba });
@@ -54,7 +95,7 @@ pub(super) unsafe fn path_compare_inline(
 ) -> i32 {
     // SAFETY: Caller passes valid NUL-terminated path strings.
     unsafe {
-        let slash = |c: i32| c == 47 || (flags & BACKSLASH != 0 && c == 92);
+        let slash = |c: i32| is_path_slash(c, flags);
         let limit = if max < 0 { usize::MAX } else { max as usize };
         let (mut i, mut j) = (0, 0);
         let mut arabic: Option<bool> = None;
@@ -166,10 +207,10 @@ pub unsafe extern "C" fn reovim_path_with_extension(name: *const u8, extension: 
     // SAFETY: Caller passes valid NUL-terminated `name` and `extension` strings.
     unsafe {
         let bytes = slice::from_raw_parts(name, length(name));
-        bytes.iter().rposition(|&c| c == b'.').is_some_and(|dot| {
+        extension_offset(bytes).is_some_and(|ext_off| {
             crate::upcalls::reovim_upcall_l2_path_mb_strcmp_ic(
                 ignore_case(),
-                name.add(dot + 1),
+                name.add(ext_off),
                 extension,
             ) == 0
         })
@@ -237,7 +278,9 @@ pub unsafe extern "C" fn reovim_path_fnamencmp(
                     utf8proc_decompose_char,
                 )
             } else {
-                strncmp(a.cast(), b.cast(), len)
+                let sa = slice::from_raw_parts(a, length(a));
+                let sb = slice::from_raw_parts(b, length(b));
+                compare_bytes_n(sa, sb, len)
             };
         }
         let arabic = crate::upcalls::reovim_upcall_l2_path_arabic_shaping();
@@ -260,8 +303,9 @@ pub unsafe extern "C" fn reovim_path_fnamencmp(
             for _ in 0..2 {
                 ca = reovim_utf_ptr2char(a);
                 cb = reovim_utf_ptr2char(b);
-                if slash(ca) && ((65..=90).contains(&cb) || (97..=122).contains(&cb)) {
-                    let drive = crate::upcalls::reovim_upcall_l2_path_mb_toupper(cb) - 65 + 1;
+                if slash(ca)
+                    && let Some(drive) = ascii_drive_number(cb)
+                {
                     let first = cluster(b);
                     let next = b.add(first);
                     cb = reovim_utf_ptr2char(next);
@@ -299,5 +343,52 @@ pub unsafe extern "C" fn reovim_path_fnamencmp(
             b = b.add(cluster(b));
         }
         fold(ca) - fold(cb)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compare_bytes_n_matches_strncmp_semantics() {
+        assert_eq!(compare_bytes_n(b"abc", b"xyz", 0), 0);
+        assert_eq!(compare_bytes_n(b"abc", b"abc", 10), 0);
+        assert_eq!(compare_bytes_n(b"abc", b"abd", 2), 0);
+        assert_eq!(compare_bytes_n(b"abc", b"abd", 3), -1);
+        assert_eq!(compare_bytes_n(b"ab", b"abc", 5), -i32::from(b'c'));
+        assert_eq!(compare_bytes_n(b"abc", b"ab", 5), i32::from(b'c'));
+        assert!(compare_bytes_n(&[0xff], &[0x01], 1) > 0);
+        assert_eq!(compare_bytes_n(b"", b"", 4), 0);
+    }
+
+    #[test]
+    fn compare_ascii_bytes_handles_slashes_case_and_separator_order() {
+        assert_eq!(compare_ascii_bytes(b'/', b'\\', BACKSLASH, false), 0);
+        assert_ne!(compare_ascii_bytes(b'/', b'\\', 0, false), 0);
+        assert_eq!(compare_ascii_bytes(b'a', b'A', 0, true), 0);
+        assert!(compare_ascii_bytes(b'a', b'A', 0, false) > 0);
+        assert_eq!(compare_ascii_bytes(b'/', b'a', 0, false), -1);
+        assert_eq!(compare_ascii_bytes(b'a', b'/', 0, false), 1);
+    }
+
+    #[test]
+    fn extension_offset_and_drive_number_edge_cases() {
+        assert_eq!(extension_offset(b"foo.rs"), Some(4));
+        assert_eq!(extension_offset(b"a.b.txt"), Some(4));
+        assert_eq!(extension_offset(b"noext"), None);
+        assert_eq!(extension_offset(b"trailing."), Some(9));
+
+        assert_eq!(ascii_drive_number(i32::from(b'A')), Some(1));
+        assert_eq!(ascii_drive_number(i32::from(b'z')), Some(26));
+        assert_eq!(ascii_drive_number(i32::from(b'0')), None);
+    }
+
+    #[test]
+    fn is_path_slash_respects_backslash_flag() {
+        assert!(is_path_slash(i32::from(b'/'), 0));
+        assert!(!is_path_slash(i32::from(b'\\'), 0));
+        assert!(is_path_slash(i32::from(b'\\'), BACKSLASH));
+        assert!(!is_path_slash(i32::from(b'a'), BACKSLASH));
     }
 }

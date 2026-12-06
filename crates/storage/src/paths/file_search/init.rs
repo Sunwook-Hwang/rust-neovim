@@ -1,7 +1,7 @@
 //! Initialize or reuse a downward/upward search and encode recursive depth limits.
 use super::{
     ApiString, Context, FullName_save, PATHSEPSTR, cstr_as_api_string, fs_full_name, fs_init_error,
-    isalpha, state::*, state_host, strtol,
+    isalpha, state::*, state_host,
 };
 use crate::paths::{
     BACKSLASH, reovim_path_abs_name, reovim_path_after_separator, reovim_path_tail, separator,
@@ -72,53 +72,108 @@ unsafe fn set_stops(ctx: *mut Context, mut walker: *mut u8, flags: u32) {
     }
 }
 
+/// Parses a base-10 integer prefix with C `strtol(..., 10)` whitespace/sign/saturation semantics.
+/// Returns `(Some(value), consumed_bytes)` when at least one digit was parsed, or `(None, 0)`.
+fn parse_c_decimal_i64(bytes: &[u8]) -> (Option<i64>, usize) {
+    let mut i = 0;
+    while i < bytes.len() && matches!(bytes[i], b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c) {
+        i += 1;
+    }
+    let mut neg = false;
+    if i < bytes.len() {
+        match bytes[i] {
+            b'-' => {
+                neg = true;
+                i += 1;
+            }
+            b'+' => {
+                i += 1;
+            }
+            _ => {}
+        }
+    }
+    let digit_start = i;
+    let mut acc: i64 = 0;
+    while i < bytes.len() && bytes[i].is_ascii_digit() {
+        let digit = i64::from(bytes[i] - b'0');
+        acc = if neg {
+            acc.saturating_mul(10).saturating_sub(digit)
+        } else {
+            acc.saturating_mul(10).saturating_add(digit)
+        };
+        i += 1;
+    }
+    if i == digit_start {
+        (None, 0)
+    } else {
+        (Some(acc), i)
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum WildEncodeResult {
+    Complete(Vec<u8>),
+    Truncated(Vec<u8>),
+    InvalidDepth,
+}
+
+/// Encodes `**[<depth>]` recursive wildcard tokens from the `*`-prefixed suffix of a search path.
+fn encode_wild_parts(wild: &[u8], flags: u32, maxpath: usize) -> WildEncodeResult {
+    let mut out = Vec::with_capacity(wild.len());
+    let mut i = 0;
+    while i < wild.len() {
+        if out.len() + 5 >= maxpath {
+            return WildEncodeResult::Truncated(out);
+        }
+        if wild[i..].starts_with(b"**") {
+            i += 2;
+            let (depth, consumed) = parse_c_decimal_i64(&wild[i..]);
+            i += consumed;
+            match depth {
+                Some(0) => {}
+                Some(d) if (1..255).contains(&d) => {
+                    out.extend_from_slice(&[b'*', b'*', d as u8]);
+                }
+                _ => {
+                    out.extend_from_slice(&[b'*', b'*', 30]);
+                }
+            }
+            if i < wild.len() && !separator(i32::from(wild[i]), flags, false) {
+                return WildEncodeResult::InvalidDepth;
+            }
+        } else {
+            out.push(wild[i]);
+            i += 1;
+        }
+    }
+    WildEncodeResult::Complete(out)
+}
+
 unsafe fn parts(ctx: *mut Context, path: *mut u8, flags: u32) -> bool {
+    // SAFETY: Caller guarantees `ctx` is writable and `path` is a valid NUL-terminated path string.
     unsafe {
         let state = state_host();
-        let scratch = state.scratch;
-        let mut star = reovim_text_strchr(path, i32::from(b'*'));
-        if star.is_null() {
-            (*ctx).fixed = copy_string(path, length(path), state);
+        let path_bytes = core::slice::from_raw_parts(path, length(path));
+        let Some(star_pos) = memchr::memchr(b'*', path_bytes) else {
+            (*ctx).fixed = copy_string(path, path_bytes.len(), state);
             return true;
-        }
-        (*ctx).fixed = copy_string(path, star.offset_from(path) as usize, state);
-        (*scratch).size = 0;
-        while *star != 0 {
-            if (*scratch).size + 5 >= state.maxpath {
+        };
+        (*ctx).fixed = copy_string(path, star_pos, state);
+        match encode_wild_parts(&path_bytes[star_pos..], flags, state.maxpath) {
+            WildEncodeResult::InvalidDepth => {
+                fs_init_error(true);
+                false
+            }
+            WildEncodeResult::Truncated(encoded) => {
                 fs_init_error(false);
-                break;
+                (*ctx).wild = copy_string(encoded.as_ptr(), encoded.len(), state);
+                true
             }
-            if starts(star, b"**") {
-                append(scratch, star, 2);
-                star = star.add(2);
-                let mut end = ptr::null_mut();
-                let depth = strtol(star, &mut end, 10);
-                let digits = end != star;
-                if digits && depth == 0 {
-                    (*scratch).size -= 2;
-                } else {
-                    let limit = if digits && (1..255).contains(&depth) {
-                        depth as u8
-                    } else {
-                        30
-                    };
-                    *(*scratch).data.add((*scratch).size) = limit;
-                    (*scratch).size += 1;
-                }
-                star = end;
-                if *star != 0 && !separator((*star).into(), flags, false) {
-                    fs_init_error(true);
-                    return false;
-                }
-            } else {
-                *(*scratch).data.add((*scratch).size) = *star;
-                (*scratch).size += 1;
-                star = star.add(1);
+            WildEncodeResult::Complete(encoded) => {
+                (*ctx).wild = copy_string(encoded.as_ptr(), encoded.len(), state);
+                true
             }
         }
-        *(*scratch).data.add((*scratch).size) = 0;
-        (*ctx).wild = copy_string((*scratch).data, (*scratch).size, state);
-        true
     }
 }
 
@@ -283,5 +338,64 @@ pub unsafe fn reovim_file_search_init(
         }
         reovim_file_search_cleanup(ctx, state);
         ptr::null_mut()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::paths::UNIX;
+
+    #[test]
+    fn parse_c_decimal_i64_handles_signs_spaces_and_non_digits() {
+        assert_eq!(parse_c_decimal_i64(b"42/foo"), (Some(42), 2));
+        assert_eq!(parse_c_decimal_i64(b"  -7x"), (Some(-7), 4));
+        assert_eq!(parse_c_decimal_i64(b"+0"), (Some(0), 2));
+        assert_eq!(parse_c_decimal_i64(b"/foo"), (None, 0));
+        assert_eq!(parse_c_decimal_i64(b"  +abc"), (None, 0));
+        assert_eq!(
+            parse_c_decimal_i64(b"99999999999999999999999"),
+            (Some(i64::MAX), 23)
+        );
+    }
+
+    #[test]
+    fn encode_wild_parts_encodes_starstar_depths_and_errors() {
+        assert_eq!(
+            encode_wild_parts(b"**", UNIX, 4096),
+            WildEncodeResult::Complete(vec![b'*', b'*', 30])
+        );
+        assert_eq!(
+            encode_wild_parts(b"**5/src/*.rs", UNIX, 4096),
+            WildEncodeResult::Complete(b"**\x05/src/*.rs".to_vec())
+        );
+        assert_eq!(
+            encode_wild_parts(b"**0/foo", UNIX, 4096),
+            WildEncodeResult::Complete(b"/foo".to_vec())
+        );
+        assert_eq!(
+            encode_wild_parts(b"**255/foo", UNIX, 4096),
+            WildEncodeResult::Complete(vec![b'*', b'*', 30, b'/', b'f', b'o', b'o'])
+        );
+        assert_eq!(
+            encode_wild_parts(b"**5foo", UNIX, 4096),
+            WildEncodeResult::InvalidDepth
+        );
+        assert_eq!(
+            encode_wild_parts(b"abcdef", UNIX, 8),
+            WildEncodeResult::Truncated(b"abc".to_vec())
+        );
+    }
+
+    #[test]
+    fn encode_wild_parts_handles_backslash_and_multiple_starstars() {
+        assert_eq!(
+            encode_wild_parts(b"**2\\**3\\*.c", BACKSLASH, 4096),
+            WildEncodeResult::Complete(b"**\x02\\**\x03\\*.c".to_vec())
+        );
+        assert_eq!(
+            encode_wild_parts(b"*.rs", UNIX, 4096),
+            WildEncodeResult::Complete(b"*.rs".to_vec())
+        );
     }
 }

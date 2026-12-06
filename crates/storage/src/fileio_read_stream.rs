@@ -60,6 +60,40 @@ use core::{
 };
 const UCS_BOM: i32 = 0x4000;
 const NO_ICONV: *mut c_void = usize::MAX as *mut c_void;
+
+/// Copies a memline slice into a raw read buffer, restoring embedded NUL bytes from `b'\n'`.
+fn copy_memline_chunk_to_raw(src: &[u8], dst: &mut [u8]) {
+    for (out, &byte) in dst.iter_mut().zip(src.iter()) {
+        *out = if byte == b'\n' { 0 } else { byte };
+    }
+}
+
+/// Returns `true` when `size + linerest + 1` would overflow `isize` or exceed `i32::MAX`.
+#[inline]
+fn block_size_overflows(size: isize, linerest: isize) -> bool {
+    size < 0
+        || size
+            .checked_add(linerest)
+            .and_then(|n| n.checked_add(1))
+            .is_none()
+        || linerest >= i32::MAX as isize - size
+}
+
+/// Scales the raw read budget so in-place decoding into `capacity` bytes cannot overflow.
+#[inline]
+fn scaled_read_budget(capacity: isize, has_iconv: bool, fio: i32) -> isize {
+    if has_iconv || fio == UCS_BOM {
+        capacity / 8
+    } else if fio & LATIN1 != 0 {
+        capacity / 2
+    } else if fio & (UCS2 | UTF16) != 0 {
+        (capacity * 2 / 3) & !1
+    } else if fio & UCS4 != 0 {
+        (capacity * 2 / 3) & !3
+    } else {
+        capacity
+    }
+}
 #[repr(C)]
 pub struct Input {
     pub name: *mut u8,
@@ -318,6 +352,7 @@ impl<'a> Stream<'a> {
         }
     }
     unsafe fn fill_from_buffer(&mut self) -> isize {
+        // SAFETY: Current buffer memline is live and `self.block.cursor` has `self.block.size` writable bytes.
         unsafe {
             if self.buffer_line > self.input.from {
                 return 0;
@@ -330,10 +365,10 @@ impl<'a> Stream<'a> {
                 let n = (reovim_ml_length(self.buffer_line) - self.buffer_col) as usize;
                 let room = b.size as usize - total;
                 let take = n.min(room);
-                for offset in 0..take {
-                    let byte = *src.add(offset);
-                    *b.cursor.add(total + offset) = if byte == b'\n' { 0 } else { byte };
-                }
+                copy_memline_chunk_to_raw(
+                    core::slice::from_raw_parts(src, take),
+                    core::slice::from_raw_parts_mut(b.cursor.add(total), take),
+                );
                 total += take;
                 if n >= room {
                     self.buffer_col += take as i32;
@@ -357,19 +392,14 @@ impl<'a> Stream<'a> {
         }
     }
     unsafe fn refill(&mut self, can_retry: bool) -> Action {
+        // SAFETY: Current buffer, file descriptor, and block pointers satisfy the Stream invariants.
         unsafe {
             let curbuf = BufferRef::from_raw_unchecked(*reovim_upcall_l2_ml_curbuf_ptr());
             let b = &mut self.block;
             if !self.reuse {
                 b.size = (0x10000 + b.linerest).min(0x100000);
             }
-            if b.size < 0
-                || b.size
-                    .checked_add(b.linerest)
-                    .and_then(|n| n.checked_add(1))
-                    .is_none()
-                || b.linerest >= i32::MAX as isize - b.size
-            {
+            if block_size_overflows(b.size, b.linerest) {
                 self.state.splits += 1;
                 *b.cursor = b'\n';
                 b.size = 1;
@@ -399,17 +429,7 @@ impl<'a> Stream<'a> {
                 b.cursor = allocation.offset(b.linerest);
                 b.start = allocation;
                 b.capacity = b.size as i32;
-                if self.state.iconv != NO_ICONV {
-                    b.size /= 8;
-                } else if self.fio & LATIN1 != 0 {
-                    b.size /= 2;
-                } else if self.fio & (UCS2 | UTF16) != 0 {
-                    b.size = (b.size * 2 / 3) & !1;
-                } else if self.fio & UCS4 != 0 {
-                    b.size = (b.size * 2 / 3) & !3;
-                } else if self.fio == UCS_BOM {
-                    b.size /= 8;
-                }
+                b.size = scaled_read_budget(b.size, self.state.iconv != NO_ICONV, self.fio);
                 if b.carry_len > 0 {
                     ptr::copy_nonoverlapping(b.carry.as_ptr(), b.cursor, b.carry_len as usize);
                     b.cursor = b.cursor.add(b.carry_len as usize);
@@ -665,9 +685,7 @@ impl<'a> Stream<'a> {
             }
 
             let body = &raw[bom_len..];
-            if core::str::from_utf8(body).is_err()
-                || !reovim_base::libc_ext::memchr(body.as_ptr().cast(), 0, body.len()).is_null()
-            {
+            if core::str::from_utf8(body).is_err() || memchr::memchr(0, body).is_some() {
                 if enc_changed && next_owned {
                     reovim_xfree(next_enc.cast());
                 }
@@ -1044,31 +1062,14 @@ impl<'a> Stream<'a> {
 }
 
 #[cfg(unix)]
-unsafe fn has_bare_lf(body: &[u8]) -> bool {
-    // SAFETY: `pos` stays within `body.len()`, so `add(pos)` and `memchr` stay in-bounds.
-    unsafe {
-        let mut pos = 0usize;
-        while pos < body.len() {
-            let nl = reovim_base::libc_ext::memchr(
-                body.as_ptr().add(pos).cast(),
-                i32::from(b'\n'),
-                body.len() - pos,
-            );
-            if nl.is_null() {
-                break;
-            }
-            let idx = nl.cast::<u8>().offset_from(body.as_ptr()) as usize;
-            if idx == 0 || *body.as_ptr().add(idx - 1) != b'\r' {
-                return true;
-            }
-            pos = idx + 1;
-        }
-        false
-    }
+fn has_bare_lf(body: &[u8]) -> bool {
+    memchr::memchr_iter(b'\n', body).any(|idx| idx == 0 || body[idx - 1] != b'\r')
 }
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
     fn read_stream_gates_undo_hash_on_existing_undofile_and_uses_mmap_fast_path() {
         let src = include_str!("fileio_read_stream.rs")
@@ -1088,13 +1089,60 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn has_bare_lf_detects_mixed_dos_unix_lines() {
-        // SAFETY: `has_bare_lf` only reads within the provided byte slices via `memchr`.
-        unsafe {
-            assert!(!super::has_bare_lf(b""));
-            assert!(!super::has_bare_lf(b"a\r\nb\r\nc"));
-            assert!(super::has_bare_lf(b"\n"));
-            assert!(super::has_bare_lf(b"a\r\nb\nc\r\n"));
-            assert!(super::has_bare_lf(b"a\r\nb\r\nc\n"));
-        }
+        assert!(!has_bare_lf(b""));
+        assert!(!has_bare_lf(b"a\r\nb\r\nc"));
+        assert!(has_bare_lf(b"\n"));
+        assert!(has_bare_lf(b"a\r\nb\nc\r\n"));
+        assert!(has_bare_lf(b"a\r\nb\r\nc\n"));
+    }
+
+    #[test]
+    fn copy_memline_chunk_to_raw_restores_nuls() {
+        let mut dst = [0u8; 6];
+        copy_memline_chunk_to_raw(b"a\nb\n\nc", &mut dst);
+        assert_eq!(&dst, b"a\0b\0\0c");
+    }
+
+    #[test]
+    fn block_size_overflows_checks_bounds() {
+        assert!(block_size_overflows(-1, 0));
+        assert!(block_size_overflows(isize::MAX, 1));
+        assert!(block_size_overflows(100, i32::MAX as isize - 100));
+        assert!(!block_size_overflows(0x10000, 128));
+    }
+
+    #[test]
+    fn scaled_read_budget_respects_encoding_alignment() {
+        assert_eq!(scaled_read_budget(1024, true, 0), 128);
+        assert_eq!(scaled_read_budget(1024, false, UCS_BOM), 128);
+        assert_eq!(scaled_read_budget(1024, false, LATIN1), 512);
+        assert_eq!(scaled_read_budget(100, false, UTF16), 66);
+        assert_eq!(scaled_read_budget(100, false, UCS4), 64);
+        assert_eq!(scaled_read_budget(1024, false, 0), 1024);
+    }
+
+    #[test]
+    fn input_flag_predicates_decode_bitmask() {
+        let input = Input {
+            name: ptr::null_mut(),
+            cmd: ptr::null_mut(),
+            from: 0,
+            skip: 0,
+            count: 0,
+            flags: 1 | 4 | 0x40,
+            fd: -1,
+            lines_before: 0,
+            formats: Formats {
+                unix: 1,
+                dos: 0,
+                mac: 0,
+            },
+            set_options: false,
+        };
+        assert!(input.newfile());
+        assert!(!input.filter());
+        assert!(input.stdin());
+        assert!(!input.buffer());
+        assert!(input.fifo());
     }
 }

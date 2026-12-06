@@ -1,5 +1,9 @@
 //! Active iterator and callback payloads preserve vector reallocation and oneshot ordering.
-use super::{field, registration::ActiveCommand, registry, snprintf};
+use super::{
+    field,
+    registration::{ActiveCommand, FastPatternKind},
+    registry,
+};
 use crate::{
     garray::string_len,
     script::api_object::{ApiArray, ApiData, ApiDict, ApiObject, ApiPair, ApiString},
@@ -15,20 +19,137 @@ unsafe fn borrowed(text: *const u8) -> ApiString {
         }
     }
 }
-unsafe fn event_string(event: i32) -> ApiString {
-    unsafe {
-        if (0..super::COUNT).contains(&event) {
-            let entry = &*super::NAMES.add(event as usize);
-            ApiString {
-                data: entry.name.cast_mut(),
-                size: entry.length,
-            }
-        } else {
-            ApiString {
-                data: c"Unknown".as_ptr().cast_mut().cast(),
-                size: 7,
+/// Pure Safe Rust lookup of the static event name bytes for `event`.
+pub(crate) fn event_name_bytes(event: i32) -> &'static [u8] {
+    if (0..super::COUNT).contains(&event) {
+        super::retired::event_name_bytes(event as usize)
+    } else {
+        b"Unknown"
+    }
+}
+
+fn event_string(event: i32) -> ApiString {
+    if (0..super::COUNT).contains(&event) {
+        let entry = &super::retired::EVENT_NAMES[event as usize];
+        ApiString {
+            data: entry.name.cast_mut(),
+            size: entry.length,
+        }
+    } else {
+        ApiString {
+            data: c"Unknown".as_ptr().cast_mut().cast(),
+            size: 7,
+        }
+    }
+}
+
+/// Formats a printf-style template with two `%s` arguments (plus `%%` escaping)
+/// into `out`, NUL-terminating and truncating at `out.len() - 1` if needed.
+/// Returns the number of non-NUL bytes written.
+pub(crate) fn format_two_str_template(
+    template: &[u8],
+    first: &[u8],
+    second: &[u8],
+    out: &mut [u8],
+) -> usize {
+    if out.is_empty() {
+        return 0;
+    }
+    let cap = out.len() - 1;
+    let mut len = 0usize;
+    let mut push = |bytes: &[u8]| {
+        let n = bytes.len().min(cap - len);
+        out[len..len + n].copy_from_slice(&bytes[..n]);
+        len += n;
+    };
+    let mut arg_idx = 0u8;
+    let mut i = 0;
+    while i < template.len() {
+        if template[i] == b'%' && i + 1 < template.len() {
+            match template[i + 1] {
+                b's' => {
+                    let arg = match arg_idx {
+                        0 => first,
+                        1 => second,
+                        _ => b"",
+                    };
+                    arg_idx = arg_idx.saturating_add(1);
+                    push(arg);
+                    i += 2;
+                    continue;
+                }
+                b'%' => {
+                    push(b"%");
+                    i += 2;
+                    continue;
+                }
+                _ => {}
             }
         }
+        push(&template[i..i + 1]);
+        i += 1;
+    }
+    out[len] = 0;
+    len
+}
+
+/// Pure Safe Rust fast ASCII pattern matching for simple autocmd patterns
+/// (`*`, literal, `*suffix`, `prefix*`).
+/// Returns `Some(matched)` when provably equivalent to the regex engine,
+/// or `None` when the caller must fall back to regex matching.
+#[inline]
+pub(crate) fn match_fast_pattern(
+    kind: FastPatternKind,
+    pat_bytes: &[u8],
+    tail_bytes: &[u8],
+    ignore_case: bool,
+) -> Option<bool> {
+    if !tail_bytes.is_ascii() || tail_bytes.contains(&b'\n') {
+        return None;
+    }
+    Some(match kind {
+        FastPatternKind::Any => true,
+        FastPatternKind::Literal => {
+            if ignore_case {
+                tail_bytes.eq_ignore_ascii_case(pat_bytes)
+            } else {
+                tail_bytes == pat_bytes
+            }
+        }
+        FastPatternKind::Suffix => {
+            let s = &pat_bytes[1..];
+            tail_bytes.len() >= s.len()
+                && if ignore_case {
+                    tail_bytes[tail_bytes.len() - s.len()..].eq_ignore_ascii_case(s)
+                } else {
+                    &tail_bytes[tail_bytes.len() - s.len()..] == s
+                }
+        }
+        FastPatternKind::Prefix => {
+            let p = &pat_bytes[..pat_bytes.len() - 1];
+            tail_bytes.len() >= p.len()
+                && if ignore_case {
+                    tail_bytes[..p.len()].eq_ignore_ascii_case(p)
+                } else {
+                    &tail_bytes[..p.len()] == p
+                }
+        }
+    })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CallbackGroupAction {
+    Abort,
+    Omit,
+    Include(i64),
+}
+
+#[inline]
+pub(crate) fn callback_group_action(group: i32) -> CallbackGroupAction {
+    match group {
+        -2 => CallbackGroupAction::Abort,
+        -1 | -3 | -4 => CallbackGroupAction::Omit,
+        g => CallbackGroupAction::Include(i64::from(g)),
     }
 }
 struct CallbackSnapshot {
@@ -86,6 +207,7 @@ pub(super) unsafe fn stack_entry() -> *mut u8 {
 }
 #[inline]
 unsafe fn match_pattern(pat: *mut Pattern, fname: *mut u8, short: *mut u8, tail: *mut u8) -> bool {
+    // SAFETY: Caller guarantees `pat` is a live `Pattern` and path pointers obey Neovim's autocmd contract.
     unsafe {
         let kind = (*pat).allow_dirs;
         if kind < 0 {
@@ -93,47 +215,16 @@ unsafe fn match_pattern(pat: *mut Pattern, fname: *mut u8, short: *mut u8, tail:
                 return false;
             }
             let tail_bytes = core::slice::from_raw_parts(tail, string_len(tail));
-            // Fast path is only provably equivalent to the regex path when both pattern
-            // (already plain ASCII) and target are pure ASCII without embedded newlines
-            // (avoiding Unicode case-fold mismatches like U+212A/U+017F and combining marks).
-            if tail_bytes.is_ascii() && !tail_bytes.contains(&b'\n') {
-                if kind == super::registration::FAST_PAT_ANY {
-                    return true;
-                }
+            if let Some(fast_kind) = FastPatternKind::from_allow_dirs(kind) {
                 let pat_bytes = core::slice::from_raw_parts((*pat).pattern, (*pat).len as usize);
                 let ic = *crate::startup::globals_retired::p_fic
                     .get()
                     .cast_const()
                     .cast::<i32>()
                     != 0;
-                return match kind {
-                    super::registration::FAST_PAT_LITERAL => {
-                        if ic {
-                            tail_bytes.eq_ignore_ascii_case(pat_bytes)
-                        } else {
-                            tail_bytes == pat_bytes
-                        }
-                    }
-                    super::registration::FAST_PAT_SUFFIX => {
-                        let s = &pat_bytes[1..];
-                        tail_bytes.len() >= s.len()
-                            && if ic {
-                                tail_bytes[tail_bytes.len() - s.len()..].eq_ignore_ascii_case(s)
-                            } else {
-                                &tail_bytes[tail_bytes.len() - s.len()..] == s
-                            }
-                    }
-                    super::registration::FAST_PAT_PREFIX => {
-                        let p = &pat_bytes[..pat_bytes.len() - 1];
-                        tail_bytes.len() >= p.len()
-                            && if ic {
-                                tail_bytes[..p.len()].eq_ignore_ascii_case(p)
-                            } else {
-                                &tail_bytes[..p.len()] == p
-                            }
-                    }
-                    _ => false,
-                };
+                if let Some(matched) = match_fast_pattern(fast_kind, pat_bytes, tail_bytes, ic) {
+                    return matched;
+                }
             }
             if (*pat).regex.is_null() {
                 let Some((prog, _)) = super::registration::intern_or_compile_regex(
@@ -202,6 +293,7 @@ pub(crate) static NAME_BUILDS: core::sync::atomic::AtomicU64 =
     core::sync::atomic::AtomicU64::new(0);
 
 pub(super) unsafe fn next(apc: *mut ActiveCommand) {
+    // SAFETY: Caller guarantees `apc` is a live `ActiveCommand` on the main editor thread.
     unsafe {
         let entry = stack_entry();
         let commands = crate::autocmd::registry::COMMANDS.add((*apc).event as usize);
@@ -229,13 +321,17 @@ pub(super) unsafe fn next(apc: *mut ActiveCommand) {
                     continue;
                 }
                 if (*pat).name.is_null() {
-                    let name = event_string((*apc).event);
+                    let name_bytes = event_name_bytes((*apc).event);
                     let format = super::retired::reovim_autocmd_translate(
                         c"%s Autocommands for \"%s\"".as_ptr().cast(),
                     );
-                    let size = string_len(format) + name.size + (*pat).len as usize + 1;
+                    let fmt_bytes = core::ffi::CStr::from_ptr(format.cast()).to_bytes();
+                    let pat_bytes =
+                        core::slice::from_raw_parts((*pat).pattern, (*pat).len as usize);
+                    let size = fmt_bytes.len() + name_bytes.len() + pat_bytes.len() + 1;
                     let text = reovim_base::array_host::alloc(size).cast::<u8>();
-                    snprintf(text, size, format, name.data, (*pat).pattern);
+                    let out = core::slice::from_raw_parts_mut(text, size);
+                    format_two_str_template(fmt_bytes, name_bytes, pat_bytes, out);
                     NAME_BUILDS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
                     (*pat).name = text;
                 }
@@ -267,6 +363,7 @@ pub(super) unsafe fn next(apc: *mut ActiveCommand) {
     }
 }
 unsafe fn callback(ac: &CallbackSnapshot, apc: *const ActiveCommand) -> bool {
+    // SAFETY: Caller guarantees `ac.pattern` and `apc` are live on the main editor thread.
     unsafe {
         let mut cb = ac.callback;
         if (3..=5).contains(&cb.kind) {
@@ -298,11 +395,10 @@ unsafe fn callback(ac: &CallbackSnapshot, apc: *const ActiveCommand) -> bool {
             if !(*apc).data.is_null() {
                 put(c"data", *(*apc).data);
             }
-            let group = (*ac.pattern).group;
-            match group {
-                -2 => std::process::abort(),
-                -1 | -3 | -4 => {}
-                _ => put(c"group", integer(group as i64)),
+            match callback_group_action((*ac.pattern).group) {
+                CallbackGroupAction::Abort => std::process::abort(),
+                CallbackGroupAction::Omit => {}
+                CallbackGroupAction::Include(g) => put(c"group", integer(g)),
             }
             let mut arg = ApiObject {
                 kind: 6,
@@ -510,3 +606,103 @@ pub(crate) const NUMBER: *const i32 = crate::startup::globals_retired::autocmd_b
 pub(crate) const RESPONSE_CHANGED: *mut bool = crate::autocmd::retired::termresponse_changed.get();
 /// `EVENT_TERMRESPONSE`
 pub(crate) const RESPONSE_EVENT: i32 = 123;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn event_name_bytes_valid_and_unknown() {
+        assert!(!event_name_bytes(0).is_empty());
+        assert_eq!(event_name_bytes(-1), b"Unknown");
+        assert_eq!(event_name_bytes(super::super::COUNT), b"Unknown");
+        assert_eq!(event_name_bytes(9999), b"Unknown");
+    }
+
+    #[test]
+    fn format_two_str_template_standard_and_truncation() {
+        let mut buf = [0xAAu8; 64];
+        let n =
+            format_two_str_template(b"%s Autocommands for \"%s\"", b"BufRead", b"*.rs", &mut buf);
+        assert_eq!(&buf[..n], b"BufRead Autocommands for \"*.rs\"");
+        assert_eq!(buf[n], 0);
+
+        // Truncation at capacity - 1 with guaranteed NUL terminator
+        let mut small = [0xAAu8; 10];
+        let n2 = format_two_str_template(b"%s:%s", b"abcdef", b"123456", &mut small);
+        assert_eq!(n2, 9);
+        assert_eq!(&small[..9], b"abcdef:12");
+        assert_eq!(small[9], 0);
+
+        // Escaped percent sign
+        let mut esc = [0u8; 32];
+        let n3 = format_two_str_template(b"100%% %s/%s", b"a", b"b", &mut esc);
+        assert_eq!(&esc[..n3], b"100% a/b");
+        assert_eq!(esc[n3], 0);
+
+        // Empty output buffer is a no-op
+        assert_eq!(format_two_str_template(b"%s", b"x", b"y", &mut []), 0);
+    }
+
+    #[test]
+    fn match_fast_pattern_cases() {
+        assert_eq!(
+            match_fast_pattern(FastPatternKind::Any, b"*", b"anything.rs", false),
+            Some(true)
+        );
+        assert_eq!(
+            match_fast_pattern(FastPatternKind::Literal, b"Makefile", b"Makefile", false),
+            Some(true)
+        );
+        assert_eq!(
+            match_fast_pattern(FastPatternKind::Literal, b"Makefile", b"makefile", false),
+            Some(false)
+        );
+        assert_eq!(
+            match_fast_pattern(FastPatternKind::Literal, b"Makefile", b"makefile", true),
+            Some(true)
+        );
+        assert_eq!(
+            match_fast_pattern(FastPatternKind::Suffix, b"*.rs", b"main.rs", false),
+            Some(true)
+        );
+        assert_eq!(
+            match_fast_pattern(FastPatternKind::Suffix, b"*.rs", b"MAIN.RS", true),
+            Some(true)
+        );
+        assert_eq!(
+            match_fast_pattern(FastPatternKind::Suffix, b"*.rs", b"rs", false),
+            Some(false)
+        );
+        assert_eq!(
+            match_fast_pattern(FastPatternKind::Prefix, b"foo*", b"foobar", false),
+            Some(true)
+        );
+        assert_eq!(
+            match_fast_pattern(FastPatternKind::Prefix, b"foo*", b"FOOBAR", true),
+            Some(true)
+        );
+        assert_eq!(
+            match_fast_pattern(FastPatternKind::Prefix, b"foo*", b"fo", false),
+            Some(false)
+        );
+        // Non-ASCII and embedded newline fall back to regex (None)
+        assert_eq!(
+            match_fast_pattern(FastPatternKind::Any, b"*", "한글.rs".as_bytes(), false),
+            None
+        );
+        assert_eq!(
+            match_fast_pattern(FastPatternKind::Any, b"*", b"foo\nbar", false),
+            None
+        );
+    }
+
+    #[test]
+    fn callback_group_action_variants() {
+        assert_eq!(callback_group_action(-2), CallbackGroupAction::Abort);
+        assert_eq!(callback_group_action(-1), CallbackGroupAction::Omit);
+        assert_eq!(callback_group_action(-3), CallbackGroupAction::Omit);
+        assert_eq!(callback_group_action(-4), CallbackGroupAction::Omit);
+        assert_eq!(callback_group_action(5), CallbackGroupAction::Include(5));
+    }
+}

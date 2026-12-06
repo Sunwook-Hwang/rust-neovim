@@ -1,15 +1,115 @@
 //! Ex command parsing, listing and completion retain Native message semantics.
 use super::{
     field, flag, groups, local_number, local_pattern, normalize, parse, pattern_span, registry,
-    snprintf, white,
+    white,
 };
 use crate::{
     event::multiqueue::{self, Queue},
     garray::string_len,
     script::api_object::ApiString,
 };
-use core::{ffi::c_void, ptr};
+use core::{
+    ffi::{CStr, c_void},
+    ptr,
+};
+
+/// Formats an autocommand handler description (`"<handler> [<desc>]"` or `" [<desc>]"`)
+/// into a NUL-terminated fixed buffer, matching `snprintf(buf, 100, ...)` truncation at 99 bytes.
+pub(crate) fn format_handler_desc(
+    handler: Option<&[u8]>,
+    desc: &[u8],
+    dest: &mut [u8; 101],
+) -> usize {
+    let mut len = 0usize;
+    let cap = 99usize;
+    let mut push = |bytes: &[u8]| {
+        let n = bytes.len().min(cap - len);
+        dest[len..len + n].copy_from_slice(&bytes[..n]);
+        len += n;
+    };
+    if let Some(h) = handler {
+        push(h);
+    }
+    push(b" [");
+    push(desc);
+    push(b"]");
+    dest[len] = 0;
+    len
+}
+
+/// Checks whether a stored autocmd entry matches the `:autocmd` listing filter.
+#[inline]
+pub(crate) fn matches_show_filter(
+    filter_group: i32,
+    entry_group: i32,
+    filter_pat: &[u8],
+    entry_pat: &[u8],
+) -> bool {
+    (filter_group == -3 || entry_group == filter_group)
+        && (filter_pat.is_empty() || entry_pat == filter_pat)
+}
+
+/// Scans an autocommand pattern token, stopping at unescaped whitespace.
+/// Returns `(end_offset, needs_env_expand)`.
+pub(crate) fn scan_pattern_token(input: &[u8]) -> (usize, bool) {
+    let mut i = 0;
+    let mut expand = false;
+    while i < input.len() && (!white(input[i]) || (i > 0 && input[i - 1] == b'\\')) {
+        expand |= input[i] == b'$' || input[i] == b'~';
+        i += 1;
+    }
+    (i, expand)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CompletionTarget {
+    Events {
+        include_groups: bool,
+        pattern_offset: usize,
+    },
+    Command {
+        offset: usize,
+    },
+    FilesOrNothing {
+        context: i32,
+    },
+}
+
+/// Pure Safe Rust scanner for `:autocmd` / `:doautocmd` completion context after the optional group.
+pub(crate) fn scan_completion_tail(
+    input: &[u8],
+    has_group: bool,
+    doautocmd: bool,
+) -> CompletionTarget {
+    let mut pat_start = 0;
+    let mut p = 0;
+    while p < input.len() && !white(input[p]) {
+        if input[p] == b',' {
+            pat_start = p + 1;
+        }
+        p += 1;
+    }
+    if p == input.len() {
+        return CompletionTarget::Events {
+            include_groups: !has_group,
+            pattern_offset: pat_start,
+        };
+    }
+    while p < input.len() && white(input[p]) {
+        p += 1;
+    }
+    while p < input.len() && (!white(input[p]) || (p > 0 && input[p - 1] == b'\\')) {
+        p += 1;
+    }
+    if p < input.len() {
+        return CompletionTarget::Command { offset: p };
+    }
+    CompletionTarget::FilesOrNothing {
+        context: if doautocmd { CONTEXTS[1] } else { CONTEXTS[2] },
+    }
+}
 unsafe fn show(group: i32, event: i32, mut text: *const u8) {
+    // SAFETY: Caller guarantees `text` is a valid NUL-terminated C string and `event` is in `0..COUNT`.
     unsafe {
         let commands = crate::autocmd::registry::COMMANDS.add(event as usize);
         if (*commands).size == 0 {
@@ -37,6 +137,11 @@ unsafe fn show(group: i32, event: i32, mut text: *const u8) {
                 text = normalized.as_ptr();
                 length = string_len(text) as i32;
             }
+            let filter_pat = if length == 0 {
+                &[][..]
+            } else {
+                core::slice::from_raw_parts(text, length as usize)
+            };
             let mut i = 0;
             while i < (*commands).size {
                 let ac = (*commands).items.add(i);
@@ -44,15 +149,11 @@ unsafe fn show(group: i32, event: i32, mut text: *const u8) {
                 if (*ac).pattern.is_null() {
                     continue;
                 }
-                if (group != -3 && (*(*ac).pattern).group != group)
-                    || (length != 0
-                        && ((*(*ac).pattern).len != length
-                            || core::slice::from_raw_parts(text, length as usize)
-                                != core::slice::from_raw_parts(
-                                    (*(*ac).pattern).pattern,
-                                    length as usize,
-                                )))
-                {
+                let entry_pat = core::slice::from_raw_parts(
+                    (*(*ac).pattern).pattern,
+                    (*(*ac).pattern).len as usize,
+                );
+                if !matches_show_filter(group, (*(*ac).pattern).group, filter_pat, entry_pat) {
                     continue;
                 }
                 if (*(*ac).pattern).group != last_group {
@@ -104,16 +205,16 @@ unsafe fn show(group: i32, event: i32, mut text: *const u8) {
                 }
                 let handler = registry::reovim_autocmd_handler_string(ac, ptr::null());
                 if !(*ac).desc.is_null() {
-                    let msg = reovim_base::array_host::alloc(101).cast::<u8>();
-                    *msg.add(100) = 0;
+                    let desc_bytes = CStr::from_ptr((*ac).desc.cast()).to_bytes();
+                    let mut msg = [0u8; 101];
                     if !(*ac).command.is_null() {
-                        snprintf(msg, 100, c"%s [%s]".as_ptr().cast(), handler, (*ac).desc);
+                        let handler_bytes = CStr::from_ptr(handler.cast()).to_bytes();
+                        format_handler_desc(Some(handler_bytes), desc_bytes, &mut msg);
                     } else {
                         super::retired::reovim_autocmd_command_message(6, handler, HIGHLIGHTS[2]);
-                        snprintf(msg, 100, c" [%s]".as_ptr().cast(), (*ac).desc);
+                        format_handler_desc(None, desc_bytes, &mut msg);
                     }
-                    super::retired::reovim_autocmd_command_message(8, msg, 0);
-                    reovim_base::array_host::free(msg.cast());
+                    super::retired::reovim_autocmd_command_message(8, msg.as_ptr(), 0);
                 } else if !(*ac).command.is_null() {
                     super::retired::reovim_autocmd_command_message(8, handler, 0);
                 } else {
@@ -190,6 +291,7 @@ unsafe fn group(arg: *mut u8, delete: bool) {
     }
 }
 unsafe fn command(eap: *mut c_void, mut arg: *mut u8, force: i32) {
+    // SAFETY: Caller guarantees `eap` is a valid `exarg_T` and `arg` is a mutable NUL-terminated C string.
     unsafe {
         let mut environment = ptr::null_mut::<u8>();
         let mut need_free = false;
@@ -214,12 +316,9 @@ unsafe fn command(eap: *mut c_void, mut arg: *mut u8, force: i32) {
             pattern = c"".as_ptr().cast_mut().cast();
             cmd = pattern;
         } else {
-            cmd = pattern;
-            let mut expand = false;
-            while *cmd != 0 && (!white(*cmd) || *cmd.sub(1) == b'\\') {
-                expand |= *cmd == b'$' || *cmd == b'~';
-                cmd = cmd.add(1);
-            }
+            let pat_bytes = CStr::from_ptr(pattern.cast()).to_bytes();
+            let (end_off, expand) = scan_pattern_token(pat_bytes);
+            cmd = pattern.add(end_off);
             if *cmd != 0 {
                 *cmd = 0;
                 cmd = cmd.add(1);
@@ -311,38 +410,34 @@ unsafe fn command(eap: *mut c_void, mut arg: *mut u8, force: i32) {
     }
 }
 unsafe fn context(xp: *mut c_void, mut arg: *mut u8, doautocmd: bool) -> *mut u8 {
+    // SAFETY: Caller guarantees `xp` is a valid `expand_T` and `arg` is a mutable NUL-terminated C string.
     unsafe {
         *crate::autocmd::groups::INCLUDE.cast_mut() = false;
-        let mut p = arg;
+        let p = arg;
         let mut group = groups::argument_group(&mut arg);
         if *arg == 0 && group != -3 && !white(*arg.sub(1)) {
             arg = p;
             group = -3;
         }
-        p = arg;
-        while *p != 0 && !white(*p) {
-            if *p == b',' {
-                arg = p.add(1);
+        let tail = CStr::from_ptr(arg.cast()).to_bytes();
+        match scan_completion_tail(tail, group != -3, doautocmd) {
+            CompletionTarget::Events {
+                include_groups,
+                pattern_offset,
+            } => {
+                if include_groups {
+                    *crate::autocmd::groups::INCLUDE.cast_mut() = true;
+                }
+                *field::<i32>(xp, CONTEXT) = CONTEXTS[0];
+                *field::<*mut u8>(xp, PATTERN) = arg.add(pattern_offset);
+                ptr::null_mut()
             }
-            p = p.add(1);
-        }
-        if *p == 0 {
-            if group == -3 {
-                *crate::autocmd::groups::INCLUDE.cast_mut() = true;
+            CompletionTarget::Command { offset } => arg.add(offset),
+            CompletionTarget::FilesOrNothing { context } => {
+                *field::<i32>(xp, CONTEXT) = context;
+                ptr::null_mut()
             }
-            *field::<i32>(xp, CONTEXT) = CONTEXTS[0];
-            *field::<*mut u8>(xp, PATTERN) = arg;
-            return ptr::null_mut();
         }
-        arg = crate::text::reovim_text_skipwhite(p);
-        while *arg != 0 && (!white(*arg) || *arg.sub(1) == b'\\') {
-            arg = arg.add(1);
-        }
-        if *arg != 0 {
-            return arg;
-        }
-        *field::<i32>(xp, CONTEXT) = if doautocmd { CONTEXTS[1] } else { CONTEXTS[2] };
-        ptr::null_mut()
     }
 }
 macro_rules! export {($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
@@ -402,3 +497,89 @@ pub(crate) const SHELLSLASH: *mut i32 = crate::autocmd::retired::p_ssl.get();
 /// `&p_ssl` with `BACKSLASH_IN_FILENAME` (MSWIN), else `NULL`.
 #[cfg(not(windows))]
 pub(crate) const SHELLSLASH: *mut i32 = ptr::null_mut();
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn format_handler_desc_variants_and_truncation() {
+        let mut buf = [0xAAu8; 101];
+        let n = format_handler_desc(Some(b"echo hi"), b"greeting", &mut buf);
+        assert_eq!(&buf[..n], b"echo hi [greeting]");
+        assert_eq!(buf[n], 0);
+
+        let n2 = format_handler_desc(None, b"lua cb", &mut buf);
+        assert_eq!(&buf[..n2], b" [lua cb]");
+        assert_eq!(buf[n2], 0);
+
+        // Matches snprintf(msg, 100, ...) truncation at 99 bytes + NUL
+        let long = [b'x'; 120];
+        let n3 = format_handler_desc(Some(&long), b"desc", &mut buf);
+        assert_eq!(n3, 99);
+        assert_eq!(&buf[..99], &[b'x'; 99]);
+        assert_eq!(buf[99], 0);
+    }
+
+    #[test]
+    fn matches_show_filter_cases() {
+        assert!(matches_show_filter(-3, 5, b"", b"*.rs"));
+        assert!(matches_show_filter(5, 5, b"*.rs", b"*.rs"));
+        assert!(!matches_show_filter(5, 6, b"*.rs", b"*.rs"));
+        assert!(!matches_show_filter(-3, 5, b"*.rs", b"*.ts"));
+    }
+
+    #[test]
+    fn scan_pattern_token_escapes_and_env() {
+        assert_eq!(scan_pattern_token(b"*.rs echo hi"), (4, false));
+        assert_eq!(scan_pattern_token(b"foo\\ bar.rs echo"), (11, false));
+        assert_eq!(scan_pattern_token(b"$HOME/*.rs echo"), (10, true));
+        assert_eq!(scan_pattern_token(b"~/notes/*.md"), (12, true));
+        assert_eq!(scan_pattern_token(b""), (0, false));
+    }
+
+    #[test]
+    fn scan_completion_tail_all_phases() {
+        // Still typing event name (no whitespace yet)
+        assert_eq!(
+            scan_completion_tail(b"BufRead,BufW", false, false),
+            CompletionTarget::Events {
+                include_groups: true,
+                pattern_offset: 8,
+            }
+        );
+        // Group already parsed -> do not include groups in completion
+        assert_eq!(
+            scan_completion_tail(b"BufRead", true, false),
+            CompletionTarget::Events {
+                include_groups: false,
+                pattern_offset: 0,
+            }
+        );
+        // Past event + whitespace + pattern (no trailing whitespace) -> Files or Nothing
+        assert_eq!(
+            scan_completion_tail(b"BufRead *.rs", false, true),
+            CompletionTarget::FilesOrNothing {
+                context: CONTEXTS[1],
+            }
+        );
+        assert_eq!(
+            scan_completion_tail(b"BufRead *.rs", false, false),
+            CompletionTarget::FilesOrNothing {
+                context: CONTEXTS[2],
+            }
+        );
+        // Escaped space inside pattern stays in pattern phase
+        assert_eq!(
+            scan_completion_tail(b"BufRead foo\\ bar", false, true),
+            CompletionTarget::FilesOrNothing {
+                context: CONTEXTS[1],
+            }
+        );
+        // Space after pattern -> command completion at that offset
+        assert_eq!(
+            scan_completion_tail(b"BufRead *.rs echo", false, false),
+            CompletionTarget::Command { offset: 12 }
+        );
+    }
+}

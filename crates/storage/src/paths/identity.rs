@@ -31,6 +31,53 @@ unsafe fn prefix_identity(name: *mut u8, end: usize, stat: Stat) -> Option<FileI
     }
 }
 
+/// Classifies two optional filesystem identities into Neovim's `fullpathcmp` return codes:
+/// `1` (same file), `2` (different files), `4` (neither exists, names differ),
+/// `6` (only one exists), `7` (neither exists, normalized full names match).
+#[inline]
+fn classify_file_ids(
+    a: Option<&FileId>,
+    b: Option<&FileId>,
+    check_name: bool,
+    same_full_name: impl FnOnce() -> bool,
+) -> i32 {
+    match (a, b) {
+        (Some(a), Some(b)) => {
+            if a == b {
+                1
+            } else {
+                2
+            }
+        }
+        (None, None) => {
+            if check_name && same_full_name() {
+                7
+            } else {
+                4
+            }
+        }
+        _ => 6,
+    }
+}
+
+/// Returns the byte length of a Windows drive prefix (`X:`) when `BACKSLASH` is enabled.
+#[inline]
+fn drive_prefix_len(head: &[u8], flags: u32) -> usize {
+    if flags & BACKSLASH != 0 && head.len() >= 2 && head[1] == b':' {
+        2
+    } else {
+        0
+    }
+}
+
+/// Removes `[from, to)` from a NUL-terminated buffer `buf[..=*end]`, shifting the trailing
+/// bytes and NUL terminator left and updating `*end`.
+#[inline]
+fn remove_range(buf: &mut [u8], end: &mut usize, from: usize, to: usize) {
+    buf.copy_within(to..=*end, from);
+    *end -= to - from;
+}
+
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn reovim_path_full_compare(
     a: *mut u8,
@@ -42,32 +89,20 @@ pub unsafe extern "C" fn reovim_path_full_compare(
     full_b: *mut u8,
     flags: u32,
 ) -> i32 {
+    // SAFETY: Caller passes valid NUL-terminated paths `a`, `b` and writable `MAXPATHL` scratch buffers.
     unsafe {
         if expand {
             expand_env(a, expanded, MAXPATHL as i32);
         } else {
             reovim_text_strlcpy(expanded, a, MAXPATHL);
         }
-        match (identity(expanded, os_fileid), identity(b, os_fileid)) {
-            (Some(a), Some(b)) => {
-                if a == b {
-                    1
-                } else {
-                    2
-                }
-            }
-            (None, None) => {
-                if check_name {
-                    reovim_path_full_name(expanded, full_a, MAXPATHL, false, flags);
-                    reovim_path_full_name(b, full_b, MAXPATHL, false, flags);
-                    if reovim_path_fnamecmp(full_a, full_b, flags) == 0 {
-                        return 7;
-                    }
-                }
-                4
-            }
-            _ => 6,
-        }
+        let id_a = identity(expanded, os_fileid);
+        let id_b = identity(b, os_fileid);
+        classify_file_ids(id_a.as_ref(), id_b.as_ref(), check_name, || {
+            reovim_path_full_name(expanded, full_a, MAXPATHL, false, flags);
+            reovim_path_full_name(b, full_b, MAXPATHL, false, flags);
+            reovim_path_fnamecmp(full_a, full_b, flags) == 0
+        })
     }
 }
 
@@ -116,17 +151,12 @@ pub unsafe extern "C" fn reovim_path_fix_case(
     }
 }
 
-// Remove [from, to), including moving the existing terminator.
-unsafe fn remove(name: *mut u8, end: &mut usize, from: usize, to: usize) {
-    unsafe { ptr::copy(name.add(to), name.add(from), *end - to + 1) };
-    *end -= to - from;
-}
-
 pub unsafe extern "C" fn reovim_path_simplify(
     name: *mut u8,
     flags: u32,
     _host: *const c_void,
 ) -> usize {
+    // SAFETY: Caller passes a valid writable NUL-terminated path string `name`.
     unsafe {
         let arabic = crate::upcalls::reovim_upcall_l2_path_arabic_shaping();
         let sep = |i| separator(i32::from(*name.add(i)), flags, false);
@@ -143,17 +173,14 @@ pub unsafe extern "C" fn reovim_path_simplify(
             i
         };
         let mut end = length(name);
-        let mut p = if flags & BACKSLASH != 0 && end >= 2 && *name.add(1) == b':' {
-            2
-        } else {
-            0
-        };
+        let mut p = drive_prefix_len(slice::from_raw_parts(name, end), flags);
         let relative = !sep(p);
         while sep(p) {
             p += 1;
         }
         if flags & UNIX != 0 && p > 2 {
-            remove(name, &mut end, 1, p);
+            let len = end + 1;
+            remove_range(slice::from_raw_parts_mut(name, len), &mut end, 1, p);
             p = 1;
         }
         let start = p;
@@ -162,7 +189,8 @@ pub unsafe extern "C" fn reovim_path_simplify(
         while *name.add(p) != 0 {
             let rest = name.add(p);
             if sep(p) {
-                remove(name, &mut end, p, p + 1);
+                let len = end + 1;
+                remove_range(slice::from_raw_parts_mut(name, len), &mut end, p, p + 1);
             } else if *rest == b'.' && (*rest.add(1) == 0 || sep(p + 1)) {
                 let next = p + 1;
                 if p == start && relative {
@@ -172,16 +200,19 @@ pub unsafe extern "C" fn reovim_path_simplify(
                     if *name.add(next) == 0 && p > start {
                         p -= 1;
                     }
-                    remove(name, &mut end, p, tail);
+                    let len = end + 1;
+                    remove_range(slice::from_raw_parts_mut(name, len), &mut end, p, tail);
                 }
             } else if *rest == b'.' && *rest.add(1) == b'.' && (*rest.add(2) == 0 || sep(p + 2)) {
                 let mut tail = skip_separators(p + 2);
                 if components == 0 {
                     if p == start && !relative {
-                        remove(name, &mut end, p, tail);
+                        let len = end + 1;
+                        remove_range(slice::from_raw_parts_mut(name, len), &mut end, p, tail);
                     } else {
                         if p == start + 2 && *name.add(start) == b'.' {
-                            remove(name, &mut end, p - 2, p);
+                            let len = end + 1;
+                            remove_range(slice::from_raw_parts_mut(name, len), &mut end, p - 2, p);
                             tail -= 2;
                         }
                         p = tail;
@@ -231,7 +262,8 @@ pub unsafe extern "C" fn reovim_path_simplify(
                     if p > start && *name.add(tail - 1) == b'.' {
                         p -= 1;
                     }
-                    remove(name, &mut end, p, tail);
+                    let len = end + 1;
+                    remove_range(slice::from_raw_parts_mut(name, len), &mut end, p, tail);
                 }
                 components -= 1;
             } else {
@@ -240,5 +272,50 @@ pub unsafe extern "C" fn reovim_path_simplify(
             }
         }
         end
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn remove_range_shifts_tail_and_nul_terminator() {
+        let mut buf = *b"a//b/c\0";
+        let mut end = 6;
+        remove_range(&mut buf, &mut end, 1, 2);
+        assert_eq!(end, 5);
+        assert_eq!(&buf[..=end], b"a/b/c\0");
+
+        remove_range(&mut buf, &mut end, 1, 5);
+        assert_eq!(end, 1);
+        assert_eq!(&buf[..=end], b"a\0");
+    }
+
+    #[test]
+    fn classify_file_ids_covers_all_fullpathcmp_codes() {
+        let a = FileId {
+            inode: 1,
+            device: 2,
+        };
+        let b = FileId {
+            inode: 3,
+            device: 2,
+        };
+        assert_eq!(classify_file_ids(Some(&a), Some(&a), false, || false), 1);
+        assert_eq!(classify_file_ids(Some(&a), Some(&b), false, || false), 2);
+        assert_eq!(classify_file_ids(Some(&a), None, true, || true), 6);
+        assert_eq!(classify_file_ids(None, Some(&b), true, || true), 6);
+        assert_eq!(classify_file_ids(None, None, false, || true), 4);
+        assert_eq!(classify_file_ids(None, None, true, || false), 4);
+        assert_eq!(classify_file_ids(None, None, true, || true), 7);
+    }
+
+    #[test]
+    fn drive_prefix_len_checks_backslash_flag_and_colon() {
+        assert_eq!(drive_prefix_len(b"C:\\foo", BACKSLASH), 2);
+        assert_eq!(drive_prefix_len(b"C:/foo", UNIX), 0);
+        assert_eq!(drive_prefix_len(b"C", BACKSLASH), 0);
+        assert_eq!(drive_prefix_len(b"/tmp", BACKSLASH), 0);
     }
 }

@@ -140,6 +140,27 @@ fn is_ignorable_fsync_error(status: i32) -> bool {
     status == UV_EINVAL || status == UV_EROFS || status == UV_ENOTSUP
 }
 
+/// Strategy for handling an incoming write of `incoming` bytes into a `block_size` buffer
+/// that currently holds `used` buffered bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WriteStrategy {
+    Buffer,
+    FlushThenBuffer,
+    FlushThenDirect,
+}
+
+#[inline]
+fn plan_buffered_write(used: usize, block_size: usize, incoming: usize) -> WriteStrategy {
+    let space = block_size.saturating_sub(used);
+    if incoming < space {
+        WriteStrategy::Buffer
+    } else if incoming >= block_size {
+        WriteStrategy::FlushThenDirect
+    } else {
+        WriteStrategy::FlushThenBuffer
+    }
+}
+
 impl Descriptor {
     unsafe fn available(&self) -> usize {
         if self.write == self.read {
@@ -479,15 +500,21 @@ pub unsafe extern "C" fn entry_file_write(
         let file = &mut *fp;
         debug_assert!(file.writing);
         let errno = errno_ptr();
-        let block = ARENA_BLOCK_SIZE;
-        let space = block - file.write.offset_from(file.buffer) as usize;
-        if size >= space {
-            let status = file.flush(errno);
-            if status < 0 {
-                return status as isize;
-            }
-            if size >= block {
+        let used = file.write.offset_from(file.buffer) as usize;
+        match plan_buffered_write(used, ARENA_BLOCK_SIZE, size) {
+            WriteStrategy::Buffer => {}
+            WriteStrategy::FlushThenDirect => {
+                let status = file.flush(errno);
+                if status < 0 {
+                    return status as isize;
+                }
                 return file.full_write(buf, size, errno);
+            }
+            WriteStrategy::FlushThenBuffer => {
+                let status = file.flush(errno);
+                if status < 0 {
+                    return status as isize;
+                }
             }
         }
         if size > 0 {
@@ -568,5 +595,41 @@ mod tests {
         assert!(is_ignorable_fsync_error(UV_ENOTSUP));
         assert!(!is_ignorable_fsync_error(UV_EIO));
         assert!(!is_ignorable_fsync_error(0));
+    }
+
+    #[test]
+    fn plan_buffered_write_selects_buffer_flush_or_direct() {
+        assert_eq!(plan_buffered_write(0, 4096, 100), WriteStrategy::Buffer);
+        assert_eq!(plan_buffered_write(4000, 4096, 95), WriteStrategy::Buffer);
+        assert_eq!(
+            plan_buffered_write(4000, 4096, 96),
+            WriteStrategy::FlushThenBuffer
+        );
+        assert_eq!(
+            plan_buffered_write(4000, 4096, 4095),
+            WriteStrategy::FlushThenBuffer
+        );
+        assert_eq!(
+            plan_buffered_write(0, 4096, 4096),
+            WriteStrategy::FlushThenDirect
+        );
+        assert_eq!(
+            plan_buffered_write(100, 4096, 8192),
+            WriteStrategy::FlushThenDirect
+        );
+    }
+
+    #[test]
+    fn translate_open_flags_handles_append_and_nofollow() {
+        let io = &reovim_fs_io;
+        assert_eq!(
+            translate_open_flags(APPEND, 0x800, 0),
+            io.append | io.write_only
+        );
+        assert_eq!(
+            translate_open_flags(MKDIR, 0x800, 0x100),
+            io.create | io.write_only
+        );
+        assert_eq!(translate_open_flags(MKDIR, 0x800, 0), 0);
     }
 }

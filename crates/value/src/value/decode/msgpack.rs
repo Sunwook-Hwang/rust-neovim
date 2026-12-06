@@ -55,6 +55,22 @@ pub struct Parser {
     tokens: TokenBuffer,
     items: [Node; 33],
 }
+fn is_mpack_temp_buffer_kind(kind: i32) -> bool {
+    matches!(kind, 8..=11)
+}
+
+fn mpack_map_slot_index(position: usize, key: i32) -> usize {
+    position * 2 + key as usize
+}
+
+fn mpack_map_buffer_bytes(count: usize) -> usize {
+    count * 2 * core::mem::size_of::<Value>()
+}
+
+fn is_valid_dict_key_str(kind: i32, first_byte: Option<u8>) -> bool {
+    kind == STRING && first_byte.is_some_and(|b| b != 0)
+}
+
 unsafe fn allocate_zero_end(size: usize) -> *mut u8 {
     // SAFETY: `xmalloc` returns a valid allocation of `size + 1` bytes; writing the NUL sentinel at `size` is in bounds.
     unsafe {
@@ -94,7 +110,7 @@ pub unsafe extern "C" fn reovim_mpack_enter(parser: *mut Parser, node: *mut Node
                     result = (*parent).data[1]
                         .pointer
                         .cast::<Value>()
-                        .add((*parent).position * 2 + (*parent).key as usize);
+                        .add(mpack_map_slot_index((*parent).position, (*parent).key));
                 }
                 9..=11 => assert_eq!((*node).token.kind, 6),
                 _ => std::process::abort(),
@@ -161,8 +177,7 @@ pub unsafe extern "C" fn reovim_mpack_enter(parser: *mut Parser, node: *mut Node
             }
             8 => {
                 (*node).data[1].pointer =
-                    allocate_zero_end(token.length as usize * 2 * core::mem::size_of::<Value>())
-                        .cast()
+                    allocate_zero_end(mpack_map_buffer_bytes(token.length as usize)).cast()
             }
             _ => {}
         }
@@ -175,7 +190,7 @@ pub unsafe extern "C" fn reovim_mpack_error_free(parser: *mut Parser) {
     unsafe {
         for i in 0..(*parser).size as usize {
             let node = ptr::addr_of_mut!((*parser).items).cast::<Node>().add(i);
-            if matches!((*node).token.kind, 8..=11) {
+            if is_mpack_temp_buffer_kind((*node).token.kind) {
                 crate::allocation::xfree((*node).data[1].pointer);
                 (*node).data[1].pointer = ptr::null_mut();
             }
@@ -228,10 +243,12 @@ pub unsafe extern "C" fn reovim_mpack_exit(_parser: *mut Parser, node: *mut Node
                 let mut generic = false;
                 for i in 0..count {
                     let key = items.add(i * 2);
-                    if (*key).kind != STRING
-                        || (*key).data.string.is_null()
-                        || *(*key).data.string == 0
-                    {
+                    let first_byte = if (*key).kind == STRING && !(*key).data.string.is_null() {
+                        Some(*(*key).data.string)
+                    } else {
+                        None
+                    };
+                    if !is_valid_dict_key_str((*key).kind, first_byte) {
                         generic = true;
                         break;
                     }
@@ -380,5 +397,38 @@ crate::foundations::layout!(
 );
 
 pub unsafe fn unpack_typval(data: *mut *const u8, size: *mut usize, result: *mut Value) -> i32 {
+    // SAFETY: Caller guarantees `data`, `size`, and `result` satisfy `reovim_mpack_unpack`'s contract.
     unsafe { reovim_mpack_unpack(data, size, result) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mpack_temp_buffer_kind_matches_map_str_bin_ext() {
+        assert!(!is_mpack_temp_buffer_kind(7));
+        assert!(is_mpack_temp_buffer_kind(8));
+        assert!(is_mpack_temp_buffer_kind(9));
+        assert!(is_mpack_temp_buffer_kind(10));
+        assert!(is_mpack_temp_buffer_kind(11));
+        assert!(!is_mpack_temp_buffer_kind(12));
+    }
+
+    #[test]
+    fn mpack_map_slot_index_and_buffer_bytes_match_key_value_pairs() {
+        assert_eq!(mpack_map_slot_index(0, 0), 0);
+        assert_eq!(mpack_map_slot_index(0, 1), 1);
+        assert_eq!(mpack_map_slot_index(3, 0), 6);
+        assert_eq!(mpack_map_slot_index(3, 1), 7);
+        assert_eq!(mpack_map_buffer_bytes(4), 8 * core::mem::size_of::<Value>());
+    }
+
+    #[test]
+    fn is_valid_dict_key_str_rejects_non_string_null_and_empty_keys() {
+        assert!(is_valid_dict_key_str(STRING, Some(b'a')));
+        assert!(!is_valid_dict_key_str(STRING, Some(0)));
+        assert!(!is_valid_dict_key_str(STRING, None));
+        assert!(!is_valid_dict_key_str(NUMBER, Some(b'a')));
+    }
 }

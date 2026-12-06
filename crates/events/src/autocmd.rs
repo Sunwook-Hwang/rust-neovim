@@ -1,5 +1,4 @@
 //! Autocommand metadata and bounded argument parsing retain Native event identities.
-use crate::ffi::libc_ext::snprintf;
 use crate::script::api_object::ApiString;
 use core::{
     ffi::{CStr, c_void},
@@ -250,12 +249,31 @@ unsafe fn normalize(dest: *mut u8, pattern: *const u8, size: i32, number: i32) {
     }
 }
 
+/// Pure Safe Rust check for an autocmd flag token followed by ASCII whitespace (`++once`, `++nested`, `nested`).
+#[inline]
+pub(crate) fn match_flag_prefix(input: &[u8], pat: &[u8]) -> bool {
+    input.starts_with(pat) && input.get(pat.len()).copied().is_some_and(white)
+}
+
+/// Pure Safe Rust check for a leading `<nomodeline>` prefix.
+/// Returns `Some(offset)` past `<nomodeline>` and any following ASCII whitespace, or `None`.
+pub(crate) fn strip_nomodeline_prefix(input: &[u8]) -> Option<usize> {
+    if !input.starts_with(b"<nomodeline>") {
+        return None;
+    }
+    let mut i = 12;
+    while i < input.len() && white(input[i]) {
+        i += 1;
+    }
+    Some(i)
+}
+
 unsafe fn flag(value: *mut bool, command: *mut *mut u8, pattern: &CStr) -> bool {
     // SAFETY: `*command` is a NUL-terminated C string, `value` is a valid `bool*`, and `pattern` is a static CStr.
     unsafe {
         let pat = pattern.to_bytes();
         let bytes = CStr::from_ptr((*command).cast()).to_bytes();
-        if bytes.starts_with(pat) && bytes.get(pat.len()).copied().is_some_and(white) {
+        if match_flag_prefix(bytes, pat) {
             if *value {
                 crate::message::semsg_fmt(
                     c"E983: Duplicate argument: %s".as_ptr().cast(),
@@ -316,8 +334,8 @@ metadata!(reovim_autocmd_normalize, (dest: *mut u8, pattern: *const u8, size: i3
 });
 metadata!(reovim_autocmd_nomodeline, (argument: *mut *mut u8) -> bool, {
     let bytes = CStr::from_ptr((*argument).cast()).to_bytes();
-    if bytes.starts_with(b"<nomodeline>") {
-        *argument = crate::text::reovim_text_skipwhite((*argument).add(12));
+    if let Some(offset) = strip_nomodeline_prefix(bytes) {
+        *argument = (*argument).add(offset);
         false
     } else {
         true
@@ -361,3 +379,83 @@ pub(crate) const AUTOCMD_BUFFER: *const i32 = crate::startup::globals_retired::a
     .get()
     .cast_const()
     .cast();
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lookup_and_parse_event_case_insensitive() {
+        let bufread = lookup_event(b"BufRead");
+        assert!((0..COUNT).contains(&bufread));
+        assert_eq!(lookup_event(b"bufread"), bufread);
+        assert_eq!(lookup_event(b"BUFREAD"), bufread);
+        assert_eq!(lookup_event(b"NoSuchEvent"), COUNT);
+        assert_eq!(lookup_event(b""), COUNT);
+
+        assert_eq!(parse_event(b"BufRead,BufWrite"), (bufread, 8));
+        assert_eq!(parse_event(b"BufRead *.rs"), (bufread, 7));
+        assert_eq!(parse_event(b"BufRead|echo"), (bufread, 7));
+        assert_eq!(parse_event(b"BufRead"), (bufread, 7));
+    }
+
+    #[test]
+    fn eventignore_check_and_eval() {
+        let bufenter = lookup_event(b"BufEnter");
+        let bufread = lookup_event(b"BufRead");
+        assert!(is_event_ignored(bufread, b"all", true));
+        assert!(is_event_ignored(bufread, b"BufRead,BufWrite", true));
+        assert!(!is_event_ignored(bufenter, b"BufRead,BufWrite", true));
+        assert!(!is_event_ignored(bufread, b"all,-BufRead", true));
+        assert!(is_event_ignored(bufenter, b"all,-BufRead", true));
+
+        assert!(check_eventignore(b"", false));
+        assert!(check_eventignore(b"all", false));
+        assert!(check_eventignore(b"BufRead,-BufWrite", false));
+        assert!(!check_eventignore(b"NotAnEvent", false));
+    }
+
+    #[test]
+    fn pattern_span_bytes_commas_braces_and_escapes() {
+        assert_eq!(pattern_span_bytes(b"*.rs,*.ts"), (0, 4));
+        assert_eq!(pattern_span_bytes(b",,,*.rs,*.ts"), (3, 4));
+        assert_eq!(pattern_span_bytes(b"*.{c,h},*.rs"), (0, 7));
+        assert_eq!(pattern_span_bytes(b"a\\,b,c"), (0, 4));
+        assert_eq!(pattern_span_bytes(b",,,"), (3, 0));
+        assert_eq!(pattern_span_bytes(b""), (0, 0));
+    }
+
+    #[test]
+    fn buflocal_pattern_parse_and_format() {
+        assert!(is_buflocal_pattern(b"<buffer>"));
+        assert!(is_buflocal_pattern(b"<buffer=42>"));
+        assert!(!is_buflocal_pattern(b"<buf>"));
+        assert!(!is_buflocal_pattern(b"<buffer"));
+
+        assert_eq!(parse_buflocal_ref(b"<buffer>"), BuflocalRef::Current);
+        assert_eq!(parse_buflocal_ref(b"<buffer=abuf>"), BuflocalRef::Autocmd);
+        assert_eq!(parse_buflocal_ref(b"<buffer=ABUF>"), BuflocalRef::Autocmd);
+        assert_eq!(parse_buflocal_ref(b"<buffer=42>"), BuflocalRef::Number(42));
+        assert_eq!(parse_buflocal_ref(b"<buffer=0>"), BuflocalRef::Number(0));
+        assert_eq!(parse_buflocal_ref(b"<buffer=abc>"), BuflocalRef::Invalid);
+        assert_eq!(parse_buflocal_ref(b"<buffer=>"), BuflocalRef::Invalid);
+
+        let mut buf = [0xAAu8; 25];
+        format_buflocal_pat(42, &mut buf);
+        assert_eq!(&buf[..11], b"<buffer=42>");
+        assert_eq!(buf[11], 0);
+    }
+
+    #[test]
+    fn flag_and_nomodeline_prefix_helpers() {
+        assert!(match_flag_prefix(b"++once echo hi", b"++once"));
+        assert!(match_flag_prefix(b"++once\techo", b"++once"));
+        assert!(!match_flag_prefix(b"++once", b"++once"));
+        assert!(!match_flag_prefix(b"++oncex echo", b"++once"));
+
+        assert_eq!(strip_nomodeline_prefix(b"<nomodeline>  BufRead"), Some(14));
+        assert_eq!(strip_nomodeline_prefix(b"<nomodeline>\tBufRead"), Some(13));
+        assert_eq!(strip_nomodeline_prefix(b"<nomodeline>"), Some(12));
+        assert_eq!(strip_nomodeline_prefix(b"BufRead"), None);
+    }
+}
