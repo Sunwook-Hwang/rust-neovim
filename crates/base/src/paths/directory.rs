@@ -1,29 +1,58 @@
 //! Directory components and construction of editor-owned pathnames.
-use super::{Alpha, reovim_path_after_separator, reovim_path_tail_sep, separator};
+use super::{Alpha, ends_with_separator, reovim_path_tail_sep, separator};
 use crate::allocation::{reovim_xmalloc, reovim_xrealloc};
 use crate::grapheme::{Break, reovim_cluster_len};
 use crate::text::length;
 use std::ffi::c_char;
-use std::ptr;
 
-unsafe fn do_concat_fnames(
-    dest: *mut u8,
+#[inline]
+fn write_concat_suffix(
+    dest: &mut [u8],
     len1: usize,
-    suffix: *const u8,
-    len2: usize,
+    suffix: &[u8],
     sep: bool,
     flags: u32,
     pathsep: u8,
-) -> *mut u8 {
-    unsafe {
-        let mut end = dest.add(len1);
-        if sep && len1 != 0 && reovim_path_after_separator(dest, end, flags) == 0 {
-            *end = pathsep;
-            end = end.add(1);
-        }
-        ptr::copy(suffix, end, len2 + 1);
-        dest
+) {
+    let mut end = len1;
+    if sep && len1 != 0 && !ends_with_separator(&dest[..len1], flags) {
+        dest[end] = pathsep;
+        end += 1;
     }
+    dest[end..end + suffix.len()].copy_from_slice(suffix);
+    dest[end + suffix.len()] = 0;
+}
+
+#[inline]
+fn add_separator_bytes(buf: &mut [u8], len: usize, flags: u32, pathsep: u8) -> bool {
+    if len != 0 && !ends_with_separator(&buf[..len], flags) {
+        if len + 2 > buf.len() {
+            return false;
+        }
+        buf[len] = pathsep;
+        buf[len + 1] = 0;
+    }
+    true
+}
+
+#[inline]
+fn directory_end_offset(
+    bytes: &[u8],
+    flags: u32,
+    mut cluster_len_at: impl FnMut(usize) -> usize,
+) -> usize {
+    let mut end = 0usize;
+    let mut sep_start = None;
+    let mut idx = 0usize;
+    while idx < bytes.len() {
+        if separator(i32::from(bytes[idx]), flags, false) {
+            sep_start.get_or_insert(idx);
+        } else if let Some(start) = sep_start.take() {
+            end = start;
+        }
+        idx += cluster_len_at(idx);
+    }
+    end
 }
 
 /// # Safety
@@ -35,11 +64,22 @@ pub unsafe fn reovim_path_concat(
     flags: u32,
     pathsep: c_char,
 ) -> *mut u8 {
+    // SAFETY: `first` and `second` are NUL-terminated; `dest` is freshly allocated for `len1 + len2 + 3` bytes.
     unsafe {
         let (len1, len2) = (length(first), length(second));
-        let dest = reovim_xmalloc(len1 + len2 + 3).cast();
-        ptr::copy_nonoverlapping(first, dest, len1 + 1);
-        do_concat_fnames(dest, len1, second, len2, sep, flags, pathsep as u8)
+        let cap = len1 + len2 + 3;
+        let dest = reovim_xmalloc(cap).cast::<u8>();
+        let dst = core::slice::from_raw_parts_mut(dest, cap);
+        dst[..len1].copy_from_slice(core::slice::from_raw_parts(first, len1));
+        write_concat_suffix(
+            dst,
+            len1,
+            core::slice::from_raw_parts(second, len2),
+            sep,
+            flags,
+            pathsep as u8,
+        );
+        dest
     }
 }
 
@@ -53,10 +93,21 @@ pub unsafe fn reovim_path_concat_realloc(
     flags: u32,
     pathsep: c_char,
 ) -> *mut u8 {
+    // SAFETY: `first` is an owned host allocation, `second` is disjoint and NUL-terminated; `dest` holds `len1 + len2 + 3` bytes.
     unsafe {
         let (len1, len2) = (length(first), length(second));
-        let dest = reovim_xrealloc(first.cast(), len1 + len2 + 3).cast();
-        do_concat_fnames(dest, len1, second, len2, sep, flags, pathsep as u8)
+        let cap = len1 + len2 + 3;
+        let dest = reovim_xrealloc(first.cast(), cap).cast::<u8>();
+        let dst = core::slice::from_raw_parts_mut(dest, cap);
+        write_concat_suffix(
+            dst,
+            len1,
+            core::slice::from_raw_parts(second, len2),
+            sep,
+            flags,
+            pathsep as u8,
+        );
+        dest
     }
 }
 
@@ -68,17 +119,11 @@ pub unsafe fn reovim_path_add_separator(
     flags: u32,
     pathsep: c_char,
 ) -> bool {
+    // SAFETY: `path` is NUL-terminated with capacity `max`.
     unsafe {
         let len = length(path);
-        let end = path.add(len);
-        if len != 0 && reovim_path_after_separator(path, end, flags) == 0 {
-            if len + 2 > max {
-                return false;
-            }
-            *end = pathsep as u8;
-            *end.add(1) = 0;
-        }
-        true
+        let buf = core::slice::from_raw_parts_mut(path, max);
+        add_separator_bytes(buf, len, flags, pathsep as u8)
     }
 }
 
@@ -90,6 +135,7 @@ pub unsafe fn reovim_path_directory_exists(
     alpha: Alpha,
     is_dir: unsafe extern "C" fn(*const u8) -> bool,
 ) -> bool {
+    // SAFETY: `path` is writable through its NUL; `*tail` is temporarily NUL-terminated for `is_dir` and restored.
     unsafe {
         let tail = reovim_path_tail_sep(path, flags, alpha);
         if tail == path {
@@ -111,18 +157,39 @@ pub unsafe fn reovim_path_directory_end(
     breaks: Break,
     arabic: bool,
 ) -> *const u8 {
+    // SAFETY: `path` is NUL-terminated; `reovim_cluster_len` advances within `0..=bytes.len()`.
     unsafe {
-        let mut end = path;
-        let mut sep_start = None;
-        let mut p = path;
-        while *p != 0 {
-            if separator(i32::from(*p), flags, false) {
-                sep_start.get_or_insert(p);
-            } else if let Some(start) = sep_start.take() {
-                end = start;
-            }
-            p = p.add(reovim_cluster_len(p, 0, false, breaks, arabic) as usize);
-        }
-        end
+        let bytes = core::slice::from_raw_parts(path, length(path));
+        let end = directory_end_offset(bytes, flags, |idx| {
+            reovim_cluster_len(path.add(idx), 0, false, breaks, arabic) as usize
+        });
+        path.add(end)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::paths::UNIX;
+
+    #[test]
+    fn concat_add_sep_and_directory_end_helpers() {
+        let mut buf = [0u8; 32];
+        buf[..4].copy_from_slice(b"/tmp");
+        write_concat_suffix(&mut buf, 4, b"file.txt", true, UNIX, b'/');
+        assert_eq!(&buf[..14], b"/tmp/file.txt\0");
+
+        let mut buf2 = [0u8; 32];
+        buf2[..5].copy_from_slice(b"/tmp/");
+        write_concat_suffix(&mut buf2, 5, b"file.txt", true, UNIX, b'/');
+        assert_eq!(&buf2[..14], b"/tmp/file.txt\0");
+
+        let mut sep_buf = *b"/dir\0\0";
+        assert!(add_separator_bytes(&mut sep_buf, 4, UNIX, b'/'));
+        assert_eq!(&sep_buf, b"/dir/\0");
+        assert!(!add_separator_bytes(&mut [b'a', b'b', 0], 2, UNIX, b'/'));
+
+        assert_eq!(directory_end_offset(b"/a/b///file", UNIX, |_| 1), 4);
+        assert_eq!(directory_end_offset(b"file", UNIX, |_| 1), 0);
     }
 }

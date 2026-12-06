@@ -9,6 +9,7 @@ mod tests {
     fn compare_terminated_strings_and_prefixes() {
         let left = c"Menu.A".as_ptr().cast();
         let right = c"menu.B".as_ptr().cast();
+        // SAFETY: all arguments are static NUL-terminated C string literals.
         unsafe {
             assert!(strcasecmp(left, right) < 0);
             assert_eq!(strcasecmp(left, c"MENU.a".as_ptr().cast()), 0);

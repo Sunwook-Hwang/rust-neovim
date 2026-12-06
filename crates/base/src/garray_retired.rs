@@ -16,6 +16,7 @@ macro_rules! entry {
         /// `gap` (and any string argument) satisfies the C `garray_T` contract.
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
+            // SAFETY: C entry point forwards directly to the Rust kernel under the `garray_T` contract.
             unsafe { $kernel($($arg),*) }
         }
     )*};

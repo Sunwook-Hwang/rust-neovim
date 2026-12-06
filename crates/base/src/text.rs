@@ -23,21 +23,28 @@ fn matches<const KIND: u8>(c: u8) -> bool {
         _ => c.is_ascii_hexdigit(),
     }
 }
-unsafe fn scan<const KIND: u8, const SEEK: bool, const BOUNDED: bool>(
-    mut p: *const u8,
-    mut n: usize,
-) -> *mut u8 {
-    // SAFETY: n readable bytes or earlier NUL; seeking stops at NUL.
+#[inline]
+fn scan_offset<const KIND: u8, const SEEK: bool>(bytes: &[u8]) -> usize {
+    let mut i = 0;
+    while i < bytes.len() {
+        let c = bytes[i];
+        if (SEEK && c == 0) || matches::<KIND>(c) == SEEK {
+            break;
+        }
+        i += 1;
+    }
+    i
+}
+
+unsafe fn scan<const KIND: u8, const SEEK: bool>(mut p: *const u8) -> *mut u8 {
+    // SAFETY: terminated input; seeking stops at NUL.
     unsafe {
-        while !BOUNDED || n > 0 {
+        loop {
             let c = *p;
             if (SEEK && c == 0) || matches::<KIND>(c) == SEEK {
                 break;
             }
             p = p.add(1);
-            if BOUNDED {
-                n -= 1;
-            }
         }
         p.cast_mut()
     }
@@ -46,61 +53,64 @@ unsafe fn scan<const KIND: u8, const SEEK: bool, const BOUNDED: bool>(
 /// Same terminated/bounded input contract as the C entry point.
 pub unsafe extern "C" fn entry_skipwhite(p: *const u8) -> *mut u8 {
     // SAFETY: each probe stays within the host's terminated input.
-    unsafe { scan::<0, false, false>(p, usize::MAX) }
+    unsafe { scan::<0, false>(p) }
 }
 /// # Safety
 /// Same terminated/bounded input contract as the C entry point.
 #[inline(always)]
 pub unsafe fn entry_skipwhite_len(p: *const u8, n: usize) -> *mut u8 {
-    // SAFETY: each probe stays within the host's bounded input.
-    unsafe { scan::<0, false, true>(p, n) }
+    // SAFETY: caller guarantees `n` readable bytes at `p`.
+    unsafe {
+        let bytes = core::slice::from_raw_parts(p, n);
+        p.add(scan_offset::<0, false>(bytes)).cast_mut()
+    }
 }
 /// # Safety
 /// Same terminated/bounded input contract as the C entry point.
 pub unsafe extern "C" fn entry_skipdigits(p: *const u8) -> *mut u8 {
     // SAFETY: each probe stays within the host's terminated input.
-    unsafe { scan::<1, false, false>(p, usize::MAX) }
+    unsafe { scan::<1, false>(p) }
 }
 /// # Safety
 /// Same terminated/bounded input contract as the C entry point.
 #[inline(always)]
 pub unsafe fn entry_skipbin(p: *const u8) -> *mut u8 {
     // SAFETY: each probe stays within the host's terminated input.
-    unsafe { scan::<2, false, false>(p, usize::MAX) }
+    unsafe { scan::<2, false>(p) }
 }
 /// # Safety
 /// Same terminated/bounded input contract as the C entry point.
 #[inline(always)]
 pub unsafe fn entry_skiphex(p: *const u8) -> *mut u8 {
     // SAFETY: each probe stays within the host's terminated input.
-    unsafe { scan::<3, false, false>(p, usize::MAX) }
+    unsafe { scan::<3, false>(p) }
 }
 /// # Safety
 /// Same terminated/bounded input contract as the C entry point.
 #[inline(always)]
 pub unsafe fn entry_skiptodigit(p: *const u8) -> *mut u8 {
     // SAFETY: each probe stays within the host's terminated input.
-    unsafe { scan::<1, true, false>(p, usize::MAX) }
+    unsafe { scan::<1, true>(p) }
 }
 /// # Safety
 /// Same terminated/bounded input contract as the C entry point.
 #[inline(always)]
 pub unsafe fn entry_skiptobin(p: *const u8) -> *mut u8 {
     // SAFETY: each probe stays within the host's terminated input.
-    unsafe { scan::<2, true, false>(p, usize::MAX) }
+    unsafe { scan::<2, true>(p) }
 }
 /// # Safety
 /// Same terminated/bounded input contract as the C entry point.
 #[inline(always)]
 pub unsafe fn entry_skiptohex(p: *const u8) -> *mut u8 {
     // SAFETY: each probe stays within the host's terminated input.
-    unsafe { scan::<3, true, false>(p, usize::MAX) }
+    unsafe { scan::<3, true>(p) }
 }
 /// # Safety
 /// Same terminated/bounded input contract as the C entry point.
 pub unsafe extern "C" fn entry_skiptowhite(p: *const u8) -> *mut u8 {
     // SAFETY: each probe stays within the host's terminated input.
-    unsafe { scan::<0, true, false>(p, usize::MAX) }
+    unsafe { scan::<0, true>(p) }
 }
 
 pub use entry_skipbin as reovim_text_skipbin;
@@ -151,8 +161,8 @@ pub unsafe fn reovim_text_skip_escaped(p: *const u8) -> *mut u8 {
 /// Pointers retain the corresponding pinned C function's readable/writable
 /// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
 pub unsafe fn reovim_text_blank(p: *const u8) -> bool {
-    // SAFETY: caller supplies the original C memory and callback contracts.
-    unsafe { matches!(*scan::<0, false, false>(p, usize::MAX), 0 | b'\r' | b'\n') }
+    // SAFETY: caller supplies a readable NUL-terminated string.
+    unsafe { matches!(*scan::<0, false>(p), 0 | b'\r' | b'\n') }
 }
 #[inline(always)]
 fn hex(c: i32) -> i32 {
@@ -167,18 +177,27 @@ fn hex(c: i32) -> i32 {
 pub fn reovim_text_hex(c: i32) -> i32 {
     hex(c)
 }
+#[inline(always)]
+fn hexbyte_pair(first: u8, second: u8) -> i32 {
+    if !first.is_ascii_hexdigit() || !second.is_ascii_hexdigit() {
+        -1
+    } else {
+        hex(i32::from(first)) * 16 + hex(i32::from(second))
+    }
+}
 /// # Safety
 /// Pointers retain the corresponding pinned C function's readable/writable
 /// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
 pub unsafe fn reovim_text_hexbyte(p: *const u8) -> i32 {
-    // SAFETY: caller supplies the original C memory and callback contracts.
-    unsafe {
-        if !(*p).is_ascii_hexdigit() || !(*p.add(1)).is_ascii_hexdigit() {
-            -1
-        } else {
-            hex(i32::from(*p)) * 16 + hex(i32::from(*p.add(1)))
+    // SAFETY: second byte is only read after verifying the first byte is a non-NUL hex digit.
+    let (first, second) = unsafe {
+        let a = *p;
+        if !a.is_ascii_hexdigit() {
+            return -1;
         }
-    }
+        (a, *p.add(1))
+    };
+    hexbyte_pair(first, second)
 }
 #[inline(always)]
 fn nibble(n: u32) -> u8 {
@@ -203,61 +222,80 @@ pub unsafe fn reovim_text_reverse(p: *mut u8, end: *mut u8) {
         }
     }
 }
+#[inline]
+fn halve_in_place(buf: &mut [u8], mut should_remove: impl FnMut(&[u8]) -> bool) -> usize {
+    let content_len = buf.len().saturating_sub(1);
+    let Some(first) = buf[..content_len].iter().position(|&b| b == b'\\') else {
+        return content_len;
+    };
+    let mut src = first;
+    let mut dst = first;
+    while src < content_len {
+        if buf[src] == b'\\' && should_remove(&buf[src..]) {
+            src += 1;
+            if src >= content_len {
+                break;
+            }
+        }
+        buf[dst] = buf[src];
+        dst += 1;
+        src += 1;
+    }
+    buf[dst] = 0;
+    dst
+}
+
+#[inline]
+fn halve_copy(src: &[u8], dst: &mut [u8], mut should_remove: impl FnMut(&[u8]) -> bool) -> usize {
+    let content_len = src.len().saturating_sub(1);
+    let Some(first) = src[..content_len].iter().position(|&b| b == b'\\') else {
+        dst[..src.len()].copy_from_slice(src);
+        return content_len;
+    };
+    dst[..first].copy_from_slice(&src[..first]);
+    let mut s = first;
+    let mut d = first;
+    while s < content_len {
+        if src[s] == b'\\' && should_remove(&src[s..]) {
+            s += 1;
+            if s >= content_len {
+                break;
+            }
+        }
+        dst[d] = src[s];
+        d += 1;
+        s += 1;
+    }
+    dst[d] = 0;
+    d
+}
+
 /// # Safety
 /// Pointers retain the corresponding pinned C function's readable/writable
 /// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
 pub unsafe fn reovim_text_halve(p: *mut u8, remove: RemoveSlash) {
+    // SAFETY: delegates to `halve_with` using the caller's NUL-terminated string and callback.
     unsafe { halve_with(p, |text| remove(text)) }
 }
 pub unsafe fn halve_with(p: *mut u8, mut remove: impl FnMut(*const u8) -> bool) {
-    // SAFETY: caller supplies the original C memory and callback contracts.
+    // SAFETY: `p` is writable and NUL-terminated; `&buf[src..]` remains NUL-terminated for `remove`.
     unsafe {
-        let first = crate::text_unicode::reovim_text_strchr(p, i32::from(b'\\'));
-        if first.is_null() {
-            return;
-        }
-        let (mut src, mut dst) = (first, first);
-        while *src != 0 {
-            // Only backslashes can require the host's filename rule.
-            if *src == b'\\' && remove(src) {
-                src = src.add(1);
-            }
-            *dst = *src;
-            dst = dst.add(1);
-            src = src.add(1);
-        }
-        *dst = 0;
+        let len = length(p);
+        let buf = core::slice::from_raw_parts_mut(p, len + 1);
+        halve_in_place(buf, |tail| remove(tail.as_ptr()));
     }
 }
 /// # Safety
 /// Pointers retain the corresponding pinned C function's readable/writable
 /// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
 pub unsafe fn reovim_text_halve_save(p: *const u8, remove: RemoveSlash, alloc: Alloc) -> *mut u8 {
-    // SAFETY: caller supplies the original C memory and callback contracts.
+    // SAFETY: `p` is NUL-terminated; `out` is a disjoint allocation of `len + 1` bytes from `alloc`.
     unsafe {
         let len = length(p);
         let out = alloc(len + 1);
-        let (mut src, mut dst) = (p, out);
-        if *p != b'\\' {
-            let first = memchr(p.cast(), i32::from(b'\\'), len).cast::<u8>();
-            if first.is_null() {
-                ptr::copy_nonoverlapping(p, out, len + 1);
-                return out;
-            }
-            let prefix = first.cast_const().offset_from(p) as usize;
-            ptr::copy_nonoverlapping(p, out, prefix);
-            src = first.cast_const();
-            dst = out.add(prefix);
-        }
-        while *src != 0 {
-            if *src == b'\\' && remove(src) {
-                src = src.add(1);
-            }
-            *dst = *src;
-            dst = dst.add(1);
-            src = src.add(1);
-        }
-        *dst = 0;
+        let src = core::slice::from_raw_parts(p, len + 1);
+        let dst = core::slice::from_raw_parts_mut(out, len + 1);
+        halve_copy(src, dst, |tail| remove(tail.as_ptr()));
         out
     }
 }
@@ -265,24 +303,27 @@ pub unsafe fn reovim_text_halve_save(p: *const u8, remove: RemoveSlash, alloc: A
 /// Pointers retain the corresponding pinned C function's readable/writable
 /// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
 pub unsafe fn reovim_text_chartab(c: i32, table: *const u8, mask: u32, multi: bool) -> bool {
-    // SAFETY: caller supplies the original C memory and callback contracts.
-    unsafe {
-        if c >= 256 {
-            multi
-        } else {
-            c > 0 && u32::from(*table.add(c as usize)) & mask != 0
-        }
+    if c >= 256 {
+        return multi;
     }
+    if c <= 0 {
+        return false;
+    }
+    // SAFETY: caller guarantees `table` has 256 readable bytes and `0 < c < 256`.
+    u32::from(unsafe { *table.add(c as usize) }) & mask != 0
 }
 /// # Safety
 /// Pointers retain the corresponding pinned C function's readable/writable
 /// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
 pub unsafe fn reovim_text_fname(c: i32, table: *const u8) -> bool {
-    // SAFETY: caller supplies the original C memory and callback contracts.
-    unsafe {
-        matches!(c, 44 | 32 | 64 | 58)
-            || (c >= 256 || (c > 0 && *table.add(c as usize) & 0x40 != 0))
+    if matches!(c, 44 | 32 | 64 | 58) || c >= 256 {
+        return true;
     }
+    if c <= 0 {
+        return false;
+    }
+    // SAFETY: caller guarantees `table` has 256 readable bytes and `0 < c < 256`.
+    unsafe { *table.add(c as usize) & 0x40 != 0 }
 }
 #[inline]
 fn hexchar_bytes(out: &mut [u8], c: i32) -> usize {
@@ -316,24 +357,46 @@ pub unsafe fn reovim_text_hexchar(out: *mut u8, c: i32) -> usize {
     // SAFETY: caller supplies at least `cap` writable bytes for the `<hex>\0` output.
     hexchar_bytes(unsafe { core::slice::from_raw_parts_mut(out, cap) }, c)
 }
+#[inline]
+fn upper_copy(dst: &mut [u8], src: &[u8]) {
+    for (d, &s) in dst.iter_mut().zip(src.iter()) {
+        *d = s.to_ascii_uppercase();
+    }
+}
+
+#[inline]
+fn has_nonascii_bytes(bytes: &[u8]) -> bool {
+    let (chunks, tail) = bytes.as_chunks::<8>();
+    chunks
+        .iter()
+        .any(|part| u64::from_ne_bytes(*part) & 0x8080808080808080 != 0)
+        || tail.iter().any(|&c| c >= 128)
+}
+
 /// # Safety
 /// Pointers retain the corresponding pinned C function's readable/writable
 /// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
 #[inline(always)]
 pub unsafe fn reovim_text_upper(dst: *mut u8, src: *const u8, n: usize, terminated: bool) {
-    // SAFETY: caller supplies the original C memory and callback contracts.
+    // SAFETY: caller guarantees `src` is readable and `dst` is writable for `used` (+1 if terminated) bytes.
     unsafe {
+        let used = if terminated {
+            strnlen(src.cast(), n)
+        } else {
+            n
+        };
+        if used > 0 {
+            if dst.cast_const() == src {
+                core::slice::from_raw_parts_mut(dst, used).make_ascii_uppercase();
+            } else {
+                upper_copy(
+                    core::slice::from_raw_parts_mut(dst, used),
+                    core::slice::from_raw_parts(src, used),
+                );
+            }
+        }
         if terminated {
-            let mut i = 0;
-            while i < n && *src.add(i) != 0 {
-                *dst.add(i) = (*src.add(i)).to_ascii_uppercase();
-                i += 1;
-            }
-            *dst.add(i) = 0;
-        } else if n > 0 {
-            for i in 0..n {
-                dst.add(i).write((*src.add(i)).to_ascii_uppercase());
-            }
+            *dst.add(used) = 0;
         }
     }
 }
@@ -342,11 +405,11 @@ pub unsafe fn reovim_text_upper(dst: *mut u8, src: *const u8, n: usize, terminat
 /// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
 #[inline(always)]
 pub unsafe fn reovim_text_nonascii(p: *const u8, n: usize, terminated: bool) -> bool {
-    // SAFETY: caller supplies the original C memory and callback contracts.
+    if p.is_null() {
+        return false;
+    }
+    // SAFETY: caller supplies a readable terminated string or `n` readable bytes at `p`.
     unsafe {
-        if p.is_null() {
-            return false;
-        }
         if terminated {
             let mut p = p;
             for _ in 0..16 {
@@ -358,7 +421,7 @@ pub unsafe fn reovim_text_nonascii(p: *const u8, n: usize, terminated: bool) -> 
             const CHUNK: usize = 256;
             loop {
                 let len = strnlen(p.cast(), CHUNK);
-                if crate::text_unicode::ascii_run(p, len) < len {
+                if has_nonascii_bytes(core::slice::from_raw_parts(p, len)) {
                     return true;
                 }
                 if len < CHUNK {
@@ -369,17 +432,7 @@ pub unsafe fn reovim_text_nonascii(p: *const u8, n: usize, terminated: bool) -> 
         } else if n == 0 {
             false
         } else {
-            // Bounded chunks allow word-wide checks without reading outside the object.
-            let s = std::slice::from_raw_parts(p, n);
-            let (chunks, tail) = s.as_chunks::<8>();
-            if chunks
-                .iter()
-                .any(|part| u64::from_ne_bytes(*part) & 0x8080808080808080 != 0)
-            {
-                true
-            } else {
-                tail.iter().any(|c| *c >= 128)
-            }
+            has_nonascii_bytes(core::slice::from_raw_parts(p, n))
         }
     }
 }
@@ -430,46 +483,15 @@ pub unsafe fn reovim_text_trim_end(p: *mut u8) {
     slice[n..].fill(0);
 }
 
-#[inline]
-fn number_class_index(d: f64) -> usize {
-    let bits = d.to_bits();
-    let exponent = (bits >> 52) & 0x7ff;
-    let fraction = bits & 0xfffffffffffff;
-    match exponent {
-        0 => {
-            if fraction == 0 {
-                2
-            } else {
-                1
-            }
-        }
-        0x7ff => {
-            if fraction == 0 {
-                4
-            } else {
-                3
-            }
-        }
-        _ => 0,
+#[inline(always)]
+fn append_digit_int(x: i32, digit: i32) -> Option<i32> {
+    if x > (i32::MAX.wrapping_sub(digit)) / 10 {
+        None
+    } else {
+        Some(x.wrapping_mul(10).wrapping_add(digit))
     }
 }
 
-#[inline(always)]
-pub fn reovim_number_inf(d: f64) -> i32 {
-    i32::from(d.is_infinite())
-}
-#[inline(always)]
-pub fn reovim_number_nan(d: f64) -> i32 {
-    i32::from(d.is_nan())
-}
-#[inline(always)]
-pub fn reovim_number_ctz(x: u64) -> i32 {
-    x.trailing_zeros() as i32
-}
-#[inline(always)]
-pub fn reovim_number_popcount(x: u64) -> u32 {
-    x.count_ones()
-}
 /// # Safety
 /// Pointers retain the corresponding pinned C function's readable/writable
 /// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
@@ -477,21 +499,16 @@ pub fn reovim_number_popcount(x: u64) -> u32 {
 pub unsafe fn entry_vim_append_digit_int(value: *mut i32, digit: i32) -> i32 {
     // SAFETY: caller supplies a valid writable `value` pointer.
     unsafe {
-        let x = *value;
-        if x > (i32::MAX.wrapping_sub(digit)) / 10 {
-            0
-        } else {
-            *value = x.wrapping_mul(10).wrapping_add(digit);
-            1
+        match append_digit_int(*value, digit) {
+            Some(next) => {
+                *value = next;
+                1
+            }
+            None => 0,
         }
     }
 }
 pub use entry_vim_append_digit_int as reovim_number_append;
-
-#[inline(always)]
-pub fn reovim_number_trim(x: i64) -> i32 {
-    x.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
-}
 
 /// # Safety
 /// Pointers retain the corresponding pinned C function's readable/writable
@@ -531,6 +548,15 @@ pub unsafe fn entry_xmemscan(p: *const u8, c: std::ffi::c_char, n: usize) -> *mu
 }
 pub use entry_xmemscan as reovim_text_memscan;
 
+#[inline]
+fn replace_byte(bytes: &mut [u8], from: u8, to: u8) {
+    for byte in bytes {
+        if *byte == from {
+            *byte = to;
+        }
+    }
+}
+
 /// # Safety
 /// Pointers retain the corresponding pinned C function's readable/writable
 /// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
@@ -538,11 +564,11 @@ pub use entry_xmemscan as reovim_text_memscan;
 pub unsafe fn entry_memchrsub(p: *mut u8, c: std::ffi::c_char, x: std::ffi::c_char, n: usize) {
     let c = c as u8;
     let x = x as u8;
+    if n == 0 {
+        return;
+    }
     // SAFETY: caller supplies `n` writable bytes at `p`.
     unsafe {
-        if n == 0 {
-            return;
-        }
         // Most API lines contain no byte to replace. Search once to skip them;
         // retain the vectorizable Rust loop for dense matches and short inputs.
         let start = if n < 16 {
@@ -554,12 +580,8 @@ pub unsafe fn entry_memchrsub(p: *mut u8, c: std::ffi::c_char, x: std::ffi::c_ch
             }
             found
         };
-        let length = n - start.offset_from(p) as usize;
-        for byte in std::slice::from_raw_parts_mut(start, length) {
-            if *byte == c {
-                *byte = x;
-            }
-        }
+        let len = n - start.offset_from(p) as usize;
+        replace_byte(core::slice::from_raw_parts_mut(start, len), c, x);
     }
 }
 pub use entry_memchrsub as reovim_text_memsub;
@@ -575,7 +597,6 @@ pub unsafe fn entry_strchrsub(p: *mut u8, c: std::ffi::c_char, x: std::ffi::c_ch
     // SAFETY: the string is writable through its original NUL.
     unsafe { entry_memchrsub(p, c, x, length(p)) }
 }
-pub use entry_strchrsub as reovim_text_strsub;
 
 /// # Safety
 /// Pointers retain the corresponding pinned C function's readable/writable
@@ -605,23 +626,42 @@ pub unsafe fn entry_strcnt(p: *const u8, c: std::ffi::c_char) -> usize {
     // SAFETY: the terminated input has exactly `length(p)` bytes before NUL.
     unsafe { entry_memcnt(p, c, length(p)) }
 }
-pub use entry_strcnt as reovim_text_strcount;
+
+#[inline]
+fn stpncpy_bytes(dst: &mut [u8], src: &[u8]) -> usize {
+    let used = src.len().min(dst.len());
+    dst[..used].copy_from_slice(&src[..used]);
+    dst[used..].fill(0);
+    used
+}
+
+#[inline]
+fn strlcpy_bytes(dst: &mut [u8], src: &[u8]) -> usize {
+    if let Some(limit) = dst.len().checked_sub(1) {
+        let copied = src.len().min(limit);
+        dst[..copied].copy_from_slice(&src[..copied]);
+        dst[copied] = 0;
+    }
+    src.len()
+}
 
 /// # Safety
 /// Pointers retain the corresponding pinned C function's readable/writable
 /// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
 #[inline(always)]
 pub unsafe fn entry_xstpncpy(dst: *mut u8, src: *const u8, n: usize) -> *mut u8 {
+    if n == 0 {
+        return dst;
+    }
     // SAFETY: caller supplies `n` writable bytes at `dst` and disjoint readable `src`.
     unsafe {
-        if n == 0 {
-            return dst;
-        }
         // Source may terminate before n: never construct a slice beyond that object.
         let used = strnlen(src.cast(), n);
-        ptr::copy_nonoverlapping(src, dst, used);
-        ptr::write_bytes(dst.add(used), 0, n - used);
-        dst.add(used)
+        let written = stpncpy_bytes(
+            core::slice::from_raw_parts_mut(dst, n),
+            core::slice::from_raw_parts(src, used),
+        );
+        dst.add(written)
     }
 }
 pub use entry_xstpncpy as reovim_text_stpncpy;
@@ -632,13 +672,11 @@ pub use entry_xstpncpy as reovim_text_stpncpy;
 pub unsafe extern "C" fn entry_xstrlcpy(dst: *mut u8, src: *const u8, n: usize) -> usize {
     // SAFETY: caller supplies `n` writable bytes at `dst` and disjoint NUL-terminated `src`.
     unsafe {
-        let len = length(src);
-        if n > 0 {
-            let copied = len.min(n - 1);
-            ptr::copy_nonoverlapping(src, dst, copied);
-            *dst.add(copied) = 0;
+        let src_bytes = core::slice::from_raw_parts(src, length(src));
+        if n == 0 {
+            return src_bytes.len();
         }
-        len
+        strlcpy_bytes(core::slice::from_raw_parts_mut(dst, n), src_bytes)
     }
 }
 pub use entry_xstrlcpy as reovim_text_strlcpy;
@@ -686,6 +724,28 @@ pub unsafe fn reovim_text_nonprint(out: *mut u8, c: i32, mac: bool, uhex: bool) 
         uhex,
     );
 }
+#[inline]
+fn translate_bytes(c: i32, buf: &mut [u8], table: &[u8], initialized: bool, mac: bool, uhex: bool) {
+    let (c, offset) = if c < 0 {
+        buf[0] = b'~';
+        buf[1] = b'@';
+        (c.wrapping_neg() & 255, 2)
+    } else {
+        (c, 0)
+    };
+    let target = &mut buf[offset..];
+    let printable = (!initialized && (32..=126).contains(&c))
+        || (c > 0 && c <= 255 && table[c as usize] & 0x10 != 0);
+    if printable {
+        target[0] = c as u8;
+        target[1] = 0;
+    } else if c <= 255 {
+        nonprint_bytes(target, c, mac, uhex);
+    } else {
+        hexchar_bytes(target, c);
+    }
+}
+
 /// # Safety
 /// out has eleven writable bytes; table has 256 readable bytes. Output retains
 /// the C static-buffer lifetime. Flags are the original option snapshots.
@@ -704,24 +764,7 @@ pub unsafe fn reovim_text_translate(
             core::slice::from_raw_parts(table, 256),
         )
     };
-    let (c, offset) = if c < 0 {
-        buf[0] = b'~';
-        buf[1] = b'@';
-        (c.wrapping_neg() & 255, 2)
-    } else {
-        (c, 0)
-    };
-    let target = &mut buf[offset..];
-    let printable = (!initialized && (32..=126).contains(&c))
-        || (c > 0 && c <= 255 && tbl[c as usize] & 0x10 != 0);
-    if printable {
-        target[0] = c as u8;
-        target[1] = 0;
-    } else if c <= 255 {
-        nonprint_bytes(target, c, mac, uhex);
-    } else {
-        hexchar_bytes(target, c);
-    }
+    translate_bytes(c, buf, tbl, initialized, mac, uhex);
     out
 }
 /// # Safety
@@ -884,6 +927,21 @@ fn str2nr_bytes(bytes: &[u8], what: i32, strict: bool) -> Option<(i32, usize, u6
     Some((pre, offset, value, negative, overflowed))
 }
 
+#[inline]
+fn clamp_signed_nr(value: u64, negative: bool) -> (i64, u64, bool) {
+    if value > i64::MAX as u64 {
+        if negative {
+            (i64::MIN, value, true)
+        } else {
+            (i64::MAX, i64::MAX as u64, true)
+        }
+    } else if negative {
+        (-(value as i64), value, false)
+    } else {
+        (value as i64, value, false)
+    }
+}
+
 /// # Safety
 /// p satisfies vim_str2nr's terminated/prefix lookahead contract. Optional output
 /// pointers are writable; outputs/overflow retain their original write ordering.
@@ -927,22 +985,11 @@ pub unsafe fn reovim_text_str2nr(
             *len = offset as i32;
         }
         if !nptr.is_null() {
-            if value > i64::MAX as u64 {
-                *nptr = if negative {
-                    i64::MIN
-                } else {
-                    value = i64::MAX as u64;
-                    i64::MAX
-                };
-                if !overflow.is_null() {
-                    *overflow = true;
-                }
-            } else {
-                *nptr = if negative {
-                    -(value as i64)
-                } else {
-                    value as i64
-                };
+            let (signed, clamped, signed_overflow) = clamp_signed_nr(value, negative);
+            *nptr = signed;
+            value = clamped;
+            if signed_overflow && !overflow.is_null() {
+                *overflow = true;
             }
         }
         if !unptr.is_null() {
@@ -951,58 +998,32 @@ pub unsafe fn reovim_text_str2nr(
     }
 }
 
-// Platform `<math.h>` values for `[FP_NORMAL, FP_SUBNORMAL, FP_ZERO, FP_NAN, FP_INFINITE]`.
-#[cfg(target_vendor = "apple")]
-const FP_KINDS: [i32; 5] = [4, 5, 3, 1, 2];
-#[cfg(target_os = "linux")]
-const FP_KINDS: [i32; 5] = [4, 3, 2, 0, 1];
-#[cfg(any(
-    target_os = "freebsd",
-    target_os = "netbsd",
-    target_os = "openbsd",
-    target_os = "dragonfly"
-))]
-const FP_KINDS: [i32; 5] = [4, 8, 16, 2, 1];
-#[cfg(target_os = "windows")]
-const FP_KINDS: [i32; 5] = [-1, -2, 0, 2, 1];
-
-/// # Safety
-/// Retains the corresponding C entry point's pointer, capacity and overlap contract.
-pub unsafe extern "C" fn entry_xfpclassify(d: f64) -> i32 {
-    FP_KINDS[number_class_index(d)]
-}
-
-/// # Safety
-/// Retains the corresponding C entry point's pointer, capacity and overlap contract.
-pub unsafe extern "C" fn entry_xctz(x: u64) -> i32 {
-    reovim_number_ctz(x)
-}
-
 /// # Safety
 /// A nonnegative byte below 128 addresses the native character table.
 pub unsafe fn reovim_text_byte_cells(byte: i32, table: *const u8) -> i32 {
-    unsafe {
-        if byte >= 128 {
-            0
-        } else {
-            i32::from(*table.add(byte as usize) & 7)
-        }
+    if byte >= 128 {
+        return 0;
     }
+    // SAFETY: caller guarantees `0 <= byte < 128` and `table` has at least 128 readable bytes.
+    i32::from(unsafe { *table.add(byte as usize) } & 7)
 }
 /// # Safety
 /// Text is readable through its first nonblank byte or NUL.
 pub unsafe fn reovim_text_white_columns(text: *const u8) -> isize {
+    // SAFETY: `reovim_text_skipwhite` returns a pointer within the same NUL-terminated string.
     unsafe { reovim_text_skipwhite(text).offset_from(text) }
 }
 /// # Safety
 /// Text is NUL terminated.
 pub unsafe fn reovim_text_to_newline(text: *const u8) -> *mut u8 {
+    // SAFETY: caller guarantees `text` is NUL-terminated.
     unsafe { reovim_text_find_nul(text, b'\n' as _) }
 }
 
 /// # Safety
 /// Strings are terminated or readable through maximum bytes, whichever comes first.
 pub unsafe fn reovim_vim_strnicmp(left: *const u8, right: *const u8, maximum: usize) -> i32 {
+    // SAFETY: both inputs are readable up to `maximum` bytes or an earlier NUL terminator.
     unsafe {
         for i in 0..maximum {
             let difference = tolower(*left.add(i) as i32) - tolower(*right.add(i) as i32);
@@ -1018,13 +1039,10 @@ pub unsafe fn reovim_vim_strnicmp(left: *const u8, right: *const u8, maximum: us
 }
 /// # Safety
 /// The source is terminated and the native allocator satisfies ownership.
-pub unsafe fn reovim_save_upper(text: *const u8, length: usize, bounded: bool) -> *mut u8 {
+pub unsafe fn reovim_save_upper(text: *const u8, len: usize, bounded: bool) -> *mut u8 {
+    // SAFETY: `text` is NUL-terminated (or has `len` bytes when `bounded`); `result` is freshly allocated with `size + 1` bytes.
     unsafe {
-        let size = if bounded {
-            length
-        } else {
-            std::ffi::CStr::from_ptr(text.cast()).count_bytes()
-        };
+        let size = if bounded { len } else { length(text) };
         let result = crate::allocation::reovim_xmalloc(size.wrapping_add(1)).cast();
         reovim_text_upper(result, text, size, bounded);
         if !bounded {
@@ -1039,11 +1057,13 @@ pub unsafe extern "C" fn reovim_sort_compare(
     left: *const core::ffi::c_void,
     right: *const core::ffi::c_void,
 ) -> i32 {
+    // SAFETY: `left` and `right` point to live `*const u8` NUL-terminated C string pointers.
     unsafe { strcmp(*left.cast::<*const u8>(), *right.cast::<*const u8>()) }
 }
 /// # Safety
 /// Array has count initialized, writable string slots and owns their allocation.
 pub unsafe fn reovim_sort_strings(strings: *mut *mut u8, count: i32) {
+    // SAFETY: `strings` holds `count` initialized string pointer slots.
     unsafe {
         qsort(
             strings.cast(),
@@ -1067,6 +1087,7 @@ pub unsafe fn reovim_cmp_keyvalue(
     right: *const core::ffi::c_void,
     compare: unsafe extern "C" fn(*const u8, *const u8, usize) -> i32,
 ) -> i32 {
+    // SAFETY: `left` and `right` address valid `KeyValue` records compatible with `compare`.
     unsafe {
         let left = &*left.cast::<KeyValue>();
         let right = &*right.cast::<KeyValue>();
@@ -1080,10 +1101,14 @@ pub unsafe fn reovim_striequal(
     right: *const u8,
     compare: unsafe extern "C" fn(*const u8, *const u8, usize) -> i32,
 ) -> bool {
-    unsafe {
-        left == right
-            || (!left.is_null() && !right.is_null() && compare(left, right, usize::MAX) == 0)
+    if left == right {
+        return true;
     }
+    if left.is_null() || right.is_null() {
+        return false;
+    }
+    // SAFETY: both pointers are non-NULL NUL-terminated strings compatible with `compare`.
+    unsafe { compare(left, right, usize::MAX) == 0 }
 }
 
 pub use entry_xstrlcpy as xstrlcpy;
@@ -1091,17 +1116,19 @@ pub use entry_xstrlcpy as xstrlcpy;
 /// # Safety
 /// Non-NULL pointers are NUL-terminated C strings compared case-insensitively on ASCII bytes.
 pub unsafe fn striequal(left: *const u8, right: *const u8) -> bool {
-    unsafe {
-        left == right
-            || (!left.is_null()
-                && !right.is_null()
-                && reovim_text_ascii_compare(left, right, usize::MAX) == 0)
+    if left == right {
+        return true;
     }
+    if left.is_null() || right.is_null() {
+        return false;
+    }
+    // SAFETY: both pointers are non-NULL NUL-terminated C strings.
+    unsafe { reovim_text_ascii_compare(left, right, usize::MAX) == 0 }
 }
 
 #[cfg(test)]
 mod striequal_tests {
-    use super::striequal;
+    use super::*;
     use core::ptr;
 
     #[test]
@@ -1128,5 +1155,40 @@ mod striequal_tests {
                 c"LC_ALL".as_ptr().cast()
             ));
         }
+    }
+
+    #[test]
+    fn pure_text_helpers_cover_halve_copy_scan_and_clamp() {
+        assert_eq!(scan_offset::<0, false>(b" \t abc"), 3);
+        assert_eq!(hexbyte_pair(b'a', b'F'), 0xaf);
+        assert_eq!(hexbyte_pair(b'g', b'0'), -1);
+
+        let mut buf = *b"a\\ b\\\\c\0";
+        let len = halve_in_place(&mut buf, |tail| {
+            tail.get(1) == Some(&b' ') || tail.get(1) == Some(&b'\\')
+        });
+        assert_eq!(&buf[..len], b"a b\\c");
+
+        let mut out = [0u8; 8];
+        let copy_len = halve_copy(b"a\\ b\\\\c\0", &mut out, |tail| tail.get(1) == Some(&b' '));
+        assert_eq!(&out[..copy_len], b"a b\\\\c");
+
+        assert!(has_nonascii_bytes(b"hello\x80world12345678"));
+        assert!(!has_nonascii_bytes(b"pure ascii string 1234567890"));
+        assert_eq!(append_digit_int(12, 3), Some(123));
+        assert_eq!(append_digit_int(i32::MAX / 10 + 1, 0), None);
+
+        let mut dst = [0xffu8; 6];
+        assert_eq!(stpncpy_bytes(&mut dst, b"hi"), 2);
+        assert_eq!(&dst, b"hi\0\0\0\0");
+        assert_eq!(strlcpy_bytes(&mut dst[..4], b"hello"), 5);
+        assert_eq!(&dst[..4], b"hel\0");
+
+        assert_eq!(
+            clamp_signed_nr(u64::MAX, false),
+            (i64::MAX, i64::MAX as u64, true)
+        );
+        assert_eq!(clamp_signed_nr(u64::MAX, true), (i64::MIN, u64::MAX, true));
+        assert_eq!(clamp_signed_nr(42, true), (-42, 42, false));
     }
 }

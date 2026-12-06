@@ -1,11 +1,12 @@
 //! Recursive logger entry, prefix formatting and lifetime of the output stream.
-use core::ffi::{c_char, c_void};
+use core::ffi::{CStr, c_char, c_void};
 use core::ptr;
 use std::cell::RefCell;
+use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
-use crate::libc_ext::{fclose, fflush, fprintf, fwrite, snprintf};
+use crate::libc_ext::{fclose, fflush, fprintf, fwrite};
 
 static INITIALIZED: AtomicBool = AtomicBool::new(false);
 static MUTEX: Mutex<()> = Mutex::new(());
@@ -38,6 +39,7 @@ pub unsafe fn reovim_log_init(
     state: i32,
     warn: unsafe extern "C" fn(*const c_char, i32),
 ) {
+    // SAFETY: caller supplies the startup log path buffer and warning callback.
     unsafe { crate::upcalls::reovim_upcall_l0_log_path_init(path, size, state, warn) };
     INITIALIZED.store(true, Ordering::Release);
 }
@@ -72,6 +74,7 @@ pub unsafe fn reovim_logmsg(
     min_level: i32,
     in_cleanup: bool,
 ) -> bool {
+    // SAFETY: `record`, `streams`, and `skipped` follow the active editor's logging ABI contract.
     unsafe {
         if !INITIALIZED.load(Ordering::Acquire) {
             *skipped = (*skipped).wrapping_add(1);
@@ -122,38 +125,101 @@ pub unsafe fn reovim_logmsg(
 type Identity = unsafe extern "C" fn(*mut u8, usize, *mut *const u8, *mut *const u8);
 static INSTANCE: Mutex<[u8; 32]> = Mutex::new([0; 32]);
 
+fn write_fixed_cstr(dst: &mut [u8; 32], parts: &[&[u8]]) {
+    *dst = [0; 32];
+    let mut pos = 0usize;
+    let limit = dst.len() - 1;
+    for part in parts {
+        let take = part.len().min(limit - pos);
+        dst[pos..pos + take].copy_from_slice(&part[..take]);
+        pos += take;
+    }
+}
+
+fn format_instance_name(ui: bool, parent: &[u8], server: &[u8], pid: i64) -> [u8; 32] {
+    let mut out = [0u8; 32];
+    if !parent.is_empty() {
+        let prefix: &[u8] = if ui { b"ui/c/" } else { b"c/" };
+        write_fixed_cstr(&mut out, &[prefix, parent]);
+    } else if !server.is_empty() {
+        let prefix: &[u8] = if ui { b"ui/" } else { b"" };
+        write_fixed_cstr(&mut out, &[prefix, server]);
+    } else {
+        let prefix = if ui { "ui" } else { "?" };
+        let formatted = format!("{prefix}.{pid:<5}");
+        write_fixed_cstr(&mut out, &[formatted.as_bytes()]);
+    }
+    out
+}
+
+fn level_tag(level: i32) -> Option<&'static [u8]> {
+    match level {
+        1 => Some(b"DBG"),
+        2 => Some(b"INF"),
+        3 => Some(b"WRN"),
+        4 => Some(b"ERR"),
+        _ => None,
+    }
+}
+
+fn format_log_header(
+    level: &[u8],
+    timestamp: &[u8],
+    millis: i32,
+    name: &[u8],
+    context: Option<&[u8]>,
+    function: Option<&[u8]>,
+    line: i32,
+) -> Vec<u8> {
+    let mut out = Vec::with_capacity(96);
+    out.extend_from_slice(level);
+    out.push(b' ');
+    out.extend_from_slice(timestamp);
+    let _ = write!(out, ".{millis:03} ");
+    out.extend_from_slice(name);
+    if name.len() < 10 {
+        out.extend(core::iter::repeat_n(b' ', 10 - name.len()));
+    }
+    out.push(b' ');
+    match function {
+        Some(func) if line != -1 => {
+            if let Some(ctx) = context {
+                out.extend_from_slice(ctx);
+            }
+            out.extend_from_slice(func);
+            let _ = write!(out, ":{line}: ");
+        }
+        _ => {
+            out.extend_from_slice(context.unwrap_or(b"?:"));
+        }
+    }
+    out
+}
+
 unsafe fn instance_name(
     ui: bool,
     scratch: *mut u8,
     capacity: usize,
     identity: Identity,
 ) -> [u8; 32] {
-    let mut name = *INSTANCE.lock().unwrap_or_else(|e| e.into_inner());
-    if !ui && !matches!(name[0], 0 | b'?') {
-        return name;
+    let cached = *INSTANCE.lock().unwrap_or_else(|e| e.into_inner());
+    if !ui && !matches!(cached[0], 0 | b'?') {
+        return cached;
     }
     let mut parent = ptr::null();
     let mut server = ptr::null();
-    unsafe {
+    // SAFETY: `identity` populates `parent` and `server` with valid NUL-terminated C strings using `scratch[..capacity]`.
+    let name = unsafe {
         identity(scratch, capacity, &mut parent, &mut server);
-        let dst = name.as_mut_ptr();
-        if *parent != 0 {
-            let fmt = if ui { c"ui/c/%s" } else { c"c/%s" };
-            snprintf(dst, name.len(), fmt.as_ptr().cast(), parent);
-        } else if *server != 0 {
-            let fmt = if ui { c"ui/%s" } else { c"%s" };
-            snprintf(dst, name.len(), fmt.as_ptr().cast(), server);
+        let parent_bytes = CStr::from_ptr(parent.cast()).to_bytes();
+        let server_bytes = CStr::from_ptr(server.cast()).to_bytes();
+        let pid = if parent_bytes.is_empty() && server_bytes.is_empty() {
+            crate::upcalls::reovim_upcall_l0_os_get_pid()
         } else {
-            let prefix = if ui { c"ui" } else { c"?" };
-            snprintf(
-                dst,
-                name.len(),
-                c"%s.%-5lld".as_ptr().cast(),
-                prefix.as_ptr(),
-                crate::upcalls::reovim_upcall_l0_os_get_pid(),
-            );
-        }
-    }
+            0
+        };
+        format_instance_name(ui, parent_bytes, server_bytes, pid)
+    };
     *INSTANCE.lock().unwrap_or_else(|e| e.into_inner()) = name;
     name
 }
@@ -175,6 +241,7 @@ pub unsafe fn reovim_log_write_record(
     output: &Output,
     payload: unsafe extern "C" fn(*mut c_void, *const Record) -> i32,
 ) -> bool {
+    // SAFETY: `stream`, `record`, `output`, and `payload` satisfy the active logging ABI contract.
     unsafe { write_record(stream, record, output, || payload(stream, record)) }
 }
 
@@ -204,6 +271,7 @@ pub unsafe fn reovim_log_notice(
         format: format.as_ptr().cast(),
         args: ptr::null_mut(),
     };
+    // SAFETY: `stream`, `function`, `cause`, `path`, and `output` are valid for the duration of `write_record`.
     unsafe {
         write_record(stream, &record, output, || {
             fprintf(stream, record.format, cause, path)
@@ -217,13 +285,10 @@ unsafe fn write_record(
     output: &Output,
     payload: impl FnOnce() -> i32,
 ) -> bool {
-    let level = match record.level {
-        1 => c"DBG",
-        2 => c"INF",
-        3 => c"WRN",
-        4 => c"ERR",
-        _ => return false,
+    let Some(level) = level_tag(record.level) else {
+        return false;
     };
+    // SAFETY: `stream`, `record` C strings, and `output` callbacks are valid for this log write.
     unsafe {
         let mut timestamp = [0_u8; 20];
         let mut millis = 0;
@@ -231,40 +296,25 @@ unsafe fn write_record(
             return false;
         }
         let name = instance_name(output.ui, output.scratch, output.capacity, output.identity);
-        let rv = if record.line == -1 || record.function.is_null() {
-            let context = if record.context.is_null() {
-                c"?:".as_ptr().cast()
-            } else {
-                record.context
-            };
-            fprintf(
-                stream,
-                c"%s %s.%03d %-10s %s".as_ptr().cast(),
-                level.as_ptr(),
-                timestamp.as_ptr(),
-                millis,
-                name.as_ptr(),
-                context,
-            )
-        } else {
-            let context = if record.context.is_null() {
-                c"".as_ptr().cast()
-            } else {
-                record.context
-            };
-            fprintf(
-                stream,
-                c"%s %s.%03d %-10s %s%s:%d: ".as_ptr().cast(),
-                level.as_ptr(),
-                timestamp.as_ptr(),
-                millis,
-                name.as_ptr(),
-                context,
-                record.function,
-                record.line,
-            )
-        };
-        if rv < 0 || payload() < 0 {
+        let ts_len = timestamp
+            .iter()
+            .position(|&b| b == 0)
+            .unwrap_or(timestamp.len());
+        let name_len = name.iter().position(|&b| b == 0).unwrap_or(name.len());
+        let context =
+            (!record.context.is_null()).then(|| CStr::from_ptr(record.context.cast()).to_bytes());
+        let function =
+            (!record.function.is_null()).then(|| CStr::from_ptr(record.function.cast()).to_bytes());
+        let header = format_log_header(
+            level,
+            &timestamp[..ts_len],
+            millis,
+            &name[..name_len],
+            context,
+            function,
+            record.line,
+        );
+        if fwrite(header.as_ptr().cast(), 1, header.len(), stream) < header.len() || payload() < 0 {
             return false;
         }
         if record.newline {
@@ -322,5 +372,44 @@ mod tests {
         };
         assert_eq!(len, 8);
         assert_eq!(&buf, b"nvim\0");
+    }
+
+    #[test]
+    fn instance_name_and_log_header_formatting() {
+        fn cstr_bytes(buf: &[u8; 32]) -> &[u8] {
+            &buf[..buf.iter().position(|&b| b == 0).unwrap()]
+        }
+        assert_eq!(
+            cstr_bytes(&format_instance_name(false, b"nvim.1", b"", 42)),
+            b"c/nvim.1"
+        );
+        assert_eq!(
+            cstr_bytes(&format_instance_name(true, b"nvim.1", b"", 42)),
+            b"ui/c/nvim.1"
+        );
+        assert_eq!(
+            cstr_bytes(&format_instance_name(false, b"", b"srv", 42)),
+            b"srv"
+        );
+        assert_eq!(
+            cstr_bytes(&format_instance_name(false, b"", b"", 42)),
+            b"?.42   "
+        );
+        assert_eq!(
+            format_log_header(
+                b"INF",
+                b"2026-12-06T09:00:00",
+                7,
+                b"srv",
+                Some(b"ctx:"),
+                Some(b"main"),
+                12,
+            ),
+            b"INF 2026-12-06T09:00:00.007 srv        ctx:main:12: "
+        );
+        assert_eq!(
+            format_log_header(b"ERR", b"2026-12-06T09:00:00", 123, b"srv", None, None, -1),
+            b"ERR 2026-12-06T09:00:00.123 srv        ?:"
+        );
     }
 }

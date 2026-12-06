@@ -1,19 +1,20 @@
 //! Key notation parsing and encoding borrow the pinned C key tables.
 use crate::{garray, grapheme, text, text_unicode, unicode, utf8};
 use core::{ffi::c_void, ptr};
+
 #[repr(C)]
 pub struct Modifier {
     mask: u16,
     flag: u16,
     name: u8,
 }
-#[repr(C)]
+
 pub struct Name {
     key: i32,
     alt: bool,
-    data: *const u8,
-    len: usize,
+    name: &'static [u8],
 }
+
 #[repr(C)]
 pub struct Mouse {
     code: i32,
@@ -21,27 +22,55 @@ pub struct Mouse {
     click: bool,
     drag: bool,
 }
+
 #[inline]
 fn termcap(a: u8, b: u8) -> i32 {
     -(a as i32 + ((b as i32) << 8))
 }
+
 #[inline]
 fn cap0(key: i32) -> u8 {
     key.wrapping_neg() as u8
 }
+
 #[inline]
 fn cap1(key: i32) -> u8 {
     (key.wrapping_neg() as u32 >> 8) as u8
 }
+
 #[inline]
 fn ident(c: u8) -> bool {
     c.is_ascii_alphanumeric() || c == b'_'
 }
+
 #[inline]
 fn key(n: usize) -> i32 {
     retired::host::keys_slice()[n]
 }
-fn name_to_mod_mask(c: i32) -> i32 {
+
+#[inline]
+fn ascii_prefix_slice(bytes: &[u8], word: &[u8]) -> bool {
+    bytes.len() >= word.len() && bytes[..word.len()].eq_ignore_ascii_case(word)
+}
+
+/// Safe decimal formatting of a non-negative `i32` into `dst`, returning bytes written.
+pub fn format_decimal(mut n: i32, dst: &mut [u8]) -> usize {
+    let mut buf = [0u8; 10];
+    let mut first = buf.len();
+    loop {
+        first -= 1;
+        buf[first] = b'0' + (n % 10) as u8;
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    let len = buf.len() - first;
+    dst[..len].copy_from_slice(&buf[first..]);
+    len
+}
+
+pub fn name_to_mod_mask(c: i32) -> i32 {
     let c = if (97..=122).contains(&c) { c - 32 } else { c };
     for m in retired::host::modifiers_slice() {
         if m.mask == 0 {
@@ -53,9 +82,8 @@ fn name_to_mod_mask(c: i32) -> i32 {
     }
     0
 }
-unsafe fn simplify_key(c: i32, mods: *mut i32) -> i32 {
-    // SAFETY: caller provides a valid writable `mods` pointer.
-    let mods = unsafe { &mut *mods };
+
+pub fn simplify_key_safe(c: i32, mods: &mut i32) -> i32 {
     if *mods & 6 == 0 {
         return c;
     }
@@ -74,7 +102,8 @@ unsafe fn simplify_key(c: i32, mods: *mut i32) -> i32 {
     }
     c
 }
-fn handle_x_keys(c: i32) -> i32 {
+
+pub fn handle_x_keys(c: i32) -> i32 {
     for pair in retired::host::xkeys_slice() {
         if pair[0] == c {
             return pair[1];
@@ -82,37 +111,35 @@ fn handle_x_keys(c: i32) -> i32 {
     }
     c
 }
-unsafe fn extract_modifiers(mut c: i32, mods: *mut i32, simplify: bool, did: *mut bool) -> i32 {
-    // SAFETY: `mods` is a valid writable pointer; `did` is null or writable.
-    unsafe {
-        let mut m = *mods;
-        let alpha = (65..=90).contains(&c) || (97..=122).contains(&c);
-        if m & 2 != 0 && alpha {
-            if (97..=122).contains(&c) {
-                c -= 32;
-            }
-            if m & 4 == 0 {
-                m &= !2;
-            }
-        }
-        if m & 4 != 0 && alpha && (97..=122).contains(&c) {
+
+pub fn extract_modifiers_safe(mut c: i32, mods: &mut i32, simplify: bool) -> (i32, bool) {
+    let mut m = *mods;
+    let mut did_simplify = false;
+    let alpha = (65..=90).contains(&c) || (97..=122).contains(&c);
+    if m & 2 != 0 && alpha {
+        if (97..=122).contains(&c) {
             c -= 32;
         }
-        if simplify && m & 4 != 0 && ((63..=95).contains(&c) || alpha) {
-            c ^= 0x40;
-            m &= !4;
-            if c == 0 {
-                c = key(1);
-            }
-            if !did.is_null() {
-                *did = true;
-            }
+        if m & 4 == 0 {
+            m &= !2;
         }
-        *mods = m;
-        c
     }
+    if m & 4 != 0 && alpha && (97..=122).contains(&c) {
+        c -= 32;
+    }
+    if simplify && m & 4 != 0 && ((63..=95).contains(&c) || alpha) {
+        c ^= 0x40;
+        m &= !4;
+        if c == 0 {
+            c = key(1);
+        }
+        did_simplify = true;
+    }
+    *mods = m;
+    (c, did_simplify)
 }
-fn find_special_key_in_table(c: i32) -> i32 {
+
+pub fn find_special_key_in_table(c: i32) -> i32 {
     for (i, row) in retired::host::names_slice().iter().enumerate() {
         if row.key == c && !row.alt {
             return i as i32;
@@ -120,144 +147,143 @@ fn find_special_key_in_table(c: i32) -> i32 {
     }
     -1
 }
-unsafe fn get_special_key_code(name: *const u8) -> i32 {
-    // SAFETY: `name` is a readable NUL-terminated string.
-    unsafe {
-        if *name == b't' && *name.add(1) == b'_' && *name.add(2) != 0 && *name.add(3) != 0 {
-            return termcap(*name.add(2), *name.add(3));
-        }
-        let mut end = name;
-        while ident(*end) {
-            end = end.add(1);
-        }
-        let index = retired::host::hash(name, end.offset_from(name) as usize);
-        if index < 0 {
-            0
-        } else {
-            retired::host::names_slice()[index as usize].key
-        }
+
+pub fn get_special_key_code_slice(name: &[u8]) -> i32 {
+    if name.len() >= 4 && name[0] == b't' && name[1] == b'_' && name[2] != 0 && name[3] != 0 {
+        return termcap(name[2], name[3]);
+    }
+    let end = name.iter().take_while(|&&b| ident(b)).count();
+    match retired::host::lookup_key_name(&name[..end]) {
+        Some(index) => retired::host::names_slice()[index].key,
+        None => 0,
     }
 }
-unsafe fn get_mouse_button(c: i32, click: *mut bool, drag: *mut bool) -> i32 {
+
+pub fn get_mouse_button_safe(c: i32) -> Option<(i32, bool, bool)> {
     for row in retired::host::mice_slice() {
         if row.code == 0 {
             break;
         }
         if row.code == c {
-            // SAFETY: caller provides valid writable `click` and `drag` output pointers.
-            unsafe {
-                *click = row.click;
-                *drag = row.drag;
-            }
-            return row.button;
+            return Some((row.button, row.click, row.drag));
         }
     }
-    0
+    None
 }
-unsafe fn special_to_buf(c: i32, mods: i32, escape: bool, dest: *mut u8) -> u32 {
-    unsafe {
-        let mut n = 0usize;
-        if mods != 0 {
-            *dest = 128;
-            *dest.add(1) = 252;
-            *dest.add(2) = mods as u8;
-            n = 3;
+
+pub fn special_to_buf_slice(c: i32, mods: i32, escape: bool, dest: &mut [u8]) -> usize {
+    let mut n = 0usize;
+    if mods != 0 {
+        dest[0] = 128;
+        dest[1] = 252;
+        dest[2] = mods as u8;
+        n = 3;
+    }
+    if c < 0 {
+        dest[n] = 128;
+        dest[n + 1] = cap0(c);
+        dest[n + 2] = cap1(c);
+        n += 3;
+    } else if escape {
+        n += text_unicode::add_keychar_into(c, &mut dest[n..], 128, 254, 88);
+    } else {
+        n += unicode::char2bytes_slice(c, &mut dest[n..]);
+    }
+    n
+}
+
+pub fn format_special_key_name(
+    mut c: i32,
+    mut mods: i32,
+    out: &mut [u8; 33],
+    is_print: impl Fn(i32) -> bool,
+    write_transchar: impl FnOnce(i32, &mut [u8]) -> usize,
+) -> usize {
+    out[0] = b'<';
+    let mut n = 1usize;
+    if c < 0 && cap0(c) == 242 {
+        c = cap1(c) as i32;
+    }
+    if c < 0 {
+        for chunk in retired::host::modifier_keys_slice().as_chunks::<5>().0 {
+            if chunk[0] == 0 {
+                break;
+            }
+            if cap0(c) == chunk[1] && cap1(c) == chunk[2] {
+                mods |= chunk[0] as i32;
+                c = termcap(chunk[3], chunk[4]);
+                break;
+            }
         }
+    }
+    let mut index = find_special_key_in_table(c);
+    if c > 0 && c < 128 {
+        if index < 0 && (!is_print(c) || c & 0x7f == 32) && c & 0x80 != 0 {
+            c &= 0x7f;
+            mods |= 8;
+            index = find_special_key_in_table(c);
+        }
+        if index < 0 && !is_print(c) && c < 32 {
+            c += 64;
+            mods |= 4;
+        }
+    }
+    for m in retired::host::modifiers_slice() {
+        if m.name == b'A' {
+            break;
+        }
+        if mods & m.mask as i32 == m.flag as i32 {
+            out[n] = m.name;
+            out[n + 1] = b'-';
+            n += 2;
+        }
+    }
+    if index < 0 {
         if c < 0 {
-            *dest.add(n) = 128;
-            *dest.add(n + 1) = cap0(c);
-            *dest.add(n + 2) = cap1(c);
-            n += 3;
-        } else if escape {
-            n = text_unicode::reovim_text_add_keychar(c, dest.add(n), 128, 254, 88)
-                .offset_from(dest) as usize;
+            out[n] = b't';
+            out[n + 1] = b'_';
+            out[n + 2] = cap0(c);
+            out[n + 3] = cap1(c);
+            n += 4;
+        } else if c < 128 && is_print(c) {
+            out[n] = c as u8;
+            n += 1;
+        } else if c >= 128 {
+            n += unicode::char2bytes_slice(c, &mut out[n..]);
         } else {
-            n += unicode::reovim_utf_char2bytes(c, dest.add(n)) as usize;
+            n += write_transchar(c, &mut out[n..]);
         }
-        n as u32
+    } else {
+        let row = &retired::host::names_slice()[index as usize];
+        if row.name.len() + n + 2 <= 32 {
+            out[n..n + row.name.len()].copy_from_slice(row.name);
+            n += row.name.len();
+        }
     }
+    out[n] = b'>';
+    out[n + 1] = 0;
+    n + 1
 }
-unsafe fn get_special_key_name(mut c: i32, mut mods: i32) -> *mut u8 {
-    unsafe {
-        let out = retired::host::output();
-        *out = b'<';
-        let mut n = 1usize;
-        if c < 0 && cap0(c) == 242 {
-            c = cap1(c) as i32;
+
+/// Parse modifier letters between `<` and the final `-` into a modifier bitmask.
+fn parse_mod_prefix(prefix: &[u8]) -> Option<i32> {
+    let mut mods = 0;
+    for &b in prefix {
+        if b != b'-' {
+            let bit = name_to_mod_mask(b as i32);
+            if bit == 0 {
+                return None;
+            }
+            mods |= bit;
         }
-        if c < 0 {
-            let mut m = retired::host::modifier_keys();
-            while *m != 0 {
-                if cap0(c) == *m.add(1) && cap1(c) == *m.add(2) {
-                    mods |= *m as i32;
-                    c = termcap(*m.add(3), *m.add(4));
-                    break;
-                }
-                m = m.add(5);
-            }
-        }
-        let mut index = find_special_key_in_table(c);
-        if c > 0 && c < 128 {
-            if index < 0 && (!retired::host::print(c) || c & 0x7f == 32) && c & 0x80 != 0 {
-                c &= 0x7f;
-                mods |= 8;
-                index = find_special_key_in_table(c);
-            }
-            if index < 0 && !retired::host::print(c) && c < 32 {
-                c += 64;
-                mods |= 4;
-            }
-        }
-        let mut m = retired::host::modifiers();
-        while (*m).name != b'A' {
-            if mods & (*m).mask as i32 == (*m).flag as i32 {
-                *out.add(n) = (*m).name;
-                *out.add(n + 1) = b'-';
-                n += 2;
-            }
-            m = m.add(1);
-        }
-        if index < 0 {
-            if c < 0 {
-                *out.add(n) = b't';
-                *out.add(n + 1) = b'_';
-                *out.add(n + 2) = cap0(c);
-                *out.add(n + 3) = cap1(c);
-                n += 4;
-            } else if c < 128 && retired::host::print(c) {
-                *out.add(n) = c as u8;
-                n += 1;
-            } else if c >= 128 {
-                n += unicode::reovim_utf_char2bytes(c, out.add(n)) as usize;
-            } else {
-                let text = retired::host::transchar(c);
-                let len = garray::string_len(text);
-                ptr::copy_nonoverlapping(text, out.add(n), len);
-                n += len;
-            }
-        } else {
-            let row = &*retired::host::names().add(index as usize);
-            if row.len + n + 2 <= 32 {
-                ptr::copy_nonoverlapping(row.data, out.add(n), row.len + 1);
-                n += row.len;
-            }
-        }
-        *out.add(n) = b'>';
-        *out.add(n + 1) = 0;
-        out
     }
+    Some(mods)
 }
-#[inline]
-unsafe fn ascii_prefix(p: *const u8, word: &[u8]) -> bool {
-    unsafe {
-        word.iter()
-            .enumerate()
-            .all(|(i, c)| (*p.add(i)).eq_ignore_ascii_case(c))
-    }
-}
+
 unsafe fn number(p: *const u8, out: *mut u64) -> i32 {
+    let mut len = 0;
+    // SAFETY: `p` is readable through the digits/terminator; `out` is null or writable.
     unsafe {
-        let mut len = 0;
         text::reovim_text_str2nr(
             p,
             ptr::null_mut(),
@@ -269,103 +295,210 @@ unsafe fn number(p: *const u8, out: *mut u64) -> i32 {
             true,
             ptr::null_mut(),
         );
-        len
+    }
+    len
+}
+
+/// # Safety
+/// The borrowed table and arguments obey the corresponding pinned C contract.
+pub unsafe fn reovim_name_to_mod_mask(c: i32) -> i32 {
+    name_to_mod_mask(c)
+}
+
+/// # Safety
+/// `mods` is a valid writable pointer.
+pub unsafe fn reovim_simplify_key(c: i32, mods: *mut i32) -> i32 {
+    // SAFETY: caller provides a valid writable `mods` pointer.
+    simplify_key_safe(c, unsafe { &mut *mods })
+}
+
+/// # Safety
+/// The borrowed table and arguments obey the corresponding pinned C contract.
+pub unsafe fn reovim_handle_x_keys(c: i32) -> i32 {
+    handle_x_keys(c)
+}
+
+/// # Safety
+/// `mods` is a valid writable pointer; `did` is null or writable.
+pub unsafe fn reovim_extract_modifiers(
+    c: i32,
+    mods: *mut i32,
+    simplify: bool,
+    did: *mut bool,
+) -> i32 {
+    // SAFETY: `mods` is a valid writable pointer; `did` is null or writable.
+    unsafe {
+        let (out, simplified) = extract_modifiers_safe(c, &mut *mods, simplify);
+        if simplified && !did.is_null() {
+            *did = true;
+        }
+        out
     }
 }
-unsafe fn find_special_key(
+
+/// # Safety
+/// The borrowed table and arguments obey the corresponding pinned C contract.
+pub unsafe fn reovim_find_special_key_in_table(c: i32) -> i32 {
+    find_special_key_in_table(c)
+}
+
+/// # Safety
+/// `name` is a readable NUL-terminated string.
+pub unsafe fn reovim_get_special_key_code(name: *const u8) -> i32 {
+    // SAFETY: `name` is NUL-terminated; scanning stops at NUL or after 20 bytes.
+    let bytes = unsafe {
+        let mut len = 0usize;
+        while *name.add(len) != 0 && (len < 4 || ident(*name.add(len))) && len < 20 {
+            len += 1;
+        }
+        core::slice::from_raw_parts(name, len)
+    };
+    get_special_key_code_slice(bytes)
+}
+
+/// # Safety
+/// `click` and `drag` are valid writable pointers when a matching mouse code is found.
+pub unsafe fn reovim_get_mouse_button(c: i32, click: *mut bool, drag: *mut bool) -> i32 {
+    let Some((button, is_click, is_drag)) = get_mouse_button_safe(c) else {
+        return 0;
+    };
+    // SAFETY: caller provides valid writable `click` and `drag` output pointers.
+    unsafe {
+        *click = is_click;
+        *drag = is_drag;
+    }
+    button
+}
+
+/// # Safety
+/// `dst` has room for the encoded key sequence (at most 21 bytes).
+pub unsafe fn reovim_special_to_buf(c: i32, mods: i32, escape: bool, dst: *mut u8) -> u32 {
+    let mut buf = [0u8; 24];
+    let n = special_to_buf_slice(c, mods, escape, &mut buf);
+    // SAFETY: caller supplies at least `n` writable bytes at `dst`.
+    unsafe {
+        core::slice::from_raw_parts_mut(dst, n).copy_from_slice(&buf[..n]);
+    }
+    n as u32
+}
+
+/// # Safety
+/// Returns a pointer to thread-local static storage valid until the next call on this thread.
+pub unsafe fn reovim_get_special_key_name(c: i32, mods: i32) -> *mut u8 {
+    let out = retired::host::output();
+    // SAFETY: `out` points to this thread's 33-byte `KEY_OUTPUT` buffer; host callbacks obey their contracts.
+    unsafe {
+        let buf = &mut *out.cast::<[u8; 33]>();
+        format_special_key_name(
+            c,
+            mods,
+            buf,
+            |ch| retired::host::print(ch),
+            |ch, dst| {
+                let text = retired::host::transchar(ch);
+                let len = garray::string_len(text);
+                dst[..len].copy_from_slice(core::slice::from_raw_parts(text, len));
+                len
+            },
+        );
+    }
+    out
+}
+
+/// # Safety
+/// `*srcp` is readable for `len` bytes; `srcp`, `modp` are writable; `did` is null or writable.
+pub unsafe fn reovim_find_special_key(
     srcp: *mut *const u8,
     len: usize,
     modp: *mut i32,
     flags: i32,
     did: *mut bool,
 ) -> i32 {
+    // SAFETY: `*srcp` is readable for `len` bytes; output pointers obey the pinned C contract.
     unsafe {
         if len == 0 || **srcp != b'<' {
             return 0;
         }
-        let end = (*srcp).add(len - 1);
-        let mut src = *srcp;
-        if *src.add(1) == b'*' {
-            src = src.add(1);
-        }
+        let base = *srcp;
+        let bytes = core::slice::from_raw_parts(base, len);
+        let end = len - 1;
+        let src_off = usize::from(len > 1 && bytes[1] == b'*');
         let in_string = flags & 4 != 0;
-        let mut dash = src;
-        let mut p = src.add(1);
-        while p <= end && (*p == b'-' || ident(*p)) {
-            if *p == b'-' {
+        let mut dash = src_off;
+        let mut p = src_off + 1;
+        while p <= end && (bytes[p] == b'-' || ident(bytes[p])) {
+            if bytes[p] == b'-' {
                 dash = p;
                 if p < end {
                     let n = grapheme::reovim_utfc_ptr2len_len(
-                        p.add(1),
-                        end.offset_from(p) as i32 + 1,
+                        base.add(p + 1),
+                        (end - p) as i32 + 1,
                         retired::host::compose_fn(),
-                    ) as isize;
-                    if end.offset_from(p) > n
-                        && !(in_string && *p.add(1) == b'"')
-                        && *p.offset(n + 1) == b'>'
+                    ) as usize;
+                    if end - p > n
+                        && !(in_string && bytes[p + 1] == b'"')
+                        && bytes[p + n + 1] == b'>'
                     {
-                        p = p.offset(n);
-                    } else if end.offset_from(p) > 2
+                        p += n;
+                    } else if end - p > 2
                         && in_string
-                        && *p.add(1) == b'\\'
-                        && *p.add(2) == b'"'
-                        && *p.add(3) == b'>'
+                        && bytes[p + 1] == b'\\'
+                        && bytes[p + 2] == b'"'
+                        && bytes[p + 3] == b'>'
                     {
-                        p = p.add(2);
+                        p += 2;
                     }
                 }
             }
-            if end.offset_from(p) > 3 && *p == b't' && *p.add(1) == b'_' {
-                p = p.add(3);
-            } else if end.offset_from(p) > 4 && ascii_prefix(p, b"char-") {
-                let n = number(p.add(5), ptr::null_mut());
+            if end - p > 3 && bytes[p] == b't' && bytes[p + 1] == b'_' {
+                p += 3;
+            } else if end - p > 4 && ascii_prefix_slice(&bytes[p..], b"char-") {
+                let n = number(base.add(p + 5), ptr::null_mut());
                 if n == 0 {
                     retired::host::message(c"E474: Invalid argument".as_ptr().cast());
                     return 0;
                 }
-                p = p.add(n as usize + 5);
+                p += n as usize + 5;
                 break;
             }
-            p = p.add(1);
+            p += 1;
         }
-        if p > end || *p != b'>' {
+        if p > end || bytes[p] != b'>' {
             return 0;
         }
-        let after = p.add(1);
-        let mut mods = 0;
-        p = src.add(1);
-        while p < dash {
-            if *p != b'-' {
-                let bit = name_to_mod_mask(*p as i32);
-                if bit == 0 {
-                    return 0;
-                }
-                mods |= bit;
-            }
-            p = p.add(1);
-        }
+        let after = p + 1;
+        let Some(mut mods) = parse_mod_prefix(&bytes[src_off + 1..dash]) else {
+            return 0;
+        };
         let mut c;
-        if ascii_prefix(dash.add(1), b"char-") && (*dash.add(6)).is_ascii_digit() {
+        if dash + 6 <= len
+            && ascii_prefix_slice(&bytes[dash + 1..], b"char-")
+            && bytes.get(dash + 6).is_some_and(u8::is_ascii_digit)
+        {
             let mut n = 0;
-            if number(dash.add(6), &mut n) == 0 {
+            if number(base.add(dash + 6), &mut n) == 0 {
                 retired::host::message(c"E474: Invalid argument".as_ptr().cast());
                 return 0;
             }
             c = n as i32;
         } else {
-            let (off, n) = if in_string && *dash.add(1) == b'\\' && *dash.add(2) == b'"' {
-                (2, 2)
+            let (off, n) = if in_string
+                && dash + 2 < len
+                && bytes[dash + 1] == b'\\'
+                && bytes[dash + 2] == b'"'
+            {
+                (2usize, 2usize)
             } else {
                 (
-                    1,
-                    grapheme::reovim_utfc_ptr2len(dash.add(1), retired::host::compose_fn())
+                    1usize,
+                    grapheme::reovim_utfc_ptr2len(base.add(dash + 1), retired::host::compose_fn())
                         as usize,
                 )
             };
-            if mods != 0 && *dash.add(n + 1) == b'>' {
-                c = utf8::reovim_utf_ptr2char(dash.add(off));
+            if mods != 0 && dash + n + 1 < len && bytes[dash + n + 1] == b'>' {
+                c = utf8::reovim_utf_ptr2char(base.add(dash + off));
             } else {
-                c = get_special_key_code(dash.add(off));
+                c = get_special_key_code_slice(&bytes[dash + off..]);
                 if flags & 2 == 0 {
                     c = handle_x_keys(c);
                 }
@@ -374,7 +507,7 @@ unsafe fn find_special_key(
         if c == 0 {
             return 0;
         }
-        c = simplify_key(c, &mut mods);
+        c = simplify_key_safe(c, &mut mods);
         if flags & 1 == 0 {
             if c == key(2) {
                 c = 8;
@@ -383,14 +516,21 @@ unsafe fn find_special_key(
             }
         }
         if c >= 0 {
-            c = extract_modifiers(c, &mut mods, flags & 8 != 0, did);
+            let (new_c, simplified) = extract_modifiers_safe(c, &mut mods, flags & 8 != 0);
+            c = new_c;
+            if simplified && !did.is_null() {
+                *did = true;
+            }
         }
         *modp = mods;
-        *srcp = after;
+        *srcp = base.add(after);
         c
     }
 }
-unsafe fn trans_special(
+
+/// # Safety
+/// `*srcp` is readable for `len` bytes; `dst` has room for the encoded key sequence.
+pub unsafe fn reovim_trans_special(
     srcp: *mut *const u8,
     len: usize,
     dst: *mut u8,
@@ -398,33 +538,18 @@ unsafe fn trans_special(
     escape: bool,
     did: *mut bool,
 ) -> u32 {
+    let mut mods = 0;
+    // SAFETY: caller upholds `find_special_key` and `special_to_buf` pointer contracts.
     unsafe {
-        let mut mods = 0;
-        let c = find_special_key(srcp, len, &mut mods, flags, did);
+        let c = reovim_find_special_key(srcp, len, &mut mods, flags, did);
         if c == 0 {
             0
         } else {
-            special_to_buf(c, mods, escape, dst)
+            reovim_special_to_buf(c, mods, escape, dst)
         }
     }
 }
-unsafe fn decimal(mut n: i32, dst: *mut u8) -> usize {
-    unsafe {
-        let mut buf = [0u8; 10];
-        let mut first = buf.len();
-        loop {
-            first -= 1;
-            buf[first] = b'0' + (n % 10) as u8;
-            n /= 10;
-            if n == 0 {
-                break;
-            }
-        }
-        let len = buf.len() - first;
-        ptr::copy_nonoverlapping(buf.as_ptr().add(first), dst, len);
-        len
-    }
-}
+
 #[allow(clippy::too_many_arguments)]
 unsafe fn replace_termcodes_inner<const BULK: bool>(
     from: *const u8,
@@ -435,28 +560,34 @@ unsafe fn replace_termcodes_inner<const BULK: bool>(
     did: *mut bool,
     cpo: *const u8,
 ) -> *mut u8 {
+    // SAFETY: `from` is readable for `len` bytes, `cpo` is NUL-terminated, and `bufp` is writable.
     unsafe {
         let cpo_len = garray::string_len(cpo);
         let backslash = !core::slice::from_raw_parts(cpo, cpo_len).contains(&b'B');
         let special = flags & 4 == 0;
         let allocated = (*bufp).is_null();
         let capacity = if allocated { len * 6 + 1 } else { 128 };
-        let out = if allocated {
+        let out_ptr = if allocated {
             retired::host::malloc(capacity).cast::<u8>()
         } else {
             *bufp
         };
+        let src_bytes = if len == 0 {
+            &[]
+        } else {
+            core::slice::from_raw_parts(from, len)
+        };
+        let out = core::slice::from_raw_parts_mut(out_ptr, capacity);
         let mut n = 0usize;
         let mut i = 0usize;
         while i < len {
             if !allocated && n + 64 > capacity {
                 return ptr::null_mut();
             }
-            let mut src = from.add(i);
-            let left = len - i;
-            if BULK && left > 1 && *src < 128 && *src.add(1) < 128 {
-                let bytes = core::slice::from_raw_parts(src, left);
-                let mut plain = bytes
+            let rest = &src_bytes[i..];
+            let left = rest.len();
+            if BULK && left > 1 && rest[0] < 128 && rest[1] < 128 {
+                let mut plain = rest
                     .iter()
                     .position(|&c| {
                         c == 0
@@ -467,20 +598,18 @@ unsafe fn replace_termcodes_inner<const BULK: bool>(
                     })
                     .unwrap_or(left);
                 // Retain the final ASCII base when a Unicode cluster follows.
-                if plain < left && bytes[plain] >= 128 && plain != 0 {
+                if plain < left && rest[plain] >= 128 && plain != 0 {
                     plain -= 1;
                 }
                 if plain != 0 {
-                    ptr::copy_nonoverlapping(src, out.add(n), plain);
+                    out[n..n + plain].copy_from_slice(&rest[..plain]);
                     n += plain;
                     i += plain;
                     continue;
                 }
             }
-            if special
-                && (flags & 2 != 0 || (left >= 4 && core::slice::from_raw_parts(src, 4) != b"<lt>"))
-            {
-                if left >= 5 && ascii_prefix(src, b"<SID>") {
+            if special && (flags & 2 != 0 || (left >= 4 && !rest.starts_with(b"<lt>"))) {
+                if ascii_prefix_slice(rest, b"<SID>") {
                     if sid_arg < 0 || (sid_arg == 0 && *retired::host::sid() <= 0) {
                         retired::host::message(
                             c"E81: Using <SID> not in a script context".as_ptr().cast(),
@@ -491,35 +620,36 @@ unsafe fn replace_termcodes_inner<const BULK: bool>(
                         } else {
                             sid_arg
                         };
-                        *out.add(n) = 128;
-                        *out.add(n + 1) = 253;
-                        *out.add(n + 2) = key(5) as u8;
+                        out[n] = 128;
+                        out[n + 1] = 253;
+                        out[n + 2] = key(5) as u8;
                         n += 3;
-                        n += decimal(sid, out.add(n));
-                        *out.add(n) = b'_';
+                        n += format_decimal(sid, &mut out[n..]);
+                        out[n] = b'_';
                         n += 1;
                         i += 5;
                         continue;
                     }
                 }
-                let added = trans_special(
-                    &mut src,
+                let mut src_cursor = from.add(i);
+                let added = reovim_trans_special(
+                    &mut src_cursor,
                     left,
-                    out.add(n),
+                    out_ptr.add(n),
                     1 | if flags & 8 != 0 { 0 } else { 8 },
                     true,
                     did,
                 );
                 if added != 0 {
                     n += added as usize;
-                    i = src.offset_from(from) as usize;
+                    i = src_cursor.offset_from(from) as usize;
                     continue;
                 }
             }
             if special {
-                let (size, value) = if left >= 8 && ascii_prefix(src, b"<Leader>") {
+                let (size, value) = if ascii_prefix_slice(rest, b"<Leader>") {
                     (8, retired::host::variable(c"g:mapleader".as_ptr().cast()))
-                } else if left >= 13 && ascii_prefix(src, b"<LocalLeader>") {
+                } else if ascii_prefix_slice(rest, b"<LocalLeader>") {
                     (
                         13,
                         retired::host::variable(c"g:maplocalleader".as_ptr().cast()),
@@ -530,64 +660,65 @@ unsafe fn replace_termcodes_inner<const BULK: bool>(
                 if size != 0 {
                     // No callback occurs between this length check and the copy.
                     // Keep the observed length instead of rescanning valid leaders.
-                    let (value, size_value) = if value.is_null() || *value == 0 {
-                        (c"\\".as_ptr().cast(), 1)
+                    let leader_bytes: &[u8] = if value.is_null() || *value == 0 {
+                        b"\\"
                     } else {
                         let length = garray::string_len(value);
                         if length > 48 {
-                            (c"\\".as_ptr().cast(), 1)
+                            b"\\"
                         } else {
-                            (value.cast_const(), length)
+                            core::slice::from_raw_parts(value, length)
                         }
                     };
-                    ptr::copy_nonoverlapping(value, out.add(n), size_value);
-                    n += size_value;
+                    out[n..n + leader_bytes.len()].copy_from_slice(leader_bytes);
+                    n += leader_bytes.len();
                     i += size;
                     continue;
                 }
             }
-            let c = *src;
+            let c = src_bytes[i];
             if c == 22 || (backslash && c == b'\\') {
                 i += 1;
                 if i == len {
                     if flags & 1 != 0 {
-                        *out.add(n) = c;
+                        out[n] = c;
                         n += 1;
                     }
                     break;
                 }
             }
-            src = from.add(i);
             // A bounded API string may contain NUL: consume it instead of stalling.
             let count = grapheme::reovim_utfc_ptr2len_len(
-                src,
+                from.add(i),
                 (len - i) as i32,
                 retired::host::compose_fn(),
             )
-            .max(1);
-            for _ in 0..count {
-                let c = *from.add(i);
-                if c == 128 {
-                    *out.add(n) = 128;
-                    *out.add(n + 1) = 254;
-                    *out.add(n + 2) = 88;
+            .max(1) as usize;
+            for &ch in &src_bytes[i..i + count] {
+                if ch == 128 {
+                    out[n] = 128;
+                    out[n + 1] = 254;
+                    out[n + 2] = 88;
                     n += 3;
                 } else {
-                    *out.add(n) = c;
+                    out[n] = ch;
                     n += 1;
                 }
-                i += 1;
             }
+            i += count;
         }
-        *out.add(n) = 0;
+        out[n] = 0;
         if allocated {
-            *bufp = retired::host::realloc(out.cast(), n + 1).cast();
+            *bufp = retired::host::realloc(out_ptr.cast(), n + 1).cast();
         }
         *bufp
     }
 }
+
+/// # Safety
+/// `src` is readable for `len` bytes; `buf` and `cpo` obey the pinned `replace_termcodes` contract.
 #[allow(clippy::too_many_arguments)]
-unsafe fn replace_termcodes(
+pub unsafe fn reovim_replace_termcodes(
     from: *const u8,
     len: usize,
     bufp: *mut *mut u8,
@@ -596,6 +727,7 @@ unsafe fn replace_termcodes(
     did: *mut bool,
     cpo: *const u8,
 ) -> *mut u8 {
+    // SAFETY: `bufp` is writable and `from` has `len` readable bytes.
     unsafe {
         // Select once; the Unicode/fixed-buffer loop has no bulk-path checks.
         if (*bufp).is_null() && len > 1 && *from < 128 && *from.add(1) < 128 {
@@ -609,26 +741,45 @@ unsafe fn replace_termcodes(
 #[path = "keycodes_retired.rs"]
 pub mod retired;
 
-macro_rules! export {
-    ($symbol:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        /// # Safety
-        /// The borrowed table and arguments obey the corresponding pinned C contract.
-        #[allow(clippy::too_many_arguments)]
-        pub unsafe fn $symbol($($arg: $ty),*) -> $ret {
-            #[allow(unused_unsafe)]
-            unsafe { $kernel($($arg),*) }
-        }
-    };
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn safe_keycode_helpers_cover_modifiers_names_mice_and_encoding() {
+        assert_eq!(name_to_mod_mask(b'c' as i32), 4);
+        assert_eq!(name_to_mod_mask(b'S' as i32), 2);
+        assert_eq!(name_to_mod_mask(b'z' as i32), 0);
+
+        let mut mods = 2;
+        assert_eq!(simplify_key_safe(9, &mut mods), key(0));
+        assert_eq!(mods, 0);
+
+        let mut mods = 4;
+        assert_eq!(
+            extract_modifiers_safe(b'a' as i32, &mut mods, true),
+            (1, true)
+        );
+        assert_eq!(mods, 0);
+
+        assert_eq!(get_special_key_code_slice(b"Esc"), 27);
+        assert_eq!(get_special_key_code_slice(b"esc"), 27);
+        assert_eq!(get_special_key_code_slice(b"t_ab"), termcap(b'a', b'b'));
+        assert_eq!(get_special_key_code_slice(b"NotAKey"), 0);
+
+        assert_eq!(get_mouse_button_safe(44), Some((0, true, false)));
+        assert_eq!(get_mouse_button_safe(999), None);
+
+        let mut buf = [0u8; 24];
+        let n = special_to_buf_slice(27, 4, true, &mut buf);
+        assert_eq!(&buf[..n], &[128, 252, 4, 27]);
+
+        let mut out = [0u8; 33];
+        let len = format_special_key_name(27, 4, &mut out, |c| (32..127).contains(&c), |_, _| 0);
+        assert_eq!(&out[..len], b"<C-Esc>");
+
+        let mut dec = [0u8; 10];
+        let dlen = format_decimal(12345, &mut dec);
+        assert_eq!(&dec[..dlen], b"12345");
+    }
 }
-export!(reovim_name_to_mod_mask, name_to_mod_mask, (c: i32) -> i32);
-export!(reovim_simplify_key, simplify_key, (c: i32, mods: *mut i32) -> i32);
-export!(reovim_handle_x_keys, handle_x_keys, (c: i32) -> i32);
-export!(reovim_extract_modifiers, extract_modifiers, (c: i32, mods: *mut i32, simplify: bool, did: *mut bool) -> i32);
-export!(reovim_find_special_key_in_table, find_special_key_in_table, (c: i32) -> i32);
-export!(reovim_get_special_key_code, get_special_key_code, (name: *const u8) -> i32);
-export!(reovim_get_mouse_button, get_mouse_button, (c: i32, click: *mut bool, drag: *mut bool) -> i32);
-export!(reovim_special_to_buf, special_to_buf, (c: i32, mods: i32, escape: bool, dst: *mut u8) -> u32);
-export!(reovim_get_special_key_name, get_special_key_name, (c: i32, mods: i32) -> *mut u8);
-export!(reovim_find_special_key, find_special_key, (src: *mut *const u8, len: usize, mods: *mut i32, flags: i32, did: *mut bool) -> i32);
-export!(reovim_trans_special, trans_special, (src: *mut *const u8, len: usize, dst: *mut u8, flags: i32, escape: bool, did: *mut bool) -> u32);
-export!(reovim_replace_termcodes, replace_termcodes, (src: *const u8, len: usize, buf: *mut *mut u8, sid: i32, flags: i32, did: *mut bool, cpo: *const u8) -> *mut u8);

@@ -27,10 +27,15 @@ pub struct Map {
 }
 
 use crate::ffi::libc_ext::abort;
+/// Marker error returned when open-addressing probing visits every bucket without finding a slot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TableFull;
+
 /// Copies one key or value slot. Integer and pointer slots are copied inline instead of
 /// through an out-of-line `memmove`; the full slot is read before it is written.
 #[inline(always)]
 unsafe fn copy_slot(source: *const u8, target: *mut u8, size: usize) {
+    // SAFETY: Caller guarantees `source` and `target` are valid for `size` bytes (may overlap).
     unsafe {
         match size {
             8 => target
@@ -42,6 +47,220 @@ unsafe fn copy_slot(source: *const u8, target: *mut u8, size: usize) {
             _ => ptr::copy(source, target, size),
         }
     }
+}
+
+/// Identity hash for 32-bit integer keys.
+#[inline]
+pub fn hash_u32(value: u32) -> u32 {
+    value
+}
+
+/// Bit-mixing hash for 64-bit integer keys.
+#[inline]
+pub fn hash_u64(value: u64) -> u32 {
+    ((value >> 33) ^ value ^ (value << 11)) as u32
+}
+
+/// Round `minimum` up to a power-of-two bucket count (at least 16).
+#[inline]
+pub fn next_bucket_count(minimum: u32) -> u32 {
+    let mut buckets = minimum.max(16).wrapping_sub(1);
+    buckets |= buckets >> 1;
+    buckets |= buckets >> 2;
+    buckets |= buckets >> 4;
+    buckets |= buckets >> 8;
+    buckets |= buckets >> 16;
+    buckets.wrapping_add(1)
+}
+
+/// Maximum occupied bucket threshold (~77% load factor) for `buckets`.
+#[inline]
+pub fn upper_bound(buckets: u32) -> u32 {
+    (buckets as f64 * 0.77 + 0.5) as u32
+}
+
+/// Returns `true` when rehashing should allocate a larger bucket array rather than compacting in place.
+#[inline]
+pub fn should_grow_on_rehash(size: u32, upper: u32) -> bool {
+    (size as f64) >= (upper as f64) * 0.9
+}
+
+#[inline]
+fn read_u32_slot(keys: &[u8], entry: u32) -> u32 {
+    let start = entry as usize * 4;
+    u32::from_ne_bytes(keys[start..start + 4].try_into().unwrap())
+}
+
+#[inline]
+fn read_u64_slot(keys: &[u8], entry: u32) -> u64 {
+    let start = entry as usize * 8;
+    u64::from_ne_bytes(keys[start..start + 8].try_into().unwrap())
+}
+
+/// Quadratic-probing bucket search over a power-of-two `buckets` slice.
+///
+/// Bucket values: `0` = empty, `u32::MAX` (`TOMBSTONE`) = deleted, `entry + 1` = live key `entry`.
+/// When `put` is `false`, returns `Ok(None)` on miss; when `put` is `true`, returns `Ok(Some(site))`
+/// pointing to either the matching bucket or the insertion site (reusing the first tombstone).
+#[inline]
+pub fn probe_find_bucket(
+    buckets: &[u32],
+    hash: u32,
+    put: bool,
+    mut matches: impl FnMut(u32) -> bool,
+) -> Result<Option<u32>, TableFull> {
+    let mask = (buckets.len() as u32).wrapping_sub(1);
+    let mut step = 0u32;
+    let mut index = hash & mask;
+    let last = index;
+    let mut site = if put { last } else { TOMBSTONE };
+    while buckets[index as usize] != 0 {
+        let entry = buckets[index as usize];
+        if entry == TOMBSTONE {
+            if site == last {
+                site = index;
+            }
+        } else if matches(entry - 1) {
+            return Ok(Some(index));
+        }
+        step = step.wrapping_add(1);
+        index = index.wrapping_add(step) & mask;
+        if index == last {
+            return Err(TableFull);
+        }
+    }
+    if site == last {
+        site = index;
+    }
+    if !put && site == TOMBSTONE {
+        Ok(None)
+    } else {
+        Ok(Some(site))
+    }
+}
+
+/// Quadratic-probing lookup returning the 0-based key entry index (`bucket_value - 1`), if present.
+#[inline]
+pub fn probe_get_entry(
+    buckets: &[u32],
+    hash: u32,
+    mut matches: impl FnMut(u32) -> bool,
+) -> Result<Option<u32>, TableFull> {
+    let mask = (buckets.len() as u32).wrapping_sub(1);
+    let mut step = 0u32;
+    let mut index = hash & mask;
+    let first = index;
+    loop {
+        let entry = buckets[index as usize];
+        if entry == 0 {
+            return Ok(None);
+        }
+        if entry != TOMBSTONE && matches(entry - 1) {
+            return Ok(Some(entry - 1));
+        }
+        step = step.wrapping_add(1);
+        index = index.wrapping_add(step) & mask;
+        if index == first {
+            return Err(TableFull);
+        }
+    }
+}
+
+/// Safe `u32` key lookup over bucket and key-byte slices.
+#[inline]
+pub fn probe_get_u32(buckets: &[u32], keys: &[u8], key: u32) -> Result<Option<u32>, TableFull> {
+    probe_get_entry(buckets, hash_u32(key), |entry| {
+        read_u32_slot(keys, entry) == key
+    })
+}
+
+/// Safe `u64` key lookup over bucket and key-byte slices.
+#[inline]
+pub fn probe_get_u64(buckets: &[u32], keys: &[u8], key: u64) -> Result<Option<u32>, TableFull> {
+    probe_get_entry(buckets, hash_u64(key), |entry| {
+        read_u64_slot(keys, entry) == key
+    })
+}
+
+/// Safe `u32` insertion-bucket search over bucket and key-byte slices.
+#[inline]
+pub fn probe_put_u32(buckets: &[u32], keys: &[u8], key: u32) -> Result<u32, TableFull> {
+    probe_find_bucket(buckets, hash_u32(key), true, |entry| {
+        read_u32_slot(keys, entry) == key
+    })?
+    .ok_or(TableFull)
+}
+
+/// Safe `u64` insertion-bucket search over bucket and key-byte slices.
+#[inline]
+pub fn probe_put_u64(buckets: &[u32], keys: &[u8], key: u64) -> Result<u32, TableFull> {
+    probe_find_bucket(buckets, hash_u64(key), true, |entry| {
+        read_u64_slot(keys, entry) == key
+    })?
+    .ok_or(TableFull)
+}
+
+/// Rehash `num_keys` tightly packed `u32` keys into a zeroed `buckets` slice.
+pub fn rehash_u32(buckets: &mut [u32], keys: &[u8], num_keys: u32) -> Result<(), TableFull> {
+    for key_idx in 0..num_keys {
+        let k = read_u32_slot(keys, key_idx);
+        let index = probe_put_u32(buckets, keys, k)? as usize;
+        if buckets[index] != 0 {
+            return Err(TableFull);
+        }
+        buckets[index] = key_idx + 1;
+    }
+    Ok(())
+}
+
+/// Rehash `num_keys` tightly packed `u64` keys into a zeroed `buckets` slice.
+pub fn rehash_u64(buckets: &mut [u32], keys: &[u8], num_keys: u32) -> Result<(), TableFull> {
+    for key_idx in 0..num_keys {
+        let k = read_u64_slot(keys, key_idx);
+        let index = probe_put_u64(buckets, keys, k)? as usize;
+        if buckets[index] != 0 {
+            return Err(TableFull);
+        }
+        buckets[index] = key_idx + 1;
+    }
+    Ok(())
+}
+
+/// Safe glyph-table bucket lookup over `buckets` and a flat NUL-terminated `keys` byte pool.
+#[inline]
+pub fn probe_glyph_bucket(
+    buckets: &[u32],
+    keys: &[u8],
+    query: &[u8],
+    put: bool,
+) -> Result<Option<u32>, TableFull> {
+    let hash = if query.is_empty() {
+        0
+    } else {
+        hash_bytes_slice(query)
+    };
+    probe_find_bucket(buckets, hash, put, |offset| {
+        let tail = &keys[offset as usize..];
+        let stored_len = tail.iter().position(|&b| b == 0).unwrap_or(tail.len());
+        stored_len == query.len() && &tail[..stored_len] == query
+    })
+}
+
+/// Rehash all NUL-terminated glyph strings in `keys` into a zeroed `buckets` slice.
+pub fn rehash_glyph(buckets: &mut [u32], keys: &[u8]) -> Result<(), TableFull> {
+    let mut offset = 0usize;
+    while offset < keys.len() {
+        let tail = &keys[offset..];
+        let length = tail.iter().position(|&b| b == 0).unwrap_or(tail.len());
+        let query = &tail[..length];
+        let index = probe_glyph_bucket(buckets, keys, query, true)?.ok_or(TableFull)? as usize;
+        if buckets[index] != 0 {
+            return Err(TableFull);
+        }
+        buckets[index] = offset as u32 + 1;
+        offset = offset.wrapping_add(length).wrapping_add(1);
+    }
+    Ok(())
 }
 #[inline]
 fn hash_bytes_slice(bytes: &[u8]) -> u32 {
@@ -75,59 +294,14 @@ fn hash_bytes_slice(bytes: &[u8]) -> u32 {
 }
 #[inline]
 unsafe fn key_hash(key: *const u8, size: usize, kind: u32) -> u32 {
+    // SAFETY: Caller guarantees `key` points to a valid key representation for `kind` and `size`.
     unsafe {
         match kind {
-            0 => ptr::read_unaligned(key.cast::<u32>()),
-            1 => {
-                let value = ptr::read_unaligned(key.cast::<u64>());
-                ((value >> 33) ^ value ^ (value << 11)) as u32
-            }
+            0 => hash_u32(ptr::read_unaligned(key.cast::<u32>())),
+            1 => hash_u64(ptr::read_unaligned(key.cast::<u64>())),
             2 => {
                 let text = ptr::read_unaligned(key.cast::<*const u8>());
-                // Read each byte only after proving the preceding byte is not NUL.
-                // Four independent terms shorten the rolling-hash dependency chain.
-                let first = *text;
-                if first == 0 {
-                    return 0;
-                }
-                if *text.add(1) == 0 {
-                    return u32::from(first);
-                }
-                let mut hash = 0u32;
-                let mut cursor = text;
-                loop {
-                    let a = *cursor;
-                    if a == 0 {
-                        break;
-                    }
-                    let b = *cursor.add(1);
-                    if b == 0 {
-                        hash = hash.wrapping_mul(31).wrapping_add(u32::from(a));
-                        break;
-                    }
-                    let c = *cursor.add(2);
-                    if c == 0 {
-                        hash = hash
-                            .wrapping_mul(961)
-                            .wrapping_add(u32::from(a) * 31 + u32::from(b));
-                        break;
-                    }
-                    let d = *cursor.add(3);
-                    if d == 0 {
-                        hash = hash
-                            .wrapping_mul(29791)
-                            .wrapping_add(u32::from(a) * 961 + u32::from(b) * 31 + u32::from(c));
-                        break;
-                    }
-                    hash = hash.wrapping_mul(923521).wrapping_add(
-                        u32::from(a) * 29791
-                            + u32::from(b) * 961
-                            + u32::from(c) * 31
-                            + u32::from(d),
-                    );
-                    cursor = cursor.add(4);
-                }
-                hash
+                hash_bytes_slice(CStr::from_ptr(text.cast()).to_bytes())
             }
             3 => {
                 let text = ptr::read_unaligned(key.cast::<ApiString>());
@@ -149,6 +323,7 @@ unsafe fn key_hash(key: *const u8, size: usize, kind: u32) -> u32 {
 }
 #[inline]
 unsafe fn key_equal(a: *const u8, b: *const u8, size: usize, kind: u32) -> bool {
+    // SAFETY: Caller guarantees `a` and `b` point to valid key representations for `kind` and `size`.
     unsafe {
         if kind == 0 && size == 4 {
             return ptr::read_unaligned(a.cast::<u32>()) == ptr::read_unaligned(b.cast::<u32>());
@@ -165,20 +340,7 @@ unsafe fn key_equal(a: *const u8, b: *const u8, size: usize, kind: u32) -> bool 
                 if left == right {
                     return true;
                 }
-                // Stop at the first difference or shared NUL. Neither side
-                // needs a length scan before comparing a collision candidate.
-                let mut offset = 0;
-                loop {
-                    let a = *left.add(offset);
-                    let b = *right.add(offset);
-                    if a != b {
-                        return false;
-                    }
-                    if a == 0 {
-                        return true;
-                    }
-                    offset += 1;
-                }
+                return CStr::from_ptr(left.cast()) == CStr::from_ptr(right.cast());
             }
             3 => {
                 let left = ptr::read_unaligned(a.cast::<ApiString>());
@@ -190,38 +352,32 @@ unsafe fn key_equal(a: *const u8, b: *const u8, size: usize, kind: u32) -> bool 
             }
             _ => (a, b, size),
         };
-        for i in 0..length {
-            if *left.add(i) != *right.add(i) {
-                return false;
-            }
+        if length == 0 {
+            return true;
         }
-        true
+        core::slice::from_raw_parts(left, length) == core::slice::from_raw_parts(right, length)
     }
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
 pub unsafe fn reovim_mh_realloc(hash: *mut MapHash, minimum: u32) {
+    let buckets = next_bucket_count(minimum);
+    // SAFETY: Caller grants exclusive access to `hash` and owns its previous bucket allocation.
     unsafe {
         crate::array_host::free((*hash).hash.cast());
-        let mut buckets = minimum.max(16).wrapping_sub(1);
-        buckets |= buckets >> 1;
-        buckets |= buckets >> 2;
-        buckets |= buckets >> 4;
-        buckets |= buckets >> 8;
-        buckets |= buckets >> 16;
-        buckets = buckets.wrapping_add(1);
         (*hash).hash =
             crate::array_host::alloc(buckets as usize * core::mem::size_of::<u32>()).cast();
         (*hash).hash.write_bytes(0, buckets as usize);
         (*hash).occupied = 0;
         (*hash).size = 0;
         (*hash).buckets = buckets;
-        (*hash).upper = (buckets as f64 * 0.77 + 0.5) as u32;
+        (*hash).upper = upper_bound(buckets);
     }
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
 pub unsafe fn reovim_mh_clear(hash: *mut MapHash) {
+    // SAFETY: Caller grants exclusive access to `hash`; when non-null, `hash` has `buckets` entries.
     unsafe {
         if !(*hash).hash.is_null() {
             (*hash).hash.write_bytes(0, (*hash).buckets as usize);
@@ -243,196 +399,88 @@ pub unsafe fn reovim_mh_find_bucket(
 ) -> u32 {
     // SAFETY: caller upholds `Set` layout, `key` readability, and `host` validity.
     unsafe {
-        let mask = (*set).hash.buckets.wrapping_sub(1);
-        let mut step = 0u32;
-        let mut index = key_hash(key, size, kind) & mask;
-        let last = index;
-        let mut site = if put { last } else { TOMBSTONE };
-        while *(*set).hash.hash.add(index as usize) != 0 {
-            let entry = *(*set).hash.hash.add(index as usize);
-            if entry == TOMBSTONE {
-                if site == last {
-                    site = index;
-                }
-            } else if key_equal(
-                (*set).keys.add((entry - 1) as usize * size),
-                key,
-                size,
-                kind,
-            ) {
-                return index;
-            }
-            step = step.wrapping_add(1);
-            index = index.wrapping_add(step) & mask;
-            if index == last {
-                abort();
-            }
+        let buckets = core::slice::from_raw_parts((*set).hash.hash, (*set).hash.buckets as usize);
+        let h = key_hash(key, size, kind);
+        match probe_find_bucket(buckets, h, put, |entry| {
+            key_equal((*set).keys.add(entry as usize * size), key, size, kind)
+        }) {
+            Ok(Some(idx)) => idx,
+            Ok(None) => TOMBSTONE,
+            Err(TableFull) => abort(),
         }
-        if site == last {
-            site = index;
-        }
-        site
-    }
-}
-unsafe fn get_u64(set: *const Set, key: u64) -> u32 {
-    unsafe {
-        let mask = (*set).hash.buckets.wrapping_sub(1);
-        let mut step = 0u32;
-        let mut index = ((key >> 33) ^ key ^ (key << 11)) as u32 & mask;
-        let first = index;
-        loop {
-            let entry = *(*set).hash.hash.add(index as usize);
-            if entry == 0 {
-                return TOMBSTONE;
-            }
-            if entry != TOMBSTONE
-                && ptr::read_unaligned((*set).keys.add((entry - 1) as usize * 8).cast::<u64>())
-                    == key
-            {
-                return entry - 1;
-            }
-            step = step.wrapping_add(1);
-            index = index.wrapping_add(step) & mask;
-            if index == first {
-                abort();
-            }
-        }
-    }
-}
-unsafe fn get_u32(set: *const Set, key: u32) -> u32 {
-    unsafe {
-        let mask = (*set).hash.buckets.wrapping_sub(1);
-        let mut step = 0u32;
-        let mut index = key & mask;
-        let first = index;
-        loop {
-            let entry = *(*set).hash.hash.add(index as usize);
-            if entry == 0 {
-                return TOMBSTONE;
-            }
-            if entry != TOMBSTONE
-                && ptr::read_unaligned((*set).keys.add((entry - 1) as usize * 4).cast::<u32>())
-                    == key
-            {
-                return entry - 1;
-            }
-            step = step.wrapping_add(1);
-            index = index.wrapping_add(step) & mask;
-            if index == first {
-                abort();
-            }
-        }
-    }
-}
-unsafe fn find_bucket_put_u64(set: *const Set, key: u64) -> u32 {
-    // SAFETY: Caller guarantees `set` has non-zero power-of-two `buckets` and valid `hash`/`keys`.
-    unsafe {
-        let mask = (*set).hash.buckets.wrapping_sub(1);
-        let mut step = 0u32;
-        let mut index = ((key >> 33) ^ key ^ (key << 11)) as u32 & mask;
-        let last = index;
-        let mut site = last;
-        loop {
-            let entry = *(*set).hash.hash.add(index as usize);
-            if entry == 0 {
-                break;
-            }
-            if entry == TOMBSTONE {
-                if site == last {
-                    site = index;
-                }
-            } else if ptr::read_unaligned((*set).keys.add((entry - 1) as usize * 8).cast::<u64>())
-                == key
-            {
-                return index;
-            }
-            step = step.wrapping_add(1);
-            index = index.wrapping_add(step) & mask;
-            if index == last {
-                abort();
-            }
-        }
-        if site == last { index } else { site }
-    }
-}
-unsafe fn find_bucket_put_u32(set: *const Set, key: u32) -> u32 {
-    // SAFETY: Caller guarantees `set` has non-zero power-of-two `buckets` and valid `hash`/`keys`.
-    unsafe {
-        let mask = (*set).hash.buckets.wrapping_sub(1);
-        let mut step = 0u32;
-        let mut index = key & mask;
-        let last = index;
-        let mut site = last;
-        loop {
-            let entry = *(*set).hash.hash.add(index as usize);
-            if entry == 0 {
-                break;
-            }
-            if entry == TOMBSTONE {
-                if site == last {
-                    site = index;
-                }
-            } else if ptr::read_unaligned((*set).keys.add((entry - 1) as usize * 4).cast::<u32>())
-                == key
-            {
-                return index;
-            }
-            step = step.wrapping_add(1);
-            index = index.wrapping_add(step) & mask;
-            if index == last {
-                abort();
-            }
-        }
-        if site == last { index } else { site }
     }
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
 pub unsafe fn reovim_mh_get(set: *mut Set, key: *const u8, size: usize, kind: u32) -> u32 {
+    // SAFETY: caller upholds `Set` layout and `key` readability for `kind` and `size`.
     unsafe {
         if (*set).hash.buckets == 0 {
             return TOMBSTONE;
         }
+        let buckets = core::slice::from_raw_parts((*set).hash.hash, (*set).hash.buckets as usize);
         if kind == 0 && size == 4 {
-            return get_u32(set, ptr::read_unaligned(key.cast::<u32>()));
+            let keys = if (*set).hash.keys == 0 {
+                &[]
+            } else {
+                core::slice::from_raw_parts((*set).keys, (*set).hash.keys as usize * 4)
+            };
+            return match probe_get_u32(buckets, keys, ptr::read_unaligned(key.cast::<u32>())) {
+                Ok(Some(pos)) => pos,
+                Ok(None) => TOMBSTONE,
+                Err(TableFull) => abort(),
+            };
         }
         if kind == 1 && size == 8 {
-            return get_u64(set, ptr::read_unaligned(key.cast::<u64>()));
+            let keys = if (*set).hash.keys == 0 {
+                &[]
+            } else {
+                core::slice::from_raw_parts((*set).keys, (*set).hash.keys as usize * 8)
+            };
+            return match probe_get_u64(buckets, keys, ptr::read_unaligned(key.cast::<u64>())) {
+                Ok(Some(pos)) => pos,
+                Ok(None) => TOMBSTONE,
+                Err(TableFull) => abort(),
+            };
         }
         let index = reovim_mh_find_bucket(set, key, size, kind, false);
         if index == TOMBSTONE {
             TOMBSTONE
         } else {
-            *(*set).hash.hash.add(index as usize) - 1
+            buckets[index as usize] - 1
         }
     }
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
 pub unsafe fn reovim_mh_rehash(set: *mut Set, size: usize, kind: u32) {
+    // SAFETY: caller grants exclusive access to `set` with a freshly zeroed `buckets` array.
     unsafe {
+        let num_keys = (*set).hash.keys;
         if kind == 1 && size == 8 {
-            for key in 0..(*set).hash.keys {
-                let k = ptr::read_unaligned((*set).keys.add(key as usize * 8).cast::<u64>());
-                let index = find_bucket_put_u64(set, k);
-                let slot = (*set).hash.hash.add(index as usize);
-                if *slot != 0 {
-                    abort();
-                }
-                *slot = key + 1;
+            let buckets =
+                core::slice::from_raw_parts_mut((*set).hash.hash, (*set).hash.buckets as usize);
+            let keys = if num_keys == 0 {
+                &[]
+            } else {
+                core::slice::from_raw_parts((*set).keys, num_keys as usize * 8)
+            };
+            if rehash_u64(buckets, keys, num_keys).is_err() {
+                abort();
             }
         } else if kind == 0 && size == 4 {
-            for key in 0..(*set).hash.keys {
-                let k = ptr::read_unaligned((*set).keys.add(key as usize * 4).cast::<u32>());
-                let index = find_bucket_put_u32(set, k);
-                let slot = (*set).hash.hash.add(index as usize);
-                if *slot != 0 {
-                    abort();
-                }
-                *slot = key + 1;
+            let buckets =
+                core::slice::from_raw_parts_mut((*set).hash.hash, (*set).hash.buckets as usize);
+            let keys = if num_keys == 0 {
+                &[]
+            } else {
+                core::slice::from_raw_parts((*set).keys, num_keys as usize * 4)
+            };
+            if rehash_u32(buckets, keys, num_keys).is_err() {
+                abort();
             }
         } else {
-            for key in 0..(*set).hash.keys {
+            for key in 0..num_keys {
                 let index = reovim_mh_find_bucket(
                     set,
                     (*set).keys.add(key as usize * size),
@@ -447,8 +495,8 @@ pub unsafe fn reovim_mh_rehash(set: *mut Set, size: usize, kind: u32) {
                 *slot = key + 1;
             }
         }
-        (*set).hash.occupied = (*set).hash.keys;
-        (*set).hash.size = (*set).hash.keys;
+        (*set).hash.occupied = num_keys;
+        (*set).hash.size = num_keys;
     }
 }
 /// # Safety
@@ -460,10 +508,11 @@ pub unsafe fn reovim_mh_put(
     kind: u32,
     status: *mut i32,
 ) -> u32 {
+    // SAFETY: caller grants exclusive access to `set`, readable `key`, and writable `status`.
     unsafe {
         let hash = ptr::addr_of_mut!((*set).hash);
         if (*hash).occupied >= (*hash).upper {
-            if (*hash).size as f64 >= (*hash).upper as f64 * 0.9 {
+            if should_grow_on_rehash((*hash).size, (*hash).upper) {
                 reovim_mh_realloc(hash, (*hash).buckets.wrapping_add(1));
             } else {
                 (*hash).hash.write_bytes(0, (*hash).buckets as usize);
@@ -473,9 +522,27 @@ pub unsafe fn reovim_mh_put(
             reovim_mh_rehash(set, size, kind);
         }
         let index = if kind == 1 && size == 8 {
-            find_bucket_put_u64(set, ptr::read_unaligned(key.cast::<u64>()))
+            let buckets = core::slice::from_raw_parts((*hash).hash, (*hash).buckets as usize);
+            let keys = if (*hash).keys == 0 {
+                &[]
+            } else {
+                core::slice::from_raw_parts((*set).keys, (*hash).keys as usize * 8)
+            };
+            match probe_put_u64(buckets, keys, ptr::read_unaligned(key.cast::<u64>())) {
+                Ok(idx) => idx,
+                Err(TableFull) => abort(),
+            }
         } else if kind == 0 && size == 4 {
-            find_bucket_put_u32(set, ptr::read_unaligned(key.cast::<u32>()))
+            let buckets = core::slice::from_raw_parts((*hash).hash, (*hash).buckets as usize);
+            let keys = if (*hash).keys == 0 {
+                &[]
+            } else {
+                core::slice::from_raw_parts((*set).keys, (*hash).keys as usize * 4)
+            };
+            match probe_put_u32(buckets, keys, ptr::read_unaligned(key.cast::<u32>())) {
+                Ok(idx) => idx,
+                Err(TableFull) => abort(),
+            }
         } else {
             reovim_mh_find_bucket(set, key, size, kind, true)
         };
@@ -554,6 +621,7 @@ pub unsafe fn reovim_map_ref(
     value_size: usize,
     key_allocation: *mut *mut u8,
 ) -> *mut u8 {
+    // SAFETY: Caller upholds `Map` layout, key readability, and optional `key_allocation` writability.
     unsafe {
         let position = reovim_mh_get(ptr::addr_of_mut!((*map).set), key, key_size, kind);
         if position == TOMBSTONE {
@@ -578,6 +646,7 @@ pub unsafe fn reovim_map_put_ref(
     key_allocation: *mut *mut u8,
     new_item: *mut bool,
 ) -> *mut u8 {
+    // SAFETY: Caller grants exclusive access to `map` and valid key/value/output pointers.
     unsafe {
         let mut status = 0;
         let position = reovim_mh_put(
@@ -650,93 +719,41 @@ pub unsafe fn reovim_map_del(
 }
 pub use reovim_map_del as map_delete;
 
-unsafe fn reovim_mh_find_bucket_glyph(set: *mut Set, key: ApiString, put: bool) -> u32 {
-    unsafe {
-        let mask = (*set).hash.buckets.wrapping_sub(1);
-        let mut step = 0u32;
-        let mut index = if key.size == 0 {
-            0
-        } else {
-            hash_bytes_slice(core::slice::from_raw_parts(key.data, key.size))
-        } & mask;
-        let last = index;
-        let mut site = if put { last } else { TOMBSTONE };
-        while *(*set).hash.hash.add(index as usize) != 0 {
-            let entry = *(*set).hash.hash.add(index as usize);
-            if entry == TOMBSTONE {
-                if site == last {
-                    site = index;
-                }
-            } else {
-                let text = (*set).keys.add((entry - 1) as usize);
-                if key.size <= core::mem::size_of::<usize>() {
-                    // A machine-word-sized query avoids two out-of-line scans.
-                    let mut offset = 0;
-                    while offset < key.size {
-                        let byte = *text.add(offset);
-                        if byte == 0 || byte != *key.data.add(offset) {
-                            break;
-                        }
-                        offset += 1;
-                    }
-                    if offset == key.size && *text.add(offset) == 0 {
-                        return index;
-                    }
-                } else if CStr::from_ptr(text.cast()).count_bytes() == key.size
-                    && core::slice::from_raw_parts(text, key.size)
-                        == core::slice::from_raw_parts(key.data, key.size)
-                {
-                    // Bounds are established before the vectorizable comparison.
-                    return index;
-                }
-            }
-            step = step.wrapping_add(1);
-            index = index.wrapping_add(step) & mask;
-            if index == last {
-                abort();
-            }
-        }
-        if site == last {
-            site = index;
-        }
-        site
-    }
-}
-unsafe fn reovim_mh_rehash_glyph(set: *mut Set) {
-    unsafe {
-        let mut key = 0u32;
-        while key < (*set).hash.keys {
-            let text = (*set).keys.add(key as usize);
-            let length = CStr::from_ptr(text.cast()).count_bytes();
-            let index = reovim_mh_find_bucket_glyph(
-                set,
-                ApiString {
-                    data: text,
-                    size: length,
-                },
-                true,
-            );
-            let slot = (*set).hash.hash.add(index as usize);
-            if *slot != 0 {
-                abort();
-            }
-            *slot = key + 1;
-            key = key.wrapping_add(length as u32).wrapping_add(1);
-        }
-        (*set).hash.occupied = (*set).hash.keys;
-        (*set).hash.size = (*set).hash.keys;
-    }
-}
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
 pub unsafe fn reovim_mh_put_glyph(set: *mut Set, key: ApiString, status: *mut i32) -> u32 {
+    // SAFETY: Caller grants exclusive access to `set`, readable `key`, and writable `status`.
     unsafe {
         let hash = ptr::addr_of_mut!((*set).hash);
         if (*hash).occupied >= (*hash).upper {
             reovim_mh_realloc(hash, (*hash).buckets.wrapping_add(1));
-            reovim_mh_rehash_glyph(set);
+            let buckets = core::slice::from_raw_parts_mut((*hash).hash, (*hash).buckets as usize);
+            let keys = if (*hash).keys == 0 {
+                &[]
+            } else {
+                core::slice::from_raw_parts((*set).keys, (*hash).keys as usize)
+            };
+            if rehash_glyph(buckets, keys).is_err() {
+                abort();
+            }
+            (*hash).occupied = (*hash).keys;
+            (*hash).size = (*hash).keys;
         }
-        let index = reovim_mh_find_bucket_glyph(set, key, true);
+        let buckets = core::slice::from_raw_parts((*hash).hash, (*hash).buckets as usize);
+        let keys = if (*hash).keys == 0 {
+            &[]
+        } else {
+            core::slice::from_raw_parts((*set).keys, (*hash).keys as usize)
+        };
+        let query = if key.size == 0 {
+            &[]
+        } else {
+            core::slice::from_raw_parts(key.data, key.size)
+        };
+        let index = match probe_glyph_bucket(buckets, keys, query, true) {
+            Ok(Some(idx)) => idx,
+            Ok(None) | Err(TableFull) => abort(),
+        };
         let slot = (*hash).hash.add(index as usize);
         if (*slot).wrapping_add(1) <= 1 {
             (*hash).size += 1;
@@ -768,6 +785,7 @@ pub unsafe fn reovim_mh_put_glyph(set: *mut Set, key: ApiString, status: *mut i3
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
 pub unsafe fn reovim_pmap_del2(map: *mut Map, key: *const u8) {
+    // SAFETY: Caller grants exclusive access to `map` with heap-allocated pointer keys and values.
     unsafe {
         let mut key = key;
         let mut allocated = ptr::null_mut::<c_void>();
@@ -795,6 +813,7 @@ pub unsafe fn reovim_set_put(
     kind: u32,
     key_alloc: *mut *mut u8,
 ) -> bool {
+    // SAFETY: Caller grants exclusive access to `set`, readable `key`, and optional writable `key_alloc`.
     unsafe {
         let mut status = 0;
         let index = reovim_mh_put(set, key, size, kind, &mut status);
@@ -807,6 +826,7 @@ pub unsafe fn reovim_set_put(
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
 pub unsafe fn reovim_set_has(set: *mut Set, key: *const u8, size: usize, kind: u32) -> bool {
+    // SAFETY: Caller upholds `reovim_mh_get`'s table and key readability contract.
     unsafe { reovim_mh_get(set, key, size, kind) != TOMBSTONE }
 }
 /// Pointer lookup under an `int` key, as `pmap_get(int)` does through `reovim_map_get`.
@@ -816,16 +836,22 @@ pub unsafe fn reovim_set_has(set: *mut Set, key: *const u8, size: usize, kind: u
 // Kept out of line so handle 0 (the current buffer, window or tab page) stays inlined in callers.
 #[inline(never)]
 pub unsafe fn pmap_get_int(map: *mut Map, key: i32) -> *mut c_void {
+    // SAFETY: `map` is a live `PMap(int)` with valid `hash`, `keys`, and `values` arrays.
     unsafe {
         let set = ptr::addr_of!((*map).set);
         if (*set).hash.buckets == 0 {
             return ptr::null_mut();
         }
-        let index = get_u32(set, key as u32);
-        if index == TOMBSTONE {
-            ptr::null_mut()
+        let buckets = core::slice::from_raw_parts((*set).hash.hash, (*set).hash.buckets as usize);
+        let keys = if (*set).hash.keys == 0 {
+            &[]
         } else {
-            *(*map).values.cast::<*mut c_void>().add(index as usize)
+            core::slice::from_raw_parts((*set).keys, (*set).hash.keys as usize * 4)
+        };
+        match probe_get_u32(buckets, keys, key as u32) {
+            Ok(Some(index)) => *(*map).values.cast::<*mut c_void>().add(index as usize),
+            Ok(None) => ptr::null_mut(),
+            Err(TableFull) => abort(),
         }
     }
 }
@@ -839,6 +865,7 @@ pub unsafe fn reovim_map_get(
     value_size: usize,
     initial: *const u8,
 ) -> *const u8 {
+    // SAFETY: Caller upholds `Map` layout and `key` readability.
     unsafe {
         let index = reovim_mh_get(ptr::addr_of_mut!((*map).set), key, key_size, kind);
         if index == TOMBSTONE {
@@ -851,6 +878,7 @@ pub unsafe fn reovim_map_get(
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
 pub unsafe fn reovim_set_destroy(set: *mut Set) {
+    // SAFETY: Caller grants exclusive ownership of `set` and its backing allocations.
     unsafe {
         crate::array_host::free((*set).keys.cast());
         crate::array_host::free((*set).hash.hash.cast());
@@ -860,6 +888,7 @@ pub unsafe fn reovim_set_destroy(set: *mut Set) {
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
 pub unsafe fn reovim_map_destroy(map: *mut Map) {
+    // SAFETY: Caller grants exclusive ownership of `map` and its backing allocations.
     unsafe {
         reovim_set_destroy(ptr::addr_of_mut!((*map).set));
         crate::array_host::free((*map).values.cast());
@@ -885,11 +914,99 @@ crate::foundations::layout!(
 /// # Safety
 /// `set` has the Native uint32/int key layout and remains live for this lookup.
 pub unsafe fn reovim_mh_get_u32(set: *const Set, key: u32) -> u32 {
+    // SAFETY: `set` has valid power-of-two `buckets` and `keys` arrays for `u32` keys.
     unsafe {
         if (*set).hash.buckets == 0 {
-            TOMBSTONE
-        } else {
-            get_u32(set, key)
+            return TOMBSTONE;
         }
+        let buckets = core::slice::from_raw_parts((*set).hash.hash, (*set).hash.buckets as usize);
+        let keys = if (*set).hash.keys == 0 {
+            &[]
+        } else {
+            core::slice::from_raw_parts((*set).keys, (*set).hash.keys as usize * 4)
+        };
+        match probe_get_u32(buckets, keys, key) {
+            Ok(Some(pos)) => pos,
+            Ok(None) => TOMBSTONE,
+            Err(TableFull) => abort(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bucket_sizing_and_load_thresholds() {
+        assert_eq!(next_bucket_count(0), 16);
+        assert_eq!(next_bucket_count(16), 16);
+        assert_eq!(next_bucket_count(17), 32);
+        assert_eq!(next_bucket_count(33), 64);
+        assert_eq!(upper_bound(16), 12);
+        assert!(should_grow_on_rehash(11, 12));
+        assert!(!should_grow_on_rehash(10, 12));
+    }
+
+    #[test]
+    fn probe_and_rehash_u32_and_u64() {
+        let mut buckets = [0u32; 16];
+        let vals32: [u32; 4] = [1, 17, 33, 49]; // all collide mod 16
+        let mut keys32 = Vec::new();
+        for &v in &vals32 {
+            keys32.extend_from_slice(&v.to_ne_bytes());
+        }
+        rehash_u32(&mut buckets, &keys32, vals32.len() as u32).unwrap();
+        for (i, &v) in vals32.iter().enumerate() {
+            assert_eq!(probe_get_u32(&buckets, &keys32, v), Ok(Some(i as u32)));
+        }
+        assert_eq!(probe_get_u32(&buckets, &keys32, 65), Ok(None));
+
+        // Tombstone reuse on put
+        let b_idx = probe_put_u32(&buckets, &keys32, 17).unwrap() as usize;
+        buckets[b_idx] = TOMBSTONE;
+        assert_eq!(probe_get_u32(&buckets, &keys32, 33), Ok(Some(2)));
+        assert_eq!(probe_put_u32(&buckets, &keys32, 65), Ok(b_idx as u32));
+
+        // u64 rehash and lookup
+        let mut buckets64 = [0u32; 16];
+        let vals64: [u64; 3] = [0x1234_5678_9abc_def0, 42, u64::MAX];
+        let mut keys64 = Vec::new();
+        for &v in &vals64 {
+            keys64.extend_from_slice(&v.to_ne_bytes());
+        }
+        rehash_u64(&mut buckets64, &keys64, vals64.len() as u32).unwrap();
+        for (i, &v) in vals64.iter().enumerate() {
+            assert_eq!(probe_get_u64(&buckets64, &keys64, v), Ok(Some(i as u32)));
+        }
+        assert_eq!(probe_get_u64(&buckets64, &keys64, 99), Ok(None));
+    }
+
+    #[test]
+    fn glyph_rehash_and_lookup() {
+        let pool = b"a\0\xe2\x9c\x93\0long-glyph-sequence\0";
+        let mut buckets = [0u32; 16];
+        rehash_glyph(&mut buckets, pool).unwrap();
+
+        let idx_a = probe_glyph_bucket(&buckets, pool, b"a", false)
+            .unwrap()
+            .unwrap();
+        assert_eq!(buckets[idx_a as usize] - 1, 0);
+
+        let idx_check = probe_glyph_bucket(&buckets, pool, "\u{2713}".as_bytes(), false)
+            .unwrap()
+            .unwrap();
+        assert_eq!(buckets[idx_check as usize] - 1, 2);
+
+        let idx_long = probe_glyph_bucket(&buckets, pool, b"long-glyph-sequence", false)
+            .unwrap()
+            .unwrap();
+        assert_eq!(buckets[idx_long as usize] - 1, 6);
+
+        assert_eq!(
+            probe_glyph_bucket(&buckets, pool, b"missing", false),
+            Ok(None)
+        );
+        assert_eq!(probe_glyph_bucket(&buckets, pool, b"long", false), Ok(None));
     }
 }

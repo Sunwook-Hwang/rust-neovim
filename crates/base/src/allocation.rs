@@ -403,23 +403,11 @@ pub mod ops {
     }
 }
 
-#[inline]
-pub unsafe fn xmalloc(size: usize) -> *mut c_void {
-    // SAFETY: Caller upholds editor allocator contract.
-    unsafe { reovim_xmalloc(size) }
-}
-
-#[inline]
-pub unsafe fn xcalloc(count: usize, size: usize) -> *mut c_void {
-    // SAFETY: Caller upholds editor allocator contract.
-    unsafe { reovim_xcalloc(count, size) }
-}
-
-#[inline]
-pub unsafe fn xrealloc(ptr: *mut c_void, size: usize) -> *mut c_void {
-    // SAFETY: Caller upholds editor allocator contract.
-    unsafe { reovim_xrealloc(ptr, size) }
-}
+pub use reovim_xcalloc as xcalloc;
+pub use reovim_xmalloc as xmalloc;
+pub use reovim_xmemdup as xmemdup;
+pub use reovim_xrealloc as xrealloc;
+pub use reovim_xstrdup as xstrdup;
 
 #[inline]
 pub unsafe fn xfree(ptr: *mut c_void) {
@@ -430,21 +418,114 @@ pub unsafe fn xfree(ptr: *mut c_void) {
 }
 
 #[inline]
-pub unsafe fn xstrdup(s: *const u8) -> *mut u8 {
-    // SAFETY: Caller supplies a valid NUL-terminated C string.
-    unsafe { reovim_xstrdup(s) }
-}
-
-#[inline]
-pub unsafe fn xmemdup(data: *const c_void, len: usize) -> *mut c_void {
-    // SAFETY: Caller guarantees `data` is readable for `len` bytes.
-    unsafe { reovim_xmemdup(data, len) }
-}
-
-#[inline]
 pub unsafe fn xmemdupz(data: *const c_void, len: usize) -> *mut u8 {
     // SAFETY: Caller guarantees `data` is readable for `len` bytes.
     unsafe { reovim_xmemdupz(data, len).cast() }
+}
+
+const ARENA_BLOCK_SIZE: usize = 4096;
+const ARENA_HEADER_SIZE: usize = core::mem::size_of::<Block>();
+const ARENA_OVERSIZE_THRESHOLD: usize = (ARENA_BLOCK_SIZE - ARENA_HEADER_SIZE) >> 1;
+
+#[inline]
+const fn normalize_alloc_size(size: usize) -> usize {
+    if size == 0 { 1 } else { size }
+}
+
+#[inline]
+const fn normalize_calloc_args(count: usize, size: usize) -> (usize, usize) {
+    if count != 0 && size != 0 {
+        (count, size)
+    } else {
+        (1, 1)
+    }
+}
+
+#[inline]
+const fn checked_nul_alloc_size(size: usize) -> Option<usize> {
+    size.checked_add(1)
+}
+
+#[inline]
+fn copy_with_nul(dst: &mut [u8], src: &[u8]) {
+    debug_assert_eq!(dst.len(), src.len() + 1);
+    dst[..src.len()].copy_from_slice(src);
+    dst[src.len()] = 0;
+}
+
+#[inline]
+fn copy_padded_nul(dst: &mut [u8], src: &[u8]) {
+    debug_assert!(dst.len() > src.len());
+    dst[..src.len()].copy_from_slice(src);
+    dst[src.len()..].fill(0);
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct BumpPlacement {
+    offset: usize,
+    next_position: usize,
+}
+
+#[inline]
+fn aligned_position(position: usize, align: bool) -> usize {
+    if align {
+        reovim_arena_align_offset(position as u64)
+    } else {
+        position
+    }
+}
+
+#[inline]
+fn try_bump_place(
+    position: usize,
+    capacity: usize,
+    size: usize,
+    align: bool,
+) -> Option<BumpPlacement> {
+    let offset = aligned_position(position, align);
+    let next_position = offset.wrapping_add(size);
+    if next_position <= capacity {
+        Some(BumpPlacement {
+            offset,
+            next_position,
+        })
+    } else {
+        None
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SlowAllocPlan {
+    CurrentBlock(BumpPlacement),
+    Oversize {
+        header_size: usize,
+        total_bytes: usize,
+    },
+    NewBlock(BumpPlacement),
+}
+
+#[inline]
+fn plan_slow_arena_alloc(
+    position: usize,
+    capacity: usize,
+    size: usize,
+    align: bool,
+) -> SlowAllocPlan {
+    if let Some(placement) = try_bump_place(position, capacity, size, align) {
+        return SlowAllocPlan::CurrentBlock(placement);
+    }
+    if size > ARENA_OVERSIZE_THRESHOLD {
+        let header_size = aligned_position(ARENA_HEADER_SIZE, align);
+        return SlowAllocPlan::Oversize {
+            header_size,
+            total_bytes: size.wrapping_add(header_size),
+        };
+    }
+    let offset = aligned_position(ARENA_HEADER_SIZE, align);
+    SlowAllocPlan::NewBlock(BumpPlacement {
+        offset,
+        next_position: offset.wrapping_add(size),
+    })
 }
 
 /// # Safety
@@ -485,9 +566,9 @@ pub unsafe fn reovim_do_outofmem_msg(size: usize) {
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
 pub unsafe fn reovim_try_malloc(size: usize) -> *mut c_void {
+    let allocated = normalize_alloc_size(size);
     // SAFETY: Caller supplies a live `AllocationHost` and upholds allocator contract.
     unsafe {
-        let allocated = size.max(1);
         let mut result = ops::malloc(allocated);
         if result.is_null() {
             reovim_try_to_free_memory();
@@ -531,13 +612,9 @@ pub unsafe fn reovim_xfree(allocation: *mut c_void) {
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
 pub unsafe fn reovim_xcalloc(count: usize, size: usize) -> *mut c_void {
+    let (count, size) = normalize_calloc_args(count, size);
     // SAFETY: Caller supplies a live `AllocationHost` and upholds allocator contract.
     unsafe {
-        let (count, size) = if count != 0 && size != 0 {
-            (count, size)
-        } else {
-            (1, 1)
-        };
         let mut result = ops::calloc(count, size);
         if result.is_null() {
             reovim_try_to_free_memory();
@@ -552,9 +629,9 @@ pub unsafe fn reovim_xcalloc(count: usize, size: usize) -> *mut c_void {
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
 pub unsafe fn reovim_xrealloc(allocation: *mut c_void, size: usize) -> *mut c_void {
+    let size = normalize_alloc_size(size);
     // SAFETY: Caller transfers ownership of `allocation` and supplies a live `AllocationHost`.
     unsafe {
-        let size = size.max(1);
         let mut result = ops::realloc(allocation, size);
         if result.is_null() {
             reovim_try_to_free_memory();
@@ -571,10 +648,9 @@ pub unsafe fn reovim_xrealloc(allocation: *mut c_void, size: usize) -> *mut c_vo
 pub unsafe fn reovim_xmallocz(size: usize) -> *mut c_void {
     // SAFETY: Caller supplies a live `AllocationHost`; `result` has `size + 1` writable bytes.
     unsafe {
-        let total = size.wrapping_add(1);
-        if total < size {
+        let Some(total) = checked_nul_alloc_size(size) else {
             ops::exit(ops::too_large());
-        }
+        };
         let result = reovim_xmalloc(total);
         *result.cast::<u8>().add(size) = 0;
         result
@@ -586,9 +662,13 @@ pub unsafe fn reovim_xmemdupz(source: *const c_void, length: usize) -> *mut c_vo
     // SAFETY: Caller guarantees `source` is readable for `length` bytes and `host` is live.
     unsafe {
         let result = reovim_xmallocz(length);
-        if length != 0 {
-            ptr::copy_nonoverlapping(source.cast::<u8>(), result.cast::<u8>(), length);
-        }
+        let src = if length == 0 {
+            &[]
+        } else {
+            core::slice::from_raw_parts(source.cast::<u8>(), length)
+        };
+        let dst = core::slice::from_raw_parts_mut(result.cast::<u8>(), length + 1);
+        copy_with_nul(dst, src);
         result
     }
 }
@@ -601,10 +681,13 @@ pub unsafe fn reovim_xmemcpyz(
 ) -> *mut c_void {
     // SAFETY: Caller guarantees non-overlapping `source[..length]` and writable `destination[..=length]`.
     unsafe {
-        if length != 0 {
-            ptr::copy_nonoverlapping(source.cast::<u8>(), destination.cast::<u8>(), length);
-        }
-        *destination.cast::<u8>().add(length) = 0;
+        let src = if length == 0 {
+            &[]
+        } else {
+            core::slice::from_raw_parts(source.cast::<u8>(), length)
+        };
+        let dst = core::slice::from_raw_parts_mut(destination.cast::<u8>(), length + 1);
+        copy_with_nul(dst, src);
         destination
     }
 }
@@ -758,7 +841,7 @@ pub unsafe fn reovim_alloc_block() -> *mut c_void {
             result.cast()
         } else {
             ops::inc_allocated();
-            reovim_xmalloc(4096)
+            reovim_xmalloc(ARENA_BLOCK_SIZE)
         }
     }
 }
@@ -775,8 +858,8 @@ pub unsafe fn reovim_arena_alloc_block(arena: *mut Arena) {
         let previous = (*arena).block.cast::<Block>();
         (*arena).block = reovim_alloc_block().cast();
         // A fresh block starts aligned at offset zero; reserve its fixed header directly.
-        (*arena).position = core::mem::size_of::<Block>();
-        (*arena).size = 4096;
+        (*arena).position = ARENA_HEADER_SIZE;
+        (*arena).size = ARENA_BLOCK_SIZE;
         (*(*arena).block.cast::<Block>()).previous = previous;
     }
 }
@@ -788,17 +871,12 @@ pub unsafe fn reovim_arena_alloc(arena: *mut Arena, size: usize, align: bool) ->
         if arena.is_null() {
             return arena_malloc(size);
         }
-        if !(*arena).block.is_null() {
-            let position = if align {
-                reovim_arena_align_offset((*arena).position as u64)
-            } else {
-                (*arena).position
-            };
-            if position.wrapping_add(size) <= (*arena).size {
-                let result = (*arena).block.add(position);
-                (*arena).position = position.wrapping_add(size);
-                return result.cast();
-            }
+        if !(*arena).block.is_null()
+            && let Some(placement) = try_bump_place((*arena).position, (*arena).size, size, align)
+        {
+            let result = (*arena).block.add(placement.offset);
+            (*arena).position = placement.next_position;
+            return result.cast();
         }
         arena_alloc_slow(arena, size, align)
     }
@@ -819,37 +897,31 @@ unsafe fn arena_alloc_slow(arena: *mut Arena, size: usize, align: bool) -> *mut 
         if (*arena).block.is_null() {
             reovim_arena_alloc_block(arena);
         }
-        let mut position = if align {
-            reovim_arena_align_offset((*arena).position as u64)
-        } else {
-            (*arena).position
-        };
-        if position.wrapping_add(size) > (*arena).size {
-            if size > (4096 - core::mem::size_of::<Block>()) >> 1 {
+        match plan_slow_arena_alloc((*arena).position, (*arena).size, size, align) {
+            SlowAllocPlan::CurrentBlock(placement) => {
+                let result = (*arena).block.add(placement.offset);
+                (*arena).position = placement.next_position;
+                result.cast()
+            }
+            SlowAllocPlan::Oversize {
+                header_size,
+                total_bytes,
+            } => {
                 ops::inc_allocated();
-                let header = if align {
-                    reovim_arena_align_offset(core::mem::size_of::<Block>() as u64)
-                } else {
-                    core::mem::size_of::<Block>()
-                };
-                let allocation = reovim_xmalloc(size.wrapping_add(header)).cast::<u8>();
+                let allocation = reovim_xmalloc(total_bytes).cast::<u8>();
                 let current = (*arena).block.cast::<Block>();
                 let block = allocation.cast::<Block>();
                 (*block).previous = (*current).previous;
                 (*current).previous = block;
-                return allocation.add(header).cast();
-            } else {
+                allocation.add(header_size).cast()
+            }
+            SlowAllocPlan::NewBlock(placement) => {
                 reovim_arena_alloc_block(arena);
-                position = if align {
-                    reovim_arena_align_offset((*arena).position as u64)
-                } else {
-                    (*arena).position
-                };
+                let result = (*arena).block.add(placement.offset);
+                (*arena).position = placement.next_position;
+                result.cast()
             }
         }
-        let result = (*arena).block.add(position);
-        (*arena).position = position.wrapping_add(size);
-        result.cast()
     }
 }
 /// # Safety
@@ -896,7 +968,13 @@ pub unsafe fn reovim_arena_memdupz(arena: *mut Arena, text: *const u8, size: usi
     // SAFETY: Caller guarantees `text` is readable for `size` bytes and `arena`/`host` are valid.
     unsafe {
         let result = reovim_arena_allocz(arena, size);
-        ptr::copy_nonoverlapping(text, result, size);
+        let src = if size == 0 {
+            &[]
+        } else {
+            core::slice::from_raw_parts(text, size)
+        };
+        let dst = core::slice::from_raw_parts_mut(result, size + 1);
+        copy_with_nul(dst, src);
         result
     }
 }
@@ -1028,8 +1106,13 @@ pub unsafe fn reovim_xstrnsave(text: *const u8, length: usize) -> *mut u8 {
             strncpy(result, text, length);
         } else {
             let copied = reovim_xstrnlen(text, length);
-            ptr::copy_nonoverlapping(text, result, copied);
-            result.add(copied).write_bytes(0, length - copied);
+            let src = if copied == 0 {
+                &[]
+            } else {
+                core::slice::from_raw_parts(text, copied)
+            };
+            let dst = core::slice::from_raw_parts_mut(result, length + 1);
+            copy_padded_nul(dst, src);
         }
         result
     }
@@ -1117,6 +1200,78 @@ mod tests {
             assert_eq!(core::slice::from_raw_parts(non_empty, 7), b"reovim\0");
             crate::allocation::xfree(non_empty.cast());
         }
+    }
+
+    #[test]
+    fn safe_sizing_copy_and_arena_planning_helpers() {
+        assert_eq!(normalize_alloc_size(0), 1);
+        assert_eq!(normalize_alloc_size(64), 64);
+        assert_eq!(normalize_calloc_args(0, 8), (1, 1));
+        assert_eq!(normalize_calloc_args(8, 0), (1, 1));
+        assert_eq!(normalize_calloc_args(4, 16), (4, 16));
+        assert_eq!(checked_nul_alloc_size(0), Some(1));
+        assert_eq!(checked_nul_alloc_size(usize::MAX), None);
+
+        let mut nul_buf = [0xFFu8; 5];
+        copy_with_nul(&mut nul_buf, b"abcd");
+        assert_eq!(&nul_buf, b"abcd\0");
+
+        let mut pad_buf = [0xFFu8; 7];
+        copy_padded_nul(&mut pad_buf, b"hi");
+        assert_eq!(&pad_buf, b"hi\0\0\0\0\0");
+
+        assert_eq!(reovim_arena_align_offset(0), 0);
+        assert_eq!(reovim_arena_align_offset(1), 8);
+        assert_eq!(reovim_arena_align_offset(8), 8);
+        assert_eq!(reovim_arena_align_offset(9), 16);
+
+        assert_eq!(
+            try_bump_place(9, ARENA_BLOCK_SIZE, 10, true),
+            Some(BumpPlacement {
+                offset: 16,
+                next_position: 26,
+            })
+        );
+        assert_eq!(
+            try_bump_place(9, ARENA_BLOCK_SIZE, 10, false),
+            Some(BumpPlacement {
+                offset: 9,
+                next_position: 19,
+            })
+        );
+        assert_eq!(
+            try_bump_place(ARENA_BLOCK_SIZE - 4, ARENA_BLOCK_SIZE, 8, false),
+            None
+        );
+
+        assert_eq!(
+            plan_slow_arena_alloc(ARENA_HEADER_SIZE, ARENA_BLOCK_SIZE, 32, true),
+            SlowAllocPlan::CurrentBlock(BumpPlacement {
+                offset: aligned_position(ARENA_HEADER_SIZE, true),
+                next_position: aligned_position(ARENA_HEADER_SIZE, true) + 32,
+            })
+        );
+        assert_eq!(
+            plan_slow_arena_alloc(
+                ARENA_BLOCK_SIZE - 8,
+                ARENA_BLOCK_SIZE,
+                ARENA_OVERSIZE_THRESHOLD + 1,
+                true,
+            ),
+            SlowAllocPlan::Oversize {
+                header_size: aligned_position(ARENA_HEADER_SIZE, true),
+                total_bytes: ARENA_OVERSIZE_THRESHOLD
+                    + 1
+                    + aligned_position(ARENA_HEADER_SIZE, true),
+            }
+        );
+        assert_eq!(
+            plan_slow_arena_alloc(ARENA_BLOCK_SIZE - 8, ARENA_BLOCK_SIZE, 64, false),
+            SlowAllocPlan::NewBlock(BumpPlacement {
+                offset: ARENA_HEADER_SIZE,
+                next_position: ARENA_HEADER_SIZE + 64,
+            })
+        );
     }
 }
 

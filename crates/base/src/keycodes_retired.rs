@@ -9,25 +9,6 @@ unsafe extern "C" fn utf_composinglike(p1: *const u8, p2: *const u8, state: *mut
     // SAFETY: link-time upcall into `reovim-core` `utf_composinglike`.
     unsafe { crate::upcalls::reovim_upcall_l0_utf_composinglike(p1, p2, state) }
 }
-#[inline]
-unsafe extern "C" fn xmalloc(size: usize) -> *mut c_void {
-    // SAFETY: caller upholds Neovim `xmalloc` contract.
-    unsafe { crate::allocation::xmalloc(size) }
-}
-#[inline]
-unsafe extern "C" fn xrealloc(ptr: *mut c_void, size: usize) -> *mut c_void {
-    // SAFETY: caller upholds Neovim `xrealloc` contract.
-    unsafe { crate::allocation::xrealloc(ptr, size) }
-}
-
-#[inline]
-unsafe extern "C" fn transchar(c: i32) -> *const u8 {
-    // SAFETY: link-time upcall into `reovim-core` `transchar`.
-    unsafe { crate::upcalls::reovim_upcall_l0_transchar(c) }
-}
-
-// SAFETY: `Name` holds immutable static table pointers.
-unsafe impl Sync for Name {}
 
 static MOD_MASK_TABLE: [Modifier; 10] = [
     Modifier {
@@ -105,1124 +86,937 @@ static KEY_NAMES: [Name; 187] = [
     Name {
         key: -17227,
         alt: false,
-        data: c"k0".as_ptr().cast(),
-        len: 2,
+        name: b"k0",
     },
     Name {
         key: -12651,
         alt: false,
-        data: c"F1".as_ptr().cast(),
-        len: 2,
+        name: b"F1",
     },
     Name {
         key: -17483,
         alt: false,
-        data: c"k1".as_ptr().cast(),
-        len: 2,
+        name: b"k1",
     },
     Name {
         key: -12907,
         alt: false,
-        data: c"F2".as_ptr().cast(),
-        len: 2,
+        name: b"F2",
     },
     Name {
         key: -17739,
         alt: false,
-        data: c"k2".as_ptr().cast(),
-        len: 2,
+        name: b"k2",
     },
     Name {
         key: -13163,
         alt: false,
-        data: c"F3".as_ptr().cast(),
-        len: 2,
+        name: b"F3",
     },
     Name {
         key: -17995,
         alt: false,
-        data: c"k3".as_ptr().cast(),
-        len: 2,
+        name: b"k3",
     },
     Name {
         key: -13419,
         alt: false,
-        data: c"F4".as_ptr().cast(),
-        len: 2,
+        name: b"F4",
     },
     Name {
         key: -18251,
         alt: false,
-        data: c"k4".as_ptr().cast(),
-        len: 2,
+        name: b"k4",
     },
     Name {
         key: -13675,
         alt: false,
-        data: c"F5".as_ptr().cast(),
-        len: 2,
+        name: b"F5",
     },
     Name {
         key: -18507,
         alt: false,
-        data: c"k5".as_ptr().cast(),
-        len: 2,
+        name: b"k5",
     },
     Name {
         key: -13931,
         alt: false,
-        data: c"F6".as_ptr().cast(),
-        len: 2,
+        name: b"F6",
     },
     Name {
         key: -18763,
         alt: false,
-        data: c"k6".as_ptr().cast(),
-        len: 2,
+        name: b"k6",
     },
     Name {
         key: -14187,
         alt: false,
-        data: c"F7".as_ptr().cast(),
-        len: 2,
+        name: b"F7",
     },
     Name {
         key: -19019,
         alt: false,
-        data: c"k7".as_ptr().cast(),
-        len: 2,
+        name: b"k7",
     },
     Name {
         key: -14443,
         alt: false,
-        data: c"F8".as_ptr().cast(),
-        len: 2,
+        name: b"F8",
     },
     Name {
         key: -19275,
         alt: false,
-        data: c"k8".as_ptr().cast(),
-        len: 2,
+        name: b"k8",
     },
     Name {
         key: -14699,
         alt: false,
-        data: c"F9".as_ptr().cast(),
-        len: 2,
+        name: b"F9",
     },
     Name {
         key: -19531,
         alt: false,
-        data: c"k9".as_ptr().cast(),
-        len: 2,
+        name: b"k9",
     },
     Name {
         key: 10,
         alt: true,
-        data: c"LF".as_ptr().cast(),
-        len: 2,
+        name: b"LF",
     },
     Name {
         key: 10,
         alt: false,
-        data: c"NL".as_ptr().cast(),
-        len: 2,
+        name: b"NL",
     },
     Name {
         key: -30059,
         alt: false,
-        data: c"Up".as_ptr().cast(),
-        len: 2,
+        name: b"Up",
     },
     Name {
         key: 13,
         alt: false,
-        data: c"CR".as_ptr().cast(),
-        len: 2,
+        name: b"CR",
     },
     Name {
         key: -25195,
         alt: false,
-        data: c"BS".as_ptr().cast(),
-        len: 2,
+        name: b"BS",
     },
     Name {
         key: 60,
         alt: false,
-        data: c"lt".as_ptr().cast(),
-        len: 2,
+        name: b"lt",
     },
     Name {
         key: -15211,
         alt: false,
-        data: c"F10".as_ptr().cast(),
-        len: 3,
+        name: b"F10",
     },
     Name {
         key: -16710,
         alt: false,
-        data: c"F20".as_ptr().cast(),
-        len: 3,
+        name: b"F20",
     },
     Name {
         key: -19270,
         alt: false,
-        data: c"F30".as_ptr().cast(),
-        len: 3,
+        name: b"F30",
     },
     Name {
         key: -21830,
         alt: false,
-        data: c"F40".as_ptr().cast(),
-        len: 3,
+        name: b"F40",
     },
     Name {
         key: -25926,
         alt: false,
-        data: c"F50".as_ptr().cast(),
-        len: 3,
+        name: b"F50",
     },
     Name {
         key: -28486,
         alt: false,
-        data: c"F60".as_ptr().cast(),
-        len: 3,
+        name: b"F60",
     },
     Name {
         key: -20477,
         alt: true,
-        data: c"KP0".as_ptr().cast(),
-        len: 3,
+        name: b"KP0",
     },
     Name {
         key: -12614,
         alt: false,
-        data: c"F11".as_ptr().cast(),
-        len: 3,
+        name: b"F11",
     },
     Name {
         key: -16966,
         alt: false,
-        data: c"F21".as_ptr().cast(),
-        len: 3,
+        name: b"F21",
     },
     Name {
         key: -19526,
         alt: false,
-        data: c"F31".as_ptr().cast(),
-        len: 3,
+        name: b"F31",
     },
     Name {
         key: -22086,
         alt: false,
-        data: c"F41".as_ptr().cast(),
-        len: 3,
+        name: b"F41",
     },
     Name {
         key: -26182,
         alt: false,
-        data: c"F51".as_ptr().cast(),
-        len: 3,
+        name: b"F51",
     },
     Name {
         key: -28742,
         alt: false,
-        data: c"F61".as_ptr().cast(),
-        len: 3,
+        name: b"F61",
     },
     Name {
         key: -13387,
         alt: true,
-        data: c"KP1".as_ptr().cast(),
-        len: 3,
+        name: b"KP1",
     },
     Name {
         key: -14845,
         alt: false,
-        data: c"xF1".as_ptr().cast(),
-        len: 3,
+        name: b"xF1",
     },
     Name {
         key: -12870,
         alt: false,
-        data: c"F12".as_ptr().cast(),
-        len: 3,
+        name: b"F12",
     },
     Name {
         key: -17222,
         alt: false,
-        data: c"F22".as_ptr().cast(),
-        len: 3,
+        name: b"F22",
     },
     Name {
         key: -19782,
         alt: false,
-        data: c"F32".as_ptr().cast(),
-        len: 3,
+        name: b"F32",
     },
     Name {
         key: -22342,
         alt: false,
-        data: c"F42".as_ptr().cast(),
-        len: 3,
+        name: b"F42",
     },
     Name {
         key: -26438,
         alt: false,
-        data: c"F52".as_ptr().cast(),
-        len: 3,
+        name: b"F52",
     },
     Name {
         key: -28998,
         alt: false,
-        data: c"F62".as_ptr().cast(),
-        len: 3,
+        name: b"F62",
     },
     Name {
         key: -25675,
         alt: true,
-        data: c"KP2".as_ptr().cast(),
-        len: 3,
+        name: b"KP2",
     },
     Name {
         key: -15101,
         alt: false,
-        data: c"xF2".as_ptr().cast(),
-        len: 3,
+        name: b"xF2",
     },
     Name {
         key: -13126,
         alt: false,
-        data: c"F13".as_ptr().cast(),
-        len: 3,
+        name: b"F13",
     },
     Name {
         key: -17478,
         alt: false,
-        data: c"F23".as_ptr().cast(),
-        len: 3,
+        name: b"F23",
     },
     Name {
         key: -20038,
         alt: false,
-        data: c"F33".as_ptr().cast(),
-        len: 3,
+        name: b"F33",
     },
     Name {
         key: -22598,
         alt: false,
-        data: c"F43".as_ptr().cast(),
-        len: 3,
+        name: b"F43",
     },
     Name {
         key: -26694,
         alt: false,
-        data: c"F53".as_ptr().cast(),
-        len: 3,
+        name: b"F53",
     },
     Name {
         key: -29254,
         alt: false,
-        data: c"F63".as_ptr().cast(),
-        len: 3,
+        name: b"F63",
     },
     Name {
         key: -13643,
         alt: true,
-        data: c"KP3".as_ptr().cast(),
-        len: 3,
+        name: b"KP3",
     },
     Name {
         key: -15357,
         alt: false,
-        data: c"xF3".as_ptr().cast(),
-        len: 3,
+        name: b"xF3",
     },
     Name {
         key: -13382,
         alt: false,
-        data: c"F14".as_ptr().cast(),
-        len: 3,
+        name: b"F14",
     },
     Name {
         key: -17734,
         alt: false,
-        data: c"F24".as_ptr().cast(),
-        len: 3,
+        name: b"F24",
     },
     Name {
         key: -20294,
         alt: false,
-        data: c"F34".as_ptr().cast(),
-        len: 3,
+        name: b"F34",
     },
     Name {
         key: -22854,
         alt: false,
-        data: c"F44".as_ptr().cast(),
-        len: 3,
+        name: b"F44",
     },
     Name {
         key: -26950,
         alt: false,
-        data: c"F54".as_ptr().cast(),
-        len: 3,
+        name: b"F54",
     },
     Name {
         key: -27723,
         alt: true,
-        data: c"KP4".as_ptr().cast(),
-        len: 3,
+        name: b"KP4",
     },
     Name {
         key: -15613,
         alt: false,
-        data: c"xF4".as_ptr().cast(),
-        len: 3,
+        name: b"xF4",
     },
     Name {
         key: -13638,
         alt: false,
-        data: c"F15".as_ptr().cast(),
-        len: 3,
+        name: b"F15",
     },
     Name {
         key: -17990,
         alt: false,
-        data: c"F25".as_ptr().cast(),
-        len: 3,
+        name: b"F25",
     },
     Name {
         key: -20550,
         alt: false,
-        data: c"F35".as_ptr().cast(),
-        len: 3,
+        name: b"F35",
     },
     Name {
         key: -23110,
         alt: false,
-        data: c"F45".as_ptr().cast(),
-        len: 3,
+        name: b"F45",
     },
     Name {
         key: -27206,
         alt: false,
-        data: c"F55".as_ptr().cast(),
-        len: 3,
+        name: b"F55",
     },
     Name {
         key: -12875,
         alt: true,
-        data: c"KP5".as_ptr().cast(),
-        len: 3,
+        name: b"KP5",
     },
     Name {
         key: -13894,
         alt: false,
-        data: c"F16".as_ptr().cast(),
-        len: 3,
+        name: b"F16",
     },
     Name {
         key: -18246,
         alt: false,
-        data: c"F26".as_ptr().cast(),
-        len: 3,
+        name: b"F26",
     },
     Name {
         key: -20806,
         alt: false,
-        data: c"F36".as_ptr().cast(),
-        len: 3,
+        name: b"F36",
     },
     Name {
         key: -24902,
         alt: false,
-        data: c"F46".as_ptr().cast(),
-        len: 3,
+        name: b"F46",
     },
     Name {
         key: -27462,
         alt: false,
-        data: c"F56".as_ptr().cast(),
-        len: 3,
+        name: b"F56",
     },
     Name {
         key: -29259,
         alt: true,
-        data: c"KP6".as_ptr().cast(),
-        len: 3,
+        name: b"KP6",
     },
     Name {
         key: -14150,
         alt: false,
-        data: c"F17".as_ptr().cast(),
-        len: 3,
+        name: b"F17",
     },
     Name {
         key: -18502,
         alt: false,
-        data: c"F27".as_ptr().cast(),
-        len: 3,
+        name: b"F27",
     },
     Name {
         key: -21062,
         alt: false,
-        data: c"F37".as_ptr().cast(),
-        len: 3,
+        name: b"F37",
     },
     Name {
         key: -25158,
         alt: false,
-        data: c"F47".as_ptr().cast(),
-        len: 3,
+        name: b"F47",
     },
     Name {
         key: -27718,
         alt: false,
-        data: c"F57".as_ptr().cast(),
-        len: 3,
+        name: b"F57",
     },
     Name {
         key: -12619,
         alt: true,
-        data: c"KP7".as_ptr().cast(),
-        len: 3,
+        name: b"KP7",
     },
     Name {
         key: -14406,
         alt: false,
-        data: c"F18".as_ptr().cast(),
-        len: 3,
+        name: b"F18",
     },
     Name {
         key: -18758,
         alt: false,
-        data: c"F28".as_ptr().cast(),
-        len: 3,
+        name: b"F28",
     },
     Name {
         key: -21318,
         alt: false,
-        data: c"F38".as_ptr().cast(),
-        len: 3,
+        name: b"F38",
     },
     Name {
         key: -25414,
         alt: false,
-        data: c"F48".as_ptr().cast(),
-        len: 3,
+        name: b"F48",
     },
     Name {
         key: -27974,
         alt: false,
-        data: c"F58".as_ptr().cast(),
-        len: 3,
+        name: b"F58",
     },
     Name {
         key: -30027,
         alt: true,
-        data: c"KP8".as_ptr().cast(),
-        len: 3,
+        name: b"KP8",
     },
     Name {
         key: -14662,
         alt: false,
-        data: c"F19".as_ptr().cast(),
-        len: 3,
+        name: b"F19",
     },
     Name {
         key: -19014,
         alt: false,
-        data: c"F29".as_ptr().cast(),
-        len: 3,
+        name: b"F29",
     },
     Name {
         key: -21574,
         alt: false,
-        data: c"F39".as_ptr().cast(),
-        len: 3,
+        name: b"F39",
     },
     Name {
         key: -25670,
         alt: false,
-        data: c"F49".as_ptr().cast(),
-        len: 3,
+        name: b"F49",
     },
     Name {
         key: -28230,
         alt: false,
-        data: c"F59".as_ptr().cast(),
-        len: 3,
+        name: b"F59",
     },
     Name {
         key: -13131,
         alt: true,
-        data: c"KP9".as_ptr().cast(),
-        len: 3,
+        name: b"KP9",
     },
     Name {
         key: 9,
         alt: false,
-        data: c"Tab".as_ptr().cast(),
-        len: 3,
+        name: b"Tab",
     },
     Name {
         key: -14077,
         alt: false,
-        data: c"Tab".as_ptr().cast(),
-        len: 3,
+        name: b"Tab",
     },
     Name {
         key: 27,
         alt: false,
-        data: c"Esc".as_ptr().cast(),
-        len: 3,
+        name: b"Esc",
     },
     Name {
         key: -26877,
         alt: false,
-        data: c"Cmd".as_ptr().cast(),
-        len: 3,
+        name: b"Cmd",
     },
     Name {
         key: -14144,
         alt: false,
-        data: c"End".as_ptr().cast(),
-        len: 3,
+        name: b"End",
     },
     Name {
         key: 155,
         alt: false,
-        data: c"CSI".as_ptr().cast(),
-        len: 3,
+        name: b"CSI",
     },
     Name {
         key: -17515,
         alt: false,
-        data: c"Del".as_ptr().cast(),
-        len: 3,
+        name: b"Del",
     },
     Name {
         key: -22783,
         alt: false,
-        data: c"Nul".as_ptr().cast(),
-        len: 3,
+        name: b"Nul",
     },
     Name {
         key: -30027,
         alt: false,
-        data: c"kUp".as_ptr().cast(),
-        len: 3,
+        name: b"kUp",
     },
     Name {
         key: -16893,
         alt: false,
-        data: c"xUp".as_ptr().cast(),
-        len: 3,
+        name: b"xUp",
     },
     Name {
         key: 124,
         alt: false,
-        data: c"Bar".as_ptr().cast(),
-        len: 3,
+        name: b"Bar",
     },
     Name {
         key: -21245,
         alt: false,
-        data: c"SNR".as_ptr().cast(),
-        len: 3,
+        name: b"SNR",
     },
     Name {
         key: -18795,
         alt: true,
-        data: c"Ins".as_ptr().cast(),
-        len: 3,
+        name: b"Ins",
     },
     Name {
         key: -25707,
         alt: false,
-        data: c"Down".as_ptr().cast(),
-        len: 4,
+        name: b"Down",
     },
     Name {
         key: -24573,
         alt: false,
-        data: c"Drop".as_ptr().cast(),
-        len: 4,
+        name: b"Drop",
     },
     Name {
         key: -12352,
         alt: false,
-        data: c"Find".as_ptr().cast(),
-        len: 4,
+        name: b"Find",
     },
     Name {
         key: -12581,
         alt: false,
-        data: c"Help".as_ptr().cast(),
-        len: 4,
+        name: b"Help",
     },
     Name {
         key: -26731,
         alt: false,
-        data: c"Home".as_ptr().cast(),
-        len: 4,
+        name: b"Home",
     },
     Name {
         key: -20733,
         alt: false,
-        data: c"kDel".as_ptr().cast(),
-        len: 4,
+        name: b"kDel",
     },
     Name {
         key: -13387,
         alt: false,
-        data: c"kEnd".as_ptr().cast(),
-        len: 4,
+        name: b"kEnd",
     },
     Name {
         key: -27755,
         alt: false,
-        data: c"Left".as_ptr().cast(),
-        len: 4,
+        name: b"Left",
     },
     Name {
         key: -21501,
         alt: false,
-        data: c"Plug".as_ptr().cast(),
-        len: 4,
+        name: b"Plug",
     },
     Name {
         key: -14374,
         alt: false,
-        data: c"Undo".as_ptr().cast(),
-        len: 4,
+        name: b"Undo",
     },
     Name {
         key: -15869,
         alt: false,
-        data: c"xEnd".as_ptr().cast(),
-        len: 4,
+        name: b"xEnd",
     },
     Name {
         key: -16125,
         alt: false,
-        data: c"zEnd".as_ptr().cast(),
-        len: 4,
+        name: b"zEnd",
     },
     Name {
         key: -25675,
         alt: false,
-        data: c"kDown".as_ptr().cast(),
-        len: 5,
+        name: b"kDown",
     },
     Name {
         key: -17149,
         alt: false,
-        data: c"xDown".as_ptr().cast(),
-        len: 5,
+        name: b"xDown",
     },
     Name {
         key: -12619,
         alt: false,
-        data: c"kHome".as_ptr().cast(),
-        len: 5,
+        name: b"kHome",
     },
     Name {
         key: -16381,
         alt: false,
-        data: c"xHome".as_ptr().cast(),
-        len: 5,
+        name: b"xHome",
     },
     Name {
         key: -16637,
         alt: false,
-        data: c"zHome".as_ptr().cast(),
-        len: 5,
+        name: b"zHome",
     },
     Name {
         key: -29291,
         alt: false,
-        data: c"Right".as_ptr().cast(),
-        len: 5,
+        name: b"Right",
     },
     Name {
         key: -27723,
         alt: false,
-        data: c"kLeft".as_ptr().cast(),
-        len: 5,
+        name: b"kLeft",
     },
     Name {
         key: -17405,
         alt: false,
-        data: c"xLeft".as_ptr().cast(),
-        len: 5,
+        name: b"xLeft",
     },
     Name {
         key: 13,
         alt: true,
-        data: c"Enter".as_ptr().cast(),
-        len: 5,
+        name: b"Enter",
     },
     Name {
         key: -22779,
         alt: false,
-        data: c"Mouse".as_ptr().cast(),
-        len: 5,
+        name: b"Mouse",
     },
     Name {
         key: -14411,
         alt: true,
-        data: c"KPDiv".as_ptr().cast(),
-        len: 5,
+        name: b"KPDiv",
     },
     Name {
         key: -13899,
         alt: false,
-        data: c"kPlus".as_ptr().cast(),
-        len: 5,
+        name: b"kPlus",
     },
     Name {
         key: 32,
         alt: false,
-        data: c"Space".as_ptr().cast(),
-        len: 5,
+        name: b"Space",
     },
     Name {
         key: 27,
         alt: true,
-        data: c"Escape".as_ptr().cast(),
-        len: 6,
+        name: b"Escape",
     },
     Name {
         key: -23293,
         alt: false,
-        data: c"X1Drag".as_ptr().cast(),
-        len: 6,
+        name: b"X1Drag",
     },
     Name {
         key: -24061,
         alt: false,
-        data: c"X2Drag".as_ptr().cast(),
-        len: 6,
+        name: b"X2Drag",
     },
     Name {
         key: -20587,
         alt: false,
-        data: c"PageUp".as_ptr().cast(),
-        len: 6,
+        name: b"PageUp",
     },
     Name {
         key: -14155,
         alt: false,
-        data: c"kMinus".as_ptr().cast(),
-        len: 6,
+        name: b"kMinus",
     },
     Name {
         key: -29259,
         alt: false,
-        data: c"kRight".as_ptr().cast(),
-        len: 6,
+        name: b"kRight",
     },
     Name {
         key: -17661,
         alt: false,
-        data: c"xRight".as_ptr().cast(),
-        len: 6,
+        name: b"xRight",
     },
     Name {
         key: 92,
         alt: false,
-        data: c"Bslash".as_ptr().cast(),
-        len: 6,
+        name: b"Bslash",
     },
     Name {
         key: -17515,
         alt: true,
-        data: c"Delete".as_ptr().cast(),
-        len: 6,
+        name: b"Delete",
     },
     Name {
         key: -13866,
         alt: false,
-        data: c"Select".as_ptr().cast(),
-        len: 6,
+        name: b"Select",
     },
     Name {
         key: -14667,
         alt: true,
-        data: c"KPMult".as_ptr().cast(),
-        len: 6,
+        name: b"KPMult",
     },
     Name {
         key: -13821,
         alt: false,
-        data: c"Ignore".as_ptr().cast(),
-        len: 6,
+        name: b"Ignore",
     },
     Name {
         key: -16715,
         alt: false,
-        data: c"kEnter".as_ptr().cast(),
-        len: 6,
+        name: b"kEnter",
     },
     Name {
         key: -19787,
         alt: false,
-        data: c"kComma".as_ptr().cast(),
-        len: 6,
+        name: b"kComma",
     },
     Name {
         key: -16971,
         alt: false,
-        data: c"kPoint".as_ptr().cast(),
-        len: 6,
+        name: b"kPoint",
     },
     Name {
         key: -13899,
         alt: true,
-        data: c"KPPlus".as_ptr().cast(),
-        len: 6,
+        name: b"KPPlus",
     },
     Name {
         key: -20043,
         alt: false,
-        data: c"kEqual".as_ptr().cast(),
-        len: 6,
+        name: b"kEqual",
     },
     Name {
         key: -18795,
         alt: false,
-        data: c"Insert".as_ptr().cast(),
-        len: 6,
+        name: b"Insert",
     },
     Name {
         key: 13,
         alt: true,
-        data: c"Return".as_ptr().cast(),
-        len: 6,
+        name: b"Return",
     },
     Name {
         key: -13131,
         alt: false,
-        data: c"kPageUp".as_ptr().cast(),
-        len: 7,
+        name: b"kPageUp",
     },
     Name {
         key: -19787,
         alt: true,
-        data: c"KPComma".as_ptr().cast(),
-        len: 7,
+        name: b"KPComma",
     },
     Name {
         key: -16715,
         alt: true,
-        data: c"KPEnter".as_ptr().cast(),
-        len: 7,
+        name: b"KPEnter",
     },
     Name {
         key: -14411,
         alt: false,
-        data: c"kDivide".as_ptr().cast(),
-        len: 7,
+        name: b"kDivide",
     },
     Name {
         key: -14155,
         alt: true,
-        data: c"KPMinus".as_ptr().cast(),
-        len: 7,
+        name: b"KPMinus",
     },
     Name {
         key: -23037,
         alt: false,
-        data: c"X1Mouse".as_ptr().cast(),
-        len: 7,
+        name: b"X1Mouse",
     },
     Name {
         key: -23805,
         alt: false,
-        data: c"X2Mouse".as_ptr().cast(),
-        len: 7,
+        name: b"X2Mouse",
     },
     Name {
         key: -20477,
         alt: false,
-        data: c"kInsert".as_ptr().cast(),
-        len: 7,
+        name: b"kInsert",
     },
     Name {
         key: -12875,
         alt: false,
-        data: c"kOrigin".as_ptr().cast(),
-        len: 7,
+        name: b"kOrigin",
     },
     Name {
         key: -19709,
         alt: true,
-        data: c"MouseUp".as_ptr().cast(),
-        len: 7,
+        name: b"MouseUp",
     },
     Name {
         key: 10,
         alt: true,
-        data: c"NewLine".as_ptr().cast(),
-        len: 7,
+        name: b"NewLine",
     },
     Name {
         key: -20043,
         alt: true,
-        data: c"KPEquals".as_ptr().cast(),
-        len: 8,
+        name: b"KPEquals",
     },
     Name {
         key: -11773,
         alt: false,
-        data: c"LeftDrag".as_ptr().cast(),
-        len: 8,
+        name: b"LeftDrag",
     },
     Name {
         key: -20075,
         alt: false,
-        data: c"PageDown".as_ptr().cast(),
-        len: 8,
+        name: b"PageDown",
     },
     Name {
         key: 10,
         alt: true,
-        data: c"LineFeed".as_ptr().cast(),
-        len: 8,
+        name: b"LineFeed",
     },
     Name {
         key: -20733,
         alt: true,
-        data: c"KPPeriod".as_ptr().cast(),
-        len: 8,
+        name: b"KPPeriod",
     },
     Name {
         key: -25195,
         alt: true,
-        data: c"BackSpace".as_ptr().cast(),
-        len: 9,
+        name: b"BackSpace",
     },
     Name {
         key: -14667,
         alt: false,
-        data: c"kMultiply".as_ptr().cast(),
-        len: 9,
+        name: b"kMultiply",
     },
     Name {
         key: -13643,
         alt: false,
-        data: c"kPageDown".as_ptr().cast(),
-        len: 9,
+        name: b"kPageDown",
     },
     Name {
         key: -11517,
         alt: false,
-        data: c"LeftMouse".as_ptr().cast(),
-        len: 9,
+        name: b"LeftMouse",
     },
     Name {
         key: -19453,
         alt: true,
-        data: c"MouseDown".as_ptr().cast(),
-        len: 9,
+        name: b"MouseDown",
     },
     Name {
         key: -25853,
         alt: false,
-        data: c"MouseMove".as_ptr().cast(),
-        len: 9,
+        name: b"MouseMove",
     },
     Name {
         key: -13309,
         alt: false,
-        data: c"RightDrag".as_ptr().cast(),
-        len: 9,
+        name: b"RightDrag",
     },
     Name {
         key: -23549,
         alt: false,
-        data: c"X1Release".as_ptr().cast(),
-        len: 9,
+        name: b"X1Release",
     },
     Name {
         key: -24317,
         alt: false,
-        data: c"X2Release".as_ptr().cast(),
-        len: 9,
+        name: b"X2Release",
     },
     Name {
         key: -12541,
         alt: false,
-        data: c"MiddleDrag".as_ptr().cast(),
-        len: 10,
+        name: b"MiddleDrag",
     },
     Name {
         key: -13053,
         alt: false,
-        data: c"RightMouse".as_ptr().cast(),
-        len: 10,
+        name: b"RightMouse",
     },
     Name {
         key: -12285,
         alt: false,
-        data: c"MiddleMouse".as_ptr().cast(),
-        len: 11,
+        name: b"MiddleMouse",
     },
     Name {
         key: -17917,
         alt: false,
-        data: c"LeftMouseNM".as_ptr().cast(),
-        len: 11,
+        name: b"LeftMouseNM",
     },
     Name {
         key: -12029,
         alt: false,
-        data: c"LeftRelease".as_ptr().cast(),
-        len: 11,
+        name: b"LeftRelease",
     },
     Name {
         key: -13565,
         alt: false,
-        data: c"RightRelease".as_ptr().cast(),
-        len: 12,
+        name: b"RightRelease",
     },
     Name {
         key: -18173,
         alt: false,
-        data: c"LeftReleaseNM".as_ptr().cast(),
-        len: 13,
+        name: b"LeftReleaseNM",
     },
     Name {
         key: -12797,
         alt: false,
-        data: c"MiddleRelease".as_ptr().cast(),
-        len: 13,
+        name: b"MiddleRelease",
     },
     Name {
         key: -19453,
         alt: false,
-        data: c"ScrollWheelUp".as_ptr().cast(),
-        len: 13,
+        name: b"ScrollWheelUp",
     },
     Name {
         key: -19709,
         alt: false,
-        data: c"ScrollWheelDown".as_ptr().cast(),
-        len: 15,
+        name: b"ScrollWheelDown",
     },
     Name {
         key: -20221,
         alt: false,
-        data: c"ScrollWheelLeft".as_ptr().cast(),
-        len: 15,
+        name: b"ScrollWheelLeft",
     },
     Name {
         key: -19965,
         alt: false,
-        data: c"ScrollWheelRight".as_ptr().cast(),
-        len: 16,
+        name: b"ScrollWheelRight",
     },
 ];
 
@@ -1390,47 +1184,27 @@ pub(crate) mod host {
         &KEYS
     }
     #[inline(always)]
-    pub(crate) fn modifiers() -> *const Modifier {
-        MOD_MASK_TABLE.as_ptr()
-    }
-    #[inline(always)]
-    pub(crate) fn modifier_keys() -> *const u8 {
-        MODIFIER_KEYS.as_ptr()
-    }
-    #[inline(always)]
-    pub(crate) fn names() -> *const Name {
-        KEY_NAMES.as_ptr()
-    }
-    #[inline(always)]
     pub(crate) fn output() -> *mut u8 {
         KEY_OUTPUT.with(|buf| buf.get().cast())
     }
     #[inline(always)]
-    pub(crate) unsafe fn hash(s: *const u8, len: usize) -> i32 {
-        if s.is_null() || !(2..=16).contains(&len) {
-            return -1;
+    pub(crate) fn lookup_key_name(input: &[u8]) -> Option<usize> {
+        if !(2..=16).contains(&input.len()) {
+            return None;
         }
-        // SAFETY: Caller provides `s` readable for `len` bytes; `KEY_NAMES` entries hold static byte slices.
-        unsafe {
-            let input = core::slice::from_raw_parts(s, len);
-            for (i, entry) in KEY_NAMES.iter().enumerate() {
-                if entry.len == len
-                    && input
-                        .eq_ignore_ascii_case(core::slice::from_raw_parts(entry.data, entry.len))
-                {
-                    return i as i32;
-                }
-            }
-        }
-        -1
+        KEY_NAMES.iter().position(|entry| {
+            entry.name.len() == input.len() && input.eq_ignore_ascii_case(entry.name)
+        })
     }
     #[inline(always)]
     pub(crate) unsafe fn print(c: i32) -> bool {
+        // SAFETY: `vim_isprintc` is an exported C/Rust upcall accepting any `i32`.
         unsafe { vim_isprintc(c) }
     }
     #[inline(always)]
     pub(crate) unsafe fn transchar(c: i32) -> *const u8 {
-        unsafe { super::transchar(c) }
+        // SAFETY: link-time upcall into `reovim-core` `transchar`.
+        unsafe { crate::upcalls::reovim_upcall_l0_transchar(c) }
     }
     #[inline(always)]
     pub(crate) fn compose_fn() -> unsafe extern "C" fn(*const u8, *const u8, *mut i32) -> bool {
@@ -1438,14 +1212,17 @@ pub(crate) mod host {
     }
     #[inline(always)]
     pub(crate) unsafe fn malloc(size: usize) -> *mut c_void {
-        unsafe { xmalloc(size) }
+        // SAFETY: caller upholds Neovim `xmalloc` contract.
+        unsafe { crate::allocation::xmalloc(size) }
     }
     #[inline(always)]
     pub(crate) unsafe fn realloc(ptr: *mut c_void, size: usize) -> *mut c_void {
-        unsafe { xrealloc(ptr, size) }
+        // SAFETY: caller upholds Neovim `xrealloc` contract.
+        unsafe { crate::allocation::xrealloc(ptr, size) }
     }
     #[inline(always)]
     pub(crate) unsafe fn variable(name: *const u8) -> *mut u8 {
+        // SAFETY: `name` is a NUL-terminated variable name string.
         unsafe { get_var_value(name) }
     }
     #[inline(always)]
@@ -1461,23 +1238,35 @@ pub(crate) mod host {
     }
 }
 
+macro_rules! entry_safe {
+    ($c:literal, $name:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $body:expr) => {
+        /// # Safety
+        /// Retains the C entry point of the retired `keycodes.c`; same contract as the C function.
+        #[unsafe(export_name = $c)]
+        pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
+            $body
+        }
+    };
+}
+
 macro_rules! entry {
     ($c:literal, $name:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $body:expr) => {
         /// # Safety
         /// Retains the C entry point of the retired `keycodes.c`; same contract as the C function.
         #[unsafe(export_name = $c)]
         pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
+            // SAFETY: C caller upholds the retired `keycodes.c` ABI contract.
             unsafe { $body }
         }
     };
 }
 
-entry!("name_to_mod_mask", entry_name_to_mod_mask, (c: i32) -> i32,
-    reovim_name_to_mod_mask(c));
+entry_safe!("name_to_mod_mask", entry_name_to_mod_mask, (c: i32) -> i32,
+    name_to_mod_mask(c));
 entry!("simplify_key", entry_simplify_key, (key: i32, modifiers: *mut i32) -> i32,
     reovim_simplify_key(key, modifiers));
-entry!("handle_x_keys", entry_handle_x_keys, (key: i32) -> i32,
-    reovim_handle_x_keys(key));
+entry_safe!("handle_x_keys", entry_handle_x_keys, (key: i32) -> i32,
+    handle_x_keys(key));
 entry!("get_special_key_name", entry_get_special_key_name, (c: i32, modifiers: i32) -> *mut u8,
     reovim_get_special_key_name(c, modifiers));
 entry!("trans_special", entry_trans_special,
@@ -1489,8 +1278,8 @@ entry!("special_to_buf", entry_special_to_buf,
 entry!("find_special_key", entry_find_special_key,
     (srcp: *mut *const u8, src_len: usize, modp: *mut i32, flags: i32, did_simplify: *mut bool) -> i32,
     reovim_find_special_key(srcp, src_len, modp, flags, did_simplify));
-entry!("find_special_key_in_table", entry_find_special_key_in_table, (c: i32) -> i32,
-    reovim_find_special_key_in_table(c));
+entry_safe!("find_special_key_in_table", entry_find_special_key_in_table, (c: i32) -> i32,
+    find_special_key_in_table(c));
 entry!("get_special_key_code", entry_get_special_key_code, (name: *const u8) -> i32,
     reovim_get_special_key_code(name));
 entry!("get_mouse_button", entry_get_mouse_button,
@@ -1502,7 +1291,8 @@ entry!("replace_termcodes", entry_replace_termcodes,
 entry!("add_char2buf", entry_add_char2buf, (c: i32, s: *mut u8) -> *mut u8,
     text_unicode::reovim_text_add_keychar(c, s, 128, 254, 88));
 unsafe extern "C" fn alloc_u8(size: usize) -> *mut u8 {
-    unsafe { xmalloc(size).cast() }
+    // SAFETY: caller upholds Neovim `xmalloc` contract.
+    unsafe { crate::allocation::xmalloc(size).cast() }
 }
 
 entry!("vim_strsave_escape_ks", entry_vim_strsave_escape_ks, (p: *mut u8) -> *mut u8,

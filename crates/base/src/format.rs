@@ -70,24 +70,63 @@ fn classify_format_spec(mut modifier: u8, mut spec: u8) -> i32 {
     }
 }
 
+#[inline]
+fn format_type_bytes(bytes: &[u8]) -> i32 {
+    let Some(&first) = bytes.first() else {
+        return -1;
+    };
+    if !matches!(first, b'h' | b'l' | b'z') {
+        return i32::from(REOVIM_FORMAT_TYPES[first as usize]);
+    }
+    let second = bytes.get(1).copied().unwrap_or(0);
+    let (modifier, spec) = if first == b'l' && second == b'l' {
+        (b'L', bytes.get(2).copied().unwrap_or(0))
+    } else {
+        (first, second)
+    };
+    classify_format_spec(modifier, spec)
+}
+
+#[inline]
+fn parse_format_uint(bytes: &[u8], max: u32, error: bool) -> (usize, u32, i32) {
+    let mut v = (bytes[0] as std::ffi::c_char as i32).wrapping_sub(48) as u32;
+    let mut consumed = 1usize;
+    while consumed < bytes.len() && bytes[consumed].is_ascii_digit() && v < max {
+        v = v
+            .wrapping_mul(10)
+            .wrapping_add(u32::from(bytes[consumed] - b'0'));
+        consumed += 1;
+    }
+    if v > max {
+        if error {
+            return (consumed, v, 0);
+        }
+        v = max;
+    }
+    (consumed, v, 1)
+}
+
 /// # Safety
 /// p points at a terminated format substring.
 pub unsafe extern "C" fn reovim_text_format_type(p: *const u8) -> i32 {
-    // SAFETY: modifier lookahead follows non-NUL h/l/z bytes.
-    let (modifier, spec) = unsafe {
-        if !matches!(*p, b'h' | b'l' | b'z') {
-            return i32::from(REOVIM_FORMAT_TYPES[*p as usize]);
+    let mut prefix = [0u8; 3];
+    // SAFETY: `p` is NUL-terminated; reads stop at the first NUL or after 3 bytes (max `ll<spec>`).
+    let len = unsafe {
+        let b0 = *p;
+        if !matches!(b0, b'h' | b'l' | b'z') {
+            return i32::from(REOVIM_FORMAT_TYPES[b0 as usize]);
         }
-        let mut p = p;
-        let mut modifier = *p;
-        p = p.add(1);
-        if modifier == b'l' && *p == b'l' {
-            modifier = b'L';
-            p = p.add(1);
+        prefix[0] = b0;
+        let b1 = *p.add(1);
+        prefix[1] = b1;
+        if b0 == b'l' && b1 == b'l' {
+            prefix[2] = *p.add(2);
+            3
+        } else {
+            2
         }
-        (modifier, *p)
     };
-    classify_format_spec(modifier, spec)
+    format_type_bytes(&prefix[..len])
 }
 pub extern "C" fn reovim_text_infinity(
     positive: bool,
@@ -116,25 +155,14 @@ pub unsafe extern "C" fn reovim_text_format_uint(
     max: u32,
     error: bool,
 ) -> i32 {
-    // SAFETY: parsing stops at NUL/non-digit or the original field-width threshold.
+    // SAFETY: `*pp` points to a NUL-terminated substring starting at a digit; `pp` and `value` are writable.
     unsafe {
-        let mut p = *pp;
-        let mut v = ((*p as std::ffi::c_char as i32).wrapping_sub(48)) as u32;
-        p = p.add(1);
-        while (*p).is_ascii_digit() && v < max {
-            v = v.wrapping_mul(10).wrapping_add(u32::from(*p - b'0'));
-            p = p.add(1);
-        }
-        *pp = p;
-        if v > max {
-            if error {
-                *value = v;
-                return 0;
-            }
-            v = max;
-        }
-        *value = v;
-        1
+        let p = *pp;
+        let bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
+        let (consumed, parsed, ok) = parse_format_uint(bytes, max, error);
+        *pp = p.add(consumed);
+        *value = parsed;
+        ok
     }
 }
 
@@ -145,6 +173,14 @@ mod tests {
 
     #[test]
     fn test_format_type_classification() {
+        assert_eq!(format_type_bytes(b"d"), 0);
+        assert_eq!(format_type_bytes(b"lld"), 2);
+        assert_eq!(format_type_bytes(b"zu"), 7);
+        assert_eq!(format_type_bytes(b"q"), -1);
+        assert_eq!(format_type_bytes(b""), -1);
+        assert_eq!(parse_format_uint(b"12345x", 100_000, true), (5, 12345, 1));
+        assert_eq!(parse_format_uint(b"999999", 1000, false), (4, 1000, 1));
+        // SAFETY: all arguments are static NUL-terminated C string literals.
         unsafe {
             assert_eq!(reovim_text_format_type(c"d".as_ptr().cast()), 0);
             assert_eq!(reovim_text_format_type(c"ld".as_ptr().cast()), 1);
@@ -167,15 +203,18 @@ mod tests {
 
     #[test]
     fn test_format_infinity_strings() {
-        let s = |pos, spec: u8, sign, space| unsafe {
-            CStr::from_ptr(reovim_text_infinity(
-                pos,
-                spec as std::ffi::c_char,
-                sign,
-                space,
-            ))
-            .to_str()
-            .unwrap()
+        let s = |pos, spec: u8, sign, space| {
+            // SAFETY: `reovim_text_infinity` returns a static NUL-terminated C string literal.
+            unsafe {
+                CStr::from_ptr(reovim_text_infinity(
+                    pos,
+                    spec as std::ffi::c_char,
+                    sign,
+                    space,
+                ))
+                .to_str()
+                .unwrap()
+            }
         };
         assert_eq!(s(false, b'f', 0, 0), "-inf");
         assert_eq!(s(true, b'f', 0, 0), "inf");

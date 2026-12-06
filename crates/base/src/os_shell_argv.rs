@@ -53,6 +53,56 @@ fn tokenize_words(mut bytes: &[u8]) -> Vec<&[u8]> {
     words
 }
 
+#[inline]
+fn xquote_suffix(quote: &[u8]) -> &[u8] {
+    match quote {
+        b"(" => b")",
+        b"\"(" => b")\"",
+        _ => quote,
+    }
+}
+
+#[inline]
+fn wrap_with_xquote(dst: &mut [u8], quote: &[u8], text: &[u8]) {
+    let suffix = xquote_suffix(quote);
+    let q = quote.len();
+    let t = text.len();
+    dst[..q].copy_from_slice(quote);
+    dst[q..q + t].copy_from_slice(text);
+    dst[q + t..q + t + suffix.len()].copy_from_slice(suffix);
+    dst[q + t + suffix.len()] = 0;
+}
+
+fn format_argv_preview<'a>(args: impl IntoIterator<Item = &'a [u8]>) -> [u8; 256] {
+    let mut out = [0u8; 256];
+    let mut pos = 0usize;
+    for arg in args {
+        let needed = pos + 1 + arg.len() + 2;
+        if needed >= 256 {
+            // Match `strlcat` truncation into 256-byte buffer followed by `"..."` at 252..256.
+            for &b in b"'".iter().chain(arg.iter()).chain(b"' ".iter()) {
+                if pos < 252 {
+                    out[pos] = b;
+                    pos += 1;
+                }
+            }
+            out[252..256].copy_from_slice(b"...\0");
+            return out;
+        }
+        out[pos] = b'\'';
+        pos += 1;
+        out[pos..pos + arg.len()].copy_from_slice(arg);
+        pos += arg.len();
+        out[pos..pos + 2].copy_from_slice(b"' ");
+        pos += 2;
+    }
+    if pos > 0 {
+        // Strip trailing space.
+        out[pos - 1] = 0;
+    }
+    out
+}
+
 unsafe fn shell_xescape_xquote(cmd: *const u8) -> *mut u8 {
     // SAFETY: `p_sxq`/`p_sxe` are live editor option C strings; `cmd` is NUL-terminated.
     unsafe {
@@ -71,19 +121,15 @@ unsafe fn shell_xescape_xquote(cmd: *const u8) -> *mut u8 {
         } else {
             cmd.cast_mut()
         };
-        let suffix: &[u8] = match quote {
-            b"(" => b")",
-            b"\"(" => b")\"",
-            _ => quote,
-        };
+        let suffix = xquote_suffix(quote);
         let len = length(text);
         let total = quote.len() + len + suffix.len() + 1;
         let out = alloc(total);
-        let dst = core::slice::from_raw_parts_mut(out, total);
-        dst[..quote.len()].copy_from_slice(quote);
-        dst[quote.len()..quote.len() + len].copy_from_slice(core::slice::from_raw_parts(text, len));
-        dst[quote.len() + len..quote.len() + len + suffix.len()].copy_from_slice(suffix);
-        dst[total - 1] = 0;
+        wrap_with_xquote(
+            core::slice::from_raw_parts_mut(out, total),
+            quote,
+            core::slice::from_raw_parts(text, len),
+        );
         if text.cast_const() != cmd {
             xfree(text.cast());
         }
@@ -154,39 +200,48 @@ pub use reovim_shell_free_argv as entry_shell_free_argv;
 /// # Safety
 /// Retains Neovim's `shell_argv_to_str` C entry point contract.
 pub unsafe fn entry_shell_argv_to_str(mut argv: *const *const u8) -> *mut u8 {
-    let mut buf = Vec::with_capacity(256);
-    let mut truncated = false;
-    // SAFETY: `argv` is a NULL-terminated array of NUL-terminated C strings; `out` is 256-byte editor allocation.
+    // SAFETY: `argv` is a NULL-terminated array of NUL-terminated C strings; `out` is a 256-byte editor allocation.
     unsafe {
+        let mut args = Vec::new();
         while !(*argv).is_null() {
-            let arg = CStr::from_ptr((*argv).cast()).to_bytes();
-            let needed = buf.len() + 1 + arg.len() + 2;
-            if needed >= 256 {
-                // Match `strlcat` truncation into 256-byte buffer followed by `"..."` at 252..256.
-                for &b in b"'".iter().chain(arg.iter()).chain(b"' ".iter()) {
-                    if buf.len() < 255 {
-                        buf.push(b);
-                    }
-                }
-                truncated = true;
-                break;
-            }
-            buf.push(b'\'');
-            buf.extend_from_slice(arg);
-            buf.extend_from_slice(b"' ");
+            args.push(CStr::from_ptr((*argv).cast()).to_bytes());
             argv = argv.add(1);
         }
+        let preview = format_argv_preview(args);
         let out = xcalloc(256, 1).cast::<u8>();
-        let dst = core::slice::from_raw_parts_mut(out, 256);
-        if truncated {
-            let copy_len = buf.len().min(252);
-            dst[..copy_len].copy_from_slice(&buf[..copy_len]);
-            dst[252..256].copy_from_slice(b"...\0");
-        } else if !buf.is_empty() {
-            // Strip trailing space.
-            let len = buf.len() - 1;
-            dst[..len].copy_from_slice(&buf[..len]);
-        }
+        core::slice::from_raw_parts_mut(out, 256).copy_from_slice(&preview);
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tokenize_xquote_and_preview_helpers() {
+        assert_eq!(
+            tokenize_words(b"sh -c \"echo \\\"hi\\\"\" \t end"),
+            vec![
+                &b"sh"[..],
+                &b"-c"[..],
+                &b"\"echo \\\"hi\\\"\""[..],
+                &b"end"[..]
+            ]
+        );
+
+        let mut dst = [0u8; 16];
+        wrap_with_xquote(&mut dst[..8], b"\"(", b"ls");
+        assert_eq!(&dst[..7], b"\"(ls)\"\0");
+
+        let preview = format_argv_preview([&b"sh"[..], &b"-c"[..], &b"echo hi"[..]]);
+        let nul = preview.iter().position(|&b| b == 0).unwrap();
+        assert_eq!(&preview[..nul], b"'sh' '-c' 'echo hi'");
+
+        let long = [b'a'; 300];
+        let truncated = format_argv_preview([&long[..]]);
+        assert_eq!(&truncated[252..256], b"...\0");
+        assert_eq!(truncated[0], b'\'');
+        assert_eq!(truncated[1], b'a');
     }
 }

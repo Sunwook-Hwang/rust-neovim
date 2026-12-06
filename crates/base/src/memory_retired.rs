@@ -73,12 +73,10 @@ pub(crate) fn push_reuse_block(block: *mut Block) -> bool {
         .push(block)
 }
 
-/// `semsg(_("E342: Out of memory!  (allocating %" PRIu64 " bytes)"), (uint64_t)size)`;
-/// `_()` does not translate in this build (`ENABLE_LIBINTL=OFF`).
-#[cfg(not(test))]
-pub(crate) unsafe fn reovim_allocation_report(size: usize) {
+/// Formats the NUL-terminated E342 OOM message into `report`, returning the total byte count
+/// (including the trailing NUL).
+fn format_oom_report(size: usize, report: &mut [u8; 96]) -> usize {
     // Longest message: 34 + 20 digits + 8 bytes (with NUL) = 62.
-    let mut report = [0u8; 96];
     let mut digits = [0u8; 20];
     let mut n = size as u64;
     let mut start = digits.len();
@@ -100,6 +98,15 @@ pub(crate) unsafe fn reovim_allocation_report(size: usize) {
         report[len..len + part.len()].copy_from_slice(part);
         len += part.len();
     }
+    len
+}
+
+/// `semsg(_("E342: Out of memory!  (allocating %" PRIu64 " bytes)"), (uint64_t)size)`;
+/// `_()` does not translate in this build (`ENABLE_LIBINTL=OFF`).
+#[cfg(not(test))]
+pub(crate) unsafe fn reovim_allocation_report(size: usize) {
+    let mut report = [0u8; 96];
+    let _ = format_oom_report(size, &mut report);
     // SAFETY: `report` holds the NUL-terminated message and `emsg` copies synchronously.
     unsafe { crate::upcalls::emsg(report.as_ptr()) };
 }
@@ -111,6 +118,7 @@ macro_rules! entry {
         /// Arguments satisfy the C contract of the function of the same name in `memory.h`.
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
+            // SAFETY: C entry point forwards directly to the Rust kernel under the `memory.h` contract.
             unsafe { $kernel($($arg),*) }
         }
     )*};
@@ -145,4 +153,32 @@ entry! {
     arena_allocz => reovim_arena_allocz(arena: *mut Arena, size: usize) -> *mut u8;
     arena_memdupz => reovim_arena_memdupz(arena: *mut Arena, buf: *const u8, size: usize) -> *mut u8;
     arena_strdup => reovim_arena_strdup(arena: *mut Arena, str: *const u8) -> *mut u8;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::format_oom_report;
+
+    #[test]
+    fn format_oom_report_formats_zero_normal_and_max_sizes() {
+        let mut buf = [0u8; 96];
+        let len0 = format_oom_report(0, &mut buf);
+        assert_eq!(
+            &buf[..len0],
+            b"E342: Out of memory!  (allocating 0 bytes)\0"
+        );
+
+        let len_n = format_oom_report(123_456, &mut buf);
+        assert_eq!(
+            &buf[..len_n],
+            b"E342: Out of memory!  (allocating 123456 bytes)\0"
+        );
+
+        let len_max = format_oom_report(usize::MAX, &mut buf);
+        let expected = format!(
+            "E342: Out of memory!  (allocating {} bytes)\0",
+            usize::MAX as u64
+        );
+        assert_eq!(&buf[..len_max], expected.as_bytes());
+    }
 }

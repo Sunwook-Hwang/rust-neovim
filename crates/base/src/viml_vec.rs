@@ -4,6 +4,22 @@ use core::{
     ptr,
 };
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct GrowthPlan {
+    new_capacity: usize,
+    byte_size: usize,
+}
+
+#[inline]
+const fn plan_growth(current_capacity: usize, elem_size: usize) -> GrowthPlan {
+    let new_capacity = current_capacity.wrapping_mul(2);
+    let byte_size = new_capacity.wrapping_mul(elem_size);
+    GrowthPlan {
+        new_capacity,
+        byte_size,
+    }
+}
+
 #[repr(C)]
 pub struct Vector<T, const N: usize> {
     pub size: usize,
@@ -29,18 +45,17 @@ pub unsafe fn push<T: Copy, const N: usize>(vector: *mut Vector<T, N>, item: T) 
     // SAFETY: caller guarantees `vector` is initialized and valid.
     unsafe {
         if (*vector).size == (*vector).capacity {
-            let capacity = (*vector).capacity.wrapping_mul(2);
-            let bytes = capacity.wrapping_mul(size_of::<T>());
+            let plan = plan_growth((*vector).capacity, size_of::<T>());
             let inline = ptr::addr_of_mut!((*vector).inline).cast::<T>();
             let items = if (*vector).items == inline {
-                let items = crate::allocation::xmalloc(bytes).cast::<T>();
+                let items = crate::allocation::xmalloc(plan.byte_size).cast::<T>();
                 ptr::copy_nonoverlapping(inline, items, (*vector).size);
                 items
             } else {
-                crate::allocation::xrealloc((*vector).items.cast(), bytes).cast::<T>()
+                crate::allocation::xrealloc((*vector).items.cast(), plan.byte_size).cast::<T>()
             };
             (*vector).items = items;
-            (*vector).capacity = capacity;
+            (*vector).capacity = plan.new_capacity;
         }
         ptr::write((*vector).items.add((*vector).size), item);
         (*vector).size = (*vector).size.wrapping_add(1);
@@ -56,5 +71,28 @@ pub unsafe fn destroy<T, const N: usize>(vector: *mut Vector<T, N>) {
             crate::allocation::xfree((*vector).items.cast());
             (*vector).items = ptr::null_mut();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plan_growth_doubles_capacity_and_scales_by_elem_size() {
+        assert_eq!(
+            plan_growth(4, size_of::<u32>()),
+            GrowthPlan {
+                new_capacity: 8,
+                byte_size: 32,
+            }
+        );
+        assert_eq!(
+            plan_growth(8, size_of::<u64>()),
+            GrowthPlan {
+                new_capacity: 16,
+                byte_size: 128,
+            }
+        );
     }
 }

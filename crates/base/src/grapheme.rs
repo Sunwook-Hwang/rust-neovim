@@ -1,23 +1,7 @@
 //! Neovim byte clusters with borrowed utf8proc rules and option snapshots.
-use crate::utf8::byte_length;
+use crate::utf8::{byte_length, decode_bounded_slice, decode_with_length_slice};
 use std::ffi::c_int;
 type Compose = unsafe extern "C" fn(*const u8, *const u8, *mut i32) -> bool;
-
-// Reuse the first decoding pass when the caller also needs the character.
-#[inline]
-pub unsafe fn cluster_from_length<const BOUNDED: bool>(
-    p: *const u8,
-    size: usize,
-    len: usize,
-    compose: Compose,
-) -> c_int {
-    // SAFETY: caller supplies the same byte length and bounds as `cluster_from_length_with`.
-    unsafe {
-        cluster_from_length_with::<BOUNDED>(p, size, len, |first, second, state| {
-            compose(first, second, state)
-        })
-    }
-}
 
 // Rust owners can borrow their composing state without a C callback adapter.
 #[inline]
@@ -81,7 +65,12 @@ pub unsafe fn reovim_utfc_ptr2len(p: *const u8, compose: Compose) -> c_int {
         if first < 0x80 && *p.add(1) < 0x80 {
             return 1;
         }
-        cluster_from_length::<false>(p, usize::MAX, byte_length(p, usize::MAX), compose)
+        cluster_from_length_with::<false>(
+            p,
+            usize::MAX,
+            byte_length(p, usize::MAX),
+            |a, b, state| compose(a, b, state),
+        )
     }
 }
 
@@ -105,7 +94,9 @@ pub unsafe fn reovim_utfc_ptr2len_len(p: *const u8, size: c_int, compose: Compos
         if first < 0x80 && (size == 1 || *p.add(1) < 0x80) {
             return 1;
         }
-        cluster_from_length::<true>(p, size, byte_length(p, size), compose)
+        cluster_from_length_with::<true>(p, size, byte_length(p, size), |a, b, state| {
+            compose(a, b, state)
+        })
     }
 }
 
@@ -137,6 +128,65 @@ fn maycombine(two: i32, arabic: bool) -> bool {
 
 pub fn reovim_arabic_combine(one: i32, two: i32, arabic: bool) -> bool {
     one == 0x0644 && maycombine(two, arabic)
+}
+
+/// Safe composing predicate combining a break callback with Arabic lam-alef rules.
+#[inline(always)]
+pub fn composes_with(
+    first: i32,
+    second: i32,
+    state: &mut i32,
+    arabic: bool,
+    breaks: impl FnOnce(i32, i32, &mut i32) -> bool,
+) -> bool {
+    !breaks(first, second, state) || (first == 0x0644 && maycombine(second, arabic))
+}
+
+/// Safe slice grapheme cluster length scanner.
+///
+/// When `BOUNDED` is true, truncated trailing sequences stop the cluster before
+/// invoking `breaks`. When `BOUNDED` is false, end-of-slice is treated like a
+/// NUL terminator (matching `decoded_cluster::<false>`).
+#[inline]
+pub fn cluster_len_slice<const BOUNDED: bool>(
+    bytes: &[u8],
+    arabic: bool,
+    mut breaks: impl FnMut(i32, i32, &mut i32) -> bool,
+) -> usize {
+    let Some(&first_byte) = bytes.first() else {
+        return 0;
+    };
+    if first_byte == 0 {
+        return 0;
+    }
+    let (mut len, mut previous) = if BOUNDED {
+        let Some(first) = decode_bounded_slice(bytes) else {
+            return 1;
+        };
+        first
+    } else {
+        decode_with_length_slice(bytes)
+    };
+    if len == 1 && first_byte >= 128 {
+        return 1;
+    }
+    let mut state = 0;
+    while len < bytes.len() && bytes[len] >= 128 {
+        let next_decoded = if BOUNDED {
+            decode_bounded_slice(&bytes[len..])
+        } else {
+            Some(decode_with_length_slice(&bytes[len..]))
+        };
+        let Some((next_len, next)) = next_decoded else {
+            break;
+        };
+        if !composes_with(previous, next, &mut state, arabic, &mut breaks) {
+            break;
+        }
+        previous = next;
+        len += next_len;
+    }
+    len
 }
 
 #[inline(always)]
@@ -239,7 +289,10 @@ pub unsafe fn reovim_cluster_len(
     }
 }
 
+/// # Safety
+/// `p` is a readable NUL-terminated string; `breaks` obeys the host grapheme break contract.
 pub unsafe fn cluster_len_with(p: *const u8, breaks: Break, arabic: bool) -> i32 {
+    // SAFETY: `p` is NUL-terminated; checking `*p.add(1)` only occurs when `*p != 0`.
     unsafe {
         if *p == 0 {
             return 0;
@@ -269,6 +322,7 @@ pub unsafe fn reovim_utf_iscomposing_first(
     character: i32,
     breaks: unsafe extern "C" fn(i32, i32) -> bool,
 ) -> bool {
+    // SAFETY: caller provides a valid pair break callback.
     unsafe { character >= 128 && !breaks(32, character) }
 }
 
@@ -280,6 +334,7 @@ mod tests {
     }
     #[test]
     fn keeps_invalid_and_truncated_bytes_and_legacy_lengths() {
+        // SAFETY: inputs are NUL-terminated or bounded to their exact slice length.
         unsafe {
             assert_eq!(reovim_utfc_ptr2len_len(std::ptr::null(), -1, never), 0);
             assert_eq!(reovim_utfc_ptr2len(c"".as_ptr().cast(), never), 0);
@@ -297,6 +352,7 @@ mod tests {
         unsafe extern "C" fn must_not_call(_: *const u8, _: *const u8, _: *mut i32) -> bool {
             panic!("incomplete character must be excluded")
         }
+        // SAFETY: `b"a\xe2\x82"` has 3 readable bytes.
         unsafe {
             assert_eq!(
                 reovim_utfc_ptr2len_len(b"a\xe2\x82".as_ptr(), 3, must_not_call),
@@ -312,6 +368,7 @@ mod tests {
         unsafe extern "C" fn join_combining(_: i32, next: i32, _: *mut i32) -> bool {
             next != 0x0301
         }
+        // SAFETY: all test strings are NUL-terminated C literals.
         unsafe {
             assert_eq!(
                 cluster_len_with(c"".as_ptr().cast(), always_break, false),
@@ -330,5 +387,29 @@ mod tests {
                 3
             );
         }
+    }
+
+    #[test]
+    fn safe_cluster_len_slice_handles_combining_arabic_and_truncation() {
+        let break_all = |_: i32, _: i32, _: &mut i32| true;
+        let join_acute = |_: i32, next: i32, _: &mut i32| next != 0x0301;
+        assert_eq!(cluster_len_slice::<true>(b"", false, break_all), 0);
+        assert_eq!(cluster_len_slice::<true>(b"\0", false, break_all), 0);
+        assert_eq!(cluster_len_slice::<true>(b"ab", false, break_all), 1);
+        assert_eq!(
+            cluster_len_slice::<true>("e\u{0301}x".as_bytes(), false, join_acute),
+            3
+        );
+        // Bounded mode stops before calling breaks on truncated trailing bytes.
+        assert_eq!(
+            cluster_len_slice::<true>(b"a\xe2\x82", false, |_, _, _| {
+                panic!("truncated sequence must not reach breaks")
+            }),
+            1
+        );
+        // Arabic lam (U+0644) + alef (U+0627) combines when arabic=true.
+        let lam_alef = "\u{0644}\u{0627}".as_bytes();
+        assert_eq!(cluster_len_slice::<true>(lam_alef, false, break_all), 2);
+        assert_eq!(cluster_len_slice::<true>(lam_alef, true, break_all), 4);
     }
 }

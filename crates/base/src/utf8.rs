@@ -13,6 +13,54 @@ pub fn lead_length(byte: u8) -> usize {
     }
 }
 
+/// Safe slice equivalent of [`byte_length`]: returns the sequence length declared
+/// by the lead byte, or `1` if an available continuation byte is invalid.
+/// Returns `0` for an empty slice.
+#[inline]
+pub fn byte_length_slice(bytes: &[u8]) -> usize {
+    let Some(&first) = bytes.first() else {
+        return 0;
+    };
+    let len = lead_length(first);
+    for &b in &bytes[1..len.min(bytes.len())] {
+        if b & 0xc0 != 0x80 {
+            return 1;
+        }
+    }
+    len
+}
+
+/// Safe slice equivalent of bounded UTF-8 decoding (including overlong and legacy
+/// 5/6-byte sequences). Returns `None` if `bytes` is empty or truncated mid-sequence;
+/// returns `Some((1, first as i32))` on an invalid continuation byte.
+#[inline]
+pub fn decode_bounded_slice(bytes: &[u8]) -> Option<(usize, i32)> {
+    let &first = bytes.first()?;
+    let len = lead_length(first);
+    if len == 1 {
+        return Some((1, i32::from(first)));
+    }
+    let mut code = i32::from(first & (0x7f >> len));
+    for i in 1..len {
+        let &byte = bytes.get(i)?;
+        if byte & 0xc0 != 0x80 {
+            return Some((1, i32::from(first)));
+        }
+        code = (code << 6) | i32::from(byte & 0x3f);
+    }
+    Some((len, code))
+}
+
+/// Safe slice decoding treating end-of-slice like a NUL terminator: invalid or
+/// truncated sequences consume just their lead byte.
+#[inline]
+pub fn decode_with_length_slice(bytes: &[u8]) -> (usize, i32) {
+    let Some(&first) = bytes.first() else {
+        return (0, 0);
+    };
+    decode_bounded_slice(bytes).unwrap_or((1, i32::from(first)))
+}
+
 #[inline]
 pub unsafe fn byte_length(p: *const u8, remaining: usize) -> usize {
     // SAFETY: caller supplies a readable lead byte and bounds continuation reads.
@@ -54,16 +102,8 @@ pub unsafe fn decode_with_length(p: *const u8) -> (usize, i32) {
 /// `p` must be readable through the first character, or through its first NUL
 /// or invalid continuation byte. No byte following that boundary is read.
 pub unsafe fn reovim_utf_ptr2char(p: *const u8) -> c_int {
-    // SAFETY: caller provides the bytes through the first decoding boundary.
-    unsafe {
-        let first = *p;
-        let len = lead_length(first);
-        if len == 1 {
-            return first.into();
-        }
-        let code = decode(p, len);
-        if code < 0 { first.into() } else { code }
-    }
+    // SAFETY: Caller guarantees `p` is readable through the first decoding boundary.
+    unsafe { decode_with_length(p).1 }
 }
 
 /// Decode using the supplied lead length, preserving C's negative invalid values.
@@ -303,12 +343,37 @@ mod tests {
             (c"\xe2\x82", 0xe2),
             (c"\xff", 0xff),
         ] {
-            // SAFETY: each input is NUL-terminated.
             assert_eq!(
-                // SAFETY: `bytes` is 7 bytes with NUL terminator at `bytes[6]`.
+                // SAFETY: each C string literal is NUL-terminated.
                 unsafe { reovim_utf_ptr2char(bytes.as_ptr().cast()) },
                 expected
             );
         }
+    }
+
+    #[test]
+    fn safe_slice_decoders_handle_overlong_legacy_and_truncated_inputs() {
+        assert_eq!(byte_length_slice(b""), 0);
+        assert_eq!(decode_bounded_slice(b""), None);
+        assert_eq!(decode_with_length_slice(b""), (0, 0));
+
+        assert_eq!(decode_bounded_slice(b"\xc0\x80"), Some((2, 0)));
+        assert_eq!(decode_bounded_slice(b"\xed\xa0\x80"), Some((3, 0xd800)));
+        assert_eq!(
+            decode_bounded_slice(b"\xf8\x88\x80\x80\x80"),
+            Some((5, 0x200000))
+        );
+        assert_eq!(
+            decode_bounded_slice(b"\xfd\xbf\xbf\xbf\xbf\xbf"),
+            Some((6, 0x7fffffff))
+        );
+        // Truncated valid prefix returns None for bounded, lead byte for with_length.
+        assert_eq!(byte_length_slice(b"\xe2\x82"), 3);
+        assert_eq!(decode_bounded_slice(b"\xe2\x82"), None);
+        assert_eq!(decode_with_length_slice(b"\xe2\x82"), (1, 0xe2));
+        // Invalid continuation returns lead byte.
+        assert_eq!(byte_length_slice(b"\xe2X"), 1);
+        assert_eq!(decode_bounded_slice(b"\xe2X"), Some((1, 0xe2)));
+        assert_eq!(decode_with_length_slice(b"\xff"), (1, 0xff));
     }
 }
