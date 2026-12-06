@@ -13,7 +13,6 @@ use super::{
 };
 use crate::allocation::xfree;
 use crate::ffi::{
-    libc_ext::memchr as c_memchr,
     libuv,
     luajit::{
         lua_gettop, lua_pushcclosure, lua_pushinteger, lua_pushnil, lua_setfield, lua_toboolean,
@@ -278,6 +277,15 @@ fn store_and_wake(job_id: u64, res: TsAsyncResult, cancel: &AtomicBool, async_ra
     }
 }
 
+/// Pure Safe Rust translation of Vim's internal `\n` (embedded NUL) bytes to `\0`.
+pub fn translate_embedded_newlines_to_nul(buf: &mut [u8]) {
+    for byte in buf {
+        if *byte == b'\n' {
+            *byte = 0;
+        }
+    }
+}
+
 /// Copies the exact Tree-sitter byte representation of `buffer` into a contiguous `Vec<u8>`,
 /// translating internal `\n` (Vim NUL) to `\0` and matching `line_has_eol`.
 unsafe fn snapshot_buffer_text(buffer: *mut c_void) -> Vec<u8> {
@@ -301,18 +309,7 @@ unsafe fn snapshot_buffer_text(buffer: *mut c_void) -> Vec<u8> {
                 let src = slice::from_raw_parts(ptr, len);
                 out.extend_from_slice(src);
                 // Translate Vim's internal `\n` (embedded NUL) to `\0`.
-                let mut p = out.as_mut_ptr().add(start);
-                let mut rem = len;
-                while rem > 0 {
-                    let found = c_memchr(p.cast(), i32::from(b'\n'), rem).cast::<u8>();
-                    if found.is_null() {
-                        break;
-                    }
-                    *found = 0;
-                    let advance = found.offset_from(p) as usize + 1;
-                    p = found.add(1);
-                    rem -= advance;
-                }
+                translate_embedded_newlines_to_nul(&mut out[start..start + len]);
             }
             if line_has_eol(lnum, count, binary, fixed, eol, no_eol) {
                 out.push(b'\n');

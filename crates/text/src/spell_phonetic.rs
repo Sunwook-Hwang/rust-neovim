@@ -70,7 +70,10 @@ unsafe fn sofo(p: *mut Slang, input: *const u8, res: *mut u8) {
         *res.add(ri) = 0;
     }
 }
-use reovim_base::libc_ext::strstr;
+/// Pure Safe Rust check for whether `bytes` contains the phonetic `"^^"` marker.
+pub fn contains_double_caret(bytes: &[u8]) -> bool {
+    bytes.windows(2).any(|w| w == b"^^")
+}
 // Both rule searches compare the same two leading scalars before the remaining tail.
 #[inline]
 unsafe fn lead_matches(word: *const i32, lead: *const i32, len: usize) -> bool {
@@ -272,7 +275,7 @@ unsafe fn sal(slang: *mut Slang, input: *const u8, res: *mut u8) {
                             }
                         }
                         c = if ws.is_null() { 0 } else { *ws };
-                        if !strstr(s.cast(), c"^^".as_ptr().cast()).is_null() {
+                        if contains_double_caret(core::ffi::CStr::from_ptr(s.cast()).to_bytes()) {
                             if c != 0 && reslen < 254 {
                                 *wres.add(reslen) = c;
                                 reslen += 1;

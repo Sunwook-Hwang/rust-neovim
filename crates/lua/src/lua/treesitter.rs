@@ -6,7 +6,7 @@ pub(crate) use crate::ffi::treesitter::{
 };
 pub use crate::ffi::treesitter::{Logger, Node, Point, QueryMatch, Range};
 use crate::ffi::{
-    libc_ext::{abort, isalnum, snprintf},
+    libc_ext::{abort, snprintf},
     luajit::{
         lua_concat, lua_error, lua_gc, lua_getfenv, lua_getfield, lua_getmetatable,
         lua_newuserdata, lua_objlen, lua_pcall, lua_pushcclosure, lua_rawequal, lua_setfenv,
@@ -1264,6 +1264,11 @@ pub extern "C" fn reovim_ts_query_error_kind(kind: i32) -> *const u8 {
     .as_ptr()
     .cast()
 }
+/// Pure Safe Rust check for Tree-sitter query node identifier bytes (`[A-Za-z0-9_.-]`).
+pub const fn is_ts_node_name_byte(c: u8) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'.')
+}
+
 /// # Safety
 /// Source is a NUL-terminated query with a valid API error offset; output is writable.
 pub unsafe extern "C" fn reovim_ts_query_error_string(
@@ -1324,7 +1329,7 @@ pub unsafe extern "C" fn reovim_ts_query_error_string(
                     c = *suffix.add(length as usize);
                 }
             } else {
-                while isalnum(c as i8 as i32) != 0 || matches!(c, b'_' | b'-' | b'.') {
+                while is_ts_node_name_byte(c) {
                     length += 1;
                     c = *suffix.add(length as usize);
                 }

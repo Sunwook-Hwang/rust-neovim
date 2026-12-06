@@ -161,7 +161,32 @@ pub use crate::spell_models::{
     OFF_SI_PREFROOT, OFF_SI_REM_ACCENTS, OFF_SI_REP, OFF_SI_REPSAL, OFF_SI_SAL, OFF_SI_SOFOFR,
     OFF_SI_SOFOTO, OFF_SI_SYLLABLE,
 };
-use reovim_base::libc_ext::{atoi, fclose, isdigit, strcmp};
+use reovim_base::libc_ext::fclose;
+
+/// Pure Safe Rust `atoi`-compatible ASCII decimal parser (leading whitespace, optional sign, digits).
+pub fn parse_c_atoi_bytes(bytes: &[u8]) -> i32 {
+    let trimmed = bytes
+        .iter()
+        .position(|&b| !matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c))
+        .map_or(&[][..], |i| &bytes[i..]);
+    let (neg, rest) = match trimmed {
+        [b'-', tail @ ..] => (true, tail),
+        [b'+', tail @ ..] => (false, tail),
+        _ => (false, trimmed),
+    };
+    let mut acc: i64 = 0;
+    for &b in rest {
+        if !b.is_ascii_digit() {
+            break;
+        }
+        acc = acc.wrapping_mul(10).wrapping_add(i64::from(b - b'0'));
+    }
+    if neg {
+        acc.wrapping_neg() as i32
+    } else {
+        acc as i32
+    }
+}
 pub unsafe fn strlen(s: *const u8) -> usize {
     unsafe { core::ffi::CStr::from_ptr(s.cast()).count_bytes() }
 }
@@ -479,7 +504,8 @@ unsafe fn message(kind: i32, fname: *const u8, lnum: i32, text: *const u8) {
     }
 }
 pub unsafe fn eq(s: *const u8, name: &CStr) -> bool {
-    unsafe { strcmp(s, name.as_ptr().cast()) == 0 }
+    // SAFETY: Caller supplies a valid NUL-terminated string `s`.
+    unsafe { CStr::from_ptr(s.cast()).to_bytes() == name.to_bytes() }
 }
 unsafe fn cat(dst: *mut u8, src: *const u8) {
     unsafe { ptr::copy_nonoverlapping(src, dst.add(strlen(dst)), strlen(src) + 1) }
@@ -510,8 +536,9 @@ pub unsafe fn non_ascii(s: *const u8) -> bool {
     }
 }
 unsafe fn is_rule(items: *const *mut u8, itemcnt: i32, name: *const u8, mincount: i32) -> bool {
+    // SAFETY: Caller supplies valid NUL-terminated `items[0..itemcnt]` and `name`.
     unsafe {
-        strcmp(*items, name) == 0
+        CStr::from_ptr((*items).cast()).to_bytes() == CStr::from_ptr(name.cast()).to_bytes()
             && (itemcnt == mincount
                 || (itemcnt > mincount && **items.add(mincount as usize) == b'#'))
     }
@@ -527,11 +554,12 @@ unsafe fn info_item(s: *const u8) -> bool {
     }
 }
 unsafe fn str_equal(s1: *const u8, s2: *const u8) -> bool {
+    // SAFETY: Non-null `s1` and `s2` are valid NUL-terminated strings.
     unsafe {
         if s1.is_null() || s2.is_null() {
             return s1 == s2;
         }
-        strcmp(s1, s2) == 0
+        CStr::from_ptr(s1.cast()).to_bytes() == CStr::from_ptr(s2.cast()).to_bytes()
     }
 }
 unsafe fn sal_bool(s: *const u8) -> bool {
@@ -753,7 +781,9 @@ unsafe fn check_number(spinval: i32, affval: i32, name: &CStr) {
 }
 unsafe fn check_string(spinval: *const u8, affval: *const u8, name: &CStr) {
     unsafe {
-        if !spinval.is_null() && strcmp(spinval, affval) != 0 {
+        if !spinval.is_null()
+            && CStr::from_ptr(spinval.cast()).to_bytes() != CStr::from_ptr(affval.cast()).to_bytes()
+        {
             message(M_VALUE_DIFFERS, ptr::null(), 0, name.as_ptr().cast());
         }
     }
@@ -1000,7 +1030,7 @@ pub unsafe fn read(spin: *mut c_void, fname: *const u8) -> *mut AffFile {
                 cat(p, c"+".as_ptr().cast());
                 flags = p;
             } else if rule(c"COMPOUNDRULES", 2) {
-                if atoi(items[1]) == 0 {
+                if parse_c_atoi_bytes(CStr::from_ptr(items[1].cast()).to_bytes()) == 0 {
                     message(M_COMPOUNDRULES, fname, lnum, items[1]);
                 }
             } else if rule(c"COMPOUNDRULE", 2) {
@@ -1023,17 +1053,17 @@ pub unsafe fn read(spin: *mut c_void, fname: *const u8) -> *mut AffFile {
                     flags = p;
                 }
             } else if rule(c"COMPOUNDWORDMAX", 2) && compmax == 0 {
-                compmax = atoi(items[1]);
+                compmax = parse_c_atoi_bytes(CStr::from_ptr(items[1].cast()).to_bytes());
                 if compmax == 0 {
                     message(M_COMPOUNDWORDMAX, fname, lnum, items[1]);
                 }
             } else if rule(c"COMPOUNDMIN", 2) && compminlen == 0 {
-                compminlen = atoi(items[1]);
+                compminlen = parse_c_atoi_bytes(CStr::from_ptr(items[1].cast()).to_bytes());
                 if compminlen == 0 {
                     message(M_COMPOUNDMIN, fname, lnum, items[1]);
                 }
             } else if rule(c"COMPOUNDSYLMAX", 2) && compsylmax == 0 {
-                compsylmax = atoi(items[1]);
+                compsylmax = parse_c_atoi_bytes(CStr::from_ptr(items[1].cast()).to_bytes());
                 if compsylmax == 0 {
                     message(M_COMPOUNDSYLMAX, fname, lnum, items[1]);
                 }
@@ -1046,7 +1076,7 @@ pub unsafe fn read(spin: *mut c_void, fname: *const u8) -> *mut AffFile {
             } else if rule(c"CHECKCOMPOUNDTRIPLE", 1) {
                 compoptions |= COMP_CHECKTRIPLE;
             } else if rule(c"CHECKCOMPOUNDPATTERN", 2) {
-                if atoi(items[1]) == 0 {
+                if parse_c_atoi_bytes(CStr::from_ptr(items[1].cast()).to_bytes()) == 0 {
                     message(M_CHECKCOMPOUNDPATTERN, fname, lnum, items[1]);
                 }
             } else if rule(c"CHECKCOMPOUNDPATTERN", 3) {
@@ -1055,8 +1085,10 @@ pub unsafe fn read(spin: *mut c_void, fname: *const u8) -> *mut AffFile {
                 let mut i = 0i32;
                 while i < (*gap).len - 1 {
                     let data = (*gap).data.cast::<*mut u8>();
-                    if strcmp(*data.add(i as usize), items[1]) == 0
-                        && strcmp(*data.add(i as usize + 1), items[2]) == 0
+                    if CStr::from_ptr((*data.add(i as usize)).cast()).to_bytes()
+                        == CStr::from_ptr(items[1].cast()).to_bytes()
+                        && CStr::from_ptr((*data.add(i as usize + 1)).cast()).to_bytes()
+                            == CStr::from_ptr(items[2].cast()).to_bytes()
                     {
                         break;
                     }
@@ -1150,10 +1182,11 @@ pub unsafe fn read(spin: *mut c_void, fname: *const u8) -> *mut AffFile {
                         did_postpone_prefix = true;
                     }
                 }
-                aff_todo = atoi(items[3]);
+                aff_todo = parse_c_atoi_bytes(CStr::from_ptr(items[3].cast()).to_bytes());
             } else if is_affix
                 && aff_todo > 0
-                && strcmp((*cur).key.as_ptr(), items[1]) == 0
+                && CStr::from_ptr((*cur).key.as_ptr().cast()).to_bytes()
+                    == CStr::from_ptr(items[1].cast()).to_bytes()
                 && itemcnt >= 5
             {
                 let lasti = 5usize;
@@ -1301,7 +1334,7 @@ pub unsafe fn read(spin: *mut c_void, fname: *const u8) -> *mut AffFile {
             } else if rule(c"UPP", 2) && !upp {
                 upp = true;
             } else if rule(c"REP", 2) || rule(c"REPSAL", 2) {
-                if isdigit(i32::from(*items[1])) == 0 {
+                if !(*items[1]).is_ascii_digit() {
                     message(M_REP_COUNT, fname, lnum, ptr::null());
                 }
             } else if (eq(items[0], c"REP") || eq(items[0], c"REPSAL")) && itemcnt >= 3 {
@@ -1319,7 +1352,7 @@ pub unsafe fn read(spin: *mut c_void, fname: *const u8) -> *mut AffFile {
                 if !found_map {
                     // The first line is the count.
                     found_map = true;
-                    if isdigit(i32::from(*items[1])) == 0 {
+                    if !(*items[1]).is_ascii_digit() {
                         message(M_MAP_COUNT, fname, lnum, ptr::null());
                     }
                 } else if do_mapline {

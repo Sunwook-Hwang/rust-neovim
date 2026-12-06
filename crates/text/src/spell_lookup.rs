@@ -87,9 +87,20 @@ unsafe fn word_nmw(p: *const u8, w: *mut c_void) -> bool {
     // SAFETY: caller guarantees `p` is NUL-terminated and `w` is a live window pointer.
     unsafe { characters::reovim_spell_isword_nmw(p, w) }
 }
-use reovim_base::libc_ext::strncmp;
+/// Pure Safe Rust C `strncmp(a, b, n) == 0` on NUL-trimmed byte slices.
+pub fn cstr_prefix_eq(a: &[u8], b: &[u8], n: usize) -> bool {
+    let a_prefix = &a[..a.len().min(n)];
+    let b_prefix = &b[..b.len().min(n)];
+    a_prefix == b_prefix
+}
+
 unsafe fn equal(a: *const u8, b: *const u8, n: i32) -> bool {
-    unsafe { strncmp(a.cast(), b.cast(), n as usize) == 0 }
+    // SAFETY: Caller supplies valid NUL-terminated strings `a` and `b`.
+    unsafe {
+        let left = core::ffi::CStr::from_ptr(a.cast()).to_bytes();
+        let right = core::ffi::CStr::from_ptr(b.cast()).to_bytes();
+        cstr_prefix_eq(left, right, n.max(0) as usize)
+    }
 }
 // Preserve the Native ascending-byte tree search, including an empty child range.
 #[inline]

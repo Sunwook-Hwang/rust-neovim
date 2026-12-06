@@ -35,9 +35,7 @@ use core::{ffi::c_void, ptr};
 use reovim_base::allocation;
 use reovim_base::{
     garray::GArray,
-    hashtab,
-    libc_ext::{strcmp, strncmp},
-    render, text,
+    hashtab, render, text,
     text_unicode::{self, reovim_utf8proc_decompose_casefold as utf8proc_decompose_char},
 };
 
@@ -191,7 +189,11 @@ unsafe fn word(
             let equal = if dumpflags & ICASE != 0 {
                 case_equal(p, pattern, size)
             } else {
-                strncmp(p.cast(), pattern.cast(), size) == 0
+                crate::spell_lookup::cstr_prefix_eq(
+                    core::ffi::CStr::from_ptr(p.cast()).to_bytes(),
+                    core::ffi::CStr::from_ptr(pattern.cast()).to_bytes(),
+                    size,
+                )
             };
             if equal
                 && compl_add_infercase(
@@ -352,7 +354,9 @@ unsafe fn dump(pattern: *mut u8, ignore: i32, direction: *mut i32, initial: i32)
             if *p != 0 {
                 if regions.is_null() {
                     regions = p;
-                } else if strcmp(regions, p) != 0 {
+                } else if core::ffi::CStr::from_ptr(regions.cast()).to_bytes()
+                    != core::ffi::CStr::from_ptr(p.cast()).to_bytes()
+                {
                     do_region = false;
                     break;
                 }
@@ -544,11 +548,11 @@ unsafe fn replace() {
             }
             let old = ml_get_buf(buffer(), (*cursor()).line);
             if difference <= 0
-                || strncmp(
-                    old.add((*cursor()).col as usize).cast(),
-                    (*repl_to.get()).cast(),
+                || !crate::spell_lookup::cstr_prefix_eq(
+                    core::ffi::CStr::from_ptr(old.add((*cursor()).col as usize).cast()).to_bytes(),
+                    core::ffi::CStr::from_ptr((*repl_to.get()).cast()).to_bytes(),
                     tolen,
-                ) != 0
+                )
             {
                 let size =
                     (i64::from(ml_get_length(buffer(), (*cursor()).line)) + difference) as usize;

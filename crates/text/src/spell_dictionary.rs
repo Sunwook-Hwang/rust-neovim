@@ -574,8 +574,11 @@ export!(reovim_spell_dictionary_reload,reload,()->());
 #[cfg(test)]
 mod spell_safe_helper_tests {
     use super::{compound_pair_matches, match_region_code};
+    use crate::spell_affix::parse_c_atoi_bytes;
     use crate::spell_characters::byte_in_cstr_bytes;
     use crate::spell_file_read::is_spell_add_filename;
+    use crate::spell_lookup::cstr_prefix_eq;
+    use crate::spell_phonetic::contains_double_caret;
     use crate::spell_wordlist::matches_wordlist_entry;
     use crate::spell_wordtree::cmp_cstr_bytes;
 
@@ -609,5 +612,18 @@ mod spell_safe_helper_tests {
         assert_eq!(cmp_cstr_bytes(b"abc", b"abd"), -1);
         assert_eq!(cmp_cstr_bytes(b"abc", b"abc"), 0);
         assert_eq!(cmp_cstr_bytes(b"abd", b"abc"), 1);
+
+        assert!(cstr_prefix_eq(b"en_US", b"en_GB", 2));
+        assert!(!cstr_prefix_eq(b"en_US", b"fr_FR", 2));
+        assert!(cstr_prefix_eq(b"a", b"a", 5));
+        assert!(!cstr_prefix_eq(b"a", b"ab", 2));
+
+        assert!(contains_double_caret(b"ab^^cd"));
+        assert!(!contains_double_caret(b"a^b^c"));
+        assert!(!contains_double_caret(b"^"));
+
+        assert_eq!(parse_c_atoi_bytes(b"  -15x"), -15);
+        assert_eq!(parse_c_atoi_bytes(b"+42"), 42);
+        assert_eq!(parse_c_atoi_bytes(b"abc"), 0);
     }
 }

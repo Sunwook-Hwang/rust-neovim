@@ -28,7 +28,6 @@ use reovim_base::SyncCell;
 use reovim_base::{
     allocation::{self, xfree, xmalloc},
     garray::{self, GArray},
-    libc_ext::{strcmp, strncmp},
     text,
     text_unicode::{self, reovim_utf8proc_decompose_casefold as utf8proc_decompose_char},
 };
@@ -82,7 +81,11 @@ unsafe fn case_equal(a: *const u8, b: *const u8) -> bool {
     }
 }
 unsafe fn equal(a: *const u8, b: *const u8) -> bool {
-    unsafe { strcmp(a, b) == 0 }
+    // SAFETY: Caller supplies valid NUL-terminated strings `a` and `b`.
+    unsafe {
+        core::ffi::CStr::from_ptr(a.cast()).to_bytes()
+            == core::ffi::CStr::from_ptr(b.cast()).to_bytes()
+    }
 }
 /// Equivalent to `path_full_compare(a, b, false, true) == kEqualFiles`.
 ///
@@ -491,7 +494,11 @@ unsafe fn parse(w: *mut c_void) -> *mut u8 {
                     while j < array.len {
                         let other = (*array.data.cast::<Language>().add(j as usize)).lp_slang;
                         if (*other).sl_sal.len > 0
-                            && strncmp((*lang).sl_name.cast(), (*other).sl_name.cast(), 2) == 0
+                            && crate::spell_lookup::cstr_prefix_eq(
+                                core::ffi::CStr::from_ptr((*lang).sl_name.cast()).to_bytes(),
+                                core::ffi::CStr::from_ptr((*other).sl_name.cast()).to_bytes(),
+                                2,
+                            )
                         {
                             (*p).lp_sallang = other;
                             break;
@@ -506,7 +513,11 @@ unsafe fn parse(w: *mut c_void) -> *mut u8 {
                     while j < array.len {
                         let other = (*array.data.cast::<Language>().add(j as usize)).lp_slang;
                         if (*other).sl_rep.len > 0
-                            && strncmp((*lang).sl_name.cast(), (*other).sl_name.cast(), 2) == 0
+                            && crate::spell_lookup::cstr_prefix_eq(
+                                core::ffi::CStr::from_ptr((*lang).sl_name.cast()).to_bytes(),
+                                core::ffi::CStr::from_ptr((*other).sl_name.cast()).to_bytes(),
+                                2,
+                            )
                         {
                             (*p).lp_replang = other;
                             break;
