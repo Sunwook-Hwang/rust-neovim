@@ -151,12 +151,7 @@ unsafe fn win_hl_attr(wp: *mut c_void, hlf: i32) -> i32 {
     }
 }
 
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn simplify(
-    key: i32,
-    modifiers: *mut i32,
-) -> i32 {
-    unsafe { simplify_key(key, modifiers) }
-}
+pub(in crate::value::normal_mode) use crate::keycodes::retired::entry_simplify_key as simplify;
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn help() {
     unsafe { ex_help(ptr::null_mut()) }
 }
@@ -258,9 +253,7 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn view_result() {
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn buf_prompt() -> bool {
     unsafe { bt_prompt(curbuf()) }
 }
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn curpos_editable() -> bool {
-    unsafe { prompt_curpos_editable() }
-}
+pub(in crate::value::normal_mode) use crate::input::edit::retired::entry_prompt_curpos_editable as curpos_editable;
 pub(crate) unsafe extern "C-unwind" fn cursor_down_cb(n: i32, upd_topline: bool) -> bool {
     unsafe { cursor_down(n, upd_topline) != 0 }
 }
@@ -688,12 +681,8 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn end_visual_save() 
         *at::<i32>(curbuf(), 1456_usize) = *globals::VIsual_mode.get().cast_const().cast::<i32>();
     }
 }
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn start_visual(c: i32) {
-    unsafe { super::n_start_visual_mode(c) }
-}
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn stuff_is_empty() -> bool {
-    unsafe { stuff_empty() }
-}
+pub(in crate::value::normal_mode) use super::super::reovim_n_start_visual_mode as start_visual;
+pub(in crate::value::normal_mode) use crate::input::buffer::retired::stuff_empty as stuff_is_empty;
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn typed() -> bool {
     unsafe { typebuf_typed() != 0 }
 }
@@ -721,12 +710,8 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn char_cells_minus_o
         ce - cs
     }
 }
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn line_len(lnum: i32) -> i32 {
-    unsafe { ml_get_len(lnum) }
-}
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn redo_number(n: i32) {
-    unsafe { AppendNumberToRedobuff(n) }
-}
+pub(in crate::value::normal_mode) use crate::input::buffer::retired::AppendNumberToRedobuff as redo_number;
+pub(in crate::value::normal_mode) use crate::storage::memline::native::ml_get_len as line_len;
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn redraw_inverted() {
     unsafe { redraw_curbuf_later(UPD_INVERTED) }
 }
