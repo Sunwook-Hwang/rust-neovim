@@ -282,42 +282,119 @@ unsafe fn set_last_search_pat(s: *const u8, index: i32, magic: i32, setlast: boo
     }
 }
 export!(reovim_set_last_search_pat,set_last_search_pat,(s:*const u8,index:i32,magic:i32,setlast:bool) -> ());
+fn pat_has_uppercase_bytes(
+    pat: &[u8],
+    magic: i32,
+    mut utf_len: impl FnMut(&[u8]) -> usize,
+    mut utf_char: impl FnMut(&[u8]) -> i32,
+    mut is_upper: impl FnMut(i32) -> bool,
+) -> bool {
+    let mut i = 0;
+    while i < pat.len() {
+        let cur = pat[i];
+        let next = pat.get(i + 1).copied().unwrap_or(0);
+        let len = if cur < 0x80 && next < 0x80 {
+            1
+        } else {
+            utf_len(&pat[i..]).max(1)
+        };
+        if len > 1 {
+            if is_upper(utf_char(&pat[i..])) {
+                return true;
+            }
+            i = i.saturating_add(len);
+        } else if cur == b'\\' && magic <= 3 {
+            if matches!(next, b'_' | b'%') && pat.get(i + 2).copied().unwrap_or(0) != 0 {
+                i += 3;
+            } else if next != 0 {
+                i += 2;
+            } else {
+                i += 1;
+            }
+        } else if matches!(cur, b'%' | b'_') && magic == 4 {
+            i += if next != 0 { 2 } else { 1 };
+        } else if is_upper(i32::from(cur)) {
+            return true;
+        } else {
+            i += 1;
+        }
+    }
+    false
+}
+
+fn first_submatch_ref(rp: &crate::regex::MultiMatch) -> i32 {
+    rp.start
+        .iter()
+        .enumerate()
+        .skip(1)
+        .find_map(|(i, pos)| (pos.line >= 0).then_some(i as i32))
+        .unwrap_or(0)
+}
+
+fn prev_col_matches(
+    line: &[u8],
+    col: i32,
+    ch: i32,
+    head_off: impl FnOnce(usize) -> i32,
+) -> (i32, bool) {
+    let mut prev_col = col - 1;
+    if prev_col > 0 && (prev_col as usize) < line.len() {
+        prev_col -= head_off(prev_col as usize);
+    }
+    let matches = prev_col >= 0
+        && (prev_col as usize) < line.len()
+        && i32::from(line[prev_col as usize]) == ch;
+    (prev_col, matches)
+}
+
+fn rawstring_delim(line: &[u8], start_col: usize) -> &[u8] {
+    let begin = start_col.saturating_add(1).min(line.len());
+    let rest = &line[begin..];
+    match rest.iter().position(|&b| b == b'(') {
+        Some(pos) => &rest[..pos],
+        None => rest,
+    }
+}
+
+fn line_has_rawstring_close(
+    line: &[u8],
+    start_col: usize,
+    end_col: Option<usize>,
+    delim: &[u8],
+) -> bool {
+    let begin = start_col.min(line.len());
+    let limit = end_col.map_or(line.len(), |e| e.min(line.len()));
+    if begin >= limit {
+        return false;
+    }
+    for i in begin..limit {
+        if line[i] == b')' {
+            let after = &line[i + 1..];
+            if after.starts_with(delim) && after.get(delim.len()) == Some(&b'"') {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 unsafe fn pat_has_uppercase(pat: *mut u8) -> bool {
     // SAFETY: Caller passes a valid NUL-terminated regex pattern string.
     unsafe {
-        let magic = magic(pat);
-        let mut p = pat;
-        while *p != 0 {
-            let len = if *p < 0x80 && *p.add(1) < 0x80 {
-                1
-            } else {
+        let m = magic(pat);
+        let bytes = core::ffi::CStr::from_ptr(pat.cast()).to_bytes();
+        pat_has_uppercase_bytes(
+            bytes,
+            m,
+            |s| {
                 crate::grapheme::reovim_utfc_ptr2len(
-                    p,
+                    s.as_ptr(),
                     crate::value::mbyte::retired::utf_composinglike,
-                )
-            };
-            if len > 1 {
-                if upper(crate::utf8::reovim_utf_ptr2char(p)) {
-                    return true;
-                }
-                p = p.add(len as usize);
-            } else if *p == b'\\' && magic <= 3 {
-                if matches!(*p.add(1), b'_' | b'%') && *p.add(2) != 0 {
-                    p = p.add(3);
-                } else if *p.add(1) != 0 {
-                    p = p.add(2);
-                } else {
-                    p = p.add(1);
-                }
-            } else if matches!(*p, b'%' | b'_') && magic == 4 {
-                p = p.add(if *p.add(1) != 0 { 2 } else { 1 });
-            } else if upper(i32::from(*p)) {
-                return true;
-            } else {
-                p = p.add(1);
-            }
-        }
-        false
+                ) as usize
+            },
+            |s| crate::utf8::reovim_utf_ptr2char(s.as_ptr()),
+            |c| upper(c),
+        )
     }
 }
 export!(reovim_pat_has_uppercase,pat_has_uppercase,(pat:*mut u8) -> bool);
@@ -339,27 +416,20 @@ unsafe fn ignorecase_opt(pat: *mut u8, ic_in: i32, scs: i32) -> i32 {
 export_abi!(reovim_ignorecase_opt,ignorecase_opt,(pat:*mut u8,ic_in:i32,scs:i32) -> i32);
 unsafe fn first_submatch(rp: *mut crate::regex::MultiMatch) -> i32 {
     // SAFETY: Caller passes a valid `MultiMatch` pointer with initialized submatch arrays.
-    unsafe {
-        for i in 1..10 {
-            if (*rp).start[i].line >= 0 {
-                return i as i32;
-            }
-        }
-        0
-    }
+    first_submatch_ref(unsafe { &*rp })
 }
 export!(reovim_first_submatch,first_submatch,(rp:*mut crate::regex::MultiMatch) -> i32);
-unsafe fn check_prevcol(line: *mut u8, mut col: i32, ch: i32, prev: *mut i32) -> bool {
+unsafe fn check_prevcol(line: *mut u8, col: i32, ch: i32, prev: *mut i32) -> bool {
     // SAFETY: `line` is NUL-terminated, `col` is within `line`, and `prev` is null or writable.
     unsafe {
-        col -= 1;
-        if col > 0 {
-            col -= crate::value::mbyte::reovim_utf_head_off(line, line.add(col as usize));
-        }
+        let bytes = core::ffi::CStr::from_ptr(line.cast()).to_bytes();
+        let (prev_col, matched) = prev_col_matches(bytes, col, ch, |idx| {
+            crate::value::mbyte::reovim_utf_head_off(line, line.add(idx))
+        });
         if !prev.is_null() {
-            *prev = col;
+            *prev = prev_col;
         }
-        col >= 0 && i32::from(*line.add(col as usize)) == ch
+        matched
     }
 }
 export!(reovim_check_prevcol,check_prevcol,(line:*mut u8,col:i32,ch:i32,prev:*mut i32) -> bool);
@@ -370,48 +440,26 @@ unsafe fn find_rawstring_end(
 ) -> bool {
     // SAFETY: `line` is NUL-terminated and `start`/`end` are valid `Position` pointers.
     unsafe {
-        let mut p = line.add((*start).col as usize + 1);
-        while *p != 0 && *p != b'(' {
-            p = p.add(1);
-        }
-        let len = p.offset_from(line) as usize - (*start).col as usize - 1;
-        let delim = duplicate(line.add((*start).col as usize + 1), len);
-        let mut found = false;
+        let line_bytes = core::ffi::CStr::from_ptr(line.cast()).to_bytes();
+        let delim = rawstring_delim(line_bytes, (*start).col.max(0) as usize).to_vec();
         for n in (*start).line..=(*end).line {
             let s = crate::storage::memline::native::ml_get_buf(*retired::current_buf(), n);
-            let mut p = s.add(if n == (*start).line {
-                (*start).col as usize + 1
+            let s_bytes = core::ffi::CStr::from_ptr(s.cast()).to_bytes();
+            let start_col = if n == (*start).line {
+                (*start).col.max(0) as usize + 1
             } else {
                 0
-            });
-            while *p != 0 {
-                if n == (*end).line && p.offset_from(s) as i32 >= (*end).col {
-                    break;
-                }
-                if *p == b')' {
-                    let mut equal = true;
-                    for i in 0..len {
-                        if *delim.add(i) != *p.add(i + 1) {
-                            equal = false;
-                            break;
-                        }
-                        if *delim.add(i) == 0 {
-                            break;
-                        }
-                    }
-                    if equal && *p.add(len + 1) == b'"' {
-                        found = true;
-                        break;
-                    }
-                }
-                p = p.add(1);
-            }
-            if found {
-                break;
+            };
+            let end_col = if n == (*end).line {
+                Some((*end).col.max(0) as usize)
+            } else {
+                None
+            };
+            if line_has_rawstring_close(s_bytes, start_col, end_col, &delim) {
+                return true;
             }
         }
-        crate::allocation::xfree(delim.cast());
-        found
+        false
     }
 }
 export!(reovim_find_rawstring_end,find_rawstring_end,(line:*mut u8,start:*mut crate::value::mbyte::Position,end:*mut crate::value::mbyte::Position) -> bool);
@@ -3898,4 +3946,91 @@ unsafe fn wrapped_autocmd() {
 unsafe fn previous_mark() {
     // SAFETY: Called on the editor main thread with a valid current window.
     unsafe { crate::upcalls_l5_edit::reovim_upcall_l5e_m_setpcmark() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        line_has_rawstring_close, pat_has_uppercase_bytes, prev_col_matches, rawstring_delim,
+    };
+
+    #[test]
+    fn pat_has_uppercase_respects_escapes_and_magic_modes() {
+        let ascii_upper = |c: i32| (b'A' as i32..=b'Z' as i32).contains(&c);
+        assert!(!pat_has_uppercase_bytes(
+            b"hello_world",
+            3,
+            |_| 1,
+            |s| i32::from(s[0]),
+            ascii_upper
+        ));
+        assert!(pat_has_uppercase_bytes(
+            b"helloWorld",
+            3,
+            |_| 1,
+            |s| i32::from(s[0]),
+            ascii_upper
+        ));
+        // Escaped uppercase (`\A`, `\_A`, `\%V`) is ignored in magic <= 3
+        assert!(!pat_has_uppercase_bytes(
+            b"\\A\\_B\\%C",
+            3,
+            |_| 1,
+            |s| i32::from(s[0]),
+            ascii_upper
+        ));
+        // Very magic (magic == 4): `%A` and `_B` are skipped, trailing `\` does not OOB
+        assert!(!pat_has_uppercase_bytes(
+            b"%A_B\\",
+            4,
+            |_| 1,
+            |s| i32::from(s[0]),
+            ascii_upper
+        ));
+        assert!(pat_has_uppercase_bytes(
+            b"%aB",
+            4,
+            |_| 1,
+            |s| i32::from(s[0]),
+            ascii_upper
+        ));
+    }
+
+    #[test]
+    fn prev_col_matches_handles_bounds_and_multibyte_head_offset() {
+        assert_eq!(prev_col_matches(b"abc", 0, b'a' as i32, |_| 0), (-1, false));
+        assert_eq!(prev_col_matches(b"abc", 1, b'a' as i32, |_| 0), (0, true));
+        assert_eq!(prev_col_matches(b"abc", 2, b'a' as i32, |_| 0), (1, false));
+        // Simulates a 2-byte UTF-8 sequence starting at index 1
+        assert_eq!(prev_col_matches(b"aXY", 3, b'X' as i32, |_| 1), (1, true));
+        // Out-of-bounds col does not panic
+        assert_eq!(prev_col_matches(b"ab", 10, b'b' as i32, |_| 0), (9, false));
+    }
+
+    #[test]
+    fn rawstring_delim_and_close_detection_handle_bounds_and_custom_delimiters() {
+        assert_eq!(rawstring_delim(b"R\"foo(bar)foo\"", 1), b"foo");
+        assert_eq!(rawstring_delim(b"R\"(bar)\"", 1), b"");
+        assert_eq!(rawstring_delim(b"R\"", 10), b"");
+
+        assert!(line_has_rawstring_close(
+            b"R\"foo(bar)foo\"",
+            2,
+            None,
+            b"foo"
+        ));
+        assert!(!line_has_rawstring_close(
+            b"R\"foo(bar)bar\"",
+            2,
+            None,
+            b"foo"
+        ));
+        assert!(!line_has_rawstring_close(
+            b"R\"foo(bar)foo\"",
+            2,
+            Some(9),
+            b"foo"
+        ));
+        assert!(line_has_rawstring_close(b"hello)\"", 0, None, b""));
+    }
 }

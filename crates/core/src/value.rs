@@ -120,6 +120,7 @@ pub mod host {
         deep: bool,
         copy_id: i32,
     ) -> i32 {
+        // SAFETY: Caller passes valid conversion/source/dest pointers for `var_item_copy`.
         unsafe {
             crate::upcalls_l4_eval::reovim_upcall_l4e_p_var_item_copy(
                 conv,
@@ -130,35 +131,22 @@ pub mod host {
             )
         }
     }
-    #[inline]
-    pub(crate) unsafe fn func_equal(tv1: *mut Value, tv2: *mut Value, ic: bool) -> bool {
-        // SAFETY: caller upholds non-null `Value` pointers for `func_equal`.
-        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_e_func_equal(tv1, tv2, ic) }
-    }
+    pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_e_func_equal as func_equal;
     #[inline]
     pub(crate) unsafe fn free_watcher(w: *mut c_void) {
+        // SAFETY: Caller transfers ownership of a live `dict_watcher_T` pointer.
         unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_dict_watcher_free(w.cast()) }
     }
     #[inline]
     pub(crate) unsafe fn get_callback(tv: *mut Value, result: *mut c_void) -> bool {
+        // SAFETY: Caller passes valid `Value` and writable `Callback` storage.
         unsafe {
             crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_from_tv(result.cast(), tv.cast_const())
         }
     }
-    #[inline]
-    pub(crate) unsafe fn wrong_func(dict: *mut Dict, tv: *mut Value, name: *const u8) -> i32 {
-        // SAFETY: Caller passes valid dict, typval, and NUL-terminated name pointers.
-        unsafe { crate::value::control::reovim_value_dict_wrong_name(dict, tv, name) }
-    }
-    #[inline]
-    pub(crate) unsafe fn valid_name(key: *const u8) -> bool {
-        // SAFETY: Caller passes a valid NUL-terminated variable name pointer.
-        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_e_valid_varname(key) }
-    }
-    #[inline]
-    pub(crate) unsafe fn set_selfdict(tv: *mut Value, dict: *mut Dict) {
-        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_p_set_selfdict(tv, dict) }
-    }
+    pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_e_valid_varname as valid_name;
+    pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_p_set_selfdict as set_selfdict;
+    pub(crate) use crate::value::control::reovim_value_dict_wrong_name as wrong_func;
 }
 
 // Separate Rust kernels let adjacent operations inline without crossing an ABI boundary.
@@ -167,11 +155,7 @@ macro_rules! kernel {
         // Preserve the existing C operation's argument contract.
         #[allow(clippy::too_many_arguments, unused_variables)]
         pub unsafe fn $name($($arg: $ty),*) -> $ret $body
-        /// # Safety
-        /// Arguments follow the pinned C contract.
-        pub unsafe fn $export($($arg: $ty),*) -> $ret {
-            unsafe { $name($($arg),*) }
-        }
+        pub use $name as $export;
     };
 }
 macro_rules! kernel_abi {
@@ -183,6 +167,7 @@ macro_rules! kernel_abi {
         /// Arguments follow the pinned C contract.
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $export($($arg: $ty),*) -> $ret {
+            // SAFETY: Caller upholds the `# Safety` contract for this exported value kernel.
             unsafe { $name($($arg),*) }
         }
     };
@@ -220,23 +205,26 @@ pub unsafe fn duplicate(s: *const u8, n: usize) -> *mut u8 {
     }
 }
 
+fn clear_scalar_ref(tv: &mut Value) -> bool {
+    match tv.kind {
+        UNKNOWN => return true,
+        NUMBER => tv.data.number = 0,
+        FLOAT => tv.data.float = 0.0,
+        BOOL | SPECIAL => tv.data.small = 0,
+        // SAFETY: For STRING/LIST/DICT/BLOB, `data.pointer` is the active union member.
+        STRING | LIST | DICT | BLOB if unsafe { tv.data.pointer.is_null() } => {}
+        _ => return false,
+    }
+    tv.lock = 0;
+    true
+}
+
 #[inline(always)]
 unsafe fn clear_scalar(tv: *mut Value) -> bool {
-    // SAFETY: only the initialized active member is written, matching the pinned encoder macros.
-    unsafe {
-        if tv.is_null() {
-            return true;
-        }
-        match (*tv).kind {
-            UNKNOWN => return true,
-            NUMBER => (*tv).data.number = 0,
-            FLOAT => (*tv).data.float = 0.0,
-            BOOL | SPECIAL => (*tv).data.small = 0,
-            STRING | LIST | DICT | BLOB if (*tv).data.pointer.is_null() => {}
-            _ => return false,
-        }
-        (*tv).lock = 0;
-        true
+    // SAFETY: Caller passes null or a live exclusively accessible `Value`.
+    match unsafe { tv.as_mut() } {
+        Some(value) => clear_scalar_ref(value),
+        None => true,
     }
 }
 /// # Safety
@@ -362,6 +350,7 @@ kernel_abi!(list_unref, reovim_tv_list_unref, (l: *mut List) -> (), {
 });
 #[inline]
 unsafe fn unlink_list_range(l: *mut List, start: *mut ListItem, end: *mut ListItem) {
+    // SAFETY: Caller passes a valid `List` and non-null `start`/`end` items belonging to `l`.
     unsafe {
         let prev = (*start).prev;
         let next = (*end).next;
@@ -1033,6 +1022,7 @@ pub unsafe fn dict_find_known(
     len: usize,
     hash: usize,
 ) -> *mut DictItem {
+    // SAFETY: Caller passes null or a valid `Dict` and `key` readable for `len` bytes.
     unsafe {
         if d.is_null() {
             return ptr::null_mut();
@@ -1054,6 +1044,7 @@ pub unsafe fn dict_find_known(
 }
 // Fixed tag-stack keys reuse canonical conversion and ownership services.
 pub unsafe fn dict_number_known(d: *const Dict, key: *const u8, len: usize, hash: usize) -> i64 {
+    // SAFETY: Caller passes null or a valid `Dict` and `key` readable for `len` bytes.
     unsafe {
         let di = dict_find_known(d, key, len, hash);
         if di.is_null() {
@@ -1070,6 +1061,7 @@ pub unsafe fn dict_owned_string_known(
     hash: usize,
     buf: *mut u8,
 ) -> *mut u8 {
+    // SAFETY: Caller passes null or a valid `Dict`, readable `key`, and scratch `buf`.
     unsafe {
         let di = dict_find_known(d, key, len, hash);
         if di.is_null() {
@@ -1706,37 +1698,14 @@ pub mod headers;
 
 pub mod typval_retired;
 
-pub unsafe fn tv_copy(from: *const Value, to: *mut Value) {
-    unsafe { reovim_tv_copy(from, to) }
-}
-
-pub unsafe fn tv_dict_add_nr(d: *mut Dict, key: *const u8, len: usize, number: i64) -> i32 {
-    unsafe { reovim_tv_dict_add_nr(d, key, len, number) }
-}
-
-pub unsafe fn tv_dict_find(d: *const Dict, key: *const u8, len: isize) -> *mut DictItem {
-    unsafe { reovim_tv_dict_find(d, key, len) }
-}
-
-pub unsafe fn tv_dict_set_keys_readonly(d: *mut Dict) {
-    unsafe { reovim_tv_dict_set_keys_readonly(d) }
-}
-
-pub unsafe fn tv_list_alloc(len: isize) -> *mut List {
-    unsafe { reovim_tv_list_alloc(len) }
-}
-
-pub unsafe fn tv_list_append_allocated_string(l: *mut List, string: *mut u8) {
-    unsafe { reovim_tv_list_append_allocated_string(l, string) }
-}
-
-pub unsafe fn tv_list_append_list(l: *mut List, inner: *mut List) {
-    unsafe { reovim_tv_list_append_list(l, inner) }
-}
-
-pub unsafe fn tv_list_append_string(l: *mut List, s: *const u8, len: isize) {
-    unsafe { reovim_tv_list_append_string(l, s, len) }
-}
+pub use reovim_tv_copy as tv_copy;
+pub use reovim_tv_dict_add_nr as tv_dict_add_nr;
+pub use reovim_tv_dict_find as tv_dict_find;
+pub use reovim_tv_dict_set_keys_readonly as tv_dict_set_keys_readonly;
+pub use reovim_tv_list_alloc as tv_list_alloc;
+pub use reovim_tv_list_append_allocated_string as tv_list_append_allocated_string;
+pub use reovim_tv_list_append_list as tv_list_append_list;
+pub use reovim_tv_list_append_string as tv_list_append_string;
 
 #[cfg(test)]
 mod layout_tests {
@@ -1756,11 +1725,13 @@ mod layout_tests {
 
     #[test]
     fn scalar_clearing_preserves_locks_and_fallback_values() {
+        // SAFETY: Null pointer is explicitly handled by `reovim_value_clear_scalar`.
         assert!(unsafe { reovim_value_clear_scalar(ptr::null_mut()) });
         for kind in UNKNOWN..=BLOB {
             for lock in 0i32..3i32 {
                 for fill in [0x00u8, 0x5au8, 0xffu8] {
                     let mut v = core::mem::MaybeUninit::<Value>::uninit();
+                    // SAFETY: Test initializes all bytes of `Value` and sets valid `kind`/payload before clearing.
                     unsafe {
                         ptr::write_bytes(v.as_mut_ptr().cast::<u8>(), fill, size_of::<Value>());
                         let mut tv = v.assume_init();
