@@ -69,6 +69,117 @@ pub unsafe extern "C-unwind" fn reovim_xdiff_push_hunk(
         lua_rawseti(state, -2, index);
     }
 }
+/// Classified `vim.diff` `result_type` option.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiffResultType {
+    Unified,
+    Indices,
+}
+
+impl DiffResultType {
+    pub fn parse(bytes: &[u8]) -> Option<Self> {
+        match bytes {
+            b"unified" => Some(Self::Unified),
+            b"indices" => Some(Self::Indices),
+            _ => None,
+        }
+    }
+}
+
+/// Classified `vim.diff` `algorithm` option.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiffAlgorithm {
+    Myers,
+    Minimal,
+    Patience,
+    Histogram,
+}
+
+impl DiffAlgorithm {
+    pub fn parse(bytes: &[u8]) -> Option<Self> {
+        match bytes {
+            b"myers" => Some(Self::Myers),
+            b"minimal" => Some(Self::Minimal),
+            b"patience" => Some(Self::Patience),
+            b"histogram" => Some(Self::Histogram),
+            _ => None,
+        }
+    }
+
+    pub const fn xdiff_flag(self) -> u64 {
+        match self {
+            Self::Myers => 0,
+            Self::Minimal => 1,
+            Self::Patience => 1 << 14,
+            Self::Histogram => 1 << 15,
+        }
+    }
+}
+
+/// Pure Safe Rust hunk range emitted by `vim.diff` / `linematch`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HunkSpan {
+    pub start_a: i32,
+    pub count_a: i32,
+    pub start_b: i32,
+    pub count_b: i32,
+}
+
+/// Pure Safe Rust grouping of `linematch_nbuffers` decision bitmasks into contiguous hunk spans.
+pub fn group_linematch_decisions(
+    start_a: i32,
+    count_a: i32,
+    start_b: i32,
+    count_b: i32,
+    decisions: &[i32],
+) -> Vec<HunkSpan> {
+    if decisions.is_empty() {
+        return if count_a > 0 || count_b > 0 {
+            vec![HunkSpan {
+                start_a,
+                count_a,
+                start_b,
+                count_b,
+            }]
+        } else {
+            Vec::new()
+        };
+    }
+    let mut out = Vec::new();
+    let (mut line_a, mut line_b) = (start_a, start_b);
+    let (mut hunk_a, mut hunk_b) = (line_a, line_b);
+    let (mut ca, mut cb) = (0i32, 0i32);
+    for (i, &decision) in decisions.iter().enumerate() {
+        if i > 0 && decisions[i - 1] != decision {
+            out.push(HunkSpan {
+                start_a: hunk_a,
+                count_a: ca,
+                start_b: hunk_b,
+                count_b: cb,
+            });
+            hunk_a = line_a;
+            hunk_b = line_b;
+            ca = 0;
+            cb = 0;
+        }
+        if decision & 1 != 0 {
+            line_a = line_a.wrapping_add(1);
+            ca = ca.wrapping_add(1);
+        }
+        if decision & 2 != 0 {
+            line_b = line_b.wrapping_add(1);
+            cb = cb.wrapping_add(1);
+        }
+    }
+    out.push(HunkSpan {
+        start_a: hunk_a,
+        count_a: ca,
+        start_b: hunk_b,
+        count_b: cb,
+    });
+    out
+}
+
 /// # Safety
 /// Native file ranges and linematch decisions are valid and use the Native allocator.
 pub unsafe extern "C-unwind" fn reovim_xdiff_linematch(
@@ -81,53 +192,20 @@ pub unsafe extern "C-unwind" fn reovim_xdiff_linematch(
     count_b: i32,
     white: bool,
 ) {
+    // SAFETY: Caller supplies valid `state`, `a`, and `b` handles for `linematch_nbuffers`.
     unsafe {
         let a0 = (*a).fastforward_buf_to_lnum(start_a.wrapping_add(1));
         let b0 = (*b).fastforward_buf_to_lnum(start_b.wrapping_add(1));
         let decisions = crate::linematch::linematch_nbuffers(&[a0, b0], &[count_a, count_b], white);
-        if decisions.is_empty() && (count_a > 0 || count_b > 0) {
+        for hunk in group_linematch_decisions(start_a, count_a, start_b, count_b, &decisions) {
             reovim_xdiff_push_hunk(
                 state,
-                start_a as c_long,
-                count_a as c_long,
-                start_b as c_long,
-                count_b as c_long,
+                hunk.start_a as c_long,
+                hunk.count_a as c_long,
+                hunk.start_b as c_long,
+                hunk.count_b as c_long,
             );
-            return;
         }
-        let (mut line_a, mut line_b) = (start_a, start_b);
-        let (mut hunk_a, mut hunk_b) = (line_a, line_b);
-        let (mut ca, mut cb) = (0i32, 0i32);
-        for (i, &decision) in decisions.iter().enumerate() {
-            if i > 0 && decisions[i - 1] != decision {
-                reovim_xdiff_push_hunk(
-                    state,
-                    hunk_a as c_long,
-                    ca as c_long,
-                    hunk_b as c_long,
-                    cb as c_long,
-                );
-                hunk_a = line_a;
-                hunk_b = line_b;
-                ca = 0;
-                cb = 0;
-            }
-            if decision & 1 != 0 {
-                line_a = line_a.wrapping_add(1);
-                ca = ca.wrapping_add(1);
-            }
-            if decision & 2 != 0 {
-                line_b = line_b.wrapping_add(1);
-                cb = cb.wrapping_add(1);
-            }
-        }
-        reovim_xdiff_push_hunk(
-            state,
-            hunk_a as c_long,
-            ca as c_long,
-            hunk_b as c_long,
-            cb as c_long,
-        );
     }
 }
 /// # Safety
@@ -280,10 +358,10 @@ pub unsafe extern "C-unwind" fn reovim_xdiff_options(
                 } else {
                     CStr::from_ptr(options.result.data.cast()).to_bytes()
                 };
-                match bytes {
-                    b"unified" => {}
-                    b"indices" => indices = true,
-                    _ => {
+                match DiffResultType::parse(bytes) {
+                    Some(DiffResultType::Unified) => {}
+                    Some(DiffResultType::Indices) => indices = true,
+                    None => {
                         crate::api::incoming::reovim_api_indirect_reovim_xdiff_error(
                             error,
                             1,
@@ -299,21 +377,15 @@ pub unsafe extern "C-unwind" fn reovim_xdiff_options(
                 } else {
                     CStr::from_ptr(options.algorithm.data.cast()).to_bytes()
                 };
-                let flag = match bytes {
-                    b"myers" => 0,
-                    b"minimal" => 1,
-                    b"patience" => 1 << 14,
-                    b"histogram" => 1 << 15,
-                    _ => {
-                        crate::api::incoming::reovim_api_indirect_reovim_xdiff_error(
-                            error,
-                            1,
-                            c"not a valid algorithm".as_ptr().cast(),
-                        );
-                        break 'select;
-                    }
+                let Some(algorithm) = DiffAlgorithm::parse(bytes) else {
+                    crate::api::incoming::reovim_api_indirect_reovim_xdiff_error(
+                        error,
+                        1,
+                        c"not a valid algorithm".as_ptr().cast(),
+                    );
+                    break 'select;
                 };
-                (*parameters).flags |= flag;
+                (*parameters).flags |= algorithm.xdiff_flag();
             }
             if has(1) {
                 (*configuration).context = options.context as c_long;

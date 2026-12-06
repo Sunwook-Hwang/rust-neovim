@@ -1092,27 +1092,39 @@ unsafe fn nfa_postprocess(prog: *mut NfaProg) {
     }
 }
 
+/// Pure Safe Rust classifier for ASCII / control NFA character classes.
+/// Returns `None` for locale/buffer-dependent classes handled by the editor host.
+pub fn check_ascii_nfa_char_class(cls: i32, c: i32) -> Option<bool> {
+    Some(match cls {
+        NFA_CLASS_ALNUM => (1..128).contains(&c) && (c as u8).is_ascii_alphanumeric(),
+        NFA_CLASS_ALPHA => (1..128).contains(&c) && (c as u8).is_ascii_alphabetic(),
+        NFA_CLASS_BLANK => matches!(c, 9 | 32),
+        NFA_CLASS_CNTRL => (1..=127).contains(&c) && (c < 32 || c == 127),
+        NFA_CLASS_DIGIT => (48..=57).contains(&c),
+        NFA_CLASS_GRAPH => (33..=126).contains(&c),
+        NFA_CLASS_PUNCT => (1..128).contains(&c) && (c as u8).is_ascii_punctuation(),
+        NFA_CLASS_SPACE => (9..=13).contains(&c) || c == 32,
+        NFA_CLASS_XDIGIT => {
+            (48..=57).contains(&c) || (65..=70).contains(&c) || (97..=102).contains(&c)
+        }
+        NFA_CLASS_TAB => c == 9,
+        NFA_CLASS_RETURN => c == 13,
+        NFA_CLASS_BACKSPACE => c == 8,
+        NFA_CLASS_ESCAPE => c == 27,
+        _ => return None,
+    })
+}
+
 unsafe fn check_char_class(cls: i32, c: i32) -> i32 {
+    if let Some(ok) = check_ascii_nfa_char_class(cls, c) {
+        return i32::from(ok);
+    }
+    // SAFETY: Locale/buffer-dependent character class queries run on the editor thread.
     unsafe {
         let ok = match cls {
-            NFA_CLASS_ALNUM => (1..128).contains(&c) && (c as u8).is_ascii_alphanumeric(),
-            NFA_CLASS_ALPHA => (1..128).contains(&c) && (c as u8).is_ascii_alphabetic(),
-            NFA_CLASS_BLANK => matches!(c, 9 | 32),
-            NFA_CLASS_CNTRL => (1..=127).contains(&c) && (c < 32 || c == 127),
-            NFA_CLASS_DIGIT => (48..=57).contains(&c),
-            NFA_CLASS_GRAPH => (33..=126).contains(&c),
             NFA_CLASS_LOWER => is_lower(c) && c != 170 && c != 186,
             NFA_CLASS_PRINT => is_print(c),
-            NFA_CLASS_PUNCT => (1..128).contains(&c) && (c as u8).is_ascii_punctuation(),
-            NFA_CLASS_SPACE => (9..=13).contains(&c) || c == 32,
             NFA_CLASS_UPPER => is_upper(c),
-            NFA_CLASS_XDIGIT => {
-                (48..=57).contains(&c) || (65..=70).contains(&c) || (97..=102).contains(&c)
-            }
-            NFA_CLASS_TAB => c == 9,
-            NFA_CLASS_RETURN => c == 13,
-            NFA_CLASS_BACKSPACE => c == 8,
-            NFA_CLASS_ESCAPE => c == 27,
             NFA_CLASS_IDENT => is_ident(c),
             NFA_CLASS_KEYWORD => is_word(c),
             NFA_CLASS_FNAME => super::reovim_regex_is_file(c),
@@ -2308,5 +2320,29 @@ mod nfa_char_class_tests {
         assert_eq!(recognize_nfa_char_class_bytes(b"0-9", 1), 31 + NFA_DIGIT);
         assert_eq!(recognize_nfa_char_class_bytes(b"a-g", 0), 0);
         assert_eq!(recognize_nfa_char_class_bytes(b"", 0), 0);
+
+        assert_eq!(
+            check_ascii_nfa_char_class(NFA_CLASS_ALNUM, i32::from(b'a')),
+            Some(true)
+        );
+        assert_eq!(
+            check_ascii_nfa_char_class(NFA_CLASS_ALNUM, i32::from(b'!')),
+            Some(false)
+        );
+        assert_eq!(
+            check_ascii_nfa_char_class(NFA_CLASS_XDIGIT, i32::from(b'F')),
+            Some(true)
+        );
+        assert_eq!(
+            check_ascii_nfa_char_class(NFA_CLASS_XDIGIT, i32::from(b'G')),
+            Some(false)
+        );
+        assert_eq!(check_ascii_nfa_char_class(NFA_CLASS_BLANK, 9), Some(true));
+        assert_eq!(check_ascii_nfa_char_class(NFA_CLASS_CNTRL, 127), Some(true));
+        assert_eq!(check_ascii_nfa_char_class(NFA_CLASS_ESCAPE, 27), Some(true));
+        assert_eq!(
+            check_ascii_nfa_char_class(NFA_CLASS_KEYWORD, i32::from(b'a')),
+            None
+        );
     }
 }
