@@ -41,6 +41,18 @@ unsafe fn message(text: *const u8) -> *mut u8 {
         ptr::null_mut()
     }
 }
+/// Pure Safe Rust classifier for Vim's `\@=` / `\@!` / `\@>` / `\@<=` / `\@<!` lookaround ops.
+pub const fn classify_lookaround_op(first: i32, second: Option<i32>) -> Option<i32> {
+    match (first, second) {
+        (61, None) => Some(MATCH),
+        (33, None) => Some(NOMATCH),
+        (62, None) => Some(SUBPAT),
+        (60, Some(61)) => Some(BEHIND),
+        (60, Some(33)) => Some(NOBEHIND),
+        _ => None,
+    }
+}
+
 unsafe fn regpiece(flagp: *mut i32) -> *mut u8 {
     unsafe {
         let mut flags = 0;
@@ -80,22 +92,16 @@ unsafe fn regpiece(flagp: *mut i32) -> *mut u8 {
                 *flagp = HASWIDTH | (flags & (HASNL | HASLOOKBH));
             }
             64 => {
-                let mut look = END;
                 let mut nr = getdecchrs();
-                match no_Magic(getchr()) {
-                    61 => look = MATCH,
-                    33 => look = NOMATCH,
-                    62 => look = SUBPAT,
-                    60 => match no_Magic(getchr()) {
-                        61 => look = BEHIND,
-                        33 => look = NOBEHIND,
-                        _ => {}
-                    },
-                    _ => {}
-                }
-                if look == END {
+                let first = no_Magic(getchr());
+                let second = if first == 60 {
+                    Some(no_Magic(getchr()))
+                } else {
+                    None
+                };
+                let Some(look) = classify_lookaround_op(first, second) else {
                     return error(0, *super::reg_magic() == 4, 0);
-                }
+                };
                 if matches!(look, BEHIND | NOBEHIND) {
                     regtail(ret, regnode(BHPOS));
                     *flagp |= HASLOOKBH;
@@ -1556,5 +1562,22 @@ mod layout_tests {
         assert!(!set.contains_codepoint(-1));
         assert!(!set.contains_codepoint(128));
         assert_eq!(AsciiBitset::from_ascii_bytes(b"a\xc3\xa9"), None);
+
+        assert_eq!(classify_lookaround_op(i32::from(b'='), None), Some(MATCH));
+        assert_eq!(classify_lookaround_op(i32::from(b'!'), None), Some(NOMATCH));
+        assert_eq!(classify_lookaround_op(i32::from(b'>'), None), Some(SUBPAT));
+        assert_eq!(
+            classify_lookaround_op(i32::from(b'<'), Some(i32::from(b'='))),
+            Some(BEHIND)
+        );
+        assert_eq!(
+            classify_lookaround_op(i32::from(b'<'), Some(i32::from(b'!'))),
+            Some(NOBEHIND)
+        );
+        assert_eq!(
+            classify_lookaround_op(i32::from(b'<'), Some(i32::from(b'>'))),
+            None
+        );
+        assert_eq!(classify_lookaround_op(i32::from(b'x'), None), None);
     }
 }

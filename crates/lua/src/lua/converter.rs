@@ -80,6 +80,44 @@ unsafe fn pop(state: *mut State, count: i32) {
         lua_settop(state, -count - 1);
     }
 }
+/// Pure Safe Rust validator for positive integer Lua array keys.
+/// Rejects non-positive, fractional, NaN, and `>= usize::MAX as f64` values.
+pub fn lua_array_index_key(number: f64) -> Option<usize> {
+    if number >= usize::MAX as f64 || number <= 0.0 || (number as usize) as f64 != number {
+        None
+    } else {
+        Some(number as usize)
+    }
+}
+
+/// Pure Safe Rust validator for Neovim's `vim.type_idx` table tag values.
+pub fn lua_typed_table_kind(number: f64) -> Option<i32> {
+    if number == f64::from(FLOAT_OBJECT)
+        || number == f64::from(ARRAY_OBJECT)
+        || number == f64::from(DICT_OBJECT)
+    {
+        Some(number as i32)
+    } else {
+        None
+    }
+}
+
+/// Pure Safe Rust classifier for an untyped Lua table's API kind (`ARRAY_OBJECT`, `DICT_OBJECT`, or `NIL`).
+pub const fn classify_untyped_table_kind(
+    total: usize,
+    max_index: usize,
+    other: usize,
+    string_keys: usize,
+) -> i32 {
+    if total == 0 || (total <= max_index && other == 0 && string_keys == 0) {
+        ARRAY_OBJECT
+    } else if string_keys == total {
+        DICT_OBJECT
+    } else {
+        NIL
+    }
+}
+
 unsafe fn traverse(state: *mut State) -> TableProps {
     unsafe {
         let mut total = 0usize;
@@ -104,27 +142,18 @@ unsafe fn traverse(state: *mut State) -> TableProps {
                 }
                 NUMBER => {
                     let number = lua_tonumber(state, -2);
-                    // The rounded SIZE_MAX boundary can equal 2^64. Reject it
-                    // before conversion rather than reproduce C's invalid cast.
-                    if number >= usize::MAX as f64
-                        || number <= 0.0
-                        || (number as usize) as f64 != number
-                    {
-                        other += 1;
+                    if let Some(idx) = lua_array_index_key(number) {
+                        result.max_index = result.max_index.max(idx);
                     } else {
-                        result.max_index = result.max_index.max(number as usize);
+                        other += 1;
                     }
                 }
                 BOOLEAN => {
                     if lua_toboolean(state, -2) != 0 {
                         if lua_type(state, -1) == NUMBER {
-                            let number = lua_tonumber(state, -1);
-                            if number == f64::from(FLOAT_OBJECT)
-                                || number == f64::from(ARRAY_OBJECT)
-                                || number == f64::from(DICT_OBJECT)
-                            {
+                            if let Some(kind) = lua_typed_table_kind(lua_tonumber(state, -1)) {
                                 result.has_type = true;
-                                result.kind = number as i32;
+                                result.kind = kind;
                             } else {
                                 other += 1;
                             }
@@ -165,10 +194,10 @@ unsafe fn traverse(state: *mut State) -> TableProps {
                     result.max_index += 1;
                 }
             }
-        } else if total == 0 || (total <= result.max_index && other == 0 && result.string_keys == 0)
-        {
-            result.kind = ARRAY_OBJECT;
-            if total == 0 && lua_getmetatable(state, -1) != 0 {
+        } else {
+            result.kind =
+                classify_untyped_table_kind(total, result.max_index, other, result.string_keys);
+            if result.kind == ARRAY_OBJECT && total == 0 && lua_getmetatable(state, -1) != 0 {
                 executor::retired::nlua_pushref(
                     state,
                     converter_retired::reovim_lua_empty_dictionary(),
@@ -178,8 +207,6 @@ unsafe fn traverse(state: *mut State) -> TableProps {
                 }
                 pop(state, 2);
             }
-        } else if result.string_keys == total {
-            result.kind = DICT_OBJECT;
         }
         result
     }
