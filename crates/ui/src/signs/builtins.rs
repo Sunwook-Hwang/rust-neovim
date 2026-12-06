@@ -42,7 +42,9 @@ unsafe fn return_list(ret: *mut Value, len: i32) -> *mut List {
         (*ret).data.list
     }
 }
-pub(super) unsafe fn f_sign_define(args: *mut Value, ret: *mut Value) {
+/// # Safety
+/// Arguments retain the corresponding Native sign controller contract.
+pub unsafe extern "C" fn f_sign_define(args: *mut Value, ret: *mut Value) {
     unsafe {
         if (*args).kind == LIST && (*args.add(1)).kind == UNKNOWN {
             let out = return_list(ret, -3);
@@ -62,7 +64,9 @@ pub(super) unsafe fn f_sign_define(args: *mut Value, ret: *mut Value) {
         (*ret).data.number = sign_define_from_dict(name.cast_mut(), dict) as i64;
     }
 }
-pub(super) unsafe fn f_sign_getdefined(args: *mut Value, ret: *mut Value) {
+/// # Safety
+/// Arguments retain the corresponding Native sign controller contract.
+pub unsafe extern "C" fn f_sign_getdefined(args: *mut Value, ret: *mut Value) {
     unsafe {
         let out = return_list(ret, 0);
         if (*args).kind == UNKNOWN {
@@ -83,7 +87,9 @@ pub(super) unsafe fn f_sign_getdefined(args: *mut Value, ret: *mut Value) {
         }
     }
 }
-pub(super) unsafe fn f_sign_getplaced(args: *mut Value, ret: *mut Value) {
+/// # Safety
+/// Arguments retain the corresponding Native sign controller contract.
+pub unsafe extern "C" fn f_sign_getplaced(args: *mut Value, ret: *mut Value) {
     unsafe {
         let out = return_list(ret, 0);
         let mut buf = ptr::null_mut();
@@ -130,7 +136,9 @@ pub(super) unsafe fn f_sign_getplaced(args: *mut Value, ret: *mut Value) {
         sign_get_placed(buf, line, id, group, out);
     }
 }
-pub(super) unsafe fn f_sign_jump(args: *mut Value, ret: *mut Value) {
+/// # Safety
+/// Arguments retain the corresponding Native sign controller contract.
+pub unsafe extern "C" fn f_sign_jump(args: *mut Value, ret: *mut Value) {
     unsafe {
         (*ret).data.number = -1;
         let mut error = false;
@@ -237,7 +245,9 @@ pub(super) unsafe fn sign_place_from_dict(
         }
     }
 }
-pub(super) unsafe fn f_sign_place(args: *mut Value, ret: *mut Value) {
+/// # Safety
+/// Arguments retain the corresponding Native sign controller contract.
+pub unsafe extern "C" fn f_sign_place(args: *mut Value, ret: *mut Value) {
     unsafe {
         (*ret).data.number = -1;
         let mut dict = ptr::null_mut();
@@ -251,7 +261,9 @@ pub(super) unsafe fn f_sign_place(args: *mut Value, ret: *mut Value) {
             sign_place_from_dict(args, args.add(1), args.add(2), args.add(3), dict) as i64;
     }
 }
-pub(super) unsafe fn f_sign_placelist(args: *mut Value, ret: *mut Value) {
+/// # Safety
+/// Arguments retain the corresponding Native sign controller contract.
+pub unsafe extern "C" fn f_sign_placelist(args: *mut Value, ret: *mut Value) {
     unsafe {
         let out = return_list(ret, -3);
         if (*args).kind != LIST {
@@ -283,7 +295,9 @@ pub(super) unsafe fn f_sign_placelist(args: *mut Value, ret: *mut Value) {
         }
     }
 }
-pub(super) unsafe fn f_sign_undefine(args: *mut Value, ret: *mut Value) {
+/// # Safety
+/// Arguments retain the corresponding Native sign controller contract.
+pub unsafe extern "C" fn f_sign_undefine(args: *mut Value, ret: *mut Value) {
     unsafe {
         if (*args).kind == LIST && (*args.add(1)).kind == UNKNOWN {
             let out = return_list(ret, -3);
@@ -302,7 +316,9 @@ pub(super) unsafe fn f_sign_undefine(args: *mut Value, ret: *mut Value) {
         }
     }
 }
-pub(super) unsafe fn sign_unplace_from_dict(group_tv: *const Value, dict: *const Dict) -> i32 {
+/// # Safety
+/// Arguments retain the corresponding Native sign controller contract.
+pub unsafe extern "C" fn sign_unplace_from_dict(group_tv: *const Value, dict: *const Dict) -> i32 {
     unsafe {
         let mut group = if group_tv.is_null() {
             value::reovim_tv_dict_get_string(
@@ -339,7 +355,9 @@ pub(super) unsafe fn sign_unplace_from_dict(group_tv: *const Value, dict: *const
         sign_unplace(buf, id, group, 0) - 1
     }
 }
-pub(super) unsafe fn f_sign_unplace(args: *mut Value, ret: *mut Value) {
+/// # Safety
+/// Arguments retain the corresponding Native sign controller contract.
+pub unsafe extern "C" fn f_sign_unplace(args: *mut Value, ret: *mut Value) {
     unsafe {
         (*ret).data.number = -1;
         if crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_check_str(args, 0) == 0
@@ -355,7 +373,9 @@ pub(super) unsafe fn f_sign_unplace(args: *mut Value, ret: *mut Value) {
         (*ret).data.number = sign_unplace_from_dict(args, dict) as i64;
     }
 }
-pub(super) unsafe fn f_sign_unplacelist(args: *mut Value, ret: *mut Value) {
+/// # Safety
+/// Arguments retain the corresponding Native sign controller contract.
+pub unsafe extern "C" fn f_sign_unplacelist(args: *mut Value, ret: *mut Value) {
     unsafe {
         let out = return_list(ret, -3);
         if (*args).kind != LIST {

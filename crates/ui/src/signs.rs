@@ -181,7 +181,9 @@ unsafe fn lookup(name: *const u8) -> *mut Definition {
 fn is_wildcard_sign_group(group: &[u8]) -> bool {
     group == b"*"
 }
-unsafe fn group_get_ns(group: *const u8) -> i64 {
+/// # Safety
+/// Arguments retain the corresponding Native sign controller contract.
+pub unsafe extern "C" fn group_get_ns(group: *const u8) -> i64 {
     unsafe {
         if group.is_null() {
             return 0;
@@ -206,7 +208,9 @@ unsafe fn group_get_ns(group: *const u8) -> i64 {
         if ns == 0 { -1 } else { i64::from(ns) }
     }
 }
-unsafe fn sign_get_name(sign: *const SignHighlight) -> *const u8 {
+/// # Safety
+/// Arguments retain the corresponding Native sign controller contract.
+pub unsafe extern "C" fn sign_get_name(sign: *const SignHighlight) -> *const u8 {
     unsafe {
         let name = (*sign).sign_name;
         if name.is_null() {
@@ -221,7 +225,9 @@ unsafe fn sign_get_name(sign: *const SignHighlight) -> *const u8 {
 fn tree_has_signs(tree: &crate::marktree::Tree) -> bool {
     tree.meta[2].wrapping_add(tree.meta[3]) != 0
 }
-unsafe fn buf_has_signs(buffer: *mut c_void) -> bool {
+/// # Safety
+/// Arguments retain the corresponding Native sign controller contract.
+pub unsafe extern "C" fn buf_has_signs(buffer: *mut c_void) -> bool {
     // SAFETY: Caller passes a valid buffer pointer with an initialized marktree.
     unsafe { tree_has_signs(&*tree(buffer)) }
 }
@@ -239,7 +245,9 @@ pub(crate) fn sign_cmd_idx_bytes(word: &[u8]) -> i32 {
     .unwrap_or(6) as i32
 }
 
-unsafe fn sign_cmd_idx(begin: *const u8, end: *mut u8) -> i32 {
+/// # Safety
+/// Arguments retain the corresponding Native sign controller contract.
+pub unsafe extern "C" fn sign_cmd_idx(begin: *const u8, end: *mut u8) -> i32 {
     // SAFETY: Caller passes valid pointers into the same buffer with `begin <= end`.
     let word = unsafe {
         let len = end.offset_from(begin).max(0) as usize;
@@ -247,7 +255,9 @@ unsafe fn sign_cmd_idx(begin: *const u8, end: *mut u8) -> i32 {
     };
     sign_cmd_idx_bytes(word)
 }
-unsafe fn describe_sign_text(buffer: *mut u8, text: *const u32) -> usize {
+/// # Safety
+/// Arguments retain the corresponding Native sign controller contract.
+pub unsafe extern "C" fn describe_sign_text(buffer: *mut u8, text: *const u32) -> usize {
     unsafe {
         let mut position = 0;
         for i in 0..2 {
@@ -286,7 +296,13 @@ fn finalize_sign_cells(output: &mut [u32; 2], cells: i32) {
     }
 }
 
-unsafe fn init_sign_text(definition: *mut Definition, output: *mut u32, text: *mut u8) -> i32 {
+/// # Safety
+/// Arguments retain the corresponding Native sign controller contract.
+pub unsafe extern "C" fn init_sign_text(
+    definition: *mut Definition,
+    output: *mut u32,
+    text: *mut u8,
+) -> i32 {
     unsafe {
         let len = garray::string_len(text);
         let new_len = if definition.is_null() {
@@ -455,7 +471,9 @@ unsafe fn sign_define_by_name(
         1
     }
 }
-unsafe fn sign_undefine_by_name(name: *const u8) -> i32 {
+/// # Safety
+/// Arguments retain the corresponding Native sign controller contract.
+pub unsafe extern "C" fn sign_undefine_by_name(name: *const u8) -> i32 {
     unsafe {
         let mut key = name;
         let mut sp: *mut Definition = ptr::null_mut();
@@ -478,7 +496,9 @@ unsafe fn sign_undefine_by_name(name: *const u8) -> i32 {
         1
     }
 }
-unsafe fn free_signs() {
+/// # Safety
+/// Arguments retain the corresponding Native sign controller contract.
+pub unsafe extern "C" fn free_signs() {
     unsafe {
         let count = (*host_names()).set.hash.keys as usize;
         let names = (*host_names()).set.keys.cast::<*const u8>();
@@ -491,7 +511,9 @@ unsafe fn free_signs() {
         }
     }
 }
-unsafe fn get_nth_sign_name(index: i32) -> *mut u8 {
+/// # Safety
+/// Arguments retain the corresponding Native sign controller contract.
+pub unsafe extern "C" fn get_nth_sign_name(index: i32) -> *mut u8 {
     unsafe {
         if index < 0 || index as u32 >= (*host_names()).set.hash.keys {
             ptr::null_mut()
@@ -509,7 +531,9 @@ unsafe fn put_text(dict: *mut Dict, key: &CStr, text: *const u8) {
         value::reovim_tv_dict_add_str_len(dict, key.as_ptr().cast(), key.count_bytes(), text, -1);
     }
 }
-unsafe fn sign_get_info_dict(sp: *const Definition) -> *mut Dict {
+/// # Safety
+/// Arguments retain the corresponding Native sign controller contract.
+pub unsafe extern "C" fn sign_get_info_dict(sp: *const Definition) -> *mut Dict {
     unsafe {
         let dict = value::reovim_tv_dict_alloc();
         put_text(dict, c"name", (*sp).name);
@@ -552,7 +576,9 @@ unsafe fn sign_get_info_dict(sp: *const Definition) -> *mut Dict {
         dict
     }
 }
-unsafe fn sign_define_from_dict(mut name: *mut u8, dict: *const Dict) -> i32 {
+/// # Safety
+/// Arguments retain the corresponding Native sign controller contract.
+pub unsafe extern "C" fn sign_define_from_dict(mut name: *mut u8, dict: *const Dict) -> i32 {
     unsafe {
         let get = |key: &CStr| {
             value::reovim_tv_dict_get_string(
@@ -585,7 +611,9 @@ unsafe fn sign_define_from_dict(mut name: *mut u8, dict: *const Dict) -> i32 {
         ) - 1
     }
 }
-unsafe fn sign_define_multiple(list: *const List, out: *mut List) {
+/// # Safety
+/// Arguments retain the corresponding Native sign controller contract.
+pub unsafe extern "C" fn sign_define_multiple(list: *const List, out: *mut List) {
     unsafe {
         let mut node = if list.is_null() {
             ptr::null_mut()
@@ -605,7 +633,9 @@ unsafe fn sign_define_multiple(list: *const List, out: *mut List) {
         }
     }
 }
-unsafe fn sign_undefine_multiple(list: *const List, out: *mut List) {
+/// # Safety
+/// Arguments retain the corresponding Native sign controller contract.
+pub unsafe extern "C" fn sign_undefine_multiple(list: *const List, out: *mut List) {
     unsafe {
         let mut node = if list.is_null() {
             ptr::null_mut()
@@ -750,7 +780,9 @@ unsafe fn buf_mod_sign(
         mark.pos.row + 1
     }
 }
-unsafe fn buf_findsign(buffer: *mut c_void, id: i32, group: *const u8) -> i32 {
+/// # Safety
+/// Arguments retain the corresponding Native sign controller contract.
+pub unsafe extern "C" fn buf_findsign(buffer: *mut c_void, id: i32, group: *const u8) -> i32 {
     unsafe {
         let ns = group_get_ns(group);
         if ns < 0 || (!group.is_null() && ns == 0) {
@@ -776,7 +808,9 @@ fn compare_sign_rows(a_row: i32, b_row: i32) -> Option<i32> {
         Some(-1)
     }
 }
-unsafe fn sign_row_cmp(first: *const c_void, second: *const c_void) -> i32 {
+/// # Safety
+/// Arguments retain the corresponding Native sign controller contract.
+pub unsafe extern "C" fn sign_row_cmp(first: *const c_void, second: *const c_void) -> i32 {
     unsafe {
         let a = *first.cast::<crate::marktree::Key>();
         let b = *second.cast::<crate::marktree::Key>();
@@ -791,7 +825,14 @@ unsafe fn sign_row_cmp(first: *const c_void, second: *const c_void) -> i32 {
         crate::decoration::reovim_sign_item_cmp(ptr::addr_of!(ia).cast(), ptr::addr_of!(ib).cast())
     }
 }
-unsafe fn buf_delete_signs(buffer: *mut c_void, group: *const u8, id: i32, atline: i32) -> i32 {
+/// # Safety
+/// Arguments retain the corresponding Native sign controller contract.
+pub unsafe extern "C" fn buf_delete_signs(
+    buffer: *mut c_void,
+    group: *const u8,
+    id: i32,
+    atline: i32,
+) -> i32 {
     unsafe {
         use crate::marktree::{END, Iter, Pair, iterator::*};
         let ns = group_get_ns(group);
@@ -888,7 +929,14 @@ unsafe fn sign_place(
         1
     }
 }
-unsafe fn sign_unplace_inner(buffer: *mut c_void, id: i32, group: *const u8, atline: i32) -> i32 {
+/// # Safety
+/// Arguments retain the corresponding Native sign controller contract.
+pub unsafe extern "C" fn sign_unplace_inner(
+    buffer: *mut c_void,
+    id: i32,
+    group: *const u8,
+    atline: i32,
+) -> i32 {
     unsafe {
         if !buf_has_signs(buffer) {
             return 0;
@@ -906,7 +954,14 @@ unsafe fn sign_unplace_inner(buffer: *mut c_void, id: i32, group: *const u8, atl
         1
     }
 }
-unsafe fn sign_unplace(buffer: *mut c_void, id: i32, group: *const u8, atline: i32) -> i32 {
+/// # Safety
+/// Arguments retain the corresponding Native sign controller contract.
+pub unsafe extern "C" fn sign_unplace(
+    buffer: *mut c_void,
+    id: i32,
+    group: *const u8,
+    atline: i32,
+) -> i32 {
     unsafe {
         if !buffer.is_null() {
             return sign_unplace_inner(buffer, id, group, atline);
@@ -922,7 +977,9 @@ unsafe fn sign_unplace(buffer: *mut c_void, id: i32, group: *const u8, atline: i
         result
     }
 }
-unsafe fn sign_get_placed_info_dict(mark: crate::marktree::Key) -> *mut Dict {
+/// # Safety
+/// Arguments retain the corresponding Native sign controller contract.
+pub unsafe extern "C" fn sign_get_placed_info_dict(mark: crate::marktree::Key) -> *mut Dict {
     unsafe {
         let dict = value::reovim_tv_dict_alloc();
         let sign = crate::decoration::reovim_decor_find_sign(mark_decor(mark));
@@ -945,7 +1002,9 @@ unsafe fn sign_get_placed_info_dict(mark: crate::marktree::Key) -> *mut Dict {
 }
 const SIGN_META_FILTER: [u32; 5] = [0, 0, u32::MAX, u32::MAX, 0];
 
-unsafe fn get_buffer_signs(buffer: *mut c_void) -> *mut List {
+/// # Safety
+/// Arguments retain the corresponding Native sign controller contract.
+pub unsafe extern "C" fn get_buffer_signs(buffer: *mut c_void) -> *mut List {
     unsafe {
         use crate::marktree::iterator::*;
         let list = value::reovim_tv_list_alloc(-3);
@@ -1083,7 +1142,9 @@ unsafe fn sign_get_placed(
         }
     }
 }
-unsafe fn get_nth_sign_group_name(index: i32) -> *mut u8 {
+/// # Safety
+/// Arguments retain the corresponding Native sign controller contract.
+pub unsafe extern "C" fn get_nth_sign_group_name(index: i32) -> *mut u8 {
     unsafe {
         if index < (*host_namespace_ids()).size as i32 {
             (host_describe_namespace())(
@@ -1097,7 +1158,9 @@ unsafe fn get_nth_sign_group_name(index: i32) -> *mut u8 {
     }
 }
 use crate::ffi::libc_ext::snprintf;
-unsafe fn sign_jump(id: i32, group: *const u8, buffer: *mut c_void) -> i32 {
+/// # Safety
+/// Arguments retain the corresponding Native sign controller contract.
+pub unsafe extern "C" fn sign_jump(id: i32, group: *const u8, buffer: *mut c_void) -> i32 {
     unsafe {
         let line = buf_findsign(buffer, id, group);
         if line <= 0 {

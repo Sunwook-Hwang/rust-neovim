@@ -11,7 +11,9 @@ unsafe fn starts(text: *const u8, word: &[u8]) -> bool {
 unsafe fn message(code: i32, text: *const u8) {
     unsafe { show_message(code, text, ptr::null(), 0, 0, 0) }
 }
-pub(super) unsafe fn sign_list_defined(sp: *const Definition) {
+/// # Safety
+/// Arguments retain the corresponding Native sign controller contract.
+pub unsafe extern "C" fn sign_list_defined(sp: *const Definition) {
     unsafe {
         message(4, (*sp).name);
         if !(*sp).icon.is_null() {
@@ -50,7 +52,9 @@ pub(super) unsafe fn sign_list_defined(sp: *const Definition) {
         }
     }
 }
-pub(super) unsafe fn sign_list_by_name(name: *const u8) {
+/// # Safety
+/// Arguments retain the corresponding Native sign controller contract.
+pub unsafe extern "C" fn sign_list_by_name(name: *const u8) {
     unsafe {
         let sp = lookup(name);
         if !sp.is_null() {
@@ -60,7 +64,9 @@ pub(super) unsafe fn sign_list_by_name(name: *const u8) {
         }
     }
 }
-pub(super) unsafe fn sign_list_placed(requested: *mut c_void, group: *const u8) {
+/// # Safety
+/// Arguments retain the corresponding Native sign controller contract.
+pub unsafe extern "C" fn sign_list_placed(requested: *mut c_void, group: *const u8) {
     unsafe {
         use crate::marktree::iterator::*;
         let mut buffer = if requested.is_null() {
@@ -140,7 +146,9 @@ pub(super) unsafe fn sign_list_placed(requested: *mut c_void, group: *const u8) 
         }
     }
 }
-pub(super) unsafe fn sign_define_cmd(name: *const u8, mut line: *mut u8) {
+/// # Safety
+/// Arguments retain the corresponding Native sign controller contract.
+pub unsafe extern "C" fn sign_define_cmd(name: *const u8, mut line: *mut u8) {
     unsafe {
         let mut attrs = [ptr::null_mut(); 6];
         let mut priority = -1;
@@ -346,7 +354,9 @@ pub(super) unsafe fn parse_sign_cmd_args(
         1
     }
 }
-pub(super) unsafe fn ex_sign(ex: *mut Exarg) {
+/// # Safety
+/// Arguments retain the corresponding Native sign controller contract.
+pub unsafe extern "C" fn ex_sign(ex: *mut Exarg) {
     unsafe {
         let mut arg = (*ex).arg;
         let mut p = end_word(arg);
@@ -415,7 +425,9 @@ pub(super) unsafe fn ex_sign(ex: *mut Exarg) {
         }
     }
 }
-pub(super) unsafe fn get_sign_name(_expand: *mut c_void, index: i32) -> *mut u8 {
+/// # Safety
+/// Arguments retain the corresponding Native sign controller contract.
+pub unsafe extern "C" fn get_sign_name(_expand: *mut c_void, index: i32) -> *mut u8 {
     unsafe {
         let table: &[&CStr] = match *host_expand_state() {
             0 => &[
@@ -455,7 +467,9 @@ pub(super) unsafe fn get_sign_name(_expand: *mut c_void, index: i32) -> *mut u8 
         }
     }
 }
-pub(super) unsafe fn set_context_in_sign_cmd(expand: *mut c_void, arg: *mut u8) {
+/// # Safety
+/// Arguments retain the corresponding Native sign controller contract.
+pub unsafe extern "C" fn set_context_in_sign_cmd(expand: *mut c_void, arg: *mut u8) {
     unsafe {
         let context = expand
             .cast::<u8>()
