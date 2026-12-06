@@ -368,13 +368,14 @@ pub(super) unsafe fn win_drag_status_line(dragwin: *mut c_void, mut offset: i32)
             }
             fr = load(current, crate::value::window::FRAME_NEXT);
         } else {
-            room = *super::host::rows() - *super::host::cmdline_row();
-            if !load::<*mut c_void>(current, crate::value::window::FRAME_NEXT).is_null() {
-                room -= *super::host::command_height() as i32 + global_stl_height()
-            } else if *retired::reovim_window_min_ch() > 0 {
-                room -= 1
-            }
-            room = room.max(0);
+            room = compute_status_drag_down_base_room(
+                *super::host::rows(),
+                *super::host::cmdline_row(),
+                !load::<*mut c_void>(current, crate::value::window::FRAME_NEXT).is_null(),
+                *super::host::command_height() as i32,
+                global_stl_height(),
+                *retired::reovim_window_min_ch(),
+            );
             fr = load(current, crate::value::window::FRAME_NEXT);
             while !fr.is_null() {
                 room += load::<i32>(fr, crate::value::window::FRAME_HEIGHT)
@@ -5714,14 +5715,14 @@ unsafe fn ui_ext_win_position(window: *mut c_void, validate: bool) {
                     col += f64::from(text_col - 1);
                 }
             }
-        } else if relative == super::RELATIVE_LASTSTATUS {
-            row += f64::from(
-                *super::host::rows()
-                    - *super::host::command_height() as i32
-                    - last_stl_height(false),
+        } else {
+            row += compute_float_relative_row_offset(
+                relative,
+                *super::host::rows(),
+                *super::host::command_height() as i32,
+                last_stl_height(false),
+                tabline_height(),
             );
-        } else if relative == super::RELATIVE_TABLINE {
-            row += f64::from(tabline_height());
         }
         let index = load::<usize>(allocated, super::GRID_COMP_INDEX);
         let zindex = load::<i32>(
@@ -7026,6 +7027,43 @@ pub mod direct {
     pub(crate) use super::reovim_win_new_screensize as win_new_screensize;
 }
 
+/// Pure Safe Rust base room calculation when dragging a statusline downward.
+#[inline]
+fn compute_status_drag_down_base_room(
+    rows: i32,
+    cmdline_row: i32,
+    has_next_frame: bool,
+    cmdheight: i32,
+    global_stl_h: i32,
+    min_ch: i64,
+) -> i32 {
+    let mut room = rows - cmdline_row;
+    if has_next_frame {
+        room -= cmdheight + global_stl_h;
+    } else if min_ch > 0 {
+        room -= 1;
+    }
+    room.max(0)
+}
+
+/// Pure Safe Rust row offset for non-window relative floating placements.
+#[inline]
+fn compute_float_relative_row_offset(
+    relative: i32,
+    rows: i32,
+    cmdheight: i32,
+    last_stl_h: i32,
+    tabline_h: i32,
+) -> f64 {
+    if relative == super::RELATIVE_LASTSTATUS {
+        f64::from(rows - cmdheight - last_stl_h)
+    } else if relative == super::RELATIVE_TABLINE {
+        f64::from(tabline_h)
+    } else {
+        0.0
+    }
+}
+
 /// Domain input for floating-window anchor & screen-clamp composition coordinates.
 #[derive(Clone, Copy)]
 struct FloatCompInput {
@@ -7059,9 +7097,10 @@ fn compute_float_comp_pos(input: FloatCompInput) -> (i32, i32) {
 mod frame_geometry_tests {
     use super::{
         FloatCompInput, clamp_win_height, clamp_win_width, compute_available_rows,
-        compute_float_comp_pos, compute_max_wincount, compute_overflow_skipcol,
-        default_scroll_amount, format_cmd_with_count_into, frame_outer_height, frame_outer_width,
-        parse_colorcolumns, parse_foldcolumn_width,
+        compute_float_comp_pos, compute_float_relative_row_offset, compute_max_wincount,
+        compute_overflow_skipcol, compute_status_drag_down_base_room, default_scroll_amount,
+        format_cmd_with_count_into, frame_outer_height, frame_outer_width, parse_colorcolumns,
+        parse_foldcolumn_width,
     };
 
     #[test]
@@ -7166,5 +7205,25 @@ mod frame_geometry_tests {
             }),
             (19, 75)
         );
+    }
+
+    #[test]
+    fn status_drag_room_and_float_relative_row_offset_work() {
+        assert_eq!(compute_status_drag_down_base_room(24, 20, true, 1, 1, 1), 2);
+        assert_eq!(
+            compute_status_drag_down_base_room(24, 20, false, 1, 1, 1),
+            3
+        );
+        assert_eq!(compute_status_drag_down_base_room(24, 23, true, 2, 1, 1), 0);
+
+        assert_eq!(
+            compute_float_relative_row_offset(super::super::RELATIVE_LASTSTATUS, 24, 1, 1, 1),
+            22.0
+        );
+        assert_eq!(
+            compute_float_relative_row_offset(super::super::RELATIVE_TABLINE, 24, 1, 1, 2),
+            2.0
+        );
+        assert_eq!(compute_float_relative_row_offset(0, 24, 1, 1, 2), 0.0);
     }
 }
