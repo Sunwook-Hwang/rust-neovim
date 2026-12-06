@@ -212,7 +212,149 @@ unsafe fn changed_lines(first: i32, col: i32, last: i32, extra: i32) {
     unsafe { change::views::reovim_change_lines(buffer(), first, col, last, extra, true) }
 }
 unsafe fn visual_boundary(offset: usize) -> Position {
+    // SAFETY: Caller upholds the enclosing unsafe fn and valid buffer offset.
     unsafe { *buffer().cast::<u8>().add(offset).cast() }
+}
+
+/// Choose the insert/change/append command byte (`'c'`, `'i'`, `'a'`) for `.` register put.
+fn dot_put_command(visual_active: bool, visual_mode: i32, flags: i32, direction: i32) -> i32 {
+    if visual_active && visual_mode != 86 {
+        99
+    } else if flags & 8 != 0 {
+        105
+    } else if direction == 1 {
+        97
+    } else {
+        105
+    }
+}
+
+/// Scan `=` expression register bytes (excluding trailing NUL) to determine line count and
+/// motion (`1` if ending in `\n`, `0` otherwise).
+fn expr_register_line_layout(bytes: &[u8]) -> (usize, i32) {
+    let mut lines = 1usize;
+    let mut motion = 0i32;
+    for (i, &b) in bytes.iter().enumerate() {
+        if b == b'\n' {
+            if i + 1 == bytes.len() {
+                motion = 1;
+                break;
+            }
+            lines += 1;
+        }
+    }
+    (lines, motion)
+}
+
+/// Split `=` register bytes in-place by replacing `\n` delimiters with NUL, returning `(offset, len)`
+/// for each line segment.
+fn split_expr_register_lines(buf: &mut [u8]) -> Vec<(usize, usize)> {
+    let mut segments = Vec::new();
+    let mut start = 0usize;
+    loop {
+        let mut end = start;
+        while end < buf.len() && buf[end] != 0 && buf[end] != b'\n' {
+            end += 1;
+        }
+        segments.push((start, end - start));
+        if end >= buf.len() || buf[end] == 0 {
+            break;
+        }
+        buf[end] = 0;
+        start = end + 1;
+        if start >= buf.len() || buf[start] == 0 {
+            break;
+        }
+    }
+    segments
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct BlockLineSplice {
+    text_col: i32,
+    before: i32,
+    after: i32,
+    deleted: i32,
+}
+
+/// Compute padding and tab-splitting adjustments for inserting a blockwise line at `col`
+/// after scanning to `(text_col, virtual_col)` with last character width `increment`.
+fn compute_block_line_splice(
+    old: &[u8],
+    mut text_col: i32,
+    virtual_col: i32,
+    col: i32,
+    increment: i32,
+) -> BlockLineSplice {
+    let mut before = 0;
+    let mut after = 0;
+    let mut deleted = 0;
+    if virtual_col < col {
+        before = col - virtual_col;
+    } else if virtual_col > col {
+        after = virtual_col - col;
+        before = increment - after;
+        text_col -= 1;
+        deleted = 1;
+        while text_col > 0 && (old[text_col as usize] & 0xC0) == 0x80 {
+            text_col -= 1;
+        }
+        if old.get(text_col as usize).copied() != Some(b'\t') {
+            deleted = 0;
+            after = 0;
+        }
+    }
+    BlockLineSplice {
+        text_col,
+        before,
+        after,
+        deleted,
+    }
+}
+
+/// Checked total inserted byte length for one blockwise put line, returning `None` on overflow.
+fn check_block_put_length(
+    count: i32,
+    yank_length: i32,
+    padding: i32,
+    before: i32,
+    after: i32,
+) -> Option<usize> {
+    let unit = yank_length + padding;
+    if unit != 0 && count > (i32::MAX - (before + after)) / unit {
+        return None;
+    }
+    Some(count as usize * unit as usize + before as usize + after as usize)
+}
+
+/// Compute the target indent for a line inserted by `]p` / `[p` (`PUT_FIXINDENT`).
+fn compute_adjusted_put_indent(
+    first_byte: u8,
+    preprocs_left: bool,
+    first_indent: &mut bool,
+    original_indent: i32,
+    current_indent: i32,
+    indent_diff: &mut i32,
+) -> i32 {
+    if (first_byte == b'#' && preprocs_left) || first_byte == 0 {
+        0
+    } else if *first_indent {
+        *indent_diff = original_indent - current_indent;
+        *first_indent = false;
+        original_indent
+    } else {
+        (current_indent + *indent_diff).max(0)
+    }
+}
+
+/// Clamp a post-put cursor column to `line_len`, returning `(col, extra_virtual_col)`.
+fn clamp_put_cursor_col(col: i32, line_len: i32, ve: u32) -> (i32, i32) {
+    if col > line_len {
+        let extra = if ve == 4 { col - line_len } else { 0 };
+        (line_len, extra)
+    } else {
+        (col, 0)
+    }
 }
 
 /// # Safety
@@ -235,17 +377,12 @@ pub unsafe extern "C" fn reovim_do_put(
         *start() = *cursor();
         *end() = *cursor();
         if name == 46 && reg.is_null() {
-            let command = if *crate::input::buffer::buffer_hf::visual_active()
-                && *crate::input::state::state_hf::visual_mode() != 86
-            {
-                99
-            } else if flags & 8 != 0 {
-                105
-            } else if direction == 1 {
-                97
-            } else {
-                105
-            };
+            let command = dot_put_command(
+                *crate::input::buffer::buffer_hf::visual_active(),
+                *crate::input::state::state_hf::visual_mode(),
+                flags,
+                direction,
+            );
             if flags & 8 != 0 {
                 reovim_do_put(95, ptr::null_mut(), direction, 1, 8);
                 buffer::reovim_stuffcharReadbuff(command);
@@ -303,40 +440,17 @@ pub unsafe extern "C" fn reovim_do_put(
             motion = 0;
             width = 0;
             if name == 61 {
-                let mut n = 1;
-                let mut p = special.data;
-                while *p != 0 {
-                    if *p == 10 {
-                        if *p.add(1) == 0 {
-                            motion = 1;
-                            break;
-                        }
-                        n += 1;
-                    }
-                    p = p.add(1);
-                }
+                let expr_bytes = core::slice::from_raw_parts_mut(special.data, special.size);
+                let (n, expr_motion) = expr_register_line_layout(expr_bytes);
+                motion = expr_motion;
                 size = n;
                 array = allocate(n * core::mem::size_of::<ApiString>()).cast();
-                let mut p = special.data;
-                let mut index = 0;
-                loop {
-                    let mut tail = p;
-                    while *tail != 0 && *tail != 10 {
-                        tail = tail.add(1);
-                    }
+                let segments = split_expr_register_lines(expr_bytes);
+                for (index, (offset, seg_len)) in segments.into_iter().enumerate() {
                     *array.add(index) = ApiString {
-                        data: p,
-                        size: tail.offset_from(p) as usize,
+                        data: special.data.add(offset),
+                        size: seg_len,
                     };
-                    index += 1;
-                    if *tail == 0 {
-                        break;
-                    }
-                    *tail = 0;
-                    p = tail.add(1);
-                    if *p == 0 {
-                        break;
-                    }
                 }
             } else {
                 size = 1;
@@ -538,22 +652,13 @@ pub unsafe extern "C" fn reovim_do_put(
                     let p = info.ptr;
                     text_col = p.offset_from(old) as i32;
                     let short = virtual_col < col || (virtual_col == col && *p == 0);
-                    let mut before = 0;
-                    let mut after = 0;
-                    let mut deleted = 0;
-                    if virtual_col < col {
-                        before = col - virtual_col;
-                    } else if virtual_col > col {
-                        after = virtual_col - col;
-                        before = increment - after;
-                        text_col -= 1;
-                        deleted = 1;
-                        text_col -= head(old, old.add(text_col as usize));
-                        if *old.add(text_col as usize) != 9 {
-                            deleted = 0;
-                            after = 0;
-                        }
-                    }
+                    let old_slice = core::slice::from_raw_parts(old, old_length as usize);
+                    let splice_plan =
+                        compute_block_line_splice(old_slice, text_col, virtual_col, col, increment);
+                    text_col = splice_plan.text_col;
+                    let before = splice_plan.before;
+                    let after = splice_plan.after;
+                    let deleted = splice_plan.deleted;
                     let bytes = *array.add(index);
                     let yank_length = bytes.size as i32;
                     let mut padding = 0;
@@ -578,15 +683,13 @@ pub unsafe extern "C" fn reovim_do_put(
                         }
                         padding = padding.max(0);
                     }
-                    if yank_length + padding != 0
-                        && count > (i32::MAX - (before + after)) / (yank_length + padding)
-                    {
+                    let Some(next_total) =
+                        check_block_put_length(count, yank_length, padding, before, after)
+                    else {
                         too_long();
                         break;
-                    }
-                    total = count as usize * (yank_length + padding) as usize
-                        + before as usize
-                        + after as usize;
+                    };
+                    total = next_total;
                     let new = allocate(total + old_length as usize + 1);
                     ptr::copy(old, new, text_col as usize);
                     let mut out = new.add(text_col as usize);
@@ -813,16 +916,14 @@ pub unsafe extern "C" fn reovim_do_put(
                                 if repeat == count && index == size - 1 {
                                     length_diff = length(number);
                                 }
-                                let indent = if (*text == b'#' && preprocessor_left()) || *text == 0
-                                {
-                                    0
-                                } else if first_indent {
-                                    indent_diff = original_indent - get_indent();
-                                    first_indent = false;
-                                    original_indent
-                                } else {
-                                    (get_indent() + indent_diff).max(0)
-                                };
+                                let indent = compute_adjusted_put_indent(
+                                    *text,
+                                    preprocessor_left(),
+                                    &mut first_indent,
+                                    original_indent,
+                                    get_indent(),
+                                    &mut indent_diff,
+                                );
                                 indent::reovim_set_indent(indent, 8);
                                 *cursor() = old_pos;
                                 if repeat == count && index == size - 1 {
@@ -946,10 +1047,11 @@ pub unsafe extern "C" fn reovim_do_put(
                 .cast::<i32>() = 1;
             let len = length((*cursor()).line);
             if (*cursor()).col > len {
+                let (clamped_col, extra) = clamp_put_cursor_col((*cursor()).col, len, ve);
                 if ve == 4 {
-                    (*cursor()).extra = (*cursor()).col - len;
+                    (*cursor()).extra = extra;
                 }
-                (*cursor()).col = len;
+                (*cursor()).col = clamped_col;
             }
         }
         if *crate::startup::globals_retired::cmdmod
@@ -988,5 +1090,105 @@ pub(crate) unsafe fn before_cursor(a0: *mut c_void) {
 }
 #[inline]
 pub(crate) unsafe fn invalidate_bottom(a0: *mut c_void) {
+    // SAFETY: Caller passes a valid live `win_T` pointer.
     unsafe { crate::cursor::viewport::reovim_invalidate_botline_win(a0) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dot_put_command_selection() {
+        assert_eq!(
+            dot_put_command(true, i32::from(b'v'), 0, 1),
+            i32::from(b'c')
+        );
+        assert_eq!(
+            dot_put_command(true, i32::from(b'V'), 0, 1),
+            i32::from(b'a')
+        );
+        assert_eq!(dot_put_command(false, 0, 8, 1), i32::from(b'i'));
+        assert_eq!(dot_put_command(false, 0, 0, 1), i32::from(b'a'));
+        assert_eq!(dot_put_command(false, 0, 0, -1), i32::from(b'i'));
+    }
+
+    #[test]
+    fn expr_register_layout_and_split() {
+        assert_eq!(expr_register_line_layout(b""), (1, 0));
+        assert_eq!(expr_register_line_layout(b"hello"), (1, 0));
+        assert_eq!(expr_register_line_layout(b"a\nb"), (2, 0));
+        assert_eq!(expr_register_line_layout(b"a\nb\n"), (2, 1));
+
+        let mut buf = b"foo\nbar\n".to_vec();
+        let segs = split_expr_register_lines(&mut buf);
+        assert_eq!(segs, vec![(0, 3), (4, 3)]);
+        assert_eq!(&buf[0..3], b"foo");
+        assert_eq!(buf[3], 0);
+        assert_eq!(&buf[4..7], b"bar");
+        assert_eq!(buf[7], 0);
+    }
+
+    #[test]
+    fn compute_block_line_splice_short_tab_and_wide_char() {
+        // Short line: pad `before` spaces
+        assert_eq!(
+            compute_block_line_splice(b"ab", 2, 2, 5, 1),
+            BlockLineSplice {
+                text_col: 2,
+                before: 3,
+                after: 0,
+                deleted: 0,
+            }
+        );
+        // Overshot a tab at index 0 (width 8, target col 3) -> split into 3 before, 5 after, delete 1 tab
+        assert_eq!(
+            compute_block_line_splice(b"\tx", 1, 8, 3, 8),
+            BlockLineSplice {
+                text_col: 0,
+                before: 3,
+                after: 5,
+                deleted: 1,
+            }
+        );
+        // Overshot a wide 3-byte UTF-8 char '한' (width 2, target col 1) -> walk back to byte 0, not a tab
+        let wide = "한a".as_bytes();
+        assert_eq!(
+            compute_block_line_splice(wide, 3, 2, 1, 2),
+            BlockLineSplice {
+                text_col: 0,
+                before: 1,
+                after: 0,
+                deleted: 0,
+            }
+        );
+    }
+
+    #[test]
+    fn block_put_length_indent_and_cursor_clamp() {
+        assert_eq!(check_block_put_length(3, 4, 2, 1, 1), Some(20));
+        assert_eq!(check_block_put_length(i32::MAX, 2, 0, 0, 0), None);
+
+        let mut first = true;
+        let mut diff = 0;
+        assert_eq!(
+            compute_adjusted_put_indent(b'#', true, &mut first, 8, 4, &mut diff),
+            0
+        );
+        assert!(first);
+        assert_eq!(
+            compute_adjusted_put_indent(b'x', true, &mut first, 8, 4, &mut diff),
+            8
+        );
+        assert!(!first);
+        assert_eq!(diff, 4);
+        assert_eq!(
+            compute_adjusted_put_indent(b'y', true, &mut first, 8, 6, &mut diff),
+            10
+        );
+
+        assert_eq!(clamp_put_cursor_col(10, 4, 4), (4, 6));
+        assert_eq!(clamp_put_cursor_col(10, 4, 0), (4, 0));
+        assert_eq!(clamp_put_cursor_col(2, 4, 4), (2, 0));
+    }
 }

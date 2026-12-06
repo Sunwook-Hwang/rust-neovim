@@ -24,8 +24,10 @@ pub use retired::buffer_hf;
 pub(crate) mod host {
     use super::*;
 
+    /// Format a signed 32-bit integer into a NUL-terminated byte buffer, returning the byte count
+    /// written (excluding the trailing NUL).
     #[inline]
-    pub(crate) unsafe fn format_number(out: *mut u8, capacity: usize, number: i32) -> i32 {
+    pub(crate) fn format_number_buf(out: &mut [u8], number: i32) -> usize {
         use core::fmt::Write;
         struct Buf<'a>(&'a mut [u8], usize);
         impl Write for Buf<'_> {
@@ -38,15 +40,14 @@ pub(crate) mod host {
                 Ok(())
             }
         }
-        if capacity == 0 {
+        if out.is_empty() {
             return 0;
         }
-        let slice = unsafe { core::slice::from_raw_parts_mut(out, capacity) };
-        let mut buf = Buf(slice, 0);
+        let mut buf = Buf(out, 0);
         let _ = write!(buf, "{number}");
         let len = buf.1;
-        slice[len] = 0;
-        len as i32
+        out[len] = 0;
+        len
     }
     #[inline]
     pub(crate) unsafe fn script_put(character: i32, file: *mut c_void) {
@@ -281,7 +282,7 @@ unsafe fn format_error(fmt: *const u8, args: *mut crate::value::Value) {
         crate::message::reovim_semsg();
     }
 }
-use crate::ffi::libc_ext::{atoi, fputc};
+use crate::ffi::libc_ext::fputc;
 macro_rules! export {
     ($name:ident, ($($arg:ident:$typ:ty),*) -> $ret:ty, $_h:ident, $body:block) => {
         /// # Safety
@@ -339,8 +340,12 @@ export!(reovim_get_recorded,()->*mut u8,h,{
     let output=contents(buffer_hf::recorded(),1,&mut length);
     if output.is_null() { return output; }
     free(buffer_hf::recorded());
-    if length>= *buffer_hf::last_recorded() { length-= *buffer_hf::last_recorded();*output.add(length)=0; }
-    if length>0 && *buffer_hf::restart_edit()!=0 && *output.add(length-1)==15 { *output.add(length-1)=0; }
+    let trimmed = trimmed_recorded_len(
+        core::slice::from_raw_parts(output, length),
+        *buffer_hf::last_recorded(),
+        *buffer_hf::restart_edit() != 0,
+    );
+    *output.add(trimmed) = 0;
     output
 });
 export!(reovim_get_inserted,()->OptionString,h,{
@@ -411,36 +416,39 @@ export!(reovim_delete_buff_tail,(buffer:*mut Buffer,length:i32)->(),_h,{
     (*current).length-=length as usize;(*buffer).space+=length as usize;
 });
 unsafe fn append_number(buffer: *mut Buffer, number: i32) {
+    let mut text = [0u8; 32];
+    let length = host::format_number_buf(&mut text, number);
+    // SAFETY: `buffer` is a valid live input buffer and `text[..length]` is initialized.
     unsafe {
-        let mut text = [0u8; 32];
-        let length = host::format_number(text.as_mut_ptr(), text.len(), number);
         append(buffer, text.as_ptr(), length as isize);
     }
 }
 export!(reovim_add_num_buff,(buffer:*mut Buffer,number:i32)->(),h,{append_number(buffer,number);});
-unsafe fn append_byte(buffer: *mut Buffer, character: i32) {
-    unsafe {
-        let mut text = [0u8; 4];
-        let length = if character < 0 || character == 128 || character == 0 {
-            text[0] = 128;
-            text[1] = if character == 128 {
-                254
-            } else if character == 0 {
-                255
-            } else {
-                (-character & 255) as u8
-            };
-            text[2] = if character == 128 || character == 0 {
-                88
-            } else {
-                ((-character as u32 >> 8) & 255) as u8
-            };
-            3
+/// Encode one byte or negative special key code into the 1- or 3-byte stuff/redo representation.
+fn encode_buffer_byte(character: i32) -> ([u8; 3], usize) {
+    if character < 0 || character == 128 || character == 0 {
+        let second = if character == 128 {
+            254
+        } else if character == 0 {
+            255
         } else {
-            text[0] = character as u8;
-            1
+            (-character & 255) as u8
         };
-        append(buffer, text.as_ptr(), length);
+        let third = if character == 128 || character == 0 {
+            88
+        } else {
+            ((-character as u32 >> 8) & 255) as u8
+        };
+        ([128, second, third], 3)
+    } else {
+        ([character as u8, 0, 0], 1)
+    }
+}
+unsafe fn append_byte(buffer: *mut Buffer, character: i32) {
+    let (text, length) = encode_buffer_byte(character);
+    // SAFETY: `buffer` is a valid live input buffer and `text[..length]` is initialized.
+    unsafe {
+        append(buffer, text.as_ptr(), length as isize);
     }
 }
 export!(reovim_add_byte_buff,(buffer:*mut Buffer,character:i32)->(),h,{append_byte(buffer,character);});
@@ -903,27 +911,11 @@ unsafe fn insert_type(
             (*buffer).offset = new_offset;
         }
         (*buffer).length += added;
-        let value = if noremap == -2 {
-            2
-        } else if noremap == -3 {
-            4
-        } else {
-            1
-        };
-        let mut count = if noremap == -3 {
-            1
-        } else if noremap < 0 {
-            added
-        } else {
-            noremap
-        };
-        for index in 0..added {
-            count -= 1;
-            *(*buffer)
-                .noremap
-                .add(((*buffer).offset + index + offset) as usize) =
-                if count >= 0 { value } else { 0 };
-        }
+        let noremap_slice = core::slice::from_raw_parts_mut(
+            (*buffer).noremap.add(((*buffer).offset + offset) as usize),
+            added as usize,
+        );
+        fill_noremap_flags(noremap_slice, noremap);
         if not_typed || (*buffer).mapped > offset {
             (*buffer).mapped += added;
         }
@@ -967,9 +959,9 @@ export!(reovim_del_typebuf,(length:i32,offset:i32)->(),h,{
         ptr::copy((*buffer).bytes.add((previous+length) as usize),(*buffer).bytes.add(((*buffer).offset+offset) as usize),remaining as usize);
         ptr::copy((*buffer).noremap.add((previous+length) as usize),(*buffer).noremap.add(((*buffer).offset+offset) as usize),((*buffer).length-offset) as usize);
     }
-    for field in [ptr::addr_of_mut!((*buffer).mapped),ptr::addr_of_mut!((*buffer).silent),ptr::addr_of_mut!((*buffer).no_abbreviation)] {
-        if *field>offset { *field=if *field<offset+length { offset } else { *field-length }; }
-    }
+    (*buffer).mapped = adjust_typebuf_counter((*buffer).mapped, offset, length);
+    (*buffer).silent = adjust_typebuf_counter((*buffer).silent, offset, length);
+    (*buffer).no_abbreviation = adjust_typebuf_counter((*buffer).no_abbreviation, offset, length);
     *buffer_hf::filled()=false;change_type();
 });
 export!(reovim_flush_buffers,(flush:i32)->(),h,{
@@ -1064,6 +1056,118 @@ fn decode_special_key_pair(second: i32, third: i32, zero_key: i32) -> i32 {
         255 => zero_key,
         _ => -(second | (third << 8)),
     }
+}
+
+/// Trim trailing `last_recorded` bytes and an optional trailing `Ctrl-O` (when `restart_edit`)
+/// from a recorded macro buffer, returning the new byte length.
+fn trimmed_recorded_len(bytes: &[u8], last_recorded: usize, restart_edit: bool) -> usize {
+    let mut len = bytes.len();
+    if len >= last_recorded {
+        len -= last_recorded;
+    }
+    if len > 0 && restart_edit && bytes[len - 1] == 15 {
+        len -= 1;
+    }
+    len
+}
+
+/// Fill a typeahead `noremap` flag slice for `dest.len()` newly inserted bytes.
+fn fill_noremap_flags(dest: &mut [u8], noremap: i32) {
+    let value: u8 = match noremap {
+        -2 => 2,
+        -3 => 4,
+        _ => 1,
+    };
+    let count: usize = if noremap == -3 {
+        1
+    } else if noremap < 0 {
+        dest.len()
+    } else {
+        noremap as usize
+    };
+    let marked = count.min(dest.len());
+    dest[..marked].fill(value);
+    dest[marked..].fill(0);
+}
+
+/// Adjust a typeahead tracking counter (`mapped`, `silent`, `no_abbreviation`) after deleting
+/// `length` bytes starting at `offset`.
+fn adjust_typebuf_counter(value: i32, offset: i32, length: i32) -> i32 {
+    if value > offset {
+        if value < offset + length {
+            offset
+        } else {
+            value - length
+        }
+    } else {
+        value
+    }
+}
+
+/// Escape NUL (`0`) and unescaped `K_SPECIAL` (`128`, when not followed by `KS_EXTRA` `253`)
+/// bytes in-place inside `buf`, which must have capacity at least `length * 3 + 1`.
+fn fix_input_bytes(buf: &mut [u8], length: usize) -> usize {
+    let mut pos = 0usize;
+    let mut len = length;
+    while pos < len {
+        let remaining = len - pos - 1;
+        let b = buf[pos];
+        if b == 0 || (b == 128 && (remaining < 2 || buf[pos + 1] != 253)) {
+            buf.copy_within(pos + 1..len, pos + 3);
+            buf[pos] = 128;
+            buf[pos + 1] = if b == 0 { 255 } else { 254 };
+            buf[pos + 2] = 88;
+            pos += 3;
+            len += 2;
+        } else {
+            pos += 1;
+        }
+    }
+    buf[len] = 0;
+    len
+}
+
+/// Extract the leading key from typeahead bytes, folding a `K_SPECIAL + KS_MODIFIER + Ctrl`
+/// prefix into its control-key byte when present.
+fn typebuf_leading_key(bytes: &[u8]) -> i32 {
+    if bytes.is_empty() {
+        return 0;
+    }
+    let key = i32::from(bytes[0]);
+    if bytes.len() > 3 && key == 128 && bytes[1] == 252 && bytes[2] & 4 != 0 {
+        i32::from(bytes[3] & 0x1f)
+    } else {
+        key
+    }
+}
+
+/// Pure-Rust equivalent of libc `atoi` for parsing Lua callback reference IDs.
+fn parse_c_atoi(bytes: &[u8]) -> i32 {
+    let mut i = 0;
+    while i < bytes.len() && matches!(bytes[i], b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c) {
+        i += 1;
+    }
+    let mut neg = false;
+    if i < bytes.len() {
+        match bytes[i] {
+            b'-' => {
+                neg = true;
+                i += 1;
+            }
+            b'+' => {
+                i += 1;
+            }
+            _ => {}
+        }
+    }
+    let mut acc: i32 = 0;
+    while i < bytes.len() && bytes[i].is_ascii_digit() {
+        acc = acc
+            .wrapping_mul(10)
+            .wrapping_add(i32::from(bytes[i] - b'0'));
+        i += 1;
+    }
+    if neg { acc.wrapping_neg() } else { acc }
 }
 
 /// Validate `getchar()`/`getcharstr()` `"cursor"` option values (`"hide"`, `"keep"`, `"msg"`).
@@ -1207,18 +1311,12 @@ export!(reovim_before_blocking,()->(),h,{
 });
 
 export!(reovim_fix_input_buffer,(buffer:*mut u8,length:i32)->i32,h,{
-    if *buffer_hf::current_script()<0 {*buffer.add(length as usize)=0;return length;}
-    let mut output=buffer;let mut result=length;let mut remaining=length;
-    while remaining>0 {
-        remaining-=1;
-        if *output==0 || (*output==128 && (remaining<2 || *output.add(1)!=253)) {
-            ptr::copy(output.add(1),output.add(3),remaining as usize);
-            *output.add(2)=88;*output.add(1)=if *output==0 {255} else {254};*output=128;
-            output=output.add(2);result+=2;
-        }
-        output=output.add(1);
+    if length<=0 || *buffer_hf::current_script()<0 {
+        if length>=0 { *buffer.add(length as usize)=0; }
+        return length;
     }
-    *output=0;result
+    let slice=core::slice::from_raw_parts_mut(buffer,length as usize*3+1);
+    fix_input_bytes(slice,length as usize) as i32
 });
 export!(reovim_put_string_in_typebuf,(offset:i32,old_length:i32,string:*mut u8,new_length:i32)->i32,h,{
     let extra=new_length-old_length;*string.add(new_length as usize)=0;
@@ -1228,8 +1326,10 @@ export!(reovim_put_string_in_typebuf,(offset:i32,old_length:i32,string:*mut u8,n
     ptr::copy(string,(*buffer).bytes.add(((*buffer).offset+offset) as usize),new_length as usize);1
 });
 export!(reovim_at_ins_compl_key,()->bool,h,{
-    let buffer=buffer_hf::type_buffer();let bytes=(*buffer).bytes.add((*buffer).offset as usize);let mut key= *bytes as i32;
-    if (*buffer).length>3 && key==128 && *bytes.add(1)==252 && *bytes.add(2) & 4!=0 {key=(*bytes.add(3) & 0x1f) as i32;}
+    let buffer=buffer_hf::type_buffer();
+    let len=(*buffer).length.max(0) as usize;
+    let slice=core::slice::from_raw_parts((*buffer).bytes.add((*buffer).offset as usize),len.max(1));
+    let key=typebuf_leading_key(slice);
     (super::complete::reovim_ctrl_x_mode_not_default() && super::complete::reovim_vim_is_ctrl_x_key(key)) || (super::complete::reovim_compl_status_local() && matches!(key,14|16))
 });
 
@@ -1349,7 +1449,7 @@ export!(reovim_map_execute_lua,(may_repeat:bool,discard:bool)->bool,h,{
     }
     *buffer_hf::no_mapping()-=1;
     if aborted || discard {return !aborted;}
-    let reference=atoi(buf.as_ptr());if may_repeat {*buffer_hf::repeat_lua()=reference;}
+    let reference=parse_c_atoi(&buf[..len]);if may_repeat {*buffer_hf::repeat_lua()=reference;}
     let mut error=crate::decoration::ApiError{kind:-1,message:ptr::null_mut()};host::call_lua(reference,&mut error);
     if error.kind!= -1 {host::report_lua_error(error.message);host::clear_error(&mut error);}
     true
@@ -1638,5 +1738,80 @@ mod tests {
         assert_eq!(parse_getchar_cursor_option(b"msg"), Some(b'm'));
         assert_eq!(parse_getchar_cursor_option(b""), None);
         assert_eq!(parse_getchar_cursor_option(b"show"), None);
+    }
+
+    #[test]
+    fn format_number_buf_formats_and_truncates_with_nul() {
+        let mut buf = [0xAAu8; 16];
+        assert_eq!(host::format_number_buf(&mut buf, -42), 3);
+        assert_eq!(&buf[..4], b"-42\0");
+
+        let mut tiny = [0xAAu8; 3];
+        assert_eq!(host::format_number_buf(&mut tiny, 12345), 2);
+        assert_eq!(&tiny, b"12\0");
+
+        assert_eq!(host::format_number_buf(&mut [], 7), 0);
+    }
+
+    #[test]
+    fn encode_buffer_byte_handles_ascii_nul_csi_and_specials() {
+        assert_eq!(encode_buffer_byte(i32::from(b'x')), ([b'x', 0, 0], 1));
+        assert_eq!(encode_buffer_byte(0), ([128, 255, 88], 3));
+        assert_eq!(encode_buffer_byte(128), ([128, 254, 88], 3));
+        let key = -((b'k' as i32) | ((b'u' as i32) << 8));
+        assert_eq!(encode_buffer_byte(key), ([128, b'k', b'u'], 3));
+    }
+
+    #[test]
+    fn fill_noremap_flags_and_adjust_counter_behavior() {
+        let mut flags = [9u8; 5];
+        fill_noremap_flags(&mut flags, -1);
+        assert_eq!(flags, [1, 1, 1, 1, 1]);
+
+        fill_noremap_flags(&mut flags, -2);
+        assert_eq!(flags, [2, 2, 2, 2, 2]);
+
+        fill_noremap_flags(&mut flags, -3);
+        assert_eq!(flags, [4, 0, 0, 0, 0]);
+
+        fill_noremap_flags(&mut flags, 2);
+        assert_eq!(flags, [1, 1, 0, 0, 0]);
+
+        assert_eq!(adjust_typebuf_counter(10, 2, 3), 7);
+        assert_eq!(adjust_typebuf_counter(4, 2, 3), 2);
+        assert_eq!(adjust_typebuf_counter(2, 2, 3), 2);
+    }
+
+    #[test]
+    fn fix_input_bytes_escapes_nul_and_non_extra_kspecial() {
+        let mut buf = [0u8; 32];
+        // Input: [b'a', 0, 128, 253, 9, 128, b'b']
+        // - 0 -> [128, 255, 88]
+        // - 128, 253, 9 -> preserved (KS_EXTRA)
+        // - 128, b'b' -> [128, 254, 88, b'b']
+        let src = [b'a', 0, 128, 253, 9, 128, b'b'];
+        buf[..src.len()].copy_from_slice(&src);
+        let new_len = fix_input_bytes(&mut buf, src.len());
+        assert_eq!(
+            &buf[..new_len],
+            &[b'a', 128, 255, 88, 128, 253, 9, 128, 254, 88, b'b']
+        );
+        assert_eq!(buf[new_len], 0);
+    }
+
+    #[test]
+    fn typebuf_leading_key_and_parse_c_atoi_and_trimmed_recorded() {
+        assert_eq!(typebuf_leading_key(b"x"), i32::from(b'x'));
+        // K_SPECIAL + KS_MODIFIER + Ctrl(4) + 'n' -> Ctrl-N (14)
+        assert_eq!(typebuf_leading_key(&[128, 252, 4, b'n']), 14);
+        // Too short to fold
+        assert_eq!(typebuf_leading_key(&[128, 252, 4]), 128);
+
+        assert_eq!(parse_c_atoi(b"  -123abc"), -123);
+        assert_eq!(parse_c_atoi(b"+45"), 45);
+        assert_eq!(parse_c_atoi(b""), 0);
+
+        assert_eq!(trimmed_recorded_len(b"abc\x0fxy", 2, true), 3);
+        assert_eq!(trimmed_recorded_len(b"abc\x0fxy", 2, false), 4);
     }
 }

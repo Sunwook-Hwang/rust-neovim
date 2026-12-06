@@ -382,7 +382,87 @@ unsafe fn format(out: *mut u8, size: usize, fmt: *const u8, args: *mut crate::va
         crate::format::output::reovim_vsnprintf_typval(out, size, fmt, ptr::null_mut(), args);
     }
 }
-use crate::ffi::libc_ext::atoi;
+/// Parse leading ASCII decimal digits into `i32` (wrapping on overflow, matching C `atoi` for digits).
+fn parse_ascii_digits_i32(bytes: &[u8]) -> i32 {
+    let mut acc: i32 = 0;
+    for &b in bytes {
+        if !b.is_ascii_digit() {
+            break;
+        }
+        acc = acc.wrapping_mul(10).wrapping_add(i32::from(b - b'0'));
+    }
+    acc
+}
+
+/// Resolve an automatic (`-1`) register motion type for `str_to_reg` from the input slice and list flag.
+fn resolve_str_to_reg_motion(motion: i32, list: bool, text: &[u8]) -> i32 {
+    if motion != -1 {
+        return motion;
+    }
+    if list || matches!(text.last(), Some(10 | 13)) {
+        1
+    } else {
+        0
+    }
+}
+
+/// Compute the final `(motion, count)` for `finish_yankreg_from_object` after checking whether the
+/// last line in the register is empty.
+fn finish_yankreg_plan(
+    motion: i32,
+    count: usize,
+    last_line_empty: bool,
+    clipboard_adjust: bool,
+) -> (i32, usize) {
+    if count > 0 && last_line_empty {
+        if motion != 0 {
+            let new_count = if motion == -1 || clipboard_adjust {
+                count - 1
+            } else {
+                count
+            };
+            let new_motion = if motion == -1 { 1 } else { motion };
+            return (new_motion, new_count);
+        }
+    } else if motion == -1 {
+        return (0, count);
+    }
+    (motion, count)
+}
+
+/// Return true if `name` is a special read-only/blackhole register whose `getregtype` is charwise.
+fn is_charwise_special_reg(name: i32) -> bool {
+    matches!(name, 37 | 35 | 61 | 58 | 47 | 46 | 6 | 16 | 23 | 1 | 95)
+}
+
+/// Copy a block-yank line with leading/trailing space padding into `out` (which must have length
+/// `start_spaces + text.len() + end_spaces + 1`), optionally trimming trailing ASCII blanks when
+/// `exclude_spaces` is true. Returns the NUL-excluded byte length written.
+fn copy_yank_block_line(
+    out: &mut [u8],
+    text: &[u8],
+    start_spaces: usize,
+    end_spaces: usize,
+    exclude_spaces: bool,
+) -> usize {
+    let eff_end_spaces = if exclude_spaces { 0 } else { end_spaces };
+    let text_len = if exclude_spaces {
+        let mut trimmed = text.len();
+        while trimmed > 0 && matches!(text[trimmed - 1], b' ' | b'\t') {
+            trimmed -= 1;
+        }
+        trimmed
+    } else {
+        text.len()
+    };
+    out[..start_spaces].fill(b' ');
+    let content_end = start_spaces + text_len;
+    out[start_spaces..content_end].copy_from_slice(&text[..text_len]);
+    let total = content_end + eff_end_spaces;
+    out[content_end..total].fill(b' ');
+    out[total] = 0;
+    total
+}
 macro_rules! export {
     ($name:ident, ($($arg:ident:$typ:ty),*) -> $ret:ty, $_h:ident, $body:block) => {
         /// # Safety
@@ -610,12 +690,10 @@ export!(reovim_prepare_yankreg_from_object,(register:*mut YankRegister,regtype:A
     true
 });
 export!(reovim_finish_yankreg_from_object,(register:*mut YankRegister,clipboard_adjust:bool)->(),h,{
-    if (*register).count>0 && (*(*register).lines.add((*register).count-1)).size==0 {
-        if (*register).motion!=0 {
-            if (*register).motion== -1 || clipboard_adjust {(*register).count-=1;}
-            if (*register).motion== -1 {(*register).motion=1;}
-        }
-    } else if (*register).motion== -1 {(*register).motion=0;}
+    let last_empty = (*register).count > 0 && (*(*register).lines.add((*register).count - 1)).size == 0;
+    let (motion, count) = finish_yankreg_plan((*register).motion, (*register).count, last_empty, clipboard_adjust);
+    (*register).motion = motion;
+    (*register).count = count;
     reovim_update_yankreg_width(register);
 });
 
@@ -650,7 +728,12 @@ export!(reovim_finish_write_reg,(name:i32,register:*mut YankRegister,previous:*m
 });
 export!(reovim_str_to_reg,(register:*mut YankRegister,motion:i32,text:*const u8,length:usize,block_width:i32,list:bool)->(),h,{
     if (*register).lines.is_null() {(*register).count=0;}
-    let motion=if motion== -1 {if list || (length>0 && matches!(*text.add(length-1),10|13)) {1} else {0}} else {motion};
+    let text_slice = if !list && length > 0 {
+        core::slice::from_raw_parts(text, length)
+    } else {
+        &[]
+    };
+    let motion = resolve_str_to_reg_motion(motion, list, text_slice);
     let mut added=0usize;let mut extra_line=false;let mut append=false;
     if list {
         let mut lines=text.cast::<*mut u8>();while !(*lines).is_null() {added+=1;lines=lines.add(1);}
@@ -704,7 +787,7 @@ export!(reovim_write_reg_contents_ex,(name:i32,text:*const u8,length:isize,appen
     if name==47 {host::set_search(text);return;}
     if name==35 {
         let buffer=if (*text).is_ascii_digit() {
-            let number=atoi(text);let buffer=host::buffer_number(number);
+            let number=parse_ascii_digits_i32(core::slice::from_raw_parts(text,length));let buffer=host::buffer_number(number);
             if buffer.is_null() {host::missing_buffer(number);}buffer
         } else {host::buffer_number(host::buffer_pattern(text,text.add(length),true,false,false))};
         if !buffer.is_null() {
@@ -744,7 +827,7 @@ export!(reovim_write_reg_contents_lst,(name:i32,strings:*mut *mut u8,append:bool
     reovim_finish_write_reg(name,register,previous);
 });
 export!(reovim_get_reg_type,(name:i32,width:*mut i32)->i32,h,{
-    if matches!(name,37|35|61|58|47|46|6|16|23|1|95) {return 0;}
+    if is_charwise_special_reg(name) {return 0;}
     if name!=0 && !reovim_valid_yank_reg(name,false) {return -1;}
     let register=reovim_get_yank_register(name,0);
     if (*register).lines.is_null() {return -1;}
@@ -1005,22 +1088,15 @@ export!(reovim_insert_reg,(name:i32,register:*mut YankRegister,literal:bool)->i3
 });
 export!(reovim_yank_copy_line,(register:*mut YankRegister,block:*mut BlockDefinition,index:usize,exclude_spaces:bool)->(),h,{
     if exclude_spaces {(*block).end_spaces=0;}
-    let length=(*block).start_spaces+(*block).end_spaces+(*block).text_length;debug_assert!(length>=0);
-    let output=crate::input::allocate(length as usize+1).cast::<u8>();
+    let start_spaces=(*block).start_spaces as usize;
+    let end_spaces=(*block).end_spaces as usize;
+    let text_len=(*block).text_length as usize;
+    let length=start_spaces+end_spaces+text_len;
+    let output=crate::input::allocate(length+1).cast::<u8>();
     (*(*register).lines.add(index)).data=output;
-    ptr::write_bytes(output,32,(*block).start_spaces as usize);
-    let content=output.add((*block).start_spaces as usize);
-    ptr::copy((*block).text,content,(*block).text_length as usize);
-    let mut end=content.add((*block).text_length as usize);
-    ptr::write_bytes(end,32,(*block).end_spaces as usize);end=end.add((*block).end_spaces as usize);
-    if exclude_spaces {
-        let mut remaining=(*block).text_length+(*block).end_spaces;
-        while remaining>0 && matches!(*(*block).text.add(remaining as usize-1),b' '|b'\t') {
-            remaining-=crate::value::mbyte::reovim_utf_head_off((*block).text, (*block).text.add(remaining as usize - 1))+1;
-            end=end.sub(1);
-        }
-    }
-    *end=0;(*(*register).lines.add(index)).size=end.offset_from(output) as usize;
+    let src=if text_len==0 {&[][..]} else {core::slice::from_raw_parts((*block).text,text_len)};
+    let dst=core::slice::from_raw_parts_mut(output,length+1);
+    (*(*register).lines.add(index)).size=copy_yank_block_line(dst,src,start_spaces,end_spaces,exclude_spaces);
 });
 export!(reovim_dis_msg,(text:*const u8,skip_escape:bool)->(),h,{
     let mut remaining= *crate::input::input_hf::columns()-6;let mut text=text;
@@ -1131,5 +1207,45 @@ mod tests {
         assert_eq!(reedit_typebuf_bytes(86), [b'g', b'R', 0]);
         assert_eq!(reedit_typebuf_bytes(73), [b'i', 0, 0]);
         assert_eq!(reedit_typebuf_bytes(i32::from(b'a')), [b'a', 0, 0]);
+    }
+
+    #[test]
+    fn parse_ascii_digits_and_motion_resolution() {
+        assert_eq!(parse_ascii_digits_i32(b"42foo"), 42);
+        assert_eq!(parse_ascii_digits_i32(b"0"), 0);
+        assert_eq!(parse_ascii_digits_i32(b"abc"), 0);
+
+        assert_eq!(resolve_str_to_reg_motion(2, false, b"hi\n"), 2);
+        assert_eq!(resolve_str_to_reg_motion(-1, true, b"hi"), 1);
+        assert_eq!(resolve_str_to_reg_motion(-1, false, b"hi\n"), 1);
+        assert_eq!(resolve_str_to_reg_motion(-1, false, b"hi\r"), 1);
+        assert_eq!(resolve_str_to_reg_motion(-1, false, b"hi"), 0);
+        assert_eq!(resolve_str_to_reg_motion(-1, false, b""), 0);
+    }
+
+    #[test]
+    fn finish_yankreg_plan_and_special_reg_classification() {
+        assert_eq!(finish_yankreg_plan(-1, 3, true, false), (1, 2));
+        assert_eq!(finish_yankreg_plan(-1, 3, false, false), (0, 3));
+        assert_eq!(finish_yankreg_plan(1, 3, true, true), (1, 2));
+        assert_eq!(finish_yankreg_plan(1, 3, true, false), (1, 3));
+        assert_eq!(finish_yankreg_plan(0, 1, true, true), (0, 1));
+
+        assert!(is_charwise_special_reg(i32::from(b'%')));
+        assert!(is_charwise_special_reg(i32::from(b'_')));
+        assert!(!is_charwise_special_reg(i32::from(b'a')));
+    }
+
+    #[test]
+    fn copy_yank_block_line_padding_and_trimming() {
+        let mut out = [0xFFu8; 16];
+        let len = copy_yank_block_line(&mut out, b"ab \t", 2, 3, false);
+        assert_eq!(len, 9);
+        assert_eq!(&out[..=len], b"  ab \t   \0");
+
+        let mut out2 = [0xFFu8; 16];
+        let len2 = copy_yank_block_line(&mut out2, b"ab \t", 2, 3, true);
+        assert_eq!(len2, 4);
+        assert_eq!(&out2[..=len2], b"  ab\0");
     }
 }

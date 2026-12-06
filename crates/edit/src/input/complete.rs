@@ -1359,7 +1359,7 @@ fn completion_unknown() -> Value {
     }
 }
 
-use crate::ffi::libc_ext::{fclose, strncmp};
+use crate::ffi::libc_ext::fclose;
 macro_rules! export {
     ($name:ident, ($($arg:ident:$typ:ty),*) -> $ret:ty, $body:block) => {
         /// # Safety
@@ -1470,6 +1470,114 @@ fn strip_caret_numbers_slice(buf: &mut [u8]) -> usize {
     write
 }
 
+/// Compare up to `n` leading bytes of two NUL-free byte slices (exact Safe equivalent of C `strncmp`).
+fn prefix_eq_n(a: &[u8], b: &[u8], n: usize) -> bool {
+    a[..a.len().min(n)] == b[..b.len().min(n)]
+}
+
+/// Count comma-separated entries in a `'complete'` option string, respecting backslash escapes.
+fn count_cpt_sources_bytes(cpt: &[u8]) -> i32 {
+    let mut count = 0i32;
+    let mut i = 0usize;
+    while i < cpt.len() {
+        while i < cpt.len() && matches!(cpt[i], b',' | b' ') {
+            i += 1;
+        }
+        if i >= cpt.len() {
+            break;
+        }
+        count += 1;
+        while i < cpt.len() && cpt[i] != b',' {
+            if cpt[i] == b'\\' && i + 1 < cpt.len() {
+                i += 2;
+            } else {
+                i += 1;
+            }
+        }
+    }
+    count
+}
+
+/// Return true if `'complete'` contains only built-in word sources (and no custom `tagfunc`/`thesaurusfunc`
+/// when `t`/`s` are present).
+fn cpt_only_builtin_word_sources_bytes(
+    cpt: &[u8],
+    has_tagfunc: bool,
+    has_thesaurusfunc: bool,
+) -> bool {
+    let mut i = 0usize;
+    while i < cpt.len() {
+        while i < cpt.len() && matches!(cpt[i], b',' | b' ') {
+            i += 1;
+        }
+        if i >= cpt.len() {
+            break;
+        }
+        match cpt[i] {
+            b'.' | b'w' | b'b' | b'u' | b'U' | b'k' | b'i' | b'd' | b']' => {}
+            b't' => {
+                if has_tagfunc {
+                    return false;
+                }
+            }
+            b's' => {
+                if has_thesaurusfunc {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
+        while i < cpt.len() && cpt[i] != b',' {
+            if cpt[i] == b'\\' && i + 1 < cpt.len() {
+                i += 2;
+            } else {
+                i += 1;
+            }
+        }
+    }
+    true
+}
+
+/// Compute the byte length of the longest common whole-UTF-8-character prefix of `a` and `b`.
+fn common_utf8_prefix_len(a: &[u8], b: &[u8]) -> usize {
+    let mut offset = 0usize;
+    while offset < a.len() && offset < b.len() {
+        let len_a = crate::utf8::lead_length(a[offset]).min(a.len() - offset);
+        let len_b = crate::utf8::lead_length(b[offset]).min(b.len() - offset);
+        if len_a != len_b || a[offset..offset + len_a] != b[offset..offset + len_b] {
+            break;
+        }
+        offset += len_a;
+    }
+    offset
+}
+
+/// Compute the navigation direction (`-1` or `1`) for a completion key.
+fn compl_key_direction(
+    key: i32,
+    is_deferred: bool,
+    requested: i32,
+    selected: i32,
+    is_backward: bool,
+) -> i32 {
+    if is_deferred {
+        if requested < selected { -1 } else { 1 }
+    } else if matches!(key, 16 | 12) || is_backward {
+        -1
+    } else {
+        1
+    }
+}
+
+/// Compute the page-step count for a popup menu of height `pum_height`.
+fn compl_page_count(pum_height: i32) -> i32 {
+    if pum_height > 3 {
+        pum_height - 2
+    } else {
+        pum_height
+    }
+}
+
 /// Parse the optional `^<count>` maximum-matches suffix in a `'complete'` option entry.
 /// Matches C `atoi` semantics on the bytes after the first `^`.
 fn parse_cpt_max_matches(part: &[u8]) -> Option<i32> {
@@ -1530,7 +1638,11 @@ export!(reovim_ins_compl_equal,(entry:*mut Match,text:*mut u8,length:usize)->boo
     // Identity and an empty prefix are equal without calling a comparison service.
     if length==0 || (*entry).text.data==text {return true;}
     if (*entry).flags & 16!=0 {crate::text::case_compare::strncasecmp((*entry).text.data,text,length)==0}
-    else {strncmp((*entry).text.data.cast(),text.cast(),length)==0}
+    else {
+        let a = core::ffi::CStr::from_ptr((*entry).text.data.cast()).to_bytes();
+        let b = core::ffi::CStr::from_ptr(text.cast()).to_bytes();
+        prefix_eq_n(a, b, length)
+    }
 });
 export!(reovim_prepend_startcol_text,(destination:*mut ApiString,source:*mut ApiString,start:i32)->(),{
     let prefix= *host::column()-start;let length=prefix+(*source).size as i32;
@@ -1559,13 +1671,18 @@ export!(reovim_strip_caret_numbers_in_place,(text:*mut u8)->(),{
     *text.add(new_len) = 0;
 });
 export!(reovim_ins_compl_key2dir,(key:i32)->i32,{
-    if host::deferred_keys().contains(&key) {return if *host::requested()<*host::selected() {-1} else {1};}
-    if matches!(key,16|12) || host::backward_keys().contains(&key) {-1} else {1}
+    compl_key_direction(
+        key,
+        host::deferred_keys().contains(&key),
+        *host::requested(),
+        *host::selected(),
+        host::backward_keys().contains(&key),
+    )
 });
 export!(reovim_ins_compl_key2count,(key:i32)->i32,{
     if host::deferred_keys().contains(&key) {return (*host::requested()-*host::selected()).wrapping_abs();}
     if tail::reovim_ins_compl_pum_key(key) && !host::vertical_keys().contains(&key) {
-        let height=host::popup_height();if height>3 {height-2} else {height}
+        compl_page_count(host::popup_height())
     } else {1}
 });
 export_c!(reovim_ins_compl_item_free,(entry:*mut Match)->(),{
@@ -1592,13 +1709,9 @@ export!(reovim_ins_compl_make_cyclic,()->i32,{
     (*entry).next= *host::first();(**host::first()).previous=entry;count
 });
 export!(reovim_get_cpt_sources_count,()->i32,{
-    let mut source= *(*host::current_buffer()).cast::<u8>().add(host::complete_option_offset()).cast::<*mut u8>();
-    let mut count=0;let mut buffer=[0u8;512];
-    while *source!=0 {
-        while matches!(*source,44|32) {source=source.add(1);}
-        if *source!=0 {crate::options::reovim_copy_option_part(&mut source,buffer.as_mut_ptr(),512,c",".as_ptr().cast_mut().cast());count+=1;}
-    }
-    count
+    let source= *(*host::current_buffer()).cast::<u8>().add(host::complete_option_offset()).cast::<*mut u8>();
+    if source.is_null() { return 0; }
+    count_cpt_sources_bytes(core::ffi::CStr::from_ptr(source.cast()).to_bytes())
 });
 export!(reovim_ins_compl_dict_alloc,(entry:*mut Match)->*mut crate::value::Dict,{
     let dict=crate::value::reovim_tv_dict_alloc_lock(2);
@@ -2469,7 +2582,9 @@ export!(reovim_get_next_bufname_token,()->(),{
         let name=field::<*mut u8>(buffer,host::buffer_scan_offsets()[4]);
         if field::<i32>(buffer,host::buffer_scan_offsets()[2])!=0 && !name.is_null() {
             let tail=host::path_tail(name);
-            if strncmp(tail.cast(),(*host::original()).data.cast(),(*host::original()).size)==0 {
+            let tail_bytes=core::ffi::CStr::from_ptr(tail.cast()).to_bytes();
+            let orig_bytes=core::ffi::CStr::from_ptr((*host::original()).data.cast()).to_bytes();
+            if prefix_eq_n(tail_bytes,orig_bytes,(*host::original()).size) {
                 reovim_ins_compl_add(tail,crate::garray::string_len(tail) as i32,ptr::null_mut(),ptr::null(),false,ptr::null_mut(),0,if *host::ignore_case()!=0 {16} else {0},false,ptr::null(),i32::MIN);
             }
         }
@@ -2830,55 +2945,28 @@ unsafe fn cpt_only_builtin_word_sources() -> bool {
     // SAFETY: Caller guarantees `*host::current_buffer()` is a live buffer on the main thread.
     unsafe {
         let buf = *host::current_buffer();
-        let mut source = *buf
+        let source = *buf
             .cast::<u8>()
             .add(host::complete_option_offset())
             .cast::<*mut u8>();
         if source.is_null() {
             return false;
         }
-        while *source != 0 {
-            while matches!(*source, b',' | b' ') {
-                source = source.add(1);
-            }
-            if *source == 0 {
-                break;
-            }
-            match *source {
-                b'.' | b'w' | b'b' | b'u' | b'U' | b'k' | b'i' | b'd' | b']' => {}
-                b't' => {
-                    let b_tfu = host::buffer_tagfunc(buf);
-                    let g_tfu = *crate::startup::globals_retired::p_tfu
-                        .get()
-                        .cast_const()
-                        .cast::<*const u8>();
-                    if (!b_tfu.is_null() && *b_tfu != 0) || (!g_tfu.is_null() && *g_tfu != 0) {
-                        return false;
-                    }
-                }
-                b's' => {
-                    let b_tsrfu = host::buffer_thesaurusfunc(buf);
-                    let g_tsrfu = *crate::startup::globals_retired::p_tsrfu
-                        .get()
-                        .cast_const()
-                        .cast::<*const u8>();
-                    if (!b_tsrfu.is_null() && *b_tsrfu != 0)
-                        || (!g_tsrfu.is_null() && *g_tsrfu != 0)
-                    {
-                        return false;
-                    }
-                }
-                _ => return false,
-            }
-            while *source != 0 && *source != b',' {
-                if *source == b'\\' && *source.add(1) != 0 {
-                    source = source.add(2);
-                } else {
-                    source = source.add(1);
-                }
-            }
-        }
-        true
+        let b_tfu = host::buffer_tagfunc(buf);
+        let g_tfu = *crate::startup::globals_retired::p_tfu
+            .get()
+            .cast_const()
+            .cast::<*const u8>();
+        let has_tagfunc = (!b_tfu.is_null() && *b_tfu != 0) || (!g_tfu.is_null() && *g_tfu != 0);
+        let b_tsrfu = host::buffer_thesaurusfunc(buf);
+        let g_tsrfu = *crate::startup::globals_retired::p_tsrfu
+            .get()
+            .cast_const()
+            .cast::<*const u8>();
+        let has_thesaurusfunc =
+            (!b_tsrfu.is_null() && *b_tsrfu != 0) || (!g_tsrfu.is_null() && *g_tsrfu != 0);
+        let cpt = core::ffi::CStr::from_ptr(source.cast()).to_bytes();
+        cpt_only_builtin_word_sources_bytes(cpt, has_tagfunc, has_thesaurusfunc)
     }
 }
 
@@ -2964,7 +3052,9 @@ export!(reovim_find_common_prefix,(prefix_length:*mut usize,current_buffer_only:
             if source!= -1 {counts[source as usize]+=1;let maximum=(*sources.add(source as usize)).maximum_matches;exceeded=maximum>0 && counts[source as usize]>maximum;}
             if !exceeded && (!current_buffer_only || (source!= -1 && (*sources.add(source as usize)).flag==b'.' as i8)) {
                 let original=leader_text();
-                if first.is_null() && strncmp(original.data.cast(),(*entry).text.data.cast(),original.size)==0 {first=(*entry).text.data;first_length=crate::garray::string_len(first) as i32;length=first_length;}
+                let orig_bytes=core::ffi::CStr::from_ptr(original.data.cast()).to_bytes();
+                let entry_bytes_cmp=core::ffi::CStr::from_ptr((*entry).text.data.cast()).to_bytes();
+                if first.is_null() && prefix_eq_n(orig_bytes,entry_bytes_cmp,original.size) {first=(*entry).text.data;first_length=crate::garray::string_len(first) as i32;length=first_length;}
                 else if !first.is_null() {
                     let mut count=0i32;let mut a=first;let mut b=(*entry).text.data;
                     let first_bytes=core::ffi::CStr::from_ptr(first.cast()).to_bytes_with_nul();let entry_bytes=core::ffi::CStr::from_ptr(b.cast()).to_bytes_with_nul();
@@ -2985,7 +3075,11 @@ export!(reovim_find_common_prefix,(prefix_length:*mut usize,current_buffer_only:
             let p=host::current_line().add((*completion_cursor()).col as usize);
             if !matches!(*p,0|32|9) {
                 let end=reovim_find_word_end(p);let text_length=end.offset_from(p) as i32;
-                if text_length>0 && text_length<length-leader.size as i32 && strncmp(first.add((length-text_length) as usize).cast(),p.cast(),text_length as usize)==0 {length-=text_length;}
+                if text_length>0 && text_length<length-leader.size as i32 {
+                    let tail_first=core::ffi::CStr::from_ptr(first.add((length-text_length) as usize).cast()).to_bytes();
+                    let p_bytes=core::ffi::CStr::from_ptr(p.cast()).to_bytes();
+                    if prefix_eq_n(tail_first,p_bytes,text_length as usize) {length-=text_length;}
+                }
             }
         }
         *prefix_length=length as usize;first
@@ -2994,9 +3088,9 @@ export!(reovim_find_common_prefix,(prefix_length:*mut usize,current_buffer_only:
 export!(reovim_ins_compl_delete,(new_leader:bool)->(),{
     let mut original_column=0i32;
     if new_leader {
-        let mut original=(*host::original()).data;let mut leader=leader_text().data;
-        while *original!=0 && crate::utf8::reovim_utf_ptr2char(original)==crate::utf8::reovim_utf_ptr2char(leader) {leader=leader.add(crate::utf8::reovim_utf_ptr2len(leader) as usize);original=original.add(crate::utf8::reovim_utf_ptr2len(original) as usize);}
-        original_column=original.offset_from((*host::original()).data) as i32;
+        let orig_bytes = core::ffi::CStr::from_ptr((*host::original()).data.cast()).to_bytes();
+        let leader_bytes = core::ffi::CStr::from_ptr(leader_text().data.cast()).to_bytes();
+        original_column = common_utf8_prefix_len(orig_bytes, leader_bytes) as i32;
     }
     let mut column= *host::column()+if *host::continuation() & 1!=0 {*host::length()} else {original_column};
     if preinsert_effect() {column+=leader_text().size as i32;(*completion_cursor()).col= *host::insertion_end();}
@@ -3730,13 +3824,16 @@ export!(reovim_fuzzy_longest_match,()->(),{
     for &item in &matches[1..] {
         let mut match_text=(*item).text.data;let mut text=prefix;let mut matched=0;
         while matched<length && *match_text!=0 && *text!=0 {
-            if strncmp(text.cast(),match_text.cast(),crate::grapheme::reovim_utfc_ptr2len(text,compose) as usize)!=0 {break;}
+            let clen = crate::grapheme::reovim_utfc_ptr2len(text,compose) as usize;
+            let a = core::ffi::CStr::from_ptr(text.cast()).to_bytes();
+            let b = core::ffi::CStr::from_ptr(match_text.cast()).to_bytes();
+            if !prefix_eq_n(a,b,clen) {break;}
             text=advance_cluster(text);match_text=advance_cluster(match_text);matched+=1;
         }
         if matched>0 {length=matched;}
     }
     let leader=leader_text();
-    if leader.size==0 || strncmp(prefix.cast(),leader.data.cast(),leader.size)==0 {
+    if leader.size==0 || prefix_eq_n(core::ffi::CStr::from_ptr(prefix.cast()).to_bytes(),core::ffi::CStr::from_ptr(leader.data.cast()).to_bytes(),leader.size) {
         let mut buf = Vec::with_capacity(length as usize + 1);
         buf.extend_from_slice(core::slice::from_raw_parts(prefix, length as usize));
         buf.push(0);
@@ -3756,7 +3853,7 @@ export!(reovim_get_register_completion,()->(),{
             let size=core::ffi::CStr::from_ptr(text.cast()).to_bytes().len();
             if adding {
                 if size==0 {continue;}
-                let original= *host::original();let equal=original.data.is_null() || if *host::ignore_case()!=0 {crate::text::case_compare::strncasecmp(text, original.data, original.size)==0} else {strncmp(text.cast(),original.data.cast(),original.size)==0};
+                let original= *host::original();let equal=original.data.is_null() || if *host::ignore_case()!=0 {crate::text::case_compare::strncasecmp(text, original.data, original.size)==0} else {prefix_eq_n(core::ffi::CStr::from_ptr(text.cast()).to_bytes(),core::ffi::CStr::from_ptr(original.data.cast()).to_bytes(),original.size)};
                 if equal && reovim_ins_compl_add_infercase(text,size as i32,*host::ignore_case()!=0,ptr::null_mut(),direction,false,i32::MIN)==1 {direction=1;}
             } else {
                 let end=text.add(size);let mut p=text;
@@ -3765,7 +3862,7 @@ export!(reovim_get_register_completion,()->(),{
                     let mut word_end=reovim_find_word_end(p);if word_end<=p {word_end=p.add(crate::grapheme::reovim_utfc_ptr2len(p,compose) as usize);}
     if word_end>end {word_end=end;}
                     let length=word_end.offset_from(p) as i32;let original= *host::original();
-                    let equal=original.data.is_null() || if *host::ignore_case()!=0 {crate::text::case_compare::strncasecmp(p, original.data, original.size)==0} else {strncmp(p.cast(),original.data.cast(),original.size)==0};
+                    let equal=original.data.is_null() || if *host::ignore_case()!=0 {crate::text::case_compare::strncasecmp(p, original.data, original.size)==0} else {prefix_eq_n(core::ffi::CStr::from_ptr(p.cast()).to_bytes(),core::ffi::CStr::from_ptr(original.data.cast()).to_bytes(),original.size)};
                     if length>0 && equal && reovim_ins_compl_add_infercase(p,length,*host::ignore_case()!=0,ptr::null_mut(),direction,false,i32::MIN)==1 {direction=1;}
                     p=word_end;if p<=old {p=old.add(crate::grapheme::reovim_utfc_ptr2len(old,compose) as usize);}
                 }
@@ -4351,5 +4448,51 @@ mod arena_tests {
         assert_eq!(arena.chunks[0].len(), 0);
         // Previously owned pointers are no longer owned after clear().
         assert!(!arena.owns_match(ptrs[0].0));
+    }
+
+    #[test]
+    fn prefix_eq_n_matches_strncmp_semantics() {
+        assert!(prefix_eq_n(b"foobar", b"foobaz", 5));
+        assert!(!prefix_eq_n(b"foobar", b"foobaz", 6));
+        assert!(!prefix_eq_n(b"foo", b"foobar", 4));
+        assert!(prefix_eq_n(b"foo", b"foo", 10));
+        assert!(prefix_eq_n(b"", b"abc", 0));
+    }
+
+    #[test]
+    fn count_and_validate_cpt_builtin_word_sources() {
+        assert_eq!(count_cpt_sources_bytes(b".,w,b,u,t"), 5);
+        assert_eq!(count_cpt_sources_bytes(b" , .,kfoo\\,bar, t "), 3);
+        assert_eq!(count_cpt_sources_bytes(b""), 0);
+
+        assert!(cpt_only_builtin_word_sources_bytes(
+            b".,w,b,u,U,k/tmp/a\\,b,i,d,]",
+            false,
+            false
+        ));
+        assert!(cpt_only_builtin_word_sources_bytes(b".,t,s", false, false));
+        assert!(!cpt_only_builtin_word_sources_bytes(b".,t", true, false));
+        assert!(!cpt_only_builtin_word_sources_bytes(b".,s", false, true));
+        assert!(!cpt_only_builtin_word_sources_bytes(b".,o", false, false));
+    }
+
+    #[test]
+    fn common_utf8_prefix_and_compl_key_helpers() {
+        assert_eq!(common_utf8_prefix_len(b"hello", b"help"), 3);
+        assert_eq!(
+            common_utf8_prefix_len("한글abc".as_bytes(), "한자abc".as_bytes()),
+            3
+        );
+        assert_eq!(common_utf8_prefix_len(b"", b"abc"), 0);
+
+        assert_eq!(compl_key_direction(0, true, 1, 3, false), -1);
+        assert_eq!(compl_key_direction(0, true, 4, 3, false), 1);
+        assert_eq!(compl_key_direction(16, false, 0, 0, false), -1);
+        assert_eq!(compl_key_direction(14, false, 0, 0, false), 1);
+        assert_eq!(compl_key_direction(0, false, 0, 0, true), -1);
+
+        assert_eq!(compl_page_count(10), 8);
+        assert_eq!(compl_page_count(3), 3);
+        assert_eq!(compl_page_count(1), 1);
     }
 }

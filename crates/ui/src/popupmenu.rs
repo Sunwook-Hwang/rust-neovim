@@ -543,48 +543,198 @@ unsafe fn aligned_width(width: i32, available: i32) -> bool {
         fits
     }
 }
+#[derive(Clone, Copy, Debug)]
+struct HorizontalLayoutInput {
+    max: i32,
+    cursor: i32,
+    border: i32,
+    desired: i32,
+    scrollbar: i32,
+    rightleft: bool,
+    p_pw: i64,
+    p_pmw: i64,
+}
+
+fn compute_horizontal_layout(input: HorizontalLayoutInput) -> (i32, i32) {
+    let mut available = if input.rightleft {
+        input.cursor - input.scrollbar + 1 - input.border
+    } else {
+        input.max - input.cursor - input.scrollbar - input.border
+    };
+    let (aligned, fits) = compute_aligned_width(input.desired, input.p_pw, input.p_pmw, available);
+    if fits {
+        return (input.cursor, aligned);
+    }
+    if available as i64 > input.p_pw {
+        return (input.cursor, available);
+    }
+    if input.rightleft {
+        available = input.max - input.scrollbar - input.border;
+    } else {
+        available += input.cursor;
+    }
+    if available as i64 > input.p_pw {
+        let width = input.p_pw as i32 + 1;
+        let col = if input.rightleft {
+            width + input.scrollbar + input.border
+        } else {
+            input.max - width - input.scrollbar - input.border
+        };
+        return (col, width);
+    }
+    let col = if input.rightleft { input.max - 1 } else { 0 };
+    let width = input.max - input.scrollbar - input.border;
+    (col, width)
+}
+
+#[inline]
+fn decode_align_order(flags: u32) -> [i32; 3] {
+    if flags == 0 {
+        [0, 1, 2]
+    } else {
+        [
+            (flags / 100) as i32,
+            ((flags / 10) % 10) as i32,
+            (flags % 10) as i32,
+        ]
+    }
+}
+
+#[inline]
+fn is_printable_ascii_bytes(bytes: &[u8]) -> bool {
+    bytes.iter().all(|b| (b' '..=b'~').contains(b))
+}
+
+#[derive(Clone, Copy, Debug)]
+struct MousePopupInput {
+    row: i32,
+    col: i32,
+    max_row: i32,
+    max_col: i32,
+    size: i32,
+    height: i32,
+    base_width: i32,
+    minimum_width: i32,
+    border: i32,
+    rightleft: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct MousePopupLayout {
+    above: bool,
+    row: i32,
+    col: i32,
+    height: i32,
+    width: i32,
+}
+
+fn compute_mouse_popup_layout(input: MousePopupInput) -> MousePopupLayout {
+    let (above, row, mut height) = if input.max_row - input.row > input.size + input.border
+        || input.max_row - input.row > input.row
+    {
+        let r = input.row + 1;
+        let h = if input.height + input.border > input.max_row - r {
+            input.max_row - r - input.border
+        } else {
+            input.height
+        };
+        (false, r, h)
+    } else {
+        let mut r = input.row - input.size - input.border;
+        let mut h = input.height;
+        if r < 0 {
+            h += r;
+            r = 0;
+        }
+        (true, r, h)
+    };
+    let wanted = (input.base_width + input.border).min(input.minimum_width + input.border);
+    let (col, mut width) = if input.rightleft {
+        let c = if input.col + 1 >= input.base_width + input.border
+            || input.col + 1 > input.minimum_width + input.border
+        {
+            input.col
+        } else {
+            wanted - 1
+        };
+        (c, c + 1 - input.border)
+    } else {
+        let c = if input.max_col - input.col >= input.base_width + input.border
+            || input.max_col - input.col > input.minimum_width + input.border
+        {
+            input.col
+        } else {
+            input.max_col - wanted
+        };
+        (c, input.max_col - c - input.border)
+    };
+    width = width.min(input.base_width + 1);
+    let _ = &mut height;
+    MousePopupLayout {
+        above,
+        row,
+        col,
+        height,
+        width,
+    }
+}
+
+#[inline]
+fn select_mouse_in_grid(row: i32, border: i32, height: i32) -> i32 {
+    let item = row - i32::from(border == 2);
+    if item >= 0 && item < height { item } else { -1 }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct MouseAnchorBounds {
+    pum_row: i32,
+    height: i32,
+    left_col: i32,
+    right_col: i32,
+    win_row_offset: i32,
+    win_col_offset: i32,
+}
+
+impl MouseAnchorBounds {
+    #[inline]
+    fn hit_test(self, row: i32, col: i32) -> Option<i32> {
+        if col < self.left_col - self.win_col_offset || col >= self.right_col - self.win_col_offset
+        {
+            return None;
+        }
+        let index = row - (self.pum_row - self.win_row_offset);
+        if index < 0 || index >= self.height {
+            None
+        } else {
+            Some(index)
+        }
+    }
+}
+
 unsafe fn horizontal(target: *mut c_void, cursor: i32, border: i32) {
+    // SAFETY: `pum_state()`, global `Columns`/`p_pw`/`p_pmw`, and optional `target` window are live.
     unsafe {
         let s = pum_state();
         let max =
             (*globals_retired::Columns.get().cast_const().cast::<i32>()).max(if target.is_null() {
                 0
             } else {
-                reovim_state::typed_refs::WindowRef::from_raw_unchecked(target)
-                    .read(reovim_state::typed_refs::win::COL)
-                    + reovim_state::typed_refs::WindowRef::from_raw_unchecked(target)
-                        .read(reovim_state::typed_refs::win::VIEW_WIDTH)
+                let win = reovim_state::typed_refs::WindowRef::from_raw_unchecked(target);
+                win.read(reovim_state::typed_refs::win::COL)
+                    + win.read(reovim_state::typed_refs::win::VIEW_WIDTH)
             });
-        let desired = (*s).base_width + (*s).kind_width + (*s).extra_width;
-        let mut available = if (*s).rightleft {
-            cursor - (*s).scrollbar + 1 - border
-        } else {
-            max - cursor - (*s).scrollbar - border
-        };
-        (*s).col = cursor;
-        if aligned_width(desired, available) {
-            return;
-        }
-        if available as i64 > *globals_retired::p_pw.get().cast_const().cast::<i64>() {
-            (*s).width = available;
-            return;
-        }
-        if (*s).rightleft {
-            available = max - (*s).scrollbar - border;
-        } else {
-            available += cursor;
-        }
-        if available as i64 > *globals_retired::p_pw.get().cast_const().cast::<i64>() {
-            (*s).width = *globals_retired::p_pw.get().cast_const().cast::<i64>() as i32 + 1;
-            (*s).col = if (*s).rightleft {
-                (*s).width + (*s).scrollbar + border
-            } else {
-                max - (*s).width - (*s).scrollbar - border
-            };
-            return;
-        }
-        (*s).col = if (*s).rightleft { max - 1 } else { 0 };
-        (*s).width = max - (*s).scrollbar - border;
+        let (col, width) = compute_horizontal_layout(HorizontalLayoutInput {
+            max,
+            cursor,
+            border,
+            desired: (*s).base_width + (*s).kind_width + (*s).extra_width,
+            scrollbar: (*s).scrollbar,
+            rightleft: (*s).rightleft,
+            p_pw: *globals_retired::p_pw.get().cast_const().cast::<i64>(),
+            p_pmw: *globals_retired::p_pmw.get().cast_const().cast::<i64>(),
+        });
+        (*s).col = col;
+        (*s).width = width;
     }
 }
 unsafe fn border_width() -> i32 {
@@ -633,7 +783,7 @@ unsafe fn printable_ascii(text: *const u8) -> *mut u8 {
     // SAFETY: the caller passes a NUL-terminated segment that stays live for the call.
     unsafe {
         let bytes = core::ffi::CStr::from_ptr(text.cast()).to_bytes();
-        if !bytes.iter().all(|b| (b' '..=b'~').contains(b)) {
+        if !is_printable_ascii_bytes(bytes) {
             return ptr::null_mut();
         }
         ROW_TEXT.with_borrow_mut(|row| {
@@ -856,15 +1006,11 @@ unsafe fn grid_puts_with_attrs(
     }
 }
 unsafe fn align_order(order: *mut i32) {
+    // SAFETY: Caller passes a writable `[i32; 3]` array and `cia_flags` is live.
     unsafe {
         let flags = *globals_retired::cia_flags.get().cast_const().cast::<u32>();
-        *order = if flags == 0 { 0 } else { (flags / 100) as i32 };
-        *order.add(1) = if flags == 0 {
-            1
-        } else {
-            ((flags / 10) % 10) as i32
-        };
-        *order.add(2) = if flags == 0 { 2 } else { (flags % 10) as i32 };
+        let decoded = decode_align_order(flags);
+        core::slice::from_raw_parts_mut(order, 3).copy_from_slice(&decoded);
     }
 }
 unsafe fn get_item(index: i32, kind: i32) -> *mut u8 {
@@ -970,18 +1116,15 @@ unsafe fn position_at_mouse(minimum_width: i32) {
         if grid > 1 {
             let window = crate::grid::controller::get_win_by_grid_handle(grid, &*grid_host());
             if !window.is_null() {
-                let wr = reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
-                    .read(reovim_state::typed_refs::win::ROW);
-                let wc = reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
-                    .read(reovim_state::typed_refs::win::COL);
+                let win = reovim_state::typed_refs::WindowRef::from_raw_unchecked(window);
+                let wr = win.read(reovim_state::typed_refs::win::ROW);
+                let wc = win.read(reovim_state::typed_refs::win::COL);
                 row += wr;
                 col += wc;
                 (*s).window_row_offset = wr;
                 (*s).window_col_offset = wc;
-                let height = reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
-                    .read(reovim_state::typed_refs::win::VIEW_HEIGHT);
-                let width = reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
-                    .read(reovim_state::typed_refs::win::VIEW_WIDTH);
+                let height = win.read(reovim_state::typed_refs::win::VIEW_HEIGHT);
+                let width = win.read(reovim_state::typed_refs::win::VIEW_WIDTH);
                 if height > 0 || width > 0 {
                     max_row = (*globals_retired::Rows.get().cast_const().cast::<i32>() - wr)
                         .max(wr + height);
@@ -996,43 +1139,27 @@ unsafe fn position_at_mouse(minimum_width: i32) {
         } else {
             (*s).anchor_grid = grid;
         }
-        let border = border_width();
-        if max_row - row > (*s).size + border || max_row - row > row {
-            (*s).above = false;
-            (*s).row = row + 1;
-            if (*s).height + border > max_row - (*s).row {
-                (*s).height = max_row - (*s).row - border;
-            }
-        } else {
-            (*s).above = true;
-            (*s).row = row - (*s).size - border;
-            if (*s).row < 0 {
-                (*s).height += (*s).row;
-                (*s).row = 0;
-            }
-        }
-        let wanted = ((*s).base_width + border).min(minimum_width + border);
-        if (*s).rightleft {
-            (*s).col = if col + 1 >= (*s).base_width + border || col + 1 > minimum_width + border {
-                col
-            } else {
-                wanted - 1
-            };
-            (*s).width = (*s).col + 1 - border;
-        } else {
-            (*s).col = if max_col - col >= (*s).base_width + border
-                || max_col - col > minimum_width + border
-            {
-                col
-            } else {
-                max_col - wanted
-            };
-            (*s).width = max_col - (*s).col - border;
-        }
-        (*s).width = (*s).width.min((*s).base_width + 1);
+        let layout = compute_mouse_popup_layout(MousePopupInput {
+            row,
+            col,
+            max_row,
+            max_col,
+            size: (*s).size,
+            height: (*s).height,
+            base_width: (*s).base_width,
+            minimum_width,
+            border: border_width(),
+            rightleft: (*s).rightleft,
+        });
+        (*s).above = layout.above;
+        (*s).row = layout.row;
+        (*s).col = layout.col;
+        (*s).height = layout.height;
+        (*s).width = layout.width;
     }
 }
 unsafe fn select_mouse() {
+    // SAFETY: `pum_state()`, `pum_grid()`, and mouse globals are live; `array` has at least `height` entries.
     unsafe {
         let s = pum_state();
         let (mut grid, mut row, mut col) = (
@@ -1044,26 +1171,28 @@ unsafe fn select_mouse() {
             crate::cursor::mouse::reovim_mouse_find_win_outer(&mut grid, &mut row, &mut col);
         }
         if grid == (*pum_grid()).handle {
-            let item = row - i32::from(border_width() == 2);
-            (*s).selected = if item >= 0 && item < (*s).height {
-                item
-            } else {
-                -1
-            };
+            (*s).selected = select_mouse_in_grid(row, border_width(), (*s).height);
             return;
         }
-        if grid != (*s).anchor_grid
-            || col < (*s).left_col - (*s).window_col_offset
-            || col >= (*s).right_col - (*s).window_col_offset
-        {
+        if grid != (*s).anchor_grid {
             (*s).selected = -1;
             return;
         }
-        let index = row - ((*s).row - (*s).window_row_offset);
-        if index < 0 || index >= (*s).height {
-            (*s).selected = -1;
-        } else if *(*(*s).array.add(index as usize)).text != 0 {
-            (*s).selected = index;
+        let bounds = MouseAnchorBounds {
+            pum_row: (*s).row,
+            height: (*s).height,
+            left_col: (*s).left_col,
+            right_col: (*s).right_col,
+            win_row_offset: (*s).window_row_offset,
+            win_col_offset: (*s).window_col_offset,
+        };
+        match bounds.hit_test(row, col) {
+            None => (*s).selected = -1,
+            Some(index) => {
+                if *(*(*s).array.add(index as usize)).text != 0 {
+                    (*s).selected = index;
+                }
+            }
         }
     }
 }
@@ -2974,5 +3103,85 @@ mod tests {
         assert_eq!(border_width_from_value(b"shadow", b"none", b"shadow"), 1);
         assert_eq!(border_width_from_value(b"single", b"none", b"shadow"), 2);
         assert_eq!(border_width_from_value(b"rounded", b"none", b"shadow"), 2);
+    }
+
+    #[test]
+    fn compute_horizontal_layout_fits_and_shifts_left_when_tight() {
+        let fits = compute_horizontal_layout(HorizontalLayoutInput {
+            max: 80,
+            cursor: 10,
+            border: 0,
+            desired: 20,
+            scrollbar: 1,
+            rightleft: false,
+            p_pw: 15,
+            p_pmw: 0,
+        });
+        assert_eq!(fits, (10, 21));
+
+        let shifted = compute_horizontal_layout(HorizontalLayoutInput {
+            max: 40,
+            cursor: 35,
+            border: 0,
+            desired: 30,
+            scrollbar: 0,
+            rightleft: false,
+            p_pw: 15,
+            p_pmw: 0,
+        });
+        assert_eq!(shifted, (24, 16));
+    }
+
+    #[test]
+    fn decode_align_order_and_printable_ascii() {
+        assert_eq!(decode_align_order(0), [0, 1, 2]);
+        assert_eq!(decode_align_order(201), [2, 0, 1]);
+        assert!(is_printable_ascii_bytes(b"hello ~"));
+        assert!(!is_printable_ascii_bytes(b"a\tb"));
+        assert!(!is_printable_ascii_bytes(&[0x7f]));
+    }
+
+    #[test]
+    fn compute_mouse_popup_layout_and_selection_hit_tests() {
+        let below = compute_mouse_popup_layout(MousePopupInput {
+            row: 5,
+            col: 10,
+            max_row: 24,
+            max_col: 80,
+            size: 6,
+            height: 6,
+            base_width: 20,
+            minimum_width: 15,
+            border: 0,
+            rightleft: false,
+        });
+        assert_eq!(
+            below,
+            MousePopupLayout {
+                above: false,
+                row: 6,
+                col: 10,
+                height: 6,
+                width: 21,
+            }
+        );
+
+        assert_eq!(select_mouse_in_grid(0, 2, 5), -1);
+        assert_eq!(select_mouse_in_grid(1, 2, 5), 0);
+        assert_eq!(select_mouse_in_grid(5, 2, 5), 4);
+        assert_eq!(select_mouse_in_grid(6, 2, 5), -1);
+
+        let bounds = MouseAnchorBounds {
+            pum_row: 10,
+            height: 4,
+            left_col: 5,
+            right_col: 20,
+            win_row_offset: 2,
+            win_col_offset: 1,
+        };
+        assert_eq!(bounds.hit_test(8, 4), Some(0));
+        assert_eq!(bounds.hit_test(11, 18), Some(3));
+        assert_eq!(bounds.hit_test(12, 10), None);
+        assert_eq!(bounds.hit_test(9, 3), None);
     }
 }

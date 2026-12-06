@@ -2,6 +2,7 @@
 use crate::compositor::Grid;
 pub use crate::value::abi_types::GridView as View;
 use core::{ffi::c_void, ptr};
+use reovim_state::typed_refs::{WindowRef, win as win_fields};
 const RDB_INVALID: u32 = 4;
 const RDB_NODELTA: u32 = 8;
 const SLF_RIGHTLEFT: i32 = 1;
@@ -153,21 +154,175 @@ fn index(sc: u32) -> u32 {
         sc >> 8
     }
 }
+#[inline]
+fn schar_inline_len(sc: u32) -> usize {
+    sc.to_ne_bytes().iter().position(|b| *b == 0).unwrap_or(4)
+}
+#[inline]
+fn schar_pack_inline(bytes: &[u8]) -> u32 {
+    let mut packed = [0u8; 4];
+    let n = bytes.len().min(4);
+    packed[..n].copy_from_slice(&bytes[..n]);
+    u32::from_ne_bytes(packed)
+}
+#[inline]
+fn schar_encode_high(idx: u32) -> u32 {
+    if cfg!(target_endian = "big") {
+        idx + (255 << 24)
+    } else {
+        255 + (idx << 8)
+    }
+}
+#[inline]
+fn is_arabic_first_byte(byte: u8) -> bool {
+    (byte & 254) == 216
+}
+#[inline]
+fn sanitize_codepoint(c: i32) -> i32 {
+    if c >= 0x200000 { 0xfffd } else { c }
+}
+#[inline]
+fn is_all_ascii_cells(cells: &[u32]) -> bool {
+    cells.iter().fold(0, |acc, &c| acc | c) < 0x80
+}
+fn mirror_chars_in_place(
+    chars: &mut [u32],
+    scratch: &mut [u32],
+    first: usize,
+    last: usize,
+    width: usize,
+) {
+    let mirror = width - 1;
+    scratch[first..last].copy_from_slice(&chars[first..last]);
+    let mut c = first;
+    while c < last {
+        let rev = mirror - c;
+        if c + 1 < last && scratch[c + 1] == 0 {
+            chars[rev - 1] = scratch[c];
+            chars[rev] = 0;
+            c += 1;
+        } else {
+            chars[rev] = scratch[c];
+        }
+        c += 1;
+    }
+}
+fn mirror_i32_in_place(
+    vals: &mut [i32],
+    scratch: &mut [i32],
+    first: usize,
+    last: usize,
+    width: usize,
+) {
+    let mirror = width - 1;
+    scratch[first..last].copy_from_slice(&vals[first..last]);
+    for c in first..last {
+        vals[mirror - c] = scratch[c];
+    }
+}
+#[inline]
+fn mirrored_bounds(first: i32, last: i32, clear: i32, width: i32) -> (i32, i32, i32) {
+    (width - clear, width - last, width - first)
+}
+fn rotate_line_offsets_step(
+    line_offsets: &mut [usize],
+    row: i32,
+    end: i32,
+    count: i32,
+    step: i32,
+    insert: bool,
+) -> usize {
+    let mut j = if insert { end - 1 - step } else { row + step };
+    let temp = line_offsets[j as usize] as u32;
+    loop {
+        j += if insert { -count } else { count };
+        if if insert { j < row } else { j > end - 1 } {
+            break;
+        }
+        let dst = (j + if insert { count } else { -count }) as usize;
+        line_offsets[dst] = line_offsets[j as usize];
+    }
+    let dst = (j + if insert { count } else { -count }) as usize;
+    line_offsets[dst] = temp as usize;
+    temp as usize
+}
+#[inline]
+fn resolve_linebuf_ranges(col: i32, end: i32, clear: i32, rightleft: bool) -> (i32, i32, i32, i32) {
+    if rightleft {
+        (end, clear, col, end)
+    } else {
+        (col, end, end, clear)
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct DirtyFlushPlan {
+    pre_clear: Option<(i32, i32)>,
+    start_dirty: i32,
+    end_dirty: i32,
+    clear_end: i32,
+}
+fn plan_dirty_flush(
+    mut start_dirty: i32,
+    mut end_dirty: i32,
+    clear_dirty: i32,
+    mut clear_end: i32,
+    end: i32,
+    rightleft: bool,
+    throttled: bool,
+) -> DirtyFlushPlan {
+    let mut pre_clear = None;
+    if rightleft && start_dirty != -1 && clear_dirty != -1 {
+        if throttled || clear_dirty >= start_dirty - 5 {
+            start_dirty = clear_dirty;
+        } else {
+            pre_clear = Some((clear_dirty, clear_end));
+        }
+        clear_end = end_dirty;
+    } else if start_dirty == -1 {
+        start_dirty = clear_dirty;
+        end_dirty = clear_dirty;
+    } else if clear_end < end_dirty {
+        clear_end = end_dirty;
+    } else {
+        end_dirty = end;
+    }
+    DirtyFlushPlan {
+        pre_clear,
+        start_dirty,
+        end_dirty,
+        clear_end,
+    }
+}
+#[inline]
+fn border_inner_dims(rows: i32, cols: i32, adj: [i32; 4]) -> (i32, i32) {
+    (rows - adj[0] - adj[2], cols - adj[1] - adj[3])
+}
+#[inline]
+fn right_border_char_index(row_idx: i32, top_adj: i32, top_right_char: u32) -> usize {
+    if row_idx == 0 && top_adj == 0 && top_right_char != 0 {
+        2
+    } else {
+        3
+    }
+}
+#[inline]
+fn bottom_border_char_index(col_idx: i32, left_adj: i32, bottom_left_char: u32) -> usize {
+    if col_idx == 0 && left_adj == 0 && bottom_left_char != 0 {
+        6
+    } else {
+        5
+    }
+}
 pub(crate) unsafe fn schar_from_buf(buf: *const u8, len: usize, _h: &GridCtl) -> u32 {
+    // SAFETY: Caller passes a valid slice of `len < 32` bytes starting at `buf`.
     unsafe {
         assert!(len < 32);
         if len <= 4 {
-            let mut sc = 0;
-            ptr::copy_nonoverlapping(buf, (&mut sc as *mut u32).cast(), len);
-            sc
+            schar_pack_inline(core::slice::from_raw_parts(buf, len))
         } else {
             let idx = super::retired::reovim_grid_glyph_insert(buf, len);
             assert!(idx < 0xffffff);
-            if cfg!(target_endian = "big") {
-                idx + (255 << 24)
-            } else {
-                255 + (idx << 8)
-            }
+            schar_encode_high(idx)
         }
     }
 }
@@ -191,7 +346,7 @@ pub(crate) unsafe fn schar_get_adv(out: *mut *mut u8, sc: u32, _h: &GridCtl) -> 
         let len = if schar_high(sc) {
             crate::garray::string_len(p)
         } else {
-            bytes.iter().position(|b| *b == 0).unwrap_or(4)
+            schar_inline_len(sc)
         };
         ptr::copy_nonoverlapping(p, *out, len);
         *out = (*out).add(len);
@@ -207,11 +362,12 @@ unsafe fn schar_get(out: *mut u8, sc: u32, h: &GridCtl) -> usize {
     }
 }
 pub(crate) unsafe fn schar_len(sc: u32, _h: &GridCtl) -> usize {
+    // SAFETY: High-bit `sc` references a valid NUL-terminated glyph cache entry.
     unsafe {
         if schar_high(sc) {
             crate::garray::string_len(super::retired::reovim_grid_glyph_at(index(sc)))
         } else {
-            sc.to_ne_bytes().iter().position(|b| *b == 0).unwrap_or(4)
+            schar_inline_len(sc)
         }
     }
 }
@@ -233,7 +389,8 @@ pub fn schar_get_ascii(sc: u32) -> i8 {
     }
 }
 unsafe fn schar_in_arabic_block(sc: u32, h: &GridCtl) -> bool {
-    unsafe { (schar_get_first_byte(sc, h) as u8 & 254) == 216 }
+    // SAFETY: `sc` is a valid inline or cached glyph handle.
+    unsafe { is_arabic_first_byte(schar_get_first_byte(sc, h) as u8) }
 }
 unsafe fn glyph_with<T>(sc: u32, _h: &GridCtl, f: impl FnOnce(*const u8) -> T) -> T {
     unsafe {
@@ -262,11 +419,10 @@ unsafe fn schar_get_first_two_codepoints(sc: u32, c0: *mut i32, c1: *mut i32, h:
         });
     }
 }
-pub(crate) unsafe fn schar_from_char(mut c: i32, h: &GridCtl) -> u32 {
+pub(crate) unsafe fn schar_from_char(c: i32, h: &GridCtl) -> u32 {
+    // SAFETY: `b` has 32 bytes for UTF-8 encoding and `len` is returned by `reovim_utf_char2bytes`.
     unsafe {
-        if c >= 0x200000 {
-            c = 0xfffd;
-        }
+        let c = sanitize_codepoint(c);
         let mut b = [0; 32];
         let len = crate::unicode::reovim_utf_char2bytes(c, b.as_mut_ptr());
         schar_from_buf(b.as_ptr(), len as usize, h)
@@ -420,49 +576,24 @@ pub(crate) unsafe fn linebuf_mirror(
     width: i32,
     h: &GridCtl,
 ) {
+    // SAFETY: Line buffers (`chars`, `attrs`, `vcols`, `scratch`) are allocated for at least `width` entries,
+    // and `0 <= *first <= *last <= width`.
     unsafe {
-        let f = *first;
-        let l = *last;
-        let n = (l - f) as usize;
-        let mirror = width - 1;
-        let scratch = (*h.scratch()).cast::<u32>();
-        ptr::copy_nonoverlapping(
-            (*h.chars()).offset(f as isize),
-            scratch.offset(f as isize),
-            n,
-        );
-        let mut c = f;
-        while c < l {
-            let rev = mirror - c;
-            if c + 1 < l && *scratch.offset((c + 1) as isize) == 0 {
-                *(*h.chars()).offset((rev - 1) as isize) = *scratch.offset(c as isize);
-                *(*h.chars()).offset(rev as isize) = 0;
-                c += 1;
-            } else {
-                *(*h.chars()).offset(rev as isize) = *scratch.offset(c as isize);
-            }
-            c += 1;
-        }
-        let scratch = scratch.cast::<i32>();
-        ptr::copy_nonoverlapping(
-            (*h.attrs()).offset(f as isize),
-            scratch.offset(f as isize),
-            n,
-        );
-        for c in f..l {
-            *(*h.attrs()).offset((mirror - c) as isize) = *scratch.offset(c as isize);
-        }
-        ptr::copy_nonoverlapping(
-            (*h.vcols()).offset(f as isize),
-            scratch.offset(f as isize),
-            n,
-        );
-        for c in f..l {
-            *(*h.vcols()).offset((mirror - c) as isize) = *scratch.offset(c as isize);
-        }
-        *first = width - *clear;
-        *clear = width - f;
-        *last = width - l;
+        let f = *first as usize;
+        let l = *last as usize;
+        let w = width as usize;
+        let scratch_u32 = core::slice::from_raw_parts_mut((*h.scratch()).cast::<u32>(), w);
+        let chars = core::slice::from_raw_parts_mut(*h.chars(), w);
+        mirror_chars_in_place(chars, scratch_u32, f, l, w);
+        let scratch_i32 = core::slice::from_raw_parts_mut((*h.scratch()).cast::<i32>(), w);
+        let attrs = core::slice::from_raw_parts_mut(*h.attrs(), w);
+        mirror_i32_in_place(attrs, scratch_i32, f, l, w);
+        let vcols = core::slice::from_raw_parts_mut(*h.vcols(), w);
+        mirror_i32_in_place(vcols, scratch_i32, f, l, w);
+        let (new_first, new_last, new_clear) = mirrored_bounds(*first, *last, *clear, width);
+        *first = new_first;
+        *last = new_last;
+        *clear = new_clear;
     }
 }
 unsafe fn grid_line_mirror(width: i32, h: &GridCtl) {
@@ -567,21 +698,9 @@ unsafe fn scroll_lines(
                     false,
                 );
             } else {
-                let temp = *(*g).line_offset.offset(j as isize) as u32;
-                loop {
-                    j += if insert { -count } else { count };
-                    if if insert { j < row } else { j > end - 1 } {
-                        break;
-                    }
-                    *(*g)
-                        .line_offset
-                        .offset((j + if insert { count } else { -count }) as isize) =
-                        *(*g).line_offset.offset(j as isize);
-                }
-                *(*g)
-                    .line_offset
-                    .offset((j + if insert { count } else { -count }) as isize) = temp as usize;
-                grid_clear_line(g, temp as usize, (*g).cols, false);
+                let offsets = core::slice::from_raw_parts_mut((*g).line_offset, (*g).rows as usize);
+                let temp = rotate_line_offsets_step(offsets, row, end, count, i, insert);
+                grid_clear_line(g, temp, (*g).cols, false);
             }
         }
         if !(*g).throttled {
@@ -662,13 +781,11 @@ unsafe fn grid_put_linebuf(
             *(*h.attrs()).offset((col - 1) as isize) = *(*g).attrs.add(off + col as usize - 1);
             col -= 1;
         }
-        let mut clear_start = end;
-        if flags & SLF_RIGHTLEFT != 0 {
-            clear_start = col;
-            col = end;
-            end = clear;
-            clear = col;
-        }
+        let (new_col, new_end, clear_start, new_clear) =
+            resolve_linebuf_ranges(col, end, clear, flags & SLF_RIGHTLEFT != 0);
+        col = new_col;
+        end = new_end;
+        clear = new_clear;
         if *h.arabic() != 0 && *h.bidi() == 0 && end > col {
             line_do_arabic_shape((*h.chars()).offset(col as isize), end - col, h);
         }
@@ -779,30 +896,30 @@ unsafe fn grid_put_linebuf(
                 *(*g).vcols.add(i) = last_vcol;
             }
         }
-        if flags & SLF_RIGHTLEFT != 0 && start_dirty != -1 && clear_dirty != -1 {
-            if (*g).throttled || clear_dirty >= start_dirty - 5 {
-                start_dirty = clear_dirty;
-            } else {
-                crate::ui::reovim_ui_line(
-                    g.cast(),
-                    row,
-                    invalid,
-                    coloff + clear_dirty,
-                    coloff + clear_dirty,
-                    coloff + clear_end,
-                    clear_attr,
-                    flags & SLF_WRAP != 0,
-                );
-            }
-            clear_end = end_dirty;
-        } else if start_dirty == -1 {
-            start_dirty = clear_dirty;
-            end_dirty = clear_dirty;
-        } else if clear_end < end_dirty {
-            clear_end = end_dirty;
-        } else {
-            end_dirty = end;
+        let plan = plan_dirty_flush(
+            start_dirty,
+            end_dirty,
+            clear_dirty,
+            clear_end,
+            end,
+            flags & SLF_RIGHTLEFT != 0,
+            (*g).throttled,
+        );
+        if let Some((pre_start, pre_end)) = plan.pre_clear {
+            crate::ui::reovim_ui_line(
+                g.cast(),
+                row,
+                invalid,
+                coloff + pre_start,
+                coloff + pre_start,
+                coloff + pre_end,
+                clear_attr,
+                flags & SLF_WRAP != 0,
+            );
         }
+        start_dirty = plan.start_dirty;
+        end_dirty = plan.end_dirty;
+        clear_end = plan.clear_end;
         if clear_end > start_dirty {
             if !(*g).throttled {
                 crate::ui::reovim_ui_line(
@@ -1014,7 +1131,7 @@ unsafe fn line_do_arabic_shape(buf: *mut u32, cols: i32, h: &GridCtl) {
         // SAFETY: the caller passes `cols` linebuf cells starting at `buf`.
         let cells = core::slice::from_raw_parts(buf, cols.max(0) as usize);
         // Branch-free (vectorizable) prescan: an all-ASCII row has nothing to shape.
-        if cells.iter().fold(0, |acc, &c| acc | c) < 0x80 {
+        if is_all_ascii_cells(cells) {
             return;
         }
         let mut i = 0;
@@ -1089,18 +1206,18 @@ unsafe fn field<T>(p: *mut c_void, off: usize) -> *mut T {
     unsafe { p.cast::<u8>().add(off).cast() }
 }
 unsafe fn win_grid_alloc(w: *mut c_void, h: &GridCtl) {
+    // SAFETY: `w` is a valid non-null `win_T` pointer with live grid/view fields.
     unsafe {
+        let win_ref = WindowRef::from_raw_unchecked(w);
         let o = &WIN_OFFSETS;
         let v = field::<View>(w, o[0]);
         let g = field::<Grid>(w, o[1]);
         let rows = *field::<i32>(w, o[2]);
         let cols = *field::<i32>(w, o[3]);
-        let floating = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-            .field(reovim_state::typed_refs::win::FLOATING);
+        let floating = win_ref.read(win_fields::FLOATING);
         let want = crate::ui::reovim_ui_has(6) || floating;
         let has = !(*g).chars.is_null();
-        let height = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-            .field(reovim_state::typed_refs::win::VIEW_HEIGHT);
+        let height = win_ref.read(win_fields::VIEW_HEIGHT);
         if height > *field::<i32>(w, o[4]) {
             *field::<i32>(w, o[5]) = 0;
             let lines = field::<*mut c_void>(w, o[6]);
@@ -1130,12 +1247,8 @@ unsafe fn win_grid_alloc(w: *mut c_void, h: &GridCtl) {
             (*v).col = *field::<i32>(w, o[10]);
         } else {
             (*v).target = h.default();
-            (*v).row = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-                .field(reovim_state::typed_refs::win::ROW)
-                + *field::<i32>(w, o[9]);
-            (*v).col = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-                .field(reovim_state::typed_refs::win::COL)
-                + *field::<i32>(w, o[10]);
+            (*v).row = win_ref.read(win_fields::ROW) + *field::<i32>(w, o[9]);
+            (*v).col = win_ref.read(win_fields::COL) + *field::<i32>(w, o[10]);
         }
         if (*h.resizing() || resized) && want {
             crate::ui::retired::ui_call_grid_resize(
@@ -1148,14 +1261,14 @@ unsafe fn win_grid_alloc(w: *mut c_void, h: &GridCtl) {
     }
 }
 pub(crate) unsafe fn get_win_by_grid_handle(handle: i32, _h: &GridCtl) -> *mut c_void {
+    // SAFETY: Window list pointers are valid `win_T` pointers.
     unsafe {
         let mut w = *crate::value::window::host::first_win();
         while !w.is_null() {
             if (*field::<Grid>(w, WIN_OFFSETS[1])).handle == handle {
                 return w;
             }
-            w = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-                .field(reovim_state::typed_refs::win::NEXT);
+            w = WindowRef::from_raw_unchecked(w).read(win_fields::NEXT);
         }
         ptr::null_mut()
     }
@@ -1173,7 +1286,7 @@ unsafe fn grid_free_all_mem(h: &GridCtl) {
         super::retired::reovim_grid_glyph_destroy();
     }
 }
-unsafe fn get_bordertext_col(total: i32, width: i32, align: i32, _h: &GridCtl) -> i32 {
+fn get_bordertext_col(total: i32, width: i32, align: i32) -> i32 {
     match align {
         0 => 1,
         1 => ((total - width) / 2 + 1).max(1),
@@ -1266,8 +1379,7 @@ unsafe fn grid_draw_border(
             *sc = schar_from_str(field::<u8>(config, o[1] + i * 32), h);
         }
         let a = core::slice::from_raw_parts(adj, 4);
-        let rows = (*g).rows - a[0] - a[2];
-        let cols = (*g).cols - a[1] - a[3];
+        let (rows, cols) = border_inner_dims((*g).rows, (*g).cols, [a[0], a[1], a[2], a[3]]);
         if a[0] != 0 {
             screengrid_line_start(g, 0, 0, h);
             if a[3] != 0 {
@@ -1278,7 +1390,7 @@ unsafe fn grid_draw_border(
             }
             if *field::<bool>(config, o[2]) {
                 let width = *field::<i32>(config, o[3]);
-                let col = get_bordertext_col(cols, width, *field::<i32>(config, o[4]), h);
+                let col = get_bordertext_col(cols, width, *field::<i32>(config, o[4]));
                 grid_draw_bordertext(*field(config, o[5]), col, winbl, hl, 0, width - cols, h);
             }
             if a[1] != 0 {
@@ -1293,11 +1405,7 @@ unsafe fn grid_draw_border(
                 grid_line_flush(h);
             }
             if a[1] != 0 {
-                let ic = if i == 0 && a[0] == 0 && chars[2] != 0 {
-                    2
-                } else {
-                    3
-                };
+                let ic = right_border_char_index(i, a[0], chars[2]);
                 screengrid_line_start(g, i + a[0], 0, h);
                 grid_line_put_schar(cols + a[3], chars[ic], *attrs.add(ic), h);
                 grid_line_flush(h);
@@ -1309,16 +1417,12 @@ unsafe fn grid_draw_border(
                 grid_line_put_schar(0, chars[6], *attrs.add(6), h);
             }
             for i in 0..cols {
-                let ic = if i == 0 && a[3] == 0 && chars[6] != 0 {
-                    6
-                } else {
-                    5
-                };
+                let ic = bottom_border_char_index(i, a[3], chars[6]);
                 grid_line_put_schar(i + a[3], chars[ic], *attrs.add(ic), h);
             }
             if *field::<bool>(config, o[6]) {
                 let width = *field::<i32>(config, o[7]);
-                let col = get_bordertext_col(cols, width, *field::<i32>(config, o[8]), h);
+                let col = get_bordertext_col(cols, width, *field::<i32>(config, o[8]));
                 grid_draw_bordertext(*field(config, o[9]), col, winbl, hl, 1, width - cols, h);
             }
             if a[1] != 0 {
@@ -1365,6 +1469,8 @@ pub unsafe fn api_schar<T>(p: *const u8, firstc: *mut i32, _host: *const T) -> u
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
     fn rs_005_grid_line_puts_has_ascii_fast_path() {
         let src = include_str!("controller.rs")
@@ -1375,5 +1481,79 @@ mod tests {
             src.contains("next_is_ascii"),
             "RS-005: grid_line_puts must fast-path printable ASCII runs before grapheme clustering"
         );
+    }
+
+    #[test]
+    fn schar_inline_pack_len_and_high_encoding() {
+        let sc = schar_pack_inline(b"ab");
+        assert_eq!(schar_inline_len(sc), 2);
+        assert_eq!(schar_inline_len(schar_pack_inline(b"abcd")), 4);
+        assert_eq!(schar_inline_len(0), 0);
+        let hi = schar_encode_high(42);
+        assert!(schar_high(hi));
+        assert_eq!(index(hi), 42);
+        assert!(is_arabic_first_byte(0xd8));
+        assert!(is_arabic_first_byte(0xd9));
+        assert!(!is_arabic_first_byte(b'A'));
+        assert_eq!(sanitize_codepoint(0x1fffff), 0x1fffff);
+        assert_eq!(sanitize_codepoint(0x200000), 0xfffd);
+        assert!(is_all_ascii_cells(&[0x20, 0x41, 0x7f]));
+        assert!(!is_all_ascii_cells(&[0x20, 0x80]));
+    }
+
+    #[test]
+    fn mirror_chars_preserves_wide_character_pairs() {
+        // Cell 0..2 is a wide char (codepoint 100, trailing 0), cell 2 is 'a', cell 3 is 'b'.
+        let mut chars = [100, 0, b'a' as u32, b'b' as u32];
+        let mut scratch = [0u32; 4];
+        mirror_chars_in_place(&mut chars, &mut scratch, 0, 4, 4);
+        assert_eq!(chars, [b'b' as u32, b'a' as u32, 100, 0]);
+
+        let mut attrs = [1, 2, 3, 4];
+        let mut scratch_i = [0i32; 4];
+        mirror_i32_in_place(&mut attrs, &mut scratch_i, 0, 4, 4);
+        assert_eq!(attrs, [4, 3, 2, 1]);
+        assert_eq!(mirrored_bounds(1, 4, 6, 10), (4, 6, 9));
+    }
+
+    #[test]
+    fn rotate_line_offsets_step_insert_and_delete() {
+        let mut offsets = [0, 10, 20, 30, 40];
+        let freed = rotate_line_offsets_step(&mut offsets, 1, 4, 1, 0, false);
+        assert_eq!(freed, 10);
+        assert_eq!(offsets, [0, 20, 30, 10, 40]);
+
+        let mut offsets2 = [0, 10, 20, 30, 40];
+        let freed2 = rotate_line_offsets_step(&mut offsets2, 1, 4, 1, 0, true);
+        assert_eq!(freed2, 30);
+        assert_eq!(offsets2, [0, 30, 10, 20, 40]);
+    }
+
+    #[test]
+    fn plan_dirty_flush_handles_ltr_and_rtl() {
+        assert_eq!(resolve_linebuf_ranges(2, 6, 10, false), (2, 6, 6, 10));
+        assert_eq!(resolve_linebuf_ranges(2, 6, 10, true), (6, 10, 2, 6));
+        let plan = plan_dirty_flush(10, 15, 2, 5, 15, true, false);
+        assert_eq!(plan.pre_clear, Some((2, 5)));
+        assert_eq!(plan.start_dirty, 10);
+        assert_eq!(plan.clear_end, 15);
+
+        let merged = plan_dirty_flush(10, 15, 6, 9, 15, true, false);
+        assert_eq!(merged.pre_clear, None);
+        assert_eq!(merged.start_dirty, 6);
+        assert_eq!(merged.clear_end, 15);
+    }
+
+    #[test]
+    fn border_geometry_and_alignment() {
+        assert_eq!(get_bordertext_col(20, 6, 0), 1);
+        assert_eq!(get_bordertext_col(20, 6, 1), 8);
+        assert_eq!(get_bordertext_col(20, 6, 2), 15);
+        assert_eq!(get_bordertext_col(4, 10, 1), 1);
+        assert_eq!(border_inner_dims(10, 20, [1, 1, 1, 1]), (8, 18));
+        assert_eq!(right_border_char_index(0, 0, 1), 2);
+        assert_eq!(right_border_char_index(0, 1, 1), 3);
+        assert_eq!(bottom_border_char_index(0, 0, 1), 6);
+        assert_eq!(bottom_border_char_index(1, 0, 1), 5);
     }
 }

@@ -342,17 +342,72 @@ unsafe fn arg(cap: *mut c_void) -> *mut i32 {
     unsafe { field(cap, 72_usize) }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct OpPendingSnapshot {
+    has_oap: bool,
+    finish_op: bool,
+    start_line: i32,
+    start_col: i32,
+    op_type: i32,
+    regname: i32,
+}
+
+/// Pure Safe check for whether an operator, count, or register is pending.
+fn is_op_pending(s: OpPendingSnapshot) -> bool {
+    !(s.has_oap
+        && !s.finish_op
+        && s.start_line == 0
+        && s.start_col == 0
+        && s.op_type == OP_NOP
+        && s.regname == 0)
+}
+
+/// Compute `(v:count, v:count1)` from `cap->count0` and `cap->opcount`.
+fn compute_vcount(count0: i32, opcount: i32) -> (i64, i64) {
+    let mut count = i64::from(count0);
+    if opcount != 0 {
+        count = i64::from(opcount) * if count == 0 { 1 } else { count };
+    }
+    let count1 = if count == 0 { 1 } else { count };
+    (count, count1)
+}
+
+/// Map a shifted special key to its plain counterpart using a flat slice of `(shifted, plain)` pairs.
+fn unshift_key_from_pairs(key: i32, pairs: &[i32]) -> i32 {
+    for &[shifted, plain] in pairs.as_chunks::<2>().0 {
+        if key == shifted {
+            return plain;
+        }
+    }
+    key
+}
+
 /// Check if an operator was started but not finished yet.
 /// Includes typing a count or a register name.
 unsafe fn op_pending() -> bool {
+    // SAFETY: Reads the live operator-pending state pointers on the main editor thread.
     unsafe {
         let cur = *host::current_oap();
-        !(!cur.is_null()
-            && !*host::finish_op()
-            && load::<i32>(cur, 72_usize) == 0
-            && load::<i32>(cur, 76_usize) == 0
-            && load::<i32>(cur, 0_usize) == OP_NOP
-            && load::<i32>(cur, 4_usize) == 0)
+        let snapshot = if cur.is_null() {
+            OpPendingSnapshot {
+                has_oap: false,
+                finish_op: *host::finish_op(),
+                start_line: 0,
+                start_col: 0,
+                op_type: OP_NOP,
+                regname: 0,
+            }
+        } else {
+            OpPendingSnapshot {
+                has_oap: true,
+                finish_op: *host::finish_op(),
+                start_line: load::<i32>(cur, 72_usize),
+                start_col: load::<i32>(cur, 76_usize),
+                op_type: load::<i32>(cur, 0_usize),
+                regname: load::<i32>(cur, 4_usize),
+            }
+        };
+        is_op_pending(snapshot)
     }
 }
 export!(reovim_op_pending,op_pending,() -> bool);
@@ -360,19 +415,10 @@ export!(reovim_op_pending,op_pending,() -> bool);
 /// Set v:count and v:count1 according to "cap".
 /// Set v:prevcount only when "set_prevcount" is true.
 unsafe fn set_vcount_ca(cap: *mut c_void, set_prevcount: *mut bool) {
+    // SAFETY: Caller passes valid `cmdarg_T` and writable `set_prevcount` pointers.
     unsafe {
-        let mut count = i64::from(count0(cap));
-
-        // multiply with cap->opcount the same way as above
-        let opcount = load::<i32>(cap, 60_usize);
-        if opcount != 0 {
-            count = i64::from(opcount) * if count == 0 { 1 } else { count };
-        }
-        crate::value::normal_mode::retired::set_vcount(
-            count,
-            if count == 0 { 1 } else { count },
-            *set_prevcount,
-        );
+        let (count, count1) = compute_vcount(count0(cap), load::<i32>(cap, 60_usize));
+        crate::value::normal_mode::retired::set_vcount(count, count1, *set_prevcount);
         *set_prevcount = false; // only set v:prevcount once
     }
 }
@@ -414,15 +460,11 @@ export!(reovim_prep_redo_cmd,prep_redo_cmd,(cap:*mut c_void) -> ());
 
 /// Remove the shift modifier from a special key.
 unsafe fn unshift_special(cap: *mut c_void) {
+    // SAFETY: `cap` is a valid `cmdarg_T` and `host::keys()` has at least 12 entries from `K_S_RIGHT`.
     unsafe {
         let c = cmdchar(cap);
-        // The key table holds (shifted, plain) pairs.
-        for pair in 0..6 {
-            if *c == *host::keys().add(K_S_RIGHT + 2 * pair) {
-                *c = *host::keys().add(K_S_RIGHT + 2 * pair + 1);
-                break;
-            }
-        }
+        let pairs = core::slice::from_raw_parts(host::keys().add(K_S_RIGHT), 12);
+        *c = unshift_key_from_pairs(*c, pairs);
         *c = crate::value::normal_mode::retired::callbacks::simplify(*c, host::mod_mask());
     }
 }
@@ -430,7 +472,7 @@ export!(reovim_unshift_special,unshift_special,(cap:*mut c_void) -> ());
 
 /// CTRL-W: Window commands
 /// Nothing to do.
-unsafe fn nv_nop(_cap: *mut c_void) {}
+fn nv_nop(_cap: *mut c_void) {}
 export!(reovim_nv_nop,nv_nop,(cap:*mut c_void) -> ());
 
 /// <Help> and <F1> commands.
@@ -735,25 +777,42 @@ unsafe fn nv_mark_move_to(cap: *mut c_void, flags: i32, fm: *mut c_void) -> i32 
 }
 export!(reovim_nv_mark_move_to,nv_mark_move_to,(cap:*mut c_void,flags:i32,fm:*mut c_void) -> i32);
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct VisualOpTranslation {
+    operator: i32,
+    force_linewise: bool,
+    set_curswant_maxcol: bool,
+}
+
+/// Translate a Visual-mode operator command (`Y`, `D`, `C`, `X`, `x`, `A`, `I`, `r`) into its
+/// target operator character and visual-mode/curswant adjustments.
+fn translate_visual_operator(cmd: i32, visual_mode: i32) -> VisualOpTranslation {
+    const TRANS: &[u8] = b"YyDdCcxdXdAAIIrr";
+    let is_upper = (i32::from(b'A')..=i32::from(b'Z')).contains(&cmd);
+    let force_linewise = is_upper && visual_mode != CTRL_V;
+    let set_curswant_maxcol =
+        is_upper && visual_mode == CTRL_V && (cmd == i32::from(b'C') || cmd == i32::from(b'D'));
+    let at = TRANS.iter().position(|&t| i32::from(t) == cmd).unwrap_or(0);
+    VisualOpTranslation {
+        operator: i32::from(TRANS[at + 1]),
+        force_linewise,
+        set_curswant_maxcol,
+    }
+}
+
 /// Handle commands that are operators in Visual mode.
 unsafe fn v_visop(cap: *mut c_void) {
+    // SAFETY: Caller passes a valid `cmdarg_T` on the main editor thread.
     unsafe {
-        const TRANS: &[u8] = b"YyDdCcxdXdAAIIrr";
         let c = cmdchar(cap);
-
-        // Uppercase means linewise, except in block mode, then "D" deletes till
-        // the end of the line, and "C" replaces till EOL
-        if (i32::from(b'A')..=i32::from(b'Z')).contains(&*c) {
-            if *host::visual_mode() != CTRL_V {
-                *host::visual_mode_orig() = *host::visual_mode();
-                *host::visual_mode() = i32::from(b'V');
-            } else if *c == i32::from(b'C') || *c == i32::from(b'D') {
-                *field::<i32>(*host::current_win(), 148_usize) = MAXCOL;
-            }
+        let plan = translate_visual_operator(*c, *host::visual_mode());
+        if plan.force_linewise {
+            *host::visual_mode_orig() = *host::visual_mode();
+            *host::visual_mode() = i32::from(b'V');
+        } else if plan.set_curswant_maxcol {
+            *field::<i32>(*host::current_win(), 148_usize) = MAXCOL;
         }
-        // Callers only pass a character from TRANS.
-        let at = TRANS.iter().position(|&t| i32::from(t) == *c).unwrap_or(0);
-        *c = i32::from(TRANS[at + 1]);
+        *c = plan.operator;
         crate::value::normal_mode::retired::nv_operator(cap);
     }
 }
@@ -799,21 +858,24 @@ unsafe fn nv_abbrev(cap: *mut c_void) {
 }
 export!(reovim_nv_abbrev,nv_abbrev,(cap:*mut c_void) -> ());
 
+/// Map an abbreviated Normal-mode command byte (`x X D C s S Y &`) to its expanded sequence.
+fn translate_optrans_cmd(cmd: u8) -> &'static core::ffi::CStr {
+    const AR: [&core::ffi::CStr; 8] = [c"dl", c"dh", c"d$", c"c$", c"cl", c"cc", c"yy", c":s\r"];
+    const STR: &[u8] = b"xXDCsSY&";
+    let at = STR.iter().position(|&t| t == cmd).unwrap_or(0);
+    AR[at]
+}
+
 /// Translate a command into another command.
 unsafe fn nv_optrans(cap: *mut c_void) {
+    // SAFETY: Caller passes a valid `cmdarg_T` on the main editor thread.
     unsafe {
-        const AR: [&core::ffi::CStr; 8] =
-            [c"dl", c"dh", c"d$", c"c$", c"cl", c"cc", c"yy", c":s\r"];
-        const STR: &[u8] = b"xXDCsSY&";
-
         if !checkclearopq(oap(cap)) {
             if count0(cap) != 0 {
                 crate::value::normal_mode::retired::stuffnumReadbuff(count0(cap));
             }
-            // Callers only pass a character from STR; C truncates to char first.
-            let c = *cmdchar(cap) as u8;
-            let at = STR.iter().position(|&t| t == c).unwrap_or(0);
-            crate::value::normal_mode::retired::stuffReadbuff(AR[at].as_ptr().cast());
+            let seq = translate_optrans_cmd(*cmdchar(cap) as u8);
+            crate::value::normal_mode::retired::stuffReadbuff(seq.as_ptr().cast());
         }
         *field::<i32>(cap, 60_usize) = 0;
     }
@@ -857,8 +919,8 @@ const FDO_JUMP: usize = 4;
 unsafe fn cursor() -> *mut Pos {
     unsafe { field(*host::current_win(), 136_usize) }
 }
-unsafe fn same_pos(a: *const Pos, b: *const Pos) -> bool {
-    unsafe { (*a).line == (*b).line && (*a).col == (*b).col && (*a).extra == (*b).extra }
+fn pos_eq(a: Pos, b: Pos) -> bool {
+    a.line == b.line && a.col == b.col && a.extra == b.extra
 }
 unsafe fn op_type(cap: *mut c_void) -> i32 {
     unsafe { load(oap(cap), 0_usize) }
@@ -979,7 +1041,7 @@ unsafe fn nv_search(cap: *mut c_void) {
         }
 
         let len = core::ffi::CStr::from_ptr(buf).to_bytes().len();
-        let moved = !same_pos(&save_cursor, cursor());
+        let moved = !pos_eq(save_cursor, *cursor());
         normal_search(
             cap,
             *cmdchar(cap),
@@ -1005,7 +1067,7 @@ unsafe fn nv_next(cap: *mut c_void) {
         let opt = SEARCH_MARK | *arg(cap);
         let i = normal_search(cap, 0, ptr::null_mut(), 0, opt, &mut wrapped);
 
-        if i == 1 && wrapped == 0 && same_pos(&old, cursor()) {
+        if i == 1 && wrapped == 0 && pos_eq(old, *cursor()) {
             // Avoid getting stuck on the current cursor position, which can happen when
             // an offset is given and the cursor is on the last char in the buffer:
             // Repeat with count + 1.
@@ -1076,7 +1138,7 @@ unsafe fn normal_search(
         }
 
         // Redraw the window to refresh the highlighted matches.
-        if !same_pos(cursor(), &prev_cursor) {
+        if !pos_eq(*cursor(), prev_cursor) {
             crate::value::normal_mode::retired::callbacks::redraw_for_hlsearch();
         }
 
@@ -2266,8 +2328,8 @@ const K_IGNORE: usize = 16;
 const K_INS: usize = 17;
 const K_KINS: usize = 18;
 
-unsafe fn before(a: *const Pos, b: *const Pos) -> bool {
-    unsafe { ((*a).line, (*a).col, (*a).extra) < ((*b).line, (*b).col, (*b).extra) }
+fn pos_before(a: Pos, b: Pos) -> bool {
+    (a.line, a.col, a.extra) < (b.line, b.col, b.extra)
 }
 
 /// Handle word motion commands "e", "E", "w" and "W".
@@ -2320,7 +2382,7 @@ unsafe fn nv_wordcmd(cap: *mut c_void) {
 
         // Don't leave the cursor on the NUL past the end of line. Unless we
         // didn't move it forward.
-        if before(&startpos, cursor()) {
+        if pos_before(startpos, *cursor()) {
             adjust_cursor(oap(cap));
         }
 
@@ -2655,3 +2717,99 @@ unsafe fn nv_gv_cmd(cap: *mut c_void) {
     }
 }
 export!(reovim_nv_gv_cmd,nv_gv_cmd,(cap:*mut c_void) -> ());
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn op_pending_and_vcount_calculations() {
+        let idle = OpPendingSnapshot {
+            has_oap: true,
+            finish_op: false,
+            start_line: 0,
+            start_col: 0,
+            op_type: OP_NOP,
+            regname: 0,
+        };
+        assert!(!is_op_pending(idle));
+        assert!(is_op_pending(OpPendingSnapshot {
+            has_oap: false,
+            ..idle
+        }));
+        assert!(is_op_pending(OpPendingSnapshot {
+            op_type: OP_DELETE,
+            ..idle
+        }));
+        assert!(is_op_pending(OpPendingSnapshot {
+            regname: i32::from(b'a'),
+            ..idle
+        }));
+
+        assert_eq!(compute_vcount(0, 0), (0, 1));
+        assert_eq!(compute_vcount(3, 0), (3, 3));
+        assert_eq!(compute_vcount(0, 4), (4, 4));
+        assert_eq!(compute_vcount(3, 4), (12, 12));
+    }
+
+    #[test]
+    fn unshift_key_and_visual_and_optrans_translations() {
+        let pairs = [-10, -1, -20, -2, -30, -3];
+        assert_eq!(unshift_key_from_pairs(-20, &pairs), -2);
+        assert_eq!(unshift_key_from_pairs(b'x' as i32, &pairs), b'x' as i32);
+
+        assert_eq!(
+            translate_visual_operator(i32::from(b'D'), i32::from(b'v')),
+            VisualOpTranslation {
+                operator: i32::from(b'd'),
+                force_linewise: true,
+                set_curswant_maxcol: false,
+            }
+        );
+        assert_eq!(
+            translate_visual_operator(i32::from(b'D'), CTRL_V),
+            VisualOpTranslation {
+                operator: i32::from(b'd'),
+                force_linewise: false,
+                set_curswant_maxcol: true,
+            }
+        );
+        assert_eq!(
+            translate_visual_operator(i32::from(b'x'), i32::from(b'v')),
+            VisualOpTranslation {
+                operator: i32::from(b'd'),
+                force_linewise: false,
+                set_curswant_maxcol: false,
+            }
+        );
+
+        assert_eq!(translate_optrans_cmd(b'x'), c"dl");
+        assert_eq!(translate_optrans_cmd(b'D'), c"d$");
+        assert_eq!(translate_optrans_cmd(b'Y'), c"yy");
+        assert_eq!(translate_optrans_cmd(b'&'), c":s\r");
+    }
+
+    #[test]
+    fn pos_eq_and_pos_before_ordering() {
+        let a = Pos {
+            line: 2,
+            col: 5,
+            extra: 0,
+        };
+        let b = Pos {
+            line: 2,
+            col: 5,
+            extra: 1,
+        };
+        let c = Pos {
+            line: 3,
+            col: 0,
+            extra: 0,
+        };
+        assert!(pos_eq(a, a));
+        assert!(!pos_eq(a, b));
+        assert!(pos_before(a, b));
+        assert!(pos_before(b, c));
+        assert!(!pos_before(c, a));
+    }
+}

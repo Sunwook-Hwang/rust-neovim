@@ -370,16 +370,29 @@ pub(crate) fn typename(kind: i32) -> *const u8 {
     .as_ptr()
     .cast()
 }
+fn format_item_label(name: &[u8]) -> Vec<u8> {
+    let mut label = Vec::with_capacity(name.len() + 7);
+    label.push(b'\'');
+    label.extend_from_slice(name);
+    label.extend_from_slice(b"' item");
+    label
+}
+
+fn format_newline_error(name: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(1 + name.len() + b"' item contains newlines".len());
+    out.push(b'\'');
+    out.extend_from_slice(name);
+    out.extend_from_slice(b"' item contains newlines");
+    out
+}
+
 unsafe fn check_strings(arr: Array, name: *const u8, no_newline: bool, err: *mut Error) -> bool {
+    // SAFETY: `arr.items` has `arr.size` initialized `Object`s, `name` is NUL-terminated, and `err` is writable.
     unsafe {
         for i in 0..arr.size {
             let item = *arr.items.add(i);
             if item.kind != 4 {
-                let name_bytes = bytes(name);
-                let mut label = Vec::with_capacity(name_bytes.len() + 7);
-                label.push(b'\'');
-                label.extend_from_slice(name_bytes);
-                label.extend_from_slice(b"' item");
+                let label = format_item_label(bytes(name));
                 const { assert!(IOSIZE > 0) };
                 let n = label.len().min(IOSIZE - 1);
                 ptr::copy_nonoverlapping(label.as_ptr(), helpers_hf::scratch(), n);
@@ -390,18 +403,9 @@ unsafe fn check_strings(arr: Array, name: *const u8, no_newline: bool, err: *mut
             let s = item.data.string;
             if no_newline
                 && s.size > 0
-                && if s.size < 16 {
-                    core::slice::from_raw_parts(s.data, s.size).contains(&b'\n')
-                } else {
-                    !memchr(s.data.cast(), i32::from(b'\n'), s.size).is_null()
-                }
+                && core::slice::from_raw_parts(s.data, s.size).contains(&b'\n')
             {
-                let name_bytes = bytes(name);
-                let mut out =
-                    Vec::with_capacity(1 + name_bytes.len() + b"' item contains newlines".len());
-                out.push(b'\'');
-                out.extend_from_slice(name_bytes);
-                out.extend_from_slice(b"' item contains newlines");
+                let out = format_newline_error(bytes(name));
                 set_error(err, 1, &out);
                 return false;
             }
@@ -522,12 +526,76 @@ unsafe fn take_builder(arena: *mut Arena, b: *mut Builder) -> Array {
         result
     }
 }
+fn split_line_spans(bytes: &[u8], crlf: bool, mut push_span: impl FnMut((usize, usize))) {
+    let mut i = 0;
+    while i < bytes.len() {
+        let start = i;
+        let rel = if crlf {
+            bytes[i..].iter().position(|&b| matches!(b, b'\n' | b'\r'))
+        } else {
+            bytes[i..].iter().position(|&b| b == b'\n')
+        };
+        i = match rel {
+            Some(off) => i + off,
+            None => bytes.len(),
+        };
+        push_span((start, i - start));
+        if i < bytes.len() {
+            if crlf && bytes[i] == b'\r' && bytes.get(i + 1) == Some(&b'\n') {
+                i += 1;
+            }
+            i += 1;
+            if i == bytes.len() {
+                push_span((i, 0));
+            }
+        }
+    }
+}
+
+fn normalize_line_index(line_count: i64, mut index: i64, end: bool) -> (i64, bool) {
+    assert!(line_count > 0);
+    let max = line_count + i64::from(end) - 1;
+    let mut oob = false;
+    if index < 0 {
+        index = max + index + 1;
+    }
+    if index > max {
+        oob = true;
+        index = max;
+    } else if index < 0 {
+        oob = true;
+        index = 0;
+    }
+    (index + 1, oob)
+}
+
+fn normalize_col_range(line_len: i64, mut start: i64, mut end: i64) -> Option<(usize, usize)> {
+    if start < 0 {
+        start = line_len + start + 1;
+    }
+    if end < 0 {
+        end = line_len + end + 1;
+    }
+    start = start.clamp(0, line_len);
+    end = end.clamp(0, line_len);
+    if start > end {
+        return None;
+    }
+    Some((start as usize, (end - start) as usize))
+}
+
 unsafe fn lines(s: String, crlf: bool, arena: *mut Arena) -> Array {
+    // SAFETY: `s.data` is valid for `s.size` bytes when `s.size > 0`, and `arena` is valid or null.
     unsafe {
         let mut inline = [(0usize, 0usize); 16];
         let mut overflow = Vec::new();
         let mut count = 0;
-        let mut push_span = |span| {
+        let input = if s.size == 0 {
+            &[]
+        } else {
+            core::slice::from_raw_parts(s.data, s.size)
+        };
+        split_line_spans(input, crlf, |span| {
             if count < inline.len() {
                 inline[count] = span;
             } else {
@@ -538,30 +606,7 @@ unsafe fn lines(s: String, crlf: bool, arena: *mut Arena) -> Array {
                 overflow.push(span);
             }
             count += 1;
-        };
-        let mut i = 0;
-        while i < s.size {
-            let start = i;
-            if crlf {
-                while i < s.size && !matches!(*s.data.add(i), b'\n' | b'\r') {
-                    i += 1;
-                }
-            } else {
-                let end = crate::text::reovim_text_memscan(s.data.add(i), b'\n' as _, s.size - i);
-                i = end.offset_from(s.data) as usize;
-            }
-            push_span((start, i - start));
-            if i < s.size {
-                if crlf && *s.data.add(i) == b'\r' && i + 1 < s.size && *s.data.add(i + 1) == b'\n'
-                {
-                    i += 1;
-                }
-                i += 1;
-                if i == s.size {
-                    push_span((i, 0));
-                }
-            }
-        }
+        });
         let spans = if count <= inline.len() {
             &inline[..count]
         } else {
@@ -590,31 +635,19 @@ unsafe fn lines(s: String, crlf: bool, arena: *mut Arena) -> Array {
         out
     }
 }
-unsafe fn normalize(buf: *mut c_void, mut index: i64, end: bool, oob: *mut bool) -> i64 {
+unsafe fn normalize(buf: *mut c_void, index: i64, end: bool, oob: *mut bool) -> i64 {
+    // SAFETY: `buf` is a valid `buf_T` pointer and `oob` is writable.
     unsafe {
         let count = buf.byte_add(B_ML_LINE_COUNT).cast::<i32>().read() as i64;
-        assert!(count > 0);
-        let max = count + i64::from(end) - 1;
-        if index < 0 {
-            index = max + index + 1;
-        }
-        if index > max {
+        let (lnum, is_oob) = normalize_line_index(count, index, end);
+        if is_oob {
             *oob = true;
-            index = max;
-        } else if index < 0 {
-            *oob = true;
-            index = 0;
         }
-        index + 1
+        lnum
     }
 }
-unsafe fn text(
-    buf: *mut c_void,
-    lnum: i64,
-    mut start: i64,
-    mut end: i64,
-    err: *mut Error,
-) -> String {
+unsafe fn text(buf: *mut c_void, lnum: i64, start: i64, end: i64, err: *mut Error) -> String {
+    // SAFETY: `buf` is a valid `buf_T` pointer, `err` is writable, and memline returns valid line data.
     unsafe {
         if lnum >= helpers_hf::max_line() {
             set_error(err, 1, b"Invalid 'line index': out of range");
@@ -622,21 +655,13 @@ unsafe fn text(
         }
         let p = crate::storage::memline::reovim_ml_get_buf(buf, lnum as i32);
         let n = crate::storage::memline::reovim_ml_get_length(buf, lnum as i32) as i64;
-        if start < 0 {
-            start = n + start + 1;
-        }
-        if end < 0 {
-            end = n + end + 1;
-        }
-        start = start.clamp(0, n);
-        end = end.clamp(0, n);
-        if start > end {
+        let Some((offset, size)) = normalize_col_range(n, start, end) else {
             set_error(err, 1, b"start_col must be less than or equal to end_col");
             return empty_string();
-        }
+        };
         String {
-            data: p.add(start as usize),
-            size: (end - start) as usize,
+            data: p.add(offset),
+            size,
         }
     }
 }
@@ -1439,39 +1464,63 @@ unsafe fn mark(
         ok
     }
 }
-unsafe fn stl(win: *mut c_void, bar: bool, id: i32) -> *const u8 {
-    unsafe {
-        if win.is_null() {
-            c"TabLineFill".as_ptr().cast()
-        } else if bar {
-            if win == *helpers_hf::current_window() {
-                c"WinBar".as_ptr().cast()
-            } else {
-                c"WinBarNC".as_ptr().cast()
+fn default_statusline_hl_name(has_win: bool, is_current: bool, bar: bool) -> &'static CStr {
+    if !has_win {
+        c"TabLineFill"
+    } else if bar {
+        if is_current { c"WinBar" } else { c"WinBarNC" }
+    } else if is_current {
+        c"StatusLine"
+    } else {
+        c"StatusLineNC"
+    }
+}
+
+fn next_script_context(
+    mut current: ScriptContext,
+    current_is_lua: bool,
+    id: u64,
+    internal_vim: u64,
+    internal_lua: u64,
+) -> ScriptContext {
+    if id != internal_vim {
+        current.line = 0;
+        if id == internal_lua {
+            if !current_is_lua {
+                current.id = SID_LUA;
             }
-        } else if id > 0 {
-            crate::highlight_group::boundary::reovim_group_syn_id2name(id)
-        } else if win == *helpers_hf::current_window() {
-            c"StatusLine".as_ptr().cast()
         } else {
-            c"StatusLineNC".as_ptr().cast()
+            current.id = SID_API_CLIENT;
+            current.channel = id;
+        }
+    }
+    current
+}
+
+unsafe fn stl(win: *mut c_void, bar: bool, id: i32) -> *const u8 {
+    // SAFETY: Current window global and highlight group table are live.
+    unsafe {
+        if !win.is_null() && !bar && id > 0 {
+            crate::highlight_group::boundary::reovim_group_syn_id2name(id)
+        } else {
+            default_statusline_hl_name(!win.is_null(), win == *helpers_hf::current_window(), bar)
+                .as_ptr()
+                .cast()
         }
     }
 }
 unsafe fn sctx(id: u64) -> ScriptContext {
+    // SAFETY: Global `current_sctx` is live on the main thread.
     unsafe {
         let old = *helpers_hf::script();
-        if id != helpers_hf::internal_vim() {
-            (*helpers_hf::script()).line = 0;
-            if id == helpers_hf::internal_lua() {
-                if !script_is_lua((*helpers_hf::script()).id) {
-                    (*helpers_hf::script()).id = SID_LUA;
-                }
-            } else {
-                (*helpers_hf::script()).id = SID_API_CLIENT;
-                (*helpers_hf::script()).channel = id;
-            }
-        }
+        let current_is_lua = id == helpers_hf::internal_lua() && script_is_lua(old.id);
+        *helpers_hf::script() = next_script_context(
+            old,
+            current_is_lua,
+            id,
+            helpers_hf::internal_vim(),
+            helpers_hf::internal_lua(),
+        );
         old
     }
 }
@@ -1814,6 +1863,90 @@ pub(crate) mod direct {
     use super::{Arena, String, reovim_api_copy_string};
 
     pub(crate) unsafe fn copy_string(s: String, arena: *mut Arena) -> String {
+        // SAFETY: Caller passes a valid API string and arena pointer.
         unsafe { reovim_api_copy_string(s, arena) }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn split_line_spans_handles_lf_crlf_and_trailing_newline() {
+        let mut lf = Vec::new();
+        split_line_spans(b"a\nbb\n", false, |s| lf.push(s));
+        assert_eq!(lf, vec![(0, 1), (2, 2), (5, 0)]);
+
+        let mut crlf = Vec::new();
+        split_line_spans(b"a\r\nbb\rc", true, |s| crlf.push(s));
+        assert_eq!(crlf, vec![(0, 1), (3, 2), (6, 1)]);
+
+        let mut empty = Vec::new();
+        split_line_spans(b"", false, |s| empty.push(s));
+        assert!(empty.is_empty());
+    }
+
+    #[test]
+    fn normalize_line_index_clamps_and_flags_oob() {
+        assert_eq!(normalize_line_index(10, 0, false), (1, false));
+        assert_eq!(normalize_line_index(10, -1, true), (11, false));
+        assert_eq!(normalize_line_index(10, -1, false), (10, false));
+        assert_eq!(normalize_line_index(10, 15, false), (10, true));
+        assert_eq!(normalize_line_index(10, -20, false), (1, true));
+    }
+
+    #[test]
+    fn normalize_col_range_resolves_negative_and_rejects_inverted() {
+        assert_eq!(normalize_col_range(10, 0, -1), Some((0, 10)));
+        assert_eq!(normalize_col_range(10, -3, -1), Some((8, 2)));
+        assert_eq!(normalize_col_range(10, 5, 2), None);
+        assert_eq!(normalize_col_range(10, -50, 50), Some((0, 10)));
+    }
+
+    #[test]
+    fn format_labels_and_statusline_hl_names() {
+        assert_eq!(format_item_label(b"lines"), b"'lines' item");
+        assert_eq!(
+            format_newline_error(b"lines"),
+            b"'lines' item contains newlines"
+        );
+        assert_eq!(
+            default_statusline_hl_name(false, false, false),
+            c"TabLineFill"
+        );
+        assert_eq!(default_statusline_hl_name(true, true, true), c"WinBar");
+        assert_eq!(default_statusline_hl_name(true, false, true), c"WinBarNC");
+        assert_eq!(default_statusline_hl_name(true, true, false), c"StatusLine");
+        assert_eq!(
+            default_statusline_hl_name(true, false, false),
+            c"StatusLineNC"
+        );
+    }
+
+    #[test]
+    fn next_script_context_updates_channel_and_sid() {
+        let base = ScriptContext {
+            id: 5,
+            sequence: 1,
+            line: 42,
+            channel: 0,
+        };
+        let vim = next_script_context(base, false, 100, 100, 200);
+        assert_eq!(vim.id, 5);
+        assert_eq!(vim.line, 42);
+
+        let lua = next_script_context(base, false, 200, 100, 200);
+        assert_eq!(lua.id, SID_LUA);
+        assert_eq!(lua.line, 0);
+
+        let already_lua = next_script_context(base, true, 200, 100, 200);
+        assert_eq!(already_lua.id, 5);
+        assert_eq!(already_lua.line, 0);
+
+        let api = next_script_context(base, false, 7, 100, 200);
+        assert_eq!(api.id, SID_API_CLIENT);
+        assert_eq!(api.channel, 7);
+        assert_eq!(api.line, 0);
     }
 }

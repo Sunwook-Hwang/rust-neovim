@@ -48,42 +48,44 @@ fn trim_to_int(n: i64) -> i32 {
     n.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
 }
 
+/// Resolve a 2-character operator sequence against the flat 3-byte-per-entry `opchars` table.
+fn resolve_op_type(table: &[u8], char1: i32, char2: i32) -> Option<i32> {
+    if char1 == i32::from(b'r') {
+        return Some(OP_REPLACE);
+    }
+    if char1 == i32::from(b'~') {
+        return Some(OP_TILDE);
+    }
+    if char1 == i32::from(b'g') && char2 == CTRL_A {
+        return Some(OP_NR_ADD);
+    }
+    if char1 == i32::from(b'g') && char2 == CTRL_X {
+        return Some(OP_NR_SUB);
+    }
+    if char1 == i32::from(b'z') && char2 == i32::from(b'y') {
+        return Some(OP_YANK);
+    }
+    for (idx, row) in table.as_chunks::<3>().0.iter().enumerate() {
+        if i32::from(row[0] as i8) == char1 && i32::from(row[1] as i8) == char2 {
+            return Some(idx as i32);
+        }
+    }
+    None
+}
+
 /// Translate a command name into an operator type.
 /// Must only be called with a valid operator name!
 unsafe fn get_op_type(char1: i32, char2: i32) -> i32 {
+    // SAFETY: `ops_hf::opchars()` points to a static table of `ops_hf::opchars_len() * 3` bytes.
     unsafe {
-        if char1 == i32::from(b'r') {
-            // ignore second character
-            return OP_REPLACE;
+        let len = ops_hf::opchars_len();
+        let table = core::slice::from_raw_parts(ops_hf::opchars(), len * 3);
+        if let Some(op) = resolve_op_type(table, char1, char2) {
+            op
+        } else {
+            ops_hf::internal_error(c"get_op_type()".as_ptr().cast());
+            len as i32 - 1
         }
-        if char1 == i32::from(b'~') {
-            // when tilde is an operator
-            return OP_TILDE;
-        }
-        if char1 == i32::from(b'g') && char2 == CTRL_A {
-            // add
-            return OP_NR_ADD;
-        }
-        if char1 == i32::from(b'g') && char2 == CTRL_X {
-            // subtract
-            return OP_NR_SUB;
-        }
-        if char1 == i32::from(b'z') && char2 == i32::from(b'y') {
-            // OP_YANK
-            return OP_YANK;
-        }
-        let mut i = 0;
-        loop {
-            if opchar(i, 0) == char1 && opchar(i, 1) == char2 {
-                break;
-            }
-            if i == ops_hf::opchars_len() as i32 - 1 {
-                ops_hf::internal_error(c"get_op_type()".as_ptr().cast());
-                break;
-            }
-            i += 1;
-        }
-        i
     }
 }
 export!(reovim_get_op_type,get_op_type,(char1:i32,char2:i32) -> i32);
@@ -183,51 +185,138 @@ unsafe fn op_shift(oap: *mut c_void, curs_top: bool, amount: i32) {
 }
 export!(reovim_op_shift,op_shift,(oap:*mut c_void,curs_top:bool,amount:i32) -> ());
 
+/// Pure Safe lookup into a 1-based `'vartabstop'` widths slice; indices past the end repeat the
+/// final width, and indices `< 1` return `0`.
+fn vts_at(vts: &[i32], index: i32) -> i32 {
+    if index < 1 || vts.is_empty() {
+        0
+    } else if (index as usize) <= vts.len() {
+        vts[index as usize - 1]
+    } else {
+        *vts.last().unwrap_or(&0)
+    }
+}
+
+/// Pure Safe prefix sum of the first `index` 1-based `'vartabstop'` widths, repeating the final
+/// width for indices past `vts.len()`.
+fn vts_sum(vts: &[i32], index: i32) -> i32 {
+    if index < 1 || vts.is_empty() {
+        return 0;
+    }
+    let idx = index as usize;
+    let within = idx.min(vts.len());
+    let mut sum = 0i32;
+    for &w in &vts[..within] {
+        sum = sum.wrapping_add(w);
+    }
+    if idx > vts.len() {
+        let last = *vts.last().unwrap_or(&0);
+        sum = sum.wrapping_add(last.wrapping_mul(index - vts.len() as i32));
+    }
+    sum
+}
+
+/// Pure Safe shiftwidth indent calculation for `shift_line`.
+fn compute_new_sw_indent(
+    current_indent: i64,
+    left: bool,
+    round: bool,
+    mut amount: i64,
+    sw_val: i64,
+) -> i64 {
+    let mut count = current_indent;
+    if round {
+        let mut i = i64::from(trim_to_int(count / sw_val));
+        let j = i64::from(trim_to_int(count % sw_val));
+        if j != 0 && left {
+            amount -= 1;
+        }
+        if left {
+            i = (i - amount).max(0);
+        } else {
+            i += amount;
+        }
+        count = i.wrapping_mul(sw_val);
+    } else if left {
+        count = (count - sw_val.wrapping_mul(amount)).max(0);
+    } else {
+        count += sw_val.wrapping_mul(amount);
+    }
+    count
+}
+
+/// Pure Safe variable-tabstop indent calculation for `shift_line`.
+fn compute_new_vts_indent(
+    current_indent: i64,
+    left: bool,
+    round: bool,
+    amount: i32,
+    vts: &[i32],
+) -> i64 {
+    let mut vtsi = 0;
+    let mut vts_indent = 0i32;
+    let mut ts = 0;
+    while i64::from(vts_indent) <= current_indent {
+        vtsi += 1;
+        ts = vts_at(vts, vtsi);
+        vts_indent = vts_indent.wrapping_add(ts);
+    }
+    vts_indent = vts_indent.wrapping_sub(ts);
+    vtsi -= 1;
+
+    let offset = current_indent - i64::from(vts_indent);
+    if round {
+        if left {
+            if offset == 0 {
+                i64::from(vts_sum(vts, vtsi - amount))
+            } else {
+                i64::from(vts_sum(vts, vtsi - (amount - 1)))
+            }
+        } else {
+            i64::from(vts_sum(vts, vtsi + amount))
+        }
+    } else if left {
+        if amount > vtsi {
+            0
+        } else {
+            i64::from(vts_sum(vts, vtsi - amount)) + offset
+        }
+    } else {
+        i64::from(vts_sum(vts, vtsi + amount)) + offset
+    }
+}
+
 /// Return the tabstop width at the index of the variable tabstop array.  If an
 /// index greater than the length of the array is given, the last tabstop width
 /// in the array is returned.
 unsafe fn get_vts(vts_array: *const i32, index: i32) -> i32 {
+    // SAFETY: `vts_array` is a `'vartabstop'` array with its length in element 0.
     unsafe {
-        if index < 1 {
-            0
-        } else if index <= *vts_array {
-            *vts_array.offset(index as isize)
-        } else {
-            *vts_array.offset(*vts_array as isize)
-        }
+        let len = (*vts_array).max(0) as usize;
+        let slice = core::slice::from_raw_parts(vts_array.add(1), len);
+        vts_at(slice, index)
     }
 }
 /// # Safety
 /// "vts_array" is a 'vartabstop' array with its length in element 0.
 pub unsafe extern "C-unwind" fn reovim_get_vts(vts_array: *const i32, index: i32) -> i32 {
+    // SAFETY: Caller upholds the `'vartabstop'` array contract.
     unsafe { get_vts(vts_array, index) }
 }
 
 /// Return the sum of all the tabstops through the index-th.
 unsafe fn get_vts_sum(vts_array: *const i32, index: i32) -> i32 {
+    // SAFETY: `vts_array` is a `'vartabstop'` array with its length in element 0.
     unsafe {
-        let mut sum = 0i32;
-        let mut i = 1;
-
-        // Perform the summation for indices within the actual array.
-        while i <= index && i <= *vts_array {
-            sum = sum.wrapping_add(*vts_array.offset(i as isize));
-            i += 1;
-        }
-
-        // Add tabstops whose indices exceed the actual array.
-        if i <= index {
-            sum = sum.wrapping_add(
-                (*vts_array.offset(*vts_array as isize)).wrapping_mul(index - *vts_array),
-            );
-        }
-
-        sum
+        let len = (*vts_array).max(0) as usize;
+        let slice = core::slice::from_raw_parts(vts_array.add(1), len);
+        vts_sum(slice, index)
     }
 }
 /// # Safety
 /// "vts_array" is a 'vartabstop' array with its length in element 0.
 pub unsafe extern "C-unwind" fn reovim_get_vts_sum(vts_array: *const i32, index: i32) -> i32 {
+    // SAFETY: Caller upholds the `'vartabstop'` array contract.
     unsafe { get_vts_sum(vts_array, index) }
 }
 
@@ -235,35 +324,10 @@ pub unsafe extern "C-unwind" fn reovim_get_vts_sum(vts_array: *const i32, index:
 /// @param round   true if new indent is to be to a tabstop
 /// @param amount  number of shifts
 /// @param sw_val  shift width value
-unsafe fn get_new_sw_indent(left: bool, round: bool, mut amount: i64, sw_val: i64) -> i64 {
-    unsafe {
-        let mut count = i64::from(ops_hf::indent());
-
-        if round {
-            // round off indent
-            let mut i = i64::from(trim_to_int(count / sw_val)); // number of p_sw rounded down
-            let j = i64::from(trim_to_int(count % sw_val)); // extra spaces
-            if j != 0 && left {
-                // first remove extra spaces
-                amount -= 1;
-            }
-            if left {
-                i = (i - amount).max(0);
-            } else {
-                i += amount;
-            }
-            count = i.wrapping_mul(sw_val);
-        } else {
-            // original vi indent
-            if left {
-                count = (count - sw_val.wrapping_mul(amount)).max(0);
-            } else {
-                count += sw_val.wrapping_mul(amount);
-            }
-        }
-
-        count
-    }
+unsafe fn get_new_sw_indent(left: bool, round: bool, amount: i64, sw_val: i64) -> i64 {
+    // SAFETY: Reads current line indent on the main editor thread.
+    let current = unsafe { i64::from(ops_hf::indent()) };
+    compute_new_sw_indent(current, left, round, amount, sw_val)
 }
 export!(reovim_get_new_sw_indent,get_new_sw_indent,(left:bool,round:bool,amount:i64,sw_val:i64) -> i64);
 
@@ -272,45 +336,13 @@ export!(reovim_get_new_sw_indent,get_new_sw_indent,(left:bool,round:bool,amount:
 /// @param amount     number of shifts
 /// @param vts_array  variable tabstop array
 unsafe fn get_new_vts_indent(left: bool, round: bool, amount: i32, vts_array: *mut i32) -> i64 {
+    // SAFETY: `vts_array` is a `'vartabstop'` array with its length in element 0; `ops_hf::indent()`
+    // reads the current line indent on the main editor thread.
     unsafe {
-        let mut indent = i64::from(ops_hf::indent());
-        let mut vtsi = 0;
-        let mut vts_indent = 0i32;
-        let mut ts = 0; // Silence uninitialized variable warning.
-
-        // Find the tabstop at or to the left of the current indent.
-        while i64::from(vts_indent) <= indent {
-            vtsi += 1;
-            ts = get_vts(vts_array, vtsi);
-            vts_indent = vts_indent.wrapping_add(ts);
-        }
-        vts_indent = vts_indent.wrapping_sub(ts);
-        vtsi -= 1;
-
-        // Extra indent spaces to the right of the tabstop
-        let offset = indent - i64::from(vts_indent);
-
-        if round {
-            if left {
-                if offset == 0 {
-                    indent = i64::from(get_vts_sum(vts_array, vtsi - amount));
-                } else {
-                    indent = i64::from(get_vts_sum(vts_array, vtsi - (amount - 1)));
-                }
-            } else {
-                indent = i64::from(get_vts_sum(vts_array, vtsi + amount));
-            }
-        } else if left {
-            if amount > vtsi {
-                indent = 0;
-            } else {
-                indent = i64::from(get_vts_sum(vts_array, vtsi - amount)) + offset;
-            }
-        } else {
-            indent = i64::from(get_vts_sum(vts_array, vtsi + amount)) + offset;
-        }
-
-        indent
+        let current = i64::from(ops_hf::indent());
+        let len = (*vts_array).max(0) as usize;
+        let slice = core::slice::from_raw_parts(vts_array.add(1), len);
+        compute_new_vts_indent(current, left, round, amount, slice)
     }
 }
 export!(reovim_get_new_vts_indent,get_new_vts_indent,(left:bool,round:bool,amount:i32,vts_array:*mut i32) -> i64);
@@ -373,13 +405,8 @@ const MODE_INSERT: i32 = 0x10;
 const TAB: u8 = b'\t';
 
 unsafe fn strlen(p: *const u8) -> usize {
-    unsafe {
-        let mut n = 0;
-        while *p.add(n) != 0 {
-            n += 1;
-        }
-        n
-    }
+    // SAFETY: Caller guarantees `p` is a valid NUL-terminated C string.
+    unsafe { core::ffi::CStr::from_ptr(p.cast()).to_bytes().len() }
 }
 
 /// Shift one line of the current block one shiftwidth right or left.
@@ -1192,6 +1219,19 @@ unsafe fn charwise_block_prep(
 }
 export!(reovim_charwise_block_prep,charwise_block_prep,(start:Position,end:Position,bdp:*mut BlockDef,lnum:i32,inclusive:bool) -> ());
 
+/// Return true if a `'comments'` flag prefix contains `COM_END` (`'e'`) before `':'`.
+fn comment_flags_has_com_end(flags: &[u8]) -> bool {
+    for &b in flags {
+        if b == b'e' {
+            return true;
+        }
+        if b == b':' {
+            return false;
+        }
+    }
+    false
+}
+
 /// @param process        if false, will only check whether the line starts
 ///                       with an unclosed comment.
 /// @param include_space  whether to skip space following the comment leader
@@ -1205,21 +1245,15 @@ unsafe fn skip_comment(
     include_space: bool,
     is_comment: *mut bool,
 ) -> *mut u8 {
+    // SAFETY: Caller passes a valid NUL-terminated buffer line and writable `is_comment` out-ptr.
     unsafe {
         let mut comment_flags: *mut u8 = ptr::null_mut();
         let leader_offset = ops_hf::last_leader_offset(line, &raw mut comment_flags);
 
         *is_comment = false;
         if leader_offset != -1 {
-            // Let's check whether the line ends with an unclosed comment.
-            // If the last comment leader has COM_END in flags, there's no comment.
-            while *comment_flags != 0 {
-                if *comment_flags == b'e' || *comment_flags == b':' {
-                    break;
-                }
-                comment_flags = comment_flags.add(1);
-            }
-            if *comment_flags != b'e' {
+            let flags = core::ffi::CStr::from_ptr(comment_flags.cast()).to_bytes();
+            if !comment_flags_has_com_end(flags) {
                 *is_comment = true;
             }
         }
@@ -1234,21 +1268,8 @@ unsafe fn skip_comment(
             return line;
         }
 
-        // Find:
-        // - COM_END,
-        // - colon,
-        // whichever comes first.
-        while *comment_flags != 0 {
-            if *comment_flags == b'e' || *comment_flags == b':' {
-                break;
-            }
-            comment_flags = comment_flags.add(1);
-        }
-
-        // If we found a colon, it means that we are not processing a line
-        // starting with a closing part of a three-part comment. That's good,
-        // because we don't want to remove those as this would be annoying.
-        if *comment_flags == b':' || *comment_flags == 0 {
+        let flags = core::ffi::CStr::from_ptr(comment_flags.cast()).to_bytes();
+        if !comment_flags_has_com_end(flags) {
             return line.offset(lead_len as isize);
         }
 
@@ -1818,17 +1839,13 @@ const NUMBUFLEN: usize = 65;
 /// C keeps this as a function-local static: the case of the last hex digit seen.
 static HEXUPPER: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
+fn has_flag_bytes(flags: &[u8], c: u8) -> bool {
+    flags.contains(&c)
+}
+
 unsafe fn has_flag(flags: *const u8, c: u8) -> bool {
-    unsafe {
-        let mut p = flags;
-        while *p != 0 {
-            if *p == c {
-                return true;
-            }
-            p = p.add(1);
-        }
-        false
-    }
+    // SAFETY: Caller passes a valid NUL-terminated option flags string.
+    unsafe { has_flag_bytes(core::ffi::CStr::from_ptr(flags.cast()).to_bytes(), c) }
 }
 
 /// Add or subtract from a number in a line.
@@ -2229,12 +2246,18 @@ unsafe fn do_addsub(op_type: i32, pos: *mut Position, mut length: i32, prenum1: 
 }
 export!(reovim_do_addsub,do_addsub,(op_type:i32,pos:*mut Position,length:i32,prenum1:i32) -> bool);
 
-unsafe fn skipwhite(mut p: *mut u8) -> *mut u8 {
+fn leading_ascii_blanks(bytes: &[u8]) -> usize {
+    bytes
+        .iter()
+        .position(|&b| b != b' ' && b != TAB)
+        .unwrap_or(bytes.len())
+}
+
+unsafe fn skipwhite(p: *mut u8) -> *mut u8 {
+    // SAFETY: Caller passes a valid NUL-terminated string pointer.
     unsafe {
-        while *p == b' ' || *p == TAB {
-            p = p.add(1);
-        }
-        p
+        let bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
+        p.add(leading_ascii_blanks(bytes))
     }
 }
 
@@ -4177,6 +4200,95 @@ pub mod direct {
     use super::{c_void, reovim_clear_oparg};
 
     pub unsafe fn clear_oparg(oap: *mut c_void) {
+        // SAFETY: Caller passes a valid live `oparg_T` pointer.
         unsafe { reovim_clear_oparg(oap) }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolve_op_type_specials_and_table_lookup() {
+        let table = [
+            0u8, 0, 0, // 0: OP_NOP
+            b'd', 0, 3, // 1: OP_DELETE
+            b'y', 0, 0, // 2: OP_YANK
+            b'g', b'u', 2, // 3: OP_LOWER
+        ];
+        assert_eq!(
+            resolve_op_type(&table, i32::from(b'r'), 99),
+            Some(OP_REPLACE)
+        );
+        assert_eq!(resolve_op_type(&table, i32::from(b'~'), 0), Some(OP_TILDE));
+        assert_eq!(
+            resolve_op_type(&table, i32::from(b'g'), CTRL_A),
+            Some(OP_NR_ADD)
+        );
+        assert_eq!(
+            resolve_op_type(&table, i32::from(b'g'), CTRL_X),
+            Some(OP_NR_SUB)
+        );
+        assert_eq!(
+            resolve_op_type(&table, i32::from(b'z'), i32::from(b'y')),
+            Some(OP_YANK)
+        );
+        assert_eq!(resolve_op_type(&table, i32::from(b'd'), 0), Some(1));
+        assert_eq!(
+            resolve_op_type(&table, i32::from(b'g'), i32::from(b'u')),
+            Some(3)
+        );
+        assert_eq!(resolve_op_type(&table, i32::from(b'?'), 0), None);
+    }
+
+    #[test]
+    fn vts_at_and_vts_sum_repeat_last_width() {
+        let vts = [4, 2, 8];
+        assert_eq!(vts_at(&vts, 0), 0);
+        assert_eq!(vts_at(&vts, 1), 4);
+        assert_eq!(vts_at(&vts, 2), 2);
+        assert_eq!(vts_at(&vts, 3), 8);
+        assert_eq!(vts_at(&vts, 5), 8);
+
+        assert_eq!(vts_sum(&vts, 0), 0);
+        assert_eq!(vts_sum(&vts, 1), 4);
+        assert_eq!(vts_sum(&vts, 2), 6);
+        assert_eq!(vts_sum(&vts, 3), 14);
+        assert_eq!(vts_sum(&vts, 5), 30);
+    }
+
+    #[test]
+    fn compute_new_sw_and_vts_indent_shift_and_round() {
+        // shiftwidth=4, unrounded
+        assert_eq!(compute_new_sw_indent(6, false, false, 1, 4), 10);
+        assert_eq!(compute_new_sw_indent(6, true, false, 1, 4), 2);
+        assert_eq!(compute_new_sw_indent(2, true, false, 1, 4), 0);
+        // shiftwidth=4, rounded
+        assert_eq!(compute_new_sw_indent(6, false, true, 1, 4), 8);
+        assert_eq!(compute_new_sw_indent(6, true, true, 1, 4), 4);
+        assert_eq!(compute_new_sw_indent(8, true, true, 1, 4), 4);
+
+        // vartabstop=[4, 2, 8] -> stops at 0, 4, 6, 14, 22
+        let vts = [4, 2, 8];
+        assert_eq!(compute_new_vts_indent(5, false, true, 1, &vts), 6);
+        assert_eq!(compute_new_vts_indent(5, true, true, 1, &vts), 4);
+        assert_eq!(compute_new_vts_indent(5, false, false, 1, &vts), 7);
+        assert_eq!(compute_new_vts_indent(5, true, false, 2, &vts), 0);
+    }
+
+    #[test]
+    fn comment_flags_has_flag_and_leading_blanks() {
+        assert!(comment_flags_has_com_end(b"ex:*/"));
+        assert!(!comment_flags_has_com_end(b"s1:/*"));
+        assert!(!comment_flags_has_com_end(b"mb:*"));
+        assert!(!comment_flags_has_com_end(b""));
+
+        assert!(has_flag_bytes(b"hex,octal", b'x'));
+        assert!(!has_flag_bytes(b"hex,octal", b'z'));
+
+        assert_eq!(leading_ascii_blanks(b" \t foo"), 3);
+        assert_eq!(leading_ascii_blanks(b"foo"), 0);
+        assert_eq!(leading_ascii_blanks(b"  \t"), 3);
     }
 }

@@ -1,7 +1,8 @@
 //! Layer composition borrows native grids and keeps their event order.
 use crate::decoration::ApiString;
 use crate::ui::RemoteUi;
-use core::{ffi::c_void, ptr};
+use core::ptr;
+use reovim_state::typed_refs::{WindowRef, win as win_fields};
 pub(crate) mod retired;
 pub use crate::value::abi_types::ScreenGrid as Grid;
 #[repr(C)]
@@ -110,13 +111,182 @@ impl Compositor {
         retired::dbghl_recompose.get().cast_const()
     }
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct GridRect {
+    row: i32,
+    col: i32,
+    rows: i32,
+    cols: i32,
+}
+
+impl GridRect {
+    #[inline]
+    const fn new(row: i32, col: i32, rows: i32, cols: i32) -> Self {
+        Self {
+            row,
+            col,
+            rows,
+            cols,
+        }
+    }
+
+    #[inline]
+    fn contains(self, row: i32, col: i32) -> bool {
+        row >= self.row
+            && row < self.row + self.rows
+            && col >= self.col
+            && col < self.col + self.cols
+    }
+
+    #[inline]
+    fn intersect(self, other: Self) -> (i64, i64, i64, i64) {
+        (
+            self.row.max(other.row) as i64,
+            (self.row + self.rows).min(other.row + other.rows) as i64,
+            self.col.max(other.col) as i64,
+            (self.col + self.cols).min(other.col + other.cols) as i64,
+        )
+    }
+
+    /// Returns up to 4 exposed strips when a grid moves from `old` to `new`:
+    /// `[top, left_if_shifted_right, right_if_shifted_left, bottom]`.
+    fn exposed_strips_on_move(old: Self, new: Self) -> [Option<(i64, i64, i64, i64)>; 4] {
+        let overlap_top = new.row.max(old.row) as i64;
+        let overlap_bot = (new.row + new.rows).min(old.row + old.rows) as i64;
+        let top = Some((
+            old.row as i64,
+            new.row as i64,
+            old.col as i64,
+            (old.col + old.cols) as i64,
+        ));
+        let left = (old.col < new.col).then_some((
+            overlap_top,
+            overlap_bot,
+            old.col as i64,
+            new.col as i64,
+        ));
+        let right = (new.col + new.cols < old.col + old.cols).then_some((
+            overlap_top,
+            overlap_bot,
+            (new.col + new.cols) as i64,
+            (old.col + old.cols) as i64,
+        ));
+        let bottom = Some((
+            (new.row + new.rows) as i64,
+            (old.row + old.rows) as i64,
+            old.col as i64,
+            (old.col + old.cols) as i64,
+        ));
+        [top, left, right, bottom]
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct LineComposeRange {
+    start: i64,
+    end: i64,
+    skip_start: i64,
+    skip_end: i64,
+}
+
+fn compute_line_compose_range(
+    start: i64,
+    end: i64,
+    default_cols: i64,
+    flags: i32,
+) -> LineComposeRange {
+    let mut start = start.max(0);
+    let mut end = end;
+    let mut skip_start = 0;
+    let mut skip_end = 0;
+    if start > 0 && (flags & 2) != 0 {
+        start -= 1;
+        skip_start = 1;
+    }
+    if end < default_cols && (flags & 2) != 0 {
+        end += 1;
+        skip_end = 1;
+    }
+    LineComposeRange {
+        start,
+        end,
+        skip_start,
+        skip_end,
+    }
+}
+
+fn layer_covers_row(
+    comp_row: i32,
+    rows: i32,
+    comp_height: i32,
+    comp_disabled: bool,
+    row: i64,
+) -> bool {
+    let height = rows.min(comp_height);
+    !comp_disabled && comp_row as i64 <= row && row < (comp_row + height) as i64
+}
+
+fn sanitize_line_attrs(attrs: &mut [i32], fail_on_invalid: bool) -> bool {
+    for attr in attrs.iter_mut() {
+        if *attr < 0 {
+            if fail_on_invalid {
+                return true;
+            }
+            *attr = 0;
+        }
+    }
+    false
+}
+
+fn clear_wrap_flag(
+    flags: i32,
+    is_default_grid: bool,
+    comp_col: i32,
+    grid_cols: i32,
+    screen_cols: i32,
+) -> i32 {
+    if is_default_grid || (comp_col == 0 && grid_cols == screen_cols) {
+        flags
+    } else {
+        flags & !1
+    }
+}
+
+fn is_covered_above(
+    layer_count: usize,
+    cur_comp_index: usize,
+    top_is_msg: bool,
+    row: i32,
+    msg_row: i32,
+    msg_scrolled: bool,
+) -> bool {
+    let above_message = top_is_msg && row < msg_row - i32::from(msg_scrolled);
+    layer_count - usize::from(above_message) > cur_comp_index + 1
+}
+
+fn debug_delay_ms(lines: i64, write_delay: i64) -> u64 {
+    (lines.clamp(1, 5) as u64).wrapping_mul(write_delay.unsigned_abs())
+}
+
+fn clamp_raw_line_cols(start: i64, end: i64, max_cols: i64) -> Option<(i64, i64)> {
+    if start >= max_cols {
+        return None;
+    }
+    Some((end.min(max_cols), max_cols))
+}
+
+fn scroll_recompose_rows(top: i64, bottom: i64, rows: i64) -> core::ops::Range<i32> {
+    let start = (top + (-rows).max(0)) as i32;
+    let end = (bottom - rows.max(0)) as i32;
+    start..end
+}
+
 unsafe fn layer(h: &Compositor, i: usize) -> *mut Grid {
+    // SAFETY: Caller ensures `i < (*h.layers()).size` and `items` is live.
     unsafe { *(*h.layers()).items.add(i) }
 }
-unsafe fn load<T: Copy>(p: *mut c_void, offset: usize) -> T {
-    unsafe { p.cast::<u8>().add(offset).cast::<T>().read() }
-}
 unsafe fn should_draw(h: &Compositor) -> bool {
+    // SAFETY: Native compositor globals are initialized.
     unsafe { *h.composed_uis() != 0 && *h.screen_valid() }
 }
 unsafe fn set_grid(h: &Compositor, handle: i32) -> bool {
@@ -135,11 +305,10 @@ unsafe fn set_grid(h: &Compositor, handle: i32) -> bool {
     }
 }
 unsafe fn debug_delay(h: &Compositor, lines: i64) {
+    // SAFETY: Native UI flush and write-delay global are live.
     unsafe {
         retired::ui_call_flush();
-        crate::os_time::entry_os_sleep(
-            (lines.clamp(1, 5) as u64).wrapping_mul((*h.write_delay()).unsigned_abs()),
-        );
+        crate::os_time::entry_os_sleep(debug_delay_ms(lines, *h.write_delay()));
     }
 }
 unsafe fn compose_debug(
@@ -182,19 +351,13 @@ unsafe fn compose_debug(
     }
 }
 unsafe fn compose_line(h: &Compositor, row: i64, start: i64, end: i64, mut flags: i32) {
+    // SAFETY: Compositor grids, layers, and line/attr scratch buffers are live and sized for `default_grid`.
     unsafe {
-        let mut start = start.max(0);
-        let mut end = end;
-        let mut skip_start = 0;
-        let mut skip_end = 0;
-        if start > 0 && (flags & 2) != 0 {
-            start -= 1;
-            skip_start = 1;
-        }
-        if end < (*h.default_grid()).cols as i64 && (flags & 2) != 0 {
-            end += 1;
-            skip_end = 1;
-        }
+        let range = compute_line_compose_range(start, end, (*h.default_grid()).cols as i64, flags);
+        let start = range.start;
+        let end = range.end;
+        let mut skip_start = range.skip_start;
+        let mut skip_end = range.skip_end;
         let mut col = start as i32;
         let mut grid: *mut Grid = ptr::null_mut();
         let off = (*(*h.default_grid()).line_offset.add(row as usize)).wrapping_add(start as usize);
@@ -205,11 +368,13 @@ unsafe fn compose_line(h: &Compositor, row: i64, start: i64, end: i64, mut flags
             for i in 0..(*h.layers()).size {
                 let g = layer(h, i);
                 let width = (*g).cols.min((*g).comp_width);
-                let height = (*g).rows.min((*g).comp_height);
-                if (*g).comp_row as i64 > row
-                    || row >= ((*g).comp_row + height) as i64
-                    || (*g).comp_disabled
-                {
+                if !layer_covers_row(
+                    (*g).comp_row,
+                    (*g).rows,
+                    (*g).comp_height,
+                    (*g).comp_disabled,
+                    row,
+                ) {
                     continue;
                 }
                 if (*g).comp_col <= col && col < (*g).comp_col + width {
@@ -290,20 +455,22 @@ unsafe fn compose_line(h: &Compositor, row: i64, start: i64, end: i64, mut flags
             skip_end = 0;
         }
         retired::reovim_compositor_check_size(row, end);
-        if grid.is_null()
-            || !(grid == h.default_grid()
-                || ((*grid).comp_col == 0 && (*grid).cols == *h.columns()))
-        {
-            flags &= !1;
-        }
-        for i in skip_start..end - skip_end - start {
-            let attr = (*h.attrs()).add(i as usize);
-            if *attr < 0 {
-                if (*h.debug_flags() & retired::RDB_INVALID) != 0 {
-                    std::process::abort();
-                }
-                *attr = 0;
-            }
+        flags = if grid.is_null() {
+            flags & !1
+        } else {
+            clear_wrap_flag(
+                flags,
+                grid == h.default_grid(),
+                (*grid).comp_col,
+                (*grid).cols,
+                *h.columns(),
+            )
+        };
+        let attr_len = (end - skip_end - start - skip_start).max(0) as usize;
+        let attr_slice =
+            core::slice::from_raw_parts_mut((*h.attrs()).add(skip_start as usize), attr_len);
+        if sanitize_line_attrs(attr_slice, (*h.debug_flags() & retired::RDB_INVALID) != 0) {
+            std::process::abort();
         }
         retired::ui_composed_call_raw_line(
             1,
@@ -355,13 +522,21 @@ unsafe fn compose_grid(h: &Compositor, grid: *mut Grid) {
     }
 }
 unsafe fn covered_above(h: &Compositor, row: i32) -> bool {
+    // SAFETY: Compositor layers, current grid, and message grid state are initialized.
     unsafe {
-        let above_message = layer(h, (*h.layers()).size - 1) == h.message_grid()
-            && row < *h.message_row() - i32::from(*h.message_scrolled());
-        (*h.layers()).size - usize::from(above_message) > (**h.current()).comp_index + 1
+        let count = (*h.layers()).size;
+        is_covered_above(
+            count,
+            (**h.current()).comp_index,
+            layer(h, count - 1) == h.message_grid(),
+            row,
+            *h.message_row(),
+            *h.message_scrolled(),
+        )
     }
 }
 unsafe fn raise_grid(h: &Compositor, grid: *mut Grid, index: usize) {
+    // SAFETY: `grid` is in `layers` at `old <= index < layers.size`.
     unsafe {
         let old = (*grid).comp_index;
         for i in old..index {
@@ -373,15 +548,22 @@ unsafe fn raise_grid(h: &Compositor, grid: *mut Grid, index: usize) {
         *(*h.layers()).items.add(index) = grid;
         (*grid).comp_index = index;
         (*grid).pending_comp_index_update = true;
+        let grid_rect = GridRect::new(
+            (*grid).comp_row,
+            (*grid).comp_col,
+            (*grid).rows,
+            (*grid).cols,
+        );
         for i in old..index {
             let other = layer(h, i);
-            compose_area(
-                h,
-                (*grid).comp_row.max((*other).comp_row) as i64,
-                ((*grid).comp_row + (*grid).rows).min((*other).comp_row + (*other).rows) as i64,
-                (*grid).comp_col.max((*other).comp_col) as i64,
-                ((*grid).comp_col + (*grid).cols).min((*other).comp_col + (*other).cols) as i64,
+            let other_rect = GridRect::new(
+                (*other).comp_row,
+                (*other).comp_col,
+                (*other).rows,
+                (*other).cols,
             );
+            let (sr, er, sc, ec) = grid_rect.intersect(other_rect);
+            compose_area(h, sr, er, sc, ec);
         }
     }
 }
@@ -438,10 +620,11 @@ internal!(reovim_ui_comp_put_grid, (grid: *mut Grid, row: i32, col: i32, height:
         moved = row != (*grid).comp_row || col != (*grid).comp_col;
         if should_draw(h) {
             (*grid).comp_disabled = true;
-            compose_area(h, (*grid).comp_row as i64, row as i64, (*grid).comp_col as i64, ((*grid).comp_col + (*grid).comp_width) as i64);
-            if (*grid).comp_col < col { compose_area(h, row.max((*grid).comp_row) as i64, (row + height).min((*grid).comp_row + (*grid).comp_height) as i64, (*grid).comp_col as i64, col as i64); }
-            if col + width < (*grid).comp_col + (*grid).comp_width { compose_area(h, row.max((*grid).comp_row) as i64, (row + height).min((*grid).comp_row + (*grid).comp_height) as i64, (col + width) as i64, ((*grid).comp_col + (*grid).comp_width) as i64); }
-            compose_area(h, (row + height) as i64, ((*grid).comp_row + (*grid).comp_height) as i64, (*grid).comp_col as i64, ((*grid).comp_col + (*grid).comp_width) as i64);
+            let old = GridRect::new((*grid).comp_row, (*grid).comp_col, (*grid).comp_height, (*grid).comp_width);
+            let new = GridRect::new(row, col, height, width);
+            for strip in GridRect::exposed_strips_on_move(old, new).into_iter().flatten() {
+                compose_area(h, strip.0, strip.1, strip.2, strip.3);
+            }
             (*grid).comp_disabled = false;
         }
         (*grid).comp_row = row; (*grid).comp_col = col;
@@ -491,20 +674,20 @@ internal!(reovim_ui_comp_grid_cursor_goto, (handle: i64, row: i64, col: i64) -> 
     if col >= (*h.default_grid()).cols || row >= (*h.default_grid()).rows { return; }
     retired::ui_composed_call_grid_cursor_goto(1, row as i64, col as i64);
 });
-unsafe fn contains(grid: *mut Grid, row: i32, col: i32, top: i32, left: i32) -> bool {
-    unsafe { row >= top && row < top + (*grid).rows && col >= left && col < left + (*grid).cols }
-}
 internal!(reovim_ui_comp_mouse_focus, (row: i32, col: i32) -> *mut Grid, h, {
     for i in (1..(*h.layers()).size).rev() {
         let grid = layer(h, i);
-        if (*grid).mouse_enabled && contains(grid, row, col, (*grid).comp_row, (*grid).comp_col) { return grid; }
+        let rect = GridRect::new((*grid).comp_row, (*grid).comp_col, (*grid).rows, (*grid).cols);
+        if (*grid).mouse_enabled && rect.contains(row, col) { return grid; }
     }
     if crate::ui::reovim_ui_has(6) {
         let mut win = *crate::value::window::host::first_win();
         while !win.is_null() {
+            let win_ref = WindowRef::from_raw_unchecked(win);
             let grid = win.cast::<u8>().add(crate::value::window::WIN_GRID).cast::<Grid>();
-            if (*grid).mouse_enabled && contains(grid, row, col, reovim_state::typed_refs::WindowRef::from_raw_unchecked(win).read(reovim_state::typed_refs::win::ROW), reovim_state::typed_refs::WindowRef::from_raw_unchecked(win).read(reovim_state::typed_refs::win::COL)) { return grid; }
-            win = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win).read(reovim_state::typed_refs::win::NEXT).cast();
+            let rect = GridRect::new(win_ref.read(win_fields::ROW), win_ref.read(win_fields::COL), (*grid).rows, (*grid).cols);
+            if (*grid).mouse_enabled && rect.contains(row, col) { return grid; }
+            win = win_ref.read(win_fields::NEXT).cast();
         }
     }
     ptr::null_mut()
@@ -512,13 +695,16 @@ internal!(reovim_ui_comp_mouse_focus, (row: i32, col: i32) -> *mut Grid, h, {
 internal!(reovim_ui_comp_get_grid_at_coord, (row: i32, col: i32) -> *mut Grid, h, {
     for i in (1..(*h.layers()).size).rev() {
         let grid = layer(h, i);
-        if contains(grid, row, col, (*grid).comp_row, (*grid).comp_col) { return grid; }
+        let rect = GridRect::new((*grid).comp_row, (*grid).comp_col, (*grid).rows, (*grid).cols);
+        if rect.contains(row, col) { return grid; }
     }
     let mut win = *crate::value::window::host::first_win();
     while !win.is_null() {
+        let win_ref = WindowRef::from_raw_unchecked(win);
         let grid = win.cast::<u8>().add(crate::value::window::WIN_GRID).cast::<Grid>();
-        if contains(grid, row, col, (*grid).comp_row, (*grid).comp_col) && !reovim_state::typed_refs::WindowRef::from_raw_unchecked(win).read(reovim_state::typed_refs::win::HIDE) { return grid; }
-        win = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win).read(reovim_state::typed_refs::win::NEXT).cast();
+        let rect = GridRect::new((*grid).comp_row, (*grid).comp_col, (*grid).rows, (*grid).cols);
+        if rect.contains(row, col) && !win_ref.read(win_fields::HIDE) { return grid; }
+        win = win_ref.read(win_fields::NEXT).cast();
     }
     h.default_grid()
 });
@@ -535,8 +721,13 @@ internal!(reovim_ui_comp_raw_line, (handle: i64, row: i64, start: i64, end: i64,
     if row >= (*h.default_grid()).rows as i64 { retired::reovim_compositor_invalid_position(true, row, handle); return; }
     if clear > (*h.default_grid()).cols as i64 {
         retired::reovim_compositor_invalid_position(false, clear, handle);
-        if start >= (*h.default_grid()).cols as i64 { return; }
-        clear = (*h.default_grid()).cols as i64; end = end.min(clear);
+        let Some((clamped_end, clamped_clear)) =
+            clamp_raw_line_cols(start, end, (*h.default_grid()).cols as i64)
+        else {
+            return;
+        };
+        end = clamped_end;
+        clear = clamped_clear;
     }
     if (flags & 2) != 0 || covered_above(h, row as i32) || (**h.current()).blending {
         compose_debug(h, row, row + 1, start, clear, *h.debug_composed(), true);
@@ -579,12 +770,10 @@ internal!(reovim_ui_comp_grid_scroll, (handle: i64, top: i64, bottom: i64, left:
     left += (**h.current()).comp_col as i64; right += (**h.current()).comp_col as i64;
     if covered_above(h, (bottom - rows.max(0)) as i32) || (**h.current()).blending {
         compose_debug(h, top, bottom, left, right, *h.debug_recompose(), true);
-        let mut row = (top + (-rows).max(0)) as i32;
-        while (row as i64) < bottom - rows.max(0) {
+        for row in scroll_recompose_rows(top, bottom, rows) {
             let grid = *h.current();
             let offset = (*(*grid).line_offset.add((row - (*grid).comp_row) as usize)).wrapping_add(left as usize).wrapping_sub((*grid).comp_col as usize);
             if *(*grid).attrs.add(offset) >= 0 { compose_line(h, row as i64, left, right, 0); }
-            row += 1;
         }
     } else {
         retired::ui_composed_call_grid_scroll(1, top, bottom, left, right, rows, cols);
@@ -670,5 +859,103 @@ pub unsafe extern "C" fn reovim_ui_comp_syn_init() {
 }
 
 pub(crate) unsafe fn ui_comp_syn_init() {
+    // SAFETY: Native compositor and highlight group storage are live.
     unsafe { reovim_ui_comp_syn_init() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn grid_rect_contains_boundaries() {
+        let r = GridRect::new(2, 5, 4, 10);
+        assert!(r.contains(2, 5));
+        assert!(r.contains(5, 14));
+        assert!(!r.contains(1, 5));
+        assert!(!r.contains(6, 5));
+        assert!(!r.contains(2, 4));
+        assert!(!r.contains(2, 15));
+    }
+
+    #[test]
+    fn grid_rect_intersect_and_exposed_strips() {
+        let old = GridRect::new(2, 4, 6, 10);
+        let new = GridRect::new(4, 6, 4, 6);
+        assert_eq!(old.intersect(new), (4, 8, 6, 12));
+        let strips = GridRect::exposed_strips_on_move(old, new);
+        assert_eq!(strips[0], Some((2, 4, 4, 14)));
+        assert_eq!(strips[1], Some((4, 8, 4, 6)));
+        assert_eq!(strips[2], Some((4, 8, 12, 14)));
+        assert_eq!(strips[3], Some((8, 8, 4, 14)));
+    }
+
+    #[test]
+    fn compute_line_compose_range_expands_only_with_flag() {
+        let expanded = compute_line_compose_range(2, 8, 20, 2);
+        assert_eq!(
+            expanded,
+            LineComposeRange {
+                start: 1,
+                end: 9,
+                skip_start: 1,
+                skip_end: 1
+            }
+        );
+        let edge = compute_line_compose_range(-3, 20, 20, 2);
+        assert_eq!(
+            edge,
+            LineComposeRange {
+                start: 0,
+                end: 20,
+                skip_start: 0,
+                skip_end: 0
+            }
+        );
+        let no_flag = compute_line_compose_range(2, 8, 20, 0);
+        assert_eq!(
+            no_flag,
+            LineComposeRange {
+                start: 2,
+                end: 8,
+                skip_start: 0,
+                skip_end: 0
+            }
+        );
+    }
+
+    #[test]
+    fn sanitize_line_attrs_zeroes_or_flags_negative() {
+        let mut attrs = [1, -5, 3, -1];
+        assert!(!sanitize_line_attrs(&mut attrs, false));
+        assert_eq!(attrs, [1, 0, 3, 0]);
+
+        let mut attrs2 = [1, -2, 3];
+        assert!(sanitize_line_attrs(&mut attrs2, true));
+        assert_eq!(attrs2, [1, -2, 3]);
+    }
+
+    #[test]
+    fn is_covered_above_respects_message_grid_row() {
+        assert!(!is_covered_above(2, 0, true, 5, 10, false));
+        assert!(is_covered_above(2, 0, true, 10, 10, false));
+        assert!(is_covered_above(2, 0, true, 9, 10, true));
+        assert!(is_covered_above(3, 0, true, 2, 10, false));
+    }
+
+    #[test]
+    fn clamp_raw_line_and_scroll_rows() {
+        assert_eq!(clamp_raw_line_cols(5, 30, 20), Some((20, 20)));
+        assert_eq!(clamp_raw_line_cols(5, 12, 20), Some((12, 20)));
+        assert_eq!(clamp_raw_line_cols(20, 25, 20), None);
+        assert_eq!(scroll_recompose_rows(2, 10, 3), 2..7);
+        assert_eq!(scroll_recompose_rows(2, 10, -3), 5..10);
+        assert_eq!(debug_delay_ms(0, -10), 10);
+        assert_eq!(debug_delay_ms(99, 10), 50);
+        assert_eq!(clear_wrap_flag(3, false, 1, 10, 80), 2);
+        assert_eq!(clear_wrap_flag(3, true, 1, 10, 80), 3);
+        assert!(layer_covers_row(2, 5, 3, false, 4));
+        assert!(!layer_covers_row(2, 5, 3, false, 5));
+        assert!(!layer_covers_row(2, 5, 3, true, 3));
+    }
 }

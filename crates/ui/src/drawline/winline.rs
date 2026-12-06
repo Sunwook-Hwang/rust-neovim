@@ -7,6 +7,7 @@ use super::{
 use crate::startup::globals_retired as globals;
 use crate::value::mbyte::Position;
 use core::{ffi::c_void, ptr};
+use reovim_state::typed_refs::{WindowRef, win as win_fields};
 
 // Verified offsets and constants from the retired `drawline.c` winline host table.
 const WINDOW_OLD_FIRST: usize = 172;
@@ -62,6 +63,7 @@ pub(super) unsafe fn spell_attributes() -> *const i32 {
 
 #[inline]
 unsafe fn columns(a0: *mut c_void, a1: *mut Position, a2: *mut i32, a3: *mut i32, a4: *mut i32) {
+    // SAFETY: Caller passes a valid window pointer, position, and writable/null column outputs.
     unsafe { crate::cursor::plines::reovim_getvcol(a0, a1, a2, a3, a4) }
 }
 #[inline]
@@ -77,7 +79,134 @@ unsafe fn virtual_columns(
 }
 #[inline]
 unsafe fn cursor_block(a0: bool) -> bool {
+    // SAFETY: Native cursor shape state is initialized.
     unsafe { crate::cursor::shape::reovim_cursor_is_block_during_visual(a0) }
+}
+
+#[inline]
+fn order_positions(a: Position, b: Position) -> (Position, Position) {
+    if (a.line, a.col, a.extra) <= (b.line, b.col, b.extra) {
+        (a, b)
+    } else {
+        (b, a)
+    }
+}
+
+#[inline]
+fn trailing_whitespace_col(line: &[u8], base_offset: i32) -> i32 {
+    let mut end = line.len();
+    while end > 0 && white(line[end - 1]) {
+        end -= 1;
+    }
+    end as i32 + base_offset
+}
+
+#[inline]
+fn apply_visual_inversion(
+    mut from_column: i32,
+    to_column: i32,
+    no_invert: bool,
+    win_vcol: i32,
+    mut previous: i32,
+) -> (i32, i32) {
+    if from_column >= 0 {
+        if no_invert {
+            if from_column == win_vcol {
+                previous = from_column;
+                from_column = -1;
+            } else if from_column < win_vcol {
+                previous = win_vcol;
+            }
+        }
+        if from_column >= to_column {
+            from_column = -1;
+        }
+    }
+    (from_column, previous)
+}
+
+#[inline]
+fn resolve_virtual_line_index(
+    filler_todo: i32,
+    filler_lines: i32,
+    virtual_line_count: i32,
+    virtual_lines_len: usize,
+) -> Option<i32> {
+    if filler_todo <= 0 {
+        return None;
+    }
+    let index = filler_todo - (filler_lines - virtual_line_count);
+    if index > 0 {
+        Some(virtual_lines_len as i32 - index)
+    } else {
+        None
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct ColumnRowsCheck {
+    row: i32,
+    start_row: i32,
+    column_rows: i32,
+    draw_status: bool,
+    above_hl: i32,
+    below_hl: i32,
+    num_hl: i32,
+    filler_todo: i32,
+}
+
+#[inline]
+fn should_continue_column_rows(check: ColumnRowsCheck) -> bool {
+    ((check.row + 1 - check.start_row < check.column_rows)
+        && (check.draw_status || check.above_hl != check.num_hl || check.below_hl != check.num_hl))
+        || check.filler_todo > 0
+}
+
+#[inline]
+fn select_diff_highlight(change_count: i32, change_start: i32, change_added: bool) -> i32 {
+    if change_count > 0 {
+        if change_start == 0 {
+            DIFF_FLAGS[usize::from(!change_added) + 1]
+        } else {
+            DIFF_FLAGS[3]
+        }
+    } else {
+        DIFF_FLAGS[3]
+    }
+}
+
+fn finish_extra_character(line: &mut LineVars, out: &mut ExtraCharacter, at_eol: bool) {
+    if line.extra_count > 0 {
+        return;
+    }
+    if out.next_count <= 0 {
+        if out.search_attribute == 0 {
+            out.search_attribute = out.saved_search;
+            out.saved_search = 0;
+        }
+        if out.area_attribute == 0 && !at_eol {
+            out.area_attribute = out.saved_area;
+            out.saved_area = 0;
+        }
+        if out.decoration_attribute == 0 {
+            out.decoration_attribute = out.saved_decoration;
+            out.saved_decoration = 0;
+        }
+        if line.extra_for_extmark {
+            line.reset_extra_attribute = true;
+            out.next_attribute = -1;
+        }
+        line.extra_for_extmark = false;
+    } else {
+        debug_assert!(line.extra_cell != 0 || line.final_cell != 0);
+        debug_assert!(!line.extra_pointer.is_null());
+        line.extra_cell = 0;
+        line.final_cell = 0;
+        line.extra_count = out.next_count;
+        out.next_count = 0;
+        line.reset_extra_attribute = true;
+        debug_assert!(out.next_attribute >= 0);
+    }
 }
 
 #[repr(C)]
@@ -88,12 +217,13 @@ pub struct Visual {
     pub attr: i32,
 }
 pub(super) unsafe fn field<T>(w: *mut c_void, off: usize) -> *mut T {
+    // SAFETY: Caller guarantees `w` is a live native struct with a valid `T` field at `off`.
     unsafe { w.cast::<u8>().add(off).cast() }
 }
 pub(super) unsafe fn attribute(w: *mut c_void, index: i32) -> i32 {
+    // SAFETY: Caller passes a valid non-null `win_T` pointer and `index` within highlight bounds.
     unsafe {
-        let local = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-            .field(reovim_state::typed_refs::win::NS_HL_ATTR);
+        let local = WindowRef::from_raw_unchecked(w).read(win_fields::NS_HL_ATTR);
         let attrs = if !local.is_null() && *globals::ns_hl_fast.get().cast_const().cast::<i32>() < 0
         {
             local
@@ -131,16 +261,9 @@ pub(super) unsafe fn reovim_winline_visual(
             let visual = crate::startup::globals_retired::VIsual
                 .get()
                 .cast::<Position>();
-            let (top, bottom) = if (
-                (*current_cursor).line,
-                (*current_cursor).col,
-                (*current_cursor).extra,
-            ) <= ((*visual).line, (*visual).col, (*visual).extra)
-            {
-                (current_cursor, visual)
-            } else {
-                (visual, current_cursor)
-            };
+            let (mut top_pos, bottom_pos) = order_positions(*current_cursor, *visual);
+            let top = &mut top_pos as *mut Position;
+            let bottom = &bottom_pos as *const Position;
             (*out).in_visual = n >= (*top).line && n <= (*bottom).line;
             let mode = *(*screen_host()).visual_mode();
             if mode == 22 {
@@ -329,16 +452,12 @@ pub(super) unsafe fn reovim_winline_whitespace(
                 (*out).extra = true;
             }
             if *field::<u32>(w, o[3]) != 0 {
-                (*out).trailing = crate::storage::memline::reovim_ml_get_length(
-                    *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-                        .field(reovim_state::typed_refs::win::BUFFER),
+                let len = crate::storage::memline::reovim_ml_get_length(
+                    WindowRef::from_raw_unchecked(w).read(win_fields::BUFFER),
                     n,
                 );
-                while (*out).trailing > 0 && white(*position.offset(((*out).trailing - 1) as isize))
-                {
-                    (*out).trailing -= 1;
-                }
-                (*out).trailing += position.offset_from(text) as i32;
+                let slice = core::slice::from_raw_parts(position, len.max(0) as usize);
+                (*out).trailing = trailing_whitespace_col(slice, position.offset_from(text) as i32);
             }
             if *field::<u32>(w, o[4]) != 0
                 || !(*field::<*mut u32>(w, o[2])).is_null()
@@ -897,22 +1016,18 @@ pub(super) unsafe fn reovim_winline_inversion(
     no_invert: bool,
     previous: *mut i32,
 ) {
+    // SAFETY: Caller passes valid `win_T`, `LineVars`, and writable `previous` pointer.
     unsafe {
-        if (*line).from_column >= 0 {
-            if no_invert {
-                let column = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-                    .field(reovim_state::typed_refs::win::VIRTUAL_COLUMN);
-                if (*line).from_column == column {
-                    *previous = (*line).from_column;
-                    (*line).from_column = -1;
-                } else if (*line).from_column < column {
-                    *previous = column;
-                }
-            }
-            if (*line).from_column >= (*line).to_column {
-                (*line).from_column = -1;
-            }
-        }
+        let win_vcol = WindowRef::from_raw_unchecked(w).read(win_fields::VIRTUAL_COLUMN);
+        let (from_col, prev) = apply_visual_inversion(
+            (*line).from_column,
+            (*line).to_column,
+            no_invert,
+            win_vcol,
+            *previous,
+        );
+        (*line).from_column = from_col;
+        *previous = prev;
     }
 }
 
@@ -964,14 +1079,15 @@ pub(super) unsafe fn reovim_winline_margins(
                 attribute(w, ATTENTION_HIGHLIGHT),
             );
         }
-        if (*line).filler_todo > 0 {
-            let index = (*line).filler_todo - ((*line).filler_lines - (*line).virtual_line_count);
-            if index > 0 {
-                (*out).virtual_index = virtual_lines.size as i32 - index;
-                debug_assert!((*out).virtual_index >= 0);
-                (*out).virtual_flags =
-                    (*virtual_lines.items.add((*out).virtual_index as usize)).flags;
-            }
+        if let Some(vidx) = resolve_virtual_line_index(
+            (*line).filler_todo,
+            (*line).filler_lines,
+            (*line).virtual_line_count,
+            virtual_lines.size,
+        ) {
+            (*out).virtual_index = vidx;
+            debug_assert!((*out).virtual_index >= 0);
+            (*out).virtual_flags = (*virtual_lines.items.add((*out).virtual_index as usize)).flags;
         }
         if (*out).virtual_index >= 0 && (*out).virtual_flags & LEFTCOL_FLAG != 0 {
             // Virtual lines that use the leftmost column skip normal margins.
@@ -1018,12 +1134,16 @@ pub(super) unsafe fn reovim_winline_margins(
                 background,
                 0,
             );
-            if (((*line).row + 1 - (*line).start_row < column_rows)
-                && ((*status).draw
-                    || attribute(w, ABOVE_NUMBER_HIGHLIGHT) != attribute(w, NUMBER_HIGHLIGHT)
-                    || attribute(w, BELOW_NUMBER_HIGHLIGHT) != attribute(w, NUMBER_HIGHLIGHT)))
-                || (*line).filler_todo > 0
-            {
+            if should_continue_column_rows(ColumnRowsCheck {
+                row: (*line).row,
+                start_row: (*line).start_row,
+                column_rows,
+                draw_status: (*status).draw,
+                above_hl: attribute(w, ABOVE_NUMBER_HIGHLIGHT),
+                below_hl: attribute(w, BELOW_NUMBER_HIGHLIGHT),
+                num_hl: attribute(w, NUMBER_HIGHLIGHT),
+                filler_todo: (*line).filler_todo,
+            }) {
                 (*line).row += 1;
                 if (*line).row == end_row {
                     return 1;
@@ -1197,36 +1317,7 @@ pub(super) unsafe fn kernel_extra(
                 line.extra_attribute = attribute(w, ATTENTION_HIGHLIGHT);
             }
         }
-        if line.extra_count <= 0 {
-            if out.next_count <= 0 {
-                if out.search_attribute == 0 {
-                    out.search_attribute = out.saved_search;
-                    out.saved_search = 0;
-                }
-                if out.area_attribute == 0 && *text_position != 0 {
-                    out.area_attribute = out.saved_area;
-                    out.saved_area = 0;
-                }
-                if out.decoration_attribute == 0 {
-                    out.decoration_attribute = out.saved_decoration;
-                    out.saved_decoration = 0;
-                }
-                if line.extra_for_extmark {
-                    line.reset_extra_attribute = true;
-                    out.next_attribute = -1;
-                }
-                line.extra_for_extmark = false;
-            } else {
-                debug_assert!(line.extra_cell != 0 || line.final_cell != 0);
-                debug_assert!(!line.extra_pointer.is_null());
-                line.extra_cell = 0;
-                line.final_cell = 0;
-                line.extra_count = out.next_count;
-                out.next_count = 0;
-                line.reset_extra_attribute = true;
-                debug_assert!(out.next_attribute >= 0);
-            }
-        }
+        finish_extra_character(line, out, *text_position == 0);
     }
 }
 
@@ -1273,14 +1364,11 @@ pub(super) unsafe fn reovim_winline_diff_prepare(
                         &mut (*out).start,
                         &mut (*out).end,
                     );
-                    (*line).diff_highlight = if (*out).start == 0 {
-                        DIFF_FLAGS[if added { 1 } else { 2 }]
-                    } else {
-                        DIFF_FLAGS[3]
-                    };
+                    (*line).diff_highlight =
+                        select_diff_highlight((*changes).count, (*out).start, added);
                     (*out).index = 0;
                 } else {
-                    (*line).diff_highlight = DIFF_FLAGS[3];
+                    (*line).diff_highlight = select_diff_highlight(0, 0, false);
                     (*out).index = 0;
                 }
             } else {
@@ -1737,3 +1825,86 @@ pub mod eol;
 pub mod prepare;
 
 pub mod controller;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn order_positions_sorts_by_line_col_extra() {
+        let a = Position {
+            line: 5,
+            col: 2,
+            extra: 0,
+        };
+        let b = Position {
+            line: 5,
+            col: 2,
+            extra: 1,
+        };
+        assert_eq!(order_positions(b, a).0.extra, 0);
+        assert_eq!(order_positions(a, b).1.extra, 1);
+    }
+
+    #[test]
+    fn trailing_whitespace_col_strips_spaces_and_tabs() {
+        assert_eq!(trailing_whitespace_col(b"hello \t ", 0), 5);
+        assert_eq!(trailing_whitespace_col(b"hello \t ", 3), 8);
+        assert_eq!(trailing_whitespace_col(b"   \t", 2), 2);
+        assert_eq!(trailing_whitespace_col(b"abc", 0), 3);
+    }
+
+    #[test]
+    fn apply_visual_inversion_handles_cursor_vcol() {
+        assert_eq!(apply_visual_inversion(4, 10, true, 4, -1), (-1, 4));
+        assert_eq!(apply_visual_inversion(2, 10, true, 5, -1), (2, 5));
+        assert_eq!(apply_visual_inversion(10, 10, false, 0, -1), (-1, -1));
+        assert_eq!(apply_visual_inversion(-1, 10, true, 4, 7), (-1, 7));
+    }
+
+    #[test]
+    fn virtual_line_index_and_column_rows_check() {
+        assert_eq!(resolve_virtual_line_index(0, 2, 1, 5), None);
+        assert_eq!(resolve_virtual_line_index(2, 3, 2, 5), Some(4));
+        assert_eq!(resolve_virtual_line_index(1, 3, 2, 5), None);
+
+        assert!(should_continue_column_rows(ColumnRowsCheck {
+            row: 1,
+            start_row: 0,
+            column_rows: 3,
+            draw_status: true,
+            above_hl: 1,
+            below_hl: 1,
+            num_hl: 1,
+            filler_todo: 0,
+        }));
+        assert!(!should_continue_column_rows(ColumnRowsCheck {
+            row: 1,
+            start_row: 0,
+            column_rows: 3,
+            draw_status: false,
+            above_hl: 1,
+            below_hl: 1,
+            num_hl: 1,
+            filler_todo: 0,
+        }));
+        assert!(should_continue_column_rows(ColumnRowsCheck {
+            row: 5,
+            start_row: 0,
+            column_rows: 3,
+            draw_status: false,
+            above_hl: 1,
+            below_hl: 1,
+            num_hl: 1,
+            filler_todo: 1,
+        }));
+    }
+
+    #[test]
+    fn select_diff_highlight_maps_flags() {
+        assert_eq!(select_diff_highlight(1, 0, true), DIFF_FLAGS[1]);
+        assert_eq!(select_diff_highlight(1, 0, false), DIFF_FLAGS[2]);
+        assert_eq!(select_diff_highlight(1, 4, true), DIFF_FLAGS[3]);
+        assert_eq!(select_diff_highlight(0, 0, true), DIFF_FLAGS[3]);
+    }
+}
