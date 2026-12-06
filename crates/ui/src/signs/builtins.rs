@@ -162,7 +162,9 @@ pub unsafe extern "C" fn f_sign_jump(args: *mut Value, ret: *mut Value) {
         (*ret).data.number = sign_jump(id, group, buf) as i64;
     }
 }
-pub(super) unsafe fn sign_place_from_dict(
+/// # Safety
+/// Arguments and host retain Native buffer/sign ownership and iterator validity.
+pub unsafe extern "C" fn sign_place_from_dict(
     mut id_tv: *mut Value,
     mut group_tv: *mut Value,
     mut name_tv: *mut Value,

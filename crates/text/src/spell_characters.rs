@@ -545,7 +545,7 @@ export!(reovim_spell_character_type,character_type,(c:i32)->i32);
 export!(reovim_spell_camel,camel,(s:*mut u8,w:*mut c_void,r:*mut bool)->*mut u8);
 /// # Safety
 /// Flags obey the Native spelling bit layout.
-pub unsafe extern "C" fn reovim_spell_valid_case(word: i32, tree: i32) -> bool {
+pub extern "C" fn reovim_spell_valid_case(word: i32, tree: i32) -> bool {
     valid_case(word, tree)
 }
 export!(reovim_spell_check_window,check_window,(w:*mut c_void)->bool);
@@ -588,7 +588,14 @@ pub fn utf8_contains_codepoint(haystack: &[u8], codepoint: i32) -> bool {
 
 #[cfg(test)]
 mod spell_characters_safe_tests {
-    use super::utf8_contains_codepoint;
+    use super::{reovim_spell_valid_case, utf8_contains_codepoint};
+
+    #[test]
+    fn spell_valid_case_enforces_keepcase_and_allcap_rules() {
+        assert!(reovim_spell_valid_case(0, 0));
+        assert!(reovim_spell_valid_case(0x01, 0x01));
+        assert!(!reovim_spell_valid_case(0, 0x04));
+    }
 
     #[test]
     fn utf8_contains_codepoint_matches_ascii_and_multibyte_chars() {

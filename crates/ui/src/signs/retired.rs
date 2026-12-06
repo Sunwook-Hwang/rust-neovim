@@ -19,11 +19,7 @@ use crate::{
 use core::{ffi::c_void, mem, ptr};
 use reovim_base::SyncCell;
 
-#[allow(non_snake_case)]
-pub(super) unsafe extern "C" fn foldOpenCursor() {
-    // SAFETY: Caller invokes on the main editor thread with valid cursor/fold state.
-    unsafe { crate::fold::retired::entry_foldOpenCursor() }
-}
+pub(super) use crate::fold::retired::entry_foldOpenCursor as foldOpenCursor;
 
 // File-scope state of the retired file.
 /// `static PMap(cstr_t) sign_map = MAP_INIT;`

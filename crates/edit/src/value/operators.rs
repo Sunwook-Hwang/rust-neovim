@@ -297,7 +297,9 @@ fn compute_new_vts_indent(
 /// Return the tabstop width at the index of the variable tabstop array.  If an
 /// index greater than the length of the array is given, the last tabstop width
 /// in the array is returned.
-unsafe fn get_vts(vts_array: *const i32, index: i32) -> i32 {
+/// # Safety
+/// Pointers and host state satisfy the corresponding editor ABI contract.
+pub unsafe extern "C-unwind" fn get_vts(vts_array: *const i32, index: i32) -> i32 {
     // SAFETY: `vts_array` is a `'vartabstop'` array with its length in element 0.
     unsafe {
         let len = (*vts_array).max(0) as usize;
@@ -305,15 +307,12 @@ unsafe fn get_vts(vts_array: *const i32, index: i32) -> i32 {
         vts_at(slice, index)
     }
 }
-/// # Safety
-/// "vts_array" is a 'vartabstop' array with its length in element 0.
-pub unsafe extern "C-unwind" fn reovim_get_vts(vts_array: *const i32, index: i32) -> i32 {
-    // SAFETY: Caller upholds the `'vartabstop'` array contract.
-    unsafe { get_vts(vts_array, index) }
-}
+pub use self::get_vts as reovim_get_vts;
 
 /// Return the sum of all the tabstops through the index-th.
-unsafe fn get_vts_sum(vts_array: *const i32, index: i32) -> i32 {
+/// # Safety
+/// Pointers and host state satisfy the corresponding editor ABI contract.
+pub unsafe extern "C-unwind" fn get_vts_sum(vts_array: *const i32, index: i32) -> i32 {
     // SAFETY: `vts_array` is a `'vartabstop'` array with its length in element 0.
     unsafe {
         let len = (*vts_array).max(0) as usize;
@@ -321,12 +320,7 @@ unsafe fn get_vts_sum(vts_array: *const i32, index: i32) -> i32 {
         vts_sum(slice, index)
     }
 }
-/// # Safety
-/// "vts_array" is a 'vartabstop' array with its length in element 0.
-pub unsafe extern "C-unwind" fn reovim_get_vts_sum(vts_array: *const i32, index: i32) -> i32 {
-    // SAFETY: Caller upholds the `'vartabstop'` array contract.
-    unsafe { get_vts_sum(vts_array, index) }
-}
+pub use self::get_vts_sum as reovim_get_vts_sum;
 
 /// @param left    true if shift is to the left
 /// @param round   true if new indent is to be to a tabstop

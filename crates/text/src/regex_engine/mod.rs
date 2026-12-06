@@ -2614,7 +2614,15 @@ fn arabic_ok(c: i32) -> bool {
 fn arabic_valid(c: i32) -> bool {
     arabic_ok(c) && c != 0x621
 }
-unsafe fn shape(c: i32, compose: *mut i32, prev: i32, prev_compose: i32, next: i32) -> i32 {
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+pub unsafe extern "C" fn shape(
+    c: i32,
+    compose: *mut i32,
+    prev: i32,
+    prev_compose: i32,
+    next: i32,
+) -> i32 {
     if !arabic_ok(c) {
         return c;
     }
@@ -2650,7 +2658,9 @@ unsafe fn shape(c: i32, compose: *mut i32, prev: i32, prev_compose: i32, next: i
     };
     if shaped == 0 { c } else { shaped }
 }
-unsafe fn tabstop_set(var: *mut u8, array: *mut *mut i32) -> bool {
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+pub unsafe extern "C" fn tabstop_set(var: *mut u8, array: *mut *mut i32) -> bool {
     // SAFETY: Caller passes valid option string and output array pointer on the main thread.
     unsafe {
         tabstop_set_with(
@@ -2872,17 +2882,23 @@ unsafe fn vts_slice<'a>(vts: *const i32) -> &'a [i32] {
         }
     }
 }
-unsafe fn tabstop_at(col: i32, ts: i64, vts: *const i32, left: bool) -> i32 {
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+pub unsafe extern "C" fn tabstop_at(col: i32, ts: i64, vts: *const i32, left: bool) -> i32 {
     // SAFETY: caller upholds `vts` tabstop array contract.
     let slice = unsafe { vts_slice(vts) };
     tabstop_at_slice(col, ts, slice, left)
 }
-unsafe fn tabstop_start(col: i32, ts: i32, vts: *mut i32) -> i32 {
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+pub unsafe extern "C" fn tabstop_start(col: i32, ts: i32, vts: *mut i32) -> i32 {
     // SAFETY: caller upholds `vts` tabstop array contract.
     let slice = unsafe { vts_slice(vts) };
     tabstop_start_slice(col, ts, slice)
 }
-unsafe fn tabstop_fromto(
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+pub unsafe extern "C" fn tabstop_fromto(
     start: i32,
     end: i32,
     ts: i32,
@@ -2903,7 +2919,9 @@ unsafe fn tabstop_fromto(
         *spaces = nspaces;
     }
 }
-unsafe fn tabstop_eq(a: *const i32, b: *const i32) -> bool {
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+pub unsafe extern "C" fn tabstop_eq(a: *const i32, b: *const i32) -> bool {
     if a.is_null() != b.is_null() {
         return false;
     }
@@ -2913,7 +2931,9 @@ unsafe fn tabstop_eq(a: *const i32, b: *const i32) -> bool {
     // SAFETY: both `a` and `b` are non-null tabstop arrays with leading count.
     unsafe { vts_slice(a) == vts_slice(b) }
 }
-unsafe fn tabstop_copy(a: *const i32) -> *mut i32 {
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+pub unsafe extern "C" fn tabstop_copy(a: *const i32) -> *mut i32 {
     if a.is_null() {
         return ptr::null_mut();
     }
@@ -2925,7 +2945,9 @@ unsafe fn tabstop_copy(a: *const i32) -> *mut i32 {
         p
     }
 }
-unsafe fn tabstop_count(a: *mut i32) -> i32 {
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+pub unsafe extern "C" fn tabstop_count(a: *mut i32) -> i32 {
     // SAFETY: caller guarantees `a` is null or points to a valid tabstop array.
     unsafe { if a.is_null() { 0 } else { *a } }
 }
@@ -3113,19 +3135,7 @@ pub unsafe extern "C" fn reovim_unref_extmatch(em: *mut ExtMatch) {
     // SAFETY: Caller passes a valid host pointer and satisfies the FFI contract.
     unsafe { unref_extmatch(em) }
 }
-/// # Safety
-/// Pointers and host state follow the original C function contract.
-#[allow(non_snake_case)]
-pub unsafe extern "C" fn reovim_arabic_shape(
-    c: i32,
-    c1p: *mut i32,
-    prev_c: i32,
-    prev_c1: i32,
-    next_c: i32,
-) -> i32 {
-    // SAFETY: Caller passes a valid host pointer and satisfies the FFI contract.
-    unsafe { shape(c, c1p, prev_c, prev_c1, next_c) }
-}
+pub use self::shape as reovim_arabic_shape;
 
 static ARABIC_TABLE: [AChar; 54] = [
     AChar {
@@ -3508,62 +3518,13 @@ static ARABIC_TABLE: [AChar; 54] = [
     },
 ];
 
-/// # Safety
-/// Pointers and host state follow the original C function contract.
-#[allow(non_snake_case)]
-pub unsafe extern "C" fn reovim_tabstop_set(var: *mut u8, array: *mut *mut i32) -> bool {
-    // SAFETY: Caller passes a valid host pointer and satisfies the FFI contract.
-    unsafe { tabstop_set(var, array) }
-}
-/// # Safety
-/// Pointers and host state follow the original C function contract.
-#[allow(non_snake_case)]
-pub unsafe extern "C" fn reovim_tabstop_at(col: i32, ts: i64, vts: *const i32, left: bool) -> i32 {
-    // SAFETY: Caller passes a valid host pointer and satisfies the FFI contract.
-    unsafe { tabstop_at(col, ts, vts, left) }
-}
-/// # Safety
-/// Pointers and host state follow the original C function contract.
-#[allow(non_snake_case)]
-pub unsafe extern "C" fn reovim_tabstop_start(col: i32, ts: i32, vts: *mut i32) -> i32 {
-    // SAFETY: Caller passes a valid host pointer and satisfies the FFI contract.
-    unsafe { tabstop_start(col, ts, vts) }
-}
-/// # Safety
-/// Pointers and host state follow the original C function contract.
-#[allow(non_snake_case)]
-pub unsafe extern "C" fn reovim_tabstop_fromto(
-    start_col: i32,
-    end_col: i32,
-    ts_arg: i32,
-    vts: *const i32,
-    ntabs: *mut i32,
-    nspcs: *mut i32,
-) {
-    // SAFETY: Caller passes valid host and output column pointers.
-    unsafe { tabstop_fromto(start_col, end_col, ts_arg, vts, ntabs, nspcs) }
-}
-/// # Safety
-/// Pointers and host state follow the original C function contract.
-#[allow(non_snake_case)]
-pub unsafe extern "C" fn reovim_tabstop_eq(ts1: *const i32, ts2: *const i32) -> bool {
-    // SAFETY: Caller passes a valid host pointer and satisfies the FFI contract.
-    unsafe { tabstop_eq(ts1, ts2) }
-}
-/// # Safety
-/// Pointers and host state follow the original C function contract.
-#[allow(non_snake_case)]
-pub unsafe extern "C" fn reovim_tabstop_copy(oldts: *const i32) -> *mut i32 {
-    // SAFETY: Caller passes a valid host pointer and satisfies the FFI contract.
-    unsafe { tabstop_copy(oldts) }
-}
-/// # Safety
-/// Pointers and host state follow the original C function contract.
-#[allow(non_snake_case)]
-pub unsafe extern "C" fn reovim_tabstop_count(ts: *mut i32) -> i32 {
-    // SAFETY: Caller passes a valid host pointer and satisfies the FFI contract.
-    unsafe { tabstop_count(ts) }
-}
+pub use self::tabstop_at as reovim_tabstop_at;
+pub use self::tabstop_copy as reovim_tabstop_copy;
+pub use self::tabstop_count as reovim_tabstop_count;
+pub use self::tabstop_eq as reovim_tabstop_eq;
+pub use self::tabstop_fromto as reovim_tabstop_fromto;
+pub use self::tabstop_set as reovim_tabstop_set;
+pub use self::tabstop_start as reovim_tabstop_start;
 /// # Safety
 /// Pointers and host state follow the original C function contract.
 #[allow(non_snake_case)]

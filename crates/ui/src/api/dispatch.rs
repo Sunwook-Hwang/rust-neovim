@@ -3,7 +3,9 @@ use super::helpers;
 use crate::decoration::ApiError as Error;
 use crate::event::unpacker::Handler;
 use core::ptr;
-pub unsafe fn lookup(name: *const u8, n: usize, err: *mut Error) -> Handler {
+/// # Safety
+/// Pointers and host state satisfy the corresponding editor ABI contract.
+pub unsafe extern "C" fn lookup(name: *const u8, n: usize, err: *mut Error) -> Handler {
     unsafe {
         let positions = &super::dispatch_retired::REOVIM_API_METHOD_POSITIONS;
         let ranges = &super::dispatch_retired::REOVIM_API_METHOD_RANGES;
@@ -42,16 +44,7 @@ pub unsafe fn lookup(name: *const u8, n: usize, err: *mut Error) -> Handler {
         }
     }
 }
+pub use self::lookup as reovim_api_dispatch_native;
 /// # Safety
 /// Host metadata and name/error pointers follow Native dispatch contracts.
 pub use lookup as reovim_api_msgpack_rpc_get_handler_for;
-/// # Safety
-/// Same name/error ABI as the public Native dispatcher.
-pub unsafe extern "C" fn reovim_api_dispatch_native(
-    name: *const u8,
-    n: usize,
-    err: *mut Error,
-) -> Handler {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { lookup(name, n, err) }
-}

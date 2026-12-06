@@ -115,7 +115,9 @@ unsafe fn choose(sug: &SugInfo, msg_scroll_save: i32, verbose_level: i32) -> i32
 
 /// "z=": find the badly spelled word under or after the cursor, ask the user for a
 /// replacement (or take suggestion `count`) and make it.
-unsafe fn suggest(count: i32) {
+/// # Safety
+/// Live editor state satisfies the `z=` command contract.
+pub unsafe extern "C-unwind" fn suggest(count: i32) {
     // SAFETY: live editor state satisfies the `z=` command contract.
     unsafe {
         let cursor = || (*curwin_ptr()).cast::<u8>().add(OFF_W_CURSOR).cast::<Pos>();
@@ -264,9 +266,4 @@ unsafe fn suggest(count: i32) {
     }
 }
 
-/// # Safety
-/// Live editor state satisfies the `z=` command contract.
-pub unsafe extern "C-unwind" fn reovim_spell_sugcommand(count: i32) {
-    // SAFETY: caller upholds `suggest`'s live editor contract.
-    unsafe { suggest(count) }
-}
+pub use self::suggest as reovim_spell_sugcommand;

@@ -91,7 +91,7 @@ pub(super) fn host_describe_namespace() -> unsafe extern "C" fn(i32, *const u8) 
     describe
 }
 #[inline(always)]
-pub(super) fn host_fold_open() -> unsafe extern "C" fn() {
+pub(super) fn host_fold_open() -> unsafe extern "C-unwind" fn() {
     retired::foldOpenCursor
 }
 #[inline(always)]
@@ -374,7 +374,9 @@ pub unsafe extern "C" fn init_sign_text(
         1
     }
 }
-unsafe fn sign_define_by_name(
+/// # Safety
+/// Arguments and host retain Native buffer/sign ownership and iterator validity.
+pub unsafe extern "C" fn sign_define_by_name(
     name: *const u8,
     icon: *const u8,
     text: *mut u8,
@@ -674,7 +676,9 @@ unsafe fn mark_decor(mark: crate::marktree::Key) -> crate::decoration::InlineDec
 fn is_sign(mark: crate::marktree::Key) -> bool {
     mark.flags & ((1 << 10) | (1 << 9)) != 0
 }
-unsafe fn buf_set_sign(
+/// # Safety
+/// Arguments and host retain Native buffer/sign ownership and iterator validity.
+pub unsafe extern "C" fn buf_set_sign(
     buffer: *mut c_void,
     id: *mut u32,
     group: *const u8,
@@ -756,7 +760,9 @@ unsafe fn buf_set_sign(
         );
     }
 }
-unsafe fn buf_mod_sign(
+/// # Safety
+/// Arguments and host retain Native buffer/sign ownership and iterator validity.
+pub unsafe extern "C" fn buf_mod_sign(
     buffer: *mut c_void,
     id: *mut u32,
     group: *const u8,
@@ -894,7 +900,9 @@ pub unsafe extern "C" fn buf_delete_signs(
         1
     }
 }
-unsafe fn sign_place(
+/// # Safety
+/// Arguments and host retain Native buffer/sign ownership and iterator validity.
+pub unsafe extern "C" fn sign_place(
     id: *mut u32,
     group: *const u8,
     name: *const u8,
@@ -1045,7 +1053,9 @@ pub unsafe extern "C" fn get_buffer_signs(buffer: *mut c_void) -> *mut List {
         list
     }
 }
-unsafe fn sign_get_placed_in_buf(
+/// # Safety
+/// Arguments and host retain Native buffer/sign ownership and iterator validity.
+pub unsafe extern "C" fn sign_get_placed_in_buf(
     buffer: *mut c_void,
     line: i32,
     id: i32,
@@ -1122,7 +1132,9 @@ unsafe fn sign_get_placed_in_buf(
         }
     }
 }
-unsafe fn sign_get_placed(
+/// # Safety
+/// Arguments and host retain Native buffer/sign ownership and iterator validity.
+pub unsafe extern "C" fn sign_get_placed(
     buffer: *mut c_void,
     line: i32,
     id: i32,

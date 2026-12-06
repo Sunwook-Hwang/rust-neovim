@@ -185,7 +185,9 @@ pub unsafe extern "C" fn sign_define_cmd(name: *const u8, mut line: *mut u8) {
         );
     }
 }
-pub(super) unsafe fn sign_place_cmd(
+/// # Safety
+/// Arguments and host retain Native buffer/sign ownership and iterator validity.
+pub unsafe extern "C" fn sign_place_cmd(
     buffer: *mut c_void,
     line: i32,
     name: *const u8,
@@ -211,7 +213,9 @@ pub(super) unsafe fn sign_place_cmd(
         }
     }
 }
-pub(super) unsafe fn sign_unplace_cmd(
+/// # Safety
+/// Arguments and host retain Native buffer/sign ownership and iterator validity.
+pub unsafe extern "C" fn sign_unplace_cmd(
     mut buffer: *mut c_void,
     mut line: i32,
     name: *const u8,
@@ -240,7 +244,9 @@ pub(super) unsafe fn sign_unplace_cmd(
         }
     }
 }
-pub(super) unsafe fn sign_jump_cmd(
+/// # Safety
+/// Arguments and host retain Native buffer/sign ownership and iterator validity.
+pub unsafe extern "C" fn sign_jump_cmd(
     buffer: *mut c_void,
     line: i32,
     name: *const u8,
@@ -259,7 +265,9 @@ pub(super) unsafe fn sign_jump_cmd(
         sign_jump(id, group, buffer);
     }
 }
-pub(super) unsafe fn parse_sign_cmd_args(
+/// # Safety
+/// Arguments and host retain Native buffer/sign ownership and iterator validity.
+pub unsafe extern "C" fn parse_sign_cmd_args(
     cmd: i32,
     mut arg: *mut u8,
     name: *mut *mut u8,

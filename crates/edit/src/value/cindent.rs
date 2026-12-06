@@ -297,7 +297,9 @@ fn skip_string_offset(bytes: &[u8]) -> isize {
 
 /// Skip to the end of a "string" and a 'c' character.
 /// If there is no string or character, return argument unmodified.
-unsafe fn skip_string(p: *const u8) -> *const u8 {
+/// # Safety
+/// Pointers and host state satisfy the corresponding editor ABI contract.
+pub unsafe extern "C-unwind" fn skip_string(p: *const u8) -> *const u8 {
     // SAFETY: `p` is a valid NUL-terminated string; `skip_string_offset` stays within
     // `[-1, len)` matching the original C backup-from-NUL contract.
     unsafe {
@@ -305,12 +307,7 @@ unsafe fn skip_string(p: *const u8) -> *const u8 {
         p.offset(skip_string_offset(bytes))
     }
 }
-/// # Safety
-/// "p" is a NUL-terminated line.
-pub unsafe extern "C-unwind" fn reovim_skip_string(p: *const u8) -> *const u8 {
-    // SAFETY: caller upholds the NUL-terminated line contract.
-    unsafe { skip_string(p) }
-}
+pub use self::skip_string as reovim_skip_string;
 
 fn is_pos_in_string_bytes(bytes: &[u8], col: i32) -> bool {
     let mut pos = 0usize;
@@ -322,19 +319,16 @@ fn is_pos_in_string_bytes(bytes: &[u8], col: i32) -> bool {
 }
 
 /// Whether column "col" of "line" is inside a C string.
-unsafe fn is_pos_in_string(line: *const u8, col: i32) -> i32 {
+/// # Safety
+/// Pointers and host state satisfy the corresponding editor ABI contract.
+pub unsafe extern "C-unwind" fn is_pos_in_string(line: *const u8, col: i32) -> i32 {
     // SAFETY: `line` is a valid NUL-terminated line.
     unsafe {
         let bytes = core::ffi::CStr::from_ptr(line.cast()).to_bytes();
         i32::from(is_pos_in_string_bytes(bytes, col))
     }
 }
-/// # Safety
-/// "line" is a NUL-terminated line.
-pub unsafe extern "C-unwind" fn reovim_is_pos_in_string(line: *const u8, col: i32) -> i32 {
-    // SAFETY: caller upholds the NUL-terminated line contract.
-    unsafe { is_pos_in_string(line, col) }
-}
+pub use self::is_pos_in_string as reovim_is_pos_in_string;
 
 /// Check that "line" starts with a word from 'cinwords'.
 unsafe fn cin_is_cinword(line: *const u8) -> bool {
@@ -444,38 +438,32 @@ fn is_c_comment_start(bytes: &[u8]) -> bool {
 }
 
 /// Recognize the start of a C or C++ comment.
-unsafe fn cin_iscomment(p: *const u8) -> i32 {
+/// # Safety
+/// Pointers and host state satisfy the corresponding editor ABI contract.
+pub unsafe extern "C-unwind" fn cin_iscomment(p: *const u8) -> i32 {
     // SAFETY: `p` is a valid NUL-terminated string.
     unsafe {
         let bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
         i32::from(is_c_comment_start(bytes))
     }
 }
-/// # Safety
-/// "p" is a NUL-terminated string.
-pub unsafe extern "C-unwind" fn reovim_cin_iscomment(p: *const u8) -> i32 {
-    // SAFETY: caller upholds the NUL-terminated string contract.
-    unsafe { cin_iscomment(p) }
-}
+pub use self::cin_iscomment as reovim_cin_iscomment;
 
 fn is_line_comment_start(bytes: &[u8]) -> bool {
     bytes.starts_with(b"//")
 }
 
 /// Recognize the start of a "//" comment.
-unsafe fn cin_islinecomment(p: *const u8) -> i32 {
+/// # Safety
+/// Pointers and host state satisfy the corresponding editor ABI contract.
+pub unsafe extern "C-unwind" fn cin_islinecomment(p: *const u8) -> i32 {
     // SAFETY: `p` is a valid NUL-terminated string.
     unsafe {
         let bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
         i32::from(is_line_comment_start(bytes))
     }
 }
-/// # Safety
-/// "p" is a NUL-terminated string.
-pub unsafe extern "C-unwind" fn reovim_cin_islinecomment(p: *const u8) -> i32 {
-    // SAFETY: caller upholds the NUL-terminated string contract.
-    unsafe { cin_islinecomment(p) }
-}
+pub use self::cin_islinecomment as reovim_cin_islinecomment;
 
 /// Check previous lines for a "//" line comment, skipping over blank lines.
 unsafe fn find_line_comment() -> *mut Position {
@@ -1156,16 +1144,13 @@ unsafe fn cin_get_equal_amount(lnum: i32) -> i32 {
 }
 
 /// Recognize a preprocessor statement: Any line that starts with '#'.
-unsafe fn cin_ispreproc(s: *const u8) -> i32 {
+/// # Safety
+/// Pointers and host state satisfy the corresponding editor ABI contract.
+pub unsafe extern "C-unwind" fn cin_ispreproc(s: *const u8) -> i32 {
     // SAFETY: `s` is a valid NUL-terminated line.
     unsafe { i32::from(cin_ispreproc_bytes(cstr_bytes(s))) }
 }
-/// # Safety
-/// "s" is a NUL-terminated line.
-pub unsafe extern "C-unwind" fn reovim_cin_ispreproc(s: *const u8) -> i32 {
-    // SAFETY: Caller upholds the NUL-terminated line contract.
-    unsafe { cin_ispreproc(s) }
-}
+pub use self::cin_ispreproc as reovim_cin_ispreproc;
 
 /// Return true if line "*pp" at "*lnump" is a preprocessor statement or a
 /// continuation line of a preprocessor statement.  Decrease "*lnump" to the
