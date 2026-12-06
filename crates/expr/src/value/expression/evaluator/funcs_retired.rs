@@ -739,6 +739,7 @@ macro_rules! builtin_wrappers_no_host {
         $(
             /// # Safety
             /// Builtin contract: `args` and `ret` are valid typval arrays.
+            #[unsafe(no_mangle)]
             pub unsafe extern "C" fn $c_name(args: *mut Value, ret: *mut Value, _: Data) {
                 unsafe { $reovim(args, ret) }
             }
