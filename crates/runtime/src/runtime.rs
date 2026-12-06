@@ -1,11 +1,11 @@
 //! Vimscript sourcing and function frames share the editor execution stack.
-mod autoload;
+pub(crate) mod autoload;
 pub use autoload::{reovim_autoload_name, reovim_free_autoload_scriptnames};
 mod build;
 pub mod cache;
 pub mod commands;
-mod complete;
-mod defaults;
+pub(crate) mod complete;
+pub(crate) mod defaults;
 pub(crate) mod engine;
 pub mod lines;
 pub(crate) mod reader;
@@ -15,12 +15,12 @@ pub use defaults::reovim_get_lib_dir;
 mod insert;
 pub mod named;
 pub mod pack;
-mod script_info;
-mod scripts;
+pub(crate) mod script_info;
+pub(crate) mod scripts;
 pub use scripts::reovim_free_scriptnames;
 pub mod retired;
-mod search;
-mod source;
+pub(crate) mod search;
+pub(crate) mod source;
 use crate::{
     allocation::{xmemdupz, xstrdup},
     garray::ga_grow,
@@ -54,24 +54,9 @@ const NAMEBUFF: *mut u8 = (&raw mut crate::startup::globals_retired::NameBuff).c
 const P_ENC: *const *mut u8 = (&raw const crate::startup::globals_retired::p_enc).cast();
 /// `&cmdmod`
 const CMDMOD: *const [u64; 16] = (&raw const crate::startup::globals_retired::cmdmod).cast();
-unsafe fn add_win_cmd_modifiers(
-    buf: *mut u8,
-    cmod: *const core::ffi::c_void,
-    multi_mods: *mut bool,
-) -> usize {
-    unsafe {
-        crate::completion::user_context::usercmd_retired::add_win_cmd_modifiers(
-            buf,
-            cmod.cast(),
-            multi_mods,
-        )
-    }
-}
-unsafe fn time_msg(mesg: *const u8, start: *const c_void) {
-    unsafe { crate::upcalls_features::reovim_upcall_feat_prof_time_msg(mesg, start) }
-}
 
 unsafe fn push(kind: i32, name: *mut u8, line: i32, reserve: i32) -> *mut StackEntry {
+    // SAFETY: Main-thread mutation of global `exestack`.
     unsafe {
         ga_grow(&raw mut exestack, reserve);
         let slot = exestack
@@ -88,19 +73,18 @@ unsafe fn push(kind: i32, name: *mut u8, line: i32, reserve: i32) -> *mut StackE
         slot
     }
 }
-unsafe extern "C" fn reovim_estack_init() {
+pub(crate) unsafe fn reovim_estack_init() {
+    // SAFETY: Main-thread initialization of global `exestack`.
     unsafe {
         push(0, ptr::null_mut(), 0, 10);
     }
 }
-pub unsafe extern "C" fn reovim_estack_push(
-    kind: i32,
-    name: *mut u8,
-    line: i32,
-) -> *mut StackEntry {
+pub(crate) unsafe fn reovim_estack_push(kind: i32, name: *mut u8, line: i32) -> *mut StackEntry {
+    // SAFETY: Main-thread push onto global `exestack`.
     unsafe { push(kind, name, line, 1) }
 }
-unsafe extern "C" fn reovim_estack_push_ufunc(function: *mut c_void, line: i32) {
+pub(crate) unsafe fn reovim_estack_push_ufunc(function: *mut c_void, line: i32) {
+    // SAFETY: `function` points to a valid `ufunc_T` on the main thread.
     unsafe {
         let h = retired::stack_fields();
         let expanded = load::<*mut u8>(function, h.expanded);
@@ -117,7 +101,8 @@ unsafe extern "C" fn reovim_estack_push_ufunc(function: *mut c_void, line: i32) 
         (*entry).info = function;
     }
 }
-pub unsafe extern "C" fn reovim_estack_pop() {
+pub(crate) unsafe fn reovim_estack_pop() {
+    // SAFETY: Main-thread pop from global `exestack`.
     unsafe {
         if exestack.len > 1 {
             exestack.len -= 1;
@@ -139,7 +124,8 @@ unsafe fn context(entry: StackEntry) -> ScriptContext {
     }
 }
 
-unsafe extern "C" fn reovim_estack_sfile(which: i32) -> *mut u8 {
+pub(crate) unsafe fn reovim_estack_sfile(which: i32) -> *mut u8 {
+    // SAFETY: `exestack` is initialized with at least one entry on the main thread.
     unsafe {
         let entries =
             core::slice::from_raw_parts(exestack.data.cast::<StackEntry>(), exestack.len as usize);
@@ -204,13 +190,14 @@ unsafe extern "C" fn reovim_estack_sfile(which: i32) -> *mut u8 {
     }
 }
 
-unsafe extern "C" fn reovim_stacktrace_push_item(
+unsafe fn reovim_stacktrace_push_item(
     list: *mut List,
     function: *mut c_void,
     event: *const u8,
     line: i32,
     file: *const u8,
 ) {
+    // SAFETY: `list` is a valid `List`, and non-null `function`/`event`/`file` pointers are valid.
     unsafe {
         let d = value::reovim_tv_dict_alloc_lock(2);
         if !function.is_null() {
@@ -237,7 +224,8 @@ unsafe extern "C" fn reovim_stacktrace_push_item(
     }
 }
 
-unsafe extern "C" fn reovim_stacktrace_create() -> *mut List {
+pub(crate) unsafe fn reovim_stacktrace_create() -> *mut List {
+    // SAFETY: `exestack` is valid on the main thread.
     unsafe {
         let list = value::reovim_tv_list_alloc(exestack.len as isize);
         let mut idx = 0;
@@ -272,20 +260,9 @@ unsafe extern "C" fn reovim_stacktrace_create() -> *mut List {
         list
     }
 }
-unsafe extern "C" fn reovim_f_getstacktrace(result: *mut Value) {
+unsafe fn reovim_f_getstacktrace(result: *mut Value) {
+    // SAFETY: `result` points to a valid output `Value`.
     unsafe {
         value::headers::reovim_header_list_result(result, reovim_stacktrace_create());
     }
-}
-
-pub unsafe fn estack_init() {
-    unsafe { reovim_estack_init() }
-}
-
-pub unsafe fn estack_pop() {
-    unsafe { reovim_estack_pop() }
-}
-
-pub unsafe fn estack_push(kind: i32, name: *mut u8, line: i32) -> *mut StackEntry {
-    unsafe { reovim_estack_push(kind, name, line) }
 }

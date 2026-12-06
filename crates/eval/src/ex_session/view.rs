@@ -17,14 +17,12 @@ pub(super) unsafe fn read<T: Copy>(object: *const c_void, index: usize) -> T {
     unsafe { address(object, index).cast::<T>().read() }
 }
 pub(super) unsafe fn address(object: *const c_void, index: usize) -> *const u8 {
+    // SAFETY: Caller guarantees `object` is live and `reovim_view_offsets[index]` is in-bounds.
     unsafe {
         object
             .cast::<u8>()
             .add(super::retired::reovim_view_offsets[index])
     }
-}
-pub(super) unsafe fn buffer(window: *const c_void) -> *const c_void {
-    unsafe { field(window, 8) }
 }
 unsafe fn editable_buffer(buffer: *const c_void) -> bool {
     unsafe {
@@ -47,6 +45,7 @@ pub unsafe extern "C-unwind" fn reovim_put_view(
     flags: *const u32,
     current_argument: i32,
 ) -> i32 {
+    // SAFETY: Caller guarantees window, tab, FILE, and option pointers are live and valid.
     unsafe {
         let ssop_ptr = super::retired::ssop_flags_ptr();
         let view_flags = (&raw const crate::startup::globals_retired::vop_flags).cast::<u32>();
@@ -92,9 +91,9 @@ pub unsafe extern "C-unwind" fn reovim_put_view(
             did_next = true;
         }
         if add_edit && (!did_next || read::<i32>(window, 5) != 0) {
-            let escaped =
-                reovim_ses_escape_fname(reovim_ses_get_fname(buffer(window), flags), flags);
-            if field::<bool>(buffer(window), 16) {
+            let win_buf = field::<*const c_void>(window, 8);
+            let escaped = reovim_ses_escape_fname(reovim_ses_get_fname(win_buf, flags), flags);
+            if field::<bool>(win_buf, 16) {
                 let mut tag = c"".as_ptr().cast::<u8>();
                 let index = read::<i32>(window, 6);
                 if index > 0 && index <= read::<i32>(window, 7) {
@@ -112,9 +111,7 @@ pub unsafe extern "C-unwind" fn reovim_put_view(
                     alloc_free(escaped.cast());
                     return 0;
                 }
-            } else if !read::<*const u8>(buffer(window), 10).is_null()
-                && editable_buffer(buffer(window))
-            {
+            } else if !read::<*const u8>(win_buf, 10).is_null() && editable_buffer(win_buf) {
                 if fprintf(file,c"if bufexists(fnamemodify(\"%s\", \":p\")) | buffer %s | else | edit %s | endif\nif &buftype ==# 'terminal'\n  silent file %s\nendif\n".as_ptr().cast(),escaped,escaped,escaped,escaped)<0 {
                     alloc_free(escaped.cast());return 0;
                 }
@@ -123,7 +120,7 @@ pub unsafe extern "C-unwind" fn reovim_put_view(
                 if reovim_put_line(file, c"enew".as_ptr().cast()) == 0 {
                     return 0;
                 }
-                if !read::<*const u8>(buffer(window), 10).is_null()
+                if !read::<*const u8>(win_buf, 10).is_null()
                     && fprintf(file, c"file %s\n".as_ptr().cast(), escaped) < 0
                 {
                     alloc_free(escaped.cast());
@@ -134,35 +131,38 @@ pub unsafe extern "C-unwind" fn reovim_put_view(
             alloc_free(escaped.cast());
         }
         if read::<i32>(window, 11) != 0 {
-            let alternate = super::retired::reovim_view_find_buffer(read(window, 11));
+            let alternate = super::retired::buflist_findnr(read(window, 11))
+                .cast_const()
+                .cast::<c_void>();
             if flags == ssop_ptr
                 && !alternate.is_null()
                 && !field::<*const u8>(alternate, 14).is_null()
                 && *field::<*const u8>(alternate, 14) != 0
                 && read::<i32>(alternate, 12) != 0
-                && !(*field::<*const u8>(alternate, 17) == b't'
-                    && super::retired::ssop_flags() & 65536 == 0)
+                && !(*field::<*const u8>(alternate, 17) == b't' && *ssop_ptr & 65536 == 0)
                 && (fputs(c"balt ".as_ptr().cast(), file) < 0
                     || reovim_ses_fname(file, alternate, flags, true) == 0)
             {
                 return 0;
             }
         }
-        if *flags & 48 != 0 && super::retired::reovim_view_mappings(file, buffer(window)) == 0 {
+        if *flags & 48 != 0
+            && super::retired::makemap(file, field::<*const c_void>(window, 8).cast_mut()) == 0
+        {
             return 0;
         }
         let saved = *current_window;
         let result = if *flags & (48 | 8192) != 0 {
             *current_window = window;
-            *current_buffer = buffer(*current_window).cast_mut();
+            *current_buffer = field::<*const c_void>(*current_window, 8).cast_mut();
             let result = if *flags & 48 != 0 {
-                super::retired::reovim_view_options(
+                crate::options::reovim_makeset(
                     file,
                     2,
-                    flags == view_flags || *flags & 32 == 0,
+                    i32::from(flags == view_flags || *flags & 32 == 0),
                 )
             } else {
-                super::retired::reovim_view_fold_options(file)
+                crate::options::reovim_makefoldset(file)
             };
             *current_window = saved;
             result
@@ -171,14 +171,15 @@ pub unsafe extern "C-unwind" fn reovim_put_view(
             1
         };
         // Preserve the original curbuf normalization even without an option service.
-        *current_buffer = buffer(*current_window).cast_mut();
+        *current_buffer = field::<*const c_void>(*current_window, 8).cast_mut();
         if result == 0 {
             return 0;
         }
+        let win_buf = field::<*const c_void>(window, 8);
         if *flags & 8192 != 0
-            && !read::<*const u8>(buffer(window), 10).is_null()
-            && (*field::<*const u8>(buffer(window), 17) == 0 || field::<bool>(buffer(window), 16))
-            && super::retired::reovim_view_folds(file, window) == 0
+            && !read::<*const u8>(win_buf, 10).is_null()
+            && (*field::<*const u8>(win_buf, 17) == 0 || field::<bool>(win_buf, 16))
+            && super::retired::put_folds(file, window) == 0
         {
             return 0;
         }

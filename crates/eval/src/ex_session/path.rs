@@ -52,8 +52,9 @@ pub unsafe extern "C-unwind" fn reovim_ses_escape_fname(
     name: *const u8,
     _flags: *const u32,
 ) -> *mut u8 {
+    // SAFETY: Caller guarantees `name` is NUL-terminated and host services are live.
     unsafe {
-        let home = super::retired::reovim_session_home(name);
+        let home = super::retired::home_replace_save_c(ptr::null(), name);
         let mut p = home;
         while *p != 0 {
             if *p == b'\\' {
@@ -114,6 +115,7 @@ pub unsafe extern "C-unwind" fn reovim_ses_arglist(
     full: bool,
     flags: *const u32,
 ) -> i32 {
+    // SAFETY: Caller guarantees `array` and `file` obey `ses_arglist`'s contract.
     unsafe {
         let mut buffer = ptr::null_mut::<u8>();
         if fprintf(
@@ -128,11 +130,11 @@ pub unsafe extern "C-unwind" fn reovim_ses_arglist(
         let mut index = 0;
         while index < (*array).len {
             let entry = (*array).data.add(index as usize * AENTRY_SIZE).cast();
-            let mut name = super::retired::reovim_session_entry(entry);
+            let mut name = super::retired::alist_name(entry);
             if !name.is_null() {
                 if full {
                     buffer = reovim_xmalloc(MAXPATHL).cast();
-                    super::retired::reovim_session_full_name(name, buffer, MAXPATHL, false);
+                    super::retired::vim_FullName(name, buffer, MAXPATHL, false);
                     name = buffer;
                 }
                 let escaped = reovim_ses_escape_fname(name, flags);
@@ -150,51 +152,47 @@ pub unsafe extern "C-unwind" fn reovim_ses_arglist(
     }
 }
 // Platform metadata is immutable, so Unix separator checks can be selected
-// outside both loops. The slice contains initialized filename bytes only.
-unsafe fn encode_view_name<const UNIX: bool>(
-    name: &[u8],
-    mut output: *mut u8,
-    flags: u32,
-) -> *mut u8 {
-    unsafe {
-        for &byte in name {
-            if byte == b'=' {
-                *output = b'=';
-                *output.add(1) = b'=';
-                output = output.add(2);
-            } else if if UNIX {
-                byte == b'/'
+// outside both loops. Writes the encoded view name into `output` and returns bytes written.
+fn encode_view_name<const UNIX: bool>(name: &[u8], output: &mut [u8], flags: u32) -> usize {
+    let mut written = 0;
+    for &byte in name {
+        if byte == b'=' {
+            output[written] = b'=';
+            output[written + 1] = b'=';
+            written += 2;
+        } else if if UNIX {
+            byte == b'/'
+        } else {
+            crate::paths::reovim_path_separator(i32::from(byte), flags, false)
+        } {
+            output[written] = b'=';
+            output[written + 1] = if !UNIX && flags & 2 != 0 && byte == b':' {
+                b'-'
             } else {
-                crate::paths::reovim_path_separator(i32::from(byte), flags, false)
-            } {
-                *output = b'=';
-                *output.add(1) = if !UNIX && flags & 2 != 0 && byte == b':' {
-                    b'-'
-                } else {
-                    b'+'
-                };
-                output = output.add(2);
-            } else {
-                *output = byte;
-                output = output.add(1);
-            }
+                b'+'
+            };
+            written += 2;
+        } else {
+            output[written] = byte;
+            written += 1;
         }
-        output
     }
+    written
 }
 /// # Safety
 /// Current buffer name/viewdir are valid Native storage and callbacks preserve
 /// the source/target lifetimes used by get_view_file.
 pub unsafe extern "C-unwind" fn reovim_get_view_file(character: u8) -> *mut u8 {
+    // SAFETY: Caller guarantees current buffer and `p_vdir` are live Native state.
     unsafe {
         let current_buffer =
             *(&raw const crate::startup::globals_retired::curbuf).cast::<*const c_void>();
         let full = buffer_name(current_buffer, 1);
         if full.is_null() {
-            super::retired::reovim_session_path_error(0, ptr::null());
+            let _ = super::retired::emsg(c"E32: No file name".as_ptr().cast());
             return ptr::null_mut();
         }
-        let home = super::retired::reovim_session_home(full);
+        let home = super::retired::home_replace_save_c(ptr::null(), full);
         let name = bytes(home);
         let flags = PATH_FLAGS;
         let unix = flags & 1 != 0;
@@ -225,12 +223,14 @@ pub unsafe extern "C-unwind" fn reovim_get_view_file(character: u8) -> *mut u8 {
                 PATH_FLAGS,
             ) == 0;
         let added = super::retired::add_pathsep(result) && needs_separator;
-        let mut output = result.add(dir_length + usize::from(added));
-        output = if unix {
-            encode_view_name::<true>(name, output, flags)
+        let output_start = result.add(dir_length + usize::from(added));
+        let encoded_buf = core::slice::from_raw_parts_mut(output_start, name_length + extra);
+        let written = if unix {
+            encode_view_name::<true>(name, encoded_buf, flags)
         } else {
-            encode_view_name::<false>(name, output, flags)
+            encode_view_name::<false>(name, encoded_buf, flags)
         };
+        let output = output_start.add(written);
         *output = b'=';
         *output.add(1) = character;
         ptr::copy_nonoverlapping(c".vim".as_ptr().cast::<u8>(), output.add(2), 5);
@@ -241,13 +241,17 @@ pub unsafe extern "C-unwind" fn reovim_get_view_file(character: u8) -> *mut u8 {
 /// # Safety
 /// View character and Native source/error services follow ex_loadview's contract.
 pub unsafe extern "C-unwind" fn reovim_ex_loadview(character: u8) {
+    // SAFETY: Caller guarantees editor source/error services are initialized.
     unsafe {
         let name = reovim_get_view_file(character);
         if name.is_null() {
             return;
         }
-        if super::retired::reovim_session_source(name) == 0 {
-            super::retired::reovim_session_path_error(1, name);
+        if super::retired::do_source(name, false, super::retired::DOSO_NONE, ptr::null_mut()) == 0 {
+            let _ = crate::message::semsg_fmt(
+                c"E484: Can't open file %s".as_ptr().cast(),
+                &[crate::message::FormatArg::Str(name)],
+            );
         }
         reovim_base::allocation::ops::free(name.cast());
     }

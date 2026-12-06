@@ -35,7 +35,7 @@ enum Error {
 #[cfg(unix)]
 use crate::ffi::libc_ext::{getgid, getuid};
 fn message(e: Error) -> *const c_char {
-    unsafe { retired::write_message(e as i32) }
+    retired::write_message(e as i32)
 }
 unsafe fn publish(writer: *mut File, temp: *const u8, file: *const u8, status: i32) -> bool {
     unsafe {

@@ -18,7 +18,8 @@ use core::ptr;
 
 use crate::ffi::libc_ext::snprintf;
 
-pub unsafe extern "C" fn reovim_runtime_inspect(arena: *mut Arena) -> Array {
+pub unsafe fn reovim_runtime_inspect(arena: *mut Arena) -> Array {
+    // SAFETY: Main-thread read of the cached runtime search path into `arena`.
     unsafe {
         let path = *super::retired::cache_host().main;
         let mut result = arena_array(arena, path.size);
@@ -42,7 +43,7 @@ pub unsafe extern "C" fn reovim_runtime_inspect(arena: *mut Arena) -> Array {
     }
 }
 
-unsafe extern "C" fn reovim_runtime_get_named_common(
+unsafe fn reovim_runtime_get_named_common(
     lua: bool,
     patterns: Array,
     all: bool,
@@ -51,6 +52,7 @@ unsafe extern "C" fn reovim_runtime_get_named_common(
     limit: usize,
     arena: *mut Arena,
 ) -> Array {
+    // SAFETY: `path` and `patterns` hold valid items, `buf` has `limit` bytes, and `arena` is null or valid.
     unsafe {
         let mut found = arena_array(arena, path.size * patterns.size);
         for i in 0..path.size {
@@ -86,12 +88,13 @@ unsafe extern "C" fn reovim_runtime_get_named_common(
     }
 }
 
-pub unsafe extern "C" fn reovim_runtime_get_named(
+pub unsafe fn reovim_runtime_get_named(
     lua: bool,
     patterns: Array,
     all: bool,
     arena: *mut Arena,
 ) -> Array {
+    // SAFETY: Main-thread lookup over the cached runtime search path.
     unsafe {
         let mut reference = 0;
         let path = reovim_runtime_search_path_get_cached(&mut reference);
@@ -110,11 +113,8 @@ pub unsafe extern "C" fn reovim_runtime_get_named(
     }
 }
 
-pub unsafe extern "C" fn reovim_runtime_get_named_thread(
-    lua: bool,
-    patterns: Array,
-    all: bool,
-) -> Array {
+pub unsafe fn reovim_runtime_get_named_thread(lua: bool, patterns: Array, all: bool) -> Array {
+    // SAFETY: Thread-safe lookup over `cache.thread` protected by `cache.mutex`.
     unsafe {
         let cache = super::retired::cache_host();
         let mut scratch = vec![0; path_limit()];

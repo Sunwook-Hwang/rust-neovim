@@ -26,13 +26,15 @@ pub(super) struct Cache {
     pub(super) mutex: *mut c_void,
 }
 use crate::runtime_rs::uv::os;
-pub(super) unsafe extern "C" fn reovim_runtime_init() {
+pub(crate) unsafe fn reovim_runtime_init() {
+    // SAFETY: Called once during startup to initialize the runtime search path mutex.
     unsafe {
         os::mutex_init(super::retired::cache_host().mutex);
     }
 }
 
-unsafe extern "C" fn reovim_copy_runtime_search_path(src: SearchPath) -> SearchPath {
+unsafe fn reovim_copy_runtime_search_path(src: SearchPath) -> SearchPath {
+    // SAFETY: `src.items` holds `src.size` valid `Item`s with NUL-terminated `path` strings.
     unsafe {
         let capacity = if src.size == 0 {
             0
@@ -59,7 +61,8 @@ unsafe extern "C" fn reovim_copy_runtime_search_path(src: SearchPath) -> SearchP
     }
 }
 
-unsafe extern "C" fn reovim_runtime_search_path_free(path: SearchPath) {
+unsafe fn reovim_runtime_search_path_free(path: SearchPath) {
+    // SAFETY: `path` owns `path.items` and each item's `path` allocation.
     unsafe {
         for i in 0..path.size {
             xfree((*path.items.add(i)).path.cast());
@@ -68,7 +71,8 @@ unsafe extern "C" fn reovim_runtime_search_path_free(path: SearchPath) {
     }
 }
 
-pub(super) unsafe extern "C" fn reovim_update_runtime_search_path_thread(force: bool) {
+pub(super) unsafe fn reovim_update_runtime_search_path_thread(force: bool) {
+    // SAFETY: Main-thread update of the thread-shared runtimepath copy protected by `c.mutex`.
     unsafe {
         let c = super::retired::cache_host();
         if !force && (!*c.valid || *c.thread_valid) {
@@ -89,7 +93,8 @@ pub fn rtp_generation() -> u64 {
     RTP_GENERATION.load(core::sync::atomic::Ordering::Acquire)
 }
 
-pub unsafe extern "C" fn reovim_runtime_search_path_validate() {
+pub unsafe fn reovim_runtime_search_path_validate() {
+    // SAFETY: Main-thread validation and rebuild of the runtime search path cache.
     unsafe {
         let c = super::retired::cache_host();
         if !executor::reovim_lua_deferred_safe() || *c.valid {
@@ -107,9 +112,8 @@ pub unsafe extern "C" fn reovim_runtime_search_path_validate() {
     }
 }
 
-pub(super) unsafe extern "C" fn reovim_runtime_search_path_get_cached(
-    reference: *mut i32,
-) -> SearchPath {
+pub(super) unsafe fn reovim_runtime_search_path_get_cached(reference: *mut i32) -> SearchPath {
+    // SAFETY: `reference` is a valid stack pointer held alive until `reovim_runtime_search_path_unref`.
     unsafe {
         let c = super::retired::cache_host();
         reovim_runtime_search_path_validate();
@@ -122,10 +126,8 @@ pub(super) unsafe extern "C" fn reovim_runtime_search_path_get_cached(
     }
 }
 
-pub(super) unsafe extern "C" fn reovim_runtime_search_path_unref(
-    path: SearchPath,
-    reference: *const i32,
-) {
+pub(super) unsafe fn reovim_runtime_search_path_unref(path: SearchPath, reference: *const i32) {
+    // SAFETY: `reference` matches the pointer passed to `reovim_runtime_search_path_get_cached`.
     unsafe {
         let c = super::retired::cache_host();
         if *reference != 0 {
@@ -138,13 +140,10 @@ pub(super) unsafe extern "C" fn reovim_runtime_search_path_unref(
     }
 }
 
-pub(super) unsafe extern "C" fn reovim_did_set_runtimepackpath() -> *const u8 {
+pub(super) unsafe fn reovim_did_set_runtimepackpath() -> *const u8 {
+    // SAFETY: Main-thread option callback invalidating the runtime search path cache.
     unsafe {
         *super::retired::cache_host().valid = false;
     }
     ptr::null()
-}
-
-pub unsafe fn runtime_init() {
-    unsafe { reovim_runtime_init() }
 }

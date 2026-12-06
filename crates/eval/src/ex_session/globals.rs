@@ -6,9 +6,12 @@ use core::{ffi::c_void, mem::offset_of, ptr};
 /// Native dictionary layout, tombstone and services are valid. The FILE writer
 /// must obey the original dictionary traversal's mutation and lifetime contract.
 pub unsafe extern "C-unwind" fn reovim_store_session_globals(file: *mut c_void) -> i32 {
+    // SAFETY: Caller guarantees global dictionary and FILE stream are live and valid.
     unsafe {
         let removed = &raw const super::retired::hash_removed;
-        let dictionary = super::retired::get_globvar_dict();
+        let dictionary = super::retired::get_globvar_dict()
+            .cast_const()
+            .cast::<crate::value::Dict>();
         let table = ptr::addr_of!((*dictionary).table);
         let mut remaining = (*table).used;
         let mut slot = (*table).array;

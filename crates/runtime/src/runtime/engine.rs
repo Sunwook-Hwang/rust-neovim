@@ -64,10 +64,9 @@ pub(super) struct Layout {
     pub(super) source_pre: i32,
     pub(super) source_post: i32,
     pub(super) sequence: *mut i32,
-    pub(super) range_is_lua: unsafe extern "C-unwind" fn(*const c_void) -> bool,
-    pub(super) message: unsafe extern "C-unwind" fn(i32, *const u8),
-    pub(super) time_message: unsafe extern "C-unwind" fn(*const u8, *mut u64),
-    pub(super) check_stack: unsafe extern "C" fn(i32),
+    pub(super) range_is_lua: unsafe fn(*const c_void) -> bool,
+    pub(super) message: unsafe fn(i32, *const u8),
+    pub(super) time_message: unsafe fn(*const u8, *mut u64),
 }
 
 use crate::{
@@ -79,12 +78,6 @@ use crate::{
     },
 };
 
-unsafe fn duplicate(name: *const u8) -> *mut u8 {
-    unsafe { xstrdup(name) }
-}
-unsafe fn free(name: *mut u8) {
-    unsafe { xfree(name.cast()) }
-}
 unsafe fn autocmd(event: i32, name: *mut u8) -> bool {
     unsafe {
         crate::autocmd::apply_autocmds(
@@ -189,11 +182,11 @@ unsafe fn source_vim(cookie: *mut Cookie) -> *mut u8 {
             let text = line.add(3);
             let converted = string_convert(conversion.cast_const(), text, ptr::null_mut());
             let replacement = if converted.is_null() {
-                duplicate(text)
+                xstrdup(text)
             } else {
                 converted
             };
-            free(line);
+            xfree(line.cast());
             line = replacement;
         }
         // Nested Ex getters recognize scripts by the native callback's address.
@@ -216,7 +209,7 @@ unsafe fn alternate_rc(name: *mut u8) -> bool {
     }
 }
 
-pub(crate) unsafe extern "C-unwind" fn reovim_do_source_ext(
+pub(crate) unsafe fn reovim_do_source_ext(
     fname: *mut u8,
     check_other: bool,
     is_vimrc: i32,
@@ -225,6 +218,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_source_ext(
     ex_lua: bool,
     text: *const u8,
 ) -> i32 {
+    // SAFETY: Caller supplies valid C strings/pointers for sourcing on the main thread.
     unsafe {
         let h = super::retired::engine_host();
         assert_eq!(size_of::<Cookie>(), h.cookie_size);
@@ -241,17 +235,17 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_source_ext(
             )
         } else if !text.is_null() {
             super::lines::reovim_do_source_str_init(ptr::from_mut(&mut cookie).cast(), text);
-            duplicate(fname)
+            xstrdup(fname)
         } else {
             let expanded = expand_env_save(fname);
             if expanded.is_null() {
                 return 0;
             }
             let name = crate::paths::native::fix_name(expanded);
-            free(expanded);
+            xfree(expanded.cast());
             if !name.is_null() && reovim_os_isdir(name) {
                 (h.message)(0, fname);
-                free(name);
+                xfree(name.cast());
                 return 0;
             }
             name
@@ -266,7 +260,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_source_ext(
         };
         if sid > 0 && !ret_sid.is_null() {
             *ret_sid = sid;
-            free(name);
+            xfree(name.cast());
             return 1;
         }
         if text.is_null() {
@@ -275,7 +269,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_source_ext(
                 if ok {
                     autocmd(h.source_post, name);
                 }
-                free(name);
+                xfree(name.cast());
                 return i32::from(ok);
             }
             autocmd(h.source_pre, name);
@@ -288,7 +282,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_source_ext(
         }
         if cookie.file.is_null() && !cookie.from_memory {
             verbose(1, fname);
-            free(name);
+            xfree(name.cast());
             return 0;
         }
         verbose(2, fname);
@@ -333,7 +327,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_source_ext(
                 c"lua".as_ptr().cast(),
             ));
             // The script now owns the original name. SourcePost needs a private copy.
-            name = duplicate(script_name(item));
+            name = xstrdup(script_name(item));
             if !ret_sid.is_null() {
                 *ret_sid = sid;
             }
@@ -393,9 +387,9 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_source_ext(
                     if cookie.from_memory {
                         ga_clear_strings(&mut cookie.lines);
                     }
-                    free(cookie.next);
+                    xfree(cookie.next.cast());
                     convert_setup(&mut cookie.conversion, ptr::null_mut(), ptr::null_mut());
-                    free(self.name);
+                    xfree(self.name.cast());
                 }
             }
         }
@@ -409,7 +403,6 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_source_ext(
             name,
             armed: true,
         };
-        let stack_len = exestack.len;
         if profiling && !item.is_null() {
             start_profile(item);
         }
@@ -442,7 +435,6 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_source_ext(
         if *(&raw mut crate::startup::globals_retired::got_int).cast::<bool>() {
             (h.message)(4, ptr::null());
         }
-        (h.check_stack)(stack_len);
         reovim_estack_pop();
         verbose(3, fname);
         if timed {
@@ -469,13 +461,13 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_source_ext(
         if cookie.from_memory {
             ga_clear_strings(&mut cookie.lines);
         }
-        free(cookie.next);
-        free(firstline);
+        xfree(cookie.next.cast());
+        xfree(firstline.cast());
         convert_setup(&mut cookie.conversion, ptr::null_mut(), ptr::null_mut());
         if text.is_null() && post {
             autocmd(h.source_post, name);
         }
-        free(name);
+        xfree(name.cast());
         1
     }
 }

@@ -38,7 +38,9 @@ builtin!(rpcstart, (args, ret, _data), {
             let mut index = 0;
             while !item.is_null() {
                 if (*item).value.kind != STRING {
-                    retired::native_item_error(index);
+                    let text =
+                        format!("E5010: List item {index} of the second argument is not a string");
+                    crate::message::semsg_bytes(text.as_bytes());
                     return;
                 }
                 index += 1;
@@ -72,9 +74,25 @@ builtin!(rpcstart, (args, ret, _data), {
         }
     }
     *argv.add(index) = ptr::null_mut();
-    let channel = retired::native_job_start(argv, ptr::addr_of_mut!((*ret).data.number));
+    let channel = retired::channel_job_start(
+        argv,
+        ptr::null(),
+        retired::callback_reader_init(),
+        retired::callback_reader_init(),
+        retired::callback_none(),
+        false,
+        true,
+        false,
+        false,
+        retired::CHANNEL_STDIN_PIPE,
+        ptr::null(),
+        0,
+        0,
+        ptr::null_mut(),
+        ptr::addr_of_mut!((*ret).data.number),
+    );
     if !channel.is_null() {
-        retired::native_create_event(channel, ptr::null());
+        retired::channel_create_event(channel, ptr::null());
     }
 });
 builtin!(rpcstop, (args, ret, data), {
@@ -88,11 +106,19 @@ builtin!(rpcstop, (args, ret, data), {
         return;
     }
     let id = (*args).data.number as u64;
-    if !retired::native_find_job(id, false).is_null() {
-        retired::native_jobstop(args, ret, data);
+    if !retired::find_job(id, false).is_null() {
+        retired::f_jobstop(
+            args,
+            ret,
+            crate::value::expression::evaluator::funcs_retired::Data { null: data },
+        );
     } else {
         let mut error = ptr::null();
-        (*ret).data.number = i64::from(retired::native_close_rpc(id, &mut error));
+        (*ret).data.number = i64::from(retired::channel_close(
+            id,
+            retired::CHANNEL_PART_RPC,
+            &mut error,
+        ));
         if (*ret).data.number == 0 {
             (crate::value::typval_retired::reovim_value_message)(error);
         }
@@ -108,11 +134,20 @@ builtin!(termopen, (args, ret, data), {
         (*args.add(1)).data.dict = reovim_tv_dict_alloc();
     }
     if (*args.add(1)).kind != DICT {
-        retired::native_expected_dict();
+        crate::message::semsg_fmt(
+            retired::invalid_argument2(),
+            &[crate::message::FormatArg::Str(
+                c"expected dictionary".as_ptr().cast(),
+            )],
+        );
         return;
     }
     reovim_tv_dict_add_bool((*args.add(1)).data.dict, c"term".as_ptr().cast(), 4, 1);
-    retired::native_jobstart(args, ret, data);
+    retired::f_jobstart(
+        args,
+        ret,
+        crate::value::expression::evaluator::funcs_retired::Data { null: data },
+    );
     if must_free {
         reovim_tv_dict_free((*args.add(1)).data.dict);
     }

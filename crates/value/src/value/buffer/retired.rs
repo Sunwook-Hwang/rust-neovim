@@ -46,61 +46,6 @@ use crate::upcalls_l4_eval::{
 };
 use crate::value::window::eval_retired::win_has_winnr;
 
-#[inline]
-unsafe fn aucmd_prepbuf(aco: *mut c_void, buf: *mut c_void) {
-    unsafe { crate::autocmd::context::aucmd_prepbuf(aco.cast(), buf) }
-}
-#[inline]
-unsafe fn aucmd_restbuf(aco: *mut c_void) {
-    unsafe { crate::autocmd::context::aucmd_restbuf(aco.cast()) }
-}
-#[inline]
-unsafe fn ml_get_buf(buf: *mut c_void, line: i32) -> *const u8 {
-    unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_ml_get_buf(buf, line).cast_const() }
-}
-#[inline]
-unsafe fn ml_replace(line: i32, text: *const u8, copy: bool) -> i32 {
-    unsafe {
-        crate::upcalls_l2_storage::reovim_upcall_l2s_ml_replace_current(line, text.cast_mut(), copy)
-    }
-}
-#[inline]
-unsafe fn ml_append(line: i32, text: *const u8, length: i32, newfile: bool) -> i32 {
-    unsafe {
-        crate::upcalls_l2_storage::reovim_upcall_l2s_ml_append_current(
-            line,
-            text.cast_mut(),
-            length,
-            i32::from(newfile),
-        )
-    }
-}
-#[inline]
-unsafe fn buf_prompt_text(buf: *mut c_void) -> *const u8 {
-    unsafe {
-        crate::upcalls_l5_input::reovim_upcall_l5i_edit_buf_prompt_text(buf.cast_const())
-            .cast_const()
-    }
-}
-#[inline]
-unsafe fn ml_replace_buf(
-    buf: *mut c_void,
-    line: i32,
-    text: *const u8,
-    copy: bool,
-    noalloc: bool,
-) -> i32 {
-    unsafe {
-        crate::upcalls_l2_storage::reovim_upcall_l2s_ml_replace_buf(
-            buf,
-            line,
-            text.cast_mut(),
-            copy,
-            noalloc,
-        )
-    }
-}
-
 /// `ML_DEL_MESSAGE` (memline.h) and `kExtmarkNoUndo` (extmark_defs.h).
 const ML_DEL_MESSAGE: i32 = 1;
 const EXTMARK_NO_UNDO: i32 = 2;
@@ -124,10 +69,12 @@ pub(super) unsafe extern "C" fn native_nofilename(b: *mut c_void) -> bool {
     unsafe { bt_nofilename(b) }
 }
 pub(super) unsafe extern "C" fn native_prep(a: *mut c_void, b: *mut c_void) {
-    unsafe { aucmd_prepbuf(a, b) }
+    // SAFETY: Caller passes valid autocmd save storage and buffer pointer.
+    unsafe { crate::autocmd::context::aucmd_prepbuf(a.cast(), b) }
 }
 pub(super) unsafe extern "C" fn native_restore(a: *mut c_void) {
-    unsafe { aucmd_restbuf(a) }
+    // SAFETY: Caller passes autocmd save storage initialized by `aucmd_prepbuf`.
+    unsafe { crate::autocmd::context::aucmd_restbuf(a.cast()) }
 }
 pub(super) unsafe extern "C" fn native_buf_arg(a: *mut Value) -> *mut c_void {
     unsafe { tv_get_buf_from_arg(a) }
@@ -168,7 +115,8 @@ pub(super) unsafe extern "C" fn native_signs(b: *mut c_void) -> *mut List {
     unsafe { get_buffer_signs(b) }
 }
 pub(super) unsafe extern "C" fn native_line(b: *mut c_void, n: i32) -> *const u8 {
-    unsafe { ml_get_buf(b, n) }
+    // SAFETY: Caller passes a valid buffer pointer and 1-based line number.
+    unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_ml_get_buf(b, n).cast_const() }
 }
 pub(super) unsafe extern "C" fn native_line_len(b: *mut c_void, n: i32) -> i32 {
     unsafe { ml_get_buf_len(b, n) }
@@ -191,7 +139,10 @@ pub(super) unsafe extern "C" fn native_delete_line(n: i32) {
     }
 }
 pub(super) unsafe extern "C" fn native_replace(line: i32, text: *const u8, copy: bool) -> i32 {
-    unsafe { ml_replace(line, text, copy) }
+    // SAFETY: Caller passes a valid line number and NUL-terminated replacement text.
+    unsafe {
+        crate::upcalls_l2_storage::reovim_upcall_l2s_ml_replace_current(line, text.cast_mut(), copy)
+    }
 }
 pub(super) unsafe extern "C" fn native_append(
     line: i32,
@@ -199,7 +150,15 @@ pub(super) unsafe extern "C" fn native_append(
     length: i32,
     file: bool,
 ) -> i32 {
-    unsafe { ml_append(line, text, length, file) }
+    // SAFETY: Caller passes a valid line number and NUL-terminated text buffer.
+    unsafe {
+        crate::upcalls_l2_storage::reovim_upcall_l2s_ml_append_current(
+            line,
+            text.cast_mut(),
+            length,
+            i32::from(file),
+        )
+    }
 }
 pub(super) unsafe extern "C" fn native_add(name: *const u8, flags: i32) -> i32 {
     unsafe { buflist_add(name.cast_mut(), flags) }
@@ -211,7 +170,11 @@ pub(super) unsafe extern "C" fn native_set_ref(r: *mut c_void, buffer: *mut c_vo
     unsafe { set_bufref(r.cast(), buffer) }
 }
 pub(super) unsafe extern "C" fn native_prompt_string(buffer: *mut c_void) -> *const u8 {
-    unsafe { buf_prompt_text(buffer) }
+    // SAFETY: Caller passes a valid prompt buffer pointer.
+    unsafe {
+        crate::upcalls_l5_input::reovim_upcall_l5i_edit_buf_prompt_text(buffer.cast_const())
+            .cast_const()
+    }
 }
 pub(super) unsafe extern "C" fn native_replace_buf(
     buffer: *mut c_void,
@@ -220,7 +183,16 @@ pub(super) unsafe extern "C" fn native_replace_buf(
     copy: bool,
     noalloc: bool,
 ) -> i32 {
-    unsafe { ml_replace_buf(buffer, line, text, copy, noalloc) }
+    // SAFETY: Caller passes a valid buffer pointer, line number, and NUL-terminated text.
+    unsafe {
+        crate::upcalls_l2_storage::reovim_upcall_l2s_ml_replace_buf(
+            buffer,
+            line,
+            text.cast_mut(),
+            copy,
+            noalloc,
+        )
+    }
 }
 pub(super) unsafe extern "C" fn native_splice(
     buffer: *mut c_void,
@@ -349,11 +321,6 @@ pub unsafe extern "C" fn f_deletebufline(args: *mut Value, ret: *mut Value, data
 /// # Safety
 /// Retains `find_buffer()`; same contract as the C function.
 pub unsafe extern "C" fn entry_find_buffer(avar: *mut Value) -> *mut c_void {
+    // SAFETY: `avar` follows the `find_buffer` argument contract.
     unsafe { super::find_buffer(avar) }
-}
-/// # Safety
-/// Retains `restore_buffer()`; same contract as the C function.
-#[allow(dead_code)]
-pub unsafe extern "C" fn entry_restore_buffer(save: *mut c_void) {
-    unsafe { super::restore_buffer(save) }
 }

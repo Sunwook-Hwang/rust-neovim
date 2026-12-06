@@ -345,7 +345,8 @@ pub(super) unsafe extern "C" fn reovim_shada_pack_pfreed_entry(
         status
     }
 }
-pub(super) unsafe extern "C" fn reovim_shada_encode_regs() -> ApiString {
+pub(crate) unsafe fn reovim_shada_encode_regs() -> ApiString {
+    // SAFETY: Main-thread snapshot and MessagePack encoding of editor registers.
     unsafe {
         let mut regs: [Entry; 37] = mem::zeroed();
         reovim_shada_initialize_registers(regs.as_mut_ptr(), -1);
@@ -358,10 +359,12 @@ pub(super) unsafe extern "C" fn reovim_shada_encode_regs() -> ApiString {
         take(&mut out)
     }
 }
-pub(super) unsafe extern "C" fn reovim_shada_encode_jumps(part: *mut u8) -> ApiString {
+pub(crate) unsafe fn reovim_shada_encode_jumps() -> ApiString {
+    let mut part = vec![0u8; super::retired::io().maxpath + 1];
+    // SAFETY: Main-thread snapshot and MessagePack encoding of editor jump list.
     unsafe {
         let mut set: Set = mem::zeroed();
-        reovim_shada_find_removable_bufs(&raw mut set, part);
+        reovim_shada_find_removable_bufs(&raw mut set, part.as_mut_ptr());
         let mut jumps = MaybeUninit::<[Entry; 100]>::uninit();
         let items = jumps.as_mut_ptr().cast::<Entry>();
         let count = reovim_shada_init_jumps(items, &raw mut set);
@@ -375,10 +378,12 @@ pub(super) unsafe extern "C" fn reovim_shada_encode_jumps(part: *mut u8) -> ApiS
         take(&mut out)
     }
 }
-pub(super) unsafe extern "C" fn reovim_shada_encode_buflist(part: *mut u8) -> ApiString {
+pub(crate) unsafe fn reovim_shada_encode_buflist() -> ApiString {
+    let mut part = vec![0u8; super::retired::io().maxpath + 1];
+    // SAFETY: Main-thread snapshot and MessagePack encoding of editor buffer list.
     unsafe {
         let mut set: Set = mem::zeroed();
-        reovim_shada_find_removable_bufs(&raw mut set, part);
+        reovim_shada_find_removable_bufs(&raw mut set, part.as_mut_ptr());
         let entry = reovim_shada_get_buflist(&raw mut set);
         maps::reovim_set_destroy(&raw mut set);
         let mut out = string_buffer();
@@ -389,7 +394,8 @@ pub(super) unsafe extern "C" fn reovim_shada_encode_buflist(part: *mut u8) -> Ap
         take(&mut out)
     }
 }
-pub(super) unsafe extern "C" fn reovim_shada_encode_gvars() -> ApiString {
+pub(crate) unsafe fn reovim_shada_encode_gvars() -> ApiString {
+    // SAFETY: Main-thread snapshot and MessagePack encoding of global variables.
     unsafe {
         let mut out = string_buffer();
         let mut iter = ptr::null();

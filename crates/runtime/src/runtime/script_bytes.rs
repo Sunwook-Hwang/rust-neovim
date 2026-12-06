@@ -6,11 +6,7 @@ use core::ffi::c_void;
 const EINTR: i32 = 4;
 
 /// Reads from the open stdio stream, without snapshotting unread parts of the file.
-pub(super) unsafe extern "C" fn script_read_line(
-    stream: *mut c_void,
-    buf: *mut u8,
-    capacity: i32,
-) -> i32 {
+pub(super) unsafe fn script_read_line(stream: *mut c_void, buf: *mut u8, capacity: i32) -> i32 {
     // SAFETY: the source cookie holds a live FILE* and the line reader supplies
     // a writable buffer with positive capacity. errno is thread-local.
     unsafe {

@@ -3,12 +3,7 @@
 //! here. Every scalar host field is the value of the original C initializer and every
 //! pointer names the same object or function (checked by
 //! `tests/evalrpc_retired_decode_encode_verify.py`).
-#![allow(non_upper_case_globals, dead_code)]
-use super::super::msgpack::{
-    Parser, reovim_mpack_error_free, reovim_mpack_parse, reovim_mpack_unpack,
-};
-use super::*;
-
+#![allow(non_upper_case_globals)]
 pub(crate) use crate::allocation::xrealloc;
 pub(crate) use crate::value::abi_types::eval_msgpack_type_lists;
 
@@ -19,6 +14,7 @@ pub(crate) unsafe extern "C" fn reovim_json_sized_error(
     length: i32,
     text: *const u8,
 ) {
+    // SAFETY: `format` is a NUL-terminated format string and `text` is readable for `length` bytes.
     unsafe {
         crate::message::semsg_fmt(
             format,
@@ -36,6 +32,7 @@ pub(crate) unsafe extern "C" fn reovim_json_conversion_error(
     consumed: usize,
     expected: usize,
 ) {
+    // SAFETY: Format literals are NUL-terminated and `text` is readable for `length` bytes.
     unsafe {
         let fmt = if floating {
             c"E685: internal error: while converting number \"%.*s\" to float string2float consumed %zu bytes in place of %zu"
@@ -68,54 +65,3 @@ pub static reovim_decode_native_callbacks: RetiredDecodeCallbacks = RetiredDecod
     sized_error: reovim_json_sized_error,
     conversion_error: reovim_json_conversion_error,
 };
-
-/// # Safety
-/// `decode_create_map_special_dict()` contract: `output` is writable.
-pub unsafe extern "C" fn retired_decode_create_map_special_dict(
-    output: *mut Value,
-    length: isize,
-) -> *mut List {
-    unsafe { reovim_decode_map(output, length) }
-}
-/// # Safety
-/// `decode_string()` contract: `text` is readable for `length` bytes.
-pub unsafe extern "C" fn retired_decode_string(
-    text: *const u8,
-    length: usize,
-    force_blob: bool,
-    allocated: bool,
-) -> Value {
-    unsafe { reovim_decode_string(text, length, force_blob, allocated) }
-}
-/// # Safety
-/// `json_decode_string()` contract: `buffer` is readable for `length` bytes.
-pub unsafe extern "C" fn retired_json_decode_string(
-    buffer: *const u8,
-    length: usize,
-    result: *mut Value,
-) -> i32 {
-    unsafe { reovim_json_decode(buffer, length, result) }
-}
-/// # Safety
-/// `typval_parser_error_free()` contract: `parser` is an active typval parser.
-pub unsafe extern "C" fn retired_typval_parser_error_free(parser: *mut Parser) {
-    unsafe { reovim_mpack_error_free(parser) }
-}
-/// # Safety
-/// `mpack_parse_typval()` contract: cursor and size describe readable input.
-pub unsafe extern "C" fn retired_mpack_parse_typval(
-    parser: *mut Parser,
-    data: *mut *const u8,
-    size: *mut usize,
-) -> i32 {
-    unsafe { reovim_mpack_parse(parser, data, size) }
-}
-/// # Safety
-/// `unpack_typval()` contract: cursor and size describe readable input.
-pub unsafe extern "C" fn retired_unpack_typval(
-    data: *mut *const u8,
-    size: *mut usize,
-    result: *mut Value,
-) -> i32 {
-    unsafe { reovim_mpack_unpack(data, size, result) }
-}

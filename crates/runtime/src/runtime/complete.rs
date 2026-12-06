@@ -306,24 +306,27 @@ unsafe fn runtime_matches(
     }
     output
 }
-pub(super) unsafe extern "C" fn reovim_expand_rt_dir(
+pub(crate) unsafe fn reovim_expand_rt_dir(
     pat: *const u8,
     flags: i32,
     count: *mut i32,
     files: *mut *mut *mut u8,
     names: *const *const u8,
 ) -> i32 {
+    // SAFETY: `pat` is a NUL-terminated C string, `names` is a NULL-terminated array of C strings,
+    // and `count`/`files` are valid output pointers on the main thread.
     unsafe {
         let output = runtime_matches(CStr::from_ptr(pat.cast()).to_bytes(), flags, false, names);
         finish(output, count, files)
     }
 }
-pub(super) unsafe extern "C" fn reovim_expand_runtime_cmd(
+pub(super) unsafe fn reovim_expand_runtime_cmd(
     pat: *const u8,
     flags: i32,
     count: *mut i32,
     files: *mut *mut *mut u8,
 ) -> i32 {
+    // SAFETY: `pat` is a NUL-terminated C string and `count`/`files` are valid output pointers.
     unsafe {
         let prefix = CStr::from_ptr(pat.cast()).to_bytes();
         let mut output = runtime_matches(
@@ -345,11 +348,12 @@ pub(super) unsafe extern "C" fn reovim_expand_runtime_cmd(
         finish(output, count, files)
     }
 }
-pub(super) unsafe extern "C" fn reovim_expand_packadd_dir(
+pub(crate) unsafe fn reovim_expand_packadd_dir(
     pat: *const u8,
     count: *mut i32,
     files: *mut *mut *mut u8,
 ) -> i32 {
+    // SAFETY: `pat` is a NUL-terminated C string and `count`/`files` are valid output pointers.
     unsafe {
         let mut output = new_matches();
         let prefix = CStr::from_ptr(pat.cast()).to_bytes();

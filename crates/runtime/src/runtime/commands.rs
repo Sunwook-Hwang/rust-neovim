@@ -21,18 +21,18 @@ pub(super) struct Commands {
     pub(super) modifiers: *const c_void,
     pub(super) options_script: *mut u8,
     pub(super) open_flags: i32,
-    pub(super) add_modifiers: unsafe extern "C" fn(*mut u8, *const c_void, *mut bool) -> usize,
-    pub(super) error: unsafe extern "C-unwind" fn(i32, *const u8),
+    pub(super) error: unsafe fn(i32, *const u8),
 }
 
 use crate::ffi::libc_ext::snprintf;
 
-pub(super) unsafe extern "C-unwind" fn reovim_do_source(
+pub(crate) unsafe fn reovim_do_source(
     name: *mut u8,
     check_other: bool,
     vimrc: i32,
     sid: *mut i32,
 ) -> i32 {
+    // SAFETY: Caller supplies valid `name` and optional `sid` on the main thread.
     unsafe {
         super::engine::reovim_do_source_ext(
             name,
@@ -46,7 +46,8 @@ pub(super) unsafe extern "C-unwind" fn reovim_do_source(
     }
 }
 
-pub(super) unsafe extern "C-unwind" fn reovim_cmd_source_buffer(e: *const Exarg, lua: bool) {
+pub(crate) unsafe fn reovim_cmd_source_buffer(e: *const Exarg, lua: bool) {
+    // SAFETY: `e` points to a valid `Exarg` on the main thread.
     unsafe {
         super::engine::reovim_do_source_ext(
             ptr::null_mut(),
@@ -60,7 +61,8 @@ pub(super) unsafe extern "C-unwind" fn reovim_cmd_source_buffer(e: *const Exarg,
     }
 }
 
-pub unsafe extern "C-unwind" fn reovim_do_source_str(text: *const u8, mut name: *mut u8) -> i32 {
+pub unsafe fn reovim_do_source_str(text: *const u8, mut name: *mut u8) -> i32 {
+    // SAFETY: `text` and `name` are valid NUL-terminated C strings and `exestack` is non-empty.
     unsafe {
         let entry = exestack
             .data
@@ -90,7 +92,8 @@ pub unsafe extern "C-unwind" fn reovim_do_source_str(text: *const u8, mut name: 
     }
 }
 
-unsafe extern "C-unwind" fn reovim_cmd_source(name: *mut u8, e: *mut Exarg) {
+unsafe fn reovim_cmd_source(name: *mut u8, e: *mut Exarg) {
+    // SAFETY: `name` is a valid NUL-terminated C string and `e` is null or a valid `Exarg`.
     unsafe {
         let h = super::retired::commands_host();
         if let Some(e) = e.as_ref() {
@@ -124,24 +127,31 @@ unsafe extern "C-unwind" fn reovim_cmd_source(name: *mut u8, e: *mut Exarg) {
     }
 }
 
-pub(super) unsafe extern "C-unwind" fn reovim_ex_source(e: *mut Exarg) {
+pub(crate) unsafe fn reovim_ex_source(e: *mut Exarg) {
+    // SAFETY: `e` points to a valid `Exarg` with a NUL-terminated `arg`.
     unsafe {
         reovim_cmd_source((*e).arg, e);
     }
 }
 
-pub(super) unsafe extern "C-unwind" fn reovim_ex_options() {
+pub(crate) unsafe fn reovim_ex_options() {
+    // SAFETY: Main-thread `:options` command reading global `cmdmod` and sourcing `optwin.lua`.
     unsafe {
         let h = super::retired::commands_host();
         let mut modifiers = [0u8; 500];
-        (h.add_modifiers)(modifiers.as_mut_ptr(), h.modifiers, &mut false);
+        crate::completion::user_context::usercmd_retired::add_win_cmd_modifiers(
+            modifiers.as_mut_ptr(),
+            h.modifiers.cast(),
+            &mut false,
+        );
         crate::environment::reovim_os_setenv(c"OPTWIN_CMD".as_ptr().cast(), modifiers.as_ptr(), 1);
         reovim_cmd_source(h.options_script, ptr::null_mut());
     }
 }
 
 /// Opens a buffered stdio stream for `:source`, or returns null on failure.
-pub(super) unsafe extern "C" fn reovim_open_script(filename: *const u8) -> *mut c_void {
+pub(super) unsafe fn reovim_open_script(filename: *const u8) -> *mut c_void {
+    // SAFETY: `filename` is a valid NUL-terminated C string.
     unsafe {
         let h = super::retired::commands_host();
         let fd = crate::filesystem::reovim_os_open(filename, h.open_flags, 0);
@@ -157,11 +167,12 @@ pub(super) unsafe extern "C" fn reovim_open_script(filename: *const u8) -> *mut 
     }
 }
 
-pub(super) unsafe extern "C-unwind" fn reovim_do_source_buffer_init(
+pub(super) unsafe fn reovim_do_source_buffer_init(
     cookie: *mut c_void,
     e: *const Exarg,
     lua: bool,
 ) -> *mut u8 {
+    // SAFETY: `cookie` points to a `SourceCookie` and `e` points to a valid `Exarg`.
     unsafe {
         if (*(&raw const crate::startup::globals_retired::curbuf).cast::<*mut c_void>()).is_null() {
             return ptr::null_mut();
@@ -201,7 +212,8 @@ pub(super) unsafe extern "C-unwind" fn reovim_do_source_buffer_init(
     }
 }
 
-pub(super) unsafe extern "C-unwind" fn reovim_ex_scriptencoding(e: *mut Exarg) {
+pub(crate) unsafe fn reovim_ex_scriptencoding(e: *mut Exarg) {
+    // SAFETY: `e` points to a valid `Exarg` on the main thread.
     unsafe {
         let h = super::retired::commands_host();
         if lines::reovim_sourcing_a_script(e) == 0 {
@@ -222,7 +234,8 @@ pub(super) unsafe extern "C-unwind" fn reovim_ex_scriptencoding(e: *mut Exarg) {
     }
 }
 
-pub(super) unsafe extern "C-unwind" fn reovim_do_finish(e: *mut Exarg, reanimate: bool) {
+pub(crate) unsafe fn reovim_do_finish(e: *mut Exarg, reanimate: bool) {
+    // SAFETY: `e` points to a valid `Exarg` on the main thread.
     unsafe {
         if reanimate {
             lines::set_finished(lines::cookie(e), false);
@@ -233,7 +246,8 @@ pub(super) unsafe extern "C-unwind" fn reovim_do_finish(e: *mut Exarg, reanimate
     }
 }
 
-pub(super) unsafe extern "C-unwind" fn reovim_ex_finish(e: *mut Exarg) {
+pub(crate) unsafe fn reovim_ex_finish(e: *mut Exarg) {
+    // SAFETY: `e` points to a valid `Exarg` on the main thread.
     unsafe {
         if lines::reovim_sourcing_a_script(e) != 0 {
             reovim_do_finish(e, false);
@@ -241,8 +255,4 @@ pub(super) unsafe extern "C-unwind" fn reovim_ex_finish(e: *mut Exarg) {
             (super::retired::commands_host().error)(4, ptr::null());
         }
     }
-}
-
-pub unsafe fn do_source(name: *mut u8, check_other: bool, vimrc: i32, sid: *mut i32) -> i32 {
-    unsafe { reovim_do_source(name, check_other, vimrc, sid) }
 }

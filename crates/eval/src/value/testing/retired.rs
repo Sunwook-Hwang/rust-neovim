@@ -3,7 +3,7 @@
 //! scalar host field is the value of the original C initializer and every pointer names
 //! the same object or function (checked by `tests/misc2_retired_testing_verify.py`).
 #![allow(non_upper_case_globals)]
-use crate::value::{Value, expression::evaluator::provider::StackEntry};
+use crate::value::Value;
 use core::ffi::{c_long, c_void};
 
 pub(super) use crate::command::ex_docmd_retired::do_cmdline_cmd;
@@ -115,136 +115,11 @@ pub const IOSIZE: usize = 1025;
 /// `EOF`.
 pub(super) const EOF: i32 = -1;
 /// `VV_ERRMSG`, `VV_EXCEPTION` and `VV_TESTING` of `VimVarIndex`.
-const VV_ERRMSG: i32 = 3;
-const VV_EXCEPTION: i32 = 30;
-const VV_TESTING: i32 = 76;
+pub(super) const VV_ERRMSG: i32 = 3;
+pub(super) const VV_EXCEPTION: i32 = 30;
+pub(super) const VV_TESTING: i32 = 76;
 /// `ESTACK_NONE` of `estack_arg_T`.
-const ESTACK_NONE: i32 = 0;
-
-// `static` C callbacks of the retired file, ported one to one. `_()` does not translate in
-// this build (`ENABLE_LIBINTL=OFF`).
-pub(super) unsafe fn reovim_testing_echo(value: *mut Value) -> *mut u8 {
-    unsafe { encode_tv2echo(value, core::ptr::null_mut()) }
-}
-pub(super) unsafe fn reovim_testing_float_range(
-    buffer: *mut u8,
-    size: usize,
-    lower: f64,
-    upper: f64,
-) {
-    unsafe {
-        crate::message::format_to_buf(
-            buffer,
-            size,
-            c"range %g - %g,".as_ptr().cast(),
-            &[
-                crate::message::FormatArg::Float(lower),
-                crate::message::FormatArg::Float(upper),
-            ],
-        );
-    }
-}
-pub(super) unsafe fn reovim_testing_integer_range(
-    buffer: *mut u8,
-    size: usize,
-    lower: i64,
-    upper: i64,
-) {
-    let text = format!("range {lower} - {upper},");
-    unsafe {
-        crate::message::copy_bytes_to_buf(buffer, size, text.as_bytes());
-    }
-}
-pub(super) unsafe fn reovim_testing_flag() -> i64 {
-    unsafe { get_vim_var_nr(VV_TESTING) }
-}
-pub(super) unsafe fn reovim_testing_collect_error() {
-    unsafe {
-        emsg(
-            c"E1142: Calling test_garbagecollect_now() while v:testing is not set"
-                .as_ptr()
-                .cast(),
-        );
-    }
-}
-pub(super) unsafe fn reovim_testing_source() -> *mut u8 {
-    unsafe { estack_sfile(ESTACK_NONE) }
-}
-/// `SOURCING_LNUM`: the line of the top execution-stack entry.
-pub(super) unsafe fn reovim_testing_line() -> i32 {
-    unsafe {
-        (*exestack
-            .data
-            .cast::<StackEntry>()
-            .offset(exestack.len as isize - 1))
-        .line
-    }
-}
-pub(super) unsafe fn reovim_testing_format_line(buffer: *mut u8, size: usize, line: i64) -> usize {
-    let text = format!("line {line}");
-    unsafe { crate::message::copy_bytes_to_buf(buffer, size, text.as_bytes()) }
-}
-pub(super) unsafe fn reovim_testing_format_count(
-    buffer: *mut u8,
-    size: usize,
-    count: i32,
-) -> usize {
-    let text = format!("{count}");
-    unsafe { crate::message::copy_bytes_to_buf(buffer, size, text.as_bytes()) }
-}
-pub(super) unsafe fn reovim_testing_encode(value: *mut Value) -> *mut u8 {
-    unsafe { encode_tv2string(value, core::ptr::null_mut()) }
-}
-pub(super) unsafe fn reovim_testing_omitted(buffer: *mut u8, size: usize, count: i32) -> usize {
-    let suffix = if count == 1 { "" } else { "s" };
-    let text = format!(" - {count} equal item{suffix} omitted");
-    unsafe { crate::message::copy_bytes_to_buf(buffer, size, text.as_bytes()) }
-}
-pub(super) unsafe fn reovim_testing_file_error(
-    buffer: *mut u8,
-    size: usize,
-    name: *const u8,
-) -> usize {
-    unsafe {
-        crate::message::format_to_buf_safelen(
-            buffer,
-            size,
-            &raw const (*e_cant_read_file_str()),
-            &[crate::message::FormatArg::Str(name)],
-        )
-    }
-}
-pub(super) unsafe fn reovim_testing_difference(
-    buffer: *mut u8,
-    size: usize,
-    count: i64,
-    line: i64,
-) -> usize {
-    let text = format!("difference at byte {count}, line {line}");
-    unsafe { crate::message::copy_bytes_to_buf(buffer, size, text.as_bytes()) }
-}
-pub(super) unsafe fn reovim_testing_exception_string() -> *const u8 {
-    unsafe { get_vim_var_str(VV_EXCEPTION) }
-}
-pub(super) unsafe fn reovim_testing_exception_value() -> *mut Value {
-    unsafe { get_vim_var_tv(VV_EXCEPTION) }
-}
-pub(super) unsafe fn reovim_testing_errmsg() -> *const u8 {
-    unsafe { get_vim_var_str(VV_ERRMSG) }
-}
-pub(super) unsafe fn reovim_testing_clear_errmsg() {
-    unsafe { set_vim_var_string(VV_ERRMSG, core::ptr::null(), 0) }
-}
-pub(super) unsafe fn reovim_testing_wrong_argument(argument: i32) {
-    let text = match argument {
-        2 => c"E856: \"assert_fails()\" second argument must be a string or a list with one or two strings",
-        4 => c"E1115: \"assert_fails()\" fourth argument must be a number",
-        _ => c"E1116: \"assert_fails()\" fifth argument must be a string",
-    };
-    unsafe {
-        emsg(text.as_ptr().cast());
-    }
-}
+pub(super) const ESTACK_NONE: i32 = 0;
 
 // C entry points of the retired file; each calls the Rust builtin.
 macro_rules! entry {

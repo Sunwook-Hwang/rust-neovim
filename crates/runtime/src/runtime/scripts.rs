@@ -18,7 +18,7 @@ pub(super) struct Layout {
     pub(super) profile_lines: usize,
     pub(super) io: *mut u8,
     pub(super) io_size: usize,
-    pub(super) message: unsafe extern "C" fn(i32) -> *mut u8,
+    pub(super) message: fn(i32) -> *mut u8,
 }
 
 use crate::ffi::libc_ext::snprintf;
@@ -33,11 +33,9 @@ pub(super) unsafe fn name(id: i32) -> *mut u8 {
     unsafe { load(script(id), super::retired::stack_fields().script_name) }
 }
 
-pub(super) unsafe extern "C" fn reovim_new_script_item(
-    filename: *mut u8,
-    sid_out: *mut i32,
-) -> *mut c_void {
+pub(crate) unsafe fn reovim_new_script_item(filename: *mut u8, sid_out: *mut i32) -> *mut c_void {
     static LAST_ID: SyncCell<i32> = SyncCell::new(0);
+    // SAFETY: Main-thread mutation of `script_items` and `LAST_ID`; `sid_out` is null or valid.
     unsafe {
         *LAST_ID.get() += 1;
         let id = *LAST_ID.get();
@@ -63,7 +61,8 @@ pub(super) unsafe extern "C" fn reovim_new_script_item(
     }
 }
 
-pub(super) unsafe extern "C" fn reovim_script_is_lua(id: i32) -> bool {
+pub(crate) unsafe fn reovim_script_is_lua(id: i32) -> bool {
+    // SAFETY: Main-thread read of `script_items`.
     unsafe {
         id == -8
             || ((1..=script_items.len).contains(&id)
@@ -71,7 +70,8 @@ pub(super) unsafe extern "C" fn reovim_script_is_lua(id: i32) -> bool {
     }
 }
 
-pub(super) unsafe extern "C" fn reovim_find_script_by_name(filename: *const u8) -> i32 {
+pub(crate) unsafe fn reovim_find_script_by_name(filename: *const u8) -> i32 {
+    // SAFETY: `filename` is a NUL-terminated C string; `script_items` is read on the main thread.
     unsafe {
         (1..=script_items.len)
             .rev()
@@ -95,10 +95,11 @@ unsafe extern "C" fn reovim_scriptnames_slash_adjust() {
     }
 }
 
-pub(super) unsafe extern "C" fn reovim_get_scriptname(
+pub(crate) unsafe fn reovim_get_scriptname(
     context: ScriptContext,
     should_free: *mut bool,
 ) -> *mut u8 {
+    // SAFETY: `should_free` is null or valid; `script_items` and `IOBUFF` are accessed on the main thread.
     unsafe {
         if !should_free.is_null() {
             should_free.write(false);
@@ -131,7 +132,8 @@ pub(super) unsafe extern "C" fn reovim_get_scriptname(
     }
 }
 
-pub unsafe extern "C" fn reovim_free_scriptnames() {
+pub unsafe fn reovim_free_scriptnames() {
+    // SAFETY: Main-thread shutdown freeing `script_items` and all owned script metadata.
     unsafe {
         crate::upcalls_features::reovim_upcall_feat_prof_reset();
         let layout = super::retired::script_layout();

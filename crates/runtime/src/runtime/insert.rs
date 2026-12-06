@@ -13,11 +13,6 @@ use crate::{
     },
 };
 use core::{ffi::CStr, ptr};
-unsafe fn free(p: *mut u8) {
-    unsafe {
-        xfree(p.cast());
-    }
-}
 unsafe fn roots(fname: *mut u8) -> *mut u8 {
     unsafe {
         let mut cursor = crate::paths::native::past_head(fname);
@@ -77,7 +72,7 @@ unsafe fn positions(root: &CStr) -> Option<(usize, Option<usize>)> {
                 {
                     insertion = Some(cursor.offset_from(start) as usize);
                 }
-                free(full);
+                xfree(full.cast());
             }
         }
         Some((
@@ -135,14 +130,15 @@ unsafe fn splice(
         insert_item(cache, end, file, false, first);
     }
 }
-pub(super) unsafe extern "C" fn reovim_add_pack_dir_to_rtp(fname: *mut u8, is_pack: bool) -> i32 {
+pub(super) unsafe fn reovim_add_pack_dir_to_rtp(fname: *mut u8, is_pack: bool) -> i32 {
+    // SAFETY: `fname` is a valid NUL-terminated path on the main thread.
     unsafe {
         let root = roots(fname);
         if root.is_null() {
             return 0;
         }
         let insertion = positions(CStr::from_ptr(root.cast()));
-        free(root);
+        xfree(root.cast());
         let Some((keep, after_insert)) = insertion else {
             return 0;
         };
@@ -163,7 +159,7 @@ pub(super) unsafe extern "C" fn reovim_add_pack_dir_to_rtp(fname: *mut u8, is_pa
         let new_len = old.len() + addlen + afterlen;
         let new = reovim_try_malloc(new_len + 1).cast::<u8>();
         if new.is_null() {
-            free(afterdir);
+            xfree(afterdir.cast());
             return 0;
         }
         let mut index = 0;
@@ -213,8 +209,8 @@ pub(super) unsafe extern "C" fn reovim_add_pack_dir_to_rtp(fname: *mut u8, is_pa
             *state.thread_valid = false;
             splice(fname, afterdir, first, after_pos, addlen, afterlen);
         }
-        free(new);
-        free(afterdir);
+        xfree(new.cast());
+        xfree(afterdir.cast());
         1
     }
 }

@@ -9,10 +9,9 @@ use super::{
         Variable as EntryVariable,
     },
     merge::FileMarks,
-    pack,
     restore::Layout as RestoreLayout,
     snapshots::Layout as SnapshotsLayout,
-    write_file::{self, Info},
+    write_file::Info,
 };
 use crate::{
     decoration::{ApiDict, ApiString},
@@ -64,7 +63,7 @@ unsafe impl Send for RestoreLayout {}
 unsafe impl Sync for RestoreLayout {}
 unsafe impl Sync for Entry {}
 
-unsafe extern "C" fn io_message(index: i32) -> *const c_char {
+fn io_message(index: i32) -> *const c_char {
     const MESSAGES: &[&core::ffi::CStr] = &[
         c"E886: System error while skipping in ShaDa file: %s",
         c"E576: Reading ShaDa file: last entry specified that it occupies %llu bytes, but file ended earlier",
@@ -86,7 +85,7 @@ unsafe extern "C" fn io_message(index: i32) -> *const c_char {
     MESSAGES[index as usize].as_ptr()
 }
 
-pub(super) unsafe extern "C" fn write_message(id: i32) -> *const c_char {
+pub(super) fn write_message(id: i32) -> *const c_char {
     const MESSAGES: &[&core::ffi::CStr] = &[
         c"E886: System error while opening ShaDa file %s for reading to merge before writing it: %s",
         c"E138: All %s.tmp.X files exist, cannot write ShaDa file!",
@@ -104,7 +103,7 @@ pub(super) unsafe extern "C" fn write_message(id: i32) -> *const c_char {
     MESSAGES[id as usize].as_ptr()
 }
 
-pub(super) unsafe extern "C" fn parser_message(id: i32) -> *const c_char {
+pub(super) fn parser_message(id: i32) -> *const c_char {
     const MESSAGES: &[&core::ffi::CStr] = &[
         c"E576: Failed to parse ShaDa file: extra bytes in msgpack string at position %llu",
         c"E576: Failed to parse ShaDa file: incomplete msgpack string at position %llu",
@@ -142,7 +141,7 @@ pub(super) unsafe extern "C" fn parser_message(id: i32) -> *const c_char {
     MESSAGES[id as usize].as_ptr()
 }
 
-unsafe extern "C" fn op_reg_index(regname: i32) -> i32 {
+fn op_reg_index(regname: i32) -> i32 {
     if (b'0' as i32..=b'9' as i32).contains(&regname) {
         regname - b'0' as i32
     } else if (b'a' as i32..=b'z' as i32).contains(&regname) {
@@ -160,7 +159,8 @@ unsafe extern "C" fn op_reg_index(regname: i32) -> i32 {
     }
 }
 
-pub(super) unsafe extern "C" fn file_info(path: *const u8, out: *mut Info) -> bool {
+pub(super) unsafe fn file_info(path: *const u8, out: *mut Info) -> bool {
+    // SAFETY: `path` is a valid NUL-terminated C string and `out` is a valid output pointer.
     unsafe {
         let mut stat = MaybeUninit::<Stat>::zeroed();
         if !reovim_os_fileinfo(path, stat.as_mut_ptr()) {
@@ -411,41 +411,4 @@ pub(super) fn restore() -> &'static RestoreLayout {
         change_index: 8992_usize,
         oldfiles: VV_OLDFILES,
     })
-}
-
-pub unsafe extern "C" fn c_get_shada_parameter(kind: i32) -> i32 {
-    unsafe { super::reovim_get_shada_parameter(kind) }
-}
-
-pub unsafe extern "C" fn c_shada_encode_regs() -> ApiString {
-    unsafe { pack::reovim_shada_encode_regs() }
-}
-
-pub unsafe extern "C" fn c_shada_encode_jumps() -> ApiString {
-    unsafe {
-        let mut part = vec![0u8; MAXPATHL + 1];
-        pack::reovim_shada_encode_jumps(part.as_mut_ptr())
-    }
-}
-
-pub unsafe extern "C" fn c_shada_encode_buflist() -> ApiString {
-    unsafe {
-        let mut part = vec![0u8; MAXPATHL + 1];
-        pack::reovim_shada_encode_buflist(part.as_mut_ptr())
-    }
-}
-
-pub unsafe extern "C" fn c_shada_encode_gvars() -> ApiString {
-    unsafe { pack::reovim_shada_encode_gvars() }
-}
-
-pub unsafe extern "C" fn c_shada_read_string(data: ApiString, flags: i32) {
-    unsafe { super::reovim_shada_read_string(data, flags) }
-}
-
-pub unsafe extern "C" fn c_shada_write_file(path: *const c_char, nomerge: bool) -> i32 {
-    unsafe {
-        let mut part = vec![0u8; MAXPATHL + 1];
-        write_file::reovim_shada_write_file(path.cast(), nomerge, part.as_mut_ptr())
-    }
 }

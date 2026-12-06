@@ -29,7 +29,7 @@ pub(super) struct Layout {
     pub(super) timestamp: usize,
     pub(super) jumplist: usize,
     pub(super) jump_count: usize,
-    pub(super) reg_index: unsafe extern "C" fn(i32) -> i32,
+    pub(super) reg_index: fn(i32) -> i32,
 }
 #[repr(C)]
 pub(super) struct PatternOffset {

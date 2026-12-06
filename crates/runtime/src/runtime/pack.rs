@@ -47,7 +47,8 @@ unsafe fn source_files(dir: &CStr, suffix: &[u8]) {
         );
     }
 }
-unsafe extern "C" fn reovim_load_pack_plugin(opt: bool, fname: *mut u8) -> i32 {
+unsafe fn reovim_load_pack_plugin(opt: bool, fname: *mut u8) -> i32 {
+    // SAFETY: `fname` is a valid NUL-terminated path on the main thread.
     unsafe {
         let absolute = crate::paths::native::fix_name(fname);
         let dir = CStr::from_ptr(absolute.cast());
@@ -65,13 +66,14 @@ unsafe extern "C" fn reovim_load_pack_plugin(opt: bool, fname: *mut u8) -> i32 {
         1
     }
 }
-unsafe extern "C" fn reovim_add_pack_plugins(
+unsafe fn reovim_add_pack_plugins(
     opt: bool,
     count: i32,
     files: *mut *mut u8,
     all: bool,
     cookie: *mut c_void,
 ) {
+    // SAFETY: `files` points to `count` valid NUL-terminated paths on the main thread.
     unsafe {
         let n = if all { count } else { count.min(1) };
         if cookie != token(&LOAD_ONLY) {
@@ -130,7 +132,8 @@ unsafe extern "C" fn reovim_add_opt_pack_plugins(
     }
     n > 0
 }
-pub(super) unsafe extern "C" fn reovim_pack_has_entries(mut pattern: *mut u8) -> bool {
+pub(super) unsafe fn reovim_pack_has_entries(mut pattern: *mut u8) -> bool {
+    // SAFETY: `pattern` is a valid NUL-terminated glob pattern.
     unsafe {
         let mut num = 0;
         let mut files = ptr::null_mut();
@@ -175,7 +178,8 @@ unsafe fn in_packages(name: *mut u8, flags: i32, callback: Callback, cookie: *mu
         )
     }
 }
-pub(super) unsafe extern "C" fn reovim_add_pack_start_dirs() {
+pub(super) unsafe fn reovim_add_pack_start_dirs() {
+    // SAFETY: Main-thread packpath traversal.
     unsafe {
         in_packages(
             ptr::null_mut(),
@@ -185,7 +189,8 @@ pub(super) unsafe extern "C" fn reovim_add_pack_start_dirs() {
         );
     }
 }
-pub(super) unsafe extern "C" fn reovim_load_start_packages() {
+pub(super) unsafe fn reovim_load_start_packages() {
+    // SAFETY: Main-thread loading of start packages.
     unsafe {
         *(&raw mut crate::startup::globals_retired::did_source_packages).cast::<bool>() = true;
         for pattern in [c"pack/*/start/*", c"start/*"] {
@@ -199,7 +204,8 @@ pub(super) unsafe extern "C" fn reovim_load_start_packages() {
         reovim_update_runtime_search_path_thread(false);
     }
 }
-pub(super) unsafe extern "C" fn reovim_ex_packloadall(e: *mut Exarg) {
+pub(crate) unsafe fn reovim_ex_packloadall(e: *mut Exarg) {
+    // SAFETY: `e` points to a valid `Exarg` on the main thread.
     unsafe {
         if !*(&raw mut crate::startup::globals_retired::did_source_packages).cast::<bool>()
             || (*e).forceit != 0
@@ -209,7 +215,8 @@ pub(super) unsafe extern "C" fn reovim_ex_packloadall(e: *mut Exarg) {
         }
     }
 }
-pub(super) unsafe extern "C" fn reovim_load_plugins() {
+pub(crate) unsafe fn reovim_load_plugins() {
+    // SAFETY: Main-thread startup plugin loading.
     unsafe {
         if *(&raw const crate::startup::globals_retired::p_lpl).cast::<i32>() == 0 {
             return;
@@ -244,7 +251,8 @@ pub(super) unsafe extern "C" fn reovim_load_plugins() {
         );
     }
 }
-pub(super) unsafe extern "C" fn reovim_ex_packadd(e: *mut Exarg) {
+pub(crate) unsafe fn reovim_ex_packadd(e: *mut Exarg) {
+    // SAFETY: `e` points to a valid `Exarg` with a NUL-terminated `arg`.
     unsafe {
         let mode = if (*e).forceit != 0 { &ADD_ONLY } else { &BOTH };
         let cookie = token(mode);
@@ -267,8 +275,4 @@ pub(super) unsafe extern "C" fn reovim_ex_packadd(e: *mut Exarg) {
         );
         reovim_update_runtime_search_path_thread(false);
     }
-}
-
-pub unsafe fn load_plugins() {
-    unsafe { reovim_load_plugins() }
 }

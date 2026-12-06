@@ -26,45 +26,8 @@ pub(super) use crate::upcalls_l4_eval::{
 };
 
 #[inline]
-pub(super) unsafe fn file_open(fp: *mut c_void, name: *const u8, flags: i32, mode: i32) -> i32 {
-    unsafe { crate::filesystem::buffered::entry_file_open(fp.cast(), name, flags, mode) }
-}
-#[inline]
-pub(super) unsafe fn file_write(fp: *mut c_void, buf: *const u8, size: usize) -> isize {
-    unsafe { crate::filesystem::buffered::entry_file_write(fp.cast(), buf, size) }
-}
-#[inline]
-pub(super) unsafe fn file_flush(fp: *mut c_void) -> i32 {
-    unsafe { crate::filesystem::buffered::entry_file_flush(fp.cast()) }
-}
-#[inline]
-pub(super) unsafe fn file_close(fp: *mut c_void, fsync: bool) -> i32 {
-    unsafe { crate::filesystem::buffered::entry_file_close(fp.cast(), fsync) }
-}
-#[inline]
-pub(super) unsafe fn readdir_core(
-    gap: *mut GArray,
-    path: *const u8,
-    context: *mut c_void,
-    checkitem: unsafe extern "C" fn(*mut c_void, *const u8) -> i64,
-) -> i32 {
-    struct CheckCtx {
-        context: *mut c_void,
-        checkitem: unsafe extern "C" fn(*mut c_void, *const u8) -> i64,
-    }
-    unsafe extern "C-unwind" fn adapter(ctx: *mut c_void, name: *const u8) -> i32 {
-        unsafe {
-            let ctx = &*ctx.cast::<CheckCtx>();
-            (ctx.checkitem)(ctx.context, name) as i32
-        }
-    }
-    let mut ctx = CheckCtx { context, checkitem };
-    unsafe {
-        crate::fileio::retired::c_readdir_core(gap, path, (&raw mut ctx).cast(), Some(adapter))
-    }
-}
-#[inline]
 pub unsafe fn expand_env_save(src: *mut u8) -> *mut u8 {
+    // SAFETY: Caller passes a valid NUL-terminated string pointer.
     unsafe { crate::environment::expand::expand_env_save(src.cast_const()) }
 }
 

@@ -23,7 +23,7 @@ const EW_NOBREAK: i32 = 0x40000;
 pub(super) struct Search {
     pub(super) limit: usize,
     pub(super) runtime_option: i32,
-    pub(super) message: unsafe extern "C" fn(i32, *const u8, *const u8, *const u8),
+    pub(super) message: unsafe fn(i32, *const u8, *const u8, *const u8),
 }
 
 pub(super) fn runtime_option() -> i32 {
@@ -43,7 +43,8 @@ unsafe fn message(kind: i32, a: *const u8, b: *const u8, c: *const u8) {
     }
 }
 
-pub(super) unsafe extern "C" fn reovim_path_is_after(path: *const u8, length: usize) -> bool {
+pub(super) unsafe fn reovim_path_is_after(path: *const u8, length: usize) -> bool {
+    // SAFETY: `path` points to a NUL-terminated string of at least `length` bytes.
     unsafe {
         length >= 5
             && (length == 5 || crate::paths::native::is_separator(*path.add(length - 6)))
@@ -51,7 +52,7 @@ pub(super) unsafe extern "C" fn reovim_path_is_after(path: *const u8, length: us
     }
 }
 
-pub(super) unsafe extern "C" fn reovim_gen_expand_wildcards_and_cb(
+pub(super) unsafe fn reovim_gen_expand_wildcards_and_cb(
     count: i32,
     patterns: *mut *mut u8,
     flags: i32,
@@ -59,6 +60,7 @@ pub(super) unsafe extern "C" fn reovim_gen_expand_wildcards_and_cb(
     callback: Callback,
     cookie: *mut c_void,
 ) -> i32 {
+    // SAFETY: `patterns` holds `count` valid NUL-terminated C strings on the main thread.
     unsafe {
         let mut total = 0;
         let mut files = ptr::null_mut();
@@ -148,7 +150,7 @@ impl Match {
     }
 }
 
-pub(super) unsafe extern "C" fn reovim_do_in_path(
+pub(crate) unsafe fn reovim_do_in_path(
     path: *const u8,
     prefix: *const u8,
     name: *mut u8,
@@ -156,6 +158,7 @@ pub(super) unsafe extern "C" fn reovim_do_in_path(
     callback: Callback,
     cookie: *mut c_void,
 ) -> i32 {
+    // SAFETY: `path`, `prefix`, and optional `name` are valid NUL-terminated C strings on the main thread.
     unsafe {
         let limit = super::retired::search_host().limit;
         let mut query = Match {
@@ -203,7 +206,7 @@ pub(super) unsafe extern "C" fn reovim_do_in_path(
     }
 }
 
-pub(super) unsafe extern "C" fn reovim_do_in_cached_path(
+pub(super) unsafe fn reovim_do_in_cached_path(
     name: *mut u8,
     flags: i32,
     callback: Callback,

@@ -14,7 +14,8 @@ static LOADED: SyncCell<GArray> = SyncCell::new(GArray {
     growsize: 4,
     data: ptr::null_mut(),
 });
-pub unsafe extern "C" fn reovim_autoload_name(name: *const u8, len: usize) -> *mut u8 {
+pub unsafe fn reovim_autoload_name(name: *const u8, len: usize) -> *mut u8 {
+    // SAFETY: `name` points to `len` valid bytes; returns an `xmemdupz`-allocated NUL-terminated path.
     unsafe {
         let name = slice::from_raw_parts(name, len);
         let mut path = Vec::new();
@@ -30,11 +31,8 @@ pub unsafe extern "C" fn reovim_autoload_name(name: *const u8, len: usize) -> *m
         xmemdupz(path.as_ptr().cast(), path.len()).cast()
     }
 }
-pub(super) unsafe extern "C" fn reovim_script_autoload(
-    name: *const u8,
-    len: usize,
-    reload: bool,
-) -> bool {
+pub(crate) unsafe fn reovim_script_autoload(name: *const u8, len: usize, reload: bool) -> bool {
+    // SAFETY: `name` points to `len` valid bytes and `LOADED` is mutated only on the main thread.
     unsafe {
         if !matches!(
             slice::from_raw_parts(name, len)
@@ -67,7 +65,8 @@ pub(super) unsafe extern "C" fn reovim_script_autoload(
         ok
     }
 }
-pub unsafe extern "C" fn reovim_free_autoload_scriptnames() {
+pub unsafe fn reovim_free_autoload_scriptnames() {
+    // SAFETY: Main-thread shutdown freeing the global `LOADED` string array.
     unsafe {
         ga_clear_strings(LOADED.get());
     }

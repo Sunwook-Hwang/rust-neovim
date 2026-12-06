@@ -58,8 +58,10 @@ unsafe fn dictionary_len(dict: *const Dict) -> usize {
         }
     }
 }
+/// # Safety
+/// Native stacks and output cursor satisfy the decoder's container ownership contract.
 #[allow(clippy::too_many_arguments)]
-unsafe fn pop_value(
+pub unsafe extern "C" fn reovim_json_pop(
     mut object: JsonValue,
     stack: *mut NativeVec<JsonValue>,
     containers: *mut NativeVec<Container>,
@@ -68,6 +70,7 @@ unsafe fn pop_value(
     comma: *mut bool,
     colon: *mut bool,
 ) -> i32 {
+    // SAFETY: `stack`, `containers`, `cursor`, `next`, `comma`, and `colon` are valid writable pointers per the JSON decoder contract.
     unsafe {
         if (*containers).size == 0 {
             (*stack).push(object);
@@ -171,20 +174,6 @@ unsafe fn pop_value(
     }
 }
 /// # Safety
-/// Native stacks and output cursor satisfy the decoder's container ownership contract.
-pub unsafe extern "C" fn reovim_json_pop(
-    object: JsonValue,
-    stack: *mut NativeVec<JsonValue>,
-    containers: *mut NativeVec<Container>,
-    cursor: *mut *const u8,
-    next: *mut bool,
-    comma: *mut bool,
-    colon: *mut bool,
-) -> i32 {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { pop_value(object, stack, containers, cursor, next, comma, colon) }
-}
-/// # Safety
 /// Output is writable and the msgpack type table remains alive.
 pub unsafe extern "C" fn reovim_decode_positive(output: *mut Value, number: u64) {
     unsafe {
@@ -225,8 +214,10 @@ unsafe fn error_slice(format: *const u8, start: *const u8, end: *const u8) {
         retired::reovim_json_sized_error(format, end.offset_from(start) as i32, start);
     }
 }
+/// # Safety
+/// Buffer bounds and Native parser stacks follow the JSON number contract.
 #[allow(clippy::too_many_arguments)]
-unsafe fn parse_number(
+pub unsafe extern "C" fn reovim_json_number(
     buffer: *const u8,
     length: usize,
     cursor: *mut *const u8,
@@ -236,6 +227,7 @@ unsafe fn parse_number(
     comma: *mut bool,
     colon: *mut bool,
 ) -> i32 {
+    // SAFETY: `buffer[..length]` is readable, `*cursor` lies within it, and parser state pointers are valid.
     unsafe {
         let end = buffer.add(length);
         let mut p = *cursor;
@@ -345,7 +337,7 @@ unsafe fn parse_number(
                     );
                 }
             }
-            status = pop_value(
+            status = reovim_json_pop(
                 JsonValue {
                     special: false,
                     comma: *comma,
@@ -365,24 +357,6 @@ unsafe fn parse_number(
         }
         *cursor = p;
         status
-    }
-}
-/// # Safety
-/// Buffer bounds and Native parser stacks follow the JSON number contract.
-pub unsafe extern "C" fn reovim_json_number(
-    buffer: *const u8,
-    length: usize,
-    cursor: *mut *const u8,
-    stack: *mut NativeVec<JsonValue>,
-    containers: *mut NativeVec<Container>,
-    next: *mut bool,
-    comma: *mut bool,
-    colon: *mut bool,
-) -> i32 {
-    unsafe {
-        parse_number(
-            buffer, length, cursor, stack, containers, next, comma, colon,
-        )
     }
 }
 unsafe fn flush_surrogate(pending: &mut i32, out: &mut *mut u8) {
@@ -421,8 +395,10 @@ fn plain_ascii_span(bytes: &[u8]) -> usize {
     n
 }
 
+/// # Safety
+/// Bounds, terminated backing storage and parser stacks obey the Native JSON string contract.
 #[allow(clippy::too_many_arguments)]
-unsafe fn parse_string(
+pub unsafe extern "C" fn reovim_json_string(
     buffer: *const u8,
     length: usize,
     cursor: *mut *const u8,
@@ -432,6 +408,7 @@ unsafe fn parse_string(
     comma: *mut bool,
     colon: *mut bool,
 ) -> i32 {
+    // SAFETY: `buffer[..length]` is readable, `*cursor` points to the opening quote within it, and parser state pointers are valid.
     unsafe {
         let end = buffer.add(length);
         let mut p = (*cursor).add(1);
@@ -629,7 +606,7 @@ unsafe fn parse_string(
             }
             *output = 0;
             let value = reovim_decode_string(text, output.offset_from(text) as usize, false, true);
-            status = pop_value(
+            status = reovim_json_pop(
                 JsonValue {
                     special: value.kind != STRING,
                     comma: *comma,
@@ -648,44 +625,35 @@ unsafe fn parse_string(
         status
     }
 }
-/// # Safety
-/// Bounds, terminated backing storage and parser stacks obey the Native JSON string contract.
-pub unsafe extern "C" fn reovim_json_string(
-    buffer: *const u8,
-    length: usize,
-    cursor: *mut *const u8,
-    stack: *mut NativeVec<JsonValue>,
-    containers: *mut NativeVec<Container>,
-    next: *mut bool,
-    comma: *mut bool,
-    colon: *mut bool,
-) -> i32 {
-    unsafe {
-        parse_string(
-            buffer, length, cursor, stack, containers, next, comma, colon,
-        )
-    }
-}
 unsafe fn list_len(list: *const List) -> i32 {
+    // SAFETY: Caller passes either null or a valid `List` pointer.
     unsafe { if list.is_null() { 0 } else { (*list).len } }
 }
 #[inline]
-unsafe fn skip_json_whitespace(mut p: *const u8, end: *const u8) -> *const u8 {
-    unsafe {
-        while p < end && matches!(*p, b' ' | 9 | 10 | 13) {
-            if *p == b' ' && end.offset_from(p) >= 8 && p.cast::<[u8; 8]>().read() == [b' '; 8] {
-                p = p.add(8);
-            } else {
-                p = p.add(1);
-            }
+fn skip_json_whitespace(bytes: &[u8]) -> usize {
+    let mut n = 0;
+    while n < bytes.len() && matches!(bytes[n], b' ' | 9 | 10 | 13) {
+        if bytes[n] == b' ' && bytes.len() - n >= 8 && bytes[n..n + 8] == [b' '; 8] {
+            n += 8;
+        } else {
+            n += 1;
         }
-        p
     }
+    n
 }
-unsafe fn decode_json(buffer: *const u8, length: usize, result: *mut Value) -> i32 {
+/// # Safety
+/// Backing bytes follow Native JSON decoder bounds and termination rules; output is writable.
+pub unsafe extern "C" fn reovim_json_decode(
+    buffer: *const u8,
+    length: usize,
+    result: *mut Value,
+) -> i32 {
+    // SAFETY: `buffer[..length]` is readable and `result` is a writable `Value`.
     unsafe {
         let end = buffer.add(length);
-        let mut p = skip_json_whitespace(buffer, end);
+        let mut p = buffer.add(skip_json_whitespace(core::slice::from_raw_parts(
+            buffer, length,
+        )));
         if p == end {
             (crate::value::typval_retired::reovim_value_message)(
                 c"E474: Attempt to decode a blank string".as_ptr().cast(),
@@ -746,7 +714,7 @@ unsafe fn decode_json(buffer: *const u8, length: usize, result: *mut Value) -> i
                             break 'cycle;
                         }
                         let value = stack.pop();
-                        if pop_value(
+                        if reovim_json_pop(
                             value,
                             &mut stack,
                             &mut containers,
@@ -833,7 +801,10 @@ unsafe fn decode_json(buffer: *const u8, length: usize, result: *mut Value) -> i
                         continue;
                     }
                     b' ' | 9 | 10 | 13 => {
-                        p = skip_json_whitespace(p, end);
+                        p = p.add(skip_json_whitespace(core::slice::from_raw_parts(
+                            p,
+                            end.offset_from(p) as usize,
+                        )));
                         continue;
                     }
                     b'n' | b't' | b'f' => {
@@ -856,7 +827,7 @@ unsafe fn decode_json(buffer: *const u8, length: usize, result: *mut Value) -> i
                             lock: 0,
                             data: Payload { small },
                         };
-                        if pop_value(
+                        if reovim_json_pop(
                             JsonValue {
                                 special: false,
                                 comma,
@@ -879,7 +850,7 @@ unsafe fn decode_json(buffer: *const u8, length: usize, result: *mut Value) -> i
                         }
                     }
                     b'"' => {
-                        if parse_string(
+                        if reovim_json_string(
                             buffer,
                             length,
                             &mut p,
@@ -898,7 +869,7 @@ unsafe fn decode_json(buffer: *const u8, length: usize, result: *mut Value) -> i
                         }
                     }
                     b'-' | b'0'..=b'9' => {
-                        if parse_number(
+                        if reovim_json_number(
                             buffer,
                             length,
                             &mut p,
@@ -983,7 +954,10 @@ unsafe fn decode_json(buffer: *const u8, length: usize, result: *mut Value) -> i
                     break 'cycle;
                 }
             }
-            p = skip_json_whitespace(p, end);
+            p = p.add(skip_json_whitespace(core::slice::from_raw_parts(
+                p,
+                end.offset_from(p) as usize,
+            )));
             if p < end {
                 error_slice(c"E474: Trailing characters: %.*s".as_ptr().cast(), p, end);
                 status = 0;
@@ -1011,15 +985,6 @@ unsafe fn decode_json(buffer: *const u8, length: usize, result: *mut Value) -> i
         crate::allocation::xfree(containers.items.cast());
         status
     }
-}
-/// # Safety
-/// Backing bytes follow Native JSON decoder bounds and termination rules; output is writable.
-pub unsafe extern "C" fn reovim_json_decode(
-    buffer: *const u8,
-    length: usize,
-    result: *mut Value,
-) -> i32 {
-    unsafe { decode_json(buffer, length, result) }
 }
 
 #[path = "json/retired.rs"]

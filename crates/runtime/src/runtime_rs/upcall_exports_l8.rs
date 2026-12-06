@@ -6,8 +6,8 @@
 /// Returns the integer ShaDa parameter for `kind`.
 #[unsafe(export_name = "reovim_upcall_l2_get_shada_parameter")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_get_shada_parameter(kind: i32) -> i32 {
-    // SAFETY: forwards to `crate::shada::retired::c_get_shada_parameter`.
-    unsafe { crate::shada::retired::c_get_shada_parameter(kind) }
+    // SAFETY: invoked on the main thread to query a `'shada'` parameter.
+    unsafe { crate::shada::reovim_get_shada_parameter(kind) }
 }
 
 /// # Safety
@@ -38,7 +38,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l8_shada_read_everything(
     missing_ok: bool,
 ) -> i32 {
     // SAFETY: caller guarantees `path` is null or a NUL-terminated C string.
-    unsafe { crate::shada::shada_read_everything(path, force, missing_ok) }
+    unsafe { crate::shada::reovim_shada_read_everything(path, force, missing_ok) }
 }
 
 /// # Safety
@@ -47,7 +47,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l8_shada_read_everything(
 pub unsafe extern "C-unwind" fn reovim_upcall_l8_shada_encode_buflist()
 -> crate::script::api_object::ApiString {
     // SAFETY: invoked on the main thread during context serialization.
-    unsafe { crate::shada::retired::c_shada_encode_buflist() }
+    unsafe { crate::shada::pack::reovim_shada_encode_buflist() }
 }
 
 /// # Safety
@@ -56,7 +56,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l8_shada_encode_buflist()
 pub unsafe extern "C-unwind" fn reovim_upcall_l8_shada_encode_gvars()
 -> crate::script::api_object::ApiString {
     // SAFETY: invoked on the main thread during context serialization.
-    unsafe { crate::shada::retired::c_shada_encode_gvars() }
+    unsafe { crate::shada::pack::reovim_shada_encode_gvars() }
 }
 
 /// # Safety
@@ -65,7 +65,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l8_shada_encode_gvars()
 pub unsafe extern "C-unwind" fn reovim_upcall_l8_shada_encode_jumps()
 -> crate::script::api_object::ApiString {
     // SAFETY: invoked on the main thread during context serialization.
-    unsafe { crate::shada::retired::c_shada_encode_jumps() }
+    unsafe { crate::shada::pack::reovim_shada_encode_jumps() }
 }
 
 /// # Safety
@@ -74,7 +74,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l8_shada_encode_jumps()
 pub unsafe extern "C-unwind" fn reovim_upcall_l8_shada_encode_regs()
 -> crate::script::api_object::ApiString {
     // SAFETY: invoked on the main thread during context serialization.
-    unsafe { crate::shada::retired::c_shada_encode_regs() }
+    unsafe { crate::shada::pack::reovim_shada_encode_regs() }
 }
 
 /// # Safety
@@ -85,5 +85,5 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l8_shada_read_string(
     flags: i32,
 ) {
     // SAFETY: caller guarantees `data` is a valid `ApiString`.
-    unsafe { crate::shada::retired::c_shada_read_string(data, flags) }
+    unsafe { crate::shada::reovim_shada_read_string(data, flags) }
 }

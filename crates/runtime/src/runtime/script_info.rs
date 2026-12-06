@@ -27,12 +27,13 @@ pub(super) struct Info {
     pub(super) file_size: usize,
     pub(super) io: *mut u8,
     pub(super) io_size: usize,
-    pub(super) expand: unsafe extern "C" fn(*const u8),
-    pub(super) error: unsafe extern "C-unwind" fn(*const u8),
+    pub(super) expand: unsafe fn(*const u8),
+    pub(super) error: unsafe fn(*const u8),
 }
 use crate::foundations::hashtab_retired::HASH_REMOVED as hash_removed;
 
-pub(super) unsafe extern "C-unwind" fn reovim_ex_scriptnames(e: *mut Exarg) {
+pub(crate) unsafe fn reovim_ex_scriptnames(e: *mut Exarg) {
+    // SAFETY: `e` points to a valid `Exarg` on the main thread.
     unsafe {
         let h = super::retired::script_info_host();
         if (*e).addr_count > 0 || *(*e).arg != 0 {
@@ -80,7 +81,8 @@ pub(super) unsafe extern "C-unwind" fn reovim_ex_scriptnames(e: *mut Exarg) {
     }
 }
 
-unsafe extern "C" fn reovim_get_script_local_funcs(id: i32) -> *mut List {
+unsafe fn reovim_get_script_local_funcs(id: i32) -> *mut List {
+    // SAFETY: Main-thread read of the global function hash table.
     unsafe {
         let table = crate::upcalls_l4_eval::reovim_upcall_l4e_x_func_tbl_get();
         let mut left = (*table).used;
@@ -107,7 +109,8 @@ unsafe extern "C" fn reovim_get_script_local_funcs(id: i32) -> *mut List {
     }
 }
 
-pub(super) unsafe extern "C-unwind" fn reovim_f_getscriptinfo(args: *const Value, ret: *mut Value) {
+pub(super) unsafe fn reovim_f_getscriptinfo(args: *const Value, ret: *mut Value) {
+    // SAFETY: `args` and `ret` are valid builtin function value pointers on the main thread.
     unsafe {
         let h = super::retired::script_info_host();
         let list = value::reovim_tv_list_alloc_ret(ret, script_items.len as isize);

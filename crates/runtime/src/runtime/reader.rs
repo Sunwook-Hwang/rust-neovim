@@ -19,8 +19,7 @@ pub(super) struct Reader {
     pub(super) conversion: usize,
     pub(super) format: usize,
     pub(super) error: usize,
-    pub(super) read: unsafe extern "C" fn(*mut c_void, *mut u8, i32) -> i32,
-    pub(super) warn_separator: unsafe extern "C-unwind" fn(),
+    pub(super) read: unsafe fn(*mut c_void, *mut u8, i32) -> i32,
 }
 
 use crate::upcalls_l4_eval::{
@@ -48,10 +47,8 @@ unsafe fn source_line() -> *mut i32 {
     }
 }
 
-unsafe extern "C-unwind" fn reovim_get_one_sourceline(
-    cookie: *mut c_void,
-    reader: *const Reader,
-) -> *mut u8 {
+unsafe fn reovim_get_one_sourceline(cookie: *mut c_void, reader: *const Reader) -> *mut u8 {
+    // SAFETY: `cookie` points to a valid `SourceCookie` and `reader` points to `READER`.
     unsafe {
         let layout = super::retired::cookie();
         let reader = &*reader;
@@ -114,11 +111,7 @@ unsafe extern "C-unwind" fn reovim_get_one_sourceline(
                             arr.len = len;
                             bytes[len as usize - 1] = b'\n';
                         } else {
-                            let warned = field::<bool>(cookie, reader.error);
-                            if !*warned {
-                                (reader.warn_separator)();
-                            }
-                            *warned = true;
+                            *field::<bool>(cookie, reader.error) = true;
                             *format = 0;
                         }
                     }
@@ -156,12 +149,13 @@ unsafe fn continued(p: *const u8) -> bool {
     }
 }
 
-pub(crate) unsafe extern "C-unwind" fn reovim_getsourceline(
+pub(crate) unsafe fn reovim_getsourceline(
     _c: i32,
     cookie: *mut c_void,
     _indent: i32,
     concat: bool,
 ) -> *mut u8 {
+    // SAFETY: `cookie` points to a valid `SourceCookie` on the main thread.
     unsafe {
         let reader = super::retired::reader_host();
         let layout = super::retired::cookie();

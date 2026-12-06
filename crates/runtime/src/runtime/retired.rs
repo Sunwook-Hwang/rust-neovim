@@ -1,35 +1,28 @@
 //! Direct C entry points, globals (`exestack`, `script_items`), and host structs for retired `runtime.c`.
-#![allow(dead_code)]
 use super::{
-    CMDMOD, Fields as StackFields, IOBUFF, NAMEBUFF, P_ENC, add_win_cmd_modifiers, autoload,
+    CMDMOD, Fields as StackFields, IOBUFF, NAMEBUFF, P_ENC,
     cache::{self, Cache, SearchPath},
-    commands::{self, Commands},
-    complete, defaults,
+    commands::Commands,
+    complete,
     engine::Layout as EngineLayout,
-    lines::{self, Layout as CookieLayout},
-    named, pack,
-    reader::{self, Reader},
+    lines::Layout as CookieLayout,
+    reader::Reader,
     script_info::{self, Info as ScriptInfoHost},
-    scripts::{self, Layout as ScriptLayout},
-    search::{self, Search},
-    source::{self, Callback as SearchCallback},
-    time_msg,
+    scripts::Layout as ScriptLayout,
+    search::Search,
+    source,
 };
 use crate::upcalls_l6_api::reovim_upcall_l6a_api_clear_error as api_clear_error;
 use crate::{
-    allocation::Arena,
     decoration::{ApiArray, ApiData, ApiError, ApiObject, ApiString},
     environment::expand::expand_env,
     garray::GArray,
     message::retired::msg::{verbose_enter, verbose_leave},
     message::{FormatArg, emsg, semsg_fmt, smsg_fmt},
     upcalls::nlua_exec,
-    upcalls_l4_eval::Getter,
+    value::Value,
     value::abi_types::Exarg,
-    value::{
-        List, Value,
-        {abi_types::ScriptContext, expr_types::StackEntry},
-    },
+    value::expr_types::StackEntry,
 };
 use core::{
     ffi::c_void,
@@ -120,7 +113,8 @@ static RUNTIME_SEARCH_PATH_MUTEX: SyncCell<[u64; 12]> = SyncCell::new([0; 12]); 
 static LAST_CURRENT_SID_SEQ: SyncCell<i32> = SyncCell::new(0);
 static RUNTIME_EXPAND_FLAGS: SyncCell<i32> = SyncCell::new(0);
 
-unsafe extern "C-unwind" fn source_command_error(kind: i32, filename: *const u8) {
+unsafe fn source_command_error(kind: i32, filename: *const u8) {
+    // SAFETY: Caller invokes on the main thread with a valid NUL-terminated `filename` when `kind == 2`.
     unsafe {
         match kind {
             0 => {
@@ -154,13 +148,15 @@ unsafe extern "C-unwind" fn source_command_error(kind: i32, filename: *const u8)
     }
 }
 
-unsafe extern "C" fn expand_script_name(name: *const u8) {
+unsafe fn expand_script_name(name: *const u8) {
+    // SAFETY: `name` is a valid NUL-terminated C string and `NAMEBUFF` holds at least `MAXPATHL` bytes.
     unsafe {
         expand_env(name, NAMEBUFF, MAXPATHL as i32);
     }
 }
 
-unsafe extern "C-unwind" fn script_id_error(value: *const u8) {
+unsafe fn script_id_error(value: *const u8) {
+    // SAFETY: `value` is null or a valid NUL-terminated C string.
     unsafe {
         if value.is_null() {
             let _ = emsg(c"E474: Invalid argument".as_ptr().cast());
@@ -176,7 +172,7 @@ unsafe extern "C-unwind" fn script_id_error(value: *const u8) {
     }
 }
 
-unsafe extern "C" fn script_message(index: i32) -> *mut u8 {
+fn script_message(index: i32) -> *mut u8 {
     const MESSAGES: &[Option<&core::ffi::CStr>] = &[
         Some(c"anonymous :source (script id %d)"),
         Some(c"modeline"),
@@ -193,12 +189,8 @@ unsafe extern "C" fn script_message(index: i32) -> *mut u8 {
     MESSAGES[index as usize].map_or(ptr::null_mut(), |s| s.as_ptr().cast_mut().cast())
 }
 
-unsafe extern "C" fn runtime_path_message(
-    kind: i32,
-    first: *const u8,
-    second: *const u8,
-    third: *const u8,
-) {
+unsafe fn runtime_path_message(kind: i32, first: *const u8, second: *const u8, third: *const u8) {
+    // SAFETY: Non-null message arguments are valid NUL-terminated C strings on the main thread.
     unsafe {
         if kind == 3 {
             let label = if first.is_null() {
@@ -269,7 +261,8 @@ unsafe extern "C" fn runtime_path_message(
     }
 }
 
-unsafe extern "C-unwind" fn source_range_is_lua(eap: *const c_void) -> bool {
+unsafe fn source_range_is_lua(eap: *const c_void) -> bool {
+    // SAFETY: `eap` points to a valid `Exarg` and `curbuf` is valid on the main thread.
     unsafe {
         let e = &*eap.cast::<Exarg>();
         let curbuf = *crate::value::window::host::current_buf();
@@ -335,7 +328,8 @@ unsafe fn sourcing_top() -> (*const u8, i64) {
     }
 }
 
-unsafe extern "C-unwind" fn source_message(kind: i32, name: *const u8) {
+unsafe fn source_message(kind: i32, name: *const u8) {
+    // SAFETY: `name` is a valid NUL-terminated C string when `kind < 4` on the main thread.
     unsafe {
         let (sname, slnum) = sourcing_top();
         match kind {
@@ -398,7 +392,8 @@ unsafe extern "C-unwind" fn source_message(kind: i32, name: *const u8) {
     }
 }
 
-unsafe extern "C-unwind" fn source_time_message(name: *const u8, start: *mut u64) {
+unsafe fn source_time_message(name: *const u8, start: *mut u64) {
+    // SAFETY: `name` is a valid NUL-terminated C string, `IOBUFF` has `IOBUFF_SIZE` bytes, and `start` is valid.
     unsafe {
         let s = core::ffi::CStr::from_ptr(name.cast()).to_bytes();
         let prefix = b"sourcing ";
@@ -408,13 +403,12 @@ unsafe extern "C-unwind" fn source_time_message(name: *const u8, start: *mut u64
         let n_len = s.len().min(IOBUFF_SIZE - 1 - p_len);
         io[p_len..p_len + n_len].copy_from_slice(&s[..n_len]);
         io[p_len + n_len] = 0;
-        time_msg(IOBUFF.cast_const(), start.cast());
+        crate::upcalls_features::reovim_upcall_feat_prof_time_msg(
+            IOBUFF.cast_const(),
+            start.cast(),
+        );
     }
 }
-
-unsafe extern "C" fn source_check_stack(_before: i32) {}
-
-unsafe extern "C-unwind" fn source_separator_warning() {}
 
 unsafe impl Send for CookieLayout {}
 unsafe impl Sync for CookieLayout {}
@@ -495,19 +489,10 @@ static READER: Reader = Reader {
     format: READER_FORMAT_OFF,
     error: READER_ERROR_OFF,
     read: super::script_bytes::script_read_line,
-    warn_separator: source_separator_warning,
 };
 
 pub(super) fn cookie() -> &'static CookieLayout {
     &COOKIE
-}
-
-unsafe extern "C" fn add_win_cmd_modifiers_wrap(
-    buf: *mut u8,
-    cmod: *const c_void,
-    multi_mods: *mut bool,
-) -> usize {
-    unsafe { add_win_cmd_modifiers(buf, cmod.cast(), multi_mods) }
 }
 
 pub(super) fn commands_host() -> &'static Commands {
@@ -521,7 +506,6 @@ pub(super) fn commands_host() -> &'static Commands {
         modifiers: CMDMOD.cast(),
         options_script: c"$VIMRUNTIME/scripts/optwin.lua".as_ptr().cast_mut().cast(),
         open_flags: OPEN_FLAGS,
-        add_modifiers: add_win_cmd_modifiers_wrap,
         error: source_command_error,
     })
 }
@@ -585,7 +569,6 @@ pub(super) fn engine_host() -> &'static EngineLayout {
         range_is_lua: source_range_is_lua,
         message: source_message,
         time_message: source_time_message,
-        check_stack: source_check_stack,
     })
 }
 
@@ -593,172 +576,45 @@ pub(super) fn reader_host() -> &'static Reader {
     &READER
 }
 
-pub unsafe extern "C" fn c_expand_packadd_dir(
-    pat: *mut u8,
-    num_file: *mut i32,
-    file: *mut *mut *mut u8,
-) -> i32 {
-    unsafe { complete::reovim_expand_packadd_dir(pat, num_file, file) }
-}
-pub unsafe extern "C" fn c_expand_rt_dir(
-    pat: *mut u8,
-    flags: i32,
-    num_file: *mut i32,
-    file: *mut *mut *mut u8,
-    dirnames: *mut *mut u8,
-) -> i32 {
-    unsafe { complete::reovim_expand_rt_dir(pat, flags, num_file, file, dirnames.cast()) }
-}
-pub unsafe extern "C-unwind" fn c_cmd_source_buffer(eap: *const Exarg, ex_lua: bool) {
-    unsafe { commands::reovim_cmd_source_buffer(eap, ex_lua) }
-}
 #[unsafe(export_name = "did_set_runtimepackpath")]
 pub unsafe extern "C" fn c_did_set_runtimepackpath(_args: *mut c_void) -> *const u8 {
+    // SAFETY: Main-thread option callback invalidating the runtime search path cache.
     unsafe { cache::reovim_did_set_runtimepackpath() }
 }
-pub unsafe extern "C-unwind" fn c_do_finish(eap: *mut Exarg, reanimate: bool) {
-    unsafe { commands::reovim_do_finish(eap, reanimate) }
-}
-pub unsafe extern "C" fn c_do_in_path(
-    path: *const u8,
-    prefix: *const u8,
-    name: *mut u8,
-    flags: i32,
-    callback: SearchCallback,
-    cookie: *mut c_void,
-) -> i32 {
-    unsafe { search::reovim_do_in_path(path, prefix, name, flags, callback, cookie) }
-}
-pub unsafe extern "C" fn c_do_in_runtimepath(
-    name: *mut u8,
-    flags: i32,
-    callback: SearchCallback,
-    cookie: *mut c_void,
-) -> i32 {
-    unsafe { source::reovim_do_in_runtimepath(name, flags, callback, cookie) }
-}
-pub unsafe extern "C-unwind" fn c_do_source(
-    fname: *mut u8,
-    check_other: bool,
-    is_vimrc: i32,
-    ret_sid: *mut i32,
-) -> i32 {
-    unsafe { commands::reovim_do_source(fname, check_other, is_vimrc, ret_sid) }
-}
-pub unsafe extern "C-unwind" fn c_do_source_str(str_: *const u8, traceback_name: *mut u8) -> i32 {
-    unsafe { commands::reovim_do_source_str(str_, traceback_name) }
-}
-pub unsafe extern "C" fn c_estack_pop() {
-    unsafe { super::reovim_estack_pop() }
-}
-pub unsafe extern "C" fn c_estack_push(kind: i32, name: *mut u8, lnum: i32) -> *mut StackEntry {
-    unsafe { super::reovim_estack_push(kind, name, lnum) }
-}
-pub unsafe extern "C" fn c_estack_push_ufunc(ufunc: *mut c_void, lnum: i32) {
-    unsafe { super::reovim_estack_push_ufunc(ufunc, lnum) }
-}
-pub unsafe extern "C" fn c_estack_sfile(which: i32) -> *mut u8 {
-    unsafe { super::reovim_estack_sfile(which) }
-}
-pub unsafe extern "C-unwind" fn c_ex_finish(eap: *mut Exarg) {
-    unsafe { commands::reovim_ex_finish(eap) }
-}
-pub unsafe extern "C-unwind" fn c_ex_options(_eap: *mut Exarg) {
-    unsafe { commands::reovim_ex_options() }
-}
-pub unsafe extern "C" fn c_ex_packadd(eap: *mut Exarg) {
-    unsafe { pack::reovim_ex_packadd(eap) }
-}
-pub unsafe extern "C" fn c_ex_packloadall(eap: *mut Exarg) {
-    unsafe { pack::reovim_ex_packloadall(eap) }
-}
-pub unsafe extern "C" fn c_ex_runtime(eap: *mut Exarg) {
-    unsafe { source::reovim_ex_runtime(eap) }
-}
-pub unsafe extern "C-unwind" fn c_ex_scriptencoding(eap: *mut Exarg) {
-    unsafe { commands::reovim_ex_scriptencoding(eap) }
-}
-pub unsafe extern "C-unwind" fn c_ex_scriptnames(eap: *mut Exarg) {
-    unsafe { script_info::reovim_ex_scriptnames(eap) }
-}
-pub unsafe extern "C-unwind" fn c_ex_source(eap: *mut Exarg) {
-    unsafe { commands::reovim_ex_source(eap) }
-}
-pub unsafe extern "C" fn c_expand_runtime_cmd(
+
+pub(crate) unsafe fn expand_runtime_cmd(
     pat: *mut u8,
     num_matches: *mut i32,
     matches: *mut *mut *mut u8,
 ) -> i32 {
+    // SAFETY: Main-thread completion call with valid pattern and output pointers.
     unsafe {
         complete::reovim_expand_runtime_cmd(pat, *RUNTIME_EXPAND_FLAGS.get(), num_matches, matches)
     }
 }
+
 #[unsafe(export_name = "f_getscriptinfo")]
 pub unsafe extern "C-unwind" fn c_f_getscriptinfo(
     argvars: *const Value,
     rettv: *mut Value,
     _fptr: *mut c_void,
 ) {
+    // SAFETY: Builtin function entry point with valid `argvars` and `rettv`.
     unsafe { script_info::reovim_f_getscriptinfo(argvars, rettv) }
 }
+
 #[unsafe(export_name = "f_getstacktrace")]
 pub unsafe extern "C" fn c_f_getstacktrace(
     _argvars: *const Value,
     rettv: *mut Value,
     _fptr: *mut c_void,
 ) {
+    // SAFETY: Builtin function entry point with valid `rettv`.
     unsafe { super::reovim_f_getstacktrace(rettv) }
 }
-pub unsafe extern "C" fn c_find_script_by_name(name: *const u8) -> i32 {
-    unsafe { scripts::reovim_find_script_by_name(name) }
-}
-pub unsafe extern "C" fn c_get_lib_dir() -> *mut u8 {
-    unsafe { defaults::reovim_get_lib_dir() }
-}
-pub unsafe extern "C" fn c_get_scriptname(
-    script_ctx: ScriptContext,
-    should_free: *mut bool,
-) -> *mut u8 {
-    unsafe { scripts::reovim_get_scriptname(script_ctx, should_free) }
-}
-pub unsafe extern "C" fn c_get_sourced_lnum(fgetline: Option<Getter>, cookie: *mut c_void) -> i32 {
-    unsafe { lines::reovim_get_sourced_lnum(fgetline, cookie) }
-}
-pub unsafe extern "C-unwind" fn c_getsourceline(
-    c: i32,
-    cookie: *mut c_void,
-    indent: i32,
-    do_concat: bool,
-) -> *mut u8 {
-    unsafe { reader::reovim_getsourceline(c, cookie, indent, do_concat) }
-}
-pub unsafe extern "C" fn c_load_plugins() {
-    unsafe { pack::reovim_load_plugins() }
-}
-pub unsafe extern "C" fn c_new_script_item(name: *mut u8, sid_out: *mut i32) -> *mut c_void {
-    unsafe { scripts::reovim_new_script_item(name, sid_out) }
-}
-pub unsafe extern "C" fn c_runtime_get_named(
-    lua: bool,
-    pat: ApiArray,
-    all: bool,
-    arena: *mut Arena,
-) -> ApiArray {
-    unsafe { named::reovim_runtime_get_named(lua, pat, all, arena) }
-}
-pub unsafe extern "C" fn c_runtime_inspect(arena: *mut Arena) -> ApiArray {
-    unsafe { named::reovim_runtime_inspect(arena) }
-}
-pub unsafe extern "C" fn c_runtimepath_default(clean_arg: bool) -> *mut u8 {
-    unsafe { defaults::reovim_runtimepath_default(clean_arg) }
-}
-pub unsafe extern "C" fn c_script_autoload(name: *const u8, name_len: usize, reload: bool) -> bool {
-    unsafe { autoload::reovim_script_autoload(name, name_len, reload) }
-}
-pub unsafe extern "C" fn c_script_is_lua(sid: i32) -> bool {
-    unsafe { scripts::reovim_script_is_lua(sid) }
-}
-pub unsafe extern "C" fn c_set_context_in_runtime_cmd(xp: *mut c_void, arg: *const u8) {
+
+pub(crate) unsafe fn set_context_in_runtime_cmd(xp: *mut c_void, arg: *const u8) {
+    // SAFETY: `xp` points to a valid `expand_T` struct and `arg` is a NUL-terminated C string.
     unsafe {
         let xp_context = xp.byte_add(EXPAND_XP_CONTEXT_OFF).cast::<i32>();
         let xp_pattern = xp.byte_add(EXPAND_XP_PATTERN_OFF).cast::<*mut u8>();
@@ -770,16 +626,4 @@ pub unsafe extern "C" fn c_set_context_in_runtime_cmd(xp: *mut c_void, arg: *con
             xp_pattern,
         );
     }
-}
-pub unsafe extern "C" fn c_source_runtime(name: *mut u8, flags: i32) -> i32 {
-    unsafe { source::reovim_source_runtime(name, flags) }
-}
-pub unsafe extern "C" fn c_source_runtime_vim_lua(name: *mut u8, flags: i32) -> i32 {
-    unsafe { source::reovim_source_runtime_vim_lua(name, flags) }
-}
-pub unsafe extern "C" fn c_sourcing_a_script(eap: *mut Exarg) -> i32 {
-    unsafe { lines::reovim_sourcing_a_script(eap) }
-}
-pub unsafe extern "C" fn c_stacktrace_create() -> *mut List {
-    unsafe { super::reovim_stacktrace_create() }
 }

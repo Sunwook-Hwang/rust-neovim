@@ -10,7 +10,8 @@ use crate::{
 };
 use core::{ffi::CStr, ptr};
 
-pub unsafe extern "C" fn reovim_get_lib_dir() -> *mut u8 {
+pub unsafe fn reovim_get_lib_dir() -> *mut u8 {
+    // SAFETY: Main-thread read of global `default_lib_dir` and executable path prefix.
     unsafe {
         if **(&raw const crate::startup::globals_retired::default_lib_dir).cast::<*const u8>() != 0
             && reovim_os_isdir(
@@ -91,7 +92,8 @@ impl RuntimePath<'_> {
     }
 }
 
-pub(super) unsafe extern "C" fn reovim_runtimepath_default(clean: bool) -> *mut u8 {
+pub(crate) unsafe fn reovim_runtimepath_default(clean: bool) -> *mut u8 {
+    // SAFETY: Main-thread construction of default runtimepath from XDG/env C strings.
     unsafe {
         let home = |key| {
             if clean {

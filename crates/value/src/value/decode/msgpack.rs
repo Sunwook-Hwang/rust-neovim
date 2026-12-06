@@ -55,62 +55,20 @@ pub struct Parser {
     tokens: TokenBuffer,
     items: [Node; 33],
 }
-#[inline]
-unsafe fn mpack_unpack_boolean(token: Token) -> bool {
-    // SAFETY: `Token` and `crate::mpack::Token` have identical `#[repr(C)]` layouts.
-    crate::mpack::unpack_boolean(unsafe {
-        core::mem::transmute::<Token, crate::mpack::Token>(token)
-    })
-}
-#[inline]
-unsafe fn mpack_unpack_uint(token: Token) -> u64 {
-    crate::mpack::unpack_uint(unsafe { core::mem::transmute::<Token, crate::mpack::Token>(token) })
-}
-#[inline]
-unsafe fn mpack_unpack_sint(token: Token) -> i64 {
-    crate::mpack::unpack_sint(unsafe { core::mem::transmute::<Token, crate::mpack::Token>(token) })
-}
-#[inline]
-unsafe fn mpack_unpack_float_fast(token: Token) -> f64 {
-    crate::mpack::unpack_float_fast(unsafe {
-        core::mem::transmute::<Token, crate::mpack::Token>(token)
-    })
-}
-#[inline]
-unsafe fn mpack_parser_init(parser: *mut Parser, capacity: u32) {
-    unsafe { crate::mpack::parser_init(parser.cast(), capacity) }
-}
-#[inline]
-unsafe fn mpack_parse(
-    parser: *mut Parser,
-    data: *mut *const u8,
-    size: *mut usize,
-    enter: unsafe extern "C" fn(*mut Parser, *mut Node),
-    exit: unsafe extern "C" fn(*mut Parser, *mut Node),
-) -> i32 {
-    unsafe {
-        crate::mpack::parse(
-            parser.cast(),
-            data,
-            size,
-            core::mem::transmute::<unsafe extern "C" fn(*mut Parser, *mut Node), crate::mpack::Walk>(
-                enter,
-            ),
-            core::mem::transmute::<unsafe extern "C" fn(*mut Parser, *mut Node), crate::mpack::Walk>(
-                exit,
-            ),
-        )
-    }
-}
 unsafe fn allocate_zero_end(size: usize) -> *mut u8 {
+    // SAFETY: `xmalloc` returns a valid allocation of `size + 1` bytes; writing the NUL sentinel at `size` is in bounds.
     unsafe {
         let bytes = crate::allocation::xmalloc(size + 1).cast::<u8>();
         *bytes.add(size) = 0;
         bytes
     }
 }
-unsafe fn enter(node: *mut Node, root: *mut Value) {
+/// # Safety
+/// Node has the Native sentinel parent and writable token data slots.
+pub unsafe extern "C" fn reovim_mpack_enter(parser: *mut Parser, node: *mut Node) {
+    // SAFETY: `parser` holds the root `Value` pointer in `data.pointer` and `node` has a valid sentinel/parent slot at `node.sub(1)`.
     unsafe {
+        let root = (*parser).data.pointer.cast::<Value>();
         let candidate = node.sub(1);
         let parent = if (*candidate).position == usize::MAX {
             ptr::null_mut()
@@ -145,6 +103,8 @@ unsafe fn enter(node: *mut Node, root: *mut Value) {
         (*node).data[0].pointer = result.cast();
         (*node).data[1].pointer = ptr::null_mut();
         let token = (*node).token;
+        // `Token` and `crate::mpack::Token` have identical `#[repr(C)]` layouts.
+        let mpack_token = core::mem::transmute::<Token, crate::mpack::Token>(token);
         match token.kind {
             1 => {
                 *result = Value {
@@ -158,17 +118,17 @@ unsafe fn enter(node: *mut Node, root: *mut Value) {
                     kind: BOOL,
                     lock: 0,
                     data: Payload {
-                        small: i32::from(mpack_unpack_boolean(token)),
+                        small: i32::from(crate::mpack::unpack_boolean(mpack_token)),
                     },
                 }
             }
-            3 => json::reovim_decode_positive(result, mpack_unpack_uint(token)),
+            3 => json::reovim_decode_positive(result, crate::mpack::unpack_uint(mpack_token)),
             4 => {
                 *result = Value {
                     kind: NUMBER,
                     lock: 0,
                     data: Payload {
-                        number: mpack_unpack_sint(token),
+                        number: crate::mpack::unpack_sint(mpack_token),
                     },
                 }
             }
@@ -177,7 +137,7 @@ unsafe fn enter(node: *mut Node, root: *mut Value) {
                     kind: FLOAT,
                     lock: 0,
                     data: Payload {
-                        float: mpack_unpack_float_fast(token),
+                        float: crate::mpack::unpack_float_fast(mpack_token),
                     },
                 }
             }
@@ -208,7 +168,10 @@ unsafe fn enter(node: *mut Node, root: *mut Value) {
         }
     }
 }
-unsafe fn free_error(parser: *mut Parser) {
+/// # Safety
+/// Active Native parser nodes contain initialized temporary-storage pointers.
+pub unsafe extern "C" fn reovim_mpack_error_free(parser: *mut Parser) {
+    // SAFETY: `parser` is valid and `items[..size]` are initialized parser stack nodes.
     unsafe {
         for i in 0..(*parser).size as usize {
             let node = ptr::addr_of_mut!((*parser).items).cast::<Node>().add(i);
@@ -219,7 +182,10 @@ unsafe fn free_error(parser: *mut Parser) {
         }
     }
 }
-unsafe fn exit(node: *mut Node) {
+/// # Safety
+/// Completed node owns its temporary arrays and bytes.
+pub unsafe extern "C" fn reovim_mpack_exit(_parser: *mut Parser, node: *mut Node) {
+    // SAFETY: `node` is a completed parser node whose `data[0]` points to the target `Value` and `data[1]` owns its temporary buffer.
     unsafe {
         let result = (*node).data[0].pointer.cast::<Value>();
         let token = (*node).token;
@@ -330,34 +296,6 @@ unsafe fn exit(node: *mut Node) {
         }
     }
 }
-unsafe extern "C" fn enter_callback(parser: *mut Parser, node: *mut Node) {
-    unsafe {
-        enter(node, (*parser).data.pointer.cast());
-    }
-}
-unsafe extern "C" fn exit_callback(_parser: *mut Parser, node: *mut Node) {
-    unsafe {
-        exit(node);
-    }
-}
-unsafe fn parse(parser: *mut Parser, data: *mut *const u8, size: *mut usize) -> i32 {
-    unsafe { mpack_parse(parser, data, size, enter_callback, exit_callback) }
-}
-/// # Safety
-/// Node has the Native sentinel parent and writable token data slots.
-pub unsafe extern "C" fn reovim_mpack_enter(parser: *mut Parser, node: *mut Node) {
-    unsafe { enter(node, (*parser).data.pointer.cast()) }
-}
-/// # Safety
-/// Completed node owns its temporary arrays and bytes.
-pub unsafe extern "C" fn reovim_mpack_exit(_parser: *mut Parser, node: *mut Node) {
-    unsafe { exit(node) }
-}
-/// # Safety
-/// Active Native parser nodes contain initialized temporary-storage pointers.
-pub unsafe extern "C" fn reovim_mpack_error_free(parser: *mut Parser) {
-    unsafe { free_error(parser) }
-}
 /// # Safety
 /// Native parser retains input cursor and root typval storage across partial calls.
 pub unsafe extern "C" fn reovim_mpack_parse(
@@ -365,7 +303,20 @@ pub unsafe extern "C" fn reovim_mpack_parse(
     data: *mut *const u8,
     size: *mut usize,
 ) -> i32 {
-    unsafe { parse(parser, data, size) }
+    // SAFETY: `Parser` and `Node` match `crate::mpack`'s `#[repr(C)]` parser/node layouts, and `data`/`size` satisfy `mpack::parse`.
+    unsafe {
+        crate::mpack::parse(
+            parser.cast(),
+            data,
+            size,
+            core::mem::transmute::<unsafe extern "C" fn(*mut Parser, *mut Node), crate::mpack::Walk>(
+                reovim_mpack_enter,
+            ),
+            core::mem::transmute::<unsafe extern "C" fn(*mut Parser, *mut Node), crate::mpack::Walk>(
+                reovim_mpack_exit,
+            ),
+        )
+    }
 }
 /// # Safety
 /// Cursor, remaining byte count and result follow unpack_typval's Native contract.
@@ -374,15 +325,16 @@ pub unsafe extern "C" fn reovim_mpack_unpack(
     size: *mut usize,
     result: *mut Value,
 ) -> i32 {
+    // SAFETY: `result` is writable, `storage` is initialized by `parser_init`, and `data`/`size` describe readable input.
     unsafe {
         (*result).kind = UNKNOWN;
         let mut storage = MaybeUninit::<Parser>::uninit();
         let parser = storage.as_mut_ptr();
-        mpack_parser_init(parser, 0);
+        crate::mpack::parser_init(parser.cast(), 0);
         (*parser).data.pointer = result.cast();
-        let status = parse(parser, data, size);
+        let status = reovim_mpack_parse(parser, data, size);
         if status != 0 {
-            free_error(parser);
+            reovim_mpack_error_free(parser);
             crate::value::typval_retired::entry_tv_clear(result);
         }
         status

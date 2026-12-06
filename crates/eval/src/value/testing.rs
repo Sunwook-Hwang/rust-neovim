@@ -114,9 +114,10 @@ pub(super) unsafe fn reovim_testing_append(
     args: *mut Value,
     command: *const u8,
 ) {
+    // SAFETY: Caller guarantees `array`, `args[..=2]`, and `command` are valid.
     unsafe {
         if (*args.add(1)).kind != UNKNOWN && (*args.add(2)).kind != UNKNOWN {
-            let text = retired::reovim_testing_echo(args.add(2));
+            let text = retired::encode_tv2echo(args.add(2), ptr::null_mut());
             garray::reovim_ga_concat(array, text);
             crate::allocation::xfree(text.cast());
         } else {
@@ -127,6 +128,7 @@ pub(super) unsafe fn reovim_testing_append(
 /// # Safety
 /// Numeric values and diagnostic formats follow the Native assert_inrange contract.
 pub(super) unsafe fn reovim_testing_inrange(args: *mut Value) -> i32 {
+    // SAFETY: Caller guarantees `args[..=3]` follow the Native assert_inrange contract.
     unsafe {
         let mut expected = [0u8; 200];
         let mut error = false;
@@ -137,11 +139,14 @@ pub(super) unsafe fn reovim_testing_inrange(args: *mut Value) -> i32 {
             let actual = reovim_tv_get_float(args.add(2));
             outside = actual < lower || actual > upper;
             if outside {
-                retired::reovim_testing_float_range(
+                crate::message::format_to_buf(
                     expected.as_mut_ptr(),
                     expected.len(),
-                    lower,
-                    upper,
+                    c"range %g - %g,".as_ptr().cast(),
+                    &[
+                        crate::message::FormatArg::Float(lower),
+                        crate::message::FormatArg::Float(upper),
+                    ],
                 );
             }
         } else {
@@ -153,11 +158,11 @@ pub(super) unsafe fn reovim_testing_inrange(args: *mut Value) -> i32 {
             }
             outside = actual < lower || actual > upper;
             if outside {
-                retired::reovim_testing_integer_range(
+                let text = format!("range {lower} - {upper},");
+                crate::message::copy_bytes_to_buf(
                     expected.as_mut_ptr(),
                     expected.len(),
-                    lower,
-                    upper,
+                    text.as_bytes(),
                 );
             }
         }
@@ -228,8 +233,12 @@ builtin!(reovim_testing_assert_report, (h, args, ret), {
     (*ret).data.number = 1;
 });
 builtin!(reovim_testing_garbagecollect, (h, _args, _ret), {
-    if retired::reovim_testing_flag() == 0 {
-        retired::reovim_testing_collect_error();
+    if retired::get_vim_var_nr(retired::VV_TESTING) == 0 {
+        retired::emsg(
+            c"E1142: Calling test_garbagecollect_now() while v:testing is not set"
+                .as_ptr()
+                .cast(),
+        );
     } else {
         retired::garbage_collect(true);
     }
@@ -242,34 +251,46 @@ builtin!(reovim_testing_write_list_log, (h, args, _ret), {
     }
 });
 
-unsafe fn concat(array: *mut GArray, text: *const u8) {
-    unsafe {
-        garray::reovim_ga_concat(array, text);
+fn contains_bytes(haystack: &[u8], needle: &[u8]) -> bool {
+    needle.is_empty() || haystack.windows(needle.len()).any(|part| part == needle)
+}
+
+fn c_str_bytes(buf: &[u8]) -> &[u8] {
+    buf.split(|&b| b == 0).next().unwrap_or(buf)
+}
+
+const fn wrong_argument_msg(argument: i32) -> &'static core::ffi::CStr {
+    match argument {
+        2 => c"E856: \"assert_fails()\" second argument must be a string or a list with one or two strings",
+        4 => c"E1115: \"assert_fails()\" fourth argument must be a number",
+        _ => c"E1116: \"assert_fails()\" fifth argument must be a string",
     }
 }
+
 /// # Safety
 /// Native stack source string is allocated and source-line service is valid.
 pub(super) unsafe fn reovim_testing_prepare(array: *mut GArray) {
+    // SAFETY: Caller guarantees `array` is writable and execution stack is initialized.
     unsafe {
-        let source = retired::reovim_testing_source();
+        let source = retired::estack_sfile(retired::ESTACK_NONE);
+        let line = (*retired::exestack
+            .data
+            .cast::<expression::evaluator::provider::StackEntry>()
+            .offset(retired::exestack.len as isize - 1))
+        .line;
         garray::reovim_ga_init(array, 1, 100);
         if !source.is_null() {
-            concat(array, source);
-            if retired::reovim_testing_line() > 0 {
-                concat(array, c" ".as_ptr().cast());
+            garray::reovim_ga_concat(array, source);
+            if line > 0 {
+                garray::reovim_ga_concat(array, c" ".as_ptr().cast());
             }
         }
-        if retired::reovim_testing_line() > 0 {
-            let mut buffer = [0u8; 65];
-            let length = retired::reovim_testing_format_line(
-                buffer.as_mut_ptr(),
-                buffer.len(),
-                retired::reovim_testing_line() as i64,
-            );
-            garray::reovim_ga_concat_len(array, buffer.as_ptr(), length);
+        if line > 0 {
+            let text = format!("line {line}");
+            garray::reovim_ga_concat_len(array, text.as_ptr(), text.len());
         }
-        if !source.is_null() || retired::reovim_testing_line() > 0 {
-            concat(array, c": ".as_ptr().cast());
+        if !source.is_null() || line > 0 {
+            garray::reovim_ga_concat(array, c": ".as_ptr().cast());
         }
         crate::allocation::xfree(source.cast());
     }
@@ -277,6 +298,7 @@ pub(super) unsafe fn reovim_testing_prepare(array: *mut GArray) {
 /// # Safety
 /// Text has at least length readable bytes; multi-byte characters fit the Native buffer.
 pub(super) unsafe fn reovim_testing_escape(array: *mut GArray, text: *const u8, length: i32) {
+    // SAFETY: Caller guarantees `array` is initialized and `text` has `length` readable bytes.
     unsafe {
         if length > 1 {
             let mut buffer = [0u8; 65];
@@ -296,7 +318,7 @@ pub(super) unsafe fn reovim_testing_escape(array: *mut GArray, text: *const u8, 
             _ => None,
         };
         if let Some(escaped) = escaped {
-            concat(array, escaped.as_ptr().cast());
+            garray::reovim_ga_concat(array, escaped.as_ptr().cast());
         } else if *text < b' ' || *text == 127 {
             const HEX: &[u8; 16] = b"0123456789abcdef";
             let buffer = [
@@ -314,9 +336,10 @@ pub(super) unsafe fn reovim_testing_escape(array: *mut GArray, text: *const u8, 
 /// # Safety
 /// Text is NULL or a terminated Native byte string; no owned Rust state spans callbacks.
 pub(super) unsafe fn reovim_testing_shorten(array: *mut GArray, mut text: *const u8) {
+    // SAFETY: Caller guarantees `array` is initialized and `text` is NULL or NUL-terminated.
     unsafe {
         if text.is_null() {
-            concat(array, c"NULL".as_ptr().cast());
+            garray::reovim_ga_concat(array, c"NULL".as_ptr().cast());
             return;
         }
         while *text != 0 {
@@ -329,17 +352,12 @@ pub(super) unsafe fn reovim_testing_shorten(array: *mut GArray, mut text: *const
                 next = next.add(length as usize);
             }
             if repeats > 20 {
-                concat(array, c"\\[".as_ptr().cast());
+                garray::reovim_ga_concat(array, c"\\[".as_ptr().cast());
                 reovim_testing_escape(array, text, length);
-                concat(array, c" occurs ".as_ptr().cast());
-                let mut buffer = [0u8; 65];
-                let size = retired::reovim_testing_format_count(
-                    buffer.as_mut_ptr(),
-                    buffer.len(),
-                    repeats,
-                );
-                garray::reovim_ga_concat_len(array, buffer.as_ptr(), size);
-                concat(array, c" times]".as_ptr().cast());
+                garray::reovim_ga_concat(array, c" occurs ".as_ptr().cast());
+                let count_text = format!("{repeats}");
+                garray::reovim_ga_concat_len(array, count_text.as_ptr(), count_text.len());
+                garray::reovim_ga_concat(array, c" times]".as_ptr().cast());
                 text = next;
             } else {
                 reovim_testing_escape(array, text, length);
@@ -358,6 +376,7 @@ pub(super) unsafe fn reovim_testing_fill(
     actual: *mut Value,
     kind: i32,
 ) {
+    // SAFETY: Caller guarantees `array`, `message`, `expected`, and `actual` follow Native rules.
     unsafe {
         let mut copied = false;
         let mut omitted = 0i32;
@@ -365,12 +384,12 @@ pub(super) unsafe fn reovim_testing_fill(
             && !((*message).kind == STRING
                 && ((*message).data.string.is_null() || *(*message).data.string == 0))
         {
-            let text = retired::reovim_testing_echo(message);
-            concat(array, text);
+            let text = retired::encode_tv2echo(message, ptr::null_mut());
+            garray::reovim_ga_concat(array, text);
             crate::allocation::xfree(text.cast());
-            concat(array, c": ".as_ptr().cast());
+            garray::reovim_ga_concat(array, c": ".as_ptr().cast());
         }
-        concat(
+        garray::reovim_ga_concat(
             array,
             match kind {
                 2 | 3 => c"Pattern ",
@@ -439,20 +458,20 @@ pub(super) unsafe fn reovim_testing_fill(
                     item = item.add(1);
                 }
             }
-            let text = retired::reovim_testing_encode(expected);
+            let text = retired::encode_tv2string(expected, ptr::null_mut());
             reovim_testing_shorten(array, text);
             crate::allocation::xfree(text.cast());
         } else {
             if kind == 4 {
-                concat(array, c"'".as_ptr().cast());
+                garray::reovim_ga_concat(array, c"'".as_ptr().cast());
             }
             reovim_testing_shorten(array, expected_text);
             if kind == 4 {
-                concat(array, c"'".as_ptr().cast());
+                garray::reovim_ga_concat(array, c"'".as_ptr().cast());
             }
         }
         if kind != 1 {
-            concat(
+            garray::reovim_ga_concat(
                 array,
                 match kind {
                     2 => c" does not match ",
@@ -462,14 +481,13 @@ pub(super) unsafe fn reovim_testing_fill(
                 .as_ptr()
                 .cast(),
             );
-            let text = retired::reovim_testing_encode(actual);
+            let text = retired::encode_tv2string(actual, ptr::null_mut());
             reovim_testing_shorten(array, text);
             crate::allocation::xfree(text.cast());
             if omitted != 0 {
-                let mut buffer = [0u8; 100];
-                let length =
-                    retired::reovim_testing_omitted(buffer.as_mut_ptr(), buffer.len(), omitted);
-                garray::reovim_ga_concat_len(array, buffer.as_ptr(), length);
+                let suffix = if omitted == 1 { "" } else { "s" };
+                let text = format!(" - {omitted} equal item{suffix} omitted");
+                garray::reovim_ga_concat_len(array, text.as_ptr(), text.len());
             }
         }
         if copied {
@@ -483,6 +501,7 @@ use crate::ffi::libc_ext::{fclose, fgetc};
 /// # Safety
 /// File APIs and shared I/O buffer follow the Native binary-read contract.
 pub(super) unsafe fn reovim_testing_equalfile(args: *mut Value) -> i32 {
+    // SAFETY: Caller guarantees `args[..=2]` and `IObuff` obey the Native binary-read contract.
     unsafe {
         let mut first = [0; 65];
         let mut second = [0; 65];
@@ -491,26 +510,29 @@ pub(super) unsafe fn reovim_testing_equalfile(args: *mut Value) -> i32 {
         if name1.is_null() || name2.is_null() {
             return 0;
         }
-        *(&raw mut (*retired::IObuff())).cast::<u8>() = 0;
+        let iobuff = (&raw mut (*retired::IObuff())).cast::<u8>();
+        *iobuff = 0;
         let mut length = 0usize;
         let file1 = retired::os_fopen(name1, c"rb".as_ptr().cast::<u8>());
         let mut line1 = [0u8; 200];
         let mut line2 = [0u8; 200];
         let mut index = 0usize;
         if file1.is_null() {
-            length = retired::reovim_testing_file_error(
-                (&raw mut (*retired::IObuff())).cast::<u8>(),
+            length = crate::message::format_to_buf_safelen(
+                iobuff,
                 retired::IOSIZE,
-                name1,
+                &raw const (*retired::e_cant_read_file_str()),
+                &[crate::message::FormatArg::Str(name1)],
             );
         } else {
             let file2 = retired::os_fopen(name2, c"rb".as_ptr().cast::<u8>());
             if file2.is_null() {
                 fclose(file1);
-                length = retired::reovim_testing_file_error(
-                    (&raw mut (*retired::IObuff())).cast::<u8>(),
+                length = crate::message::format_to_buf_safelen(
+                    iobuff,
                     retired::IOSIZE,
-                    name2,
+                    &raw const (*retired::e_cant_read_file_str()),
+                    &[crate::message::FormatArg::Str(name2)],
                 );
             } else {
                 let mut line = 1i64;
@@ -523,7 +545,7 @@ pub(super) unsafe fn reovim_testing_equalfile(args: *mut Value) -> i32 {
                             let message = c"first file is shorter";
                             ptr::copy_nonoverlapping(
                                 message.as_ptr().cast::<u8>(),
-                                (&raw mut (*retired::IObuff())).cast::<u8>(),
+                                iobuff,
                                 message.to_bytes_with_nul().len(),
                             );
                             length = message.to_bytes().len();
@@ -533,7 +555,7 @@ pub(super) unsafe fn reovim_testing_equalfile(args: *mut Value) -> i32 {
                         let message = c"second file is shorter";
                         ptr::copy_nonoverlapping(
                             message.as_ptr().cast::<u8>(),
-                            (&raw mut (*retired::IObuff())).cast::<u8>(),
+                            iobuff,
                             message.to_bytes_with_nul().len(),
                         );
                         length = message.to_bytes().len();
@@ -543,11 +565,11 @@ pub(super) unsafe fn reovim_testing_equalfile(args: *mut Value) -> i32 {
                         line2[index] = right as u8;
                         index += 1;
                         if left != right {
-                            length = retired::reovim_testing_difference(
-                                (&raw mut (*retired::IObuff())).cast::<u8>(),
+                            let diff = format!("difference at byte {count}, line {line}");
+                            length = crate::message::copy_bytes_to_buf(
+                                iobuff,
                                 retired::IOSIZE,
-                                count,
-                                line,
+                                diff.as_bytes(),
                             );
                             break;
                         }
@@ -556,8 +578,8 @@ pub(super) unsafe fn reovim_testing_equalfile(args: *mut Value) -> i32 {
                         line = line.wrapping_add(1);
                         index = 0;
                     } else if index + 2 == line1.len() {
-                        ptr::copy(line1.as_ptr().add(100), line1.as_mut_ptr(), index - 100);
-                        ptr::copy(line2.as_ptr().add(100), line2.as_mut_ptr(), index - 100);
+                        line1.copy_within(100..index, 0);
+                        line2.copy_within(100..index, 0);
                         index -= 100;
                     }
                     count = count.wrapping_add(1);
@@ -571,28 +593,20 @@ pub(super) unsafe fn reovim_testing_equalfile(args: *mut Value) -> i32 {
             let array = array.as_mut_ptr();
             reovim_testing_prepare(array);
             if (*args.add(2)).kind != UNKNOWN {
-                let message = retired::reovim_testing_echo(args.add(2));
-                concat(array, message);
+                let message = retired::encode_tv2echo(args.add(2), ptr::null_mut());
+                garray::reovim_ga_concat(array, message);
                 crate::allocation::xfree(message.cast());
-                concat(array, c": ".as_ptr().cast());
+                garray::reovim_ga_concat(array, c": ".as_ptr().cast());
             }
-            garray::reovim_ga_concat_len(
-                array,
-                (&raw mut (*retired::IObuff())).cast::<u8>(),
-                length,
-            );
+            garray::reovim_ga_concat_len(array, iobuff, length);
             if index > 0 {
-                line1[index] = 0;
-                line2[index] = 0;
-                concat(array, c" after \"".as_ptr().cast());
+                garray::reovim_ga_concat(array, c" after \"".as_ptr().cast());
                 garray::reovim_ga_concat_len(array, line1.as_ptr(), index);
-                if core::ffi::CStr::from_ptr(line1.as_ptr().cast())
-                    != core::ffi::CStr::from_ptr(line2.as_ptr().cast())
-                {
-                    concat(array, c"\" vs \"".as_ptr().cast());
+                if c_str_bytes(&line1[..index]) != c_str_bytes(&line2[..index]) {
+                    garray::reovim_ga_concat(array, c"\" vs \"".as_ptr().cast());
                     garray::reovim_ga_concat_len(array, line2.as_ptr(), index);
                 }
-                concat(array, c"\"".as_ptr().cast());
+                garray::reovim_ga_concat(array, c"\"".as_ptr().cast());
             }
             retired::assert_error(array);
             garray::reovim_ga_clear(array);
@@ -607,21 +621,19 @@ builtin!(reovim_testing_assert_equalfile, (h, args, ret), {
 builtin!(reovim_testing_assert_exception, (h, args, ret), {
     let mut buffer = [0; 65];
     let error = reovim_tv_get_string_buf_chk(args, buffer.as_mut_ptr());
-    if *retired::reovim_testing_exception_string() == 0 {
+    let exception = retired::get_vim_var_str(retired::VV_EXCEPTION);
+    if *exception == 0 {
         let mut array = core::mem::MaybeUninit::<GArray>::uninit();
         let array = array.as_mut_ptr();
         reovim_testing_prepare(array);
-        concat(array, c"v:exception is not set".as_ptr().cast());
+        garray::reovim_ga_concat(array, c"v:exception is not set".as_ptr().cast());
         retired::assert_error(array);
         garray::reovim_ga_clear(array);
         (*ret).data.number = 1;
     } else if !error.is_null() {
-        let exception = retired::reovim_testing_exception_string();
         let text = core::ffi::CStr::from_ptr(exception.cast()).to_bytes();
         let expected = core::ffi::CStr::from_ptr(error.cast()).to_bytes();
-        let found =
-            expected.is_empty() || text.windows(expected.len()).any(|part| part == expected);
-        if !found {
+        if !contains_bytes(text, expected) {
             let mut array = core::mem::MaybeUninit::<GArray>::uninit();
             let array = array.as_mut_ptr();
             reovim_testing_prepare(array);
@@ -630,7 +642,7 @@ builtin!(reovim_testing_assert_exception, (h, args, ret), {
                 args.add(1),
                 ptr::null(),
                 args,
-                retired::reovim_testing_exception_value(),
+                retired::get_vim_var_tv(retired::VV_EXCEPTION),
                 5,
             );
             retired::assert_error(array);
@@ -640,23 +652,11 @@ builtin!(reovim_testing_assert_exception, (h, args, ret), {
     }
 });
 
-unsafe fn contains_text(text: *const u8, needle: *const u8) -> bool {
-    unsafe {
-        if needle.is_null() {
-            return false;
-        }
-        let needle = core::ffi::CStr::from_ptr(needle.cast()).to_bytes();
-        needle.is_empty()
-            || core::ffi::CStr::from_ptr(text.cast())
-                .to_bytes()
-                .windows(needle.len())
-                .any(|w| w == needle)
-    }
-}
 /// # Safety
 /// Arguments and state pointers follow the Native assert_fails contract. Command and
 /// pattern callbacks may mutate global error state; it is read again after each call.
 pub(super) unsafe fn reovim_testing_assert_fails(args: *mut Value, result: *mut Value) {
+    // SAFETY: Caller guarantees `args`, `result`, and global error state are valid.
     unsafe {
         let saved = *retired::trylevel();
         let before = *retired::called_emsg();
@@ -703,7 +703,11 @@ pub(super) unsafe fn reovim_testing_assert_fails(args: *mut Value, result: *mut 
                 };
                 if (*args.add(1)).kind == STRING {
                     expected = reovim_tv_get_string_buf_chk(args.add(1), buffer.as_mut_ptr());
-                    found = !contains_text(actual, expected);
+                    found = expected.is_null()
+                        || !contains_bytes(
+                            core::ffi::CStr::from_ptr(actual.cast()).to_bytes(),
+                            core::ffi::CStr::from_ptr(expected.cast()).to_bytes(),
+                        );
                 } else if (*args.add(1)).kind == LIST {
                     let list = (*args.add(1)).data.list;
                     if list.is_null() || (*list).len < 1 || (*list).len > 2 {
@@ -721,7 +725,7 @@ pub(super) unsafe fn reovim_testing_assert_fails(args: *mut Value, result: *mut 
                         found = true;
                         expected_string = expected;
                     } else if (*list).len == 2 {
-                        let source = retired::reovim_testing_errmsg();
+                        let source = retired::get_vim_var_str(retired::VV_ERRMSG);
                         allocated = duplicate(source, garray::string_len(source));
                         actual = allocated;
                         let last = reovim_tv_get_string_buf_chk(
@@ -816,9 +820,9 @@ pub(super) unsafe fn reovim_testing_assert_fails(args: *mut Value, result: *mut 
         crate::allocation::xfree((*retired::emsg_assert_fails_msg()).cast());
         (*retired::emsg_assert_fails_msg()) = ptr::null_mut();
         crate::allocation::xfree(allocated.cast());
-        retired::reovim_testing_clear_errmsg();
+        retired::set_vim_var_string(retired::VV_ERRMSG, ptr::null(), 0);
         if wrong != 0 {
-            retired::reovim_testing_wrong_argument(wrong);
+            retired::emsg(wrong_argument_msg(wrong).as_ptr().cast());
         }
     }
 }

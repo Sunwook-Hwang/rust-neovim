@@ -16,10 +16,11 @@ pub(super) const OPT: i32 = 16;
 pub(super) const NO_RTP: i32 = 32;
 pub(super) const AFTER: i32 = 128;
 
-unsafe extern "C" fn reovim_get_runtime_cmd_flags(arg: *mut *mut u8, len: usize) -> i32 {
+unsafe fn reovim_get_runtime_cmd_flags(arg: *mut *mut u8, len: usize) -> i32 {
     if len == 0 {
         return 0;
     }
+    // SAFETY: `*arg` points to a NUL-terminated C string of at least `len` bytes.
     unsafe {
         let token = slice::from_raw_parts(*arg, len);
         for (name, flags) in [
@@ -37,7 +38,8 @@ unsafe extern "C" fn reovim_get_runtime_cmd_flags(arg: *mut *mut u8, len: usize)
     }
 }
 
-pub(super) unsafe extern "C" fn reovim_ex_runtime(e: *mut Exarg) {
+pub(crate) unsafe fn reovim_ex_runtime(e: *mut Exarg) {
+    // SAFETY: `e` points to a valid `Exarg` with a NUL-terminated `arg`.
     unsafe {
         let mut arg = (*e).arg;
         let len = reovim_text_skiptowhite(arg).offset_from(arg) as usize;
@@ -46,13 +48,14 @@ pub(super) unsafe extern "C" fn reovim_ex_runtime(e: *mut Exarg) {
     }
 }
 
-pub(super) unsafe extern "C" fn reovim_set_context_in_runtime_cmd(
+pub(super) unsafe fn reovim_set_context_in_runtime_cmd(
     mut arg: *mut u8,
     flags: *mut i32,
     context: *mut i32,
     context_id: i32,
     pattern: *mut *mut u8,
 ) {
+    // SAFETY: `arg` is a NUL-terminated C string and `flags`/`context`/`pattern` are valid out-pointers.
     unsafe {
         let p = reovim_text_skiptowhite(arg);
         *flags = if *p == 0 {
@@ -144,13 +147,14 @@ unsafe fn empty_to_null(name: *mut u8) -> *mut u8 {
     }
 }
 
-pub(super) unsafe extern "C" fn reovim_do_in_path_and_pp(
+pub(super) unsafe fn reovim_do_in_path_and_pp(
     path: *const u8,
     name: *mut u8,
     flags: i32,
     callback: Callback,
     cookie: *mut c_void,
 ) -> i32 {
+    // SAFETY: `path` and optional `name` are valid NUL-terminated C strings on the main thread.
     unsafe {
         let mut done = 0;
         if flags & NO_RTP == 0 {
@@ -192,12 +196,13 @@ pub(super) unsafe extern "C" fn reovim_do_in_path_and_pp(
     }
 }
 
-pub unsafe extern "C" fn reovim_do_in_runtimepath(
+pub unsafe fn reovim_do_in_runtimepath(
     name: *mut u8,
     mut flags: i32,
     callback: Callback,
     cookie: *mut c_void,
 ) -> i32 {
+    // SAFETY: Main-thread runtimepath/packpath traversal with valid `name` and `callback`.
     unsafe {
         let mut done = 0;
         if flags & NO_RTP == 0 {
@@ -217,19 +222,22 @@ pub unsafe extern "C" fn reovim_do_in_runtimepath(
     }
 }
 
-pub(super) unsafe extern "C" fn reovim_source_runtime(name: *mut u8, flags: i32) -> i32 {
+pub(crate) unsafe fn reovim_source_runtime(name: *mut u8, flags: i32) -> i32 {
+    // SAFETY: `name` is a valid NUL-terminated C string on the main thread.
     unsafe { reovim_do_in_runtimepath(name, flags, reovim_source_callback, ptr::null_mut()) }
 }
-pub(super) unsafe extern "C" fn reovim_source_runtime_vim_lua(name: *mut u8, flags: i32) -> i32 {
+pub(crate) unsafe fn reovim_source_runtime_vim_lua(name: *mut u8, flags: i32) -> i32 {
+    // SAFETY: `name` is a valid NUL-terminated C string on the main thread.
     unsafe {
         reovim_do_in_runtimepath(name, flags, reovim_source_callback_vim_lua, ptr::null_mut())
     }
 }
-pub(super) unsafe extern "C" fn reovim_source_in_path_vim_lua(
+pub(super) unsafe fn reovim_source_in_path_vim_lua(
     path: *const u8,
     name: *mut u8,
     flags: i32,
 ) -> i32 {
+    // SAFETY: `path` and `name` are valid NUL-terminated C strings on the main thread.
     unsafe {
         reovim_do_in_path_and_pp(
             path,

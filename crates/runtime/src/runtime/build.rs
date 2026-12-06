@@ -111,7 +111,8 @@ unsafe fn next_option(cursor: &mut *mut u8, buf: &mut [u8]) -> usize {
     }
 }
 
-pub(super) unsafe extern "C" fn reovim_runtime_search_path_build() -> SearchPath {
+pub(super) unsafe fn reovim_runtime_search_path_build() -> SearchPath {
+    // SAFETY: Main-thread rebuild of runtime search path from global `p_pp` and `p_rtp`.
     unsafe {
         let mut work = Builder {
             seen: HashSet::new(),

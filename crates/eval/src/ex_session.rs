@@ -48,6 +48,7 @@ pub unsafe extern "C" fn reovim_put_view_curpos(
 /// # Safety
 /// Window and buffer are live Native objects with valid Native buftype strings.
 pub unsafe extern "C" fn reovim_ses_do_win(window: *const c_void) -> i32 {
+    // SAFETY: Caller guarantees window and buffer pointers and buftype strings are valid.
     unsafe {
         if field::<bool>(window, 7) {
             return 0;
@@ -59,13 +60,13 @@ pub unsafe extern "C" fn reovim_ses_do_win(window: *const c_void) -> i32 {
                 (*kind == b'n' && *kind.add(2) == b'f') || *kind == b'a' || *kind == b'p'
             })
         {
-            return (retired::ssop_flags() & 128) as i32;
+            return (*retired::ssop_flags_ptr() & 128) as i32;
         }
         if field::<bool>(buffer, 16) {
-            return (retired::ssop_flags() & 64) as i32;
+            return (*retired::ssop_flags_ptr() & 64) as i32;
         }
         if *field::<*const u8>(buffer, 17) == b't' {
-            return (retired::ssop_flags() & 65536) as i32;
+            return (*retired::ssop_flags_ptr() & 65536) as i32;
         }
         1
     }
@@ -107,14 +108,16 @@ pub unsafe extern "C" fn reovim_ses_winsizes(
     restore: bool,
     mut window: *const c_void,
 ) -> i32 {
+    // SAFETY: Caller guarantees linked windows, topframe, and dimensions are valid.
     unsafe {
-        if restore && retired::ssop_flags() & 8 != 0 {
+        if restore && *retired::ssop_flags_ptr() & 8 != 0 {
             let mut index = 0;
             while !window.is_null() {
                 if reovim_ses_do_win(window) != 0 {
                     index += 1;
+                    let rows = *retired::rows_ptr();
                     if field::<i32>(window, 3) + field::<i32>(window, 4) + field::<i32>(window, 5)
-                        < field::<i32>(retired::topframe(), 13)
+                        < field::<i32>(*retired::topframe_ptr(), 13)
                         && fprintf(
                             file,
                             c"exe '%dresize ' . ((&lines * %lld + %lld) / %lld)\n"
@@ -122,13 +125,14 @@ pub unsafe extern "C" fn reovim_ses_winsizes(
                                 .cast(),
                             index,
                             i64::from(field::<i32>(window, 3)),
-                            i64::from(retired::rows()) / 2,
-                            i64::from(retired::rows()),
+                            i64::from(rows) / 2,
+                            i64::from(rows),
                         ) < 0
                     {
                         return 0;
                     }
-                    if field::<i32>(window, 6) < retired::columns()
+                    let columns = *retired::columns_ptr();
+                    if field::<i32>(window, 6) < columns
                         && fprintf(
                             file,
                             c"exe 'vert %dresize ' . ((&columns * %lld + %lld) / %lld)\n"
@@ -136,8 +140,8 @@ pub unsafe extern "C" fn reovim_ses_winsizes(
                                 .cast(),
                             index,
                             i64::from(field::<i32>(window, 6)),
-                            i64::from(retired::columns()) / 2,
-                            i64::from(retired::columns()),
+                            i64::from(columns) / 2,
+                            i64::from(columns),
                         ) < 0
                     {
                         return 0;
