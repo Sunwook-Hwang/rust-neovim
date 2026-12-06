@@ -43,7 +43,48 @@ use crate::ffi::libc_ext::_close;
 use crate::runtime_rs::uv::legacy;
 use crate::runtime_rs::uv::os;
 
+fn tail_dir_offset(
+    path: &[u8],
+    is_sep: impl Fn(u8) -> bool,
+    char_len: impl Fn(&[u8]) -> usize,
+) -> usize {
+    let mut end = 0usize;
+    let mut sep_start = None;
+    let mut idx = 0usize;
+    while idx < path.len() {
+        if is_sep(path[idx]) {
+            sep_start.get_or_insert(idx);
+        } else if let Some(start) = sep_start.take() {
+            end = start;
+        }
+        idx += char_len(&path[idx..]).max(1);
+    }
+    end
+}
+
+fn format_chdir_verbose(path: Option<&[u8]>) -> Vec<u8> {
+    let path_bytes = path.unwrap_or(b"[NULL]");
+    let mut text = Vec::with_capacity(7 + path_bytes.len());
+    text.extend_from_slice(b"chdir(");
+    text.extend_from_slice(path_bytes);
+    text.push(b')');
+    text
+}
+
+#[cfg(unix)]
+fn classify_unix_nodetype(mode: u64, type_mask: u64, dir_mode: u64) -> i32 {
+    let kind = mode & type_mask;
+    if kind == S_IFREG || kind == dir_mode {
+        0
+    } else if kind == S_IFBLK {
+        2
+    } else {
+        1
+    }
+}
+
 unsafe fn save_abs_path(name: *const u8) -> *mut u8 {
+    // SAFETY: Caller passes a valid NUL-terminated path string.
     unsafe {
         if crate::paths::native::is_absolute(name) {
             xstrdup(name)
@@ -54,39 +95,30 @@ unsafe fn save_abs_path(name: *const u8) -> *mut u8 {
 }
 
 unsafe fn gettail_dir(path: *const u8) -> *const u8 {
+    // SAFETY: Caller passes a valid NUL-terminated path string.
     unsafe {
-        let mut end = path;
-        let mut sep_start = None;
-        let mut p = path;
-        while *p != 0 {
-            if crate::paths::native::is_separator(*p) {
-                sep_start.get_or_insert(p);
-            } else if let Some(start) = sep_start.take() {
-                end = start;
-            }
-            p = p.add(crate::paths::native::character_len(p));
-        }
-        end
+        let bytes = CStr::from_ptr(path.cast()).to_bytes();
+        let off = tail_dir_offset(bytes, crate::paths::native::is_separator, |tail| {
+            crate::paths::native::character_len(tail.as_ptr())
+        });
+        path.add(off)
     }
 }
 
 pub(crate) unsafe fn reovim_os_chdir(path: *const u8, verbosity: i64) -> i32 {
+    // SAFETY: Called on the main thread with null or a valid NUL-terminated `path`.
     unsafe {
         if verbosity >= 5 {
             reovim_verbose_enter();
-            let path_bytes = if path.is_null() {
-                b"[NULL]".as_slice()
+            let path_opt = if path.is_null() {
+                None
             } else {
-                core::slice::from_raw_parts(path, length(path))
+                Some(core::slice::from_raw_parts(path, length(path)))
             };
-            let mut text = Vec::with_capacity(7 + path_bytes.len());
-            text.extend_from_slice(b"chdir(");
-            text.extend_from_slice(path_bytes);
-            text.push(b')');
+            let text = format_chdir_verbose(path_opt);
             crate::message::smsg_bytes(0, &text);
             reovim_verbose_leave();
         }
-        // SAFETY: The editor supplies a C path or the legacy null path.
         let result = os::chdir_legacy(path);
         if result == 0 {
             crate::upcalls_l6_ui::reovim_upcall_l6u_c_chdir(ApiString {
@@ -99,6 +131,7 @@ pub(crate) unsafe fn reovim_os_chdir(path: *const u8, verbosity: i64) -> i32 {
 }
 
 pub unsafe extern "C" fn os_chdir(path: *const u8) -> i32 {
+    // SAFETY: Called on the main thread with null or a valid NUL-terminated `path`.
     unsafe {
         reovim_os_chdir(
             path,
@@ -108,30 +141,21 @@ pub unsafe extern "C" fn os_chdir(path: *const u8) -> i32 {
 }
 
 #[cfg(unix)]
-pub unsafe fn chdir(path: *const u8) -> i32 {
-    unsafe {
-        reovim_os_chdir(
-            path,
-            *(&raw const crate::startup::globals_retired::p_verbose).cast::<i64>(),
-        )
-    }
-}
+pub use os_chdir as chdir;
 
 pub unsafe extern "C" fn reovim_os_nodetype(name: *const u8) -> i32 {
+    // SAFETY: Caller passes a valid NUL-terminated path string.
     unsafe {
         #[cfg(unix)]
         {
             let Ok(stat) = metadata(Query::Path(name)) else {
                 return 0;
             };
-            let kind = stat.mode & reovim_fs_modes.type_mask;
-            if kind == S_IFREG || kind == reovim_fs_modes.directory {
-                0
-            } else if kind == S_IFBLK {
-                2
-            } else {
-                1
-            }
+            classify_unix_nodetype(
+                stat.mode,
+                reovim_fs_modes.type_mask,
+                reovim_fs_modes.directory,
+            )
         }
         #[cfg(windows)]
         {
@@ -168,6 +192,7 @@ pub unsafe extern "C" fn reovim_os_nodetype(name: *const u8) -> i32 {
 }
 
 unsafe fn reovim_is_executable(name: *const u8, absolute: *mut *mut u8) -> bool {
+    // SAFETY: Caller passes a valid NUL-terminated `name` and optional writable `absolute`.
     unsafe {
         let mode = reovim_os_getperm(name);
         if mode < 0 || (mode as u64 & reovim_fs_modes.type_mask) != S_IFREG {
@@ -186,6 +211,7 @@ unsafe fn reovim_is_executable(name: *const u8, absolute: *mut *mut u8) -> bool 
 
 #[cfg(windows)]
 unsafe fn shell_contains(token: &[u8]) -> bool {
+    // SAFETY: Reads the global `'shell'` option pointer on the main thread.
     unsafe {
         CStr::from_ptr(
             crate::paths::path_tail(
@@ -201,6 +227,7 @@ unsafe fn shell_contains(token: &[u8]) -> bool {
 
 #[cfg(windows)]
 pub(crate) unsafe fn reovim_is_executable_ext(name: *const u8, absolute: *mut *mut u8) -> bool {
+    // SAFETY: Called on the main thread with a valid NUL-terminated `name` and `MAXPATHL` `os_buf`.
     unsafe {
         let scratch = (&raw mut crate::startup::globals_retired::os_buf).cast::<u8>();
         let scratch_size = MAXPATHL;
@@ -251,6 +278,7 @@ pub(crate) unsafe fn reovim_is_executable_ext(name: *const u8, absolute: *mut *m
 use reovim_is_executable as reovim_is_executable_ext;
 
 unsafe fn reovim_is_executable_in_path(name: *const u8, absolute: *mut *mut u8) -> bool {
+    // SAFETY: Caller passes a valid NUL-terminated `name` and optional writable `absolute`.
     unsafe {
         let env = reovim_os_getenv(c"PATH".as_ptr().cast());
         if env.is_null() {
@@ -287,6 +315,7 @@ pub unsafe extern "C" fn reovim_os_can_exe(
     absolute: *mut *mut u8,
     use_path: bool,
 ) -> bool {
+    // SAFETY: Caller passes a valid NUL-terminated `name` and optional writable `absolute`.
     unsafe {
         let has_dir = gettail_dir(name) != name;
         if !use_path || has_dir {
@@ -294,5 +323,42 @@ pub unsafe extern "C" fn reovim_os_can_exe(
                 && reovim_is_executable_ext(name, absolute);
         }
         reovim_is_executable_in_path(name, absolute)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tail_dir_offset_tracks_last_separator_before_tail() {
+        let sep = |b: u8| b == b'/';
+        let one = |_: &[u8]| 1usize;
+        assert_eq!(tail_dir_offset(b"nvim", sep, one), 0);
+        assert_eq!(tail_dir_offset(b"/usr/bin/nvim", sep, one), 8);
+        assert_eq!(tail_dir_offset(b"/usr/bin///nvim", sep, one), 8);
+        assert_eq!(tail_dir_offset(b"/usr/bin/", sep, one), 4);
+        assert_eq!(tail_dir_offset(b"", sep, one), 0);
+    }
+
+    #[test]
+    fn chdir_verbose_formats_path_and_null() {
+        assert_eq!(
+            format_chdir_verbose(Some(b"/tmp/work")),
+            b"chdir(/tmp/work)"
+        );
+        assert_eq!(format_chdir_verbose(None), b"chdir([NULL])");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn classify_unix_nodetype_distinguishes_normal_block_and_special() {
+        const MASK: u64 = 0o170000;
+        const DIR: u64 = 0o040000;
+        const CHR: u64 = 0o020000;
+        assert_eq!(classify_unix_nodetype(S_IFREG | 0o644, MASK, DIR), 0);
+        assert_eq!(classify_unix_nodetype(DIR | 0o755, MASK, DIR), 0);
+        assert_eq!(classify_unix_nodetype(S_IFBLK | 0o600, MASK, DIR), 2);
+        assert_eq!(classify_unix_nodetype(CHR | 0o600, MASK, DIR), 1);
     }
 }

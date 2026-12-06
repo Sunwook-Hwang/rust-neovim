@@ -30,35 +30,62 @@ pub(crate) mod wstream_hf {
         &0u8 as *const u8
     }
 }
+fn effective_maxmem(maxmem: usize) -> usize {
+    if maxmem == 0 {
+        2000 * 1024 * 1024
+    } else {
+        maxmem
+    }
+}
+
+fn classify_file_write_result(error: i32, result: isize) -> i32 {
+    if result > 0 {
+        0
+    } else if error != 0 {
+        error
+    } else {
+        UNKNOWN
+    }
+}
+
+fn can_try_write_fast(
+    allow_try_write: bool,
+    pending_reqs: usize,
+    has_write_cb: bool,
+    buf_size: usize,
+) -> bool {
+    allow_try_write
+        && pending_reqs == 0
+        && !has_write_cb
+        && buf_size > 0
+        && buf_size <= i32::MAX as usize
+}
+
 unsafe fn native_host() -> &'static Host {
     &0
 }
 unsafe fn init(s: *mut c_void, maxmem: usize, _h: &Host) {
+    // SAFETY: Caller passes a valid initialized `Stream` pointer `s`.
     unsafe {
-        write(
-            s,
-            stream_host::MAXMEM,
-            if maxmem == 0 {
-                2000 * 1024 * 1024
-            } else {
-                maxmem
-            },
-        );
+        write(s, stream_host::MAXMEM, effective_maxmem(maxmem));
     }
 }
 unsafe fn init_fd(loop_: *mut c_void, s: *mut c_void, fd: i32, maxmem: usize, h: &Host) {
+    // SAFETY: Caller passes valid `Loop` and `Stream` pointers on the main thread.
     unsafe {
         stream::init(loop_, s, fd, ptr::null_mut(), &*wstream_hf::stream());
         init(s, maxmem, h);
     }
 }
 unsafe fn init_stream(s: *mut c_void, uv: *mut c_void, maxmem: usize, h: &Host) {
+    // SAFETY: Caller passes valid `Stream` and `uv_stream_t` pointers on the main thread.
     unsafe {
         stream::init(ptr::null_mut(), s, -1, uv, &*wstream_hf::stream());
         init(s, maxmem, h);
     }
 }
 unsafe fn set_callback(s: *mut c_void, cb: WriteCallback, data: *mut c_void, _h: &Host) {
+    // SAFETY: Caller passes a valid initialized `Stream` pointer `s`.
     unsafe {
         write(s, stream_host::WRITE_CB, Some(cb));
         write(s, stream_host::CB_DATA, data);
@@ -71,6 +98,7 @@ unsafe fn new_buffer(
     callback: Option<Finalizer>,
     _h: &Host,
 ) -> *mut Buffer {
+    // SAFETY: `reovim_xmalloc` allocates writable `Buffer`-sized memory.
     unsafe {
         let p = reovim_xmalloc(mem::size_of::<Buffer>()).cast::<Buffer>();
         p.write(Buffer {
@@ -83,6 +111,7 @@ unsafe fn new_buffer(
     }
 }
 unsafe fn release(buffer: *mut Buffer, _h: &Host) {
+    // SAFETY: Caller passes a live `Buffer` created by `new_buffer`.
     unsafe {
         (*buffer).refcount = (*buffer).refcount.wrapping_sub(1);
         if (*buffer).refcount == 0 {
@@ -94,6 +123,7 @@ unsafe fn release(buffer: *mut Buffer, _h: &Host) {
     }
 }
 unsafe fn write_buffer(s: *mut c_void, buffer: *mut Buffer, h: &Host) -> i32 {
+    // SAFETY: Caller passes a valid `Stream` and `Buffer` owned for this write.
     unsafe { write_buffer_inner(s, buffer, false, h) }
 }
 /// Fast-path `wstream_write` for RPC/UI channels that never register a `write_cb` after
@@ -110,6 +140,7 @@ unsafe fn write_buffer_inner(
     allow_try_write: bool,
     h: &Host,
 ) -> i32 {
+    // SAFETY: Caller passes an open `Stream` and valid `Buffer` on the event loop thread.
     unsafe {
         assert!(read::<usize>(s, stream_host::MAXMEM) != 0);
         assert!(!read::<bool>(s, stream_host::CLOSED));
@@ -129,25 +160,19 @@ unsafe fn write_buffer_inner(
                 stream_host::FPOS,
                 read::<i64>(s, stream_host::FPOS).wrapping_add(result.max(0) as i64),
             );
-            return if result > 0 {
-                0
-            } else if error != 0 {
-                error
-            } else {
-                UNKNOWN
-            };
+            return classify_file_write_result(error, result);
         }
         if read::<usize>(s, stream_host::CURMEM) > read::<usize>(s, stream_host::MAXMEM) {
             release(buffer, h);
             return NO_MEMORY;
         }
         let mut offset = 0usize;
-        if allow_try_write
-            && read::<usize>(s, stream_host::PENDING_REQS) == 0
-            && read::<Option<WriteCallback>>(s, stream_host::WRITE_CB).is_none()
-            && (*buffer).size > 0
-            && (*buffer).size <= i32::MAX as usize
-        {
+        if can_try_write_fast(
+            allow_try_write,
+            read::<usize>(s, stream_host::PENDING_REQS),
+            read::<Option<WriteCallback>>(s, stream_host::WRITE_CB).is_some(),
+            (*buffer).size,
+        ) {
             let tried = legacy::try_write_stream(uv, (*buffer).data, (*buffer).size);
             if tried == (*buffer).size as i32 {
                 release(buffer, h);
@@ -188,6 +213,7 @@ unsafe fn write_buffer_inner(
     }
 }
 unsafe fn callback(req: *mut c_void, status: i32, h: &Host) {
+    // SAFETY: Invoked by libuv when a `write_buffer_inner` request completes.
     unsafe {
         let sh = &*wstream_hf::stream();
         let request = legacy::request_data(req);
@@ -215,27 +241,28 @@ unsafe fn callback(req: *mut c_void, status: i32, h: &Host) {
     }
 }
 pub(crate) unsafe fn handle_stream_write_complete(req: *mut c_void, status: i32) {
+    // SAFETY: Invoked by libuv write completion with a valid `uv_write_t` request.
     unsafe {
         callback(req, status, native_host());
     }
 }
 macro_rules! export {
     (entry $c_name:literal, $entry:ident, $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        pub unsafe fn $helper($($arg: $ty),*) -> $ret {
-            unsafe { $kernel($($arg,)* &0) }
-        }
         /// # Safety
         /// Retains Neovim's C write stream entry point contract.
         #[unsafe(export_name = $c_name)]
         pub unsafe extern "C" fn $entry($($arg: $ty),*) -> $ret {
+            // SAFETY: Caller upholds the `# Safety` contract for this write stream entry point.
             unsafe { $kernel($($arg,)* native_host()) }
         }
+        pub use $entry as $helper;
     };
     (entry $c_name:literal, $entry:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
         /// # Safety
         /// Retains Neovim's C write stream entry point contract.
         #[unsafe(export_name = $c_name)]
         pub unsafe extern "C" fn $entry($($arg: $ty),*) -> $ret {
+            // SAFETY: Caller upholds the `# Safety` contract for this write stream entry point.
             unsafe { $kernel($($arg,)* native_host()) }
         }
     };
@@ -247,3 +274,24 @@ export!(entry "wstream_set_write_cb", entry_wstream_set_write_cb, reovim_event_w
 export!(entry "wstream_write", entry_wstream_write, reovim_event_wstream_wstream_write, write_buffer, (s: *mut c_void, buffer: *mut Buffer) -> i32);
 export!(entry "wstream_new_buffer", entry_wstream_new_buffer, reovim_event_wstream_wstream_new_buffer, new_buffer, (data: *mut c_void, size: usize, refcount: usize, callback: Option<Finalizer>) -> *mut Buffer);
 export!(entry "wstream_release_wbuffer", entry_wstream_release_wbuffer, reovim_event_wstream_wstream_release_wbuffer, release, (buffer: *mut Buffer) -> ());
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wstream_policy_helpers_cover_defaults_results_and_try_write_gate() {
+        assert_eq!(effective_maxmem(0), 2000 * 1024 * 1024);
+        assert_eq!(effective_maxmem(4096), 4096);
+
+        assert_eq!(classify_file_write_result(0, 12), 0);
+        assert_eq!(classify_file_write_result(-28, -1), -28);
+        assert_eq!(classify_file_write_result(0, 0), UNKNOWN);
+
+        assert!(can_try_write_fast(true, 0, false, 64));
+        assert!(!can_try_write_fast(false, 0, false, 64));
+        assert!(!can_try_write_fast(true, 1, false, 64));
+        assert!(!can_try_write_fast(true, 0, true, 64));
+        assert!(!can_try_write_fast(true, 0, false, 0));
+    }
+}

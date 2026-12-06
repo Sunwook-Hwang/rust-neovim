@@ -50,8 +50,8 @@ use crate::{
     grid::retired::entry_grid_free_all_mem as grid_free_all_mem,
     lua::converter::executor::retired::nlua_free_all_mem,
     message::{
-        reovim_clear_sb_text, reovim_msg_hist_clear, reovim_reset_last_sourcing,
-        reovim_set_keep_msg,
+        reovim_clear_sb_text as clear_sb_text, reovim_msg_hist_clear as msg_hist_clear,
+        reovim_reset_last_sourcing as reset_last_sourcing, reovim_set_keep_msg as set_keep_msg,
     },
     options::option_retired::c_free_all_options as free_all_options,
     paths::file_search::free_findfile,
@@ -95,38 +95,18 @@ use crate::{
         reovim_upcall_l5i_reg_set_expr_line as set_expr_line,
     },
     upcalls_l6_ui::reovim_upcall_l6u_sign_free_all as free_signs,
-    upcalls_l6_ui::{reovim_upcall_l6u_cl_free_all_mem, reovim_upcall_l6u_free_all_mem},
+    upcalls_l6_ui::{
+        reovim_upcall_l6u_cl_free_all_mem as ui_client_free_all_mem,
+        reovim_upcall_l6u_free_all_mem as ui_free_all_mem,
+    },
     value::abi_types::Replacement,
     value::{context::ctx_free_all, window::eval_retired::REOVIM_WINDOW_HOST},
 };
 
 #[cfg(feature = "exitfree")]
 #[inline]
-unsafe fn clear_sb_text(all: bool) {
-    unsafe { reovim_clear_sb_text(all) }
-}
-
-#[cfg(feature = "exitfree")]
-#[inline]
-unsafe fn msg_hist_clear(keep: i32) {
-    unsafe { reovim_msg_hist_clear(keep) }
-}
-
-#[cfg(feature = "exitfree")]
-#[inline]
-unsafe fn reset_last_sourcing() {
-    unsafe { reovim_reset_last_sourcing() }
-}
-
-#[cfg(feature = "exitfree")]
-#[inline]
-unsafe fn set_keep_msg(s: *const u8, hl_id: i32) {
-    unsafe { reovim_set_keep_msg(s, hl_id) }
-}
-
-#[cfg(feature = "exitfree")]
-#[inline]
 unsafe fn free_old_sub() {
+    // SAFETY: Clears the global substitute replacement on the main thread during shutdown.
     unsafe {
         retired_sub_set_replacement(Replacement {
             sub: ptr::null_mut(),
@@ -138,30 +118,16 @@ unsafe fn free_old_sub() {
 
 #[cfg(feature = "exitfree")]
 #[inline]
-#[cfg(feature = "exitfree")]
-#[inline]
-#[cfg(feature = "exitfree")]
-#[inline]
 unsafe fn free_highlight() {
+    // SAFETY: Tears down highlight groups on the main thread during shutdown.
     unsafe { reovim_group_free_highlight(&raw const reovim_highlight_group_boundary_host) }
-}
-
-#[cfg(feature = "exitfree")]
-#[inline]
-unsafe fn ui_client_free_all_mem() {
-    unsafe { reovim_upcall_l6u_cl_free_all_mem() }
-}
-
-#[cfg(feature = "exitfree")]
-#[inline]
-unsafe fn ui_free_all_mem() {
-    unsafe { reovim_upcall_l6u_free_all_mem() }
 }
 
 /// # Safety
 /// The native exit state, layout offsets and cleanup services are valid and exclusive.
 #[cfg(feature = "exitfree")]
 pub(crate) unsafe fn reovim_free_all_mem() {
+    // SAFETY: Runs once at editor exit on the main thread; all global tables are exclusively owned.
     unsafe {
         if entered_free_all_mem {
             return;
@@ -320,6 +286,7 @@ pub(crate) mod exitfree {
     /// # Safety
     /// Called once at exit by `main.c`, on the main thread.
     pub unsafe extern "C" fn free_all_mem() {
+        // SAFETY: Called once at editor exit on the main thread.
         unsafe { reovim_free_all_mem() }
     }
 }

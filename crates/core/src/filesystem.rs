@@ -41,7 +41,7 @@ pub struct Stat {
 }
 
 #[repr(C)]
-#[derive(Copy, Clone, PartialEq, Eq)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub(crate) struct FileId {
     inode: u64,
     device: u64,
@@ -59,6 +59,10 @@ impl Stat {
             inode: self.inode,
             device: self.device,
         }
+    }
+
+    pub(crate) fn is_dir(&self) -> bool {
+        self.mode & reovim_fs_modes.type_mask == reovim_fs_modes.directory
     }
 }
 
@@ -107,6 +111,7 @@ unsafe fn metadata(query: Query) -> UvResult<Stat> {
 }
 
 unsafe fn fileinfo(query: Query, out: *mut Stat) -> bool {
+    // SAFETY: Caller passes valid `Query` path (or null) and writable `out` `Stat` pointer.
     unsafe {
         let stat = metadata(query);
         let found = stat.is_ok();
@@ -116,12 +121,15 @@ unsafe fn fileinfo(query: Query, out: *mut Stat) -> bool {
 }
 
 pub unsafe extern "C" fn reovim_os_fileinfo(path: *const u8, out: *mut Stat) -> bool {
+    // SAFETY: Caller passes null or NUL-terminated `path` and writable `out`.
     unsafe { fileinfo(Query::Path(path), out) }
 }
 pub unsafe extern "C" fn reovim_os_fileinfo_link(path: *const u8, out: *mut Stat) -> bool {
+    // SAFETY: Caller passes null or NUL-terminated `path` and writable `out`.
     unsafe { fileinfo(Query::Link(path), out) }
 }
 pub unsafe extern "C" fn reovim_os_fileinfo_fd(fd: i32, out: *mut Stat) -> bool {
+    // SAFETY: Caller passes writable `out` `Stat` pointer.
     unsafe { fileinfo(Query::Fd(fd), out) }
 }
 
@@ -129,26 +137,28 @@ pub(crate) unsafe extern "C" fn reovim_os_fileinfo_id_equal(
     a: *const Stat,
     b: *const Stat,
 ) -> bool {
+    // SAFETY: Caller passes valid readable `Stat` pointers `a` and `b`.
     unsafe { (*a).id() == (*b).id() }
 }
-#[allow(dead_code)]
-unsafe extern "C" fn reovim_os_fileinfo_id(info: *const Stat, id: *mut FileId) {
-    unsafe { id.write((*info).id()) }
-}
 pub(crate) unsafe extern "C" fn reovim_os_fileinfo_inode(info: *const Stat) -> u64 {
+    // SAFETY: Caller passes a valid readable `Stat` pointer.
     unsafe { (*info).inode }
 }
 pub(crate) unsafe extern "C" fn reovim_os_fileinfo_size(info: *const Stat) -> u64 {
+    // SAFETY: Caller passes a valid readable `Stat` pointer.
     unsafe { (*info).size }
 }
 pub(crate) unsafe extern "C" fn reovim_os_fileinfo_hardlinks(info: *const Stat) -> u64 {
+    // SAFETY: Caller passes a valid readable `Stat` pointer.
     unsafe { (*info).links }
 }
 pub(crate) unsafe extern "C" fn reovim_os_fileinfo_blocksize(info: *const Stat) -> u64 {
+    // SAFETY: Caller passes a valid readable `Stat` pointer.
     unsafe { (*info).block_size }
 }
 
 pub(crate) unsafe extern "C" fn reovim_os_fileid(path: *const u8, id: *mut FileId) -> bool {
+    // SAFETY: Caller passes null or NUL-terminated `path` and writable `id`.
     unsafe {
         if let Ok(info) = metadata(Query::Path(path)) {
             id.write(info.id());
@@ -158,41 +168,28 @@ pub(crate) unsafe extern "C" fn reovim_os_fileid(path: *const u8, id: *mut FileI
         }
     }
 }
-#[allow(dead_code)]
-unsafe extern "C" fn reovim_os_fileid_equal(a: *const FileId, b: *const FileId) -> bool {
-    unsafe { *a == *b }
-}
-#[allow(dead_code)]
-unsafe extern "C" fn reovim_os_fileid_equal_fileinfo(id: *const FileId, info: *const Stat) -> bool {
-    unsafe { *id == (*info).id() }
-}
 
 pub unsafe extern "C" fn reovim_os_getperm(path: *const u8) -> i32 {
+    // SAFETY: Caller passes null or a valid NUL-terminated `path`.
     unsafe { metadata(Query::Path(path)).map_or_else(|error| error.0, |s| s.mode as i32) }
 }
 pub unsafe extern "C" fn reovim_os_path_exists(path: *const u8) -> bool {
+    // SAFETY: Caller passes null or a valid NUL-terminated `path`.
     unsafe { metadata(Query::Path(path)).is_ok() }
 }
 
 pub unsafe fn has_nonempty_file(path: *const u8) -> bool {
+    // SAFETY: Caller passes null or a valid NUL-terminated `path`.
     unsafe { metadata(Query::Path(path)).is_ok_and(|stat| stat.size != 0) }
 }
 
 pub unsafe extern "C" fn reovim_os_isdir(path: *const u8) -> bool {
-    unsafe {
-        metadata(Query::Path(path))
-            .is_ok_and(|s| s.mode & reovim_fs_modes.type_mask == reovim_fs_modes.directory)
-    }
-}
-#[allow(dead_code)]
-unsafe extern "C" fn reovim_os_isrealdir(path: *const u8) -> bool {
-    unsafe {
-        metadata(Query::Link(path))
-            .is_ok_and(|s| s.mode & reovim_fs_modes.type_mask == reovim_fs_modes.directory)
-    }
+    // SAFETY: Caller passes null or a valid NUL-terminated `path`.
+    unsafe { metadata(Query::Path(path)).is_ok_and(|s| s.is_dir()) }
 }
 unsafe extern "C" fn reovim_os_file_owned(_path: *const u8) -> bool {
     #[cfg(unix)]
+    // SAFETY: Caller passes null or a valid NUL-terminated `_path`; `getuid()` has no preconditions.
     unsafe {
         let uid = u64::from(getuid());
         let file = metadata(Query::Path(_path));
@@ -211,9 +208,11 @@ unsafe fn accessible(path: *const u8, mode: i32) -> bool {
 }
 
 pub unsafe extern "C" fn reovim_os_file_is_readable(path: *const u8) -> bool {
+    // SAFETY: Caller passes a valid NUL-terminated `path`.
     unsafe { accessible(path, reovim_fs_modes.read_mode) }
 }
 pub unsafe extern "C" fn reovim_os_file_is_writable(path: *const u8) -> i32 {
+    // SAFETY: Caller passes a valid NUL-terminated `path`.
     unsafe {
         if !accessible(path, reovim_fs_modes.write_mode) {
             0
@@ -225,14 +224,37 @@ pub unsafe extern "C" fn reovim_os_file_is_writable(path: *const u8) -> i32 {
     }
 }
 
-pub unsafe fn os_getperm(path: *const u8) -> i32 {
-    unsafe { reovim_os_getperm(path) }
-}
+pub use reovim_os_getperm as os_getperm;
+pub use reovim_os_isdir as os_isdir;
+pub use reovim_os_path_exists as os_path_exists;
 
-pub unsafe fn os_isdir(path: *const u8) -> bool {
-    unsafe { reovim_os_isdir(path) }
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-pub unsafe fn os_path_exists(path: *const u8) -> bool {
-    unsafe { reovim_os_path_exists(path) }
+    #[test]
+    fn stat_helpers_decode_id_dir_and_mtime() {
+        let mut st = Stat {
+            device: 7,
+            inode: 42,
+            mode: 0o040755,
+            ..Stat::default()
+        };
+        st.times[1] = [1_700_000_000, 123_456];
+        assert!(st.is_dir());
+        assert_eq!(st.modified_time(), (1_700_000_000, 123_456));
+        assert_eq!(
+            st.id(),
+            FileId {
+                inode: 42,
+                device: 7
+            }
+        );
+
+        let reg = Stat {
+            mode: 0o100644,
+            ..Stat::default()
+        };
+        assert!(!reg.is_dir());
+    }
 }

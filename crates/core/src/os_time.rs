@@ -18,6 +18,7 @@ type TimeT = i64;
 const WIN_TM_SIZE: usize = 9 * size_of::<i32>();
 
 pub(crate) unsafe fn reovim_text_gettext(message: *const u8) -> *const u8 {
+    // SAFETY: Caller passes a valid NUL-terminated message string.
     unsafe { crate::text::strings_retired::reovim_text_gettext(message).cast_const() }
 }
 
@@ -27,14 +28,29 @@ use crate::ffi::libc_ext::{_localtime64, _time64};
 #[cfg(unix)]
 use crate::ffi::libc_ext::{localtime_r, strptime, time, tzset};
 
+fn clamp_delay_ms(ms: u64) -> i64 {
+    ms.min(i32::MAX as u64) as i64
+}
+
+fn remaining_delay_ms(remaining: i64, before_ns: u64, now_ns: u64) -> i64 {
+    remaining - (now_ns.wrapping_sub(before_ns) / 1_000_000) as i64
+}
+
+#[cfg(unix)]
+fn tz_cache_matches(cached: &[u8], tz: &[u8]) -> bool {
+    cached == &tz[..tz.len().min(63)]
+}
+
 unsafe fn calendar_seconds() -> i64 {
     #[cfg(unix)]
     {
         #[allow(clippy::unnecessary_cast)]
+        // SAFETY: `time(NULL)` reads the system wall clock without pointer dereference.
         let raw = unsafe { time(ptr::null_mut()) } as i64;
         raw
     }
     #[cfg(windows)]
+    // SAFETY: `_time64(NULL)` reads the system wall clock without pointer dereference.
     unsafe {
         _time64(ptr::null_mut())
     }
@@ -44,12 +60,14 @@ unsafe fn calendar_local(seconds: i64, output: *mut c_void) -> *mut c_void {
     #[cfg(unix)]
     {
         let raw = seconds as TimeT;
+        // SAFETY: `raw` is a valid `time_t` value and caller provides writable `tm` storage `output`.
         unsafe { localtime_r(&raw, output) }
     }
     #[cfg(windows)]
     {
         let raw = seconds as TimeT;
         let _ = output;
+        // SAFETY: `raw` is a valid `__time64_t` value.
         unsafe { _localtime64(&raw) }
     }
 }
@@ -58,7 +76,7 @@ pub unsafe extern "C" fn reovim_os_hrtime() -> u64 {
     os::hrtime_ns()
 }
 
-unsafe extern "C" fn reovim_os_realtime() -> i64 {
+pub unsafe extern "C" fn reovim_os_realtime() -> i64 {
     match os::realtime_ns() {
         Ok(now) => now,
         Err(error) => {
@@ -82,15 +100,16 @@ unsafe extern "C" fn reovim_os_realtime() -> i64 {
     }
 }
 
-unsafe extern "C" fn reovim_os_now() -> u64 {
+pub unsafe extern "C" fn reovim_os_now() -> u64 {
     // SAFETY: Editor time queries run on the initialized main event loop.
     unsafe { os::now_ms() }
 }
 
 pub unsafe extern "C" fn reovim_os_delay(ms: u64, ignore_input: bool) {
+    // SAFETY: Called on the main thread with initialized `main_loop` and input globals.
     unsafe {
         let event_loop = (&raw mut crate::startup::globals_retired::main_loop).cast::<c_void>();
-        let mut remaining = ms.min(i32::MAX as u64) as i64;
+        let mut remaining = clamp_delay_ms(ms);
         let mut before = if remaining > 0 { reovim_os_hrtime() } else { 0 };
         loop {
             let interrupted = if ignore_input {
@@ -106,7 +125,7 @@ pub unsafe extern "C" fn reovim_os_delay(ms: u64, ignore_input: bool) {
                 break;
             }
             let now = reovim_os_hrtime();
-            remaining -= (now.wrapping_sub(before) / 1_000_000) as i64;
+            remaining = remaining_delay_ms(remaining, before, now);
             if remaining <= 0 {
                 break;
             }
@@ -123,6 +142,7 @@ pub unsafe extern "C" fn reovim_os_sleep(ms: u64) {
 static TZ_CACHE: SyncCell<[u8; 64]> = SyncCell::new([0; 64]);
 
 unsafe extern "C" fn reovim_os_localtime_r(seconds: i64, result: *mut c_void) -> *mut c_void {
+    // SAFETY: Called on the main thread with writable `tm` storage `result`.
     unsafe {
         #[cfg(unix)]
         {
@@ -133,7 +153,7 @@ unsafe extern "C" fn reovim_os_localtime_r(seconds: i64, result: *mut c_void) ->
             let cache = TZ_CACHE.get().cast::<u8>();
             let old = CStr::from_ptr(cache.cast()).to_bytes();
             let new = CStr::from_ptr(tz.cast()).to_bytes();
-            if old != &new[..new.len().min(63)] {
+            if !tz_cache_matches(old, new) {
                 tzset();
                 reovim_text_strlcpy(cache, tz, 64);
             }
@@ -148,7 +168,8 @@ unsafe extern "C" fn reovim_os_localtime_r(seconds: i64, result: *mut c_void) ->
     }
 }
 
-unsafe extern "C" fn reovim_os_localtime(result: *mut c_void) -> *mut c_void {
+pub unsafe extern "C" fn reovim_os_localtime(result: *mut c_void) -> *mut c_void {
+    // SAFETY: Caller provides writable `tm` storage `result`.
     unsafe { reovim_os_localtime_r(calendar_seconds(), result) }
 }
 
@@ -161,6 +182,7 @@ unsafe extern "C" fn reovim_os_ctime_r(
     format: *const u8,
     invalid: *const u8,
 ) -> *mut u8 {
+    // SAFETY: Caller provides writable `out` of `capacity` bytes, `local` `tm` storage, and NUL-terminated format strings.
     unsafe {
         let clock = reovim_os_localtime_r(seconds, local);
         if capacity == 0 {
@@ -182,34 +204,13 @@ unsafe extern "C" fn reovim_os_ctime_r(
     }
 }
 
-#[allow(dead_code)]
-unsafe extern "C" fn reovim_os_ctime(
-    out: *mut u8,
-    capacity: usize,
-    newline: bool,
-    local: *mut c_void,
-    format: *const u8,
-    invalid: *const u8,
-) -> *mut u8 {
-    unsafe {
-        reovim_os_ctime_r(
-            calendar_seconds(),
-            out,
-            capacity,
-            newline,
-            local,
-            format,
-            invalid,
-        )
-    }
-}
-
-unsafe extern "C" fn reovim_os_strptime(
+pub unsafe extern "C" fn reovim_os_strptime(
     input: *const u8,
     fmt: *const u8,
     out: *mut c_void,
 ) -> *mut u8 {
     #[cfg(unix)]
+    // SAFETY: Caller passes valid NUL-terminated `input`/`fmt` and writable `tm` storage `out`.
     unsafe {
         strptime(input, fmt, out)
     }
@@ -221,38 +222,19 @@ unsafe extern "C" fn reovim_os_strptime(
 }
 
 pub unsafe extern "C" fn reovim_os_time() -> u64 {
+    // SAFETY: Reads the system wall clock in seconds.
     unsafe { calendar_seconds() as u64 }
 }
 
-/// # Safety
-/// Retains Neovim's `os_hrtime` C entry point contract.
-pub unsafe extern "C" fn entry_os_hrtime() -> u64 {
-    unsafe { reovim_os_hrtime() }
-}
-
-/// # Safety
-/// Retains Neovim's `os_realtime` C entry point contract.
-pub unsafe extern "C" fn entry_os_realtime() -> i64 {
-    unsafe { reovim_os_realtime() }
-}
-
-/// # Safety
-/// Retains Neovim's `os_now` C entry point contract.
-pub unsafe extern "C" fn entry_os_now() -> u64 {
-    unsafe { reovim_os_now() }
-}
-
-/// # Safety
-/// Retains Neovim's `os_delay` C entry point contract.
-pub unsafe extern "C" fn entry_os_delay(ms: u64, ignoreinput: bool) {
-    unsafe { reovim_os_delay(ms, ignoreinput) }
-}
-
-/// # Safety
-/// Retains Neovim's `os_sleep` C entry point contract.
-pub unsafe extern "C" fn entry_os_sleep(ms: u64) {
-    unsafe { reovim_os_sleep(ms) }
-}
+pub use reovim_os_delay as entry_os_delay;
+pub use reovim_os_hrtime as entry_os_hrtime;
+pub use reovim_os_localtime as entry_os_localtime;
+pub use reovim_os_now as entry_os_now;
+pub use reovim_os_realtime as entry_os_realtime;
+pub(crate) use reovim_os_realtime as os_realtime;
+pub use reovim_os_sleep as entry_os_sleep;
+pub use reovim_os_strptime as entry_os_strptime;
+pub use reovim_os_time as entry_os_time;
 
 /// # Safety
 /// Retains Neovim's `os_localtime_r` C entry point contract.
@@ -261,15 +243,10 @@ pub unsafe extern "C" fn entry_os_localtime_r(
     result: *mut c_void,
 ) -> *mut c_void {
     #[allow(clippy::unnecessary_cast)]
+    // SAFETY: Caller passes a valid `time_t` pointer and writable `tm` storage `result`.
     unsafe {
         reovim_os_localtime_r(*clock as i64, result)
     }
-}
-
-/// # Safety
-/// Retains Neovim's `os_localtime` C entry point contract.
-pub unsafe extern "C" fn entry_os_localtime(result: *mut c_void) -> *mut c_void {
-    unsafe { reovim_os_localtime(result) }
 }
 
 /// # Safety
@@ -280,6 +257,7 @@ pub unsafe extern "C" fn entry_os_ctime_r(
     result_len: usize,
     add_newline: bool,
 ) -> *mut u8 {
+    // SAFETY: Caller passes a valid `time_t` pointer and writable `result` of `result_len` bytes.
     unsafe {
         let mut local = [0u64; 16];
         #[allow(clippy::unnecessary_cast)]
@@ -295,43 +273,25 @@ pub unsafe extern "C" fn entry_os_ctime_r(
     }
 }
 
-/// # Safety
-/// Retains Neovim's `os_ctime` C entry point contract.
-#[allow(dead_code)]
-pub unsafe extern "C" fn entry_os_ctime(
-    result: *mut u8,
-    result_len: usize,
-    add_newline: bool,
-) -> *mut u8 {
-    unsafe {
-        let mut local = [0u64; 16];
-        reovim_os_ctime(
-            result,
-            result_len,
-            add_newline,
-            local.as_mut_ptr().cast(),
-            reovim_text_gettext(c"%a %b %d %H:%M:%S %Y".as_ptr().cast()),
-            reovim_text_gettext(c"(Invalid)".as_ptr().cast()),
-        )
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn delay_clamping_and_elapsed_subtraction() {
+        assert_eq!(clamp_delay_ms(0), 0);
+        assert_eq!(clamp_delay_ms(250), 250);
+        assert_eq!(clamp_delay_ms(u64::MAX), i32::MAX as i64);
+        assert_eq!(remaining_delay_ms(100, 1_000_000, 35_000_000), 66);
+        assert_eq!(remaining_delay_ms(10, 0, 25_000_000), -15);
     }
-}
 
-/// # Safety
-/// Retains Neovim's `os_strptime` C entry point contract.
-pub unsafe extern "C" fn entry_os_strptime(
-    str_: *const u8,
-    format: *const u8,
-    tm: *mut c_void,
-) -> *mut u8 {
-    unsafe { reovim_os_strptime(str_, format, tm) }
-}
-
-/// # Safety
-/// Retains Neovim's `os_time` C entry point contract.
-pub unsafe extern "C" fn entry_os_time() -> u64 {
-    unsafe { reovim_os_time() }
-}
-
-pub(crate) unsafe fn os_realtime() -> i64 {
-    unsafe { reovim_os_realtime() }
+    #[cfg(unix)]
+    #[test]
+    fn tz_cache_matches_prefix_up_to_63_bytes() {
+        assert!(tz_cache_matches(b"UTC", b"UTC"));
+        assert!(!tz_cache_matches(b"UTC", b"Asia/Seoul"));
+        let long = [b'A'; 80];
+        assert!(tz_cache_matches(&long[..63], &long));
+    }
 }
