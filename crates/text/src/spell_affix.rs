@@ -751,14 +751,56 @@ unsafe fn process_flags(affile: *mut AffFile, entry: *mut AffEntry) {
         }
     }
 }
+/// Pure Safe Rust ID renumbering when prefix and compound IDs collide below 128.
+#[inline]
+fn renumber_ids(pref: &mut i32, comp: &mut i32) {
+    if *pref == *comp && *comp < 128 {
+        *pref = 127;
+        *comp = 255;
+    }
+}
+
+/// Pure Safe Rust encoder for `COMPOUNDRULE` flag strings: preserves operator bytes (`*`, `+`,
+/// `?`, `/`, `(`, `)`) and maps each affix flag item through `lookup_or_alloc` into `out` with
+/// a trailing NUL terminator. Returns bytes written excluding NUL.
+fn encode_compflags_into(
+    flags: &[u8],
+    flagtype: i32,
+    out: &mut [u8],
+    mut lookup_or_alloc: impl FnMut(&[u8; AH_KEY_LEN], u32) -> u8,
+) -> usize {
+    let mut i = 0usize;
+    let mut w = 0usize;
+    while i < flags.len() {
+        if is_comprule_op(flags[i]) {
+            out[w] = flags[i];
+            w += 1;
+            i += 1;
+        } else {
+            let (flag, consumed) = parse_affix_flag_item(flagtype, &flags[i..]);
+            let end = (i + consumed).min(flags.len());
+            if flag != 0 {
+                let mut key = [0u8; AH_KEY_LEN];
+                let n = (end - i).min(AH_KEY_LEN - 1);
+                key[..n].copy_from_slice(&flags[i..i + n]);
+                out[w] = lookup_or_alloc(&key, flag);
+                w += 1;
+            }
+            i = end;
+            if flagtype == AFT_NUM && i < flags.len() && flags[i] == b',' {
+                i += 1;
+            }
+        }
+    }
+    out[w] = 0;
+    w
+}
+
 unsafe fn renumber(spin: *mut c_void) {
     unsafe {
         let pref: *mut i32 = at(spin, OFF_SI_NEWPREFID);
         let comp: *mut i32 = at(spin, OFF_SI_NEWCOMPID);
-        if *pref == *comp && *comp < 128 {
-            *pref = 127;
-            *comp = 255;
-        }
+        renumber_ids(&mut *pref, &mut *comp);
     }
 }
 unsafe fn compflags(spin: *mut c_void, aff: *mut AffFile, flags: *mut u8) {
@@ -780,52 +822,33 @@ unsafe fn compflags(spin: *mut c_void, aff: *mut AffFile, flags: *mut u8) {
             0
         };
         *slot = out;
-        let mut tp = out.add(prefix_len);
-        let mut p = flags;
-        while *p != 0 {
-            if is_comprule_op(*p) {
-                *tp = *p;
-                tp = tp.add(1);
-                p = p.add(1);
+        let flagtype = (*aff).flagtype;
+        let flags_bytes = CStr::from_ptr(flags.cast()).to_bytes();
+        let tail_out = core::slice::from_raw_parts_mut(out.add(prefix_len), len - prefix_len);
+        encode_compflags_into(flags_bytes, flagtype, tail_out, |key, flag| {
+            let hi = hash_find(&(*aff).comp, key.as_ptr(), &raw const hash_removed);
+            if !empty(hi) {
+                (*(*hi).key.cast::<CompItem>()).new_id as u8
             } else {
-                let prevp = p;
-                let flag = get_item((*aff).flagtype, &mut p);
-                if flag != 0 {
-                    let mut key = [0u8; AH_KEY_LEN];
-                    let n = (p.offset_from(prevp) as usize).min(AH_KEY_LEN - 1);
-                    ptr::copy_nonoverlapping(prevp, key.as_mut_ptr(), n);
-                    let hi = hash_find(&(*aff).comp, key.as_ptr(), &raw const hash_removed);
-                    let id;
-                    if !empty(hi) {
-                        id = (*(*hi).key.cast::<CompItem>()).new_id;
-                    } else {
-                        let ci: *mut CompItem =
-                            wordtree::room(spin, mem::size_of::<CompItem>(), true).cast();
-                        (*ci).key = key;
-                        (*ci).flag = flag;
-                        let comp: *mut i32 = at(spin, OFF_SI_NEWCOMPID);
-                        let mut next;
-                        loop {
-                            renumber(spin);
-                            next = *comp;
-                            *comp -= 1;
-                            if !is_reserved_compid(next) {
-                                break;
-                            }
-                        }
-                        id = next;
-                        (*ci).new_id = id;
-                        hashtab::reovim_hash_add(&mut (*aff).comp, (*ci).key.as_mut_ptr());
+                let ci: *mut CompItem =
+                    wordtree::room(spin, mem::size_of::<CompItem>(), true).cast();
+                (*ci).key = *key;
+                (*ci).flag = flag;
+                let comp: *mut i32 = at(spin, OFF_SI_NEWCOMPID);
+                let mut next;
+                loop {
+                    renumber(spin);
+                    next = *comp;
+                    *comp -= 1;
+                    if !is_reserved_compid(next) {
+                        break;
                     }
-                    *tp = id as u8;
-                    tp = tp.add(1);
                 }
-                if (*aff).flagtype == AFT_NUM && *p == b',' {
-                    p = p.add(1);
-                }
+                (*ci).new_id = next;
+                hashtab::reovim_hash_add(&mut (*aff).comp, (*ci).key.as_mut_ptr());
+                next as u8
             }
-        }
-        *tp = 0;
+        });
     }
 }
 unsafe fn add_fromto(spin: *mut c_void, gap: *mut GArray, from: *const u8, to: *const u8) {
@@ -1836,5 +1859,20 @@ mod spell_affix_safe_tests {
         let n = super::join_cstr_parts(&mut joined, &[b"prev", b"/", b"next"]);
         assert_eq!(n, 9);
         assert_eq!(&joined[..10], b"prev/next\0");
+
+        let (mut p, mut c) = (50, 50);
+        super::renumber_ids(&mut p, &mut c);
+        assert_eq!((p, c), (127, 255));
+        let (mut p2, mut c2) = (130, 130);
+        super::renumber_ids(&mut p2, &mut c2);
+        assert_eq!((p2, c2), (130, 130));
+
+        let mut comp_out = [0u8; 16];
+        let written =
+            super::encode_compflags_into(b"a+b*", super::AFT_CHAR, &mut comp_out, |_, f| {
+                (f as u8).to_ascii_uppercase()
+            });
+        assert_eq!(written, 4);
+        assert_eq!(&comp_out[..5], b"A+B*\0");
     }
 }
