@@ -1364,29 +1364,6 @@ thread_local! {
         const { core::cell::UnsafeCell::new([0; 33]) };
 }
 
-unsafe extern "C" fn key_hash(name: *const u8, len: usize) -> i32 {
-    if name.is_null() || !(2..=16).contains(&len) {
-        return -1;
-    }
-    let input = unsafe { core::slice::from_raw_parts(name, len) };
-    for (i, entry) in KEY_NAMES.iter().enumerate() {
-        if entry.len == len {
-            let candidate = unsafe { core::slice::from_raw_parts(entry.data, entry.len) };
-            if input.eq_ignore_ascii_case(candidate) {
-                return i as i32;
-            }
-        }
-    }
-    -1
-}
-
-unsafe extern "C" fn key_message(message: *const u8) {
-    // SAFETY: `message` is a NUL-terminated static error string; `emsg` is an exported C symbol.
-    unsafe {
-        crate::upcalls::emsg(message);
-    }
-}
-
 #[unsafe(no_mangle)]
 pub static reovim_key_host: KeyHost = KeyHost(0);
 
@@ -1433,7 +1410,22 @@ impl KeyHost {
     }
     #[inline(always)]
     pub(crate) unsafe fn hash(&self, s: *const u8, len: usize) -> i32 {
-        unsafe { key_hash(s, len) }
+        if s.is_null() || !(2..=16).contains(&len) {
+            return -1;
+        }
+        // SAFETY: Caller provides `s` readable for `len` bytes; `KEY_NAMES` entries hold static byte slices.
+        unsafe {
+            let input = core::slice::from_raw_parts(s, len);
+            for (i, entry) in KEY_NAMES.iter().enumerate() {
+                if entry.len == len
+                    && input
+                        .eq_ignore_ascii_case(core::slice::from_raw_parts(entry.data, entry.len))
+                {
+                    return i as i32;
+                }
+            }
+        }
+        -1
     }
     #[inline(always)]
     pub(crate) unsafe fn print(&self, c: i32) -> bool {
@@ -1467,7 +1459,10 @@ impl KeyHost {
     }
     #[inline(always)]
     pub(crate) unsafe fn message(&self, msg: *const u8) {
-        unsafe { key_message(msg) }
+        // SAFETY: `msg` is a NUL-terminated static error string; `emsg` is an exported C symbol.
+        unsafe {
+            crate::upcalls::emsg(msg);
+        }
     }
 }
 

@@ -689,19 +689,6 @@ pub unsafe extern "C" fn reovim_map_del(
 }
 pub use reovim_map_del as map_delete;
 
-/// # Safety
-/// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe extern "C" fn reovim_hash_map_bytes(
-    bytes: *const u8,
-    size: usize,
-    _host: *const ArrayHost,
-) -> u32 {
-    if size == 0 {
-        return 0;
-    }
-    // SAFETY: caller guarantees `bytes` has `size` readable bytes.
-    hash_bytes_slice(unsafe { core::slice::from_raw_parts(bytes, size) })
-}
 unsafe fn reovim_mh_find_bucket_glyph(
     set: *mut Set,
     key: ApiString,

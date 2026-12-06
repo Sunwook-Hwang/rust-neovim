@@ -131,13 +131,6 @@ unsafe fn read_adv(p: &mut *const u8, n: &mut usize) -> i32 {
 }
 
 /// # Safety
-/// pp and n are writable, disjoint outputs; their initial string/bound is readable.
-pub unsafe extern "C" fn reovim_text_read_adv(pp: *mut *const u8, n: *mut usize) -> i32 {
-    // SAFETY: caller supplies readable bounds and writable pointer/count.
-    unsafe { read_adv(&mut *pp, &mut *n) }
-}
-
-/// # Safety
 /// p is terminated; for bounded=true limit bounds starting positions, not cluster
 /// reads (as in mb_charlen_len). A null p is allowed only for the unbounded call.
 pub unsafe extern "C" fn reovim_text_clusters(
@@ -1038,50 +1031,8 @@ pub unsafe extern "C" fn reovim_text_escape(
     }
 }
 
-/// # Safety
-/// Retains the corresponding C entry point's pointer, capacity and overlap contract.
-pub unsafe extern "C" fn entry_has_non_ascii(p: *const u8) -> bool {
-    // SAFETY: the host supplies the original C inputs.
-    unsafe { crate::text::reovim_text_nonascii(p, usize::MAX, true) }
-}
-
-/// # Safety
-/// Retains the corresponding C entry point's pointer, capacity and overlap contract.
-pub unsafe extern "C" fn entry_has_non_ascii_len(p: *const u8, n: usize) -> bool {
-    // SAFETY: the host supplies the original C inputs.
-    unsafe { crate::text::reovim_text_nonascii(p, n, false) }
-}
-
 pub use crate::text::reovim_text_ascii_compare as entry_vim_strnicmp_asc;
 pub use crate::text::reovim_text_trim_end as entry_del_trailing_spaces;
-
-/// # Safety
-/// Retains the corresponding C entry point's pointer, capacity and overlap contract.
-pub unsafe extern "C" fn entry_vim_strup(p: *mut u8) {
-    // SAFETY: the host supplies the original C inputs.
-    unsafe { crate::text::reovim_text_upper(p, p, usize::MAX, true) }
-}
-
-/// # Safety
-/// Retains the corresponding C entry point's pointer, capacity and overlap contract.
-pub unsafe extern "C" fn entry_vim_strcpy_up(dst: *mut u8, src: *const u8) {
-    // SAFETY: the host supplies the original C inputs.
-    unsafe { crate::text::reovim_text_upper(dst, src, usize::MAX, true) }
-}
-
-/// # Safety
-/// Retains the corresponding C entry point's pointer, capacity and overlap contract.
-pub unsafe extern "C" fn entry_vim_strncpy_up(dst: *mut u8, src: *const u8, n: usize) {
-    // SAFETY: the host supplies the original C inputs.
-    unsafe { crate::text::reovim_text_upper(dst, src, n, true) }
-}
-
-/// # Safety
-/// Retains the corresponding C entry point's pointer, capacity and overlap contract.
-pub unsafe extern "C" fn entry_vim_memcpy_up(dst: *mut u8, src: *const u8, n: usize) {
-    // SAFETY: the host supplies the original C inputs.
-    unsafe { crate::text::reovim_text_upper(dst, src, n, false) }
-}
 
 #[cfg(windows)]
 pub unsafe fn mb_strnicmp(left: *const u8, right: *const u8, len: usize) -> i32 {

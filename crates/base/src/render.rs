@@ -1,6 +1,5 @@
 //! Screen characters and fast line widths; window ownership and Unicode rules stay in C.
-use crate::utf8::{byte_length, decode, lead_length, reovim_utf_ptr2char};
-type ComposeCodes = unsafe extern "C" fn(i32, i32, *mut i32) -> bool;
+use crate::utf8::{byte_length, decode, lead_length};
 type FirstCompose = unsafe extern "C" fn(i32) -> bool;
 type Store = unsafe extern "C" fn(*const u8, usize) -> u32;
 
@@ -104,29 +103,7 @@ unsafe fn store_first(
 }
 
 /// # Safety
-/// `p` is NUL-terminated, firstc is writable; callbacks obey Neovim composing
-/// and glyph-store contracts and never retain temporary pointers or unwind.
-pub unsafe extern "C" fn reovim_utfc_ptr2schar(
-    p: *const u8,
-    firstc: *mut i32,
-    first_compose: FirstCompose,
-    compose: ComposeCodes,
-    store: Store,
-) -> u32 {
-    // SAFETY: caller supplies the host input, outputs and callbacks.
-    unsafe {
-        ptr2schar(
-            p,
-            firstc,
-            |c| first_compose(c),
-            |a, b, s| compose(a, b, s),
-            |p, n| store(p, n),
-        )
-    }
-}
-
-/// # Safety
-/// Same host input/output contract as reovim_utfc_ptr2schar; breaks implements utf8proc.
+/// `p` is NUL-terminated, `firstc` is writable; `breaks` implements utf8proc.
 pub unsafe extern "C" fn reovim_utfc_ptr2schar_direct(
     p: *const u8,
     firstc: *mut i32,
@@ -172,31 +149,7 @@ pub unsafe fn ptr2schar<C: FnMut(i32, i32, *mut i32) -> bool>(
 /// The glyph keeps the bounded prefix while traversal continues past that prefix.
 ///
 /// # Safety
-/// p is NUL-terminated through the complete cluster; its byte length fits i32.
-/// length/firstc are distinct writable outputs. Callbacks obey screen-character contracts.
-pub unsafe extern "C" fn reovim_utfc_decode(
-    p: *const u8,
-    length: *mut i32,
-    firstc: *mut i32,
-    first_compose: FirstCompose,
-    compose: ComposeCodes,
-    store: Store,
-) -> u32 {
-    // SAFETY: caller supplies terminated bytes, outputs and callbacks.
-    unsafe {
-        decode_cluster(
-            p,
-            length,
-            firstc,
-            |c| first_compose(c),
-            |a, b, s| compose(a, b, s),
-            |p, len| store(p, len),
-        )
-    }
-}
-
-/// # Safety
-/// Same readable inputs and outputs as reovim_utfc_decode; breaks is utf8proc's predicate.
+/// `p` is NUL-terminated through the complete cluster; `length`/`firstc` are distinct writable outputs; `breaks` is utf8proc's predicate.
 pub unsafe extern "C" fn reovim_utfc_decode_direct(
     p: *const u8,
     length: *mut i32,
@@ -276,31 +229,7 @@ pub unsafe fn decode_cluster<C: FnMut(i32, i32, *mut i32) -> bool>(
 }
 
 /// # Safety
-/// `p` must be terminated or readable through the specified cluster's len bytes
-/// and any decoding boundary. len is nonnegative. Callbacks obey the above contract.
-pub unsafe extern "C" fn reovim_utfc_ptrlen2schar(
-    p: *const u8,
-    len: i32,
-    firstc: *mut i32,
-    first_compose: FirstCompose,
-    compose: ComposeCodes,
-    store: Store,
-) -> u32 {
-    // SAFETY: caller supplies the host input, outputs and callbacks.
-    unsafe {
-        ptrlen2schar(
-            p,
-            len,
-            firstc,
-            |c| first_compose(c),
-            |a, b, s| compose(a, b, s),
-            |p, len| store(p, len),
-        )
-    }
-}
-
-/// # Safety
-/// Same host input/output contract as reovim_utfc_ptrlen2schar; breaks implements utf8proc.
+/// `p` is terminated or readable through `len` bytes; `breaks` implements utf8proc.
 pub unsafe extern "C" fn reovim_utfc_ptrlen2schar_direct(
     p: *const u8,
     len: i32,
@@ -385,20 +314,7 @@ pub unsafe fn char_info(p: *mut u8) -> StrCharInfo {
 }
 
 /// # Safety
-/// cur.chr is its decoded first character and the next byte is non-ASCII.
-/// Every position selected by the host traversal must be readable. With malformed
-/// input, C's raw lead-length advance can skip a NUL and needs readable padding.
-/// compose implements utf_iscomposing without retaining state.
-pub unsafe extern "C" fn reovim_utfc_next_impl(
-    cur: StrCharInfo,
-    compose: ComposeCodes,
-) -> StrCharInfo {
-    // SAFETY: caller supplies the host traversal contract.
-    unsafe { next_impl(cur, &mut |a, b, s| compose(a, b, s)) }
-}
-
-/// # Safety
-/// Same malformed-input traversal contract as reovim_utfc_next_impl; breaks is utf8proc.
+/// `cur.chr` is its decoded first character and all traversed positions are readable; `breaks` is utf8proc.
 pub unsafe extern "C" fn reovim_utfc_next_direct(
     cur: StrCharInfo,
     breaks: crate::grapheme::Break,
@@ -498,36 +414,7 @@ pub struct LineOptions {
 }
 
 /// # Safety
-/// line is terminated and all positions selected by the host's next-cluster
-/// traversal are readable (see reovim_utfc_next_impl for malformed input).
-/// options and its chartab (256 bytes)/vartabs are readable.
-/// width and compose obey the C width/composing rules, do not mutate these inputs,
-/// retain pointers or unwind. start/limit are C column values.
-pub unsafe extern "C" fn reovim_linesize_fast(
-    line: *mut u8,
-    start: i32,
-    limit: i32,
-    options: *const LineOptions,
-    width: unsafe extern "C" fn(i32) -> i32,
-    compose: ComposeCodes,
-    emoji_like: FirstCompose,
-) -> i32 {
-    // SAFETY: all inputs and callbacks obey the exported contract.
-    unsafe {
-        linesize_loop(
-            line,
-            start,
-            limit,
-            options,
-            |a, b, s| compose(a, b, s),
-            |p, c, len| emoji_cells(p, c, len, (*options).emoji, width(c), emoji_like),
-        )
-    }
-}
-
-/// # Safety
-/// The line/options obey reovim_linesize_fast's traversal contract; width_options
-/// has readable tables; property/breaks implement the host Unicode rules.
+/// `line`/`options` obey the traversal contract; `width_options` has readable tables; `property`/`breaks` implement the host Unicode rules.
 pub unsafe extern "C" fn reovim_linesize_unicode(
     line: *mut u8,
     start: i32,
@@ -687,134 +574,5 @@ unsafe fn linesize_loop<
             col = total as i32;
         }
         col
-    }
-}
-
-#[inline]
-unsafe fn emoji_cells(
-    p: *const u8,
-    code: i32,
-    len: i32,
-    emoji: bool,
-    cells: i32,
-    emoji_like: FirstCompose,
-) -> i32 {
-    // SAFETY: the sequence and optional selector are readable; callback obeys host rules.
-    unsafe {
-        if cells == 1
-            && emoji
-            && emoji_like(code)
-            && reovim_utf_ptr2char(p.add(len as usize)) == 0xfe0f
-        {
-            2
-        } else {
-            cells
-        }
-    }
-}
-
-/// Width of an already decoded non-ASCII sequence, including emoji presentation.
-///
-/// # Safety
-/// p and len identify the decoded character; code follows utf_ptr2CharInfo_impl.
-/// The string is terminated through a possible following variation selector.
-/// Callbacks implement Neovim's current option-dependent width/property rules.
-pub unsafe extern "C" fn reovim_utf_cells(
-    p: *const u8,
-    code: i32,
-    len: i32,
-    emoji: bool,
-    ascii_width: unsafe extern "C" fn(i32) -> i32,
-    char_width: unsafe extern "C" fn(i32) -> i32,
-    emoji_like: unsafe extern "C" fn(i32) -> bool,
-) -> i32 {
-    // SAFETY: caller supplies a decoded sequence and valid width callbacks.
-    unsafe {
-        if code <= 0 {
-            return 4;
-        }
-        if code < 0x80 {
-            return ascii_width(code);
-        }
-        let cells = char_width(code);
-        emoji_cells(p, code, len, emoji, cells, emoji_like)
-    }
-}
-
-/// # Safety
-/// p is terminated through its first character and any emoji variation selector.
-/// Callbacks obey reovim_utf_cells' contract.
-pub unsafe extern "C" fn reovim_utf_ptr2cells(
-    p: *const u8,
-    emoji: bool,
-    ascii_width: unsafe extern "C" fn(i32) -> i32,
-    char_width: unsafe extern "C" fn(i32) -> i32,
-    emoji_like: unsafe extern "C" fn(i32) -> bool,
-) -> i32 {
-    // SAFETY: caller provides terminated bytes and valid callbacks.
-    unsafe {
-        if *p < 0x80 {
-            return 1;
-        }
-        let len = lead_length(*p);
-        let code = decode(p, len);
-        reovim_utf_cells(
-            p,
-            code,
-            len as i32,
-            emoji,
-            ascii_width,
-            char_width,
-            emoji_like,
-        )
-    }
-}
-
-/// Display width with C's bounded length check and decoding semantics.
-///
-/// # Safety
-/// For positive size p is terminated through the first character and a possible
-/// variation selector: C can decode beyond size after its bounded length check.
-/// Callbacks obey reovim_utf_cells' contract. Nonpositive size reads no memory.
-pub unsafe extern "C" fn reovim_utf_ptr2cells_len(
-    p: *const u8,
-    size: i32,
-    emoji: bool,
-    ascii_width: unsafe extern "C" fn(i32) -> i32,
-    char_width: unsafe extern "C" fn(i32) -> i32,
-    emoji_like: unsafe extern "C" fn(i32) -> bool,
-) -> i32 {
-    // SAFETY: caller supplies terminated input through the C decoding boundary.
-    unsafe {
-        if size <= 0 || *p < 0x80 {
-            return 1;
-        }
-        let lead = lead_length(*p);
-        let (len, code) = match decode_bounded(p, size as usize) {
-            Some((len, _)) if len < lead => return 1,
-            Some(decoded) => decoded,
-            None => decode_bounded(p, usize::MAX).unwrap(),
-        };
-        if len == 1 || code == 0 {
-            return 4;
-        }
-        if code < 0x80 {
-            return ascii_width(code);
-        }
-        let cells = char_width(code);
-        if cells == 1 && emoji && size as usize > len && emoji_like(code) {
-            let next = p.add(len);
-            let remaining = size as usize - len;
-            let lead = lead_length(*next);
-            let decoded = match decode_bounded(next, remaining) {
-                Some((len, _)) if len < lead => None,
-                Some(decoded) => Some(decoded),
-                None => decode_bounded(next, usize::MAX),
-            };
-            if let Some((_, 0xfe0f)) = decoded {
-                return 2;
-            }
-        }
-        cells
     }
 }

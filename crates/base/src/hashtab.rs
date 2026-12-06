@@ -438,21 +438,12 @@ pub unsafe extern "C" fn reovim_hash_lookup_host(
     // SAFETY: `host` provides the tombstone address and caller upholds `reovim_hash_lookup`.
     unsafe { reovim_hash_lookup(array, mask, key, len, hash, (*host).removed()) }
 }
-/// # Safety
-/// `hash_debug_results()`: a no-op, as in the C build without `HT_DEBUG`.
-pub unsafe extern "C" fn reovim_hash_debug_results(_host: *const HashHost) {}
 
 pub unsafe fn debug_results() {}
-/// # Safety
-/// Host is the native hash host with its stable tombstone address.
-pub unsafe extern "C" fn reovim_hash_key_removed(_host: *const HashHost) -> *const u8 {
-    &raw const crate::foundations::hashtab_retired::HASH_REMOVED
-}
 
 #[cfg(test)]
 mod inline_compare_tests {
     use super::*;
-    use crate::ffi::libc_ext::strncmp;
 
     /// Lookups match libc `strncmp(item, key, len) == 0 && item[len] == NUL` for keys that differ
     /// in length, share a prefix, or carry a NUL inside the probed `len` bytes.
@@ -512,13 +503,19 @@ mod inline_compare_tests {
             (b"zzzz\0", 4),
         ];
         for (key, len) in lookups {
-            let expected = keys.iter().position(|item| unsafe {
-                strncmp(item.as_ptr().cast(), key.as_ptr().cast(), len) == 0 && item[len] == 0
+            let expected = keys.iter().position(|item| {
+                let n = key[..len]
+                    .iter()
+                    .position(|&b| b == 0)
+                    .map_or(len, |z| z + 1);
+                item[..n] == key[..n] && item[len] == 0
             });
-            let found = unsafe {
-                reovim_hash_lookup(array.as_mut_ptr(), 15, key.as_ptr(), len, hash, removed)
+            // SAFETY: `array`, `key`, and `removed` are live test buffers matching `reovim_hash_lookup`'s contract.
+            let found_key = unsafe {
+                let found =
+                    reovim_hash_lookup(array.as_mut_ptr(), 15, key.as_ptr(), len, hash, removed);
+                (*found).key
             };
-            let found_key = unsafe { (*found).key };
             match expected {
                 Some(index) => assert_eq!(found_key, keys[index].as_ptr(), "{key:?} len {len}"),
                 None => assert!(

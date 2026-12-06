@@ -466,13 +466,6 @@ fn number_class_index(d: f64) -> usize {
     }
 }
 
-/// # Safety
-/// Pointers retain the corresponding pinned C function's readable/writable
-/// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
-pub unsafe extern "C" fn reovim_number_class(d: f64, kinds: *const i32) -> i32 {
-    // SAFETY: caller supplies a 5-element `FP_*` kind table.
-    unsafe { *kinds.add(number_class_index(d)) }
-}
 #[inline(always)]
 pub fn reovim_number_inf(d: f64) -> i32 {
     i32::from(d.is_infinite())
@@ -1001,33 +994,9 @@ pub unsafe extern "C" fn entry_xfpclassify(d: f64) -> i32 {
 
 /// # Safety
 /// Retains the corresponding C entry point's pointer, capacity and overlap contract.
-pub unsafe extern "C" fn entry_xisinf(d: f64) -> i32 {
-    reovim_number_inf(d)
-}
-
-/// # Safety
-/// Retains the corresponding C entry point's pointer, capacity and overlap contract.
-pub unsafe extern "C" fn entry_xisnan(d: f64) -> i32 {
-    reovim_number_nan(d)
-}
-
-/// # Safety
-/// Retains the corresponding C entry point's pointer, capacity and overlap contract.
 #[unsafe(export_name = "xctz")]
 pub unsafe extern "C" fn entry_xctz(x: u64) -> i32 {
     reovim_number_ctz(x)
-}
-
-/// # Safety
-/// Retains the corresponding C entry point's pointer, capacity and overlap contract.
-pub unsafe extern "C" fn entry_xpopcount(x: u64) -> u32 {
-    reovim_number_popcount(x)
-}
-
-/// # Safety
-/// Retains the corresponding C entry point's pointer, capacity and overlap contract.
-pub unsafe extern "C" fn entry_trim_to_int(x: i64) -> i32 {
-    reovim_number_trim(x)
 }
 
 /// # Safety
