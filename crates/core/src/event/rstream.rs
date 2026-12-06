@@ -9,16 +9,41 @@ use crate::allocation::{reovim_xfree, reovim_xmalloc, reovim_xrealloc};
 use crate::runtime_rs::uv::legacy;
 use core::{ffi::c_void, ptr};
 type ReadCallback = unsafe extern "C" fn(*mut c_void, *const u8, usize, *mut c_void, bool) -> usize;
-unsafe fn capacity(s: *mut c_void) -> usize {
-    unsafe {
-        if read::<bool>(s, rstream_host::GROWN) {
-            rstream_host::BLOCK_SIZE
-        } else {
-            rstream_host::INITIAL_SIZE
-        }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ReadNonPositive {
+    Ignore,
+    EofKeepReading,
+    EofStopReading,
+}
+
+fn buffer_capacity(grown: bool) -> usize {
+    if grown {
+        rstream_host::BLOCK_SIZE
+    } else {
+        rstream_host::INITIAL_SIZE
     }
 }
+
+fn classify_read_nonpositive(count: isize, handle_kind: i32) -> ReadNonPositive {
+    if count == rstream_host::NO_BUFFERS as isize || count == 0 {
+        ReadNonPositive::Ignore
+    } else if count == rstream_host::EOF as isize && handle_kind == stream_host::TTY_TYPE {
+        ReadNonPositive::EofKeepReading
+    } else {
+        ReadNonPositive::EofStopReading
+    }
+}
+
+fn should_resume_after_consume(want_read: bool, paused_full: bool, free_space: usize) -> bool {
+    want_read && paused_full && free_space > 0
+}
+
+unsafe fn capacity(s: *mut c_void) -> usize {
+    // SAFETY: Caller passes a valid initialized read `Stream` pointer.
+    buffer_capacity(unsafe { read::<bool>(s, rstream_host::GROWN) })
+}
 unsafe fn space(s: *mut c_void, _h: &Host) -> usize {
+    // SAFETY: Caller passes a valid initialized read `Stream` with `WRITE_POS` inside `BUFFER`.
     unsafe {
         read::<*mut u8>(s, rstream_host::BUFFER)
             .add(capacity(s))
@@ -26,12 +51,14 @@ unsafe fn space(s: *mut c_void, _h: &Host) -> usize {
     }
 }
 unsafe fn available(s: *mut c_void, _h: &Host) -> usize {
+    // SAFETY: Caller passes a valid initialized read `Stream` with `READ_POS <= WRITE_POS`.
     unsafe {
         read::<*mut u8>(s, rstream_host::WRITE_POS).offset_from(read(s, rstream_host::READ_POS))
             as usize
     }
 }
 unsafe fn init(s: *mut c_void, _h: &Host) {
+    // SAFETY: Caller passes writable `Stream` storage on the main thread.
     unsafe {
         write(s, rstream_host::READ_CB, None::<ReadCallback>);
         write(s, rstream_host::NUM_BYTES, 0usize);
@@ -53,18 +80,21 @@ unsafe fn init(s: *mut c_void, _h: &Host) {
     }
 }
 unsafe fn init_fd(loop_: *mut c_void, s: *mut c_void, fd: i32, h: &Host) {
+    // SAFETY: Caller passes valid `Loop` and `Stream` pointers on the main thread.
     unsafe {
         stream::init(loop_, s, fd, ptr::null_mut(), &*rstream_hf::stream());
         init(s, h);
     }
 }
 unsafe fn init_stream(s: *mut c_void, uv: *mut c_void, h: &Host) {
+    // SAFETY: Caller passes valid `Stream` and `uv_stream_t` pointers on the main thread.
     unsafe {
         stream::init(ptr::null_mut(), s, -1, uv, &*rstream_hf::stream());
         init(s, h);
     }
 }
 unsafe fn start_inner(s: *mut c_void, _h: &Host) {
+    // SAFETY: Caller passes an initialized read `Stream` on the event loop thread.
     unsafe {
         let uv = read::<*mut c_void>(s, stream_host::UVSTREAM);
         if uv.is_null() {
@@ -75,6 +105,7 @@ unsafe fn start_inner(s: *mut c_void, _h: &Host) {
     }
 }
 unsafe fn stop_inner(s: *mut c_void, _h: &Host) {
+    // SAFETY: Caller passes an initialized read `Stream` on the event loop thread.
     unsafe {
         let uv = read::<*mut c_void>(s, stream_host::UVSTREAM);
         if uv.is_null() {
@@ -85,6 +116,7 @@ unsafe fn stop_inner(s: *mut c_void, _h: &Host) {
     }
 }
 unsafe fn start(s: *mut c_void, cb: Option<ReadCallback>, data: *mut c_void, h: &Host) {
+    // SAFETY: Caller passes an initialized read `Stream` on the event loop thread.
     unsafe {
         write(s, rstream_host::READ_CB, cb);
         write(s, stream_host::CB_DATA, data);
@@ -95,18 +127,21 @@ unsafe fn start(s: *mut c_void, cb: Option<ReadCallback>, data: *mut c_void, h: 
     }
 }
 unsafe fn stop(s: *mut c_void, h: &Host) {
+    // SAFETY: Caller passes an initialized read `Stream` on the event loop thread.
     unsafe {
         stop_inner(s, h);
         write(s, rstream_host::WANT_READ, false);
     }
 }
 unsafe fn alloc(handle: *mut c_void, _suggested: usize, buf: *mut c_void, h: &Host) {
+    // SAFETY: Invoked by libuv read allocation with `handle->data` pointing to the `Stream`.
     unsafe {
         let s = legacy::handle_data(handle);
         legacy::fill_buffer(buf, read(s, rstream_host::WRITE_POS), space(s, h));
     }
 }
 unsafe fn invoke(s: *mut c_void, eof: bool, h: &Host) {
+    // SAFETY: Caller passes an initialized read `Stream` on the event loop thread.
     unsafe {
         write(
             s,
@@ -143,19 +178,17 @@ unsafe fn invoke(s: *mut c_void, eof: bool, h: &Host) {
     }
 }
 unsafe fn read_callback(uv: *mut c_void, count: isize, _buf: *const c_void, h: &Host) {
+    // SAFETY: Invoked by libuv read completion with `uv->data` pointing to the `Stream`.
     unsafe {
         let s = legacy::handle_data(uv);
         if count <= 0 {
-            if count == rstream_host::NO_BUFFERS as isize || count == 0 {
-                return;
-            }
-            if count == rstream_host::EOF as isize
-                && legacy::handle_kind(uv) == stream_host::TTY_TYPE
-            {
-                invoke(s, true, h);
-            } else {
-                legacy::stop_read(uv);
-                invoke(s, true, h);
+            match classify_read_nonpositive(count, legacy::handle_kind(uv)) {
+                ReadNonPositive::Ignore => {}
+                ReadNonPositive::EofKeepReading => invoke(s, true, h),
+                ReadNonPositive::EofStopReading => {
+                    legacy::stop_read(uv);
+                    invoke(s, true, h);
+                }
             }
             return;
         }
@@ -173,6 +206,7 @@ unsafe fn read_callback(uv: *mut c_void, count: isize, _buf: *const c_void, h: &
     }
 }
 unsafe fn idle(handle: *mut c_void, h: &Host) {
+    // SAFETY: Invoked by libuv idle callback for file-backed read streams.
     unsafe {
         let s = legacy::handle_data(handle);
         let buf = s.byte_add(rstream_host::UVBUF);
@@ -204,6 +238,7 @@ unsafe fn idle(handle: *mut c_void, h: &Host) {
 /// A buffer that filled up grows once to `BLOCK_SIZE` (RS-114 bulk RPC reads), after the
 /// read callback returned, so no caller still holds a pointer into the old block.
 unsafe fn grow_if_full(s: *mut c_void) {
+    // SAFETY: Runs after the read callback returns so no external borrow into `BUFFER` remains.
     unsafe {
         if read::<bool>(s, rstream_host::GROWN) || !read::<bool>(s, rstream_host::PAUSED_FULL) {
             return;
@@ -219,6 +254,7 @@ unsafe fn grow_if_full(s: *mut c_void) {
     }
 }
 unsafe fn consume(s: *mut c_void, consumed: usize, h: &Host) {
+    // SAFETY: Caller verified `consumed <= available(s)` on the event loop thread.
     unsafe {
         grow_if_full(s);
         let mut p = read::<*mut u8>(s, rstream_host::READ_POS).add(consumed);
@@ -235,10 +271,11 @@ unsafe fn consume(s: *mut c_void, consumed: usize, h: &Host) {
             write(s, rstream_host::READ_POS, buffer);
             write(s, rstream_host::WRITE_POS, buffer);
         }
-        if read::<bool>(s, rstream_host::WANT_READ)
-            && read::<bool>(s, rstream_host::PAUSED_FULL)
-            && space(s, h) > 0
-        {
+        if should_resume_after_consume(
+            read::<bool>(s, rstream_host::WANT_READ),
+            read::<bool>(s, rstream_host::PAUSED_FULL),
+            space(s, h),
+        ) {
             assert!(read::<Option<ReadCallback>>(s, rstream_host::READ_CB).is_some());
             write(s, rstream_host::PAUSED_FULL, false);
             start_inner(s, h);
@@ -246,6 +283,7 @@ unsafe fn consume(s: *mut c_void, consumed: usize, h: &Host) {
     }
 }
 unsafe fn event(argv: *mut *mut c_void, h: &Host) {
+    // SAFETY: `argv[0]` holds the live `Stream` pointer queued by `invoke`.
     unsafe {
         let s = *argv;
         let sh = &*rstream_hf::stream();
@@ -274,6 +312,7 @@ unsafe fn event(argv: *mut *mut c_void, h: &Host) {
     }
 }
 unsafe fn close(s: *mut c_void, data: *mut c_void, _h: &Host) {
+    // SAFETY: Invoked once on stream teardown with `data == s`.
     unsafe {
         assert!(!data.is_null() && s == data);
         let buffer = read::<*mut c_void>(data, rstream_host::BUFFER);
@@ -283,31 +322,37 @@ unsafe fn close(s: *mut c_void, data: *mut c_void, _h: &Host) {
     }
 }
 unsafe fn may_close(s: *mut c_void, _h: &Host) {
+    // SAFETY: Caller passes an initialized read `Stream` pointer.
     unsafe {
         stream::may_close(s, &*rstream_hf::stream());
     }
 }
 pub(crate) unsafe fn handle_read_buffer(handle: *mut c_void, suggested: usize, buf: *mut c_void) {
+    // SAFETY: Invoked by libuv read allocation on the event loop thread.
     unsafe {
         alloc(handle, suggested, buf, native_host());
     }
 }
 pub(crate) unsafe fn handle_read_complete(handle: *mut c_void, count: isize, buf: *const c_void) {
+    // SAFETY: Invoked by libuv read completion on the event loop thread.
     unsafe {
         read_callback(handle, count, buf, native_host());
     }
 }
 pub(crate) unsafe fn handle_read_file_idle(handle: *mut c_void) {
+    // SAFETY: Invoked by libuv idle polling on the event loop thread.
     unsafe {
         idle(handle, native_host());
     }
 }
 unsafe extern "C" fn event_native(argv: *mut *mut c_void) {
+    // SAFETY: Dispatched from `MultiQueue` with `argv[0]` holding the `Stream`.
     unsafe {
         event(argv, native_host());
     }
 }
 unsafe extern "C" fn close_native(s: *mut c_void, data: *mut c_void) {
+    // SAFETY: Invoked by `stream::close_handle` with `data == s`.
     unsafe {
         close(s, data, native_host());
     }
@@ -318,25 +363,26 @@ macro_rules! export {
         /// Native read stream/handle/buffer layout and pending callback lifetime match the static host.
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
+            // SAFETY: Caller upholds the `# Safety` contract for this read stream shim.
             unsafe { $kernel($($arg,)* &0) }
         }
     };
     (entry $c_name:literal, $entry:ident, $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        pub unsafe fn $helper($($arg: $ty),*) -> $ret {
-            unsafe { $kernel($($arg,)* &0) }
-        }
         /// # Safety
         /// Retains Neovim's C read stream entry point contract.
         #[unsafe(export_name = $c_name)]
         pub unsafe extern "C" fn $entry($($arg: $ty),*) -> $ret {
+            // SAFETY: Caller upholds the `# Safety` contract for this read stream entry point.
             unsafe { $kernel($($arg,)* native_host()) }
         }
+        pub use $entry as $helper;
     };
     (entry $c_name:literal, $entry:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
         /// # Safety
         /// Retains Neovim's C read stream entry point contract.
         #[unsafe(export_name = $c_name)]
         pub unsafe extern "C" fn $entry($($arg: $ty),*) -> $ret {
+            // SAFETY: Caller upholds the `# Safety` contract for this read stream entry point.
             unsafe { $kernel($($arg,)* native_host()) }
         }
     };
@@ -357,7 +403,10 @@ export!(shim reovim_event_rstream_fread_idle_cb, idle, (handle: *mut c_void) -> 
 
 #[cfg(test)]
 mod tests {
-    use super::{consume, init, read, rstream_host, write};
+    use super::{
+        ReadNonPositive, buffer_capacity, classify_read_nonpositive, consume, init, read,
+        rstream_host, should_resume_after_consume, stream_host, write,
+    };
     use core::ffi::c_void;
 
     const RSTREAM_SIZE: usize = 464;
@@ -408,5 +457,33 @@ mod tests {
             );
             super::close(s, s, &0);
         }
+    }
+
+    #[test]
+    fn rstream_state_helpers_classify_nonpositive_reads_and_resume_gate() {
+        assert_eq!(buffer_capacity(false), rstream_host::INITIAL_SIZE);
+        assert_eq!(buffer_capacity(true), rstream_host::BLOCK_SIZE);
+
+        assert_eq!(
+            classify_read_nonpositive(0, stream_host::TTY_TYPE),
+            ReadNonPositive::Ignore
+        );
+        assert_eq!(
+            classify_read_nonpositive(rstream_host::NO_BUFFERS as isize, 0),
+            ReadNonPositive::Ignore
+        );
+        assert_eq!(
+            classify_read_nonpositive(rstream_host::EOF as isize, stream_host::TTY_TYPE),
+            ReadNonPositive::EofKeepReading
+        );
+        assert_eq!(
+            classify_read_nonpositive(rstream_host::EOF as isize, 0),
+            ReadNonPositive::EofStopReading
+        );
+
+        assert!(should_resume_after_consume(true, true, 16));
+        assert!(!should_resume_after_consume(false, true, 16));
+        assert!(!should_resume_after_consume(true, false, 16));
+        assert!(!should_resume_after_consume(true, true, 0));
     }
 }

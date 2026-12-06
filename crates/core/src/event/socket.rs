@@ -18,29 +18,67 @@ use core::{
 };
 type Connection = unsafe extern "C" fn(*mut c_void, i32, *mut c_void);
 type Close = unsafe extern "C" fn(*mut c_void, *mut c_void);
+fn find_host_port_colon(bytes: &[u8]) -> Option<usize> {
+    if bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && (bytes[2] == b'\\' || bytes[2] == b'/')
+    {
+        return None;
+    }
+    bytes.iter().rposition(|&b| b == b':').filter(|&i| i != 0)
+}
+
+fn append_port_into(buf: &mut [u8], len: usize, port: u16) -> usize {
+    let mut digits = [0u8; 5];
+    let mut value = port;
+    let mut count = 0;
+    loop {
+        digits[count] = b'0' + (value % 10) as u8;
+        count += 1;
+        value /= 10;
+        if value == 0 {
+            break;
+        }
+    }
+    let available = buf.len().saturating_sub(len);
+    let mut used = 0;
+    if available > 1 {
+        buf[len] = b':';
+        used = 1;
+        for i in (0..count).rev() {
+            if used + 1 >= available {
+                break;
+            }
+            buf[len + used] = digits[i];
+            used += 1;
+        }
+    }
+    if available != 0 {
+        buf[len + used] = 0;
+    }
+    len + used
+}
+
 unsafe fn length(text: *const u8) -> usize {
+    // SAFETY: Caller passes a valid NUL-terminated string pointer.
     unsafe { CStr::from_ptr(text.cast()).to_bytes().len() }
 }
 unsafe fn host_end(address: *mut u8, _h: &Host) -> *mut u8 {
+    // SAFETY: Caller passes null or a valid NUL-terminated address buffer.
     unsafe {
         if address.is_null() {
             return ptr::null_mut();
         }
         let bytes = CStr::from_ptr(address.cast()).to_bytes();
-        if bytes.len() >= 3
-            && bytes[0].is_ascii_alphabetic()
-            && bytes[1] == b':'
-            && (bytes[2] == b'\\' || bytes[2] == b'/')
-        {
-            return ptr::null_mut();
-        }
-        match bytes.iter().rposition(|&b| b == b':') {
-            Some(i) if i != 0 => address.add(i),
-            _ => ptr::null_mut(),
+        match find_host_port_colon(bytes) {
+            Some(i) => address.add(i),
+            None => ptr::null_mut(),
         }
     }
 }
 unsafe fn until(ms: i64, _h: &Host, mut done: impl FnMut() -> bool) {
+    // SAFETY: Runs on the main event loop thread while `done` polls stack-local state.
     unsafe {
         let _r = stream_host::stream_hf::runtime();
         let mut remaining = ms;
@@ -65,6 +103,7 @@ unsafe fn until(ms: i64, _h: &Host, mut done: impl FnMut() -> bool) {
     }
 }
 unsafe fn init(loop_: *mut c_void, w: *mut c_void, endpoint: *const u8, h: &Host) -> i32 {
+    // SAFETY: Caller passes valid `Loop`, writable `SocketWatcher`, and NUL-terminated `endpoint`.
     unsafe {
         let addr = w.byte_add(socket_host::ADDRESS).cast::<u8>();
         let n = length(endpoint).min(socket_host::ADDRESS_SIZE - 1);
@@ -109,39 +148,16 @@ unsafe fn init(loop_: *mut c_void, w: *mut c_void, endpoint: *const u8, h: &Host
     }
 }
 unsafe fn append_port(w: *mut c_void, port: u16, _h: &Host) {
+    // SAFETY: `w` holds a `socket_host::ADDRESS_SIZE`-byte address buffer at `socket_host::ADDRESS`.
     unsafe {
         let addr = w.byte_add(socket_host::ADDRESS).cast::<u8>();
         let len = length(addr);
-        let mut digits = [0u8; 5];
-        let mut value = port;
-        let mut count = 0;
-        loop {
-            digits[count] = b'0' + (value % 10) as u8;
-            count += 1;
-            value /= 10;
-            if value == 0 {
-                break;
-            }
-        }
-        let available = socket_host::ADDRESS_SIZE - len;
-        let mut used = 0;
-        if available > 1 {
-            *addr.add(len) = b':';
-            used = 1;
-            for i in (0..count).rev() {
-                if used + 1 >= available {
-                    break;
-                }
-                *addr.add(len + used) = digits[i];
-                used += 1;
-            }
-        }
-        if available != 0 {
-            *addr.add(len + used) = 0;
-        }
+        let buf = core::slice::from_raw_parts_mut(addr, socket_host::ADDRESS_SIZE);
+        let _ = append_port_into(buf, len, port);
     }
 }
 unsafe fn start(w: *mut c_void, backlog: i32, cb: Connection, h: &Host) -> i32 {
+    // SAFETY: Caller passes an initialized `SocketWatcher` on the event loop thread.
     unsafe {
         write(w, socket_host::CALLBACK, Some(cb));
         let mut result = socket_host::INVALID;
@@ -211,6 +227,7 @@ unsafe fn start(w: *mut c_void, backlog: i32, cb: Connection, h: &Host) -> i32 {
     }
 }
 unsafe fn accept(w: *mut c_void, s: *mut c_void, _h: &Host) -> i32 {
+    // SAFETY: Caller passes a listening `SocketWatcher` and uninitialized `Stream` storage.
     unsafe {
         let sh = &*socket_host::socket_hf::base();
         let parent = read::<*mut c_void>(w, socket_host::STREAM);
@@ -232,12 +249,14 @@ unsafe fn accept(w: *mut c_void, s: *mut c_void, _h: &Host) -> i32 {
     }
 }
 unsafe fn close(w: *mut c_void, cb: Option<Close>, _h: &Host) {
+    // SAFETY: Caller passes an initialized `SocketWatcher` on the event loop thread.
     unsafe {
         write(w, socket_host::CLOSE_CALLBACK, cb);
         legacy::close_handle(read(w, socket_host::STREAM), Some(legacy::socket_closed));
     }
 }
 unsafe fn connection_event(argv: *mut *mut c_void, _h: &Host) {
+    // SAFETY: Dispatched from `MultiQueue` with `argv[0]` holding `SocketWatcher` and `argv[1]` status.
     unsafe {
         let w = *argv;
         let cb = read::<Connection>(w, socket_host::CALLBACK);
@@ -245,6 +264,7 @@ unsafe fn connection_event(argv: *mut *mut c_void, _h: &Host) {
     }
 }
 unsafe fn connection(handle: *mut c_void, status: i32, h: &Host) {
+    // SAFETY: Invoked by libuv when a client connects to `handle`.
     unsafe {
         let w = legacy::handle_data(handle);
         let queue = read::<*mut q::Queue>(w, socket_host::EVENTS);
@@ -265,6 +285,7 @@ unsafe fn connection(handle: *mut c_void, status: i32, h: &Host) {
     }
 }
 unsafe fn close_callback(handle: *mut c_void, _h: &Host) {
+    // SAFETY: Invoked by libuv once the socket handle finishes closing.
     unsafe {
         let w = legacy::handle_data(handle);
         if let Some(cb) = read::<Option<Close>>(w, socket_host::CLOSE_CALLBACK) {
@@ -273,6 +294,7 @@ unsafe fn close_callback(handle: *mut c_void, _h: &Host) {
     }
 }
 unsafe fn connect_callback(req: *mut c_void, status: i32, _h: &Host) {
+    // SAFETY: Invoked by libuv once a connect request completes with `req->data` pointing to status.
     unsafe {
         let ret = legacy::request_data(req).cast::<i32>();
         *ret = status;
@@ -286,11 +308,13 @@ unsafe fn connect_callback(req: *mut c_void, status: i32, _h: &Host) {
     }
 }
 unsafe fn closed(_s: *mut c_void, data: *mut c_void, _h: &Host) {
+    // SAFETY: `data` points to the stack-local `is_closed` bool drained before returning.
     unsafe {
         *data.cast::<bool>() = true;
     }
 }
 unsafe fn early(handle: *mut c_void, _h: &Host) {
+    // SAFETY: Invoked by libuv when a retry pipe handle finishes closing.
     unsafe {
         *legacy::handle_data(handle).cast::<bool>() = true;
     }
@@ -306,6 +330,7 @@ unsafe fn connect(
     req: *mut c_void,
     h: &Host,
 ) -> bool {
+    // SAFETY: Caller passes valid `Loop`, `Stream`, NUL-terminated `address`, `error`, and `req`.
     unsafe {
         let sh = &*socket_host::socket_hf::base();
         let mut status = 1i32;
@@ -393,6 +418,7 @@ unsafe fn alive(
     req: *mut c_void,
     h: &Host,
 ) -> bool {
+    // SAFETY: Caller passes valid `Loop`, NUL-terminated `addr`, `READ_SIZE` scratch `s`, and `req`.
     unsafe {
         ptr::write_bytes(s.cast::<u8>(), 0, socket_host::READ_SIZE);
         let mut error = ptr::null();
@@ -414,31 +440,37 @@ unsafe fn alive(
     }
 }
 pub(crate) unsafe fn handle_socket_connection(handle: *mut c_void, status: i32) {
+    // SAFETY: Invoked by libuv on incoming socket connections.
     unsafe {
         connection(handle, status, native_host());
     }
 }
 unsafe extern "C" fn event_native(argv: *mut *mut c_void) {
+    // SAFETY: Dispatched from `MultiQueue` with `argv` prepared by `connection`.
     unsafe {
         connection_event(argv, native_host());
     }
 }
 pub(crate) unsafe fn handle_socket_closed(handle: *mut c_void) {
+    // SAFETY: Invoked by libuv when a socket watcher finishes closing.
     unsafe {
         close_callback(handle, native_host());
     }
 }
 pub(crate) unsafe fn handle_socket_connect_complete(req: *mut c_void, status: i32) {
+    // SAFETY: Invoked by libuv when a socket connect request completes.
     unsafe {
         connect_callback(req, status, native_host());
     }
 }
 unsafe extern "C" fn closed_native(s: *mut c_void, data: *mut c_void) {
+    // SAFETY: Invoked by `stream::may_close` with stack-local `is_closed` pointer.
     unsafe {
         closed(s, data, native_host());
     }
 }
 pub(crate) unsafe fn handle_socket_retry_closed(handle: *mut c_void) {
+    // SAFETY: Invoked by libuv when a retry socket handle finishes closing.
     unsafe {
         early(handle, native_host());
     }
@@ -477,25 +509,26 @@ macro_rules! export {
         /// Native layout/scratch and callback payloads remain live until completion and close.
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
+            // SAFETY: Caller upholds the `# Safety` contract for this socket shim.
             unsafe { $kernel($($arg,)* &0) }
         }
     };
     (helper $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
         #[allow(clippy::too_many_arguments)]
         pub unsafe fn $helper($($arg: $ty),*) -> $ret {
+            // SAFETY: Caller upholds the socket helper contract.
             unsafe { $kernel($($arg,)* &0) }
         }
     };
     (entry $c_name:literal, $entry:ident, $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        pub unsafe fn $helper($($arg: $ty),*) -> $ret {
-            unsafe { $kernel($($arg,)* &0) }
-        }
         /// # Safety
         /// Retains Neovim's C socket entry point contract.
         #[unsafe(export_name = $c_name)]
         pub unsafe extern "C" fn $entry($($arg: $ty),*) -> $ret {
+            // SAFETY: Caller upholds the `# Safety` contract for this socket entry point.
             unsafe { $kernel($($arg,)* native_host()) }
         }
+        pub use $entry as $helper;
     };
 }
 export!(entry "socket_address_tcp_host_end", entry_socket_address_tcp_host_end, reovim_event_socket_socket_address_tcp_host_end, host_end, (address: *mut u8) -> *mut u8);
@@ -507,6 +540,34 @@ export!(shim reovim_event_socket_alive, alive, (loop_: *mut c_void, addr: *const
 export!(shim reovim_event_socket_connection_cb, connection, (handle: *mut c_void, status: i32) -> ());
 export!(helper reovim_event_socket_connect, connect, (loop_: *mut c_void, s: *mut c_void, tcp: bool, address: *const u8, timeout: i32, error: *mut *const u8, req: *mut c_void) -> bool);
 
-pub(crate) unsafe fn socket_address_tcp_host_end(address: *mut u8) -> *mut u8 {
-    unsafe { reovim_event_socket_socket_address_tcp_host_end(address) }
+pub(crate) use reovim_event_socket_socket_address_tcp_host_end as socket_address_tcp_host_end;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn find_host_port_colon_handles_tcp_ipv6_unix_and_windows_drives() {
+        assert_eq!(find_host_port_colon(b"127.0.0.1:6666"), Some(9));
+        assert_eq!(find_host_port_colon(b"[::1]:8080"), Some(5));
+        assert_eq!(find_host_port_colon(b":6666"), None);
+        assert_eq!(find_host_port_colon(b"/tmp/nvim.sock"), None);
+        assert_eq!(find_host_port_colon(br"C:\Users\nvim.pipe"), None);
+        assert_eq!(find_host_port_colon(b"C:/Users/nvim.pipe"), None);
+    }
+
+    #[test]
+    fn append_port_into_formats_and_truncates_safely() {
+        let mut buf = [0u8; 32];
+        buf[..9].copy_from_slice(b"127.0.0.1");
+        let n = append_port_into(&mut buf, 9, 6666);
+        assert_eq!(&buf[..n], b"127.0.0.1:6666");
+        assert_eq!(buf[n], 0);
+
+        let mut small = [0u8; 6];
+        small[..2].copy_from_slice(b"::");
+        let n = append_port_into(&mut small, 2, 65535);
+        assert_eq!(&small[..n], b":::65");
+        assert_eq!(small[n], 0);
+    }
 }
