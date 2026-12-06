@@ -635,7 +635,7 @@ export!(reovim_buf_do_map,(maptype:i32,args:*mut MapArguments,mode:i32,abbreviat
                                 else {((*entry).keys,(*entry).key_length)};
                             if same_prefix(source,lhs,n.min(length)) {
                                 if maptype==1 {
-                                    if n!=length && (!abbreviation || round!=0 || n>length || !only_white(lhs.add(n as usize))) {
+                                    if n!=length && (!abbreviation || round!=0 || n>length || !only_white_bytes(CStr::from_ptr(lhs.add(n as usize).cast()).to_bytes())) {
                                         link=ptr::addr_of_mut!((*entry).next);continue;
                                     }
                                     if round_simplified && (*entry).simplified==0 {break;}
@@ -707,18 +707,32 @@ export!(reovim_buf_do_map,(maptype:i32,args:*mut MapArguments,mode:i32,abbreviat
     result
 });
 unsafe fn same_prefix(left: *const u8, right: *const u8, length: i32) -> bool {
+    // SAFETY: Caller guarantees `left` and `right` are valid for `length` bytes.
     unsafe {
         core::slice::from_raw_parts(left, length as usize)
             == core::slice::from_raw_parts(right, length as usize)
     }
 }
-unsafe fn only_white(mut text: *const u8) -> bool {
-    unsafe {
-        while matches!(*text, b' ' | b'\t') {
-            text = text.add(1);
-        }
-        *text == 0
+fn only_white_bytes(bytes: &[u8]) -> bool {
+    bytes.iter().all(|&b| matches!(b, b' ' | b'\t'))
+}
+fn map_key_matches(entry_key: &[u8], query_key: &[u8], exact: bool, ignore_modifier: bool) -> bool {
+    if exact && entry_key.len() != query_key.len() {
+        return false;
     }
+    let source =
+        if ignore_modifier && entry_key.len() >= 3 && entry_key[0] == 128 && entry_key[1] == 252 {
+            &entry_key[3..]
+        } else {
+            entry_key
+        };
+    let compared = source.len().min(query_key.len());
+    source[..compared] == query_key[..compared]
+}
+fn langmap_lookup(entries: &[LanguageEntry], character: i32) -> i32 {
+    entries
+        .binary_search_by_key(&character, |entry| entry.from)
+        .map_or(character, |idx| entries[idx].to)
 }
 export!(reovim_do_map,(maptype:i32,argument:*mut u8,mode:i32,abbreviation:bool)->i32,h,{
     let mut args=core::mem::MaybeUninit::<MapArguments>::uninit();
@@ -1034,19 +1048,14 @@ export!(reovim_map_to_exists_mode,(right:*const u8,mode:i32,abbreviation:bool)->
 });
 export!(reovim_check_map,(keys:*const u8,mode:i32,exact:bool,ignore_modifier:bool,abbreviation:bool,entry_out:*mut *mut MapBlock,local_out:*mut i32,lua_out:*mut i32)->*mut u8,h,{
     *lua_out= -2;
-    let length=CStr::from_ptr(keys.cast()).to_bytes().len() as i32;
+    let query_bytes=CStr::from_ptr(keys.cast()).to_bytes();
     for local in [true,false] {
         for index in 0..if abbreviation { 1 } else { 256 } {
             let mut entry= *head(*host::current_buffer(),local,abbreviation,index);
             while !entry.is_null() {
-                if (*entry).mode & mode !=0 && (!exact || (*entry).key_length==length) {
-                    let mut source=(*entry).keys;
-                    let mut key_length=(*entry).key_length;
-                    if ignore_modifier && key_length>=3 && *source==128 && *source.add(1)==252 {
-                        source=source.add(3);key_length-=3;
-                    }
-                    let compared=key_length.min(length) as usize;
-                    if core::slice::from_raw_parts(source,compared)==core::slice::from_raw_parts(keys,compared) {
+                if (*entry).mode & mode !=0 {
+                    let entry_bytes=core::slice::from_raw_parts((*entry).keys,(*entry).key_length as usize);
+                    if map_key_matches(entry_bytes,query_bytes,exact,ignore_modifier) {
                         if !entry_out.is_null() { *entry_out=entry; }
                         if !local_out.is_null() { *local_out=i32::from(local); }
                         *lua_out=(*entry).lua_reference;
@@ -1076,16 +1085,12 @@ export!(reovim_langmap_set_entry,(from:i32,to:i32)->(),h,{
     (*host::language_array()).len+=1;*target=LanguageEntry {from,to};
 });
 export!(reovim_langmap_adjust_mb,(character:i32)->i32,h,{
-    let entries=(*host::language_array()).data.cast::<LanguageEntry>();
-    let mut low=0;
-    let mut high=(*host::language_array()).len;
-    while low!=high {
-        let middle=(low+high)/2;
-        let difference=(*entries.add(middle as usize)).from-character;
-        if difference==0 { return (*entries.add(middle as usize)).to; }
-        if difference<0 { low=middle+1; }else { high=middle; }
+    let arr = &*host::language_array();
+    if arr.len <= 0 || arr.data.is_null() {
+        return character;
     }
-    character
+    let entries = core::slice::from_raw_parts(arr.data.cast::<LanguageEntry>(), arr.len as usize);
+    langmap_lookup(entries, character)
 });
 export!(reovim_langmap_init,()->(),h,{
     for index in 0..256 { *host::language_characters().add(index)=index as u8; }
@@ -1772,5 +1777,47 @@ mod tests {
         assert_eq!(parse_map_mode_string(b"nv", false), 67);
         assert_eq!(parse_map_mode_string(b"ni", false), 0);
         assert_eq!(parse_map_mode_string(b"z", false), 0);
+    }
+
+    #[test]
+    fn only_white_map_key_matches_and_langmap_lookup() {
+        assert!(super::only_white_bytes(b""));
+        assert!(super::only_white_bytes(b" \t  \t"));
+        assert!(!super::only_white_bytes(b" \tx"));
+
+        assert!(super::map_key_matches(b"jk", b"jk", true, false));
+        assert!(!super::map_key_matches(b"jk", b"j", true, false));
+        assert!(super::map_key_matches(b"jk", b"j", false, false));
+        assert!(super::map_key_matches(
+            &[128, 252, 4, b'a'],
+            b"a",
+            false,
+            true
+        ));
+        assert!(!super::map_key_matches(
+            &[128, 252, 4, b'a'],
+            b"a",
+            false,
+            false
+        ));
+
+        let table = [
+            super::LanguageEntry {
+                from: 0x0430,
+                to: b'f' as i32,
+            },
+            super::LanguageEntry {
+                from: 0x0431,
+                to: b',' as i32,
+            },
+            super::LanguageEntry {
+                from: 0x0432,
+                to: b'd' as i32,
+            },
+        ];
+        assert_eq!(super::langmap_lookup(&table, 0x0430), b'f' as i32);
+        assert_eq!(super::langmap_lookup(&table, 0x0432), b'd' as i32);
+        assert_eq!(super::langmap_lookup(&table, 0x0440), 0x0440);
+        assert_eq!(super::langmap_lookup(&[], 0x0430), 0x0430);
     }
 }

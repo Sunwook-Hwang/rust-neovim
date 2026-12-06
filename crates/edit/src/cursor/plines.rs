@@ -150,19 +150,34 @@ pub(crate) unsafe fn init(ctx: *mut Context, w: *mut c_void, n: i32, text: *mut 
                     || *self::retired::get_showbreak_value(w) != 0)))
     }
 }
+fn compute_wrap_widths(view_width: i32, col_off: i32, col_off2: i32) -> (i32, i32) {
+    let first = view_width - col_off;
+    (first, first + col_off2)
+}
+
+fn compute_fast_char_size(width: i32, ch: i32, wrap: bool, at_border: bool) -> CharSize {
+    if width == 2 && ch >= 128 && wrap && at_border {
+        CharSize { width: 3, head: 1 }
+    } else {
+        CharSize { width, head: 0 }
+    }
+}
+
+fn compute_cursor_off(left_width: i32, right_width: i32, nul: bool, normal: bool) -> i32 {
+    (if !nul || !normal { left_width } else { 0 }) + (if !nul && normal { right_width } else { 0 })
+}
+
 pub(crate) unsafe fn border(w: *mut c_void, col: i32) -> bool {
+    // SAFETY: Caller passes a valid live `win_T` pointer.
     unsafe {
-        if reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-            .read(reovim_state::typed_refs::win::VIEW_WIDTH)
-            == 0
-        {
+        let view_width = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+            .read(reovim_state::typed_refs::win::VIEW_WIDTH);
+        if view_width == 0 {
             return false;
         }
         let (off, off2) = crate::cursor::viewport::col_offsets(w);
-        let first = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-            .read(reovim_state::typed_refs::win::VIEW_WIDTH)
-            - off;
-        crate::render::reovim_in_win_border(col, first, first + off2)
+        let (first, second) = compute_wrap_widths(view_width, off, off2);
+        crate::render::reovim_in_win_border(col, first, second)
     }
 }
 pub(crate) unsafe fn fast(
@@ -203,31 +218,18 @@ unsafe fn fast_impl<const DECODED: bool>(
         } else {
             cells(p)
         };
-        if width == 2
-            && ch >= 128
-            && reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-                .read(reovim_state::typed_refs::win::WRAP)
-                != 0
-            && border(w, col)
-        {
-            CharSize { width: 3, head: 1 }
-        } else {
-            CharSize { width, head: 0 }
-        }
+        let wrap = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+            .read(reovim_state::typed_refs::win::WRAP)
+            != 0;
+        let at_border = width == 2 && ch >= 128 && wrap && border(w, col);
+        compute_fast_char_size(width, ch, wrap, at_border)
     }
 }
 unsafe fn cursor_off(ctx: *const Context, nul: bool) -> i32 {
+    // SAFETY: Caller passes a valid `Context` pointer and global `State` is initialized.
     unsafe {
         let normal = *state_ptr() & 1 != 0;
-        (if !nul || !normal {
-            (*ctx).left_width
-        } else {
-            0
-        }) + (if !nul && normal {
-            (*ctx).right_width
-        } else {
-            0
-        })
+        compute_cursor_off((*ctx).left_width, (*ctx).right_width, nul, normal)
     }
 }
 unsafe fn indent(ctx: *mut Context, sbr: *mut u8) -> i32 {
@@ -698,10 +700,9 @@ unsafe fn vcol_cache_key(w: *mut c_void, lnum: i32, tabstop: bool) -> Option<Vco
                 != 0;
         let (width1, width2) = if wrap {
             let (off, off2) = crate::cursor::viewport::col_offsets(w);
-            let first = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-                .read(reovim_state::typed_refs::win::VIEW_WIDTH)
-                - off;
-            (first, first + off2)
+            let view_width = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                .read(reovim_state::typed_refs::win::VIEW_WIDTH);
+            compute_wrap_widths(view_width, off, off2)
         } else {
             (0, 0)
         };
@@ -1222,5 +1223,23 @@ mod tests {
             src.contains("VCOL_CHECKPOINT_STRIDE") && src.contains("VCOL_CACHE"),
             "RS-141: plines::vcol must use an ASCII run fast path and 256-byte checkpoint cache"
         );
+    }
+
+    #[test]
+    fn wrap_widths_fast_char_size_and_cursor_off() {
+        assert_eq!(super::compute_wrap_widths(80, 6, 4), (74, 78));
+        assert_eq!(super::compute_wrap_widths(80, 6, 0), (74, 74));
+
+        let wrapped = super::compute_fast_char_size(2, 0x3042, true, true);
+        assert_eq!((wrapped.width, wrapped.head), (3, 1));
+        let ascii = super::compute_fast_char_size(2, b'a' as i32, true, true);
+        assert_eq!((ascii.width, ascii.head), (2, 0));
+        let nowrap = super::compute_fast_char_size(2, 0x3042, false, true);
+        assert_eq!((nowrap.width, nowrap.head), (2, 0));
+
+        assert_eq!(super::compute_cursor_off(3, 5, false, true), 8);
+        assert_eq!(super::compute_cursor_off(3, 5, true, true), 0);
+        assert_eq!(super::compute_cursor_off(3, 5, true, false), 3);
+        assert_eq!(super::compute_cursor_off(3, 5, false, false), 3);
     }
 }

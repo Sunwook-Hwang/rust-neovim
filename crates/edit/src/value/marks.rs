@@ -159,7 +159,7 @@ unsafe fn pos_to_mark(b: *mut c_void, m: *mut Mark, p: Position) -> *mut Mark {
     }
 }
 export!(reovim_pos_to_mark,pos_to_mark,(b:*mut c_void,m:*mut Mark,p:Position) -> *mut Mark);
-unsafe fn api_string(s: &[u8]) -> ApiString {
+fn api_string(s: &[u8]) -> ApiString {
     ApiString {
         data: s.as_ptr().cast_mut(),
         size: s.len(),
@@ -663,29 +663,56 @@ unsafe fn mark_get(
     }
 }
 export!(reovim_mark_get,mark_get,(b:*mut c_void,w:*mut c_void,out:*mut Mark,flags:i32,name:i32) -> *mut Mark);
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MarkCheckError {
+    Invalid = 0,
+    NotSet = 1,
+    PastEnd = 2,
+}
+
+fn validate_mark_position(
+    mark: Option<(i32, i32)>,
+    cur_fnum: i32,
+    cur_line_count: Option<i32>,
+) -> Result<(), Option<MarkCheckError>> {
+    let Some((line, fnum)) = mark else {
+        return Err(Some(MarkCheckError::Invalid));
+    };
+    if line <= 0 {
+        return Err((line == 0).then_some(MarkCheckError::NotSet));
+    }
+    if fnum == cur_fnum && cur_line_count.is_some_and(|max| line > max) {
+        return Err(Some(MarkCheckError::PastEnd));
+    }
+    Ok(())
+}
+
 unsafe fn check_bounds(b: *mut c_void, m: *mut Mark, error: *mut *const u8) -> bool {
+    // SAFETY: Caller upholds the `reovim_mark_check_line_bounds` C-ABI contract.
     unsafe {
         if !b.is_null() && (*m).position.line > load::<i32>(b, 8_usize) {
-            *error = crate::value::marks::retired::reovim_mark_error(2);
+            *error =
+                crate::value::marks::retired::reovim_mark_error(MarkCheckError::PastEnd as i32);
             return false;
         }
         true
     }
 }
 unsafe fn mark_check(m: *mut Mark, error: *mut *const u8) -> bool {
+    // SAFETY: Caller upholds the `reovim_mark_check` C-ABI contract and `curbuf` is initialized.
     unsafe {
-        if m.is_null() {
-            *error = crate::value::marks::retired::reovim_mark_error(0);
-            return false;
-        }
-        if (*m).position.line <= 0 {
-            if (*m).position.line == 0 {
-                *error = crate::value::marks::retired::reovim_mark_error(1);
+        let curbuf = *host::current_buf();
+        let cur_fnum = load::<i32>(curbuf, 0_usize);
+        let cur_lines = (!curbuf.is_null()).then(|| load::<i32>(curbuf, 8_usize));
+        let mark = (!m.is_null()).then(|| ((*m).position.line, (*m).number));
+        match validate_mark_position(mark, cur_fnum, cur_lines) {
+            Ok(()) => true,
+            Err(Some(code)) => {
+                *error = crate::value::marks::retired::reovim_mark_error(code as i32);
+                false
             }
-            return false;
+            Err(None) => false,
         }
-        (*m).number != load::<i32>(*host::current_buf(), 0_usize)
-            || check_bounds(*host::current_buf(), m, error)
     }
 }
 export!(reovim_mark_check,mark_check,(m:*mut Mark,error:*mut *const u8) -> bool);
@@ -1220,39 +1247,40 @@ unsafe fn get_global_marks(l: *mut List) {
     }
 }
 export!(reovim_get_global_marks,get_global_marks,(l:*mut List) -> ());
-unsafe fn bounded_copy(dest: *mut u8, source: *const u8, size: usize) {
-    unsafe {
-        let mut len = 0;
-        while len + 1 < size && *source.add(len) != 0 {
-            len += 1;
-        }
-        ptr::copy_nonoverlapping(source, dest, len);
-        *dest.add(len) = 0;
+fn bounded_copy_slice(dest: &mut [u8], source: &[u8]) {
+    if dest.is_empty() {
+        return;
     }
+    let len = source.len().min(dest.len() - 1);
+    dest[..len].copy_from_slice(&source[..len]);
+    dest[len] = 0;
 }
 unsafe fn fname2fnum(m: *mut ExtendedMark) {
+    // SAFETY: Caller upholds the `reovim_fname2fnum` C-ABI contract.
     unsafe {
         let name = (*m).name;
         if name.is_null() {
             return;
         }
-        if *name == b'~' && is_pathsep_nocolon(i32::from(*name.add(1))) {
+        let name_bytes = core::ffi::CStr::from_ptr(name.cast()).to_bytes();
+        let max_path = crate::value::marks::retired::MAXPATHL;
+        if name_bytes.first() == Some(&b'~')
+            && name_bytes
+                .get(1)
+                .copied()
+                .is_some_and(|b| is_pathsep_nocolon(i32::from(b)))
+        {
             let len = crate::environment::reovim_expand_env(
                 c"~/".as_ptr().cast(),
                 host::name_buffer(),
-                crate::value::marks::retired::MAXPATHL as i32,
+                max_path as i32,
             );
-            bounded_copy(
-                host::name_buffer().add(len),
-                name.add(2),
-                crate::value::marks::retired::MAXPATHL - len,
-            );
+            let dest =
+                core::slice::from_raw_parts_mut(host::name_buffer().add(len), max_path - len);
+            bounded_copy_slice(dest, &name_bytes[2..]);
         } else {
-            bounded_copy(
-                host::name_buffer(),
-                name,
-                crate::value::marks::retired::MAXPATHL,
-            );
+            let dest = core::slice::from_raw_parts_mut(host::name_buffer(), max_path);
+            bounded_copy_slice(dest, name_bytes);
         }
         let io = crate::startup::globals_retired::IObuff.get().cast::<u8>();
         crate::value::marks::retired::reovim_mark_directory(
@@ -1296,18 +1324,11 @@ unsafe fn mark_line(p: *mut Position, lead: i32) -> *mut u8 {
     }
 }
 export!(reovim_mark_line,mark_line,(p:*mut Position,lead:i32) -> *mut u8);
-unsafe fn contains(mut s: *const u8, c: i32) -> bool {
-    unsafe {
-        while *s != 0 {
-            if i32::from(*s) == c {
-                return true;
-            }
-            s = s.add(1);
-        }
-        false
-    }
+fn contains_byte(bytes: &[u8], c: i32) -> bool {
+    u8::try_from(c).is_ok_and(|b| bytes.contains(&b))
 }
 unsafe fn show_one_mark(c: i32, arg: *mut u8, p: *mut Position, name_arg: *mut u8, current: i32) {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe {
         if c == -1 {
             if *host::did_title() {
@@ -1317,7 +1338,10 @@ unsafe fn show_one_mark(c: i32, arg: *mut u8, p: *mut Position, name_arg: *mut u
             }
             return;
         }
-        if *crate::value::host::got_int() || (!arg.is_null() && !contains(arg, c)) || (*p).line == 0
+        if *crate::value::host::got_int()
+            || (!arg.is_null()
+                && !contains_byte(core::ffi::CStr::from_ptr(arg.cast()).to_bytes(), c))
+            || (*p).line == 0
         {
             return;
         }
@@ -1734,31 +1758,27 @@ struct LineShift {
     after: i32,
 }
 impl LineShift {
-    unsafe fn line<const NODEL: bool>(self, p: *mut i32) {
-        unsafe {
-            if *p >= self.first && *p <= self.last {
-                *p = if self.amount == MAXCOL {
-                    if NODEL { self.first } else { 0 }
-                } else {
-                    (*p).wrapping_add(self.amount)
-                };
-            } else if self.after != 0 && *p > self.last {
-                *p = (*p).wrapping_add(self.after);
-            }
+    fn line<const NODEL: bool>(self, p: &mut i32) {
+        if *p >= self.first && *p <= self.last {
+            *p = if self.amount == MAXCOL {
+                if NODEL { self.first } else { 0 }
+            } else {
+                (*p).wrapping_add(self.amount)
+            };
+        } else if self.after != 0 && *p > self.last {
+            *p = (*p).wrapping_add(self.after);
         }
     }
-    unsafe fn cursor(self, p: *mut Position) {
-        unsafe {
-            if (*p).line >= self.first && (*p).line <= self.last {
-                if self.amount == MAXCOL {
-                    (*p).line = (self.first - 1).max(1);
-                    (*p).col = 0;
-                } else {
-                    (*p).line = (*p).line.wrapping_add(self.amount);
-                }
-            } else if self.after != 0 && (*p).line > self.last {
-                (*p).line = (*p).line.wrapping_add(self.after);
+    fn cursor(self, p: &mut Position) {
+        if p.line >= self.first && p.line <= self.last {
+            if self.amount == MAXCOL {
+                p.line = (self.first - 1).max(1);
+                p.col = 0;
+            } else {
+                p.line = p.line.wrapping_add(self.amount);
             }
+        } else if self.after != 0 && p.line > self.last {
+            p.line = p.line.wrapping_add(self.after);
         }
     }
 }
@@ -1806,23 +1826,21 @@ unsafe fn mark_adjust_buf(
         if *host::command_flags() & 0x800 == 0 {
             for i in 0..26 {
                 shift.line::<false>(
-                    &raw mut (*field::<Mark>(b, MARKHOST_BUF_NAMED).add(i)).position.line,
+                    &mut (*field::<Mark>(b, MARKHOST_BUF_NAMED).add(i)).position.line,
                 );
                 let m = host::global_marks().add(i);
                 if (*m).mark.number == num {
-                    shift.line::<true>(&raw mut (*m).mark.position.line);
+                    shift.line::<true>(&mut (*m).mark.position.line);
                 }
             }
             for i in 26..36 {
                 let m = host::global_marks().add(i);
                 if (*m).mark.number == num {
-                    shift.line::<true>(&raw mut (*m).mark.position.line);
+                    shift.line::<true>(&mut (*m).mark.position.line);
                 }
             }
-            shift.line::<false>(
-                &raw mut (*field::<Mark>(b, MARKHOST_BUF_LAST_INSERT)).position.line,
-            );
-            shift.line::<false>(&raw mut (*field::<Mark>(b, 1544_usize)).position.line);
+            shift.line::<false>(&mut (*field::<Mark>(b, MARKHOST_BUF_LAST_INSERT)).position.line);
+            shift.line::<false>(&mut (*field::<Mark>(b, 1544_usize)).position.line);
             let p = &raw mut (*field::<Mark>(b, MARKHOST_BUF_LAST_CURSOR)).position;
             if !same(
                 *p,
@@ -1833,20 +1851,20 @@ unsafe fn mark_adjust_buf(
                 },
             ) && (!term || (*p).line < load::<i32>(b, 8_usize))
             {
-                shift.line::<false>(&raw mut (*p).line);
+                shift.line::<false>(&mut (*p).line);
             }
             if is_prompt_buf(b) {
-                shift.line::<true>(&raw mut (*field::<Mark>(b, MARKHOST_BUF_PROMPT)).position.line);
+                shift.line::<true>(&mut (*field::<Mark>(b, MARKHOST_BUF_PROMPT)).position.line);
             }
             for i in 0..load::<i32>(b, 5584_usize) {
                 shift.line::<true>(
-                    &raw mut (*field::<Mark>(b, 1584_usize).add(i as usize))
+                    &mut (*field::<Mark>(b, 1584_usize).add(i as usize))
                         .position
                         .line,
                 );
             }
             for off in [MARKHOST_BUF_VISUAL_START, MARKHOST_BUF_VISUAL_END] {
-                shift.line::<true>(&raw mut (*field::<Position>(b, off)).line);
+                shift.line::<true>(&mut (*field::<Position>(b, off)).line);
             }
             if !self::retired::reovim_mark_qf(b, ptr::null_mut(), first, last, amount, after) {
                 *field::<i32>(b, MARKHOST_BUF_QF) &= !1;
@@ -1866,10 +1884,10 @@ unsafe fn mark_adjust_buf(
         }
         if load::<*mut c_void>(*host::current_win(), 8_usize) == b {
             for off in [MARKHOST_WIN_PCMARK, MARKHOST_WIN_PREVMARK] {
-                shift.line::<false>(&raw mut (*field::<Position>(*host::current_win(), off)).line);
+                shift.line::<false>(&mut (*field::<Position>(*host::current_win(), off)).line);
             }
             if (*host::saved_cursor()).line != 0 {
-                shift.line::<true>(&raw mut (*host::saved_cursor()).line);
+                shift.line::<true>(&mut (*host::saved_cursor()).line);
             }
         }
         all_windows(|w| {
@@ -1882,7 +1900,7 @@ unsafe fn mark_adjust_buf(
                         .cast::<ExtendedMark>()
                         .add(i as usize);
                     if (*m).mark.number == num {
-                        shift.line::<true>(&raw mut (*m).mark.position.line);
+                        shift.line::<true>(&mut (*m).mark.position.line);
                     }
                 }
             }
@@ -1892,15 +1910,13 @@ unsafe fn mark_adjust_buf(
                     for i in 0..load::<i32>(w, MARKHOST_WIN_TAG_LEN) {
                         let t = tags.add(i as usize * MARKHOST_TAG_SIZE).cast();
                         if load::<i32>(t, MARKHOST_TAG_FNUM) == num {
-                            shift.line::<true>(
-                                &raw mut (*field::<Position>(t, MARKHOST_TAG_POS)).line,
-                            );
+                            shift.line::<true>(&mut (*field::<Position>(t, MARKHOST_TAG_POS)).line);
                         }
                     }
                 }
                 if load::<i32>(w, MARKHOST_WIN_OLD_CURSOR) != 0 {
-                    shift.line::<true>(field(w, MARKHOST_WIN_OLD_CURSOR));
-                    shift.line::<true>(field(w, MARKHOST_WIN_OLD_VISUAL));
+                    shift.line::<true>(&mut *field(w, MARKHOST_WIN_OLD_CURSOR));
+                    shift.line::<true>(&mut *field(w, MARKHOST_WIN_OLD_VISUAL));
                 }
                 let cursor = field::<Position>(w, 136_usize);
                 if api
@@ -1932,7 +1948,7 @@ unsafe fn mark_adjust_buf(
                         w != *host::current_win()
                     })
                 {
-                    shift.cursor(cursor);
+                    shift.cursor(&mut *cursor);
                 }
                 if adjust_folds {
                     crate::fold::reovim_fold_adjust(w, first, last, amount, after);
@@ -1946,7 +1962,7 @@ unsafe fn mark_adjust_buf(
         for i in 0..load::<usize>(b, MARKHOST_BUF_WININFO_LEN) {
             let p = field::<Position>(*items.add(i), MARKHOST_INFO_MARK);
             if !term || (*p).line < load::<i32>(b, 8_usize) {
-                shift.cursor(p);
+                shift.cursor(&mut *p);
             }
         }
     }
@@ -1961,22 +1977,21 @@ struct ColumnShift {
     spaces: i32,
 }
 impl ColumnShift {
-    unsafe fn adjust(self, p: *mut Position) {
-        unsafe {
-            if (*p).line == self.line && (*p).col >= self.mincol {
-                (*p).line = (*p).line.wrapping_add(self.line_amount);
-                (*p).col = if self.col_amount < 0 && (*p).col <= -self.col_amount {
-                    0
-                } else if (*p).col < self.spaces {
-                    self.col_amount + self.spaces
-                } else {
-                    (*p).col.wrapping_add(self.col_amount)
-                };
-            }
+    fn adjust(self, p: &mut Position) {
+        if p.line == self.line && p.col >= self.mincol {
+            p.line = p.line.wrapping_add(self.line_amount);
+            p.col = if self.col_amount < 0 && p.col <= -self.col_amount {
+                0
+            } else if p.col < self.spaces {
+                self.col_amount + self.spaces
+            } else {
+                p.col.wrapping_add(self.col_amount)
+            };
         }
     }
 }
 unsafe fn mark_col_adjust(line: i32, mincol: i32, line_amount: i32, col_amount: i32, spaces: i32) {
+    // SAFETY: Caller upholds the `reovim_mark_col_adjust` C-ABI contract.
     unsafe {
         if col_amount == 0 && line_amount == 0 || *host::command_flags() & 0x800 != 0 {
             return;
@@ -1988,7 +2003,7 @@ unsafe fn mark_col_adjust(line: i32, mincol: i32, line_amount: i32, col_amount: 
             col_amount,
             spaces,
         };
-        for_each_col_mark(|p| shift.adjust(p));
+        for_each_col_mark(|p| shift.adjust(&mut *p));
     }
 }
 export!(reovim_mark_col_adjust,mark_col_adjust,(line:i32,mincol:i32,line_amount:i32,col_amount:i32,spaces:i32) -> ());
@@ -2021,7 +2036,7 @@ pub(crate) unsafe fn mark_join_adjust(first: i32, shifts: &[(i32, i32)]) {
                 col_amount,
                 spaces,
             }
-            .adjust(p);
+            .adjust(&mut *p);
         });
     }
 }
@@ -2314,5 +2329,108 @@ mod tests {
         assert_eq!(parse_delmark_token(b"a-"), Err(()));
         assert_eq!(parse_delmark_token(b"!"), Err(()));
         assert_eq!(parse_delmark_token(b""), Err(()));
+    }
+
+    #[test]
+    fn line_shift_and_column_shift_update_positions() {
+        let shift = LineShift {
+            first: 5,
+            last: 10,
+            amount: 3,
+            after: 2,
+        };
+        let mut l = 7;
+        shift.line::<false>(&mut l);
+        assert_eq!(l, 10);
+
+        let mut after_l = 12;
+        shift.line::<false>(&mut after_l);
+        assert_eq!(after_l, 14);
+
+        let del_shift = LineShift {
+            first: 5,
+            last: 10,
+            amount: MAXCOL,
+            after: -6,
+        };
+        let mut del_l = 6;
+        del_shift.line::<false>(&mut del_l);
+        assert_eq!(del_l, 0);
+
+        let mut nodel_l = 6;
+        del_shift.line::<true>(&mut nodel_l);
+        assert_eq!(nodel_l, 5);
+
+        let mut cur = Position {
+            line: 7,
+            col: 12,
+            extra: 0,
+        };
+        del_shift.cursor(&mut cur);
+        assert_eq!((cur.line, cur.col), (4, 0));
+
+        let col_shift = ColumnShift {
+            line: 4,
+            mincol: 5,
+            line_amount: 1,
+            col_amount: -3,
+            spaces: 0,
+        };
+        let mut pos = Position {
+            line: 4,
+            col: 10,
+            extra: 0,
+        };
+        col_shift.adjust(&mut pos);
+        assert_eq!((pos.line, pos.col), (5, 7));
+
+        let mut clamp_pos = Position {
+            line: 4,
+            col: 6,
+            extra: 0,
+        };
+        ColumnShift {
+            line: 4,
+            mincol: 0,
+            line_amount: 0,
+            col_amount: -10,
+            spaces: 0,
+        }
+        .adjust(&mut clamp_pos);
+        assert_eq!(clamp_pos.col, 0);
+    }
+
+    #[test]
+    fn bounded_copy_contains_and_validate_mark_position() {
+        let mut dst = [0xAAu8; 5];
+        bounded_copy_slice(&mut dst, b"abcdef");
+        assert_eq!(&dst, b"abcd\0");
+
+        let mut dst_short = [0xAAu8; 5];
+        bounded_copy_slice(&mut dst_short, b"hi");
+        assert_eq!(&dst_short[..3], b"hi\0");
+
+        assert!(contains_byte(b"abc", i32::from(b'b')));
+        assert!(!contains_byte(b"abc", i32::from(b'z')));
+        assert!(!contains_byte(b"abc", -1));
+
+        assert_eq!(
+            validate_mark_position(None, 1, Some(10)),
+            Err(Some(MarkCheckError::Invalid))
+        );
+        assert_eq!(
+            validate_mark_position(Some((0, 1)), 1, Some(10)),
+            Err(Some(MarkCheckError::NotSet))
+        );
+        assert_eq!(
+            validate_mark_position(Some((-1, 1)), 1, Some(10)),
+            Err(None)
+        );
+        assert_eq!(
+            validate_mark_position(Some((11, 1)), 1, Some(10)),
+            Err(Some(MarkCheckError::PastEnd))
+        );
+        assert_eq!(validate_mark_position(Some((11, 2)), 1, Some(10)), Ok(()));
+        assert_eq!(validate_mark_position(Some((5, 1)), 1, Some(10)), Ok(()));
     }
 }

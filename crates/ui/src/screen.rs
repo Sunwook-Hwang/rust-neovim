@@ -551,74 +551,107 @@ pub struct FoldInfo {
     pub low_level: i32,
     pub lines: i32,
 }
-unsafe fn conceal_cursor(h: &Screen, window: *mut c_void) -> bool {
+fn conceal_cursor_mode_matches(concealcursor: &[u8], real_state: i32, state: i32) -> bool {
+    if concealcursor.is_empty() {
+        return false;
+    }
+    let mode = if real_state & 2 != 0 {
+        b'v'
+    } else if state & 0x10 != 0 {
+        b'i'
+    } else if state & 1 != 0 {
+        b'n'
+    } else if state & 8 != 0 {
+        b'c'
+    } else {
+        return false;
+    };
+    concealcursor.contains(&mode)
+}
+
+fn should_cursorline_standout(
+    cursorline: bool,
+    is_current_win: bool,
+    conceallevel: i64,
+    conceal_cursor_active: bool,
+) -> bool {
+    cursorline || (is_current_win && conceallevel > 0 && !conceal_cursor_active)
+}
+
+unsafe fn conceal_cursor(h: &Screen, window: reovim_state::typed_refs::WindowRef) -> bool {
+    // SAFETY: Caller passes a valid WindowRef and live screen/input state.
     unsafe {
-        let chars = reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
+        let chars = window
             .read(reovim_state::typed_refs::win::CONCEALCURSOR)
             .cast_const();
         if *chars == 0 {
             return false;
         }
-        let mode = if crate::input::state::reovim_get_real_state() & 2 != 0 {
-            b'v'
-        } else if *h.state() & 0x10 != 0 {
-            b'i'
-        } else if *h.state() & 1 != 0 {
-            b'n'
-        } else if *h.state() & 8 != 0 {
-            b'c'
-        } else {
-            return false;
-        };
-        core::ffi::CStr::from_ptr(chars.cast())
-            .to_bytes()
-            .contains(&mode)
+        let concealcursor = core::ffi::CStr::from_ptr(chars.cast()).to_bytes();
+        conceal_cursor_mode_matches(
+            concealcursor,
+            crate::input::state::reovim_get_real_state(),
+            *h.state(),
+        )
     }
 }
 /// # Safety
 /// Window and host point to live native editor mode and conceal options.
 pub unsafe extern "C" fn reovim_conceal_cursor_line(window: *const c_void) -> bool {
-    unsafe { conceal_cursor(&Screen, window.cast_mut()) }
+    // SAFETY: Caller guarantees `window` is a valid non-null `win_T` pointer.
+    unsafe {
+        conceal_cursor(
+            &Screen,
+            reovim_state::typed_refs::WindowRef::from_raw_unchecked(window.cast_mut()),
+        )
+    }
 }
-unsafe fn cursorline_standout(h: &Screen, window: *mut c_void) -> bool {
+unsafe fn cursorline_standout(h: &Screen, window: reovim_state::typed_refs::WindowRef) -> bool {
+    // SAFETY: Caller passes a valid WindowRef and live editor window/decoration state.
     unsafe {
         let d = &crate::decoration::Decorations;
-        reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
-            .read(reovim_state::typed_refs::win::CURSORLINE)
-            != 0
-            || (window == *crate::value::window::host::current_win()
-                && load::<i64>(window, d.win_conceallevel()) > 0
-                && !conceal_cursor(h, window))
+        let cursorline = window.read(reovim_state::typed_refs::win::CURSORLINE) != 0;
+        let is_current_win = window.as_ptr() == *crate::value::window::host::current_win();
+        let conceallevel = load::<i64>(window.as_ptr(), d.win_conceallevel());
+        should_cursorline_standout(
+            cursorline,
+            is_current_win,
+            conceallevel,
+            conceal_cursor(h, window),
+        )
     }
 }
 /// # Safety
 /// Window and host point to native editor options and mode state.
 pub unsafe extern "C" fn reovim_win_cursorline_standout(window: *const c_void) -> bool {
-    unsafe { cursorline_standout(&Screen, window.cast_mut()) }
+    // SAFETY: Caller guarantees `window` is a valid non-null `win_T` pointer.
+    unsafe {
+        cursorline_standout(
+            &Screen,
+            reovim_state::typed_refs::WindowRef::from_raw_unchecked(window.cast_mut()),
+        )
+    }
 }
 /// # Safety
 /// Window and fold-info output reference live native editor storage.
 pub unsafe extern "C" fn reovim_win_update_cursorline(window: *mut c_void, info: *mut FoldInfo) {
+    // SAFETY: Caller guarantees `window` and `info` point to valid live editor storage.
     unsafe {
         let h = &Screen;
-        *reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
-            .field(reovim_state::typed_refs::win::CURSORLINE_ROW) =
-            if cursorline_standout(h, window) {
+        let win_ref = reovim_state::typed_refs::WindowRef::from_raw_unchecked(window);
+        *win_ref.field(reovim_state::typed_refs::win::CURSORLINE_ROW) =
+            if cursorline_standout(h, win_ref) {
                 load(window, crate::value::window::host::win_cursor())
             } else {
                 0
             };
-        if reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
-            .read(reovim_state::typed_refs::win::CURSORLINE)
-            != 0
-        {
+        if win_ref.read(reovim_state::typed_refs::win::CURSORLINE) != 0 {
             *info = fold_info_direct(
                 window,
                 load(window, crate::value::window::host::win_cursor()),
             );
             if (*info).level != 0 && (*info).lines > 0 {
-                *reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
-                    .field(reovim_state::typed_refs::win::CURSORLINE_ROW) = (*info).line;
+                *win_ref.field(reovim_state::typed_refs::win::CURSORLINE_ROW) = (*info).line;
             }
         }
     }
@@ -626,10 +659,14 @@ pub unsafe extern "C" fn reovim_win_update_cursorline(window: *mut c_void, info:
 /// # Safety
 /// Host references the active native current window and cursor/conceal state.
 pub unsafe extern "C" fn reovim_conceal_check_cursor_line() {
+    // SAFETY: Active current window and decoration globals are live during redraw.
     unsafe {
         let h = &Screen;
         let d = &crate::decoration::Decorations;
-        let should = conceal_cursor(h, *crate::value::window::host::current_win());
+        let curwin = reovim_state::typed_refs::WindowRef::from_raw_unchecked(
+            *crate::value::window::host::current_win(),
+        );
+        let should = conceal_cursor(h, curwin);
         if load::<i64>(
             *crate::value::window::host::current_win(),
             d.win_conceallevel(),
@@ -3690,3 +3727,35 @@ mod consts;
 pub mod retired;
 pub mod upcall_exports;
 pub(crate) use consts::*;
+
+#[cfg(test)]
+mod tests {
+    use super::{align_skip_column, conceal_cursor_mode_matches, should_cursorline_standout};
+
+    #[test]
+    fn conceal_cursor_matches_active_mode_flags() {
+        assert!(!conceal_cursor_mode_matches(b"", 0, 1));
+        assert!(conceal_cursor_mode_matches(b"nv", 2, 1));
+        assert!(!conceal_cursor_mode_matches(b"ni", 2, 1));
+        assert!(conceal_cursor_mode_matches(b"i", 0, 0x10));
+        assert!(conceal_cursor_mode_matches(b"n", 0, 1));
+        assert!(conceal_cursor_mode_matches(b"c", 0, 8));
+        assert!(!conceal_cursor_mode_matches(b"nvic", 0, 0));
+    }
+
+    #[test]
+    fn cursorline_standout_respects_cursorline_and_conceal() {
+        assert!(should_cursorline_standout(true, false, 0, true));
+        assert!(should_cursorline_standout(false, true, 2, false));
+        assert!(!should_cursorline_standout(false, true, 2, true));
+        assert!(!should_cursorline_standout(false, true, 0, false));
+        assert!(!should_cursorline_standout(false, false, 2, false));
+    }
+
+    #[test]
+    fn align_skip_column_adjusts_wrapped_offsets() {
+        assert_eq!(align_skip_column(0, 10, 8), 0);
+        assert_eq!(align_skip_column(10, 10, 8), 10);
+        assert_eq!(align_skip_column(18, 10, 8), 18);
+    }
+}

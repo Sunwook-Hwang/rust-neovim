@@ -91,15 +91,15 @@ const MAXIMUM_STATUS_WIDTH: i32 = 47;
 const VALID_WINDOW_COLUMN: i32 = 2;
 
 #[inline]
-pub(crate) unsafe fn screen_host() -> *const Screen {
+pub(crate) fn screen_host() -> *const Screen {
     &Screen
 }
 #[inline]
-pub(crate) unsafe fn grid_host() -> *const crate::grid::controller::GridCtl {
+pub(crate) fn grid_host() -> *const crate::grid::controller::GridCtl {
     &crate::grid::controller::GridCtl
 }
 #[inline]
-pub(crate) unsafe fn decoration_state() -> *mut crate::decoration::DecorState {
+pub(crate) fn decoration_state() -> *mut crate::decoration::DecorState {
     globals::decor_state.get().cast()
 }
 #[inline]
@@ -254,15 +254,12 @@ unsafe fn advance_color(line: *mut LineVars, column: i32) {
         }
     }
 }
-unsafe fn cursorline_highlight(win: *mut c_void, line: i32) -> bool {
+unsafe fn cursorline_highlight(win: reovim_state::typed_refs::WindowRef, line: i32) -> bool {
+    // SAFETY: Caller provides a valid WindowRef for a live window.
     unsafe {
-        reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-            .read(reovim_state::typed_refs::win::CURSORLINE)
-            != 0
-            && line
-                == reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-                    .read(reovim_state::typed_refs::win::CURSORLINE_ROW)
-            && load::<u32>(win, CURSORLINE_FLAGS) & CURSORLINE_NUMBER_FLAG != 0
+        win.read(reovim_state::typed_refs::win::CURSORLINE) != 0
+            && line == win.read(reovim_state::typed_refs::win::CURSORLINE_ROW)
+            && load::<u32>(win.as_ptr(), CURSORLINE_FLAGS) & CURSORLINE_NUMBER_FLAG != 0
     }
 }
 unsafe fn put_character(
@@ -533,7 +530,8 @@ pub(crate) unsafe fn reovim_draw_foldcolumn(win: *mut c_void, line: *mut LineVar
     unsafe {
         let width = crate::screen::reovim_compute_foldcolumn(win, 0);
         if width > 0 {
-            let kind = if cursorline_highlight(win, (*line).line) {
+            let win_ref = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win);
+            let kind = if cursorline_highlight(win_ref, (*line).line) {
                 CURSOR_FOLD_HIGHLIGHT
             } else {
                 FOLD_HIGHLIGHT
@@ -563,7 +561,8 @@ pub(crate) unsafe fn reovim_draw_sign(
         let sign = (*line).sign_attributes.as_ptr().add(index as usize);
         let text = (*sign).text;
         let highlight = (*sign).highlight;
-        let kind = if cursorline_highlight(win, (*line).line) {
+        let win_ref = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win);
+        let kind = if cursorline_highlight(win_ref, (*line).line) {
             CURSOR_SIGN_HIGHLIGHT
         } else {
             SIGN_HIGHLIGHT
@@ -605,27 +604,72 @@ pub unsafe extern "C" fn reovim_use_cursor_line_highlight(
     line: i32,
     _host: *const LineDeps,
 ) -> bool {
-    unsafe { cursorline_highlight(win, line) }
+    // SAFETY: Caller passes a valid non-null window pointer.
+    unsafe {
+        cursorline_highlight(
+            reovim_state::typed_refs::WindowRef::from_raw_unchecked(win),
+            line,
+        )
+    }
+}
+
+fn is_cursor_number_row(
+    cursorline_active: bool,
+    row: i32,
+    start_row: i32,
+    filler_lines: i32,
+    cursorline_line_flag: bool,
+) -> bool {
+    let first_content_row = start_row + filler_lines;
+    cursorline_active
+        && (row == first_content_row || (row > first_content_row && cursorline_line_flag))
+}
+
+fn select_number_highlight_kind(
+    is_cursor_num: bool,
+    relativenumber: bool,
+    line: i32,
+    cursor_line: i32,
+) -> i32 {
+    if is_cursor_num {
+        return CURSOR_NUMBER_HIGHLIGHT;
+    }
+    if relativenumber {
+        if line < cursor_line {
+            return ABOVE_NUMBER_HIGHLIGHT;
+        }
+        if line > cursor_line {
+            return BELOW_NUMBER_HIGHLIGHT;
+        }
+    }
+    NUMBER_HIGHLIGHT
 }
 
 unsafe fn cursor_number(win: *mut c_void, line: *mut LineVars) -> bool {
+    // SAFETY: Caller passes valid `win` and `line` pointers.
     unsafe {
-        cursorline_highlight(win, (*line).line)
-            && ((*line).row == (*line).start_row + (*line).filler_lines
-                || ((*line).row > (*line).start_row + (*line).filler_lines
-                    && load::<u32>(win, CURSORLINE_FLAGS) & CURSORLINE_LINE_FLAG != 0))
+        let win_ref = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win);
+        let cursorline_active = cursorline_highlight(win_ref, (*line).line);
+        let cursorline_line_flag = load::<u32>(win, CURSORLINE_FLAGS) & CURSORLINE_LINE_FLAG != 0;
+        is_cursor_number_row(
+            cursorline_active,
+            (*line).row,
+            (*line).start_row,
+            (*line).filler_lines,
+            cursorline_line_flag,
+        )
     }
 }
 unsafe fn number_attribute(win: *mut c_void, line: *mut LineVars) -> i32 {
+    // SAFETY: Caller passes valid `win` and `line` pointers.
     unsafe {
         let mut attr = (*line).sign_number_attribute;
+        let win_ref = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win);
         if (*line).virtual_line_count - (*line).filler_todo < (*line).virtual_below {
             if (*line).previous_number_attribute == -1 {
                 crate::decoration::reovim_decor_redraw_signs(
                     win,
-                    reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-                        .read(reovim_state::typed_refs::win::BUFFER)
-                        .cast(),
+                    win_ref.read(reovim_state::typed_refs::win::BUFFER).cast(),
                     (*line).line - 2,
                     ptr::null_mut(),
                     ptr::null_mut(),
@@ -639,22 +683,16 @@ unsafe fn number_attribute(win: *mut c_void, line: *mut LineVars) -> i32 {
             }
             attr = (*line).previous_number_attribute;
         }
-        if cursor_number(win, line) {
-            return combine(window_attribute(win, CURSOR_NUMBER_HIGHLIGHT), attr);
-        }
-        if reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-            .read(reovim_state::typed_refs::win::RELATIVENUMBER)
-            != 0
-        {
-            let cursor = load::<i32>(win, crate::value::window::host::win_cursor());
-            if (*line).line < cursor {
-                return combine(window_attribute(win, ABOVE_NUMBER_HIGHLIGHT), attr);
-            }
-            if (*line).line > cursor {
-                return combine(window_attribute(win, BELOW_NUMBER_HIGHLIGHT), attr);
-            }
-        }
-        combine(window_attribute(win, NUMBER_HIGHLIGHT), attr)
+        let is_cursor_num = cursor_number(win, line);
+        let relativenumber = win_ref.read(reovim_state::typed_refs::win::RELATIVENUMBER) != 0;
+        let cursor = if !is_cursor_num && relativenumber {
+            load::<i32>(win, crate::value::window::host::win_cursor())
+        } else {
+            0
+        };
+        let hl_kind =
+            select_number_highlight_kind(is_cursor_num, relativenumber, (*line).line, cursor);
+        combine(window_attribute(win, hl_kind), attr)
     }
 }
 pub(crate) unsafe fn reovim_get_line_number_str(
@@ -1608,9 +1646,10 @@ pub(crate) unsafe fn reovim_draw_statuscol(
             .iter()
             .position(|&byte| byte == 0)
             .unwrap_or(buffer.len());
+        let win_ref = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win);
         let sign_attr = window_attribute(
             win,
-            if cursorline_highlight(win, (*line).line) {
+            if cursorline_highlight(win_ref, (*line).line) {
                 CURSOR_SIGN_HIGHLIGHT
             } else {
                 SIGN_HIGHLIGHT
@@ -1796,11 +1835,14 @@ pub(crate) unsafe fn reovim_get_lcs_ext(
     }
 }
 
+fn attr_entry_has_line_deco(a: &crate::highlight::HlAttrs, mask: i32) -> bool {
+    a.rgb_ae_attr & mask != 0 || a.cterm_ae_attr & mask != 0
+}
+
 pub(crate) unsafe fn reovim_attr_has_line_deco(attr: i32, mask: i32) -> bool {
-    unsafe {
-        let a = crate::highlight::core::abi::reovim_hlcore_syn_attr2entry(attr);
-        a.rgb_ae_attr & mask != 0 || a.cterm_ae_attr & mask != 0
-    }
+    // SAFETY: Highlight table host is live during drawline attribute queries.
+    let a = unsafe { crate::highlight::core::abi::reovim_hlcore_syn_attr2entry(attr) };
+    attr_entry_has_line_deco(&a, mask)
 }
 
 std::thread_local! {
@@ -1849,7 +1891,11 @@ pub mod winline;
 
 #[cfg(test)]
 mod tests {
-    use super::cpo_contains_number_flag;
+    use super::{
+        ABOVE_NUMBER_HIGHLIGHT, BELOW_NUMBER_HIGHLIGHT, CURSOR_NUMBER_HIGHLIGHT, NUMBER_HIGHLIGHT,
+        ascii_cell, ascii_digit, cpo_contains_number_flag, is_cursor_number_row,
+        select_number_highlight_kind,
+    };
 
     #[test]
     fn cpo_number_flag_detection() {
@@ -1859,5 +1905,42 @@ mod tests {
         assert!(!cpo_contains_number_flag(Some(b"N")));
         assert!(cpo_contains_number_flag(Some(b"n")));
         assert!(cpo_contains_number_flag(Some(b"aABcenFs")));
+    }
+
+    #[test]
+    fn ascii_cell_and_digit_helpers() {
+        assert!(ascii_digit(ascii_cell(b'0')));
+        assert!(ascii_digit(ascii_cell(b'9')));
+        assert!(!ascii_digit(ascii_cell(b'a')));
+        assert!(!ascii_digit(u32::from_ne_bytes([b'5', 1, 0, 0])));
+    }
+
+    #[test]
+    fn cursor_number_row_and_highlight_selection() {
+        assert!(is_cursor_number_row(true, 4, 2, 2, false));
+        assert!(!is_cursor_number_row(true, 5, 2, 2, false));
+        assert!(is_cursor_number_row(true, 5, 2, 2, true));
+        assert!(!is_cursor_number_row(false, 4, 2, 2, true));
+
+        assert_eq!(
+            select_number_highlight_kind(true, true, 5, 10),
+            CURSOR_NUMBER_HIGHLIGHT
+        );
+        assert_eq!(
+            select_number_highlight_kind(false, true, 5, 10),
+            ABOVE_NUMBER_HIGHLIGHT
+        );
+        assert_eq!(
+            select_number_highlight_kind(false, true, 15, 10),
+            BELOW_NUMBER_HIGHLIGHT
+        );
+        assert_eq!(
+            select_number_highlight_kind(false, true, 10, 10),
+            NUMBER_HIGHLIGHT
+        );
+        assert_eq!(
+            select_number_highlight_kind(false, false, 5, 10),
+            NUMBER_HIGHLIGHT
+        );
     }
 }

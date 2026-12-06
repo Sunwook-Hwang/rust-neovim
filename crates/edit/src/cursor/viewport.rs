@@ -49,49 +49,104 @@ unsafe fn flags(w: *mut c_void) -> *mut i32 {
 unsafe fn redraw(w: *mut c_void, kind: i32) {
     unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(w, kind) }
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ColOffsetInputs {
+    has_number_or_status: bool,
+    has_statuscolumn: bool,
+    number_width: i32,
+    is_cmdwin: bool,
+    fold_cols: i32,
+    sign_width: i32,
+    cpo_n: bool,
+}
+
+fn compute_number_col(
+    has_number_or_status: bool,
+    has_statuscolumn: bool,
+    number_width: i32,
+) -> i32 {
+    if has_number_or_status {
+        number_width + i32::from(!has_statuscolumn)
+    } else {
+        0
+    }
+}
+
+fn compute_col_offsets(input: ColOffsetInputs) -> (i32, i32) {
+    let number = compute_number_col(
+        input.has_number_or_status,
+        input.has_statuscolumn,
+        input.number_width,
+    );
+    let first = number + i32::from(input.is_cmdwin) + input.fold_cols + input.sign_width * 2;
+    let continuation = if number != 0 && input.cpo_n {
+        number
+    } else {
+        0
+    };
+    (first, continuation)
+}
+
+fn compute_sms_marker(extra: i32, has_showbreak: bool, has_list_precedes: bool) -> i32 {
+    if has_showbreak {
+        return 0;
+    }
+    if has_list_precedes {
+        return 1;
+    }
+    if extra > 3 { 0 } else { 3 - extra }
+}
+
 pub(crate) unsafe fn col_off(w: *mut c_void) -> i32 {
+    // SAFETY: Caller passes a valid live `win_T` pointer.
     unsafe {
-        let status = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-            .read(reovim_state::typed_refs::win::STATUSCOLUMN);
-        (if reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-            .read(reovim_state::typed_refs::win::NUMBER)
-            != 0
-            || reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-                .read(reovim_state::typed_refs::win::RELATIVENUMBER)
-                != 0
-            || *status != 0
-        {
-            crate::upcalls_l6_screen::reovim_upcall_l6s_number_width(w) + i32::from(*status == 0)
+        let win = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w);
+        let status = win.read(reovim_state::typed_refs::win::STATUSCOLUMN);
+        let has_statuscolumn = *status != 0;
+        let has_number_or_status = win.read(reovim_state::typed_refs::win::NUMBER) != 0
+            || win.read(reovim_state::typed_refs::win::RELATIVENUMBER) != 0
+            || has_statuscolumn;
+        let number_width = if has_number_or_status {
+            crate::upcalls_l6_screen::reovim_upcall_l6s_number_width(w)
         } else {
             0
-        }) + i32::from(w == *crate::value::window::host::command_win())
-            + crate::value::window::reovim_win_fdccol_count(w)
-            + reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-                .read(reovim_state::typed_refs::win::SIGN_WIDTH)
-                * 2
+        };
+        let fold_cols = crate::value::window::reovim_win_fdccol_count(w);
+        compute_col_offsets(ColOffsetInputs {
+            has_number_or_status,
+            has_statuscolumn,
+            number_width,
+            is_cmdwin: w == *crate::value::window::host::command_win(),
+            fold_cols,
+            sign_width: win.read(reovim_state::typed_refs::win::SIGN_WIDTH),
+            cpo_n: false,
+        })
+        .0
     }
 }
 pub(crate) unsafe fn col_off2(w: *mut c_void) -> i32 {
+    // SAFETY: Caller passes a valid live `win_T` pointer and `p_cpo` is initialized.
     unsafe {
-        let status = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-            .read(reovim_state::typed_refs::win::STATUSCOLUMN);
-        if (reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-            .read(reovim_state::typed_refs::win::NUMBER)
-            != 0
-            || reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-                .read(reovim_state::typed_refs::win::RELATIVENUMBER)
-                != 0
-            || *status != 0)
-            && !crate::text_unicode::reovim_text_strchr(
-                *crate::startup::globals_retired::p_cpo
-                    .get()
-                    .cast_const()
-                    .cast::<*mut u8>(),
-                i32::from(b'n'),
-            )
-            .is_null()
-        {
-            crate::upcalls_l6_screen::reovim_upcall_l6s_number_width(w) + i32::from(*status == 0)
+        let win = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w);
+        let status = win.read(reovim_state::typed_refs::win::STATUSCOLUMN);
+        let has_statuscolumn = *status != 0;
+        let has_number_or_status = win.read(reovim_state::typed_refs::win::NUMBER) != 0
+            || win.read(reovim_state::typed_refs::win::RELATIVENUMBER) != 0
+            || has_statuscolumn;
+        let cpo = *crate::startup::globals_retired::p_cpo
+            .get()
+            .cast_const()
+            .cast::<*const u8>();
+        let cpo_n = core::ffi::CStr::from_ptr(cpo.cast())
+            .to_bytes()
+            .contains(&b'n');
+        let number_width = if has_number_or_status && cpo_n {
+            crate::upcalls_l6_screen::reovim_upcall_l6s_number_width(w)
+        } else {
+            0
+        };
+        if has_number_or_status && cpo_n {
+            compute_number_col(true, has_statuscolumn, number_width)
         } else {
             0
         }
@@ -100,48 +155,41 @@ pub(crate) unsafe fn col_off2(w: *mut c_void) -> i32 {
 // Fixed fold columns have no fold-update callback. Keep the pair local;
 // automatic columns can reenter user code and must retain separate reads.
 pub(crate) unsafe fn col_offsets(w: *mut c_void) -> (i32, i32) {
+    // SAFETY: Caller passes a valid live `win_T` pointer and `p_cpo` is initialized.
     unsafe {
-        let fold = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+        let win = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w);
+        let fold = *win
             .read(reovim_state::typed_refs::win::FOLDCOLUMN)
             .cast_const();
         if fold == b'a' {
             return (col_off(w), col_off2(w));
         }
-        let status = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-            .read(reovim_state::typed_refs::win::STATUSCOLUMN);
-        let number = if reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-            .read(reovim_state::typed_refs::win::NUMBER)
-            != 0
-            || reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-                .read(reovim_state::typed_refs::win::RELATIVENUMBER)
-                != 0
-            || *status != 0
-        {
-            crate::upcalls_l6_screen::reovim_upcall_l6s_number_width(w) + i32::from(*status == 0)
+        let status = win.read(reovim_state::typed_refs::win::STATUSCOLUMN);
+        let has_statuscolumn = *status != 0;
+        let has_number_or_status = win.read(reovim_state::typed_refs::win::NUMBER) != 0
+            || win.read(reovim_state::typed_refs::win::RELATIVENUMBER) != 0
+            || has_statuscolumn;
+        let number_width = if has_number_or_status {
+            crate::upcalls_l6_screen::reovim_upcall_l6s_number_width(w)
         } else {
             0
         };
-        let first = number
-            + i32::from(w == *crate::value::window::host::command_win())
-            + (i32::from(fold) - i32::from(b'0'))
-            + reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-                .read(reovim_state::typed_refs::win::SIGN_WIDTH)
-                * 2;
-        let continuation = if number != 0
-            && !crate::text_unicode::reovim_text_strchr(
-                *crate::startup::globals_retired::p_cpo
-                    .get()
-                    .cast_const()
-                    .cast::<*mut u8>(),
-                i32::from(b'n'),
-            )
-            .is_null()
-        {
-            number
-        } else {
-            0
-        };
-        (first, continuation)
+        let cpo = *crate::startup::globals_retired::p_cpo
+            .get()
+            .cast_const()
+            .cast::<*const u8>();
+        let cpo_n = core::ffi::CStr::from_ptr(cpo.cast())
+            .to_bytes()
+            .contains(&b'n');
+        compute_col_offsets(ColOffsetInputs {
+            has_number_or_status,
+            has_statuscolumn,
+            number_width,
+            is_cmdwin: w == *crate::value::window::host::command_win(),
+            fold_cols: i32::from(fold) - i32::from(b'0'),
+            sign_width: win.read(reovim_state::typed_refs::win::SIGN_WIDTH),
+            cpo_n,
+        })
     }
 }
 unsafe fn redraw_column(w: *mut c_void) {
@@ -459,21 +507,17 @@ unsafe fn reset_skip(w: *mut c_void) {
     }
 }
 unsafe fn marker(w: *mut c_void, mut extra: i32) -> i32 {
+    // SAFETY: Caller passes a valid live `win_T` pointer.
     unsafe {
         if extra == -1 {
             extra = col_off(w) - col_off2(w);
         }
-        if *crate::options::reovim_get_showbreak_value(w) != 0 {
-            return 0;
-        }
-        if reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+        let has_showbreak = *crate::options::reovim_get_showbreak_value(w) != 0;
+        let has_list_precedes = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
             .read(reovim_state::typed_refs::win::LIST)
             != 0
-            && load::<i32>(w, W_P_LCS_PREC) != 0
-        {
-            return 1;
-        }
-        if extra > 3 { 0 } else { 3 - extra }
+            && load::<i32>(w, W_P_LCS_PREC) != 0;
+        compute_sms_marker(extra, has_showbreak, has_list_precedes)
     }
 }
 unsafe fn adjust_skip() {
@@ -789,7 +833,54 @@ pub unsafe fn validate_cursor(w: *mut c_void) {
 }
 
 pub unsafe fn win_col_off(w: *mut c_void) -> i32 {
+    // SAFETY: Caller satisfies the `reovim_win_col_off` C-ABI contract.
     unsafe { reovim_win_col_off(w) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ColOffsetInputs, compute_col_offsets, compute_number_col, compute_sms_marker};
+
+    #[test]
+    fn col_offsets_and_number_col_calculations() {
+        assert_eq!(compute_number_col(false, false, 4), 0);
+        assert_eq!(compute_number_col(true, false, 4), 5);
+        assert_eq!(compute_number_col(true, true, 4), 4);
+
+        assert_eq!(
+            compute_col_offsets(ColOffsetInputs {
+                has_number_or_status: true,
+                has_statuscolumn: false,
+                number_width: 4,
+                is_cmdwin: true,
+                fold_cols: 2,
+                sign_width: 1,
+                cpo_n: true,
+            }),
+            (10, 5)
+        );
+        assert_eq!(
+            compute_col_offsets(ColOffsetInputs {
+                has_number_or_status: true,
+                has_statuscolumn: true,
+                number_width: 3,
+                is_cmdwin: false,
+                fold_cols: 0,
+                sign_width: 2,
+                cpo_n: false,
+            }),
+            (7, 0)
+        );
+    }
+
+    #[test]
+    fn sms_marker_width_rules() {
+        assert_eq!(compute_sms_marker(0, true, false), 0);
+        assert_eq!(compute_sms_marker(0, false, true), 1);
+        assert_eq!(compute_sms_marker(0, false, false), 3);
+        assert_eq!(compute_sms_marker(2, false, false), 1);
+        assert_eq!(compute_sms_marker(4, false, false), 0);
+    }
 }
 
 pub mod retired;

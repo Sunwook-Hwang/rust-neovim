@@ -1429,26 +1429,28 @@ unsafe fn update_si_attr(index: i32) {
     }
 }
 export!(reovim_update_si_attr,update_si_attr,(index:i32)->());
+fn clamp_pos(pos: &mut Pos, limit: Pos) {
+    if pos.line > limit.line {
+        *pos = limit;
+    } else if pos.line == limit.line && pos.col > limit.col {
+        pos.col = limit.col;
+    }
+}
+fn clamp_pos_zero(pos: &mut Pos, limit: Pos) {
+    if pos.line == 0 {
+        *pos = limit;
+    } else {
+        clamp_pos(pos, limit);
+    }
+}
 unsafe fn limit_pos(pos: *mut Pos, limit: *mut Pos) {
     // SAFETY: `limit_pos` upholds native syntax pointer, GArray, and host lifetime invariants.
-    unsafe {
-        if (*pos).line > (*limit).line {
-            *pos = *limit;
-        } else if (*pos).line == (*limit).line && (*pos).col > (*limit).col {
-            (*pos).col = (*limit).col;
-        }
-    }
+    unsafe { clamp_pos(&mut *pos, *limit) }
 }
 export!(reovim_limit_pos,limit_pos,(pos:*mut Pos,limit:*mut Pos)->());
 unsafe fn limit_pos_zero(pos: *mut Pos, limit: *mut Pos) {
     // SAFETY: `limit_pos_zero` upholds native syntax pointer, GArray, and host lifetime invariants.
-    unsafe {
-        if (*pos).line == 0 {
-            *pos = *limit;
-        } else {
-            limit_pos(pos, limit);
-        }
-    }
+    unsafe { clamp_pos_zero(&mut *pos, *limit) }
 }
 export!(reovim_limit_pos_zero,limit_pos_zero,(pos:*mut Pos,limit:*mut Pos)->());
 unsafe fn check_keepend() {
@@ -2790,6 +2792,20 @@ unsafe fn add_keyword(
     }
 }
 export!(reovim_add_keyword,add_keyword,(name:*mut u8,length:usize,id:i32,flags:i32,contained:*mut i16,next:*mut i16,cchar:i32)->());
+fn decode_id_list_prefix(first: i16, inc_tag: i32, flags: i32) -> Option<bool> {
+    if !(20000..23000).contains(&first) {
+        return Some(true);
+    }
+    let top = flags & 1 == 0 || flags & 0x80000 != 0;
+    let matches = if first < 21000 {
+        i32::from(first) - 20000 == inc_tag
+    } else if first < 22000 {
+        i32::from(first) - 21000 == inc_tag && top
+    } else {
+        i32::from(first) - 22000 == inc_tag && !top
+    };
+    matches.then_some(false)
+}
 unsafe fn in_id_list(
     mut si: *mut StateItem,
     mut list: *mut i16,
@@ -2827,26 +2843,14 @@ unsafe fn in_id_list(
         if list == usize::MAX as *mut i16 {
             return i32::from(flags & 1 == 0);
         }
-        let top = flags & 1 == 0 || flags & 0x80000 != 0;
         let mut value = *list;
-        let positive = if (20000..23000).contains(&value) {
-            if value < 21000 {
-                if i32::from(value) - 20000 != (*syn).inc_tag {
-                    return 0;
-                }
-            } else if value < 22000 {
-                if i32::from(value) - 21000 != (*syn).inc_tag || !top {
-                    return 0;
-                }
-            } else if i32::from(value) - 22000 != (*syn).inc_tag || top {
-                return 0;
-            }
+        let Some(positive) = decode_id_list_prefix(value, (*syn).inc_tag, flags) else {
+            return 0;
+        };
+        if !positive {
             list = list.add(1);
             value = *list;
-            false
-        } else {
-            true
-        };
+        }
         while value != 0 {
             if value == id {
                 return i32::from(positive);
@@ -3539,29 +3543,36 @@ pub struct TimeEntry {
     id: i32,
     pattern: *mut u8,
 }
+fn compare_syntime_totals(a: u64, b: u64) -> i32 {
+    if a == b {
+        0
+    } else if (b.wrapping_sub(a) as i64) < 0 {
+        -1
+    } else {
+        1
+    }
+}
 unsafe fn syn_compare_syntime(a: *const c_void, b: *const c_void) -> i32 {
     // SAFETY: `syn_compare_syntime` upholds native syntax pointer, GArray, and host lifetime invariants.
     unsafe {
-        let a = (*a.cast::<TimeEntry>()).total;
-        let b = (*b.cast::<TimeEntry>()).total;
-        if a == b {
-            0
-        } else if (b.wrapping_sub(a) as i64) < 0 {
-            -1
-        } else {
-            1
-        }
+        compare_syntime_totals(
+            (*a.cast::<TimeEntry>()).total,
+            (*b.cast::<TimeEntry>()).total,
+        )
     }
 }
 export!(reovim_syn_compare_syntime,syn_compare_syntime,(a:*const c_void,b:*const c_void)->i32);
-unsafe fn get_syntime_arg(_xp: *mut c_void, index: i32) -> *mut u8 {
+fn syntime_arg_name(index: i32) -> Option<&'static core::ffi::CStr> {
     match index {
-        0 => c"on".as_ptr().cast_mut().cast(),
-        1 => c"off".as_ptr().cast_mut().cast(),
-        2 => c"clear".as_ptr().cast_mut().cast(),
-        3 => c"report".as_ptr().cast_mut().cast(),
-        _ => ptr::null_mut(),
+        0 => Some(c"on"),
+        1 => Some(c"off"),
+        2 => Some(c"clear"),
+        3 => Some(c"report"),
+        _ => None,
     }
+}
+unsafe fn get_syntime_arg(_xp: *mut c_void, index: i32) -> *mut u8 {
+    syntime_arg_name(index).map_or(ptr::null_mut(), |name| name.as_ptr().cast_mut().cast())
 }
 export!(entry "get_syntime_arg", entry_get_syntime_arg, reovim_get_syntime_arg, get_syntime_arg,(_xp:*mut c_void,index:i32)->*mut u8);
 unsafe fn syn_get_sub_char() -> i32 {
@@ -5335,6 +5346,68 @@ unsafe fn get_id_list(arg: *mut *mut u8, keylen: i32, list: *mut *mut i16, skip:
     }
 }
 export!(reovim_get_id_list,get_id_list,(arg:*mut *mut u8,keylen:i32,list:*mut *mut i16,skip:bool)->i32);
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct SynOptionMatch {
+    len: usize,
+    kind: i32,
+    flags: i32,
+}
+
+fn match_syn_option(arg: &[u8], is_keyword: bool) -> Option<SynOptionMatch> {
+    let first = *arg.first()?;
+    if !b"cCoOkKeEtTsSgGdDfFnN".contains(&first) {
+        return None;
+    }
+    const OPTIONS: &[(&[u8], i32, i32)] = &[
+        (b"contained", 0, 1),
+        (b"oneline", 0, 4),
+        (b"keepend", 0, 0x400),
+        (b"extend", 0, 0x4000),
+        (b"excludenl", 0, 0x800),
+        (b"transparent", 0, 2),
+        (b"skipnl", 0, 0x80),
+        (b"skipwhite", 0, 0x100),
+        (b"skipempty", 0, 0x200),
+        (b"grouphere", 0, 0x10),
+        (b"groupthere", 0, 0x20),
+        (b"display", 0, 0x1000),
+        (b"fold", 0, 0x2000),
+        (b"conceal", 0, 0x20000),
+        (b"concealends", 0, 0x40000),
+        (b"cchar", 11, 0),
+        (b"contains", 1, 0),
+        (b"containedin", 2, 0),
+        (b"nextgroup", 3, 0),
+    ];
+    for &(name, kind, flags) in OPTIONS.iter().rev() {
+        let Some(prefix) = arg.get(..name.len()) else {
+            continue;
+        };
+        if !prefix.eq_ignore_ascii_case(name) {
+            continue;
+        }
+        let next = arg.get(name.len()).copied().unwrap_or(0);
+        let boundary_ok = next == b' '
+            || next == b'\t'
+            || if kind > 0 {
+                next == b'='
+            } else {
+                ends_command(next)
+            };
+        if boundary_ok {
+            if !is_keyword || !matches!(flags, 0x1000 | 0x2000 | 0x4000) {
+                return Some(SynOptionMatch {
+                    len: name.len(),
+                    kind,
+                    flags,
+                });
+            }
+            return None;
+        }
+    }
+    None
+}
+
 unsafe fn get_syn_options(
     mut arg: *mut u8,
     opt: *mut SynOptions,
@@ -5349,52 +5422,10 @@ unsafe fn get_syn_options(
         if (*window_block()).conceal != 0 {
             (*opt).flags |= HL_CONCEAL;
         }
-        let options: &[(&[u8], i32, i32)] = &[
-            (b"contained", 0, 1),
-            (b"oneline", 0, 4),
-            (b"keepend", 0, 0x400),
-            (b"extend", 0, 0x4000),
-            (b"excludenl", 0, 0x800),
-            (b"transparent", 0, 2),
-            (b"skipnl", 0, 0x80),
-            (b"skipwhite", 0, 0x100),
-            (b"skipempty", 0, 0x200),
-            (b"grouphere", 0, 0x10),
-            (b"groupthere", 0, 0x20),
-            (b"display", 0, 0x1000),
-            (b"fold", 0, 0x2000),
-            (b"conceal", 0, 0x20000),
-            (b"concealends", 0, 0x40000),
-            (b"cchar", 11, 0),
-            (b"contains", 1, 0),
-            (b"containedin", 2, 0),
-            (b"nextgroup", 3, 0),
-        ];
         loop {
-            if !b"cCoOkKeEtTsSgGdDfFnN".contains(&*arg) && *arg != 0 {
-                break;
-            }
-            let mut selected = None;
-            for &(name, kind, flags) in options.iter().rev() {
-                let mut i = 0;
-                while i < name.len() && (*arg.add(i)).eq_ignore_ascii_case(&name[i]) {
-                    i += 1;
-                }
-                if i == name.len()
-                    && ((*arg.add(i) == b' ' || *arg.add(i) == b'\t')
-                        || if kind > 0 {
-                            *arg.add(i) == b'='
-                        } else {
-                            ends_command(*arg.add(i))
-                        })
-                {
-                    if !(*opt).keyword || !matches!(flags, 0x1000 | 0x2000 | 0x4000) {
-                        selected = Some((name.len(), kind, flags));
-                    }
-                    break;
-                }
-            }
-            let Some((len, kind, flags)) = selected else {
+            let tail = std::ffi::CStr::from_ptr(arg.cast()).to_bytes();
+            let Some(SynOptionMatch { len, kind, flags }) = match_syn_option(tail, (*opt).keyword)
+            else {
                 break;
             };
             match kind {
@@ -6688,5 +6719,74 @@ mod tests {
         assert_eq!(parse_syn_spell_arg(b"NoTopLevel"), Some(Some(2)));
         assert_eq!(parse_syn_spell_arg(b"DEFAULT"), Some(Some(0)));
         assert_eq!(parse_syn_spell_arg(b"bogus"), None);
+    }
+
+    #[test]
+    fn clamp_pos_and_clamp_pos_zero_enforce_bounds() {
+        let mut p = Pos { line: 10, col: 5 };
+        clamp_pos(&mut p, Pos { line: 8, col: 2 });
+        assert_eq!((p.line, p.col), (8, 2));
+
+        let mut same_line = Pos { line: 8, col: 9 };
+        clamp_pos(&mut same_line, Pos { line: 8, col: 3 });
+        assert_eq!((same_line.line, same_line.col), (8, 3));
+
+        let mut zero = Pos { line: 0, col: 0 };
+        clamp_pos_zero(&mut zero, Pos { line: 4, col: 7 });
+        assert_eq!((zero.line, zero.col), (4, 7));
+    }
+
+    #[test]
+    fn decode_id_list_prefix_handles_all_tag_ranges() {
+        assert_eq!(decode_id_list_prefix(42, 0, 0), Some(true));
+        assert_eq!(decode_id_list_prefix(20003, 3, 0), Some(false));
+        assert_eq!(decode_id_list_prefix(20003, 2, 0), None);
+        assert_eq!(decode_id_list_prefix(21001, 1, 0), Some(false));
+        assert_eq!(decode_id_list_prefix(21001, 1, 1), None);
+        assert_eq!(decode_id_list_prefix(22001, 1, 1), Some(false));
+        assert_eq!(decode_id_list_prefix(22001, 1, 0), None);
+    }
+
+    #[test]
+    fn match_syn_option_parses_flags_and_filters_keyword_only_disallowed() {
+        assert_eq!(
+            match_syn_option(b"CONTAINED rest", false),
+            Some(SynOptionMatch {
+                len: 9,
+                kind: 0,
+                flags: 1,
+            })
+        );
+        assert_eq!(
+            match_syn_option(b"contains=Foo,Bar", false),
+            Some(SynOptionMatch {
+                len: 8,
+                kind: 1,
+                flags: 0,
+            })
+        );
+        assert_eq!(
+            match_syn_option(b"cchar=* next", false),
+            Some(SynOptionMatch {
+                len: 5,
+                kind: 11,
+                flags: 0,
+            })
+        );
+        assert!(match_syn_option(b"fold ", false).is_some());
+        assert_eq!(match_syn_option(b"fold ", true), None);
+        assert_eq!(match_syn_option(b"display ", true), None);
+        assert_eq!(match_syn_option(b"extend ", true), None);
+        assert_eq!(match_syn_option(b"unknown ", false), None);
+    }
+
+    #[test]
+    fn syntime_comparison_and_arg_names() {
+        assert_eq!(compare_syntime_totals(10, 10), 0);
+        assert_eq!(compare_syntime_totals(20, 10), -1);
+        assert_eq!(compare_syntime_totals(10, 20), 1);
+        assert_eq!(syntime_arg_name(0), Some(c"on"));
+        assert_eq!(syntime_arg_name(3), Some(c"report"));
+        assert_eq!(syntime_arg_name(4), None);
     }
 }

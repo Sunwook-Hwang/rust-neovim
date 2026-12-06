@@ -75,7 +75,7 @@ unsafe fn read<T: Copy>(p: *mut c_void, o: usize) -> T {
 unsafe fn field<T>(p: *mut c_void, o: usize) -> *mut T {
     unsafe { p.byte_add(o).cast() }
 }
-unsafe fn has(o: &Options, key: usize) -> bool {
+fn has(o: &Options, key: usize) -> bool {
     o.present & KEY_BITS[key] != 0
 }
 unsafe fn fail(e: *mut Error, kind: i32, text: &[u8]) {
@@ -118,57 +118,113 @@ unsafe fn cells(s: *const u8, len: usize, bounded: bool) -> i32 {
         ) as i32
     }
 }
-unsafe fn enum_value(s: String, choices: &[&[u8]]) -> Option<i32> {
-    unsafe {
-        let value = helpers::bytes(s.data);
-        choices
-            .iter()
-            .position(|c| value.eq_ignore_ascii_case(c))
-            .map(|n| n as i32)
+fn enum_value(value: &[u8], choices: &[&[u8]]) -> Option<i32> {
+    choices
+        .iter()
+        .position(|c| value.eq_ignore_ascii_case(c))
+        .map(|n| n as i32)
+}
+fn parse_anchor(value: &[u8]) -> Option<i32> {
+    enum_value(value, &[b"NW", b"NE", b"SW", b"SE"])
+}
+fn parse_relative(value: &[u8]) -> Option<i32> {
+    enum_value(
+        value,
+        &[
+            b"editor",
+            b"win",
+            b"cursor",
+            b"mouse",
+            b"tabline",
+            b"laststatus",
+        ],
+    )
+}
+fn parse_split(value: &[u8]) -> Option<i32> {
+    enum_value(value, &[b"left", b"right", b"above", b"below"])
+}
+fn parse_bordertext_align(value: &[u8]) -> Option<i32> {
+    match value {
+        b"left" => Some(0),
+        b"center" => Some(1),
+        b"right" => Some(2),
+        _ => None,
     }
 }
-unsafe fn parse_anchor(s: String, out: *mut i32) -> bool {
-    unsafe {
-        if s.size == 0 {
-            *out = 0
-        }
-        if let Some(n) = enum_value(s, &[b"NW", b"NE", b"SW", b"SE"]) {
-            *out = n;
-            true
-        } else {
-            false
-        }
+fn expand_border_pattern(chars: &mut [[u8; 32]; 8], hl_ids: &mut [i32; 8], mut n: usize) {
+    while n < 8 {
+        chars.copy_within(0..n, n);
+        hl_ids.copy_within(0..n, n);
+        n *= 2;
     }
 }
-unsafe fn parse_relative(s: String, out: *mut i32) -> bool {
-    unsafe {
-        if let Some(n) = enum_value(
-            s,
-            &[
-                b"editor",
-                b"win",
-                b"cursor",
-                b"mouse",
-                b"tabline",
-                b"laststatus",
+fn border_has_missing_corner(border_chars: &[[u8; 32]; 8]) -> bool {
+    (border_chars[7][0] != 0 && border_chars[1][0] != 0 && border_chars[0][0] == 0)
+        || (border_chars[1][0] != 0 && border_chars[3][0] != 0 && border_chars[2][0] == 0)
+        || (border_chars[3][0] != 0 && border_chars[5][0] != 0 && border_chars[4][0] == 0)
+        || (border_chars[5][0] != 0 && border_chars[7][0] != 0 && border_chars[6][0] == 0)
+}
+fn border_preset_chars(name: &[u8]) -> Option<[&'static [u8]; 8]> {
+    const STYLES: [(&[u8], [&[u8]; 8]); 6] = [
+        (
+            b"double",
+            [
+                "╔".as_bytes(),
+                "═".as_bytes(),
+                "╗".as_bytes(),
+                "║".as_bytes(),
+                "╝".as_bytes(),
+                "═".as_bytes(),
+                "╚".as_bytes(),
+                "║".as_bytes(),
             ],
-        ) {
-            *out = n;
-            true
-        } else {
-            false
-        }
-    }
-}
-unsafe fn parse_split(s: String, out: *mut i32) -> bool {
-    unsafe {
-        if let Some(n) = enum_value(s, &[b"left", b"right", b"above", b"below"]) {
-            *out = n;
-            true
-        } else {
-            false
-        }
-    }
+        ),
+        (
+            b"single",
+            [
+                "┌".as_bytes(),
+                "─".as_bytes(),
+                "┐".as_bytes(),
+                "│".as_bytes(),
+                "┘".as_bytes(),
+                "─".as_bytes(),
+                "└".as_bytes(),
+                "│".as_bytes(),
+            ],
+        ),
+        (b"shadow", [b"", b"", b" ", b" ", b" ", b" ", b" ", b""]),
+        (
+            b"rounded",
+            [
+                "╭".as_bytes(),
+                "─".as_bytes(),
+                "╮".as_bytes(),
+                "│".as_bytes(),
+                "╯".as_bytes(),
+                "─".as_bytes(),
+                "╰".as_bytes(),
+                "│".as_bytes(),
+            ],
+        ),
+        (b"solid", [b" "; 8]),
+        (
+            b"bold",
+            [
+                "┏".as_bytes(),
+                "━".as_bytes(),
+                "┓".as_bytes(),
+                "┃".as_bytes(),
+                "┛".as_bytes(),
+                "━".as_bytes(),
+                "┗".as_bytes(),
+                "┃".as_bytes(),
+            ],
+        ),
+    ];
+    STYLES
+        .iter()
+        .find(|(preset, _)| *preset == name)
+        .map(|(_, chars)| *chars)
 }
 unsafe fn parse_bufpos(a: Array, out: *mut LinePosition) -> bool {
     unsafe {
@@ -250,13 +306,7 @@ unsafe fn parse_bordertext_pos(
             return true;
         }
         let value = helpers::bytes(s.data);
-        let n = if value == b"left" {
-            0
-        } else if value == b"center" {
-            1
-        } else if value == b"right" {
-            2
-        } else {
+        let Some(n) = parse_bordertext_align(value) else {
             invalid(
                 e,
                 if kind == 0 {
@@ -278,7 +328,7 @@ unsafe fn parse_border(style: Object, c: *mut Config, e: *mut Error) {
         c.border = true;
         if style.kind == 5 {
             let a = style.data.array;
-            let mut n = a.size;
+            let n = a.size;
             if n == 0 || n > 8 || !n.is_power_of_two() {
                 expect(e, c"border", c"1, 2, 4, or 8 chars", ptr::null());
                 return;
@@ -329,30 +379,8 @@ unsafe fn parse_border(style: Object, c: *mut Config, e: *mut Error) {
                 c.border_chars[i][len] = 0;
                 c.border_hl_ids[i] = hl;
             }
-            while n < 8 {
-                ptr::copy_nonoverlapping(
-                    c.border_chars.as_ptr(),
-                    c.border_chars.as_mut_ptr().add(n),
-                    n,
-                );
-                ptr::copy_nonoverlapping(
-                    c.border_hl_ids.as_ptr(),
-                    c.border_hl_ids.as_mut_ptr().add(n),
-                    n,
-                );
-                n *= 2;
-            }
-            if (c.border_chars[7][0] != 0 && c.border_chars[1][0] != 0 && c.border_chars[0][0] == 0)
-                || (c.border_chars[1][0] != 0
-                    && c.border_chars[3][0] != 0
-                    && c.border_chars[2][0] == 0)
-                || (c.border_chars[3][0] != 0
-                    && c.border_chars[5][0] != 0
-                    && c.border_chars[4][0] == 0)
-                || (c.border_chars[5][0] != 0
-                    && c.border_chars[7][0] != 0
-                    && c.border_chars[6][0] == 0)
-            {
+            expand_border_pattern(&mut c.border_chars, &mut c.border_hl_ids, n);
+            if border_has_missing_corner(&c.border_chars) {
                 expect(e, c"border", c"corner char between edge chars", ptr::null());
             }
         } else if style.kind == 4 {
@@ -364,90 +392,32 @@ unsafe fn parse_border(style: Object, c: *mut Config, e: *mut Error) {
                 c.footer = false;
                 return;
             }
-            const STYLES: [(&[u8], [&[u8]; 8]); 6] = [
-                (
-                    b"double",
-                    [
-                        "╔".as_bytes(),
-                        "═".as_bytes(),
-                        "╗".as_bytes(),
-                        "║".as_bytes(),
-                        "╝".as_bytes(),
-                        "═".as_bytes(),
-                        "╚".as_bytes(),
-                        "║".as_bytes(),
-                    ],
-                ),
-                (
-                    b"single",
-                    [
-                        "┌".as_bytes(),
-                        "─".as_bytes(),
-                        "┐".as_bytes(),
-                        "│".as_bytes(),
-                        "┘".as_bytes(),
-                        "─".as_bytes(),
-                        "└".as_bytes(),
-                        "│".as_bytes(),
-                    ],
-                ),
-                (b"shadow", [b"", b"", b" ", b" ", b" ", b" ", b" ", b""]),
-                (
-                    b"rounded",
-                    [
-                        "╭".as_bytes(),
-                        "─".as_bytes(),
-                        "╮".as_bytes(),
-                        "│".as_bytes(),
-                        "╯".as_bytes(),
-                        "─".as_bytes(),
-                        "╰".as_bytes(),
-                        "│".as_bytes(),
-                    ],
-                ),
-                (b"solid", [b" "; 8]),
-                (
-                    b"bold",
-                    [
-                        "┏".as_bytes(),
-                        "━".as_bytes(),
-                        "┓".as_bytes(),
-                        "┃".as_bytes(),
-                        "┛".as_bytes(),
-                        "━".as_bytes(),
-                        "┗".as_bytes(),
-                        "┃".as_bytes(),
-                    ],
-                ),
-            ];
-            for (name, chars) in STYLES {
-                if text == name {
-                    for (i, s) in chars.iter().enumerate() {
-                        c.border_chars[i] = [0; 32];
-                        c.border_chars[i][..s.len()].copy_from_slice(s);
-                    }
-                    c.border_hl_ids = [0; 8];
-                    if name == b"shadow" {
-                        let blend = crate::highlight_group::reovim_syn_check_group(
-                            c"FloatShadow".as_ptr().cast(),
-                            11,
-                        );
-                        let through = crate::highlight_group::reovim_syn_check_group(
-                            c"FloatShadowThrough".as_ptr().cast(),
-                            18,
-                        );
-                        for (i, id) in [
-                            (2, through),
-                            (3, blend),
-                            (4, blend),
-                            (5, blend),
-                            (6, through),
-                        ] {
-                            c.border_hl_ids[i] = id
-                        }
-                    }
-                    return;
+            if let Some(chars) = border_preset_chars(text) {
+                for (i, s) in chars.iter().enumerate() {
+                    c.border_chars[i] = [0; 32];
+                    c.border_chars[i][..s.len()].copy_from_slice(s);
                 }
+                c.border_hl_ids = [0; 8];
+                if text == b"shadow" {
+                    let blend = crate::highlight_group::reovim_syn_check_group(
+                        c"FloatShadow".as_ptr().cast(),
+                        11,
+                    );
+                    let through = crate::highlight_group::reovim_syn_check_group(
+                        c"FloatShadowThrough".as_ptr().cast(),
+                        18,
+                    );
+                    for (i, id) in [
+                        (2, through),
+                        (3, blend),
+                        (4, blend),
+                        (5, blend),
+                        (6, through),
+                    ] {
+                        c.border_hl_ids[i] = id
+                    }
+                }
+                return;
             }
             invalid(e, c"border", s.data);
         }
@@ -558,7 +528,9 @@ unsafe fn parse_config_inner(
         let mut relative_win = false;
         let mut split = false;
         if o.relative.size > 0 {
-            if !parse_relative(o.relative, &mut c.relative) {
+            if let Some(rel) = parse_relative(helpers::bytes(o.relative.data)) {
+                c.relative = rel;
+            } else {
                 invalid(e, c"relative", o.relative.data);
                 return false;
             }
@@ -589,13 +561,24 @@ unsafe fn parse_config_inner(
             conflict(e, c"split", c"floating windows");
             return false;
         }
-        if has(o, SPLIT) && !parse_split(o.split, &mut c.split) {
-            invalid(e, c"split", o.split.data);
-            return false;
+        if has(o, SPLIT) {
+            if let Some(dir) = parse_split(helpers::bytes(o.split.data)) {
+                c.split = dir;
+            } else {
+                invalid(e, c"split", o.split.data);
+                return false;
+            }
         }
-        if has(o, ANCHOR) && !parse_anchor(o.anchor, &mut c.anchor) {
-            invalid(e, c"anchor", o.anchor.data);
-            return false;
+        if has(o, ANCHOR) {
+            if o.anchor.size == 0 {
+                c.anchor = 0;
+            }
+            if let Some(anchor) = parse_anchor(helpers::bytes(o.anchor.data)) {
+                c.anchor = anchor;
+            } else {
+                invalid(e, c"anchor", o.anchor.data);
+                return false;
+            }
         }
         if has(o, ROW) {
             if !relative || split {
@@ -823,7 +806,7 @@ unsafe fn split_dir(win: *mut c_void) -> i32 {
         }
     }
 }
-unsafe fn split_flags(split: i32, toplevel: bool) -> i32 {
+fn split_flags(split: i32, toplevel: bool) -> i32 {
     let horizontal = split == 2 || split == 3;
     let before = split == 2 || split == 0;
     [4i32, 2, 8, 16, 128, 64][usize::from(!horizontal)]
@@ -865,7 +848,7 @@ unsafe fn output_bordertext(out: *mut Options, c: *mut Config, kind: i32, a: *mu
         }
     }
 }
-unsafe fn integer(n: i64) -> Object {
+fn integer(n: i64) -> Object {
     Object {
         kind: 2,
         data: ApiData { integer: n },
@@ -1735,3 +1718,90 @@ const KEY_BITS: [u64; 24] = [
 ];
 #[allow(non_upper_case_globals)]
 pub static reovim_api_win_config_host: u8 = 0;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_anchor_case_insensitive_and_rejects_unknown() {
+        assert_eq!(parse_anchor(b"NW"), Some(0));
+        assert_eq!(parse_anchor(b"ne"), Some(1));
+        assert_eq!(parse_anchor(b"Sw"), Some(2));
+        assert_eq!(parse_anchor(b"SE"), Some(3));
+        assert_eq!(parse_anchor(b""), None);
+        assert_eq!(parse_anchor(b"center"), None);
+    }
+
+    #[test]
+    fn parse_relative_all_variants() {
+        assert_eq!(parse_relative(b"editor"), Some(0));
+        assert_eq!(parse_relative(b"WIN"), Some(1));
+        assert_eq!(parse_relative(b"cursor"), Some(2));
+        assert_eq!(parse_relative(b"mouse"), Some(3));
+        assert_eq!(parse_relative(b"tabline"), Some(4));
+        assert_eq!(parse_relative(b"laststatus"), Some(5));
+        assert_eq!(parse_relative(b"unknown"), None);
+    }
+
+    #[test]
+    fn parse_split_directions() {
+        assert_eq!(parse_split(b"left"), Some(0));
+        assert_eq!(parse_split(b"RIGHT"), Some(1));
+        assert_eq!(parse_split(b"above"), Some(2));
+        assert_eq!(parse_split(b"below"), Some(3));
+        assert_eq!(parse_split(b"top"), None);
+    }
+
+    #[test]
+    fn parse_bordertext_align_exact_match() {
+        assert_eq!(parse_bordertext_align(b"left"), Some(0));
+        assert_eq!(parse_bordertext_align(b"center"), Some(1));
+        assert_eq!(parse_bordertext_align(b"right"), Some(2));
+        assert_eq!(parse_bordertext_align(b"LEFT"), None);
+        assert_eq!(parse_bordertext_align(b""), None);
+    }
+
+    #[test]
+    fn border_preset_lookup_and_missing_corner_check() {
+        assert!(border_preset_chars(b"single").is_some());
+        assert!(border_preset_chars(b"double").is_some());
+        assert!(border_preset_chars(b"rounded").is_some());
+        assert!(border_preset_chars(b"shadow").is_some());
+        assert!(border_preset_chars(b"solid").is_some());
+        assert!(border_preset_chars(b"bold").is_some());
+        assert!(border_preset_chars(b"unknown").is_none());
+
+        let mut chars = [[0u8; 32]; 8];
+        assert!(!border_has_missing_corner(&chars));
+        chars[7][0] = b'|';
+        chars[1][0] = b'-';
+        assert!(border_has_missing_corner(&chars));
+        chars[0][0] = b'+';
+        assert!(!border_has_missing_corner(&chars));
+    }
+
+    #[test]
+    fn expand_border_pattern_repeats_powers_of_two() {
+        let mut chars = [[0u8; 32]; 8];
+        let mut hl_ids = [0i32; 8];
+        chars[0][0] = b'+';
+        chars[1][0] = b'-';
+        hl_ids[0] = 10;
+        hl_ids[1] = 20;
+        expand_border_pattern(&mut chars, &mut hl_ids, 2);
+        assert_eq!(
+            chars.map(|c| c[0]),
+            [b'+', b'-', b'+', b'-', b'+', b'-', b'+', b'-']
+        );
+        assert_eq!(hl_ids, [10, 20, 10, 20, 10, 20, 10, 20]);
+    }
+
+    #[test]
+    fn split_flags_combines_orientation_and_position() {
+        assert_eq!(split_flags(0, false), 2 | 128);
+        assert_eq!(split_flags(1, false), 2 | 64);
+        assert_eq!(split_flags(2, true), 4 | 8);
+        assert_eq!(split_flags(3, true), 4 | 16);
+    }
+}

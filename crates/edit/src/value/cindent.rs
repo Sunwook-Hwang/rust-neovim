@@ -31,25 +31,82 @@ const FM_BLOCKSTOP: i32 = 0x04;
 fn lt(a: Position, b: Position) -> bool {
     (a.line, a.col, a.extra) < (b.line, b.col, b.extra)
 }
-unsafe fn skipwhite(mut p: *const u8) -> *const u8 {
+fn skipwhite_offset(bytes: &[u8]) -> usize {
+    bytes.iter().take_while(|&&b| white(b)).count()
+}
+fn skipwhite_bytes(bytes: &[u8]) -> &[u8] {
+    &bytes[skipwhite_offset(bytes)..]
+}
+fn skiptowhite_offset(bytes: &[u8]) -> usize {
+    bytes.iter().take_while(|&&b| !white(b)).count()
+}
+fn ends_in_backslash_bytes(bytes: &[u8]) -> bool {
+    bytes.last() == Some(&b'\\')
+}
+fn cin_nocode_bytes(bytes: &[u8], hash_comment: bool) -> bool {
+    cin_skipcomment_offset(bytes, hash_comment) == bytes.len()
+}
+fn cin_ispreproc_bytes(bytes: &[u8]) -> bool {
+    skipwhite_bytes(bytes).first() == Some(&b'#')
+}
+fn cin_starts_with_bytes(bytes: &[u8], word: &[u8], is_id: impl Fn(u8) -> bool) -> bool {
+    bytes.starts_with(word) && !bytes.get(word.len()).copied().is_some_and(is_id)
+}
+fn cin_isif_bytes(bytes: &[u8], is_id: impl Fn(u8) -> bool) -> bool {
+    cin_starts_with_bytes(bytes, b"if", is_id)
+}
+fn cin_iselse_bytes(bytes: &[u8], hash_comment: bool, is_id: impl Fn(u8) -> bool) -> bool {
+    let s = if let Some(rest) = bytes.strip_prefix(b"}") {
+        &rest[cin_skipcomment_offset(rest, hash_comment)..]
+    } else {
+        bytes
+    };
+    cin_starts_with_bytes(s, b"else", is_id)
+}
+fn cin_isdo_bytes(bytes: &[u8], is_id: impl Fn(u8) -> bool) -> bool {
+    cin_starts_with_bytes(bytes, b"do", is_id)
+}
+fn cin_isbreak_bytes(bytes: &[u8], is_id: impl Fn(u8) -> bool) -> bool {
+    cin_starts_with_bytes(bytes, b"break", is_id)
+}
+fn cin_is_cinword_match(line: &[u8], word: &[u8], is_word: impl Fn(u8) -> bool) -> bool {
+    if !line.starts_with(word) {
+        return false;
+    }
+    let after = line.get(word.len()).copied().unwrap_or(0);
+    let last = word.last().copied().unwrap_or(0);
+    !is_word(after) || word.is_empty() || !is_word(last)
+}
+fn cin_isscopedecl_match(bytes: &[u8], decl: &[u8], hash_comment: bool) -> bool {
+    let Some(rest) = bytes.strip_prefix(decl) else {
+        return false;
+    };
+    let skip = &rest[cin_skipcomment_offset(rest, hash_comment)..];
+    skip.first() == Some(&b':') && skip.get(1) != Some(&b':')
+}
+unsafe fn curbuf_hash_comment() -> bool {
+    // SAFETY: Caller upholds the enclosing unsafe fn and `curbuf` is initialized.
     unsafe {
-        while *p == b' ' || *p == b'\t' {
-            p = p.add(1);
-        }
-        p
+        reovim_state::typed_refs::BufferRef::from_raw_unchecked(*retired::curbuf())
+            .read(reovim_state::typed_refs::buf::IND_HASH_COMMENT)
+            != 0
     }
 }
+unsafe fn cstr_bytes<'a>(p: *const u8) -> &'a [u8] {
+    // SAFETY: Caller guarantees `p` points to a valid NUL-terminated byte string.
+    unsafe { core::ffi::CStr::from_ptr(p.cast()).to_bytes() }
+}
+unsafe fn skipwhite(p: *const u8) -> *const u8 {
+    // SAFETY: `p` is a valid NUL-terminated string; offset stays within `bytes.len()`.
+    unsafe { p.add(skipwhite_offset(cstr_bytes(p))) }
+}
 unsafe fn strlen(p: *const u8) -> usize {
-    unsafe {
-        let mut n = 0;
-        while *p.add(n) != 0 {
-            n += 1;
-        }
-        n
-    }
+    // SAFETY: `p` is a valid NUL-terminated string.
+    unsafe { cstr_bytes(p).len() }
 }
 /// strncmp(a, b, n) == 0
 unsafe fn same_prefix(a: *const u8, b: *const u8, n: usize) -> bool {
+    // SAFETY: `a` and `b` are valid NUL-terminated strings (or valid for `n` bytes).
     unsafe {
         for i in 0..n {
             if *a.add(i) != *b.add(i) {
@@ -278,13 +335,14 @@ pub unsafe extern "C-unwind" fn reovim_is_pos_in_string(line: *const u8, col: i3
 
 /// Check that "line" starts with a word from 'cinwords'.
 unsafe fn cin_is_cinword(line: *const u8) -> bool {
+    // SAFETY: `line` is a valid NUL-terminated line and `curbuf` is initialized.
     unsafe {
         let mut retval = false;
         let mut cinw = load::<*mut u8>(*retired::curbuf(), retired::B_P_CINW);
         let cinw_len = strlen(cinw) + 1;
         let mut cinw_buf = vec![0u8; cinw_len];
 
-        let line = skipwhite(line);
+        let line_bytes = skipwhite_bytes(cstr_bytes(line));
 
         while *cinw != 0 {
             let len = retired::option_part(
@@ -293,10 +351,9 @@ unsafe fn cin_is_cinword(line: *const u8) -> bool {
                 cinw_len,
                 c",".as_ptr().cast(),
             );
-            if same_prefix(line, cinw_buf.as_ptr(), len)
-                && (!retired::vim_iswordc(i32::from(*line.add(len)))
-                    || !retired::vim_iswordc(i32::from(*line.add(len).sub(1))))
-            {
+            if cin_is_cinword_match(line_bytes, &cinw_buf[..len], |b| {
+                retired::vim_iswordc(i32::from(b))
+            }) {
                 retval = true;
                 break;
             }
@@ -441,38 +498,37 @@ unsafe fn find_line_comment() -> *mut Position {
     }
 }
 
-/// Whether "text" starts with "key:".
-unsafe fn cin_has_js_key(text: *const u8) -> bool {
-    unsafe {
-        let mut s = skipwhite(text);
-
-        let mut quote = 0u8;
-        if *s == b'\'' || *s == b'"' {
-            // can be 'key': or "key":
-            quote = *s;
-            s = s.add(1);
-        }
-        if !retired::vim_isIDc(i32::from(*s)) {
-            // need at least one ID character
-            return false;
-        }
-
-        while retired::vim_isIDc(i32::from(*s)) {
-            s = s.add(1);
-        }
-        if *s != 0 && *s == quote {
-            s = s.add(1);
-        }
-
-        s = cin_skipcomment(s);
-
-        // "::" is not a label, it's C++
-        *s == b':' && *s.add(1) != b':'
+fn cin_has_js_key_bytes(bytes: &[u8], hash_comment: bool, is_id: impl Fn(u8) -> bool) -> bool {
+    let mut s = skipwhite_bytes(bytes);
+    let mut quote = 0u8;
+    if let Some(&q @ (b'\'' | b'"')) = s.first() {
+        // can be 'key': or "key":
+        quote = q;
+        s = &s[1..];
     }
+    if !s.first().copied().is_some_and(&is_id) {
+        // need at least one ID character
+        return false;
+    }
+    while s.first().copied().is_some_and(&is_id) {
+        s = &s[1..];
+    }
+    if quote != 0 && s.first() == Some(&quote) {
+        s = &s[1..];
+    }
+    s = &s[cin_skipcomment_offset(s, hash_comment)..];
+    // "::" is not a label, it's C++
+    s.first() == Some(&b':') && s.get(1) != Some(&b':')
 }
 
-unsafe fn idc_signed(p: *const u8) -> bool {
-    unsafe { retired::vim_isIDc(i32::from(*p as i8)) }
+/// Whether "text" starts with "key:".
+unsafe fn cin_has_js_key(text: *const u8) -> bool {
+    // SAFETY: `text` is a valid NUL-terminated line and `curbuf` is initialized.
+    unsafe {
+        cin_has_js_key_bytes(cstr_bytes(text), curbuf_hash_comment(), |b| {
+            retired::vim_isIDc(i32::from(b))
+        })
+    }
 }
 
 /// Recognize a "label:"; skips the label and the colon in "*s".
@@ -557,79 +613,90 @@ unsafe fn cin_islabel() -> bool {
 }
 
 /// Strings can be concatenated with comments between: "string0" |*comment*| "string1"
-unsafe fn cin_skip_comment_and_string(s: *const u8) -> *const u8 {
-    unsafe {
-        let mut p = s;
+fn cin_skip_comment_and_string_offset(bytes: &[u8], hash_comment: bool) -> usize {
+    let mut i = 0usize;
+    loop {
+        let prev = i;
+        i += cin_skipcomment_offset(&bytes[i..], hash_comment);
+        if i < bytes.len() {
+            i = (i as isize + skip_string_offset(&bytes[i..])) as usize;
+        }
+        if i == prev {
+            break;
+        }
+    }
+    i
+}
+
+/// Pure safe core of `cin_is_compound_init`.
+fn cin_is_compound_init_bytes(
+    bytes: &[u8],
+    hash_comment: bool,
+    is_id_signed: impl Fn(u8) -> bool,
+) -> bool {
+    let mut i = 0usize;
+    let mut r: Option<usize> = None;
+
+    while i < bytes.len() {
+        if bytes[i] == b'=' {
+            let next = i + 1 + cin_skipcomment_offset(&bytes[i + 1..], hash_comment);
+            r = Some(next);
+            i = next;
+        } else if bytes[i..].starts_with(b"return")
+            && !is_id_signed(bytes.get(i + 6).copied().unwrap_or(0))
+            && (i == 0 || !is_id_signed(bytes[i - 1]))
+        {
+            let next = i + 6 + cin_skipcomment_offset(&bytes[i + 6..], hash_comment);
+            r = Some(next);
+            i = next;
+        } else {
+            i = i + 1 + cin_skip_comment_and_string_offset(&bytes[i + 1..], hash_comment);
+        }
+    }
+    let Some(mut i) = r else {
+        return false;
+    };
+
+    if cin_nocode_bytes(&bytes[i..], hash_comment) {
+        return true;
+    }
+
+    if bytes.get(i) == Some(&b'&') {
+        i = i + 1 + cin_skipcomment_offset(&bytes[i + 1..], hash_comment);
+    }
+
+    if bytes.get(i) == Some(&b'(') {
+        // skip a "(type)" cast
+        let mut open_count = 1i32;
         loop {
-            let r = p;
-            p = cin_skipcomment(p);
-            if *p != 0 {
-                p = skip_string(p);
+            i = i + 1 + cin_skip_comment_and_string_offset(&bytes[i + 1..], hash_comment);
+            if cin_nocode_bytes(&bytes[i..], hash_comment) {
+                return true;
             }
-            if p == r {
+            open_count += i32::from(bytes[i] == b'(') - i32::from(bytes[i] == b')');
+            if open_count == 0 {
                 break;
             }
         }
-        p
+        i = i + 1 + cin_skipcomment_offset(&bytes[i + 1..], hash_comment);
+        if cin_nocode_bytes(&bytes[i..], hash_comment) {
+            return true;
+        }
     }
+
+    while bytes.get(i) == Some(&b'{') {
+        i = i + 1 + cin_skipcomment_offset(&bytes[i + 1..], hash_comment);
+    }
+    cin_nocode_bytes(&bytes[i..], hash_comment)
 }
 
 /// Recognize structure or compound literal initialization.
 unsafe fn cin_is_compound_init(s: *const u8) -> bool {
+    // SAFETY: `s` is a valid NUL-terminated line and `curbuf` is initialized.
     unsafe {
-        let mut p = s;
-        let mut r: *const u8 = ptr::null();
-
-        while *p != 0 {
-            if *p == b'=' {
-                r = cin_skipcomment(p.add(1));
-                p = r;
-            } else if same_prefix(p, c"return".as_ptr().cast(), 6)
-                && !idc_signed(p.add(6))
-                && (p == s || (p > s && !idc_signed(p.sub(1))))
-            {
-                r = cin_skipcomment(p.add(6));
-                p = r;
-            } else {
-                p = cin_skip_comment_and_string(p.add(1));
-            }
-        }
-        if r.is_null() {
-            return false;
-        }
-        p = r; // p points to the first byte following '=' or "return"
-
-        if cin_nocode(p) != 0 {
-            return true;
-        }
-
-        if *p == b'&' {
-            p = cin_skipcomment(p.add(1));
-        }
-
-        if *p == b'(' {
-            // skip a "(type)" cast
-            let mut open_count = 1;
-            loop {
-                p = cin_skip_comment_and_string(p.add(1));
-                if cin_nocode(p) != 0 {
-                    return true;
-                }
-                open_count += i32::from(*p == b'(') - i32::from(*p == b')');
-                if open_count == 0 {
-                    break;
-                }
-            }
-            p = cin_skipcomment(p.add(1));
-            if cin_nocode(p) != 0 {
-                return true;
-            }
-        }
-
-        while *p == b'{' {
-            p = cin_skipcomment(p.add(1));
-        }
-        cin_nocode(p) != 0
+        cin_is_compound_init_bytes(cstr_bytes(s), curbuf_hash_comment(), |b| {
+            retired::vim_isIDc(i32::from(b as i8))
+        })
     }
 }
 
@@ -667,58 +734,76 @@ unsafe fn cin_isinit() -> bool {
     }
 }
 
+fn cin_iscase_bytes(
+    bytes: &[u8],
+    strict: bool,
+    hash_comment: bool,
+    is_id: impl Fn(u8) -> bool,
+) -> bool {
+    let s = &bytes[cin_skipcomment_offset(bytes, hash_comment)..];
+    if cin_starts_with_bytes(s, b"case", &is_id) {
+        let mut i = 4usize;
+        while i < s.len() {
+            i += cin_skipcomment_offset(&s[i..], hash_comment);
+            if i >= s.len() {
+                break;
+            }
+            if s[i] == b':' {
+                if s.get(i + 1) == Some(&b':') {
+                    // skip over "::" for C++
+                    i += 1;
+                } else {
+                    return true;
+                }
+            }
+            if s[i] == b'\'' && s.get(i + 1).is_some() && s.get(i + 2) == Some(&b'\'') {
+                i += 2; // skip over ':'
+            } else if s[i] == b'/' && matches!(s.get(i + 1), Some(b'*' | b'/')) {
+                return false; // stop at comment
+            } else if s[i] == b'"' {
+                // JS etc.
+                // Not strict: there can't be a ':' in "case xx", stop at string.
+                return !strict;
+            }
+            i += 1;
+        }
+        return false;
+    }
+
+    cin_isdefault_bytes(s, hash_comment)
+}
+
 /// Recognize a switch label: "case .*:" or "default:".
 unsafe fn cin_iscase(s: *const u8, strict: bool) -> bool {
+    // SAFETY: `s` is a valid NUL-terminated line and `curbuf` is initialized.
     unsafe {
-        let mut s = cin_skipcomment(s);
-        if cin_starts_with(s, c"case".as_ptr().cast()) != 0 {
-            s = s.add(4);
-            while *s != 0 {
-                s = cin_skipcomment(s);
-                if *s == 0 {
-                    break;
-                }
-                if *s == b':' {
-                    if *s.add(1) == b':' {
-                        // skip over "::" for C++
-                        s = s.add(1);
-                    } else {
-                        return true;
-                    }
-                }
-                if *s == b'\'' && *s.add(1) != 0 && *s.add(2) == b'\'' {
-                    s = s.add(2); // skip over ':'
-                } else if *s == b'/' && (*s.add(1) == b'*' || *s.add(1) == b'/') {
-                    return false; // stop at comment
-                } else if *s == b'"' {
-                    // JS etc.
-                    // Not strict: there can't be a ':' in "case xx", stop at string.
-                    return !strict;
-                }
-                s = s.add(1);
-            }
-            return false;
-        }
-
-        cin_isdefault(s) != 0
+        cin_iscase_bytes(cstr_bytes(s), strict, curbuf_hash_comment(), |b| {
+            retired::vim_isIDc(i32::from(b))
+        })
     }
+}
+
+fn cin_isdefault_bytes(bytes: &[u8], hash_comment: bool) -> bool {
+    let Some(rest) = bytes.strip_prefix(b"default") else {
+        return false;
+    };
+    let rest = &rest[cin_skipcomment_offset(rest, hash_comment)..];
+    rest.first() == Some(&b':') && rest.get(1) != Some(&b':')
 }
 
 /// Recognize a "default" switch label.
 unsafe fn cin_isdefault(s: *const u8) -> i32 {
-    unsafe {
-        if !same_prefix(s, c"default".as_ptr().cast(), 7) {
-            return 0;
-        }
-        let s = cin_skipcomment(s.add(7));
-        i32::from(*s == b':' && *s.add(1) != b':')
-    }
+    // SAFETY: `s` is a valid NUL-terminated line and `curbuf` is initialized.
+    unsafe { i32::from(cin_isdefault_bytes(cstr_bytes(s), curbuf_hash_comment())) }
 }
 
 /// Recognize a scope declaration label from the 'cinscopedecls' option.
 unsafe fn cin_isscopedecl(p: *const u8) -> bool {
+    // SAFETY: `p` is a valid NUL-terminated line and `curbuf` is initialized.
     unsafe {
-        let s = cin_skipcomment(p);
+        let hash_comment = curbuf_hash_comment();
+        let bytes = cstr_bytes(p);
+        let s = &bytes[cin_skipcomment_offset(bytes, hash_comment)..];
 
         let mut cinsd = load::<*mut u8>(*retired::curbuf(), retired::B_P_CINSD);
         let cinsd_len = strlen(cinsd) + 1;
@@ -733,94 +818,126 @@ unsafe fn cin_isscopedecl(p: *const u8) -> bool {
                 cinsd_len,
                 c",".as_ptr().cast(),
             );
-            if same_prefix(s, cinsd_buf.as_ptr(), len) {
-                let skip = cin_skipcomment(s.add(len));
-                if *skip == b':' && *skip.add(1) != b':' {
-                    found = true;
-                    break;
-                }
+            if cin_isscopedecl_match(s, &cinsd_buf[..len], hash_comment) {
+                found = true;
+                break;
             }
         }
         found
     }
 }
 
+fn cin_is_cpp_namespace_bytes(
+    bytes: &[u8],
+    hash_comment: bool,
+    is_word: impl Fn(u8) -> bool,
+) -> bool {
+    let mut has_name = false;
+    let mut has_name_start = false;
+
+    let mut s = &bytes[cin_skipcomment_offset(bytes, hash_comment)..];
+
+    // skip over "inline" and "export" in any order
+    loop {
+        let after = if let Some(a) = s.strip_prefix(b"inline") {
+            a
+        } else if let Some(a) = s.strip_prefix(b"export") {
+            a
+        } else {
+            break;
+        };
+        if after.first().copied().is_some_and(&is_word) {
+            break;
+        }
+        let after = skipwhite_bytes(after);
+        s = &after[cin_skipcomment_offset(after, hash_comment)..];
+    }
+
+    let Some(after) = s.strip_prefix(b"namespace") else {
+        return false;
+    };
+    if after.first().copied().is_some_and(&is_word) {
+        return false;
+    }
+
+    let after = skipwhite_bytes(after);
+    let mut p = &after[cin_skipcomment_offset(after, hash_comment)..];
+    while let Some(&b) = p.first() {
+        if white(b) {
+            has_name = true; // found end of a name
+            let a = skipwhite_bytes(p);
+            p = &a[cin_skipcomment_offset(a, hash_comment)..];
+        } else if b == b'{' {
+            break;
+        } else if is_word(b) {
+            has_name_start = true;
+            if has_name {
+                return false; // word character after skipping past name
+            }
+            p = &p[1..];
+        } else if p.starts_with(b"::") && p.get(2).copied().is_some_and(&is_word) {
+            if !has_name_start || has_name {
+                return false;
+            }
+            // C++ 17 nested namespace
+            p = &p[3..];
+        } else {
+            return false;
+        }
+    }
+    true
+}
+
 /// Recognize a "namespace" scope declaration.
 unsafe fn cin_is_cpp_namespace(s: *const u8) -> bool {
+    // SAFETY: `s` is a valid NUL-terminated line and `curbuf` is initialized.
     unsafe {
-        let mut has_name = false;
-        let mut has_name_start = false;
-
-        let mut s = cin_skipcomment(s);
-
-        // skip over "inline" and "export" in any order
-        while (same_prefix(s, c"inline".as_ptr().cast(), 6)
-            || same_prefix(s, c"export".as_ptr().cast(), 6))
-            && (*s.add(6) == 0 || !retired::vim_iswordc(i32::from(*s.add(6))))
-        {
-            s = cin_skipcomment(skipwhite(s.add(6)));
-        }
-
-        if same_prefix(s, c"namespace".as_ptr().cast(), 9)
-            && (*s.add(9) == 0 || !retired::vim_iswordc(i32::from(*s.add(9))))
-        {
-            let mut p = cin_skipcomment(skipwhite(s.add(9)));
-            while *p != 0 {
-                if *p == b' ' || *p == b'\t' {
-                    has_name = true; // found end of a name
-                    p = cin_skipcomment(skipwhite(p));
-                } else if *p == b'{' {
-                    break;
-                } else if retired::vim_iswordc(i32::from(*p)) {
-                    has_name_start = true;
-                    if has_name {
-                        return false; // word character after skipping past name
-                    }
-                    p = p.add(1);
-                } else if *p == b':'
-                    && *p.add(1) == b':'
-                    && retired::vim_iswordc(i32::from(*p.add(2)))
-                {
-                    if !has_name_start || has_name {
-                        return false;
-                    }
-                    // C++ 17 nested namespace
-                    p = p.add(3);
-                } else {
-                    return false;
-                }
-            }
-            return true;
-        }
-        false
+        cin_is_cpp_namespace_bytes(cstr_bytes(s), curbuf_hash_comment(), |b| {
+            retired::vim_iswordc(i32::from(b))
+        })
     }
+}
+
+fn after_label_offset(
+    bytes: &[u8],
+    hash_comment: bool,
+    is_id: impl Fn(u8) -> bool,
+) -> Option<usize> {
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b':' {
+            if bytes.get(i + 1) == Some(&b':') {
+                // skip over "::" for C++
+                i += 1;
+            } else if !cin_iscase_bytes(&bytes[i + 1..], false, hash_comment, &is_id) {
+                break;
+            }
+        } else if bytes[i] == b'\''
+            && bytes.get(i + 1).is_some()
+            && bytes.get(i + 2) == Some(&b'\'')
+        {
+            i += 2; // skip over 'x'
+        }
+        i += 1;
+    }
+    if i >= bytes.len() {
+        return None;
+    }
+    let next = i + 1 + cin_skipcomment_offset(&bytes[i + 1..], hash_comment);
+    (next < bytes.len()).then_some(next)
 }
 
 /// Return a pointer to the first non-empty non-comment character after a ':'.
 /// Return NULL if not found.
-unsafe fn after_label(mut l: *const u8) -> *const u8 {
+unsafe fn after_label(l: *const u8) -> *const u8 {
+    // SAFETY: `l` is a valid NUL-terminated line and `curbuf` is initialized.
     unsafe {
-        while *l != 0 {
-            if *l == b':' {
-                if *l.add(1) == b':' {
-                    // skip over "::" for C++
-                    l = l.add(1);
-                } else if !cin_iscase(l.add(1), false) {
-                    break;
-                }
-            } else if *l == b'\'' && *l.add(1) != 0 && *l.add(2) == b'\'' {
-                l = l.add(2); // skip over 'x'
-            }
-            l = l.add(1);
+        match after_label_offset(cstr_bytes(l), curbuf_hash_comment(), |b| {
+            retired::vim_isIDc(i32::from(b))
+        }) {
+            Some(off) => l.add(off),
+            None => ptr::null(),
         }
-        if *l == 0 {
-            return ptr::null();
-        }
-        l = cin_skipcomment(l.add(1));
-        if *l == 0 {
-            return ptr::null();
-        }
-        l
     }
 }
 
@@ -871,28 +988,65 @@ unsafe fn skip_label(lnum: i32, pp: *mut *const u8) -> i32 {
 }
 
 unsafe fn starts(p: *const u8, lit: &[u8]) -> bool {
-    unsafe { same_prefix(p, lit.as_ptr(), lit.len()) }
-}
-unsafe fn skiptowhite(mut p: *const u8) -> *const u8 {
-    unsafe {
-        while *p != b' ' && *p != b'\t' && *p != 0 {
-            p = p.add(1);
-        }
-        p
-    }
+    // SAFETY: `p` is a valid NUL-terminated string.
+    unsafe { cstr_bytes(p).starts_with(lit) }
 }
 fn white(c: u8) -> bool {
     c == b' ' || c == b'\t'
 }
 /// Whether the non-empty line ends in a backslash.
 unsafe fn ends_in_backslash(line: *const u8) -> bool {
-    unsafe { *line != 0 && *line.add(strlen(line) - 1) == b'\\' }
+    // SAFETY: `line` is a valid NUL-terminated line.
+    unsafe { ends_in_backslash_bytes(cstr_bytes(line)) }
 }
 unsafe fn line_count() -> i32 {
+    // SAFETY: Caller upholds the enclosing unsafe fn and `curbuf` is initialized.
     unsafe {
         reovim_state::typed_refs::BufferRef::from_raw_unchecked(*retired::curbuf())
             .read(reovim_state::typed_refs::buf::LINES)
     }
+}
+
+fn cin_first_id_col(bytes: &[u8], hash_comment: bool, is_id: impl Fn(u8) -> bool) -> Option<usize> {
+    let mut i = skipwhite_offset(bytes);
+    let mut len = skiptowhite_offset(&bytes[i..]);
+    if len == 6 && bytes[i..].starts_with(b"static") {
+        i += 6;
+        i += skipwhite_offset(&bytes[i..]);
+        len = skiptowhite_offset(&bytes[i..]);
+    }
+    if len == 6 && bytes[i..].starts_with(b"struct") {
+        i += 6;
+        i += skipwhite_offset(&bytes[i..]);
+    } else if len == 4 && bytes[i..].starts_with(b"enum") {
+        i += 4;
+        i += skipwhite_offset(&bytes[i..]);
+    } else if (len == 8 && bytes[i..].starts_with(b"unsigned"))
+        || (len == 6 && bytes[i..].starts_with(b"signed"))
+    {
+        let s_idx = i + len + skipwhite_offset(&bytes[i + len..]);
+        let s = &bytes[s_idx..];
+        let is_int_type = (s.starts_with(b"int") && s.get(3).copied().is_some_and(white))
+            || (s.starts_with(b"long") && s.get(4).copied().is_some_and(white))
+            || (s.starts_with(b"short") && s.get(5).copied().is_some_and(white))
+            || (s.starts_with(b"char") && s.get(4).copied().is_some_and(white));
+        if is_int_type {
+            i = s_idx;
+        }
+    }
+    let mut id_len = 0usize;
+    while bytes.get(i + id_len).copied().is_some_and(&is_id) {
+        id_len += 1;
+    }
+    if id_len == 0
+        || !bytes.get(i + id_len).copied().is_some_and(white)
+        || cin_nocode_bytes(&bytes[i..], hash_comment)
+    {
+        return None;
+    }
+    i += id_len;
+    i += skipwhite_offset(&bytes[i..]);
+    Some(i)
 }
 
 /// Return the indent of the first variable name after a type in a declaration.
@@ -901,44 +1055,49 @@ unsafe fn line_count() -> i32 {
 ///  enum bla    c,     indent of "c"
 /// Returns zero when it doesn't look like a declaration.
 unsafe fn cin_first_id_amount() -> i32 {
+    // SAFETY: Caller upholds the enclosing unsafe fn and `curwin`/`curbuf` are initialized.
     unsafe {
         let line: *const u8 = retired::get_cursor_line_ptr();
-        let mut p = skipwhite(line);
-        let mut len = skiptowhite(p).offset_from(p) as usize;
-        if len == 6 && starts(p, b"static") {
-            p = skipwhite(p.add(6));
-            len = skiptowhite(p).offset_from(p) as usize;
-        }
-        if len == 6 && starts(p, b"struct") {
-            p = skipwhite(p.add(6));
-        } else if len == 4 && starts(p, b"enum") {
-            p = skipwhite(p.add(4));
-        } else if (len == 8 && starts(p, b"unsigned")) || (len == 6 && starts(p, b"signed")) {
-            let s = skipwhite(p.add(len));
-            if (starts(s, b"int") && white(*s.add(3)))
-                || (starts(s, b"long") && white(*s.add(4)))
-                || (starts(s, b"short") && white(*s.add(5)))
-                || (starts(s, b"char") && white(*s.add(4)))
-            {
-                p = s;
-            }
-        }
-        len = 0;
-        while retired::vim_isIDc(i32::from(*p.add(len))) {
-            len += 1;
-        }
-        if len == 0 || !white(*p.add(len)) || cin_nocode(p) != 0 {
+        let Some(col) = cin_first_id_col(cstr_bytes(line), curbuf_hash_comment(), |b| {
+            retired::vim_isIDc(i32::from(b))
+        }) else {
             return 0;
-        }
+        };
 
-        p = skipwhite(p.add(len));
         let mut fp = Position {
             line: (*cursor()).line,
-            col: p.offset_from(line) as i32,
+            col: col as i32,
             extra: 0,
         };
         retired::vcol(&raw mut fp)
     }
+}
+
+fn cin_get_equal_col(bytes: &[u8], hash_comment: bool) -> Option<usize> {
+    let mut i = 0usize;
+    while i < bytes.len() && !b"=;{}\"'".contains(&bytes[i]) {
+        if is_c_comment_start(&bytes[i..]) {
+            // ignore comments
+            i += cin_skipcomment_offset(&bytes[i..], hash_comment);
+        } else {
+            i += 1;
+        }
+    }
+    if bytes.get(i) != Some(&b'=') {
+        return None;
+    }
+
+    i += 1;
+    i += skipwhite_offset(&bytes[i..]);
+    if cin_nocode_bytes(&bytes[i..], hash_comment) {
+        return None;
+    }
+
+    if bytes.get(i) == Some(&b'"') {
+        // nice alignment for continued strings
+        i += 1;
+    }
+    Some(i)
 }
 
 /// Return the indent of the first non-blank after an equal sign.
@@ -949,38 +1108,20 @@ unsafe fn cin_first_id_amount() -> i32 {
 ///      asdf\
 ///      here";
 unsafe fn cin_get_equal_amount(lnum: i32) -> i32 {
+    // SAFETY: Caller upholds the enclosing unsafe fn and `lnum` is valid in `curbuf`.
     unsafe {
         if lnum > 1 && ends_in_backslash(retired::ml_get(lnum - 1)) {
             return -1;
         }
 
         let line: *const u8 = retired::ml_get(lnum);
-        let mut s = line;
-        while *s != 0 && !b"=;{}\"'".contains(&*s) {
-            if cin_iscomment(s) != 0 {
-                // ignore comments
-                s = cin_skipcomment(s);
-            } else {
-                s = s.add(1);
-            }
-        }
-        if *s != b'=' {
+        let Some(col) = cin_get_equal_col(cstr_bytes(line), curbuf_hash_comment()) else {
             return 0;
-        }
-
-        s = skipwhite(s.add(1));
-        if cin_nocode(s) != 0 {
-            return 0;
-        }
-
-        if *s == b'"' {
-            // nice alignment for continued strings
-            s = s.add(1);
-        }
+        };
 
         let mut fp = Position {
             line: lnum,
-            col: s.offset_from(line) as i32,
+            col: col as i32,
             extra: 0,
         };
         retired::vcol(&raw mut fp)
@@ -989,11 +1130,13 @@ unsafe fn cin_get_equal_amount(lnum: i32) -> i32 {
 
 /// Recognize a preprocessor statement: Any line that starts with '#'.
 unsafe fn cin_ispreproc(s: *const u8) -> i32 {
-    unsafe { i32::from(*skipwhite(s) == b'#') }
+    // SAFETY: `s` is a valid NUL-terminated line.
+    unsafe { i32::from(cin_ispreproc_bytes(cstr_bytes(s))) }
 }
 /// # Safety
 /// "s" is a NUL-terminated line.
 pub unsafe extern "C-unwind" fn reovim_cin_ispreproc(s: *const u8) -> i32 {
+    // SAFETY: Caller upholds the NUL-terminated line contract.
     unsafe { cin_ispreproc(s) }
 }
 
@@ -1038,6 +1181,58 @@ unsafe fn cin_ispreproc_cont(pp: *mut *const u8, lnump: *mut i32, amount: *mut i
     }
 }
 
+fn cin_isterminated_bytes(
+    bytes: &[u8],
+    incl_open: bool,
+    incl_comma: bool,
+    hash_comment: bool,
+    is_id: impl Fn(u8) -> bool,
+) -> u8 {
+    let mut found_start = 0u8;
+    let mut n_open = 0u32;
+    let mut is_else = false;
+
+    let mut i = cin_skipcomment_offset(bytes, hash_comment);
+    let rest = &bytes[i..];
+
+    if rest.first() == Some(&b'{')
+        || (rest.first() == Some(&b'}') && !cin_iselse_bytes(rest, hash_comment, &is_id))
+    {
+        found_start = rest[0];
+    }
+
+    if found_start == 0 {
+        is_else = cin_iselse_bytes(rest, hash_comment, &is_id);
+    }
+
+    while i < bytes.len() {
+        // skip over comments, "" strings and 'c'haracters
+        i += cin_skipcomment_offset(&bytes[i..], hash_comment);
+        if i >= bytes.len() {
+            break;
+        }
+        i = (i as isize + skip_string_offset(&bytes[i..])) as usize;
+        let b = bytes[i];
+        if b == b'}' && n_open > 0 {
+            n_open -= 1;
+        }
+        if (!is_else || n_open == 0)
+            && (b == b';' || b == b'}' || (incl_comma && b == b','))
+            && cin_nocode_bytes(&bytes[i + 1..], hash_comment)
+        {
+            return b;
+        } else if b == b'{' {
+            if incl_open && cin_nocode_bytes(&bytes[i + 1..], hash_comment) {
+                return b;
+            }
+            n_open += 1;
+        }
+
+        i += 1;
+    }
+    found_start
+}
+
 /// Recognize a line that starts with '{' or '}', or ends with ';', ',', '{' or '}'.
 /// Don't consider "} else" a terminated line.
 /// If a line begins with an "else", only consider it terminated if no unmatched
@@ -1045,44 +1240,15 @@ unsafe fn cin_ispreproc_cont(pp: *mut *const u8, lnump: *mut i32, amount: *mut i
 /// Return the character terminating the line (ending char's have precedence if
 /// both apply in order to determine initializations).
 unsafe fn cin_isterminated(s: *const u8, incl_open: i32, incl_comma: i32) -> i8 {
+    // SAFETY: `s` is a valid NUL-terminated line and `curbuf` is initialized.
     unsafe {
-        let mut found_start = 0u8;
-        let mut n_open = 0u32;
-        let mut is_else = false;
-
-        let mut s = cin_skipcomment(s);
-
-        if *s == b'{' || (*s == b'}' && cin_iselse(s) == 0) {
-            found_start = *s;
-        }
-
-        if found_start == 0 {
-            is_else = cin_iselse(s) != 0;
-        }
-
-        while *s != 0 {
-            // skip over comments, "" strings and 'c'haracters
-            s = skip_string(cin_skipcomment(s));
-            if *s == b'}' && n_open > 0 {
-                n_open -= 1;
-            }
-            if (!is_else || n_open == 0)
-                && (*s == b';' || *s == b'}' || (incl_comma != 0 && *s == b','))
-                && cin_nocode(s.add(1)) != 0
-            {
-                return *s as i8;
-            } else if *s == b'{' {
-                if incl_open != 0 && cin_nocode(s.add(1)) != 0 {
-                    return *s as i8;
-                }
-                n_open += 1;
-            }
-
-            if *s != 0 {
-                s = s.add(1);
-            }
-        }
-        found_start as i8
+        cin_isterminated_bytes(
+            cstr_bytes(s),
+            incl_open != 0,
+            incl_comma != 0,
+            curbuf_hash_comment(),
+            |b| retired::vim_isIDc(i32::from(b)),
+        ) as i8
     }
 }
 
@@ -1213,21 +1379,32 @@ unsafe fn cin_isfuncdecl(sp: *mut *const u8, first_lnum: i32, min_lnum: i32) -> 
 }
 
 unsafe fn cin_isif(p: *const u8) -> i32 {
-    unsafe { i32::from(starts(p, b"if") && !retired::vim_isIDc(i32::from(*p.add(2)))) }
+    // SAFETY: `p` is a valid NUL-terminated line.
+    unsafe {
+        i32::from(cin_isif_bytes(cstr_bytes(p), |b| {
+            retired::vim_isIDc(i32::from(b))
+        }))
+    }
 }
 
-unsafe fn cin_iselse(mut p: *const u8) -> i32 {
+unsafe fn cin_iselse(p: *const u8) -> i32 {
+    // SAFETY: `p` is a valid NUL-terminated line and `curbuf` is initialized.
     unsafe {
-        if *p == b'}' {
-            // accept "} else"
-            p = cin_skipcomment(p.add(1));
-        }
-        i32::from(starts(p, b"else") && !retired::vim_isIDc(i32::from(*p.add(4))))
+        i32::from(cin_iselse_bytes(
+            cstr_bytes(p),
+            curbuf_hash_comment(),
+            |b| retired::vim_isIDc(i32::from(b)),
+        ))
     }
 }
 
 unsafe fn cin_isdo(p: *const u8) -> i32 {
-    unsafe { i32::from(starts(p, b"do") && !retired::vim_isIDc(i32::from(*p.add(2)))) }
+    // SAFETY: `p` is a valid NUL-terminated line.
+    unsafe {
+        i32::from(cin_isdo_bytes(cstr_bytes(p), |b| {
+            retired::vim_isIDc(i32::from(b))
+        }))
+    }
 }
 
 /// Check if this is a "while" that should have a matching "do".
@@ -1265,50 +1442,62 @@ unsafe fn cin_iswhileofdo(p: *const u8, lnum: i32) -> i32 {
     }
 }
 
+fn cin_is_if_for_while_before_offset_bytes(
+    line: &[u8],
+    mut offset: usize,
+    is_id: impl Fn(u8) -> bool,
+) -> Option<usize> {
+    if offset < 2 {
+        return None;
+    }
+    offset -= 1;
+    while offset > 2 && line.get(offset).copied().is_some_and(white) {
+        offset -= 1;
+    }
+
+    let matched = if let Some(pos) = offset.checked_sub(1)
+        && line.get(pos..).is_some_and(|s| s.starts_with(b"if"))
+    {
+        pos
+    } else if let Some(pos) = offset.checked_sub(2)
+        && line.get(pos..).is_some_and(|s| s.starts_with(b"for"))
+    {
+        pos
+    } else if let Some(pos) = offset.checked_sub(4)
+        && line.get(pos..).is_some_and(|s| s.starts_with(b"while"))
+    {
+        pos
+    } else {
+        return None;
+    };
+
+    if matched == 0 || !is_id(line[matched - 1]) {
+        Some(matched)
+    } else {
+        None
+    }
+}
+
 /// Check whether in "p" there is an "if", "for" or "while" before "*poffset".
 /// Return 0 if there is none.
 /// Otherwise return !0 and update "*poffset" to point to the place where the
 /// string was found.
 unsafe fn cin_is_if_for_while_before_offset(line: *const u8, poffset: *mut i32) -> i32 {
+    // SAFETY: `line` is a valid NUL-terminated line and `poffset` is a valid pointer.
     unsafe {
-        let mut offset = *poffset;
-
-        let before = offset;
-        offset -= 1;
-        if before < 2 {
+        let Ok(offset) = usize::try_from(*poffset) else {
             return 0;
+        };
+        if let Some(found) =
+            cin_is_if_for_while_before_offset_bytes(cstr_bytes(line), offset, |b| {
+                retired::vim_isIDc(i32::from(b))
+            })
+        {
+            *poffset = found as i32;
+            1
+        } else {
+            0
         }
-        while offset > 2 && white(*line.offset(offset as isize)) {
-            offset -= 1;
-        }
-
-        'found: {
-            offset -= 1;
-            if starts(line.offset(offset as isize), b"if") {
-                break 'found;
-            }
-
-            if offset >= 1 {
-                offset -= 1;
-                if starts(line.offset(offset as isize), b"for") {
-                    break 'found;
-                }
-
-                if offset >= 2 {
-                    offset -= 2;
-                    if starts(line.offset(offset as isize), b"while") {
-                        break 'found;
-                    }
-                }
-            }
-            return 0;
-        }
-
-        if offset == 0 || !retired::vim_isIDc(i32::from(*line.offset((offset - 1) as isize))) {
-            *poffset = offset;
-            return 1;
-        }
-        0
     }
 }
 
@@ -1366,14 +1555,23 @@ unsafe fn cin_iswhileofdo_end(terminated: i32) -> i32 {
 }
 
 unsafe fn cin_isbreak(p: *const u8) -> i32 {
-    unsafe { i32::from(starts(p, b"break") && !retired::vim_isIDc(i32::from(*p.add(5)))) }
+    // SAFETY: `p` is a valid NUL-terminated line.
+    unsafe {
+        i32::from(cin_isbreak_bytes(cstr_bytes(p), |b| {
+            retired::vim_isIDc(i32::from(b))
+        }))
+    }
 }
 
 /// Return true when "s" starts with "word" and then a non-ID character.
 unsafe fn cin_starts_with(s: *const u8, word: *const u8) -> i32 {
+    // SAFETY: `s` and `word` are valid NUL-terminated strings.
     unsafe {
-        let l = strlen(word);
-        i32::from(same_prefix(s, word, l) && !retired::vim_isIDc(i32::from(*s.add(l))))
+        i32::from(cin_starts_with_bytes(
+            cstr_bytes(s),
+            cstr_bytes(word),
+            |b| retired::vim_isIDc(i32::from(b)),
+        ))
     }
 }
 
@@ -1573,87 +1771,116 @@ unsafe fn get_baseclass_amount(col: i32) -> i32 {
     }
 }
 
+fn cin_ends_in_bytes(bytes: &[u8], find: &[u8], hash_comment: bool) -> bool {
+    let mut i = 0usize;
+    while i < bytes.len() {
+        i += cin_skipcomment_offset(&bytes[i..], hash_comment);
+        if bytes[i..].starts_with(find) {
+            let after = skipwhite_bytes(&bytes[i + find.len()..]);
+            if cin_nocode_bytes(after, hash_comment) {
+                return true;
+            }
+        }
+        if i < bytes.len() {
+            i += 1;
+        }
+    }
+    false
+}
+
 /// Return true if string "s" ends with the string "find", possibly followed by
 /// white space and comments.  Skip strings and comments.
 unsafe fn cin_ends_in(s: *const u8, find: *const u8) -> i32 {
+    // SAFETY: `s` and `find` are valid NUL-terminated strings and `curbuf` is initialized.
     unsafe {
-        let mut p = s;
-        let len = strlen(find);
-
-        while *p != 0 {
-            p = cin_skipcomment(p);
-            if same_prefix(p, find, len) {
-                let r = skipwhite(p.add(len));
-                if cin_nocode(r) != 0 {
-                    return 1;
-                }
-            }
-            if *p != 0 {
-                p = p.add(1);
-            }
-        }
-        0
+        i32::from(cin_ends_in_bytes(
+            cstr_bytes(s),
+            cstr_bytes(find),
+            curbuf_hash_comment(),
+        ))
     }
+}
+
+fn cin_is_cpp_extern_c_bytes(
+    bytes: &[u8],
+    hash_comment: bool,
+    is_word: impl Fn(u8) -> bool,
+) -> bool {
+    let mut has_string_literal = false;
+
+    let s = &bytes[cin_skipcomment_offset(bytes, hash_comment)..];
+    let Some(after) = s.strip_prefix(b"extern") else {
+        return false;
+    };
+    if after.first().copied().is_some_and(&is_word) {
+        return false;
+    }
+
+    let after = skipwhite_bytes(after);
+    let mut p = &after[cin_skipcomment_offset(after, hash_comment)..];
+    while let Some(&b) = p.first() {
+        if white(b) {
+            let a = skipwhite_bytes(p);
+            p = &a[cin_skipcomment_offset(a, hash_comment)..];
+        } else if b == b'{' {
+            break;
+        } else if let Some(rest) = p.strip_prefix(b"\"C\"") {
+            if has_string_literal {
+                return false;
+            }
+            has_string_literal = true;
+            p = rest;
+        } else if let Some(rest) = p.strip_prefix(b"\"C++\"") {
+            if has_string_literal {
+                return false;
+            }
+            has_string_literal = true;
+            p = rest;
+        } else {
+            return false;
+        }
+    }
+    has_string_literal
 }
 
 /// Recognize a `extern "C"` or `extern "C++"` linkage specifications.
 unsafe fn cin_is_cpp_extern_c(s: *const u8) -> i32 {
+    // SAFETY: `s` is a valid NUL-terminated line and `curbuf` is initialized.
     unsafe {
-        let mut has_string_literal = false;
-
-        let s = cin_skipcomment(s);
-        if starts(s, b"extern") && (*s.add(6) == 0 || !retired::vim_iswordc(i32::from(*s.add(6)))) {
-            let mut p = cin_skipcomment(skipwhite(s.add(6)));
-            while *p != 0 {
-                if white(*p) {
-                    p = cin_skipcomment(skipwhite(p));
-                } else if *p == b'{' {
-                    break;
-                } else if *p == b'"' && *p.add(1) == b'C' && *p.add(2) == b'"' {
-                    if has_string_literal {
-                        return 0;
-                    }
-                    has_string_literal = true;
-                    p = p.add(3);
-                } else if *p == b'"'
-                    && *p.add(1) == b'C'
-                    && *p.add(2) == b'+'
-                    && *p.add(3) == b'+'
-                    && *p.add(4) == b'"'
-                {
-                    if has_string_literal {
-                        return 0;
-                    }
-                    has_string_literal = true;
-                    p = p.add(5);
-                } else {
-                    return 0;
-                }
-            }
-            return i32::from(has_string_literal);
-        }
-        0
+        i32::from(cin_is_cpp_extern_c_bytes(
+            cstr_bytes(s),
+            curbuf_hash_comment(),
+            |b| retired::vim_iswordc(i32::from(b)),
+        ))
     }
+}
+
+fn cin_skip2pos_offset(bytes: &[u8], target_col: usize, hash_comment: bool) -> usize {
+    let mut i = 0usize;
+    while i < bytes.len() && i < target_col {
+        if is_c_comment_start(&bytes[i..]) {
+            i += cin_skipcomment_offset(&bytes[i..], hash_comment);
+        } else {
+            let adv = skip_string_offset(&bytes[i..]);
+            if adv == 0 {
+                i += 1;
+            } else {
+                i = (i as isize + adv) as usize;
+            }
+        }
+    }
+    i
 }
 
 /// Return the column of the first non-comment/string text up to "trypos".
 unsafe fn cin_skip2pos(trypos: *mut Position) -> i32 {
+    // SAFETY: `trypos` is valid and `curbuf` is initialized.
     unsafe {
         let line: *const u8 = retired::ml_get((*trypos).line);
-        let mut p = line;
-        while *p != 0 && (p.offset_from(line) as i32) < (*trypos).col {
-            if cin_iscomment(p) != 0 {
-                p = cin_skipcomment(p);
-            } else {
-                let new_p = skip_string(p);
-                if new_p == p {
-                    p = p.add(1);
-                } else {
-                    p = new_p;
-                }
-            }
-        }
-        p.offset_from(line) as i32
+        let Ok(target_col) = usize::try_from((*trypos).col) else {
+            return 0;
+        };
+        cin_skip2pos_offset(cstr_bytes(line), target_col, curbuf_hash_comment()) as i32
     }
 }
 
@@ -1777,34 +2004,45 @@ unsafe fn corr_ind_maxparen(startpos: *mut Position) -> i32 {
     }
 }
 
+fn find_last_paren_offset(bytes: &[u8], start: u8, end: u8, hash_comment: bool) -> Option<usize> {
+    let mut found = None;
+    let mut open_count = 0usize;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        i += cin_skipcomment_offset(&bytes[i..], hash_comment); // ignore parens in comments
+        if i >= bytes.len() {
+            break;
+        }
+        i = (i as isize + skip_string_offset(&bytes[i..])) as usize; // ignore parens in quotes
+        let c = bytes[i];
+        if c == start {
+            open_count += 1;
+        } else if c == end {
+            if open_count > 0 {
+                open_count -= 1;
+            } else {
+                found = Some(i);
+            }
+        }
+        i += 1;
+    }
+    found
+}
+
 /// Set w_cursor.col to the column number of the last unmatched ')' or '{' in
 /// line "l".  "l" must point to the start of the line.
 unsafe fn find_last_paren(l: *const u8, start: i8, end: i8) -> i32 {
+    // SAFETY: `l` is a valid NUL-terminated line and `curwin`/`curbuf` are initialized.
     unsafe {
-        let mut retval = 0;
-        let mut open_count = 0;
-
         (*cursor()).col = 0; // default is start of line
-
-        let mut i: isize = 0;
-        while *l.offset(i) != 0 {
-            i = cin_skipcomment(l.offset(i)).offset_from(l); // ignore parens in comments
-            i = skip_string(l.offset(i)).offset_from(l); // ignore parens in quotes
-            let c = *l.offset(i) as i8;
-            if c == start {
-                open_count += 1;
-            } else if c == end {
-                if open_count > 0 {
-                    open_count -= 1;
-                } else {
-                    (*cursor()).col = i as i32;
-                    retval = 1;
-                }
-            }
-            i += 1;
+        if let Some(col) =
+            find_last_paren_offset(cstr_bytes(l), start as u8, end as u8, curbuf_hash_comment())
+        {
+            (*cursor()).col = col as i32;
+            1
+        } else {
+            0
         }
-
-        retval
     }
 }
 
@@ -4440,9 +4678,20 @@ export!(reovim_f_cindent,f_cindent,(argvars:*mut c_void,rettv:*mut c_void,fptr:*
 #[cfg(test)]
 mod tests {
     use super::{
-        cin_skipcomment_offset, is_c_comment_start, is_line_comment_start, is_pos_in_string_bytes,
-        skip_string_offset,
+        after_label_offset, cin_ends_in_bytes, cin_first_id_col, cin_get_equal_col,
+        cin_has_js_key_bytes, cin_is_cinword_match, cin_is_compound_init_bytes,
+        cin_is_cpp_extern_c_bytes, cin_is_cpp_namespace_bytes,
+        cin_is_if_for_while_before_offset_bytes, cin_isbreak_bytes, cin_iscase_bytes,
+        cin_isdefault_bytes, cin_isdo_bytes, cin_iselse_bytes, cin_isif_bytes, cin_ispreproc_bytes,
+        cin_isscopedecl_match, cin_isterminated_bytes, cin_nocode_bytes,
+        cin_skip_comment_and_string_offset, cin_skip2pos_offset, cin_skipcomment_offset,
+        cin_starts_with_bytes, ends_in_backslash_bytes, find_last_paren_offset, is_c_comment_start,
+        is_line_comment_start, is_pos_in_string_bytes, skip_string_offset,
     };
+
+    fn is_ascii_id(b: u8) -> bool {
+        b.is_ascii_alphanumeric() || b == b'_'
+    }
 
     #[test]
     fn skip_string_offset_handles_char_string_and_raw_literals() {
@@ -4486,5 +4735,219 @@ mod tests {
         assert!(!is_c_comment_start(b"/x"));
         assert!(is_line_comment_start(b"//x"));
         assert!(!is_line_comment_start(b"/*x"));
+    }
+
+    #[test]
+    fn cin_keywords_preproc_and_nocode_classification() {
+        assert!(cin_ispreproc_bytes(b"  \t#define X 1"));
+        assert!(!cin_ispreproc_bytes(b"int x = 1;"));
+        assert!(ends_in_backslash_bytes(b"foo \\"));
+        assert!(!ends_in_backslash_bytes(b""));
+        assert!(!ends_in_backslash_bytes(b"foo"));
+        assert!(cin_nocode_bytes(b"  /* c */ // rest", false));
+        assert!(!cin_nocode_bytes(b"  /* c */ x", false));
+
+        assert!(cin_starts_with_bytes(b"while (x)", b"while", is_ascii_id));
+        assert!(!cin_starts_with_bytes(b"while_loop", b"while", is_ascii_id));
+        assert!(cin_isif_bytes(b"if (a)", is_ascii_id));
+        assert!(!cin_isif_bytes(b"ifdef", is_ascii_id));
+        assert!(cin_iselse_bytes(b"} /* c */ else {", false, is_ascii_id));
+        assert!(!cin_iselse_bytes(b"} elseif", false, is_ascii_id));
+        assert!(cin_isdo_bytes(b"do {", is_ascii_id));
+        assert!(!cin_isdo_bytes(b"done;", is_ascii_id));
+        assert!(cin_isbreak_bytes(b"break;", is_ascii_id));
+        assert!(!cin_isbreak_bytes(b"breaker;", is_ascii_id));
+
+        assert!(cin_is_cinword_match(b"if (x)", b"if", is_ascii_id));
+        assert!(!cin_is_cinword_match(b"ifdef", b"if", is_ascii_id));
+        assert!(cin_isscopedecl_match(
+            b"public /* ok */ :",
+            b"public",
+            false
+        ));
+        assert!(!cin_isscopedecl_match(b"public::foo", b"public", false));
+    }
+
+    #[test]
+    fn cin_case_default_js_key_and_after_label() {
+        assert!(cin_isdefault_bytes(b"default /* c */ :", false));
+        assert!(!cin_isdefault_bytes(b"default::x", false));
+        assert!(cin_iscase_bytes(
+            b"  case Foo::BAR:",
+            true,
+            false,
+            is_ascii_id
+        ));
+        assert!(cin_iscase_bytes(b"case ':':", true, false, is_ascii_id));
+        assert!(!cin_iscase_bytes(
+            b"case \"str\":",
+            true,
+            false,
+            is_ascii_id
+        ));
+        assert!(cin_iscase_bytes(
+            b"case \"str\":",
+            false,
+            false,
+            is_ascii_id
+        ));
+        assert!(cin_iscase_bytes(b"  default:", true, false, is_ascii_id));
+
+        assert!(cin_has_js_key_bytes(
+            b"  \"foo\" /* c */ : 1",
+            false,
+            is_ascii_id
+        ));
+        assert!(cin_has_js_key_bytes(b"  'bar': 2", false, is_ascii_id));
+        assert!(!cin_has_js_key_bytes(b"  std::vector", false, is_ascii_id));
+        assert!(!cin_has_js_key_bytes(b"  : 1", false, is_ascii_id));
+
+        assert_eq!(
+            after_label_offset(b"lbl:  foo();", false, is_ascii_id),
+            Some(6)
+        );
+        assert_eq!(after_label_offset(b"std::foo();", false, is_ascii_id), None);
+        assert_eq!(
+            after_label_offset(b"lbl:  /* only comment */", false, is_ascii_id),
+            None
+        );
+    }
+
+    #[test]
+    fn cin_cpp_namespace_extern_c_and_compound_init() {
+        assert!(cin_is_cpp_namespace_bytes(
+            b"inline export namespace foo::bar {",
+            false,
+            is_ascii_id
+        ));
+        assert!(cin_is_cpp_namespace_bytes(
+            b"namespace {",
+            false,
+            is_ascii_id
+        ));
+        assert!(!cin_is_cpp_namespace_bytes(
+            b"namespace foo bar {",
+            false,
+            is_ascii_id
+        ));
+        assert!(!cin_is_cpp_namespace_bytes(
+            b"namespace ::foo {",
+            false,
+            is_ascii_id
+        ));
+
+        assert!(cin_is_cpp_extern_c_bytes(
+            b"extern \"C\" {",
+            false,
+            is_ascii_id
+        ));
+        assert!(cin_is_cpp_extern_c_bytes(
+            b"extern \"C++\" {",
+            false,
+            is_ascii_id
+        ));
+        assert!(!cin_is_cpp_extern_c_bytes(
+            b"extern \"C\" \"C\" {",
+            false,
+            is_ascii_id
+        ));
+        assert!(!cin_is_cpp_extern_c_bytes(
+            b"extern int x;",
+            false,
+            is_ascii_id
+        ));
+
+        assert_eq!(
+            cin_skip_comment_and_string_offset(b"\"a\" /* c */ \"b\"x", false),
+            15
+        );
+        assert!(cin_is_compound_init_bytes(
+            b"struct S s = {",
+            false,
+            is_ascii_id
+        ));
+        assert!(cin_is_compound_init_bytes(
+            b"return (struct S) {",
+            false,
+            is_ascii_id
+        ));
+        assert!(cin_is_compound_init_bytes(
+            b"x = &(int) {",
+            false,
+            is_ascii_id
+        ));
+        assert!(!cin_is_compound_init_bytes(
+            b"int x = 42;",
+            false,
+            is_ascii_id
+        ));
+        assert!(!cin_is_compound_init_bytes(b"foo();", false, is_ascii_id));
+    }
+
+    #[test]
+    fn cin_terminated_ends_in_decl_and_paren_scanners() {
+        assert_eq!(
+            cin_isterminated_bytes(b"foo(); // end", false, false, false, is_ascii_id),
+            b';'
+        );
+        assert_eq!(
+            cin_isterminated_bytes(b"x, // comma", false, true, false, is_ascii_id),
+            b','
+        );
+        assert_eq!(
+            cin_isterminated_bytes(b"if (a) {", true, false, false, is_ascii_id),
+            b'{'
+        );
+        assert_eq!(
+            cin_isterminated_bytes(b"} else", false, false, false, is_ascii_id),
+            0
+        );
+        assert_eq!(
+            cin_isterminated_bytes(b"else { foo();", false, false, false, is_ascii_id),
+            0
+        );
+
+        assert_eq!(
+            cin_first_id_col(b"  static struct foo   bar,", false, is_ascii_id),
+            Some(22)
+        );
+        assert_eq!(
+            cin_first_id_col(b"unsigned long   count;", false, is_ascii_id),
+            Some(16)
+        );
+        assert_eq!(cin_first_id_col(b"foo();", false, is_ascii_id), None);
+
+        assert_eq!(cin_get_equal_col(b"char *foo = \"here\";", false), Some(13));
+        assert_eq!(cin_get_equal_col(b"int x /* = 0 */ = 42;", false), Some(18));
+        assert_eq!(cin_get_equal_col(b"int x = // nothing", false), None);
+
+        assert_eq!(
+            cin_is_if_for_while_before_offset_bytes(b"  while (x)", 8, is_ascii_id),
+            Some(2)
+        );
+        assert_eq!(
+            cin_is_if_for_while_before_offset_bytes(b"  if(x)", 4, is_ascii_id),
+            Some(2)
+        );
+        assert_eq!(
+            cin_is_if_for_while_before_offset_bytes(b"  myif (x)", 7, is_ascii_id),
+            None
+        );
+
+        assert!(cin_ends_in_bytes(b"foo(a, /* c */", b",", false));
+        assert!(!cin_ends_in_bytes(b"foo(a, b)", b",", false));
+
+        assert_eq!(cin_skip2pos_offset(b"/* ( */ x", 4, false), 8);
+        assert_eq!(cin_skip2pos_offset(b"foo(x)", 3, false), 3);
+
+        assert_eq!(
+            find_last_paren_offset(b"a(b) + c)", b'(', b')', false),
+            Some(8)
+        );
+        assert_eq!(
+            find_last_paren_offset(b"a(b) /* ) */", b'(', b')', false),
+            None
+        );
+        assert_eq!(find_last_paren_offset(b"a(\")\")", b'(', b')', false), None);
     }
 }

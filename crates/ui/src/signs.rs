@@ -178,12 +178,15 @@ unsafe fn lookup(name: *const u8) -> *mut Definition {
         .cast::<*mut Definition>()
     }
 }
+fn is_wildcard_sign_group(group: &[u8]) -> bool {
+    group == b"*"
+}
 unsafe fn group_get_ns(group: *const u8) -> i64 {
     unsafe {
         if group.is_null() {
             return 0;
         }
-        if CStr::from_ptr(group.cast()).to_bytes() == b"*" {
+        if is_wildcard_sign_group(CStr::from_ptr(group.cast()).to_bytes()) {
             return u32::MAX as i64;
         }
         let key = ApiString {
@@ -215,14 +218,12 @@ unsafe fn sign_get_name(sign: *const SignHighlight) -> *const u8 {
         }
     }
 }
+fn tree_has_signs(tree: &crate::marktree::Tree) -> bool {
+    tree.meta[2].wrapping_add(tree.meta[3]) != 0
+}
 unsafe fn buf_has_signs(buffer: *mut c_void) -> bool {
-    unsafe {
-        let tree = buffer
-            .cast::<u8>()
-            .add(BUFFER_TREE)
-            .cast::<crate::marktree::Tree>();
-        (*tree).meta[2].wrapping_add((*tree).meta[3]) != 0
-    }
+    // SAFETY: Caller passes a valid buffer pointer with an initialized marktree.
+    unsafe { tree_has_signs(&*tree(buffer)) }
 }
 pub(crate) fn sign_cmd_idx_bytes(word: &[u8]) -> i32 {
     [
@@ -262,17 +263,40 @@ unsafe fn describe_sign_text(buffer: *mut u8, text: *const u32) -> usize {
         position
     }
 }
+fn unescape_sign_text_in_place(bytes: &mut [u8]) -> usize {
+    let mut read = 0;
+    let mut write = 0;
+    let len = bytes.len();
+    while read < len {
+        if bytes[read] == b'\\' && read + 1 < len {
+            read += 1;
+        }
+        bytes[write] = bytes[read];
+        write += 1;
+        read += 1;
+    }
+    write
+}
+
+fn finalize_sign_cells(output: &mut [u32; 2], cells: i32) {
+    if cells < 1 {
+        output[0] = 0;
+    } else if cells == 1 {
+        output[1] = u32::from(b' ');
+    }
+}
+
 unsafe fn init_sign_text(definition: *mut Definition, output: *mut u32, text: *mut u8) -> i32 {
     unsafe {
-        let mut end = text.add(garray::string_len(text));
-        let mut s = if definition.is_null() { end } else { text };
-        while s.add(1) < end {
-            if *s == b'\\' {
-                ptr::copy(s.add(1), s, end.offset_from(s) as usize);
-                end = end.sub(1);
-            }
-            s = s.add(1);
-        }
+        let len = garray::string_len(text);
+        let new_len = if definition.is_null() {
+            len
+        } else {
+            let n = unescape_sign_text_in_place(core::slice::from_raw_parts_mut(text, len));
+            *text.add(n) = 0;
+            n
+        };
+        let end = text.add(new_len);
         let arabic = *crate::startup::globals_retired::p_arshape
             .get()
             .cast_const()
@@ -284,7 +308,7 @@ unsafe fn init_sign_text(definition: *mut Definition, output: *mut u32, text: *m
                 .cast::<i32>()
                 == 0;
         let mut cells = 0i32;
-        s = text;
+        let mut s = text;
         while s < end {
             let mut code = 0;
             let mut length = 0;
@@ -330,11 +354,7 @@ unsafe fn init_sign_text(definition: *mut Definition, output: *mut u32, text: *m
             }
             return 0;
         }
-        if cells < 1 {
-            *output = 0;
-        } else if cells == 1 {
-            *output.add(1) = u32::from(b' ');
-        }
+        finalize_sign_cells(&mut *output.cast::<[u32; 2]>(), cells);
         1
     }
 }
@@ -747,12 +767,21 @@ unsafe fn buf_findsign(buffer: *mut c_void, id: i32, group: *const u8) -> i32 {
         .row + 1
     }
 }
+fn compare_sign_rows(a_row: i32, b_row: i32) -> Option<i32> {
+    if a_row == b_row {
+        None
+    } else if a_row > b_row {
+        Some(1)
+    } else {
+        Some(-1)
+    }
+}
 unsafe fn sign_row_cmp(first: *const c_void, second: *const c_void) -> i32 {
     unsafe {
         let a = *first.cast::<crate::marktree::Key>();
         let b = *second.cast::<crate::marktree::Key>();
-        if a.pos.row != b.pos.row {
-            return if a.pos.row > b.pos.row { 1 } else { -1 };
+        if let Some(ord) = compare_sign_rows(a.pos.row, b.pos.row) {
+            return ord;
         }
         let sa = crate::decoration::reovim_decor_find_sign(mark_decor(a));
         let sb = crate::decoration::reovim_decor_find_sign(mark_decor(b));
@@ -1252,7 +1281,10 @@ unsafe fn show_message(
 
 #[cfg(test)]
 mod tests {
-    use super::sign_cmd_idx_bytes;
+    use super::{
+        compare_sign_rows, finalize_sign_cells, is_wildcard_sign_group, sign_cmd_idx_bytes,
+        unescape_sign_text_in_place,
+    };
 
     #[test]
     fn sign_cmd_idx_maps_known_subcommands_and_unknown() {
@@ -1266,5 +1298,49 @@ mod tests {
         assert_eq!(sign_cmd_idx_bytes(b"DEFINE"), 6);
         assert_eq!(sign_cmd_idx_bytes(b"def"), 6);
         assert_eq!(sign_cmd_idx_bytes(b"unknown"), 6);
+    }
+
+    #[test]
+    fn unescape_sign_text_strips_escape_backslashes_and_keeps_trailing() {
+        let mut buf = *b"\\a\\b";
+        let n = unescape_sign_text_in_place(&mut buf);
+        assert_eq!(&buf[..n], b"ab");
+
+        let mut escaped_slash = *b"\\\\";
+        let n = unescape_sign_text_in_place(&mut escaped_slash);
+        assert_eq!(&escaped_slash[..n], b"\\");
+
+        let mut trailing = *b"a\\";
+        let n = unescape_sign_text_in_place(&mut trailing);
+        assert_eq!(&trailing[..n], b"a\\");
+
+        let mut empty = [];
+        assert_eq!(unescape_sign_text_in_place(&mut empty), 0);
+    }
+
+    #[test]
+    fn finalize_sign_cells_pads_single_cell_and_clears_empty() {
+        let mut out = [b'X' as u32, b'Y' as u32];
+        finalize_sign_cells(&mut out, 0);
+        assert_eq!(out[0], 0);
+
+        let mut single = [b'>' as u32, 0];
+        finalize_sign_cells(&mut single, 1);
+        assert_eq!(single, [b'>' as u32, b' ' as u32]);
+
+        let mut double = [b'>' as u32, b'>' as u32];
+        finalize_sign_cells(&mut double, 2);
+        assert_eq!(double, [b'>' as u32, b'>' as u32]);
+    }
+
+    #[test]
+    fn wildcard_group_and_row_comparison() {
+        assert!(is_wildcard_sign_group(b"*"));
+        assert!(!is_wildcard_sign_group(b""));
+        assert!(!is_wildcard_sign_group(b"default"));
+
+        assert_eq!(compare_sign_rows(5, 5), None);
+        assert_eq!(compare_sign_rows(10, 5), Some(1));
+        assert_eq!(compare_sign_rows(2, 5), Some(-1));
     }
 }

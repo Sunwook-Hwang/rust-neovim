@@ -168,8 +168,30 @@ unsafe fn load<T: Copy>(p: *mut c_void, offset: usize) -> T {
 unsafe fn cursor() -> *mut Position {
     unsafe { field(*host::current_win(), retired::W_CURSOR) }
 }
-unsafe fn prefix(p: *const u8, word: &[u8]) -> bool {
-    unsafe { word.iter().enumerate().all(|(i, c)| *p.add(i) == *c) }
+fn parse_retab_indentonly(arg: &[u8]) -> Option<usize> {
+    let rest = arg.strip_prefix(b"-indentonly")?;
+    if !matches!(rest.first(), None | Some(b' ' | b'\t')) {
+        return None;
+    }
+    let ws = rest
+        .iter()
+        .take_while(|&&b| matches!(b, b' ' | b'\t'))
+        .count();
+    Some(b"-indentonly".len() + ws)
+}
+fn inindent_bytes(line: &[u8], col: i32, extra: i32) -> bool {
+    let indent_bytes = line
+        .iter()
+        .take_while(|&&b| matches!(b, b' ' | b'\t'))
+        .count() as i32;
+    indent_bytes >= col.wrapping_add(extra)
+}
+fn lisp_word_matches(line: &[u8], word: &[u8]) -> bool {
+    let word = match word.iter().position(|&b| b == 0) {
+        Some(end) => &word[..end],
+        None => word,
+    };
+    line.starts_with(word) && matches!(line.get(word.len()), None | Some(b' ' | b'\t'))
 }
 fn indent_size_no_ts_bytes(bytes: &[u8], tab: i32) -> i32 {
     let mut col = 0;
@@ -677,20 +699,19 @@ unsafe fn get_breakindent_win(w: *mut c_void, line: *mut u8) -> i32 {
 }
 export!(reovim_get_breakindent_win,get_breakindent_win,(w:*mut c_void,line:*mut u8) -> i32);
 unsafe fn inindent(extra: i32) -> bool {
+    // SAFETY: Caller upholds the enclosing unsafe fn and `curwin`/`curbuf` are initialized.
     unsafe {
         let p = cursor();
-        let mut s = retired::native_edit_line(*host::current_buf(), (*p).line);
-        let mut col = 0;
-        while matches!(*s, b' ' | b'\t') {
-            s = s.add(1);
-            col += 1;
-        }
-        col >= (*p).col.wrapping_add(extra)
+        let s = retired::native_edit_line(*host::current_buf(), (*p).line);
+        let bytes = core::ffi::CStr::from_ptr(s.cast()).to_bytes();
+        inindent_bytes(bytes, (*p).col, extra)
     }
 }
 export!(reovim_inindent,inindent,(extra:i32) -> bool);
 unsafe fn lisp_match(p: *mut u8) -> i32 {
+    // SAFETY: `p` is a valid NUL-terminated line and `curbuf`/options are initialized.
     unsafe {
+        let line_bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
         let local = load::<*mut u8>(*host::current_buf(), retired::B_P_LW);
         let mut word = if *local != 0 {
             local
@@ -705,17 +726,7 @@ unsafe fn lisp_match(p: *mut u8) -> i32 {
                 buf.len(),
                 c",".as_ptr().cast(),
             );
-            let mut matches = true;
-            for (i, c) in buf.iter().enumerate().take(len) {
-                if *c != *p.add(i) {
-                    matches = false;
-                    break;
-                }
-                if *c == 0 {
-                    break;
-                }
-            }
-            if matches && matches!(*p.add(len), 0 | b' ' | b'\t') {
+            if lisp_word_matches(line_bytes, &buf[..len]) {
                 return 1;
             }
         }
@@ -1627,12 +1638,10 @@ unsafe fn ex_retab(ex: *mut c_void, context: *mut c_void) {
         *reovim_state::typed_refs::WindowRef::from_raw_unchecked(*host::current_win())
             .field(reovim_state::typed_refs::win::LIST) = 0;
         let mut p = load::<*mut u8>(ex, retired::EX_ARG);
-        if prefix(p, b"-indentonly") && matches!(*p.add(11), 0 | 32 | 9) {
+        let arg_bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
+        if let Some(advance) = parse_retab_indentonly(arg_bytes) {
             indent_only = true;
-            p = p.add(11);
-            while matches!(*p, b' ' | b'\t') {
-                p = p.add(1);
-            }
+            p = p.add(advance);
         }
         let mut ts_string = p;
         if !retired::entry_tabstop_set(p, &mut new_vts) {
@@ -1941,5 +1950,26 @@ mod tests {
         assert_eq!(parse_briopt_bytes(b"min:-3"), None);
         assert_eq!(parse_briopt_bytes(b"unknown:1"), None);
         assert_eq!(parse_briopt_bytes(b"sbr:1"), None);
+    }
+
+    #[test]
+    fn indent_size_no_ts_inindent_lisp_match_and_retab_arg() {
+        assert_eq!(super::indent_size_no_ts_bytes(b"", 4), 0);
+        assert_eq!(super::indent_size_no_ts_bytes(b"  \t x", 4), 7);
+        assert_eq!(super::indent_size_no_ts_bytes(b"\t\t", 2), 4);
+
+        assert!(super::inindent_bytes(b"  \tfoo", 3, 0));
+        assert!(super::inindent_bytes(b"  \tfoo", 2, 1));
+        assert!(!super::inindent_bytes(b"  \tfoo", 4, 0));
+
+        assert!(super::lisp_word_matches(b"defun foo", b"defun"));
+        assert!(super::lisp_word_matches(b"defun", b"defun"));
+        assert!(!super::lisp_word_matches(b"defunx foo", b"defun"));
+        assert!(super::lisp_word_matches(b"let\t(x)", b"let\0ignored"));
+
+        assert_eq!(super::parse_retab_indentonly(b"-indentonly"), Some(11));
+        assert_eq!(super::parse_retab_indentonly(b"-indentonly  \t4"), Some(14));
+        assert_eq!(super::parse_retab_indentonly(b"-indentonlyx"), None);
+        assert_eq!(super::parse_retab_indentonly(b"4"), None);
     }
 }

@@ -447,6 +447,32 @@ unsafe fn format_line(output: *mut u8, capacity: usize, line: i64) -> i32 {
     let out = unsafe { core::slice::from_raw_parts_mut(output, capacity) };
     format_decimal_slice(line, true, out)
 }
+fn format_number_args(
+    width: i32,
+    number: i32,
+    exponent: i32,
+    abbreviated: bool,
+) -> [crate::value::Value; 4] {
+    [
+        number_value(width as i64),
+        number_value(number as i64),
+        if abbreviated {
+            number_value(exponent as i64)
+        } else {
+            FORMAT_END
+        },
+        FORMAT_END,
+    ]
+}
+
+fn clamp_formatted_len(printed: i32, capacity: usize) -> usize {
+    if printed < 0 {
+        0
+    } else {
+        (printed as usize).min(capacity.saturating_sub(1))
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 unsafe fn format_number(
     output: *mut u8,
@@ -457,27 +483,13 @@ unsafe fn format_number(
     exponent: i32,
     abbreviated: bool,
 ) -> usize {
-    // SAFETY: Caller passes writable `output` of `capacity` bytes and a valid format string.
-    unsafe {
-        // Only the nonnegative numeric status item branch reaches this helper;
-        // its %X argument is within uint32 and does not sign-extend a negative int.
-        let mut args = [
-            number_value(width as i64),
-            number_value(number as i64),
-            if abbreviated {
-                number_value(exponent as i64)
-            } else {
-                FORMAT_END
-            },
-            FORMAT_END,
-        ];
-        let printed = format_values(output, capacity, format, &mut args);
-        if printed < 0 {
-            0
-        } else {
-            (printed as usize).min(capacity.saturating_sub(1))
-        }
-    }
+    // Only the nonnegative numeric status item branch reaches this helper;
+    // its %X argument is within uint32 and does not sign-extend a negative int.
+    let mut args = format_number_args(width, number, exponent, abbreviated);
+    // SAFETY: Caller passes writable `output` of `capacity` bytes and a valid format string;
+    // `args` is properly terminated with `FORMAT_END` for `format_values`.
+    let printed = unsafe { format_values(output, capacity, format, &mut args) };
+    clamp_formatted_len(printed, capacity)
 }
 
 unsafe fn load<T: Copy>(p: *mut c_void, offset: usize) -> T {
@@ -1548,6 +1560,22 @@ fn scan_stl_expression_body(bytes: &[u8], max_len: usize) -> StlExpressionScan {
     }
 }
 
+fn resolve_stl_highlight_slot(minimum: i32) -> i32 {
+    if minimum > 9 { 1 } else { minimum }
+}
+
+fn clamp_stl_min_width(minimum: i32, left: bool) -> i32 {
+    minimum.min(50) * if left { -1 } else { 1 }
+}
+
+fn find_matching_tab_close_minimum(items: &[StatusItem]) -> Option<i32> {
+    items
+        .iter()
+        .rev()
+        .find(|item| item.kind == 8 && item.minimum >= 0)
+        .map(|item| item.minimum)
+}
+
 /// # Safety
 /// Native format, output, item arrays and group/evaluation state remain valid through parsing.
 /// Returns -1 to stop parsing, 0 to continue with the next format token, or 1 to expand an item.
@@ -1582,11 +1610,7 @@ pub unsafe extern "C" fn reovim_stl_item_prefix(
             let item = items.add(*current as usize);
             (*item).kind = 4;
             (*item).start = output;
-            (*item).minimum = if (*prefix).minimum > 9 {
-                1
-            } else {
-                (*prefix).minimum
-            };
+            (*item).minimum = resolve_stl_highlight_slot((*prefix).minimum);
             *format = (*format).add(1);
             *current += 1;
             return 0;
@@ -1594,14 +1618,10 @@ pub unsafe extern "C" fn reovim_stl_item_prefix(
         if matches!(**format, b'T' | b'X') {
             if **format == b'X' {
                 if (*prefix).minimum == 0 {
-                    let mut index = *current - 1;
-                    while index >= 0 {
-                        let item = items.add(index as usize);
-                        if (*item).kind == 8 && (*item).minimum >= 0 {
-                            (*prefix).minimum = (*item).minimum;
-                            break;
-                        }
-                        index -= 1;
+                    let count = (*current).max(0) as usize;
+                    let prior = core::slice::from_raw_parts(items, count);
+                    if let Some(found) = find_matching_tab_close_minimum(prior) {
+                        (*prefix).minimum = found;
                     }
                 } else {
                     (*prefix).minimum = -(*prefix).minimum;
@@ -1644,7 +1664,7 @@ pub unsafe extern "C" fn reovim_stl_item_prefix(
                     crate::value::expression::text::reovim_getdigits_int(format, false, 50);
             }
         }
-        (*prefix).minimum = (*prefix).minimum.min(50) * if left { -1 } else { 1 };
+        (*prefix).minimum = clamp_stl_min_width((*prefix).minimum, left);
         if **format == b'(' {
             *groups.add(*depth as usize) = *current;
             *depth += 1;
@@ -3045,5 +3065,37 @@ mod layout_tests {
                 closed: true,
             }
         );
+    }
+
+    #[test]
+    fn stl_prefix_width_and_highlight_slot_rules() {
+        assert_eq!(resolve_stl_highlight_slot(0), 0);
+        assert_eq!(resolve_stl_highlight_slot(9), 9);
+        assert_eq!(resolve_stl_highlight_slot(10), 1);
+
+        assert_eq!(clamp_stl_min_width(12, false), 12);
+        assert_eq!(clamp_stl_min_width(12, true), -12);
+        assert_eq!(clamp_stl_min_width(100, false), 50);
+        assert_eq!(clamp_stl_min_width(100, true), -50);
+    }
+
+    #[test]
+    fn stl_format_length_clamping_and_tab_close_lookup() {
+        assert_eq!(clamp_formatted_len(-1, 16), 0);
+        assert_eq!(clamp_formatted_len(5, 16), 5);
+        assert_eq!(clamp_formatted_len(20, 16), 15);
+        assert_eq!(clamp_formatted_len(5, 0), 0);
+
+        let mk = |kind: i32, minimum: i32| StatusItem {
+            start: core::ptr::null_mut(),
+            command: core::ptr::null_mut(),
+            minimum,
+            maximum: 0,
+            kind,
+        };
+        let items = [mk(4, 1), mk(8, 3), mk(8, -2), mk(2, 5)];
+        assert_eq!(find_matching_tab_close_minimum(&items), Some(3));
+        assert_eq!(find_matching_tab_close_minimum(&[mk(8, -1)]), None);
+        assert_eq!(find_matching_tab_close_minimum(&[]), None);
     }
 }
