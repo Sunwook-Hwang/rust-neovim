@@ -9,13 +9,6 @@ type U = *const u8;
 type Clock = unsafe extern "C" fn() -> u64;
 type RtpCb = unsafe extern "C" fn(N, *mut *mut u8, B, V) -> B;
 
-macro_rules! c {
-    ($n:ident, ($($t:ty),*) $(-> $r:ty)?) => {
-        const _: unsafe extern "C-unwind" fn($($t),*) $(-> $r)? = crate::upcalls_l4_eval::$n;
-        const _: unsafe extern "C-unwind" fn($($t),*) $(-> $r)? = crate::upcall_exports_l4::$n;
-    };
-}
-
 macro_rules! cf {
     ($n:ident, ($($t:ty),*) $(-> $r:ty)?) => {
         const _: unsafe extern "C-unwind" fn($($t),*) $(-> $r)? = crate::upcalls_l4_eval::$n;
@@ -62,7 +55,6 @@ cf!(reovim_upcall_l4e_compute_cmdrow, ());
 cf!(reovim_upcall_l4e_curbuf_locked, () -> B);
 cf!(reovim_upcall_l4e_cmdline_fuzzy_complete, (U) -> B);
 cf!(reovim_upcall_l4e_uc_clear, (V));
-c!(reovim_upcall_l4e_menu_is_separator, (U) -> B);
 macro_rules! crt {
     ($n:ident, ($($t:ty),*) $(-> $r:ty)?) => {
         const _: unsafe extern "C-unwind" fn($($t),*) $(-> $r)? = crate::upcalls_l4_eval::$n;

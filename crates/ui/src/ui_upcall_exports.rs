@@ -249,14 +249,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l6u_sign_free_all() {
 }
 
 /// # Safety
-/// Reports whether menu entry `name` is a separator.
-#[unsafe(export_name = "reovim_upcall_l6u_menu_is_separator")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l6u_menu_is_separator(name: *const u8) -> bool {
-    // SAFETY: caller guarantees `name` is a valid C string pointer.
-    unsafe { crate::menu::reovim_menu_is_separator(name) }
-}
-
-/// # Safety
 /// Shows the popup menu for the current mouse/editor state.
 #[unsafe(export_name = "reovim_upcall_l6u_menu_show_popupmenu")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l6u_menu_show_popupmenu(

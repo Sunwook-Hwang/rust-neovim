@@ -222,7 +222,6 @@ check_upcall_opt!(
     (crate::value::abi_types::CommandExprAst)
 );
 check_upcall_opt!(reovim_upcall_opt_ret_viml_pexpr_parse, (*mut c_void, i32) -> crate::value::abi_types::CommandExprAst);
-check_upcall_opt!(reovim_upcall_opt_ret_xmalloc, (usize) -> *mut u8);
 check_upcall_opt!(reovim_upcall_opt_set_option_value, (i32, OptionValue, i32) -> *const u8);
 check_upcall_opt!(reovim_upcall_opt_st_free_string_option, (*mut u8));
 check_upcall_opt!(reovim_upcall_opt_st_reovim_free_string_option, (*mut u8));

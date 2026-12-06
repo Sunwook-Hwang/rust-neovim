@@ -1342,6 +1342,12 @@ pub fn parse_decimal_i64(bytes: &[u8]) -> Option<(i64, usize, bool)> {
     Some((val, idx, overflow))
 }
 
+/// Pure Safe Rust predicate for Neovim menu separator names (starts and ends with `'-'`).
+#[inline]
+pub fn menu_is_separator_bytes(name: &[u8]) -> bool {
+    name.starts_with(b"-") && name.ends_with(b"-")
+}
+
 /// Pure Safe Rust signed decimal `i64` parser matching `try_getdigits` semantics.
 /// Skips leading ASCII whitespace, then parses an optional sign and decimal digits.
 /// Returns `(value, bytes_consumed, valid)` where `valid` is `false` on overflow.
@@ -1457,5 +1463,10 @@ mod striequal_tests {
             (7, 20)
         );
         assert_eq!(getdigits_i64_bytes(b"+99!", false, 0), (99, 3));
+
+        assert!(menu_is_separator_bytes(b"-sep-"));
+        assert!(menu_is_separator_bytes(b"-"));
+        assert!(!menu_is_separator_bytes(b"-sep"));
+        assert!(!menu_is_separator_bytes(b""));
     }
 }

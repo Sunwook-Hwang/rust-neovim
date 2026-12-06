@@ -342,7 +342,6 @@ unsafe extern "C-unwind" {
         a0: *mut c_void,
         a1: i32,
     ) -> crate::value::abi_types::CommandExprAst;
-    pub fn reovim_upcall_opt_ret_xmalloc(a0: usize) -> *mut u8;
     pub fn reovim_upcall_opt_set_option_value(
         index: i32,
         value: OptionValue,

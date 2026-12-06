@@ -22,9 +22,7 @@ pub(crate) fn menu_is_menubar_bytes(name: &[u8]) -> bool {
         && !name.starts_with(b"]")
 }
 
-pub(crate) fn menu_is_separator_bytes(name: &[u8]) -> bool {
-    name.starts_with(b"-") && name.ends_with(b"-")
-}
+pub(crate) use reovim_base::text::menu_is_separator_bytes;
 
 pub(crate) fn menu_is_hidden_bytes(name: &[u8]) -> bool {
     name.starts_with(b"]") || (name.starts_with(b"PopUp") && name.len() > 5)

@@ -208,7 +208,9 @@ pub(super) mod host_fns {
         val
     });
     host_forward!(call completion_translate_byte(c: i32) -> *mut u8 => crate::upcalls_l4_eval::reovim_upcall_l4e_t_transchar_byte_buf(*crate::value::window::host::current_buf(), c));
-    host_forward!(menu_separator(name: *const u8) -> bool => crate::upcalls_l4_eval::reovim_upcall_l4e_menu_is_separator);
+    host_forward!(call menu_separator(name: *const u8) -> bool => {
+        reovim_base::text::menu_is_separator_bytes(core::ffi::CStr::from_ptr(name.cast()).to_bytes())
+    });
     host_forward!(completion_is_directory(name: *const u8) -> bool => crate::filesystem::reovim_os_isdir);
     host_forward!(completion_next_command(p: *const u8) -> *mut u8 => crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_find_nextcmd);
     host_forward!(call search_skip_range(cmd: *const u8, ctx: *mut i32) -> *mut u8 => crate::upcalls_l4_eval::reovim_upcall_l4e_ex_range(cmd, ctx, 0));

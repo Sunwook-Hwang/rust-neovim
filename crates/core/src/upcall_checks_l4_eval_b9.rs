@@ -194,7 +194,6 @@ c!(
 c!(reovim_upcall_l4e_e_list2fpos, (*mut Tv, *mut crate::value::mbyte::Position, *mut N, *mut N, B) -> N);
 c!(reovim_upcall_l4e_e_optval_as_tv, (OptionValue, B) -> Tv);
 c!(reovim_upcall_l4e_e_partial_unref, (V));
-c!(reovim_upcall_l4e_e_partial_name, (CV) -> U);
 c!(reovim_upcall_l4e_e_prepare_vimvar, (N, *mut Tv));
 c!(reovim_upcall_l4e_e_restore_vimvar, (N, *const Tv));
 c!(
@@ -205,7 +204,6 @@ c!(reovim_upcall_l4e_e_skip_expr, (*mut *mut u8, V) -> N);
 c!(reovim_upcall_l4e_e_valid_varname, (U) -> B);
 c!(reovim_upcall_l4e_e_call_func_retlist, (CV, N, V) -> V);
 c!(reovim_upcall_l4e_e_call_func_retstr, (CV, N, V) -> V);
-c!(reovim_upcall_l4e_e_call_func, (U, N, *mut Tv, N, *mut Tv, V) -> N);
 #[cfg(feature = "exitfree")]
 #[cfg(feature = "exitfree")]
 c!(reovim_upcall_l4e_e_eval_clear, ());
@@ -230,7 +228,6 @@ c!(reovim_upcall_l4e_e_var_flavour, (U) -> N);
 c!(reovim_upcall_l4e_e_var_set_global, (U, Tv));
 c!(reovim_upcall_l4e_e_set_reg_var, (N));
 c!(reovim_upcall_l4e_e_get_globvar_ht, () -> *mut crate::hashtab::HashTable);
-c!(reovim_upcall_l4e_e_encode_tv2json, (*mut Tv, *mut usize) -> *mut u8);
 c!(reovim_upcall_l4e_e_dump_userfunc_stats, ());
 c!(reovim_upcall_l4e_e_invoke_all_defer, ());
 c!(reovim_upcall_l4e_e_user_add_defer, (*mut u8, N, *mut Tv));

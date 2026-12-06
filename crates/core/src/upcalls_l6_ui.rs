@@ -148,7 +148,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l6u_sign_describe_text(buf: *mut u8, text: *mut u32);
     pub fn reovim_upcall_l6u_sign_get_name(xp: *mut c_void, idx: i32) -> *mut u8;
     pub fn reovim_upcall_l6u_sign_free_all();
-    pub fn reovim_upcall_l6u_menu_is_separator(name: *const u8) -> bool;
     pub fn reovim_upcall_l6u_menu_show_popupmenu(
         state: i32,
         visual_active: bool,
@@ -325,7 +324,6 @@ mod link_test_stubs {
         reovim_upcall_l6u_sign_describe_text(*mut u8, *mut u32);
         reovim_upcall_l6u_sign_get_name(V, N) -> *mut u8;
         reovim_upcall_l6u_sign_free_all();
-        reovim_upcall_l6u_menu_is_separator(U) -> B;
         reovim_upcall_l6u_menu_show_popupmenu(N, B, B, B);
         reovim_upcall_l6u_menu_get_name(V, N) -> *mut u8;
         reovim_upcall_l6u_menu_get_names(V, N) -> *mut u8;

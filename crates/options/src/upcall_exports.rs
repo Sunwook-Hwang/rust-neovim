@@ -325,7 +325,6 @@ upcall_opt!(reovim_upcall_opt_ret_vim_strsize, (a0: *const u8) -> i32, crate::op
 upcall_opt!(reovim_upcall_opt_ret_viml_parser_destroy, (a0: *mut c_void), crate::options::retired::viml_parser_destroy);
 upcall_opt!(reovim_upcall_opt_ret_viml_pexpr_free_ast, (a0: crate::value::abi_types::CommandExprAst), crate::options::retired::viml_pexpr_free_ast);
 upcall_opt!(reovim_upcall_opt_ret_viml_pexpr_parse, (a0: *mut c_void, a1: i32) -> crate::value::abi_types::CommandExprAst, crate::options::retired::viml_pexpr_parse);
-upcall_opt!(reovim_upcall_opt_ret_xmalloc, (a0: usize) -> *mut u8, crate::options::retired::xmalloc);
 upcall_opt_host!(reovim_upcall_opt_set_option_value, (index: i32, value: OptionValue, flags: i32) -> *const u8, crate::options::reovim_set_option_value);
 upcall_opt!(reovim_upcall_opt_st_free_string_option, (value: *mut u8), crate::options::strings::reovim_free_string_option);
 upcall_opt!(reovim_upcall_opt_st_reovim_free_string_option, (value: *mut u8), crate::options::strings::reovim_free_string_option);

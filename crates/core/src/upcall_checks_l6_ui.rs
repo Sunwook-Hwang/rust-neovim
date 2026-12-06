@@ -153,7 +153,6 @@ c!(reovim_upcall_l6u_sign_describe_text, (*mut u8, *mut u32));
 c!(reovim_upcall_l6u_sign_get_name, (*mut c_void, N) -> *mut u8);
 c!(reovim_upcall_l6u_sign_free_all, ());
 
-c!(reovim_upcall_l6u_menu_is_separator, (*const u8) -> B);
 c!(reovim_upcall_l6u_menu_show_popupmenu, (N, B, B, B));
 c!(reovim_upcall_l6u_menu_get_name, (*mut c_void, N) -> *mut u8);
 c!(reovim_upcall_l6u_menu_get_names, (*mut c_void, N) -> *mut u8);

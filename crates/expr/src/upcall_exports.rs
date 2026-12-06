@@ -321,7 +321,6 @@ mod c6b {
     e!(reovim_upcall_l4e_e_list2fpos, (a: *mut Tv, b: *mut crate::value::mbyte::Position, c: *mut N, d: *mut N, e: B) -> N, ee::reovim_list2fpos(a, b.cast(), c, d, e));
     e!(reovim_upcall_l4e_e_optval_as_tv, (a: OptionValue, b: B) -> Tv, ee::reovim_optval_as_tv(a, b));
     e!(reovim_upcall_l4e_e_partial_unref, (a: V), ee::reovim_partial_unref(a.cast()));
-    e!(reovim_upcall_l4e_e_partial_name, (a: CV) -> U, ee::retired::hosts::expression_partial_name(a));
     e!(reovim_upcall_l4e_e_prepare_vimvar, (a: N, b: *mut Tv), ee::reovim_prepare_vimvar(a, b));
     e!(reovim_upcall_l4e_e_restore_vimvar, (a: N, b: *const Tv), ee::reovim_restore_vimvar(a, b));
     e!(reovim_upcall_l4e_e_set_vim_var_list, (a: N, b: *mut crate::value::List), ee::direct::set_vim_var_list(a, b));
@@ -329,7 +328,6 @@ mod c6b {
     e!(reovim_upcall_l4e_e_valid_varname, (a: U) -> B, ee::reovim_valid_varname(a));
     e!(reovim_upcall_l4e_e_call_func_retlist, (a: CV, b: N, c: V) -> V, ee::retired::call_func_retlist(a, b, c));
     e!(reovim_upcall_l4e_e_call_func_retstr, (a: CV, b: N, c: V) -> V, ee::retired::call_func_retstr(a, b, c));
-    e!(reovim_upcall_l4e_e_call_func, (a: U, b: N, c: *mut Tv, d: N, e: *mut Tv, f: V) -> N, crate::value::expression::evaluator::eval_host::call_func(a, b, c, d, e, f.cast()));
     #[cfg(feature = "exitfree")]
     #[cfg(feature = "exitfree")]
     e!(
@@ -362,7 +360,6 @@ mod c6b {
     e!(reovim_upcall_l4e_e_var_set_global, (a: U, b: Tv), ep2::direct::var_set_global(a, b));
     e!(reovim_upcall_l4e_e_set_reg_var, (a: N), ep2::direct::set_reg_var(a));
     e!(reovim_upcall_l4e_e_get_globvar_ht, () -> *mut crate::hashtab::HashTable, ev::get_globvar_ht());
-    e!(reovim_upcall_l4e_e_encode_tv2json, (a: *mut Tv, b: *mut usize) -> *mut u8, ep2::encoding::retired::retired_encode_tv2json(a, b));
     e!(
         reovim_upcall_l4e_e_dump_userfunc_stats,
         (),

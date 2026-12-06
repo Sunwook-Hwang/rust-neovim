@@ -74,7 +74,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_leave_cleanup(a: V);
     pub fn reovim_upcall_l4e_put_eol(a: V) -> N;
     pub fn reovim_upcall_l4e_put_line(a: V, b: U) -> N;
-    pub fn reovim_upcall_l4e_menu_is_separator(a: U) -> B;
     pub fn reovim_upcall_l4e_prof_child_enter(a: *mut u64);
     pub fn reovim_upcall_l4e_prof_child_exit(a: *mut u64);
     pub fn reovim_upcall_l4e_time_msg(a: U, b: *const u64);
@@ -353,7 +352,6 @@ unsafe extern "C-unwind" {
     ) -> N;
     pub fn reovim_upcall_l4e_e_optval_as_tv(a: OptionValue, b: B) -> Tv;
     pub fn reovim_upcall_l4e_e_partial_unref(a: V);
-    pub fn reovim_upcall_l4e_e_partial_name(a: CV) -> U;
     pub fn reovim_upcall_l4e_e_prepare_vimvar(a: N, b: *mut Tv);
     pub fn reovim_upcall_l4e_e_restore_vimvar(a: N, b: *const Tv);
     pub fn reovim_upcall_l4e_e_set_vim_var_list(a: N, b: *mut crate::value::List);
@@ -361,7 +359,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_e_valid_varname(a: U) -> B;
     pub fn reovim_upcall_l4e_e_call_func_retlist(a: CV, b: N, c: V) -> V;
     pub fn reovim_upcall_l4e_e_call_func_retstr(a: CV, b: N, c: V) -> V;
-    pub fn reovim_upcall_l4e_e_call_func(a: U, b: N, c: *mut Tv, d: N, e: *mut Tv, f: V) -> N;
     #[cfg(feature = "exitfree")]
     #[cfg(feature = "exitfree")]
     pub fn reovim_upcall_l4e_e_eval_clear();
@@ -386,7 +383,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_e_var_set_global(a: U, b: Tv);
     pub fn reovim_upcall_l4e_e_set_reg_var(a: N);
     pub fn reovim_upcall_l4e_e_get_globvar_ht() -> *mut crate::hashtab::HashTable;
-    pub fn reovim_upcall_l4e_e_encode_tv2json(a: *mut Tv, b: *mut usize) -> *mut u8;
     pub fn reovim_upcall_l4e_e_dump_userfunc_stats();
     pub fn reovim_upcall_l4e_e_invoke_all_defer();
     pub fn reovim_upcall_l4e_e_user_add_defer(a: *mut u8, b: N, c: *mut Tv);
