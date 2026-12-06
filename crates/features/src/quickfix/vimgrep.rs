@@ -64,9 +64,7 @@ unsafe fn vgr_error(code: i32, value: *const u8) {
         }
     }
 }
-unsafe fn field<T>(p: *mut c_void, n: usize) -> *mut T {
-    unsafe { p.cast::<u8>().add(n).cast() }
-}
+use crate::options::field;
 fn name(id: i32) -> *mut u8 {
     let names = [
         c"vimgrep",

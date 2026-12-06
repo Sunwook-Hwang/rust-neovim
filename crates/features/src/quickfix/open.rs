@@ -10,9 +10,7 @@ use crate::{
 use core::{ffi::c_void, ptr};
 const OPTION_IDS: [i32; 4] = [297, 29, 27, 109];
 const USE_LAST: u32 = 32;
-unsafe fn field<T>(p: *mut c_void, o: usize) -> *mut T {
-    unsafe { p.cast::<u8>().add(o).cast() }
-}
+use crate::options::field;
 pub(super) unsafe fn is_type(b: *mut c_void, t: i32) -> bool {
     unsafe { reovim_buffer_type(b, t) }
 }

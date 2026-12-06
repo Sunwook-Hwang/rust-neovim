@@ -47,7 +47,7 @@ impl Reason {
         }
     }
 }
-pub(super) unsafe extern "C-unwind" fn check(focus: i32) -> i32 {
+pub unsafe extern "C-unwind" fn check(focus: i32) -> i32 {
     unsafe {
         if *retired::no_check_timestamps_ptr() > 0 {
             return 0;
@@ -176,7 +176,7 @@ unsafe fn warning(b: *mut c_void, id: i32, help: Option<i32>, can_reload: bool) 
         (reload, error)
     }
 }
-pub(super) unsafe extern "C-unwind" fn buffer(b: *mut c_void) -> i32 {
+pub unsafe extern "C-unwind" fn buffer(b: *mut c_void) -> i32 {
     unsafe {
         let orig_size_off = crate::value::window::READ_MTIME_NS + 8;
         let orig_mode_off = retired::orig_mode_offset();

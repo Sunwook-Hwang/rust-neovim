@@ -84,7 +84,7 @@ fn sanitize_cmd_output_nul(buf: &mut [u8], len: usize) {
     buf[len] = 0;
 }
 
-unsafe extern "C" fn reovim_os_call_shell(cmd: *mut u8, flags: i32, extra: *mut u8) -> i32 {
+pub unsafe extern "C" fn reovim_os_call_shell(cmd: *mut u8, flags: i32, extra: *mut u8) -> i32 {
     // SAFETY: Global editor state and optional C strings `cmd`/`extra` satisfy Neovim's shell call contract.
     unsafe {
         let previous = *crate::startup::globals_retired::State
@@ -277,33 +277,10 @@ pub unsafe extern "C" fn reovim_get_cmd_output(
     }
 }
 
-/// # Safety
-/// Retains Neovim's `os_call_shell` C entry point contract.
-pub unsafe extern "C" fn entry_os_call_shell(cmd: *mut u8, opts: i32, extra_args: *mut u8) -> i32 {
-    unsafe { reovim_os_call_shell(cmd, opts, extra_args) }
-}
-
-/// # Safety
-/// Retains Neovim's `call_shell` C entry point contract.
-pub unsafe extern "C" fn entry_call_shell(
-    cmd: *mut u8,
-    opts: i32,
-    extra_shell_arg: *mut u8,
-) -> i32 {
-    unsafe { reovim_call_shell(cmd, opts, extra_shell_arg) }
-}
-
-/// # Safety
-/// Retains Neovim's `get_cmd_output` C entry point contract.
-pub unsafe extern "C" fn entry_get_cmd_output(
-    cmd: *mut u8,
-    infile: *mut u8,
-    flags: i32,
-    ret_len: *mut usize,
-) -> *mut u8 {
-    // SAFETY: Caller satisfies Neovim's `get_cmd_output` C entry point contract.
-    unsafe { reovim_get_cmd_output(cmd, infile, flags, ret_len) }
-}
+pub use self::{
+    reovim_call_shell as entry_call_shell, reovim_get_cmd_output as entry_get_cmd_output,
+    reovim_os_call_shell as entry_os_call_shell,
+};
 
 #[cfg(test)]
 mod tests {

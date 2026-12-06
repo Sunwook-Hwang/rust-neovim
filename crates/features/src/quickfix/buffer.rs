@@ -1,13 +1,11 @@
 //! Buffer replacement/append and window state preserve live autocmd boundaries.
 use super::{Entry, List, Stack, properties, render, retired, window_state};
+use crate::options::field;
 use crate::{
     storage::memline::Lines,
     value::{ListItem, abi_types::AutoCommandSave, mbyte::Position},
 };
 use core::{ffi::c_void, mem::MaybeUninit, ptr};
-unsafe fn field<T>(p: *mut c_void, offset: usize) -> *mut T {
-    unsafe { p.cast::<u8>().add(offset).cast() }
-}
 unsafe fn lines(b: *mut c_void) -> *mut Lines {
     unsafe { field(b, crate::storage::memline::LINES_OFFSET) }
 }

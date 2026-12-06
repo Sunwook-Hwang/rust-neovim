@@ -26,9 +26,7 @@ unsafe fn jump_error(code: i32) {
         crate::message::emsg(msg.as_ptr().cast());
     }
 }
-unsafe fn field<T>(p: *mut c_void, n: usize) -> *mut T {
-    unsafe { p.cast::<u8>().add(n).cast() }
-}
+use crate::options::field;
 unsafe fn current(s: *mut Stack) -> *mut List {
     unsafe { (*s).lists.add((*s).current as usize) }
 }

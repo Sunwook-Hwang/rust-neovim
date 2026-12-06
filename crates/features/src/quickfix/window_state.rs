@@ -1,10 +1,8 @@
 //! Window/history lookup and entry line adjustment reuse canonical Quickfix owners.
 use super::{Stack, lifecycle, properties, retired};
+use crate::options::field;
 use crate::value::window;
 use core::{ffi::c_void, ptr};
-unsafe fn field<T>(p: *mut c_void, n: usize) -> *mut T {
-    unsafe { p.cast::<u8>().add(n).cast() }
-}
 unsafe fn sync_parent(w: *mut c_void) {
     unsafe {
         let p = properties::reovim_qf_find_file_window(*field(w, crate::quickfix::OFF_WIN_LL_REF));

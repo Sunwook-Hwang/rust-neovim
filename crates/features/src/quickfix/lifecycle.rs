@@ -1,10 +1,8 @@
 //! Quickfix public mutation, window references and GC roots share Native lifetimes.
 use super::{Stack, properties, retired, setters};
+use crate::options::field;
 use crate::value::{Callback, Dict, List as Values, Value};
 use core::{ffi::c_void, ptr};
-unsafe fn field<T>(p: *mut c_void, n: usize) -> *mut T {
-    unsafe { p.cast::<u8>().add(n).cast() }
-}
 unsafe fn location(w: *mut c_void) -> *mut Stack {
     unsafe {
         if properties::ll_window(w) {

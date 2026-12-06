@@ -6,9 +6,7 @@ use core::{ffi::c_void, ptr};
 const IDS: [i32; 6] = [274, 248, 172, 239, 173, 240];
 const LOCAL_GREP: usize = 10808;
 const LOCAL_GREPFORMAT: usize = 10800;
-unsafe fn field<T>(p: *mut c_void, n: usize) -> *mut T {
-    unsafe { p.cast::<u8>().add(n).cast() }
-}
+use crate::options::field;
 fn name(cmd: i32) -> *mut u8 {
     let names = [
         c"make",

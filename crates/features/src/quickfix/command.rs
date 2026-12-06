@@ -41,9 +41,7 @@ unsafe fn command_error(code: i32, p: *const u8) {
 unsafe fn current_list(s: *mut Stack) -> *mut List {
     unsafe { (*s).lists.add((*s).current as usize) }
 }
-unsafe fn field<T>(p: *mut c_void, offset: usize) -> *mut T {
-    unsafe { p.cast::<u8>().add(offset).cast() }
-}
+use crate::options::field;
 unsafe fn stack(e: *const Exarg, print: bool) -> *mut Stack {
     unsafe {
         let mut s = *super::global();

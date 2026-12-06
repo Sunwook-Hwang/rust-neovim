@@ -1072,9 +1072,7 @@ pub unsafe extern "C" fn reovim_decor_type_flags(decor: InlineDecoration) -> u16
         flags
     }
 }
-unsafe fn field<T>(p: *mut c_void, offset: usize) -> *mut T {
-    unsafe { p.cast::<u8>().add(offset).cast() }
-}
+use crate::options::field;
 fn inline_sign(item: InlineHighlight) -> SignHighlight {
     debug_assert_eq!(item.flags & 1, 0);
     SignHighlight {

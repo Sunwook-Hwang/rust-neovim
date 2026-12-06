@@ -175,9 +175,7 @@ fn entry(attrs: HlAttrs, kind: i32, id1: i32, id2: i32) -> Entry {
 unsafe fn read_entry(id: i32) -> Entry {
     unsafe { *(*self::entries()).keys.cast::<Entry>().add(id as usize) }
 }
-unsafe fn field<T>(w: *mut c_void, off: usize) -> *mut T {
-    unsafe { w.cast::<u8>().add(off).cast() }
-}
+use crate::options::field;
 unsafe fn clear_map(map: *mut Map) {
     unsafe {
         maps::reovim_mh_clear(ptr::addr_of_mut!((*map).set.hash));

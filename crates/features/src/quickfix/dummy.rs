@@ -14,9 +14,7 @@ use crate::{
 use core::{ffi::c_void, mem, ptr};
 pub(super) const FLAGS: [i32; 6] = [128, 16, 5, 17, 4, 2];
 pub(super) const IDS: [i32; 2] = [61, 225];
-unsafe fn field<T>(p: *mut c_void, n: usize) -> *mut T {
-    unsafe { p.cast::<u8>().add(n).cast() }
-}
+use crate::options::field;
 unsafe fn restore(start: *mut u8) {
     unsafe {
         let now = crate::allocation::xmalloc(4096usize).cast();

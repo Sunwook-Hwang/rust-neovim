@@ -7,9 +7,7 @@ use crate::{
 use core::{ffi::c_void, ptr};
 pub(super) const BUFFER_NAME: usize = 176;
 const PATH_FLAGS: u32 = 1;
-unsafe fn field<T>(p: *mut c_void, offset: usize) -> *mut T {
-    unsafe { p.cast::<u8>().add(offset).cast() }
-}
+use crate::options::field;
 unsafe fn get() -> *mut GArray {
     unsafe {
         let array = retired::qfga.get().cast::<GArray>();

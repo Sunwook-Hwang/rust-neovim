@@ -9,9 +9,7 @@ use crate::{
 };
 use core::{ffi::c_void, ptr};
 const FALLBACK: [i32; 3] = [5, 12, 58];
-unsafe fn field<T>(p: *mut c_void, n: usize) -> *mut T {
-    unsafe { p.cast::<u8>().add(n).cast() }
-}
+use crate::options::field;
 unsafe fn append(a: *mut GArray, c: u8) {
     unsafe {
         garray::grow(a, 1);

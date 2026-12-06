@@ -14,9 +14,7 @@ use core::{
 const IDS: [i32; 2] = [178, 241];
 const FLAGS: [i32; 2] = [34, 3];
 const CPO_OPTION: i32 = 61;
-unsafe fn field<T>(p: *mut c_void, n: usize) -> *mut T {
-    unsafe { p.cast::<u8>().add(n).cast() }
-}
+use crate::options::field;
 unsafe fn location(new: *mut bool) -> *mut Stack {
     unsafe {
         let p = if open::is_type(

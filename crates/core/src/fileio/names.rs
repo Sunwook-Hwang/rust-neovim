@@ -124,7 +124,7 @@ pub(super) unsafe extern "C-unwind" fn shorten_all(force: i32, dir: *mut u8) {
     }
 }
 
-pub(super) unsafe extern "C" fn modname(
+pub unsafe extern "C" fn modname(
     name: *const u8,
     extension: *const u8,
     mut prepend: bool,

@@ -32,9 +32,7 @@ const INVALIDATE: u16 = 1 << 5;
 const DECOR_EXT: u16 = 1 << 7;
 const DECOR_MASK: u16 = 0x1f80;
 const EXTERNAL_MASK: u16 = DECOR_MASK | NO_UNDO | INVALIDATE | INVALID | (1 << 13);
-unsafe fn field<T>(b: *mut c_void, offset: usize) -> *mut T {
-    unsafe { b.cast::<u8>().add(offset).cast() }
-}
+use crate::options::field;
 unsafe fn tree(b: *mut c_void) -> *mut Tree {
     unsafe { field(b, decoration::Decorations.buf_marktree()) }
 }

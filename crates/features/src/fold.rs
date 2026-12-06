@@ -110,9 +110,7 @@ pub mod host {
 const OPEN: i8 = 0;
 const LEVEL: i8 = 2;
 const NONE: i32 = -1;
-unsafe fn field<T>(window: *mut c_void, offset: usize) -> *mut T {
-    unsafe { window.byte_add(offset).cast() }
-}
+use crate::options::field;
 unsafe fn init(array: *mut GArray, itemsize: i32, growsize: i32) {
     unsafe {
         array.write(GArray {

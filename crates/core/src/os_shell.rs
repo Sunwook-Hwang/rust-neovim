@@ -21,32 +21,11 @@ pub unsafe fn utfc_ptr2len(p: *const u8) -> i32 {
     }
 }
 
-pub unsafe extern "C" fn reovim_call_shell(cmd: *mut u8, flags: i32, extra: *mut u8) -> i32 {
-    unsafe { crate::upcalls_l4_display::reovim_upcall_l4d_os_call_shell(cmd, flags, extra) }
-}
+pub use crate::upcalls_l4_display::reovim_upcall_l4d_os_call_shell as reovim_call_shell;
 
 #[cfg(not(windows))]
-pub(crate) unsafe fn reovim_get_cmd_output(
-    cmd: *mut u8,
-    infile: *mut u8,
-    flags: i32,
-    ret_len: *mut usize,
-) -> *mut u8 {
-    unsafe {
-        crate::upcalls_l4_display::reovim_upcall_l2_path_get_cmd_output(cmd, infile, flags, ret_len)
-    }
-}
+pub(crate) use crate::upcalls_l4_display::reovim_upcall_l2_path_get_cmd_output as reovim_get_cmd_output;
 
 pub mod process {
-    pub unsafe extern "C" fn entry_os_system(
-        argv: *mut *mut u8,
-        input: *const u8,
-        len: usize,
-        output: *mut *mut u8,
-        nread: *mut usize,
-    ) -> i32 {
-        unsafe {
-            crate::upcalls_l4_display::reovim_upcall_l4d_os_system(argv, input, len, output, nread)
-        }
-    }
+    pub use crate::upcalls_l4_display::reovim_upcall_l4d_os_system as entry_os_system;
 }

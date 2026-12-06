@@ -1,5 +1,5 @@
 //! Direct C entry points and globals (`vim_tempdir_dp`) for retired `fileio.c`.
-use super::{encoding, names, patterns, read, reload, stdio, timestamps};
+use super::{encoding, names, patterns, read, reload, stdio};
 use crate::{
     allocation::{reovim_xfree, reovim_xstrdup},
     filesystem::{
@@ -579,7 +579,7 @@ fn rename_temp_candidate(from: &[u8], suffix_idx: u8) -> Vec<u8> {
     tmp
 }
 
-unsafe fn remove_recursive(name: *const u8) -> i32 {
+pub unsafe extern "C-unwind" fn remove_recursive(name: *const u8) -> i32 {
     // SAFETY: Caller passes a valid NUL-terminated path pointer.
     unsafe {
         let mut st = MaybeUninit::<Stat>::zeroed();
@@ -616,10 +616,7 @@ unsafe fn remove_recursive(name: *const u8) -> i32 {
     }
 }
 
-pub unsafe extern "C-unwind" fn c_buf_check_timestamp(buf: *mut c_void) -> i32 {
-    // SAFETY: Caller passes a valid buffer pointer.
-    unsafe { timestamps::buffer(buf) }
-}
+pub use super::timestamps::buffer as c_buf_check_timestamp;
 pub unsafe extern "C-unwind" fn c_buf_reload(
     buf: *mut c_void,
     orig_mode: i32,
@@ -663,14 +660,8 @@ pub unsafe extern "C" fn c_buf_store_file_info(buf: *mut c_void, file_info: *con
     // SAFETY: Caller passes valid non-null `buf` and `file_info` pointers.
     unsafe { buf_store_file_info_ref(BufferRef::from_raw_unchecked(buf), &*file_info) }
 }
-pub unsafe extern "C-unwind" fn c_check_timestamps(focus: i32) -> i32 {
-    // SAFETY: Global editor state is initialized.
-    unsafe { timestamps::check(focus) }
-}
-pub unsafe extern "C-unwind" fn c_delete_recursive(name: *const u8) -> i32 {
-    // SAFETY: Caller passes a valid NUL-terminated path pointer.
-    unsafe { remove_recursive(name) }
-}
+pub use super::timestamps::check as c_check_timestamps;
+pub use remove_recursive as c_delete_recursive;
 pub unsafe extern "C-unwind" fn c_file_pat_to_reg_pat(
     pat: *const u8,
     pat_end: *const u8,
@@ -681,10 +672,7 @@ pub unsafe extern "C-unwind" fn c_file_pat_to_reg_pat(
     unsafe { patterns::translate(pat, pat_end, allow_dirs, no_bslash) }
 }
 
-pub unsafe extern "C" fn c_modname(fname: *const u8, ext: *const u8, prepend_dot: bool) -> *mut u8 {
-    // SAFETY: Caller passes valid NUL-terminated extension and nullable filename pointer.
-    unsafe { names::modname(fname, ext, prepend_dot) }
-}
+pub use super::names::modname as c_modname;
 unsafe fn prep_exarg_ref(eap: *mut Exarg, buf: BufferRef) {
     let ptr = buf.as_ptr().cast_const();
     // SAFETY: `buf` is a live `buf_T` and `eap` is a valid writable `Exarg`.
@@ -920,10 +908,7 @@ pub unsafe extern "C" fn c_vim_rename(from: *const u8, to: *const u8) -> i32 {
         0
     }
 }
-pub unsafe extern "C-unwind" fn c_vim_tempname() -> *mut u8 {
-    // SAFETY: Called on the editor main thread with initialized temp directory state.
-    unsafe { crate::filesystem::tempdir::tempname() }
-}
+pub use crate::filesystem::tempdir::tempname as c_vim_tempname;
 pub unsafe extern "C" fn c_write_eintr(fd: i32, buf: *const c_void, bufsize: usize) -> isize {
     // SAFETY: Caller passes a readable `buf` of at least `bufsize` bytes.
     unsafe {
