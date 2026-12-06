@@ -27,50 +27,65 @@ pub(crate) fn error_buffer() -> *mut u8 {
 pub(crate) fn error_capacity() -> usize {
     super::ex_docmd_retired::MSG_BUF_LEN
 }
+pub(crate) fn format_single_string_into(
+    out: &mut [u8],
+    format: &[u8],
+    arg: Option<&[u8]>,
+) -> usize {
+    if out.is_empty() {
+        return 0;
+    }
+    let max_len = out.len() - 1;
+    let mut written = 0usize;
+    let mut i = 0usize;
+    let mut inserted = false;
+    while i < format.len() && written < max_len {
+        if format[i] == b'%' && i + 1 < format.len() {
+            match format[i + 1] {
+                b'%' => {
+                    out[written] = b'%';
+                    written += 1;
+                    i += 2;
+                    continue;
+                }
+                b's' if !inserted => {
+                    inserted = true;
+                    i += 2;
+                    let replacement = arg.unwrap_or(b"(null)");
+                    let copy_len = replacement.len().min(max_len - written);
+                    out[written..written + copy_len].copy_from_slice(&replacement[..copy_len]);
+                    written += copy_len;
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        out[written] = format[i];
+        written += 1;
+        i += 1;
+    }
+    out[written] = 0;
+    written
+}
 pub(super) unsafe fn format_single_string(
     out: *mut u8,
     capacity: usize,
     format: *const u8,
     arg: *const u8,
 ) {
+    if capacity == 0 {
+        return;
+    }
+    // SAFETY: Caller provides writable `out[..capacity]`, NUL-terminated `format`, and optional NUL-terminated `arg`.
     unsafe {
-        if capacity == 0 {
-            return;
-        }
-        let max_len = capacity - 1;
-        let mut written = 0usize;
-        let mut fmt = format;
-        let mut inserted = false;
-        while *fmt != 0 && written < max_len {
-            if *fmt == b'%' {
-                let next = *fmt.add(1);
-                if next == b'%' {
-                    *out.add(written) = b'%';
-                    written += 1;
-                    fmt = fmt.add(2);
-                    continue;
-                }
-                if next == b's' && !inserted {
-                    inserted = true;
-                    fmt = fmt.add(2);
-                    let mut s = if arg.is_null() {
-                        c"(null)".as_ptr().cast::<u8>()
-                    } else {
-                        arg
-                    };
-                    while *s != 0 && written < max_len {
-                        *out.add(written) = *s;
-                        written += 1;
-                        s = s.add(1);
-                    }
-                    continue;
-                }
-            }
-            *out.add(written) = *fmt;
-            written += 1;
-            fmt = fmt.add(1);
-        }
-        *out.add(written) = 0;
+        let out_slice = core::slice::from_raw_parts_mut(out, capacity);
+        let fmt_bytes = core::ffi::CStr::from_ptr(format.cast()).to_bytes();
+        let arg_bytes = if arg.is_null() {
+            None
+        } else {
+            Some(core::ffi::CStr::from_ptr(arg.cast()).to_bytes())
+        };
+        format_single_string_into(out_slice, fmt_bytes, arg_bytes);
     }
 }
 /// # Safety
@@ -165,3 +180,27 @@ pub unsafe extern "C-unwind" fn reovim_ex_preserve(_e: *mut Exarg) {
 }
 
 pub use reovim_do_cmdline_cmd as do_cmdline_cmd;
+
+#[cfg(test)]
+mod tests {
+    use super::format_single_string_into;
+
+    #[test]
+    fn format_single_string_into_handles_percent_null_and_truncation() {
+        let mut buf = [0xAAu8; 32];
+        let n = format_single_string_into(&mut buf, b"E1: %s (100%%) %s", Some(b"foo"));
+        assert_eq!(&buf[..n], b"E1: foo (100%) %s");
+        assert_eq!(buf[n], 0);
+
+        let n_null = format_single_string_into(&mut buf, b"val=%s", None);
+        assert_eq!(&buf[..n_null], b"val=(null)");
+        assert_eq!(buf[n_null], 0);
+
+        let mut small = [0xAAu8; 6];
+        let n_trunc = format_single_string_into(&mut small, b"ab%scd", Some(b"12345"));
+        assert_eq!(&small[..n_trunc], b"ab123");
+        assert_eq!(small[n_trunc], 0);
+
+        assert_eq!(format_single_string_into(&mut [], b"%s", Some(b"x")), 0);
+    }
+}

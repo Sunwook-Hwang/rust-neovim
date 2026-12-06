@@ -58,22 +58,56 @@ unsafe fn set_shortmess(text: *const u8) {
     }
 }
 
-unsafe fn format_preview_line(out: *mut u8, size: usize, width: i32, number: i32, line: *const u8) {
-    unsafe {
-        if size == 0 {
-            return;
-        }
-        let mut buf = Vec::with_capacity(size);
+struct BoundedSliceWriter<'a> {
+    buf: &'a mut [u8],
+    len: usize,
+}
+
+impl<'a> BoundedSliceWriter<'a> {
+    fn new(buf: &'a mut [u8]) -> Self {
+        Self { buf, len: 0 }
+    }
+
+    fn push_bytes(&mut self, bytes: &[u8]) {
+        let avail = self.buf.len().saturating_sub(self.len);
+        let n = bytes.len().min(avail);
+        self.buf[self.len..self.len + n].copy_from_slice(&bytes[..n]);
+        self.len += n;
+    }
+}
+
+impl core::fmt::Write for BoundedSliceWriter<'_> {
+    fn write_str(&mut self, s: &str) -> core::fmt::Result {
+        self.push_bytes(s.as_bytes());
+        Ok(())
+    }
+}
+
+fn format_preview_line_into(out: &mut [u8], width: i32, number: i32, line: &[u8]) -> usize {
+    if out.is_empty() {
+        return 0;
+    }
+    let max_len = out.len() - 1;
+    let written = {
+        let mut writer = BoundedSliceWriter::new(&mut out[..max_len]);
         let w = width.max(0) as usize;
-        let _ = std::io::Write::write_fmt(&mut buf, format_args!("|{number:>w$}| "));
-        let mut p = line;
-        while *p != 0 && buf.len() + 1 < size {
-            buf.push(*p);
-            p = p.add(1);
-        }
-        let n = buf.len().min(size - 1);
-        ptr::copy_nonoverlapping(buf.as_ptr(), out, n);
-        *out.add(n) = 0;
+        let _ = core::fmt::Write::write_fmt(&mut writer, format_args!("|{number:>w$}| "));
+        writer.push_bytes(line);
+        writer.len
+    };
+    out[written] = 0;
+    written
+}
+
+unsafe fn format_preview_line(out: *mut u8, size: usize, width: i32, number: i32, line: *const u8) {
+    if size == 0 {
+        return;
+    }
+    // SAFETY: Caller provides writable `out[..size]` and NUL-terminated `line`.
+    unsafe {
+        let out_slice = core::slice::from_raw_parts_mut(out, size);
+        let line_bytes = core::ffi::CStr::from_ptr(line.cast()).to_bytes();
+        format_preview_line_into(out_slice, width, number, line_bytes);
     }
 }
 
@@ -212,5 +246,25 @@ pub(crate) unsafe extern "C-unwind" fn reovim_show_sub(
         set_shortmess(saved);
         reovim_xfree(saved.cast());
         if preview { 2 } else { 1 }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::format_preview_line_into;
+
+    #[test]
+    fn format_preview_line_into_formats_and_truncates_without_alloc() {
+        let mut buf = [0xFFu8; 32];
+        let n = format_preview_line_into(&mut buf, 4, 12, b"hello world");
+        assert_eq!(&buf[..n], b"|  12| hello world");
+        assert_eq!(buf[n], 0);
+
+        let mut tiny = [0xFFu8; 10];
+        let n_tiny = format_preview_line_into(&mut tiny, 3, 7, b"abcdef");
+        assert_eq!(&tiny[..n_tiny], b"|  7| abc");
+        assert_eq!(tiny[n_tiny], 0);
+
+        assert_eq!(format_preview_line_into(&mut [], 3, 1, b"x"), 0);
     }
 }

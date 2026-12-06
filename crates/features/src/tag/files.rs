@@ -15,24 +15,25 @@ const PATH_FLAGS: u32 = 1;
 const PATH_FLAGS: u32 = 6;
 pub(super) const BUFFER_HELP: usize = 11170;
 pub(super) const MAX_PATH: usize = 4096;
+fn adjust_slashes_bytes(path: &mut [u8], normal: u8) {
+    if path.len() > 2 && path[0] == b'`' && path[path.len() - 1] == b'`' {
+        return;
+    }
+    let opposite = if normal == b'/' { b'\\' } else { b'/' };
+    for b in path {
+        if *b == opposite {
+            *b = normal;
+        }
+    }
+}
 pub(super) unsafe fn adjust_slashes(path: *mut u8) {
     unsafe {
         if crate::paths::reovim_path_with_url(path) != 0 {
             return;
         }
         let len = crate::text::length(path);
-        if *path == b'`' && len > 2 && *path.add(len - 1) == b'`' {
-            return;
-        }
-        let normal = crate::paths::native::separator_byte();
-        let opposite = if normal == b'/' { b'\\' } else { b'/' };
-        let mut p = path;
-        while *p != 0 {
-            if *p == opposite {
-                *p = normal;
-            }
-            p = p.add(1);
-        }
+        let slice = core::slice::from_raw_parts_mut(path, len);
+        adjust_slashes_bytes(slice, crate::paths::native::separator_byte());
     }
 }
 #[inline]
@@ -138,5 +139,25 @@ pub(crate) unsafe fn reovim_tag_free_name(name: *mut NameState) {
         crate::paths::file_search::vim_findfile_cleanup((*name).context.cast());
         (*name).context = ptr::null_mut();
         crate::garray::reovim_ga_clear_strings(super::retired::tag_fnames.get());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::adjust_slashes_bytes;
+
+    #[test]
+    fn adjust_slashes_bytes_normalizes_separators_and_preserves_backticks() {
+        let mut unix_path = *b"a\\b\\c/d";
+        adjust_slashes_bytes(&mut unix_path, b'/');
+        assert_eq!(&unix_path, b"a/b/c/d");
+
+        let mut win_path = *b"a/b\\c/d";
+        adjust_slashes_bytes(&mut win_path, b'\\');
+        assert_eq!(&win_path, b"a\\b\\c\\d");
+
+        let mut backtick = *b"`a\\b`";
+        adjust_slashes_bytes(&mut backtick, b'/');
+        assert_eq!(&backtick, b"`a\\b`");
     }
 }

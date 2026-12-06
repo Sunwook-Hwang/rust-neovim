@@ -8,7 +8,6 @@ use reovim_base::allocation::{reovim_xfree, reovim_xmalloc, reovim_xmemdupz};
 use reovim_base::garray::{GArray, grow};
 use reovim_base::grapheme::{Break, reovim_cluster_len};
 use reovim_base::text::length;
-use reovim_base::text_unicode::reovim_text_strchr;
 
 pub use super::reovim_path_head_length;
 
@@ -122,6 +121,100 @@ pub unsafe extern "C" fn reovim_path_try_shorten(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[derive(Debug, PartialEq, Eq)]
+enum PathOptionAction {
+    Skip,
+    RelativeToFile { suffix_offset: Option<usize> },
+    UseCwd,
+    Absolute,
+    RelativeToCwd,
+}
+
+fn classify_path_option_part(
+    part: &[u8],
+    flags: u32,
+    has_url: bool,
+    is_absolute: bool,
+) -> PathOptionAction {
+    if part.contains(&b'`') {
+        return PathOptionAction::Skip;
+    }
+    if part.first() == Some(&b'.') {
+        if part.len() == 1 {
+            return PathOptionAction::RelativeToFile {
+                suffix_offset: None,
+            };
+        }
+        if separator(i32::from(part[1]), flags, false) {
+            return PathOptionAction::RelativeToFile {
+                suffix_offset: Some(2),
+            };
+        }
+    }
+    if part.is_empty() {
+        return PathOptionAction::UseCwd;
+    }
+    if has_url {
+        return PathOptionAction::Skip;
+    }
+    if is_absolute {
+        return PathOptionAction::Absolute;
+    }
+    PathOptionAction::RelativeToCwd
+}
+
+fn apply_path_option_action(
+    buf: &mut [u8],
+    size: usize,
+    action: PathOptionAction,
+    cwd: &[u8],
+    file_prefix: Option<&[u8]>,
+    pathsep: u8,
+) -> Option<(usize, bool)> {
+    let cap = buf.len();
+    match action {
+        PathOptionAction::Skip => None,
+        PathOptionAction::RelativeToFile { suffix_offset } => {
+            let prefix = file_prefix?;
+            if prefix.len() + size >= cap {
+                return None;
+            }
+            let new_len = match suffix_offset {
+                None => {
+                    buf[..prefix.len()].copy_from_slice(prefix);
+                    buf[prefix.len()] = 0;
+                    prefix.len()
+                }
+                Some(off) => {
+                    let tail_len = size - off;
+                    buf.copy_within(off..size + 1, prefix.len());
+                    buf[..prefix.len()].copy_from_slice(prefix);
+                    prefix.len() + tail_len
+                }
+            };
+            Some((new_len, true))
+        }
+        PathOptionAction::UseCwd => {
+            if cwd.len() >= cap {
+                return None;
+            }
+            buf[..cwd.len()].copy_from_slice(cwd);
+            buf[cwd.len()] = 0;
+            Some((cwd.len(), false))
+        }
+        PathOptionAction::Absolute => Some((size, false)),
+        PathOptionAction::RelativeToCwd => {
+            if cwd.len() + size + 3 > cap {
+                return None;
+            }
+            buf.copy_within(0..size + 1, cwd.len() + 1);
+            buf[..cwd.len()].copy_from_slice(cwd);
+            buf[cwd.len()] = pathsep;
+            Some((cwd.len() + 1 + size, true))
+        }
+    }
+}
+
 pub unsafe extern "C" fn reovim_path_expand_option(
     cwd: *const u8,
     mut option: *mut u8,
@@ -135,7 +228,13 @@ pub unsafe extern "C" fn reovim_path_expand_option(
     unsafe {
         let cap = MAXPATHL;
         let buf = reovim_xmalloc(cap).cast::<u8>();
-        let cwd_len = length(cwd);
+        let cwd_slice = core::slice::from_raw_parts(cwd, length(cwd));
+        let file_prefix = if file.is_null() {
+            None
+        } else {
+            let prefix_len = tail(file, flags, alpha).offset_from(file) as usize;
+            Some(core::slice::from_raw_parts(file, prefix_len))
+        };
         while *option != 0 {
             let mut size = crate::upcalls::reovim_upcall_l2_pat_copy_option_part(
                 &mut option,
@@ -143,44 +242,101 @@ pub unsafe extern "C" fn reovim_path_expand_option(
                 cap,
                 c" ,".as_ptr().cast_mut().cast(),
             );
-            if !reovim_text_strchr(buf, i32::from(b'`')).is_null() {
+            let buf_slice = core::slice::from_raw_parts_mut(buf, cap);
+            let part = &buf_slice[..size];
+            let action =
+                classify_path_option_part(part, flags, with_url(buf) != 0, absolute(buf, flags));
+            let Some((next_size, needs_simplify)) = apply_path_option_action(
+                buf_slice,
+                size,
+                action,
+                cwd_slice,
+                file_prefix,
+                *PATHSEP_STR,
+            ) else {
                 continue;
-            }
-            if *buf == b'.' && (*buf.add(1) == 0 || separator(i32::from(*buf.add(1)), flags, false))
-            {
-                if file.is_null() {
-                    continue;
-                }
-                let prefix = tail(file, flags, alpha).offset_from(file) as usize;
-                if prefix + length(buf) >= cap {
-                    continue;
-                }
-                if *buf.add(1) == 0 {
-                    *buf.add(prefix) = 0;
-                } else {
-                    ptr::copy(buf.add(2), buf.add(prefix), size - 2 + 1);
-                }
-                ptr::copy_nonoverlapping(file, buf, prefix);
-                size = reovim_path_simplify(buf, flags, ptr::null());
-            } else if *buf == 0 {
-                ptr::copy_nonoverlapping(cwd, buf, cwd_len + 1);
-                size = cwd_len;
-            } else if with_url(buf) != 0 {
-                continue;
-            } else if !absolute(buf, flags) {
-                if cwd_len + size + 3 > cap {
-                    continue;
-                }
-                ptr::copy(buf, buf.add(cwd_len + 1), size + 1);
-                ptr::copy_nonoverlapping(cwd, buf, cwd_len);
-                *buf.add(cwd_len) = *PATHSEP_STR;
-                size = reovim_path_simplify(buf, flags, ptr::null());
-            }
+            };
+            size = if needs_simplify {
+                reovim_path_simplify(buf, flags, ptr::null())
+            } else {
+                next_size
+            };
             grow(dirs, 1);
             let entry = reovim_xmemdupz(buf.cast(), size).cast::<u8>();
             *(*dirs).data.cast::<*mut u8>().add((*dirs).len as usize) = entry;
             (*dirs).len += 1;
         }
         reovim_xfree(buf.cast());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn classify_and_apply_path_option_parts() {
+        assert_eq!(
+            classify_path_option_part(b"`cmd`", 1, false, false),
+            PathOptionAction::Skip
+        );
+        assert_eq!(
+            classify_path_option_part(b".", 1, false, false),
+            PathOptionAction::RelativeToFile {
+                suffix_offset: None
+            }
+        );
+        assert_eq!(
+            classify_path_option_part(b"./sub", 1, false, false),
+            PathOptionAction::RelativeToFile {
+                suffix_offset: Some(2)
+            }
+        );
+        assert_eq!(
+            classify_path_option_part(b"", 1, false, false),
+            PathOptionAction::UseCwd
+        );
+        assert_eq!(
+            classify_path_option_part(b"http://a", 1, true, false),
+            PathOptionAction::Skip
+        );
+        assert_eq!(
+            classify_path_option_part(b"/abs", 1, false, true),
+            PathOptionAction::Absolute
+        );
+        assert_eq!(
+            classify_path_option_part(b"rel/dir", 1, false, false),
+            PathOptionAction::RelativeToCwd
+        );
+
+        let mut buf = [0u8; 64];
+        buf[..5].copy_from_slice(b"./sub");
+        let (len, simplify) = apply_path_option_action(
+            &mut buf,
+            5,
+            PathOptionAction::RelativeToFile {
+                suffix_offset: Some(2),
+            },
+            b"/cwd",
+            Some(b"/proj/"),
+            b'/',
+        )
+        .unwrap();
+        assert!(simplify);
+        assert_eq!(&buf[..len], b"/proj/sub");
+
+        let mut buf2 = [0u8; 64];
+        buf2[..3].copy_from_slice(b"src");
+        let (len2, simplify2) = apply_path_option_action(
+            &mut buf2,
+            3,
+            PathOptionAction::RelativeToCwd,
+            b"/work",
+            None,
+            b'/',
+        )
+        .unwrap();
+        assert!(simplify2);
+        assert_eq!(&buf2[..len2], b"/work/src");
     }
 }
