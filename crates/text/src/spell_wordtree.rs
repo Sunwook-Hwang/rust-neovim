@@ -487,20 +487,14 @@ pub fn cmp_cstr_bytes(a: &[u8], b: &[u8]) -> i32 {
     }
 }
 
-/// # Safety
-/// Both arguments point to `fromto_T` records whose first field is a NUL-terminated string.
-pub unsafe extern "C" fn reovim_spell_tree_rep_compare(a: *const c_void, b: *const c_void) -> i32 {
-    // SAFETY: Caller supplies two valid pointers to `*const u8` NUL-terminated strings.
-    unsafe {
-        let left = core::ffi::CStr::from_ptr((*a.cast::<*const u8>()).cast()).to_bytes();
-        let right = core::ffi::CStr::from_ptr((*b.cast::<*const u8>()).cast()).to_bytes();
-        cmp_cstr_bytes(left, right)
-    }
+/// Pure Safe Rust lexicographical ordering for REP/REPSAL `FromTo` sort keys.
+pub fn cmp_rep_key_bytes(a: &[u8], b: &[u8]) -> core::cmp::Ordering {
+    a.cmp(b)
 }
 
 #[cfg(test)]
 mod spell_wordtree_safe_tests {
-    use super::{cmp_cstr_bytes, has_valid_spell_word_chars};
+    use super::{cmp_cstr_bytes, cmp_rep_key_bytes, has_valid_spell_word_chars};
 
     #[test]
     fn has_valid_spell_word_chars_rejects_control_and_trailing_slash() {
@@ -521,5 +515,9 @@ mod spell_wordtree_safe_tests {
         assert_eq!(cmp_cstr_bytes(b"abc", b"abd"), -1);
         assert_eq!(cmp_cstr_bytes(b"abd", b"abc"), 1);
         assert_eq!(cmp_cstr_bytes(b"", b"a"), -1);
+
+        let mut keys: [&[u8]; 4] = [b"ph", b"a", b"gh", b"a"];
+        keys.sort_by(|a, b| cmp_rep_key_bytes(a, b));
+        assert_eq!(keys, [&b"a"[..], &b"a"[..], &b"gh"[..], &b"ph"[..]]);
     }
 }

@@ -60,7 +60,7 @@ pub const OFF_SI_ADD: usize = 100;
 pub const OFF_SI_MEMTOT: usize = 136;
 pub const OFF_SI_SUGTIME: usize = 592;
 
-use reovim_base::libc_ext::{fclose, fputc, fwrite, qsort, time};
+use reovim_base::libc_ext::{fclose, fputc, fwrite, time};
 /// Write the low `len` bytes of `nr`, most significant byte first.
 pub unsafe fn put_bytes(fd: *mut c_void, nr: u64, len: usize) {
     unsafe {
@@ -307,15 +307,14 @@ pub unsafe fn write(spin: *mut c_void, fname: *const u8) -> i32 {
                     continue;
                 }
                 let count = (*gap).len as usize;
-                let items = (*gap).data.cast::<FromTo>();
+                let entries = core::slice::from_raw_parts_mut((*gap).data.cast::<FromTo>(), count);
                 // Sort the REP/REPSAL items; SAL items keep the order of the .aff file.
                 if round != 2 {
-                    qsort(
-                        items.cast(),
-                        count,
-                        core::mem::size_of::<FromTo>(),
-                        wordtree::reovim_spell_tree_rep_compare,
-                    );
+                    entries.sort_by(|a, b| {
+                        let left = core::ffi::CStr::from_ptr(a.ft_from.cast()).to_bytes();
+                        let right = core::ffi::CStr::from_ptr(b.ft_from.cast()).to_bytes();
+                        wordtree::cmp_rep_key_bytes(left, right)
+                    });
                 }
                 let id = match round {
                     1 => SN_REP,
@@ -324,9 +323,9 @@ pub unsafe fn write(spin: *mut c_void, fname: *const u8) -> i32 {
                 };
                 section(fd, id, 0);
                 let mut len = 2usize;
-                for i in 0..count {
-                    len += 1 + strlen((*items.add(i)).ft_from);
-                    len += 1 + strlen((*items.add(i)).ft_to);
+                for entry in entries.iter() {
+                    len += 1 + strlen(entry.ft_from);
+                    len += 1 + strlen(entry.ft_to);
                 }
                 if round == 2 {
                     len += 1;
@@ -346,8 +345,8 @@ pub unsafe fn write(spin: *mut c_void, fname: *const u8) -> i32 {
                     fputc(flags, fd);
                 }
                 put_bytes(fd, count as u64, 2);
-                for i in 0..count {
-                    for p in [(*items.add(i)).ft_from, (*items.add(i)).ft_to] {
+                for entry in entries.iter() {
+                    for p in [entry.ft_from, entry.ft_to] {
                         let l = strlen(p);
                         fputc(l as i32, fd);
                         if l > 0 {
