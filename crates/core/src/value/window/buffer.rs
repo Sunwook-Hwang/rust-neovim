@@ -3829,7 +3829,7 @@ unsafe fn do_buffer_ext(action: i32,
                 }
             }
             if crate::value::window::eval_retired::reovim_window_buffer_changed(*super::host::current_buf()) {
-                no_write_message_buf(*super::host::current_buf());
+                crate::storage::buffer::reovim_buffer_current_no_write();
                 return 0;
             }
         }
