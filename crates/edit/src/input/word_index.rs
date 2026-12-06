@@ -88,6 +88,7 @@ pub(crate) struct BufferWordIndex {
     line_count: i32,
     last_used: u64,
     has_non_ascii: bool,
+    has_cross_class_boundary: bool,
     /// NUL-terminated word bytes packed contiguously.
     pub(crate) arena: Vec<u8>,
     /// Unique words in ascending first-occurrence order.
@@ -275,6 +276,7 @@ fn build_index_from_ascii_snapshot(job: BgJob) -> (usize, BufferWordIndex) {
             line_count,
             last_used: 0,
             has_non_ascii: false,
+            has_cross_class_boundary: false,
             arena,
             entries,
             by_first_byte,
@@ -523,6 +525,7 @@ unsafe fn build_index(
         };
 
         let mut has_non_ascii = false;
+        let mut has_cross_class_boundary = false;
         let compose = crate::value::mbyte::retired::utf_composinglike;
         let property = crate::value::mbyte::retired::reovim_unicode_property;
         let mut cur_lnum = 1i32;
@@ -617,10 +620,17 @@ unsafe fn build_index(
                         let nclen = (crate::grapheme::reovim_utfc_ptr2len(line_ptr.add(i), compose)
                             as usize)
                             .clamp(1, line_len - i);
-                        if word_class_at(i) == Some(cls) {
-                            i += nclen;
-                        } else {
-                            break;
+                        match word_class_at(i) {
+                            Some(ncls) if ncls == cls => {
+                                i += nclen;
+                            }
+                            Some(_) => {
+                                has_cross_class_boundary = true;
+                                break;
+                            }
+                            None => {
+                                break;
+                            }
                         }
                     }
                     record_word(&line[w_start..i], lnum, w_start as i32);
@@ -650,6 +660,7 @@ unsafe fn build_index(
             line_count,
             last_used: 0,
             has_non_ascii,
+            has_cross_class_boundary,
             arena,
             entries,
             by_first_byte,
@@ -720,7 +731,7 @@ where
     }
     // SAFETY: `buf` and `curbuf` are live `buf_T` pointers on the main editor thread.
     // Fall back to native scanner when `curbuf` and `buf` have different `'iskeyword'` tables.
-    let (fnum, changedtick, chartab, line_count) = unsafe {
+    let (fnum, changedtick, chartab, line_count, prefix_single_cluster) = unsafe {
         let l = crate::storage::memline::lines(buf, &*ml);
         if (*l).file.is_null() {
             return false;
@@ -732,7 +743,17 @@ where
         if cur_ctab != buf_ctab {
             return false;
         }
-        (fnum, tick, cur_ctab, (*l).count)
+        let single_cluster = if prefix.is_empty() {
+            true
+        } else if prefix.len() <= 16 {
+            let mut stack = [0u8; 17];
+            stack[..prefix.len()].copy_from_slice(prefix);
+            let compose = crate::value::mbyte::retired::utf_composinglike;
+            (crate::grapheme::reovim_utfc_ptr2len(stack.as_ptr(), compose) as usize) >= prefix.len()
+        } else {
+            false
+        };
+        (fnum, tick, cur_ctab, (*l).count, single_cluster)
     };
 
     WORD_CACHE.with_borrow_mut(|cache| {
@@ -784,6 +805,9 @@ where
         let idx = cache.by_buf.get_mut(&key).unwrap();
         idx.last_used = clock;
         if ignore_case && idx.has_non_ascii {
+            return false;
+        }
+        if idx.has_cross_class_boundary && !fuzzy_collect && prefix_single_cluster {
             return false;
         }
 

@@ -82,38 +82,79 @@ pub unsafe fn undo_apply(undo: bool, event: bool) {
                 }
             }
             let mut empty = false;
-            let new_array = if old_size > 0 {
+            let new_array = if old_size > 0
+                && old_size == new_size
+                && !crate::large_file::is_active(current(u))
+            {
                 let array = allocation::reovim_xmalloc(
                     size_of::<*mut u8>() * old_size as usize,
                     u.allocation(),
                 )
                 .cast::<*mut u8>();
-                for i in (0..old_size).rev() {
+                for i in 0..old_size {
                     let line = top + 1 + i;
                     *array.add(i as usize) = reovim_undo_copy_line(current(u), line, u);
-                    if (*state(current(u), u)).count == 1 {
-                        empty = true;
-                    }
-                    memline::reovim_ml_delete_current(line, 0, u.memline());
-                }
-                array
-            } else {
-                ptr::null_mut()
-            };
-            retired::check_cursor_lnum(*(*u.window()).current_win());
-            if new_size != 0 {
-                for i in 0..new_size {
                     let text = *(*entry).lines.add(i as usize);
-                    let line = top + i;
-                    if empty && line == 0 {
-                        memline::reovim_ml_replace_current(1, text, true, u.memline());
-                    } else {
-                        memline::reovim_ml_append_current(line, text, 0, 0, u.memline());
-                    }
+                    memline::reovim_ml_replace_current(line, text, true, u.memline());
                     allocation::reovim_xfree(text.cast(), u.allocation());
                 }
                 allocation::reovim_xfree((*entry).lines.cast(), u.allocation());
-            }
+                let post_delete_count = ((*state(current(u), u)).count - old_size).max(1);
+                if (*cursor(u)).line > post_delete_count {
+                    (*cursor(u)).line = post_delete_count;
+                }
+                retired::check_cursor_lnum(*(*u.window()).current_win());
+                array
+            } else {
+                let array = if old_size > 0 {
+                    let array = allocation::reovim_xmalloc(
+                        size_of::<*mut u8>() * old_size as usize,
+                        u.allocation(),
+                    )
+                    .cast::<*mut u8>();
+                    if old_size > 1 {
+                        for i in 0..old_size {
+                            let line = top + 1 + i;
+                            *array.add(i as usize) = reovim_undo_copy_line(current(u), line, u);
+                        }
+                        if old_size >= (*state(current(u), u)).count {
+                            empty = true;
+                        }
+                        memline::reovim_ml_delete_range(
+                            current(u),
+                            top + 1,
+                            old_size,
+                            0,
+                            u.memline(),
+                        );
+                    } else {
+                        let line = top + 1;
+                        *array = reovim_undo_copy_line(current(u), line, u);
+                        if (*state(current(u), u)).count == 1 {
+                            empty = true;
+                        }
+                        memline::reovim_ml_delete_current(line, 0, u.memline());
+                    }
+                    array
+                } else {
+                    ptr::null_mut()
+                };
+                retired::check_cursor_lnum(*(*u.window()).current_win());
+                if new_size != 0 {
+                    for i in 0..new_size {
+                        let text = *(*entry).lines.add(i as usize);
+                        let line = top + i;
+                        if empty && line == 0 {
+                            memline::reovim_ml_replace_current(1, text, true, u.memline());
+                        } else {
+                            memline::reovim_ml_append_current(line, text, 0, 0, u.memline());
+                        }
+                        allocation::reovim_xfree(text.cast(), u.allocation());
+                    }
+                    allocation::reovim_xfree((*entry).lines.cast(), u.allocation());
+                }
+                array
+            };
             if old_size != new_size {
                 crate::upcalls::reovim_upcall_l5e_m_adjust(
                     top + 1,

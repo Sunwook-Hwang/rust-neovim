@@ -1,6 +1,6 @@
 //! Ordered NFA thread execution, including recursive and postponed assertions.
 use super::*;
-use core::sync::atomic::{AtomicI32, AtomicPtr, Ordering};
+use core::cell::RefCell;
 
 #[inline]
 unsafe fn negative(state: *const State) -> bool {
@@ -117,39 +117,102 @@ unsafe fn interrupted(h: &RegexHost) -> bool {
     }
 }
 
-/// Thread buffers of the two state lists, kept between `nfa_regmatch` calls instead of
-/// allocating and freeing both on every call (upstream allocates them per call).
-///
-/// A nested call (recursive assertion) finds a slot already taken and allocates its own buffer.
-/// A spare buffer of another size is resized to the new list length (see `nfa_regmatch`).
-struct SpareList {
-    threads: AtomicPtr<Thread>,
-    len: AtomicI32,
-}
 /// Larger buffers (patterns of roughly 690+ states) are freed rather than kept.
 const SPARE_MAX_BYTES: usize = 512 * 1024;
-static SPARE_LISTS: [SpareList; 2] = [const {
-    SpareList {
-        threads: AtomicPtr::new(ptr::null_mut()),
-        len: AtomicI32::new(0),
+const MAX_KEPT_THREAD_BUFS: usize = 6;
+const MAX_KEPT_IDS_BUFS: usize = 4;
+
+/// Thread-local scratch pool for NFA execution thread lists and recursive lookaround `ids`
+/// snapshots. Uses inline fixed arrays to avoid heap indirection and atomic overhead.
+struct NfaExecScratch {
+    threads: [(*mut Thread, i32); MAX_KEPT_THREAD_BUFS],
+    threads_len: usize,
+    ids: [(*mut i32, i32); MAX_KEPT_IDS_BUFS],
+    ids_len: usize,
+}
+
+impl NfaExecScratch {
+    const fn new() -> Self {
+        Self {
+            threads: [(ptr::null_mut(), 0); MAX_KEPT_THREAD_BUFS],
+            threads_len: 0,
+            ids: [(ptr::null_mut(), 0); MAX_KEPT_IDS_BUFS],
+            ids_len: 0,
+        }
     }
-}; 2];
-impl SpareList {
-    /// Takes the kept buffer and its capacity (null when empty or in use by an outer call).
-    fn take(&self) -> (*mut Thread, i32) {
-        let threads = self.threads.swap(ptr::null_mut(), Ordering::Relaxed);
-        (threads, self.len.load(Ordering::Relaxed))
+
+    #[inline(always)]
+    fn take_threads(&mut self) -> (*mut Thread, i32) {
+        if self.threads_len == 0 {
+            return (ptr::null_mut(), 0);
+        }
+        self.threads_len -= 1;
+        let out = self.threads[self.threads_len];
+        self.threads[self.threads_len] = (ptr::null_mut(), 0);
+        out
     }
-    /// Keeps `threads` for the next call and returns the buffer to free instead (the previous
-    /// one when a nested call refilled the slot, or `threads` itself when it is too large).
-    fn keep(&self, threads: *mut Thread, len: i32) -> *mut Thread {
-        if len as usize * size_of::<Thread>() > SPARE_MAX_BYTES {
+
+    #[inline(always)]
+    fn keep_threads(&mut self, threads: *mut Thread, len: i32) -> *mut Thread {
+        if threads.is_null() {
+            return ptr::null_mut();
+        }
+        if len as usize * size_of::<Thread>() > SPARE_MAX_BYTES
+            || self.threads_len >= MAX_KEPT_THREAD_BUFS
+        {
             return threads;
         }
-        let previous = self.threads.swap(threads, Ordering::Relaxed);
-        self.len.store(len, Ordering::Relaxed);
-        previous
+        self.threads[self.threads_len] = (threads, len);
+        self.threads_len += 1;
+        ptr::null_mut()
     }
+
+    #[inline(always)]
+    fn take_ids(&mut self) -> (*mut i32, i32) {
+        if self.ids_len == 0 {
+            return (ptr::null_mut(), 0);
+        }
+        self.ids_len -= 1;
+        let out = self.ids[self.ids_len];
+        self.ids[self.ids_len] = (ptr::null_mut(), 0);
+        out
+    }
+
+    #[inline(always)]
+    fn keep_ids(&mut self, ids: *mut i32, len: i32) -> *mut i32 {
+        if ids.is_null() {
+            return ptr::null_mut();
+        }
+        if len as usize * size_of::<i32>() > SPARE_MAX_BYTES || self.ids_len >= MAX_KEPT_IDS_BUFS {
+            return ids;
+        }
+        self.ids[self.ids_len] = (ids, len);
+        self.ids_len += 1;
+        ptr::null_mut()
+    }
+}
+
+impl Drop for NfaExecScratch {
+    fn drop(&mut self) {
+        for &(ptr, _) in &self.threads[..self.threads_len] {
+            if !ptr.is_null() {
+                // SAFETY: all pooled pointers were allocated via `reovim_regex_host.alloc`.
+                unsafe { crate::regex_engine::reovim_regex_host.free(ptr.cast()) };
+            }
+        }
+        self.threads_len = 0;
+        for &(ptr, _) in &self.ids[..self.ids_len] {
+            if !ptr.is_null() {
+                // SAFETY: all pooled pointers were allocated via `reovim_regex_host.alloc`.
+                unsafe { crate::regex_engine::reovim_regex_host.free(ptr.cast()) };
+            }
+        }
+        self.ids_len = 0;
+    }
+}
+
+std::thread_local! {
+    static NFA_EXEC_SCRATCH: RefCell<NfaExecScratch> = const { RefCell::new(NfaExecScratch::new()) };
 }
 
 pub(super) unsafe fn nfa_regmatch(
@@ -168,28 +231,30 @@ pub(super) unsafe fn nfa_regmatch(
         let len = (*prog).states + 1;
         let mut lists: [StateList; 2] = core::mem::zeroed();
         let mut caps = [0i32; 2];
-        for ((list, spare), cap) in lists.iter_mut().zip(&SPARE_LISTS).zip(&mut caps) {
-            let (threads, capacity) = spare.take();
+        let (mut ids, mut ids_len) = NFA_EXEC_SCRATCH.with(|cell| {
+            let mut pool = cell.borrow_mut();
             let bytes = len as usize * size_of::<Thread>();
-            // `list.len` stays upstream's `nstate + 1` so growth and 'maxmempattern' (E363)
-            // behave identically to C, while a larger spare buffer is reused without realloc.
-            if threads.is_null() {
-                list.threads = h.alloc(bytes).cast();
-                *cap = len;
-            } else if capacity >= len {
-                list.threads = threads;
-                *cap = capacity;
-            } else {
-                list.threads =
-                    crate::regex_engine::reovim_regex_realloc(threads.cast(), bytes).cast();
-                *cap = len;
+            for (list, cap) in lists.iter_mut().zip(&mut caps) {
+                let (threads, capacity) = pool.take_threads();
+                // `list.len` stays upstream's `nstate + 1` so growth and 'maxmempattern' (E363)
+                // behave identically to C, while a larger spare buffer is reused without realloc.
+                if threads.is_null() {
+                    list.threads = h.alloc(bytes).cast();
+                    *cap = len;
+                } else if capacity >= len {
+                    list.threads = threads;
+                    *cap = capacity;
+                } else {
+                    list.threads =
+                        crate::regex_engine::reovim_regex_realloc(threads.cast(), bytes).cast();
+                    *cap = len;
+                }
+                list.len = len;
             }
-            list.len = len;
-        }
+            pool.take_ids()
+        });
         lists[0].id = (*h.rex()).listid + 1;
         let top = (*start).c == NFA_MOPEN;
-        let mut ids = ptr::null_mut();
-        let mut ids_len = 0;
         let mut flag = 0;
         let mut next_line = false;
         'execute: {
@@ -904,12 +969,21 @@ pub(super) unsafe fn nfa_regmatch(
                 }
             }
         }
-        for ((list, spare), cap) in lists.iter().zip(&SPARE_LISTS).zip(caps) {
-            // If `list.len != len`, `addstate` reallocated `list.threads` to `list.len`.
-            let actual_cap = if list.len != len { list.len } else { cap };
-            h.free(spare.keep(list.threads, actual_cap).cast());
-        }
-        h.free(ids.cast());
+        NFA_EXEC_SCRATCH.with(|cell| {
+            let mut pool = cell.borrow_mut();
+            for (list, cap) in lists.iter().zip(caps) {
+                // If `list.len != len`, `addstate` reallocated `list.threads` to `list.len`.
+                let actual_cap = if list.len != len { list.len } else { cap };
+                let to_free = pool.keep_threads(list.threads, actual_cap);
+                if !to_free.is_null() {
+                    h.free(to_free.cast());
+                }
+            }
+            let ids_to_free = pool.keep_ids(ids, ids_len);
+            if !ids_to_free.is_null() {
+                h.free(ids_to_free.cast());
+            }
+        });
         *h.matched()
     }
 }
@@ -932,25 +1006,33 @@ mod spare_list_tests {
 
     #[test]
     fn take_keep_reuses_and_hands_back_buffers() {
-        let spare = SpareList {
-            threads: AtomicPtr::new(ptr::null_mut()),
-            len: AtomicI32::new(0),
-        };
+        let mut pool = NfaExecScratch::new();
         let mut storage = [0u64; 4];
         let outer = storage.as_mut_ptr().cast::<Thread>();
         let nested = storage[2..].as_mut_ptr().cast::<Thread>();
-        assert!(spare.take().0.is_null());
-        // A nested call refills the empty slot; the outer call then replaces it.
-        assert!(spare.keep(nested, 10).is_null());
-        assert_eq!(spare.keep(outer, 20), nested);
-        assert_eq!(spare.take(), (outer, 20));
+        assert!(pool.take_threads().0.is_null());
+        // Both nested and outer buffers are kept in the TLS stack without freeing.
+        assert!(pool.keep_threads(nested, 10).is_null());
+        assert!(pool.keep_threads(outer, 20).is_null());
+        assert_eq!(pool.take_threads(), (outer, 20));
+        assert_eq!(pool.take_threads(), (nested, 10));
         assert!(
-            spare.take().0.is_null(),
+            pool.take_threads().0.is_null(),
             "a taken buffer is not handed out twice"
         );
         // Buffers above the cap are returned to be freed, not kept.
         let too_many = (SPARE_MAX_BYTES / size_of::<Thread>() + 1) as i32;
-        assert_eq!(spare.keep(outer, too_many), outer);
-        assert!(spare.take().0.is_null());
+        assert_eq!(pool.keep_threads(outer, too_many), outer);
+        assert!(pool.take_threads().0.is_null());
+
+        // `ids` pool reuses and evicts oversized buffers identically.
+        let mut id_storage = [0i32; 4];
+        let id_ptr = id_storage.as_mut_ptr();
+        assert!(pool.take_ids().0.is_null());
+        assert!(pool.keep_ids(id_ptr, 4).is_null());
+        assert_eq!(pool.take_ids(), (id_ptr, 4));
+        let too_many_ids = (SPARE_MAX_BYTES / size_of::<i32>() + 1) as i32;
+        assert_eq!(pool.keep_ids(id_ptr, too_many_ids), id_ptr);
+        assert!(pool.take_ids().0.is_null());
     }
 }

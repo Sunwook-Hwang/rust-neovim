@@ -1483,7 +1483,13 @@ pub(super) unsafe fn nfa_regcomp(h: &RegexHost, expr: *mut u8, flags: i32) -> *m
             (*prog).pattern = h.alloc(len + 1).cast();
             ptr::copy_nonoverlapping(expr, (*prog).pattern, len + 1);
         }
-        h.free((*h.post_start()).cast());
+        let post_start = *h.post_start();
+        let post_cap = if post_start.is_null() {
+            0
+        } else {
+            (*h.post_end()).offset_from(post_start) as usize
+        };
+        super::return_post_buf(h, post_start, post_cap);
         *h.post_start() = ptr::null_mut();
         *h.post_ptr() = ptr::null_mut();
         *h.post_end() = ptr::null_mut();
@@ -1595,11 +1601,10 @@ unsafe fn post2nfa(h: &RegexHost, postfix: *mut i32, end: *mut i32, calculate: i
             *h.nstate() += 1;
             return ptr::null_mut();
         }
-        let stack = h
-            .alloc((*h.nstate() as usize + 1) * size_of::<Frag>())
-            .cast::<Frag>();
+        let stack_need = *h.nstate() as usize + 1;
+        let (stack, stack_cap) = super::take_frag_stack(h, stack_need);
         let mut stackp = stack;
-        let stack_end = stack.add(*h.nstate() as usize + 1);
+        let stack_end = stack.add(stack_need);
         let result = 'build: {
             macro_rules! pop {
                 () => {{
@@ -1823,7 +1828,7 @@ unsafe fn post2nfa(h: &RegexHost, postfix: *mut i32, end: *mut i32, calculate: i
             patch(h, e.out, matched);
             e.start
         };
-        h.free(stack.cast());
+        super::return_frag_stack(h, stack, stack_cap);
         result
     }
 }
