@@ -794,72 +794,25 @@ impl<const FORMAT: i32> Walker<'_, FORMAT> {
         }
     }
     unsafe fn pack_uint(&self, number: u64) {
-        unsafe {
-            if number > 0x0fff_ffff {
-                self.packed(&[0xcf]);
-                self.packed(&number.to_be_bytes());
-            } else if number > 0xffff {
-                self.packed(&[0xce]);
-                self.packed(&(number as u32).to_be_bytes());
-            } else if number > 0xff {
-                self.packed(&[0xcd]);
-                self.packed(&(number as u16).to_be_bytes());
-            } else if number > 0x7f {
-                self.packed(&[0xcc, number as u8]);
-            } else {
-                self.packed(&[number as u8]);
-            }
-        }
+        let (buf, len) = encode_msgpack_uint(number);
+        // SAFETY: `buf[..len]` is an initialized stack header slice.
+        unsafe { self.packed(&buf[..len]) };
     }
     unsafe fn pack_integer(&self, number: i64) {
-        unsafe {
-            if number >= 0 {
-                self.pack_uint(number as u64);
-            } else if number < -0x8000_0000 {
-                self.packed(&[0xd3]);
-                self.packed(&number.to_be_bytes());
-            } else if number < -0x8000 {
-                self.packed(&[0xd2]);
-                self.packed(&(number as i32).to_be_bytes());
-            } else if number < -0x80 {
-                self.packed(&[0xd1]);
-                self.packed(&(number as i16).to_be_bytes());
-            } else if number < -0x20 {
-                self.packed(&[0xd0, number as u8]);
-            } else {
-                self.packed(&[number as u8]);
-            }
-        }
+        let (buf, len) = encode_msgpack_int(number);
+        // SAFETY: `buf[..len]` is an initialized stack header slice.
+        unsafe { self.packed(&buf[..len]) };
     }
     unsafe fn pack_count(&self, count: usize, map: bool) {
-        unsafe {
-            let count = count as u32;
-            if count < 16 {
-                self.packed(&[(if map { 0x80 } else { 0x90 }) | count as u8]);
-            } else if count < 0x10000 {
-                self.packed(&[if map { 0xde } else { 0xdc }]);
-                self.packed(&(count as u16).to_be_bytes());
-            } else {
-                self.packed(&[if map { 0xdf } else { 0xdd }]);
-                self.packed(&count.to_be_bytes());
-            }
-        }
+        let (buf, len) = encode_msgpack_count(count, map);
+        // SAFETY: `buf[..len]` is an initialized stack header slice.
+        unsafe { self.packed(&buf[..len]) };
     }
     unsafe fn pack_string(&self, bytes: *const u8, length: usize, string: bool) {
+        let (buf, len) = encode_msgpack_str_header(length, string);
+        // SAFETY: `buf[..len]` is an initialized stack header slice and `bytes` has `length` bytes.
         unsafe {
-            if string && length < 32 {
-                self.packed(&[0xa0 | length as u8]);
-            } else if length < 0xff {
-                self.packed(&[if string { 0xd9 } else { 0xc4 }, length as u8]);
-            } else if length < 0xffff {
-                self.packed(&[if string { 0xda } else { 0xc5 }]);
-                self.packed(&(length as u16).to_be_bytes());
-            } else if length < 0xffff_ffff {
-                self.packed(&[if string { 0xdb } else { 0xc6 }]);
-                self.packed(&(length as u32).to_be_bytes());
-            } else {
-                std::process::abort();
-            }
+            self.packed(&buf[..len]);
             self.pack_raw(bytes, length);
         }
     }
@@ -1201,4 +1154,143 @@ pub unsafe fn encode_api_objects(
     }
 }
 
+#[inline]
+fn encode_msgpack_uint(number: u64) -> ([u8; 9], usize) {
+    let mut buf = [0u8; 9];
+    if number > 0x0fff_ffff {
+        buf[0] = 0xcf;
+        buf[1..9].copy_from_slice(&number.to_be_bytes());
+        (buf, 9)
+    } else if number > 0xffff {
+        buf[0] = 0xce;
+        buf[1..5].copy_from_slice(&(number as u32).to_be_bytes());
+        (buf, 5)
+    } else if number > 0xff {
+        buf[0] = 0xcd;
+        buf[1..3].copy_from_slice(&(number as u16).to_be_bytes());
+        (buf, 3)
+    } else if number > 0x7f {
+        buf[0] = 0xcc;
+        buf[1] = number as u8;
+        (buf, 2)
+    } else {
+        buf[0] = number as u8;
+        (buf, 1)
+    }
+}
+
+#[inline]
+fn encode_msgpack_int(number: i64) -> ([u8; 9], usize) {
+    if number >= 0 {
+        return encode_msgpack_uint(number as u64);
+    }
+    let mut buf = [0u8; 9];
+    if number < -0x8000_0000 {
+        buf[0] = 0xd3;
+        buf[1..9].copy_from_slice(&number.to_be_bytes());
+        (buf, 9)
+    } else if number < -0x8000 {
+        buf[0] = 0xd2;
+        buf[1..5].copy_from_slice(&(number as i32).to_be_bytes());
+        (buf, 5)
+    } else if number < -0x80 {
+        buf[0] = 0xd1;
+        buf[1..3].copy_from_slice(&(number as i16).to_be_bytes());
+        (buf, 3)
+    } else if number < -0x20 {
+        buf[0] = 0xd0;
+        buf[1] = number as u8;
+        (buf, 2)
+    } else {
+        buf[0] = number as u8;
+        (buf, 1)
+    }
+}
+
+#[inline]
+fn encode_msgpack_count(count: usize, map: bool) -> ([u8; 5], usize) {
+    let mut buf = [0u8; 5];
+    let count = count as u32;
+    if count < 16 {
+        buf[0] = (if map { 0x80 } else { 0x90 }) | count as u8;
+        (buf, 1)
+    } else if count < 0x10000 {
+        buf[0] = if map { 0xde } else { 0xdc };
+        buf[1..3].copy_from_slice(&(count as u16).to_be_bytes());
+        (buf, 3)
+    } else {
+        buf[0] = if map { 0xdf } else { 0xdd };
+        buf[1..5].copy_from_slice(&count.to_be_bytes());
+        (buf, 5)
+    }
+}
+
+#[inline]
+fn encode_msgpack_str_header(length: usize, string: bool) -> ([u8; 5], usize) {
+    let mut buf = [0u8; 5];
+    if string && length < 32 {
+        buf[0] = 0xa0 | length as u8;
+        (buf, 1)
+    } else if length < 0xff {
+        buf[0] = if string { 0xd9 } else { 0xc4 };
+        buf[1] = length as u8;
+        (buf, 2)
+    } else if length < 0xffff {
+        buf[0] = if string { 0xda } else { 0xc5 };
+        buf[1..3].copy_from_slice(&(length as u16).to_be_bytes());
+        (buf, 3)
+    } else if length < 0xffff_ffff {
+        buf[0] = if string { 0xdb } else { 0xc6 };
+        buf[1..5].copy_from_slice(&(length as u32).to_be_bytes());
+        (buf, 5)
+    } else {
+        std::process::abort();
+    }
+}
+
 pub mod retired;
+
+#[cfg(test)]
+mod msgpack_header_tests {
+    use super::*;
+
+    #[test]
+    fn encodes_msgpack_int_boundaries() {
+        let (b, n) = encode_msgpack_int(0);
+        assert_eq!(&b[..n], &[0x00]);
+        let (b, n) = encode_msgpack_int(0x7f);
+        assert_eq!(&b[..n], &[0x7f]);
+        let (b, n) = encode_msgpack_int(0x80);
+        assert_eq!(&b[..n], &[0xcc, 0x80]);
+        let (b, n) = encode_msgpack_int(0x100);
+        assert_eq!(&b[..n], &[0xcd, 0x01, 0x00]);
+        let (b, n) = encode_msgpack_int(0x1_0000);
+        assert_eq!(&b[..n], &[0xce, 0x00, 0x01, 0x00, 0x00]);
+        let (b, n) = encode_msgpack_int(0x1000_0000);
+        assert_eq!(&b[..n], &[0xcf, 0, 0, 0, 0, 0x10, 0, 0, 0]);
+        let (b, n) = encode_msgpack_int(-1);
+        assert_eq!(&b[..n], &[0xff]);
+        let (b, n) = encode_msgpack_int(-32);
+        assert_eq!(&b[..n], &[0xe0]);
+        let (b, n) = encode_msgpack_int(-33);
+        assert_eq!(&b[..n], &[0xd0, 0xdf]);
+        let (b, n) = encode_msgpack_int(-129);
+        assert_eq!(&b[..n], &[0xd1, 0xff, 0x7f]);
+    }
+
+    #[test]
+    fn encodes_msgpack_count_and_str_headers() {
+        let (b, n) = encode_msgpack_count(5, false);
+        assert_eq!(&b[..n], &[0x95]);
+        let (b, n) = encode_msgpack_count(5, true);
+        assert_eq!(&b[..n], &[0x85]);
+        let (b, n) = encode_msgpack_count(16, false);
+        assert_eq!(&b[..n], &[0xdc, 0x00, 0x10]);
+        let (b, n) = encode_msgpack_str_header(3, true);
+        assert_eq!(&b[..n], &[0xa3]);
+        let (b, n) = encode_msgpack_str_header(3, false);
+        assert_eq!(&b[..n], &[0xc4, 0x03]);
+        let (b, n) = encode_msgpack_str_header(300, true);
+        assert_eq!(&b[..n], &[0xda, 0x01, 0x2c]);
+    }
+}

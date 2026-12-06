@@ -885,20 +885,29 @@ parser!(check_luafunc_name, (e, source: *const u8, paren: bool) -> i32, {
         }
     }
 });
-pub unsafe fn classify_variable(source: *const u8) -> i32 {
-    unsafe {
-        if !(*source).is_ascii_uppercase() {
-            return 1;
-        }
-        let mut p = source.add(1);
-        while *p != 0 {
-            if (*p).is_ascii_lowercase() {
-                return 2;
-            }
-            p = p.add(1);
-        }
+/// Pure Safe Rust variable flavour classification matching Vim's `var_flavour`:
+/// - `1` (`VAR_FLAVOUR_DEFAULT`): does not start with an ASCII uppercase letter
+/// - `2` (`VAR_FLAVOUR_SESSION`): starts with uppercase and contains at least one lowercase letter
+/// - `4` (`VAR_FLAVOUR_SHADA`): starts with uppercase and contains no lowercase letters
+#[inline]
+pub fn classify_variable_bytes(source: &[u8]) -> i32 {
+    let Some((&first, rest)) = source.split_first() else {
+        return 1;
+    };
+    if !first.is_ascii_uppercase() {
+        return 1;
+    }
+    if rest.iter().any(u8::is_ascii_lowercase) {
+        2
+    } else {
         4
     }
+}
+
+pub unsafe fn classify_variable(source: *const u8) -> i32 {
+    // SAFETY: `source` is a valid NUL-terminated C string per the caller contract.
+    let bytes = unsafe { core::ffi::CStr::from_ptr(source.cast()).to_bytes() };
+    classify_variable_bytes(bytes)
 }
 parser!(var_flavour, (e, source: *const u8) -> i32, {
     let _ = e;
@@ -1191,16 +1200,17 @@ parser!(ex_let_env, (e, source: *mut u8, tv: *const Value, constant: bool, endch
         *end = 0;
         let mut buf = [0u8; 65];
         let mut s = value_string(e.values(), tv, buf.as_mut_ptr());
-        let mut owned = ptr::null_mut();
+        let mut owned: Vec<u8> = Vec::new();
         if !s.is_null() && !operation.is_null() && *operation == b'.' {
             let previous = e.getenv(name);
             if !previous.is_null() {
-                let a = garray::string_len(previous);
-                let b = garray::string_len(s);
-                owned = crate::allocation::xmalloc(a + b + 1).cast::<u8>();
-                ptr::copy_nonoverlapping(previous, owned, a);
-                ptr::copy_nonoverlapping(s, owned.add(a), b + 1);
-                s = owned;
+                let prev_bytes = core::ffi::CStr::from_ptr(previous.cast()).to_bytes();
+                let s_bytes = core::ffi::CStr::from_ptr(s.cast()).to_bytes();
+                owned.reserve(prev_bytes.len() + s_bytes.len() + 1);
+                owned.extend_from_slice(prev_bytes);
+                owned.extend_from_slice(s_bytes);
+                owned.push(0);
+                s = owned.as_ptr();
                 crate::allocation::xfree(previous.cast());
             }
         }
@@ -1211,7 +1221,6 @@ parser!(ex_let_env, (e, source: *mut u8, tv: *const Value, constant: bool, endch
             arg.cast_mut()
         };
         *end = saved;
-        crate::allocation::xfree(owned.cast());
         out
     }
 });
@@ -1246,27 +1255,26 @@ parser!(ex_let_register, (e, source: *mut u8, tv: *const Value, constant: bool, 
         };
         let mut buf = [0u8; 65];
         let mut s = value_string(e.values(), tv, buf.as_mut_ptr());
-        let mut owned = ptr::null_mut();
+        let mut owned: Vec<u8> = Vec::new();
         if !s.is_null() && !operation.is_null() && *operation == b'.' {
             let previous = crate::upcalls_l5_input::reovim_upcall_l5i_reg_get_contents(register, 2).cast::<u8>();
             if !previous.is_null() {
-                let a = garray::string_len(previous);
-                let b = garray::string_len(s);
-                owned = crate::allocation::xmalloc(a + b + 1).cast::<u8>();
-                ptr::copy_nonoverlapping(previous, owned, a);
-                ptr::copy_nonoverlapping(s, owned.add(a), b + 1);
-                s = owned;
+                let prev_bytes = core::ffi::CStr::from_ptr(previous.cast()).to_bytes();
+                let s_bytes = core::ffi::CStr::from_ptr(s.cast()).to_bytes();
+                owned.reserve(prev_bytes.len() + s_bytes.len() + 1);
+                owned.extend_from_slice(prev_bytes);
+                owned.extend_from_slice(s_bytes);
+                owned.push(0);
+                s = owned.as_ptr();
                 crate::allocation::xfree(previous.cast());
             }
         }
-        let out = if s.is_null() {
+        if s.is_null() {
             ptr::null_mut()
         } else {
             crate::upcalls_l5_input::reovim_upcall_l5i_reg_write_contents(register, s, garray::string_len(s) as isize, 0);
             arg.add(1)
-        };
-        crate::allocation::xfree(owned.cast());
-        out
+        }
     }
 });
 parser!(do_unlet_var, (e, value: *mut LValue, name_end: *mut u8, command: *mut c_void, _deep: i32) -> i32, {
@@ -1639,56 +1647,83 @@ parser!(builtin_function, (e, name: *const u8, length: i32) -> bool, {
         }
     }
 });
-parser!(eval_fname_script, (e, name: *const u8) -> i32, {
-    unsafe {
-        if *name == b'<'
-            && (crate::value::expression::evaluator::retired::hosts::mb_strnicmp(name.add(1), c"SID>".as_ptr().cast(), 4) == 0
-                || crate::value::expression::evaluator::retired::hosts::mb_strnicmp(name.add(1), c"SNR>".as_ptr().cast(), 4) == 0)
-        {
-            5
-        } else if *name == b's' && *name.add(1) == b':' {
-            2
-        } else {
-            0
-        }
+/// Pure Safe Rust script-prefix length (`<SID>`/`<SNR>` case-insensitively -> 5, `s:` -> 2, else 0).
+#[inline]
+pub fn eval_fname_script_bytes(name: &[u8]) -> i32 {
+    if name.len() >= 5
+        && name[0] == b'<'
+        && (name[1..5].eq_ignore_ascii_case(b"SID>") || name[1..5].eq_ignore_ascii_case(b"SNR>"))
+    {
+        5
+    } else if name.starts_with(b"s:") {
+        2
+    } else {
+        0
     }
+}
+
+/// Pure Safe Rust `<SNR><id>_` binary prefix formatter (`[0x80, 0xfd, 0x52, ...]`).
+/// Returns `Ok((buf, used))` or `Err(3)` when `script_id <= 0` is required.
+#[inline]
+fn format_sid_prefix_bytes(name: &[u8], script_id: i32) -> ([u8; 32], usize, Option<i32>) {
+    let mut buf = [0u8; 32];
+    buf[0] = 128;
+    buf[1] = 253;
+    buf[2] = 82;
+    let mut used = 3;
+    let needs_id =
+        name.first() == Some(&b's') || name.get(2).is_some_and(|b| b.eq_ignore_ascii_case(&b'I'));
+    if !needs_id {
+        return (buf, used, None);
+    }
+    if script_id <= 0 {
+        return (buf, used, Some(3));
+    }
+    let mut digits = [0u8; 16];
+    let mut n = script_id as u32;
+    let mut i = digits.len();
+    while n > 0 {
+        i -= 1;
+        digits[i] = b'0' + (n % 10) as u8;
+        n /= 10;
+    }
+    let num_slice = &digits[i..];
+    buf[used..used + num_slice.len()].copy_from_slice(num_slice);
+    used += num_slice.len();
+    buf[used] = b'_';
+    used += 1;
+    (buf, used, None)
+}
+
+parser!(eval_fname_script, (_e, name: *const u8) -> i32, {
+    // SAFETY: `name` is a valid NUL-terminated C string.
+    let bytes = unsafe { core::ffi::CStr::from_ptr(name.cast()).to_bytes() };
+    eval_fname_script_bytes(bytes)
 });
 parser!(fname_trans_sid, (e, name: *const u8, buffer: *mut u8, owned: *mut *mut u8, error: *mut i32) -> *mut u8, {
     unsafe {
-        let prefix = eval_fname_script(e, name);
+        let name_bytes = core::ffi::CStr::from_ptr(name.cast()).to_bytes();
+        let prefix = eval_fname_script_bytes(name_bytes);
         if prefix == 0 {
             return name.cast_mut();
         }
-        let suffix = name.add(prefix as usize);
-        ptr::copy_nonoverlapping([128u8, 253, 82].as_ptr(), buffer, 3);
-        let mut used = 3;
-        if !(*name == b's' || (*name.add(2)).eq_ignore_ascii_case(&b'I')) {
-            *buffer.add(used) = 0;
-        } else {
-            let id = *e.script_id();
-            if id <= 0 {
-                *error = 3;
-            } else {
-                let mut number = [0u8; 65];
-                write_number(number.as_mut_ptr(), i64::from(id));
-                let n = garray::string_len(number.as_ptr());
-                ptr::copy_nonoverlapping(number.as_ptr(), buffer.add(used), n);
-                used += n;
-                *buffer.add(used) = b'_';
-                used += 1;
-                *buffer.add(used) = 0;
-            }
+        let suffix = &name_bytes[prefix as usize..];
+        let (sid_buf, used, err) = format_sid_prefix_bytes(name_bytes, *e.script_id());
+        if let Some(code) = err {
+            *error = code;
         }
-        let len = used + garray::string_len(suffix);
+        let len = used + suffix.len();
         if len < 40 {
-            ptr::copy_nonoverlapping(suffix, buffer.add(used), len - used + 1);
+            ptr::copy_nonoverlapping(sid_buf.as_ptr(), buffer, used);
+            ptr::copy_nonoverlapping(suffix.as_ptr(), buffer.add(used), suffix.len());
+            *buffer.add(len) = 0;
             buffer
         } else {
             let out = crate::allocation::xmalloc(len + 1).cast::<u8>();
             *owned = out;
-            let prefix_len = garray::string_len(buffer);
-            ptr::copy_nonoverlapping(buffer, out, prefix_len);
-            ptr::copy_nonoverlapping(suffix, out.add(prefix_len), garray::string_len(suffix) + 1);
+            ptr::copy_nonoverlapping(sid_buf.as_ptr(), out, used);
+            ptr::copy_nonoverlapping(suffix.as_ptr(), out.add(used), suffix.len());
+            *out.add(len) = 0;
             out
         }
     }
@@ -2207,19 +2242,23 @@ parser!(encode_check_json_key, (e, tv:*const Value)->bool, {
     }
 });
 #[inline]
+fn format_json_unicode_escape(c: i32) -> [u8; 6] {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    [
+        b'\\',
+        b'u',
+        HEX[((c >> 12) & 15) as usize],
+        HEX[((c >> 8) & 15) as usize],
+        HEX[((c >> 4) & 15) as usize],
+        HEX[(c & 15) as usize],
+    ]
+}
+
+#[inline]
 unsafe fn json_hex(e: &EvaluatorFrame<'_>, array: *mut GArray, c: i32) {
-    unsafe {
-        let hex = b"0123456789ABCDEF";
-        let bytes = [
-            b'\\',
-            b'u',
-            hex[((c >> 12) & 15) as usize],
-            hex[((c >> 8) & 15) as usize],
-            hex[((c >> 4) & 15) as usize],
-            hex[(c & 15) as usize],
-        ];
-        append(e, array, bytes.as_ptr(), 6);
-    }
+    let bytes = format_json_unicode_escape(c);
+    // SAFETY: `bytes` is a 6-byte stack array live for the duration of `append`.
+    unsafe { append(e, array, bytes.as_ptr(), bytes.len()) };
 }
 parser!(convert_to_json_string, (e, array:*mut GArray, source:*const u8, len:usize)->i32, {
     unsafe {
@@ -2830,5 +2869,43 @@ mod fold_option_index_tests {
             crate::options::lookup::find(b"foldtext"),
             super::K_OPT_FOLDTEXT
         );
+    }
+
+    #[test]
+    fn classify_variable_bytes_matches_vim_flavour_rules() {
+        assert_eq!(super::classify_variable_bytes(b""), 1);
+        assert_eq!(super::classify_variable_bytes(b"foo"), 1);
+        assert_eq!(super::classify_variable_bytes(b"Foo"), 2);
+        assert_eq!(super::classify_variable_bytes(b"FOO_BAR"), 4);
+        assert_eq!(super::classify_variable_bytes(b"FOO_bAR"), 2);
+    }
+
+    #[test]
+    fn format_json_unicode_escape_matches_uppercase_hex() {
+        assert_eq!(&super::format_json_unicode_escape(0x0000), b"\\u0000");
+        assert_eq!(&super::format_json_unicode_escape(0x001f), b"\\u001F");
+        assert_eq!(&super::format_json_unicode_escape(0x2028), b"\\u2028");
+    }
+
+    #[test]
+    fn eval_fname_script_and_sid_prefix_match_vim_rules() {
+        assert_eq!(super::eval_fname_script_bytes(b"s:foo"), 2);
+        assert_eq!(super::eval_fname_script_bytes(b"<SID>foo"), 5);
+        assert_eq!(super::eval_fname_script_bytes(b"<sid>foo"), 5);
+        assert_eq!(super::eval_fname_script_bytes(b"<SNR>12_foo"), 5);
+        assert_eq!(super::eval_fname_script_bytes(b"g:foo"), 0);
+        assert_eq!(super::eval_fname_script_bytes(b"s"), 0);
+
+        let (buf, used, err) = super::format_sid_prefix_bytes(b"s:foo", 42);
+        assert_eq!(err, None);
+        assert_eq!(&buf[..used], b"\x80\xfdR42_");
+
+        let (buf, used, err) = super::format_sid_prefix_bytes(b"<SID>foo", 0);
+        assert_eq!(err, Some(3));
+        assert_eq!(&buf[..used], b"\x80\xfdR");
+
+        let (buf, used, err) = super::format_sid_prefix_bytes(b"<SNR>7_foo", 0);
+        assert_eq!(err, None);
+        assert_eq!(&buf[..used], b"\x80\xfdR");
     }
 }

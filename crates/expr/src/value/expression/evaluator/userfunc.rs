@@ -867,10 +867,13 @@ function!(call_simple_luafunc,reovim_user_call_simple_luafunc,(h,key:*const u8,l
 function!(call_simple_func,reovim_user_call_simple_func,(h,key:*const u8,length:usize,result:*mut Value)->i32,{
     unsafe {
         (*result).kind=NUMBER;(*result).data.number=0;
-        let mut n=0;while n<length && *key.add(n)!=0{n+=1;}
-        let owned=crate::allocation::xmalloc(length+1).cast::<u8>();ptr::copy_nonoverlapping(key,owned,n);ptr::write_bytes(owned.add(n),0,length+1-n);
+        let raw = core::slice::from_raw_parts(key, length);
+        let n = raw.iter().position(|&b| b == 0).unwrap_or(length);
+        let mut owned = Vec::with_capacity(n + 1);
+        owned.extend_from_slice(&raw[..n]);
+        owned.push(0);
         let mut error=5;let mut translated=ptr::null_mut();let mut buffer=[0u8;41];
-        let fname=parser::reovim_fname_trans_sid(h.evaluator(),owned,buffer.as_mut_ptr(),&mut translated,&mut error);
+        let fname=parser::reovim_fname_trans_sid(h.evaluator(),owned.as_ptr(),buffer.as_mut_ptr(),&mut translated,&mut error);
         let resolved=if *fname==b'g' && *fname.add(1)==b':'{fname.add(2)}else{fname};
         let fp=find_func(h,resolved);let mut ret=0;
         if fp.is_null(){ret=2;}else if (*fp).flags&0x10!=0{error=7;}else{
@@ -878,7 +881,7 @@ function!(call_simple_func,reovim_user_call_simple_func,(h,key:*const u8,length:
             let mut execution=FuncExec::evaluated();error=call_user_func_check(h,fp,0,arg.as_mut_ptr(),result,&mut execution,ptr::null_mut());
             if error==5{ret=1;}
         }
-        user_func_error(h,error,owned,false);crate::allocation::xfree(translated.cast());crate::allocation::xfree(owned.cast());ret
+        user_func_error(h,error,owned.as_ptr(),false);crate::allocation::xfree(translated.cast());ret
     }
 });
 function!(printable_func_name,reovim_user_printable_func_name,(h,fp:*mut Function)->*mut u8,{
@@ -989,8 +992,8 @@ pub struct FunctionDict {
     item: *mut DictItem,
 }
 #[inline]
-unsafe fn script_sid(key: *const u8) -> bool {
-    unsafe { *key == b's' || (*key.add(2)).eq_ignore_ascii_case(&b'I') }
+fn is_script_sid_bytes(key: &[u8]) -> bool {
+    key.first() == Some(&b's') || key.get(2).is_some_and(|b| b.eq_ignore_ascii_case(&b'I'))
 }
 function!(trans_function_name,reovim_user_trans_function_name,(h,cursor:*mut *mut u8,skip:bool,flags:i32,dict:*mut FunctionDict,partial:*mut *mut Partial)->*mut u8,{
     unsafe {
@@ -1069,7 +1072,10 @@ function!(trans_function_name,reovim_user_trans_function_name,(h,cursor:*mut *mu
             let mut sid=[0u8;20];let mut sid_len=0;
             if skip{lead=0;}else if lead>0{
                 lead=3;
-                if (!(*lp).expanded.is_null() && script_sid((*lp).expanded)) || script_sid(*cursor){
+                if (!(*lp).expanded.is_null()
+                    && is_script_sid_bytes(core::ffi::CStr::from_ptr((*lp).expanded.cast()).to_bytes()))
+                    || is_script_sid_bytes(core::ffi::CStr::from_ptr((*cursor).cast()).to_bytes())
+                {
                     if *h.script_id()<=0{argument_error(h, 8,start);break 'translate;}
                     let mut number=*h.script_id() as u32;let mut digits=[0u8;10];let mut n=0;
                     loop{digits[n]=b'0'+(number%10) as u8;n+=1;number/=10;if number==0{break;}}
@@ -1219,13 +1225,18 @@ function!(free_all_functions,reovim_user_free_all_functions,(h)->(),{
 
 function!(emsg_funcname,reovim_user_emsg_funcname,(h,message:*const u8,key:*const u8)->(),{
     unsafe {
-        let mut owned=ptr::null_mut();let mut display=key;
-        if *key==128 && *key.add(1)!=0 && *key.add(2)!=0 {
-            let suffix=key.add(3);let len=garray::string_len(suffix);
-            owned=crate::allocation::xmalloc(len+6).cast::<u8>();
-            ptr::copy_nonoverlapping(b"<SNR>".as_ptr(),owned,5);ptr::copy_nonoverlapping(suffix,owned.add(5),len+1);display=owned;
-        }
-        (crate::value::typval_retired::reovim_value_string_error)(message,display);if !owned.is_null(){crate::allocation::xfree(owned.cast());}
+        let mut owned: Vec<u8> = Vec::new();
+        let display = if *key==128 && *key.add(1)!=0 && *key.add(2)!=0 {
+            let suffix = core::ffi::CStr::from_ptr(key.add(3).cast()).to_bytes();
+            owned.reserve(5 + suffix.len() + 1);
+            owned.extend_from_slice(b"<SNR>");
+            owned.extend_from_slice(suffix);
+            owned.push(0);
+            owned.as_ptr()
+        } else {
+            key
+        };
+        (crate::value::typval_retired::reovim_value_string_error)(message,display);
     }
 });
 function!(user_func_error,reovim_user_user_func_error,(h,error:i32,key:*const u8,found_var:bool)->(),{
@@ -1342,17 +1353,16 @@ function!(ex_call,reovim_user_ex_call,(h,command:*mut ExCommand)->(),{
 
 #[inline]
 unsafe fn prefix(key: *const u8, word: &[u8]) -> bool {
+    // SAFETY: `key` is a valid NUL-terminated C string.
     unsafe {
-        for (i, byte) in word.iter().enumerate() {
-            if *key.add(i) != *byte {
-                return false;
-            }
-        }
-        true
+        core::ffi::CStr::from_ptr(key.cast())
+            .to_bytes()
+            .starts_with(word)
     }
 }
 #[inline]
 unsafe fn body_white(key: *const u8) -> *mut u8 {
+    // SAFETY: `key` is a valid NUL-terminated C string.
     unsafe { crate::text::reovim_text_skipwhite(key) }
 }
 #[inline]
@@ -1362,28 +1372,43 @@ unsafe fn body_command(
     key: &core::ffi::CStr,
     min: i32,
 ) -> bool {
+    // SAFETY: `p` points to a live command cursor and `key` is a NUL-terminated static literal.
     unsafe {
         crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_checkforcmd(p, key.as_ptr().cast(), min)
     }
 }
+
+/// Safe Rust heredoc language command matcher (`py`/`py3`/`pyx`, `pe`, `tc`, `lua`, `rub`, `mz`).
 #[inline]
-unsafe fn heredoc_language(p: *const u8) -> bool {
-    unsafe {
-        (prefix(p, b"py")
-            && (!(*p.add(2)).is_ascii_alphanumeric()
-                || *p.add(2) == b't'
-                || (matches!(*p.add(2), b'3' | b'x') && !(*p.add(3)).is_ascii_alphabetic())))
-            || (prefix(p, b"pe") && (!(*p.add(2)).is_ascii_alphabetic() || *p.add(2) == b'r'))
-            || (prefix(p, b"tc") && (!(*p.add(2)).is_ascii_alphabetic() || *p.add(2) == b'l'))
-            || (prefix(p, b"lua") && !(*p.add(3)).is_ascii_alphabetic())
-            || (prefix(p, b"rub") && (!(*p.add(3)).is_ascii_alphabetic() || *p.add(3) == b'y'))
-            || (prefix(p, b"mz") && (!(*p.add(2)).is_ascii_alphabetic() || *p.add(2) == b's'))
-    }
+fn heredoc_language_bytes(line: &[u8]) -> bool {
+    let b2 = line.get(2).copied().unwrap_or(0);
+    let b3 = line.get(3).copied().unwrap_or(0);
+    (line.starts_with(b"py")
+        && (!b2.is_ascii_alphanumeric()
+            || b2 == b't'
+            || (matches!(b2, b'3' | b'x') && !b3.is_ascii_alphabetic())))
+        || (line.starts_with(b"pe") && (!b2.is_ascii_alphabetic() || b2 == b'r'))
+        || (line.starts_with(b"tc") && (!b2.is_ascii_alphabetic() || b2 == b'l'))
+        || (line.starts_with(b"lua") && !b3.is_ascii_alphabetic())
+        || (line.starts_with(b"rub") && (!b3.is_ascii_alphabetic() || b3 == b'y'))
+        || (line.starts_with(b"mz") && (!b2.is_ascii_alphabetic() || b2 == b's'))
 }
+
+#[inline]
+fn starts_with_keyword_delim(slice: &[u8], word: &[u8]) -> bool {
+    slice.starts_with(word)
+        && matches!(
+            slice.get(word.len()).copied().unwrap_or(0),
+            0 | b' ' | b'\t'
+        )
+}
+
 function!(get_function_body,reovim_user_get_function_body,(h,command:*mut ExCommand,lines:*mut GArray,input:*mut u8,to_free:*mut *mut u8,show:bool)->i32,{
     unsafe {
         let v=&*h.values();let mut wait=*h.wait_return();let mut input=input;let mut indent=2;let mut nesting=0;
-        let mut marker:*mut u8=ptr::null_mut();let mut trimmed:*mut u8=ptr::null_mut();let mut trim_len=0;let mut heredoc=false;let mut concatenate=true;let mut result=0;
+        let mut marker: Option<Vec<u8>> = None;
+        let mut trimmed: Option<Vec<u8>> = None;
+        let mut heredoc=false;let mut concatenate=true;let mut result=0;
         'body: loop {
             if *h.key_typed(){*h.message_scroll()=1;wait=false;}*h.wait_return()=false;
             let line;
@@ -1397,18 +1422,30 @@ function!(get_function_body,reovim_user_get_function_body,(h,command:*mut ExComm
             }
             if *h.key_typed(){*h.lines_left()=*h.rows()-1;}
             if line.is_null(){
-                if !marker.is_null(){(crate::value::typval_retired::reovim_value_string_error)(c"E1145: Missing heredoc end marker: %s".as_ptr().cast(),marker);}
-                else{(crate::value::typval_retired::reovim_value_message)(c"E126: Missing :endfunction".as_ptr().cast());}
+                if let Some(ref m) = marker {
+                    let mut cstr = Vec::with_capacity(m.len() + 1);
+                    cstr.extend_from_slice(m);
+                    cstr.push(0);
+                    (crate::value::typval_retired::reovim_value_string_error)(c"E1145: Missing heredoc end marker: %s".as_ptr().cast(), cstr.as_ptr());
+                } else {
+                    (crate::value::typval_retired::reovim_value_message)(c"E126: Missing :endfunction".as_ptr().cast());
+                }
                 break 'body;
             }
             if show{retired::ui_ext_cmdline_block_append(indent as usize,line);}
             let sourced=retired::get_sourced_lnum((*command).getline,(*command).cookie);let current=*retired::reovim_userfunc_source_line();let offset=if current<sourced{sourced-current}else{0};
-            if !marker.is_null(){
-                if trimmed.is_null() || (heredoc && body_white(line)==line) || prefix(line,core::slice::from_raw_parts(trimmed,trim_len)){
-                    let p=if trimmed.is_null() || (heredoc && body_white(line)==line){line}else{line.add(trim_len)};
-                    if core::ffi::CStr::from_ptr(p.cast())==core::ffi::CStr::from_ptr(marker.cast()){
-                        crate::allocation::xfree(marker.cast());marker=ptr::null_mut();crate::allocation::xfree(trimmed.cast());trimmed=ptr::null_mut();trim_len=0;concatenate=true;heredoc=false;
-                    }
+            let line_bytes = core::ffi::CStr::from_ptr(line.cast()).to_bytes();
+            if let Some(ref m) = marker {
+                let candidate = match trimmed.as_deref() {
+                    None => Some(line_bytes),
+                    Some(_) if heredoc && body_white(line) == line => Some(line_bytes),
+                    Some(prefix_bytes) => line_bytes.strip_prefix(prefix_bytes),
+                };
+                if candidate == Some(m.as_slice()) {
+                    marker = None;
+                    trimmed = None;
+                    concatenate = true;
+                    heredoc = false;
                 }
             }else{
                 let mut p=line;while matches!(*p,b' '|b'\t'|b':'){p=p.add(1);}
@@ -1422,8 +1459,9 @@ function!(get_function_body,reovim_user_get_function_body,(h,command:*mut ExComm
                         if *h.did_emsg()==0{result=1;}break 'body;
                     }
                 }
-                if indent>2 && prefix(p,b"end"){indent-=2;}
-                else if prefix(p,b"if") || prefix(p,b"wh") || prefix(p,b"for") || prefix(p,b"try"){indent+=2;}
+                let p_bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
+                if indent>2 && p_bytes.starts_with(b"end"){indent-=2;}
+                else if p_bytes.starts_with(b"if") || p_bytes.starts_with(b"wh") || p_bytes.starts_with(b"for") || p_bytes.starts_with(b"try"){indent+=2;}
                 if body_command(h,&mut p,c"function",2){
                     if *p==b'!'{p=body_white(p.add(1));}
                     p=p.add(parser::reovim_eval_fname_script(h.evaluator(),p) as usize);
@@ -1435,15 +1473,25 @@ function!(get_function_body,reovim_user_get_function_body,(h,command:*mut ExComm
                 }
                 p=crate::upcalls_l4_eval::reovim_upcall_l4e_ex_range(p, ptr::null_mut(), 0);let saved=p;
                 if (body_command(h,&mut p,c"append",1) || body_command(h,&mut p,c"change",1) || body_command(h,&mut p,c"insert",1)) && matches!(*p,0|b' '|b'\t'|b'\n'|b'!'|b'|'){
-                    marker=duplicate(h,b".".as_ptr(),1);
+                    marker = Some(b".".to_vec());
                 }else{p=saved;}
                 let mut arg=body_white(crate::text::reovim_text_skiptowhite(p));
-                if prefix(arg,b"<<") && heredoc_language(p){
+                let arg_bytes = core::ffi::CStr::from_ptr(arg.cast()).to_bytes();
+                let p_cmd_bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
+                if arg_bytes.starts_with(b"<<") && heredoc_language_bytes(p_cmd_bytes){
                     p=body_white(arg.add(2));
-                    if prefix(p,b"trim") && matches!(*p.add(4),0|b' '|b'\t'){
-                        p=body_white(p.add(4));trim_len=body_white(line).offset_from(line) as usize;trimmed=duplicate(h,line,trim_len);
+                    let p_slice = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
+                    if starts_with_keyword_delim(p_slice, b"trim"){
+                        p=body_white(p.add(4));
+                        let trim_len = body_white(line).offset_from(line) as usize;
+                        trimmed = Some(line_bytes[..trim_len].to_vec());
                     }
-                    marker=if *p==0{duplicate(h,b".".as_ptr(),1)}else{duplicate(h,p,crate::text::reovim_text_skiptowhite(p).offset_from(p) as usize)};
+                    marker = if *p == 0 {
+                        Some(b".".to_vec())
+                    } else {
+                        let mlen = crate::text::reovim_text_skiptowhite(p).offset_from(p) as usize;
+                        Some(core::slice::from_raw_parts(p, mlen).to_vec())
+                    };
                     concatenate=false;heredoc=true;
                 }
                 if !heredoc{
@@ -1452,24 +1500,31 @@ function!(get_function_body,reovim_user_get_function_body,(h,command:*mut ExComm
                         let mut count=0;let mut semicolon=0;
                         arg=reovim_skip_var_list(h.evaluator(),arg,&mut count,&mut semicolon,true).cast_mut();
                         if !arg.is_null(){arg=body_white(arg);}
-                        if !arg.is_null() && prefix(arg,b"=<<"){
+                        if !arg.is_null() && core::ffi::CStr::from_ptr(arg.cast()).to_bytes().starts_with(b"=<<"){
                             p=body_white(arg.add(3));let mut has_trim=false;
                             loop{
-                                if prefix(p,b"trim") && matches!(*p.add(4),0|b' '|b'\t'){p=body_white(p.add(4));has_trim=true;continue;}
-                                if prefix(p,b"eval") && matches!(*p.add(4),0|b' '|b'\t'){p=body_white(p.add(4));continue;}break;
+                                let p_slice = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
+                                if starts_with_keyword_delim(p_slice, b"trim"){p=body_white(p.add(4));has_trim=true;continue;}
+                                if starts_with_keyword_delim(p_slice, b"eval"){p=body_white(p.add(4));continue;}
+                                break;
                             }
-                            if has_trim{trim_len=body_white(line).offset_from(line) as usize;trimmed=duplicate(h,line,trim_len);}
-                            crate::allocation::xfree(marker.cast());marker=duplicate(h,p,crate::text::reovim_text_skiptowhite(p).offset_from(p) as usize);concatenate=false;heredoc=true;
+                            if has_trim{
+                                let trim_len = body_white(line).offset_from(line) as usize;
+                                trimmed = Some(line_bytes[..trim_len].to_vec());
+                            }
+                            let mlen = crate::text::reovim_text_skiptowhite(p).offset_from(p) as usize;
+                            marker = Some(core::slice::from_raw_parts(p, mlen).to_vec());
+                            concatenate=false;heredoc=true;
                         }
                     }
                 }
             }
             garray::reovim_ga_grow(v.array(),lines,1+offset);
-            let copy=duplicate(h,line,garray::string_len(line));let data=(*lines).data.cast::<*mut u8>();*data.add((*lines).len as usize)=copy;(*lines).len+=1;
+            let copy=duplicate(h,line,line_bytes.len());let data=(*lines).data.cast::<*mut u8>();*data.add((*lines).len as usize)=copy;(*lines).len+=1;
             for _ in 0..offset{*data.add((*lines).len as usize)=ptr::null_mut();(*lines).len+=1;}
             if !input.is_null() && *input==0{input=ptr::null_mut();}
         }
-        crate::allocation::xfree(marker.cast());crate::allocation::xfree(trimmed.cast());*h.wait_return()|=wait;result
+        *h.wait_return()|=wait;result
     }
 });
 
@@ -1801,26 +1856,20 @@ if sandbox{*e.sandbox().cast_mut()-=1;}
 
 #[repr(C)]
 pub struct DefinitionHost(pub u8);
-unsafe fn find_byte(mut p: *mut u8, byte: u8) -> *mut u8 {
-    unsafe {
-        loop {
-            if *p == byte {
-                return p;
-            }
-            if *p == 0 {
-                return ptr::null_mut();
-            }
-            p = p.add(1);
-        }
-    }
+
+#[inline]
+fn find_byte_offset(bytes: &[u8], byte: u8) -> Option<usize> {
+    bytes.iter().position(|&b| b == byte)
 }
+
 function!(ex_function,reovim_user_ex_function,(h,command:*mut ExCommand)->(),{
     unsafe {
         let e=&*h.evaluator();let v=&*h.values();let d=&*h.definition();
         if e.ends_command(i32::from(*(*command).arg)){if (*command).skip==0{list_functions(h,ptr::null_mut());}(*command).next=e.next_command((*command).arg);return;}
         if *(*command).arg==b'/'{let cursor=list_functions_matching_pat(h,command);(*command).next=e.next_command(cursor);return;}
         let mut cursor=(*command).arg;let mut dictionary=core::mem::MaybeUninit::<FunctionDict>::uninit();let dp=dictionary.as_mut_ptr();
-        let mut key=save_function_name(h,&mut cursor,(*command).skip!=0,4,dp);let paren=!find_byte(cursor,b'(').is_null();
+        let mut key=save_function_name(h,&mut cursor,(*command).skip!=0,4,dp);
+        let paren = find_byte_offset(core::ffi::CStr::from_ptr(cursor.cast()).to_bytes(), b'(').is_some();
         if key.is_null() && ((*dp).dict.is_null() || !paren) && (*command).skip==0 {
             if !crate::value::expression::evaluator::vars::retired::reovim_evaluator_aborting(){if !(*dp).new_key.is_null(){(crate::value::typval_retired::reovim_value_string_error)(c"E716: Key not present in Dictionary: \"%s\"".as_ptr().cast(),(*dp).new_key);}crate::allocation::xfree((*dp).new_key.cast());return;}
             (*command).skip=1;
@@ -1834,14 +1883,22 @@ function!(ex_function,reovim_user_ex_function,(h,command:*mut ExCommand)->(),{
             cursor=body_white(cursor);
             if *cursor!=b'('{
                 if (*command).skip==0{(crate::value::typval_retired::reovim_value_string_error)(c"E124: Missing '(': %s".as_ptr().cast(),(*command).arg);break 'define;}
-                let found=find_byte(cursor,b'(');if !found.is_null(){cursor=found;}
+                if let Some(off) = find_byte_offset(core::ffi::CStr::from_ptr(cursor.cast()).to_bytes(), b'(') {
+                    cursor = cursor.add(off);
+                }
             }
             cursor=body_white(cursor.add(1));garray::reovim_ga_init(v.array(),&mut args,size_of::<*mut u8>() as i32,3);garray::reovim_ga_init(v.array(),&mut lines,size_of::<*mut u8>() as i32,3);
             if (*command).skip==0{
                 let arg=if !key.is_null(){key}else{(*dp).new_key};
                 if !arg.is_null() && ((*dp).item.is_null() || !matches!((*(*dp).item).value.kind,FUNC|PARTIAL))
                     && arg!=(*dp).new_key{
-                        let mut base=arg;if *arg==128{let found=find_byte(arg,b'_');base=if found.is_null(){arg.add(3)}else{found.add(1)};}
+                        let arg_bytes = core::ffi::CStr::from_ptr(arg.cast()).to_bytes();
+                        let base_off = if arg_bytes.first() == Some(&128) {
+                            find_byte_offset(arg_bytes, b'_').map_or(3, |off| off + 1)
+                        } else {
+                            0
+                        };
+                        let base = arg.add(base_off);
                         let mut index=0;
                         while *base.add(index)!=0 && if index==0{crate::value::expression::reovim_eval_isnamec1(e.expression(),i32::from(*base.add(index) as i8))}else{crate::value::expression::reovim_eval_isnamec(e.expression(),i32::from(*base.add(index) as i8))}{index+=1;}
                         if *base.add(index)!=0{emsg_funcname(h,e.invarg(),arg);break 'define;}
@@ -1898,11 +1955,18 @@ function!(ex_function,reovim_user_ex_function,(h,command:*mut ExCommand)->(),{
                 while n>0{n-=1;buffer[index]=digits[n];index+=1;}name_len=index;key=duplicate(h,buffer.as_ptr(),name_len);
             }
             if fp.is_null(){
-                if (*dp).dict.is_null() && !find_byte(key,b'#').is_null(){
+                if (*dp).dict.is_null() && find_byte_offset(core::ffi::CStr::from_ptr(key.cast()).to_bytes(), b'#').is_some(){
                     let source=retired::reovim_userfunc_source_name();let mut matches=false;
                     if !source.is_null(){
-                        let script=crate::runtime::reovim_autoload_name(key,garray::string_len(key));let suffix=find_byte(script,b'/');let suffix_len=garray::string_len(suffix);let source_len=garray::string_len(source);
-                        if source_len>suffix_len && crate::paths::retired::entry_path_fnamecmp(suffix,source.add(source_len-suffix_len))==0{matches=true;}crate::allocation::xfree(script.cast());
+                        let script=crate::runtime::reovim_autoload_name(key,garray::string_len(key));
+                        let script_bytes = core::ffi::CStr::from_ptr(script.cast()).to_bytes();
+                        if let Some(off) = find_byte_offset(script_bytes, b'/') {
+                            let suffix = script.add(off);
+                            let suffix_len = script_bytes.len() - off;
+                            let source_len = garray::string_len(source);
+                            if source_len>suffix_len && crate::paths::retired::entry_path_fnamecmp(suffix,source.add(source_len-suffix_len))==0{matches=true;}
+                        }
+                        crate::allocation::xfree(script.cast());
                     }
                     if !matches{(crate::value::typval_retired::reovim_value_string_error)(c"E746: Function name does not match script file name: %s".as_ptr().cast(),key);cleanup=1;break 'define;}
                 }
@@ -1962,7 +2026,8 @@ function!(list_func_vars,reovim_user_list_func_vars,(h,first:*mut i32)->(),{
     unsafe {if !(*h.current()).is_null() && (**h.current()).locals.refs>0{vars::reovim_vars_list_table(ptr::addr_of_mut!((**h.current()).locals.table), c"l:".as_ptr().cast(), 0, first, lifecycle::var_runtime_host());}}
 });
 function!(eval_fname_sid,reovim_user_eval_fname_sid,(h,key:*const u8)->bool,{
-    unsafe {script_sid(key)}
+    // SAFETY: `key` is a valid NUL-terminated C string.
+    is_script_sid_bytes(unsafe { core::ffi::CStr::from_ptr(key.cast()).to_bytes() })
 });
 
 pub mod direct {
@@ -1981,5 +2046,48 @@ pub mod direct {
 
     pub(crate) unsafe fn save_funccal(entry: *mut SavedCall) {
         unsafe { reovim_user_save_funccal(crate::host_tables::user_function(), entry) }
+    }
+}
+
+#[cfg(test)]
+mod heredoc_tests {
+    use super::{heredoc_language_bytes, starts_with_keyword_delim};
+
+    #[test]
+    fn heredoc_language_bytes_matches_vim_languages_safely() {
+        // Short inputs must never panic or read out of bounds.
+        assert!(!heredoc_language_bytes(b""));
+        assert!(!heredoc_language_bytes(b"p"));
+        assert!(heredoc_language_bytes(b"py"));
+        assert!(heredoc_language_bytes(b"py3 << EOF"));
+        assert!(heredoc_language_bytes(b"python3 << EOF"));
+        assert!(heredoc_language_bytes(b"pyx << EOF"));
+        assert!(!heredoc_language_bytes(b"py3a << EOF"));
+        assert!(heredoc_language_bytes(b"lua << EOF"));
+        assert!(!heredoc_language_bytes(b"luajit << EOF"));
+        assert!(heredoc_language_bytes(b"ruby << EOF"));
+        assert!(heredoc_language_bytes(b"perl << EOF"));
+        assert!(heredoc_language_bytes(b"tcl << EOF"));
+        assert!(heredoc_language_bytes(b"mzscheme << EOF"));
+    }
+
+    #[test]
+    fn keyword_delim_checks_word_boundary() {
+        assert!(starts_with_keyword_delim(b"trim", b"trim"));
+        assert!(starts_with_keyword_delim(b"trim EOF", b"trim"));
+        assert!(starts_with_keyword_delim(b"trim\tEOF", b"trim"));
+        assert!(!starts_with_keyword_delim(b"trimmed", b"trim"));
+    }
+
+    #[test]
+    fn script_sid_and_find_byte_handle_short_inputs_safely() {
+        assert!(!super::is_script_sid_bytes(b""));
+        assert!(!super::is_script_sid_bytes(b"g"));
+        assert!(super::is_script_sid_bytes(b"s:foo"));
+        assert!(super::is_script_sid_bytes(b"<SID>foo"));
+        assert!(super::is_script_sid_bytes(b"<sid>foo"));
+        assert!(!super::is_script_sid_bytes(b"<SNR>1_foo"));
+        assert_eq!(super::find_byte_offset(b"foo(a, b)", b'('), Some(3));
+        assert_eq!(super::find_byte_offset(b"foo", b'('), None);
     }
 }

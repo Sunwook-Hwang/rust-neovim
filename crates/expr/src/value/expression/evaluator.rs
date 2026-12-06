@@ -2193,45 +2193,48 @@ evaluation!(find_name_end, reovim_find_name_end, (e: *const EvaluatorHost, arg: 
         p
     }
 });
+/// Safe Rust fast-path scanner for plain ASCII Vim variable names (`v:val`, `v:key`,
+/// `g:foo`, `foo_bar#baz`). Returns `None` when Unicode or `{curly}` expansion requires
+/// the full parser.
 #[inline]
-unsafe fn plain_name_length(start: *const u8) -> Option<usize> {
-    // SAFETY: scan only ASCII names; Unicode and curly expansion keep the full parser.
-    unsafe {
-        // The fixed v:val/v:key names dominate map/filter expression parsing.
-        // Short-circuit byte checks stay inside the terminated input; suffixes
-        // needing a longer name or Unicode/curly parsing keep the general path.
-        if *start == b'v' && *start.add(1) == b':' {
-            let fixed = (*start.add(2) == b'v' && *start.add(3) == b'a' && *start.add(4) == b'l')
-                || (*start.add(2) == b'k' && *start.add(3) == b'e' && *start.add(4) == b'y');
-            if fixed {
-                let next = *start.add(5);
-                if next < 128
-                    && next != b'{'
-                    && !next.is_ascii_alphanumeric()
-                    && !matches!(next, b'_' | b'#')
-                {
-                    return Some(5);
-                }
-            }
-        }
-
-        if !(*start).is_ascii_alphabetic() && *start != b'_' {
-            return None;
-        }
-        let mut p = start;
-        while (*p).is_ascii_alphanumeric() || matches!(*p, b'_' | b':' | b'#') {
-            let len = p.offset_from(start) as usize;
-            if *p == b':' && (len > 1 || (len == 1 && !b"abglstvw".contains(&*start))) {
-                break;
-            }
-            p = p.add(1);
-        }
-        if *p >= 128 || *p == b'{' {
-            None
-        } else {
-            Some(p.offset_from(start) as usize)
+pub fn plain_name_length_bytes(bytes: &[u8]) -> Option<usize> {
+    if bytes.starts_with(b"v:val") || bytes.starts_with(b"v:key") {
+        let next = bytes.get(5).copied().unwrap_or(0);
+        if next < 128
+            && next != b'{'
+            && !next.is_ascii_alphanumeric()
+            && !matches!(next, b'_' | b'#')
+        {
+            return Some(5);
         }
     }
+    let &first = bytes.first()?;
+    if !first.is_ascii_alphabetic() && first != b'_' {
+        return None;
+    }
+    let mut len = 0;
+    while let Some(&b) = bytes.get(len) {
+        if !(b.is_ascii_alphanumeric() || matches!(b, b'_' | b':' | b'#')) {
+            break;
+        }
+        if b == b':' && (len > 1 || (len == 1 && !b"abglstvw".contains(&first))) {
+            break;
+        }
+        len += 1;
+    }
+    let term = bytes.get(len).copied().unwrap_or(0);
+    if term >= 128 || term == b'{' {
+        None
+    } else {
+        Some(len)
+    }
+}
+
+#[inline]
+unsafe fn plain_name_length(start: *const u8) -> Option<usize> {
+    // SAFETY: `start` is a valid NUL-terminated source string.
+    let bytes = unsafe { core::ffi::CStr::from_ptr(start.cast()).to_bytes() };
+    plain_name_length_bytes(bytes)
 }
 evaluation!(get_name_len, reovim_get_name_len, (e: *const EvaluatorHost, arg: *mut *const u8, alias: *mut *mut u8, evaluate: bool, verbose: bool) -> i32, {
     // SAFETY: script prefixes and temporary curly expansion preserve original pointer advancement.
@@ -3171,23 +3174,29 @@ evaluation!(list2fpos, reovim_list2fpos, (e: *const EvaluatorHost, arg: *mut Val
         1
     }
 });
+thread_local! {
+    static VARIABLE_INDEX: core::cell::Cell<i32> = const { core::cell::Cell::new(-1) };
+}
+
 evaluation!(get_expr_name, reovim_get_expr_name, (e: *const EvaluatorHost, expand: *mut c_void, index: i32) -> *mut u8, {
-    static mut VARIABLE_INDEX: i32 = -1;
-    // SAFETY: completion is serialized on the editor thread; static index follows the original cursor protocol.
-    unsafe {
-        let cursor = ptr::addr_of_mut!(VARIABLE_INDEX);
-        if index == 0 {
-            *cursor = -1;
-        }
-        if *cursor < 0 {
-            let name = crate::value::expression::evaluator::vars::retired::reovim_evaluator_function_completion(expand, index);
-            if !name.is_null() {
-                return name;
-            }
-        }
-        *cursor = (*cursor).wrapping_add(1);
-        e.variable_completion(expand, *cursor)
+    if index == 0 {
+        VARIABLE_INDEX.set(-1);
     }
+    if VARIABLE_INDEX.get() < 0 {
+        // SAFETY: `expand` is a valid completion context owned by the caller.
+        let name = unsafe {
+            crate::value::expression::evaluator::vars::retired::reovim_evaluator_function_completion(
+                expand, index,
+            )
+        };
+        if !name.is_null() {
+            return name;
+        }
+    }
+    let next = VARIABLE_INDEX.get().wrapping_add(1);
+    VARIABLE_INDEX.set(next);
+    // SAFETY: `expand` is valid and `e` is the active `EvaluatorHost`.
+    unsafe { e.variable_completion(expand, next) }
 });
 #[repr(C)]
 pub struct RandomState {
@@ -3483,15 +3492,24 @@ pub struct WindowSwitch {
 }
 #[inline]
 unsafe fn set_scoped_variable(e: &EvaluatorFrame<'_>, scope: u8, name: *const u8, tv: *mut Value) {
-    // SAFETY: prefix buffer has space for scope, ':', the full name and NUL.
-    unsafe {
-        let len = garray::string_len(name);
-        let full = crate::value::expression::evaluator::retired::hosts::xmalloc(len + 3);
-        *full = scope;
-        *full.add(1) = b':';
-        ptr::copy_nonoverlapping(name, full.add(2), len + 1);
-        e.set_var(full, len + 2, tv, true);
-        crate::allocation::xfree(full.cast());
+    // SAFETY: `name` is a valid NUL-terminated C string; `e.set_var` only borrows the prefix buffer.
+    let name_bytes = unsafe { core::ffi::CStr::from_ptr(name.cast()).to_bytes() };
+    let full_len = name_bytes.len() + 2;
+    if full_len < 128 {
+        let mut stack = [0u8; 128];
+        stack[0] = scope;
+        stack[1] = b':';
+        stack[2..full_len].copy_from_slice(name_bytes);
+        // SAFETY: `stack[..=full_len]` is NUL-terminated and live across `set_var`.
+        unsafe { e.set_var(stack.as_ptr(), full_len, tv, true) };
+    } else {
+        let mut buf = Vec::with_capacity(full_len + 1);
+        buf.push(scope);
+        buf.push(b':');
+        buf.extend_from_slice(name_bytes);
+        buf.push(0);
+        // SAFETY: `buf` is NUL-terminated and live across `set_var`.
+        unsafe { e.set_var(buf.as_ptr(), full_len, tv, true) };
     }
 }
 evaluation!(f_setbufvar, reovim_f_setbufvar, (e: *const EvaluatorHost, args: *mut Value, _ret: *mut Value) -> (), {
@@ -5214,3 +5232,20 @@ pub mod direct {
     }
 }
 pub use vars::retired::reovim_evaluator_host;
+
+#[cfg(test)]
+mod plain_name_tests {
+    use super::plain_name_length_bytes;
+
+    #[test]
+    fn plain_name_length_fast_paths_and_fallbacks() {
+        assert_eq!(plain_name_length_bytes(b"v:val + 1"), Some(5));
+        assert_eq!(plain_name_length_bytes(b"v:key)"), Some(5));
+        assert_eq!(plain_name_length_bytes(b"v:val_extra"), Some(11));
+        assert_eq!(plain_name_length_bytes(b"g:foo#bar "), Some(9));
+        assert_eq!(plain_name_length_bytes(b"x:bad"), Some(1));
+        assert_eq!(plain_name_length_bytes(b"foo{bar}"), None);
+        assert_eq!(plain_name_length_bytes(b"123"), None);
+        assert_eq!(plain_name_length_bytes(b""), None);
+    }
+}
