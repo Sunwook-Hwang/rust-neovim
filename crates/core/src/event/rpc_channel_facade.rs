@@ -6,8 +6,8 @@
     non_upper_case_globals
 )]
 
-use super::{unpacker, wstream};
-use crate::script::api_object::{ApiArray as Array, ApiDict as Dict};
+use super::unpacker;
+use crate::script::api_object::ApiDict as Dict;
 use crate::upcalls_events as ue;
 use core::ffi::c_void;
 
@@ -29,20 +29,11 @@ pub struct State {
     pub client: i32,
 }
 
-pub unsafe fn reovim_rpc_channel_rpc_send_event(id: u64, name: *const u8, args: Array) -> bool {
-    // SAFETY: Caller obeys Neovim `rpc_send_event` C ABI.
-    unsafe { ue::reovim_upcall_ev_rpc_send_event(id, name, args) }
-}
-
-pub unsafe fn reovim_rpc_channel_rpc_write_raw(id: u64, buffer: *mut wstream::Buffer) -> bool {
-    // SAFETY: Caller transfers owned `WBuffer`.
-    unsafe { ue::reovim_upcall_ev_rpc_write_raw(id, buffer) }
-}
-
-pub unsafe fn reovim_rpc_channel_rpc_set_client_info(id: u64, info: Dict) {
-    // SAFETY: Caller obeys Neovim `rpc_set_client_info` C ABI.
-    unsafe { ue::reovim_upcall_ev_rpc_set_client_info(id, info) }
-}
+pub use ue::{
+    reovim_upcall_ev_rpc_send_event as reovim_rpc_channel_rpc_send_event,
+    reovim_upcall_ev_rpc_set_client_info as reovim_rpc_channel_rpc_set_client_info,
+    reovim_upcall_ev_rpc_write_raw as reovim_rpc_channel_rpc_write_raw,
+};
 
 pub mod retired {
     pub use crate::upcalls_events::{

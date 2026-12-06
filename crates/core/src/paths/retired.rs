@@ -27,22 +27,38 @@ pub(super) const PATHSEP_STR: *const u8 = c"/".as_ptr().cast();
 pub(super) const PATHSEP_STR: *const u8 = c"\\".as_ptr().cast();
 
 #[cfg(unix)]
-const PATHSEP_CHAR: core::ffi::c_char = b'/' as core::ffi::c_char;
+pub(super) const PATHSEP_BYTE: u8 = b'/';
 #[cfg(windows)]
-const PATHSEP_CHAR: core::ffi::c_char = b'\\' as core::ffi::c_char;
+pub(super) const PATHSEP_BYTE: u8 = b'\\';
+
+#[cfg(unix)]
+pub(super) const PATHSEP_CHAR: core::ffi::c_char = b'/' as core::ffi::c_char;
+#[cfg(windows)]
+pub(super) const PATHSEP_CHAR: core::ffi::c_char = b'\\' as core::ffi::c_char;
 
 #[cfg(unix)]
 const ENV_SEPCHAR: core::ffi::c_char = b':' as core::ffi::c_char;
 #[cfg(windows)]
 const ENV_SEPCHAR: core::ffi::c_char = b';' as core::ffi::c_char;
 
+macro_rules! safe_entry {
+    ($c:literal, $name:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $body:expr) => {
+        /// # Safety
+        /// Retains the C entry point of the retired `path.c`; same contract as the C function.
+        #[unsafe(export_name = $c)]
+        pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
+            $body
+        }
+    };
+}
+
 macro_rules! entry {
     ($c:literal, $name:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $body:expr) => {
         /// # Safety
         /// Retains the C entry point of the retired `path.c`; same contract as the C function.
-        #[allow(unused_unsafe)]
         #[unsafe(export_name = $c)]
         pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
+            // SAFETY: C entry point caller upholds the retired `path.c` pointer and lifetime contract.
             unsafe { $body }
         }
     };
@@ -54,6 +70,7 @@ macro_rules! entry_unwind {
         /// Retains the C entry point of the retired `path.c`; same contract as the C function.
         #[unsafe(export_name = $c)]
         pub unsafe extern "C-unwind" fn $name($($arg: $ty),*) -> $ret {
+            // SAFETY: C entry point caller upholds the retired `path.c` pointer and lifetime contract.
             unsafe { $body }
         }
     };
@@ -91,17 +108,17 @@ reovim_path_invocation(
 ));
 entry!("path_next_component", entry_path_next_component, (fname: *const u8) -> *const u8,
     reovim_path_next(fname, PLATFORM));
-entry!("path_head_length", entry_path_head_length, () -> i32,
+safe_entry!("path_head_length", entry_path_head_length, () -> i32,
     search::reovim_path_head_length(PLATFORM));
 entry!("is_path_head", entry_is_path_head, (path: *const u8) -> bool,
     reovim_path_head(path, PLATFORM, isalpha));
 entry!("get_past_head", entry_get_past_head, (path: *const u8) -> *mut u8,
     reovim_path_past_head(path, PLATFORM, isalpha));
-entry!("vim_ispathsep", entry_vim_ispathsep, (c: i32) -> bool,
+safe_entry!("vim_ispathsep", entry_vim_ispathsep, (c: i32) -> bool,
     reovim_path_separator(c, PLATFORM, false));
-entry!("vim_ispathsep_nocolon", entry_vim_ispathsep_nocolon, (c: i32) -> bool,
+safe_entry!("vim_ispathsep_nocolon", entry_vim_ispathsep_nocolon, (c: i32) -> bool,
     reovim_path_separator(c, PLATFORM, true));
-entry!("vim_ispathlistsep", entry_vim_ispathlistsep, (c: i32) -> bool,
+safe_entry!("vim_ispathlistsep", entry_vim_ispathlistsep, (c: i32) -> bool,
     reovim_path_list_separator(c, PLATFORM));
 entry!("shorten_dir_len", entry_shorten_dir_len, (s: *mut u8, trim_len: i32) -> (),
 reovim_path_shorten_dir(

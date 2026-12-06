@@ -22,6 +22,7 @@ struct PathFile {
 }
 use crate::ffi::libc_ext::fclose;
 unsafe fn buffer_string(offset: usize) -> *mut u8 {
+    // SAFETY: Called on the main thread with a valid current buffer and canonical field `offset`.
     unsafe {
         ptr::read(
             (*retired::current_buf())
@@ -32,9 +33,11 @@ unsafe fn buffer_string(offset: usize) -> *mut u8 {
     }
 }
 unsafe fn path_match(m: &mut Match, line: *mut u8, col: i32) -> bool {
+    // SAFETY: `m.prog` is null or a compiled regex program and `line` is NUL-terminated.
     unsafe { !m.prog.is_null() && reovim_vim_regexec_string(m, line, col, false) }
 }
 unsafe fn cursor() -> *mut crate::value::mbyte::Position {
+    // SAFETY: Called on the main thread with a valid current window pointer.
     unsafe {
         (*retired::current_win())
             .cast::<u8>()
@@ -59,6 +62,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
     force: bool,
     silent: bool,
 ) {
+    // SAFETY: Caller upholds the `# Safety` contract for editor state and `pattern[..len]`.
     unsafe {
         let file_line = crate::allocation::xmalloc(LINE_SIZE).cast::<u8>();
         let mut matched: Match = core::mem::zeroed();
@@ -137,7 +141,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                     .cast::<i32>(),
             ));
             let mut line_number = start_line.min(end_line);
-            let mut line = super::retired::get_line_and_copy(line_number, file_line);
+            let mut line = super::state::reovim_search_copy_line(line_number, file_line);
             'lines: loop {
                 if path_match(&mut include, line, 0) {
                     let parent = if current_name == buffer_string(PATHHOST_BUF_FNAME) {
@@ -159,7 +163,11 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                     let mut seen = false;
                     if !new_name.is_null() {
                         for file in active.iter().chain(visited.iter()) {
-                            if super::retired::reovim_path_equal(new_name, file.name) {
+                            if (crate::paths::retired::entry_path_full_compare(
+                                new_name, file.name, true, true,
+                            ) & super::retired::EQUAL_FILES)
+                                != 0
+                            {
                                 if kind != 3 && action == 4 && file.matched {
                                     super::message_char(10);
                                     if !*crate::regex::got_int() {
@@ -248,7 +256,10 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                         }
                     }
                     if !new_name.is_null() {
-                        let file = super::retired::reovim_path_open(new_name);
+                        let file = crate::filesystem::descriptors::reovim_os_fopen(
+                            new_name,
+                            c"r".as_ptr().cast(),
+                        );
                         if file.is_null() {
                             crate::allocation::xfree(new_name.cast());
                         } else {
@@ -314,7 +325,12 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                                             c"define".as_ptr().cast(),
                                             6,
                                         ) != 0)
-                                        && super::retired::reovim_path_leader(line) != 0
+                                        && crate::storage::change::retired::get_leader_len(
+                                            line,
+                                            ptr::null_mut(),
+                                            false,
+                                            true,
+                                        ) != 0
                                     {
                                         hit = false;
                                     }
@@ -357,7 +373,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                                         >= compl_len as usize
                                 {
                                     p = p.add(compl_len as usize);
-                                    if super::retired::reovim_path_word_ptr(p) {
+                                    if crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_iswordp(p) {
                                         break 'completion;
                                     }
                                     p = crate::upcalls_l5_input::reovim_upcall_l5i_compl_find_word_start(p);
@@ -376,7 +392,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                                             break 'completion;
                                         }
                                         line_number += 1;
-                                        line = super::retired::get_line_and_copy(
+                                        line = super::state::reovim_search_copy_line(
                                             line_number,
                                             file_line,
                                         );
@@ -432,14 +448,16 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                                 } else {
                                     current_name
                                 };
-                                let result = super::retired::reovim_path_completion(
-                                    aux,
-                                    n as i32,
-                                    *retired::ignorecase(),
-                                    filename,
-                                    direction,
-                                    continuation,
-                                );
+                                let result =
+                                    crate::upcalls_l5_input::reovim_upcall_l5i_compl_add_infercase(
+                                        aux,
+                                        n as i32,
+                                        *retired::ignorecase() != 0,
+                                        filename,
+                                        direction,
+                                        continuation,
+                                        0,
+                                    );
                                 if result == 1 {
                                     direction = 1;
                                 } else if result == 0 {
@@ -517,12 +535,15 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                                                     .add(PATHHOST_BUF_NUMBER)
                                                     .cast::<i32>(),
                                             );
-                                            if !super::retired::reovim_path_getfile(
+                                            if crate::upcalls_l4_eval::reovim_upcall_l4e_getfile(
                                                 number,
                                                 ptr::null_mut(),
+                                                ptr::null_mut(),
+                                                true,
                                                 line_number,
                                                 force,
-                                            ) {
+                                            ) > 0
+                                            {
                                                 break 'lines;
                                             }
                                         } else {
@@ -532,9 +553,15 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                                         super::retired::reovim_path_prepare(2);
                                     } else {
                                         let last = active.last().unwrap();
-                                        if !super::retired::reovim_path_getfile(
-                                            0, last.name, last.line, force,
-                                        ) {
+                                        if crate::upcalls_l4_eval::reovim_upcall_l4e_getfile(
+                                            0,
+                                            last.name,
+                                            ptr::null_mut(),
+                                            true,
+                                            last.line,
+                                            force,
+                                        ) > 0
+                                        {
                                             break 'lines;
                                         }
                                         (*cursor()).line = last.line;
@@ -573,7 +600,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                 }
                 super::line_breakcheck();
                 if action == 5 {
-                    super::retired::reovim_path_keys();
+                    crate::upcalls_l5_input::reovim_upcall_l5i_compl_check_keys(30, false);
                 }
                 if *crate::regex::got_int()
                     || crate::upcalls_l5_input::reovim_upcall_l5i_compl_interrupted()
@@ -609,7 +636,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                     if line_number > end_line {
                         break;
                     }
-                    line = super::retired::get_line_and_copy(line_number, file_line);
+                    line = super::state::reovim_search_copy_line(line_number, file_line);
                 }
                 already = ptr::null_mut();
             }
@@ -652,13 +679,16 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
 
 #[inline]
 pub(crate) unsafe fn split_window() -> bool {
+    // SAFETY: Called on the main thread with valid editor window state.
     unsafe { crate::value::window::reovim_win_split(0, 0) != 0 }
 }
 #[inline]
 pub(crate) unsafe fn valid_window(a0: *mut c_void) -> bool {
+    // SAFETY: Called on the main thread to validate window pointer `a0`.
     unsafe { crate::value::window::control::valid_window(a0) }
 }
 #[inline]
 pub(crate) unsafe fn enter_window(a0: *mut c_void) {
+    // SAFETY: Caller verified `a0` is a valid window pointer on the main thread.
     unsafe { crate::value::window::reovim_win_enter_ext(a0, 1 | 8 | 16) }
 }

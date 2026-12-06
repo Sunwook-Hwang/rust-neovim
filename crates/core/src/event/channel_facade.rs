@@ -6,10 +6,7 @@
     non_upper_case_globals
 )]
 
-use crate::allocation::Arena;
-use crate::script::api_object::{ApiArray as Array, ApiDict};
 use crate::upcalls_events as ue;
-use crate::value::{Callback, Dict, abi_types::CallbackReader as Reader};
 use core::ffi::c_void;
 
 pub const ID: usize = 0;
@@ -33,174 +30,32 @@ pub struct TerminalOptions {
     pub force_crlf: bool,
 }
 
-pub unsafe fn reovim_channel_channel_alloc(kind: i32) -> *mut c_void {
-    // SAFETY: Caller obeys Neovim `channel_alloc` C ABI.
-    unsafe { ue::reovim_upcall_ev_ch_alloc(kind) }
-}
-
-pub unsafe fn reovim_channel_channel_incref(ch: *mut c_void) {
-    // SAFETY: Caller passes live `Channel*`.
-    unsafe { ue::reovim_upcall_ev_ch_incref_native(ch) }
-}
-
-pub unsafe fn reovim_channel_channel_decref(ch: *mut c_void) {
-    // SAFETY: Caller passes live `Channel*`.
-    unsafe { ue::reovim_upcall_ev_ch_decref_native(ch) }
-}
-
-pub unsafe fn reovim_channel_channel_send(
-    id: u64,
-    data: *mut u8,
-    len: usize,
-    owned: bool,
-    error: *mut *const u8,
-) -> usize {
-    // SAFETY: Caller obeys Neovim `channel_send` C ABI.
-    unsafe { ue::reovim_upcall_ev_ch_send_native(id, data, len, owned, error) }
-}
-
-pub unsafe fn reovim_channel_channel_info(id: u64, arena: *mut Arena) -> ApiDict {
-    // SAFETY: Caller passes valid `Arena*`.
-    unsafe { ue::reovim_upcall_ev_ch_info_native(id, arena) }
-}
-
-pub unsafe fn reovim_channel_channel_all_info(arena: *mut Arena) -> Array {
-    // SAFETY: Caller passes valid `Arena*`.
-    unsafe { ue::reovim_upcall_ev_ch_all_info_native(arena) }
-}
-
-pub unsafe fn find(id: u64) -> *mut c_void {
-    // SAFETY: Main thread channel table lookup.
-    unsafe { ue::reovim_upcall_ev_ch_find_native(id) }
-}
-
-pub unsafe fn reovim_channel_channel_init() {
-    // SAFETY: Runs once during editor startup.
-    unsafe { ue::reovim_upcall_ev_ch_init() }
-}
-
-pub unsafe fn reovim_channel_channel_teardown() {
-    // SAFETY: Runs once during editor shutdown.
-    unsafe { ue::reovim_upcall_ev_ch_teardown() }
-}
-
-pub unsafe fn reovim_channel_channel_connect(
-    tcp: bool,
-    address: *const u8,
-    rpc_mode: bool,
-    out: *const Reader,
-    timeout: i32,
-    error: *mut *const u8,
-    req: *mut c_void,
-) -> u64 {
-    // SAFETY: Caller obeys Neovim `channel_connect` C ABI.
-    unsafe { ue::reovim_upcall_ev_ch_connect_raw(tcp, address, rpc_mode, out, timeout, error, req) }
-}
-
-pub unsafe extern "C" fn reovim_channel_find_native(id: u64) -> *mut c_void {
-    // SAFETY: Main thread channel table lookup.
-    unsafe { ue::reovim_upcall_ev_ch_find_native(id) }
-}
-
-pub unsafe extern "C" fn reovim_channel_incref_native(ch: *mut c_void) {
-    // SAFETY: Caller passes live `Channel*`.
-    unsafe { ue::reovim_upcall_ev_ch_incref_native(ch) }
-}
-
-pub unsafe extern "C" fn reovim_channel_decref_native(ch: *mut c_void) {
-    // SAFETY: Caller passes live `Channel*`.
-    unsafe { ue::reovim_upcall_ev_ch_decref_native(ch) }
-}
-
-pub unsafe extern "C" fn reovim_channel_close_native(
-    id: u64,
-    part: i32,
-    error: *mut *const u8,
-) -> bool {
-    // SAFETY: Caller obeys Neovim `channel_close` C ABI.
-    unsafe { ue::reovim_upcall_ev_ch_close_native(id, part, error) }
-}
-
-pub unsafe extern "C" fn reovim_channel_from_connection_native(watcher: *mut c_void) {
-    // SAFETY: Caller passes live `SocketWatcher*`.
-    unsafe { ue::reovim_upcall_ev_ch_from_connection_native(watcher) }
-}
-
-pub unsafe extern "C" fn reovim_channel_reader_free_native(r: *mut Reader) {
-    // SAFETY: Caller passes live `CallbackReader*`.
-    unsafe { ue::reovim_upcall_ev_ch_reader_free_native(r) }
-}
-
-pub unsafe extern "C" fn reovim_channel_create_event_native(ch: *mut c_void, source: *const u8) {
-    // SAFETY: Caller passes live `Channel*` and NUL-terminated source.
-    unsafe { ue::reovim_upcall_ev_ch_create_event_native(ch, source) }
-}
-
-pub unsafe extern "C" fn reovim_channel_terminal_alloc_native(buf: *mut c_void, ch: *mut c_void) {
-    // SAFETY: Caller passes live `buf_T*` and `Channel*`.
-    unsafe { ue::reovim_upcall_ev_ch_terminal_alloc_native(buf, ch) }
-}
-
-pub unsafe extern "C" fn reovim_channel_job_running_native(id: u64) -> bool {
-    // SAFETY: Main thread channel table lookup.
-    unsafe { ue::reovim_upcall_ev_ch_job_running_native(id) }
-}
-
-pub unsafe extern "C" fn reovim_channel_send_native(
-    id: u64,
-    data: *mut u8,
-    len: usize,
-    owned: bool,
-    error: *mut *const u8,
-) -> usize {
-    // SAFETY: Caller obeys Neovim `channel_send` C ABI.
-    unsafe { ue::reovim_upcall_ev_ch_send_native(id, data, len, owned, error) }
-}
-
-pub unsafe extern "C" fn reovim_channel_job_start_native(
-    argv: *mut *mut u8,
-    exepath: *const u8,
-    out: Reader,
-    err: Reader,
-    on_exit: Callback,
-    pty: bool,
-    rpc_mode: bool,
-    overlapped: bool,
-    detach: bool,
-    stdin: i32,
-    cwd: *const u8,
-    width: u16,
-    height: u16,
-    env: *mut Dict,
-    status: *mut i64,
-) -> *mut c_void {
-    // SAFETY: Caller obeys Neovim `channel_job_start` C ABI.
-    unsafe {
-        ue::reovim_upcall_ev_ch_job_start_native(
-            argv, exepath, out, err, on_exit, pty, rpc_mode, overlapped, detach, stdin, cwd, width,
-            height, env, status,
-        )
-    }
-}
-
-pub unsafe extern "C" fn reovim_channel_from_stdio_native(
-    rpc_mode: bool,
-    out: Reader,
-    error: *mut *const u8,
-) -> u64 {
-    // SAFETY: Caller obeys Neovim `channel_from_stdio` C ABI.
-    unsafe { ue::reovim_upcall_ev_ch_from_stdio_native(rpc_mode, out, error) }
-}
-
-pub unsafe extern "C" fn reovim_channel_info_native(id: u64, arena: *mut Arena) -> ApiDict {
-    // SAFETY: Caller passes valid `Arena*`.
-    unsafe { ue::reovim_upcall_ev_ch_info_native(id, arena) }
-}
-
-pub unsafe extern "C" fn reovim_channel_all_info_native(arena: *mut Arena) -> Array {
-    // SAFETY: Caller passes valid `Arena*`.
-    unsafe { ue::reovim_upcall_ev_ch_all_info_native(arena) }
-}
+pub use ue::{
+    reovim_upcall_ev_ch_all_info_native as reovim_channel_all_info_native,
+    reovim_upcall_ev_ch_all_info_native as reovim_channel_channel_all_info,
+    reovim_upcall_ev_ch_alloc as reovim_channel_channel_alloc,
+    reovim_upcall_ev_ch_close_native as reovim_channel_close_native,
+    reovim_upcall_ev_ch_connect_raw as reovim_channel_channel_connect,
+    reovim_upcall_ev_ch_create_event_native as reovim_channel_create_event_native,
+    reovim_upcall_ev_ch_decref_native as reovim_channel_channel_decref,
+    reovim_upcall_ev_ch_decref_native as reovim_channel_decref_native,
+    reovim_upcall_ev_ch_find_native as find,
+    reovim_upcall_ev_ch_find_native as reovim_channel_find_native,
+    reovim_upcall_ev_ch_from_connection_native as reovim_channel_from_connection_native,
+    reovim_upcall_ev_ch_from_stdio_native as reovim_channel_from_stdio_native,
+    reovim_upcall_ev_ch_incref_native as reovim_channel_channel_incref,
+    reovim_upcall_ev_ch_incref_native as reovim_channel_incref_native,
+    reovim_upcall_ev_ch_info_native as reovim_channel_channel_info,
+    reovim_upcall_ev_ch_info_native as reovim_channel_info_native,
+    reovim_upcall_ev_ch_init as reovim_channel_channel_init,
+    reovim_upcall_ev_ch_job_running_native as reovim_channel_job_running_native,
+    reovim_upcall_ev_ch_job_start_native as reovim_channel_job_start_native,
+    reovim_upcall_ev_ch_reader_free_native as reovim_channel_reader_free_native,
+    reovim_upcall_ev_ch_send_native as reovim_channel_channel_send,
+    reovim_upcall_ev_ch_send_native as reovim_channel_send_native,
+    reovim_upcall_ev_ch_teardown as reovim_channel_channel_teardown,
+    reovim_upcall_ev_ch_terminal_alloc_native as reovim_channel_terminal_alloc_native,
+};
 
 pub mod retired {
     pub use super::{

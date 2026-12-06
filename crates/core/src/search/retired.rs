@@ -9,48 +9,16 @@ use crate::value::Value;
 use crate::value::abi_types::EvalFuncData as Data;
 use crate::value::mbyte::Position;
 use reovim_base::SyncCell;
-// passb-adapter:check_cursor
-#[inline]
-unsafe fn check_cursor(wp: *mut c_void) {
-    unsafe { dn_check_cursor(wp as _) }
-}
-unsafe fn msg_puts_title(s: *const u8) {
-    unsafe { crate::message::reovim_msg_puts_title(s) }
-}
-unsafe fn msg_puts(s: *const u8) {
-    unsafe { crate::message::reovim_msg_puts(s) }
-}
-unsafe fn msg_home_replace(fname: *const u8) {
-    unsafe { crate::message::reovim_msg_home_replace(fname) }
-}
-unsafe fn msg_outtrans(text: *const u8, hl_id: i32, hist: bool) -> i32 {
-    unsafe { crate::message::reovim_msg_outtrans(text, hl_id, hist) }
-}
-unsafe fn msg_trunc(s: *mut u8, force: bool, hl_id: i32) -> *mut u8 {
-    unsafe { crate::message::reovim_msg_trunc(s, force, hl_id) }
-}
-unsafe fn verbose_enter() {
-    unsafe { crate::message::reovim_verbose_enter() }
-}
-unsafe fn verbose_leave() {
-    unsafe { crate::message::reovim_verbose_leave() }
-}
-unsafe fn msg(s: *const u8, hl_id: i32) -> bool {
-    unsafe { crate::message::reovim_msg(s, hl_id) }
-}
-unsafe fn msg_end() -> bool {
-    unsafe { crate::message::reovim_msg_end() }
-}
 
 const IOSIZE: usize = 1025;
-const UPD_SOME_VALID: i32 = 35;
-const UPD_INVERTED: i32 = 20;
+pub(super) const UPD_SOME_VALID: i32 = 35;
+pub(super) const UPD_INVERTED: i32 = 20;
 const UPD_VALID: i32 = 10;
 const FNAME_PATH_FLAGS: i32 = 26;
-const EQUAL_FILES: i32 = 1;
+pub(super) const EQUAL_FILES: i32 = 1;
 const HLF_D: i32 = 5;
 const HLF_R: i32 = 18;
-const VV_SEARCHFORWARD: i32 = 56;
+pub(super) const VV_SEARCHFORWARD: i32 = 56;
 const BUF_B_P_INF: usize = 10440;
 const BUF_CHANGEDTICK: usize = 224;
 const WIN_W_P_SCB: usize = 1096;
@@ -136,15 +104,8 @@ static reovim_search_match_position: SyncCell<Position> = SyncCell::new(Position
     extra: 0,
 });
 
-pub(super) unsafe extern "C" fn reovim_search_redraw() {
-    unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(UPD_SOME_VALID) }
-}
-
-pub(super) unsafe extern "C" fn reovim_search_set_highlight(flag: bool) {
-    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_set_no_hlsearch(flag) }
-}
-
-pub(super) unsafe extern "C" fn reovim_search_infercase() -> bool {
+pub(super) unsafe fn reovim_search_infercase() -> bool {
+    // SAFETY: Accessed on the editor main thread with a valid current buffer pointer.
     unsafe {
         let curbuf = *(&raw const globals::curbuf).cast::<*mut c_void>();
         crate::upcalls_l5_input::reovim_upcall_l5i_compl_ctrl_x_not_default()
@@ -152,61 +113,21 @@ pub(super) unsafe extern "C" fn reovim_search_infercase() -> bool {
     }
 }
 
-pub(super) unsafe extern "C" fn reovim_search_update_screen() {
-    unsafe {
-        let _ = crate::upcalls_l6_screen::reovim_upcall_l6s_update_screen();
-    }
-}
-
-pub(super) unsafe extern "C" fn reovim_search_redraw_inverted() {
-    unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later(UPD_INVERTED) }
-}
-
-pub(super) unsafe extern "C" fn reovim_search_showmode() {
-    unsafe {
-        let _ = crate::upcalls_l6_screen::reovim_upcall_l6s_showmode();
-    }
-}
-
-pub(super) unsafe extern "C" fn reovim_search_changedtick() -> i64 {
+pub(super) unsafe fn reovim_search_changedtick() -> i64 {
+    // SAFETY: Accessed on the editor main thread with a valid current buffer pointer.
     unsafe {
         let curbuf = *(&raw const globals::curbuf).cast::<*mut c_void>();
         *curbuf.cast::<u8>().add(BUF_CHANGEDTICK).cast::<i64>()
     }
 }
 
-pub(super) unsafe extern "C" fn reovim_search_in_string(line: *const u8, col: i32) -> i32 {
-    unsafe { crate::upcalls_l5_edit::reovim_upcall_l5e_ci_is_pos_in_string(line, col) }
-}
-
-pub(super) unsafe extern "C" fn save_incsearch_state() {
-    unsafe { state::reovim_search_save_incremental() }
-}
-
-pub(super) unsafe extern "C" fn restore_incsearch_state() {
-    unsafe { state::reovim_search_restore_incremental() }
-}
-
-pub(super) unsafe extern "C" fn set_vv_searchforward() {
-    unsafe { state::reovim_search_set_forward() }
-}
-
-pub(super) unsafe extern "C" fn reovim_search_forward_value(value: bool) {
-    unsafe {
-        crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_nr(VV_SEARCHFORWARD, i64::from(value))
-    }
-}
-
-pub(super) unsafe extern "C" fn get_line_and_copy(lnum: i32, buf: *mut u8) -> *mut u8 {
-    unsafe { state::reovim_search_copy_line(lnum, buf) }
-}
-
-pub(super) unsafe extern "C" fn reovim_path_resolve(
+pub(super) unsafe fn reovim_path_resolve(
     text: *mut u8,
     len: usize,
     use_match: bool,
     parent: *mut u8,
 ) -> *mut u8 {
+    // SAFETY: Caller passes valid NUL-terminated `text` and `parent` pointers on the main thread.
     unsafe {
         if use_match {
             crate::paths::file_search::find_file_name_in_path(
@@ -229,29 +150,24 @@ pub(super) unsafe extern "C" fn reovim_path_resolve(
     }
 }
 
-pub(super) unsafe extern "C" fn reovim_path_equal(a: *mut u8, b: *mut u8) -> bool {
-    unsafe { (crate::paths::retired::entry_path_full_compare(a, b, true, true) & EQUAL_FILES) != 0 }
-}
-
-pub(super) unsafe extern "C" fn reovim_path_open(name: *mut u8) -> *mut c_void {
-    unsafe { crate::filesystem::descriptors::reovim_os_fopen(name, c"r".as_ptr().cast()) }
-}
-
-pub(super) unsafe extern "C" fn reovim_path_ui(kind: i32, text: *mut u8) {
+pub(super) unsafe fn reovim_path_ui(kind: i32, text: *mut u8) {
+    // SAFETY: Caller passes valid NUL-terminated `text` when required by `kind` on the main thread.
     unsafe {
         match kind {
-            0 => msg_puts_title(c"--- Included files ".as_ptr().cast()),
-            1 => msg_puts(c"  ".as_ptr().cast()),
-            2 => msg_puts_title(c"not found ".as_ptr().cast()),
-            3 => msg_puts_title(c"in path ---\n".as_ptr().cast()),
-            4 => msg_home_replace(text),
-            5 => msg_puts(c" (includes previously listed match)".as_ptr().cast()),
-            6 => msg_puts(c" -->\n".as_ptr().cast()),
+            0 => crate::message::reovim_msg_puts_title(c"--- Included files ".as_ptr().cast()),
+            1 => crate::message::reovim_msg_puts(c"  ".as_ptr().cast()),
+            2 => crate::message::reovim_msg_puts_title(c"not found ".as_ptr().cast()),
+            3 => crate::message::reovim_msg_puts_title(c"in path ---\n".as_ptr().cast()),
+            4 => crate::message::reovim_msg_home_replace(text),
+            5 => crate::message::reovim_msg_puts(
+                c" (includes previously listed match)".as_ptr().cast(),
+            ),
+            6 => crate::message::reovim_msg_puts(c" -->\n".as_ptr().cast()),
             7 => {
-                msg_outtrans(text, HLF_D, false);
+                crate::message::reovim_msg_outtrans(text, HLF_D, false);
             }
-            8 => msg_puts(c"  (Already listed)".as_ptr().cast()),
-            9 => msg_puts(c"  NOT FOUND".as_ptr().cast()),
+            8 => crate::message::reovim_msg_puts(c"  (Already listed)".as_ptr().cast()),
+            9 => crate::message::reovim_msg_puts(c"  NOT FOUND".as_ptr().cast()),
             10 => {
                 *(&raw mut globals::msg_hist_off).cast::<bool>() = true;
                 let buf = (&raw mut globals::IObuff).cast::<u8>();
@@ -261,25 +177,25 @@ pub(super) unsafe extern "C" fn reovim_path_ui(kind: i32, text: *mut u8) {
                     c"Scanning included file: %s".as_ptr().cast(),
                     &[crate::message::FormatArg::Str(text)],
                 );
-                msg_trunc(buf, true, HLF_R);
+                crate::message::reovim_msg_trunc(buf, true, HLF_R);
             }
             11 => {
-                verbose_enter();
+                crate::message::reovim_verbose_enter();
                 crate::message::smsg_fmt(
                     0,
                     c"Searching included file %s".as_ptr().cast(),
                     &[crate::message::FormatArg::Str(text)],
                 );
-                verbose_leave();
+                crate::message::reovim_verbose_leave();
             }
             12 => {
                 crate::message::emsg(c"E387: Match is on current line".as_ptr().cast());
             }
             13 => {
-                msg(c"All included files were found".as_ptr().cast(), 0);
+                crate::message::reovim_msg(c"All included files were found".as_ptr().cast(), 0);
             }
             14 => {
-                msg(c"No included files".as_ptr().cast(), 0);
+                crate::message::reovim_msg(c"No included files".as_ptr().cast(), 0);
             }
             15 => {
                 crate::message::emsg(c"E388: Couldn't find definition".as_ptr().cast());
@@ -288,47 +204,15 @@ pub(super) unsafe extern "C" fn reovim_path_ui(kind: i32, text: *mut u8) {
                 crate::message::emsg(c"E389: Couldn't find pattern".as_ptr().cast());
             }
             17 => {
-                msg_end();
+                crate::message::reovim_msg_end();
             }
             _ => {}
         }
     }
 }
 
-pub(super) unsafe extern "C" fn reovim_path_leader(line: *mut u8) -> i32 {
-    unsafe { crate::storage::change::retired::get_leader_len(line, ptr::null_mut(), false, true) }
-}
-
-pub(super) unsafe extern "C" fn reovim_path_word_ptr(p: *mut u8) -> bool {
-    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_iswordp(p) }
-}
-
-pub(super) unsafe extern "C" fn reovim_path_completion(
-    text: *mut u8,
-    len: i32,
-    ic: i32,
-    name: *mut u8,
-    dir: i32,
-    cont: bool,
-) -> i32 {
-    unsafe {
-        crate::upcalls_l5_input::reovim_upcall_l5i_compl_add_infercase(
-            text,
-            len,
-            ic != 0,
-            name,
-            dir,
-            cont,
-            0,
-        )
-    }
-}
-
-pub(super) unsafe extern "C" fn reovim_path_keys() {
-    unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_compl_check_keys(30, false) }
-}
-
-pub(super) unsafe extern "C" fn reovim_path_prepare(kind: i32) {
+pub(super) unsafe fn reovim_path_prepare(kind: i32) {
+    // SAFETY: Accessed on the editor main thread with a valid current window pointer.
     unsafe {
         let curwin = *(&raw const globals::curwin).cast::<*mut c_void>();
         match kind {
@@ -339,31 +223,13 @@ pub(super) unsafe extern "C" fn reovim_path_prepare(kind: i32) {
                 *curwin.cast::<u8>().add(WIN_W_P_SCB).cast::<i32>() = 0;
                 *curwin.cast::<u8>().add(WIN_W_P_CRB).cast::<i32>() = 0;
             }
-            2 => check_cursor(curwin),
+            2 => dn_check_cursor(curwin as _),
             3 => {
                 crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_cursor(curwin);
                 crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(curwin, UPD_VALID);
             }
             _ => {}
         }
-    }
-}
-
-pub(super) unsafe extern "C" fn reovim_path_getfile(
-    number: i32,
-    name: *mut u8,
-    line: i32,
-    force: bool,
-) -> bool {
-    unsafe {
-        crate::upcalls_l4_eval::reovim_upcall_l4e_getfile(
-            number,
-            name,
-            ptr::null_mut(),
-            true,
-            line,
-            force,
-        ) <= 0
     }
 }
 
@@ -612,6 +478,7 @@ macro_rules! search_entry {
         #[allow(clippy::too_many_arguments)]
         #[unsafe(export_name = $c)]
         pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
+            // SAFETY: C entry point caller upholds the retired `search.c` pointer and lifetime contract.
             unsafe { super::$target($($arg),*) }
         }
     };
@@ -623,6 +490,7 @@ macro_rules! state_entry {
         /// Retains the C entry point of the retired `search.c`; same contract as the C function.
         #[unsafe(export_name = $c)]
         pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
+            // SAFETY: C entry point caller upholds the retired `search.c` pointer and lifetime contract.
             unsafe { state::$target($($arg),*) }
         }
     };
@@ -674,6 +542,7 @@ state_entry!("search_was_last_used", entry_search_was_last_used, reovim_search_u
 /// # Safety
 /// Retains the C entry point of the retired `search.c`; same contract as the C function.
 pub unsafe extern "C" fn f_searchcount(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
+    // SAFETY: C entry point caller provides valid `argvars` and `rettv` Value pointers.
     unsafe { super::reovim_f_searchcount(argvars, rettv) }
 }
 
@@ -694,6 +563,7 @@ pub unsafe extern "C" fn entry_find_pattern_in_path(
     forceit: bool,
     silent: bool,
 ) {
+    // SAFETY: C entry point caller provides valid `ptr` with `len` readable bytes on the main thread.
     unsafe {
         super::reovim_find_pattern_in_path(
             ptr,

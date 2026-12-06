@@ -70,6 +70,7 @@ macro_rules! export {
         /// Arguments and C-owned pattern slots satisfy the pinned operation's contract.
         #[allow(clippy::too_many_arguments)]
         pub unsafe fn $symbol($($arg:$ty),*) -> $ret {
+            // SAFETY: Caller upholds the `# Safety` contract for this exported search kernel.
             unsafe { $kernel($($arg),*) }
         }
     };
@@ -80,11 +81,13 @@ macro_rules! export_abi {
         /// Arguments and C-owned pattern slots satisfy the pinned operation's contract.
         #[allow(clippy::too_many_arguments)]
         pub unsafe fn $symbol($($arg:$ty),*) -> $ret {
+            // SAFETY: Caller upholds the `# Safety` contract for this exported search kernel.
             unsafe { $kernel($($arg),*) }
         }
     };
 }
 unsafe fn duplicate(s: *const u8, len: usize) -> *mut u8 {
+    // SAFETY: Caller guarantees `s` is readable for at least `len` bytes.
     unsafe {
         let p = crate::allocation::xmalloc(len + 1).cast::<u8>();
         ptr::copy_nonoverlapping(s, p, len);
@@ -93,12 +96,14 @@ unsafe fn duplicate(s: *const u8, len: usize) -> *mut u8 {
     }
 }
 unsafe fn free_pattern(p: *mut Pattern) {
+    // SAFETY: Caller guarantees `p` points to an initialized `Pattern` with heap-allocated fields or null.
     unsafe {
         crate::allocation::xfree((*p).pattern.cast());
         crate::allocation::xfree((*p).additional);
     }
 }
 unsafe fn copy_pattern(src: *mut Pattern, dest: *mut Pattern) {
+    // SAFETY: Caller guarantees `src` and `dest` are valid, non-overlapping `Pattern` pointers.
     unsafe {
         ptr::copy_nonoverlapping(src, dest, 1);
         if !(*src).pattern.is_null() {
@@ -107,6 +112,7 @@ unsafe fn copy_pattern(src: *mut Pattern, dest: *mut Pattern) {
     }
 }
 unsafe fn save_re_pat(index: i32, pat: *mut u8, len: usize, magic: i32) {
+    // SAFETY: `index` is 0 or 1 and `pat` is readable for `len` bytes on the main thread.
     unsafe {
         let p = retired::patterns().add(index as usize);
         if (*p).pattern == pat {
@@ -121,13 +127,16 @@ unsafe fn save_re_pat(index: i32, pat: *mut u8, len: usize, magic: i32) {
         (*p).additional = ptr::null_mut();
         *retired::last_index() = index;
         if *retired::highlight_option() != 0 {
-            self::retired::reovim_search_redraw();
+            crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(
+                self::retired::UPD_SOME_VALID,
+            );
         }
-        self::retired::reovim_search_set_highlight(false);
+        crate::upcalls_l4_eval::reovim_upcall_l4e_set_no_hlsearch(false);
     }
 }
 export!(reovim_save_re_pat,save_re_pat,(index:i32,pat:*mut u8,len:usize,magic:i32) -> ());
 unsafe fn save_search_patterns() {
+    // SAFETY: Called on the editor main thread where search pattern slots are exclusively accessed.
     unsafe {
         let old = *retired::save_level();
         *retired::save_level() += 1;
@@ -150,6 +159,7 @@ unsafe fn save_search_patterns() {
 }
 export!(reovim_save_search_patterns,save_search_patterns,() -> ());
 unsafe fn restore_search_patterns() {
+    // SAFETY: Called on the editor main thread matching a prior `save_search_patterns` call.
     unsafe {
         *retired::save_level() -= 1;
         if *retired::save_level() != 0 {
@@ -163,16 +173,17 @@ unsafe fn restore_search_patterns() {
                 1,
             );
         }
-        self::retired::set_vv_searchforward();
+        state::reovim_search_set_forward();
         crate::allocation::xfree((*retired::pattern()).cast());
         *retired::pattern() = *retired::saved_pattern();
         *retired::pattern_len() = *retired::saved_pattern_len();
         *retired::last_index() = *retired::saved_index();
-        self::retired::reovim_search_set_highlight(*retired::saved_highlight());
+        crate::upcalls_l4_eval::reovim_upcall_l4e_set_no_hlsearch(*retired::saved_highlight());
     }
 }
 export!(reovim_restore_search_patterns,restore_search_patterns,() -> ());
 unsafe fn save_last_search_pattern() {
+    // SAFETY: Called on the editor main thread where saved search pattern slots are exclusively accessed.
     unsafe {
         *retired::last_save_level() += 1;
         if *retired::last_save_level() != 1 {
@@ -185,6 +196,7 @@ unsafe fn save_last_search_pattern() {
 }
 export!(reovim_save_last_search_pattern,save_last_search_pattern,() -> ());
 unsafe fn restore_last_search_pattern() {
+    // SAFETY: Called on the editor main thread matching a prior `save_last_search_pattern` call.
     unsafe {
         *retired::last_save_level() -= 1;
         if *retired::last_save_level() > 0 {
@@ -202,13 +214,14 @@ unsafe fn restore_last_search_pattern() {
         ptr::copy_nonoverlapping(retired::saved_last(), retired::patterns(), 1);
         (*retired::saved_last()).pattern = ptr::null_mut();
         (*retired::saved_last()).len = 0;
-        self::retired::set_vv_searchforward();
+        state::reovim_search_set_forward();
         *retired::last_index() = *retired::saved_last_index();
-        self::retired::reovim_search_set_highlight(*retired::saved_last_highlight());
+        crate::upcalls_l4_eval::reovim_upcall_l4e_set_no_hlsearch(*retired::saved_last_highlight());
     }
 }
 export!(reovim_restore_last_search_pattern,restore_last_search_pattern,() -> ());
 unsafe fn set_last_csearch(c: i32, s: *mut u8, len: i32) {
+    // SAFETY: Caller passes `s` readable for `len` bytes on the main thread.
     unsafe {
         *retired::last_char() = c as u8;
         *retired::char_len() = len;
@@ -221,6 +234,7 @@ unsafe fn set_last_csearch(c: i32, s: *mut u8, len: i32) {
 }
 export!(reovim_set_last_csearch,set_last_csearch,(c:i32,s:*mut u8,len:i32) -> ());
 unsafe fn set_last_search_pat(s: *const u8, index: i32, magic: i32, setlast: bool) {
+    // SAFETY: `index` is 0 or 1 and `s` is null or a valid NUL-terminated pattern string.
     unsafe {
         let p = retired::patterns().add(index as usize);
         free_pattern(p);
@@ -236,7 +250,7 @@ unsafe fn set_last_search_pat(s: *const u8, index: i32, magic: i32, setlast: boo
         (*p).magic = magic != 0;
         (*p).no_scs = false;
         (*p).offset.dir = b'/';
-        self::retired::set_vv_searchforward();
+        state::reovim_search_set_forward();
         (*p).offset.line = false;
         (*p).offset.end = false;
         (*p).offset.amount = 0;
@@ -261,12 +275,15 @@ unsafe fn set_last_search_pat(s: *const u8, index: i32, magic: i32, setlast: boo
             && index == *retired::last_index()
             && !*retired::no_highlight()
         {
-            self::retired::reovim_search_redraw();
+            crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(
+                self::retired::UPD_SOME_VALID,
+            );
         }
     }
 }
 export!(reovim_set_last_search_pat,set_last_search_pat,(s:*const u8,index:i32,magic:i32,setlast:bool) -> ());
 unsafe fn pat_has_uppercase(pat: *mut u8) -> bool {
+    // SAFETY: Caller passes a valid NUL-terminated regex pattern string.
     unsafe {
         let magic = magic(pat);
         let mut p = pat;
@@ -305,6 +322,7 @@ unsafe fn pat_has_uppercase(pat: *mut u8) -> bool {
 }
 export!(reovim_pat_has_uppercase,pat_has_uppercase,(pat:*mut u8) -> bool);
 unsafe fn ignorecase_opt(pat: *mut u8, ic_in: i32, scs: i32) -> i32 {
+    // SAFETY: Caller passes a valid NUL-terminated regex pattern string.
     unsafe {
         let mut ic = ic_in;
         if ic != 0
@@ -320,6 +338,7 @@ unsafe fn ignorecase_opt(pat: *mut u8, ic_in: i32, scs: i32) -> i32 {
 }
 export_abi!(reovim_ignorecase_opt,ignorecase_opt,(pat:*mut u8,ic_in:i32,scs:i32) -> i32);
 unsafe fn first_submatch(rp: *mut crate::regex::MultiMatch) -> i32 {
+    // SAFETY: Caller passes a valid `MultiMatch` pointer with initialized submatch arrays.
     unsafe {
         for i in 1..10 {
             if (*rp).start[i].line >= 0 {
@@ -331,6 +350,7 @@ unsafe fn first_submatch(rp: *mut crate::regex::MultiMatch) -> i32 {
 }
 export!(reovim_first_submatch,first_submatch,(rp:*mut crate::regex::MultiMatch) -> i32);
 unsafe fn check_prevcol(line: *mut u8, mut col: i32, ch: i32, prev: *mut i32) -> bool {
+    // SAFETY: `line` is NUL-terminated, `col` is within `line`, and `prev` is null or writable.
     unsafe {
         col -= 1;
         if col > 0 {
@@ -348,6 +368,7 @@ unsafe fn find_rawstring_end(
     start: *mut crate::value::mbyte::Position,
     end: *mut crate::value::mbyte::Position,
 ) -> bool {
+    // SAFETY: `line` is NUL-terminated and `start`/`end` are valid `Position` pointers.
     unsafe {
         let mut p = line.add((*start).col as usize + 1);
         while *p != 0 && *p != b'(' {
@@ -395,6 +416,7 @@ unsafe fn find_rawstring_end(
 }
 export!(reovim_find_rawstring_end,find_rawstring_end,(line:*mut u8,start:*mut crate::value::mbyte::Position,end:*mut crate::value::mbyte::Position) -> bool);
 unsafe fn find_mps_values(init: *mut i32, find: *mut i32, backwards: *mut bool, switchit: bool) {
+    // SAFETY: Caller passes valid writable out-pointers on the main thread.
     unsafe {
         let mut p = pairs();
         while *p != 0 {
@@ -451,6 +473,7 @@ unsafe fn search_regcomp(
     options: i32,
     matched: *mut crate::regex::MultiMatch,
 ) -> i32 {
+    // SAFETY: Caller passes valid pattern/out-pointers and `MultiMatch` on the main thread.
     unsafe {
         *crate::regex::rc_did_emsg() = false;
         let mut magic = i32::from(magic_set());
@@ -502,6 +525,7 @@ unsafe fn search_regcomp(
 }
 export!(reovim_search_regcomp,search_regcomp,(pat:*mut u8,len:usize,used:*mut *mut u8,save:i32,which:i32,options:i32,matched:*mut crate::regex::MultiMatch) -> i32);
 unsafe fn last_pat_prog(matched: *mut crate::regex::MultiMatch) {
+    // SAFETY: Caller passes a valid `MultiMatch` pointer on the main thread.
     unsafe {
         if (*retired::patterns().add(*retired::last_index() as usize))
             .pattern
@@ -525,6 +549,7 @@ unsafe fn last_pat_prog(matched: *mut crate::regex::MultiMatch) {
 }
 export!(reovim_last_pat_prog,last_pat_prog,(matched:*mut crate::regex::MultiMatch) -> ());
 unsafe fn check_linecomment(line: *const u8) -> i32 {
+    // SAFETY: Caller passes a valid NUL-terminated `line` on the main thread.
     unsafe {
         let lisp = ptr::read(
             (*retired::current_buf())
@@ -548,14 +573,15 @@ unsafe fn check_linecomment(line: *const u8) -> i32 {
                 } else if *p == b';'
                     && !in_string
                     && (offset < 2 || *p.sub(1) != b'\\' && *p.sub(2) != b'#')
-                    && self::retired::reovim_search_in_string(line, offset) == 0
+                    && crate::upcalls_l5_edit::reovim_upcall_l5e_ci_is_pos_in_string(line, offset)
+                        == 0
                 {
                     return offset;
                 }
             } else if *p == b'/'
                 && *p.add(1) == b'/'
                 && (p == line || *p.sub(1) != b'*' || *p.add(2) != b'*')
-                && self::retired::reovim_search_in_string(line, offset) == 0
+                && crate::upcalls_l5_edit::reovim_upcall_l5e_ci_is_pos_in_string(line, offset) == 0
             {
                 return offset;
             }
@@ -571,6 +597,7 @@ unsafe fn search_for_exact_line(
     dir: i32,
     pat: *mut u8,
 ) -> i32 {
+    // SAFETY: Caller passes valid `buf`, `pos`, and NUL-terminated `pat` on the main thread.
     unsafe {
         let mut start = 0;
         let len = crate::upcalls_l5_input::reovim_upcall_l5i_compl_len();
@@ -627,6 +654,7 @@ unsafe fn search_for_exact_line(
 }
 export!(reovim_search_for_exact_line,search_for_exact_line,(buf:*mut c_void,pos:*mut crate::value::mbyte::Position,dir:i32,pat:*mut u8) -> i32);
 unsafe fn searchc(cap: *mut c_void, mut until: bool) -> i32 {
+    // SAFETY: Caller passes a valid `cmdarg_T` pointer on the main thread.
     unsafe {
         let cap = cap.cast::<u8>();
         let mut c = ptr::read(cap.add(SEARCHHOST_CAP_CHAR).cast::<i32>());
@@ -736,6 +764,7 @@ unsafe fn is_zero_width(
     cur: *mut crate::value::mbyte::Position,
     direction: i32,
 ) -> i32 {
+    // SAFETY: Caller passes readable `pattern[..len]` and a valid `Position` on the main thread.
     unsafe {
         let mut result = -1;
         let errors = *crate::regex::called_emsg();
@@ -810,6 +839,7 @@ unsafe fn is_zero_width(
 }
 export!(reovim_is_zero_width,is_zero_width,(pattern:*mut u8,len:usize,move_to:bool,cur:*mut crate::value::mbyte::Position,direction:i32) -> i32);
 unsafe fn showmatch(c: i32) {
+    // SAFETY: Called on the editor main thread with valid current buffer and window state.
     unsafe {
         let w = (*retired::current_win()).cast::<u8>();
         let so = w.add(SEARCHHOST_WIN_SCROLLOFF).cast::<i64>();
@@ -901,7 +931,7 @@ unsafe fn showmatch(c: i32) {
         *so = 0;
         *siso = 0;
         crate::upcalls_l6_screen::reovim_upcall_l6s_show_cursor_info_later(false);
-        self::retired::reovim_search_update_screen();
+        let _ = crate::upcalls_l6_screen::reovim_upcall_l6s_update_screen();
         crate::upcalls_l6_screen::reovim_upcall_l6s_setcursor();
         flush();
         *retired::dollar_col() = dollar;
@@ -936,6 +966,7 @@ unsafe fn showmatch(c: i32) {
 }
 export_abi!(reovim_showmatch,showmatch,(c:i32) -> ());
 unsafe fn current_search(count: i32, forward: bool) -> i32 {
+    // SAFETY: Called on the editor main thread with valid current buffer and window state.
     unsafe {
         use crate::value::mbyte::Position;
         let visual = crate::regex::visual_pos().cast_mut();
@@ -1051,8 +1082,10 @@ unsafe fn current_search(count: i32, forward: bool) -> i32 {
         }
         start_select();
         setmouse();
-        self::retired::reovim_search_redraw_inverted();
-        retired::reovim_search_showmode();
+        crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later(
+            self::retired::UPD_INVERTED,
+        );
+        let _ = crate::upcalls_l6_screen::reovim_upcall_l6s_showmode();
         1
     }
 }
@@ -1069,6 +1102,7 @@ unsafe fn cmdline_search_stat(
     maxcount: i32,
     timeout: i32,
 ) {
+    // SAFETY: Called on the main thread with valid cmdline/search state and `stat` out-buffer.
     unsafe {
         let mut stat = core::mem::MaybeUninit::<SearchStat>::uninit();
         update_search_stat(
@@ -1135,6 +1169,7 @@ pub unsafe extern "C" fn reovim_cmdline_search_stat(
     maxcount: i32,
     timeout: i32,
 ) {
+    // SAFETY: Called on the main thread with valid search state and pattern pointers.
     unsafe {
         cmdline_search_stat(
             dir, pos, cursor, wrapped, message, capacity, recompute, maxcount, timeout,
@@ -1148,6 +1183,7 @@ unsafe fn f_searchcount(args: *mut crate::value::Value, ret: *mut crate::value::
         reovim_tv_dict_add_nr, reovim_tv_dict_alloc_ret, reovim_tv_dict_find,
         reovim_tv_get_number_chk, reovim_tv_list_find,
     };
+    // SAFETY: Caller passes valid `typval_T` `argvars` and `rettv` pointers on the main thread.
     unsafe {
         let mut pos = ptr::read(
             (*retired::current_win())
@@ -1219,7 +1255,7 @@ unsafe fn f_searchcount(args: *mut crate::value::Value, ret: *mut crate::value::
             }
         }
         save_last_search_pattern();
-        self::retired::save_incsearch_state();
+        state::reovim_search_save_incremental();
         let slot = retired::patterns().add(*retired::last_index() as usize);
         if pattern.is_null() || *pattern != 0 {
             if !pattern.is_null() {
@@ -1257,7 +1293,7 @@ unsafe fn f_searchcount(args: *mut crate::value::Value, ret: *mut crate::value::
             }
         }
         restore_last_search_pattern();
-        self::retired::restore_incsearch_state();
+        state::reovim_search_restore_incremental();
     }
 }
 export!(reovim_f_searchcount,f_searchcount,(args:*mut crate::value::Value,ret:*mut crate::value::Value)->());
@@ -1452,6 +1488,7 @@ unsafe fn update_search_stat(
 ) {
     use crate::value::mbyte::Position;
     let order = |p: Position| (p.line, p.col, p.extra);
+    // SAFETY: Called on the main thread with valid buffer, window, pattern, and `stat` pointers.
     unsafe {
         let saved_wrap = *retired::wrapscan();
         let p = *pos;
@@ -1670,6 +1707,7 @@ unsafe fn show_pat_in_path(
     line_number: *mut i32,
     count: i32,
 ) {
+    // SAFETY: Caller passes valid NUL-terminated `line`, optional `FILE*`, and writable `line_number`.
     unsafe {
         if shown {
             message_char(10);
@@ -1732,6 +1770,7 @@ unsafe fn searchit(
     pat_use: i32,
     extra: *mut SearchArgs,
 ) -> i32 {
+    // SAFETY: Caller passes valid buffer, window, position, pattern, and optional `SearchArgs`.
     unsafe {
         searchit_impl::<false>(
             win,
@@ -1783,6 +1822,7 @@ unsafe fn searchit_impl<const COUNT_ONLY: bool>(
     let mut count = if COUNT_ONLY { 1 } else { count };
     let options = if COUNT_ONLY { 0x400 } else { options };
     let extra = if COUNT_ONLY { ptr::null_mut() } else { extra };
+    // SAFETY: Caller passes valid buffer, window, position, pattern, and optional `SearchArgs`.
     unsafe {
         let lines = || ptr::read(buf.cast::<u8>().add(BUF_LINES).cast::<i32>());
         let errors = *crate::regex::called_emsg();
@@ -2484,6 +2524,7 @@ unsafe fn searchit_compiled(
     extra: *mut SearchArgs,
     compiled: *mut crate::regex::MultiMatch,
 ) -> i32 {
+    // SAFETY: Caller passes valid buffer, window, position, pattern, and optional `compiled` match.
     unsafe {
         if !compiled.is_null() && (*compiled).prog.is_null() {
             return 0;
@@ -2522,6 +2563,7 @@ unsafe fn do_search(
     extra: *mut SearchArgs,
 ) -> i32 {
     use crate::value::mbyte::Position;
+    // SAFETY: Called on the main thread with valid `oap`, `pat[..patlen]`, and optional `SearchArgs`.
     unsafe {
         *retired::command_len() = 0;
         let slot = retired::patterns();
@@ -2553,7 +2595,7 @@ unsafe fn do_search(
             dir = i32::from((*slot).offset.dir);
         } else {
             (*slot).offset.dir = dir as u8;
-            self::retired::set_vv_searchforward();
+            state::reovim_search_set_forward();
         }
         if options & 1 != 0 {
             dir = if dir == 47 { 63 } else { 47 };
@@ -2577,8 +2619,10 @@ unsafe fn do_search(
             pos.col = 0;
         }
         if *retired::no_highlight() && options & 0x400 == 0 {
-            self::retired::reovim_search_redraw();
-            self::retired::reovim_search_set_highlight(false);
+            crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(
+                self::retired::UPD_SOME_VALID,
+            );
+            crate::upcalls_l4_eval::reovim_upcall_l4e_set_no_hlsearch(false);
         }
         let mut copied = ptr::null_mut();
         let mut message = ptr::null_mut::<u8>();
@@ -2873,6 +2917,7 @@ unsafe fn do_search(
 export!(reovim_do_search,do_search,(oap:*mut c_void,dir:i32,delimiter:i32,pat:*mut u8,patlen:usize,count:i32,options:i32,extra:*mut SearchArgs)->i32);
 
 unsafe fn skip_spaces(mut text: *mut u8) -> *mut u8 {
+    // SAFETY: Caller passes a valid NUL-terminated byte string.
     unsafe {
         while matches!(*text, b' ' | b'\t') {
             text = text.add(1);
@@ -2889,6 +2934,7 @@ unsafe fn findmatchlimit(
     maxtravel: i64,
 ) -> *mut crate::value::mbyte::Position {
     use crate::value::mbyte::Position;
+    // SAFETY: Called on the main thread with valid current buffer, window, and optional `oap`.
     unsafe {
         let cursor = || {
             (*retired::current_win())
@@ -3366,6 +3412,7 @@ unsafe fn findmatchlimit(
 }
 export!(reovim_findmatchlimit,findmatchlimit,(oap:*mut c_void,init:i32,flags:i32,maxtravel:i64)->*mut crate::value::mbyte::Position);
 unsafe fn f_setcharsearch(args: *mut crate::value::Value) {
+    // SAFETY: Caller passes a valid `typval_T` argument array on the main thread.
     unsafe {
         if (crate::value::typval_retired::reovim_value_check_arg)(args, 0, 5) == 0 {
             return;
@@ -3411,11 +3458,13 @@ export_abi!(reovim_f_setcharsearch,f_setcharsearch,(args:*mut crate::value::Valu
 
 #[inline]
 pub(crate) unsafe fn setmouse() {
+    // SAFETY: Called on the editor main thread with initialized UI state.
     unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_setmouse() }
 }
 
 #[inline]
 pub(crate) unsafe fn match_col(a0: *mut crate::value::mbyte::Position) -> i32 {
+    // SAFETY: Called on the main thread with a valid current window and `Position` pointer `a0`.
     unsafe {
         let mut column = 0;
         crate::upcalls_l5_cursor::reovim_upcall_l5c_getvcol(
@@ -3430,20 +3479,24 @@ pub(crate) unsafe fn match_col(a0: *mut crate::value::mbyte::Position) -> i32 {
 }
 
 unsafe extern "C" fn alloc_u8(size: usize) -> *mut u8 {
+    // SAFETY: `xmalloc` allocates `size` bytes via the editor allocator.
     unsafe { crate::allocation::xmalloc(size).cast() }
 }
 
 #[inline]
 unsafe fn errno_ptr() -> *mut i32 {
     #[cfg(target_vendor = "apple")]
+    // SAFETY: `__error` returns a valid thread-local `errno` pointer on Apple platforms.
     unsafe {
         __error()
     }
     #[cfg(all(unix, not(target_vendor = "apple")))]
+    // SAFETY: `__errno_location` returns a valid thread-local `errno` pointer on Unix.
     unsafe {
         __errno_location()
     }
     #[cfg(windows)]
+    // SAFETY: `_errno` returns a valid thread-local `errno` pointer on Windows.
     unsafe {
         _errno()
     }
@@ -3451,18 +3504,22 @@ unsafe fn errno_ptr() -> *mut i32 {
 
 #[inline]
 unsafe fn time() -> u64 {
+    // SAFETY: `reovim_os_time` reads the system clock without preconditions.
     unsafe { crate::os_time::reovim_os_time() }
 }
 #[inline]
 unsafe fn error(msg: *const u8) {
+    // SAFETY: Caller passes a valid NUL-terminated error message on the main thread.
     unsafe { crate::message::reovim_iemsg(msg) }
 }
 #[inline]
 unsafe fn upper(c: i32) -> bool {
+    // SAFETY: Delegates to the editor's multibyte uppercase predicate.
     unsafe { crate::value::mbyte::reovim_mb_isupper(c) }
 }
 #[inline]
 unsafe fn magic(pat: *mut u8) -> i32 {
+    // SAFETY: Caller passes a valid NUL-terminated regex pattern on the main thread.
     unsafe {
         let mut m = 3i32;
         crate::regex::reovim_skip_regexp_ex(
@@ -3478,6 +3535,7 @@ unsafe fn magic(pat: *mut u8) -> i32 {
 }
 #[inline]
 unsafe fn pairs() -> *mut u8 {
+    // SAFETY: Called on the main thread with a valid current buffer pointer.
     unsafe {
         *(*retired::current_buf())
             .cast::<u8>()
@@ -3487,14 +3545,17 @@ unsafe fn pairs() -> *mut u8 {
 }
 #[inline]
 pub unsafe fn magic_set() -> bool {
+    // SAFETY: Called on the editor main thread where global options are initialized.
     unsafe { crate::options::reovim_magic_isset() }
 }
 #[inline]
 pub unsafe fn history(pat: *mut u8, len: usize) {
+    // SAFETY: Caller passes `pat` readable for `len` bytes on the main thread.
     unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_h_add(1, pat, len, true, 0) }
 }
 #[inline]
 unsafe fn missing_pattern(subst: bool) {
+    // SAFETY: Called on the main thread with static NUL-terminated error strings.
     unsafe {
         (crate::value::typval_retired::reovim_value_message)(
             if subst {
@@ -3509,6 +3570,7 @@ unsafe fn missing_pattern(subst: bool) {
 }
 #[inline]
 unsafe fn reverse(text: *mut u8) -> *mut u8 {
+    // SAFETY: Caller passes a valid NUL-terminated UTF-8 string on the main thread.
     unsafe {
         crate::text_unicode::reovim_text_reverse_clusters(
             text,
@@ -3520,6 +3582,7 @@ unsafe fn reverse(text: *mut u8) -> *mut u8 {
 }
 #[inline]
 unsafe fn wrap_warning(top: bool) {
+    // SAFETY: Called on the main thread with static NUL-terminated warning strings.
     unsafe {
         if !short_message(b's') {
             let text = crate::value::typval_retired::reovim_value_translate(
@@ -3537,12 +3600,14 @@ unsafe fn wrap_warning(top: bool) {
 }
 #[inline]
 unsafe fn compare(ic: bool, a: *const u8, b: *const u8) -> i32 {
+    // SAFETY: Caller passes valid NUL-terminated strings `a` and `b`.
     unsafe {
         crate::value::mbyte::reovim_mb_strcmp_ic(ic, a, b, 1 << 10, utf8proc_decompose_char, strcmp)
     }
 }
 #[inline]
 unsafe fn compare_prefix(ic: bool, a: *const u8, b: *const u8, len: usize) -> i32 {
+    // SAFETY: Caller passes valid NUL-terminated strings `a` and `b` readable up to `len` bytes.
     unsafe {
         if ic {
             crate::text_unicode::reovim_text_utf_compare(
@@ -3560,30 +3625,37 @@ unsafe fn compare_prefix(ic: bool, a: *const u8, b: *const u8, len: usize) -> i3
 }
 #[inline]
 unsafe fn find_match() -> *mut crate::value::mbyte::Position {
+    // SAFETY: Called on the editor main thread with valid current buffer and window state.
     unsafe { findmatchlimit(ptr::null_mut(), 0, 0, 0) }
 }
 #[inline]
 unsafe fn beep_match() {
+    // SAFETY: Called on the editor main thread with initialized UI state.
     unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_vim_beep(0x2000) }
 }
 #[inline]
 unsafe fn cursor_shape() {
+    // SAFETY: Called on the editor main thread with initialized UI state.
     unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_cursor_shape() }
 }
 #[inline]
 unsafe fn flush() {
+    // SAFETY: Called on the editor main thread with initialized UI state.
     unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_flush() }
 }
 #[inline]
 unsafe fn char_available() -> bool {
+    // SAFETY: Called on the editor main thread to query the input buffer.
     unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_buf_char_avail() }
 }
 #[inline]
 unsafe fn delay(ms: u64, ignore_input: bool) {
+    // SAFETY: Called on the editor main thread to sleep for `ms` milliseconds.
     unsafe { crate::os_time::reovim_os_delay(ms, ignore_input) }
 }
 #[inline]
 unsafe fn move_position(pos: *mut crate::value::mbyte::Position, forward: bool, skipnul: bool) {
+    // SAFETY: Caller passes a valid mutable `Position` pointer on the main thread.
     unsafe {
         if forward {
             if skipnul {
@@ -3600,18 +3672,22 @@ unsafe fn move_position(pos: *mut crate::value::mbyte::Position, forward: bool, 
 }
 #[inline]
 unsafe fn fold_open() {
+    // SAFETY: Called on the editor main thread with a valid current window.
     unsafe { crate::upcalls_features::reovim_upcall_feat_fold_open_cursor() }
 }
 #[inline]
 unsafe fn start_select() {
+    // SAFETY: Called on the editor main thread to start select mode if configured.
     unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_nm_may_start_select(i32::from(b'c')) }
 }
 #[inline]
 unsafe fn format_stat(out: *mut u8, len: usize, fmt: *const u8, first: i32, last: i32) -> i32 {
+    // SAFETY: Caller provides writable `out` of `len` bytes and a valid `%d`/`%d` format string `fmt`.
     unsafe { snprintf(out, len, fmt, first, last) }
 }
 #[inline]
 unsafe fn show_count(s: *mut u8) {
+    // SAFETY: Caller passes a valid NUL-terminated count string on the main thread.
     unsafe {
         *crate::message::host::overwrite() = true;
         crate::message::reovim_msg_ext_set_kind(c"search_count".as_ptr().cast());
@@ -3620,10 +3696,12 @@ unsafe fn show_count(s: *mut u8) {
 }
 #[inline]
 unsafe fn check_count_args(args: *mut crate::value::Value) -> bool {
+    // SAFETY: Caller passes a valid `typval_T` argument array on the main thread.
     unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_check_nonnull_dict(args, 0) != 0 }
 }
 #[inline]
 unsafe fn invalid_count_pos(arg: *const u8) {
+    // SAFETY: Caller passes a valid NUL-terminated argument string on the main thread.
     unsafe {
         (crate::value::typval_retired::reovim_value_string_error)(
             c"E475: Invalid argument: %s".as_ptr().cast(),
@@ -3633,6 +3711,7 @@ unsafe fn invalid_count_pos(arg: *const u8) {
 }
 #[inline]
 unsafe fn time_limit(msec: i64) -> u64 {
+    // SAFETY: Delegates to the profiler time-limit helper with `reovim_os_hrtime`.
     unsafe {
         crate::upcalls_l4_eval::reovim_upcall_l4e_profile_setlimit(
             msec,
@@ -3642,18 +3721,22 @@ unsafe fn time_limit(msec: i64) -> u64 {
 }
 #[inline]
 unsafe fn fast_breakcheck() {
+    // SAFETY: Called on the editor main thread to poll for user interrupts.
     unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_os_fast_breakcheck() }
 }
 #[inline]
 unsafe fn message_char(c: i32) {
+    // SAFETY: Called on the editor main thread with initialized message state.
     unsafe { crate::message::reovim_msg_putchar(c) }
 }
 #[inline]
 unsafe fn goto_cmdline(clr: bool) {
+    // SAFETY: Called on the editor main thread with initialized cmdline state.
     unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_gotocmdline(clr) }
 }
 #[inline]
 unsafe fn path_numbers(count: i32, lnum: i32) {
+    // SAFETY: `buf` is a 64-byte stack buffer formatted with fixed `%3d`/`%4d` C format strings.
     unsafe {
         let mut buf = [0u8; 64];
         snprintf(buf.as_mut_ptr(), buf.len(), c"%3d: ".as_ptr().cast(), count);
@@ -3665,18 +3748,22 @@ unsafe fn path_numbers(count: i32, lnum: i32) {
 }
 #[inline]
 unsafe fn print_line(line: *const u8) {
+    // SAFETY: Caller passes a valid NUL-terminated line pointer on the main thread.
     unsafe { crate::message::reovim_msg_prt_line(line, false) }
 }
 #[inline]
 unsafe fn read_path_line(line: *mut u8, fp: *mut c_void) -> bool {
+    // SAFETY: Caller passes a 512-byte writable `line` buffer and a valid open `FILE*` `fp`.
     unsafe { crate::fileio::stdio::reovim_fileio_fgets(line, 512, fp, errno_ptr(), 4) }
 }
 #[inline]
 unsafe fn short_message(flag: u8) -> bool {
+    // SAFETY: Called on the editor main thread where `'shortmess'` is initialized.
     unsafe { crate::options::reovim_shortmess(i32::from(flag)) }
 }
 #[inline]
 unsafe fn search_error(kind: i32, pattern: *const u8) {
+    // SAFETY: Caller passes a valid NUL-terminated `pattern` when required by `kind` on the main thread.
     unsafe {
         match kind {
             0 => (crate::value::typval_retired::reovim_value_string_error)(
@@ -3711,18 +3798,22 @@ unsafe fn search_error(kind: i32, pattern: *const u8) {
 }
 #[inline]
 unsafe fn line_breakcheck() {
+    // SAFETY: Called on the editor main thread to poll for user interrupts.
     unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck() }
 }
 #[inline]
 unsafe fn messaging() -> bool {
+    // SAFETY: Called on the editor main thread with initialized message state.
     unsafe { crate::message::reovim_messaging() }
 }
 #[inline]
 unsafe fn external_messages() -> bool {
+    // SAFETY: Called on the editor main thread with initialized UI capabilities.
     unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_has(4) }
 }
 #[inline]
 unsafe fn command_ui(step: i32, text: *mut u8) {
+    // SAFETY: Called on the main thread; `text` is a valid NUL-terminated string when `step == 2`.
     unsafe {
         match step {
             0 => {
@@ -3745,6 +3836,7 @@ unsafe fn command_ui(step: i32, text: *mut u8) {
 }
 #[inline]
 unsafe fn format_offset(out: *mut u8, len: usize, value: i64) -> i32 {
+    // SAFETY: Caller provides writable `out` of `len` bytes for `%+lld` formatting.
     unsafe {
         snprintf(
             out,
@@ -3756,14 +3848,17 @@ unsafe fn format_offset(out: *mut u8, len: usize, value: i64) -> i32 {
 }
 #[inline]
 unsafe fn composing_first(c: i32) -> bool {
+    // SAFETY: Delegates to `reovim_utf_iscomposing_first` with the static grapheme callback.
     unsafe { crate::grapheme::reovim_utf_iscomposing_first(c, utf8proc_grapheme_break) }
 }
 #[inline]
 unsafe fn truncate_message(text: *mut u8) -> *mut u8 {
+    // SAFETY: Caller passes a valid NUL-terminated string on the main thread.
     unsafe { crate::message::reovim_msg_strtrunc(text, 1) }
 }
 #[inline]
 unsafe fn skip_expression(pat: *mut u8, delim: i32, magic: bool, copy: *mut *mut u8) -> *mut u8 {
+    // SAFETY: Caller passes a valid NUL-terminated `pat` and optional writable `copy` out-pointer.
     unsafe {
         crate::regex::reovim_skip_regexp_ex(
             pat,
@@ -3777,6 +3872,7 @@ unsafe fn skip_expression(pat: *mut u8, delim: i32, magic: bool, copy: *mut *mut
 }
 #[inline]
 unsafe fn walk_position(pos: *mut crate::value::mbyte::Position, forward: bool) -> i32 {
+    // SAFETY: Caller passes a valid mutable `Position` pointer on the main thread.
     unsafe {
         if forward {
             crate::storage::memline::reovim_ml_increment_skip(pos)
@@ -3787,6 +3883,7 @@ unsafe fn walk_position(pos: *mut crate::value::mbyte::Position, forward: bool) 
 }
 #[inline]
 unsafe fn wrapped_autocmd() {
+    // SAFETY: Called on the main thread to dispatch `SearchWrapped` autocommands.
     unsafe {
         crate::autocmd::dispatch::reovim_autocmd_apply(
             96,
@@ -3799,5 +3896,6 @@ unsafe fn wrapped_autocmd() {
 }
 #[inline]
 unsafe fn previous_mark() {
+    // SAFETY: Called on the editor main thread with a valid current window.
     unsafe { crate::upcalls_l5_edit::reovim_upcall_l5e_m_setpcmark() }
 }

@@ -4,10 +4,8 @@
 #![allow(non_upper_case_globals, non_snake_case)]
 
 use super::{
-    characters::{self, OFF_B_P_SPL, OFF_W_S, Table},
-    commands, dictionary, file_read, language, lookup,
-    models::Slang,
-    navigation, output, phonetic, sugfile, suggest_command, suggest_drive, sugload, wordlist,
+    characters::{self, OFF_B_P_SPL, OFF_W_S},
+    commands, dictionary, language, lookup, sugfile, suggest_command, suggest_drive,
 };
 use crate::{
     environment::home::home_replace_c,
@@ -28,14 +26,13 @@ use crate::{
         reovim_upcall_l4e_v_spell_expr as entry_eval_spell_expr,
         reovim_upcall_l4e_v_spellword as entry_get_spellword,
     },
-    value::abi_types::Exarg,
     value::{
         mbyte::{self, Conversion},
         typval_retired::entry_tv_list_unref,
     },
 };
 use core::{
-    ffi::{CStr, c_char, c_int, c_void},
+    ffi::{CStr, c_void},
     ptr,
 };
 
@@ -63,71 +60,78 @@ global_ptr!(got_int_ptr, got_int, bool);
 global_ptr!(iobuff_ptr, IObuff, u8);
 
 #[inline]
-unsafe fn give_warning(text: *const c_char, highlight: bool, history: bool) {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { reovim_give_warning(text.cast(), highlight, history) }
-}
-#[inline]
 pub(crate) unsafe fn verbose_enter() {
+    // SAFETY: Delegates directly to the message subsystem verbose-enter hook.
     unsafe { reovim_verbose_enter() }
 }
 #[inline]
 pub(crate) unsafe fn verbose_leave() {
+    // SAFETY: Delegates directly to the message subsystem verbose-leave hook.
     unsafe { reovim_verbose_leave() }
 }
-#[inline]
-unsafe fn msg(s: *const u8, hl_id: i32) -> bool {
-    unsafe { reovim_msg(s, hl_id) }
-}
-#[inline]
-unsafe fn msg_start() {
-    unsafe { reovim_msg_start() }
-}
-#[inline]
-unsafe fn msg_puts(text: *const u8) {
-    unsafe { reovim_msg_puts(text) }
-}
-#[inline]
-unsafe fn msg_clr_eos() {
-    unsafe { reovim_msg_clr_eos() }
-}
-#[inline]
-unsafe fn msg_outtrans_long(text: *const u8, attr: i32) {
-    unsafe { reovim_msg_outtrans_long(text, attr) }
-}
-#[inline]
-unsafe fn ml_get_buf(buf: *mut c_void, lnum: i32) -> *const u8 {
-    unsafe { memline_get_buf(buf, lnum).cast_const() }
-}
-#[inline]
-unsafe fn eval_spell_expr(badword: *mut u8, expr: *mut u8) -> *mut c_void {
-    unsafe { entry_eval_spell_expr(badword.cast_const(), expr).cast() }
-}
-#[inline]
-unsafe fn get_spellword(list: *mut c_void, pp: *mut *const u8) -> i32 {
-    unsafe { entry_get_spellword(list.cast(), pp) }
-}
-#[inline]
-unsafe fn tv_list_unref(list: *mut c_void) {
-    unsafe { entry_tv_list_unref(list.cast()) }
-}
-#[inline]
-unsafe fn buflist_findname_exp(fname: *const u8) -> *mut c_void {
-    unsafe { buffer_findname_exp(fname.cast_mut()) }
-}
-#[inline]
-unsafe fn home_replace(
-    buf: *mut c_void,
-    src: *const u8,
-    dst: *mut u8,
-    len: usize,
-    one: bool,
-) -> usize {
-    unsafe { home_replace_c(buf.cast_const(), src, dst, len, one) }
+
+/// Returns the NUL-terminated prefix of `p` capped at `max_len` bytes, or `&[]`
+/// when `p` is null or `max_len <= 0`.
+///
+/// # Safety
+/// If `p` is non-null and `max_len > 0`, `p` must be readable up to the first
+/// NUL byte or `max_len` bytes, whichever comes first.
+unsafe fn cstr_prefix_bytes<'a>(p: *const u8, max_len: i32) -> &'a [u8] {
+    let Ok(cap) = usize::try_from(max_len) else {
+        return &[];
+    };
+    if p.is_null() || cap == 0 {
+        return &[];
+    }
+    // SAFETY: Caller guarantees `p` is readable up to NUL or `cap` bytes.
+    unsafe {
+        let mut n = 0;
+        while n < cap && *p.add(n) != 0 {
+            n += 1;
+        }
+        core::slice::from_raw_parts(p, n)
+    }
 }
 
-unsafe fn strerror(errnum: c_int) -> *const c_char {
-    unsafe { crate::ffi::libc_ext::strerror(errnum).cast() }
+/// Formats the status message for adding or removing a word from a spellfile.
+fn format_wordlist_word_msg(added: bool, word: &[u8], path: &[u8]) -> Vec<u8> {
+    let verb = if added {
+        b"' added to ".as_slice()
+    } else {
+        b"' removed from ".as_slice()
+    };
+    let mut out = Vec::with_capacity(6 + word.len() + verb.len() + path.len());
+    out.extend_from_slice(b"Word '");
+    out.extend_from_slice(word);
+    out.extend_from_slice(verb);
+    out.extend_from_slice(path);
+    out
+}
+
+/// Formats the suggestion prompt or trailing suffix for `:spell` / `z=`.
+fn format_sugcommand_prompt(kind: i32, rtl: bool, text: &[u8]) -> Option<Vec<u8>> {
+    match kind {
+        4 => {
+            let (prefix, suffix) = if rtl {
+                (b":ot \"".as_slice(), b"\" egnahC".as_slice())
+            } else {
+                (b"Change \"".as_slice(), b"\" to:".as_slice())
+            };
+            let mut out = Vec::with_capacity(prefix.len() + text.len() + suffix.len());
+            out.extend_from_slice(prefix);
+            out.extend_from_slice(text);
+            out.extend_from_slice(suffix);
+            Some(out)
+        }
+        5 => {
+            let mut out = Vec::with_capacity(4 + text.len() + 1);
+            out.extend_from_slice(b" < \"");
+            out.extend_from_slice(text);
+            out.push(b'"');
+            Some(out)
+        }
+        _ => None,
+    }
 }
 
 // Constants verified against macOS arm64 Neovim C headers.
@@ -186,7 +190,8 @@ pub(crate) unsafe extern "C-unwind" fn reovim_spell_navigation_warning(backwards
     } else {
         c"search hit BOTTOM, continuing at TOP"
     };
-    unsafe { give_warning(text.as_ptr(), true, false) };
+    // SAFETY: `text` is a valid static NUL-terminated C string.
+    unsafe { reovim_give_warning(text.as_ptr().cast(), true, false) };
 }
 
 pub(crate) unsafe extern "C-unwind" fn reovim_spell_file_reading(notopen: bool, name: *const u8) {
@@ -195,6 +200,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_spell_file_reading(notopen: bool, 
     } else {
         c"Reading spell file \"%s\""
     };
+    // SAFETY: Caller passes a valid NUL-terminated `name` string matching `%s`.
     unsafe {
         verbose_enter();
         crate::message::smsg_fmt(0, s(fmt), &[crate::message::FormatArg::Str(name)]);
@@ -203,10 +209,11 @@ pub(crate) unsafe extern "C-unwind" fn reovim_spell_file_reading(notopen: bool, 
 }
 
 pub(crate) unsafe extern "C" fn reovim_spell_wordtree_compressing() {
+    // SAFETY: Runs on the main editor thread with live message globals.
     unsafe {
-        msg_start();
-        msg_puts(s(c"Compressing word tree..."));
-        msg_clr_eos();
+        reovim_msg_start();
+        reovim_msg_puts(s(c"Compressing word tree..."));
+        reovim_msg_clr_eos();
         *(&raw mut globals_retired::msg_didout).cast::<bool>() = false;
         *(&raw mut globals_retired::msg_col).cast::<i32>() = 0;
         crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
@@ -220,6 +227,7 @@ pub(crate) unsafe extern "C" fn reovim_spell_wordtree_compressed(
     tot: i32,
     perc: i64,
 ) {
+    // SAFETY: Caller passes valid `spellinfo_T` `spin` and NUL-terminated `name` on the main thread.
     unsafe {
         let io = iobuff_ptr();
         crate::message::format_to_buf(
@@ -242,6 +250,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_spell_affix_reading(
     spin: *mut c_void,
     fname: *const u8,
 ) {
+    // SAFETY: Caller passes valid `spin` and NUL-terminated `fname` on the main thread.
     unsafe {
         let io = iobuff_ptr();
         crate::message::format_to_buf(
@@ -255,6 +264,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_spell_affix_reading(
 }
 
 pub(crate) unsafe extern "C" fn reovim_spell_affix_conv_active(spin: *mut c_void) -> bool {
+    // SAFETY: `spin` points to a valid `spellinfo_T` whose `si_conv.vc_type` is at `SI_CONV + VC_TYPE`.
     unsafe { *spin.cast::<u8>().add(SI_CONV + VC_TYPE).cast::<i32>() != CONV_NONE }
 }
 
@@ -262,6 +272,7 @@ pub(crate) unsafe extern "C" fn reovim_spell_affix_convert(
     spin: *mut c_void,
     line: *mut u8,
 ) -> *mut u8 {
+    // SAFETY: `spin` is a valid `spellinfo_T` and `line` is NUL-terminated.
     unsafe {
         let conv = spin.cast::<u8>().add(SI_CONV).cast::<Conversion>();
         mbyte::string_convert(conv, line, ptr::null_mut())
@@ -272,6 +283,7 @@ pub(crate) unsafe extern "C" fn reovim_spell_affix_conv_setup_failed(
     spin: *mut c_void,
     enc: *mut u8,
 ) -> bool {
+    // SAFETY: `spin` is a valid `spellinfo_T` and `enc` is a NUL-terminated encoding name.
     unsafe {
         let conv = spin.cast::<u8>().add(SI_CONV).cast::<Conversion>();
         mbyte::convert_setup(conv, enc, *p_enc_ptr()) == FAIL
@@ -279,6 +291,7 @@ pub(crate) unsafe extern "C" fn reovim_spell_affix_conv_setup_failed(
 }
 
 pub(crate) unsafe extern "C" fn reovim_spell_affix_conv_fail(spin: *mut c_void) {
+    // SAFETY: `spin` points to a valid `spellinfo_T` whose `si_conv.vc_fail` is at `SI_CONV + VC_FAIL`.
     unsafe {
         *spin.cast::<u8>().add(SI_CONV + VC_FAIL).cast::<bool>() = true;
     }
@@ -288,6 +301,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_spell_wordfile_reading_dic(
     spin: *mut c_void,
     fname: *const u8,
 ) {
+    // SAFETY: Caller passes valid `spin` and NUL-terminated `fname` on the main thread.
     unsafe {
         let io = iobuff_ptr();
         crate::message::format_to_buf(
@@ -304,6 +318,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_spell_wordfile_reading_words(
     spin: *mut c_void,
     fname: *const u8,
 ) {
+    // SAFETY: Caller passes valid `spin` and NUL-terminated `fname` on the main thread.
     unsafe {
         let io = iobuff_ptr();
         crate::message::format_to_buf(
@@ -322,6 +337,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_spell_wordfile_progress(
     w: *const u8,
 ) {
     let mut message = [0u8; 500 + 254];
+    // SAFETY: `message` is a valid stack buffer and `w` is a valid C string from the caller.
     unsafe {
         crate::message::format_to_buf(
             message.as_mut_ptr(),
@@ -333,9 +349,9 @@ pub(crate) unsafe extern "C-unwind" fn reovim_spell_wordfile_progress(
                 crate::message::FormatArg::Str(w),
             ],
         );
-        msg_start();
-        msg_outtrans_long(message.as_ptr(), 0);
-        msg_clr_eos();
+        reovim_msg_start();
+        reovim_msg_outtrans_long(message.as_ptr(), 0);
+        reovim_msg_clr_eos();
         *(&raw mut globals_retired::msg_didout).cast::<bool>() = false;
         *(&raw mut globals_retired::msg_col).cast::<i32>() = 0;
         crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
@@ -346,6 +362,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_spell_wordfile_ignored(
     spin: *mut c_void,
     count: i32,
 ) {
+    // SAFETY: Called on the main thread with a valid `spin` and `IObuff` scratch buffer.
     unsafe {
         let io = iobuff_ptr();
         let mut buf = [0u8; 64];
@@ -364,10 +381,12 @@ pub(crate) unsafe extern "C-unwind" fn reovim_spell_sugtable_append(
     line: *mut u8,
     len: i32,
 ) -> bool {
+    // SAFETY: Caller passes a valid `buf_T` and readable `line` pointer.
     unsafe { crate::storage::memline::ml_append_buf(buf, lnum, line, len, true) == FAIL }
 }
 
 pub(crate) unsafe extern "C" fn reovim_spell_sugfile_line_count(buf: *mut c_void) -> i32 {
+    // SAFETY: `buf` points to a valid `buf_T` whose `b_ml.ml_line_count` is at `BUF_ML_LINE_COUNT`.
     unsafe { *buf.cast::<u8>().add(BUF_ML_LINE_COUNT).cast::<i32>() }
 }
 
@@ -376,15 +395,17 @@ pub(crate) unsafe extern "C" fn reovim_spell_sugfile_line(
     lnum: i32,
     len: *mut i32,
 ) -> *const u8 {
+    // SAFETY: Caller guarantees `buf` is a live `buf_T` and `len` is writable.
     unsafe {
         *len = ml_get_buf_len(buf, lnum);
-        ml_get_buf(buf, lnum)
+        memline_get_buf(buf, lnum).cast_const()
     }
 }
 
 pub(crate) unsafe extern "C-unwind" fn reovim_spell_sugfile_show(text: *const u8) {
+    // SAFETY: Caller guarantees `text` is a valid NUL-terminated C string.
     unsafe {
-        msg(text, 0);
+        reovim_msg(text, 0);
         crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
     }
 }
@@ -394,16 +415,19 @@ pub(crate) unsafe extern "C-unwind" fn reovim_spell_command_arglist(
     fcount: *mut i32,
     fnames: *mut *mut *mut u8,
 ) -> bool {
+    // SAFETY: Caller passes a NUL-terminated `arg` and writable `fcount`/`fnames` out-pointers.
     unsafe { get_arglist_exp(arg, fcount, fnames, false) == OK }
 }
 
 pub(crate) unsafe extern "C" fn reovim_spell_builder_conv_none(spin: *mut c_void) {
+    // SAFETY: `spin` points to a valid `spellinfo_T` whose `si_conv.vc_type` is at `SI_CONV + VC_TYPE`.
     unsafe {
         *spin.cast::<u8>().add(SI_CONV + VC_TYPE).cast::<i32>() = CONV_NONE;
     }
 }
 
 pub(crate) unsafe extern "C" fn reovim_spell_builder_conv_reset(spin: *mut c_void) {
+    // SAFETY: `spin` points to a valid `spellinfo_T` whose `si_conv` is at `SI_CONV`.
     unsafe {
         let conv = spin.cast::<u8>().add(SI_CONV).cast::<Conversion>();
         mbyte::convert_setup(conv, ptr::null_mut(), ptr::null_mut());
@@ -417,18 +441,8 @@ pub(crate) unsafe extern "C-unwind" fn reovim_spell_wordlist_message(
     len: i32,
     n: i32,
 ) {
+    // SAFETY: Caller supplies valid C strings (`fname`, `word`) for the selected `kind`.
     unsafe {
-        let cstr_prefix = |p: *const u8, max_len: i32| -> &[u8] {
-            if p.is_null() || max_len <= 0 {
-                return &[];
-            }
-            let cap = max_len as usize;
-            let mut n = 0;
-            while n < cap && *p.add(n) != 0 {
-                n += 1;
-            }
-            core::slice::from_raw_parts(p, n)
-        };
         match kind {
             1 => {
                 emsg(s(c"E1280: Illegal character in word"));
@@ -447,13 +461,14 @@ pub(crate) unsafe extern "C-unwind" fn reovim_spell_wordlist_message(
             4 => {
                 emsg(s(c"E139: File is loaded in another buffer"));
             }
-            5 => {
+            5 | 8 => {
                 let nb = (&raw mut globals_retired::NameBuff).cast::<u8>();
-                home_replace(ptr::null_mut(), fname, nb, MAXPATHL, true);
-                let mut out = b"Word '".to_vec();
-                out.extend_from_slice(cstr_prefix(word, len));
-                out.extend_from_slice(b"' removed from ");
-                out.extend_from_slice(CStr::from_ptr(nb.cast()).to_bytes());
+                home_replace_c(ptr::null(), fname, nb, MAXPATHL, true);
+                let out = format_wordlist_word_msg(
+                    kind == 8,
+                    cstr_prefix_bytes(word, len),
+                    CStr::from_ptr(nb.cast()).to_bytes(),
+                );
                 crate::message::smsg_bytes(0, &out);
             }
             6 => {
@@ -462,7 +477,9 @@ pub(crate) unsafe extern "C-unwind" fn reovim_spell_wordlist_message(
                     s(c"%s: %s"),
                     &[
                         crate::message::FormatArg::Str(s(c"Seek error in spellfile")),
-                        crate::message::FormatArg::Str(strerror(err).cast::<u8>()),
+                        crate::message::FormatArg::Str(
+                            crate::ffi::libc_ext::strerror(err).cast::<u8>(),
+                        ),
                     ],
                 );
             }
@@ -472,23 +489,15 @@ pub(crate) unsafe extern "C-unwind" fn reovim_spell_wordlist_message(
                     &[crate::message::FormatArg::Str(fname)],
                 );
             }
-            8 => {
-                let nb = (&raw mut globals_retired::NameBuff).cast::<u8>();
-                home_replace(ptr::null_mut(), fname, nb, MAXPATHL, true);
-                let mut out = b"Word '".to_vec();
-                out.extend_from_slice(cstr_prefix(word, len));
-                out.extend_from_slice(b"' added to ");
-                out.extend_from_slice(CStr::from_ptr(nb.cast()).to_bytes());
-                crate::message::smsg_bytes(0, &out);
-            }
             _ => {}
         }
     }
 }
 
 pub(crate) unsafe extern "C" fn reovim_spell_wordlist_find_buffer(fname: *mut u8) -> *mut c_void {
+    // SAFETY: Caller passes a valid NUL-terminated path; `BUF_ML_MFP` is verified against `buf_T`.
     unsafe {
-        let buf = buflist_findname_exp(fname);
+        let buf = buffer_findname_exp(fname);
         if buf.is_null() {
             return ptr::null_mut();
         }
@@ -498,10 +507,12 @@ pub(crate) unsafe extern "C" fn reovim_spell_wordlist_find_buffer(fname: *mut u8
 }
 
 pub(crate) unsafe extern "C" fn reovim_spell_wordlist_changed(buf: *mut c_void) -> bool {
+    // SAFETY: Caller passes a valid `buf_T` pointer.
     unsafe { bufIsChanged(buf) }
 }
 
 pub(crate) unsafe extern "C-unwind" fn reovim_spell_wordlist_reload(buf: *mut c_void) {
+    // SAFETY: `buf` points to a valid `buf_T` whose `b_orig_mode` is at `BUF_ORIG_MODE`.
     unsafe {
         let orig_mode = *buf.cast::<u8>().add(BUF_ORIG_MODE).cast::<i32>();
         buf_reload(buf, orig_mode, false);
@@ -509,6 +520,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_spell_wordlist_reload(buf: *mut c_
 }
 
 pub(crate) unsafe extern "C-unwind" fn reovim_spell_wordlist_set(name: *const u8) {
+    // SAFETY: Caller passes a valid NUL-terminated option string on the main thread.
     unsafe {
         let val = crate::options::OptionValue {
             kind: OPT_VAL_STRING,
@@ -529,8 +541,9 @@ pub(crate) unsafe extern "C-unwind" fn reovim_spell_sugdrive_expr_each(
     visit: unsafe extern "C-unwind" fn(*mut c_void, *const u8, i32),
     ctx: *mut c_void,
 ) {
+    // SAFETY: Evaluates `expr` against `badword` and walks the returned `list_T` before unreffing.
     unsafe {
-        let list = eval_spell_expr(badword, expr);
+        let list = entry_eval_spell_expr(badword.cast_const(), expr).cast::<c_void>();
         if !list.is_null() {
             let mut li = *list.cast::<u8>().add(LIST_FIRST).cast::<*mut c_void>();
             while !li.is_null() {
@@ -538,12 +551,12 @@ pub(crate) unsafe extern "C-unwind" fn reovim_spell_sugdrive_expr_each(
                 if *tv.add(TV_TYPE).cast::<i32>() == VAR_LIST {
                     let sub = *tv.add(TV_VAL).cast::<*mut c_void>();
                     let mut p: *const u8 = ptr::null();
-                    let score = get_spellword(sub, &mut p);
+                    let score = entry_get_spellword(sub.cast(), &mut p);
                     visit(ctx, p, score);
                 }
                 li = *li.cast::<u8>().add(LISTITEM_NEXT).cast::<*mut c_void>();
             }
-            tv_list_unref(list);
+            entry_tv_list_unref(list.cast());
         }
     }
 }
@@ -553,24 +566,14 @@ pub(crate) unsafe extern "C-unwind" fn reovim_spell_sugcommand_message(
     n: i32,
     text: *const u8,
 ) {
+    // SAFETY: Caller supplies a valid `text` buffer of length `n` for kinds 4 and 5.
     unsafe {
-        let cstr_prefix = |p: *const u8, max_len: i32| -> &[u8] {
-            if p.is_null() || max_len <= 0 {
-                return &[];
-            }
-            let cap = max_len as usize;
-            let mut len = 0;
-            while len < cap && *p.add(len) != 0 {
-                len += 1;
-            }
-            core::slice::from_raw_parts(p, len)
-        };
         match kind {
             1 => {
                 emsg(s(c"E756: Spell checking is not possible"));
             }
             2 => {
-                msg(s(c"No suggestions"), 0);
+                reovim_msg(s(c"No suggestions"), 0);
             }
             3 => {
                 let mut buf = [0u8; 64];
@@ -580,28 +583,13 @@ pub(crate) unsafe extern "C-unwind" fn reovim_spell_sugcommand_message(
                 );
                 crate::message::smsg_bytes(0, &buf[..written]);
             }
-            4 => {
-                let io = iobuff_ptr();
-                let mut out = Vec::new();
-                if *(&raw const globals_retired::cmdmsg_rl).cast::<bool>() {
-                    out.extend_from_slice(b":ot \"");
-                    out.extend_from_slice(cstr_prefix(text, n));
-                    out.extend_from_slice(b"\" egnahC");
-                } else {
-                    out.extend_from_slice(b"Change \"");
-                    out.extend_from_slice(cstr_prefix(text, n));
-                    out.extend_from_slice(b"\" to:");
+            4 | 5 => {
+                let rtl = *(&raw const globals_retired::cmdmsg_rl).cast::<bool>();
+                if let Some(out) = format_sugcommand_prompt(kind, rtl, cstr_prefix_bytes(text, n)) {
+                    let io = iobuff_ptr();
+                    crate::message::copy_bytes_to_buf(io, IOSIZE, &out);
+                    reovim_msg_puts(io);
                 }
-                crate::message::copy_bytes_to_buf(io, IOSIZE, &out);
-                msg_puts(io);
-            }
-            5 => {
-                let io = iobuff_ptr();
-                let mut out = b" < \"".to_vec();
-                out.extend_from_slice(cstr_prefix(text, n));
-                out.push(b'"');
-                crate::message::copy_bytes_to_buf(io, IOSIZE, &out);
-                msg_puts(io);
             }
             _ => {}
         }
@@ -624,7 +612,7 @@ pub unsafe fn window_spelllang(window: *mut c_void) -> *const u8 {
 }
 
 // ============================================================================
-// Exported C entry points from spell.c (49 functions)
+// Live C entry points from spell.c, spellfile.c, and spellsuggest.c
 // ============================================================================
 
 /// # Safety
@@ -636,372 +624,42 @@ pub unsafe extern "C-unwind" fn entry_spell_check(
     capcol: *mut i32,
     docount: bool,
 ) -> usize {
+    // SAFETY: Caller satisfies `spell_check` ABI contract for `wp`, `ptr`, `attrp`, and `capcol`.
     unsafe { lookup::reovim_spell_lookup_check(wp, ptr, attrp, capcol, docount) }
-}
-
-/// # Safety
-/// Matches C `match_checkcompoundpattern` ABI contract.
-pub unsafe extern "C" fn entry_match_checkcompoundpattern(
-    ptr: *mut u8,
-    wlen: i32,
-    gap: *mut GArray,
-) -> bool {
-    unsafe { dictionary::reovim_spell_dictionary_compound_pattern(ptr, wlen, gap) }
-}
-
-/// # Safety
-/// Matches C `can_compound` ABI contract.
-pub unsafe extern "C" fn entry_can_compound(
-    slang: *mut Slang,
-    word: *const u8,
-    flags: *const u8,
-) -> bool {
-    unsafe { dictionary::reovim_spell_dictionary_compound(slang, word, flags) }
-}
-
-/// # Safety
-/// Matches C `match_compoundrule` ABI contract.
-pub unsafe extern "C" fn entry_match_compoundrule(slang: *mut Slang, compflags: *const u8) -> bool {
-    unsafe { dictionary::reovim_spell_dictionary_compound_rule(slang, compflags) }
-}
-
-/// # Safety
-/// Matches C `valid_word_prefix` ABI contract.
-pub unsafe extern "C" fn entry_valid_word_prefix(
-    totprefcnt: i32,
-    arridx: i32,
-    flags: i32,
-    word: *mut u8,
-    slang: *mut Slang,
-    cond_req: bool,
-) -> i32 {
-    unsafe {
-        dictionary::reovim_spell_dictionary_prefix(totprefcnt, arridx, flags, word, slang, cond_req)
-    }
-}
-
-/// # Safety
-/// Matches C `spell_valid_case` ABI contract.
-pub unsafe extern "C" fn entry_spell_valid_case(wordflags: i32, treeflags: i32) -> bool {
-    unsafe { characters::reovim_spell_valid_case(wordflags, treeflags) }
 }
 
 /// # Safety
 /// Matches C `spell_check_window` ABI contract.
 pub unsafe extern "C" fn entry_spell_check_window(wp: *mut c_void) -> bool {
+    // SAFETY: Caller passes a valid `win_T` pointer.
     unsafe { characters::reovim_spell_check_window(wp) }
-}
-
-/// # Safety
-/// Matches C `no_spell_checking` ABI contract.
-pub unsafe extern "C-unwind" fn entry_no_spell_checking(wp: *mut c_void) -> bool {
-    unsafe { characters::reovim_spell_no_check(wp) }
-}
-
-/// # Safety
-/// Matches C `spell_move_to` ABI contract.
-pub unsafe extern "C-unwind" fn entry_spell_move_to(
-    wp: *mut c_void,
-    dir: i32,
-    behaviour: i32,
-    curline: bool,
-    attrp: *mut i32,
-) -> usize {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { navigation::reovim_spell_navigation_move(wp, dir, behaviour, curline, attrp) }
-}
-
-/// # Safety
-/// Matches C `spell_cat_line` ABI contract.
-pub unsafe extern "C" fn entry_spell_cat_line(buf: *mut u8, line: *mut u8, maxlen: i32) {
-    unsafe { characters::reovim_spell_cat_line(buf, line, maxlen) }
-}
-
-/// # Safety
-/// Matches C `spell_enc` ABI contract.
-pub unsafe extern "C" fn entry_spell_enc() -> *mut u8 {
-    unsafe { characters::reovim_spell_encoding() }
-}
-
-/// # Safety
-/// Matches C `slang_alloc` ABI contract.
-pub unsafe extern "C" fn entry_slang_alloc(lang: *mut u8) -> *mut Slang {
-    unsafe { dictionary::reovim_spell_dictionary_alloc(lang) }
-}
-
-/// # Safety
-/// Matches C `slang_free` ABI contract.
-pub unsafe extern "C" fn entry_slang_free(lp: *mut Slang) {
-    unsafe { dictionary::reovim_spell_dictionary_free(lp) }
-}
-
-/// # Safety
-/// Matches C `slang_clear` ABI contract.
-pub unsafe extern "C" fn entry_slang_clear(lp: *mut Slang) {
-    unsafe { dictionary::reovim_spell_dictionary_clear(lp) }
-}
-
-/// # Safety
-/// Matches C `slang_clear_sug` ABI contract.
-pub unsafe extern "C" fn entry_slang_clear_sug(lp: *mut Slang) {
-    unsafe { dictionary::reovim_spell_dictionary_suggestion_clear(lp) }
-}
-
-/// # Safety
-/// Matches C `count_common_word` ABI contract.
-pub unsafe extern "C" fn entry_count_common_word(
-    lp: *mut Slang,
-    word: *mut u8,
-    len: i32,
-    count: u8,
-) {
-    unsafe { dictionary::reovim_spell_dictionary_count_word(lp, word, len, count) }
-}
-
-/// # Safety
-/// Matches C `byte_in_str` ABI contract.
-pub unsafe extern "C" fn entry_byte_in_str(text: *mut u8, n: i32) -> bool {
-    unsafe { characters::reovim_spell_byte_in(text, n) }
-}
-
-/// # Safety
-/// Matches C `init_syl_tab` ABI contract.
-pub unsafe extern "C" fn entry_init_syl_tab(slang: *mut Slang) -> i32 {
-    unsafe { dictionary::reovim_spell_dictionary_syllable_init(slang) }
 }
 
 /// # Safety
 /// Matches C `parse_spelllang` ABI contract.
 pub unsafe extern "C-unwind" fn entry_parse_spelllang(wp: *mut c_void) -> *mut u8 {
+    // SAFETY: Caller passes a valid `win_T` pointer.
     unsafe { language::reovim_spell_language_parse(wp) }
-}
-
-/// # Safety
-/// Matches C `captype` ABI contract.
-pub unsafe extern "C" fn entry_captype(word: *const u8, end: *const u8) -> i32 {
-    unsafe { characters::reovim_spell_caps(word, end) }
 }
 
 /// # Safety
 /// Matches C `spell_delete_wordlist` ABI contract.
 pub unsafe extern "C" fn entry_spell_delete_wordlist() {
+    // SAFETY: Runs on the main editor thread with live spell dictionary state.
     unsafe { dictionary::reovim_spell_dictionary_wordlist_delete() }
 }
 
 /// # Safety
 /// Matches C `spell_free_all` ABI contract.
 pub unsafe extern "C" fn entry_spell_free_all() {
+    // SAFETY: Runs on the main editor thread during teardown with live spell state.
     unsafe { dictionary::reovim_spell_dictionary_free_all() }
-}
-
-/// # Safety
-/// Matches C `spell_reload` ABI contract.
-pub unsafe extern "C-unwind" fn entry_spell_reload() {
-    unsafe { dictionary::reovim_spell_dictionary_reload() }
-}
-
-/// # Safety
-/// Matches C `open_spellbuf` ABI contract.
-pub unsafe extern "C" fn entry_open_spellbuf() -> *mut c_void {
-    unsafe { dictionary::reovim_spell_dictionary_open() }
-}
-
-/// # Safety
-/// Matches C `close_spellbuf` ABI contract.
-pub unsafe extern "C" fn entry_close_spellbuf(buf: *mut c_void) {
-    unsafe { dictionary::reovim_spell_dictionary_close(buf) }
-}
-
-/// # Safety
-/// Matches C `clear_spell_chartab` ABI contract.
-pub unsafe extern "C" fn entry_clear_spell_chartab(sp: *mut Table) {
-    unsafe { characters::reovim_spell_table_clear(sp) }
-}
-
-/// # Safety
-/// Matches C `init_spell_chartab` ABI contract.
-pub unsafe extern "C" fn entry_init_spell_chartab() {
-    unsafe { characters::reovim_spell_table_init() }
-}
-
-/// # Safety
-/// Matches C `spell_iswordp` ABI contract.
-pub unsafe extern "C" fn entry_spell_iswordp(p: *const u8, wp: *const c_void) -> bool {
-    unsafe { characters::reovim_spell_isword(p, wp) }
-}
-
-/// # Safety
-/// Matches C `spell_iswordp_nmw` ABI contract.
-pub unsafe extern "C" fn entry_spell_iswordp_nmw(p: *const u8, wp: *mut c_void) -> bool {
-    unsafe { characters::reovim_spell_isword_nmw(p, wp) }
-}
-
-/// # Safety
-/// Matches C `spell_casefold` ABI contract.
-pub unsafe extern "C" fn entry_spell_casefold(
-    wp: *const c_void,
-    text: *const u8,
-    len: i32,
-    buf: *mut u8,
-    buflen: i32,
-) -> i32 {
-    unsafe { characters::reovim_spell_casefold(wp, text, len, buf, buflen) }
-}
-
-/// # Safety
-/// Matches C `check_need_cap` ABI contract.
-pub unsafe extern "C-unwind" fn entry_check_need_cap(wp: *mut c_void, lnum: i32, col: i32) -> bool {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { navigation::reovim_spell_navigation_cap(wp, lnum, col) }
-}
-
-/// # Safety
-/// Matches C `ex_spellrepall` ABI contract.
-pub unsafe extern "C-unwind" fn entry_ex_spellrepall(eap: *mut Exarg) {
-    unsafe { output::reovim_spell_output_replace(eap) }
-}
-
-/// # Safety
-/// Matches C `onecap_copy` ABI contract.
-pub unsafe extern "C" fn entry_onecap_copy(word: *const u8, wcopy: *mut u8, upper: bool) {
-    unsafe { characters::reovim_spell_onecap(word, wcopy, upper) }
-}
-
-/// # Safety
-/// Matches C `allcap_copy` ABI contract.
-pub unsafe extern "C" fn entry_allcap_copy(word: *const u8, wcopy: *mut u8) {
-    unsafe { characters::reovim_spell_allcap(word, wcopy) }
-}
-
-/// # Safety
-/// Matches C `nofold_len` ABI contract.
-pub unsafe extern "C" fn entry_nofold_len(fword: *mut u8, flen: i32, word: *mut u8) -> i32 {
-    unsafe { characters::reovim_spell_nofold_length(fword, flen, word) }
-}
-
-/// # Safety
-/// Matches C `make_case_word` ABI contract.
-pub unsafe extern "C" fn entry_make_case_word(fword: *mut u8, cword: *mut u8, flags: i32) {
-    unsafe { characters::reovim_spell_make_case(fword, cword, flags) }
-}
-
-/// # Safety
-/// Matches C `eval_soundfold` ABI contract.
-pub unsafe extern "C" fn entry_eval_soundfold(word: *const u8) -> *mut u8 {
-    unsafe { phonetic::reovim_spell_phonetic_eval(word) }
-}
-
-/// # Safety
-/// Matches C `spell_soundfold` ABI contract.
-pub unsafe extern "C" fn entry_spell_soundfold(
-    slang: *mut Slang,
-    inword: *mut u8,
-    folded: bool,
-    res: *mut u8,
-) {
-    unsafe { phonetic::reovim_spell_phonetic_fold(slang, inword, folded, res) }
-}
-
-/// # Safety
-/// Matches C `ex_spellinfo` ABI contract.
-pub unsafe extern "C-unwind" fn entry_ex_spellinfo(eap: *mut Exarg) {
-    unsafe { output::reovim_spell_output_info(eap) }
-}
-
-/// # Safety
-/// Matches C `ex_spelldump` ABI contract.
-pub unsafe extern "C-unwind" fn entry_ex_spelldump(eap: *mut Exarg) {
-    unsafe { output::reovim_spell_output_ex_dump(eap) }
-}
-
-/// # Safety
-/// Matches C `spell_dump_compl` ABI contract.
-pub unsafe extern "C-unwind" fn entry_spell_dump_compl(
-    pat: *mut u8,
-    ic: i32,
-    dir: *mut i32,
-    dumpflags_arg: i32,
-) {
-    unsafe { output::reovim_spell_output_dump(pat, ic, dir, dumpflags_arg) }
-}
-
-/// # Safety
-/// Matches C `spell_to_word_end` ABI contract.
-pub unsafe extern "C" fn entry_spell_to_word_end(start: *mut u8, win: *mut c_void) -> *mut u8 {
-    unsafe { characters::reovim_spell_word_end(start, win) }
-}
-
-/// # Safety
-/// Matches C `spell_word_start` ABI contract.
-pub unsafe extern "C-unwind" fn entry_spell_word_start(startcol: i32) -> i32 {
-    unsafe { navigation::reovim_spell_navigation_word_start(startcol) }
-}
-
-/// # Safety
-/// Matches C `spell_expand_check_cap` ABI contract.
-pub unsafe extern "C-unwind" fn entry_spell_expand_check_cap(col: i32) {
-    unsafe { navigation::reovim_spell_navigation_expand_cap(col) }
-}
-
-/// # Safety
-/// Matches C `expand_spelling` ABI contract.
-pub unsafe extern "C-unwind" fn entry_expand_spelling(
-    lnum: i32,
-    pat: *mut u8,
-    matchp: *mut *mut *mut u8,
-) -> i32 {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { navigation::reovim_spell_navigation_expand(lnum, pat, matchp) }
-}
-
-/// # Safety
-/// Matches C `valid_spelllang` ABI contract.
-pub unsafe extern "C" fn entry_valid_spelllang(val: *const u8) -> bool {
-    unsafe { characters::reovim_spell_valid_language(val) }
-}
-
-/// # Safety
-/// Matches C `valid_spellfile` ABI contract.
-pub unsafe extern "C" fn entry_valid_spellfile(val: *const u8) -> bool {
-    unsafe { characters::reovim_spell_valid_file(val) }
-}
-
-/// # Safety
-/// Matches C `did_set_spell_option` ABI contract.
-pub unsafe extern "C-unwind" fn entry_did_set_spell_option() -> *const u8 {
-    unsafe { language::reovim_spell_language_option() }
-}
-
-/// # Safety
-/// Matches C `compile_cap_prog` ABI contract.
-pub unsafe extern "C-unwind" fn entry_compile_cap_prog(synblock: *mut c_void) -> *const u8 {
-    unsafe { language::reovim_spell_language_compile(synblock) }
-}
-
-// ============================================================================
-// Exported C entry points from spellfile.c (6 functions)
-// ============================================================================
-
-/// # Safety
-/// Matches C `spell_load_file` ABI contract.
-pub unsafe extern "C-unwind" fn entry_spell_load_file(
-    fname: *mut u8,
-    lang: *mut u8,
-    old_lp: *mut Slang,
-    silent: bool,
-) -> *mut Slang {
-    unsafe { file_read::reovim_spell_file_load(fname, lang, old_lp, silent) }
-}
-
-/// # Safety
-/// Matches C `suggest_load_files` ABI contract.
-pub unsafe extern "C-unwind" fn entry_suggest_load_files() {
-    unsafe { sugload::reovim_spell_sugload_files() }
 }
 
 /// # Safety
 /// Matches C `spell_check_msm` ABI contract.
 pub unsafe extern "C" fn entry_spell_check_msm() -> i32 {
+    // SAFETY: Reads the live `'mkspellmem'` option state on the main editor thread.
     unsafe { commands::reovim_spell_command_check_msm() }
 }
 
@@ -1009,6 +667,7 @@ pub unsafe extern "C" fn entry_spell_check_msm() -> i32 {
 /// Matches C `ex_mkspell` ABI contract.
 #[unsafe(export_name = "ex_mkspell")]
 pub unsafe extern "C-unwind" fn entry_ex_mkspell(eap: *mut c_void) {
+    // SAFETY: Caller passes a valid `exarg_T` pointer.
     unsafe { commands::reovim_spell_command_ex_mkspell(eap) }
 }
 
@@ -1016,35 +675,21 @@ pub unsafe extern "C-unwind" fn entry_ex_mkspell(eap: *mut c_void) {
 /// Matches C `ex_spell` ABI contract.
 #[unsafe(export_name = "ex_spell")]
 pub unsafe extern "C-unwind" fn entry_ex_spell(eap: *mut c_void) {
+    // SAFETY: Caller passes a valid `exarg_T` pointer.
     unsafe { commands::reovim_spell_command_ex_spell(eap) }
 }
 
 /// # Safety
-/// Matches C `spell_add_word` ABI contract.
-pub unsafe extern "C-unwind" fn entry_spell_add_word(
-    word: *mut u8,
-    len: i32,
-    what: i32,
-    idx: i32,
-    undo: bool,
-) {
-    // SAFETY: Caller passes a valid `word` buffer of at least `len` NUL-terminated bytes.
-    unsafe { wordlist::reovim_spell_wordlist_add(word, len, what, idx, undo) }
-}
-
-// ============================================================================
-// Exported C entry points from spellsuggest.c (3 functions)
-// ============================================================================
-
-/// # Safety
 /// Matches C `spell_check_sps` ABI contract.
 pub unsafe extern "C" fn entry_spell_check_sps() -> i32 {
+    // SAFETY: Reads the live `'spellsuggest'` option state on the main editor thread.
     unsafe { suggest_drive::reovim_spell_sugdrive_check_sps() }
 }
 
 /// # Safety
 /// Matches C `spell_suggest` ABI contract.
 pub unsafe extern "C-unwind" fn entry_spell_suggest(count: i32) {
+    // SAFETY: Runs on the main editor thread with live spell/window state.
     unsafe { suggest_command::reovim_spell_sugcommand(count) }
 }
 
@@ -1057,5 +702,40 @@ pub unsafe extern "C-unwind" fn entry_spell_suggest_list(
     need_cap: bool,
     interactive: bool,
 ) {
+    // SAFETY: Caller passes a valid `GArray` and NUL-terminated `word`.
     unsafe { suggest_drive::reovim_spell_sugdrive_list(gap, word, maxcount, need_cap, interactive) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{format_sugcommand_prompt, format_wordlist_word_msg};
+
+    #[test]
+    fn formats_wordlist_add_and_remove_messages() {
+        assert_eq!(
+            format_wordlist_word_msg(true, b"reovim", b"~/.config/spell/en.add"),
+            b"Word 'reovim' added to ~/.config/spell/en.add"
+        );
+        assert_eq!(
+            format_wordlist_word_msg(false, b"typo", b"en.add"),
+            b"Word 'typo' removed from en.add"
+        );
+    }
+
+    #[test]
+    fn formats_sugcommand_prompts_ltr_rtl_and_suffix() {
+        assert_eq!(
+            format_sugcommand_prompt(4, false, b"teh").as_deref(),
+            Some(b"Change \"teh\" to:".as_slice())
+        );
+        assert_eq!(
+            format_sugcommand_prompt(4, true, b"teh").as_deref(),
+            Some(b":ot \"teh\" egnahC".as_slice())
+        );
+        assert_eq!(
+            format_sugcommand_prompt(5, false, b"the").as_deref(),
+            Some(b" < \"the\"".as_slice())
+        );
+        assert_eq!(format_sugcommand_prompt(99, false, b"x"), None);
+    }
 }

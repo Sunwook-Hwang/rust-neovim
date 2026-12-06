@@ -7,41 +7,80 @@ use crate::{
     storage::memfile::{MemFile, reovim_mf_fullname},
     text::length,
     upcalls_l6_screen::reovim_upcall_l6s_status_redraw_all,
-    value::{mbyte::reovim_utf_head_off, window::bt_nofilename},
+    value::window::bt_nofilename,
 };
 use core::{
     ffi::{CStr, c_void},
-    ptr,
+    ptr, slice,
 };
 
-pub(super) unsafe extern "C" fn reovim_fileio_is_dev_fd(name: *const u8) -> bool {
-    unsafe {
-        CStr::from_ptr(name.cast())
-            .to_bytes()
-            .strip_prefix(b"/dev/fd/")
-            .is_some_and(|fd| {
-                !fd.is_empty()
-                    && fd.iter().all(u8::is_ascii_digit)
-                    && !matches!(fd, b"0" | b"1" | b"2")
-            })
+fn is_dev_fd_bytes(path: &[u8]) -> bool {
+    path.strip_prefix(b"/dev/fd/").is_some_and(|fd| {
+        !fd.is_empty() && fd.iter().all(u8::is_ascii_digit) && !matches!(fd, b"0" | b"1" | b"2")
+    })
+}
+
+fn replace_backslashes(bytes: &mut [u8]) {
+    for b in bytes {
+        if *b == b'\\' {
+            *b = b'/';
+        }
     }
 }
-#[allow(dead_code)]
-pub(crate) unsafe extern "C" fn reovim_fileio_forward_slash(mut name: *mut u8) {
+
+fn build_modname_bytes(
+    base_path: &[u8],
+    ext: &[u8],
+    prepend_dot: bool,
+    orig_name: Option<&[u8]>,
+    is_sep: impl Fn(u8) -> bool,
+) -> Vec<u8> {
+    let base = base_path
+        .iter()
+        .rposition(|&b| is_sep(b))
+        .map_or(0, |i| i + 1);
+    let base_len = (base_path.len() - base).min(retired::BASENAMELEN);
+    let end = base + base_len;
+    let mut out = Vec::with_capacity(end + ext.len() + 2);
+    out.extend_from_slice(&base_path[..end]);
+    out.extend_from_slice(ext);
+    if prepend_dot {
+        let tail = out.iter().rposition(|&b| is_sep(b)).map_or(0, |i| i + 1);
+        if out.get(tail) != Some(&b'.') {
+            out.insert(tail, b'.');
+        }
+    }
+    if orig_name == Some(out.as_slice()) {
+        if let Some(pos) = out[base..end].iter().rposition(|&b| b != b'_') {
+            out[base + pos] = b'_';
+        } else if base < out.len() {
+            out[base] = b'v';
+        } else {
+            out.push(b'v');
+        }
+    }
+    out
+}
+
+pub(super) unsafe extern "C" fn reovim_fileio_is_dev_fd(name: *const u8) -> bool {
+    // SAFETY: Caller passes a valid NUL-terminated path pointer.
+    let bytes = unsafe { CStr::from_ptr(name.cast()).to_bytes() };
+    is_dev_fd_bytes(bytes)
+}
+
+pub(crate) unsafe extern "C" fn reovim_fileio_forward_slash(name: *mut u8) {
+    // SAFETY: Caller passes a valid mutable NUL-terminated path pointer.
     unsafe {
         if reovim_path_with_url(name) != 0 {
             return;
         }
-        while *name != 0 {
-            if *name == b'\\' {
-                *name = b'/';
-            }
-            name = name.add(1);
-        }
+        let len = length(name);
+        replace_backslashes(slice::from_raw_parts_mut(name, len));
     }
 }
 
 pub(super) unsafe extern "C-unwind" fn shorten(buf: *mut c_void, dir: *mut u8, force: i32) {
+    // SAFETY: Caller passes a valid `buf_T` pointer and NUL-terminated directory path `dir`.
     unsafe {
         let name = field::<*mut u8>(buf, crate::value::window::BUF_FNAME);
         let short = field::<*mut u8>(buf, crate::value::window::BUF_SFNAME);
@@ -68,6 +107,7 @@ pub(super) unsafe extern "C-unwind" fn shorten(buf: *mut c_void, dir: *mut u8, f
 }
 
 pub(super) unsafe extern "C-unwind" fn shorten_all(force: i32, dir: *mut u8) {
+    // SAFETY: Caller provides a `MAXPATHL`-byte scratch buffer `dir` on the main thread.
     unsafe {
         crate::paths::native::cwd(dir, retired::MAXPATHL);
         let mut buf = *crate::value::window::host::first_buffer();
@@ -89,55 +129,83 @@ pub(super) unsafe extern "C" fn modname(
     extension: *const u8,
     mut prepend: bool,
 ) -> *mut u8 {
+    // SAFETY: Caller passes a valid NUL-terminated `extension` and nullable `name` pointer.
     unsafe {
-        let extlen = length(extension);
-        let buf;
-        if name.is_null() || *name == 0 {
-            buf = reovim_xmalloc(retired::MAXPATHL + extlen + 3).cast::<u8>();
-            if crate::paths::native::cwd(buf, retired::MAXPATHL) == 0 || *buf == 0 {
-                reovim_xfree(buf.cast());
+        let ext = CStr::from_ptr(extension.cast()).to_bytes();
+        let mut cwd_buf;
+        let (base_path, orig_name) = if name.is_null() || *name == 0 {
+            cwd_buf = vec![0u8; retired::MAXPATHL + 2];
+            if crate::paths::native::cwd(cwd_buf.as_mut_ptr(), retired::MAXPATHL) == 0
+                || cwd_buf[0] == 0
+            {
                 return ptr::null_mut();
             }
-            crate::paths::native::add_pathsep(buf);
+            crate::paths::native::add_pathsep(cwd_buf.as_mut_ptr());
             prepend = false;
+            let len = length(cwd_buf.as_ptr());
+            (&cwd_buf[..len], None)
         } else {
-            let n = length(name);
-            buf = reovim_xmalloc(n + extlen + 3).cast::<u8>();
-            ptr::copy_nonoverlapping(name, buf, n + 1);
-        }
-        let n = length(buf);
-        let mut base = buf.add(n);
-        while base > buf {
-            if crate::paths::native::is_separator(*base) {
-                base = base.add(1);
-                break;
-            }
-            base = base.sub(reovim_utf_head_off(buf, base.sub(1)) as usize + 1);
-        }
-        let base_len = (n - base.offset_from(buf) as usize).min(retired::BASENAMELEN);
-        let end = base.add(base_len);
-        ptr::copy_nonoverlapping(extension, end, extlen + 1);
-        if prepend {
-            let tail = crate::paths::native::tail(buf);
-            if *tail != b'.' {
-                ptr::copy(tail, tail.add(1), length(tail) + 1);
-                *tail = b'.';
-            }
-        }
-        if !name.is_null() && CStr::from_ptr(name.cast()) == CStr::from_ptr(buf.cast()) {
-            let mut p = end;
-            while p > base {
-                p = p.sub(1);
-                if *p != b'_' {
-                    *p = b'_';
-                    return buf;
-                }
-            }
-            if *base == 0 {
-                *base.add(1) = 0;
-            }
-            *base = b'v';
-        }
+            let bytes = CStr::from_ptr(name.cast()).to_bytes();
+            (bytes, Some(bytes))
+        };
+        let result = build_modname_bytes(base_path, ext, prepend, orig_name, |b| {
+            crate::paths::native::is_separator(b)
+        });
+        let buf = reovim_xmalloc(result.len() + 1).cast::<u8>();
+        ptr::copy_nonoverlapping(result.as_ptr(), buf, result.len());
+        *buf.add(result.len()) = 0;
         buf
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dev_fd_detection() {
+        assert!(is_dev_fd_bytes(b"/dev/fd/3"));
+        assert!(is_dev_fd_bytes(b"/dev/fd/42"));
+        assert!(!is_dev_fd_bytes(b"/dev/fd/0"));
+        assert!(!is_dev_fd_bytes(b"/dev/fd/1"));
+        assert!(!is_dev_fd_bytes(b"/dev/fd/2"));
+        assert!(!is_dev_fd_bytes(b"/dev/fd/"));
+        assert!(!is_dev_fd_bytes(b"/dev/fd/3a"));
+        assert!(!is_dev_fd_bytes(b"/tmp/foo"));
+    }
+
+    #[test]
+    fn backslash_replacement() {
+        let mut s = *b"a\\b\\c";
+        replace_backslashes(&mut s);
+        assert_eq!(&s, b"a/b/c");
+    }
+
+    #[test]
+    fn modname_appends_prepends_and_avoids_collision() {
+        let is_sep = |b| b == b'/';
+        assert_eq!(
+            build_modname_bytes(
+                b"/dir/file.txt",
+                b".swp",
+                true,
+                Some(b"/dir/file.txt"),
+                is_sep
+            ),
+            b"/dir/.file.txt.swp"
+        );
+        assert_eq!(
+            build_modname_bytes(b"/dir/.file", b".swp", true, Some(b"/dir/.file"), is_sep),
+            b"/dir/.file.swp"
+        );
+        // Empty extension collides with original -> last non-'_' becomes '_'
+        assert_eq!(
+            build_modname_bytes(b"/dir/abc", b"", false, Some(b"/dir/abc"), is_sep),
+            b"/dir/ab_"
+        );
+        assert_eq!(
+            build_modname_bytes(b"/dir/___", b"", false, Some(b"/dir/___"), is_sep),
+            b"/dir/v__"
+        );
     }
 }

@@ -12,8 +12,16 @@ use crate::{
 };
 use core::ffi::c_void;
 
+fn should_add_fileformat(eol: i32, is_windows: bool) -> bool {
+    eol == 2 || (eol == 0 && is_windows) || (eol == 1 && !is_windows)
+}
+
 pub(super) unsafe fn quoted(dst: *mut u8, cap: usize, buffer: *mut c_void, name: *const u8) {
+    // SAFETY: Caller passes writable `dst` of at least `cap` bytes and nullable `buffer`/`name`.
     unsafe {
+        if cap == 0 {
+            return;
+        }
         let help = !buffer.is_null() && *field::<bool>(buffer, crate::value::window::BUFFER_HELP);
         *dst = b'"';
         reovim_home_replace(
@@ -24,7 +32,7 @@ pub(super) unsafe fn quoted(dst: *mut u8, cap: usize, buffer: *mut c_void, name:
                 name
             },
             dst.add(1),
-            cap - 4,
+            cap.saturating_sub(4),
             true,
         );
         reovim_text_strlcat(dst, c"\" ".as_ptr().cast(), cap);
@@ -32,6 +40,7 @@ pub(super) unsafe fn quoted(dst: *mut u8, cap: usize, buffer: *mut c_void, name:
 }
 
 pub(super) unsafe fn message(buf: *mut c_void, name: *const u8, text: *const u8) {
+    // SAFETY: Called on the main thread with valid buffer, NUL-terminated `name`, and `text` pointers.
     unsafe {
         let prev = *crate::message::host::column();
         if *crate::message::host::silent() != 0 {
@@ -84,11 +93,11 @@ pub(super) unsafe fn message(buf: *mut c_void, name: *const u8, text: *const u8)
 }
 
 pub(super) unsafe fn format(eol: i32) -> bool {
+    if !should_add_fileformat(eol, cfg!(windows)) {
+        return false;
+    }
+    // SAFETY: Global message I/O buffer is initialized and NUL-terminated.
     unsafe {
-        let crnl = cfg!(windows);
-        if !(eol == 2 || (eol == 0 && crnl) || (eol == 1 && !crnl)) {
-            return false;
-        }
         let word = file_message_translation(eol, 0);
         reovim_text_strlcat(
             crate::message::host::io_buffer(),
@@ -100,11 +109,16 @@ pub(super) unsafe fn format(eol: i32) -> bool {
 }
 
 pub(super) unsafe fn count(insert: i32, lines: i32, bytes: i64) {
+    // SAFETY: Global message I/O buffer is initialized and NUL-terminated.
     unsafe {
         let sep = if insert != 0 { c" " } else { c"" }.as_ptr();
         let n = length(crate::message::host::io_buffer());
+        let io_cap = crate::message::host::io_capacity();
+        if n >= io_cap {
+            return;
+        }
         let tail = crate::message::host::io_buffer().add(n);
-        let cap = crate::message::host::io_capacity() - n;
+        let cap = io_cap - n;
         if reovim_shortmess(b'l'.into()) {
             snprintf(
                 tail,

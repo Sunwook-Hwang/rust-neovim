@@ -1,38 +1,28 @@
-//! Retired `msgpack_rpc/unpacker.c` (REOVIM_RUST_CORE): its exported C entry points, the
-//! `reovim_unpacker_host` table and the `static` key-error callback that table named now
-//! live here. Every entry point calls the Rust unpacker kernel with the table directly;
-//! every scalar of the table is the value of the original C initializer and every pointer
-//! names the same object or function (checked by `tests/evalrpc_retired_msgpack_verify.py`).
-#![allow(dead_code)]
-use super::unpacker::{
-    Bytes, Hash, Parser, Token, UiHandler, Unpacker, Walk, reovim_unpack, reovim_unpack_array,
-    reovim_unpack_integer, reovim_unpack_keydict, reovim_unpack_skip, reovim_unpack_string,
-    reovim_unpack_uint_or_sint, reovim_unpacker_advance, reovim_unpacker_init,
-    reovim_unpacker_parse_header, reovim_unpacker_parse_redraw,
-    reovim_unpacker_push_additional_data, reovim_unpacker_teardown,
-};
-use crate::allocation::Arena;
-use crate::script::api_object::{ApiError as Error, ApiObject as Object, ApiString as String};
+//! Retired `msgpack_rpc/unpacker.c` host constants and key-error formatter.
+use super::unpacker::{Parser, UiHandler, Walk};
+use crate::script::api_object::ApiError as Error;
 use crate::startup::globals_retired;
 pub(super) use crate::upcalls_l6_ui::{
     reovim_upcall_l6u_is_grid_line_handler as is_grid_line_handler,
     reovim_upcall_l6u_is_redraw_handler as is_redraw_handler,
 };
-use core::ffi::c_void;
 use core::mem::transmute;
 
 #[inline]
 pub(super) unsafe fn grid_line_buf_size() -> usize {
+    // SAFETY: `grid_line_buf_size` is a process-global `usize` maintained on the main thread.
     unsafe { *(&raw const globals_retired::grid_line_buf_size).cast::<usize>() }
 }
 
 #[inline]
 pub(super) unsafe fn grid_line_buf_char() -> *mut u32 {
+    // SAFETY: `grid_line_buf_char` is a process-global `*mut u32` maintained on the main thread.
     unsafe { *(&raw const globals_retired::grid_line_buf_char).cast::<*mut u32>() }
 }
 
 #[inline]
 pub(super) unsafe fn grid_line_buf_attr() -> *mut i32 {
+    // SAFETY: `grid_line_buf_attr` is a process-global `*mut i32` maintained on the main thread.
     unsafe { *(&raw const globals_retired::grid_line_buf_attr).cast::<*mut i32>() }
 }
 
@@ -50,6 +40,7 @@ pub(super) unsafe fn ui_client_get_redraw_handler(
 }
 
 pub(super) unsafe fn mpack_tokbuf_init(reader: *mut super::unpacker::Reader) {
+    // SAFETY: `Reader` is layout-compatible with `mpack::TokBuf`.
     unsafe { crate::mpack::tokbuf_init(reader.cast()) }
 }
 
@@ -59,6 +50,7 @@ pub(super) unsafe fn mpack_read(
     size: *mut usize,
     token: *mut super::unpacker::Token,
 ) -> i32 {
+    // SAFETY: `Reader` and `Token` are layout-compatible with `crate::mpack` types; caller upholds pointer validity.
     unsafe { crate::mpack::read(reader.cast(), data, size, token.cast()) }
 }
 
@@ -67,10 +59,12 @@ pub(super) unsafe fn mpack_rtoken(
     size: *mut usize,
     token: *mut super::unpacker::Token,
 ) -> i32 {
+    // SAFETY: `Token` is layout-compatible with `crate::mpack::Token`; caller upholds pointer validity.
     unsafe { crate::mpack::rtoken(data, size, token.cast()) }
 }
 
 pub(super) unsafe fn parser_init(parser: *mut Parser, capacity: u32) {
+    // SAFETY: `Parser` is layout-compatible with `crate::mpack::Parser`.
     unsafe { crate::mpack::parser_init(parser.cast(), capacity) }
 }
 
@@ -81,6 +75,7 @@ pub(super) unsafe fn parse(
     enter: Walk,
     exit: Walk,
 ) -> i32 {
+    // SAFETY: `Parser` and `Walk` match `crate::mpack`'s ABI layout.
     unsafe {
         crate::mpack::parse(
             parser.cast(),
@@ -101,6 +96,23 @@ pub(super) const EXT_OBJECT_TYPE_SHIFT: i32 = 8;
 /// `EXT_OBJECT_TYPE_MAX` = `kObjectTypeTabpage - EXT_OBJECT_TYPE_SHIFT`.
 pub(super) const EXT_OBJECT_TYPE_MAX: i32 = 10 - EXT_OBJECT_TYPE_SHIFT;
 
+/// Pure Safe Rust formatter for unpacker key-type validation errors.
+pub(super) fn format_key_error(kind: i32, key_bytes: &[u8]) -> Vec<u8> {
+    assert!((0..5).contains(&kind));
+    let suffix: &[u8] = match kind {
+        0 => b" key value which is not a boolean",
+        1 => b" key value which is not an integer",
+        2 => b" key value which is not a binary",
+        3 => b" key with non-array value",
+        _ => b" array with non-binary value",
+    };
+    let mut out = Vec::with_capacity(4 + key_bytes.len() + suffix.len());
+    out.extend_from_slice(b"has ");
+    out.extend_from_slice(key_bytes);
+    out.extend_from_slice(suffix);
+    out
+}
+
 /// `static char *reovim_unpacker_key_error(int kind, const char *key, size_t size)`:
 /// `arena_printf(NULL, formats[kind], (int)size, key).data` (an xmalloc'd string).
 ///
@@ -111,117 +123,46 @@ pub unsafe extern "C" fn reovim_unpacker_key_error(
     key: *const u8,
     size: usize,
 ) -> *mut u8 {
-    assert!((0..5).contains(&kind));
     let key_bytes = if key.is_null() || size == 0 {
         &b""[..]
     } else {
+        // SAFETY: Caller guarantees `key[..size]` is readable.
         unsafe { core::slice::from_raw_parts(key, size) }
     };
-    let suffix = match kind {
-        0 => b" key value which is not a boolean".as_slice(),
-        1 => b" key value which is not an integer".as_slice(),
-        2 => b" key value which is not a binary".as_slice(),
-        3 => b" key with non-array value".as_slice(),
-        _ => b" array with non-binary value".as_slice(),
-    };
-    let mut out = Vec::with_capacity(4 + key_bytes.len() + suffix.len());
-    out.extend_from_slice(b"has ");
-    out.extend_from_slice(key_bytes);
-    out.extend_from_slice(suffix);
+    let out = format_key_error(kind, key_bytes);
+    // SAFETY: Passing null arena allocates a NUL-terminated xmalloc buffer owned by caller.
     unsafe { crate::format::output::arena_push_bytes(core::ptr::null_mut(), &out).data }
 }
 
-/// # Safety
-/// Same contract as the C `unpack`.
-pub unsafe extern "C" fn unpack(
-    data: *const u8,
-    size: usize,
-    arena: *mut Arena,
-    error: *mut Error,
-) -> Object {
-    unsafe { reovim_unpack(data, size, arena, error) }
-}
+#[cfg(test)]
+mod tests {
+    use super::format_key_error;
 
-/// # Safety
-/// `p` points to writable `Unpacker` storage.
-pub unsafe extern "C" fn unpacker_init(p: *mut Unpacker) {
-    unsafe { reovim_unpacker_init(p) }
-}
-
-/// # Safety
-/// `p` was initialized by `unpacker_init`.
-pub unsafe extern "C" fn unpacker_teardown(p: *mut Unpacker) {
-    unsafe { reovim_unpacker_teardown(p) }
-}
-
-/// # Safety
-/// `p` was initialized by `unpacker_init`.
-pub unsafe extern "C" fn unpacker_parse_header(p: *mut Unpacker) -> bool {
-    unsafe { reovim_unpacker_parse_header(p) }
-}
-
-/// # Safety
-/// `p` was initialized by `unpacker_init`.
-pub unsafe extern "C" fn unpacker_advance(p: *mut Unpacker) -> bool {
-    unsafe { reovim_unpacker_advance(p) }
-}
-
-/// # Safety
-/// `p` was initialized by `unpacker_init`.
-pub unsafe extern "C" fn unpacker_parse_redraw(p: *mut Unpacker) -> bool {
-    unsafe { reovim_unpacker_parse_redraw(p) }
-}
-
-/// # Safety
-/// `*data[..*size]` is readable.
-pub unsafe extern "C" fn unpack_string(data: *mut *const u8, size: *mut usize) -> String {
-    unsafe { reovim_unpack_string(data, size) }
-}
-
-/// # Safety
-/// `*data[..*size]` is readable.
-pub unsafe extern "C" fn unpack_array(data: *mut *const u8, size: *mut usize) -> isize {
-    unsafe { reovim_unpack_array(data, size) }
-}
-
-/// # Safety
-/// `*data[..*size]` is readable, `result` is writable.
-pub unsafe extern "C" fn unpack_integer(
-    data: *mut *const u8,
-    size: *mut usize,
-    result: *mut i64,
-) -> bool {
-    unsafe { reovim_unpack_integer(data, size, result) }
-}
-
-/// # Safety
-/// `result` is writable.
-pub unsafe extern "C" fn unpack_uint_or_sint(token: Token, result: *mut i64) -> bool {
-    unsafe { reovim_unpack_uint_or_sint(token, result) }
-}
-
-/// # Safety
-/// `*data[..*size]` is readable.
-pub unsafe extern "C" fn unpack_skip(data: *mut *const u8, size: *mut usize) -> i32 {
-    unsafe { reovim_unpack_skip(data, size) }
-}
-
-/// # Safety
-/// `ad` is a live `AdditionalDataBuilder`, `data[..size]` is readable.
-pub unsafe extern "C" fn push_additional_data(ad: *mut Bytes, data: *const u8, size: usize) {
-    unsafe { reovim_unpacker_push_additional_data(ad, data, size) }
-}
-
-/// # Safety
-/// Same contract as the C `unpack_keydict`.
-pub unsafe extern "C" fn unpack_keydict(
-    value: *mut c_void,
-    hash: Hash,
-    ad: *mut Bytes,
-    data: *mut *const u8,
-    size: *mut usize,
-    error: *mut *mut u8,
-) -> bool {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { reovim_unpack_keydict(value, hash, ad, data, size, error) }
+    #[test]
+    fn format_key_error_formats_all_kinds() {
+        assert_eq!(
+            format_key_error(0, b"flag"),
+            b"has flag key value which is not a boolean"
+        );
+        assert_eq!(
+            format_key_error(1, b"line"),
+            b"has line key value which is not an integer"
+        );
+        assert_eq!(
+            format_key_error(2, b"name"),
+            b"has name key value which is not a binary"
+        );
+        assert_eq!(
+            format_key_error(3, b"items"),
+            b"has items key with non-array value"
+        );
+        assert_eq!(
+            format_key_error(4, b"lines"),
+            b"has lines array with non-binary value"
+        );
+        assert_eq!(
+            format_key_error(0, b""),
+            b"has  key value which is not a boolean"
+        );
+    }
 }

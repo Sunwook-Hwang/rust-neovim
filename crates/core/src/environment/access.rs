@@ -36,6 +36,7 @@ use crate::ffi::libc_ext::_putenv_s;
 use crate::runtime_rs::uv::{error::UvError, os};
 
 unsafe fn log_failure(caller: &CStr, operation: &CStr, name: *const u8, status: i32, line: u32) {
+    // SAFETY: Caller passes a valid NUL-terminated `name`; `UvError::name_ptr` returns a static C string.
     unsafe {
         crate::logging::log_fmt(
             LOGLVL_ERR,
@@ -54,9 +55,18 @@ unsafe fn log_failure(caller: &CStr, operation: &CStr, name: *const u8, status: 
     }
 }
 
+fn is_loggable_getenv_error(status: i32) -> bool {
+    status != 0 && status != UV_ENOENT && status != UV_UNKNOWN
+}
+
+fn clamped_copy_len(bufsize: usize, size: usize) -> usize {
+    bufsize.min(size).saturating_sub(1)
+}
+
 unsafe fn check_read_status(caller: &CStr, name: *const u8, status: i32, line: u32) {
-    unsafe {
-        if status != 0 && status != UV_ENOENT && status != UV_UNKNOWN {
+    if is_loggable_getenv_error(status) {
+        // SAFETY: Caller passes a valid NUL-terminated env var name.
+        unsafe {
             log_failure(caller, c"uv_os_getenv", name, status, line);
         }
     }
@@ -65,6 +75,7 @@ unsafe fn check_read_status(caller: &CStr, name: *const u8, status: i32, line: u
 // After UV_ENOBUFS libuv reports the required allocation including the NUL.
 // The second call updates size again and can fail if the environment changed.
 unsafe fn retry_read(name: *const u8, size: &mut usize) -> (*mut u8, i32) {
+    // SAFETY: Caller passes a valid NUL-terminated `name` and `*size` holds the required byte length.
     unsafe {
         let value = xmalloc(*size).cast();
         let status = os::getenv_into(name, value, size);
@@ -73,6 +84,7 @@ unsafe fn retry_read(name: *const u8, size: &mut usize) -> (*mut u8, i32) {
 }
 
 pub unsafe extern "C" fn reovim_os_getenv(name: *const u8) -> *mut u8 {
+    // SAFETY: Caller passes a valid NUL-terminated `name` pointer.
     unsafe {
         if *name == 0 {
             return ptr::null_mut();
@@ -101,6 +113,7 @@ pub(crate) unsafe extern "C" fn reovim_os_getenv_buf(
     buf: *mut u8,
     bufsize: usize,
 ) -> *mut u8 {
+    // SAFETY: Caller passes a valid NUL-terminated `name` and writable `buf` of `bufsize` bytes.
     unsafe {
         if *name == 0 {
             return ptr::null_mut();
@@ -111,7 +124,7 @@ pub(crate) unsafe extern "C" fn reovim_os_getenv_buf(
             let (value, retry_status) = retry_read(name, &mut size);
             status = retry_status;
             if status == 0 && size > 0 && *value != 0 && bufsize != 0 {
-                reovim_xmemcpyz(buf.cast(), value.cast(), bufsize.min(size) - 1);
+                reovim_xmemcpyz(buf.cast(), value.cast(), clamped_copy_len(bufsize, size));
             }
             xfree(value.cast());
         }
@@ -124,6 +137,7 @@ pub(crate) unsafe extern "C" fn reovim_os_getenv_buf(
 }
 
 pub unsafe extern "C" fn reovim_os_getenv_noalloc(name: *const u8) -> *mut u8 {
+    // SAFETY: Caller passes a valid NUL-terminated `name`; `NameBuff` is `MAXPATHL` bytes on the main thread.
     unsafe {
         reovim_os_getenv_buf(
             name,
@@ -134,6 +148,7 @@ pub unsafe extern "C" fn reovim_os_getenv_noalloc(name: *const u8) -> *mut u8 {
 }
 
 pub unsafe extern "C" fn reovim_os_env_exists(name: *const u8, nonempty: bool) -> bool {
+    // SAFETY: Caller passes a valid NUL-terminated `name` pointer.
     unsafe {
         if *name == 0 {
             return false;
@@ -153,6 +168,7 @@ pub unsafe extern "C" fn reovim_os_env_exists(name: *const u8, nonempty: bool) -
 }
 
 pub unsafe extern "C" fn reovim_env_init() {
+    // SAFETY: Called once during main-thread initialization to populate `nvim_testing`.
     unsafe {
         *(&raw mut crate::startup::globals_retired::nvim_testing).cast::<bool>() =
             reovim_os_env_exists(c"NVIM_TEST".as_ptr().cast(), false)
@@ -160,6 +176,7 @@ pub unsafe extern "C" fn reovim_env_init() {
 }
 
 pub unsafe extern "C" fn reovim_os_unsetenv(name: *const u8) -> i32 {
+    // SAFETY: Caller passes a valid NUL-terminated `name` pointer.
     unsafe {
         if *name == 0 {
             return -1;
@@ -178,6 +195,7 @@ pub unsafe extern "C" fn reovim_os_setenv(
     value: *const u8,
     overwrite: i32,
 ) -> i32 {
+    // SAFETY: Caller passes valid NUL-terminated `name` and `value` pointers.
     unsafe {
         if *name == 0 {
             return -1;
@@ -213,6 +231,7 @@ pub unsafe extern "C" fn reovim_os_setenv(
 }
 
 pub unsafe extern "C" fn reovim_vim_unsetenv_ext(name: *const u8) {
+    // SAFETY: Called on the main thread with a valid NUL-terminated `name` pointer.
     unsafe {
         reovim_os_unsetenv(name);
         if striequal(name, c"VIM".as_ptr().cast()) {
@@ -224,6 +243,7 @@ pub unsafe extern "C" fn reovim_vim_unsetenv_ext(name: *const u8) {
 }
 
 pub unsafe extern "C" fn reovim_vim_setenv_ext(name: *const u8, value: *const u8) {
+    // SAFETY: Called on the main thread with valid NUL-terminated `name` and `value` pointers.
     unsafe {
         reovim_os_setenv(name, value, 1);
         if striequal(name, c"HOME".as_ptr().cast()) {
@@ -246,6 +266,7 @@ pub(crate) unsafe extern "C" fn reovim_restore_env_var(
     old_value: *mut u8,
     must_free: bool,
 ) {
+    // SAFETY: Caller passes valid NUL-terminated `name` and optional heap-allocated `old_value`.
     unsafe {
         if old_value.is_null() {
             reovim_os_unsetenv(name);
@@ -259,13 +280,38 @@ pub(crate) unsafe extern "C" fn reovim_restore_env_var(
 }
 
 pub(crate) unsafe fn os_getenv(name: *const u8) -> *mut u8 {
+    // SAFETY: Caller passes a valid NUL-terminated `name` pointer.
     unsafe { reovim_os_getenv(name) }
 }
 
 pub unsafe fn os_getenv_noalloc(name: *const u8) -> *mut u8 {
+    // SAFETY: Caller passes a valid NUL-terminated `name` pointer on the main thread.
     unsafe { reovim_os_getenv_noalloc(name) }
 }
 
 pub(crate) unsafe fn os_unsetenv(name: *const u8) -> i32 {
+    // SAFETY: Caller passes a valid NUL-terminated `name` pointer.
     unsafe { reovim_os_unsetenv(name) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn getenv_error_logging_filters_expected_statuses() {
+        assert!(!is_loggable_getenv_error(0));
+        assert!(!is_loggable_getenv_error(UV_ENOENT));
+        assert!(!is_loggable_getenv_error(UV_UNKNOWN));
+        assert!(is_loggable_getenv_error(UV_EINVAL));
+        assert!(is_loggable_getenv_error(UV_ENOBUFS));
+    }
+
+    #[test]
+    fn clamped_copy_len_reserves_nul_slot() {
+        assert_eq!(clamped_copy_len(0, 10), 0);
+        assert_eq!(clamped_copy_len(1, 10), 0);
+        assert_eq!(clamped_copy_len(8, 10), 7);
+        assert_eq!(clamped_copy_len(16, 5), 4);
+    }
 }

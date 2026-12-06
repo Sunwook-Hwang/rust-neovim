@@ -4,6 +4,14 @@ mod encoding {
     use core::ptr;
     pub use reovim_storage::fileio_encoding::*;
 
+    fn build_enc_cmd_nul(enc: &[u8]) -> Vec<u8> {
+        let mut cmd = Vec::with_capacity(8 + enc.len() + 1);
+        cmd.extend_from_slice(b"e ++enc=");
+        cmd.extend_from_slice(enc);
+        cmd.push(0);
+        cmd
+    }
+
     pub(crate) unsafe extern "C" fn reovim_fileio_prep_exarg(
         e: *mut crate::value::abi_types::Exarg,
         enc: *const u8,
@@ -11,12 +19,13 @@ mod encoding {
         bad: i32,
         binary: bool,
     ) {
+        // SAFETY: Caller passes valid `Exarg` pointer and NUL-terminated `enc` string.
         unsafe {
-            let n = length(enc);
-            let cmd = crate::allocation::reovim_xmalloc(n + 15).cast::<u8>();
+            let enc_bytes = core::ffi::CStr::from_ptr(enc.cast()).to_bytes();
+            let built = build_enc_cmd_nul(enc_bytes);
+            let cmd = crate::allocation::reovim_xmalloc(enc_bytes.len() + 15).cast::<u8>();
             (*e).cmd = cmd;
-            ptr::copy_nonoverlapping(b"e ++enc=".as_ptr(), cmd, 8);
-            ptr::copy_nonoverlapping(enc, cmd.add(8), n + 1);
+            ptr::copy_nonoverlapping(built.as_ptr(), cmd, built.len());
             (*e).force_enc = 8;
             (*e).bad_char = bad;
             (*e).force_ff = i32::from(format);
@@ -66,6 +75,7 @@ mod encoding {
         id: i32,
     ) {
         use crate::options::{OptionData, OptionString, OptionValue, reovim_set_option_direct};
+        // SAFETY: Caller passes a valid `Exarg` pointer with an in-bounds `force_enc` offset into `cmd`.
         unsafe {
             if (*e).force_enc == 0 {
                 return;
@@ -125,6 +135,7 @@ unsafe extern "C" fn reovim_fileio_store_metadata(
     length: u64,
     permissions: u64,
 ) {
+    // SAFETY: Caller provides valid writable out-pointers for `sec`, `ns`, `size`, and `mode`.
     unsafe {
         *sec = time;
         *ns = nsec;
@@ -134,6 +145,7 @@ unsafe extern "C" fn reovim_fileio_store_metadata(
 }
 
 unsafe extern "C" fn reovim_fileio_adjust_write_line(line: *mut i32, offset: i32) {
+    // SAFETY: Caller provides a valid writable `line` pointer.
     unsafe {
         if *line != 0 {
             *line += offset;

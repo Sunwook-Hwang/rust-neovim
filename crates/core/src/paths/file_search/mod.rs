@@ -35,6 +35,7 @@ static FF_EXPAND_BUFFER: SyncCell<ApiString> = SyncCell::new(ApiString {
 
 #[cfg(feature = "exitfree")]
 pub(crate) unsafe fn free_findfile() {
+    // SAFETY: Called once at editor shutdown on the main thread to release `FF_EXPAND_BUFFER`.
     unsafe {
         crate::allocation::xfree((*FF_EXPAND_BUFFER.get()).data.cast());
         *FF_EXPAND_BUFFER.get() = ApiString {
@@ -65,6 +66,7 @@ unsafe extern "C-unwind" fn fs_eval_to_string_safe(
     use_sandbox: bool,
     keep_script_version: bool,
 ) -> *mut u8 {
+    // SAFETY: Caller passes a valid NUL-terminated expression string on the main thread.
     unsafe { eval_to_string_safe(arg.cast(), use_sandbox, keep_script_version).cast() }
 }
 
@@ -73,19 +75,17 @@ use crate::startup::globals_retired::{psepc, psepcN};
 
 use crate::options::option_retired::c_was_set_insecurely as was_set_insecurely;
 
-unsafe extern "C" fn has_event(event: i32) -> bool {
-    unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_edit_has_event(event) }
-}
-
 unsafe extern "C-unwind" fn get_visual_text(
     cap: *mut core::ffi::c_void,
     pp: *mut *mut u8,
     lenp: *mut usize,
 ) -> bool {
+    // SAFETY: Caller passes valid `cmdarg_T` and writable `pp`/`lenp` out-pointers.
     unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_nm_get_visual_text(cap, pp.cast(), lenp) }
 }
 
 unsafe extern "C-unwind" fn fs_breakcheck() {
+    // SAFETY: Called on the editor main thread to poll for user interrupts.
     unsafe { os_breakcheck() }
 }
 
@@ -97,16 +97,19 @@ unsafe extern "C-unwind" fn fs_expand_env_esc(
     one: bool,
     startstr: *mut u8,
 ) -> usize {
+    // SAFETY: Caller passes valid NUL-terminated `src` and writable `dst` of `dstlen` bytes.
     unsafe {
         crate::environment::expand::reovim_expand_env_esc(src, dst, dstlen, esc, one, startstr)
     }
 }
 
 unsafe extern "C" fn fs_fileid(path: *const u8, id: *mut FileId) -> bool {
+    // SAFETY: Caller passes a valid NUL-terminated `path` and writable `FileId` pointer.
     unsafe { crate::filesystem::reovim_os_fileid(path, id.cast()) }
 }
 
 unsafe extern "C" fn fs_buffer_name() -> *mut u8 {
+    // SAFETY: Called on the main thread with a valid current buffer pointer.
     unsafe {
         *(*crate::value::window::host::current_buf())
             .cast::<u8>()
@@ -116,6 +119,7 @@ unsafe extern "C" fn fs_buffer_name() -> *mut u8 {
 }
 
 unsafe extern "C" fn fs_column() -> i32 {
+    // SAFETY: Called on the main thread with a valid current window pointer.
     unsafe {
         (*(*crate::value::window::host::current_win())
             .cast::<u8>()
@@ -126,11 +130,12 @@ unsafe extern "C" fn fs_column() -> i32 {
 }
 
 unsafe extern "C" fn fs_expr() -> *mut u8 {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
+    // SAFETY: Called on the main thread; `K_OPT_INCLUDEEXPR` is a string option.
     unsafe { *crate::options::option_variable(K_OPT_INCLUDEEXPR, OPT_LOCAL).cast::<*mut u8>() }
 }
 
 unsafe extern "C" fn fs_expr_script() -> crate::value::abi_types::ScriptContext {
+    // SAFETY: Called on the main thread with a valid current buffer and in-bounds option slot.
     unsafe {
         *(*crate::value::window::host::current_buf())
             .cast::<u8>()
@@ -141,6 +146,7 @@ unsafe extern "C" fn fs_expr_script() -> crate::value::abi_types::ScriptContext 
 }
 
 unsafe extern "C" fn fs_insecure() -> bool {
+    // SAFETY: Called on the main thread with a valid current window pointer.
     unsafe {
         was_set_insecurely(
             *crate::value::window::host::current_win(),
@@ -151,6 +157,7 @@ unsafe extern "C" fn fs_insecure() -> bool {
 }
 
 unsafe extern "C-unwind" fn fs_set_fname(name: *const u8, len: isize) {
+    // SAFETY: Caller passes a valid `name` pointer with `len` bytes on the main thread.
     unsafe { set_vim_var_string(VV_FNAME, name, len) }
 }
 
@@ -159,6 +166,7 @@ unsafe extern "C" fn fs_line_message() -> *const u8 {
 }
 
 unsafe extern "C-unwind" fn fs_name_error(name: *const u8) {
+    // SAFETY: `name` is null or a valid NUL-terminated string on the main thread.
     unsafe {
         if name.is_null() {
             crate::message::emsg(c"E446: No file name under cursor".as_ptr().cast());
@@ -172,6 +180,7 @@ unsafe extern "C-unwind" fn fs_name_error(name: *const u8) {
 }
 
 unsafe extern "C-unwind" fn fs_apply_cd(event: i32, pattern: *mut u8, directory: *mut u8) {
+    // SAFETY: Called on the main thread with valid NUL-terminated `pattern` and `directory`.
     unsafe {
         apply_autocmds(
             event,
@@ -184,21 +193,24 @@ unsafe extern "C-unwind" fn fs_apply_cd(event: i32, pattern: *mut u8, directory:
 }
 
 unsafe extern "C" fn fs_local_path() -> *mut u8 {
+    // SAFETY: Called on the main thread; `K_OPT_PATH` is a string option.
     unsafe { *crate::options::option_variable(K_OPT_PATH, OPT_LOCAL).cast::<*mut u8>() }
 }
 
 unsafe extern "C" fn fs_suffixes() -> *mut u8 {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
+    // SAFETY: Called on the main thread; `K_OPT_SUFFIXESADD` is a string option.
     unsafe { *crate::options::option_variable(K_OPT_SUFFIXESADD, OPT_LOCAL).cast::<*mut u8>() }
 }
 
 unsafe extern "C-unwind" fn fs_find_error(message: *const u8, name: *const u8) {
+    // SAFETY: Caller passes valid NUL-terminated format `message` and `name` on the main thread.
     unsafe {
         crate::message::semsg_fmt(message, &[crate::message::FormatArg::Str(name)]);
     }
 }
 
 pub(crate) unsafe extern "C-unwind" fn fs_init_error(invalid_depth: bool) {
+    // SAFETY: Called on the main thread with static NUL-terminated format strings.
     unsafe {
         if invalid_depth {
             crate::message::semsg_fmt(
@@ -264,7 +276,7 @@ static CD_HOST: cd::CdCfg = cd::CdCfg {
     opposite: core::ptr::null(),
     pre: EVENT_DIRCHANGEDPRE,
     post: EVENT_DIRCHANGED,
-    has: has_event,
+    has: crate::upcalls_l5_input::reovim_upcall_l5i_edit_has_event,
     apply: fs_apply_cd,
 };
 
@@ -320,6 +332,7 @@ pub unsafe extern "C-unwind" fn vim_findfile_init(
     tagfile: i32,
     rel_fname: *mut u8,
 ) -> *mut Context {
+    // SAFETY: Caller passes valid path/filename/context pointers per the `vim_findfile_init` contract.
     unsafe {
         init::reovim_file_search_init(
             path,
@@ -337,16 +350,13 @@ pub unsafe extern "C-unwind" fn vim_findfile_init(
     }
 }
 
-#[allow(dead_code)]
-pub unsafe extern "C" fn vim_findfile_stopdir(buf: *mut u8) -> *mut u8 {
-    unsafe { state::reovim_file_search_split_stopdir(buf) }
-}
-
 pub unsafe extern "C" fn vim_findfile_cleanup(ctx: *mut Context) {
+    // SAFETY: `ctx` is null or a context previously returned by `vim_findfile_init`.
     unsafe { state::reovim_file_search_cleanup(ctx, &STATE_HOST) }
 }
 
 pub unsafe extern "C-unwind" fn vim_findfile(search_ctx_arg: *mut Context) -> *mut u8 {
+    // SAFETY: `search_ctx_arg` is a live context from `vim_findfile_init` on the main thread.
     unsafe { iterate::reovim_file_search_next(search_ctx_arg, PLATFORM_FLAGS, &WALK_HOST) }
 }
 
@@ -359,6 +369,7 @@ pub unsafe extern "C-unwind" fn find_file_in_path(
     file_to_find: *mut *mut u8,
     search_ctx: *mut *mut Context,
 ) -> *mut u8 {
+    // SAFETY: Caller passes valid `ptr[..len]` and out-pointers on the main thread.
     unsafe {
         find::reovim_file_search_find_file(
             ptr,
@@ -382,6 +393,7 @@ pub unsafe extern "C-unwind" fn find_directory_in_path(
     file_to_find: *mut *mut u8,
     search_ctx: *mut *mut Context,
 ) -> *mut u8 {
+    // SAFETY: Caller passes valid `ptr[..len]` and out-pointers on the main thread.
     unsafe {
         find::reovim_file_search_find_dir(
             ptr,
@@ -409,6 +421,7 @@ pub unsafe extern "C-unwind" fn find_file_in_path_option(
     file_to_find: *mut *mut u8,
     search_ctx_arg: *mut *mut Context,
 ) -> *mut u8 {
+    // SAFETY: Caller passes valid path/option strings and out-pointers on the main thread.
     unsafe {
         find::reovim_file_search_option(
             ptr,
@@ -428,6 +441,7 @@ pub unsafe extern "C-unwind" fn find_file_in_path_option(
 }
 
 pub unsafe extern "C-unwind" fn grab_file_name(count: i32, file_lnum: *mut i32) -> *mut u8 {
+    // SAFETY: Caller passes null or a writable `file_lnum` pointer on the main thread.
     unsafe { cursor::reovim_file_search_grab(count, file_lnum, PLATFORM_FLAGS, &CURSOR_HOST) }
 }
 
@@ -436,6 +450,7 @@ pub unsafe extern "C-unwind" fn file_name_at_cursor(
     count: i32,
     file_lnum: *mut i32,
 ) -> *mut u8 {
+    // SAFETY: Caller passes null or a writable `file_lnum` pointer on the main thread.
     unsafe {
         cursor::reovim_file_search_at_cursor(
             options,
@@ -455,6 +470,7 @@ pub unsafe extern "C-unwind" fn file_name_in_line(
     rel_fname: *mut u8,
     file_lnum: *mut i32,
 ) -> *mut u8 {
+    // SAFETY: Caller passes a valid NUL-terminated `line` and optional out-pointers on the main thread.
     unsafe {
         cursor::reovim_file_search_in_line(
             line,
@@ -476,6 +492,7 @@ pub unsafe extern "C-unwind" fn find_file_name_in_path(
     count: core::ffi::c_long,
     rel_fname: *mut u8,
 ) -> *mut u8 {
+    // SAFETY: Caller passes valid `ptr[..len]` and optional `rel_fname` on the main thread.
     unsafe {
         cursor::reovim_file_search_name(
             ptr,
@@ -495,14 +512,17 @@ pub unsafe extern "C-unwind" fn do_autocmd_dirchanged(
     cause: i32,
     pre: bool,
 ) {
+    // SAFETY: Caller passes a valid NUL-terminated `new_dir` path on the main thread.
     unsafe { cd::reovim_file_search_cd_event(new_dir, scope, cause, pre, &CD_HOST) }
 }
 
 pub unsafe extern "C-unwind" fn vim_chdirfile(fname: *const u8, cause: i32) -> i32 {
+    // SAFETY: Caller passes a valid NUL-terminated `fname` path on the main thread.
     unsafe { cd::reovim_file_search_cd_file(fname, cause, PLATFORM_FLAGS, &CD_HOST) }
 }
 
 pub unsafe extern "C-unwind" fn vim_chdir(new_dir: *mut u8) -> i32 {
+    // SAFETY: Caller passes a valid NUL-terminated `new_dir` path on the main thread.
     unsafe { cd::reovim_file_search_cd(new_dir, &CD_HOST) }
 }
 

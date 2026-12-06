@@ -17,6 +17,7 @@ const ENV_SEPCHAR: u8 = b';';
 const ENV_SEPCHAR: u8 = b':';
 
 unsafe fn reovim_vim_runtime_dir(dir: *const u8) -> *mut u8 {
+    // SAFETY: Caller passes null or a valid NUL-terminated directory path.
     unsafe {
         if dir.is_null() || *dir == 0 {
             return ptr::null_mut();
@@ -31,6 +32,7 @@ unsafe fn reovim_vim_runtime_dir(dir: *const u8) -> *mut u8 {
 }
 
 unsafe fn reovim_remove_tail(path: *mut u8, end: *mut u8, dir: *const u8) -> *mut u8 {
+    // SAFETY: `end` is within the same NUL-terminated buffer as `path`, and `dir` is NUL-terminated.
     unsafe {
         let len = length(dir);
         if end.offset_from_unsigned(path) > len {
@@ -46,6 +48,7 @@ unsafe fn reovim_remove_tail(path: *mut u8, end: *mut u8, dir: *const u8) -> *mu
 }
 
 pub unsafe extern "C" fn reovim_vim_get_prefix_from_exepath(out: *mut u8) {
+    // SAFETY: Caller provides a writable `MAXPATHL`-byte buffer `out` on the main thread.
     unsafe {
         reovim_text_strlcpy(
             out,
@@ -58,6 +61,7 @@ pub unsafe extern "C" fn reovim_vim_get_prefix_from_exepath(out: *mut u8) {
 }
 
 unsafe fn is_complete_runtime_dir(dir: *const u8) -> bool {
+    // SAFETY: Caller passes a valid NUL-terminated directory path.
     unsafe {
         if !os_isdir(dir) {
             return false;
@@ -76,9 +80,13 @@ unsafe fn is_complete_runtime_dir(dir: *const u8) -> bool {
 }
 
 unsafe fn installed_path(runtime: bool) -> *mut u8 {
+    // SAFETY: Called on the main thread; `p_hf` and path helpers use valid NUL-terminated buffers.
     unsafe {
         let p_hf = *(&raw const crate::startup::globals_retired::p_hf).cast::<*mut u8>();
-        let use_help = !p_hf.is_null() && super::strchr(p_hf, i32::from(b'$')).is_null();
+        let use_help = !p_hf.is_null()
+            && !core::ffi::CStr::from_ptr(p_hf.cast())
+                .to_bytes()
+                .contains(&b'$');
         let mut exe;
         let path = if use_help {
             p_hf
@@ -141,6 +149,7 @@ unsafe fn installed_path(runtime: bool) -> *mut u8 {
 }
 
 pub unsafe extern "C" fn reovim_vim_getenv(name: *const u8) -> *mut u8 {
+    // SAFETY: Called on the main thread with a valid NUL-terminated `name` pointer.
     unsafe {
         debug_assert_ne!(
             *crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_str(VV_PROGPATH),
@@ -203,6 +212,7 @@ pub unsafe extern "C" fn reovim_vim_getenv(name: *const u8) -> *mut u8 {
 
 #[allow(dead_code)]
 pub unsafe extern "C" fn os_setenv_append_path(name: *const u8) -> bool {
+    // SAFETY: Called on the main thread with a valid NUL-terminated path `name`; `os_buf` is `MAXPATHL` bytes.
     unsafe {
         let scratch = (&raw mut crate::startup::globals_retired::os_buf).cast::<u8>();
         let size = MAXPATHL;
@@ -246,6 +256,7 @@ pub unsafe extern "C" fn os_setenv_append_path(name: *const u8) -> bool {
 
 #[allow(dead_code)]
 unsafe extern "C" fn reovim_os_shell_is_cmdexe(shell: *const u8) -> bool {
+    // SAFETY: Caller passes a valid NUL-terminated `shell` string pointer.
     unsafe {
         if *shell == 0 {
             return false;

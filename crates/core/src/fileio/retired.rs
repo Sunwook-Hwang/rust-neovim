@@ -1,5 +1,5 @@
 //! Direct C entry points and globals (`vim_tempdir_dp`) for retired `fileio.c`.
-use super::{encoding, messages, names, patterns, read, read_support, reload, stdio, timestamps};
+use super::{encoding, names, patterns, read, reload, stdio, timestamps};
 use crate::{
     allocation::{reovim_xfree, reovim_xstrdup},
     filesystem::{
@@ -19,7 +19,7 @@ use crate::{
     value::mbyte::Position,
 };
 use core::{
-    ffi::{CStr, c_long, c_void},
+    ffi::{CStr, c_void},
     mem::{MaybeUninit, size_of},
     ptr,
 };
@@ -127,26 +127,32 @@ struct Request {
 
 #[inline]
 pub(crate) unsafe fn p_fencs() -> *mut u8 {
+    // SAFETY: Accessed on the editor main thread where global option storage is initialized.
     unsafe { *(&raw const globals_retired::p_fencs).cast::<*mut u8>() }
 }
 #[inline]
 pub(crate) unsafe fn p_ccv() -> *mut u8 {
+    // SAFETY: Accessed on the editor main thread where global option storage is initialized.
     unsafe { *(&raw const globals_retired::p_ccv).cast::<*mut u8>() }
 }
 #[inline]
 pub(super) unsafe fn msg_listdo_overwrite() -> i32 {
+    // SAFETY: Accessed on the editor main thread where global message state is initialized.
     unsafe { *(&raw const globals_retired::msg_listdo_overwrite).cast::<i32>() }
 }
 #[inline]
 pub(super) unsafe fn stdin_fd() -> i32 {
+    // SAFETY: Accessed on the editor main thread where global stdio state is initialized.
     unsafe { *(&raw const globals_retired::stdin_fd).cast::<i32>() }
 }
 #[inline]
 pub(super) unsafe fn recoverymode() -> bool {
+    // SAFETY: Accessed on the editor main thread where global recovery state is initialized.
     unsafe { *(&raw const globals_retired::recoverymode).cast::<bool>() }
 }
 #[inline]
 pub(super) unsafe fn cmdmod() -> i32 {
+    // SAFETY: Accessed on the editor main thread where global command modifier state is initialized.
     unsafe { *(&raw const globals_retired::cmdmod).cast::<i32>() }
 }
 
@@ -163,20 +169,24 @@ use crate::ffi::libc_ext::{closedir, dirfd, dup, flock, readlink, symlink, umask
 
 unsafe fn errno_ptr() -> *const i32 {
     #[cfg(target_os = "macos")]
+    // SAFETY: `__error` returns a valid thread-local `errno` pointer on macOS.
     unsafe {
         __error()
     }
     #[cfg(target_os = "linux")]
+    // SAFETY: `__errno_location` returns a valid thread-local `errno` pointer on Linux.
     unsafe {
         __errno_location()
     }
     #[cfg(windows)]
+    // SAFETY: `_errno` returns a valid thread-local `errno` pointer on Windows.
     unsafe {
         _errno()
     }
 }
 
 pub(super) unsafe extern "C-unwind" fn read_changed_error() {
+    // SAFETY: Called on the main thread with a static NUL-terminated error message.
     unsafe {
         emsg(
             c"E812: Autocommands changed buffer or buffer name"
@@ -236,6 +246,7 @@ pub(super) unsafe extern "C" fn file_input_kind(perm: i32) -> i32 {
 
 pub(super) unsafe extern "C" fn file_restore_stdin() {
     #[cfg(unix)]
+    // SAFETY: Duplicates stderr (fd 2) to restore a closed stdin descriptor after reading stdin.
     unsafe {
         let _ = dup(2);
     }
@@ -267,9 +278,9 @@ pub(super) unsafe extern "C" fn file_input_translation(id: i32) -> *const u8 {
         c"[ILLEGAL BYTE in line %lld]",
         c"[READ ERRORS]",
     ];
-    MESSAGES
-        .get(id as usize)
-        .copied()
+    usize::try_from(id)
+        .ok()
+        .and_then(|idx| MESSAGES.get(idx).copied())
         .unwrap_or(c"Interrupted")
         .as_ptr()
         .cast()
@@ -288,15 +299,16 @@ pub(super) unsafe extern "C" fn file_timestamp_translation(id: i32) -> *const u8
         c"Warning",
         c"&OK\n&Load File\nLoad File &and Options",
     ];
-    MESSAGES
-        .get(id as usize)
-        .copied()
+    usize::try_from(id)
+        .ok()
+        .and_then(|idx| MESSAGES.get(idx).copied())
         .unwrap_or(c"E246: FileChangedShell autocommand deleted buffer")
         .as_ptr()
         .cast()
 }
 
 pub(super) unsafe extern "C-unwind" fn reload_error(id: i32, name: *const u8) {
+    // SAFETY: Caller passes a valid NUL-terminated `name` on the main thread.
     unsafe {
         if id == 0 {
             semsg_fmt(
@@ -315,6 +327,7 @@ pub(super) unsafe extern "C-unwind" fn reload_error(id: i32, name: *const u8) {
 }
 
 unsafe extern "C-unwind" fn directory_error(path: *const u8) {
+    // SAFETY: Caller passes a valid NUL-terminated `path` on the main thread.
     unsafe {
         smsg_fmt(
             0,
@@ -326,6 +339,7 @@ unsafe extern "C-unwind" fn directory_error(path: *const u8) {
 
 pub(crate) unsafe fn temp_mask(mask: u32) -> u32 {
     #[cfg(unix)]
+    // SAFETY: `umask` is always safe to call and returns the previous process creation mask.
     unsafe {
         u32::from(umask(mask as u16))
     }
@@ -338,6 +352,7 @@ pub(crate) unsafe fn temp_mask(mask: u32) -> u32 {
 
 #[cfg(unix)]
 pub(crate) unsafe fn temp_lock(stream: *mut c_void) {
+    // SAFETY: Caller passes a valid open `DIR*` stream from `opendir`.
     unsafe {
         const LOCK_SH: i32 = 1;
         flock(dirfd(stream), LOCK_SH);
@@ -349,6 +364,7 @@ const LOGLVL_WRN: i32 = 3;
 const LOGLVL_ERR: i32 = 4;
 
 pub(crate) unsafe fn temp_log(message: i32, path: *const u8, user: *const u8, number: i32) {
+    // SAFETY: `path` and `user` are null or valid NUL-terminated C strings.
     unsafe {
         let p = if path.is_null() {
             ""
@@ -448,22 +464,23 @@ pub(crate) unsafe fn temp_log(message: i32, path: *const u8, user: *const u8, nu
 }
 
 pub(super) unsafe fn undo_limit() -> i64 {
+    // SAFETY: Accessed on the editor main thread where global option `p_ur` is initialized.
     unsafe { *(&raw const globals_retired::p_ur).cast::<i64>() }
 }
 
-pub(super) unsafe fn bad_char_offset() -> usize {
+pub(super) fn bad_char_offset() -> usize {
     crate::value::window::BUFFER_START_ENCODING + size_of::<*mut c_void>()
 }
 
-pub(super) unsafe fn keep_filetype_offset() -> usize {
+pub(super) fn keep_filetype_offset() -> usize {
     crate::value::window::BUFFER_OPERATION_END + size_of::<Position>() + 3
 }
 
-pub(super) unsafe fn orig_mode_offset() -> usize {
+pub(super) fn orig_mode_offset() -> usize {
     crate::value::window::READ_MTIME_NS + 16
 }
 
-pub(super) unsafe fn ro_locked_offset() -> usize {
+pub(super) fn ro_locked_offset() -> usize {
     crate::options::BUFFER_READ_LOCK
 }
 
@@ -505,7 +522,7 @@ pub(super) const INPUT_EVENTS: [i32; 11] = [
     EVENT_FILETYPE,
 ];
 
-pub(super) unsafe fn deleted_offsets() -> [usize; 4] {
+pub(super) fn deleted_offsets() -> [usize; 4] {
     let del0 = crate::storage::memline::DELETED_BYTES;
     let del1 = crate::storage::memline::DELETED_BYTES2;
     [
@@ -516,12 +533,38 @@ pub(super) unsafe fn deleted_offsets() -> [usize; 4] {
     ]
 }
 
+fn is_mode_dir(mode: u64) -> bool {
+    mode & S_IFMT == S_IFDIR
+}
+
+#[cfg(unix)]
+fn is_mode_symlink(mode: u64) -> bool {
+    mode & S_IFMT == S_IFLNK
+}
+
+fn join_child_path_nul(base: &[u8], child: &[u8]) -> Vec<u8> {
+    let mut full = Vec::with_capacity(base.len() + 1 + child.len() + 1);
+    full.extend_from_slice(base);
+    full.push(b'/');
+    full.extend_from_slice(child);
+    full.push(0);
+    full
+}
+
+fn rename_temp_candidate(from: &[u8], suffix_idx: u8) -> Vec<u8> {
+    let mut tmp = Vec::with_capacity(from.len() + 4);
+    tmp.extend_from_slice(from);
+    tmp.push(b'.');
+    tmp.push(b'0' + suffix_idx);
+    tmp.push(0);
+    tmp
+}
+
 unsafe fn remove_recursive(name: *const u8) -> i32 {
+    // SAFETY: Caller passes a valid NUL-terminated path pointer.
     unsafe {
         let mut st = MaybeUninit::<Stat>::zeroed();
-        if !(reovim_os_fileinfo_link(name, st.as_mut_ptr())
-            && st.assume_init().mode & S_IFMT == S_IFDIR)
-        {
+        if !(reovim_os_fileinfo_link(name, st.as_mut_ptr()) && is_mode_dir(st.assume_init().mode)) {
             return if reovim_os_remove(name) == 0 { 0 } else { -1 };
         }
         let mut gap = GArray {
@@ -536,14 +579,11 @@ unsafe fn remove_recursive(name: *const u8) -> i32 {
         }
         let mut ret = 0;
         let base = CStr::from_ptr(name.cast()).to_bytes();
-        for i in 0..gap.len as usize {
+        let count = usize::try_from(gap.len).unwrap_or(0);
+        for i in 0..count {
             let entry = *gap.data.cast::<*mut u8>().add(i);
             let ebytes = CStr::from_ptr(entry.cast()).to_bytes();
-            let mut full = Vec::with_capacity(base.len() + 1 + ebytes.len() + 1);
-            full.extend_from_slice(base);
-            full.push(b'/');
-            full.extend_from_slice(ebytes);
-            full.push(0);
+            let full = join_child_path_nul(base, ebytes);
             if remove_recursive(full.as_ptr()) != 0 {
                 ret = -1;
             }
@@ -557,26 +597,8 @@ unsafe fn remove_recursive(name: *const u8) -> i32 {
     }
 }
 
-unsafe fn stat_mtime(info: *const Stat) -> (i64, i64) {
-    unsafe {
-        let base = info
-            .cast::<u8>()
-            .add(crate::value::window::FILE_INFO_MODIFIED_SECONDS);
-        let times = base.cast::<[c_long; 2]>().read();
-        #[allow(clippy::unnecessary_cast)]
-        (times[0] as i64, times[1] as i64)
-    }
-}
-
-pub unsafe extern "C-unwind" fn c_add_quoted_fname(
-    ret_buf: *mut u8,
-    buf_len: usize,
-    buf: *const c_void,
-    fname: *const u8,
-) {
-    unsafe { messages::quoted(ret_buf, buf_len, buf.cast_mut(), fname) }
-}
 pub unsafe extern "C-unwind" fn c_buf_check_timestamp(buf: *mut c_void) -> i32 {
+    // SAFETY: Caller passes a valid buffer pointer.
     unsafe { timestamps::buffer(buf) }
 }
 pub unsafe extern "C-unwind" fn c_buf_reload(
@@ -584,11 +606,13 @@ pub unsafe extern "C-unwind" fn c_buf_reload(
     orig_mode: i32,
     reload_options: bool,
 ) {
+    // SAFETY: Caller passes a valid buffer pointer.
     unsafe { reload::reload(buf, orig_mode, reload_options) }
 }
 pub unsafe extern "C" fn c_buf_store_file_info(buf: *mut c_void, file_info: *const Stat) {
+    // SAFETY: Caller passes valid `buf` and `file_info` pointers.
     unsafe {
-        let (sec, nsec) = stat_mtime(file_info);
+        let (sec, nsec) = (*file_info).modified_time();
         super::reovim_fileio_store_metadata(
             buf.byte_add(crate::value::window::BUFFER_MODIFIED_SECONDS)
                 .cast(),
@@ -605,9 +629,11 @@ pub unsafe extern "C" fn c_buf_store_file_info(buf: *mut c_void, file_info: *con
     }
 }
 pub unsafe extern "C-unwind" fn c_check_timestamps(focus: i32) -> i32 {
+    // SAFETY: Global editor state is initialized.
     unsafe { timestamps::check(focus) }
 }
 pub unsafe extern "C-unwind" fn c_delete_recursive(name: *const u8) -> i32 {
+    // SAFETY: Caller passes a valid NUL-terminated path pointer.
     unsafe { remove_recursive(name) }
 }
 pub unsafe extern "C-unwind" fn c_file_pat_to_reg_pat(
@@ -616,66 +642,16 @@ pub unsafe extern "C-unwind" fn c_file_pat_to_reg_pat(
     allow_dirs: *mut u8,
     no_bslash: i32,
 ) -> *mut u8 {
+    // SAFETY: Caller passes valid pattern pointers per `patterns::translate` contract.
     unsafe { patterns::translate(pat, pat_end, allow_dirs, no_bslash) }
 }
-pub unsafe extern "C-unwind" fn c_filemess(buf: *mut c_void, name: *const u8, s: *const u8) {
-    unsafe { messages::message(buf, name, s) }
-}
-pub unsafe extern "C" fn c_get2c(fd: *mut c_void) -> i32 {
-    unsafe { stdio::reovim_fileio_read_number(fd, 2) as i32 }
-}
-#[allow(dead_code)]
-pub unsafe extern "C" fn c_get3c(fd: *mut c_void) -> i32 {
-    unsafe { stdio::reovim_fileio_read_number(fd, 3) as i32 }
-}
-pub unsafe extern "C" fn c_get4c(fd: *mut c_void) -> i32 {
-    unsafe { stdio::reovim_fileio_read_number(fd, 4) as i32 }
-}
-pub unsafe extern "C" fn c_get8ctime(fd: *mut c_void) -> i64 {
-    unsafe { stdio::reovim_fileio_read_number(fd, 8) }
-}
-pub unsafe extern "C" fn c_get_fio_flags(name: *const u8) -> i32 {
-    unsafe { encoding::reovim_fileio_encoding_flags(name) }
-}
-#[allow(dead_code)]
-pub unsafe extern "C" fn c_is_dev_fd_file(fname: *const u8) -> bool {
-    unsafe { names::reovim_fileio_is_dev_fd(fname) }
-}
-#[allow(dead_code)]
-pub unsafe extern "C-unwind" fn c_match_file_list(
-    list: *mut u8,
-    sfname: *mut u8,
-    ffname: *mut u8,
-) -> bool {
-    unsafe {
-        let mut buf = [0u8; 100];
-        patterns::matches_list(list, sfname, ffname, buf.as_mut_ptr(), buf.len())
-    }
-}
-pub unsafe extern "C-unwind" fn c_match_file_pat(
-    pattern: *mut u8,
-    prog: *mut *mut c_void,
-    fname: *mut u8,
-    sfname: *mut u8,
-    tail: *mut u8,
-    allow_dirs: i32,
-) -> bool {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { patterns::matches(pattern, prog.cast(), fname, sfname, tail, allow_dirs) }
-}
+
 pub unsafe extern "C" fn c_modname(fname: *const u8, ext: *const u8, prepend_dot: bool) -> *mut u8 {
+    // SAFETY: Caller passes valid NUL-terminated extension and nullable filename pointer.
     unsafe { names::modname(fname, ext, prepend_dot) }
 }
-pub unsafe extern "C-unwind" fn c_msg_add_fileformat(eol_type: i32) -> bool {
-    unsafe { messages::format(eol_type) }
-}
-pub unsafe extern "C-unwind" fn c_msg_add_lines(insert_space: i32, lnum: i32, nchars: i64) {
-    unsafe { messages::count(insert_space, lnum, nchars) }
-}
-pub unsafe extern "C" fn c_need_conversion(fenc: *const u8) -> bool {
-    unsafe { encoding::reovim_fileio_need_conversion(fenc) }
-}
 pub unsafe extern "C" fn c_prep_exarg(eap: *mut Exarg, buf: *const c_void) {
+    // SAFETY: Caller passes valid `Exarg` and buffer pointers.
     unsafe {
         let fenc = *buf
             .byte_add(crate::options::BUFFER_ENCODING)
@@ -684,9 +660,7 @@ pub unsafe extern "C" fn c_prep_exarg(eap: *mut Exarg, buf: *const c_void) {
             .byte_add(crate::options::BUFFER_FORMAT)
             .cast::<*const u8>();
         let ff = if ff_ptr.is_null() { 0 } else { *ff_ptr };
-        let bad_char = *buf
-            .byte_add(crate::value::window::BUFFER_START_ENCODING + size_of::<*mut c_void>())
-            .cast::<i32>();
+        let bad_char = *buf.byte_add(bad_char_offset()).cast::<i32>();
         let bin = *buf
             .byte_add(crate::value::window::BUFFER_BINARY)
             .cast::<i32>()
@@ -694,20 +668,9 @@ pub unsafe extern "C" fn c_prep_exarg(eap: *mut Exarg, buf: *const c_void) {
         encoding::reovim_fileio_prep_exarg(eap, fenc, ff, bad_char, bin);
     }
 }
-#[allow(dead_code)]
-pub unsafe extern "C" fn c_put_bytes(fd: *mut c_void, number: u64, len: usize) -> bool {
-    unsafe { stdio::reovim_fileio_put_bytes(fd, number, len) }
-}
-#[allow(dead_code)]
-pub unsafe extern "C" fn c_put_time(fd: *mut c_void, time_: i64) -> i32 {
-    unsafe { stdio::reovim_fileio_put_time(fd, time_) }
-}
 pub unsafe extern "C" fn c_read_eintr(fd: i32, buf: *mut c_void, bufsize: usize) -> isize {
+    // SAFETY: Caller passes valid writable buffer of at least `bufsize` bytes.
     unsafe { reovim_fileio_read_eintr(fd, buf.cast(), bufsize, errno_ptr(), EINTR) }
-}
-#[allow(dead_code)]
-pub unsafe extern "C" fn c_read_string(fd: *mut c_void, cnt: usize) -> *mut u8 {
-    unsafe { stdio::reovim_fileio_read_string(fd, cnt) }
 }
 pub unsafe extern "C-unwind" fn c_readdir_core(
     gap: *mut GArray,
@@ -715,6 +678,7 @@ pub unsafe extern "C-unwind" fn c_readdir_core(
     context: *mut c_void,
     checkitem: Option<unsafe extern "C-unwind" fn(*mut c_void, *const u8) -> i32>,
 ) -> i32 {
+    // SAFETY: Caller passes valid `gap`, NUL-terminated `path`, and optional `checkitem` callback.
     unsafe {
         reovim_ga_init(gap, size_of::<*mut u8>() as i32, 20);
         let mut request = MaybeUninit::<Request>::uninit();
@@ -765,6 +729,7 @@ pub unsafe extern "C-unwind" fn c_readfile(
     flags: i32,
     silent: bool,
 ) -> i32 {
+    // SAFETY: Caller passes valid file path pointers and optional `Exarg` on the main thread.
     unsafe {
         read::reovim_fileio_read(
             fname,
@@ -779,52 +744,55 @@ pub unsafe extern "C-unwind" fn c_readfile(
     }
 }
 pub unsafe extern "C-unwind" fn c_set_file_options(set_options: bool, eap: *mut Exarg) {
+    // SAFETY: Caller passes a valid `Exarg` pointer on the main thread.
     unsafe { encoding::reovim_fileio_set_options(set_options, eap) }
 }
 pub unsafe extern "C-unwind" fn c_set_forced_fenc(eap: *mut Exarg) {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
+    // SAFETY: Caller passes a valid `Exarg` pointer.
     unsafe { encoding::reovim_fileio_set_encoding(eap, K_OPT_FILEENCODING) }
-}
-pub unsafe extern "C-unwind" fn c_set_rw_fname(fname: *const u8, sfname: *const u8) -> i32 {
-    unsafe { read_support::set_name(fname.cast_mut(), sfname.cast_mut()) }
 }
 pub unsafe extern "C-unwind" fn c_shorten_buf_fname(
     buf: *mut c_void,
     dirname: *mut u8,
     force: i32,
 ) {
+    // SAFETY: Caller passes valid buffer and directory path pointers.
     unsafe { names::shorten(buf, dirname, force) }
 }
 pub unsafe extern "C-unwind" fn c_shorten_fnames(force: i32) {
+    // SAFETY: Global buffer list is initialized.
     unsafe {
         let mut dirname = vec![0u8; MAXPATHL];
         names::shorten_all(force, dirname.as_mut_ptr());
     }
 }
 pub unsafe extern "C" fn c_time_differs(file_info: *const Stat, mtime: i64, mtime_ns: i64) -> bool {
-    unsafe {
-        let (sec, nsec) = stat_mtime(file_info);
-        #[cfg(target_os = "linux")]
-        const SLOP: u64 = 1;
-        #[cfg(not(target_os = "linux"))]
-        const SLOP: u64 = 0;
-        super::reovim_fileio_time_differs(sec, nsec, mtime, mtime_ns, SLOP)
-    }
+    // SAFETY: Caller passes a valid `Stat` pointer.
+    let (sec, nsec) = unsafe { (*file_info).modified_time() };
+    #[cfg(target_os = "linux")]
+    const SLOP: u64 = 1;
+    #[cfg(not(target_os = "linux"))]
+    const SLOP: u64 = 0;
+    super::reovim_fileio_time_differs(sec, nsec, mtime, mtime_ns, SLOP)
 }
 pub unsafe extern "C" fn c_vim_copyfile(from: *const u8, to: *const u8) -> i32 {
+    // SAFETY: Caller passes valid NUL-terminated source and destination path pointers.
     unsafe {
         #[cfg(unix)]
         {
             let mut st = MaybeUninit::<Stat>::zeroed();
             if reovim_os_fileinfo_link(from, st.as_mut_ptr())
-                && st.assume_init().mode & S_IFMT == S_IFLNK
+                && is_mode_symlink(st.assume_init().mode)
             {
                 let mut link = vec![0u8; MAXPATHL + 1];
                 let n = readlink(from, link.as_mut_ptr(), MAXPATHL);
-                if n <= 0 {
+                let Ok(n) = usize::try_from(n) else {
+                    return 0;
+                };
+                if n == 0 || n >= link.len() {
                     return 0;
                 }
-                link[n as usize] = 0;
+                link[n] = 0;
                 return i32::from(symlink(link.as_ptr(), to) == 0);
             }
         }
@@ -838,6 +806,7 @@ pub unsafe extern "C" fn c_vim_copyfile(from: *const u8, to: *const u8) -> i32 {
     }
 }
 pub unsafe extern "C-unwind" fn c_vim_deltempdir() {
+    // SAFETY: Global `VIM_TEMPDIR` and `vim_tempdir_dp` are owned by this module.
     unsafe {
         let dir = *VIM_TEMPDIR.get();
         if dir.is_null() {
@@ -855,13 +824,11 @@ pub unsafe extern "C-unwind" fn c_vim_deltempdir() {
     }
 }
 pub unsafe extern "C" fn c_vim_fgets(buf: *mut u8, size: i32, fp: *mut c_void) -> bool {
+    // SAFETY: Caller passes valid output buffer and `FILE*` pointer.
     unsafe { stdio::reovim_fileio_fgets(buf, size, fp, errno_ptr().cast_mut(), EINTR) }
 }
-#[allow(dead_code)]
-pub unsafe extern "C-unwind" fn c_vim_gettempdir() -> *mut u8 {
-    unsafe { crate::filesystem::tempdir::get() }
-}
 pub unsafe extern "C" fn c_vim_rename(from: *const u8, to: *const u8) -> i32 {
+    // SAFETY: Caller passes valid NUL-terminated source and destination path pointers.
     unsafe {
         let mut use_tmp = false;
         if crate::paths::native::fnamecmp(from, to) == 0 {
@@ -886,12 +853,8 @@ pub unsafe extern "C" fn c_vim_rename(from: *const u8, to: *const u8) -> i32 {
         }
         if use_tmp {
             let from_bytes = CStr::from_ptr(from.cast()).to_bytes();
-            let mut tmp = vec![0u8; from_bytes.len() + 10];
-            tmp[..from_bytes.len()].copy_from_slice(from_bytes);
-            for n in 0..10 {
-                let tail = format!(".{n}\0");
-                tmp[from_bytes.len()..from_bytes.len() + tail.len()]
-                    .copy_from_slice(tail.as_bytes());
+            for n in 0u8..10 {
+                let tmp = rename_temp_candidate(from_bytes, n);
                 let mut probe = MaybeUninit::<Stat>::zeroed();
                 if !reovim_os_fileinfo(tmp.as_ptr(), probe.as_mut_ptr())
                     && os_rename(from, tmp.as_ptr()) != 0
@@ -920,9 +883,11 @@ pub unsafe extern "C" fn c_vim_rename(from: *const u8, to: *const u8) -> i32 {
     }
 }
 pub unsafe extern "C-unwind" fn c_vim_tempname() -> *mut u8 {
+    // SAFETY: Called on the editor main thread with initialized temp directory state.
     unsafe { crate::filesystem::tempdir::tempname() }
 }
 pub unsafe extern "C" fn c_write_eintr(fd: i32, buf: *const c_void, bufsize: usize) -> isize {
+    // SAFETY: Caller passes a readable `buf` of at least `bufsize` bytes.
     unsafe {
         crate::filesystem::descriptors::reovim_fileio_write_eintr(
             fd,
@@ -934,6 +899,7 @@ pub unsafe extern "C" fn c_write_eintr(fd: i32, buf: *const c_void, bufsize: usi
     }
 }
 pub unsafe extern "C" fn c_write_lnum_adjust(offset: i32) {
+    // SAFETY: Called on the main thread with a valid current buffer pointer.
     unsafe {
         let curbuf = *crate::value::window::host::current_buf();
         super::reovim_fileio_adjust_write_line(
@@ -942,5 +908,27 @@ pub unsafe extern "C" fn c_write_lnum_adjust(offset: i32) {
                 .cast(),
             offset,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mode_predicates_classify_dir_and_symlink() {
+        assert!(is_mode_dir(S_IFDIR | 0o755));
+        assert!(!is_mode_dir(S_IFREG | 0o644));
+        #[cfg(unix)]
+        {
+            assert!(is_mode_symlink(S_IFLNK | 0o777));
+            assert!(!is_mode_symlink(S_IFDIR | 0o755));
+        }
+    }
+
+    #[test]
+    fn path_builders_append_nul_and_suffix() {
+        assert_eq!(join_child_path_nul(b"/tmp/a", b"b.txt"), b"/tmp/a/b.txt\0");
+        assert_eq!(rename_temp_candidate(b"Foo.txt", 3), b"Foo.txt.3\0");
     }
 }
