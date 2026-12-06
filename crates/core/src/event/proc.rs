@@ -9,19 +9,74 @@ use crate::runtime_rs::uv::legacy;
 use crate::{
     allocation::reovim_xrealloc, os_shell::reovim_shell_free_argv, os_time::reovim_os_hrtime,
 };
-use core::{ffi::c_void, mem, ptr};
+use core::{ffi::c_void, mem, ptr, slice};
+use reovim_base::typed_refs::TypedRef;
+
+/// Marker tag for Neovim `Proc` pointers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ProcTag;
+
+/// Zero-overhead typed non-null handle to a live `Proc`.
+pub type ProcRef = TypedRef<ProcTag>;
+
+/// Marker tag for Neovim `Loop` pointers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LoopTag;
+
+/// Zero-overhead typed non-null handle to a live `Loop`.
+pub type LoopRef = TypedRef<LoopTag>;
+
 type Internal = unsafe extern "C" fn(*mut c_void);
 type Exit = unsafe extern "C" fn(*mut c_void, i32, *mut c_void);
+
+fn advance_wait_remaining(remaining: i64, before_ns: u64, now_ns: u64) -> Option<i64> {
+    if remaining == 0 {
+        return None;
+    }
+    if remaining < 0 {
+        return Some(remaining);
+    }
+    let elapsed_ms = (now_ns.wrapping_sub(before_ns) / 1_000_000) as i64;
+    let next = remaining.wrapping_sub(elapsed_ms);
+    (next > 0).then_some(next)
+}
+
+/// Removes the first occurrence of `target` from `items`, shifting tail left.
+/// Returns the new slice length when found, or `None` if absent.
+fn remove_child_slot<T: Copy + PartialEq>(items: &mut [T], target: T) -> Option<usize> {
+    let idx = items.iter().position(|item| *item == target)?;
+    let last = items.len() - 1;
+    if idx < last {
+        items.copy_within(idx + 1.., idx);
+    }
+    Some(last)
+}
+
+fn should_ignore_closed_during_teardown(
+    tearing_down: bool,
+    closed: bool,
+    detach: bool,
+    is_pty: bool,
+) -> bool {
+    tearing_down && closed && (detach || is_pty)
+}
+
+fn should_skip_stop(status: i32, stopped_time: u64) -> bool {
+    status >= 0 || stopped_time != 0
+}
+
 unsafe fn runtime(_h: &Host) -> &'static super::runtime::Host {
+    // SAFETY: Static native event runtime host is initialized before event loop use.
     unsafe { event_runtime::native_host() }
 }
-unsafe fn process(loop_: *mut c_void, queue: *mut q::Queue, ms: i64, h: &Host) {
+unsafe fn process(loop_: LoopRef, queue: *mut q::Queue, ms: i64, h: &Host) {
+    // SAFETY: Caller guarantees `loop_` is a live `Loop` and `queue` is null or a valid `MultiQueue`.
     unsafe {
         let _r = runtime(h);
         if !queue.is_null() && !q::reovim_multiqueue_empty(queue) {
             q::reovim_multiqueue_process_events(queue);
         } else {
-            loop_state::reovim_event_loop_loop_poll_events(loop_, ms);
+            loop_state::reovim_event_loop_loop_poll_events(loop_.as_ptr(), ms);
         }
     }
 }
@@ -32,22 +87,19 @@ unsafe fn until(
     h: &Host,
     mut done: impl FnMut() -> bool,
 ) {
+    // SAFETY: Caller guarantees `loop_` is a live non-null `Loop` on the event loop thread.
     unsafe {
+        let loop_ref = LoopRef::from_raw_unchecked(loop_);
         let mut remaining = ms;
         let mut before = if remaining > 0 { reovim_os_hrtime() } else { 0 };
         while !done() {
-            process(loop_, queue, remaining, h);
-            if remaining == 0 {
+            process(loop_ref, queue, remaining, h);
+            let now = if remaining > 0 { reovim_os_hrtime() } else { 0 };
+            let Some(next) = advance_wait_remaining(remaining, before, now) else {
                 break;
-            }
-            if remaining > 0 {
-                let now = reovim_os_hrtime();
-                remaining = remaining.wrapping_sub((now.wrapping_sub(before) / 1_000_000) as i64);
-                before = now;
-                if remaining <= 0 {
-                    break;
-                }
-            }
+            };
+            remaining = next;
+            before = now;
         }
     }
 }
@@ -57,6 +109,7 @@ unsafe fn dispatch(
     value: *mut c_void,
     _h: &Host,
 ) {
+    // SAFETY: Caller passes null or a valid `MultiQueue` and valid callback argument `value`.
     unsafe {
         let mut argv = [ptr::null_mut(); 10];
         argv[0] = value;
@@ -73,7 +126,8 @@ unsafe fn dispatch(
         }
     }
 }
-unsafe fn close_streams(p: *mut c_void, _h: &Host) {
+unsafe fn close_streams_ref(p: ProcRef, _h: &Host) {
+    // SAFETY: Caller guarantees `p` is a live `Proc` with initialized stdio streams.
     unsafe {
         let sh = &*rstream_host::rstream_hf::stream();
         for offset in [
@@ -81,20 +135,35 @@ unsafe fn close_streams(p: *mut c_void, _h: &Host) {
             crate::event::proc_host::OUT,
             crate::event::proc_host::ERR,
         ] {
-            stream::may_close(p.byte_add(offset), sh);
+            stream::may_close(p.as_ptr().byte_add(offset), sh);
         }
     }
 }
-unsafe fn free(p: *mut c_void, _h: &Host) {
+unsafe fn close_streams(p: *mut c_void, h: &Host) {
+    // SAFETY: Caller guarantees `p` is a live non-null `Proc`.
+    unsafe { close_streams_ref(ProcRef::from_raw_unchecked(p), h) }
+}
+unsafe fn free_ref(p: ProcRef, _h: &Host) {
+    // SAFETY: Caller guarantees `p` is a live `Proc` owning its optional `argv` array.
     unsafe {
-        let argv = read::<*mut c_void>(p, crate::event::proc_host::ARGV);
+        let ptr = p.as_ptr();
+        let argv = read::<*mut c_void>(ptr, crate::event::proc_host::ARGV);
         if !argv.is_null() {
             reovim_shell_free_argv(argv.cast());
-            write(p, crate::event::proc_host::ARGV, ptr::null_mut::<c_void>());
+            write(
+                ptr,
+                crate::event::proc_host::ARGV,
+                ptr::null_mut::<c_void>(),
+            );
         }
     }
 }
+unsafe fn free(p: *mut c_void, h: &Host) {
+    // SAFETY: Caller guarantees `p` is a live non-null `Proc`.
+    unsafe { free_ref(ProcRef::from_raw_unchecked(p), h) }
+}
 unsafe fn close_event(argv: *mut *mut c_void, h: &Host) {
+    // SAFETY: Dispatched from `MultiQueue` with `argv[0]` holding the live `Proc`.
     unsafe {
         let p = *argv;
         if let Some(cb) = read::<Option<Exit>>(p, proc_host::CB) {
@@ -108,8 +177,10 @@ unsafe fn close_event(argv: *mut *mut c_void, h: &Host) {
         }
     }
 }
-unsafe fn decref(p: *mut c_void, h: &Host) {
+unsafe fn decref_ref(proc_ref: ProcRef, h: &Host) {
+    // SAFETY: Caller guarantees `proc_ref` is a live `Proc` registered in its `Loop::children`.
     unsafe {
+        let p = proc_ref.as_ptr();
         let count = read::<i32>(p, proc_host::REFCOUNT).wrapping_sub(1);
         write(p, proc_host::REFCOUNT, count);
         if count != 0 {
@@ -118,15 +189,9 @@ unsafe fn decref(p: *mut c_void, h: &Host) {
         let loop_ = read::<*mut c_void>(p, crate::event::proc_host::LOOP);
         let size = read::<usize>(loop_, event_runtime::CHILDREN_SIZE);
         let items = read::<*mut *mut c_void>(loop_, event_runtime::CHILDREN_ITEMS);
-        let mut i = 0;
-        while i < size && *items.add(i) != p {
-            i += 1;
-        }
-        assert!(i < size);
-        if i < size - 1 {
-            ptr::copy(items.add(i + 1), items.add(i), size - (i + 1));
-        }
-        write(loop_, event_runtime::CHILDREN_SIZE, size - 1);
+        let children = slice::from_raw_parts_mut(items, size);
+        let new_size = remove_child_slot(children, p).expect("proc missing from loop children");
+        write(loop_, event_runtime::CHILDREN_SIZE, new_size);
         dispatch(
             read(p, crate::event::proc_host::EVENTS),
             close_event_native,
@@ -135,18 +200,27 @@ unsafe fn decref(p: *mut c_void, h: &Host) {
         );
     }
 }
+unsafe fn decref(p: *mut c_void, h: &Host) {
+    // SAFETY: Caller guarantees `p` is a live non-null `Proc`.
+    unsafe { decref_ref(ProcRef::from_raw_unchecked(p), h) }
+}
 unsafe fn close(p: *mut c_void, _h: &Host) {
+    // SAFETY: Caller guarantees `p` is a live `Proc` on the event loop thread.
     unsafe {
         let kind = read::<i32>(p, proc_host::KIND);
-        if *proc_host::proc_hf::tearing_down()
-            && read::<bool>(p, proc_host::CLOSED)
-            && (read::<bool>(p, proc_host::DETACH) || kind == crate::event::proc_host::PTY_KIND)
-        {
+        let closed = read::<bool>(p, proc_host::CLOSED);
+        let detach = read::<bool>(p, proc_host::DETACH);
+        if should_ignore_closed_during_teardown(
+            *proc_host::proc_hf::tearing_down(),
+            closed,
+            detach,
+            kind == crate::event::proc_host::PTY_KIND,
+        ) {
             return;
         }
-        assert!(!read::<bool>(p, proc_host::CLOSED));
+        assert!(!closed);
         write(p, proc_host::CLOSED, true);
-        if read::<bool>(p, proc_host::DETACH) && kind == proc_host::UV_KIND {
+        if detach && kind == proc_host::UV_KIND {
             legacy::unref_handle(legacy::process_slot(p));
         }
         if kind == proc_host::UV_KIND {
@@ -157,8 +231,12 @@ unsafe fn close(p: *mut c_void, _h: &Host) {
     }
 }
 unsafe fn stop(p: *mut c_void, h: &Host) {
+    // SAFETY: Caller guarantees `p` is a live `Proc` on the event loop thread.
     unsafe {
-        if read::<i32>(p, proc_host::STATUS) >= 0 || read::<u64>(p, proc_host::STOPPED_TIME) != 0 {
+        if should_skip_stop(
+            read::<i32>(p, proc_host::STATUS),
+            read::<u64>(p, proc_host::STOPPED_TIME),
+        ) {
             return;
         }
         write(p, proc_host::STOPPED_TIME, reovim_os_hrtime());
@@ -192,6 +270,7 @@ unsafe fn stop(p: *mut c_void, h: &Host) {
     }
 }
 unsafe fn kill(handle: *mut c_void, _h: &Host) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let loop_ = legacy::handle_loop_owner(handle);
         let mut i = 0;
@@ -236,6 +315,7 @@ unsafe fn kill(handle: *mut c_void, _h: &Host) {
     }
 }
 unsafe fn spawn(p: *mut c_void, input: bool, out: bool, err: bool, h: &Host) -> i32 {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         assert!(!(err && read::<bool>(p, proc_host::FWD_ERR)));
         let sh = &*rstream_host::rstream_hf::stream();
@@ -335,6 +415,7 @@ unsafe fn spawn(p: *mut c_void, input: bool, out: bool, err: bool, h: &Host) -> 
     }
 }
 unsafe fn teardown(loop_: *mut c_void, h: &Host) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         *proc_host::proc_hf::tearing_down() = true;
         let mut i = 0;
@@ -363,11 +444,13 @@ unsafe fn teardown(loop_: *mut c_void, h: &Host) {
     }
 }
 unsafe fn wait(p: *mut c_void, ms: i32, mut events: *mut q::Queue, h: &Host) -> i32 {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let loop_ = read::<*mut c_void>(p, crate::event::proc_host::LOOP);
+        let loop_ref = LoopRef::from_raw_unchecked(loop_);
         if read::<i32>(p, proc_host::REFCOUNT) == 0 {
             let status = read(p, proc_host::STATUS);
-            process(loop_, read(p, crate::event::proc_host::EVENTS), 0, h);
+            process(loop_ref, read(p, crate::event::proc_host::EVENTS), 0, h);
             return status;
         }
         if events.is_null() {
@@ -389,7 +472,7 @@ unsafe fn wait(p: *mut c_void, ms: i32, mut events: *mut q::Queue, h: &Host) -> 
                     read::<i32>(p, proc_host::REFCOUNT) == 1
                 });
             } else {
-                process(loop_, events, 0, h);
+                process(loop_ref, events, 0, h);
             }
             write(p, proc_host::STATUS, -2i32);
         }
@@ -410,6 +493,7 @@ unsafe fn wait(p: *mut c_void, ms: i32, mut events: *mut q::Queue, h: &Host) -> 
     }
 }
 unsafe fn flush(p: *mut c_void, s: *mut c_void, _h: &Host) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         if s.is_null() || read::<bool>(s, stream_host::CLOSED) {
             return;
@@ -462,6 +546,7 @@ unsafe fn flush(p: *mut c_void, s: *mut c_void, _h: &Host) {
     }
 }
 unsafe fn close_handles(argv: *mut *mut c_void, h: &Host) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let p = *argv;
         *proc_host::proc_hf::exit_delay() = (*proc_host::proc_hf::exit_delay()).wrapping_add(1);
@@ -473,6 +558,7 @@ unsafe fn close_handles(argv: *mut *mut c_void, h: &Host) {
     }
 }
 unsafe fn exit_event(argv: *mut *mut c_void, _h: &Host) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let status = *argv as isize as i32;
         let timer = proc_host::proc_hf::main_loop().byte_add(event_runtime::EXIT_DELAY_TIMER);
@@ -493,6 +579,7 @@ unsafe fn exit_event(argv: *mut *mut c_void, _h: &Host) {
     }
 }
 unsafe fn exit_delay(_handle: *mut c_void, h: &Host) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let timer = proc_host::proc_hf::main_loop().byte_add(event_runtime::EXIT_DELAY_TIMER);
         legacy::stop_timer(timer);
@@ -508,11 +595,13 @@ unsafe fn exit_delay(_handle: *mut c_void, h: &Host) {
     }
 }
 pub unsafe fn exit_on_closed_native(status: i32) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         exit_on_closed(status, native_host());
     }
 }
 unsafe fn exit_on_closed(status: i32, h: &Host) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         dispatch(
             read(
@@ -526,6 +615,7 @@ unsafe fn exit_on_closed(status: i32, h: &Host) {
     }
 }
 unsafe fn on_exit(p: *mut c_void, h: &Host) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let queue = read::<*mut q::Queue>(p, crate::event::proc_host::EVENTS);
         dispatch(
@@ -544,46 +634,55 @@ unsafe fn on_exit(p: *mut c_void, h: &Host) {
     }
 }
 unsafe fn on_stream_close(_s: *mut c_void, data: *mut c_void, h: &Host) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         decref(data, h);
     }
 }
 unsafe extern "C" fn close_event_native(argv: *mut *mut c_void) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         close_event(argv, native_host());
     }
 }
 unsafe extern "C" fn close_handles_native(argv: *mut *mut c_void) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         close_handles(argv, native_host());
     }
 }
 unsafe extern "C" fn exit_native(argv: *mut *mut c_void) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         exit_event(argv, native_host());
     }
 }
 pub(crate) unsafe fn handle_process_exit_delay(handle: *mut c_void) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         exit_delay(handle, native_host());
     }
 }
 pub(crate) unsafe fn handle_process_kill_timer(handle: *mut c_void) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         kill(handle, native_host());
     }
 }
 unsafe extern "C" fn on_exit_native(p: *mut c_void) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         on_exit(p, native_host());
     }
 }
 unsafe extern "C" fn decref_native(p: *mut c_void) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         decref(p, native_host());
     }
 }
 unsafe extern "C" fn stream_close_native(s: *mut c_void, data: *mut c_void) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         on_stream_close(s, data, native_host());
     }
@@ -594,31 +693,33 @@ macro_rules! export {
         /// Native process/loop layout and callback lifetimes obey the static host contract.
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
+            // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
             unsafe { $kernel($($arg,)* &0) }
         }
     };
     (helper $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
         #[allow(dead_code)]
         pub(crate) unsafe fn $helper($($arg: $ty),*) -> $ret {
+            // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
             unsafe { $kernel($($arg,)* &0) }
         }
     };
     (entry $c_name:literal, $entry:ident, $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        pub unsafe fn $helper($($arg: $ty),*) -> $ret {
-            unsafe { $kernel($($arg,)* &0) }
-        }
         /// # Safety
         /// Retains Neovim's C process entry point contract.
         #[unsafe(export_name = $c_name)]
         pub unsafe extern "C" fn $entry($($arg: $ty),*) -> $ret {
+            // SAFETY: Caller upholds the `# Safety` contract for this exported process entry point.
             unsafe { $kernel($($arg,)* native_host()) }
         }
+        pub use $entry as $helper;
     };
     (entry $c_name:literal, $entry:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
         /// # Safety
         /// Retains Neovim's C process entry point contract.
         #[unsafe(export_name = $c_name)]
         pub unsafe extern "C" fn $entry($($arg: $ty),*) -> $ret {
+            // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
             unsafe { $kernel($($arg,)* native_host()) }
         }
     };
@@ -633,3 +734,52 @@ export!(entry "exit_on_closed_chan", entry_exit_on_closed_chan, exit_on_closed, 
 export!(shim reovim_event_proc_children_kill_cb, kill, (handle: *mut c_void) -> ());
 export!(shim reovim_event_proc_decref, decref, (p: *mut c_void) -> ());
 export!(helper reovim_event_proc_on_proc_stream_close, on_stream_close, (s: *mut c_void, data: *mut c_void) -> ());
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        advance_wait_remaining, remove_child_slot, should_ignore_closed_during_teardown,
+        should_skip_stop,
+    };
+
+    #[test]
+    fn wait_countdown_and_stop_teardown_predicates_match_contract() {
+        assert_eq!(advance_wait_remaining(0, 0, 0), None);
+        assert_eq!(advance_wait_remaining(-1, 0, 5_000_000), Some(-1));
+        assert_eq!(advance_wait_remaining(50, 1_000_000, 11_000_000), Some(40));
+        assert_eq!(advance_wait_remaining(10, 1_000_000, 11_000_000), None);
+
+        assert!(should_ignore_closed_during_teardown(
+            true, true, true, false
+        ));
+        assert!(should_ignore_closed_during_teardown(
+            true, true, false, true
+        ));
+        assert!(!should_ignore_closed_during_teardown(
+            false, true, true, true
+        ));
+        assert!(!should_ignore_closed_during_teardown(
+            true, false, true, true
+        ));
+        assert!(!should_ignore_closed_during_teardown(
+            true, true, false, false
+        ));
+
+        assert!(should_skip_stop(0, 0));
+        assert!(should_skip_stop(-1, 123));
+        assert!(!should_skip_stop(-1, 0));
+    }
+
+    #[test]
+    fn remove_child_slot_compacts_tail_and_handles_missing_target() {
+        let mut items = [10usize, 20, 30, 40];
+        assert_eq!(remove_child_slot(&mut items, 20), Some(3));
+        assert_eq!(&items[..3], &[10, 30, 40]);
+
+        let mut single = [7usize];
+        assert_eq!(remove_child_slot(&mut single, 7), Some(0));
+
+        let mut miss = [1usize, 2];
+        assert_eq!(remove_child_slot(&mut miss, 9), None);
+    }
+}
