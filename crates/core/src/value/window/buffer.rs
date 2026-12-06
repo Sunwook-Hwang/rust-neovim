@@ -40,36 +40,68 @@ fn matches_wininfo_fallback(
     !other_tab_diff && (!options || optset || same_buffer)
 }
 
-unsafe fn buf_valid_ref(buf: BufHandle) -> bool {
-    // SAFETY: Walks the intrusive buffer doubly-linked list on the main thread.
-    unsafe {
-        let target = buf.as_ptr();
-        let mut current = *super::LAST_BUFFER;
-        while !current.is_null() {
-            if current == target {
-                return true;
-            }
-            current = load(current, super::BUFFER_PREV);
+/// Pure Safe Rust backward membership check in the intrusive buffer list.
+fn buf_valid_in_list(target: BufHandle, mut current: Option<reovim_base::typed_refs::LiveBuffer<'_>>) -> bool {
+    while let Some(buf) = current {
+        if buf.raw() == target {
+            return true;
         }
-        false
+        current = buf.prev();
+    }
+    false
+}
+
+/// Pure Safe Rust `'bufhidden'` decision given the first byte of `b_p_bh` and global/command flags.
+#[inline]
+fn should_hide_buffer(bh_first: u8, global_hidden: bool, cmd_hide: bool) -> bool {
+    match bh_first {
+        b'u' | b'w' | b'd' => false,
+        b'h' => true,
+        _ => global_hidden || cmd_hide,
     }
 }
 
+/// Pure Safe Rust `'buftype'` predicate for buffers without a filename (`nofile`, `acwrite`, `prompt`, or terminal).
+#[inline]
+fn buftype_has_no_filename(bt: &[u8], has_terminal: bool) -> bool {
+    has_terminal
+        || matches!(bt.first(), Some(b'a' | b'p'))
+        || (bt.first() == Some(&b'n') && bt.get(2) == Some(&b'f'))
+}
+
+/// Pure Safe Rust `'buftype'` predicate for buffers that cannot be read from a file.
+#[inline]
+fn buftype_has_no_fileread(bt: &[u8]) -> bool {
+    matches!(bt.first(), Some(b't' | b'q' | b'p'))
+        || (bt.first() == Some(&b'n') && bt.get(2) == Some(&b'f'))
+}
+
+/// Pure Safe Rust `'buftype'` predicate for buffers that cannot be written.
+#[inline]
+fn buftype_is_dontwrite(bt: &[u8], has_terminal: bool) -> bool {
+    has_terminal || matches!(bt.first(), Some(b'n' | b'p'))
+}
+
 unsafe fn buf_valid(buffer: *mut c_void) -> bool {
-    let Some(buf) = BufHandle::from_raw(buffer) else {
+    let Some(target) = BufHandle::from_raw(buffer) else {
         return false;
     };
-    // SAFETY: `buf` is non-null; `buf_valid_ref` walks the live buffer list on the main thread.
-    unsafe { buf_valid_ref(buf) }
+    // SAFETY: `*super::LAST_BUFFER` is the live tail of the buffer list on the main thread.
+    let last = unsafe { reovim_base::typed_refs::LiveBuffer::from_raw(*super::LAST_BUFFER) };
+    buf_valid_in_list(target, last)
 }
 export!(reovim_buf_valid,buf_valid,(buffer:*mut c_void)->bool);
 unsafe fn bufref_valid(reference: *mut BufferRef) -> bool {
     // SAFETY: Caller passes a valid `BufferRef` pointer on the main thread.
     unsafe {
-        (*reference).free_count == *crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_free_count()
-            || (buf_valid((*reference).buffer)
-                && (*reference).number
-                    == load::<i32>((*reference).buffer, crate::value::window::BUF_NUMBER))
+        if (*reference).free_count
+            == *crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_free_count()
+        {
+            return true;
+        }
+        buf_valid((*reference).buffer)
+            && reovim_base::typed_refs::LiveBuffer::from_raw((*reference).buffer)
+                .is_some_and(|b| b.number() == (*reference).number)
     }
 }
 export!(reovim_bufref_valid,bufref_valid,(reference:*mut BufferRef)->bool);
@@ -269,22 +301,25 @@ export!(reovim_buflist_getfpos,buflist_getfpos,()->());
 unsafe fn buf_hide(buffer: *mut c_void) -> bool {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
-        match *load::<*mut u8>(buffer, crate::value::window::BUFFER_HIDDEN) {
-            b'u' | b'w' | b'd' => false,
-            b'h' => true,
-            _ => *super::HIDDEN_OPTION != 0 || *super::COMMAND_FLAGS & super::HIDE_FLAG != 0,
-        }
+        let bh_first = *load::<*mut u8>(buffer, crate::value::window::BUFFER_HIDDEN);
+        should_hide_buffer(
+            bh_first,
+            *super::HIDDEN_OPTION != 0,
+            *super::COMMAND_FLAGS & super::HIDE_FLAG != 0,
+        )
     }
 }
 export!(reovim_buf_hide,buf_hide,(buffer:*mut c_void)->bool);
-unsafe fn calc_percentage(part: i64, whole: i64) -> i32 {
+fn calc_percentage(part: i64, whole: i64) -> i32 {
     (if part > 1_000_000 {
         part / (whole / 100)
     } else {
         part.wrapping_mul(100) / whole
     }) as i32
 }
-export!(reovim_calc_percentage,calc_percentage,(part:i64,whole:i64)->i32);
+pub fn reovim_calc_percentage(part: i64, whole: i64) -> i32 {
+    calc_percentage(part, whole)
+}
 unsafe fn buf_get_fname(buffer: *mut c_void) -> *const u8 {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
@@ -438,10 +473,13 @@ pub unsafe fn bt_nofilename(buffer: *mut c_void) -> bool {
             return false;
         }
         let kind = load::<*const u8>(buffer, super::BUFFER_BUFTYPE);
-        (*kind == b'n' && *kind.add(2) == b'f')
-            || *kind == b'a'
-            || !load::<*mut c_void>(buffer, crate::value::window::BUF_TERMINAL).is_null()
-            || *kind == b'p'
+        let bt = if kind.is_null() {
+            &[][..]
+        } else {
+            CStr::from_ptr(kind.cast()).to_bytes()
+        };
+        let has_terminal = !load::<*mut c_void>(buffer, crate::value::window::BUF_TERMINAL).is_null();
+        buftype_has_no_filename(bt, has_terminal)
     }
 }
 export!(reovim_bt_nofilename,bt_nofilename,(buffer:*mut c_void)->bool);
@@ -452,16 +490,29 @@ unsafe fn bt_nofileread(buffer: *mut c_void) -> bool {
             return false;
         }
         let kind = load::<*const u8>(buffer, super::BUFFER_BUFTYPE);
-        (*kind == b'n' && *kind.add(2) == b'f') || matches!(*kind, b't' | b'q' | b'p')
+        let bt = if kind.is_null() {
+            &[][..]
+        } else {
+            CStr::from_ptr(kind.cast()).to_bytes()
+        };
+        buftype_has_no_fileread(bt)
     }
 }
 export!(reovim_bt_nofileread,bt_nofileread,(buffer:*mut c_void)->bool);
 unsafe fn bt_dontwrite(buffer: *mut c_void) -> bool {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
-        !buffer.is_null()
-            && (matches!(*load::<*const u8>(buffer, super::BUFFER_BUFTYPE), b'n' | b'p')
-                || !load::<*mut c_void>(buffer, crate::value::window::BUF_TERMINAL).is_null())
+        if buffer.is_null() {
+            return false;
+        }
+        let kind = load::<*const u8>(buffer, super::BUFFER_BUFTYPE);
+        let bt = if kind.is_null() {
+            &[][..]
+        } else {
+            CStr::from_ptr(kind.cast()).to_bytes()
+        };
+        let has_terminal = !load::<*mut c_void>(buffer, crate::value::window::BUF_TERMINAL).is_null();
+        buftype_is_dontwrite(bt, has_terminal)
     }
 }
 export!(reovim_bt_dontwrite,bt_dontwrite,(buffer:*mut c_void)->bool);
@@ -1418,7 +1469,7 @@ unsafe fn get_rel_pos(window: *mut c_void, buffer: *mut u8, capacity: i32) -> i3
             .wrapping_sub(load(window, crate::value::window::WIN_BOTLINE))
             .wrapping_add(1);
         let (kind, percentage) =
-            RelativePosition::from_counts(above, below, |a, t| calc_percentage(a, t))
+            RelativePosition::from_counts(above, below, calc_percentage)
                 .to_kind_and_percent();
         super::host::format_relative_position(buffer, capacity as usize, kind, percentage)
     }
@@ -4130,5 +4181,44 @@ mod buffer_layout_tests {
             RelativePosition::from_counts(1, 1, pct),
             RelativePosition::Percent(50)
         );
+    }
+
+    #[test]
+    fn buftype_and_bufhidden_safe_predicates() {
+        use super::{
+            buftype_has_no_filename, buftype_has_no_fileread, buftype_is_dontwrite,
+            calc_percentage, should_hide_buffer,
+        };
+
+        assert!(!should_hide_buffer(b'u', true, true));
+        assert!(!should_hide_buffer(b'w', true, true));
+        assert!(!should_hide_buffer(b'd', true, true));
+        assert!(should_hide_buffer(b'h', false, false));
+        assert!(should_hide_buffer(0, true, false));
+        assert!(should_hide_buffer(0, false, true));
+        assert!(!should_hide_buffer(0, false, false));
+
+        assert!(buftype_has_no_filename(b"nofile", false));
+        assert!(buftype_has_no_filename(b"acwrite", false));
+        assert!(buftype_has_no_filename(b"prompt", false));
+        assert!(buftype_has_no_filename(b"", true));
+        assert!(!buftype_has_no_filename(b"nowrite", false));
+        assert!(!buftype_has_no_filename(b"quickfix", false));
+
+        assert!(buftype_has_no_fileread(b"nofile"));
+        assert!(buftype_has_no_fileread(b"terminal"));
+        assert!(buftype_has_no_fileread(b"quickfix"));
+        assert!(buftype_has_no_fileread(b"prompt"));
+        assert!(!buftype_has_no_fileread(b"nowrite"));
+        assert!(!buftype_has_no_fileread(b""));
+
+        assert!(buftype_is_dontwrite(b"nofile", false));
+        assert!(buftype_is_dontwrite(b"nowrite", false));
+        assert!(buftype_is_dontwrite(b"prompt", false));
+        assert!(buftype_is_dontwrite(b"", true));
+        assert!(!buftype_is_dontwrite(b"acwrite", false));
+
+        assert_eq!(calc_percentage(50, 100), 50);
+        assert_eq!(calc_percentage(2_000_000, 4_000_000), 50);
     }
 }
