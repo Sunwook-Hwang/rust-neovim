@@ -496,7 +496,7 @@ pub mod upcall_exports {
     cmp_e!(reovim_upcall_feat_cmp_uc_validate_name, (name: *mut u8) -> *mut u8, cou::reovim_uc_validate_name(name));
     cmp_e!(reovim_upcall_feat_cmp_parse_addr_type_arg, (value: *mut u8, length: i32, address: *mut i32) -> i32, crate::completion::attributes::reovim_parse_addr_type_arg(value, length, address));
     cmp_e!(reovim_upcall_feat_cmp_commands_array, (buffer: *mut c_void, arena: *mut c_void) -> crate::script::api_object::ApiDict, crate::completion::metadata::reovim_commands_array(buffer, arena));
-    cmp_e!(reovim_upcall_feat_cmp_ucmds_ptr, () -> *mut crate::garray::GArray, &raw mut couc::ucmds);
+    cmp_e!(reovim_upcall_feat_cmp_ucmds_ptr, () -> *mut crate::garray::GArray, couc::ucmds.get());
 }
 
 #[unsafe(export_name = "reovim_upcall_l2_fold_method_expr")]

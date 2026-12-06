@@ -1,6 +1,7 @@
 //! Redraw scheduling traverses native windows without C forwarding between Rust kernels.
 use core::ffi::c_void;
 use core::ptr;
+use reovim_base::SyncCell;
 unsafe fn fold_info_direct(win: *mut c_void, line: i32) -> FoldInfo {
     let info = unsafe { crate::fold::reovim_fold_info(win, line) };
     FoldInfo {
@@ -2481,7 +2482,7 @@ pub(crate) struct RenderPlan {
     pub(crate) conceal_lines: bool,
 }
 
-static mut RENDER_PLAN: RenderPlan = RenderPlan::ANY;
+static RENDER_PLAN: SyncCell<RenderPlan> = SyncCell::new(RenderPlan::ANY);
 
 impl RenderPlan {
     const ANY: Self = Self {
@@ -2494,7 +2495,7 @@ impl RenderPlan {
     /// The kinds that may have marks in `win`'s buffer; all of them outside a planned update.
     pub(crate) unsafe fn of(win: *mut c_void) -> Self {
         // SAFETY: main-thread-only static, read by value.
-        let plan = unsafe { (&raw const RENDER_PLAN).read() };
+        let plan = unsafe { RENDER_PLAN.get().cast_const().read() };
         if plan.win == win && !win.is_null() {
             plan
         } else {
@@ -2521,13 +2522,13 @@ impl RenderPlan {
                     conceal_lines: meta(4) || crate::decoration::has_active_conceal_line_provider(),
                 }
             };
-            (&raw mut RENDER_PLAN).write(plan);
+            RENDER_PLAN.get().write(plan);
         }
     }
 
     pub(crate) unsafe fn end() {
         // SAFETY: main-thread-only static.
-        unsafe { (&raw mut RENDER_PLAN).write(Self::ANY) }
+        unsafe { RENDER_PLAN.get().write(Self::ANY) }
     }
 }
 /// # Safety

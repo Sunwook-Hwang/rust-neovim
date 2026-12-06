@@ -42,7 +42,7 @@ pub(super) const BUFFER_NAME: usize = 176;
 const DISPLAY_HIGHLIGHT: i32 = 5;
 #[inline(always)]
 pub(super) fn host_names() -> *mut Map {
-    &raw mut retired::SIGN_MAP
+    retired::SIGN_MAP.get()
 }
 #[inline(always)]
 pub(super) fn host_namespaces() -> *mut Map {
@@ -62,11 +62,11 @@ pub(super) fn host_error_texts() -> *const *const u8 {
 }
 #[inline(always)]
 pub(super) fn host_number_scratch() -> *mut u8 {
-    (&raw mut retired::NUMBER_SCRATCH).cast()
+    retired::NUMBER_SCRATCH.get().cast()
 }
 #[inline(always)]
 pub(super) fn host_namespace_ids() -> *mut NativeVec<i64> {
-    &raw mut retired::SIGN_NS
+    retired::SIGN_NS.get()
 }
 #[inline(always)]
 pub(super) fn host_create_namespace() -> unsafe extern "C" fn(ApiString) -> i64 {
@@ -96,7 +96,7 @@ pub(super) fn host_fold_open() -> unsafe extern "C" fn() {
 }
 #[inline(always)]
 pub(super) fn host_expand_state() -> *mut i32 {
-    &raw mut retired::EXPAND_WHAT
+    retired::EXPAND_WHAT.get()
 }
 #[inline(always)]
 pub(super) fn host_expand_offsets() -> [usize; 2] {

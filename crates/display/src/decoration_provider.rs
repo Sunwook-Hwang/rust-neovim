@@ -10,6 +10,7 @@ pub(crate) use crate::script::{Object, ScriptFn};
 pub use crate::startup::globals_retired::curbuf_splice_pending;
 use core::cell::{Cell, RefCell};
 use core::ffi::c_void;
+use reovim_base::SyncCell;
 use std::collections::BTreeMap;
 
 struct NativeOnWinEntry {
@@ -257,16 +258,16 @@ pub use crate::value::abi_types::SyncWrap;
 pub use crate::startup::globals_retired::curbuf;
 
 /// `static kvec_t(DecorProvider) decor_providers = KV_INITIAL_VALUE;`
-pub(crate) static mut DECOR_PROVIDERS: ProviderVec = ProviderVec {
+pub(crate) static DECOR_PROVIDERS: SyncCell<ProviderVec> = SyncCell::new(ProviderVec {
     size: 0,
     capacity: 0,
     items: core::ptr::null_mut(),
-};
+});
 
 /// `&kv_a(decor_providers, index)` of the retired `reovim_provider_reserve`.
 pub(crate) unsafe extern "C" fn reovim_provider_reserve(index: usize) -> *mut Provider {
     unsafe {
-        let v = &raw mut DECOR_PROVIDERS;
+        let v = DECOR_PROVIDERS.get();
         if (*v).capacity <= index {
             (*v).size = index + 1;
             // kv_roundup32

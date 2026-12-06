@@ -14,6 +14,7 @@ use core::{
     ffi::{CStr, c_void},
     mem, ptr,
 };
+use reovim_base::SyncCell;
 const NIL: Object = Object {
     kind: 0,
     data: ApiData { integer: 0 },
@@ -648,11 +649,7 @@ unsafe fn write_char(v: *mut NativeVec<u8>, c: u8, error: bool) {
 }
 unsafe fn write(message: String, error: bool, writeln: bool) {
     unsafe {
-        let v = if error {
-            (&raw mut ERRORS)
-        } else {
-            (&raw mut OUTPUT)
-        };
+        let v = if error { ERRORS.get() } else { OUTPUT.get() };
         *crate::api::vim::vim_hf::no_wait_return() += 1;
         let mut i = 0u32;
         while (i as usize) < message.size {
@@ -707,16 +704,16 @@ unsafe fn notify(msg: String, level: i64, opts: Dict, a: *mut Arena, e: *mut Err
     }
 }
 /// Retired `api/deprecated.c` `static StringBuilder reovim_deprecated_output,reovim_deprecated_errors`.
-static mut OUTPUT: NativeVec<u8> = NativeVec {
+static OUTPUT: SyncCell<NativeVec<u8>> = SyncCell::new(NativeVec {
     size: 0,
     capacity: 0,
     items: ptr::null_mut(),
-};
-static mut ERRORS: NativeVec<u8> = NativeVec {
+});
+static ERRORS: SyncCell<NativeVec<u8>> = SyncCell::new(NativeVec {
     size: 0,
     capacity: 0,
     items: ptr::null_mut(),
-};
+});
 /// `MT_FLAG_DECOR_HL` (`marktree.h`: `((uint16_t)1) << 8`).
 const MT_FLAG_DECOR_HL: u16 = 1 << 8;
 // Retired `api/deprecated.c` entry points: exact C names and ABI, calling the Rust kernels

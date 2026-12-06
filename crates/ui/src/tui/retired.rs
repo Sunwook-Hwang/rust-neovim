@@ -26,6 +26,7 @@ use core::{
     mem::{MaybeUninit, offset_of, size_of},
     ptr,
 };
+use reovim_base::SyncCell;
 use std::sync::OnceLock;
 
 const OUTBUF_SIZE: usize = 0xffff;
@@ -244,10 +245,10 @@ pub static REOVIM_TINPUT_LAYOUT: TInputLayout = TInputLayout {
     ttm_opt: P_TTM,
 };
 
-static mut TUI_URLS: MaybeUninit<Set> = MaybeUninit::zeroed();
+static TUI_URLS: SyncCell<MaybeUninit<Set>> = SyncCell::new(MaybeUninit::zeroed());
 
 pub(super) fn urls() -> *mut Set {
-    (&raw mut TUI_URLS).cast()
+    TUI_URLS.get().cast()
 }
 
 pub(super) unsafe fn read_erase(input: Tui) -> i32 {

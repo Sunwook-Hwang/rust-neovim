@@ -10,7 +10,7 @@ use crate::upcalls_l6_ui::{
 use crate::value::{Value, mbyte::Position};
 #[inline]
 fn ccline() -> *mut c_void {
-    (&raw mut ex_getln_retired::CCLINE).cast()
+    ex_getln_retired::CCLINE.get().cast()
 }
 macro_rules! internal_boundary {
     ($name:ident,($($arg:ident:$typ:ty),*)->$ret:ty,$body:block)=>{
@@ -68,9 +68,9 @@ internal_boundary!(reovim_cmdline_overstrike,()->bool, {command_load::<i32>(ccli
 internal_boundary!(reovim_cmdline_init,()->(), {ptr::write_bytes(ccline().cast::<u8>(),0,crate::options::CMDLINE_STRUCTURE_SIZE)});
 internal_boundary!(reovim_get_cmdline_firstc,()->i32, {command_load(ccline(),5)});
 internal_boundary!(reovim_get_cmdline_info,()->*mut c_void, {ccline()});
-internal_boundary!(reovim_get_cmdline_last_prompt_id,()->u32, {ex_getln_retired::LAST_PROMPT_ID});
-internal_boundary!(reovim_cmdpreview_get_bufnr,()->i32, {ex_getln_retired::CMDPREVIEW_BUFNR});
-internal_boundary!(reovim_cmdpreview_get_ns,()->i32, {ex_getln_retired::CMDPREVIEW_NS});
+internal_boundary!(reovim_get_cmdline_last_prompt_id,()->u32, {*ex_getln_retired::LAST_PROMPT_ID.get()});
+internal_boundary!(reovim_cmdpreview_get_bufnr,()->i32, {*ex_getln_retired::CMDPREVIEW_BUFNR.get()});
+internal_boundary!(reovim_cmdpreview_get_ns,()->i32, {*ex_getln_retired::CMDPREVIEW_NS.get()});
 internal_boundary!(reovim_get_text_locked_msg,()->*const u8, {if *crate::options::host::cmdline_window_type()!=0 {(&raw const globals_retired::e_cmdwin).cast()} else {(&raw const globals_retired::e_textlock).cast()}});
 internal_boundary!(reovim_text_locked_msg,()->(), {crate::options::retired::error_message(crate::options::retired::translate(reovim_get_text_locked_msg()))});
 internal_boundary!(reovim_is_in_cmdwin,()->bool, {*crate::options::host::cmdline_window_type()!=0 && reovim_get_cmdline_type()==0});

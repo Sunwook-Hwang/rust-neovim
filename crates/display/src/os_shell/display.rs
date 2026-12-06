@@ -11,6 +11,7 @@ use crate::{
     value::mbyte::retired::utf8len_tab_zero,
 };
 use core::{ffi::c_void, ptr};
+use reovim_base::SyncCell;
 
 const STDOUT_FILENO: i32 = 1;
 const STDERR_FILENO: i32 = 2;
@@ -37,43 +38,45 @@ unsafe fn utfc_ptr2len_len(p: *const u8, size: i32) -> i32 {
 }
 const THRESHOLD: usize = 10 * 1024;
 const CHUNK: usize = THRESHOLD / 2;
-static mut STARTED: u64 = 0;
-static mut RECEIVED: usize = 0;
-static mut VISIT: usize = 0;
-static mut SAVED: [u8; CHUNK] = [0; CHUNK];
-static mut SAVED_LEN: usize = 0;
+static STARTED: SyncCell<u64> = SyncCell::new(0);
+static RECEIVED: SyncCell<usize> = SyncCell::new(0);
+static VISIT: SyncCell<usize> = SyncCell::new(0);
+static SAVED: SyncCell<[u8; CHUNK]> = SyncCell::new([0; CHUNK]);
+static SAVED_LEN: SyncCell<usize> = SyncCell::new(0);
 
 pub(super) unsafe extern "C" fn reovim_out_data_decide_throttle(size: usize) -> bool {
     unsafe {
         if size == 0 {
-            let prev = VISIT != 0;
-            STARTED = 0;
-            RECEIVED = 0;
-            VISIT = 0;
+            let prev = *VISIT.get() != 0;
+            *STARTED.get() = 0;
+            *RECEIVED.get() = 0;
+            *VISIT.get() = 0;
             return prev;
         }
-        RECEIVED = RECEIVED.wrapping_add(size);
-        if RECEIVED < THRESHOLD || (STARTED == 0 && RECEIVED < size.wrapping_add(1000)) {
+        *RECEIVED.get() = (*RECEIVED.get()).wrapping_add(size);
+        if *RECEIVED.get() < THRESHOLD
+            || (*STARTED.get() == 0 && *RECEIVED.get() < size.wrapping_add(1000))
+        {
             return false;
         }
-        if VISIT == 0 {
-            STARTED = reovim_os_hrtime();
+        if *VISIT.get() == 0 {
+            *STARTED.get() = reovim_os_hrtime();
         } else {
-            let since = reovim_os_hrtime().wrapping_sub(STARTED);
-            if since < (VISIT as u64).wrapping_mul(100_000_000) {
+            let since = reovim_os_hrtime().wrapping_sub(*STARTED.get());
+            if since < (*VISIT.get() as u64).wrapping_mul(100_000_000) {
                 return true;
             }
             if since > 3_000_000_000 {
-                RECEIVED = 0;
-                VISIT = 0;
+                *RECEIVED.get() = 0;
+                *VISIT.get() = 0;
                 return false;
             }
         }
-        VISIT = VISIT.wrapping_add(1);
+        *VISIT.get() = (*VISIT.get()).wrapping_add(1);
         let mut pulse = *b"   \0";
-        let tick = VISIT % 4;
+        let tick = *VISIT.get() % 4;
         pulse[..tick].fill(b'.');
-        if VISIT == 1 {
+        if *VISIT.get() == 1 {
             message::reovim_msg_puts(c"...\n".as_ptr().cast());
         }
         message::reovim_msg_putchar(13);
@@ -85,22 +88,22 @@ pub(super) unsafe extern "C" fn reovim_out_data_decide_throttle(size: usize) -> 
 }
 pub(super) unsafe extern "C" fn reovim_out_data_ring(data: *const u8, size: usize) {
     unsafe {
-        let saved = (&raw mut SAVED).cast::<u8>();
+        let saved = SAVED.get().cast::<u8>();
         if data.is_null() {
             if size == 0 {
-                SAVED_LEN = 0;
+                *SAVED_LEN.get() = 0;
             } else {
                 debug_assert_eq!(size, usize::MAX);
-                reovim_out_data_append_to_screen(saved, &raw mut SAVED_LEN, STDOUT_FILENO, true);
+                reovim_out_data_append_to_screen(saved, SAVED_LEN.get(), STDOUT_FILENO, true);
             }
         } else if size >= CHUNK {
             ptr::copy_nonoverlapping(data.add(size - CHUNK), saved, CHUNK);
-            SAVED_LEN = CHUNK;
+            *SAVED_LEN.get() = CHUNK;
         } else if size != 0 {
-            let keep = SAVED_LEN.min(CHUNK - size);
-            ptr::copy(saved.add(SAVED_LEN - keep), saved, keep);
+            let keep = (*SAVED_LEN.get()).min(CHUNK - size);
+            ptr::copy(saved.add(*SAVED_LEN.get() - keep), saved, keep);
             ptr::copy_nonoverlapping(data, saved.add(keep), size);
-            SAVED_LEN = keep + size;
+            *SAVED_LEN.get() = keep + size;
         }
     }
 }

@@ -11,6 +11,7 @@ pub use crate::value::abi_types::{
 use crate::value::mbyte::Position;
 use core::ffi::{CStr, c_void};
 use core::ptr;
+use reovim_base::SyncCell;
 pub const WINDOW_CURSOR: usize = 136;
 pub(crate) const INITIAL_LENGTH: i32 = 265;
 pub(crate) const MAX_MAPPING: i32 = 50;
@@ -517,12 +518,13 @@ export!(reovim_CancelRedo,()->(),h,{
 /// Innermost save taken while the live redo buffers stayed untouched. Saving is O(1): the
 /// snapshot is the live state itself, and `unshare_redo` copies it only before a write. Pending
 /// saves form a list through their own `old.current` field, which is unused until unshared.
-static mut SHARED_TOP: *mut SavedRedo = ptr::null_mut();
+static SHARED_TOP: SyncCell<*mut SavedRedo> = SyncCell::new(ptr::null_mut());
 #[inline(always)]
 unsafe fn unshare_redo_if(buffer: *mut Buffer) {
     // SAFETY: reads the pending-save pointer and compares addresses before unsharing.
     unsafe {
-        if !SHARED_TOP.is_null() && (buffer == buffer_hf::redo() || buffer == buffer_hf::old_redo())
+        if !(*SHARED_TOP.get()).is_null()
+            && (buffer == buffer_hf::redo() || buffer == buffer_hf::old_redo())
         {
             unshare_redo();
         }
@@ -532,7 +534,7 @@ unsafe fn unshare_redo_if(buffer: *mut Buffer) {
 unsafe fn unshare_redo_pending() {
     // SAFETY: reads the pending-save pointer before unsharing.
     unsafe {
-        if !SHARED_TOP.is_null() {
+        if !(*SHARED_TOP.get()).is_null() {
             unshare_redo();
         }
     }
@@ -543,8 +545,8 @@ unsafe fn unshare_redo() {
     // SAFETY: single-threaded editor state; the list is detached before the nested `append`
     // below can re-enter, and each slot is a live stack slot awaiting its LIFO restore.
     unsafe {
-        let (mut top, mut outer) = (SHARED_TOP, ptr::null_mut::<SavedRedo>());
-        SHARED_TOP = ptr::null_mut();
+        let (mut top, mut outer) = (*SHARED_TOP.get(), ptr::null_mut::<SavedRedo>());
+        *SHARED_TOP.get() = ptr::null_mut();
         while !top.is_null() {
             let next = (*top).old.current.cast::<SavedRedo>();
             (*top).old.current = outer.cast();
@@ -567,10 +569,10 @@ unsafe fn unshare_redo() {
     }
 }
 export!(reovim_saveRedobuff,(saved:*mut SavedRedo)->(),_h,{
-    (*saved).old.current=SHARED_TOP.cast();SHARED_TOP=saved;
+    (*saved).old.current=(*SHARED_TOP.get()).cast();*SHARED_TOP.get()=saved;
 });
 export!(reovim_restoreRedobuff,(saved:*mut SavedRedo)->(),h,{
-    if saved==SHARED_TOP { SHARED_TOP=(*saved).old.current.cast(); return; }
+    if saved==*SHARED_TOP.get() { *SHARED_TOP.get()=(*saved).old.current.cast(); return; }
     free(buffer_hf::redo());*buffer_hf::redo()=(*saved).redo;free(buffer_hf::old_redo());*buffer_hf::old_redo()=(*saved).old;
 });
 export!(reovim_AppendToRedobuff,(text:*const u8)->(),h,{if !*buffer_hf::blocked_redo() { append(buffer_hf::redo(),text,-1); }});

@@ -15,6 +15,7 @@ use core::{
     ffi::{c_char, c_void},
     ptr,
 };
+use reovim_base::SyncCell;
 
 // Declarations mirror the C prototypes; other modules spell some of the same symbols with
 // other pointee types.
@@ -23,8 +24,8 @@ use core::{
 const DEFAULT_GRID_HANDLE: i32 = 1;
 
 // File-scope state of the retired file.
-pub(crate) static mut linebuf_size: usize = 0;
-static mut glyph_cache: Set = Set {
+pub(crate) static linebuf_size: SyncCell<usize> = SyncCell::new(0);
+static glyph_cache: SyncCell<Set> = SyncCell::new(Set {
     hash: MapHash {
         buckets: 0,
         size: 0,
@@ -35,18 +36,18 @@ static mut glyph_cache: Set = Set {
         hash: ptr::null_mut(),
     },
     keys: ptr::null_mut(),
-};
-pub(crate) static mut grid_line_grid: *mut Grid = ptr::null_mut();
-pub(crate) static mut grid_line_row: i32 = -1;
-pub(crate) static mut grid_line_coloff: i32 = 0;
-pub(crate) static mut grid_line_maxcol: i32 = 0;
-pub(crate) static mut grid_line_first: i32 = i32::MAX;
-pub(crate) static mut grid_line_last: i32 = 0;
-pub(crate) static mut grid_line_clear_to: i32 = 0;
-pub(crate) static mut grid_line_bg_attr: i32 = 0;
-pub(crate) static mut grid_line_clear_attr: i32 = 0;
-pub(crate) static mut grid_line_flags: i32 = 0;
-pub(crate) static mut reovim_grid_last_handle: i32 = DEFAULT_GRID_HANDLE;
+});
+pub(crate) static grid_line_grid: SyncCell<*mut Grid> = SyncCell::new(ptr::null_mut());
+pub(crate) static grid_line_row: SyncCell<i32> = SyncCell::new(-1);
+pub(crate) static grid_line_coloff: SyncCell<i32> = SyncCell::new(0);
+pub(crate) static grid_line_maxcol: SyncCell<i32> = SyncCell::new(0);
+pub(crate) static grid_line_first: SyncCell<i32> = SyncCell::new(i32::MAX);
+pub(crate) static grid_line_last: SyncCell<i32> = SyncCell::new(0);
+pub(crate) static grid_line_clear_to: SyncCell<i32> = SyncCell::new(0);
+pub(crate) static grid_line_bg_attr: SyncCell<i32> = SyncCell::new(0);
+pub(crate) static grid_line_clear_attr: SyncCell<i32> = SyncCell::new(0);
+pub(crate) static grid_line_flags: SyncCell<i32> = SyncCell::new(0);
+pub(crate) static reovim_grid_last_handle: SyncCell<i32> = SyncCell::new(DEFAULT_GRID_HANDLE);
 
 // `static` C callbacks of the retired file, ported one to one.
 pub(super) unsafe extern "C" fn reovim_grid_glyph_insert(buf: *const u8, len: usize) -> u32 {
@@ -57,22 +58,22 @@ pub(super) unsafe extern "C" fn reovim_grid_glyph_insert(buf: *const u8, len: us
         size: len,
     };
     // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { crate::maps::reovim_mh_put_glyph(&raw mut glyph_cache, key, &mut status) }
+    unsafe { crate::maps::reovim_mh_put_glyph(glyph_cache.get(), key, &mut status) }
 }
 pub(super) unsafe extern "C" fn reovim_grid_glyph_at(idx: u32) -> *const u8 {
     unsafe {
-        debug_assert!(idx < glyph_cache.hash.keys);
-        glyph_cache.keys.add(idx as usize)
+        debug_assert!(idx < (*glyph_cache.get()).hash.keys);
+        (*glyph_cache.get()).keys.add(idx as usize)
     }
 }
 pub(super) unsafe extern "C" fn reovim_grid_glyph_count() -> usize {
-    unsafe { glyph_cache.hash.keys as usize }
+    unsafe { (*glyph_cache.get()).hash.keys as usize }
 }
 pub(super) unsafe extern "C" fn reovim_grid_glyph_destroy() {
-    unsafe { crate::maps::reovim_set_destroy(&raw mut glyph_cache) }
+    unsafe { crate::maps::reovim_set_destroy(glyph_cache.get()) }
 }
 pub(super) unsafe extern "C" fn reovim_grid_glyph_clear() {
-    unsafe { crate::maps::reovim_mh_clear(&raw mut glyph_cache.hash) }
+    unsafe { crate::maps::reovim_mh_clear(&raw mut (*glyph_cache.get()).hash) }
 }
 
 // C entry points of the retired file.

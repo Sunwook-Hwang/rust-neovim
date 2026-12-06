@@ -18,6 +18,7 @@ use super::{
 use crate::decoration::{NativeVec, VirtChunk, VirtData, VirtText};
 use crate::startup::globals_retired as globals;
 use core::{ffi::c_void, ptr};
+use reovim_base::SyncCell;
 
 pub(super) use crate::terminal::retired::c_terminal_suspended as terminal_suspended;
 use crate::ui::retired::ui_call_win_extmark;
@@ -26,27 +27,27 @@ pub(super) use crate::version::retired::{intro_message, may_show_intro};
 
 // File-scope state of the retired file.
 /// `static bool redraw_popupmenu = false;`
-pub(crate) static mut redraw_popupmenu: bool = false;
+pub(crate) static redraw_popupmenu: SyncCell<bool> = SyncCell::new(false);
 /// `static bool msg_grid_invalid = false;`
-pub(crate) static mut msg_grid_invalid: bool = false;
+pub(crate) static msg_grid_invalid: SyncCell<bool> = SyncCell::new(false);
 /// `static bool resizing_autocmd = false;`
-pub(crate) static mut resizing_autocmd: bool = false;
+pub(crate) static resizing_autocmd: SyncCell<bool> = SyncCell::new(false);
 /// `static bool conceal_cursor_used = false;`
-pub(crate) static mut conceal_cursor_used: bool = false;
+pub(crate) static conceal_cursor_used: SyncCell<bool> = SyncCell::new(false);
 /// `static bool reovim_screen_allocating_grid;`
-pub(crate) static mut ALLOCATING_GRID: bool = false;
+pub(crate) static ALLOCATING_GRID: SyncCell<bool> = SyncCell::new(false);
 /// `static bool reovim_screen_may_intro = true;`
-pub(crate) static mut MAY_INTRO: bool = true;
+pub(crate) static MAY_INTRO: SyncCell<bool> = SyncCell::new(true);
 /// `static bool reovim_screen_recursive_update;`
-pub(crate) static mut RECURSIVE_UPDATE: bool = false;
+pub(crate) static RECURSIVE_UPDATE: SyncCell<bool> = SyncCell::new(false);
 /// `static VirtTextChunk reovim_screen_suspended_chunk = { .text = "[Process suspended]", .hl_id = -1 };`
-static mut SUSPENDED_CHUNK: VirtChunk = VirtChunk {
+static SUSPENDED_CHUNK: SyncCell<VirtChunk> = SyncCell::new(VirtChunk {
     text: c"[Process suspended]".as_ptr().cast_mut().cast(),
     highlight: -1,
-};
+});
 /// `static DecorVirtText reovim_screen_suspended_text = { .priority = DECOR_PRIORITY_BASE,
 ///   .pos = kVPosWinCol, .data.virt_text = { .items = &reovim_screen_suspended_chunk, .size = 1 } };`
-pub(crate) static mut SUSPENDED_TEXT: VirtText = VirtText {
+pub(crate) static SUSPENDED_TEXT: SyncCell<VirtText> = SyncCell::new(VirtText {
     flags: 0,
     // kHlModeUnknown
     hl_mode: 0,
@@ -60,11 +61,11 @@ pub(crate) static mut SUSPENDED_TEXT: VirtText = VirtText {
         text: NativeVec {
             size: 1,
             capacity: 0,
-            items: &raw mut SUSPENDED_CHUNK,
+            items: SUSPENDED_CHUNK.get(),
         },
     },
     next: ptr::null_mut(),
-};
+});
 
 // `static` C callbacks of the retired file, ported one to one.
 /// `win_hl_attr(wp, hl)`: `((wp->w_ns_hl_attr && ns_hl_fast < 0) ? wp->w_ns_hl_attr

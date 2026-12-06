@@ -75,7 +75,8 @@ unsafe fn tui_cursor_decode_shape(name: *const u8) -> i32 {
 unsafe fn decode_cursor_entry(args: ApiDict) -> Entry {
     unsafe {
         let mut r = ptr::read(
-            (&raw mut crate::cursor::shape_retired::shape_table)
+            crate::cursor::shape_retired::shape_table
+                .get()
                 .cast::<crate::cursor::shape::Entry>(),
         );
         for i in 0..args.size {

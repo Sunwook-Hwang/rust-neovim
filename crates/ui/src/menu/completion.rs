@@ -54,16 +54,16 @@ pub(crate) unsafe fn reovim_set_context_in_menu_cmd(
             p = p.add(1);
         }
         let names = !((*command == b't' && *command.add(1) == b'e') || *command == b'p');
-        retired::expand_emenu = i32::from(*command == b'e');
+        *retired::expand_emenu.get() = i32::from(*command == b'e');
         if names && white(*p) {
             return ptr::null_mut();
         }
         if *p == 0 {
             let mut unmenu = false;
-            retired::expand_modes =
+            *retired::expand_modes.get() =
                 super::reovim_get_menu_cmd_modes(command, force, ptr::null_mut(), &mut unmenu);
             if !unmenu {
-                retired::expand_modes = 127;
+                *retired::expand_modes.get() = 127;
             }
             let mut menu =
                 *(&raw const crate::startup::globals_retired::root_menu).cast::<*mut Menu>();
@@ -88,7 +88,7 @@ pub(crate) unsafe fn reovim_set_context_in_menu_cmd(
                         (*menu).english_displayed,
                     ) {
                         if (*p != 0 && (*menu).children.is_null())
-                            || (*menu).modes & retired::expand_modes == 0
+                            || (*menu).modes & *retired::expand_modes.get() == 0
                         {
                             reovim_base::allocation::ops::free(path.cast());
                             return ptr::null_mut();
@@ -111,7 +111,7 @@ pub(crate) unsafe fn reovim_set_context_in_menu_cmd(
                 retired::EXPAND_MENUS
             };
             *pattern = after_dot;
-            retired::expand_menu = menu;
+            *retired::expand_menu.get() = menu;
         } else {
             *context = 0;
         }
@@ -129,7 +129,7 @@ pub(crate) unsafe fn reovim_get_menu_completion(
 ) -> *mut u8 {
     unsafe {
         if index == 0 {
-            (*cursor).menu = retired::expand_menu;
+            (*cursor).menu = *retired::expand_menu.get();
             (*cursor).advance = false;
         }
         let mut menu = (*cursor).menu;
@@ -141,7 +141,8 @@ pub(crate) unsafe fn reovim_get_menu_completion(
                     || (*menu).children.is_null()
             } else {
                 super::reovim_menu_is_hidden(displayed)
-                    || (retired::expand_emenu != 0 && super::reovim_menu_is_separator(displayed))
+                    || (*retired::expand_emenu.get() != 0
+                        && super::reovim_menu_is_separator(displayed))
                     || *displayed.add(crate::options::bytes(displayed).len() - 1) == b'.'
             };
             if !skip {
@@ -154,7 +155,7 @@ pub(crate) unsafe fn reovim_get_menu_completion(
             return ptr::null_mut();
         }
         let mut text = c"".as_ptr().cast_mut().cast::<u8>();
-        if (*menu).modes & retired::expand_modes != 0 {
+        if (*menu).modes & *retired::expand_modes.get() != 0 {
             text = if (*cursor).advance {
                 (*menu).english_displayed
             } else {

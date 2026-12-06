@@ -11,7 +11,7 @@ use core::{ffi::CStr, mem::offset_of, ptr};
 
 use crate::ffi::libc_ext::{fclose, fprintf, qsort};
 unsafe fn message(time: u64) -> *const u8 {
-    unsafe { reovim_profile_msg(time, (&raw mut message_buffer).cast(), 50) }
+    unsafe { reovim_profile_msg(time, message_buffer.get().cast(), 50) }
 }
 /// # Safety
 /// File and Native timing pointers are live for report emission.
@@ -251,12 +251,12 @@ pub unsafe extern "C" fn reovim_profile_report_scripts(file: *mut c_void) {
 /// Native filename and report callbacks preserve the profile stream ownership.
 pub unsafe extern "C" fn reovim_profile_dump() {
     unsafe {
-        if profile_fname.is_null() {
+        if (*profile_fname.get()).is_null() {
             return;
         }
-        let file = os_fopen(profile_fname, c"w".as_ptr().cast());
+        let file = os_fopen(*profile_fname.get(), c"w".as_ptr().cast());
         if file.is_null() {
-            reovim_profile_not_open(profile_fname);
+            reovim_profile_not_open(*profile_fname.get());
         } else {
             reovim_profile_report_scripts(file);
             reovim_profile_report_functions(file);
@@ -273,10 +273,10 @@ pub unsafe extern "C" fn reovim_profile_command(command: *mut ExCommand, pause: 
         let length = end.offset_from(arg) as usize;
         let tail = crate::text::reovim_text_skipwhite(end);
         if length == 5 && core::slice::from_raw_parts(arg, 5) == b"start" && *tail != 0 {
-            xfree(profile_fname.cast());
-            profile_fname = expand_env_save_opt(tail, true);
+            xfree((*profile_fname.get()).cast());
+            *profile_fname.get() = expand_env_save_opt(tail, true);
             (*(&raw mut crate::startup::globals_retired::do_profiling).cast::<i32>()) = 1;
-            reovim_profile_wait_time = 0;
+            *reovim_profile_wait_time.get() = 0;
             reovim_profile_set_flag(1);
         } else if (*(&raw mut crate::startup::globals_retired::do_profiling).cast::<i32>()) == 0 {
             reovim_profile_error(
@@ -305,7 +305,8 @@ pub unsafe extern "C" fn reovim_profile_command(command: *mut ExCommand, pause: 
                         == 2
                     {
                         *pause = os_hrtime().wrapping_sub(*pause);
-                        reovim_profile_wait_time = reovim_profile_wait_time.wrapping_add(*pause);
+                        *reovim_profile_wait_time.get() =
+                            (*reovim_profile_wait_time.get()).wrapping_add(*pause);
                     }
                     (*(&raw mut crate::startup::globals_retired::do_profiling).cast::<i32>()) = 1;
                 }

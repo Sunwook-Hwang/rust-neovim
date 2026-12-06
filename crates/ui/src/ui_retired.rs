@@ -23,6 +23,7 @@ use crate::decoration::{ApiArray, ApiData, ApiObject, ApiString};
 use crate::highlight::HlAttrs;
 use crate::maps::{Map, MapHash, Set};
 use core::{ffi::c_void, ptr};
+use reovim_base::SyncCell;
 
 /// `SHAPE_IDX_N` (`cursor_shape.h`), `DEFAULT_GRID_HANDLE` (`grid.h`).
 const SHAPE_IDX_N: i32 = 0;
@@ -69,18 +70,19 @@ use crate::api::ui::{
 };
 
 // File-scope state of retired `ui.c`.
-pub(super) static mut uis: [*mut RemoteUi; MAX_UI_COUNT] = [ptr::null_mut(); MAX_UI_COUNT];
-pub(super) static mut ui_ext: [bool; EXT_COUNT] = [false; EXT_COUNT];
-pub(super) static mut ui_count: usize = 0;
-pub(crate) static mut ui_mode_idx: i32 = SHAPE_IDX_N;
-pub(crate) static mut cursor_row: i32 = 0;
-pub(crate) static mut cursor_col: i32 = 0;
-pub(crate) static mut pending_cursor_update: bool = false;
-pub(crate) static mut busy: i32 = 0;
-pub(crate) static mut pending_mode_info_update: bool = false;
-pub(crate) static mut pending_mode_update: bool = false;
-pub(crate) static mut cursor_grid_handle: i32 = DEFAULT_GRID_HANDLE;
-pub(crate) static mut ui_event_cbs: Map = Map {
+pub(super) static uis: SyncCell<[*mut RemoteUi; MAX_UI_COUNT]> =
+    SyncCell::new([ptr::null_mut(); MAX_UI_COUNT]);
+pub(super) static ui_ext: SyncCell<[bool; EXT_COUNT]> = SyncCell::new([false; EXT_COUNT]);
+pub(super) static ui_count: SyncCell<usize> = SyncCell::new(0);
+pub(crate) static ui_mode_idx: SyncCell<i32> = SyncCell::new(SHAPE_IDX_N);
+pub(crate) static cursor_row: SyncCell<i32> = SyncCell::new(0);
+pub(crate) static cursor_col: SyncCell<i32> = SyncCell::new(0);
+pub(crate) static pending_cursor_update: SyncCell<bool> = SyncCell::new(false);
+pub(crate) static busy: SyncCell<i32> = SyncCell::new(0);
+pub(crate) static pending_mode_info_update: SyncCell<bool> = SyncCell::new(false);
+pub(crate) static pending_mode_update: SyncCell<bool> = SyncCell::new(false);
+pub(crate) static cursor_grid_handle: SyncCell<i32> = SyncCell::new(DEFAULT_GRID_HANDLE);
+pub(crate) static ui_event_cbs: SyncCell<Map> = SyncCell::new(Map {
     set: Set {
         hash: MapHash {
             buckets: 0,
@@ -94,32 +96,31 @@ pub(crate) static mut ui_event_cbs: Map = Map {
         keys: ptr::null_mut(),
     },
     values: ptr::null_mut(),
-};
+});
 /// Internalized UI capabilities (`bool ui_cb_ext[kUIExtCount]`, non-static in C).
-pub(crate) static mut ui_cb_ext: [bool; EXT_COUNT] = [false; EXT_COUNT];
+pub(crate) static ui_cb_ext: SyncCell<[bool; EXT_COUNT]> = SyncCell::new([false; EXT_COUNT]);
 
-pub(crate) static mut has_mouse: bool = false;
-pub(crate) static mut pending_has_mouse: i32 = -1;
-pub(crate) static mut pending_default_colors: bool = false;
-pub(crate) static mut reovim_flush_was_busy: bool = false;
-pub(crate) static mut reovim_flush_cursor_obscured: bool = false;
-pub(crate) static mut reovim_beep_count: i32 = 0;
-pub(crate) static mut reovim_beep_start: u64 = 0;
+pub(crate) static has_mouse: SyncCell<bool> = SyncCell::new(false);
+pub(crate) static pending_has_mouse: SyncCell<i32> = SyncCell::new(-1);
+pub(crate) static pending_default_colors: SyncCell<bool> = SyncCell::new(false);
+pub(crate) static reovim_flush_was_busy: SyncCell<bool> = SyncCell::new(false);
+pub(crate) static reovim_flush_cursor_obscured: SyncCell<bool> = SyncCell::new(false);
+pub(crate) static reovim_beep_count: SyncCell<i32> = SyncCell::new(0);
+pub(crate) static reovim_beep_start: SyncCell<u64> = SyncCell::new(0);
 #[allow(dead_code)]
-pub(crate) static mut uilog_seen: usize = 0;
+pub(crate) static uilog_seen: SyncCell<usize> = SyncCell::new(0);
 #[allow(dead_code)]
-pub(crate) static mut uilog_last_event: *const u8 = ptr::null();
+pub(crate) static uilog_last_event: SyncCell<*const u8> = SyncCell::new(ptr::null());
 
 // Static C callbacks of retired `ui.c`.
 pub(super) unsafe fn reovim_ui_callback_put(ns: u32) -> *mut *mut EventCallback {
     unsafe {
-        map_put_ref_uint32_t_ptr_t(&raw mut ui_event_cbs, ns, ptr::null_mut(), ptr::null_mut())
-            .cast()
+        map_put_ref_uint32_t_ptr_t(ui_event_cbs.get(), ns, ptr::null_mut(), ptr::null_mut()).cast()
     }
 }
 pub(super) unsafe fn reovim_ui_callback_get(ns: u32) -> *mut EventCallback {
     unsafe {
-        let slot = map_ref_uint32_t_ptr_t(&raw mut ui_event_cbs, ns, ptr::null_mut());
+        let slot = map_ref_uint32_t_ptr_t(ui_event_cbs.get(), ns, ptr::null_mut());
         if slot.is_null() {
             ptr::null_mut()
         } else {
@@ -129,7 +130,7 @@ pub(super) unsafe fn reovim_ui_callback_get(ns: u32) -> *mut EventCallback {
 }
 pub(super) unsafe fn reovim_ui_callback_delete(ns: u32) {
     unsafe {
-        map_del_uint32_t_ptr_t(&raw mut ui_event_cbs, ns, ptr::null_mut());
+        map_del_uint32_t_ptr_t(ui_event_cbs.get(), ns, ptr::null_mut());
     }
 }
 pub(super) unsafe fn reovim_ui_cursor_event(grid: i32, row: i32, column: i32) {
@@ -304,8 +305,8 @@ pub unsafe extern "C" fn ui_call_mode_info_set(enabled: bool, cursor_styles: Api
     unsafe {
         let mut any_call = false;
         let mut i = 0usize;
-        while i < ui_count {
-            let ui = uis[i];
+        while i < *ui_count.get() {
+            let ui = (*uis.get())[i];
             if true {
                 remote_ui_mode_info_set(ui.cast(), enabled, cursor_styles);
                 any_call = true;
@@ -322,8 +323,8 @@ pub unsafe extern "C" fn ui_call_update_menu() {
     unsafe {
         let mut any_call = false;
         let mut i = 0usize;
-        while i < ui_count {
-            let ui = uis[i];
+        while i < *ui_count.get() {
+            let ui = (*uis.get())[i];
             if true {
                 remote_ui_update_menu(ui.cast());
                 any_call = true;
@@ -340,8 +341,8 @@ pub unsafe extern "C" fn ui_call_busy_start() {
     unsafe {
         let mut any_call = false;
         let mut i = 0usize;
-        while i < ui_count {
-            let ui = uis[i];
+        while i < *ui_count.get() {
+            let ui = (*uis.get())[i];
             if true {
                 remote_ui_busy_start(ui.cast());
                 any_call = true;
@@ -358,8 +359,8 @@ pub unsafe extern "C" fn ui_call_busy_stop() {
     unsafe {
         let mut any_call = false;
         let mut i = 0usize;
-        while i < ui_count {
-            let ui = uis[i];
+        while i < *ui_count.get() {
+            let ui = (*uis.get())[i];
             if true {
                 remote_ui_busy_stop(ui.cast());
                 any_call = true;
@@ -376,8 +377,8 @@ pub unsafe extern "C" fn ui_call_mouse_on() {
     unsafe {
         let mut any_call = false;
         let mut i = 0usize;
-        while i < ui_count {
-            let ui = uis[i];
+        while i < *ui_count.get() {
+            let ui = (*uis.get())[i];
             if true {
                 remote_ui_mouse_on(ui.cast());
                 any_call = true;
@@ -394,8 +395,8 @@ pub unsafe extern "C" fn ui_call_mouse_off() {
     unsafe {
         let mut any_call = false;
         let mut i = 0usize;
-        while i < ui_count {
-            let ui = uis[i];
+        while i < *ui_count.get() {
+            let ui = (*uis.get())[i];
             if true {
                 remote_ui_mouse_off(ui.cast());
                 any_call = true;
@@ -412,8 +413,8 @@ pub unsafe extern "C" fn ui_call_mode_change(mode: ApiString, mode_idx: i64) {
     unsafe {
         let mut any_call = false;
         let mut i = 0usize;
-        while i < ui_count {
-            let ui = uis[i];
+        while i < *ui_count.get() {
+            let ui = (*uis.get())[i];
             if true {
                 remote_ui_mode_change(ui.cast(), mode, mode_idx);
                 any_call = true;
@@ -430,8 +431,8 @@ pub unsafe extern "C" fn ui_call_bell() {
     unsafe {
         let mut any_call = false;
         let mut i = 0usize;
-        while i < ui_count {
-            let ui = uis[i];
+        while i < *ui_count.get() {
+            let ui = (*uis.get())[i];
             if true {
                 remote_ui_bell(ui.cast());
                 any_call = true;
@@ -448,8 +449,8 @@ pub unsafe extern "C" fn ui_call_visual_bell() {
     unsafe {
         let mut any_call = false;
         let mut i = 0usize;
-        while i < ui_count {
-            let ui = uis[i];
+        while i < *ui_count.get() {
+            let ui = (*uis.get())[i];
             if true {
                 remote_ui_visual_bell(ui.cast());
                 any_call = true;
@@ -466,8 +467,8 @@ pub unsafe extern "C" fn ui_call_flush() {
     unsafe {
         let mut any_call = false;
         let mut i = 0usize;
-        while i < ui_count {
-            let ui = uis[i];
+        while i < *ui_count.get() {
+            let ui = (*uis.get())[i];
             if true {
                 remote_ui_flush(ui.cast());
                 any_call = true;
@@ -481,12 +482,12 @@ pub unsafe extern "C" fn ui_call_flush() {
 }
 
 pub unsafe extern "C" fn ui_call_restart(listen_addr: ApiString) {
-    static mut ENTERED: bool = false;
+    static ENTERED: SyncCell<bool> = SyncCell::new(false);
     unsafe {
-        if ENTERED {
+        if *ENTERED.get() {
             return;
         }
-        ENTERED = true;
+        *ENTERED.get() = true;
         let mut items: [ApiObject; 1] = [ApiObject {
             kind: 4,
             data: ApiData {
@@ -501,7 +502,7 @@ pub unsafe extern "C" fn ui_call_restart(listen_addr: ApiString) {
                 items: items.as_mut_ptr(),
             },
         );
-        ENTERED = false;
+        *ENTERED.get() = false;
     }
 }
 
@@ -509,8 +510,8 @@ pub unsafe extern "C" fn ui_call_suspend() {
     unsafe {
         let mut any_call = false;
         let mut i = 0usize;
-        while i < ui_count {
-            let ui = uis[i];
+        while i < *ui_count.get() {
+            let ui = (*uis.get())[i];
             if true {
                 remote_ui_suspend(ui.cast());
                 any_call = true;
@@ -527,8 +528,8 @@ pub unsafe extern "C" fn ui_call_set_title(title: ApiString) {
     unsafe {
         let mut any_call = false;
         let mut i = 0usize;
-        while i < ui_count {
-            let ui = uis[i];
+        while i < *ui_count.get() {
+            let ui = (*uis.get())[i];
             if true {
                 remote_ui_set_title(ui.cast(), title);
                 any_call = true;
@@ -545,8 +546,8 @@ pub unsafe extern "C" fn ui_call_set_icon(icon: ApiString) {
     unsafe {
         let mut any_call = false;
         let mut i = 0usize;
-        while i < ui_count {
-            let ui = uis[i];
+        while i < *ui_count.get() {
+            let ui = (*uis.get())[i];
             if true {
                 remote_ui_set_icon(ui.cast(), icon);
                 any_call = true;
@@ -563,8 +564,8 @@ pub unsafe extern "C" fn ui_call_screenshot(path: ApiString) {
     unsafe {
         let mut any_call = false;
         let mut i = 0usize;
-        while i < ui_count {
-            let ui = uis[i];
+        while i < *ui_count.get() {
+            let ui = (*uis.get())[i];
             if true {
                 remote_ui_screenshot(ui.cast(), path);
                 any_call = true;
@@ -581,8 +582,8 @@ pub unsafe extern "C" fn ui_call_option_set(name: ApiString, value: ApiObject) {
     unsafe {
         let mut any_call = false;
         let mut i = 0usize;
-        while i < ui_count {
-            let ui = uis[i];
+        while i < *ui_count.get() {
+            let ui = (*uis.get())[i];
             if true {
                 remote_ui_option_set(ui.cast(), name, value);
                 any_call = true;
@@ -599,8 +600,8 @@ pub unsafe extern "C" fn ui_call_chdir(path: ApiString) {
     unsafe {
         let mut any_call = false;
         let mut i = 0usize;
-        while i < ui_count {
-            let ui = uis[i];
+        while i < *ui_count.get() {
+            let ui = (*uis.get())[i];
             if true {
                 remote_ui_chdir(ui.cast(), path);
                 any_call = true;
@@ -617,8 +618,8 @@ pub unsafe extern "C" fn ui_call_stop() {
     unsafe {
         let mut any_call = false;
         let mut i = 0usize;
-        while i < ui_count {
-            let ui = uis[i];
+        while i < *ui_count.get() {
+            let ui = (*uis.get())[i];
             if true {
                 remote_ui_stop(ui.cast());
                 any_call = true;
@@ -641,8 +642,8 @@ pub unsafe extern "C" fn ui_call_default_colors_set(
     unsafe {
         let mut any_call = false;
         let mut i = 0usize;
-        while i < ui_count {
-            let ui = uis[i];
+        while i < *ui_count.get() {
+            let ui = (*uis.get())[i];
             if true {
                 remote_ui_default_colors_set(ui.cast(), rgb_fg, rgb_bg, rgb_sp, cterm_fg, cterm_bg);
                 any_call = true;
@@ -659,8 +660,8 @@ pub unsafe extern "C" fn ui_call_default_colors_set(
 pub(crate) fn any_ui_has_hlstate() -> bool {
     // SAFETY: `uis[..ui_count]` are live attached UIs, read on the main thread.
     unsafe {
-        (0..ui_count).any(|i| {
-            let ui = uis[i];
+        (0..*ui_count.get()).any(|i| {
+            let ui = (*uis.get())[i];
             !ui.is_null() && (*ui).extensions[7]
         })
     }
@@ -675,8 +676,8 @@ pub unsafe extern "C" fn ui_call_hl_attr_define(
     unsafe {
         let mut any_call = false;
         let mut i = 0usize;
-        while i < ui_count {
-            let ui = uis[i];
+        while i < *ui_count.get() {
+            let ui = (*uis.get())[i];
             if true {
                 remote_ui_hl_attr_define(ui.cast(), id, rgb_attrs, cterm_attrs, info);
                 any_call = true;
@@ -693,8 +694,8 @@ pub unsafe extern "C" fn ui_call_hl_group_set(name: ApiString, id: i64) {
     unsafe {
         let mut any_call = false;
         let mut i = 0usize;
-        while i < ui_count {
-            let ui = uis[i];
+        while i < *ui_count.get() {
+            let ui = (*uis.get())[i];
             if true {
                 remote_ui_hl_group_set(ui.cast(), name, id);
                 any_call = true;
@@ -712,8 +713,8 @@ pub unsafe extern "C" fn ui_call_grid_resize(grid: i64, width: i64, height: i64)
         ui_comp_grid_resize(grid, width, height);
         let mut any_call = false;
         let mut i = 0usize;
-        while i < ui_count {
-            let ui = uis[i];
+        while i < *ui_count.get() {
+            let ui = (*uis.get())[i];
             if !(*ui).composed {
                 remote_ui_grid_resize(ui.cast(), grid, width, height);
                 any_call = true;
@@ -730,8 +731,8 @@ pub unsafe extern "C" fn ui_composed_call_grid_resize(grid: i64, width: i64, hei
     unsafe {
         let mut any_call = false;
         let mut i = 0usize;
-        while i < ui_count {
-            let ui = uis[i];
+        while i < *ui_count.get() {
+            let ui = (*uis.get())[i];
             if (*ui).composed {
                 remote_ui_grid_resize(ui.cast(), grid, width, height);
                 any_call = true;
@@ -748,8 +749,8 @@ pub unsafe extern "C" fn ui_call_grid_clear(grid: i64) {
     unsafe {
         let mut any_call = false;
         let mut i = 0usize;
-        while i < ui_count {
-            let ui = uis[i];
+        while i < *ui_count.get() {
+            let ui = (*uis.get())[i];
             if true {
                 remote_ui_grid_clear(ui.cast(), grid);
                 any_call = true;
@@ -767,8 +768,8 @@ pub unsafe extern "C" fn ui_call_grid_cursor_goto(grid: i64, row: i64, col: i64)
         ui_comp_grid_cursor_goto(grid, row, col);
         let mut any_call = false;
         let mut i = 0usize;
-        while i < ui_count {
-            let ui = uis[i];
+        while i < *ui_count.get() {
+            let ui = (*uis.get())[i];
             if !(*ui).composed {
                 remote_ui_grid_cursor_goto(ui.cast(), grid, row, col);
                 any_call = true;
@@ -785,8 +786,8 @@ pub unsafe extern "C" fn ui_composed_call_grid_cursor_goto(grid: i64, row: i64, 
     unsafe {
         let mut any_call = false;
         let mut i = 0usize;
-        while i < ui_count {
-            let ui = uis[i];
+        while i < *ui_count.get() {
+            let ui = (*uis.get())[i];
             if (*ui).composed {
                 remote_ui_grid_cursor_goto(ui.cast(), grid, row, col);
                 any_call = true;
@@ -812,8 +813,8 @@ pub unsafe extern "C" fn ui_call_grid_scroll(
         ui_comp_grid_scroll(grid, top, bot, left, right, rows, cols);
         let mut any_call = false;
         let mut i = 0usize;
-        while i < ui_count {
-            let ui = uis[i];
+        while i < *ui_count.get() {
+            let ui = (*uis.get())[i];
             if !(*ui).composed {
                 remote_ui_grid_scroll(ui.cast(), grid, top, bot, left, right, rows, cols);
                 any_call = true;
@@ -838,8 +839,8 @@ pub unsafe extern "C" fn ui_composed_call_grid_scroll(
     unsafe {
         let mut any_call = false;
         let mut i = 0usize;
-        while i < ui_count {
-            let ui = uis[i];
+        while i < *ui_count.get() {
+            let ui = (*uis.get())[i];
             if (*ui).composed {
                 remote_ui_grid_scroll(ui.cast(), grid, top, bot, left, right, rows, cols);
                 any_call = true;
@@ -853,12 +854,12 @@ pub unsafe extern "C" fn ui_composed_call_grid_scroll(
 }
 
 pub unsafe extern "C" fn ui_call_grid_destroy(grid: i64) {
-    static mut ENTERED: bool = false;
+    static ENTERED: SyncCell<bool> = SyncCell::new(false);
     unsafe {
-        if ENTERED {
+        if *ENTERED.get() {
             return;
         }
-        ENTERED = true;
+        *ENTERED.get() = true;
         let mut items: [ApiObject; 1] = [ApiObject {
             kind: 2,
             data: ApiData { integer: grid },
@@ -871,7 +872,7 @@ pub unsafe extern "C" fn ui_call_grid_destroy(grid: i64) {
                 items: items.as_mut_ptr(),
             },
         );
-        ENTERED = false;
+        *ENTERED.get() = false;
     }
 }
 
@@ -892,8 +893,8 @@ pub unsafe extern "C" fn ui_call_raw_line(
         );
         let mut any_call = false;
         let mut i = 0usize;
-        while i < ui_count {
-            let ui = uis[i];
+        while i < *ui_count.get() {
+            let ui = (*uis.get())[i];
             if !(*ui).composed {
                 remote_ui_raw_line(
                     ui.cast(),
@@ -931,8 +932,8 @@ pub unsafe extern "C" fn ui_composed_call_raw_line(
     unsafe {
         let mut any_call = false;
         let mut i = 0usize;
-        while i < ui_count {
-            let ui = uis[i];
+        while i < *ui_count.get() {
+            let ui = (*uis.get())[i];
             if (*ui).composed {
                 remote_ui_raw_line(
                     ui.cast(),
@@ -964,12 +965,12 @@ pub unsafe extern "C" fn ui_call_win_pos(
     width: i64,
     height: i64,
 ) {
-    static mut ENTERED: bool = false;
+    static ENTERED: SyncCell<bool> = SyncCell::new(false);
     unsafe {
-        if ENTERED {
+        if *ENTERED.get() {
             return;
         }
-        ENTERED = true;
+        *ENTERED.get() = true;
         let mut items: [ApiObject; 6] = [
             ApiObject {
                 kind: 2,
@@ -1006,7 +1007,7 @@ pub unsafe extern "C" fn ui_call_win_pos(
                 items: items.as_mut_ptr(),
             },
         );
-        ENTERED = false;
+        *ENTERED.get() = false;
     }
 }
 
@@ -1023,12 +1024,12 @@ pub unsafe extern "C" fn ui_call_win_float_pos(
     screen_row: i64,
     screen_col: i64,
 ) {
-    static mut ENTERED: bool = false;
+    static ENTERED: SyncCell<bool> = SyncCell::new(false);
     unsafe {
-        if ENTERED {
+        if *ENTERED.get() {
             return;
         }
-        ENTERED = true;
+        *ENTERED.get() = true;
         let mut items: [ApiObject; 11] = [
             ApiObject {
                 kind: 2,
@@ -1097,17 +1098,17 @@ pub unsafe extern "C" fn ui_call_win_float_pos(
                 items: items.as_mut_ptr(),
             },
         );
-        ENTERED = false;
+        *ENTERED.get() = false;
     }
 }
 
 pub unsafe extern "C" fn ui_call_win_external_pos(grid: i64, win: i32) {
-    static mut ENTERED: bool = false;
+    static ENTERED: SyncCell<bool> = SyncCell::new(false);
     unsafe {
-        if ENTERED {
+        if *ENTERED.get() {
             return;
         }
-        ENTERED = true;
+        *ENTERED.get() = true;
         let mut items: [ApiObject; 2] = [
             ApiObject {
                 kind: 2,
@@ -1128,17 +1129,17 @@ pub unsafe extern "C" fn ui_call_win_external_pos(grid: i64, win: i32) {
                 items: items.as_mut_ptr(),
             },
         );
-        ENTERED = false;
+        *ENTERED.get() = false;
     }
 }
 
 pub unsafe extern "C" fn ui_call_win_hide(grid: i64) {
-    static mut ENTERED: bool = false;
+    static ENTERED: SyncCell<bool> = SyncCell::new(false);
     unsafe {
-        if ENTERED {
+        if *ENTERED.get() {
             return;
         }
-        ENTERED = true;
+        *ENTERED.get() = true;
         let mut items: [ApiObject; 1] = [ApiObject {
             kind: 2,
             data: ApiData { integer: grid },
@@ -1151,17 +1152,17 @@ pub unsafe extern "C" fn ui_call_win_hide(grid: i64) {
                 items: items.as_mut_ptr(),
             },
         );
-        ENTERED = false;
+        *ENTERED.get() = false;
     }
 }
 
 pub unsafe extern "C" fn ui_call_win_close(grid: i64) {
-    static mut ENTERED: bool = false;
+    static ENTERED: SyncCell<bool> = SyncCell::new(false);
     unsafe {
-        if ENTERED {
+        if *ENTERED.get() {
             return;
         }
-        ENTERED = true;
+        *ENTERED.get() = true;
         let mut items: [ApiObject; 1] = [ApiObject {
             kind: 2,
             data: ApiData { integer: grid },
@@ -1174,7 +1175,7 @@ pub unsafe extern "C" fn ui_call_win_close(grid: i64) {
                 items: items.as_mut_ptr(),
             },
         );
-        ENTERED = false;
+        *ENTERED.get() = false;
     }
 }
 
@@ -1190,8 +1191,8 @@ pub unsafe extern "C" fn ui_call_msg_set_pos(
         ui_comp_msg_set_pos(grid, row, scrolled, sep_char, zindex, compindex);
         let mut any_call = false;
         let mut i = 0usize;
-        while i < ui_count {
-            let ui = uis[i];
+        while i < *ui_count.get() {
+            let ui = (*uis.get())[i];
             if !(*ui).composed {
                 remote_ui_msg_set_pos(ui.cast(), grid, row, scrolled, sep_char, zindex, compindex);
                 any_call = true;
@@ -1217,8 +1218,8 @@ pub unsafe extern "C" fn ui_call_win_viewport(
     unsafe {
         let mut any_call = false;
         let mut i = 0usize;
-        while i < ui_count {
-            let ui = uis[i];
+        while i < *ui_count.get() {
+            let ui = (*uis.get())[i];
             if true {
                 remote_ui_win_viewport(
                     ui.cast(),
@@ -1252,8 +1253,8 @@ pub unsafe extern "C" fn ui_call_win_viewport_margins(
     unsafe {
         let mut any_call = false;
         let mut i = 0usize;
-        while i < ui_count {
-            let ui = uis[i];
+        while i < *ui_count.get() {
+            let ui = (*uis.get())[i];
             if true {
                 remote_ui_win_viewport_margins(ui.cast(), grid, win, top, bottom, left, right);
                 any_call = true;
@@ -1274,12 +1275,12 @@ pub unsafe extern "C" fn ui_call_win_extmark(
     row: i64,
     col: i64,
 ) {
-    static mut ENTERED: bool = false;
+    static ENTERED: SyncCell<bool> = SyncCell::new(false);
     unsafe {
-        if ENTERED {
+        if *ENTERED.get() {
             return;
         }
-        ENTERED = true;
+        *ENTERED.get() = true;
         let mut items: [ApiObject; 6] = [
             ApiObject {
                 kind: 2,
@@ -1316,7 +1317,7 @@ pub unsafe extern "C" fn ui_call_win_extmark(
                 items: items.as_mut_ptr(),
             },
         );
-        ENTERED = false;
+        *ENTERED.get() = false;
     }
 }
 
@@ -1327,12 +1328,12 @@ pub unsafe extern "C" fn ui_call_popupmenu_show(
     col: i64,
     grid: i64,
 ) {
-    static mut ENTERED: bool = false;
+    static ENTERED: SyncCell<bool> = SyncCell::new(false);
     unsafe {
-        if ENTERED {
+        if *ENTERED.get() {
             return;
         }
-        ENTERED = true;
+        *ENTERED.get() = true;
         let mut items: [ApiObject; 5] = [
             ApiObject {
                 kind: 5,
@@ -1363,17 +1364,17 @@ pub unsafe extern "C" fn ui_call_popupmenu_show(
                 items: items.as_mut_ptr(),
             },
         );
-        ENTERED = false;
+        *ENTERED.get() = false;
     }
 }
 
 pub unsafe extern "C" fn ui_call_popupmenu_hide() {
-    static mut ENTERED: bool = false;
+    static ENTERED: SyncCell<bool> = SyncCell::new(false);
     unsafe {
-        if ENTERED {
+        if *ENTERED.get() {
             return;
         }
-        ENTERED = true;
+        *ENTERED.get() = true;
         ui_call_event(
             c"popupmenu_hide".as_ptr().cast_mut().cast(),
             ApiArray {
@@ -1382,17 +1383,17 @@ pub unsafe extern "C" fn ui_call_popupmenu_hide() {
                 items: ptr::null_mut(),
             },
         );
-        ENTERED = false;
+        *ENTERED.get() = false;
     }
 }
 
 pub unsafe extern "C" fn ui_call_popupmenu_select(selected: i64) {
-    static mut ENTERED: bool = false;
+    static ENTERED: SyncCell<bool> = SyncCell::new(false);
     unsafe {
-        if ENTERED {
+        if *ENTERED.get() {
             return;
         }
-        ENTERED = true;
+        *ENTERED.get() = true;
         let mut items: [ApiObject; 1] = [ApiObject {
             kind: 2,
             data: ApiData { integer: selected },
@@ -1405,7 +1406,7 @@ pub unsafe extern "C" fn ui_call_popupmenu_select(selected: i64) {
                 items: items.as_mut_ptr(),
             },
         );
-        ENTERED = false;
+        *ENTERED.get() = false;
     }
 }
 
@@ -1415,12 +1416,12 @@ pub unsafe extern "C" fn ui_call_tabline_update(
     current_buffer: i32,
     buffers: ApiArray,
 ) {
-    static mut ENTERED: bool = false;
+    static ENTERED: SyncCell<bool> = SyncCell::new(false);
     unsafe {
-        if ENTERED {
+        if *ENTERED.get() {
             return;
         }
-        ENTERED = true;
+        *ENTERED.get() = true;
         let mut items: [ApiObject; 4] = [
             ApiObject {
                 kind: 10,
@@ -1451,7 +1452,7 @@ pub unsafe extern "C" fn ui_call_tabline_update(
                 items: items.as_mut_ptr(),
             },
         );
-        ENTERED = false;
+        *ENTERED.get() = false;
     }
 }
 
@@ -1464,12 +1465,12 @@ pub unsafe extern "C" fn ui_call_cmdline_show(
     level: i64,
     hl_id: i64,
 ) {
-    static mut ENTERED: bool = false;
+    static ENTERED: SyncCell<bool> = SyncCell::new(false);
     unsafe {
-        if ENTERED {
+        if *ENTERED.get() {
             return;
         }
-        ENTERED = true;
+        *ENTERED.get() = true;
         let mut items: [ApiObject; 7] = [
             ApiObject {
                 kind: 5,
@@ -1508,17 +1509,17 @@ pub unsafe extern "C" fn ui_call_cmdline_show(
                 items: items.as_mut_ptr(),
             },
         );
-        ENTERED = false;
+        *ENTERED.get() = false;
     }
 }
 
 pub unsafe extern "C" fn ui_call_cmdline_pos(pos: i64, level: i64) {
-    static mut ENTERED: bool = false;
+    static ENTERED: SyncCell<bool> = SyncCell::new(false);
     unsafe {
-        if ENTERED {
+        if *ENTERED.get() {
             return;
         }
-        ENTERED = true;
+        *ENTERED.get() = true;
         let mut items: [ApiObject; 2] = [
             ApiObject {
                 kind: 2,
@@ -1537,17 +1538,17 @@ pub unsafe extern "C" fn ui_call_cmdline_pos(pos: i64, level: i64) {
                 items: items.as_mut_ptr(),
             },
         );
-        ENTERED = false;
+        *ENTERED.get() = false;
     }
 }
 
 pub unsafe extern "C" fn ui_call_cmdline_special_char(c: ApiString, shift: bool, level: i64) {
-    static mut ENTERED: bool = false;
+    static ENTERED: SyncCell<bool> = SyncCell::new(false);
     unsafe {
-        if ENTERED {
+        if *ENTERED.get() {
             return;
         }
-        ENTERED = true;
+        *ENTERED.get() = true;
         let mut items: [ApiObject; 3] = [
             ApiObject {
                 kind: 4,
@@ -1570,17 +1571,17 @@ pub unsafe extern "C" fn ui_call_cmdline_special_char(c: ApiString, shift: bool,
                 items: items.as_mut_ptr(),
             },
         );
-        ENTERED = false;
+        *ENTERED.get() = false;
     }
 }
 
 pub unsafe extern "C" fn ui_call_cmdline_hide(level: i64, abort: bool) {
-    static mut ENTERED: bool = false;
+    static ENTERED: SyncCell<bool> = SyncCell::new(false);
     unsafe {
-        if ENTERED {
+        if *ENTERED.get() {
             return;
         }
-        ENTERED = true;
+        *ENTERED.get() = true;
         let mut items: [ApiObject; 2] = [
             ApiObject {
                 kind: 2,
@@ -1599,17 +1600,17 @@ pub unsafe extern "C" fn ui_call_cmdline_hide(level: i64, abort: bool) {
                 items: items.as_mut_ptr(),
             },
         );
-        ENTERED = false;
+        *ENTERED.get() = false;
     }
 }
 
 pub unsafe extern "C" fn ui_call_cmdline_block_show(lines: ApiArray) {
-    static mut ENTERED: bool = false;
+    static ENTERED: SyncCell<bool> = SyncCell::new(false);
     unsafe {
-        if ENTERED {
+        if *ENTERED.get() {
             return;
         }
-        ENTERED = true;
+        *ENTERED.get() = true;
         let mut items: [ApiObject; 1] = [ApiObject {
             kind: 5,
             data: ApiData { array: lines },
@@ -1622,17 +1623,17 @@ pub unsafe extern "C" fn ui_call_cmdline_block_show(lines: ApiArray) {
                 items: items.as_mut_ptr(),
             },
         );
-        ENTERED = false;
+        *ENTERED.get() = false;
     }
 }
 
 pub unsafe extern "C" fn ui_call_cmdline_block_append(lines: ApiArray) {
-    static mut ENTERED: bool = false;
+    static ENTERED: SyncCell<bool> = SyncCell::new(false);
     unsafe {
-        if ENTERED {
+        if *ENTERED.get() {
             return;
         }
-        ENTERED = true;
+        *ENTERED.get() = true;
         let mut items: [ApiObject; 1] = [ApiObject {
             kind: 5,
             data: ApiData { array: lines },
@@ -1645,17 +1646,17 @@ pub unsafe extern "C" fn ui_call_cmdline_block_append(lines: ApiArray) {
                 items: items.as_mut_ptr(),
             },
         );
-        ENTERED = false;
+        *ENTERED.get() = false;
     }
 }
 
 pub unsafe extern "C" fn ui_call_cmdline_block_hide() {
-    static mut ENTERED: bool = false;
+    static ENTERED: SyncCell<bool> = SyncCell::new(false);
     unsafe {
-        if ENTERED {
+        if *ENTERED.get() {
             return;
         }
-        ENTERED = true;
+        *ENTERED.get() = true;
         ui_call_event(
             c"cmdline_block_hide".as_ptr().cast_mut().cast(),
             ApiArray {
@@ -1664,7 +1665,7 @@ pub unsafe extern "C" fn ui_call_cmdline_block_hide() {
                 items: ptr::null_mut(),
             },
         );
-        ENTERED = false;
+        *ENTERED.get() = false;
     }
 }
 
@@ -1677,12 +1678,12 @@ pub unsafe extern "C" fn ui_call_msg_show(
     id: ApiObject,
     trigger: ApiString,
 ) {
-    static mut ENTERED: bool = false;
+    static ENTERED: SyncCell<bool> = SyncCell::new(false);
     unsafe {
-        if ENTERED {
+        if *ENTERED.get() {
             return;
         }
-        ENTERED = true;
+        *ENTERED.get() = true;
         let mut items: [ApiObject; 7] = [
             ApiObject {
                 kind: 4,
@@ -1720,17 +1721,17 @@ pub unsafe extern "C" fn ui_call_msg_show(
                 items: items.as_mut_ptr(),
             },
         );
-        ENTERED = false;
+        *ENTERED.get() = false;
     }
 }
 
 pub unsafe extern "C" fn ui_call_msg_clear() {
-    static mut ENTERED: bool = false;
+    static ENTERED: SyncCell<bool> = SyncCell::new(false);
     unsafe {
-        if ENTERED {
+        if *ENTERED.get() {
             return;
         }
-        ENTERED = true;
+        *ENTERED.get() = true;
         ui_call_event(
             c"msg_clear".as_ptr().cast_mut().cast(),
             ApiArray {
@@ -1739,17 +1740,17 @@ pub unsafe extern "C" fn ui_call_msg_clear() {
                 items: ptr::null_mut(),
             },
         );
-        ENTERED = false;
+        *ENTERED.get() = false;
     }
 }
 
 pub unsafe extern "C" fn ui_call_msg_showcmd(content: ApiArray) {
-    static mut ENTERED: bool = false;
+    static ENTERED: SyncCell<bool> = SyncCell::new(false);
     unsafe {
-        if ENTERED {
+        if *ENTERED.get() {
             return;
         }
-        ENTERED = true;
+        *ENTERED.get() = true;
         let mut items: [ApiObject; 1] = [ApiObject {
             kind: 5,
             data: ApiData { array: content },
@@ -1762,17 +1763,17 @@ pub unsafe extern "C" fn ui_call_msg_showcmd(content: ApiArray) {
                 items: items.as_mut_ptr(),
             },
         );
-        ENTERED = false;
+        *ENTERED.get() = false;
     }
 }
 
 pub unsafe extern "C" fn ui_call_msg_showmode(content: ApiArray) {
-    static mut ENTERED: bool = false;
+    static ENTERED: SyncCell<bool> = SyncCell::new(false);
     unsafe {
-        if ENTERED {
+        if *ENTERED.get() {
             return;
         }
-        ENTERED = true;
+        *ENTERED.get() = true;
         let mut items: [ApiObject; 1] = [ApiObject {
             kind: 5,
             data: ApiData { array: content },
@@ -1785,17 +1786,17 @@ pub unsafe extern "C" fn ui_call_msg_showmode(content: ApiArray) {
                 items: items.as_mut_ptr(),
             },
         );
-        ENTERED = false;
+        *ENTERED.get() = false;
     }
 }
 
 pub unsafe extern "C" fn ui_call_msg_ruler(content: ApiArray) {
-    static mut ENTERED: bool = false;
+    static ENTERED: SyncCell<bool> = SyncCell::new(false);
     unsafe {
-        if ENTERED {
+        if *ENTERED.get() {
             return;
         }
-        ENTERED = true;
+        *ENTERED.get() = true;
         let mut items: [ApiObject; 1] = [ApiObject {
             kind: 5,
             data: ApiData { array: content },
@@ -1808,17 +1809,17 @@ pub unsafe extern "C" fn ui_call_msg_ruler(content: ApiArray) {
                 items: items.as_mut_ptr(),
             },
         );
-        ENTERED = false;
+        *ENTERED.get() = false;
     }
 }
 
 pub unsafe extern "C" fn ui_call_msg_history_show(entries: ApiArray, prev_cmd: bool) {
-    static mut ENTERED: bool = false;
+    static ENTERED: SyncCell<bool> = SyncCell::new(false);
     unsafe {
-        if ENTERED {
+        if *ENTERED.get() {
             return;
         }
-        ENTERED = true;
+        *ENTERED.get() = true;
         let mut items: [ApiObject; 2] = [
             ApiObject {
                 kind: 5,
@@ -1837,7 +1838,7 @@ pub unsafe extern "C" fn ui_call_msg_history_show(entries: ApiArray, prev_cmd: b
                 items: items.as_mut_ptr(),
             },
         );
-        ENTERED = false;
+        *ENTERED.get() = false;
     }
 }
 
@@ -1845,8 +1846,8 @@ pub unsafe extern "C" fn ui_call_error_exit(status: i64) {
     unsafe {
         let mut any_call = false;
         let mut i = 0usize;
-        while i < ui_count {
-            let ui = uis[i];
+        while i < *ui_count.get() {
+            let ui = (*uis.get())[i];
             if true {
                 remote_ui_error_exit(ui.cast(), status);
                 any_call = true;

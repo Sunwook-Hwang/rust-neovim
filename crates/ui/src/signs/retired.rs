@@ -17,6 +17,7 @@ use crate::{
     value::{List, Value},
 };
 use core::{ffi::c_void, mem, ptr};
+use reovim_base::SyncCell;
 
 #[allow(non_snake_case)]
 pub(super) unsafe extern "C" fn foldOpenCursor() {
@@ -25,17 +26,17 @@ pub(super) unsafe extern "C" fn foldOpenCursor() {
 
 // File-scope state of the retired file.
 /// `static PMap(cstr_t) sign_map = MAP_INIT;`
-pub(super) static mut SIGN_MAP: Map = unsafe { mem::zeroed() };
+pub(super) static SIGN_MAP: SyncCell<Map> = SyncCell::new(unsafe { mem::zeroed() });
 /// `static kvec_t(Integer) sign_ns = KV_INITIAL_VALUE;`
-pub(super) static mut SIGN_NS: NativeVec<i64> = NativeVec {
+pub(super) static SIGN_NS: SyncCell<NativeVec<i64>> = SyncCell::new(NativeVec {
     size: 0,
     capacity: 0,
     items: ptr::null_mut(),
-};
+});
 /// `static enum { EXP_SUBCMD, ... } expand_what;`
-pub(super) static mut EXPAND_WHAT: i32 = 0;
+pub(super) static EXPAND_WHAT: SyncCell<i32> = SyncCell::new(0);
 /// `static char reovim_sign_number_scratch[NUMBUFLEN];`
-pub(super) static mut NUMBER_SCRATCH: [u8; 65] = [0; 65];
+pub(super) static NUMBER_SCRATCH: SyncCell<[u8; 65]> = SyncCell::new([0; 65]);
 
 pub(super) struct Texts<const N: usize>([*const u8; N]);
 // SAFETY: immutable tables of pointers to process-lifetime C strings.

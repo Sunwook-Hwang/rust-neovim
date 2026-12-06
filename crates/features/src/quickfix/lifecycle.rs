@@ -167,7 +167,7 @@ unsafe fn mark(id: i32) -> bool {
         assert!(!s.is_null());
         if mark_context(s, id)
             || mark_users(s, id)
-            || mark_callback((&raw mut retired::qftf_cb).cast(), id)
+            || mark_callback(retired::qftf_cb.get().cast(), id)
         {
             return true;
         }

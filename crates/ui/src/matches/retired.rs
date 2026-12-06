@@ -16,6 +16,7 @@ pub(super) use crate::startup::globals_retired::{
 };
 use crate::{value::Value, value::abi_types::Exarg};
 use core::ffi::c_void;
+use reovim_base::SyncCell;
 
 /// `NUMBUFLEN` (vim_defs.h).
 pub(super) const NUMBUFLEN: usize = 65;
@@ -33,7 +34,7 @@ pub(super) const W_LEFTCOL: usize = 384;
 
 // File-scope state of the retired C file.
 /// `reovim_match_conceal_scratch`: the `NUMBUFLEN` buffer for the conceal character.
-pub(super) static mut conceal_scratch: [u8; NUMBUFLEN] = [0; NUMBUFLEN];
+pub(super) static conceal_scratch: SyncCell<[u8; NUMBUFLEN]> = SyncCell::new([0; NUMBUFLEN]);
 
 /// A NUL-terminated `$a PRId64 $b` for the target C library.
 #[cfg(all(

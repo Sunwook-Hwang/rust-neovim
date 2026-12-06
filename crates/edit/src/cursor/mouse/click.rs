@@ -63,7 +63,7 @@ unsafe fn click(defs: *mut crate::value::abi_types::ClickDefinition, col: i32, b
             &mut ret,
         );
         crate::value::control::reovim_value_clear_full(&mut ret);
-        super::retired::got_click = false;
+        *super::retired::got_click.get() = false;
     }
 }
 unsafe fn popup(button: i32, area: i32, mut pos: Position) -> i32 {
@@ -134,7 +134,7 @@ unsafe fn popup(button: i32, area: i32, mut pos: Position) -> i32 {
             *crate::input::buffer::buffer_hf::visual_select(),
             *(&raw const crate::startup::globals_retired::finish_op).cast::<bool>(),
         );
-        super::retired::got_click = false;
+        *super::retired::got_click.get() = false;
         flags
     }
 }
@@ -166,9 +166,9 @@ pub unsafe extern "C" fn reovim_do_mouse(
             .cast::<*mut crate::value::abi_types::ClickDefinition>();
         let provider =
             &raw const crate::value::expression::evaluator::funcs_retired::native::reovim_provider_host;
-        let got_click = &raw mut super::retired::got_click;
-        let in_tab_line = &raw mut super::retired::reovim_click_in_tab_line;
-        let original_cursor = &raw mut super::retired::reovim_click_original_cursor;
+        let got_click = super::retired::got_click.get();
+        let in_tab_line = super::retired::reovim_click_in_tab_line.get();
+        let original_cursor = super::retired::reovim_click_original_cursor.get();
         let paste_start =
             (&raw mut crate::startup::globals_retired::where_paste_started).cast::<Position>();
         let dragging = (&raw mut crate::startup::globals_retired::mouse_dragging).cast::<i32>();

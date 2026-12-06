@@ -1,4 +1,5 @@
 //! Window-local and shared argument lists. Neovim owns all entry and filename storage.
+use reovim_base::SyncCell;
 mod all;
 mod commands;
 mod edit;
@@ -328,7 +329,7 @@ pub mod retired {
         unsafe { crate::message::emsg(msg.as_ptr().cast()) };
     }
 
-    static mut ARGLIST_LOCKED: bool = false;
+    static ARGLIST_LOCKED: SyncCell<bool> = SyncCell::new(false);
     static STATE_HOST: OnceLock<Host> = OnceLock::new();
     static ALL_HOST: OnceLock<all::AllCfg> = OnceLock::new();
 
@@ -336,7 +337,7 @@ pub mod retired {
         STATE_HOST.get_or_init(|| Host {
             global: (&raw mut crate::startup::globals_retired::global_alist).cast::<ArgList>(),
             max_id: (&raw mut crate::startup::globals_retired::max_alist_id).cast::<i32>(),
-            locked: &raw mut ARGLIST_LOCKED,
+            locked: ARGLIST_LOCKED.get(),
             had_last: (&raw mut crate::startup::globals_retired::arg_had_last).cast::<bool>(),
             interrupted: (&raw const crate::startup::globals_retired::got_int).cast::<bool>(),
             lock_error,

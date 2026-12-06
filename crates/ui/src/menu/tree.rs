@@ -18,7 +18,7 @@ unsafe fn equal(name: *const u8, menu: *const Menu) -> bool {
 /// Host carries the Native menu lock counter and error service.
 pub(crate) unsafe fn reovim_is_menus_locked() -> i32 {
     unsafe {
-        if retired::menus_locked > 0 {
+        if *retired::menus_locked.get() > 0 {
             retired::reovim_menu_native_tree_error(7, ptr::null());
             1
         } else {

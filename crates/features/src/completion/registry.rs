@@ -118,7 +118,7 @@ pub unsafe extern "C-unwind" fn reovim_uc_clear(array: *mut GArray) {
 /// Global/current-buffer command arrays and Native services are valid.
 pub unsafe extern "C-unwind" fn reovim_ex_comclear() {
     unsafe {
-        reovim_uc_clear(&raw mut retired::ucmds);
+        reovim_uc_clear(retired::ucmds.get());
         if !(*(&raw mut globals_retired::curbuf).cast::<*mut c_void>()).is_null() {
             reovim_uc_clear(current());
         }
@@ -133,7 +133,7 @@ pub unsafe extern "C" fn reovim_get_user_commands(mut index: i32) -> *mut u8 {
             return (*entry(local, index)).name;
         }
         index -= (*local).len;
-        let global = &raw mut retired::ucmds;
+        let global = retired::ucmds.get();
         if index < (*global).len {
             let name = (*entry(global, index)).name;
             if (*local).len > 0 {
@@ -162,7 +162,7 @@ pub unsafe extern "C" fn reovim_expand_user_command_name(index: i32) -> *mut u8 
 /// Index is nonnegative and Native cmdidx/arrays/borrowed names are valid.
 pub unsafe extern "C" fn reovim_get_user_command_name(index: i32, kind: i32) -> *mut u8 {
     unsafe {
-        let global = &raw mut retired::ucmds;
+        let global = retired::ucmds.get();
         if kind == retired::CMD_USER && index < (*global).len {
             return (*entry(global, index)).name;
         }
@@ -200,7 +200,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_delcommand(argument: *const u8) {
                 arg = arg.add(1);
             }
         }
-        let global = &raw mut retired::ucmds;
+        let global = retired::ucmds.get();
         let mut array = current();
         let mut command = ptr::null_mut();
         let mut result = -1;
@@ -273,7 +273,7 @@ pub unsafe extern "C-unwind" fn reovim_uc_add_command(
             }
             array
         } else {
-            &raw mut retired::ucmds
+            retired::ucmds.get()
         };
         let mut command = ptr::null_mut();
         let mut comparison = 1;

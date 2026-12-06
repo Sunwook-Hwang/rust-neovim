@@ -4,9 +4,11 @@
 use super::State as PumState;
 use crate::{input::complete::PopupItem, menu::ownership::Menu};
 use core::{ffi::c_void, mem};
+use reovim_base::SyncCell;
 
 /// `static ReovimPumState reovim_pum_state;` (zero-initialized).
-pub(super) static mut PUM_STATE: PumState = unsafe { mem::zeroed() };
+// SAFETY: `PumState` is a C-layout POD struct valid when all-zero initialized.
+pub(super) static PUM_STATE: SyncCell<PumState> = SyncCell::new(unsafe { mem::zeroed() });
 
 /// `sizeof(exarg_T)`: the `exarg_T ea;` scratch of the entry points and `exarg_size`.
 const EXARG_SIZE: usize = 192;

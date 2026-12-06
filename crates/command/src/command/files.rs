@@ -35,7 +35,7 @@ fn cpoptions() -> *const *mut u8 {
 const ALTERNATE_READ: u8 = 97;
 #[inline(always)]
 fn pressed_return() -> *mut bool {
-    &raw mut super::ex_docmd_retired::ex_pressedreturn
+    super::ex_docmd_retired::ex_pressedreturn.get()
 }
 #[inline(always)]
 unsafe fn recover(checkext: bool) {

@@ -52,7 +52,7 @@ unsafe fn state(eap: *mut c_void, cmd: *mut Command) -> ExpansionState {
 pub unsafe extern "C-unwind" fn reovim_do_ucmd(eap: *mut c_void, preview: bool) -> i32 {
     unsafe {
         let array = if load::<i32>(eap, retired::EA_CMDIDX) == retired::CMD_USER {
-            &raw mut retired::ucmds
+            retired::ucmds.get()
         } else {
             super::registry::local_commands()
         };

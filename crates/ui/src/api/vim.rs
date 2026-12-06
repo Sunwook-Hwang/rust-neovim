@@ -1,6 +1,7 @@
 #![allow(unused_variables)]
 //! Editor APIs compose canonical owners; callbacks retain Native ordering and lifetimes.
 #![allow(clippy::too_many_arguments)]
+use reovim_base::SyncCell;
 pub(crate) const SWAP_FILE: usize = 10672;
 pub(crate) const MODELINE: usize = 10576;
 use super::{converter, helpers};
@@ -222,7 +223,7 @@ pub mod vim_hf {
     }
     #[inline(always)]
     pub(crate) fn paste_cancelled() -> *mut bool {
-        (&raw mut PASTE_CANCELLED)
+        PASTE_CANCELLED.get()
     }
     #[inline(always)]
     pub(crate) fn no_wait_return() -> *mut i32 {
@@ -2725,7 +2726,7 @@ use crate::os_proc::os_proc_children;
 use crate::os_proc::os_proc_info;
 use crate::runtime::retired::c_script_autoload as script_autoload;
 use crate::ui::retired::ui_call_screenshot;
-static mut PASTE_CANCELLED: bool = false;
+static PASTE_CANCELLED: SyncCell<bool> = SyncCell::new(false);
 unsafe extern "C" fn process_info(pid: i32, arena: *mut Arena) -> Dict {
     #[cfg(windows)]
     {

@@ -16,11 +16,12 @@ use core::{
     ptr,
     sync::atomic::{AtomicBool, Ordering},
 };
+use reovim_base::SyncCell;
 
 #[repr(C, align(8))]
 struct WatcherSlot([u8; 256]);
 
-static mut WATCHERS: [WatcherSlot; 9] = [const { WatcherSlot([0; 256]) }; 9];
+static WATCHERS: SyncCell<[WatcherSlot; 9]> = SyncCell::new([const { WatcherSlot([0; 256]) }; 9]);
 
 const PIPE: usize = 0;
 const HUP: usize = 1;
@@ -72,7 +73,7 @@ use crate::ffi::libc_ext::{pthread_sigmask, sigemptyset};
 use crate::os_win_console_retired::os_clear_hwnd;
 
 unsafe fn watcher_ptr(index: usize) -> *mut c_void {
-    unsafe { (&raw mut WATCHERS).cast::<WatcherSlot>().add(index).cast() }
+    unsafe { WATCHERS.get().cast::<WatcherSlot>().add(index).cast() }
 }
 
 unsafe fn unblock_signals() -> i32 {

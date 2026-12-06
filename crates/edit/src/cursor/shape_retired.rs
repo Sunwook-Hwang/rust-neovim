@@ -10,6 +10,7 @@ use super::shape::{
 };
 use crate::decoration::ApiArray;
 use core::{ffi::c_void, ptr};
+use reovim_base::SyncCell;
 
 /// One `shape_table` row: `{ full_name, 0, 0, 0, blinkwait, blinkon, blinkoff, 0, 0, name, used_for }`.
 const fn row(
@@ -39,7 +40,7 @@ const M: u8 = 1;
 const C: u8 = 2;
 
 /// `cursorentry_T shape_table[SHAPE_IDX_COUNT]` of the retired `cursor_shape.c`.
-pub static mut shape_table: [Entry; 18] = [
+pub static shape_table: SyncCell<[Entry; 18]> = SyncCell::new([
     row(c"normal", 700, 400, 250, c"n", C + M),
     row(c"visual", 700, 400, 250, c"v", C + M),
     row(c"insert", 700, 400, 250, c"i", C + M),
@@ -58,7 +59,7 @@ pub static mut shape_table: [Entry; 18] = [
     row(c"more_lastline", 0, 0, 0, c"ml", M),
     row(c"showmatch", 100, 100, 100, c"sm", C),
     row(c"terminal", 0, 0, 0, c"t", C),
-];
+]);
 
 /// `static void reovim_shape_unknown_mode(const char *mode) { WLOG("Unknown mode %s", mode); }`
 pub(super) unsafe extern "C" fn unknown_mode(mode: *const u8) {

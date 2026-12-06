@@ -77,11 +77,12 @@ unsafe fn errorfile() -> *mut u8 {
             return p;
         }
         loop {
-            if retired::reovim_qf_make_start == -1 {
-                retired::reovim_qf_make_start =
+            if *retired::reovim_qf_make_start.get() == -1 {
+                *retired::reovim_qf_make_start.get() =
                     crate::environment::identity::reovim_os_get_pid() as i32;
             } else {
-                retired::reovim_qf_make_offset = retired::reovim_qf_make_offset.wrapping_add(19);
+                *retired::reovim_qf_make_offset.get() =
+                    (*retired::reovim_qf_make_offset.get()).wrapping_add(19);
             }
             let p = crate::allocation::xmalloc(string_len(*retired::p_mef_ptr()) + 30).cast::<u8>();
             ptr::copy_nonoverlapping(
@@ -95,8 +96,8 @@ unsafe fn errorfile() -> *mut u8 {
                 p.add(index),
                 string_len(p),
                 c"%d%d".as_ptr().cast(),
-                retired::reovim_qf_make_start,
-                retired::reovim_qf_make_offset,
+                *retired::reovim_qf_make_start.get(),
+                *retired::reovim_qf_make_offset.get(),
             );
             let n = string_len(p);
             ptr::copy_nonoverlapping(marker.add(2), p.add(n), string_len(marker.add(2)) + 1);

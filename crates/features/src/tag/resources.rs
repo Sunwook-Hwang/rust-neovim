@@ -3,7 +3,7 @@ use crate::{options::OptionSet, value::Callback};
 use core::ptr;
 pub(crate) unsafe fn reovim_tag_option_local(buffer: *mut core::ffi::c_void) {
     unsafe {
-        let global = &raw mut super::retired::tfu_cb;
+        let global = super::retired::tfu_cb.get();
         let cb = buffer
             .cast::<u8>()
             .add(super::function::BUFFER_CALLBACK)
@@ -29,7 +29,7 @@ pub(crate) unsafe fn reovim_tag_option_set(args: *mut OptionSet) -> *const u8 {
         } else {
             result = crate::options::reovim_option_set_callback_func(
                 (*args).new.string.data,
-                &raw mut super::retired::tfu_cb,
+                super::retired::tfu_cb.get(),
             );
             if result == 1 && (*args).flags & 1 == 0 {
                 reovim_tag_option_local(buffer);
@@ -45,13 +45,13 @@ pub(crate) unsafe fn reovim_tag_option_set(args: *mut OptionSet) -> *const u8 {
 #[allow(dead_code)]
 pub(crate) unsafe fn reovim_tag_option_free() {
     unsafe {
-        crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(&raw mut super::retired::tfu_cb);
+        crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(super::retired::tfu_cb.get());
     }
 }
 pub(crate) unsafe fn reovim_tag_option_reference(id: i32) -> bool {
     unsafe {
         crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_set_ref(
-            &raw mut super::retired::tfu_cb,
+            super::retired::tfu_cb.get(),
             id,
             ptr::null_mut(),
             ptr::null_mut(),
@@ -61,11 +61,11 @@ pub(crate) unsafe fn reovim_tag_option_reference(id: i32) -> bool {
 #[allow(dead_code)]
 pub(crate) unsafe fn reovim_tag_free_all() {
     unsafe {
-        crate::garray::reovim_ga_clear_strings(&raw mut super::retired::tag_fnames);
+        crate::garray::reovim_ga_clear_strings(super::retired::tag_fnames.get());
         if !(*super::retired::curwin_ptr()).is_null() {
             super::controller::free_cache();
         }
         super::files::reovim_tag_free_match();
-        super::stack::reovim_tag_stack_free(&raw mut super::retired::ptag_entry);
+        super::stack::reovim_tag_stack_free(super::retired::ptag_entry.get());
     }
 }

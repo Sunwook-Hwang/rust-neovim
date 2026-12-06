@@ -50,6 +50,7 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
+use reovim_base::SyncCell;
 
 pub(crate) const MSG_BUF_LEN: usize = 480;
 const MAXPATHL: usize = 4096;
@@ -484,21 +485,21 @@ pub(super) unsafe fn buf_write(
 // File-scope mutable state previously in `ex_cmds.c`.
 // ============================================================================
 
-pub(super) static mut sort_lc: bool = false;
-pub(super) static mut sort_ic: bool = false;
-static mut prevcmd: *mut u8 = ptr::null_mut();
+pub(super) static sort_lc: SyncCell<bool> = SyncCell::new(false);
+pub(super) static sort_ic: SyncCell<bool> = SyncCell::new(false);
+static prevcmd: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
 #[cfg(feature = "exitfree")]
 pub(crate) unsafe fn free_prev_shellcmd() {
-    unsafe { crate::allocation::xfree(prevcmd.cast()) }
+    unsafe { crate::allocation::xfree((*prevcmd.get()).cast()) }
 }
-static mut global_need_msg_kind: bool = false;
-pub(super) static mut append_indent: i32 = 0;
-static mut old_sub: Replacement = Replacement {
+static global_need_msg_kind: SyncCell<bool> = SyncCell::new(false);
+pub(super) static append_indent: SyncCell<i32> = SyncCell::new(0);
+static old_sub: SyncCell<Replacement> = SyncCell::new(Replacement {
     sub: ptr::null_mut(),
     timestamp: 0,
     additional_data: ptr::null_mut(),
-};
-static mut global_need_beginline: i32 = 0;
+});
+static global_need_beginline: SyncCell<i32> = SyncCell::new(0);
 
 // ============================================================================
 // Verified offset and id tables (probed against build/reovim headers).
@@ -600,10 +601,10 @@ pub(super) unsafe extern "C" fn reovim_buffer_full_name(
 pub(crate) mod substitution_native {
     use super::*;
     pub(crate) fn replacement() -> *mut Replacement {
-        &raw mut old_sub
+        old_sub.get()
     }
     pub(crate) fn previous() -> *mut *mut u8 {
-        &raw mut prevcmd
+        prevcmd.get()
     }
     pub(crate) fn global_default() -> *const i32 {
         (&raw const crate::startup::globals_retired::p_gd).cast::<i32>()
@@ -651,11 +652,11 @@ pub(crate) mod printing_native {
     }
     #[inline(always)]
     pub(crate) fn need_kind() -> *mut bool {
-        &raw mut global_need_msg_kind
+        global_need_msg_kind.get()
     }
     #[inline(always)]
     pub(crate) fn need_begin() -> *mut i32 {
-        &raw mut global_need_beginline
+        global_need_beginline.get()
     }
     #[inline(always)]
     pub(crate) fn did_out() -> *mut bool {
@@ -721,15 +722,15 @@ pub(crate) mod printing_native {
     }
     #[inline(always)]
     pub(crate) fn locale_sort() -> *const bool {
-        &raw const sort_lc
+        sort_lc.get().cast_const()
     }
     #[inline(always)]
     pub(crate) fn ignore_case_sort() -> *const bool {
-        &raw const sort_ic
+        sort_ic.get().cast_const()
     }
     #[inline(always)]
     pub(crate) fn append_indent() -> *mut i32 {
-        &raw mut super::append_indent
+        super::append_indent.get()
     }
 }
 

@@ -13,19 +13,20 @@ use crate::decoration_lifecycle as lifecycle;
 use crate::startup::globals_retired;
 use crate::upcalls_features::reovim_upcall_feat_fold_has_folding as hasFolding;
 use core::{ffi::c_void, mem, ptr};
+use reovim_base::SyncCell;
 
 // Globals of the retired file.
 /// `uint32_t decor_freelist = UINT32_MAX;`
 #[allow(non_upper_case_globals)]
-pub static mut decor_freelist: u32 = u32::MAX;
+pub static decor_freelist: SyncCell<u32> = SyncCell::new(u32::MAX);
 /// `DecorVirtText *to_free_virt = NULL;`
 #[allow(non_upper_case_globals)]
-pub static mut to_free_virt: *mut VirtText = ptr::null_mut();
+pub static to_free_virt: SyncCell<*mut VirtText> = SyncCell::new(ptr::null_mut());
 /// `uint32_t to_free_sh = UINT32_MAX;`
 #[allow(non_upper_case_globals)]
-pub static mut to_free_sh: u32 = u32::MAX;
+pub static to_free_sh: SyncCell<u32> = SyncCell::new(u32::MAX);
 /// `static int sign_add_id = 0;`
-pub(crate) static mut SIGN_ADD_ID: i32 = 0;
+pub(crate) static SIGN_ADD_ID: SyncCell<i32> = SyncCell::new(0);
 
 // Values of the C enums the ported callbacks used.
 const K_MT_META_SIGN_TEXT: usize = 3;

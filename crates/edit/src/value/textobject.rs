@@ -366,7 +366,7 @@ unsafe fn cls() -> i32 {
         }
         c = retired::utf_class(c);
         // If cls_bigword is true, report all non-blank characters as class 1.
-        if c != 0 && retired::cls_bigword {
+        if c != 0 && *retired::cls_bigword.get() {
             return 1;
         }
         c
@@ -378,7 +378,7 @@ unsafe fn cls() -> i32 {
 unsafe fn fwd_word(mut count: i32, bigword: bool, eol: bool) -> i32 {
     unsafe {
         (*cursor()).extra = 0;
-        retired::cls_bigword = bigword;
+        *retired::cls_bigword.get() = bigword;
         loop {
             count -= 1;
             if count < 0 {
@@ -441,7 +441,7 @@ export!(reovim_fwd_word,fwd_word,(count:i32,bigword:bool,eol:bool) -> i32);
 unsafe fn bck_word(mut count: i32, bigword: bool, mut stop: bool) -> i32 {
     unsafe {
         (*cursor()).extra = 0;
-        retired::cls_bigword = bigword;
+        *retired::cls_bigword.get() = bigword;
         loop {
             count -= 1;
             if count < 0 {
@@ -498,7 +498,7 @@ export!(reovim_bck_word,bck_word,(count:i32,bigword:bool,stop:bool) -> i32);
 unsafe fn end_word(mut count: i32, bigword: bool, mut stop: bool, empty: bool) -> i32 {
     unsafe {
         (*cursor()).extra = 0;
-        retired::cls_bigword = bigword;
+        *retired::cls_bigword.get() = bigword;
 
         // If adjusted cursor position previously, unadjust it.
         if *(*retired::p_sel()) == b'e'
@@ -569,7 +569,7 @@ export!(reovim_end_word,end_word,(count:i32,bigword:bool,stop:bool,empty:bool) -
 unsafe fn bckend_word(mut count: i32, bigword: bool, eol: bool) -> i32 {
     unsafe {
         (*cursor()).extra = 0;
-        retired::cls_bigword = bigword;
+        *retired::cls_bigword.get() = bigword;
         loop {
             count -= 1;
             if count < 0 {
@@ -699,7 +699,7 @@ unsafe fn current_word(oap: *mut c_void, mut count: i32, include: bool, bigword:
         let mut inclusive = true;
         let mut include_white = false;
 
-        retired::cls_bigword = bigword;
+        *retired::cls_bigword.get() = bigword;
 
         // Correct cursor when 'selection' is exclusive
         if (*retired::VIsual_active())

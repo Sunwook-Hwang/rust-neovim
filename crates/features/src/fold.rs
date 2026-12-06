@@ -23,7 +23,7 @@ pub mod host {
 
     #[inline(always)]
     pub(crate) fn changed() -> *mut bool {
-        &raw mut retired::fold_changed
+        retired::fold_changed.get()
     }
     #[inline(always)]
     pub(crate) fn state() -> *const i32 {
@@ -52,19 +52,19 @@ pub mod host {
     }
     #[inline(always)]
     pub(crate) fn invalid_top() -> *const i32 {
-        &raw const retired::invalid_top
+        retired::invalid_top.get().cast_const()
     }
     #[inline(always)]
     pub(crate) fn invalid_bottom() -> *const i32 {
-        &raw const retired::invalid_bot
+        retired::invalid_bot.get().cast_const()
     }
     #[inline(always)]
     pub(crate) fn previous_line() -> *const i32 {
-        &raw const retired::prev_lnum
+        retired::prev_lnum.get().cast_const()
     }
     #[inline(always)]
     pub(crate) fn previous_level() -> *const i32 {
-        &raw const retired::prev_lnum_lvl
+        retired::prev_lnum_lvl.get().cast_const()
     }
     #[inline(always)]
     pub fn foldlevel() -> usize {
@@ -1443,10 +1443,10 @@ unsafe fn parse_markers(window: *mut c_void) {
         while *end != b',' {
             end = end.add(1);
         }
-        retired::foldstartmarkerlen = end.offset_from(start) as usize;
+        *retired::foldstartmarkerlen.get() = end.offset_from(start) as usize;
         end = end.add(1);
-        retired::foldendmarker = end;
-        retired::foldendmarkerlen = garray::string_len(end);
+        *retired::foldendmarker.get() = end;
+        *retired::foldendmarkerlen.get() = garray::string_len(end);
     }
 }
 unsafe fn add_marker(buffer: *mut c_void, position: Position, marker: *const u8, length: usize) {
@@ -1579,13 +1579,13 @@ unsafe fn create_markers(window: *mut c_void, start: Position, end: Position) {
             buffer,
             start,
             *field(window, retired::W_P_FMR),
-            retired::foldstartmarkerlen,
+            *retired::foldstartmarkerlen.get(),
         );
         add_marker(
             buffer,
             end,
-            retired::foldendmarker,
-            retired::foldendmarkerlen,
+            *retired::foldendmarker.get(),
+            *retired::foldendmarkerlen.get(),
         );
         retired::changed_lines(buffer, start.line, 0, end.line, 0, false);
         let count = i64::from(1 + end.line - start.line);
@@ -1610,15 +1610,15 @@ unsafe fn delete_markers(window: *mut c_void, fold: *mut Fold, recursive: bool, 
                 .cast(),
             (*fold).top + offset,
             *field(window, retired::W_P_FMR),
-            retired::foldstartmarkerlen,
+            *retired::foldstartmarkerlen.get(),
         );
         delete_marker(
             *reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
                 .field(reovim_state::typed_refs::win::BUFFER)
                 .cast(),
             (*fold).top + offset + (*fold).len - 1,
-            retired::foldendmarker,
-            retired::foldendmarkerlen,
+            *retired::foldendmarker.get(),
+            *retired::foldendmarkerlen.get(),
         );
     }
 }
@@ -1629,7 +1629,7 @@ unsafe fn marker_level(info: *mut FoldLine) {
             .field(reovim_state::typed_refs::win::FOLDMARKER)
             .cast::<*const u8>();
         let start_byte = *start_marker;
-        let end_marker = retired::foldendmarker;
+        let end_marker = *retired::foldendmarker.get();
         let end_byte = *end_marker;
         (*info).start = 0;
         (*info).next_level = (*info).level;
@@ -1641,10 +1641,10 @@ unsafe fn marker_level(info: *mut FoldLine) {
                 && marker_compare(
                     position.add(1),
                     start_marker.add(1),
-                    retired::foldstartmarkerlen - 1,
+                    *retired::foldstartmarkerlen.get() - 1,
                 ) == 0
             {
-                position = position.add(retired::foldstartmarkerlen);
+                position = position.add(*retired::foldstartmarkerlen.get());
                 if (*position).is_ascii_digit() {
                     let number = marker_number(position);
                     if number > 0 {
@@ -1661,10 +1661,10 @@ unsafe fn marker_level(info: *mut FoldLine) {
                 && marker_compare(
                     position.add(1),
                     end_marker.add(1),
-                    retired::foldendmarkerlen - 1,
+                    *retired::foldendmarkerlen.get() - 1,
                 ) == 0
             {
-                position = position.add(retired::foldendmarkerlen);
+                position = position.add(*retired::foldendmarkerlen.get());
                 if (*position).is_ascii_digit() {
                     let number = marker_number(position);
                     if number > 0 {

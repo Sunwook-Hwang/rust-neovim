@@ -63,7 +63,7 @@ unsafe fn cleanup(base: *mut u8) {
         let (mut did_start, mut did_end) = (false, false);
         let mut s = base;
         while *s != 0 {
-            let mut len = if (retired::foldstartmarkerlen == 0
+            let mut len = if (*retired::foldstartmarkerlen.get() == 0
                 || *s
                     == **reovim_state::typed_refs::WindowRef::from_raw_unchecked(window())
                         .field(reovim_state::typed_refs::win::FOLDMARKER))
@@ -71,14 +71,19 @@ unsafe fn cleanup(base: *mut u8) {
                     s,
                     *reovim_state::typed_refs::WindowRef::from_raw_unchecked(window())
                         .field(reovim_state::typed_refs::win::FOLDMARKER),
-                    retired::foldstartmarkerlen,
+                    *retired::foldstartmarkerlen.get(),
                 ) == 0
             {
-                retired::foldstartmarkerlen
-            } else if (retired::foldendmarkerlen == 0 || *s == *retired::foldendmarker)
-                && marker_compare(s, retired::foldendmarker, retired::foldendmarkerlen) == 0
+                *retired::foldstartmarkerlen.get()
+            } else if (*retired::foldendmarkerlen.get() == 0
+                || *s == **retired::foldendmarker.get())
+                && marker_compare(
+                    s,
+                    *retired::foldendmarker.get(),
+                    *retired::foldendmarkerlen.get(),
+                ) == 0
             {
-                retired::foldendmarkerlen
+                *retired::foldendmarkerlen.get()
             } else {
                 0
             };
@@ -138,7 +143,7 @@ pub(super) unsafe fn get_text(
 ) -> *mut u8 {
     unsafe {
         let mut result = ptr::null_mut();
-        let state = &raw mut retired::reovim_fold_text_state;
+        let state = retired::reovim_fold_text_state.get();
         let saved_error = *(&raw const crate::startup::globals_retired::did_emsg).cast::<i32>();
         if (*state).window.is_null()
             || (*state).window != w
@@ -330,7 +335,7 @@ pub(super) unsafe fn builtin_result(args: *mut Value, result: *mut Value) {
     unsafe {
         (*result).kind = 2;
         (*result).data.string = ptr::null_mut();
-        let state = &raw mut retired::reovim_fold_text_state;
+        let state = retired::reovim_fold_text_state.get();
         if (*state).entered {
             return;
         }

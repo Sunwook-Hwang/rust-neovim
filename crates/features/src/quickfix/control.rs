@@ -55,8 +55,8 @@ unsafe fn initialize(
         let mut fields: Fields = core::mem::zeroed();
         let mut old = ptr::null_mut();
         let mut result = -1;
-        free(retired::qf_last_bufname);
-        retired::qf_last_bufname = ptr::null_mut();
+        free(*retired::qf_last_bufname.get());
+        *retired::qf_last_bufname.get() = ptr::null_mut();
         parser::reovim_qf_fields_alloc(&mut fields);
         if input::reovim_qf_input_setup(&mut state, encoding, file, value, buffer, first, last) != 0
         {
@@ -81,24 +81,24 @@ unsafe fn initialize(
             } else {
                 format
             };
-            if retired::reovim_qf_last_format.is_null()
-                || !equal(retired::reovim_qf_last_format, format)
+            if (*retired::reovim_qf_last_format.get()).is_null()
+                || !equal(*retired::reovim_qf_last_format.get(), format)
             {
-                free(retired::reovim_qf_last_format);
-                retired::reovim_qf_last_format = ptr::null_mut();
-                parser::reovim_qf_efm_free(&raw mut retired::reovim_qf_format_cache);
-                retired::reovim_qf_format_cache = parser::reovim_qf_efm_parse(format);
-                if !retired::reovim_qf_format_cache.is_null() {
-                    retired::reovim_qf_last_format = duplicate(format);
+                free(*retired::reovim_qf_last_format.get());
+                *retired::reovim_qf_last_format.get() = ptr::null_mut();
+                parser::reovim_qf_efm_free(retired::reovim_qf_format_cache.get());
+                *retired::reovim_qf_format_cache.get() = parser::reovim_qf_efm_parse(format);
+                if !(*retired::reovim_qf_format_cache.get()).is_null() {
+                    *retired::reovim_qf_last_format.get() = duplicate(format);
                 }
             }
-            let mut failed = retired::reovim_qf_format_cache.is_null();
+            let mut failed = (*retired::reovim_qf_format_cache.get()).is_null();
             if !failed {
                 ptr::write_volatile(retired::got_int_ptr(), false);
                 while !ptr::read_volatile(retired::got_int_ptr()) {
                     let status = flow::reovim_qf_process_line(
                         list,
-                        retired::reovim_qf_format_cache,
+                        *retired::reovim_qf_format_cache.get(),
                         &mut state,
                         &mut fields,
                     );

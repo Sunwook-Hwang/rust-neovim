@@ -4,7 +4,7 @@ use core::{ffi::c_void, ptr};
 
 #[inline(always)]
 pub(crate) fn depth() -> *mut i32 {
-    &raw mut super::ex_docmd_retired::cmdline_call_depth
+    super::ex_docmd_retired::cmdline_call_depth.get()
 }
 #[inline(always)]
 pub(crate) fn maximum_depth() -> *const i64 {
@@ -29,7 +29,7 @@ pub(crate) fn command_flags() -> i32 {
 }
 #[inline(always)]
 pub(crate) fn error_buffer() -> *mut u8 {
-    (&raw mut super::ex_docmd_retired::ex_error_buf).cast()
+    super::ex_docmd_retired::ex_error_buf.get().cast()
 }
 #[inline(always)]
 pub(crate) fn error_capacity() -> usize {

@@ -29,6 +29,7 @@ use super::{
 use crate::environment::get_env_name;
 use crate::environment::locale::{get_lang_arg, get_locales};
 use crate::garray::GArray;
+use reovim_base::SyncCell;
 unsafe extern "C" fn get_highlight_name(xp: *mut c_void, idx: i32) -> *mut u8 {
     // SAFETY: forwarded to `reovim_display::highlight_group::retired::get_highlight_name`.
     unsafe { crate::upcalls_l4_display::reovim_upcall_l4d_hg_get_name(xp, idx) }
@@ -111,38 +112,38 @@ struct PumWant {
 // File-scope state of the retired file.
 
 /// `static bool cmd_showtail;`, `static bool may_expand_pattern = false;`
-static mut cmd_showtail: bool = false;
-static mut may_expand_pattern: bool = false;
+static cmd_showtail: SyncCell<bool> = SyncCell::new(false);
+static may_expand_pattern: SyncCell<bool> = SyncCell::new(false);
 /// `static pos_T pre_incsearch_pos;`
-static mut pre_incsearch_pos: Position = Position {
+static pre_incsearch_pos: SyncCell<Position> = SyncCell::new(Position {
     line: 0,
     col: 0,
     extra: 0,
-};
+});
 /// `static pumitem_T *compl_match_array = NULL;`, `static int compl_match_arraysize;`,
 /// `static int compl_startcol;`, `static int compl_selected;`
-static mut compl_match_array: *mut PopupItem = ptr::null_mut();
-static mut compl_match_arraysize: i32 = 0;
-static mut compl_startcol: i32 = 0;
-static mut compl_selected: i32 = 0;
+static compl_match_array: SyncCell<*mut PopupItem> = SyncCell::new(ptr::null_mut());
+static compl_match_arraysize: SyncCell<i32> = SyncCell::new(0);
+static compl_startcol: SyncCell<i32> = SyncCell::new(0);
+static compl_selected: SyncCell<i32> = SyncCell::new(0);
 /// `static char *cmdline_orig = NULL;`
-static mut cmdline_orig: *mut u8 = ptr::null_mut();
+static cmdline_orig: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
 /// `static enum { EXP_FILETYPECMD_ALL, ... } filetype_expand_what;` and
 /// `static enum { EXP_BREAKPT_ADD, ... } breakpt_expand_what;`
-static mut filetype_expand_what: i32 = 0;
-static mut breakpt_expand_what: i32 = 0;
+static filetype_expand_what: SyncCell<i32> = SyncCell::new(0);
+static breakpt_expand_what: SyncCell<i32> = SyncCell::new(0);
 
 #[repr(transparent)]
 struct Runtime(CompletionRuntime);
 // SAFETY: the table is never written; it only holds addresses of the state above.
 unsafe impl Sync for Runtime {}
 static RUNTIME: Runtime = Runtime(CompletionRuntime {
-    matches: &raw mut compl_match_array,
-    size: &raw mut compl_match_arraysize,
-    selected: &raw mut compl_selected,
-    column: &raw mut compl_startcol,
-    show_tail: &raw mut cmd_showtail,
-    may_expand: &raw mut may_expand_pattern,
+    matches: compl_match_array.get(),
+    size: compl_match_arraysize.get(),
+    selected: compl_selected.get(),
+    column: compl_startcol.get(),
+    show_tail: cmd_showtail.get(),
+    may_expand: may_expand_pattern.get(),
     want_active: (&raw const globals_retired::pum_want)
         .wrapping_byte_add(core::mem::offset_of!(PumWant, active))
         .cast(),
@@ -280,9 +281,9 @@ static GENERICS: [GenericCompletion; 33] = [
 
 pub unsafe extern "C" fn reovim_completion_selector(selector: i32) -> *mut i32 {
     if selector == 0 {
-        &raw mut filetype_expand_what
+        filetype_expand_what.get()
     } else {
-        &raw mut breakpt_expand_what
+        breakpt_expand_what.get()
     }
 }
 pub unsafe extern "C" fn reovim_completion_runtime() -> *const CompletionRuntime {
@@ -295,13 +296,13 @@ pub unsafe extern "C" fn reovim_completion_generics(count: *mut usize) -> *const
     GENERICS.as_ptr()
 }
 pub unsafe extern "C" fn reovim_completion_search_origin() -> *const Position {
-    &raw const pre_incsearch_pos
+    pre_incsearch_pos.get().cast_const()
 }
 pub unsafe extern "C" fn reovim_completion_original_line() -> *mut u8 {
-    unsafe { cmdline_orig }
+    unsafe { *cmdline_orig.get() }
 }
 pub unsafe extern "C" fn reovim_completion_original_slot() -> *mut *mut u8 {
-    &raw mut cmdline_orig
+    cmdline_orig.get()
 }
 
 // C entry points of the retired file.

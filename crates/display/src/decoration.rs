@@ -45,7 +45,7 @@ pub struct DecorProviders;
 impl DecorProviders {
     #[inline(always)]
     pub(crate) fn providers(&self) -> *mut ProviderVec {
-        &raw mut crate::decoration_provider::DECOR_PROVIDERS
+        crate::decoration_provider::DECOR_PROVIDERS.get()
     }
     #[inline(always)]
     pub(crate) fn textlock(&self) -> *mut i32 {
@@ -425,7 +425,9 @@ pub unsafe fn has_active_line_or_range_provider() -> bool {
     // SAFETY: `DECOR_PROVIDERS` is main-thread-only static storage whose first `size` entries
     // are initialized `Provider` structs.
     unsafe {
-        let v = &raw const crate::decoration_provider::DECOR_PROVIDERS;
+        let v = crate::decoration_provider::DECOR_PROVIDERS
+            .get()
+            .cast_const();
         let len = (*v).size;
         let items = (*v).items;
         let mut i = 0;
@@ -451,7 +453,9 @@ pub unsafe fn has_active_conceal_line_provider() -> bool {
     // SAFETY: `DECOR_PROVIDERS` is main-thread-only static storage whose first `size` entries
     // are initialized `Provider` structs.
     unsafe {
-        let v = &raw const crate::decoration_provider::DECOR_PROVIDERS;
+        let v = crate::decoration_provider::DECOR_PROVIDERS
+            .get()
+            .cast_const();
         let len = (*v).size;
         let items = (*v).items;
         let mut i = 0;
@@ -760,15 +764,15 @@ impl Decorations {
     }
     #[inline(always)]
     pub(crate) fn freelist(&self) -> *mut u32 {
-        &raw mut crate::decoration_retired::decor_freelist
+        crate::decoration_retired::decor_freelist.get()
     }
     #[inline(always)]
     pub(crate) fn pending_virtual(&self) -> *mut *mut VirtText {
-        &raw mut crate::decoration_retired::to_free_virt
+        crate::decoration_retired::to_free_virt.get()
     }
     #[inline(always)]
     pub(crate) fn pending_sign(&self) -> *mut u32 {
-        &raw mut crate::decoration_retired::to_free_sh
+        crate::decoration_retired::to_free_sh.get()
     }
     #[inline(always)]
     pub(crate) fn running(&self) -> *const bool {
@@ -784,7 +788,7 @@ impl Decorations {
     }
     #[inline(always)]
     pub(crate) fn sign_add_id(&self) -> *mut i32 {
-        &raw mut crate::decoration_retired::SIGN_ADD_ID
+        crate::decoration_retired::SIGN_ADD_ID.get()
     }
     #[inline(always)]
     pub fn win_min_sign_width(&self) -> usize {

@@ -14,7 +14,7 @@ pub struct State {
 }
 unsafe fn no_move(flags: i32) -> i32 {
     unsafe {
-        let st = &raw mut super::retired::reovim_mouse_jump_state;
+        let st = super::retired::reovim_mouse_jump_state.get();
         if (*st).status_offset != 0 {
             return 2;
         }
@@ -50,8 +50,8 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
     button: i32,
 ) -> i32 {
     unsafe {
-        let st = &raw mut super::retired::reovim_mouse_jump_state;
-        let drag_window = &raw mut super::retired::dragwin;
+        let st = super::retired::reovim_mouse_jump_state.get();
+        let drag_window = super::retired::dragwin.get();
         let past_bottom =
             (&raw mut crate::startup::globals_retired::mouse_past_bottom).cast::<bool>();
         let past_eol = (&raw mut crate::startup::globals_retired::mouse_past_eol).cast::<bool>();

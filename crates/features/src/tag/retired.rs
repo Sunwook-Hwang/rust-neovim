@@ -32,6 +32,7 @@ use core::{
     mem::{MaybeUninit, size_of},
     ptr,
 };
+use reovim_base::SyncCell;
 
 #[inline]
 pub(super) unsafe fn vim_findfile_cleanup(ctx: *mut c_void) {
@@ -124,16 +125,16 @@ pub(super) static MT_NAMES: [&CStr; 8] = [
     c"FSC", c"F C", c"F  ", c"FS ", c" SC", c"  C", c"   ", c" S ",
 ];
 
-pub(super) static mut nofile_fname: *mut u8 = ptr::null_mut();
-pub(super) static mut tagmatchname: *mut u8 = ptr::null_mut();
-pub(super) static mut tag_fnames: GArray = GArray {
+pub(super) static nofile_fname: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
+pub(super) static tagmatchname: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
+pub(super) static tag_fnames: SyncCell<GArray> = SyncCell::new(GArray {
     len: 0,
     maxlen: 0,
     itemsize: 0,
     growsize: 0,
     data: ptr::null_mut(),
-};
-pub(super) static mut ptag_entry: Entry = Entry {
+});
+pub(super) static ptag_entry: SyncCell<Entry> = SyncCell::new(Entry {
     name: ptr::null_mut(),
     mark: Mark {
         position: Position {
@@ -152,14 +153,14 @@ pub(super) static mut ptag_entry: Entry = Entry {
     current: 0,
     number: 0,
     user: ptr::null_mut(),
-};
-pub(super) static mut tfu_in_use: bool = false;
-pub(super) static mut tfu_cb: Callback = Callback {
+});
+pub(super) static tfu_in_use: SyncCell<bool> = SyncCell::new(false);
+pub(super) static tfu_cb: SyncCell<Callback> = SyncCell::new(Callback {
     data: CallbackPayload {
         pointer: ptr::null_mut(),
     },
     kind: 0,
-};
+});
 
 // All 14 non-static C entry points of the retired `tag.c`.
 
@@ -178,7 +179,7 @@ pub unsafe extern "C-unwind" fn did_set_tagfunc(args: *mut OptionSet) -> *const 
 /// Runs on exit under `exitfree`.
 #[cfg(feature = "exitfree")]
 pub(crate) unsafe extern "C" fn free_tagfunc_option() {
-    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free((&raw mut tfu_cb).cast()) }
+    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(tfu_cb.get().cast()) }
 }
 
 /// `bool set_ref_in_tagfunc(int copyID)`

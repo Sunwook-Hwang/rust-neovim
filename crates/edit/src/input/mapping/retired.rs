@@ -17,6 +17,7 @@ use crate::{
     value::Value,
 };
 use core::{ffi::c_void, ptr};
+use reovim_base::SyncCell;
 
 use crate::value::expression::evaluator::retired::hosts::reovim_message_host;
 
@@ -31,21 +32,22 @@ const MAX_MAPHASH: usize = 256;
 
 // File-scope state of the retired file.
 /// `static mapblock_T *first_abbr = NULL;`
-static mut first_abbr: *mut MapBlock = ptr::null_mut();
+static first_abbr: SyncCell<*mut MapBlock> = SyncCell::new(ptr::null_mut());
 /// `static mapblock_T *(maphash[MAX_MAPHASH]) = { 0 };`
-static mut maphash: [*mut MapBlock; MAX_MAPHASH] = [ptr::null_mut(); MAX_MAPHASH];
+static maphash: SyncCell<[*mut MapBlock; MAX_MAPHASH]> =
+    SyncCell::new([ptr::null_mut(); MAX_MAPHASH]);
 /// `static int expand_mapmodes = 0;` and the two expansion flags.
-static mut expand_mapmodes: i32 = 0;
-static mut expand_isabbrev: bool = false;
-static mut expand_buffer: bool = false;
+static expand_mapmodes: SyncCell<i32> = SyncCell::new(0);
+static expand_isabbrev: SyncCell<bool> = SyncCell::new(false);
+static expand_buffer: SyncCell<bool> = SyncCell::new(false);
 /// `static garray_T langmap_mapga = GA_EMPTY_INIT_VALUE;`
-static mut langmap_mapga: GArray = GArray {
+static langmap_mapga: SyncCell<GArray> = SyncCell::new(GArray {
     len: 0,
     maxlen: 0,
     itemsize: 0,
     growsize: 1,
     data: ptr::null_mut(),
-};
+});
 
 // Error texts of the retired file (`N_()` is the identity).
 const fn s(text: &core::ffi::CStr) -> *const u8 {
@@ -93,15 +95,15 @@ pub(crate) mod host_retired {
     }
     #[inline(always)]
     pub(crate) fn expansion_modes() -> *mut i32 {
-        &raw mut expand_mapmodes
+        expand_mapmodes.get()
     }
     #[inline(always)]
     pub(crate) fn expansion_abbreviation() -> *mut bool {
-        &raw mut expand_isabbrev
+        expand_isabbrev.get()
     }
     #[inline(always)]
     pub(crate) fn expansion_local() -> *mut bool {
-        &raw mut expand_buffer
+        expand_buffer.get()
     }
     #[inline(always)]
     pub(crate) fn no_abbreviation() -> *mut bool {
@@ -121,11 +123,11 @@ pub(crate) mod host_retired {
     }
     #[inline(always)]
     pub(crate) fn global_maps() -> *mut *mut MapBlock {
-        (&raw mut maphash).cast()
+        maphash.get().cast()
     }
     #[inline(always)]
     pub(crate) fn global_abbreviation() -> *mut *mut MapBlock {
-        &raw mut first_abbr
+        first_abbr.get()
     }
     #[inline(always)]
     pub(crate) fn current_buffer() -> *const *mut c_void {
@@ -133,7 +135,7 @@ pub(crate) mod host_retired {
     }
     #[inline(always)]
     pub(crate) fn language_array() -> *mut GArray {
-        &raw mut langmap_mapga
+        langmap_mapga.get()
     }
     #[inline(always)]
     pub(crate) fn language_characters() -> *mut u8 {

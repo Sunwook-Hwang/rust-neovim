@@ -1,5 +1,6 @@
 #![allow(unused_variables)]
 //! API ownership, keysets, error state and borrowed editor handles.
+use reovim_base::SyncCell;
 pub const BUFFER_LINES: usize = 8;
 pub(crate) const BUFFER_HANDLE: usize = 0;
 use crate::runtime::retired::c_script_is_lua as script_is_lua;
@@ -154,11 +155,11 @@ pub mod helpers_hf {
     }
     #[inline(always)]
     pub(crate) fn metadata() -> *mut Object {
-        &raw mut API_METADATA
+        API_METADATA.get()
     }
     #[inline(always)]
     pub(crate) fn metadata_memory() -> *mut *mut c_void {
-        &raw mut API_METADATA_MEMORY
+        API_METADATA_MEMORY.get()
     }
     #[inline(always)]
     pub(crate) fn scratch() -> *mut u8 {
@@ -1630,11 +1631,11 @@ pub unsafe extern "C" fn reovim_api_copy_object_native(o: Object, arena: *mut Ar
 // state and C entry points live here.
 const IOSIZE: usize = 1024 + 1;
 static PACKED_API_METADATA: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/api_metadata.bin"));
-static mut API_METADATA: Object = Object {
+static API_METADATA: SyncCell<Object> = SyncCell::new(Object {
     kind: 0,
     data: ApiData { integer: 0 },
-};
-static mut API_METADATA_MEMORY: *mut c_void = ptr::null_mut();
+});
+static API_METADATA_MEMORY: SyncCell<*mut c_void> = SyncCell::new(ptr::null_mut());
 use crate::ffi::libc_ext::vsnprintf;
 macro_rules! entry{($symbol:literal,$name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
  /// # Safety

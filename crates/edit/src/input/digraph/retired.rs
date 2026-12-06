@@ -9,6 +9,7 @@ pub(super) use crate::runtime::retired::c_source_runtime as source_runtime;
 pub(super) use crate::value::normal_mode::retired::entry_add_to_showcmd as add_to_showcmd;
 use crate::{command::ranges::Exarg, garray::GArray, input::HistoryFunctionData, value::Value};
 use core::{ffi::c_void, ptr};
+use reovim_base::SyncCell;
 
 mod table;
 pub(super) use table::{DEFAULT_COUNT, DIGRAPHDEFAULT};
@@ -75,16 +76,16 @@ pub(super) const B_P_IMINSERT: usize = 7840;
 pub(super) const W_BUFFER: usize = 8;
 
 /// `static garray_T user_digraphs = { 0, 0, (int)sizeof(digr_T), 10, NULL };`
-pub(super) static mut user_digraphs: GArray = GArray {
+pub(super) static user_digraphs: SyncCell<GArray> = SyncCell::new(GArray {
     len: 0,
     maxlen: 0,
     itemsize: size_of::<Digraph>() as i32,
     growsize: 10,
     data: ptr::null_mut(),
-};
-pub(super) static mut reovim_digraph_backspaced: i32 = 0;
-pub(super) static mut reovim_digraph_last_character: i32 = 0;
-pub(super) static mut reovim_digraph_result: [u8; 3] = [0; 3];
+});
+pub(super) static reovim_digraph_backspaced: SyncCell<i32> = SyncCell::new(0);
+pub(super) static reovim_digraph_last_character: SyncCell<i32> = SyncCell::new(0);
+pub(super) static reovim_digraph_result: SyncCell<[u8; 3]> = SyncCell::new([0; 3]);
 
 // `DG_START_*` of the retired file.
 const DG_START_LATIN: i32 = 0xa1;

@@ -43,7 +43,7 @@ const RENDER_HIGHLIGHTS: [i32; 9] = [49, 50, 41, 45, 47, 42, 46, 48, 51];
 const TRUNCATION: [usize; 2] = [356, 360];
 #[inline(always)]
 fn pum_state() -> *mut State {
-    &raw mut retired::PUM_STATE
+    retired::PUM_STATE.get()
 }
 #[inline(always)]
 fn pum_want() -> *mut Want {

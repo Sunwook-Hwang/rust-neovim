@@ -254,7 +254,7 @@ unsafe fn free_formats(slot: *mut *mut Format) {
             crate::regex::boundaries::reovim_regex_free_program((*f).program);
             crate::allocation::xfree(f.cast());
         }
-        retired::fmt_start = ptr::null_mut();
+        *retired::fmt_start.get() = ptr::null_mut();
     }
 }
 unsafe fn buffer_size(input: *const u8) -> usize {

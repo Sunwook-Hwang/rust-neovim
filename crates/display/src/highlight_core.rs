@@ -28,43 +28,43 @@ pub mod retired;
 pub use reovim_state::highlight::core::{ColorItem, ColorKey, Entry};
 #[inline(always)]
 pub(crate) fn entries() -> *mut Set {
-    &raw mut retired::attr_entries
+    retired::attr_entries.get()
 }
 #[inline(always)]
 pub(crate) fn combine_map() -> *mut Map {
-    &raw mut retired::combine_attr_entries
+    retired::combine_attr_entries.get()
 }
 #[inline(always)]
 pub(crate) fn blend() -> *mut Map {
-    &raw mut retired::blend_attr_entries
+    retired::blend_attr_entries.get()
 }
 #[inline(always)]
 pub(crate) fn through() -> *mut Map {
-    &raw mut retired::blendthrough_attr_entries
+    retired::blendthrough_attr_entries.get()
 }
 #[inline(always)]
 pub(crate) fn urls() -> *mut Set {
-    &raw mut retired::urls
+    retired::urls.get()
 }
 #[inline(always)]
 pub(crate) fn namespace_colors() -> *mut Map {
-    &raw mut retired::ns_hls
+    retired::ns_hls.get()
 }
 #[inline(always)]
 pub(crate) fn namespace_attrs() -> *mut Map {
-    &raw mut retired::ns_hl_attr
+    retired::ns_hl_attr.get()
 }
 #[inline(always)]
 pub(crate) fn active() -> *mut bool {
-    &raw mut retired::hlstate_active
+    retired::hlstate_active.get()
 }
 #[inline(always)]
 pub(crate) fn recursive() -> *mut bool {
-    &raw mut retired::reovim_attribute_recursive
+    retired::reovim_attribute_recursive.get()
 }
 #[inline(always)]
 pub(crate) fn namespace_recursive() -> *mut i32 {
-    &raw mut retired::reovim_namespace_recursive
+    retired::reovim_namespace_recursive.get()
 }
 #[inline(always)]
 pub fn attributes() -> *mut i32 {

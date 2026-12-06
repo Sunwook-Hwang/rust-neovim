@@ -7,6 +7,7 @@
 use super::scroll::{self, LineOffset};
 use crate::value::mbyte::Position;
 use core::{ffi::c_void, ptr};
+use reovim_base::SyncCell;
 
 pub(super) use crate::fold::retired::entry_foldAdjustCursor as foldAdjustCursor;
 pub(super) use crate::upcalls_l4_display::reovim_upcall_l4d_diff_get_corresponding_line as diff_get_corresponding_line;
@@ -16,12 +17,14 @@ pub(super) use crate::value::normal_mode::retired::{
 
 // File-scope state of the retired C file: the window and cursor position
 // `do_check_cursorbind` saw last.
-pub(super) static mut reovim_cursorbind_previous_window: *mut c_void = ptr::null_mut();
-pub(super) static mut reovim_cursorbind_previous_position: Position = Position {
-    line: 0,
-    col: 0,
-    extra: 0,
-};
+pub(super) static reovim_cursorbind_previous_window: SyncCell<*mut c_void> =
+    SyncCell::new(ptr::null_mut());
+pub(super) static reovim_cursorbind_previous_position: SyncCell<Position> =
+    SyncCell::new(Position {
+        line: 0,
+        col: 0,
+        extra: 0,
+    });
 
 /// Port of the static `reovim_scroll_normal_screen_move` callback (drops the result).
 /// The other static callbacks of `move.c` only forwarded to a C function of the same

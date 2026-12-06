@@ -21,6 +21,7 @@ use crate::startup::globals_retired;
 use crate::upcalls_l6_grid::reovim_upcall_l6g_pum_show_popupmenu as dn_pum_show_popupmenu;
 use crate::value::abi_types::EvalFuncData as Data;
 use crate::value::{List, Value};
+use reovim_base::SyncCell;
 // passb-adapter:pum_show_popupmenu
 #[inline]
 pub(super) unsafe fn pum_show_popupmenu(menu: *mut Menu) {
@@ -102,7 +103,7 @@ const fn s(text: &CStr) -> *const u8 {
 // File-scope state of the retired file.
 
 /// `static int menus_locked = 0;`
-pub(super) static mut menus_locked: i32 = 0;
+pub(super) static menus_locked: SyncCell<i32> = SyncCell::new(0);
 /// `static char *menu_mode_chars[] = { "n", "v", "s", "o", "i", "c", "tl", "t" };`
 #[repr(transparent)]
 pub struct ModeChars([*const u8; 8]);
@@ -119,29 +120,29 @@ pub(super) static menu_mode_chars: ModeChars = ModeChars([
     c"t".as_ptr().cast(),
 ]);
 /// `static garray_T menutrans_ga = GA_EMPTY_INIT_VALUE;` (`{ 0, 0, 0, 1, NULL }`).
-pub(super) static mut menutrans_ga: GArray = GArray {
+pub(super) static menutrans_ga: SyncCell<GArray> = SyncCell::new(GArray {
     len: 0,
     maxlen: 0,
     itemsize: 0,
     growsize: 1,
     data: ptr::null_mut(),
-};
+});
 /// `static vimmenu_T *expand_menu = NULL;`, `static int expand_modes = 0x0;`,
 /// `static int expand_emenu;`
-pub(super) static mut expand_menu: *mut Menu = ptr::null_mut();
-pub(super) static mut expand_modes: i32 = 0;
-pub(super) static mut expand_emenu: i32 = 0;
+pub(super) static expand_menu: SyncCell<*mut Menu> = SyncCell::new(ptr::null_mut());
+pub(super) static expand_modes: SyncCell<i32> = SyncCell::new(0);
+pub(super) static expand_emenu: SyncCell<i32> = SyncCell::new(0);
 /// The `static ReovimMenuCompletionCursor cursor;` of `get_menu_name` and `get_menu_names`.
-static mut name_cursor: CompletionCursor = CompletionCursor {
+static name_cursor: SyncCell<CompletionCursor> = SyncCell::new(CompletionCursor {
     menu: ptr::null_mut(),
     advance: false,
     buffer: [0; 257],
-};
-static mut names_cursor: CompletionCursor = CompletionCursor {
+});
+static names_cursor: SyncCell<CompletionCursor> = SyncCell::new(CompletionCursor {
     menu: ptr::null_mut(),
     advance: false,
     buffer: [0; 257],
-};
+});
 
 // `static` C callbacks of the retired file, ported one to one. `save` and `restore` only
 // cast the argument for `save_current_state` / `restore_current_state`, so the table names
@@ -351,14 +352,14 @@ pub unsafe extern "C" fn set_context_in_menu_cmd(
 /// # Safety
 /// Called from the single editor thread by ExpandGeneric().
 pub unsafe extern "C" fn get_menu_name(_xp: *mut c_void, idx: i32) -> *mut u8 {
-    unsafe { reovim_get_menu_completion(idx, true, &raw mut name_cursor) }
+    unsafe { reovim_get_menu_completion(idx, true, name_cursor.get()) }
 }
 /// `char *get_menu_names(expand_T *xp, int idx)`
 ///
 /// # Safety
 /// Called from the single editor thread by ExpandGeneric().
 pub unsafe extern "C" fn get_menu_names(_xp: *mut c_void, idx: i32) -> *mut u8 {
-    unsafe { reovim_get_menu_completion(idx, false, &raw mut names_cursor) }
+    unsafe { reovim_get_menu_completion(idx, false, names_cursor.get()) }
 }
 /// `int get_menu_cmd_modes(const char *cmd, bool forceit, int *noremap, bool *unmenu)`
 ///
@@ -460,7 +461,7 @@ pub unsafe extern "C" fn ex_menutranslate(eap: *const c_void) {
     unsafe {
         ex_menutranslate_impl(
             field(eap, EA_ARG),
-            &raw mut menutrans_ga,
+            menutrans_ga.get(),
             reovim_menu_native_translation_error,
         )
     }

@@ -12,9 +12,9 @@ unsafe fn field<T>(p: *mut c_void, offset: usize) -> *mut T {
 }
 unsafe fn get() -> *mut GArray {
     unsafe {
-        let array = (&raw mut retired::qfga).cast::<GArray>();
-        if !retired::reovim_qf_render_initialized {
-            retired::reovim_qf_render_initialized = true;
+        let array = retired::qfga.get().cast::<GArray>();
+        if !*retired::reovim_qf_render_initialized.get() {
+            *retired::reovim_qf_render_initialized.get() = true;
             garray::reovim_ga_init(array, 1, 256);
         }
         (*array).len = 0;
@@ -23,7 +23,7 @@ unsafe fn get() -> *mut GArray {
 }
 unsafe fn clear() {
     unsafe {
-        let array = (&raw mut retired::qfga).cast::<GArray>();
+        let array = retired::qfga.get().cast::<GArray>();
         if (*array).maxlen > 1000 {
             garray::reovim_ga_clear(array);
         } else {
@@ -111,7 +111,7 @@ unsafe fn range(gap: *mut GArray, e: *const Entry) {
 }
 unsafe fn types(c: i32, n: i32) -> *mut u8 {
     unsafe {
-        let short_type = (&raw mut retired::reovim_qf_render_short).cast::<u8>();
+        let short_type = retired::reovim_qf_render_short.get().cast::<u8>();
         let prefix = match c {
             87 | 119 => c" warning".as_ptr().cast(),
             73 | 105 => c" info".as_ptr().cast(),
@@ -130,7 +130,7 @@ unsafe fn types(c: i32, n: i32) -> *mut u8 {
             return prefix.cast_mut();
         }
         let len = crate::text::length(prefix);
-        let out = (&raw mut retired::reovim_qf_render_number).cast::<u8>();
+        let out = retired::reovim_qf_render_number.get().cast::<u8>();
         ptr::copy_nonoverlapping(prefix, out, len);
         *out.add(len) = b' ';
         let mut digits = [0; 11];
@@ -220,15 +220,15 @@ unsafe fn line(
 }
 unsafe fn callback(l: *mut List, win: i32, first: i32, last: i32) -> *mut value::List {
     unsafe {
-        if retired::reovim_qf_render_recursive {
+        if *retired::reovim_qf_render_recursive.get() {
             return ptr::null_mut();
         }
-        retired::reovim_qf_render_recursive = true;
+        *retired::reovim_qf_render_recursive.get() = true;
         let mut result = ptr::null_mut();
         let cb: *mut Callback = if (*l).callback.kind != 0 {
             &raw mut (*l).callback
         } else {
-            (&raw mut retired::qftf_cb).cast()
+            retired::qftf_cb.get().cast()
         };
         if (*cb).kind != 0 {
             let d = value::reovim_tv_dict_alloc_lock(2);
@@ -266,7 +266,7 @@ unsafe fn callback(l: *mut List, win: i32, first: i32, last: i32) -> *mut value:
             *retired::textlock_ptr() -= 1;
             value::reovim_tv_dict_unref(d);
         }
-        retired::reovim_qf_render_recursive = false;
+        *retired::reovim_qf_render_recursive.get() = false;
         result
     }
 }

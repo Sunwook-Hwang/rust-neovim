@@ -192,14 +192,19 @@ unsafe fn normal(s: *mut InsertState) {
             if crate::value::indent::reovim_inindent(0) {
                 *crate::input::edit::edit_hf::cindent() = false;
             }
-            if *(&raw const crate::input::edit::retired::Insstart_blank_vcol).cast::<i32>()
+            if *crate::input::edit::retired::Insstart_blank_vcol
+                .get()
+                .cast_const()
+                .cast::<i32>()
                 == crate::input::edit::movement::MAX_COLUMN
                 && (*super::cursor()).line
                     == (*((&raw mut crate::startup::globals_retired::Insstart)
                         .cast::<crate::value::mbyte::Position>()))
                     .line
             {
-                *(&raw const crate::input::edit::retired::Insstart_blank_vcol)
+                *crate::input::edit::retired::Insstart_blank_vcol
+                    .get()
+                    .cast_const()
                     .cast::<i32>()
                     .cast_mut() = super::ui::reovim_get_nolist_virtcol();
             }
@@ -217,8 +222,12 @@ unsafe fn normal(s: *mut InsertState) {
         }) && (*s).character != 29)
         {
             super::text::reovim_insert_special((*s).character, 0, 0);
-            *(&raw mut crate::input::edit::retired::revins_legal).cast::<i32>() += 1;
-            *(&raw mut crate::input::edit::retired::revins_chars).cast::<i32>() += 1;
+            *crate::input::edit::retired::revins_legal
+                .get()
+                .cast::<i32>() += 1;
+            *crate::input::edit::retired::revins_chars
+                .get()
+                .cast::<i32>() += 1;
         }
         crate::input::edit::lifecycle::auto_format(false, true);
         crate::input::edit::arrow::open_fold();
@@ -429,8 +438,14 @@ pub unsafe extern "C" fn reovim_insert_handle_key(s: *mut InsertState) -> i32 {
             }
             K_EVENT => {
                 crate::input::state::reovim_state_handle_k_event();
-                if *(&raw mut crate::input::edit::retired::dont_sync_undo).cast::<i32>() == 1 {
-                    *(&raw mut crate::input::edit::retired::dont_sync_undo).cast::<i32>() = -1;
+                if *crate::input::edit::retired::dont_sync_undo
+                    .get()
+                    .cast::<i32>()
+                    == 1
+                {
+                    *crate::input::edit::retired::dont_sync_undo
+                        .get()
+                        .cast::<i32>() = -1;
                 }
                 popup(s);
             }

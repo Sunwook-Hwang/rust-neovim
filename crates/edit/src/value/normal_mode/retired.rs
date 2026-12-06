@@ -5,6 +5,7 @@
 //! original C initializer on the build target, and every pointer names the same
 //! object (checked by `tests/normal_retired_normal_verify.py`).
 #![allow(non_upper_case_globals, non_snake_case)]
+use reovim_base::SyncCell;
 pub(crate) mod callbacks;
 use super::Pos;
 use crate::input::state::VimState;
@@ -19,7 +20,7 @@ macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$b
  #[unsafe(export_name = $c)] pub unsafe extern "C-unwind" fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
 }}
 entry!("init_normal_cmds",entry_init_normal_cmds,()->(),
-    NV_MAX_LINEAR = super::command_index::reovim_init_normal_cmds(NV_CMDS.as_ptr().cast(), (&raw mut NV_CMD_IDX).cast(), NV_CMDS_SIZE));
+    *NV_MAX_LINEAR.get() = super::command_index::reovim_init_normal_cmds(NV_CMDS.as_ptr().cast(), NV_CMD_IDX.get().cast(), NV_CMDS_SIZE));
 entry!("check_text_or_curbuf_locked",entry_check_text_or_curbuf_locked,(oap:*mut c_void)->bool,super::state::reovim_check_text_or_curbuf_locked(oap.cast()));
 entry!("op_pending",entry_op_pending,()->bool,super::reovim_op_pending());
 entry!("normal_enter",entry_normal_enter,(cmdwin:bool,noexmode:bool)->(),super::state::reovim_normal_enter(cmdwin, noexmode));
@@ -1607,16 +1608,16 @@ static NV_CMDS: [NvCmd; NV_CMDS_SIZE] = [
     }, // K_LUA
 ];
 /// Sorted index of commands in `nv_cmds[]`.
-static mut NV_CMD_IDX: [i16; NV_CMDS_SIZE] = [0; NV_CMDS_SIZE];
+static NV_CMD_IDX: SyncCell<[i16; NV_CMDS_SIZE]> = SyncCell::new([0; NV_CMDS_SIZE]);
 /// The highest index for which `nv_cmds[idx].cmd_char == nv_cmd_idx[nv_cmds[idx].cmd_char]`.
-static mut NV_MAX_LINEAR: i32 = 0;
-static mut CURRENT_OAP: *mut c_void = ptr::null_mut();
+static NV_MAX_LINEAR: SyncCell<i32> = SyncCell::new(0);
+static CURRENT_OAP: SyncCell<*mut c_void> = SyncCell::new(ptr::null_mut());
 /// Saved Visual mode.
-static mut VISUAL_MODE_ORIG: i32 = 0;
+static VISUAL_MODE_ORIG: SyncCell<i32> = SyncCell::new(0);
 /// For `push_showcmd()`.
-static mut OLD_SHOWCMD_BUF: [u8; 41] = [0; 41];
-static mut SHOWCMD_IS_CLEAR: bool = true;
-static mut SHOWCMD_VISUAL: bool = false;
+static OLD_SHOWCMD_BUF: SyncCell<[u8; 41]> = SyncCell::new([0; 41]);
+static SHOWCMD_IS_CLEAR: SyncCell<bool> = SyncCell::new(true);
+static SHOWCMD_VISUAL: SyncCell<bool> = SyncCell::new(false);
 /// `reovim_normal_mode_fdo[]`: kOptFdoFlagHor, kOptFdoFlagSearch, kOptFdoFlagPercent, kOptFdoFlagMark, kOptFdoFlagJump.
 static FDO_IDS: [i32; 5] = [4, 64, 16, 8, 1024];
 /// `reovim_normal_mode_keys[]`: K_S_RIGHT, K_RIGHT, K_S_LEFT, K_LEFT, K_S_UP, K_UP, K_S_DOWN, K_DOWN, K_S_HOME, K_HOME, K_S_END, K_END, K_DEL, K_KDEL, K_BS, K_CMDWIN, K_IGNORE, K_INS, K_KINS, K_C_RIGHT, K_C_LEFT.
@@ -1870,7 +1871,7 @@ pub(crate) mod host_retired {
     }
     #[inline(always)]
     pub(crate) fn current_oap() -> *mut *mut c_void {
-        (&raw mut CURRENT_OAP).cast()
+        CURRENT_OAP.get().cast()
     }
     #[inline(always)]
     pub(crate) fn finish_op() -> *mut bool {
@@ -1878,7 +1879,7 @@ pub(crate) mod host_retired {
     }
     #[inline(always)]
     pub(crate) fn visual_mode_orig() -> *mut i32 {
-        (&raw mut VISUAL_MODE_ORIG).cast()
+        VISUAL_MODE_ORIG.get().cast()
     }
     #[inline(always)]
     pub(crate) fn visual_mode() -> *mut i32 {
@@ -1982,11 +1983,11 @@ pub(crate) mod host_retired {
     }
     #[inline(always)]
     pub(crate) fn command_index() -> *const i16 {
-        (&raw const NV_CMD_IDX).cast()
+        NV_CMD_IDX.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn max_linear() -> *const i32 {
-        (&raw const NV_MAX_LINEAR).cast()
+        NV_MAX_LINEAR.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn reg_recording() -> *const i32 {
@@ -2018,15 +2019,15 @@ pub(crate) mod host_retired {
     }
     #[inline(always)]
     pub(crate) fn saved_showcmd() -> *mut u8 {
-        (&raw mut OLD_SHOWCMD_BUF).cast()
+        OLD_SHOWCMD_BUF.get().cast()
     }
     #[inline(always)]
     pub(crate) fn showcmd_visual() -> *mut bool {
-        (&raw mut SHOWCMD_VISUAL).cast()
+        SHOWCMD_VISUAL.get().cast()
     }
     #[inline(always)]
     pub(crate) fn showcmd_clear() -> *mut bool {
-        (&raw mut SHOWCMD_IS_CLEAR).cast()
+        SHOWCMD_IS_CLEAR.get().cast()
     }
     #[inline(always)]
     pub(crate) fn showbreak() -> *mut *mut u8 {

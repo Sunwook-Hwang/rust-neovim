@@ -20,7 +20,7 @@ pub struct Entry {
 }
 #[inline]
 fn table_ptr() -> *mut Entry {
-    (&raw mut super::shape_retired::shape_table).cast()
+    super::shape_retired::shape_table.get().cast()
 }
 #[inline]
 fn option_ptr() -> *const *mut u8 {

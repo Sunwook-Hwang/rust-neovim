@@ -130,7 +130,7 @@ pub(crate) unsafe fn reovim_popup_mode_name(name: *const u8, index: i32) -> *mut
 /// Name has a writable byte at length; translations retain original Native ownership.
 pub(crate) unsafe fn reovim_menutrans_lookup(name: *mut u8, length: i32) -> *mut u8 {
     unsafe {
-        let array = &raw const retired::menutrans_ga;
+        let array = retired::menutrans_ga.get().cast_const();
         let entries = (*array).data.cast::<Translation>();
         for i in 0..(*array).len {
             let item = entries.offset(i as isize);

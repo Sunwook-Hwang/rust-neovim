@@ -17,23 +17,23 @@ pub mod reg_hf {
     use super::*;
     #[inline(always)]
     pub(crate) fn registers() -> *mut YankRegister {
-        (&raw mut retired::y_regs).cast()
+        retired::y_regs.get().cast()
     }
     #[inline(always)]
     pub(crate) fn previous() -> *mut *mut YankRegister {
-        &raw mut retired::y_previous
+        retired::y_previous.get()
     }
     #[inline(always)]
     pub(crate) fn empty() -> *mut YankRegister {
-        &raw mut retired::reovim_empty_register
+        retired::reovim_empty_register.get()
     }
     #[inline(always)]
     pub(crate) fn expression() -> *mut *mut u8 {
-        &raw mut retired::expr_line
+        retired::expr_line.get()
     }
     #[inline(always)]
     pub(crate) fn expression_depth() -> *mut i32 {
-        &raw mut retired::reovim_register_expression_depth
+        retired::reovim_register_expression_depth.get()
     }
     #[inline(always)]
     pub(crate) fn clipboard() -> *const c_void {
@@ -49,7 +49,7 @@ pub mod reg_hf {
     }
     #[inline(always)]
     pub(crate) fn last_executed() -> *mut i32 {
-        &raw mut retired::execreg_lastc
+        retired::execreg_lastc.get()
     }
     #[inline(always)]
     pub(crate) fn last_command() -> *const *mut u8 {
@@ -81,7 +81,7 @@ pub mod reg_hf {
     }
     #[inline(always)]
     pub(crate) fn recording_name() -> *mut i32 {
-        &raw mut retired::reovim_recording_name
+        retired::reovim_recording_name.get()
     }
     #[inline(always)]
     pub(crate) fn command_height() -> *const i64 {

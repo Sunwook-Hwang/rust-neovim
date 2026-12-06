@@ -21,7 +21,7 @@ unsafe fn append(a: *mut GArray, c: u8) {
 }
 unsafe fn separator() {
     unsafe {
-        message::reovim_msg_puts_hl(c":".as_ptr().cast(), retired::qfSep_hl_id, false);
+        message::reovim_msg_puts_hl(c":".as_ptr().cast(), *retired::qfSep_hl_id.get(), false);
     }
 }
 unsafe fn list_entry(e: *mut Entry, index: i32, selected: bool) {
@@ -81,7 +81,7 @@ unsafe fn list_entry(e: *mut Entry, index: i32, selected: bool) {
             if selected {
                 FALLBACK[2]
             } else {
-                retired::qfFile_hl_id
+                *retired::qfFile_hl_id.get()
             },
             false,
         );
@@ -96,7 +96,7 @@ unsafe fn list_entry(e: *mut Entry, index: i32, selected: bool) {
         garray::concat(a, types, garray::string_len(types));
         append(a, 0);
         if *(*a).data != 0 {
-            message::reovim_msg_puts_hl((*a).data, retired::qfLine_hl_id, false);
+            message::reovim_msg_puts_hl((*a).data, *retired::qfLine_hl_id.get(), false);
         }
         separator();
         if !(*e).pattern.is_null() {
@@ -170,9 +170,9 @@ unsafe fn list(e: *mut Exarg) {
         }
         crate::value::window::eval_retired::reovim_window_shorten_names();
         let highlights = [
-            &raw mut retired::qfFile_hl_id,
-            &raw mut retired::qfSep_hl_id,
-            &raw mut retired::qfLine_hl_id,
+            retired::qfFile_hl_id.get(),
+            retired::qfSep_hl_id.get(),
+            retired::qfLine_hl_id.get(),
         ];
         for (i, name) in [c"qfFileName", c"qfSeparator", c"qfLineNr"]
             .into_iter()

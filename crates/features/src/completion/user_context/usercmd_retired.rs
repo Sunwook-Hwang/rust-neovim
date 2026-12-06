@@ -44,6 +44,7 @@ use core::{
     mem::size_of,
     ptr,
 };
+use reovim_base::SyncCell;
 
 // Message and Lua executor entry points, called directly with their Rust hosts.
 use crate::upcalls as lua;
@@ -293,13 +294,13 @@ unsafe impl Sync for Address {}
 // File-scope data of the retired file.
 
 /// `garray_T ucmds = { 0, 0, sizeof(ucmd_T), 4, NULL };`
-pub static mut ucmds: GArray = GArray {
+pub static ucmds: SyncCell<GArray> = SyncCell::new(GArray {
     len: 0,
     maxlen: 0,
     itemsize: size_of::<Command>() as i32,
     growsize: 4,
     data: ptr::null_mut(),
-};
+});
 
 /// `static const char *command_complete[]`, indexed by `EXPAND_*` (64 entries; NULL where
 /// the C designated initializer left a gap, including `EXPAND_LOCALES` without libintl).

@@ -9,6 +9,7 @@ use crate::input::state::{
     reovim_state_handle_k_event, reovim_state_no_longer_safe, reovim_virtual_active,
 };
 use core::ffi::c_void;
+use reovim_base::SyncCell;
 
 use crate::startup::globals_retired::{
     State, VIsual_active, VIsual_mode, VIsual_select, curbuf, debug_mode, exmode_active, finish_op,
@@ -23,7 +24,7 @@ const TYPEBUF_LEN: usize = 24;
 const TYPEBUF_CHANGE: usize = 40;
 
 /// `static bool was_safe` of the retired `state.c`.
-static mut was_safe: bool = false;
+static was_safe: SyncCell<bool> = SyncCell::new(false);
 
 /// `reovim_state_log_safe_transition`: `DLOG(...)` compiles to nothing without
 /// NVIM_LOG_DEBUG (only Debug builds of `nvim_bin` define it).
@@ -119,7 +120,7 @@ pub(crate) mod state_hf {
     }
     #[inline(always)]
     pub(crate) fn was_safe() -> *mut bool {
-        &raw mut super::was_safe
+        super::was_safe.get()
     }
 }
 

@@ -49,14 +49,19 @@ pub(super) unsafe fn lines() -> *mut crate::storage::memline::Lines {
 /// Current line cache and insert services obey Native tab/replace ownership and reentry ordering.
 pub unsafe extern "C" fn reovim_ins_tab(_host: *const core::ffi::c_void) -> bool {
     unsafe {
-        if *(&raw const crate::input::edit::retired::Insstart_blank_vcol).cast::<i32>()
+        if *crate::input::edit::retired::Insstart_blank_vcol
+            .get()
+            .cast_const()
+            .cast::<i32>()
             == crate::input::edit::movement::MAX_COLUMN
             && (*cursor()).line
                 == (*((&raw mut crate::startup::globals_retired::Insstart)
                     .cast::<crate::value::mbyte::Position>()))
                 .line
         {
-            *(&raw const crate::input::edit::retired::Insstart_blank_vcol)
+            *crate::input::edit::retired::Insstart_blank_vcol
+                .get()
+                .cast_const()
                 .cast::<i32>()
                 .cast_mut() = super::ui::reovim_get_nolist_virtcol();
         }

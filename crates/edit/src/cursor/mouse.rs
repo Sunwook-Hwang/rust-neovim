@@ -603,8 +603,8 @@ unsafe fn check_grid(col: *mut i32, flags: *mut i32) {
 mouse!(reovim_setmouse,()->(),{crate::upcalls_l6_ui::reovim_upcall_l6u_cursor_shape();crate::upcalls_l6_ui::reovim_upcall_l6u_check_mouse();});
 mouse!(reovim_is_mouse_key,(key:i32)->bool,{retired::reovim_mouse_keys.contains(&key)});
 mouse!(reovim_mouse_model_popup,()->bool,{**mouse_model()==b'p'});
-mouse!(reovim_set_mouse_topline,(w:*mut c_void)->(),{retired::orig_topline=reovim_state::typed_refs::WindowRef::from_raw_unchecked(w).read(reovim_state::typed_refs::win::TOPLINE);retired::orig_topfill=reovim_state::typed_refs::WindowRef::from_raw_unchecked(w).read(reovim_state::typed_refs::win::TOPFILL);});
-mouse!(reovim_reset_dragwin,()->(),{retired::dragwin=ptr::null_mut();});
+mouse!(reovim_set_mouse_topline,(w:*mut c_void)->(),{*retired::orig_topline.get()=reovim_state::typed_refs::WindowRef::from_raw_unchecked(w).read(reovim_state::typed_refs::win::TOPLINE);*retired::orig_topfill.get()=reovim_state::typed_refs::WindowRef::from_raw_unchecked(w).read(reovim_state::typed_refs::win::TOPFILL);});
+mouse!(reovim_reset_dragwin,()->(),{*retired::dragwin.get()=ptr::null_mut();});
 mouse!(reovim_do_mousescroll_horiz,(left:i32)->bool,{horizontal(left)});
 mouse!(reovim_get_fpos_of_mouse,(p:*mut Position)->i32,{mouse_position(p)});
 mouse!(reovim_mouse_check_grid,(col:*mut i32,flags:*mut i32)->(),{check_grid(col,flags)});

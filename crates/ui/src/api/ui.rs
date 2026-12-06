@@ -16,6 +16,7 @@ use core::{
     ffi::{CStr, c_void},
     mem, ptr,
 };
+use reovim_base::SyncCell;
 #[repr(C)]
 pub struct RemoteUi {
     pub rgb: bool,
@@ -56,7 +57,8 @@ pub struct RemoteUi {
     pub ascii_runs: bool,
 }
 /// Retired `api/ui.c` file-scope `static PMap(uint64_t) connected_uis = MAP_INIT;`.
-static mut CONNECTED_UIS: crate::maps::Map = unsafe { mem::zeroed() };
+// SAFETY: `crate::maps::Map` is a C-layout POD struct whose all-zero bit pattern is `MAP_INIT`.
+static CONNECTED_UIS: SyncCell<crate::maps::Map> = SyncCell::new(unsafe { mem::zeroed() });
 use crate::ffi::libc_ext::strcmp;
 
 use crate::autocmd::retired::do_autocmd_focusgained;
@@ -960,7 +962,7 @@ export!(reovim_api_ui_event,event,(ui:*mut RemoteUi,name:*mut u8,args:Array)->()
 unsafe fn lookup(id: u64, e: *mut crate::decoration::ApiError) -> *mut RemoteUi {
     unsafe {
         let slot = crate::maps::reovim_map_ref(
-            &raw mut CONNECTED_UIS,
+            CONNECTED_UIS.get(),
             ptr::addr_of!(id).cast(),
             8,
             1,
@@ -992,7 +994,7 @@ unsafe fn disconnect(mut id: u64, e: *mut crate::decoration::ApiError, error_exi
         }
         let mut removed = ptr::null_mut::<RemoteUi>();
         crate::maps::reovim_map_del(
-            &raw mut CONNECTED_UIS,
+            CONNECTED_UIS.get(),
             ptr::addr_of_mut!(id).cast(),
             8,
             1,
@@ -1016,7 +1018,7 @@ unsafe fn disconnect(mut id: u64, e: *mut crate::decoration::ApiError, error_exi
 unsafe fn free_all() {
     unsafe {
         let mut i = 0;
-        let connected = &raw mut CONNECTED_UIS;
+        let connected = CONNECTED_UIS.get();
         while i < (*connected).set.hash.keys {
             let ui = (*connected)
                 .values
@@ -1026,7 +1028,7 @@ unsafe fn free_all() {
             destroy(ui);
             i += 1;
         }
-        crate::maps::reovim_map_destroy(&raw mut CONNECTED_UIS);
+        crate::maps::reovim_map_destroy(CONNECTED_UIS.get());
     }
 }
 unsafe fn wait() {
@@ -1230,7 +1232,7 @@ unsafe fn attach(
         };
         let initial = ptr::null_mut::<RemoteUi>();
         let slot = crate::maps::reovim_map_put_ref(
-            &raw mut CONNECTED_UIS,
+            CONNECTED_UIS.get(),
             ptr::addr_of!(id).cast(),
             8,
             1,

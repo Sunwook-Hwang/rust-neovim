@@ -90,23 +90,23 @@ pub(crate) const OFF_WIN_LL: usize = 10928;
 pub(crate) const OFF_WIN_LL_REF: usize = 10936;
 #[inline(always)]
 pub(crate) fn actual() -> *mut Stack {
-    (&raw mut retired::ql_info_actual).cast()
+    retired::ql_info_actual.get().cast()
 }
 #[inline(always)]
 pub(crate) fn global() -> *mut *mut Stack {
-    &raw mut retired::ql_info
+    retired::ql_info.get()
 }
 #[inline(always)]
 pub(crate) fn last_id() -> *mut u32 {
-    &raw mut retired::last_qf_id
+    retired::last_qf_id.get()
 }
 #[inline(always)]
 pub(crate) fn busy() -> *mut i32 {
-    &raw mut retired::quickfix_busy
+    retired::quickfix_busy.get()
 }
 #[inline(always)]
 pub(crate) fn delete_queue() -> *mut *mut Delete {
-    &raw mut retired::qf_delq_head
+    retired::qf_delq_head.get()
 }
 #[inline(always)]
 pub(crate) const fn abort_on_internal() -> bool {

@@ -10,6 +10,7 @@ use super::{
     namespace,
 };
 use ::core::ffi::c_void;
+use reovim_base::SyncCell;
 
 // C globals and host tables the original initializers named, and the generated C
 // functions the static callbacks called; other modules spell some of them with other
@@ -40,16 +41,26 @@ pub(super) const WINDOW_OFFSETS: [usize; 13] = [
 pub use reovim_state::highlight::core::retired::MASKS;
 
 // File-scope state of the retired C file (`SET_INIT`/`MAP_INIT` are all zero).
-pub(super) static mut hlstate_active: bool = false;
-pub(super) static mut attr_entries: Set = unsafe { ::core::mem::zeroed() };
-pub(super) static mut combine_attr_entries: Map = unsafe { ::core::mem::zeroed() };
-pub(super) static mut blend_attr_entries: Map = unsafe { ::core::mem::zeroed() };
-pub(super) static mut blendthrough_attr_entries: Map = unsafe { ::core::mem::zeroed() };
-pub(super) static mut urls: Set = unsafe { ::core::mem::zeroed() };
-pub(super) static mut ns_hls: Map = unsafe { ::core::mem::zeroed() };
-pub(super) static mut ns_hl_attr: Map = unsafe { ::core::mem::zeroed() };
-pub(super) static mut reovim_attribute_recursive: bool = false;
-pub(super) static mut reovim_namespace_recursive: i32 = 0;
+pub(super) static hlstate_active: SyncCell<bool> = SyncCell::new(false);
+// SAFETY: `Set`/`Map` are C-layout POD structs whose all-zero bit pattern is `SET_INIT`/`MAP_INIT`.
+pub(super) static attr_entries: SyncCell<Set> = SyncCell::new(unsafe { ::core::mem::zeroed() });
+// SAFETY: `Map` is a C-layout POD struct whose all-zero bit pattern is `MAP_INIT`.
+pub(super) static combine_attr_entries: SyncCell<Map> =
+    SyncCell::new(unsafe { ::core::mem::zeroed() });
+// SAFETY: `Map` is a C-layout POD struct whose all-zero bit pattern is `MAP_INIT`.
+pub(super) static blend_attr_entries: SyncCell<Map> =
+    SyncCell::new(unsafe { ::core::mem::zeroed() });
+// SAFETY: `Map` is a C-layout POD struct whose all-zero bit pattern is `MAP_INIT`.
+pub(super) static blendthrough_attr_entries: SyncCell<Map> =
+    SyncCell::new(unsafe { ::core::mem::zeroed() });
+// SAFETY: `Set` is a C-layout POD struct whose all-zero bit pattern is `SET_INIT`.
+pub(super) static urls: SyncCell<Set> = SyncCell::new(unsafe { ::core::mem::zeroed() });
+// SAFETY: `Map` is a C-layout POD struct whose all-zero bit pattern is `MAP_INIT`.
+pub(super) static ns_hls: SyncCell<Map> = SyncCell::new(unsafe { ::core::mem::zeroed() });
+// SAFETY: `Map` is a C-layout POD struct whose all-zero bit pattern is `MAP_INIT`.
+pub(super) static ns_hl_attr: SyncCell<Map> = SyncCell::new(unsafe { ::core::mem::zeroed() });
+pub(super) static reovim_attribute_recursive: SyncCell<bool> = SyncCell::new(false);
+pub(super) static reovim_namespace_recursive: SyncCell<i32> = SyncCell::new(0);
 
 /// The static C callbacks `reovim_hl_cterm_definition`, `reovim_hl_define`,
 /// `reovim_hl_remote_group` and `reovim_hl_convert_definition`, ported. The three

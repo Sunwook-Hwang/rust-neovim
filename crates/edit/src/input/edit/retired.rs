@@ -13,40 +13,41 @@ use super::{
 };
 use crate::{decoration::ApiString, host_tables, value::mbyte::Position};
 use core::{ffi::c_void, ptr};
+use reovim_base::SyncCell;
 
 // File-scope state of the retired file.
-pub(crate) static mut compl_busy: bool = false;
-pub(crate) static mut Insstart_textlen: i32 = 0;
-pub(crate) static mut Insstart_blank_vcol: i32 = 0;
-pub(crate) static mut update_Insstart_orig: bool = true;
-pub(super) static mut last_insert: ApiString = ApiString {
+pub(crate) static compl_busy: SyncCell<bool> = SyncCell::new(false);
+pub(crate) static Insstart_textlen: SyncCell<i32> = SyncCell::new(0);
+pub(crate) static Insstart_blank_vcol: SyncCell<i32> = SyncCell::new(0);
+pub(crate) static update_Insstart_orig: SyncCell<bool> = SyncCell::new(true);
+pub(super) static last_insert: SyncCell<ApiString> = SyncCell::new(ApiString {
     data: ptr::null_mut(),
     size: 0,
-};
-pub(super) static mut last_insert_skip: i32 = 0;
-pub(crate) static mut new_insert_skip: i32 = 0;
-pub(crate) static mut did_restart_edit: i32 = 0;
-pub(super) static mut can_cindent: bool = false;
-pub(crate) static mut revins_on: bool = false;
-pub(crate) static mut revins_chars: i32 = 0;
-pub(crate) static mut revins_legal: i32 = 0;
-pub(crate) static mut revins_scol: i32 = 0;
-pub(super) static mut ins_need_undo: bool = false;
+});
+pub(super) static last_insert_skip: SyncCell<i32> = SyncCell::new(0);
+pub(crate) static new_insert_skip: SyncCell<i32> = SyncCell::new(0);
+pub(crate) static did_restart_edit: SyncCell<i32> = SyncCell::new(0);
+pub(super) static can_cindent: SyncCell<bool> = SyncCell::new(false);
+pub(crate) static revins_on: SyncCell<bool> = SyncCell::new(false);
+pub(crate) static revins_chars: SyncCell<i32> = SyncCell::new(0);
+pub(crate) static revins_legal: SyncCell<i32> = SyncCell::new(0);
+pub(crate) static revins_scol: SyncCell<i32> = SyncCell::new(0);
+pub(super) static ins_need_undo: SyncCell<bool> = SyncCell::new(false);
 /// `TriState dont_sync_undo = kFalse`.
-pub(crate) static mut dont_sync_undo: i32 = 0;
-pub(crate) static mut o_lnum: i32 = 0;
-pub(super) static mut replace_stack: crate::storage::updates::Vector<u8> =
-    crate::storage::updates::Vector {
+pub(crate) static dont_sync_undo: SyncCell<i32> = SyncCell::new(0);
+pub(crate) static o_lnum: SyncCell<i32> = SyncCell::new(0);
+pub(super) static replace_stack: SyncCell<crate::storage::updates::Vector<u8>> =
+    SyncCell::new(crate::storage::updates::Vector {
         size: 0,
         capacity: 0,
         items: ptr::null_mut(),
-    };
-pub(crate) static mut pc_status: i32 = 0;
-pub(crate) static mut pc_schar: u32 = 0;
-pub(crate) static mut pc_attr: i32 = 0;
-pub(crate) static mut pc_row: i32 = 0;
-pub(crate) static mut pc_col: i32 = 0;
-pub(crate) static mut reovim_insert_escape_disabled: bool = false;
+    });
+pub(crate) static pc_status: SyncCell<i32> = SyncCell::new(0);
+pub(crate) static pc_schar: SyncCell<u32> = SyncCell::new(0);
+pub(crate) static pc_attr: SyncCell<i32> = SyncCell::new(0);
+pub(crate) static pc_row: SyncCell<i32> = SyncCell::new(0);
+pub(crate) static pc_col: SyncCell<i32> = SyncCell::new(0);
+pub(crate) static reovim_insert_escape_disabled: SyncCell<bool> = SyncCell::new(false);
 /// `e_noinstext` from errors.h (gettext keys on the text, not the address).
 pub(crate) static E_NOINSTEXT: &core::ffi::CStr = c"E29: No inserted text yet";
 

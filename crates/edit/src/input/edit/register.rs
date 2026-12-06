@@ -15,7 +15,7 @@ pub unsafe extern "C" fn reovim_ins_reg(_host: *const core::ffi::c_void) {
         let mut redraw = false;
         let mut literal = 0;
         let visual = *(&raw const crate::startup::globals_retired::VIsual_active).cast::<bool>();
-        *(&raw mut crate::input::edit::retired::pc_status).cast::<i32>() = 0;
+        *crate::input::edit::retired::pc_status.get().cast::<i32>() = 0;
         if crate::input::edit::text::redrawing() && !buffer::reovim_char_avail() {
             super::redraw::reovim_ins_redraw(false);
             super::ui::reovim_edit_putchar(34, true);

@@ -86,7 +86,10 @@ macro_rules! movement {
  };
 }
 movement!(reovim_ins_left, (), _h, {
-    let end_change = *(&raw mut crate::input::edit::retired::dont_sync_undo).cast::<i32>() == 0;
+    let end_change = *crate::input::edit::retired::dont_sync_undo
+        .get()
+        .cast::<i32>()
+        == 0;
     prepare();
     let mut saved = *cursor();
     if super::motion::reovim_oneleft() == 1 {
@@ -94,13 +97,24 @@ movement!(reovim_ins_left, (), _h, {
         if !end_change {
             super::super::buffer::reovim_AppendCharToRedobuff(LEFT_KEY);
         }
-        if *(&raw const crate::input::edit::retired::revins_scol).cast::<i32>() != -1
+        if *crate::input::edit::retired::revins_scol
+            .get()
+            .cast_const()
+            .cast::<i32>()
+            != -1
             && (*cursor()).col
-                >= *(&raw const crate::input::edit::retired::revins_scol).cast::<i32>()
+                >= *crate::input::edit::retired::revins_scol
+                    .get()
+                    .cast_const()
+                    .cast::<i32>()
         {
-            *(&raw mut crate::input::edit::retired::revins_legal).cast::<i32>() += 1;
+            *crate::input::edit::retired::revins_legal
+                .get()
+                .cast::<i32>() += 1;
         }
-        *(&raw mut crate::input::edit::retired::revins_chars).cast::<i32>() += 1;
+        *crate::input::edit::retired::revins_chars
+            .get()
+            .cast::<i32>() += 1;
     } else if wraps(b'[') && (*cursor()).line > 1 {
         arrow::reovim_start_arrow(&mut saved);
         (*cursor()).line -= 1;
@@ -109,7 +123,9 @@ movement!(reovim_ins_left, (), _h, {
     } else {
         beep(BEEP_FLAGS);
     }
-    *(&raw mut crate::input::edit::retired::dont_sync_undo).cast::<i32>() = 0;
+    *crate::input::edit::retired::dont_sync_undo
+        .get()
+        .cast::<i32>() = 0;
 });
 movement!(reovim_ins_home,(character:i32),_h,{
 prepare();let mut saved= *cursor();
@@ -120,7 +136,10 @@ prepare();let mut saved= *cursor();
  if character==CONTROL_END{(*cursor()).line= *buffer().add(crate::input::edit::arrow::LINE_COUNT_OFFSET).cast::<i32>();}crate::input::edit::lifecycle::advance(window().cast(),MAX_COLUMN);*window().add(WANT_OFFSET).cast::<i32>()=MAX_COLUMN;arrow::reovim_start_arrow(&mut saved);
 });
 movement!(reovim_ins_s_left, (), _h, {
-    let end_change = *(&raw mut crate::input::edit::retired::dont_sync_undo).cast::<i32>() == 0;
+    let end_change = *crate::input::edit::retired::dont_sync_undo
+        .get()
+        .cast::<i32>()
+        == 0;
     prepare();
     if (*cursor()).line > 1 || (*cursor()).col > 0 {
         arrow::reovim_start_arrow_with_change(cursor(), end_change);
@@ -134,10 +153,15 @@ movement!(reovim_ins_s_left, (), _h, {
     } else {
         beep(BEEP_FLAGS);
     }
-    *(&raw mut crate::input::edit::retired::dont_sync_undo).cast::<i32>() = 0;
+    *crate::input::edit::retired::dont_sync_undo
+        .get()
+        .cast::<i32>() = 0;
 });
 movement!(reovim_ins_right, (), _h, {
-    let end_change = *(&raw mut crate::input::edit::retired::dont_sync_undo).cast::<i32>() == 0;
+    let end_change = *crate::input::edit::retired::dont_sync_undo
+        .get()
+        .cast::<i32>()
+        == 0;
     prepare();
     if crate::input::edit::lifecycle::cursor_character() != 0
         || super::lifecycle::virtual_active(window().cast())
@@ -155,9 +179,17 @@ movement!(reovim_ins_right, (), _h, {
                 crate::value::mbyte::retired::utf_composinglike,
             );
         }
-        *(&raw mut crate::input::edit::retired::revins_legal).cast::<i32>() += 1;
-        if *(&raw mut crate::input::edit::retired::revins_chars).cast::<i32>() != 0 {
-            *(&raw mut crate::input::edit::retired::revins_chars).cast::<i32>() -= 1;
+        *crate::input::edit::retired::revins_legal
+            .get()
+            .cast::<i32>() += 1;
+        if *crate::input::edit::retired::revins_chars
+            .get()
+            .cast::<i32>()
+            != 0
+        {
+            *crate::input::edit::retired::revins_chars
+                .get()
+                .cast::<i32>() -= 1;
         }
     } else if wraps(b']')
         && (*cursor()).line
@@ -172,10 +204,15 @@ movement!(reovim_ins_right, (), _h, {
     } else {
         beep(BEEP_FLAGS);
     }
-    *(&raw mut crate::input::edit::retired::dont_sync_undo).cast::<i32>() = 0;
+    *crate::input::edit::retired::dont_sync_undo
+        .get()
+        .cast::<i32>() = 0;
 });
 movement!(reovim_ins_s_right, (), _h, {
-    let end_change = *(&raw mut crate::input::edit::retired::dont_sync_undo).cast::<i32>() == 0;
+    let end_change = *crate::input::edit::retired::dont_sync_undo
+        .get()
+        .cast::<i32>()
+        == 0;
     prepare();
     if (*cursor()).line
         < *buffer()
@@ -194,7 +231,9 @@ movement!(reovim_ins_s_right, (), _h, {
     } else {
         beep(BEEP_FLAGS);
     }
-    *(&raw mut crate::input::edit::retired::dont_sync_undo).cast::<i32>() = 0;
+    *crate::input::edit::retired::dont_sync_undo
+        .get()
+        .cast::<i32>() = 0;
 });
 unsafe fn vertical(start_column: bool, up: bool) {
     unsafe {

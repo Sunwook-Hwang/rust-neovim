@@ -26,7 +26,7 @@ pub(crate) fn had_last() -> *const bool {
 }
 #[inline(always)]
 pub(crate) fn quit_more() -> *mut i32 {
-    &raw mut super::ex_docmd_retired::quitmore
+    super::ex_docmd_retired::quitmore.get()
 }
 #[inline(always)]
 pub(crate) fn mapping_lock() -> *const i32 {

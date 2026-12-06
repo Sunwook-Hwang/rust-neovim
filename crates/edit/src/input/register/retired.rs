@@ -11,6 +11,7 @@ use core::{
     ffi::{c_char, c_void},
     ptr,
 };
+use reovim_base::SyncCell;
 
 // Rust definitions of the C symbols this module calls (formerly `extern` declarations).
 pub(super) use crate::paths::file_search::file_name_at_cursor;
@@ -70,16 +71,17 @@ const EMPTY: YankRegister = YankRegister {
 
 // File-scope state of the retired file.
 /// `static yankreg_T y_regs[NUM_REGISTERS]`
-pub(super) static mut y_regs: [YankRegister; NUM_REGISTERS] = [EMPTY; NUM_REGISTERS];
+pub(super) static y_regs: SyncCell<[YankRegister; NUM_REGISTERS]> =
+    SyncCell::new([EMPTY; NUM_REGISTERS]);
 /// Last written yank register.
-pub(super) static mut y_previous: *mut YankRegister = ptr::null_mut();
+pub(super) static y_previous: SyncCell<*mut YankRegister> = SyncCell::new(ptr::null_mut());
 /// Last expression line, for repeating.
-pub(super) static mut expr_line: *mut u8 = ptr::null_mut();
-pub(super) static mut execreg_lastc: i32 = 0;
-pub(super) static mut reovim_recording_name: i32 = 0;
-pub(super) static mut reovim_empty_register: YankRegister = EMPTY;
-pub(super) static mut reovim_register_expression_depth: i32 = 0;
-pub(crate) static mut reovim_yank_recursive: bool = false;
+pub(super) static expr_line: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
+pub(super) static execreg_lastc: SyncCell<i32> = SyncCell::new(0);
+pub(super) static reovim_recording_name: SyncCell<i32> = SyncCell::new(0);
+pub(super) static reovim_empty_register: SyncCell<YankRegister> = SyncCell::new(EMPTY);
+pub(super) static reovim_register_expression_depth: SyncCell<i32> = SyncCell::new(0);
+pub(crate) static reovim_yank_recursive: SyncCell<bool> = SyncCell::new(false);
 
 /// `NGETTEXT(one, many, count)` without libintl (`HAVE_WORKING_LIBINTL` is unset).
 pub(super) unsafe extern "C" fn reovim_register_plural(

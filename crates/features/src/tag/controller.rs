@@ -9,6 +9,7 @@ use core::{
     mem::MaybeUninit,
     ptr,
 };
+use reovim_base::SyncCell;
 #[repr(C)]
 pub struct Cache {
     pub count: i32,
@@ -16,16 +17,16 @@ pub struct Cache {
     pub matches: *mut *mut u8,
     pub flags: i32,
 }
-static mut CACHE: Cache = Cache {
+static CACHE: SyncCell<Cache> = SyncCell::new(Cache {
     count: 0,
     maximum: 0,
     matches: ptr::null_mut(),
     flags: 0,
-};
+});
 pub(super) unsafe fn free_cache() {
     unsafe {
-        crate::paths::retired::entry_free_wild(CACHE.count, CACHE.matches);
-        CACHE.count = 0;
+        crate::paths::retired::entry_free_wild((*CACHE.get()).count, (*CACHE.get()).matches);
+        (*CACHE.get()).count = 0;
     }
 }
 const VIEW_FLAG: u32 = 2;
@@ -145,8 +146,8 @@ pub(crate) unsafe fn reovim_tag_control(
     frame: *mut c_void,
 ) {
     unsafe {
-        let cache = &raw mut CACHE;
-        let preview = &raw mut super::retired::ptag_entry;
+        let cache = CACHE.get();
+        let preview = super::retired::ptag_entry.get();
         let io = super::retired::iobuff_ptr();
         let entries = reovim_state::typed_refs::WindowRef::from_raw_unchecked(
             *crate::value::window::host::current_win(),
@@ -181,7 +182,7 @@ pub(crate) unsafe fn reovim_tag_control(
         .field(reovim_state::typed_refs::buf::FULL_NAME);
         let mut use_function = true;
         let mut owned: *mut u8 = ptr::null_mut();
-        if super::retired::tfu_in_use {
+        if *super::retired::tfu_in_use.get() {
             error(0);
             return;
         }
@@ -196,10 +197,10 @@ pub(crate) unsafe fn reovim_tag_control(
             use_function = false;
         }
         let previous_count = (*cache).count;
-        if super::retired::nofile_fname != crate::options::host::empty() {
-            crate::allocation::xfree(super::retired::nofile_fname.cast());
+        if *super::retired::nofile_fname.get() != crate::options::host::empty() {
+            crate::allocation::xfree((*super::retired::nofile_fname.get()).cast());
         }
-        super::retired::nofile_fname = ptr::null_mut();
+        *super::retired::nofile_fname.get() = ptr::null_mut();
         (*saved).position = Position {
             line: 0,
             col: 0,
@@ -461,12 +462,12 @@ pub(crate) unsafe fn reovim_tag_control(
                 } else {
                     name = tag;
                 }
-                let other = super::retired::tagmatchname.is_null()
-                    || strcmp(super::retired::tagmatchname, name) != 0;
+                let other = (*super::retired::tagmatchname.get()).is_null()
+                    || strcmp(*super::retired::tagmatchname.get(), name) != 0;
                 if new_tag || (current >= (*cache).count && (*cache).maximum != i32::MAX) || other {
                     if other {
-                        crate::allocation::xfree(super::retired::tagmatchname.cast());
-                        super::retired::tagmatchname = duplicate(name);
+                        crate::allocation::xfree((*super::retired::tagmatchname.get()).cast());
+                        *super::retired::tagmatchname.get() = duplicate(name);
                     }
                     if matches!(kind, 7 | 9 | 11) {
                         current = i32::MAX - 1;
@@ -590,7 +591,8 @@ pub(crate) unsafe fn reovim_tag_control(
                         current = n - 1;
                     }
                     if current >= (*cache).count {
-                        if matches!(kind, 3 | 5) && super::retired::nofile_fname.is_null() {
+                        if matches!(kind, 3 | 5) && (*super::retired::nofile_fname.get()).is_null()
+                        {
                             error(if (*cache).count == 1 { 6 } else { 7 });
                             skip_message = true;
                         }
@@ -619,8 +621,8 @@ pub(crate) unsafe fn reovim_tag_control(
                         (*preview).current = current;
                         (*preview).number = number;
                     }
-                    if !super::retired::nofile_fname.is_null() && error_match != current {
-                        formatted(2, super::retired::nofile_fname);
+                    if !(*super::retired::nofile_fname.get()).is_null() && error_match != current {
+                        formatted(2, *super::retired::nofile_fname.get());
                     }
                     let ic = *(*(*cache).matches.add(current as usize)) & 4 != 0;
                     if !matches!(kind, 1 | 7 | 9) && ((*cache).count > 1 || ic) && !skip_message {
@@ -677,7 +679,7 @@ pub(crate) unsafe fn reovim_tag_control(
                             }
                             continue;
                         }
-                        formatted(1, super::retired::nofile_fname);
+                        formatted(1, *super::retired::nofile_fname.get());
                     } else if use_stack
                         && index
                             > *reovim_state::typed_refs::WindowRef::from_raw_unchecked(

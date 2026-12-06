@@ -23,6 +23,7 @@ use core::{
     mem::{MaybeUninit, size_of},
     ptr,
 };
+use reovim_base::SyncCell;
 
 use crate::cursor::CharSize;
 use crate::input::edit::text::CharacterSizeContext as CharsizeArg;
@@ -419,20 +420,20 @@ static opchars: [[u8; 3]; 30] = [
     [24, 0, OPF_CHANGE],                  // OP_NR_SUB (Ctrl_X)
 ];
 
-static mut opfunc_cb: Callback = Callback {
+static opfunc_cb: SyncCell<Callback> = SyncCell::new(Callback {
     data: CallbackPayload {
         pointer: ptr::null_mut(),
     },
     kind: 0,
-};
+});
 
-static mut reovim_redo_VIsual: RedoVisual = RedoVisual {
+static reovim_redo_VIsual: SyncCell<RedoVisual> = SyncCell::new(RedoVisual {
     rv_mode: 0,
     rv_line_count: 0,
     rv_vcol: 0,
     rv_count: 0,
     rv_arg: 0,
-};
+});
 
 // Static callbacks previously owned by `ops.c`.
 
@@ -1739,7 +1740,7 @@ unsafe extern "C-unwind" fn reovim_ops_opfunc_call(motion_type: i32) {
         (*finish_op()) = false;
         let mut rettv = MaybeUninit::<Typval>::uninit();
         if callback_call(
-            (&raw mut opfunc_cb).cast(),
+            opfunc_cb.get().cast(),
             1,
             argv.as_mut_ptr().cast(),
             rettv.as_mut_ptr().cast(),
@@ -1828,19 +1829,19 @@ unsafe extern "C-unwind" fn reovim_ops_opfunc_set() -> bool {
     unsafe {
         option_set_callback_func(
             *(&raw const crate::startup::globals_retired::p_opfunc).cast::<*mut u8>(),
-            &raw mut opfunc_cb,
+            opfunc_cb.get(),
         ) != 0
     }
 }
 
 unsafe extern "C-unwind" fn reovim_ops_opfunc_free() {
-    unsafe { callback_free(&raw mut opfunc_cb) };
+    unsafe { callback_free(opfunc_cb.get()) };
 }
 
 unsafe extern "C-unwind" fn reovim_ops_opfunc_set_ref(copy_id: i32) -> bool {
     unsafe {
         set_ref_in_callback(
-            (&raw mut opfunc_cb).cast(),
+            opfunc_cb.get().cast(),
             copy_id,
             ptr::null_mut(),
             ptr::null_mut(),
@@ -2231,7 +2232,7 @@ pub(crate) mod ops_hf {
     }
     #[inline(always)]
     pub(crate) fn redo_visual() -> *mut RedoVisual {
-        &raw mut reovim_redo_VIsual
+        reovim_redo_VIsual.get()
     }
     #[inline(always)]
     pub(crate) fn finish_op() -> *const bool {

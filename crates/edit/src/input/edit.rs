@@ -10,7 +10,7 @@ pub(crate) mod edit_hf {
     use crate::decoration::ApiString;
     #[inline(always)]
     pub(crate) fn stack() -> *mut crate::storage::updates::Vector<u8> {
-        (&raw mut super::retired::replace_stack).cast()
+        super::retired::replace_stack.get().cast()
     }
     #[inline(always)]
     pub(crate) fn offset() -> *const i32 {
@@ -18,19 +18,19 @@ pub(crate) mod edit_hf {
     }
     #[inline(always)]
     pub(crate) fn last() -> *mut ApiString {
-        (&raw mut super::retired::last_insert).cast()
+        super::retired::last_insert.get().cast()
     }
     #[inline(always)]
     pub(crate) fn skip() -> *mut i32 {
-        (&raw mut super::retired::last_insert_skip).cast()
+        super::retired::last_insert_skip.get().cast()
     }
     #[inline(always)]
     pub(crate) fn cindent() -> *mut bool {
-        (&raw mut super::retired::can_cindent).cast()
+        super::retired::can_cindent.get().cast()
     }
     #[inline(always)]
     pub(crate) fn need_undo() -> *const bool {
-        (&raw const super::retired::ins_need_undo).cast()
+        super::retired::ins_need_undo.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn keycodes() -> [i32; 3] {

@@ -20,6 +20,7 @@ use crate::{
     value::abi_types::Exarg,
 };
 use core::{ffi::c_void, mem::size_of};
+use reovim_base::SyncCell;
 use std::sync::OnceLock;
 
 const DIFF_FILLER: i32 = 0x001;
@@ -46,19 +47,19 @@ const HLF_CHD: i32 = 31;
 const HLF_TXD: i32 = 33;
 const HLF_TXA: i32 = 34;
 
-static mut DIFF_BUSY: bool = false;
-static mut DIFF_NEED_UPDATE: bool = false;
-static mut DIFF_FLAGS: i32 =
-    DIFF_INTERNAL | DIFF_FILLER | DIFF_CLOSE_OFF | DIFF_LINEMATCH | DIFF_INLINE_CHAR;
-static mut DIFF_ALGORITHM: i32 = XDF_INDENT_HEURISTIC;
-static mut LINEMATCH_LINES: i32 = 40;
-static mut DIFF_A_WORKS: i32 = -1; // kNone
-static mut SIMPLE_DIFFLINE_CHANGE: Change = Change {
+static DIFF_BUSY: SyncCell<bool> = SyncCell::new(false);
+static DIFF_NEED_UPDATE: SyncCell<bool> = SyncCell::new(false);
+static DIFF_FLAGS: SyncCell<i32> =
+    SyncCell::new(DIFF_INTERNAL | DIFF_FILLER | DIFF_CLOSE_OFF | DIFF_LINEMATCH | DIFF_INLINE_CHAR);
+static DIFF_ALGORITHM: SyncCell<i32> = SyncCell::new(XDF_INDENT_HEURISTIC);
+static LINEMATCH_LINES: SyncCell<i32> = SyncCell::new(40);
+static DIFF_A_WORKS: SyncCell<i32> = SyncCell::new(-1); // kNone
+static SIMPLE_DIFFLINE_CHANGE: SyncCell<Change> = SyncCell::new(Change {
     start: [0; SLOTS],
     end: [0; SLOTS],
     start_line: [0; SLOTS],
     end_line: [0; SLOTS],
-};
+});
 
 unsafe impl Send for DiffTabs {}
 unsafe impl Sync for DiffTabs {}
@@ -200,8 +201,8 @@ pub(crate) unsafe fn diff_tabs() -> &'static DiffTabs {
             invalid,
             update,
             first,
-            flags: &raw mut DIFF_FLAGS,
-            match_limit: &raw const LINEMATCH_LINES,
+            flags: DIFF_FLAGS.get(),
+            match_limit: LINEMATCH_LINES.get().cast_const(),
         }
     })
 }
@@ -217,8 +218,8 @@ unsafe fn diff_files() -> &'static Files {
             modifiers: (&raw mut crate::startup::globals_retired::cmdmod).cast(),
             expr,
             redirect,
-            ascii_diff: &raw mut DIFF_A_WORKS,
-            algorithm: &raw const DIFF_ALGORITHM,
+            ascii_diff: DIFF_A_WORKS.get(),
+            algorithm: DIFF_ALGORITHM.get().cast_const(),
             error: diff_file_error,
         }
     })
@@ -243,8 +244,8 @@ pub(super) unsafe fn diff_update_host() -> &'static Update {
         Update {
             files: diff_files(),
             anchors: diff_anchors(),
-            busy: &raw mut DIFF_BUSY,
-            pending: &raw mut DIFF_NEED_UPDATE,
+            busy: DIFF_BUSY.get(),
+            pending: DIFF_NEED_UPDATE.get(),
             memfile: crate::storage::memfile::BUFFER_MEMFILE,
             updated_event: EVENT_DIFFUPDATED,
         }
@@ -358,32 +359,36 @@ pub unsafe extern "C" fn diffopt_changed() -> i32 {
             diff_tabs(),
             (&raw mut crate::startup::globals_retired::diff_context).cast(),
             (&raw mut crate::startup::globals_retired::diff_foldcolumn).cast(),
-            &raw mut LINEMATCH_LINES,
-            &raw mut DIFF_ALGORITHM,
+            LINEMATCH_LINES.get(),
+            DIFF_ALGORITHM.get(),
         ))
     }
 }
 
 pub extern "C" fn diffopt_horizontal() -> bool {
-    unsafe { options::reovim_diffopt_horizontal(DIFF_FLAGS) }
+    // SAFETY: Main-thread editor state read; `DIFF_FLAGS` is initialized static storage.
+    unsafe { options::reovim_diffopt_horizontal(*DIFF_FLAGS.get()) }
 }
 
 pub extern "C" fn diffopt_hiddenoff() -> bool {
-    unsafe { options::reovim_diffopt_hiddenoff(DIFF_FLAGS) }
+    // SAFETY: Main-thread editor state read; `DIFF_FLAGS` is initialized static storage.
+    unsafe { options::reovim_diffopt_hiddenoff(*DIFF_FLAGS.get()) }
 }
 
 pub extern "C" fn diffopt_closeoff() -> bool {
-    unsafe { options::reovim_diffopt_closeoff(DIFF_FLAGS) }
+    // SAFETY: Main-thread editor state read; `DIFF_FLAGS` is initialized static storage.
+    unsafe { options::reovim_diffopt_closeoff(*DIFF_FLAGS.get()) }
 }
 
 pub extern "C" fn diffopt_filler() -> bool {
-    unsafe { options::reovim_diffopt_filler(DIFF_FLAGS) }
+    // SAFETY: Main-thread editor state read; `DIFF_FLAGS` is initialized static storage.
+    unsafe { options::reovim_diffopt_filler(*DIFF_FLAGS.get()) }
 }
 
 pub unsafe extern "C" fn diff_internal() -> i32 {
     unsafe {
         let dex = *option_variable(K_OPT_DIFFEXPR, OPT_GLOBAL).cast::<*const u8>();
-        i32::from(options::reovim_diff_internal(DIFF_FLAGS, dex))
+        i32::from(options::reovim_diff_internal(*DIFF_FLAGS.get(), dex))
     }
 }
 
@@ -403,7 +408,7 @@ pub unsafe extern "C" fn diff_change_parse(
             change,
             change_start,
             change_end,
-            core::ptr::eq(change, &raw const SIMPLE_DIFFLINE_CHANGE),
+            core::ptr::eq(change, SIMPLE_DIFFLINE_CHANGE.get().cast_const()),
         )
     }
 }
@@ -425,7 +430,7 @@ pub unsafe extern "C" fn diff_find_change(
     lnum: i32,
     diffline: *mut DiffLine,
 ) -> bool {
-    unsafe { inline::reovim_diff_find_change(wp, lnum, diffline, &raw mut SIMPLE_DIFFLINE_CHANGE) }
+    unsafe { inline::reovim_diff_find_change(wp, lnum, diffline, SIMPLE_DIFFLINE_CHANGE.get()) }
 }
 
 pub unsafe extern "C" fn diff_infold(wp: *mut c_void, lnum: i32) -> bool {
@@ -477,6 +482,6 @@ pub unsafe extern "C" fn f_diff_hlID(argvars: *mut Value, rettv: *mut Value, _fp
         added_text: HLF_TXA,
     };
     unsafe {
-        functions::reovim_f_diff_hl_id(argvars, rettv, &HIGHLIGHTS, &raw mut SIMPLE_DIFFLINE_CHANGE)
+        functions::reovim_f_diff_hl_id(argvars, rettv, &HIGHLIGHTS, SIMPLE_DIFFLINE_CHANGE.get())
     }
 }

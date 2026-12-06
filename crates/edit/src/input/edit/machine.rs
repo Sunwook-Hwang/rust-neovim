@@ -224,17 +224,28 @@ pub unsafe extern "C" fn reovim_insert_check(
 ) -> i32 {
     unsafe {
         let s = state.cast::<InsertState>();
-        if *(&raw mut crate::input::edit::retired::revins_legal).cast::<i32>() == 0 {
-            *(&raw const crate::input::edit::retired::revins_scol)
+        if *crate::input::edit::retired::revins_legal
+            .get()
+            .cast::<i32>()
+            == 0
+        {
+            *crate::input::edit::retired::revins_scol
+                .get()
+                .cast_const()
                 .cast::<i32>()
                 .cast_mut() = -1;
         } else {
-            *(&raw mut crate::input::edit::retired::revins_legal).cast::<i32>() = 0;
+            *crate::input::edit::retired::revins_legal
+                .get()
+                .cast::<i32>() = 0;
         }
         if *super::retired::arrow_used() {
             (*s).count = 0;
         }
-        if *(&raw mut crate::input::edit::retired::update_Insstart_orig).cast::<bool>() {
+        if *crate::input::edit::retired::update_Insstart_orig
+            .get()
+            .cast::<bool>()
+        {
             *(&raw const crate::startup::globals_retired::Insstart_orig)
                 .cast::<crate::value::mbyte::Position>()
                 .cast_mut() = *((&raw mut crate::startup::globals_retired::Insstart)
@@ -428,12 +439,17 @@ pub unsafe extern "C" fn reovim_insert_check(
         if (*s).character != crate::input::edit::controller::EVENT_KEY {
             (*s).last_character = (*s).character;
         }
-        *(&raw mut crate::input::edit::retired::dont_sync_undo).cast::<i32>() =
-            if *(&raw mut crate::input::edit::retired::dont_sync_undo).cast::<i32>() == -1 {
-                1
-            } else {
-                0
-            };
+        *crate::input::edit::retired::dont_sync_undo
+            .get()
+            .cast::<i32>() = if *crate::input::edit::retired::dont_sync_undo
+            .get()
+            .cast::<i32>()
+            == -1
+        {
+            1
+        } else {
+            0
+        };
         if (*s).just_started {
             (*s).just_started = false;
             if complete::reovim_ins_compl_has_autocomplete()
@@ -508,7 +524,7 @@ pub unsafe extern "C" fn reovim_edit(command: i32, start_line: bool, count: i32)
         }
         if *(&raw mut crate::startup::globals_retired::textlock).cast::<i32>() != 0
             || complete::tail::reovim_ins_compl_active()
-            || *(&raw mut crate::input::edit::retired::compl_busy).cast::<bool>()
+            || *crate::input::edit::retired::compl_busy.get().cast::<bool>()
             || crate::input::complete::host::popup_visible()
             || expression_locked()
         {

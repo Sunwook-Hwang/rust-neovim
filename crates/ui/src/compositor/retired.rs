@@ -16,6 +16,7 @@ use super::{
 };
 use crate::{decoration::ApiString, startup::globals_retired, ui::RemoteUi};
 use core::ptr;
+use reovim_base::SyncCell;
 
 use crate::allocation::xrealloc;
 pub(super) use crate::ui::retired::{
@@ -39,43 +40,43 @@ pub(super) const BRAILLE_SPACE: u32 = if cfg!(target_endian = "big") {
 };
 
 // File-scope state of the retired file.
-pub(super) static mut composed_uis: i32 = 0;
+pub(super) static composed_uis: SyncCell<i32> = SyncCell::new(0);
 /// `kvec_t(ScreenGrid *) layers` (non-static in C).
-pub static mut layers: Layers = Layers {
+pub static layers: SyncCell<Layers> = SyncCell::new(Layers {
     size: 0,
     capacity: 0,
     items: ptr::null_mut(),
-};
-pub(super) static mut bufsize: usize = 0;
-pub(super) static mut linebuf: *mut u32 = ptr::null_mut();
-pub(super) static mut attrbuf: *mut i32 = ptr::null_mut();
-static mut chk_width: i32 = 0;
-static mut chk_height: i32 = 0;
-pub(super) static mut curgrid: *mut Grid = ptr::null_mut();
-pub(super) static mut valid_screen: bool = true;
-pub(super) static mut msg_current_row: i32 = i32::MAX;
-pub(super) static mut msg_was_scrolled: bool = false;
-pub(super) static mut msg_sep_row: i32 = -1;
-pub(super) static mut msg_sep_char: u32 = SPACE;
-pub(super) static mut dbghl_normal: i32 = 0;
-pub(super) static mut dbghl_clear: i32 = 0;
-pub(super) static mut dbghl_composed: i32 = 0;
-pub(super) static mut dbghl_recompose: i32 = 0;
+});
+pub(super) static bufsize: SyncCell<usize> = SyncCell::new(0);
+pub(super) static linebuf: SyncCell<*mut u32> = SyncCell::new(ptr::null_mut());
+pub(super) static attrbuf: SyncCell<*mut i32> = SyncCell::new(ptr::null_mut());
+static chk_width: SyncCell<i32> = SyncCell::new(0);
+static chk_height: SyncCell<i32> = SyncCell::new(0);
+pub(super) static curgrid: SyncCell<*mut Grid> = SyncCell::new(ptr::null_mut());
+pub(super) static valid_screen: SyncCell<bool> = SyncCell::new(true);
+pub(super) static msg_current_row: SyncCell<i32> = SyncCell::new(i32::MAX);
+pub(super) static msg_was_scrolled: SyncCell<bool> = SyncCell::new(false);
+pub(super) static msg_sep_row: SyncCell<i32> = SyncCell::new(-1);
+pub(super) static msg_sep_char: SyncCell<u32> = SyncCell::new(SPACE);
+pub(super) static dbghl_normal: SyncCell<i32> = SyncCell::new(0);
+pub(super) static dbghl_clear: SyncCell<i32> = SyncCell::new(0);
+pub(super) static dbghl_composed: SyncCell<i32> = SyncCell::new(0);
+pub(super) static dbghl_recompose: SyncCell<i32> = SyncCell::new(0);
 
 // `static` C callbacks of the retired file, ported one to one. `#ifndef NDEBUG` and
 // `NVIM_LOG_DEBUG` (Debug builds) map to `debug_assertions`.
 pub(super) unsafe extern "C" fn reovim_compositor_reserve(count: usize) {
     unsafe {
-        if count > layers.capacity {
+        if count > (*layers.get()).capacity {
             // kv_resize(layers, layers.capacity ? layers.capacity * 2 : 8)
-            layers.capacity = if layers.capacity != 0 {
-                layers.capacity * 2
+            (*layers.get()).capacity = if (*layers.get()).capacity != 0 {
+                (*layers.get()).capacity * 2
             } else {
                 8
             };
-            layers.items = xrealloc(
-                layers.items.cast(),
-                size_of::<*mut Grid>() * layers.capacity,
+            (*layers.get()).items = xrealloc(
+                (*layers.get()).items.cast(),
+                size_of::<*mut Grid>() * (*layers.get()).capacity,
             )
             .cast();
         }
@@ -108,16 +109,16 @@ pub(super) unsafe extern "C" fn reovim_compositor_invalid_position(
 pub(super) unsafe extern "C" fn reovim_compositor_check_size(row: i64, endcol: i64) {
     if cfg!(debug_assertions) {
         unsafe {
-            assert!(endcol <= chk_width as i64);
-            assert!(row < chk_height as i64);
+            assert!(endcol <= *chk_width.get() as i64);
+            assert!(row < *chk_height.get() as i64);
         }
     }
 }
 pub(super) unsafe extern "C" fn reovim_compositor_resized(width: i32, height: i32) {
     if cfg!(debug_assertions) {
         unsafe {
-            chk_width = width;
-            chk_height = height;
+            *chk_width.get() = width;
+            *chk_height.get() = height;
         }
     }
 }

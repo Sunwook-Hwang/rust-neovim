@@ -15,11 +15,11 @@ pub struct Compositor;
 impl Compositor {
     #[inline(always)]
     pub(crate) fn layers(&self) -> *mut Layers {
-        &raw mut retired::layers
+        retired::layers.get()
     }
     #[inline(always)]
     pub(crate) fn current(&self) -> *mut *mut Grid {
-        &raw mut retired::curgrid
+        retired::curgrid.get()
     }
     #[inline(always)]
     pub(crate) fn default_grid(&self) -> *mut Grid {
@@ -31,39 +31,39 @@ impl Compositor {
     }
     #[inline(always)]
     pub(crate) fn composed_uis(&self) -> *mut i32 {
-        &raw mut retired::composed_uis
+        retired::composed_uis.get()
     }
     #[inline(always)]
     pub(crate) fn screen_valid(&self) -> *mut bool {
-        &raw mut retired::valid_screen
+        retired::valid_screen.get()
     }
     #[inline(always)]
     pub(crate) fn message_row(&self) -> *mut i32 {
-        &raw mut retired::msg_current_row
+        retired::msg_current_row.get()
     }
     #[inline(always)]
     pub(crate) fn message_scrolled(&self) -> *mut bool {
-        &raw mut retired::msg_was_scrolled
+        retired::msg_was_scrolled.get()
     }
     #[inline(always)]
     pub(crate) fn separator_row(&self) -> *mut i32 {
-        &raw mut retired::msg_sep_row
+        retired::msg_sep_row.get()
     }
     #[inline(always)]
     pub(crate) fn separator_char(&self) -> *mut u32 {
-        &raw mut retired::msg_sep_char
+        retired::msg_sep_char.get()
     }
     #[inline(always)]
     pub(crate) fn buffer_size(&self) -> *mut usize {
-        &raw mut retired::bufsize
+        retired::bufsize.get()
     }
     #[inline(always)]
     pub(crate) fn chars(&self) -> *mut *mut u32 {
-        &raw mut retired::linebuf
+        retired::linebuf.get()
     }
     #[inline(always)]
     pub(crate) fn attrs(&self) -> *mut *mut i32 {
-        &raw mut retired::attrbuf
+        retired::attrbuf.get()
     }
     #[inline(always)]
     pub(crate) fn rows(&self) -> *const i32 {
@@ -83,19 +83,19 @@ impl Compositor {
     }
     #[inline(always)]
     pub(crate) fn debug_normal(&self) -> *const i32 {
-        &raw const retired::dbghl_normal
+        retired::dbghl_normal.get().cast_const()
     }
     #[inline(always)]
     pub(crate) fn debug_clear(&self) -> *const i32 {
-        &raw const retired::dbghl_clear
+        retired::dbghl_clear.get().cast_const()
     }
     #[inline(always)]
     pub(crate) fn debug_composed(&self) -> *const i32 {
-        &raw const retired::dbghl_composed
+        retired::dbghl_composed.get().cast_const()
     }
     #[inline(always)]
     pub(crate) fn debug_recompose(&self) -> *const i32 {
-        &raw const retired::dbghl_recompose
+        retired::dbghl_recompose.get().cast_const()
     }
 }
 unsafe fn layer(h: &Compositor, i: usize) -> *mut Grid {

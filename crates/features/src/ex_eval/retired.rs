@@ -3,6 +3,7 @@
 #![allow(unused_imports, non_upper_case_globals, non_snake_case)]
 use crate::value::Value;
 use crate::value::expr_types::EvalArg;
+use reovim_base::SyncCell;
 
 use super::{
     ExceptionState, Message,
@@ -95,7 +96,7 @@ struct RegMatch([u8; REGMATCH_SIZE]);
 const _: () = assert!(size_of::<RegMatch>() == REGMATCH_SIZE);
 
 /// File-scope `static bool cause_abort = false;` from `ex_eval.c`.
-static mut cause_abort: bool = false;
+static cause_abort: SyncCell<bool> = SyncCell::new(false);
 
 /// `offsetof(cstack_T, cs_idx / cs_flags / cs_forinfo)`.
 static reovim_exception_stack_offsets: [usize; 3] = [1256, 0, 656];
@@ -444,7 +445,7 @@ pub mod exc {
     }
     #[inline(always)]
     pub(crate) fn cause_abort() -> *mut bool {
-        &raw mut super::cause_abort
+        super::cause_abort.get()
     }
     #[inline(always)]
     pub fn interrupted() -> *const bool {

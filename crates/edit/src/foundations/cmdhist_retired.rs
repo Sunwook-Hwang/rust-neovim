@@ -13,6 +13,7 @@ use crate::input::{
 use crate::value::Value;
 use core::ffi::c_void;
 use core::ptr;
+use reovim_base::SyncCell;
 
 // IOSIZE
 const IOSIZE: usize = 1024 + 1;
@@ -25,24 +26,25 @@ use crate::startup::globals_retired::{
 };
 
 /// `static histentry_T *(history[HIST_COUNT])` of the retired `cmdhist.c`.
-static mut history: [*mut HistoryEntry; HIST_COUNT] = [ptr::null_mut(); HIST_COUNT];
+static history: SyncCell<[*mut HistoryEntry; HIST_COUNT]> =
+    SyncCell::new([ptr::null_mut(); HIST_COUNT]);
 /// `static int hisidx[HIST_COUNT]`: last used entry.
-static mut hisidx: [i32; HIST_COUNT] = [-1; HIST_COUNT];
+static hisidx: SyncCell<[i32; HIST_COUNT]> = SyncCell::new([-1; HIST_COUNT]);
 /// `static int hisnum[HIST_COUNT]`: identifying number of the newest entry.
-static mut hisnum: [i32; HIST_COUNT] = [0; HIST_COUNT];
+static hisnum: SyncCell<[i32; HIST_COUNT]> = SyncCell::new([0; HIST_COUNT]);
 /// `static int hislen`: actual length of the history tables.
-static mut hislen: i32 = 0;
+static hislen: SyncCell<i32> = SyncCell::new(0);
 /// `static int last_maptick`: last seen maptick.
-static mut last_maptick: i32 = -1;
+static last_maptick: SyncCell<i32> = SyncCell::new(-1);
 /// `static char *(history_names[])`: names used by `:history` and the hist...() functions.
-static mut history_names: [*mut u8; 6] = [
+static history_names: SyncCell<[*mut u8; 6]> = SyncCell::new([
     c"cmd".as_ptr().cast_mut().cast(),
     c"search".as_ptr().cast_mut().cast(),
     c"expr".as_ptr().cast_mut().cast(),
     c"input".as_ptr().cast_mut().cast(),
     c"debug".as_ptr().cast_mut().cast(),
     ptr::null_mut(),
-];
+]);
 
 /// `reovim_input_history_row`: `snprintf(IObuff, IOSIZE, "%c%6d  ", marker, number)`.
 pub unsafe extern "C" fn reovim_input_native_history_row(marker: i32, number: i32) -> i32 {
@@ -62,19 +64,19 @@ pub mod input_hf {
     use super::*;
     #[inline(always)]
     pub(crate) fn history() -> *mut *mut HistoryEntry {
-        (&raw mut super::history).cast()
+        super::history.get().cast()
     }
     #[inline(always)]
     pub(crate) fn indices() -> *mut i32 {
-        (&raw mut hisidx).cast()
+        hisidx.get().cast()
     }
     #[inline(always)]
     pub(crate) fn numbers() -> *mut i32 {
-        (&raw mut hisnum).cast()
+        hisnum.get().cast()
     }
     #[inline(always)]
     pub(crate) fn length() -> *mut i32 {
-        &raw mut hislen
+        hislen.get()
     }
     #[inline(always)]
     pub(crate) fn option_length() -> *const i64 {
@@ -82,7 +84,7 @@ pub mod input_hf {
     }
     #[inline(always)]
     pub(crate) fn last_mapping_tick() -> *mut i32 {
-        &raw mut last_maptick
+        last_maptick.get()
     }
     #[inline(always)]
     pub(crate) fn mapping_tick() -> *const i32 {
@@ -94,7 +96,7 @@ pub mod input_hf {
     }
     #[inline(always)]
     pub(crate) fn history_names() -> *const *mut u8 {
-        (&raw const super::history_names).cast()
+        super::history_names.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn interrupted() -> *const bool {

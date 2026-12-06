@@ -36,10 +36,14 @@ pub unsafe extern "C" fn reovim_ins_esc(count: *mut i32, command: i32, no_move: 
     unsafe {
         super::arrow::reovim_check_spell_redraw();
         let column = (*cursor()).col;
-        if *(&raw mut crate::input::edit::retired::reovim_insert_escape_disabled).cast::<bool>() {
+        if *crate::input::edit::retired::reovim_insert_escape_disabled
+            .get()
+            .cast::<bool>()
+        {
             *(&raw mut crate::startup::globals_retired::RedrawingDisabled).cast::<i32>() -= 1;
-            *(&raw mut crate::input::edit::retired::reovim_insert_escape_disabled).cast::<bool>() =
-                false;
+            *crate::input::edit::retired::reovim_insert_escape_disabled
+                .get()
+                .cast::<bool>() = false;
         }
         if !*super::retired::arrow_used() {
             if !matches!(command, 114 | 118) {
@@ -67,7 +71,8 @@ pub unsafe extern "C" fn reovim_ins_esc(count: *mut i32, command: i32, no_move: 
                     super::super::buffer::reovim_stuffRedoReadbuff(c"\x1b".as_ptr().cast());
                 }
                 *(&raw mut crate::startup::globals_retired::RedrawingDisabled).cast::<i32>() += 1;
-                *(&raw mut crate::input::edit::retired::reovim_insert_escape_disabled)
+                *crate::input::edit::retired::reovim_insert_escape_disabled
+                    .get()
                     .cast::<bool>() = true;
                 return false;
             }
@@ -92,7 +97,10 @@ pub unsafe extern "C" fn reovim_ins_esc(count: *mut i32, command: i32, no_move: 
                 || (crate::input::edit::lifecycle::cursor_character() == 0
                     && !*(&raw const crate::startup::globals_retired::VIsual_active)
                         .cast::<bool>()))
-            && !*((&raw const crate::input::edit::retired::revins_on).cast::<bool>())
+            && !*(crate::input::edit::retired::revins_on
+                .get()
+                .cast_const()
+                .cast::<bool>())
         {
             if (*cursor()).extra > 0
                 || super::motion::virtual_flags(*crate::input::buffer::buffer_hf::current_window())

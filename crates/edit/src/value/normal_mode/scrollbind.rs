@@ -2,6 +2,7 @@
 use super::*;
 use crate::cursor::{plines, viewport::scroll};
 use core::ffi::CStr;
+use reovim_base::SyncCell;
 
 #[derive(Clone, Copy)]
 struct PreviousView {
@@ -13,12 +14,12 @@ struct PreviousView {
 
 // Normal and Insert commands run on the editor thread. Like the original function
 // statics, these values persist between the pre-command and post-command checks.
-static mut PREVIOUS: PreviousView = PreviousView {
+static PREVIOUS: SyncCell<PreviousView> = SyncCell::new(PreviousView {
     window: ptr::null_mut(),
     buffer: ptr::null_mut(),
     top: 0,
     left: 0,
-};
+});
 
 unsafe fn get_vtopline(win: *mut c_void) -> i32 {
     unsafe {
@@ -124,7 +125,7 @@ pub(super) unsafe fn do_check_scrollbind(check: bool) {
                 .read(reovim_state::typed_refs::win::SCROLLBIND)
                 != 0
         {
-            let previous = PREVIOUS;
+            let previous = *PREVIOUS.get();
             if *crate::value::normal_mode::host::did_syncbind() {
                 *crate::value::normal_mode::host::did_syncbind() = false;
             } else if win == previous.window {
@@ -149,7 +150,7 @@ pub(super) unsafe fn do_check_scrollbind(check: bool) {
             *field::<i32>(*crate::value::normal_mode::host::current_win(), bind_pos) = top;
         }
         let win = *crate::value::normal_mode::host::current_win();
-        PREVIOUS = PreviousView {
+        *PREVIOUS.get() = PreviousView {
             window: win,
             buffer: reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
                 .read(reovim_state::typed_refs::win::BUFFER)

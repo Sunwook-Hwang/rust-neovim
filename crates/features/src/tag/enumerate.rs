@@ -36,7 +36,7 @@ unsafe fn split_stopdir(mut src: *mut u8) -> *mut u8 {
 }
 unsafe fn found(count: i32, names: *mut *mut u8, all: bool) -> bool {
     unsafe {
-        let array = &raw mut super::retired::tag_fnames;
+        let array = super::retired::tag_fnames.get();
         let mut i = 0;
         while i < count {
             let src = *names.add(i as usize);
@@ -66,7 +66,7 @@ unsafe fn shift(p: *mut u8) {
 }
 pub(crate) unsafe fn reovim_tag_next_filename(n: *mut NameState, first: i32, buf: *mut u8) -> i32 {
     unsafe {
-        let names = &raw mut super::retired::tag_fnames;
+        let names = super::retired::tag_fnames.get();
         if first != 0 {
             n.write_bytes(0, 1);
         }

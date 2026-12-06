@@ -50,7 +50,7 @@ unsafe fn callback(l: *mut List, di: *mut DictItem) -> i32 {
 unsafe fn add_dict(l: *mut List, d: *mut Dict, first: bool, valid_entry: *mut bool) -> i32 {
     unsafe {
         if first {
-            retired::reovim_qf_buffer_error_seen = false
+            *retired::reovim_qf_buffer_error_seen.get() = false
         }
         let filename = text(d, c"filename".as_ptr().cast(), true);
         let module = text(d, c"module".as_ptr().cast(), true);
@@ -71,8 +71,8 @@ unsafe fn add_dict(l: *mut List, d: *mut Dict, first: bool, valid_entry: *mut bo
         value::reovim_tv_dict_get_tv(d, c"user_data".as_ptr().cast(), &mut user);
         let mut valid = !((filename.is_null() && buffer == 0) || (line == 0 && pattern.is_null()));
         if buffer != 0 && value::window::reovim_buflist_findnr(buffer).is_null() {
-            if !retired::reovim_qf_buffer_error_seen {
-                retired::reovim_qf_buffer_error_seen = true;
+            if !*retired::reovim_qf_buffer_error_seen.get() {
+                *retired::reovim_qf_buffer_error_seen.get() = true;
                 crate::message::semsg_bytes(format!("E92: Buffer {buffer} not found").as_bytes());
             }
             valid = false;

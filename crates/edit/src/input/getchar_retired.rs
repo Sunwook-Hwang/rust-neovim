@@ -38,6 +38,7 @@ use core::{
     mem::size_of,
     ptr,
 };
+use reovim_base::SyncCell;
 
 use crate::ffi::libc_ext::{fprintf, stderr};
 
@@ -97,43 +98,43 @@ const fn s(text: &CStr) -> *const u8 {
 }
 
 // File-scope statics previously owned by `getchar.c`.
-static mut curscript: i32 = -1;
-static mut scriptin: [FileDescriptor; NSCRIPT] =
-    [FileDescriptor([0; FILE_DESCRIPTOR_SIZE]); NSCRIPT];
-static mut redobuff: Buffer = EMPTY_BUFFER;
-static mut old_redobuff: Buffer = EMPTY_BUFFER;
-static mut recordbuff: Buffer = EMPTY_BUFFER;
-static mut readbuf1: Buffer = EMPTY_BUFFER;
-static mut readbuf2: Buffer = EMPTY_BUFFER;
-static mut on_key_init_array: [u8; ON_KEY_INIT_CAP] = [0; ON_KEY_INIT_CAP];
-static mut on_key_buf: OnKeyBuf = OnKeyBuf {
+static curscript: SyncCell<i32> = SyncCell::new(-1);
+static scriptin: SyncCell<[FileDescriptor; NSCRIPT]> =
+    SyncCell::new([FileDescriptor([0; FILE_DESCRIPTOR_SIZE]); NSCRIPT]);
+static redobuff: SyncCell<Buffer> = SyncCell::new(EMPTY_BUFFER);
+static old_redobuff: SyncCell<Buffer> = SyncCell::new(EMPTY_BUFFER);
+static recordbuff: SyncCell<Buffer> = SyncCell::new(EMPTY_BUFFER);
+static readbuf1: SyncCell<Buffer> = SyncCell::new(EMPTY_BUFFER);
+static readbuf2: SyncCell<Buffer> = SyncCell::new(EMPTY_BUFFER);
+static on_key_init_array: SyncCell<[u8; ON_KEY_INIT_CAP]> = SyncCell::new([0; ON_KEY_INIT_CAP]);
+static on_key_buf: SyncCell<OnKeyBuf> = SyncCell::new(OnKeyBuf {
     size: 0,
     capacity: ON_KEY_INIT_CAP,
-    items: (&raw mut on_key_init_array).cast(),
-};
-static mut on_key_ignore_len: usize = 0;
-static mut typeahead_char: i32 = 0;
-static mut block_redo: bool = false;
-static mut KeyNoremap: i32 = 0;
-static mut typebuf_init: [u8; TYPELEN_INIT] = [0; TYPELEN_INIT];
-static mut noremapbuf_init: [u8; TYPELEN_INIT] = [0; TYPELEN_INIT];
-static mut last_recorded_len: usize = 0;
-static mut saved_typebuf: [TypeBuffer; NSCRIPT] = [EMPTY_TYPE_BUFFER; NSCRIPT];
-static mut old_char: i32 = -1;
-static mut old_mod_mask: i32 = 0;
-static mut old_mouse_grid: i32 = 0;
-static mut old_mouse_row: i32 = 0;
-static mut old_mouse_col: i32 = 0;
-static mut old_KeyStuffed: i32 = 0;
-static mut no_reduce_keys: i32 = 0;
+    items: on_key_init_array.get().cast(),
+});
+static on_key_ignore_len: SyncCell<usize> = SyncCell::new(0);
+static typeahead_char: SyncCell<i32> = SyncCell::new(0);
+static block_redo: SyncCell<bool> = SyncCell::new(false);
+static KeyNoremap: SyncCell<i32> = SyncCell::new(0);
+static typebuf_init: SyncCell<[u8; TYPELEN_INIT]> = SyncCell::new([0; TYPELEN_INIT]);
+static noremapbuf_init: SyncCell<[u8; TYPELEN_INIT]> = SyncCell::new([0; TYPELEN_INIT]);
+static last_recorded_len: SyncCell<usize> = SyncCell::new(0);
+static saved_typebuf: SyncCell<[TypeBuffer; NSCRIPT]> = SyncCell::new([EMPTY_TYPE_BUFFER; NSCRIPT]);
+static old_char: SyncCell<i32> = SyncCell::new(-1);
+static old_mod_mask: SyncCell<i32> = SyncCell::new(0);
+static old_mouse_grid: SyncCell<i32> = SyncCell::new(0);
+static old_mouse_row: SyncCell<i32> = SyncCell::new(0);
+static old_mouse_col: SyncCell<i32> = SyncCell::new(0);
+static old_KeyStuffed: SyncCell<i32> = SyncCell::new(0);
+static no_reduce_keys: SyncCell<i32> = SyncCell::new(0);
 
-static mut reovim_redo_block: *mut Block = ptr::null_mut();
-static mut reovim_redo_pointer: *mut u8 = ptr::null_mut();
-static mut reovim_recording_state: RecordingState = EMPTY_RECORDING;
-static mut reovim_script_count: i32 = 0;
-static mut reovim_last_get_recorded: usize = 0;
-static mut reovim_showcmd_state: RecordingState = EMPTY_RECORDING;
-pub(crate) static mut reovim_reader_previous_normal_key: i32 = 0;
+static reovim_redo_block: SyncCell<*mut Block> = SyncCell::new(ptr::null_mut());
+static reovim_redo_pointer: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
+static reovim_recording_state: SyncCell<RecordingState> = SyncCell::new(EMPTY_RECORDING);
+static reovim_script_count: SyncCell<i32> = SyncCell::new(0);
+static reovim_last_get_recorded: SyncCell<usize> = SyncCell::new(0);
+static reovim_showcmd_state: SyncCell<RecordingState> = SyncCell::new(EMPTY_RECORDING);
+pub(crate) static reovim_reader_previous_normal_key: SyncCell<i32> = SyncCell::new(0);
 
 #[inline]
 const fn kv_roundup32(mut x: usize) -> usize {
@@ -151,41 +152,50 @@ pub(super) unsafe extern "C" fn reovim_on_key_append(bytes: *const u8, length: u
         return;
     }
     unsafe {
-        let init_ptr = (&raw mut on_key_init_array).cast::<u8>();
-        if on_key_buf.capacity < on_key_buf.size + length {
-            let mut new_cap = kv_roundup32(on_key_buf.size + length);
+        let init_ptr = on_key_init_array.get().cast::<u8>();
+        if (*on_key_buf.get()).capacity < (*on_key_buf.get()).size + length {
+            let mut new_cap = kv_roundup32((*on_key_buf.get()).size + length);
             if new_cap < ON_KEY_INIT_CAP {
                 new_cap = ON_KEY_INIT_CAP;
             }
             if new_cap == ON_KEY_INIT_CAP {
-                if on_key_buf.items != init_ptr {
-                    ptr::copy_nonoverlapping(on_key_buf.items, init_ptr, on_key_buf.size);
-                    xfree(on_key_buf.items.cast());
-                    on_key_buf.items = init_ptr;
+                if (*on_key_buf.get()).items != init_ptr {
+                    ptr::copy_nonoverlapping(
+                        (*on_key_buf.get()).items,
+                        init_ptr,
+                        (*on_key_buf.get()).size,
+                    );
+                    xfree((*on_key_buf.get()).items.cast());
+                    (*on_key_buf.get()).items = init_ptr;
                 }
-            } else if on_key_buf.items == init_ptr {
+            } else if (*on_key_buf.get()).items == init_ptr {
                 let dst = xmalloc(new_cap).cast::<u8>();
-                ptr::copy_nonoverlapping(on_key_buf.items, dst, on_key_buf.size);
-                on_key_buf.items = dst;
+                ptr::copy_nonoverlapping((*on_key_buf.get()).items, dst, (*on_key_buf.get()).size);
+                (*on_key_buf.get()).items = dst;
             } else {
-                on_key_buf.items = xrealloc(on_key_buf.items.cast(), new_cap).cast::<u8>();
+                (*on_key_buf.get()).items =
+                    xrealloc((*on_key_buf.get()).items.cast(), new_cap).cast::<u8>();
             }
-            on_key_buf.capacity = new_cap;
+            (*on_key_buf.get()).capacity = new_cap;
         }
-        ptr::copy_nonoverlapping(bytes, on_key_buf.items.add(on_key_buf.size), length);
-        on_key_buf.size += length;
+        ptr::copy_nonoverlapping(
+            bytes,
+            (*on_key_buf.get()).items.add((*on_key_buf.get()).size),
+            length,
+        );
+        (*on_key_buf.get()).size += length;
     }
 }
 
 pub(super) unsafe extern "C" fn reovim_buffer_reset_on_key() {
     unsafe {
-        let init_ptr = (&raw mut on_key_init_array).cast::<u8>();
-        if on_key_buf.items != init_ptr {
-            xfree(on_key_buf.items.cast());
+        let init_ptr = on_key_init_array.get().cast::<u8>();
+        if (*on_key_buf.get()).items != init_ptr {
+            xfree((*on_key_buf.get()).items.cast());
         }
-        on_key_buf.capacity = ON_KEY_INIT_CAP;
-        on_key_buf.size = 0;
-        on_key_buf.items = init_ptr;
+        (*on_key_buf.get()).capacity = ON_KEY_INIT_CAP;
+        (*on_key_buf.get()).size = 0;
+        (*on_key_buf.get()).items = init_ptr;
     }
 }
 
@@ -202,31 +212,31 @@ pub mod buffer_hf {
     use super::*;
     #[inline(always)]
     pub(crate) fn redo() -> *mut Buffer {
-        &raw mut redobuff
+        redobuff.get()
     }
     #[inline(always)]
     pub(crate) fn old_redo() -> *mut Buffer {
-        &raw mut old_redobuff
+        old_redobuff.get()
     }
     #[inline(always)]
     pub(crate) fn recorded() -> *mut Buffer {
-        &raw mut recordbuff
+        recordbuff.get()
     }
     #[inline(always)]
     pub(crate) fn read_one() -> *mut Buffer {
-        &raw mut readbuf1
+        readbuf1.get()
     }
     #[inline(always)]
     pub(crate) fn read_two() -> *mut Buffer {
-        &raw mut readbuf2
+        readbuf2.get()
     }
     #[inline(always)]
     pub(crate) fn blocked_redo() -> *mut bool {
-        &raw mut block_redo
+        block_redo.get()
     }
     #[inline(always)]
     pub(crate) fn last_recorded() -> *mut usize {
-        &raw mut last_recorded_len
+        last_recorded_len.get()
     }
     #[inline(always)]
     pub(crate) fn restart_edit() -> *const i32 {
@@ -234,11 +244,11 @@ pub mod buffer_hf {
     }
     #[inline(always)]
     pub(crate) fn redo_block() -> *mut *mut Block {
-        &raw mut reovim_redo_block
+        reovim_redo_block.get()
     }
     #[inline(always)]
     pub(crate) fn redo_pointer() -> *mut *mut u8 {
-        &raw mut reovim_redo_pointer
+        reovim_redo_pointer.get()
     }
     #[inline(always)]
     pub(crate) fn command_silent() -> *mut bool {
@@ -274,11 +284,11 @@ pub mod buffer_hf {
     }
     #[inline(always)]
     pub(crate) fn initial_bytes() -> *mut u8 {
-        (&raw mut typebuf_init).cast()
+        typebuf_init.get().cast()
     }
     #[inline(always)]
     pub(crate) fn initial_noremap() -> *mut u8 {
-        (&raw mut noremapbuf_init).cast()
+        noremapbuf_init.get().cast()
     }
     #[inline(always)]
     pub fn filled() -> *mut bool {
@@ -286,7 +296,7 @@ pub mod buffer_hf {
     }
     #[inline(always)]
     pub(crate) fn key_noremap() -> *const i32 {
-        (&raw mut KeyNoremap).cast_const()
+        KeyNoremap.get().cast_const()
     }
     #[inline(always)]
     pub(crate) fn key_typed() -> *const bool {
@@ -294,31 +304,31 @@ pub mod buffer_hf {
     }
     #[inline(always)]
     pub(crate) fn on_key_ignore() -> *mut usize {
-        &raw mut on_key_ignore_len
+        on_key_ignore_len.get()
     }
     #[inline(always)]
     pub(crate) fn noflush_character() -> *mut i32 {
-        &raw mut typeahead_char
+        typeahead_char.get()
     }
     #[inline(always)]
     pub(crate) fn old_character() -> *mut i32 {
-        &raw mut old_char
+        old_char.get()
     }
     #[inline(always)]
     pub(crate) fn old_modifiers() -> *mut i32 {
-        &raw mut old_mod_mask
+        old_mod_mask.get()
     }
     #[inline(always)]
     pub(crate) fn old_stuffed() -> *const i32 {
-        (&raw mut old_KeyStuffed).cast_const()
+        old_KeyStuffed.get().cast_const()
     }
     #[inline(always)]
     pub(crate) fn current_script() -> *const i32 {
-        (&raw mut curscript).cast_const()
+        curscript.get().cast_const()
     }
     #[inline(always)]
     pub(crate) fn saved_typebuffers() -> *mut TypeBuffer {
-        (&raw mut saved_typebuf).cast()
+        saved_typebuf.get().cast()
     }
     #[inline(always)]
     pub(crate) fn complex_error() -> *const u8 {
@@ -326,7 +336,7 @@ pub mod buffer_hf {
     }
     #[inline(always)]
     pub(crate) fn recording_state() -> *mut RecordingState {
-        &raw mut reovim_recording_state
+        reovim_recording_state.get()
     }
     #[inline(always)]
     pub(crate) fn recording_register() -> *const i32 {
@@ -346,7 +356,7 @@ pub mod buffer_hf {
     }
     #[inline(always)]
     pub(crate) fn script_count() -> *mut i32 {
-        &raw mut reovim_script_count
+        reovim_script_count.get()
     }
     #[inline(always)]
     pub(crate) fn script_output() -> *const *mut c_void {
@@ -383,15 +393,15 @@ pub mod buffer_hf {
     }
     #[inline(always)]
     pub(crate) fn old_mouse_grid() -> *mut i32 {
-        &raw mut super::old_mouse_grid
+        super::old_mouse_grid.get()
     }
     #[inline(always)]
     pub(crate) fn old_mouse_row() -> *mut i32 {
-        &raw mut super::old_mouse_row
+        super::old_mouse_row.get()
     }
     #[inline(always)]
     pub(crate) fn old_mouse_column() -> *mut i32 {
-        &raw mut old_mouse_col
+        old_mouse_col.get()
     }
     #[inline(always)]
     pub(crate) fn mouse_grid() -> *const i32 {
@@ -423,7 +433,7 @@ pub mod buffer_hf {
     }
     #[inline(always)]
     pub(crate) fn script_files() -> *mut c_void {
-        (&raw mut scriptin).cast()
+        scriptin.get().cast()
     }
     #[inline(always)]
     pub(crate) fn name_buffer() -> *mut u8 {
@@ -450,7 +460,7 @@ pub mod buffer_hf {
     }
     #[inline(always)]
     pub(crate) fn no_reduce() -> *const i32 {
-        (&raw mut no_reduce_keys).cast_const()
+        no_reduce_keys.get().cast_const()
     }
     #[inline(always)]
     pub(crate) fn original_character() -> *mut i32 {
@@ -470,7 +480,7 @@ pub mod buffer_hf {
     }
     #[inline(always)]
     pub(crate) fn show_command_state() -> *mut RecordingState {
-        &raw mut reovim_showcmd_state
+        reovim_showcmd_state.get()
     }
     #[inline(always)]
     pub(crate) fn internal_call_mask() -> u64 {
@@ -497,7 +507,7 @@ pub mod buffer_hf {
     }
     #[inline(always)]
     pub(crate) fn last_get_recorded() -> *mut usize {
-        &raw mut reovim_last_get_recorded
+        reovim_last_get_recorded.get()
     }
     #[inline(always)]
     pub(crate) fn allow_keys() -> *mut i32 {
@@ -548,11 +558,13 @@ pub mod buffer_hf {
     }
     #[inline(always)]
     pub(crate) fn on_key_size() -> *mut usize {
-        unsafe { &raw mut on_key_buf.size }
+        // SAFETY: `on_key_buf` is initialized static `SyncCell` storage; raw field projection does not dereference.
+        unsafe { &raw mut (*on_key_buf.get()).size }
     }
     #[inline(always)]
     pub(crate) fn on_key_bytes() -> *mut *mut u8 {
-        unsafe { &raw mut on_key_buf.items }
+        // SAFETY: `on_key_buf` is initialized static `SyncCell` storage; raw field projection does not dereference.
+        unsafe { &raw mut (*on_key_buf.get()).items }
     }
     #[inline(always)]
     pub(crate) fn called_error() -> *const i32 {

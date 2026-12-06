@@ -23,11 +23,11 @@ pub(crate) mod os_hf {
     use core::ffi::c_void;
     #[inline(always)]
     pub(crate) fn stream() -> *mut c_void {
-        (&raw mut retired::READ_STREAM).cast()
+        retired::READ_STREAM.get().cast()
     }
     #[inline(always)]
     pub(crate) fn stream_closed() -> *const bool {
-        (&raw const retired::READ_STREAM).cast()
+        retired::READ_STREAM.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn used_stdin() -> *mut bool {
@@ -39,31 +39,31 @@ pub(crate) mod os_hf {
     }
     #[inline(always)]
     pub(crate) fn buffer() -> *mut u8 {
-        (&raw mut retired::INPUT_BUFFER).cast()
+        retired::INPUT_BUFFER.get().cast()
     }
     #[inline(always)]
     pub(crate) fn read() -> *mut *mut u8 {
-        &raw mut retired::INPUT_READ_POS
+        retired::INPUT_READ_POS.get()
     }
     #[inline(always)]
     pub(crate) fn write() -> *mut *mut u8 {
-        &raw mut retired::INPUT_WRITE_POS
+        retired::INPUT_WRITE_POS.get()
     }
     #[inline(always)]
     pub(crate) fn eof() -> *mut bool {
-        &raw mut retired::INPUT_EOF
+        retired::INPUT_EOF.get()
     }
     #[inline(always)]
     pub(crate) fn blocking() -> *mut bool {
-        &raw mut retired::BLOCKING
+        retired::BLOCKING.get()
     }
     #[inline(always)]
     pub(crate) fn hold_time() -> *mut i32 {
-        &raw mut retired::CURSORHOLD_TIME
+        retired::CURSORHOLD_TIME.get()
     }
     #[inline(always)]
     pub(crate) fn hold_changed() -> *mut i32 {
-        &raw mut retired::CURSORHOLD_TB_CHANGE_CNT
+        retired::CURSORHOLD_TB_CHANGE_CNT.get()
     }
     #[inline(always)]
     pub(crate) fn hold_option() -> *const i64 {
@@ -91,7 +91,7 @@ pub(crate) mod os_hf {
     }
     #[inline(always)]
     pub(crate) fn breakcheck_count() -> *mut i32 {
-        &raw mut retired::reovim_breakcheck_count
+        retired::reovim_breakcheck_count.get()
     }
     #[inline(always)]
     pub(crate) fn current_ui() -> *mut u64 {
@@ -99,7 +99,7 @@ pub(crate) mod os_hf {
     }
     #[inline(always)]
     pub(crate) fn mouse_state() -> *mut MouseClicks {
-        &raw mut retired::MOUSE_CLICKS
+        retired::MOUSE_CLICKS.get()
     }
     #[inline(always)]
     pub(crate) fn mouse_time() -> *const i64 {
@@ -160,7 +160,7 @@ pub(crate) mod os_hf {
     }
     #[inline(always)]
     pub(crate) fn event_index() -> *mut i32 {
-        &raw mut retired::EVENT_INDEX
+        retired::EVENT_INDEX.get()
     }
     #[inline(always)]
     pub(crate) fn event_key() -> [u8; 3] {
@@ -168,11 +168,11 @@ pub(crate) mod os_hf {
     }
     #[inline(always)]
     pub(crate) fn profile_input_wait() -> *mut u64 {
-        &raw mut crate::profile_retired::reovim_profile_input_wait_time
+        crate::profile_retired::reovim_profile_input_wait_time.get()
     }
     #[inline(always)]
     pub(crate) fn profile_total_wait() -> *mut u64 {
-        &raw mut crate::profile_retired::reovim_profile_wait_time
+        crate::profile_retired::reovim_profile_wait_time.get()
     }
 
     #[inline(always)]

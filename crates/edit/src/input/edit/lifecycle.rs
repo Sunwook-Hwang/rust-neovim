@@ -117,10 +117,16 @@ pub unsafe extern "C" fn reovim_stop_insert(end: *mut Position, escape: i32, no_
             0
         } else {
             (inserted.size as i32).wrapping_sub(
-                *(&raw mut crate::input::edit::retired::new_insert_skip).cast::<i32>(),
+                *crate::input::edit::retired::new_insert_skip
+                    .get()
+                    .cast::<i32>(),
             )
         };
-        if *(&raw const crate::input::edit::retired::did_restart_edit).cast::<i32>() == 0
+        if *crate::input::edit::retired::did_restart_edit
+            .get()
+            .cast_const()
+            .cast::<i32>()
+            == 0
             || added > 0
         {
             crate::allocation::reovim_xfree((*crate::input::edit::edit_hf::last()).data.cast());
@@ -131,7 +137,9 @@ pub unsafe extern "C" fn reovim_stop_insert(end: *mut Position, escape: i32, no_
             *crate::input::edit::edit_hf::skip() = if added < 0 {
                 0
             } else {
-                *(&raw mut crate::input::edit::retired::new_insert_skip).cast::<i32>()
+                *crate::input::edit::retired::new_insert_skip
+                    .get()
+                    .cast::<i32>()
             };
         } else {
             crate::allocation::reovim_xfree(inserted.data.cast());
@@ -315,7 +323,11 @@ pub unsafe extern "C" fn reovim_ins_eol(character: i32) -> bool {
                 visual_column(),
             );
         }
-        if *((&raw const crate::input::edit::retired::revins_on).cast::<bool>()) {
+        if *(crate::input::edit::retired::revins_on
+            .get()
+            .cast_const()
+            .cast::<bool>())
+        {
             (*cursor()).col += text_length();
         }
         super::super::buffer::reovim_AppendToRedobuff(c"\n".as_ptr().cast());

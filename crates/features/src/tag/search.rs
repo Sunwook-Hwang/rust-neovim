@@ -7,7 +7,7 @@ const MANY: i32 = 300;
 unsafe fn apply(s: *mut State, pat: *mut u8, filename: *mut u8) -> i32 {
     unsafe {
         if (*s).flags & 256 != 0
-            || super::retired::tfu_in_use
+            || *super::retired::tfu_in_use.get()
             || **(*super::retired::curbuf_ptr())
                 .cast::<u8>()
                 .add(BUFFER_TAGFUNC)
@@ -16,7 +16,7 @@ unsafe fn apply(s: *mut State, pat: *mut u8, filename: *mut u8) -> i32 {
         {
             return 2;
         }
-        super::retired::tfu_in_use = true;
+        *super::retired::tfu_in_use.get() = true;
         let result = super::function::reovim_tag_function(
             pat,
             ptr::addr_of_mut!((*s).arrays).cast(),
@@ -24,7 +24,7 @@ unsafe fn apply(s: *mut State, pat: *mut u8, filename: *mut u8) -> i32 {
             (*s).flags,
             filename,
         );
-        super::retired::tfu_in_use = false;
+        *super::retired::tfu_in_use.get() = false;
         result
     }
 }

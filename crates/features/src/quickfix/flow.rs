@@ -146,18 +146,18 @@ unsafe fn fnum(list: *mut List, mut directory: *mut u8, name: *mut u8) -> i32 {
         } else {
             name
         };
-        let cache_ref = (&raw mut retired::qf_last_bufref).cast::<buffer::Reference>();
+        let cache_ref = retired::qf_last_bufref.get().cast::<buffer::Reference>();
         let b;
-        if !retired::qf_last_bufname.is_null()
-            && equal(text, retired::qf_last_bufname)
+        if !(*retired::qf_last_bufname.get()).is_null()
+            && equal(text, *retired::qf_last_bufname.get())
             && window::reovim_bufref_valid(cache_ref.cast())
         {
             b = (*cache_ref).buffer;
             free(allocated);
         } else {
-            free(retired::qf_last_bufname);
+            free(*retired::qf_last_bufname.get());
             b = window::reovim_buflist_new(text, ptr::null_mut(), 0, 16);
-            retired::qf_last_bufname = if text == allocated {
+            *retired::qf_last_bufname.get() = if text == allocated {
                 text
             } else {
                 duplicate(text)
@@ -277,7 +277,7 @@ unsafe fn line(
         let mut tail = ptr::null_mut();
         let mut code = 0;
         loop {
-            let start = &raw mut retired::fmt_start;
+            let start = retired::fmt_start.get();
             let mut format = if (*start).is_null() {
                 first
             } else {

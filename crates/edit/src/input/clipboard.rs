@@ -8,6 +8,7 @@ use crate::{
     value::{self, List, Value},
 };
 use core::{ffi::CStr, ptr};
+use reovim_base::SyncCell;
 // passb-adapter:eval_has_provider
 #[inline]
 unsafe fn eval_has_provider(name: *const core::ffi::c_char, fast: bool) -> bool {
@@ -24,10 +25,10 @@ unsafe fn eval_call_provider(
 ) -> Value {
     unsafe { dn_eval_call_provider(name as _, method as _, args as _, discard as _) as _ }
 }
-static mut BATCH_CHANGE_COUNT: i32 = 0;
-static mut CLIPBOARD_DELAY_UPDATE: bool = false;
-static mut CLIPBOARD_NEEDS_UPDATE: bool = false;
-static mut CLIPBOARD_DIDWARN: bool = false;
+static BATCH_CHANGE_COUNT: SyncCell<i32> = SyncCell::new(0);
+static CLIPBOARD_DELAY_UPDATE: SyncCell<bool> = SyncCell::new(false);
+static CLIPBOARD_NEEDS_UPDATE: SyncCell<bool> = SyncCell::new(false);
+static CLIPBOARD_DIDWARN: SyncCell<bool> = SyncCell::new(false);
 
 const UNNAMED: u32 = 1;
 const UNNAMED_PLUS: u32 = 2;
@@ -100,11 +101,11 @@ pub(crate) unsafe fn reovim_clipboard_adjust(
             return ptr::null_mut();
         }
         if !clipboard_available() {
-            if BATCH_CHANGE_COUNT <= 1
+            if *BATCH_CHANGE_COUNT.get() <= 1
                 && !quiet
-                && (!CLIPBOARD_DIDWARN || (explicit && redirecting() == 0))
+                && (!*CLIPBOARD_DIDWARN.get() || (explicit && redirecting() == 0))
             {
-                CLIPBOARD_DIDWARN = true;
+                *CLIPBOARD_DIDWARN.get() = true;
                 clipboard_message(0);
             }
             return ptr::null_mut();
@@ -113,15 +114,15 @@ pub(crate) unsafe fn reovim_clipboard_adjust(
             let star = *name == 42;
             let target = register::reovim_get_y_register(if star { 37 } else { 38 });
             if writing && cb_flags() & (if star { UNNAMED } else { UNNAMED_PLUS }) != 0 {
-                CLIPBOARD_NEEDS_UPDATE = false;
+                *CLIPBOARD_NEEDS_UPDATE.get() = false;
             }
             return target;
         }
-        if writing && CLIPBOARD_DELAY_UPDATE {
-            CLIPBOARD_NEEDS_UPDATE = true;
+        if writing && *CLIPBOARD_DELAY_UPDATE.get() {
+            *CLIPBOARD_NEEDS_UPDATE.get() = true;
             return ptr::null_mut();
         }
-        if !writing && CLIPBOARD_NEEDS_UPDATE {
+        if !writing && *CLIPBOARD_NEEDS_UPDATE.get() {
             return ptr::null_mut();
         }
         if cb_flags() & UNNAMED_PLUS != 0 {
@@ -294,9 +295,9 @@ pub(crate) unsafe fn reovim_clipboard_set(mut name: i32, reg: *mut YankRegister)
 /// Shared batch globals are writable; nested batches defer provider writes.
 unsafe fn reovim_clipboard_start() {
     unsafe {
-        BATCH_CHANGE_COUNT += 1;
-        if BATCH_CHANGE_COUNT <= 1 {
-            CLIPBOARD_DELAY_UPDATE = true;
+        *BATCH_CHANGE_COUNT.get() += 1;
+        if *BATCH_CHANGE_COUNT.get() <= 1 {
+            *CLIPBOARD_DELAY_UPDATE.get() = true;
         }
     }
 }
@@ -304,13 +305,13 @@ unsafe fn reovim_clipboard_start() {
 /// Globals preserve Native nesting; needs_update is cleared before provider reentry.
 unsafe fn reovim_clipboard_end() {
     unsafe {
-        BATCH_CHANGE_COUNT -= 1;
-        if BATCH_CHANGE_COUNT > 0 {
+        *BATCH_CHANGE_COUNT.get() -= 1;
+        if *BATCH_CHANGE_COUNT.get() > 0 {
             return;
         }
-        CLIPBOARD_DELAY_UPDATE = false;
-        if CLIPBOARD_NEEDS_UPDATE {
-            CLIPBOARD_NEEDS_UPDATE = false;
+        *CLIPBOARD_DELAY_UPDATE.get() = false;
+        if *CLIPBOARD_NEEDS_UPDATE.get() {
+            *CLIPBOARD_NEEDS_UPDATE.get() = false;
             reovim_clipboard_set(0, register::reovim_get_y_previous());
         }
     }
@@ -319,11 +320,11 @@ unsafe fn reovim_clipboard_end() {
 /// Temporarily resets batch state and may call a reentrant clipboard provider.
 pub(crate) unsafe fn reovim_clipboard_save() -> i32 {
     unsafe {
-        let saved = BATCH_CHANGE_COUNT;
-        BATCH_CHANGE_COUNT = 0;
-        CLIPBOARD_DELAY_UPDATE = false;
-        if CLIPBOARD_NEEDS_UPDATE {
-            CLIPBOARD_NEEDS_UPDATE = false;
+        let saved = *BATCH_CHANGE_COUNT.get();
+        *BATCH_CHANGE_COUNT.get() = 0;
+        *CLIPBOARD_DELAY_UPDATE.get() = false;
+        if *CLIPBOARD_NEEDS_UPDATE.get() {
+            *CLIPBOARD_NEEDS_UPDATE.get() = false;
             reovim_clipboard_set(0, register::reovim_get_y_previous());
         }
         saved
@@ -333,10 +334,10 @@ pub(crate) unsafe fn reovim_clipboard_save() -> i32 {
 /// Native callers restore only outside a batch.
 pub(crate) unsafe fn reovim_clipboard_restore(saved: i32) {
     unsafe {
-        assert!(BATCH_CHANGE_COUNT == 0);
-        BATCH_CHANGE_COUNT = saved;
-        if BATCH_CHANGE_COUNT > 0 {
-            CLIPBOARD_DELAY_UPDATE = true;
+        assert!(*BATCH_CHANGE_COUNT.get() == 0);
+        *BATCH_CHANGE_COUNT.get() = saved;
+        if *BATCH_CHANGE_COUNT.get() > 0 {
+            *CLIPBOARD_DELAY_UPDATE.get() = true;
         }
     }
 }

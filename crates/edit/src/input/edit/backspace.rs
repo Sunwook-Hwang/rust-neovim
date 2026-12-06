@@ -59,7 +59,7 @@ pub unsafe extern "C" fn reovim_ins_bs(
         let mut did = false;
         let mut fix = false;
         if crate::storage::buffer::reovim_buffer_empty(buffer().cast())
-            || (!*((&raw const crate::input::edit::retired::revins_on).cast::<bool>())
+            || (!*(crate::input::edit::retired::revins_on.get().cast_const().cast::<bool>())
                 && (((*cursor()).line == 1 && (*cursor()).col == 0)
                     || (!crate::input::edit::controller::backspace_allowed(115)
                         && ((*super::retired::arrow_used()
@@ -86,7 +86,11 @@ pub unsafe extern "C" fn reovim_ins_bs(
             *crate::input::edit::edit_hf::cindent() = false;
         }
         *(&raw mut crate::startup::globals_retired::end_comment_pending).cast::<i32>() = 0;
-        if *((&raw const crate::input::edit::retired::revins_on).cast::<bool>()) {
+        if *(crate::input::edit::retired::revins_on
+            .get()
+            .cast_const()
+            .cast::<bool>())
+        {
             crate::input::edit::lifecycle::increment();
         }
         if (*cursor()).extra > 0 {
@@ -105,7 +109,10 @@ pub unsafe extern "C" fn reovim_ins_bs(
                 .cast::<crate::value::mbyte::Position>()))
             .line;
             if (*cursor()).line == start_line
-                || *((&raw const crate::input::edit::retired::revins_on).cast::<bool>())
+                || *(crate::input::edit::retired::revins_on
+                    .get()
+                    .cast_const()
+                    .cast::<bool>())
             {
                 if crate::storage::undo::reovim_undo_save_current(
                     (*cursor()).line - 2,
@@ -184,14 +191,21 @@ pub unsafe extern "C" fn reovim_ins_bs(
             }
             *(&raw mut crate::startup::globals_retired::did_ai).cast::<bool>() = false;
         } else {
-            if *((&raw const crate::input::edit::retired::revins_on).cast::<bool>()) {
+            if *(crate::input::edit::retired::revins_on
+                .get()
+                .cast_const()
+                .cast::<bool>())
+            {
                 crate::input::edit::edit_hf::decrement();
             }
             let mut minimum = 0;
             if mode == 4
                 && (*buffer().add(AUTOINDENT).cast::<i32>() != 0
                     || crate::input::edit::controller::indent_on())
-                && !*((&raw const crate::input::edit::retired::revins_on).cast::<bool>())
+                && !*(crate::input::edit::retired::revins_on
+                    .get()
+                    .cast_const()
+                    .cast::<bool>())
             {
                 let column = (*cursor()).col;
                 super::motion::reovim_beginline(1);
@@ -312,7 +326,11 @@ pub unsafe extern "C" fn reovim_ins_bs(
             } else {
                 let mut category = class(super::lifecycle::cursor_text());
                 loop {
-                    if !*((&raw const crate::input::edit::retired::revins_on).cast::<bool>()) {
+                    if !*(crate::input::edit::retired::revins_on
+                        .get()
+                        .cast_const()
+                        .cast::<bool>())
+                    {
                         crate::input::edit::edit_hf::decrement();
                     }
                     let ch = crate::input::edit::lifecycle::cursor_character();
@@ -324,7 +342,11 @@ pub unsafe extern "C" fn reovim_ins_bs(
                     } else if mode == 3
                         && (space(ch) || i32::from(word(ch)) != temp || previous != category)
                     {
-                        if !*((&raw const crate::input::edit::retired::revins_on).cast::<bool>()) {
+                        if !*(crate::input::edit::retired::revins_on
+                            .get()
+                            .cast_const()
+                            .cast::<bool>())
+                        {
                             crate::input::edit::lifecycle::increment();
                         } else if *crate::input::state::state_hf::mode() & 0x100 != 0 {
                             crate::input::edit::edit_hf::decrement();
@@ -347,14 +369,22 @@ pub unsafe extern "C" fn reovim_ins_bs(
                         if composing {
                             crate::input::edit::lifecycle::increment();
                         }
-                        if *(&raw mut crate::input::edit::retired::revins_chars).cast::<i32>() != 0
+                        if *crate::input::edit::retired::revins_chars
+                            .get()
+                            .cast::<i32>()
+                            != 0
                         {
-                            *(&raw mut crate::input::edit::retired::revins_chars).cast::<i32>() -=
-                                1;
-                            *(&raw mut crate::input::edit::retired::revins_legal).cast::<i32>() +=
-                                1;
+                            *crate::input::edit::retired::revins_chars
+                                .get()
+                                .cast::<i32>() -= 1;
+                            *crate::input::edit::retired::revins_legal
+                                .get()
+                                .cast::<i32>() += 1;
                         }
-                        if *((&raw const crate::input::edit::retired::revins_on).cast::<bool>())
+                        if *(crate::input::edit::retired::revins_on
+                            .get()
+                            .cast_const()
+                            .cast::<bool>())
                             && crate::input::edit::lifecycle::cursor_character() == 0
                         {
                             break;
@@ -363,7 +393,7 @@ pub unsafe extern "C" fn reovim_ins_bs(
                     if mode == 1 {
                         break;
                     }
-                    if !(*((&raw const crate::input::edit::retired::revins_on).cast::<bool>())
+                    if !(*(crate::input::edit::retired::revins_on.get().cast_const().cast::<bool>())
                         || ((*cursor()).col > minimum
                             && (crate::input::edit::controller::backspace_allowed(112)
                                 || (*cursor()).line != (*(&raw const crate::startup::globals_retired::Insstart_orig).cast::<crate::value::mbyte::Position>()).line

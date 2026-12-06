@@ -7,13 +7,13 @@ use crate::decoration::NativeVec;
 use core::ffi::c_void;
 
 /// `&reovim_screen_recursive_update`
-pub(crate) const RECURSIVE_UPDATE: *mut bool = &raw mut crate::screen::retired::RECURSIVE_UPDATE;
+pub(crate) const RECURSIVE_UPDATE: *mut bool = crate::screen::retired::RECURSIVE_UPDATE.get();
 /// `&win_extmark_arr`
 pub(crate) const WINDOW_EXTMARKS: *mut crate::decoration::NativeVec<WindowExtmark> =
     (&raw mut crate::startup::globals_retired::win_extmark_arr).cast::<NativeVec<WindowExtmark>>();
 /// `&reovim_screen_suspended_text`
 pub(crate) const SUSPENDED_TEXT: *mut crate::decoration::VirtText =
-    &raw mut crate::screen::retired::SUSPENDED_TEXT;
+    crate::screen::retired::SUSPENDED_TEXT.get();
 /// `HLF_AT`
 pub(crate) const AT_HIGHLIGHT: i32 = 4;
 /// `HLF_EOB`
@@ -58,7 +58,9 @@ pub(crate) const FRAME_ROW: i32 = 1;
 /// `&p_wmw`
 pub(crate) const MIN_WIDTH: *const i64 = (&raw const crate::startup::globals_retired::p_wmw).cast();
 /// `&conceal_cursor_used`
-pub(crate) const CONCEAL_USED: *const bool = &raw const crate::screen::retired::conceal_cursor_used;
+pub(crate) const CONCEAL_USED: *const bool = crate::screen::retired::conceal_cursor_used
+    .get()
+    .cast_const();
 /// `&p_icon`
 pub(crate) const ICON: *const i32 = (&raw const crate::startup::globals_retired::p_icon).cast();
 /// `&p_title`
@@ -129,7 +131,7 @@ pub(crate) const MODE_HIGHLIGHT: i32 = 11;
 pub(crate) const STARTING: *const i32 =
     (&raw const crate::startup::globals_retired::starting).cast();
 /// `&reovim_screen_allocating_grid`
-pub(crate) const ALLOCATING_GRID: *mut bool = &raw mut crate::screen::retired::ALLOCATING_GRID;
+pub(crate) const ALLOCATING_GRID: *mut bool = crate::screen::retired::ALLOCATING_GRID.get();
 /// `&ns_hl_fast`
 pub(crate) const FAST_NAMESPACE: *mut i32 =
     (&raw mut crate::startup::globals_retired::ns_hl_fast).cast();
@@ -143,7 +145,7 @@ pub(crate) const MODE_DISPLAYED: *mut bool =
 pub(crate) const CMDLINE_LAST_DRAWN: *mut bool =
     (&raw mut crate::startup::globals_retired::cmdline_was_last_drawn).cast();
 /// `&redraw_popupmenu`
-pub(crate) const REDRAW_POPUP: *mut bool = &raw mut crate::screen::retired::redraw_popupmenu;
+pub(crate) const REDRAW_POPUP: *mut bool = crate::screen::retired::redraw_popupmenu.get();
 /// `&cmdline_row`
 pub(crate) const COMMAND_ROW: *const i32 =
     (&raw const crate::startup::globals_retired::cmdline_row).cast();
@@ -154,8 +156,7 @@ pub(crate) const MESSAGE_DIDANY: *mut bool =
 pub(crate) const MESSAGE_DIDOUT: *mut bool =
     (&raw mut crate::startup::globals_retired::msg_didout).cast();
 /// `&msg_grid_invalid`
-pub(crate) const MESSAGE_GRID_INVALID: *mut bool =
-    &raw mut crate::screen::retired::msg_grid_invalid;
+pub(crate) const MESSAGE_GRID_INVALID: *mut bool = crate::screen::retired::msg_grid_invalid.get();
 /// `&exmode_active`
 pub(crate) const EXMODE: *const bool =
     (&raw const crate::startup::globals_retired::exmode_active).cast();
@@ -163,7 +164,7 @@ pub(crate) const EXMODE: *const bool =
 pub(crate) const RESIZING_SCREEN: *mut bool =
     (&raw mut crate::startup::globals_retired::resizing_screen).cast();
 /// `&resizing_autocmd`
-pub(crate) const RESIZING_AUTOCMD: *mut bool = &raw mut crate::screen::retired::resizing_autocmd;
+pub(crate) const RESIZING_AUTOCMD: *mut bool = crate::screen::retired::resizing_autocmd.get();
 /// `&p_ch`
 pub(crate) const COMMAND_HEIGHT: *mut i64 = (&raw mut crate::startup::globals_retired::p_ch).cast();
 /// `&p_lines`
@@ -173,7 +174,7 @@ pub(crate) const OPTION_LINES: *mut i64 =
 pub(crate) const OPTION_COLUMNS: *mut i64 =
     (&raw mut crate::startup::globals_retired::p_columns).cast();
 /// `&reovim_screen_may_intro`
-pub(crate) const MAY_INTRO: *mut bool = &raw mut crate::screen::retired::MAY_INTRO;
+pub(crate) const MAY_INTRO: *mut bool = crate::screen::retired::MAY_INTRO.get();
 /// `&need_diff_redraw`
 pub(crate) const NEED_DIFF_REDRAW: *const bool =
     (&raw const crate::startup::globals_retired::need_diff_redraw).cast();

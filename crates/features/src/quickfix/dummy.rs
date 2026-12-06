@@ -255,7 +255,7 @@ unsafe fn free_all() {
                 .field(reovim_state::typed_refs::tab::NEXT)
                 .cast();
         }
-        garray::reovim_ga_clear((&raw mut retired::qfga).cast());
+        garray::reovim_ga_clear(retired::qfga.get().cast());
     }
 }
 macro_rules! export{($name:ident,$inner:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{

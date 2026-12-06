@@ -117,7 +117,7 @@ pub(crate) fn error_texts() -> *const *const u8 {
 }
 #[inline(always)]
 pub(crate) fn conceal_scratch() -> *mut u8 {
-    (&raw mut retired::conceal_scratch).cast()
+    retired::conceal_scratch.get().cast()
 }
 #[inline(always)]
 pub(crate) fn trailing_error() -> *const u8 {

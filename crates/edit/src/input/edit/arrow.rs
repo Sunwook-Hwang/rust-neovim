@@ -38,12 +38,12 @@ controller!(reovim_start_arrow_with_change,(end:*mut Position,end_change:bool)->
 controller!(reovim_stop_arrow,()->i32,h,{
 let need=crate::input::edit::edit_hf::need_undo().cast_mut();
  if *super::retired::arrow_used(){
-  *((&raw mut crate::startup::globals_retired::Insstart).cast::<crate::value::mbyte::Position>())= *cursor();if (*((&raw mut crate::startup::globals_retired::Insstart).cast::<crate::value::mbyte::Position>())).col>(*(&raw const crate::startup::globals_retired::Insstart_orig).cast::<crate::value::mbyte::Position>()).col&&!*need{*(&raw mut crate::input::edit::retired::update_Insstart_orig).cast::<bool>()=false;}
-  *(&raw mut crate::input::edit::retired::Insstart_textlen).cast::<i32>()=crate::input::edit::retired::reovim_insert_line_width(current_line());
+  *((&raw mut crate::startup::globals_retired::Insstart).cast::<crate::value::mbyte::Position>())= *cursor();if (*((&raw mut crate::startup::globals_retired::Insstart).cast::<crate::value::mbyte::Position>())).col>(*(&raw const crate::startup::globals_retired::Insstart_orig).cast::<crate::value::mbyte::Position>()).col&&!*need{*crate::input::edit::retired::update_Insstart_orig.get().cast::<bool>()=false;}
+  *crate::input::edit::retired::Insstart_textlen.get().cast::<i32>()=crate::input::edit::retired::reovim_insert_line_width(current_line());
   if crate::storage::undo::reovim_undo_save_cursor()==1{*super::retired::arrow_used()=false;*need=false;}
   *(&raw mut crate::startup::globals_retired::ai_col).cast::<i32>()=0;
   if *crate::input::state::state_hf::mode()&0x200!=0{*(&raw mut crate::startup::globals_retired::orig_line_count).cast::<i32>()= *buffer().add(LINE_COUNT_OFFSET).cast::<i32>();*(&raw mut crate::startup::globals_retired::vr_lines_changed).cast::<i32>()=1;}
-  input_buffer::reovim_ResetRedobuff();input_buffer::reovim_AppendToRedobuff(c"1i".as_ptr().cast());*(&raw mut crate::input::edit::retired::new_insert_skip).cast::<i32>()=2;
+  input_buffer::reovim_ResetRedobuff();input_buffer::reovim_AppendToRedobuff(c"1i".as_ptr().cast());*crate::input::edit::retired::new_insert_skip.get().cast::<i32>()=2;
  }else if *need&&crate::storage::undo::reovim_undo_save_cursor()==1{*need=false;}
  open_fold();i32::from(!(*super::retired::arrow_used()||*need))
 });

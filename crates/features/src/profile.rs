@@ -151,7 +151,7 @@ pub unsafe extern "C" fn reovim_profile_function_line_start(cookie: *mut c_void)
                 fp.line_executed = 0;
                 fp.line_start = os_hrtime();
                 fp.line_children = 0;
-                fp.line_wait = reovim_profile_wait_time;
+                fp.line_wait = *reovim_profile_wait_time.get();
             }
         }
     }
@@ -178,7 +178,7 @@ pub unsafe extern "C" fn reovim_profile_function_line_end(cookie: *mut c_void) {
                 fp.line_start = os_hrtime().wrapping_sub(fp.line_start);
                 fp.line_start = fp
                     .line_start
-                    .wrapping_sub(reovim_profile_wait_time.wrapping_sub(fp.line_wait));
+                    .wrapping_sub((*reovim_profile_wait_time.get()).wrapping_sub(fp.line_wait));
                 *fp.line_total.add(index) = (*fp.line_total.add(index)).wrapping_add(fp.line_start);
                 *fp.line_self.add(index) =
                     reovim_profile_self(*fp.line_self.add(index), fp.line_start, fp.line_children);
@@ -303,7 +303,7 @@ pub unsafe extern "C" fn reovim_profile_script_save(time: *mut u64) {
                 (*si).child = os_hrtime();
             }
         }
-        *time = reovim_profile_wait_time;
+        *time = *reovim_profile_wait_time.get();
     }
 }
 /// # Safety
@@ -321,7 +321,7 @@ pub unsafe extern "C" fn reovim_profile_script_restore(time: *const u64) {
                 si.child = os_hrtime().wrapping_sub(si.child);
                 si.child = si
                     .child
-                    .wrapping_sub(reovim_profile_wait_time.wrapping_sub(*time));
+                    .wrapping_sub((*reovim_profile_wait_time.get()).wrapping_sub(*time));
                 si.children = si.children.wrapping_add(si.child);
                 si.line_children = si.line_children.wrapping_add(si.child);
             }
@@ -356,7 +356,7 @@ pub unsafe extern "C" fn reovim_profile_script_line_start() {
                 si.line_executed = 0;
                 si.line_start = os_hrtime();
                 si.line_children = 0;
-                si.line_wait = reovim_profile_wait_time;
+                si.line_wait = *reovim_profile_wait_time.get();
             }
         }
     }
@@ -391,7 +391,7 @@ pub unsafe extern "C" fn reovim_profile_script_line_end() {
                 si.line_start = os_hrtime().wrapping_sub(si.line_start);
                 si.line_start = si
                     .line_start
-                    .wrapping_sub(reovim_profile_wait_time.wrapping_sub(si.line_wait));
+                    .wrapping_sub((*reovim_profile_wait_time.get()).wrapping_sub(si.line_wait));
                 pp.total = pp.total.wrapping_add(si.line_start);
                 pp.own = reovim_profile_self(pp.own, si.line_start, si.line_children);
             }
@@ -434,7 +434,7 @@ pub unsafe extern "C" fn reovim_profile_child_exit(time: *mut u64) {
             fc.profile_child = os_hrtime().wrapping_sub(fc.profile_child);
             fc.profile_child = fc
                 .profile_child
-                .wrapping_sub(reovim_profile_wait_time.wrapping_sub(*time));
+                .wrapping_sub((*reovim_profile_wait_time.get()).wrapping_sub(*time));
             let fp = &mut *fc.function;
             fp.time_children = fp.time_children.wrapping_add(fc.profile_child);
             fp.line_children = fp.line_children.wrapping_add(fc.profile_child);
@@ -509,8 +509,8 @@ pub unsafe extern "C" fn reovim_profile_reset() {
             }
             item = item.add(1);
         }
-        xfree(profile_fname.cast());
-        profile_fname = core::ptr::null_mut();
+        xfree((*profile_fname.get()).cast());
+        *profile_fname.get() = core::ptr::null_mut();
     }
 }
 /// # Safety

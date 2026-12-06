@@ -177,8 +177,8 @@ unsafe fn exact(first: i32, second: i32, meta: bool) -> i32 {
         }
         let key = u16::from_ne_bytes([first as u8, second as u8]);
         let mut result = 0;
-        let users = retired::user_digraphs.data.cast::<Digraph>();
-        for index in 0..retired::user_digraphs.len {
+        let users = (*retired::user_digraphs.get()).data.cast::<Digraph>();
+        for index in 0..(*retired::user_digraphs.get()).len {
             let entry = &*users.add(index as usize);
             if ptr::read_unaligned(ptr::addr_of!(entry.first).cast::<u16>()) == key {
                 result = entry.result;
@@ -219,27 +219,27 @@ unsafe fn lookup(first: i32, second: i32, meta: bool) -> i32 {
 export!(reovim_digraph_get,(first:i32,second:i32,meta:bool)->i32,h,{lookup(first,second,meta)});
 export!(reovim_do_digraph,(character:i32)->i32,h,{
     let mut character = character;
-    if character == -1 { retired::reovim_digraph_backspaced = -1; }
+    if character == -1 { *retired::reovim_digraph_backspaced.get() = -1; }
     else if (*retired::p_dg_ptr()) != 0 {
-        if retired::reovim_digraph_backspaced >= 0 { character = lookup(retired::reovim_digraph_backspaced,character,false); }
-        retired::reovim_digraph_backspaced = -1;
-        if (character == retired::K_BS || character == 8) && retired::reovim_digraph_last_character >= 0 {
-            retired::reovim_digraph_backspaced = retired::reovim_digraph_last_character;
+        if *retired::reovim_digraph_backspaced.get() >= 0 { character = lookup(*retired::reovim_digraph_backspaced.get(),character,false); }
+        *retired::reovim_digraph_backspaced.get() = -1;
+        if (character == retired::K_BS || character == 8) && *retired::reovim_digraph_last_character.get() >= 0 {
+            *retired::reovim_digraph_backspaced.get() = *retired::reovim_digraph_last_character.get();
         }
     }
-    retired::reovim_digraph_last_character = character;
+    *retired::reovim_digraph_last_character.get() = character;
     character
 });
 export!(reovim_get_digraph_for_char,(character:i32)->*mut u8,h,{
     for defaults in [false,true] {
-        let mut entry = if defaults { (&raw const retired::DIGRAPHDEFAULT).cast::<Digraph>() } else { retired::user_digraphs.data.cast::<Digraph>() };
+        let mut entry = if defaults { (&raw const retired::DIGRAPHDEFAULT).cast::<Digraph>() } else { (*retired::user_digraphs.get()).data.cast::<Digraph>() };
         let mut index = 0;
-        while if defaults { (*entry).first != 0 } else { index < retired::user_digraphs.len } {
+        while if defaults { (*entry).first != 0 } else { index < (*retired::user_digraphs.get()).len } {
             if (*entry).result == character {
-                *((&raw mut retired::reovim_digraph_result).cast::<u8>()) = (*entry).first;
-                *((&raw mut retired::reovim_digraph_result).cast::<u8>()).add(1) = (*entry).second;
-                *((&raw mut retired::reovim_digraph_result).cast::<u8>()).add(2) = 0;
-                return (&raw mut retired::reovim_digraph_result).cast::<u8>();
+                *(retired::reovim_digraph_result.get().cast::<u8>()) = (*entry).first;
+                *(retired::reovim_digraph_result.get().cast::<u8>()).add(1) = (*entry).second;
+                *(retired::reovim_digraph_result.get().cast::<u8>()).add(2) = 0;
+                return (retired::reovim_digraph_result.get()).cast::<u8>();
             }
             index += 1;
             entry = entry.add(1);
@@ -271,25 +271,25 @@ export!(reovim_get_digraph,(command_line:bool)->i32,h,{
 });
 unsafe fn register(first: i32, second: i32, result: i32) {
     unsafe {
-        let entries = retired::user_digraphs.data.cast::<Digraph>();
-        for index in 0..retired::user_digraphs.len {
+        let entries = (*retired::user_digraphs.get()).data.cast::<Digraph>();
+        for index in 0..(*retired::user_digraphs.get()).len {
             let entry = entries.add(index as usize);
             if (*entry).first as i32 == first && (*entry).second as i32 == second {
                 (*entry).result = result;
                 return;
             }
         }
-        crate::garray::grow(&raw mut retired::user_digraphs, 1);
-        let entry = retired::user_digraphs
+        crate::garray::grow(retired::user_digraphs.get(), 1);
+        let entry = (*retired::user_digraphs.get())
             .data
             .cast::<Digraph>()
-            .add(retired::user_digraphs.len as usize);
+            .add((*retired::user_digraphs.get()).len as usize);
         *entry = Digraph {
             first: first as u8,
             second: second as u8,
             result,
         };
-        retired::user_digraphs.len += 1;
+        (*retired::user_digraphs.get()).len += 1;
     }
 }
 unsafe fn valid(first: i32, second: i32) -> bool {
@@ -404,9 +404,9 @@ export!(reovim_listdigraphs,(use_headers:bool)->(),h,{
         entry = entry.add(1);
         super::os::reovim_fast_breakcheck();
     }
-    let mut entry = retired::user_digraphs.data.cast::<Digraph>();
+    let mut entry = (*retired::user_digraphs.get()).data.cast::<Digraph>();
     let mut index = 0;
-    while index < retired::user_digraphs.len && !*crate::input::input_hf::interrupted() {
+    while index < (*retired::user_digraphs.get()).len && !*crate::input::input_hf::interrupted() {
         if previous >= 0 && use_headers { header(retired::reovim_digraph_translate(c"Custom".as_ptr().cast::<u8>())); }
         previous = -1;
         print(entry,ptr::null_mut());
@@ -434,7 +434,7 @@ unsafe fn get_list(all: bool, result: *mut Value) {
         crate::value::reovim_tv_list_alloc_ret(
             result,
             size_of::<[Digraph; retired::DEFAULT_COUNT]>() as isize
-                + retired::user_digraphs.len as isize,
+                + (*retired::user_digraphs.get()).len as isize,
         );
         if all {
             let mut entry = (&raw const retired::DIGRAPHDEFAULT).cast::<Digraph>();
@@ -447,9 +447,10 @@ unsafe fn get_list(all: bool, result: *mut Value) {
                 entry = entry.add(1);
             }
         }
-        let mut entry = retired::user_digraphs.data.cast::<Digraph>();
+        let mut entry = (*retired::user_digraphs.get()).data.cast::<Digraph>();
         let mut index = 0;
-        while index < retired::user_digraphs.len && !*crate::input::input_hf::interrupted() {
+        while index < (*retired::user_digraphs.get()).len && !*crate::input::input_hf::interrupted()
+        {
             append_pair(entry, (*result).data.list);
             entry = entry.add(1);
             index += 1;

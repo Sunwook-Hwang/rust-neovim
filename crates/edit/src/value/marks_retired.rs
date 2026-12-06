@@ -3,6 +3,7 @@
 #![allow(non_upper_case_globals, non_snake_case)]
 use super::*;
 use crate::startup::globals_retired as globals;
+use reovim_base::SyncCell;
 
 use crate::ffi::libc_ext::snprintf;
 
@@ -12,8 +13,8 @@ use crate::message::retired::msg::msg_outtrans;
 const IOSIZE: usize = 1025;
 pub(crate) const MAXPATHL: usize = 4096;
 
-static mut reovim_mark_did_title: bool = false;
-static mut reovim_position_mark: Mark = Mark {
+static reovim_mark_did_title: SyncCell<bool> = SyncCell::new(false);
+static reovim_position_mark: SyncCell<Mark> = SyncCell::new(Mark {
     position: Position {
         line: 0,
         col: 0,
@@ -26,8 +27,8 @@ static mut reovim_position_mark: Mark = Mark {
         skipcol: 0,
     },
     additional: ptr::null_mut(),
-};
-static mut reovim_move_mark: Mark = Mark {
+});
+static reovim_move_mark: SyncCell<Mark> = SyncCell::new(Mark {
     position: Position {
         line: 0,
         col: 0,
@@ -40,7 +41,7 @@ static mut reovim_move_mark: Mark = Mark {
         skipcol: 0,
     },
     additional: ptr::null_mut(),
-};
+});
 
 pub(super) unsafe extern "C" fn reovim_mark_tag_clear(t: *mut c_void) {
     unsafe { crate::upcalls_features::reovim_upcall_feat_tag_tagstack_clear_entry(t.cast()) }
@@ -247,11 +248,11 @@ pub mod host_retired {
     }
     #[inline(always)]
     pub fn scratch_mark() -> *mut Mark {
-        &raw mut reovim_position_mark
+        reovim_position_mark.get()
     }
     #[inline(always)]
     pub fn move_copy() -> *mut Mark {
-        &raw mut reovim_move_mark
+        reovim_move_mark.get()
     }
     #[inline(always)]
     pub fn global_busy() -> *const i32 {
@@ -291,6 +292,6 @@ pub mod host_retired {
     }
     #[inline(always)]
     pub fn did_title() -> *mut bool {
-        &raw mut reovim_mark_did_title
+        reovim_mark_did_title.get()
     }
 }

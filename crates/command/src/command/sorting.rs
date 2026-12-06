@@ -16,6 +16,7 @@ use crate::{
     },
 };
 use core::{mem, ptr};
+use reovim_base::SyncCell;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -45,23 +46,23 @@ pub struct SortRecord {
 
 const IDS: [i32; 8] = [1, 2, 4, 128, 1, 0, 1, 5];
 
-static mut SORTBUF1: *mut u8 = ptr::null_mut();
-static mut SORTBUF2: *mut u8 = ptr::null_mut();
-static mut SORT_NR: bool = false;
-static mut SORT_RX: bool = false;
-static mut SORT_FLT: bool = false;
-static mut SORT_ABORT: bool = false;
+static SORTBUF1: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
+static SORTBUF2: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
+static SORT_NR: SyncCell<bool> = SyncCell::new(false);
+static SORT_RX: SyncCell<bool> = SyncCell::new(false);
+static SORT_FLT: SyncCell<bool> = SyncCell::new(false);
+static SORT_ABORT: SyncCell<bool> = SyncCell::new(false);
 
 use super::ex_cmds_retired::{fast_breakcheck, last_search_pat, mark_adjust, strtod, vim_regfree};
 
 unsafe fn reset() {
     unsafe {
-        SORT_ABORT = false;
-        sort_lc = false;
-        sort_ic = false;
-        SORT_NR = false;
-        SORT_RX = false;
-        SORT_FLT = false;
+        *SORT_ABORT.get() = false;
+        *sort_lc.get() = false;
+        *sort_ic.get() = false;
+        *SORT_NR.get() = false;
+        *SORT_RX.get() = false;
+        *SORT_FLT.get() = false;
     }
 }
 
@@ -83,7 +84,7 @@ unsafe fn bounds(line: *mut u8, len: i32, m: *mut Match) -> (i32, i32) {
         let mut end = len;
         if !pattern(m).is_null() {
             if crate::regex::reovim_vim_regexec_string(m, line, 0, false) {
-                if SORT_RX {
+                if *SORT_RX.get() {
                     start = (*m).start[0].offset_from(line) as i32;
                     end = (*m).end[0].offset_from(line) as i32;
                 } else {
@@ -128,14 +129,14 @@ pub(crate) unsafe extern "C-unwind" fn reovim_sort_records_compare(
     unsafe {
         let left = *a;
         let right = *b;
-        if SORT_ABORT {
+        if *SORT_ABORT.get() {
             return 0;
         }
         fast_breakcheck();
         if *super::ex_cmds_retired::printing_native::interrupted() {
-            SORT_ABORT = true;
+            *SORT_ABORT.get() = true;
         }
-        let result = if SORT_NR {
+        let result = if *SORT_NR.get() {
             let left = left.key.number;
             let right = right.key.number;
             if left.present != right.present {
@@ -147,7 +148,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_sort_records_compare(
             } else {
                 -1
             }
-        } else if SORT_FLT {
+        } else if *SORT_FLT.get() {
             let left = left.key.float;
             let right = right.key.float;
             if left == right {
@@ -163,18 +164,18 @@ pub(crate) unsafe extern "C-unwind" fn reovim_sort_records_compare(
             let line = crate::storage::memline::reovim_ml_get(left.line);
             ptr::copy_nonoverlapping(
                 line.add(l.start as usize),
-                SORTBUF1,
+                *SORTBUF1.get(),
                 (l.end - l.start + 1) as usize,
             );
-            *SORTBUF1.add((l.end - l.start) as usize) = 0;
+            *(*SORTBUF1.get()).add((l.end - l.start) as usize) = 0;
             let line = crate::storage::memline::reovim_ml_get(right.line);
             ptr::copy_nonoverlapping(
                 line.add(r.start as usize),
-                SORTBUF2,
+                *SORTBUF2.get(),
                 (r.end - r.start + 1) as usize,
             );
-            *SORTBUF2.add((r.end - r.start) as usize) = 0;
-            comparison(SORTBUF1, SORTBUF2)
+            *(*SORTBUF2.get()).add((r.end - r.start) as usize) = 0;
+            comparison(*SORTBUF1.get(), *SORTBUF2.get())
         };
         if result == 0 {
             left.line - right.line
@@ -194,8 +195,8 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_sort(e: *mut Exarg) {
         {
             return;
         }
-        SORTBUF1 = ptr::null_mut();
-        SORTBUF2 = ptr::null_mut();
+        *SORTBUF1.get() = ptr::null_mut();
+        *SORTBUF2.get() = ptr::null_mut();
         let mut storage = mem::MaybeUninit::<Match>::uninit();
         let regexp = storage.as_mut_ptr();
         pattern_slot(regexp).write(ptr::null_mut());
@@ -211,15 +212,15 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_sort(e: *mut Exarg) {
             while *arg != 0 {
                 match *arg {
                     b' ' | b'\t' => {}
-                    b'i' => sort_ic = true,
-                    b'l' => sort_lc = true,
-                    b'r' => SORT_RX = true,
+                    b'i' => *sort_ic.get() = true,
+                    b'l' => *sort_lc.get() = true,
+                    b'r' => *SORT_RX.get() = true,
                     b'n' => {
-                        SORT_NR = true;
+                        *SORT_NR.get() = true;
                         formats += 1;
                     }
                     b'f' => {
-                        SORT_FLT = true;
+                        *SORT_FLT.get() = true;
                         formats += 1;
                     }
                     b'b' => {
@@ -283,7 +284,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_sort(e: *mut Exarg) {
                 sort_error(2, ptr::null());
                 break 'sort;
             }
-            SORT_NR |= numeric_format != 0;
+            *SORT_NR.get() |= numeric_format != 0;
             let mut line = (*e).line1;
             while line <= (*e).line2 {
                 let mut text = crate::storage::memline::reovim_ml_get(line);
@@ -291,12 +292,12 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_sort(e: *mut Exarg) {
                 maximum = maximum.max(len);
                 let (start, end) = bounds(text, len, regexp);
                 let record = records.add((line - (*e).line1) as usize);
-                if SORT_NR || SORT_FLT {
+                if *SORT_NR.get() || *SORT_FLT.get() {
                     let terminator = text.add(end as usize);
                     let saved = *terminator;
                     *terminator = 0;
                     let begin = text.add(start as usize);
-                    if SORT_NR {
+                    if *SORT_NR.get() {
                         text = if numeric_format & IDS[2] != 0 {
                             reovim_text_skiptohex(begin)
                         } else if numeric_format & IDS[0] != 0 {
@@ -352,8 +353,8 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_sort(e: *mut Exarg) {
                 }
                 line += 1;
             }
-            SORTBUF1 = reovim_xmalloc(maximum as usize + 1).cast::<u8>();
-            SORTBUF2 = reovim_xmalloc(maximum as usize + 1).cast::<u8>();
+            *SORTBUF1.get() = reovim_xmalloc(maximum as usize + 1).cast::<u8>();
+            *SORTBUF2.get() = reovim_xmalloc(maximum as usize + 1).cast::<u8>();
             unsafe extern "C" fn sort_records_qsort_cmp(
                 a: *const core::ffi::c_void,
                 b: *const core::ffi::c_void,
@@ -369,7 +370,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_sort(e: *mut Exarg) {
                 size_of::<SortRecord>(),
                 sort_records_qsort_cmp,
             );
-            if SORT_ABORT {
+            if *SORT_ABORT.get() {
                 break 'sort;
             }
             let mut old_bytes = 0isize;
@@ -384,12 +385,16 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_sort(e: *mut Exarg) {
                 let text = crate::storage::memline::reovim_ml_get(source);
                 let bytes = (crate::storage::memline::reovim_ml_length(source) + 1) as isize;
                 old_bytes = old_bytes.wrapping_add(bytes);
-                if !unique || i == 0 || comparison(text, SORTBUF1) != 0 {
-                    ptr::copy_nonoverlapping(text, SORTBUF1, string_len(text) + 1);
+                if !unique || i == 0 || comparison(text, *SORTBUF1.get()) != 0 {
+                    ptr::copy_nonoverlapping(text, *SORTBUF1.get(), string_len(text) + 1);
                     let target = line;
                     line += 1;
-                    if crate::storage::memline::reovim_ml_append_current(target, SORTBUF1, 0, 0)
-                        == 0
+                    if crate::storage::memline::reovim_ml_append_current(
+                        target,
+                        *SORTBUF1.get(),
+                        0,
+                        0,
+                    ) == 0
                     {
                         break;
                     }
@@ -441,8 +446,8 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_sort(e: *mut Exarg) {
             crate::command::ex_docmd_retired::beginline(IDS[7]);
         }
         reovim_xfree(records.cast());
-        reovim_xfree(SORTBUF1.cast());
-        reovim_xfree(SORTBUF2.cast());
+        reovim_xfree((*SORTBUF1.get()).cast());
+        reovim_xfree((*SORTBUF2.get()).cast());
         vim_regfree(pattern(regexp));
         if *super::ex_cmds_retired::printing_native::interrupted() {
             sort_error(3, ptr::null());
@@ -465,7 +470,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_uniq(e: *mut Exarg) {
         {
             return;
         }
-        SORTBUF1 = ptr::null_mut();
+        *SORTBUF1.get() = ptr::null_mut();
         let mut storage = mem::MaybeUninit::<Match>::uninit();
         let regexp = storage.as_mut_ptr();
         pattern_slot(regexp).write(ptr::null_mut());
@@ -475,9 +480,9 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_uniq(e: *mut Exarg) {
             while *arg != 0 {
                 match *arg {
                     b' ' | b'\t' => {}
-                    b'i' => sort_ic = true,
-                    b'l' => sort_lc = true,
-                    b'r' => SORT_RX = true,
+                    b'i' => *sort_ic.get() = true,
+                    b'l' => *sort_lc.get() = true,
+                    b'r' => *SORT_RX.get() = true,
                     b'u' => {
                         if !duplicates {
                             unique = true;
@@ -533,7 +538,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_uniq(e: *mut Exarg) {
                     break 'uniq;
                 }
             }
-            SORTBUF1 = reovim_xmalloc(maximum as usize + 1).cast::<u8>();
+            *SORTBUF1.get() = reovim_xmalloc(maximum as usize + 1).cast::<u8>();
             let mut continuing = false;
             let mut next_unmatched = false;
             let mut done = (*e).line1 - 1;
@@ -548,7 +553,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_uniq(e: *mut Exarg) {
                     saved = *text.add(end as usize);
                     *text.add(end as usize) = 0;
                 }
-                let mut equal = i > 0 && comparison(text.add(start as usize), SORTBUF1) == 0;
+                let mut equal = i > 0 && comparison(text.add(start as usize), *SORTBUF1.get()) == 0;
                 let mut remove = 0;
                 if next_unmatched {
                     equal = false;
@@ -560,7 +565,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_uniq(e: *mut Exarg) {
                     } else {
                         ptr::copy_nonoverlapping(
                             text.add(start as usize),
-                            SORTBUF1,
+                            *SORTBUF1.get(),
                             string_len(text.add(start as usize)) + 1,
                         );
                     }
@@ -579,7 +584,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_uniq(e: *mut Exarg) {
                         continuing = false;
                         ptr::copy_nonoverlapping(
                             text.add(start as usize),
-                            SORTBUF1,
+                            *SORTBUF1.get(),
                             string_len(text.add(start as usize)) + 1,
                         );
                     }
@@ -594,7 +599,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_uniq(e: *mut Exarg) {
                         continuing = false;
                         ptr::copy_nonoverlapping(
                             text.add(start as usize),
-                            SORTBUF1,
+                            *SORTBUF1.get(),
                             string_len(text.add(start as usize)) + 1,
                         );
                     }
@@ -636,7 +641,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_uniq(e: *mut Exarg) {
             (*cursor()).line = (*e).line1;
             crate::command::ex_docmd_retired::beginline(IDS[7]);
         }
-        reovim_xfree(SORTBUF1.cast());
+        reovim_xfree((*SORTBUF1.get()).cast());
         vim_regfree(pattern(regexp));
         if *super::ex_cmds_retired::printing_native::interrupted() {
             sort_error(3, ptr::null());

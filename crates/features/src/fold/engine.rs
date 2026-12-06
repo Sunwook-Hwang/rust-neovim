@@ -383,8 +383,8 @@ unsafe fn recurse(
                 (*info).line = (*info).saved_line;
                 let next_line = (*info).line + 1;
                 while !*interrupted {
-                    retired::prev_lnum = (*info).line;
-                    retired::prev_lnum_lvl = (*info).level;
+                    *retired::prev_lnum.get() = (*info).line;
+                    *retired::prev_lnum_lvl.get() = (*info).level;
                     (*info).line += 1;
                     if (*info).line > line_count {
                         break;
@@ -395,7 +395,7 @@ unsafe fn recurse(
                         break;
                     }
                 }
-                retired::prev_lnum = 0;
+                *retired::prev_lnum.get() = 0;
                 if (*info).line > line_count {
                     break;
                 }
@@ -468,7 +468,7 @@ unsafe fn recurse(
 #[allow(clippy::while_immutable_condition)]
 unsafe fn update(window: *mut c_void, mut top: i32, mut bottom: i32) {
     unsafe {
-        if retired::invalid_top != 0 {
+        if *retired::invalid_top.get() != 0 {
             return;
         }
         let buffer = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
@@ -515,8 +515,8 @@ unsafe fn update(window: *mut c_void, mut top: i32, mut bottom: i32) {
             end: 21,
             previous_end: 21,
         };
-        retired::invalid_top = top;
-        retired::invalid_bot = bottom;
+        *retired::invalid_top.get() = top;
+        *retired::invalid_bot.get() = bottom;
         let getter;
         if method(window, 2, b'r') {
             getter = Getter::Marker;
@@ -626,8 +626,8 @@ unsafe fn update(window: *mut c_void, mut top: i32, mut bottom: i32) {
                 }
             }
             if info.level > 0 {
-                retired::invalid_top = info.line;
-                retired::invalid_bot = end;
+                *retired::invalid_top.get() = info.line;
+                *retired::invalid_bot.get() = end;
                 end = recurse(
                     reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
                         .field(reovim_state::typed_refs::win::FOLDS)
@@ -671,7 +671,7 @@ unsafe fn update(window: *mut c_void, mut top: i32, mut bottom: i32) {
         if end != bottom {
             retired::redraw_win_range_later(window, top, end);
         }
-        retired::invalid_top = 0;
+        *retired::invalid_top.get() = 0;
     }
 }
 macro_rules! engine_export {($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$_h:ident,$body:block)=>{

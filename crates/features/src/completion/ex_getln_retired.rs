@@ -31,6 +31,7 @@ use crate::{
     value::{Callback, Value, mbyte::Position},
 };
 use core::{ffi::c_void, ptr};
+use reovim_base::SyncCell;
 
 use crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline as do_cmdline;
 use crate::upcalls_l4_eval::reovim_upcall_l4e_x_set_vim_var_char as set_vim_var_char;
@@ -72,21 +73,22 @@ struct VimState {
 }
 
 // File-scope statics of retired `ex_getln.c`.
-pub(super) static mut LAST_PROMPT_ID: u32 = 0;
-pub(super) static mut CCLINE: CmdlineStorage = CmdlineStorage([0; CMDLINE_INFO_SIZE]);
-static mut NEW_CMDPOS: i32 = 0;
-static mut CMDLINE_BLOCK: ApiArray = ApiArray {
+pub(super) static LAST_PROMPT_ID: SyncCell<u32> = SyncCell::new(0);
+pub(super) static CCLINE: SyncCell<CmdlineStorage> =
+    SyncCell::new(CmdlineStorage([0; CMDLINE_INFO_SIZE]));
+static NEW_CMDPOS: SyncCell<i32> = SyncCell::new(0);
+static CMDLINE_BLOCK: SyncCell<ApiArray> = SyncCell::new(ApiArray {
     size: 0,
     capacity: 0,
     items: ptr::null_mut(),
-};
-static mut GETLN_INTERRUPTED_HIGHLIGHT: bool = false;
-static mut CEDIT_KEY: i32 = -1;
-pub(super) static mut CMDPREVIEW_BUFNR: i32 = 0;
-pub(super) static mut CMDPREVIEW_NS: i32 = 0;
-static mut COLOR_PREVIOUS_PROMPT: u32 = u32::MAX;
-static mut COLOR_PREVIOUS_ERRORS: i32 = 0;
-static mut CMDLINE_LEVEL: i32 = 0;
+});
+static GETLN_INTERRUPTED_HIGHLIGHT: SyncCell<bool> = SyncCell::new(false);
+static CEDIT_KEY: SyncCell<i32> = SyncCell::new(-1);
+pub(super) static CMDPREVIEW_BUFNR: SyncCell<i32> = SyncCell::new(0);
+pub(super) static CMDPREVIEW_NS: SyncCell<i32> = SyncCell::new(0);
+static COLOR_PREVIOUS_PROMPT: SyncCell<u32> = SyncCell::new(u32::MAX);
+static COLOR_PREVIOUS_ERRORS: SyncCell<i32> = SyncCell::new(0);
+static CMDLINE_LEVEL: SyncCell<i32> = SyncCell::new(0);
 
 // Layout tables verified against Neovim C structs.
 static SEARCH_INCSTATE_FIELDS: [usize; 10] = [0, 12, 108, 56, 112, 109, 84, 96, 28, 24];
@@ -496,13 +498,13 @@ pub unsafe extern "C" fn f_wildtrigger(argvars: *mut Value, rettv: *mut Value, f
 /// # Safety
 /// Returns the static `CmdlineInfo` storage.
 pub unsafe extern "C" fn c_reovim_cmdline_current() -> *mut c_void {
-    (&raw mut CCLINE).cast()
+    CCLINE.get().cast()
 }
 
 /// # Safety
 /// Returns the static `new_cmdpos` slot.
 pub unsafe extern "C" fn c_reovim_cmdline_new_position() -> *mut i32 {
-    &raw mut NEW_CMDPOS
+    NEW_CMDPOS.get()
 }
 
 /// # Safety
@@ -519,7 +521,7 @@ pub unsafe extern "C" fn c_reovim_cmdline_special_ui(character: i32, shift: bool
 /// # Safety
 /// Returns the static `cedit_key` slot.
 pub unsafe extern "C" fn c_reovim_cmdline_edit_key() -> *mut i32 {
-    &raw mut CEDIT_KEY
+    CEDIT_KEY.get()
 }
 
 /// # Safety
@@ -585,7 +587,7 @@ pub unsafe extern "C" fn c_reovim_preview_undo_fields() -> *const usize {
 /// # Safety
 /// Returns the static `cmdpreview_bufnr` slot.
 pub unsafe extern "C" fn c_reovim_cmdpreview_buffer_number() -> *mut i32 {
-    &raw mut CMDPREVIEW_BUFNR
+    CMDPREVIEW_BUFNR.get()
 }
 
 /// # Safety
@@ -597,7 +599,7 @@ pub unsafe extern "C" fn c_reovim_cmdpreview_state_layout() -> *const usize {
 /// # Safety
 /// Returns the current `cmdpreview_ns` value.
 pub unsafe extern "C" fn c_reovim_cmdpreview_namespace() -> i32 {
-    unsafe { CMDPREVIEW_NS }
+    unsafe { *CMDPREVIEW_NS.get() }
 }
 
 /// # Safety
@@ -609,37 +611,37 @@ pub unsafe extern "C" fn c_reovim_cmdpreview_dispatch_layout() -> *const usize {
 /// # Safety
 /// Returns the static `cmdpreview_ns` slot.
 pub unsafe extern "C" fn c_reovim_cmdpreview_namespace_slot() -> *mut i32 {
-    &raw mut CMDPREVIEW_NS
+    CMDPREVIEW_NS.get()
 }
 
 /// # Safety
 /// Returns the static `last_prompt_id` slot.
 pub unsafe extern "C" fn c_reovim_cmdline_prompt_sequence() -> *mut u32 {
-    &raw mut LAST_PROMPT_ID
+    LAST_PROMPT_ID.get()
 }
 
 /// # Safety
 /// Returns the static `cmdline_block` array slot.
 pub unsafe extern "C" fn c_reovim_cmdline_block() -> *mut ApiArray {
-    &raw mut CMDLINE_BLOCK
+    CMDLINE_BLOCK.get()
 }
 
 /// # Safety
 /// Returns the static previous-prompt slot for cmdline coloring.
 pub unsafe extern "C" fn c_reovim_cmdline_color_previous_prompt() -> *mut u32 {
-    &raw mut COLOR_PREVIOUS_PROMPT
+    COLOR_PREVIOUS_PROMPT.get()
 }
 
 /// # Safety
 /// Returns the static previous-errors slot for cmdline coloring.
 pub unsafe extern "C" fn c_reovim_cmdline_color_previous_errors() -> *mut i32 {
-    &raw mut COLOR_PREVIOUS_ERRORS
+    COLOR_PREVIOUS_ERRORS.get()
 }
 
 /// # Safety
 /// Returns the static `getln_interrupted_highlight` flag slot.
 pub unsafe extern "C" fn c_reovim_cmdline_color_interrupted() -> *mut bool {
-    &raw mut GETLN_INTERRUPTED_HIGHLIGHT
+    GETLN_INTERRUPTED_HIGHLIGHT.get()
 }
 
 /// # Safety
@@ -685,7 +687,7 @@ pub unsafe extern "C" fn c_reovim_cmdline_leave_pre(key: i32, kind: i32) {
 /// # Safety
 /// Returns the static `cmdline_level` slot.
 pub unsafe extern "C" fn c_reovim_cmdline_level() -> *mut i32 {
-    &raw mut CMDLINE_LEVEL
+    CMDLINE_LEVEL.get()
 }
 
 /// # Safety

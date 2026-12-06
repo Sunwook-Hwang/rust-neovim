@@ -38,6 +38,7 @@ use core::{
     mem::{MaybeUninit, size_of},
     ptr,
 };
+use reovim_base::SyncCell;
 
 #[inline]
 pub unsafe fn internal_error(where_: *const u8) {
@@ -111,30 +112,33 @@ const K_EXTMARK_NO_UNDO: i32 = 2;
 const _: () = assert!(size_of::<crate::options::OptionValue>() == 24);
 
 // File-scope state owned by the retired `quickfix.c`.
-pub(super) static mut ql_info_actual: MaybeUninit<Stack> = MaybeUninit::zeroed();
-pub(super) static mut ql_info: *mut Stack = ptr::null_mut();
-pub(super) static mut last_qf_id: u32 = 0;
-pub(super) static mut quickfix_busy: i32 = 0;
-pub(super) static mut qf_delq_head: *mut Delete = ptr::null_mut();
-pub(super) static mut fmt_start: *mut Format = ptr::null_mut();
-pub(super) static mut qf_last_bufname: *mut u8 = ptr::null_mut();
-pub(super) static mut qf_last_bufref: MaybeUninit<buffer::Reference> = MaybeUninit::zeroed();
-pub(super) static mut reovim_qf_format_cache: *mut Format = ptr::null_mut();
-pub(super) static mut reovim_qf_last_format: *mut u8 = ptr::null_mut();
-pub(super) static mut reovim_qf_buffer_error_seen: bool = false;
-pub(super) static mut qftf_cb: MaybeUninit<Callback> = MaybeUninit::zeroed();
-pub(super) static mut qfga: MaybeUninit<GArray> = MaybeUninit::zeroed();
-pub(super) static mut reovim_qf_render_initialized: bool = false;
-pub(super) static mut reovim_qf_render_recursive: bool = false;
-pub(super) static mut reovim_qf_render_short: [u8; 3] = [0; 3];
-pub(super) static mut reovim_qf_render_number: [u8; 20] = [0; 20];
-pub(super) static mut reovim_qf_command_recursive: i32 = 0;
-pub(super) static mut reovim_qf_command_title_buffer: [u8; IOSIZE] = [0; IOSIZE];
-pub(super) static mut qfFile_hl_id: i32 = 0;
-pub(super) static mut qfSep_hl_id: i32 = 0;
-pub(super) static mut qfLine_hl_id: i32 = 0;
-pub(super) static mut reovim_qf_make_start: i32 = -1;
-pub(super) static mut reovim_qf_make_offset: i32 = 0;
+pub(super) static ql_info_actual: SyncCell<MaybeUninit<Stack>> =
+    SyncCell::new(MaybeUninit::zeroed());
+pub(super) static ql_info: SyncCell<*mut Stack> = SyncCell::new(ptr::null_mut());
+pub(super) static last_qf_id: SyncCell<u32> = SyncCell::new(0);
+pub(super) static quickfix_busy: SyncCell<i32> = SyncCell::new(0);
+pub(super) static qf_delq_head: SyncCell<*mut Delete> = SyncCell::new(ptr::null_mut());
+pub(super) static fmt_start: SyncCell<*mut Format> = SyncCell::new(ptr::null_mut());
+pub(super) static qf_last_bufname: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
+pub(super) static qf_last_bufref: SyncCell<MaybeUninit<buffer::Reference>> =
+    SyncCell::new(MaybeUninit::zeroed());
+pub(super) static reovim_qf_format_cache: SyncCell<*mut Format> = SyncCell::new(ptr::null_mut());
+pub(super) static reovim_qf_last_format: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
+pub(super) static reovim_qf_buffer_error_seen: SyncCell<bool> = SyncCell::new(false);
+pub(super) static qftf_cb: SyncCell<MaybeUninit<Callback>> = SyncCell::new(MaybeUninit::zeroed());
+pub(super) static qfga: SyncCell<MaybeUninit<GArray>> = SyncCell::new(MaybeUninit::zeroed());
+pub(super) static reovim_qf_render_initialized: SyncCell<bool> = SyncCell::new(false);
+pub(super) static reovim_qf_render_recursive: SyncCell<bool> = SyncCell::new(false);
+pub(super) static reovim_qf_render_short: SyncCell<[u8; 3]> = SyncCell::new([0; 3]);
+pub(super) static reovim_qf_render_number: SyncCell<[u8; 20]> = SyncCell::new([0; 20]);
+pub(super) static reovim_qf_command_recursive: SyncCell<i32> = SyncCell::new(0);
+pub(super) static reovim_qf_command_title_buffer: SyncCell<[u8; IOSIZE]> =
+    SyncCell::new([0; IOSIZE]);
+pub(super) static qfFile_hl_id: SyncCell<i32> = SyncCell::new(0);
+pub(super) static qfSep_hl_id: SyncCell<i32> = SyncCell::new(0);
+pub(super) static qfLine_hl_id: SyncCell<i32> = SyncCell::new(0);
+pub(super) static reovim_qf_make_start: SyncCell<i32> = SyncCell::new(-1);
+pub(super) static reovim_qf_make_offset: SyncCell<i32> = SyncCell::new(0);
 
 // Static callback shims matching the retired `quickfix.c` helpers.
 pub(super) unsafe fn reovim_qf_input_errno() -> *mut i32 {

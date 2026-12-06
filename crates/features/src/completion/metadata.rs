@@ -78,7 +78,7 @@ unsafe fn copy_number(arena: *mut c_void, value: i64) -> ApiString {
 pub unsafe fn reovim_commands_array(buffer: *mut c_void, arena: *mut c_void) -> ApiDict {
     unsafe {
         let array: *mut crate::garray::GArray = if buffer.is_null() {
-            &raw mut retired::ucmds
+            retired::ucmds.get()
         } else {
             reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
                 .field(reovim_state::typed_refs::buf::USER_COMMANDS)
@@ -275,7 +275,7 @@ pub unsafe fn commands_count(buffer: *mut c_void) -> usize {
     // SAFETY: Caller passes null or a valid `buf_T*` on the main thread.
     unsafe {
         let array: *mut crate::garray::GArray = if buffer.is_null() {
-            &raw mut retired::ucmds
+            retired::ucmds.get()
         } else {
             reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
                 .field(reovim_state::typed_refs::buf::USER_COMMANDS)
@@ -291,7 +291,7 @@ pub unsafe fn for_each_command(buffer: *mut c_void, mut f: impl FnMut(&CommandVi
     // SAFETY: Caller passes null or a valid `buf_T*` on the main thread.
     unsafe {
         let array: *mut crate::garray::GArray = if buffer.is_null() {
-            &raw mut retired::ucmds
+            retired::ucmds.get()
         } else {
             reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
                 .field(reovim_state::typed_refs::buf::USER_COMMANDS)

@@ -12,6 +12,7 @@ use crate::{
     value::{Value, control::reovim_value_number},
 };
 use core::{ffi::c_void, ptr};
+use reovim_base::SyncCell;
 
 #[repr(C)]
 pub(super) struct Highlights {
@@ -33,7 +34,7 @@ struct Cache {
 
 // Neovim evaluates these builtins on the editor thread. Access fields only
 // between calls into the editor, since a callback can invoke the builtin again.
-static mut CACHE: Cache = Cache {
+static CACHE: SyncCell<Cache> = SyncCell::new(Cache {
     line: 0,
     tick: 0,
     buffer: 0,
@@ -41,7 +42,7 @@ static mut CACHE: Cache = Cache {
     start: 0,
     end: 0,
     id: 0,
-};
+});
 
 unsafe fn tick(buf: *mut c_void) -> i64 {
     unsafe {
@@ -73,7 +74,7 @@ pub(super) unsafe fn reovim_f_diff_hl_id(
         let cached = *tabs.flags & (0x8000 | 0x10000) == 0;
         let line = crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_get_lnum(args).max(0);
         let mut result: DiffLine = core::mem::zeroed();
-        let c = &raw mut CACHE;
+        let c = CACHE.get();
         if !cached
             || line != (*c).line
             || tick(*crate::value::window::host::current_buf()) != (*c).tick

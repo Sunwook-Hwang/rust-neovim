@@ -367,12 +367,16 @@ pub unsafe extern "C" fn reovim_do_autocmd_textyankpost(
     reg: *mut YankRegister,
 ) {
     unsafe {
-        if *(&raw mut crate::input::register::retired::reovim_yank_recursive).cast::<bool>()
+        if *crate::input::register::retired::reovim_yank_recursive
+            .get()
+            .cast::<bool>()
             || !has_event()
         {
             return;
         }
-        *(&raw mut crate::input::register::retired::reovim_yank_recursive).cast::<bool>() = true;
+        *crate::input::register::retired::reovim_yank_recursive
+            .get()
+            .cast::<bool>() = true;
         let mut saved = MaybeUninit::<value::expression::evaluator::parser::SavedEvent>::uninit();
         let dict = value::expression::evaluator::parser::reovim_get_v_event(saved.as_mut_ptr());
         let list = value::reovim_tv_list_alloc((*reg).count as isize);
@@ -403,7 +407,9 @@ pub unsafe extern "C" fn reovim_do_autocmd_textyankpost(
         autocommands();
         *(&raw mut crate::startup::globals_retired::textlock).cast::<i32>() -= 1;
         value::expression::evaluator::parser::reovim_restore_v_event(dict, saved.as_mut_ptr());
-        *(&raw mut crate::input::register::retired::reovim_yank_recursive).cast::<bool>() = false;
+        *crate::input::register::retired::reovim_yank_recursive
+            .get()
+            .cast::<bool>() = false;
     }
 }
 

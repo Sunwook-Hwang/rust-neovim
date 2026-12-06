@@ -101,10 +101,10 @@ pub(crate) unsafe fn reovim_show_menus(path: *mut u8, modes: i32) -> i32 {
                 return 0;
             }
         }
-        retired::menus_locked += 1;
+        *retired::menus_locked.get() += 1;
         retired::reovim_menu_native_display_title();
         reovim_show_menus_recursive(menu, modes, 0);
-        retired::menus_locked -= 1;
+        *retired::menus_locked.get() -= 1;
         1
     }
 }

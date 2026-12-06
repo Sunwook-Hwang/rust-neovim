@@ -10,6 +10,7 @@ use crate::{
     value::Value,
 };
 use core::ffi::c_char;
+use reovim_base::SyncCell;
 
 use crate::message::emsg;
 pub(super) use crate::storage::change::retired::changed_lines;
@@ -49,23 +50,23 @@ pub(super) use crate::value::mbyte::retired::{mb_adjust_cursor, utfc_ptr2len};
 
 // File-scope state of the retired C file.
 /// Set when redrawing is needed.
-pub(super) static mut fold_changed: bool = false;
+pub(super) static fold_changed: SyncCell<bool> = SyncCell::new(false);
 /// Lines between `invalid_top` and `invalid_bot` have an undefined fold level while the
 /// folds of the window being updated are rebuilt.
-pub(super) static mut invalid_top: i32 = 0;
-pub(super) static mut invalid_bot: i32 = 0;
+pub(super) static invalid_top: SyncCell<i32> = SyncCell::new(0);
+pub(super) static invalid_bot: SyncCell<i32> = SyncCell::new(0);
 /// Line whose fold level is cached in `prev_lnum_lvl`; zero when none is.
-pub(super) static mut prev_lnum: i32 = 0;
-pub(super) static mut prev_lnum_lvl: i32 = -1;
-pub(super) static mut foldstartmarkerlen: usize = 0;
-pub(super) static mut foldendmarker: *mut u8 = ptr::null_mut();
-pub(super) static mut foldendmarkerlen: usize = 0;
-pub(super) static mut reovim_fold_text_state: TextState = TextState {
+pub(super) static prev_lnum: SyncCell<i32> = SyncCell::new(0);
+pub(super) static prev_lnum_lvl: SyncCell<i32> = SyncCell::new(-1);
+pub(super) static foldstartmarkerlen: SyncCell<usize> = SyncCell::new(0);
+pub(super) static foldendmarker: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
+pub(super) static foldendmarkerlen: SyncCell<usize> = SyncCell::new(0);
+pub(super) static reovim_fold_text_state: SyncCell<TextState> = SyncCell::new(TextState {
     error: false,
     window: ptr::null_mut(),
     line: 0,
     entered: false,
-};
+});
 
 /// `kExtmarkUndo` (extmark_defs.h).
 pub(super) const EXTMARK_UNDO: i32 = 1;

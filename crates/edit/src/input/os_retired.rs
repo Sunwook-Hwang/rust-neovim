@@ -15,6 +15,7 @@ use super::{
 };
 use crate::event::multiqueue::Event;
 use core::{ffi::c_void, ptr};
+use reovim_base::SyncCell;
 
 const READ_BUFFER_SIZE: usize = 0xfff;
 const MAX_KEY_CODE_LEN: usize = 6;
@@ -58,28 +59,29 @@ const _: () = assert!(core::mem::size_of::<ReadStreamStorage>() == 464);
 const _: () = assert!(core::mem::align_of::<ReadStreamStorage>() == 8);
 const _: () = assert!(core::mem::offset_of!(ReadStreamStorage, closed) == 0);
 
-pub(super) static mut READ_STREAM: ReadStreamStorage = ReadStreamStorage {
+pub(super) static READ_STREAM: SyncCell<ReadStreamStorage> = SyncCell::new(ReadStreamStorage {
     closed: true,
     rest: [0; 463],
-};
-pub(super) static mut INPUT_BUFFER: [u8; INPUT_BUFFER_SIZE] = [0; INPUT_BUFFER_SIZE];
-pub(super) static mut INPUT_READ_POS: *mut u8 = (&raw mut INPUT_BUFFER).cast();
-pub(super) static mut INPUT_WRITE_POS: *mut u8 = (&raw mut INPUT_BUFFER).cast();
-pub(super) static mut INPUT_EOF: bool = false;
-pub(super) static mut BLOCKING: bool = false;
-pub(super) static mut CURSORHOLD_TIME: i32 = 0;
-pub(super) static mut CURSORHOLD_TB_CHANGE_CNT: i32 = 0;
-pub(super) static mut MOUSE_CLICKS: MouseClicks = MouseClicks {
+});
+pub(super) static INPUT_BUFFER: SyncCell<[u8; INPUT_BUFFER_SIZE]> =
+    SyncCell::new([0; INPUT_BUFFER_SIZE]);
+pub(super) static INPUT_READ_POS: SyncCell<*mut u8> = SyncCell::new(INPUT_BUFFER.get().cast());
+pub(super) static INPUT_WRITE_POS: SyncCell<*mut u8> = SyncCell::new(INPUT_BUFFER.get().cast());
+pub(super) static INPUT_EOF: SyncCell<bool> = SyncCell::new(false);
+pub(super) static BLOCKING: SyncCell<bool> = SyncCell::new(false);
+pub(super) static CURSORHOLD_TIME: SyncCell<i32> = SyncCell::new(0);
+pub(super) static CURSORHOLD_TB_CHANGE_CNT: SyncCell<i32> = SyncCell::new(0);
+pub(super) static MOUSE_CLICKS: SyncCell<MouseClicks> = SyncCell::new(MouseClicks {
     count: 0,
     code: 0,
     grid: 0,
     column: 0,
     row: 0,
     time: 0,
-};
-pub(super) static mut EVENT_INDEX: i32 = 0;
+});
+pub(super) static EVENT_INDEX: SyncCell<i32> = SyncCell::new(0);
 
-pub static mut reovim_breakcheck_count: i32 = 0;
+pub static reovim_breakcheck_count: SyncCell<i32> = SyncCell::new(0);
 
 pub(super) use crate::event::lifecycle::leave::getout;
 

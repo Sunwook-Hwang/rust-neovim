@@ -244,7 +244,7 @@ unsafe fn set_index(w: *mut c_void, i: i32) {
 }
 pub(crate) unsafe fn reovim_tag_stack_set(w: *mut c_void, d: *const Dict, action: i32) -> i32 {
     unsafe {
-        if super::retired::tfu_in_use {
+        if *super::retired::tfu_in_use.get() {
             error(0);
             return 0;
         }

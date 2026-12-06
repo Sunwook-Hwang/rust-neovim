@@ -17,7 +17,7 @@ pub struct GridCtl;
 impl GridCtl {
     #[inline(always)]
     pub(crate) fn size(&self) -> *mut usize {
-        &raw mut crate::grid::retired::linebuf_size
+        crate::grid::retired::linebuf_size.get()
     }
     #[inline(always)]
     pub(crate) fn chars(&self) -> *mut *mut u32 {
@@ -37,43 +37,43 @@ impl GridCtl {
     }
     #[inline(always)]
     pub(crate) fn grid(&self) -> *mut *mut Grid {
-        &raw mut crate::grid::retired::grid_line_grid
+        crate::grid::retired::grid_line_grid.get()
     }
     #[inline(always)]
     pub(crate) fn row(&self) -> *mut i32 {
-        &raw mut crate::grid::retired::grid_line_row
+        crate::grid::retired::grid_line_row.get()
     }
     #[inline(always)]
     pub(crate) fn col(&self) -> *mut i32 {
-        &raw mut crate::grid::retired::grid_line_coloff
+        crate::grid::retired::grid_line_coloff.get()
     }
     #[inline(always)]
     pub(crate) fn max(&self) -> *mut i32 {
-        &raw mut crate::grid::retired::grid_line_maxcol
+        crate::grid::retired::grid_line_maxcol.get()
     }
     #[inline(always)]
     pub(crate) fn first(&self) -> *mut i32 {
-        &raw mut crate::grid::retired::grid_line_first
+        crate::grid::retired::grid_line_first.get()
     }
     #[inline(always)]
     pub(crate) fn last(&self) -> *mut i32 {
-        &raw mut crate::grid::retired::grid_line_last
+        crate::grid::retired::grid_line_last.get()
     }
     #[inline(always)]
     pub(crate) fn clear(&self) -> *mut i32 {
-        &raw mut crate::grid::retired::grid_line_clear_to
+        crate::grid::retired::grid_line_clear_to.get()
     }
     #[inline(always)]
     pub(crate) fn bg(&self) -> *mut i32 {
-        &raw mut crate::grid::retired::grid_line_bg_attr
+        crate::grid::retired::grid_line_bg_attr.get()
     }
     #[inline(always)]
     pub(crate) fn clear_attr(&self) -> *mut i32 {
-        &raw mut crate::grid::retired::grid_line_clear_attr
+        crate::grid::retired::grid_line_clear_attr.get()
     }
     #[inline(always)]
     pub(crate) fn flags(&self) -> *mut i32 {
-        &raw mut crate::grid::retired::grid_line_flags
+        crate::grid::retired::grid_line_flags.get()
     }
     #[inline(always)]
     pub(crate) fn full_screen(&self) -> *const bool {
@@ -101,7 +101,7 @@ impl GridCtl {
     }
     #[inline(always)]
     pub(crate) fn last_handle(&self) -> *mut i32 {
-        &raw mut crate::grid::retired::reovim_grid_last_handle
+        crate::grid::retired::reovim_grid_last_handle.get()
     }
     #[inline(always)]
     pub(crate) fn resizing(&self) -> *const bool {

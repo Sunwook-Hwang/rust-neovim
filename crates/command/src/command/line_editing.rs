@@ -243,7 +243,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_append(e: *mut Exarg) {
             *ai = i32::from(*ai == 0);
         }
         if (*e).cmdidx != IDS[5] && *field::<i32>(*super::ranges::buffer(), 6) != 0 && line > 0 {
-            append_indent = get_indent_lnum(line);
+            *append_indent.get() = get_indent_lnum(line);
         }
         if (*e).cmdidx != IDS[6] {
             line -= 1;
@@ -259,9 +259,9 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_append(e: *mut Exarg) {
             *normal_native::scroll() = 1;
             (*(&raw mut crate::startup::globals_retired::need_wait_return).cast::<bool>()) = false;
             if *field::<i32>(*super::ranges::buffer(), 6) != 0 {
-                if append_indent >= 0 {
-                    indent = append_indent;
-                    append_indent = -1;
+                if *append_indent.get() >= 0 {
+                    indent = *append_indent.get();
+                    *append_indent.get() = -1;
                 } else if line > 0 {
                     indent = get_indent_lnum(line);
                 }

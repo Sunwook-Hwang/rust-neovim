@@ -505,7 +505,7 @@ pub(crate) mod rh_hf {
     }
     #[inline(always)]
     pub(crate) fn previous_normal_key() -> *mut i32 {
-        &raw mut super::buffer::retired::reovim_reader_previous_normal_key
+        super::buffer::retired::reovim_reader_previous_normal_key.get()
     }
     #[inline(always)]
     pub(crate) fn pending_exmode() -> *const bool {

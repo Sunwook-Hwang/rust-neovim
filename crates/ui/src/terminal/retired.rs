@@ -22,6 +22,7 @@ use core::{
     mem::{MaybeUninit, offset_of, size_of},
     ptr,
 };
+use reovim_base::SyncCell;
 use std::sync::OnceLock;
 
 const TEXTBUF_SIZE: usize = 0x1fff;
@@ -143,9 +144,9 @@ unsafe extern "C-unwind" fn getcmdkeycmd_wrap(
     unsafe { super::getcmdkeycmd(c, cookie, indent, do_concat) }
 }
 
-static mut INVALIDATED_TERMINALS: MaybeUninit<Set> = MaybeUninit::zeroed();
-static mut REFRESH_TIMER: [u64; 32] = [0; 32];
-static mut REFRESH_PENDING: bool = false;
+static INVALIDATED_TERMINALS: SyncCell<MaybeUninit<Set>> = SyncCell::new(MaybeUninit::zeroed());
+static REFRESH_TIMER: SyncCell<[u64; 32]> = SyncCell::new([0; 32]);
+static REFRESH_PENDING: SyncCell<bool> = SyncCell::new(false);
 
 unsafe extern "C" fn run_command_key() {
     unsafe {
@@ -278,7 +279,7 @@ pub(super) fn cells() -> &'static Cells {
             opt,
             lines: crate::value::window::BUF_LINES,
             pause: offset_of!(TermData, opts) + offset_of!(TerminalOptions, read_pause_cb),
-            invalid_set: (&raw mut INVALIDATED_TERMINALS).cast(),
+            invalid_set: INVALIDATED_TERMINALS.get().cast(),
             insert: set_put_ptr,
             invalidate: refresh::reovim_terminal_invalidate_terminal,
             max_scrollback: SB_MAX,
@@ -317,7 +318,7 @@ pub(super) fn properties() -> &'static Properties {
 
 pub(super) fn refresh_host() -> &'static Refresh {
     REFRESH.get_or_init(|| unsafe {
-        let timer_ptr: Terminal = (&raw mut REFRESH_TIMER).cast();
+        let timer_ptr: Terminal = REFRESH_TIMER.get().cast();
         Refresh {
             row: offset_of!(TermData, cursor) + offset_of!(TermCursor, row),
             col: offset_of!(TermData, cursor) + offset_of!(TermCursor, col),
@@ -347,9 +348,10 @@ pub(super) fn refresh_host() -> &'static Refresh {
             timer: timer_ptr,
             timer_events: timer_ptr.byte_add(event_runtime::TIME_EVENTS).cast(),
             main_loop: MAIN_LOOP.cast(),
-            waiting: &raw mut REFRESH_PENDING,
-            dirty: (&raw mut INVALIDATED_TERMINALS).cast(),
-            shape_entry: (&raw mut shape_table)
+            waiting: REFRESH_PENDING.get(),
+            dirty: INVALIDATED_TERMINALS.get().cast(),
+            shape_entry: shape_table
+                .get()
                 .cast::<crate::cursor::shape::Entry>()
                 .add(SHAPE_IDX_TERM),
             block: SHAPE_BLOCK,
@@ -391,10 +393,11 @@ pub(super) fn owner() -> &'static Owner {
             cursor: crate::value::window::host::win_cursor(),
             scb: crate::value::window::WIN_SCROLLBIND,
             crb: crate::value::window::WIN_CURSORBIND,
-            shape: (&raw mut shape_table)
+            shape: shape_table
+                .get()
                 .cast::<crate::cursor::shape::Entry>()
                 .add(SHAPE_IDX_TERM),
-            dirty: (&raw mut INVALIDATED_TERMINALS).cast(),
+            dirty: INVALIDATED_TERMINALS.get().cast(),
             kind: POINTER_KIND,
             opt_idx: K_OPT_BUFTYPE,
             local: OPT_LOCAL,

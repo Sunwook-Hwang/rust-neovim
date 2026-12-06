@@ -19,11 +19,11 @@ fn mouse_dragging_ptr() -> *const i32 {
 }
 #[inline]
 fn cursorbind_previous_window_ptr() -> *mut *mut c_void {
-    &raw mut super::retired::reovim_cursorbind_previous_window
+    super::retired::reovim_cursorbind_previous_window.get()
 }
 #[inline]
 fn cursorbind_previous_position_ptr() -> *mut Position {
-    &raw mut super::retired::reovim_cursorbind_previous_position
+    super::retired::reovim_cursorbind_previous_position.get()
 }
 #[inline]
 fn visual_select_ptr() -> *mut bool {

@@ -188,7 +188,7 @@ unsafe fn set(w: *mut c_void, args: *mut Value, ret: *mut Value) {
             command_error(2, ptr::null());
             return;
         }
-        if retired::reovim_qf_command_recursive != 0 {
+        if *retired::reovim_qf_command_recursive.get() != 0 {
             command_error(3, ptr::null());
             return;
         }
@@ -230,7 +230,7 @@ unsafe fn set(w: *mut c_void, args: *mut Value, ret: *mut Value) {
                 c":setloclist()".as_ptr().cast()
             };
         }
-        retired::reovim_qf_command_recursive += 1;
+        *retired::reovim_qf_command_recursive.get() += 1;
         if lifecycle::reovim_qf_set_errors(
             w,
             (*args).data.list,
@@ -241,7 +241,7 @@ unsafe fn set(w: *mut c_void, args: *mut Value, ret: *mut Value) {
         {
             (*ret).data.number = 0;
         }
-        retired::reovim_qf_command_recursive -= 1;
+        *retired::reovim_qf_command_recursive.get() -= 1;
     }
 }
 unsafe fn get_location(args: *mut Value, ret: *mut Value) {
@@ -280,7 +280,7 @@ unsafe fn option(_args: *mut c_void) -> *const u8 {
     unsafe {
         if crate::options::reovim_option_set_callback_func(
             *retired::p_qftf_ptr(),
-            (&raw mut retired::qftf_cb).cast(),
+            retired::qftf_cb.get().cast(),
         ) == 0
         {
             c"E474: Invalid argument".as_ptr().cast()
@@ -322,7 +322,7 @@ unsafe fn initialize(
 }
 unsafe fn title(cmd: *const u8) -> *mut u8 {
     unsafe {
-        let buf = (&raw mut retired::reovim_qf_command_title_buffer).cast::<u8>();
+        let buf = retired::reovim_qf_command_title_buffer.get().cast::<u8>();
         let n = retired::IOSIZE;
         if n != 0 {
             *buf = b':';

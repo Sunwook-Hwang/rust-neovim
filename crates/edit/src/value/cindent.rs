@@ -114,8 +114,8 @@ unsafe fn ind_find_start_cors(is_raw: *mut i32) -> *mut Position {
         if !comment_pos.is_null() {
             // Need to make a copy of the static pos in findmatchlimit(),
             // calling find_start_rawstring() may change it.
-            retired::reovim_cindent_comment_pos = *comment_pos;
-            comment_pos = (&raw mut retired::reovim_cindent_comment_pos);
+            *retired::reovim_cindent_comment_pos.get() = *comment_pos;
+            comment_pos = retired::reovim_cindent_comment_pos.get();
         }
         let rs_pos = find_start_rawstring(
             reovim_state::typed_refs::BufferRef::from_raw_unchecked(*retired::curbuf())
@@ -384,7 +384,7 @@ pub unsafe extern "C-unwind" fn reovim_cin_islinecomment(p: *const u8) -> i32 {
 /// Check previous lines for a "//" line comment, skipping over blank lines.
 unsafe fn find_line_comment() -> *mut Position {
     unsafe {
-        let pos = (&raw mut retired::reovim_cindent_line_pos);
+        let pos = retired::reovim_cindent_line_pos.get();
         *pos = *cursor();
         loop {
             (*pos).line -= 1;
@@ -1633,8 +1633,8 @@ unsafe fn find_start_brace() -> *mut Position {
             if trypos.is_null() {
                 break;
             }
-            retired::reovim_cindent_brace_pos = *trypos; // copy pos_T, next findmatch will change it
-            trypos = (&raw mut retired::reovim_cindent_brace_pos);
+            *retired::reovim_cindent_brace_pos.get() = *trypos; // copy pos_T, next findmatch will change it
+            trypos = retired::reovim_cindent_brace_pos.get();
             *cursor() = *trypos;
             let mut pos = ptr::null_mut();
             // ignore the { if it's in a // or / *  * / comment
@@ -1677,8 +1677,8 @@ unsafe fn find_match_char(c: i8, ind_maxparen: i32) -> *mut Position {
                     }
                     trypos = ptr::null_mut();
                 } else {
-                    retired::reovim_cindent_match_pos = *trypos; // copy trypos, findmatch will change it
-                    trypos = (&raw mut retired::reovim_cindent_match_pos);
+                    *retired::reovim_cindent_match_pos.get() = *trypos; // copy trypos, findmatch will change it
+                    trypos = retired::reovim_cindent_match_pos.get();
                     *cursor() = *trypos;
                     let trypos_wk = ind_find_start_cors(ptr::null_mut()); // XXX
                     if !trypos_wk.is_null() {

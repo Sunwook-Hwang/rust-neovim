@@ -395,12 +395,12 @@ unsafe fn fill_fold(
 pub(crate) unsafe fn reovim_get_extra_buf(size: usize) -> *mut u8 {
     unsafe {
         let size = size.max(64);
-        if retired::extra_buf_size < size {
-            crate::allocation::reovim_xfree(retired::extra_buf.cast());
-            retired::extra_buf = crate::allocation::reovim_xmalloc(size).cast();
-            retired::extra_buf_size = size;
+        if *retired::extra_buf_size.get() < size {
+            crate::allocation::reovim_xfree((*retired::extra_buf.get()).cast());
+            *retired::extra_buf.get() = crate::allocation::reovim_xmalloc(size).cast();
+            *retired::extra_buf_size.get() = size;
         }
-        retired::extra_buf
+        *retired::extra_buf.get()
     }
 }
 pub(crate) unsafe fn reovim_advance_color_col(line: *mut LineVars, column: i32) {
@@ -415,7 +415,7 @@ pub(crate) unsafe fn reovim_margin_columns_win(win: *mut c_void, left: *mut i32,
             .read(reovim_state::typed_refs::win::VIEW_WIDTH)
             - offset;
         let width2 = width1 + column_offset2(win);
-        let cache = &raw mut retired::MARGIN_CACHE;
+        let cache = retired::MARGIN_CACHE.get();
         let column = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
             .read(reovim_state::typed_refs::win::VIRTUAL_COLUMN);
         if (*cache).virtual_column == column
@@ -1763,7 +1763,7 @@ pub unsafe extern "C" fn reovim_render_layout_linevars(out: *mut usize, capacity
 
 pub(crate) unsafe fn reovim_drawline_free_all_mem() {
     unsafe {
-        crate::allocation::reovim_xfree(retired::extra_buf.cast());
+        crate::allocation::reovim_xfree((*retired::extra_buf.get()).cast());
     }
 }
 

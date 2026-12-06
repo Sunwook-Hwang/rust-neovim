@@ -128,8 +128,8 @@ pub(crate) unsafe fn reovim_tag_full_filename(tag: *mut Pointers, frame: *mut c_
 }
 pub(crate) unsafe fn reovim_tag_free_match() {
     unsafe {
-        crate::regex::free(super::retired::tagmatchname.cast());
-        super::retired::tagmatchname = ptr::null_mut();
+        crate::regex::free((*super::retired::tagmatchname.get()).cast());
+        *super::retired::tagmatchname.get() = ptr::null_mut();
     }
 }
 pub(crate) unsafe fn reovim_tag_free_name(name: *mut NameState) {
@@ -137,6 +137,6 @@ pub(crate) unsafe fn reovim_tag_free_name(name: *mut NameState) {
         crate::regex::free((*name).tags.cast());
         super::retired::vim_findfile_cleanup((*name).context);
         (*name).context = ptr::null_mut();
-        crate::garray::reovim_ga_clear_strings(&raw mut super::retired::tag_fnames);
+        crate::garray::reovim_ga_clear_strings(super::retired::tag_fnames.get());
     }
 }

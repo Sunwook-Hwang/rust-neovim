@@ -11,6 +11,7 @@ use super::{
 };
 use crate::value::mbyte::Position;
 use core::ffi::{c_long, c_void};
+use reovim_base::SyncCell;
 
 pub(super) use crate::allocation::{xfree, xstrdup};
 pub(super) use crate::cursor::retired::{
@@ -149,7 +150,7 @@ pub(super) fn current_sctx() -> *mut u8 {
 }
 // File-scope state of the retired C file.
 /// auto_format() added an extra space under the cursor.
-pub(super) static mut did_add_space: bool = false;
+pub(super) static did_add_space: SyncCell<bool> = SyncCell::new(false);
 
 /// `FORWARD` (vim_defs.h).
 pub(super) const FORWARD: i32 = 1;

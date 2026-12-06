@@ -18,6 +18,7 @@ use core::{
     mem::{self, MaybeUninit},
     ptr,
 };
+use reovim_base::SyncCell;
 #[repr(C)]
 pub struct ExecOptions {
     pub output: bool,
@@ -253,7 +254,7 @@ fn format_eval_error(expr: &[u8], out: &mut [u8; EVAL_ERROR_BUF_LEN]) -> usize {
 
 unsafe fn eval(expr: String, a: *mut Arena, e: *mut Error) -> Object {
     unsafe {
-        reset(&raw mut EVAL_DEPTH);
+        reset(EVAL_DEPTH.get());
         let mut value: Value = mem::zeroed();
         let mut s = mem::zeroed();
         begin(&mut s);
@@ -284,7 +285,7 @@ unsafe fn eval(expr: String, a: *mut Arena, e: *mut Error) -> Object {
             converter::vim_to_object(&mut value, a, false)
         };
         clear(&mut value);
-        EVAL_DEPTH -= 1;
+        *EVAL_DEPTH.get() -= 1;
         result
     }
 }
@@ -305,7 +306,7 @@ pub unsafe fn call_function_typvals(
     e: *mut Error,
 ) {
     unsafe {
-        reset(&raw mut CALL_DEPTH);
+        reset(CALL_DEPTH.get());
         *out = mem::zeroed();
         let mut execution = evaluator::FuncExec::evaluated();
         let line = cursor_line();
@@ -323,7 +324,7 @@ pub unsafe fn call_function_typvals(
             &mut execution,
         );
         end(&s, e);
-        CALL_DEPTH -= 1;
+        *CALL_DEPTH.get() -= 1;
     }
 }
 
@@ -749,8 +750,8 @@ export!(reovim_api_vimscript_parse,parse,(expr:String,flags:String,highlight:boo
 use crate::viml::expressions::retired::{
     ccs_tab, east_node_type_tab, eltkn_cmp_type_tab, expr_asgn_type_tab,
 };
-static mut EVAL_DEPTH: i32 = 0;
-static mut CALL_DEPTH: i32 = 0;
+static EVAL_DEPTH: SyncCell<i32> = SyncCell::new(0);
+static CALL_DEPTH: SyncCell<i32> = SyncCell::new(0);
 unsafe extern "C-unwind" fn source_text(source: *mut u8, name: *mut u8) {
     unsafe {
         crate::runtime::reovim_do_source_str(source, name);

@@ -19,7 +19,7 @@ pub(crate) fn ids() -> *const i32 {
 }
 #[inline(always)]
 pub(crate) fn dollar() -> *mut u8 {
-    (&raw mut super::ex_docmd_retired::dollar_command).cast()
+    super::ex_docmd_retired::dollar_command.get().cast()
 }
 #[inline(always)]
 pub(crate) fn byte_lengths() -> *const u8 {

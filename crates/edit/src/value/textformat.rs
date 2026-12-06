@@ -807,7 +807,7 @@ unsafe fn auto_format(trailblank: bool, prev_line: bool) {
                 *plinep.add(len as usize + 1) = 0;
                 retired::reovim_textformat_replace_line((*cursor()).line, plinep);
                 // remove the space later
-                retired::did_add_space = true;
+                *retired::did_add_space.get() = true;
             } else {
                 // may remove added space
                 check_auto_format(false);
@@ -824,14 +824,14 @@ export!(reovim_auto_format,auto_format,(trailblank:bool,prev_line:bool) -> ());
 /// position.
 unsafe fn check_auto_format(end_insert: bool) {
     unsafe {
-        if !retired::did_add_space {
+        if !*retired::did_add_space.get() {
             return;
         }
 
         let cc = retired::gchar_cursor();
         if !whitechar(cc) {
             // Somehow the space was removed already.
-            retired::did_add_space = false;
+            *retired::did_add_space.get() = false;
         } else {
             let mut c = i32::from(b' ');
             if !end_insert {
@@ -842,7 +842,7 @@ unsafe fn check_auto_format(end_insert: bool) {
             if c != 0 {
                 // The space is no longer at the end of the line, delete it.
                 retired::reovim_textformat_del_char();
-                retired::did_add_space = false;
+                *retired::did_add_space.get() = false;
             }
         }
     }
