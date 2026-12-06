@@ -1096,7 +1096,10 @@ unsafe fn no_write_message_buf(buffer: *mut c_void) {
     unsafe {
         let running = !load::<*mut c_void>(buffer, crate::value::window::BUF_TERMINAL).is_null()
             && super::host::job_running(load::<i64>(buffer, super::BUFFER_CHANNEL) as u64);
-        super::host::modified_buffer_error(running, load(buffer, crate::value::window::BUF_NUMBER));
+        super::host::modified_buffer_error(
+            running,
+            Some(load(buffer, crate::value::window::BUF_NUMBER)),
+        );
     }
 }
 export!(reovim_no_write_message_buf,no_write_message_buf,(buffer:*mut c_void)->());
@@ -3829,7 +3832,10 @@ unsafe fn do_buffer_ext(action: i32,
                 }
             }
             if crate::value::window::eval_retired::reovim_window_buffer_changed(*super::host::current_buf()) {
-                crate::storage::buffer::reovim_buffer_current_no_write();
+                let cur = *super::host::current_buf();
+                let running = !load::<*mut c_void>(cur, crate::value::window::BUF_TERMINAL).is_null()
+                    && super::host::job_running(load::<i64>(cur, super::BUFFER_CHANNEL) as u64);
+                super::host::modified_buffer_error(running, None);
                 return 0;
             }
         }

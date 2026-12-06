@@ -648,7 +648,7 @@ pub mod host_fns {
         }
     }
     #[inline]
-    pub(crate) unsafe fn modified_buffer_error(running: bool, number: i32) {
+    pub(crate) unsafe fn modified_buffer_error(running: bool, number: Option<i32>) {
         // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
         unsafe {
             if running {
@@ -657,12 +657,18 @@ pub mod host_fns {
                         .as_ptr()
                         .cast(),
                 );
-            } else {
+            } else if let Some(number) = number {
                 emit_fmt_msg(
                     &format!(
                         "E89: No write since last change for buffer {number} (add ! to override)"
                     ),
                     true,
+                );
+            } else {
+                crate::message::emsg(
+                    c"E37: No write since last change (add ! to override)"
+                        .as_ptr()
+                        .cast(),
                 );
             }
         }
