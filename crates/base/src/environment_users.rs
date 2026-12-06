@@ -1,6 +1,5 @@
 //! Account lookup, enumeration and cached username completion.
 use crate::allocation::xstrdup;
-use crate::garray::{GArray, ga_append_via_ptr, ga_init};
 use core::{
     ffi::{CStr, c_void},
     ptr,
@@ -274,26 +273,6 @@ fn match_user_prefix(prefix: &[u8]) -> i32 {
 }
 
 /// # Safety
-/// Retains Neovim's `os_get_usernames` C entry point contract.
-#[allow(dead_code)]
-pub unsafe extern "C" fn entry_os_get_usernames(users: *mut GArray) -> i32 {
-    if users.is_null() {
-        return 0;
-    }
-    let collected = collect_usernames();
-    // SAFETY: Caller supplies a valid writable `GArray` to initialize and populate with `xstrdup` entries.
-    unsafe {
-        ga_init(users, size_of::<*mut u8>() as i32, 20);
-        for entry in collected {
-            let dup = xstrdup(entry.as_ptr().cast());
-            let slot = ga_append_via_ptr(users, size_of::<*mut u8>());
-            slot.cast::<*mut u8>().write(dup);
-        }
-    }
-    1
-}
-
-/// # Safety
 /// Retains Neovim's `os_get_username` C entry point contract.
 pub unsafe extern "C" fn entry_os_get_username(s: *mut u8, len: usize) -> i32 {
     // SAFETY: Caller upholds `os_get_username` C contract for writable `s[..len]`.
@@ -310,14 +289,6 @@ pub unsafe extern "C" fn entry_os_get_uname(uid: UvUid, s: *mut u8, len: usize) 
     // SAFETY: Caller upholds `os_get_uname` C contract for writable `s[..len]`.
     let out = unsafe { core::slice::from_raw_parts_mut(s, len) };
     format_uname(u32::from(uid), out)
-}
-
-/// # Safety
-/// Retains Neovim's `os_get_userdir` C entry point contract.
-#[allow(dead_code)]
-pub unsafe extern "C" fn entry_os_get_userdir(name: *const u8) -> *mut u8 {
-    // SAFETY: Caller upholds `os_get_userdir` C contract.
-    unsafe { reovim_os_get_userdir(name) }
 }
 
 /// # Safety

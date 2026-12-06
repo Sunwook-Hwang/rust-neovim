@@ -175,19 +175,3 @@ pub unsafe extern "C" fn reovim_base64_decode(
         destination
     }
 }
-
-/// # Safety
-/// Retains Neovim's `base64_encode` C entry point contract.
-pub unsafe extern "C" fn entry_base64_encode(source: *const u8, length: usize) -> *mut u8 {
-    unsafe { reovim_base64_encode(source, length) }
-}
-
-/// # Safety
-/// Retains Neovim's `base64_decode` C entry point contract.
-pub unsafe extern "C" fn entry_base64_decode(
-    source: *const u8,
-    length: usize,
-    output_length: *mut usize,
-) -> *mut u8 {
-    unsafe { reovim_base64_decode(source, length, output_length) }
-}

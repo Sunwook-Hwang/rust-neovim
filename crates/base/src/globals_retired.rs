@@ -2273,7 +2273,7 @@ pub unsafe fn regex_compile_options_key() -> (i32, bool) {
             && core::ffi::CStr::from_ptr(cpo_ptr.cast())
                 .to_bytes()
                 .contains(&b'l');
-        let re_engine = *(&raw const p_re).cast::<i64>() as i32;
+        let re_engine = *p_re.get().cast::<i64>() as i32;
         (re_engine, cpo_l)
     }
 }

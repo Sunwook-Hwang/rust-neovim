@@ -26,61 +26,10 @@ fn host() -> *const HashHost {
 }
 
 /// # Safety
-/// Retains Neovim's `hash_init` C entry point contract.
-#[allow(dead_code)]
-pub unsafe extern "C" fn entry_hash_init(table: *mut HashTable) {
-    unsafe { hashtab::reovim_hash_init(table) }
-}
-
-/// # Safety
 /// Retains Neovim's `hash_clear` C entry point contract.
 #[allow(dead_code)]
 pub unsafe extern "C" fn entry_hash_clear(table: *mut HashTable) {
     unsafe { hashtab::reovim_hash_clear(table, host()) }
-}
-
-/// # Safety
-/// Retains Neovim's `hash_clear_all` C entry point contract.
-#[allow(dead_code)]
-pub unsafe extern "C" fn entry_hash_clear_all(table: *mut HashTable, offset: u32) {
-    unsafe { hashtab::reovim_hash_clear_all(table, offset, host()) }
-}
-
-/// # Safety
-/// Retains Neovim's `hash_find` C entry point contract.
-#[allow(dead_code)]
-pub unsafe extern "C" fn entry_hash_find(table: *const HashTable, key: *const u8) -> *mut HashItem {
-    unsafe { hashtab::reovim_hash_find((*table).array, (*table).mask, key, removed()) }
-}
-
-/// # Safety
-/// Retains Neovim's `hash_find_len` C entry point contract.
-#[allow(dead_code)]
-pub unsafe extern "C" fn entry_hash_find_len(
-    table: *const HashTable,
-    key: *const u8,
-    len: usize,
-) -> *mut HashItem {
-    unsafe { hashtab::reovim_hash_find_len((*table).array, (*table).mask, key, len, removed()) }
-}
-
-/// # Safety
-/// Retains Neovim's `hash_lookup` C entry point contract.
-#[allow(dead_code)]
-pub unsafe extern "C" fn entry_hash_lookup(
-    table: *const HashTable,
-    key: *const u8,
-    len: usize,
-    hash: usize,
-) -> *mut HashItem {
-    unsafe { hashtab::reovim_hash_lookup((*table).array, (*table).mask, key, len, hash, removed()) }
-}
-
-/// # Safety
-/// Retains Neovim's `hash_debug_results` C entry point contract.
-#[allow(dead_code)]
-pub unsafe extern "C" fn entry_hash_debug_results() {
-    unsafe { hashtab::reovim_hash_debug_results(host()) }
 }
 
 /// # Safety
@@ -91,18 +40,6 @@ pub unsafe extern "C" fn entry_hash_add(table: *mut HashTable, key: *mut u8) -> 
 }
 
 /// # Safety
-/// Retains Neovim's `hash_add_item` C entry point contract.
-#[allow(dead_code)]
-pub unsafe extern "C" fn entry_hash_add_item(
-    table: *mut HashTable,
-    item: *mut HashItem,
-    key: *mut u8,
-    hash: usize,
-) {
-    unsafe { hashtab::reovim_hash_add_item_full(table, item, key, hash, host()) }
-}
-
-/// # Safety
 /// Retains Neovim's `hash_remove` C entry point contract.
 #[allow(dead_code)]
 pub unsafe extern "C" fn entry_hash_remove(table: *mut HashTable, item: *mut HashItem) {
@@ -110,31 +47,10 @@ pub unsafe extern "C" fn entry_hash_remove(table: *mut HashTable, item: *mut Has
 }
 
 /// # Safety
-/// Retains Neovim's `hash_lock` C entry point contract.
-#[allow(dead_code)]
-pub unsafe extern "C" fn entry_hash_lock(table: *mut HashTable) {
-    unsafe { hashtab::reovim_hash_lock(table) }
-}
-
-/// # Safety
 /// Retains Neovim's `hash_unlock` C entry point contract.
 #[allow(dead_code)]
 pub unsafe extern "C" fn entry_hash_unlock(table: *mut HashTable) {
     unsafe { hashtab::reovim_hash_unlock_full(table, host()) }
-}
-
-/// # Safety
-/// Retains Neovim's `hash_hash` C entry point contract.
-#[allow(dead_code)]
-pub unsafe extern "C" fn entry_hash_hash(key: *const u8) -> usize {
-    unsafe { crate::hash::reovim_hash_hash(key) }
-}
-
-/// # Safety
-/// Retains Neovim's `hash_hash_len` C entry point contract.
-#[allow(dead_code)]
-pub unsafe extern "C" fn entry_hash_hash_len(key: *const u8, len: usize) -> usize {
-    unsafe { crate::hash::reovim_hash_hash_len(key, len) }
 }
 
 /// Retains Neovim's `_hash_key_removed` C entry point (used by the unit tests' FFI).

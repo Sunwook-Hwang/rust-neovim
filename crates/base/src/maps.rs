@@ -1,5 +1,4 @@
 //! Native map layouts with probing, ownership and rehashing performed in Rust.
-use crate::foundations::garray_retired::reovim_array_host;
 use crate::{decoration::ApiString, garray::ArrayHost};
 use core::{
     ffi::{CStr, c_void},
@@ -703,20 +702,6 @@ pub unsafe extern "C" fn reovim_hash_map_bytes(
     // SAFETY: caller guarantees `bytes` has `size` readable bytes.
     hash_bytes_slice(unsafe { core::slice::from_raw_parts(bytes, size) })
 }
-/// # Safety
-/// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe extern "C" fn reovim_map_equal_bytes(
-    left: *const u8,
-    right: *const u8,
-    size: usize,
-    _host: *const ArrayHost,
-) -> bool {
-    if size == 0 {
-        return true;
-    }
-    // SAFETY: caller guarantees `left` and `right` each have `size` readable bytes.
-    unsafe { core::slice::from_raw_parts(left, size) == core::slice::from_raw_parts(right, size) }
-}
 unsafe fn reovim_mh_find_bucket_glyph(
     set: *mut Set,
     key: ApiString,
@@ -774,26 +759,6 @@ unsafe fn reovim_mh_find_bucket_glyph(
             site = index;
         }
         site
-    }
-}
-/// # Safety
-/// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe extern "C" fn reovim_mh_get_glyph(
-    set: *mut Set,
-    key: ApiString,
-    host: *const ArrayHost,
-) -> u32 {
-    unsafe {
-        let h = &*host;
-        if (*set).hash.buckets == 0 {
-            return TOMBSTONE;
-        }
-        let index = reovim_mh_find_bucket_glyph(set, key, false, h);
-        if index == TOMBSTONE {
-            TOMBSTONE
-        } else {
-            *(*set).hash.hash.add(index as usize) - 1
-        }
     }
 }
 unsafe fn reovim_mh_rehash_glyph(set: *mut Set, host: *const ArrayHost) {
@@ -1011,36 +976,4 @@ pub unsafe extern "C" fn reovim_mh_get_u32(set: *const Set, key: u32) -> u32 {
             get_u32(set, key)
         }
     }
-}
-
-/// # Safety
-/// Retains Neovim's `mh_find_bucket_glyph` C entry point contract.
-pub unsafe extern "C" fn entry_mh_find_bucket_glyph(
-    set: *mut Set,
-    key: ApiString,
-    put: bool,
-) -> u32 {
-    unsafe { reovim_mh_find_bucket_glyph(set, key, put, &raw const reovim_array_host) }
-}
-
-/// # Safety
-/// Retains Neovim's `mh_get_glyph` C entry point contract.
-pub unsafe extern "C" fn entry_mh_get_glyph(set: *mut Set, key: ApiString) -> u32 {
-    unsafe { reovim_mh_get_glyph(set, key, &raw const reovim_array_host) }
-}
-
-/// # Safety
-/// Retains Neovim's `mh_rehash_glyph` C entry point contract.
-pub unsafe extern "C" fn entry_mh_rehash_glyph(set: *mut Set) {
-    unsafe { reovim_mh_rehash_glyph(set, &raw const reovim_array_host) }
-}
-
-/// # Safety
-/// Retains Neovim's `mh_put_glyph` C entry point contract.
-pub unsafe extern "C" fn entry_mh_put_glyph(
-    set: *mut Set,
-    key: ApiString,
-    status: *mut i32,
-) -> u32 {
-    unsafe { reovim_mh_put_glyph(set, key, status, &raw const reovim_array_host) }
 }
