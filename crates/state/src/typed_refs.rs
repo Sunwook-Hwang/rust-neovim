@@ -716,7 +716,7 @@ pub mod win {
     pub const REDR_STATUS: FieldOffset<WindowTag, bool> = FieldOffset::new(window::WIN_REDR_STATUS);
     pub const RELATIVENUMBER: FieldOffset<WindowTag, i32> =
         FieldOffset::new(window::WIN_RELATIVENUMBER);
-    pub const SET_CURSWANT: FieldOffset<WindowTag, bool> =
+    pub const SET_CURSWANT: FieldOffset<WindowTag, i32> =
         FieldOffset::new(window::WIN_SET_CURSWANT);
     pub const SKIPCOL: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_SKIPCOL);
     pub const SPELL: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_SPELL);
@@ -937,7 +937,7 @@ pub mod tab {
     pub const OLD_COLUMNS: FieldOffset<TabpageTag, i32> = FieldOffset::new(window::TAB_OLD_COLUMNS);
     pub const CH_USED: FieldOffset<TabpageTag, i64> = FieldOffset::new(window::TAB_CH_USED);
     pub const CLOSED_PRE: FieldOffset<TabpageTag, bool> = FieldOffset::new(window::TAB_CLOSED_PRE);
-    pub const DIFF_INVALID: FieldOffset<TabpageTag, bool> =
+    pub const DIFF_INVALID: FieldOffset<TabpageTag, i32> =
         FieldOffset::new(window::TAB_DIFF_INVALID);
     pub const SNAPSHOT: FieldOffset<TabpageTag, *mut c_void> =
         FieldOffset::new(window::TAB_SNAPSHOT);

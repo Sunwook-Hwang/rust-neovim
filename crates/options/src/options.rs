@@ -2429,7 +2429,7 @@ export!(reovim_did_set_option, (index:i32, variable:*mut c_void, old:OptionValue
     else if variable == h.winbar_global().cast() || variable == WindowRef::from_raw_unchecked(*w.current_win()).field(win::WINBAR).cast() { crate::value::window::reovim_set_winbar(true, h.windows()); }
     let option_flags = load::<u32>(option,OPTION_FLAGS);
     if WindowRef::from_raw_unchecked(*w.current_win()).read(win::CURSWANT) != MAX_COLUMN && option_flags & ((1<<20)|(1<<8)|(1<<9)) != 0 && option_flags & (1<<22) == 0 {
-        *WindowRef::from_raw_unchecked(*w.current_win()).field(win::SET_CURSWANT) = true;
+        *WindowRef::from_raw_unchecked(*w.current_win()).field(win::SET_CURSWANT) = 1;
     }
     reovim_check_redraw_for(*w.current_buf(),*w.current_win(),option_flags,h);
     if result.is_null() {
