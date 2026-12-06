@@ -474,7 +474,85 @@ filesystem!(reovim_fs_write_blob,(h,file:*mut c_void,blob:*const Blob)->bool,{
 filesystem!(reovim_fs_write_string,(h,file:*mut c_void,data:*const u8)->bool,{
     reovim_fs_write_data(file, data, garray::string_len(data))
 });
+const FS_IO_CHUNK_SIZE: usize = 64 * 1024;
+
+std::thread_local! {
+    static FS_WRITE_STAGE: core::cell::RefCell<Vec<u8>> =
+        const { core::cell::RefCell::new(Vec::new()) };
+    static FS_READ_BUF: core::cell::RefCell<Vec<u8>> =
+        const { core::cell::RefCell::new(Vec::new()) };
+}
+
+#[inline(always)]
+fn has_zero_byte_u64(x: u64) -> bool {
+    x.wrapping_sub(0x0101_0101_0101_0101) & !x & 0x8080_8080_8080_8080 != 0
+}
+
+#[inline]
+fn find_byte_swar(haystack: &[u8], needle: u8) -> Option<usize> {
+    let splat = u64::from(needle) * 0x0101_0101_0101_0101;
+    let (chunks, rem) = haystack.as_chunks::<8>();
+    for (idx, chunk) in chunks.iter().enumerate() {
+        let w = u64::from_ne_bytes(*chunk);
+        if has_zero_byte_u64(w ^ splat) {
+            return chunk
+                .iter()
+                .position(|&b| b == needle)
+                .map(|off| idx * 8 + off);
+        }
+    }
+    rem.iter()
+        .position(|&b| b == needle)
+        .map(|off| chunks.len() * 8 + off)
+}
+
+#[inline]
+fn find_readfile_special(haystack: &[u8], binary: bool) -> Option<usize> {
+    const NL: u64 = (b'\n' as u64) * 0x0101_0101_0101_0101;
+    const BF: u64 = 0xbfu64 * 0x0101_0101_0101_0101;
+    let (chunks, rem) = haystack.as_chunks::<8>();
+    for (idx, chunk) in chunks.iter().enumerate() {
+        let w = u64::from_ne_bytes(*chunk);
+        if has_zero_byte_u64(w ^ NL)
+            || has_zero_byte_u64(w)
+            || (!binary && has_zero_byte_u64(w ^ BF))
+        {
+            return chunk
+                .iter()
+                .position(|&b| b == b'\n' || b == 0 || (!binary && b == 0xbf))
+                .map(|off| idx * 8 + off);
+        }
+    }
+    rem.iter()
+        .position(|&b| b == b'\n' || b == 0 || (!binary && b == 0xbf))
+        .map(|off| chunks.len() * 8 + off)
+}
+
+#[inline]
+fn append_line_encoded(out: &mut Vec<u8>, line: &[u8]) {
+    let mut pos = 0usize;
+    while pos < line.len() {
+        match find_byte_swar(&line[pos..], b'\n') {
+            Some(off) => {
+                out.extend_from_slice(&line[pos..pos + off]);
+                out.push(0);
+                pos += off + 1;
+            }
+            None => {
+                out.extend_from_slice(&line[pos..]);
+                break;
+            }
+        }
+    }
+}
+
 filesystem!(reovim_fs_write_list,(h,file:*mut c_void,list:*const List,binary:bool)->bool,{
+    let mut stage = FS_WRITE_STAGE.with(|cell| core::mem::take(&mut *cell.borrow_mut()));
+    stage.clear();
+    if stage.capacity() < FS_IO_CHUNK_SIZE {
+        stage.reserve(FS_IO_CHUNK_SIZE - stage.capacity());
+    }
+    let mut ok = true;
     let mut item = if list.is_null() {
         ptr::null_mut()
     } else {
@@ -483,38 +561,41 @@ filesystem!(reovim_fs_write_list,(h,file:*mut c_void,list:*const List,binary:boo
     while !item.is_null() {
         let text = control::reovim_value_string_checked((&raw const retired::reovim_value_control_host), ptr::addr_of!((*item).value));
         if text.is_null() {
-            return false;
+            ok = false;
+            break;
         }
-        let mut start = text;
-        let mut cursor = text;
-        loop {
-            if *cursor == 0 || *cursor == b'\n' {
-                if cursor != start {
-                    let written = retired::file_write(file, start, cursor.offset_from(start) as usize);
-                    if written < 0 {
-                        write_error(h, written as i32);
-                        return false;
-                    }
-                }
-                if *cursor == 0 {
-                    break;
-                }
-                start = cursor.add(1);
-                let written = retired::file_write(file, c"".as_ptr().cast(), 1);
-                if written < 0 {
-                    break;
-                }
-            }
-            cursor = cursor.add(1);
-        }
+        let len = garray::string_len(text);
+        let slice = core::slice::from_raw_parts(text, len);
+        append_line_encoded(&mut stage, slice);
         if !binary || !(*item).next.is_null() {
-            let written = retired::file_write(file, c"\n".as_ptr().cast(), 1);
+            stage.push(b'\n');
+        }
+        if stage.len() >= FS_IO_CHUNK_SIZE {
+            let written = retired::file_write(file, stage.as_ptr(), stage.len());
             if written < 0 {
                 write_error(h, written as i32);
-                return false;
+                ok = false;
+                break;
             }
+            stage.clear();
         }
         item = (*item).next;
+    }
+    if ok && !stage.is_empty() {
+        let written = retired::file_write(file, stage.as_ptr(), stage.len());
+        if written < 0 {
+            write_error(h, written as i32);
+            ok = false;
+        }
+    }
+    stage.clear();
+    if stage.capacity() <= 256 * 1024 {
+        FS_WRITE_STAGE.with(|cell| {
+            *cell.borrow_mut() = stage;
+        });
+    }
+    if !ok {
+        return false;
     }
     let error = retired::file_flush(file);
     if error != 0 {
@@ -777,7 +858,10 @@ filesystem!(reovim_fs_read_file_or_blob,(h,args:*mut Value,result:*mut Value,alw
     let v = &retired::reovim_value_host;
     let mut binary = false;
     let mut blob = always_blob;
-    let mut buffer = [0u8; 1024];
+    let mut buffer = FS_READ_BUF.with(|cell| core::mem::take(&mut *cell.borrow_mut()));
+    if buffer.len() < FS_IO_CHUNK_SIZE {
+        buffer.resize(FS_IO_CHUNK_SIZE, 0);
+    }
     let mut previous: *mut u8 = ptr::null_mut();
     let mut previous_len = 0isize;
     let mut previous_size = 0isize;
@@ -810,6 +894,9 @@ filesystem!(reovim_fs_read_file_or_blob,(h,args:*mut Value,result:*mut Value,alw
     let name = string(h, args);
     if h.isdir(name) {
         (crate::value::typval_retired::reovim_value_string_error)(DIRECTORY_ERROR, name);
+        FS_READ_BUF.with(|cell| {
+            *cell.borrow_mut() = buffer;
+        });
         return;
     }
     let file = if *name == 0 {
@@ -826,6 +913,9 @@ filesystem!(reovim_fs_read_file_or_blob,(h,args:*mut Value,result:*mut Value,alw
                 name
             },
         );
+        FS_READ_BUF.with(|cell| {
+            *cell.borrow_mut() = buffer;
+        });
         return;
     }
     if blob {
@@ -833,14 +923,27 @@ filesystem!(reovim_fs_read_file_or_blob,(h,args:*mut Value,result:*mut Value,alw
             (crate::value::typval_retired::reovim_value_string_error)(READ_ERROR, name);
         }
         h.fclose(file);
+        FS_READ_BUF.with(|cell| {
+            *cell.borrow_mut() = buffer;
+        });
         return;
     }
     let list = (*result).data.list;
     while maxline < 0 || i64::from((*list).len) < maxline {
-        let mut readlen = h.fread(buffer.as_mut_ptr().cast(), 1, buffer.len(), file) as isize;
+        let mut readlen = h.fread(buffer.as_mut_ptr().cast(), 1, FS_IO_CHUNK_SIZE, file) as isize;
         let mut cursor = 0isize;
         let mut start = 0isize;
         while cursor < readlen || (readlen <= 0 && (previous_len > 0 || binary)) {
+            if readlen > 0 {
+                if let Some(off) =
+                    find_readfile_special(&buffer[cursor as usize..readlen as usize], binary)
+                {
+                    cursor += off as isize;
+                } else {
+                    cursor = readlen;
+                    break;
+                }
+            }
             if readlen <= 0 || buffer[cursor as usize] == b'\n' {
                 let mut len = cursor - start;
                 if readlen > 0 && !binary {
@@ -918,11 +1021,7 @@ filesystem!(reovim_fs_read_file_or_blob,(h,args:*mut Value,result:*mut Value,alw
                         let adjust = if dest < 0 { -dest } else { 0 };
                         dest = dest.max(0);
                         if readlen > cursor + 1 {
-                            ptr::copy(
-                                buffer.as_ptr().offset(cursor + 1),
-                                buffer.as_mut_ptr().offset(dest),
-                                (readlen - cursor - 1) as usize,
-                            );
+                            buffer.copy_within((cursor + 1) as usize..readlen as usize, dest as usize);
                         }
                         readlen -= 3 - adjust;
                         previous_len -= adjust;
@@ -955,6 +1054,9 @@ filesystem!(reovim_fs_read_file_or_blob,(h,args:*mut Value,result:*mut Value,alw
     }
     crate::allocation::xfree(previous.cast());
     h.fclose(file);
+    FS_READ_BUF.with(|cell| {
+        *cell.borrow_mut() = buffer;
+    });
 });
 filesystem!(reovim_fs_readblob,(h,args:*mut Value,result:*mut Value)->(),{
     reovim_fs_read_file_or_blob(args, result, true);
