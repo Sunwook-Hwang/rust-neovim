@@ -1578,8 +1578,9 @@ unsafe fn tree(h: &Decorations, buffer: *mut c_void) -> *mut c_void {
 unsafe fn slot_range(state: *mut DecorState, index: i32) -> *mut DecorRange {
     unsafe { ptr::addr_of_mut!((*(*state).slots.items.add(index as usize)).range) }
 }
-fn virtual_position(range: *const DecorRange) -> bool {
-    unsafe { (*range).kind == 2 || (*range).kind == 4 }
+#[inline]
+fn virtual_position(range: &DecorRange) -> bool {
+    range.kind == 2 || range.kind == 4
 }
 unsafe fn position_kind(range: *const DecorRange) -> i32 {
     unsafe {
@@ -1592,8 +1593,49 @@ unsafe fn position_kind(range: *const DecorRange) -> i32 {
         }
     }
 }
-/// Pure Safe Rust binary search for inserting a `(row, col)` decoration range
-/// into `indices[future_begin..]` ordered by `(start_row, start_col)`.
+/// Pure Safe Rust binary-search insertion of `index` into `indices[..current]`
+/// ordered by `(priority, ordering)`.
+fn insert_active_range_index(
+    indices: &mut [i32],
+    current: usize,
+    index: i32,
+    key: (u32, i32),
+    get_key: impl Fn(i32) -> (u32, i32),
+) {
+    let mut begin = 0usize;
+    if current > 0 && get_key(indices[current - 1]) < key {
+        begin = current;
+    }
+    let mut end = current;
+    while begin < end {
+        let mid = begin + ((end - begin) >> 1);
+        if get_key(indices[mid]) < key {
+            begin = mid + 1;
+        } else {
+            end = mid;
+        }
+    }
+    indices.copy_within(begin..current, begin + 1);
+    indices[begin] = index;
+}
+
+/// Pure Safe Rust lookup of the first sign entry (`flags & 1 != 0`) in a sign chain.
+fn find_sign_index(items: &[SignHighlight], mut index: u32) -> Option<usize> {
+    while index != INVALID_DECOR {
+        let idx = index as usize;
+        let sh = items.get(idx)?;
+        if sh.flags & 1 != 0 {
+            return Some(idx);
+        }
+        index = sh.next;
+    }
+    None
+}
+
+#[inline]
+fn sign_needs_range(sh: &SignHighlight) -> bool {
+    sh.highlight != 0 || !sh.url.is_null() || sh.flags & (64 | 16 | 32) != 0
+}
 fn find_range_insert_pos(
     indices: &[i32],
     future_begin: usize,
@@ -1751,7 +1793,7 @@ unsafe fn add_sign(
             attr: 0,
             draw_col: -10,
         };
-        if (*sh).highlight != 0 || !(*sh).url.is_null() || (*sh).flags & (64 | 16 | 32) != 0 {
+        if sign_needs_range(&*sh) {
             if (*sh).highlight != 0 {
                 range.attr =
                     crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_id2attr((*sh).highlight);
@@ -2175,30 +2217,12 @@ unsafe fn redraw_col(
             if (*range).start_row > row || ((*range).start_row == row && (*range).start_col > col) {
                 break;
             }
-            let ordering = (*range).ordering;
-            let priority = (*range).priority;
-            let mut begin = 0;
-            if current > 0 {
-                let last = slot_range(state, *indices.add((current - 1) as usize));
-                if ((*last).priority, (*last).ordering) < (priority, ordering) {
-                    begin = current;
-                }
-            }
-            let mut end = current;
-            while begin < end {
-                let mid = begin + ((end - begin) >> 1);
-                let other = slot_range(state, *indices.add(mid as usize));
-                if (*other).priority < priority
-                    || ((*other).priority == priority && (*other).ordering < ordering)
-                {
-                    begin = mid + 1;
-                } else {
-                    end = mid;
-                }
-            }
-            let item = indices.add(begin as usize);
-            ptr::copy(item, item.add(1), (current - begin) as usize);
-            *item = index;
+            let key = ((*range).priority, (*range).ordering);
+            let active_slice = core::slice::from_raw_parts_mut(indices, (current + 1) as usize);
+            insert_active_range_index(active_slice, current as usize, index, key, |slot_idx| {
+                let other = slot_range(state, slot_idx);
+                ((*other).priority, (*other).ordering)
+            });
             current += 1;
             future += 1;
         }
@@ -2220,7 +2244,7 @@ unsafe fn redraw_col(
             let range = ptr::addr_of_mut!((*slot).range);
             let keep;
             if (*range).end_row < row || ((*range).end_row == row && (*range).end_col <= col) {
-                keep = (*range).start_row >= row && virtual_position(range);
+                keep = (*range).start_row >= row && virtual_position(&*range);
             } else {
                 keep = true;
                 if (*range).end_row == row && (*range).end_col > col {
@@ -2256,7 +2280,7 @@ unsafe fn redraw_col(
             }
             if (*range).start_row == row
                 && (*range).start_col <= col
-                && virtual_position(range)
+                && virtual_position(&*range)
                 && (*range).draw_col == -10
             {
                 init_draw_col(win_col, hidden, range);
@@ -2364,7 +2388,7 @@ pub unsafe extern "C" fn reovim_decor_redraw_eol(
         let mut virtual_pos = false;
         for i in 0..(*state).current_end {
             let range = slot_range(state, *(*state).indices.items.add(i as usize));
-            virtual_pos |= (*range).start_row == (*state).row && virtual_position(range);
+            virtual_pos |= (*range).start_row == (*state).row && virtual_position(&*range);
             if (*range).kind == 0 && (*range).data.sign.flags & 2 != 0 {
                 *attr = crate::upcalls_l4_display::reovim_upcall_l4d_hl_combine_attr(
                     *attr,
@@ -2505,15 +2529,13 @@ unsafe fn find_sign(h: &Decorations, decor: InlineDecoration) -> *mut SignHighli
         if !decor.ext {
             return ptr::null_mut();
         }
-        let mut index = decor.data.ext.sign_index;
-        while index != INVALID_DECOR {
-            let sh = sign(h, index);
-            if (*sh).flags & 1 != 0 {
-                return sh;
-            }
-            index = (*sh).next;
+        let vec = &*h.items();
+        if vec.size == 0 || vec.items.is_null() {
+            return ptr::null_mut();
         }
-        ptr::null_mut()
+        let items = core::slice::from_raw_parts(vec.items, vec.size);
+        find_sign_index(items, decor.data.ext.sign_index)
+            .map_or(ptr::null_mut(), |idx| vec.items.add(idx))
     }
 }
 /// # Safety
@@ -3553,5 +3575,21 @@ mod layout_tests {
         assert_eq!(items[0].text, [0, 0]);
         assert_eq!(sign_chain_type_flags(&items, 0), 2);
         assert_eq!(sign_chain_type_flags(&items, INVALID_DECOR), 0);
+        assert_eq!(find_sign_index(&items, 0), Some(0));
+        assert_eq!(find_sign_index(&items, INVALID_DECOR), None);
+        assert!(!sign_needs_range(&items[0]));
+        items[0].highlight = 5;
+        assert!(sign_needs_range(&items[0]));
+    }
+
+    #[test]
+    fn insert_active_range_index_orders_by_priority_then_ordering() {
+        let keys = [(10u32, 0i32), (20, 1), (10, 2), (5, 3)];
+        let mut indices = [0i32; 4];
+        insert_active_range_index(&mut indices, 0, 0, keys[0], |i| keys[i as usize]);
+        insert_active_range_index(&mut indices, 1, 1, keys[1], |i| keys[i as usize]);
+        insert_active_range_index(&mut indices, 2, 2, keys[2], |i| keys[i as usize]);
+        insert_active_range_index(&mut indices, 3, 3, keys[3], |i| keys[i as usize]);
+        assert_eq!(indices, [3, 0, 2, 1]);
     }
 }
