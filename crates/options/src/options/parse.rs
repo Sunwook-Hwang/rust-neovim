@@ -473,19 +473,28 @@ pub(super) enum CommentsError {
 pub(super) fn validate_comments(value: &[u8]) -> Result<(), CommentsError> {
     let mut pos = 0;
     while pos < value.len() {
+        let mut error = None;
         while pos < value.len() && value[pos] != b':' {
             let ch = value[pos];
             if !b"nbsmexflrO".contains(&ch) && !ch.is_ascii_digit() && ch != b'-' {
-                return Err(CommentsError::IllegalChar(ch));
+                error = Some(CommentsError::IllegalChar(ch));
+                break;
             }
             pos += 1;
         }
-        if pos >= value.len() {
-            return Err(CommentsError::MissingColon);
+        // Match Neovim's `did_set_comments`: consume the stop byte (`:` or illegal char) and let
+        // post-loop E524/E525 checks override E539 when the next byte is `,` or NUL.
+        let previous = value.get(pos).copied().unwrap_or(0);
+        if pos < value.len() {
+            pos += 1;
         }
-        pos += 1;
-        if pos >= value.len() || value[pos] == b',' {
-            return Err(CommentsError::ZeroLength);
+        if previous == 0 {
+            error = Some(CommentsError::MissingColon);
+        } else if value.get(pos).copied().is_none_or(|b| b == b',') {
+            error = Some(CommentsError::ZeroLength);
+        }
+        if let Some(err) = error {
+            return Err(err);
         }
         let mut count = 0;
         while count < 12 && pos < value.len() && value[pos] != b',' {
@@ -819,8 +828,46 @@ mod tests {
             validate_comments(b"z://"),
             Err(CommentsError::IllegalChar(b'z'))
         );
+        assert_eq!(
+            validate_comments(b"___INVALID___"),
+            Err(CommentsError::IllegalChar(b'_'))
+        );
         assert_eq!(validate_comments(b"b"), Err(CommentsError::MissingColon));
+        assert_eq!(validate_comments(b"n"), Err(CommentsError::MissingColon));
         assert_eq!(validate_comments(b"b:,://"), Err(CommentsError::ZeroLength));
+        assert_eq!(validate_comments(b":"), Err(CommentsError::ZeroLength));
+        // Neovim E525 precedence over E539 when illegal flag byte is followed by `,` or NUL.
+        for case in [
+            b",".as_slice(),
+            b",,,",
+            b"%",
+            b"a",
+            b"a,b,c",
+            b"x,",
+            b"na",
+            b"b:#,a",
+            b"b:#,x,",
+        ] {
+            assert_eq!(
+                validate_comments(case),
+                Err(CommentsError::ZeroLength),
+                "expected E525 for {:?}",
+                core::str::from_utf8(case)
+            );
+        }
+        for ch in 33u8..=126u8 {
+            let expected = if b"nbsmexflrO-".contains(&ch) || ch.is_ascii_digit() {
+                Err(CommentsError::MissingColon)
+            } else {
+                Err(CommentsError::ZeroLength)
+            };
+            assert_eq!(
+                validate_comments(&[ch]),
+                expected,
+                "single ASCII char {:?}",
+                ch as char
+            );
+        }
     }
 
     #[test]
