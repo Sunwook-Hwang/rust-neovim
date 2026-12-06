@@ -510,7 +510,7 @@ expression!(string_to_list, reovim_string_to_list, (e, s: *const u8, len: usize,
         let list = list_alloc(-1); crate::value::expression::evaluator::retired::hosts::encode_list_write(list.cast(), s, len); list
     }
 });
-use crate::ffi::libc_ext::{atan2, fmod, pow, strstr, strtod};
+use crate::ffi::libc_ext::{atan2, fmod, pow, strtod};
 expression!(string2float, reovim_string2float, (e, s: *const u8, output: *mut f64) -> usize, {
     // SAFETY: preserve the platform/locale comparison and strtod's exact consumed endpoint.
     unsafe {
@@ -827,18 +827,46 @@ expression!(count_dict, reovim_count_dict, (e, d: *mut Dict, needle: *mut Value,
         each_dict(d,|_,item| { if value_equal(ptr::addr_of_mut!((*item).value),needle,ic) { n+=1; } true }); n
     }
 });
+/// Pure Safe Rust non-overlapping byte-slice substring counter.
+pub fn count_nonoverlapping_bytes(haystack: &[u8], needle: &[u8]) -> i64 {
+    if needle.is_empty() || needle.len() > haystack.len() {
+        return 0;
+    }
+    if needle.len() == 1 {
+        let target = needle[0];
+        return haystack.iter().filter(|&&b| b == target).count() as i64;
+    }
+    let mut count = 0i64;
+    let mut rest = haystack;
+    while let Some(pos) = rest.windows(needle.len()).position(|w| w == needle) {
+        count += 1;
+        rest = &rest[pos + needle.len()..];
+    }
+    count
+}
+
 expression!(count_string, reovim_count_string, (e, haystack: *const u8, needle: *const u8, ic: bool) -> i64, {
     // SAFETY: matches skip the full needle, while failures advance one character with its composing characters, like MB_PTR_ADV.
     unsafe {
-        if haystack.is_null() || needle.is_null() || *needle==0 { return 0; }
-        if !ic && *needle.add(1) == 0 {
-            return crate::text::reovim_text_memcount(haystack, *needle as _, garray::string_len(haystack)) as i64;
+        if haystack.is_null() || needle.is_null() || *needle == 0 {
+            return 0;
         }
-        let len=garray::string_len(needle); let mut p=haystack; let mut n=0;
-        if ic {
-            while *p!=0 { if crate::value::expression::evaluator::retired::hosts::mb_strnicmp(p,needle,len)==0 { n+=1; p=p.add(len); } else { p=p.add(cluster(e,p)); } }
-        } else {
-            loop { let next=strstr(p,needle); if next.is_null() { break; } n+=1; p=next.add(len); }
+        if !ic {
+            let h = core::ffi::CStr::from_ptr(haystack.cast()).to_bytes();
+            let n = core::ffi::CStr::from_ptr(needle.cast()).to_bytes();
+            return count_nonoverlapping_bytes(h, n);
+        }
+        let len = garray::string_len(needle);
+        let mut p = haystack;
+        let mut n = 0;
+        while *p != 0 {
+            if crate::value::expression::evaluator::retired::hosts::mb_strnicmp(p, needle, len) == 0
+            {
+                n += 1;
+                p = p.add(len);
+            } else {
+                p = p.add(cluster(e, p));
+            }
         }
         n
     }
@@ -2035,24 +2063,32 @@ expr_entry!("tv_check_for_list_or_blob_arg", entry_tv_check_for_list_or_blob_arg
 #[cfg(test)]
 mod safe_helper_tests {
     use super::evaluator::{
+        debugger::next_backtrace_level,
         environment::{proftime_from_words, proftime_to_seconds, proftime_to_words},
+        features::{
+            FeatureQuery, PatchQuery, classify_feature_query_bytes, has_static_feature_bytes,
+            parse_c_atoi_bytes, parse_c_atol_bytes, parse_patch_feature_bytes,
+            provider_feature_alias,
+        },
         is_valid_varname_bytes,
         lifecycle::format_source_name_line_bytes,
         parser::{
             check_luafunc_name_bytes, classify_variable_bytes, eval_fname_script_bytes,
-            is_builtin_function_bytes, parse_option_scope_prefix, skip_luafunc_name_bytes,
+            is_builtin_function_bytes, parse_foldexpr_string_bytes, parse_option_scope_prefix,
+            skip_luafunc_name_bytes,
         },
         registers::format_regtype_bytes,
         search_builtins::single_literal_nonalpha_ascii_bytes,
         syntax_builtins::{SynAttrQuery, classify_syn_attr_query},
         userfunc::{check_func_argcount, is_refcounted_func_name_bytes},
     };
-    use super::text::{stridx_bytes, strridx_bytes, utf8_char_byte_len};
+    use super::text::{stridx_bytes, strrep_bytes, strridx_bytes, utf8_char_byte_len};
     use super::{
         BLOB, BOOL, DICT, FLOAT, FUNC, LIST, NUMBER, PARTIAL, RangeError, RangePlan, SPECIAL,
-        STRING, UNKNOWN, is_dict_char, is_name_char, is_name_start_char, plan_vim_range,
-        scan_id_len_bytes, scan_name_end_bytes, splitmix32_step, vim_float2nr, vim_num_divide,
-        vim_num_modulus, vim_type_code, xoshiro128starstar_step,
+        STRING, UNKNOWN, count_nonoverlapping_bytes, is_dict_char, is_name_char,
+        is_name_start_char, plan_vim_range, scan_id_len_bytes, scan_name_end_bytes,
+        splitmix32_step, vim_float2nr, vim_num_divide, vim_num_modulus, vim_type_code,
+        xoshiro128starstar_step,
     };
 
     #[test]
@@ -2277,5 +2313,107 @@ mod safe_helper_tests {
         assert_eq!(single_literal_nonalpha_ascii_bytes(b"["), None);
         assert_eq!(single_literal_nonalpha_ascii_bytes(b"a"), None);
         assert_eq!(single_literal_nonalpha_ascii_bytes(b""), None);
+    }
+
+    #[test]
+    fn strrep_count_patch_feature_and_backtrace_helpers() {
+        assert_eq!(
+            strrep_bytes(b"a-b-c", b"-", b"_").as_deref(),
+            Some(&b"a_b_c"[..])
+        );
+        assert_eq!(
+            strrep_bytes(b"foo bar foo", b"foo", b"quux").as_deref(),
+            Some(&b"quux bar quux"[..])
+        );
+        assert_eq!(
+            strrep_bytes(b"aaaa", b"aa", b"b").as_deref(),
+            Some(&b"bb"[..])
+        );
+        assert_eq!(strrep_bytes(b"hello", b"xyz", b"!"), None);
+        assert_eq!(strrep_bytes(b"hello", b"", b"!"), None);
+
+        assert_eq!(count_nonoverlapping_bytes(b"aaaa", b"aa"), 2);
+        assert_eq!(count_nonoverlapping_bytes(b"ababa", b"aba"), 1);
+        assert_eq!(count_nonoverlapping_bytes(b"banana", b"a"), 3);
+        assert_eq!(count_nonoverlapping_bytes(b"abc", b""), 0);
+
+        assert_eq!(parse_c_atoi_bytes(b"  -42abc"), -42);
+        assert_eq!(parse_c_atoi_bytes(b"+17"), 17);
+        assert_eq!(parse_c_atoi_bytes(b"xyz"), 0);
+        assert_eq!(parse_c_atol_bytes(b" \t9000000000x"), 9_000_000_000);
+
+        assert_eq!(
+            parse_patch_feature_bytes(b"patch-8.2.1234"),
+            Some(PatchQuery::Versioned {
+                patch: 1234,
+                version: 802,
+            })
+        );
+        assert_eq!(
+            parse_patch_feature_bytes(b"PATCH-9.0.0001"),
+            Some(PatchQuery::Versioned {
+                patch: 1,
+                version: 900,
+            })
+        );
+        assert_eq!(
+            parse_patch_feature_bytes(b"patch123"),
+            Some(PatchQuery::Legacy(123))
+        );
+        assert_eq!(parse_patch_feature_bytes(b"patch-0.1.2345"), None);
+        assert_eq!(parse_patch_feature_bytes(b"nvim-0.10"), None);
+
+        assert_eq!(
+            classify_feature_query_bytes(b"PATCH-8.2.1234"),
+            FeatureQuery::Patch(Some(PatchQuery::Versioned {
+                patch: 1234,
+                version: 802,
+            }))
+        );
+        assert_eq!(
+            classify_feature_query_bytes(b"patch"),
+            FeatureQuery::Patch(None)
+        );
+        assert_eq!(
+            classify_feature_query_bytes(b"NVIM-0.12"),
+            FeatureQuery::NvimVersion
+        );
+        assert_eq!(
+            classify_feature_query_bytes(b"VIM_STARTING"),
+            FeatureQuery::VimStarting
+        );
+        assert_eq!(
+            classify_feature_query_bytes(b"multi_byte_encoding"),
+            FeatureQuery::MultiByteEncoding
+        );
+        assert_eq!(
+            classify_feature_query_bytes(b"nvim"),
+            FeatureQuery::LookupTableOrProvider
+        );
+        assert!(has_static_feature_bytes(b"nvim"));
+        assert!(has_static_feature_bytes(b"NVIM"));
+        assert!(!has_static_feature_bytes(b"nonexistent_feature_xyz"));
+        assert_eq!(
+            provider_feature_alias(b"clipboard_working", false),
+            Some(c"clipboard")
+        );
+        assert_eq!(
+            provider_feature_alias(b"unnamedplus", true),
+            Some(c"clipboard")
+        );
+        assert_eq!(provider_feature_alias(b"unnamedplus", false), None);
+        assert_eq!(provider_feature_alias(b"PYTHONX", true), Some(c"python3"));
+        assert_eq!(provider_feature_alias(b"ruby", true), None);
+
+        assert_eq!(parse_foldexpr_string_bytes(b">2"), (Some(b'>'), 2));
+        assert_eq!(parse_foldexpr_string_bytes(b"a1"), (Some(b'a'), 1));
+        assert_eq!(parse_foldexpr_string_bytes(b"-1"), (None, -1));
+        assert_eq!(parse_foldexpr_string_bytes(b"3"), (None, 3));
+        assert_eq!(parse_foldexpr_string_bytes(b"="), (Some(b'='), 0));
+        assert_eq!(parse_foldexpr_string_bytes(b""), (None, 0));
+
+        assert_eq!(next_backtrace_level(5, b"+2"), 7);
+        assert_eq!(next_backtrace_level(5, b"-3"), 2);
+        assert_eq!(next_backtrace_level(5, b"1"), 1);
     }
 }

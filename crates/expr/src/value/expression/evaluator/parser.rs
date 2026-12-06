@@ -2479,12 +2479,12 @@ parser!(eval_foldexpr, (e, window:*const c_void, prefix:*mut i32)->i32, {
             result = match (*value).kind {
                 NUMBER => (*value).data.number,
                 STRING if !(*value).data.string.is_null() => {
-                    let mut s = (*value).data.string;
-                    if *s != 0 && !(*s).is_ascii_digit() && *s != b'-' {
-                        *prefix = i32::from(*s);
-                        s = s.add(1);
+                    let bytes = core::ffi::CStr::from_ptr((*value).data.string.cast()).to_bytes();
+                    let (parsed_prefix, level) = parse_foldexpr_string_bytes(bytes);
+                    if let Some(ch) = parsed_prefix {
+                        *prefix = i32::from(ch);
                     }
-                    atol(s)
+                    level
                 }
                 _ => 0,
             };
@@ -2540,7 +2540,16 @@ parser!(eval_foldtext, (e, window:*const c_void, output:*mut c_void)->(), {
         userfunc::reovim_user_restore_funccal();
     }
 });
-use crate::ffi::libc_ext::{atol, strchr};
+/// Pure Safe Rust parser for `foldexpr` string results (`[prefix]<signed-int>`).
+pub fn parse_foldexpr_string_bytes(bytes: &[u8]) -> (Option<u8>, i64) {
+    match bytes.first().copied() {
+        Some(ch) if !ch.is_ascii_digit() && ch != b'-' => {
+            (Some(ch), super::features::parse_c_atol_bytes(&bytes[1..]))
+        }
+        _ => (None, super::features::parse_c_atol_bytes(bytes)),
+    }
+}
+
 parser!(do_string_sub, (e, source:*mut u8, length:usize, pattern:*mut u8, replacement:*mut u8, expression:*mut Value, flags:*const u8, result_len:*mut usize)->*mut u8, {
     unsafe {
         let saved = *eval_host::cpoptions();

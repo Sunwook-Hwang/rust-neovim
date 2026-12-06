@@ -30,8 +30,6 @@ const MODE_NORMAL: i32 = 1;
 const UPD_NOT_VALID: i32 = 40;
 const DOCMD_FLAGS: i32 = 17;
 
-use crate::ffi::libc_ext::atoi;
-
 unsafe fn separator(mut text: *mut u8) -> *mut u8 {
     unsafe {
         while *text != 0 {
@@ -83,16 +81,25 @@ pub(crate) unsafe fn reovim_debug_check_backtrace() {
     }
 }
 
+/// Pure Safe Rust debugger backtrace level update (`+N` or negative adjusts relative to `current`).
+#[inline]
+pub fn next_backtrace_level(current: i32, arg: &[u8]) -> i32 {
+    let level = super::features::parse_c_atoi_bytes(arg);
+    if arg.first() == Some(&b'+') || level < 0 {
+        current.wrapping_add(level)
+    } else {
+        level
+    }
+}
+
 /// # Safety
 /// Argument and debugger state are live Native storage.
 pub(crate) unsafe fn reovim_debug_set_backtrace(arg: *const u8) {
+    // SAFETY: `arg` is a valid NUL-terminated debugger argument and backtrace state is live.
     unsafe {
-        let level = atoi(arg);
-        (*retired::debug_backtrace_level()) = if *arg == b'+' || level < 0 {
-            (*retired::debug_backtrace_level()).wrapping_add(level)
-        } else {
-            level
-        };
+        let bytes = core::ffi::CStr::from_ptr(arg.cast()).to_bytes();
+        let slot = retired::debug_backtrace_level();
+        *slot = next_backtrace_level(*slot, bytes);
         reovim_debug_check_backtrace();
     }
 }
@@ -529,7 +536,9 @@ pub(crate) unsafe fn reovim_debug_delete(command: *mut ExCommand) {
         let mut best = 0;
         let arg = (*command).arg;
         if (*arg).is_ascii_digit() {
-            let number = atoi(arg);
+            let number = super::features::parse_c_atoi_bytes(
+                core::ffi::CStr::from_ptr(arg.cast()).to_bytes(),
+            );
             for index in 0..(*array).len {
                 if (*(*array).data.cast::<Entry>().add(index as usize)).number == number {
                     remove = index;

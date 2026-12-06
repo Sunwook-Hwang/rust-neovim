@@ -2,7 +2,7 @@
 use super::*;
 #[path = "text_retired.rs"]
 pub mod retired;
-use crate::ffi::libc_ext::{strnlen, strrchr, strtoimax};
+use crate::ffi::libc_ext::{strnlen, strtoimax};
 use crate::unicode::reovim_utf_char2bytes as char_bytes;
 use crate::utf8::{reovim_utf_ptr2char as code, reovim_utf_ptr2len as char_len};
 #[repr(C)]
@@ -247,50 +247,56 @@ text!(format_overflow_error, (e, start: *const u8) -> (), {
         retired::text_format_error(3, p.offset_from(start) as i32, start, ptr::null());
     }
 });
+/// Pure Safe Rust non-overlapping substring replacement (`strrep`): returns `None` when
+/// `needle` is empty or does not occur in `source`.
+pub fn strrep_bytes(source: &[u8], needle: &[u8], replacement: &[u8]) -> Option<Vec<u8>> {
+    if needle.is_empty() || needle.len() > source.len() {
+        return None;
+    }
+    let find_at = |slice: &[u8]| -> Option<usize> {
+        if needle.len() == 1 {
+            slice.iter().position(|&b| b == needle[0])
+        } else {
+            slice.windows(needle.len()).position(|w| w == needle)
+        }
+    };
+    let first = find_at(source)?;
+    if needle.len() == 1 && replacement.len() == 1 {
+        let mut out = source.to_vec();
+        let target = needle[0];
+        let repl = replacement[0];
+        for byte in &mut out[first..] {
+            if *byte == target {
+                *byte = repl;
+            }
+        }
+        return Some(out);
+    }
+    let mut out = Vec::with_capacity(source.len());
+    out.extend_from_slice(&source[..first]);
+    out.extend_from_slice(replacement);
+    let mut rest = &source[first + needle.len()..];
+    while let Some(pos) = find_at(rest) {
+        out.extend_from_slice(&rest[..pos]);
+        out.extend_from_slice(replacement);
+        rest = &rest[pos + needle.len()..];
+    }
+    out.extend_from_slice(rest);
+    Some(out)
+}
+
 text!(strrep, (e, source: *const u8, needle: *const u8, replacement: *const u8) -> *mut u8, {
+    // SAFETY: Caller supplies valid NUL-terminated `source`, `needle`, and `replacement` strings.
     unsafe {
-        let n = garray::string_len(needle);
-        let first = strstr(source, needle);
-        if first.is_null() {
+        let source_bytes = core::ffi::CStr::from_ptr(source.cast()).to_bytes();
+        let needle_bytes = core::ffi::CStr::from_ptr(needle.cast()).to_bytes();
+        let repl_bytes = core::ffi::CStr::from_ptr(replacement.cast()).to_bytes();
+        let Some(replaced) = strrep_bytes(source_bytes, needle_bytes, repl_bytes) else {
             return ptr::null_mut();
-        }
-        let m = garray::string_len(replacement);
-        if n == 1 && m == 1 {
-            let len = garray::string_len(source);
-            let out = duplicate( source, len);
-            let offset = first.offset_from(source) as usize;
-            *out.add(offset) = *replacement;
-            crate::text::reovim_text_memsub(out.add(offset + 1), *needle as _, *replacement as _, len - offset - 1);
-            return out;
-        }
-        let mut p = first.add(n).cast_const();
-        let mut count = 1usize;
-        loop {
-            p = strstr(p, needle);
-            if p.is_null() {
-                break;
-            }
-            count += 1;
-            p = p.add(n);
-        }
-        let source_len = garray::string_len(source);
-        let len = source_len.wrapping_add(count.wrapping_mul(m.wrapping_sub(n)));
-        let out = crate::allocation::xmalloc(len + 1).cast::<u8>();
-        let mut d = out;
-        p = source;
-        loop {
-            let found = strstr(p, needle);
-            if found.is_null() {
-                break;
-            }
-            let prefix = found.offset_from(p) as usize;
-            ptr::copy_nonoverlapping(p, d, prefix);
-            d = d.add(prefix);
-            ptr::copy_nonoverlapping(replacement, d, m + 1);
-            d = d.add(m);
-            p = found.add(n);
-        }
-        ptr::copy_nonoverlapping(p, d, source_len - p.offset_from(source) as usize + 1);
+        };
+        let out = crate::allocation::xmalloc(replaced.len() + 1).cast::<u8>();
+        ptr::copy_nonoverlapping(replaced.as_ptr(), out, replaced.len());
+        *out.add(replaced.len()) = 0;
         out
     }
 });

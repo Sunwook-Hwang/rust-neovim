@@ -6,22 +6,6 @@ pub(super) use core::ffi::CStr;
 
 pub(super) use crate::value::expression::evaluator::funcs_retired::native::*;
 
-#[repr(transparent)]
-pub struct Names<const N: usize>([*const u8; N]);
-// SAFETY: the list names static NUL-terminated literals and is never written.
-unsafe impl<const N: usize> Sync for Names<N> {}
-
-/// `(const char *)` copies of `list`.
-pub(super) const fn pointers<const N: usize>(list: &[&CStr]) -> [*const u8; N] {
-    let mut out = [ptr::null(); N];
-    let mut i = 0;
-    while i < N {
-        out[i] = list[i].as_ptr().cast();
-        i += 1;
-    }
-    out
-}
-
 /// The `has()` features of this build, in `eval/funcs.c` order. Build-configuration macros
 /// follow the REOVIM_RUST_CORE build: the terminfo reader is built in (`HAVE_UNIBILIUM`), libintl is
 /// not used (`HAVE_WORKING_LIBINTL` unset), `HAVE_XATTR` is the Linux `sys/xattr.h` check,
@@ -151,9 +135,6 @@ pub(super) const FEATURES: &[&CStr] = &[
     c"nvim",
 ];
 
-pub(super) const FEATURE_COUNT: usize = FEATURES.len();
-pub static reovim_feature_names: Names<FEATURE_COUNT> = Names(pointers(FEATURES));
-
 // `kNone` until the first `has("wsl")`.
 thread_local! {
     static REOVIM_FEATURE_WSL_CACHE: core::cell::UnsafeCell<i32> =
@@ -176,32 +157,6 @@ pub unsafe extern "C" fn reovim_feature_wsl_probe() -> bool {
             .windows(9)
             .any(|w| w == b"microsoft")
     })
-}
-/// `STRICMP(a, b)`.
-pub unsafe extern "C" fn reovim_feature_compare(a: *const u8, b: *const u8) -> i32 {
-    #[cfg(not(windows))]
-    unsafe {
-        strcasecmp(a, b)
-    }
-    #[cfg(windows)]
-    unsafe {
-        vim_stricmp(a, b)
-    }
-}
-/// `STRNICMP(a, b, n)`.
-pub unsafe extern "C" fn reovim_feature_prefix(a: *const u8, b: *const u8, n: usize) -> i32 {
-    #[cfg(not(windows))]
-    unsafe {
-        strncasecmp(a, b, n)
-    }
-    #[cfg(windows)]
-    unsafe {
-        vim_strnicmp(a, b, n)
-    }
-}
-/// `strtoul(p, end, 10)`.
-pub unsafe extern "C" fn reovim_feature_unsigned(p: *const u8, end: *mut *mut u8) -> u64 {
-    unsafe { strtoul(p, end, 10) as u64 }
 }
 
 funcs_retired::builtin_wrappers!(@nohost; f_has => super::reovim_f_has);
