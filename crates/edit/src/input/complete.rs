@@ -1653,11 +1653,15 @@ export!(reovim_set_cpt_callbacks,(args:*mut crate::options::OptionSet)->i32,{
         while matches!(*source,44|32) {source=source.add(1);}
         if *source!=0 {
             let length=crate::options::reovim_copy_option_part(&mut source,text.as_mut_ptr(),512,c",".as_ptr().cast_mut().cast());
-            if length>0 && text[0]==b'F' && text[1]!=0 {
-                let mut caret=text.as_mut_ptr();while *caret!=0 && *caret!=b'^' {caret=caret.add(1);}
-                if *caret==b'^' {*caret=0;}
-                let callback=(*callbacks).add(index);
-                if crate::options::reovim_option_set_callback_func(text.as_mut_ptr().add(1),callback)!=1 {(*callback).kind=0;}
+            if truncate_cpt_func_at_caret(&mut text, length) {
+                let callback = (*callbacks).add(index);
+                if crate::options::reovim_option_set_callback_func(
+                    text.as_mut_ptr().add(1),
+                    callback,
+                ) != 1
+                {
+                    (*callback).kind = 0;
+                }
             }
             index+=1;
         }
@@ -2150,15 +2154,24 @@ export!(reovim_setup_cpt_sources,()->(),{
     *host::source_count()=count;
 });
 export!(reovim_get_callback_if_cpt_func,(text:*mut u8,index:i32)->*mut Callback,{
-    if *text==b'o' {return local_callback(*host::current_buffer(),1);}
-    if *text==b'F' {
-        if !matches!(*text.add(1),44|0) {
-            let callbacks= *(*host::current_buffer()).cast::<u8>().add(host::buffer_callbacks_offset()).cast::<*mut Callback>();
-            let callback=callbacks.add(index as usize);return if (*callback).kind!=0 {callback} else {ptr::null_mut()};
+    let bytes = core::ffi::CStr::from_ptr(text.cast()).to_bytes();
+    match classify_cpt_callback_kind(bytes) {
+        CptCallbackKind::Omni => local_callback(*host::current_buffer(), 1),
+        CptCallbackKind::BufferCallback => {
+            let callbacks = *(*host::current_buffer())
+                .cast::<u8>()
+                .add(host::buffer_callbacks_offset())
+                .cast::<*mut Callback>();
+            let callback = callbacks.add(index as usize);
+            if (*callback).kind != 0 {
+                callback
+            } else {
+                ptr::null_mut()
+            }
         }
-        return local_callback(*host::current_buffer(),0);
+        CptCallbackKind::CompleteFunc => local_callback(*host::current_buffer(), 0),
+        CptCallbackKind::None => ptr::null_mut(),
     }
-    ptr::null_mut()
 });
 export!(reovim_prepare_cpt_compl_funcs,()->(),{
     let original= *(*host::current_buffer()).cast::<u8>().add(host::complete_option_offset()).cast::<*mut u8>();
@@ -4072,6 +4085,40 @@ fn split_fuzzy_file_leader(leader: &[u8], separator: u8) -> FuzzyFileLeaderSplit
     }
 }
 
+/// Pure Safe Rust check and caret truncation for `'complete'` `F<func>[^N]` entries.
+/// Returns `true` when `buf[..len]` is a named `F<func>` entry, NUL-terminating at the first `^`.
+fn truncate_cpt_func_at_caret(buf: &mut [u8], len: usize) -> bool {
+    let n = len.min(buf.len());
+    if n < 2 || buf[0] != b'F' || buf[1] == 0 {
+        return false;
+    }
+    if let Some(pos) = buf[..n].iter().position(|&b| b == b'^') {
+        buf[pos] = 0;
+    }
+    true
+}
+
+/// Callback dispatch kind for a `'complete'` option entry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CptCallbackKind {
+    Omni,
+    BufferCallback,
+    CompleteFunc,
+    None,
+}
+
+#[inline]
+fn classify_cpt_callback_kind(bytes: &[u8]) -> CptCallbackKind {
+    match bytes.first().copied() {
+        Some(b'o') => CptCallbackKind::Omni,
+        Some(b'F') => match bytes.get(1).copied() {
+            None | Some(b',') => CptCallbackKind::CompleteFunc,
+            Some(_) => CptCallbackKind::BufferCallback,
+        },
+        _ => CptCallbackKind::None,
+    }
+}
+
 #[cfg(test)]
 mod common_prefix_tests {
     use super::common_char_bytes;
@@ -4327,5 +4374,30 @@ mod arena_tests {
             split_fuzzy_file_leader(b"src/input/comp", b'/'),
             FuzzyFileLeaderSplit::PrefixAndTail { prefix_len: 10 }
         );
+
+        let mut buf = [0u8; 16];
+        buf[..8].copy_from_slice(b"Fmyfn^10");
+        assert!(truncate_cpt_func_at_caret(&mut buf, 8));
+        assert_eq!(&buf[..6], b"Fmyfn\0");
+
+        let mut bare = [0u8; 4];
+        bare[0] = b'F';
+        assert!(!truncate_cpt_func_at_caret(&mut bare, 1));
+
+        assert_eq!(classify_cpt_callback_kind(b"o"), CptCallbackKind::Omni);
+        assert_eq!(
+            classify_cpt_callback_kind(b"F"),
+            CptCallbackKind::CompleteFunc
+        );
+        assert_eq!(
+            classify_cpt_callback_kind(b"F,w"),
+            CptCallbackKind::CompleteFunc
+        );
+        assert_eq!(
+            classify_cpt_callback_kind(b"Fmyfn"),
+            CptCallbackKind::BufferCallback
+        );
+        assert_eq!(classify_cpt_callback_kind(b"w"), CptCallbackKind::None);
+        assert_eq!(classify_cpt_callback_kind(b""), CptCallbackKind::None);
     }
 }
