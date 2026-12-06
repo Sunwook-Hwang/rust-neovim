@@ -15,7 +15,7 @@ use crate::{
         reovim_text_skipwhite, reovim_text_str2nr,
     },
 };
-use core::{cmp::Ordering, mem, ptr};
+use core::{mem, ptr};
 use reovim_base::SyncCell;
 
 fn compare_number_keys(left: NumberKey, right: NumberKey) -> i32 {
@@ -405,12 +405,21 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_sort(e: *mut Exarg) {
             }
             *SORTBUF1.get() = reovim_xmalloc(maximum as usize + 1).cast::<u8>();
             *SORTBUF2.get() = reovim_xmalloc(maximum as usize + 1).cast::<u8>();
-            let record_slice = core::slice::from_raw_parts_mut(records, count);
-            record_slice.sort_unstable_by(|a, b| {
-                reovim_sort_records_compare(a, b)
-                    .cmp(&0)
-                    .then(Ordering::Equal)
-            });
+            unsafe extern "C" fn sort_records_qsort_cmp(
+                a: *const core::ffi::c_void,
+                b: *const core::ffi::c_void,
+            ) -> i32 {
+                // SAFETY: `qsort` passes valid pointers into the `records` array of `SortRecord`.
+                unsafe {
+                    reovim_sort_records_compare(a.cast::<SortRecord>(), b.cast::<SortRecord>())
+                }
+            }
+            crate::ffi::libc_ext::qsort(
+                records.cast(),
+                count,
+                size_of::<SortRecord>(),
+                sort_records_qsort_cmp,
+            );
             if *SORT_ABORT.get() {
                 break 'sort;
             }
