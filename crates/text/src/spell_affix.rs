@@ -855,39 +855,52 @@ unsafe fn check_string(spinval: *const u8, affval: *const u8, name: &CStr) {
         }
     }
 }
-/// `snprintf(buf, MAXLINELEN, "^%s" or "%s$", s)`.
-unsafe fn condition(buf: &mut [u8; MAXLINELEN], prefix: bool, s: *const u8) {
-    unsafe {
-        let len = strlen(s);
-        let mut n = 0;
-        let mut put = |c: u8| {
-            if n < MAXLINELEN - 1 {
-                buf[n] = c;
-                n += 1;
-            }
-        };
-        if prefix {
-            put(b'^');
+/// Pure Safe Rust equivalent of `snprintf(buf, MAXLINELEN, "^%s" or "%s$", s)`.
+fn format_affix_condition(buf: &mut [u8; MAXLINELEN], prefix: bool, s: &[u8]) {
+    let mut n = 0;
+    let mut put = |c: u8| {
+        if n < MAXLINELEN - 1 {
+            buf[n] = c;
+            n += 1;
         }
-        for i in 0..len {
-            put(*s.add(i));
+    };
+    if prefix {
+        put(b'^');
+    }
+    for &b in s {
+        put(b);
+    }
+    if !prefix {
+        put(b'$');
+    }
+    buf[n] = 0;
+}
+
+/// Pure Safe Rust in-place replacement of ASCII `_` with space (`_`, 0x5f, never occurs
+/// inside multibyte UTF-8 continuation bytes).
+fn replace_underscores_with_spaces(bytes: &mut [u8]) {
+    for b in bytes {
+        if *b == b'_' {
+            *b = b' ';
         }
-        if !prefix {
-            put(b'$');
-        }
-        buf[n] = 0;
     }
 }
-unsafe fn underscores(s: *mut u8) {
-    unsafe {
-        let mut p = s;
-        while *p != 0 {
-            if *p == b'_' {
-                *p = b' ';
-            }
-            p = p.add(utfc_ptr2len(p) as usize);
+
+/// Returns `true` if any codepoint in `line` already appears in `existing_map` or repeats
+/// later in `line`.
+fn map_line_has_duplicate_char(existing_map: &[u8], line: &[u8]) -> bool {
+    let mut i = 0usize;
+    while i < line.len() {
+        let (step, c) = reovim_base::utf8::decode_with_length_slice(&line[i..]);
+        i += step.max(1);
+        if (!existing_map.is_empty()
+            && crate::spell_characters::utf8_contains_codepoint(existing_map, c))
+            || crate::spell_characters::utf8_contains_codepoint(&line[i..], c)
+        {
+            return true;
         }
     }
+    false
 }
 pub unsafe fn free_aff(aff: *mut AffFile) {
     unsafe {
@@ -1275,7 +1288,11 @@ pub unsafe fn read(spin: *mut c_void, fname: *const u8) -> *mut AffFile {
                     let mut buf = [0u8; MAXLINELEN];
                     if !eq(items[4], c".") {
                         (*e).cond = save(spin, items[4]);
-                        condition(&mut buf, is_prefix, items[4]);
+                        format_affix_condition(
+                            &mut buf,
+                            is_prefix,
+                            CStr::from_ptr(items[4].cast()).to_bytes(),
+                        );
                         (*e).prog = regcomp(buf.as_ptr(), true);
                         if (*e).prog.is_null() {
                             message(M_BROKEN_CONDITION, fname, lnum, items[4]);
@@ -1311,7 +1328,11 @@ pub unsafe fn read(spin: *mut c_void, fname: *const u8) -> *mut AffFile {
                                         (*e).cond = save(spin, buf.as_ptr());
                                         if !(*e).cond.is_null() {
                                             let cond = (*e).cond;
-                                            condition(&mut buf, true, cond);
+                                            format_affix_condition(
+                                                &mut buf,
+                                                true,
+                                                CStr::from_ptr(cond.cast()).to_bytes(),
+                                            );
                                             regfree((*e).prog);
                                             (*e).prog = regcomp(buf.as_ptr(), false);
                                         }
@@ -1401,8 +1422,14 @@ pub unsafe fn read(spin: *mut c_void, fname: *const u8) -> *mut AffFile {
                 }
                 if if is_sal { do_repsal } else { do_rep } {
                     // An underscore stands for a space.
-                    underscores(items[1]);
-                    underscores(items[2]);
+                    let len1 = strlen(items[1]);
+                    replace_underscores_with_spaces(core::slice::from_raw_parts_mut(
+                        items[1], len1,
+                    ));
+                    let len2 = strlen(items[2]);
+                    replace_underscores_with_spaces(core::slice::from_raw_parts_mut(
+                        items[2], len2,
+                    ));
                     add_fromto(spin, if is_sal { repsal } else { rep }, items[1], items[2]);
                 }
             } else if rule(c"MAP", 2) {
@@ -1414,21 +1441,14 @@ pub unsafe fn read(spin: *mut c_void, fname: *const u8) -> *mut AffFile {
                     }
                 } else if do_mapline {
                     // A character may appear in only one MAP item.
-                    let mut p = items[1];
-                    while *p != 0 {
-                        let c = char_adv(&mut p);
-                        if ((*map).len > 0
-                            && crate::spell_characters::utf8_contains_codepoint(
-                                core::ffi::CStr::from_ptr((*map).data.cast()).to_bytes(),
-                                c,
-                            ))
-                            || crate::spell_characters::utf8_contains_codepoint(
-                                core::ffi::CStr::from_ptr(p.cast()).to_bytes(),
-                                c,
-                            )
-                        {
-                            message(M_MAP_DUPLICATE, fname, lnum, ptr::null());
-                        }
+                    let existing = if (*map).len > 0 {
+                        CStr::from_ptr((*map).data.cast()).to_bytes()
+                    } else {
+                        &[]
+                    };
+                    let line_bytes = CStr::from_ptr(items[1].cast()).to_bytes();
+                    if map_line_has_duplicate_char(existing, line_bytes) {
+                        message(M_MAP_DUPLICATE, fname, lnum, ptr::null());
                     }
                     garray::ga_concat(map, items[1]);
                     garray::ga_append(map, b'/');
@@ -1749,5 +1769,23 @@ mod spell_affix_safe_tests {
             (&flags[..new_len], permit, forbid),
             (&b"AX"[..], true, true)
         );
+
+        let mut cond_buf = [0u8; super::MAXLINELEN];
+        super::format_affix_condition(&mut cond_buf, true, b"abc");
+        assert_eq!(&cond_buf[..5], b"^abc\0");
+        super::format_affix_condition(&mut cond_buf, false, b"xyz");
+        assert_eq!(&cond_buf[..5], b"xyz$\0");
+
+        let mut rep = *b"foo_bar_baz";
+        super::replace_underscores_with_spaces(&mut rep);
+        assert_eq!(&rep, b"foo bar baz");
+
+        assert!(!super::map_line_has_duplicate_char(b"ab", b"cd"));
+        assert!(super::map_line_has_duplicate_char(b"ab", b"cb"));
+        assert!(super::map_line_has_duplicate_char(b"", b"cc"));
+        assert!(super::map_line_has_duplicate_char(
+            "éà".as_bytes(),
+            "üé".as_bytes()
+        ));
     }
 }
