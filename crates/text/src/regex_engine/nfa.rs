@@ -4,53 +4,62 @@ use super::*;
 use crate::regex_nfa_op as op;
 use op::*;
 
+/// Pure Safe Rust comparison of two NFA multi-line capture lists.
+fn multi_pos_equal(a: &[MultiPos], b: &[MultiPos], backref: bool) -> bool {
+    let common = a.len().min(b.len());
+    for (x, y) in a[..common].iter().zip(&b[..common]) {
+        if x.start_line != y.start_line || (x.start_line != -1 && x.start_col != y.start_col) {
+            return false;
+        }
+        if backref && (x.end_line != y.end_line || (x.end_line != -1 && x.end_col != y.end_col)) {
+            return false;
+        }
+    }
+    let tail = if a.len() > b.len() {
+        &a[common..]
+    } else {
+        &b[common..]
+    };
+    tail.iter()
+        .all(|x| x.start_line == -1 && (!backref || x.end_line == -1))
+}
+
+/// Pure Safe Rust comparison of two NFA single-line capture lists.
+fn line_pos_equal(a: &[LinePos], b: &[LinePos], backref: bool) -> bool {
+    let common = a.len().min(b.len());
+    for (x, y) in a[..common].iter().zip(&b[..common]) {
+        if x.start != y.start || (backref && x.end != y.end) {
+            return false;
+        }
+    }
+    let tail = if a.len() > b.len() {
+        &a[common..]
+    } else {
+        &b[common..]
+    };
+    tail.iter()
+        .all(|x| x.start.is_null() && (!backref || x.end.is_null()))
+}
+
 #[inline]
 pub(super) unsafe fn sub_equal(a: *mut Sub, b: *mut Sub) -> bool {
     unsafe {
         let a_used = (*a).used as usize;
         let b_used = (*b).used as usize;
-        let common = a_used.min(b_used);
-        let count = a_used.max(b_used);
-        let tail = if a_used > b_used { a } else { b };
         let backref = (*rex()).backref != 0;
         if (*rex()).single.is_null() {
-            for i in 0..common {
-                let x = (&raw const (*a).positions).cast::<MultiPos>().add(i);
-                let y = (&raw const (*b).positions).cast::<MultiPos>().add(i);
-                if (*x).start_line != (*y).start_line
-                    || ((*x).start_line != -1 && (*x).start_col != (*y).start_col)
-                {
-                    return false;
-                }
-                if backref
-                    && ((*x).end_line != (*y).end_line
-                        || ((*x).end_line != -1 && (*x).end_col != (*y).end_col))
-                {
-                    return false;
-                }
-            }
-            for i in common..count {
-                let x = (&raw const (*tail).positions).cast::<MultiPos>().add(i);
-                if (*x).start_line != -1 || (backref && (*x).end_line != -1) {
-                    return false;
-                }
-            }
+            let a_slice =
+                core::slice::from_raw_parts((&raw const (*a).positions).cast::<MultiPos>(), a_used);
+            let b_slice =
+                core::slice::from_raw_parts((&raw const (*b).positions).cast::<MultiPos>(), b_used);
+            multi_pos_equal(a_slice, b_slice, backref)
         } else {
-            for i in 0..common {
-                let x = (&raw const (*a).positions).cast::<LinePos>().add(i);
-                let y = (&raw const (*b).positions).cast::<LinePos>().add(i);
-                if (*x).start != (*y).start || (backref && (*x).end != (*y).end) {
-                    return false;
-                }
-            }
-            for i in common..count {
-                let x = (&raw const (*tail).positions).cast::<LinePos>().add(i);
-                if !(*x).start.is_null() || (backref && !(*x).end.is_null()) {
-                    return false;
-                }
-            }
+            let a_slice =
+                core::slice::from_raw_parts((&raw const (*a).positions).cast::<LinePos>(), a_used);
+            let b_slice =
+                core::slice::from_raw_parts((&raw const (*b).positions).cast::<LinePos>(), b_used);
+            line_pos_equal(a_slice, b_slice, backref)
         }
-        true
     }
 }
 unsafe fn match_follows(mut state: *const State, depth: i32) -> bool {
@@ -2338,5 +2347,45 @@ mod nfa_char_class_tests {
             check_ascii_nfa_char_class(NFA_CLASS_KEYWORD, i32::from(b'a')),
             None
         );
+    }
+
+    #[test]
+    fn multi_pos_and_line_pos_equal_handle_sentinels_and_backrefs() {
+        let m1 = MultiPos {
+            start_line: 1,
+            start_col: 2,
+            end_line: 1,
+            end_col: 5,
+        };
+        let m1_diff_end = MultiPos {
+            start_line: 1,
+            start_col: 2,
+            end_line: 1,
+            end_col: 6,
+        };
+        let m_unset = MultiPos {
+            start_line: -1,
+            start_col: 99,
+            end_line: -1,
+            end_col: 99,
+        };
+        assert!(multi_pos_equal(&[m1], &[m1, m_unset], true));
+        assert!(multi_pos_equal(&[m1], &[m1_diff_end], false));
+        assert!(!multi_pos_equal(&[m1], &[m1_diff_end], true));
+        assert!(!multi_pos_equal(&[m1], &[m1, m1], false));
+
+        let mut buf = *b"ab";
+        let p0 = buf.as_mut_ptr();
+        let p1 = p0.wrapping_add(1);
+        let l1 = LinePos { start: p0, end: p1 };
+        let l1_diff_end = LinePos { start: p0, end: p0 };
+        let l_unset = LinePos {
+            start: core::ptr::null_mut(),
+            end: core::ptr::null_mut(),
+        };
+        assert!(line_pos_equal(&[l1], &[l1, l_unset], true));
+        assert!(line_pos_equal(&[l1], &[l1_diff_end], false));
+        assert!(!line_pos_equal(&[l1], &[l1_diff_end], true));
+        assert!(!line_pos_equal(&[l1], &[l1, l1], false));
     }
 }

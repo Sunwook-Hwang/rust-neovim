@@ -918,16 +918,6 @@ pub fn cstr_strncmp_bytes(a: &[u8], b: &[u8], n: usize) -> i32 {
     }
 }
 
-#[inline]
-unsafe fn compare_bytes(a: *const u8, b: *const u8, n: usize) -> i32 {
-    // SAFETY: Caller guarantees `a` and `b` are valid NUL-terminated strings.
-    unsafe {
-        let left = core::ffi::CStr::from_ptr(a.cast()).to_bytes();
-        let right = core::ffi::CStr::from_ptr(b.cast()).to_bytes();
-        cstr_strncmp_bytes(left, right, n)
-    }
-}
-
 /// Pure Safe Rust predicate for single-byte non-NUL ASCII codepoints (`1..=127`).
 /// `128` (`U+0080`) is a 2-byte UTF-8 sequence (`0xC2 0x80`) and must never take the single-byte
 /// `memchr` fast path.
@@ -1542,7 +1532,9 @@ kernel!(cstrncmp,(a:*mut u8,b:*mut u8,n:*mut i32)->i32, {
     let r = rex();
     let mut result;
     if !(*r).ic {
-        result = compare_bytes(a, b, *n as usize)
+        let a_bytes = core::ffi::CStr::from_ptr(a.cast()).to_bytes();
+        let b_bytes = core::ffi::CStr::from_ptr(b.cast()).to_bytes();
+        result = cstr_strncmp_bytes(a_bytes, b_bytes, *n as usize)
     } else {
         let mut p = a;
         let mut left = *n;
@@ -2953,9 +2945,10 @@ pub unsafe extern "C" fn tabstop_count(a: *mut i32) -> i32 {
     // SAFETY: caller guarantees `a` is null or points to a valid tabstop array.
     unsafe { if a.is_null() { 0 } else { *a } }
 }
-unsafe fn tabstop_first(a: *mut i32) -> i32 {
-    // SAFETY: caller guarantees `a` is null or points to a valid tabstop array with at least 1 entry.
-    unsafe { if a.is_null() { 8 } else { *a.add(1) } }
+/// Pure Safe Rust lookup for the first tabstop entry (defaults to `8` when empty).
+#[inline]
+const fn tabstop_first_slice(vts: &[i32]) -> i32 {
+    if vts.is_empty() { 8 } else { vts[0] }
 }
 
 #[cfg(test)]
@@ -2995,7 +2988,7 @@ mod indent_host_tests {
             assert!(!arr.is_null());
             assert_eq!(core::slice::from_raw_parts(arr, 4), &[3, 4, 8, 12]);
             assert_eq!(tabstop_count(arr), 3);
-            assert_eq!(tabstop_first(arr), 4);
+            assert_eq!(reovim_tabstop_first(arr), 4);
             assert_eq!(tabstop_at(0, 8, arr, false), 4);
             assert_eq!(tabstop_at(5, 8, arr, false), 8);
             assert_eq!(tabstop_start(6, 8, arr), 4);
@@ -3532,7 +3525,8 @@ pub use self::tabstop_start as reovim_tabstop_start;
 #[allow(non_snake_case)]
 pub unsafe extern "C" fn reovim_tabstop_first(ts: *mut i32) -> i32 {
     // SAFETY: Caller passes a valid host pointer and satisfies the FFI contract.
-    unsafe { tabstop_first(ts) }
+    let vts = unsafe { vts_slice(ts) };
+    tabstop_first_slice(vts)
 }
 
 #[cfg(test)]
