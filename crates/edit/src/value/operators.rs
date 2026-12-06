@@ -1741,6 +1741,9 @@ unsafe fn block_prep(oap: *mut c_void, bdp: *mut BlockDef, lnum: i32, is_del: bo
 }
 export!(reovim_block_prep,block_prep,(oap:*mut c_void,bdp:*mut BlockDef,lnum:i32,is_del:bool) -> ());
 
+const BUF_ML_FLAGS_OFF: usize = 40;
+const ML_EMPTY: i32 = 1;
+
 /// Handle a change operation
 ///
 /// @return  true if edit() returns because of a CTRL-O command
@@ -1762,13 +1765,13 @@ unsafe fn op_change(oap: *mut c_void) -> i32 {
 
         // First delete the text in the region.  In an empty buffer only need to
         // save for undo
-        if *(*crate::startup::globals_retired::curbuf
+        if (*(*crate::startup::globals_retired::curbuf
             .get()
-            .cast::<*mut u8>())
-        .add(8)
+            .cast::<*const u8>())
+        .add(BUF_ML_FLAGS_OFF)
         .cast::<i32>()
-            == 1
-            && *crate::storage::memline::native::ml_get(1) == 0
+            & ML_EMPTY)
+            != 0
         {
             if ops_hf::u_save_cursor() == 0 {
                 return 0;
@@ -2837,13 +2840,13 @@ unsafe fn cursor_pos_info(dict: *mut c_void) {
         let l_visual_mode = *ops_hf::visual_mode();
 
         // Compute the length of the file in characters.
-        if *(*crate::startup::globals_retired::curbuf
+        if (*(*crate::startup::globals_retired::curbuf
             .get()
-            .cast::<*mut u8>())
-        .add(8)
+            .cast::<*const u8>())
+        .add(BUF_ML_FLAGS_OFF)
         .cast::<i32>()
-            == 1
-            && *crate::storage::memline::native::ml_get(1) == 0
+            & ML_EMPTY)
+            != 0
         {
             if dict.is_null() {
                 crate::message::retired::msg::msg(
@@ -3090,13 +3093,13 @@ unsafe fn op_replace(oap: *mut c_void, mut c: i32) -> i32 {
         let mut after_p: *mut u8 = ptr::null_mut();
         let mut had_ctrl_v_cr = false;
 
-        if *(*crate::startup::globals_retired::curbuf
+        if (*(*crate::startup::globals_retired::curbuf
             .get()
-            .cast::<*mut u8>())
-        .add(8)
+            .cast::<*const u8>())
+        .add(BUF_ML_FLAGS_OFF)
         .cast::<i32>()
-            == 1
-            && *crate::storage::memline::native::ml_get(1) == 0
+            & ML_EMPTY)
+            != 0
             || load::<bool>(oap, ops_hf::op_empty())
         {
             return 1; // nothing to do
@@ -3678,13 +3681,13 @@ unsafe fn op_delete(oap: *mut c_void) -> i32 {
         let mut bd: BlockDef = core::mem::zeroed();
         let old_lcount: i32 = load(b, ops_hf::buf_lines());
 
-        if *(*crate::startup::globals_retired::curbuf
+        if (*(*crate::startup::globals_retired::curbuf
             .get()
-            .cast::<*mut u8>())
-        .add(8)
+            .cast::<*const u8>())
+        .add(BUF_ML_FLAGS_OFF)
         .cast::<i32>()
-            == 1
-            && *crate::storage::memline::native::ml_get(1) == 0
+            & ML_EMPTY)
+            != 0
         {
             // nothing to do
             return 1;
