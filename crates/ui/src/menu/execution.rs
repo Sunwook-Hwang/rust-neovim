@@ -59,7 +59,16 @@ pub unsafe fn reovim_show_popupmenu(state: i32, active: bool, select: bool, fini
             .cast::<*const u8>()
             .add(mode as usize);
         let mode_length = crate::options::bytes(name).len();
-        retired::reovim_menu_native_popup_autocmd(name.cast_mut());
+        let _ = retired::apply_autocmds(
+            retired::EVENT_MENUPOPUP,
+            name.cast_mut(),
+            core::ptr::null_mut(),
+            false,
+            *crate::startup::globals_retired::curbuf
+                .get()
+                .cast_const()
+                .cast::<*mut core::ffi::c_void>(),
+        );
         let mut menu = *crate::startup::globals_retired::root_menu
             .get()
             .cast_const()

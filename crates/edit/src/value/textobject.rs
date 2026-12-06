@@ -231,7 +231,8 @@ unsafe fn findpar(pincl: *mut bool, dir: i32, mut count: i32, what: i32, both: b
                 // skip folded lines
                 let mut fold_skipped = false;
                 if first
-                    && retired::reovim_textobject_native_has_folding(
+                    && retired::hasFolding(
+                        *retired::curwin(),
                         curr,
                         &raw mut fold_first,
                         &raw mut fold_last,
@@ -365,12 +366,13 @@ unsafe fn fwd_word(mut count: i32, bigword: bool, eol: bool) -> i32 {
             }
             // When inside a range of folded lines, move to the last char of the
             // last line.
-            if retired::reovim_textobject_native_has_folding(
+            if retired::hasFolding(
+                *retired::curwin(),
                 (*cursor()).line,
                 ptr::null_mut(),
                 &raw mut (*cursor()).line,
             ) {
-                retired::reovim_textobject_native_coladvance_max();
+                let _ = retired::coladvance(*retired::curwin(), retired::MAXCOL);
             }
             let sclass = cls(); // starting class
 
@@ -428,7 +430,8 @@ unsafe fn bck_word(mut count: i32, bigword: bool, mut stop: bool) -> i32 {
             }
             // When inside a range of folded lines, move to the first char of the
             // first line.
-            if retired::reovim_textobject_native_has_folding(
+            if retired::hasFolding(
+                *retired::curwin(),
                 (*cursor()).line,
                 &raw mut (*cursor()).line,
                 ptr::null_mut(),
@@ -495,12 +498,13 @@ unsafe fn end_word(mut count: i32, bigword: bool, mut stop: bool, empty: bool) -
             }
             // When inside a range of folded lines, move to the last char of the
             // last line.
-            if retired::reovim_textobject_native_has_folding(
+            if retired::hasFolding(
+                *retired::curwin(),
                 (*cursor()).line,
                 ptr::null_mut(),
                 &raw mut (*cursor()).line,
             ) {
-                retired::reovim_textobject_native_coladvance_max();
+                let _ = retired::coladvance(*retired::curwin(), retired::MAXCOL);
             }
             let sclass = cls(); // starting class
             if inc_cursor() == -1 {
@@ -723,7 +727,7 @@ unsafe fn current_word(oap: *mut c_void, mut count: i32, include: bool, bigword:
             if *retired::VIsual_active() {
                 // should do something when inclusive == false !
                 (*retired::VIsual()) = start_pos;
-                retired::reovim_textobject_native_redraw_inverted(); // update the inversion
+                retired::redraw_curbuf_later(retired::UPD_INVERTED); // update the inversion
             } else {
                 *field::<Position>(oap, retired::OA_START) = start_pos;
                 *field::<i32>(oap, retired::OA_MOTION_TYPE) = MT_CHAR_WISE;
@@ -970,7 +974,7 @@ unsafe fn current_sent(oap: *mut c_void, mut count: i32, include: bool) -> i32 {
                 (*retired::VIsual()) = start_pos;
                 (*retired::VIsual_mode()) = i32::from(b'v');
                 (*retired::redraw_cmdline()) = true; // show mode later
-                retired::reovim_textobject_native_redraw_inverted(); // update the inversion
+                retired::redraw_curbuf_later(retired::UPD_INVERTED); // update the inversion
             } else {
                 // include a newline after the sentence, if there is one
                 *field::<bool>(oap, retired::OA_INCLUSIVE) = retired::incl(cursor()) == -1;
@@ -1051,7 +1055,7 @@ unsafe fn current_block(
         } else {
             c"%".as_ptr().cast()
         };
-        pos = retired::reovim_textobject_native_findmatch(what);
+        pos = retired::findmatch(ptr::null_mut(), what);
         if !pos.is_null() {
             loop {
                 let remaining = count;
@@ -1059,7 +1063,7 @@ unsafe fn current_block(
                 if remaining <= 0 {
                     break;
                 }
-                pos = retired::reovim_textobject_native_findmatch(what);
+                pos = retired::findmatch(ptr::null_mut(), what);
                 if pos.is_null() {
                     break;
                 }
@@ -1073,7 +1077,7 @@ unsafe fn current_block(
                 if remaining <= 0 {
                     break;
                 }
-                pos = retired::reovim_textobject_native_findmatch_forward(what);
+                pos = retired::findmatchlimit(ptr::null_mut(), what, retired::FM_FORWARD, 0);
                 if pos.is_null() {
                     break;
                 }
@@ -1086,7 +1090,7 @@ unsafe fn current_block(
         // Search for matching ')', '}', etc.
         // Put this position in curwin->w_cursor.
         if !pos.is_null() {
-            end_pos = retired::reovim_textobject_native_findmatch(other);
+            end_pos = retired::findmatch(ptr::null_mut(), other);
         }
         if pos.is_null() || end_pos.is_null() {
             *cursor() = old_pos;
@@ -1126,14 +1130,14 @@ unsafe fn current_block(
             {
                 *cursor() = old_start;
                 retired::decl(cursor());
-                pos = retired::reovim_textobject_native_findmatch(what);
+                pos = retired::findmatch(ptr::null_mut(), what);
                 if pos.is_null() {
                     *cursor() = old_pos;
                     return FAIL;
                 }
                 start_pos = *pos;
                 *cursor() = *pos;
-                end_pos = retired::reovim_textobject_native_findmatch(other);
+                end_pos = retired::findmatch(ptr::null_mut(), other);
                 if end_pos.is_null() {
                     *cursor() = old_pos;
                     return FAIL;
@@ -1153,7 +1157,7 @@ unsafe fn current_block(
             }
             (*retired::VIsual()) = start_pos;
             (*retired::VIsual_mode()) = i32::from(b'v');
-            retired::reovim_textobject_native_redraw_inverted(); // update the inversion
+            retired::redraw_curbuf_later(retired::UPD_INVERTED); // update the inversion
             retired::reovim_textobject_native_showmode();
         } else {
             *field::<Position>(oap, retired::OA_START) = start_pos;
@@ -1291,12 +1295,18 @@ unsafe fn current_tagblock(oap: *mut c_void, count_arg: i32, include: bool) -> i
                 // Put this position in start_pos.
                 let mut n = 0;
                 while n < count {
-                    if retired::reovim_textobject_native_searchpair(
+                    if retired::do_searchpair(
                         c"<[^ \t>/!]\\+\\%(\\_s\\_[^>]\\{-}[^/]>\\|$\\|\\_s\\=>\\)"
                             .as_ptr()
                             .cast(),
+                        c"".as_ptr().cast(),
                         c"</[^>]*>".as_ptr().cast(),
                         BACKWARD,
+                        ptr::null(),
+                        0,
+                        ptr::null_mut(),
+                        0,
+                        0,
                     ) <= 0
                     {
                         *cursor() = old_pos;
@@ -1329,10 +1339,16 @@ unsafe fn current_tagblock(oap: *mut c_void, count_arg: i32, include: bool) -> i
                 epat.extend_from_slice(name);
                 epat.extend_from_slice(b">\\c\0");
 
-                let r = retired::reovim_textobject_native_searchpair(
+                let r = retired::do_searchpair(
                     spat.as_ptr(),
+                    c"".as_ptr().cast(),
                     epat.as_ptr(),
                     FORWARD,
+                    ptr::null(),
+                    0,
+                    ptr::null_mut(),
+                    0,
+                    0,
                 );
                 drop(spat);
                 drop(epat);
@@ -1407,7 +1423,7 @@ unsafe fn current_tagblock(oap: *mut c_void, count_arg: i32, include: bool) -> i
                     }
                     (*retired::VIsual()) = start_pos;
                     (*retired::VIsual_mode()) = i32::from(b'v');
-                    retired::reovim_textobject_native_redraw_inverted(); // update the inversion
+                    retired::redraw_curbuf_later(retired::UPD_INVERTED); // update the inversion
                     retired::reovim_textobject_native_showmode();
                 } else {
                     *field::<Position>(oap, retired::OA_START) = start_pos;
@@ -1585,7 +1601,7 @@ unsafe fn current_par(oap: *mut c_void, count: i32, include: bool, kind: i32) ->
                     (*retired::VIsual()).col = 0;
                 }
                 (*retired::VIsual_mode()) = i32::from(b'V');
-                retired::reovim_textobject_native_redraw_inverted(); // update the inversion
+                retired::redraw_curbuf_later(retired::UPD_INVERTED); // update the inversion
                 retired::reovim_textobject_native_showmode();
             } else {
                 let start = field::<Position>(oap, retired::OA_START);
@@ -1868,7 +1884,7 @@ unsafe fn current_quote(oap: *mut c_void, count: i32, include: bool, quotechar: 
                                 || at((*retired::VIsual()).col - 1) != quotechar))))
             {
                 (*retired::VIsual()) = *cursor();
-                retired::reovim_textobject_native_redraw_inverted();
+                retired::redraw_curbuf_later(retired::UPD_INVERTED);
             }
         } else {
             *field::<Position>(oap, retired::OA_START) = *cursor();

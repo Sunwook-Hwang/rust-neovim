@@ -27,7 +27,7 @@ pub(crate) unsafe fn reovim_show_menus_recursive(mut menu: *mut Menu, modes: i32
                 retired::msg_outnum((*menu).priority);
                 retired::msg_puts(c" ".as_ptr().cast());
             }
-            retired::reovim_menu_native_display_name((*menu).name);
+            let _ = retired::msg_outtrans((*menu).name, retired::HLF_D, false);
         }
         if !menu.is_null() && (*menu).children.is_null() {
             let mut next = 0;
@@ -71,9 +71,9 @@ pub(crate) unsafe fn reovim_show_menus_recursive(mut menu: *mut Menu, modes: i32
                 ));
                 retired::msg_puts(c" ".as_ptr().cast());
                 if *(*menu).strings[bit] == 0 {
-                    retired::reovim_menu_native_display_nop();
+                    retired::msg_puts_hl(retired::s(c"<Nop>"), retired::HLF_8, false);
                 } else {
-                    retired::reovim_menu_native_display_mapping((*menu).strings[bit]);
+                    let _ = retired::msg_outtrans_special((*menu).strings[bit], false, 0);
                 }
             }
         } else {
@@ -119,7 +119,7 @@ pub(crate) unsafe fn reovim_show_menus(path: *mut u8, modes: i32) -> i32 {
             }
         }
         *retired::menus_locked.get() += 1;
-        retired::reovim_menu_native_display_title();
+        retired::msg_puts_title(retired::s(c"\n--- Menus ---"));
         reovim_show_menus_recursive(menu, modes, 0);
         *retired::menus_locked.get() -= 1;
         1

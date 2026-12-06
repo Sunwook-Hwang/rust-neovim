@@ -160,7 +160,15 @@ unsafe fn op_shift(oap: *mut c_void, curs_top: bool, amount: i32) {
         }
 
         // Set "'[" and "']" marks.
-        if !ops_hf::lockmarks() {
+        if !((*(crate::startup::globals_retired::cmdmod
+            .get()
+            .cast_const()
+            .cast::<u8>())
+        .add(8)
+        .cast::<i32>()
+            & 0x0040)
+            != 0)
+        {
             let b = *ops_hf::current_buf();
             *field::<Position>(b, ops_hf::buf_op_start()) = start;
             let op_end = field::<Position>(b, ops_hf::buf_op_end());
@@ -171,7 +179,16 @@ unsafe fn op_shift(oap: *mut c_void, curs_top: bool, amount: i32) {
             }
         }
 
-        ops_hf::changed_lines(start.line, end.line + 1);
+        crate::storage::change::retired::changed_lines(
+            *crate::startup::globals_retired::curbuf
+                .get()
+                .cast::<*mut c_void>(),
+            start.line,
+            0,
+            end.line + 1,
+            0,
+            true,
+        );
     }
 }
 export!(reovim_op_shift,op_shift,(oap:*mut c_void,curs_top:bool,amount:i32) -> ());
@@ -497,7 +514,8 @@ unsafe fn shift_block(oap: *mut c_void, amount: i32) {
 
             let new_line_len =
                 bd.textcol + tabs + spaces + (old_line_len - bd.textstart.offset_from(oldp) as i32);
-            newp = ops_hf::xmalloc(new_line_len as usize + 1);
+            newp =
+                crate::foundations::memory_retired::xmalloc(new_line_len as usize + 1).cast::<u8>();
             ptr::copy(oldp, newp, bd.textcol as usize);
             startcol = bd.textcol;
             oldlen = bd.textstart.offset_from(old_textstart) as i32 + col_pre;
@@ -569,7 +587,8 @@ unsafe fn shift_block(oap: *mut c_void, amount: i32) {
             let new_line_len =
                 fixedlen + fill + (old_line_len - non_white.offset_from(oldp) as i32);
 
-            newp = ops_hf::xmalloc(new_line_len as usize + 1);
+            newp =
+                crate::foundations::memory_retired::xmalloc(new_line_len as usize + 1).cast::<u8>();
             startcol = fixedlen;
             oldlen = bd.textcol + non_white.offset_from(bd.textstart) as i32 - fixedlen;
             newlen = fill;
@@ -583,7 +602,7 @@ unsafe fn shift_block(oap: *mut c_void, amount: i32) {
             );
         }
         // replace the line
-        ops_hf::ml_replace((*cur).line, newp);
+        let _ = crate::storage::memline::native::ml_replace((*cur).line, newp, false);
         ops_hf::changed_bytes((*cur).line, bd.textcol);
         ops_hf::splice_cols((*cur).line - 1, startcol, oldlen, newlen);
         *ops_hf::state() = oldstate;
@@ -661,7 +680,7 @@ unsafe fn block_insert(
                 }
                 spaces = spaces.max(0); // can happen when the cursor was moved
 
-                let newp = ops_hf::xmalloc(
+                let newp = crate::foundations::memory_retired::xmalloc(
                     ops_hf::line_len(lnum) as usize
                         + spaces as usize
                         + slen
@@ -672,7 +691,8 @@ unsafe fn block_insert(
                         }
                         + count as usize
                         + 1,
-                );
+                )
+                .cast::<u8>();
 
                 // copy up to shifted part
                 ptr::copy(oldp, newp, offset as usize);
@@ -711,7 +731,7 @@ unsafe fn block_insert(
                 }
                 ptr::copy(oldp, newp.offset(offset as isize), strlen(oldp) + 1);
 
-                ops_hf::ml_replace(lnum, newp);
+                let _ = crate::storage::memline::native::ml_replace(lnum, newp, false);
                 ops_hf::splice_cols(lnum - 1, startcol, skipped, offset - startcol);
 
                 if lnum == end.line {
@@ -735,7 +755,16 @@ unsafe fn block_insert(
         // Only call changed_lines if we actually modified additional lines beyond the first
         // This matches the condition for the for loop above: start + 1 <= end
         if start.line < end.line {
-            ops_hf::changed_lines(start.line + 1, end.line + 1);
+            crate::storage::change::retired::changed_lines(
+                *crate::startup::globals_retired::curbuf
+                    .get()
+                    .cast::<*mut c_void>(),
+                start.line + 1,
+                0,
+                end.line + 1,
+                0,
+                true,
+            );
         }
     }
 }
@@ -835,7 +864,16 @@ unsafe fn op_tilde(oap: *mut c_void) {
                 pos.line += 1;
             }
             if did_change {
-                ops_hf::changed_lines((*start).line, (*end).line + 1);
+                crate::storage::change::retired::changed_lines(
+                    *crate::startup::globals_retired::curbuf
+                        .get()
+                        .cast::<*mut c_void>(),
+                    (*start).line,
+                    0,
+                    (*end).line + 1,
+                    0,
+                    true,
+                );
             }
         } else {
             // not block mode
@@ -875,10 +913,18 @@ unsafe fn op_tilde(oap: *mut c_void) {
 
         if !did_change && load::<bool>(oap, ops_hf::op_is_visual()) {
             // No change: need to remove the Visual selection
-            ops_hf::redraw_inverted();
+            crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later(20);
         }
 
-        if !ops_hf::lockmarks() {
+        if !((*(crate::startup::globals_retired::cmdmod
+            .get()
+            .cast_const()
+            .cast::<u8>())
+        .add(8)
+        .cast::<i32>()
+            & 0x0040)
+            != 0)
+        {
             // Set '[ and '] marks.
             let b = *ops_hf::current_buf();
             *field::<Position>(b, ops_hf::buf_op_start()) = *start;
@@ -1013,7 +1059,25 @@ unsafe fn adjust_cursor_eol() {
 
         if (ve & 4) != 0 {
             // In virtual edit mode keep the cursor past the end of the line.
-            (*cur).extra = ops_hf::cursor_vcol_width();
+            (*cur).extra = {
+                let mut scol = 0i32;
+                let mut ecol = 0i32;
+                crate::cursor::plines::retired::entry_getvcol(
+                    *crate::startup::globals_retired::curwin
+                        .get()
+                        .cast::<*mut c_void>(),
+                    reovim_state::typed_refs::WindowRef::from_raw_unchecked(
+                        *crate::startup::globals_retired::curwin
+                            .get()
+                            .cast::<*mut c_void>(),
+                    )
+                    .field(reovim_state::typed_refs::win::CURSOR),
+                    &raw mut scol,
+                    core::ptr::null_mut(),
+                    &raw mut ecol,
+                );
+                ecol - scol + 1
+            };
         }
     }
 }
@@ -1209,7 +1273,15 @@ unsafe fn charwise_block_prep(
         if lnum == start.line {
             startcol = start.col;
             if *ops_hf::virtual_op() != 0 {
-                ops_hf::vcol_range(&raw mut start, &raw mut cs, &raw mut ce);
+                crate::cursor::plines::retired::entry_getvcol(
+                    *crate::startup::globals_retired::curwin
+                        .get()
+                        .cast::<*mut c_void>(),
+                    &raw mut start,
+                    &raw mut cs,
+                    core::ptr::null_mut(),
+                    &raw mut ce,
+                );
                 if ce != cs && start.extra > 0 {
                     // Part of a tab selected -- but don't double-count it.
                     (*bdp).start_char_vcols = ce - cs + 1;
@@ -1222,7 +1294,15 @@ unsafe fn charwise_block_prep(
         if lnum == end.line {
             endcol = end.col;
             if *ops_hf::virtual_op() != 0 {
-                ops_hf::vcol_range(&raw mut end, &raw mut cs, &raw mut ce);
+                crate::cursor::plines::retired::entry_getvcol(
+                    *crate::startup::globals_retired::curwin
+                        .get()
+                        .cast::<*mut c_void>(),
+                    &raw mut end,
+                    &raw mut cs,
+                    core::ptr::null_mut(),
+                    &raw mut ce,
+                );
                 if *p.offset(endcol as isize) == 0
                     || (cs + end.extra < ce
                         // Don't add space for double-wide
@@ -1352,7 +1432,14 @@ unsafe fn op_colon(oap: *mut c_void) {
             // When using !! on a closed fold the range ".!" works best to operate
             // on, it will be made the whole closed fold later.
             let mut end_of_start_fold = start.line;
-            ops_hf::has_folding(start.line, &raw mut end_of_start_fold);
+            crate::fold::retired::entry_hasFolding(
+                *crate::startup::globals_retired::curwin
+                    .get()
+                    .cast::<*mut c_void>(),
+                start.line,
+                core::ptr::null_mut(),
+                &raw mut end_of_start_fold,
+            );
             if end.line != start.line && end.line != end_of_start_fold {
                 // Make it a range with the end line.
                 ops_hf::stuffchar(i32::from(b','));
@@ -1363,7 +1450,7 @@ unsafe fn op_colon(oap: *mut c_void) {
                 } else if start.line == (*cur).line
                     // do not use ".+number" for a closed fold, it would count
                     // folded lines twice
-                    && !ops_hf::has_folding(end.line, ptr::null_mut())
+                    && !crate::fold::retired::entry_hasFolding(*crate::startup::globals_retired::curwin.get().cast::<*mut c_void>(), end.line, core::ptr::null_mut(), ptr::null_mut())
                 {
                     stuff(c".+");
                     ops_hf::stuffnum(load::<i32>(oap, ops_hf::op_line_count()) - 1);
@@ -1460,11 +1547,21 @@ unsafe fn get_op_vcol(oap: *mut c_void, redo_visual_vcol: i32, initial: bool) {
         // (Actually, this does convert column positions into character
         // positions)
         (*cur).line = (*oend).line;
-        ops_hf::coladvance(*end_vcol);
+        let _ = crate::cursor::retired::entry_coladvance(
+            *crate::startup::globals_retired::curwin
+                .get()
+                .cast::<*mut c_void>(),
+            *end_vcol,
+        );
         *oend = *cur;
 
         *cur = *ostart;
-        ops_hf::coladvance(*start_vcol);
+        let _ = crate::cursor::retired::entry_coladvance(
+            *crate::startup::globals_retired::curwin
+                .get()
+                .cast::<*mut c_void>(),
+            *start_vcol,
+        );
         *ostart = *cur;
     }
 }
@@ -1498,7 +1595,15 @@ unsafe fn op_function(oap: *const c_void) {
             // in the function; the callback shim saves and restores them.
             ops_hf::opfunc_call(motion_type);
 
-            if ops_hf::lockmarks() {
+            if (*(crate::startup::globals_retired::cmdmod
+                .get()
+                .cast_const()
+                .cast::<u8>())
+            .add(8)
+            .cast::<i32>()
+                & 0x0040)
+                != 0
+            {
                 // the function may have switched buffers
                 let b = *ops_hf::current_buf();
                 *field::<Position>(b, ops_hf::buf_op_start()) = orig_start;
@@ -1663,7 +1768,14 @@ unsafe fn op_change(oap: *mut c_void) -> i32 {
 
         // First delete the text in the region.  In an empty buffer only need to
         // save for undo
-        if ops_hf::buf_empty() {
+        if *(*crate::startup::globals_retired::curbuf
+            .get()
+            .cast::<*mut u8>())
+        .add(8)
+        .cast::<i32>()
+            == 1
+            && *crate::storage::memline::native::ml_get(1) == 0
+        {
             if ops_hf::u_save_cursor() == 0 {
                 return 0;
             }
@@ -1708,7 +1820,7 @@ unsafe fn op_change(oap: *mut c_void) -> i32 {
         // block.
         // Don't repeat the insert when Insert mode ended with CTRL-C.
         let oend: Position = load(oap, ops_hf::op_end());
-        if motion_type == MT_BLOCK_WISE && ostart.line != oend.line && !ops_hf::got_int() {
+        if motion_type == MT_BLOCK_WISE && ostart.line != oend.line && !(*retired::got_int()) {
             // Auto-indenting may have changed the indent.  If the cursor was past
             // the indent, exclude that indent change from the inserted text.
             let firstline = ops_hf::line(ostart.line);
@@ -1724,7 +1836,8 @@ unsafe fn op_change(oap: *mut c_void) -> i32 {
             if ins_len > 0 {
                 // Subsequent calls to ml_get() flush the firstline data - take a
                 // copy of the inserted text.
-                let ins_text = ops_hf::xmalloc(ins_len as usize + 1);
+                let ins_text =
+                    crate::foundations::memory_retired::xmalloc(ins_len as usize + 1).cast::<u8>();
                 ptr::copy_nonoverlapping(
                     firstline.offset(bd.textcol as isize),
                     ins_text,
@@ -1745,7 +1858,10 @@ unsafe fn op_change(oap: *mut c_void) -> i32 {
                         // initial coladd offset as part of "startspaces"
                         if bd.is_short != 0 {
                             vpos.line = linenr;
-                            ops_hf::getvpos(
+                            crate::cursor::retired::entry_getvpos(
+                                *crate::startup::globals_retired::curwin
+                                    .get()
+                                    .cast::<*mut c_void>(),
                                 &raw mut vpos,
                                 load::<i32>(oap, ops_hf::op_start_vcol()),
                             );
@@ -1753,12 +1869,13 @@ unsafe fn op_change(oap: *mut c_void) -> i32 {
                             vpos.extra = 0;
                         }
                         let oldp = ops_hf::line(linenr);
-                        let newp = ops_hf::xmalloc(
+                        let newp = crate::foundations::memory_retired::xmalloc(
                             ops_hf::line_len(linenr) as usize
                                 + vpos.extra as usize
                                 + ins_len as usize
                                 + 1,
-                        );
+                        )
+                        .cast::<u8>();
                         // copy up to block start
                         ptr::copy(oldp, newp, bd.textcol as usize);
                         let mut newlen = bd.textcol;
@@ -1772,13 +1889,26 @@ unsafe fn op_change(oap: *mut c_void) -> i32 {
                             newp.offset(newlen as isize),
                             strlen(rest) + 1,
                         );
-                        ops_hf::ml_replace(linenr, newp);
+                        let _ = crate::storage::memline::native::ml_replace(linenr, newp, false);
                         ops_hf::splice_cols(linenr - 1, bd.textcol, 0, vpos.extra + ins_len);
                     }
                     linenr += 1;
                 }
-                ops_hf::check_cursor();
-                ops_hf::changed_lines(ostart.line + 1, oend.line + 1);
+                crate::cursor::retired::entry_check_cursor(
+                    *crate::startup::globals_retired::curwin
+                        .get()
+                        .cast::<*mut c_void>(),
+                );
+                crate::storage::change::retired::changed_lines(
+                    *crate::startup::globals_retired::curbuf
+                        .get()
+                        .cast::<*mut c_void>(),
+                    ostart.line + 1,
+                    0,
+                    oend.line + 1,
+                    0,
+                    true,
+                );
                 ops_hf::xfree(ins_text.cast());
             }
         }
@@ -1820,7 +1950,16 @@ unsafe fn op_addsub(oap: *mut c_void, prenum1: i32, g_cmd: bool) {
             change_cnt = i64::from(ops_hf::do_addsub(op_type, &raw mut pos, 0, amount));
             *ops_hf::disable_fold_update() -= 1;
             if change_cnt != 0 {
-                ops_hf::changed_lines(pos.line, pos.line + 1);
+                crate::storage::change::retired::changed_lines(
+                    *crate::startup::globals_retired::curbuf
+                        .get()
+                        .cast::<*mut c_void>(),
+                    pos.line,
+                    0,
+                    pos.line + 1,
+                    0,
+                    true,
+                );
             }
         } else {
             let mut length;
@@ -1880,17 +2019,35 @@ unsafe fn op_addsub(oap: *mut c_void, prenum1: i32, g_cmd: bool) {
 
             *ops_hf::disable_fold_update() -= 1;
             if change_cnt != 0 {
-                ops_hf::changed_lines((*ostart).line, (*oend).line + 1);
+                crate::storage::change::retired::changed_lines(
+                    *crate::startup::globals_retired::curbuf
+                        .get()
+                        .cast::<*mut c_void>(),
+                    (*ostart).line,
+                    0,
+                    (*oend).line + 1,
+                    0,
+                    true,
+                );
             }
 
             if change_cnt == 0 && load::<bool>(oap, ops_hf::op_is_visual()) {
                 // No change: need to remove the Visual selection
-                ops_hf::redraw_inverted();
+                crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later(20);
             }
 
             // Set '[ mark if something changed. Keep the last end
             // position from do_addsub().
-            if change_cnt > 0 && !ops_hf::lockmarks() {
+            if change_cnt > 0
+                && !((*(crate::startup::globals_retired::cmdmod
+                    .get()
+                    .cast_const()
+                    .cast::<u8>())
+                .add(8)
+                .cast::<i32>()
+                    & 0x0040)
+                    != 0)
+            {
                 *field::<Position>(b, ops_hf::buf_op_start()) = startpos;
             }
 
@@ -1956,7 +2113,11 @@ unsafe fn do_addsub(op_type: i32, pos: *mut Position, mut length: i32, prenum1: 
         let do_unsigned = has_flag(nf, b'u'); // "Unsigned"
         let do_blank = has_flag(nf, b'k'); // "blanK"
 
-        if ops_hf::virtual_active() {
+        if crate::value::mbyte::retired::virtual_active(
+            *crate::startup::globals_retired::curwin
+                .get()
+                .cast::<*mut c_void>(),
+        ) {
             save_coladd = (*pos).extra;
             (*pos).extra = 0;
         }
@@ -2232,7 +2393,10 @@ unsafe fn do_addsub(op_type: i32, pos: *mut Position, mut length: i32, prenum1: 
                 // Prepare the leading characters in buf1[].
                 // When there are many leading zeros it could be very long.
                 // Allocate a bit too much.
-                let buf1 = ops_hf::xmalloc((length as isize as usize).wrapping_add(NUMBUFLEN));
+                let buf1 = crate::foundations::memory_retired::xmalloc(
+                    (length as isize as usize).wrapping_add(NUMBUFLEN),
+                )
+                .cast::<u8>();
                 let mut p = buf1;
                 if negative && (!visual || was_positive) {
                     *p = b'-';
@@ -2303,7 +2467,15 @@ unsafe fn do_addsub(op_type: i32, pos: *mut Position, mut length: i32, prenum1: 
                 }
             }
 
-            if !ops_hf::lockmarks() {
+            if !((*(crate::startup::globals_retired::cmdmod
+                .get()
+                .cast_const()
+                .cast::<u8>())
+            .add(8)
+            .cast::<i32>()
+                & 0x0040)
+                != 0)
+            {
                 // set the '[ and '] marks
                 *field::<Position>(b, ops_hf::buf_op_start()) = startpos;
                 let e = field::<Position>(b, ops_hf::buf_op_end());
@@ -2317,8 +2489,17 @@ unsafe fn do_addsub(op_type: i32, pos: *mut Position, mut length: i32, prenum1: 
         if visual {
             *cur = save_cursor;
         } else if did_change {
-            ops_hf::set_curswant();
-        } else if ops_hf::virtual_active() {
+            *reovim_state::typed_refs::WindowRef::from_raw_unchecked(
+                *crate::startup::globals_retired::curwin
+                    .get()
+                    .cast::<*mut c_void>(),
+            )
+            .field(reovim_state::typed_refs::win::SET_CURSWANT) = 1;
+        } else if crate::value::mbyte::retired::virtual_active(
+            *crate::startup::globals_retired::curwin
+                .get()
+                .cast::<*mut c_void>(),
+        ) {
             (*cur).extra = save_coladd;
         }
 
@@ -2391,7 +2572,17 @@ unsafe fn do_join(
             let ti = t as usize;
             curr_start = ops_hf::line((*cur).line + t);
             curr = curr_start;
-            if t == 0 && setmark && !ops_hf::lockmarks() {
+            if t == 0
+                && setmark
+                && !((*(crate::startup::globals_retired::cmdmod
+                    .get()
+                    .cast_const()
+                    .cast::<u8>())
+                .add(8)
+                .cast::<i32>()
+                    & 0x0040)
+                    != 0)
+            {
                 // Set the '[ mark.
                 let wb: *mut c_void = load(*ops_hf::current_win(), ops_hf::win_buffer());
                 let s = field::<Position>(wb, ops_hf::buf_op_start());
@@ -2443,7 +2634,24 @@ unsafe fn do_join(
 
             if t > 0 && *ops_hf::splice_pending_count() == 0 {
                 let removed = curr.offset_from(curr_start) as i32;
-                ops_hf::join_splice((*cur).line - 1, sumsize, removed, spaces[ti]);
+                {
+                    let __rem = removed;
+                    let __sp = spaces[ti];
+                    crate::upcalls_l4_display::reovim_upcall_l4d_em_splice(
+                        *crate::startup::globals_retired::curbuf
+                            .get()
+                            .cast::<*mut c_void>(),
+                        (*cur).line - 1,
+                        sumsize,
+                        1,
+                        __rem,
+                        __rem as isize + 1,
+                        0,
+                        __sp,
+                        __sp as isize,
+                        1,
+                    );
+                }
             }
             currsize = strlen(curr) as i32;
             sumsize += currsize + spaces[ti];
@@ -2470,7 +2678,7 @@ unsafe fn do_join(
                 }
             }
             ops_hf::line_breakcheck();
-            if ops_hf::got_int() {
+            if *retired::got_int() {
                 return 0;
             }
             t += 1;
@@ -2481,7 +2689,7 @@ unsafe fn do_join(
 
         // allocate the space for the new line
         let newp_len = sumsize as usize;
-        let newp = ops_hf::xmalloc(newp_len + 1);
+        let newp = crate::foundations::memory_retired::xmalloc(newp_len + 1).cast::<u8>();
         *newp.add(newp_len) = 0;
         let mut cend = newp.offset(sumsize as isize);
 
@@ -2533,7 +2741,16 @@ unsafe fn do_join(
 
         let _ = crate::storage::memline::native::ml_replace_len((*cur).line, newp, newp_len, false);
 
-        if setmark && !ops_hf::lockmarks() {
+        if setmark
+            && !((*(crate::startup::globals_retired::cmdmod
+                .get()
+                .cast_const()
+                .cast::<u8>())
+            .add(8)
+            .cast::<i32>()
+                & 0x0040)
+                != 0)
+        {
             // Set the '] mark.
             let wb: *mut c_void = load(*ops_hf::current_win(), ops_hf::win_buffer());
             let e = field::<Position>(wb, ops_hf::buf_op_end());
@@ -2575,10 +2792,19 @@ unsafe fn do_join(
         } else {
             col
         };
-        ops_hf::check_cursor_col();
+        crate::cursor::retired::entry_check_cursor_col(
+            *crate::startup::globals_retired::curwin
+                .get()
+                .cast::<*mut c_void>(),
+        );
 
         (*cur).extra = 0;
-        ops_hf::set_curswant();
+        *reovim_state::typed_refs::WindowRef::from_raw_unchecked(
+            *crate::startup::globals_retired::curwin
+                .get()
+                .cast::<*mut c_void>(),
+        )
+        .field(reovim_state::typed_refs::win::SET_CURSWANT) = 1;
 
         1
     }
@@ -2617,7 +2843,14 @@ unsafe fn cursor_pos_info(dict: *mut c_void) {
         let l_visual_mode = *ops_hf::visual_mode();
 
         // Compute the length of the file in characters.
-        if ops_hf::buf_empty() {
+        if *(*crate::startup::globals_retired::curbuf
+            .get()
+            .cast::<*mut u8>())
+        .add(8)
+        .cast::<i32>()
+            == 1
+            && *crate::storage::memline::native::ml_get(1) == 0
+        {
             if dict.is_null() {
                 crate::message::retired::msg::msg(
                     (&raw const crate::startup::globals_retired::no_lines_msg).cast::<u8>(),
@@ -2683,7 +2916,7 @@ unsafe fn cursor_pos_info(dict: *mut c_void) {
                 // Check for a CTRL-C every 100000 characters.
                 if byte_count > last_check {
                     ops_hf::os_breakcheck();
-                    if ops_hf::got_int() {
+                    if *retired::got_int() {
                         return;
                     }
                     last_check = byte_count + 100000;
@@ -2731,7 +2964,27 @@ unsafe fn cursor_pos_info(dict: *mut c_void) {
                             eol_size,
                         );
                         if lnum == load::<i32>(b, ops_hf::buf_lines())
-                            && ops_hf::buf_no_eol()
+                            && (*reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+                                *crate::startup::globals_retired::curbuf
+                                    .get()
+                                    .cast::<*mut c_void>(),
+                            )
+                            .field(reovim_state::typed_refs::buf::EOL)
+                                == 0
+                                && (*reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+                                    *crate::startup::globals_retired::curbuf
+                                        .get()
+                                        .cast::<*mut c_void>(),
+                                )
+                                .field(reovim_state::typed_refs::buf::BINARY)
+                                    != 0
+                                    || *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+                                        *crate::startup::globals_retired::curbuf
+                                            .get()
+                                            .cast::<*mut c_void>(),
+                                    )
+                                    .field(reovim_state::typed_refs::buf::FIXEOL)
+                                        == 0))
                             && (strlen(s) as i32) < len
                         {
                             byte_count_cursor -= i64::from(eol_size);
@@ -2762,7 +3015,28 @@ unsafe fn cursor_pos_info(dict: *mut c_void) {
             }
 
             // Correction for when last line doesn't have an EOL.
-            if ops_hf::buf_no_eol() {
+            if *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+                *crate::startup::globals_retired::curbuf
+                    .get()
+                    .cast::<*mut c_void>(),
+            )
+            .field(reovim_state::typed_refs::buf::EOL)
+                == 0
+                && (*reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+                    *crate::startup::globals_retired::curbuf
+                        .get()
+                        .cast::<*mut c_void>(),
+                )
+                .field(reovim_state::typed_refs::buf::BINARY)
+                    != 0
+                    || *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+                        *crate::startup::globals_retired::curbuf
+                            .get()
+                            .cast::<*mut c_void>(),
+                    )
+                    .field(reovim_state::typed_refs::buf::FIXEOL)
+                        == 0)
+            {
                 byte_count -= i64::from(eol_size);
             }
 
@@ -2822,7 +3096,15 @@ unsafe fn op_replace(oap: *mut c_void, mut c: i32) -> i32 {
         let mut after_p: *mut u8 = ptr::null_mut();
         let mut had_ctrl_v_cr = false;
 
-        if ops_hf::buf_empty() || load::<bool>(oap, ops_hf::op_empty()) {
+        if *(*crate::startup::globals_retired::curbuf
+            .get()
+            .cast::<*mut u8>())
+        .add(8)
+        .cast::<i32>()
+            == 1
+            && *crate::storage::memline::native::ml_get(1) == 0
+            || load::<bool>(oap, ops_hf::op_empty())
+        {
             return 1; // nothing to do
         }
         if c == -1 {
@@ -2866,7 +3148,13 @@ unsafe fn op_replace(oap: *mut c_void, mut c: i32) -> i32 {
                             col: 0,
                             extra: 0,
                         };
-                        ops_hf::getvpos(&raw mut vpos, o_start_vcol);
+                        crate::cursor::retired::entry_getvpos(
+                            *crate::startup::globals_retired::curwin
+                                .get()
+                                .cast::<*mut c_void>(),
+                            &raw mut vpos,
+                            o_start_vcol,
+                        );
                         bd.startspaces += vpos.extra;
                         n = bd.startspaces;
                     } else {
@@ -2919,7 +3207,8 @@ unsafe fn op_replace(oap: *mut c_void, mut c: i32) -> i32 {
                             );
                         }
                     }
-                    let newp = ops_hf::xmalloc(newp_size + 1);
+                    let newp =
+                        crate::foundations::memory_retired::xmalloc(newp_size + 1).cast::<u8>();
                     *newp.add(newp_size) = 0;
                     // copy up to deleted part
                     ptr::copy(oldp, newp, bd.textcol as usize);
@@ -2961,12 +3250,13 @@ unsafe fn op_replace(oap: *mut c_void, mut c: i32) -> i32 {
                     } else {
                         // Replacing with \r or \n means splitting the line.
                         after_p_len = col as usize;
-                        after_p = ops_hf::xmalloc(after_p_len);
+                        after_p =
+                            crate::foundations::memory_retired::xmalloc(after_p_len).cast::<u8>();
                         ptr::copy(oldp, after_p, after_p_len);
                         newrows = 1;
                     }
                     // replace the line
-                    ops_hf::ml_replace((*cur).line, newp);
+                    let _ = crate::storage::memline::native::ml_replace((*cur).line, newp, false);
                     *ops_hf::splice_pending_count() += 1;
                     let baselnum = (*cur).line;
                     if !after_p.is_null() {
@@ -3035,7 +3325,13 @@ unsafe fn op_replace(oap: *mut c_void, mut c: i32) -> i32 {
                             }
                             ops_hf::coladvance_force(ops_hf::getviscol());
                             if (*cur).line == (*oend).line {
-                                ops_hf::getvpos(oend, end_vcol);
+                                crate::cursor::retired::entry_getvpos(
+                                    *crate::startup::globals_retired::curwin
+                                        .get()
+                                        .cast::<*mut c_void>(),
+                                    oend,
+                                    end_vcol,
+                                );
                             }
                         }
                         // with "coladd" set may move to just after a TAB
@@ -3081,10 +3377,22 @@ unsafe fn op_replace(oap: *mut c_void, mut c: i32) -> i32 {
         }
 
         *cur = *ostart;
-        ops_hf::check_cursor();
+        crate::cursor::retired::entry_check_cursor(
+            *crate::startup::globals_retired::curwin
+                .get()
+                .cast::<*mut c_void>(),
+        );
         ops_hf::changed_lines_col((*ostart).line, (*ostart).col, (*oend).line + 1);
 
-        if !ops_hf::lockmarks() {
+        if !((*(crate::startup::globals_retired::cmdmod
+            .get()
+            .cast_const()
+            .cast::<u8>())
+        .add(8)
+        .cast::<i32>()
+            & 0x0040)
+            != 0)
+        {
             // Set "'[" and "']" marks.
             *field::<Position>(b, ops_hf::buf_op_start()) = *ostart;
             *field::<Position>(b, ops_hf::buf_op_end()) = *oend;
@@ -3117,7 +3425,7 @@ unsafe fn op_insert(oap: *mut c_void, count1: i32) {
 
         // vis block is still marked. Get rid of it now.
         (*cur).line = (*ostart).line;
-        ops_hf::redraw_inverted();
+        crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later(20);
         ops_hf::update_screen();
 
         if motion_type == MT_BLOCK_WISE {
@@ -3168,7 +3476,12 @@ unsafe fn op_insert(oap: *mut c_void, count1: i32) {
         if *o_type == OP_APPEND {
             if motion_type == MT_BLOCK_WISE && (*cur).extra == 0 {
                 // Move the cursor to the character right of the block.
-                ops_hf::set_curswant();
+                *reovim_state::typed_refs::WindowRef::from_raw_unchecked(
+                    *crate::startup::globals_retired::curwin
+                        .get()
+                        .cast::<*mut c_void>(),
+                )
+                .field(reovim_state::typed_refs::win::SET_CURSWANT) = 1;
                 while *ops_hf::cursor_pos() != 0 && (*cur).col < bd.textcol + bd.textlen {
                     (*cur).col += 1;
                 }
@@ -3187,7 +3500,11 @@ unsafe fn op_insert(oap: *mut c_void, count1: i32) {
                 }
             } else {
                 *cur = *oend;
-                ops_hf::check_cursor_col();
+                crate::cursor::retired::entry_check_cursor_col(
+                    *crate::startup::globals_retired::curwin
+                        .get()
+                        .cast::<*mut c_void>(),
+                );
 
                 // Works just like an 'i'nsert on the next character.
                 if *ops_hf::line((*cur).line) != 0 && *o_start_vcol != *o_end_vcol {
@@ -3214,7 +3531,7 @@ unsafe fn op_insert(oap: *mut c_void, count1: i32) {
         // If user has moved off this line, we don't know what to do, so do
         // nothing.
         // Also don't repeat the insert when Insert mode ended with CTRL-C.
-        if (*cur).line != (*ostart).line || ops_hf::got_int() {
+        if (*cur).line != (*ostart).line || (*retired::got_int()) {
             return;
         }
 
@@ -3318,7 +3635,8 @@ unsafe fn op_insert(oap: *mut c_void, count1: i32) {
             len -= add;
             let ins_len = len - pre_textlen - offset;
             if pre_textlen >= 0 && ins_len > 0 {
-                let ins_text = ops_hf::xmalloc(ins_len as usize + 1);
+                let ins_text =
+                    crate::foundations::memory_retired::xmalloc(ins_len as usize + 1).cast::<u8>();
                 ptr::copy_nonoverlapping(firstline, ins_text, ins_len as usize);
                 *ins_text.add(ins_len as usize) = 0;
                 // block handled here
@@ -3333,7 +3651,11 @@ unsafe fn op_insert(oap: *mut c_void, count1: i32) {
                 }
 
                 (*cur).col = (*ostart).col;
-                ops_hf::check_cursor();
+                crate::cursor::retired::entry_check_cursor(
+                    *crate::startup::globals_retired::curwin
+                        .get()
+                        .cast::<*mut c_void>(),
+                );
                 ops_hf::xfree(ins_text.cast());
             }
         }
@@ -3362,7 +3684,14 @@ unsafe fn op_delete(oap: *mut c_void) -> i32 {
         let mut bd: BlockDef = core::mem::zeroed();
         let old_lcount: i32 = load(b, ops_hf::buf_lines());
 
-        if ops_hf::buf_empty() {
+        if *(*crate::startup::globals_retired::curbuf
+            .get()
+            .cast::<*mut u8>())
+        .add(8)
+        .cast::<i32>()
+            == 1
+            && *crate::storage::memline::native::ml_get(1) == 0
+        {
             // nothing to do
             return 1;
         }
@@ -3372,7 +3701,14 @@ unsafe fn op_delete(oap: *mut c_void) -> i32 {
             return ops_hf::u_save_cursor();
         }
 
-        if !ops_hf::modifiable() {
+        if !(*reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+            *crate::startup::globals_retired::curbuf
+                .get()
+                .cast::<*mut c_void>(),
+        )
+        .field(reovim_state::typed_refs::buf::MODIFIABLE)
+            != 0)
+        {
             crate::message::retired::msg::emsg(
                 (&raw const crate::startup::globals_retired::e_modifiable).cast::<u8>(),
             );
@@ -3380,7 +3716,19 @@ unsafe fn op_delete(oap: *mut c_void) -> i32 {
         }
 
         // use the register given with CTRL_R, defaults to zero
-        ops_hf::apply_visual_select_reg(oap);
+        {
+            if *crate::startup::globals_retired::VIsual_select
+                .get()
+                .cast::<bool>()
+                && *(oap).cast::<u8>().add(61).cast::<bool>()
+            {
+                *(oap).cast::<u8>().add(4).cast::<i32>() =
+                    *crate::startup::globals_retired::VIsual_select_reg
+                        .get()
+                        .cast_const()
+                        .cast::<i32>();
+            }
+        }
 
         mb_adjust_opend(oap);
 
@@ -3418,7 +3766,15 @@ unsafe fn op_delete(oap: *mut c_void) -> i32 {
                     // marks as if it happened.
                     break 'setmarks;
                 }
-                if ops_hf::cpo_has(i32::from(b'E')) {
+                if !crate::text_unicode::entry_vim_strchr(
+                    *crate::startup::globals_retired::p_cpo
+                        .get()
+                        .cast_const()
+                        .cast::<*mut u8>(),
+                    i32::from(b'E'),
+                )
+                .is_null()
+                {
                     ops_hf::beep_flush();
                 }
                 return 1;
@@ -3456,9 +3812,10 @@ unsafe fn op_delete(oap: *mut c_void) -> i32 {
                         // If we delete a TAB, it may be replaced by several characters.
                         let n = bd.textlen - bd.startspaces - bd.endspaces;
                         let oldp = ops_hf::line(lnum);
-                        let newp = ops_hf::xmalloc(
+                        let newp = crate::foundations::memory_retired::xmalloc(
                             (ops_hf::line_len(lnum) as usize).wrapping_sub(n as usize) + 1,
-                        );
+                        )
+                        .cast::<u8>();
                         // copy up to deleted part
                         ptr::copy(oldp, newp, bd.textcol as usize);
                         // insert spaces
@@ -3475,7 +3832,7 @@ unsafe fn op_delete(oap: *mut c_void) -> i32 {
                             strlen(rest) + 1,
                         );
                         // replace the line
-                        ops_hf::ml_replace(lnum, newp);
+                        let _ = crate::storage::memline::native::ml_replace(lnum, newp, false);
 
                         ops_hf::splice_cols(
                             lnum - 1,
@@ -3487,7 +3844,11 @@ unsafe fn op_delete(oap: *mut c_void) -> i32 {
                     lnum += 1;
                 }
 
-                ops_hf::check_cursor_col();
+                crate::cursor::retired::entry_check_cursor_col(
+                    *crate::startup::globals_retired::curwin
+                        .get()
+                        .cast::<*mut c_void>(),
+                );
                 ops_hf::changed_lines_col((*cur).line, (*cur).col, (*oend).line + 1);
                 *line_count = 0; // no lines deleted
             } else if *motion == MT_LINE_WISE {
@@ -3507,7 +3868,29 @@ unsafe fn op_delete(oap: *mut c_void) -> i32 {
                     }
                     // cursor on first non-white when 'autoindent' is set (remembered
                     // in did_ai/ai_col by the callback), else at column 0
-                    ops_hf::beginline_for_change();
+                    {
+                        if *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+                            *crate::startup::globals_retired::curbuf
+                                .get()
+                                .cast::<*mut c_void>(),
+                        )
+                        .field(reovim_state::typed_refs::buf::AUTOINDENT)
+                            != 0
+                        {
+                            crate::input::edit::retired::entry_beginline(0x01);
+                            *crate::startup::globals_retired::did_ai.get().cast::<bool>() = true;
+                            *crate::startup::globals_retired::ai_col.get().cast::<i32>() =
+                                (*reovim_state::typed_refs::WindowRef::from_raw_unchecked(
+                                    *crate::startup::globals_retired::curwin
+                                        .get()
+                                        .cast::<*mut c_void>(),
+                                )
+                                .field(reovim_state::typed_refs::win::CURSOR))
+                                .col;
+                        } else {
+                            crate::input::edit::retired::entry_beginline(0);
+                        }
+                    }
                     crate::storage::change::retired::truncate_line(0); // delete the rest of the line,
                     // leaving cursor past last char in line
                     if *line_count > 1 {
@@ -3545,7 +3928,12 @@ unsafe fn op_delete(oap: *mut c_void) -> i32 {
                         ));
                         *ostart = *cur;
                         if *line_count == 1 {
-                            ops_hf::coladvance(endcol);
+                            let _ = crate::cursor::retired::entry_coladvance(
+                                *crate::startup::globals_retired::curwin
+                                    .get()
+                                    .cast::<*mut c_void>(),
+                                endcol,
+                            );
                             (*oend).col = (*cur).col;
                             (*oend).extra = (*cur).extra;
                             *cur = *ostart;
@@ -3578,7 +3966,14 @@ unsafe fn op_delete(oap: *mut c_void) -> i32 {
                     }
 
                     // if 'cpoptions' contains '$', display '$' at end of change
-                    if ops_hf::cpo_has(i32::from(b'$'))
+                    if !crate::text_unicode::entry_vim_strchr(
+                        *crate::startup::globals_retired::p_cpo
+                            .get()
+                            .cast_const()
+                            .cast::<*mut u8>(),
+                        i32::from(b'$'),
+                    )
+                    .is_null()
                         && op_type == OP_CHANGE
                         && (*oend).line == (*cur).line
                         && !is_visual
@@ -3669,7 +4064,15 @@ unsafe fn op_delete(oap: *mut c_void) -> i32 {
             ops_hf::msgmore(load::<i32>(b, ops_hf::buf_lines()) - old_lcount);
         }
 
-        if !ops_hf::lockmarks() {
+        if !((*(crate::startup::globals_retired::cmdmod
+            .get()
+            .cast_const()
+            .cast::<u8>())
+        .add(8)
+        .cast::<i32>()
+            & 0x0040)
+            != 0)
+        {
             let e = field::<Position>(b, ops_hf::buf_op_end());
             if *motion == MT_BLOCK_WISE {
                 (*e).line = (*oend).line;
@@ -3757,7 +4160,15 @@ unsafe fn do_pending_operator(cap: *mut c_void, old_col: i32, gui_yank: bool) {
             let mut include_line_break = false;
             // Yank can be redone when 'y' is in 'cpoptions', but not when yanking
             // for the clipboard.
-            let redo_yank = ops_hf::cpo_has(ch(b'y')) && !gui_yank;
+            let redo_yank = !crate::text_unicode::entry_vim_strchr(
+                *crate::startup::globals_retired::p_cpo
+                    .get()
+                    .cast_const()
+                    .cast::<*mut u8>(),
+                ch(b'y'),
+            )
+            .is_null()
+                && !gui_yank;
 
             // Avoid a problem with unwanted linebreaks.
             reset_lbr();
@@ -3842,7 +4253,12 @@ unsafe fn do_pending_operator(cap: *mut c_void, old_col: i32, gui_yank: bool) {
                     } else {
                         *curswant = i32::MAX;
                     }
-                    ops_hf::coladvance(*curswant);
+                    let _ = crate::cursor::retired::entry_coladvance(
+                        *crate::startup::globals_retired::curwin
+                            .get()
+                            .cast::<*mut c_void>(),
+                        *curswant,
+                    );
                 }
                 *c_count0 = (*rv).rv_count;
                 *c_count1 = if *c_count0 == 0 { 1 } else { *c_count0 };
@@ -3888,7 +4304,10 @@ unsafe fn do_pending_operator(cap: *mut c_void, old_col: i32, gui_yank: bool) {
             if lt(*o_start, *cur()) {
                 // Include folded lines completely.
                 if !*ops_hf::visual_active() {
-                    if ops_hf::has_folding2(
+                    if crate::fold::retired::entry_hasFolding(
+                        *crate::startup::globals_retired::curwin
+                            .get()
+                            .cast::<*mut c_void>(),
                         (*o_start).line,
                         &raw mut (*o_start).line,
                         ptr::null_mut(),
@@ -3896,7 +4315,10 @@ unsafe fn do_pending_operator(cap: *mut c_void, old_col: i32, gui_yank: bool) {
                         (*o_start).col = 0;
                     }
                     if ((*cur()).col > 0 || *o_incl || *o_motion == MT_LINE_WISE)
-                        && ops_hf::has_folding2(
+                        && crate::fold::retired::entry_hasFolding(
+                            *crate::startup::globals_retired::curwin
+                                .get()
+                                .cast::<*mut c_void>(),
                             (*cur()).line,
                             ptr::null_mut(),
                             &raw mut (*cur()).line,
@@ -3920,11 +4342,20 @@ unsafe fn do_pending_operator(cap: *mut c_void, old_col: i32, gui_yank: bool) {
             } else {
                 // Include folded lines completely.
                 if !*ops_hf::visual_active() && *o_motion == MT_LINE_WISE {
-                    if ops_hf::has_folding2((*cur()).line, &raw mut (*cur()).line, ptr::null_mut())
-                    {
+                    if crate::fold::retired::entry_hasFolding(
+                        *crate::startup::globals_retired::curwin
+                            .get()
+                            .cast::<*mut c_void>(),
+                        (*cur()).line,
+                        &raw mut (*cur()).line,
+                        ptr::null_mut(),
+                    ) {
                         (*cur()).col = 0;
                     }
-                    if ops_hf::has_folding2(
+                    if crate::fold::retired::entry_hasFolding(
+                        *crate::startup::globals_retired::curwin
+                            .get()
+                            .cast::<*mut c_void>(),
                         (*o_start).line,
                         ptr::null_mut(),
                         &raw mut (*o_start).line,
@@ -3949,7 +4380,11 @@ unsafe fn do_pending_operator(cap: *mut c_void, old_col: i32, gui_yank: bool) {
             *o_lc = (*o_end).line - (*o_start).line + 1;
 
             // Set "virtual_op" before resetting VIsual_active.
-            *ops_hf::virtual_op() = i32::from(ops_hf::virtual_active());
+            *ops_hf::virtual_op() = i32::from(crate::value::mbyte::retired::virtual_active(
+                *crate::startup::globals_retired::curwin
+                    .get()
+                    .cast::<*mut c_void>(),
+            ));
 
             if *ops_hf::visual_active() || *ops_hf::redo_visual_busy() {
                 get_op_vcol(oap, (*rv).rv_vcol, true);
@@ -4084,7 +4519,7 @@ unsafe fn do_pending_operator(cap: *mut c_void, old_col: i32, gui_yank: bool) {
                     {
                         // Make sure redrawing is correct.
                         restore_lbr(lbr_saved);
-                        ops_hf::redraw_inverted();
+                        crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later(20);
                     }
                 }
             }
@@ -4096,7 +4531,12 @@ unsafe fn do_pending_operator(cap: *mut c_void, old_col: i32, gui_yank: bool) {
                     (*o_end).col += l - 1;
                 }
             }
-            ops_hf::set_curswant();
+            *reovim_state::typed_refs::WindowRef::from_raw_unchecked(
+                *crate::startup::globals_retired::curwin
+                    .get()
+                    .cast::<*mut c_void>(),
+            )
+            .field(reovim_state::typed_refs::win::SET_CURSWANT) = 1;
 
             // oap->empty is set when start and end are the same.  The inclusive
             // flag affects this too, unless yanking and the end is on a NUL.
@@ -4107,13 +4547,31 @@ unsafe fn do_pending_operator(cap: *mut c_void, old_col: i32, gui_yank: bool) {
                 && !(*ops_hf::virtual_op() != 0 && (*o_start).extra != (*o_end).extra);
             // For SELECT mode, 'cpo' flag 'E' is ignored: an empty region is
             // an error then.
-            let empty_region_error = *o_empty && ops_hf::cpo_has(ch(b'E'));
+            let empty_region_error = *o_empty
+                && !crate::text_unicode::entry_vim_strchr(
+                    *crate::startup::globals_retired::p_cpo
+                        .get()
+                        .cast_const()
+                        .cast::<*mut u8>(),
+                    ch(b'E'),
+                )
+                .is_null();
 
             // Force a redraw when operating on an empty Visual region, when
             // 'modifiable is off or creating a fold.
-            if *o_isvis && (*o_empty || !ops_hf::modifiable() || *o_type == OP_FOLD) {
+            if *o_isvis
+                && (*o_empty
+                    || !(*reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+                        *crate::startup::globals_retired::curbuf
+                            .get()
+                            .cast::<*mut c_void>(),
+                    )
+                    .field(reovim_state::typed_refs::buf::MODIFIABLE)
+                        != 0)
+                    || *o_type == OP_FOLD)
+            {
                 restore_lbr(lbr_saved);
-                ops_hf::redraw_inverted();
+                crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later(20);
             }
 
             // If the end of an operator is in column one while oap->motion_type
@@ -4190,7 +4648,11 @@ unsafe fn do_pending_operator(cap: *mut c_void, old_col: i32, gui_yank: bool) {
                         *field::<bool>(oap, ops_hf::op_excl_tr_ws()) = cmdchar == ch(b'z');
                         let _ = crate::input::register::retired::entry_op_yank(oap, !gui_yank);
                     }
-                    ops_hf::check_cursor_col();
+                    crate::cursor::retired::entry_check_cursor_col(
+                        *crate::startup::globals_retired::curwin
+                            .get()
+                            .cast::<*mut c_void>(),
+                    );
                 }
 
                 OP_CHANGE => {
@@ -4212,7 +4674,18 @@ unsafe fn do_pending_operator(cap: *mut c_void, old_col: i32, gui_yank: bool) {
                         restore_lbr(lbr_saved);
 
                         // trigger TextChangedI
-                        ops_hf::record_changedtick_i();
+                        *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+                            *crate::startup::globals_retired::curbuf
+                                .get()
+                                .cast::<*mut c_void>(),
+                        )
+                        .field(reovim_state::typed_refs::buf::LAST_INSERT_TICK) =
+                            *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+                                *crate::startup::globals_retired::curbuf
+                                    .get()
+                                    .cast::<*mut c_void>(),
+                            )
+                            .field(reovim_state::typed_refs::buf::CHANGEDTICK);
 
                         if op_change(oap) != 0 {
                             // will call edit()
@@ -4227,7 +4700,25 @@ unsafe fn do_pending_operator(cap: *mut c_void, old_col: i32, gui_yank: bool) {
                 OP_FILTER | OP_INDENT | OP_COLON => {
                     if *o_type == OP_FILTER {
                         // "!\r" goes to the redo buffer, or bangredo is set
-                        ops_hf::filter_redo();
+                        {
+                            if !crate::text_unicode::entry_vim_strchr(
+                                *crate::startup::globals_retired::p_cpo
+                                    .get()
+                                    .cast_const()
+                                    .cast::<*mut u8>(),
+                                i32::from(b'!'),
+                            )
+                            .is_null()
+                            {
+                                crate::input::buffer::retired::AppendToRedobuff(
+                                    c"!\r".as_ptr().cast::<u8>(),
+                                );
+                            } else {
+                                *crate::startup::globals_retired::bangredo
+                                    .get()
+                                    .cast::<bool>() = true;
+                            }
+                        }
                     }
                     // If 'equalprg' is empty, do the indenting internally.
                     if *o_type == OP_INDENT && *ops_hf::equalprg() == 0 {
@@ -4244,7 +4735,11 @@ unsafe fn do_pending_operator(cap: *mut c_void, old_col: i32, gui_yank: bool) {
                     } else {
                         op_tilde(oap);
                     }
-                    ops_hf::check_cursor_col();
+                    crate::cursor::retired::entry_check_cursor_col(
+                        *crate::startup::globals_retired::curwin
+                            .get()
+                            .cast::<*mut c_void>(),
+                    );
                 }
 
                 OP_FORMAT => {
@@ -4294,7 +4789,18 @@ unsafe fn do_pending_operator(cap: *mut c_void, old_col: i32, gui_yank: bool) {
                         restore_lbr(lbr_saved);
 
                         // trigger TextChangedI
-                        ops_hf::record_changedtick_i();
+                        *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+                            *crate::startup::globals_retired::curbuf
+                                .get()
+                                .cast::<*mut c_void>(),
+                        )
+                        .field(reovim_state::typed_refs::buf::LAST_INSERT_TICK) =
+                            *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+                                *crate::startup::globals_retired::curbuf
+                                    .get()
+                                    .cast::<*mut c_void>(),
+                            )
+                            .field(reovim_state::typed_refs::buf::CHANGEDTICK);
 
                         op_insert(oap, *c_count1);
 
@@ -4369,7 +4875,11 @@ unsafe fn do_pending_operator(cap: *mut c_void, old_col: i32, gui_yank: bool) {
                         op_addsub(oap, *c_count1, (*rv).rv_arg != 0);
                         *ops_hf::visual_active() = false;
                     }
-                    ops_hf::check_cursor_col();
+                    crate::cursor::retired::entry_check_cursor_col(
+                        *crate::startup::globals_retired::curwin
+                            .get()
+                            .cast::<*mut c_void>(),
+                    );
                 }
                 _ => ops_hf::clearopbeep(oap),
             }
@@ -4383,7 +4893,12 @@ unsafe fn do_pending_operator(cap: *mut c_void, old_col: i32, gui_yank: bool) {
                 {
                     reset_lbr();
                     *field::<i32>(*ops_hf::current_win(), ops_hf::win_curswant()) = old_col;
-                    ops_hf::coladvance(old_col);
+                    let _ = crate::cursor::retired::entry_coladvance(
+                        *crate::startup::globals_retired::curwin
+                            .get()
+                            .cast::<*mut c_void>(),
+                        old_col,
+                    );
                 }
             } else {
                 *cur() = old_cursor;

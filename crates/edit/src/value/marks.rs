@@ -329,7 +329,7 @@ unsafe fn mark_forget_file(w: *mut c_void, num: i32) {
         for i in (0..*len).rev() {
             let item = items.add(i as usize * MARKHOST_TAG_SIZE).cast::<c_void>();
             if load::<i32>(item, MARKHOST_TAG_FNUM) == num {
-                self::retired::reovim_mark_tag_clear(item);
+                crate::upcalls_features::reovim_upcall_feat_tag_tagstack_clear_entry(item.cast());
                 if *idx > i {
                     *idx -= 1;
                 }
@@ -573,8 +573,19 @@ unsafe fn mark_get_motion(b: *mut c_void, w: *mut c_void, name: i32) -> *mut Mar
         let busy = *host::listcmd_busy();
         *host::listcmd_busy() = true;
         let found = match name {
-            123 | 125 => self::retired::reovim_mark_paragraph(if name == 125 { 1 } else { -1 }),
-            40 | 41 => self::retired::reovim_mark_sentence(if name == 41 { 1 } else { -1 }),
+            123 | 125 => {
+                let mut inclusive = false;
+                crate::value::textobject_retired::findpar(
+                    &raw mut inclusive,
+                    if name == 125 { 1 } else { -1 },
+                    1,
+                    0,
+                    false,
+                )
+            }
+            40 | 41 => {
+                crate::value::textobject_retired::findsent(if name == 41 { 1 } else { -1 }, 1) != 0
+            }
             _ => false,
         };
         let m = if found {
@@ -1277,11 +1288,11 @@ unsafe fn fname2fnum(m: *mut ExtendedMark) {
             bounded_copy_slice(dest, name_bytes);
         }
         let io = crate::startup::globals_retired::IObuff.get().cast::<u8>();
-        crate::value::marks::retired::reovim_mark_directory(
+        let _ = crate::filesystem::operations::reovim_os_dirname(
             io,
             crate::value::mbyte::retired::IOSIZE,
         );
-        let short = self::retired::reovim_mark_shorten(host::name_buffer(), io);
+        let short = crate::paths::retired::entry_path_shorten_fname(host::name_buffer(), io);
         let _ = crate::value::window::reovim_buflist_new(host::name_buffer(), short, 1, 0);
     }
 }

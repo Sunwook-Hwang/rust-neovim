@@ -65,7 +65,7 @@ pub(super) fn virtual_op() -> *mut i32 {
     crate::startup::globals_retired::virtual_op.get().cast()
 }
 #[inline]
-fn got_int() -> *mut bool {
+pub(super) fn got_int() -> *mut bool {
     crate::startup::globals_retired::got_int.get().cast()
 }
 use crate::cursor::mouse::retired::entry_setmouse as setmouse;
@@ -462,34 +462,6 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_shift_message(
     }
 }
 
-pub(crate) unsafe extern "C-unwind" fn reovim_ops_lockmarks() -> bool {
-    unsafe {
-        (*(crate::startup::globals_retired::cmdmod
-            .get()
-            .cast_const()
-            .cast::<u8>())
-        .add(CMOD_FLAGS)
-        .cast::<i32>()
-            & CMOD_LOCKMARKS)
-            != 0
-    }
-}
-
-pub(crate) unsafe extern "C-unwind" fn reovim_ops_changed_lines(lnum: i32, lnume: i32) {
-    unsafe {
-        changed_lines(
-            *crate::startup::globals_retired::curbuf
-                .get()
-                .cast::<*mut c_void>(),
-            lnum,
-            0,
-            lnume,
-            0,
-            true,
-        )
-    };
-}
-
 pub(crate) use block_prep as reovim_ops_block_prep;
 
 pub(crate) use utfc_ptr2len as reovim_ops_ptr2len;
@@ -593,16 +565,6 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_verbatim_end(
     }
 }
 
-pub(crate) unsafe extern "C-unwind" fn reovim_ops_xmalloc(size: usize) -> *mut u8 {
-    unsafe { xmalloc(size).cast() }
-}
-
-pub(crate) unsafe extern "C-unwind" fn reovim_ops_ml_replace(lnum: i32, line: *mut u8) {
-    unsafe {
-        ml_replace(lnum, line, false);
-    }
-}
-
 pub(crate) unsafe extern "C-unwind" fn reovim_ops_splice_cols(
     row: i32,
     col: i32,
@@ -646,10 +608,6 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_changed_lines_col(
             true,
         )
     };
-}
-
-pub(crate) unsafe extern "C-unwind" fn reovim_ops_redraw_inverted() {
-    unsafe { redraw_curbuf_later(UPD_INVERTED) };
 }
 
 pub(crate) use utf_ptr2len as reovim_ops_char_len;
@@ -773,60 +731,6 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_save_visual_for_gv() {
     }
 }
 
-pub(crate) unsafe extern "C-unwind" fn reovim_ops_has_folding2(
-    lnum: i32,
-    firstp: *mut i32,
-    lastp: *mut i32,
-) -> bool {
-    unsafe {
-        hasFolding(
-            *crate::startup::globals_retired::curwin
-                .get()
-                .cast::<*mut c_void>(),
-            lnum,
-            firstp,
-            lastp,
-        )
-    }
-}
-
-pub(crate) unsafe extern "C-unwind" fn reovim_ops_record_changedtick_i() {
-    unsafe {
-        *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-            *crate::startup::globals_retired::curbuf
-                .get()
-                .cast::<*mut c_void>(),
-        )
-        .field(reovim_state::typed_refs::buf::LAST_INSERT_TICK) =
-            *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-                *crate::startup::globals_retired::curbuf
-                    .get()
-                    .cast::<*mut c_void>(),
-            )
-            .field(reovim_state::typed_refs::buf::CHANGEDTICK);
-    }
-}
-
-pub(crate) unsafe extern "C-unwind" fn reovim_ops_filter_redo() {
-    unsafe {
-        if !vim_strchr(
-            *crate::startup::globals_retired::p_cpo
-                .get()
-                .cast_const()
-                .cast::<*mut u8>(),
-            CPO_FILTER,
-        )
-        .is_null()
-        {
-            AppendToRedobuff(s(c"!\r"));
-        } else {
-            *crate::startup::globals_retired::bangredo
-                .get()
-                .cast::<bool>() = true;
-        }
-    }
-}
-
 pub(crate) unsafe extern "C-unwind" fn reovim_ops_op_reindent_internal(oap: *mut c_void) {
     unsafe {
         if *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
@@ -870,46 +774,6 @@ pub(crate) use clearopbeep as reovim_ops_clearopbeep;
 
 pub(crate) use clearop as reovim_ops_clearop;
 
-pub(crate) unsafe extern "C-unwind" fn reovim_ops_modifiable() -> bool {
-    unsafe {
-        *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-            *crate::startup::globals_retired::curbuf
-                .get()
-                .cast::<*mut c_void>(),
-        )
-        .field(reovim_state::typed_refs::buf::MODIFIABLE)
-            != 0
-    }
-}
-
-pub(crate) unsafe extern "C-unwind" fn reovim_ops_apply_visual_select_reg(p: *mut c_void) {
-    unsafe {
-        if *crate::startup::globals_retired::VIsual_select
-            .get()
-            .cast::<bool>()
-            && *field::<bool>(p, OP_IS_VISUAL)
-        {
-            *field::<i32>(p, OP_REGNAME) = *crate::startup::globals_retired::VIsual_select_reg
-                .get()
-                .cast_const()
-                .cast::<i32>();
-        }
-    }
-}
-
-pub(crate) unsafe extern "C-unwind" fn reovim_ops_cpo_has(c: i32) -> bool {
-    unsafe {
-        !vim_strchr(
-            *crate::startup::globals_retired::p_cpo
-                .get()
-                .cast_const()
-                .cast::<*mut u8>(),
-            c,
-        )
-        .is_null()
-    }
-}
-
 pub(crate) unsafe extern "C-unwind" fn reovim_ops_delete_yank(p: *mut c_void) -> bool {
     unsafe {
         let regname = *field::<i32>(p, OP_REGNAME);
@@ -949,32 +813,6 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_delete_yank(p: *mut c_void) ->
             }
         }
         true
-    }
-}
-
-pub(crate) unsafe extern "C-unwind" fn reovim_ops_beginline_for_change() {
-    unsafe {
-        if *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-            *crate::startup::globals_retired::curbuf
-                .get()
-                .cast::<*mut c_void>(),
-        )
-        .field(reovim_state::typed_refs::buf::AUTOINDENT)
-            != 0
-        {
-            beginline(BL_WHITE);
-            *crate::startup::globals_retired::did_ai.get().cast::<bool>() = true;
-            *crate::startup::globals_retired::ai_col.get().cast::<i32>() =
-                (*reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-                    *crate::startup::globals_retired::curwin
-                        .get()
-                        .cast::<*mut c_void>(),
-                )
-                .field(reovim_state::typed_refs::win::CURSOR))
-                .col;
-        } else {
-            beginline(0);
-        }
     }
 }
 
@@ -1048,32 +886,6 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_getvcols_no_showbreak(
             .get()
             .cast::<*mut u8>() = saved_sbr;
         *w_sbr = saved_w_sbr;
-    }
-}
-
-pub(crate) unsafe extern "C-unwind" fn reovim_ops_buf_no_eol() -> bool {
-    unsafe {
-        *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-            *crate::startup::globals_retired::curbuf
-                .get()
-                .cast::<*mut c_void>(),
-        )
-        .field(reovim_state::typed_refs::buf::EOL)
-            == 0
-            && (*reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-                *crate::startup::globals_retired::curbuf
-                    .get()
-                    .cast::<*mut c_void>(),
-            )
-            .field(reovim_state::typed_refs::buf::BINARY)
-                != 0
-                || *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-                    *crate::startup::globals_retired::curbuf
-                        .get()
-                        .cast::<*mut c_void>(),
-                )
-                .field(reovim_state::typed_refs::buf::FIXEOL)
-                    == 0)
     }
 }
 
@@ -1286,50 +1098,6 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_pos_info_dict(
     }
 }
 
-pub(crate) unsafe extern "C-unwind" fn reovim_ops_join_splice(
-    row: i32,
-    sumsize: i32,
-    removed: i32,
-    spaces: i32,
-) {
-    unsafe {
-        extmark_splice(
-            *crate::startup::globals_retired::curbuf
-                .get()
-                .cast::<*mut c_void>(),
-            row,
-            sumsize,
-            1,
-            removed,
-            removed as isize + 1,
-            0,
-            spaces,
-            spaces as isize,
-            K_EXTMARK_UNDO,
-        );
-    }
-}
-
-pub(crate) unsafe extern "C-unwind" fn reovim_ops_check_cursor_col() {
-    unsafe {
-        check_cursor_col(
-            *crate::startup::globals_retired::curwin
-                .get()
-                .cast::<*mut c_void>(),
-        )
-    };
-}
-
-pub(crate) unsafe extern "C-unwind" fn reovim_ops_virtual_active() -> bool {
-    unsafe {
-        crate::value::mbyte::retired::virtual_active(
-            *crate::startup::globals_retired::curwin
-                .get()
-                .cast::<*mut c_void>(),
-        )
-    }
-}
-
 pub(crate) unsafe extern "C-unwind" fn reovim_ops_str2nr(
     start: *const u8,
     prep: *mut i32,
@@ -1369,57 +1137,7 @@ pub(crate) fn reovim_ops_alpha_upper(c: i32) -> i32 {
     }
 }
 
-pub(crate) unsafe extern "C-unwind" fn reovim_ops_set_curswant() {
-    unsafe {
-        *reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-            *crate::startup::globals_retired::curwin
-                .get()
-                .cast::<*mut c_void>(),
-        )
-        .field(reovim_state::typed_refs::win::SET_CURSWANT) = 1;
-    }
-}
-
-pub(crate) unsafe extern "C-unwind" fn reovim_ops_buf_empty() -> bool {
-    unsafe {
-        (*reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-            *crate::startup::globals_retired::curbuf
-                .get()
-                .cast::<*mut c_void>(),
-        )
-        .field(reovim_state::typed_refs::buf::MLFLAGS)
-            & ML_EMPTY)
-            != 0
-    }
-}
-
 pub(crate) use op_delete as reovim_ops_op_delete;
-
-pub(crate) unsafe extern "C-unwind" fn reovim_ops_got_int() -> bool {
-    unsafe { *got_int() }
-}
-
-pub(crate) unsafe extern "C-unwind" fn reovim_ops_getvpos(pos: *mut Position, vcol: i32) {
-    unsafe {
-        getvpos(
-            *crate::startup::globals_retired::curwin
-                .get()
-                .cast::<*mut c_void>(),
-            pos,
-            vcol,
-        )
-    };
-}
-
-pub(crate) unsafe extern "C-unwind" fn reovim_ops_check_cursor() {
-    unsafe {
-        check_cursor(
-            *crate::startup::globals_retired::curwin
-                .get()
-                .cast::<*mut c_void>(),
-        )
-    };
-}
 
 pub(crate) unsafe extern "C-unwind" fn reovim_ops_auto_format() {
     unsafe { auto_format(false, true) };
@@ -1553,31 +1271,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_vvcol(
     };
 }
 
-pub(crate) unsafe extern "C-unwind" fn reovim_ops_coladvance(vcol: i32) {
-    unsafe {
-        coladvance(
-            *crate::startup::globals_retired::curwin
-                .get()
-                .cast::<*mut c_void>(),
-            vcol,
-        );
-    }
-}
-
 pub(crate) use stuffnumReadbuff as reovim_ops_stuffnum;
-
-pub(crate) unsafe extern "C-unwind" fn reovim_ops_has_folding(lnum: i32, lastp: *mut i32) -> bool {
-    unsafe {
-        hasFolding(
-            *crate::startup::globals_retired::curwin
-                .get()
-                .cast::<*mut c_void>(),
-            lnum,
-            ptr::null_mut(),
-            lastp,
-        )
-    }
-}
 
 pub(crate) use get_equalprg as reovim_ops_equalprg;
 
@@ -1601,46 +1295,6 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_opfunc_set_ref(copy_id: i32) -
 }
 
 pub(crate) use ml_get_buf_len as reovim_ops_buf_line_len;
-
-pub(crate) unsafe extern "C-unwind" fn reovim_ops_vcol_range(
-    pos: *mut Position,
-    cs: *mut i32,
-    ce: *mut i32,
-) {
-    unsafe {
-        getvcol(
-            *crate::startup::globals_retired::curwin
-                .get()
-                .cast::<*mut c_void>(),
-            pos,
-            cs,
-            ptr::null_mut(),
-            ce,
-        )
-    };
-}
-
-pub(crate) unsafe extern "C-unwind" fn reovim_ops_cursor_vcol_width() -> i32 {
-    unsafe {
-        let mut scol = 0i32;
-        let mut ecol = 0i32;
-        getvcol(
-            *crate::startup::globals_retired::curwin
-                .get()
-                .cast::<*mut c_void>(),
-            reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-                *crate::startup::globals_retired::curwin
-                    .get()
-                    .cast::<*mut c_void>(),
-            )
-            .field(reovim_state::typed_refs::win::CURSOR),
-            &raw mut scol,
-            ptr::null_mut(),
-            &raw mut ecol,
-        );
-        ecol - scol + 1
-    }
-}
 
 #[allow(dead_code)]
 pub(crate) mod ops_hf {
@@ -1737,8 +1391,6 @@ pub(crate) mod ops_hf {
     pub(crate) use super::internal_error;
     pub(crate) use super::ml_get_len as line_len;
     pub(crate) use super::preprocs_left;
-    pub(crate) use super::reovim_ops_changed_lines as changed_lines;
-    pub(crate) use super::reovim_ops_lockmarks as lockmarks;
     pub(crate) use super::reovim_ops_shift_message as shift_message;
     pub(crate) use super::u_save;
     #[inline(always)]
@@ -1761,13 +1413,11 @@ pub(crate) mod ops_hf {
     pub(crate) use super::get_cursor_line_len as cursor_line_len;
     pub(crate) use super::reovim_ops_block_prep as block_prep;
     pub(crate) use super::reovim_ops_line as line;
-    pub(crate) use super::reovim_ops_ml_replace as ml_replace;
     pub(crate) use super::reovim_ops_ptr2len as ptr2len;
     pub(crate) use super::reovim_ops_splice_cols as splice_cols;
     pub(crate) use super::reovim_ops_verbatim_end as verbatim_end;
     pub(crate) use super::reovim_ops_white_left as white_left;
     pub(crate) use super::reovim_ops_white_right as white_right;
-    pub(crate) use super::reovim_ops_xmalloc as xmalloc;
     pub(crate) use super::tabstop_fromto;
     pub(crate) use super::utf_head_off as head_off;
     #[inline(always)]
@@ -1801,7 +1451,6 @@ pub(crate) mod ops_hf {
     pub(crate) use super::reovim_ops_char_len as char_len;
     pub(crate) use super::reovim_ops_pos_len as pos_len;
     pub(crate) use super::reovim_ops_pos_ptr as pos_ptr;
-    pub(crate) use super::reovim_ops_redraw_inverted as redraw_inverted;
     #[inline(always)]
     pub(crate) fn op_regname() -> usize {
         OP_REGNAME
@@ -1898,13 +1547,10 @@ pub(crate) mod ops_hf {
     pub(crate) use super::prep_redo_num2;
     pub(crate) use super::reovim_ops_clearop as clearop;
     pub(crate) use super::reovim_ops_clearopbeep as clearopbeep;
-    pub(crate) use super::reovim_ops_filter_redo as filter_redo;
-    pub(crate) use super::reovim_ops_has_folding2 as has_folding2;
     pub(crate) use super::reovim_ops_is_lua_key as is_lua_key;
     pub(crate) use super::reovim_ops_op_format as op_format;
     pub(crate) use super::reovim_ops_op_formatexpr as op_formatexpr;
     pub(crate) use super::reovim_ops_op_reindent_internal as op_reindent_internal;
-    pub(crate) use super::reovim_ops_record_changedtick_i as record_changedtick_i;
     pub(crate) use super::reovim_ops_redo_append_cmd as redo_append_cmd;
     pub(crate) use super::reovim_ops_save_visual_for_gv as save_visual_for_gv;
     pub(crate) use super::unadjust_for_sel;
@@ -1916,11 +1562,7 @@ pub(crate) mod ops_hf {
     pub(crate) use super::display_dollar;
     pub(crate) use super::inindent;
     pub(crate) use super::msgmore;
-    pub(crate) use super::reovim_ops_apply_visual_select_reg as apply_visual_select_reg;
-    pub(crate) use super::reovim_ops_beginline_for_change as beginline_for_change;
-    pub(crate) use super::reovim_ops_cpo_has as cpo_has;
     pub(crate) use super::reovim_ops_delete_yank as delete_yank;
-    pub(crate) use super::reovim_ops_modifiable as modifiable;
     #[inline(always)]
     pub(crate) fn op_empty() -> usize {
         OP_EMPTY
@@ -1956,7 +1598,6 @@ pub(crate) mod ops_hf {
     }
     pub(crate) use super::os_breakcheck;
     pub(crate) use super::reovim_ops_bomb_size as bomb_size;
-    pub(crate) use super::reovim_ops_buf_no_eol as buf_no_eol;
     pub(crate) use super::reovim_ops_getvcols_no_showbreak as getvcols_no_showbreak;
     pub(crate) use super::reovim_ops_pos_info_dict as pos_info_dict;
     pub(crate) use super::reovim_ops_pos_info_message as pos_info_message;
@@ -1984,8 +1625,6 @@ pub(crate) mod ops_hf {
         utf_eat_space(a0)
     }
     pub(crate) use super::line_breakcheck;
-    pub(crate) use super::reovim_ops_check_cursor_col as check_cursor_col;
-    pub(crate) use super::reovim_ops_join_splice as join_splice;
     #[inline(always)]
     pub(crate) fn buf_nf() -> usize {
         BUF_P_NF
@@ -1993,9 +1632,7 @@ pub(crate) mod ops_hf {
     pub(crate) use super::beep_flush;
     pub(crate) use super::ins_str;
     pub(crate) use super::reovim_ops_alpha_upper as alpha_upper;
-    pub(crate) use super::reovim_ops_set_curswant as set_curswant;
     pub(crate) use super::reovim_ops_str2nr as str2nr;
-    pub(crate) use super::reovim_ops_virtual_active as virtual_active;
     #[inline(always)]
     pub(crate) fn disable_fold_update() -> *mut i32 {
         &raw mut (*super::disable_fold_update())
@@ -2012,10 +1649,6 @@ pub(crate) mod ops_hf {
     pub(crate) use super::reovim_ops_auto_format as auto_format;
     pub(crate) use super::reovim_ops_block_scan_end as block_scan_end;
     pub(crate) use super::reovim_ops_block_scan_start as block_scan_start;
-    pub(crate) use super::reovim_ops_buf_empty as buf_empty;
-    pub(crate) use super::reovim_ops_check_cursor as check_cursor;
-    pub(crate) use super::reovim_ops_getvpos as getvpos;
-    pub(crate) use super::reovim_ops_got_int as got_int;
     pub(crate) use super::reovim_ops_op_delete as op_delete;
     pub(crate) use super::u_save_cursor;
     pub(crate) use super::xfree;
@@ -2055,7 +1688,6 @@ pub(crate) mod ops_hf {
             .cast_const()
             .cast::<*const u8>()
     }
-    pub(crate) use super::reovim_ops_coladvance as coladvance;
     pub(crate) use super::reovim_ops_vvcol as vvcol;
     #[inline(always)]
     pub(crate) fn buf_fp() -> usize {
@@ -2070,7 +1702,6 @@ pub(crate) mod ops_hf {
     }
     pub(crate) use super::get_last_leader_offset as last_leader_offset;
     pub(crate) use super::reovim_ops_equalprg as equalprg;
-    pub(crate) use super::reovim_ops_has_folding as has_folding;
     pub(crate) use super::reovim_ops_stuffnum as stuffnum;
     pub(crate) use super::stuffReadbuff as stuff;
     pub(crate) use super::stuffcharReadbuff as stuffchar;
@@ -2099,11 +1730,9 @@ pub(crate) mod ops_hf {
         &raw mut (*super::virtual_op())
     }
     pub(crate) use super::reovim_ops_buf_line_len as buf_line_len;
-    pub(crate) use super::reovim_ops_cursor_vcol_width as cursor_vcol_width;
     pub(crate) use super::reovim_ops_is_command_key as is_command_key;
     pub(crate) use super::reovim_ops_opfunc_free as opfunc_free;
     pub(crate) use super::reovim_ops_opfunc_set_ref as opfunc_set_ref;
-    pub(crate) use super::reovim_ops_vcol_range as vcol_range;
 }
 
 // Live `ops.c` entry points re-exported directly without redundant wrappers.

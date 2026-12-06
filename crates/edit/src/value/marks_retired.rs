@@ -43,20 +43,7 @@ static reovim_move_mark: SyncCell<Mark> = SyncCell::new(Mark {
     additional: ptr::null_mut(),
 });
 
-pub(super) unsafe extern "C" fn reovim_mark_tag_clear(t: *mut c_void) {
-    unsafe { crate::upcalls_features::reovim_upcall_feat_tag_tagstack_clear_entry(t.cast()) }
-}
-
-pub(super) unsafe extern "C" fn reovim_mark_paragraph(d: i32) -> bool {
-    let mut inclusive = false;
-    unsafe { crate::value::textobject_retired::findpar(&raw mut inclusive, d, 1, 0, false) }
-}
-
-pub(super) unsafe extern "C" fn reovim_mark_sentence(d: i32) -> bool {
-    unsafe { crate::value::textobject_retired::findsent(d, 1) != 0 }
-}
-
-pub(crate) unsafe extern "C" fn reovim_mark_error(n: i32) -> *const u8 {
+pub(crate) fn reovim_mark_error(n: i32) -> *const u8 {
     const ERRORS: [*const u8; 3] = [
         c"E78: Unknown mark".as_ptr().cast(),
         c"E20: Mark not set".as_ptr().cast(),
@@ -136,14 +123,6 @@ pub(super) unsafe extern "C" fn reovim_mark_ui_error(n: i32, arg: *const u8) {
 }
 
 pub(super) use crate::upcalls_features::reovim_upcall_feat_qf_mark_adjust as reovim_mark_qf;
-
-pub(crate) unsafe extern "C" fn reovim_mark_directory(buf: *mut u8, len: usize) -> bool {
-    unsafe { crate::filesystem::operations::reovim_os_dirname(buf, len) != 0 }
-}
-
-pub(super) unsafe extern "C" fn reovim_mark_shorten(s: *mut u8, d: *const u8) -> *mut u8 {
-    unsafe { crate::paths::retired::entry_path_shorten_fname(s, d.cast_mut()) }
-}
 
 macro_rules! c_entry {
     ($c:literal, $name:ident, $target:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
@@ -281,5 +260,21 @@ pub mod host_retired {
     #[inline(always)]
     pub fn did_title() -> *mut bool {
         reovim_mark_did_title.get()
+    }
+}
+
+#[cfg(test)]
+mod marks_retired_safe_tests {
+    use super::reovim_mark_error;
+
+    #[test]
+    fn mark_error_returns_non_null_distinct_messages() {
+        let e0 = reovim_mark_error(0);
+        let e1 = reovim_mark_error(1);
+        let e2 = reovim_mark_error(2);
+        assert!(!e0.is_null() && !e1.is_null() && !e2.is_null());
+        assert_ne!(e0, e1);
+        assert_ne!(e1, e2);
+        assert_ne!(e0, e2);
     }
 }

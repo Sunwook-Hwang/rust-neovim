@@ -61,10 +61,10 @@ pub(super) use crate::value::mbyte::retired::utfc_ptr2len;
 pub(super) use crate::value::typval_retired::entry_tv_get_string_chk as tv_get_string_chk;
 
 /// `HLF_D` and `HLF_8` (highlight_defs.h).
-const HLF_D: i32 = 5;
-const HLF_8: i32 = 1;
+pub(super) const HLF_D: i32 = 5;
+pub(super) const HLF_8: i32 = 1;
 /// `EVENT_MENUPOPUP` (auevents_enum.generated.h).
-const EVENT_MENUPOPUP: i32 = 83;
+pub(super) const EVENT_MENUPOPUP: i32 = 83;
 /// `EXPAND_MENUNAMES` and `EXPAND_MENUS` (cmdexpand_defs.h).
 pub(super) const EXPAND_MENUNAMES: i32 = 21;
 pub(super) const EXPAND_MENUS: i32 = 11;
@@ -83,7 +83,7 @@ const XP_CONTEXT: usize = 8;
 /// `sizeof(save_state_T)`; `execute_menu` and `ex_emenu` keep one on the stack.
 const SAVE_STATE_SIZE: usize = 224;
 
-const fn s(text: &CStr) -> *const u8 {
+pub(super) const fn s(text: &CStr) -> *const u8 {
     text.as_ptr().cast()
 }
 
@@ -174,36 +174,6 @@ pub unsafe extern "C-unwind" fn reovim_menu_native_tree_error(kind: i32, argumen
 pub(super) unsafe extern "C-unwind" fn reovim_menu_native_translation_error() {
     unsafe {
         emsg((&raw const globals_retired::e_invarg).cast());
-    }
-}
-pub(super) unsafe extern "C-unwind" fn reovim_menu_native_display_title() {
-    unsafe { msg_puts_title(s(c"\n--- Menus ---")) }
-}
-pub(super) unsafe extern "C-unwind" fn reovim_menu_native_display_name(text: *const u8) {
-    unsafe {
-        msg_outtrans(text, HLF_D, false);
-    }
-}
-pub(super) unsafe extern "C-unwind" fn reovim_menu_native_display_nop() {
-    unsafe { msg_puts_hl(s(c"<Nop>"), HLF_8, false) }
-}
-pub(super) unsafe extern "C-unwind" fn reovim_menu_native_display_mapping(text: *const u8) {
-    unsafe {
-        msg_outtrans_special(text, false, 0);
-    }
-}
-pub(super) unsafe extern "C-unwind" fn reovim_menu_native_popup_autocmd(mode: *mut u8) {
-    unsafe {
-        apply_autocmds(
-            EVENT_MENUPOPUP,
-            mode,
-            ptr::null_mut(),
-            false,
-            *globals_retired::curbuf
-                .get()
-                .cast_const()
-                .cast::<*mut c_void>(),
-        );
     }
 }
 pub(super) unsafe extern "C-unwind" fn reovim_menu_native_execution_error(
