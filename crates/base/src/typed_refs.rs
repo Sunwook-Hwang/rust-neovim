@@ -361,14 +361,17 @@ macro_rules! typed_getter {
         #[inline(always)]
         pub unsafe fn $name(self, $($arg: $arg_ty),*) -> $ret {
             let map = $map;
-            // SAFETY: Caller guarantees `self` is a live native struct; `$field` is a verified single-source offset.
-            map(self, unsafe { self.read($field) })
+            let live = LiveRef {
+                raw: self,
+                _life: PhantomData,
+            };
+            map(self, live.read($field))
         }
     };
 }
 
 /// Tag types whose native structs form an intrusive singly-linked list via a `NEXT` pointer.
-pub trait LinkedListTag: Sized {
+pub trait LinkedListTag: Sized + 'static {
     /// Byte offset of the `*_next` pointer field within the native struct.
     const NEXT: FieldOffset<Self, *mut c_void>;
 }
@@ -394,7 +397,7 @@ impl LinkedListTag for FrameTag {
 /// The safety invariant is established once at construction (`from_raw` / `from_ref` / `iter`):
 /// every node reachable via `NEXT` must remain live and non-cyclic for the iterator's lifetime.
 pub struct ListIter<Tag: LinkedListTag> {
-    current: Option<TypedRef<Tag>>,
+    current: Option<LiveRef<'static, Tag>>,
 }
 
 impl<Tag: LinkedListTag> ListIter<Tag> {
@@ -406,7 +409,10 @@ impl<Tag: LinkedListTag> ListIter<Tag> {
     #[inline(always)]
     pub unsafe fn from_raw(first: *mut c_void) -> Self {
         Self {
-            current: TypedRef::from_raw(first),
+            current: TypedRef::from_raw(first).map(|raw| LiveRef {
+                raw,
+                _life: PhantomData,
+            }),
         }
     }
 
@@ -417,7 +423,12 @@ impl<Tag: LinkedListTag> ListIter<Tag> {
     /// for the lifetime of the iterator.
     #[inline(always)]
     pub unsafe fn from_ref(first: Option<TypedRef<Tag>>) -> Self {
-        Self { current: first }
+        Self {
+            current: first.map(|raw| LiveRef {
+                raw,
+                _life: PhantomData,
+            }),
+        }
     }
 }
 
@@ -427,9 +438,8 @@ impl<Tag: LinkedListTag> Iterator for ListIter<Tag> {
     #[inline(always)]
     fn next(&mut self) -> Option<Self::Item> {
         let current = self.current?;
-        // SAFETY: Constructor safety contract guarantees `current` is live and `Tag::NEXT` is valid.
-        self.current = TypedRef::from_raw(unsafe { current.read(Tag::NEXT) });
-        Some(current)
+        self.current = current.read_linked(Tag::NEXT);
+        Some(current.raw())
     }
 }
 
@@ -442,7 +452,10 @@ impl<Tag: LinkedListTag> TypedRef<Tag> {
     #[inline(always)]
     pub unsafe fn iter(self) -> ListIter<Tag> {
         ListIter {
-            current: Some(self),
+            current: Some(LiveRef {
+                raw: self,
+                _life: PhantomData,
+            }),
         }
     }
 }
@@ -490,6 +503,18 @@ impl<'a, Tag> LiveRef<'a, Tag> {
         // SAFETY: `LiveRef<'a, Tag>` guarantees `self.raw` points to a live `Tag` for `'a`.
         unsafe { self.raw.read(offset) }
     }
+
+    /// Safely follows a typed nullable pointer field to another live native struct.
+    #[inline(always)]
+    pub fn read_linked<OtherTag>(
+        self,
+        offset: FieldOffset<Tag, *mut c_void>,
+    ) -> Option<LiveRef<'a, OtherTag>> {
+        TypedRef::from_raw(self.read(offset)).map(|raw| LiveRef {
+            raw,
+            _life: PhantomData,
+        })
+    }
 }
 
 impl<'a, Tag> LiveRefMut<'a, Tag> {
@@ -529,8 +554,7 @@ impl<'a, Tag> LiveRefMut<'a, Tag> {
     /// Safely reads a `Copy` field described by `offset`.
     #[inline(always)]
     pub fn read<T: Copy>(&self, offset: FieldOffset<Tag, T>) -> T {
-        // SAFETY: `LiveRefMut<'a, Tag>` guarantees `self.raw` points to a live `Tag` for `'a`.
-        unsafe { self.raw.read(offset) }
+        self.as_ref().read(offset)
     }
 
     /// Safely writes a value to the field described by `offset`.
@@ -564,14 +588,12 @@ impl<'a> LiveBuffer<'a> {
 
     #[inline(always)]
     pub fn next(self) -> Option<LiveBuffer<'a>> {
-        // SAFETY: Live buffer linked-list links remain live for `'a`.
-        unsafe { LiveBuffer::from_raw(self.read(buf::NEXT)) }
+        self.read_linked(buf::NEXT)
     }
 
     #[inline(always)]
     pub fn prev(self) -> Option<LiveBuffer<'a>> {
-        // SAFETY: Live buffer linked-list links remain live for `'a`.
-        unsafe { LiveBuffer::from_raw(self.read(buf::PREV)) }
+        self.read_linked(buf::PREV)
     }
 }
 
@@ -701,26 +723,22 @@ impl<'a> LiveWindow<'a> {
 
     #[inline(always)]
     pub fn buffer(self) -> Option<LiveBuffer<'a>> {
-        // SAFETY: A live window's `w_buffer` is live for `'a`.
-        unsafe { LiveBuffer::from_raw(self.read(win::BUFFER)) }
+        self.read_linked(win::BUFFER)
     }
 
     #[inline(always)]
     pub fn frame(self) -> Option<LiveFrame<'a>> {
-        // SAFETY: A live window's `w_frame` is live for `'a`.
-        unsafe { LiveFrame::from_raw(self.read(win::FRAME)) }
+        self.read_linked(win::FRAME)
     }
 
     #[inline(always)]
     pub fn next(self) -> Option<LiveWindow<'a>> {
-        // SAFETY: Live window linked-list links remain live for `'a`.
-        unsafe { LiveWindow::from_raw(self.read(win::NEXT)) }
+        self.read_linked(win::NEXT)
     }
 
     #[inline(always)]
     pub fn prev(self) -> Option<LiveWindow<'a>> {
-        // SAFETY: Live window linked-list links remain live for `'a`.
-        unsafe { LiveWindow::from_raw(self.read(win::PREV)) }
+        self.read_linked(win::PREV)
     }
 }
 
@@ -847,32 +865,27 @@ impl<'a> LiveFrame<'a> {
 
     #[inline(always)]
     pub fn parent(self) -> Option<LiveFrame<'a>> {
-        // SAFETY: Live frame tree links remain live for `'a`.
-        unsafe { LiveFrame::from_raw(self.read(frame::PARENT)) }
+        self.read_linked(frame::PARENT)
     }
 
     #[inline(always)]
     pub fn next(self) -> Option<LiveFrame<'a>> {
-        // SAFETY: Live frame tree links remain live for `'a`.
-        unsafe { LiveFrame::from_raw(self.read(frame::NEXT)) }
+        self.read_linked(frame::NEXT)
     }
 
     #[inline(always)]
     pub fn prev(self) -> Option<LiveFrame<'a>> {
-        // SAFETY: Live frame tree links remain live for `'a`.
-        unsafe { LiveFrame::from_raw(self.read(frame::PREV)) }
+        self.read_linked(frame::PREV)
     }
 
     #[inline(always)]
     pub fn child(self) -> Option<LiveFrame<'a>> {
-        // SAFETY: Live frame tree links remain live for `'a`.
-        unsafe { LiveFrame::from_raw(self.read(frame::CHILD)) }
+        self.read_linked(frame::CHILD)
     }
 
     #[inline(always)]
     pub fn win(self) -> Option<LiveWindow<'a>> {
-        // SAFETY: A live leaf frame's `fr_win` is live for `'a`.
-        unsafe { LiveWindow::from_raw(self.read(frame::WIN)) }
+        self.read_linked(frame::WIN)
     }
 }
 
@@ -951,38 +964,32 @@ impl<'a> LiveTabpage<'a> {
 
     #[inline(always)]
     pub fn next(self) -> Option<LiveTabpage<'a>> {
-        // SAFETY: Live tabpage linked-list links remain live for `'a`.
-        unsafe { LiveTabpage::from_raw(self.read(tab::NEXT)) }
+        self.read_linked(tab::NEXT)
     }
 
     #[inline(always)]
     pub fn frame(self) -> Option<LiveFrame<'a>> {
-        // SAFETY: A live tabpage's `tp_topframe` is live for `'a`.
-        unsafe { LiveFrame::from_raw(self.read(tab::FRAME)) }
+        self.read_linked(tab::FRAME)
     }
 
     #[inline(always)]
     pub fn current_win(self) -> Option<LiveWindow<'a>> {
-        // SAFETY: A live tabpage's `tp_curwin` is live for `'a`.
-        unsafe { LiveWindow::from_raw(self.read(tab::CURRENT)) }
+        self.read_linked(tab::CURRENT)
     }
 
     #[inline(always)]
     pub fn prev_win(self) -> Option<LiveWindow<'a>> {
-        // SAFETY: A live tabpage's `tp_prevwin` is live for `'a`.
-        unsafe { LiveWindow::from_raw(self.read(tab::PREV)) }
+        self.read_linked(tab::PREV)
     }
 
     #[inline(always)]
     pub fn first_win(self) -> Option<LiveWindow<'a>> {
-        // SAFETY: A live tabpage's `tp_firstwin` is live for `'a`.
-        unsafe { LiveWindow::from_raw(self.read(tab::FIRST)) }
+        self.read_linked(tab::FIRST)
     }
 
     #[inline(always)]
     pub fn last_win(self) -> Option<LiveWindow<'a>> {
-        // SAFETY: A live tabpage's `tp_lastwin` is live for `'a`.
-        unsafe { LiveWindow::from_raw(self.read(tab::LAST)) }
+        self.read_linked(tab::LAST)
     }
 
     #[inline(always)]
@@ -1224,6 +1231,10 @@ impl TabpageRef {
                 current_first_win
             } else {
                 tp_first
+            })
+            .map(|raw| LiveRef {
+                raw,
+                _life: PhantomData,
             }),
         }
     );

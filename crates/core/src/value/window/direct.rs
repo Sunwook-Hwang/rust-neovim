@@ -48,30 +48,44 @@ unsafe fn cstr_copy(dst: *mut u8, cap: usize, src: &[u8]) -> usize {
 }
 
 #[inline]
-unsafe fn emit_fmt_msg(msg: &str, is_err: bool) {
+fn emit_emsg(msg: &CStr) {
+    // SAFETY: `CStr` is guaranteed NUL-terminated; called on the editor main thread.
+    unsafe {
+        crate::message::emsg(msg.as_ptr().cast());
+    }
+}
+
+#[inline]
+fn emit_msg(msg: &CStr, attr: i32) {
+    // SAFETY: `CStr` is guaranteed NUL-terminated; called on the editor main thread.
+    unsafe {
+        crate::message::reovim_msg(msg.as_ptr().cast(), attr);
+    }
+}
+
+#[inline]
+fn emit_fmt_msg(msg: &str, is_err: bool) {
     let bytes = msg.as_bytes();
     let mut stack = [0u8; 512];
     if bytes.len() < stack.len() {
         stack[..bytes.len()].copy_from_slice(bytes);
         stack[bytes.len()] = 0;
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-        unsafe {
+        if let Ok(cstr) = CStr::from_bytes_until_nul(&stack) {
             if is_err {
-                crate::message::emsg(stack.as_ptr());
+                emit_emsg(cstr);
             } else {
-                crate::message::reovim_msg(stack.as_ptr(), 0);
+                emit_msg(cstr, 0);
             }
         }
     } else {
         let mut owned = Vec::with_capacity(bytes.len() + 1);
         owned.extend_from_slice(bytes);
         owned.push(0);
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-        unsafe {
+        if let Ok(cstr) = CStr::from_bytes_until_nul(&owned) {
             if is_err {
-                crate::message::emsg(owned.as_ptr());
+                emit_emsg(cstr);
             } else {
-                crate::message::reovim_msg(owned.as_ptr(), 0);
+                emit_msg(cstr, 0);
             }
         }
     }
@@ -211,15 +225,15 @@ pub mod host_fns {
     }
     pub(crate) use crate::filesystem::operations::reovim_os_file_settime as set_file_times;
     #[inline]
-    pub(crate) unsafe fn set_file_acl(name: *mut u8, acl: *mut c_void) {
+    pub(crate) fn set_file_acl(name: *mut u8, acl: *mut c_void) {
         crate::filesystem::attributes::reovim_os_set_acl(name, acl)
     }
     #[inline]
-    pub(crate) unsafe fn write_get_acl(name: *mut u8) -> *mut c_void {
+    pub(crate) fn write_get_acl(name: *mut u8) -> *mut c_void {
         crate::filesystem::attributes::reovim_os_get_acl(name)
     }
     #[inline]
-    pub(crate) unsafe fn write_free_acl(acl: *mut c_void) {
+    pub(crate) fn write_free_acl(acl: *mut c_void) {
         crate::filesystem::attributes::reovim_os_free_acl(acl)
     }
     #[inline]
@@ -251,11 +265,11 @@ pub mod host_fns {
     pub(crate) use crate::text::vim_strsize as list_text_width;
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_min_vim_version as vim_version;
     #[inline]
-    pub(crate) unsafe fn no_name() -> *mut u8 {
+    pub(crate) fn no_name() -> *mut u8 {
         c"[No Name]".as_ptr().cast_mut().cast()
     }
     #[inline]
-    pub(crate) unsafe fn buffer_label(label: i32) -> *mut u8 {
+    pub(crate) fn buffer_label(label: i32) -> *mut u8 {
         let s = match label {
             0 => c"[Quickfix List]",
             1 => c"[Location List]",
@@ -266,7 +280,7 @@ pub mod host_fns {
         s.as_ptr().cast_mut().cast()
     }
     #[inline]
-    pub(crate) unsafe fn write_error_message(kind: i32) -> *mut u8 {
+    pub(crate) fn write_error_message(kind: i32) -> *mut u8 {
         let s = if kind == 0 {
             c"is not a file or writable device"
         } else {
@@ -436,166 +450,82 @@ pub mod host_fns {
         unsafe { crate::message::reovim_set_keep_msg(ptr::null(), 0) }
     }
     #[inline]
-    pub(crate) unsafe fn cmdwin_error() {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-        unsafe {
-            crate::message::emsg(
-                c"E11: Invalid in command-line window; <CR> executes, CTRL-C quits"
-                    .as_ptr()
-                    .cast(),
-            );
-        }
+    pub(crate) fn cmdwin_error() {
+        emit_emsg(c"E11: Invalid in command-line window; <CR> executes, CTRL-C quits");
     }
     pub(crate) use crate::message::reovim_msg_ui_flush as message_flush;
     #[inline]
-    pub(crate) unsafe fn move_error(kind: i32) {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-        unsafe {
-            match kind {
-                0 => {
-                    crate::message::emsg(c"E5602: Cannot exchange or rotate float".as_ptr().cast());
-                }
-                1 => {
-                    crate::message::emsg(
-                        c"E443: Cannot rotate when another window is split"
-                            .as_ptr()
-                            .cast(),
-                    );
-                }
-                2 => {
+    pub(crate) fn move_error(kind: i32) {
+        match kind {
+            0 => emit_emsg(c"E5602: Cannot exchange or rotate float"),
+            1 => emit_emsg(c"E443: Cannot rotate when another window is split"),
+            2 => {
+                // SAFETY: Static NUL-terminated CStr on the editor main thread.
+                unsafe {
                     crate::message::reovim_iemsg(
                         c"INTERNAL: trying to move a window into another frame"
                             .as_ptr()
                             .cast(),
                     );
                 }
-                _ => {
-                    crate::message::emsg(
-                        c"E442: Can't split topleft and botright at the same time"
-                            .as_ptr()
-                            .cast(),
-                    );
-                }
             }
+            _ => emit_emsg(c"E442: Can't split topleft and botright at the same time"),
         }
     }
     #[inline]
-    pub(crate) unsafe fn close_others_message(kind: i32) {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-        unsafe {
-            match kind {
-                0 => {
-                    crate::message::emsg(
-                        c"E5601: Cannot close window, only floating window would remain"
-                            .as_ptr()
-                            .cast(),
-                    );
-                }
-                1 => {
-                    crate::message::reovim_msg(c"Already only one window".as_ptr().cast(), 0);
-                }
-                _ => {
-                    crate::message::emsg(c"E445: Other window contains changes".as_ptr().cast());
-                }
-            }
+    pub(crate) fn close_others_message(kind: i32) {
+        match kind {
+            0 => emit_emsg(c"E5601: Cannot close window, only floating window would remain"),
+            1 => emit_msg(c"Already only one window", 0),
+            _ => emit_emsg(c"E445: Other window contains changes"),
         }
     }
     #[inline]
-    pub(crate) unsafe fn close_error(kind: i32) {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-        unsafe {
-            match kind {
-                0 => {
-                    crate::message::emsg(c"E444: Cannot close last window".as_ptr().cast());
-                }
-                1 => {
-                    crate::message::emsg(c"E813: Cannot close autocmd window".as_ptr().cast());
-                }
-                2 => {
-                    crate::message::emsg(
-                        c"E814: Cannot close window, only autocmd window would remain"
-                            .as_ptr()
-                            .cast(),
-                    );
-                }
-                3 => {
-                    crate::message::emsg(
-                        c"E5601: Cannot close window, only floating window would remain"
-                            .as_ptr()
-                            .cast(),
-                    );
-                }
-                _ => {
+    pub(crate) fn close_error(kind: i32) {
+        match kind {
+            0 => emit_emsg(c"E444: Cannot close last window"),
+            1 => emit_emsg(c"E813: Cannot close autocmd window"),
+            2 => emit_emsg(c"E814: Cannot close window, only autocmd window would remain"),
+            3 => emit_emsg(c"E5601: Cannot close window, only floating window would remain"),
+            _ => {
+                // SAFETY: Static NUL-terminated CStr on the editor main thread.
+                unsafe {
                     crate::message::reovim_internal_error(c"win_close_othertab()".as_ptr().cast());
                 }
             }
         }
     }
     #[inline]
-    pub(crate) unsafe fn window_command_error(kind: i32, number: i32) {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-        unsafe {
-            match kind {
-                0 => {
-                    crate::message::emsg(c"E23: No alternate file".as_ptr().cast());
-                }
-                1 => {
-                    emit_fmt_msg(&format!("E92: Buffer {number} not found"), true);
-                }
-                _ => {
-                    crate::message::emsg(c"E441: There is no preview window".as_ptr().cast());
-                }
-            }
+    pub(crate) fn window_command_error(kind: i32, number: i32) {
+        match kind {
+            0 => emit_emsg(c"E23: No alternate file"),
+            1 => emit_fmt_msg(&format!("E92: Buffer {number} not found"), true),
+            _ => emit_emsg(c"E441: There is no preview window"),
         }
     }
     #[inline]
-    pub(crate) unsafe fn buffer_write_error() {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-        unsafe {
-            crate::message::emsg(
-                c"E382: Cannot write, 'buftype' option is set"
-                    .as_ptr()
-                    .cast(),
+    pub(crate) fn buffer_write_error() {
+        emit_emsg(c"E382: Cannot write, 'buftype' option is set");
+    }
+    #[inline]
+    pub(crate) fn modified_buffer_error(running: bool, number: Option<i32>) {
+        if running {
+            emit_emsg(c"E948: Job still running (add ! to end the job)");
+        } else if let Some(number) = number {
+            emit_fmt_msg(
+                &format!("E89: No write since last change for buffer {number} (add ! to override)"),
+                true,
             );
+        } else {
+            emit_emsg(c"E37: No write since last change (add ! to override)");
         }
     }
     #[inline]
-    pub(crate) unsafe fn modified_buffer_error(running: bool, number: Option<i32>) {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-        unsafe {
-            if running {
-                crate::message::emsg(
-                    c"E948: Job still running (add ! to end the job)"
-                        .as_ptr()
-                        .cast(),
-                );
-            } else if let Some(number) = number {
-                emit_fmt_msg(
-                    &format!(
-                        "E89: No write since last change for buffer {number} (add ! to override)"
-                    ),
-                    true,
-                );
-            } else {
-                crate::message::emsg(
-                    c"E37: No write since last change (add ! to override)"
-                        .as_ptr()
-                        .cast(),
-                );
-            }
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn write_changed_warning() {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-        unsafe {
-            crate::message::reovim_msg(
-                c"WARNING: The file has been changed since reading it!!!"
-                    .as_ptr()
-                    .cast(),
-                HLF_E,
-            );
-        }
+    pub(crate) fn write_changed_warning() {
+        emit_msg(
+            c"WARNING: The file has been changed since reading it!!!",
+            HLF_E,
+        );
     }
     #[inline]
     pub(crate) unsafe fn pattern_error(match_kind: i32, pattern: *const u8) {
@@ -612,22 +542,15 @@ pub mod host_fns {
         } else {
             format!("E94: No matching buffer for {p}")
         };
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-        unsafe { emit_fmt_msg(&msg, true) };
+        emit_fmt_msg(&msg, true);
     }
     #[inline]
-    pub(crate) unsafe fn empty_buffer_error() {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-        unsafe {
-            crate::message::emsg(c"E90: Cannot unload last buffer".as_ptr().cast());
-        }
+    pub(crate) fn empty_buffer_error() {
+        emit_emsg(c"E90: Cannot unload last buffer");
     }
     #[inline]
-    pub(crate) unsafe fn duplicate_buffer_name_error() {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-        unsafe {
-            crate::message::emsg(c"E95: Buffer with this name already exists".as_ptr().cast());
-        }
+    pub(crate) fn duplicate_buffer_name_error() {
+        emit_emsg(c"E95: Buffer with this name already exists");
     }
     #[inline]
     pub(crate) unsafe fn buffer_delete_error(action: i32) {
@@ -644,7 +567,7 @@ pub mod host_fns {
         }
     }
     #[inline]
-    pub(crate) unsafe fn buffer_delete_report(action: i32, count: i32) {
+    pub(crate) fn buffer_delete_report(action: i32, count: i32) {
         let verb = if action == super::UNLOAD_BUFFER_ACTION {
             "unloaded"
         } else if action == super::DELETE_BUFFER_ACTION {
@@ -653,19 +576,11 @@ pub mod host_fns {
             "wiped out"
         };
         let noun = if count == 1 { "buffer" } else { "buffers" };
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-        unsafe { emit_fmt_msg(&format!("{count} {noun} {verb}"), false) };
+        emit_fmt_msg(&format!("{count} {noun} {verb}"), false);
     }
     #[inline]
-    pub(crate) unsafe fn buffer_autocommand_abort() {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-        unsafe {
-            crate::message::emsg(
-                c"E855: Autocommands caused command to abort"
-                    .as_ptr()
-                    .cast(),
-            );
-        }
+    pub(crate) fn buffer_autocommand_abort() {
+        emit_emsg(c"E855: Autocommands caused command to abort");
     }
     #[inline]
     pub(crate) unsafe fn fileinfo_message(text: *mut u8) {
@@ -752,14 +667,11 @@ pub mod host_fns {
         }
     }
     #[inline]
-    pub(crate) unsafe fn write_initial_error(longname: bool) {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-        unsafe {
-            if longname {
-                crate::message::emsg(c"E75: Name too long".as_ptr().cast());
-            } else {
-                crate::message::emsg(c"E749: Empty buffer".as_ptr().cast());
-            }
+    pub(crate) fn write_initial_error(longname: bool) {
+        if longname {
+            emit_emsg(c"E75: Name too long");
+        } else {
+            emit_emsg(c"E749: Empty buffer");
         }
     }
     #[inline]
