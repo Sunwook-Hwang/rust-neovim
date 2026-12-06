@@ -447,25 +447,32 @@ unsafe fn next_impl<C: FnMut(i32, i32, *mut i32) -> bool>(
 
 /// # Safety
 /// vts is NULL or a count followed by that many positive tab widths. ts is
+#[inline]
+fn tabstop_padding_slice(col: i32, vts: &[i32]) -> i32 {
+    let mut tabcol = 0;
+    for &step in vts {
+        tabcol += step;
+        if tabcol > col {
+            return tabcol - col;
+        }
+    }
+    let last = *vts.last().unwrap();
+    last - (col - tabcol) % last
+}
+
+/// # Safety
+/// vts is null or a Neovim vartabstop array (vts[0] = count, vts[1..=count] > 0).
 /// nonnegative, and cumulative widths must fit i32, matching the C contract.
 pub unsafe extern "C" fn reovim_tabstop_padding(col: i32, ts: i64, vts: *const i32) -> i32 {
-    // SAFETY: caller supplies valid tabstop settings and array.
-    unsafe {
-        let ts = if ts == 0 { 8 } else { ts };
+    let ts = if ts == 0 { 8 } else { ts };
+    // SAFETY: caller supplies null or a valid vartabstop array with `vts[0]` entries.
+    let slice = unsafe {
         if vts.is_null() || *vts == 0 {
             return (ts - i64::from(col) % ts) as i32;
         }
-        let count = *vts as usize;
-        let mut tabcol = 0;
-        for i in 1..=count {
-            tabcol += *vts.add(i);
-            if tabcol > col {
-                return tabcol - col;
-            }
-        }
-        let last = *vts.add(count);
-        last - (col - tabcol) % last
-    }
+        core::slice::from_raw_parts(vts.add(1), *vts as usize)
+    };
+    tabstop_padding_slice(col, slice)
 }
 
 pub extern "C" fn reovim_in_win_border(vcol: i32, width1: i32, width2: i32) -> bool {
@@ -560,6 +567,28 @@ fn all_nonspace_printable_ascii_8(w: u64) -> bool {
     (high | below_bang | is_del) == 0
 }
 
+/// Safe slice core for [`scan_printable_ascii_swar`].
+#[inline]
+pub fn scan_printable_ascii_bytes<const NO_SPACE: bool>(bytes: &[u8], max_bytes: usize) -> usize {
+    let mut i = 0usize;
+    for chunk in bytes[..max_bytes].as_chunks::<8>().0 {
+        let w = u64::from_ne_bytes(*chunk);
+        let ok = if NO_SPACE {
+            all_nonspace_printable_ascii_8(w)
+        } else {
+            all_printable_ascii_8(w)
+        };
+        if !ok {
+            break;
+        }
+        i += 8;
+    }
+    if i > 0 && bytes[i] >= 0x80 {
+        i -= 1;
+    }
+    i
+}
+
 /// Advance across a contiguous run of printable ASCII bytes (`0x20..=0x7E`, or
 /// `0x21..=0x7E` when `NO_SPACE` is true) using 8-byte SWAR reads, stopping
 /// before any ASCII byte immediately followed by a non-ASCII byte (`>= 0x80`)
@@ -574,25 +603,8 @@ pub unsafe fn scan_printable_ascii_swar<const NO_SPACE: bool>(
     max_bytes: usize,
 ) -> usize {
     // SAFETY: caller guarantees `p[0..=max_bytes]` is readable.
-    unsafe {
-        let mut i = 0usize;
-        while i + 8 <= max_bytes {
-            let w = core::ptr::read_unaligned(p.add(i).cast::<u64>());
-            let ok = if NO_SPACE {
-                all_nonspace_printable_ascii_8(w)
-            } else {
-                all_printable_ascii_8(w)
-            };
-            if !ok {
-                break;
-            }
-            i += 8;
-        }
-        if i > 0 && *p.add(i) >= 0x80 {
-            i -= 1;
-        }
-        i
-    }
+    let bytes = unsafe { core::slice::from_raw_parts(p, max_bytes + 1) };
+    scan_printable_ascii_bytes::<NO_SPACE>(bytes, max_bytes)
 }
 
 unsafe fn linesize_loop<

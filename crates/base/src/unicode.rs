@@ -164,44 +164,36 @@ fn printable(c: i32) -> bool {
 
 /// # Safety
 /// chartab has 256 readable bytes.
+#[inline(always)]
 pub unsafe extern "C" fn reovim_isprint(c: i32, chartab: *const u8) -> bool {
-    // SAFETY: the caller supplies the readable tables required by the helper.
-    unsafe { isprint(c, chartab) }
+    if c >= 256 {
+        return printable(c);
+    }
+    // SAFETY: `c` is in `1..=255` and `chartab` has 256 readable bytes.
+    c > 0 && unsafe { *chartab.add(c as usize) } & 0x10 != 0
 }
 
 #[inline(always)]
-unsafe fn isprint(c: i32, chartab: *const u8) -> bool {
-    // SAFETY: table access is restricted to positive Latin1 values.
-    unsafe {
-        if c >= 256 {
-            printable(c)
-        } else {
-            c > 0 && *chartab.add(c as usize) & 0x10 != 0
-        }
+fn cw_value_slice(c: i32, entries: &[CellInterval]) -> i32 {
+    if entries.is_empty() || i64::from(c) < entries[0].first {
+        return 0;
     }
+    let pos = entries.partition_point(|item| item.last < i64::from(c));
+    entries
+        .get(pos)
+        .filter(|item| item.first <= i64::from(c))
+        .map_or(0, |item| i32::from(item.width))
 }
 
 /// # Safety
 /// table is null or contains count nonoverlapping sorted intervals; nonnull count > 0.
-pub unsafe extern "C" fn reovim_cw_value(c: i32, table: *const CellInterval, count: usize) -> i32 {
-    // SAFETY: the caller supplies the readable tables required by the helper.
-    unsafe { cw_value(c, table, count) }
-}
-
 #[inline(always)]
-unsafe fn cw_value(c: i32, table: *const CellInterval, count: usize) -> i32 {
-    // SAFETY: caller supplies the sorted table and its length.
-    unsafe {
-        if table.is_null() || i64::from(c) < (*table).first {
-            return 0;
-        }
-        let entries = std::slice::from_raw_parts(table, count);
-        let pos = entries.partition_point(|item| item.last < i64::from(c));
-        entries
-            .get(pos)
-            .filter(|item| item.first <= i64::from(c))
-            .map_or(0, |item| i32::from(item.width))
+pub unsafe extern "C" fn reovim_cw_value(c: i32, table: *const CellInterval, count: usize) -> i32 {
+    if table.is_null() || count == 0 {
+        return 0;
     }
+    // SAFETY: caller supplies the sorted table of `count` readable `CellInterval`s.
+    cw_value_slice(c, unsafe { core::slice::from_raw_parts(table, count) })
 }
 
 // Return both width and property flags, sharing the property lookup with VS-16 handling.
@@ -216,10 +208,10 @@ pub unsafe fn cells_info<const SELECTOR: bool>(
         if c < 128 {
             return (1, 0);
         }
-        if !isprint(c, options.chartab) {
+        if !reovim_isprint(c, options.chartab) {
             return (if c > 255 { 6 } else { 4 }, 0);
         }
-        let custom = cw_value(c, options.intervals, options.count);
+        let custom = reovim_cw_value(c, options.intervals, options.count);
         if custom != 0 {
             return (
                 custom,
@@ -304,43 +296,56 @@ pub unsafe extern "C" fn reovim_utf_ambiguous(p: *const u8, property: Property) 
     }
 }
 
+#[inline]
+pub fn char2bytes_slice(c: i32, buf: &mut [u8]) -> usize {
+    if c < 128 {
+        buf[0] = c as u8;
+        return 1;
+    }
+    if c < 0x800 {
+        buf[0] = 0xc0 | (c >> 6) as u8;
+        buf[1] = 0x80 | (c as u8 & 63);
+        return 2;
+    }
+    if c < 0x10000 {
+        buf[0] = 0xe0 | (c >> 12) as u8;
+        buf[1] = 0x80 | ((c >> 6) as u8 & 63);
+        buf[2] = 0x80 | (c as u8 & 63);
+        return 3;
+    }
+    let (len, lead) = if c < 0x200000 {
+        (4, 0xf0)
+    } else if c < 0x4000000 {
+        (5, 0xf8)
+    } else {
+        (6, 0xfc)
+    };
+    buf[0] = lead + ((c as u32 >> (6 * (len - 1))) as u8);
+    for (i, slot) in buf.iter_mut().enumerate().take(len).skip(1) {
+        *slot = 0x80 + ((c as u32 >> (6 * (len - 1 - i))) as u8 & 63);
+    }
+    len
+}
+
 /// # Safety
 /// buf has room for the encoded length (1..=6 bytes). Signed/legacy inputs
 /// retain C's byte results.
 pub unsafe extern "C" fn reovim_utf_char2bytes(c: i32, buf: *mut u8) -> i32 {
-    // SAFETY: caller supplies the encoded character's writable bytes.
-    unsafe {
-        if c < 128 {
-            *buf = c as u8;
-            return 1;
-        }
-        if c < 0x800 {
-            let bytes = [0xc0 | (c >> 6) as u8, 0x80 | (c as u8 & 63)];
-            std::ptr::copy_nonoverlapping(bytes.as_ptr(), buf, 2);
-            return 2;
-        }
-        if c < 0x10000 {
-            let bytes = [
-                0xe0 | (c >> 12) as u8,
-                0x80 | ((c >> 6) as u8 & 63),
-                0x80 | (c as u8 & 63),
-            ];
-            std::ptr::copy_nonoverlapping(bytes.as_ptr(), buf, 3);
-            return 3;
-        }
-        let (len, lead) = if c < 0x200000 {
-            (4, 0xf0)
-        } else if c < 0x4000000 {
-            (5, 0xf8)
-        } else {
-            (6, 0xfc)
-        };
-        *buf = lead + ((c as u32 >> (6 * (len - 1))) as u8);
-        for i in 1..len {
-            *buf.add(i) = 0x80 + ((c as u32 >> (6 * (len - 1 - i))) as u8 & 63);
-        }
-        len as i32
-    }
+    let needed = if c < 128 {
+        1
+    } else if c < 0x800 {
+        2
+    } else if c < 0x10000 {
+        3
+    } else if c < 0x200000 {
+        4
+    } else if c < 0x4000000 {
+        5
+    } else {
+        6
+    };
+    // SAFETY: caller supplies `needed` writable bytes at `buf`.
+    char2bytes_slice(c, unsafe { core::slice::from_raw_parts_mut(buf, needed) }) as i32
 }
 
 #[inline]

@@ -40,52 +40,49 @@ fn ident(c: u8) -> bool {
     c.is_ascii_alphanumeric() || c == b'_'
 }
 #[inline]
-unsafe fn key(h: &KeyHost, n: usize) -> i32 {
-    unsafe { *h.keys().add(n) }
+fn key(h: &KeyHost, n: usize) -> i32 {
+    h.keys_slice()[n]
 }
-unsafe fn name_to_mod_mask(h: &KeyHost, c: i32) -> i32 {
-    unsafe {
-        let c = if (97..=122).contains(&c) { c - 32 } else { c };
-        let mut m = h.modifiers();
-        while (*m).mask != 0 {
-            if c == (*m).name as i32 {
-                return (*m).flag as i32;
-            }
-            m = m.add(1);
+fn name_to_mod_mask(h: &KeyHost, c: i32) -> i32 {
+    let c = if (97..=122).contains(&c) { c - 32 } else { c };
+    for m in h.modifiers_slice() {
+        if m.mask == 0 {
+            break;
         }
-        0
+        if c == m.name as i32 {
+            return m.flag as i32;
+        }
     }
+    0
 }
 unsafe fn simplify_key(h: &KeyHost, c: i32, mods: *mut i32) -> i32 {
-    unsafe {
-        if *mods & 6 == 0 {
-            return c;
-        }
-        if c == 9 && *mods & 2 != 0 {
-            *mods &= !2;
-            return key(h, 0);
-        }
-        let mut m = h.modifier_keys();
-        while *m != 0 {
-            if cap0(c) == *m.add(3) && cap1(c) == *m.add(4) && *mods & *m as i32 != 0 {
-                *mods &= !(*m as i32);
-                return termcap(*m.add(1), *m.add(2));
-            }
-            m = m.add(5);
-        }
-        c
+    // SAFETY: caller provides a valid writable `mods` pointer.
+    let mods = unsafe { &mut *mods };
+    if *mods & 6 == 0 {
+        return c;
     }
+    if c == 9 && *mods & 2 != 0 {
+        *mods &= !2;
+        return key(h, 0);
+    }
+    for chunk in h.modifier_keys_slice().as_chunks::<5>().0 {
+        if chunk[0] == 0 {
+            break;
+        }
+        if cap0(c) == chunk[3] && cap1(c) == chunk[4] && *mods & chunk[0] as i32 != 0 {
+            *mods &= !(chunk[0] as i32);
+            return termcap(chunk[1], chunk[2]);
+        }
+    }
+    c
 }
-unsafe fn handle_x_keys(h: &KeyHost, c: i32) -> i32 {
-    unsafe {
-        for i in 0..h.xkeys_len() {
-            let pair = *h.xkeys().add(i);
-            if pair[0] == c {
-                return pair[1];
-            }
+fn handle_x_keys(h: &KeyHost, c: i32) -> i32 {
+    for pair in h.xkeys_slice() {
+        if pair[0] == c {
+            return pair[1];
         }
-        c
     }
+    c
 }
 unsafe fn extract_modifiers(
     h: &KeyHost,
@@ -94,6 +91,7 @@ unsafe fn extract_modifiers(
     simplify: bool,
     did: *mut bool,
 ) -> i32 {
+    // SAFETY: `mods` is a valid writable pointer; `did` is null or writable.
     unsafe {
         let mut m = *mods;
         let alpha = (65..=90).contains(&c) || (97..=122).contains(&c);
@@ -122,18 +120,16 @@ unsafe fn extract_modifiers(
         c
     }
 }
-unsafe fn find_special_key_in_table(h: &KeyHost, c: i32) -> i32 {
-    unsafe {
-        for i in 0..h.names_len() {
-            let row = &*h.names().add(i);
-            if row.key == c && !row.alt {
-                return i as i32;
-            }
+fn find_special_key_in_table(h: &KeyHost, c: i32) -> i32 {
+    for (i, row) in h.names_slice().iter().enumerate() {
+        if row.key == c && !row.alt {
+            return i as i32;
         }
-        -1
     }
+    -1
 }
 unsafe fn get_special_key_code(h: &KeyHost, name: *const u8) -> i32 {
+    // SAFETY: `name` is a readable NUL-terminated string.
     unsafe {
         if *name == b't' && *name.add(1) == b'_' && *name.add(2) != 0 && *name.add(3) != 0 {
             return termcap(*name.add(2), *name.add(3));
@@ -146,23 +142,25 @@ unsafe fn get_special_key_code(h: &KeyHost, name: *const u8) -> i32 {
         if index < 0 {
             0
         } else {
-            (*h.names().add(index as usize)).key
+            h.names_slice()[index as usize].key
         }
     }
 }
 unsafe fn get_mouse_button(h: &KeyHost, c: i32, click: *mut bool, drag: *mut bool) -> i32 {
-    unsafe {
-        let mut row = h.mice();
-        while (*row).code != 0 {
-            if (*row).code == c {
-                *click = (*row).click;
-                *drag = (*row).drag;
-                return (*row).button;
-            }
-            row = row.add(1);
+    for row in h.mice_slice() {
+        if row.code == 0 {
+            break;
         }
-        0
+        if row.code == c {
+            // SAFETY: caller provides valid writable `click` and `drag` output pointers.
+            unsafe {
+                *click = row.click;
+                *drag = row.drag;
+            }
+            return row.button;
+        }
     }
+    0
 }
 unsafe fn special_to_buf(_h: &KeyHost, c: i32, mods: i32, escape: bool, dest: *mut u8) -> u32 {
     unsafe {

@@ -1392,6 +1392,30 @@ pub static reovim_key_host: KeyHost = KeyHost(0);
 
 impl KeyHost {
     #[inline(always)]
+    pub(crate) fn modifiers_slice(&self) -> &'static [Modifier] {
+        &MOD_MASK_TABLE
+    }
+    #[inline(always)]
+    pub(crate) fn modifier_keys_slice(&self) -> &'static [u8] {
+        &MODIFIER_KEYS
+    }
+    #[inline(always)]
+    pub(crate) fn names_slice(&self) -> &'static [Name] {
+        &KEY_NAMES
+    }
+    #[inline(always)]
+    pub(crate) fn mice_slice(&self) -> &'static [Mouse] {
+        &MICE
+    }
+    #[inline(always)]
+    pub(crate) fn xkeys_slice(&self) -> &'static [[i32; 2]] {
+        &XKEYS
+    }
+    #[inline(always)]
+    pub(crate) fn keys_slice(&self) -> &'static [i32] {
+        &KEYS
+    }
+    #[inline(always)]
     pub(crate) fn modifiers(&self) -> *const Modifier {
         MOD_MASK_TABLE.as_ptr()
     }
@@ -1402,26 +1426,6 @@ impl KeyHost {
     #[inline(always)]
     pub(crate) fn names(&self) -> *const Name {
         KEY_NAMES.as_ptr()
-    }
-    #[inline(always)]
-    pub(crate) fn names_len(&self) -> usize {
-        KEY_NAMES.len()
-    }
-    #[inline(always)]
-    pub(crate) fn mice(&self) -> *const Mouse {
-        MICE.as_ptr()
-    }
-    #[inline(always)]
-    pub(crate) fn xkeys(&self) -> *const [i32; 2] {
-        XKEYS.as_ptr()
-    }
-    #[inline(always)]
-    pub(crate) fn xkeys_len(&self) -> usize {
-        XKEYS.len()
-    }
-    #[inline(always)]
-    pub(crate) fn keys(&self) -> *const i32 {
-        KEYS.as_ptr()
     }
     #[inline(always)]
     pub(crate) fn output(&self) -> *mut u8 {

@@ -113,17 +113,6 @@ pub unsafe extern "C" fn reovim_hash_lookup(
     hash: usize,
     removed: *const u8,
 ) -> *mut HashItem {
-    unsafe { lookup(array, mask, key, len, hash, removed) }
-}
-
-unsafe fn lookup(
-    array: *mut HashItem,
-    mask: usize,
-    key: *const u8,
-    len: usize,
-    hash: usize,
-    removed: *const u8,
-) -> *mut HashItem {
     // SAFETY: the caller supplies the array, live strings and tombstone.
     // Use raw pointers throughout; the table's ownership remains in C.
     unsafe {
@@ -176,21 +165,16 @@ unsafe fn lookup(
     }
 }
 
-// Hash and length belong to the same observed key. Return them together rather
-// than rescanning the bytes in insertion after computing the hash.
 #[inline]
-unsafe fn key_hash_len(key: *const u8) -> (usize, usize) {
-    unsafe {
-        let mut hash = *key as usize;
-        let mut len = usize::from(hash != 0);
-        if hash != 0 {
-            while *key.add(len) != 0 {
-                hash = hash.wrapping_mul(101).wrapping_add(*key.add(len) as usize);
-                len += 1;
-            }
-        }
-        (hash, len)
+fn key_hash_bytes(bytes: &[u8]) -> usize {
+    let Some((&first, rest)) = bytes.split_first() else {
+        return 0;
+    };
+    let mut hash = usize::from(first);
+    for &b in rest {
+        hash = hash.wrapping_mul(101).wrapping_add(usize::from(b));
     }
+    hash
 }
 
 /// Find a NUL-terminated key, computing its length and hash in one scan.
@@ -206,8 +190,9 @@ pub unsafe extern "C" fn reovim_hash_find(
 ) -> *mut HashItem {
     // SAFETY: the caller guarantees a NUL-terminated string and a valid table.
     unsafe {
-        let (hash, len) = key_hash_len(key);
-        reovim_hash_lookup(array, mask, key, len, hash, removed)
+        let bytes = core::ffi::CStr::from_ptr(key.cast()).to_bytes();
+        let hash = key_hash_bytes(bytes);
+        reovim_hash_lookup(array, mask, key, bytes.len(), hash, removed)
     }
 }
 
@@ -246,12 +231,14 @@ impl HashHost {
 /// `hash_add()` duplicate-key internal error (`_()` is the identity in this build).
 unsafe fn duplicate(key: *const u8) {
     let mut msg = b"E685: Internal error: hash_add(): duplicate key \"".to_vec();
-    if !key.is_null() {
-        msg.extend_from_slice(unsafe { core::ffi::CStr::from_ptr(key.cast()).to_bytes() });
+    // SAFETY: `key` is null or NUL-terminated; `msg` is a valid UTF-8 slice for `siemsg_bytes`.
+    unsafe {
+        if !key.is_null() {
+            msg.extend_from_slice(core::ffi::CStr::from_ptr(key.cast()).to_bytes());
+        }
+        msg.push(b'"');
+        crate::upcalls::reovim_upcall_l0_siemsg_bytes(msg.as_ptr(), msg.len());
     }
-    msg.push(b'"');
-    // SAFETY: `msg` is a valid UTF-8 byte slice passed across the link-time upcall boundary.
-    unsafe { crate::upcalls::reovim_upcall_l0_siemsg_bytes(msg.as_ptr(), msg.len()) };
 }
 
 /// # Safety
@@ -416,10 +403,19 @@ pub unsafe extern "C" fn reovim_hash_add(
     key: *mut u8,
     host: *const HashHost,
 ) -> i32 {
+    // SAFETY: `table` and `host` are valid; `key` is a NUL-terminated string.
     unsafe {
         let h = &*host;
-        let (hash, length) = key_hash_len(key);
-        let item = reovim_hash_lookup_host((*table).array, (*table).mask, key, length, hash, h);
+        let bytes = core::ffi::CStr::from_ptr(key.cast()).to_bytes();
+        let hash = key_hash_bytes(bytes);
+        let item = reovim_hash_lookup(
+            (*table).array,
+            (*table).mask,
+            key,
+            bytes.len(),
+            hash,
+            h.removed(),
+        );
         if !(*item).key.is_null() && (*item).key != h.removed() {
             duplicate(key);
             return 0;
@@ -439,23 +435,18 @@ pub unsafe extern "C" fn reovim_hash_lookup_host(
     hash: usize,
     host: *const HashHost,
 ) -> *mut HashItem {
-    unsafe {
-        let h = &*host;
-        lookup(array, mask, key, len, hash, h.removed())
-    }
+    // SAFETY: `host` provides the tombstone address and caller upholds `reovim_hash_lookup`.
+    unsafe { reovim_hash_lookup(array, mask, key, len, hash, (*host).removed()) }
 }
 /// # Safety
 /// `hash_debug_results()`: a no-op, as in the C build without `HT_DEBUG`.
 pub unsafe extern "C" fn reovim_hash_debug_results(_host: *const HashHost) {}
 
-pub unsafe fn debug_results() {
-    // SAFETY: `REOVIM_HASH_HOST` is a static zero-size host token.
-    unsafe { reovim_hash_debug_results(&raw const crate::hashtab_retired::REOVIM_HASH_HOST) }
-}
+pub unsafe fn debug_results() {}
 /// # Safety
 /// Host is the native hash host with its stable tombstone address.
-pub unsafe extern "C" fn reovim_hash_key_removed(host: *const HashHost) -> *const u8 {
-    unsafe { (*host).removed() }
+pub unsafe extern "C" fn reovim_hash_key_removed(_host: *const HashHost) -> *const u8 {
+    &raw const crate::foundations::hashtab_retired::HASH_REMOVED
 }
 
 #[cfg(test)]

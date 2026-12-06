@@ -44,38 +44,35 @@ unsafe fn copy_slot(source: *const u8, target: *mut u8, size: usize) {
         }
     }
 }
-unsafe fn hash_bytes(bytes: *const u8, size: usize) -> u32 {
-    unsafe {
-        if size < 4 {
-            return match size {
-                0 => 0,
-                1 => *bytes as u32,
-                2 => (*bytes as u32)
-                    .wrapping_mul(31)
-                    .wrapping_add(*bytes.add(1) as u32),
-                _ => (*bytes as u32)
-                    .wrapping_mul(961)
-                    .wrapping_add((*bytes.add(1) as u32).wrapping_mul(31))
-                    .wrapping_add(*bytes.add(2) as u32),
-            };
-        }
-        let mut hash = 0u32;
-        let mut i = 0;
-        while size - i >= 4 {
-            hash = hash
-                .wrapping_mul(923521)
-                .wrapping_add((*bytes.add(i) as u32).wrapping_mul(29791))
-                .wrapping_add((*bytes.add(i + 1) as u32).wrapping_mul(961))
-                .wrapping_add((*bytes.add(i + 2) as u32).wrapping_mul(31))
-                .wrapping_add(*bytes.add(i + 3) as u32);
-            i += 4;
-        }
-        while i < size {
-            hash = hash.wrapping_mul(31).wrapping_add(*bytes.add(i) as u32);
-            i += 1;
-        }
-        hash
+#[inline]
+fn hash_bytes_slice(bytes: &[u8]) -> u32 {
+    if bytes.len() < 4 {
+        return match bytes.len() {
+            0 => 0,
+            1 => u32::from(bytes[0]),
+            2 => u32::from(bytes[0])
+                .wrapping_mul(31)
+                .wrapping_add(u32::from(bytes[1])),
+            _ => u32::from(bytes[0])
+                .wrapping_mul(961)
+                .wrapping_add(u32::from(bytes[1]).wrapping_mul(31))
+                .wrapping_add(u32::from(bytes[2])),
+        };
     }
+    let mut hash = 0u32;
+    let (chunks, tail) = bytes.as_chunks::<4>();
+    for chunk in chunks {
+        hash = hash
+            .wrapping_mul(923521)
+            .wrapping_add(u32::from(chunk[0]).wrapping_mul(29791))
+            .wrapping_add(u32::from(chunk[1]).wrapping_mul(961))
+            .wrapping_add(u32::from(chunk[2]).wrapping_mul(31))
+            .wrapping_add(u32::from(chunk[3]));
+    }
+    for &b in tail {
+        hash = hash.wrapping_mul(31).wrapping_add(u32::from(b));
+    }
+    hash
 }
 #[inline]
 unsafe fn key_hash(key: *const u8, size: usize, kind: u32) -> u32 {
@@ -135,9 +132,19 @@ unsafe fn key_hash(key: *const u8, size: usize, kind: u32) -> u32 {
             }
             3 => {
                 let text = ptr::read_unaligned(key.cast::<ApiString>());
-                hash_bytes(text.data, text.size)
+                if text.size == 0 {
+                    0
+                } else {
+                    hash_bytes_slice(core::slice::from_raw_parts(text.data, text.size))
+                }
             }
-            _ => hash_bytes(key, size),
+            _ => {
+                if size == 0 {
+                    0
+                } else {
+                    hash_bytes_slice(core::slice::from_raw_parts(key, size))
+                }
+            }
         }
     }
 }
@@ -235,6 +242,7 @@ pub unsafe extern "C" fn reovim_mh_clear(hash: *mut MapHash, host: *const ArrayH
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
+#[inline]
 pub unsafe extern "C" fn reovim_mh_find_bucket(
     set: *mut Set,
     key: *const u8,
@@ -243,17 +251,7 @@ pub unsafe extern "C" fn reovim_mh_find_bucket(
     put: bool,
     host: *const ArrayHost,
 ) -> u32 {
-    unsafe { find_bucket(set, key, size, kind, put, host) }
-}
-#[inline]
-unsafe fn find_bucket(
-    set: *mut Set,
-    key: *const u8,
-    size: usize,
-    kind: u32,
-    put: bool,
-    host: *const ArrayHost,
-) -> u32 {
+    // SAFETY: caller upholds `Set` layout, `key` readability, and `host` validity.
     unsafe {
         let h = &*host;
         let _ = h;
@@ -420,7 +418,7 @@ pub unsafe extern "C" fn reovim_mh_get(
         if kind == 1 && size == 8 {
             return get_u64(set, ptr::read_unaligned(key.cast::<u64>()));
         }
-        let index = find_bucket(set, key, size, kind, false, h);
+        let index = reovim_mh_find_bucket(set, key, size, kind, false, h);
         if index == TOMBSTONE {
             TOMBSTONE
         } else {
@@ -460,7 +458,7 @@ pub unsafe extern "C" fn reovim_mh_rehash(
             }
         } else {
             for key in 0..(*set).hash.keys {
-                let index = find_bucket(
+                let index = reovim_mh_find_bucket(
                     set,
                     (*set).keys.add(key as usize * size),
                     size,
@@ -507,7 +505,7 @@ pub unsafe extern "C" fn reovim_mh_put(
         } else if kind == 0 && size == 4 {
             find_bucket_put_u32(set, ptr::read_unaligned(key.cast::<u32>()))
         } else {
-            find_bucket(set, key, size, kind, true, h)
+            reovim_mh_find_bucket(set, key, size, kind, true, h)
         };
         let slot = (*hash).hash.add(index as usize);
         if (*slot).wrapping_add(1) <= 1 {
@@ -541,6 +539,7 @@ pub unsafe extern "C" fn reovim_mh_put(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
+#[inline]
 pub unsafe extern "C" fn reovim_mh_delete(
     set: *mut Set,
     key: *mut u8,
@@ -548,22 +547,13 @@ pub unsafe extern "C" fn reovim_mh_delete(
     kind: u32,
     host: *const ArrayHost,
 ) -> u32 {
-    unsafe { delete_inner(set, key, size, kind, host) }
-}
-#[inline]
-unsafe fn delete_inner(
-    set: *mut Set,
-    key: *mut u8,
-    size: usize,
-    kind: u32,
-    host: *const ArrayHost,
-) -> u32 {
+    // SAFETY: caller upholds `Set` layout, `key` readability, and `host` validity.
     unsafe {
         let h = &*host;
         if (*set).hash.size == 0 {
             return TOMBSTONE;
         }
-        let index = find_bucket(set, key, size, kind, false, h);
+        let index = reovim_mh_find_bucket(set, key, size, kind, false, h);
         if index == TOMBSTONE {
             return TOMBSTONE;
         }
@@ -660,6 +650,8 @@ pub unsafe extern "C" fn reovim_map_put_ref(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
+#[allow(clippy::too_many_arguments)]
+#[inline]
 pub unsafe extern "C" fn reovim_map_del(
     map: *mut Map,
     key: *mut u8,
@@ -670,35 +662,10 @@ pub unsafe extern "C" fn reovim_map_del(
     key_allocation: *mut u8,
     host: *const ArrayHost,
 ) {
-    unsafe {
-        map_delete(
-            map,
-            key,
-            key_size,
-            kind,
-            value_size,
-            result,
-            key_allocation,
-            host,
-        )
-    }
-}
-// Keep the native deletion parameters together to preserve alias and allocation contracts.
-#[allow(clippy::too_many_arguments)]
-#[inline]
-pub unsafe fn map_delete(
-    map: *mut Map,
-    key: *mut u8,
-    key_size: usize,
-    kind: u32,
-    value_size: usize,
-    result: *mut u8,
-    key_allocation: *mut u8,
-    host: *const ArrayHost,
-) {
+    // SAFETY: caller upholds `Map` layout, key/value buffers, and `host` validity.
     unsafe {
         let h = &*host;
-        let position = delete_inner(ptr::addr_of_mut!((*map).set), key, key_size, kind, h);
+        let position = reovim_mh_delete(ptr::addr_of_mut!((*map).set), key, key_size, kind, h);
         if position == TOMBSTONE {
             return;
         }
@@ -721,18 +688,20 @@ pub unsafe fn map_delete(
         }
     }
 }
+pub use reovim_map_del as map_delete;
+
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
 pub unsafe extern "C" fn reovim_hash_map_bytes(
     bytes: *const u8,
     size: usize,
-    host: *const ArrayHost,
+    _host: *const ArrayHost,
 ) -> u32 {
-    unsafe {
-        let h = &*host;
-        let _ = h;
-        hash_bytes(bytes, size)
+    if size == 0 {
+        return 0;
     }
+    // SAFETY: caller guarantees `bytes` has `size` readable bytes.
+    hash_bytes_slice(unsafe { core::slice::from_raw_parts(bytes, size) })
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
@@ -740,13 +709,13 @@ pub unsafe extern "C" fn reovim_map_equal_bytes(
     left: *const u8,
     right: *const u8,
     size: usize,
-    host: *const ArrayHost,
+    _host: *const ArrayHost,
 ) -> bool {
-    unsafe {
-        let h = &*host;
-        let _ = h;
-        key_equal(left, right, size, 4)
+    if size == 0 {
+        return true;
     }
+    // SAFETY: caller guarantees `left` and `right` each have `size` readable bytes.
+    unsafe { core::slice::from_raw_parts(left, size) == core::slice::from_raw_parts(right, size) }
 }
 unsafe fn reovim_mh_find_bucket_glyph(
     set: *mut Set,
@@ -759,7 +728,11 @@ unsafe fn reovim_mh_find_bucket_glyph(
         let _ = h;
         let mask = (*set).hash.buckets.wrapping_sub(1);
         let mut step = 0u32;
-        let mut index = hash_bytes(key.data, key.size) & mask;
+        let mut index = if key.size == 0 {
+            0
+        } else {
+            hash_bytes_slice(core::slice::from_raw_parts(key.data, key.size))
+        } & mask;
         let last = index;
         let mut site = if put { last } else { TOMBSTONE };
         while *(*set).hash.hash.add(index as usize) != 0 {
