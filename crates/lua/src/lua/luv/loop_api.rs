@@ -132,17 +132,21 @@ unsafe extern "C-unwind" fn luv_run(l: *mut State) -> i32 {
     }
 }
 
+/// Pure Safe Rust formatter for `luv` event loop run modes (`"default"`, `"once"`, `"nowait"`).
+pub const fn loop_mode_name(mode: i32) -> Option<&'static CStr> {
+    match mode {
+        UV_RUN_DEFAULT => Some(c"default"),
+        UV_RUN_ONCE => Some(c"once"),
+        UV_RUN_NOWAIT => Some(c"nowait"),
+        _ => None,
+    }
+}
+
 unsafe extern "C-unwind" fn luv_loop_mode(l: *mut State) -> i32 {
     // SAFETY: `l` is a valid Lua state.
     unsafe {
         let ctx = context(l);
-        let name: Option<&CStr> = match (*ctx).mode {
-            UV_RUN_DEFAULT => Some(c"default"),
-            UV_RUN_ONCE => Some(c"once"),
-            UV_RUN_NOWAIT => Some(c"nowait"),
-            _ => None,
-        };
-        match name {
+        match loop_mode_name((*ctx).mode) {
             Some(s) => luajit::lua_pushstring(l, s.as_ptr().cast()),
             None => luajit::lua_pushnil(l),
         }
@@ -293,5 +297,19 @@ unsafe extern "C-unwind" fn luv_metrics_info(l: *mut State) -> i32 {
         luajit::lua_pushnumber(l, m.events_waiting as f64);
         luajit::lua_setfield(l, -2, c"events_waiting".as_ptr().cast());
         1
+    }
+}
+
+#[cfg(test)]
+mod loop_api_safe_tests {
+    use super::{UV_RUN_DEFAULT, UV_RUN_NOWAIT, UV_RUN_ONCE, loop_mode_name};
+
+    #[test]
+    fn loop_mode_name_maps_known_modes() {
+        assert_eq!(loop_mode_name(UV_RUN_DEFAULT), Some(c"default"));
+        assert_eq!(loop_mode_name(UV_RUN_ONCE), Some(c"once"));
+        assert_eq!(loop_mode_name(UV_RUN_NOWAIT), Some(c"nowait"));
+        assert_eq!(loop_mode_name(-1), None);
+        assert_eq!(loop_mode_name(99), None);
     }
 }

@@ -92,12 +92,17 @@ pub fn clean_count(su: &SugInfo) -> i32 {
         su.maxcount + 20
     }
 }
-unsafe fn skiptowhite(mut p: *mut u8) -> *mut u8 {
+/// Pure Safe Rust length of leading non-whitespace bytes (stopping before `' '` or `'\t'`).
+pub fn skip_non_whitespace_len(bytes: &[u8]) -> usize {
+    bytes
+        .iter()
+        .position(|&b| b == b' ' || b == b'\t')
+        .unwrap_or(bytes.len())
+}
+unsafe fn skiptowhite(p: *mut u8) -> *mut u8 {
     unsafe {
-        while *p != b' ' && *p != b'\t' && *p != 0 {
-            p = p.add(1);
-        }
-        p
+        let len = skip_non_whitespace_len(CStr::from_ptr(p.cast()).to_bytes());
+        p.add(len)
     }
 }
 /// The first language of the current window that has sound folding.
@@ -594,7 +599,7 @@ pub unsafe fn go_deeper(stack: *mut u8, depth: i32, score_add: i32) {
 
 #[cfg(test)]
 mod spell_suggest_list_safe_tests {
-    use super::bytes_prefix_eq;
+    use super::{bytes_prefix_eq, skip_non_whitespace_len};
 
     #[test]
     fn bytes_prefix_eq_matches_c_strncmp_semantics() {
@@ -603,5 +608,11 @@ mod spell_suggest_list_safe_tests {
         assert!(bytes_prefix_eq(b"abc", b"abc", 10));
         assert!(!bytes_prefix_eq(b"ab", b"abc", 10));
         assert!(bytes_prefix_eq(b"x", b"y", 0));
+
+        assert_eq!(skip_non_whitespace_len(b"word rest"), 4);
+        assert_eq!(skip_non_whitespace_len(b"word\trest"), 4);
+        assert_eq!(skip_non_whitespace_len(b" word"), 0);
+        assert_eq!(skip_non_whitespace_len(b"solid"), 5);
+        assert_eq!(skip_non_whitespace_len(b""), 0);
     }
 }

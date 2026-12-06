@@ -397,44 +397,54 @@ unsafe fn can_compound(p: *mut Slang, word: *const u8, flags: *const u8) -> bool
         true
     }
 }
-unsafe fn compound_rule(slang: *mut Slang, flags: *const u8) -> bool {
-    unsafe {
-        let mut p = (*slang).sl_comprules;
-        while *p != 0 {
-            let mut i = 0;
-            loop {
-                let c = *flags.add(i);
-                if c == 0 {
-                    return true;
-                }
-                if *p == 47 || *p == 0 {
-                    break;
-                }
-                if *p == 91 {
-                    let mut matched = false;
-                    p = p.add(1);
-                    while *p != 93 && *p != 0 {
-                        if *p == c {
-                            matched = true;
-                        }
-                        p = p.add(1);
-                    }
-                    if !matched {
-                        break;
-                    }
-                } else if *p != c {
-                    break;
-                }
-                p = p.add(1);
-                i += 1;
-            }
-            p = text_unicode::reovim_text_strchr(p, 47);
-            if p.is_null() {
+/// Pure Safe Rust matcher for Vim spell compound rules (`sl_comprules`) against a flag sequence.
+/// Rules are `/`-separated patterns where `[abc]` matches any listed flag byte and other bytes
+/// match literally.
+pub fn matches_compound_rule(comprules: &[u8], flags: &[u8]) -> bool {
+    if flags.is_empty() {
+        return !comprules.is_empty();
+    }
+    for rule in comprules.split(|&b| b == b'/') {
+        let mut p = 0usize;
+        let mut i = 0usize;
+        loop {
+            let Some(&c) = flags.get(i) else {
+                return true;
+            };
+            if p >= rule.len() {
                 break;
             }
-            p = p.add(1);
+            if rule[p] == b'[' {
+                let mut matched = false;
+                p += 1;
+                while p < rule.len() && rule[p] != b']' {
+                    if rule[p] == c {
+                        matched = true;
+                    }
+                    p += 1;
+                }
+                if !matched {
+                    break;
+                }
+                if p < rule.len() {
+                    p += 1;
+                }
+            } else {
+                if rule[p] != c {
+                    break;
+                }
+                p += 1;
+            }
+            i += 1;
         }
-        false
+    }
+    false
+}
+unsafe fn compound_rule(slang: *mut Slang, flags: *const u8) -> bool {
+    unsafe {
+        let comprules = core::ffi::CStr::from_ptr((*slang).sl_comprules.cast()).to_bytes();
+        let flag_bytes = core::ffi::CStr::from_ptr(flags.cast()).to_bytes();
+        matches_compound_rule(comprules, flag_bytes)
     }
 }
 unsafe fn prefix(
@@ -573,7 +583,7 @@ export!(reovim_spell_dictionary_reload,reload,()->());
 
 #[cfg(test)]
 mod spell_safe_helper_tests {
-    use super::{compound_pair_matches, match_region_code};
+    use super::{compound_pair_matches, match_region_code, matches_compound_rule};
     use crate::spell_affix::parse_c_atoi_bytes;
     use crate::spell_characters::byte_in_cstr_bytes;
     use crate::spell_file_read::is_spell_add_filename;
@@ -625,5 +635,14 @@ mod spell_safe_helper_tests {
         assert_eq!(parse_c_atoi_bytes(b"  -15x"), -15);
         assert_eq!(parse_c_atoi_bytes(b"+42"), 42);
         assert_eq!(parse_c_atoi_bytes(b"abc"), 0);
+
+        assert!(matches_compound_rule(b"ab/[cd]e", b"a"));
+        assert!(matches_compound_rule(b"ab/[cd]e", b"ce"));
+        assert!(matches_compound_rule(b"ab/[cd]e", b"de"));
+        assert!(!matches_compound_rule(b"ab/[cd]e", b"fe"));
+        assert!(!matches_compound_rule(b"ab/[cd]e", b"abc"));
+        assert!(matches_compound_rule(b"ab", b""));
+        assert!(!matches_compound_rule(b"", b""));
+        assert!(matches_compound_rule(b"[ab", b"a"));
     }
 }
