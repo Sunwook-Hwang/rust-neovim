@@ -50,7 +50,7 @@ pub unsafe fn undo_end(mut did_undo: bool, absolute: bool, quiet: bool) {
             }
         };
         retired::set_u_oldcount(oldcount);
-        let cur = *field::<*mut Header>(current(), B_U_CURHEAD);
+        let cur = current_buf().read(buf::U_CURHEAD).cast::<Header>();
         let header = if !cur.is_null() {
             if absolute && !(*cur).next.pointer.is_null() {
                 did_undo = false;
@@ -61,20 +61,19 @@ pub unsafe fn undo_end(mut did_undo: bool, absolute: bool, quiet: bool) {
                 (*cur).next.pointer
             }
         } else {
-            *field::<*mut Header>(current(), B_U_NEWHEAD)
+            current_buf().read(buf::U_NEWHEAD).cast::<Header>()
         };
         let mut text = [0u8; 80];
         if !header.is_null() {
             format_time(text.as_mut_ptr(), text.len(), (*header).time);
         }
-        let mut win = *super::window::first_win();
-        while !win.is_null() {
-            if *field::<*mut c_void>(win, super::window::WIN_BUFFER) == current()
-                && *field::<i64>(win, super::window::WIN_CONCEAL) > 0
-            {
-                crate::upcalls::reovim_upcall_l6s_redraw_later(win, super::window::UPDATE_INVALID);
+        for win in WindowIter::from_raw(*super::window::first_win()) {
+            if win.read(win::BUFFER) == current() && win.read(win::CONCEAL) > 0 {
+                crate::upcalls::reovim_upcall_l6s_redraw_later(
+                    win.as_ptr(),
+                    super::window::UPDATE_INVALID,
+                );
             }
-            win = *field(win, super::window::WIN_NEXT);
         }
         if *super::window::visual_active() {
             retired::check_pos(current(), super::window::visual());
@@ -104,7 +103,7 @@ pub unsafe fn undo_list() {
         let mut storage = core::mem::MaybeUninit::<GArray>::uninit();
         garray::reovim_ga_init(storage.as_mut_ptr(), size_of::<*mut u8>() as i32, 20);
         let mut storage = storage.assume_init();
-        let mut header = *field::<*mut Header>(current(), B_U_OLDHEAD);
+        let mut header = current_buf().read(buf::U_OLDHEAD).cast::<Header>();
         while !header.is_null() {
             if (*header).previous.pointer.is_null()
                 && (*header).walk != mark

@@ -1,8 +1,9 @@
 //! L2 upcall bridge for `reovim_storage::change`.
 #![allow(non_upper_case_globals, non_snake_case, dead_code)]
-use super::{common, views};
+use super::common;
 use crate::upcalls::*;
 use core::{ffi::c_void, mem};
+use reovim_base::typed_refs::{BufferRef, buf};
 
 pub(super) use crate::upcalls::{
     reovim_upcall_l2_chg_extmark_adjust as extmark_adjust,
@@ -79,8 +80,9 @@ pub(super) unsafe extern "C" fn utf_composinglike(
 
 pub(super) unsafe extern "C" fn metadata(buffer: *mut c_void, kind: i32) -> u32 {
     unsafe {
-        let offset = views::B_MARKTREE;
-        let tree = buffer.cast::<u8>().add(offset);
+        let tree = BufferRef::from_raw_unchecked(buffer)
+            .field(buf::MARKTREE)
+            .cast::<u8>();
         let meta = tree.add(mem::size_of::<*const c_void>()).cast::<u32>();
         *meta.add(if kind == 0 {
             K_MT_META_LINES

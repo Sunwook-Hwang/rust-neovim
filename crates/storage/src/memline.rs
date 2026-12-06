@@ -10,6 +10,7 @@ use reovim_base::{
     allocation::{reovim_xfree, reovim_xmemdup, reovim_xmemdupz, reovim_xrealloc},
     garray::string_len,
     text_unicode::reovim_text_utflen,
+    typed_refs::{BufferRef, BufferTag, FieldOffset, buf},
 };
 
 use core::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, Ordering};
@@ -28,7 +29,6 @@ pub const MASK: u32 = !MARK;
 pub const DATA: u16 = 0x6461;
 pub const POINTER: u16 = 0x7074;
 // `buf_T` field offsets (buffer_defs.h).
-const B_PREV_LINE_COUNT: usize = 12648;
 pub const B_FLUSH_COUNT: usize = 12744;
 
 static EDIT_GENERATION: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
@@ -42,11 +42,6 @@ pub fn edit_generation() -> u64 {
 fn bump_edit_generation() {
     EDIT_GENERATION.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
 }
-const B_DELETED_CODEPOINTS: usize = 12728;
-const B_DELETED_CODEUNITS: usize = 12736;
-const B_UPDATE_NEED_CODEPOINTS: usize = 12704;
-const B_UPDATE_CHANNELS_SIZE: usize = 12656;
-const B_UPDATE_CALLBACKS_SIZE: usize = 12680;
 pub const B_P_FIXEOL: usize = 10384;
 pub const B_P_BIN: usize = 10136;
 pub const B_P_EOL: usize = 10380;
@@ -112,6 +107,7 @@ pub const LINES_OFFSET: usize = 8;
 pub const PREVIOUS_LINES: usize = 12648;
 /// `offsetof(buf_T, deleted_bytes)`.
 pub const DELETED_BYTES: usize = 12712;
+const BUF_DELETED_BYTES: FieldOffset<BufferTag, usize> = FieldOffset::new(DELETED_BYTES);
 /// `offsetof(buf_T, deleted_bytes2)`.
 pub const DELETED_BYTES2: usize = 12720;
 
@@ -199,7 +195,7 @@ pub unsafe fn field<T>(b: *mut c_void, o: usize) -> *mut T {
 }
 pub unsafe fn lines(b: *mut c_void) -> *mut Lines {
     // SAFETY: Caller upholds memline buffer, block, and host pointer invariants.
-    unsafe { field(b, LINES_OFFSET) }
+    unsafe { BufferRef::from_raw_unchecked(b).raw_field(LINES_OFFSET) }
 }
 pub unsafe fn indices(d: *mut DataBlock) -> *mut u32 {
     // SAFETY: Caller upholds memline buffer, block, and host pointer invariants.
@@ -420,18 +416,30 @@ pub unsafe extern "C" fn reovim_ml_deleted_len(b: *mut c_void, text: *mut u8, mu
             len = string_len(text) as isize;
         }
         let bytes = (len as usize).wrapping_add(1);
-        *field::<usize>(b, DELETED_BYTES) = (*field::<usize>(b, DELETED_BYTES)).wrapping_add(bytes);
-        *field::<usize>(b, DELETED_BYTES2) =
-            (*field::<usize>(b, DELETED_BYTES2)).wrapping_add(bytes);
-        if *field::<bool>(b, B_UPDATE_NEED_CODEPOINTS) {
+        let buf_ref = BufferRef::from_raw_unchecked(b);
+        buf_ref.write(
+            BUF_DELETED_BYTES,
+            buf_ref.read(BUF_DELETED_BYTES).wrapping_add(bytes),
+        );
+        buf_ref.write(
+            buf::DELETED_BYTES2,
+            buf_ref.read(buf::DELETED_BYTES2).wrapping_add(bytes),
+        );
+        if buf_ref.read(buf::UPDATE_NEED_CODEPOINTS) {
             reovim_text_utflen(
                 text,
                 len as usize,
-                field(b, B_DELETED_CODEPOINTS),
-                field(b, B_DELETED_CODEUNITS),
+                buf_ref.field(buf::DELETED_CODEPOINTS),
+                buf_ref.field(buf::DELETED_CODEUNITS),
             );
-            *field::<usize>(b, B_DELETED_CODEPOINTS) += 1;
-            *field::<usize>(b, B_DELETED_CODEUNITS) += 1;
+            buf_ref.write(
+                buf::DELETED_CODEPOINTS,
+                buf_ref.read(buf::DELETED_CODEPOINTS) + 1,
+            );
+            buf_ref.write(
+                buf::DELETED_CODEUNITS,
+                buf_ref.read(buf::DELETED_CODEUNITS) + 1,
+            );
         }
     }
 }
@@ -444,12 +452,13 @@ pub unsafe extern "C" fn reovim_ml_flush_deleted(
 ) -> usize {
     // SAFETY: Caller upholds memline buffer, block, and host pointer invariants.
     unsafe {
-        let bytes = *field::<usize>(b, DELETED_BYTES);
-        *points = *field::<usize>(b, B_DELETED_CODEPOINTS);
-        *units = *field::<usize>(b, B_DELETED_CODEUNITS);
-        *field::<usize>(b, DELETED_BYTES) = 0;
-        *field::<usize>(b, B_DELETED_CODEPOINTS) = 0;
-        *field::<usize>(b, B_DELETED_CODEUNITS) = 0;
+        let buf_ref = BufferRef::from_raw_unchecked(b);
+        let bytes = buf_ref.read(BUF_DELETED_BYTES);
+        *points = buf_ref.read(buf::DELETED_CODEPOINTS);
+        *units = buf_ref.read(buf::DELETED_CODEUNITS);
+        buf_ref.write(BUF_DELETED_BYTES, 0);
+        buf_ref.write(buf::DELETED_CODEPOINTS, 0);
+        buf_ref.write(buf::DELETED_CODEUNITS, 0);
         bytes
     }
 }
@@ -646,11 +655,12 @@ pub unsafe fn sync_dirty_large_file_line(b: *mut c_void) {
         if !crate::large_file::is_active(b) {
             return;
         }
-        let l: *mut Lines = field(b, LINES_OFFSET);
+        let l = lines(b);
         if (*l).number == 0 || (*l).file.is_null() || ((*l).flags & 2) == 0 || (*l).text.is_null() {
             return;
         }
-        *field::<i32>(b, B_FLUSH_COUNT) += 1;
+        let buf_ref = BufferRef::from_raw_unchecked(b);
+        buf_ref.write(buf::FLUSH_COUNT, buf_ref.read(buf::FLUSH_COUNT) + 1);
         bump_edit_generation();
         let len = if (*l).text_length > 0 {
             (*l).text_length as usize
@@ -703,7 +713,9 @@ unsafe fn datablock_replace_in_place(
         if ((*d).free as i32) < extra {
             return None;
         }
-        if record_deleted_if_callbacks && *field::<usize>(b, B_UPDATE_CALLBACKS_SIZE) != 0 {
+        if record_deleted_if_callbacks
+            && BufferRef::from_raw_unchecked(b).read(buf::UPDATE_CALLBACKS_SIZE) != 0
+        {
             reovim_ml_deleted_len(b, old, (old_len - 1) as isize);
         }
         let count = (*l).high - (*l).low + 1;
@@ -754,7 +766,8 @@ pub unsafe extern "C-unwind" fn reovim_ml_flush(b: *mut c_void, noalloc: bool) {
                     return;
                 }
                 set_flushing(true);
-                *field::<i32>(b, B_FLUSH_COUNT) += 1;
+                let buf_ref = BufferRef::from_raw_unchecked(b);
+                buf_ref.write(buf::FLUSH_COUNT, buf_ref.read(buf::FLUSH_COUNT) + 1);
                 bump_edit_generation();
                 let len = if (*l).text_length > 0 {
                     (*l).text_length as usize
@@ -782,7 +795,8 @@ pub unsafe extern "C-unwind" fn reovim_ml_flush(b: *mut c_void, noalloc: bool) {
                 return;
             }
             set_flushing(true);
-            *field::<i32>(b, B_FLUSH_COUNT) += 1;
+            let buf_ref = BufferRef::from_raw_unchecked(b);
+            buf_ref.write(buf::FLUSH_COUNT, buf_ref.read(buf::FLUSH_COUNT) + 1);
             bump_edit_generation();
             let n = (*l).number;
             let text = (*l).text;
@@ -907,7 +921,8 @@ pub unsafe extern "C-unwind" fn reovim_ml_replace(
                         if let Some((dst, extra)) =
                             datablock_replace_in_place(b, l, d, n, text, new_len, true, true)
                         {
-                            *field::<i32>(b, B_FLUSH_COUNT) += 1;
+                            let buf_ref = BufferRef::from_raw_unchecked(b);
+                            buf_ref.write(buf::FLUSH_COUNT, buf_ref.read(buf::FLUSH_COUNT) + 1);
                             (*l).text = dst;
                             (*l).text_length = new_len;
                             (*l).number = n;
@@ -929,7 +944,7 @@ pub unsafe extern "C-unwind" fn reovim_ml_replace(
         if (*l).number != n {
             reovim_ml_flush(b, false);
         }
-        if *field::<usize>(b, B_UPDATE_CALLBACKS_SIZE) != 0 {
+        if BufferRef::from_raw_unchecked(b).read(buf::UPDATE_CALLBACKS_SIZE) != 0 {
             let old = reovim_ml_get_impl(b, n, false);
             reovim_ml_deleted_len(b, old, -1);
         }
@@ -1192,8 +1207,9 @@ pub unsafe extern "C-unwind" fn reovim_ml_replace_current_len(
 pub unsafe fn reovim_ml_has_update_listeners(b: *mut c_void) -> bool {
     // SAFETY: `b` is a live buffer; `size` is the first `usize` field of both `kvec_t` vectors.
     unsafe {
-        *field::<usize>(b, B_UPDATE_CHANNELS_SIZE) != 0
-            || *field::<usize>(b, B_UPDATE_CALLBACKS_SIZE) != 0
+        let buf_ref = BufferRef::from_raw_unchecked(b);
+        buf_ref.read(buf::UPDATE_CHANNELS_SIZE) != 0
+            || buf_ref.read(buf::UPDATE_CALLBACKS_SIZE) != 0
     }
 }
 /// Overwrites line `n` in place inside its memline data block when its byte length is unchanged
@@ -1206,13 +1222,14 @@ pub unsafe fn reovim_ml_replace_same_len_in_place(n: i32, new_bytes: &[u8]) -> b
     // SAFETY: Caller guarantees `host` and current buffer are live and `new_bytes` is readable.
     unsafe {
         let b = *current();
+        let buf_ref = BufferRef::from_raw_unchecked(b);
         let l = lines(b);
         let expected_len = (new_bytes.len() as i32).wrapping_add(1);
         if (*l).number != n
             || (*l).flags & (2 | 16) != 0
             || (*l).file.is_null()
             || (*l).text_length != expected_len
-            || *field::<usize>(b, B_UPDATE_CALLBACKS_SIZE) != 0
+            || buf_ref.read(buf::UPDATE_CALLBACKS_SIZE) != 0
         {
             return false;
         }
@@ -1233,7 +1250,7 @@ pub unsafe fn reovim_ml_replace_same_len_in_place(n: i32, new_bytes: &[u8]) -> b
             return false;
         }
         ptr::copy_nonoverlapping(new_bytes.as_ptr(), old, new_bytes.len());
-        *field::<i32>(b, B_FLUSH_COUNT) += 1;
+        buf_ref.write(buf::FLUSH_COUNT, buf_ref.read(buf::FLUSH_COUNT) + 1);
         bump_edit_generation();
         (*l).text = old;
         (*l).flags |= 4 | 8;
@@ -1271,8 +1288,9 @@ pub unsafe extern "C-unwind" fn reovim_ml_append_impl(
                 crate::large_file::set_marked(b, n + 1, true);
             }
             (*l).flags = ((*l).flags & !1) | 4 | 8;
-            if *field::<i32>(b, B_PREV_LINE_COUNT) == 0 {
-                *field::<i32>(b, B_PREV_LINE_COUNT) = (*l).count;
+            let buf_ref = BufferRef::from_raw_unchecked(b);
+            if buf_ref.read(buf::PREV_LINE_COUNT) == 0 {
+                buf_ref.write(buf::PREV_LINE_COUNT, (*l).count);
             }
             (*l).count += 1;
             (*l).number = 0;
@@ -1301,8 +1319,9 @@ pub unsafe extern "C-unwind" fn reovim_ml_append_impl(
             count = (*l).high - (*l).low;
             d = (*block).data.cast();
         }
-        if *field::<i32>(b, B_PREV_LINE_COUNT) == 0 {
-            *field::<i32>(b, B_PREV_LINE_COUNT) = (*l).count;
+        let buf_ref = BufferRef::from_raw_unchecked(b);
+        if buf_ref.read(buf::PREV_LINE_COUNT) == 0 {
+            buf_ref.write(buf::PREV_LINE_COUNT, (*l).count);
         }
         (*l).count += 1;
         if i64::from((*d).free) >= needed {
@@ -1615,8 +1634,9 @@ pub unsafe extern "C-unwind" fn reovim_ml_delete_impl(b: *mut c_void, n: i32, fl
             if !crate::large_file::delete_range(b, n, n) {
                 return 0;
             }
-            if *field::<i32>(b, B_PREV_LINE_COUNT) == 0 {
-                *field::<i32>(b, B_PREV_LINE_COUNT) = (*l).count;
+            let buf_ref = BufferRef::from_raw_unchecked(b);
+            if buf_ref.read(buf::PREV_LINE_COUNT) == 0 {
+                buf_ref.write(buf::PREV_LINE_COUNT, (*l).count);
             }
             (*l).count -= 1;
             if (*l).count == 0 {
@@ -1636,8 +1656,9 @@ pub unsafe extern "C-unwind" fn reovim_ml_delete_impl(b: *mut c_void, n: i32, fl
         let d = (*block).data.cast::<DataBlock>();
         let mut count = (*l).high - (*l).low + 2;
         let mut index = n - (*l).low;
-        if *field::<i32>(b, B_PREV_LINE_COUNT) == 0 {
-            *field::<i32>(b, B_PREV_LINE_COUNT) = (*l).count;
+        let buf_ref = BufferRef::from_raw_unchecked(b);
+        if buf_ref.read(buf::PREV_LINE_COUNT) == 0 {
+            buf_ref.write(buf::PREV_LINE_COUNT, (*l).count);
         }
         (*l).count -= 1;
         let start = (*indices(d).add(index as usize) & MASK) as i32;
@@ -1966,8 +1987,9 @@ pub unsafe extern "C-unwind" fn reovim_ml_find_offset(
             if *current() != b {
                 reovim_ml_flush(b, false);
             }
-            let no_eol_last = (*field::<i32>(b, B_P_FIXEOL) == 0 || *field::<i32>(b, B_P_BIN) != 0)
-                && *field::<i32>(b, B_P_EOL) == 0;
+            let buf_ref = BufferRef::from_raw_unchecked(b);
+            let no_eol_last = (buf_ref.read(buf::FIXEOL) == 0 || buf_ref.read(buf::BINARY) != 0)
+                && buf_ref.read(buf::EOL) == 0;
             if let Some(res) = crate::large_file::find_offset(b, n, off, dos, no_eol_last) {
                 return res;
             }
@@ -2062,8 +2084,9 @@ pub unsafe extern "C-unwind" fn reovim_ml_find_offset(
             if dos != 0 {
                 size += n - 1;
             }
-            if (*field::<i32>(b, B_P_FIXEOL) == 0 || *field::<i32>(b, B_P_BIN) != 0)
-                && *field::<i32>(b, B_P_EOL) == 0
+            let buf_ref = BufferRef::from_raw_unchecked(b);
+            if (buf_ref.read(buf::FIXEOL) == 0 || buf_ref.read(buf::BINARY) != 0)
+                && buf_ref.read(buf::EOL) == 0
                 && n > (*l).count
             {
                 size -= dos + 1;
@@ -2216,7 +2239,8 @@ pub unsafe fn reovim_ml_delete_range(b: *mut c_void, first: i32, count: i32, fla
             let mut deleted = 0;
             if k > 0 {
                 let end = first + k - 1;
-                if *field::<usize>(b, B_UPDATE_CALLBACKS_SIZE) != 0 {
+                let buf_ref = BufferRef::from_raw_unchecked(b);
+                if buf_ref.read(buf::UPDATE_CALLBACKS_SIZE) != 0 {
                     for ln in first..=end {
                         if let Some((old_ptr, old_len)) = crate::large_file::get_line(b, ln) {
                             reovim_ml_deleted_len(b, old_ptr, (old_len.saturating_sub(1)) as isize);
@@ -2227,8 +2251,8 @@ pub unsafe fn reovim_ml_delete_range(b: *mut c_void, first: i32, count: i32, fla
                     if lowest() != 0 && lowest() > first {
                         set_lowest((lowest() - k).max(first));
                     }
-                    if *field::<i32>(b, B_PREV_LINE_COUNT) == 0 {
-                        *field::<i32>(b, B_PREV_LINE_COUNT) = (*l).count;
+                    if buf_ref.read(buf::PREV_LINE_COUNT) == 0 {
+                        buf_ref.write(buf::PREV_LINE_COUNT, (*l).count);
                     }
                     (*l).count -= k;
                     if (*l).count == 0 {
@@ -2287,13 +2311,18 @@ pub unsafe fn reovim_ml_delete_range(b: *mut c_void, first: i32, count: i32, fla
             };
             let lo_start = *indices(d).add((index + k - 1) as usize) & MASK;
             let total_bytes = hi_end.wrapping_sub(lo_start);
+            let buf_ref = BufferRef::from_raw_unchecked(b);
             if *inhibit() == 0 {
-                if !*field::<bool>(b, B_UPDATE_NEED_CODEPOINTS) {
+                if !buf_ref.read(buf::UPDATE_NEED_CODEPOINTS) {
                     let bytes = total_bytes as usize;
-                    *field::<usize>(b, DELETED_BYTES) =
-                        (*field::<usize>(b, DELETED_BYTES)).wrapping_add(bytes);
-                    *field::<usize>(b, DELETED_BYTES2) =
-                        (*field::<usize>(b, DELETED_BYTES2)).wrapping_add(bytes);
+                    buf_ref.write(
+                        BUF_DELETED_BYTES,
+                        buf_ref.read(BUF_DELETED_BYTES).wrapping_add(bytes),
+                    );
+                    buf_ref.write(
+                        buf::DELETED_BYTES2,
+                        buf_ref.read(buf::DELETED_BYTES2).wrapping_add(bytes),
+                    );
                 } else {
                     for j in 0..k {
                         let slot = (index + j) as usize;
@@ -2312,8 +2341,8 @@ pub unsafe fn reovim_ml_delete_range(b: *mut c_void, first: i32, count: i32, fla
             if lowest() != 0 && lowest() > first {
                 set_lowest((lowest() - k).max(first));
             }
-            if *field::<i32>(b, B_PREV_LINE_COUNT) == 0 {
-                *field::<i32>(b, B_PREV_LINE_COUNT) = (*l).count;
+            if buf_ref.read(buf::PREV_LINE_COUNT) == 0 {
+                buf_ref.write(buf::PREV_LINE_COUNT, (*l).count);
             }
             (*l).count -= k;
             (*l).added -= k;
@@ -2634,8 +2663,9 @@ pub unsafe fn ml_append_bulk_current(
         if lowest() != 0 && lowest() > 0 {
             set_lowest(1);
         }
-        if *field::<i32>(b, B_PREV_LINE_COUNT) == 0 {
-            *field::<i32>(b, B_PREV_LINE_COUNT) = 1;
+        let buf_ref = BufferRef::from_raw_unchecked(b);
+        if buf_ref.read(buf::PREV_LINE_COUNT) == 0 {
+            buf_ref.write(buf::PREV_LINE_COUNT, 1);
         }
         (*d).start = (*d).end;
         (*d).free = initial_free;

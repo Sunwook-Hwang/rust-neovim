@@ -62,14 +62,6 @@ pub(super) const WRITE_FLAGS: i32 = 0o100 | 0o1 | 0o200 | 0o400000;
 #[cfg(windows)]
 pub(super) const WRITE_FLAGS: i32 = 0x100 | 0x1 | 0x400;
 
-pub(super) const B_FFNAME: usize = 160;
-pub(super) const B_OP_START: usize = 7704;
-pub(super) const B_OP_END: usize = 7728;
-pub(super) const B_U_SEQ_LAST: usize = 7784;
-pub(super) const B_U_SEQ_CUR: usize = 7792;
-pub(super) const B_U_TIME_CUR: usize = 7800;
-pub(super) const B_P_FS: usize = 10532;
-
 pub(super) use crate::fileio_stdio::{
     reovim_fileio_put_bytes as put_bytes, reovim_fileio_put_time as put_time,
 };

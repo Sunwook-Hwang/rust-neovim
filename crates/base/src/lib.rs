@@ -55,6 +55,7 @@ pub mod render;
 pub mod sha256;
 pub mod text;
 pub mod text_unicode;
+pub mod typed_refs;
 pub mod unicode;
 pub mod upcalls;
 pub mod utf8;
@@ -65,6 +66,12 @@ pub mod uv_registry;
 pub mod viml_vec;
 pub mod vterm;
 pub mod win32;
+
+/// Single-source-of-truth count of Ex commands (matches `reovim_state::EX_COMMAND_COUNT`).
+pub(crate) const EX_COMMAND_COUNT: i32 = 557;
+
+#[path = "../../core/src/value/window/consts.rs"]
+pub mod window_consts;
 
 /// Buffer cursor/match position (`pos_T` ABI: 1-based `line`, 0-based byte `col`, `coladd`).
 #[repr(C)]

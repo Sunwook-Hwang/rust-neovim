@@ -1,5 +1,6 @@
 //! Open-line composition retains Native cursor/options while owning split/comment decisions.
 use super::*;
+use reovim_base::typed_refs::{BufferTag, FieldOffset};
 struct Work {
     saved: *mut u8,
     extra: *mut u8,
@@ -26,16 +27,16 @@ unsafe fn skip(mut p: *mut u8) -> *mut u8 {
         p
     }
 }
-unsafe fn option(offset: usize) -> i32 {
-    unsafe { *field::<i32>(current(), offset) }
+unsafe fn option(offset: FieldOffset<BufferTag, i32>) -> i32 {
+    unsafe { BufferRef::from_raw_unchecked(current()).read(offset) }
 }
 unsafe fn indentation(text: *mut u8) -> i32 {
     unsafe {
-        let b = current();
+        let b = BufferRef::from_raw_unchecked(current());
         crate::upcalls::reovim_upcall_l5e_i_size_ts(
             text,
-            *field::<i64>(b, abi_types::B_P_TS),
-            *field::<*mut i32>(b, abi_types::B_P_VTS_ARRAY),
+            b.read(buf::TABSTOP_VALUE),
+            b.read(buf::TABSTOPS),
         )
     }
 }
@@ -53,7 +54,7 @@ unsafe fn smart(w: &mut Work, dir: i32, flags: i32, second: i32, do_si: bool) {
             w.new_indent = second;
             return;
         }
-        if option(abi_types::B_P_AI) == 0 && !do_si {
+        if option(buf::AUTOINDENT) == 0 && !do_si {
             return;
         }
         w.new_indent = indentation(w.saved);
@@ -194,7 +195,7 @@ unsafe fn comment(
         };
         if flags & 2 != 0
             && w.lead_len == 0
-            && option(10184) != 0
+            && option(buf::CINDENT) != 0
             && do_cindent
             && forward
             && (!super::retired::open_no_comments() || flags & 0x20 != 0)
@@ -295,7 +296,7 @@ unsafe fn comment(
                     w.lead_len = 0;
                     break;
                 }
-                let option = *field::<*mut u8>(current(), B_P_COM);
+                let option = BufferRef::from_raw_unchecked(current()).read(buf::COMMENTS);
                 while p > option && *p != b',' {
                     p = p.sub(1);
                 }
@@ -464,7 +465,7 @@ unsafe fn comment(
                     }
                     *p = 0;
                 }
-                if option(abi_types::B_P_AI) != 0 || do_si {
+                if option(buf::AUTOINDENT) != 0 || do_si {
                     w.new_indent = indentation(w.leader);
                 }
                 if w.new_indent + offset < 0 {
@@ -507,7 +508,7 @@ unsafe fn comment(
         } else if !comment_end.is_null()
             && *comment_end == b'*'
             && *comment_end.add(1) == b'/'
-            && (option(abi_types::B_P_AI) != 0 || do_si)
+            && (option(buf::AUTOINDENT) != 0 || do_si)
         {
             let old = *cursor();
             (*cursor()).col = comment_end.offset_from(w.saved) as i32;
@@ -547,7 +548,7 @@ pub unsafe extern "C-unwind" fn reovim_change_open_line(
 ) -> bool {
     unsafe {
         let do_si = super::retired::may_do_si();
-        let saved_pi = option(abi_types::B_P_PI);
+        let saved_pi = option(buf::PRESERVEINDENT);
         let lnum = (*cursor()).line;
         let mincol = (*cursor()).col + 1;
         let mut w = Work {
@@ -597,7 +598,8 @@ pub unsafe extern "C-unwind" fn reovim_change_open_line(
             && *(super::retired::global_ptr::<u8>(28)).cast::<bool>();
         smart(&mut w, dir, flags, second, do_si);
         let do_cindent = *(super::retired::global_ptr::<u8>(35)).cast::<i32>() == 0
-            && (option(10184) != 0 || **field::<*mut u8>(current(), 10488) != 0)
+            && (option(buf::CINDENT) != 0
+                || *BufferRef::from_raw_unchecked(current()).read(buf::INDENTEXPR) != 0)
             && super::retired::open_cinkeys(dir, super::retired::linewhite((*cursor()).line))
             && flags & 64 == 0;
         comment(&mut w, dir, flags, second, do_si, do_cindent, did_comment);
@@ -608,7 +610,7 @@ pub unsafe extern "C-unwind" fn reovim_change_open_line(
             if normal_replace() {
                 super::retired::replace_push_nul();
             }
-            if option(abi_types::B_P_AI) != 0 || flags & 1 != 0 {
+            if option(buf::AUTOINDENT) != 0 || flags & 1 != 0 {
                 while white(*w.extra)
                     && !super::retired::utf_iscomposing_first(crate::utf8::reovim_utf_ptr2char(
                         w.extra.add(1),
@@ -651,7 +653,12 @@ pub unsafe extern "C-unwind" fn reovim_change_open_line(
             if dir != super::retired::FORWARD {
                 let b = current();
                 if buffer::reovim_buffer_type(b, 4)
-                    && (*cursor()).line == (*field::<abi_types::Mark>(b, 11224)).position.line
+                    && (*cursor()).line
+                        == (*BufferRef::from_raw_unchecked(b)
+                            .field(buf::PROMPT_MARK)
+                            .cast::<abi_types::Mark>())
+                        .position
+                        .line
                 {
                     let text = memline::reovim_ml_get((*cursor()).line);
                     let prompt = super::retired::prompt_text();
@@ -704,9 +711,9 @@ pub unsafe extern "C-unwind" fn reovim_change_open_line(
                     }
                     w.new_indent += sw;
                 }
-                if option(10132) != 0 {
+                if BufferRef::from_raw_unchecked(current()).read_raw::<i32>(10132) != 0 {
                     crate::upcalls::reovim_upcall_l5e_i_copy_indent(w.new_indent, w.saved);
-                    *field::<i32>(current(), abi_types::B_P_PI) = 1;
+                    BufferRef::from_raw_unchecked(current()).write(buf::PRESERVEINDENT, 1);
                 } else {
                     crate::upcalls::reovim_upcall_l5e_i_set_indent(w.new_indent, 10);
                 }
@@ -833,14 +840,14 @@ pub unsafe extern "C-unwind" fn reovim_change_open_line(
             if *(super::retired::global_ptr::<u8>(35)).cast::<i32>() == 0 {
                 if w.leader.is_null()
                     && !super::retired::use_indentexpr_for_lisp()
-                    && option(abi_types::B_P_LISP) != 0
-                    && option(abi_types::B_P_AI) != 0
+                    && option(buf::LISP) != 0
+                    && option(buf::AUTOINDENT) != 0
                 {
                     super::retired::open_lisp_indent();
                     *(super::retired::global_ptr::<u8>(24)).cast::<i32>() =
                         super::retired::open_white();
                 } else if do_cindent
-                    || (option(abi_types::B_P_AI) != 0 && super::retired::use_indentexpr_for_lisp())
+                    || (option(buf::AUTOINDENT) != 0 && super::retired::use_indentexpr_for_lisp())
                 {
                     super::retired::do_c_expr_indent();
                     *(super::retired::global_ptr::<u8>(24)).cast::<i32>() =
@@ -861,7 +868,7 @@ pub unsafe extern "C-unwind" fn reovim_change_open_line(
             }
             true
         };
-        *field::<i32>(current(), abi_types::B_P_PI) = saved_pi;
+        BufferRef::from_raw_unchecked(current()).write(buf::PRESERVEINDENT, saved_pi);
         allocation::reovim_xfree(w.saved.cast());
         allocation::reovim_xfree(w.next.cast());
         allocation::reovim_xfree(w.allocated.cast());

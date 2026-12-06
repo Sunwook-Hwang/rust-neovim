@@ -16,16 +16,12 @@ pub struct CachedLine {
     pub last: i32,
 }
 // `buf_T` / `MarkTree` field offsets and `UPD_VALID`.
-pub const B_MARKTREE: usize = 12504;
+pub const B_MARKTREE: usize = buf::MARKTREE.offset();
 const TREE_KEYS: usize = 32;
-const B_MOD_SET: usize = 273;
-const B_MOD_TOP: usize = 276;
-const B_MOD_BOT: usize = 280;
-const B_MOD_XLABLE: usize = 284;
 pub(super) const UPD_VALID: i32 = 10;
 
-unsafe fn cached(w: *mut c_void, index: usize) -> *mut CachedLine {
-    unsafe { (*field::<*mut CachedLine>(w, window::WIN_LINES)).add(index) }
+unsafe fn cached(w: WindowRef, index: usize) -> *mut CachedLine {
+    unsafe { w.read(win::LINES).cast::<CachedLine>().add(index) }
 }
 /// # Safety
 /// Buffer modification region and marktree counters are initialized; metadata access preserves Native kinds.
@@ -36,22 +32,32 @@ pub unsafe extern "C" fn reovim_change_redraw_range(
     extra: i32,
 ) {
     unsafe {
-        if extra != 0 && *field::<usize>(b, B_MARKTREE + TREE_KEYS) > 0 {
+        let buf_ref = BufferRef::from_raw_unchecked(b);
+        if extra != 0
+            && *buf_ref
+                .field(buf::MARKTREE)
+                .cast::<u8>()
+                .add(TREE_KEYS)
+                .cast::<usize>()
+                > 0
+        {
             end += 1 + i32::from(extra < 0 && super::retired::metadata(b, 0) != 0);
         }
-        if *field::<bool>(b, B_MOD_SET) {
-            *field::<i32>(b, B_MOD_TOP) = (*field::<i32>(b, B_MOD_TOP)).min(line);
-            if line < *field::<i32>(b, B_MOD_BOT) {
-                *field::<i32>(b, B_MOD_BOT) += extra;
-                *field::<i32>(b, B_MOD_BOT) = (*field::<i32>(b, B_MOD_BOT)).max(line);
+        if buf_ref.read(buf::MOD_SET) {
+            let top = buf_ref.field(buf::MOD_TOP);
+            *top = (*top).min(line);
+            let bot = buf_ref.field(buf::MOD_BOT);
+            if line < *bot {
+                *bot += extra;
+                *bot = (*bot).max(line);
             }
-            *field::<i32>(b, B_MOD_BOT) = (*field::<i32>(b, B_MOD_BOT)).max(end + extra);
-            *field::<i32>(b, B_MOD_XLABLE) += extra;
+            *bot = (*bot).max(end + extra);
+            *buf_ref.field(buf::MOD_XLINES) += extra;
         } else {
-            *field::<bool>(b, B_MOD_SET) = true;
-            *field::<i32>(b, B_MOD_TOP) = line;
-            *field::<i32>(b, B_MOD_BOT) = end + extra;
-            *field::<i32>(b, B_MOD_XLABLE) = extra;
+            buf_ref.write(buf::MOD_SET, true);
+            buf_ref.write(buf::MOD_TOP, line);
+            buf_ref.write(buf::MOD_BOT, end + extra);
+            buf_ref.write(buf::MOD_XLINES, extra);
         }
     }
 }
@@ -65,23 +71,21 @@ pub unsafe extern "C" fn reovim_change_invalidate_window(
     extra: i32,
 ) {
     unsafe {
-        if (*field::<Position>(win, window::win_cursor())).line <= line {
+        let win_ref = WindowRef::from_raw_unchecked(win);
+        if win_ref.read(win::CURSOR).line <= line {
             let index = super::retired::find_wl_entry(win, line);
             if index >= 0
-                && (*field::<Position>(win, window::win_cursor())).line
-                    > (*cached(win, index as usize)).line
+                && win_ref.read(win::CURSOR).line > (*cached(win_ref, index as usize)).line
             {
                 super::retired::changed_line_abv_curs_win(win);
             }
         }
-        if (*field::<Position>(win, window::win_cursor())).line > line {
+        if win_ref.read(win::CURSOR).line > line {
             super::retired::changed_line_abv_curs_win(win);
-        } else if (*field::<Position>(win, window::win_cursor())).line == line
-            && (*field::<Position>(win, window::win_cursor())).col >= col
-        {
+        } else if win_ref.read(win::CURSOR).line == line && win_ref.read(win::CURSOR).col >= col {
             super::retired::changed_cline_bef_curs(win);
         }
-        if *field::<i32>(win, window::WIN_BOTLINE) >= line {
+        if win_ref.read(win::BOTLINE) >= line {
             if extra < 0 {
                 super::retired::invalidate_botline_win(win);
             } else {
@@ -89,16 +93,15 @@ pub unsafe extern "C" fn reovim_change_invalidate_window(
             }
         }
         if (extra < 0
-            && *field::<i32>(win, window::WIN_WRAP) != 0
-            && super::retired::metadata(*field::<*mut c_void>(win, window::WIN_BUFFER), 1) != 0)
-            || (extra != 0
-                && super::retired::metadata(*field::<*mut c_void>(win, window::WIN_BUFFER), 0) != 0)
+            && win_ref.read(win::WRAP) != 0
+            && super::retired::metadata(win_ref.read(win::BUFFER), 1) != 0)
+            || (extra != 0 && super::retired::metadata(win_ref.read(win::BUFFER), 0) != 0)
         {
             end += 1;
         }
         let mut i = 0;
-        while i < *field::<i32>(win, window::WIN_LINES_VALID) {
-            let entry = cached(win, i as usize);
+        while i < win_ref.read(win::LINES_VALID) {
+            let entry = cached(win_ref, i as usize);
             if (*entry).valid {
                 if (*entry).line >= line {
                     if i == 0 || (*entry).line < end {
@@ -126,40 +129,30 @@ pub unsafe extern "C" fn reovim_change_invalidate_buffer(
     extra: i32,
 ) {
     unsafe {
-        let mut tab = *window::first_tab();
-        while !tab.is_null() {
-            let mut win = if tab == *window::current_tab() {
-                *window::first_win()
-            } else {
-                *field::<*mut c_void>(tab, window::TAB_FIRST)
-            };
-            while !win.is_null() {
-                if *field::<*mut c_void>(win, window::WIN_BUFFER) == b {
-                    reovim_change_invalidate_window(win, line, col, end, extra);
+        for tab in TabpageIter::from_raw(*window::first_tab()) {
+            for win in tab.windows(*window::current_tab(), *window::first_win()) {
+                if win.read(win::BUFFER) == b {
+                    reovim_change_invalidate_window(win.as_ptr(), line, col, end, extra);
                 }
-                win = *field(win, window::WIN_NEXT);
             }
-            tab = *field(tab, window::TAB_NEXT);
         }
     }
 }
 unsafe fn diff_redraw(line: i32, end: i32) {
     unsafe {
-        let mut win = *window::first_win();
-        while !win.is_null() {
-            if *field::<i32>(win, window::WIN_DIFF) != 0 && win != *window::current_win() {
-                super::retired::redraw_later(win, UPD_VALID);
-                let translated = super::retired::diff_lnum_win(line, win);
+        for win in WindowIter::from_raw(*window::first_win()) {
+            if win.read(win::DIFF) != 0 && win.as_ptr() != *window::current_win() {
+                super::retired::redraw_later(win.as_ptr(), UPD_VALID);
+                let translated = super::retired::diff_lnum_win(line, win.as_ptr());
                 if translated > 0 {
                     reovim_change_redraw_range(
-                        *field::<*mut c_void>(win, window::WIN_BUFFER),
+                        win.read(win::BUFFER),
                         translated,
                         end - line + translated,
                         0,
                     );
                 }
             }
-            win = *field(win, window::WIN_NEXT);
         }
     }
 }
@@ -175,9 +168,10 @@ pub unsafe extern "C-unwind" fn reovim_change_lines(
 ) {
     unsafe {
         reovim_change_redraw_range(b, line, end, extra);
+        let curwin = WindowRef::from_raw_unchecked(*window::current_win());
         if extra == 0
-            && *field::<i32>(*window::current_win(), window::WIN_DIFF) != 0
-            && *field::<*mut c_void>(*window::current_win(), window::WIN_BUFFER) == b
+            && curwin.read(win::DIFF) != 0
+            && curwin.read(win::BUFFER) == b
             && super::retired::diff_internal() == 0
         {
             diff_redraw(line, end);
@@ -211,7 +205,7 @@ pub unsafe extern "C-unwind" fn reovim_change_bytes(line: i32, col: i32) {
             );
         }
         updates::reovim_update_changes(current(), line, 1, 1);
-        if *field::<i32>(*window::current_win(), window::WIN_DIFF) != 0 {
+        if WindowRef::from_raw_unchecked(*window::current_win()).read(win::DIFF) != 0 {
             diff_redraw(line, line + 1);
         }
     }

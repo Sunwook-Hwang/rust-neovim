@@ -1,12 +1,7 @@
 //! Undo saves keep branching and duplicate-line coalescing inside Rust.
 use super::*;
-// `buf_T` field offsets (buffer_defs.h).
+// `buf_T` field offset (buffer_defs.h) retained for external module callers.
 pub const B_NEW_CHANGE: usize = 5588;
-pub const B_NAMEDM: usize = 384;
-pub const B_VISUAL: usize = 1424;
-pub const B_U_SEQ_LAST: usize = 7784;
-pub const B_U_SEQ_CUR: usize = 7792;
-pub const B_U_TIME_CUR: usize = 7800;
 
 /// # Safety
 /// Buffer and bounds follow the Native undo save contract; callbacks may reload its text.
@@ -30,10 +25,11 @@ pub unsafe extern "C-unwind" fn reovim_undo_save_common(
                 return 0;
             }
         }
+        let buf = BufferRef::from_raw_unchecked(b);
         super::retired::reovim_undo_native_check(false);
         let size = bottom - top - 1;
-        if *field::<bool>(b, B_U_SYNCED) {
-            *field::<bool>(b, B_NEW_CHANGE) = true;
+        if buf.read(buf::UNDO_SYNCED) {
+            buf.write(buf::NEW_CHANGE, true);
             let header = if reovim_undo_level(b) >= 0 {
                 let p = allocation::reovim_xmalloc(size_of::<Header>()).cast::<Header>();
                 ptr::write(
@@ -48,15 +44,15 @@ pub unsafe extern "C-unwind" fn reovim_undo_save_common(
             } else {
                 ptr::null_mut()
             };
-            let mut old = *field::<*mut Header>(b, B_U_CURHEAD);
+            let mut old = buf.read(buf::U_CURHEAD).cast::<Header>();
             if !old.is_null() {
-                *field::<*mut Header>(b, B_U_NEWHEAD) = (*old).next.pointer;
-                *field::<*mut Header>(b, B_U_CURHEAD) = ptr::null_mut();
+                buf.write(buf::U_NEWHEAD, (*old).next.pointer.cast());
+                buf.write(buf::U_CURHEAD, ptr::null_mut());
             }
-            while i64::from(*field::<i32>(b, B_U_NUMHEAD)) > reovim_undo_level(b)
-                && !(*field::<*mut Header>(b, B_U_OLDHEAD)).is_null()
+            while i64::from(buf.read(buf::U_NUMHEAD)) > reovim_undo_level(b)
+                && !buf.read(buf::U_OLDHEAD).is_null()
             {
-                let mut remove = *field::<*mut Header>(b, B_U_OLDHEAD);
+                let mut remove = buf.read(buf::U_OLDHEAD).cast::<Header>();
                 if remove == old {
                     reovim_undo_free_branch(b, remove, &raw mut old);
                 } else if (*remove).alternate.pointer.is_null() {
@@ -73,11 +69,11 @@ pub unsafe extern "C-unwind" fn reovim_undo_save_common(
                 if !old.is_null() {
                     reovim_undo_free_branch(b, old, ptr::null_mut());
                 }
-                *field::<bool>(b, B_U_SYNCED) = false;
+                buf.write(buf::UNDO_SYNCED, false);
                 return 1;
             }
             (*header).previous.pointer = ptr::null_mut();
-            (*header).next.pointer = *field::<*mut Header>(b, B_U_NEWHEAD);
+            (*header).next.pointer = buf.read(buf::U_NEWHEAD).cast();
             (*header).alternate.pointer = old;
             if !old.is_null() {
                 (*header).alternate_previous.pointer = (*old).alternate_previous.pointer;
@@ -85,22 +81,23 @@ pub unsafe extern "C-unwind" fn reovim_undo_save_common(
                     (*(*header).alternate_previous.pointer).alternate.pointer = header;
                 }
                 (*old).alternate_previous.pointer = header;
-                if *field::<*mut Header>(b, B_U_OLDHEAD) == old {
-                    *field::<*mut Header>(b, B_U_OLDHEAD) = header;
+                if buf.read(buf::U_OLDHEAD).cast::<Header>() == old {
+                    buf.write(buf::U_OLDHEAD, header.cast());
                 }
             } else {
                 (*header).alternate_previous.pointer = ptr::null_mut();
             }
-            let newest = *field::<*mut Header>(b, B_U_NEWHEAD);
+            let newest = buf.read(buf::U_NEWHEAD).cast::<Header>();
             if !newest.is_null() {
                 (*newest).previous.pointer = header;
             }
-            *field::<i32>(b, B_U_SEQ_LAST) += 1;
-            (*header).sequence = *field::<i32>(b, B_U_SEQ_LAST);
-            *field::<i32>(b, B_U_SEQ_CUR) = (*header).sequence;
+            let seq_last = buf.read(buf::U_SEQ_LAST) + 1;
+            buf.write(buf::U_SEQ_LAST, seq_last);
+            (*header).sequence = seq_last;
+            buf.write(buf::U_SEQ_CUR, (*header).sequence);
             (*header).time = reovim_base::libc_ext::time(ptr::null_mut());
             (*header).save_number = 0;
-            *field::<i64>(b, B_U_TIME_CUR) = (*header).time + 1;
+            buf.write(buf::U_TIME_CUR, (*header).time + 1);
             (*header).walk = 0;
             (*header).entry = ptr::null_mut();
             (*header).bottom_entry = ptr::null_mut();
@@ -113,17 +110,17 @@ pub unsafe extern "C-unwind" fn reovim_undo_save_common(
             } else {
                 -1
             };
-            (*header).flags = i32::from(*field::<i32>(b, super::window::BUFFER_CHANGED_FLAG) != 0)
+            (*header).flags = i32::from(buf.read(buf::CHANGED) != 0)
                 + if (*state(b)).flags & 1 != 0 { 2 } else { 0 };
-            let marks = field::<Mark>(b, B_NAMEDM);
+            let marks = buf.field(buf::NAMED_MARKS).cast::<Mark>();
             reovim_undo_clear_mark_data(marks);
             ptr::copy(marks, ptr::addr_of_mut!((*header).marks).cast(), 26);
-            (*header).visual = *field::<Visual>(b, B_VISUAL);
-            *field::<*mut Header>(b, B_U_NEWHEAD) = header;
-            if (*field::<*mut Header>(b, B_U_OLDHEAD)).is_null() {
-                *field::<*mut Header>(b, B_U_OLDHEAD) = header;
+            (*header).visual = *buf.field(buf::VISUAL).cast::<Visual>();
+            buf.write(buf::U_NEWHEAD, header.cast());
+            if buf.read(buf::U_OLDHEAD).is_null() {
+                buf.write(buf::U_OLDHEAD, header.cast());
             }
-            *field::<i32>(b, B_U_NUMHEAD) += 1;
+            *buf.field(buf::U_NUMHEAD) += 1;
         } else {
             if reovim_undo_level(b) < 0 {
                 return 1;
@@ -135,7 +132,7 @@ pub unsafe extern "C-unwind" fn reovim_undo_save_common(
                     if e.is_null() {
                         break;
                     }
-                    let newest = *field::<*mut Header>(b, B_U_NEWHEAD);
+                    let newest = buf.read(buf::U_NEWHEAD).cast::<Header>();
                     let count = (*state(b)).count;
                     if (if (*newest).bottom_entry != e {
                         (*e).top + (*e).size + 1
@@ -155,10 +152,10 @@ pub unsafe extern "C-unwind" fn reovim_undo_save_common(
                     if (*e).size == 1 && (*e).top == top {
                         if i > 0 {
                             reovim_undo_bottom(b);
-                            *field::<bool>(b, B_U_SYNCED) = false;
+                            buf.write(buf::UNDO_SYNCED, false);
                             (*previous).next = (*e).next;
-                            (*e).next = (*(*field::<*mut Header>(b, B_U_NEWHEAD))).entry;
-                            (*(*field::<*mut Header>(b, B_U_NEWHEAD))).entry = e;
+                            (*e).next = (*buf.read(buf::U_NEWHEAD).cast::<Header>()).entry;
+                            (*buf.read(buf::U_NEWHEAD).cast::<Header>()).entry = e;
                         }
                         set_bottom(b, e, bottom, new_bottom);
                         return 1;
@@ -184,13 +181,13 @@ pub unsafe extern "C-unwind" fn reovim_undo_save_common(
             }
         }
         set_bottom(b, e, bottom, new_bottom);
-        let newest = *field::<*mut Header>(b, B_U_NEWHEAD);
+        let newest = buf.read(buf::U_NEWHEAD).cast::<Header>();
         (*e).next = (*newest).entry;
         (*newest).entry = e;
         if reload {
             (*newest).flags |= 4;
         }
-        *field::<bool>(b, B_U_SYNCED) = false;
+        buf.write(buf::UNDO_SYNCED, false);
         super::retired::set_undo_undoes(false);
         super::retired::reovim_undo_native_check(false);
         1
@@ -204,7 +201,10 @@ unsafe fn set_bottom(b: *mut c_void, e: *mut Entry, bottom: i32, new_bottom: i32
             (*e).bottom = 0;
         } else {
             (*e).line_count = (*state(b)).count;
-            (*(*field::<*mut Header>(b, B_U_NEWHEAD))).bottom_entry = e;
+            (*BufferRef::from_raw_unchecked(b)
+                .read(buf::U_NEWHEAD)
+                .cast::<Header>())
+            .bottom_entry = e;
         }
     }
 }

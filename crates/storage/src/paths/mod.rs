@@ -29,14 +29,13 @@ pub(crate) mod retired {
     pub(super) use reovim_base::libc_ext::_getdrive;
     pub(super) use reovim_base::libc_ext::isalpha;
     pub(super) use reovim_base::text_unicode::reovim_utf8proc_decompose_casefold as utf8proc_decompose_char;
+    use reovim_base::typed_refs::{BufferRef, buf};
 
     #[cfg(not(unix))]
     #[repr(C, align(8))]
     pub(super) struct DirectoryStorage([u8; 456]);
 
     pub(super) const MAXPATHL: usize = 4096;
-    const BUF_B_P_PATH: usize = 10840;
-    const BUF_B_FFNAME: usize = 160;
     pub(super) const UTF8PROC_CASEFOLD: i32 = 1024;
     pub(super) const K_SHELL_OPT_SILENT: i32 = 8;
 
@@ -121,22 +120,16 @@ pub(crate) mod retired {
     }
 
     pub(super) unsafe extern "C" fn path_local_option() -> *mut u8 {
-        // SAFETY: `curbuf` is live and `BUF_B_P_PATH` is the verified offset of `b_p_path`.
-        unsafe {
-            *((*reovim_upcall_l2_ml_curbuf_ptr())
-                .cast::<u8>()
-                .add(BUF_B_P_PATH)
-                .cast::<*mut u8>())
-        }
+        // SAFETY: `curbuf` is live and `buf::PATH` is the verified offset of `b_p_path`.
+        unsafe { BufferRef::from_raw_unchecked(*reovim_upcall_l2_ml_curbuf_ptr()).read(buf::PATH) }
     }
 
     pub(super) unsafe extern "C" fn path_buffer_file() -> *const u8 {
-        // SAFETY: `curbuf` is live and `BUF_B_FFNAME` is the verified offset of `b_ffname`.
+        // SAFETY: `curbuf` is live and `buf::FULL_NAME` is the verified offset of `b_ffname`.
         unsafe {
-            *((*reovim_upcall_l2_ml_curbuf_ptr())
-                .cast::<u8>()
-                .add(BUF_B_FFNAME)
-                .cast::<*const u8>())
+            BufferRef::from_raw_unchecked(*reovim_upcall_l2_ml_curbuf_ptr())
+                .read(buf::FULL_NAME)
+                .cast_const()
         }
     }
 

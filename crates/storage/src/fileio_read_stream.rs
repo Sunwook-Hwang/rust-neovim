@@ -24,24 +24,12 @@ use crate::upcalls::{
 use reovim_base::{
     allocation::{reovim_verbose_try_malloc, reovim_xfree},
     sha256::{Context, reovim_sha256_start},
+    typed_refs::{BufferRef, BufferTag, FieldOffset, buf},
 };
 
-const BUF_LINES: usize = 8;
-const BUFFER_BINARY: usize = 10136;
-const BUFFER_BOM: usize = 10140;
-const BUFFER_EOL: usize = 10380;
-const BUFFER_ENCODING: usize = 10400;
-const BUFFER_START_BOM: usize = 11132;
-const BUFFER_FULL_NAME: usize = 160;
-const BUFFER_UNDOFILE: usize = 10936;
-const BUFFER_START_ENCODING: usize = 11120;
-const BUFFER_HELP: usize = 11170;
 const EINTR: i32 = 4;
-
-#[inline]
-unsafe fn bad_char_offset() -> usize {
-    BUFFER_START_ENCODING + core::mem::size_of::<*mut c_void>()
-}
+const BAD_CHAR: FieldOffset<BufferTag, i32> =
+    FieldOffset::new(buf::START_ENCODING.offset() + core::mem::size_of::<*mut c_void>());
 
 unsafe extern "C" fn read_rewind(fd: i32) -> bool {
     // SAFETY: Caller passes valid open file descriptor.
@@ -66,11 +54,6 @@ unsafe extern "C" fn read_errno_address() -> *const i32 {
     }
 }
 
-#[inline]
-unsafe fn field<T>(p: *mut c_void, off: usize) -> *mut T {
-    // SAFETY: Caller passes valid buffer pointer and verified offset constant.
-    unsafe { p.cast::<u8>().add(off).cast() }
-}
 use core::{
     ffi::{CStr, c_void},
     ptr,
@@ -158,7 +141,7 @@ enum Action {
 impl<'a> Stream<'a> {
     pub unsafe fn new(input: &'a mut Input) -> Self {
         unsafe {
-            let current = *reovim_upcall_l2_ml_curbuf_ptr();
+            let current = BufferRef::from_raw_unchecked(*reovim_upcall_l2_ml_curbuf_ptr());
             // All fields here are C integer, boolean, byte or pointer storage.
             let mut state: Output = core::mem::zeroed();
             state.fd = input.fd;
@@ -178,23 +161,23 @@ impl<'a> Stream<'a> {
             if bad_char != 0 {
                 state.bad = bad_char;
                 if input.set_options {
-                    *field::<i32>(current, bad_char_offset()) = state.bad;
+                    current.write(BAD_CHAR, state.bad);
                 }
             } else {
-                *field::<i32>(current, bad_char_offset()) = 0;
+                current.write(BAD_CHAR, 0);
             }
             let forced = !force_enc_ptr.is_null();
             let mut next = ptr::null_mut();
             if forced {
                 state.encoding = reovim_enc_canonize(force_enc_ptr);
                 state.owned = true;
-            } else if *field::<i32>(current, BUFFER_BINARY) != 0 {
+            } else if current.read(buf::BINARY) != 0 {
                 state.encoding = c"".as_ptr().cast_mut().cast();
-            } else if *field::<bool>(current, BUFFER_HELP) {
+            } else if current.read(buf::HELP) {
                 next = c"latin1".as_ptr().cast_mut().cast();
                 state.encoding = c"utf-8".as_ptr().cast_mut().cast();
             } else if *p_fencs() == 0 {
-                state.encoding = *field::<*mut u8>(current, BUFFER_ENCODING);
+                state.encoding = current.read(buf::ENCODING);
             } else {
                 next = p_fencs();
                 state.encoding = reovim_fileio_next_encoding(&mut next, &mut state.owned);
@@ -219,7 +202,7 @@ impl<'a> Stream<'a> {
     }
     unsafe fn prepare(&mut self) -> Action {
         unsafe {
-            let curbuf = *reovim_upcall_l2_ml_curbuf_ptr();
+            let curbuf = BufferRef::from_raw_unchecked(*reovim_upcall_l2_ml_curbuf_ptr());
             let mut _bad_char = 0i32;
             let mut force_ff = 0i32;
             let mut _force_enc_ptr = ptr::null_mut();
@@ -245,24 +228,24 @@ impl<'a> Stream<'a> {
                 }
                 self.rewind = false;
                 if i.set_options {
-                    *field::<i32>(curbuf, BUFFER_BOM) = 0;
-                    *field::<i32>(curbuf, BUFFER_START_BOM) = 0;
+                    curbuf.write(buf::BOM, 0);
+                    curbuf.write(buf::START_BOM, 0);
                 }
                 self.block.conv_error = 0;
             }
             if self.keep_format {
                 self.keep_format = false;
             } else if force_ff != 0 {
-                s.format = reovim_get_fileformat_force(curbuf, i.cmd);
+                s.format = reovim_get_fileformat_force(curbuf.as_ptr(), i.cmd);
                 self.input.formats = Formats {
                     unix: 0,
                     dos: 0,
                     mac: 0,
                 };
-            } else if *field::<i32>(curbuf, BUFFER_BINARY) != 0 {
+            } else if curbuf.read(buf::BINARY) != 0 {
                 s.format = read_lines::UNIX;
             } else if *p_ffs() == 0 {
-                s.format = reovim_get_fileformat(curbuf);
+                s.format = reovim_get_fileformat(curbuf.as_ptr());
             } else {
                 s.format = read_lines::UNKNOWN;
             }
@@ -361,7 +344,10 @@ impl<'a> Stream<'a> {
                 self.buffer_col = 0;
                 self.buffer_line += 1;
                 if self.buffer_line > self.input.from {
-                    if *field::<i32>(*reovim_upcall_l2_ml_curbuf_ptr(), BUFFER_EOL) == 0 {
+                    if BufferRef::from_raw_unchecked(*reovim_upcall_l2_ml_curbuf_ptr())
+                        .read(buf::EOL)
+                        == 0
+                    {
                         total -= 1;
                     }
                     break;
@@ -372,7 +358,7 @@ impl<'a> Stream<'a> {
     }
     unsafe fn refill(&mut self, can_retry: bool) -> Action {
         unsafe {
-            let curbuf = *reovim_upcall_l2_ml_curbuf_ptr();
+            let curbuf = BufferRef::from_raw_unchecked(*reovim_upcall_l2_ml_curbuf_ptr());
             let b = &mut self.block;
             if !self.reuse {
                 b.size = (0x10000 + b.linerest).min(0x100000);
@@ -446,7 +432,7 @@ impl<'a> Stream<'a> {
                     self.state.error = true;
                 } else if size == 0 && b.carry_len > 0 {
                     let converting = self.fio != 0 || self.state.iconv != NO_ICONV;
-                    let line = *field::<i32>(curbuf, BUF_LINES) - self.input.lines_before + 1;
+                    let line = curbuf.read(buf::LINES) - self.input.lines_before + 1;
                     if converting {
                         if can_retry {
                             return Action::Retry;
@@ -481,12 +467,12 @@ impl<'a> Stream<'a> {
             let s = &mut self.state;
             if s.bytes == 0
                 && (self.fio == UCS_BOM
-                    || (*field::<i32>(curbuf, BUFFER_BOM) == 0
+                    || (curbuf.read(buf::BOM) == 0
                         && s.temp.is_null()
                         && matches!(*s.encoding, b'u' | 0)))
             {
                 let mut len = 0;
-                let name = if b.size < 2 || *field::<i32>(curbuf, BUFFER_BINARY) != 0 {
+                let name = if b.size < 2 || curbuf.read(buf::BINARY) != 0 {
                     ptr::null_mut()
                 } else {
                     reovim_fileio_bom(
@@ -505,8 +491,8 @@ impl<'a> Stream<'a> {
                     b.size -= len as isize;
                     ptr::copy(b.cursor.add(len as usize), b.cursor, b.size as usize);
                     if self.input.set_options {
-                        *field::<i32>(curbuf, BUFFER_BOM) = 1;
-                        *field::<i32>(curbuf, BUFFER_START_BOM) = 1;
+                        curbuf.write(buf::BOM, 1);
+                        curbuf.write(buf::START_BOM, 1);
                     }
                 }
                 if self.fio == UCS_BOM {
@@ -585,8 +571,8 @@ impl<'a> Stream<'a> {
                 return false;
             }
 
-            let current = *reovim_upcall_l2_ml_curbuf_ptr();
-            if *field::<i32>(current, BUFFER_BINARY) != 0 {
+            let current = BufferRef::from_raw_unchecked(*reovim_upcall_l2_ml_curbuf_ptr());
+            if current.read(buf::BINARY) != 0 {
                 return false;
             }
 
@@ -638,8 +624,7 @@ impl<'a> Stream<'a> {
             let mut enc_changed = false;
             let mut next_cursor = self.next;
             let check_bom = self.fio == UCS_BOM
-                || (*field::<i32>(current, BUFFER_BOM) == 0
-                    && matches!(*self.state.encoding, b'u' | 0));
+                || (current.read(buf::BOM) == 0 && matches!(*self.state.encoding, b'u' | 0));
             if check_bom {
                 let mut blen = 0i32;
                 let bom_name = reovim_fileio_bom(
@@ -730,8 +715,8 @@ impl<'a> Stream<'a> {
             };
 
             if bom_len > 0 && self.input.set_options {
-                *field::<i32>(current, BUFFER_BOM) = 1;
-                *field::<i32>(current, BUFFER_START_BOM) = 1;
+                current.write(buf::BOM, 1);
+                current.write(buf::START_BOM, 1);
             }
             if enc_changed {
                 if self.state.owned {
@@ -772,7 +757,7 @@ impl<'a> Stream<'a> {
     }
 
     #[cfg(unix)]
-    unsafe fn try_large_file_fast_path(&mut self, current: *mut c_void, file_size: u64) -> bool {
+    unsafe fn try_large_file_fast_path(&mut self, current: BufferRef, file_size: u64) -> bool {
         // SAFETY: `self.state.fd` is an open seekable fd at offset 0 on the main thread;
         // `current` is the live current buffer.
         unsafe {
@@ -803,8 +788,7 @@ impl<'a> Stream<'a> {
             let mut enc_changed = false;
             let mut next_cursor = self.next;
             let check_bom = self.fio == UCS_BOM
-                || (*field::<i32>(current, BUFFER_BOM) == 0
-                    && matches!(*self.state.encoding, b'u' | 0));
+                || (current.read(buf::BOM) == 0 && matches!(*self.state.encoding, b'u' | 0));
             if check_bom {
                 let mut blen = 0i32;
                 let bom_name = reovim_fileio_bom(
@@ -885,8 +869,8 @@ impl<'a> Stream<'a> {
             };
 
             if bom_len > 0 && self.input.set_options {
-                *field::<i32>(current, BUFFER_BOM) = 1;
-                *field::<i32>(current, BUFFER_START_BOM) = 1;
+                current.write(buf::BOM, 1);
+                current.write(buf::START_BOM, 1);
             }
             if enc_changed {
                 if self.state.owned {
@@ -950,12 +934,12 @@ impl<'a> Stream<'a> {
                     self.skip = self.input.skip;
                     self.state.remaining = self.input.count;
                     self.block.carry_len = 0;
-                    let curbuf = *reovim_upcall_l2_ml_curbuf_ptr();
-                    let b_ffname = *field::<*mut u8>(curbuf, BUFFER_FULL_NAME);
+                    let curbuf = BufferRef::from_raw_unchecked(*reovim_upcall_l2_ml_curbuf_ptr());
+                    let b_ffname = curbuf.read(buf::FULL_NAME);
                     self.state.read_undo = self.input.newfile()
                         && self.input.flags & 0x20 == 0
                         && !b_ffname.is_null()
-                        && *field::<i32>(curbuf, BUFFER_UNDOFILE) != 0
+                        && curbuf.read(buf::UNDO_FILE) != 0
                         && !self.input.filter()
                         && !self.input.fifo()
                         && !self.input.stdin()

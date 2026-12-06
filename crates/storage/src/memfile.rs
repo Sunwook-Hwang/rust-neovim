@@ -6,6 +6,7 @@ use crate::{
     },
 };
 use core::{ffi::c_void, mem, ptr};
+use reovim_base::typed_refs::{BufferIter, BufferRef, buf};
 const DIRTY: u32 = 1;
 const LOCKED: u32 = 2;
 /// With `4` (fsync): order the swap writes before later writes instead of flushing the device
@@ -50,10 +51,6 @@ pub struct MemFile {
     pub page_size: u32,
     pub dirty: i32,
 }
-const MEMFILE_HOST_BUFFER_LINES: usize = 8;
-const MEMFILE_HOST_BUFFER_MAY_SWAP: usize = 11168;
-/// `offsetof(buf_T, b_next)`.
-pub const BUFFER_NEXT: usize = 120;
 /// `offsetof(buf_T, b_ml.ml_mfp)`.
 pub const BUFFER_MEMFILE: usize = 16;
 #[inline(always)]
@@ -80,9 +77,6 @@ pub const fn flags() -> [i32; 5] {
     OPEN_FLAGS
 }
 
-unsafe fn field<T>(base: *mut c_void, offset: usize) -> *mut T {
-    unsafe { base.cast::<u8>().add(offset).cast() }
-}
 pub unsafe fn lookup(m: *mut Map, key: i64) -> *mut Block {
     unsafe {
         let empty: *mut Block = ptr::null_mut();
@@ -216,13 +210,14 @@ pub unsafe extern "C-unwind" fn reovim_mf_close(m: *mut MemFile, delete: bool) {
 /// Buffer fields use the Native offsets; get_line may load blocks but leaves the buffer live.
 pub unsafe extern "C-unwind" fn reovim_mf_close_file(buf: *mut c_void, getlines: bool) {
     unsafe {
-        let m = *field::<*mut MemFile>(buf, BUFFER_MEMFILE);
+        let b = BufferRef::from_raw_unchecked(buf);
+        let m = b.read(buf::MEMFILE).cast::<MemFile>();
         if m.is_null() || (*m).fd < 0 {
             return;
         }
         if getlines {
             let mut line = 1;
-            while line <= *field::<i32>(buf, MEMFILE_HOST_BUFFER_LINES) {
+            while line <= b.read(buf::LINES) {
                 ml_get_buf(buf, line);
                 line += 1;
             }
@@ -431,12 +426,11 @@ pub unsafe extern "C" fn reovim_mf_set_dirty(m: *mut MemFile) {
 pub unsafe extern "C-unwind" fn reovim_mf_release_all() -> bool {
     unsafe {
         let mut released = false;
-        let mut buf = *first_buffer();
-        while !buf.is_null() {
-            let m = *field::<*mut MemFile>(buf, BUFFER_MEMFILE);
+        for buf in BufferIter::from_raw(*first_buffer()) {
+            let m = buf.read(buf::MEMFILE).cast::<MemFile>();
             if !m.is_null() {
-                if (*m).fd < 0 && *field::<bool>(buf, MEMFILE_HOST_BUFFER_MAY_SWAP) {
-                    ml_open_file(buf);
+                if (*m).fd < 0 && buf.read(buf::MAY_SWAP) {
+                    ml_open_file(buf.as_ptr());
                 }
                 if (*m).fd >= 0 {
                     let mut i = 0;
@@ -454,7 +448,6 @@ pub unsafe extern "C-unwind" fn reovim_mf_release_all() -> bool {
                     }
                 }
             }
-            buf = *field::<*mut c_void>(buf, BUFFER_NEXT);
         }
         released
     }

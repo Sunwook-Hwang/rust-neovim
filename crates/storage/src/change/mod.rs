@@ -8,6 +8,7 @@ use reovim_base::{
     Position,
     allocation::{self},
     garray::string_len,
+    typed_refs::{BufferRef, TabpageIter, TabpageRef, WindowIter, WindowRef, buf, tab, win},
 };
 
 pub(super) mod buffer {
@@ -22,11 +23,6 @@ pub(super) mod buffer {
 
 pub(super) mod lifecycle {
     use core::ffi::c_void;
-    pub const B_MAY_SWAP: usize = 11168;
-    pub const B_P_RO: usize = 10616;
-    pub const B_CHANGED: usize = 208;
-    pub const B_FLAGS: usize = 140;
-    pub const B_P_FENC: usize = 10400;
     #[inline(always)]
     pub fn silent() -> *const i32 {
         // SAFETY: `global_ptr(8)` returns `&raw mut msg_silent`.
@@ -58,20 +54,6 @@ pub(super) mod mbyte {
 
 pub(super) mod window {
     use core::ffi::c_void;
-    pub const WIN_BUFFER: usize = 8;
-    pub const WIN_NEXT: usize = 112;
-    pub const WIN_TOPLINE: usize = 364;
-    pub const WIN_SKIPCOL: usize = 388;
-    pub const WIN_BOTLINE: usize = 608;
-    pub const WIN_LINES_VALID: usize = 620;
-    pub const WIN_LINES: usize = 624;
-    pub const WIN_REDRAW_TYPE: usize = 684;
-    pub const WIN_DIFF: usize = 824;
-    pub const WIN_RELATIVENUMBER: usize = 956;
-    pub const WIN_CURSORLINE: usize = 1044;
-    pub const WIN_WRAP: usize = 1108;
-    pub const TAB_NEXT: usize = 8;
-    pub const TAB_FIRST: usize = 40;
     #[inline(always)]
     pub fn current_win() -> *mut *mut c_void {
         unsafe { crate::upcalls::reovim_upcall_l2_undo_curwin_ptr() }
@@ -96,10 +78,6 @@ pub(super) mod window {
         // SAFETY: index 12 of the undo global table is the host VIsual_active bool, a process-lifetime global; only its address is returned.
         unsafe { crate::upcalls::reovim_upcall_l2_undo_global_ptr(12).cast() }
     }
-    #[inline(always)]
-    pub const fn win_cursor() -> usize {
-        136
-    }
     pub unsafe fn reovim_bt_dontwrite(buf: *mut c_void) -> bool {
         unsafe { crate::upcalls::reovim_upcall_l2_undo_bt_dontwrite(buf) }
     }
@@ -107,26 +85,10 @@ pub(super) mod window {
 
 pub(super) mod abi_types {
     pub use reovim_base::{Mark, MarkView};
-    pub const B_P_AI: usize = 10108;
-    pub const B_P_LISP: usize = 10544;
-    pub const B_P_PI: usize = 10600;
-    pub const B_P_TS: usize = 10696;
-    pub const B_P_VTS_ARRAY: usize = 10784;
 }
 
-// `buf_T` / `win_T` field offsets and editing mode flags.
-pub(super) const B_P_COM: usize = 10224;
-const B_CHANGED_INVALID: usize = 212;
-const B_P_FF: usize = 10408;
-const B_P_EOF: usize = 10376;
-const B_P_BOMB: usize = 10140;
-const B_START_FF: usize = 11112;
-const B_START_EOF: usize = 11104;
-const B_START_EOL: usize = 11108;
-const B_START_BOMB: usize = 11132;
-const B_START_FENC: usize = 11120;
+// Editing mode flags.
 const VE_ONEMORE: u32 = 8;
-const W_P_LIST: usize = 948;
 pub(super) const MODE_REPLACE_FLAG: i32 = 256;
 pub(super) const MODE_VREPLACE_FLAG: i32 = 512;
 pub(super) const MODE_INSERT: i32 = 16;
@@ -180,17 +142,14 @@ pub(crate) fn cpo() -> *const *const u8 {
     // SAFETY: index 9 is the host p_cpo global, a *const u8 that lives for the whole process; only its address is returned.
     unsafe { retired::global_ptr(9) }
 }
-unsafe fn field<T>(b: *mut c_void, o: usize) -> *mut T {
-    unsafe { b.cast::<u8>().add(o).cast() }
-}
 unsafe fn current() -> *mut c_void {
     unsafe { *memline::current() }
 }
 unsafe fn cursor() -> *mut Position {
-    unsafe { field(*window::current_win(), window::win_cursor()) }
+    unsafe { WindowRef::from_raw_unchecked(*window::current_win()).field(win::CURSOR) }
 }
 unsafe fn lines(b: *mut c_void) -> *mut Lines {
-    unsafe { field(b, memline::LINES_OFFSET) }
+    unsafe { BufferRef::from_raw_unchecked(b).raw_field(memline::LINES_OFFSET) }
 }
 unsafe fn differing(a: *const u8, b: *const u8) -> bool {
     unsafe { CStr::from_ptr(a.cast()) != CStr::from_ptr(b.cast()) }
@@ -208,12 +167,13 @@ unsafe fn visual() {
 /// Buffer and saved/current options are initialized; owned saved encoding is replaced only when different.
 pub unsafe extern "C" fn reovim_change_save_format(b: *mut c_void) {
     unsafe {
-        *field::<i32>(b, B_START_FF) = i32::from(**field::<*const u8>(b, B_P_FF));
-        *field::<i32>(b, B_START_EOF) = *field::<i32>(b, B_P_EOF);
-        *field::<i32>(b, B_START_EOL) = *field::<i32>(b, memline::B_P_EOL);
-        *field::<i32>(b, B_START_BOMB) = *field::<i32>(b, B_P_BOMB);
-        let old = field::<*mut u8>(b, B_START_FENC);
-        let encoding = *field::<*const u8>(b, lifecycle::B_P_FENC);
+        let buf_ref = BufferRef::from_raw_unchecked(b);
+        buf_ref.write(buf::START_FFC, i32::from(*buf_ref.read(buf::FORMAT)));
+        buf_ref.write(buf::START_EOF, buf_ref.read(buf::EOF));
+        buf_ref.write(buf::START_EOL, buf_ref.read(buf::EOL));
+        buf_ref.write(buf::START_BOM, buf_ref.read(buf::BOM));
+        let old = buf_ref.field(buf::START_ENCODING);
+        let encoding = buf_ref.read(buf::ENCODING).cast_const();
         if (*old).is_null() || differing(*old, encoding) {
             allocation::reovim_xfree((*old).cast());
             *old = allocation::reovim_xstrdup(encoding);
@@ -227,7 +187,8 @@ pub unsafe extern "C-unwind" fn reovim_change_format_differs(
     ignore_empty: bool,
 ) -> bool {
     unsafe {
-        let flags = *field::<i32>(b, lifecycle::B_FLAGS);
+        let buf_ref = BufferRef::from_raw_unchecked(b);
+        let flags = buf_ref.read(buf::FLAGS);
         if flags & 4 != 0 {
             return false;
         }
@@ -238,21 +199,21 @@ pub unsafe extern "C-unwind" fn reovim_change_format_differs(
         {
             return false;
         }
-        if *field::<i32>(b, B_START_FF) != i32::from(**field::<*const u8>(b, B_P_FF)) {
+        if buf_ref.read(buf::START_FFC) != i32::from(*buf_ref.read(buf::FORMAT)) {
             return true;
         }
-        let binary = *field::<i32>(b, memline::B_P_BIN) != 0;
-        if (binary || *field::<i32>(b, memline::B_P_FIXEOL) == 0)
-            && (*field::<i32>(b, B_START_EOF) != *field::<i32>(b, B_P_EOF)
-                || *field::<i32>(b, B_START_EOL) != *field::<i32>(b, memline::B_P_EOL))
+        let binary = buf_ref.read(buf::BINARY) != 0;
+        if (binary || buf_ref.read(buf::FIXEOL) == 0)
+            && (buf_ref.read(buf::START_EOF) != buf_ref.read(buf::EOF)
+                || buf_ref.read(buf::START_EOL) != buf_ref.read(buf::EOL))
         {
             return true;
         }
-        if !binary && *field::<i32>(b, B_START_BOMB) != *field::<i32>(b, B_P_BOMB) {
+        if !binary && buf_ref.read(buf::START_BOM) != buf_ref.read(buf::BOM) {
             return true;
         }
-        let old = *field::<*const u8>(b, B_START_FENC);
-        let encoding = *field::<*const u8>(b, lifecycle::B_P_FENC);
+        let old = buf_ref.read(buf::START_ENCODING).cast_const();
+        let encoding = buf_ref.read(buf::ENCODING).cast_const();
         if old.is_null() {
             *encoding != 0
         } else {
@@ -264,8 +225,9 @@ pub unsafe extern "C-unwind" fn reovim_change_format_differs(
 /// Buffer modification/UI scheduling fields are live; header flags retain Rust swap synchronization ordering.
 pub unsafe extern "C-unwind" fn reovim_change_internal(b: *mut c_void) {
     unsafe {
-        *field::<i32>(b, lifecycle::B_CHANGED) = 1;
-        *field::<bool>(b, B_CHANGED_INVALID) = true;
+        let buf_ref = BufferRef::from_raw_unchecked(b);
+        buf_ref.write(buf::CHANGED, 1);
+        buf_ref.write(buf::CHANGED_INVALID, true);
         lifecycle::reovim_storage_set_flags(b);
         self::retired::redraw_buf_status_later(b);
         *redraw_tab() = true;
@@ -280,11 +242,10 @@ pub unsafe extern "C-unwind" fn reovim_change_unchanged(
     always: bool,
 ) {
     unsafe {
-        if *field::<i32>(b, lifecycle::B_CHANGED) != 0
-            || (format && reovim_change_format_differs(b, false))
-        {
-            *field::<i32>(b, lifecycle::B_CHANGED) = 0;
-            *field::<bool>(b, B_CHANGED_INVALID) = true;
+        let buf_ref = BufferRef::from_raw_unchecked(b);
+        if buf_ref.read(buf::CHANGED) != 0 || (format && reovim_change_format_differs(b, false)) {
+            buf_ref.write(buf::CHANGED, 0);
+            buf_ref.write(buf::CHANGED_INVALID, true);
             lifecycle::reovim_storage_set_flags(b);
             if format {
                 reovim_change_save_format(b);
@@ -593,9 +554,10 @@ pub unsafe extern "C-unwind" fn reovim_change_insert_character_bytes(
         let mut new_len = char_len;
         if *state() & MODE_REPLACE_FLAG != 0 {
             if *state() & MODE_VREPLACE_FLAG != 0 {
-                let old_list = *field::<i32>(*window::current_win(), W_P_LIST);
+                let curwin = WindowRef::from_raw_unchecked(*window::current_win());
+                let old_list = curwin.read(win::LIST);
                 if old_list != 0 && !CStr::from_ptr((*cpo()).cast()).to_bytes().contains(&b'L') {
-                    *field::<i32>(*window::current_win(), W_P_LIST) = 0;
+                    curwin.write(win::LIST, 0);
                 }
                 let mut column = 0;
                 retired::getvcol(
@@ -624,7 +586,7 @@ pub unsafe extern "C-unwind" fn reovim_change_insert_character_bytes(
                         new_len += (column - target) as usize;
                     }
                 }
-                *field::<i32>(*window::current_win(), W_P_LIST) = old_list;
+                WindowRef::from_raw_unchecked(*window::current_win()).write(win::LIST, old_list);
             } else if *old.add(col) != 0 {
                 old_len =
                     crate::grapheme::reovim_utfc_ptr2len(old.add(col), retired::utf_composinglike)

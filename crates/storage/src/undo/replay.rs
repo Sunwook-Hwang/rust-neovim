@@ -19,17 +19,16 @@ pub unsafe fn undo_do(count: i32, quiet: bool, event: bool) {
             left = left.wrapping_sub(1);
             super::retired::change_warning(current(), 0);
             let b = current();
+            let buf = BufferRef::from_raw_unchecked(b);
             if retired::get_undo_undoes() {
-                let current_header = *field::<*mut Header>(b, B_U_CURHEAD);
+                let current_header = buf.read(buf::U_CURHEAD).cast::<Header>();
                 if current_header.is_null() {
-                    *field::<*mut Header>(b, B_U_CURHEAD) = *field::<*mut Header>(b, B_U_NEWHEAD);
+                    buf.write(buf::U_CURHEAD, buf.read(buf::U_NEWHEAD));
                 } else if reovim_undo_level(b) > 0 {
-                    *field::<*mut Header>(b, B_U_CURHEAD) = (*current_header).next.pointer;
+                    buf.write(buf::U_CURHEAD, (*current_header).next.pointer.cast());
                 }
-                if *field::<i32>(b, B_U_NUMHEAD) == 0
-                    || (*field::<*mut Header>(b, B_U_CURHEAD)).is_null()
-                {
-                    *field::<*mut Header>(b, B_U_CURHEAD) = *field::<*mut Header>(b, B_U_OLDHEAD);
+                if buf.read(buf::U_NUMHEAD) == 0 || buf.read(buf::U_CURHEAD).is_null() {
+                    buf.write(buf::U_CURHEAD, buf.read(buf::U_OLDHEAD));
                     crate::upcalls::reovim_upcall_l5i_buf_beep_flush();
                     if left == count - 1 {
                         retired::reovim_undo_native_replay_message(0);
@@ -39,7 +38,7 @@ pub unsafe fn undo_do(count: i32, quiet: bool, event: bool) {
                 }
                 super::apply::undo_apply(true, event);
             } else {
-                if (*field::<*mut Header>(b, B_U_CURHEAD)).is_null() || reovim_undo_level(b) <= 0 {
+                if buf.read(buf::U_CURHEAD).is_null() || reovim_undo_level(b) <= 0 {
                     crate::upcalls::reovim_upcall_l5i_buf_beep_flush();
                     if left == count - 1 {
                         retired::reovim_undo_native_replay_message(1);
@@ -48,12 +47,12 @@ pub unsafe fn undo_do(count: i32, quiet: bool, event: bool) {
                     break;
                 }
                 super::apply::undo_apply(false, event);
-                let b = current();
-                let header = *field::<*mut Header>(b, B_U_CURHEAD);
+                let buf = current_buf();
+                let header = buf.read(buf::U_CURHEAD).cast::<Header>();
                 if (*header).previous.pointer.is_null() {
-                    *field::<*mut Header>(b, B_U_NEWHEAD) = header;
+                    buf.write(buf::U_NEWHEAD, header.cast());
                 }
-                *field::<*mut Header>(b, B_U_CURHEAD) = (*header).previous.pointer;
+                buf.write(buf::U_CURHEAD, (*header).previous.pointer.cast());
             }
         }
         super::report::undo_end(retired::get_undo_undoes(), false, quiet);
@@ -63,7 +62,7 @@ pub unsafe fn undo_do(count: i32, quiet: bool, event: bool) {
 /// Count is a valid undo/redo request; live cpoptions string controls vi undo toggling.
 pub unsafe fn undo_command(mut count: i32, redo: bool) {
     unsafe {
-        if !redo && !*field::<bool>(current(), B_U_SYNCED) {
+        if !redo && !current_buf().read(buf::UNDO_SYNCED) {
             reovim_undo_sync(true);
             count = 1;
         }
@@ -88,40 +87,48 @@ pub unsafe fn undo_command(mut count: i32, redo: bool) {
 /// Current undo tree obeys ownership links; forgotten branch is freed with Native allocation.
 pub unsafe fn undo_forget(mut count: i32, event: bool) -> bool {
     unsafe {
-        if !*field::<bool>(current(), B_U_SYNCED) {
+        if !current_buf().read(buf::UNDO_SYNCED) {
             reovim_undo_sync(true);
             count = 1;
         }
         retired::set_undo_undoes(true);
         undo_do(count, true, event);
         let b = current();
-        let forget = *field::<*mut Header>(b, B_U_CURHEAD);
+        let buf = BufferRef::from_raw_unchecked(b);
+        let forget = buf.read(buf::U_CURHEAD).cast::<Header>();
         if forget.is_null() {
             return false;
         }
-        *field::<*mut Header>(b, B_U_NEWHEAD) = (*forget).next.pointer;
-        *field::<*mut Header>(b, B_U_CURHEAD) = (*forget).alternate.pointer;
-        let current_header = *field::<*mut Header>(b, B_U_CURHEAD);
+        buf.write(buf::U_NEWHEAD, (*forget).next.pointer.cast());
+        buf.write(buf::U_CURHEAD, (*forget).alternate.pointer.cast());
+        let current_header = buf.read(buf::U_CURHEAD).cast::<Header>();
         if !current_header.is_null() {
             (*forget).alternate.pointer = ptr::null_mut();
             (*current_header).alternate_previous.pointer = (*forget).alternate_previous.pointer;
-            *field::<i32>(b, save::B_U_SEQ_CUR) = if (*current_header).next.pointer.is_null() {
-                0
-            } else {
-                (*(*current_header).next.pointer).sequence
-            };
-        } else if !(*field::<*mut Header>(b, B_U_NEWHEAD)).is_null() {
-            *field::<i32>(b, save::B_U_SEQ_CUR) =
-                (*(*field::<*mut Header>(b, B_U_NEWHEAD))).sequence;
+            buf.write(
+                buf::U_SEQ_CUR,
+                if (*current_header).next.pointer.is_null() {
+                    0
+                } else {
+                    (*(*current_header).next.pointer).sequence
+                },
+            );
+        } else if !buf.read(buf::U_NEWHEAD).is_null() {
+            buf.write(
+                buf::U_SEQ_CUR,
+                (*buf.read(buf::U_NEWHEAD).cast::<Header>()).sequence,
+            );
         }
         if !(*forget).alternate_previous.pointer.is_null() {
             (*(*forget).alternate_previous.pointer).alternate.pointer = current_header;
         }
-        if !(*field::<*mut Header>(b, B_U_NEWHEAD)).is_null() {
-            (*(*field::<*mut Header>(b, B_U_NEWHEAD))).previous.pointer = current_header;
+        if !buf.read(buf::U_NEWHEAD).is_null() {
+            (*buf.read(buf::U_NEWHEAD).cast::<Header>())
+                .previous
+                .pointer = current_header;
         }
-        if *field::<i32>(b, save::B_U_SEQ_LAST) == (*forget).sequence {
-            *field::<i32>(b, save::B_U_SEQ_LAST) -= 1;
+        if buf.read(buf::U_SEQ_LAST) == (*forget).sequence {
+            *buf.field(buf::U_SEQ_LAST) -= 1;
         }
         reovim_undo_free_branch(b, forget, ptr::null_mut());
         true
@@ -132,16 +139,17 @@ pub unsafe fn undo_forget(mut count: i32, event: bool) -> bool {
 pub unsafe fn undo_join() {
     unsafe {
         let b = current();
-        if (*field::<*mut Header>(b, B_U_NEWHEAD)).is_null() {
+        let buf = BufferRef::from_raw_unchecked(b);
+        if buf.read(buf::U_NEWHEAD).is_null() {
             return;
         }
-        if !(*field::<*mut Header>(b, B_U_CURHEAD)).is_null() {
+        if !buf.read(buf::U_CURHEAD).is_null() {
             retired::reovim_undo_native_replay_message(2);
             return;
         }
-        if !*field::<bool>(b, B_U_SYNCED) || reovim_undo_level(b) < 0 {
+        if !buf.read(buf::UNDO_SYNCED) || reovim_undo_level(b) < 0 {
             return;
         }
-        *field::<bool>(b, B_U_SYNCED) = false;
+        buf.write(buf::UNDO_SYNCED, false);
     }
 }

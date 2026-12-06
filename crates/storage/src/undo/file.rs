@@ -22,8 +22,9 @@ pub unsafe fn reovim_undo_corruption(tag: *const u8, name: *const u8) {
 /// Buffer and digest are live. File services preserve Native FILE/descriptor contracts.
 pub unsafe fn reovim_undo_write_file(name: *const u8, force: bool, b: *mut c_void, hash: *mut u8) {
     unsafe {
+        let buf = BufferRef::from_raw_unchecked(b);
         let filename = if name.is_null() {
-            metadata::file_name(*field::<*mut u8>(b, retired::B_FFNAME), false)
+            metadata::file_name(buf.read(buf::FULL_NAME).cast_const(), false)
         } else {
             name.cast_mut()
         };
@@ -35,7 +36,7 @@ pub unsafe fn reovim_undo_write_file(name: *const u8, force: bool, b: *mut c_voi
         }
         // A labeled scope keeps the original single cleanup boundary and ordering.
         'write: {
-            let original = *field::<*mut u8>(b, retired::B_FFNAME);
+            let original = buf.read(buf::FULL_NAME);
             let mut perm = if original.is_null() {
                 0o600
             } else {
@@ -75,8 +76,7 @@ pub unsafe fn reovim_undo_write_file(name: *const u8, force: bool, b: *mut c_voi
                 }
                 retired::os_remove(filename);
             }
-            if *field::<i32>(b, B_U_NUMHEAD) == 0 && (*field::<*mut u8>(b, B_U_LINE_PTR)).is_null()
-            {
+            if buf.read(buf::U_NUMHEAD) == 0 && buf.read(buf::U_LINE_PTR).is_null() {
                 if *super::retired::global_ptr::<i64>(4) > 0 {
                     message(3, filename, false);
                 }
@@ -92,7 +92,7 @@ pub unsafe fn reovim_undo_write_file(name: *const u8, force: bool, b: *mut c_voi
                 message(5, filename, true);
             }
             retired::reovim_undo_native_file_group(
-                *field::<*mut u8>(b, retired::B_FFNAME),
+                buf.read(buf::FULL_NAME).cast_const(),
                 filename,
                 fd,
                 perm,
@@ -115,7 +115,7 @@ pub unsafe fn reovim_undo_write_file(name: *const u8, force: bool, b: *mut c_voi
                     break 'encode;
                 }
                 let mark = retired::next_lastmark();
-                let mut header = *field::<*mut Header>(b, B_U_OLDHEAD);
+                let mut header = buf.read(buf::U_OLDHEAD).cast::<Header>();
                 while !header.is_null() {
                     if (*header).walk != mark {
                         (*header).walk = mark;
@@ -143,7 +143,7 @@ pub unsafe fn reovim_undo_write_file(name: *const u8, force: bool, b: *mut c_voi
                     };
                 }
                 write_ok = io::write_number(&mut info, 0xe7aa, 2);
-                let sync = *field::<i32>(b, retired::B_P_FS);
+                let sync = buf.read(buf::FSYNC);
                 if (if sync >= 0 {
                     sync != 0
                 } else {
@@ -158,7 +158,7 @@ pub unsafe fn reovim_undo_write_file(name: *const u8, force: bool, b: *mut c_voi
             if !write_ok {
                 message(6, filename, false);
             }
-            let original = *field::<*mut u8>(b, retired::B_FFNAME);
+            let original = buf.read(buf::FULL_NAME);
             if !original.is_null() {
                 retired::reovim_undo_native_file_acl(original, filename);
             }
@@ -173,7 +173,7 @@ pub unsafe fn reovim_undo_write_file(name: *const u8, force: bool, b: *mut c_voi
 pub unsafe fn reovim_undo_read_file(name: *mut u8, hash: *const u8, original: *const u8) {
     unsafe {
         let filename = if name.is_null() {
-            metadata::file_name(*field::<*mut u8>(current(), retired::B_FFNAME), true)
+            metadata::file_name(current_buf().read(buf::FULL_NAME).cast_const(), true)
         } else {
             name
         };
@@ -357,27 +357,30 @@ pub unsafe fn reovim_undo_read_file(name: *mut u8, hash: *const u8, original: *c
                 }
             }
             reovim_undo_block_free(current());
-            let b = current();
-            for (offset, index) in [B_U_OLDHEAD, B_U_NEWHEAD, B_U_CURHEAD]
+            let buf = current_buf();
+            for (offset, index) in [buf::U_OLDHEAD, buf::U_NEWHEAD, buf::U_CURHEAD]
                 .into_iter()
                 .zip(indices)
             {
-                *field::<*mut Header>(b, offset) = if index < 0 {
-                    ptr::null_mut()
-                } else {
-                    *table.add(index as usize)
-                };
+                buf.write(
+                    offset,
+                    if index < 0 {
+                        ptr::null_mut()
+                    } else {
+                        (*table.add(index as usize)).cast()
+                    },
+                );
             }
-            *field::<*mut u8>(b, B_U_LINE_PTR) = line;
-            *field::<i32>(b, B_U_LINE_LNUM) = line_number;
-            *field::<i32>(b, B_U_LINE_COLNR) = column;
-            *field::<i32>(b, B_U_NUMHEAD) = heads;
-            *field::<i32>(b, retired::B_U_SEQ_LAST) = last;
-            *field::<i32>(b, retired::B_U_SEQ_CUR) = current_sequence;
-            *field::<i64>(b, retired::B_U_TIME_CUR) = time;
-            *field::<i32>(b, B_U_SAVE_NR_LAST) = saved;
-            *field::<i32>(b, B_U_SAVE_NR_CUR) = saved;
-            *field::<bool>(b, B_U_SYNCED) = true;
+            buf.write(buf::U_LINE_PTR, line);
+            buf.write(buf::U_LINE_LNUM, line_number);
+            buf.write(buf::U_LINE_COLNR, column);
+            buf.write(buf::U_NUMHEAD, heads);
+            buf.write(buf::U_SEQ_LAST, last);
+            buf.write(buf::U_SEQ_CUR, current_sequence);
+            buf.write(buf::U_TIME_CUR, time);
+            buf.write(buf::U_SAVE_NR_LAST, saved);
+            buf.write(buf::U_SAVE_NR_CUR, saved);
+            buf.write(buf::UNDO_SYNCED, true);
             allocation::reovim_xfree(table.cast());
             table = ptr::null_mut();
             if !name.is_null() {

@@ -1,6 +1,5 @@
 //! Readonly warning and modified-state transitions compose Rust swap and undo services.
 use super::*;
-const NOTIFYHOST_READONLY_LOCK: usize = 152;
 
 #[inline(always)]
 fn autocmd_busy() -> *const bool {
@@ -56,15 +55,16 @@ fn highlight_match() -> *mut bool {
 /// Buffer stays live during readonly autocommands and Native message services.
 pub unsafe extern "C-unwind" fn reovim_change_warning(buffer: *mut c_void, column: i32) {
     unsafe {
-        if !*field::<bool>(buffer, crate::undo::B_DID_WARN)
+        let buf_ref = BufferRef::from_raw_unchecked(buffer);
+        if !buf_ref.read(buf::WARNED)
             && !crate::undo::reovim_undo_buffer_changed(*crate::memline::current())
             && !*autocmd_busy()
-            && *field::<i32>(buffer, lifecycle::B_P_RO) != 0
+            && buf_ref.read(buf::READONLY) != 0
         {
-            *field::<i32>(buffer, NOTIFYHOST_READONLY_LOCK) += 1;
+            *buf_ref.field(buf::READ_LOCK) += 1;
             super::retired::readonly_event(buffer);
-            *field::<i32>(buffer, NOTIFYHOST_READONLY_LOCK) -= 1;
-            if *field::<i32>(buffer, lifecycle::B_P_RO) == 0 {
+            *buf_ref.field(buf::READ_LOCK) -= 1;
+            if buf_ref.read(buf::READONLY) == 0 {
                 return;
             }
             super::retired::msg_start();
@@ -77,7 +77,7 @@ pub unsafe extern "C-unwind" fn reovim_change_warning(buffer: *mut c_void, colum
             if *lifecycle::silent() == 0 && !*silent_mode() && super::retired::active() {
                 super::retired::msg_delay(1002, true);
             }
-            *field::<bool>(buffer, crate::undo::B_DID_WARN) = true;
+            buf_ref.write(buf::WARNED, true);
             *redraw_command() = false;
             if *message_row() < *rows() - 1 {
                 super::retired::showmode();
@@ -89,11 +89,11 @@ pub unsafe extern "C-unwind" fn reovim_change_warning(buffer: *mut c_void, colum
 /// Buffer remains live during message and swap creation callbacks.
 pub unsafe extern "C-unwind" fn reovim_change_modified(buffer: *mut c_void) {
     unsafe {
-        if *field::<i32>(buffer, lifecycle::B_CHANGED) == 0 {
+        let buf_ref = BufferRef::from_raw_unchecked(buffer);
+        if buf_ref.read(buf::CHANGED) == 0 {
             let scroll = *message_scroll();
             reovim_change_warning(buffer, 0);
-            if *field::<bool>(buffer, lifecycle::B_MAY_SWAP) && !window::reovim_bt_dontwrite(buffer)
-            {
+            if buf_ref.read(buf::MAY_SWAP) && !window::reovim_bt_dontwrite(buffer) {
                 let wait = *lifecycle::need_wait();
                 *lifecycle::need_wait() = false;
                 lifecycle::reovim_storage_open_file(buffer);

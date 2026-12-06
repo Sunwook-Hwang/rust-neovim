@@ -1,8 +1,9 @@
 //! Undo entry reversal splices saved lines through Rust text storage.
 use super::updates;
 use super::{codec::Extmark, retired, *};
-unsafe fn operator(b: *mut c_void, offset: usize) -> *mut Position {
-    unsafe { field(b, offset) }
+use reovim_base::typed_refs::{BufferTag, FieldOffset};
+unsafe fn operator(b: BufferRef, offset: FieldOffset<BufferTag, c_void>) -> *mut Position {
+    unsafe { b.field(offset).cast() }
 }
 /// # Safety
 /// Current header/entries own their line arrays; Native autocommands are blocked during reversal.
@@ -11,29 +12,28 @@ pub unsafe fn undo_apply(undo: bool, event: bool) {
         let mut new_line = i32::MAX;
         let mut new_cursor = *cursor();
         let mut new_list: *mut Entry = ptr::null_mut();
-        let header = *field::<*mut Header>(current(), B_U_CURHEAD);
+        let header = current_buf().read(buf::U_CURHEAD).cast::<Header>();
         retired::block_autocmds();
         super::retired::reovim_undo_native_check(false);
         let old_flags = (*header).flags;
-        let new_flags =
-            i32::from(*field::<i32>(current(), super::window::BUFFER_CHANGED_FLAG) != 0)
-                | if (*state(current())).flags & 1 != 0 {
-                    2
-                } else {
-                    0
-                }
-                | (old_flags & 4);
+        let new_flags = i32::from(current_buf().read(buf::CHANGED) != 0)
+            | if (*state(current())).flags & 1 != 0 {
+                2
+            } else {
+                0
+            }
+            | (old_flags & 4);
         crate::upcalls::reovim_upcall_l2_undo_setpcmark();
-        let marks = field::<Mark>(current(), save::B_NAMEDM);
+        let marks = current_buf().field(buf::NAMED_MARKS).cast::<Mark>();
         reovim_undo_clear_mark_data(marks);
         let mut saved_marks = core::mem::MaybeUninit::<[Mark; 26]>::uninit();
         ptr::copy(marks, saved_marks.as_mut_ptr().cast(), 26);
         let saved_marks = saved_marks.assume_init();
-        let visual = *field::<Visual>(current(), save::B_VISUAL);
-        (*operator(current(), retired::B_OP_START)).line = (*state(current())).count;
-        (*operator(current(), retired::B_OP_START)).col = 0;
-        (*operator(current(), retired::B_OP_END)).line = 0;
-        (*operator(current(), retired::B_OP_END)).col = 0;
+        let visual = *current_buf().field(buf::VISUAL).cast::<Visual>();
+        (*operator(current_buf(), buf::OPERATION_START)).line = (*state(current())).count;
+        (*operator(current_buf(), buf::OPERATION_START)).col = 0;
+        (*operator(current_buf(), buf::OPERATION_END)).line = 0;
+        (*operator(current_buf(), buf::OPERATION_END)).col = 0;
         let mut entry = (*header).entry;
         while !entry.is_null() {
             let top = (*entry).top;
@@ -147,8 +147,8 @@ pub unsafe fn undo_apply(undo: bool, event: bool) {
                     new_size - old_size,
                     0,
                 );
-                for offset in [retired::B_OP_START, retired::B_OP_END] {
-                    let p = operator(current(), offset);
+                for offset in [buf::OPERATION_START, buf::OPERATION_END] {
+                    let p = operator(current_buf(), offset);
                     if (*p).line > top + old_size {
                         (*p).line += new_size - old_size;
                     }
@@ -169,11 +169,11 @@ pub unsafe fn undo_apply(undo: bool, event: bool) {
                     retired::redrawWinline(*super::window::current_win(), bottom);
                 }
             }
-            (*operator(current(), retired::B_OP_START)).line =
-                (*operator(current(), retired::B_OP_START))
+            (*operator(current_buf(), buf::OPERATION_START)).line =
+                (*operator(current_buf(), buf::OPERATION_START))
                     .line
                     .min(top + 1);
-            let end = operator(current(), retired::B_OP_END);
+            let end = operator(current_buf(), buf::OPERATION_END);
             if new_size == 0 && top + 1 > (*end).line {
                 (*end).line = top + 1;
             } else if top + new_size > (*end).line {
@@ -189,8 +189,8 @@ pub unsafe fn undo_apply(undo: bool, event: bool) {
             new_list = entry;
             entry = next;
         }
-        for offset in [retired::B_OP_START, retired::B_OP_END] {
-            let p = operator(current(), offset);
+        for offset in [buf::OPERATION_START, buf::OPERATION_END] {
+            let p = operator(current_buf(), offset);
             (*p).line = (*p).line.min((*state(current())).count);
         }
         let extmarks = ptr::addr_of!((*header).extmarks).cast::<Vector<Extmark>>();
@@ -227,7 +227,7 @@ pub unsafe fn undo_apply(undo: bool, event: bool) {
         }
         for (i, saved) in saved_marks.into_iter().enumerate() {
             if (*header).marks[i].position.line != 0 {
-                let dest = field::<Mark>(current(), save::B_NAMEDM).add(i);
+                let dest = current_buf().field(buf::NAMED_MARKS).cast::<Mark>().add(i);
                 allocation::reovim_xfree((*dest).additional.cast());
                 *dest = (*header).marks[i];
             }
@@ -238,7 +238,7 @@ pub unsafe fn undo_apply(undo: bool, event: bool) {
             }
         }
         if (*header).visual.start.line != 0 {
-            *field::<Visual>(current(), save::B_VISUAL) = (*header).visual;
+            *current_buf().field(buf::VISUAL).cast::<Visual>() = (*header).visual;
             (*header).visual = visual;
         }
         if (*header).cursor.line + 1 == (*cursor()).line && (*cursor()).line > 1 {
@@ -266,18 +266,21 @@ pub unsafe fn undo_apply(undo: bool, event: bool) {
             (*cursor()).extra = 0;
         }
         crate::upcalls::reovim_upcall_l5c_check_cursor(*super::window::current_win());
-        *field::<i32>(current(), save::B_U_SEQ_CUR) = (*header).sequence;
+        current_buf().write(buf::U_SEQ_CUR, (*header).sequence);
         if undo {
-            *field::<i32>(current(), save::B_U_SEQ_CUR) = if (*header).next.pointer.is_null() {
-                0
-            } else {
-                (*(*header).next.pointer).sequence
-            };
+            current_buf().write(
+                buf::U_SEQ_CUR,
+                if (*header).next.pointer.is_null() {
+                    0
+                } else {
+                    (*(*header).next.pointer).sequence
+                },
+            );
         }
         if (*header).save_number != 0 {
-            *field::<i32>(current(), B_U_SAVE_NR_CUR) = (*header).save_number - i32::from(undo);
+            current_buf().write(buf::U_SAVE_NR_CUR, (*header).save_number - i32::from(undo));
         }
-        *field::<i64>(current(), save::B_U_TIME_CUR) = (*header).time;
+        current_buf().write(buf::U_TIME_CUR, (*header).time);
         retired::unblock_autocmds();
         super::retired::reovim_undo_native_check(false);
     }

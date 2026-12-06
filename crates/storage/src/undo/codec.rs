@@ -17,6 +17,7 @@ unsafe fn read_i32(b: *mut BufferInfo, kind: i32) -> i32 {
 pub unsafe fn serialize_buffer(b: *mut BufferInfo, hash: *mut u8) -> bool {
     unsafe {
         let buffer = (*b).buffer;
+        let buf = BufferRef::from_raw_unchecked(buffer);
         let mut magic = *b"Vim\x9fUnDo\xe5";
         if !write(b, magic.as_mut_ptr(), magic.len()) {
             return false;
@@ -26,24 +27,24 @@ pub unsafe fn serialize_buffer(b: *mut BufferInfo, hash: *mut u8) -> bool {
             return false;
         }
         number(b, i64::from((*state(buffer)).count), 4);
-        let text = *field::<*mut u8>(buffer, B_U_LINE_PTR);
+        let text = buf.read(buf::U_LINE_PTR);
         let len = if text.is_null() { 0 } else { string_len(text) };
         number(b, len as i64, 4);
         if len > 0 && !write(b, text, len) {
             return false;
         }
-        number(b, i64::from(*field::<i32>(buffer, B_U_LINE_LNUM)), 4);
-        number(b, i64::from(*field::<i32>(buffer, B_U_LINE_COLNR)), 4);
-        for offset in [B_U_OLDHEAD, B_U_NEWHEAD, B_U_CURHEAD] {
-            write_header_pointer(b, *field::<*mut Header>(buffer, offset));
+        number(b, i64::from(buf.read(buf::U_LINE_LNUM)), 4);
+        number(b, i64::from(buf.read(buf::U_LINE_COLNR)), 4);
+        for offset in [buf::U_OLDHEAD, buf::U_NEWHEAD, buf::U_CURHEAD] {
+            write_header_pointer(b, buf.read(offset).cast());
         }
-        for offset in [B_U_NUMHEAD, retired::B_U_SEQ_LAST, retired::B_U_SEQ_CUR] {
-            number(b, i64::from(*field::<i32>(buffer, offset)), 4);
+        for offset in [buf::U_NUMHEAD, buf::U_SEQ_LAST, buf::U_SEQ_CUR] {
+            number(b, i64::from(buf.read(offset)), 4);
         }
-        number(b, *field::<i64>(buffer, retired::B_U_TIME_CUR), 8);
+        number(b, buf.read(buf::U_TIME_CUR), 8);
         number(b, 4, 1);
         number(b, 1, 1);
-        number(b, i64::from(*field::<i32>(buffer, B_U_SAVE_NR_LAST)), 4);
+        number(b, i64::from(buf.read(buf::U_SAVE_NR_LAST)), 4);
         number(b, 0, 1);
         true
     }
