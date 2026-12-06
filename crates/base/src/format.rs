@@ -25,70 +25,71 @@ const fn format_types() -> [i8; 256] {
 #[unsafe(no_mangle)]
 pub static reovim_format_types: [i8; 256] = format_types();
 
+fn classify_format_spec(mut modifier: u8, mut spec: u8) -> i32 {
+    match spec {
+        b'i' => spec = b'd',
+        b'*' => {
+            spec = b'd';
+            modifier = b'h';
+        }
+        b'D' => {
+            spec = b'd';
+            modifier = b'l';
+        }
+        b'U' => {
+            spec = b'u';
+            modifier = b'l';
+        }
+        b'O' => {
+            spec = b'o';
+            modifier = b'l';
+        }
+        _ => {}
+    }
+    match spec {
+        b'%' => 9,
+        b'c' => 10,
+        b's' | b'S' => 11,
+        b'p' => 8,
+        b'b' | b'B' => 6,
+        b'd' => match modifier {
+            0 | b'h' => 0,
+            b'l' => 1,
+            b'L' => 2,
+            b'z' => 3,
+            _ => -1,
+        },
+        b'u' | b'o' | b'x' | b'X' => match modifier {
+            0 | b'h' => 4,
+            b'l' => 5,
+            b'L' => 6,
+            b'z' => 7,
+            _ => -1,
+        },
+        b'f' | b'F' | b'e' | b'E' | b'g' | b'G' => 12,
+        _ => -1,
+    }
+}
+
 /// # Safety
 /// p points at a terminated format substring.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_text_format_type(p: *const u8) -> i32 {
     // SAFETY: modifier lookahead follows non-NUL h/l/z bytes.
-    unsafe {
+    let (modifier, spec) = unsafe {
         if !matches!(*p, b'h' | b'l' | b'z') {
             return i32::from(reovim_format_types[*p as usize]);
         }
         let mut p = p;
-        let mut modifier = 0;
-        if matches!(*p, b'h' | b'l' | b'z') {
-            modifier = *p;
+        let mut modifier = *p;
+        p = p.add(1);
+        if modifier == b'l' && *p == b'l' {
+            modifier = b'L';
             p = p.add(1);
-            if modifier == b'l' && *p == b'l' {
-                modifier = b'L';
-                p = p.add(1);
-            }
         }
-        let mut spec = *p;
-        match spec {
-            b'i' => spec = b'd',
-            b'*' => {
-                spec = b'd';
-                modifier = b'h';
-            }
-            b'D' => {
-                spec = b'd';
-                modifier = b'l';
-            }
-            b'U' => {
-                spec = b'u';
-                modifier = b'l';
-            }
-            b'O' => {
-                spec = b'o';
-                modifier = b'l';
-            }
-            _ => {}
-        }
-        match spec {
-            b'%' => 9,
-            b'c' => 10,
-            b's' | b'S' => 11,
-            b'p' => 8,
-            b'b' | b'B' => 6,
-            b'd' => match modifier {
-                0 | b'h' => 0,
-                b'l' => 1,
-                b'L' => 2,
-                b'z' => 3,
-                _ => -1,
-            },
-            b'u' | b'o' | b'x' | b'X' => match modifier {
-                0 | b'h' => 4,
-                b'l' => 5,
-                b'L' => 6,
-                b'z' => 7,
-                _ => -1,
-            },
-            b'f' | b'F' | b'e' | b'E' | b'g' | b'G' => 12,
-            _ => -1,
-        }
-    }
+        (modifier, *p)
+    };
+    classify_format_spec(modifier, spec)
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn reovim_text_infinity(
@@ -195,25 +196,20 @@ mod tests {
         let mut val = 0u32;
         let src = c"12345x";
         let mut p: *const u8 = src.as_ptr().cast();
-        assert_eq!(
-            unsafe { reovim_text_format_uint(&mut p, &mut val, 100_000, true) },
-            1
-        );
-        assert_eq!(val, 12345);
-        assert_eq!(unsafe { *p }, b'x');
-
         let big = c"999999";
         let mut p_err: *const u8 = big.as_ptr().cast();
-        assert_eq!(
-            unsafe { reovim_text_format_uint(&mut p_err, &mut val, 1000, true) },
-            0
-        );
-
         let mut p_clamp: *const u8 = big.as_ptr().cast();
-        assert_eq!(
-            unsafe { reovim_text_format_uint(&mut p_clamp, &mut val, 1000, false) },
-            1
-        );
-        assert_eq!(val, 1000);
+        // SAFETY: `src` and `big` are NUL-terminated C strings with valid output pointers.
+        unsafe {
+            assert_eq!(reovim_text_format_uint(&mut p, &mut val, 100_000, true), 1);
+            assert_eq!(val, 12345);
+            assert_eq!(*p, b'x');
+            assert_eq!(reovim_text_format_uint(&mut p_err, &mut val, 1000, true), 0);
+            assert_eq!(
+                reovim_text_format_uint(&mut p_clamp, &mut val, 1000, false),
+                1
+            );
+            assert_eq!(val, 1000);
+        }
     }
 }

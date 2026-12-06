@@ -24,22 +24,22 @@ pub(crate) const SIGN_VALUES: *const *const u8 =
 pub(crate) const STRING_OPTION_INDICES: *const i32 =
     crate::options::retired::STRING_OPTION_INDICES.as_ptr();
 /// `&p_bs`
-pub(crate) const BACKSPACE: *mut *mut u8 = (&raw mut crate::options::retired::p_bs).cast();
+pub(crate) const BACKSPACE: *mut *mut u8 = crate::options::retired::p_bs.get().cast();
 /// `&p_bex`
 pub(crate) const BACKUP_EXTENSION: *mut *mut u8 = (&raw mut crate::options::retired::p_bex).cast();
 /// `&p_pm`
 pub(crate) const PATCH_EXTENSION: *mut *mut u8 = (&raw mut crate::options::retired::p_pm).cast();
 /// `&p_breakat`
-pub(crate) const BREAKAT: *mut *mut u8 = (&raw mut crate::options::retired::p_breakat).cast();
+pub(crate) const BREAKAT: *mut *mut u8 = crate::options::retired::p_breakat.get().cast();
 /// `&p_hlg`
 pub(crate) const HELP_LANGUAGE: *mut *mut u8 =
     ((&raw const crate::options::retired::p_hlg).cast_mut()).cast();
 /// `&p_km`
-pub(crate) const KEYMODEL: *mut *mut u8 = (&raw mut crate::options::retired::p_km).cast();
+pub(crate) const KEYMODEL: *mut *mut u8 = crate::options::retired::p_km.get().cast();
 /// `&p_vfile`
 pub(crate) const VERBOSE_FILE: *mut *mut u8 = crate::options::retired::p_vfile.get();
 /// `&p_cot`
-pub(crate) const COMPLETE_OPTIONS: *mut *mut u8 = (&raw mut crate::options::retired::p_cot).cast();
+pub(crate) const COMPLETE_OPTIONS: *mut *mut u8 = crate::options::retired::p_cot.get().cast();
 /// `&km_stopsel`
 pub(crate) const KEYMODEL_STOP: *mut bool = (&raw mut crate::options::retired::km_stopsel).cast();
 /// `&VIsual_active`
@@ -64,24 +64,24 @@ pub(crate) const COMPLETE_VALUES: *const *const u8 =
 pub(crate) const COMPLETE_FLAGS: *mut u32 =
     ((&raw const crate::options::retired::cot_flags).cast_mut()).cast();
 /// `&p_isk`
-pub(crate) const KEYWORD_GLOBAL: *mut *mut u8 = (&raw mut crate::options::retired::p_isk).cast();
+pub(crate) const KEYWORD_GLOBAL: *mut *mut u8 = crate::options::retired::p_isk.get().cast();
 /// `&p_sbr`
 pub(crate) const SHOWBREAK: *mut *mut u8 = (&raw mut crate::options::retired::p_sbr).cast();
 /// `&p_bkc`
-pub(crate) const BACKUPCOPY: *mut *mut u8 = (&raw mut crate::options::retired::p_bkc).cast();
+pub(crate) const BACKUPCOPY: *mut *mut u8 = crate::options::retired::p_bkc.get().cast();
 /// `&p_tc`
-pub(crate) const TAGCASE: *mut *mut u8 = (&raw mut crate::options::retired::p_tc).cast();
+pub(crate) const TAGCASE: *mut *mut u8 = crate::options::retired::p_tc.get().cast();
 /// `&p_ve`
-pub(crate) const VIRTUALEDIT: *mut *mut u8 = (&raw mut crate::options::retired::p_ve).cast();
+pub(crate) const VIRTUALEDIT: *mut *mut u8 = crate::options::retired::p_ve.get().cast();
 /// `&p_cia`
-pub(crate) const ITEMALIGN: *mut *mut u8 = (&raw mut crate::options::retired::p_cia).cast();
+pub(crate) const ITEMALIGN: *mut *mut u8 = crate::options::retired::p_cia.get().cast();
 /// `&bkc_flags`
-pub(crate) const BACKUP_FLAGS: *mut u32 = (&raw mut crate::options::retired::bkc_flags).cast();
+pub(crate) const BACKUP_FLAGS: *mut u32 = crate::options::retired::bkc_flags.get().cast();
 /// `&tc_flags`
 pub(crate) const TAG_FLAGS: *mut u32 =
     ((&raw const crate::options::retired::tc_flags).cast_mut()).cast();
 /// `&ve_flags`
-pub(crate) const VIRTUAL_FLAGS: *mut u32 = (&raw mut crate::options::retired::ve_flags).cast();
+pub(crate) const VIRTUAL_FLAGS: *mut u32 = crate::options::retired::ve_flags.get().cast();
 /// `&cia_flags`
 pub(crate) const ITEMALIGN_FLAGS: *mut u32 = (&raw const crate::options::retired::cia_flags)
     .cast_mut()
@@ -90,7 +90,7 @@ pub(crate) const ITEMALIGN_FLAGS: *mut u32 = (&raw const crate::options::retired
 pub(crate) const SESSION_FLAGS: *mut u32 =
     ((&raw const crate::options::retired::ssop_flags).cast_mut()).cast();
 /// `&spo_flags`
-pub(crate) const SPELL_FLAGS: *mut u32 = (&raw mut crate::options::retired::spo_flags).cast();
+pub(crate) const SPELL_FLAGS: *mut u32 = crate::options::retired::spo_flags.get().cast();
 /// `opt_bkc_values`
 pub(crate) const BACKUP_VALUES: *const *const u8 =
     (&raw const crate::options::retired::opt_bkc_values).cast();
@@ -143,14 +143,13 @@ pub(crate) const STARTUP: *const i32 =
 /// `&readonlymode`
 pub(crate) const READONLY_MODE: *mut bool = (&raw mut crate::options::retired::readonlymode).cast();
 /// `&p_mousescroll`
-pub(crate) const MOUSE_SCROLL: *mut *mut u8 =
-    (&raw mut crate::options::retired::p_mousescroll).cast();
+pub(crate) const MOUSE_SCROLL: *mut *mut u8 = crate::options::retired::p_mousescroll.get().cast();
 /// `&p_shada`
 pub(crate) const SHADA: *mut *mut u8 = (&raw mut crate::options::retired::p_shada).cast();
 /// `&p_lcs`
-pub(crate) const LISTCHARS: *mut *mut u8 = (&raw mut crate::options::retired::p_lcs).cast();
+pub(crate) const LISTCHARS: *mut *mut u8 = crate::options::retired::p_lcs.get().cast();
 /// `&p_fcs`
-pub(crate) const FILLCHARS: *mut *mut u8 = (&raw mut crate::options::retired::p_fcs).cast();
+pub(crate) const FILLCHARS: *mut *mut u8 = crate::options::retired::p_fcs.get().cast();
 /// `&p_mousescroll_vert`
 pub(crate) const MOUSE_VERTICAL: *mut i64 =
     ((&raw const crate::options::retired::p_mousescroll_vert).cast_mut()).cast();
@@ -211,7 +210,7 @@ pub(crate) const KEYWORD_PROGRAM: *mut *mut u8 = (&raw mut crate::options::retir
 /// `&p_bg`
 pub(crate) const BACKGROUND: *mut *mut u8 = (&raw mut crate::options::retired::p_bg).cast();
 /// `&p_fenc`
-pub(crate) const FILE_ENCODING: *mut *mut u8 = (&raw mut crate::options::retired::p_fenc).cast();
+pub(crate) const FILE_ENCODING: *mut *mut u8 = crate::options::retired::p_fenc.get().cast();
 /// `&p_enc`
 pub(crate) const ENCODING: *mut *mut u8 = (&raw mut crate::options::retired::p_enc).cast();
 /// `opt_bt_values`
@@ -245,7 +244,7 @@ pub(crate) const FORCED_LOCAL_OPTION_FIELDS: *const LocalOptionField =
     crate::options::retired::FORCED_LOCAL_OPTION_FIELDS.as_ptr();
 /// `&p_mle`
 pub(crate) const MODELINE_EXPRESSION: *const i32 =
-    ((&raw mut crate::options::retired::p_mle).cast_const()).cast();
+    crate::options::retired::p_mle.get().cast_const().cast();
 /// `&sandbox`
 pub(crate) const SANDBOX: *const i32 =
     ((&raw mut crate::options::retired::sandbox).cast_const()).cast();
@@ -268,7 +267,7 @@ pub(crate) const MIN_WIDTH: *const i64 =
 pub(crate) const MOUSE_OPTION: *mut *mut u8 =
     ((&raw const crate::options::retired::p_mouse).cast_mut()).cast();
 /// `&p_flp`
-pub(crate) const FORMATLIST_GLOBAL: *mut *mut u8 = (&raw mut crate::options::retired::p_flp).cast();
+pub(crate) const FORMATLIST_GLOBAL: *mut *mut u8 = crate::options::retired::p_flp.get().cast();
 /// `&reovim_option_syntax_recursion`
 pub(crate) const SYNTAX_RECURSION: *mut i32 =
     crate::options::retired::reovim_option_syntax_recursion.get();
@@ -295,8 +294,7 @@ pub(crate) const SCREEN_COLUMNS: *mut i64 = (&raw mut crate::options::retired::p
 pub(crate) const SCROLL_JUMP: *mut i64 =
     ((&raw const crate::options::retired::p_sj).cast_mut()).cast();
 /// `&p_udf`
-pub(crate) const UNDO_FILE: *const i32 =
-    ((&raw mut crate::options::retired::p_udf).cast_const()).cast();
+pub(crate) const UNDO_FILE: *const i32 = crate::options::retired::p_udf.get().cast_const().cast();
 /// `&updating_screen`
 pub(crate) const UPDATING_SCREEN: *const bool =
     (&raw const crate::options::retired::updating_screen).cast();
@@ -312,7 +310,7 @@ pub(crate) const TERMINAL_COLORS: *const i32 =
 /// `&p_deco`
 pub(crate) const DELETE_COMBINE: *mut i32 = (&raw mut crate::options::retired::p_deco).cast();
 /// `&p_bin`
-pub(crate) const BINARY_GLOBAL: *mut i32 = (&raw mut crate::options::retired::p_bin).cast();
+pub(crate) const BINARY_GLOBAL: *mut i32 = crate::options::retired::p_bin.get().cast();
 /// `reovim_paste_globals`
 pub(crate) const PASTE_GLOBALS: *const *mut i32 = crate::options::retired::PASTE_GLOBALS.0.as_ptr();
 /// `&silent_mode`
@@ -325,10 +323,10 @@ pub(crate) const OPTION_VERBOSE: *const i64 =
     ((&raw mut crate::options::retired::p_verbose).cast_const()).cast();
 /// `&p_cedit`
 pub(crate) const CMDLINE_EDIT_OPTION: *const *mut u8 =
-    ((&raw mut crate::options::retired::p_cedit).cast_const()).cast();
+    crate::options::retired::p_cedit.get().cast_const().cast();
 /// `&p_ep`
 pub(crate) const EQUAL_PROGRAM_GLOBAL: *const *mut u8 =
-    ((&raw mut crate::options::retired::p_ep).cast_const()).cast();
+    crate::options::retired::p_ep.get().cast_const().cast();
 /// `&p_ffu`
 pub(crate) const FIND_FUNCTION_GLOBAL: *const *mut u8 =
     ((&raw mut crate::options::retired::p_ffu).cast_const()).cast();
@@ -340,18 +338,18 @@ pub(crate) const OPTION_FOLD_FIELDS: *const OptionFoldField =
     crate::options::retired::OPTION_FOLD_FIELDS.as_ptr();
 /// `&p_ff`
 pub(crate) const FILEFORMAT_GLOBAL: *const *mut u8 =
-    ((&raw mut crate::options::retired::p_ff).cast_const()).cast();
+    crate::options::retired::p_ff.get().cast_const().cast();
 /// `&cmdmod.cmod_flags`
 pub(crate) const BUFFER_SWAP_FLAGS: *const i32 = (&raw mut crate::options::retired::cmdmod).cast();
 /// `&p_ts`
 pub(crate) const BUFFER_TABSTOP_GLOBAL: *const i64 =
-    ((&raw mut crate::options::retired::p_ts).cast_const()).cast();
+    crate::options::retired::p_ts.get().cast_const().cast();
 /// `&p_vts`
 pub(crate) const VARIABLE_TABSTOPS_GLOBAL: *const *mut u8 =
-    ((&raw mut crate::options::retired::p_vts).cast_const()).cast();
+    crate::options::retired::p_vts.get().cast_const().cast();
 /// `&p_ma`
 pub(crate) const MODIFIABLE_GLOBAL: *const i32 =
-    ((&raw mut crate::options::retired::p_ma).cast_const()).cast();
+    crate::options::retired::p_ma.get().cast_const().cast();
 /// `reovim_buffer_help_contexts`
 pub(crate) const BUFFER_HELP_CONTEXTS: *const usize =
     crate::options::retired::BUFFER_HELP_CONTEXTS.as_ptr();

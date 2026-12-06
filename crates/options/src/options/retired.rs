@@ -706,9 +706,9 @@ pub(crate) static PASTE_GLOBALS: SyncWrap<[*mut i32; 5]> = SyncWrap([
 /// `static const void *const reovim_option_completion_variables[]`: &p_syn, &p_ft, &p_keymap,
 /// &p_bdir, &p_dir, &p_path, &p_pp, &p_rtp, &p_cdpath, &p_vdir, &p_tags, &p_sps.
 static COMPLETION_VARIABLES: SyncWrap<[*const c_void; 12]> = SyncWrap([
-    (&raw mut p_syn).cast_const().cast(),
-    (&raw mut p_ft).cast_const().cast(),
-    (&raw mut p_keymap).cast_const().cast(),
+    p_syn.get().cast_const().cast(),
+    p_ft.get().cast_const().cast(),
+    p_keymap.get().cast_const().cast(),
     (&raw mut p_bdir).cast_const().cast(),
     (&raw mut p_dir).cast_const().cast(),
     (&raw const p_path).cast(),
@@ -1961,11 +1961,11 @@ impl OptionHost {
     }
     #[inline(always)]
     pub fn insert_mode_global(&self) -> *mut i64 {
-        (&raw mut p_iminsert).cast()
+        p_iminsert.get().cast()
     }
     #[inline(always)]
     pub fn search_mode_global(&self) -> *mut i64 {
-        (&raw mut p_imsearch).cast()
+        p_imsearch.get().cast()
     }
     #[inline(always)]
     pub fn io_buffer(&self) -> *mut u8 {
@@ -2010,11 +2010,11 @@ impl OptionHost {
     }
     #[inline(always)]
     pub fn wild_character(&self) -> *mut i64 {
-        (&raw mut p_wc).cast()
+        p_wc.get().cast()
     }
     #[inline(always)]
     pub fn wild_character_mapping(&self) -> *mut i64 {
-        (&raw mut p_wcm).cast()
+        p_wcm.get().cast()
     }
     #[inline(always)]
     pub fn winbar_global(&self) -> *mut *mut u8 {
@@ -2046,7 +2046,7 @@ impl OptionHost {
     }
     #[inline(always)]
     pub fn wildoption_flags(&self) -> *const u32 {
-        ((&raw mut wop_flags).cast_const()).cast()
+        wop_flags.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn fuzzy_blocked_contexts(&self) -> *const i32 {
@@ -2086,7 +2086,7 @@ impl OptionHost {
     }
     #[inline(always)]
     pub fn cmdline_window_level(&self) -> *const i32 {
-        ((&raw mut cmdwin_level).cast_const()).cast()
+        cmdwin_level.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn text_lock(&self) -> *const i32 {
@@ -2159,7 +2159,7 @@ impl OptionHost {
     }
     #[inline(always)]
     pub fn wildmenu_enabled(&self) -> *const i32 {
-        ((&raw mut p_wmnu).cast_const()).cast()
+        p_wmnu.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn wild_ignore_case(&self) -> *const i32 {
@@ -2175,11 +2175,11 @@ impl OptionHost {
     }
     #[inline(always)]
     pub fn wildmenu_saved_status(&self) -> *mut i32 {
-        (&raw mut save_p_ls).cast()
+        save_p_ls.get().cast()
     }
     #[inline(always)]
     pub fn wildmenu_saved_height(&self) -> *const i32 {
-        ((&raw mut save_p_wmh).cast_const()).cast()
+        save_p_wmh.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn star_literal_contexts(&self) -> *const i32 {
@@ -2224,11 +2224,11 @@ impl OptionHost {
     }
     #[inline(always)]
     pub fn cmdline_wildmode(&self) -> *const *mut u8 {
-        ((&raw mut p_wim).cast_const()).cast()
+        p_wim.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn cmdline_wildmode_flags(&self) -> *mut u8 {
-        (&raw mut wim_flags).cast()
+        wim_flags.get().cast()
     }
     #[inline(always)]
     pub fn cmdline_wildmode_values(&self) -> *const u8 {
@@ -2248,7 +2248,7 @@ impl OptionHost {
     }
     #[inline(always)]
     pub fn search_incremental(&self) -> *const i32 {
-        ((&raw mut p_is).cast_const()).cast()
+        p_is.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn search_match_lines(&self) -> *const i32 {

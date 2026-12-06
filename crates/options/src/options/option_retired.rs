@@ -225,7 +225,7 @@ pub unsafe extern "C" fn c_reovim_paste_strings(saved: i32) -> *mut *mut u8 {
     if saved != 0 {
         P_VSTS_NOPASTE.get()
     } else {
-        (&raw mut p_vsts).cast()
+        p_vsts.get().cast()
     }
 }
 
@@ -287,119 +287,119 @@ pub unsafe extern "C" fn c_reovim_buffer_option_callback(kind: i32, buffer: *mut
 }
 
 static OPERATIONS: [BufferOptionOperation; 147] = [
-    op(0, 0, 10108, 4, (&raw const p_ai).cast(), 0), // offsetof(buf_T,b_p_ai)
+    op(0, 0, 10108, 4, p_ai.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_ai)
     op(2, 9, 7920, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptAutoindent]) kOptAutoindent
     op(0, 0, 10112, 4, P_AI_NOPASTE.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_ai_nopaste)
-    op(0, 0, 10624, 8, (&raw const p_sw).cast(), 0), // offsetof(buf_T,b_p_sw)
+    op(0, 0, 10624, 8, p_sw.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_sw)
     op(2, 266, 9552, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptShiftwidth]) kOptShiftwidth
-    op(0, 0, 10632, 8, (&raw const p_scbk).cast(), 0), // offsetof(buf_T,b_p_scbk)
+    op(0, 0, 10632, 8, p_scbk.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_scbk)
     op(2, 244, 9528, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptScrollback]) kOptScrollback
-    op(0, 0, 10704, 8, (&raw const p_tw).cast(), 0), // offsetof(buf_T,b_p_tw)
+    op(0, 0, 10704, 8, p_tw.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_tw)
     op(2, 318, 9912, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptTextwidth]) kOptTextwidth
     op(0, 0, 10720, 8, P_TW_NOPASTE.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_tw_nopaste)
     op(0, 0, 10712, 8, P_TW_NOBIN.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_tw_nobin)
-    op(0, 0, 10728, 8, (&raw const p_wm).cast(), 0), // offsetof(buf_T,b_p_wm)
+    op(0, 0, 10728, 8, p_wm.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_wm)
     op(2, 368, 10080, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptWrapmargin]) kOptWrapmargin
     op(0, 0, 10744, 8, P_WM_NOPASTE.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_wm_nopaste)
     op(0, 0, 10736, 8, P_WM_NOBIN.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_wm_nobin)
-    op(0, 0, 10136, 4, (&raw const p_bin).cast(), 0), // offsetof(buf_T,b_p_bin)
+    op(0, 0, 10136, 4, p_bin.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_bin)
     op(2, 21, 7992, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptBinary]) kOptBinary
-    op(0, 0, 10140, 4, (&raw const p_bomb).cast(), 0), // offsetof(buf_T,b_p_bomb)
+    op(0, 0, 10140, 4, p_bomb.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_bomb)
     op(2, 22, 8016, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptBomb]) kOptBomb
-    op(0, 0, 10388, 4, (&raw const p_et).cast(), 0), // offsetof(buf_T,b_p_et)
+    op(0, 0, 10388, 4, p_et.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_et)
     op(2, 90, 8616, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptExpandtab]) kOptExpandtab
-    op(0, 0, 10384, 4, (&raw const p_fixeol).cast(), 0), // offsetof(buf_T,b_p_fixeol)
+    op(0, 0, 10384, 4, p_fixeol.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_fixeol)
     op(2, 100, 8736, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptFixendofline]) kOptFixendofline
     op(0, 0, 10392, 4, P_ET_NOBIN.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_et_nobin)
     op(0, 0, 10396, 4, P_ET_NOPASTE.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_et_nopaste)
-    op(0, 0, 10576, 4, (&raw const p_ml).cast(), 0), // offsetof(buf_T,b_p_ml)
+    op(0, 0, 10576, 4, p_ml.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_ml)
     op(2, 191, 9312, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptModeline]) kOptModeline
     op(0, 0, 10580, 4, P_ML_NOBIN.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_ml_nobin)
     op(0, 0, 10440, 4, (&raw const p_inf).cast(), 0), // offsetof(buf_T,b_p_inf)
     op(2, 150, 9072, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptInfercase]) kOptInfercase
-    op(6, 297, 10672, 4, (&raw const p_swf).cast(), 0), // offsetof(buf_T,b_p_swf) kOptSwapfile
-    op(1, 0, 10256, 8, (&raw const p_cpt).cast(), 0), // offsetof(buf_T,b_p_cpt)
+    op(6, 297, 10672, 4, p_swf.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_swf) kOptSwapfile
+    op(1, 0, 10256, 8, p_cpt.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_cpt)
     op(2, 51, 8328, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptComplete]) kOptComplete
     op(5, 0, 0, 0, ptr::null(), 0),      // 0
-    op(1, 0, 10280, 8, (&raw const p_cfu).cast(), 0), // offsetof(buf_T,b_p_cfu)
+    op(1, 0, 10280, 8, p_cfu.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_cfu)
     op(2, 52, 8352, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptCompletefunc]) kOptCompletefunc
     op(5, 0, 0, 0, ptr::null(), 1),      // 0 1
-    op(1, 0, 10304, 8, (&raw const p_ofu).cast(), 0), // offsetof(buf_T,b_p_ofu)
+    op(1, 0, 10304, 8, p_ofu.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_ofu)
     op(2, 208, 9408, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptOmnifunc]) kOptOmnifunc
     op(5, 0, 0, 0, ptr::null(), 2),       // 0 2
     op(1, 0, 10328, 8, (&raw const p_tfu).cast(), 0), // offsetof(buf_T,b_p_tfu)
     op(2, 307, 9864, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptTagfunc]) kOptTagfunc
     op(5, 0, 0, 0, ptr::null(), 3),       // 0 3
-    op(0, 0, 10648, 8, (&raw const p_sts).cast(), 0), // offsetof(buf_T,b_p_sts)
+    op(0, 0, 10648, 8, p_sts.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_sts)
     op(2, 282, 9600, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptSofttabstop]) kOptSofttabstop
     op(0, 0, 10656, 8, P_STS_NOPASTE.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_sts_nopaste)
-    op(1, 0, 10752, 8, (&raw const p_vsts).cast(), 0),              // offsetof(buf_T,b_p_vsts)
+    op(1, 0, 10752, 8, p_vsts.get().cast_const().cast(), 0),              // offsetof(buf_T,b_p_vsts)
     op(2, 337, 10032, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptVarsofttabstop]) kOptVarsofttabstop
-    op(7, 0, 10760, 8, (&raw const p_vsts).cast(), 0), // offsetof(buf_T,b_p_vsts_array)
+    op(7, 0, 10760, 8, p_vsts.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_vsts_array)
     op(8, 0, 10768, 8, P_VSTS_NOPASTE.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_vsts_nopaste)
-    op(1, 0, 10224, 8, (&raw const p_com).cast(), 0),                // offsetof(buf_T,b_p_com)
+    op(1, 0, 10224, 8, p_com.get().cast_const().cast(), 0),                // offsetof(buf_T,b_p_com)
     op(2, 48, 8280, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptComments]) kOptComments
-    op(1, 0, 10232, 8, (&raw const p_cms).cast(), 0), // offsetof(buf_T,b_p_cms)
+    op(1, 0, 10232, 8, p_cms.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_cms)
     op(2, 49, 8304, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptCommentstring]) kOptCommentstring
-    op(1, 0, 10424, 8, (&raw const p_fo).cast(), 0), // offsetof(buf_T,b_p_fo)
+    op(1, 0, 10424, 8, p_fo.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_fo)
     op(2, 116, 8808, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptFormatoptions]) kOptFormatoptions
-    op(1, 0, 10432, 8, (&raw const p_flp).cast(), 0), // offsetof(buf_T,b_p_flp)
+    op(1, 0, 10432, 8, p_flp.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_flp)
     op(2, 115, 8784, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptFormatlistpat]) kOptFormatlistpat
-    op(1, 0, 10592, 8, (&raw const p_nf).cast(), 0), // offsetof(buf_T,b_p_nf)
+    op(1, 0, 10592, 8, p_nf.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_nf)
     op(2, 205, 9384, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptNrformats]) kOptNrformats
-    op(1, 0, 10568, 8, (&raw const p_mps).cast(), 0), // offsetof(buf_T,b_p_mps)
+    op(1, 0, 10568, 8, p_mps.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_mps)
     op(2, 181, 9288, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptMatchpairs]) kOptMatchpairs
-    op(0, 0, 10640, 4, (&raw const p_si).cast(), 0), // offsetof(buf_T,b_p_si)
+    op(0, 0, 10640, 4, p_si.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_si)
     op(2, 279, 9576, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptSmartindent]) kOptSmartindent
     op(4, 0, 10176, 8, ptr::null(), 0),   // offsetof(buf_T,b_p_channel)
-    op(0, 0, 10132, 4, (&raw const p_ci).cast(), 0), // offsetof(buf_T,b_p_ci)
+    op(0, 0, 10132, 4, p_ci.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_ci)
     op(2, 60, 8424, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptCopyindent]) kOptCopyindent
-    op(0, 0, 10184, 4, (&raw const p_cin).cast(), 0), // offsetof(buf_T,b_p_cin)
+    op(0, 0, 10184, 4, p_cin.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_cin)
     op(2, 38, 8160, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptCindent]) kOptCindent
-    op(1, 0, 10200, 8, (&raw const p_cink).cast(), 0), // offsetof(buf_T,b_p_cink)
+    op(1, 0, 10200, 8, p_cink.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_cink)
     op(2, 39, 8184, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptCinkeys]) kOptCinkeys
-    op(1, 0, 10192, 8, (&raw const p_cino).cast(), 0), // offsetof(buf_T,b_p_cino)
+    op(1, 0, 10192, 8, p_cino.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_cino)
     op(2, 40, 8208, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptCinoptions]) kOptCinoptions
-    op(1, 0, 10216, 8, (&raw const p_cinsd).cast(), 0), // offsetof(buf_T,b_p_cinsd)
+    op(1, 0, 10216, 8, p_cinsd.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_cinsd)
     op(2, 41, 8232, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptCinscopedecls]) kOptCinscopedecls
-    op(1, 0, 10552, 8, (&raw const p_lop).cast(), 0), // offsetof(buf_T,b_p_lop)
+    op(1, 0, 10552, 8, p_lop.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_lop)
     op(2, 172, 9192, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptLispoptions]) kOptLispoptions
     op(3, 0, 10416, 8, ptr::null(), 0),   // offsetof(buf_T,b_p_ft)
-    op(0, 0, 10600, 4, (&raw const p_pi).cast(), 0), // offsetof(buf_T,b_p_pi)
+    op(0, 0, 10600, 4, p_pi.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_pi)
     op(2, 218, 9456, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptPreserveindent]) kOptPreserveindent
-    op(1, 0, 10208, 8, (&raw const p_cinw).cast(), 0), // offsetof(buf_T,b_p_cinw)
+    op(1, 0, 10208, 8, p_cinw.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_cinw)
     op(2, 42, 8256, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptCinwords]) kOptCinwords
-    op(0, 0, 10544, 4, (&raw const p_lisp).cast(), 0), // offsetof(buf_T,b_p_lisp)
+    op(0, 0, 10544, 4, p_lisp.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_lisp)
     op(2, 171, 9168, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptLisp]) kOptLisp
     op(3, 0, 10688, 8, ptr::null(), 0),  // offsetof(buf_T,b_p_syn)
-    op(0, 0, 10680, 8, (&raw const p_smc).cast(), 0), // offsetof(buf_T,b_p_smc)
+    op(0, 0, 10680, 8, p_smc.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_smc)
     op(2, 299, 9768, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptSynmaxcol]) kOptSynmaxcol
     op(3, 0, 12424, 8, ptr::null(), 0),   // offsetof(buf_T,b_s.b_syn_isk)
-    op(1, 0, 12344, 8, (&raw const p_spc).cast(), 0), // offsetof(buf_T,b_s.b_p_spc)
+    op(1, 0, 12344, 8, p_spc.get().cast_const().cast(), 0), // offsetof(buf_T,b_s.b_p_spc)
     op(2, 284, 9624, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptSpellcapcheck]) kOptSpellcapcheck
     op(5, 0, 0, 0, ptr::null(), 4),       // 0 4
-    op(1, 0, 12360, 8, (&raw const p_spf).cast(), 0), // offsetof(buf_T,b_s.b_p_spf)
+    op(1, 0, 12360, 8, p_spf.get().cast_const().cast(), 0), // offsetof(buf_T,b_s.b_p_spf)
     op(2, 285, 9648, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptSpellfile]) kOptSpellfile
-    op(1, 0, 12368, 8, (&raw const p_spl).cast(), 0), // offsetof(buf_T,b_s.b_p_spl)
+    op(1, 0, 12368, 8, p_spl.get().cast_const().cast(), 0), // offsetof(buf_T,b_s.b_p_spl)
     op(2, 286, 9672, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptSpelllang]) kOptSpelllang
-    op(1, 0, 12376, 8, (&raw const p_spo).cast(), 0), // offsetof(buf_T,b_s.b_p_spo)
+    op(1, 0, 12376, 8, p_spo.get().cast_const().cast(), 0), // offsetof(buf_T,b_s.b_p_spo)
     op(2, 287, 9696, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptSpelloptions]) kOptSpelloptions
-    op(0, 0, 12384, 4, (&raw const spo_flags).cast(), 0), // offsetof(buf_T,b_s.b_p_spo_flags)
-    op(1, 0, 10488, 8, (&raw const p_inde).cast(), 0), // offsetof(buf_T,b_p_inde)
+    op(0, 0, 12384, 4, spo_flags.get().cast_const().cast(), 0), // offsetof(buf_T,b_s.b_p_spo_flags)
+    op(1, 0, 10488, 8, p_inde.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_inde)
     op(2, 148, 9024, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptIndentexpr]) kOptIndentexpr
-    op(1, 0, 10504, 8, (&raw const p_indk).cast(), 0), // offsetof(buf_T,b_p_indk)
+    op(1, 0, 10504, 8, p_indk.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_indk)
     op(2, 149, 9048, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptIndentkeys]) kOptIndentkeys
     op(3, 0, 10512, 8, ptr::null(), 0),   // offsetof(buf_T,b_p_fp)
-    op(1, 0, 10520, 8, (&raw const p_fex).cast(), 0), // offsetof(buf_T,b_p_fex)
+    op(1, 0, 10520, 8, p_fex.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_fex)
     op(2, 114, 8760, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptFormatexpr]) kOptFormatexpr
-    op(1, 0, 10664, 8, (&raw const p_sua).cast(), 0), // offsetof(buf_T,b_p_sua)
+    op(1, 0, 10664, 8, p_sua.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_sua)
     op(2, 296, 9720, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptSuffixesadd]) kOptSuffixesadd
-    op(1, 0, 10792, 8, (&raw const p_keymap).cast(), 0), // offsetof(buf_T,b_p_keymap)
+    op(1, 0, 10792, 8, p_keymap.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_keymap)
     op(2, 158, 9120, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptKeymap]) kOptKeymap
     op(9, 0, 7856, 2, ptr::null(), 1),    // offsetof(buf_T,b_kmap_state) KEYMAP_INIT
-    op(0, 0, 7840, 8, (&raw const p_iminsert).cast(), 0), // offsetof(buf_T,b_p_iminsert)
+    op(0, 0, 7840, 8, p_iminsert.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_iminsert)
     op(2, 142, 8928, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptIminsert]) kOptIminsert
-    op(0, 0, 7848, 8, (&raw const p_imsearch).cast(), 0), // offsetof(buf_T,b_p_imsearch)
+    op(0, 0, 7848, 8, p_imsearch.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_imsearch)
     op(2, 143, 8952, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptImsearch]) kOptImsearch
     op(4, 0, 10104, 4, ptr::null(), -1),  // offsetof(buf_T,b_p_ac) -1
     op(4, 0, 10848, 4, ptr::null(), -1),  // offsetof(buf_T,b_p_ar) -1
@@ -420,7 +420,7 @@ static OPERATIONS: [BufferOptionOperation; 147] = [
     op(4, 0, 10872, 4, ptr::null(), 0),   // offsetof(buf_T,b_tc_flags)
     op(3, 0, 10456, 8, ptr::null(), 0),   // offsetof(buf_T,b_p_def)
     op(3, 0, 10464, 8, ptr::null(), 0),   // offsetof(buf_T,b_p_inc)
-    op(1, 0, 10472, 8, (&raw const p_inex).cast(), 0), // offsetof(buf_T,b_p_inex)
+    op(1, 0, 10472, 8, p_inex.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_inex)
     op(2, 146, 9000, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptIncludeexpr]) kOptIncludeexpr
     op(3, 0, 10240, 8, ptr::null(), 0),   // offsetof(buf_T,b_p_cot)
     op(4, 0, 10248, 4, ptr::null(), 0),   // offsetof(buf_T,b_cot_flags)
@@ -428,9 +428,9 @@ static OPERATIONS: [BufferOptionOperation; 147] = [
     op(3, 0, 10888, 8, ptr::null(), 0),   // offsetof(buf_T,b_p_dia)
     op(3, 0, 10896, 8, ptr::null(), 0),   // offsetof(buf_T,b_p_tsr)
     op(3, 0, 10904, 8, ptr::null(), 0),   // offsetof(buf_T,b_p_tsrfu)
-    op(1, 0, 10608, 8, (&raw const p_qe).cast(), 0), // offsetof(buf_T,b_p_qe)
+    op(1, 0, 10608, 8, p_qe.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_qe)
     op(2, 229, 9480, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptQuoteescape]) kOptQuoteescape
-    op(0, 0, 10936, 4, (&raw const p_udf).cast(), 0), // offsetof(buf_T,b_p_udf)
+    op(0, 0, 10936, 4, p_udf.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_udf)
     op(2, 332, 9984, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptUndofile]) kOptUndofile
     op(3, 0, 10944, 8, ptr::null(), 0),   // offsetof(buf_T,b_p_lw)
     op(3, 0, 10560, 8, ptr::null(), 0),   // offsetof(buf_T,b_p_menc)
@@ -440,28 +440,28 @@ static BINARY_FIELDS: [DependentOptionField; 4] = [
         10704,
         10712,
         8,
-        (&raw mut p_tw).cast(),
+        p_tw.get().cast(),
         P_TW_NOBIN.get().cast(),
     ), // b_p_tw, b_p_tw_nobin
     dep(
         10728,
         10736,
         8,
-        (&raw mut p_wm).cast(),
+        p_wm.get().cast(),
         P_WM_NOBIN.get().cast(),
     ), // b_p_wm, b_p_wm_nobin
     dep(
         10576,
         10580,
         4,
-        (&raw mut p_ml).cast(),
+        p_ml.get().cast(),
         P_ML_NOBIN.get().cast(),
     ), // b_p_ml, b_p_ml_nobin
     dep(
         10388,
         10392,
         4,
-        (&raw mut p_et).cast(),
+        p_et.get().cast(),
         P_ET_NOBIN.get().cast(),
     ), // b_p_et, b_p_et_nobin
 ];
@@ -470,35 +470,35 @@ static PASTE_FIELDS: [DependentOptionField; 5] = [
         10704,
         10720,
         8,
-        (&raw mut p_tw).cast(),
+        p_tw.get().cast(),
         P_TW_NOPASTE.get().cast(),
     ), // b_p_tw, b_p_tw_nopaste
     dep(
         10728,
         10744,
         8,
-        (&raw mut p_wm).cast(),
+        p_wm.get().cast(),
         P_WM_NOPASTE.get().cast(),
     ), // b_p_wm, b_p_wm_nopaste
     dep(
         10648,
         10656,
         8,
-        (&raw mut p_sts).cast(),
+        p_sts.get().cast(),
         P_STS_NOPASTE.get().cast(),
     ), // b_p_sts, b_p_sts_nopaste
     dep(
         10108,
         10112,
         4,
-        (&raw mut p_ai).cast(),
+        p_ai.get().cast(),
         P_AI_NOPASTE.get().cast(),
     ), // b_p_ai, b_p_ai_nopaste
     dep(
         10388,
         10396,
         4,
-        (&raw mut p_et).cast(),
+        p_et.get().cast(),
         P_ET_NOPASTE.get().cast(),
     ), // b_p_et, b_p_et_nopaste
 ];

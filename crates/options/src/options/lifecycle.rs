@@ -61,8 +61,8 @@ lifecycle_safe!(reovim_is_option_hidden,(index:i32)->bool,h,{
 lifecycle!(reovim_get_option_varp_scope_from,(index:i32,flags:i32,buffer:*mut c_void,window:*mut c_void)->*mut c_void,h,{reovim_get_varp_scope_from(reovim_get_option(index),flags,buffer,window,h)});
 lifecycle!(reovim_get_varp,(option:*mut c_void)->*mut c_void,h,{let w=&*h.windows();reovim_get_varp_from(option,*w.current_buf(),*w.current_win(),h)});
 lifecycle!(reovim_get_varp_scope,(option:*mut c_void,flags:i32)->*mut c_void,h,{let w=&*h.windows();reovim_get_varp_scope_from(option,flags,*w.current_buf(),*w.current_win(),h)});
-lifecycle!(reovim_get_bkc_flags,(buffer:*mut c_void)->u32,h,{let value=BufferRef::from_raw_unchecked(buffer).read(buf::BACKUP_FLAGS);if value!=0 {value} else {*(&raw const crate::startup::globals_retired::bkc_flags).cast::<u32>()}});
-lifecycle!(reovim_get_ve_flags,(window:*mut c_void)->u32,h,{let value=WindowRef::from_raw_unchecked(window).read(win::VIRTUAL_FLAGS);(if value!=0 {value} else {*(&raw const crate::startup::globals_retired::ve_flags).cast::<u32>()}) & !VIRTUAL_MASK});
+lifecycle!(reovim_get_bkc_flags,(buffer:*mut c_void)->u32,h,{let value=BufferRef::from_raw_unchecked(buffer).read(buf::BACKUP_FLAGS);if value!=0 {value} else {*crate::startup::globals_retired::bkc_flags.get().cast_const().cast::<u32>()}});
+lifecycle!(reovim_get_ve_flags,(window:*mut c_void)->u32,h,{let value=WindowRef::from_raw_unchecked(window).read(win::VIRTUAL_FLAGS);(if value!=0 {value} else {*crate::startup::globals_retired::ve_flags.get().cast_const().cast::<u32>()}) & !VIRTUAL_MASK});
 lifecycle!(reovim_get_sidescrolloff_value,(window:*mut c_void)->i64,h,{let _=h;let value=WindowRef::from_raw_unchecked(window).read(win::SIDE_SCROLL);if value<0 {*(&raw const crate::startup::globals_retired::p_siso).cast::<i64>()} else {value}});
 lifecycle!(reovim_check_redraw,(flags:u32)->(),h,{let w=&*h.windows();reovim_check_redraw_for(*w.current_buf(),*w.current_win(),flags,h)});
 lifecycle_safe!(reovim_redraw_titles,()->(),h,{*super::NEED_TITLE=true;*h.tabline_redraw()=true});
@@ -85,8 +85,8 @@ pub unsafe extern "C" fn reovim_did_set_eof_eol_fixeol_bomb(_args: *mut OptionSe
 }
 lifecycle!(reovim_did_set_autochdir,(args:*mut OptionSet)->*const u8,h,{let _=(args,h);crate::upcalls_l2_storage::reovim_upcall_l2s_do_autochdir();ptr::null()});
 lifecycle!(reovim_did_set_hlsearch,(args:*mut OptionSet)->*const u8,h,{let _=(args,h);crate::upcalls_l4_eval::reovim_upcall_l4e_set_no_hlsearch(false);ptr::null()});
-lifecycle!(reovim_did_set_langremap,(args:*mut OptionSet)->*const u8,h,{let _=(args,h);*(&raw mut crate::startup::globals_retired::p_lnr).cast::<i32>()=i32::from(*(&raw mut crate::startup::globals_retired::p_lrm).cast::<i32>()==0);ptr::null()});
-lifecycle!(reovim_did_set_langnoremap,(args:*mut OptionSet)->*const u8,h,{let _=(args,h);*(&raw mut crate::startup::globals_retired::p_lrm).cast::<i32>()=i32::from(*(&raw mut crate::startup::globals_retired::p_lnr).cast::<i32>()==0);ptr::null()});
+lifecycle!(reovim_did_set_langremap,(args:*mut OptionSet)->*const u8,h,{let _=(args,h);*crate::startup::globals_retired::p_lnr.get().cast::<i32>()=i32::from(*(&raw mut crate::startup::globals_retired::p_lrm).cast::<i32>()==0);ptr::null()});
+lifecycle!(reovim_did_set_langnoremap,(args:*mut OptionSet)->*const u8,h,{let _=(args,h);*(&raw mut crate::startup::globals_retired::p_lrm).cast::<i32>()=i32::from(*crate::startup::globals_retired::p_lnr.get().cast::<i32>()==0);ptr::null()});
 lifecycle!(reovim_did_set_foldlevel,(args:*mut OptionSet)->*const u8,h,{let _=args;crate::upcalls_l2::reovim_upcall_l2_fold_new_level();ptr::null()});
 lifecycle!(reovim_did_set_foldminlines,(args:*mut OptionSet)->*const u8,h,{crate::upcalls_l2::reovim_upcall_l2_fold_update_all((*args).window);ptr::null()});
 lifecycle!(reovim_did_set_lisp,(args:*mut OptionSet)->*const u8,h,{crate::upcalls_l4_eval::reovim_upcall_l4e_t_buf_init_chartab((*args).buffer,false);ptr::null()});
