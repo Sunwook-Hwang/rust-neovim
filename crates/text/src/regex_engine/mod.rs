@@ -5051,8 +5051,10 @@ static NFA_TIME_LIMIT: SyncCell<*mut u64> = SyncCell::new(ptr::null_mut());
 static NFA_TIMED_OUT: SyncCell<*mut i32> = SyncCell::new(ptr::null_mut());
 static REOVIM_BREAKCHECK_COUNT: SyncCell<i32> = SyncCell::new(0);
 static NFA_ENDP: SyncCell<*mut SaveExpr> = SyncCell::new(ptr::null_mut());
-// SAFETY: All-zero representation is valid for repr(C) Subs scratch buffer.
-static REOVIM_ADDSTATE_TEMP: SyncCell<Subs> = SyncCell::new(unsafe { core::mem::zeroed() });
+static REOVIM_ADDSTATE_TEMP: SyncCell<Subs> = SyncCell::new(
+    // SAFETY: All-zero representation is valid for `#[repr(C)]` `Subs` scratch buffer.
+    unsafe { core::mem::zeroed() },
+);
 static REOVIM_ADDSTATE_DEPTH: SyncCell<i32> = SyncCell::new(0);
 static RE_EXTMATCH_IN: SyncCell<*mut ExtMatch> = SyncCell::new(ptr::null_mut());
 static RE_EXTMATCH_OUT: SyncCell<*mut ExtMatch> = SyncCell::new(ptr::null_mut());

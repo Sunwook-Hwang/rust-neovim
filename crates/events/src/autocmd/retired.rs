@@ -157,11 +157,15 @@ pub(crate) static autocmd_include_groups: SyncCell<bool> = SyncCell::new(false);
 /// `static bool termresponse_changed = false;`
 pub(crate) static termresponse_changed: SyncCell<bool> = SyncCell::new(false);
 /// `static Map(String, int) map_augroup_name_to_id = MAP_INIT;`
-pub(crate) static map_augroup_name_to_id: SyncCell<Map> =
-    SyncCell::new(unsafe { core::mem::zeroed() });
+pub(crate) static map_augroup_name_to_id: SyncCell<Map> = SyncCell::new(
+    // SAFETY: `Map` is a `#[repr(C)]` POD C struct whose `MAP_INIT` state is all-zero.
+    unsafe { core::mem::zeroed() },
+);
 /// `static Map(int, String) map_augroup_id_to_name = MAP_INIT;`
-pub(crate) static map_augroup_id_to_name: SyncCell<Map> =
-    SyncCell::new(unsafe { core::mem::zeroed() });
+pub(crate) static map_augroup_id_to_name: SyncCell<Map> = SyncCell::new(
+    // SAFETY: `Map` is a `#[repr(C)]` POD C struct whose `MAP_INIT` state is all-zero.
+    unsafe { core::mem::zeroed() },
+);
 /// `static int reovim_autocmd_nesting;`
 pub(crate) static reovim_autocmd_nesting: SyncCell<i32> = SyncCell::new(0);
 /// `static bool reovim_autocmd_shell_busy;`
