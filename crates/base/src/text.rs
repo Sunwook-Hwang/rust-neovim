@@ -59,6 +59,9 @@ pub unsafe extern "C" fn entry_skipwhite(p: *const u8) -> *mut u8 {
 /// Same terminated/bounded input contract as the C entry point.
 #[inline(always)]
 pub unsafe fn entry_skipwhite_len(p: *const u8, n: usize) -> *mut u8 {
+    if n == 0 {
+        return p.cast_mut();
+    }
     // SAFETY: caller guarantees `n` readable bytes at `p`.
     unsafe {
         let bytes = core::slice::from_raw_parts(p, n);

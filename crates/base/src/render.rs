@@ -118,9 +118,10 @@ pub fn store_first_slice(bytes: &[u8], first: bool, mut store: impl FnMut(&[u8])
         store(bytes)
     } else {
         let mut buf = [0u8; 32];
+        let n = bytes.len().min(buf.len() - 1);
         buf[0] = b' ';
-        buf[1..1 + bytes.len()].copy_from_slice(bytes);
-        store(&buf[..bytes.len() + offset])
+        buf[1..1 + n].copy_from_slice(&bytes[..n]);
+        store(&buf[..n + offset])
     }
 }
 

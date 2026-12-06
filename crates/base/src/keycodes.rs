@@ -405,6 +405,108 @@ pub unsafe fn reovim_get_special_key_name(c: i32, mods: i32) -> *mut u8 {
     out
 }
 
+/// Safe slice implementation of `find_special_key`.
+/// Returns `Some((key_code, mods, consumed_bytes, did_simplify))` on a valid `<...>` sequence.
+pub fn find_special_key_slice(
+    bytes: &[u8],
+    flags: i32,
+    mut cluster_len: impl FnMut(&[u8], bool) -> usize,
+    mut parse_num: impl FnMut(&[u8]) -> Option<(usize, u64)>,
+    mut on_invalid_arg: impl FnMut(),
+) -> Option<(i32, i32, usize, bool)> {
+    let len = bytes.len();
+    if len == 0 || bytes[0] != b'<' {
+        return None;
+    }
+    let end = len - 1;
+    let src_off = usize::from(len > 1 && bytes[1] == b'*');
+    let in_string = flags & 4 != 0;
+    let mut dash = src_off;
+    let mut p = src_off + 1;
+    while p <= end && (bytes[p] == b'-' || ident(bytes[p])) {
+        if bytes[p] == b'-' {
+            dash = p;
+            if p < end {
+                let n = cluster_len(&bytes[p + 1..], true);
+                if end - p > n && !(in_string && bytes[p + 1] == b'"') && bytes[p + n + 1] == b'>' {
+                    p += n;
+                } else if end - p > 2
+                    && in_string
+                    && bytes[p + 1] == b'\\'
+                    && bytes[p + 2] == b'"'
+                    && bytes[p + 3] == b'>'
+                {
+                    p += 2;
+                }
+            }
+        }
+        if end - p > 3 && bytes[p] == b't' && bytes[p + 1] == b'_' {
+            p += 3;
+        } else if end - p > 4 && ascii_prefix_slice(&bytes[p..], b"char-") {
+            let Some((n, _)) = parse_num(&bytes[p + 5..]) else {
+                on_invalid_arg();
+                return None;
+            };
+            p += n + 5;
+            break;
+        }
+        p += 1;
+    }
+    if p > end || bytes[p] != b'>' {
+        return None;
+    }
+    let after = p + 1;
+    let mut mods = if dash > src_off {
+        parse_mod_prefix(&bytes[src_off + 1..dash])?
+    } else {
+        0
+    };
+    let mut c;
+    if dash + 6 <= len
+        && ascii_prefix_slice(&bytes[dash + 1..], b"char-")
+        && bytes.get(dash + 6).is_some_and(u8::is_ascii_digit)
+    {
+        let Some((_, n)) = parse_num(&bytes[dash + 6..]) else {
+            on_invalid_arg();
+            return None;
+        };
+        c = n as i32;
+    } else {
+        let (off, n) =
+            if in_string && dash + 2 < len && bytes[dash + 1] == b'\\' && bytes[dash + 2] == b'"' {
+                (2usize, 2usize)
+            } else {
+                (1usize, cluster_len(&bytes[dash + 1..], false))
+            };
+        if mods != 0 && dash + n + 1 < len && bytes[dash + n + 1] == b'>' {
+            c = utf8::decode_with_length_slice(&bytes[dash + off..]).1;
+        } else {
+            c = get_special_key_code_slice(&bytes[dash + off..]);
+            if flags & 2 == 0 {
+                c = handle_x_keys(c);
+            }
+        }
+    }
+    if c == 0 {
+        return None;
+    }
+    c = simplify_key_safe(c, &mut mods);
+    if flags & 1 == 0 {
+        if c == key(2) {
+            c = 8;
+        } else if c == key(3) || c == key(4) {
+            c = 127;
+        }
+    }
+    let mut did_simplify = false;
+    if c >= 0 {
+        let (new_c, simplified) = extract_modifiers_safe(c, &mut mods, flags & 8 != 0);
+        c = new_c;
+        did_simplify = simplified;
+    }
+    Some((c, mods, after, did_simplify))
+}
+
 /// # Safety
 /// `*srcp` is readable for `len` bytes; `srcp`, `modp` are writable; `did` is null or writable.
 pub unsafe fn reovim_find_special_key(
@@ -416,111 +518,41 @@ pub unsafe fn reovim_find_special_key(
 ) -> i32 {
     // SAFETY: `*srcp` is readable for `len` bytes; output pointers obey the pinned C contract.
     unsafe {
-        if len == 0 || **srcp != b'<' {
+        if len == 0 {
             return 0;
         }
         let base = *srcp;
         let bytes = core::slice::from_raw_parts(base, len);
-        let end = len - 1;
-        let src_off = usize::from(len > 1 && bytes[1] == b'*');
-        let in_string = flags & 4 != 0;
-        let mut dash = src_off;
-        let mut p = src_off + 1;
-        while p <= end && (bytes[p] == b'-' || ident(bytes[p])) {
-            if bytes[p] == b'-' {
-                dash = p;
-                if p < end {
-                    let n = grapheme::reovim_utfc_ptr2len_len(
-                        base.add(p + 1),
-                        (end - p) as i32 + 1,
+        let Some((c, mods, after, simplified)) = find_special_key_slice(
+            bytes,
+            flags,
+            |tail, bounded| {
+                if bounded {
+                    grapheme::reovim_utfc_ptr2len_len(
+                        tail.as_ptr(),
+                        tail.len() as i32,
                         retired::host::compose_fn(),
-                    ) as usize;
-                    if end - p > n
-                        && !(in_string && bytes[p + 1] == b'"')
-                        && bytes[p + n + 1] == b'>'
-                    {
-                        p += n;
-                    } else if end - p > 2
-                        && in_string
-                        && bytes[p + 1] == b'\\'
-                        && bytes[p + 2] == b'"'
-                        && bytes[p + 3] == b'>'
-                    {
-                        p += 2;
-                    }
+                    ) as usize
+                } else {
+                    grapheme::reovim_utfc_ptr2len(tail.as_ptr(), retired::host::compose_fn())
+                        as usize
                 }
-            }
-            if end - p > 3 && bytes[p] == b't' && bytes[p + 1] == b'_' {
-                p += 3;
-            } else if end - p > 4 && ascii_prefix_slice(&bytes[p..], b"char-") {
-                let n = number(base.add(p + 5), ptr::null_mut());
+            },
+            |tail| {
+                let mut val = 0u64;
+                let n = number(tail.as_ptr(), &mut val);
                 if n == 0 {
-                    retired::host::message(c"E474: Invalid argument".as_ptr().cast());
-                    return 0;
+                    None
+                } else {
+                    Some((n as usize, val))
                 }
-                p += n as usize + 5;
-                break;
-            }
-            p += 1;
-        }
-        if p > end || bytes[p] != b'>' {
-            return 0;
-        }
-        let after = p + 1;
-        let Some(mut mods) = parse_mod_prefix(&bytes[src_off + 1..dash]) else {
+            },
+            || retired::host::message(c"E474: Invalid argument".as_ptr().cast()),
+        ) else {
             return 0;
         };
-        let mut c;
-        if dash + 6 <= len
-            && ascii_prefix_slice(&bytes[dash + 1..], b"char-")
-            && bytes.get(dash + 6).is_some_and(u8::is_ascii_digit)
-        {
-            let mut n = 0;
-            if number(base.add(dash + 6), &mut n) == 0 {
-                retired::host::message(c"E474: Invalid argument".as_ptr().cast());
-                return 0;
-            }
-            c = n as i32;
-        } else {
-            let (off, n) = if in_string
-                && dash + 2 < len
-                && bytes[dash + 1] == b'\\'
-                && bytes[dash + 2] == b'"'
-            {
-                (2usize, 2usize)
-            } else {
-                (
-                    1usize,
-                    grapheme::reovim_utfc_ptr2len(base.add(dash + 1), retired::host::compose_fn())
-                        as usize,
-                )
-            };
-            if mods != 0 && dash + n + 1 < len && bytes[dash + n + 1] == b'>' {
-                c = utf8::reovim_utf_ptr2char(base.add(dash + off));
-            } else {
-                c = get_special_key_code_slice(&bytes[dash + off..]);
-                if flags & 2 == 0 {
-                    c = handle_x_keys(c);
-                }
-            }
-        }
-        if c == 0 {
-            return 0;
-        }
-        c = simplify_key_safe(c, &mut mods);
-        if flags & 1 == 0 {
-            if c == key(2) {
-                c = 8;
-            } else if c == key(3) || c == key(4) {
-                c = 127;
-            }
-        }
-        if c >= 0 {
-            let (new_c, simplified) = extract_modifiers_safe(c, &mut mods, flags & 8 != 0);
-            c = new_c;
-            if simplified && !did.is_null() {
-                *did = true;
-            }
+        if simplified && !did.is_null() {
+            *did = true;
         }
         *modp = mods;
         *srcp = base.add(after);
@@ -688,12 +720,13 @@ unsafe fn replace_termcodes_inner<const BULK: bool>(
                 }
             }
             // A bounded API string may contain NUL: consume it instead of stalling.
-            let count = grapheme::reovim_utfc_ptr2len_len(
+            let count = (grapheme::reovim_utfc_ptr2len_len(
                 from.add(i),
                 (len - i) as i32,
                 retired::host::compose_fn(),
             )
-            .max(1) as usize;
+            .max(1) as usize)
+                .min(len - i);
             for &ch in &src_bytes[i..i + count] {
                 if ch == 128 {
                     out[n] = 128;
@@ -781,5 +814,53 @@ mod tests {
         let mut dec = [0u8; 10];
         let dlen = format_decimal(12345, &mut dec);
         assert_eq!(&dec[..dlen], b"12345");
+    }
+
+    #[test]
+    fn find_special_key_handles_unmodified_modified_and_edge_sequences() {
+        let parse = |input: &[u8], flags: i32| -> Option<(i32, i32, usize)> {
+            find_special_key_slice(
+                input,
+                flags,
+                |tail, _| utf8::byte_length_slice(tail),
+                |tail| {
+                    let digits = tail.iter().take_while(|b| b.is_ascii_digit()).count();
+                    if digits == 0 {
+                        return None;
+                    }
+                    let val = core::str::from_utf8(&tail[..digits])
+                        .ok()?
+                        .parse::<u64>()
+                        .ok()?;
+                    Some((digits, val))
+                },
+                || {},
+            )
+            .map(|(c, mods, consumed, _)| (c, mods, consumed))
+        };
+
+        // Regression: unmodified keys have dash == src_off (previously panicked on 1..0 slice).
+        assert_eq!(parse(b"<CR>", 0), Some((13, 0, 4)));
+        assert_eq!(parse(b"<Esc>", 0), Some((27, 0, 5)));
+        assert_eq!(parse(b"<*CR>", 0), Some((13, 0, 5)));
+        assert_eq!(parse(b"<Tab>", 0), Some((9, 0, 5)));
+
+        // Modified keys and multi-modifier prefixes (flags=8 enables FSK_SIMPLIFY).
+        assert_eq!(parse(b"<C-x>", 0), Some((b'X' as i32, 4, 5)));
+        assert_eq!(parse(b"<C-x>", 8), Some((24, 0, 5)));
+        assert_eq!(parse(b"<M-CR>", 0), Some((13, 8, 6)));
+        assert_eq!(parse(b"<S-Tab>", 0), Some((key(0), 0, 7)));
+        assert_eq!(parse(b"<C-S-a>", 8), Some((1, 2, 7)));
+        assert_eq!(parse(b"<char-65>", 0), Some((65, 0, 9)));
+
+        // Edge / malformed sequences must not panic.
+        assert_eq!(parse(b"", 0), None);
+        assert_eq!(parse(b"<", 0), None);
+        assert_eq!(parse(b"<>", 0), None);
+        assert_eq!(parse(b"<->", 0), None);
+        assert_eq!(parse(b"<bad-x>", 0), None);
+        assert_eq!(parse(b"<CR", 0), None);
+        assert_eq!(parse(b"<char-abc>", 0), None);
+        assert_eq!(parse(b"<t_ku>", 0), Some((termcap(b'k', b'u'), 0, 6)));
     }
 }
