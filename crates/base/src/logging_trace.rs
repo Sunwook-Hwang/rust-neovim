@@ -23,7 +23,7 @@ pub struct Trace {
 /// The path buffer holds `capacity` bytes. The stream is either a standard
 /// stream or an owned log file which this routine closes after writing.
 #[allow(dead_code)]
-pub unsafe extern "C" fn reovim_log_callstack_to_file(
+pub unsafe fn reovim_log_callstack_to_file(
     file: *mut c_void,
     function: *const c_char,
     line: i32,
@@ -85,7 +85,7 @@ pub unsafe extern "C" fn reovim_log_callstack_to_file(
 /// # Safety
 /// The opener and trace writer use the active editor's log path and stream.
 #[allow(dead_code)]
-pub unsafe extern "C" fn reovim_log_callstack(
+pub unsafe fn reovim_log_callstack(
     function: *const c_char,
     line: i32,
     open: unsafe extern "C" fn() -> *mut c_void,

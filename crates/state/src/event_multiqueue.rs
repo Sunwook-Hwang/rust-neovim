@@ -488,7 +488,7 @@ macro_rules! export {
         /// # Safety
         /// Queue/list storage and the allocation host are valid and externally synchronized.
         /// Callbacks obey Native lifetime contracts; the host outlives queued one-shot events.
-        pub unsafe extern "C" fn $name($($arg:$ty,)*allocation:*const AllocationHost)->$ret {
+        pub unsafe fn $name($($arg:$ty,)*allocation:*const AllocationHost)->$ret {
             // SAFETY: Caller upholds the multiqueue pointer/synchronization contract.
             unsafe {$kernel($($arg,)*allocation)}
         }

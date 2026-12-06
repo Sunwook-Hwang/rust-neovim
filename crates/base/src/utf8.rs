@@ -53,7 +53,7 @@ pub unsafe fn decode_with_length(p: *const u8) -> (usize, i32) {
 /// # Safety
 /// `p` must be readable through the first character, or through its first NUL
 /// or invalid continuation byte. No byte following that boundary is read.
-pub unsafe extern "C" fn reovim_utf_ptr2char(p: *const u8) -> c_int {
+pub unsafe fn reovim_utf_ptr2char(p: *const u8) -> c_int {
     // SAFETY: caller provides the bytes through the first decoding boundary.
     unsafe {
         let first = *p;
@@ -72,7 +72,7 @@ pub unsafe extern "C" fn reovim_utf_ptr2char(p: *const u8) -> c_int {
 /// `len` must be 0..=6. `p` must be readable through `max(len, 2)` bytes or
 /// through the first invalid continuation (including NUL). As in C, even an
 /// invalid lead with len 0 or 1 requires a readable second byte.
-pub unsafe extern "C" fn reovim_utf_ptr2char_info(p: *const u8, len: usize) -> i32 {
+pub unsafe fn reovim_utf_ptr2char_info(p: *const u8, len: usize) -> i32 {
     // SAFETY: caller provides a valid length and the readable decoding boundary.
     unsafe { decode(p, len) }
 }
@@ -124,7 +124,7 @@ pub unsafe fn decode(p: *const u8, len: usize) -> i32 {
 /// # Safety
 /// `p` must be readable through the first character or its first invalid
 /// continuation byte (including NUL).
-pub unsafe extern "C" fn reovim_utf_ptr2len(p: *const u8) -> c_int {
+pub unsafe fn reovim_utf_ptr2len(p: *const u8) -> c_int {
     // SAFETY: caller supplies the bytes through the first decoding boundary.
     unsafe {
         if *p == 0 {
@@ -142,7 +142,7 @@ pub unsafe extern "C" fn reovim_utf_ptr2len(p: *const u8) -> c_int {
 /// `p` must have at least one readable byte even for size <= 0. For positive
 /// size it must be readable through `size` bytes or an earlier invalid
 /// continuation byte (including NUL).
-pub unsafe extern "C" fn reovim_utf_ptr2len_len(p: *const u8, size: c_int) -> c_int {
+pub unsafe fn reovim_utf_ptr2len_len(p: *const u8, size: c_int) -> c_int {
     // SAFETY: caller supplies the lead and any bounded continuation bytes.
     unsafe { byte_length(p, size.max(1) as usize) as c_int }
 }
@@ -184,7 +184,7 @@ pub fn skip_valid_utf8(bytes: &[u8]) -> usize {
 ///
 /// # Safety
 /// `p..end` must be one readable range with `p <= end`.
-pub unsafe extern "C" fn reovim_utf_skip_valid(p: *const u8, end: *const u8) -> *const u8 {
+pub unsafe fn reovim_utf_skip_valid(p: *const u8, end: *const u8) -> *const u8 {
     // SAFETY: `p..end` is a single readable range with `p <= end`.
     unsafe {
         let len = end.offset_from(p) as usize;

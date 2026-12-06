@@ -1,19 +1,19 @@
 //! File ACL placeholders and two-pass extended attribute copying.
 use core::{ffi::c_void, ptr};
 
-pub extern "C" fn reovim_os_get_acl(_path: *const u8) -> *mut c_void {
+pub fn reovim_os_get_acl(_path: *const u8) -> *mut c_void {
     ptr::null_mut()
 }
 
-pub extern "C" fn reovim_os_set_acl(_path: *const u8, _acl: *mut c_void) {}
+pub fn reovim_os_set_acl(_path: *const u8, _acl: *mut c_void) {}
 
-pub extern "C" fn reovim_os_free_acl(_acl: *mut c_void) {}
+pub fn reovim_os_free_acl(_acl: *mut c_void) {}
 
 #[cfg(target_os = "linux")]
 use crate::libc_ext::{__errno_location, getxattr, listxattr, setxattr};
 
 #[cfg(target_os = "linux")]
-pub unsafe extern "C" fn os_copy_xattr(from: *const u8, to: *const u8) {
+pub unsafe fn os_copy_xattr(from: *const u8, to: *const u8) {
     const E2BIG: i32 = 7;
     const ENOTSUP: i32 = 95;
     const EACCES: i32 = 13;

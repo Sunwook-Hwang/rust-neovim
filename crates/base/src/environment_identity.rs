@@ -7,11 +7,11 @@ use crate::libc_ext::gethostname;
 #[cfg(target_vendor = "apple")]
 use crate::libc_ext::{task_policy_set, task_self_trap};
 
-pub extern "C" fn reovim_os_get_pid() -> i64 {
+pub fn reovim_os_get_pid() -> i64 {
     i64::from(std::process::id())
 }
 
-pub extern "C" fn os_hint_priority() {
+pub fn os_hint_priority() {
     #[cfg(target_vendor = "apple")]
     unsafe {
         const TASK_CATEGORY_POLICY: i32 = 1;
@@ -50,7 +50,7 @@ unsafe fn windows_hostname(dst: *mut u8, capacity: usize, wide: *mut u16, wide_s
     }
 }
 
-pub unsafe extern "C" fn os_get_hostname(dst: *mut u8, capacity: usize) {
+pub unsafe fn os_get_hostname(dst: *mut u8, capacity: usize) {
     unsafe {
         #[cfg(unix)]
         {

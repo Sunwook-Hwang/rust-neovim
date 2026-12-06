@@ -186,7 +186,7 @@ fn format_uname(uid: u32, out: &mut [u8]) -> i32 {
     0
 }
 
-pub unsafe extern "C" fn reovim_os_get_username(out: *mut u8, size: usize) -> i32 {
+pub unsafe fn reovim_os_get_username(out: *mut u8, size: usize) -> i32 {
     if out.is_null() || size == 0 {
         return 0;
     }
@@ -200,7 +200,7 @@ pub unsafe extern "C" fn reovim_os_get_username(out: *mut u8, size: usize) -> i3
     format_uname(uid, slice)
 }
 
-pub unsafe extern "C" fn reovim_os_get_userdir(name: *const u8) -> *mut u8 {
+pub unsafe fn reovim_os_get_userdir(name: *const u8) -> *mut u8 {
     // SAFETY: Caller supplies null or a valid NUL-terminated username; `getpwnam` returns static `Passwd`.
     unsafe {
         #[cfg(unix)]
@@ -272,17 +272,12 @@ fn match_user_prefix(prefix: &[u8]) -> i32 {
     result
 }
 
-/// # Safety
-/// Retains Neovim's `os_get_username` C entry point contract.
-pub unsafe extern "C" fn entry_os_get_username(s: *mut u8, len: usize) -> i32 {
-    // SAFETY: Caller upholds `os_get_username` C contract for writable `s[..len]`.
-    unsafe { reovim_os_get_username(s, len) }
-}
+pub use reovim_os_get_username as entry_os_get_username;
 
 /// # Safety
 /// Retains Neovim's `os_get_uname` C entry point contract.
 #[allow(clippy::useless_conversion)]
-pub unsafe extern "C" fn entry_os_get_uname(uid: UvUid, s: *mut u8, len: usize) -> i32 {
+pub unsafe fn entry_os_get_uname(uid: UvUid, s: *mut u8, len: usize) -> i32 {
     if s.is_null() || len == 0 {
         return 0;
     }
@@ -294,7 +289,7 @@ pub unsafe extern "C" fn entry_os_get_uname(uid: UvUid, s: *mut u8, len: usize) 
 /// # Safety
 /// Retains Neovim's `free_users` C entry point contract.
 #[allow(dead_code)]
-pub unsafe extern "C" fn entry_free_users() {
+pub unsafe fn entry_free_users() {
     reovim_free_users();
 }
 
@@ -306,7 +301,7 @@ pub unsafe extern "C" fn entry_get_users(_xp: *mut c_void, idx: i32) -> *mut u8 
 
 /// # Safety
 /// Retains Neovim's `match_user` C entry point contract.
-pub unsafe extern "C" fn entry_match_user(name: *const u8) -> i32 {
+pub unsafe fn entry_match_user(name: *const u8) -> i32 {
     // SAFETY: Caller upholds `match_user` C contract for NUL-terminated `name`.
     let prefix = unsafe { CStr::from_ptr(name.cast()).to_bytes() };
     match_user_prefix(prefix)

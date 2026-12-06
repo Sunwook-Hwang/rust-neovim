@@ -104,7 +104,7 @@ unsafe fn store_first(
 
 /// # Safety
 /// `p` is NUL-terminated, `firstc` is writable; `breaks` implements utf8proc.
-pub unsafe extern "C" fn reovim_utfc_ptr2schar_direct(
+pub unsafe fn reovim_utfc_ptr2schar_direct(
     p: *const u8,
     firstc: *mut i32,
     first_compose: FirstCompose,
@@ -150,7 +150,7 @@ pub unsafe fn ptr2schar<C: FnMut(i32, i32, *mut i32) -> bool>(
 ///
 /// # Safety
 /// `p` is NUL-terminated through the complete cluster; `length`/`firstc` are distinct writable outputs; `breaks` is utf8proc's predicate.
-pub unsafe extern "C" fn reovim_utfc_decode_direct(
+pub unsafe fn reovim_utfc_decode_direct(
     p: *const u8,
     length: *mut i32,
     firstc: *mut i32,
@@ -230,7 +230,7 @@ pub unsafe fn decode_cluster<C: FnMut(i32, i32, *mut i32) -> bool>(
 
 /// # Safety
 /// `p` is terminated or readable through `len` bytes; `breaks` implements utf8proc.
-pub unsafe extern "C" fn reovim_utfc_ptrlen2schar_direct(
+pub unsafe fn reovim_utfc_ptrlen2schar_direct(
     p: *const u8,
     len: i32,
     firstc: *mut i32,
@@ -315,7 +315,7 @@ pub unsafe fn char_info(p: *mut u8) -> StrCharInfo {
 
 /// # Safety
 /// `cur.chr` is its decoded first character and all traversed positions are readable; `breaks` is utf8proc.
-pub unsafe extern "C" fn reovim_utfc_next_direct(
+pub unsafe fn reovim_utfc_next_direct(
     cur: StrCharInfo,
     breaks: crate::grapheme::Break,
     arabic: bool,
@@ -379,7 +379,7 @@ fn tabstop_padding_slice(col: i32, vts: &[i32]) -> i32 {
 /// # Safety
 /// vts is null or a Neovim vartabstop array (vts[0] = count, vts[1..=count] > 0).
 /// nonnegative, and cumulative widths must fit i32, matching the C contract.
-pub unsafe extern "C" fn reovim_tabstop_padding(col: i32, ts: i64, vts: *const i32) -> i32 {
+pub unsafe fn reovim_tabstop_padding(col: i32, ts: i64, vts: *const i32) -> i32 {
     let ts = if ts == 0 { 8 } else { ts };
     // SAFETY: caller supplies null or a valid vartabstop array with `vts[0]` entries.
     let slice = unsafe {
@@ -391,7 +391,7 @@ pub unsafe extern "C" fn reovim_tabstop_padding(col: i32, ts: i64, vts: *const i
     tabstop_padding_slice(col, slice)
 }
 
-pub extern "C" fn reovim_in_win_border(vcol: i32, width1: i32, width2: i32) -> bool {
+pub fn reovim_in_win_border(vcol: i32, width1: i32, width2: i32) -> bool {
     if vcol < width1 - 1 {
         false
     } else if vcol == width1 - 1 {
@@ -415,7 +415,8 @@ pub struct LineOptions {
 
 /// # Safety
 /// `line`/`options` obey the traversal contract; `width_options` has readable tables; `property`/`breaks` implement the host Unicode rules.
-pub unsafe extern "C" fn reovim_linesize_unicode(
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn reovim_linesize_unicode(
     line: *mut u8,
     start: i32,
     limit: i32,

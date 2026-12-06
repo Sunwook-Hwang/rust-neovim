@@ -612,7 +612,8 @@ macro_rules! export {
     ($symbol:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
         /// # Safety
         /// The borrowed table and arguments obey the corresponding pinned C contract.
-        pub unsafe extern "C" fn $symbol($($arg: $ty,)* host: *const KeyHost) -> $ret {
+        #[allow(clippy::too_many_arguments)]
+        pub unsafe fn $symbol($($arg: $ty,)* host: *const KeyHost) -> $ret {
             unsafe { $kernel(&*host, $($arg),*) }
         }
     };

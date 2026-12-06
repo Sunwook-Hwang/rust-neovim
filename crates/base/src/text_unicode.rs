@@ -62,7 +62,7 @@ fn charlen(c: i32) -> usize {
         6
     }
 }
-pub extern "C" fn reovim_text_charlen(c: i32) -> i32 {
+pub fn reovim_text_charlen(c: i32) -> i32 {
     charlen(c) as i32
 }
 
@@ -85,7 +85,7 @@ fn valid_utf8_bytes(bytes: &[u8]) -> bool {
 
 /// # Safety
 /// p is terminated when end is null; otherwise p..end is a readable byte region.
-pub unsafe extern "C" fn reovim_text_valid(p: *const u8, end: *const u8) -> bool {
+pub unsafe fn reovim_text_valid(p: *const u8, end: *const u8) -> bool {
     // SAFETY: caller guarantees `p` is NUL-terminated when `end` is null, else `p..end` is readable.
     let bytes = unsafe {
         let len = if end.is_null() {
@@ -133,7 +133,7 @@ unsafe fn read_adv(p: &mut *const u8, n: &mut usize) -> i32 {
 /// # Safety
 /// p is terminated; for bounded=true limit bounds starting positions, not cluster
 /// reads (as in mb_charlen_len). A null p is allowed only for the unbounded call.
-pub unsafe extern "C" fn reovim_text_clusters(
+pub unsafe fn reovim_text_clusters(
     p: *const u8,
     limit: i32,
     bounded: bool,
@@ -207,7 +207,7 @@ pub unsafe fn ascii_run(p: *const u8, len: usize) -> usize {
 /// # Safety
 /// p is readable through the native decoding boundaries, including embedded NULs.
 /// The output counters are writable and disjoint.
-pub unsafe extern "C" fn reovim_text_utflen(
+pub unsafe fn reovim_text_utflen(
     p: *const u8,
     len: usize,
     codepoints: *mut usize,
@@ -249,12 +249,7 @@ pub unsafe extern "C" fn reovim_text_utflen(
 
 /// # Safety
 /// Same readable region contract as reovim_text_utflen; index is a unit index.
-pub unsafe extern "C" fn reovim_text_utf_index(
-    p: *const u8,
-    len: usize,
-    index: usize,
-    utf16: bool,
-) -> isize {
+pub unsafe fn reovim_text_utf_index(p: *const u8, len: usize, index: usize, utf16: bool) -> isize {
     // SAFETY: the host provides each C decoding boundary.
     unsafe {
         if index == 0 {
@@ -341,11 +336,7 @@ fn cp_bounds_bytes(bytes: &[u8], offset: usize, size: usize) -> CharBounds {
 
 /// # Safety
 /// base..p+size is readable, base<=p, size>0, and offsets fit C's int contract.
-pub unsafe extern "C" fn reovim_text_cp_bounds(
-    base: *const u8,
-    p: *const u8,
-    size: i32,
-) -> CharBounds {
+pub unsafe fn reovim_text_cp_bounds(base: *const u8, p: *const u8, size: i32) -> CharBounds {
     // SAFETY: caller guarantees `base..p+size` is readable with `base <= p` and `size > 0`.
     let (bytes, offset) = unsafe {
         let offset = p.offset_from(base) as usize;
@@ -360,7 +351,7 @@ pub unsafe extern "C" fn reovim_text_cp_bounds(
 /// # Safety
 /// fp points at a terminated cluster, tp at sufficient writable space. Pointer
 /// outputs are writable/disjoint; underlying source/destination may overlap.
-pub unsafe extern "C" fn reovim_text_copy_char(
+pub unsafe fn reovim_text_copy_char(
     fp: *mut *const u8,
     tp: *mut *mut u8,
     breaks: Break,
@@ -402,7 +393,7 @@ fn remove_bom_bytes(bytes: &mut [u8]) -> usize {
 
 /// # Safety
 /// p is a writable terminated string.
-pub unsafe extern "C" fn reovim_text_remove_bom(p: *mut u8) {
+pub unsafe fn reovim_text_remove_bom(p: *mut u8) {
     // SAFETY: compacting copies within the input allocation, including its NUL.
     unsafe {
         let first = if *p == 0xef { p } else { strchr(p, 0xef) };
@@ -433,7 +424,7 @@ fn bom_size_bytes(encoding: &[u8], bom: bool, binary: bool) -> i32 {
 
 /// # Safety
 /// encoding is a readable terminated string.
-pub unsafe extern "C" fn reovim_text_bom_size(encoding: *const u8, bom: bool, binary: bool) -> i32 {
+pub unsafe fn reovim_text_bom_size(encoding: *const u8, bom: bool, binary: bool) -> i32 {
     if !bom || binary {
         return 0;
     }
@@ -466,11 +457,7 @@ pub unsafe extern "C" fn reovim_text_char_adv(pp: *mut *const u8) -> i32 {
 }
 /// # Safety
 /// pp points to a readable complete terminated cluster and is writable.
-pub unsafe extern "C" fn reovim_text_cluster_adv(
-    pp: *mut *const u8,
-    breaks: Break,
-    arabic: bool,
-) -> i32 {
+pub unsafe fn reovim_text_cluster_adv(pp: *mut *const u8, breaks: Break, arabic: bool) -> i32 {
     // SAFETY: the full cluster and output pointer obey the C advance contract.
     unsafe {
         let first = decode_bounded(*pp, usize::MAX).unwrap();
@@ -485,7 +472,7 @@ pub unsafe extern "C" fn reovim_text_cluster_adv(
 }
 /// # Safety
 /// p is a terminated string; returned pointer aliases it.
-pub unsafe extern "C" fn reovim_text_encoding_skip(p: *mut u8) -> *mut u8 {
+pub unsafe fn reovim_text_encoding_skip(p: *mut u8) -> *mut u8 {
     // SAFETY: prefix checks stop at a NUL/mismatch.
     unsafe {
         if starts(p, b"2byte-") {
@@ -515,13 +502,13 @@ unsafe fn fold(a: i32, flags: i32, decompose: Decompose) -> i32 {
 }
 /// # Safety
 /// decompose obeys utf8proc_decompose_char's ABI and output/state contracts.
-pub unsafe extern "C" fn reovim_text_fold(a: i32, flags: i32, decompose: Decompose) -> i32 {
+pub unsafe fn reovim_text_fold(a: i32, flags: i32, decompose: Decompose) -> i32 {
     // SAFETY: callback writes at most one result and does not retain it.
     unsafe { fold(a, flags, decompose) }
 }
 /// # Safety
 /// a/b are terminated or readable for na/nb; decompose is the host utf8proc callback.
-pub unsafe extern "C" fn reovim_text_utf_compare(
+pub unsafe fn reovim_text_utf_compare(
     a: *const u8,
     b: *const u8,
     na: usize,
@@ -597,7 +584,7 @@ pub unsafe extern "C" fn reovim_text_utf_compare(
 /// # Safety
 /// pp addresses a readable terminated mapping encoding; out has six writable
 /// bytes and retains C's static-storage lifetime. The key-byte constants are supplied by C.
-pub unsafe extern "C" fn reovim_text_mb_unescape(
+pub unsafe fn reovim_text_mb_unescape(
     pp: *mut *const u8,
     out: *mut u8,
     special: i32,
@@ -640,7 +627,7 @@ const BREAK_BEFORE: &[i32] = &[
     8264, 8265, 8451, 8457, 12289, 12290, 12297, 12299, 12301, 12303, 12305, 12309, 12311, 12313,
     12315, 65281, 65289, 65292, 65294, 65306, 65307, 65311, 65341, 65373,
 ];
-pub extern "C" fn reovim_text_break_before(code: i32) -> bool {
+pub fn reovim_text_break_before(code: i32) -> bool {
     let values = BREAK_BEFORE;
     // Preserve the pinned C search and its endpoint choice.
     let (mut first, mut last) = (0i32, values.len() as i32 - 1);
@@ -662,7 +649,7 @@ const BREAK_AFTER: &[i32] = &[
     40, 60, 91, 96, 123, 8216, 8220, 12296, 12298, 12300, 12302, 12304, 12308, 12310, 12312, 12314,
     65288, 65339, 65371,
 ];
-pub extern "C" fn reovim_text_break_after(code: i32) -> bool {
+pub fn reovim_text_break_after(code: i32) -> bool {
     let values = BREAK_AFTER;
     // Preserve the pinned C search and its endpoint choice.
     let (mut first, mut last) = (0i32, values.len() as i32 - 1);
@@ -679,7 +666,7 @@ pub extern "C" fn reovim_text_break_after(code: i32) -> bool {
     }
     code != values[first as usize]
 }
-pub extern "C" fn reovim_text_allow_break(a: i32, b: i32) -> bool {
+pub fn reovim_text_allow_break(a: i32, b: i32) -> bool {
     !(a == b && matches!(a, 0x2014 | 0x2026))
         && reovim_text_break_after(a)
         && reovim_text_break_before(b)
@@ -707,7 +694,7 @@ unsafe fn add_keychar(c: i32, mut out: *mut u8, special: u8, ks: u8, filler: u8)
 }
 /// # Safety
 /// out has enough writable bytes for c's escaped legacy UTF-8 encoding (at most 18).
-pub unsafe extern "C" fn reovim_text_add_keychar(
+pub unsafe fn reovim_text_add_keychar(
     c: i32,
     out: *mut u8,
     special: i32,
@@ -720,7 +707,7 @@ pub unsafe extern "C" fn reovim_text_add_keychar(
 /// # Safety
 /// p is terminated; alloc returns writable host memory of the requested size.
 /// Key constants have the original pinned values; C owns/frees the returned allocation.
-pub unsafe extern "C" fn reovim_text_escape_keys(
+pub unsafe fn reovim_text_escape_keys(
     p: *const u8,
     special: i32,
     ks: i32,
@@ -772,7 +759,7 @@ fn unescape_keys_bytes(bytes: &mut [u8], special: u8, ks: u8, filler: u8) -> usi
 
 /// # Safety
 /// p is a writable terminated string with the original mapping escape encoding.
-pub unsafe extern "C" fn reovim_text_unescape_keys(p: *mut u8, special: i32, ks: i32, filler: i32) {
+pub unsafe fn reovim_text_unescape_keys(p: *mut u8, special: i32, ks: i32, filler: i32) {
     if !(1..=255).contains(&special) {
         return;
     }
@@ -798,7 +785,7 @@ pub unsafe extern "C" fn reovim_text_unescape_keys(p: *mut u8, special: i32, ks:
 }
 /// # Safety
 /// p is terminated; allocator follows host allocation semantics and does not retain inputs.
-pub unsafe extern "C" fn reovim_text_reverse_clusters(
+pub unsafe fn reovim_text_reverse_clusters(
     p: *const u8,
     breaks: Break,
     arabic: bool,
@@ -938,7 +925,8 @@ fn escape_mask_bytes(esc: &[u8]) -> [u64; 4] {
 }
 /// # Safety
 /// p/esc are terminated; callbacks obey the pinned filename/Unicode/allocator contracts.
-pub unsafe extern "C" fn reovim_text_escape(
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn reovim_text_escape(
     p: *const u8,
     esc: *const u8,
     cc: std::ffi::c_char,

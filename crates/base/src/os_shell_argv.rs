@@ -93,7 +93,7 @@ unsafe fn shell_xescape_xquote(cmd: *const u8) -> *mut u8 {
 
 /// # Safety
 /// `cmd` and `extra` must be null or valid NUL-terminated strings.
-pub unsafe extern "C" fn reovim_shell_build_argv(cmd: *const u8, extra: *const u8) -> *mut *mut u8 {
+pub unsafe fn reovim_shell_build_argv(cmd: *const u8, extra: *const u8) -> *mut *mut u8 {
     // SAFETY: `p_sh`/`p_shcf` are live editor option C strings; `cmd`/`extra` are null or NUL-terminated.
     unsafe {
         let p_sh = *(&raw const crate::startup::globals_retired::p_sh).cast::<*mut u8>();
@@ -133,7 +133,7 @@ pub unsafe extern "C" fn reovim_shell_build_argv(cmd: *const u8, extra: *const u
 
 /// # Safety
 /// `argv` must be null or a NUL-terminated array allocated by `reovim_shell_build_argv`.
-pub unsafe extern "C" fn reovim_shell_free_argv(argv: *mut *mut u8) {
+pub unsafe fn reovim_shell_free_argv(argv: *mut *mut u8) {
     if argv.is_null() {
         return;
     }
@@ -148,26 +148,12 @@ pub unsafe extern "C" fn reovim_shell_free_argv(argv: *mut *mut u8) {
     }
 }
 
-/// # Safety
-/// Retains Neovim's `shell_build_argv` C entry point contract.
-pub unsafe extern "C" fn entry_shell_build_argv(
-    cmd: *const u8,
-    extra_args: *const u8,
-) -> *mut *mut u8 {
-    // SAFETY: Caller upholds `shell_build_argv` C contract.
-    unsafe { reovim_shell_build_argv(cmd, extra_args) }
-}
-
-/// # Safety
-/// Retains Neovim's `shell_free_argv` C entry point contract.
-pub unsafe extern "C" fn entry_shell_free_argv(argv: *mut *mut u8) {
-    // SAFETY: Caller upholds `shell_free_argv` C contract.
-    unsafe { reovim_shell_free_argv(argv) }
-}
+pub use reovim_shell_build_argv as entry_shell_build_argv;
+pub use reovim_shell_free_argv as entry_shell_free_argv;
 
 /// # Safety
 /// Retains Neovim's `shell_argv_to_str` C entry point contract.
-pub unsafe extern "C" fn entry_shell_argv_to_str(mut argv: *const *const u8) -> *mut u8 {
+pub unsafe fn entry_shell_argv_to_str(mut argv: *const *const u8) -> *mut u8 {
     let mut buf = Vec::with_capacity(256);
     let mut truncated = false;
     // SAFETY: `argv` is a NULL-terminated array of NUL-terminated C strings; `out` is 256-byte editor allocation.

@@ -233,7 +233,7 @@ fn sha256_self_test_safe() -> bool {
 
 /// # Safety
 /// Context is writable; its buffer need not be initialized until update uses it.
-pub unsafe extern "C" fn reovim_sha256_start(context: *mut Context) {
+pub unsafe fn reovim_sha256_start(context: *mut Context) {
     // SAFETY: Caller provides writable `Context` storage.
     unsafe {
         ptr::write(ptr::addr_of_mut!((*context).total), [0; 2]);
@@ -243,11 +243,7 @@ pub unsafe extern "C" fn reovim_sha256_start(context: *mut Context) {
 /// # Safety
 /// Context state and its buffered prefix are initialized; input is readable for
 /// length bytes. Native input/context non-overlap for memcpy is preserved.
-pub unsafe extern "C" fn reovim_sha256_update(
-    context: *mut Context,
-    input: *const u8,
-    length: usize,
-) {
+pub unsafe fn reovim_sha256_update(context: *mut Context, input: *const u8, length: usize) {
     if length == 0 {
         return;
     }
@@ -257,7 +253,7 @@ pub unsafe extern "C" fn reovim_sha256_update(
 }
 /// # Safety
 /// Context is initialized by start/update, and digest is writable for 32 bytes.
-pub unsafe extern "C" fn reovim_sha256_finish(context: *mut Context, digest: *mut u8) {
+pub unsafe fn reovim_sha256_finish(context: *mut Context, digest: *mut u8) {
     // SAFETY: `context` is initialized and `digest` is writable for 32 bytes.
     let (ctx, out) = unsafe { (&mut *context, core::slice::from_raw_parts_mut(digest, 32)) };
     out.copy_from_slice(&sha256_finish_digest(ctx));
@@ -265,7 +261,7 @@ pub unsafe extern "C" fn reovim_sha256_finish(context: *mut Context, digest: *mu
 /// # Safety
 /// Buffer and optional salt are readable for their lengths, host state is live
 /// and exclusively accessed on the native main thread. Return uses native static storage.
-pub unsafe extern "C" fn reovim_sha256_bytes(
+pub unsafe fn reovim_sha256_bytes(
     buffer: *const u8,
     length: usize,
     salt: *const u8,

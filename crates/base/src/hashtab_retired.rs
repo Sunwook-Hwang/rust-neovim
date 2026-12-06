@@ -28,28 +28,28 @@ fn host() -> *const HashHost {
 /// # Safety
 /// Retains Neovim's `hash_clear` C entry point contract.
 #[allow(dead_code)]
-pub unsafe extern "C" fn entry_hash_clear(table: *mut HashTable) {
+pub unsafe fn entry_hash_clear(table: *mut HashTable) {
     unsafe { hashtab::reovim_hash_clear(table, host()) }
 }
 
 /// # Safety
 /// Retains Neovim's `hash_add` C entry point contract.
 #[allow(dead_code)]
-pub unsafe extern "C" fn entry_hash_add(table: *mut HashTable, key: *mut u8) -> i32 {
+pub unsafe fn entry_hash_add(table: *mut HashTable, key: *mut u8) -> i32 {
     unsafe { hashtab::reovim_hash_add(table, key, host()) }
 }
 
 /// # Safety
 /// Retains Neovim's `hash_remove` C entry point contract.
 #[allow(dead_code)]
-pub unsafe extern "C" fn entry_hash_remove(table: *mut HashTable, item: *mut HashItem) {
+pub unsafe fn entry_hash_remove(table: *mut HashTable, item: *mut HashItem) {
     unsafe { hashtab::reovim_hash_remove_full(table, item, host()) }
 }
 
 /// # Safety
 /// Retains Neovim's `hash_unlock` C entry point contract.
 #[allow(dead_code)]
-pub unsafe extern "C" fn entry_hash_unlock(table: *mut HashTable) {
+pub unsafe fn entry_hash_unlock(table: *mut HashTable) {
     unsafe { hashtab::reovim_hash_unlock_full(table, host()) }
 }
 

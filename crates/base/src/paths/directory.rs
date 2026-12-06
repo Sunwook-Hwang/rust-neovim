@@ -28,7 +28,7 @@ unsafe fn do_concat_fnames(
 
 /// # Safety
 /// Both inputs are NUL-terminated. The caller owns the returned host allocation.
-pub unsafe extern "C" fn reovim_path_concat(
+pub unsafe fn reovim_path_concat(
     first: *const u8,
     second: *const u8,
     sep: bool,
@@ -47,7 +47,7 @@ pub unsafe extern "C" fn reovim_path_concat(
 /// # Safety
 /// first is an owned, terminated host allocation. second is terminated and
 /// lives outside that allocation. The returned pointer replaces first.
-pub unsafe extern "C" fn reovim_path_concat_realloc(
+pub unsafe fn reovim_path_concat_realloc(
     first: *mut u8,
     second: *const u8,
     sep: bool,
@@ -64,7 +64,7 @@ pub unsafe extern "C" fn reovim_path_concat_realloc(
 
 /// # Safety
 /// path is writable through the additional separator and NUL when they fit max.
-pub unsafe extern "C" fn reovim_path_add_separator(
+pub unsafe fn reovim_path_add_separator(
     path: *mut u8,
     max: usize,
     flags: u32,
@@ -86,7 +86,7 @@ pub unsafe extern "C" fn reovim_path_add_separator(
 
 /// # Safety
 /// path is writable through its NUL. is_dir only borrows the temporary prefix.
-pub unsafe extern "C" fn reovim_path_directory_exists(
+pub unsafe fn reovim_path_directory_exists(
     path: *mut u8,
     flags: u32,
     alpha: Alpha,
@@ -107,7 +107,7 @@ pub unsafe extern "C" fn reovim_path_directory_exists(
 
 /// # Safety
 /// path is NUL-terminated. breaks is the host Unicode grapheme predicate.
-pub unsafe extern "C" fn reovim_path_directory_end(
+pub unsafe fn reovim_path_directory_end(
     path: *const u8,
     flags: u32,
     breaks: Break,
