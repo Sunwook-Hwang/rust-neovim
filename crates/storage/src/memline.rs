@@ -2404,7 +2404,7 @@ pub unsafe fn reovim_ml_delete_range(b: *mut c_void, first: i32, count: i32, fla
             if k > 0 {
                 let end = first + k - 1;
                 let buf_ref = BufferRef::from_raw_unchecked(b);
-                if buf_ref.read(buf::UPDATE_CALLBACKS_SIZE) != 0 {
+                if *inhibit() == 0 {
                     for ln in first..=end {
                         if let Some((old_ptr, old_len)) = crate::large_file::get_line(b, ln) {
                             reovim_ml_deleted_len(b, old_ptr, (old_len.saturating_sub(1)) as isize);

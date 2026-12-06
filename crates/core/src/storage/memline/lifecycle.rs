@@ -471,7 +471,12 @@ unsafe fn preserve(b: *mut c_void, message: bool, fsync: bool, before_write: boo
             (*l).count = 1;
             (*l).flags &= !1;
             (*l).number = 0;
-            (*l).chunk_count = -1;
+            if !(*l).chunks.is_null() {
+                crate::allocation::reovim_xfree((*l).chunks.cast());
+                (*l).chunks = ptr::null_mut();
+                (*l).chunk_capacity = 0;
+            }
+            (*l).chunk_count = 0;
             reovim_storage::memline::clear_last_buffer();
             let _ =
                 reovim_storage::large_file::materialize_and_detach(b, |lnum, ptr, len_with_nul| {
