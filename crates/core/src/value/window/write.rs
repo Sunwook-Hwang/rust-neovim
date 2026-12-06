@@ -405,7 +405,7 @@ unsafe fn get_fileinfo_os(filename: *mut u8,
                 error_kind = Some(1);
             }
             if error_kind.is_none() && overwriting {
-                super::host::file_info(filename, previous_info);
+                super::host::file_info(filename, previous_info.cast());
             }
         }
         if let Some(kind) = error_kind {
@@ -801,9 +801,9 @@ unsafe fn buf_write_make_backup(filename: *mut u8,
         if backup_options & super::BACKUPCOPY_YES != 0 || append {
             *copy = true;
         } else if backup_options & super::BACKUPCOPY_AUTO != 0 {
-            if super::host::file_hardlinks(old_info) > 1
-                || !super::host::file_info_link(filename, info)
-                || !super::host::file_info_same(info, old_info)
+            if super::host::file_hardlinks(old_info.cast()) > 1
+                || !super::host::file_info_link(filename, info.cast())
+                || !super::host::file_info_same(info.cast(), old_info.cast())
             {
                 *copy = true;
             } else {
@@ -821,7 +821,7 @@ unsafe fn buf_write_make_backup(filename: *mut u8,
                         crate::value::window::PATH_SIZE - directory_length,
                         digits.digits(),
                     );
-                    if !super::host::file_info_link(temporary_name, info) {
+                    if !super::host::file_info_link(temporary_name, info.cast()) {
                         break;
                     }
                     number = number.wrapping_add(123);
@@ -838,7 +838,7 @@ unsafe fn buf_write_make_backup(filename: *mut u8,
                             load(old_info, super::FILE_INFO_UID),
                             load(old_info, super::FILE_INFO_GID),
                         );
-                        if !super::host::file_info(temporary_name, info)
+                        if !super::host::file_info(temporary_name, info.cast())
                             || load::<u64>(info, super::FILE_INFO_UID)
                                 != load::<u64>(old_info, super::FILE_INFO_UID)
                             || load::<u64>(info, super::FILE_INFO_GID)
@@ -857,16 +857,16 @@ unsafe fn buf_write_make_backup(filename: *mut u8,
         if backup_options & (super::BACKUPCOPY_BREAK_SYMLINK | super::BACKUPCOPY_BREAK_HARDLINK)
             != 0
         {
-            let valid_link = super::host::file_info_link(filename, info);
+            let valid_link = super::host::file_info_link(filename, info.cast());
             if backup_options & super::BACKUPCOPY_BREAK_SYMLINK != 0
                 && valid_link
-                && !super::host::file_info_same(info, old_info)
+                && !super::host::file_info_same(info.cast(), old_info.cast())
             {
                 *copy = false;
             }
             if backup_options & super::BACKUPCOPY_BREAK_HARDLINK != 0
-                && super::host::file_hardlinks(old_info) > 1
-                && (!valid_link || super::host::file_info_same(info, old_info))
+                && super::host::file_hardlinks(old_info.cast()) > 1
+                && (!valid_link || super::host::file_info_same(info.cast(), old_info.cast()))
             {
                 *copy = false;
             }
@@ -887,9 +887,9 @@ unsafe fn buf_write_make_backup(filename: *mut u8,
                 }
                 let mut new_storage = core::mem::MaybeUninit::<[usize; 64]>::uninit();
                 let new_info = new_storage.as_mut_ptr().cast::<c_void>();
-                let mut valid_new_info = super::host::file_info(*backup, new_info);
+                let mut valid_new_info = super::host::file_info(*backup, new_info.cast());
                 if valid_new_info {
-                    if super::host::file_info_same(new_info, old_info) {
+                    if super::host::file_info_same(new_info.cast(), old_info.cast()) {
                         crate::allocation::xfree((*backup).cast());
                         *backup = ptr::null_mut();
                     } else if *super::KEEP_BACKUP == 0 {
@@ -898,7 +898,7 @@ unsafe fn buf_write_make_backup(filename: *mut u8,
                         let replace =
                             (*backup).add(name_length.saturating_sub(1 + extension_length));
                         *replace = b'z';
-                        while *replace > b'a' && super::host::file_info(*backup, new_info) {
+                        while *replace > b'a' && super::host::file_info(*backup, new_info.cast()) {
                             *replace -= 1;
                         }
                         if *replace == b'a' {
@@ -923,7 +923,7 @@ unsafe fn buf_write_make_backup(filename: *mut u8,
                         // A nonexistent backup has no initialized pre-copy stat. Query the created
                         // file before reading its group, rather than reading native uninitialized data.
                         if !valid_new_info {
-                            valid_new_info = super::host::file_info(*backup, new_info);
+                            valid_new_info = super::host::file_info(*backup, new_info.cast());
                         }
                         if (!valid_new_info
                             || load::<u64>(new_info, super::FILE_INFO_GID)
@@ -1239,7 +1239,7 @@ unsafe fn buf_write(mut buffer: *mut c_void,
             }
             if !new_file {
                 if !overwriting && !device {
-                    super::host::file_info(filename, old_info);
+                    super::host::file_info(filename, old_info.cast());
                 }
                 acl = super::host::write_get_acl(filename);
             }
@@ -1519,9 +1519,9 @@ unsafe fn buf_write(mut buffer: *mut c_void,
                                 let mut info_storage =
                                     core::mem::MaybeUninit::<[usize; 64]>::uninit();
                                 let info = info_storage.as_mut_ptr().cast::<c_void>();
-                                if (!new_file && super::host::file_hardlinks(old_info) > 1)
-                                    || (super::host::file_info_link(filename, info)
-                                        && !super::host::file_info_same(info, old_info))
+                                if (!new_file && super::host::file_hardlinks(old_info.cast()) > 1)
+                                    || (super::host::file_info_link(filename, info.cast())
+                                        && !super::host::file_info_same(info.cast(), old_info.cast()))
                                 {
                                     write_error(error_ptr,
                                         Some(c"E166: Can't open linked file for writing"),
@@ -1624,7 +1624,7 @@ unsafe fn buf_write(mut buffer: *mut c_void,
                     && reset_changed
                     && !checking_conversion;
                 if undo_file {
-                    super::host::write_hash_start(hash_state);
+                    super::host::write_hash_start(hash_state.cast());
                 }
                 state.len = 0;
                 state.flags = write_flags;
@@ -1703,7 +1703,7 @@ unsafe fn buf_write(mut buffer: *mut c_void,
                     let input = eval_retired::reovim_buffer_get_line(buffer, line);
                     let mut rest = CStr::from_ptr(input.cast()).to_bytes();
                     if undo_file {
-                        super::host::write_hash_update(hash_state, input, rest.len() + 1);
+                        super::host::write_hash_update(hash_state.cast(), input, rest.len() + 1);
                     }
                     while !rest.is_empty() {
                         WRITE_COPY_OPS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -1834,7 +1834,7 @@ unsafe fn buf_write(mut buffer: *mut c_void,
                 if !backup.is_null() && !backup_copy {
                     let mut info_storage = core::mem::MaybeUninit::<[usize; 64]>::uninit();
                     let info = info_storage.as_mut_ptr().cast::<c_void>();
-                    if !super::host::file_info(destination, info)
+                    if !super::host::file_info(destination, info.cast())
                         || load::<u64>(info, super::FILE_INFO_UID)
                             != load::<u64>(old_info, super::FILE_INFO_UID)
                         || load::<u64>(info, super::FILE_INFO_GID)
@@ -2146,7 +2146,7 @@ unsafe fn buf_write(mut buffer: *mut c_void,
             status = 0;
             if end == 0 {
                 super::host::write_damage_warning();
-                if super::host::file_info(filename, old_info) {
+                if super::host::file_info(filename, old_info.cast()) {
                     eval_retired::reovim_write_store_file_info(buffer, old_info);
                     *field::<i64>(buffer, crate::value::window::READ_MTIME) =
                         load(buffer, crate::value::window::BUFFER_MODIFIED_SECONDS);
@@ -2158,7 +2158,7 @@ unsafe fn buf_write(mut buffer: *mut c_void,
         *super::host::message_scroll() = saved_scroll;
         if status == 1 && undo_file {
             let mut hash = core::mem::MaybeUninit::<[u8; 32]>::uninit();
-            super::host::write_hash_finish(hash_state, hash.as_mut_ptr().cast());
+            super::host::write_hash_finish(hash_state.cast(), hash.as_mut_ptr().cast());
             super::host::write_undo(buffer, hash.as_mut_ptr().cast());
         }
         if !super::host::write_should_abort(status) {

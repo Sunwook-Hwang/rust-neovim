@@ -148,13 +148,19 @@ pub unsafe extern "C" fn reovim_region_positions(
             let (mut start1, mut end1, mut start2, mut end2) = (0, 0, 0, 0);
             let saved = funcs_retired::native::reset_lbr();
             funcs_retired::native::getvvcol(
-                *WINDOW,
+                *WINDOW.cast(),
                 first,
                 &mut start1,
                 ptr::null_mut(),
                 &mut end1,
             );
-            funcs_retired::native::getvvcol(*WINDOW, last, &mut start2, ptr::null_mut(), &mut end2);
+            funcs_retired::native::getvvcol(
+                *WINDOW.cast(),
+                last,
+                &mut start2,
+                ptr::null_mut(),
+                &mut end2,
+            );
             funcs_retired::native::restore_lbr(saved);
             (*operator).motion = 2;
             (*operator).inclusive = true;
@@ -213,8 +219,8 @@ pub unsafe extern "C" fn reovim_region_strings(args: *mut Value, result: *mut Va
                 let mut block = core::mem::MaybeUninit::<BlockDefinition>::uninit();
                 if kind == 2 {
                     funcs_retired::native::block_prep(
-                        operator.as_mut_ptr(),
-                        block.as_mut_ptr(),
+                        operator.as_mut_ptr().cast(),
+                        block.as_mut_ptr().cast(),
                         line,
                         false,
                     );
@@ -222,7 +228,7 @@ pub unsafe extern "C" fn reovim_region_strings(args: *mut Value, result: *mut Va
                     funcs_retired::native::charwise_block_prep(
                         first,
                         last,
-                        block.as_mut_ptr(),
+                        block.as_mut_ptr().cast(),
                         line,
                         inclusive,
                     );
@@ -292,8 +298,8 @@ pub unsafe extern "C" fn reovim_region_ranges(args: *mut Value, result: *mut Val
                 let block = storage.as_mut_ptr();
                 if kind == 2 {
                     funcs_retired::native::block_prep(
-                        operator.as_mut_ptr(),
-                        block,
+                        operator.as_mut_ptr().cast(),
+                        block.cast(),
                         line_number,
                         false,
                     );
@@ -301,7 +307,7 @@ pub unsafe extern "C" fn reovim_region_ranges(args: *mut Value, result: *mut Val
                     funcs_retired::native::charwise_block_prep(
                         first,
                         last,
-                        block,
+                        block.cast(),
                         line_number,
                         inclusive,
                     );

@@ -198,7 +198,7 @@ pub unsafe extern "C-unwind" fn reovim_execute_cmd_body(
             (*native::modifiers()).error_silent = 0;
         }
         if (*e).cmdidx < 0 {
-            *result = super::ex_docmd_retired::do_ucmd(e, preview);
+            *result = super::ex_docmd_retired::do_ucmd(e.cast(), preview);
         } else {
             (*e).errmsg = ptr::null_mut();
             let definition = super::lookup::commands().add((*e).cmdidx as usize);

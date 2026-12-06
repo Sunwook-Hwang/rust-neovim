@@ -83,7 +83,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_shada(e: *mut Exarg) {
                 false,
             );
         } else {
-            super::ex_docmd_retired::shada_write_file((*e).arg, (*e).forceit != 0);
+            super::ex_docmd_retired::shada_write_file((*e).arg.cast(), (*e).forceit != 0);
         }
         *shada() = saved;
     }

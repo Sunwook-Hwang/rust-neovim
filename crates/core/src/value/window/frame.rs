@@ -529,7 +529,7 @@ unsafe fn clear_clicks(wp: *mut c_void, bar: bool) {
         };
         let items = load::<*mut c_void>(wp, off);
         let count = load::<usize>(wp, len);
-        super::host::clear_click(items, count);
+        super::host::clear_click(items.cast(), count);
         crate::allocation::xfree(items);
         *field::<usize>(wp, len) = 0;
         *field::<*mut c_void>(wp, off) = ptr::null_mut();
@@ -4273,7 +4273,7 @@ unsafe fn win_free(window: *mut c_void, tab: *mut c_void) {
             ),
         ] {
             let pointer = load::<*mut c_void>(window, items);
-            super::host::clear_click(pointer, load(window, size));
+            super::host::clear_click(pointer.cast(), load(window, size));
             crate::allocation::xfree(pointer);
         }
         let mut buffer = *super::host::first_buffer();
@@ -5154,7 +5154,7 @@ unsafe fn win_close_othertab(
                 super::host::close_grid(load(grid, super::SCREEN_HANDLE));
             }
             if load::<bool>(window, crate::value::window::WIN_FLOATING) {
-                super::host::remove_grid(grid);
+                super::host::remove_grid(grid.cast());
             }
             eval_retired::reovim_window_set_buffer_ref(
                 (&mut reference as *mut BufferRef).cast(),
@@ -5378,7 +5378,7 @@ unsafe fn win_close(window: *mut c_void, free_buffer: bool, force: bool) -> i32 
             super::host::close_grid(load(grid, super::SCREEN_HANDLE));
         }
         if was_floating {
-            super::host::remove_grid(grid);
+            super::host::remove_grid(grid.cast());
             if load::<bool>(window, super::WIN_EXTERNAL) {
                 let mut tab = *super::host::first_tab();
                 while !tab.is_null() {
@@ -5683,7 +5683,7 @@ unsafe fn ui_ext_win_position(window: *mut c_void, validate: bool) {
             if super::host::multigrid() {
                 eval_retired::reovim_window_hide_grid(load(allocated, super::SCREEN_HANDLE));
             }
-            super::host::remove_grid(allocated);
+            super::host::remove_grid(allocated.cast());
         }
     }
 }
@@ -6039,7 +6039,7 @@ unsafe fn win_split_ins(
             win_init(window, *super::host::current_win(), flags);
         } else if load::<bool>(window, crate::value::window::WIN_FLOATING) {
             let grid = field::<c_void>(window, crate::value::window::WIN_GRID);
-            super::host::remove_grid(grid);
+            super::host::remove_grid(grid.cast());
             if super::host::multigrid() {
                 *field::<bool>(window, super::WIN_POS_CHANGED) = true;
             } else {

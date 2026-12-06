@@ -27,7 +27,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_autocmd(e: *mut Exarg) {
                 .cast_mut()
                 .cast();
         } else if (*e).cmdidx == id(0) {
-            super::ex_docmd_retired::do_autocmd(e, (*e).arg, (*e).forceit);
+            super::ex_docmd_retired::do_autocmd(e.cast(), (*e).arg, (*e).forceit);
         } else {
             super::ex_docmd_retired::do_augroup((*e).arg, (*e).forceit != 0);
         }

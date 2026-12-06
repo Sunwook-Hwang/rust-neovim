@@ -129,8 +129,8 @@ pub(super) unsafe extern "C" fn reovim_userfunc_undefined(name: *mut u8) -> bool
     unsafe {
         crate::autocmd::retired::apply_autocmds(
             EVENT_FUNCUNDEFINED,
-            name,
-            name,
+            name.cast(),
+            name.cast(),
             true,
             ptr::null_mut(),
         )

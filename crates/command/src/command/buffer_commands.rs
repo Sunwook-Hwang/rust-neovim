@@ -925,12 +925,12 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_listdo(e: *mut Exarg) {
                     );
                 }
             } else if is_quickfix(e) {
-                qf_size = crate::command::ex_docmd_retired::qf_get_valid_size(e);
+                qf_size = crate::command::ex_docmd_retired::qf_get_valid_size(e.cast());
                 assert!((*e).line1 >= 0);
                 if qf_size == 0 || (*e).line1 as usize > qf_size {
                     b = ptr::null_mut();
                 } else {
-                    super::ex_cmds_retired::ex_cc(e);
+                    super::ex_cmds_retired::ex_cc(e.cast());
                     b = current();
                     i = (*e).line1 - 1;
                     if (*e).addr_count <= 0 {
@@ -1026,7 +1026,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_listdo(e: *mut Exarg) {
                         break;
                     }
                     let index = crate::command::ex_docmd_retired::qf_get_cur_idx(e);
-                    super::ex_cmds_retired::ex_cnext(e);
+                    super::ex_cmds_retired::ex_cnext(e.cast());
                     if crate::command::ex_docmd_retired::qf_get_cur_idx(e) == index {
                         break;
                     }

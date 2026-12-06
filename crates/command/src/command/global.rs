@@ -141,7 +141,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_global(e: *mut Exarg) {
             let regex_ref = &*regex.as_ptr();
             let simple_pat = if !used.is_null()
                 && !regex_ref.prog.is_null()
-                && re_multiline(regex_ref.prog) == 0
+                && re_multiline(regex_ref.prog.cast()) == 0
             {
                 let used_bytes = core::ffi::CStr::from_ptr(used.cast()).to_bytes();
                 parse_simple_pattern(used_bytes, regex_ref.ic != 0)

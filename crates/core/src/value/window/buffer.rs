@@ -593,7 +593,7 @@ unsafe fn otherfile_buf(buffer: *mut c_void,
         let mut local = core::mem::MaybeUninit::<BufferFileId>::uninit();
         if id.is_null() {
             id = local.as_mut_ptr().cast();
-            valid = super::host::file_id(filename, id);
+            valid = super::host::file_id(filename, id.cast());
         }
         if !valid {
             return true;

@@ -26,16 +26,14 @@ use crate::runtime::retired::script_items;
 pub(crate) unsafe extern "C" fn builtin_lookup(name: *const u8) -> *const Builtin {
     unsafe { crate::value::expression::evaluator::funcs_retired::find_internal_func(name).cast() }
 }
+/// `mpack_parser_init()` over the evaluator's parser view.
+pub(crate) use crate::mpack::parser_init as mpack_parser_init;
 use crate::options::option_retired::c_get_option as get_option;
 pub(super) use crate::options::option_retired::c_get_option_sctx as get_option_sctx;
 pub(super) use crate::options::option_retired::c_is_option_hidden as is_option_hidden;
 use crate::options::option_retired::c_is_tty_option as is_tty_option;
 use crate::options::option_retired::c_option_has_type as option_has_type;
 use crate::value::expression::evaluator::buffer_builtins::buffer_builtins_funcs_retired::tv_get_buf;
-/// `mpack_parser_init()` over the evaluator's parser view.
-pub(crate) unsafe extern "C" fn mpack_parser_init(parser: *mut MpackParser, flags: u32) {
-    unsafe { crate::mpack::parser_init(parser.cast(), flags) }
-}
 
 #[repr(transparent)]
 pub struct SyncConstU8(*const u8);
@@ -452,18 +450,9 @@ pub(crate) unsafe extern "C-unwind" fn reovim_evaluator_lua_eval(
 pub(crate) use crate::value::decode::json::reovim_json_decode as reovim_evaluator_json_decode;
 pub(crate) use crate::value::decode::msgpack::reovim_mpack_unpack as reovim_evaluator_unpack_value;
 
-pub(crate) unsafe extern "C" fn reovim_evaluator_parse_value(
-    parser: *mut MpackParser,
-    buf: *mut *const u8,
-    len: *mut usize,
-) -> i32 {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { crate::value::decode::msgpack::reovim_mpack_parse(parser.cast(), buf, len) }
-}
+pub(crate) use crate::value::decode::msgpack::reovim_mpack_parse as reovim_evaluator_parse_value;
 
-pub(crate) unsafe extern "C" fn reovim_evaluator_parser_error_free(parser: *mut MpackParser) {
-    unsafe { crate::value::decode::msgpack::reovim_mpack_error_free(parser.cast()) }
-}
+pub(crate) use crate::value::decode::msgpack::reovim_mpack_error_free as reovim_evaluator_parser_error_free;
 
 pub(crate) use crate::value::expression::evaluator::remaining_builtins::remaining_builtins_funcs_retired::get_function_name as reovim_evaluator_function_completion;
 

@@ -10,10 +10,10 @@ pub(super) use crate::value::expression::evaluator::funcs_retired::native::*;
 pub(super) const NAME_SIZE: usize = 4096;
 pub(super) const IO_SIZE: usize = 1025;
 
-/// `apply_autocmds(event, NULL, NULL, false, buf)`.
+/// `apply_autocmds(event, NULL.cast(), NULL.cast(), false, buf.cast())`.
 pub unsafe extern "C" fn reovim_job_autocmd(event: i32, buf: *mut u8) {
     unsafe {
-        apply_autocmds(event, ptr::null_mut(), ptr::null_mut(), false, buf);
+        apply_autocmds(event, ptr::null_mut(), ptr::null_mut(), false, buf.cast());
     }
 }
 /// `home_replace(NULL, name, dest, size, true)`.

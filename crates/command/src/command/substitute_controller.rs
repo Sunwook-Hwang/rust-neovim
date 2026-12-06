@@ -396,7 +396,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
             && (*m).ic == 0
             && !pat.is_null()
             && patlen > 0
-            && re_multiline((*m).prog) == 0
+            && re_multiline((*m).prog.cast()) == 0
             && !expression(sub)
             && sub_bytes
                 .iter()
@@ -1250,7 +1250,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                             || !((*FLAGS.get()).do_all || again)
                             || (*first_text.add(matchcol as usize) == 0
                                 && nmatch <= 1
-                                && re_multiline((*m).prog) == 0);
+                                && re_multiline((*m).prog.cast()) == 0);
                         nmatch = -1;
                         let flush = last
                             || matched_below > 0

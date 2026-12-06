@@ -5,13 +5,13 @@ use super::*;
 
 use crate::value::expression::evaluator::funcs_retired::native::*;
 
-/// `setmark_pos(name, position, number, NULL)`.
+/// `setmark_pos(name, position.cast(), number, NULL.cast())`.
 pub unsafe extern "C" fn reovim_cursor_set_mark(
     name: i32,
     position: *mut Position,
     number: i32,
 ) -> i32 {
-    unsafe { setmark_pos(name, position, number, ptr::null_mut()) }
+    unsafe { setmark_pos(name, position.cast(), number, ptr::null_mut()) }
 }
 
 funcs_retired::builtin_wrappers!(@nohost;

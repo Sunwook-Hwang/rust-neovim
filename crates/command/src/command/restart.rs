@@ -244,14 +244,14 @@ pub unsafe extern "C-unwind" fn reovim_ex_restart(e: *mut Exarg) {
         };
         let environment = super::ex_docmd_retired::reovim_command_restart_environment();
         super::ex_docmd_retired::tv_dict_add_str(
-            environment,
+            environment.cast(),
             c"__NVIM_STARTREASON".as_ptr().cast(),
             b"__NVIM_STARTREASON".len(),
             reason,
         );
         if cfg!(windows) {
             super::ex_docmd_retired::tv_dict_add_str(
-                environment,
+                environment.cast(),
                 c"__NVIM_RESTART_ALLOC_CONSOLE".as_ptr().cast(),
                 b"__NVIM_RESTART_ALLOC_CONSOLE".len(),
                 c"1".as_ptr().cast(),

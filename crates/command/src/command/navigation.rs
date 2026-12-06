@@ -210,9 +210,9 @@ pub unsafe extern "C-unwind" fn reovim_ex_do_buffer(e: *mut Exarg) {
             (*e).errmsg = nav_error(3, (*e).arg);
         } else {
             if (*e).addr_count == 0 {
-                super::ex_docmd_retired::goto_buffer(e, 0, 1, 0);
+                super::ex_docmd_retired::goto_buffer(e.cast(), 0, 1, 0);
             } else {
-                super::ex_docmd_retired::goto_buffer(e, 1, 1, (*e).line2);
+                super::ex_docmd_retired::goto_buffer(e.cast(), 1, 1, (*e).line2);
             }
             if !(*e).do_ecmd_cmd.is_null() {
                 super::ex_docmd_retired::do_cmdline_cmd((*e).do_ecmd_cmd);
@@ -222,7 +222,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_do_buffer(e: *mut Exarg) {
 }
 unsafe fn buffer(e: *mut Exarg, start: i32, direction: i32, count: i32) {
     unsafe {
-        super::ex_docmd_retired::goto_buffer(e, start, direction, count);
+        super::ex_docmd_retired::goto_buffer(e.cast(), start, direction, count);
         if !(*e).do_ecmd_cmd.is_null() {
             super::ex_docmd_retired::do_cmdline_cmd((*e).do_ecmd_cmd);
         }

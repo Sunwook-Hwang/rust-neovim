@@ -892,7 +892,7 @@ pub unsafe extern "C-unwind" fn reovim_call_findfunc(pattern: *mut u8, complete:
             } else {
                 emsg(filename_error_text(12));
             }
-            super::ex_docmd_retired::tv_clear(result);
+            super::ex_docmd_retired::tv_clear(result.cast());
         }
         list
     }

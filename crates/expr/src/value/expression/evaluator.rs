@@ -1433,7 +1433,7 @@ evaluation!(partial_free, reovim_partial_free, (e, partial: *mut Partial) -> (),
             (crate::value::typval_retired::reovim_value_func_unref)((*partial).name);
             crate::allocation::xfree((*partial).name.cast());
         } else {
-            eval_host::function_unref((*partial).func);
+            eval_host::function_unref((*partial).func.cast());
         }
         crate::allocation::xfree(partial.cast());
     }
@@ -3892,7 +3892,7 @@ evaluation!(msgpackparse_unpack_list, reovim_msgpackparse_unpack_list, (e, list:
             data: Payload { number: 0 },
         };
         let mut parser = core::mem::MaybeUninit::<MpackParser>::uninit();
-        crate::value::expression::evaluator::vars::retired::mpack_parser_init(parser.as_mut_ptr(), 0);
+        crate::value::expression::evaluator::vars::retired::mpack_parser_init(parser.as_mut_ptr().cast(), 0);
         (*parser.as_mut_ptr()).data.pointer = ptr::addr_of_mut!(current).cast();
         let mut status = 0;
         let mut read_failed = false;
@@ -3907,7 +3907,7 @@ evaluation!(msgpackparse_unpack_list, reovim_msgpackparse_unpack_list, (e, list:
             size += read;
             let mut p = buffer.cast_const();
             while size != 0 {
-                status = crate::value::expression::evaluator::vars::retired::reovim_evaluator_parse_value(parser.as_mut_ptr(), &mut p, &mut size);
+                status = crate::value::expression::evaluator::vars::retired::reovim_evaluator_parse_value(parser.as_mut_ptr().cast(), &mut p, &mut size);
                 if status == 0 {
                     list_append_owned(output, current);
                     current.kind = UNKNOWN;
@@ -3927,10 +3927,10 @@ evaluation!(msgpackparse_unpack_list, reovim_msgpackparse_unpack_list, (e, list:
             }
         }
         if !read_failed && status != 0 {
-            crate::value::expression::evaluator::vars::retired::reovim_evaluator_parser_error_free(parser.as_mut_ptr());
+            crate::value::expression::evaluator::vars::retired::reovim_evaluator_parser_error_free(parser.as_mut_ptr().cast());
             emsg_mpack_error(e, status);
         }
-        eval_host::free_block(buffer);
+        eval_host::free_block(buffer.cast());
     }
 });
 evaluation!(f_get, reovim_f_get, (e, args: *mut Value, ret: *mut Value) -> (), {
@@ -4840,10 +4840,8 @@ pub mod eval_host {
                 .cast_mut()
         }
     }
-    pub(crate) unsafe fn function_unref(a0: *mut c_void) {
-        unsafe { userfunc::reovim_user_func_ptr_unref(a0.cast()) }
-    }
     pub(crate) use parser::reovim_eval_one_expr_in_str as interp_expr;
+    pub(crate) use userfunc::reovim_user_func_ptr_unref as function_unref;
     pub(crate) unsafe fn cursor_line() -> i32 {
         unsafe {
             (*(*current_window())
@@ -5029,9 +5027,7 @@ pub mod eval_host {
     pub(crate) unsafe fn alloc_block() -> *mut u8 {
         unsafe { crate::allocation::reovim_alloc_block().cast() }
     }
-    pub(crate) unsafe fn free_block(a0: *mut u8) {
-        unsafe { crate::allocation::reovim_free_block(a0.cast()) }
-    }
+    pub(crate) use crate::allocation::reovim_free_block as free_block;
     pub(crate) unsafe fn printable_function(a0: *const c_void) -> *const u8 {
         unsafe { userfunc::reovim_user_printable_func_name(a0.cast_mut().cast()).cast_const() }
     }

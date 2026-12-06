@@ -375,7 +375,8 @@ pub unsafe extern "C-unwind" fn reovim_parse_address(
                                 }
                                 7 => {
                                     (*e).line1 = 1;
-                                    let size = super::ex_docmd_retired::qf_get_size(e) as i32;
+                                    let size =
+                                        super::ex_docmd_retired::qf_get_size(e.cast()) as i32;
                                     (*e).line2 = if size == 0 { 1 } else { size };
                                 }
                                 _ => {}
@@ -585,7 +586,7 @@ unsafe fn current_address(e: *mut Exarg, domain: i32) -> i32 {
             3 | 4 => read(*super::ranges::buffer(), 3),
             5 => reovim_cmd_current_tab(*super::ranges::tab()),
             8 => crate::command::ex_docmd_retired::qf_get_cur_idx(e) as i32,
-            7 => super::ex_docmd_retired::qf_get_cur_valid_idx(e),
+            7 => super::ex_docmd_retired::qf_get_cur_valid_idx(e.cast()),
             6 => 1,
             _ => 0,
         }
@@ -643,11 +644,11 @@ pub unsafe extern "C-unwind" fn reovim_get_address(
                             5 => reovim_cmd_current_tab(ptr::null()),
                             8 => {
                                 // every entry counts here; the range host only has the valid size
-                                let size = super::ex_docmd_retired::qf_get_size(e) as i32;
+                                let size = super::ex_docmd_retired::qf_get_size(e.cast()) as i32;
                                 if size == 0 { 1 } else { size }
                             }
                             7 => {
-                                let size = super::ex_docmd_retired::qf_get_size(e) as i32;
+                                let size = super::ex_docmd_retired::qf_get_size(e.cast()) as i32;
                                 if size == 0 { 1 } else { size }
                             }
                             _ => line,

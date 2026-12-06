@@ -222,55 +222,12 @@ pub mod native {
     use remaining_builtins::TagCursor;
     use search_builtins::Arguments;
 
-    #[inline]
-    pub(crate) unsafe fn apply_autocmds(
-        event: i32,
-        fname: *mut u8,
-        fname_io: *mut u8,
-        force: bool,
-        buf: *mut u8,
-    ) -> bool {
-        unsafe {
-            crate::autocmd::apply_autocmds(event, fname.cast(), fname_io.cast(), force, buf.cast())
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn block_prep(
-        oap: *mut OperatorArguments,
-        bdp: *mut BlockDefinition,
-        lnum: i32,
-        is_del: bool,
-    ) {
-        unsafe {
-            crate::upcalls_l5_edit::reovim_upcall_l5e_op_block_prep(
-                oap.cast(),
-                bdp.cast(),
-                lnum,
-                is_del,
-            )
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn charwise_block_prep(
-        start: crate::value::mbyte::Position,
-        end: crate::value::mbyte::Position,
-        bdp: *mut BlockDefinition,
-        lnum: i32,
-        inclusive: bool,
-    ) {
-        unsafe {
-            crate::upcalls_l5_edit::reovim_upcall_l5e_op_charwise_block_prep(
-                start,
-                end,
-                bdp.cast(),
-                lnum,
-                inclusive,
-            )
-        }
-    }
+    pub(crate) use crate::autocmd::apply_autocmds;
     pub(crate) use crate::storage::buffer_retired::buf_close_terminal;
     pub(crate) use crate::storage::memline::native::{decl, incl};
     pub(crate) use crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor as check_cursor;
+    pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_op_block_prep as block_prep;
+    pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_op_charwise_block_prep as charwise_block_prep;
     pub(crate) use crate::value::context::{
         ctx_free, ctx_from_dict, ctx_get, ctx_restore, ctx_save, ctx_to_dict,
     };
@@ -298,18 +255,7 @@ pub mod native {
         reovim_upcall_feat_tag_tagname_free as tagname_free,
     };
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_expand_filename as expand_filename;
-    #[inline]
-    pub(crate) unsafe fn getvvcol(
-        wp: *mut u8,
-        pos: *mut crate::value::mbyte::Position,
-        start: *mut i32,
-        cursor: *mut i32,
-        end: *mut i32,
-    ) {
-        unsafe {
-            crate::upcalls_l5_cursor::reovim_upcall_l5c_getvvcol(wp.cast(), pos, start, cursor, end)
-        }
-    }
+    pub(crate) use crate::upcalls_l5_cursor::reovim_upcall_l5c_getvvcol as getvvcol;
     #[inline]
     pub(crate) unsafe fn ml_get_buf_len(buf: *mut u8, lnum: i32) -> i32 {
         unsafe { crate::storage::memline::native::ml_get_buf_len(buf.cast(), lnum) }
@@ -368,28 +314,13 @@ pub mod native {
             )
         }
     }
-    pub use crate::storage::buffer_retired::setfname;
-    #[inline]
-    pub(crate) unsafe fn setmark_pos(
-        c: i32,
-        pos: *mut Position,
-        fnum: i32,
-        fpos: *mut c_void,
-    ) -> i32 {
-        unsafe {
-            crate::upcalls_l5_edit::reovim_upcall_l5e_m_setmark_pos(
-                c,
-                pos.cast(),
-                fnum,
-                fpos.cast(),
-            )
-        }
-    }
     pub(crate) use crate::event::multiqueue::entry_multiqueue_empty as multiqueue_empty;
     pub(crate) use crate::spell::incoming::{
         reovim_spell_lookup_check_direct, reovim_spell_navigation_move_direct,
     };
+    pub use crate::storage::buffer_retired::setfname;
     pub(crate) use crate::upcalls_l5_cursor::reovim_upcall_l5c_win_col_off as win_col_off;
+    pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_m_setmark_pos as setmark_pos;
     pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_op_cursor_pos_info as cursor_pos_info;
     #[inline]
     pub(crate) unsafe fn time_watcher_close(
@@ -434,8 +365,8 @@ pub mod native {
         unsafe { crate::value::window::eval_retired::win_id2wp_tp(a0, a1).cast() }
     }
     pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_syn_get_info as get_syntax_info;
-    pub(crate) unsafe extern "C" fn loop_on_put(a0: *mut c_void, a1: *mut c_void) {
-        unsafe { crate::event::loop_state::entry_loop_on_put(a0.cast(), a1) }
+    pub(crate) unsafe extern "C" fn loop_on_put(q: *mut c_void, data: *mut c_void) {
+        unsafe { crate::event::loop_state::entry_loop_on_put(q.cast(), data) }
     }
     pub(crate) use crate::environment::stdpaths::entry_get_appname as get_appname;
     pub(crate) use crate::environment::stdpaths::entry_get_xdg_home as get_xdg_home;
@@ -475,15 +406,13 @@ pub mod native {
     pub(crate) use crate::environment::reovim_os_copy_fullenv as os_copy_fullenv;
     pub(crate) use crate::environment::reovim_os_free_fullenv as os_free_fullenv;
     pub(crate) use crate::environment::reovim_os_get_fullenv_size as os_get_fullenv_size;
-    pub(crate) use crate::filesystem::reovim_os_isdir as os_isdir;
-    pub(crate) use crate::os_libcall::entry_os_libcall as os_libcall;
-    pub(crate) unsafe extern "C" fn os_localtime_r(a0: *const i64, a1: *mut c_void) -> *mut c_void {
-        unsafe { crate::os_time::entry_os_localtime_r(a0.cast(), a1) }
-    }
     pub(crate) use crate::environment::stdpaths::entry_stdpaths_get_xdg_var as stdpaths_get_xdg_var;
     pub(crate) use crate::filesystem::operations::reovim_os_setperm as os_setperm;
+    pub(crate) use crate::filesystem::reovim_os_isdir as os_isdir;
     pub(crate) use crate::options::option_retired::c_set_option_value_give_err as set_option_value_give_err;
+    pub(crate) use crate::os_libcall::entry_os_libcall as os_libcall;
     pub(crate) use crate::os_shell::argv::entry_shell_free_argv as shell_free_argv;
+    pub(crate) use crate::os_time::entry_os_localtime_r as os_localtime_r;
     pub(crate) use crate::os_time::entry_os_strptime as os_strptime;
     pub(crate) unsafe extern "C" fn vim_env_iter(
         a0: i8,
@@ -599,9 +528,7 @@ pub unsafe extern "C" fn find_internal_func(name: *const u8) -> *const Def {
 
 /// # Safety
 /// As the C function: `fdef` is an entry of the builtin table.
-pub unsafe extern "C" fn check_internal_func(fdef: *const Def, argcount: i32) -> i32 {
-    unsafe { reovim_check_internal_func(fdef.cast(), argcount) }
-}
+pub use super::reovim_check_internal_func as check_internal_func;
 
 pub use super::{
     reovim_call_internal_func as call_internal_func,

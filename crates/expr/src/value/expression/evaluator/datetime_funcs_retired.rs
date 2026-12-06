@@ -15,9 +15,9 @@ type Tm = core::mem::MaybeUninit<[u64; TM_SIZE / 8]>;
 pub unsafe extern "C" fn reovim_datetime_now() -> i64 {
     unsafe { time(ptr::null_mut()) }
 }
-/// `os_localtime_r(&value, storage)`.
+/// `os_localtime_r((&value).cast(), storage)`.
 pub unsafe extern "C" fn reovim_datetime_local(value: i64, storage: *mut c_void) -> *mut c_void {
-    unsafe { os_localtime_r(&value, storage) }
+    unsafe { os_localtime_r((&value as *const i64).cast(), storage) }
 }
 pub use crate::ffi::libc_ext::{
     mktime as reovim_datetime_epoch, strftime as reovim_datetime_format,

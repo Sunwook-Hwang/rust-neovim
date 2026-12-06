@@ -42,7 +42,7 @@ pub unsafe extern "C" fn reovim_viewport_virtcol(args: *const Value, result: *mu
                     }
                 }
                 funcs_retired::native::getvvcol(
-                    window,
+                    window.cast(),
                     pos.cast(),
                     &mut first,
                     ptr::null_mut(),

@@ -126,7 +126,7 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
             let mut tail = reovim_cmd_after_range((&mut e as *mut Exarg).cast());
             reovim_ex_profile_command(&e, stack.cast(), getter, cookie);
             if !*exiting() {
-                super::ex_docmd_retired::dbg_check_breakpoint(&mut e);
+                super::ex_docmd_retired::dbg_check_breakpoint((&mut e as *mut Exarg).cast());
             }
             if e.skip == 0 && *ex_exc::interrupted() {
                 e.skip = 1;
@@ -403,7 +403,12 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
                     normal_native::function_getter(),
                 ) && super::ex_docmd_retired::current_func_returned() != 0
                 {
-                    super::ex_docmd_retired::do_return(&mut e, true, false, ptr::null_mut());
+                    super::ex_docmd_retired::do_return(
+                        (&mut e as *mut Exarg).cast(),
+                        true,
+                        false,
+                        ptr::null_mut(),
+                    );
                 }
             }
             *ex_exc::rethrow() = false;

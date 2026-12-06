@@ -380,7 +380,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_write(e: *mut Exarg) -> i32 {
                     name,
                     (*e).line1,
                     (*e).line2,
-                    e,
+                    e.cast(),
                     (*e).append != 0,
                     (*e).forceit != 0,
                     true,

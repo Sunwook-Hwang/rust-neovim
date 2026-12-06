@@ -137,12 +137,9 @@ pub(super) use crate::storage::buffer_retired::buf_clear_file;
 pub(super) use crate::storage::buffer_retired::get_winopts;
 pub(super) use crate::upcalls_l4_display::reovim_upcall_l4d_diff_buf_add as diff_buf_add;
 pub(super) use crate::upcalls_l4_display::reovim_upcall_l4d_diff_invalidate as diff_invalidate;
+pub(super) use crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_check_size as terminal_check_size;
 pub(super) use crate::value::window::retired::check_lnums;
 pub(super) use crate::value::window::retired::curwin_init;
-#[inline]
-pub(super) unsafe fn terminal_check_size(buf: *mut c_void) {
-    unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_check_size(buf.cast()) }
-}
 #[inline]
 pub(super) unsafe fn set_bufref(bufref: *mut BufferReference, buf: *mut c_void) {
     unsafe { crate::storage::buffer_retired::set_bufref(bufref.cast(), buf) }
@@ -167,13 +164,10 @@ pub(super) use crate::arglist::retired::editing_arg_idx;
 pub(super) unsafe fn vim_regfree(prog: *mut crate::regex::Prog) {
     unsafe { crate::regex::entry_vim_regfree(prog.cast()) }
 }
+pub(super) use crate::completion::ex_getln_retired::c_gotocmdline as gotocmdline;
+pub(super) use crate::regex::entry_re_multiline as re_multiline;
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_os_fast_breakcheck as fast_breakcheck;
 pub(super) use crate::value::mbyte::retired::utf_iscomposing_first;
-#[inline]
-pub(super) unsafe fn re_multiline(prog: *const crate::regex::Prog) -> i32 {
-    unsafe { crate::regex::entry_re_multiline(prog.cast()) }
-}
-pub(super) use crate::completion::ex_getln_retired::c_gotocmdline as gotocmdline;
 
 pub(super) use crate::autocmd::retired::augroup_exists;
 pub(super) use crate::os_shell::argv::entry_shell_build_argv as shell_build_argv;
@@ -218,16 +212,6 @@ pub(super) use crate::arglist::retired::set_arglist;
 use crate::autocmd::retired::apply_autocmds_retval;
 pub(super) use crate::autocmd::retired::do_doautocmd;
 pub(super) use crate::completion::ex_getln_retired::c_curbuf_locked as curbuf_locked;
-#[inline]
-pub(super) unsafe extern "C-unwind" fn ex_cc(eap: *mut crate::value::abi_types::Exarg) {
-    // SAFETY: Caller passes valid `exarg_T*`.
-    unsafe { crate::upcalls_features::reovim_upcall_feat_qf_ex_cc(eap.cast()) }
-}
-#[inline]
-pub(super) unsafe extern "C-unwind" fn ex_cnext(eap: *mut crate::value::abi_types::Exarg) {
-    // SAFETY: Caller passes valid `exarg_T*`.
-    unsafe { crate::upcalls_features::reovim_upcall_feat_qf_ex_cnext(eap.cast()) }
-}
 pub(super) use crate::search::patterns::retired::entry_search_regcomp as search_regcomp;
 pub(super) use crate::spell::retired::entry_parse_spelllang as parse_spelllang;
 pub(super) use crate::storage::buffer_retired::buf_ensure_loaded;
@@ -238,6 +222,8 @@ pub(super) use crate::storage::buffer_retired::fileinfo as fileinfo_unwind;
 pub(super) use crate::storage::buffer_retired::no_write_message;
 pub(super) use crate::storage::buffer_retired::no_write_message_buf;
 pub(super) use crate::storage::buffer_retired::setaltfname;
+pub(super) use crate::upcalls_features::reovim_upcall_feat_qf_ex_cc as ex_cc;
+pub(super) use crate::upcalls_features::reovim_upcall_feat_qf_ex_cnext as ex_cnext;
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_dig_keymap_init as keymap_init;
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_prompt_for_input as prompt_for_input;
 pub(super) use crate::value::window::retired::check_can_set_curbuf_forceit;
@@ -277,35 +263,7 @@ pub(super) unsafe fn getcmdline_prompt(
     }
 }
 
-#[inline]
-#[allow(clippy::too_many_arguments)]
-pub(super) unsafe fn buf_write(
-    buf: *mut c_void,
-    fname: *mut u8,
-    sfname: *mut u8,
-    start: i32,
-    end: i32,
-    eap: *mut Exarg,
-    append: bool,
-    forceit: bool,
-    reset_changed: bool,
-    filtering: bool,
-) -> i32 {
-    unsafe {
-        crate::value::window::frame::buf_write_entry(
-            buf,
-            fname,
-            sfname,
-            start,
-            end,
-            eap.cast(),
-            append,
-            forceit,
-            reset_changed,
-            filtering,
-        )
-    }
-}
+pub(super) use crate::value::window::frame::buf_write_entry as buf_write;
 
 // ============================================================================
 // File-scope mutable state previously in `ex_cmds.c`.

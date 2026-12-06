@@ -196,7 +196,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_operators(e: *mut Exarg) {
         }
         if (*e).cmdidx == id(1) {
             (*oa).op_type = id(11);
-            super::ex_docmd_retired::op_delete(oa);
+            super::ex_docmd_retired::op_delete(oa.cast());
         } else if (*e).cmdidx == id(0) {
             (*oa).op_type = id(12);
             super::ex_docmd_retired::op_yank(oa.cast(), true);

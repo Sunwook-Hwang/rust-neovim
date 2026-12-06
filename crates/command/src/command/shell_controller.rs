@@ -301,7 +301,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_filter(
                     ptr::null_mut(),
                     first,
                     last,
-                    e,
+                    e.cast(),
                     false,
                     false,
                     false,

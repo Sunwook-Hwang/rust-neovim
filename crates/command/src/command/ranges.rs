@@ -289,7 +289,7 @@ pub unsafe extern "C" fn reovim_cmd_default_range(e: *mut Exarg) -> i32 {
             TABS => reovim_cmd_current_tab(*self::tab()),
             RELATIVE | UNSIGNED => 1,
             QUICKFIX => super::ex_docmd_retired::qf_get_cur_idx(e) as i32,
-            VALID => super::ex_docmd_retired::qf_get_cur_valid_idx(e),
+            VALID => super::ex_docmd_retired::qf_get_cur_valid_idx(e.cast()),
             _ => 0,
         }
     }
@@ -329,7 +329,7 @@ pub unsafe extern "C-unwind" fn reovim_cmd_all_range(e: *mut Exarg) {
                 }
             }
             VALID => {
-                (*e).line2 = super::ex_docmd_retired::qf_get_valid_size(e) as i32;
+                (*e).line2 = super::ex_docmd_retired::qf_get_valid_size(e.cast()) as i32;
                 if (*e).line2 == 0 {
                     (*e).line2 = 1;
                 }
@@ -497,7 +497,8 @@ pub unsafe extern "C-unwind" fn reovim_cmd_invalid_range(e: *mut Exarg) -> *mut 
                 }
                 VALID => {
                     ((*e).line2 != 1
-                        && (*e).line2 as usize > super::ex_docmd_retired::qf_get_valid_size(e))
+                        && (*e).line2 as usize
+                            > super::ex_docmd_retired::qf_get_valid_size(e.cast()))
                         || (*e).line2 < 0
                 }
                 _ => false,
