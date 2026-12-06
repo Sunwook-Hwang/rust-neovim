@@ -343,6 +343,26 @@ export!(reovim_in_history, (kind:i32,string:*const u8,move_to_front:i32,separato
     contains(kind,string,move_to_front,separator)
 });
 
+const HISTORY_KIND_NAMES: [&[u8]; 5] = [b"cmd", b"search", b"expr", b"input", b"debug"];
+
+/// Pure Safe Rust parser for Vim history type names (`cmd`, `search`, `expr`, `input`,
+/// `debug`, or unique prefixes) and single-character shorthands (`:`, `=`, `@`, `>`, `?`, `/`).
+pub(crate) fn parse_history_kind_bytes(name: &[u8]) -> i32 {
+    if name.is_empty() {
+        return -1;
+    }
+    for (kind, full) in HISTORY_KIND_NAMES.iter().enumerate() {
+        if name.len() <= full.len() && full[..name.len()].eq_ignore_ascii_case(name) {
+            return kind as i32;
+        }
+    }
+    if name.len() == 1 && b":=@>?/".contains(&name[0]) {
+        history_type(i32::from(name[0] as i8))
+    } else {
+        -1
+    }
+}
+
 unsafe fn history_kind(name: *const u8, length: usize, return_default: bool) -> i32 {
     unsafe {
         if length == 0 {
@@ -352,21 +372,7 @@ unsafe fn history_kind(name: *const u8, length: usize, return_default: bool) -> 
                 history_type(first_character())
             };
         }
-        for kind in 0..5 {
-            if crate::text::case_compare::strncasecmp(
-                name,
-                *input_hf::history_names().add(kind),
-                length,
-            ) == 0
-            {
-                return kind as i32;
-            }
-        }
-        if length == 1 && b":=@>?/".contains(&*name) {
-            history_type(*name as i8 as i32)
-        } else {
-            -1
-        }
+        parse_history_kind_bytes(core::slice::from_raw_parts(name, length))
     }
 }
 export!(reovim_get_histtype, (name:*const u8,length:usize,return_default:bool) -> i32, {
@@ -714,3 +720,26 @@ pub mod prompt;
 pub(crate) use reovim_clr_history as clr_history;
 pub(crate) use reovim_hist_get_array as hist_get_array;
 pub(crate) use reovim_init_history as init_history;
+
+#[cfg(test)]
+mod input_history_safe_tests {
+    use super::parse_history_kind_bytes;
+
+    #[test]
+    fn parses_history_names_prefixes_and_shorthands() {
+        assert_eq!(parse_history_kind_bytes(b"cmd"), 0);
+        assert_eq!(parse_history_kind_bytes(b"C"), 0);
+        assert_eq!(parse_history_kind_bytes(b"search"), 1);
+        assert_eq!(parse_history_kind_bytes(b"EX"), 2);
+        assert_eq!(parse_history_kind_bytes(b"input"), 3);
+        assert_eq!(parse_history_kind_bytes(b"debug"), 4);
+        assert_eq!(parse_history_kind_bytes(b":"), 0);
+        assert_eq!(parse_history_kind_bytes(b"/"), 1);
+        assert_eq!(parse_history_kind_bytes(b"?"), 1);
+        assert_eq!(parse_history_kind_bytes(b"="), 2);
+        assert_eq!(parse_history_kind_bytes(b"@"), 3);
+        assert_eq!(parse_history_kind_bytes(b">"), 4);
+        assert_eq!(parse_history_kind_bytes(b"cmdx"), -1);
+        assert_eq!(parse_history_kind_bytes(b""), -1);
+    }
+}
