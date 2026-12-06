@@ -239,7 +239,7 @@ pub(super) unsafe fn add_to_showcmd(c: i32) -> bool {
     unsafe {
         if !enabled()
             || *crate::message::host::silent() != 0
-            || *crate::value::normal_mode::host::ex_normal_busy() != 0
+            || reovim_base::editor_globals::ex_normal_busy() != 0
         {
             return false;
         }

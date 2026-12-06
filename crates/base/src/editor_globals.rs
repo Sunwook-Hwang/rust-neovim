@@ -28,6 +28,17 @@ static UPDATING_SCREEN: AtomicBool = AtomicBool::new(false);
 static CLEAR_CMDLINE: AtomicBool = AtomicBool::new(false);
 static MODE_DISPLAYED: AtomicBool = AtomicBool::new(false);
 static ARROW_USED: AtomicBool = AtomicBool::new(false);
+static DO_REDRAW: AtomicBool = AtomicBool::new(false);
+static EX_NORMAL_BUSY: AtomicI32 = AtomicI32::new(0);
+static POSTPONED_SPLIT: AtomicI32 = AtomicI32::new(0);
+static REDRAW_MODE: AtomicBool = AtomicBool::new(false);
+static REG_RECORDING: AtomicI32 = AtomicI32::new(0);
+static MOTION_FORCE: AtomicI32 = AtomicI32::new(0);
+static NO_HLSEARCH: AtomicBool = AtomicBool::new(false);
+static STOP_INSERT_MODE: AtomicBool = AtomicBool::new(false);
+static CMD_SILENT: AtomicBool = AtomicBool::new(false);
+static FULL_SCREEN: AtomicBool = AtomicBool::new(false);
+static NO_SMARTCASE: AtomicBool = AtomicBool::new(false);
 
 /// Number of substitutions performed by the last `:substitute` / spell-replace.
 #[inline]
@@ -293,6 +304,144 @@ pub fn set_arrow_used(value: bool) {
     ARROW_USED.store(value, Ordering::Relaxed);
 }
 
+/// Whether a screen redraw has been requested (`do_redraw`).
+#[inline]
+pub fn do_redraw() -> bool {
+    DO_REDRAW.load(Ordering::Relaxed)
+}
+
+/// Set whether a screen redraw has been requested (`do_redraw`).
+#[inline]
+pub fn set_do_redraw(value: bool) {
+    DO_REDRAW.store(value, Ordering::Relaxed);
+}
+
+/// Nesting count of `:normal` execution (`ex_normal_busy`).
+#[inline]
+pub fn ex_normal_busy() -> i32 {
+    EX_NORMAL_BUSY.load(Ordering::Relaxed)
+}
+
+/// Set nesting count of `:normal` execution (`ex_normal_busy`).
+#[inline]
+pub fn set_ex_normal_busy(value: i32) {
+    EX_NORMAL_BUSY.store(value, Ordering::Relaxed);
+}
+
+/// Increment/decrement `ex_normal_busy` by `delta`.
+#[inline]
+pub fn add_ex_normal_busy(delta: i32) {
+    EX_NORMAL_BUSY.fetch_add(delta, Ordering::Relaxed);
+}
+
+/// Postponed window split height (`postponed_split`).
+#[inline]
+pub fn postponed_split() -> i32 {
+    POSTPONED_SPLIT.load(Ordering::Relaxed)
+}
+
+/// Set postponed window split height (`postponed_split`).
+#[inline]
+pub fn set_postponed_split(value: i32) {
+    POSTPONED_SPLIT.store(value, Ordering::Relaxed);
+}
+
+/// Whether the mode line needs to be redrawn (`redraw_mode`).
+#[inline]
+pub fn redraw_mode() -> bool {
+    REDRAW_MODE.load(Ordering::Relaxed)
+}
+
+/// Set whether the mode line needs to be redrawn (`redraw_mode`).
+#[inline]
+pub fn set_redraw_mode(value: bool) {
+    REDRAW_MODE.store(value, Ordering::Relaxed);
+}
+
+/// Register currently being recorded (`reg_recording`, 0 when inactive).
+#[inline]
+pub fn reg_recording() -> i32 {
+    REG_RECORDING.load(Ordering::Relaxed)
+}
+
+/// Set register currently being recorded (`reg_recording`).
+#[inline]
+pub fn set_reg_recording(value: i32) {
+    REG_RECORDING.store(value, Ordering::Relaxed);
+}
+
+/// Forced motion type (`motion_force`).
+#[inline]
+pub fn motion_force() -> i32 {
+    MOTION_FORCE.load(Ordering::Relaxed)
+}
+
+/// Set forced motion type (`motion_force`).
+#[inline]
+pub fn set_motion_force(value: i32) {
+    MOTION_FORCE.store(value, Ordering::Relaxed);
+}
+
+/// Whether `:nohlsearch` temporarily suppresses search highlighting (`no_hlsearch`).
+#[inline]
+pub fn no_hlsearch() -> bool {
+    NO_HLSEARCH.load(Ordering::Relaxed)
+}
+
+/// Set whether `:nohlsearch` temporarily suppresses search highlighting (`no_hlsearch`).
+#[inline]
+pub fn set_no_hlsearch(value: bool) {
+    NO_HLSEARCH.store(value, Ordering::Relaxed);
+}
+
+/// Whether Insert mode should stop (`stop_insert_mode`).
+#[inline]
+pub fn stop_insert_mode() -> bool {
+    STOP_INSERT_MODE.load(Ordering::Relaxed)
+}
+
+/// Set whether Insert mode should stop (`stop_insert_mode`).
+#[inline]
+pub fn set_stop_insert_mode(value: bool) {
+    STOP_INSERT_MODE.store(value, Ordering::Relaxed);
+}
+
+/// Whether the current command line is silent (`cmd_silent`).
+#[inline]
+pub fn cmd_silent() -> bool {
+    CMD_SILENT.load(Ordering::Relaxed)
+}
+
+/// Set whether the current command line is silent (`cmd_silent`).
+#[inline]
+pub fn set_cmd_silent(value: bool) {
+    CMD_SILENT.store(value, Ordering::Relaxed);
+}
+
+/// Whether the full screen is active (`full_screen`).
+#[inline]
+pub fn full_screen() -> bool {
+    FULL_SCREEN.load(Ordering::Relaxed)
+}
+
+/// Set whether the full screen is active (`full_screen`).
+#[inline]
+pub fn set_full_screen(value: bool) {
+    FULL_SCREEN.store(value, Ordering::Relaxed);
+}
+
+/// Whether `'smartcase'` is temporarily disabled (`no_smartcase`).
+#[inline]
+pub fn no_smartcase() -> bool {
+    NO_SMARTCASE.load(Ordering::Relaxed)
+}
+
+/// Set whether `'smartcase'` is temporarily disabled (`no_smartcase`).
+#[inline]
+pub fn set_no_smartcase(value: bool) {
+    NO_SMARTCASE.store(value, Ordering::Relaxed);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -394,5 +543,52 @@ mod tests {
         set_arrow_used(true);
         assert!(arrow_used());
         set_arrow_used(false);
+    }
+
+    #[test]
+    fn pillar_a4_scalar_globals_roundtrip() {
+        set_do_redraw(true);
+        assert!(do_redraw());
+        set_do_redraw(false);
+
+        add_ex_normal_busy(1);
+        assert_eq!(ex_normal_busy(), 1);
+        set_ex_normal_busy(0);
+
+        set_postponed_split(5);
+        assert_eq!(postponed_split(), 5);
+        set_postponed_split(0);
+
+        set_redraw_mode(true);
+        assert!(redraw_mode());
+        set_redraw_mode(false);
+
+        set_reg_recording(b'a' as i32);
+        assert_eq!(reg_recording(), b'a' as i32);
+        set_reg_recording(0);
+
+        set_motion_force(b'V' as i32);
+        assert_eq!(motion_force(), b'V' as i32);
+        set_motion_force(0);
+
+        set_no_hlsearch(true);
+        assert!(no_hlsearch());
+        set_no_hlsearch(false);
+
+        set_stop_insert_mode(true);
+        assert!(stop_insert_mode());
+        set_stop_insert_mode(false);
+
+        set_cmd_silent(true);
+        assert!(cmd_silent());
+        set_cmd_silent(false);
+
+        set_full_screen(true);
+        assert!(full_screen());
+        set_full_screen(false);
+
+        set_no_smartcase(true);
+        assert!(no_smartcase());
+        set_no_smartcase(false);
     }
 }

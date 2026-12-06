@@ -22,7 +22,7 @@ pub(super) unsafe fn nv_visual(cap: *mut Command) {
         let mode = (*cap).character;
         if (*oa).operation != OP_NOP {
             (*oa).force = mode;
-            *crate::value::normal_mode::host::motion_force() = mode;
+            reovim_base::editor_globals::set_motion_force(mode);
             *crate::value::normal_mode::host::finish_op() = false;
             return;
         }

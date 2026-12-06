@@ -663,7 +663,7 @@ pub(crate) unsafe fn reovim_debug_loop(command: *mut u8) {
         let saved_scroll = *retired::msg_scroll();
         let saved_state = *retired::State();
         let saved_error = *retired::did_emsg();
-        let saved_silent_command = *retired::cmd_silent();
+        let saved_silent_command = reovim_base::editor_globals::cmd_silent();
         let saved_silent_message = *retired::msg_silent();
         let saved_silent_error = *retired::emsg_silent();
         let saved_redirection = *retired::redir_off();
@@ -675,7 +675,7 @@ pub(crate) unsafe fn reovim_debug_loop(command: *mut u8) {
         (*retired::RedrawingDisabled()) = (*retired::RedrawingDisabled()).wrapping_add(1);
         (*retired::no_wait_return()) = (*retired::no_wait_return()).wrapping_add(1);
         (*retired::did_emsg()) = 0;
-        (*retired::cmd_silent()) = false;
+        reovim_base::editor_globals::set_cmd_silent(false);
         (*retired::msg_silent()) = 0;
         (*retired::emsg_silent()) = 0;
         (*retired::redir_off()) = true;
@@ -705,8 +705,8 @@ pub(crate) unsafe fn reovim_debug_loop(command: *mut u8) {
         loop {
             (*retired::msg_scroll()) = 1;
             (*retired::need_wait_return()) = false;
-            let busy = *retired::ex_normal_busy();
-            (*retired::ex_normal_busy()) = 0;
+            let busy = reovim_base::editor_globals::ex_normal_busy();
+            reovim_base::editor_globals::set_ex_normal_busy(0);
             if !retired::debug_greedy_get() {
                 crate::upcalls_l5_input::reovim_upcall_l5i_buf_save_typeahead(
                     typeahead.as_mut_ptr().cast(),
@@ -726,7 +726,7 @@ pub(crate) unsafe fn reovim_debug_loop(command: *mut u8) {
                 );
                 (*retired::ignore_script()) = saved_ignore;
             }
-            (*retired::ex_normal_busy()) = busy;
+            reovim_base::editor_globals::set_ex_normal_busy(busy);
             (*retired::cmdline_row()) = *retired::msg_row();
             retired::msg_starthere();
             if !line.is_null() {
@@ -830,7 +830,7 @@ pub(crate) unsafe fn reovim_debug_loop(command: *mut u8) {
         (*retired::State()) = saved_state;
         (*retired::debug_mode()) = false;
         (*retired::did_emsg()) = saved_error;
-        (*retired::cmd_silent()) = saved_silent_command;
+        reovim_base::editor_globals::set_cmd_silent(saved_silent_command);
         (*retired::msg_silent()) = saved_silent_message;
         (*retired::emsg_silent()) = saved_silent_error;
         (*retired::redir_off()) = saved_redirection;

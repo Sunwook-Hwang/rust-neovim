@@ -68,11 +68,7 @@ pub unsafe extern "C" fn reovim_ins_reg(_host: *const core::ffi::c_void) {
             } else if register::reovim_insert_reg(name, ptr::null_mut(), literal != 0) == 0 {
                 crate::input::edit::movement::beep(BEEP_FLAGS);
                 redraw = true;
-            } else if *crate::startup::globals_retired::stop_insert_mode
-                .get()
-                .cast_const()
-                .cast::<bool>()
-            {
+            } else if reovim_base::editor_globals::stop_insert_mode() {
                 redraw = true;
             }
         }

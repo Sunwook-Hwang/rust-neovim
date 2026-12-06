@@ -49,10 +49,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_mkrc(argument: *mut c_void) {
             .get()
             .cast_const()
             .cast::<i32>();
-        let no_highlight_search = crate::startup::globals_retired::no_hlsearch
-            .get()
-            .cast_const()
-            .cast::<bool>();
+        let no_highlight_search = reovim_base::editor_globals::no_hlsearch();
         let view = super::retired::reovim_write_commands[0];
         let session = super::retired::reovim_write_commands[1];
         let vimrc = super::retired::reovim_write_commands[2];
@@ -177,7 +174,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_mkrc(argument: *mut c_void) {
                 if *highlight_search != 0 && fputs(c"set hlsearch\n".as_ptr().cast(), file) < 0 {
                     failed = true;
                 }
-                if *no_highlight_search && fputs(c"nohlsearch\n".as_ptr().cast(), file) < 0 {
+                if no_highlight_search && fputs(c"nohlsearch\n".as_ptr().cast(), file) < 0 {
                     failed = true;
                 }
                 if fputs(c"doautoall SessionLoadPost\n".as_ptr().cast(), file) < 0 {

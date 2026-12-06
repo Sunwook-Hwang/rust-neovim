@@ -98,10 +98,6 @@ pub(super) fn no_wait_return() -> *mut i32 {
     crate::startup::globals_retired::no_wait_return.get().cast()
 }
 #[inline]
-pub(super) fn ex_normal_busy() -> *mut i32 {
-    crate::startup::globals_retired::ex_normal_busy.get().cast()
-}
-#[inline]
 pub(super) fn cmdline_row() -> *mut i32 {
     crate::startup::globals_retired::cmdline_row.get().cast()
 }
@@ -117,10 +113,6 @@ pub(super) fn lines_left() -> *mut i32 {
 #[inline]
 pub(super) fn Rows() -> *mut i32 {
     crate::startup::globals_retired::Rows.get().cast()
-}
-#[inline]
-pub(super) fn cmd_silent() -> *mut bool {
-    crate::startup::globals_retired::cmd_silent.get().cast()
 }
 #[inline]
 pub(super) fn redir_off() -> *mut bool {

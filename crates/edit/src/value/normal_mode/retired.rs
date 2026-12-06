@@ -1726,10 +1726,6 @@ pub(crate) mod host_retired {
     use super::*;
 
     #[inline(always)]
-    pub(crate) fn motion_force() -> *mut i32 {
-        globals::motion_force.get().cast()
-    }
-    #[inline(always)]
     pub(crate) fn visual_active() -> *mut bool {
         globals::VIsual_active.get().cast()
     }
@@ -1802,10 +1798,6 @@ pub(crate) mod host_retired {
         globals::State.get().cast()
     }
     #[inline(always)]
-    pub(crate) fn redraw_mode() -> *mut bool {
-        globals::redraw_mode.get().cast()
-    }
-    #[inline(always)]
     pub(crate) fn current_win() -> *mut *mut c_void {
         globals::curwin.get().cast()
     }
@@ -1836,10 +1828,6 @@ pub(crate) mod host_retired {
     #[inline(always)]
     pub(crate) fn max_linear() -> *const i32 {
         NV_MAX_LINEAR.get().cast_const().cast()
-    }
-    #[inline(always)]
-    pub(crate) fn reg_recording() -> *const i32 {
-        globals::reg_recording.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn start_selection_keys() -> *const bool {
@@ -1884,10 +1872,6 @@ pub(crate) mod host_retired {
     #[inline(always)]
     pub(crate) fn showcmd_ignored() -> *const i32 {
         (&raw const SHOWCMD_IGNORED).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn ex_normal_busy() -> *const i32 {
-        globals::ex_normal_busy.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn no_zero_mapping() -> *mut i32 {

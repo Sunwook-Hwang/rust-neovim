@@ -530,7 +530,7 @@ export!(reovim_redraw_custom_statusline, (win: *mut c_void) -> (), {
 export!(reovim_win_redr_winbar, (win: *mut c_void) -> (), {
     if status_hf::winbar_busy() { return; }
     status_hf::set_winbar_busy(true);
-    if reovim_state::typed_refs::WindowRef::from_raw_unchecked(win).read(reovim_state::typed_refs::win::BAR_HEIGHT) != 0 && crate::screen::reovim_redrawing((*status_hf::screen()).lazyredraw(),(*status_hf::screen()).do_redraw())
+    if reovim_state::typed_refs::WindowRef::from_raw_unchecked(win).read(reovim_state::typed_refs::win::BAR_HEIGHT) != 0 && crate::screen::reovim_redrawing((*status_hf::screen()).lazyredraw(), reovim_base::editor_globals::do_redraw())
         && (**crate::value::window::host::winbar() != 0 || *reovim_state::typed_refs::WindowRef::from_raw_unchecked(win).read(reovim_state::typed_refs::win::WINBAR).cast_const() != 0) {
         reovim_win_redr_custom(win, true, false, false);
     }
@@ -544,14 +544,14 @@ export!(reovim_win_redr_status, (win: *mut c_void) -> (), {
     *reovim_state::typed_refs::WindowRef::from_raw_unchecked(win).field(reovim_state::typed_refs::win::REDR_STATUS) = false;
     if reovim_state::typed_refs::WindowRef::from_raw_unchecked(win).read(reovim_state::typed_refs::win::STATUS_HEIGHT) == 0 && !(global && win == *crate::value::window::host::current_win()) {
         *s.redraw_cmdline() = true;
-    } else if !crate::screen::reovim_redrawing(s.lazyredraw(),s.do_redraw()) {
+    } else if !crate::screen::reovim_redrawing(s.lazyredraw(), reovim_base::editor_globals::do_redraw()) {
         *reovim_state::typed_refs::WindowRef::from_raw_unchecked(win).field(reovim_state::typed_refs::win::REDR_STATUS) = true;
     } else if *reovim_state::typed_refs::WindowRef::from_raw_unchecked(win).read(reovim_state::typed_refs::win::STATUSLINE).cast_const() != 0 || !reovim_state::typed_refs::WindowRef::from_raw_unchecked(win).read(reovim_state::typed_refs::win::FLOATING)
         || (global && win == *crate::value::window::host::current_win()) {
         reovim_redraw_custom_statusline(win);
     }
     let mut group = SEPARATOR_HIGHLIGHT;
-    if reovim_state::typed_refs::WindowRef::from_raw_unchecked(win).read(reovim_state::typed_refs::win::VSEP) != 0 && reovim_state::typed_refs::WindowRef::from_raw_unchecked(win).read(reovim_state::typed_refs::win::STATUS_HEIGHT) != 0 && crate::screen::reovim_redrawing(s.lazyredraw(),s.do_redraw()) {
+    if reovim_state::typed_refs::WindowRef::from_raw_unchecked(win).read(reovim_state::typed_refs::win::VSEP) != 0 && reovim_state::typed_refs::WindowRef::from_raw_unchecked(win).read(reovim_state::typed_refs::win::STATUS_HEIGHT) != 0 && crate::screen::reovim_redrawing(s.lazyredraw(), reovim_base::editor_globals::do_redraw()) {
         let character = if reovim_stl_connected(win) { reovim_fillchar_status(&mut group, win) }
             else { load(win, FILL_VERTICAL) };
         let attr = crate::screen::retired::reovim_screen_window_highlight(win, group);

@@ -153,7 +153,7 @@ unsafe fn normal_need_additional_char(s: *mut NormalState) -> bool {
                 || flags & NV_NCH_ALW == NV_NCH_ALW
                 || (key == i32::from(b'q')
                     && !pending
-                    && *crate::value::normal_mode::host::reg_recording() == 0
+                    && reovim_base::editor_globals::reg_recording() == 0
                     && *crate::value::normal_mode::host::reg_executing() == 0)
                 || ((key == i32::from(b'a') || key == i32::from(b'i'))
                     && (pending || *crate::value::normal_mode::host::visual_active())))
@@ -469,7 +469,7 @@ unsafe fn normal_redraw(_s: *mut NormalState) {
             crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_statuslines();
             if *crate::message::host::redraw_command()
                 || reovim_base::editor_globals::clear_cmdline()
-                || *crate::value::normal_mode::host::redraw_mode()
+                || reovim_base::editor_globals::redraw_mode()
             {
                 crate::upcalls_l6_screen::reovim_upcall_l6s_showmode();
             }
@@ -504,7 +504,7 @@ unsafe fn normal_check(state: *mut VimState) -> i32 {
         normal_check_stuff_buffer(s);
         normal_check_interrupt(s);
         if *crate::ex_eval::retired::exc::thrown()
-            && *crate::value::normal_mode::host::ex_normal_busy() == 0
+            && reovim_base::editor_globals::ex_normal_busy() == 0
         {
             crate::ex_eval::lifecycle::reovim_discard_current_exception();
         }
@@ -518,7 +518,7 @@ unsafe fn normal_check(state: *mut VimState) -> i32 {
         {
             reovim_base::editor_globals::set_skip_redraw(false);
             crate::upcalls_l6_screen::reovim_upcall_l6s_setcursor();
-        } else if *crate::message::host::do_redraw()
+        } else if reovim_base::editor_globals::do_redraw()
             || crate::value::normal_mode::retired::callbacks::stuff_is_empty()
         {
             crate::value::normal_mode::retired::terminal_check_refresh();
@@ -543,7 +543,7 @@ unsafe fn normal_check(state: *mut VimState) -> i32 {
             }
             normal_check_folds(s);
             normal_redraw(s);
-            *crate::message::host::do_redraw() = false;
+            reovim_base::editor_globals::set_do_redraw(false);
             crate::value::normal_mode::retired::callbacks::finish_startup_timing();
             crate::value::window::reovim_may_make_initial_scroll_size_snapshot();
         }

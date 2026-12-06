@@ -2116,7 +2116,7 @@ pub struct NumberRule {
 export!(reovim_check_num_option_bounds, (index:i32, value:*mut i64, error:*mut u8, capacity:usize) -> *const u8, {
     let mut result = ptr::null();
     if index == LINES_INDEX {
-        if *crate::value::window::FULL_SCREEN {
+        if reovim_base::editor_globals::full_screen() {
             let minimum = crate::value::window::reovim_min_rows_for_all_tabpages();
             if *value < i64::from(minimum) {
                 snprintf(error, capacity, crate::options::retired::translate(c"E593: Need at least %d lines".as_ptr().cast()), minimum);
@@ -2126,7 +2126,7 @@ export!(reovim_check_num_option_bounds, (index:i32, value:*mut i64, error:*mut u
         }
         *value = (*value).min(i32::MAX as i64);
     } else if index == COLUMNS_INDEX {
-        if *value < MIN_COLUMNS as i64 && *crate::value::window::FULL_SCREEN {
+        if *value < MIN_COLUMNS as i64 && reovim_base::editor_globals::full_screen() {
             snprintf(error, capacity, crate::options::retired::translate(c"E594: Need at least %d columns".as_ptr().cast()), MIN_COLUMNS);
             result = error;
             *value = MIN_COLUMNS as i64;
@@ -2135,10 +2135,10 @@ export!(reovim_check_num_option_bounds, (index:i32, value:*mut i64, error:*mut u
     } else if index == PUMBLEND_INDEX {
         *value = (*value).clamp(0,100);
     } else if index == SCROLLJUMP_INDEX {
-        if (*value < -100 || *value >= *SCREEN_ROWS as i64) && *crate::value::window::FULL_SCREEN { result = crate::options::host::scroll_error(); *value = 1; }
+        if (*value < -100 || *value >= *SCREEN_ROWS as i64) && reovim_base::editor_globals::full_screen() { result = crate::options::host::scroll_error(); *value = 1; }
     } else if index == SCROLL_INDEX {
         let height = WindowRef::from_raw_unchecked(*crate::value::window::host::current_win()).read(win::VIEW_HEIGHT) as i64;
-        if (*value <= 0 || (*value > height && height > 0)) && *crate::value::window::FULL_SCREEN {
+        if (*value <= 0 || (*value > height && height > 0)) && reovim_base::editor_globals::full_screen() {
             if *value != 0 { result = crate::options::host::scroll_error(); }
             *value = crate::value::window::control::default_scroll(*crate::value::window::host::current_win());
         }
@@ -2156,7 +2156,7 @@ export!(reovim_validate_num_option, (index:i32, value:*mut i64, error:*mut u8, c
         3=>return crate::options::host::invalid_argument(),
         4=>*value = rule.minimum,
         5=>{ if number == 0 { *value = 3; } else if number != 3 { return crate::options::host::invalid_argument(); } },
-        6=>{ if number < 0 && *crate::value::window::FULL_SCREEN { return crate::options::host::positive_error(); } },
+        6=>{ if number < 0 && reovim_base::editor_globals::full_screen() { return crate::options::host::positive_error(); } },
         7=>{ if number < rule.minimum { return crate::options::host::quickfix_min_error(); }
             if number > rule.maximum { return crate::options::host::quickfix_max_error(); } },
         8=>{ if number < 1 { return crate::options::host::positive_error(); }
@@ -2623,14 +2623,14 @@ option_cb!(reovim_did_set_cmdheight, (args:*mut OptionSet) -> *const u8, {
     if *crate::value::window::host::command_height() > maximum { *crate::value::window::host::command_height().cast_mut() = *crate::value::window::host::rows() as i64 - crate::value::window::control::min_rows(*crate::value::window::host::current_tab()) as i64 + 1; }
     if (*crate::value::window::host::command_height() != (*args).old.number
         || (crate::value::window::reovim_tabline_height()+crate::value::window::reovim_global_stl_height()+load::<i32>(*crate::value::window::host::topframe(),crate::value::window::FRAME_HEIGHT)) as i64 != *crate::value::window::host::rows() as i64 - *crate::value::window::host::command_height())
-        && *crate::value::window::FULL_SCREEN { crate::value::window::reovim_command_height(); }
+        && reovim_base::editor_globals::full_screen() { crate::value::window::reovim_command_height(); }
     ptr::null()
 });
 option_cb!(reovim_did_set_lines_or_columns, (args:*mut OptionSet) -> *const u8, {
     if *SCREEN_LINES != *crate::value::window::host::rows() as i64 || *SCREEN_COLUMNS != *crate::value::window::host::columns() as i64 {
         if reovim_base::editor_globals::updating_screen() {
             reovim_set_option_varp((*args).index,(*args).variable,OptionValue{kind:1,data:(*args).old},false);
-        } else if *crate::value::window::FULL_SCREEN { crate::upcalls_l6_screen::reovim_upcall_l6s_screen_resize(*SCREEN_COLUMNS as i32,*SCREEN_LINES as i32); }
+        } else if reovim_base::editor_globals::full_screen() { crate::upcalls_l6_screen::reovim_upcall_l6s_screen_resize(*SCREEN_COLUMNS as i32,*SCREEN_LINES as i32); }
         else {
             *crate::value::window::host::rows().cast_mut() = *SCREEN_LINES as i32;
             *crate::value::window::host::columns().cast_mut() = *SCREEN_COLUMNS as i32;
@@ -2643,7 +2643,7 @@ option_cb!(reovim_did_set_lines_or_columns, (args:*mut OptionSet) -> *const u8, 
         }
         if *WINDOW_LINES >= *crate::value::window::host::rows() as i64 || load::<u32>(lifecycle::reovim_get_option(WINDOW_INDEX),OPTION_FLAGS) & (1<<3) == 0 { *WINDOW_LINES = *crate::value::window::host::rows() as i64 - 1; }
     }
-    if *SCROLL_JUMP >= *crate::value::window::host::rows() as i64 && *crate::value::window::FULL_SCREEN { *SCROLL_JUMP = (*crate::value::window::host::rows() / 2) as i64; }
+    if *SCROLL_JUMP >= *crate::value::window::host::rows() as i64 && reovim_base::editor_globals::full_screen() { *SCROLL_JUMP = (*crate::value::window::host::rows() / 2) as i64; }
     ptr::null()
 });
 option_cb!(reovim_did_set_undofile, (args:*mut OptionSet) -> *const u8, {

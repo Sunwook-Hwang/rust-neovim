@@ -295,14 +295,6 @@ pub fn saved_last_index() -> *mut i32 {
     saved_last_idx.get()
 }
 #[inline(always)]
-pub fn no_smartcase() -> *mut bool {
-    globals::no_smartcase.get().cast()
-}
-#[inline(always)]
-pub fn no_highlight() -> *mut bool {
-    globals::no_hlsearch.get().cast()
-}
-#[inline(always)]
 pub fn saved_highlight() -> *mut bool {
     saved_spats_no_hlsearch.get()
 }
@@ -437,10 +429,6 @@ pub fn match_endcol() -> *mut i32 {
 #[inline(always)]
 pub fn command_len() -> *mut i32 {
     globals::searchcmdlen.get().cast()
-}
-#[inline(always)]
-pub fn command_silent() -> *const bool {
-    globals::cmd_silent.get().cast_const().cast()
 }
 #[inline(always)]
 pub fn rows() -> *const i32 {

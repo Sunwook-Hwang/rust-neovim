@@ -33,7 +33,7 @@ pub(crate) unsafe fn reovim_tag_jump(
     frame: *mut c_void,
 ) -> i32 {
     unsafe {
-        if *crate::value::window::host::postponed_split() == 0
+        if reovim_base::editor_globals::postponed_split() == 0
             && !crate::value::window::reovim_check_can_set_curbuf_forceit(force)
         {
             return 0;
@@ -92,7 +92,7 @@ pub(crate) unsafe fn reovim_tag_jump(
             let mut saved_window = ptr::null_mut();
             let mut getfile = 8;
             if preview != 0 {
-                *crate::value::window::host::postponed_split() = 0;
+                reovim_base::editor_globals::set_postponed_split(0);
                 saved_window = *crate::value::window::host::current_win();
                 if *slot::<i32>(
                     *crate::value::window::host::current_win(),
@@ -104,7 +104,7 @@ pub(crate) unsafe fn reovim_tag_jump(
                     crate::upcalls_l4_eval::reovim_upcall_l4e_prepare_tagpreview(true);
                 }
             }
-            if *crate::value::window::host::postponed_split() != 0
+            if reovim_base::editor_globals::postponed_split() != 0
                 && *crate::value::window::host::switchbuf_flags()
                     & (crate::value::window::SWITCHBUF_USEOPEN
                         | crate::value::window::SWITCHBUF_USETAB)
@@ -118,7 +118,7 @@ pub(crate) unsafe fn reovim_tag_jump(
                 }
             }
             if getfile == 8
-                && (*crate::value::window::host::postponed_split() != 0
+                && (reovim_base::editor_globals::postponed_split() != 0
                     || *crate::value::window::host::tab_modifier() != 0)
             {
                 if *crate::value::window::host::switchbuf_flags()
@@ -139,7 +139,7 @@ pub(crate) unsafe fn reovim_tag_jump(
                         ) + 1;
                 }
                 if crate::value::window::reovim_win_split(
-                    (*crate::value::window::host::postponed_split()).max(0),
+                    (reovim_base::editor_globals::postponed_split()).max(0),
                     *super::retired::postponed_split_flags_ptr(),
                 ) == 0
                 {
@@ -186,10 +186,10 @@ pub(crate) unsafe fn reovim_tag_jump(
                     *crate::value::window::host::current_win(),
                     crate::value::window::WIN_SET_CURSWANT,
                 ) = 1;
-                *crate::value::window::host::postponed_split() = 0;
+                reovim_base::editor_globals::set_postponed_split(0);
                 let old_magic = *super::retired::magic_overruled_ptr();
                 *super::retired::magic_overruled_ptr() = MAGIC_OFF;
-                let old_highlight = *crate::search::patterns::retired::no_highlight();
+                let old_highlight = reovim_base::editor_globals::no_hlsearch();
                 let flags = if crate::text_unicode::entry_vim_strchr(
                     *crate::search::patterns::retired::cpo(),
                     i32::from(b't'),
@@ -363,13 +363,13 @@ pub(crate) unsafe fn reovim_tag_jump(
                 *crate::value::window::host::redrawing_disabled() -= 1;
             } else {
                 *crate::value::window::host::redrawing_disabled() -= 1;
-                if *crate::value::window::host::postponed_split() != 0 {
+                if reovim_base::editor_globals::postponed_split() != 0 {
                     crate::value::window::reovim_win_close(
                         *crate::value::window::host::current_win(),
                         false,
                         false,
                     );
-                    *crate::value::window::host::postponed_split() = 0;
+                    reovim_base::editor_globals::set_postponed_split(0);
                 }
             }
         }

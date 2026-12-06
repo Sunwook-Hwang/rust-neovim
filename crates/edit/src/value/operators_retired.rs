@@ -47,10 +47,6 @@ pub(super) fn finish_op() -> *mut bool {
     crate::startup::globals_retired::finish_op.get().cast()
 }
 #[inline]
-fn motion_force() -> *mut i32 {
-    crate::startup::globals_retired::motion_force.get().cast()
-}
-#[inline]
 fn e_invarg() -> *const u8 {
     (&raw const crate::startup::globals_retired::e_invarg).cast()
 }
@@ -1532,10 +1528,6 @@ pub(crate) mod ops_hf {
             .get()
             .cast_const()
             .cast::<i32>()
-    }
-    #[inline(always)]
-    pub(crate) fn motion_force() -> *mut i32 {
-        &raw mut (*super::motion_force())
     }
     pub(crate) use super::prep_redo;
     pub(crate) use super::prep_redo_num2;

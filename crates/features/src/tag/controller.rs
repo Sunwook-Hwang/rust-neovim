@@ -253,7 +253,7 @@ pub(crate) unsafe fn reovim_tag_control(
             error(0);
             return;
         }
-        if *crate::value::window::host::postponed_split() == 0
+        if reovim_base::editor_globals::postponed_split() == 0
             && !crate::value::window::reovim_check_can_set_curbuf_forceit(force)
         {
             return;
@@ -778,7 +778,7 @@ pub(crate) unsafe fn reovim_tag_control(
             )
             .field(reovim_state::typed_refs::win::TAGSTACK_INDEX) = index;
         }
-        *crate::value::window::host::postponed_split() = 0;
+        reovim_base::editor_globals::set_postponed_split(0);
         *crate::value::window::host::tag_preview() = 0;
         crate::allocation::xfree(owned.cast());
     }

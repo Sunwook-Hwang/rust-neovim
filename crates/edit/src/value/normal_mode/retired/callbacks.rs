@@ -288,7 +288,7 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn search(
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn redraw_for_hlsearch() {
     unsafe {
         if *globals::p_hls.get().cast_const().cast::<i32>() != 0
-            && !*globals::no_hlsearch.get().cast_const().cast::<bool>()
+            && !reovim_base::editor_globals::no_hlsearch()
             && win_hl_attr(curwin(), HLF_LC) != win_hl_attr(curwin(), HLF_L)
         {
             redraw_later(curwin(), UPD_SOME_VALID);
@@ -604,7 +604,7 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn exit_hint() {
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn ex_normal_typebuf_empty() -> bool {
     unsafe {
-        *globals::ex_normal_busy.get().cast_const().cast::<i32>() != 0
+        reovim_base::editor_globals::ex_normal_busy() != 0
             && *globals::typebuf_was_empty.get().cast_const().cast::<bool>()
     }
 }

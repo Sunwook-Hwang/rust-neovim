@@ -349,7 +349,7 @@ pub unsafe extern "C" fn reovim_handle_mapping(
                 (keylen - (*t).mapped) as usize,
             );
         }
-        *crate::input::buffer::buffer_hf::command_silent() = (*t).silent > 0;
+        reovim_base::editor_globals::set_cmd_silent((*t).silent > 0);
         buffer::reovim_del_typebuf(keylen, 0);
         *depth += 1;
         if *depth as i64 >= *mr_hf::maximum_depth() {
@@ -457,7 +457,7 @@ pub unsafe extern "C" fn reovim_handle_mapping(
                 noremap,
                 0,
                 true,
-                *crate::input::buffer::buffer_hf::command_silent() || silent,
+                reovim_base::editor_globals::cmd_silent() || silent,
             );
             if expression {
                 crate::input::free(replacement.cast());
@@ -495,13 +495,6 @@ pub(crate) const SHOW_COLUMNS: i32 = 10;
 #[allow(unused)]
 pub(crate) mod rh_hf {
     use super::*;
-    #[inline(always)]
-    pub(crate) fn normal_busy() -> *const i32 {
-        crate::startup::globals_retired::ex_normal_busy
-            .get()
-            .cast_const()
-            .cast::<i32>()
-    }
     #[inline(always)]
     pub(crate) fn was_empty() -> *mut bool {
         crate::startup::globals_retired::typebuf_was_empty
@@ -700,7 +693,7 @@ unsafe fn escape_position() -> (i32, i32) {
 pub unsafe extern "C" fn reovim_vgetorpeek(advance: bool) -> i32 {
     unsafe {
         let t = crate::input::buffer::buffer_hf::type_buffer();
-        if *mr_hf::busy() > 0 && *rh_hf::normal_busy() == 0 {
+        if *mr_hf::busy() > 0 && reovim_base::editor_globals::ex_normal_busy() == 0 {
             return 0;
         }
         *mr_hf::busy() += 1;
@@ -765,7 +758,7 @@ pub unsafe extern "C" fn reovim_vgetorpeek(advance: bool) -> i32 {
                             *(*t).bytes = character as u8;
                             buffer::reovim_gotchars((*t).bytes, 1);
                         }
-                        *crate::input::buffer::buffer_hf::command_silent() = false;
+                        reovim_base::editor_globals::set_cmd_silent(false);
                         break;
                     }
                     if (*t).length > 0 {
@@ -778,8 +771,7 @@ pub unsafe extern "C" fn reovim_vgetorpeek(advance: bool) -> i32 {
                             1 => {
                                 character = *(*t).bytes.add((*t).offset as usize) as i32;
                                 if advance {
-                                    *crate::input::buffer::buffer_hf::command_silent() =
-                                        (*t).silent > 0;
+                                    reovim_base::editor_globals::set_cmd_silent((*t).silent > 0);
                                     *crate::input::buffer::buffer_hf::key_typed().cast_mut() =
                                         (*t).mapped == 0;
                                     if (*t).mapped == 0 {
@@ -804,7 +796,7 @@ pub unsafe extern "C" fn reovim_vgetorpeek(advance: bool) -> i32 {
                         && (*t).length == 1
                         && *(*t).bytes.add((*t).offset as usize) == 27
                         && *crate::input::buffer::buffer_hf::no_mapping() == 0
-                        && *rh_hf::normal_busy() == 0
+                        && reovim_base::editor_globals::ex_normal_busy() == 0
                         && (*t).mapped == 0
                         && *crate::input::state::state_hf::mode() & 16 != 0
                         && (*rh_hf::timeout() != 0
@@ -834,7 +826,7 @@ pub unsafe extern "C" fn reovim_vgetorpeek(advance: bool) -> i32 {
                         timed_out = true;
                         continue;
                     }
-                    if *rh_hf::normal_busy() > 0 {
+                    if reovim_base::editor_globals::ex_normal_busy() > 0 {
                         if (*t).length > 0 {
                             timed_out = true;
                             continue;

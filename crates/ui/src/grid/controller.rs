@@ -79,13 +79,6 @@ impl GridCtl {
         crate::grid::retired::grid_line_flags.get()
     }
     #[inline(always)]
-    pub(crate) fn full_screen(&self) -> *const bool {
-        crate::startup::globals_retired::full_screen
-            .get()
-            .cast_const()
-            .cast()
-    }
-    #[inline(always)]
     pub(crate) fn debug(&self) -> *const u32 {
         crate::startup::globals_retired::rdb_flags
             .get()
@@ -473,7 +466,7 @@ pub unsafe extern "C" fn screengrid_line_start(g: *mut Grid, row: i32, col: i32)
         *GridCtl.clear_attr() = 0;
         *GridCtl.flags() = 0;
         assert!(*GridCtl.max() as usize <= *GridCtl.size());
-        if *GridCtl.full_screen() && *GridCtl.debug() & RDB_INVALID != 0 {
+        if reovim_base::editor_globals::full_screen() && *GridCtl.debug() & RDB_INVALID != 0 {
             assert!(!(*GridCtl.chars()).is_null());
             ptr::write_bytes(*GridCtl.chars(), 255, *GridCtl.size());
             ptr::write_bytes(*GridCtl.attrs(), 255, *GridCtl.size());

@@ -226,5 +226,10 @@ use crate::value::window::reovim_min_rows_for_all_tabpages as min_rows;
 /// # Safety
 /// Retains the C entry point of the retired `drawscreen.c`; Native editor state is live.
 pub unsafe extern "C" fn redrawing() -> bool {
-    unsafe { reovim_redrawing(Screen.lazyredraw(), Screen.do_redraw()) }
+    unsafe {
+        reovim_redrawing(
+            Screen.lazyredraw(),
+            reovim_base::editor_globals::do_redraw(),
+        )
+    }
 }

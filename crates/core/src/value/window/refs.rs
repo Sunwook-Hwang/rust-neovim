@@ -49,10 +49,6 @@ pub(crate) const EXITING: *const bool = crate::value::window::eval_retired::exit
     .get()
     .cast_const()
     .cast();
-/// `&stop_insert_mode`
-pub(crate) const STOP_INSERT: *mut bool = crate::value::window::eval_retired::stop_insert_mode
-    .get()
-    .cast();
 /// `&State`
 pub(crate) const STATE: *const i32 = crate::value::window::eval_retired::State
     .get()
@@ -122,11 +118,6 @@ pub(crate) const COMMAND_FLAGS: *const i32 = crate::value::window::eval_retired:
 /// `&cmdline_row`
 pub(crate) const CMDLINE_ROW_MUT: *mut i32 =
     crate::value::window::eval_retired::cmdline_row.get().cast();
-/// `&full_screen`
-pub const FULL_SCREEN: *const bool = crate::value::window::eval_retired::full_screen
-    .get()
-    .cast_const()
-    .cast();
 /// `&default_grid`
 pub(crate) const DEFAULT_GRID: *mut c_void = crate::value::window::eval_retired::default_grid
     .get()

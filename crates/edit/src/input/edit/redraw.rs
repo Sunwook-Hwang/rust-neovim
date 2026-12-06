@@ -138,10 +138,7 @@ pub unsafe extern "C" fn reovim_ins_redraw(ready: bool) {
                     .get()
                     .cast_const()
                     .cast::<bool>()
-                || *crate::startup::globals_retired::redraw_mode
-                    .get()
-                    .cast_const()
-                    .cast::<bool>()
+                || reovim_base::editor_globals::redraw_mode()
             {
                 crate::input::edit::controller::show_mode();
             }

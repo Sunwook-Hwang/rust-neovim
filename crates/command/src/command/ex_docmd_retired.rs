@@ -1276,12 +1276,6 @@ pub(crate) mod setting_native {
             .cast::<i32>()
     }
     #[inline(always)]
-    pub(crate) fn no_search() -> *mut bool {
-        crate::startup::globals_retired::no_hlsearch
-            .get()
-            .cast::<bool>()
-    }
-    #[inline(always)]
     pub(crate) fn search_highlight() -> *const i32 {
         crate::startup::globals_retired::p_hls
             .get()
@@ -1316,11 +1310,6 @@ pub(crate) mod feature_native {
         .cast::<u8>()
         .wrapping_add(8)
         .cast()
-    }
-    pub(crate) fn postponed() -> *mut i32 {
-        crate::startup::globals_retired::postponed_split
-            .get()
-            .cast::<i32>()
     }
     pub(crate) fn postponed_flags() -> *mut i32 {
         crate::startup::globals_retired::postponed_split_flags
@@ -1704,12 +1693,6 @@ pub mod normal_native {
         crate::startup::globals_retired::exec_from_reg
             .get()
             .cast::<bool>()
-    }
-    #[inline]
-    pub(crate) fn normal_busy() -> *mut i32 {
-        crate::startup::globals_retired::ex_normal_busy
-            .get()
-            .cast::<i32>()
     }
     #[inline]
     pub(crate) fn maximum_depth() -> *const i64 {

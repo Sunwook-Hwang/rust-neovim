@@ -879,7 +879,6 @@ use crate::startup::globals_retired::first_tabpage;
 use crate::startup::globals_retired::firstbuf;
 use crate::startup::globals_retired::firstwin;
 use crate::startup::globals_retired::float_anchor_str;
-pub(crate) use crate::startup::globals_retired::full_screen;
 use crate::startup::globals_retired::g_do_tagpreview;
 pub(crate) use crate::startup::globals_retired::global_alist;
 pub(crate) use crate::startup::globals_retired::globaldir;
@@ -944,7 +943,6 @@ pub(crate) use crate::startup::globals_retired::p_wiw;
 use crate::startup::globals_retired::p_wmh;
 pub(crate) use crate::startup::globals_retired::p_wmw;
 pub(crate) use crate::startup::globals_retired::p_write;
-use crate::startup::globals_retired::postponed_split;
 pub(crate) use crate::startup::globals_retired::postponed_split_tab;
 use crate::startup::globals_retired::prevwin;
 use crate::startup::globals_retired::readonlymode;
@@ -957,7 +955,6 @@ use crate::startup::globals_retired::skip_win_fix_cursor;
 pub(crate) use crate::startup::globals_retired::skip_win_fix_scroll;
 pub(crate) use crate::startup::globals_retired::starting;
 pub(crate) use crate::startup::globals_retired::stl_syntax;
-pub(crate) use crate::startup::globals_retired::stop_insert_mode;
 pub(crate) use crate::startup::globals_retired::swap_exists_did_quit;
 use crate::startup::globals_retired::swb_flags;
 use crate::startup::globals_retired::tabpage_move_disallowed;
@@ -1305,10 +1302,6 @@ pub mod host_fns {
     #[inline(always)]
     pub fn tag_preview() -> *mut i32 {
         super::g_do_tagpreview.get().cast()
-    }
-    #[inline(always)]
-    pub fn postponed_split() -> *mut i32 {
-        super::postponed_split.get().cast()
     }
     #[inline(always)]
     pub fn start_of_line() -> *const i32 {

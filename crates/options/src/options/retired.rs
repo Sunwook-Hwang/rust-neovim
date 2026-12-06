@@ -30,7 +30,6 @@ use crate::startup::globals_retired::allow_keys;
 pub(crate) use crate::startup::globals_retired::bkc_flags;
 use crate::startup::globals_retired::breakat_flags;
 pub(crate) use crate::startup::globals_retired::cia_flags;
-use crate::startup::globals_retired::cmd_silent;
 use crate::startup::globals_retired::cmdline_star;
 use crate::startup::globals_retired::cmdline_was_last_drawn;
 pub(crate) use crate::startup::globals_retired::cmdmod;
@@ -48,7 +47,6 @@ use crate::startup::globals_retired::emsg_off;
 use crate::startup::globals_retired::emsg_on_display;
 use crate::startup::globals_retired::emsg_silent;
 pub(crate) use crate::startup::globals_retired::escape_chars;
-use crate::startup::globals_retired::ex_normal_busy;
 use crate::startup::globals_retired::exec_from_reg;
 use crate::startup::globals_retired::global_busy;
 use crate::startup::globals_retired::got_int;
@@ -66,7 +64,6 @@ use crate::startup::globals_retired::msg_silent;
 pub(crate) use crate::startup::globals_retired::need_maketitle;
 use crate::startup::globals_retired::new_last_cmdline;
 use crate::startup::globals_retired::no_abbr;
-use crate::startup::globals_retired::no_hlsearch;
 use crate::startup::globals_retired::no_mapping;
 pub(crate) use crate::startup::globals_retired::opt_bkc_values;
 pub(crate) use crate::startup::globals_retired::opt_bt_values;
@@ -1913,10 +1910,6 @@ pub(super) mod host_fns {
         cmdline_star.get().cast_const().cast()
     }
     #[inline(always)]
-    pub fn cmdline_silent() -> *const bool {
-        (cmd_silent.get().cast_const()).cast()
-    }
-    #[inline(always)]
     pub fn cmdline_window_level() -> *const i32 {
         cmdwin_level.get().cast_const().cast()
     }
@@ -2091,16 +2084,8 @@ pub(super) mod host_fns {
         p_hls.get().cast_const().cast()
     }
     #[inline(always)]
-    pub fn search_highlight_disabled() -> *const bool {
-        (no_hlsearch.get().cast_const()).cast()
-    }
-    #[inline(always)]
     pub fn cmdline_trigger_key() -> *const u8 {
         CMDLINE_TRIGGER_KEY.as_ptr()
-    }
-    #[inline(always)]
-    pub fn command_normal_busy() -> *const i32 {
-        (ex_normal_busy.get().cast_const()).cast()
     }
     #[inline(always)]
     pub fn command_typeahead_length() -> *const i32 {

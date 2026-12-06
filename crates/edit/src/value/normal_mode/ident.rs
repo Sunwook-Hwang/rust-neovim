@@ -513,7 +513,7 @@ pub(super) unsafe fn nv_ident(cap: *mut Command) {
             if !g && crate::value::normal_mode::retired::vim_iswordp(p) {
                 command.extend_from_slice(br"\<");
             }
-            *crate::search::patterns::retired::no_smartcase() = true;
+            reovim_base::editor_globals::set_no_smartcase(true);
         } else if keyword {
             let Some(offset) = keyword_prefix((*cap).count, &kp, help, ex, &bytes, &mut command)
             else {

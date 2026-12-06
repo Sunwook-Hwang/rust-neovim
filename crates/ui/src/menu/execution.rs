@@ -202,9 +202,7 @@ pub unsafe fn reovim_execute_menu(
                     .cast::<i32>()
                     != 0
             {
-                *crate::startup::globals_retired::ex_normal_busy
-                    .get()
-                    .cast::<i32>() += 1;
+                reovim_base::editor_globals::add_ex_normal_busy(1);
                 if retired::save_current_state(saved) {
                     retired::exec_normal_cmd(
                         (*menu).strings[bit],
@@ -213,9 +211,7 @@ pub unsafe fn reovim_execute_menu(
                     );
                 }
                 retired::restore_current_state(saved);
-                *crate::startup::globals_retired::ex_normal_busy
-                    .get()
-                    .cast::<i32>() -= 1;
+                reovim_base::editor_globals::add_ex_normal_busy(-1);
             } else {
                 retired::ins_typebuf(
                     (*menu).strings[bit],

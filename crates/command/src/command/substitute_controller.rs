@@ -878,7 +878,9 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                                             reovim_xfree(response.cast());
                                             c
                                         };
-                                        if *normal_native::normal_busy() != 0 && typed == 0 {
+                                        if reovim_base::editor_globals::ex_normal_busy() != 0
+                                            && typed == 0
+                                        {
                                             typed = b'q' as i32;
                                         }
                                     } else {

@@ -388,11 +388,7 @@ pub unsafe extern "C" fn reovim_ui_check_mouse() {
 /// Host points to native cursor mode state.
 pub unsafe extern "C" fn reovim_ui_cursor_shape_no_check_conceal() {
     unsafe {
-        if !*crate::startup::globals_retired::full_screen
-            .get()
-            .cast_const()
-            .cast::<bool>()
-        {
+        if !reovim_base::editor_globals::full_screen() {
             return;
         }
         let mode = ui_hf::mode_idx();

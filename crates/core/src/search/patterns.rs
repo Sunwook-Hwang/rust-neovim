@@ -122,7 +122,7 @@ unsafe fn save_re_pat(index: i32, pat: *mut u8, len: usize, magic: i32) {
         (*p).pattern = duplicate(pat, len);
         (*p).len = len;
         (*p).magic = magic != 0;
-        (*p).no_scs = *retired::no_smartcase();
+        (*p).no_scs = reovim_base::editor_globals::no_smartcase();
         (*p).timestamp = time();
         (*p).additional = ptr::null_mut();
         *retired::last_index() = index;
@@ -154,7 +154,7 @@ unsafe fn save_search_patterns() {
             *retired::saved_pattern_len() = *retired::pattern_len();
         }
         *retired::saved_index() = *retired::last_index();
-        *retired::saved_highlight() = *retired::no_highlight();
+        *retired::saved_highlight() = reovim_base::editor_globals::no_hlsearch();
     }
 }
 export!(reovim_save_search_patterns,save_search_patterns,() -> ());
@@ -191,7 +191,7 @@ unsafe fn save_last_search_pattern() {
         }
         copy_pattern(retired::patterns(), retired::saved_last());
         *retired::saved_last_index() = *retired::last_index();
-        *retired::saved_last_highlight() = *retired::no_highlight();
+        *retired::saved_last_highlight() = reovim_base::editor_globals::no_hlsearch();
     }
 }
 export!(reovim_save_last_search_pattern,save_last_search_pattern,() -> ());
@@ -273,7 +273,7 @@ unsafe fn set_last_search_pat(s: *const u8, index: i32, magic: i32, setlast: boo
         }
         if *retired::highlight_option() != 0
             && index == *retired::last_index()
-            && !*retired::no_highlight()
+            && !reovim_base::editor_globals::no_hlsearch()
         {
             crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(
                 self::retired::UPD_SOME_VALID,
@@ -403,13 +403,13 @@ unsafe fn ignorecase_opt(pat: *mut u8, ic_in: i32, scs: i32) -> i32 {
     unsafe {
         let mut ic = ic_in;
         if ic != 0
-            && !*retired::no_smartcase()
+            && !reovim_base::editor_globals::no_smartcase()
             && scs != 0
             && !self::retired::reovim_search_infercase()
         {
             ic = i32::from(!pat_has_uppercase(pat));
         }
-        *retired::no_smartcase() = false;
+        reovim_base::editor_globals::set_no_smartcase(false);
         ic
     }
 }
@@ -580,7 +580,7 @@ unsafe fn search_regcomp(
             pat = (*p).pattern;
             len = (*p).len;
             magic = i32::from((*p).magic);
-            *retired::no_smartcase() = (*p).no_scs;
+            reovim_base::editor_globals::set_no_smartcase((*p).no_scs);
         } else if options & 0x20 != 0 {
             history(pat, len);
         }
@@ -2700,7 +2700,7 @@ unsafe fn do_search(
         ) {
             pos.col = 0;
         }
-        if *retired::no_highlight() && options & 0x400 == 0 {
+        if reovim_base::editor_globals::no_hlsearch() && options & 0x400 == 0 {
             crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(
                 self::retired::UPD_SOME_VALID,
             );
@@ -2781,12 +2781,12 @@ unsafe fn do_search(
             if options & 2 != 0
                 && messaging()
                 && *retired::message_silent() == 0
-                && (!*retired::command_silent() || !short_message(b'S'))
+                && (!reovim_base::editor_globals::cmd_silent() || !short_message(b'S'))
             {
                 let mut offset = [0u8; 40];
                 let mut offset_len = 0;
                 command_ui(0, ptr::null_mut());
-                if !*retired::command_silent()
+                if !reovim_base::editor_globals::cmd_silent()
                     && ((*slot).offset.line || (*slot).offset.end || (*slot).offset.amount != 0)
                 {
                     offset[0] = dir as u8;
@@ -2808,10 +2808,12 @@ unsafe fn do_search(
                 } else {
                     (search, searchlen)
                 };
-                let size = if !short_message(b'S') || *retired::command_silent() {
+                let size = if !short_message(b'S') || reovim_base::editor_globals::cmd_silent() {
                     let available = if external_messages() {
                         0
-                    } else if *retired::message_scrolled() != 0 && !*retired::command_silent() {
+                    } else if *retired::message_scrolled() != 0
+                        && !reovim_base::editor_globals::cmd_silent()
+                    {
                         ((*retired::rows() - *retired::message_row()) * *retired::columns() - 1)
                             as usize
                     } else {
@@ -2828,7 +2830,7 @@ unsafe fn do_search(
                 ptr::write_bytes(message, b' ', size);
                 message_len = size - 1;
                 *message.add(message_len) = 0;
-                if !*retired::command_silent() {
+                if !reovim_base::editor_globals::cmd_silent() {
                     command_ui(1, ptr::null_mut());
                     *message = dir as u8;
                     let compose = composing_first(crate::utf8::reovim_utf_ptr2char(p));

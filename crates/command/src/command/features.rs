@@ -157,7 +157,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_tag(e: *mut Exarg) {
 /// Split flags and tab state are restored after the Native tag callback.
 pub unsafe extern "C-unwind" fn reovim_ex_stag(e: *mut Exarg) {
     unsafe {
-        *native::postponed() = -1;
+        reovim_base::editor_globals::set_postponed_split(-1);
         *native::postponed_flags() = *super::navigation::split();
         *native::postponed_tab() = *native::split_tab();
         reovim_ex_tag_command(e, name(e).add(1));

@@ -2334,7 +2334,7 @@ pub use frame::{
     reovim_buf_write, reovim_do_modelines, reovim_fileinfo, reovim_goto_tabpage_lastused,
     reovim_may_make_initial_scroll_size_snapshot, reovim_scroll_to_fraction,
 };
-pub use refs::*;
+pub(crate) use refs::*;
 pub mod control;
 pub use frame::reovim_win_comp_scroll;
 

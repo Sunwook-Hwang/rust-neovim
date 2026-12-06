@@ -2078,7 +2078,7 @@ evaluation!(before_set_vvar, reovim_before_set_vvar, (e, name: *const u8, item: 
                 if bytes == b"searchforward" {
                     crate::value::expression::evaluator::vars::retired::reovim_evaluator_search_direction(if (*target).data.number != 0 { 47 } else { 63 });
                 } else if bytes == b"hlsearch" {
-                    *eval_host::no_hlsearch() = (*target).data.number == 0;
+                    reovim_base::editor_globals::set_no_hlsearch((*target).data.number == 0);
                     crate::value::expression::evaluator::vars::retired::reovim_evaluator_redraw_some();
                 }
             }

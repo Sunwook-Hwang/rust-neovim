@@ -4901,7 +4901,7 @@ unsafe fn do_pending_operator(cap: *mut c_void, old_col: i32, gui_yank: bool) {
                 *cur() = old_cursor;
             }
             ops_hf::clearop(oap);
-            *ops_hf::motion_force() = 0;
+            reovim_base::editor_globals::set_motion_force(0);
         }
         restore_lbr(lbr_saved);
     }

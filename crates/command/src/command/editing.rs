@@ -215,7 +215,9 @@ pub unsafe extern "C-unwind" fn reovim_do_exmode() {
         *super::buffer_commands::no_wait() += 1; // message dispatch uses the Native text, without error severity.
         super::ex_docmd_retired::msg(editing_error_text(0), 0);
         while reovim_base::editor_globals::exmode_active() {
-            if *normal_native::normal_busy() > 0 && (*normal_native::type_buffer()).length == 0 {
+            if reovim_base::editor_globals::ex_normal_busy() > 0
+                && (*normal_native::type_buffer()).length == 0
+            {
                 reovim_base::editor_globals::set_exmode_active(false);
                 break;
             }

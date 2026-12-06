@@ -308,10 +308,12 @@ unsafe fn prepare_screen(params: *mut Params) -> bool {
         }
         *globals_retired::RedrawingDisabled.get().cast::<i32>() += 1;
         host::entry_unbuffer_stdout();
-        *globals_retired::full_screen.get().cast::<bool>() = !*globals_retired::silent_mode
-            .get()
-            .cast_const()
-            .cast::<bool>();
+        reovim_base::editor_globals::set_full_screen(
+            !*globals_retired::silent_mode
+                .get()
+                .cast_const()
+                .cast::<bool>(),
+        );
         win_init_size();
         if (*params).diff_mode != 0 {
             host::entry_diff_first_window();

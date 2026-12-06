@@ -221,7 +221,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_normal(e: *mut Exarg) {
             emsg(filename_error_text(14));
             return;
         }
-        if i64::from(*native::normal_busy()) >= *native::maximum_depth() {
+        if i64::from(reovim_base::editor_globals::ex_normal_busy()) >= *native::maximum_depth() {
             emsg(filename_error_text(15));
             return;
         }
@@ -262,7 +262,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_normal(e: *mut Exarg) {
                 p = p.add(1);
             }
         }
-        *native::normal_busy() += 1;
+        reovim_base::editor_globals::add_ex_normal_busy(1);
         let mut saved = mem::MaybeUninit::<SavedState>::uninit();
         if reovim_save_current_state(saved.as_mut_ptr()) {
             loop {
@@ -284,7 +284,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_normal(e: *mut Exarg) {
         }
         super::ex_docmd_retired::update_topline_cursor();
         reovim_restore_current_state(saved.as_mut_ptr());
-        *native::normal_busy() -= 1;
+        reovim_base::editor_globals::add_ex_normal_busy(-1);
         super::ex_docmd_retired::setmouse();
         super::ex_docmd_retired::ui_cursor_shape();
         reovim_xfree(arg.cast());

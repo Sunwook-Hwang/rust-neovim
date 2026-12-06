@@ -165,11 +165,7 @@ pub unsafe extern "C" fn reovim_insert_enter(
             *mode = 16;
         }
         super::super::state::reovim_may_trigger_modechanged();
-        *crate::startup::globals_retired::stop_insert_mode
-            .get()
-            .cast_const()
-            .cast::<bool>()
-            .cast_mut() = false;
+        reovim_base::editor_globals::set_stop_insert_mode(false);
         if crate::input::edit::lifecycle::cursor_character() == 9
             || crate::input::edit::retired::reovim_insert_inline_text()
         {

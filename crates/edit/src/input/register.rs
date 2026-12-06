@@ -85,10 +85,6 @@ pub mod reg_hf {
             .cast()
     }
     #[inline(always)]
-    pub(crate) fn recording() -> *mut i32 {
-        crate::startup::globals_retired::reg_recording.get().cast()
-    }
-    #[inline(always)]
     pub(crate) fn recorded() -> *mut i32 {
         crate::startup::globals_retired::reg_recorded.get().cast()
     }
@@ -906,9 +902,9 @@ export!(reovim_do_execreg,(name:i32,colon:i32,add_newline:i32,silent:i32)->i32,h
 });
 
 export!(reovim_do_record,(character:i32)->i32,h,{
-    if *reg_hf::recording()==0 {
+    if reovim_base::editor_globals::reg_recording()==0 {
         if !matches!(character,48..=57|65..=90|97..=122|34) {return 0;}
-        *reg_hf::recording()=character;host::show_mode();*reg_hf::recording_name()=character;
+        reovim_base::editor_globals::set_reg_recording(character);host::show_mode();*reg_hf::recording_name()=character;
         host::recording_event(true);return 1;
     }
     use crate::value::expression::evaluator::parser::{SavedEvent,reovim_get_v_event,reovim_restore_v_event};
@@ -923,7 +919,7 @@ export!(reovim_do_record,(character:i32)->i32,h,{
     crate::value::reovim_tv_dict_add_str_len(event,c"regname".as_ptr().cast(),7,register_name.as_ptr(),-1);
     crate::value::reovim_tv_dict_set_keys_readonly(event);
     host::recording_event(false);reovim_restore_v_event(event,&mut saved);
-    *reg_hf::recorded()= *reg_hf::recording();*reg_hf::recording()=0;
+    *reg_hf::recorded()= reovim_base::editor_globals::reg_recording();reovim_base::editor_globals::set_reg_recording(0);
     if *reg_hf::command_height()==0 || host::ui_messages() {host::show_mode();} else {crate::message::reovim_msg(c"".as_ptr().cast(), 0);}
     if text.is_null() {return 0;}
     let previous= *reg_hf::previous();let result=reovim_stuff_yank(*reg_hf::recording_name(),text);

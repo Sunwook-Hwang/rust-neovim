@@ -46,7 +46,7 @@ unsafe fn clearop(oap: *mut c_void) {
         *field::<i32>(oap, 4_usize) = 0;
         *field::<i32>(oap, 12_usize) = 0;
         *field::<bool>(oap, 16_usize) = false;
-        *host::motion_force() = 0;
+        reovim_base::editor_globals::set_motion_force(0);
     }
 }
 export!(reovim_clearop,clearop,(oap:*mut c_void) -> ());
@@ -2606,7 +2606,7 @@ unsafe fn nv_esc(cap: *mut c_void) {
             }
 
             if *host::restart_edit() != 0 {
-                *host::redraw_mode() = true; // remove "-- (insert) --"
+                reovim_base::editor_globals::set_redraw_mode(true); // remove "-- (insert) --"
             }
             *host::restart_edit() = 0;
 

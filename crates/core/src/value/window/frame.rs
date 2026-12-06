@@ -2501,8 +2501,10 @@ unsafe fn leaving_window(window: *mut c_void) {
             reovim_base::editor_globals::set_clear_cmdline(true);
         }
         *super::host::restart_edit() = 0;
-        if *super::STATE & super::INSERT_MODE != 0 && !*super::STOP_INSERT {
-            *super::STOP_INSERT = true;
+        if *super::STATE & super::INSERT_MODE != 0
+            && !reovim_base::editor_globals::stop_insert_mode()
+        {
+            reovim_base::editor_globals::set_stop_insert_mode(true);
             if load::<i32>(buffer, crate::value::window::BUF_PROMPT_INSERT) == 0 {
                 *field::<i32>(buffer, crate::value::window::BUF_PROMPT_INSERT) = i32::from(b'A');
             }
@@ -2521,7 +2523,7 @@ unsafe fn entering_window(window: *mut c_void) {
         }
         let insert = load::<i32>(buffer, crate::value::window::BUF_PROMPT_INSERT);
         if insert != 0 {
-            *super::STOP_INSERT = false;
+            reovim_base::editor_globals::set_stop_insert_mode(false);
         }
         if *super::STATE & super::INSERT_MODE == 0 {
             *super::host::restart_edit() = insert;
@@ -4869,7 +4871,7 @@ unsafe fn command_height() {
         win_comp_pos();
         *super::CMDLINE_ROW_MUT = *super::host::rows() - *super::host::command_height() as i32;
         *super::host::redraw_cmdline() = true;
-        if *super::host::msg_scrolled() == 0 && *super::FULL_SCREEN {
+        if *super::host::msg_scrolled() == 0 && reovim_base::editor_globals::full_screen() {
             eval_retired::reovim_window_clear_command_area();
             *super::host::message_row() = *super::host::cmdline_row();
         }
@@ -6884,9 +6886,13 @@ unsafe fn do_window(command: i32, mut count: i32, mut extra: i32) {
                 } else {
                     0
                 };
-                *super::host::postponed_split() = if count != 0 { count } else { -1 };
+                reovim_base::editor_globals::set_postponed_split(if count != 0 {
+                    count
+                } else {
+                    -1
+                });
                 super::host::identify(29, 0);
-                *super::host::postponed_split() = 0;
+                reovim_base::editor_globals::set_postponed_split(0);
             }
             102 | 70 => window_goto_file(command, count_one),
             105 | 100 => {
@@ -6930,9 +6936,13 @@ unsafe fn do_window(command: i32, mut count: i32, mut extra: i32) {
                                 *super::PREVIEW_HEIGHT as i32
                             };
                         }
-                        *super::host::postponed_split() = if count != 0 { count } else { -1 };
+                        reovim_base::editor_globals::set_postponed_split(if count != 0 {
+                            count
+                        } else {
+                            -1
+                        });
                         super::host::identify(i32::from(b'g'), extra);
-                        *super::host::postponed_split() = 0;
+                        reovim_base::editor_globals::set_postponed_split(0);
                     }
                     102 | 70 => {
                         *super::host::tab_modifier() =

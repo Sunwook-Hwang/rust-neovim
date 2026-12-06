@@ -234,12 +234,6 @@ pub mod buffer_hf {
         reovim_redo_pointer.get()
     }
     #[inline(always)]
-    pub(crate) fn command_silent() -> *mut bool {
-        crate::startup::globals_retired::cmd_silent
-            .get()
-            .cast::<bool>()
-    }
-    #[inline(always)]
     pub(crate) fn visual() -> *mut Position {
         crate::startup::globals_retired::VIsual
             .get()
@@ -342,13 +336,6 @@ pub mod buffer_hf {
     #[inline(always)]
     pub(crate) fn recording_state() -> *mut RecordingState {
         reovim_recording_state.get()
-    }
-    #[inline(always)]
-    pub(crate) fn recording_register() -> *const i32 {
-        crate::startup::globals_retired::reg_recording
-            .get()
-            .cast_const()
-            .cast::<i32>()
     }
     #[inline(always)]
     pub(crate) fn debug_message() -> *mut bool {

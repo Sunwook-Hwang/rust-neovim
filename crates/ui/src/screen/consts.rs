@@ -115,11 +115,6 @@ pub(crate) const HIGHLIGHT_SEARCH: *const i32 = crate::startup::globals_retired:
     .get()
     .cast_const()
     .cast();
-/// `&no_hlsearch`
-pub(crate) const NO_HIGHLIGHT_SEARCH: *const bool = crate::startup::globals_retired::no_hlsearch
-    .get()
-    .cast_const()
-    .cast();
 /// `&screen_search_hl.rm.regprog`
 pub(crate) const SEARCH_PROGRAM: *mut *mut c_void =
     crate::startup::globals_retired::screen_search_hl
@@ -151,13 +146,6 @@ pub(crate) const MESSAGE_SILENT: *const i32 = crate::startup::globals_retired::m
     .cast();
 /// `&KeyTyped`
 pub(crate) const KEY_TYPED: *const bool = crate::startup::globals_retired::KeyTyped
-    .get()
-    .cast_const()
-    .cast();
-/// `&redraw_mode`
-pub(crate) const REDRAW_MODE: *mut bool = crate::startup::globals_retired::redraw_mode.get().cast();
-/// `&reg_recording`
-pub(crate) const RECORDING_REGISTER: *const i32 = crate::startup::globals_retired::reg_recording
     .get()
     .cast_const()
     .cast();

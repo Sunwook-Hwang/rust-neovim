@@ -232,9 +232,7 @@ pub(crate) unsafe extern "C" fn reovim_terminal_enter() -> bool {
             so: 0,
             siso: 0,
         };
-        *crate::startup::globals_retired::stop_insert_mode
-            .get()
-            .cast::<bool>() = false;
+        reovim_base::editor_globals::set_stop_insert_mode(false);
         refresh::reovim_terminal_check_size(term);
         let saved = *STATE;
         s.save_rd = *crate::startup::globals_retired::RedrawingDisabled
@@ -341,11 +339,7 @@ unsafe extern "C" fn reovim_terminal_check(state: *mut VimState) -> i32 {
     unsafe {
         let s = &mut *state.cast::<Mode>();
         let h = retired::mode_host();
-        if *crate::startup::globals_retired::stop_insert_mode
-            .get()
-            .cast::<bool>()
-            || !reovim_terminal_check_focus(s)
-        {
+        if reovim_base::editor_globals::stop_insert_mode() || !reovim_terminal_check_focus(s) {
             return 0;
         }
         refresh::reovim_terminal_check_refresh();
@@ -387,9 +381,7 @@ unsafe extern "C" fn reovim_terminal_check(state: *mut VimState) -> i32 {
                 || *crate::startup::globals_retired::redraw_cmdline
                     .get()
                     .cast::<bool>()
-                || *crate::startup::globals_retired::redraw_mode
-                    .get()
-                    .cast::<bool>()
+                || reovim_base::editor_globals::redraw_mode()
             {
                 showmode();
             }

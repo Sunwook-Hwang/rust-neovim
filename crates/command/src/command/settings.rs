@@ -258,10 +258,10 @@ pub unsafe extern "C-unwind" fn reovim_ex_setfiletype(e: *mut Exarg) {
 /// Native highlighting globals and Vim variable callback remain live.
 pub unsafe extern "C" fn reovim_set_no_hlsearch(flag: bool) {
     unsafe {
-        *sn::no_search() = flag;
+        reovim_base::editor_globals::set_no_hlsearch(flag);
         crate::value::expression::evaluator::vars::set_vim_var_nr(
             *sn::ids(),
-            i64::from(!*sn::no_search() && *sn::search_highlight() != 0),
+            i64::from(!reovim_base::editor_globals::no_hlsearch() && *sn::search_highlight() != 0),
         );
     }
 }

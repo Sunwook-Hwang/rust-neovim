@@ -819,13 +819,6 @@ pub mod host_retired {
         reovim_completion_key_count.get()
     }
     #[inline(always)]
-    pub fn normal_busy() -> *const i32 {
-        crate::startup::globals_retired::ex_normal_busy
-            .get()
-            .cast_const()
-            .cast::<i32>()
-    }
-    #[inline(always)]
     pub fn pending() -> *mut i32 {
         compl_pending.get()
     }
@@ -872,12 +865,6 @@ pub mod host_retired {
         crate::startup::globals_retired::edit_submode_pre
             .get()
             .cast::<*mut u8>()
-    }
-    #[inline(always)]
-    pub fn redraw_mode() -> *mut bool {
-        crate::startup::globals_retired::redraw_mode
-            .get()
-            .cast::<bool>()
     }
     #[inline(always)]
     pub fn ctrl_x_message() -> *const *const u8 {

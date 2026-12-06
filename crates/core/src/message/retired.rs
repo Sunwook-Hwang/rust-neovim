@@ -144,19 +144,19 @@ pub(super) use crate::filesystem::descriptors::reovim_os_fopen as os_fopen;
 use crate::grapheme::utf8proc_grapheme_break_stateful;
 pub(super) use crate::os_time::entry_os_delay as os_delay;
 use crate::startup::globals_retired::{
-    Columns, IObuff, Rows, State, called_emsg, capture_ga, cmd_silent, cmdline_row,
-    cmdline_was_last_drawn, cmdmod, cmdmsg_rl, default_grid, did_emsg, did_wait_return, do_redraw,
-    dy_flags, e_invarg, embedded_mode, emsg_assert_fails_context, emsg_assert_fails_lnum,
-    emsg_assert_fails_msg, emsg_noredir, emsg_off, emsg_on_display, emsg_severe, emsg_silent,
-    emsg_skip, ex_exitval, exiting, global_busy, got_int, headless_mode, in_assert_fails,
-    info_message, keep_msg, keep_msg_hl_id, lines_left, main_loop, msg_buf, msg_col,
-    msg_did_scroll, msg_didany, msg_didout, msg_ext_overwrite, msg_ext_skip_flush,
-    msg_ext_skip_verbose, msg_grid_adj, msg_grid_pos, msg_grid_scroll_discount, msg_hist_off,
-    msg_no_more, msg_nowait, msg_row, msg_scroll, msg_scrolled, msg_scrolled_at_flush,
-    msg_scrolled_ign, msg_silent, need_check_timestamps, need_clr_eos, need_fileinfo,
-    need_wait_return, nvim_testing, on_print, p_arshape, p_ch, p_debug, p_eb, p_mopt, p_more,
-    p_report, p_tbidi, p_verbose, quit_more, rdb_flags, redir_fd, redir_off, redir_reg,
-    redir_vname, redraw_cmdline, redrawing_cmdline, resize_events, sc_col, silent_mode,
+    Columns, IObuff, Rows, State, called_emsg, capture_ga, cmdline_row, cmdline_was_last_drawn,
+    cmdmod, cmdmsg_rl, default_grid, did_emsg, did_wait_return, dy_flags, e_invarg, embedded_mode,
+    emsg_assert_fails_context, emsg_assert_fails_lnum, emsg_assert_fails_msg, emsg_noredir,
+    emsg_off, emsg_on_display, emsg_severe, emsg_silent, emsg_skip, ex_exitval, exiting,
+    global_busy, got_int, headless_mode, in_assert_fails, info_message, keep_msg, keep_msg_hl_id,
+    lines_left, main_loop, msg_buf, msg_col, msg_did_scroll, msg_didany, msg_didout,
+    msg_ext_overwrite, msg_ext_skip_flush, msg_ext_skip_verbose, msg_grid_adj, msg_grid_pos,
+    msg_grid_scroll_discount, msg_hist_off, msg_no_more, msg_nowait, msg_row, msg_scroll,
+    msg_scrolled, msg_scrolled_at_flush, msg_scrolled_ign, msg_silent, need_check_timestamps,
+    need_clr_eos, need_fileinfo, need_wait_return, nvim_testing, on_print, p_arshape, p_ch,
+    p_debug, p_eb, p_mopt, p_more, p_report, p_tbidi, p_verbose, quit_more, rdb_flags, redir_fd,
+    redir_off, redir_reg, redir_vname, redraw_cmdline, redrawing_cmdline, resize_events, sc_col,
+    silent_mode,
 };
 pub(super) use crate::startup::globals_retired::{e_intern2, e_notopen};
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_estack_sfile as estack_sfile;
@@ -606,13 +606,6 @@ pub mod host_fns {
         crate::startup::globals_retired::hl_attr_active.get().cast()
     }
     #[inline(always)]
-    pub(crate) fn full_screen() -> *const bool {
-        crate::startup::globals_retired::full_screen
-            .get()
-            .cast_const()
-            .cast()
-    }
-    #[inline(always)]
     pub fn view() -> *mut crate::value::abi_types::GridView {
         super::msg_grid_adj.get().cast()
     }
@@ -782,10 +775,6 @@ pub mod host_fns {
         IGNORED_KEYS
     }
     #[inline(always)]
-    pub fn do_redraw() -> *mut bool {
-        super::do_redraw.get().cast()
-    }
-    #[inline(always)]
     pub(crate) fn last_source() -> *mut *mut u8 {
         super::LAST_SOURCING_NAME.get()
     }
@@ -844,10 +833,6 @@ pub mod host_fns {
     #[inline(always)]
     pub(crate) fn exit_value() -> *mut i32 {
         super::ex_exitval.get().cast()
-    }
-    #[inline(always)]
-    pub(crate) fn command_silent() -> *mut bool {
-        super::cmd_silent.get().cast()
     }
     #[inline(always)]
     pub(crate) fn error_bell() -> *const i32 {

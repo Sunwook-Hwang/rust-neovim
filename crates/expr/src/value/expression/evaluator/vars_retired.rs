@@ -582,10 +582,6 @@ pub mod eval_host_fns {
             .cast()
     }
     #[inline(always)]
-    pub(crate) fn no_hlsearch() -> *mut bool {
-        globals_retired::no_hlsearch.get().cast()
-    }
-    #[inline(always)]
     pub(crate) fn ignorecase() -> *const i32 {
         globals_retired::p_ic.get().cast_const().cast()
     }

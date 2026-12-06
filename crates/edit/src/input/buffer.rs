@@ -646,7 +646,7 @@ export!(reovim_start_redo,(count:i32,old:bool)->i32,h,{
         character=read_redo(false,old);
         if (49..57).contains(&character) { character+=1; }
         append_char(buffer_hf::read_two(),character);
-        if character==61 { append_char(buffer_hf::read_two(),13);*buffer_hf::command_silent()=true; }
+        if character==61 { append_char(buffer_hf::read_two(),13);reovim_base::editor_globals::set_cmd_silent(true); }
         character=read_redo(false,old);
     }
     if character==118 {
@@ -840,7 +840,7 @@ unsafe fn insert_type(
         }
         if silent || (*buffer).silent > offset {
             (*buffer).silent += added;
-            *buffer_hf::command_silent() = true;
+            reovim_base::editor_globals::set_cmd_silent(true);
         }
         if (*buffer).no_abbreviation != 0 && offset == 0 {
             (*buffer).no_abbreviation += added;
@@ -856,7 +856,7 @@ export!(reovim_ins_char_typebuf,(character:i32,modifiers:i32,ignore:bool)->i32,h
     let length=crate::keycodes::reovim_special_to_buf(character,modifiers,true,bytes.as_mut_ptr());
     debug_assert!((length as usize)<bytes.len());
     bytes[length as usize]=0;
-    insert_type(bytes.as_ptr(),*buffer_hf::key_noremap(),0,!*buffer_hf::key_typed(),*buffer_hf::command_silent());
+    insert_type(bytes.as_ptr(),*buffer_hf::key_noremap(),0,!*buffer_hf::key_typed(),reovim_base::editor_globals::cmd_silent());
     if *buffer_hf::key_typed() && ignore { *buffer_hf::on_key_ignore()+=length as usize; }
     length as i32
 });
@@ -896,7 +896,7 @@ export!(reovim_flush_buffers,(flush:i32)->(),h,{
         }
         (*buffer).offset=MAX_MAPPING;(*buffer).length=0;*buffer_hf::filled()=false;
     }
-    (*buffer).mapped=0;(*buffer).silent=0;*buffer_hf::command_silent()=false;(*buffer).no_abbreviation=0;
+    (*buffer).mapped=0;(*buffer).silent=0;reovim_base::editor_globals::set_cmd_silent(false);(*buffer).no_abbreviation=0;
     change_type();
 });
 
@@ -1149,7 +1149,7 @@ unsafe fn record(characters: *const u8, length: usize) {
             } else {
                 *buffer_hf::on_key_ignore() -= (*state).length;
             }
-            if *buffer_hf::recording_register() != 0 {
+            if reovim_base::editor_globals::reg_recording() != 0 {
                 (*state).bytes[(*state).length] = 0;
                 append(
                     buffer_hf::recorded(),
@@ -1172,7 +1172,7 @@ export!(reovim_gotchars_ignore,()->(),h,{
     *buffer_hf::on_key_ignore()+=3;record(bytes.as_ptr(),bytes.len());
 });
 export!(reovim_ungetchars,(length:i32)->(),h,{
-    if *buffer_hf::recording_register()==0 { return; }
+    if reovim_base::editor_globals::reg_recording()==0 { return; }
     reovim_delete_buff_tail(buffer_hf::recorded(),length);*buffer_hf::last_recorded()-=length as usize;
 });
 export!(reovim_merge_modifiers,(character:i32,modifiers:*mut i32)->i32,_h,{
@@ -1376,7 +1376,7 @@ export!(reovim_map_execute_lua,(may_repeat:bool,discard:bool)->bool,h,{
 });
 export!(reovim_paste_store,(channel:u64,state:i32,text:crate::decoration::ApiString,crlf:bool)->(),h,{
     let mode= *crate::input::state::state_hf::mode();if mode & 8!=0 {return;}
-    let redo= !*buffer_hf::blocked_redo();let record= *buffer_hf::recording_register()!=0 && channel & buffer_hf::internal_call_mask()==0;
+    let redo= !*buffer_hf::blocked_redo();let record= reovim_base::editor_globals::reg_recording()!=0 && channel & buffer_hf::internal_call_mask()==0;
     if !redo && !record {return;}
     if state!= -1 {
         let character=if state==0 {buffer_hf::paste_keys()[0]} else {buffer_hf::paste_keys()[1]};

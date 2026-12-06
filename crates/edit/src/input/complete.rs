@@ -3156,7 +3156,7 @@ export!(reovim_check_elapsed_time,()->(),{
     if elapsed>*host::timeout() {*host::time_expired()=true;if *host::timeout()>5 {*host::timeout()/=2;}}
 });
 export!(reovim_ins_compl_check_keys,(frequency:i32,in_function:bool)->(),{
-    if !in_function && (*crate::input::buffer::buffer_hf::current_script()>=0 || *host::normal_busy()!=0) {return;}
+    if !in_function && (*crate::input::buffer::buffer_hf::current_script()>=0 || reovim_base::editor_globals::ex_normal_busy()!=0) {return;}
     *host::check_key_count()+=1;if *host::check_key_count()<frequency {return;}*host::check_key_count()=0;
     let mut character=super::buffer::reovim_vpeekc_any();
     if character!=0 && !*crate::input::buffer::buffer_hf::disable_available() {
@@ -3336,7 +3336,7 @@ export!(reovim_ins_compl_next,(allow_expansion:bool,count:i32,insert_match:bool)
 export!(reovim_ins_ctrl_x,()->(),{
     if *host::mode()!=11 {
         if *host::continuation() & 4!=0 {*host::continuation().cast_mut() |= 6;} else {*host::continuation().cast_mut()=0;}
-        *host::mode().cast_mut()=1;*host::submode()=crate::options::retired::translate(*host::ctrl_x_message()).cast_mut();*host::previous_submode()=ptr::null_mut();*host::redraw_mode()=true;
+        *host::mode().cast_mut()=1;*host::submode()=crate::options::retired::translate(*host::ctrl_x_message()).cast_mut();*host::previous_submode()=ptr::null_mut();reovim_base::editor_globals::set_redraw_mode(true);
     } else {*host::mode().cast_mut()=17;}
     super::state::reovim_may_trigger_modechanged();
 });
@@ -3477,7 +3477,7 @@ export!(reovim_set_ctrl_x_mode,(character:i32)->bool,{
     match character {
         5|25=>{
             *host::mode().cast_mut()=2;let message=if *crate::input::state::state_hf::mode() & 256==0 {c" (insert) Scroll (^E/^Y)"} else {c" (replace) Scroll (^E/^Y)"};
-            *host::submode()=crate::options::retired::translate(message.as_ptr().cast()).cast_mut();*host::previous_submode()=ptr::null_mut();*host::redraw_mode()=true;
+            *host::submode()=crate::options::retired::translate(message.as_ptr().cast()).cast_mut();*host::previous_submode()=ptr::null_mut();reovim_base::editor_globals::set_redraw_mode(true);
         },
         12=>*host::mode().cast_mut()=3,6=>*host::mode().cast_mut()=4,11=>*host::mode().cast_mut()=265,
         18=>{if super::buffer::reovim_vpeekc()!=b'=' as i32 {*host::mode().cast_mut()=19;}},
@@ -3485,12 +3485,12 @@ export!(reovim_set_ctrl_x_mode,(character:i32)->bool,{
         115|19=>{*host::mode().cast_mut()=14;*host::error_off()+=1;reovim_spell_back_to_badword();*host::error_off()-=1;},
         29=>*host::mode().cast_mut()=261,
         9=>*host::mode().cast_mut()=262,4=>*host::mode().cast_mut()=263,22|17=>*host::mode().cast_mut()=11,
-        26=>{*host::mode().cast_mut()=0;*host::submode()=ptr::null_mut();*host::redraw_mode()=true;result=true;},
+        26=>{*host::mode().cast_mut()=0;*host::submode()=ptr::null_mut();reovim_base::editor_globals::set_redraw_mode(true);result=true;},
         key if key==host::mode_keys()[0]=>*host::mode().cast_mut()=262,
         key=>{
             if matches!(key,16|14) {if *host::continuation() & 6==0 {*host::continuation().cast_mut() |= 32;} else if *host::continuation_mode()!=0 {*host::continuation().cast_mut() &= !32;}}
             if key==24 {if *host::continuation_mode()!=0 {*host::continuation().cast_mut()=0;} else {*host::continuation_mode()=1;}}
-            *host::mode().cast_mut()=0;*host::submode()=ptr::null_mut();*host::redraw_mode()=true;
+            *host::mode().cast_mut()=0;*host::submode()=ptr::null_mut();reovim_base::editor_globals::set_redraw_mode(true);
         }
     }result
 });
@@ -3528,7 +3528,7 @@ export!(reovim_ins_compl_stop,(character:i32,previous_mode:i32,result:bool)->boo
     }
     host::auto_format(false,true);*host::mode().cast_mut()=previous_mode;crate::input::edit::controller::reovim_ins_apply_autocmds(host::completion_events()[2]);
     reovim_ins_compl_free();*host::started()=false;*host::matches()=0;if !host::suppress_menu() {host::clear_command_line();}
-    *host::mode().cast_mut()=0;*host::enter_selects()=false;if !(*host::submode()).is_null() {*host::submode()=ptr::null_mut();*host::redraw_mode()=true;}
+    *host::mode().cast_mut()=0;*host::enter_selects()=false;if !(*host::submode()).is_null() {*host::submode()=ptr::null_mut();reovim_base::editor_globals::set_redraw_mode(true);}
     *host::autocomplete().cast_mut()=false;*host::nonkeyword().cast_mut()=false;*host::best_count()=0;*host::insertion_end()=0;
     if character==3 && reovim_base::editor_globals::cmdwin_type()!=0 {crate::input::state::update_screen();}
     if cindent && host::cinkeys(host::complete_key(),b' ' as i32,host::in_indent(0)) {host::cindent();}
@@ -3544,9 +3544,9 @@ export!(reovim_ins_compl_prep,(character:i32)->bool,{
     }
     if *host::mode()==1 || (*host::mode()==0 && !*host::started()) {*host::longest().cast_mut()=completion_flags() & host::longest_flag()!=0;*host::used_match()=true;}
     if *host::mode()==1 {result=reovim_set_ctrl_x_mode(character);}
-    else if *host::mode()!=0 {if !reovim_vim_is_ctrl_x_key(character) {*host::mode().cast_mut()=if *host::mode()==2 {0} else {8};*host::submode()=ptr::null_mut();}*host::redraw_mode()=true;}
+    else if *host::mode()!=0 {if !reovim_vim_is_ctrl_x_key(character) {*host::mode().cast_mut()=if *host::mode()==2 {0} else {8};*host::submode()=ptr::null_mut();}reovim_base::editor_globals::set_redraw_mode(true);}
     if *host::started() || *host::mode()==8 {
-        *host::redraw_mode()=true;
+        reovim_base::editor_globals::set_redraw_mode(true);
         if (*host::mode()==0 && !matches!(character,14|16|18) && !tail::reovim_ins_compl_pum_key(character)) || *host::mode()==8 {result=reovim_ins_compl_stop(character,previous,result);}
     } else if *host::mode()==15 {reovim_do_autocmd_completedone(character,*host::mode(),ptr::null_mut());}
     super::state::reovim_may_trigger_modechanged();
@@ -3595,7 +3595,7 @@ export!(reovim_ins_compl_show_statusmsg,()->(),{
             if (**host::current()).number!= -1 {host::format_reference((**host::current()).number,*host::matches());*host::extra_submode()=host::match_reference();*host::submode_highlight()=host::highlights()[3];if *host::dollar_column()>=0 {host::cursor_columns(*crate::input::buffer::buffer_hf::current_window(),0);}}
         }
     }
-    *host::redraw_mode()=true;
+    reovim_base::editor_globals::set_redraw_mode(true);
     if !host::suppress_menu() {
         if !(*host::extra_submode()).is_null() {if *host::show_mode_option()==0 {*host::message_history_off()=true;crate::input::set_message_kind(c"completion".as_ptr().cast());let attribute=if *host::submode_highlight()<host::highlights()[2] {*host::submode_highlight()+1} else {0};crate::input::message(*host::extra_submode(),attribute);*host::message_history_off()=false;}}
         else {host::clear_command_line();}

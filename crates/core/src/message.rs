@@ -2159,7 +2159,7 @@ unsafe fn start() {
             *host::scrolled() += 1;
             *host::command_row() = *host::rows() - 1;
         }
-        if *host::scroll() == 0 && *host::full_screen() {
+        if *host::scroll() == 0 && reovim_base::editor_globals::full_screen() {
             *host::message_row() = *host::command_row();
             *host::column() = 0;
         } else if (*host::did_out() || *host::command_height() == 0) && !*host::ui_ext().add(4) {
@@ -2650,16 +2650,12 @@ unsafe fn wait_return(redraw: i32) {
                     *crate::startup::globals_retired::allow_keys
                         .get()
                         .cast::<i32>() += 1;
-                    let saved_recording = *crate::startup::globals_retired::reg_recording
-                        .get()
-                        .cast::<i32>();
+                    let saved_recording = reovim_base::editor_globals::reg_recording();
                     let saved_output = *crate::startup::globals_retired::scriptout
                         .get()
                         .cast_const()
                         .cast::<*mut c_void>();
-                    *crate::startup::globals_retired::reg_recording
-                        .get()
-                        .cast::<i32>() = 0;
+                    reovim_base::editor_globals::set_reg_recording(0);
                     *crate::startup::globals_retired::scriptout
                         .get()
                         .cast_const()
@@ -2675,9 +2671,7 @@ unsafe fn wait_return(redraw: i32) {
                     *crate::startup::globals_retired::allow_keys
                         .get()
                         .cast::<i32>() -= 1;
-                    *crate::startup::globals_retired::reg_recording
-                        .get()
-                        .cast::<i32>() = saved_recording;
+                    reovim_base::editor_globals::set_reg_recording(saved_recording);
                     *crate::startup::globals_retired::scriptout
                         .get()
                         .cast_const()
@@ -2728,7 +2722,7 @@ unsafe fn wait_return(redraw: i32) {
                             .cast::<i32>(),
                         true,
                     );
-                    *host::do_redraw() = true;
+                    reovim_base::editor_globals::set_do_redraw(true);
                 }
             } else {
                 code = 13;
@@ -2744,7 +2738,7 @@ unsafe fn wait_return(redraw: i32) {
                 *host::command_row() = *host::message_row();
             }
             reovim_base::editor_globals::set_skip_redraw(true);
-            *host::do_redraw() = false;
+            reovim_base::editor_globals::set_do_redraw(false);
         }
         let temporary_state = *host::state();
         *host::state() = old_state;
@@ -2972,7 +2966,7 @@ unsafe fn error(text: *const u8, kind: *const u8, highlight: i32, multiple: bool
             );
             *host::exit_value() = 1;
             *host::silent() = 0;
-            *host::command_silent() = false;
+            reovim_base::editor_globals::set_cmd_silent(false);
             if *host::global_busy() != 0 {
                 *host::global_busy() += 1;
             }

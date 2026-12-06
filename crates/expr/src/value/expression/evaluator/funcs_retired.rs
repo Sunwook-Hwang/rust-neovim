@@ -150,7 +150,6 @@ pub mod native {
     pub(crate) use crate::startup::globals_retired::redir_off;
     pub(crate) use crate::startup::globals_retired::reg_executing;
     pub(crate) use crate::startup::globals_retired::reg_recorded;
-    pub(crate) use crate::startup::globals_retired::reg_recording;
     pub(crate) use crate::startup::globals_retired::skip_update_topline;
     pub(crate) use crate::startup::globals_retired::starting;
     pub(crate) use crate::startup::globals_retired::stdin_isatty;

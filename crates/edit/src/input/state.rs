@@ -181,7 +181,7 @@ unsafe fn mode_string(buffer: *mut u8) {
             push(b'n');
             if *state_hf::finish_operation() {
                 push(b'o');
-                push(*state_hf::motion_force() as u8);
+                push(reovim_base::editor_globals::motion_force() as u8);
             } else if !(*(*state_hf::buffer())
                 .cast::<u8>()
                 .add(TERMINAL_OFFSET)

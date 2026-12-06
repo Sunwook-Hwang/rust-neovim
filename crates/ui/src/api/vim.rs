@@ -213,12 +213,6 @@ pub mod vim_hf {
             .cast::<i32>())
     }
     #[inline(always)]
-    pub(crate) fn normal_busy() -> *mut i32 {
-        (crate::startup::globals_retired::ex_normal_busy
-            .get()
-            .cast::<i32>())
-    }
-    #[inline(always)]
     pub(crate) fn key_special() -> [i32; 3] {
         ([128, 254, 88])
     }
@@ -1067,11 +1061,11 @@ unsafe fn feedkeys(keys: String, mode: String, escape: bool) {
             let saved = *scroll;
             *scroll = 0;
             if !dangerous {
-                *vim_hf::normal_busy() += 1;
+                reovim_base::editor_globals::add_ex_normal_busy(1);
             }
             normal::reovim_execute_normal(true, lowlevel);
             if !dangerous {
-                *vim_hf::normal_busy() -= 1;
+                reovim_base::editor_globals::add_ex_normal_busy(-1);
             }
             *scroll |= saved;
         }

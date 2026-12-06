@@ -42,11 +42,7 @@ pub unsafe extern "C" fn reovim_insert_execute(
 ) -> i32 {
     unsafe {
         let s = state.cast::<InsertState>();
-        if *crate::startup::globals_retired::stop_insert_mode
-            .get()
-            .cast_const()
-            .cast::<bool>()
-        {
+        if reovim_base::editor_globals::stop_insert_mode() {
             if key != IGNORE && key != NO_OP {
                 buffer::reovim_vungetc(key);
             }
@@ -256,25 +252,15 @@ pub unsafe extern "C" fn reovim_insert_check(
             .add(TERMINAL_OFFSET)
             .cast::<*mut core::ffi::c_void>())
         .is_null()
-            && !*crate::startup::globals_retired::stop_insert_mode
-                .get()
-                .cast_const()
-                .cast::<bool>()
+            && !reovim_base::editor_globals::stop_insert_mode()
         {
-            *crate::startup::globals_retired::stop_insert_mode
-                .get()
-                .cast_const()
-                .cast::<bool>()
-                .cast_mut() = true;
+            reovim_base::editor_globals::set_stop_insert_mode(true);
             *crate::startup::globals_retired::restart_edit
                 .get()
                 .cast::<i32>() = 73;
             buffer::reovim_stuffcharReadbuff(NO_OP);
         }
-        if *crate::startup::globals_retired::stop_insert_mode
-            .get()
-            .cast_const()
-            .cast::<bool>()
+        if reovim_base::editor_globals::stop_insert_mode()
             && !complete::tail::reovim_ins_compl_active()
         {
             (*s).count = 0;
@@ -528,12 +514,7 @@ pub unsafe extern "C" fn reovim_edit(command: i32, start_line: bool, count: i32)
             .cast::<*mut core::ffi::c_void>())
         .is_null()
         {
-            if *crate::startup::globals_retired::ex_normal_busy
-                .get()
-                .cast_const()
-                .cast::<i32>()
-                != 0
-            {
+            if reovim_base::editor_globals::ex_normal_busy() != 0 {
                 *crate::startup::globals_retired::restart_edit
                     .get()
                     .cast::<i32>() = 105;

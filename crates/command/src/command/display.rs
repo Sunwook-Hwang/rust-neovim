@@ -33,12 +33,6 @@ pub(crate) fn restart() -> *mut i32 {
         .cast::<i32>()
 }
 #[inline(always)]
-pub(crate) fn stop_insert() -> *mut bool {
-    crate::startup::globals_retired::stop_insert_mode
-        .get()
-        .cast::<bool>()
-}
-#[inline(always)]
 pub(crate) fn visual() -> *const bool {
     crate::startup::globals_retired::VIsual_active
         .get()
@@ -148,7 +142,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_startinsert(e: *mut Exarg) {
 pub unsafe extern "C" fn reovim_ex_stopinsert(_e: *mut Exarg) {
     unsafe {
         *self::restart() = 0;
-        *self::stop_insert() = true;
+        reovim_base::editor_globals::set_stop_insert_mode(true);
         super::ex_docmd_retired::clearmode();
     }
 }

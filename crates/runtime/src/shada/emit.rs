@@ -376,9 +376,7 @@ unsafe fn write_records(
             w.jumps_size = reovim_shada_init_jumps(w.jumps.as_mut_ptr(), removable);
         }
         if o.history[1] {
-            let highlight = !*crate::startup::globals_retired::no_hlsearch
-                .get()
-                .cast::<bool>()
+            let highlight = !reovim_base::editor_globals::no_hlsearch()
                 && reovim_find_shada_parameter(i32::from(b'h')).is_null();
             let used = search_was_last_used();
             reovim_shada_add_search_pattern(

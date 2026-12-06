@@ -97,7 +97,7 @@ pub unsafe fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
 export!(reovim_autocmd_has_event,(event:i32)->bool,h,{has_event(event)});
 export!(reovim_autocmd_has_cursorhold,()->bool,h,{cursorhold()});
 export!(reovim_autocmd_trigger_cursorhold,()->bool,h,{
- if !*DID_HOLD && cursorhold() && *RECORDING==0 && *TYPE_LENGTH==0 && !super::retired::ins_compl_active(){
+ if !*DID_HOLD && cursorhold() && reovim_base::editor_globals::reg_recording()==0 && *TYPE_LENGTH==0 && !super::retired::ins_compl_active(){
   should_trigger_cursorhold(false, true, 0, 0, false, super::retired::get_real_state())
  }else{false}
 });
@@ -166,11 +166,6 @@ pub(crate) const BLOCKED: *mut i32 = crate::autocmd::retired::autocmd_blocked.ge
 pub(crate) const RESPONSE_CHANGED: *mut bool = crate::autocmd::retired::termresponse_changed.get();
 /// `&did_cursorhold`
 pub(crate) const DID_HOLD: *const bool = crate::startup::globals_retired::did_cursorhold
-    .get()
-    .cast_const()
-    .cast();
-/// `&reg_recording`
-pub(crate) const RECORDING: *const i32 = crate::startup::globals_retired::reg_recording
     .get()
     .cast_const()
     .cast();

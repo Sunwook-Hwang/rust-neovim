@@ -129,7 +129,7 @@ pub unsafe extern "C" fn reovim_ins_esc(count: *mut i32, command: i32, no_move: 
         }
         mouse();
         crate::input::edit::controller::cursor_shape();
-        if *super::retired::reg_recording() != 0
+        if reovim_base::editor_globals::reg_recording() != 0
             || *crate::input::buffer::buffer_hf::restart_edit() != 0
         {
             crate::input::edit::controller::show_mode();
