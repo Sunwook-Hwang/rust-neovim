@@ -319,6 +319,12 @@ fn index_file(text: &str, mod_path: &str, index: &mut DirectSymbolIndex) {
                     params: Vec::new(),
                     ret: String::new(),
                 });
+            } else if let Some((exported, fn_sym)) = try_parse_option_cb_reexport(trimmed, mod_path)
+            {
+                let (has_cfg, _) = scan_preceding_attrs(&lines, i);
+                if !has_cfg {
+                    index.fns.entry(exported).or_insert(fn_sym);
+                }
             }
         }
         let code_part = line.split("//").next().unwrap_or("");
@@ -450,6 +456,45 @@ fn scan_preceding_attrs(lines: &[&str], idx: usize) -> (bool, Option<String>) {
         break;
     }
     (has_cfg, exp_name)
+}
+
+fn try_parse_option_cb_reexport(trimmed: &str, mod_path: &str) -> Option<(String, FnSymbol)> {
+    let rest = trimmed
+        .strip_prefix("pub(crate) use ")
+        .or_else(|| trimmed.strip_prefix("pub use "))?;
+    let body = rest.strip_suffix(';')?.trim();
+    let (_, alias) = body.rsplit_once(" as ")?;
+    let alias = alias.trim();
+    if !alias
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    {
+        return None;
+    }
+    let (params, ret) = if alias.starts_with("did_set_") {
+        (vec!["*mut OptionSet".to_owned()], "*const u8".to_owned())
+    } else if alias.starts_with("expand_set_") {
+        (
+            vec![
+                "*mut c_void".to_owned(),
+                "*mut i32".to_owned(),
+                "*mut *mut *mut u8".to_owned(),
+            ],
+            "i32".to_owned(),
+        )
+    } else {
+        return None;
+    };
+    Some((
+        alias.to_owned(),
+        FnSymbol {
+            mod_path: mod_path.to_owned(),
+            rust_name: alias.to_owned(),
+            abi: "C".to_owned(),
+            params,
+            ret,
+        },
+    ))
 }
 
 fn try_parse_pub_mut_static(trimmed: &str) -> Option<&str> {

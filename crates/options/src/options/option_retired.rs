@@ -534,11 +534,7 @@ pub unsafe extern "C" fn c_do_set(argument: *mut u8, flags: i32) -> i32 {
     unsafe { reovim_do_set(argument, flags, option_host()) }
 }
 
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_title() {
-    unsafe { lifecycle::reovim_did_set_title() }
-}
+pub use lifecycle::reovim_did_set_title as did_set_title;
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
@@ -564,293 +560,101 @@ pub unsafe extern "C" fn c_valid_name(value: *const u8, allowed: *const u8) -> b
 pub use lifecycle::reovim_check_blending as c_check_blending;
 pub use lifecycle::reovim_get_option_sctx as c_get_option_sctx;
 
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_arabic(args: *mut OptionSet) -> *const u8 {
-    unsafe { reovim_did_set_arabic(args, option_host()) }
-}
+pub use super::reovim_did_set_arabic as did_set_arabic;
 
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_autochdir(args: *mut OptionSet) -> *const u8 {
-    unsafe { lifecycle::reovim_did_set_autochdir(args) }
-}
+pub use lifecycle::reovim_did_set_autochdir as did_set_autochdir;
 
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_binary(args: *mut OptionSet) -> *const u8 {
-    unsafe { reovim_did_set_binary(args, option_host()) }
-}
+pub use super::reovim_did_set_binary as did_set_binary;
 
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_buflisted(args: *mut OptionSet) -> *const u8 {
-    unsafe { reovim_did_set_buflisted(args, option_host()) }
-}
+pub use super::reovim_did_set_buflisted as did_set_buflisted;
 
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_cmdheight(args: *mut OptionSet) -> *const u8 {
-    unsafe { reovim_did_set_cmdheight(args, option_host()) }
-}
+pub use super::reovim_did_set_cmdheight as did_set_cmdheight;
 
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_diff(args: *mut OptionSet) -> *const u8 {
-    unsafe { reovim_did_set_diff(args, option_host()) }
-}
+pub use super::reovim_did_set_diff as did_set_diff;
 
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_eof_eol_fixeol_bomb(args: *mut OptionSet) -> *const u8 {
-    unsafe { lifecycle::reovim_did_set_eof_eol_fixeol_bomb(args) }
-}
+pub use lifecycle::reovim_did_set_eof_eol_fixeol_bomb as did_set_eof_eol_fixeol_bomb;
 
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_equalalways(args: *mut OptionSet) -> *const u8 {
-    unsafe { reovim_did_set_equalalways(args, option_host()) }
-}
+pub use super::reovim_did_set_equalalways as did_set_equalalways;
 
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_foldlevel(args: *mut OptionSet) -> *const u8 {
-    unsafe { lifecycle::reovim_did_set_foldlevel(args) }
-}
+pub use lifecycle::reovim_did_set_foldlevel as did_set_foldlevel;
 
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_foldminlines(args: *mut OptionSet) -> *const u8 {
-    unsafe { lifecycle::reovim_did_set_foldminlines(args) }
-}
+pub use lifecycle::reovim_did_set_foldminlines as did_set_foldminlines;
 
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_foldnestmax(args: *mut OptionSet) -> *const u8 {
-    unsafe { reovim_did_set_foldnestmax(args, option_host()) }
-}
+pub use super::reovim_did_set_foldnestmax as did_set_foldnestmax;
 
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_helpheight(_args: *mut OptionSet) -> *const u8 {
-    unsafe { reovim_did_set_helpheight(_args, option_host()) }
-}
+pub use super::reovim_did_set_helpheight as did_set_helpheight;
 
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_hlsearch(args: *mut OptionSet) -> *const u8 {
-    unsafe { lifecycle::reovim_did_set_hlsearch(args) }
-}
+pub use lifecycle::reovim_did_set_hlsearch as did_set_hlsearch;
 
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_ignorecase(_args: *mut OptionSet) -> *const u8 {
-    unsafe { reovim_did_set_ignorecase(_args, option_host()) }
-}
+pub use super::reovim_did_set_ignorecase as did_set_ignorecase;
 
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_iminsert(_args: *mut OptionSet) -> *const u8 {
-    unsafe { reovim_did_set_iminsert(_args, option_host()) }
-}
+pub use super::reovim_did_set_iminsert as did_set_iminsert;
 
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_langnoremap(args: *mut OptionSet) -> *const u8 {
-    unsafe { lifecycle::reovim_did_set_langnoremap(args) }
-}
+pub use lifecycle::reovim_did_set_langnoremap as did_set_langnoremap;
 
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_langremap(args: *mut OptionSet) -> *const u8 {
-    unsafe { lifecycle::reovim_did_set_langremap(args) }
-}
+pub use lifecycle::reovim_did_set_langremap as did_set_langremap;
 
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_laststatus(args: *mut OptionSet) -> *const u8 {
-    unsafe { reovim_did_set_laststatus(args, option_host()) }
-}
+pub use super::reovim_did_set_laststatus as did_set_laststatus;
 
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_lines_or_columns(args: *mut OptionSet) -> *const u8 {
-    unsafe { reovim_did_set_lines_or_columns(args, option_host()) }
-}
+pub use super::reovim_did_set_lines_or_columns as did_set_lines_or_columns;
 
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_lisp(args: *mut OptionSet) -> *const u8 {
-    unsafe { lifecycle::reovim_did_set_lisp(args) }
-}
+pub use lifecycle::reovim_did_set_lisp as did_set_lisp;
 
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_modifiable(args: *mut OptionSet) -> *const u8 {
-    unsafe { lifecycle::reovim_did_set_modifiable(args) }
-}
+pub use lifecycle::reovim_did_set_modifiable as did_set_modifiable;
 
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_modified(args: *mut OptionSet) -> *const u8 {
-    unsafe { reovim_did_set_modified(args, option_host()) }
-}
+pub use super::reovim_did_set_modified as did_set_modified;
 
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_number_relativenumber(args: *mut OptionSet) -> *const u8 {
-    unsafe { reovim_did_set_number_relativenumber(args, option_host()) }
-}
+pub use super::reovim_did_set_number_relativenumber as did_set_number_relativenumber;
 
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_numberwidth(args: *mut OptionSet) -> *const u8 {
-    unsafe { reovim_did_set_numberwidth(args, option_host()) }
-}
+pub use super::reovim_did_set_numberwidth as did_set_numberwidth;
 
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_paste(_args: *mut OptionSet) -> *const u8 {
-    unsafe { reovim_did_set_paste(_args, option_host()) }
-}
+pub use super::reovim_did_set_paste as did_set_paste;
 
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_previewwindow(args: *mut OptionSet) -> *const u8 {
-    unsafe { reovim_did_set_previewwindow(args, option_host()) }
-}
+pub use super::reovim_did_set_previewwindow as did_set_previewwindow;
 
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_pumblend(_args: *mut OptionSet) -> *const u8 {
-    unsafe { reovim_did_set_pumblend(_args, option_host()) }
-}
+pub use super::reovim_did_set_pumblend as did_set_pumblend;
 
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_readonly(args: *mut OptionSet) -> *const u8 {
-    unsafe { reovim_did_set_readonly(args, option_host()) }
-}
+pub use super::reovim_did_set_readonly as did_set_readonly;
 
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_scrollback(args: *mut OptionSet) -> *const u8 {
-    unsafe { reovim_did_set_scrollback(args, option_host()) }
-}
+pub use super::reovim_did_set_scrollback as did_set_scrollback;
 
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_scrollbind(args: *mut OptionSet) -> *const u8 {
-    unsafe { reovim_did_set_scrollbind(args, option_host()) }
-}
+pub use super::reovim_did_set_scrollbind as did_set_scrollbind;
 
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_shiftwidth_tabstop(args: *mut OptionSet) -> *const u8 {
-    unsafe { reovim_did_set_shiftwidth_tabstop(args, option_host()) }
-}
+pub use super::reovim_did_set_shiftwidth_tabstop as did_set_shiftwidth_tabstop;
 
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_showtabline(args: *mut OptionSet) -> *const u8 {
-    unsafe { lifecycle::reovim_did_set_showtabline(args) }
-}
+pub use lifecycle::reovim_did_set_showtabline as did_set_showtabline;
 
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_smoothscroll(args: *mut OptionSet) -> *const u8 {
-    unsafe { reovim_did_set_smoothscroll(args, option_host()) }
-}
+pub use super::reovim_did_set_smoothscroll as did_set_smoothscroll;
 
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_spell(args: *mut OptionSet) -> *const u8 {
-    unsafe { reovim_did_set_spell(args, option_host()) }
-}
+pub use super::reovim_did_set_spell as did_set_spell;
 
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_swapfile(args: *mut OptionSet) -> *const u8 {
-    unsafe { reovim_did_set_swapfile(args, option_host()) }
-}
+pub use super::reovim_did_set_swapfile as did_set_swapfile;
 
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_textwidth(_args: *mut OptionSet) -> *const u8 {
-    unsafe { reovim_did_set_textwidth(_args, option_host()) }
-}
+pub use super::reovim_did_set_textwidth as did_set_textwidth;
 
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_title_icon(args: *mut OptionSet) -> *const u8 {
-    unsafe { lifecycle::reovim_did_set_title_icon(args) }
-}
+pub use lifecycle::reovim_did_set_title_icon as did_set_title_icon;
 
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_titlelen(args: *mut OptionSet) -> *const u8 {
-    unsafe { reovim_did_set_titlelen(args, option_host()) }
-}
+pub use super::reovim_did_set_titlelen as did_set_titlelen;
 
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_undofile(args: *mut OptionSet) -> *const u8 {
-    unsafe { reovim_did_set_undofile(args, option_host()) }
-}
+pub use super::reovim_did_set_undofile as did_set_undofile;
 
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_undolevels(args: *mut OptionSet) -> *const u8 {
-    unsafe { reovim_did_set_undolevels(args, option_host()) }
-}
+pub use super::reovim_did_set_undolevels as did_set_undolevels;
 
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_updatecount(args: *mut OptionSet) -> *const u8 {
-    unsafe { reovim_did_set_updatecount(args, option_host()) }
-}
+pub use super::reovim_did_set_updatecount as did_set_updatecount;
 
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_wildchar(args: *mut OptionSet) -> *const u8 {
-    unsafe { reovim_did_set_wildchar(args, option_host()) }
-}
+pub use super::reovim_did_set_wildchar as did_set_wildchar;
 
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_winblend(args: *mut OptionSet) -> *const u8 {
-    unsafe { reovim_did_set_winblend(args, option_host()) }
-}
+pub use super::reovim_did_set_winblend as did_set_winblend;
 
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_window(_args: *mut OptionSet) -> *const u8 {
-    unsafe { reovim_did_set_window(_args, option_host()) }
-}
+pub use super::reovim_did_set_window as did_set_window;
 
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_winheight(_args: *mut OptionSet) -> *const u8 {
-    unsafe { reovim_did_set_winheight(_args, option_host()) }
-}
+pub use super::reovim_did_set_winheight as did_set_winheight;
 
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_winwidth(_args: *mut OptionSet) -> *const u8 {
-    unsafe { reovim_did_set_winwidth(_args, option_host()) }
-}
+pub use super::reovim_did_set_winwidth as did_set_winwidth;
 
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_wrap(args: *mut OptionSet) -> *const u8 {
-    unsafe { reovim_did_set_wrap(args, option_host()) }
-}
+pub use super::reovim_did_set_wrap as did_set_wrap;
 
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_xhistory(args: *mut OptionSet) -> *const u8 {
-    unsafe { reovim_did_set_xhistory(args, option_host()) }
-}
+pub use super::reovim_did_set_xhistory as did_set_xhistory;
 
 pub use initial::reovim_is_tty_option as c_is_tty_option;
 pub use lifecycle::reovim_check_redraw as c_check_redraw;

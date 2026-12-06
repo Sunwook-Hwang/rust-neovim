@@ -145,6 +145,143 @@ pub(super) fn format_quoted_into(out: &mut [u8], value: &[u8]) {
     out[pos] = 0;
 }
 
+/// Error returned by [`validate_statusline`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum StatuslineError {
+    IllegalChar(u8),
+    UnclosedExpression,
+    UnbalancedGroups,
+}
+
+/// Validates a `'statusline'` / `'tabline'` / `'winbar'` / `'rulerformat'` / `'statuscolumn'`
+/// format string against the set of allowed `%` item specifier bytes `keys`.
+pub(super) fn validate_statusline(value: &[u8], keys: &[u8]) -> Result<(), StatuslineError> {
+    let mut i = 0usize;
+    let mut depth = 0i32;
+    while i < value.len() {
+        if value[i] != b'%' {
+            i += 1;
+            if i >= value.len() {
+                break;
+            }
+            if value[i] != b'%' {
+                match value[i..].iter().position(|&b| b == b'%') {
+                    Some(rel) => i += rel,
+                    None => break,
+                }
+            }
+        }
+        i += 1;
+        let b = value.get(i).copied().unwrap_or(0);
+        if matches!(b, b'%' | b'<' | b'=') {
+            i += 1;
+            continue;
+        }
+        if b == b')' {
+            i += 1;
+            depth -= 1;
+            if depth < 0 {
+                break;
+            }
+            continue;
+        }
+        if b == b'-' {
+            i += 1;
+        }
+        while i < value.len() && value[i].is_ascii_digit() {
+            i += 1;
+        }
+        let b = value.get(i).copied().unwrap_or(0);
+        if b == b'*' {
+            continue;
+        }
+        if b == b'.' {
+            i += 1;
+            while i < value.len() && value[i].is_ascii_digit() {
+                i += 1;
+            }
+        }
+        let b = value.get(i).copied().unwrap_or(0);
+        if b == b'(' {
+            depth += 1;
+            continue;
+        }
+        if b == 0 || !keys.contains(&b) {
+            return Err(StatuslineError::IllegalChar(b));
+        }
+        if b == b'{' {
+            i += 1;
+            let reevaluate = value.get(i).copied() == Some(b'%');
+            if reevaluate {
+                i += 1;
+                if value.get(i).copied() == Some(b'}') {
+                    return Err(StatuslineError::IllegalChar(b'}'));
+                }
+                while i < value.len() && (value[i] != b'}' || value[i - 1] != b'%') {
+                    i += 1;
+                }
+                if i >= value.len() {
+                    return Err(StatuslineError::UnclosedExpression);
+                }
+            } else if value.get(i).copied() != Some(b'}') {
+                match value[i..].iter().position(|&ch| ch == b'}') {
+                    Some(rel) => i += rel,
+                    None => return Err(StatuslineError::UnclosedExpression),
+                }
+            }
+        }
+    }
+    if depth != 0 {
+        Err(StatuslineError::UnbalancedGroups)
+    } else {
+        Ok(())
+    }
+}
+
+/// Parses `'signcolumn'` into `(min_width, max_width)`.
+///
+/// `in_sign_values` indicates whether `text` matched the static `opt_scl_values` table.
+pub(super) fn parse_signcolumn_range(
+    text: &[u8],
+    in_sign_values: bool,
+    has_number_col: bool,
+) -> Option<(i32, i32)> {
+    if text.is_empty() {
+        return None;
+    }
+    if in_sign_values {
+        if text.starts_with(b"no") {
+            Some((-1, -1))
+        } else if text.starts_with(b"nu") && has_number_col {
+            Some((-2, -2))
+        } else if text.starts_with(b"yes:") {
+            let w = (text[4] - b'0') as i32;
+            Some((w, w))
+        } else if text[0] == b'y' {
+            Some((1, 1))
+        } else if text.starts_with(b"auto:") {
+            Some((0, (text[5] - b'0') as i32))
+        } else {
+            Some((0, 1))
+        }
+    } else {
+        if text.len() != 8
+            || !text.starts_with(b"auto:")
+            || !text[5].is_ascii_digit()
+            || text[6] != b'-'
+            || !text[7].is_ascii_digit()
+        {
+            return None;
+        }
+        let minimum = (text[5] - b'0') as i32;
+        let maximum = (text[7] - b'0') as i32;
+        if minimum < 1 || maximum < 2 || minimum > 8 || minimum >= maximum {
+            return None;
+        }
+        Some((minimum, maximum))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -220,5 +357,49 @@ mod tests {
         let mut qsmall = [0xAAu8; 4];
         format_quoted_into(&mut qsmall, b"hello");
         assert_eq!(&qsmall, b"\"he\0");
+    }
+
+    #[test]
+    fn validate_statusline_checks_groups_expressions_and_keys() {
+        let keys = b"fF%{}()lL";
+        assert_eq!(validate_statusline(b"%f %(%l/%L%)", keys), Ok(()));
+        assert_eq!(validate_statusline(b"%{v:lnum}", keys), Ok(()));
+        assert_eq!(validate_statusline(b"%{%v:lnum%}", keys), Ok(()));
+        assert_eq!(
+            validate_statusline(b"%{%}", keys),
+            Err(StatuslineError::IllegalChar(b'}'))
+        );
+        assert_eq!(
+            validate_statusline(b"%{unclosed", keys),
+            Err(StatuslineError::UnclosedExpression)
+        );
+        assert_eq!(
+            validate_statusline(b"%(%f", keys),
+            Err(StatuslineError::UnbalancedGroups)
+        );
+        assert_eq!(
+            validate_statusline(b"%Z", keys),
+            Err(StatuslineError::IllegalChar(b'Z'))
+        );
+    }
+
+    #[test]
+    fn parse_signcolumn_range_handles_all_modes() {
+        assert_eq!(parse_signcolumn_range(b"", false, false), None);
+        assert_eq!(parse_signcolumn_range(b"no", true, false), Some((-1, -1)));
+        assert_eq!(
+            parse_signcolumn_range(b"number", true, true),
+            Some((-2, -2))
+        );
+        assert_eq!(parse_signcolumn_range(b"number", true, false), Some((0, 1)));
+        assert_eq!(parse_signcolumn_range(b"yes", true, false), Some((1, 1)));
+        assert_eq!(parse_signcolumn_range(b"yes:3", true, false), Some((3, 3)));
+        assert_eq!(parse_signcolumn_range(b"auto:4", true, false), Some((0, 4)));
+        assert_eq!(
+            parse_signcolumn_range(b"auto:2-5", false, false),
+            Some((2, 5))
+        );
+        assert_eq!(parse_signcolumn_range(b"auto:5-2", false, false), None);
+        assert_eq!(parse_signcolumn_range(b"auto:0-3", false, false), None);
     }
 }

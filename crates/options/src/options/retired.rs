@@ -1821,50 +1821,20 @@ pub(crate) unsafe extern "C" fn expand_set_opt_callback(
 ) -> *mut u8 {
     unsafe { super::reovim_expand_set_opt_callback(context, index, option_host()) }
 }
-/// `const char *did_set_ambiwidth(optset_T *args)`
-pub(crate) unsafe extern "C" fn did_set_ambiwidth(args: *mut OptionSet) -> *const u8 {
-    unsafe { super::reovim_did_set_ambiwidth(args, option_host()) }
-}
-/// `const char *did_set_emoji(optset_T *args)`
-pub(crate) unsafe extern "C" fn did_set_emoji(_args: *mut OptionSet) -> *const u8 {
-    unsafe { super::reovim_did_set_emoji(_args, option_host()) }
-}
-/// `const char *did_set_background(optset_T *args)`
-pub(crate) unsafe extern "C" fn did_set_background(args: *mut OptionSet) -> *const u8 {
-    unsafe { super::reovim_did_set_background(args, option_host()) }
-}
-/// `const char *did_set_backspace(optset_T *args)`
-pub(crate) unsafe extern "C" fn did_set_backspace(args: *mut OptionSet) -> *const u8 {
-    unsafe { super::reovim_did_set_backspace(args, option_host()) }
-}
-/// `const char *did_set_backupcopy(optset_T *args)`
-pub(crate) unsafe extern "C" fn did_set_backupcopy(args: *mut OptionSet) -> *const u8 {
-    unsafe { super::reovim_did_set_backupcopy(args, option_host()) }
-}
-/// `const char *did_set_backupext_or_patchmode(optset_T *args)`
-pub(crate) unsafe extern "C" fn did_set_backupext_or_patchmode(_args: *mut OptionSet) -> *const u8 {
-    unsafe { super::reovim_did_set_backupext_or_patchmode(_args, option_host()) }
-}
+pub(crate) use super::reovim_did_set_ambiwidth as did_set_ambiwidth;
+pub(crate) use super::reovim_did_set_background as did_set_background;
+pub(crate) use super::reovim_did_set_backspace as did_set_backspace;
+pub(crate) use super::reovim_did_set_backupcopy as did_set_backupcopy;
+pub(crate) use super::reovim_did_set_backupext_or_patchmode as did_set_backupext_or_patchmode;
+pub(crate) use super::reovim_did_set_emoji as did_set_emoji;
 /// `const char *did_set_breakat(optset_T *args)`
 pub(crate) unsafe extern "C" fn did_set_breakat(_args: *mut OptionSet) -> *const u8 {
     unsafe { super::reovim_did_set_breakat(_args, option_host()) }
 }
-/// `const char *did_set_breakindentopt(optset_T *args)`
-pub(crate) unsafe extern "C" fn did_set_breakindentopt(args: *mut OptionSet) -> *const u8 {
-    unsafe { super::reovim_did_set_breakindentopt(args, option_host()) }
-}
-/// `const char *did_set_bufhidden(optset_T *args)`
-pub(crate) unsafe extern "C" fn did_set_bufhidden(args: *mut OptionSet) -> *const u8 {
-    unsafe { super::strings::reovim_did_set_bufhidden(args) }
-}
-/// `const char *did_set_buftype(optset_T *args)`
-pub(crate) unsafe extern "C" fn did_set_buftype(args: *mut OptionSet) -> *const u8 {
-    unsafe { super::reovim_did_set_buftype(args, option_host()) }
-}
-/// `const char *did_set_chars_option(optset_T *args)`
-pub(crate) unsafe extern "C" fn did_set_chars_option(args: *mut OptionSet) -> *const u8 {
-    unsafe { super::reovim_did_set_chars_option(args, option_host()) }
-}
+pub(crate) use super::reovim_did_set_breakindentopt as did_set_breakindentopt;
+pub(crate) use super::reovim_did_set_buftype as did_set_buftype;
+pub(crate) use super::reovim_did_set_chars_option as did_set_chars_option;
+pub(crate) use super::strings::reovim_did_set_bufhidden as did_set_bufhidden;
 /// `int expand_set_chars_option(optexpand_T *args, int *numMatches, char ***matches)`
 pub(crate) unsafe extern "C" fn expand_set_chars_option(
     args: *mut c_void,
@@ -1875,38 +1845,14 @@ pub(crate) unsafe extern "C" fn expand_set_chars_option(
         super::reovim_expand_set_chars_option(args.cast(), matches_count, matches, option_host())
     }
 }
-/// `const char *did_set_cinoptions(optset_T *args)`
-pub(crate) unsafe extern "C" fn did_set_cinoptions(args: *mut OptionSet) -> *const u8 {
-    unsafe { super::strings::reovim_did_set_cinoptions(args) }
-}
-/// `const char *did_set_colorcolumn(optset_T *args)`
-pub(crate) unsafe extern "C" fn did_set_colorcolumn(args: *mut OptionSet) -> *const u8 {
-    unsafe { super::strings::reovim_did_set_colorcolumn(args) }
-}
-/// `const char *did_set_comments(optset_T *args)`
-pub(crate) unsafe extern "C" fn did_set_comments(args: *mut OptionSet) -> *const u8 {
-    unsafe { super::reovim_did_set_comments(args, option_host()) }
-}
-/// `const char *did_set_commentstring(optset_T *args)`
-pub(crate) unsafe extern "C" fn did_set_commentstring(args: *mut OptionSet) -> *const u8 {
-    unsafe { super::reovim_did_set_commentstring(args, option_host()) }
-}
-/// `const char *did_set_complete(optset_T *args)`
-pub(crate) unsafe extern "C" fn did_set_complete(args: *mut OptionSet) -> *const u8 {
-    unsafe { super::reovim_did_set_complete(args, option_host()) }
-}
-/// `const char *did_set_completeitemalign(optset_T *args)`
-pub(crate) unsafe extern "C" fn did_set_completeitemalign(_args: *mut OptionSet) -> *const u8 {
-    unsafe { super::reovim_did_set_completeitemalign(_args, option_host()) }
-}
-/// `const char *did_set_completeopt(optset_T *args)`
-pub(crate) unsafe extern "C" fn did_set_completeopt(args: *mut OptionSet) -> *const u8 {
-    unsafe { super::reovim_did_set_completeopt(args, option_host()) }
-}
-/// `const char *did_set_concealcursor(optset_T *args)`
-pub(crate) unsafe extern "C" fn did_set_concealcursor(args: *mut OptionSet) -> *const u8 {
-    unsafe { super::strings::reovim_did_set_concealcursor(args) }
-}
+pub(crate) use super::reovim_did_set_comments as did_set_comments;
+pub(crate) use super::reovim_did_set_commentstring as did_set_commentstring;
+pub(crate) use super::reovim_did_set_complete as did_set_complete;
+pub(crate) use super::reovim_did_set_completeitemalign as did_set_completeitemalign;
+pub(crate) use super::reovim_did_set_completeopt as did_set_completeopt;
+pub(crate) use super::strings::reovim_did_set_cinoptions as did_set_cinoptions;
+pub(crate) use super::strings::reovim_did_set_colorcolumn as did_set_colorcolumn;
+pub(crate) use super::strings::reovim_did_set_concealcursor as did_set_concealcursor;
 /// `int expand_set_concealcursor(optexpand_T *args, int *numMatches, char ***matches)`
 pub(crate) unsafe extern "C" fn expand_set_concealcursor(
     args: *mut c_void,
@@ -1915,10 +1861,7 @@ pub(crate) unsafe extern "C" fn expand_set_concealcursor(
 ) -> i32 {
     unsafe { super::strings::reovim_expand_set_concealcursor(args.cast(), count, matches) }
 }
-/// `const char *did_set_cpoptions(optset_T *args)`
-pub(crate) unsafe extern "C" fn did_set_cpoptions(args: *mut OptionSet) -> *const u8 {
-    unsafe { super::strings::reovim_did_set_cpoptions(args) }
-}
+pub(crate) use super::strings::reovim_did_set_cpoptions as did_set_cpoptions;
 /// `int expand_set_cpoptions(optexpand_T *args, int *numMatches, char ***matches)`
 pub(crate) unsafe extern "C" fn expand_set_cpoptions(
     args: *mut c_void,
@@ -1927,18 +1870,9 @@ pub(crate) unsafe extern "C" fn expand_set_cpoptions(
 ) -> i32 {
     unsafe { super::strings::reovim_expand_set_cpoptions(args.cast(), count, matches) }
 }
-/// `const char *did_set_cursorlineopt(optset_T *args)`
-pub(crate) unsafe extern "C" fn did_set_cursorlineopt(args: *mut OptionSet) -> *const u8 {
-    unsafe { super::reovim_did_set_cursorlineopt(args, option_host()) }
-}
-/// `const char *did_set_diffanchors(optset_T *args)`
-pub(crate) unsafe extern "C" fn did_set_diffanchors(args: *mut OptionSet) -> *const u8 {
-    unsafe { super::reovim_did_set_diffanchors(args, option_host()) }
-}
-/// `const char *did_set_diffopt(optset_T *args)`
-pub(crate) unsafe extern "C" fn did_set_diffopt(args: *mut OptionSet) -> *const u8 {
-    unsafe { super::strings::reovim_did_set_diffopt(args) }
-}
+pub(crate) use super::reovim_did_set_cursorlineopt as did_set_cursorlineopt;
+pub(crate) use super::reovim_did_set_diffanchors as did_set_diffanchors;
+pub(crate) use super::strings::reovim_did_set_diffopt as did_set_diffopt;
 /// `int expand_set_diffopt(optexpand_T *args, int *numMatches, char ***matches)`
 pub(crate) unsafe extern "C" fn expand_set_diffopt(
     args: *mut c_void,
@@ -1947,14 +1881,8 @@ pub(crate) unsafe extern "C" fn expand_set_diffopt(
 ) -> i32 {
     unsafe { super::reovim_expand_set_diffopt(args.cast(), matches_count, matches, option_host()) }
 }
-/// `const char *did_set_display(optset_T *args)`
-pub(crate) unsafe extern "C" fn did_set_display(args: *mut OptionSet) -> *const u8 {
-    unsafe { super::reovim_did_set_display(args, option_host()) }
-}
-/// `const char *did_set_encoding(optset_T *args)`
-pub(crate) unsafe extern "C" fn did_set_encoding(args: *mut OptionSet) -> *const u8 {
-    unsafe { super::reovim_did_set_encoding(args, option_host()) }
-}
+pub(crate) use super::reovim_did_set_display as did_set_display;
+pub(crate) use super::reovim_did_set_encoding as did_set_encoding;
 /// `int expand_set_encoding(optexpand_T *args, int *numMatches, char ***matches)`
 pub(crate) unsafe extern "C" fn expand_set_encoding(
     args: *mut c_void,
@@ -1963,10 +1891,7 @@ pub(crate) unsafe extern "C" fn expand_set_encoding(
 ) -> i32 {
     unsafe { super::strings::reovim_expand_set_encoding(args.cast(), count, matches) }
 }
-/// `const char *did_set_eventignore(optset_T *args)`
-pub(crate) unsafe extern "C" fn did_set_eventignore(args: *mut OptionSet) -> *const u8 {
-    unsafe { super::reovim_did_set_eventignore(args, option_host()) }
-}
+pub(crate) use super::reovim_did_set_eventignore as did_set_eventignore;
 /// `static char *get_eventignore_name(expand_T *xp, int idx)`
 pub(super) unsafe extern "C" fn get_eventignore_name(context: *mut c_void, index: i32) -> *mut u8 {
     unsafe { super::reovim_get_eventignore_name(context, index, option_host()) }
@@ -1979,35 +1904,14 @@ pub(crate) unsafe extern "C" fn expand_set_eventignore(
 ) -> i32 {
     unsafe { super::strings::reovim_expand_set_eventignore(args.cast(), count, matches) }
 }
-/// `const char *did_set_fileformat(optset_T *args)`
-pub(crate) unsafe extern "C" fn did_set_fileformat(args: *mut OptionSet) -> *const u8 {
-    unsafe { super::reovim_did_set_fileformat(args, option_host()) }
-}
+pub(crate) use super::reovim_did_set_fileformat as did_set_fileformat;
+pub(crate) use super::reovim_did_set_filetype_or_syntax as did_set_filetype_or_syntax;
+pub(crate) use super::reovim_did_set_foldexpr as did_set_foldexpr;
+pub(crate) use super::reovim_did_set_foldignore as did_set_foldignore;
+pub(crate) use super::reovim_did_set_foldmarker as did_set_foldmarker;
+pub(crate) use super::reovim_did_set_foldmethod as did_set_foldmethod;
+pub(crate) use super::strings::reovim_did_set_formatoptions as did_set_formatoptions;
 pub use super::strings::reovim_get_fileformat_name as get_fileformat_name;
-/// `const char *did_set_filetype_or_syntax(optset_T *args)`
-pub(crate) unsafe extern "C" fn did_set_filetype_or_syntax(args: *mut OptionSet) -> *const u8 {
-    unsafe { super::reovim_did_set_filetype_or_syntax(args, option_host()) }
-}
-/// `const char *did_set_foldexpr(optset_T *args)`
-pub(crate) unsafe extern "C" fn did_set_foldexpr(args: *mut OptionSet) -> *const u8 {
-    unsafe { super::reovim_did_set_foldexpr(args, option_host()) }
-}
-/// `const char *did_set_foldignore(optset_T *args)`
-pub(crate) unsafe extern "C" fn did_set_foldignore(args: *mut OptionSet) -> *const u8 {
-    unsafe { super::reovim_did_set_foldignore(args, option_host()) }
-}
-/// `const char *did_set_foldmarker(optset_T *args)`
-pub(crate) unsafe extern "C" fn did_set_foldmarker(args: *mut OptionSet) -> *const u8 {
-    unsafe { super::reovim_did_set_foldmarker(args, option_host()) }
-}
-/// `const char *did_set_foldmethod(optset_T *args)`
-pub(crate) unsafe extern "C" fn did_set_foldmethod(args: *mut OptionSet) -> *const u8 {
-    unsafe { super::reovim_did_set_foldmethod(args, option_host()) }
-}
-/// `const char *did_set_formatoptions(optset_T *args)`
-pub(crate) unsafe extern "C" fn did_set_formatoptions(args: *mut OptionSet) -> *const u8 {
-    unsafe { super::strings::reovim_did_set_formatoptions(args) }
-}
 /// `int expand_set_formatoptions(optexpand_T *args, int *numMatches, char ***matches)`
 pub(crate) unsafe extern "C" fn expand_set_formatoptions(
     args: *mut c_void,
@@ -2016,66 +1920,24 @@ pub(crate) unsafe extern "C" fn expand_set_formatoptions(
 ) -> i32 {
     unsafe { super::strings::reovim_expand_set_formatoptions(args.cast(), count, matches) }
 }
-/// `const char *did_set_guicursor(optset_T *args)`
-pub(crate) unsafe extern "C" fn did_set_guicursor(_args: *mut OptionSet) -> *const u8 {
-    unsafe { super::reovim_did_set_guicursor(_args, option_host()) }
-}
-/// `const char *did_set_helpfile(optset_T *args)`
-pub(crate) unsafe extern "C" fn did_set_helpfile(_args: *mut OptionSet) -> *const u8 {
-    unsafe { super::reovim_did_set_helpfile(_args, option_host()) }
-}
-/// `const char *did_set_helplang(optset_T *args)`
-pub(crate) unsafe extern "C" fn did_set_helplang(_args: *mut OptionSet) -> *const u8 {
-    unsafe { super::reovim_did_set_helplang(_args, option_host()) }
-}
-/// `const char *did_set_highlight(optset_T *args)`
-pub(crate) unsafe extern "C" fn did_set_highlight(args: *mut OptionSet) -> *const u8 {
-    unsafe { super::reovim_did_set_highlight(args, option_host()) }
-}
-/// `const char *did_set_iconstring(optset_T *args)`
-pub(crate) unsafe extern "C" fn did_set_iconstring(args: *mut OptionSet) -> *const u8 {
-    unsafe { super::strings::reovim_did_set_iconstring(args) }
-}
-/// `const char *did_set_inccommand(optset_T *args)`
-pub(crate) unsafe extern "C" fn did_set_inccommand(args: *mut OptionSet) -> *const u8 {
-    unsafe { super::reovim_did_set_inccommand(args, option_host()) }
-}
-/// `const char *did_set_iskeyword(optset_T *args)`
-pub(crate) unsafe extern "C" fn did_set_iskeyword(args: *mut OptionSet) -> *const u8 {
-    unsafe { super::reovim_did_set_iskeyword(args, option_host()) }
-}
+pub(crate) use super::reovim_did_set_guicursor as did_set_guicursor;
+pub(crate) use super::reovim_did_set_helpfile as did_set_helpfile;
+pub(crate) use super::reovim_did_set_helplang as did_set_helplang;
+pub(crate) use super::reovim_did_set_highlight as did_set_highlight;
+pub(crate) use super::reovim_did_set_inccommand as did_set_inccommand;
+pub(crate) use super::reovim_did_set_iskeyword as did_set_iskeyword;
+pub(crate) use super::strings::reovim_did_set_iconstring as did_set_iconstring;
 /// `const char *did_set_isopt(optset_T *args)`
 pub(crate) unsafe extern "C" fn did_set_isopt(args: *mut OptionSet) -> *const u8 {
     unsafe { super::reovim_did_set_isopt(args, option_host()) }
 }
-/// `const char *did_set_keymap(optset_T *args)`
-pub(crate) unsafe extern "C" fn did_set_keymap(args: *mut OptionSet) -> *const u8 {
-    unsafe { super::reovim_did_set_keymap(args, option_host()) }
-}
-/// `const char *did_set_keymodel(optset_T *args)`
-pub(crate) unsafe extern "C" fn did_set_keymodel(args: *mut OptionSet) -> *const u8 {
-    unsafe { super::reovim_did_set_keymodel(args, option_host()) }
-}
-/// `const char *did_set_lispoptions(optset_T *args)`
-pub(crate) unsafe extern "C" fn did_set_lispoptions(args: *mut OptionSet) -> *const u8 {
-    unsafe { super::reovim_did_set_lispoptions(args, option_host()) }
-}
-/// `const char *did_set_matchpairs(optset_T *args)`
-pub(crate) unsafe extern "C" fn did_set_matchpairs(args: *mut OptionSet) -> *const u8 {
-    unsafe { super::reovim_did_set_matchpairs(args, option_host()) }
-}
-/// `const char *did_set_messagesopt(optset_T *args)`
-pub(crate) unsafe extern "C" fn did_set_messagesopt(_args: *mut OptionSet) -> *const u8 {
-    unsafe { super::reovim_did_set_messagesopt(_args, option_host()) }
-}
-/// `const char *did_set_mkspellmem(optset_T *args)`
-pub(crate) unsafe extern "C" fn did_set_mkspellmem(_args: *mut OptionSet) -> *const u8 {
-    unsafe { super::reovim_did_set_mkspellmem(_args, option_host()) }
-}
-/// `const char *did_set_mouse(optset_T *args)`
-pub(crate) unsafe extern "C" fn did_set_mouse(args: *mut OptionSet) -> *const u8 {
-    unsafe { super::strings::reovim_did_set_mouse(args) }
-}
+pub(crate) use super::reovim_did_set_keymap as did_set_keymap;
+pub(crate) use super::reovim_did_set_keymodel as did_set_keymodel;
+pub(crate) use super::reovim_did_set_lispoptions as did_set_lispoptions;
+pub(crate) use super::reovim_did_set_matchpairs as did_set_matchpairs;
+pub(crate) use super::reovim_did_set_messagesopt as did_set_messagesopt;
+pub(crate) use super::reovim_did_set_mkspellmem as did_set_mkspellmem;
+pub(crate) use super::strings::reovim_did_set_mouse as did_set_mouse;
 /// `int expand_set_mouse(optexpand_T *args, int *numMatches, char ***matches)`
 pub(crate) unsafe extern "C" fn expand_set_mouse(
     args: *mut c_void,
@@ -2084,38 +1946,17 @@ pub(crate) unsafe extern "C" fn expand_set_mouse(
 ) -> i32 {
     unsafe { super::strings::reovim_expand_set_mouse(args.cast(), count, matches) }
 }
-/// `const char *did_set_mousescroll(optset_T *args)`
-pub(crate) unsafe extern "C" fn did_set_mousescroll(_args: *mut OptionSet) -> *const u8 {
-    unsafe { super::reovim_did_set_mousescroll(_args, option_host()) }
-}
+pub(crate) use super::reovim_did_set_mousescroll as did_set_mousescroll;
 /// `const char *did_set_optexpr(optset_T *args)`
 pub(crate) unsafe extern "C" fn did_set_optexpr(args: *mut OptionSet) -> *const u8 {
     unsafe { super::reovim_did_set_optexpr(args, option_host()) }
 }
-/// `const char *did_set_rulerformat(optset_T *args)`
-pub(crate) unsafe extern "C" fn did_set_rulerformat(args: *mut OptionSet) -> *const u8 {
-    unsafe { super::strings::reovim_did_set_rulerformat(args) }
-}
-/// `const char *did_set_selection(optset_T *args)`
-pub(crate) unsafe extern "C" fn did_set_selection(args: *mut OptionSet) -> *const u8 {
-    unsafe { super::reovim_did_set_selection(args, option_host()) }
-}
-/// `const char *did_set_sessionoptions(optset_T *args)`
-pub(crate) unsafe extern "C" fn did_set_sessionoptions(args: *mut OptionSet) -> *const u8 {
-    unsafe { super::reovim_did_set_sessionoptions(args, option_host()) }
-}
-/// `const char *did_set_shada(optset_T *args)`
-pub(crate) unsafe extern "C" fn did_set_shada(args: *mut OptionSet) -> *const u8 {
-    unsafe { super::reovim_did_set_shada(args, option_host()) }
-}
-/// `const char *did_set_shellpipe_redir(optset_T *args)`
-pub(crate) unsafe extern "C" fn did_set_shellpipe_redir(args: *mut OptionSet) -> *const u8 {
-    unsafe { super::reovim_did_set_shellpipe_redir(args, option_host()) }
-}
-/// `const char *did_set_shortmess(optset_T *args)`
-pub(crate) unsafe extern "C" fn did_set_shortmess(args: *mut OptionSet) -> *const u8 {
-    unsafe { super::strings::reovim_did_set_shortmess(args) }
-}
+pub(crate) use super::reovim_did_set_selection as did_set_selection;
+pub(crate) use super::reovim_did_set_sessionoptions as did_set_sessionoptions;
+pub(crate) use super::reovim_did_set_shada as did_set_shada;
+pub(crate) use super::reovim_did_set_shellpipe_redir as did_set_shellpipe_redir;
+pub(crate) use super::strings::reovim_did_set_rulerformat as did_set_rulerformat;
+pub(crate) use super::strings::reovim_did_set_shortmess as did_set_shortmess;
 /// `int expand_set_shortmess(optexpand_T *args, int *numMatches, char ***matches)`
 pub(crate) unsafe extern "C" fn expand_set_shortmess(
     args: *mut c_void,
@@ -2124,78 +1965,24 @@ pub(crate) unsafe extern "C" fn expand_set_shortmess(
 ) -> i32 {
     unsafe { super::strings::reovim_expand_set_shortmess(args.cast(), count, matches) }
 }
-/// `const char *did_set_showbreak(optset_T *args)`
-pub(crate) unsafe extern "C" fn did_set_showbreak(args: *mut OptionSet) -> *const u8 {
-    unsafe { super::reovim_did_set_showbreak(args, option_host()) }
-}
-/// `const char *did_set_showcmdloc(optset_T *args)`
-pub(crate) unsafe extern "C" fn did_set_showcmdloc(args: *mut OptionSet) -> *const u8 {
-    unsafe { super::reovim_did_set_showcmdloc(args, option_host()) }
-}
-/// `const char *did_set_signcolumn(optset_T *args)`
-pub(crate) unsafe extern "C" fn did_set_signcolumn(args: *mut OptionSet) -> *const u8 {
-    unsafe { super::reovim_did_set_signcolumn(args, option_host()) }
-}
-/// `const char *did_set_spellcapcheck(optset_T *args)`
-pub(crate) unsafe extern "C" fn did_set_spellcapcheck(args: *mut OptionSet) -> *const u8 {
-    unsafe { super::strings::reovim_did_set_spellcapcheck(args) }
-}
-/// `const char *did_set_spellfile(optset_T *args)`
-pub(crate) unsafe extern "C" fn did_set_spellfile(args: *mut OptionSet) -> *const u8 {
-    unsafe { super::reovim_did_set_spellfile(args, option_host()) }
-}
-/// `const char *did_set_spelllang(optset_T *args)`
-pub(crate) unsafe extern "C" fn did_set_spelllang(args: *mut OptionSet) -> *const u8 {
-    unsafe { super::reovim_did_set_spelllang(args, option_host()) }
-}
-/// `const char *did_set_spelloptions(optset_T *args)`
-pub(crate) unsafe extern "C" fn did_set_spelloptions(args: *mut OptionSet) -> *const u8 {
-    unsafe { super::reovim_did_set_spelloptions(args, option_host()) }
-}
-/// `const char *did_set_spellsuggest(optset_T *args)`
-pub(crate) unsafe extern "C" fn did_set_spellsuggest(_args: *mut OptionSet) -> *const u8 {
-    unsafe { super::reovim_did_set_spellsuggest(_args, option_host()) }
-}
-/// `const char *did_set_statuscolumn(optset_T *args)`
-pub(crate) unsafe extern "C" fn did_set_statuscolumn(args: *mut OptionSet) -> *const u8 {
-    unsafe { super::strings::reovim_did_set_statuscolumn(args) }
-}
-/// `const char *did_set_statusline(optset_T *args)`
-pub(crate) unsafe extern "C" fn did_set_statusline(args: *mut OptionSet) -> *const u8 {
-    unsafe { super::strings::reovim_did_set_statusline(args) }
-}
-/// `const char *did_set_tabline(optset_T *args)`
-pub(crate) unsafe extern "C" fn did_set_tabline(args: *mut OptionSet) -> *const u8 {
-    unsafe { super::strings::reovim_did_set_tabline(args) }
-}
-/// `const char *did_set_tagcase(optset_T *args)`
-pub(crate) unsafe extern "C" fn did_set_tagcase(args: *mut OptionSet) -> *const u8 {
-    unsafe { super::reovim_did_set_tagcase(args, option_host()) }
-}
-/// `const char *did_set_titlestring(optset_T *args)`
-pub(crate) unsafe extern "C" fn did_set_titlestring(args: *mut OptionSet) -> *const u8 {
-    unsafe { super::strings::reovim_did_set_titlestring(args) }
-}
-/// `const char *did_set_varsofttabstop(optset_T *args)`
-pub(crate) unsafe extern "C" fn did_set_varsofttabstop(args: *mut OptionSet) -> *const u8 {
-    unsafe { super::reovim_did_set_varsofttabstop(args, option_host()) }
-}
-/// `const char *did_set_vartabstop(optset_T *args)`
-pub(crate) unsafe extern "C" fn did_set_vartabstop(args: *mut OptionSet) -> *const u8 {
-    unsafe { super::reovim_did_set_vartabstop(args, option_host()) }
-}
-/// `const char *did_set_verbosefile(optset_T *args)`
-pub(crate) unsafe extern "C" fn did_set_verbosefile(_args: *mut OptionSet) -> *const u8 {
-    unsafe { super::reovim_did_set_verbosefile(_args, option_host()) }
-}
-/// `const char *did_set_virtualedit(optset_T *args)`
-pub(crate) unsafe extern "C" fn did_set_virtualedit(args: *mut OptionSet) -> *const u8 {
-    unsafe { super::reovim_did_set_virtualedit(args, option_host()) }
-}
-/// `const char *did_set_whichwrap(optset_T *args)`
-pub(crate) unsafe extern "C" fn did_set_whichwrap(args: *mut OptionSet) -> *const u8 {
-    unsafe { super::strings::reovim_did_set_whichwrap(args) }
-}
+pub(crate) use super::reovim_did_set_showbreak as did_set_showbreak;
+pub(crate) use super::reovim_did_set_showcmdloc as did_set_showcmdloc;
+pub(crate) use super::reovim_did_set_signcolumn as did_set_signcolumn;
+pub(crate) use super::reovim_did_set_spellfile as did_set_spellfile;
+pub(crate) use super::reovim_did_set_spelllang as did_set_spelllang;
+pub(crate) use super::reovim_did_set_spelloptions as did_set_spelloptions;
+pub(crate) use super::reovim_did_set_spellsuggest as did_set_spellsuggest;
+pub(crate) use super::reovim_did_set_tagcase as did_set_tagcase;
+pub(crate) use super::reovim_did_set_varsofttabstop as did_set_varsofttabstop;
+pub(crate) use super::reovim_did_set_vartabstop as did_set_vartabstop;
+pub(crate) use super::reovim_did_set_verbosefile as did_set_verbosefile;
+pub(crate) use super::reovim_did_set_virtualedit as did_set_virtualedit;
+pub(crate) use super::strings::reovim_did_set_spellcapcheck as did_set_spellcapcheck;
+pub(crate) use super::strings::reovim_did_set_statuscolumn as did_set_statuscolumn;
+pub(crate) use super::strings::reovim_did_set_statusline as did_set_statusline;
+pub(crate) use super::strings::reovim_did_set_tabline as did_set_tabline;
+pub(crate) use super::strings::reovim_did_set_titlestring as did_set_titlestring;
+pub(crate) use super::strings::reovim_did_set_whichwrap as did_set_whichwrap;
 /// `int expand_set_whichwrap(optexpand_T *args, int *numMatches, char ***matches)`
 pub(crate) unsafe extern "C" fn expand_set_whichwrap(
     args: *mut c_void,
@@ -2204,26 +1991,11 @@ pub(crate) unsafe extern "C" fn expand_set_whichwrap(
 ) -> i32 {
     unsafe { super::strings::reovim_expand_set_whichwrap(args.cast(), count, matches) }
 }
-/// `const char *did_set_wildmode(optset_T *args)`
-pub(crate) unsafe extern "C" fn did_set_wildmode(_args: *mut OptionSet) -> *const u8 {
-    unsafe { super::reovim_did_set_wildmode(_args, option_host()) }
-}
-/// `const char *did_set_winbar(optset_T *args)`
-pub(crate) unsafe extern "C" fn did_set_winbar(args: *mut OptionSet) -> *const u8 {
-    unsafe { super::strings::reovim_did_set_winbar(args) }
-}
-/// `const char *did_set_winborder(optset_T *args)`
-pub(crate) unsafe extern "C" fn did_set_winborder(_args: *mut OptionSet) -> *const u8 {
-    unsafe { super::reovim_did_set_winborder(_args, option_host()) }
-}
-/// `const char *did_set_pumborder(optset_T *args)`
-pub(crate) unsafe extern "C" fn did_set_pumborder(_args: *mut OptionSet) -> *const u8 {
-    unsafe { super::reovim_did_set_pumborder(_args, option_host()) }
-}
-/// `const char *did_set_winhighlight(optset_T *args)`
-pub(crate) unsafe extern "C" fn did_set_winhighlight(args: *mut OptionSet) -> *const u8 {
-    unsafe { super::reovim_did_set_winhighlight(args, option_host()) }
-}
+pub(crate) use super::reovim_did_set_pumborder as did_set_pumborder;
+pub(crate) use super::reovim_did_set_wildmode as did_set_wildmode;
+pub(crate) use super::reovim_did_set_winborder as did_set_winborder;
+pub(crate) use super::reovim_did_set_winhighlight as did_set_winhighlight;
+pub(crate) use super::strings::reovim_did_set_winbar as did_set_winbar;
 /// `int expand_set_winhighlight(optexpand_T *args, int *numMatches, char ***matches)`
 pub(crate) unsafe extern "C" fn expand_set_winhighlight(
     args: *mut c_void,
