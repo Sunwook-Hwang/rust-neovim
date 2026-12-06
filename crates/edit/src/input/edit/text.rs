@@ -57,9 +57,9 @@ macro_rules! text {
  };
 }
 text!(reovim_insert_special,(character:i32,allow_modifiers:i32,literal:i32)->(),h,{
-let mut character=character;let allow=allow_modifiers!=0||*crate::input::buffer::buffer_hf::modifiers()&128!=0;let mut literal=literal!=0;
- if character<0||(*crate::input::buffer::buffer_hf::modifiers()!=0&&allow){
-  let name=crate::keycodes::reovim_get_special_key_name(character,*crate::input::buffer::buffer_hf::modifiers());let length=CStr::from_ptr(name.cast()).to_bytes().len() as i32;
+let mut character=character;let allow=allow_modifiers!=0||reovim_base::editor_globals::mod_mask()&128!=0;let mut literal=literal!=0;
+ if character<0||(reovim_base::editor_globals::mod_mask()!=0&&allow){
+  let name=crate::keycodes::reovim_get_special_key_name(character,reovim_base::editor_globals::mod_mask());let length=CStr::from_ptr(name.cast()).to_bytes().len() as i32;
   character= *name.add((length-1)as usize)as i32;
   if length>2{
    if super::arrow::reovim_stop_arrow()==0{return;}*name.add((length-1)as usize)=0;
@@ -85,14 +85,14 @@ let mut insert=super::reovim_get_last_insert();
 text!(reovim_ins_ctrl_v,()->(),h,{
 super::redraw::reovim_ins_redraw(false);let shown=redrawing()&&!buffer::reovim_char_avail();if shown{super::ui::reovim_edit_putchar(94,true);}
  buffer::reovim_AppendToRedobuff(c"\x16".as_ptr().cast());show_character(22);
- let character=super::reovim_get_literal(*crate::input::buffer::buffer_hf::modifiers()&2!=0);if shown{super::ui::reovim_edit_unputchar();}clear_show();
+ let character=super::reovim_get_literal(reovim_base::editor_globals::mod_mask()&2!=0);if shown{super::ui::reovim_edit_unputchar();}clear_show();
  reovim_insert_special(character,1,1);*crate::input::edit::retired::revins_chars.get().cast::<i32>()+=1;*crate::input::edit::retired::revins_legal.get().cast::<i32>()+=1;
 });
 text!(reovim_ins_digraph,()->i32,h,{
 *crate::input::edit::retired::pc_status.get().cast::<i32>()=0;
  let mut shown=false;if redrawing()&&!buffer::reovim_char_avail(){super::redraw::reovim_ins_redraw(false);super::ui::reovim_edit_putchar(63,true);shown=true;show_character(11);}
  *crate::input::buffer::buffer_hf::no_mapping()+=1;*crate::input::buffer::buffer_hf::allow_keys()+=1;let first=buffer::reovim_plain_vgetc();*crate::input::buffer::buffer_hf::no_mapping()-=1;*crate::input::buffer::buffer_hf::allow_keys()-=1;if shown{super::ui::reovim_edit_unputchar();}
- if first<0||*crate::input::buffer::buffer_hf::modifiers()!=0{clear_show();reovim_insert_special(first,1,0);return 0;}
+ if first<0||reovim_base::editor_globals::mod_mask()!=0{clear_show();reovim_insert_special(first,1,0);return 0;}
  if first!=27{
   shown=false;if redrawing()&&!buffer::reovim_char_avail(){super::redraw::reovim_ins_redraw(false);if crate::value::expression::text::reovim_char2cells(first)==1{super::redraw::reovim_ins_redraw(false);super::ui::reovim_edit_putchar(first,true);shown=true;}show_character(first);}
   *crate::input::buffer::buffer_hf::no_mapping()+=1;*crate::input::buffer::buffer_hf::allow_keys()+=1;let second=buffer::reovim_plain_vgetc();*crate::input::buffer::buffer_hf::no_mapping()-=1;*crate::input::buffer::buffer_hf::allow_keys()-=1;if shown{super::ui::reovim_edit_unputchar();}

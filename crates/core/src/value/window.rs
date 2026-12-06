@@ -1242,7 +1242,7 @@ unsafe fn f_getcmdwintype(_a: *mut Value, r: *mut Value, _d: *mut c_void) {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         (*r).kind = STRING;
-        let bytes = [*host::cmdwin_type() as u8];
+        let bytes = [reovim_base::editor_globals::cmdwin_type() as u8];
         (*r).data.string = duplicate(bytes.as_ptr(), 1)
     }
 }

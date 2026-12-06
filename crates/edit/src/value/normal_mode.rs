@@ -457,7 +457,9 @@ unsafe fn unshift_special(cap: *mut c_void) {
         let c = cmdchar(cap);
         let pairs = core::slice::from_raw_parts(host::keys().add(K_S_RIGHT), 12);
         *c = unshift_key_from_pairs(*c, pairs);
-        *c = crate::value::normal_mode::retired::callbacks::simplify(*c, host::mod_mask());
+        let mut mask = reovim_base::editor_globals::mod_mask();
+        *c = crate::value::normal_mode::retired::callbacks::simplify(*c, &raw mut mask);
+        reovim_base::editor_globals::set_mod_mask(mask);
     }
 }
 export!(reovim_unshift_special,unshift_special,(cap:*mut c_void) -> ());
@@ -567,7 +569,12 @@ unsafe fn nv_page(cap: *mut c_void) {
             return;
         }
 
-        match classify_page_command(*host::mod_mask(), *arg(cap), count0(cap), *count1(cap)) {
+        match classify_page_command(
+            reovim_base::editor_globals::mod_mask(),
+            *arg(cap),
+            count0(cap),
+            *count1(cap),
+        ) {
             PageCommand::GotoTabpage(tab) => {
                 crate::value::normal_mode::retired::goto_tabpage(tab);
             }
@@ -697,7 +704,7 @@ export!(reovim_nv_tagpop,nv_tagpop,(cap:*mut c_void) -> ());
 /// cap->arg is true for "-": Move cursor to first non-blank.
 unsafe fn nv_up(cap: *mut c_void) {
     unsafe {
-        if *host::mod_mask() & MOD_MASK_SHIFT != 0 {
+        if reovim_base::editor_globals::mod_mask() & MOD_MASK_SHIFT != 0 {
             // <S-Up> is page up
             *arg(cap) = BACKWARD;
             nv_page(cap);
@@ -721,7 +728,7 @@ export!(reovim_nv_up,nv_up,(cap:*mut c_void) -> ());
 /// Implementation of '$', End and kEnd keys.
 unsafe fn nv_end(cap: *mut c_void) {
     unsafe {
-        if *arg(cap) != 0 || *host::mod_mask() & MOD_MASK_CTRL != 0 {
+        if *arg(cap) != 0 || reovim_base::editor_globals::mod_mask() & MOD_MASK_CTRL != 0 {
             // CTRL-END = goto last line
             *arg(cap) = 1;
             crate::value::normal_mode::retired::nv_goto(cap);
@@ -1015,7 +1022,7 @@ unsafe fn fold_open_wanted(cap: *mut c_void, flag: usize) -> bool {
 /// cap->arg is true for CR and "+": Move cursor to first non-blank.
 unsafe fn nv_down(cap: *mut c_void) {
     unsafe {
-        if *host::mod_mask() & MOD_MASK_SHIFT != 0 {
+        if reovim_base::editor_globals::mod_mask() & MOD_MASK_SHIFT != 0 {
             // <S-Down> is page down
             *arg(cap) = FORWARD;
             nv_page(cap);
@@ -1026,8 +1033,8 @@ unsafe fn nv_down(cap: *mut c_void) {
             crate::value::normal_mode::retired::callbacks::view_result();
         } else {
             // In the cmdline window and prompt buffer <CR> executes the command.
-            if *host::cmdwin_type() != 0 && *cmdchar(cap) == CAR {
-                *host::cmdwin_result() = CAR;
+            if reovim_base::editor_globals::cmdwin_type() != 0 && *cmdchar(cap) == CAR {
+                reovim_base::editor_globals::set_cmdwin_result(CAR);
             } else if crate::value::normal_mode::retired::callbacks::buf_prompt()
                 && *cmdchar(cap) == CAR
                 && (*cursor()).line == line_count()
@@ -1494,7 +1501,7 @@ unsafe fn nv_pcmark(cap: *mut c_void) {
             return;
         }
 
-        if *cmdchar(cap) == TAB && *host::mod_mask() == MOD_MASK_CTRL {
+        if *cmdchar(cap) == TAB && reovim_base::editor_globals::mod_mask() == MOD_MASK_CTRL {
             if !crate::value::normal_mode::retired::goto_tabpage_lastused() {
                 clearopbeep(oap(cap));
             }
@@ -1743,7 +1750,7 @@ export!(reovim_nv_lineop,nv_lineop,(cap:*mut c_void) -> ());
 unsafe fn nv_home(cap: *mut c_void) {
     unsafe {
         // CTRL-HOME is like "gg"
-        if *host::mod_mask() & MOD_MASK_CTRL != 0 {
+        if reovim_base::editor_globals::mod_mask() & MOD_MASK_CTRL != 0 {
             nv_goto(cap);
         } else {
             *field::<i32>(cap, 64_usize) = 1;
@@ -1878,8 +1885,8 @@ unsafe fn nv_normal(cap: *mut c_void) {
                 *host::clear_cmdline() = true; // unshow mode later
             }
             *host::restart_edit() = 0;
-            if *host::cmdwin_type() != 0 {
-                *host::cmdwin_result() = CTRL_C;
+            if reovim_base::editor_globals::cmdwin_type() != 0 {
+                reovim_base::editor_globals::set_cmdwin_result(CTRL_C);
             }
             if *host::visual_active() {
                 end_visual_mode(); // stop Visual
@@ -1919,9 +1926,9 @@ unsafe fn oneright() -> bool {
 /// @return  true when operator end should not be adjusted.
 unsafe fn nv_left(cap: *mut c_void) {
     unsafe {
-        if *host::mod_mask() & (MOD_MASK_SHIFT | MOD_MASK_CTRL) != 0 {
+        if reovim_base::editor_globals::mod_mask() & (MOD_MASK_SHIFT | MOD_MASK_CTRL) != 0 {
             // <C-Left> and <S-Left> move a word or WORD left
-            if *host::mod_mask() & MOD_MASK_CTRL != 0 {
+            if reovim_base::editor_globals::mod_mask() & MOD_MASK_CTRL != 0 {
                 *arg(cap) = 1;
             }
             nv_bck_word(cap);
@@ -1991,9 +1998,9 @@ export!(reovim_nv_left,nv_left,(cap:*mut c_void) -> ());
 /// Cursor right commands.
 unsafe fn nv_right(cap: *mut c_void) {
     unsafe {
-        if *host::mod_mask() & (MOD_MASK_SHIFT | MOD_MASK_CTRL) != 0 {
+        if reovim_base::editor_globals::mod_mask() & (MOD_MASK_SHIFT | MOD_MASK_CTRL) != 0 {
             // <C-Right> and <S-Right> move a word or WORD right
-            if *host::mod_mask() & MOD_MASK_CTRL != 0 {
+            if reovim_base::editor_globals::mod_mask() & MOD_MASK_CTRL != 0 {
                 *arg(cap) = 1;
             }
             crate::value::normal_mode::retired::nv_wordcmd(cap);
@@ -2212,7 +2219,7 @@ unsafe fn nv_record(cap: *mut c_void) {
 
         let nchar = load::<i32>(cap, 16_usize);
         if nchar == i32::from(b':') || nchar == i32::from(b'/') || nchar == i32::from(b'?') {
-            if *host::cmdwin_type() != 0 {
+            if reovim_base::editor_globals::cmdwin_type() != 0 {
                 crate::value::normal_mode::retired::callbacks::emsg_cmdwin_open();
                 return;
             }
@@ -2591,7 +2598,7 @@ unsafe fn nv_esc(cap: *mut c_void) {
         if *arg(cap) != 0 {
             // true for CTRL-C
             if *host::restart_edit() == 0
-                && *host::cmdwin_type() == 0
+                && reovim_base::editor_globals::cmdwin_type() == 0
                 && !*host::visual_active()
                 && no_reason
             {
@@ -2603,18 +2610,18 @@ unsafe fn nv_esc(cap: *mut c_void) {
             }
             *host::restart_edit() = 0;
 
-            if *host::cmdwin_type() != 0 {
-                *host::cmdwin_result() = *host::keys().add(K_IGNORE);
+            if reovim_base::editor_globals::cmdwin_type() != 0 {
+                reovim_base::editor_globals::set_cmdwin_result(*host::keys().add(K_IGNORE));
                 *host::got_int() = false; // don't stop executing autocommands et al.
                 return;
             }
-        } else if *host::cmdwin_type() != 0
+        } else if reovim_base::editor_globals::cmdwin_type() != 0
             && crate::value::normal_mode::retired::callbacks::ex_normal_typebuf_empty()
         {
             // When :normal runs out of characters while in the command line window
             // vgetorpeek() will repeatedly return ESC.  Exit the cmdline window to
             // break the loop.
-            *host::cmdwin_result() = *host::keys().add(K_IGNORE);
+            reovim_base::editor_globals::set_cmdwin_result(*host::keys().add(K_IGNORE));
             return;
         }
 

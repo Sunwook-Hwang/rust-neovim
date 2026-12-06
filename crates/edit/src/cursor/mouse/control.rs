@@ -19,10 +19,7 @@ pub struct Command {
 }
 pub unsafe fn scroll(cap: *mut Command) {
     unsafe {
-        let modifiers = crate::startup::globals_retired::mod_mask
-            .get()
-            .cast_const()
-            .cast::<i32>();
+        let modifiers = reovim_base::editor_globals::mod_mask();
         let state = crate::startup::globals_retired::State
             .get()
             .cast_const()
@@ -35,7 +32,7 @@ pub unsafe fn scroll(cap: *mut Command) {
             .get()
             .cast_const()
             .cast::<i64>();
-        let shifted = *modifiers & 6 != 0;
+        let shifted = modifiers & 6 != 0;
         if (*cap).argument == 1 || (*cap).argument == 0 {
             if *state & 1 != 0 && shifted {
                 let mut op = core::mem::MaybeUninit::<OperatorArguments>::zeroed();
@@ -80,8 +77,14 @@ pub unsafe fn scroll(cap: *mut Command) {
 }
 unsafe fn select_window(old: *mut c_void) -> bool {
     unsafe {
-        if *mouse_row() >= 0 && *mouse_col() >= 0 {
-            let (mut g, mut r, mut c) = (*mouse_grid(), *mouse_row(), *mouse_col());
+        if reovim_base::editor_globals::mouse_row() >= 0
+            && reovim_base::editor_globals::mouse_col() >= 0
+        {
+            let (mut g, mut r, mut c) = (
+                reovim_base::editor_globals::mouse_grid(),
+                reovim_base::editor_globals::mouse_row(),
+                reovim_base::editor_globals::mouse_col(),
+            );
             *crate::value::window::host::current_win() = inner(&mut g, &mut r, &mut c);
             if (*crate::value::window::host::current_win()).is_null() {
                 *crate::value::window::host::current_win() = old;
@@ -188,7 +191,7 @@ pub unsafe extern "C" fn reovim_move_tab_to_mouse() {
             .get()
             .cast_const()
             .cast::<*mut crate::value::abi_types::ClickDefinition>();
-        let n = (*(*tab_clicks).add(*mouse_col() as usize)).tab;
+        let n = (*(*tab_clicks).add(reovim_base::editor_globals::mouse_col() as usize)).tab;
         crate::value::window::reovim_tabpage_move(if n <= 0 {
             9999
         } else if n < crate::value::window::reovim_tabpage_index(

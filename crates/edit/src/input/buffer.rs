@@ -1215,8 +1215,8 @@ export!(reovim_char_avail,()->bool,h,{
     *buffer_hf::no_mapping()+=1;let character=peek();*buffer_hf::no_mapping()-=1;character!=0
 });
 export!(reovim_vungetc,(character:i32)->(),h,{
-    *buffer_hf::old_character()=character;*buffer_hf::old_modifiers()= *buffer_hf::modifiers();
-    *buffer_hf::old_mouse_grid()= *buffer_hf::mouse_grid();*buffer_hf::old_mouse_row()= *buffer_hf::mouse_row();*buffer_hf::old_mouse_column()= *buffer_hf::mouse_column();
+    *buffer_hf::old_character()=character;*buffer_hf::old_modifiers()= reovim_base::editor_globals::mod_mask();
+    *buffer_hf::old_mouse_grid()= reovim_base::editor_globals::mouse_grid();*buffer_hf::old_mouse_row()= reovim_base::editor_globals::mouse_row();*buffer_hf::old_mouse_column()= reovim_base::editor_globals::mouse_col();
     *buffer_hf::old_stuffed().cast_mut() = i32::from(reovim_base::editor_globals::key_stuffed());
 });
 export!(reovim_check_end_reg_executing,(advance:bool)->(),h,{
@@ -1447,19 +1447,19 @@ export!(reovim_vgetc,()->i32,h,{
     if *buffer_hf::collect_allowed() && *buffer_hf::want_collect() {host::collect(false);}
     let mut character;
     if reovim_can_get_old_char() {
-        character= *buffer_hf::old_character();*buffer_hf::old_character()= -1;*buffer_hf::modifiers().cast_mut()= *buffer_hf::old_modifiers();
-        *buffer_hf::mouse_grid().cast_mut()= *buffer_hf::old_mouse_grid();*buffer_hf::mouse_row().cast_mut()= *buffer_hf::old_mouse_row();*buffer_hf::mouse_column().cast_mut()= *buffer_hf::old_mouse_column();
+        character= *buffer_hf::old_character();*buffer_hf::old_character()= -1;reovim_base::editor_globals::set_mod_mask(*buffer_hf::old_modifiers());
+        reovim_base::editor_globals::set_mouse_grid(*buffer_hf::old_mouse_grid());reovim_base::editor_globals::set_mouse_row(*buffer_hf::old_mouse_row());reovim_base::editor_globals::set_mouse_col(*buffer_hf::old_mouse_column());
     } else {
-        *buffer_hf::modifiers().cast_mut()=0;*buffer_hf::original_modifiers()=0;*buffer_hf::original_character()=0;
+        reovim_base::editor_globals::set_mod_mask(0);*buffer_hf::original_modifiers()=0;*buffer_hf::original_character()=0;
         *buffer_hf::last_recorded()-= *buffer_hf::last_get_recorded();
         loop {
-            let modified= *buffer_hf::modifiers()!=0;if modified {*buffer_hf::no_mapping()+=1;*buffer_hf::allow_keys()+=1;}
+            let modified= reovim_base::editor_globals::mod_mask()!=0;if modified {*buffer_hf::no_mapping()+=1;*buffer_hf::allow_keys()+=1;}
             character=super::reader::reovim_vgetorpeek(true);
             if modified {*buffer_hf::no_mapping()-=1;*buffer_hf::allow_keys()-=1;}
             if character==128 {
                 let allow= *buffer_hf::allow_keys();*buffer_hf::no_mapping()+=1;*buffer_hf::allow_keys()=0;
                 let second=super::reader::reovim_vgetorpeek(true);character=super::reader::reovim_vgetorpeek(true);*buffer_hf::no_mapping()-=1;*buffer_hf::allow_keys()=allow;
-                if second==252 {*buffer_hf::modifiers().cast_mut()=character;continue;}
+                if second==252 {reovim_base::editor_globals::set_mod_mask(character);continue;}
                 character=decode_special_key_pair(second,character,buffer_hf::paste_keys()[2]);
             }
             let length=if (0..=255).contains(&character) {crate::utf8::lead_length(character as u8)} else {1};
@@ -1471,17 +1471,17 @@ export!(reovim_vgetc,()->i32,h,{
                 }
                 *buffer_hf::no_mapping()-=1;character=crate::utf8::reovim_utf_ptr2char(encoded.as_ptr());
             }
-            if *buffer_hf::no_mapping()==0 && *buffer_hf::key_typed() && *buffer_hf::modifiers()==buffer_hf::modifier_flags()[0] && *crate::input::state::state_hf::mode() & 128==0 && !crate::cursor::mouse::reovim_is_mouse_key(character) {
-                *buffer_hf::modifiers().cast_mut()=0;let length=reovim_ins_char_typebuf(character,0,false);reovim_ins_char_typebuf(27,0,false);
+            if *buffer_hf::no_mapping()==0 && *buffer_hf::key_typed() && reovim_base::editor_globals::mod_mask()==buffer_hf::modifier_flags()[0] && *crate::input::state::state_hf::mode() & 128==0 && !crate::cursor::mouse::reovim_is_mouse_key(character) {
+                reovim_base::editor_globals::set_mod_mask(0);let length=reovim_ins_char_typebuf(character,0,false);reovim_ins_char_typebuf(27,0,false);
                 let old_length=length+3;reovim_ungetchars(old_length);
                 if *buffer_hf::on_key_size()>=old_length as usize {*buffer_hf::on_key_size()-=old_length as usize;}
                 continue;
             }
-            if *buffer_hf::original_character()==0 {*buffer_hf::original_modifiers()= *buffer_hf::modifiers();*buffer_hf::original_character()=character;}
+            if *buffer_hf::original_character()==0 {*buffer_hf::original_modifiers()= reovim_base::editor_globals::mod_mask();*buffer_hf::original_character()=character;}
             let group=if buffer_hf::home_keys()[..2].contains(&character) {Some(buffer_hf::home_keys())} else if buffer_hf::end_keys()[..2].contains(&character) {Some(buffer_hf::end_keys())} else {None};
             if let Some(keys)=group {
-                if *buffer_hf::modifiers()==buffer_hf::modifier_flags()[1] {character=keys[2];*buffer_hf::modifiers().cast_mut()=0;}
-                else if *buffer_hf::modifiers()==buffer_hf::modifier_flags()[2] {character=keys[3];*buffer_hf::modifiers().cast_mut()=0;}
+                if reovim_base::editor_globals::mod_mask()==buffer_hf::modifier_flags()[1] {character=keys[2];reovim_base::editor_globals::set_mod_mask(0);}
+                else if reovim_base::editor_globals::mod_mask()==buffer_hf::modifier_flags()[2] {character=keys[3];reovim_base::editor_globals::set_mod_mask(0);}
                 else {character=keys[4];}
             } else if let Some(alias)=buffer_hf::key_aliases().iter().find(|pair|pair[0]==character) {character=alias[1];}
             break;
@@ -1533,15 +1533,15 @@ export!(reovim_getchar_common,(arguments:*mut crate::value::Value,result:*mut cr
     *buffer_hf::no_mapping()-=1;*buffer_hf::allow_keys()-=1;if !simplify {*buffer_hf::no_reduce().cast_mut()-=1;}
     if cursor==b'h' {host::busy(false);}
     for variable in buffer_hf::mouse_variables() {host::set_variable(variable,0);}
-    if number!=0 && (!allow_number || number<0 || *buffer_hf::modifiers()!=0) {
+    if number!=0 && (!allow_number || number<0 || reovim_base::editor_globals::mod_mask()!=0) {
         let mut bytes=[0u8;10];let mut length=0usize;
-        if *buffer_hf::modifiers()!=0 {bytes[..3].copy_from_slice(&[128,252,*buffer_hf::modifiers() as u8]);length=3;}
+        if reovim_base::editor_globals::mod_mask()!=0 {bytes[..3].copy_from_slice(&[128,252,reovim_base::editor_globals::mod_mask() as u8]);length=3;}
         if number<0 {let code=number.wrapping_neg() as u32;bytes[length..length+3].copy_from_slice(&[128,code as u8,(code>>8) as u8]);length+=3;}
         else {length+=crate::unicode::reovim_utf_char2bytes(number,bytes.as_mut_ptr().add(length)) as usize;}
         let text=crate::input::allocate(length+1).cast::<u8>();ptr::copy_nonoverlapping(bytes.as_ptr(),text,length+1);
         (*result).kind=2;(*result).data.string=text;
         if crate::cursor::mouse::reovim_is_mouse_key(number) {
-            let mut row= *buffer_hf::mouse_row();let mut column= *buffer_hf::mouse_column();let mut grid= *buffer_hf::mouse_grid();
+            let mut row= reovim_base::editor_globals::mouse_row();let mut column= reovim_base::editor_globals::mouse_col();let mut grid= reovim_base::editor_globals::mouse_grid();
             if row>=0 && column>=0 {
                 let window=crate::cursor::mouse::reovim_mouse_find_win_inner(&mut grid,&mut row,&mut column);if window.is_null() {return;}
                 let mut line=0;crate::cursor::mouse::reovim_mouse_comp_pos(window,&mut row,&mut column,&mut line);
@@ -1555,7 +1555,7 @@ export!(reovim_getchar_common,(arguments:*mut crate::value::Value,result:*mut cr
 });
 export!(reovim_f_getchar,(arguments:*mut crate::value::Value,result:*mut crate::value::Value,_function:super::HistoryFunctionData)->(),h,{reovim_getchar_common(arguments,result,true);});
 export!(reovim_f_getcharstr,(arguments:*mut crate::value::Value,result:*mut crate::value::Value,_function:super::HistoryFunctionData)->(),h,{reovim_getchar_common(arguments,result,false);});
-export!(reovim_f_getcharmod,(_arguments:*mut crate::value::Value,result:*mut crate::value::Value,_function:super::HistoryFunctionData)->(),h,{(*result).data.number= *buffer_hf::modifiers() as i64;});
+export!(reovim_f_getcharmod,(_arguments:*mut crate::value::Value,result:*mut crate::value::Value,_function:super::HistoryFunctionData)->(),h,{(*result).data.number= reovim_base::editor_globals::mod_mask() as i64;});
 
 pub use reovim_ins_char_typebuf as ins_char_typebuf;
 pub use reovim_map_execute_lua as map_execute_lua;

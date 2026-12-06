@@ -162,16 +162,9 @@ pub(crate) unsafe fn reovim_getsourceline(
         let from_buffer = load::<bool>(cookie, layout.from_buffer);
         let tick = field::<i32>(cookie, layout.tick);
         let breakpoint = field::<i32>(cookie, layout.breakpoint);
-        if *tick
-            < *crate::startup::globals_retired::debug_tick
-                .get()
-                .cast::<i32>()
-            && !from_buffer
-        {
+        if *tick < reovim_base::editor_globals::debug_tick() && !from_buffer {
             *breakpoint = dbg_find_breakpoint(true, load(cookie, reader.name), *source_line());
-            *tick = *crate::startup::globals_retired::debug_tick
-                .get()
-                .cast::<i32>();
+            *tick = reovim_base::editor_globals::debug_tick();
         }
         if *crate::startup::globals_retired::do_profiling
             .get()
@@ -246,9 +239,7 @@ pub(crate) unsafe fn reovim_getsourceline(
             let name = load(cookie, reader.name);
             dbg_breakpoint(name, *source_line());
             *breakpoint = dbg_find_breakpoint(true, name, *source_line());
-            *tick = *crate::startup::globals_retired::debug_tick
-                .get()
-                .cast::<i32>();
+            *tick = reovim_base::editor_globals::debug_tick();
         }
         line
     }

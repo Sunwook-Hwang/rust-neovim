@@ -93,13 +93,6 @@ impl GridCtl {
             .cast()
     }
     #[inline(always)]
-    pub(crate) fn exmode(&self) -> *const bool {
-        crate::startup::globals_retired::exmode_active
-            .get()
-            .cast_const()
-            .cast()
-    }
-    #[inline(always)]
     pub(crate) fn default(&self) -> *mut Grid {
         crate::startup::globals_retired::default_grid.get().cast()
     }
@@ -853,7 +846,7 @@ pub unsafe extern "C" fn grid_put_linebuf(
             *GridCtl.vcols(),
             col as usize,
             end as usize,
-            *GridCtl.exmode() || *GridCtl.debug() & RDB_NODELTA != 0,
+            reovim_base::editor_globals::exmode_active() || *GridCtl.debug() & RDB_NODELTA != 0,
         );
         let mut start_dirty = delta.start;
         let mut end_dirty = delta.end;

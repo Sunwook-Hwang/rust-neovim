@@ -221,14 +221,14 @@ pub unsafe fn reovim_do_cmdline(
                 }
                 if !breakpoint.is_null()
                     && !debug_tick.is_null()
-                    && *debug_tick != *commandline_native::debug_tick()
+                    && *debug_tick != reovim_base::editor_globals::debug_tick()
                 {
                     *breakpoint = commandline_native::find_breakpoint(
                         equal(commandline_native::source_getter()),
                         name,
                         *super::ex_docmd_retired::reovim_commandline_source_line(),
                     );
-                    *debug_tick = *commandline_native::debug_tick();
+                    *debug_tick = reovim_base::editor_globals::debug_tick();
                 }
                 let stored = &*lines.data.cast::<StoredLine>().add(current_line as usize);
                 next = stored.line;
@@ -246,7 +246,7 @@ pub unsafe fn reovim_do_cmdline(
                         name,
                         *super::ex_docmd_retired::reovim_commandline_source_line(),
                     );
-                    *debug_tick = *commandline_native::debug_tick();
+                    *debug_tick = reovim_base::editor_globals::debug_tick();
                 }
                 if *normal_native::profiling() == *normal_native::ids().add(9) {
                     if is_function {
@@ -391,7 +391,7 @@ pub unsafe fn reovim_do_cmdline(
                                     .number
                                     - 1,
                             );
-                            *debug_tick = *commandline_native::debug_tick();
+                            *debug_tick = reovim_base::editor_globals::debug_tick();
                         }
                     } else if stack.index >= 0 {
                         reovim_rewind_conditionals(

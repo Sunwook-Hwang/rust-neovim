@@ -692,7 +692,7 @@ unsafe fn open_tab(bid: i32, enter: bool, opts: *const TabOptions, e: *mut Error
         if b.is_null() {
             return 0;
         }
-        if (*crate::value::window::host::cmdwin_type() != 0 && enter)
+        if (reovim_base::editor_globals::cmdwin_type() != 0 && enter)
             || b == *crate::value::window::host::cmdwin_buffer()
         {
             error(

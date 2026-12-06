@@ -512,14 +512,14 @@ pub(crate) unsafe fn reovim_debug_add(command: *mut ExCommand) {
                 }
                 if (*command).index != CMD_PROFILE {
                     (*entry).number = retired::next_breakp();
-                    (*retired::debug_tick()) = (*retired::debug_tick()).wrapping_add(1);
+                    reovim_base::editor_globals::inc_debug_tick();
                 }
                 (*array).len = (*array).len.wrapping_add(1);
             }
         } else {
             (*array).len = (*array).len.wrapping_add(1);
             (*entry).number = retired::next_breakp();
-            (*retired::debug_tick()) = (*retired::debug_tick()).wrapping_add(1);
+            reovim_base::editor_globals::inc_debug_tick();
             if array == retired::dbg_breakp.get() {
                 retired::has_expr_breakpoint_set(true);
             }
@@ -588,7 +588,7 @@ pub(crate) unsafe fn reovim_debug_delete(command: *mut ExCommand) {
                 ptr::copy(entry.add(1), entry, ((*array).len - remove) as usize);
             }
             if (*command).index == CMD_BREAKDEL {
-                (*retired::debug_tick()) = (*retired::debug_tick()).wrapping_add(1);
+                reovim_base::editor_globals::inc_debug_tick();
             }
             if !all {
                 break;

@@ -434,34 +434,6 @@ pub mod buffer_hf {
         old_mouse_col.get()
     }
     #[inline(always)]
-    pub(crate) fn mouse_grid() -> *const i32 {
-        crate::startup::globals_retired::mouse_grid
-            .get()
-            .cast_const()
-            .cast::<i32>()
-    }
-    #[inline(always)]
-    pub(crate) fn mouse_row() -> *const i32 {
-        crate::startup::globals_retired::mouse_row
-            .get()
-            .cast_const()
-            .cast::<i32>()
-    }
-    #[inline(always)]
-    pub(crate) fn mouse_column() -> *const i32 {
-        crate::startup::globals_retired::mouse_col
-            .get()
-            .cast_const()
-            .cast::<i32>()
-    }
-    #[inline(always)]
-    pub(crate) fn modifiers() -> *const i32 {
-        crate::startup::globals_retired::mod_mask
-            .get()
-            .cast_const()
-            .cast::<i32>()
-    }
-    #[inline(always)]
     pub(crate) fn ignored_keys() -> [i32; 4] {
         [-13821, -22777, -22776, -25853]
     }

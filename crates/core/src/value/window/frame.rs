@@ -2175,7 +2175,7 @@ export!(reovim_did_set_winminwidth,did_set_winminwidth,(args:*mut c_void)->*cons
 unsafe fn goto_tabpage_tp(tab: *mut c_void, enter: bool, leave: bool) {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
-        if (enter || leave) && *super::host::cmdwin_type() != 0 {
+        if (enter || leave) && reovim_base::editor_globals::cmdwin_type() != 0 {
             super::host::cmdwin_error();
             return;
         }
@@ -3702,9 +3702,9 @@ export!(reovim_can_close_floating_windows,can_close_floating_windows,(tab:*mut c
 unsafe fn can_close_in_cmdwin(window: *mut c_void, error: *mut c_void) -> bool {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
-        if *super::host::cmdwin_type() != 0 {
+        if reovim_base::editor_globals::cmdwin_type() != 0 {
             if window == *super::host::command_win() {
-                *super::host::cmdwin_result() = super::CTRL_C;
+                reovim_base::editor_globals::set_cmdwin_result(super::CTRL_C);
                 return false;
             }
             if window == *super::host::cmdwin_old_win() {
@@ -4061,7 +4061,7 @@ unsafe fn aucmd_window_slot(index: usize) -> *mut *mut c_void {
 unsafe fn win_free_all() {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
-        *super::host::cmdwin_type().cast_mut() = 0;
+        reovim_base::editor_globals::set_cmdwin_type(0);
         *super::host::cmdwin_buffer() = ptr::null_mut();
         *super::host::command_win() = ptr::null_mut();
         *super::host::cmdwin_old_win() = ptr::null_mut();
@@ -4561,7 +4561,7 @@ unsafe fn win_new_tabpage(
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let old = *super::host::current_tab();
-        if enter && *super::host::cmdwin_type() != 0 {
+        if enter && reovim_base::editor_globals::cmdwin_type() != 0 {
             super::host::cmdwin_error();
             return ptr::null_mut();
         }
@@ -6567,7 +6567,7 @@ unsafe fn do_window(command: i32, mut count: i32, mut extra: i32) {
                 | 105
                 | 100
                 | 103
-        ) && *super::host::cmdwin_type() != 0
+        ) && reovim_base::editor_globals::cmdwin_type() != 0
         {
             super::host::cmdwin_error();
             return;

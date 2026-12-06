@@ -83,9 +83,7 @@ fn convert_modifiers(key: &mut i32, mask: i32, modifiers: &mut i32) {
 }
 unsafe extern "C" fn reovim_terminal_convert_key(key: *mut i32, modifiers: *mut i32) -> u32 {
     unsafe {
-        let mut mask = *crate::startup::globals_retired::mod_mask
-            .get()
-            .cast::<i32>();
+        let mut mask = reovim_base::editor_globals::mod_mask();
         *key = unsimplify_key(*key, &mut mask);
         convert_modifiers(&mut *key, mask, &mut *modifiers);
         if *key >= 0 {
@@ -214,15 +212,9 @@ pub(super) unsafe extern "C" fn reovim_terminal_send_mouse_event(
     unsafe {
         let h = retired::mouse();
         let (mut grid, mut row, mut col) = (
-            *crate::startup::globals_retired::mouse_grid
-                .get()
-                .cast::<i32>(),
-            *crate::startup::globals_retired::mouse_row
-                .get()
-                .cast::<i32>(),
-            *crate::startup::globals_retired::mouse_col
-                .get()
-                .cast::<i32>(),
+            reovim_base::editor_globals::mouse_grid(),
+            reovim_base::editor_globals::mouse_row(),
+            reovim_base::editor_globals::mouse_col(),
         );
         let win = mouse_find_win_inner(&raw mut grid, &raw mut row, &raw mut col);
         if !win.is_null() {
@@ -241,9 +233,7 @@ pub(super) unsafe extern "C" fn reovim_terminal_send_mouse_event(
                         let mut modifiers = 0;
                         convert_modifiers(
                             &mut c,
-                            *crate::startup::globals_retired::mod_mask
-                                .get()
-                                .cast::<i32>(),
+                            reovim_base::editor_globals::mod_mask(),
                             &mut modifiers,
                         );
                         reovim_terminal_mouse_action(

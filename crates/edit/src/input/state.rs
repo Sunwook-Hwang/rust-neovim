@@ -158,9 +158,9 @@ unsafe fn mode_string(buffer: *mut u8) {
             } else if super::complete::tail::reovim_ctrl_x_mode_not_defined_yet() {
                 push(b'x');
             }
-        } else if *state_hf::mode() & 0x08 != 0 || *state_hf::ex_mode() {
+        } else if *state_hf::mode() & 0x08 != 0 || reovim_base::editor_globals::exmode_active() {
             push(b'c');
-            if *state_hf::ex_mode() {
+            if reovim_base::editor_globals::exmode_active() {
                 push(b'v');
             }
             if *state_hf::mode() & 0x08 != 0 && command_overstrike() {

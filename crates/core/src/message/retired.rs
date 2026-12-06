@@ -148,15 +148,15 @@ use crate::startup::globals_retired::{
     cmdline_was_last_drawn, cmdmod, cmdmsg_rl, default_grid, did_emsg, did_wait_return, do_redraw,
     dy_flags, e_invarg, embedded_mode, emsg_assert_fails_context, emsg_assert_fails_lnum,
     emsg_assert_fails_msg, emsg_noredir, emsg_off, emsg_on_display, emsg_severe, emsg_silent,
-    emsg_skip, ex_exitval, exiting, exmode_active, global_busy, got_int, headless_mode,
-    in_assert_fails, info_message, keep_msg, keep_msg_hl_id, lines_left, main_loop, mode_displayed,
-    msg_buf, msg_col, msg_did_scroll, msg_didany, msg_didout, msg_ext_overwrite,
-    msg_ext_skip_flush, msg_ext_skip_verbose, msg_grid_adj, msg_grid_pos, msg_grid_scroll_discount,
-    msg_hist_off, msg_no_more, msg_nowait, msg_row, msg_scroll, msg_scrolled,
-    msg_scrolled_at_flush, msg_scrolled_ign, msg_silent, need_check_timestamps, need_clr_eos,
-    need_fileinfo, need_wait_return, nvim_testing, on_print, p_arshape, p_ch, p_debug, p_eb,
-    p_mopt, p_more, p_report, p_tbidi, p_verbose, quit_more, rdb_flags, redir_fd, redir_off,
-    redir_reg, redir_vname, redraw_cmdline, redrawing_cmdline, resize_events, sc_col, silent_mode,
+    emsg_skip, ex_exitval, exiting, global_busy, got_int, headless_mode, in_assert_fails,
+    info_message, keep_msg, keep_msg_hl_id, lines_left, main_loop, mode_displayed, msg_buf,
+    msg_col, msg_did_scroll, msg_didany, msg_didout, msg_ext_overwrite, msg_ext_skip_flush,
+    msg_ext_skip_verbose, msg_grid_adj, msg_grid_pos, msg_grid_scroll_discount, msg_hist_off,
+    msg_no_more, msg_nowait, msg_row, msg_scroll, msg_scrolled, msg_scrolled_at_flush,
+    msg_scrolled_ign, msg_silent, need_check_timestamps, need_clr_eos, need_fileinfo,
+    need_wait_return, nvim_testing, on_print, p_arshape, p_ch, p_debug, p_eb, p_mopt, p_more,
+    p_report, p_tbidi, p_verbose, quit_more, rdb_flags, redir_fd, redir_off, redir_reg,
+    redir_vname, redraw_cmdline, redrawing_cmdline, resize_events, sc_col, silent_mode,
     skip_redraw,
 };
 pub(super) use crate::startup::globals_retired::{e_intern2, e_notopen};
@@ -685,10 +685,6 @@ pub mod host_fns {
     #[inline(always)]
     pub fn lines_left() -> *mut i32 {
         super::lines_left.get().cast()
-    }
-    #[inline(always)]
-    pub(crate) fn exmode() -> *const bool {
-        super::exmode_active.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn quit_more() -> *mut bool {

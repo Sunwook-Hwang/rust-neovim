@@ -864,8 +864,6 @@ use crate::startup::globals_retired::cmdline_win;
 pub(crate) use crate::startup::globals_retired::cmdmod;
 use crate::startup::globals_retired::cmdwin_buf;
 use crate::startup::globals_retired::cmdwin_old_curwin;
-use crate::startup::globals_retired::cmdwin_result;
-use crate::startup::globals_retired::cmdwin_type;
 use crate::startup::globals_retired::cmdwin_win;
 use crate::startup::globals_retired::curbuf;
 pub(crate) use crate::startup::globals_retired::current_sctx;
@@ -894,10 +892,7 @@ pub(crate) use crate::startup::globals_retired::lastbuf;
 pub(crate) use crate::startup::globals_retired::lastused_tabpage;
 use crate::startup::globals_retired::lastwin;
 use crate::startup::globals_retired::mode_displayed;
-use crate::startup::globals_retired::mouse_col;
-pub(crate) use crate::startup::globals_retired::mouse_grid;
-use crate::startup::globals_retired::mouse_row;
-use crate::startup::globals_retired::msg_col;
+pub(crate) use crate::startup::globals_retired::msg_col;
 use crate::startup::globals_retired::msg_grid_adj;
 use crate::startup::globals_retired::msg_row;
 use crate::startup::globals_retired::msg_scroll;
@@ -1172,10 +1167,6 @@ pub mod host_fns {
         super::VIsual.get().cast()
     }
     #[inline(always)]
-    pub fn cmdwin_type() -> *const i32 {
-        super::cmdwin_type.get().cast_const().cast()
-    }
-    #[inline(always)]
     pub fn topframe() -> *mut *mut c_void {
         super::topframe.get().cast()
     }
@@ -1288,10 +1279,6 @@ pub mod host_fns {
         super::cmdwin_old_curwin.get().cast()
     }
     #[inline(always)]
-    pub fn cmdwin_result() -> *mut i32 {
-        super::cmdwin_result.get().cast()
-    }
-    #[inline(always)]
     pub fn switchbuf_flags() -> *const u32 {
         super::swb_flags.get().cast_const().cast()
     }
@@ -1330,14 +1317,6 @@ pub mod host_fns {
     #[inline(always)]
     pub fn postponed_split() -> *mut i32 {
         super::postponed_split.get().cast()
-    }
-    #[inline(always)]
-    pub fn mouse_row() -> *const i32 {
-        super::mouse_row.get().cast_const().cast()
-    }
-    #[inline(always)]
-    pub fn mouse_col() -> *const i32 {
-        super::mouse_col.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn start_of_line() -> *const i32 {

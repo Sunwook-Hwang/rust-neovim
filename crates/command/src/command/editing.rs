@@ -37,8 +37,8 @@ fn id(i: usize) -> i32 {
 /// Exit callbacks preserve Native nonreturning behavior and autocommands may change current state.
 pub unsafe extern "C-unwind" fn reovim_ex_exit(e: *mut Exarg) {
     unsafe {
-        if *super::navigation::command_window_type() != 0 {
-            *super::navigation::command_window_result() = id(0);
+        if reovim_base::editor_globals::cmdwin_type() != 0 {
+            reovim_base::editor_globals::set_cmdwin_result(id(0));
             return;
         }
         if crate::command::ex_docmd_retired::text_locked() {
@@ -77,8 +77,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_exit(e: *mut Exarg) {
 /// The selected window follows Native lifetime rules across QuitPre; no borrowed Rust references cross the callbacks.
 pub unsafe extern "C-unwind" fn reovim_ex_quit(e: *mut Exarg) {
     unsafe {
-        if *super::navigation::command_window_type() != 0 {
-            *super::navigation::command_window_result() = id(0);
+        if reovim_base::editor_globals::cmdwin_type() != 0 {
+            reovim_base::editor_globals::set_cmdwin_result(id(0));
             return;
         }
         if crate::command::ex_docmd_retired::text_locked() {
@@ -203,7 +203,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_window_close(
 /// Ex-mode command callbacks may replace buffers/windows; each cursor/tick query reads current Native state.
 pub unsafe extern "C-unwind" fn reovim_do_exmode() {
     unsafe {
-        *editing_native::exmode() = true;
+        reovim_base::editor_globals::set_exmode_active(true);
         *normal_native::state() = id(7);
         super::ex_docmd_retired::may_trigger_modechanged();
         // Global execution resumes at its caller after switching to Ex mode.
@@ -214,9 +214,9 @@ pub unsafe extern "C-unwind" fn reovim_do_exmode() {
         *super::display::disabled() += 1;
         *super::buffer_commands::no_wait() += 1; // message dispatch uses the Native text, without error severity.
         super::ex_docmd_retired::msg(editing_error_text(0), 0);
-        while *editing_native::exmode() {
+        while reovim_base::editor_globals::exmode_active() {
             if *normal_native::normal_busy() > 0 && (*normal_native::type_buffer()).length == 0 {
-                *editing_native::exmode() = false;
+                reovim_base::editor_globals::set_exmode_active(false);
                 break;
             }
             *normal_native::scroll() = 1;
@@ -351,8 +351,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_preview_edit(e: *mut Exarg) {
 /// Editing/autocommand callbacks may replace current state; cleanup state is initialized by the matching Native callback before use.
 pub unsafe extern "C-unwind" fn reovim_do_exedit(e: *mut Exarg, old: *mut c_void) {
     unsafe {
-        if *editing_native::exmode() && matches_command((*e).cmdidx, &[11, 12]) {
-            *editing_native::exmode() = false;
+        if reovim_base::editor_globals::exmode_active() && matches_command((*e).cmdidx, &[11, 12]) {
+            reovim_base::editor_globals::set_exmode_active(false);
             *editing_native::pressed_return() = false;
             if super::ex_docmd_retired::reovim_editing_cmdline_ui() {
                 editing_native::leave_cmdline();

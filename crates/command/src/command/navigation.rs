@@ -81,19 +81,6 @@ pub(crate) fn topframe() -> *mut *mut c_void {
         .cast::<*mut c_void>()
 }
 #[inline(always)]
-pub(crate) fn command_window_type() -> *const i32 {
-    crate::startup::globals_retired::cmdwin_type
-        .get()
-        .cast_const()
-        .cast::<i32>()
-}
-#[inline(always)]
-pub(crate) fn command_window_result() -> *mut i32 {
-    crate::startup::globals_retired::cmdwin_result
-        .get()
-        .cast::<i32>()
-}
-#[inline(always)]
 pub(crate) fn split() -> *const i32 {
     (crate::startup::globals_retired::cmdmod
         .get()
@@ -329,8 +316,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_pclose(e: *mut Exarg) {
 /// Exarg, command-window state and Native lock/close services remain valid.
 pub unsafe extern "C-unwind" fn reovim_ex_close(e: *mut Exarg) {
     unsafe {
-        if *self::command_window_type() != 0 {
-            *self::command_window_result() = 3;
+        if reovim_base::editor_globals::cmdwin_type() != 0 {
+            reovim_base::editor_globals::set_cmdwin_result(3);
         } else if !super::ex_docmd_retired::text_locked()
             && !super::ex_docmd_retired::curbuf_locked()
         {
@@ -600,8 +587,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_close_tab(force: i32) {
 /// Exarg, tab validity and close callbacks retain Native lifecycle contracts.
 pub unsafe extern "C-unwind" fn reovim_ex_tabclose(e: *mut Exarg) {
     unsafe {
-        if *self::command_window_type() != 0 {
-            *self::command_window_result() = id(16);
+        if reovim_base::editor_globals::cmdwin_type() != 0 {
+            reovim_base::editor_globals::set_cmdwin_result(id(16));
             return;
         }
         if read::<*mut c_void>(*super::ranges::first_tab(), 10).is_null() {
@@ -633,8 +620,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_tabclose(e: *mut Exarg) {
 /// Tab closure can invalidate list entries; restart from fresh globals after each callback.
 pub unsafe extern "C-unwind" fn reovim_ex_tabonly(e: *mut Exarg) {
     unsafe {
-        if *self::command_window_type() != 0 {
-            *self::command_window_result() = id(16);
+        if reovim_base::editor_globals::cmdwin_type() != 0 {
+            reovim_base::editor_globals::set_cmdwin_result(id(16));
             return;
         }
         if read::<*mut c_void>(*super::ranges::first_tab(), 10).is_null() {

@@ -1053,7 +1053,7 @@ pub(super) unsafe fn reovim_winline_margins(
         if w == *globals::cmdwin_win.get().cast_const().cast::<*mut c_void>() {
             super::reovim_draw_col_fill(
                 line,
-                super::ascii_cell(*crate::value::window::host::cmdwin_type() as u8),
+                super::ascii_cell(reovim_base::editor_globals::cmdwin_type() as u8),
                 1,
                 attribute(w, ATTENTION_HIGHLIGHT),
             );

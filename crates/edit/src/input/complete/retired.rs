@@ -968,13 +968,6 @@ pub mod host_retired {
         ]
     }
     #[inline(always)]
-    pub fn command_window_type() -> *const i32 {
-        crate::startup::globals_retired::cmdwin_type
-            .get()
-            .cast_const()
-            .cast::<i32>()
-    }
-    #[inline(always)]
     pub fn complete_key() -> i32 {
         259
     }

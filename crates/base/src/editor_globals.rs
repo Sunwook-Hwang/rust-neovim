@@ -10,6 +10,14 @@ use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 static SUB_NSUBS: AtomicI32 = AtomicI32::new(0);
 static SUB_NLINES: AtomicI32 = AtomicI32::new(0);
 static KEY_STUFFED: AtomicBool = AtomicBool::new(false);
+static DEBUG_TICK: AtomicI32 = AtomicI32::new(0);
+static CMDWIN_TYPE: AtomicI32 = AtomicI32::new(0);
+static CMDWIN_RESULT: AtomicI32 = AtomicI32::new(0);
+static MOUSE_GRID: AtomicI32 = AtomicI32::new(0);
+static MOUSE_ROW: AtomicI32 = AtomicI32::new(0);
+static MOUSE_COL: AtomicI32 = AtomicI32::new(0);
+static MOD_MASK: AtomicI32 = AtomicI32::new(0);
+static EXMODE_ACTIVE: AtomicBool = AtomicBool::new(false);
 
 /// Number of substitutions performed by the last `:substitute` / spell-replace.
 #[inline]
@@ -59,6 +67,102 @@ pub fn set_key_stuffed(value: bool) {
     KEY_STUFFED.store(value, Ordering::Relaxed);
 }
 
+/// Breakpoint generation counter (`debug_tick`).
+#[inline]
+pub fn debug_tick() -> i32 {
+    DEBUG_TICK.load(Ordering::Relaxed)
+}
+
+/// Increment `debug_tick` by 1 (wrapping).
+#[inline]
+pub fn inc_debug_tick() {
+    DEBUG_TICK.fetch_add(1, Ordering::Relaxed);
+}
+
+/// Active command-line window type (`cmdwin_type`, 0 when inactive).
+#[inline]
+pub fn cmdwin_type() -> i32 {
+    CMDWIN_TYPE.load(Ordering::Relaxed)
+}
+
+/// Set active command-line window type (`cmdwin_type`).
+#[inline]
+pub fn set_cmdwin_type(value: i32) {
+    CMDWIN_TYPE.store(value, Ordering::Relaxed);
+}
+
+/// Command-line window exit result (`cmdwin_result`).
+#[inline]
+pub fn cmdwin_result() -> i32 {
+    CMDWIN_RESULT.load(Ordering::Relaxed)
+}
+
+/// Set command-line window exit result (`cmdwin_result`).
+#[inline]
+pub fn set_cmdwin_result(value: i32) {
+    CMDWIN_RESULT.store(value, Ordering::Relaxed);
+}
+
+/// Last mouse event grid id (`mouse_grid`).
+#[inline]
+pub fn mouse_grid() -> i32 {
+    MOUSE_GRID.load(Ordering::Relaxed)
+}
+
+/// Set last mouse event grid id (`mouse_grid`).
+#[inline]
+pub fn set_mouse_grid(value: i32) {
+    MOUSE_GRID.store(value, Ordering::Relaxed);
+}
+
+/// Last mouse event row (`mouse_row`).
+#[inline]
+pub fn mouse_row() -> i32 {
+    MOUSE_ROW.load(Ordering::Relaxed)
+}
+
+/// Set last mouse event row (`mouse_row`).
+#[inline]
+pub fn set_mouse_row(value: i32) {
+    MOUSE_ROW.store(value, Ordering::Relaxed);
+}
+
+/// Last mouse event column (`mouse_col`).
+#[inline]
+pub fn mouse_col() -> i32 {
+    MOUSE_COL.load(Ordering::Relaxed)
+}
+
+/// Set last mouse event column (`mouse_col`).
+#[inline]
+pub fn set_mouse_col(value: i32) {
+    MOUSE_COL.store(value, Ordering::Relaxed);
+}
+
+/// Current key modifier bitmask (`mod_mask`).
+#[inline]
+pub fn mod_mask() -> i32 {
+    MOD_MASK.load(Ordering::Relaxed)
+}
+
+/// Set current key modifier bitmask (`mod_mask`).
+#[inline]
+pub fn set_mod_mask(value: i32) {
+    MOD_MASK.store(value, Ordering::Relaxed);
+}
+
+/// Whether Ex mode is currently active (`exmode_active`).
+#[inline]
+pub fn exmode_active() -> bool {
+    EXMODE_ACTIVE.load(Ordering::Relaxed)
+}
+
+/// Set whether Ex mode is currently active (`exmode_active`).
+#[inline]
+pub fn set_exmode_active(value: bool) {
+    EXMODE_ACTIVE.store(value, Ordering::Relaxed);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -83,5 +187,37 @@ mod tests {
         assert!(key_stuffed());
         set_key_stuffed(false);
         assert!(!key_stuffed());
+    }
+
+    #[test]
+    fn pillar_a2_scalar_globals_roundtrip() {
+        let before = debug_tick();
+        inc_debug_tick();
+        assert_eq!(debug_tick(), before.wrapping_add(1));
+
+        set_cmdwin_type(b':' as i32);
+        assert_eq!(cmdwin_type(), b':' as i32);
+        set_cmdwin_type(0);
+
+        set_cmdwin_result(13);
+        assert_eq!(cmdwin_result(), 13);
+        set_cmdwin_result(0);
+
+        set_mouse_grid(2);
+        set_mouse_row(10);
+        set_mouse_col(25);
+        assert_eq!((mouse_grid(), mouse_row(), mouse_col()), (2, 10, 25));
+        set_mouse_grid(0);
+        set_mouse_row(0);
+        set_mouse_col(0);
+
+        set_mod_mask(0x04);
+        assert_eq!(mod_mask(), 0x04);
+        set_mod_mask(0);
+
+        set_exmode_active(true);
+        assert!(exmode_active());
+        set_exmode_active(false);
+        assert!(!exmode_active());
     }
 }

@@ -99,7 +99,11 @@ unsafe fn win_config_float(window: *mut c_void, config: *mut c_void) {
                 f64::from(load::<i32>(*super::host::current_win(), crate::value::window::WIN_WCOL));
             *field::<i32>(config, super::CONFIG_WINDOW) = load(*super::host::current_win(), crate::value::window::WIN_HANDLE);
         } else if relative == super::RELATIVE_MOUSE {
-            let (mut grid, mut row, mut col) = (*super::MOUSE_GRID, *super::host::mouse_row(), *super::host::mouse_col());
+            let (mut grid, mut row, mut col) = (
+                reovim_base::editor_globals::mouse_grid(),
+                reovim_base::editor_globals::mouse_row(),
+                reovim_base::editor_globals::mouse_col(),
+            );
             let mouse = crate::upcalls_l5_cursor::reovim_upcall_l5c_mouse_find_win_inner(&mut grid, &mut row, &mut col);
             if !mouse.is_null() {
                 *field::<i32>(config, super::CONFIG_RELATIVE) = super::RELATIVE_WINDOW;

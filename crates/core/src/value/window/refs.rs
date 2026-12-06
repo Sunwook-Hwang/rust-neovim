@@ -144,11 +144,6 @@ pub(crate) const PREVIEW_HEIGHT: *const i64 = crate::value::window::eval_retired
     .get()
     .cast_const()
     .cast();
-/// `&mouse_grid`
-pub(crate) const MOUSE_GRID: *const i32 = crate::value::window::eval_retired::mouse_grid
-    .get()
-    .cast_const()
-    .cast();
 /// `(void **)&lastbuf`
 pub(crate) const LAST_BUFFER: *mut *mut c_void =
     crate::value::window::eval_retired::lastbuf.get().cast();

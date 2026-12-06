@@ -62,7 +62,11 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
         let redraw_commandline = crate::startup::globals_retired::redraw_cmdline
             .get()
             .cast::<bool>();
-        let (mut row, mut col, mut grid) = (*mouse_row(), *mouse_col(), *mouse_grid());
+        let (mut row, mut col, mut grid) = (
+            reovim_base::editor_globals::mouse_row(),
+            reovim_base::editor_globals::mouse_col(),
+            reovim_base::editor_globals::mouse_grid(),
+        );
         let keep = flags & 1 != 0;
         *past_bottom = false;
         *past_eol = false;
@@ -74,13 +78,13 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
             (*st).dragged = 0;
         }
         if flags & 4 != 0
-            && (*st).previous_row == *mouse_row()
-            && (*st).previous_col == *mouse_col()
+            && (*st).previous_row == reovim_base::editor_globals::mouse_row()
+            && (*st).previous_col == reovim_base::editor_globals::mouse_col()
         {
             return no_move(flags);
         }
-        (*st).previous_row = *mouse_row();
-        (*st).previous_col = *mouse_col();
+        (*st).previous_row = reovim_base::editor_globals::mouse_row();
+        (*st).previous_col = reovim_base::editor_globals::mouse_col();
         if flags & 8 != 0 {
             return no_move(flags);
         }
@@ -144,9 +148,9 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
             }
         }
         if keep {
-            row = *mouse_row();
-            col = *mouse_col();
-            grid = *mouse_grid();
+            row = reovim_base::editor_globals::mouse_row();
+            col = reovim_base::editor_globals::mouse_col();
+            grid = reovim_base::editor_globals::mouse_grid();
         }
         let old = *crate::value::window::host::current_win();
         let old_cursor = *position(old);
@@ -209,7 +213,7 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
                     crate::value::window::eval_retired::end_visual_mode();
                     crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later(20);
                 }
-                if *crate::value::window::host::cmdwin_type() != 0
+                if reovim_base::editor_globals::cmdwin_type() != 0
                     && wp != *crate::value::window::host::command_win()
                 {
                     (*st).separator_offset = 0;

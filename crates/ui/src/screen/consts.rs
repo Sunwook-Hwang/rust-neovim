@@ -199,11 +199,6 @@ pub(crate) const MESSAGE_DIDOUT: *mut bool =
     crate::startup::globals_retired::msg_didout.get().cast();
 /// `&msg_grid_invalid`
 pub(crate) const MESSAGE_GRID_INVALID: *mut bool = crate::screen::retired::msg_grid_invalid.get();
-/// `&exmode_active`
-pub(crate) const EXMODE: *const bool = crate::startup::globals_retired::exmode_active
-    .get()
-    .cast_const()
-    .cast();
 /// `&resizing_screen`
 pub(crate) const RESIZING_SCREEN: *mut bool = crate::startup::globals_retired::resizing_screen
     .get()

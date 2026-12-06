@@ -241,10 +241,10 @@ pub unsafe fn reovim_do_ecmd(
                 }
                 if buffer != *super::ranges::buffer() {
                     assert!((*native::command_window_buffer()).is_null());
-                    let saved_type = *native::command_window_type();
+                    let saved_type = reovim_base::editor_globals::cmdwin_type();
                     let saved_win = *native::command_window();
                     let saved_old = *native::command_window_old();
-                    *native::command_window_type() = 0;
+                    reovim_base::editor_globals::set_cmdwin_type(0);
                     *native::command_window() = ptr::null_mut();
                     *native::command_window_old() = ptr::null_mut();
                     let name =
@@ -267,7 +267,7 @@ pub unsafe fn reovim_do_ecmd(
                         false,
                         *super::ranges::buffer(),
                     );
-                    *native::command_window_type() = saved_type;
+                    reovim_base::editor_globals::set_cmdwin_type(saved_type);
                     *native::command_window() = saved_win;
                     *native::command_window_old() = saved_old;
                     if !super::ex_cmds_retired::bufref_valid(native::new_autocmd_buffer().cast()) {
@@ -585,7 +585,7 @@ pub unsafe fn reovim_do_ecmd(
                         crate::command::ex_docmd_retired::beginline(id(15));
                     }
                 } else {
-                    if *crate::command::ex_docmd_retired::editing_native::exmode() {
+                    if reovim_base::editor_globals::exmode_active() {
                         (*cursor()).line = lines();
                     }
                     crate::command::ex_docmd_retired::beginline(id(16));

@@ -238,20 +238,15 @@ pub unsafe extern "C" fn reovim_ins_start_select(character: i32) -> bool {
         if !*super::retired::km_startsel() {
             return false;
         }
-        let shifted_navigation = *crate::input::buffer::buffer_hf::modifiers() & 2 != 0
+        let shifted_navigation = reovim_base::editor_globals::mod_mask() & 2 != 0
             && SELECTION_KEYS[..6].contains(&character);
         if !shifted_navigation && !SELECTION_KEYS[6..].contains(&character) {
             return false;
         }
         selection();
         super::super::buffer::reovim_stuffcharReadbuff(15);
-        if *crate::input::buffer::buffer_hf::modifiers() != 0 {
-            let bytes = [
-                128,
-                252,
-                *crate::input::buffer::buffer_hf::modifiers() as u8,
-                0,
-            ];
+        if reovim_base::editor_globals::mod_mask() != 0 {
+            let bytes = [128, 252, reovim_base::editor_globals::mod_mask() as u8, 0];
             super::super::buffer::reovim_stuffReadbuffLen(bytes.as_ptr(), 3);
         }
         super::super::buffer::reovim_stuffcharReadbuff(character);

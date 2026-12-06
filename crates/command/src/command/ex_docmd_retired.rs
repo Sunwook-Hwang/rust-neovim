@@ -1962,22 +1962,8 @@ pub mod dispatch_native {
             .cast::<*mut u8>()
     }
     #[inline]
-    pub(crate) fn exmode() -> *const bool {
-        crate::startup::globals_retired::exmode_active
-            .get()
-            .cast_const()
-            .cast::<bool>()
-    }
-    #[inline]
     pub(crate) fn exmode_plus() -> *mut u8 {
         super::exmode_plus.get().cast()
-    }
-    #[inline]
-    pub(crate) fn command_window() -> *const i32 {
-        crate::startup::globals_retired::cmdwin_type
-            .get()
-            .cast_const()
-            .cast::<i32>()
     }
     #[inline]
     pub(crate) fn global_busy() -> *const i32 {
@@ -2034,12 +2020,6 @@ pub(crate) mod editing_native {
     #[inline]
     pub(crate) fn id(index: usize) -> i32 {
         reovim_editing_ids[index]
-    }
-    #[inline]
-    pub(crate) fn exmode() -> *mut bool {
-        crate::startup::globals_retired::exmode_active
-            .get()
-            .cast::<bool>()
     }
     #[inline]
     pub(crate) fn pressed_return() -> *mut bool {
@@ -2157,13 +2137,6 @@ pub(crate) mod commandline_native {
         crate::startup::globals_retired::msg_didany
             .get()
             .cast::<bool>()
-    }
-    #[inline]
-    pub(crate) fn debug_tick() -> *const i32 {
-        crate::startup::globals_retired::debug_tick
-            .get()
-            .cast_const()
-            .cast::<i32>()
     }
     #[inline]
     pub(crate) fn debug_level() -> *const i32 {

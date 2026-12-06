@@ -37,7 +37,6 @@ pub(crate) use crate::startup::globals_retired::cmdmod;
 use crate::startup::globals_retired::cmdmsg_rl;
 use crate::startup::globals_retired::cmdpreview;
 use crate::startup::globals_retired::cmdwin_level;
-use crate::startup::globals_retired::cmdwin_type;
 pub(crate) use crate::startup::globals_retired::cot_flags;
 use crate::startup::globals_retired::current_sctx;
 use crate::startup::globals_retired::default_gridview;
@@ -51,7 +50,6 @@ use crate::startup::globals_retired::emsg_silent;
 pub(crate) use crate::startup::globals_retired::escape_chars;
 use crate::startup::globals_retired::ex_normal_busy;
 use crate::startup::globals_retired::exec_from_reg;
-use crate::startup::globals_retired::exmode_active;
 use crate::startup::globals_retired::global_busy;
 use crate::startup::globals_retired::got_int;
 use crate::startup::globals_retired::highlight_match;
@@ -60,7 +58,6 @@ use crate::startup::globals_retired::km_startsel;
 pub(crate) use crate::startup::globals_retired::km_stopsel;
 use crate::startup::globals_retired::lines_left;
 use crate::startup::globals_retired::magic_overruled;
-use crate::startup::globals_retired::mod_mask;
 use crate::startup::globals_retired::msg_didany;
 use crate::startup::globals_retired::msg_didout;
 use crate::startup::globals_retired::msg_grid_adj;
@@ -1922,10 +1919,6 @@ pub(super) mod host_fns {
         (cmd_silent.get().cast_const()).cast()
     }
     #[inline(always)]
-    pub fn cmdline_window_type() -> *const i32 {
-        (cmdwin_type.get().cast_const()).cast()
-    }
-    #[inline(always)]
     pub fn cmdline_window_level() -> *const i32 {
         cmdwin_level.get().cast_const().cast()
     }
@@ -1952,10 +1945,6 @@ pub(super) mod host_fns {
     #[inline(always)]
     pub fn key_typed() -> *const bool {
         KeyTyped.get().cast_const().cast()
-    }
-    #[inline(always)]
-    pub fn exmode_active() -> *const bool {
-        (super::exmode_active.get().cast_const()).cast()
     }
     #[inline(always)]
     pub fn message_lines_left() -> *mut i32 {
@@ -2250,10 +2239,6 @@ pub(super) mod host_fns {
     #[inline(always)]
     pub fn cmdline_key_rules() -> *const CommandKeyRule {
         CMDLINE_KEY_RULES.as_ptr()
-    }
-    #[inline(always)]
-    pub fn cmdline_modifier_mask() -> *mut i32 {
-        mod_mask.get().cast()
     }
     #[inline(always)]
     pub fn cmdline_allow_reverse() -> *const i32 {

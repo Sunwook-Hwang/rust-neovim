@@ -566,7 +566,7 @@ pub(super) unsafe fn try_run(fc: *mut Call, fp: *mut Function, args: *const Valu
     unsafe {
         if *super::userfunc::retired::user_host::profiling() == 1
             || *super::userfunc::retired::user_host::verbose() >= 12
-            || *super::userfunc::retired::user_host::debug_tick() != 0
+            || reovim_base::editor_globals::debug_tick() != 0
             || (*fc).breakpoint != 0
         {
             return false;

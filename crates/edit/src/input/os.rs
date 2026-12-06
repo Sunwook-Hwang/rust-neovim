@@ -384,16 +384,16 @@ export!(reovim_handle_mouse_event,(text:*mut *const u8,bytes:*mut u8,size:u32)->
     if kind!=key_bytes[2] || !(os_hf::mouse_ranges().iter().any(|range|code>=range[0] && code<=range[1]) || code==MOUSE_MOVE) {return size;}
     let mut column=0;let mut row=0;let mut advance=0;
     if os_hf::coordinates(*text,&mut column,&mut row,&mut advance)!= -1 && advance!=0 {
-        if column>=0 && row>=0 {column=column.min(*os_hf::columns()-1);row=row.min(*os_hf::rows()-1);*crate::input::buffer::buffer_hf::mouse_grid().cast_mut()=0;*crate::input::buffer::buffer_hf::mouse_row().cast_mut()=row;*crate::input::buffer::buffer_hf::mouse_column().cast_mut()=column;}*text=(*text).add(advance as usize);
+        if column>=0 && row>=0 {column=column.min(*os_hf::columns()-1);row=row.min(*os_hf::rows()-1);reovim_base::editor_globals::set_mouse_grid(0);reovim_base::editor_globals::set_mouse_row(row);reovim_base::editor_globals::set_mouse_col(column);}*text=(*text).add(advance as usize);
     }
-    let mut skip=false;let modifiers=reovim_check_multiclick(code,*crate::input::buffer::buffer_hf::mouse_grid(),*crate::input::buffer::buffer_hf::mouse_row(),*crate::input::buffer::buffer_hf::mouse_column(),&mut skip);if skip {return 0;}
+    let mut skip=false;let modifiers=reovim_check_multiclick(code,reovim_base::editor_globals::mouse_grid(),reovim_base::editor_globals::mouse_row(),reovim_base::editor_globals::mouse_col(),&mut skip);if skip {return 0;}
     if modifiers!=0 {if *bytes.add(1)!=key_bytes[1] {ptr::copy_nonoverlapping(bytes,bytes.add(3),3);*bytes=key_bytes[0];*bytes.add(1)=key_bytes[1];*bytes.add(2)=modifiers;size+=3;} else {*bytes.add(2) |= modifiers;}}size
 });
 export!(reovim_input_enqueue_mouse,(code:i32,modifier:u8,grid:i32,row:i32,column:i32)->(),h,{
     let mut skip=false;let modifier=modifier | reovim_check_multiclick(code,grid,row,column,&mut skip);if skip {return;}
     let key_bytes=os_hf::key_bytes();
     let mut bytes=[0u8;7];let offset=if modifier!=0 {bytes[..3].copy_from_slice(&[key_bytes[0],key_bytes[1],modifier]);3} else {0};bytes[offset..offset+3].copy_from_slice(&[key_bytes[0],key_bytes[2],code as u8]);
-    *crate::input::buffer::buffer_hf::mouse_grid().cast_mut()=grid;*crate::input::buffer::buffer_hf::mouse_row().cast_mut()=row;*crate::input::buffer::buffer_hf::mouse_column().cast_mut()=column;reovim_input_enqueue_raw(bytes.as_ptr(),offset+3);
+    reovim_base::editor_globals::set_mouse_grid(grid);reovim_base::editor_globals::set_mouse_row(row);reovim_base::editor_globals::set_mouse_col(column);reovim_input_enqueue_raw(bytes.as_ptr(),offset+3);
 });
 export!(reovim_inbuf_poll,(milliseconds:i32,events:*mut c_void)->i32,h,{
     if reovim_os_input_ready(events) {return 1;}

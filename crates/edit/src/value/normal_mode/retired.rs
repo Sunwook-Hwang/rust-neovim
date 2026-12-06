@@ -1766,10 +1766,6 @@ pub(crate) mod host_retired {
         (&raw const KEYS).cast()
     }
     #[inline(always)]
-    pub(crate) fn mod_mask() -> *mut i32 {
-        globals::mod_mask.get().cast()
-    }
-    #[inline(always)]
     pub(crate) fn got_int() -> *mut bool {
         globals::got_int.get().cast()
     }
@@ -1780,14 +1776,6 @@ pub(crate) mod host_retired {
     #[inline(always)]
     pub(crate) fn fdo_ids() -> *const i32 {
         (&raw const FDO_IDS).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn cmdwin_type() -> *const i32 {
-        globals::cmdwin_type.get().cast_const().cast()
-    }
-    #[inline(always)]
-    pub(crate) fn cmdwin_result() -> *mut i32 {
-        globals::cmdwin_result.get().cast()
     }
     #[inline(always)]
     pub(crate) fn restart_edit() -> *mut i32 {
@@ -1876,10 +1864,6 @@ pub(crate) mod host_retired {
     #[inline(always)]
     pub(crate) fn did_timestamps() -> *mut bool {
         globals::did_check_timestamps.get().cast()
-    }
-    #[inline(always)]
-    pub(crate) fn exmode() -> *mut bool {
-        globals::exmode_active.get().cast()
     }
     #[inline(always)]
     pub(crate) fn foldopen_flags() -> *const u32 {

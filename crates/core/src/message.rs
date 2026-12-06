@@ -1684,7 +1684,7 @@ unsafe fn display(text: *const u8, mut maximum: i32, highlight: i32, recurse: bo
                     increment_scrolled();
                     *host::wait_return() = true;
                     *host::redraw_command() = true;
-                    if *host::command_row() > 0 && !*host::exmode() {
+                    if *host::command_row() > 0 && !reovim_base::editor_globals::exmode_active() {
                         *host::command_row() -= 1;
                     }
                     if *host::lines_left() > 0 {
@@ -1694,7 +1694,7 @@ unsafe fn display(text: *const u8, mut maximum: i32, highlight: i32, recurse: bo
                         && *host::lines_left() == 0
                         && *host::state() != retired::MODE_HITRETURN
                         && !*host::no_more()
-                        && !*host::exmode()
+                        && !reovim_base::editor_globals::exmode_active()
                     {
                         if more_prompt(0) {
                             cursor = *host::confirm_buttons();
@@ -2343,7 +2343,7 @@ unsafe fn string_truncate(text: *const u8, force: bool) -> *mut u8 {
         if (*host::scroll() == 0
             && !*host::wait_return()
             && crate::options::reovim_shortmess(retired::TRUNCATE_FLAGS[0])
-            && !*host::exmode()
+            && !reovim_base::editor_globals::exmode_active()
             && *host::silent() == 0
             && !*host::ui_ext().add(4))
             || force
@@ -2401,7 +2401,7 @@ unsafe fn may_truncate(force: bool, mut text: *mut u8) -> *mut u8 {
         if room > 0
             && (force
                 || (crate::options::reovim_shortmess(retired::TRUNCATE_FLAGS[1])
-                    && !*host::exmode()))
+                    && !reovim_base::editor_globals::exmode_active()))
             && len as i32 - room > 0
         {
             let size = screen_size(text);
@@ -2609,7 +2609,7 @@ unsafe fn wait_return(redraw: i32) {
             .cast::<i32>()
             != 0
         {
-            if !*host::exmode() {
+            if !reovim_base::editor_globals::exmode_active() {
                 *host::command_row() = *host::message_row();
             }
             return;
@@ -2621,7 +2621,7 @@ unsafe fn wait_return(redraw: i32) {
             code = 13;
             *host::quit_more() = false;
             *host::interrupt() = false;
-        } else if *host::exmode() {
+        } else if reovim_base::editor_globals::exmode_active() {
             puts(c" ".as_ptr().cast(), 0, false);
             code = 13;
             *host::interrupt() = false;
@@ -2740,7 +2740,7 @@ unsafe fn wait_return(redraw: i32) {
         }
         *host::redirect_off() = false;
         if matches!(code, 58 | 63 | 47) {
-            if !*host::exmode() {
+            if !reovim_base::editor_globals::exmode_active() {
                 *host::command_row() = *host::message_row();
             }
             *host::skip_redraw() = true;

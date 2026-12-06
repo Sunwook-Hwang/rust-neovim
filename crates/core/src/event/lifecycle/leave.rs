@@ -108,10 +108,7 @@ pub unsafe extern "C" fn reovim_getout(mut status: i32) -> i32 {
     unsafe {
         super::set_exiting(true);
         time_finish();
-        if *crate::startup::globals_retired::exmode_active
-            .get()
-            .cast::<bool>()
-        {
+        if reovim_base::editor_globals::exmode_active() {
             status = status.wrapping_add(
                 *crate::startup::globals_retired::ex_exitval
                     .get()

@@ -406,9 +406,7 @@ unsafe extern "C" fn reovim_terminal_execute(state: *mut VimState, key: i32) -> 
     unsafe {
         let s = &mut *state.cast::<Mode>();
         let h = retired::mode_host();
-        let mut mask = *crate::startup::globals_retired::mod_mask
-            .get()
-            .cast::<i32>();
+        let mut mask = reovim_base::editor_globals::mod_mask();
         let k = merge_modifiers(key, &raw mut mask);
         if keys::button(k).is_some() {
             return i32::from(!keys::reovim_terminal_send_mouse_event(s.term, key));

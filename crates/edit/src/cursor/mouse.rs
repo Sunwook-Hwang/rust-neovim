@@ -9,18 +9,6 @@ pub(crate) use crate::value::abi_types::BUFFER_CHARTAB;
 use crate::value::mbyte::Position;
 use core::{ffi::c_void, ptr};
 #[inline(always)]
-pub(super) fn mouse_grid() -> *mut i32 {
-    crate::startup::globals_retired::mouse_grid.get().cast()
-}
-#[inline(always)]
-pub(super) fn mouse_row() -> *mut i32 {
-    crate::startup::globals_retired::mouse_row.get().cast()
-}
-#[inline(always)]
-pub(super) fn mouse_col() -> *mut i32 {
-    crate::startup::globals_retired::mouse_col.get().cast()
-}
-#[inline(always)]
 pub(super) fn mouse_model() -> *const *mut u8 {
     crate::startup::globals_retired::p_mousem
         .get()
@@ -490,9 +478,9 @@ unsafe fn horizontal(left: i32) -> bool {
 }
 unsafe fn mouse_position(p: *mut Position) -> i32 {
     unsafe {
-        let mut grid = *mouse_grid();
-        let mut row = *mouse_row();
-        let mut col = *mouse_col();
+        let mut grid = reovim_base::editor_globals::mouse_grid();
+        let mut row = reovim_base::editor_globals::mouse_row();
+        let mut col = reovim_base::editor_globals::mouse_col();
         if row < 0 || col < 0 {
             return 0;
         }
@@ -529,9 +517,10 @@ unsafe fn mouse_position(p: *mut Position) -> i32 {
         {
             let bottom = *crate::value::window::host::rows()
                 - *crate::value::window::host::command_height() as i32;
-            return if *mouse_grid() <= 1
-                && *mouse_row() < bottom
-                && *mouse_row() >= bottom - crate::value::window::reovim_global_stl_height()
+            return if reovim_base::editor_globals::mouse_grid() <= 1
+                && reovim_base::editor_globals::mouse_row() < bottom
+                && reovim_base::editor_globals::mouse_row()
+                    >= bottom - crate::value::window::reovim_global_stl_height()
             {
                 2
             } else {
@@ -564,9 +553,9 @@ unsafe fn mouse_position(p: *mut Position) -> i32 {
 unsafe fn check_grid(col: *mut i32, flags: *mut i32) {
     unsafe {
         let w = *crate::value::window::host::current_win();
-        let mut g = *mouse_grid();
-        let mut r = *mouse_row();
-        let mut c = *mouse_col();
+        let mut g = reovim_base::editor_globals::mouse_grid();
+        let mut r = reovim_base::editor_globals::mouse_row();
+        let mut c = reovim_base::editor_globals::mouse_col();
         if inner(&mut g, &mut r, &mut c) != w
             || reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
                 .read(reovim_state::typed_refs::win::REDRAW_TYPE)
@@ -612,10 +601,10 @@ mouse!(reovim_do_mousescroll_horiz,(left:i32)->bool,{horizontal(left)});
 mouse!(reovim_get_fpos_of_mouse,(p:*mut Position)->i32,{mouse_position(p)});
 mouse!(reovim_mouse_check_grid,(col:*mut i32,flags:*mut i32)->(),{check_grid(col,flags)});
 
-mouse!(reovim_f_getmousepos,(_args:*mut crate::value::Value,ret:*mut crate::value::Value,_data:*mut c_void)->(),{let(mut r,mut c,mut g)=(*mouse_row(),*mouse_col(),*mouse_grid());
+mouse!(reovim_f_getmousepos,(_args:*mut crate::value::Value,ret:*mut crate::value::Value,_data:*mut c_void)->(),{let(mut r,mut c,mut g)=(reovim_base::editor_globals::mouse_row(),reovim_base::editor_globals::mouse_col(),reovim_base::editor_globals::mouse_grid());
  let(mut id,mut wr,mut wc,mut n,mut col,mut add)=(0,0,0,0,0,0);
  crate::value::reovim_tv_dict_alloc_ret(ret);let d=(*ret).data.dict;
- for(key,value)in[(c"screenrow",i64::from(*mouse_row())+1),(c"screencol",i64::from(*mouse_col())+1)]{crate::value::reovim_tv_dict_add_nr(d,key.as_ptr().cast(),key.to_bytes().len(),value);}
+ for(key,value)in[(c"screenrow",i64::from(reovim_base::editor_globals::mouse_row())+1),(c"screencol",i64::from(reovim_base::editor_globals::mouse_col())+1)]{crate::value::reovim_tv_dict_add_nr(d,key.as_ptr().cast(),key.to_bytes().len(),value);}
  let w=inner(&mut g,&mut r,&mut c);
  if !w.is_null(){let height=reovim_state::typed_refs::WindowRef::from_raw_unchecked(w).read(reovim_state::typed_refs::win::HEIGHT)+reovim_state::typed_refs::WindowRef::from_raw_unchecked(w).read(reovim_state::typed_refs::win::HSEP)+reovim_state::typed_refs::WindowRef::from_raw_unchecked(w).read(reovim_state::typed_refs::win::STATUS_HEIGHT);
   if r<height+*field::<i32>(w,crate::value::window::WIN_BORDER_ADJ).add(2){

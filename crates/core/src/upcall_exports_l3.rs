@@ -1209,10 +1209,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_sugcmd_choose_prompt(
                 - (*crate::startup::globals_retired::cmdline_row
                     .get()
                     .cast::<i32>()
-                    - *crate::startup::globals_retired::mouse_row
-                        .get()
-                        .cast_const()
-                        .cast::<i32>());
+                    - reovim_base::editor_globals::mouse_row());
         }
         *crate::message::host::lines_left() = *crate::message::host::rows();
         *crate::message::host::scroll() = msg_scroll_save;

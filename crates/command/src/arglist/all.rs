@@ -368,7 +368,7 @@ unsafe extern "C-unwind" fn reovim_arglist_open_all(count: i32, force: i32, keep
     unsafe {
         let h = super::retired::state_host();
         let locked = *h.locked;
-        if *crate::value::window::host::cmdwin_type() != 0 {
+        if reovim_base::editor_globals::cmdwin_type() != 0 {
             (a.command_error)(true);
             return;
         }

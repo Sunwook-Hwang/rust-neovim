@@ -32,13 +32,6 @@ fn autowrite() -> *const i32 {
         .cast::<i32>()
 }
 #[inline(always)]
-fn exmode() -> *const bool {
-    crate::startup::globals_retired::exmode_active
-        .get()
-        .cast_const()
-        .cast::<bool>()
-}
-#[inline(always)]
 fn cpoptions() -> *const *mut u8 {
     crate::startup::globals_retired::p_cpo
         .get()
@@ -158,7 +151,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_read(e: *mut Exarg) {
                 );
             }
         } else {
-            if empty && *exmode() {
+            if empty && reovim_base::editor_globals::exmode_active() {
                 let lnum = if (*e).line2 == 0 { lines() } else { 1 };
                 if *line(lnum) == 0 && super::ex_docmd_retired::u_savedel(lnum, 1) == 1 {
                     super::ex_docmd_retired::ml_delete(lnum);

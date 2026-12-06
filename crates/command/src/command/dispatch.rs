@@ -123,7 +123,10 @@ pub unsafe extern "C" fn reovim_undo_cmdmod(mods: *mut NativeModifiers) {
 pub unsafe extern "C-unwind" fn reovim_range_without_command(e: *mut Exarg) -> *mut u8 {
     unsafe {
         let mut error = ptr::null_mut();
-        if *(*e).cmd == b'|' || (*native::exmode() && (*e).cmd != native::exmode_plus().add(1)) {
+        if *(*e).cmd == b'|'
+            || (reovim_base::editor_globals::exmode_active()
+                && (*e).cmd != native::exmode_plus().add(1))
+        {
             (*e).cmdidx = id(5);
             (*e).argt = id(6) as u32;
             error = reovim_cmd_invalid_range(e);
@@ -257,7 +260,8 @@ pub unsafe extern "C-unwind" fn reovim_execute_cmd(
                 break 'execute;
             }
             if (*e).cmdidx >= 0 {
-                if *native::command_window() != 0 && (*e).argt & id(18) as u32 == 0 {
+                if reovim_base::editor_globals::cmdwin_type() != 0 && (*e).argt & id(18) as u32 == 0
+                {
                     error = dispatch_error_text(3);
                     break 'execute;
                 }

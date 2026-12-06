@@ -340,10 +340,7 @@ unsafe fn prepare_screen(params: *mut Params) -> bool {
                 .get()
                 .cast_const()
                 .cast::<bool>()
-            && *globals_retired::exmode_active
-                .get()
-                .cast_const()
-                .cast::<bool>()
+            && reovim_base::editor_globals::exmode_active()
         {
             input_start();
         }
@@ -442,11 +439,7 @@ unsafe fn open_buffers(params: *mut Params) {
     unsafe {
         *globals_retired::starting.get().cast::<i32>() = NO_BUFFERS;
         *globals_retired::no_wait_return.get().cast::<i32>() = 0;
-        if !*globals_retired::exmode_active
-            .get()
-            .cast_const()
-            .cast::<bool>()
-        {
+        if !reovim_base::editor_globals::exmode_active() {
             *globals_retired::msg_scroll.get().cast::<i32>() = 0;
         }
         if (*params).edit_type == EDIT_STDIN
@@ -463,11 +456,7 @@ unsafe fn open_buffers(params: *mut Params) {
         windows::create_windows(params);
         host::startup_time_msg(c"opening buffers".as_ptr());
         host::entry_clear_swap_command();
-        if *globals_retired::exmode_active
-            .get()
-            .cast_const()
-            .cast::<bool>()
-        {
+        if reovim_base::editor_globals::exmode_active() {
             host::entry_last_line();
         }
         host::entry_buf_enter();

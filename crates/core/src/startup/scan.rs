@@ -131,11 +131,7 @@ pub(super) unsafe fn command_line_scan(params: *mut StartupParams) {
                     let mut operand = false;
                     match letter {
                         0 => {
-                            if *globals_retired::exmode_active
-                                .get()
-                                .cast_const()
-                                .cast::<bool>()
-                            {
+                            if reovim_base::editor_globals::exmode_active() {
                                 *globals_retired::silent_mode.get().cast::<bool>() = true;
                                 p.no_swap_file = 1;
                             } else {
@@ -201,7 +197,7 @@ pub(super) unsafe fn command_line_scan(params: *mut StartupParams) {
                         b'D' => p.use_debug_break_level = 9999,
                         b'd' => p.diff_mode = 1,
                         b'e' | b'E' => {
-                            *globals_retired::exmode_active.get().cast::<bool>() = true;
+                            reovim_base::editor_globals::set_exmode_active(true);
                             if letter == b'E' {
                                 p.input_istext = true;
                             }
@@ -253,11 +249,7 @@ pub(super) unsafe fn command_line_scan(params: *mut StartupParams) {
                         b'r' | b'L' => {
                             *globals_retired::recoverymode.get().cast::<bool>() = true;
                         }
-                        b's' if *globals_retired::exmode_active
-                            .get()
-                            .cast_const()
-                            .cast::<bool>() =>
-                        {
+                        b's' if reovim_base::editor_globals::exmode_active() => {
                             *globals_retired::silent_mode.get().cast::<bool>() = true;
                             p.no_swap_file = 1;
                             default_shada();

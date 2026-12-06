@@ -52,8 +52,7 @@ unsafe fn normal_enter(cmdwin: bool, noexmode: bool) {
             crate::value::normal_mode::host::current_oap().replace((&raw mut (*s).oa).cast());
         (*s).cmdwin = cmdwin;
         (*s).noexmode = noexmode;
-        (*s).toplevel =
-            (!cmdwin || *crate::value::normal_mode::host::cmdwin_result() == 0) && !noexmode;
+        (*s).toplevel = (!cmdwin || reovim_base::editor_globals::cmdwin_result() == 0) && !noexmode;
         crate::input::state::reovim_state_enter(&raw mut (*s).state);
         *crate::value::normal_mode::host::current_oap() = previous;
     }
@@ -179,7 +178,7 @@ unsafe fn normal_handle_special_visual_command(s: *mut NormalState) -> bool {
         if *crate::value::normal_mode::host::stop_selection_keys()
             && (*crate::value::normal_mode::host::commands().add((*s).idx as usize)).flags & NV_STS
                 != 0
-            && *crate::value::normal_mode::host::mod_mask() & MOD_MASK_SHIFT == 0
+            && reovim_base::editor_globals::mod_mask() & MOD_MASK_SHIFT == 0
         {
             end_visual_mode();
             crate::value::normal_mode::retired::callbacks::redraw_inverted();
@@ -194,7 +193,9 @@ unsafe fn normal_handle_special_visual_command(s: *mut NormalState) -> bool {
                     return true;
                 }
             } else if flags & NV_SSS != 0 {
-                *crate::value::normal_mode::host::mod_mask() &= !MOD_MASK_SHIFT;
+                reovim_base::editor_globals::set_mod_mask(
+                    reovim_base::editor_globals::mod_mask() & !MOD_MASK_SHIFT,
+                );
             }
         }
         false
@@ -254,13 +255,13 @@ unsafe fn normal_check_interrupt(s: *mut NormalState) {
         if *crate::value::normal_mode::host::got_int() {
             if (*s).noexmode
                 && *crate::message::host::global_busy() != 0
-                && !*crate::value::normal_mode::host::exmode()
+                && !reovim_base::editor_globals::exmode_active()
                 && (*s).previous_got_int
             {
-                *crate::value::normal_mode::host::exmode() = true;
+                reovim_base::editor_globals::set_exmode_active(true);
                 *crate::value::normal_mode::host::state() = 1; // MODE_NORMAL
             } else if *crate::message::host::global_busy() == 0
-                || !*crate::value::normal_mode::host::exmode()
+                || !reovim_base::editor_globals::exmode_active()
             {
                 if !*crate::message::host::quit_more() {
                     buffer::reovim_vgetc();
@@ -507,12 +508,12 @@ unsafe fn normal_check(state: *mut VimState) -> i32 {
         {
             crate::ex_eval::lifecycle::reovim_discard_current_exception();
         }
-        if !*crate::value::normal_mode::host::exmode() {
+        if !reovim_base::editor_globals::exmode_active() {
             *crate::message::host::scroll() = 0;
         }
         *crate::message::host::quit_more() = false;
         crate::input::state::reovim_state_no_longer_safe(ptr::null());
-        if *crate::message::host::skip_redraw() || *crate::value::normal_mode::host::exmode() {
+        if *crate::message::host::skip_redraw() || reovim_base::editor_globals::exmode_active() {
             *crate::message::host::skip_redraw() = false;
             crate::upcalls_l6_screen::reovim_upcall_l6s_setcursor();
         } else if *crate::message::host::do_redraw()
@@ -546,14 +547,14 @@ unsafe fn normal_check(state: *mut VimState) -> i32 {
         }
         *crate::value::normal_mode::host::may_garbage_collect() = !(*s).cmdwin && !(*s).noexmode;
         crate::cursor::viewport::reovim_update_curswant();
-        if *crate::value::normal_mode::host::exmode() {
+        if reovim_base::editor_globals::exmode_active() {
             if (*s).noexmode {
                 return 0;
             }
             crate::value::normal_mode::retired::do_exmode();
             return -1;
         }
-        if (*s).cmdwin && *crate::value::normal_mode::host::cmdwin_result() != 0 {
+        if (*s).cmdwin && reovim_base::editor_globals::cmdwin_result() != 0 {
             return 0;
         }
         normal_prepare(s);

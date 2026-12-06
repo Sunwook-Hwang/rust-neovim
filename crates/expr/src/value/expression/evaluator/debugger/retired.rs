@@ -58,10 +58,6 @@ pub(super) fn got_int() -> *mut bool {
 pub(super) fn emsg_off() -> *mut i32 {
     crate::startup::globals_retired::emsg_off.get().cast()
 }
-#[inline]
-pub(super) fn debug_tick() -> *mut i32 {
-    crate::startup::globals_retired::debug_tick.get().cast()
-}
 #[allow(non_snake_case)]
 #[inline]
 pub(super) fn NameBuff() -> *mut [u8; MAXPATHL] {

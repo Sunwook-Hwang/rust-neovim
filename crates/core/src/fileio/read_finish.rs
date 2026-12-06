@@ -181,7 +181,7 @@ impl Reader {
                     crate::value::window::host::win_cursor(),
                 ))
                 .line = i.from
-                    + if *crate::message::host::exmode() {
+                    + if reovim_base::editor_globals::exmode_active() {
                         lines
                     } else {
                         1

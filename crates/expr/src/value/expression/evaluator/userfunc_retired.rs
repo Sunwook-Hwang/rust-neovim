@@ -363,10 +363,6 @@ pub mod user_host {
         c"E454: Function list was modified".as_ptr().cast()
     }
     #[inline(always)]
-    pub fn debug_tick() -> *const i32 {
-        globals_retired::debug_tick.get().cast_const().cast()
-    }
-    #[inline(always)]
     pub(crate) fn profiling() -> *const i32 {
         globals_retired::do_profiling.get().cast_const().cast()
     }

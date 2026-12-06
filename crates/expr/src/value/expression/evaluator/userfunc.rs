@@ -1011,8 +1011,8 @@ pub fn dump_userfunc_stats() {
 function!(get_func_line,reovim_user_get_func_line,(c:i32,cookie:*mut core::ffi::c_void,indent:i32,do_concat:bool)->*mut u8,{
     unsafe {
         let _=(c,indent,do_concat);let fc=cookie.cast::<Call>();let fp=(*fc).function;
-        if (*fc).debug_tick!=*fn_host::debug_tick() {
-            (*fc).breakpoint=retired::reovim_userfunc_find_breakpoint(name(fp),*retired::reovim_userfunc_source_line());(*fc).debug_tick= *fn_host::debug_tick();
+        if (*fc).debug_tick!=reovim_base::editor_globals::debug_tick() {
+            (*fc).breakpoint=retired::reovim_userfunc_find_breakpoint(name(fp),*retired::reovim_userfunc_source_line());(*fc).debug_tick= reovim_base::editor_globals::debug_tick();
         }
         if *fn_host::profiling()==1{crate::profile::reovim_profile_function_line_end(cookie);}
         let mut line=ptr::null_mut();
@@ -1026,7 +1026,7 @@ function!(get_func_line,reovim_user_get_func_line,(c:i32,cookie:*mut core::ffi::
         }
         if (*fc).breakpoint!=0 && (*fc).breakpoint<=*retired::reovim_userfunc_source_line() {
             retired::reovim_userfunc_breakpoint(name(fp),*retired::reovim_userfunc_source_line());
-            (*fc).breakpoint=retired::reovim_userfunc_find_breakpoint(name(fp),*retired::reovim_userfunc_source_line());(*fc).debug_tick= *fn_host::debug_tick();
+            (*fc).breakpoint=retired::reovim_userfunc_find_breakpoint(name(fp),*retired::reovim_userfunc_source_line());(*fc).debug_tick= reovim_base::editor_globals::debug_tick();
         }
         line
     }
@@ -1788,7 +1788,7 @@ function!(call_user_func,reovim_user_call_user_func,(fp:*mut Function,count:i32,
         *r.depth+=1;crate::search::patterns::retired::entry_save_search_patterns();let mut redo=core::mem::MaybeUninit::<SavedRedo>::uninit();let saved_redo=!retired::ins_compl_active();
         if saved_redo{retired::saveRedobuff(redo.as_mut_ptr().cast());}
         (*fp).calls+=1;crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck();let fc=create_funccal(fp,result);
-        (*fc).level= *r.nesting;(*fc).breakpoint=retired::reovim_userfunc_find_breakpoint(name(fp),0);(*fc).debug_tick= *fn_host::debug_tick();
+        (*fc).level= *r.nesting;(*fc).breakpoint=retired::reovim_userfunc_find_breakpoint(name(fp),0);(*fc).debug_tick= reovim_base::editor_globals::debug_tick();
         garray::reovim_ga_init(ptr::addr_of_mut!((*fc).functions),size_of::<*mut Function>() as i32,1);
         let lambda=prefix(name(fp),b"<lambda>");let mut fixed=0;
         reovim_init_var_dict(ptr::addr_of_mut!((*fc).locals),ptr::addr_of_mut!((*fc).local_scope).cast(),2);

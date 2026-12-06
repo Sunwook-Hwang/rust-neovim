@@ -3530,7 +3530,7 @@ export!(reovim_ins_compl_stop,(character:i32,previous_mode:i32,result:bool)->boo
     reovim_ins_compl_free();*host::started()=false;*host::matches()=0;if !host::suppress_menu() {host::clear_command_line();}
     *host::mode().cast_mut()=0;*host::enter_selects()=false;if !(*host::submode()).is_null() {*host::submode()=ptr::null_mut();*host::redraw_mode()=true;}
     *host::autocomplete().cast_mut()=false;*host::nonkeyword().cast_mut()=false;*host::best_count()=0;*host::insertion_end()=0;
-    if character==3 && *host::command_window_type()!=0 {crate::input::state::update_screen();}
+    if character==3 && reovim_base::editor_globals::cmdwin_type()!=0 {crate::input::state::update_screen();}
     if cindent && host::cinkeys(host::complete_key(),b' ' as i32,host::in_indent(0)) {host::cindent();}
     reovim_do_autocmd_completedone(character,previous_mode,word);crate::allocation::xfree(word.cast());result
 });

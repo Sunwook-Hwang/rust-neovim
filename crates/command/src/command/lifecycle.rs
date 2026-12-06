@@ -162,9 +162,12 @@ pub unsafe extern "C-unwind" fn reovim_cmd_before_quit(
 /// Exarg and command-window/text-lock globals follow Native quit-all preconditions.
 pub unsafe extern "C-unwind" fn reovim_cmd_before_quit_all(e: *mut Exarg) -> i32 {
     unsafe {
-        if *super::navigation::command_window_type() != 0 {
-            *super::navigation::command_window_result() =
-                if (*e).forceit != 0 { id(4) } else { id(5) };
+        if reovim_base::editor_globals::cmdwin_type() != 0 {
+            reovim_base::editor_globals::set_cmdwin_result(if (*e).forceit != 0 {
+                id(4)
+            } else {
+                id(5)
+            });
             return 0;
         }
         if crate::command::ex_docmd_retired::text_locked() {

@@ -84,11 +84,7 @@ pub(super) unsafe fn exe_commands(params: *const StartupParams) {
         if *cursor == 0 {
             *cursor = 1;
         }
-        if !*globals_retired::exmode_active
-            .get()
-            .cast_const()
-            .cast::<bool>()
-        {
+        if !reovim_base::editor_globals::exmode_active() {
             *globals_retired::msg_scroll.get().cast::<c_int>() = 0;
         }
         if quickfix {

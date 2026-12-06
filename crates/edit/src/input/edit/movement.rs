@@ -267,7 +267,7 @@ movement!(reovim_ins_down,(start_column:bool), _h, {vertical(start_column,false)
 unsafe fn page(up: bool) {
     unsafe {
         super::ui::reovim_undisplay_dollar();
-        if *crate::input::buffer::buffer_hf::modifiers() & 4 != 0 {
+        if reovim_base::editor_globals::mod_mask() & 4 != 0 {
             if !(*(*crate::startup::globals_retired::first_tabpage
                 .get()
                 .cast_const()

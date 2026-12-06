@@ -311,9 +311,7 @@ pub(crate) unsafe fn reovim_do_source_ext(
         }
         cookie.breakpoint = dbg_find_breakpoint(true, name, 0);
         cookie.filename = name;
-        cookie.tick = *crate::startup::globals_retired::debug_tick
-            .get()
-            .cast::<i32>();
+        cookie.tick = reovim_base::editor_globals::debug_tick();
         cookie.level = *crate::startup::globals_retired::ex_nesting_level
             .get()
             .cast::<i32>();

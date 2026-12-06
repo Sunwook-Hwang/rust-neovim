@@ -73,10 +73,7 @@ unsafe fn edit_stdin_params(parmp: *mut params::StartupParams) -> bool {
                 .cast_const()
                 .cast::<bool>(),
             *globals_retired::stdin_fd.get().cast_const().cast::<c_int>(),
-            *globals_retired::exmode_active
-                .get()
-                .cast_const()
-                .cast::<bool>(),
+            reovim_base::editor_globals::exmode_active(),
             p.input_istext,
             *globals_retired::stdin_isatty
                 .get()

@@ -1528,7 +1528,7 @@ runtime!(reovim_lua_execute_on_key,(h,key:i32,typed:*mut u8)->bool,{
     ON_KEY_LUA_ROUNDTRIPS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     *crate::lua::converter::executor::retired::reovim_lua_key_recursive.get().cast::<bool>() = true;
     let mut buffer = [0u8; 67];
-    let length = retired::special_to_buf(key, *crate::startup::globals_retired::mod_mask.get().cast_const().cast::<i32>(), false, buffer.as_mut_ptr()) as usize;
+    let length = retired::special_to_buf(key, reovim_base::editor_globals::mod_mask(), false, buffer.as_mut_ptr()) as usize;
     retired::vim_unescape_ks(typed);
     let state = ensure_global_lstate();
     // Look `_G.vim` up on every key, as upstream: a plugin may replace `_G.vim`.

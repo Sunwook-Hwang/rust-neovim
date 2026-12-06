@@ -84,13 +84,13 @@ export!(reovim_prompt_curpos_editable,()->bool,h,{let p=&*buffer().add(PROMPT_ST
 export!(reovim_truncate_spaces,(text:*mut u8,length:usize)->(),h,{let mut index=(length as i32).wrapping_sub(1);while index>=0&&matches!(*text.add(index as usize),b' '|b'\t'){if *crate::input::state::state_hf::mode()&0x100!=0{reovim_replace_join(0);}index-=1;}*text.add((index+1)as usize)=0;});
 export!(reovim_redo_literal,(character:i32)->(),h,{if (48..=57).contains(&character){let text=[b'0',b'0'+(character/10) as u8,b'0'+(character%10) as u8,0];super::buffer::reovim_AppendToRedobuff(text.as_ptr());}else{super::buffer::reovim_AppendCharToRedobuff(character);}});
 export!(reovim_get_literal,(no_simplify:bool)->i32,h,{let interrupted=crate::input::state::state_hf::interrupted().cast_mut();if *interrupted{return 3;}*crate::input::buffer::buffer_hf::no_mapping()+=1;let mut cc=0i32;let mut count=0;let mut hex=false;let mut octal=false;let mut unicode=0;let mut nc;
-loop{nc=super::buffer::reovim_plain_vgetc();if !no_simplify{nc=super::buffer::reovim_merge_modifiers(nc,crate::input::buffer::buffer_hf::modifiers().cast_mut());}
-if *crate::input::buffer::buffer_hf::modifiers()&!2!=0{break;}
+loop{nc=super::buffer::reovim_plain_vgetc();if !no_simplify{let mut m=reovim_base::editor_globals::mod_mask();nc=super::buffer::reovim_merge_modifiers(nc,&raw mut m);reovim_base::editor_globals::set_mod_mask(m);}
+if reovim_base::editor_globals::mod_mask()&!2!=0{break;}
 if *crate::input::state::state_hf::mode()&8==0&&(!(0..=255).contains(&nc)||crate::utf8::lead_length(nc as u8)==1){edit_hf::show_command(nc);}
 if matches!(nc,120|88){hex=true;}else if matches!(nc,111|79){octal=true;}else if matches!(nc,117|85){unicode=nc;}else{let digit=if hex||unicode!=0{match nc{48..=57=>nc-48,65..=70=>nc-65+10,97..=102=>nc-97+10,_=>break}}else if octal{if !(48..=55).contains(&nc){break;}nc-48}else{if !(48..=57).contains(&nc){break;}nc-48};cc=cc.wrapping_mul(if hex||unicode!=0{16}else if octal{8}else{10}).wrapping_add(digit);count+=1;}
 if cc>255&&unicode==0{cc=255;}nc=0;if (hex&&count>=2)||(!hex&&unicode!=0&&count>=if unicode==117{4}else{8})||(!hex&&unicode==0&&count>=3){break;}}
 if count==0{cc=if nc==ZERO_KEY{10}else{nc};nc=0;}
-if cc==0{cc=10;}*crate::input::buffer::buffer_hf::no_mapping()-=1;if nc!=0{super::buffer::reovim_vungetc(nc);*crate::input::buffer::buffer_hf::modifiers().cast_mut()=0;}*interrupted=false;cc});
+if cc==0{cc=10;}*crate::input::buffer::buffer_hf::no_mapping()-=1;if nc!=0{super::buffer::reovim_vungetc(nc);reovim_base::editor_globals::set_mod_mask(0);}*interrupted=false;cc});
 
 pub mod arrow;
 

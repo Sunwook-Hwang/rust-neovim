@@ -1091,9 +1091,9 @@ unsafe fn position_at_mouse(minimum_width: i32) {
             *globals_retired::Columns.get().cast_const().cast::<i32>(),
         );
         let (mut grid, mut row, mut col) = (
-            *globals_retired::mouse_grid.get().cast_const().cast::<i32>(),
-            *globals_retired::mouse_row.get().cast_const().cast::<i32>(),
-            *globals_retired::mouse_col.get().cast_const().cast::<i32>(),
+            reovim_base::editor_globals::mouse_grid(),
+            reovim_base::editor_globals::mouse_row(),
+            reovim_base::editor_globals::mouse_col(),
         );
         (*s).window_row_offset = 0;
         (*s).window_col_offset = 0;
@@ -1150,9 +1150,9 @@ unsafe fn select_mouse() {
     unsafe {
         let s = pum_state();
         let (mut grid, mut row, mut col) = (
-            *globals_retired::mouse_grid.get().cast_const().cast::<i32>(),
-            *globals_retired::mouse_row.get().cast_const().cast::<i32>(),
-            *globals_retired::mouse_col.get().cast_const().cast::<i32>(),
+            reovim_base::editor_globals::mouse_grid(),
+            reovim_base::editor_globals::mouse_row(),
+            reovim_base::editor_globals::mouse_col(),
         );
         if grid == 0 {
             crate::cursor::mouse::reovim_mouse_find_win_outer(&mut grid, &mut row, &mut col);
@@ -1852,55 +1852,41 @@ unsafe fn make_popup(
                 .cast::<u8>()
                 .add(crate::value::window::WIN_GRIDVIEW)
                 .cast::<crate::grid::controller::View>();
-            *globals_retired::mouse_row
-                .get()
-                .cast_const()
-                .cast::<i32>()
-                .cast_mut() = (*view).row
-                + reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
-                    .read(reovim_state::typed_refs::win::WROW);
-            *globals_retired::mouse_col
-                .get()
-                .cast_const()
-                .cast::<i32>()
-                .cast_mut() = (*view).col
-                + if reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
-                    .read(reovim_state::typed_refs::win::RIGHTLEFT)
-                    != 0
-                {
-                    reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
-                        .read(reovim_state::typed_refs::win::VIEW_WIDTH)
-                        - reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
+            reovim_base::editor_globals::set_mouse_row(
+                (*view).row
+                    + reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
+                        .read(reovim_state::typed_refs::win::WROW),
+            );
+            reovim_base::editor_globals::set_mouse_col(
+                (*view).col
+                    + if reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
+                        .read(reovim_state::typed_refs::win::RIGHTLEFT)
+                        != 0
+                    {
+                        reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
+                            .read(reovim_state::typed_refs::win::VIEW_WIDTH)
+                            - reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
+                                .read(reovim_state::typed_refs::win::WCOL)
+                            - 1
+                    } else {
+                        reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
                             .read(reovim_state::typed_refs::win::WCOL)
-                        - 1
-                } else {
-                    reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
-                        .read(reovim_state::typed_refs::win::WCOL)
-                };
+                    },
+            );
             if *crate::ui::ui_hf::extensions().add(6) {
-                *globals_retired::mouse_grid
-                    .get()
-                    .cast_const()
-                    .cast::<i32>()
-                    .cast_mut() = (*(*view).target).handle;
+                reovim_base::editor_globals::set_mouse_grid((*(*view).target).handle);
             } else if (*view).target != (*grid_host()).default() {
-                *globals_retired::mouse_grid
-                    .get()
-                    .cast_const()
-                    .cast::<i32>()
-                    .cast_mut() = 0;
-                *globals_retired::mouse_row
-                    .get()
-                    .cast_const()
-                    .cast::<i32>()
-                    .cast_mut() += reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
-                    .read(reovim_state::typed_refs::win::ROW);
-                *globals_retired::mouse_col
-                    .get()
-                    .cast_const()
-                    .cast::<i32>()
-                    .cast_mut() += reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
-                    .read(reovim_state::typed_refs::win::COL);
+                reovim_base::editor_globals::set_mouse_grid(0);
+                reovim_base::editor_globals::set_mouse_row(
+                    reovim_base::editor_globals::mouse_row()
+                        + reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
+                            .read(reovim_state::typed_refs::win::ROW),
+                );
+                reovim_base::editor_globals::set_mouse_col(
+                    reovim_base::editor_globals::mouse_col()
+                        + reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
+                            .read(reovim_state::typed_refs::win::COL),
+                );
             }
         }
         let menu = crate::menu::tree::reovim_menu_find(path);
@@ -1990,7 +1976,7 @@ unsafe fn set_selected(selected: i32, repeat: i32, scratch: *mut c_void) -> bool
                 && repeat <= 1
                 && flags & (PREVIEW_FLAGS[0] | PREVIEW_FLAGS[1]) != 0
                 && !(flags & PREVIEW_FLAGS[0] != 0
-                    && *crate::value::window::host::cmdwin_type() != 0)
+                    && reovim_base::editor_globals::cmdwin_type() != 0)
             {
                 let saved_window = *crate::value::window::host::current_win();
                 let saved_tab = *crate::value::window::host::current_tab();

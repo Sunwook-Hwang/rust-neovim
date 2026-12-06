@@ -737,12 +737,6 @@ pub(crate) mod file_edit_native {
             .cast::<bool>()
     }
     #[inline]
-    pub(crate) fn command_window_type() -> *mut i32 {
-        crate::startup::globals_retired::cmdwin_type
-            .get()
-            .cast::<i32>()
-    }
-    #[inline]
     pub(crate) fn command_window_buffer() -> *const *mut c_void {
         crate::startup::globals_retired::cmdwin_buf
             .get()

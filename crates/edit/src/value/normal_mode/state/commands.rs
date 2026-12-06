@@ -339,10 +339,12 @@ unsafe fn dispatch_command(s: *mut NormalState) -> bool {
                 unshift_special((&raw mut (*s).ca).cast());
                 refresh_index(s);
             } else if flags & NV_SSS != 0
-                && *crate::value::normal_mode::host::mod_mask() & MOD_MASK_SHIFT != 0
+                && reovim_base::editor_globals::mod_mask() & MOD_MASK_SHIFT != 0
             {
                 start_selection();
-                *crate::value::normal_mode::host::mod_mask() &= !MOD_MASK_SHIFT;
+                reovim_base::editor_globals::set_mod_mask(
+                    reovim_base::editor_globals::mod_mask() & !MOD_MASK_SHIFT,
+                );
             }
         }
         let command = &*crate::value::normal_mode::host::commands().add((*s).idx as usize);

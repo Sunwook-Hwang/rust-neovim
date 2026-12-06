@@ -812,7 +812,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                                         .cast::<i32>()) += 1;
                                 }
                                 while (*FLAGS.get()).do_ask {
-                                    if *dispatch_native::exmode() {
+                                    if reovim_base::editor_globals::exmode_active() {
                                         reovim_print_line_body(
                                             line,
                                             (*FLAGS.get()).do_number,

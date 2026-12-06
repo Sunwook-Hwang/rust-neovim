@@ -127,9 +127,7 @@ pub(super) use crate::options::host::{
     keymodel_start as km_startsel,
 };
 pub(super) use crate::value::normal_mode::host::{ins_at_eol, smarttab as p_sta};
-pub(super) use crate::value::window::host::{
-    cmdwin_result, cmdwin_type, command_height as p_ch, start_of_line as p_sol,
-};
+pub(super) use crate::value::window::host::{command_height as p_ch, start_of_line as p_sol};
 
 // C entry points of the retired file.
 macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{

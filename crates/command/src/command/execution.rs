@@ -226,7 +226,7 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
                     break 'command;
                 }
                 if e.cmdidx >= 0 {
-                    if *dispatch_native::command_window() != 0 && e.argt & 0x80000 == 0 {
+                    if reovim_base::editor_globals::cmdwin_type() != 0 && e.argt & 0x80000 == 0 {
                         error = error_text(4);
                         break 'command;
                     }
@@ -256,7 +256,7 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
             if e.skip == 0 && !ni && e.argt & 1 != 0 {
                 if *dispatch_native::global_busy() == 0 && e.line1 > e.line2 {
                     if *dispatch_native::silent() == 0 {
-                        if flags & id(0) != 0 || *dispatch_native::exmode() {
+                        if flags & id(0) != 0 || reovim_base::editor_globals::exmode_active() {
                             error = error_text(7);
                             break 'command;
                         }

@@ -551,13 +551,6 @@ pub(crate) mod rh_hf {
             .cast::<i64>()
     }
     #[inline(always)]
-    pub(crate) fn command_window() -> *const i32 {
-        crate::startup::globals_retired::cmdwin_type
-            .get()
-            .cast_const()
-            .cast::<i32>()
-    }
-    #[inline(always)]
     pub(crate) fn previous_normal_key() -> *mut i32 {
         super::buffer::retired::reovim_reader_previous_normal_key.get()
     }
@@ -567,12 +560,6 @@ pub(crate) mod rh_hf {
             .get()
             .cast_const()
             .cast()
-    }
-    #[inline(always)]
-    pub(crate) fn exmode() -> *mut bool {
-        crate::startup::globals_retired::exmode_active
-            .get()
-            .cast::<bool>()
     }
     #[inline(always)]
     pub(crate) fn lazy_redraw() -> *const i32 {
@@ -860,7 +847,8 @@ pub unsafe extern "C" fn reovim_vgetorpeek(advance: bool) -> i32 {
                             continue;
                         }
                         character = if *crate::input::state::state_hf::mode() & 8 != 0
-                            || (*rh_hf::command_window() > 0 && *rh_hf::previous_normal_key() == 27)
+                            || (reovim_base::editor_globals::cmdwin_type() > 0
+                                && *rh_hf::previous_normal_key() == 27)
                         {
                             3
                         } else {
@@ -871,7 +859,7 @@ pub unsafe extern "C" fn reovim_vgetorpeek(advance: bool) -> i32 {
                             *rh_hf::was_empty() = true;
                         }
                         if *rh_hf::pending_exmode() {
-                            *rh_hf::exmode() = true;
+                            reovim_base::editor_globals::set_exmode_active(true);
                         }
                         (*t).no_abbreviation = 0;
                         break;
@@ -892,7 +880,7 @@ pub unsafe extern "C" fn reovim_vgetorpeek(advance: bool) -> i32 {
                     }
                     let mut show_index = 0;
                     let mut partial = false;
-                    if (*t).length > 0 && advance && !*rh_hf::exmode() {
+                    if (*t).length > 0 && advance && !reovim_base::editor_globals::exmode_active() {
                         if (*crate::input::state::state_hf::mode() & 17 != 0
                             || *crate::input::state::state_hf::mode() == 32)
                             && *crate::input::state::state_hf::mode() != 0x2001

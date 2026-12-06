@@ -93,7 +93,7 @@ pub unsafe extern "C-unwind" fn reovim_parse_modifiers(
                 (*e).cmd = (*e).cmd.add(1);
             }
             if *(*e).cmd == 0
-                && *dispatch_native::exmode()
+                && reovim_base::editor_globals::exmode_active()
                 && reovim_cmd_getline_equal((*e).ea_getline, (*e).cookie, native::ex_getter())
                 && (*cursor()).line < lines()
             {

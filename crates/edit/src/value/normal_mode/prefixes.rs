@@ -216,7 +216,7 @@ pub(super) unsafe fn nv_g_cmd(cap: *mut Command) {
                     22,
                 );
                 if ignored[1..11].contains(&key) || ignored[15..21].contains(&key) {
-                    *crate::value::normal_mode::host::mod_mask() = MOD_MASK_CTRL;
+                    reovim_base::editor_globals::set_mod_mask(MOD_MASK_CTRL);
                     crate::cursor::mouse::click::reovim_do_mouse(
                         oa,
                         key,

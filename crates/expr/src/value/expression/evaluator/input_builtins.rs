@@ -10,7 +10,6 @@ const ROWS: *const i32 = Rows.get().cast_const().cast();
 const LINES_LEFT: *mut i32 = lines_left.get().cast();
 const SCROLL: *mut i32 = msg_scroll.get().cast();
 const COMMAND_ROW: *const i32 = cmdline_row.get().cast_const().cast();
-const MOUSE_ROW: *const i32 = mouse_row.get().cast_const().cast();
 macro_rules! input_builtin{
  ($name:ident,$symbol:ident,($h:ident $(,$arg:ident:$ty:ty)*)->$ret:ty,$body:block)=>{
   unsafe fn $name($($arg:$ty),*)->$ret{$body}
@@ -44,7 +43,7 @@ input_builtin!(f_inputsecret,reovim_f_inputsecret,(h,args:*mut Value,ret:*mut Va
 input_builtin!(f_inputlist,reovim_f_inputlist,(h,args:*mut Value,ret:*mut Value)->(),{
  unsafe{if (*args).kind!=LIST{(crate::value::typval_retired::reovim_value_string_error)(c"E686: Argument of %s must be a List".as_ptr().cast(),c"inputlist()".as_ptr().cast());return;}
   funcs_retired::native::msg_ext_set_kind(c"confirm".as_ptr().cast());funcs_retired::native::msg_start();*ROW=*ROWS-1;*LINES_LEFT= *ROWS;*SCROLL=1;funcs_retired::native::msg_clr_eos();let list=(*args).data.list;let mut item=if list.is_null(){ptr::null_mut()}else{(*list).first};while !item.is_null(){let mut buf=[0u8;65];funcs_retired::native::msg_puts(string(ptr::addr_of!((*item).value),buf.as_mut_ptr()));if !input_builtins_funcs_retired::reovim_evaluator_input_messages() || !(*item).next.is_null(){funcs_retired::native::msg_putchar(10);}item=(*item).next;}
-  let mut mouse=false;let mut selected=funcs_retired::native::prompt_for_input(ptr::null_mut(),0,false,&mut mouse);if mouse{selected=if list.is_null(){0}else{(*list).len}-(*COMMAND_ROW-*MOUSE_ROW);}(*ret).data.number=i64::from(selected);
+  let mut mouse=false;let mut selected=funcs_retired::native::prompt_for_input(ptr::null_mut(),0,false,&mut mouse);if mouse{selected=if list.is_null(){0}else{(*list).len}-(*COMMAND_ROW-reovim_base::editor_globals::mouse_row());}(*ret).data.number=i64::from(selected);
  }
 });
 input_builtin!(f_inputsave,reovim_f_inputsave,(h,args:*mut Value,ret:*mut Value)->(),{

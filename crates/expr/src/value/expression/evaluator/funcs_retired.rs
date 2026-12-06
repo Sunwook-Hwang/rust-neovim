@@ -134,7 +134,6 @@ pub mod native {
     pub(crate) use crate::startup::globals_retired::lastbuf;
     pub(crate) use crate::startup::globals_retired::lines_left;
     pub(crate) use crate::startup::globals_retired::main_loop;
-    pub(crate) use crate::startup::globals_retired::mouse_row;
     pub(crate) use crate::startup::globals_retired::msg_col;
     pub(crate) use crate::startup::globals_retired::msg_row;
     pub(crate) use crate::startup::globals_retired::msg_scroll;

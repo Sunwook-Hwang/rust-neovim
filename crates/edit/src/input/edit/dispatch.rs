@@ -279,8 +279,8 @@ pub unsafe extern "C" fn reovim_insert_handle_key(s: *mut InsertState) -> i32 {
         match key {
             27 | 3 => {
                 if raw != 27 || !super::arrow::reovim_echeck_abbr(283) {
-                    if raw == 3 && *super::retired::cmdwin_type() != 0 {
-                        *super::retired::cmdwin_result() = KEYS[32];
+                    if raw == 3 && reovim_base::editor_globals::cmdwin_type() != 0 {
+                        reovim_base::editor_globals::set_cmdwin_result(KEYS[32]);
                         *crate::input::state::state_hf::interrupted().cast_mut() = false;
                         (*s).no_move = true;
                         return 0;
@@ -329,7 +329,7 @@ pub unsafe extern "C" fn reovim_insert_handle_key(s: *mut InsertState) -> i32 {
                 return 0;
             }
             32 | K_ZERO | 0 | 1 => {
-                if raw == 32 && *crate::input::buffer::buffer_hf::modifiers() != 4 {
+                if raw == 32 && reovim_base::editor_globals::mod_mask() != 4 {
                     normal(s);
                 } else {
                     if super::text::reovim_stuff_inserted(0, 1, i32::from(raw == 1)) == 0
@@ -391,7 +391,7 @@ pub unsafe extern "C" fn reovim_insert_handle_key(s: *mut InsertState) -> i32 {
             }
             23 => {
                 if crate::storage::buffer::reovim_buffer_type(super::buffer().cast(), 4)
-                    && *crate::input::buffer::buffer_hf::modifiers() & 2 == 0
+                    && reovim_base::editor_globals::mod_mask() & 2 == 0
                 {
                     buffer::reovim_stuffcharReadbuff(23);
                     *crate::startup::globals_retired::restart_edit
@@ -466,7 +466,7 @@ pub unsafe extern "C" fn reovim_insert_handle_key(s: *mut InsertState) -> i32 {
             K_HOME | K_KHOME | K_S_HOME | K_C_HOME => super::movement::reovim_ins_home(raw),
             K_END | K_KEND | K_S_END | K_C_END => super::movement::reovim_ins_end(raw),
             K_LEFT => {
-                if *crate::input::buffer::buffer_hf::modifiers() & 6 != 0 {
+                if reovim_base::editor_globals::mod_mask() & 6 != 0 {
                     super::movement::reovim_ins_s_left();
                 } else {
                     super::movement::reovim_ins_left();
@@ -474,7 +474,7 @@ pub unsafe extern "C" fn reovim_insert_handle_key(s: *mut InsertState) -> i32 {
             }
             K_S_LEFT | K_C_LEFT => super::movement::reovim_ins_s_left(),
             K_RIGHT => {
-                if *crate::input::buffer::buffer_hf::modifiers() & 6 != 0 {
+                if reovim_base::editor_globals::mod_mask() & 6 != 0 {
                     super::movement::reovim_ins_s_right();
                 } else {
                     super::movement::reovim_ins_right();
@@ -484,7 +484,7 @@ pub unsafe extern "C" fn reovim_insert_handle_key(s: *mut InsertState) -> i32 {
             K_UP => {
                 if crate::input::complete::host::popup_visible() {
                     super::controller::reovim_insert_do_complete(s);
-                } else if *crate::input::buffer::buffer_hf::modifiers() & 2 != 0 {
+                } else if reovim_base::editor_globals::mod_mask() & 2 != 0 {
                     super::movement::reovim_ins_pageup();
                 } else {
                     super::movement::reovim_ins_up(false);
@@ -500,7 +500,7 @@ pub unsafe extern "C" fn reovim_insert_handle_key(s: *mut InsertState) -> i32 {
             K_DOWN => {
                 if crate::input::complete::host::popup_visible() {
                     super::controller::reovim_insert_do_complete(s);
-                } else if *crate::input::buffer::buffer_hf::modifiers() & 2 != 0 {
+                } else if reovim_base::editor_globals::mod_mask() & 2 != 0 {
                     super::movement::reovim_ins_pagedown();
                 } else {
                     super::movement::reovim_ins_down(false);
@@ -546,10 +546,10 @@ pub unsafe extern "C" fn reovim_insert_handle_key(s: *mut InsertState) -> i32 {
                         c".ll"
                     };
                     quickfix(command.as_ptr().cast_mut().cast());
-                } else if *super::retired::cmdwin_type() != 0 {
-                    *super::retired::cmdwin_result() = 13;
+                } else if reovim_base::editor_globals::cmdwin_type() != 0 {
+                    reovim_base::editor_globals::set_cmdwin_result(13);
                     return 0;
-                } else if *crate::input::buffer::buffer_hf::modifiers() & 2 == 0
+                } else if reovim_base::editor_globals::mod_mask() & 2 == 0
                     && crate::storage::buffer::reovim_buffer_type(super::buffer().cast(), 4)
                 {
                     crate::value::expression::evaluator::prompt::reovim_prompt_submit(
