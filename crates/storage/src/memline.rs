@@ -286,7 +286,7 @@ pub(crate) fn datablock_shift_indices_sub(indices: &mut [u32], delta: u32) {
 /// Finds and clears the first `MARK`-flagged slot in `indices[start_index..]`, returning its index.
 #[inline]
 pub(crate) fn datablock_pop_first_marked(indices: &mut [u32], start_index: usize) -> Option<usize> {
-    for (offset, slot) in indices[start_index..].iter_mut().enumerate() {
+    for (offset, slot) in indices.get_mut(start_index..)?.iter_mut().enumerate() {
         if *slot & MARK != 0 {
             *slot &= MASK;
             return Some(start_index + offset);
@@ -298,8 +298,11 @@ pub(crate) fn datablock_pop_first_marked(indices: &mut [u32], start_index: usize
 /// Clears all `MARK` bits in `indices[start_index..]`, returning whether any slot was marked.
 #[inline]
 pub(crate) fn datablock_clear_marked(indices: &mut [u32], start_index: usize) -> bool {
+    let Some(tail) = indices.get_mut(start_index..) else {
+        return false;
+    };
     let mut cleared = false;
-    for slot in &mut indices[start_index..] {
+    for slot in tail {
         if *slot & MARK != 0 {
             *slot &= MASK;
             cleared = true;
@@ -1215,6 +1218,9 @@ pub unsafe extern "C-unwind" fn reovim_ml_first_marked() -> i32 {
             return 0;
         }
         let mut n = lowest();
+        if n <= 0 {
+            return 0;
+        }
         if let Some(found) = crate::large_file::pop_first_marked(b, n.max(1)) {
             if found > 0 {
                 (*l).flags |= 4;
@@ -1230,7 +1236,8 @@ pub unsafe extern "C-unwind" fn reovim_ml_first_marked() -> i32 {
             let d = (*block).data.cast::<DataBlock>();
             let count = ((*l).high - (*l).low + 1) as usize;
             let idx_slice = core::slice::from_raw_parts_mut(indices(d), count);
-            if let Some(found_idx) = datablock_pop_first_marked(idx_slice, (n - (*l).low) as usize)
+            if let Some(found_idx) =
+                datablock_pop_first_marked(idx_slice, (n - (*l).low).max(0) as usize)
             {
                 let found_line = (*l).low + found_idx as i32;
                 (*l).flags |= 4;
@@ -1253,6 +1260,9 @@ pub unsafe extern "C-unwind" fn reovim_ml_clear_marked() {
             return;
         }
         let mut n = lowest();
+        if n <= 0 {
+            return;
+        }
         if crate::large_file::clear_marked(b) {
             (*l).flags |= 4;
             set_lowest(0);
@@ -1266,7 +1276,7 @@ pub unsafe extern "C-unwind" fn reovim_ml_clear_marked() {
             let d = (*block).data.cast::<DataBlock>();
             let count = ((*l).high - (*l).low + 1) as usize;
             let idx_slice = core::slice::from_raw_parts_mut(indices(d), count);
-            if datablock_clear_marked(idx_slice, (n - (*l).low) as usize) {
+            if datablock_clear_marked(idx_slice, (n - (*l).low).max(0) as usize) {
                 (*l).flags |= 4;
             }
             n = (*l).high + 1;
