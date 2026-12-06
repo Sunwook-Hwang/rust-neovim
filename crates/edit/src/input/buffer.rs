@@ -153,15 +153,8 @@ pub(crate) mod host {
     pub(crate) unsafe fn read_input(bytes: *mut u8, length: i32, wait: i32, change: i32) -> i32 {
         unsafe { super::super::os::reovim_input_get(bytes, length, wait, change, ptr::null_mut()) }
     }
+    pub(crate) use crate::upcalls::reovim_lua_execute_on_key as on_key;
     pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_flush as flush_ui;
-    #[inline]
-    pub(crate) unsafe fn on_key(key: i32, typed: *mut u8) -> bool {
-        unsafe {
-            #[allow(unused_mut)]
-            let mut discard = crate::upcalls::reovim_lua_execute_on_key(key, typed);
-            discard
-        }
-    }
     pub(crate) use crate::value::control::reovim_value_check_optional_dict as check_dictionary_argument;
     #[inline]
     pub(crate) unsafe fn busy(busy: bool) {
