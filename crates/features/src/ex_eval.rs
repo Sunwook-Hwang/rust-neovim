@@ -128,48 +128,56 @@ const MODIFIERS: &[(&[u8], usize, bool)] = &[
 
 /// # Safety
 /// Source is a valid Native NUL-terminated command string.
-pub unsafe extern "C" fn reovim_modifier_len(source: *const u8) -> i32 {
-    unsafe {
-        let mut text = source;
-        if (*source).is_ascii_digit() {
-            text = source.add(1);
-            while (*text).is_ascii_digit() {
-                text = text.add(1);
-            }
-            while matches!(*text, b' ' | b'\t') {
-                text = text.add(1);
-            }
-        }
-        let candidates = match *text {
-            b'a' => 0..1,
-            b'b' => 1..4,
-            b'c' => 4..5,
-            b'f' => 5..6,
-            b'h' => 6..8,
-            b'k' => 8..12,
-            b'l' => 12..14,
-            b'n' => 14..16,
-            b'r' => 16..17,
-            b's' => 17..19,
-            b't' => 19..21,
-            b'u' => 21..22,
-            b'v' => 22..24,
-            _ => return 0,
-        };
-        for &(name, minimum, has_count) in &MODIFIERS[candidates] {
-            let mut matched = 0;
-            while matched < name.len() && *text.add(matched) == name[matched] {
-                matched += 1;
-            }
-            if matched >= minimum
-                && !(*text.add(matched)).is_ascii_alphabetic()
-                && (text == source || has_count)
-            {
-                return matched as i32 + text.offset_from(source) as i32;
-            }
-        }
-        0
+/// Returns the byte length of a leading Ex command modifier (with optional
+/// leading count for count-accepting modifiers), or `0` if `source` does not
+/// start with a valid modifier.
+pub fn modifier_len(source: &[u8]) -> usize {
+    let mut offset = 0usize;
+    if source.first().is_some_and(u8::is_ascii_digit) {
+        offset = source.iter().take_while(|b| b.is_ascii_digit()).count();
+        offset += source[offset..]
+            .iter()
+            .take_while(|b| matches!(b, b' ' | b'\t'))
+            .count();
     }
+    let rest = &source[offset..];
+    let Some(&first) = rest.first() else {
+        return 0;
+    };
+    let candidates = match first {
+        b'a' => 0..1,
+        b'b' => 1..4,
+        b'c' => 4..5,
+        b'f' => 5..6,
+        b'h' => 6..8,
+        b'k' => 8..12,
+        b'l' => 12..14,
+        b'n' => 14..16,
+        b'r' => 16..17,
+        b's' => 17..19,
+        b't' => 19..21,
+        b'u' => 21..22,
+        b'v' => 22..24,
+        _ => return 0,
+    };
+    for &(name, minimum, has_count) in &MODIFIERS[candidates] {
+        let matched = rest
+            .iter()
+            .zip(name.iter())
+            .take_while(|(a, b)| a == b)
+            .count();
+        let followed_by_alpha = rest.get(matched).is_some_and(u8::is_ascii_alphabetic);
+        if matched >= minimum && !followed_by_alpha && (offset == 0 || has_count) {
+            return offset + matched;
+        }
+    }
+    0
+}
+
+pub unsafe extern "C" fn reovim_modifier_len(source: *const u8) -> i32 {
+    // SAFETY: Caller passes a valid NUL-terminated Ex command string.
+    let bytes = unsafe { core::ffi::CStr::from_ptr(source.cast()).to_bytes() };
+    modifier_len(bytes) as i32
 }
 
 pub mod lifecycle;
@@ -185,3 +193,29 @@ pub mod try_commands;
 pub mod retired;
 
 pub use reovim_aborting as aborting;
+
+#[cfg(test)]
+mod modifier_len_tests {
+    use super::modifier_len;
+
+    #[test]
+    fn recognizes_abbreviations_and_rejects_short_or_trailing_alpha() {
+        assert_eq!(modifier_len(b""), 0);
+        assert_eq!(modifier_len(b"echo 1"), 0);
+        assert_eq!(modifier_len(b"sil echo 1"), 3);
+        assert_eq!(modifier_len(b"silent! echo 1"), 6);
+        assert_eq!(modifier_len(b"si echo 1"), 0);
+        assert_eq!(modifier_len(b"silentx echo 1"), 0);
+        assert_eq!(modifier_len(b"vert split"), 4);
+        assert_eq!(modifier_len(b"noautocmd w"), 9);
+        assert_eq!(modifier_len(b"noa w"), 3);
+    }
+
+    #[test]
+    fn enforces_count_prefix_rules() {
+        assert_eq!(modifier_len(b"3tab split"), 4);
+        assert_eq!(modifier_len(b"12 \t verbose echo"), 12);
+        assert_eq!(modifier_len(b"2silent echo"), 0);
+        assert_eq!(modifier_len(b"123"), 0);
+    }
+}

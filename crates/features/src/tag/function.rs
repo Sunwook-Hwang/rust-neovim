@@ -17,37 +17,35 @@ unsafe fn invalid() {
         crate::message::reovim_emsg(c"E987: Invalid return value from tagfunc".as_ptr().cast());
     }
 }
-#[inline]
-unsafe fn key_type(key: *const u8) -> u8 {
-    unsafe {
-        match *key {
-            b'n' if *key.add(1) == b'a'
-                && *key.add(2) == b'm'
-                && *key.add(3) == b'e'
-                && *key.add(4) == 0 =>
-            {
-                1
-            }
-            b'f' if *key.add(1) == b'i'
-                && *key.add(2) == b'l'
-                && *key.add(3) == b'e'
-                && *key.add(4) == b'n'
-                && *key.add(5) == b'a'
-                && *key.add(6) == b'm'
-                && *key.add(7) == b'e'
-                && *key.add(8) == 0 =>
-            {
-                2
-            }
-            b'c' if *key.add(1) == b'm' && *key.add(2) == b'd' && *key.add(3) == 0 => 3,
-            b'k' if *key.add(1) == b'i'
-                && *key.add(2) == b'n'
-                && *key.add(3) == b'd'
-                && *key.add(4) == 0 =>
-            {
-                4
-            }
-            _ => 0,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TagFieldKey {
+    Name,
+    Filename,
+    Cmd,
+    Kind,
+    Extra,
+}
+
+impl TagFieldKey {
+    #[inline]
+    fn from_bytes(key: &[u8]) -> Self {
+        match key {
+            b"name" => Self::Name,
+            b"filename" => Self::Filename,
+            b"cmd" => Self::Cmd,
+            b"kind" => Self::Kind,
+            _ => Self::Extra,
+        }
+    }
+
+    #[inline]
+    fn slot(self) -> Option<usize> {
+        match self {
+            Self::Name => Some(0),
+            Self::Filename => Some(1),
+            Self::Cmd => Some(2),
+            Self::Kind => Some(3),
+            Self::Extra => None,
         }
     }
 }
@@ -180,15 +178,16 @@ pub(crate) unsafe fn reovim_tag_function(
                 if !names_only {
                     size += crate::text::length(string) + 1;
                 }
-                let kind = key_type(key);
-                if kind != 0 {
-                    fields[(kind - 1) as usize] = string;
+                let key_bytes = core::ffi::CStr::from_ptr(key.cast()).to_bytes();
+                let kind = TagFieldKey::from_bytes(key_bytes);
+                if let Some(slot) = kind.slot() {
+                    fields[slot] = string;
                 }
-                if !names_only && (kind == 0 || kind == 4) {
+                if !names_only && matches!(kind, TagFieldKey::Extra | TagFieldKey::Kind) {
                     extra = true;
                 }
-                if !names_only && kind == 0 {
-                    size += crate::text::length(key) + 1;
+                if !names_only && kind == TagFieldKey::Extra {
+                    size += key_bytes.len() + 1;
                 }
                 true
             });
@@ -228,7 +227,8 @@ pub(crate) unsafe fn reovim_tag_function(
                             return true;
                         }
                         let key = value::dict_key(di);
-                        if key_type(key) != 0 {
+                        let key_bytes = core::ffi::CStr::from_ptr(key.cast()).to_bytes();
+                        if TagFieldKey::from_bytes(key_bytes) != TagFieldKey::Extra {
                             return true;
                         }
                         *out = b'\t';
@@ -248,5 +248,26 @@ pub(crate) unsafe fn reovim_tag_function(
         value::clear_value(ret);
         *count = total;
         result
+    }
+}
+
+#[cfg(test)]
+mod tag_field_key_tests {
+    use super::TagFieldKey;
+
+    #[test]
+    fn classifies_known_and_extra_tag_keys() {
+        assert_eq!(TagFieldKey::from_bytes(b"name"), TagFieldKey::Name);
+        assert_eq!(TagFieldKey::Name.slot(), Some(0));
+        assert_eq!(TagFieldKey::from_bytes(b"filename"), TagFieldKey::Filename);
+        assert_eq!(TagFieldKey::Filename.slot(), Some(1));
+        assert_eq!(TagFieldKey::from_bytes(b"cmd"), TagFieldKey::Cmd);
+        assert_eq!(TagFieldKey::Cmd.slot(), Some(2));
+        assert_eq!(TagFieldKey::from_bytes(b"kind"), TagFieldKey::Kind);
+        assert_eq!(TagFieldKey::Kind.slot(), Some(3));
+        assert_eq!(TagFieldKey::from_bytes(b"name2"), TagFieldKey::Extra);
+        assert_eq!(TagFieldKey::from_bytes(b"line"), TagFieldKey::Extra);
+        assert_eq!(TagFieldKey::from_bytes(b""), TagFieldKey::Extra);
+        assert_eq!(TagFieldKey::Extra.slot(), None);
     }
 }
