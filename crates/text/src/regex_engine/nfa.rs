@@ -1496,14 +1496,8 @@ unsafe fn collect_first_bytes(start: *mut State, depth: i32, mask: &mut u128) ->
                             return false;
                         }
                         let high = (*item).val;
-                        if low <= 0 || high >= 128 || low > high {
+                        if !add_ascii_range_to_mask(low, high, mask) {
                             return false;
-                        }
-                        if (low..=high).contains(&i32::from(b'\n')) {
-                            return false;
-                        }
-                        for ch in low..=high {
-                            *mask |= 1u128 << (ch as u32);
                         }
                         any = true;
                     } else if ic > 0 && ic < 128 && ic != i32::from(b'\n') {
@@ -1523,6 +1517,54 @@ unsafe fn collect_first_bytes(start: *mut State, depth: i32, mask: &mut u128) ->
     }
 }
 
+/// Pure Safe Rust helper adding an ASCII range `low..=high` (excluding `\n`) into a 128-bit
+/// first-byte bitmask. Returns `false` if the range is invalid or includes `\n` or non-ASCII.
+#[inline]
+fn add_ascii_range_to_mask(low: i32, high: i32, mask: &mut u128) -> bool {
+    if low <= 0 || high >= 128 || low > high || (low..=high).contains(&i32::from(b'\n')) {
+        return false;
+    }
+    for ch in low..=high {
+        *mask |= 1u128 << (ch as u32);
+    }
+    true
+}
+
+/// Pure Safe Rust size pass for `post2nfa`: counts the exact number of NFA states needed
+/// for a compiled postfix opcode stream (including the terminating match state).
+fn count_nfa_states(postfix: &[i32]) -> i32 {
+    let mut total = 0i32;
+    let mut i = 0usize;
+    while i < postfix.len() {
+        let op = postfix[i];
+        let count = match op {
+            NFA_CONCAT | NFA_RANGE => 0,
+            NFA_OPT_CHARS => {
+                i += 1;
+                postfix.get(i).copied().unwrap_or(0)
+            }
+            NFA_PREV_ATOM_JUST_BEFORE | NFA_PREV_ATOM_JUST_BEFORE_NEG => {
+                i += 1;
+                2
+            }
+            NFA_PREV_ATOM_NO_WIDTH | NFA_PREV_ATOM_NO_WIDTH_NEG => 2,
+            NFA_PREV_ATOM_LIKE_PATTERN => 4,
+            NFA_COMPOSING | NFA_NOPEN => 2,
+            NFA_MOPEN..=NFA_MOPEN9 | NFA_ZOPEN..=NFA_ZOPEN9 => 2,
+            NFA_BACKREF1..=NFA_BACKREF9 | NFA_ZREF1..=NFA_ZREF9 => 2,
+            NFA_LNUM | NFA_LNUM_GT | NFA_LNUM_LT | NFA_VCOL | NFA_VCOL_GT | NFA_VCOL_LT
+            | NFA_COL | NFA_COL_GT | NFA_COL_LT | NFA_MARK | NFA_MARK_GT | NFA_MARK_LT => {
+                i += 1;
+                1
+            }
+            _ => 1,
+        };
+        total += count;
+        i += 1;
+    }
+    total + 1
+}
+
 unsafe fn post2nfa(postfix: *mut i32, end: *mut i32, calculate: i32) -> *mut State {
     unsafe {
         if postfix.is_null() {
@@ -1530,35 +1572,9 @@ unsafe fn post2nfa(postfix: *mut i32, end: *mut i32, calculate: i32) -> *mut Sta
         }
         // The size pass needs no fragment stack or state allocations.
         if calculate != 0 {
-            let mut p = postfix;
-            while p < end {
-                let op = *p;
-                let count = match op {
-                    NFA_CONCAT | NFA_RANGE => 0,
-                    NFA_OPT_CHARS => {
-                        p = p.add(1);
-                        *p
-                    }
-                    NFA_PREV_ATOM_JUST_BEFORE | NFA_PREV_ATOM_JUST_BEFORE_NEG => {
-                        p = p.add(1);
-                        2
-                    }
-                    NFA_PREV_ATOM_NO_WIDTH | NFA_PREV_ATOM_NO_WIDTH_NEG => 2,
-                    NFA_PREV_ATOM_LIKE_PATTERN => 4,
-                    NFA_COMPOSING | NFA_NOPEN => 2,
-                    NFA_MOPEN..=NFA_MOPEN9 | NFA_ZOPEN..=NFA_ZOPEN9 => 2,
-                    NFA_BACKREF1..=NFA_BACKREF9 | NFA_ZREF1..=NFA_ZREF9 => 2,
-                    NFA_LNUM | NFA_LNUM_GT | NFA_LNUM_LT | NFA_VCOL | NFA_VCOL_GT | NFA_VCOL_LT
-                    | NFA_COL | NFA_COL_GT | NFA_COL_LT | NFA_MARK | NFA_MARK_GT | NFA_MARK_LT => {
-                        p = p.add(1);
-                        1
-                    }
-                    _ => 1,
-                };
-                *nstate() += count;
-                p = p.add(1);
-            }
-            *nstate() += 1;
+            let len = end.offset_from(postfix).max(0) as usize;
+            let slice = core::slice::from_raw_parts(postfix, len);
+            *nstate() += count_nfa_states(slice);
             return ptr::null_mut();
         }
         let stack_need = *nstate() as usize + 1;
@@ -2466,5 +2482,33 @@ mod nfa_char_class_tests {
             classify_failure_chance_op(NFA_MATCH),
             FailureChanceAction::Score(0)
         );
+    }
+
+    #[test]
+    fn count_nfa_states_and_ascii_range_mask_match_post2nfa_contract() {
+        assert_eq!(count_nfa_states(&[]), 1);
+        assert_eq!(
+            count_nfa_states(&[i32::from(b'a'), i32::from(b'b'), NFA_CONCAT]),
+            3
+        );
+        assert_eq!(count_nfa_states(&[NFA_OPT_CHARS, 5]), 6);
+        assert_eq!(count_nfa_states(&[NFA_PREV_ATOM_JUST_BEFORE, 12]), 3);
+        assert_eq!(count_nfa_states(&[NFA_PREV_ATOM_LIKE_PATTERN]), 5);
+        assert_eq!(count_nfa_states(&[NFA_LNUM, 42]), 2);
+
+        let mut mask = 0u128;
+        assert!(add_ascii_range_to_mask(
+            i32::from(b'a'),
+            i32::from(b'c'),
+            &mut mask
+        ));
+        assert_eq!(mask, (1u128 << b'a') | (1u128 << b'b') | (1u128 << b'c'));
+        assert!(!add_ascii_range_to_mask(1, 20, &mut mask));
+        assert!(!add_ascii_range_to_mask(0, 5, &mut mask));
+        assert!(!add_ascii_range_to_mask(
+            b'z' as i32,
+            b'a' as i32,
+            &mut mask
+        ));
     }
 }

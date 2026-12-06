@@ -840,7 +840,7 @@ unsafe fn reg_breakcheck() {
     }
 }
 #[inline]
-unsafe fn legacy_composing(c: i32) -> bool {
+fn legacy_composing(c: i32) -> bool {
     // SAFETY: The pinned utf8proc Mn/Me categories begin at U+0300; pure codepoint lookup.
     unsafe { c >= 0x300 && iscomposing(c) }
 }
@@ -864,7 +864,7 @@ pub unsafe fn cluster(p: *const u8) -> usize {
     }
 }
 #[inline]
-unsafe fn arabic_enabled() -> bool {
+fn arabic_enabled() -> bool {
     // SAFETY: `arabic_shape()` and `terminal_bidi()` return process-lifetime option pointers.
     unsafe { *arabic_shape() != 0 && *terminal_bidi() == 0 }
 }
