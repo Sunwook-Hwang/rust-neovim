@@ -27,6 +27,39 @@ const ETYPE_MODELINE: i32 = 4;
 const UV_FS_COPYFILE_FICLONE: i32 = 2;
 const RE_MAGIC: i32 = 1;
 
+/// Pure Safe Rust stable descending insertion sort by `i64` key.
+fn sort_descending_by_key<T>(slice: &mut [T], key_of: impl Fn(&T) -> i64) {
+    for i in 1..slice.len() {
+        let key = key_of(&slice[i]);
+        let mut j = i;
+        while j > 0 && key_of(&slice[j - 1]) < key {
+            slice.swap(j - 1, j);
+            j -= 1;
+        }
+    }
+}
+
+/// Pure Safe Rust classification of Unix FIFO/socket/`/dev/fd/N` paths.
+fn classify_fifo_perm(perm: i32, path_bytes: Option<&[u8]>) -> bool {
+    if perm < 0 {
+        return false;
+    }
+    let ftype = perm & 0o170000;
+    if ftype == 0o010000 || ftype == 0o140000 {
+        return true;
+    }
+    if ftype == 0o020000
+        && let Some(bytes) = path_bytes
+        && let Some(rest) = bytes.strip_prefix(b"/dev/fd/")
+        && !rest.is_empty()
+        && rest.iter().all(u8::is_ascii_digit)
+        && (rest.len() > 1 || !matches!(rest[0], b'0' | b'1' | b'2'))
+    {
+        return true;
+    }
+    false
+}
+
 fn copy_cstr_into(dst: &mut [u8], src: &[u8]) -> usize {
     if dst.is_empty() {
         return 0;
@@ -1332,7 +1365,7 @@ pub mod host_fns {
         }
     }
     #[inline]
-    pub(crate) unsafe fn write_readonly_message(cpoption: bool) -> *mut u8 {
+    pub(crate) fn write_readonly_message(cpoption: bool) -> *mut u8 {
         let s = if cpoption {
             c"is read-only (cannot override: \"W\" in 'cpoptions')"
         } else {
@@ -1341,7 +1374,7 @@ pub mod host_fns {
         s.as_ptr().cast_mut().cast()
     }
     #[inline]
-    pub(crate) unsafe fn write_error_text(kind: i32) -> *const u8 {
+    pub(crate) fn write_error_text(kind: i32) -> *const u8 {
         let s = match kind {
             0 => c"Interrupted",
             1 => c"E667: Fsync failed: %s",
@@ -1388,26 +1421,11 @@ pub mod host_fns {
         }
     }
     #[inline]
-    pub(crate) unsafe fn write_patch_error(kind: i32) {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-        unsafe {
-            match kind {
-                0 => {
-                    crate::message::emsg(
-                        c"E205: Patchmode: can't save original file".as_ptr().cast(),
-                    );
-                }
-                1 => {
-                    crate::message::emsg(
-                        c"E206: Patchmode: can't touch empty original file"
-                            .as_ptr()
-                            .cast(),
-                    );
-                }
-                _ => {
-                    crate::message::emsg(c"E207: Can't delete backup file".as_ptr().cast());
-                }
-            }
+    pub(crate) fn write_patch_error(kind: i32) {
+        match kind {
+            0 => emit_emsg(c"E205: Patchmode: can't save original file"),
+            1 => emit_emsg(c"E206: Patchmode: can't touch empty original file"),
+            _ => emit_emsg(c"E207: Can't delete backup file"),
         }
     }
     #[inline]
@@ -1678,23 +1696,10 @@ pub mod host_fns {
         if count <= 1 || buffers.is_null() {
             return;
         }
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-        unsafe {
-            let slice = core::slice::from_raw_parts_mut(buffers, count);
-            let off = crate::value::window::BUFFER_LAST_USED;
-            // Stable descending insertion sort over the buffer list; avoids monomorphizing
-            // `alloc::slice::sort_by` for this small cold list.
-            for i in 1..slice.len() {
-                let item = slice[i];
-                let key = load::<i64>(item, off);
-                let mut j = i;
-                while j > 0 && load::<i64>(slice[j - 1], off) < key {
-                    slice[j] = slice[j - 1];
-                    j -= 1;
-                }
-                slice[j] = item;
-            }
-        }
+        // SAFETY: Caller provides a valid slice of `count` live `buf_T*` pointers.
+        let slice = unsafe { core::slice::from_raw_parts_mut(buffers, count) };
+        let off = crate::value::window::BUFFER_LAST_USED;
+        sort_descending_by_key(slice, |&item| unsafe { load::<i64>(item, off) });
     }
     pub(crate) use crate::upcalls_l3::reovim_upcall_l3_fuzzy_match_str as completion_fuzzy_match;
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_close_terminal as close_terminal_dialog;
@@ -1724,26 +1729,10 @@ pub mod host_fns {
             buffer: *mut c_void,
             name: *mut u8,
         }
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-        unsafe {
-            let slice = core::slice::from_raw_parts_mut(matches.cast::<Entry>(), count);
-            let off = crate::value::window::BUFFER_LAST_USED;
-            // Stable descending insertion sort over buffer completions.
-            for i in 1..slice.len() {
-                let item = Entry {
-                    buffer: slice[i].buffer,
-                    name: slice[i].name,
-                };
-                let key = load::<i64>(item.buffer, off);
-                let mut j = i;
-                while j > 0 && load::<i64>(slice[j - 1].buffer, off) < key {
-                    slice[j].buffer = slice[j - 1].buffer;
-                    slice[j].name = slice[j - 1].name;
-                    j -= 1;
-                }
-                slice[j] = item;
-            }
-        }
+        // SAFETY: Caller provides a valid slice of `count` `Entry` values with live `buf_T*`.
+        let slice = unsafe { core::slice::from_raw_parts_mut(matches.cast::<Entry>(), count) };
+        let off = crate::value::window::BUFFER_LAST_USED;
+        sort_descending_by_key(slice, |e| unsafe { load::<i64>(e.buffer, off) });
     }
     #[inline]
     pub(crate) unsafe fn copy_file_xattr(name: *mut u8, backup: *mut u8) {
@@ -1804,7 +1793,7 @@ pub mod host_fns {
         }
     }
     #[inline]
-    pub(crate) unsafe fn default_fmark() -> *mut c_void {
+    pub(crate) fn default_fmark() -> *mut c_void {
         static DEFAULT_FMARK: SyncCell<crate::value::abi_types::Mark> =
             SyncCell::new(crate::value::abi_types::Mark {
                 position: crate::value::mbyte::Position {
@@ -1886,27 +1875,15 @@ pub mod host_fns {
     #[inline]
     pub(crate) unsafe fn buffer_is_fifo(name: *mut u8) -> bool {
         #[cfg(unix)]
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+        // SAFETY: Caller provides a valid NUL-terminated path pointer (or null).
         unsafe {
             let perm = crate::filesystem::os_getperm(name);
-            if perm < 0 {
-                return false;
-            }
-            let ftype = perm & 0o170000;
-            if ftype == 0o010000 || ftype == 0o140000 {
-                return true;
-            }
-            if ftype == 0o020000 && !name.is_null() {
-                let bytes = CStr::from_ptr(name.cast()).to_bytes();
-                if let Some(rest) = bytes.strip_prefix(b"/dev/fd/")
-                    && !rest.is_empty()
-                    && rest.iter().all(u8::is_ascii_digit)
-                    && (rest.len() > 1 || !matches!(rest[0], b'0' | b'1' | b'2'))
-                {
-                    return true;
-                }
-            }
-            false
+            let path_bytes = if name.is_null() {
+                None
+            } else {
+                Some(CStr::from_ptr(name.cast()).to_bytes())
+            };
+            classify_fifo_perm(perm, path_bytes)
         }
         #[cfg(not(unix))]
         {
@@ -1929,7 +1906,7 @@ pub mod host_fns {
 
 #[cfg(test)]
 mod tests {
-    use super::copy_cstr_into;
+    use super::{classify_fifo_perm, copy_cstr_into, sort_descending_by_key};
 
     #[test]
     fn copy_cstr_into_truncates_and_nul_terminates_safely() {
@@ -1947,5 +1924,28 @@ mod tests {
         let mut exact = [0xAAu8; 4];
         assert_eq!(copy_cstr_into(&mut exact, b"hi"), 2);
         assert_eq!(&exact[..3], b"hi\0");
+    }
+
+    #[test]
+    fn sort_descending_by_key_is_stable() {
+        let mut items = [("a", 10), ("b", 30), ("c", 20), ("d", 30), ("e", 10)];
+        sort_descending_by_key(&mut items, |&(_, k)| k);
+        assert_eq!(
+            items,
+            [("b", 30), ("d", 30), ("c", 20), ("a", 10), ("e", 10)]
+        );
+    }
+
+    #[test]
+    fn classify_fifo_perm_handles_fifo_socket_and_dev_fd() {
+        assert!(!classify_fifo_perm(-1, None));
+        assert!(classify_fifo_perm(0o010644, None));
+        assert!(classify_fifo_perm(0o140755, None));
+        assert!(!classify_fifo_perm(0o100644, Some(b"/dev/fd/3")));
+        assert!(!classify_fifo_perm(0o020666, Some(b"/dev/fd/0")));
+        assert!(!classify_fifo_perm(0o020666, Some(b"/dev/fd/2")));
+        assert!(classify_fifo_perm(0o020666, Some(b"/dev/fd/3")));
+        assert!(classify_fifo_perm(0o020666, Some(b"/dev/fd/12")));
+        assert!(!classify_fifo_perm(0o020666, Some(b"/dev/null")));
     }
 }

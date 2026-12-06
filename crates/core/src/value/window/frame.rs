@@ -2386,21 +2386,21 @@ export!(reovim_win_goto,win_goto,(window:*mut c_void)->());
 unsafe fn buf_jump_open_win(buffer: *mut c_void) -> *mut c_void {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
-        if load::<*mut c_void>(
-            *super::host::current_win(),
-            crate::value::window::WIN_BUFFER,
-        ) == buffer
+        let Some(target_buf) = reovim_base::typed_refs::BufferRef::from_raw(buffer) else {
+            return ptr::null_mut();
+        };
+        if let Some(cur) =
+            reovim_base::typed_refs::LiveWindow::from_raw(*super::host::current_win())
+            && cur.buffer().map(|b| b.raw()) == Some(target_buf)
         {
-            enter_window(*super::host::current_win(), false);
-            return *super::host::current_win();
+            enter_window(cur.as_ptr(), false);
+            return cur.as_ptr();
         }
-        let mut window = first(*super::host::current_tab());
-        while !window.is_null() {
-            if load::<*mut c_void>(window, crate::value::window::WIN_BUFFER) == buffer {
-                enter_window(window, false);
-                return window;
+        for wp in WindowIter::from_raw(first(*super::host::current_tab())) {
+            if wp.as_live().buffer().map(|b| b.raw()) == Some(target_buf) {
+                enter_window(wp.as_ptr(), false);
+                return wp.as_ptr();
             }
-            window = load(window, crate::value::window::WIN_NEXT);
         }
         ptr::null_mut()
     }
@@ -2413,23 +2413,24 @@ unsafe fn buf_jump_open_tab(buffer: *mut c_void) -> *mut c_void {
         if !current.is_null() {
             return current;
         }
-        let mut tab = *super::host::first_tab();
-        while !tab.is_null() {
-            if tab != *super::host::current_tab() {
-                let mut window = first(tab);
-                while !window.is_null() {
-                    if load::<*mut c_void>(window, crate::value::window::WIN_BUFFER) == buffer {
-                        goto_tabpage_win(tab, window);
-                        return if *super::host::current_win() == window {
-                            window
-                        } else {
-                            ptr::null_mut()
-                        };
-                    }
-                    window = load(window, crate::value::window::WIN_NEXT);
+        let Some(target_buf) = reovim_base::typed_refs::BufferRef::from_raw(buffer) else {
+            return ptr::null_mut();
+        };
+        let cur_tab = TabpageRef::from_raw(*super::host::current_tab());
+        for tab in TabpageIter::from_raw(*super::host::first_tab()) {
+            if Some(tab) == cur_tab {
+                continue;
+            }
+            for wp in WindowIter::from_raw(first(tab.as_ptr())) {
+                if wp.as_live().buffer().map(|b| b.raw()) == Some(target_buf) {
+                    goto_tabpage_win(tab.as_ptr(), wp.as_ptr());
+                    return if *super::host::current_win() == wp.as_ptr() {
+                        wp.as_ptr()
+                    } else {
+                        ptr::null_mut()
+                    };
                 }
             }
-            tab = load(tab, crate::value::window::TAB_NEXT);
         }
         ptr::null_mut()
     }
