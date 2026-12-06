@@ -928,31 +928,14 @@ pub unsafe fn read(spin: *mut c_void, fname: *const u8) -> *mut AffFile {
             }
 
             // Split the line into white-separated items; an info item keeps its inner spaces.
-            let mut itemcnt = 0usize;
-            let mut p = line;
-            loop {
-                while *p != 0 && *p <= b' ' {
-                    p = p.add(1);
-                }
-                if *p == 0 || itemcnt == MAXITEMCNT {
-                    break;
-                }
-                items[itemcnt] = p;
-                itemcnt += 1;
-                if itemcnt == 2 && info_item(items[0]) {
-                    while *p >= b' ' || *p == b'\t' {
-                        p = p.add(1);
-                    }
-                } else {
-                    while *p > b' ' {
-                        p = p.add(1);
-                    }
-                }
-                if *p == 0 {
-                    break;
-                }
-                *p = 0;
-                p = p.add(1);
+            let line_len = strlen(line);
+            let mut offsets = [0usize; MAXITEMCNT];
+            let itemcnt = split_affix_line_in_place(
+                core::slice::from_raw_parts_mut(line, line_len),
+                &mut offsets,
+            );
+            for (dst, &off) in items.iter_mut().zip(offsets.iter()).take(itemcnt) {
+                *dst = line.add(off);
             }
             if itemcnt == 0 {
                 continue;
@@ -1535,6 +1518,47 @@ pub fn find_affix_flags_slash(add: &[u8]) -> Option<usize> {
     add.iter().position(|&b| b == b'/')
 }
 
+/// Split a mutable `.aff` line in place into NUL-terminated whitespace-separated items,
+/// recording each item's starting byte offset in `offsets` and returning the item count.
+/// When the first item is an info key (`is_affix_info_key`), the second item retains
+/// embedded spaces and tabs up to the first control character.
+pub(crate) fn split_affix_line_in_place(
+    line: &mut [u8],
+    offsets: &mut [usize; MAXITEMCNT],
+) -> usize {
+    let mut itemcnt = 0usize;
+    let mut i = 0usize;
+    let mut first_end = 0usize;
+    loop {
+        while i < line.len() && line[i] != 0 && line[i] <= b' ' {
+            i += 1;
+        }
+        if i >= line.len() || line[i] == 0 || itemcnt == MAXITEMCNT {
+            break;
+        }
+        offsets[itemcnt] = i;
+        itemcnt += 1;
+        if itemcnt == 2 && is_affix_info_key(&line[offsets[0]..first_end]) {
+            while i < line.len() && (line[i] >= b' ' || line[i] == b'\t') {
+                i += 1;
+            }
+        } else {
+            while i < line.len() && line[i] > b' ' {
+                i += 1;
+            }
+            if itemcnt == 1 {
+                first_end = i;
+            }
+        }
+        if i >= line.len() || line[i] == 0 {
+            break;
+        }
+        line[i] = 0;
+        i += 1;
+    }
+    itemcnt
+}
+
 #[cfg(test)]
 mod spell_affix_safe_tests {
     use super::{
@@ -1593,5 +1617,20 @@ mod spell_affix_safe_tests {
         assert!(!opt_cstr_bytes_eq(Some(b"a"), None));
         assert!(opt_cstr_bytes_eq(Some(b"cond"), Some(b"cond")));
         assert!(!opt_cstr_bytes_eq(Some(b"a"), Some(b"b")));
+
+        let mut line = *b"SFX A Y 2\n";
+        let mut offs = [0usize; super::MAXITEMCNT];
+        let n = super::split_affix_line_in_place(&mut line, &mut offs);
+        assert_eq!(n, 4);
+        assert_eq!(&line[offs[0]..offs[0] + 4], b"SFX\0");
+        assert_eq!(&line[offs[1]..offs[1] + 2], b"A\0");
+        assert_eq!(&line[offs[2]..offs[2] + 2], b"Y\0");
+        assert_eq!(&line[offs[3]..offs[3] + 2], b"2\0");
+
+        let mut info = *b"AUTHOR  Jane Doe\tJr.\n";
+        let n = super::split_affix_line_in_place(&mut info, &mut offs);
+        assert_eq!(n, 2);
+        assert_eq!(&info[offs[0]..offs[0] + 7], b"AUTHOR\0");
+        assert_eq!(&info[offs[1]..offs[1] + 13], b"Jane Doe\tJr.\0");
     }
 }

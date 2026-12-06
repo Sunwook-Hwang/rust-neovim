@@ -35,7 +35,6 @@ use reovim_base::{
     hashtab::{self, HashTable},
     hashtab_retired::HASH_REMOVED as hash_removed,
     libc_ext::fclose,
-    utf8,
 };
 
 const OK: i32 = 1;
@@ -77,19 +76,50 @@ const M_FLAGS: i32 = 16;
 
 pub use crate::spell_models::{OFF_SI_REGION, OFF_SI_REGION_COUNT, OFF_SI_REGION_NAME};
 
-unsafe fn mb_charlen(mut s: *const u8) -> i32 {
-    unsafe {
-        if s.is_null() {
-            return 0;
-        }
-        let mut count = 0;
-        while *s != 0 {
-            let l = utf8::reovim_utf_ptr2len(s);
-            s = s.add(l.max(1) as usize);
-            count += 1;
-        }
-        count
+/// Count UTF-8 characters in `bytes` (each invalid byte counts as 1, matching `utf_ptr2len`).
+pub(crate) fn utf8_char_count(bytes: &[u8]) -> usize {
+    let mut count = 0usize;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let b = bytes[i];
+        let step = if b < 0x80 {
+            1
+        } else if (0xC2..=0xDF).contains(&b) && i + 1 < bytes.len() && (bytes[i + 1] & 0xC0) == 0x80
+        {
+            2
+        } else if (0xE0..=0xEF).contains(&b)
+            && i + 2 < bytes.len()
+            && (bytes[i + 1] & 0xC0) == 0x80
+            && (bytes[i + 2] & 0xC0) == 0x80
+            && !(b == 0xE0 && bytes[i + 1] < 0xA0)
+            && !(b == 0xED && bytes[i + 1] >= 0xA0)
+        {
+            3
+        } else if (0xF0..=0xF4).contains(&b)
+            && i + 3 < bytes.len()
+            && (bytes[i + 1] & 0xC0) == 0x80
+            && (bytes[i + 2] & 0xC0) == 0x80
+            && (bytes[i + 3] & 0xC0) == 0x80
+            && !(b == 0xF0 && bytes[i + 1] < 0x90)
+            && !(b == 0xF4 && bytes[i + 1] >= 0x90)
+        {
+            4
+        } else {
+            1
+        };
+        i += step;
+        count += 1;
     }
+    count
+}
+
+unsafe fn mb_charlen(s: *const u8) -> i32 {
+    if s.is_null() {
+        return 0;
+    }
+    // SAFETY: Caller guarantees `s` is a valid NUL-terminated string.
+    let bytes = unsafe { core::ffi::CStr::from_ptr(s.cast()).to_bytes() };
+    utf8_char_count(bytes) as i32
 }
 unsafe fn message(kind: i32, fname: *const u8, lnum: i32, text: *const u8, count: i32) {
     use crate::spell_affix::{FormatArg, semsg_fmt, smsg_fmt};
@@ -993,5 +1023,10 @@ mod spell_wordfile_safe_tests {
         let long = make_affix_key(&[b'x'; AH_KEY_LEN + 8]);
         assert_eq!(long[AH_KEY_LEN - 1], 0);
         assert!(long[..AH_KEY_LEN - 1].iter().all(|&b| b == b'x'));
+
+        assert_eq!(super::utf8_char_count(b""), 0);
+        assert_eq!(super::utf8_char_count(b"hello"), 5);
+        assert_eq!(super::utf8_char_count("café🎉".as_bytes()), 5);
+        assert_eq!(super::utf8_char_count(b"\xff\x80a"), 3);
     }
 }

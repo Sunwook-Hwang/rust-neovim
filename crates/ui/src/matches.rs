@@ -143,17 +143,6 @@ unsafe fn length(p: *const u8) -> i32 {
         )
     }
 }
-unsafe fn has_search_flag(mut text: *const u8) -> bool {
-    unsafe {
-        while *text != 0 {
-            if *text == b'c' {
-                return true;
-            }
-            text = text.add(1)
-        }
-        false
-    }
-}
 unsafe fn window_attr(w: *mut c_void, n: i32) -> i32 {
     unsafe {
         let attrs = *field::<*mut i32>(w, 5);
@@ -364,7 +353,9 @@ pub unsafe fn next_search_hl(
             }
             let col = if (*s).line == 0 {
                 0
-            } else if !has_search_flag(*compatibility())
+            } else if !core::ffi::CStr::from_ptr((*compatibility()).cast())
+                .to_bytes()
+                .contains(&b'c')
                 || ((*s).regexp.end[0].line == 0
                     && (*s).regexp.end[0].col <= (*s).regexp.start[0].col)
             {
