@@ -232,33 +232,77 @@ pub unsafe extern "C-unwind" fn reovim_expand_argopt(
         1
     }
 }
+fn utf8_char_len(bytes: &[u8]) -> usize {
+    let Some(&first) = bytes.first() else {
+        return 0;
+    };
+    let expected = match first {
+        0x00..=0x7F => 1,
+        0xC2..=0xDF => 2,
+        0xE0..=0xEF => 3,
+        0xF0..=0xF4 => 4,
+        _ => 1,
+    };
+    if expected > 1
+        && bytes.len() >= expected
+        && bytes[1..expected].iter().all(|&b| (b & 0xC0) == 0x80)
+    {
+        expected
+    } else {
+        1
+    }
+}
+
+fn append_command_into(io_buf: &mut [u8], cmd: &[u8]) {
+    let cap = io_buf.len();
+    if cap == 0 {
+        return;
+    }
+    let mut len = io_buf.iter().position(|&b| b == 0).unwrap_or(cap - 1);
+    if cap > 100 && len > cap - 100 {
+        let mut trunc = cap - 100;
+        while trunc > 0 && (io_buf[trunc] & 0xC0) == 0x80 {
+            trunc -= 1;
+        }
+        if trunc + 4 <= cap {
+            io_buf[trunc..trunc + 3].copy_from_slice(b"...");
+            io_buf[trunc + 3] = 0;
+            len = trunc + 3;
+        }
+    }
+    for &b in b": " {
+        if len + 1 < cap {
+            io_buf[len] = b;
+            len += 1;
+        }
+    }
+    let mut src = 0usize;
+    while src < cmd.len() && len + 5 < cap {
+        if cmd[src] == 0xc2 && src + 1 < cmd.len() && cmd[src + 1] == 0xa0 {
+            io_buf[len..len + 4].copy_from_slice(b"<a0>");
+            len += 4;
+            src += 2;
+        } else {
+            let char_len = utf8_char_len(&cmd[src..]);
+            if len + char_len + 1 >= cap {
+                break;
+            }
+            io_buf[len..len + char_len].copy_from_slice(&cmd[src..src + char_len]);
+            len += char_len;
+            src += char_len;
+        }
+    }
+    io_buf[len] = 0;
+}
+
 /// # Safety
 /// Shared message buffer has Native IOSIZE capacity; character helpers preserve grapheme boundaries.
 pub unsafe extern "C" fn reovim_append_command(cmd: *const u8) {
+    // SAFETY: `native::io()` has `native::IO_SIZE` writable bytes and `cmd` is NUL-terminated.
     unsafe {
-        let len = string_len(native::io());
-        let mut src = cmd;
-        if len > native::IO_SIZE - 100 {
-            let mut dst = native::io().add(native::IO_SIZE - 100);
-            dst = dst.sub(super::ex_docmd_retired::utf_head_off(native::io(), dst) as usize);
-            ptr::copy_nonoverlapping(c"...".as_ptr().cast::<u8>(), dst, 4);
-        }
-        crate::text::reovim_text_strlcat(native::io(), c": ".as_ptr().cast(), native::IO_SIZE);
-        let mut dst = native::io().add(string_len(native::io()));
-        while *src != 0 && dst.offset_from(native::io()) as usize + 5 < native::IO_SIZE {
-            if *src == 0xc2 && *src.add(1) == 0xa0 {
-                src = src.add(2);
-                ptr::copy_nonoverlapping(c"<a0>".as_ptr().cast::<u8>(), dst, 5);
-                dst = dst.add(4);
-            } else if dst.offset_from(native::io()) as usize + utfc_ptr2len(src) as usize + 1
-                >= native::IO_SIZE
-            {
-                break;
-            } else {
-                super::ex_docmd_retired::mb_copy_char(&mut src, &mut dst);
-            }
-        }
-        *dst = 0;
+        let io_buf = core::slice::from_raw_parts_mut(native::io(), native::IO_SIZE);
+        let cmd_bytes = core::ffi::CStr::from_ptr(cmd.cast()).to_bytes();
+        append_command_into(io_buf, cmd_bytes);
     }
 }
 /// # Safety
@@ -1065,5 +1109,20 @@ mod tests {
         assert_eq!(argopt_value_getter_index(b"e ++bad"), Some(2));
         assert_eq!(argopt_value_getter_index(b"e ++bin"), None);
         assert_eq!(argopt_value_getter_index(b""), None);
+    }
+
+    #[test]
+    fn append_command_into_formats_nbsp_utf8_and_truncation() {
+        let mut buf = [0u8; 64];
+        buf[..4].copy_from_slice(b"E492");
+        append_command_into(&mut buf, b"foo\xc2\xa0bar");
+        let end = buf.iter().position(|&b| b == 0).unwrap();
+        assert_eq!(&buf[..end], b"E492: foo<a0>bar");
+
+        let mut long_buf = [0u8; 120];
+        long_buf[..25].fill(b'x');
+        append_command_into(&mut long_buf, b"cmd");
+        let end = long_buf.iter().position(|&b| b == 0).unwrap();
+        assert_eq!(&long_buf[..end], b"xxxxxxxxxxxxxxxxxxxx...: cmd");
     }
 }

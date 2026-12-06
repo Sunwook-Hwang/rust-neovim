@@ -1490,6 +1490,97 @@ fn compute_highlight_cmd_context(arg: &[u8]) -> HighlightCmdContext {
     ctx
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum HighlightArgToken<'a> {
+    NoneKey,
+    KeyValue {
+        key: [u8; 64],
+        key_len: usize,
+        value: &'a [u8],
+        key_start: usize,
+    },
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum HighlightArgError {
+    LeadingEquals { key_start: usize },
+    TooLong,
+    MissingEquals { key_start: usize },
+    MissingClosingQuote { key_start: usize },
+    EmptyArgument { key_start: usize },
+}
+
+fn skip_ascii_ws(bytes: &[u8], mut pos: usize) -> usize {
+    while pos < bytes.len() && matches!(bytes[pos], b' ' | b'\t') {
+        pos += 1;
+    }
+    pos
+}
+
+fn next_highlight_arg(
+    bytes: &[u8],
+    pos: usize,
+) -> Option<Result<(HighlightArgToken<'_>, usize), HighlightArgError>> {
+    if pos >= bytes.len() || ends_command(bytes[pos]) {
+        return None;
+    }
+    let key_start = pos;
+    if bytes[pos] == b'=' {
+        return Some(Err(HighlightArgError::LeadingEquals { key_start }));
+    }
+    let mut cursor = pos;
+    while cursor < bytes.len() && !matches!(bytes[cursor], b' ' | b'\t' | b'=') {
+        cursor += 1;
+    }
+    let key_len = cursor - key_start;
+    if key_len > 63 {
+        return Some(Err(HighlightArgError::TooLong));
+    }
+    let mut key = [0u8; 64];
+    for (dst, &src) in key[..key_len].iter_mut().zip(&bytes[key_start..cursor]) {
+        *dst = src.to_ascii_uppercase();
+    }
+    cursor = skip_ascii_ws(bytes, cursor);
+    if &key[..key_len] == b"NONE" {
+        return Some(Ok((HighlightArgToken::NoneKey, cursor)));
+    }
+    if cursor >= bytes.len() || bytes[cursor] != b'=' {
+        return Some(Err(HighlightArgError::MissingEquals { key_start }));
+    }
+    cursor = skip_ascii_ws(bytes, cursor + 1);
+    let (value, after_arg) = if cursor < bytes.len() && bytes[cursor] == b'\'' {
+        let arg_start = cursor + 1;
+        let Some(rel_end) = bytes[arg_start..].iter().position(|&b| b == b'\'') else {
+            return Some(Err(HighlightArgError::MissingClosingQuote { key_start }));
+        };
+        let end = arg_start + rel_end;
+        (&bytes[arg_start..end], end + 1)
+    } else {
+        let arg_start = cursor;
+        let mut end = arg_start;
+        while end < bytes.len() && !matches!(bytes[end], b' ' | b'\t') {
+            end += 1;
+        }
+        (&bytes[arg_start..end], end)
+    };
+    if value.is_empty() {
+        return Some(Err(HighlightArgError::EmptyArgument { key_start }));
+    }
+    if value.len() > 511 {
+        return Some(Err(HighlightArgError::TooLong));
+    }
+    let next_pos = skip_ascii_ws(bytes, after_arg);
+    Some(Ok((
+        HighlightArgToken::KeyValue {
+            key,
+            key_len,
+            value,
+            key_start,
+        },
+        next_pos,
+    )))
+}
+
 unsafe fn skip_white(mut p: *const u8) -> *const u8 {
     // SAFETY: Caller passes a valid NUL-terminated string pointer.
     unsafe {
@@ -2095,79 +2186,62 @@ pub unsafe extern "C-unwind" fn highlight_command(mut line: *const u8, force: bo
         }
         let mut did_change = false;
         let mut error = false;
-        let mut key = [0u8; 64];
         let mut argument = [0u8; 512];
         if !clear {
-            while !ends_command(*rest) {
-                let key_start = rest;
-                if *rest == b'=' {
-                    command_error(4, key_start);
-                    error = true;
-                    break;
-                }
-                while *rest != 0 && !matches!(*rest, b' ' | b'\t' | b'=') {
-                    rest = rest.add(1);
-                }
-                let key_length = rest.offset_from(key_start) as usize;
-                if key_length > 63 {
-                    command_error(5, ptr::null());
-                    error = true;
-                    break;
-                }
-                for (i, byte) in key[..key_length].iter_mut().enumerate() {
-                    *byte = (*key_start.add(i)).to_ascii_uppercase();
-                }
-                key[key_length] = 0;
-                rest = skip_white(rest);
-                let key_bytes = &key[..key_length];
-                if key_bytes == b"NONE" {
-                    let g = group(index);
-                    if !init || (*g).set == 0 {
-                        if !init {
-                            (*g).set |= 6;
-                        }
-                        reovim_highlight_clear(index);
-                    }
-                    continue;
-                }
-                if *rest != b'=' {
-                    command_error(6, key_start);
-                    error = true;
-                    break;
-                }
-                rest = skip_white(rest.add(1));
-                let argument_start;
-                if *rest == b'\'' {
-                    argument_start = rest.add(1);
-                    rest = argument_start;
-                    while *rest != 0 && *rest != b'\'' {
-                        rest = rest.add(1);
-                    }
-                    if *rest == 0 {
-                        command_error(7, key_start);
+            let rest_bytes = core::ffi::CStr::from_ptr(rest.cast()).to_bytes();
+            let mut pos = 0usize;
+            while let Some(parsed) = next_highlight_arg(rest_bytes, pos) {
+                let (token, next_pos) = match parsed {
+                    Ok(ok) => ok,
+                    Err(HighlightArgError::LeadingEquals { key_start }) => {
+                        command_error(4, rest.add(key_start));
                         error = true;
                         break;
                     }
-                } else {
-                    argument_start = rest;
-                    rest = skip_to_white(rest);
-                }
-                if rest == argument_start {
-                    command_error(8, key_start);
-                    error = true;
-                    break;
-                }
-                let argument_length = rest.offset_from(argument_start) as usize;
-                if argument_length > 511 {
-                    command_error(5, ptr::null());
-                    error = true;
-                    break;
-                }
-                ptr::copy_nonoverlapping(argument_start, argument.as_mut_ptr(), argument_length);
+                    Err(HighlightArgError::TooLong) => {
+                        command_error(5, ptr::null());
+                        error = true;
+                        break;
+                    }
+                    Err(HighlightArgError::MissingEquals { key_start }) => {
+                        command_error(6, rest.add(key_start));
+                        error = true;
+                        break;
+                    }
+                    Err(HighlightArgError::MissingClosingQuote { key_start }) => {
+                        command_error(7, rest.add(key_start));
+                        error = true;
+                        break;
+                    }
+                    Err(HighlightArgError::EmptyArgument { key_start }) => {
+                        command_error(8, rest.add(key_start));
+                        error = true;
+                        break;
+                    }
+                };
+                pos = next_pos;
+                let (key, key_length, value, key_start) = match token {
+                    HighlightArgToken::NoneKey => {
+                        let g = group(index);
+                        if !init || (*g).set == 0 {
+                            if !init {
+                                (*g).set |= 6;
+                            }
+                            reovim_highlight_clear(index);
+                        }
+                        continue;
+                    }
+                    HighlightArgToken::KeyValue {
+                        key,
+                        key_len,
+                        value,
+                        key_start,
+                    } => (key, key_len, value, rest.add(key_start)),
+                };
+                let key_bytes = &key[..key_length];
+                let argument_length = value.len();
+                argument[..argument_length].copy_from_slice(value);
                 argument[argument_length] = 0;
-                if *rest == b'\'' {
-                    rest = rest.add(1);
-                }
                 let arg = argument.as_ptr();
                 match key_bytes {
                     b"TERM" | b"CTERM" | b"GUI" => {
@@ -2318,7 +2392,6 @@ pub unsafe extern "C-unwind" fn highlight_command(mut line: *const u8, force: bo
                 if !init || (*g).set & 8 == 0 {
                     (*g).link = 0;
                 }
-                rest = skip_white(rest);
             }
         }
         let mut changed_highlight = false;
@@ -2687,6 +2760,80 @@ mod tests {
         assert_eq!(
             classify_highlight_completion_entry(7, 3, false, false, 1, 1, 1),
             HighlightCompletionEntry::End
+        );
+    }
+
+    #[test]
+    fn next_highlight_arg_parses_keys_quoted_values_none_and_errors() {
+        let input = b"guifg=#ff0000 font='JetBrains Mono' NONE gui = bold";
+        let (t1, p1) = next_highlight_arg(input, 0).unwrap().unwrap();
+        match t1 {
+            HighlightArgToken::KeyValue {
+                key,
+                key_len,
+                value,
+                key_start,
+            } => {
+                assert_eq!(&key[..key_len], b"GUIFG");
+                assert_eq!(value, b"#ff0000");
+                assert_eq!(key_start, 0);
+            }
+            _ => panic!("expected KeyValue"),
+        }
+        let (t2, p2) = next_highlight_arg(input, p1).unwrap().unwrap();
+        match t2 {
+            HighlightArgToken::KeyValue {
+                key,
+                key_len,
+                value,
+                ..
+            } => {
+                assert_eq!(&key[..key_len], b"FONT");
+                assert_eq!(value, b"JetBrains Mono");
+            }
+            _ => panic!("expected KeyValue"),
+        }
+        let (t3, p3) = next_highlight_arg(input, p2).unwrap().unwrap();
+        assert_eq!(t3, HighlightArgToken::NoneKey);
+        let (t4, p4) = next_highlight_arg(input, p3).unwrap().unwrap();
+        match t4 {
+            HighlightArgToken::KeyValue {
+                key,
+                key_len,
+                value,
+                ..
+            } => {
+                assert_eq!(&key[..key_len], b"GUI");
+                assert_eq!(value, b"bold");
+            }
+            _ => panic!("expected KeyValue"),
+        }
+        assert!(next_highlight_arg(input, p4).is_none());
+
+        assert_eq!(
+            next_highlight_arg(b"=foo", 0),
+            Some(Err(HighlightArgError::LeadingEquals { key_start: 0 }))
+        );
+        assert_eq!(
+            next_highlight_arg(b"guifg", 0),
+            Some(Err(HighlightArgError::MissingEquals { key_start: 0 }))
+        );
+        assert_eq!(
+            next_highlight_arg(b"font='unterminated", 0),
+            Some(Err(HighlightArgError::MissingClosingQuote { key_start: 0 }))
+        );
+        assert_eq!(
+            next_highlight_arg(b"guifg=", 0),
+            Some(Err(HighlightArgError::EmptyArgument { key_start: 0 }))
+        );
+        assert_eq!(
+            next_highlight_arg(b"guifg=''", 0),
+            Some(Err(HighlightArgError::EmptyArgument { key_start: 0 }))
+        );
+        let long_key = [b'a'; 64];
+        assert_eq!(
+            next_highlight_arg(&long_key, 0),
+            Some(Err(HighlightArgError::TooLong))
         );
     }
 }

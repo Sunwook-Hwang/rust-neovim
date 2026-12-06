@@ -834,40 +834,21 @@ pub unsafe extern "C-unwind" fn reovim_helptags_one(
                     }
                     example = false;
                 }
-                let mut start = find_byte(io(), b'*');
-                while !start.is_null() {
-                    let mut end = start.add(1);
-                    while *end != 0 && *end != b'*' {
-                        end = end.add(1);
-                    }
-                    if *end == 0 {
-                        end = ptr::null_mut();
-                    }
-                    if !end.is_null() && end > start.add(1) {
-                        let mut p = start.add(1);
-                        while p < end {
-                            if matches!(*p, b' ' | b'\t' | b'|') {
-                                break;
-                            }
-                            p = p.add(1);
-                        }
-                        if p == end
-                            && (start == io() || white(*start.sub(1)))
-                            && matches!(*p.add(1), b' ' | b'\t' | b'\n' | b'\r' | 0)
-                        {
-                            *end = 0;
-                            start = start.add(1);
-                            let bytes = end.offset_from(start) as usize + string_len(filename) + 2;
-                            let s = reovim_xmalloc(bytes).cast::<u8>();
-                            append_tag(&mut ga, s);
-                            concatenate(s, &[start, c"\t".as_ptr().cast(), filename]);
-                            end = find_byte(end.add(1), b'*');
-                        }
-                    }
-                    start = end;
-                }
                 let line_bytes = core::slice::from_raw_parts(io(), string_len(io()));
-                if help_line_starts_example(line_bytes) {
+                let filename_bytes = core::ffi::CStr::from_ptr(filename.cast()).to_bytes();
+                let (tags_found, effective_len) = extract_help_tags(line_bytes);
+                for tag in tags_found {
+                    let total = tag.len() + 1 + filename_bytes.len() + 1;
+                    let s = reovim_xmalloc(total).cast::<u8>();
+                    append_tag(&mut ga, s);
+                    let dst = core::slice::from_raw_parts_mut(s, total);
+                    dst[..tag.len()].copy_from_slice(tag);
+                    dst[tag.len()] = b'\t';
+                    dst[tag.len() + 1..tag.len() + 1 + filename_bytes.len()]
+                        .copy_from_slice(filename_bytes);
+                    dst[total - 1] = 0;
+                }
+                if help_line_starts_example(&line_bytes[..effective_len]) {
                     example = true;
                 }
                 retired::line_breakcheck();
@@ -878,24 +859,16 @@ pub unsafe extern "C-unwind" fn reovim_helptags_one(
         if !*interrupted() && !ga.data.is_null() {
             crate::text::reovim_sort_strings(ga.data.cast(), ga.len);
             for i in 1..ga.len {
-                let mut a = *ga.data.cast::<*mut u8>().add(i as usize - 1);
-                let mut b = *ga.data.cast::<*mut u8>().add(i as usize);
-                while *a == *b {
-                    if *b == b'\t' {
-                        *b = 0;
-                        format_duplicate(
-                            name(),
-                            PATH_SIZE,
-                            *ga.data.cast::<*mut u8>().add(i as usize),
-                            dir,
-                            b.add(1),
-                        );
-                        help_error(9, name(), ptr::null());
-                        *b = b'\t';
-                        break;
-                    }
-                    a = a.add(1);
-                    b = b.add(1);
+                let prev_ptr = *ga.data.cast::<*mut u8>().add(i as usize - 1);
+                let curr_ptr = *ga.data.cast::<*mut u8>().add(i as usize);
+                let prev = core::ffi::CStr::from_ptr(prev_ptr.cast()).to_bytes();
+                let curr = core::ffi::CStr::from_ptr(curr_ptr.cast()).to_bytes();
+                if let Some(tab) = duplicate_help_tag_tab_offset(prev, curr) {
+                    let tab_ptr = curr_ptr.add(tab);
+                    *tab_ptr = 0;
+                    format_duplicate(name(), PATH_SIZE, curr_ptr, dir, tab_ptr.add(1));
+                    help_error(9, name(), ptr::null());
+                    *tab_ptr = b'\t';
                 }
             }
             for i in 0..ga.len {
@@ -922,6 +895,43 @@ pub unsafe extern "C-unwind" fn reovim_helptags_one(
         retired::fclose(tags);
     }
 }
+fn extract_help_tags(line: &[u8]) -> (Vec<&[u8]>, usize) {
+    let mut tags = Vec::new();
+    let mut first_trunc = None;
+    let mut start = line.iter().position(|&b| b == b'*');
+    while let Some(s) = start {
+        let end = line[s + 1..]
+            .iter()
+            .position(|&b| b == b'*')
+            .map(|rel| s + 1 + rel);
+        if let Some(e) = end
+            && e > s + 1
+        {
+            let tag = &line[s + 1..e];
+            let valid_chars = !tag.iter().any(|&b| matches!(b, b' ' | b'\t' | b'|'));
+            let valid_before = s == 0 || white(line[s - 1]);
+            let valid_after =
+                e + 1 == line.len() || matches!(line[e + 1], b' ' | b'\t' | b'\n' | b'\r');
+            if valid_chars && valid_before && valid_after {
+                first_trunc.get_or_insert(e);
+                tags.push(tag);
+                start = line[e + 1..]
+                    .iter()
+                    .position(|&b| b == b'*')
+                    .map(|rel| e + 1 + rel);
+                continue;
+            }
+        }
+        start = end;
+    }
+    (tags, first_trunc.unwrap_or(line.len()))
+}
+
+fn duplicate_help_tag_tab_offset(prev: &[u8], curr: &[u8]) -> Option<usize> {
+    let tab = curr.iter().position(|&b| b == b'\t')?;
+    (prev.get(..=tab) == Some(&curr[..=tab])).then_some(tab)
+}
+
 /// # Safety
 /// Wildcard expansion and language array allocations remain owned until all tags are generated.
 pub unsafe extern "C-unwind" fn reovim_helptags_directory(dir: *mut u8, add: bool, ignore: bool) {
@@ -1129,5 +1139,33 @@ mod tests {
         assert!(!help_line_starts_example(b"foo>\n"));
         assert!(!help_line_starts_example(b"example >"));
         assert!(!help_line_starts_example(b"\n"));
+    }
+
+    #[test]
+    fn extract_help_tags_scans_valid_tags_and_preserves_truncation() {
+        let (tags, len) = extract_help_tags(b"*foo*   *bar-baz*\n");
+        assert_eq!(tags, vec![b"foo".as_slice(), b"bar-baz".as_slice()]);
+        assert_eq!(len, 4);
+
+        let (tags, len) = extract_help_tags(b"not*a*tag *has space* *has|bar* *ok*\n");
+        assert_eq!(tags, vec![b"ok".as_slice()]);
+        assert_eq!(len, 35);
+
+        let (tags, len) = extract_help_tags(b"plain line >\n");
+        assert!(tags.is_empty());
+        assert_eq!(len, 13);
+    }
+
+    #[test]
+    fn duplicate_help_tag_tab_offset_detects_matching_tag_prefix() {
+        assert_eq!(
+            duplicate_help_tag_tab_offset(b"foo\ta.txt", b"foo\tb.txt"),
+            Some(3)
+        );
+        assert_eq!(
+            duplicate_help_tag_tab_offset(b"foo\ta.txt", b"foobar\tb.txt"),
+            None
+        );
+        assert_eq!(duplicate_help_tag_tab_offset(b"foo", b"foo"), None);
     }
 }
