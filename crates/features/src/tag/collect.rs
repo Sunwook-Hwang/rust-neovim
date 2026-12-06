@@ -5,28 +5,89 @@ use super::{
 };
 use crate::ffi::libc_ext::snprintf;
 use core::{ffi::c_void, mem, ptr};
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TagFileError {
+    FormatError,
+    NotSorted,
+}
+
+fn format_tag_file_error(dst: &mut [u8], kind: TagFileError, filename: Option<&[u8]>) -> usize {
+    if dst.is_empty() {
+        return 0;
+    }
+    let max_len = dst.len() - 1;
+    let mut pos = 0usize;
+    let mut push = |bytes: &[u8]| {
+        let take = bytes.len().min(max_len - pos);
+        dst[pos..pos + take].copy_from_slice(&bytes[..take]);
+        pos += take;
+    };
+    let arg = filename.unwrap_or(b"[NULL]");
+    match kind {
+        TagFileError::FormatError => {
+            push(b"E431: Format error in tags file \"");
+            push(arg);
+            push(b"\"");
+        }
+        TagFileError::NotSorted => {
+            push(b"E432: Tags file not sorted: ");
+            push(arg);
+        }
+    }
+    dst[pos] = 0;
+    pos
+}
+
+fn format_position_error(dst: &mut [u8], offset: i64) -> usize {
+    if dst.is_empty() {
+        return 0;
+    }
+    let max_len = dst.len() - 1;
+    let mut pos = 0usize;
+    let mut push = |bytes: &[u8]| {
+        let take = bytes.len().min(max_len - pos);
+        dst[pos..pos + take].copy_from_slice(&bytes[..take]);
+        pos += take;
+    };
+    push(b"Before byte ");
+    let mut tmp = [0u8; 24];
+    let mut start = tmp.len();
+    let mut mag = offset.unsigned_abs();
+    loop {
+        start -= 1;
+        tmp[start] = b'0' + (mag % 10) as u8;
+        mag /= 10;
+        if mag == 0 {
+            break;
+        }
+    }
+    if offset < 0 {
+        start -= 1;
+        tmp[start] = b'-';
+    }
+    push(&tmp[start..]);
+    dst[pos] = 0;
+    pos
+}
+
 unsafe fn format_error(kind: i32, filename: *mut u8) {
     unsafe {
         if crate::message::reovim_emsg_not_now() != 0 {
             return;
         }
-        let raw = if kind == 0 {
-            c"E431: Format error in tags file \"%s\"".as_ptr().cast()
+        let cap = crate::message::host::io_capacity();
+        if cap == 0 {
+            return;
+        }
+        let dst = core::slice::from_raw_parts_mut(crate::message::host::error_buffer(), cap);
+        let err_kind = if kind == 0 {
+            TagFileError::FormatError
         } else {
-            c"E432: Tags file not sorted: %s".as_ptr().cast()
+            TagFileError::NotSorted
         };
-        let fmt = raw;
-        let arg = if filename.is_null() {
-            c"[NULL]".as_ptr().cast()
-        } else {
-            filename.cast_const()
-        };
-        snprintf(
-            crate::message::host::error_buffer(),
-            crate::message::host::io_capacity(),
-            fmt,
-            arg,
-        );
+        let fname =
+            (!filename.is_null()).then(|| core::ffi::CStr::from_ptr(filename.cast()).to_bytes());
+        format_tag_file_error(dst, err_kind, fname);
         crate::message::reovim_semsg();
     }
 }
@@ -35,26 +96,12 @@ unsafe fn position_error(offset: i64) {
         if crate::message::reovim_emsg_not_now() != 0 {
             return;
         }
-        #[cfg(all(unix, target_pointer_width = "64", not(target_os = "macos")))]
-        {
-            let fmt = c"Before byte %ld".as_ptr().cast();
-            snprintf(
-                crate::message::host::error_buffer(),
-                crate::message::host::io_capacity(),
-                fmt,
-                offset as core::ffi::c_long,
-            );
+        let cap = crate::message::host::io_capacity();
+        if cap == 0 {
+            return;
         }
-        #[cfg(not(all(unix, target_pointer_width = "64", not(target_os = "macos"))))]
-        {
-            let fmt = c"Before byte %lld".as_ptr().cast();
-            snprintf(
-                crate::message::host::error_buffer(),
-                crate::message::host::io_capacity(),
-                fmt,
-                offset as core::ffi::c_longlong,
-            );
-        }
+        let dst = core::slice::from_raw_parts_mut(crate::message::host::error_buffer(), cap);
+        format_position_error(dst, offset);
         crate::message::reovim_semsg();
     }
 }
@@ -322,5 +369,26 @@ pub(crate) unsafe fn reovim_tag_in_file(
             (*s).stop = true;
         }
         let _ = flags;
+    }
+}
+
+#[cfg(test)]
+mod tag_collect_format_tests {
+    use super::{TagFileError, format_position_error, format_tag_file_error};
+
+    #[test]
+    fn format_tag_file_and_position_errors_handle_raw_bytes_and_i64() {
+        let mut buf = [0xffu8; 64];
+        let n = format_tag_file_error(&mut buf, TagFileError::FormatError, Some(b"t\xff"));
+        assert_eq!(
+            &buf[..n + 1],
+            b"E431: Format error in tags file \"t\xff\"\0"
+        );
+
+        let n = format_tag_file_error(&mut buf, TagFileError::NotSorted, None);
+        assert_eq!(&buf[..n + 1], b"E432: Tags file not sorted: [NULL]\0");
+
+        let n = format_position_error(&mut buf, 123456789012);
+        assert_eq!(&buf[..n + 1], b"Before byte 123456789012\0");
     }
 }

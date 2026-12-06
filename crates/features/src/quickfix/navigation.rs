@@ -28,35 +28,83 @@ use command::reovim_qf_command_stack as stack;
 fn command_in(e: &Exarg, range: core::ops::Range<usize>) -> bool {
     IDS[range].contains(&e.cmdidx)
 }
+fn format_i32_to(dst: &mut [u8], pos: &mut usize, value: i32) {
+    let mut tmp = [0u8; 16];
+    let mut start = tmp.len();
+    let mut mag = value.unsigned_abs();
+    loop {
+        start -= 1;
+        tmp[start] = b'0' + (mag % 10) as u8;
+        mag /= 10;
+        if mag == 0 {
+            break;
+        }
+    }
+    if value < 0 {
+        start -= 1;
+        tmp[start] = b'-';
+    }
+    let max_len = dst.len().saturating_sub(1);
+    let digits = &tmp[start..];
+    let take = digits.len().min(max_len.saturating_sub(*pos));
+    dst[*pos..*pos + take].copy_from_slice(&digits[..take]);
+    *pos += take;
+}
+
+fn format_history_message(
+    dst: &mut [u8],
+    lead: &[u8],
+    list_num: i32,
+    total_lists: i32,
+    error_count: i32,
+    title: Option<&[u8]>,
+) -> usize {
+    if dst.is_empty() {
+        return 0;
+    }
+    let max_len = dst.len() - 1;
+    let mut pos = 0usize;
+    let push_bytes = |dst: &mut [u8], pos: &mut usize, bytes: &[u8]| {
+        let take = bytes.len().min(max_len.saturating_sub(*pos));
+        dst[*pos..*pos + take].copy_from_slice(&bytes[..take]);
+        *pos += take;
+    };
+    push_bytes(dst, &mut pos, lead);
+    push_bytes(dst, &mut pos, b"error list ");
+    format_i32_to(dst, &mut pos, list_num);
+    push_bytes(dst, &mut pos, b" of ");
+    format_i32_to(dst, &mut pos, total_lists);
+    push_bytes(dst, &mut pos, b"; ");
+    format_i32_to(dst, &mut pos, error_count);
+    push_bytes(dst, &mut pos, b" errors ");
+    if let Some(title_bytes) = title {
+        if pos < 34 {
+            let pad_end = 34.min(max_len);
+            dst[pos..pad_end].fill(b' ');
+            pos = pad_end;
+        }
+        push_bytes(dst, &mut pos, title_bytes);
+    }
+    dst[pos] = 0;
+    pos
+}
+
 #[inline(never)]
 unsafe fn history_message(s: *mut Stack, index: i32, lead: *const u8) {
     unsafe {
         let l = (*s).lists.add(index as usize);
         let mut text = [0u8; 1025];
-        snprintf(
-            text.as_mut_ptr(),
-            text.len(),
-            c"%serror list %d of %d; %d errors ".as_ptr().cast(),
-            lead,
+        let lead_bytes = core::ffi::CStr::from_ptr(lead.cast()).to_bytes();
+        let title_bytes = (!(*l).title.is_null())
+            .then(|| core::ffi::CStr::from_ptr((*l).title.cast()).to_bytes());
+        format_history_message(
+            &mut text,
+            lead_bytes,
             index + 1,
             (*s).count,
             (*l).count,
+            title_bytes,
         );
-        if !(*l).title.is_null() {
-            let mut n = string_len(text.as_ptr());
-            if n < 34 {
-                text[n..34].fill(b' ');
-                text[34] = 0;
-                n = 34;
-            }
-            let mut title = (*l).title;
-            while n < text.len() - 1 && *title != 0 {
-                text[n] = *title;
-                n += 1;
-                title = title.add(1);
-            }
-            text[n] = 0;
-        }
         message::reovim_trunc_string(
             text.as_ptr(),
             text.as_mut_ptr(),
@@ -286,3 +334,21 @@ export!(reovim_qf_select,select,(e:*mut Exarg));
 export!(reovim_qf_next,next,(e:*mut Exarg));
 export!(reovim_qf_nearby,nearby,(e:*mut Exarg));
 export!(reovim_qf_view,view,(split:bool));
+
+#[cfg(test)]
+mod history_message_tests {
+    use super::format_history_message;
+
+    #[test]
+    fn format_history_message_pads_to_34_and_preserves_raw_title() {
+        let mut buf = [0xffu8; 128];
+        let n = format_history_message(&mut buf, b"> ", 1, 2, 3, None);
+        assert_eq!(&buf[..n + 1], b"> error list 1 of 2; 3 errors \0");
+
+        let n = format_history_message(&mut buf, b"  ", 1, 2, 3, Some(b":make \xff"));
+        assert_eq!(
+            &buf[..n + 1],
+            b"  error list 1 of 2; 3 errors     :make \xff\0"
+        );
+    }
+}

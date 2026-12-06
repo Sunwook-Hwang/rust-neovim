@@ -20,21 +20,32 @@ fn name(cmd: i32) -> *mut u8 {
         .position(|&i| cmd == i)
         .map_or(ptr::null_mut(), |i| names[i].as_ptr().cast_mut().cast())
 }
+fn format_quoted_command(dst: &mut [u8], shq: &[u8], command: &[u8]) -> usize {
+    if dst.is_empty() {
+        return 0;
+    }
+    let max_len = dst.len() - 1;
+    let mut pos = 0usize;
+    for part in [shq, command, shq] {
+        let take = part.len().min(max_len - pos);
+        dst[pos..pos + take].copy_from_slice(&part[..take]);
+        pos += take;
+    }
+    dst[pos] = 0;
+    pos
+}
+
 unsafe fn full_command(command: *const u8, file: *const u8) -> *mut u8 {
     unsafe {
-        let mut len = string_len(*retired::p_shq_ptr()) * 2 + string_len(command) + 1;
+        let shq = core::ffi::CStr::from_ptr((*retired::p_shq_ptr()).cast()).to_bytes();
+        let cmd = core::ffi::CStr::from_ptr(command.cast()).to_bytes();
+        let mut len = shq.len() * 2 + cmd.len() + 1;
         if **retired::p_sp_ptr() != 0 {
             len += string_len(*retired::p_sp_ptr()) + string_len(file) + 3;
         }
-        let out = crate::allocation::xmalloc(len).cast();
-        snprintf(
-            out,
-            len,
-            c"%s%s%s".as_ptr().cast(),
-            *retired::p_shq_ptr(),
-            command,
-            *retired::p_shq_ptr(),
-        );
+        let out = crate::allocation::xmalloc(len).cast::<u8>();
+        let out_buf = core::slice::from_raw_parts_mut(out, len);
+        format_quoted_command(out_buf, shq, cmd);
         if **retired::p_sp_ptr() != 0 {
             crate::upcalls_l4_eval::reovim_upcall_l4e_filter_append_redir(
                 out,
@@ -232,4 +243,20 @@ export!(reovim_qf_make,run,(e:*mut Exarg)->());
 /// Returns a static NUL-terminated command name or null.
 pub unsafe extern "C" fn reovim_qf_make_name(cmd: i32) -> *mut u8 {
     name(cmd)
+}
+
+#[cfg(test)]
+mod make_format_tests {
+    use super::format_quoted_command;
+
+    #[test]
+    fn format_quoted_command_wraps_raw_bytes_and_truncates() {
+        let mut buf = [0xffu8; 32];
+        let n = format_quoted_command(&mut buf, b"\"", b"cargo \xfe");
+        assert_eq!(&buf[..n + 1], b"\"cargo \xfe\"\0");
+
+        let mut small = [0xffu8; 5];
+        let n = format_quoted_command(&mut small, b"'", b"make");
+        assert_eq!(&small[..n + 1], b"'mak\0");
+    }
 }
