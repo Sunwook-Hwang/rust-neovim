@@ -130,11 +130,15 @@ startup!(reovim_free_all_options, (), h, {
         } else {
             !reovim_option_is_window_local(index, h)
         } {
-            let variable = load::<*mut c_void>(option_ptr(h, index), super::OPTION_VAR);
+            let variable =
+                load::<*mut c_void>(lifecycle::reovim_get_option(index), super::OPTION_VAR);
             reovim_optval_free(reovim_optval_from_varp(index, variable, h), h);
         }
         if lifecycle::default_is_owned(index) {
-            reovim_optval_free(load(option_ptr(h, index), super::OPTION_DEFAULT), h);
+            reovim_optval_free(
+                load(lifecycle::reovim_get_option(index), super::OPTION_DEFAULT),
+                h,
+            );
         }
     }
     // Only `free_all_options` (EXITFREE) calls this; the host entries were NULL otherwise.

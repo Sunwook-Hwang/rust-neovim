@@ -23,34 +23,6 @@ fn optval_type_name(kind: i32) -> *const u8 {
     }
 }
 
-#[inline]
-fn write_i64_buf(buf: &mut [u8; 32], value: i64) -> *const u8 {
-    let mut tmp = [0u8; 24];
-    let mut len = 0usize;
-    let neg = value < 0;
-    let mut mag = value.unsigned_abs();
-    loop {
-        tmp[len] = b'0' + (mag % 10) as u8;
-        len += 1;
-        mag /= 10;
-        if mag == 0 {
-            break;
-        }
-    }
-    let mut pos = 0usize;
-    if neg {
-        buf[pos] = b'-';
-        pos += 1;
-    }
-    while len > 0 {
-        len -= 1;
-        buf[pos] = tmp[len];
-        pos += 1;
-    }
-    buf[pos] = 0;
-    buf.as_ptr()
-}
-
 impl OptionHost {
     #[inline(always)]
     pub fn messages(&self) -> *const crate::message::Host {
@@ -86,20 +58,6 @@ impl OptionHost {
         unsafe {
             let fmt = crate::options::retired::translate(format);
             snprintf(out, capacity, fmt, field);
-        }
-    }
-    #[inline]
-    pub unsafe fn format_number(&self, out: *mut u8, capacity: usize, value: i64) {
-        unsafe {
-            let mut buf = [0u8; 32];
-            let s = write_i64_buf(&mut buf, value);
-            snprintf(out, capacity, c"%s".as_ptr().cast(), s);
-        }
-    }
-    #[inline]
-    pub unsafe fn format_quoted(&self, out: *mut u8, capacity: usize, value: *const u8) {
-        unsafe {
-            snprintf(out, capacity, c"\"%s\"".as_ptr().cast(), value);
         }
     }
     #[inline]
@@ -256,28 +214,6 @@ impl OptionHost {
         }
     }
     #[inline]
-    pub unsafe fn option_write_number(&self, stream: *mut c_void, number: i64) -> i32 {
-        unsafe {
-            let mut buf = [0u8; 32];
-            let s = write_i64_buf(&mut buf, number);
-            fputs(s, stream)
-        }
-    }
-    #[inline]
-    pub unsafe fn option_write_text(&self, stream: *mut c_void, text: *const u8) -> i32 {
-        unsafe { fputs(text, stream) }
-    }
-    #[inline]
-    pub unsafe fn option_write_escaped(
-        &self,
-        stream: *mut c_void,
-        text: *const u8,
-        kind: i32,
-    ) -> i32 {
-        // SAFETY: link-time L5 input upcall; caller satisfies editor invariants.
-        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_map_put_escstr(stream, text, kind) }
-    }
-    #[inline]
     pub unsafe fn cmdline_compare_insensitive(
         &self,
         a: *const u8,
@@ -323,10 +259,6 @@ impl OptionHost {
     pub unsafe fn cmdline_level(&self) -> *mut i32 {
         CMDLINE_LEVEL.get()
     }
-    #[inline]
-    pub unsafe fn is_tty(&self, name: *const u8) -> bool {
-        unsafe { !reovim_find_tty_option_end(name, self).is_null() }
-    }
 
     // ── Direct Spell & API incoming / native exports ────────────────────────
     #[inline]
@@ -350,24 +282,12 @@ impl OptionHost {
         unsafe { crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_api_clear_error_native(err) }
     }
     #[inline]
-    pub unsafe fn create_namespace(&self) -> i32 {
-        unsafe {
-            crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_create_anonymous_namespace_native()
-        }
-    }
-    #[inline]
     pub unsafe fn arena_dict(&self, arena: *mut c_void, size: usize) -> ApiDict {
         unsafe {
             crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_option_arena_dict(
                 arena.cast(),
                 size,
             )
-        }
-    }
-    #[inline]
-    pub unsafe fn invalid_option_name(&self, err: *mut ApiError, name: *const u8) {
-        unsafe {
-            crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_option_invalid_option_name(err, name)
         }
     }
     #[inline]
@@ -433,10 +353,6 @@ impl OptionHost {
 
     // ── Screen / Popup / Grid / Highlight / Indent / Fuzzy / Signs ──────────
     #[inline]
-    pub unsafe fn briopt(&self, s: *mut u8, w: *mut c_void) -> bool {
-        unsafe { crate::upcalls_l5_edit::reovim_upcall_l5e_i_briopt_check(s, w) }
-    }
-    #[inline]
     pub unsafe fn all_redraw(&self, kind: i32) {
         unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(kind) }
     }
@@ -454,12 +370,6 @@ impl OptionHost {
     ) -> i32 {
         // SAFETY: caller upholds valid grid column and string slice preconditions of `grid_line_puts`.
         unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_puts(col, text, len, attr) }
-    }
-    #[inline]
-    pub unsafe fn define_highlight(&self, ns: i32, id: i32, attrs: HlAttrs, link: i32) {
-        unsafe {
-            crate::upcalls_l2::reovim_upcall_l2_ns_hl_def(ns, id, attrs, link, ptr::null_mut())
-        }
     }
     #[inline]
     pub unsafe fn init_highlight(&self, both: bool, reset: bool) {
@@ -511,10 +421,6 @@ impl OptionHost {
         }
     }
     #[inline]
-    pub unsafe fn completion_callbacks(&self, args: *mut OptionSet) -> i32 {
-        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_compl_set_cpt_callbacks(args.cast()) }
-    }
-    #[inline]
     pub unsafe fn completion_word_end(&self, ptr: *mut u8) -> *mut u8 {
         unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_compl_find_word_end(ptr) }
     }
@@ -549,16 +455,8 @@ impl OptionHost {
 
     // ── Messages & UI (reached via self.screen.messages / .ui) ──────────────
     #[inline]
-    pub unsafe fn validate_message_grid(&self) {
-        unsafe { crate::message::reovim_msg_grid_validate(self.messages()) }
-    }
-    #[inline]
     pub unsafe fn cmdline_grid_validate(&self) {
         unsafe { crate::message::reovim_msg_grid_validate(self.messages()) }
-    }
-    #[inline]
-    pub unsafe fn messages_changed(&self) -> i32 {
-        unsafe { crate::message::reovim_messagesopt_changed(self.messages()) }
     }
     #[inline]
     pub unsafe fn verbose_stop(&self) {
@@ -626,12 +524,6 @@ impl OptionHost {
         unsafe { crate::message::reovim_msg_ext_set_kind(kind, self.messages()) }
     }
     #[inline]
-    pub unsafe fn option_list_kind(&self) {
-        unsafe {
-            crate::message::reovim_msg_ext_set_kind(c"list_cmd".as_ptr().cast(), self.messages())
-        }
-    }
-    #[inline]
     pub unsafe fn option_title(&self, kind: i32) {
         unsafe {
             let raw: *const u8 = match kind {
@@ -688,10 +580,6 @@ impl OptionHost {
 
     // ── Options / Completion / Syntax / Search / Mbyte / Text / UTF8 ────────
     #[inline]
-    pub unsafe fn fill_cursorline_flags(&self, val: *mut u8, win: *mut c_void) -> i32 {
-        unsafe { reovim_fill_culopt_flags(val, win, self) }
-    }
-    #[inline]
     pub unsafe fn set_fileformat_string(&self, s: *const u8, flags: i32) {
         unsafe {
             let value = OptionValue {
@@ -746,31 +634,6 @@ impl OptionHost {
         }
     }
     #[inline]
-    pub unsafe fn title_changed(&self) {
-        unsafe { lifecycle::reovim_did_set_title() }
-    }
-    #[inline]
-    pub unsafe fn redraw_titles(&self) {
-        unsafe { lifecycle::reovim_redraw_titles() }
-    }
-    #[inline]
-    pub unsafe fn check_blending(&self, window: *mut c_void) {
-        unsafe { lifecycle::reovim_check_blending(window) }
-    }
-    #[inline]
-    pub unsafe fn expand_string_generic(
-        &self,
-        args: *mut OptionExpand,
-        count: *mut i32,
-        matches: *mut *mut *mut u8,
-    ) -> i32 {
-        unsafe { strings::reovim_expand_set_str_generic(args, count, matches) }
-    }
-    #[inline]
-    pub unsafe fn canon_encoding(&self, enc: *mut u8) -> *mut u8 {
-        unsafe { crate::value::mbyte::reovim_enc_canonize(enc, self.mbyte()) }
-    }
-    #[inline]
     pub unsafe fn reset_highlight_expansion(&self) {
         unsafe { crate::upcalls_l3::reovim_upcall_l3_reset_expand_highlight() }
     }
@@ -802,29 +665,6 @@ impl OptionHost {
                 crate::options::retired::utf8proc_grapheme_break_stateful,
                 *self.arabic_shape() != 0 && *self.terminal_bidi() == 0,
             )
-        }
-    }
-    #[inline]
-    pub unsafe fn hex_pair(&self, p: *const u8) -> i32 {
-        unsafe { crate::text::reovim_text_hexbyte(p) }
-    }
-    #[inline]
-    pub unsafe fn init_chartab(&self) -> i32 {
-        unsafe {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_t_buf_init_chartab(
-                *(*self.windows()).current_buf(),
-                true,
-            )
-        }
-    }
-    #[inline]
-    pub unsafe fn buffer_chartab(&self, buf: *mut c_void, global: bool) -> i32 {
-        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_t_buf_init_chartab(buf, global) }
-    }
-    #[inline]
-    pub unsafe fn check_keyword(&self, var: *mut u8) -> i32 {
-        unsafe {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_t_parse_isopt(var, ptr::null_mut(), true)
         }
     }
     #[inline]
@@ -909,12 +749,6 @@ impl OptionHost {
                 hash,
                 (&raw const crate::foundations::hashtab_retired::REOVIM_HASH_HOST),
             )
-        }
-    }
-    #[inline]
-    pub unsafe fn lua_set_context(&self, current: *mut OptionContext) {
-        unsafe {
-            crate::upcalls::reovim_lua_set_sctx(current.cast(), crate::host_tables::lua_runtime())
         }
     }
     #[inline]
@@ -1173,20 +1007,8 @@ impl OptionHost {
 
     // ── Fold / Storage / Memline / Undo / Normal Mode / Extmark ─────────────
     #[inline]
-    pub unsafe fn fold_update(&self, w: *mut c_void) {
-        unsafe { crate::upcalls_l2::reovim_upcall_l2_fold_update_all(w) }
-    }
-    #[inline]
-    pub unsafe fn new_fold_level(&self) {
-        unsafe { crate::upcalls_l2::reovim_upcall_l2_fold_new_level() }
-    }
-    #[inline]
     pub unsafe fn prompt_buffer(&self, b: *mut c_void) -> bool {
         unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_type(b, 4) }
-    }
-    #[inline]
-    pub unsafe fn open_swapfiles(&self) {
-        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_storage_all(0, false) }
     }
     #[inline]
     pub unsafe fn buffer_is_changed(&self) -> bool {
@@ -1447,10 +1269,6 @@ impl OptionHost {
         }
     }
     #[inline]
-    pub unsafe fn set_environment(&self, name: *const u8, value: *const u8, overwrite: i32) -> i32 {
-        unsafe { crate::environment::reovim_os_setenv(name, value, overwrite) }
-    }
-    #[inline]
     pub unsafe fn replace_home(&self, source: *const u8, destination: *mut u8, size: usize) {
         unsafe {
             crate::environment::reovim_home_replace(false, source, destination, size, false);
@@ -1489,16 +1307,6 @@ impl OptionHost {
         }
     }
     #[inline]
-    pub unsafe fn parse_cino(&self, buffer: *mut c_void) {
-        unsafe { crate::upcalls_l5_edit::reovim_upcall_l5e_ci_parse_cino(buffer) }
-    }
-    #[inline]
-    pub unsafe fn close_swap(&self, buffer: *mut c_void, force: bool) {
-        unsafe {
-            crate::upcalls_l2_storage::reovim_upcall_l2s_mf_close_file(buffer, force);
-        }
-    }
-    #[inline]
     pub unsafe fn free_filemark(&self, mark: *mut c_void) {
         unsafe {
             let value = ptr::read(mark.cast::<crate::value::abi_types::Mark>());
@@ -1527,12 +1335,6 @@ impl OptionHost {
                 },
                 value,
             );
-        }
-    }
-    #[inline]
-    pub unsafe fn check_screen_size(&self) {
-        unsafe {
-            crate::upcalls_l6_screen::reovim_upcall_l6s_check_screensize();
         }
     }
     #[inline]

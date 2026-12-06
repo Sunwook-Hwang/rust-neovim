@@ -25,9 +25,9 @@ macro_rules! string_callback {
 string_callback!(reovim_check_ff_value,(value:*mut u8)->i32,h,{reovim_opt_strings_flags(value,(&raw mut crate::startup::globals_retired::opt_ff_values).cast_const().cast(),ptr::null_mut(),false,h)});
 string_callback!(reovim_check_string_option,(slot:*mut *mut u8)->(),h,{if (*slot).is_null() {*slot=h.empty()}});
 string_callback!(reovim_free_string_option,(value:*mut u8)->(),h,{free_option(h,value)});
-string_callback!(reovim_valid_filetype,(value:*const u8)->bool,h,{let _=h;valid_option_name(value,c".-_".as_ptr().cast())});
+string_callback!(reovim_valid_filetype,(value:*const u8)->bool,h,{let _=h;super::parse::is_valid_option_name(bytes(value),b".-_")});
 string_callback!(reovim_did_set_bufhidden,(args:*mut OptionSet)->*const u8,h,{reovim_did_set_opt_flags(load((*args).buffer,HIDDEN_OFFSET),(&raw mut crate::startup::globals_retired::opt_bh_values).cast_const().cast(),ptr::null_mut(),false,h)});
-string_callback!(reovim_did_set_cinoptions,(args:*mut OptionSet)->*const u8,h,{h.parse_cino((*args).buffer);ptr::null()});
+string_callback!(reovim_did_set_cinoptions,(args:*mut OptionSet)->*const u8,h,{let _=h;crate::upcalls_l5_edit::reovim_upcall_l5e_ci_parse_cino((*args).buffer);ptr::null()});
 string_callback!(reovim_did_set_colorcolumn,(args:*mut OptionSet)->*const u8,h,{let window=(*args).window;let slot=(*args).variable.cast::<*mut u8>();crate::value::window::reovim_check_colorcolumn(*slot,if slot==field(window,COLORCOLUMN_OFFSET) {window} else {ptr::null_mut()},h.windows())});
 string_callback!(reovim_did_set_completeslash,(args:*mut OptionSet)->*const u8,h,{let slash_global: *mut *mut u8 = ptr::null_mut(); let slash_values: *const *const u8 = ptr::null(); if reovim_opt_strings_flags(*slash_global,slash_values,ptr::null_mut(),false,h)!=1 || reovim_opt_strings_flags(load((*args).buffer,SLASH_OFFSET),slash_values,ptr::null_mut(),false,h)!=1 {h.invalid_argument()} else {ptr::null()}});
 string_callback!(reovim_did_set_diffopt,(args:*mut OptionSet)->*const u8,h,{let _=args;if crate::upcalls_l2::reovim_upcall_l2_diffopt_changed()==0 {h.invalid_argument()} else {ptr::null()}});
