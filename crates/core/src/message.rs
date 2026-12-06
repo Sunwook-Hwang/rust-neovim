@@ -798,6 +798,20 @@ unsafe fn out_number(number: i32) {
         puts(buffer.as_ptr().add(index), 0, false);
     }
 }
+#[inline]
+fn should_use_space_label(at_start: bool, cur: u8, next: u8) -> bool {
+    cur == b' ' && (at_start || next == 0)
+}
+
+#[inline]
+fn special_part_highlight(cells: i32, cluster_len: i32, special_hl: i32) -> i32 {
+    if cells > 1 && cluster_len <= 1 {
+        special_hl
+    } else {
+        0
+    }
+}
+
 unsafe fn out_special(text: *const u8, spaces: bool, maximum: i32) -> i32 {
     // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
@@ -807,7 +821,7 @@ unsafe fn out_special(text: *const u8, spaces: bool, maximum: i32) -> i32 {
         let mut cursor = text;
         let mut result = 0;
         while *cursor != 0 {
-            let mut part = if (cursor == text || *cursor.add(1) == 0) && *cursor == b' ' {
+            let mut part = if should_use_space_label(cursor == text, *cursor, *cursor.add(1)) {
                 cursor = cursor.add(1);
                 c"<Space>".as_ptr().cast()
             } else {
@@ -822,11 +836,11 @@ unsafe fn out_special(text: *const u8, spaces: bool, maximum: i32) -> i32 {
             }
             puts(
                 part,
-                if cells > 1 && cluster(part, i32::MAX, false) <= 1 {
-                    host::highlights()[0]
-                } else {
-                    0
-                },
+                special_part_highlight(
+                    cells,
+                    cluster(part, i32::MAX, false),
+                    host::highlights()[0],
+                ),
                 false,
             );
             result += cells;
@@ -3475,7 +3489,21 @@ export!(reovim_format_progress_message,(message:Highlighted,data:*mut MessageDat
 export!(reovim_msg_multihl,(id:crate::script::api_object::ApiObject,chunks:Highlighted,kind:*const u8,history:bool,err:bool,data:*mut MessageData,clear:*mut bool)->crate::script::api_object::ApiObject, {multihl(id,chunks,kind,history,err,data,clear)});
 export!(reovim_messagesopt_changed,()->i32, {policy()});
 export!(reovim_ex_messages,(command:*mut crate::value::abi_types::ExCommand)->(), {history_command(command)});
-export!(reovim_msg_make,(text:*const u8)->(), {let mut text=crate::text::reovim_text_skipwhite(text);let mut i=5;while *text!=0 && i>=0 {let code= *text;text=text.add(1);if code!=b"eeffoc"[i as usize] {break;}i-=1;}if i<0 {put_character(10,0);for byte in b"Plon#dqg#vxjduB" {put_character(i32::from(*byte)-3,0);}}});
+#[inline]
+fn is_coffee_make_arg(arg: &[u8]) -> bool {
+    arg.starts_with(b"coffee")
+}
+
+export!(reovim_msg_make,(text:*const u8)->(), {
+    let trimmed = crate::text::reovim_text_skipwhite(text);
+    let arg = core::ffi::CStr::from_ptr(trimmed.cast()).to_bytes();
+    if is_coffee_make_arg(arg) {
+        put_character(10, 0);
+        for &byte in b"Plon#dqg#vxjduB" {
+            put_character(i32::from(byte) - 3, 0);
+        }
+    }
+});
 
 unsafe fn warning(text: *const u8, highlight: bool, history: bool) {
     // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
@@ -5410,5 +5438,19 @@ mod tests {
         assert_eq!(&buf[..n + 1], b"\nSave?\n\0");
         let n = super::format_confirm_text(b"Save?", true, &mut buf);
         assert_eq!(&buf[..n + 1], b"Save?\0");
+    }
+
+    #[test]
+    fn out_special_and_coffee_helpers_work() {
+        assert!(super::should_use_space_label(true, b' ', b'a'));
+        assert!(super::should_use_space_label(false, b' ', 0));
+        assert!(!super::should_use_space_label(false, b' ', b'a'));
+        assert!(!super::should_use_space_label(true, b'x', 0));
+        assert_eq!(super::special_part_highlight(2, 1, 99), 99);
+        assert_eq!(super::special_part_highlight(1, 1, 99), 0);
+        assert_eq!(super::special_part_highlight(2, 2, 99), 0);
+        assert!(super::is_coffee_make_arg(b"coffee"));
+        assert!(super::is_coffee_make_arg(b"coffee!"));
+        assert!(!super::is_coffee_make_arg(b"tea"));
     }
 }
