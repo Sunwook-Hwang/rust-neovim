@@ -139,26 +139,11 @@ pub(super) unsafe extern "C-unwind" fn reovim_fold_native_nofold_error() {
 }
 // The `foldlevel*` level getters: `foldUpdateIEMSRecurse` callers identify the method by
 // these addresses.
-pub(super) unsafe extern "C-unwind" fn reovim_fold_native_indent_getter(info: *mut FoldLine) {
-    // SAFETY: Caller passes a valid `FoldLine` pointer from the fold update loop.
-    unsafe { engine::reovim_fold_indent_level(info) }
-}
-pub(super) unsafe extern "C-unwind" fn reovim_fold_native_expr_getter(info: *mut FoldLine) {
-    // SAFETY: Caller passes a valid `FoldLine` pointer from the fold update loop.
-    unsafe { engine::reovim_fold_expr_level(info) }
-}
-pub(super) unsafe extern "C-unwind" fn reovim_fold_native_marker_getter(info: *mut FoldLine) {
-    // SAFETY: Caller passes a valid `FoldLine` pointer from the fold update loop.
-    unsafe { reovim_fold_marker_level(info) }
-}
-pub(super) unsafe extern "C-unwind" fn reovim_fold_native_syntax_getter(info: *mut FoldLine) {
-    // SAFETY: Caller passes a valid `FoldLine` pointer from the fold update loop.
-    unsafe { engine::reovim_fold_syntax_level(info) }
-}
-pub(super) unsafe extern "C-unwind" fn reovim_fold_native_diff_getter(info: *mut FoldLine) {
-    // SAFETY: Caller passes a valid `FoldLine` pointer from the fold update loop.
-    unsafe { engine::reovim_fold_diff_level(info) }
-}
+pub(super) use super::reovim_fold_marker_level as reovim_fold_native_marker_getter;
+pub(super) use engine::reovim_fold_diff_level as reovim_fold_native_diff_getter;
+pub(super) use engine::reovim_fold_expr_level as reovim_fold_native_expr_getter;
+pub(super) use engine::reovim_fold_indent_level as reovim_fold_native_indent_getter;
+pub(super) use engine::reovim_fold_syntax_level as reovim_fold_native_syntax_getter;
 
 /// A callback address; immutable and process-lifetime.
 #[repr(transparent)]

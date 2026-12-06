@@ -8,7 +8,7 @@ unsafe fn change_lock(value: *mut i32, lock: bool) {
         }
     }
 }
-unsafe fn item_lock(value: *mut Value, deep: i32, lock: bool, check_refs: bool) {
+pub unsafe extern "C" fn item_lock(value: *mut Value, deep: i32, lock: bool, check_refs: bool) {
     unsafe {
         if *crate::value::typval_retired::ctrl_hf::depth()
             >= crate::value::typval_retired::ctrl_hf::max_depth()
@@ -84,14 +84,7 @@ unsafe fn item_lock(value: *mut Value, deep: i32, lock: bool, check_refs: bool) 
 }
 /// # Safety
 /// Tagged value and its reachable containers follow Native lock and reference-count invariants.
-pub unsafe extern "C" fn reovim_value_item_lock(
-    value: *mut Value,
-    deep: i32,
-    lock: bool,
-    check_refs: bool,
-) {
-    unsafe { item_lock(value, deep, lock, check_refs) }
-}
+pub use item_lock as reovim_value_item_lock;
 #[repr(C)]
 pub struct SortInfo {
     ignorecase: i32,
@@ -398,7 +391,7 @@ unsafe extern "C" fn compare_function(
 ) -> i32 {
     unsafe { item_compare_function(a, b, false) }
 }
-unsafe fn do_sort(list: *mut List, info: *mut SortInfo) {
+pub unsafe extern "C" fn do_sort(list: *mut List, info: *mut SortInfo) {
     unsafe {
         let length = (*list).len as usize;
         let array = crate::allocation::xmalloc(length * core::mem::size_of::<SortItem>())
@@ -442,7 +435,7 @@ unsafe fn do_sort(list: *mut List, info: *mut SortInfo) {
         crate::allocation::xfree(array.cast());
     }
 }
-unsafe fn do_uniq(list: *mut List, info: *mut SortInfo) {
+pub unsafe extern "C" fn do_uniq(list: *mut List, info: *mut SortInfo) {
     unsafe {
         (*info).error = false;
         let user = !(*info).function.is_null() || !(*info).partial.is_null();
@@ -481,7 +474,7 @@ unsafe fn do_uniq(list: *mut List, info: *mut SortInfo) {
         }
     }
 }
-unsafe fn sort_uniq(args: *mut Value, result: *mut Value, sort: bool) {
+pub unsafe extern "C" fn sort_uniq(args: *mut Value, result: *mut Value, sort: bool) {
     unsafe {
         if (*args).kind != LIST {
             (crate::value::typval_retired::reovim_value_string_error)(
@@ -535,19 +528,13 @@ unsafe fn sort_uniq(args: *mut Value, result: *mut Value, sort: bool) {
 }
 /// # Safety
 /// Active list and comparator info are valid for Native sorting callbacks.
-pub unsafe extern "C" fn reovim_value_do_sort(list: *mut List, info: *mut SortInfo) {
-    unsafe { do_sort(list, info) }
-}
+pub use do_sort as reovim_value_do_sort;
 /// # Safety
 /// Uniq list has at least two live items and active comparator state.
-pub unsafe extern "C" fn reovim_value_do_uniq(list: *mut List, info: *mut SortInfo) {
-    unsafe { do_uniq(list, info) }
-}
+pub use do_uniq as reovim_value_do_uniq;
 /// # Safety
 /// Native argument slots and result follow sort()/uniq() ownership and lock rules.
-pub unsafe extern "C" fn reovim_value_sort_uniq(args: *mut Value, result: *mut Value, sort: bool) {
-    unsafe { sort_uniq(args, result, sort) }
-}
+pub use sort_uniq as reovim_value_sort_uniq;
 crate::foundations::layout!(reovim_sort_item_layout, SortItem { item, index });
 
 /// # Safety

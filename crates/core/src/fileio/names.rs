@@ -79,7 +79,7 @@ pub(crate) unsafe extern "C" fn reovim_fileio_forward_slash(name: *mut u8) {
     }
 }
 
-pub(super) unsafe extern "C-unwind" fn shorten(buf: *mut c_void, dir: *mut u8, force: i32) {
+pub unsafe extern "C-unwind" fn shorten(buf: *mut c_void, dir: *mut u8, force: i32) {
     // SAFETY: Caller passes a valid `buf_T` pointer and NUL-terminated directory path `dir`.
     unsafe {
         let name = field::<*mut u8>(buf, crate::value::window::BUF_FNAME);

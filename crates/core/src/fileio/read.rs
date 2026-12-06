@@ -444,7 +444,7 @@ impl Reader {
         }
     }
 }
-pub(super) unsafe extern "C-unwind" fn reovim_fileio_read(
+pub unsafe extern "C-unwind" fn reovim_fileio_read(
     name: *mut u8,
     short: *mut u8,
     from: i32,

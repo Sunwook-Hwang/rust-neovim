@@ -595,14 +595,7 @@ pub unsafe extern "C-unwind" fn remove_recursive(name: *const u8) -> i32 {
 }
 
 pub use super::timestamps::buffer as c_buf_check_timestamp;
-pub unsafe extern "C-unwind" fn c_buf_reload(
-    buf: *mut c_void,
-    orig_mode: i32,
-    reload_options: bool,
-) {
-    // SAFETY: Caller passes a valid buffer pointer.
-    unsafe { reload::reload(buf, orig_mode, reload_options) }
-}
+pub(crate) use reload::reload as c_buf_reload;
 fn is_dot_or_dotdot(name: &[u8]) -> bool {
     matches!(name, b"." | b"..")
 }
@@ -639,16 +632,8 @@ pub unsafe extern "C" fn c_buf_store_file_info(buf: *mut c_void, file_info: *con
     unsafe { buf_store_file_info_ref(BufferRef::from_raw_unchecked(buf), &*file_info) }
 }
 pub use super::timestamps::check as c_check_timestamps;
+pub use patterns::translate as c_file_pat_to_reg_pat;
 pub use remove_recursive as c_delete_recursive;
-pub unsafe extern "C-unwind" fn c_file_pat_to_reg_pat(
-    pat: *const u8,
-    pat_end: *const u8,
-    allow_dirs: *mut u8,
-    no_bslash: i32,
-) -> *mut u8 {
-    // SAFETY: Caller passes valid pattern pointers per `patterns::translate` contract.
-    unsafe { patterns::translate(pat, pat_end, allow_dirs, no_bslash) }
-}
 
 pub use super::names::modname as c_modname;
 unsafe fn prep_exarg_ref(eap: *mut Exarg, buf: BufferRef) {
@@ -726,46 +711,13 @@ pub unsafe extern "C-unwind" fn c_readdir_core(
         1
     }
 }
-pub unsafe extern "C-unwind" fn c_readfile(
-    fname: *mut u8,
-    sfname: *mut u8,
-    from: i32,
-    lines_to_skip: i32,
-    lines_to_read: i32,
-    eap: *mut Exarg,
-    flags: i32,
-    silent: bool,
-) -> i32 {
-    // SAFETY: Caller passes valid file path pointers and optional `Exarg` on the main thread.
-    unsafe {
-        read::reovim_fileio_read(
-            fname,
-            sfname,
-            from,
-            lines_to_skip,
-            lines_to_read,
-            eap,
-            flags,
-            silent,
-        )
-    }
-}
-pub unsafe extern "C-unwind" fn c_set_file_options(set_options: bool, eap: *mut Exarg) {
-    // SAFETY: Caller passes a valid `Exarg` pointer on the main thread.
-    unsafe { encoding::reovim_fileio_set_options(set_options, eap) }
-}
+pub use encoding::reovim_fileio_set_options as c_set_file_options;
+pub use read::reovim_fileio_read as c_readfile;
 pub unsafe extern "C-unwind" fn c_set_forced_fenc(eap: *mut Exarg) {
     // SAFETY: Caller passes a valid `Exarg` pointer.
     unsafe { encoding::reovim_fileio_set_encoding(eap, K_OPT_FILEENCODING) }
 }
-pub unsafe extern "C-unwind" fn c_shorten_buf_fname(
-    buf: *mut c_void,
-    dirname: *mut u8,
-    force: i32,
-) {
-    // SAFETY: Caller passes valid buffer and directory path pointers.
-    unsafe { names::shorten(buf, dirname, force) }
-}
+pub use names::shorten as c_shorten_buf_fname;
 pub unsafe extern "C-unwind" fn c_shorten_fnames(force: i32) {
     // SAFETY: Global buffer list is initialized.
     unsafe {

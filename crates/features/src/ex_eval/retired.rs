@@ -37,7 +37,7 @@ use core::{ffi::c_void, mem::size_of};
 type EvaluatorHost = c_void;
 type IterationHost = c_void;
 #[inline]
-unsafe fn vim_regcomp(expr: *mut u8, re_flags: i32) -> *mut c_void {
+pub(super) unsafe fn vim_regcomp(expr: *mut u8, re_flags: i32) -> *mut c_void {
     unsafe { (crate::regex::entry_vim_regcomp(expr.cast_const().cast(), re_flags)).cast() }
 }
 #[inline]
@@ -45,7 +45,7 @@ unsafe fn vim_regexec_nl(rmp: *mut RegMatch, line: *mut u8, col: i32) -> bool {
     unsafe { crate::regex::entry_vim_regexec_nl(rmp.cast(), line.cast_const().cast(), col) }
 }
 #[inline]
-unsafe fn vim_regfree(prog: *mut c_void) {
+pub(super) unsafe fn vim_regfree(prog: *mut c_void) {
     unsafe { crate::regex::entry_vim_regfree(prog.cast()) }
 }
 
@@ -57,7 +57,7 @@ use crate::upcalls_l4_eval::{
 };
 
 #[inline]
-unsafe fn stacktrace_create() -> *mut c_void {
+pub(super) unsafe extern "C-unwind" fn stacktrace_create() -> *mut c_void {
     unsafe { crate::runtime::retired::c_stacktrace_create().cast() }
 }
 #[inline]
@@ -65,7 +65,7 @@ unsafe fn do_finish(eap: *mut c_void, reanimate: bool) {
     unsafe { crate::runtime::retired::c_do_finish(eap.cast(), reanimate) }
 }
 #[inline]
-unsafe fn tv_list_unref(l: *mut c_void) {
+pub(super) unsafe extern "C-unwind" fn tv_list_unref(l: *mut c_void) {
     unsafe { crate::value::typval_retired::entry_tv_list_unref(l.cast()) }
 }
 #[inline]
@@ -122,10 +122,7 @@ const LINE_FORMAT: *const u8 = c"%s, line %lld".as_ptr().cast();
 // Static callbacks ported 1:1 from `ex_eval.c`.
 
 /// `find_nextcmd` from reovim-command, with the C ABI the exception host hands out.
-pub(super) unsafe extern "C" fn find_nextcmd(p: *const u8) -> *mut u8 {
-    // SAFETY: forwarded caller contract (NUL-terminated command text).
-    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_find_nextcmd(p) }
-}
+pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_find_nextcmd as find_nextcmd;
 
 use crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_handle_did_throw as reovim_exception_handle_throw;
 use crate::upcalls_l4_eval::{
@@ -159,17 +156,13 @@ unsafe extern "C" fn reovim_exception_source_line() -> i32 {
     }
 }
 
-unsafe extern "C-unwind" fn reovim_exception_trace() -> *mut c_void {
-    unsafe { stacktrace_create() }
-}
+use stacktrace_create as reovim_exception_trace;
 
 unsafe extern "C" fn reovim_exception_list_ref(list: *mut c_void) {
     unsafe { crate::value::headers::reovim_header_list_ref(list.cast()) }
 }
 
-unsafe extern "C-unwind" fn reovim_exception_list_unref(list: *mut c_void) {
-    unsafe { tv_list_unref(list) }
-}
+use tv_list_unref as reovim_exception_list_unref;
 
 unsafe extern "C-unwind" fn reovim_exception_set_string(
     kind: i32,
@@ -252,21 +245,13 @@ unsafe extern "C-unwind" fn reovim_exception_emit(format: *const u8, value: *con
     }
 }
 
-unsafe extern "C-unwind" fn reovim_exception_puts(s: *const u8) {
-    unsafe { crate::message::reovim_msg_puts(s) }
-}
+use crate::message::reovim_msg_puts as reovim_exception_puts;
 
-unsafe extern "C-unwind" fn reovim_exception_verbose_enter() {
-    unsafe { crate::message::reovim_verbose_enter() }
-}
+use crate::message::reovim_verbose_enter as reovim_exception_verbose_enter;
 
-unsafe extern "C-unwind" fn reovim_exception_verbose_leave() {
-    unsafe { crate::message::reovim_verbose_leave() }
-}
+use crate::message::reovim_verbose_leave as reovim_exception_verbose_leave;
 
-unsafe extern "C-unwind" fn reovim_exception_internal_error(where_: *const u8) {
-    unsafe { crate::message::reovim_internal_error(where_) }
-}
+use crate::message::reovim_internal_error as reovim_exception_internal_error;
 
 unsafe extern "C-unwind" fn reovim_exception_error(message: *const u8) {
     unsafe {
@@ -362,12 +347,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_ex_try_skip_pattern(
     unsafe { skip_regexp_err(startp, delim, magic) }
 }
 
-pub(super) unsafe extern "C-unwind" fn reovim_ex_try_compile(
-    pattern: *mut u8,
-    flags: i32,
-) -> *mut c_void {
-    unsafe { vim_regcomp(pattern, flags) }
-}
+pub(super) use vim_regcomp as reovim_ex_try_compile;
 
 pub(super) unsafe extern "C-unwind" fn reovim_ex_try_matches(
     program: *mut *mut c_void,
@@ -386,9 +366,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_ex_try_matches(
     }
 }
 
-pub(super) unsafe extern "C" fn reovim_ex_try_free(program: *mut c_void) {
-    unsafe { vim_regfree(program) }
-}
+pub(super) use vim_regfree as reovim_ex_try_free;
 
 pub(super) unsafe extern "C-unwind" fn reovim_ex_try_diagnostic(kind: i32, arg: *mut u8) {
     unsafe {

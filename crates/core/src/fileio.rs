@@ -35,7 +35,7 @@ mod encoding {
         }
     }
 
-    pub(super) unsafe extern "C-unwind" fn reovim_fileio_set_options(
+    pub unsafe extern "C-unwind" fn reovim_fileio_set_options(
         set: bool,
         e: *mut crate::value::abi_types::Exarg,
     ) {
