@@ -528,10 +528,7 @@ option_cb!(reovim_did_set_wildmode, (_args:*mut OptionSet) -> *const u8, h, {
 });
 
 export!(reovim_skip_to_option_part, (value:*const u8) -> *mut u8, _h, {
-    let mut value = value;
-    if *value == b',' { value = value.add(1); }
-    while *value == b' ' { value = value.add(1); }
-    value.cast_mut()
+    value.add(parse::skip_to_option_part_offset(bytes(value))).cast_mut()
 });
 export!(reovim_copy_option_part, (option:*mut *mut u8, buffer:*mut u8, capacity:usize, separators:*mut u8) -> usize, h, {
     let value = *option;
@@ -1086,24 +1083,15 @@ option_cb!(reovim_did_set_wrap, (args:*mut OptionSet) -> *const u8, h, {
 });
 
 option_cb!(reovim_did_set_mousescroll, (_args:*mut OptionSet) -> *const u8, h, {
-    let mut vertical = -1;
-    let mut horizontal = -1;
-    for part in bytes(*MOUSE_SCROLL).split(|&character|character==b',') {
-        if part.len()<=4 { return h.invalid_argument(); }
-        let output=if part.starts_with(b"ver:") { &mut vertical }
-            else if part.starts_with(b"hor:") { &mut horizontal } else { return h.invalid_argument(); };
-        if *output!= -1 { return h.invalid_argument(); }
-        if part[4..].iter().any(|character|!character.is_ascii_digit()) { return c"E5080: Digit expected".as_ptr().cast(); }
-        let mut number=0i32;
-        for &character in &part[4..] {
-            let Some(next)=number.checked_mul(10).and_then(|value|value.checked_add((character-b'0')as i32)) else { return h.invalid_argument(); };
-            number=next;
+    match parse::parse_mousescroll(bytes(*MOUSE_SCROLL)) {
+        Ok((vertical, horizontal)) => {
+            *MOUSE_VERTICAL = vertical;
+            *MOUSE_HORIZONTAL = horizontal;
+            ptr::null()
         }
-        *output=number as i64;
+        Err(parse::MousescrollError::InvalidArgument) => h.invalid_argument(),
+        Err(parse::MousescrollError::DigitExpected) => c"E5080: Digit expected".as_ptr().cast(),
     }
-    *MOUSE_VERTICAL=if vertical== -1 {3}else{vertical};
-    *MOUSE_HORIZONTAL=if horizontal== -1 {6}else{horizontal};
-    ptr::null()
 });
 option_cb!(reovim_did_set_complete, (args:*mut OptionSet) -> *const u8, h, {
     let mut value=option_text(args);
@@ -3183,43 +3171,10 @@ export!(reovim_restore_option_context, (state:*mut c_void, scope:i32) -> (), h, 
         _ => {},
     }
 });
-unsafe fn shown_in_current_tab(w: &crate::value::window::WindowHost, buffer: *mut c_void) -> bool {
-    unsafe {
-        let mut window = *w.first_win();
-        while !window.is_null() {
-            if WindowRef::from_raw_unchecked(window).read(win::BUFFER) == buffer {
-                return true;
-            }
-            window = WindowRef::from_raw_unchecked(window).read(win::NEXT);
-        }
-        false
-    }
-}
-/// Reads an option of a window or buffer that is not current without switching to it.
-///
-/// `reovim_get_option_value_for` used to enter the target first (`switch_win_noblock` for a
-/// window, the full `aucmd_prepbuf`/`aucmd_restbuf` round trip for a buffer) and then read
-/// `curbuf`/`curwin`. The value comes from the same option slot either way, so this resolves the
-/// slot against the target directly. Returns `None` where the switch decides the answer and the
-/// slow path must run:
-/// - the target is already current (no switch happens anyway);
-/// - buffer scope with an option that has a window-local slot, or a buffer option kept in the
-///   window's syntax block ('spell*', owner 3): `aucmd_prepbuf` chooses which window is read;
-/// - 'modified': only the current buffer's value goes through `buffer_is_changed()`;
-/// - a buffer target whose switch would allocate the autocmd window (first use only): that takes
-///   a window handle, and later handles must match;
-/// - a buffer target no window in the current tab shows, read from a prompt buffer.
-///
-/// For a buffer target no window in the current tab shows, it keeps the global redraw flags the
-/// autocmd window's `win_enter` sets. See docs/optimization/t2-option-get-direct.md.
-unsafe fn get_option_value_direct(
-    h: &OptionHost,
-    index: i32,
-    flags: i32,
-    scope: i32,
-    from: *mut c_void,
-) -> Option<OptionValue> {
-    unsafe {
+export!(reovim_get_option_value_for, (index:i32,flags:i32,scope:i32,from:*mut c_void,error:*mut crate::script::api_object::ApiError) -> OptionValue, h, {
+    // Fast path: resolve the option slot directly without switching windows/buffers when the
+    // switch does not decide the answer (see docs/optimization/t2-option-get-direct.md).
+    let direct: Option<OptionValue> = (|| {
         if index == -1 || from.is_null() {
             return None;
         }
@@ -3246,8 +3201,6 @@ unsafe fn get_option_value_direct(
                         return None;
                     }
                 }
-                // Allocating the autocmd window takes a window handle: let the switching path do
-                // it at the same moment as before, so later handles stay the same.
                 if crate::autocmd::context::autocmd_window_needed(from) {
                     return None;
                 }
@@ -3263,14 +3216,22 @@ unsafe fn get_option_value_direct(
         {
             return None;
         }
-        if window.is_null() && !shown_in_current_tab(w, buffer) {
-            // `aucmd_prepbuf` would `win_enter` the autocmd window. Leaving a prompt window
-            // touches Insert mode state, so that case keeps the real switch.
+        let mut shown = false;
+        if window.is_null() {
+            let mut win_cur = *w.first_win();
+            while !win_cur.is_null() {
+                if WindowRef::from_raw_unchecked(win_cur).read(win::BUFFER) == buffer {
+                    shown = true;
+                    break;
+                }
+                win_cur = WindowRef::from_raw_unchecked(win_cur).read(win::NEXT);
+            }
+        }
+        if window.is_null() && !shown {
             let current = *w.current_buf();
             if *BufferRef::from_raw_unchecked(current).read(buf::TYPE) == b'p' {
                 return None;
             }
-            // `win_enter_ext` leaves these behind; a cached 'tabline' relies on the redraw (#87).
             *WindowRef::from_raw_unchecked(*w.current_win()).field(win::REDR_STATUS) = true;
             *w.redraw_tabline() = true;
             *NEED_TITLE = true;
@@ -3279,10 +3240,8 @@ unsafe fn get_option_value_direct(
             reovim_optval_from_varp(index, variable, h),
             h,
         ))
-    }
-}
-export!(reovim_get_option_value_for, (index:i32,flags:i32,scope:i32,from:*mut c_void,error:*mut crate::script::api_object::ApiError) -> OptionValue, h, {
-    if let Some(value) = get_option_value_direct(h,index,flags,scope,from) { return value; }
+    })();
+    if let Some(value) = direct { return value; }
     let mut storage = core::mem::MaybeUninit::<[usize;16]>::uninit();
     let state = if scope == 0 { ptr::null_mut() } else { storage.as_mut_ptr().cast() };
     let switched = reovim_switch_option_context(state,scope,from,error,h);
@@ -3816,69 +3775,6 @@ unsafe fn buffer_option_context(_h: &OptionHost, buffer: *mut c_void, offset: us
             load(lifecycle::reovim_get_option(index), OPTION_CONTEXT);
     }
 }
-unsafe fn apply_buffer_option_operations(h: &OptionHost, buffer: *mut c_void) {
-    unsafe {
-        let mut count = 0;
-        let operations = crate::options::retired::reovim_buffer_option_operations(&mut count);
-        for operation in core::slice::from_raw_parts(operations, count) {
-            let destination = field::<u8>(buffer, operation.offset);
-            match operation.kind {
-                0 => ptr::copy_nonoverlapping(
-                    operation.source.cast::<u8>(),
-                    destination,
-                    operation.size,
-                ),
-                1 => {
-                    *destination.cast::<*mut u8>() =
-                        duplicate_option_text(h, bytes(*operation.source.cast::<*mut u8>()))
-                }
-                2 => buffer_option_context(h, buffer, operation.offset, operation.index),
-                3 => *destination.cast::<*mut u8>() = h.empty(),
-                4 => match operation.size {
-                    1 => *destination = operation.constant as u8,
-                    2 => *destination.cast::<i16>() = operation.constant as i16,
-                    4 => *destination.cast::<i32>() = operation.constant as i32,
-                    8 => *destination.cast::<i64>() = operation.constant,
-                    _ => unreachable!(),
-                },
-                5 => crate::options::retired::reovim_buffer_option_callback(
-                    operation.constant as i32,
-                    buffer,
-                ),
-                6 => {
-                    if *BUFFER_SWAP_FLAGS & BUFFER_NO_SWAP != 0 {
-                        ptr::write_bytes(destination, 0, operation.size);
-                    } else {
-                        ptr::copy_nonoverlapping(
-                            operation.source.cast::<u8>(),
-                            destination,
-                            operation.size,
-                        );
-                        buffer_option_context(h, buffer, BUFFER_SWAP_CONTEXT, operation.index);
-                    }
-                }
-                7 => {
-                    let value = *operation.source.cast::<*mut u8>();
-                    if !value.is_null() && value != h.empty() {
-                        crate::upcalls_l3::reovim_upcall_l3_tabstop_set(value, destination.cast());
-                    } else {
-                        *destination.cast::<*mut i32>() = ptr::null_mut();
-                    }
-                }
-                8 => {
-                    let value = *operation.source.cast::<*mut u8>();
-                    *destination.cast::<*mut u8>() = if value.is_null() {
-                        ptr::null_mut()
-                    } else {
-                        duplicate_option_text(h, bytes(value))
-                    };
-                }
-                9 => *destination.cast::<i16>() |= operation.constant as i16,
-                _ => unreachable!(),
-            }
-        }
-    }
-}
 unsafe fn copy_buffer_tabstops(buffer: *mut c_void) {
     unsafe {
         let value = *VARIABLE_TABSTOPS_GLOBAL;
@@ -3917,7 +3813,47 @@ export!(reovim_buf_copy_options, (buffer:*mut c_void,flags:i32) -> (), h, {
                 *BufferRef::from_raw_unchecked(buffer).field(buf::HIDDEN) = h.empty();
                 *BufferRef::from_raw_unchecked(buffer).field(buf::TYPE) = h.empty();
             }
-            apply_buffer_option_operations(h,buffer);
+            let mut op_count = 0;
+            let operations = crate::options::retired::reovim_buffer_option_operations(&mut op_count);
+            for operation in core::slice::from_raw_parts(operations, op_count) {
+                let destination = field::<u8>(buffer, operation.offset);
+                match operation.kind {
+                    0 => ptr::copy_nonoverlapping(operation.source.cast::<u8>(), destination, operation.size),
+                    1 => *destination.cast::<*mut u8>() = duplicate_option_text(h, bytes(*operation.source.cast::<*mut u8>())),
+                    2 => buffer_option_context(h, buffer, operation.offset, operation.index),
+                    3 => *destination.cast::<*mut u8>() = h.empty(),
+                    4 => match operation.size {
+                        1 => *destination = operation.constant as u8,
+                        2 => *destination.cast::<i16>() = operation.constant as i16,
+                        4 => *destination.cast::<i32>() = operation.constant as i32,
+                        8 => *destination.cast::<i64>() = operation.constant,
+                        _ => unreachable!(),
+                    },
+                    5 => crate::options::retired::reovim_buffer_option_callback(operation.constant as i32, buffer),
+                    6 => {
+                        if *BUFFER_SWAP_FLAGS & BUFFER_NO_SWAP != 0 {
+                            ptr::write_bytes(destination, 0, operation.size);
+                        } else {
+                            ptr::copy_nonoverlapping(operation.source.cast::<u8>(), destination, operation.size);
+                            buffer_option_context(h, buffer, BUFFER_SWAP_CONTEXT, operation.index);
+                        }
+                    }
+                    7 => {
+                        let value = *operation.source.cast::<*mut u8>();
+                        if !value.is_null() && value != h.empty() {
+                            crate::upcalls_l3::reovim_upcall_l3_tabstop_set(value, destination.cast());
+                        } else {
+                            *destination.cast::<*mut i32>() = ptr::null_mut();
+                        }
+                    }
+                    8 => {
+                        let value = *operation.source.cast::<*mut u8>();
+                        *destination.cast::<*mut u8>() = if value.is_null() { ptr::null_mut() } else { duplicate_option_text(h, bytes(value)) };
+                    }
+                    9 => *destination.cast::<i16>() |= operation.constant as i16,
+                    _ => unreachable!(),
+                }
+            }
             if preserve_help {
                 *BufferRef::from_raw_unchecked(buffer).field(buf::KEYWORD_OPTION) = saved_keywords;
                 copy_buffer_tabstops(buffer);

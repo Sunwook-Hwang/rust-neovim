@@ -12,6 +12,17 @@ static CMDLINE_COLOR_PREVIOUS_ERRORS: SyncCell<i32> = SyncCell::new(0);
 static COMPLETION_FIRST_MATCH: SyncCell<i32> = SyncCell::new(0);
 static CMDLINE_LEVEL: SyncCell<i32> = SyncCell::new(0);
 
+macro_rules! host_forward {
+    ($(#[$meta:meta])* $name:ident ($($arg:ident : $typ:ty),* $(,)?) $(-> $ret:ty)? => $target:path) => {
+        $(#[$meta])*
+        #[inline]
+        pub unsafe fn $name(&self, $($arg: $typ),*) $(-> $ret)? {
+            // SAFETY: Caller obeys the forwarded upcall/module C-ABI contract on the main thread.
+            unsafe { $target($($arg),*) }
+        }
+    };
+}
+
 impl OptionHost {
     #[inline(always)]
     pub fn messages(&self) -> *const crate::message::Host {
@@ -122,14 +133,8 @@ impl OptionHost {
     }
 
     // ── Direct Spell & API incoming / native exports ────────────────────────
-    #[inline]
-    pub unsafe fn clear_error(&self, err: *mut ApiError) {
-        unsafe { crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_api_clear_error_native(err) }
-    }
-    #[inline]
-    pub unsafe fn command_clear_error(&self, err: *mut ApiError) {
-        unsafe { crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_api_clear_error_native(err) }
-    }
+    host_forward!(clear_error(err: *mut ApiError) => crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_api_clear_error_native);
+    host_forward!(command_clear_error(err: *mut ApiError) => crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_api_clear_error_native);
     #[inline]
     pub unsafe fn arena_dict(&self, arena: *mut c_void, size: usize) -> ApiDict {
         unsafe {
@@ -139,26 +144,9 @@ impl OptionHost {
             )
         }
     }
-    #[inline]
-    pub unsafe fn free_api_object(&self, obj: ApiObject) {
-        unsafe { crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_api_free_object_native(obj) }
-    }
-    #[inline]
-    pub unsafe fn command_try_enter(&self, state: *mut c_void) {
-        unsafe {
-            crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_command_try_enter(
-                state,
-            )
-        }
-    }
-    #[inline]
-    pub unsafe fn command_try_leave(&self, state: *mut c_void, err: *mut ApiError) {
-        unsafe {
-            crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_command_try_leave(
-                state, err,
-            )
-        }
-    }
+    host_forward!(free_api_object(obj: ApiObject) => crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_api_free_object_native);
+    host_forward!(command_try_enter(state: *mut c_void) => crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_command_try_enter);
+    host_forward!(command_try_leave(state: *mut c_void, err: *mut ApiError) => crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_command_try_leave);
     #[inline]
     pub unsafe fn cmdline_arena_array(
         &self,
@@ -187,55 +175,18 @@ impl OptionHost {
             )
         }
     }
-    #[inline]
-    pub unsafe fn cmdpreview_create_namespace(&self, name: ApiString) -> i64 {
-        unsafe { crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_create_namespace_native(name) }
-    }
+    host_forward!(cmdpreview_create_namespace(name: ApiString) -> i64 => crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_create_namespace_native);
 
     // ── Screen / Popup / Grid / Highlight / Indent / Fuzzy / Signs ──────────
-    #[inline]
-    pub unsafe fn all_redraw(&self, kind: i32) {
-        unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(kind) }
-    }
-    #[inline]
-    pub unsafe fn completion_grid_puts(
-        &self,
-        col: i32,
-        text: *const u8,
-        len: i32,
-        attr: i32,
-    ) -> i32 {
-        // SAFETY: caller upholds valid grid column and string slice preconditions of `grid_line_puts`.
-        unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_puts(col, text, len, attr) }
-    }
-    #[inline]
-    pub unsafe fn popup_height(&self) -> i32 {
-        unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_pum_get_height() }
-    }
-    #[inline]
-    pub unsafe fn popup_clear(&self) {
-        unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_pum_clear() }
-    }
-    #[inline]
-    pub unsafe fn popup_undisplay(&self, immediate: bool) {
-        unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_pum_undisplay(immediate) }
-    }
-    #[inline]
-    pub unsafe fn cmdwin_hide_popup(&self, immediate: bool) {
-        unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_pum_undisplay(immediate) }
-    }
-    #[inline]
-    pub unsafe fn popup_visible(&self) -> bool {
-        unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_pum_visible() }
-    }
-    #[inline]
-    pub unsafe fn cmdline_popup_check_clear(&self) {
-        unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_pum_check_clear() }
-    }
-    #[inline]
-    pub unsafe fn fuzzy_string_match(&self, text: *mut u8, pattern: *const u8) -> i32 {
-        unsafe { crate::upcalls_l3::reovim_upcall_l3_fuzzy_match_str(text, pattern) }
-    }
+    host_forward!(all_redraw(kind: i32) => crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later);
+    host_forward!(completion_grid_puts(col: i32, text: *const u8, len: i32, attr: i32) -> i32 => crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_puts);
+    host_forward!(popup_height() -> i32 => crate::upcalls_l6_grid::reovim_upcall_l6g_pum_get_height);
+    host_forward!(popup_clear() => crate::upcalls_l6_grid::reovim_upcall_l6g_pum_clear);
+    host_forward!(popup_undisplay(immediate: bool) => crate::upcalls_l6_grid::reovim_upcall_l6g_pum_undisplay);
+    host_forward!(cmdwin_hide_popup(immediate: bool) => crate::upcalls_l6_grid::reovim_upcall_l6g_pum_undisplay);
+    host_forward!(popup_visible() -> bool => crate::upcalls_l6_grid::reovim_upcall_l6g_pum_visible);
+    host_forward!(cmdline_popup_check_clear() => crate::upcalls_l6_grid::reovim_upcall_l6g_pum_check_clear);
+    host_forward!(fuzzy_string_match(text: *mut u8, pattern: *const u8) -> i32 => crate::upcalls_l3::reovim_upcall_l3_fuzzy_match_str);
     #[inline]
     pub unsafe fn fuzzy_string_convert(
         &self,
@@ -253,38 +204,14 @@ impl OptionHost {
             )
         }
     }
-    #[inline]
-    pub unsafe fn completion_word_end(&self, ptr: *mut u8) -> *mut u8 {
-        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_compl_find_word_end(ptr) }
-    }
-    #[inline]
-    pub unsafe fn completion_use_popup(&self, needed: bool) -> bool {
-        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_compl_use_pum(needed) }
-    }
-    #[inline]
-    pub unsafe fn prompt_generation(&self) -> u32 {
-        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_cmdline_last_prompt_id() }
-    }
-    #[inline]
-    pub unsafe fn completion_initialize(&self, xp: *mut c_void) {
-        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_expand_init(xp) }
-    }
-    #[inline]
-    pub unsafe fn cmdline_init_search(&self, state: *mut c_void) {
-        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_init_incsearch(state) }
-    }
-    #[inline]
-    pub unsafe fn cmdline_ui_hide(&self, abort: bool) {
-        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_ui_ext_cmdline_hide(abort) }
-    }
-    #[inline]
-    pub unsafe fn no_search_highlight(&self, flag: bool) {
-        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_set_no_hlsearch(flag) }
-    }
-    #[inline]
-    pub unsafe fn completion_sign_context(&self, xp: *mut c_void, arg: *mut u8) {
-        unsafe { crate::upcalls_l2::reovim_upcall_l2_sign_set_context_in_sign_cmd(xp, arg) }
-    }
+    host_forward!(completion_word_end(ptr: *mut u8) -> *mut u8 => crate::upcalls_l5_input::reovim_upcall_l5i_compl_find_word_end);
+    host_forward!(completion_use_popup(needed: bool) -> bool => crate::upcalls_l4_eval::reovim_upcall_l4e_compl_use_pum);
+    host_forward!(prompt_generation() -> u32 => crate::upcalls_l4_eval::reovim_upcall_l4e_cmdline_last_prompt_id);
+    host_forward!(completion_initialize(xp: *mut c_void) => crate::upcalls_l4_eval::reovim_upcall_l4e_expand_init);
+    host_forward!(cmdline_init_search(state: *mut c_void) => crate::upcalls_l4_eval::reovim_upcall_l4e_init_incsearch);
+    host_forward!(cmdline_ui_hide(abort: bool) => crate::upcalls_l4_eval::reovim_upcall_l4e_ui_ext_cmdline_hide);
+    host_forward!(no_search_highlight(flag: bool) => crate::upcalls_l4_eval::reovim_upcall_l4e_set_no_hlsearch);
+    host_forward!(completion_sign_context(xp: *mut c_void, arg: *mut u8) => crate::upcalls_l2::reovim_upcall_l2_sign_set_context_in_sign_cmd);
 
     // ── Messages & UI (reached via self.screen.messages / .ui) ──────────────
     #[inline]
@@ -367,56 +294,17 @@ impl OptionHost {
         // SAFETY: caller upholds valid string slice and message host preconditions.
         unsafe { crate::message::reovim_msg_puts_len(s, len, hl, hist, self.messages()) }
     }
-    #[inline]
-    pub unsafe fn cursor_shape(&self) {
-        unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_cursor_shape() }
-    }
-    #[inline]
-    pub unsafe fn completion_ui_flush(&self) {
-        unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_flush() }
-    }
-    #[inline]
-    pub unsafe fn search_busy_start(&self) {
-        unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_busy_start() }
-    }
-    #[inline]
-    pub unsafe fn search_busy_stop(&self) {
-        unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_busy_stop() }
-    }
+    host_forward!(cursor_shape() => crate::upcalls_l6_ui::reovim_upcall_l6u_cursor_shape);
+    host_forward!(completion_ui_flush() => crate::upcalls_l6_ui::reovim_upcall_l6u_flush);
+    host_forward!(search_busy_start() => crate::upcalls_l6_ui::reovim_upcall_l6u_busy_start);
+    host_forward!(search_busy_stop() => crate::upcalls_l6_ui::reovim_upcall_l6u_busy_stop);
 
     // ── Options / Completion / Syntax / Search / Mbyte / Text / UTF8 ────────
-    #[allow(clippy::too_many_arguments)]
-    #[inline]
-    pub unsafe fn completion_wildcard_context(
-        &self,
-        command: *mut c_void,
-        argument: *const u8,
-        filter: bool,
-        xp: *mut c_void,
-        context: *mut i32,
-    ) {
-        unsafe {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_set_ctx_wildcard(
-                command, argument, filter, xp, context,
-            )
-        }
-    }
-    #[inline]
-    pub unsafe fn reset_highlight_expansion(&self) {
-        unsafe { crate::upcalls_l3::reovim_upcall_l3_reset_expand_highlight() }
-    }
-    #[inline]
-    pub unsafe fn cmdpreview_save_search(&self) {
-        unsafe { crate::upcalls_l3::reovim_upcall_l3_save_search_patterns() }
-    }
-    #[inline]
-    pub unsafe fn cmdpreview_restore_search(&self) {
-        unsafe { crate::upcalls_l3::reovim_upcall_l3_restore_search_patterns() }
-    }
-    #[inline]
-    pub unsafe fn character(&self, p: *const u8) -> i32 {
-        unsafe { crate::utf8::reovim_utf_ptr2char(p) }
-    }
+    host_forward!(#[allow(clippy::too_many_arguments)] completion_wildcard_context(command: *mut c_void, argument: *const u8, filter: bool, xp: *mut c_void, context: *mut i32) => crate::upcalls_l4_eval::reovim_upcall_l4e_set_ctx_wildcard);
+    host_forward!(reset_highlight_expansion() => crate::upcalls_l3::reovim_upcall_l3_reset_expand_highlight);
+    host_forward!(cmdpreview_save_search() => crate::upcalls_l3::reovim_upcall_l3_save_search_patterns);
+    host_forward!(cmdpreview_restore_search() => crate::upcalls_l3::reovim_upcall_l3_restore_search_patterns);
+    host_forward!(character(p: *const u8) -> i32 => crate::utf8::reovim_utf_ptr2char);
     #[inline]
     pub unsafe fn cluster_length(&self, p: *const u8) -> i32 {
         unsafe {
@@ -435,15 +323,8 @@ impl OptionHost {
             )
         }
     }
-    #[inline]
-    pub unsafe fn char_cells(&self, c: i32) -> i32 {
-        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_t_char2cells(c) }
-    }
-    #[inline]
-    pub unsafe fn digits_int(&self, pp: *mut *mut u8, strict: bool, def: i32) -> i32 {
-        // SAFETY: link-time L4 eval text upcall; caller satisfies editor invariants.
-        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_t_getdigits_int(pp, strict, def) }
-    }
+    host_forward!(char_cells(c: i32) -> i32 => crate::upcalls_l4_eval::reovim_upcall_l4e_t_char2cells);
+    host_forward!(digits_int(pp: *mut *mut u8, strict: bool, def: i32) -> i32 => crate::upcalls_l4_eval::reovim_upcall_l4e_t_getdigits_int);
     #[inline]
     pub unsafe fn completion_translate_byte(&self, c: i32) -> *mut u8 {
         unsafe {
@@ -453,18 +334,9 @@ impl OptionHost {
             )
         }
     }
-    #[inline]
-    pub unsafe fn menu_separator(&self, name: *const u8) -> bool {
-        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_menu_is_separator(name) }
-    }
-    #[inline]
-    pub unsafe fn completion_is_directory(&self, name: *const u8) -> bool {
-        unsafe { crate::filesystem::reovim_os_isdir(name) }
-    }
-    #[inline]
-    pub unsafe fn completion_next_command(&self, p: *const u8) -> *mut u8 {
-        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_find_nextcmd(p) }
-    }
+    host_forward!(menu_separator(name: *const u8) -> bool => crate::upcalls_l4_eval::reovim_upcall_l4e_menu_is_separator);
+    host_forward!(completion_is_directory(name: *const u8) -> bool => crate::filesystem::reovim_os_isdir);
+    host_forward!(completion_next_command(p: *const u8) -> *mut u8 => crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_find_nextcmd);
     #[inline]
     pub unsafe fn search_skip_range(&self, cmd: *const u8, ctx: *mut i32) -> *mut u8 {
         unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_ex_range(cmd, ctx, 0) }
@@ -479,10 +351,7 @@ impl OptionHost {
             crate::upcalls_l4_eval::reovim_upcall_l4e_e_optval_as_tv(eval_val, numbool)
         }
     }
-    #[inline]
-    pub unsafe fn callback_free(&self, cb: *mut Callback) {
-        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(cb) }
-    }
+    host_forward!(callback_free(cb: *mut Callback) => crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free);
     #[inline]
     pub unsafe fn script_heredoc(
         &self,
@@ -493,14 +362,8 @@ impl OptionHost {
         // SAFETY: link-time L4 eval upcall; caller satisfies editor invariants.
         unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_v_heredoc(command.cast(), cmd, script) }
     }
-    #[inline]
-    pub unsafe fn cmdline_color_global_dictionary(&self) -> *mut Dict {
-        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_global_dict() }
-    }
-    #[inline]
-    pub unsafe fn cmdline_set_variable_character(&self, c: i32) {
-        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_char(c) }
-    }
+    host_forward!(cmdline_color_global_dictionary() -> *mut Dict => crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_global_dict);
+    host_forward!(cmdline_set_variable_character(c: i32) => crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_char);
     #[inline]
     pub unsafe fn completion_hash_insert(
         &self,
@@ -545,75 +408,20 @@ impl OptionHost {
     }
 
     // ── Input / Digraph / Mapping / State / Register / Clipboard / History ──
-    #[inline]
-    pub unsafe fn cmdline_digraph(&self, ch: i32) -> i32 {
-        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_dig_do(ch) }
-    }
-    #[inline]
-    pub unsafe fn cmdline_get_digraph(&self, cmdline: bool) -> i32 {
-        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_dig_get(cmdline) }
-    }
-    #[inline]
-    pub unsafe fn stuff_character(&self, c: i32) {
-        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_buf_stuffchar_readbuff(c) }
-    }
-    #[inline]
-    pub unsafe fn completion_character_available(&self) -> bool {
-        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_buf_char_avail() }
-    }
-    #[inline]
-    pub unsafe fn completion_peek_character(&self) -> i32 {
-        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_buf_vpeekc() }
-    }
-    #[inline]
-    pub unsafe fn cmdline_insert_typeahead(
-        &self,
-        s: *mut u8,
-        noremap: i32,
-        offset: i32,
-        nottyped: bool,
-        silent: bool,
-    ) -> i32 {
-        unsafe {
-            crate::upcalls_l5_input::reovim_upcall_l5i_buf_ins_typebuf(
-                s, noremap, offset, nottyped, silent,
-            )
-        }
-    }
-    #[inline]
-    pub unsafe fn command_stuff_empty(&self) -> bool {
-        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_buf_stuff_empty() }
-    }
-    #[inline]
-    pub unsafe fn command_peek_any(&self) -> i32 {
-        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_buf_vpeekc_any() }
-    }
-    #[inline]
-    pub unsafe fn cmdline_plain_character(&self) -> i32 {
-        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_buf_plain_vgetc() }
-    }
-    #[inline]
-    pub unsafe fn cmdline_unget_character(&self, c: i32) {
-        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_buf_vungetc(c) }
-    }
-    #[inline]
-    pub unsafe fn cmdline_get_character(&self) -> i32 {
-        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_buf_vgetc() }
-    }
-    #[inline]
-    pub unsafe fn cmdline_stuff_read_buffer(&self, s: *const u8) {
-        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_buf_stuff_readbuff_spec(s) }
-    }
-    #[inline]
-    pub unsafe fn cmdline_execute_lua(&self, may_repeat: bool, discard: bool) -> bool {
-        unsafe {
-            crate::upcalls_l5_input::reovim_upcall_l5i_buf_map_execute_lua(may_repeat, discard)
-        }
-    }
-    #[inline]
-    pub unsafe fn completion_beep_flush(&self) {
-        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_buf_beep_flush() }
-    }
+    host_forward!(cmdline_digraph(ch: i32) -> i32 => crate::upcalls_l5_input::reovim_upcall_l5i_dig_do);
+    host_forward!(cmdline_get_digraph(cmdline: bool) -> i32 => crate::upcalls_l5_input::reovim_upcall_l5i_dig_get);
+    host_forward!(stuff_character(c: i32) => crate::upcalls_l5_input::reovim_upcall_l5i_buf_stuffchar_readbuff);
+    host_forward!(completion_character_available() -> bool => crate::upcalls_l5_input::reovim_upcall_l5i_buf_char_avail);
+    host_forward!(completion_peek_character() -> i32 => crate::upcalls_l5_input::reovim_upcall_l5i_buf_vpeekc);
+    host_forward!(cmdline_insert_typeahead(s: *mut u8, noremap: i32, offset: i32, nottyped: bool, silent: bool) -> i32 => crate::upcalls_l5_input::reovim_upcall_l5i_buf_ins_typebuf);
+    host_forward!(command_stuff_empty() -> bool => crate::upcalls_l5_input::reovim_upcall_l5i_buf_stuff_empty);
+    host_forward!(command_peek_any() -> i32 => crate::upcalls_l5_input::reovim_upcall_l5i_buf_vpeekc_any);
+    host_forward!(cmdline_plain_character() -> i32 => crate::upcalls_l5_input::reovim_upcall_l5i_buf_plain_vgetc);
+    host_forward!(cmdline_unget_character(c: i32) => crate::upcalls_l5_input::reovim_upcall_l5i_buf_vungetc);
+    host_forward!(cmdline_get_character() -> i32 => crate::upcalls_l5_input::reovim_upcall_l5i_buf_vgetc);
+    host_forward!(cmdline_stuff_read_buffer(s: *const u8) => crate::upcalls_l5_input::reovim_upcall_l5i_buf_stuff_readbuff_spec);
+    host_forward!(cmdline_execute_lua(may_repeat: bool, discard: bool) -> bool => crate::upcalls_l5_input::reovim_upcall_l5i_buf_map_execute_lua);
+    host_forward!(completion_beep_flush() => crate::upcalls_l5_input::reovim_upcall_l5i_buf_beep_flush);
     #[inline]
     pub unsafe fn completion_mappings(
         &self,
@@ -631,40 +439,9 @@ impl OptionHost {
             )
         }
     }
-    #[inline]
-    pub unsafe fn cmdline_check_abbreviation(
-        &self,
-        c: i32,
-        line: *mut u8,
-        col: i32,
-        mincol: i32,
-    ) -> bool {
-        // SAFETY: link-time L5 input upcall; caller satisfies editor invariants.
-        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_map_check_abbr(c, line, col, mincol) }
-    }
-    #[inline]
-    pub unsafe fn command_language_mapping(&self, rhs: *const u8, mode: i32, abbr: bool) -> bool {
-        // SAFETY: link-time L5 input upcall; caller satisfies editor invariants.
-        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_map_to_exists_mode(rhs, mode, abbr) }
-    }
-    #[inline]
-    #[allow(clippy::too_many_arguments)]
-    pub unsafe fn completion_map_context(
-        &self,
-        xp: *mut c_void,
-        cmd: *mut u8,
-        arg: *mut u8,
-        force: bool,
-        abbrev: bool,
-        unmap: bool,
-        index: i32,
-    ) -> *mut u8 {
-        unsafe {
-            crate::upcalls_l5_input::reovim_upcall_l5i_map_set_context(
-                xp, cmd, arg, force, abbrev, unmap, index,
-            )
-        }
-    }
+    host_forward!(cmdline_check_abbreviation(c: i32, line: *mut u8, col: i32, mincol: i32) -> bool => crate::upcalls_l5_input::reovim_upcall_l5i_map_check_abbr);
+    host_forward!(command_language_mapping(rhs: *const u8, mode: i32, abbr: bool) -> bool => crate::upcalls_l5_input::reovim_upcall_l5i_map_to_exists_mode);
+    host_forward!(#[allow(clippy::too_many_arguments)] completion_map_context(xp: *mut c_void, cmd: *mut u8, arg: *mut u8, force: bool, abbrev: bool, unmap: bool, index: i32) -> *mut u8 => crate::upcalls_l5_input::reovim_upcall_l5i_map_set_context);
     #[inline]
     pub unsafe fn cmdwin_add_mapping(
         &self,
@@ -682,130 +459,37 @@ impl OptionHost {
             )
         }
     }
-    #[inline]
-    pub unsafe fn command_safe_state(&self, safe: bool) {
-        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_st_may_trigger_safestate(safe) }
-    }
-    #[inline]
-    pub unsafe fn cmdline_handle_event(&self) {
-        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_st_handle_k_event() }
-    }
-    #[inline]
-    pub unsafe fn cmdline_mode_changed(&self) {
-        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_st_may_trigger_modechanged() }
-    }
-    #[inline]
-    pub unsafe fn expression_map_locked(&self) -> bool {
-        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_expr_locked() }
-    }
-    #[inline]
-    pub unsafe fn cmdline_valid_register(&self, reg: i32, writing: bool) -> bool {
-        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_reg_valid_yank(reg, writing) }
-    }
-    #[inline]
-    pub unsafe fn cmdline_special_register(
-        &self,
-        reg: i32,
-        output: *mut *mut u8,
-        allocated: *mut bool,
-        error: bool,
-    ) -> bool {
-        unsafe {
-            crate::upcalls_l5_input::reovim_upcall_l5i_reg_get_spec(reg, output, allocated, error)
-        }
-    }
-    #[inline]
-    pub unsafe fn cmdline_register_paste(&self, reg: i32, literal: bool, remcr: bool) -> bool {
-        // SAFETY: link-time L5 input upcall; caller satisfies editor invariants.
-        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_reg_cmdline_paste(reg, literal, remcr) }
-    }
-    #[inline]
-    pub unsafe fn cmdline_expression_register(&self) -> i32 {
-        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_reg_get_expr() }
-    }
-    #[inline]
-    pub unsafe fn cmdline_expression_line(&self) -> *mut u8 {
-        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_reg_get_expr_line() }
-    }
-    #[inline]
-    pub unsafe fn cmdwin_save_batch(&self) -> i32 {
-        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_cb_save() }
-    }
-    #[inline]
-    pub unsafe fn cmdwin_restore_batch(&self, saved: i32) {
-        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_cb_restore(saved) }
-    }
-    #[inline]
-    pub unsafe fn cmdline_paste_breakcheck(&self) {
-        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck() }
-    }
-    #[inline]
-    pub unsafe fn cmdline_history_length(&self) -> i32 {
-        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_h_len() }
-    }
-    #[inline]
-    pub unsafe fn cmdline_history_index(&self, hist_type: i32) -> *mut i32 {
-        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_h_idx_ptr(hist_type) }
-    }
+    host_forward!(command_safe_state(safe: bool) => crate::upcalls_l5_input::reovim_upcall_l5i_st_may_trigger_safestate);
+    host_forward!(cmdline_handle_event() => crate::upcalls_l5_input::reovim_upcall_l5i_st_handle_k_event);
+    host_forward!(cmdline_mode_changed() => crate::upcalls_l5_input::reovim_upcall_l5i_st_may_trigger_modechanged);
+    host_forward!(expression_map_locked() -> bool => crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_expr_locked);
+    host_forward!(cmdline_valid_register(reg: i32, writing: bool) -> bool => crate::upcalls_l5_input::reovim_upcall_l5i_reg_valid_yank);
+    host_forward!(cmdline_special_register(reg: i32, output: *mut *mut u8, allocated: *mut bool, error: bool) -> bool => crate::upcalls_l5_input::reovim_upcall_l5i_reg_get_spec);
+    host_forward!(cmdline_register_paste(reg: i32, literal: bool, remcr: bool) -> bool => crate::upcalls_l5_input::reovim_upcall_l5i_reg_cmdline_paste);
+    host_forward!(cmdline_expression_register() -> i32 => crate::upcalls_l5_input::reovim_upcall_l5i_reg_get_expr);
+    host_forward!(cmdline_expression_line() -> *mut u8 => crate::upcalls_l5_input::reovim_upcall_l5i_reg_get_expr_line);
+    host_forward!(cmdwin_save_batch() -> i32 => crate::upcalls_l5_input::reovim_upcall_l5i_cb_save);
+    host_forward!(cmdwin_restore_batch(saved: i32) => crate::upcalls_l5_input::reovim_upcall_l5i_cb_restore);
+    host_forward!(cmdline_paste_breakcheck() => crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck);
+    host_forward!(cmdline_history_length() -> i32 => crate::upcalls_l5_input::reovim_upcall_l5i_h_len);
+    host_forward!(cmdline_history_index(hist_type: i32) -> *mut i32 => crate::upcalls_l5_input::reovim_upcall_l5i_h_idx_ptr);
     #[inline]
     pub unsafe fn cmdline_history_entries(&self, hist_type: i32) -> *mut c_void {
         unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_h_table(hist_type).cast() }
     }
-    #[inline]
-    pub unsafe fn cmdline_history_initialize(&self) {
-        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_h_init() }
-    }
-    #[inline]
-    pub unsafe fn cmdline_history_type(&self, c: i32) -> i32 {
-        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_h_char2type(c) }
-    }
-    #[inline]
-    pub unsafe fn cmdline_history_add(
-        &self,
-        hist_type: i32,
-        text: *const u8,
-        len: usize,
-        mapping: bool,
-        sep: i32,
-    ) {
-        unsafe {
-            crate::upcalls_l5_input::reovim_upcall_l5i_h_add(hist_type, text, len, mapping, sep)
-        }
-    }
+    host_forward!(cmdline_history_initialize() => crate::upcalls_l5_input::reovim_upcall_l5i_h_init);
+    host_forward!(cmdline_history_type(c: i32) -> i32 => crate::upcalls_l5_input::reovim_upcall_l5i_h_char2type);
+    host_forward!(cmdline_history_add(hist_type: i32, text: *const u8, len: usize, mapping: bool, sep: i32) => crate::upcalls_l5_input::reovim_upcall_l5i_h_add);
 
     // ── Fold / Storage / Memline / Undo / Normal Mode / Extmark ─────────────
-    #[inline]
-    pub unsafe fn buffer_is_changed(&self) -> bool {
-        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_undo_current_changed() }
-    }
-    #[inline]
-    pub unsafe fn undo_sync(&self, force: bool) {
-        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_undo_sync(force) }
-    }
-    #[inline]
-    pub unsafe fn read_undo(&self, name: *mut u8, hash: *const u8, orig: *const u8) {
-        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_undo_read_file(name, hash, orig) }
-    }
-    #[inline]
-    pub unsafe fn cmdpreview_clear_undo(&self, b: *mut c_void) {
-        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_undo_clear(b) }
-    }
-    #[inline]
-    pub unsafe fn cmdpreview_free_blocks(&self, b: *mut c_void) {
-        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_undo_block_free(b) }
-    }
-    #[inline]
-    pub unsafe fn completion_current_line(&self, line: i32) -> *mut u8 {
-        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_ml_get(line) }
-    }
-    #[inline]
-    pub unsafe fn cmdline_position_increase(&self, lp: *mut Position) -> i32 {
-        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_ml_increment_skip(lp) }
-    }
-    #[inline]
-    pub unsafe fn cmdline_position_decrease(&self, lp: *mut Position) -> i32 {
-        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_ml_decrement_skip(lp) }
-    }
+    host_forward!(buffer_is_changed() -> bool => crate::upcalls_l2_storage::reovim_upcall_l2s_undo_current_changed);
+    host_forward!(undo_sync(force: bool) => crate::upcalls_l2_storage::reovim_upcall_l2s_undo_sync);
+    host_forward!(read_undo(name: *mut u8, hash: *const u8, orig: *const u8) => crate::upcalls_l2_storage::reovim_upcall_l2s_undo_read_file);
+    host_forward!(cmdpreview_clear_undo(b: *mut c_void) => crate::upcalls_l2_storage::reovim_upcall_l2s_undo_clear);
+    host_forward!(cmdpreview_free_blocks(b: *mut c_void) => crate::upcalls_l2_storage::reovim_upcall_l2s_undo_block_free);
+    host_forward!(completion_current_line(line: i32) -> *mut u8 => crate::upcalls_l2_storage::reovim_upcall_l2s_ml_get);
+    host_forward!(cmdline_position_increase(lp: *mut Position) -> i32 => crate::upcalls_l2_storage::reovim_upcall_l2s_ml_increment_skip);
+    host_forward!(cmdline_position_decrease(lp: *mut Position) -> i32 => crate::upcalls_l2_storage::reovim_upcall_l2s_ml_decrement_skip);
     #[inline]
     pub unsafe fn cmdwin_append_line(
         &self,
@@ -823,28 +507,9 @@ impl OptionHost {
             )
         }
     }
-    #[inline]
-    pub unsafe fn cmdwin_replace_line(&self, lnum: i32, line: *mut u8, copy: bool) -> i32 {
-        // SAFETY: caller upholds valid line number and C string preconditions of `ml_replace_current`.
-        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_ml_replace_current(lnum, line, copy) }
-    }
-    #[inline]
-    pub unsafe fn cmdwin_normal_enter(&self, cmdwin: bool, noexmode: bool) {
-        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_nm_normal_enter(cmdwin, noexmode) }
-    }
-    #[inline]
-    pub unsafe fn cmdpreview_clear_marks(
-        &self,
-        buf: *mut c_void,
-        ns: u32,
-        lr: i32,
-        lc: i32,
-        ur: i32,
-        uc: i32,
-    ) -> bool {
-        // SAFETY: caller upholds buffer pointer and range preconditions of `extmark_clear`.
-        unsafe { crate::upcalls_l2::reovim_upcall_l2_extmark_clear(buf, ns, lr, lc, ur, uc) }
-    }
+    host_forward!(cmdwin_replace_line(lnum: i32, line: *mut u8, copy: bool) -> i32 => crate::upcalls_l2_storage::reovim_upcall_l2s_ml_replace_current);
+    host_forward!(cmdwin_normal_enter(cmdwin: bool, noexmode: bool) => crate::upcalls_l5_input::reovim_upcall_l5i_nm_normal_enter);
+    host_forward!(cmdpreview_clear_marks(buf: *mut c_void, ns: u32, lr: i32, lc: i32, ur: i32, uc: i32) -> bool => crate::upcalls_l2::reovim_upcall_l2_extmark_clear);
 
     // ── Autocmd / Regex / Parser / Write / Arena / Env ──────────────────────
     #[inline]
@@ -919,45 +584,10 @@ impl OptionHost {
             ))
         }
     }
-    #[inline]
-    pub unsafe fn completion_free_regex(&self, prog: *mut crate::value::abi_types::Prog) {
-        unsafe { crate::upcalls_l3::reovim_upcall_l3_regex_free_program(prog) }
-    }
-    #[inline]
-    pub unsafe fn search_parse_modifiers(
-        &self,
-        command: *mut c_void,
-        error: *mut *const u8,
-        modifiers: *mut c_void,
-        skip: bool,
-    ) -> i32 {
-        unsafe {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_parse_modifiers(
-                command, error, modifiers, skip,
-            )
-        }
-    }
-    #[inline]
-    pub unsafe fn search_parse_address(
-        &self,
-        command: *mut c_void,
-        error: *mut *const u8,
-        silent: bool,
-    ) -> i32 {
-        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_parse_address(command, error, silent) }
-    }
-    #[inline]
-    pub unsafe fn cmdpreview_parse(
-        &self,
-        text: *mut *mut u8,
-        command: *mut c_void,
-        parsed: *mut c_void,
-        error: *mut *const u8,
-    ) -> bool {
-        unsafe {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_parse_cmdline(text, command, parsed, error)
-        }
-    }
+    host_forward!(completion_free_regex(prog: *mut crate::value::abi_types::Prog) => crate::upcalls_l3::reovim_upcall_l3_regex_free_program);
+    host_forward!(search_parse_modifiers(command: *mut c_void, error: *mut *const u8, modifiers: *mut c_void, skip: bool) -> i32 => crate::upcalls_l4_eval::reovim_upcall_l4e_parse_modifiers);
+    host_forward!(search_parse_address(command: *mut c_void, error: *mut *const u8, silent: bool) -> i32 => crate::upcalls_l4_eval::reovim_upcall_l4e_parse_address);
+    host_forward!(cmdpreview_parse(text: *mut *mut u8, command: *mut c_void, parsed: *mut c_void, error: *mut *const u8) -> bool => crate::upcalls_l4_eval::reovim_upcall_l4e_parse_cmdline);
     #[inline]
     pub unsafe fn cmdpreview_rename_buffer(&self, name: *const u8) -> i32 {
         unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_write_rename(name.cast_mut()) }

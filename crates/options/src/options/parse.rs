@@ -345,6 +345,57 @@ pub(super) fn copy_option_part_bytes(
     (len, pos)
 }
 
+/// Returns the byte offset past an optional leading `','` and any following ASCII spaces.
+pub(super) fn skip_to_option_part_offset(input: &[u8]) -> usize {
+    let mut pos = usize::from(input.first() == Some(&b','));
+    while pos < input.len() && input[pos] == b' ' {
+        pos += 1;
+    }
+    pos
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum MousescrollError {
+    InvalidArgument,
+    DigitExpected,
+}
+
+/// Parses `'mousescroll'` (`ver:<n>,hor:<m>`), returning `(vertical, horizontal)` with defaults `(3, 6)`.
+pub(super) fn parse_mousescroll(value: &[u8]) -> Result<(i64, i64), MousescrollError> {
+    let mut vertical = -1i64;
+    let mut horizontal = -1i64;
+    for part in value.split(|&ch| ch == b',') {
+        if part.len() <= 4 {
+            return Err(MousescrollError::InvalidArgument);
+        }
+        let output = if part.starts_with(b"ver:") {
+            &mut vertical
+        } else if part.starts_with(b"hor:") {
+            &mut horizontal
+        } else {
+            return Err(MousescrollError::InvalidArgument);
+        };
+        if *output != -1 {
+            return Err(MousescrollError::InvalidArgument);
+        }
+        if part[4..].iter().any(|ch| !ch.is_ascii_digit()) {
+            return Err(MousescrollError::DigitExpected);
+        }
+        let mut number = 0i32;
+        for &ch in &part[4..] {
+            number = number
+                .checked_mul(10)
+                .and_then(|v| v.checked_add((ch - b'0') as i32))
+                .ok_or(MousescrollError::InvalidArgument)?;
+        }
+        *output = i64::from(number);
+    }
+    Ok((
+        if vertical == -1 { 3 } else { vertical },
+        if horizontal == -1 { 6 } else { horizontal },
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -509,5 +560,32 @@ mod tests {
         let (len, consumed) = copy_option_part_bytes(b"abcdef,x", b",", &mut tiny);
         assert_eq!((len, consumed), (3, 6));
         assert_eq!(&tiny, b"abc\0");
+    }
+
+    #[test]
+    fn skip_to_option_part_offset_skips_single_comma_and_spaces() {
+        assert_eq!(skip_to_option_part_offset(b",  foo"), 3);
+        assert_eq!(skip_to_option_part_offset(b"   foo"), 3);
+        assert_eq!(skip_to_option_part_offset(b",,foo"), 1);
+        assert_eq!(skip_to_option_part_offset(b""), 0);
+    }
+
+    #[test]
+    fn parse_mousescroll_handles_defaults_and_errors() {
+        assert_eq!(parse_mousescroll(b"ver:5,hor:2"), Ok((5, 2)));
+        assert_eq!(parse_mousescroll(b"ver:0"), Ok((0, 6)));
+        assert_eq!(parse_mousescroll(b"hor:10"), Ok((3, 10)));
+        assert_eq!(
+            parse_mousescroll(b"ver:1,ver:2"),
+            Err(MousescrollError::InvalidArgument)
+        );
+        assert_eq!(
+            parse_mousescroll(b"ver:abc"),
+            Err(MousescrollError::DigitExpected)
+        );
+        assert_eq!(
+            parse_mousescroll(b"ver:"),
+            Err(MousescrollError::InvalidArgument)
+        );
     }
 }
