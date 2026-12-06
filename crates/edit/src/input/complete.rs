@@ -2788,14 +2788,28 @@ export!(reovim_ins_compl_has_autocomplete,()->bool,{
 export!(reovim_ins_compl_has_multiple,()->bool,{!crate::text_unicode::reovim_text_strchr((**host::shown()).text.data,i32::from(b'\n')).is_null()});
 export!(reovim_ins_compl_lnum_in_range,(line:i32)->bool,{reovim_ins_compl_has_multiple() && line>= *host::completion_line() && line<=(*completion_cursor()).line});
 export!(reovim_is_cpt_func_refresh_always,()->bool,{
-    let sources= *host::sources() as *mut Source;for index in 0..*host::source_count() {if (*sources.add(index as usize)).refresh_always {return true;}}false
+    let count = (*host::source_count()).max(0) as usize;
+    if count == 0 {
+        return false;
+    }
+    let sources = *host::sources() as *const Source;
+    core::slice::from_raw_parts(sources, count)
+        .iter()
+        .any(|s| s.refresh_always)
 });
 export!(reovim_find_word_start,(text:*mut u8)->*mut u8,{
-    let mut p=text;
-    while *p!=0 && *p!=10 && host::word_class(p)<=1 {p=p.add(crate::grapheme::reovim_utfc_ptr2len(p,crate::value::mbyte::retired::utf_composinglike) as usize);}p
+    let bytes = core::ffi::CStr::from_ptr(text.cast()).to_bytes();
+    let compose = crate::value::mbyte::retired::utf_composinglike;
+    let offset = find_word_start_offset(
+        bytes,
+        |s| host::word_class(s.as_ptr()),
+        |s| crate::grapheme::reovim_utfc_ptr2len(s.as_ptr(), compose) as usize,
+    );
+    text.add(offset)
 });
 export!(reovim_find_line_end,(text:*mut u8)->*mut u8,{
-    let mut p=text.add(core::ffi::CStr::from_ptr(text.cast()).to_bytes().len());while p>text && matches!(*p.sub(1),10|13) {p=p.sub(1);}p
+    let bytes = core::ffi::CStr::from_ptr(text.cast()).to_bytes();
+    text.add(trim_trailing_crlf_len(bytes))
 });
 export!(reovim_get_user_highlight_attr,(name:*const u8)->i32,{if name.is_null() || *name==0 {-1} else {host::highlight(name)}});
 export!(reovim_remove_old_matches,()->(),{
@@ -4309,6 +4323,30 @@ fn thesaurus_word_len(
     i
 }
 
+/// Pure Safe Rust scan skipping non-word (`class <= 1`) characters up to `\n` or end of slice.
+fn find_word_start_offset(
+    bytes: &[u8],
+    word_class: impl Fn(&[u8]) -> i32,
+    char_len: impl Fn(&[u8]) -> usize,
+) -> usize {
+    let mut i = 0usize;
+    while i < bytes.len() && bytes[i] != b'\n' && word_class(&bytes[i..]) <= 1 {
+        let step = char_len(&bytes[i..]).max(1).min(bytes.len() - i);
+        i += step;
+    }
+    i
+}
+
+/// Pure Safe Rust length of `bytes` excluding trailing `\r` and `\n` bytes.
+#[inline]
+fn trim_trailing_crlf_len(bytes: &[u8]) -> usize {
+    let mut end = bytes.len();
+    while end > 0 && matches!(bytes[end - 1], b'\n' | b'\r') {
+        end -= 1;
+    }
+    end
+}
+
 #[cfg(test)]
 mod common_prefix_tests {
     use super::common_char_bytes;
@@ -4652,5 +4690,14 @@ mod arena_tests {
             thesaurus_word_len(b",beta", |_| 1, |b| b.is_ascii_alphabetic()),
             0
         );
+
+        assert_eq!(find_word_start_offset(b"  ,hello", ascii_class, |_| 1), 3);
+        assert_eq!(find_word_start_offset(b"  \nhello", ascii_class, |_| 1), 2);
+        assert_eq!(find_word_start_offset(b"", ascii_class, |_| 1), 0);
+
+        assert_eq!(trim_trailing_crlf_len(b"hello\r\n"), 5);
+        assert_eq!(trim_trailing_crlf_len(b"hello\n\r\n"), 5);
+        assert_eq!(trim_trailing_crlf_len(b"\r\n"), 0);
+        assert_eq!(trim_trailing_crlf_len(b"hello"), 5);
     }
 }
