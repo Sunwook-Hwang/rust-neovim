@@ -161,31 +161,9 @@ pub unsafe extern "C" fn reovim_grid_screengrid_line_start(grid: *mut Grid, row:
 pub unsafe extern "C" fn reovim_grid_grid_line_start(view: *mut View, row: i32) {
     unsafe { grid_line_start(view, row, &GridCtl) }
 }
-/// # Safety
-/// Arguments and state obey the corresponding Native grid contract.
-pub unsafe extern "C" fn reovim_grid_grid_getchar(
-    grid: *mut Grid,
-    row: i32,
-    col: i32,
-    attrp: *mut i32,
-) -> u32 {
-    unsafe { grid_getchar(grid, row, col, attrp) }
-}
-/// # Safety
-/// Arguments and state obey the corresponding Native grid contract.
-pub unsafe extern "C" fn reovim_grid_grid_invalidate(grid: *mut Grid) {
-    unsafe { grid_invalidate(grid) }
-}
-/// # Safety
-/// Arguments and state obey the corresponding Native grid contract.
-pub unsafe extern "C" fn reovim_grid_grid_clear_line(
-    grid: *mut Grid,
-    off: usize,
-    width: i32,
-    valid: bool,
-) {
-    unsafe { grid_clear_line(grid, off, width, valid) }
-}
+pub use super::grid_clear_line as reovim_grid_grid_clear_line;
+pub use super::grid_getchar as reovim_grid_grid_getchar;
+pub use super::grid_invalidate as reovim_grid_grid_invalidate;
 /// # Safety
 /// Arguments and state obey the corresponding Native grid contract.
 pub unsafe extern "C" fn reovim_grid_schar_get_ascii(sc: u32) -> i8 {
@@ -236,15 +214,7 @@ pub unsafe extern "C" fn reovim_grid_schar_from_buf(buf: *const u8, len: usize) 
 pub unsafe extern "C" fn reovim_grid_schar_from_str(str: *const u8) -> u32 {
     unsafe { schar_from_str(str, &GridCtl) }
 }
-/// # Safety
-/// Arguments and state obey the corresponding Native grid contract.
-pub unsafe extern "C" fn reovim_grid_grid_adjust(
-    grid: *mut View,
-    row_off: *mut i32,
-    col_off: *mut i32,
-) -> *mut Grid {
-    unsafe { grid_adjust(grid, row_off, col_off) }
-}
+pub use super::grid_adjust as reovim_grid_grid_adjust;
 
 /// # Safety
 /// Arguments and state obey the corresponding Native grid contract.

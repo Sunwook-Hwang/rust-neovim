@@ -447,14 +447,18 @@ unsafe fn schar_cache_clear_if_full(h: &GridCtl) -> bool {
         }
     }
 }
-pub(crate) unsafe fn grid_adjust(v: *mut View, row: *mut i32, col: *mut i32) -> *mut Grid {
+/// # Safety
+/// Arguments retain the corresponding Native grid controller contract.
+pub unsafe extern "C" fn grid_adjust(v: *mut View, row: *mut i32, col: *mut i32) -> *mut Grid {
     unsafe {
         *row += (*v).row;
         *col += (*v).col;
         (*v).target
     }
 }
-unsafe fn grid_clear_line(g: *mut Grid, off: usize, width: i32, valid: bool) {
+/// # Safety
+/// Arguments retain the corresponding Native grid controller contract.
+pub unsafe extern "C" fn grid_clear_line(g: *mut Grid, off: usize, width: i32, valid: bool) {
     unsafe {
         let n = width as usize;
         core::slice::from_raw_parts_mut((*g).chars.add(off), n).fill(ascii(b' '));
@@ -463,13 +467,17 @@ unsafe fn grid_clear_line(g: *mut Grid, off: usize, width: i32, valid: bool) {
     }
 }
 
-unsafe fn grid_invalidate(g: *mut Grid) {
+/// # Safety
+/// Arguments retain the corresponding Native grid controller contract.
+pub unsafe extern "C" fn grid_invalidate(g: *mut Grid) {
     unsafe { ptr::write_bytes((*g).attrs, 255, (*g).rows as usize * (*g).cols as usize) }
 }
 unsafe fn grid_invalid_row(g: *mut Grid, row: i32) -> bool {
     unsafe { *(*g).attrs.add(*(*g).line_offset.offset(row as isize)) < 0 }
 }
-unsafe fn grid_getchar(g: *mut Grid, row: i32, col: i32, attr: *mut i32) -> u32 {
+/// # Safety
+/// Arguments retain the corresponding Native grid controller contract.
+pub unsafe extern "C" fn grid_getchar(g: *mut Grid, row: i32, col: i32, attr: *mut i32) -> u32 {
     unsafe {
         if (*g).chars.is_null() || row >= (*g).rows || col >= (*g).cols {
             return 0;
