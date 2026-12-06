@@ -51,13 +51,15 @@ const ICASE: i32 = 4;
 const ONE: i32 = 8;
 const ALL: i32 = 16;
 use crate::spell_dictionary::field;
-unsafe fn window() -> *mut c_void {
+pub(crate) unsafe fn window() -> *mut c_void {
+    // SAFETY: `curwin_ptr` returns a valid pointer to the global current window slot.
     unsafe { *curwin_ptr() }
 }
 unsafe fn cursor() -> *mut Position {
     unsafe { field(window(), OFF_W_CURSOR) }
 }
-unsafe fn buffer() -> *mut c_void {
+pub(crate) unsafe fn buffer() -> *mut c_void {
+    // SAFETY: `curbuf_ptr` returns a valid pointer to the global current buffer slot.
     unsafe { *curbuf_ptr() }
 }
 unsafe fn line_count() -> i32 {
@@ -69,7 +71,8 @@ unsafe fn languages() -> *mut GArray {
 unsafe fn entry(index: i32) -> *mut Language {
     unsafe { (*languages()).data.cast::<Language>().add(index as usize) }
 }
-unsafe fn case_equal(a: *const u8, b: *const u8, n: usize) -> bool {
+pub(crate) unsafe fn case_equal(a: *const u8, b: *const u8, n: usize) -> bool {
+    // SAFETY: Caller supplies valid NUL-terminated UTF-8 strings `a` and `b`.
     unsafe {
         text_unicode::reovim_text_utf_compare(
             a,

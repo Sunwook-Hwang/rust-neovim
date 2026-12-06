@@ -1,18 +1,13 @@
 //! SAL/SOFO phonetic rules retain dictionary ordering and Native output bounds.
+use crate::spell_characters::class;
 use crate::spell_dictionary::field;
+use crate::spell_output::window;
 use crate::{
     spell_characters::{self as characters, OFF_B_LANGP, OFF_B_P_SPL, OFF_W_P_SPELL},
     spell_models::{Language, SalItem, Slang},
-    upcalls::reovim_upcall_l3_curwin_ptr as curwin_ptr,
 };
-use core::{ffi::c_void, ptr};
+use core::ptr;
 use reovim_base::{allocation, garray::GArray, text, unicode, utf8};
-unsafe fn window() -> *mut c_void {
-    unsafe { *curwin_ptr() }
-}
-unsafe fn class(c: i32) -> i32 {
-    unsafe { characters::class(c) }
-}
 unsafe fn word_wide(p: *const i32) -> bool {
     unsafe { characters::reovim_spell_isword_wide(p, window()) }
 }

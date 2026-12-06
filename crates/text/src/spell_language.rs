@@ -12,7 +12,7 @@ use crate::{
         reovim_upcall_l3_bufref_and_win_valid as bufref_and_win_valid,
         reovim_upcall_l3_bufref_init as bufref_init,
         reovim_upcall_l3_copy_option_part as copy_option_part,
-        reovim_upcall_l3_curbuf_ptr as curbuf_ptr, reovim_upcall_l3_curwin_ptr as curwin_ptr,
+        reovim_upcall_l3_curwin_ptr as curwin_ptr,
         reovim_upcall_l3_do_cmdline_cmd as do_cmdline_cmd,
         reovim_upcall_l3_do_in_runtimepath as do_in_runtimepath,
         reovim_upcall_l3_expand_env as expand_env, reovim_upcall_l3_firstwin_ptr as firstwin_ptr,
@@ -32,11 +32,9 @@ use reovim_base::{
     allocation::{self, xfree, xmalloc},
     garray::{self, GArray},
     text,
-    text_unicode::{self, reovim_utf8proc_decompose_casefold as utf8proc_decompose_char},
 };
 
 const UPD_NOT_VALID: i32 = 40;
-const UTF8PROC_CASEFOLD: i32 = 1 << 10;
 
 #[allow(non_upper_case_globals)]
 static reovim_spell_language_recursive: SyncCell<bool> = SyncCell::new(false);
@@ -62,25 +60,9 @@ pub struct LoadState {
     pub sl_nobreak: i32,
 }
 
+use crate::spell_characters::syntax;
 use crate::spell_dictionary::field;
-unsafe fn current_buffer() -> *mut c_void {
-    unsafe { *curbuf_ptr() }
-}
-unsafe fn syntax(w: *mut c_void) -> *mut c_void {
-    unsafe { characters::syntax(w) }
-}
-unsafe fn case_equal(a: *const u8, b: *const u8) -> bool {
-    unsafe {
-        text_unicode::reovim_text_utf_compare(
-            a,
-            b,
-            i32::MAX as usize,
-            i32::MAX as usize,
-            UTF8PROC_CASEFOLD,
-            utf8proc_decompose_char,
-        ) == 0
-    }
-}
+use crate::spell_output::buffer as current_buffer;
 /// Equivalent to `path_full_compare(a, b, false, true) == kEqualFiles`.
 ///
 /// # Safety
@@ -332,7 +314,11 @@ unsafe fn parse(w: *mut c_void) -> *mut u8 {
                     let matched = if filename {
                         same_file(name, (*language).sl_fname)
                     } else {
-                        case_equal(name, (*language).sl_name)
+                        crate::spell_output::case_equal(
+                            name,
+                            (*language).sl_name,
+                            i32::MAX as usize,
+                        )
                     };
                     if matched {
                         break;
@@ -366,7 +352,11 @@ unsafe fn parse(w: *mut c_void) -> *mut u8 {
                     let matched = if filename {
                         same_file(name, (*language).sl_fname)
                     } else {
-                        case_equal(name, (*language).sl_name)
+                        crate::spell_output::case_equal(
+                            name,
+                            (*language).sl_name,
+                            i32::MAX as usize,
+                        )
                     };
                     if matched {
                         let mut mask = 255;
