@@ -546,34 +546,55 @@ text!(f_strgetchar, (e, args: *mut Value, ret: *mut Value) -> (), {
         }
     }
 });
+/// Pure Safe Rust `stridx(haystack, needle[, start])` on byte slices.
+pub fn stridx_bytes(haystack: &[u8], needle: &[u8], start: Option<i64>) -> i64 {
+    let offset = match start {
+        Some(s) if s >= 0 => {
+            let Ok(u) = usize::try_from(s) else {
+                return -1;
+            };
+            if u >= haystack.len() {
+                return -1;
+            }
+            u
+        }
+        _ => 0,
+    };
+    if needle.is_empty() {
+        return offset as i64;
+    }
+    let slice = &haystack[offset..];
+    let found = if needle.len() == 1 {
+        slice.iter().position(|&b| b == needle[0])
+    } else {
+        slice.windows(needle.len()).position(|w| w == needle)
+    };
+    found.map_or(-1, |pos| (offset + pos) as i64)
+}
+
 text!(f_stridx, (e, args: *mut Value, ret: *mut Value) -> (), {
+    // SAFETY: Caller supplies valid Vimscript `args` and `ret` pointers on the main thread.
     unsafe {
         (*ret).data.number = -1;
         let needle = retired::tv_get_string_chk(args.add(1));
         let mut buf = [0u8; 65];
-        let s = value_string( args, buf.as_mut_ptr());
+        let s = value_string(args, buf.as_mut_ptr());
         if s.is_null() || needle.is_null() {
             return;
         }
-        let mut p = s;
-        if (*args.add(2)).kind != UNKNOWN {
+        let start = if (*args.add(2)).kind != UNKNOWN {
             let mut error = false;
-            let start = value_number( args.add(2), &mut error);
+            let n = value_number(args.add(2), &mut error);
             if error {
                 return;
             }
-            if start >= 0 {
-                let Ok(start) = usize::try_from(start) else { return };
-                if start >= strnlen(s.cast(), start.saturating_add(1)) {
-                    return;
-                }
-                p = p.add(start);
-            }
-        }
-        let found = strstr(p, needle);
-        if !found.is_null() {
-            (*ret).data.number = found.offset_from(s) as i64;
-        }
+            Some(n)
+        } else {
+            None
+        };
+        let haystack = core::ffi::CStr::from_ptr(s.cast()).to_bytes();
+        let needle = core::ffi::CStr::from_ptr(needle.cast()).to_bytes();
+        (*ret).data.number = stridx_bytes(haystack, needle, start);
     }
 });
 #[inline]
@@ -855,79 +876,50 @@ text!(f_strpart, (e, args: *mut Value, ret: *mut Value) -> (), {
         (*ret).data.string = duplicate( s.add(n as usize), len as usize);
     }
 });
+/// Pure Safe Rust `strridx(haystack, needle[, end])` on byte slices.
+pub fn strridx_bytes(haystack: &[u8], needle: &[u8], end: Option<i64>) -> i64 {
+    let limit = match end {
+        Some(e) if e < 0 => return -1,
+        Some(e) => e,
+        None => haystack.len() as i64,
+    };
+    if needle.is_empty() {
+        return limit;
+    }
+    if needle.len() > haystack.len() {
+        return -1;
+    }
+    let max_start = usize::try_from(limit)
+        .unwrap_or(usize::MAX)
+        .min(haystack.len() - needle.len());
+    let found = if needle.len() == 1 {
+        haystack[..=max_start].iter().rposition(|&b| b == needle[0])
+    } else {
+        haystack[..max_start + needle.len()]
+            .windows(needle.len())
+            .rposition(|w| w == needle)
+    };
+    found.map_or(-1, |pos| pos as i64)
+}
+
 text!(f_strridx, (e, args: *mut Value, ret: *mut Value) -> (), {
+    // SAFETY: Caller supplies valid Vimscript `args` and `ret` pointers on the main thread.
     unsafe {
         let needle = retired::tv_get_string_chk(args.add(1));
         let mut buf = [0u8; 65];
-        let s = value_string( args, buf.as_mut_ptr());
+        let s = value_string(args, buf.as_mut_ptr());
         (*ret).data.number = -1;
         if needle.is_null() || s.is_null() {
             return;
         }
-        let explicit_end = (*args.add(2)).kind != UNKNOWN;
-        if !explicit_end && *needle != 0 && *needle.add(1) == 0 {
-            let len = garray::string_len(s);
-            if len != 0 && *s.add(len - 1) == *needle {
-                (*ret).data.number = (len - 1) as i64;
-                return;
-            }
-            let found = strrchr(s, i32::from(*needle));
-            if !found.is_null() {
-                (*ret).data.number = found.offset_from(s) as i64;
-            }
-            return;
-        }
-        let end = if explicit_end {
-            value_number( args.add(2), ptr::null_mut())
+        let end = if (*args.add(2)).kind != UNKNOWN {
+            Some(value_number(args.add(2), ptr::null_mut()))
         } else {
-            garray::string_len(s) as i64
+            None
         };
-        if end < 0 {
-            return;
-        }
-        if *needle == 0 {
-            (*ret).data.number = end;
-            return;
-        }
-        let mut p = s;
-        let mut matches = 0;
-        while *p != 0 {
-            p = strstr(p, needle);
-            if p.is_null() {
-                break;
-            }
-            let idx = p.offset_from(s) as i64;
-            if idx > end {
-                break;
-            }
-            (*ret).data.number = idx;
-            matches += 1;
-            if matches == 8 {
-                let n = garray::string_len(needle);
-                if n <= 32 {
-                    let length = if explicit_end {
-                        garray::string_len(s)
-                    } else {
-                        end as usize
-                    };
-                    // Eight matches prove n <= length. Try a small suffix
-                    // window once; absent/long-tail matches retain strstr.
-                    let last = (end as usize).min(length - n);
-                    let first = (idx as usize + 1).max(last.saturating_sub(31));
-                    let pattern = core::slice::from_raw_parts(needle, n);
-                    for offset in (first..=last).rev() {
-                        let candidate = s.add(offset);
-                        if *candidate == *needle
-                            && core::slice::from_raw_parts(candidate, n) == pattern
-                        {
-                            (*ret).data.number = offset as i64;
-                            return;
-                        }
-                    }
-                }
-            }
-            p = p.add(1);
-        }
+        let haystack = core::ffi::CStr::from_ptr(s.cast()).to_bytes();
+        let needle = core::ffi::CStr::from_ptr(needle.cast()).to_bytes();
+        (*ret).data.number = strridx_bytes(haystack, needle, end);
     }
 });
 #[inline(never)]

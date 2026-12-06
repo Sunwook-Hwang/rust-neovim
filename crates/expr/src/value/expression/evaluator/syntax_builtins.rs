@@ -46,14 +46,85 @@ syntax_builtin!(f_synID,reovim_f_synID,(h,args:*mut Value,ret:*mut Value)->(),{
  // SAFETY: Caller supplies valid Vimscript `args` and `ret` pointers on the main thread.
  unsafe{let(line,col)=location(args);let mut error=false;let trans=crate::value::reovim_tv_get_number_chk(args.add(2),&mut error) as i32;let id=if !error && in_lines(line) && col>=0 && col<funcs_retired::native::ml_get_len(line){funcs_retired::native::syn_get_id((*WINDOW).cast(),line,col,trans,ptr::null_mut(),0)}else{0};(*ret).data.number=i64::from(id);}
 });
+/// Pure Safe Rust classification of the `{what}` argument to `synIDattr()`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SynAttrQuery {
+    Color,
+    Name,
+    AttrFlag(usize),
+    Unknown,
+}
+
+/// Pure Safe Rust parser for `synIDattr()`'s `{what}` selector using bounds-checked byte indexing.
+pub fn classify_syn_attr_query(what: &[u8]) -> SynAttrQuery {
+    let lower = |i: usize| what.get(i).map_or(0, u8::to_ascii_lowercase);
+    match lower(0) {
+        b'b' => {
+            if lower(1) == b'g' {
+                SynAttrQuery::Color
+            } else {
+                SynAttrQuery::AttrFlag(usize::from(lower(1) != b'l'))
+            }
+        }
+        b'c' => SynAttrQuery::AttrFlag(2),
+        b'd' => SynAttrQuery::AttrFlag(3),
+        b'o' => SynAttrQuery::AttrFlag(4),
+        b'f' => SynAttrQuery::Color,
+        b'i' => SynAttrQuery::AttrFlag(if lower(1) == b'n' { 5 } else { 6 }),
+        b'n' => {
+            if lower(1) == b'o' {
+                SynAttrQuery::AttrFlag(7)
+            } else {
+                SynAttrQuery::Name
+            }
+        }
+        b'r' => SynAttrQuery::AttrFlag(5),
+        b's' => {
+            if lower(1) == b'p' {
+                SynAttrQuery::Color
+            } else if lower(1) == b't' && lower(2) == b'r' {
+                SynAttrQuery::AttrFlag(8)
+            } else {
+                SynAttrQuery::AttrFlag(9)
+            }
+        }
+        b'u' => {
+            if what.len() >= 9 {
+                let idx = if lower(5) == b'l' {
+                    10
+                } else if lower(5) != b'd' {
+                    11
+                } else if lower(6) != b'o' {
+                    12
+                } else if lower(7) == b'u' {
+                    13
+                } else {
+                    14
+                };
+                SynAttrQuery::AttrFlag(idx)
+            } else {
+                SynAttrQuery::Color
+            }
+        }
+        _ => SynAttrQuery::Unknown,
+    }
+}
+
 syntax_builtin!(f_synIDattr,reovim_f_synIDattr,(h,args:*mut Value,ret:*mut Value)->(),{
  // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
- unsafe{let id=crate::value::reovim_tv_get_number_chk(args,ptr::null_mut()) as i32;let mut whatbuf=[0u8;65];let what=string(args.add(1),whatbuf.as_mut_ptr());let mode=if (*args.add(2)).kind!=UNKNOWN{let mut buf=[0u8;65];let ch=(*string(args.add(2),buf.as_mut_ptr())).to_ascii_lowercase();if matches!(ch,b'c'|b'g'){i32::from(ch)}else{0}}else if funcs_retired::native::ui_rgb_attached(){i32::from(b'g')}else{i32::from(b'c')};
-  let lower=|i:usize|(*what.add(i)).to_ascii_lowercase();let mut flag=None;let mut result=ptr::null();match lower(0){
-   b'b'=>{if lower(1)==b'g'{result=funcs_retired::native::highlight_color(id,what,mode);}else{flag=Some(if lower(1)==b'l'{0}else{1});}},b'c'=>flag=Some(2),b'd'=>flag=Some(3),b'o'=>flag=Some(4),b'f'=>result=funcs_retired::native::highlight_color(id,what,mode),b'i'=>flag=Some(if lower(1)==b'n'{5}else{6}),b'n'=>{if lower(1)==b'o'{flag=Some(7);}else{result=syntax_builtins_funcs_retired::reovim_syntax_builtin_name(id.wrapping_sub(1));}},b'r'=>flag=Some(5),
-   b's'=>{if lower(1)==b'p'{result=funcs_retired::native::highlight_color(id,what,mode);}else if lower(1)==b't' && lower(2)==b'r'{flag=Some(8);}else{flag=Some(9);}},
-   b'u'=>{if garray::string_len(what)>=9{flag=Some(if lower(5)==b'l'{10}else if lower(5)!=b'd'{11}else if lower(6)!=b'o'{12}else if lower(7)==b'u'{13}else{14});}else{result=funcs_retired::native::highlight_color(id,what,mode);}},_=>{}
-  }if let Some(flag)=flag{result=funcs_retired::native::highlight_has_attr(id,ATTRIBUTES[flag],mode);}(*ret).kind=STRING;(*ret).data.string=if result.is_null(){ptr::null_mut()}else{let size=garray::string_len(result)+1;let p=crate::allocation::xmalloc(size).cast::<u8>();ptr::copy_nonoverlapping(result,p,size);p};
+ unsafe{
+  let id=crate::value::reovim_tv_get_number_chk(args,ptr::null_mut()) as i32;
+  let mut whatbuf=[0u8;65];
+  let what=string(args.add(1),whatbuf.as_mut_ptr());
+  let mode=if (*args.add(2)).kind!=UNKNOWN{let mut buf=[0u8;65];let ch=(*string(args.add(2),buf.as_mut_ptr())).to_ascii_lowercase();if matches!(ch,b'c'|b'g'){i32::from(ch)}else{0}}else if funcs_retired::native::ui_rgb_attached(){i32::from(b'g')}else{i32::from(b'c')};
+  let what_bytes = core::ffi::CStr::from_ptr(what.cast()).to_bytes();
+  let result = match classify_syn_attr_query(what_bytes) {
+   SynAttrQuery::Color => funcs_retired::native::highlight_color(id, what, mode),
+   SynAttrQuery::Name => syntax_builtins_funcs_retired::reovim_syntax_builtin_name(id.wrapping_sub(1)),
+   SynAttrQuery::AttrFlag(flag) => funcs_retired::native::highlight_has_attr(id, ATTRIBUTES[flag], mode),
+   SynAttrQuery::Unknown => ptr::null(),
+  };
+  (*ret).kind=STRING;(*ret).data.string=if result.is_null(){ptr::null_mut()}else{let size=garray::string_len(result)+1;let p=crate::allocation::xmalloc(size).cast::<u8>();ptr::copy_nonoverlapping(result,p,size);p};
  }
 });
 syntax_builtin!(f_synIDtrans,reovim_f_synIDtrans,(h,args:*mut Value,ret:*mut Value)->(),{

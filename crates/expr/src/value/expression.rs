@@ -665,18 +665,88 @@ expression!(f_deepcopy, reovim_f_deepcopy, (e, args: *mut Value, ret: *mut Value
         crate::value::host::deep_copy(ptr::null(),args,ret,true,id);
     }
 });
+/// Domain error for Vimscript `range(expr[, max[, stride]])` argument validation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RangeError {
+    ZeroStride,
+    StartPastEnd,
+}
+
+/// Validated `range()` iteration plan with precomputed allocation capacity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RangePlan {
+    pub start: i64,
+    pub end: i64,
+    pub stride: i64,
+    pub capacity: isize,
+}
+
+/// Pure Safe Rust validator and planner for Vimscript `range()`.
+#[inline]
+pub fn plan_vim_range(start: i64, end: i64, stride: i64) -> Result<RangePlan, RangeError> {
+    if stride == 0 {
+        return Err(RangeError::ZeroStride);
+    }
+    let past_end = if stride > 0 {
+        end.wrapping_add(1) < start
+    } else {
+        end.wrapping_sub(1) > start
+    };
+    if past_end {
+        return Err(RangeError::StartPastEnd);
+    }
+    Ok(RangePlan {
+        start,
+        end,
+        stride,
+        capacity: end.wrapping_sub(start).wrapping_div(stride) as isize,
+    })
+}
+
 expression!(f_range, reovim_f_range, (e, args: *mut Value, ret: *mut Value) -> (), {
     // SAFETY: produce host-owned nodes with the original argument/error order and wrapping native arithmetic.
     unsafe {
-        let mut error=false; let mut start=value_number(args,&mut error); let end; let mut stride=1;
-        if (*args.add(1)).kind==UNKNOWN { end=start.wrapping_sub(1); start=0; }
-        else { end=value_number(args.add(1),&mut error); if (*args.add(2)).kind!=UNKNOWN { stride=value_number(args.add(2),&mut error); } }
-        if error { return; }
-        if stride==0 { (crate::value::typval_retired::reovim_value_message)(c"E726: Stride is zero".as_ptr().cast()); return; }
-        if if stride>0 { end.wrapping_add(1)<start } else { end.wrapping_sub(1)>start } { (crate::value::typval_retired::reovim_value_message)(c"E727: Start past end".as_ptr().cast()); return; }
-        list_alloc_ret(ret,end.wrapping_sub(start).wrapping_div(stride) as isize);
-        let mut i=start;
-        while if stride>0 { i<=end } else { i>=end } { list_append_number((*ret).data.list,i); i=i.wrapping_add(stride); }
+        let mut error = false;
+        let mut start = value_number(args, &mut error);
+        let end;
+        let mut stride = 1;
+        if (*args.add(1)).kind == UNKNOWN {
+            end = start.wrapping_sub(1);
+            start = 0;
+        } else {
+            end = value_number(args.add(1), &mut error);
+            if (*args.add(2)).kind != UNKNOWN {
+                stride = value_number(args.add(2), &mut error);
+            }
+        }
+        if error {
+            return;
+        }
+        let plan = match plan_vim_range(start, end, stride) {
+            Ok(plan) => plan,
+            Err(RangeError::ZeroStride) => {
+                (crate::value::typval_retired::reovim_value_message)(
+                    c"E726: Stride is zero".as_ptr().cast(),
+                );
+                return;
+            }
+            Err(RangeError::StartPastEnd) => {
+                (crate::value::typval_retired::reovim_value_message)(
+                    c"E727: Start past end".as_ptr().cast(),
+                );
+                return;
+            }
+        };
+        list_alloc_ret(ret, plan.capacity);
+        let mut i = plan.start;
+        while if plan.stride > 0 {
+            i <= plan.end
+        } else {
+            i >= plan.end
+        } {
+            list_append_number((*ret).data.list, i);
+            i = i.wrapping_add(plan.stride);
+        }
     }
 });
 expression!(non_zero_arg, reovim_non_zero_arg, (_e, args: *mut Value) -> bool, {
@@ -1973,14 +2043,16 @@ mod safe_helper_tests {
             is_builtin_function_bytes, parse_option_scope_prefix, skip_luafunc_name_bytes,
         },
         registers::format_regtype_bytes,
+        search_builtins::single_literal_nonalpha_ascii_bytes,
+        syntax_builtins::{SynAttrQuery, classify_syn_attr_query},
         userfunc::{check_func_argcount, is_refcounted_func_name_bytes},
     };
-    use super::text::utf8_char_byte_len;
+    use super::text::{stridx_bytes, strridx_bytes, utf8_char_byte_len};
     use super::{
-        BLOB, BOOL, DICT, FLOAT, FUNC, LIST, NUMBER, PARTIAL, SPECIAL, STRING, UNKNOWN,
-        is_dict_char, is_name_char, is_name_start_char, scan_id_len_bytes, scan_name_end_bytes,
-        splitmix32_step, vim_float2nr, vim_num_divide, vim_num_modulus, vim_type_code,
-        xoshiro128starstar_step,
+        BLOB, BOOL, DICT, FLOAT, FUNC, LIST, NUMBER, PARTIAL, RangeError, RangePlan, SPECIAL,
+        STRING, UNKNOWN, is_dict_char, is_name_char, is_name_start_char, plan_vim_range,
+        scan_id_len_bytes, scan_name_end_bytes, splitmix32_step, vim_float2nr, vim_num_divide,
+        vim_num_modulus, vim_type_code, xoshiro128starstar_step,
     };
 
     #[test]
@@ -2146,5 +2218,64 @@ mod safe_helper_tests {
         assert_eq!(utf8_char_byte_len(0x00ff), 2);
         assert_eq!(utf8_char_byte_len(0xac00), 3);
         assert_eq!(utf8_char_byte_len(0x1f600), 4);
+    }
+
+    #[test]
+    fn stridx_strridx_range_syn_attr_and_literal_search_helpers() {
+        assert_eq!(stridx_bytes(b"ababa", b"ba", None), 1);
+        assert_eq!(stridx_bytes(b"ababa", b"ba", Some(2)), 3);
+        assert_eq!(stridx_bytes(b"ababa", b"ba", Some(5)), -1);
+        assert_eq!(stridx_bytes(b"ababa", b"", Some(-3)), 0);
+        assert_eq!(stridx_bytes(b"", b"", Some(0)), -1);
+        assert_eq!(stridx_bytes(b"", b"", None), 0);
+
+        assert_eq!(strridx_bytes(b"ababa", b"ba", None), 3);
+        assert_eq!(strridx_bytes(b"ababa", b"ba", Some(2)), 1);
+        assert_eq!(strridx_bytes(b"ababa", b"a", None), 4);
+        assert_eq!(strridx_bytes(b"ababa", b"a", Some(3)), 2);
+        assert_eq!(strridx_bytes(b"ababa", b"", Some(9)), 9);
+        assert_eq!(strridx_bytes(b"ababa", b"a", Some(-1)), -1);
+
+        assert_eq!(
+            plan_vim_range(0, 4, 2),
+            Ok(RangePlan {
+                start: 0,
+                end: 4,
+                stride: 2,
+                capacity: 2,
+            })
+        );
+        assert_eq!(plan_vim_range(5, 3, 1), Err(RangeError::StartPastEnd));
+        assert_eq!(plan_vim_range(3, 5, -1), Err(RangeError::StartPastEnd));
+        assert_eq!(plan_vim_range(0, 5, 0), Err(RangeError::ZeroStride));
+
+        assert_eq!(classify_syn_attr_query(b"fg"), SynAttrQuery::Color);
+        assert_eq!(classify_syn_attr_query(b"bg"), SynAttrQuery::Color);
+        assert_eq!(classify_syn_attr_query(b"sp"), SynAttrQuery::Color);
+        assert_eq!(classify_syn_attr_query(b"name"), SynAttrQuery::Name);
+        assert_eq!(classify_syn_attr_query(b"bold"), SynAttrQuery::AttrFlag(1));
+        assert_eq!(
+            classify_syn_attr_query(b"italic"),
+            SynAttrQuery::AttrFlag(6)
+        );
+        assert_eq!(
+            classify_syn_attr_query(b"underline"),
+            SynAttrQuery::AttrFlag(10)
+        );
+        assert_eq!(
+            classify_syn_attr_query(b"undercurl"),
+            SynAttrQuery::AttrFlag(11)
+        );
+        assert_eq!(
+            classify_syn_attr_query(b"underdouble"),
+            SynAttrQuery::AttrFlag(13)
+        );
+        assert_eq!(classify_syn_attr_query(b""), SynAttrQuery::Unknown);
+
+        assert_eq!(single_literal_nonalpha_ascii_bytes(b"("), Some(b'('));
+        assert_eq!(single_literal_nonalpha_ascii_bytes(b"\\["), Some(b'['));
+        assert_eq!(single_literal_nonalpha_ascii_bytes(b"["), None);
+        assert_eq!(single_literal_nonalpha_ascii_bytes(b"a"), None);
+        assert_eq!(single_literal_nonalpha_ascii_bytes(b""), None);
     }
 }

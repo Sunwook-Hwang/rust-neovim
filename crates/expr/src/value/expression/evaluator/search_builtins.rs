@@ -42,34 +42,30 @@ fn zero() -> Position {
         added: 0,
     }
 }
-unsafe fn single_literal_nonalpha_ascii(pat: *const u8) -> Option<u8> {
-    // SAFETY: Caller supplies null or a valid NUL-terminated pattern string.
-    unsafe {
-        if pat.is_null() {
-            return None;
-        }
-        let b0 = *pat;
-        if b0 == 0 {
-            return None;
-        }
-        let b1 = *pat.add(1);
-        if b1 == 0 {
-            if (0x20..0x7F).contains(&b0)
-                && !b0.is_ascii_alphabetic()
-                && !matches!(b0, b'^' | b'$' | b'.' | b'*' | b'[' | b'\\' | b'~')
-            {
-                return Some(b0);
-            }
-            return None;
-        }
-        if b0 == b'\\'
-            && *pat.add(2) == 0
-            && matches!(b1, b'[' | b']' | b'.' | b'*' | b'\\' | b'~' | b'^' | b'$')
+/// Pure Safe Rust recognizer for a single literal non-alphabetic ASCII pattern (raw or `\`-escaped).
+#[inline]
+pub fn single_literal_nonalpha_ascii_bytes(pat: &[u8]) -> Option<u8> {
+    match pat {
+        [b] if (0x20..0x7F).contains(b)
+            && !b.is_ascii_alphabetic()
+            && !matches!(b, b'^' | b'$' | b'.' | b'*' | b'[' | b'\\' | b'~') =>
         {
-            return Some(b1);
+            Some(*b)
         }
-        None
+        [b'\\', b] if matches!(b, b'[' | b']' | b'.' | b'*' | b'\\' | b'~' | b'^' | b'$') => {
+            Some(*b)
+        }
+        _ => None,
     }
+}
+
+unsafe fn single_literal_nonalpha_ascii(pat: *const u8) -> Option<u8> {
+    if pat.is_null() {
+        return None;
+    }
+    // SAFETY: Caller supplies a valid NUL-terminated pattern string.
+    let bytes = unsafe { core::ffi::CStr::from_ptr(pat.cast()).to_bytes() };
+    single_literal_nonalpha_ascii_bytes(bytes)
 }
 unsafe fn skip_is_trivially_false(skip: *const Value) -> bool {
     // SAFETY: Caller supplies null or a live `Value` whose union matches `kind`.
