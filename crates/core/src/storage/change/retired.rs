@@ -32,8 +32,7 @@ pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str as set_vim_va
 pub(super) use crate::upcalls_l5_edit::reovim_upcall_l5e_i_fixthisline as fixthisline;
 pub(super) use crate::upcalls_l6_ui::reovim_upcall_l6u_active as ui_active;
 pub(super) use crate::value::mbyte::retired::{
-    mb_adjust_cursor, mb_prevptr, utf_composinglike, utf_head_off,
-    utfc_ptr2len,
+    mb_adjust_cursor, mb_prevptr, utf_composinglike, utf_head_off, utfc_ptr2len,
 };
 
 // Values of the C enums/macros the ported callbacks used.
