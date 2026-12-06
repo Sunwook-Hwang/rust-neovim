@@ -2,6 +2,7 @@
 
 use core::ffi::{c_int, c_void};
 use core::ptr;
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 
 #[cfg(target_os = "macos")]
 use core::ffi::{c_long, c_short, c_uint, c_ushort};
@@ -21,13 +22,9 @@ pub struct ReadyEvent {
 }
 
 fn last_errno() -> i32 {
-    // SAFETY: Platform errno pointer is always valid for the current thread.
-    unsafe {
-        #[cfg(target_os = "macos")]
-        let e = *libc_ext::__error();
-        #[cfg(target_os = "linux")]
-        let e = *libc_ext::__errno_location();
-        if e > 0 { -e } else { -EINVAL }
+    match std::io::Error::last_os_error().raw_os_error() {
+        Some(e) if e > 0 => -e,
+        _ => -EINVAL,
     }
 }
 
@@ -63,24 +60,27 @@ mod platform {
     }
 
     pub struct Poller {
-        kq: c_int,
+        kq: OwnedFd,
     }
 
     impl Poller {
         pub fn new() -> Result<Self, i32> {
-            // SAFETY: `kqueue` + `fcntl(FD_CLOEXEC)` are standard macOS syscalls.
+            // SAFETY: `kqueue` + `fcntl(FD_CLOEXEC)` are standard macOS syscalls; wrapping the
+            // fresh descriptor in `OwnedFd` ensures it closes automatically on `Drop`.
             unsafe {
                 let kq = libc_ext::kqueue();
                 if kq < 0 {
                     return Err(last_errno());
                 }
                 let _ = libc_ext::fcntl(kq, F_SETFD, FD_CLOEXEC);
-                Ok(Self { kq })
+                Ok(Self {
+                    kq: OwnedFd::from_raw_fd(kq),
+                })
             }
         }
 
         pub fn backend_fd(&self) -> c_int {
-            self.kq
+            self.kq.as_raw_fd()
         }
 
         pub fn set_interest(
@@ -120,7 +120,7 @@ mod platform {
                 // SAFETY: `self.kq` is a live kqueue fd; deleting an absent filter is harmless.
                 let rc = unsafe {
                     libc_ext::kevent(
-                        self.kq,
+                        self.kq.as_raw_fd(),
                         (ch as *const Kevent).cast(),
                         1,
                         ptr::null_mut(),
@@ -163,7 +163,7 @@ mod platform {
             // SAFETY: `self.kq` is live and `events` is writable for 128 entries.
             let n = unsafe {
                 libc_ext::kevent(
-                    self.kq,
+                    self.kq.as_raw_fd(),
                     ptr::null(),
                     0,
                     events.as_mut_ptr().cast(),
@@ -188,15 +188,6 @@ mod platform {
                 });
             }
             Ok(n as usize)
-        }
-    }
-
-    impl Drop for Poller {
-        fn drop(&mut self) {
-            // SAFETY: `self.kq` is owned by `Poller`.
-            unsafe {
-                let _ = libc_ext::close(self.kq);
-            }
         }
     }
 }
@@ -229,21 +220,26 @@ mod platform {
     const _: () = assert!(core::mem::size_of::<EpollEvent>() == 16);
 
     pub struct Poller {
-        epfd: c_int,
+        epfd: OwnedFd,
     }
 
     impl Poller {
         pub fn new() -> Result<Self, i32> {
-            // SAFETY: `epoll_create1(EPOLL_CLOEXEC)` is a standard Linux syscall.
-            let epfd = unsafe { libc_ext::epoll_create1(EPOLL_CLOEXEC) };
-            if epfd < 0 {
-                return Err(last_errno());
+            // SAFETY: `epoll_create1(EPOLL_CLOEXEC)` returns a fresh fd wrapped in `OwnedFd`
+            // so it closes automatically on `Drop`.
+            unsafe {
+                let epfd = libc_ext::epoll_create1(EPOLL_CLOEXEC);
+                if epfd < 0 {
+                    return Err(last_errno());
+                }
+                Ok(Self {
+                    epfd: OwnedFd::from_raw_fd(epfd),
+                })
             }
-            Ok(Self { epfd })
         }
 
         pub fn backend_fd(&self) -> c_int {
-            self.epfd
+            self.epfd.as_raw_fd()
         }
 
         pub fn set_interest(
@@ -270,11 +266,10 @@ mod platform {
             };
             // SAFETY: `self.epfd` is live; try ADD then fallback to MOD on EEXIST.
             unsafe {
-                if libc_ext::epoll_ctl(self.epfd, EPOLL_CTL_ADD, fd, (&raw mut ev).cast()) != 0 {
+                let epfd = self.epfd.as_raw_fd();
+                if libc_ext::epoll_ctl(epfd, EPOLL_CTL_ADD, fd, (&raw mut ev).cast()) != 0 {
                     if last_errno() == -EEXIST {
-                        if libc_ext::epoll_ctl(self.epfd, EPOLL_CTL_MOD, fd, (&raw mut ev).cast())
-                            != 0
-                        {
+                        if libc_ext::epoll_ctl(epfd, EPOLL_CTL_MOD, fd, (&raw mut ev).cast()) != 0 {
                             return Err(last_errno());
                         }
                     } else {
@@ -288,7 +283,8 @@ mod platform {
         pub fn remove(&self, fd: c_int) {
             // SAFETY: `self.epfd` is live; deleting an unregistered fd is ignored.
             unsafe {
-                let _ = libc_ext::epoll_ctl(self.epfd, EPOLL_CTL_DEL, fd, ptr::null_mut());
+                let _ =
+                    libc_ext::epoll_ctl(self.epfd.as_raw_fd(), EPOLL_CTL_DEL, fd, ptr::null_mut());
             }
         }
 
@@ -298,7 +294,7 @@ mod platform {
             // SAFETY: `self.epfd` is live and `events` is writable for 128 entries.
             let n = unsafe {
                 libc_ext::epoll_wait(
-                    self.epfd,
+                    self.epfd.as_raw_fd(),
                     events.as_mut_ptr().cast(),
                     events.len() as c_int,
                     timeout_ms,
@@ -322,15 +318,6 @@ mod platform {
                 });
             }
             Ok(n as usize)
-        }
-    }
-
-    impl Drop for Poller {
-        fn drop(&mut self) {
-            // SAFETY: `self.epfd` is owned by `Poller`.
-            unsafe {
-                let _ = libc_ext::close(self.epfd);
-            }
         }
     }
 }

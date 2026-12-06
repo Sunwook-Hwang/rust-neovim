@@ -1,8 +1,8 @@
 //! Pure Rust IPv4/IPv6 address conversion (`uv_ip4_addr`, `uv_ip4_name`, `uv_ip6_addr`, `uv_ip6_name`).
 
 use core::ffi::{CStr, c_char, c_void};
+use core::mem::MaybeUninit;
 use core::net::{Ipv4Addr, Ipv6Addr};
-use core::ptr;
 use std::io::Write;
 
 const EINVAL: i32 = 22;
@@ -55,20 +55,42 @@ struct SockaddrIn6 {
 
 use crate::ffi::libc_ext::if_nametoindex;
 
+fn format_ip_into(ip: impl core::fmt::Display, dst: &mut [u8]) -> i32 {
+    let mut tmp = [0u8; 64];
+    let mut cur = &mut tmp[..];
+    if write!(cur, "{ip}").is_err() {
+        return -ENOSPC;
+    }
+    let rem = cur.len();
+    let written = tmp.len() - rem;
+    if written + 1 > dst.len() {
+        return -ENOSPC;
+    }
+    dst[..written].copy_from_slice(&tmp[..written]);
+    dst[written] = 0;
+    0
+}
+
 /// # Safety
 /// `ip` must be a valid NUL-terminated string; `addr` must point to properly aligned, writable `sockaddr_in`.
 pub unsafe fn uv_ip4_addr(ip: *const c_char, port: i32, addr: *mut c_void) -> i32 {
     if ip.is_null() || addr.is_null() {
         return -EINVAL;
     }
-    // SAFETY: Caller guarantees `ip` is a NUL-terminated C string.
-    let Ok(text) = unsafe { CStr::from_ptr(ip) }.to_str() else {
+    // SAFETY: Caller guarantees `ip` is a NUL-terminated C string and `addr` is writable for `SockaddrIn`.
+    let (cstr, out_slot) = unsafe {
+        (
+            CStr::from_ptr(ip),
+            &mut *addr.cast::<MaybeUninit<SockaddrIn>>(),
+        )
+    };
+    let Ok(text) = cstr.to_str() else {
         return -EINVAL;
     };
     let Ok(parsed) = text.parse::<Ipv4Addr>() else {
         return -EINVAL;
     };
-    let out = SockaddrIn {
+    out_slot.write(SockaddrIn {
         #[cfg(target_os = "macos")]
         sin_len: core::mem::size_of::<SockaddrIn>() as u8,
         #[cfg(target_os = "macos")]
@@ -78,9 +100,7 @@ pub unsafe fn uv_ip4_addr(ip: *const c_char, port: i32, addr: *mut c_void) -> i3
         sin_port: (port as u16).to_be(),
         sin_addr: u32::from_ne_bytes(parsed.octets()),
         sin_zero: [0; 8],
-    };
-    // SAFETY: Caller guarantees `addr` is properly aligned and writable for `sockaddr_in`.
-    unsafe { addr.cast::<SockaddrIn>().write(out) };
+    });
     0
 }
 
@@ -90,8 +110,14 @@ pub unsafe fn uv_ip6_addr(ip: *const c_char, port: i32, addr: *mut c_void) -> i3
     if ip.is_null() || addr.is_null() {
         return -EINVAL;
     }
-    // SAFETY: Caller guarantees `ip` is a NUL-terminated C string.
-    let Ok(text) = unsafe { CStr::from_ptr(ip) }.to_str() else {
+    // SAFETY: Caller guarantees `ip` is a NUL-terminated C string and `addr` is writable for `SockaddrIn6`.
+    let (cstr, out_slot) = unsafe {
+        (
+            CStr::from_ptr(ip),
+            &mut *addr.cast::<MaybeUninit<SockaddrIn6>>(),
+        )
+    };
+    let Ok(text) = cstr.to_str() else {
         return -EINVAL;
     };
     let (host, scope_id) = match text.split_once('%') {
@@ -119,7 +145,7 @@ pub unsafe fn uv_ip6_addr(ip: *const c_char, port: i32, addr: *mut c_void) -> i3
     let Ok(parsed) = host.parse::<Ipv6Addr>() else {
         return -EINVAL;
     };
-    let out = SockaddrIn6 {
+    out_slot.write(SockaddrIn6 {
         #[cfg(target_os = "macos")]
         sin6_len: core::mem::size_of::<SockaddrIn6>() as u8,
         #[cfg(target_os = "macos")]
@@ -130,9 +156,7 @@ pub unsafe fn uv_ip6_addr(ip: *const c_char, port: i32, addr: *mut c_void) -> i3
         sin6_flowinfo: 0,
         sin6_addr: parsed.octets(),
         sin6_scope_id: scope_id,
-    };
-    // SAFETY: Caller guarantees `addr` is writable for `sockaddr_in6`.
-    unsafe { addr.cast::<SockaddrIn6>().write(out) };
+    });
     0
 }
 
@@ -142,24 +166,14 @@ pub unsafe fn uv_ip4_name(src: *const c_void, dst: *mut c_char, size: usize) -> 
     if src.is_null() || dst.is_null() || size == 0 {
         return -ENOSPC;
     }
-    // SAFETY: Caller guarantees `src` is a valid `sockaddr_in`.
-    let sin = unsafe { &*src.cast::<SockaddrIn>() };
-    let ip = Ipv4Addr::from(sin.sin_addr.to_ne_bytes());
-    let mut tmp = [0u8; 32];
-    let mut cur = &mut tmp[..];
-    if write!(cur, "{ip}").is_err() {
-        return -ENOSPC;
-    }
-    let written = 32 - cur.len();
-    if written + 1 > size {
-        return -ENOSPC;
-    }
-    // SAFETY: `dst` is writable for `size >= written + 1` bytes.
-    unsafe {
-        ptr::copy_nonoverlapping(tmp.as_ptr(), dst.cast::<u8>(), written);
-        *dst.add(written) = 0;
-    }
-    0
+    // SAFETY: Caller guarantees `src` is a valid `sockaddr_in` and `dst` is writable for `size` bytes.
+    let (sin, out) = unsafe {
+        (
+            &*src.cast::<SockaddrIn>(),
+            core::slice::from_raw_parts_mut(dst.cast::<u8>(), size),
+        )
+    };
+    format_ip_into(Ipv4Addr::from(sin.sin_addr.to_ne_bytes()), out)
 }
 
 /// # Safety
@@ -168,24 +182,14 @@ pub unsafe fn uv_ip6_name(src: *const c_void, dst: *mut c_char, size: usize) -> 
     if src.is_null() || dst.is_null() || size == 0 {
         return -ENOSPC;
     }
-    // SAFETY: Caller guarantees `src` is a valid `sockaddr_in6`.
-    let sin6 = unsafe { &*src.cast::<SockaddrIn6>() };
-    let ip = Ipv6Addr::from(sin6.sin6_addr);
-    let mut tmp = [0u8; 64];
-    let mut cur = &mut tmp[..];
-    if write!(cur, "{ip}").is_err() {
-        return -ENOSPC;
-    }
-    let written = 64 - cur.len();
-    if written + 1 > size {
-        return -ENOSPC;
-    }
-    // SAFETY: `dst` is writable for `size >= written + 1` bytes.
-    unsafe {
-        ptr::copy_nonoverlapping(tmp.as_ptr(), dst.cast::<u8>(), written);
-        *dst.add(written) = 0;
-    }
-    0
+    // SAFETY: Caller guarantees `src` is a valid `sockaddr_in6` and `dst` is writable for `size` bytes.
+    let (sin6, out) = unsafe {
+        (
+            &*src.cast::<SockaddrIn6>(),
+            core::slice::from_raw_parts_mut(dst.cast::<u8>(), size),
+        )
+    };
+    format_ip_into(Ipv6Addr::from(sin6.sin6_addr), out)
 }
 
 #[cfg(test)]

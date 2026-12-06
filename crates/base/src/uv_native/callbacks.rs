@@ -222,6 +222,25 @@ pub unsafe fn uv_async_init(loop_: *mut c_void, handle: *mut c_void, cb: SimpleC
     0
 }
 
+impl NativeAsync {
+    fn send(&self) {
+        if self.header.is_closing() {
+            return;
+        }
+        if !self.pending.swap(true, Ordering::AcqRel) {
+            let sync = self
+                .sync
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .as_ref()
+                .map(Arc::clone);
+            if let Some(sync) = sync {
+                wake_shared(&sync);
+            }
+        }
+    }
+}
+
 /// Thread-safe async wakeup (coalesced via `AtomicBool` + `Mutex`-guarded `Arc<Mutex<SharedLoopSync>>`).
 ///
 /// # Safety
@@ -233,22 +252,7 @@ pub unsafe fn uv_async_send(handle: *mut c_void) -> i32 {
     // SAFETY: Caller guarantees `handle` is live until `close_cb` runs on the loop thread;
     // `header.flags` is atomic and `sync` is guarded by a `Mutex` so cloning the `Arc`
     // cannot race with `run_closing` taking it.
-    unsafe {
-        let h = &*handle.cast::<NativeAsync>();
-        if h.header.is_closing() {
-            return 0;
-        }
-        if !h.pending.swap(true, Ordering::AcqRel) {
-            let sync = h
-                .sync
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .as_ref()
-                .map(Arc::clone);
-            if let Some(sync) = sync {
-                wake_shared(&sync);
-            }
-        }
-    }
+    let h = unsafe { &*handle.cast::<NativeAsync>() };
+    h.send();
     0
 }

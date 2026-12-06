@@ -145,17 +145,12 @@ fn ensure_workers_started() {
                             };
                             (item, canceled)
                         };
-                        // SAFETY: `item.req` remains live until `after_cb` runs on the loop thread.
-                        // `item.sync` is an `Arc<Mutex<SharedLoopSync>>`, so posting and waking
-                        // under its lock cannot race with `uv_loop_close` freeing `LoopInner`.
-                        let status = unsafe {
-                            let req = item.req as *mut NativeWorkReq;
-                            if canceled {
-                                -ECANCELED
-                            } else {
-                                (item.work_cb)(req.cast());
-                                0
-                            }
+                        let status = if canceled {
+                            -ECANCELED
+                        } else {
+                            // SAFETY: `item.req` remains live until `after_cb` runs on the loop thread.
+                            unsafe { (item.work_cb)(item.req as *mut c_void) };
+                            0
                         };
                         post_completion_shared(
                             &item.sync,
@@ -188,7 +183,7 @@ pub unsafe fn uv_queue_work(
     // Write each initialized field directly without reading `(*w).header.data` so callers
     // passing uninitialized `MaybeUninit<NativeWorkReq>` do not trigger UB while callers
     // who pre-set `req.data` keep their value intact.
-    unsafe {
+    let sync = unsafe {
         let lp = loop_.cast::<NativeLoop>();
         let w = req.cast::<NativeWorkReq>();
         (&raw mut (*w).header.kind).write(7); // UV_WORK
@@ -199,19 +194,20 @@ pub unsafe fn uv_queue_work(
         (&raw mut (*w).started).write(AtomicBool::new(false));
         let sync = (*lp).shared_sync();
         (*lp).inc_active_reqs();
-        let tp = pool();
-        let mut q = tp
-            .queue
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        q.push_back(WorkItem {
-            req: req.addr(),
-            sync,
-            work_cb,
-            after_cb,
-        });
-        tp.cv.notify_one();
-    }
+        sync
+    };
+    let tp = pool();
+    let mut q = tp
+        .queue
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    q.push_back(WorkItem {
+        req: req.addr(),
+        sync,
+        work_cb,
+        after_cb,
+    });
+    tp.cv.notify_one();
     0
 }
 
@@ -221,22 +217,22 @@ pub unsafe fn uv_cancel(req: *mut c_void) -> i32 {
     if req.is_null() {
         return -EINVAL;
     }
-    // SAFETY: Caller supplies an initialized native request. Holding `pool().queue`
-    // linearizes cancellation with worker dequeue in `ensure_workers_started`.
-    unsafe {
+    // SAFETY: Caller supplies an initialized native request; when `kind == 7`, `req` is a
+    // `NativeWorkReq` whose atomic fields stay live while cancellation linearizes with `pool().queue`.
+    let work = unsafe {
         let hdr = &*req.cast::<NativeReqHeader>();
-        if hdr.kind == 7 {
-            let _guard = pool()
-                .queue
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let w = &*req.cast::<NativeWorkReq>();
-            if w.started.load(Ordering::Acquire) || hdr.canceled.load(Ordering::Acquire) {
-                return -EBUSY;
-            }
-            hdr.canceled.store(true, Ordering::Release);
-            return 0;
+        if hdr.kind != 7 {
+            return -EINVAL;
         }
-        -EINVAL
+        &*req.cast::<NativeWorkReq>()
+    };
+    let _guard = pool()
+        .queue
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if work.started.load(Ordering::Acquire) || work.header.canceled.load(Ordering::Acquire) {
+        return -EBUSY;
     }
+    work.header.canceled.store(true, Ordering::Release);
+    0
 }

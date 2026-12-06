@@ -10,8 +10,8 @@ use core::ffi::{c_int, c_void};
 use core::mem::ManuallyDrop;
 use core::ptr;
 use std::fs::File;
+use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd, OwnedFd};
 use std::os::unix::fs::FileTypeExt;
-use std::os::unix::io::FromRawFd;
 
 use crate::ffi::libc_ext;
 
@@ -75,34 +75,40 @@ fn last_neg_errno() -> i32 {
         .unwrap_or(EINVAL)
 }
 
-unsafe fn set_cloexec(fd: c_int) -> i32 {
-    // SAFETY: Caller passes a valid open fd.
-    let flags = unsafe { libc_ext::fcntl(fd, F_GETFD) };
-    if flags < 0 {
-        return last_neg_errno();
-    }
-    if (flags & FD_CLOEXEC) != 0 {
-        return 0;
-    }
-    // SAFETY: Setting `FD_CLOEXEC` on an open fd.
-    if unsafe { libc_ext::fcntl(fd, F_SETFD, flags | FD_CLOEXEC) } < 0 {
-        return last_neg_errno();
+fn set_fd_flag(fd: c_int, get_cmd: c_int, set_cmd: c_int, bit: c_int) -> i32 {
+    // SAFETY: `fcntl(F_GET*/F_SET*)` safely returns `-1`/`EBADF` on invalid fds.
+    unsafe {
+        let flags = libc_ext::fcntl(fd, get_cmd);
+        if flags < 0 {
+            return last_neg_errno();
+        }
+        if (flags & bit) == 0 && libc_ext::fcntl(fd, set_cmd, flags | bit) < 0 {
+            return last_neg_errno();
+        }
     }
     0
 }
 
-unsafe fn set_nonblock(fd: c_int) -> i32 {
-    // SAFETY: Caller passes a valid open fd.
-    let flags = unsafe { libc_ext::fcntl(fd, F_GETFL) };
-    if flags < 0 {
-        return last_neg_errno();
-    }
-    if (flags & O_NONBLOCK) != 0 {
-        return 0;
-    }
-    // SAFETY: Setting `O_NONBLOCK` on an open fd.
-    if unsafe { libc_ext::fcntl(fd, F_SETFL, flags | O_NONBLOCK) } < 0 {
-        return last_neg_errno();
+fn set_cloexec(fd: c_int) -> i32 {
+    set_fd_flag(fd, F_GETFD, F_SETFD, FD_CLOEXEC)
+}
+
+fn set_nonblock(fd: c_int) -> i32 {
+    set_fd_flag(fd, F_GETFL, F_SETFL, O_NONBLOCK)
+}
+
+fn configure_fd_pair(pair: &[OwnedFd; 2], flags0: i32, flags1: i32) -> i32 {
+    for (fd, flags) in [(pair[0].as_raw_fd(), flags0), (pair[1].as_raw_fd(), flags1)] {
+        let rc = set_cloexec(fd);
+        if rc != 0 {
+            return rc;
+        }
+        if (flags & UV_NONBLOCK_PIPE) != 0 {
+            let rc = set_nonblock(fd);
+            if rc != 0 {
+                return rc;
+            }
+        }
     }
     0
 }
@@ -119,11 +125,7 @@ pub fn uv_kill(pid: i32, signum: i32) -> i32 {
 pub fn uv_disable_stdio_inheritance() {
     // Matches libuv `src/unix/process.c`: set `FD_CLOEXEC` on contiguous open fds from 0.
     let mut fd: c_int = 0;
-    loop {
-        // SAFETY: `set_cloexec` returns negative errno (e.g. EBADF) when `fd` is not open.
-        if unsafe { set_cloexec(fd) } != 0 {
-            break;
-        }
+    while set_cloexec(fd) == 0 {
         fd += 1;
     }
 }
@@ -138,37 +140,23 @@ pub unsafe fn uv_pipe(fds: *mut i32, read_flags: i32, write_flags: i32) -> i32 {
         return -EINVAL;
     }
     let mut raw = [-1i32; 2];
-    // SAFETY: `raw` is a writable `[i32; 2]`.
-    if unsafe { libc_ext::pipe(raw.as_mut_ptr()) } != 0 {
-        return last_neg_errno();
-    }
-    // SAFETY: Both descriptors are newly opened by `pipe`.
-    let rc = unsafe {
-        let mut r = set_cloexec(raw[0]);
-        if r == 0 {
-            r = set_cloexec(raw[1]);
+    // SAFETY: `raw` is a writable `[i32; 2]`; on success both fresh fds are immediately
+    // wrapped in `OwnedFd` so any subsequent error automatically closes them.
+    let pair = unsafe {
+        if libc_ext::pipe(raw.as_mut_ptr()) != 0 {
+            return last_neg_errno();
         }
-        if r == 0 && (read_flags & UV_NONBLOCK_PIPE) != 0 {
-            r = set_nonblock(raw[0]);
-        }
-        if r == 0 && (write_flags & UV_NONBLOCK_PIPE) != 0 {
-            r = set_nonblock(raw[1]);
-        }
-        r
+        [OwnedFd::from_raw_fd(raw[0]), OwnedFd::from_raw_fd(raw[1])]
     };
+    let rc = configure_fd_pair(&pair, read_flags, write_flags);
     if rc != 0 {
-        // SAFETY: Clean up both newly created fds on error.
-        unsafe {
-            libc_ext::close(raw[0]);
-            libc_ext::close(raw[1]);
-        }
         return rc;
     }
+    let [fd0, fd1] = pair;
     // SAFETY: Caller guarantees `fds` has room for 2 `i32` values.
-    unsafe {
-        *fds = raw[0];
-        *fds.add(1) = raw[1];
-    }
+    let out = unsafe { core::slice::from_raw_parts_mut(fds, 2) };
+    out[0] = fd0.into_raw_fd();
+    out[1] = fd1.into_raw_fd();
     0
 }
 
@@ -188,29 +176,18 @@ pub unsafe fn uv_socketpair(
         return -EINVAL;
     }
     let mut raw = [-1i32; 2];
-    // SAFETY: `raw` is a writable `[i32; 2]`.
-    if unsafe { libc_ext::socketpair(AF_UNIX, kind, protocol, raw.as_mut_ptr()) } != 0 {
-        return last_neg_errno();
-    }
-    // SAFETY: Both descriptors are newly opened sockets.
-    let rc = unsafe {
-        let mut r = set_cloexec(raw[0]);
-        if r == 0 {
-            r = set_cloexec(raw[1]);
+    // SAFETY: `raw` is a writable `[i32; 2]`; on success both fresh sockets are wrapped in
+    // `OwnedFd` (closing automatically on error) and marked `SO_NOSIGPIPE` on macOS.
+    let pair = unsafe {
+        if libc_ext::socketpair(AF_UNIX, kind, protocol, raw.as_mut_ptr()) != 0 {
+            return last_neg_errno();
         }
         #[cfg(target_os = "macos")]
         {
             let one: c_int = 1;
-            if r == 0 {
+            for fd in raw {
                 let _ = libc_ext::setsockopt(
-                    raw[0],
-                    SOL_SOCKET,
-                    SO_NOSIGPIPE,
-                    (&raw const one).cast(),
-                    core::mem::size_of::<c_int>() as u32,
-                );
-                let _ = libc_ext::setsockopt(
-                    raw[1],
+                    fd,
                     SOL_SOCKET,
                     SO_NOSIGPIPE,
                     (&raw const one).cast(),
@@ -218,27 +195,17 @@ pub unsafe fn uv_socketpair(
                 );
             }
         }
-        if r == 0 && (flags0 & UV_NONBLOCK_PIPE) != 0 {
-            r = set_nonblock(raw[0]);
-        }
-        if r == 0 && (flags1 & UV_NONBLOCK_PIPE) != 0 {
-            r = set_nonblock(raw[1]);
-        }
-        r
+        [OwnedFd::from_raw_fd(raw[0]), OwnedFd::from_raw_fd(raw[1])]
     };
+    let rc = configure_fd_pair(&pair, flags0, flags1);
     if rc != 0 {
-        // SAFETY: Clean up both newly created sockets on error.
-        unsafe {
-            libc_ext::close(raw[0]);
-            libc_ext::close(raw[1]);
-        }
         return rc;
     }
+    let [fd0, fd1] = pair;
     // SAFETY: Caller guarantees `socket_vector` has room for 2 `i32` values.
-    unsafe {
-        *socket_vector = raw[0];
-        *socket_vector.add(1) = raw[1];
-    }
+    let out = unsafe { core::slice::from_raw_parts_mut(socket_vector, 2) };
+    out[0] = fd0.into_raw_fd();
+    out[1] = fd1.into_raw_fd();
     0
 }
 
@@ -268,24 +235,21 @@ pub fn uv_guess_handle(fd: i32) -> i32 {
 
     let mut sock_type: c_int = 0;
     let mut sock_type_len: u32 = core::mem::size_of::<c_int>() as u32;
-    // SAFETY: `sock_type` is writable and `sock_type_len` holds its size.
-    if unsafe {
+    let mut addr_buf = [0u8; 128];
+    let mut addr_len: u32 = addr_buf.len() as u32;
+    // SAFETY: `sock_type` and `addr_buf` (128 bytes, >= sizeof(sockaddr_storage)) are valid
+    // writable buffers for querying the verified socket descriptor `fd`.
+    let ok = unsafe {
         libc_ext::getsockopt(
             fd,
             SOL_SOCKET,
             SO_TYPE,
             (&raw mut sock_type).cast(),
             &raw mut sock_type_len,
-        )
-    } != 0
-    {
-        return UV_UNKNOWN_HANDLE;
-    }
-
-    let mut addr_buf = [0u8; 128];
-    let mut addr_len: u32 = addr_buf.len() as u32;
-    // SAFETY: `addr_buf` is 128 bytes (large enough for `sockaddr_storage`).
-    if unsafe { libc_ext::getsockname(fd, addr_buf.as_mut_ptr().cast(), &raw mut addr_len) } != 0 {
+        ) == 0
+            && libc_ext::getsockname(fd, addr_buf.as_mut_ptr().cast(), &raw mut addr_len) == 0
+    };
+    if !ok {
         return UV_UNKNOWN_HANDLE;
     }
 

@@ -53,21 +53,21 @@ impl NativeHandleHeader {
     }
 
     pub unsafe fn set_active(&mut self, active: bool) {
-        let was_active = self.is_active();
-        if was_active == active {
+        if self.is_active() == active {
             return;
         }
         if active {
             self.flags.fetch_or(HANDLE_ACTIVE, Ordering::AcqRel);
-            if self.has_ref() && !self.loop_.is_null() {
-                // SAFETY: `self.loop_` is a live `NativeLoop`.
-                unsafe { (*self.loop_).inc_active_handles() };
-            }
         } else {
             self.flags.fetch_and(!HANDLE_ACTIVE, Ordering::AcqRel);
-            if self.has_ref() && !self.loop_.is_null() {
-                // SAFETY: `self.loop_` is a live `NativeLoop`.
-                unsafe { (*self.loop_).dec_active_handles() };
+        }
+        if self.has_ref() && !self.loop_.is_null() {
+            // SAFETY: `self.loop_` is a live `NativeLoop`.
+            let lp = unsafe { &mut *self.loop_ };
+            if active {
+                lp.inc_active_handles();
+            } else {
+                lp.dec_active_handles();
             }
         }
     }
