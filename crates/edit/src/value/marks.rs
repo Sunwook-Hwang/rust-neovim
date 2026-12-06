@@ -1115,7 +1115,7 @@ unsafe fn free_all_marks() {
     }
 }
 export!(reovim_free_all_marks,free_all_marks,() -> ());
-unsafe fn mark_mb_adjustpos(b: *mut c_void, p: *mut Position) {
+pub unsafe fn mark_mb_adjustpos(b: *mut c_void, p: *mut Position) {
     unsafe {
         if (*p).col > 0 || (*p).extra > 1 {
             let s = crate::storage::memline::reovim_ml_get_buf(b, (*p).line);
@@ -1137,9 +1137,7 @@ unsafe fn mark_mb_adjustpos(b: *mut c_void, p: *mut Position) {
 }
 /// # Safety
 /// Borrowed editor objects and arguments satisfy the corresponding pinned C contract.
-pub unsafe extern "C" fn reovim_mark_mb_adjustpos(b: *mut c_void, p: *mut Position) {
-    unsafe { mark_mb_adjustpos(b, p) }
-}
+pub use mark_mb_adjustpos as reovim_mark_mb_adjustpos;
 unsafe fn add_mark(
     l: *mut List,
     name: *const u8,

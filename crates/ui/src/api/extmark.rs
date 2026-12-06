@@ -213,7 +213,7 @@ unsafe fn free_all() {
         maps::reovim_set_destroy(namespace_localscope.get().cast::<crate::maps::Set>());
     }
 }
-unsafe fn create_namespace(name: String) -> i64 {
+pub unsafe fn create_namespace(name: String) -> i64 {
     unsafe {
         let found = maps::reovim_map_ref(
             namespace_ids.get().cast::<crate::maps::Map>(),
@@ -295,7 +295,11 @@ unsafe fn describe(ns: i32, unknown: *const u8) -> *const u8 {
         unknown
     }
 }
-unsafe fn virtual_to_array(vt: NativeVec<VirtChunk>, hl_name: bool, arena: *mut Arena) -> Array {
+pub unsafe fn virtual_to_array(
+    vt: NativeVec<VirtChunk>,
+    hl_name: bool,
+    arena: *mut Arena,
+) -> Array {
     unsafe {
         let mut out = helpers::arena_array(arena, vt.size);
         let mut i = 0;
@@ -1509,9 +1513,7 @@ unsafe fn text_width(p: *const u8) -> usize {
 }
 /// # Safety
 /// Name is borrowed and namespaces are exclusively owned by the editor.
-pub unsafe extern "C" fn reovim_api_create_namespace_native(name: String) -> i64 {
-    unsafe { create_namespace(name) }
-}
+pub use create_namespace as reovim_api_create_namespace_native;
 /// # Safety
 /// Called within the editor's namespace lifecycle.
 pub unsafe extern "C" fn reovim_api_create_anonymous_namespace_native() -> i32 {
@@ -1524,13 +1526,7 @@ pub unsafe extern "C" fn reovim_api_describe_ns_native(ns: i32, unknown: *const 
 }
 /// # Safety
 /// Virtual text and arena obey Native decoration ownership.
-pub unsafe extern "C" fn reovim_api_virt_text_to_array_native(
-    vt: NativeVec<VirtChunk>,
-    hl_name: bool,
-    arena: *mut Arena,
-) -> Array {
-    unsafe { virtual_to_array(vt, hl_name, arena) }
-}
+pub use virtual_to_array as reovim_api_virt_text_to_array_native;
 
 // Retired `api/extmark.c`: the host table and the C entry points now live here.
 // SAFETY: the table is immutable; its pointers name process-lifetime Native objects.

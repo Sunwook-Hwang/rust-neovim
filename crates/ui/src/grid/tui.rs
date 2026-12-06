@@ -23,7 +23,7 @@ pub unsafe extern "C" fn ugrid_init(grid: *mut Grid) {
     unsafe { (&raw mut (*grid).cells).write(ptr::null_mut()) };
 }
 
-unsafe fn destroy_cells(grid: *mut Grid) {
+pub unsafe fn destroy_cells(grid: *mut Grid) {
     unsafe {
         if !(*grid).cells.is_null() {
             for row in 0..(*grid).height as usize {
@@ -35,9 +35,7 @@ unsafe fn destroy_cells(grid: *mut Grid) {
     }
 }
 
-pub unsafe extern "C" fn ugrid_free(grid: *mut Grid) {
-    unsafe { destroy_cells(grid) };
-}
+pub use destroy_cells as ugrid_free;
 
 pub unsafe extern "C" fn ugrid_resize(grid: *mut Grid, width: i32, height: i32) {
     unsafe {

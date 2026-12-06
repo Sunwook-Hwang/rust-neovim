@@ -16,15 +16,7 @@ pub(super) use crate::value::indent::retired::entry_get_breakindent_win as get_b
 /// Port of the static `reovim_plines_fold` callback: `hasFoldingWin(w, n, first, last,
 /// cache, NULL)`. The other static callbacks of `plines.c` only forwarded to a C
 /// function of the same type; their fields now name that function.
-unsafe extern "C" fn reovim_plines_native_fold(
-    w: *mut c_void,
-    n: i32,
-    first: *mut i32,
-    last: *mut i32,
-    cache: bool,
-) -> bool {
-    unsafe { has_fold(w, n, first, last, cache) }
-}
+use has_fold as reovim_plines_native_fold;
 
 /// The ported static callback, for the retirement test.
 #[repr(transparent)]

@@ -264,7 +264,7 @@ unsafe fn get(name: String, o: *const Options, e: *mut Error, aco: *mut c_void) 
         }
     }
 }
-unsafe fn set(id: u64, name: String, value: Object, o: *const Options, e: *mut Error) {
+pub unsafe fn set(id: u64, name: String, value: Object, o: *const Options, e: *mut Error) {
     unsafe {
         let (mut index, mut flags, mut scope, mut to) = (0, 0, 0, ptr::null_mut());
         if validate(
@@ -300,10 +300,10 @@ unsafe fn set(id: u64, name: String, value: Object, o: *const Options, e: *mut E
         *crate::api::helpers::helpers_hf::script() = saved;
     }
 }
-unsafe fn all(a: *mut Arena, _e: *mut Error) -> Dict {
+pub unsafe fn all(a: *mut Arena, _e: *mut Error) -> Dict {
     unsafe { options::reovim_get_all_vimoptions(a.cast()) }
 }
-unsafe fn info(name: String, o: *const Options, a: *mut Arena, e: *mut Error) -> Dict {
+pub unsafe fn info(name: String, o: *const Options, a: *mut Arena, e: *mut Error) -> Dict {
     unsafe {
         let (mut index, mut flags, mut scope, mut from) = (0, 0, 0, ptr::null_mut());
         if validate(
@@ -358,31 +358,11 @@ pub unsafe extern "C-unwind" fn entry_nvim_get_option_value(
     unsafe { get(name, o, e, aco.as_mut_ptr().cast()) }
 }
 /// # Safety
-/// Retains Neovim's `nvim_set_option_value` C entry point contract.
-pub unsafe extern "C-unwind" fn entry_nvim_set_option_value(
-    id: u64,
-    name: String,
-    value: Object,
-    o: *const Options,
-    e: *mut Error,
-) {
-    unsafe { set(id, name, value, o, e) }
-}
-/// # Safety
 /// Retains Neovim's `nvim_get_all_options_info` C entry point contract.
-pub unsafe extern "C-unwind" fn entry_nvim_get_all_options_info(
-    a: *mut Arena,
-    e: *mut Error,
-) -> Dict {
-    unsafe { all(a, e) }
-}
+pub use all as entry_nvim_get_all_options_info;
 /// # Safety
 /// Retains Neovim's `nvim_get_option_info2` C entry point contract.
-pub unsafe extern "C-unwind" fn entry_nvim_get_option_info2(
-    name: String,
-    o: *const Options,
-    a: *mut Arena,
-    e: *mut Error,
-) -> Dict {
-    unsafe { info(name, o, a, e) }
-}
+pub use info as entry_nvim_get_option_info2;
+/// # Safety
+/// Retains Neovim's `nvim_set_option_value` C entry point contract.
+pub use set as entry_nvim_set_option_value;

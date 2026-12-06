@@ -171,11 +171,7 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn exec_recorded() ->
         ) != 0
     }
 }
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn show_mode() {
-    unsafe {
-        showmode();
-    }
-}
+pub(in crate::value::normal_mode) use crate::upcalls_l6_screen::reovim_upcall_l6s_showmode as show_mode;
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn file_info(fullname: i32) {
     unsafe { fileinfo(fullname, 0, true) }
 }

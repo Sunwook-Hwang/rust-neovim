@@ -3,7 +3,7 @@ use super::helpers;
 use crate::decoration::ApiError as Error;
 use crate::event::unpacker::Handler;
 use core::ptr;
-unsafe fn lookup(name: *const u8, n: usize, err: *mut Error) -> Handler {
+pub unsafe fn lookup(name: *const u8, n: usize, err: *mut Error) -> Handler {
     unsafe {
         let positions = &super::dispatch_retired::REOVIM_API_METHOD_POSITIONS;
         let ranges = &super::dispatch_retired::REOVIM_API_METHOD_RANGES;
@@ -44,13 +44,7 @@ unsafe fn lookup(name: *const u8, n: usize, err: *mut Error) -> Handler {
 }
 /// # Safety
 /// Host metadata and name/error pointers follow Native dispatch contracts.
-pub unsafe extern "C" fn reovim_api_msgpack_rpc_get_handler_for(
-    name: *const u8,
-    n: usize,
-    err: *mut Error,
-) -> Handler {
-    unsafe { lookup(name, n, err) }
-}
+pub use lookup as reovim_api_msgpack_rpc_get_handler_for;
 /// # Safety
 /// Same name/error ABI as the public Native dispatcher.
 pub unsafe extern "C" fn reovim_api_dispatch_native(

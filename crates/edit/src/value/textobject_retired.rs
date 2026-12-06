@@ -122,11 +122,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_textobject_native_coladvance_max()
         coladvance(*curwin(), MAXCOL);
     }
 }
-pub(crate) unsafe extern "C-unwind" fn reovim_textobject_native_unadjust_for_sel() {
-    unsafe {
-        unadjust_for_sel();
-    }
-}
+pub(crate) use unadjust_for_sel as reovim_textobject_native_unadjust_for_sel;
 pub(crate) unsafe extern "C-unwind" fn reovim_textobject_native_redraw_inverted() {
     unsafe { redraw_curbuf_later(UPD_INVERTED) }
 }
@@ -140,11 +136,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_textobject_native_findmatch_forwar
 ) -> *mut Position {
     unsafe { findmatchlimit(ptr::null_mut(), what, FM_FORWARD, 0) }
 }
-pub(crate) unsafe extern "C-unwind" fn reovim_textobject_native_showmode() {
-    unsafe {
-        showmode();
-    }
-}
+pub(crate) use showmode as reovim_textobject_native_showmode;
 pub(crate) unsafe extern "C-unwind" fn reovim_textobject_native_searchpair(
     spat: *const u8,
     epat: *const u8,

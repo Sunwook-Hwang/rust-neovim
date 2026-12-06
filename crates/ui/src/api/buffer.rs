@@ -268,7 +268,7 @@ unsafe fn push_line(
         }
     }
 }
-unsafe fn collect(
+pub unsafe fn collect(
     b: *mut c_void,
     n: usize,
     start: i32,
@@ -1450,18 +1450,7 @@ export!(reovim_api_buffer_legacy_set_line,legacy_set,(id:i32,index:i64,line:Stri
 export!(reovim_api_buffer_legacy_del_line,legacy_del,(id:i32,index:i64,arena:*mut Arena,e:*mut Error)->());
 /// # Safety
 /// Actual Native update service buffers, arrays, Lua state and arena must be live.
-pub unsafe extern "C-unwind" fn reovim_api_buffer_collect_native(
-    b: *mut c_void,
-    n: usize,
-    start: i32,
-    idx: i32,
-    replace: bool,
-    a: *mut Array,
-    state: *mut c_void,
-    arena: *mut Arena,
-) {
-    unsafe { collect(b, n, start, idx, replace, a, state, arena) }
-}
+pub use collect as reovim_api_buffer_collect_native;
 
 // Retired `api/buffer.c`: the host table and the C entry points now live here.
 // SAFETY: the table is immutable; its pointers name process-lifetime Native objects.

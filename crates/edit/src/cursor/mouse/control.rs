@@ -17,7 +17,7 @@ pub struct Command {
     pub result: i32,
     pub search: *mut u8,
 }
-unsafe fn scroll(cap: *mut Command) {
+pub unsafe fn scroll(cap: *mut Command) {
     unsafe {
         let modifiers = crate::startup::globals_retired::mod_mask
             .get()
@@ -105,9 +105,7 @@ unsafe fn restore(old: *mut c_void) {
 }
 /// # Safety
 /// Command arguments and live mouse/editor globals obey the Native scroll contract.
-pub unsafe extern "C" fn reovim_do_mousescroll(cap: *mut Command) {
-    unsafe { scroll(cap) }
-}
+pub use scroll as reovim_do_mousescroll;
 /// # Safety
 /// Current window/buffer are restored in the same order as the Native controller.
 pub unsafe extern "C" fn reovim_nv_mousescroll(cap: *mut Command) {

@@ -77,7 +77,7 @@ fn boolean(value: bool) -> ApiObject {
         data: crate::decoration::ApiData { boolean: value },
     }
 }
-unsafe fn override_ui() -> bool {
+pub unsafe fn override_ui() -> bool {
     unsafe {
         for i in 0..*ui_hf::count() {
             if (*client(i)).override_capabilities {
@@ -123,10 +123,8 @@ pub unsafe extern "C" fn reovim_ui_gui_attached() -> bool {
 }
 /// # Safety
 /// Host references live native UI clients.
-pub unsafe extern "C" fn reovim_ui_override() -> bool {
-    unsafe { override_ui() }
-}
-unsafe fn refresh() {
+pub use override_ui as reovim_ui_override;
+pub unsafe fn refresh() {
     unsafe {
         if *crate::startup::globals_retired::ui_client_channel_id
             .get()
@@ -224,11 +222,7 @@ unsafe fn refresh() {
 }
 /// # Safety
 /// Host points to native UI negotiation, option and screen state.
-pub unsafe extern "C" fn reovim_ui_refresh() {
-    unsafe {
-        refresh();
-    }
-}
+pub use refresh as reovim_ui_refresh;
 /// # Safety
 /// Host points to native UI clients.
 pub unsafe extern "C" fn reovim_ui_pum_get_height() -> i32 {
@@ -567,7 +561,7 @@ unsafe fn invoke_event(
         )
     }
 }
-unsafe fn update_callback_extensions() {
+pub unsafe fn update_callback_extensions() {
     unsafe {
         // Match the native dense-map iteration; callbacks can replace its storage.
         let extensions = crate::ui::retired::ui_cb_ext
@@ -597,7 +591,7 @@ unsafe fn free_callback(callback: *mut EventCallback) {
         crate::allocation::reovim_xfree(callback.cast());
     }
 }
-unsafe fn remove_callback(namespace: u32, check_error: bool) {
+pub unsafe fn remove_callback(namespace: u32, check_error: bool) {
     unsafe {
         let callback = retired::reovim_ui_callback_get(namespace);
         if callback.is_null() {
@@ -620,11 +614,7 @@ unsafe fn remove_callback(namespace: u32, check_error: bool) {
 }
 /// # Safety
 /// Host references the native callback map and capability storage.
-pub unsafe extern "C" fn reovim_ui_cb_update_ext() {
-    unsafe {
-        update_callback_extensions();
-    }
-}
+pub use update_callback_extensions as reovim_ui_cb_update_ext;
 /// # Safety
 /// Extensions references five booleans; reference ownership transfers to the native map.
 pub unsafe extern "C" fn reovim_ui_add_cb(namespace: u32, reference: i32, extensions: *const bool) {
@@ -657,11 +647,7 @@ pub unsafe extern "C" fn reovim_ui_add_cb(namespace: u32, reference: i32, extens
 }
 /// # Safety
 /// Host references the live native callback map and UI state.
-pub unsafe extern "C" fn reovim_ui_remove_cb(namespace: u32, check_error: bool) {
-    unsafe {
-        remove_callback(namespace, check_error);
-    }
-}
+pub use remove_callback as reovim_ui_remove_cb;
 /// # Safety
 /// Event and arguments follow the native event schema and remain live during dispatch.
 pub unsafe extern "C" fn reovim_ui_call_event(name: *mut u8, args: ApiArray) {

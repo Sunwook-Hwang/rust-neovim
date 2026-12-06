@@ -780,11 +780,7 @@ use crate::viml::expressions::retired::{
 };
 static EVAL_DEPTH: SyncCell<i32> = SyncCell::new(0);
 static CALL_DEPTH: SyncCell<i32> = SyncCell::new(0);
-unsafe extern "C-unwind" fn source_text(source: *mut u8, name: *mut u8) {
-    unsafe {
-        crate::runtime::reovim_do_source_str(source, name);
-    }
-}
+use crate::runtime::reovim_do_source_str as source_text;
 unsafe extern "C" fn cursor_line() -> i32 {
     // curwin->w_cursor.lnum (pos_T starts with lnum).
     unsafe {

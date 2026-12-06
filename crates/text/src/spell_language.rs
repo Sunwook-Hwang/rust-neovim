@@ -255,7 +255,7 @@ unsafe fn append(array: *mut GArray, lang: *mut Slang, region: i32, explicit: bo
         }
     }
 }
-unsafe fn parse(w: *mut c_void) -> *mut u8 {
+pub unsafe fn parse(w: *mut c_void) -> *mut u8 {
     // SAFETY: caller guarantees `w` is a live window pointer.
     unsafe {
         let mut reference: BufRefRaw = mem::zeroed();
@@ -592,9 +592,7 @@ pub fn stem_before_dot_len(name: &[u8]) -> usize {
 
 /// # Safety
 /// Native's immutable production language host and live window follow the parse contract.
-pub unsafe extern "C-unwind" fn reovim_spell_language_parse_direct(w: *mut c_void) -> *mut u8 {
-    unsafe { parse(w) }
-}
+pub use parse as reovim_spell_language_parse_direct;
 
 #[cfg(test)]
 mod spell_language_safe_tests {

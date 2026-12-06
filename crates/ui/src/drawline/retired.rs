@@ -217,9 +217,7 @@ pub unsafe extern "C" fn fill_foldcolumn(
 ///
 /// # Safety
 /// Retains the C entry point of the retired `drawline.c`; called once at exit.
-pub unsafe extern "C" fn drawline_free_all_mem() {
-    unsafe { super::reovim_drawline_free_all_mem() }
-}
+pub use super::reovim_drawline_free_all_mem as drawline_free_all_mem;
 
 #[cfg(test)]
 mod tests {

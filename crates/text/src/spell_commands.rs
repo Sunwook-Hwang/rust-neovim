@@ -103,7 +103,7 @@ pub unsafe fn reload_one(fname: *const u8, added_word: bool) {
         }
     }
 }
-unsafe fn ex_spell(eap: *mut c_void) {
+pub unsafe fn ex_spell(eap: *mut c_void) {
     unsafe {
         let field = |offset: usize| *eap.cast::<u8>().add(offset).cast::<i32>();
         let arg = *eap.cast::<u8>().add(OFF_EA_ARG).cast::<*mut u8>();
@@ -129,7 +129,7 @@ unsafe fn ex_spell(eap: *mut c_void) {
         );
     }
 }
-unsafe fn ex_mkspell(eap: *mut c_void) {
+pub unsafe fn ex_mkspell(eap: *mut c_void) {
     unsafe {
         let mut arg = *eap.cast::<u8>().add(OFF_EA_ARG).cast::<*mut u8>();
         let mut ascii = false;
@@ -169,14 +169,10 @@ pub unsafe extern "C" fn reovim_spell_command_check_msm() -> i32 {
 }
 /// # Safety
 /// `eap` is a live `exarg_T`.
-pub unsafe extern "C-unwind" fn reovim_spell_command_ex_spell(eap: *mut c_void) {
-    unsafe { ex_spell(eap) }
-}
+pub use ex_mkspell as reovim_spell_command_ex_mkspell;
 /// # Safety
 /// `eap` is a live `exarg_T`.
-pub unsafe extern "C-unwind" fn reovim_spell_command_ex_mkspell(eap: *mut c_void) {
-    unsafe { ex_mkspell(eap) }
-}
+pub use ex_spell as reovim_spell_command_ex_spell;
 
 #[cfg(test)]
 mod spell_commands_safe_tests {

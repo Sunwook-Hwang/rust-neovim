@@ -11,7 +11,7 @@ fn less(a: Position, b: Position) -> bool {
 fn equal(a: Position, b: Position) -> bool {
     (a.line, a.col, a.extra) == (b.line, b.col, b.extra)
 }
-unsafe fn click(defs: *mut crate::value::abi_types::ClickDefinition, col: i32, button: i32) {
+pub unsafe fn click(defs: *mut crate::value::abi_types::ClickDefinition, col: i32, button: i32) {
     unsafe {
         let masks = *crate::startup::globals_retired::mod_mask
             .get()
@@ -69,7 +69,7 @@ unsafe fn click(defs: *mut crate::value::abi_types::ClickDefinition, col: i32, b
         *super::retired::got_click.get() = false;
     }
 }
-unsafe fn popup(button: i32, area: i32, mut pos: Position) -> i32 {
+pub unsafe fn popup(button: i32, area: i32, mut pos: Position) -> i32 {
     unsafe {
         let mut flags = 0;
         if core::ffi::CStr::from_ptr((*mouse_model()).cast()) == c"popup_setpos" {
@@ -807,18 +807,10 @@ pub unsafe extern "C" fn reovim_do_mouse(
 }
 /// # Safety
 /// Click definitions and callback names are live until synchronous dispatch starts.
-pub unsafe extern "C" fn reovim_call_click_def_func(
-    defs: *mut crate::value::abi_types::ClickDefinition,
-    col: i32,
-    button: i32,
-) {
-    unsafe { click(defs, col, button) }
-}
+pub use click as reovim_call_click_def_func;
 /// # Safety
 /// Position and menu/editor state obey the original synchronous popup contract.
-pub unsafe extern "C" fn reovim_do_popup(button: i32, area: i32, pos: Position) -> i32 {
-    unsafe { popup(button, area, pos) }
-}
+pub use popup as reovim_do_popup;
 /// # Safety
 /// Command/operator arguments retain their Native invocation lifetime.
 pub unsafe extern "C" fn reovim_nv_mouse(cap: *mut control::Command) {

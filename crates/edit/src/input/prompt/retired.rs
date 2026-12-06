@@ -25,17 +25,13 @@ pub static reovim_input_native_callbacks: [NativeCallback; 1] =
 ///
 /// # Safety
 /// `str` is a NUL-terminated prompt; native global state and prompt services are live.
-pub unsafe extern "C" fn ask_yesno(str: *const u8) -> i32 {
-    unsafe { reovim_ask_yesno(str) }
-}
+pub use super::reovim_ask_yesno as ask_yesno;
 
 /// `get_keystroke()` of the retired file.
 ///
 /// # Safety
 /// `events` is null or a live `MultiQueue`; native global state is live.
-pub unsafe extern "C" fn get_keystroke(events: *mut c_void) -> i32 {
-    unsafe { reovim_get_keystroke(events) }
-}
+pub use super::reovim_get_keystroke as get_keystroke;
 
 /// `prompt_for_input()` of the retired file.
 ///

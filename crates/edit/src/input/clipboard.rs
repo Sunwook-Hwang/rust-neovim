@@ -79,7 +79,7 @@ pub(crate) unsafe fn unnamed_clipboard_active() -> bool {
 
 /// # Safety
 /// Native register globals and provider callbacks are live; provider reentry may update batch flags.
-pub(crate) unsafe fn reovim_clipboard_adjust(
+pub unsafe fn reovim_clipboard_adjust(
     name: *mut i32,
     quiet: bool,
     writing: bool,
@@ -250,7 +250,7 @@ pub(crate) unsafe fn reovim_clipboard_get(
 }
 /// # Safety
 /// Register contents remain valid through list construction; provider owns its original argument lifecycle.
-pub(crate) unsafe fn reovim_clipboard_set(mut name: i32, reg: *mut YankRegister) {
+pub unsafe fn reovim_clipboard_set(mut name: i32, reg: *mut YankRegister) {
     unsafe {
         if reovim_clipboard_adjust(&mut name, false, true).is_null() {
             return;
@@ -283,7 +283,7 @@ pub(crate) unsafe fn reovim_clipboard_set(mut name: i32, reg: *mut YankRegister)
 }
 /// # Safety
 /// Shared batch globals are writable; nested batches defer provider writes.
-unsafe fn reovim_clipboard_start() {
+pub unsafe fn reovim_clipboard_start() {
     unsafe {
         *BATCH_CHANGE_COUNT.get() += 1;
         if *BATCH_CHANGE_COUNT.get() <= 1 {
@@ -293,7 +293,7 @@ unsafe fn reovim_clipboard_start() {
 }
 /// # Safety
 /// Globals preserve Native nesting; needs_update is cleared before provider reentry.
-unsafe fn reovim_clipboard_end() {
+pub unsafe fn reovim_clipboard_end() {
     unsafe {
         *BATCH_CHANGE_COUNT.get() -= 1;
         if *BATCH_CHANGE_COUNT.get() > 0 {
@@ -308,7 +308,7 @@ unsafe fn reovim_clipboard_end() {
 }
 /// # Safety
 /// Temporarily resets batch state and may call a reentrant clipboard provider.
-pub(crate) unsafe fn reovim_clipboard_save() -> i32 {
+pub unsafe fn reovim_clipboard_save() -> i32 {
     unsafe {
         let saved = *BATCH_CHANGE_COUNT.get();
         *BATCH_CHANGE_COUNT.get() = 0;
@@ -322,7 +322,7 @@ pub(crate) unsafe fn reovim_clipboard_save() -> i32 {
 }
 /// # Safety
 /// Native callers restore only outside a batch.
-pub(crate) unsafe fn reovim_clipboard_restore(saved: i32) {
+pub unsafe fn reovim_clipboard_restore(saved: i32) {
     unsafe {
         assert!(*BATCH_CHANGE_COUNT.get() == 0);
         *BATCH_CHANGE_COUNT.get() = saved;
@@ -334,13 +334,7 @@ pub(crate) unsafe fn reovim_clipboard_restore(saved: i32) {
 
 /// # Safety
 /// Direct C entry point for `adjust_clipboard_name`.
-pub unsafe extern "C-unwind" fn adjust_clipboard_name(
-    name: *mut i32,
-    quiet: bool,
-    writing: bool,
-) -> *mut YankRegister {
-    unsafe { reovim_clipboard_adjust(name, quiet, writing) }
-}
+pub use reovim_clipboard_adjust as adjust_clipboard_name;
 
 /// # Safety
 /// Direct C entry point for `get_clipboard`.
@@ -354,30 +348,20 @@ pub unsafe extern "C-unwind" fn get_clipboard(
 
 /// # Safety
 /// Direct C entry point for `set_clipboard`.
-pub unsafe extern "C-unwind" fn set_clipboard(name: i32, reg: *mut YankRegister) {
-    unsafe { reovim_clipboard_set(name, reg) }
-}
+pub use reovim_clipboard_set as set_clipboard;
 
 /// # Safety
 /// Direct C entry point for `start_batch_changes`.
-pub unsafe extern "C" fn start_batch_changes() {
-    unsafe { reovim_clipboard_start() }
-}
+pub use reovim_clipboard_start as start_batch_changes;
 
 /// # Safety
 /// Direct C entry point for `end_batch_changes`.
-pub unsafe extern "C-unwind" fn end_batch_changes() {
-    unsafe { reovim_clipboard_end() }
-}
+pub use reovim_clipboard_end as end_batch_changes;
 
 /// # Safety
 /// Direct C entry point for `save_batch_count`.
-pub unsafe extern "C-unwind" fn save_batch_count() -> i32 {
-    unsafe { reovim_clipboard_save() }
-}
+pub use reovim_clipboard_save as save_batch_count;
 
 /// # Safety
 /// Direct C entry point for `restore_batch_count`.
-pub unsafe extern "C" fn restore_batch_count(saved: i32) {
-    unsafe { reovim_clipboard_restore(saved) }
-}
+pub use reovim_clipboard_restore as restore_batch_count;

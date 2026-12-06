@@ -79,7 +79,7 @@ pub fn parse_sps_non_numeric_item(item: &[u8]) -> Option<SpsOptionKind> {
     }
 }
 /// Check the 'spellsuggest' option and set the method flags and the limit.
-unsafe fn check_sps() -> i32 {
+pub unsafe fn check_sps() -> i32 {
     unsafe {
         let mut buf = vec![0u8; MAXPATHL];
         *sps_flags.get() = 0;
@@ -323,9 +323,7 @@ unsafe fn suggest_intern(su: *mut SugInfo, interactive: bool) {
 
 /// # Safety
 /// Live `'spellsuggest'` option string is NUL-terminated.
-pub unsafe extern "C" fn reovim_spell_sugdrive_check_sps() -> i32 {
-    unsafe { check_sps() }
-}
+pub use check_sps as reovim_spell_sugdrive_check_sps;
 
 const WF_ONECAP: i32 = 0x02;
 const SCORE_ICASE: i32 = 52;

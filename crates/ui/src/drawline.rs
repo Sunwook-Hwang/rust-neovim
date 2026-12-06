@@ -1776,7 +1776,7 @@ pub unsafe extern "C" fn reovim_render_layout_linevars(out: *mut usize, capacity
     values.len()
 }
 
-pub(crate) unsafe fn reovim_drawline_free_all_mem() {
+pub unsafe fn reovim_drawline_free_all_mem() {
     unsafe {
         crate::allocation::reovim_xfree((*retired::extra_buf.get()).cast());
     }

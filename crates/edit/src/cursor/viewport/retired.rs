@@ -29,16 +29,7 @@ pub(super) static reovim_cursorbind_previous_position: SyncCell<Position> =
 /// Port of the static `reovim_scroll_normal_screen_move` callback (drops the result).
 /// The other static callbacks of `move.c` only forwarded to a C function of the same
 /// type; their fields now name that function.
-unsafe extern "C" fn reovim_scroll_native_screen_move(
-    operator: *mut c_void,
-    direction: i32,
-    count: i32,
-    skip: bool,
-) {
-    unsafe {
-        nv_screengo(operator, direction, count, skip);
-    }
-}
+use nv_screengo as reovim_scroll_native_screen_move;
 
 /// The ported static callback, for the retirement test.
 #[repr(transparent)]

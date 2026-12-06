@@ -112,9 +112,6 @@ unsafe fn nv_replace(cap: *mut c_void) {
 unsafe fn nv_scroll(cap: *mut c_void) {
     unsafe { super::screen_motion::reovim_nv_scroll(cap.cast()) }
 }
-pub(super) unsafe extern "C-unwind" fn v_swap_corners(cmdchar: i32) {
-    unsafe { super::reovim_v_swap_corners(cmdchar) }
-}
 pub(super) use super::reovim_n_swapchar as n_swapchar;
 use super::reovim_nv_Replace as nv_Replace;
 use super::reovim_nv_abbrev as nv_abbrev;
@@ -123,12 +120,11 @@ use super::reovim_nv_optrans as nv_optrans;
 pub(super) use super::reovim_nv_pcmark as nv_pcmark;
 use super::reovim_nv_regname as nv_regname;
 use super::reovim_nv_subst as nv_subst;
+pub(super) use super::reovim_v_swap_corners as v_swap_corners;
 unsafe fn nv_visual(cap: *mut c_void) {
     unsafe { super::visual_commands::reovim_nv_visual(cap.cast()) }
 }
-unsafe extern "C-unwind" fn n_start_visual_mode(c: i32) {
-    unsafe { super::reovim_n_start_visual_mode(c) }
-}
+use super::reovim_n_start_visual_mode as n_start_visual_mode;
 unsafe fn nv_g_cmd(cap: *mut c_void) {
     unsafe { super::prefixes::reovim_nv_g_cmd(cap.cast()) }
 }

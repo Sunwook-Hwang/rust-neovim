@@ -83,7 +83,7 @@ unsafe fn read(slang: *mut Slang, r: &mut Reader) -> Option<i32> {
         None
     }
 }
-unsafe fn load() {
+pub unsafe fn load() {
     unsafe {
         let syn = characters::syntax(*curwin_ptr());
         let langp = &*syn.cast::<u8>().add(OFF_B_LANGP).cast::<GArray>();
@@ -128,6 +128,4 @@ unsafe fn load() {
 }
 /// # Safety
 /// Current window and loaded languages satisfy the suggestion loader contract.
-pub unsafe extern "C-unwind" fn reovim_spell_sugload_files() {
-    unsafe { load() }
-}
+pub use load as reovim_spell_sugload_files;
