@@ -6,7 +6,6 @@ use crate::upcalls::{
     reovim_upcall_l3_p_verbose_ptr as p_verbose_ptr,
     reovim_upcall_l3_spell_wordtree_compressed as reovim_spell_wordtree_compressed,
     reovim_upcall_l3_spell_wordtree_compressing as reovim_spell_wordtree_compressing,
-    reovim_upcall_l3_utfc_ptr2len as utfc_ptr2len,
     reovim_upcall_l3_veryfast_breakcheck as veryfast_breakcheck,
 };
 use core::{ffi::c_void, mem, ptr};
@@ -390,20 +389,31 @@ pub unsafe fn add_word(
         OK
     }
 }
+/// Pure Safe Rust check for spell-word character validity on a byte slice.
+/// Rejects ASCII control characters (`< b' '`) and a trailing `/` immediately before NUL/end.
+pub fn has_valid_spell_word_chars(bytes: &[u8]) -> bool {
+    for (idx, &b) in bytes.iter().enumerate() {
+        if b == 0 {
+            break;
+        }
+        if b < b' ' {
+            return false;
+        }
+        if b == b'/' && bytes.get(idx + 1).copied().unwrap_or(0) == 0 {
+            return false;
+        }
+    }
+    true
+}
+
 pub unsafe fn valid_word(word: *const u8, end: *const u8) -> bool {
     // SAFETY: caller guarantees `[word, end)` is a valid readable byte slice.
     unsafe {
         if !reovim_base::text_unicode::reovim_text_valid(word, end) {
             return false;
         }
-        let mut p = word;
-        while *p != 0 && p < end {
-            if *p < b' ' || (*p == b'/' && *p.add(1) == 0) {
-                return false;
-            }
-            p = p.add(utfc_ptr2len(p) as usize);
-        }
-        true
+        let len = end.offset_from(word).max(0) as usize;
+        has_valid_spell_word_chars(core::slice::from_raw_parts(word, len))
     }
 }
 #[allow(clippy::too_many_arguments)]
@@ -488,5 +498,31 @@ pub unsafe extern "C" fn reovim_spell_tree_rep_compare(a: *const c_void, b: *con
         let left = core::ffi::CStr::from_ptr((*a.cast::<*const u8>()).cast()).to_bytes();
         let right = core::ffi::CStr::from_ptr((*b.cast::<*const u8>()).cast()).to_bytes();
         cmp_cstr_bytes(left, right)
+    }
+}
+
+#[cfg(test)]
+mod spell_wordtree_safe_tests {
+    use super::{cmp_cstr_bytes, has_valid_spell_word_chars};
+
+    #[test]
+    fn has_valid_spell_word_chars_rejects_control_and_trailing_slash() {
+        assert!(has_valid_spell_word_chars(b"hello"));
+        assert!(has_valid_spell_word_chars(b"a/b"));
+        assert!(has_valid_spell_word_chars("한글/단어".as_bytes()));
+        assert!(has_valid_spell_word_chars(b""));
+        assert!(!has_valid_spell_word_chars(b"hello\t"));
+        assert!(!has_valid_spell_word_chars(b"\x1fword"));
+        assert!(!has_valid_spell_word_chars(b"word/"));
+        assert!(!has_valid_spell_word_chars(b"word/\0rest"));
+        assert!(has_valid_spell_word_chars(b"ok\0\x01ignored"));
+    }
+
+    #[test]
+    fn cmp_cstr_bytes_matches_strcmp_contract() {
+        assert_eq!(cmp_cstr_bytes(b"abc", b"abc"), 0);
+        assert_eq!(cmp_cstr_bytes(b"abc", b"abd"), -1);
+        assert_eq!(cmp_cstr_bytes(b"abd", b"abc"), 1);
+        assert_eq!(cmp_cstr_bytes(b"", b"a"), -1);
     }
 }

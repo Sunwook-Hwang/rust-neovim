@@ -75,19 +75,10 @@ pub fn contains_double_caret(bytes: &[u8]) -> bool {
     bytes.windows(2).any(|w| w == b"^^")
 }
 // Both rule searches compare the same two leading scalars before the remaining tail.
+/// Pure Safe Rust check that the trailing scalars (`[1..]`) of a SAL rule lead match `word`.
 #[inline]
-unsafe fn lead_matches(word: *const i32, lead: *const i32, len: usize) -> bool {
-    unsafe {
-        if len > 1 && *word.add(1) != *lead.add(1) {
-            return false;
-        }
-        for j in 2..len {
-            if *word.add(j) != *lead.add(j) {
-                return false;
-            }
-        }
-        true
-    }
+pub fn sal_lead_tail_matches(word: &[i32], lead: &[i32]) -> bool {
+    word.len() >= lead.len() && (lead.len() <= 1 || word[1..lead.len()] == lead[1..])
 }
 unsafe fn sal(slang: *mut Slang, input: *const u8, res: *mut u8) {
     unsafe {
@@ -140,7 +131,7 @@ unsafe fn sal(slang: *mut Slang, input: *const u8, res: *mut u8) {
                         continue;
                     }
                     k = (*rule).sm_leadlen as usize;
-                    if !lead_matches(word.add(i), ws, k) {
+                    if !sal_lead_tail_matches(&wide[i..], core::slice::from_raw_parts(ws, k)) {
                         continue;
                     }
                     let mut pf = (*rule).sm_oneof_w;
@@ -197,7 +188,10 @@ unsafe fn sal(slang: *mut Slang, input: *const u8, res: *mut u8) {
                                 continue;
                             }
                             k0 = (*next).sm_leadlen as usize;
-                            if !lead_matches(word.add(i + k - 1), ws, k0) {
+                            if !sal_lead_tail_matches(
+                                &wide[i + k - 1..],
+                                core::slice::from_raw_parts(ws, k0),
+                            ) {
                                 continue;
                             }
                             k0 += k - 1;
@@ -378,7 +372,7 @@ pub fn sal_rules_has_followup(rules: &[u8]) -> bool {
 
 #[cfg(test)]
 mod spell_phonetic_safe_tests {
-    use super::sal_rules_has_followup;
+    use super::{sal_lead_tail_matches, sal_rules_has_followup};
 
     #[test]
     fn sal_rules_has_followup_detects_angle_bracket() {
@@ -386,5 +380,15 @@ mod spell_phonetic_safe_tests {
         assert!(sal_rules_has_followup(b"abc<def"));
         assert!(!sal_rules_has_followup(b"abc>def"));
         assert!(!sal_rules_has_followup(b""));
+    }
+
+    #[test]
+    fn sal_lead_tail_matches_handles_lengths_and_mismatches() {
+        assert!(sal_lead_tail_matches(&[1, 2, 3], &[]));
+        assert!(sal_lead_tail_matches(&[99, 2, 3], &[1]));
+        assert!(sal_lead_tail_matches(&[99, 2, 3, 4], &[1, 2, 3]));
+        assert!(!sal_lead_tail_matches(&[1, 9, 3], &[1, 2, 3]));
+        assert!(!sal_lead_tail_matches(&[1, 2, 9], &[1, 2, 3]));
+        assert!(!sal_lead_tail_matches(&[1, 2], &[1, 2, 3]));
     }
 }

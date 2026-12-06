@@ -48,24 +48,34 @@ unsafe extern "C-unwind" fn callback(
     }
 }
 
+/// Pure Safe Rust bitmask builder for `uv_fs_event_start` option flags.
+pub fn fs_event_flags(watch_entry: bool, stat: bool, recursive: bool) -> u32 {
+    let mut flags = 0;
+    if watch_entry {
+        flags |= uv::FS_EVENT_WATCH_ENTRY;
+    }
+    if stat {
+        flags |= uv::FS_EVENT_STAT;
+    }
+    if recursive {
+        flags |= uv::FS_EVENT_RECURSIVE;
+    }
+    flags
+}
+
 unsafe extern "C-unwind" fn start(l: *mut State) -> i32 {
     // SAFETY: Lua validates the stack arguments; the path remains live through the call.
     unsafe {
         let h = handle::check_kind(l, 1, KIND);
         let path = lua::luaL_checklstring(l, 2, ptr::null_mut());
         lua::luaL_checktype(l, 3, 5); // LUA_TTABLE
-        let mut flags = 0;
-        for (name, bit) in [
-            (c"watch_entry", uv::FS_EVENT_WATCH_ENTRY),
-            (c"stat", uv::FS_EVENT_STAT),
-            (c"recursive", uv::FS_EVENT_RECURSIVE),
-        ] {
+        let mut opts = [false; 3];
+        for (slot, name) in opts.iter_mut().zip([c"watch_entry", c"stat", c"recursive"]) {
             lua::lua_getfield(l, 3, name.as_ptr().cast());
-            if lua::lua_toboolean(l, -1) != 0 {
-                flags |= bit;
-            }
+            *slot = lua::lua_toboolean(l, -1) != 0;
             lua::lua_settop(l, -2);
         }
+        let flags = fs_event_flags(opts[0], opts[1], opts[2]);
         handle::set_callback(l, handle::data(h), CallbackSlot::Event, 4);
         result(l, uv::fs_event_start(h, callback, path.cast(), flags))
     }
@@ -106,5 +116,27 @@ pub(super) unsafe fn register(l: *mut State) {
             KIND,
             &[(c"start", start), (c"stop", stop), (c"getpath", getpath)],
         );
+    }
+}
+
+#[cfg(test)]
+mod fs_event_safe_tests {
+    use super::{fs_event_flags, uv};
+
+    #[test]
+    fn fs_event_flags_combines_all_eight_bit_states() {
+        for watch_entry in [false, true] {
+            for stat in [false, true] {
+                for recursive in [false, true] {
+                    let expected = (if watch_entry {
+                        uv::FS_EVENT_WATCH_ENTRY
+                    } else {
+                        0
+                    }) | (if stat { uv::FS_EVENT_STAT } else { 0 })
+                        | (if recursive { uv::FS_EVENT_RECURSIVE } else { 0 });
+                    assert_eq!(fs_event_flags(watch_entry, stat, recursive), expected);
+                }
+            }
+        }
     }
 }
