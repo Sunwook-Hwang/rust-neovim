@@ -4327,6 +4327,26 @@ pub fn previous_substitution_revision() -> u64 {
 unsafe fn vim_regcomp(expr_arg: *const u8, flags: i32) -> *mut Prog {
     // SAFETY: Caller upholds the regex engine pointer and lifetime invariants.
     unsafe {
+        // Synchronize all compiler-visible global/TLS state so a warm `ProgCache` hit
+        // produces the exact same observable side effects as a cold `vim_regcomp()` miss
+        // (including `(*rex()).buf = *current_buf()` during reentrant `:s/\=.../g` + `nvim_buf_call`).
+        let sync_warm_hit = |prog: *mut Prog, flags: i32, cpo_lit: bool, had_eol_val: i32| {
+            (*rex()).buf = *current_buf();
+            *compiler_engine() = (*prog).engine_number as i32;
+            *self::had_eol() = had_eol_val;
+            *reg_magic() = if flags & 1 != 0 { 3 } else { 2 };
+            *reg_string() = flags & 2;
+            *reg_strict() = flags & 4;
+            *reg_cpo_lit() = i32::from(cpo_lit);
+            *re_has_z() = 0;
+            *uses_prev_sub() = false;
+            *regflags() = (*prog).flags;
+            if (*prog).engine.cast_const() == nfa_engine() {
+                let nfa = prog.cast::<NfaProg>();
+                (*rex()).zend = (*nfa).zend;
+                (*rex()).backref = (*nfa).backref;
+            }
+        };
         let mut expr = expr_arg;
         let opt_engine = *option_engine_ptr() as i32;
         let extmatch = *extmatch_flags();
@@ -4340,8 +4360,7 @@ unsafe fn vim_regcomp(expr_arg: *const u8, flags: i32) -> *mut Prog {
             if let Some((cached_prog, had_eol)) =
                 cache::lookup(pat_bytes, flags, opt_engine, cpo_lit)
             {
-                *compiler_engine() = (*cached_prog).engine_number as i32;
-                *self::had_eol() = had_eol;
+                sync_warm_hit(cached_prog, flags, cpo_lit, had_eol);
                 return cached_prog;
             }
         }
