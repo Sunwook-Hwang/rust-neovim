@@ -5,6 +5,68 @@ use crate::{
     text::{reovim_text_skiptowhite as end_word, reovim_text_skipwhite as white},
     value::abi_types::Exarg,
 };
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SignExpandTarget {
+    State(i32),
+    Context(usize),
+}
+
+/// Pure Safe Rust classifier for `:sign` command-line completion (`set_context_in_sign_cmd`).
+/// Returns `(pattern_offset_in_last, expand_target)`.
+fn classify_sign_completion(cmd: i32, begin_byte: u8, last: &[u8]) -> (usize, SignExpandTarget) {
+    match last.iter().position(|&b| b == b'=') {
+        None => {
+            let target = match cmd {
+                0 => SignExpandTarget::State(1),
+                3 => SignExpandTarget::State(if begin_byte.is_ascii_digit() { 2 } else { 3 }),
+                1 | 2 => SignExpandTarget::State(5),
+                4 | 5 => SignExpandTarget::State(4),
+                _ => SignExpandTarget::Context(1),
+            };
+            (0, target)
+        }
+        Some(eq_pos) => {
+            let target = match cmd {
+                0 => {
+                    if last.starts_with(b"texthl")
+                        || last.starts_with(b"linehl")
+                        || last.starts_with(b"culhl")
+                        || last.starts_with(b"numhl")
+                    {
+                        SignExpandTarget::Context(2)
+                    } else if last.starts_with(b"icon") {
+                        SignExpandTarget::Context(3)
+                    } else {
+                        SignExpandTarget::Context(1)
+                    }
+                }
+                3 => {
+                    if last.starts_with(b"name") {
+                        SignExpandTarget::State(5)
+                    } else if last.starts_with(b"group") {
+                        SignExpandTarget::State(6)
+                    } else if last.starts_with(b"file") {
+                        SignExpandTarget::Context(4)
+                    } else {
+                        SignExpandTarget::Context(1)
+                    }
+                }
+                4 | 5 => {
+                    if last.starts_with(b"group") {
+                        SignExpandTarget::State(6)
+                    } else if last.starts_with(b"file") {
+                        SignExpandTarget::Context(4)
+                    } else {
+                        SignExpandTarget::Context(1)
+                    }
+                }
+                _ => SignExpandTarget::Context(1),
+            };
+            (eq_pos + 1, target)
+        }
+    }
+}
+
 unsafe fn starts(text: *const u8, word: &[u8]) -> bool {
     unsafe { word.iter().enumerate().all(|(i, b)| *text.add(i) == *b) }
 }
@@ -506,57 +568,65 @@ pub unsafe extern "C" fn set_context_in_sign_cmd(expand: *mut c_void, arg: *mut 
                 break;
             }
         }
-        let mut equal = last;
-        while *equal != 0 && *equal != b'=' {
-            equal = equal.add(1);
+        let last_bytes = CStr::from_ptr(last.cast()).to_bytes();
+        let (pattern_offset, target) = classify_sign_completion(cmd, *begin, last_bytes);
+        *pattern = last.add(pattern_offset);
+        match target {
+            SignExpandTarget::State(state) => *host_expand_state() = state,
+            SignExpandTarget::Context(idx) => *context = host_expand_contexts()[idx],
         }
-        if *equal == 0 {
-            *pattern = last;
-            match cmd {
-                0 => *host_expand_state() = 1,
-                3 => *host_expand_state() = if (*begin).is_ascii_digit() { 2 } else { 3 },
-                1 | 2 => *host_expand_state() = 5,
-                4 | 5 => *host_expand_state() = 4,
-                _ => *context = host_expand_contexts()[1],
-            }
-        } else {
-            *pattern = equal.add(1);
-            match cmd {
-                0 => {
-                    *context = if starts(last, b"texthl")
-                        || starts(last, b"linehl")
-                        || starts(last, b"culhl")
-                        || starts(last, b"numhl")
-                    {
-                        host_expand_contexts()[2]
-                    } else if starts(last, b"icon") {
-                        host_expand_contexts()[3]
-                    } else {
-                        host_expand_contexts()[1]
-                    }
-                }
-                3 => {
-                    if starts(last, b"name") {
-                        *host_expand_state() = 5;
-                    } else if starts(last, b"group") {
-                        *host_expand_state() = 6;
-                    } else if starts(last, b"file") {
-                        *context = host_expand_contexts()[4];
-                    } else {
-                        *context = host_expand_contexts()[1];
-                    }
-                }
-                4 | 5 => {
-                    if starts(last, b"group") {
-                        *host_expand_state() = 6;
-                    } else if starts(last, b"file") {
-                        *context = host_expand_contexts()[4];
-                    } else {
-                        *context = host_expand_contexts()[1];
-                    }
-                }
-                _ => *context = host_expand_contexts()[1],
-            }
-        }
+    }
+}
+
+#[cfg(test)]
+mod signs_commands_safe_tests {
+    use super::{SignExpandTarget, classify_sign_completion};
+
+    #[test]
+    fn classify_sign_completion_covers_define_place_and_unplace() {
+        assert_eq!(
+            classify_sign_completion(0, b'x', b"texthl=Error"),
+            (7, SignExpandTarget::Context(2))
+        );
+        assert_eq!(
+            classify_sign_completion(0, b'x', b"icon=foo"),
+            (5, SignExpandTarget::Context(3))
+        );
+        assert_eq!(
+            classify_sign_completion(0, b'x', b"other=1"),
+            (6, SignExpandTarget::Context(1))
+        );
+        assert_eq!(
+            classify_sign_completion(0, b'x', b"mySign"),
+            (0, SignExpandTarget::State(1))
+        );
+        assert_eq!(
+            classify_sign_completion(3, b'1', b"name=foo"),
+            (5, SignExpandTarget::State(5))
+        );
+        assert_eq!(
+            classify_sign_completion(3, b'1', b"group=g"),
+            (6, SignExpandTarget::State(6))
+        );
+        assert_eq!(
+            classify_sign_completion(3, b'1', b"file=a.rs"),
+            (5, SignExpandTarget::Context(4))
+        );
+        assert_eq!(
+            classify_sign_completion(3, b'1', b"123"),
+            (0, SignExpandTarget::State(2))
+        );
+        assert_eq!(
+            classify_sign_completion(3, b'a', b"abc"),
+            (0, SignExpandTarget::State(3))
+        );
+        assert_eq!(
+            classify_sign_completion(4, b'a', b"group=g"),
+            (6, SignExpandTarget::State(6))
+        );
+        assert_eq!(
+            classify_sign_completion(5, b'a', b"file=x"),
+            (5, SignExpandTarget::Context(4))
+        );
     }
 }

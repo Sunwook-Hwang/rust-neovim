@@ -317,20 +317,82 @@ unsafe fn valid(first: i32, second: i32) -> bool {
     }
 }
 export!(reovim_check_digraph_chars_valid,(first:i32,second:i32)->bool,h,{valid(first,second)});
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DigraphParseStep {
+    Entry {
+        first: u8,
+        second: u8,
+        code: i32,
+        next_pos: usize,
+    },
+    InvalidChars {
+        first: u8,
+        second: u8,
+    },
+    ExpectedNumber,
+}
+
+/// Pure Safe Rust parser for one `:digraphs` definition entry (`<c1><c2> <decimal>`).
+fn parse_next_digraph_entry(input: &[u8]) -> Option<DigraphParseStep> {
+    let mut i = 0;
+    while i < input.len() && matches!(input[i], b' ' | b'\t') {
+        i += 1;
+    }
+    if i >= input.len() {
+        return None;
+    }
+    let first = input[i];
+    let second = input.get(i + 1).copied().unwrap_or(0);
+    if first == 0 || second == 0 || first == 27 || second == 27 {
+        return Some(DigraphParseStep::InvalidChars { first, second });
+    }
+    i += 2;
+    while i < input.len() && matches!(input[i], b' ' | b'\t') {
+        i += 1;
+    }
+    if i >= input.len() || !input[i].is_ascii_digit() {
+        return Some(DigraphParseStep::ExpectedNumber);
+    }
+    let mut acc: i32 = 0;
+    let mut overflow = false;
+    while i < input.len() && input[i].is_ascii_digit() {
+        let d = (input[i] - b'0') as i32;
+        if !overflow {
+            match acc.checked_mul(10).and_then(|v| v.checked_add(d)) {
+                Some(v) => acc = v,
+                None => overflow = true,
+            }
+        }
+        i += 1;
+    }
+    if overflow {
+        return Some(DigraphParseStep::ExpectedNumber);
+    }
+    Some(DigraphParseStep::Entry {
+        first,
+        second,
+        code: acc,
+        next_pos: i,
+    })
+}
+
 export!(reovim_putdigraph,(string:*mut u8)->(),h,{
-    let mut string = string;
-    while *string != 0 {
-        while *string == b' ' || *string == b'\t' { string = string.add(1); }
-        if *string == 0 { return; }
-        let first = *string;
-        let second = *string.add(1);
-        string = string.add(2);
-        if !valid(first as i32,second as i32) { return; }
-        while *string == b' ' || *string == b'\t' { string = string.add(1); }
-        if !(*string).is_ascii_digit() { error(retired::e_number_exp_ptr());return; }
-        let result = digits(&mut string,false,-1);
-        if result < 0 { error(retired::e_number_exp_ptr());return; }
-        register(first as i32,second as i32,result);
+    let mut rest = core::ffi::CStr::from_ptr(string.cast()).to_bytes();
+    while let Some(step) = parse_next_digraph_entry(rest) {
+        match step {
+            DigraphParseStep::Entry { first, second, code, next_pos } => {
+                register(first as i32, second as i32, code);
+                rest = &rest[next_pos..];
+            }
+            DigraphParseStep::InvalidChars { first, second } => {
+                let _ = valid(first as i32, second as i32);
+                return;
+            }
+            DigraphParseStep::ExpectedNumber => {
+                error(retired::e_number_exp_ptr());
+                return;
+            }
+        }
     }
 });
 unsafe fn header(text: *const u8) {
@@ -787,5 +849,43 @@ mod tests {
         );
         assert_eq!(find_digraph_for_char(0x2603, &[], &defaults), None);
         assert_eq!(find_digraph_for_char(0x0041, &[], &[]), None);
+    }
+
+    #[test]
+    fn parse_next_digraph_entry_handles_valid_invalid_and_overflow() {
+        use super::{DigraphParseStep, parse_next_digraph_entry};
+
+        assert_eq!(parse_next_digraph_entry(b"   \t "), None);
+        assert_eq!(
+            parse_next_digraph_entry(b" ab 123 cd 456"),
+            Some(DigraphParseStep::Entry {
+                first: b'a',
+                second: b'b',
+                code: 123,
+                next_pos: 7,
+            })
+        );
+        assert_eq!(
+            parse_next_digraph_entry(b"a"),
+            Some(DigraphParseStep::InvalidChars {
+                first: b'a',
+                second: 0,
+            })
+        );
+        assert_eq!(
+            parse_next_digraph_entry(b"\x1ba 65"),
+            Some(DigraphParseStep::InvalidChars {
+                first: 27,
+                second: b'a',
+            })
+        );
+        assert_eq!(
+            parse_next_digraph_entry(b"ab xyz"),
+            Some(DigraphParseStep::ExpectedNumber)
+        );
+        assert_eq!(
+            parse_next_digraph_entry(b"ab 999999999999999"),
+            Some(DigraphParseStep::ExpectedNumber)
+        );
     }
 }
