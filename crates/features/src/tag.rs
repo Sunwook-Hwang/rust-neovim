@@ -168,6 +168,86 @@ unsafe fn extra(position: *mut *mut u8) -> i32 {
         }
     }
 }
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct TagExtraFields {
+    kind: Option<(usize, usize)>,
+    user_data: Option<(usize, usize)>,
+    line: i32,
+}
+
+fn parse_decimal_prefix(bytes: &[u8]) -> i32 {
+    let mut rest = bytes;
+    while let Some(&b) = rest.first() {
+        if matches!(b, b' ' | b'\t') {
+            rest = &rest[1..];
+        } else {
+            break;
+        }
+    }
+    let (neg, rest) = match rest.first() {
+        Some(b'-') => (true, &rest[1..]),
+        Some(b'+') => (false, &rest[1..]),
+        _ => (false, rest),
+    };
+    let mut value = 0i32;
+    for &b in rest {
+        if !b.is_ascii_digit() {
+            break;
+        }
+        value = value.wrapping_mul(10).wrapping_add(i32::from(b - b'0'));
+    }
+    if neg { value.wrapping_neg() } else { value }
+}
+
+fn field_value_end(bytes: &[u8], start: usize) -> usize {
+    bytes[start..]
+        .iter()
+        .position(|&b| matches!(b, b'\t' | b'\r' | b'\n'))
+        .map_or(bytes.len(), |rel| start + rel)
+}
+
+/// Parses tab-separated ctags extension fields (`kind:`, `user_data:`, `line:`,
+/// or bare kind letter) from `rest` (the slice immediately after `;\"\t`) into
+/// byte-range spans and parsed line number.
+fn parse_extra_fields(rest: &[u8]) -> TagExtraFields {
+    let mut fields = TagExtraFields::default();
+    let mut pos = 0usize;
+    while let Some(&first) = rest.get(pos) {
+        if !first.is_ascii_alphabetic() && first < 0x80 {
+            break;
+        }
+        let slice = &rest[pos..];
+        if slice.starts_with(b"kind:") {
+            let start = pos + 5;
+            fields.kind = Some((start, field_value_end(rest, start)));
+        } else if slice.starts_with(b"user_data:") {
+            let start = pos + 10;
+            fields.user_data = Some((start, field_value_end(rest, start)));
+        } else if slice.starts_with(b"line:") {
+            fields.line = parse_decimal_prefix(&rest[pos + 5..]);
+        }
+        if fields.kind.is_some() && fields.user_data.is_some() {
+            break;
+        }
+        let delim = slice.iter().position(|&b| b == b':' || b == b'\t');
+        let tab = match delim {
+            Some(rel) if slice[rel] == b':' => slice[rel + 1..]
+                .iter()
+                .position(|&b| b == b'\t')
+                .map(|t| pos + rel + 1 + t),
+            other => {
+                fields.kind = Some((pos, field_value_end(rest, pos)));
+                other.map(|rel| pos + rel)
+            }
+        };
+        let Some(tab_pos) = tab else {
+            break;
+        };
+        pos = tab_pos + 1;
+    }
+    fields
+}
+
 unsafe fn parse_match(mut line: *mut u8, t: *mut Pointers) -> i32 {
     unsafe {
         (*t).tag_filename = line.add(1);
@@ -191,44 +271,18 @@ unsafe fn parse_match(mut line: *mut u8, t: *mut Pointers) -> i32 {
             let separator = *p;
             p = p.add(1);
             if separator == b'\t' {
-                while (*p).is_ascii_alphabetic() || cluster_len(p) > 1 {
-                    if prefix(p, b"kind:") {
-                        (*t).kind = p.add(5);
-                    } else if prefix(p, b"user_data:") {
-                        (*t).user_data = p.add(10);
-                    } else if prefix(p, b"line:") {
-                        (*t).line = atoi(p.add(5));
-                    }
-                    if !(*t).kind.is_null() && !(*t).user_data.is_null() {
-                        break;
-                    }
-                    let delimiter = strpbrk(p, c":\t".as_ptr().cast());
-                    let tab = if !delimiter.is_null() && *delimiter == b':' {
-                        find(delimiter.add(1), b'\t')
-                    } else {
-                        (*t).kind = p;
-                        delimiter
-                    };
-                    if tab.is_null() {
-                        break;
-                    }
-                    p = tab.add(cluster_len(tab) as usize);
+                let rest = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
+                let parsed = parse_extra_fields(rest);
+                (*t).line = parsed.line;
+                if let Some((start, end)) = parsed.kind {
+                    (*t).kind = p.add(start);
+                    (*t).kind_end = p.add(end);
+                }
+                if let Some((start, end)) = parsed.user_data {
+                    (*t).user_data = p.add(start);
+                    (*t).user_data_end = p.add(end);
                 }
             }
-        }
-        if !(*t).kind.is_null() {
-            p = (*t).kind;
-            while *p != 0 && !matches!(*p, b'\t' | b'\r' | b'\n') {
-                p = p.add(cluster_len(p) as usize);
-            }
-            (*t).kind_end = p;
-        }
-        if !(*t).user_data.is_null() {
-            p = (*t).user_data;
-            while *p != 0 && !matches!(*p, b'\t' | b'\r' | b'\n') {
-                p = p.add(cluster_len(p) as usize);
-            }
-            (*t).user_data_end = p;
         }
         result
     }
@@ -354,5 +408,27 @@ mod tests {
         assert!(compare_ascii_nocase(b"FooBar", b"foobaz", 6) < 0);
         assert!(compare_ascii_nocase(b"foo", b"fo", 5) > 0);
         assert_eq!(compare_ascii_nocase(b"", b"", 4), 0);
+    }
+
+    #[test]
+    fn parse_extra_fields_extracts_bare_and_keyed_fields() {
+        use super::{TagExtraFields, parse_extra_fields};
+        let bare = b"f\tline:42\tuser_data:abc\n";
+        let f = parse_extra_fields(bare);
+        assert_eq!(f.kind, Some((0, 1)));
+        assert_eq!(&bare[0..1], b"f");
+        assert_eq!(f.line, 42);
+        assert_eq!(f.user_data, Some((20, 23)));
+        assert_eq!(&bare[20..23], b"abc");
+
+        let keyed = b"line:108\tkind:struct\tlanguage:Rust";
+        let k = parse_extra_fields(keyed);
+        assert_eq!(k.line, 108);
+        assert_eq!(k.kind, Some((14, 20)));
+        assert_eq!(&keyed[14..20], b"struct");
+        assert_eq!(k.user_data, None);
+
+        assert_eq!(parse_extra_fields(b""), TagExtraFields::default());
+        assert_eq!(parse_extra_fields(b"123invalid"), TagExtraFields::default());
     }
 }

@@ -224,48 +224,71 @@ pub unsafe extern "C" fn reovim_cmd_has_expr_args(id: i32) -> bool {
 }
 /// # Safety
 /// Input is writable through NUL; compose implements the existing Native Unicode policy.
-pub unsafe extern "C" fn reovim_cmd_skip_arg(mut p: *mut u8, remove: bool) -> *mut u8 {
+fn skip_arg_scan_with(bytes: &[u8], char_len: impl Fn(&[u8]) -> usize) -> usize {
+    let mut pos = 0usize;
+    while pos < bytes.len() && bytes[pos] != 0 && !space(bytes[pos]) {
+        if bytes[pos] == b'\\' && bytes.get(pos + 1).is_some_and(|&b| b != 0) {
+            pos += 1;
+        }
+        let step = char_len(&bytes[pos..]).max(1);
+        pos = (pos + step).min(bytes.len());
+    }
+    pos
+}
+
+/// Unescapes a leading backslash-escaped Ex argument in-place within `buf`
+/// (which includes its terminating NUL byte) and returns the byte offset of
+/// the argument's end.
+fn skip_arg_unescape_with(buf: &mut [u8], char_len: impl Fn(&[u8]) -> usize) -> usize {
+    let mut pos = 0usize;
+    while pos < buf.len() && buf[pos] != 0 && !space(buf[pos]) && buf[pos] != b'\\' {
+        let step = char_len(&buf[pos..]).max(1);
+        pos = (pos + step).min(buf.len());
+    }
+    if pos >= buf.len() || buf[pos] == 0 || space(buf[pos]) {
+        return pos;
+    }
+    let mut src = pos;
+    let mut dst = pos;
+    while src < buf.len() && buf[src] != 0 && !space(buf[src]) {
+        if buf[src] == b'\\' && buf.get(src + 1).is_some_and(|&b| b != 0) {
+            src += 1;
+        }
+        let step = char_len(&buf[src..]).max(1).min(buf.len() - src);
+        if dst != src {
+            buf.copy_within(src..src + step, dst);
+        }
+        src += step;
+        dst += step;
+    }
+    if dst != src {
+        // Shift the untouched suffix once, including its terminating NUL.
+        let suffix_nul = buf[src..]
+            .iter()
+            .position(|&b| b == 0)
+            .map_or(buf.len() - src, |i| i + 1);
+        buf.copy_within(src..src + suffix_nul, dst);
+        // Repeated Native STRMOVE leaves each removed trailing byte zeroed.
+        let removed = src - dst;
+        let zero_start = dst + suffix_nul;
+        let zero_end = (zero_start + removed).min(buf.len());
+        buf[zero_start..zero_end].fill(0);
+    }
+    dst
+}
+
+pub unsafe extern "C" fn reovim_cmd_skip_arg(p: *mut u8, remove: bool) -> *mut u8 {
+    // SAFETY: Caller passes a valid NUL-terminated mutable C string `p`.
     unsafe {
-        if !remove {
-            while *p != 0 && !space(*p) {
-                if *p == b'\\' && *p.add(1) != 0 {
-                    p = p.add(1);
-                }
-                p = p.add(utfc_ptr2len(p) as usize);
-            }
-            return p;
-        }
-        while *p != 0 && !space(*p) && *p != b'\\' {
-            p = p.add(utfc_ptr2len(p) as usize);
-        }
-        if *p == 0 || space(*p) {
-            return p;
-        }
-        let mut source = p;
-        let mut destination = p;
-        while *source != 0 && !space(*source) {
-            if *source == b'\\' && *source.add(1) != 0 {
-                source = source.add(1);
-            }
-            let length = utfc_ptr2len(source) as usize;
-            if destination != source {
-                ptr::copy(source, destination, length);
-            }
-            source = source.add(length);
-            destination = destination.add(length);
-        }
-        if destination != source {
-            // Shift the untouched suffix once, including its terminating NUL.
-            let suffix = CStr::from_ptr(source.cast()).count_bytes() + 1;
-            ptr::copy(source, destination, suffix);
-            // Repeated Native STRMOVE leaves each removed trailing byte zeroed.
-            ptr::write_bytes(
-                destination.add(suffix),
-                0,
-                source.offset_from(destination) as usize,
-            );
-        }
-        destination
+        let total = CStr::from_ptr(p.cast()).to_bytes_with_nul().len();
+        let buf = core::slice::from_raw_parts_mut(p, total);
+        let char_len = |s: &[u8]| utfc_ptr2len(s.as_ptr()) as usize;
+        let end = if remove {
+            skip_arg_unescape_with(buf, char_len)
+        } else {
+            skip_arg_scan_with(buf, char_len)
+        };
+        p.add(end)
     }
 }
 /// # Safety
@@ -551,5 +574,26 @@ mod tests {
         assert!(is_valid_fileformat(b"unix"));
         assert!(is_valid_fileformat(b"mac"));
         assert!(!is_valid_fileformat(b"crlf"));
+    }
+
+    #[test]
+    fn skip_arg_scan_and_unescape_handle_escapes_and_suffix() {
+        use super::{skip_arg_scan_with, skip_arg_unescape_with};
+        let ascii_len = |s: &[u8]| {
+            core::str::from_utf8(s)
+                .ok()
+                .and_then(|t| t.chars().next().map(char::len_utf8))
+                .unwrap_or(1)
+        };
+        assert_eq!(skip_arg_scan_with(b"foo\\ bar baz\0", ascii_len), 8);
+        assert_eq!(skip_arg_scan_with(b"plain rest\0", ascii_len), 5);
+        assert_eq!(skip_arg_scan_with(b"end\\\0", ascii_len), 4);
+
+        let mut buf = b"foo\\ bar\\ baz next\0".to_vec();
+        let end = skip_arg_unescape_with(&mut buf, ascii_len);
+        assert_eq!(end, 11);
+        assert_eq!(&buf[..end], b"foo bar baz");
+        assert_eq!(&buf[end..end + 6], b" next\0");
+        assert_eq!(&buf[end + 6..], &[0, 0]);
     }
 }
