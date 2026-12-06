@@ -57,38 +57,63 @@ callback!(reovim_api_indirect_reovim_metadata_dictionary,(arena:*mut Arena,size:
 callback!(reovim_api_indirect_reovim_metadata_string,(arena:*mut Arena,text:String)->String,{helpers::reovim_api_arena_string(arena,text)});
 callback!(reovim_api_indirect_reovim_ui_namespace_name,(ns:u32)->*const u8,{extmark::reovim_api_describe_ns_native(ns as i32,c"(UNKNOWN PLUGIN)".as_ptr().cast())});
 
-// Fixed-signature error adapters retain libc printf precision and the Native 1MiB cap.
-use crate::ffi::libc_ext::snprintf;
-macro_rules! formatted_error {($error:expr,$kind:expr,$format:expr $(,$arg:expr)* $(,)?)=>{{
- let error=$error;let kind=$kind;let format=$format;
- assert_ne!(kind,-1);
- let length=snprintf(core::ptr::null_mut(),0,format $(,$arg)*);
- assert!(length>=0);
- let size=(length as usize+1).min(1024*1024);
- (*error).message=crate::allocation::reovim_xmalloc(size).cast();
- snprintf((*error).message,size,format $(,$arg)*);
- (*error).kind=kind;
-}};}
+fn format_bounded_c_prefix(prefix: &[u8], text: &[u8]) -> Vec<u8> {
+    let end = text.iter().position(|&b| b == 0).unwrap_or(text.len());
+    let mut out = Vec::with_capacity(prefix.len() + end);
+    out.extend_from_slice(prefix);
+    out.extend_from_slice(&text[..end]);
+    out
+}
+
+fn format_single_percent_s(template: &[u8], arg: Option<&[u8]>) -> Vec<u8> {
+    let Some(pos) = template.windows(2).position(|w| w == b"%s") else {
+        return template.to_vec();
+    };
+    let arg = arg.unwrap_or(b"");
+    let mut out = Vec::with_capacity(template.len() - 2 + arg.len());
+    out.extend_from_slice(&template[..pos]);
+    out.extend_from_slice(arg);
+    out.extend_from_slice(&template[pos + 2..]);
+    out
+}
+
+fn format_lua_type_error(kind_name: &[u8], kind: i32, table: bool) -> Vec<u8> {
+    if table {
+        let mut out =
+            Vec::with_capacity(b"Expected ".len() + kind_name.len() + b"-like Lua table".len());
+        out.extend_from_slice(b"Expected ");
+        out.extend_from_slice(kind_name);
+        out.extend_from_slice(b"-like Lua table");
+        out
+    } else {
+        let name: &[u8] = if kind == 3 { b"number" } else { b"table" };
+        let mut out = Vec::with_capacity(b"Expected Lua ".len() + name.len());
+        out.extend_from_slice(b"Expected Lua ");
+        out.extend_from_slice(name);
+        out
+    }
+}
+
 callback!(reovim_api_indirect_reovim_ctx_error,(error:*mut Error,kind:i32,text:*const u8)->(),{helpers::set_error(error,kind,helpers::bytes(text))});
 callback!(reovim_api_indirect_reovim_lua_conversion_error,(error:*mut Error,kind:i32,text:*const u8)->(),{helpers::set_error(error,kind,helpers::bytes(text))});
 callback!(reovim_api_indirect_reovim_rpc_error,(error:*mut Error,kind:i32,text:*const u8)->(),{helpers::set_error(error,kind,helpers::bytes(text))});
 callback!(reovim_api_indirect_reovim_unpacker_error,(error:*mut Error,kind:i32,text:*const u8)->(),{helpers::set_error(error,kind,helpers::bytes(text))});
 callback!(reovim_api_indirect_reovim_option_api_error,(error:*mut Error,text:*const u8)->(),{helpers::set_error(error,0,helpers::bytes(text))});
 callback!(reovim_api_indirect_reovim_window_float_error,(error:*mut Error,last:bool)->(),{let text=if last{c"Cannot change last window into float".as_ptr().cast()}else{(&raw const crate::startup::globals_retired::e_cmdwin).cast::<u8>()};helpers::set_error(error,0,helpers::bytes(text))});
-callback!(reovim_api_indirect_reovim_window_switch_error,(error:*mut Error,handle:i32)->(),{formatted_error!(error,0,c"Failed to switch to window %d".as_ptr().cast(),handle)});
+callback!(reovim_api_indirect_reovim_window_switch_error,(error:*mut Error,handle:i32)->(),{helpers::set_error(error,0,format!("Failed to switch to window {handle}").as_bytes())});
 callback!(reovim_api_indirect_reovim_highlight_id_error,(error:*mut Error)->(),{helpers::set_error(error,1,b"Highlight id out of bounds")});
-callback!(reovim_api_indirect_reovim_hl_invalid_attribute,(error:*mut Error,id:i64)->(),{formatted_error!(error,0,c"Invalid attribute id: %lld".as_ptr().cast(),id)});
+callback!(reovim_api_indirect_reovim_hl_invalid_attribute,(error:*mut Error,id:i64)->(),{helpers::set_error(error,0,format!("Invalid attribute id: {id}").as_bytes())});
 callback!(reovim_api_indirect_reovim_hl_dictionary_error,(error:*mut Error,code:i32,key:*const u8,text:*const u8)->(),{match code{
 0=>helpers::reovim_api_api_err_invalid(error,c"highlight color".as_ptr().cast(),text,0,true),
 1=>helpers::reovim_api_api_err_exp(error,key,c"String or Integer".as_ptr().cast(),core::ptr::null()),
 2=>helpers::reovim_api_api_err_invalid(error,c"blend".as_ptr().cast(),c"out of range".as_ptr().cast(),0,false),
-3=>formatted_error!(error,1,c"Invalid Key: '%s'".as_ptr().cast(),key),_=>()}});
-callback!(reovim_api_indirect_reovim_lua_type_error,(error:*mut Error,kind:i32,table:bool)->(),{if table{formatted_error!(error,1,c"Expected %s-like Lua table".as_ptr().cast(),helpers::typename(kind))}else{let name=if kind==3{c"number"}else{c"table"};formatted_error!(error,1,c"Expected Lua %s".as_ptr().cast(),name.as_ptr())}});
-callback!(reovim_api_indirect_reovim_lua_key_error,(error:*mut Error,key:*const u8,length:usize)->(),{formatted_error!(error,1,c"invalid key: %.*s".as_ptr().cast(),length as i32,key)});
-callback!(reovim_api_indirect_reovim_lua_runtime_error,(error:*mut Error,kind:i32,length:usize,text:*const u8)->(),{formatted_error!(error,kind,c"Lua: %.*s".as_ptr().cast(),length as i32,text)});
-callback!(reovim_api_indirect_reovim_lua_argument_conversion_error,(error:*mut Error,argument:i32)->(),{formatted_error!(error,0,c"error converting argument %d".as_ptr().cast(),argument)});
-callback!(reovim_api_indirect_reovim_lua_invalid_channel,(error:*mut Error,channel:u64)->(),{formatted_error!(error,1,c"Invalid channel: %llu".as_ptr().cast(),channel)});
-callback!(reovim_api_indirect_reovim_mapping_api_error,(error:*mut Error,validation:bool,message:*const u8,argument:*const u8)->(),{formatted_error!(error,i32::from(validation),message,argument)});
+3=>{let msg=format_single_percent_s(b"Invalid Key: '%s'",Some(helpers::bytes(key)));helpers::set_error(error,1,&msg)},_=>()}});
+callback!(reovim_api_indirect_reovim_lua_type_error,(error:*mut Error,kind:i32,table:bool)->(),{let kind_name=if table{helpers::bytes(helpers::typename(kind))}else{b""};let msg=format_lua_type_error(kind_name,kind,table);helpers::set_error(error,1,&msg)});
+callback!(reovim_api_indirect_reovim_lua_key_error,(error:*mut Error,key:*const u8,length:usize)->(),{let slice=if length==0||key.is_null(){&[][..]}else{core::slice::from_raw_parts(key,length)};let msg=format_bounded_c_prefix(b"invalid key: ",slice);helpers::set_error(error,1,&msg)});
+callback!(reovim_api_indirect_reovim_lua_runtime_error,(error:*mut Error,kind:i32,length:usize,text:*const u8)->(),{let slice=if length==0||text.is_null(){&[][..]}else{core::slice::from_raw_parts(text,length)};let msg=format_bounded_c_prefix(b"Lua: ",slice);helpers::set_error(error,kind,&msg)});
+callback!(reovim_api_indirect_reovim_lua_argument_conversion_error,(error:*mut Error,argument:i32)->(),{helpers::set_error(error,0,format!("error converting argument {argument}").as_bytes())});
+callback!(reovim_api_indirect_reovim_lua_invalid_channel,(error:*mut Error,channel:u64)->(),{helpers::set_error(error,1,format!("Invalid channel: {channel}").as_bytes())});
+callback!(reovim_api_indirect_reovim_mapping_api_error,(error:*mut Error,validation:bool,message:*const u8,argument:*const u8)->(),{let arg=if argument.is_null(){None}else{Some(helpers::bytes(argument))};let msg=format_single_percent_s(helpers::bytes(message),arg);helpers::set_error(error,i32::from(validation),&msg)});
 callback!(reovim_api_indirect_reovim_option_invalid_option_name,(error:*mut Error,name:*const u8)->(),{helpers::reovim_api_api_err_invalid(error,c"option (not found)".as_ptr().cast(),name,0,true)});
 callback!(reovim_api_indirect_reovim_ui_invalid_grid,(error:*mut Error,handle:i64)->(),{helpers::reovim_api_api_err_invalid(error,c"window handle".as_ptr().cast(),core::ptr::null(),handle,false)});
 callback!(reovim_api_indirect_reovim_ui_client_request_error,(error:*mut Error)->(),{helpers::set_error(error,1,b"'redraw' cannot be sent as a request")});
@@ -104,7 +129,7 @@ let mut error=Error{kind:-1,message:core::ptr::null_mut()};let _=vim::reovim_api
 
 callback!(reovim_api_indirect_reovim_job_set_variable,(dict:*mut VimDict,name:*const u8,value:i64,error:*mut Error)->(),{let key=String{data:name.cast_mut(),size:core::ffi::CStr::from_ptr(name.cast()).to_bytes().len()};let object=Object{kind:2,data:ApiData{integer:value}};let _=helpers::reovim_api_dict_set_var(dict,key,object,false,false,core::ptr::null_mut(),error);});
 callback!(reovim_api_indirect_reovim_xdiff_error,(error:*mut Error,kind:i32,text:*const u8)->(),{helpers::set_error(error,kind,helpers::bytes(text))});
-callback!(reovim_api_indirect_reovim_xdiff_hunk_error,(error:*mut Error,text:*const u8)->(),{formatted_error!(error,0,c"on_hunk: %s".as_ptr().cast(),text)});
+callback!(reovim_api_indirect_reovim_xdiff_hunk_error,(error:*mut Error,text:*const u8)->(),{let msg=format_bounded_c_prefix(b"on_hunk: ",helpers::bytes(text));helpers::set_error(error,0,&msg)});
 callback!(reovim_api_indirect_reovim_shutdown_api_extmark_free_all_mem,()->(),{extmark::reovim_api_extmark_free_all()});
 callback!(reovim_api_indirect_reovim_shutdown_remote_ui_free_all_mem,()->(),{ui::reovim_api_ui_free_all()});
 
@@ -112,3 +137,41 @@ callback!(reovim_api_direct_remote_ui_connect,(id:u64,address:*mut u8,error:*mut
 callback!(reovim_api_direct_nvim__chan_set_detach,(id:u64,detach:bool,error:*mut Error)->(),{vim::reovim_api_vim_chan_set_detach(id,detach,error)});
 callback!(reovim_api_direct_nvim_command,(command:String,error:*mut Error)->(),{vimscript::reovim_api_vimscript_command(command,error)});
 callback!(reovim_api_indirect_reovim_line_editing_multiline,(text:*const u8,clear:*mut bool)->(),{let borrowed=String{data:text.cast_mut(),size:core::ffi::CStr::from_ptr(text.cast()).to_bytes().len()};crate::message::reovim_msg_multiline(borrowed,0,true,false,clear)});
+
+#[cfg(test)]
+mod incoming_safe_tests {
+    use super::{format_bounded_c_prefix, format_lua_type_error, format_single_percent_s};
+
+    #[test]
+    fn bounded_prefix_stops_at_nul() {
+        assert_eq!(format_bounded_c_prefix(b"Lua: ", b"boom"), b"Lua: boom");
+        assert_eq!(
+            format_bounded_c_prefix(b"invalid key: ", b"foo\0bar"),
+            b"invalid key: foo"
+        );
+        assert_eq!(format_bounded_c_prefix(b"on_hunk: ", b""), b"on_hunk: ");
+    }
+
+    #[test]
+    fn single_percent_s_substitutes_or_preserves() {
+        assert_eq!(
+            format_single_percent_s(b"Invalid Key: '%s'", Some(b"bg")),
+            b"Invalid Key: 'bg'"
+        );
+        assert_eq!(
+            format_single_percent_s(b"Invalid (empty) LHS", None),
+            b"Invalid (empty) LHS"
+        );
+        assert_eq!(format_single_percent_s(b"LHS: %s", None), b"LHS: ");
+    }
+
+    #[test]
+    fn lua_type_error_formats_table_and_scalar_variants() {
+        assert_eq!(
+            format_lua_type_error(b"Array", 5, true),
+            b"Expected Array-like Lua table"
+        );
+        assert_eq!(format_lua_type_error(b"", 3, false), b"Expected Lua number");
+        assert_eq!(format_lua_type_error(b"", 6, false), b"Expected Lua table");
+    }
+}

@@ -755,14 +755,8 @@ export!(reovim_win_redr_custom, (win: *mut c_void, draw_winbar: bool, draw_ruler
         if draw_ruler {
             format = *status_hf::ruler_format();
             option = status_hf::option_indices()[2];
-            if *format == b'%' {
-                format = format.add(1);
-                if *format == b'-' { format = format.add(1); }
-                if crate::ffi::libc_ext::atoi(format) != 0 { while (*format).is_ascii_digit() { format = format.add(1); } }
-                let token = *format;
-                format = format.add(1);
-                if token != b'(' { format = *status_hf::ruler_format(); }
-            }
+            let format_bytes = core::ffi::CStr::from_ptr(format.cast()).to_bytes();
+            format = format.add(ruler_format_group_body_offset(format_bytes));
             column = (*screen.ruler_column() - (*screen.columns() - width)).max((width + 1) / 2);
             width -= column;
             if !in_status {
@@ -1996,28 +1990,21 @@ unsafe fn stl_expression(
             );
         }
         if !(*text).is_null() && **text != 0 {
-            let mut digits = *text;
-            while (*digits).is_ascii_digit() {
-                digits = digits.add(1);
-            }
-            if *digits == 0 {
-                *number = crate::ffi::libc_ext::atoi(*text);
+            let text_bytes = core::ffi::CStr::from_ptr((*text).cast()).to_bytes();
+            if let Some(parsed) = parse_all_ascii_digits_i32(text_bytes) {
+                *number = parsed;
                 crate::allocation::reovim_xfree((*text).cast());
                 *text = ptr::null_mut();
                 *flag = false;
             }
         }
-        let mut contains_percent = false;
-        if reevaluate && !(*text).is_null() && **text != 0 && *depth < 100 {
-            let mut byte = *text;
-            while *byte != 0 {
-                if *byte == b'%' {
-                    contains_percent = true;
-                    break;
-                }
-                byte = byte.add(1);
-            }
-        }
+        let contains_percent = if reevaluate && !(*text).is_null() && **text != 0 && *depth < 100 {
+            core::ffi::CStr::from_ptr((*text).cast())
+                .to_bytes()
+                .contains(&b'%')
+        } else {
+            false
+        };
         if contains_percent {
             let parsed = block_start.offset_from(*used_format) as usize;
             let text_length = byte_length(*text);
@@ -2878,6 +2865,47 @@ pub unsafe extern "C" fn reovim_render_layout_statuscolumn(
 
 pub mod retired;
 
+/// Returns the byte offset immediately after a leading `%[-][nonzero_digits](` group prefix
+/// in `rulerformat`, or `0` if no valid group prefix is present.
+fn ruler_format_group_body_offset(bytes: &[u8]) -> usize {
+    if bytes.first() != Some(&b'%') {
+        return 0;
+    }
+    let mut idx = 1;
+    if bytes.get(idx) == Some(&b'-') {
+        idx += 1;
+    }
+    let digit_start = idx;
+    let mut acc: i32 = 0;
+    while let Some(&b) = bytes.get(idx) {
+        if !b.is_ascii_digit() {
+            break;
+        }
+        acc = acc.wrapping_mul(10).wrapping_add(i32::from(b - b'0'));
+        idx += 1;
+    }
+    if acc == 0 {
+        idx = digit_start;
+    }
+    if bytes.get(idx) == Some(&b'(') {
+        idx + 1
+    } else {
+        0
+    }
+}
+
+/// Parses a non-empty slice of ASCII decimal digits into `i32` (matching C `atoi` on digits).
+fn parse_all_ascii_digits_i32(bytes: &[u8]) -> Option<i32> {
+    if bytes.is_empty() || !bytes.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    let mut acc: i32 = 0;
+    for &b in bytes {
+        acc = acc.wrapping_mul(10).wrapping_add(i32::from(b - b'0'));
+    }
+    Some(acc)
+}
+
 #[cfg(test)]
 mod layout_tests {
     use super::*;
@@ -3062,5 +3090,27 @@ mod layout_tests {
         assert_eq!(find_matching_tab_close_minimum(&items), Some(3));
         assert_eq!(find_matching_tab_close_minimum(&[mk(8, -1)]), None);
         assert_eq!(find_matching_tab_close_minimum(&[]), None);
+    }
+
+    #[test]
+    fn ruler_format_group_body_offset_and_digit_parsing() {
+        assert_eq!(ruler_format_group_body_offset(b""), 0);
+        assert_eq!(ruler_format_group_body_offset(b"abc"), 0);
+        assert_eq!(ruler_format_group_body_offset(b"%("), 2);
+        assert_eq!(ruler_format_group_body_offset(b"%-("), 3);
+        assert_eq!(ruler_format_group_body_offset(b"%15(%l,%c%)"), 4);
+        assert_eq!(ruler_format_group_body_offset(b"%-15(%l,%c%)"), 5);
+        assert_eq!(ruler_format_group_body_offset(b"%015(x)"), 5);
+        // Zero width fails `atoi != 0`, so `%0(` does not strip the prefix.
+        assert_eq!(ruler_format_group_body_offset(b"%0(x)"), 0);
+        assert_eq!(ruler_format_group_body_offset(b"%15x"), 0);
+
+        assert_eq!(parse_all_ascii_digits_i32(b""), None);
+        assert_eq!(parse_all_ascii_digits_i32(b"0"), Some(0));
+        assert_eq!(parse_all_ascii_digits_i32(b"42"), Some(42));
+        assert_eq!(parse_all_ascii_digits_i32(b"007"), Some(7));
+        assert_eq!(parse_all_ascii_digits_i32(b"-5"), None);
+        assert_eq!(parse_all_ascii_digits_i32(b"12a"), None);
+        assert_eq!(parse_all_ascii_digits_i32(b" 12"), None);
     }
 }
