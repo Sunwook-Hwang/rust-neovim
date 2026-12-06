@@ -8,24 +8,11 @@ pub(crate) const LEAVE_EVENT: i32 = 74;
 pub(crate) const ENTER_EVENT: i32 = 73;
 /// `offsetof(buf_T,b_last_changedtick)`.
 pub(crate) const LAST_TICK: usize = 248;
-#[inline]
-pub(crate) unsafe fn update_folds() {
-    unsafe { crate::fold::reovim_fold_update_after_insert() }
-}
-#[inline]
-unsafe fn warning(buffer: *mut c_void, column: i32) {
-    // SAFETY: Caller guarantees `buffer` is a valid live `buf_T` pointer.
-    unsafe { crate::storage::change::notify::reovim_change_warning(buffer, column) }
-}
+pub(crate) use crate::fold::reovim_fold_update_after_insert as update_folds;
+use crate::storage::change::notify::reovim_change_warning as warning;
 
-#[inline]
-pub(crate) unsafe fn delay(scroll: bool) {
-    unsafe { crate::message::reovim_msg_check_for_delay(scroll) }
-}
-#[inline]
-pub(crate) unsafe fn highlight() {
-    unsafe { crate::upcalls_l4_display::reovim_upcall_l4d_hg_changed() }
-}
+pub(crate) use crate::message::reovim_msg_check_for_delay as delay;
+pub(crate) use crate::upcalls_l4_display::reovim_upcall_l4d_hg_changed as highlight;
 
 /// # Safety
 /// InsertState and current buffer/window remain valid through the ordered Native callbacks.

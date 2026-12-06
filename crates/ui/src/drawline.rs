@@ -102,14 +102,8 @@ pub(crate) fn grid_host() -> *const crate::grid::controller::GridCtl {
 pub(crate) fn decoration_state() -> *mut crate::decoration::DecorState {
     globals::decor_state.get().cast()
 }
-#[inline]
-pub(crate) unsafe fn column_offset(a0: *mut c_void) -> i32 {
-    unsafe { crate::cursor::viewport::reovim_win_col_off(a0) }
-}
-#[inline]
-unsafe fn column_offset2(a0: *mut c_void) -> i32 {
-    unsafe { crate::cursor::viewport::reovim_win_col_off2(a0) }
-}
+pub(crate) use crate::cursor::viewport::reovim_win_col_off as column_offset;
+use crate::cursor::viewport::reovim_win_col_off2 as column_offset2;
 
 unsafe fn load<T: Copy>(p: *mut c_void, offset: usize) -> T {
     unsafe { p.cast::<u8>().add(offset).cast::<T>().read() }
@@ -125,19 +119,10 @@ unsafe fn window_attribute(w: *mut c_void, kind: i32) -> i32 {
         *attrs.offset(kind as isize)
     }
 }
-unsafe fn combine(base: i32, priority: i32) -> i32 {
-    unsafe { crate::highlight::core::abi::reovim_hlcore_hl_combine_attr(base, priority) }
-}
-unsafe fn group_attribute(id: i32) -> i32 {
-    unsafe { crate::highlight_group::boundary::reovim_group_syn_id2attr(id) }
-}
-unsafe fn attribute_entry(id: i32) -> crate::highlight::HlAttrs {
-    unsafe { crate::highlight::core::abi::reovim_hlcore_syn_attr2entry(id) }
-}
-unsafe fn blend(base: i32, priority: i32, through: *mut bool) -> i32 {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { crate::highlight::core::abi::reovim_hlcore_hl_blend_attrs(base, priority, through) }
-}
+use crate::highlight::core::abi::reovim_hlcore_hl_blend_attrs as blend;
+use crate::highlight::core::abi::reovim_hlcore_hl_combine_attr as combine;
+use crate::highlight::core::abi::reovim_hlcore_syn_attr2entry as attribute_entry;
+use crate::highlight_group::boundary::reovim_group_syn_id2attr as group_attribute;
 unsafe fn global_attribute(kind: i32) -> i32 {
     unsafe { *crate::highlight::core::attributes().offset(kind as isize) }
 }

@@ -16,31 +16,13 @@ pub(crate) unsafe fn prepare(save: *mut AutoCommandSave, buf: *mut c_void) {
 pub(crate) unsafe fn restore(save: *mut AutoCommandSave) {
     unsafe { crate::autocmd::context::reovim_autocmd_restore(save.cast()) }
 }
-#[inline]
-pub(crate) unsafe fn scrolled_resized() {
-    unsafe { crate::value::window::reovim_may_trigger_win_scrolled_resized() }
-}
+pub(crate) use crate::value::window::reovim_may_trigger_win_scrolled_resized as scrolled_resized;
 
-#[inline]
-pub(crate) unsafe fn syntax(window: *mut c_void) -> bool {
-    unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_syn_present(window) }
-}
-#[inline]
-pub(crate) unsafe fn screen() -> i32 {
-    unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_update_screen() }
-}
-#[inline]
-pub(crate) unsafe fn clear_popup() {
-    unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_pum_check_clear() }
-}
-#[inline]
-pub(crate) unsafe fn cursor_info(force: bool) {
-    unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_show_cursor_info_later(force) }
-}
-#[inline]
-pub(crate) unsafe fn status() {
-    unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_statuslines() }
-}
+pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_pum_check_clear as clear_popup;
+pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_statuslines as status;
+pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_show_cursor_info_later as cursor_info;
+pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_update_screen as screen;
+pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_syn_present as syntax;
 
 /// # Safety
 /// Native insert buffers, event state and current-window services obey redraw reentry contracts.
@@ -204,7 +186,4 @@ pub unsafe extern "C" fn reovim_ins_redraw(ready: bool) {
     }
 }
 
-#[inline]
-pub(crate) unsafe fn cursor_want() {
-    unsafe { crate::cursor::viewport::reovim_update_curswant() }
-}
+pub(crate) use crate::cursor::viewport::reovim_update_curswant as cursor_want;

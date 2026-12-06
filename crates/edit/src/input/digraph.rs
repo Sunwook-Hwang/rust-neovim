@@ -19,27 +19,14 @@ pub struct Header {
     pub text: *const u8,
 }
 
-#[inline]
-pub(crate) unsafe fn cells(character: i32) -> i32 {
-    unsafe { crate::value::expression::text::reovim_char2cells(character) }
-}
-#[inline]
-pub(crate) unsafe fn put_command(character: i8, shift: bool) {
-    unsafe { crate::completion::reovim_putcmdline(character, shift) }
-}
+pub(crate) use crate::completion::reovim_putcmdline as put_command;
+pub(crate) use crate::value::expression::text::reovim_char2cells as cells;
 #[inline]
 pub(crate) unsafe fn error(text: *const u8) -> bool {
     unsafe { crate::message::reovim_emsg(retired::reovim_digraph_translate(text)) }
 }
-#[inline]
-pub(crate) unsafe fn digits(text: *mut *mut u8, strict: bool, default: i32) -> i32 {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { crate::value::expression::text::reovim_getdigits_int32(text, strict, default) }
-}
-#[inline]
-pub(crate) unsafe fn advance_message(column: i32) {
-    unsafe { crate::message::reovim_msg_advance(column) }
-}
+pub(crate) use crate::message::reovim_msg_advance as advance_message;
+pub(crate) use crate::value::expression::text::reovim_getdigits_int32 as digits;
 #[inline]
 pub(crate) unsafe fn composing(character: i32) -> bool {
     unsafe {
@@ -59,14 +46,8 @@ pub(crate) unsafe fn format_number(out: *mut u8, capacity: usize, number: i32) {
         format_value(out, capacity, c" %3d".as_ptr().cast(), value);
     }
 }
-#[inline]
-pub(crate) unsafe fn string_buffer_checked(value: *const Value, buffer: *mut u8) -> *const u8 {
-    unsafe { crate::value::reovim_tv_get_string_buf_chk(value, buffer) }
-}
-#[inline]
-pub(crate) unsafe fn optional_bool(args: *const Value, index: i32) -> i32 {
-    unsafe { crate::value::expression::reovim_tv_check_for_opt_bool_arg(args, index) }
-}
+pub(crate) use crate::value::expression::reovim_tv_check_for_opt_bool_arg as optional_bool;
+pub(crate) use crate::value::reovim_tv_get_string_buf_chk as string_buffer_checked;
 #[inline]
 pub(crate) unsafe fn boolean(value: *const Value) -> i64 {
     unsafe { crate::value::reovim_tv_get_number_chk(value, ptr::null_mut()) }
@@ -83,10 +64,7 @@ pub(crate) unsafe fn command(text: *const u8) -> i32 {
         )
     }
 }
-#[inline]
-pub(crate) unsafe fn redraw() {
-    unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_status_redraw_curbuf() }
-}
+pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_status_redraw_curbuf as redraw;
 #[inline]
 pub(crate) unsafe fn evaluate_string(source: *mut u8, join: bool, simple: bool) -> *mut u8 {
     unsafe {

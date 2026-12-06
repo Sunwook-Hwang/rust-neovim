@@ -384,16 +384,8 @@ pub(crate) mod syn_hf {
         unsafe { crate::text::reovim_save_upper(s, 0, false) }
     }
     pub(crate) use crate::allocation::reovim_xstrnsave as strndup;
-    #[inline]
-    pub(crate) unsafe fn foldcase(n: *mut u8, l: i32, b: *mut u8, c: i32) -> *mut u8 {
-        // SAFETY: link-time L4 eval text upcall; caller satisfies editor invariants.
-        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_t_str_foldcase(n, l, b, c) }
-    }
-    #[inline]
-    pub(crate) unsafe fn word(p: *mut u8, b: *mut c_void) -> bool {
-        // SAFETY: `word` upholds native syntax pointer, GArray, and host lifetime invariants.
-        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_iswordp_buf(p, b) }
-    }
+    pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_t_str_foldcase as foldcase;
+    pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_iswordp_buf as word;
     #[inline]
     pub(crate) unsafe fn message(kind: i32) {
         // SAFETY: `message` upholds native syntax pointer, GArray, and host lifetime invariants.
@@ -3138,53 +3130,21 @@ unsafe extern "C" fn reovim_syntax_subcommand_call(i: usize, args: *mut c_void, 
         }
     }
 }
-unsafe extern "C" fn reovim_syntax_id_attr(hl_id: i32) -> i32 {
-    // SAFETY: `reovim_syntax_id_attr` upholds native syntax pointer, GArray, and host lifetime invariants.
-    unsafe { crate::highlight_group::boundary::syn_id2attr(hl_id) }
-}
+use crate::highlight_group::boundary::syn_id2attr as reovim_syntax_id_attr;
 unsafe extern "C" fn reovim_syntax_find_comment(ind_maxcomment: i32) -> *mut c_void {
     // SAFETY: `reovim_syntax_find_comment` upholds native syntax pointer, GArray, and host lifetime invariants.
     unsafe {
         crate::upcalls_l5_edit::reovim_upcall_l5e_ci_find_start_comment(ind_maxcomment).cast()
     }
 }
-unsafe extern "C" fn reovim_syntax_group_name(id: i32) -> *mut u8 {
-    // SAFETY: `reovim_syntax_group_name` upholds native syntax pointer, GArray, and host lifetime invariants.
-    unsafe { crate::highlight_group::boundary::reovim_group_highlight_group_name(id) }
-}
-unsafe extern "C" fn reovim_syntax_group_count() -> i32 {
-    // SAFETY: `reovim_syntax_group_count` upholds native syntax pointer, GArray, and host lifetime invariants.
-    unsafe { crate::highlight_group::boundary::reovim_group_highlight_num_groups() }
-}
-unsafe extern "C" fn reovim_syntax_group_link(id: i32) -> i32 {
-    // SAFETY: `reovim_syntax_group_link` upholds native syntax pointer, GArray, and host lifetime invariants.
-    unsafe { crate::highlight_group::boundary::reovim_group_highlight_link_id(id) }
-}
-unsafe extern "C" fn reovim_syntax_list_header(
-    did_header: bool,
-    outlen: i32,
-    id: i32,
-    force_newline: bool,
-) -> bool {
-    // SAFETY: `reovim_syntax_list_header` upholds native syntax pointer, GArray, and host lifetime invariants.
-    unsafe { crate::highlight_group::reovim_syn_list_header(did_header, outlen, id, force_newline) }
-}
-unsafe extern "C" fn reovim_syntax_redraw(window: *mut c_void, kind: i32) {
-    // SAFETY: `reovim_syntax_redraw` upholds native syntax pointer, GArray, and host lifetime invariants.
-    unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(window, kind) }
-}
-unsafe extern "C" fn reovim_syntax_redraw_buffer(kind: i32) {
-    // SAFETY: `reovim_syntax_redraw_buffer` upholds native syntax pointer, GArray, and host lifetime invariants.
-    unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later(kind) }
-}
-unsafe extern "C" fn reovim_syntax_init_highlight(both: bool, reset: bool) {
-    // SAFETY: `reovim_syntax_init_highlight` upholds native syntax pointer, GArray, and host lifetime invariants.
-    unsafe { crate::highlight_group::init_highlight(both, reset) }
-}
-unsafe extern "C" fn reovim_syntax_group_id(name: *const u8, len: usize) -> i32 {
-    // SAFETY: `reovim_syntax_group_id` upholds native syntax pointer, GArray, and host lifetime invariants.
-    unsafe { crate::highlight_group::reovim_syn_name2id_len(name, len) }
-}
+use crate::highlight_group::boundary::reovim_group_highlight_group_name as reovim_syntax_group_name;
+use crate::highlight_group::boundary::reovim_group_highlight_link_id as reovim_syntax_group_link;
+use crate::highlight_group::boundary::reovim_group_highlight_num_groups as reovim_syntax_group_count;
+use crate::highlight_group::init_highlight as reovim_syntax_init_highlight;
+use crate::highlight_group::reovim_syn_list_header as reovim_syntax_list_header;
+use crate::highlight_group::reovim_syn_name2id_len as reovim_syntax_group_id;
+use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later as reovim_syntax_redraw_buffer;
+use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later as reovim_syntax_redraw;
 unsafe extern "C" fn reovim_syntax_separate_nextcmd(eap: *mut c_void) {
     // SAFETY: `reovim_syntax_separate_nextcmd` upholds native syntax pointer, GArray, and host lifetime invariants.
     unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_separate_nextcmd(eap.cast()) }
@@ -3237,10 +3197,7 @@ unsafe extern "C" fn reovim_syntax_runtime(name: *mut u8) -> i32 {
         )
     }
 }
-unsafe extern "C" fn reovim_syntax_check_group(pp: *const u8, len: usize) -> i32 {
-    // SAFETY: `reovim_syntax_check_group` upholds native syntax pointer, GArray, and host lifetime invariants.
-    unsafe { crate::highlight_group::reovim_syn_check_group(pp, len) }
-}
+use crate::highlight_group::reovim_syn_check_group as reovim_syntax_check_group;
 unsafe extern "C" fn reovim_syntax_keyword_trailing_error(kw: *const u8, tail: *const u8) {
     // SAFETY: `reovim_syntax_keyword_trailing_error` upholds native syntax pointer, GArray, and host lifetime invariants.
     unsafe {

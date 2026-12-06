@@ -115,22 +115,10 @@ mod host {
             .get()
             .cast()
     }
-    #[inline]
-    pub(super) unsafe fn vcol_nolist(a0: *mut Position) -> i32 {
-        unsafe { crate::cursor::plines::reovim_getvcol_nolist(a0) }
-    }
-    #[inline]
-    pub(super) unsafe fn col_off(a0: *mut c_void) -> i32 {
-        unsafe { crate::cursor::viewport::reovim_win_col_off(a0) }
-    }
-    #[inline]
-    pub(super) unsafe fn col_off2(a0: *mut c_void) -> i32 {
-        unsafe { crate::cursor::viewport::reovim_win_col_off2(a0) }
-    }
-    #[inline]
-    pub(super) unsafe fn chartabsize(a0: *mut c_void, a1: *mut u8, a2: i32) -> i32 {
-        unsafe { crate::cursor::plines::reovim_win_chartabsize(a0, a1, a2) }
-    }
+    pub(super) use crate::cursor::plines::reovim_getvcol_nolist as vcol_nolist;
+    pub(super) use crate::cursor::plines::reovim_win_chartabsize as chartabsize;
+    pub(super) use crate::cursor::viewport::reovim_win_col_off as col_off;
+    pub(super) use crate::cursor::viewport::reovim_win_col_off2 as col_off2;
     #[inline]
     pub(super) unsafe fn vcol(a0: *mut Position) -> i32 {
         unsafe {
@@ -145,10 +133,7 @@ mod host {
             col
         }
     }
-    #[inline]
-    pub(super) unsafe fn changed_cline(a0: *mut c_void) {
-        unsafe { crate::cursor::viewport::reovim_changed_cline_bef_curs(a0) }
-    }
+    pub(super) use crate::cursor::viewport::reovim_changed_cline_bef_curs as changed_cline;
 }
 macro_rules! export {
     ($symbol:ident,$kernel:ident,($($arg:ident:$ty:ty),*) -> $ret:ty) => {

@@ -37,41 +37,17 @@ pub(crate) unsafe fn queue_get(events: *mut c_void) -> Event {
         ))
     }
 }
-#[inline]
-pub(crate) unsafe fn has_event(event: i32) -> bool {
-    unsafe { crate::autocmd::dispatch::reovim_autocmd_has_event(event) }
-}
-#[inline]
-pub(crate) unsafe fn apply_event(
-    event: i32,
-    fname: *mut u8,
-    io: *mut u8,
-    force: bool,
-    buf: *mut c_void,
-) -> bool {
-    unsafe { crate::autocmd::dispatch::reovim_autocmd_apply(event, fname, io, force, buf) }
-}
-#[inline]
-pub(crate) unsafe fn virtual_flags(window: *mut c_void) -> u32 {
-    unsafe { crate::options::lifecycle::reovim_get_ve_flags(window) }
-}
+pub(crate) use crate::autocmd::dispatch::reovim_autocmd_apply as apply_event;
+pub(crate) use crate::autocmd::dispatch::reovim_autocmd_has_event as has_event;
+pub(crate) use crate::options::lifecycle::reovim_get_ve_flags as virtual_flags;
 #[inline]
 pub(crate) unsafe fn log_key(key: i32) {
     let _ = key;
 }
 
-#[inline]
-pub(crate) unsafe fn flush() {
-    unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_flush() }
-}
-#[inline]
-pub(crate) unsafe fn update_screen() -> i32 {
-    unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_update_screen() }
-}
-#[inline]
-pub(crate) unsafe fn set_cursor() {
-    unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_setcursor() }
-}
+pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_setcursor as set_cursor;
+pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_update_screen as update_screen;
+pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_flush as flush;
 #[inline]
 pub(crate) unsafe fn command_one_key() -> bool {
     unsafe {
@@ -84,10 +60,7 @@ pub(crate) unsafe fn command_one_key() -> bool {
         }
     }
 }
-#[inline]
-pub(crate) unsafe fn command_overstrike() -> bool {
-    unsafe { crate::completion::boundary::reovim_cmdline_overstrike() }
-}
+pub(crate) use crate::completion::boundary::reovim_cmdline_overstrike as command_overstrike;
 
 macro_rules! export {
     ($name:ident, ($($arg:ident:$typ:ty),*) -> $ret:ty, $_h:ident, $body:block) => {

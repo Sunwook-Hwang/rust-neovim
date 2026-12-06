@@ -69,18 +69,9 @@ fn text_alloc() -> crate::text::Alloc {
         )
     }
 }
-#[inline]
-unsafe fn validate_height(a0: *mut c_void) {
-    unsafe { crate::cursor::viewport::reovim_validate_cheight(a0) }
-}
-#[inline]
-unsafe fn validate_column(a0: *mut c_void) {
-    unsafe { crate::cursor::viewport::reovim_validate_cursor_col(a0) }
-}
-#[inline]
-unsafe fn line_height(a0: *mut c_void, a1: i32, a2: i32, a3: i32) -> i32 {
-    unsafe { crate::cursor::plines::reovim_plines_m_win(a0, a1, a2, a3) }
-}
+use crate::cursor::plines::reovim_plines_m_win as line_height;
+use crate::cursor::viewport::reovim_validate_cheight as validate_height;
+use crate::cursor::viewport::reovim_validate_cursor_col as validate_column;
 const EXARG_SIZE: usize = 192;
 const FUZZY_FLAG: u32 = 128;
 const CASE_FOLD: i32 = 1 << 10;
@@ -766,9 +757,7 @@ unsafe fn window_attribute(kind: i32) -> i32 {
         *attrs.offset(kind as isize)
     }
 }
-unsafe fn combine(low: i32, high: i32) -> i32 {
-    unsafe { crate::highlight::core::hl_combine_attr(low, high) }
-}
+use crate::highlight::core::hl_combine_attr as combine;
 thread_local! {
     /// Per-cell attributes of the row segment being drawn. `text_attrs` refills it for
     /// each segment instead of allocating an array per drawn row.

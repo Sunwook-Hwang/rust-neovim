@@ -31,14 +31,8 @@ pub(crate) const BACKSPACE: i32 = -25195;
 pub(crate) const NO_OP: i32 = -25085;
 /// `K_IGNORE`.
 pub(crate) const IGNORE: i32 = -13821;
-#[inline]
-pub(crate) unsafe fn close_folds() {
-    unsafe { crate::fold::retired::entry_foldCheckClose() }
-}
-#[inline]
-pub(crate) unsafe fn scrollbind(check: bool) {
-    unsafe { crate::value::normal_mode::scrollbind::reovim_do_check_scrollbind(check) }
-}
+pub(crate) use crate::fold::retired::entry_foldCheckClose as close_folds;
+pub(crate) use crate::value::normal_mode::scrollbind::reovim_do_check_scrollbind as scrollbind;
 /// # Safety
 /// VimState is the leading field of a live Native InsertState with valid insert services.
 pub unsafe extern "C" fn reovim_insert_execute(
@@ -501,14 +495,8 @@ pub unsafe extern "C" fn reovim_insert_check(
         1
     }
 }
-#[inline]
-pub(crate) unsafe fn terminal_enter() -> bool {
-    unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_enter() }
-}
-#[inline]
-unsafe fn expression_locked() -> bool {
-    unsafe { crate::command::lifecycle::reovim_cmd_expression_locked() }
-}
+use crate::command::lifecycle::reovim_cmd_expression_locked as expression_locked;
+pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_enter as terminal_enter;
 #[inline]
 unsafe fn error(which: i32) {
     unsafe {
@@ -609,15 +597,6 @@ pub unsafe extern "C" fn reovim_edit(command: i32, start_line: bool, count: i32)
     }
 }
 
-#[inline]
-pub(crate) unsafe fn validate_column(a0: *mut core::ffi::c_void) {
-    unsafe { crate::cursor::viewport::reovim_validate_cursor_col(a0) }
-}
-#[inline]
-pub(crate) unsafe fn set_top(a0: *mut core::ffi::c_void, a1: i32) {
-    unsafe { crate::cursor::viewport::reovim_set_topline(a0, a1) }
-}
-#[inline]
-pub(crate) unsafe fn cursorbind() {
-    unsafe { crate::cursor::viewport::scroll::reovim_do_check_cursorbind() }
-}
+pub(crate) use crate::cursor::viewport::reovim_set_topline as set_top;
+pub(crate) use crate::cursor::viewport::reovim_validate_cursor_col as validate_column;
+pub(crate) use crate::cursor::viewport::scroll::reovim_do_check_cursorbind as cursorbind;

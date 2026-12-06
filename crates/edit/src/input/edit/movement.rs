@@ -29,28 +29,12 @@ pub(crate) const NEXT_TAB_OFFSET: usize = 8;
 pub(crate) const BEEP_FLAGS: u32 = 4;
 /// `kOptFdoFlagHor`.
 pub(crate) const HORIZONTAL_FOLD: u32 = 4;
-#[inline]
-pub(crate) unsafe fn back_word(count: i32, bigword: bool, stop: bool) -> i32 {
-    unsafe { crate::value::textobject_retired::bck_word(count, bigword, stop) }
-}
-#[inline]
-pub(crate) unsafe fn forward_word(count: i32, bigword: bool, eol: bool) -> i32 {
-    unsafe { crate::value::textobject_retired::fwd_word(count, bigword, eol) }
-}
-#[inline]
-pub(crate) unsafe fn tab(count: i32) {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { crate::value::window::reovim_goto_tabpage(count) }
-}
+pub(crate) use crate::value::textobject_retired::bck_word as back_word;
+pub(crate) use crate::value::textobject_retired::fwd_word as forward_word;
+pub(crate) use crate::value::window::reovim_goto_tabpage as tab;
 
-#[inline]
-pub(crate) unsafe fn redraw(window: *mut c_void, kind: i32) {
-    unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(window, kind) }
-}
-#[inline]
-pub(crate) unsafe fn beep(flags: u32) {
-    unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_vim_beep(flags) }
-}
+pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later as redraw;
+pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_vim_beep as beep;
 
 unsafe fn window() -> *mut u8 {
     unsafe { *crate::input::buffer::buffer_hf::current_window() as *mut u8 }
@@ -316,10 +300,7 @@ movement!(reovim_ins_pagedown, (), _h, {
     page(false);
 });
 
-#[inline]
-pub(crate) unsafe fn start_column(a0: *mut Position) -> i32 {
-    unsafe { crate::cursor::plines::reovim_getvcol_nolist(a0) }
-}
+pub(crate) use crate::cursor::plines::reovim_getvcol_nolist as start_column;
 #[inline]
 pub(crate) unsafe fn scroll_page(a0: i32, a1: i32, a2: bool) -> i32 {
     unsafe {

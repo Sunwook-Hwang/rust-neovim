@@ -10,11 +10,7 @@ pub(crate) const ONEMORE: u32 = 8;
 pub(crate) const ALL_FOLDS: u32 = 1;
 /// `offsetof(win_T,w_buffer)`.
 pub(crate) const WINDOW_BUFFER: usize = 8;
-#[inline]
-pub(crate) unsafe fn fold(window: *mut c_void, line: i32, first: *mut i32, last: *mut i32) -> bool {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { crate::fold::reovim_fold_has(window, line, first, last) }
-}
+pub(crate) use crate::fold::reovim_fold_has as fold;
 #[inline]
 pub(crate) unsafe fn fold_window(
     window: *mut c_void,
@@ -27,20 +23,9 @@ pub(crate) unsafe fn fold_window(
     // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { crate::fold::reovim_fold_has_window(window, line, first, last, cache, info.cast()) }
 }
-#[inline]
-pub(crate) unsafe fn virtual_flags(window: *mut c_void) -> u32 {
-    unsafe { crate::options::lifecycle::reovim_get_ve_flags(window) }
-}
-#[inline]
-pub(crate) unsafe fn concealed(window: *mut c_void) -> bool {
-    unsafe { crate::upcalls_l4_display::reovim_upcall_l4d_decor_win_lines_concealed(window) }
-}
-#[inline]
-pub(crate) unsafe fn conceal_line(window: *mut c_void, row: i32, check_cursor: bool) -> bool {
-    unsafe {
-        crate::upcalls_l4_display::reovim_upcall_l4d_decor_conceal_line(window, row, check_cursor)
-    }
-}
+pub(crate) use crate::options::lifecycle::reovim_get_ve_flags as virtual_flags;
+pub(crate) use crate::upcalls_l4_display::reovim_upcall_l4d_decor_conceal_line as conceal_line;
+pub(crate) use crate::upcalls_l4_display::reovim_upcall_l4d_decor_win_lines_concealed as concealed;
 
 unsafe fn window() -> *mut u8 {
     unsafe { *crate::input::buffer::buffer_hf::current_window() as *mut u8 }
@@ -122,11 +107,5 @@ let mut line=(*cursor()).line;
  reovim_cursor_down_inner(window().cast(),count,false);crate::input::edit::lifecycle::advance(window().cast(),*window().add(crate::input::edit::movement::WANT_OFFSET).cast::<i32>());if update{update_top(window().cast());}1
 });
 
-#[inline]
-pub(crate) unsafe fn adjust_skip() {
-    unsafe { crate::cursor::viewport::reovim_adjust_skipcol() }
-}
-#[inline]
-pub(crate) unsafe fn update_top(a0: *mut c_void) {
-    unsafe { crate::cursor::viewport::scroll::reovim_update_topline(a0) }
-}
+pub(crate) use crate::cursor::viewport::reovim_adjust_skipcol as adjust_skip;
+pub(crate) use crate::cursor::viewport::scroll::reovim_update_topline as update_top;

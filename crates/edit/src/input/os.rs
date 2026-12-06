@@ -208,20 +208,9 @@ pub(crate) mod os_hf {
         crate::profile_retired::reovim_profile_wait_time.get()
     }
 
-    #[inline(always)]
-    pub(crate) unsafe fn stream_initialize(loop_state: *mut c_void, stream: *mut c_void, fd: i32) {
-        unsafe {
-            crate::event::rstream::reovim_event_rstream_rstream_init_fd(loop_state, stream, fd)
-        }
-    }
-    #[inline(always)]
-    pub(crate) unsafe fn stream_stop(stream: *mut c_void) {
-        unsafe { crate::event::rstream::reovim_event_rstream_rstream_stop(stream) }
-    }
-    #[inline(always)]
-    pub(crate) unsafe fn stream_close(stream: *mut c_void) {
-        unsafe { crate::event::rstream::reovim_event_rstream_rstream_may_close(stream) }
-    }
+    pub(crate) use crate::event::rstream::reovim_event_rstream_rstream_init_fd as stream_initialize;
+    pub(crate) use crate::event::rstream::reovim_event_rstream_rstream_may_close as stream_close;
+    pub(crate) use crate::event::rstream::reovim_event_rstream_rstream_stop as stream_stop;
     #[inline(always)]
     pub(crate) unsafe fn apply_event(event: i32) {
         unsafe {
@@ -234,18 +223,9 @@ pub(crate) mod os_hf {
             );
         }
     }
-    #[inline(always)]
-    pub(crate) unsafe fn clock() -> u64 {
-        unsafe { crate::os_time::entry_os_hrtime() }
-    }
-    #[inline(always)]
-    pub(crate) unsafe fn trigger_hold() -> bool {
-        unsafe { crate::autocmd::dispatch::reovim_autocmd_trigger_cursorhold() }
-    }
-    #[inline(always)]
-    pub(crate) unsafe fn poll(loop_state: *mut c_void, ms: i64) -> bool {
-        unsafe { crate::event::loop_state::reovim_event_loop_loop_poll_events(loop_state, ms) }
-    }
+    pub(crate) use crate::autocmd::dispatch::reovim_autocmd_trigger_cursorhold as trigger_hold;
+    pub(crate) use crate::event::loop_state::reovim_event_loop_loop_poll_events as poll;
+    pub(crate) use crate::os_time::entry_os_hrtime as clock;
     #[inline(always)]
     pub(crate) unsafe fn coordinates(
         text: *const u8,
