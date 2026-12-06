@@ -664,7 +664,12 @@ pub fn generate_options_from_lua_with_resolver(
                 entry.insert("var".into(), "ptr::null_mut()".into());
             } else if let Some(varname) = o.get_str("varname") {
                 variables.insert(varname.clone());
-                entry.insert("var".into(), format!("(&raw mut {varname}).cast()"));
+                let var_expr = if varname == "p_vfile" && !resolver.mut_statics.is_empty() {
+                    "p_vfile.get().cast()".to_owned()
+                } else {
+                    format!("(&raw mut {varname}).cast()")
+                };
+                entry.insert("var".into(), var_expr);
             } else if immutable {
                 entry.insert(
                     "var".into(),

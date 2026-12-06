@@ -45,8 +45,11 @@ mod table {
             did_set_omnifunc(*mut OptionSet) -> *const u8;
             did_set_operatorfunc(*mut OptionSet) -> *const u8;
             did_set_quickfixtextfunc(*mut OptionSet) -> *const u8;
+            did_set_runtimepackpath(*mut OptionSet) -> *const u8;
             did_set_tagfunc(*mut OptionSet) -> *const u8;
             did_set_thesaurusfunc(*mut OptionSet) -> *const u8;
+            reovim_upcall_l5e_i_native_message(*const u8);
+            reovim_upcall_l5e_i_native_message_arg(*const u8, *const u8);
         }
     }
 }
@@ -130,35 +133,35 @@ fn option_host() -> *const OptionHost {
 }
 
 // File-scope state of option.c.
-static mut P_TERM: *mut u8 = ptr::null_mut();
-static mut P_TTYTYPE: *mut u8 = ptr::null_mut();
+static P_TERM: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
+static P_TTYTYPE: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
 // Saved values for when 'bin' is set.
-static mut P_ET_NOBIN: i32 = 0;
-static mut P_ML_NOBIN: i32 = 0;
-static mut P_TW_NOBIN: i64 = 0;
-static mut P_WM_NOBIN: i64 = 0;
+static P_ET_NOBIN: SyncCell<i32> = SyncCell::new(0);
+static P_ML_NOBIN: SyncCell<i32> = SyncCell::new(0);
+static P_TW_NOBIN: SyncCell<i64> = SyncCell::new(0);
+static P_WM_NOBIN: SyncCell<i64> = SyncCell::new(0);
 // Saved values for when 'paste' is set.
-static mut P_AI_NOPASTE: i32 = 0;
-static mut P_ET_NOPASTE: i32 = 0;
-static mut P_STS_NOPASTE: i64 = 0;
-static mut P_TW_NOPASTE: i64 = 0;
-static mut P_WM_NOPASTE: i64 = 0;
-static mut P_VSTS_NOPASTE: *mut u8 = ptr::null_mut();
+static P_AI_NOPASTE: SyncCell<i32> = SyncCell::new(0);
+static P_ET_NOPASTE: SyncCell<i32> = SyncCell::new(0);
+static P_STS_NOPASTE: SyncCell<i64> = SyncCell::new(0);
+static P_TW_NOPASTE: SyncCell<i64> = SyncCell::new(0);
+static P_WM_NOPASTE: SyncCell<i64> = SyncCell::new(0);
+static P_VSTS_NOPASTE: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
 /// `p_bin_dep_opts`: kOptTextwidth, kOptWrapmargin, kOptModeline, kOptExpandtab, kOptInvalid.
-static mut P_BIN_DEP_OPTS: [i32; 5] = [318, 368, 191, 90, -1];
+static P_BIN_DEP_OPTS: [i32; 5] = [318, 368, 191, 90, -1];
 /// `p_paste_dep_opts`: kOptAutoindent, kOptExpandtab, kOptRuler, kOptShowmatch, kOptSmarttab,
 /// kOptSofttabstop, kOptTextwidth, kOptWrapmargin, kOptRevins, kOptVarsofttabstop, kOptInvalid.
-static mut P_PASTE_DEP_OPTS: [i32; 11] = [9, 90, 240, 272, 280, 282, 318, 368, 237, 337, -1];
+static P_PASTE_DEP_OPTS: [i32; 11] = [9, 90, 240, 272, 280, 282, 318, 368, 237, 337, -1];
 // `:set` completion state.
-static mut EXPAND_OPTION_IDX: i32 = -1; // kOptInvalid
-static mut EXPAND_OPTION_START_COL: i32 = 0;
-static mut EXPAND_OPTION_NAME: [u8; 5] = *b"t_\0\0\0";
-static mut EXPAND_OPTION_FLAGS: i32 = 0;
-static mut EXPAND_OPTION_APPEND: bool = false;
+static EXPAND_OPTION_IDX: SyncCell<i32> = SyncCell::new(-1); // kOptInvalid
+static EXPAND_OPTION_START_COL: SyncCell<i32> = SyncCell::new(0);
+static EXPAND_OPTION_NAME: SyncCell<[u8; 5]> = SyncCell::new(*b"t_\0\0\0");
+static EXPAND_OPTION_FLAGS: SyncCell<i32> = SyncCell::new(0);
+static EXPAND_OPTION_APPEND: SyncCell<bool> = SyncCell::new(false);
 
 /// `char *p_vfile = empty_string_option;` ('verbosefile' before options are initialized).
 #[unsafe(no_mangle)]
-pub static mut p_vfile: *mut u8 = (&raw mut empty_string_option).cast();
+pub static p_vfile: SyncCell<*mut u8> = SyncCell::new((&raw mut empty_string_option).cast());
 
 /// kOptBackupdir, kOptViewdir, kOptDirectory, kOptUndodir, kOptRuntimepath, kOptPackpath,
 /// kOptTtyfast, kOptTermbidi, kOptWindow, kOptShellpipe, kOptShellredir.
@@ -166,18 +169,19 @@ pub(super) static STARTUP_INDICES: [i32; 11] =
     [17, 341, 75, 331, 242, 211, 330, 312, 358, 258, 260];
 /// offsetof(buf_T,b_p_ac), offsetof(buf_T,b_p_ar), offsetof(buf_T,b_p_fs).
 pub(super) static STARTUP_SENTINELS: [usize; 3] = [10104, 10848, 10532];
-pub(super) static mut STARTUP_CLEAR_STRINGS: [*mut *mut u8; 3] = [
-    (&raw mut fenc_default).cast(),
-    &raw mut P_TERM,
-    &raw mut P_TTYTYPE,
-];
+pub(super) static STARTUP_CLEAR_STRINGS: crate::value::abi_types::SyncWrap<[*mut *mut u8; 3]> =
+    crate::value::abi_types::SyncWrap([
+        (&raw mut fenc_default).cast(),
+        P_TERM.get(),
+        P_TTYTYPE.get(),
+    ]);
 
 static COMPLETION_STATE: OptionCompletionState = OptionCompletionState {
-    index: &raw mut EXPAND_OPTION_IDX,
-    start_column: &raw mut EXPAND_OPTION_START_COL,
-    flags: &raw mut EXPAND_OPTION_FLAGS,
-    append: &raw mut EXPAND_OPTION_APPEND,
-    name: (&raw mut EXPAND_OPTION_NAME).cast(),
+    index: EXPAND_OPTION_IDX.get(),
+    start_column: EXPAND_OPTION_START_COL.get(),
+    flags: EXPAND_OPTION_FLAGS.get(),
+    append: EXPAND_OPTION_APPEND.get(),
+    name: EXPAND_OPTION_NAME.get().cast(),
 };
 
 /// # Safety
@@ -218,9 +222,9 @@ pub unsafe extern "C" fn c_reovim_dependent_option_fields(
 /// No preconditions; `kind` 0 selects `p_bin_dep_opts`, anything else `p_paste_dep_opts`.
 pub unsafe extern "C" fn c_reovim_dependent_option_indices(kind: i32) -> *mut i32 {
     if kind == 0 {
-        (&raw mut P_BIN_DEP_OPTS).cast()
+        P_BIN_DEP_OPTS.as_ptr().cast_mut()
     } else {
-        (&raw mut P_PASTE_DEP_OPTS).cast()
+        P_PASTE_DEP_OPTS.as_ptr().cast_mut()
     }
 }
 
@@ -228,7 +232,7 @@ pub unsafe extern "C" fn c_reovim_dependent_option_indices(kind: i32) -> *mut i3
 /// No preconditions.
 pub unsafe extern "C" fn c_reovim_paste_strings(saved: i32) -> *mut *mut u8 {
     if saved != 0 {
-        &raw mut P_VSTS_NOPASTE
+        P_VSTS_NOPASTE.get()
     } else {
         (&raw mut p_vsts).cast()
     }
@@ -238,9 +242,9 @@ pub unsafe extern "C" fn c_reovim_paste_strings(saved: i32) -> *mut *mut u8 {
 /// No preconditions; `kind` 0 selects 'term', anything else 'ttytype'.
 pub unsafe extern "C" fn c_reovim_option_terminal_name(kind: i32) -> *mut *mut u8 {
     if kind == 0 {
-        &raw mut P_TERM
+        P_TERM.get()
     } else {
-        &raw mut P_TTYTYPE
+        P_TTYTYPE.get()
     }
 }
 
@@ -295,19 +299,19 @@ pub unsafe extern "C" fn c_reovim_buffer_option_callback(kind: i32, buffer: *mut
 static OPERATIONS: [BufferOptionOperation; 147] = [
     op(0, 0, 10108, 4, (&raw const p_ai).cast(), 0), // offsetof(buf_T,b_p_ai)
     op(2, 9, 7920, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptAutoindent]) kOptAutoindent
-    op(0, 0, 10112, 4, (&raw const P_AI_NOPASTE).cast(), 0), // offsetof(buf_T,b_p_ai_nopaste)
+    op(0, 0, 10112, 4, P_AI_NOPASTE.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_ai_nopaste)
     op(0, 0, 10624, 8, (&raw const p_sw).cast(), 0), // offsetof(buf_T,b_p_sw)
     op(2, 266, 9552, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptShiftwidth]) kOptShiftwidth
     op(0, 0, 10632, 8, (&raw const p_scbk).cast(), 0), // offsetof(buf_T,b_p_scbk)
     op(2, 244, 9528, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptScrollback]) kOptScrollback
     op(0, 0, 10704, 8, (&raw const p_tw).cast(), 0), // offsetof(buf_T,b_p_tw)
     op(2, 318, 9912, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptTextwidth]) kOptTextwidth
-    op(0, 0, 10720, 8, (&raw const P_TW_NOPASTE).cast(), 0), // offsetof(buf_T,b_p_tw_nopaste)
-    op(0, 0, 10712, 8, (&raw const P_TW_NOBIN).cast(), 0), // offsetof(buf_T,b_p_tw_nobin)
+    op(0, 0, 10720, 8, P_TW_NOPASTE.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_tw_nopaste)
+    op(0, 0, 10712, 8, P_TW_NOBIN.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_tw_nobin)
     op(0, 0, 10728, 8, (&raw const p_wm).cast(), 0), // offsetof(buf_T,b_p_wm)
     op(2, 368, 10080, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptWrapmargin]) kOptWrapmargin
-    op(0, 0, 10744, 8, (&raw const P_WM_NOPASTE).cast(), 0), // offsetof(buf_T,b_p_wm_nopaste)
-    op(0, 0, 10736, 8, (&raw const P_WM_NOBIN).cast(), 0), // offsetof(buf_T,b_p_wm_nobin)
+    op(0, 0, 10744, 8, P_WM_NOPASTE.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_wm_nopaste)
+    op(0, 0, 10736, 8, P_WM_NOBIN.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_wm_nobin)
     op(0, 0, 10136, 4, (&raw const p_bin).cast(), 0), // offsetof(buf_T,b_p_bin)
     op(2, 21, 7992, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptBinary]) kOptBinary
     op(0, 0, 10140, 4, (&raw const p_bomb).cast(), 0), // offsetof(buf_T,b_p_bomb)
@@ -316,11 +320,11 @@ static OPERATIONS: [BufferOptionOperation; 147] = [
     op(2, 90, 8616, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptExpandtab]) kOptExpandtab
     op(0, 0, 10384, 4, (&raw const p_fixeol).cast(), 0), // offsetof(buf_T,b_p_fixeol)
     op(2, 100, 8736, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptFixendofline]) kOptFixendofline
-    op(0, 0, 10392, 4, (&raw const P_ET_NOBIN).cast(), 0), // offsetof(buf_T,b_p_et_nobin)
-    op(0, 0, 10396, 4, (&raw const P_ET_NOPASTE).cast(), 0), // offsetof(buf_T,b_p_et_nopaste)
+    op(0, 0, 10392, 4, P_ET_NOBIN.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_et_nobin)
+    op(0, 0, 10396, 4, P_ET_NOPASTE.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_et_nopaste)
     op(0, 0, 10576, 4, (&raw const p_ml).cast(), 0), // offsetof(buf_T,b_p_ml)
     op(2, 191, 9312, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptModeline]) kOptModeline
-    op(0, 0, 10580, 4, (&raw const P_ML_NOBIN).cast(), 0), // offsetof(buf_T,b_p_ml_nobin)
+    op(0, 0, 10580, 4, P_ML_NOBIN.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_ml_nobin)
     op(0, 0, 10440, 4, (&raw const p_inf).cast(), 0), // offsetof(buf_T,b_p_inf)
     op(2, 150, 9072, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptInfercase]) kOptInfercase
     op(6, 297, 10672, 4, (&raw const p_swf).cast(), 0), // offsetof(buf_T,b_p_swf) kOptSwapfile
@@ -338,12 +342,12 @@ static OPERATIONS: [BufferOptionOperation; 147] = [
     op(5, 0, 0, 0, ptr::null(), 3),       // 0 3
     op(0, 0, 10648, 8, (&raw const p_sts).cast(), 0), // offsetof(buf_T,b_p_sts)
     op(2, 282, 9600, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptSofttabstop]) kOptSofttabstop
-    op(0, 0, 10656, 8, (&raw const P_STS_NOPASTE).cast(), 0), // offsetof(buf_T,b_p_sts_nopaste)
-    op(1, 0, 10752, 8, (&raw const p_vsts).cast(), 0), // offsetof(buf_T,b_p_vsts)
+    op(0, 0, 10656, 8, P_STS_NOPASTE.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_sts_nopaste)
+    op(1, 0, 10752, 8, (&raw const p_vsts).cast(), 0),              // offsetof(buf_T,b_p_vsts)
     op(2, 337, 10032, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptVarsofttabstop]) kOptVarsofttabstop
     op(7, 0, 10760, 8, (&raw const p_vsts).cast(), 0), // offsetof(buf_T,b_p_vsts_array)
-    op(8, 0, 10768, 8, (&raw const P_VSTS_NOPASTE).cast(), 0), // offsetof(buf_T,b_p_vsts_nopaste)
-    op(1, 0, 10224, 8, (&raw const p_com).cast(), 0), // offsetof(buf_T,b_p_com)
+    op(8, 0, 10768, 8, P_VSTS_NOPASTE.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_vsts_nopaste)
+    op(1, 0, 10224, 8, (&raw const p_com).cast(), 0),                // offsetof(buf_T,b_p_com)
     op(2, 48, 8280, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptComments]) kOptComments
     op(1, 0, 10232, 8, (&raw const p_cms).cast(), 0), // offsetof(buf_T,b_p_cms)
     op(2, 49, 8304, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptCommentstring]) kOptCommentstring
@@ -447,28 +451,28 @@ static BINARY_FIELDS: [DependentOptionField; 4] = [
         10712,
         8,
         (&raw mut p_tw).cast(),
-        (&raw mut P_TW_NOBIN).cast(),
+        P_TW_NOBIN.get().cast(),
     ), // b_p_tw, b_p_tw_nobin
     dep(
         10728,
         10736,
         8,
         (&raw mut p_wm).cast(),
-        (&raw mut P_WM_NOBIN).cast(),
+        P_WM_NOBIN.get().cast(),
     ), // b_p_wm, b_p_wm_nobin
     dep(
         10576,
         10580,
         4,
         (&raw mut p_ml).cast(),
-        (&raw mut P_ML_NOBIN).cast(),
+        P_ML_NOBIN.get().cast(),
     ), // b_p_ml, b_p_ml_nobin
     dep(
         10388,
         10392,
         4,
         (&raw mut p_et).cast(),
-        (&raw mut P_ET_NOBIN).cast(),
+        P_ET_NOBIN.get().cast(),
     ), // b_p_et, b_p_et_nobin
 ];
 static PASTE_FIELDS: [DependentOptionField; 5] = [
@@ -477,80 +481,46 @@ static PASTE_FIELDS: [DependentOptionField; 5] = [
         10720,
         8,
         (&raw mut p_tw).cast(),
-        (&raw mut P_TW_NOPASTE).cast(),
+        P_TW_NOPASTE.get().cast(),
     ), // b_p_tw, b_p_tw_nopaste
     dep(
         10728,
         10744,
         8,
         (&raw mut p_wm).cast(),
-        (&raw mut P_WM_NOPASTE).cast(),
+        P_WM_NOPASTE.get().cast(),
     ), // b_p_wm, b_p_wm_nopaste
     dep(
         10648,
         10656,
         8,
         (&raw mut p_sts).cast(),
-        (&raw mut P_STS_NOPASTE).cast(),
+        P_STS_NOPASTE.get().cast(),
     ), // b_p_sts, b_p_sts_nopaste
     dep(
         10108,
         10112,
         4,
         (&raw mut p_ai).cast(),
-        (&raw mut P_AI_NOPASTE).cast(),
+        P_AI_NOPASTE.get().cast(),
     ), // b_p_ai, b_p_ai_nopaste
     dep(
         10388,
         10396,
         4,
         (&raw mut p_et).cast(),
-        (&raw mut P_ET_NOPASTE).cast(),
+        P_ET_NOPASTE.get().cast(),
     ), // b_p_et, b_p_et_nopaste
 ];
 
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn c_set_init_tablocal() {
-    unsafe { lifecycle::reovim_set_init_tablocal() }
-}
-
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn c_set_init_1(clean: bool) {
-    unsafe { startup::reovim_set_init_1(clean) }
-}
-
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
+pub use initial::reovim_set_helplang_default as c_set_helplang_default;
+pub use lifecycle::reovim_set_init_tablocal as c_set_init_tablocal;
+pub use lifecycle::reovim_set_title_defaults as c_set_title_defaults;
 #[cfg(feature = "exitfree")]
-pub unsafe extern "C" fn c_free_all_options() {
-    unsafe { startup::reovim_free_all_options() }
-}
-
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn c_set_init_2(headless: bool) {
-    unsafe { startup::reovim_set_init_2(headless) }
-}
-
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn c_set_init_3() {
-    unsafe { startup::reovim_set_init_3() }
-}
-
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn c_set_helplang_default(language: *const u8) {
-    unsafe { initial::reovim_set_helplang_default(language) }
-}
-
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn c_set_title_defaults() {
-    unsafe { lifecycle::reovim_set_title_defaults() }
-}
+pub use startup::reovim_free_all_options as c_free_all_options;
+pub use startup::reovim_set_init_1 as c_set_init_1;
+pub use startup::reovim_set_init_2 as c_set_init_2;
+pub use startup::reovim_set_init_3 as c_set_init_3;
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
@@ -583,29 +553,17 @@ pub unsafe extern "C" fn c_was_set_insecurely(window: *mut c_void, index: i32, f
     unsafe { reovim_was_set_insecurely(window, index, flags, option_host()) }
 }
 
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn c_redraw_titles() {
-    unsafe { lifecycle::reovim_redraw_titles() }
-}
+pub use lifecycle::reovim_redraw_titles as c_redraw_titles;
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
 pub unsafe extern "C" fn c_valid_name(value: *const u8, allowed: *const u8) -> bool {
+    // SAFETY: Caller passes valid C string pointers per `option.c` contract.
     unsafe { reovim_valid_name(value, allowed, option_host()) }
 }
 
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn c_check_blending(window: *mut c_void) {
-    unsafe { lifecycle::reovim_check_blending(window) }
-}
-
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn c_get_option_sctx(index: i32) -> *mut OptionContext {
-    unsafe { lifecycle::reovim_get_option_sctx(index) }
-}
+pub use lifecycle::reovim_check_blending as c_check_blending;
+pub use lifecycle::reovim_get_option_sctx as c_get_option_sctx;
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
@@ -895,71 +853,38 @@ pub unsafe extern "C" fn did_set_xhistory(args: *mut OptionSet) -> *const u8 {
     unsafe { reovim_did_set_xhistory(args, option_host()) }
 }
 
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn c_check_redraw(flags: u32) {
-    unsafe { lifecycle::reovim_check_redraw(flags) }
-}
-
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn c_is_tty_option(name: *const u8) -> bool {
-    unsafe { initial::reovim_is_tty_option(name) }
-}
-
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn c_find_option_len(name: *const u8, length: usize) -> i32 {
-    unsafe { lookup::reovim_find_option_len(name, length) }
-}
+pub use initial::reovim_is_tty_option as c_is_tty_option;
+pub use lifecycle::reovim_check_redraw as c_check_redraw;
+pub use lookup::reovim_find_option_len as c_find_option_len;
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
 pub unsafe extern "C" fn c_optval_free(value: OptionValue) {
+    // SAFETY: Caller passes a valid `OptionValue` per `option.c` contract.
     unsafe { reovim_optval_free(value, option_host()) }
 }
 
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn c_is_option_hidden(index: i32) -> bool {
-    unsafe { lifecycle::reovim_is_option_hidden(index) }
-}
-
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn c_option_has_type(index: i32, kind: i32) -> bool {
-    unsafe { lifecycle::reovim_option_has_type(index, kind) }
-}
+pub use lifecycle::reovim_is_option_hidden as c_is_option_hidden;
+pub use lifecycle::reovim_option_has_type as c_option_has_type;
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
 pub unsafe extern "C" fn c_option_has_scope(index: i32, scope: i32) -> bool {
+    // SAFETY: Caller passes valid option index and scope per `option.c` contract.
     unsafe { reovim_option_has_scope(index, scope, option_host()) }
 }
 
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn c_option_scope_idx(index: i32, scope: i32) -> isize {
-    unsafe { lifecycle::reovim_option_scope_idx(index, scope) }
-}
-
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn c_get_option_flags(index: i32) -> u32 {
-    unsafe { lifecycle::reovim_get_option_flags(index) }
-}
+pub use lifecycle::reovim_get_option_flags as c_get_option_flags;
+pub use lifecycle::reovim_option_scope_idx as c_option_scope_idx;
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
 pub unsafe extern "C" fn c_get_option_value(index: i32, flags: i32) -> OptionValue {
+    // SAFETY: Caller passes valid option index and flags per `option.c` contract.
     unsafe { reovim_get_option_value(index, flags, option_host()) }
 }
 
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn c_get_option(index: i32) -> *mut c_void {
-    unsafe { lifecycle::reovim_get_option(index) }
-}
+pub use lifecycle::reovim_get_option as c_get_option;
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
@@ -1011,22 +936,8 @@ pub unsafe extern "C" fn c_get_varp_scope_from(
     unsafe { reovim_get_varp_scope_from(option, flags, buffer, window, option_host()) }
 }
 
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn c_get_varp_scope(option: *mut c_void, flags: i32) -> *mut c_void {
-    unsafe { lifecycle::reovim_get_varp_scope(option, flags) }
-}
-
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn c_get_option_varp_scope_from(
-    index: i32,
-    flags: i32,
-    buffer: *mut c_void,
-    window: *mut c_void,
-) -> *mut c_void {
-    unsafe { lifecycle::reovim_get_option_varp_scope_from(index, flags, buffer, window) }
-}
+pub use lifecycle::reovim_get_option_varp_scope_from as c_get_option_varp_scope_from;
+pub use lifecycle::reovim_get_varp_scope as c_get_varp_scope;
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
@@ -1050,59 +961,35 @@ pub unsafe extern "C" fn c_get_findfunc() -> *mut u8 {
     unsafe { reovim_get_findfunc(option_host()) }
 }
 
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn c_win_copy_options(from: *mut c_void, to: *mut c_void) {
-    unsafe { lifecycle::reovim_win_copy_options(from, to) }
-}
+pub use lifecycle::reovim_win_copy_options as c_win_copy_options;
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
 pub unsafe extern "C" fn c_didset_window_options(window: *mut c_void, valid_cursor: bool) {
+    // SAFETY: Caller passes valid window pointer per `option.c` contract.
     unsafe { reovim_didset_window_options(window, valid_cursor, option_host()) }
 }
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
 pub unsafe extern "C" fn c_buf_copy_options(buffer: *mut c_void, flags: i32) {
+    // SAFETY: Caller passes valid buffer pointer per `option.c` contract.
     unsafe { reovim_buf_copy_options(buffer, flags, option_host()) }
 }
 
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn c_reset_modifiable() {
-    unsafe { lifecycle::reovim_reset_modifiable() }
-}
-
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn c_set_iminsert_global(buffer: *mut c_void) {
-    unsafe { lifecycle::reovim_set_iminsert_global(buffer) }
-}
-
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn c_set_imsearch_global(buffer: *mut c_void) {
-    unsafe { lifecycle::reovim_set_imsearch_global(buffer) }
-}
+pub use lifecycle::reovim_reset_modifiable as c_reset_modifiable;
+pub use lifecycle::reovim_set_iminsert_global as c_set_iminsert_global;
+pub use lifecycle::reovim_set_imsearch_global as c_set_imsearch_global;
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
 pub unsafe extern "C" fn c_shortmess(character: i32) -> bool {
+    // SAFETY: Main-thread option lookup via static `OptionHost`.
     unsafe { reovim_shortmess(character, option_host()) }
 }
 
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn c_option_was_set(index: i32) -> bool {
-    unsafe { lifecycle::reovim_option_was_set(index) }
-}
-
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn c_reset_option_was_set(index: i32) {
-    unsafe { lifecycle::reovim_reset_option_was_set(index) }
-}
+pub use lifecycle::reovim_option_was_set as c_option_was_set;
+pub use lifecycle::reovim_reset_option_was_set as c_reset_option_was_set;
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
@@ -1119,23 +1006,16 @@ pub unsafe extern "C" fn c_option_set_callback_func(
     unsafe { reovim_option_set_callback_func(value, callback, option_host()) }
 }
 
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn c_get_bkc_flags(buffer: *mut c_void) -> u32 {
-    unsafe { lifecycle::reovim_get_bkc_flags(buffer) }
-}
+pub use lifecycle::reovim_get_bkc_flags as c_get_bkc_flags;
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
 pub unsafe extern "C" fn c_get_flp_value(buffer: *mut c_void) -> *mut u8 {
+    // SAFETY: Caller passes valid buffer pointer per `option.c` contract.
     unsafe { reovim_get_flp_value(buffer, option_host()) }
 }
 
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn c_get_ve_flags(window: *mut c_void) -> u32 {
-    unsafe { lifecycle::reovim_get_ve_flags(window) }
-}
+pub use lifecycle::reovim_get_ve_flags as c_get_ve_flags;
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
@@ -1172,29 +1052,17 @@ pub unsafe extern "C" fn c_copy_option_part(
     unsafe { reovim_copy_option_part(option, buffer, capacity, separators, option_host()) }
 }
 
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn c_csh_like_shell() -> i32 {
-    unsafe { initial::reovim_csh_like_shell() }
-}
-
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn c_fish_like_shell() -> bool {
-    unsafe { initial::reovim_fish_like_shell() }
-}
+pub use initial::reovim_csh_like_shell as c_csh_like_shell;
+pub use initial::reovim_fish_like_shell as c_fish_like_shell;
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
 pub unsafe extern "C" fn c_get_scrolloff_value(window: *mut c_void) -> i64 {
+    // SAFETY: Caller passes valid window pointer per `option.c` contract.
     unsafe { reovim_get_scrolloff_value(window, option_host()) }
 }
 
-/// # Safety
-/// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn c_get_sidescrolloff_value(window: *mut c_void) -> i64 {
-    unsafe { lifecycle::reovim_get_sidescrolloff_value(window) }
-}
+pub use lifecycle::reovim_get_sidescrolloff_value as c_get_sidescrolloff_value;
 
 #[cfg(test)]
 mod option_ids_tests {

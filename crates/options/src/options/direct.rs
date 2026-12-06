@@ -7,10 +7,10 @@ use crate::{
 };
 use core::ffi::c_void;
 
-static mut CMDLINE_COLOR_PREVIOUS_PROMPT: u32 = u32::MAX;
-static mut CMDLINE_COLOR_PREVIOUS_ERRORS: i32 = 0;
-static mut COMPLETION_FIRST_MATCH: i32 = 0;
-static mut CMDLINE_LEVEL: i32 = 0;
+static CMDLINE_COLOR_PREVIOUS_PROMPT: SyncCell<u32> = SyncCell::new(u32::MAX);
+static CMDLINE_COLOR_PREVIOUS_ERRORS: SyncCell<i32> = SyncCell::new(0);
+static COMPLETION_FIRST_MATCH: SyncCell<i32> = SyncCell::new(0);
+static CMDLINE_LEVEL: SyncCell<i32> = SyncCell::new(0);
 
 #[inline]
 fn optval_type_name(kind: i32) -> *const u8 {
@@ -24,7 +24,7 @@ fn optval_type_name(kind: i32) -> *const u8 {
 }
 
 #[inline]
-unsafe fn write_i64_buf(buf: &mut [u8; 32], value: i64) -> *const u8 {
+fn write_i64_buf(buf: &mut [u8; 32], value: i64) -> *const u8 {
     let mut tmp = [0u8; 24];
     let mut len = 0usize;
     let neg = value < 0;
@@ -317,19 +317,19 @@ impl OptionHost {
     }
     #[inline]
     pub unsafe fn cmdline_color_previous_prompt(&self) -> *mut u32 {
-        &raw mut CMDLINE_COLOR_PREVIOUS_PROMPT
+        CMDLINE_COLOR_PREVIOUS_PROMPT.get()
     }
     #[inline]
     pub unsafe fn cmdline_color_previous_errors(&self) -> *mut i32 {
-        &raw mut CMDLINE_COLOR_PREVIOUS_ERRORS
+        CMDLINE_COLOR_PREVIOUS_ERRORS.get()
     }
     #[inline]
     pub unsafe fn completion_first_match(&self) -> *mut i32 {
-        &raw mut COMPLETION_FIRST_MATCH
+        COMPLETION_FIRST_MATCH.get()
     }
     #[inline]
     pub unsafe fn cmdline_level(&self) -> *mut i32 {
-        &raw mut CMDLINE_LEVEL
+        CMDLINE_LEVEL.get()
     }
     #[inline]
     pub unsafe fn is_tty(&self, name: *const u8) -> bool {

@@ -1352,5 +1352,5 @@ pub unsafe extern "C-unwind" fn reovim_upcall_opt_vimrc_found(
 }
 #[unsafe(export_name = "reovim_upcall_opt_p_vfile_ptr")]
 pub unsafe extern "C-unwind" fn reovim_upcall_opt_p_vfile_ptr() -> *mut *mut u8 {
-    &raw mut crate::options::option_retired::p_vfile
+    crate::options::option_retired::p_vfile.get()
 }

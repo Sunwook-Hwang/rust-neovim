@@ -16,8 +16,7 @@ pub(crate) const UNCLOSED_EXPRESSION: *const u8 =
 pub(crate) const UNBALANCED_GROUPS: *const u8 =
     crate::options::retired::E_UNBALANCED_GROUPS.as_ptr().cast();
 /// `reovim_status_option_error`
-pub(crate) const STATUS_ERROR: *mut u8 =
-    (&raw mut crate::options::retired::STATUS_OPTION_ERROR).cast();
+pub(crate) const STATUS_ERROR: *mut u8 = crate::options::retired::STATUS_OPTION_ERROR.get().cast();
 /// `opt_scl_values`
 pub(crate) const SIGN_VALUES: *const *const u8 =
     ((&raw mut crate::options::retired::opt_scl_values).cast_const()).cast();
@@ -38,9 +37,7 @@ pub(crate) const HELP_LANGUAGE: *mut *mut u8 =
 /// `&p_km`
 pub(crate) const KEYMODEL: *mut *mut u8 = (&raw mut crate::options::retired::p_km).cast();
 /// `&p_vfile`
-pub(crate) const VERBOSE_FILE: *mut *mut u8 = (&raw const crate::options::retired::p_vfile)
-    .cast_mut()
-    .cast();
+pub(crate) const VERBOSE_FILE: *mut *mut u8 = crate::options::retired::p_vfile.get();
 /// `&p_cot`
 pub(crate) const COMPLETE_OPTIONS: *mut *mut u8 = (&raw mut crate::options::retired::p_cot).cast();
 /// `&km_stopsel`
@@ -181,11 +178,9 @@ pub(crate) const LIST_CHAR_TABLE: *const CharEntry = crate::options::retired::LC
 /// `fcs_tab`
 pub(crate) const FILL_CHAR_TABLE: *const CharEntry = crate::options::retired::FCS_TAB.0.as_ptr();
 /// `&lcs_chars`
-pub(crate) const LIST_CHAR_STATE: *mut ListChars =
-    (&raw mut crate::options::retired::lcs_chars).cast();
+pub(crate) const LIST_CHAR_STATE: *mut ListChars = crate::options::retired::lcs_chars.get();
 /// `&fcs_chars`
-pub(crate) const FILL_CHAR_STATE: *mut FillChars =
-    (&raw mut crate::options::retired::fcs_chars).cast();
+pub(crate) const FILL_CHAR_STATE: *mut FillChars = crate::options::retired::fcs_chars.get().cast();
 /// `e_wrong_number_of_characters_for_field_str`
 pub(crate) const CHAR_COUNT_ERROR: *const u8 =
     crate::options::retired::E_WRONG_NUMBER_OF_CHARACTERS_FOR_FIELD_STR
@@ -224,12 +219,12 @@ pub(crate) const BUFFER_TYPE_VALUES: *const *const u8 =
     ((&raw mut crate::options::retired::opt_bt_values).cast_const()).cast();
 /// `&set_opt_callback_orig_option`
 pub(crate) const COMPLETION_ORIGINAL: *mut *mut u8 =
-    &raw mut crate::options::retired::set_opt_callback_orig_option;
+    crate::options::retired::set_opt_callback_orig_option.get();
 /// `&set_opt_callback_func`
 pub(crate) const COMPLETION_GETTER: *mut Option<OptionGetter> =
-    &raw mut crate::options::retired::set_opt_callback_func;
+    crate::options::retired::set_opt_callback_func.get();
 /// `&expand_eiw`
-pub(crate) const EXPAND_EIW: *const bool = &raw const crate::options::retired::expand_eiw;
+pub(crate) const EXPAND_EIW: *mut bool = crate::options::retired::expand_eiw.get();
 /// `opt_dip_algorithm_values`
 pub(crate) const DIFF_ALGORITHM_VALUES: *const *const u8 =
     ((&raw mut crate::options::retired::opt_dip_algorithm_values).cast_const()).cast();
@@ -276,15 +271,13 @@ pub(crate) const MOUSE_OPTION: *mut *mut u8 =
 pub(crate) const FORMATLIST_GLOBAL: *mut *mut u8 = (&raw mut crate::options::retired::p_flp).cast();
 /// `&reovim_option_syntax_recursion`
 pub(crate) const SYNTAX_RECURSION: *mut i32 =
-    &raw mut crate::options::retired::reovim_option_syntax_recursion;
+    crate::options::retired::reovim_option_syntax_recursion.get();
 /// `reovim_option_set_value_error`
-pub(crate) const SET_VALUE_ERROR: *mut u8 =
-    (&raw mut crate::options::retired::SET_VALUE_ERROR).cast();
+pub(crate) const SET_VALUE_ERROR: *mut u8 = crate::options::retired::SET_VALUE_ERROR.get().cast();
 /// `reovim_option_set_direct_error`
-pub(crate) const SET_DIRECT_ERROR: *mut u8 =
-    (&raw mut crate::options::retired::SET_DIRECT_ERROR).cast();
+pub(crate) const SET_DIRECT_ERROR: *mut u8 = crate::options::retired::SET_DIRECT_ERROR.get().cast();
 /// `reovim_option_set_tty_error`
-pub(crate) const SET_TTY_ERROR: *mut u8 = (&raw mut crate::options::retired::SET_TTY_ERROR).cast();
+pub(crate) const SET_TTY_ERROR: *mut u8 = crate::options::retired::SET_TTY_ERROR.get().cast();
 /// `reovim_window_option_copy_fields`
 pub(crate) const WINDOW_COPY_FIELDS: *const OptionCopyField =
     crate::options::retired::WINDOW_OPTION_COPY_FIELDS.as_ptr();

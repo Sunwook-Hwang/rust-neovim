@@ -47,8 +47,8 @@ string_callback!(reovim_expand_set_formatoptions,(args:*mut OptionExpand,count:*
 string_callback!(reovim_did_set_mouse,(args:*mut OptionSet)->*const u8,h,{reovim_did_set_option_listflag(option_text(args),c"anvichr".as_ptr().cast_mut().cast(),(*args).error,(*args).error_capacity,h)});
 string_callback!(reovim_expand_set_mouse,(args:*mut OptionExpand,count:*mut i32,matches:*mut *mut *mut u8)->i32,h,{reovim_expand_set_opt_listflag(args,c"anvichr".as_ptr().cast_mut().cast(),count,matches,h)});
 
-string_callback!(reovim_did_set_shortmess,(args:*mut OptionSet)->*const u8,h,{reovim_did_set_option_listflag(option_text(args),(&raw mut super::retired::SHM_ALL).cast(),(*args).error,(*args).error_capacity,h)});
-string_callback!(reovim_expand_set_shortmess,(args:*mut OptionExpand,count:*mut i32,matches:*mut *mut *mut u8)->i32,h,{reovim_expand_set_opt_listflag(args,(&raw mut super::retired::SHM_ALL).cast(),count,matches,h)});
+string_callback!(reovim_did_set_shortmess,(args:*mut OptionSet)->*const u8,h,{reovim_did_set_option_listflag(option_text(args),super::retired::SHM_ALL.as_ptr().cast_mut(),(*args).error,(*args).error_capacity,h)});
+string_callback!(reovim_expand_set_shortmess,(args:*mut OptionExpand,count:*mut i32,matches:*mut *mut *mut u8)->i32,h,{reovim_expand_set_opt_listflag(args,super::retired::SHM_ALL.as_ptr().cast_mut(),count,matches,h)});
 
 string_callback!(reovim_did_set_whichwrap,(args:*mut OptionSet)->*const u8,h,{reovim_did_set_option_listflag(option_text(args),c"bshl<>[]~,".as_ptr().cast_mut().cast(),(*args).error,(*args).error_capacity,h)});
 string_callback!(reovim_expand_set_whichwrap,(args:*mut OptionExpand,count:*mut i32,matches:*mut *mut *mut u8)->i32,h,{reovim_expand_set_opt_listflag(args,c"bshl<>[]~,".as_ptr().cast_mut().cast(),count,matches,h)});
@@ -64,7 +64,7 @@ unsafe extern "C" fn get_highlight_name_cb(xp: *mut core::ffi::c_void, idx: i32)
     unsafe { crate::upcalls_l2::reovim_upcall_l2_get_highlight_name(xp, idx) }
 }
 string_callback!(reovim_expand_set_winhighlight,(args:*mut OptionExpand,count:*mut i32,matches:*mut *mut *mut u8)->i32,h,{reovim_expand_set_opt_generic(args,get_highlight_name_cb,count,matches,h)});
-string_callback!(reovim_expand_set_eventignore,(args:*mut OptionExpand,count:*mut i32,matches:*mut *mut *mut u8)->i32,h,{*super::EXPAND_EIW.cast_mut()=(*args).variable.cast::<c_void>()!=(&raw mut crate::startup::globals_retired::p_ei).cast();reovim_expand_set_opt_generic(args,super::retired::get_eventignore_name,count,matches,h)});
+string_callback!(reovim_expand_set_eventignore,(args:*mut OptionExpand,count:*mut i32,matches:*mut *mut *mut u8)->i32,h,{*super::EXPAND_EIW=(*args).variable.cast::<c_void>()!=(&raw mut crate::startup::globals_retired::p_ei).cast();reovim_expand_set_opt_generic(args,super::retired::get_eventignore_name,count,matches,h)});
 string_callback!(reovim_expand_set_str_generic,(args:*mut OptionExpand,count:*mut i32,matches:*mut *mut *mut u8)->i32,h,{let mut length=0;let values=option_values(h,(*args).index,&mut length);reovim_expand_set_opt_string(args,values,length,count,matches,h)});
 string_callback!(reovim_get_fileformat_name,(context:*mut c_void,index:i32)->*mut u8,h,{let _=(context,h);if index>=FILEFORMAT_COUNT as i32 {ptr::null_mut()} else {(*(&raw mut crate::startup::globals_retired::opt_ff_values).cast_const().cast::<*const u8>().offset(index as isize)).cast_mut()}});
 string_callback!(reovim_get_fillchars_name,(context:*mut c_void,index:i32)->*mut u8,h,{let _=context;if index<0 || index>=super::FILL_CHAR_TABLE_COUNT as i32 {ptr::null_mut()} else {(*super::FILL_CHAR_TABLE.add(index as usize)).name.data}});

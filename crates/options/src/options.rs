@@ -29,6 +29,26 @@ pub use reovim_state::options_facade::ids;
 #[repr(C)]
 pub struct OptionHost(pub u8);
 
+/// Single-threaded interior-mutable cell for main-thread option statics, replacing `static mut`.
+///
+/// Callers obtain raw pointers via [`Self::get`] and never form overlapping `&T`/`&mut T`.
+#[repr(transparent)]
+pub struct SyncCell<T>(core::cell::UnsafeCell<T>);
+
+// SAFETY: Option statics in `reovim-options` are accessed exclusively on the main editor thread.
+unsafe impl<T> Sync for SyncCell<T> {}
+
+impl<T> SyncCell<T> {
+    pub const fn new(value: T) -> Self {
+        Self(core::cell::UnsafeCell::new(value))
+    }
+
+    #[inline(always)]
+    pub const fn get(&self) -> *mut T {
+        self.0.get()
+    }
+}
+
 pub unsafe fn field<T>(object: *mut c_void, offset: usize) -> *mut T {
     unsafe { object.cast::<u8>().add(offset).cast() }
 }
@@ -3399,15 +3419,16 @@ export!(reovim_set_options_bin, (old:i32,new:i32,flags:i32) -> (), h, {
     }
     reovim_didset_options_sctx(flags,crate::options::retired::reovim_dependent_option_indices(0),h);
 });
-static mut PASTE_STATE: [i32; 5] = [0; 5];
+static PASTE_STATE: [core::sync::atomic::AtomicI32; 5] =
+    [const { core::sync::atomic::AtomicI32::new(0) }; 5];
 export!(reovim_did_set_paste, (_args:*mut OptionSet) -> *const u8, h, {
+    use core::sync::atomic::Ordering;
     let globals = core::slice::from_raw_parts(PASTE_GLOBALS,5);
     let fields = core::slice::from_raw_parts(crate::options::retired::reovim_dependent_option_fields(1),5);
-    let state = core::ptr::addr_of_mut!(PASTE_STATE).cast::<i32>();
     let w = &*h.windows();
     let free = crate::allocation::xfree;
     if **globals.last().unwrap() != 0 {
-        if *state == 0 {
+        if PASTE_STATE[0].load(Ordering::Relaxed) == 0 {
             let mut buffer = *w.first_buffer();
             while !buffer.is_null() {
                 for entry in fields { ptr::copy_nonoverlapping(field::<u8>(buffer,entry.value),field::<u8>(buffer,entry.saved),entry.size); }
@@ -3417,7 +3438,9 @@ export!(reovim_did_set_paste, (_args:*mut OptionSet) -> *const u8, h, {
                 *saved = if !text.is_null() && text != h.empty() { duplicate_option_text(h,bytes(text)) } else { ptr::null_mut() };
                 buffer = load(buffer,crate::value::window::BUFFER_NEXT);
             }
-            for (index,global) in globals[..4].iter().enumerate() { *state.add(index+1) = **global; }
+            for (index,global) in globals[..4].iter().enumerate() {
+                PASTE_STATE[index + 1].store(**global, Ordering::Relaxed);
+            }
             // Keep the original global save order: autoindent, expandtab, softtabstop, textwidth, wrapmargin.
             for index in [3,4,2,0,1] {
                 let entry = &fields[index];
@@ -3448,7 +3471,7 @@ export!(reovim_did_set_paste, (_args:*mut OptionSet) -> *const u8, h, {
         let text = crate::options::retired::reovim_paste_strings(0);
         if !(*text).is_null() { free_option(h,*text); }
         *text = h.empty();
-    } else if *state != 0 {
+    } else if PASTE_STATE[0].load(Ordering::Relaxed) != 0 {
         let mut buffer = *w.first_buffer();
         while !buffer.is_null() {
             for entry in fields { ptr::copy_nonoverlapping(field::<u8>(buffer,entry.saved),field::<u8>(buffer,entry.value),entry.size); }
@@ -3462,11 +3485,11 @@ export!(reovim_did_set_paste, (_args:*mut OptionSet) -> *const u8, h, {
             else { *array = ptr::null_mut(); }
             buffer = load(buffer,crate::value::window::BUFFER_NEXT);
         }
-        *globals[0] = *state.add(1);
-        *globals[1] = *state.add(2);
-        if *globals[2] != *state.add(3) { w.status_redraw_all(); }
-        *globals[2] = *state.add(3);
-        *globals[3] = *state.add(4);
+        *globals[0] = PASTE_STATE[1].load(Ordering::Relaxed);
+        *globals[1] = PASTE_STATE[2].load(Ordering::Relaxed);
+        if *globals[2] != PASTE_STATE[3].load(Ordering::Relaxed) { w.status_redraw_all(); }
+        *globals[2] = PASTE_STATE[3].load(Ordering::Relaxed);
+        *globals[3] = PASTE_STATE[4].load(Ordering::Relaxed);
         for index in [3,4,2,0,1] {
             let entry = &fields[index];
             ptr::copy_nonoverlapping(entry.saved_global.cast::<u8>(),entry.global.cast(),entry.size);
@@ -3476,7 +3499,7 @@ export!(reovim_did_set_paste, (_args:*mut OptionSet) -> *const u8, h, {
         let saved = *crate::options::retired::reovim_paste_strings(1);
         *text = if saved.is_null() { h.empty() } else { duplicate_option_text(h,bytes(saved)) };
     }
-    *state = *globals[4];
+    PASTE_STATE[0].store(*globals[4], Ordering::Relaxed);
     reovim_didset_options_sctx(3,crate::options::retired::reovim_dependent_option_indices(1),h);
     ptr::null()
 });

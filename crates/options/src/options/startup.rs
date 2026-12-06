@@ -145,8 +145,7 @@ startup!(reovim_free_all_options, (), h, {
         super::option_retired::free_tagfunc_option();
         super::option_retired::free_findfunc_option();
     }
-    let clear_strings =
-        (&raw const super::option_retired::STARTUP_CLEAR_STRINGS).cast::<*mut *mut u8>();
+    let clear_strings = super::option_retired::STARTUP_CLEAR_STRINGS.0.as_ptr();
     for index in 0..3 {
         let slot = *clear_strings.add(index);
         crate::allocation::xfree((*slot).cast());

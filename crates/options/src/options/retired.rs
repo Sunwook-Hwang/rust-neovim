@@ -239,39 +239,24 @@ pub unsafe extern "C" fn sb_text_start_cmdline() {
         );
     }
 }
+pub use crate::autocmd::retired::set_context_in_autocmd;
 pub(super) use crate::upcalls_l3::reovim_upcall_l3_spell_compile_cap as reovim_spell_compile_cap_direct;
+pub use crate::upcalls_l4_eval::reovim_upcall_l4e_viml_free_ast as viml_pexpr_free_ast;
+pub use crate::upcalls_l4_eval::reovim_upcall_l4e_viml_parse as viml_pexpr_parse;
 pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_pum_redraw as pum_redraw;
-pub unsafe extern "C" fn viml_pexpr_free_ast(a0: crate::value::abi_types::CommandExprAst) {
-    // SAFETY: link-time L4 eval upcall freeing parsed expression AST.
-    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_viml_free_ast(a0) }
-}
-pub unsafe extern "C" fn viml_pexpr_parse(
-    a0: *mut c_void,
-    a1: i32,
-) -> crate::value::abi_types::CommandExprAst {
-    // SAFETY: link-time L4 eval upcall parsing expression AST.
-    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_viml_parse(a0, a1) }
-}
-pub unsafe extern "C" fn set_context_in_autocmd(a0: *mut c_void, a1: *mut u8, a2: bool) -> *mut u8 {
-    unsafe { crate::autocmd::retired::set_context_in_autocmd(a0, a1, a2) }
-}
 pub unsafe extern "C" fn xmalloc(a0: usize) -> *mut u8 {
+    // SAFETY: Caller handles allocation lifetime per Vim `xmalloc` contract.
     unsafe { crate::allocation::xmalloc(a0).cast() }
 }
-pub unsafe extern "C" fn last_search_pattern() -> *mut u8 {
-    unsafe { crate::upcalls_l3::reovim_upcall_l3_last_search_pattern() }
-}
-pub unsafe extern "C" fn last_search_pattern_len() -> usize {
-    unsafe { crate::upcalls_l3::reovim_upcall_l3_last_search_pattern_len() }
-}
-pub unsafe extern "C" fn backslash_halve_save(a0: *const u8) -> *mut u8 {
-    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_t_backslash_halve_save(a0) }
-}
+pub use crate::upcalls_l3::reovim_upcall_l3_last_search_pattern as last_search_pattern;
+pub use crate::upcalls_l3::reovim_upcall_l3_last_search_pattern_len as last_search_pattern_len;
+pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_backslash_halve_save as backslash_halve_save;
 pub unsafe extern "C" fn call_func_retlist(
     a0: *const u8,
     a1: i32,
     a2: *mut crate::value::Value,
 ) -> *mut c_void {
+    // SAFETY: Caller passes valid function name, arg count, and Value array.
     unsafe {
         crate::upcalls_l4_eval::reovim_upcall_l4e_e_call_func_retlist(a0.cast(), a1, a2.cast())
     }
@@ -281,41 +266,31 @@ pub unsafe extern "C" fn call_func_retstr(
     a1: i32,
     a2: *mut crate::value::Value,
 ) -> *mut c_void {
+    // SAFETY: Caller passes valid function name, arg count, and Value array.
     unsafe {
         crate::upcalls_l4_eval::reovim_upcall_l4e_e_call_func_retstr(a0.cast(), a1, a2.cast())
     }
 }
-pub(crate) unsafe extern "C" fn check_ei(a0: *mut u8) -> i32 {
-    unsafe { crate::autocmd::retired::check_ei(a0) }
-}
-pub(crate) unsafe extern "C" fn do_filetype_autocmd(a0: *mut c_void, a1: bool) -> bool {
-    unsafe { crate::autocmd::retired::do_filetype_autocmd(a0, a1) }
-}
+pub(crate) use crate::autocmd::retired::check_ei;
+pub(crate) use crate::autocmd::retired::do_filetype_autocmd;
 unsafe extern "C" fn eval_expr(a0: *mut u8, a1: *mut c_void) -> *mut crate::value::Value {
+    // SAFETY: Caller passes valid expression C string and optional evalarg pointer.
     unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_e_eval_expr(a0.cast(), a1).cast() }
 }
 unsafe extern "C" fn eval_has_provider(a0: *const u8, a1: bool) -> bool {
+    // SAFETY: Caller passes valid provider name C string.
     unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_e_eval_has_provider(a0.cast(), a1) }
 }
-pub unsafe extern "C" fn expand_wildcards_eval(
-    a0: *mut *mut u8,
-    a1: *mut i32,
-    a2: *mut *mut *mut u8,
-    a3: i32,
-) -> i32 {
-    unsafe { crate::paths::retired::entry_expand_wildcards_eval(a0, a1, a2, a3) }
-}
-pub unsafe extern "C" fn get_echo_hl_id() -> i32 {
-    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_e_get_echo_hl_id() }
-}
+pub use crate::paths::retired::entry_expand_wildcards_eval as expand_wildcards_eval;
+pub use crate::upcalls_l4_eval::reovim_upcall_l4e_e_get_echo_hl_id as get_echo_hl_id;
+pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_ptr2cells as ptr2cells;
 pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_on_scrollback_option_changed as on_scrollback_option_changed;
-pub unsafe extern "C" fn ptr2cells(a0: *const u8) -> i32 {
-    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_t_ptr2cells(a0) }
-}
 pub unsafe extern "C" fn rem_backslash(a0: *const u8) -> bool {
+    // SAFETY: Caller passes valid C string pointer; wrapper adapts `C-unwind` upcall to `extern "C"` fn pointer.
     unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_t_rem_backslash(a0) }
 }
 pub unsafe extern "C" fn set_context_for_expression(a0: *mut c_void, a1: *const u8, a2: i32) {
+    // SAFETY: Caller passes valid expand_T pointer and expression C string.
     unsafe {
         crate::upcalls_l4_eval::reovim_upcall_l4e_e_set_context_for_expr(
             a0,
@@ -324,38 +299,20 @@ pub unsafe extern "C" fn set_context_for_expression(a0: *mut c_void, a1: *const 
         )
     }
 }
-pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_notify_theme as terminal_notify_theme;
-pub unsafe extern "C" fn transchar(a0: i32) -> *mut u8 {
-    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_t_transchar(a0) }
-}
-pub unsafe extern "C" fn u_undo_and_forget(a0: i32, a1: bool) -> bool {
-    unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_u_undo_and_forget(a0, a1) }
-}
-pub unsafe extern "C" fn vim_isprintc(a0: i32) -> bool {
-    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_isprintc(a0) }
-}
-pub unsafe extern "C" fn vim_iswordc(a0: i32) -> bool {
-    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_iswordc(a0) }
-}
-pub unsafe extern "C" fn vim_strsize(a0: *const u8) -> i32 {
-    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_strsize(a0) }
-}
-pub unsafe extern "C" fn aborting() -> bool {
-    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_aborting() }
-}
 pub use crate::options::option_retired::c_csh_like_shell as csh_like_shell;
 pub(crate) use crate::upcalls_l2::reovim_upcall_l2_diff_buf_adjust as diff_buf_adjust;
 pub(crate) use crate::upcalls_l2::reovim_upcall_l2_diffanchors_changed as diffanchors_changed;
+pub use crate::upcalls_l2_storage::reovim_upcall_l2s_u_undo_and_forget as u_undo_and_forget;
+pub use crate::upcalls_l4_eval::reovim_upcall_l4e_aborting as aborting;
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_cleanup_help_tags as cleanup_help_tags;
-pub unsafe extern "C" fn excmd_get_argt(a0: i32) -> u32 {
-    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_excmd_get_argt(a0) }
-}
-pub unsafe extern "C" fn excmd_get_cmdidx(a0: *const u8, a1: usize) -> i32 {
-    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_excmd_get_cmdidx(a0, a1) }
-}
-pub unsafe extern "C" fn execute_cmd(a0: *mut c_void, a1: *mut c_void, a2: bool) -> i32 {
-    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_execute_cmd(a0, a1, a2) }
-}
+pub use crate::upcalls_l4_eval::reovim_upcall_l4e_excmd_get_argt as excmd_get_argt;
+pub use crate::upcalls_l4_eval::reovim_upcall_l4e_excmd_get_cmdidx as excmd_get_cmdidx;
+pub use crate::upcalls_l4_eval::reovim_upcall_l4e_execute_cmd as execute_cmd;
+pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_transchar as transchar;
+pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_isprintc as vim_isprintc;
+pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_iswordc as vim_iswordc;
+pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_strsize as vim_strsize;
+pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_notify_theme as terminal_notify_theme;
 pub unsafe extern "C" fn expand_argopt(
     a0: *mut u8,
     a1: *mut c_void,
@@ -363,39 +320,28 @@ pub unsafe extern "C" fn expand_argopt(
     a3: *mut *mut *mut u8,
     a4: *mut i32,
 ) -> i32 {
+    // SAFETY: Caller passes valid completion arguments per `expand_argopt` ABI.
     unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_expand_argopt(a0, a1, a2.cast(), a3, a4) }
 }
 pub unsafe extern "C" fn expand_env_save_opt(a0: *mut u8, a1: bool) -> *mut u8 {
+    // SAFETY: Caller passes valid C string pointer for environment expansion.
     unsafe { crate::environment::expand::expand_env_save_opt_c(a0.cast_const().cast(), a1) }
-}
-pub unsafe extern "C" fn expand_findfunc(a0: *mut u8, a1: *mut *mut *mut u8, a2: *mut i32) -> i32 {
-    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_expand_findfunc(a0, a1, a2) }
-}
-pub use crate::upcalls_l4_eval::reovim_upcall_l4e_expand_runtime_cmd as expand_runtime_cmd;
-pub unsafe extern "C" fn expand_tags(
-    a0: bool,
-    a1: *mut u8,
-    a2: *mut i32,
-    a3: *mut *mut *mut u8,
-) -> i32 {
-    unsafe { crate::upcalls_l3::reovim_upcall_l3_expand_tags(a0, a1, a2, a3) }
-}
-pub use crate::upcalls_l4_eval::reovim_upcall_l4e_expand_packadd_dir as ExpandPackAddDir;
-pub use crate::upcalls_l4_eval::reovim_upcall_l4e_expand_rt_dir as ExpandRTDir;
-pub unsafe extern "C" fn find_help_tags(
-    a0: *const u8,
-    a1: *mut i32,
-    a2: *mut *mut *mut u8,
-    a3: bool,
-) -> i32 {
-    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_find_help_tags(a0, a1, a2, a3) }
 }
 pub use crate::options::option_retired::c_find_option_len as find_option_len;
 pub use crate::options::option_retired::c_get_option as get_option;
 pub(crate) use crate::upcalls_l2::reovim_upcall_l2_get_shada_parameter as get_shada_parameter;
+pub use crate::upcalls_l3::reovim_upcall_l3_expand_tags as expand_tags;
+pub use crate::upcalls_l4_eval::reovim_upcall_l4e_expand_findfunc as expand_findfunc;
+pub use crate::upcalls_l4_eval::reovim_upcall_l4e_expand_packadd_dir as ExpandPackAddDir;
+pub use crate::upcalls_l4_eval::reovim_upcall_l4e_expand_rt_dir as ExpandRTDir;
+pub use crate::upcalls_l4_eval::reovim_upcall_l4e_expand_runtime_cmd as expand_runtime_cmd;
+pub use crate::upcalls_l4_eval::reovim_upcall_l4e_find_help_tags as find_help_tags;
 pub unsafe extern "C" fn match_user(a0: *mut u8) -> i32 {
+    // SAFETY: Caller passes valid C string pointer for user name matching.
     unsafe { crate::environment::users::entry_match_user(a0.cast_const().cast()) }
 }
+pub(crate) use crate::environment::access::reovim_vim_unsetenv_ext as vim_unsetenv_ext;
+pub use crate::environment::runtime::reovim_vim_getenv as vim_getenv;
 pub(crate) use crate::options::option_retired::c_reovim_buffer_option_callback as reovim_buffer_option_callback;
 pub(crate) use crate::options::option_retired::c_reovim_buffer_option_operations as reovim_buffer_option_operations;
 pub(crate) use crate::options::option_retired::c_reovim_dependent_option_fields as reovim_dependent_option_fields;
@@ -404,32 +350,16 @@ pub use crate::options::option_retired::c_reovim_option_completion_state as reov
 pub(crate) use crate::options::option_retired::c_reovim_option_terminal_name as reovim_option_terminal_name;
 pub(crate) use crate::options::option_retired::c_reovim_paste_strings as reovim_paste_strings;
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_set_ctx_runtime_cmd as set_context_in_runtime_cmd;
-pub unsafe extern "C" fn skip_cmd_arg(a0: *mut u8, a1: bool) -> *mut u8 {
-    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_skip_cmd_arg(a0, a1) }
-}
+pub use crate::upcalls_l4_eval::reovim_upcall_l4e_skip_cmd_arg as skip_cmd_arg;
 use crate::upcalls_l4_eval::reovim_upcall_l4e_source_runtime_vim_lua as source_runtime_vim_lua;
+pub use crate::upcalls_l4_eval::reovim_upcall_l4e_undo_cmdmod as undo_cmdmod;
+pub use crate::upcalls_l4_eval::reovim_upcall_l4e_viml_destroy as viml_parser_destroy;
 pub use crate::upcalls_l6_ui::reovim_upcall_l6u_c_cmdline_block_append as ui_call_cmdline_block_append;
 pub use crate::upcalls_l6_ui::reovim_upcall_l6u_c_cmdline_block_show as ui_call_cmdline_block_show;
 pub use crate::upcalls_l6_ui::reovim_upcall_l6u_c_cmdline_show as ui_call_cmdline_show;
-pub unsafe extern "C" fn undo_cmdmod(a0: *mut c_void) {
-    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_undo_cmdmod(a0) }
-}
-pub(crate) use crate::environment::access::reovim_vim_unsetenv_ext as vim_unsetenv_ext;
-pub use crate::environment::runtime::reovim_vim_getenv as vim_getenv;
-pub unsafe extern "C" fn viml_parser_destroy(a0: *mut c_void) {
-    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_viml_destroy(a0) }
-}
 
 // `path.c`'s retired entry point is declared `C-unwind` by the other Rust users.
-pub unsafe extern "C-unwind" fn expand_wildcards(
-    a0: i32,
-    a1: *mut *mut u8,
-    a2: *mut i32,
-    a3: *mut *mut *mut u8,
-    a4: i32,
-) -> i32 {
-    unsafe { crate::paths::retired::entry_expand_wildcards(a0, a1, a2, a3, a4) }
-}
+pub use crate::paths::retired::entry_expand_wildcards as expand_wildcards;
 fn option_host() -> *const OptionHost {
     &raw const REOVIM_OPTION_HOST.0
 }
@@ -437,29 +367,30 @@ fn option_host() -> *const OptionHost {
 // File-scope state of the retired file.
 
 /// `static char *set_opt_callback_orig_option = NULL;`
-pub(crate) static mut set_opt_callback_orig_option: *mut u8 = ptr::null_mut();
+pub(crate) static set_opt_callback_orig_option: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
 /// `static char *((*set_opt_callback_func)(expand_T *, int));`
-pub(crate) static mut set_opt_callback_func: Option<OptionGetter> = None;
+pub(crate) static set_opt_callback_func: SyncCell<Option<OptionGetter>> = SyncCell::new(None);
 /// `static bool expand_eiw = false;`
-pub(crate) static mut expand_eiw: bool = false;
+pub(crate) static expand_eiw: SyncCell<bool> = SyncCell::new(false);
 /// `static int reovim_option_syntax_recursion;`
-pub(crate) static mut reovim_option_syntax_recursion: i32 = 0;
+pub(crate) static reovim_option_syntax_recursion: SyncCell<i32> = SyncCell::new(0);
 /// `static char reovim_status_option_error[ERR_BUFLEN];`
-pub(crate) static mut STATUS_OPTION_ERROR: [u8; STATUS_ERROR_CAPACITY] = [0; STATUS_ERROR_CAPACITY];
+pub(crate) static STATUS_OPTION_ERROR: SyncCell<[u8; STATUS_ERROR_CAPACITY]> =
+    SyncCell::new([0; STATUS_ERROR_CAPACITY]);
 /// `static char reovim_option_set_value_error[IOSIZE], reovim_option_set_direct_error[IOSIZE],
 /// reovim_option_set_tty_error[IOSIZE];`
-pub(crate) static mut SET_VALUE_ERROR: [u8; 1025] = [0; 1025];
-pub(crate) static mut SET_DIRECT_ERROR: [u8; 1025] = [0; 1025];
-pub(crate) static mut SET_TTY_ERROR: [u8; 1025] = [0; 1025];
+pub(crate) static SET_VALUE_ERROR: SyncCell<[u8; 1025]> = SyncCell::new([0; 1025]);
+pub(crate) static SET_DIRECT_ERROR: SyncCell<[u8; 1025]> = SyncCell::new([0; 1025]);
+pub(crate) static SET_TTY_ERROR: SyncCell<[u8; 1025]> = SyncCell::new([0; 1025]);
 /// `static char SHM_ALL[]`: every 'shortmess' flag (the letters before the NUL are removed
 /// flags that are ignored).
-pub(super) static mut SHM_ALL: [u8; 23] = *b"rmlwaWtToOsAIcCqFSnfxi\x00";
+pub(super) static SHM_ALL: [u8; 23] = *b"rmlwaWtToOsAIcCqFSnfxi\x00";
 
 // `chars_tab` tables of 'listchars' / 'fillchars' (`fcs_chars_T` / `lcs_chars_T` are arrays of
 // `schar_T`).
 pub(crate) static LCS_TAB: SyncWrap<[CharEntry; LIST_CHAR_TABLE_COUNT]> = SyncWrap([
     CharEntry {
-        character: (&raw mut lcs_chars).cast::<u32>().wrapping_add(0),
+        character: lcs_chars.get().cast::<u32>().wrapping_add(0),
         name: OptionString {
             data: c"eol".as_ptr().cast_mut().cast(),
             size: 3,
@@ -468,7 +399,7 @@ pub(crate) static LCS_TAB: SyncWrap<[CharEntry; LIST_CHAR_TABLE_COUNT]> = SyncWr
         fallback: ptr::null(),
     },
     CharEntry {
-        character: (&raw mut lcs_chars).cast::<u32>().wrapping_add(1),
+        character: lcs_chars.get().cast::<u32>().wrapping_add(1),
         name: OptionString {
             data: c"extends".as_ptr().cast_mut().cast(),
             size: 7,
@@ -477,7 +408,7 @@ pub(crate) static LCS_TAB: SyncWrap<[CharEntry; LIST_CHAR_TABLE_COUNT]> = SyncWr
         fallback: ptr::null(),
     },
     CharEntry {
-        character: (&raw mut lcs_chars).cast::<u32>().wrapping_add(3),
+        character: lcs_chars.get().cast::<u32>().wrapping_add(3),
         name: OptionString {
             data: c"nbsp".as_ptr().cast_mut().cast(),
             size: 4,
@@ -486,7 +417,7 @@ pub(crate) static LCS_TAB: SyncWrap<[CharEntry; LIST_CHAR_TABLE_COUNT]> = SyncWr
         fallback: ptr::null(),
     },
     CharEntry {
-        character: (&raw mut lcs_chars).cast::<u32>().wrapping_add(2),
+        character: lcs_chars.get().cast::<u32>().wrapping_add(2),
         name: OptionString {
             data: c"precedes".as_ptr().cast_mut().cast(),
             size: 8,
@@ -495,7 +426,7 @@ pub(crate) static LCS_TAB: SyncWrap<[CharEntry; LIST_CHAR_TABLE_COUNT]> = SyncWr
         fallback: ptr::null(),
     },
     CharEntry {
-        character: (&raw mut lcs_chars).cast::<u32>().wrapping_add(4),
+        character: lcs_chars.get().cast::<u32>().wrapping_add(4),
         name: OptionString {
             data: c"space".as_ptr().cast_mut().cast(),
             size: 5,
@@ -504,7 +435,7 @@ pub(crate) static LCS_TAB: SyncWrap<[CharEntry; LIST_CHAR_TABLE_COUNT]> = SyncWr
         fallback: ptr::null(),
     },
     CharEntry {
-        character: (&raw mut lcs_chars).cast::<u32>().wrapping_add(6),
+        character: lcs_chars.get().cast::<u32>().wrapping_add(6),
         name: OptionString {
             data: c"tab".as_ptr().cast_mut().cast(),
             size: 3,
@@ -513,7 +444,7 @@ pub(crate) static LCS_TAB: SyncWrap<[CharEntry; LIST_CHAR_TABLE_COUNT]> = SyncWr
         fallback: ptr::null(),
     },
     CharEntry {
-        character: (&raw mut lcs_chars).cast::<u32>().wrapping_add(9),
+        character: lcs_chars.get().cast::<u32>().wrapping_add(9),
         name: OptionString {
             data: c"leadtab".as_ptr().cast_mut().cast(),
             size: 7,
@@ -522,7 +453,7 @@ pub(crate) static LCS_TAB: SyncWrap<[CharEntry; LIST_CHAR_TABLE_COUNT]> = SyncWr
         fallback: ptr::null(),
     },
     CharEntry {
-        character: (&raw mut lcs_chars).cast::<u32>().wrapping_add(11),
+        character: lcs_chars.get().cast::<u32>().wrapping_add(11),
         name: OptionString {
             data: c"lead".as_ptr().cast_mut().cast(),
             size: 4,
@@ -531,7 +462,7 @@ pub(crate) static LCS_TAB: SyncWrap<[CharEntry; LIST_CHAR_TABLE_COUNT]> = SyncWr
         fallback: ptr::null(),
     },
     CharEntry {
-        character: (&raw mut lcs_chars).cast::<u32>().wrapping_add(12),
+        character: lcs_chars.get().cast::<u32>().wrapping_add(12),
         name: OptionString {
             data: c"trail".as_ptr().cast_mut().cast(),
             size: 5,
@@ -540,7 +471,7 @@ pub(crate) static LCS_TAB: SyncWrap<[CharEntry; LIST_CHAR_TABLE_COUNT]> = SyncWr
         fallback: ptr::null(),
     },
     CharEntry {
-        character: (&raw mut lcs_chars).cast::<u32>().wrapping_add(18),
+        character: lcs_chars.get().cast::<u32>().wrapping_add(18),
         name: OptionString {
             data: c"conceal".as_ptr().cast_mut().cast(),
             size: 7,
@@ -569,11 +500,28 @@ pub(crate) static LCS_TAB: SyncWrap<[CharEntry; LIST_CHAR_TABLE_COUNT]> = SyncWr
 ]);
 /// `static lcs_chars_T lcs_chars;` Typed as `ListChars`: a `[u32; 20]` left the alignment
 /// its pointer fields need to the linker's placement of the static.
-// SAFETY: all-zero bytes are a valid `ListChars` (integers and null pointers).
-pub(crate) static mut lcs_chars: crate::options::ListChars = unsafe { core::mem::zeroed() };
+pub(crate) static lcs_chars: SyncCell<crate::options::ListChars> =
+    SyncCell::new(crate::options::ListChars {
+        eol: 0,
+        extends: 0,
+        precedes: 0,
+        nbsp: 0,
+        space: 0,
+        tab1: 0,
+        tab2: 0,
+        tab3: 0,
+        leadtab1: 0,
+        leadtab2: 0,
+        leadtab3: 0,
+        lead: 0,
+        trail: 0,
+        multispace: ptr::null_mut(),
+        leadmultispace: ptr::null_mut(),
+        conceal: 0,
+    });
 pub(crate) static FCS_TAB: SyncWrap<[CharEntry; FILL_CHAR_TABLE_COUNT]> = SyncWrap([
     CharEntry {
-        character: (&raw mut fcs_chars).cast::<u32>().wrapping_add(0),
+        character: fcs_chars.get().cast::<u32>().wrapping_add(0),
         name: OptionString {
             data: c"stl".as_ptr().cast_mut().cast(),
             size: 3,
@@ -582,7 +530,7 @@ pub(crate) static FCS_TAB: SyncWrap<[CharEntry; FILL_CHAR_TABLE_COUNT]> = SyncWr
         fallback: ptr::null(),
     },
     CharEntry {
-        character: (&raw mut fcs_chars).cast::<u32>().wrapping_add(1),
+        character: fcs_chars.get().cast::<u32>().wrapping_add(1),
         name: OptionString {
             data: c"stlnc".as_ptr().cast_mut().cast(),
             size: 5,
@@ -591,7 +539,7 @@ pub(crate) static FCS_TAB: SyncWrap<[CharEntry; FILL_CHAR_TABLE_COUNT]> = SyncWr
         fallback: ptr::null(),
     },
     CharEntry {
-        character: (&raw mut fcs_chars).cast::<u32>().wrapping_add(2),
+        character: fcs_chars.get().cast::<u32>().wrapping_add(2),
         name: OptionString {
             data: c"wbr".as_ptr().cast_mut().cast(),
             size: 3,
@@ -600,7 +548,7 @@ pub(crate) static FCS_TAB: SyncWrap<[CharEntry; FILL_CHAR_TABLE_COUNT]> = SyncWr
         fallback: ptr::null(),
     },
     CharEntry {
-        character: (&raw mut fcs_chars).cast::<u32>().wrapping_add(3),
+        character: fcs_chars.get().cast::<u32>().wrapping_add(3),
         name: OptionString {
             data: c"horiz".as_ptr().cast_mut().cast(),
             size: 5,
@@ -609,7 +557,7 @@ pub(crate) static FCS_TAB: SyncWrap<[CharEntry; FILL_CHAR_TABLE_COUNT]> = SyncWr
         fallback: c"-".as_ptr().cast(),
     },
     CharEntry {
-        character: (&raw mut fcs_chars).cast::<u32>().wrapping_add(4),
+        character: fcs_chars.get().cast::<u32>().wrapping_add(4),
         name: OptionString {
             data: c"horizup".as_ptr().cast_mut().cast(),
             size: 7,
@@ -618,7 +566,7 @@ pub(crate) static FCS_TAB: SyncWrap<[CharEntry; FILL_CHAR_TABLE_COUNT]> = SyncWr
         fallback: c"-".as_ptr().cast(),
     },
     CharEntry {
-        character: (&raw mut fcs_chars).cast::<u32>().wrapping_add(5),
+        character: fcs_chars.get().cast::<u32>().wrapping_add(5),
         name: OptionString {
             data: c"horizdown".as_ptr().cast_mut().cast(),
             size: 9,
@@ -627,7 +575,7 @@ pub(crate) static FCS_TAB: SyncWrap<[CharEntry; FILL_CHAR_TABLE_COUNT]> = SyncWr
         fallback: c"-".as_ptr().cast(),
     },
     CharEntry {
-        character: (&raw mut fcs_chars).cast::<u32>().wrapping_add(6),
+        character: fcs_chars.get().cast::<u32>().wrapping_add(6),
         name: OptionString {
             data: c"vert".as_ptr().cast_mut().cast(),
             size: 4,
@@ -636,7 +584,7 @@ pub(crate) static FCS_TAB: SyncWrap<[CharEntry; FILL_CHAR_TABLE_COUNT]> = SyncWr
         fallback: c"|".as_ptr().cast(),
     },
     CharEntry {
-        character: (&raw mut fcs_chars).cast::<u32>().wrapping_add(7),
+        character: fcs_chars.get().cast::<u32>().wrapping_add(7),
         name: OptionString {
             data: c"vertleft".as_ptr().cast_mut().cast(),
             size: 8,
@@ -645,7 +593,7 @@ pub(crate) static FCS_TAB: SyncWrap<[CharEntry; FILL_CHAR_TABLE_COUNT]> = SyncWr
         fallback: c"|".as_ptr().cast(),
     },
     CharEntry {
-        character: (&raw mut fcs_chars).cast::<u32>().wrapping_add(8),
+        character: fcs_chars.get().cast::<u32>().wrapping_add(8),
         name: OptionString {
             data: c"vertright".as_ptr().cast_mut().cast(),
             size: 9,
@@ -654,7 +602,7 @@ pub(crate) static FCS_TAB: SyncWrap<[CharEntry; FILL_CHAR_TABLE_COUNT]> = SyncWr
         fallback: c"|".as_ptr().cast(),
     },
     CharEntry {
-        character: (&raw mut fcs_chars).cast::<u32>().wrapping_add(9),
+        character: fcs_chars.get().cast::<u32>().wrapping_add(9),
         name: OptionString {
             data: c"verthoriz".as_ptr().cast_mut().cast(),
             size: 9,
@@ -663,7 +611,7 @@ pub(crate) static FCS_TAB: SyncWrap<[CharEntry; FILL_CHAR_TABLE_COUNT]> = SyncWr
         fallback: c"+".as_ptr().cast(),
     },
     CharEntry {
-        character: (&raw mut fcs_chars).cast::<u32>().wrapping_add(10),
+        character: fcs_chars.get().cast::<u32>().wrapping_add(10),
         name: OptionString {
             data: c"fold".as_ptr().cast_mut().cast(),
             size: 4,
@@ -672,7 +620,7 @@ pub(crate) static FCS_TAB: SyncWrap<[CharEntry; FILL_CHAR_TABLE_COUNT]> = SyncWr
         fallback: c"-".as_ptr().cast(),
     },
     CharEntry {
-        character: (&raw mut fcs_chars).cast::<u32>().wrapping_add(11),
+        character: fcs_chars.get().cast::<u32>().wrapping_add(11),
         name: OptionString {
             data: c"foldopen".as_ptr().cast_mut().cast(),
             size: 8,
@@ -681,7 +629,7 @@ pub(crate) static FCS_TAB: SyncWrap<[CharEntry; FILL_CHAR_TABLE_COUNT]> = SyncWr
         fallback: ptr::null(),
     },
     CharEntry {
-        character: (&raw mut fcs_chars).cast::<u32>().wrapping_add(12),
+        character: fcs_chars.get().cast::<u32>().wrapping_add(12),
         name: OptionString {
             data: c"foldclose".as_ptr().cast_mut().cast(),
             size: 9,
@@ -690,7 +638,7 @@ pub(crate) static FCS_TAB: SyncWrap<[CharEntry; FILL_CHAR_TABLE_COUNT]> = SyncWr
         fallback: ptr::null(),
     },
     CharEntry {
-        character: (&raw mut fcs_chars).cast::<u32>().wrapping_add(13),
+        character: fcs_chars.get().cast::<u32>().wrapping_add(13),
         name: OptionString {
             data: c"foldsep".as_ptr().cast_mut().cast(),
             size: 7,
@@ -699,7 +647,7 @@ pub(crate) static FCS_TAB: SyncWrap<[CharEntry; FILL_CHAR_TABLE_COUNT]> = SyncWr
         fallback: c"|".as_ptr().cast(),
     },
     CharEntry {
-        character: (&raw mut fcs_chars).cast::<u32>().wrapping_add(14),
+        character: fcs_chars.get().cast::<u32>().wrapping_add(14),
         name: OptionString {
             data: c"foldinner".as_ptr().cast_mut().cast(),
             size: 9,
@@ -708,7 +656,7 @@ pub(crate) static FCS_TAB: SyncWrap<[CharEntry; FILL_CHAR_TABLE_COUNT]> = SyncWr
         fallback: ptr::null(),
     },
     CharEntry {
-        character: (&raw mut fcs_chars).cast::<u32>().wrapping_add(15),
+        character: fcs_chars.get().cast::<u32>().wrapping_add(15),
         name: OptionString {
             data: c"diff".as_ptr().cast_mut().cast(),
             size: 4,
@@ -717,7 +665,7 @@ pub(crate) static FCS_TAB: SyncWrap<[CharEntry; FILL_CHAR_TABLE_COUNT]> = SyncWr
         fallback: ptr::null(),
     },
     CharEntry {
-        character: (&raw mut fcs_chars).cast::<u32>().wrapping_add(16),
+        character: fcs_chars.get().cast::<u32>().wrapping_add(16),
         name: OptionString {
             data: c"msgsep".as_ptr().cast_mut().cast(),
             size: 6,
@@ -726,7 +674,7 @@ pub(crate) static FCS_TAB: SyncWrap<[CharEntry; FILL_CHAR_TABLE_COUNT]> = SyncWr
         fallback: ptr::null(),
     },
     CharEntry {
-        character: (&raw mut fcs_chars).cast::<u32>().wrapping_add(17),
+        character: fcs_chars.get().cast::<u32>().wrapping_add(17),
         name: OptionString {
             data: c"eob".as_ptr().cast_mut().cast(),
             size: 3,
@@ -735,7 +683,7 @@ pub(crate) static FCS_TAB: SyncWrap<[CharEntry; FILL_CHAR_TABLE_COUNT]> = SyncWr
         fallback: ptr::null(),
     },
     CharEntry {
-        character: (&raw mut fcs_chars).cast::<u32>().wrapping_add(18),
+        character: fcs_chars.get().cast::<u32>().wrapping_add(18),
         name: OptionString {
             data: c"lastline".as_ptr().cast_mut().cast(),
             size: 8,
@@ -744,7 +692,7 @@ pub(crate) static FCS_TAB: SyncWrap<[CharEntry; FILL_CHAR_TABLE_COUNT]> = SyncWr
         fallback: ptr::null(),
     },
     CharEntry {
-        character: (&raw mut fcs_chars).cast::<u32>().wrapping_add(19),
+        character: fcs_chars.get().cast::<u32>().wrapping_add(19),
         name: OptionString {
             data: c"trunc".as_ptr().cast_mut().cast(),
             size: 5,
@@ -753,7 +701,7 @@ pub(crate) static FCS_TAB: SyncWrap<[CharEntry; FILL_CHAR_TABLE_COUNT]> = SyncWr
         fallback: ptr::null(),
     },
     CharEntry {
-        character: (&raw mut fcs_chars).cast::<u32>().wrapping_add(20),
+        character: fcs_chars.get().cast::<u32>().wrapping_add(20),
         name: OptionString {
             data: c"truncrl".as_ptr().cast_mut().cast(),
             size: 7,
@@ -763,7 +711,7 @@ pub(crate) static FCS_TAB: SyncWrap<[CharEntry; FILL_CHAR_TABLE_COUNT]> = SyncWr
     },
 ]);
 /// `static fcs_chars_T fcs_chars;`
-pub(crate) static mut fcs_chars: [u32; 21] = [0; 21];
+pub(crate) static fcs_chars: SyncCell<[u32; 21]> = SyncCell::new([0; 21]);
 
 /// `static int *const reovim_paste_globals[]`: &p_sm, &p_sta, &p_ru, &p_ri, &p_paste.
 pub(crate) static PASTE_GLOBALS: SyncWrap<[*mut i32; 5]> = SyncWrap([
@@ -1852,14 +1800,8 @@ pub unsafe extern "C" fn cmdline_color_error(
 }
 
 // C entry points of the retired file.
-/// `void free_string_option(char *p)`
-unsafe extern "C" fn free_string_option(value: *mut u8) {
-    unsafe { super::strings::reovim_free_string_option(value) }
-}
-/// `void check_string_option(char **pp)`
-unsafe extern "C" fn check_string_option(slot: *mut *mut u8) {
-    unsafe { super::strings::reovim_check_string_option(slot) }
-}
+use super::strings::reovim_check_string_option as check_string_option;
+use super::strings::reovim_free_string_option as free_string_option;
 /// `int expand_set_str_generic(optexpand_T *args, int *numMatches, char ***matches)`
 pub(crate) unsafe extern "C" fn expand_set_str_generic(
     args: *mut c_void,
@@ -2041,10 +1983,7 @@ pub(crate) unsafe extern "C" fn expand_set_eventignore(
 pub(crate) unsafe extern "C" fn did_set_fileformat(args: *mut OptionSet) -> *const u8 {
     unsafe { super::reovim_did_set_fileformat(args, option_host()) }
 }
-/// `char *get_fileformat_name(expand_T *xp, int idx)`
-pub unsafe extern "C" fn get_fileformat_name(context: *mut c_void, index: i32) -> *mut u8 {
-    unsafe { super::strings::reovim_get_fileformat_name(context, index) }
-}
+pub use super::strings::reovim_get_fileformat_name as get_fileformat_name;
 /// `const char *did_set_filetype_or_syntax(optset_T *args)`
 pub(crate) unsafe extern "C" fn did_set_filetype_or_syntax(args: *mut OptionSet) -> *const u8 {
     unsafe { super::reovim_did_set_filetype_or_syntax(args, option_host()) }
@@ -2293,18 +2232,9 @@ pub(crate) unsafe extern "C" fn expand_set_winhighlight(
 ) -> i32 {
     unsafe { super::strings::reovim_expand_set_winhighlight(args.cast(), count, matches) }
 }
-/// `int check_ff_value(char *p)`
-pub(crate) unsafe extern "C" fn check_ff_value(value: *mut u8) -> i32 {
-    unsafe { super::strings::reovim_check_ff_value(value) }
-}
-/// `char *get_fillchars_name(expand_T *xp, int idx)`
-pub(crate) unsafe extern "C" fn get_fillchars_name(context: *mut c_void, index: i32) -> *mut u8 {
-    unsafe { super::strings::reovim_get_fillchars_name(context, index) }
-}
-/// `char *get_listchars_name(expand_T *xp, int idx)`
-pub(crate) unsafe extern "C" fn get_listchars_name(context: *mut c_void, index: i32) -> *mut u8 {
-    unsafe { super::strings::reovim_get_listchars_name(context, index) }
-}
+pub(crate) use super::strings::reovim_check_ff_value as check_ff_value;
+pub(crate) use super::strings::reovim_get_fillchars_name as get_fillchars_name;
+pub(crate) use super::strings::reovim_get_listchars_name as get_listchars_name;
 
 // Host tables.
 
@@ -2895,7 +2825,7 @@ mod storage_alignment_tests {
     /// linker's placement.
     #[test]
     fn lcs_chars_storage_is_aligned_for_list_chars() {
-        let (align, size) = layout_of(&raw const super::lcs_chars);
+        let (align, size) = layout_of(super::lcs_chars.get().cast_const());
         assert!(align >= core::mem::align_of::<crate::options::ListChars>());
         assert_eq!(size, core::mem::size_of::<crate::options::ListChars>());
     }
