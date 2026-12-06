@@ -216,32 +216,54 @@ unsafe fn count_word(p: *mut Slang, word: *mut u8, len: i32, count: u8) {
         }
     }
 }
+/// Error returned when a `SYLLABLE` multi-character entry reaches or exceeds 30 bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SyllableTooLong;
+
+/// Pure Safe Rust parser for Vim's `SYLLABLE` specification (`<single_chars>/<multi1>/<multi2>...`).
+/// Returns `Ok((first_slash_offset, multi_char_entries))` or `Err(SyllableTooLong)` if any entry is `>= 30` bytes.
+pub fn parse_syllable_items(raw: &[u8]) -> Result<(Option<usize>, Vec<&[u8]>), SyllableTooLong> {
+    let Some(first_slash) = raw.iter().position(|&b| b == b'/') else {
+        return Ok((None, Vec::new()));
+    };
+    let mut items = Vec::new();
+    let mut pos = first_slash + 1;
+    while pos < raw.len() {
+        let rest = &raw[pos..];
+        let next_slash = rest.iter().position(|&b| b == b'/');
+        let item = match next_slash {
+            Some(rel) => &rest[..rel],
+            None => rest,
+        };
+        if item.len() >= 30 {
+            return Err(SyllableTooLong);
+        }
+        items.push(item);
+        match next_slash {
+            Some(rel) => pos += rel + 1,
+            None => break,
+        }
+    }
+    Ok((Some(first_slash), items))
+}
 unsafe fn init_syllables(p: *mut Slang) -> i32 {
     unsafe {
         garray::ga_init(&mut (*p).sl_syl_items, mem::size_of::<Syllable>() as i32, 4);
-        let mut slash = text_unicode::reovim_text_strchr((*p).sl_syllable, 47);
-        while !slash.is_null() {
-            *slash = 0;
-            let start = slash.add(1);
-            if *start == 0 {
-                break;
-            }
-            slash = text_unicode::reovim_text_strchr(start, 47);
-            let len = if slash.is_null() {
-                text::length(start)
-            } else {
-                slash.offset_from(start) as usize
-            };
-            if len >= 30 {
-                return -2;
-            }
+        let raw = core::ffi::CStr::from_ptr((*p).sl_syllable.cast()).to_bytes();
+        let Ok((first_slash, items)) = parse_syllable_items(raw) else {
+            return -2;
+        };
+        for item in items {
             let a = &mut (*p).sl_syl_items;
             garray::ga_grow(a, 1);
             let syl = a.data.cast::<Syllable>().add(a.len as usize);
             a.len += 1;
-            ptr::copy_nonoverlapping(start, (*syl).sy_chars.as_mut_ptr(), len);
-            (*syl).sy_chars[len] = 0;
-            (*syl).sy_len = len as i32;
+            ptr::copy_nonoverlapping(item.as_ptr(), (*syl).sy_chars.as_mut_ptr(), item.len());
+            (*syl).sy_chars[item.len()] = 0;
+            (*syl).sy_len = item.len() as i32;
+        }
+        if let Some(slash) = first_slash {
+            *(*p).sl_syllable.add(slash) = 0;
         }
         1
     }
@@ -583,7 +605,10 @@ export!(reovim_spell_dictionary_reload,reload,()->());
 
 #[cfg(test)]
 mod spell_safe_helper_tests {
-    use super::{compound_pair_matches, match_region_code, matches_compound_rule};
+    use super::{
+        SyllableTooLong, compound_pair_matches, match_region_code, matches_compound_rule,
+        parse_syllable_items,
+    };
     use crate::spell_affix::parse_c_atoi_bytes;
     use crate::spell_characters::byte_in_cstr_bytes;
     use crate::spell_file_read::is_spell_add_filename;
@@ -644,5 +669,15 @@ mod spell_safe_helper_tests {
         assert!(matches_compound_rule(b"ab", b""));
         assert!(!matches_compound_rule(b"", b""));
         assert!(matches_compound_rule(b"[ab", b"a"));
+
+        assert_eq!(parse_syllable_items(b"aeiou"), Ok((None, vec![])));
+        assert_eq!(
+            parse_syllable_items(b"aeiou/ch/sh/"),
+            Ok((Some(5), vec![b"ch".as_slice(), b"sh".as_slice()]))
+        );
+        assert_eq!(
+            parse_syllable_items(b"a/012345678901234567890123456789"),
+            Err(SyllableTooLong)
+        );
     }
 }

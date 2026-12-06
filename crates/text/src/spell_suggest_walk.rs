@@ -187,29 +187,30 @@ unsafe fn strn_equal(a: *const u8, b: *const u8, n: usize) -> bool {
 fn iswhite(c: u8) -> bool {
     c == b' ' || c == b'\t'
 }
-unsafe fn skipwhite(mut p: *mut u8) -> *mut u8 {
-    unsafe {
-        while iswhite(*p) {
-            p = p.add(1);
-        }
-        p
-    }
+/// Pure Safe Rust length of leading ASCII horizontal whitespace (`' '` or `'\t'`).
+pub fn skip_whitespace_len(bytes: &[u8]) -> usize {
+    bytes
+        .iter()
+        .position(|&b| !iswhite(b))
+        .unwrap_or(bytes.len())
 }
-unsafe fn skiptowhite(mut p: *mut u8) -> *mut u8 {
-    unsafe {
-        while !iswhite(*p) && *p != 0 {
-            p = p.add(1);
+/// Pure Safe Rust byte offset of the last whitespace-delimited word in `bytes`.
+pub fn last_word_offset(bytes: &[u8]) -> usize {
+    let mut pos = 0usize;
+    loop {
+        let non_ws = crate::spell_suggest_list::skip_non_whitespace_len(&bytes[pos..]);
+        let after_word = pos + non_ws;
+        if after_word >= bytes.len() {
+            return pos;
         }
-        p
+        pos = after_word + skip_whitespace_len(&bytes[after_word..]);
     }
 }
 /// The start of the last word in a list of words separated by white space.
-unsafe fn last_word(mut p: *mut u8) -> *mut u8 {
+unsafe fn last_word(p: *mut u8) -> *mut u8 {
     unsafe {
-        while *skiptowhite(p) != 0 {
-            p = skipwhite(skiptowhite(p));
-        }
-        p
+        let off = last_word_offset(core::ffi::CStr::from_ptr(p.cast()).to_bytes());
+        p.add(off)
     }
 }
 /// The byte at index `i` of a tree byte array.
@@ -1613,5 +1614,22 @@ impl SuggestProfile {
             writeln!(out, "{i}: {:10.6} ({count})", time.as_secs_f64())?;
         }
         out.flush()
+    }
+}
+
+#[cfg(test)]
+mod spell_suggest_walk_safe_tests {
+    use super::{last_word_offset, skip_whitespace_len};
+
+    #[test]
+    fn skip_whitespace_and_last_word_offset_handle_spaces_and_tabs() {
+        assert_eq!(skip_whitespace_len(b" \t abc"), 3);
+        assert_eq!(skip_whitespace_len(b"abc"), 0);
+        assert_eq!(skip_whitespace_len(b""), 0);
+
+        assert_eq!(last_word_offset(b"one two\tthree"), 8);
+        assert_eq!(last_word_offset(b"single"), 0);
+        assert_eq!(last_word_offset(b"trailing "), 9);
+        assert_eq!(last_word_offset(b""), 0);
     }
 }

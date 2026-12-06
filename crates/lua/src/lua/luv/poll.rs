@@ -33,7 +33,7 @@ pub(super) unsafe fn register(l: *mut State) {
     }
 }
 
-fn parse_poll_events(spec: &[u8]) -> Option<i32> {
+pub fn parse_poll_events(spec: &[u8]) -> Option<i32> {
     match spec {
         b"r" => Some(UV_READABLE),
         b"w" => Some(UV_WRITABLE),
@@ -54,7 +54,7 @@ fn parse_poll_events(spec: &[u8]) -> Option<i32> {
     }
 }
 
-fn format_poll_events(events: i32) -> &'static CStr {
+pub fn format_poll_events(events: i32) -> &'static CStr {
     match events {
         x if x == UV_READABLE => c"r",
         x if x == UV_WRITABLE => c"w",
@@ -153,5 +153,26 @@ unsafe extern "C-unwind" fn luv_poll_stop(l: *mut State) -> i32 {
     unsafe {
         let raw = handle::check_kind(l, 1, HandleKind::Poll);
         result(l, libuv::uv_poll_stop(raw))
+    }
+}
+
+#[cfg(test)]
+mod poll_safe_tests {
+    use super::{format_poll_events, parse_poll_events};
+
+    #[test]
+    fn poll_events_parse_and_format_roundtrip_all_combinations() {
+        let specs: &[&[u8]] = &[
+            b"r", b"w", b"rw", b"d", b"rd", b"wd", b"rwd", b"p", b"rp", b"wp", b"rwp", b"dp",
+            b"rdp", b"wdp", b"rwdp",
+        ];
+        for &spec in specs {
+            let bits = parse_poll_events(spec).expect("valid poll event spec");
+            assert_eq!(format_poll_events(bits).to_bytes(), spec);
+        }
+        assert_eq!(parse_poll_events(b""), None);
+        assert_eq!(parse_poll_events(b"wr"), None);
+        assert_eq!(format_poll_events(0), c"");
+        assert_eq!(format_poll_events(99), c"");
     }
 }

@@ -1203,11 +1203,14 @@ pub unsafe fn read(spin: *mut c_void, fname: *const u8) -> *mut AffFile {
                 if !eq(items[3], c"0") {
                     (*e).add = save(spin, items[3]);
                     // Flags after a slash belong to the affix itself.
-                    (*e).flags = text_unicode::reovim_text_strchr((*e).add, i32::from(b'/'));
-                    if !(*e).flags.is_null() {
-                        *(*e).flags = 0;
-                        (*e).flags = (*e).flags.add(1);
+                    let add_bytes = core::ffi::CStr::from_ptr((*e).add.cast()).to_bytes();
+                    if let Some(slash) = find_affix_flags_slash(add_bytes) {
+                        let flag_ptr = (*e).add.add(slash);
+                        *flag_ptr = 0;
+                        (*e).flags = flag_ptr.add(1);
                         process_flags(aff, e);
+                    } else {
+                        (*e).flags = ptr::null_mut();
                     }
                 }
 
@@ -1499,9 +1502,14 @@ pub const fn is_reserved_compid(id: i32) -> bool {
         )
 }
 
+/// Pure Safe Rust finder for the `/` separator before affix flags in an affix `add` string.
+pub fn find_affix_flags_slash(add: &[u8]) -> Option<usize> {
+    add.iter().position(|&b| b == b'/')
+}
+
 #[cfg(test)]
 mod spell_affix_safe_tests {
-    use super::{is_comprule_op, is_reserved_compid};
+    use super::{find_affix_flags_slash, is_comprule_op, is_reserved_compid};
 
     #[test]
     fn comprule_op_and_reserved_compid_classify_ascii_bytes() {
@@ -1519,5 +1527,8 @@ mod spell_affix_safe_tests {
         assert!(!is_reserved_compid(-1));
         assert!(!is_reserved_compid(128));
         assert!(!is_reserved_compid(i32::from(b'Z')));
+
+        assert_eq!(find_affix_flags_slash(b"ing/AB"), Some(3));
+        assert_eq!(find_affix_flags_slash(b"ing"), None);
     }
 }
