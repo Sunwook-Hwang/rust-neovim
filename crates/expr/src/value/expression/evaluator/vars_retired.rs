@@ -117,24 +117,45 @@ const fn vim_var(name: *const u8, kind: i32, flags: i8) -> VimVar {
     }
 }
 
-static mut globvars_var: ScopeItem = zero_scope_item();
-static mut globvardict: Dict = zero_dict();
-static mut compat_hashtab: HashTable = HashTable {
-    mask: 0,
-    used: 0,
-    filled: 0,
-    changed: 0,
-    locked: 0,
-    array: ptr::null_mut(),
-    smallarray: [const {
-        HashItem {
-            hash: 0,
-            key: ptr::null_mut(),
-        }
-    }; 16],
-};
-static mut vimvars_var: ScopeItem = zero_scope_item();
-static mut vimvardict: Dict = zero_dict();
+thread_local! {
+    static GLOBVARS_VAR: core::cell::UnsafeCell<ScopeItem> =
+        const { core::cell::UnsafeCell::new(zero_scope_item()) };
+    static GLOBVARDICT: core::cell::UnsafeCell<Dict> =
+        const { core::cell::UnsafeCell::new(zero_dict()) };
+    static COMPAT_HASHTAB: core::cell::UnsafeCell<HashTable> = const {
+        core::cell::UnsafeCell::new(HashTable {
+            mask: 0,
+            used: 0,
+            filled: 0,
+            changed: 0,
+            locked: 0,
+            array: ptr::null_mut(),
+            smallarray: [const {
+                HashItem {
+                    hash: 0,
+                    key: ptr::null_mut(),
+                }
+            }; 16],
+        })
+    };
+    static VIMVARS_VAR: core::cell::UnsafeCell<ScopeItem> =
+        const { core::cell::UnsafeCell::new(zero_scope_item()) };
+    static VIMVARDICT: core::cell::UnsafeCell<Dict> =
+        const { core::cell::UnsafeCell::new(zero_dict()) };
+    static REOVIM_RANDOM_STATE: core::cell::UnsafeCell<RandomState> = const {
+        core::cell::UnsafeCell::new(RandomState {
+            words: [0; 4],
+            initialized: false,
+        })
+    };
+    static REOVIM_VARS_COMPLETION: core::cell::UnsafeCell<VarCompletion> = const {
+        core::cell::UnsafeCell::new(VarCompletion {
+            done: [0; 5],
+            item: ptr::null_mut(),
+        })
+    };
+}
+
 static mut varnamebuf: *mut u8 = ptr::null_mut();
 static mut varnamebuflen: usize = 0;
 static mut redir_lval: *mut LValue = ptr::null_mut();
@@ -147,17 +168,11 @@ static mut redir_ga: GArray = GArray {
     growsize: 0,
     data: ptr::null_mut(),
 };
-static mut reovim_random_state: RandomState = RandomState {
-    words: [0; 4],
-    initialized: false,
-};
-static mut reovim_vars_completion: VarCompletion = VarCompletion {
-    done: [0; 5],
-    item: ptr::null_mut(),
-};
 
 pub(super) const VIMVAR_COUNT: usize = 107;
-static mut vimvars: [VimVar; VIMVAR_COUNT] = [
+thread_local! {
+    static VIMVARS: core::cell::UnsafeCell<[VimVar; VIMVAR_COUNT]> = const {
+        core::cell::UnsafeCell::new([
     vim_var(c"count".as_ptr().cast(), 1, 2),
     vim_var(c"count1".as_ptr().cast(), 1, 2),
     vim_var(c"prevcount".as_ptr().cast(), 1, 2),
@@ -265,7 +280,9 @@ static mut vimvars: [VimVar; VIMVAR_COUNT] = [
     vim_var(c"starttime".as_ptr().cast(), 1, 2),
     vim_var(c"exitreason".as_ptr().cast(), 2, 2),
     vim_var(c"startreason".as_ptr().cast(), 2, 2),
-];
+        ])
+    };
+}
 
 static msgpack_type_names: [SyncConstU8; 8] = [
     SyncConstU8(c"nil".as_ptr().cast()),
@@ -629,15 +646,15 @@ impl EvaluatorHost {
     }
     #[inline(always)]
     pub(crate) fn compat_table(&self) -> *mut HashTable {
-        &raw mut compat_hashtab
+        COMPAT_HASHTAB.with(core::cell::UnsafeCell::get)
     }
     #[inline(always)]
     pub fn global_dict(&self) -> *mut Dict {
-        &raw mut globvardict
+        GLOBVARDICT.with(core::cell::UnsafeCell::get)
     }
     #[inline(always)]
     pub fn vim_dict(&self) -> *mut Dict {
-        &raw mut vimvardict
+        VIMVARDICT.with(core::cell::UnsafeCell::get)
     }
     #[inline(always)]
     pub(crate) fn script_id(&self) -> *mut i32 {
@@ -747,7 +764,7 @@ impl EvaluatorHost {
     }
     #[inline(always)]
     pub(crate) fn callback_depth(&self) -> *mut i32 {
-        &raw mut super::super::retired::reovim_callback_depth
+        super::super::retired::reovim_callback_depth_ptr()
     }
     #[inline(always)]
     pub(crate) fn max_callback_depth(&self) -> *const i64 {
@@ -781,7 +798,7 @@ impl EvaluatorHost {
     }
     #[inline(always)]
     pub(crate) fn random(&self) -> *mut RandomState {
-        &raw mut reovim_random_state
+        REOVIM_RANDOM_STATE.with(core::cell::UnsafeCell::get)
     }
     #[inline(always)]
     pub(crate) fn lock_unlock(&self) -> *const u8 {
@@ -877,7 +894,7 @@ impl VarRuntimeHost {
     }
     #[inline(always)]
     pub(crate) fn vimvars(&self) -> *mut VimVar {
-        (&raw mut vimvars).cast()
+        VIMVARS.with(core::cell::UnsafeCell::get).cast()
     }
     #[inline(always)]
     pub(crate) fn reset_indices(&self) -> *const i32 {
@@ -885,15 +902,15 @@ impl VarRuntimeHost {
     }
     #[inline(always)]
     pub(crate) fn locals_used(&self) -> *mut *mut bool {
-        &raw mut super::super::retired::eval_lavars_used
+        super::super::retired::eval_lavars_used_ptr()
     }
     #[inline(always)]
     pub(crate) fn global_scope(&self) -> *mut DictItem {
-        (&raw mut globvars_var).cast()
+        GLOBVARS_VAR.with(core::cell::UnsafeCell::get).cast()
     }
     #[inline(always)]
     pub(crate) fn vim_scope(&self) -> *mut DictItem {
-        (&raw mut vimvars_var).cast()
+        VIMVARS_VAR.with(core::cell::UnsafeCell::get).cast()
     }
     #[inline(always)]
     pub(crate) fn msgpack_names(&self) -> *const *const u8 {
@@ -921,7 +938,7 @@ impl VarRuntimeHost {
     }
     #[inline(always)]
     pub(crate) fn completion(&self) -> *mut VarCompletion {
-        &raw mut reovim_vars_completion
+        REOVIM_VARS_COMPLETION.with(core::cell::UnsafeCell::get)
     }
     #[inline(always)]
     pub(crate) fn prefix_buffer(&self) -> *mut *mut u8 {
@@ -988,13 +1005,13 @@ pub unsafe extern "C" fn reovim_gc_script_table(index: i32) -> *mut HashTable {
 /// # Safety
 /// Retains the GC global table bridge of the retired `eval/vars.c`.
 pub unsafe extern "C" fn reovim_gc_global_table() -> *mut HashTable {
-    unsafe { &raw mut globvardict.table }
+    unsafe { ptr::addr_of_mut!((*GLOBVARDICT.with(core::cell::UnsafeCell::get)).table) }
 }
 
 /// # Safety
 /// Retains the GC vim table bridge of the retired `eval/vars.c`.
 pub unsafe extern "C" fn reovim_gc_vim_table() -> *mut HashTable {
-    unsafe { &raw mut vimvardict.table }
+    unsafe { ptr::addr_of_mut!((*VIMVARDICT.with(core::cell::UnsafeCell::get)).table) }
 }
 
 macro_rules! var_entry {

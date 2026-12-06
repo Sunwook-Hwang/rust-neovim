@@ -4,14 +4,7 @@ use self::context_builtins_funcs_retired::*;
 use super::*;
 use crate::allocation::{self, AllocationHost, Arena};
 use crate::decoration::{ApiArray, ApiData, ApiError, ApiObject, ApiString};
-#[repr(C)]
-pub struct Context {
-    regs: ApiString,
-    jumps: ApiString,
-    bufs: ApiString,
-    gvars: ApiString,
-    funcs: ApiArray,
-}
+pub use crate::value::context::Context;
 const ALLOCATOR: *const AllocationHost = &raw const reovim_allocation_host;
 const ALL: *const i32 = &raw const kCtxAll;
 const FLAGS: [i32; 6] = [1, 2, 4, 8, 16, 32];

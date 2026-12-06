@@ -21,8 +21,20 @@ const MP_STRING: usize = 4;
 #[allow(unused_imports)]
 pub use crate::value::abi_types::{VarNames, encode_bool_var_names, encode_special_var_names};
 
-/// `static bool did_echo_string_emsg` of encode.c.
-pub(crate) static mut did_echo_string_emsg: bool = false;
+// `static bool did_echo_string_emsg` of encode.c.
+thread_local! {
+    static DID_ECHO_STRING_EMSG: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
+}
+
+#[inline]
+pub(crate) fn did_echo_string_emsg_get() -> bool {
+    DID_ECHO_STRING_EMSG.get()
+}
+
+#[inline]
+pub(crate) fn did_echo_string_emsg_set(val: bool) {
+    DID_ECHO_STRING_EMSG.set(val);
+}
 
 /// `encode_vim_to_<name>()` as `reovim_encode_entry.c.h` generated it.
 unsafe fn walk(
@@ -127,16 +139,14 @@ pub struct RetiredCodecCallbacks {
     json_error: unsafe extern "C" fn(i32, i32, *const u8),
     stack: unsafe extern "C" fn(*const c_void, *mut usize) -> *const ConversionValue,
     path: unsafe extern "C" fn(i32, i32, *const u8) -> *const u8,
-    echo_error: *mut bool,
 }
-// SAFETY: immutable table of function pointers and one flag address.
+// SAFETY: immutable table of function pointers.
 unsafe impl Sync for RetiredCodecCallbacks {}
 pub static reovim_codec_native_callbacks: RetiredCodecCallbacks = RetiredCodecCallbacks {
     msgpack_string: reovim_codec_msgpack_string,
     json_error: reovim_codec_json_error,
     stack: reovim_codec_stack,
     path: reovim_codec_path,
-    echo_error: &raw mut did_echo_string_emsg,
 };
 
 pub static reovim_codec_host: CodecHost = 0;

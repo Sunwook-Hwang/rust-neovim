@@ -39,11 +39,24 @@ macro_rules! entry {
     };
 }
 
-/// `bool *eval_lavars_used = NULL;`
-pub static mut eval_lavars_used: *mut bool = core::ptr::null_mut();
+thread_local! {
+    /// `bool *eval_lavars_used = NULL;`
+    static EVAL_LAVARS_USED: core::cell::UnsafeCell<*mut bool> =
+        const { core::cell::UnsafeCell::new(core::ptr::null_mut()) };
+    /// `int reovim_callback_depth = 0;` (named by `reovim_evaluator_host`).
+    static REOVIM_CALLBACK_DEPTH: core::cell::UnsafeCell<i32> =
+        const { core::cell::UnsafeCell::new(0) };
+}
 
-/// `int reovim_callback_depth = 0;` (named by `reovim_evaluator_host`).
-pub static mut reovim_callback_depth: i32 = 0;
+#[inline]
+pub fn eval_lavars_used_ptr() -> *mut *mut bool {
+    EVAL_LAVARS_USED.with(core::cell::UnsafeCell::get)
+}
+
+#[inline]
+pub fn reovim_callback_depth_ptr() -> *mut i32 {
+    REOVIM_CALLBACK_DEPTH.with(core::cell::UnsafeCell::get)
+}
 
 /// `void eval_clear(void)` (`#ifdef EXITFREE`).
 ///

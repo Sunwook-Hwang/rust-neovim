@@ -11,18 +11,18 @@ const STDIN_TTY: *const bool = (&raw const stdin_isatty).cast();
 const STDOUT_TTY: *const bool = (&raw const stdout_isatty).cast();
 const WINDOW: *const *mut c_void = (&raw const curwin).cast();
 const SHELL_ERROR: i32 = 6;
-const WSL_CACHE: *mut i32 = &raw mut reovim_feature_wsl_cache;
 unsafe fn equal(p: *const u8, name: &core::ffi::CStr) -> bool {
     unsafe { features_funcs_retired::reovim_feature_compare(p, name.as_ptr().cast()) == 0 }
 }
 /// # Safety
 /// The cache and Lua service are live native main-thread state.
 pub unsafe extern "C" fn reovim_has_wsl() -> bool {
+    let cache = features_funcs_retired::wsl_cache_ptr();
     unsafe {
-        if *WSL_CACHE == -1 {
-            *WSL_CACHE = i32::from(features_funcs_retired::reovim_feature_wsl_probe());
+        if *cache == -1 {
+            *cache = i32::from(features_funcs_retired::reovim_feature_wsl_probe());
         }
-        *WSL_CACHE == 1
+        *cache == 1
     }
 }
 /// # Safety

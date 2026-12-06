@@ -60,20 +60,54 @@ const DOCMD_FUNC_FLAGS: i32 = 7;
 const UI_CMDLINE: i32 = 0;
 const VV_TESTING: i32 = 76;
 
-static mut func_hashtab: HashTable = HashTable {
-    mask: 0,
-    used: 0,
-    filled: 0,
-    changed: 0,
-    locked: 0,
-    array: ptr::null_mut(),
-    smallarray: [const {
-        HashItem {
-            hash: 0,
-            key: ptr::null_mut(),
-        }
-    }; 16],
-};
+thread_local! {
+    static FUNC_HASHTAB: core::cell::UnsafeCell<HashTable> = const {
+        core::cell::UnsafeCell::new(HashTable {
+            mask: 0,
+            used: 0,
+            filled: 0,
+            changed: 0,
+            locked: 0,
+            array: ptr::null_mut(),
+            smallarray: [const {
+                HashItem {
+                    hash: 0,
+                    key: ptr::null_mut(),
+                }
+            }; 16],
+        })
+    };
+    static PREVIOUS_FUNCCAL: core::cell::UnsafeCell<*mut Call> =
+        const { core::cell::UnsafeCell::new(ptr::null_mut()) };
+    static LAMBDA_NAME: core::cell::UnsafeCell<[u8; 73]> =
+        const { core::cell::UnsafeCell::new([0; 73]) };
+    static REOVIM_FUNCCAL_MADE_COPY: core::cell::UnsafeCell<i32> =
+        const { core::cell::UnsafeCell::new(0) };
+    static REOVIM_LAMBDA_COUNTER: core::cell::UnsafeCell<i32> =
+        const { core::cell::UnsafeCell::new(0) };
+    static REOVIM_USERFUNC_DEPTH: core::cell::UnsafeCell<i32> =
+        const { core::cell::UnsafeCell::new(0) };
+    static REOVIM_USERFUNC_NUMBER: core::cell::UnsafeCell<i32> =
+        const { core::cell::UnsafeCell::new(0) };
+    static REOVIM_USER_COMPLETION: core::cell::UnsafeCell<CompletionCursor> = const {
+        core::cell::UnsafeCell::new(CompletionCursor {
+            done: 0,
+            changed: 0,
+            item: ptr::null_mut(),
+        })
+    };
+    static USER_RUNTIME_TLS: core::cell::UnsafeCell<UserRuntime> = const {
+        core::cell::UnsafeCell::new(UserRuntime {
+            depth: ptr::null_mut(),
+            max_depth: (&raw const globals_retired::p_mfd).cast(),
+            nesting: (&raw mut globals_retired::ex_nesting_level).cast(),
+            redraw_disabled: (&raw mut globals_retired::RedrawingDisabled).cast(),
+            try_level: (&raw const globals_retired::trylevel).cast(),
+            no_wait: (&raw mut globals_retired::no_wait_return).cast(),
+        })
+    };
+}
+
 static mut funcargs: GArray = GArray {
     len: 0,
     maxlen: 0,
@@ -82,18 +116,7 @@ static mut funcargs: GArray = GArray {
     data: ptr::null_mut(),
 };
 static mut current_funccal: *mut Call = ptr::null_mut();
-static mut previous_funccal: *mut Call = ptr::null_mut();
 static mut funccal_stack: *mut SavedCall = ptr::null_mut();
-static mut lambda_name: [u8; 73] = [0; 73];
-static mut reovim_funccal_made_copy: i32 = 0;
-static mut reovim_lambda_counter: i32 = 0;
-static mut reovim_userfunc_depth: i32 = 0;
-static mut reovim_userfunc_number: i32 = 0;
-static mut reovim_user_completion: CompletionCursor = CompletionCursor {
-    done: 0,
-    changed: 0,
-    item: ptr::null_mut(),
-};
 
 pub(crate) unsafe extern "C" fn reovim_user_testing() -> bool {
     unsafe { super::super::vars::retired::entry_get_vim_var_nr(VV_TESTING) != 0 }
@@ -329,15 +352,6 @@ pub static reovim_user_host: RetiredUserTable = RetiredUserTable {
     arguments: &raw mut funcargs,
 };
 
-static reovim_user_runtime: UserRuntime = UserRuntime {
-    depth: &raw mut reovim_userfunc_depth,
-    max_depth: (&raw const globals_retired::p_mfd).cast(),
-    nesting: (&raw mut globals_retired::ex_nesting_level).cast(),
-    redraw_disabled: (&raw mut globals_retired::RedrawingDisabled).cast(),
-    try_level: (&raw const globals_retired::trylevel).cast(),
-    no_wait: (&raw mut globals_retired::no_wait_return).cast(),
-};
-
 static reovim_user_definition_host: DefinitionHost = DefinitionHost(0);
 
 impl DefinitionHost {
@@ -351,7 +365,7 @@ impl DefinitionHost {
     }
     #[inline(always)]
     pub(super) fn number(&self) -> *mut i32 {
-        &raw mut reovim_userfunc_number
+        REOVIM_USERFUNC_NUMBER.with(core::cell::UnsafeCell::get)
     }
 }
 
@@ -369,7 +383,7 @@ impl UserFunctionHost {
     }
     #[inline(always)]
     pub(super) fn table(&self) -> *mut HashTable {
-        &raw mut func_hashtab
+        FUNC_HASHTAB.with(core::cell::UnsafeCell::get)
     }
     #[inline(always)]
     pub(super) fn current(&self) -> *mut *mut Call {
@@ -377,7 +391,7 @@ impl UserFunctionHost {
     }
     #[inline(always)]
     pub(super) fn previous(&self) -> *mut *mut Call {
-        &raw mut previous_funccal
+        PREVIOUS_FUNCCAL.with(core::cell::UnsafeCell::get)
     }
     #[inline(always)]
     pub(super) fn stack(&self) -> *mut *mut SavedCall {
@@ -385,7 +399,7 @@ impl UserFunctionHost {
     }
     #[inline(always)]
     pub(super) fn made_copy(&self) -> *mut i32 {
-        &raw mut reovim_funccal_made_copy
+        REOVIM_FUNCCAL_MADE_COPY.with(core::cell::UnsafeCell::get)
     }
     #[inline(always)]
     pub(super) fn want_gc(&self) -> *mut bool {
@@ -413,11 +427,11 @@ impl UserFunctionHost {
     }
     #[inline(always)]
     pub(super) fn lambda_counter(&self) -> *mut i32 {
-        &raw mut reovim_lambda_counter
+        REOVIM_LAMBDA_COUNTER.with(core::cell::UnsafeCell::get)
     }
     #[inline(always)]
     pub(super) fn lambda_buffer(&self) -> *mut u8 {
-        (&raw mut lambda_name).cast()
+        LAMBDA_NAME.with(core::cell::UnsafeCell::get).cast()
     }
     #[inline(always)]
     pub(super) fn script_context(&self) -> *const parser::ScriptContext {
@@ -481,7 +495,7 @@ impl UserFunctionHost {
     }
     #[inline(always)]
     pub(super) fn local_usage(&self) -> *mut *mut bool {
-        &raw mut super::super::retired::eval_lavars_used
+        super::super::retired::eval_lavars_used_ptr()
     }
     #[inline(always)]
     pub(super) fn text(&self) -> *const crate::value::expression::text::TextHost {
@@ -489,7 +503,16 @@ impl UserFunctionHost {
     }
     #[inline(always)]
     pub(super) fn runtime(&self) -> *const UserRuntime {
-        &raw const reovim_user_runtime
+        USER_RUNTIME_TLS.with(|cell| {
+            let rt = cell.get();
+            // SAFETY: wire `depth` lazily to the current thread's `REOVIM_USERFUNC_DEPTH`.
+            unsafe {
+                if (*rt).depth.is_null() {
+                    (*rt).depth = REOVIM_USERFUNC_DEPTH.with(core::cell::UnsafeCell::get);
+                }
+            }
+            rt.cast_const()
+        })
     }
     #[inline(always)]
     pub(super) fn definition(&self) -> *const DefinitionHost {
@@ -497,7 +520,7 @@ impl UserFunctionHost {
     }
     #[inline(always)]
     pub(super) fn completion(&self) -> *mut CompletionCursor {
-        &raw mut reovim_user_completion
+        REOVIM_USER_COMPLETION.with(core::cell::UnsafeCell::get)
     }
     #[inline(always)]
     pub(super) fn lvalue(&self) -> *const lvalue::LValueHost {

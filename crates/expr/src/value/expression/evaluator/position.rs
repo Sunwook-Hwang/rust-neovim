@@ -34,7 +34,7 @@ pub unsafe extern "C" fn reovim_var2fpos(
     unsafe {
         let ev = crate::host_tables::evaluator();
         let v = &crate::value::typval_retired::reovim_value_host;
-        let pos = (&raw mut hosts::reovim_position_result).cast::<Position>();
+        let pos = hosts::position_result_ptr().cast::<Position>();
         let buffer = *window.add(OFFSETS[0]).cast::<*mut u8>();
         if (*tv).kind == LIST {
             let list = (*tv).data.list;

@@ -67,8 +67,22 @@ pub(super) const ERANGE_VAL: i32 = 34;
 pub(super) const ERANGE_VAL: i32 = 34;
 
 pub(super) use crate::value::abi_types::G_CHARTAB;
-pub(super) static mut CHARTAB_INITIALIZED: bool = false;
-pub(super) static mut TRANSCHAR_CHARBUF: [u8; 11] = [0; 11];
+thread_local! {
+    static CHARTAB_INITIALIZED: core::cell::UnsafeCell<bool> =
+        const { core::cell::UnsafeCell::new(false) };
+    static TRANSCHAR_CHARBUF: core::cell::UnsafeCell<[u8; 11]> =
+        const { core::cell::UnsafeCell::new([0; 11]) };
+}
+
+#[inline]
+pub(super) fn chartab_initialized_ptr() -> *mut bool {
+    CHARTAB_INITIALIZED.with(core::cell::UnsafeCell::get)
+}
+
+#[inline]
+pub(super) fn transchar_charbuf_ptr() -> *mut u8 {
+    TRANSCHAR_CHARBUF.with(core::cell::UnsafeCell::get).cast()
+}
 
 #[repr(transparent)]
 pub(super) struct TypeNamePtr(*const u8);
@@ -295,9 +309,9 @@ entry!(internal "transchar", entry_transchar, (c: i32) -> *mut u8, {
     let decoded = if c < 0 { (c.wrapping_neg() >> 8) & 0xff } else { c };
     crate::text::reovim_text_translate(
         c,
-        (&raw mut TRANSCHAR_CHARBUF).cast(),
+        transchar_charbuf_ptr(),
         (&raw const G_CHARTAB).cast(),
-        CHARTAB_INITIALIZED,
+        *chartab_initialized_ptr(),
         !(*curbuf()).is_null() && decoded == CAR && get_fileformat((*curbuf()).cast()) == EOL_MAC,
         ((*dy_flags()) & K_OPT_DY_FLAG_UHEX) != 0,
     )
@@ -306,9 +320,9 @@ entry!("transchar_buf", entry_transchar_buf, (buf: *const c_void, c: i32) -> *mu
     let decoded = if c < 0 { (c.wrapping_neg() >> 8) & 0xff } else { c };
     crate::text::reovim_text_translate(
         c,
-        (&raw mut TRANSCHAR_CHARBUF).cast(),
+        transchar_charbuf_ptr(),
         (&raw const G_CHARTAB).cast(),
-        CHARTAB_INITIALIZED,
+        *chartab_initialized_ptr(),
         !buf.is_null() && decoded == CAR && get_fileformat(buf) == EOL_MAC,
         ((*dy_flags()) & K_OPT_DY_FLAG_UHEX) != 0,
     )

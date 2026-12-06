@@ -1058,8 +1058,8 @@ impl<const FORMAT: i32> Walker<'_, FORMAT> {
                 21 => self.write(b": "),
                 22 => self.write(b"}"),
                 23 => {
-                    if format != 1 && !retired::did_echo_string_emsg {
-                        retired::did_echo_string_emsg = true;
+                    if format != 1 && !retired::did_echo_string_emsg_get() {
+                        retired::did_echo_string_emsg_set(true);
                         self.error(c"E724: unable to correctly dump variable with self-referencing container");
                     }
                     if format != 2 {

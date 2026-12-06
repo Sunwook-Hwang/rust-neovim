@@ -4,8 +4,6 @@ use self::input_builtins_funcs_retired::*;
 use super::*;
 use crate::value::abi_types::SavedTypeahead;
 const OPTIONS: *const crate::options::OptionHost = (&raw const reovim_option_host).cast();
-const SAVED: *mut GArray = &raw mut ga_userinput;
-const SECRET: *mut bool = &raw mut inputsecret_flag;
 const STARS: *mut i32 = (&raw mut cmdline_star).cast();
 const VERBOSE: *const i64 = (&raw const p_verbose).cast();
 const ROW: *mut i32 = (&raw mut msg_row).cast();
@@ -31,10 +29,10 @@ unsafe fn string(tv: *const Value, buf: *mut u8) -> *const u8 {
         if p.is_null() { values().empty() } else { p }
     }
 }
-input_builtin!(f_input,reovim_f_input,(h,args:*mut Value,ret:*mut Value)->(),{unsafe{crate::completion::reovim_get_user_input(args,ret,false,*SECRET,OPTIONS)}});
-input_builtin!(f_inputdialog,reovim_f_inputdialog,(h,args:*mut Value,ret:*mut Value)->(),{unsafe{crate::completion::reovim_get_user_input(args,ret,true,*SECRET,OPTIONS)}});
+input_builtin!(f_input,reovim_f_input,(h,args:*mut Value,ret:*mut Value)->(),{unsafe{crate::completion::reovim_get_user_input(args,ret,false,inputsecret_get(),OPTIONS)}});
+input_builtin!(f_inputdialog,reovim_f_inputdialog,(h,args:*mut Value,ret:*mut Value)->(),{unsafe{crate::completion::reovim_get_user_input(args,ret,true,inputsecret_get(),OPTIONS)}});
 input_builtin!(f_inputsecret,reovim_f_inputsecret,(h,args:*mut Value,ret:*mut Value)->(),{
- unsafe{*STARS+=1;*SECRET=true;f_input(args,ret);*STARS-=1;*SECRET=false;}
+ unsafe{*STARS+=1;inputsecret_set(true);f_input(args,ret);*STARS-=1;inputsecret_set(false);}
 });
 input_builtin!(f_inputlist,reovim_f_inputlist,(h,args:*mut Value,ret:*mut Value)->(),{
  unsafe{let _v=values();if (*args).kind!=LIST{(crate::value::typval_retired::reovim_value_string_error)(c"E686: Argument of %s must be a List".as_ptr().cast(),c"inputlist()".as_ptr().cast());return;}
@@ -43,12 +41,12 @@ input_builtin!(f_inputlist,reovim_f_inputlist,(h,args:*mut Value,ret:*mut Value)
  }
 });
 input_builtin!(f_inputsave,reovim_f_inputsave,(h,args:*mut Value,ret:*mut Value)->(),{
- // SAFETY: Saves typeahead buffer into SAVED array via L5 input downcall.
- unsafe{let _=(args,ret);let p=garray::reovim_ga_append_via_ptr(values().array(),SAVED,core::mem::size_of::<SavedTypeahead>()).cast::<SavedTypeahead>();crate::upcalls_l5_input::reovim_upcall_l5i_buf_save_typeahead(p.cast());}
+ // SAFETY: Saves typeahead buffer into ga_userinput array via L5 input downcall.
+ unsafe{let _=(args,ret);let saved=ga_userinput_ptr();let p=garray::reovim_ga_append_via_ptr(values().array(),saved,core::mem::size_of::<SavedTypeahead>()).cast::<SavedTypeahead>();crate::upcalls_l5_input::reovim_upcall_l5i_buf_save_typeahead(p.cast());}
 });
 input_builtin!(f_inputrestore,reovim_f_inputrestore,(h,args:*mut Value,ret:*mut Value)->(),{
- // SAFETY: Restores typeahead buffer from SAVED array via L5 input downcall.
- unsafe{let _=args;if (*SAVED).len!=0{(*SAVED).len-=1;crate::upcalls_l5_input::reovim_upcall_l5i_buf_restore_typeahead((*SAVED).data.cast::<SavedTypeahead>().offset((*SAVED).len as isize).cast());}else if *VERBOSE>1{funcs_retired::native::verb_msg(crate::value::typval_retired::reovim_value_translate(c"called inputrestore() more often than inputsave()".as_ptr().cast()));(*ret).data.number=1;}}
+ // SAFETY: Restores typeahead buffer from ga_userinput array via L5 input downcall.
+ unsafe{let _=args;let saved=ga_userinput_ptr();if (*saved).len!=0{(*saved).len-=1;crate::upcalls_l5_input::reovim_upcall_l5i_buf_restore_typeahead((*saved).data.cast::<SavedTypeahead>().offset((*saved).len as isize).cast());}else if *VERBOSE>1{funcs_retired::native::verb_msg(crate::value::typval_retired::reovim_value_translate(c"called inputrestore() more often than inputsave()".as_ptr().cast()));(*ret).data.number=1;}}
 });
 input_builtin!(f_feedkeys,reovim_f_feedkeys,(h,args:*mut Value,ret:*mut Value)->(),{
  unsafe{let _=ret;if vars::retired::reovim_evaluator_host.secure(){return;}let mut keybuf=[0u8;65];let mut flagbuf=[0u8;65];let keys=string(args,keybuf.as_mut_ptr());let flags=if (*args.add(1)).kind!=UNKNOWN{string(args.add(1),flagbuf.as_mut_ptr())}else{ptr::null()};funcs_retired::native::reovim_api_indirect_reovim_evaluator_input_feed(keys,flags);}

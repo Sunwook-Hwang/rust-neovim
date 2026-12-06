@@ -170,7 +170,7 @@ pub(crate) unsafe fn reovim_debug_command(command: *mut ExCommand) {
 /// Ex address fields match Native exarg_T.
 pub(crate) unsafe fn reovim_debug_greedy(command: *const ExCommand) {
     unsafe {
-        retired::debug_greedy = (*command).address_count == 0 || (*command).lastline != 0;
+        retired::debug_greedy_set((*command).address_count == 0 || (*command).lastline != 0);
     }
 }
 
@@ -178,11 +178,11 @@ pub(crate) unsafe fn reovim_debug_greedy(command: *const ExCommand) {
 /// The breakpoint array contains live Native entries.
 pub(crate) unsafe fn reovim_debug_update_expression() {
     unsafe {
-        retired::has_expr_breakpoint = false;
+        retired::has_expr_breakpoint_set(false);
         let breakpoints = &raw const retired::dbg_breakp;
         for index in 0..(*breakpoints).len {
             if (*(*breakpoints).data.cast::<Entry>().add(index as usize)).kind == 3 {
-                retired::has_expr_breakpoint = true;
+                retired::has_expr_breakpoint_set(true);
                 break;
             }
         }
@@ -204,24 +204,22 @@ pub(crate) unsafe fn reovim_debug_eval(entry: *const Entry) -> *mut Value {
 /// # Safety
 /// Breakpoint name remains borrowed until the Native command consumes it.
 pub(crate) unsafe fn reovim_debug_breakpoint(name: *mut u8, line: i32) {
-    unsafe {
-        retired::debug_breakpoint_name = name;
-        retired::debug_breakpoint_lnum = line;
-    }
+    retired::debug_breakpoint_name_set(name);
+    retired::debug_breakpoint_lnum_set(line);
 }
 
 /// # Safety
 /// Ex command fields and breakpoint state match Native storage, including reentrant debug entry.
 pub(crate) unsafe fn reovim_debug_check_breakpoint(command: *mut ExCommand) {
     unsafe {
-        retired::debug_skipped = false;
-        let name = retired::debug_breakpoint_name;
+        retired::debug_skipped_set(false);
+        let name = retired::debug_breakpoint_name_get();
         if !name.is_null() {
             if (*command).skip == 0 {
                 let snr = *name == SNR[0] && *name.add(1) == SNR[1] && *name.add(2) == SNR[2];
                 retired::reovim_debugger_native_message(
                     6,
-                    retired::debug_breakpoint_lnum,
+                    retired::debug_breakpoint_lnum_get(),
                     if snr {
                         c"<SNR>".as_ptr().cast()
                     } else {
@@ -229,19 +227,19 @@ pub(crate) unsafe fn reovim_debug_check_breakpoint(command: *mut ExCommand) {
                     },
                     name.add(if snr { 3 } else { 0 }),
                 );
-                retired::debug_breakpoint_name = ptr::null_mut();
+                retired::debug_breakpoint_name_set(ptr::null_mut());
                 reovim_debug_loop((*command).command);
             } else {
-                retired::debug_skipped = true;
-                retired::debug_skipped_name = name;
-                retired::debug_breakpoint_name = ptr::null_mut();
+                retired::debug_skipped_set(true);
+                retired::debug_skipped_name_set(name);
+                retired::debug_breakpoint_name_set(ptr::null_mut());
             }
         } else if (*retired::ex_nesting_level()) <= (*retired::debug_break_level()) {
             if (*command).skip == 0 {
                 reovim_debug_loop((*command).command);
             } else {
-                retired::debug_skipped = true;
-                retired::debug_skipped_name = ptr::null_mut();
+                retired::debug_skipped_set(true);
+                retired::debug_skipped_name_set(ptr::null_mut());
             }
         }
     }
@@ -251,12 +249,12 @@ pub(crate) unsafe fn reovim_debug_check_breakpoint(command: *mut ExCommand) {
 /// The caller supplies a skipped Native command; interrupt state is restored in original order.
 pub(crate) unsafe fn reovim_debug_check_skipped(command: *mut ExCommand) -> bool {
     unsafe {
-        if !retired::debug_skipped {
+        if !retired::debug_skipped_get() {
             return false;
         }
         let interrupted = *retired::got_int();
         (*retired::got_int()) = false;
-        retired::debug_breakpoint_name = retired::debug_skipped_name;
+        retired::debug_breakpoint_name_set(retired::debug_skipped_name_get());
         (*command).skip = 0;
         reovim_debug_check_breakpoint(command);
         (*command).skip = 1;
@@ -298,7 +296,7 @@ pub(crate) unsafe fn reovim_debug_find(
             let entry = (*array).data.cast::<Entry>().add(index as usize);
             if ((*entry).kind == 2) == file
                 && (*entry).kind != 3
-                && (array == &raw mut retired::prof_ga
+                && (array == retired::prof_ga_ptr()
                     || ((*entry).line > after && (line == 0 || (*entry).line < line)))
             {
                 let interrupted = *retired::got_int();
@@ -315,9 +313,9 @@ pub(crate) unsafe fn reovim_debug_find(
                 let current = reovim_debug_eval(entry);
                 if !current.is_null() {
                     if (*entry).value.is_null() {
-                        replace_value_text(&raw mut retired::debug_oldval, ptr::null_mut());
+                        replace_value_text(retired::debug_oldval_ptr(), ptr::null_mut());
                         (*entry).value = current;
-                        replace_value_text(&raw mut retired::debug_newval, (*entry).value);
+                        replace_value_text(retired::debug_newval_ptr(), (*entry).value);
                         changed = true;
                     } else {
                         if reovim_typval_compare(evaluator(), current, (*entry).value, 9, false)
@@ -325,18 +323,18 @@ pub(crate) unsafe fn reovim_debug_find(
                             && (*current).data.number == 0
                         {
                             changed = true;
-                            replace_value_text(&raw mut retired::debug_oldval, (*entry).value);
+                            replace_value_text(retired::debug_oldval_ptr(), (*entry).value);
                             // Comparison consumes current's payload; evaluate again for the saved value.
                             let replacement = reovim_debug_eval(entry);
-                            replace_value_text(&raw mut retired::debug_newval, replacement);
+                            replace_value_text(retired::debug_newval_ptr(), replacement);
                             crate::value::reovim_tv_free(values(), (*entry).value);
                             (*entry).value = replacement;
                         }
                         crate::value::reovim_tv_free(values(), current);
                     }
                 } else if !(*entry).value.is_null() {
-                    replace_value_text(&raw mut retired::debug_oldval, (*entry).value);
-                    replace_value_text(&raw mut retired::debug_newval, ptr::null_mut());
+                    replace_value_text(retired::debug_oldval_ptr(), (*entry).value);
+                    replace_value_text(retired::debug_newval_ptr(), ptr::null_mut());
                     crate::value::reovim_tv_free(values(), (*entry).value);
                     (*entry).value = ptr::null_mut();
                     changed = true;
@@ -380,7 +378,7 @@ pub(crate) unsafe fn reovim_debug_has_profiling(
     filename: *mut u8,
     force: *mut bool,
 ) -> bool {
-    unsafe { reovim_debug_find(file, filename, 0, &raw mut retired::prof_ga, force) != 0 }
+    unsafe { reovim_debug_find(file, filename, 0, retired::prof_ga_ptr(), force) != 0 }
 }
 
 unsafe fn duplicate(text: *const u8) -> *mut u8 {
@@ -427,14 +425,14 @@ pub(crate) unsafe fn reovim_debug_parse(arg: *mut u8, array: *mut GArray) -> i32
             (*entry).kind = 1;
         } else if begins(text, b"file") {
             (*entry).kind = 2;
-        } else if array != &raw mut retired::prof_ga && begins(text, b"here") {
+        } else if array != retired::prof_ga_ptr() && begins(text, b"here") {
             if retired::reovim_debugger_native_file_name().is_null() {
                 retired::reovim_debugger_native_message(8, 0, ptr::null(), ptr::null());
                 return 0;
             }
             (*entry).kind = 2;
             here = true;
-        } else if array != &raw mut retired::prof_ga && begins(text, b"expr") {
+        } else if array != retired::prof_ga_ptr() && begins(text, b"expr") {
             (*entry).kind = 3;
         } else {
             retired::reovim_debugger_native_message(7, 0, text, ptr::null());
@@ -443,7 +441,7 @@ pub(crate) unsafe fn reovim_debug_parse(arg: *mut u8, array: *mut GArray) -> i32
         text = crate::text::reovim_text_skipwhite(text.add(4));
         if here {
             (*entry).line = retired::reovim_debugger_native_cursor_line();
-        } else if array != &raw mut retired::prof_ga && (*text).is_ascii_digit() {
+        } else if array != retired::prof_ga_ptr() && (*text).is_ascii_digit() {
             (*entry).line =
                 super::super::text::reovim_getdigits_int32(text_host(), &mut text, true, 0);
             text = crate::text::reovim_text_skipwhite(text);
@@ -494,7 +492,7 @@ pub(crate) unsafe fn reovim_debug_parse(arg: *mut u8, array: *mut GArray) -> i32
 pub(crate) unsafe fn reovim_debug_add(command: *mut ExCommand) {
     unsafe {
         let array = if (*command).index == CMD_PROFILE {
-            &raw mut retired::prof_ga
+            retired::prof_ga_ptr()
         } else {
             &raw mut retired::dbg_breakp
         };
@@ -516,19 +514,17 @@ pub(crate) unsafe fn reovim_debug_add(command: *mut ExCommand) {
                     (*entry).line = 1;
                 }
                 if (*command).index != CMD_PROFILE {
-                    retired::last_breakp = retired::last_breakp.wrapping_add(1);
-                    (*entry).number = retired::last_breakp;
+                    (*entry).number = retired::next_breakp();
                     (*retired::debug_tick()) = (*retired::debug_tick()).wrapping_add(1);
                 }
                 (*array).len = (*array).len.wrapping_add(1);
             }
         } else {
             (*array).len = (*array).len.wrapping_add(1);
-            retired::last_breakp = retired::last_breakp.wrapping_add(1);
-            (*entry).number = retired::last_breakp;
+            (*entry).number = retired::next_breakp();
             (*retired::debug_tick()) = (*retired::debug_tick()).wrapping_add(1);
             if array == &raw mut retired::dbg_breakp {
-                retired::has_expr_breakpoint = true;
+                retired::has_expr_breakpoint_set(true);
             }
         }
     }
@@ -539,7 +535,7 @@ pub(crate) unsafe fn reovim_debug_add(command: *mut ExCommand) {
 pub(crate) unsafe fn reovim_debug_delete(command: *mut ExCommand) {
     unsafe {
         let array = if (*command).index == CMD_PROFDEL {
-            &raw mut retired::prof_ga
+            retired::prof_ga_ptr()
         } else {
             &raw mut retired::dbg_breakp
         };
@@ -684,15 +680,17 @@ pub(crate) unsafe fn reovim_debug_loop(command: *mut u8) {
         if !(*retired::debug_did_msg()) {
             retired::reovim_debugger_native_message(13, 0, ptr::null(), ptr::null());
         }
-        if !retired::debug_oldval.is_null() {
-            retired::reovim_debugger_native_message(14, 0, retired::debug_oldval, ptr::null());
-            crate::allocation::xfree(retired::debug_oldval.cast());
-            retired::debug_oldval = ptr::null_mut();
+        let oldval = retired::debug_oldval_ptr();
+        if !(*oldval).is_null() {
+            retired::reovim_debugger_native_message(14, 0, *oldval, ptr::null());
+            crate::allocation::xfree((*oldval).cast());
+            *oldval = ptr::null_mut();
         }
-        if !retired::debug_newval.is_null() {
-            retired::reovim_debugger_native_message(15, 0, retired::debug_newval, ptr::null());
-            crate::allocation::xfree(retired::debug_newval.cast());
-            retired::debug_newval = ptr::null_mut();
+        let newval = retired::debug_newval_ptr();
+        if !(*newval).is_null() {
+            retired::reovim_debugger_native_message(15, 0, *newval, ptr::null());
+            crate::allocation::xfree((*newval).cast());
+            *newval = ptr::null_mut();
         }
         let name = retired::reovim_debugger_native_stack_name();
         if !name.is_null() {
@@ -705,7 +703,7 @@ pub(crate) unsafe fn reovim_debug_loop(command: *mut u8) {
             (*retired::need_wait_return()) = false;
             let busy = *retired::ex_normal_busy();
             (*retired::ex_normal_busy()) = 0;
-            if !retired::debug_greedy {
+            if !retired::debug_greedy_get() {
                 crate::upcalls_l5_input::reovim_upcall_l5i_buf_save_typeahead(
                     typeahead.as_mut_ptr().cast(),
                 );
@@ -745,7 +743,7 @@ pub(crate) unsafe fn reovim_debug_loop(command: *mut u8) {
                         b'd' => (10, b"own"),
                         _ => (0, b""),
                     };
-                    retired::reovim_debug_last_command = cmd;
+                    retired::debug_last_command_set(cmd);
                     if cmd != 0 {
                         p = p.add(1);
                         let mut index = 0;
@@ -754,12 +752,13 @@ pub(crate) unsafe fn reovim_debug_loop(command: *mut u8) {
                             index += 1;
                         }
                         if (*p).is_ascii_alphabetic() && cmd != 8 {
-                            retired::reovim_debug_last_command = 0;
+                            retired::debug_last_command_set(0);
                         }
                     }
                 }
-                if retired::reovim_debug_last_command != 0 {
-                    match retired::reovim_debug_last_command {
+                let last_cmd = retired::debug_last_command_get();
+                if last_cmd != 0 {
+                    match last_cmd {
                         1 => (*retired::debug_break_level()) = -1,
                         2 => (*retired::debug_break_level()) = *retired::ex_nesting_level(),
                         3 => (*retired::debug_break_level()) = 9999,
@@ -774,7 +773,7 @@ pub(crate) unsafe fn reovim_debug_loop(command: *mut u8) {
                         6 => {
                             (*retired::got_int()) = true;
                             (*retired::debug_break_level()) = 9999;
-                            retired::reovim_debug_last_command = 3;
+                            retired::debug_last_command_set(3);
                         }
                         7 => {
                             reovim_debug_show_backtrace(command);

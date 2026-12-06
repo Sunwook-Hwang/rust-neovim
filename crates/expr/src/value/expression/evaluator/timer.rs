@@ -62,7 +62,7 @@ timer!(timer_close_cb,reovim_timer_closed,(watcher:*mut c_void,data:*mut c_void)
 });
 timer!(timer_start,reovim_timer_start,(timeout:i64,repeat:i32,callback:*const Callback)->u64,{
  unsafe{
-  let t=crate::allocation::xmalloc(TIMER_SIZE).cast::<u8>();*field::<i32>(t,REFS)=1;*field::<bool>(t,STOPPED)=false;*field::<bool>(t,PAUSED)=false;*field::<i32>(t,ERRORS)=0;*field::<i32>(t,REPEAT)=repeat;*field::<i64>(t,TIMEOUT)=timeout;*field::<i32>(t,ID)=hosts::last_timer_id as i32;hosts::last_timer_id=hosts::last_timer_id.wrapping_add(1);*field::<Callback>(t,CALLBACK)= *callback;
+  let t=crate::allocation::xmalloc(TIMER_SIZE).cast::<u8>();*field::<i32>(t,REFS)=1;*field::<bool>(t,STOPPED)=false;*field::<bool>(t,PAUSED)=false;*field::<i32>(t,ERRORS)=0;*field::<i32>(t,REPEAT)=repeat;*field::<i64>(t,TIMEOUT)=timeout;*field::<i32>(t,ID)=hosts::next_timer_id();*field::<Callback>(t,CALLBACK)= *callback;
   let w=field::<u8>(t,WATCHER);hosts::reovim_timer_initialize(w.cast(),t.cast());*w.add(WATCHER_OFFSETS[0]).cast::<*mut c_void>()=hosts::reovim_timer_new_queue();*w.add(WATCHER_OFFSETS[1]).cast::<bool>()=true;crate::event::watchers::entry_time_watcher_start(w.cast(),hosts::reovim_timer_due_cb,timeout as u64,timeout as u64);
   let key=*field::<i32>(t,ID) as u64;let slot=crate::maps::reovim_map_put_ref(timer_map(),ptr::addr_of!(key).cast(),8,1,core::mem::size_of::<*mut u8>(),ptr::addr_of!(t).cast(),ptr::null_mut(),ptr::null_mut(),values().array());*slot.cast::<*mut u8>()=t;key
  }

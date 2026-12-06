@@ -24,11 +24,11 @@ impl TextHost {
     }
     #[inline(always)]
     pub fn initialized(&self) -> *mut bool {
-        &raw mut retired::CHARTAB_INITIALIZED
+        retired::chartab_initialized_ptr()
     }
     #[inline(always)]
     pub fn translate_buf(&self) -> *mut u8 {
-        (&raw mut retired::TRANSCHAR_CHARBUF).cast()
+        retired::transchar_charbuf_ptr()
     }
 }
 struct TextFrame<'a> {
@@ -476,9 +476,9 @@ text!(f_str2nr, (e, args: *mut Value, ret: *mut Value) -> (), {
         (*ret).data.number = if negative { n.wrapping_neg() } else { n };
     }
 });
-// The caller has already checked NUL; only codepoint bytes, never composing marks.
+/// Pure Safe Rust UTF-8 codepoint byte-length scanner (only codepoint bytes, never composing marks).
 #[inline]
-unsafe fn scanned_codepoint_length(p: *const u8) -> usize {
+pub fn scanned_codepoint_length_bytes(bytes: &[u8]) -> usize {
     const LENGTH: [u8; 256] = {
         let mut table = [1; 256];
         let mut byte = 0xc0usize;
@@ -494,34 +494,26 @@ unsafe fn scanned_codepoint_length(p: *const u8) -> usize {
         }
         table
     };
-    unsafe {
-        let len = LENGTH[*p as usize] as usize;
-        if len == 1 {
-            return 1;
-        }
-        if *p.add(1) & 0xc0 != 0x80 {
-            return 1;
-        }
-        if len >= 3 {
-            if *p.add(2) & 0xc0 != 0x80 {
-                return 1;
-            }
-            if len >= 4 {
-                if *p.add(3) & 0xc0 != 0x80 {
-                    return 1;
-                }
-                if len >= 5 {
-                    if *p.add(4) & 0xc0 != 0x80 {
-                        return 1;
-                    }
-                    if len == 6 && *p.add(5) & 0xc0 != 0x80 {
-                        return 1;
-                    }
-                }
-            }
-        }
-        len
+    let Some(&lead) = bytes.first() else {
+        return 1;
+    };
+    let len = LENGTH[lead as usize] as usize;
+    if len == 1 || bytes.len() < len {
+        return 1;
     }
+    if bytes[1..len].iter().all(|&b| b & 0xc0 == 0x80) {
+        len
+    } else {
+        1
+    }
+}
+
+// The caller has already checked NUL; only codepoint bytes, never composing marks.
+#[inline]
+unsafe fn scanned_codepoint_length(p: *const u8) -> usize {
+    // SAFETY: `p` points to a non-NUL byte in a NUL-terminated string.
+    let bytes = unsafe { core::ffi::CStr::from_ptr(p.cast()).to_bytes() };
+    scanned_codepoint_length_bytes(bytes)
 }
 text!(f_strgetchar, (e, args: *mut Value, ret: *mut Value) -> (), {
     unsafe {
@@ -1712,6 +1704,49 @@ text!(vim_isfilec_or_wc, (e, c: i32) -> bool, {
         crate::text::reovim_text_chartab(c, e.chartab(), 64, true) || c == 93 || retired::path_has_wildcard(b.as_ptr())
     }
 });
+/// Pure Safe Rust signed base-10 integer parser matching `strtoimax(..., 10)` overflow
+/// and full-digit-run consumption rules. Returns `None` when no digits are present after
+/// optional sign.
+#[inline]
+pub fn parse_decimal_i64(bytes: &[u8]) -> Option<(i64, usize, bool)> {
+    let (negative, start) = match bytes.first() {
+        Some(&b'-') => (true, 1usize),
+        Some(&b'+') => (false, 1usize),
+        _ => (false, 0usize),
+    };
+    let cutoff = i64::MAX as u64 / 10;
+    let last = 7 + u64::from(negative);
+    let mut n = 0u64;
+    let mut overflow = false;
+    let mut idx = start;
+    while let Some(&b) = bytes.get(idx) {
+        if !b.is_ascii_digit() {
+            break;
+        }
+        let digit = u64::from(b - b'0');
+        if n > cutoff || (n == cutoff && digit > last) {
+            overflow = true;
+            while bytes.get(idx).is_some_and(u8::is_ascii_digit) {
+                idx += 1;
+            }
+            break;
+        }
+        n = n * 10 + digit;
+        idx += 1;
+    }
+    if idx == start {
+        return None;
+    }
+    let val = if overflow {
+        if negative { i64::MIN } else { i64::MAX }
+    } else if negative {
+        (n as i64).wrapping_neg()
+    } else {
+        n as i64
+    };
+    Some((val, idx, overflow))
+}
+
 text!(try_getdigits, (e, cursor: *mut *mut u8, number: *mut i64) -> bool, {
     unsafe {
         let errno = retired::text_errno();
@@ -1721,47 +1756,19 @@ text!(try_getdigits, (e, cursor: *mut *mut u8, number: *mut i64) -> bool, {
         while retired::isspace(i32::from(*p)) != 0 {
             p = p.add(1);
         }
-        let negative = *p == b'-';
-        if matches!(*p, b'+' | b'-') {
-            p = p.add(1);
-        }
-        let start = p;
-        // Both signed limits share a decimal quotient; only the last digit
-        // differs. Check against it without division at every input byte.
-        let cutoff = i64::MAX as u64 / 10;
-        let last = 7 + u64::from(negative);
-        let mut n = 0u64;
-        let mut overflow = false;
-        while (*p).is_ascii_digit() {
-            let digit = u64::from(*p - b'0');
-            if n > cutoff || (n == cutoff && digit > last) {
-                overflow = true;
-                // strtoimax consumes the full digit run even on overflow.
-                while (*p).is_ascii_digit() {
-                    p = p.add(1);
-                }
-                break;
-            }
-            n = n * 10 + digit;
-            p = p.add(1);
-        }
-        if p == start {
+        let slice = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
+        let Some((val, consumed, overflow)) = parse_decimal_i64(slice) else {
             // Native libc differs across platforms on no-conversion errno
             // (Darwin sets EINVAL). Preserve that original C side effect.
             *number = strtoimax(original.cast(), cursor.cast(), 10);
             return true;
-        }
-        *cursor = p;
+        };
+        *cursor = p.add(consumed);
+        *number = val;
         if overflow {
             *errno = retired::ERANGE_VAL;
-            *number = if negative { i64::MIN } else { i64::MAX };
             return false;
         }
-        *number = if negative {
-            (n as i64).wrapping_neg()
-        } else {
-            n as i64
-        };
         true
     }
 });
@@ -1986,5 +1993,45 @@ impl TextHost {
     #[inline]
     pub(crate) unsafe fn display_width(&self, a0: i32, a1: *const u8) -> i32 {
         unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_linetabsize_col(a0, a1.cast_mut()) }
+    }
+}
+
+#[cfg(test)]
+mod text_safe_tests {
+    use super::{parse_decimal_i64, scanned_codepoint_length_bytes};
+
+    #[test]
+    fn scanned_codepoint_length_handles_valid_and_truncated_utf8() {
+        assert_eq!(scanned_codepoint_length_bytes(b"a"), 1);
+        assert_eq!(scanned_codepoint_length_bytes("é".as_bytes()), 2);
+        assert_eq!(scanned_codepoint_length_bytes("한".as_bytes()), 3);
+        assert_eq!(scanned_codepoint_length_bytes("😀".as_bytes()), 4);
+        assert_eq!(scanned_codepoint_length_bytes(&[0xe3, 0x81]), 1);
+        assert_eq!(scanned_codepoint_length_bytes(&[0xf0, 0x9f, b'x', 0x80]), 1);
+    }
+
+    #[test]
+    fn parse_decimal_i64_handles_signs_boundaries_and_overflow() {
+        assert_eq!(parse_decimal_i64(b"0abc"), Some((0, 1, false)));
+        assert_eq!(parse_decimal_i64(b"+42x"), Some((42, 3, false)));
+        assert_eq!(parse_decimal_i64(b"-42"), Some((-42, 3, false)));
+        assert_eq!(
+            parse_decimal_i64(b"9223372036854775807"),
+            Some((i64::MAX, 19, false))
+        );
+        assert_eq!(
+            parse_decimal_i64(b"-9223372036854775808"),
+            Some((i64::MIN, 20, false))
+        );
+        assert_eq!(
+            parse_decimal_i64(b"922337203685477580899x"),
+            Some((i64::MAX, 21, true))
+        );
+        assert_eq!(
+            parse_decimal_i64(b"-922337203685477580900"),
+            Some((i64::MIN, 22, true))
+        );
+        assert_eq!(parse_decimal_i64(b"+abc"), None);
+        assert_eq!(parse_decimal_i64(b""), None);
     }
 }

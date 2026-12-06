@@ -248,16 +248,52 @@ pub static reovim_eval_native_layout: [usize; 9] = [
 // File-scope state of the retired file.
 /// `static int echo_hl_id = 0;`
 pub(crate) static mut echo_hl_id: i32 = 0;
-/// `static uint64_t last_timer_id = 1;`
-pub(crate) static mut last_timer_id: u64 = 1;
+thread_local! {
+    /// `static uint64_t last_timer_id = 1;`
+    static LAST_TIMER_ID: core::cell::Cell<u64> = const { core::cell::Cell::new(1) };
+    /// `static int reovim_parser_recurse;`
+    static PARSER_RECURSE: core::cell::Cell<i32> = const { core::cell::Cell::new(0) };
+    /// `static int reovim_parser_copy_recurse;`
+    static PARSER_COPY_RECURSE: core::cell::Cell<i32> = const { core::cell::Cell::new(0) };
+    /// `static pos_T reovim_position_result;`
+    static POSITION_RESULT: core::cell::UnsafeCell<[i32; 3]> =
+        const { core::cell::UnsafeCell::new([0; 3]) };
+}
+
+#[inline]
+pub(crate) fn next_timer_id() -> i32 {
+    let id = LAST_TIMER_ID.get();
+    LAST_TIMER_ID.set(id.wrapping_add(1));
+    id as i32
+}
+
+#[inline]
+pub(crate) fn parser_recurse_get() -> i32 {
+    PARSER_RECURSE.get()
+}
+
+#[inline]
+pub(crate) fn parser_recurse_set(val: i32) {
+    PARSER_RECURSE.set(val);
+}
+
+#[inline]
+pub(crate) fn parser_copy_recurse_get() -> i32 {
+    PARSER_COPY_RECURSE.get()
+}
+
+#[inline]
+pub(crate) fn parser_copy_recurse_set(val: i32) {
+    PARSER_COPY_RECURSE.set(val);
+}
+
+#[inline]
+pub(crate) fn position_result_ptr() -> *mut [i32; 3] {
+    POSITION_RESULT.with(core::cell::UnsafeCell::get)
+}
+
 /// `static PMap(uint64_t) timers = MAP_INIT;` (48 zero bytes, 8-byte aligned)
 pub(crate) static mut timers: [u64; 6] = [0; 6];
-/// `static int reovim_parser_recurse;`
-pub(crate) static mut reovim_parser_recurse: i32 = 0;
-/// `static int reovim_parser_copy_recurse;`
-pub(crate) static mut reovim_parser_copy_recurse: i32 = 0;
-/// `static pos_T reovim_position_result;`
-pub(crate) static mut reovim_position_result: [i32; 3] = [0; 3];
 
 unsafe fn read<T: Copy>(base: *const c_void, offset: usize) -> T {
     unsafe { base.byte_add(offset).cast::<T>().read() }

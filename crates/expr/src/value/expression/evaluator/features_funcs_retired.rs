@@ -154,8 +154,16 @@ pub(super) const FEATURES: &[&CStr] = &[
 pub(super) const FEATURE_COUNT: usize = FEATURES.len();
 pub static reovim_feature_names: Names<FEATURE_COUNT> = Names(pointers(FEATURES));
 
-/// `kNone` until the first `has("wsl")`.
-pub static mut reovim_feature_wsl_cache: i32 = -1;
+// `kNone` until the first `has("wsl")`.
+thread_local! {
+    static REOVIM_FEATURE_WSL_CACHE: core::cell::UnsafeCell<i32> =
+        const { core::cell::UnsafeCell::new(-1) };
+}
+
+#[inline]
+pub fn wsl_cache_ptr() -> *mut i32 {
+    REOVIM_FEATURE_WSL_CACHE.with(core::cell::UnsafeCell::get)
+}
 
 /// Whether the kernel release names Microsoft (WSL): upstream's
 /// `vim.uv.os_uname()['release']:lower():match('microsoft')`, on the same `uv_os_uname`.

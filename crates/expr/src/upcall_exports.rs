@@ -538,7 +538,16 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_sub_eval_expr(
     single_match: *mut reovim_text::regex_types::Match,
 ) -> *mut u8 {
     use crate::value::{Payload, StaticList10, Value};
-    static mut ACTIVE_SINGLE_MATCH: *mut reovim_text::regex_types::Match = core::ptr::null_mut();
+    thread_local! {
+        static ACTIVE_SINGLE_MATCH: core::cell::Cell<*mut reovim_text::regex_types::Match> =
+            const { core::cell::Cell::new(core::ptr::null_mut()) };
+    }
+    struct ActiveMatchGuard(*mut reovim_text::regex_types::Match);
+    impl Drop for ActiveMatchGuard {
+        fn drop(&mut self) {
+            ACTIVE_SINGLE_MATCH.set(self.0);
+        }
+    }
 
     unsafe extern "C" fn fill_cb(
         _argc: i32,
@@ -558,7 +567,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_sub_eval_expr(
                 &raw const crate::value::typval_retired::reovim_value_host,
                 list.cast::<StaticList10>(),
             );
-            let m = ACTIVE_SINGLE_MATCH;
+            let m = ACTIVE_SINGLE_MATCH.get();
             let mut item = (*list).first;
             for i in 0..10 {
                 let start = (*m).start[i];
@@ -578,8 +587,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_sub_eval_expr(
 
     // SAFETY: caller guarantees `expr` is a valid `*mut Value` and `single_match` is a live `Match`.
     unsafe {
-        let prev_match = ACTIVE_SINGLE_MATCH;
-        ACTIVE_SINGLE_MATCH = single_match;
+        let _guard = ActiveMatchGuard(ACTIVE_SINGLE_MATCH.replace(single_match));
         let expr = expr.cast::<Value>();
         let mut matched = core::mem::zeroed::<StaticList10>();
         matched.list.lock = 2;
@@ -622,7 +630,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_sub_eval_expr(
                 base.cast(),
             );
         }
-        ACTIVE_SINGLE_MATCH = prev_match;
+        drop(_guard);
         if matched.list.len > 0 {
             let mut item = matched.list.first;
             while !item.is_null() {

@@ -181,17 +181,103 @@ const WINDOW_CURSOR: usize = 136;
 const ESTACK_SIZE: usize = 32;
 const ESTACK_LINE: usize = 0;
 
-/// `static bool debug_greedy` of the retired `debugger.c`.
-pub(super) static mut debug_greedy: bool = false;
-/// `static char *debug_oldval` / `debug_newval`: old and new value of debug expressions.
-pub(super) static mut debug_oldval: *mut u8 = ptr::null_mut();
-pub(super) static mut debug_newval: *mut u8 = ptr::null_mut();
-/// `static char *debug_breakpoint_name` / `static linenr_T debug_breakpoint_lnum`.
-pub(super) static mut debug_breakpoint_name: *mut u8 = ptr::null_mut();
-pub(super) static mut debug_breakpoint_lnum: i32 = 0;
-/// `static bool debug_skipped` / `static char *debug_skipped_name`.
-pub(super) static mut debug_skipped: bool = false;
-pub(super) static mut debug_skipped_name: *mut u8 = ptr::null_mut();
+thread_local! {
+    static DEBUG_GREEDY: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
+    static DEBUG_OLDVAL: core::cell::UnsafeCell<*mut u8> =
+        const { core::cell::UnsafeCell::new(ptr::null_mut()) };
+    static DEBUG_NEWVAL: core::cell::UnsafeCell<*mut u8> =
+        const { core::cell::UnsafeCell::new(ptr::null_mut()) };
+    static DEBUG_BREAKPOINT_NAME: core::cell::Cell<*mut u8> =
+        const { core::cell::Cell::new(ptr::null_mut()) };
+    static DEBUG_BREAKPOINT_LNUM: core::cell::Cell<i32> = const { core::cell::Cell::new(0) };
+    static DEBUG_SKIPPED: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
+    static DEBUG_SKIPPED_NAME: core::cell::Cell<*mut u8> =
+        const { core::cell::Cell::new(ptr::null_mut()) };
+    static LAST_BREAKP: core::cell::Cell<i32> = const { core::cell::Cell::new(0) };
+    static HAS_EXPR_BREAKPOINT: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
+    static PROF_GA: core::cell::UnsafeCell<GArray> = const {
+        core::cell::UnsafeCell::new(GArray {
+            len: 0,
+            maxlen: 0,
+            itemsize: size_of::<Entry>() as i32,
+            growsize: 4,
+            data: ptr::null_mut(),
+        })
+    };
+    static DEBUG_LAST_COMMAND: core::cell::Cell<i32> = const { core::cell::Cell::new(0) };
+}
+
+#[inline]
+pub(super) fn debug_greedy_get() -> bool {
+    DEBUG_GREEDY.get()
+}
+#[inline]
+pub(super) fn debug_greedy_set(v: bool) {
+    DEBUG_GREEDY.set(v);
+}
+#[inline]
+pub(super) fn debug_oldval_ptr() -> *mut *mut u8 {
+    DEBUG_OLDVAL.with(core::cell::UnsafeCell::get)
+}
+#[inline]
+pub(super) fn debug_newval_ptr() -> *mut *mut u8 {
+    DEBUG_NEWVAL.with(core::cell::UnsafeCell::get)
+}
+#[inline]
+pub(super) fn debug_breakpoint_name_get() -> *mut u8 {
+    DEBUG_BREAKPOINT_NAME.get()
+}
+#[inline]
+pub(super) fn debug_breakpoint_name_set(v: *mut u8) {
+    DEBUG_BREAKPOINT_NAME.set(v);
+}
+#[inline]
+pub(super) fn debug_breakpoint_lnum_get() -> i32 {
+    DEBUG_BREAKPOINT_LNUM.get()
+}
+#[inline]
+pub(super) fn debug_breakpoint_lnum_set(v: i32) {
+    DEBUG_BREAKPOINT_LNUM.set(v);
+}
+#[inline]
+pub(super) fn debug_skipped_get() -> bool {
+    DEBUG_SKIPPED.get()
+}
+#[inline]
+pub(super) fn debug_skipped_set(v: bool) {
+    DEBUG_SKIPPED.set(v);
+}
+#[inline]
+pub(super) fn debug_skipped_name_get() -> *mut u8 {
+    DEBUG_SKIPPED_NAME.get()
+}
+#[inline]
+pub(super) fn debug_skipped_name_set(v: *mut u8) {
+    DEBUG_SKIPPED_NAME.set(v);
+}
+#[inline]
+pub(super) fn next_breakp() -> i32 {
+    let next = LAST_BREAKP.get().wrapping_add(1);
+    LAST_BREAKP.set(next);
+    next
+}
+#[inline]
+pub(super) fn has_expr_breakpoint_set(v: bool) {
+    HAS_EXPR_BREAKPOINT.set(v);
+}
+#[inline]
+pub(super) fn prof_ga_ptr() -> *mut GArray {
+    PROF_GA.with(core::cell::UnsafeCell::get)
+}
+#[inline]
+pub(super) fn debug_last_command_get() -> i32 {
+    DEBUG_LAST_COMMAND.get()
+}
+#[inline]
+pub(super) fn debug_last_command_set(v: i32) {
+    DEBUG_LAST_COMMAND.set(v);
+}
+
 /// `static garray_T dbg_breakp = { 0, 0, sizeof(struct debuggy), 4, NULL }`.
 pub(super) static mut dbg_breakp: GArray = GArray {
     len: 0,
@@ -200,20 +286,6 @@ pub(super) static mut dbg_breakp: GArray = GArray {
     growsize: 4,
     data: ptr::null_mut(),
 };
-/// `static int last_breakp`: number of the last defined breakpoint.
-pub(super) static mut last_breakp: i32 = 0;
-/// `static bool has_expr_breakpoint`.
-pub(super) static mut has_expr_breakpoint: bool = false;
-/// `static garray_T prof_ga = { 0, 0, sizeof(struct debuggy), 4, NULL }`.
-pub(super) static mut prof_ga: GArray = GArray {
-    len: 0,
-    maxlen: 0,
-    itemsize: size_of::<Entry>() as i32,
-    growsize: 4,
-    data: ptr::null_mut(),
-};
-/// `static int reovim_debug_last_command`.
-pub(super) static mut reovim_debug_last_command: i32 = 0;
 const _: () = assert!(size_of::<Entry>() == 48);
 
 /// `reovim_debug_stack_name`: `estack_sfile(ESTACK_NONE)`.

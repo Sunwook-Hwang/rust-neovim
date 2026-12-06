@@ -5,16 +5,35 @@ pub(super) use super::*;
 
 pub(super) use crate::value::expression::evaluator::funcs_retired::native::*;
 
-/// `ga_userinput`: the `inputsave()` stack of `tasave_T` items.
-pub static mut ga_userinput: GArray = GArray {
-    len: 0,
-    maxlen: 0,
-    itemsize: TASAVE_SIZE,
-    growsize: 4,
-    data: ptr::null_mut(),
-};
-/// `inputsecret_flag`: set while `inputsecret()` reads.
-pub static mut inputsecret_flag: bool = false;
+thread_local! {
+    /// `ga_userinput`: the `inputsave()` stack of `tasave_T` items.
+    static GA_USERINPUT: core::cell::UnsafeCell<GArray> = const {
+        core::cell::UnsafeCell::new(GArray {
+            len: 0,
+            maxlen: 0,
+            itemsize: TASAVE_SIZE,
+            growsize: 4,
+            data: ptr::null_mut(),
+        })
+    };
+    /// `inputsecret_flag`: set while `inputsecret()` reads.
+    static INPUTSECRET_FLAG: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
+}
+
+#[inline]
+pub fn ga_userinput_ptr() -> *mut GArray {
+    GA_USERINPUT.with(core::cell::UnsafeCell::get)
+}
+
+#[inline]
+pub fn inputsecret_get() -> bool {
+    INPUTSECRET_FLAG.get()
+}
+
+#[inline]
+pub fn inputsecret_set(val: bool) {
+    INPUTSECRET_FLAG.set(val);
+}
 
 /// `kUIMessages`.
 pub(crate) const K_UI_MESSAGES: i32 = 4;

@@ -33,7 +33,7 @@ impl Host {
     }
     #[inline(always)]
     fn name_index(&self) -> *mut i32 {
-        &raw mut remaining_builtins_funcs_retired::reovim_remaining_name_index
+        remaining_builtins_funcs_retired::remaining_name_index_ptr()
     }
     #[inline(always)]
     fn io(&self) -> *mut u8 {

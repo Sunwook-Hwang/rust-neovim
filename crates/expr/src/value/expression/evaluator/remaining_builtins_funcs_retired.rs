@@ -11,8 +11,16 @@ use crate::value::expression::evaluator::funcs_retired::native::*;
 pub(crate) const EXPAND_SIZE: usize = 392;
 type ExpandStorage = core::mem::MaybeUninit<[u64; EXPAND_SIZE / 8]>;
 
-/// The completion cursor of `get_function_name()`.
-pub static mut reovim_remaining_name_index: i32 = -1;
+// The completion cursor of `get_function_name()`.
+thread_local! {
+    static REMAINING_NAME_INDEX: core::cell::UnsafeCell<i32> =
+        const { core::cell::UnsafeCell::new(-1) };
+}
+
+#[inline]
+pub fn remaining_name_index_ptr() -> *mut i32 {
+    REMAINING_NAME_INDEX.with(core::cell::UnsafeCell::get)
+}
 /// `offsetof(expand_T, xp_context / xp_numfiles / xp_files)`.
 pub static reovim_remaining_expand_fields: [usize; 3] = [8, 80, 104];
 /// `WILD_SILENT|WILD_USE_NL|WILD_LIST_NOTFOUND, WILD_KEEP_ALL, WILD_ICASE, 0, EXPAND_FILES,

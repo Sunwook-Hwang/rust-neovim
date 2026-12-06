@@ -7,11 +7,11 @@ use crate::value::expression::evaluator::{parser, userfunc};
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Context {
-    regs: ApiString,
-    jumps: ApiString,
-    bufs: ApiString,
-    gvars: ApiString,
-    funcs: ApiArray,
+    pub(crate) regs: ApiString,
+    pub(crate) jumps: ApiString,
+    pub(crate) bufs: ApiString,
+    pub(crate) gvars: ApiString,
+    pub(crate) funcs: ApiArray,
 }
 #[repr(C)]
 pub struct ContextVec {
@@ -22,11 +22,9 @@ pub struct ContextVec {
 #[allow(non_upper_case_globals)]
 pub static mut kCtxAll: i32 = 63;
 
-static mut CTX_STACK: ContextVec = ContextVec {
-    size: 0,
-    capacity: 0,
-    items: ptr::null_mut(),
-};
+thread_local! {
+    static CTX_STACK: core::cell::RefCell<Vec<Context>> = const { core::cell::RefCell::new(Vec::new()) };
+}
 
 const OPT_SHADA: i32 = 254;
 const OPT_GLOBAL: i32 = 1;
@@ -47,65 +45,34 @@ use crate::upcalls_l8_l9::reovim_upcall_l8_shada_encode_buflist as shada_encode_
 use crate::upcalls_l8_l9::reovim_upcall_l8_shada_encode_gvars as shada_encode_gvars;
 use crate::upcalls_l8_l9::reovim_upcall_l8_shada_encode_jumps as shada_encode_jumps;
 use crate::upcalls_l8_l9::reovim_upcall_l8_shada_encode_regs as shada_encode_regs;
-use crate::upcalls_l8_l9::reovim_upcall_l8_shada_read_string as shada_read_string;
+
+use crate::upcalls_l6_api::{
+    reovim_upcall_l6a_reovim_api_api_clear_error_native as ctx_clear_error,
+    reovim_upcall_l6a_reovim_api_copy_array_native as ctx_copy_array,
+    reovim_upcall_l6a_reovim_api_copy_object_native as ctx_copy_object,
+    reovim_upcall_l6a_reovim_api_direct_api_free_array as ctx_free_array,
+    reovim_upcall_l6a_reovim_api_direct_api_free_string as ctx_free_string,
+    reovim_upcall_l6a_reovim_api_indirect_reovim_ctx_error as ctx_error,
+    reovim_upcall_l6a_reovim_api_indirect_reovim_ctx_execute as ctx_execute,
+    reovim_upcall_l6a_reovim_api_object_to_vim_native as ctx_object_to_vim,
+    reovim_upcall_l6a_reovim_api_string_to_array_native as ctx_string_to_array,
+};
+use crate::upcalls_l8_l9::reovim_upcall_l8_shada_read_string as ctx_read_shada;
 
 unsafe fn ctx_command(cmd: *const u8) -> i32 {
+    // SAFETY: `cmd` is a valid NUL-terminated Vim Ex command string.
     unsafe { do_cmdline_cmd(cmd.cast()) }
 }
 
 unsafe fn ctx_get_shada() -> OptionValue {
+    // SAFETY: `OPT_SHADA` and `OPT_GLOBAL` are valid option indices.
     unsafe { get_option_value(OPT_SHADA, OPT_GLOBAL) }
 }
 unsafe fn ctx_set_shada(value: OptionValue) {
+    // SAFETY: `OPT_SHADA` and `OPT_GLOBAL` are valid option indices.
     unsafe {
         set_option_value(OPT_SHADA, value, OPT_GLOBAL);
     }
-}
-unsafe fn ctx_read_shada(text: ApiString, flags: i32) {
-    unsafe {
-        shada_read_string(text, flags);
-    }
-}
-unsafe fn ctx_free_string(value: ApiString) {
-    unsafe { crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_api_free_string(value) }
-}
-unsafe fn ctx_free_array(value: ApiArray) {
-    unsafe { crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_api_free_array(value) }
-}
-unsafe fn ctx_execute(command: ApiString, error: *mut ApiError) -> ApiString {
-    unsafe {
-        crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_ctx_execute(
-            command, error,
-        )
-    }
-}
-unsafe fn ctx_clear_error(error: *mut ApiError) {
-    unsafe { crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_api_clear_error_native(error) }
-}
-unsafe fn ctx_object_to_vim(obj: ApiObject, tv: *mut Value, err: *mut ApiError) {
-    unsafe {
-        crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_object_to_vim_native(obj, tv, err)
-    }
-}
-unsafe fn ctx_error(error: *mut ApiError, kind: i32, text: *const u8) {
-    unsafe {
-        crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_ctx_error(
-            error, kind, text,
-        )
-    }
-}
-unsafe fn ctx_string_to_array(text: ApiString, keep_empty: bool, arena: *mut Arena) -> ApiArray {
-    unsafe {
-        crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_string_to_array_native(
-            text, keep_empty, arena,
-        )
-    }
-}
-unsafe fn ctx_copy_array(array: ApiArray, arena: *mut Arena) -> ApiArray {
-    unsafe { crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_copy_array_native(array, arena) }
-}
-unsafe fn ctx_copy_object(object: ApiObject, arena: *mut Arena) -> ApiObject {
-    unsafe { crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_copy_object_native(object, arena) }
 }
 
 fn empty_string() -> ApiString {
@@ -249,32 +216,30 @@ unsafe fn array_string(array: ApiArray, error: *mut ApiError) -> ApiString {
 /// # Safety
 /// Direct C entry point for `ctx_free_all`.
 pub unsafe extern "C" fn ctx_free_all() {
-    unsafe {
-        let stack = &raw mut CTX_STACK;
-        for index in 0..(*stack).size {
-            free((*stack).items.add(index));
-        }
-        reovim_allocation_host.free((*stack).items.cast());
+    let drained: Vec<Context> = CTX_STACK.with_borrow_mut(core::mem::take);
+    for mut ctx in drained {
+        // SAFETY: each saved `Context` owns its encoded strings and function array.
+        unsafe { free(&raw mut ctx) };
     }
 }
 
 /// # Safety
 /// Direct C entry point for `ctx_size`.
 pub unsafe extern "C" fn ctx_size() -> usize {
-    unsafe { CTX_STACK.size }
+    CTX_STACK.with_borrow(Vec::len)
 }
 
 /// # Safety
 /// Direct C entry point for `ctx_get`.
 pub unsafe extern "C" fn ctx_get(index: usize) -> *mut Context {
-    unsafe {
-        let stack = &raw mut CTX_STACK;
-        if index < (*stack).size {
-            (*stack).items.add((*stack).size - index - 1)
+    CTX_STACK.with_borrow_mut(|stack| {
+        if index < stack.len() {
+            let pos = stack.len() - index - 1;
+            &raw mut stack[pos]
         } else {
             ptr::null_mut()
         }
-    }
+    })
 }
 
 /// # Safety
@@ -287,45 +252,27 @@ pub unsafe extern "C" fn ctx_free(ctx: *mut Context) {
 /// Direct C entry point for `ctx_save`.
 pub unsafe extern "C" fn ctx_save(ctx: *mut Context, flags: i32) {
     unsafe {
-        let ctx = if ctx.is_null() {
-            let stack = &raw mut CTX_STACK;
-            if (*stack).size == (*stack).capacity {
-                let capacity = if (*stack).capacity == 0 {
-                    8
-                } else {
-                    (*stack).capacity * 2
-                };
-                (*stack).items = allocation::reovim_xrealloc(
-                    (*stack).items.cast(),
-                    capacity * core::mem::size_of::<Context>(),
-                    &raw const reovim_allocation_host,
-                )
-                .cast();
-                (*stack).capacity = capacity;
-            }
-            let ctx = (*stack).items.add((*stack).size);
-            (*stack).size += 1;
-            ptr::write(ctx, empty_context());
-            ctx
-        } else {
-            ctx
-        };
+        let mut local = empty_context();
+        let target = if ctx.is_null() { &raw mut local } else { ctx };
         if flags & 1 != 0 {
-            (*ctx).regs = shada_encode_regs();
+            (*target).regs = shada_encode_regs();
         }
         if flags & 2 != 0 {
-            (*ctx).jumps = shada_encode_jumps();
+            (*target).jumps = shada_encode_jumps();
         }
         if flags & 4 != 0 {
-            (*ctx).bufs = shada_encode_buflist();
+            (*target).bufs = shada_encode_buflist();
         }
         if flags & 8 != 0 {
-            (*ctx).gvars = shada_encode_gvars();
+            (*target).gvars = shada_encode_gvars();
         }
         if flags & 32 != 0 {
-            save_functions(ctx, false);
+            save_functions(target, false);
         } else if flags & 16 != 0 {
-            save_functions(ctx, true);
+            save_functions(target, true);
+        }
+        if ctx.is_null() {
+            CTX_STACK.with_borrow_mut(|stack| stack.push(local));
         }
     }
 }
@@ -334,14 +281,14 @@ pub unsafe extern "C" fn ctx_save(ctx: *mut Context, flags: i32) {
 /// Direct C entry point for `ctx_restore`.
 pub unsafe extern "C" fn ctx_restore(ctx: *mut Context, flags: i32) -> bool {
     unsafe {
-        let stack = &raw mut CTX_STACK;
         let free_after = ctx.is_null();
+        let mut popped;
         let ctx = if free_after {
-            if (*stack).size == 0 {
+            let Some(item) = CTX_STACK.with_borrow_mut(Vec::pop) else {
                 return false;
-            }
-            (*stack).size -= 1;
-            (*stack).items.add((*stack).size)
+            };
+            popped = item;
+            &raw mut popped
         } else {
             ctx
         };

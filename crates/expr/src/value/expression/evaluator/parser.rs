@@ -57,11 +57,12 @@ parser!(eval7, (e, arg: *mut *mut u8, ret: *mut Value, context: *mut EvalArg, wa
             *arg = whitespace((*arg).add(1));
         }
         let mut end = (*arg).cast_const();
-        if super::retired::hosts::reovim_parser_recurse == RECURSION_LIMIT {
+        let cur = super::retired::hosts::parser_recurse_get();
+        if cur == RECURSION_LIMIT {
             (crate::value::typval_retired::reovim_value_string_error)(c"E1169: Expression too recursive: %s".as_ptr().cast(), *arg);
             return 0;
         }
-        super::retired::hosts::reovim_parser_recurse += 1;
+        super::retired::hosts::parser_recurse_set(cur + 1);
         let mut result = match **arg {
             b'0'..=b'9' => {
                 let mut r = eval_number(e, arg, ret, evaluate, want_string);
@@ -161,7 +162,7 @@ parser!(eval7, (e, arg: *mut *mut u8, ret: *mut Value, context: *mut EvalArg, wa
         if result == 1 && evaluate && end > start {
             result = eval7_leader(e, ret, false, start, &mut end);
         }
-        super::retired::hosts::reovim_parser_recurse -= 1;
+        super::retired::hosts::parser_recurse_set(super::retired::hosts::parser_recurse_get() - 1);
         result
     }
 });
@@ -773,7 +774,8 @@ parser!(set_selfdict, (e, ret: *mut Value, dict: *mut Dict) -> (), {
 });
 parser!(var_item_copy, (e, conversion: *const c_void, source: *const Value, target: *mut Value, deep: bool, copy_id: i32) -> i32, {
     unsafe {
-        if super::retired::hosts::reovim_parser_copy_recurse >= 100 {
+        let cur_copy = super::retired::hosts::parser_copy_recurse_get();
+        if cur_copy >= 100 {
             (crate::value::typval_retired::reovim_value_message)(
                 c"E698: Variable nested too deep for making a copy"
                     .as_ptr()
@@ -781,7 +783,7 @@ parser!(var_item_copy, (e, conversion: *const c_void, source: *const Value, targ
             );
             return 0;
         }
-        super::retired::hosts::reovim_parser_copy_recurse += 1;
+        super::retired::hosts::parser_copy_recurse_set(cur_copy + 1);
         let mut result = 1;
         match (*source).kind {
             NUMBER | FLOAT | FUNC | PARTIAL | BOOL | SPECIAL => {
@@ -851,7 +853,9 @@ parser!(var_item_copy, (e, conversion: *const c_void, source: *const Value, targ
                 result = 0;
             }
         }
-        super::retired::hosts::reovim_parser_copy_recurse -= 1;
+        super::retired::hosts::parser_copy_recurse_set(
+            super::retired::hosts::parser_copy_recurse_get() - 1,
+        );
         result
     }
 });
@@ -2190,7 +2194,7 @@ unsafe fn encode_result<const KIND: i32>(
             }
         }
         if KIND != 1 {
-            encoding::retired::did_echo_string_emsg = false;
+            encoding::retired::did_echo_string_emsg_set(false);
         }
         if !len.is_null() {
             *len = array.len as usize;

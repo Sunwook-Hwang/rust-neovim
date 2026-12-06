@@ -285,34 +285,9 @@ pub mod native {
     pub(crate) unsafe fn check_cursor(wp: *mut u8) {
         unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(wp.cast()) }
     }
-    #[inline]
-    pub(crate) unsafe fn ctx_free(ctx: *mut Context) {
-        unsafe { crate::value::context::ctx_free(ctx.cast()) }
-    }
-    #[inline]
-    pub(crate) unsafe fn ctx_from_dict(
-        dict: ApiDict,
-        ctx: *mut Context,
-        err: *mut ApiError,
-    ) -> i32 {
-        unsafe { crate::value::context::ctx_from_dict(dict, ctx.cast(), err) }
-    }
-    #[inline]
-    pub(crate) unsafe fn ctx_get(index: usize) -> *mut Context {
-        unsafe { crate::value::context::ctx_get(index).cast() }
-    }
-    #[inline]
-    pub(crate) unsafe fn ctx_restore(ctx: *mut Context, flags: i32) -> bool {
-        unsafe { crate::value::context::ctx_restore(ctx.cast(), flags) }
-    }
-    #[inline]
-    pub(crate) unsafe fn ctx_save(ctx: *mut Context, flags: i32) {
-        unsafe { crate::value::context::ctx_save(ctx.cast(), flags) }
-    }
-    #[inline]
-    pub(crate) unsafe fn ctx_to_dict(ctx: *mut Context, arena: *mut Arena) -> ApiDict {
-        unsafe { crate::value::context::ctx_to_dict(ctx.cast(), arena) }
-    }
+    pub(crate) use crate::value::context::{
+        ctx_free, ctx_from_dict, ctx_get, ctx_restore, ctx_save, ctx_to_dict,
+    };
     #[inline]
     pub(crate) unsafe fn decl(lp: *mut Position) -> i32 {
         unsafe { crate::storage::memline::native::decl(lp.cast()) }
