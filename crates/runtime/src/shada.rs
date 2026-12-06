@@ -1,4 +1,5 @@
 //! ShaDa file selection, reads and MessagePack entry framing.
+use reovim_base::SyncCell;
 mod emit;
 mod history;
 mod merge;
@@ -167,14 +168,14 @@ unsafe extern "C" fn reovim_get_shada_parameter(kind: i32) -> i32 {
         }
     }
 }
-static mut DEFAULT_FILE: *mut u8 = ptr::null_mut();
+static DEFAULT_FILE: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
 unsafe extern "C" fn reovim_shada_get_default_file() -> *const u8 {
     unsafe {
-        if DEFAULT_FILE.is_null() {
+        if (*DEFAULT_FILE.get()).is_null() {
             let dir = stdpaths_user_state_subpath(c"shada".as_ptr().cast(), 0, false);
-            DEFAULT_FILE = concat_fnames_realloc(dir, c"main.shada".as_ptr().cast(), true);
+            *DEFAULT_FILE.get() = concat_fnames_realloc(dir, c"main.shada".as_ptr().cast(), true);
         }
-        DEFAULT_FILE
+        *DEFAULT_FILE.get()
     }
 }
 unsafe extern "C" fn reovim_shada_filename(mut name: *const u8) -> *mut u8 {

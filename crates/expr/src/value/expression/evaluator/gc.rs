@@ -198,7 +198,7 @@ marking!(garbage_collect,reovim_gc_collect,(testing:bool)->bool,{
    let _=reovim_set_ref_in_callback_reader(channel.add(CHANNEL_OFFSETS[1]).cast(),id,ptr::null_mut(),ptr::null_mut());
    let _=callback(channel.add(CHANNEL_OFFSETS[2]).cast(),id,ptr::null_mut(),ptr::null_mut());i+=1;
   }
-  let timers = (&raw mut hosts::timers).cast::<crate::maps::Map>();
+  let timers = hosts::timers.get().cast::<crate::maps::Map>();
   let mut i=0;while i<(*timers).set.hash.keys{let timer=*(*timers).values.cast::<*mut u8>().add(i as usize);let _=callback(timer.add(TIMER_OFFSET).cast(),id,ptr::null_mut(),ptr::null_mut());i+=1;}
   abort=abort || userfunc::reovim_user_set_ref_in_func_args(id);
   abort=abort || garbage_collect_vimvars(id);

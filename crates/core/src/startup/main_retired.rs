@@ -19,6 +19,7 @@ use core::ffi::{c_char, c_int, c_void};
 #[cfg(all(feature = "nvim-main", not(test)))]
 use core::mem::MaybeUninit;
 use core::ptr;
+use reovim_base::SyncCell;
 
 // Verified C layout constants for macOS arm64 (neovim/src + build/reovim).
 const LOOP_EVENTS_OFFSET: usize = 1072;
@@ -107,11 +108,11 @@ const ERR_EMBED_CONFLICT: &core::ffi::CStr = c"--embed conflicts with -es/-Es/-l
 const ERR_CONFLICTING_CONFIGS: &core::ffi::CStr = c"E5422: Conflicting configs: \"%s\" \"%s\"";
 const ERR_CANNOT_READ: &core::ffi::CStr = c"E282: Cannot read from \"%s\"";
 
-static mut argv0_storage: *mut c_char = ptr::null_mut();
+static argv0_storage: SyncCell<*mut c_char> = SyncCell::new(ptr::null_mut());
 
 #[inline]
 pub(super) unsafe fn argv0() -> *const c_char {
-    unsafe { argv0_storage }
+    unsafe { *argv0_storage.get() }
 }
 
 type OptVal = crate::options::OptionValue;
@@ -734,7 +735,7 @@ pub unsafe extern "C" fn event_init() {
 pub unsafe extern "C" fn early_init(paramp: *mut StartupParams) {
     unsafe {
         crate::key_trace::init();
-        early::early_init(!paramp.is_null() && (*paramp).clean, argv0_storage);
+        early::early_init(!paramp.is_null() && (*paramp).clean, *argv0_storage.get());
     }
 }
 
@@ -742,7 +743,7 @@ pub unsafe extern "C" fn early_init(paramp: *mut StartupParams) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn main(argc: c_int, argv: *mut *mut c_char) -> c_int {
     unsafe {
-        argv0_storage = *argv;
+        *argv0_storage.get() = *argv;
         let mut params: StartupParams = MaybeUninit::zeroed().assume_init();
         entry::main_entry(argc, argv, &mut params);
         startup_time_msg(c"before starting main loop".as_ptr());

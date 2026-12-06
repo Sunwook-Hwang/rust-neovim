@@ -123,10 +123,9 @@ pub mod direct {
 // Compile-time values that replaced `DispatchHost` fields (batch 21 h2). Each doc comment is the
 // C initializer expression of the removed field in the retired `autocmd.c`.
 /// `&autocmd_blocked`
-pub(crate) const BLOCKED: *mut i32 = &raw mut crate::autocmd::retired::autocmd_blocked;
+pub(crate) const BLOCKED: *mut i32 = crate::autocmd::retired::autocmd_blocked.get();
 /// `&termresponse_changed`
-pub(crate) const RESPONSE_CHANGED: *mut bool =
-    &raw mut crate::autocmd::retired::termresponse_changed;
+pub(crate) const RESPONSE_CHANGED: *mut bool = crate::autocmd::retired::termresponse_changed.get();
 /// `&did_cursorhold`
 pub(crate) const DID_HOLD: *const bool =
     (&raw const crate::startup::globals_retired::did_cursorhold).cast();

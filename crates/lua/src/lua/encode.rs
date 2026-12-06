@@ -17,7 +17,7 @@ struct Frame {
 }
 unsafe fn nil(state: *mut State) {
     unsafe {
-        if super::converter_retired::typval_conv_special {
+        if *super::converter_retired::typval_conv_special.get() {
             lua_pushnil(state);
         } else {
             super::executor::retired::nlua_pushref(
@@ -29,7 +29,7 @@ unsafe fn nil(state: *mut State) {
 }
 unsafe fn empty_dict(state: *mut State) {
     unsafe {
-        if super::converter_retired::typval_conv_special {
+        if *super::converter_retired::typval_conv_special.get() {
             reovim_lua_create_typed_table(state, 0, 0, DICT_OBJECT);
         } else {
             lua_createtable(state, 0, 0);
@@ -395,7 +395,7 @@ pub unsafe extern "C-unwind" fn reovim_lua_push_value(
     flags: i32,
 ) -> bool {
     unsafe {
-        super::converter_retired::typval_conv_special = flags & 1 != 0;
+        *super::converter_retired::typval_conv_special.get() = flags & 1 != 0;
         let initial = lua_gettop(state);
         if lua_checkstack(state, initial + 2) == 0 {
             super::converter_retired::reovim_lua_stack_error(initial + 4);

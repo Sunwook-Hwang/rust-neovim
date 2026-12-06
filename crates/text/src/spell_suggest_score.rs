@@ -45,7 +45,7 @@ pub unsafe fn tofold(c: i32) -> i32 {
         if c >= 128 {
             text_unicode::reovim_text_fold(c, UTF8PROC_CASEFOLD, utf8proc_decompose_char)
         } else {
-            i32::from(spelltab.fold[c as usize])
+            i32::from((*spelltab.get()).fold[c as usize])
         }
     }
 }

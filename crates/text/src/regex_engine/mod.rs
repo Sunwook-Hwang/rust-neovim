@@ -1,4 +1,5 @@
 //! Regex compiler/executor kernels borrow C state; allocation and host services stay C-owned.
+use reovim_base::SyncCell;
 pub mod boundaries;
 use crate::regex_cache as cache;
 use crate::regex_equivalence as equivalence;
@@ -579,180 +580,180 @@ pub fn grapheme_break() -> grapheme::Break {
 }
 #[inline(always)]
 pub(crate) fn prevchr_len() -> *mut i32 {
-    &raw mut PREVCHR_LEN
+    PREVCHR_LEN.get()
 }
 #[inline(always)]
 pub(crate) fn curchr() -> *mut i32 {
-    &raw mut CURCHR
+    CURCHR.get()
 }
 #[inline(always)]
 pub(crate) fn prevchr() -> *mut i32 {
-    &raw mut PREVCHR
+    PREVCHR.get()
 }
 #[inline(always)]
 pub(crate) fn prevprevchr() -> *mut i32 {
-    &raw mut PREVPREVCHR
+    PREVPREVCHR.get()
 }
 #[inline(always)]
 pub(crate) fn nextchr() -> *mut i32 {
-    &raw mut NEXTCHR
+    NEXTCHR.get()
 }
 #[inline(always)]
 pub(crate) fn at_start() -> *mut i32 {
-    &raw mut AT_START
+    AT_START.get()
 }
 #[inline(always)]
 pub(crate) fn prev_at_start() -> *mut i32 {
-    &raw mut PREV_AT_START
+    PREV_AT_START.get()
 }
 #[inline(always)]
 pub(crate) fn regnpar() -> *mut i32 {
-    &raw mut REGNPAR
+    REGNPAR.get()
 }
 #[inline(always)]
 pub(crate) fn regnzpar() -> *mut i32 {
-    &raw mut REGNZPAR
+    REGNZPAR.get()
 }
 #[inline(always)]
 pub(crate) fn re_has_z() -> *mut i32 {
-    &raw mut RE_HAS_Z
+    RE_HAS_Z.get()
 }
 /// Set when the pattern being compiled embeds the previous substitute string (`~`).
 #[inline(always)]
 pub(crate) fn uses_prev_sub() -> *mut bool {
-    &raw mut USES_PREV_SUB
+    USES_PREV_SUB.get()
 }
 #[inline(always)]
 pub fn had_eol() -> *mut i32 {
-    &raw mut HAD_EOL
+    HAD_EOL.get()
 }
 #[inline(always)]
 pub(crate) fn reg_magic() -> *mut i32 {
-    &raw mut REG_MAGIC
+    REG_MAGIC.get()
 }
 #[inline(always)]
 pub(crate) fn reg_string() -> *mut i32 {
-    &raw mut REG_STRING
+    REG_STRING.get()
 }
 #[inline(always)]
 pub(crate) fn reg_strict() -> *mut i32 {
-    &raw mut REG_STRICT
+    REG_STRICT.get()
 }
 #[inline(always)]
 pub(crate) fn num_complex_braces() -> *mut i32 {
-    &raw mut NUM_COMPLEX_BRACES
+    NUM_COMPLEX_BRACES.get()
 }
 #[inline(always)]
 pub(crate) fn reg_toolong() -> *mut i32 {
-    &raw mut REG_TOOLONG
+    REG_TOOLONG.get()
 }
 #[inline(always)]
 pub(crate) fn nstate() -> *mut i32 {
-    &raw mut NSTATE
+    NSTATE.get()
 }
 #[inline(always)]
 pub(crate) fn istate() -> *mut i32 {
-    &raw mut ISTATE
+    ISTATE.get()
 }
 #[inline(always)]
 pub(crate) fn nfa_ll_index() -> *mut i32 {
-    &raw mut NFA_LL_INDEX
+    NFA_LL_INDEX.get()
 }
 #[inline(always)]
 pub(crate) fn wants_nfa() -> *mut bool {
-    &raw mut WANTS_NFA
+    WANTS_NFA.get()
 }
 #[inline(always)]
 pub(crate) fn reg_cpo_lit() -> *mut i32 {
-    &raw mut REG_CPO_LIT
+    REG_CPO_LIT.get()
 }
 #[inline(always)]
 pub fn rc_did_emsg() -> *mut bool {
-    &raw mut RC_DID_EMSG
+    RC_DID_EMSG.get()
 }
 #[inline(always)]
 pub(crate) fn regparse() -> *mut *mut u8 {
-    &raw mut REGPARSE
+    REGPARSE.get()
 }
 #[inline(always)]
 pub(crate) fn regflags() -> *mut u32 {
-    &raw mut REGFLAGS
+    REGFLAGS.get()
 }
 #[inline(always)]
 pub(crate) fn regsize() -> *mut i64 {
-    &raw mut REGSIZE
+    REGSIZE.get()
 }
 #[inline(always)]
 pub(crate) fn regcode() -> *mut *mut u8 {
-    &raw mut REGCODE
+    REGCODE.get()
 }
 #[inline(always)]
 pub(crate) fn post_start() -> *mut *mut i32 {
-    &raw mut POST_START
+    POST_START.get()
 }
 #[inline(always)]
 pub(crate) fn post_end() -> *mut *mut i32 {
-    &raw mut POST_END
+    POST_END.get()
 }
 #[inline(always)]
 pub(crate) fn post_ptr() -> *mut *mut i32 {
-    &raw mut POST_PTR
+    POST_PTR.get()
 }
 #[inline(always)]
 pub(crate) fn state_ptr() -> *mut *mut State {
-    &raw mut STATE_PTR
+    STATE_PTR.get()
 }
 #[inline(always)]
 pub(crate) fn rex() -> *mut Rex {
-    &raw mut REX
+    REX.get()
 }
 #[inline(always)]
 pub(crate) fn rsm() -> *mut SubMatch {
-    &raw mut RSM
+    RSM.get()
 }
 #[inline(always)]
 pub(crate) fn regstack() -> *mut GArray {
-    &raw mut REGSTACK
+    REGSTACK.get()
 }
 #[inline(always)]
 pub(crate) fn had_endbrace() -> *mut u8 {
-    (&raw mut HAD_ENDBRACE).cast()
+    HAD_ENDBRACE.get().cast()
 }
 #[inline(always)]
 pub(crate) fn class_tab() -> *mut i16 {
-    (&raw mut CLASS_TAB).cast()
+    CLASS_TAB.get().cast()
 }
 #[inline(always)]
 pub(crate) fn class_done() -> *mut bool {
-    &raw mut REOVIM_CLASS_DONE
+    REOVIM_CLASS_DONE.get()
 }
 #[inline(always)]
 pub(crate) fn reg_startzp() -> *mut *mut u8 {
-    (&raw mut REG_STARTZP).cast()
+    REG_STARTZP.get().cast()
 }
 #[inline(always)]
 pub(crate) fn reg_endzp() -> *mut *mut u8 {
-    (&raw mut REG_ENDZP).cast()
+    REG_ENDZP.get().cast()
 }
 #[inline(always)]
 pub(crate) fn reg_startzpos() -> *mut Pos {
-    (&raw mut REG_STARTZPOS).cast()
+    REG_STARTZPOS.get().cast()
 }
 #[inline(always)]
 pub(crate) fn reg_endzpos() -> *mut Pos {
-    (&raw mut REG_ENDZPOS).cast()
+    REG_ENDZPOS.get().cast()
 }
 #[inline(always)]
 pub(crate) fn reg_tofree() -> *mut *mut u8 {
-    &raw mut REG_TOFREE
+    REG_TOFREE.get()
 }
 #[inline(always)]
 pub(crate) fn reg_tofreelen() -> *mut u32 {
-    &raw mut REG_TOFREELEN
+    REG_TOFREELEN.get()
 }
 #[inline(always)]
 pub(crate) fn eval_result() -> *mut *mut u8 {
-    (&raw mut EVAL_RESULT).cast()
+    EVAL_RESULT.get().cast()
 }
 #[inline(always)]
 pub(crate) fn decomp() -> *const [i32; 3] {
@@ -773,11 +774,11 @@ pub fn got_int() -> *const bool {
 }
 #[inline(always)]
 pub fn time_limit() -> *mut *mut u64 {
-    &raw mut NFA_TIME_LIMIT
+    NFA_TIME_LIMIT.get()
 }
 #[inline(always)]
 pub fn timed_out() -> *mut *mut i32 {
-    &raw mut NFA_TIMED_OUT
+    NFA_TIMED_OUT.get()
 }
 #[inline(always)]
 pub fn arabic_shape() -> *const i32 {
@@ -795,7 +796,7 @@ pub fn meta_flags() -> *const u8 {
 }
 #[inline(always)]
 pub fn breakcheck_count() -> *mut i32 {
-    &raw mut REOVIM_BREAKCHECK_COUNT
+    REOVIM_BREAKCHECK_COUNT.get()
 }
 #[inline(always)]
 pub fn current_buf() -> *mut *mut c_void {
@@ -804,31 +805,31 @@ pub fn current_buf() -> *mut *mut c_void {
 }
 #[inline(always)]
 pub(crate) fn end_position() -> *mut *mut SaveExpr {
-    &raw mut NFA_ENDP
+    NFA_ENDP.get()
 }
 #[inline(always)]
 pub(crate) fn add_temp() -> *mut Subs {
-    &raw mut REOVIM_ADDSTATE_TEMP
+    REOVIM_ADDSTATE_TEMP.get()
 }
 #[inline(always)]
 pub(crate) fn add_depth() -> *mut i32 {
-    &raw mut REOVIM_ADDSTATE_DEPTH
+    REOVIM_ADDSTATE_DEPTH.get()
 }
 #[inline(always)]
 pub fn ext_in() -> *mut *mut ExtMatch {
-    &raw mut RE_EXTMATCH_IN
+    RE_EXTMATCH_IN.get()
 }
 #[inline(always)]
 pub fn ext_out() -> *mut *mut ExtMatch {
-    &raw mut RE_EXTMATCH_OUT
+    RE_EXTMATCH_OUT.get()
 }
 #[inline(always)]
 pub(crate) fn time_count() -> *mut i32 {
-    &raw mut NFA_TIME_COUNT
+    NFA_TIME_COUNT.get()
 }
 #[inline(always)]
 pub(crate) fn matched() -> *mut i32 {
-    &raw mut REOVIM_NFA_MATCH
+    REOVIM_NFA_MATCH.get()
 }
 #[inline(always)]
 pub fn current_win() -> *mut *mut c_void {
@@ -861,7 +862,7 @@ pub fn option_engine() -> *mut i64 {
 }
 #[inline(always)]
 pub fn compiler_engine() -> *mut i32 {
-    &raw mut REGEXP_ENGINE
+    REGEXP_ENGINE.get()
 }
 #[inline(always)]
 pub fn called_emsg() -> *const i32 {
@@ -875,63 +876,63 @@ pub fn verbose() -> *const i64 {
 }
 #[inline(always)]
 pub fn rex_in_use() -> *mut bool {
-    &raw mut REX_IN_USE
+    REX_IN_USE.get()
 }
 #[inline(always)]
 pub fn extmatch_flags() -> *mut i32 {
-    &raw mut REG_DO_EXTMATCH
+    REG_DO_EXTMATCH.get()
 }
 #[inline(always)]
 pub(crate) fn can_submatch() -> *mut bool {
-    &raw mut CAN_F_SUBMATCH
+    CAN_F_SUBMATCH.get()
 }
 #[inline(always)]
 pub(crate) fn previous_sub() -> *mut *mut u8 {
-    &raw mut REG_PREV_SUB
+    REG_PREV_SUB.get()
 }
 #[inline(always)]
 pub(crate) fn previous_sub_len() -> *mut usize {
-    &raw mut REG_PREV_SUBLEN
+    REG_PREV_SUBLEN.get()
 }
 #[inline(always)]
 pub(crate) fn bt_engine() -> *mut c_void {
-    (&raw mut BT_REGENGINE).cast()
+    BT_REGENGINE.get().cast()
 }
 #[inline(always)]
 pub(crate) fn nfa_flags() -> *const i32 {
-    &raw const NFA_RE_FLAGS
+    NFA_RE_FLAGS.get().cast_const()
 }
 #[inline(always)]
 pub(crate) fn sub_nesting() -> *mut i32 {
-    &raw mut REOVIM_SUB_NESTING
+    REOVIM_SUB_NESTING.get()
 }
 #[inline(always)]
 pub(crate) fn backpos() -> *mut GArray {
-    &raw mut BACKPOS
+    BACKPOS.get()
 }
 #[inline(always)]
 pub(crate) fn one_exactly() -> *mut i32 {
-    &raw mut ONE_EXACTLY
+    ONE_EXACTLY.get()
 }
 #[inline(always)]
 pub(crate) fn brace_min() -> *mut i64 {
-    (&raw mut BRACE_MIN).cast()
+    BRACE_MIN.get().cast()
 }
 #[inline(always)]
 pub(crate) fn brace_max() -> *mut i64 {
-    (&raw mut BRACE_MAX).cast()
+    BRACE_MAX.get().cast()
 }
 #[inline(always)]
 pub(crate) fn brace_count() -> *mut i32 {
-    (&raw mut BRACE_COUNT).cast()
+    BRACE_COUNT.get().cast()
 }
 #[inline(always)]
 pub(crate) fn brace_simple_min() -> *mut i64 {
-    &raw mut BL_MINVAL
+    BL_MINVAL.get()
 }
 #[inline(always)]
 pub(crate) fn brace_simple_max() -> *mut i64 {
-    &raw mut BL_MAXVAL
+    BL_MAXVAL.get()
 }
 #[inline(always)]
 pub(crate) const fn window_cursor() -> usize {
@@ -943,7 +944,7 @@ pub(crate) const fn window_buffer() -> usize {
 }
 #[inline(always)]
 pub(crate) fn behind_position() -> *mut Saved {
-    &raw mut BEHIND_POS
+    BEHIND_POS.get()
 }
 
 macro_rules! kernel { ($(#[$attr:meta])* $name:ident, ($($a:ident:$t:ty),*) -> $ret:ty, $body:block) => {
@@ -4980,12 +4981,12 @@ unsafe extern "C" fn nfa_regexec_multi_entry(
     unsafe { reovim_nfa_multi_bridge(rmp, win, buf, lnum, col, tm, timed_out) }
 }
 
-static mut BT_REGENGINE: RegEngine = RegEngine {
+static BT_REGENGINE: SyncCell<RegEngine> = SyncCell::new(RegEngine {
     regcomp: bt_regcomp_entry,
     regfree: bt_regfree_entry,
     regexec_nl: bt_regexec_nl_entry,
     regexec_multi: bt_regexec_multi_entry,
-};
+});
 static NFA_REGENGINE: RegEngine = RegEngine {
     regcomp: nfa_regcomp_entry,
     regfree: nfa_regfree_entry,
@@ -4994,93 +4995,93 @@ static NFA_REGENGINE: RegEngine = RegEngine {
 };
 
 // File-scope state of the retired regexp.c.
-static mut PREVCHR_LEN: i32 = 0;
-static mut CURCHR: i32 = 0;
-static mut PREVCHR: i32 = 0;
-static mut PREVPREVCHR: i32 = 0;
-static mut NEXTCHR: i32 = 0;
-static mut AT_START: i32 = 0;
-static mut PREV_AT_START: i32 = 0;
-static mut REGNPAR: i32 = 0;
-static mut REGNZPAR: i32 = 0;
-static mut RE_HAS_Z: i32 = 0;
-static mut USES_PREV_SUB: bool = false;
-static mut HAD_EOL: i32 = 0;
-static mut REG_MAGIC: i32 = 0;
-static mut REG_STRING: i32 = 0;
-static mut REG_STRICT: i32 = 0;
-static mut NUM_COMPLEX_BRACES: i32 = 0;
-static mut REG_TOOLONG: i32 = 0;
-static mut NSTATE: i32 = 0;
-static mut ISTATE: i32 = 0;
-static mut NFA_LL_INDEX: i32 = 0;
-static mut WANTS_NFA: bool = false;
-static mut REG_CPO_LIT: i32 = 0;
-static mut RC_DID_EMSG: bool = false;
-static mut REGPARSE: *mut u8 = ptr::null_mut();
-static mut REGFLAGS: u32 = 0;
-static mut REGSIZE: i64 = 0;
-static mut REGCODE: *mut u8 = ptr::null_mut();
-static mut POST_START: *mut i32 = ptr::null_mut();
-static mut POST_END: *mut i32 = ptr::null_mut();
-static mut POST_PTR: *mut i32 = ptr::null_mut();
-static mut STATE_PTR: *mut State = ptr::null_mut();
+static PREVCHR_LEN: SyncCell<i32> = SyncCell::new(0);
+static CURCHR: SyncCell<i32> = SyncCell::new(0);
+static PREVCHR: SyncCell<i32> = SyncCell::new(0);
+static PREVPREVCHR: SyncCell<i32> = SyncCell::new(0);
+static NEXTCHR: SyncCell<i32> = SyncCell::new(0);
+static AT_START: SyncCell<i32> = SyncCell::new(0);
+static PREV_AT_START: SyncCell<i32> = SyncCell::new(0);
+static REGNPAR: SyncCell<i32> = SyncCell::new(0);
+static REGNZPAR: SyncCell<i32> = SyncCell::new(0);
+static RE_HAS_Z: SyncCell<i32> = SyncCell::new(0);
+static USES_PREV_SUB: SyncCell<bool> = SyncCell::new(false);
+static HAD_EOL: SyncCell<i32> = SyncCell::new(0);
+static REG_MAGIC: SyncCell<i32> = SyncCell::new(0);
+static REG_STRING: SyncCell<i32> = SyncCell::new(0);
+static REG_STRICT: SyncCell<i32> = SyncCell::new(0);
+static NUM_COMPLEX_BRACES: SyncCell<i32> = SyncCell::new(0);
+static REG_TOOLONG: SyncCell<i32> = SyncCell::new(0);
+static NSTATE: SyncCell<i32> = SyncCell::new(0);
+static ISTATE: SyncCell<i32> = SyncCell::new(0);
+static NFA_LL_INDEX: SyncCell<i32> = SyncCell::new(0);
+static WANTS_NFA: SyncCell<bool> = SyncCell::new(false);
+static REG_CPO_LIT: SyncCell<i32> = SyncCell::new(0);
+static RC_DID_EMSG: SyncCell<bool> = SyncCell::new(false);
+static REGPARSE: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
+static REGFLAGS: SyncCell<u32> = SyncCell::new(0);
+static REGSIZE: SyncCell<i64> = SyncCell::new(0);
+static REGCODE: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
+static POST_START: SyncCell<*mut i32> = SyncCell::new(ptr::null_mut());
+static POST_END: SyncCell<*mut i32> = SyncCell::new(ptr::null_mut());
+static POST_PTR: SyncCell<*mut i32> = SyncCell::new(ptr::null_mut());
+static STATE_PTR: SyncCell<*mut State> = SyncCell::new(ptr::null_mut());
 // SAFETY: All-zero representation is valid for repr(C) Rex state.
-static mut REX: Rex = unsafe { core::mem::zeroed() };
+static REX: SyncCell<Rex> = SyncCell::new(unsafe { core::mem::zeroed() });
 // SAFETY: All-zero representation is valid for repr(C) SubMatch state.
-static mut RSM: SubMatch = unsafe { core::mem::zeroed() };
-static mut REGSTACK: GArray = GArray {
+static RSM: SyncCell<SubMatch> = SyncCell::new(unsafe { core::mem::zeroed() });
+static REGSTACK: SyncCell<GArray> = SyncCell::new(GArray {
     len: 0,
     maxlen: 0,
     itemsize: 0,
     growsize: 0,
     data: ptr::null_mut(),
-};
-static mut HAD_ENDBRACE: [u8; 10] = [0; 10];
-static mut CLASS_TAB: [i16; 256] = [0; 256];
-static mut REOVIM_CLASS_DONE: bool = false;
-static mut REG_STARTZP: [*mut u8; 10] = [ptr::null_mut(); 10];
-static mut REG_ENDZP: [*mut u8; 10] = [ptr::null_mut(); 10];
-static mut REG_STARTZPOS: [Pos; 10] = [Pos { line: 0, col: 0 }; 10];
-static mut REG_ENDZPOS: [Pos; 10] = [Pos { line: 0, col: 0 }; 10];
-static mut REG_TOFREE: *mut u8 = ptr::null_mut();
-static mut REG_TOFREELEN: u32 = 0;
-static mut EVAL_RESULT: [*mut u8; 10] = [ptr::null_mut(); 10];
-static mut NFA_TIME_LIMIT: *mut u64 = ptr::null_mut();
-static mut NFA_TIMED_OUT: *mut i32 = ptr::null_mut();
-static mut REOVIM_BREAKCHECK_COUNT: i32 = 0;
-static mut NFA_ENDP: *mut SaveExpr = ptr::null_mut();
+});
+static HAD_ENDBRACE: SyncCell<[u8; 10]> = SyncCell::new([0; 10]);
+static CLASS_TAB: SyncCell<[i16; 256]> = SyncCell::new([0; 256]);
+static REOVIM_CLASS_DONE: SyncCell<bool> = SyncCell::new(false);
+static REG_STARTZP: SyncCell<[*mut u8; 10]> = SyncCell::new([ptr::null_mut(); 10]);
+static REG_ENDZP: SyncCell<[*mut u8; 10]> = SyncCell::new([ptr::null_mut(); 10]);
+static REG_STARTZPOS: SyncCell<[Pos; 10]> = SyncCell::new([Pos { line: 0, col: 0 }; 10]);
+static REG_ENDZPOS: SyncCell<[Pos; 10]> = SyncCell::new([Pos { line: 0, col: 0 }; 10]);
+static REG_TOFREE: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
+static REG_TOFREELEN: SyncCell<u32> = SyncCell::new(0);
+static EVAL_RESULT: SyncCell<[*mut u8; 10]> = SyncCell::new([ptr::null_mut(); 10]);
+static NFA_TIME_LIMIT: SyncCell<*mut u64> = SyncCell::new(ptr::null_mut());
+static NFA_TIMED_OUT: SyncCell<*mut i32> = SyncCell::new(ptr::null_mut());
+static REOVIM_BREAKCHECK_COUNT: SyncCell<i32> = SyncCell::new(0);
+static NFA_ENDP: SyncCell<*mut SaveExpr> = SyncCell::new(ptr::null_mut());
 // SAFETY: All-zero representation is valid for repr(C) Subs scratch buffer.
-static mut REOVIM_ADDSTATE_TEMP: Subs = unsafe { core::mem::zeroed() };
-static mut REOVIM_ADDSTATE_DEPTH: i32 = 0;
-static mut RE_EXTMATCH_IN: *mut ExtMatch = ptr::null_mut();
-static mut RE_EXTMATCH_OUT: *mut ExtMatch = ptr::null_mut();
-static mut NFA_TIME_COUNT: i32 = 0;
-static mut REOVIM_NFA_MATCH: i32 = 0;
-static mut REGEXP_ENGINE: i32 = 0;
-static mut REX_IN_USE: bool = false;
-static mut REG_DO_EXTMATCH: i32 = 0;
-static mut CAN_F_SUBMATCH: bool = false;
-static mut REG_PREV_SUB: *mut u8 = ptr::null_mut();
-static mut REG_PREV_SUBLEN: usize = 0;
+static REOVIM_ADDSTATE_TEMP: SyncCell<Subs> = SyncCell::new(unsafe { core::mem::zeroed() });
+static REOVIM_ADDSTATE_DEPTH: SyncCell<i32> = SyncCell::new(0);
+static RE_EXTMATCH_IN: SyncCell<*mut ExtMatch> = SyncCell::new(ptr::null_mut());
+static RE_EXTMATCH_OUT: SyncCell<*mut ExtMatch> = SyncCell::new(ptr::null_mut());
+static NFA_TIME_COUNT: SyncCell<i32> = SyncCell::new(0);
+static REOVIM_NFA_MATCH: SyncCell<i32> = SyncCell::new(0);
+static REGEXP_ENGINE: SyncCell<i32> = SyncCell::new(0);
+static REX_IN_USE: SyncCell<bool> = SyncCell::new(false);
+static REG_DO_EXTMATCH: SyncCell<i32> = SyncCell::new(0);
+static CAN_F_SUBMATCH: SyncCell<bool> = SyncCell::new(false);
+static REG_PREV_SUB: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
+static REG_PREV_SUBLEN: SyncCell<usize> = SyncCell::new(0);
 static PREVIOUS_SUBSTITUTION_REVISION: AtomicU64 = AtomicU64::new(0);
-static mut NFA_RE_FLAGS: i32 = 0;
-static mut REOVIM_SUB_NESTING: i32 = 0;
-static mut BACKPOS: GArray = GArray {
+static NFA_RE_FLAGS: SyncCell<i32> = SyncCell::new(0);
+static REOVIM_SUB_NESTING: SyncCell<i32> = SyncCell::new(0);
+static BACKPOS: SyncCell<GArray> = SyncCell::new(GArray {
     len: 0,
     maxlen: 0,
     itemsize: 0,
     growsize: 0,
     data: ptr::null_mut(),
-};
-static mut ONE_EXACTLY: i32 = 0;
-static mut BRACE_MIN: [i64; 10] = [0; 10];
-static mut BRACE_MAX: [i64; 10] = [0; 10];
-static mut BRACE_COUNT: [i32; 10] = [0; 10];
-static mut BL_MINVAL: i64 = 0;
-static mut BL_MAXVAL: i64 = 0;
+});
+static ONE_EXACTLY: SyncCell<i32> = SyncCell::new(0);
+static BRACE_MIN: SyncCell<[i64; 10]> = SyncCell::new([0; 10]);
+static BRACE_MAX: SyncCell<[i64; 10]> = SyncCell::new([0; 10]);
+static BRACE_COUNT: SyncCell<[i32; 10]> = SyncCell::new([0; 10]);
+static BL_MINVAL: SyncCell<i64> = SyncCell::new(0);
+static BL_MAXVAL: SyncCell<i64> = SyncCell::new(0);
 // SAFETY: All-zero representation is valid for repr(C) Saved lookbehind state.
-static mut BEHIND_POS: Saved = unsafe { core::mem::zeroed() };
+static BEHIND_POS: SyncCell<Saved> = SyncCell::new(unsafe { core::mem::zeroed() });
 
 static META_FLAGS: [u8; 128] = [
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,

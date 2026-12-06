@@ -369,10 +369,12 @@ export!(reovim_autocmd_event_no_group,(_xp:*mut c_void,index:i32,window:bool)->*
 // Compile-time values that replaced `GroupHost` fields (batch 21 h2). Each doc comment is the
 // C initializer expression of the removed field in the retired `autocmd.c`.
 /// `&current_augroup`
-pub(crate) const CURRENT: *mut i32 = &raw mut crate::autocmd::retired::current_augroup;
+pub(crate) const CURRENT: *mut i32 = crate::autocmd::retired::current_augroup.get();
 /// `&next_augroup_id`
-pub(crate) const NEXT: *mut i32 = &raw mut crate::autocmd::retired::next_augroup_id;
+pub(crate) const NEXT: *mut i32 = crate::autocmd::retired::next_augroup_id.get();
 /// `&deleted_augroup`
-pub(crate) const GROUP_DELETED: *mut *const u8 = &raw mut crate::autocmd::retired::deleted_augroup;
+pub(crate) const GROUP_DELETED: *mut *const u8 = crate::autocmd::retired::deleted_augroup.get();
 /// `&autocmd_include_groups`
-pub(crate) const INCLUDE: *const bool = &raw const crate::autocmd::retired::autocmd_include_groups;
+pub(crate) const INCLUDE: *const bool = crate::autocmd::retired::autocmd_include_groups
+    .get()
+    .cast_const();

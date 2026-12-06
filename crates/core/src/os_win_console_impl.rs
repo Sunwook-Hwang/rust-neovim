@@ -9,12 +9,13 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
+use reovim_base::SyncCell;
 
 type Handle = *mut c_void;
-static mut WINDOW: Handle = ptr::null_mut();
-static mut SMALL_ICON: Handle = ptr::null_mut();
-static mut BIG_ICON: Handle = ptr::null_mut();
-static mut ORIGINAL_TITLE: [u8; 256] = [0; 256];
+static WINDOW: SyncCell<Handle> = SyncCell::new(ptr::null_mut());
+static SMALL_ICON: SyncCell<Handle> = SyncCell::new(ptr::null_mut());
+static BIG_ICON: SyncCell<Handle> = SyncCell::new(ptr::null_mut());
+static ORIGINAL_TITLE: SyncCell<[u8; 256]> = SyncCell::new([0; 256]);
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
@@ -112,15 +113,15 @@ pub(crate) unsafe extern "C" fn reovim_os_swap_to_hidden_console() {
 }
 pub(crate) unsafe extern "C" fn reovim_os_clear_hwnd() {
     unsafe {
-        WINDOW = ptr::null_mut();
+        *WINDOW.get() = ptr::null_mut();
     }
 }
 pub(crate) unsafe extern "C" fn reovim_os_icon_reset() {
     unsafe {
-        if !WINDOW.is_null() {
-            for (kind, icon) in [(0, SMALL_ICON), (1, BIG_ICON)] {
+        if !(*WINDOW.get()).is_null() {
+            for (kind, icon) in [(0, *SMALL_ICON.get()), (1, *BIG_ICON.get())] {
                 if !icon.is_null() {
-                    SendMessageA(WINDOW, 0x80, kind, icon as isize);
+                    SendMessageA(*WINDOW.get(), 0x80, kind, icon as isize);
                 }
             }
         }
@@ -128,8 +129,8 @@ pub(crate) unsafe extern "C" fn reovim_os_icon_reset() {
 }
 pub(crate) unsafe extern "C" fn reovim_os_icon_init(buffer: *mut u8, size: usize) {
     unsafe {
-        WINDOW = GetConsoleWindow();
-        if WINDOW.is_null() {
+        *WINDOW.get() = GetConsoleWindow();
+        if (*WINDOW.get()).is_null() {
             return;
         }
         let runtime = reovim_os_getenv(c"VIMRUNTIME".as_ptr().cast());
@@ -137,8 +138,8 @@ pub(crate) unsafe extern "C" fn reovim_os_icon_init(buffer: *mut u8, size: usize
             snprintf(buffer, size, c"%s/neovim.ico".as_ptr().cast(), runtime);
             if reovim_os_path_exists(buffer) {
                 let icon = LoadImageA(ptr::null_mut(), buffer, 1, 64, 64, 0x1010);
-                SMALL_ICON = SendMessageA(WINDOW, 0x80, 0, icon as isize) as Handle;
-                BIG_ICON = SendMessageA(WINDOW, 0x80, 1, icon as isize) as Handle;
+                *SMALL_ICON.get() = SendMessageA(*WINDOW.get(), 0x80, 0, icon as isize) as Handle;
+                *BIG_ICON.get() = SendMessageA(*WINDOW.get(), 0x80, 1, icon as isize) as Handle;
             } else {
                 crate::logging::log_fmt(
                     3,
@@ -158,12 +159,12 @@ pub(crate) unsafe extern "C" fn reovim_os_icon_init(buffer: *mut u8, size: usize
 }
 pub(crate) unsafe extern "C" fn reovim_os_title_save() {
     unsafe {
-        GetConsoleTitleA((&raw mut ORIGINAL_TITLE).cast(), 256);
+        GetConsoleTitleA(ORIGINAL_TITLE.get().cast(), 256);
     }
 }
 pub(crate) unsafe extern "C" fn reovim_os_title_reset() {
     unsafe {
-        SetConsoleTitleA((&raw const ORIGINAL_TITLE).cast());
+        SetConsoleTitleA(ORIGINAL_TITLE.get().cast_const().cast());
     }
 }
 pub(crate) unsafe extern "C" fn reovim_os_tty_guess_term(

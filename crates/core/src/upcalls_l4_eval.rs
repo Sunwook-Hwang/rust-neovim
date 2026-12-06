@@ -554,8 +554,8 @@ mod link_test_stubs {
     /// `chartab` is a 256-byte class table; message tests write into it.
     #[unsafe(export_name = "reovim_upcall_l4e_t_chartab")]
     pub(crate) unsafe extern "C-unwind" fn reovim_upcall_l4e_t_chartab() -> U {
-        static mut CHARTAB: [u8; 256] = [0; 256];
-        (&raw mut CHARTAB).cast()
+        static CHARTAB: reovim_base::SyncCell<[u8; 256]> = reovim_base::SyncCell::new([0; 256]);
+        CHARTAB.get().cast()
     }
     crate::upcall_link_test_stubs! {
         reovim_upcall_l4e_e_call_func_retlist(CV, N, V) -> V;

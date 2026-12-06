@@ -64,7 +64,7 @@ pub(crate) fn need_check() -> *mut bool {
 }
 #[inline(always)]
 pub(crate) fn version() -> *const *mut u8 {
-    (&raw const crate::value::abi_types::Versions).cast()
+    crate::value::abi_types::Versions.get().cast_const().cast()
 }
 unsafe fn line_state(b: *mut c_void) -> *mut Lines {
     unsafe { lines(b) }

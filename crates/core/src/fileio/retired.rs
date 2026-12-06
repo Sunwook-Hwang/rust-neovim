@@ -23,6 +23,7 @@ use core::{
     mem::{MaybeUninit, size_of},
     ptr,
 };
+use reovim_base::SyncCell;
 
 #[cfg(target_os = "macos")]
 pub(crate) const MAXPATHL: usize = 1024;
@@ -113,10 +114,10 @@ pub(crate) const TEMP_CANDIDATES: [*const u8; 5] = [
 ];
 
 #[allow(non_upper_case_globals)]
-pub static mut vim_tempdir_dp: *mut c_void = ptr::null_mut();
+pub static vim_tempdir_dp: SyncCell<*mut c_void> = SyncCell::new(ptr::null_mut());
 
-pub(crate) static mut VIM_TEMPDIR: *mut u8 = ptr::null_mut();
-static mut ALREADY_WARNED: bool = false;
+pub(crate) static VIM_TEMPDIR: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
+static ALREADY_WARNED: SyncCell<bool> = SyncCell::new(false);
 
 // The scan writes an inline uv_fs_t and uv_dirent_t into this storage.
 #[repr(C, align(16))]
@@ -479,7 +480,7 @@ pub(super) fn need_check_timestamps_ptr() -> *mut bool {
 }
 
 pub(super) fn already_warned_ptr() -> *mut bool {
-    &raw mut ALREADY_WARNED
+    ALREADY_WARNED.get()
 }
 
 pub(super) fn allbuf_lock_ptr() -> *mut i32 {
@@ -838,19 +839,19 @@ pub unsafe extern "C" fn c_vim_copyfile(from: *const u8, to: *const u8) -> i32 {
 }
 pub unsafe extern "C-unwind" fn c_vim_deltempdir() {
     unsafe {
-        let dir = VIM_TEMPDIR;
+        let dir = *VIM_TEMPDIR.get();
         if dir.is_null() {
             return;
         }
         #[cfg(unix)]
-        if !vim_tempdir_dp.is_null() {
-            closedir(vim_tempdir_dp);
-            vim_tempdir_dp = ptr::null_mut();
+        if !(*vim_tempdir_dp.get()).is_null() {
+            closedir(*vim_tempdir_dp.get());
+            *vim_tempdir_dp.get() = ptr::null_mut();
         }
         *crate::paths::native::tail(dir).sub(1) = 0;
         remove_recursive(dir);
         reovim_xfree(dir.cast());
-        VIM_TEMPDIR = ptr::null_mut();
+        *VIM_TEMPDIR.get() = ptr::null_mut();
     }
 }
 pub unsafe extern "C" fn c_vim_fgets(buf: *mut u8, size: i32, fp: *mut c_void) -> bool {

@@ -136,13 +136,13 @@ unsafe fn add_word(word: *mut u8, len: i32, what: i32, idx: i32, undo: bool) {
         let mut fname: *mut u8;
         if idx == 0 {
             // use internal wordlist
-            if int_wordlist.is_null() {
-                int_wordlist = tempname();
-                if int_wordlist.is_null() {
+            if (*int_wordlist.get()).is_null() {
+                *int_wordlist.get() = tempname();
+                if (*int_wordlist.get()).is_null() {
                     return;
                 }
             }
-            fname = int_wordlist;
+            fname = *int_wordlist.get();
         } else {
             // If 'spellfile' isn't set figure out a good default value.
             if *get_spellfile() == 0 {

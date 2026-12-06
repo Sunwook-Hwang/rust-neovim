@@ -5,6 +5,7 @@
 use super::{path::reovim_ex_loadview, reovim_put_eol, reovim_put_line, write::reovim_ex_mkrc};
 use crate::value::Dict;
 use core::{ffi::c_void, ptr};
+use reovim_base::SyncCell;
 #[inline]
 pub(super) unsafe fn home_replace_save(buf: *mut c_void, src: *const u8) -> *mut u8 {
     unsafe { crate::environment::home::home_replace_save_c(buf.cast_const().cast(), src) }
@@ -87,7 +88,7 @@ pub(super) const EVENT_SESSIONWRITEPOST: i32 = 99;
 pub(super) const EXARG_ARG_OFFSET: usize = 0;
 
 /// Whether `:lcd` or `:tcd` was produced for a session (`static int did_lcd`).
-pub(super) static mut did_lcd: i32 = 0;
+pub(super) static did_lcd: SyncCell<i32> = SyncCell::new(0);
 
 #[repr(transparent)]
 pub(super) struct ConstPtr(pub(super) *const u8);

@@ -299,7 +299,7 @@ mod lua_refs {
 pub fn is_deferred_safe() -> bool {
     // SAFETY: the counter is a main-thread global only touched through `FastCallbackGuard`
     // and Lua's own `fast_call`.
-    unsafe { (&raw const lua_abi::in_fast_callback).read() == 0 }
+    unsafe { lua_abi::in_fast_callback.get().cast_const().read() == 0 }
 }
 
 /// Marks a fast (uv) callback for its lifetime: raises the counter Lua's `fast_call`
@@ -312,7 +312,7 @@ impl FastCallbackGuard {
     pub fn enter() -> Self {
         // SAFETY: main-thread global; paired with the decrement in `drop`.
         unsafe {
-            let counter = &raw mut lua_abi::in_fast_callback;
+            let counter = lua_abi::in_fast_callback.get();
             *counter = (*counter).wrapping_add(1);
         }
         Self {
@@ -325,7 +325,7 @@ impl Drop for FastCallbackGuard {
     fn drop(&mut self) {
         // SAFETY: undoes the increment of `enter`.
         unsafe {
-            let counter = &raw mut lua_abi::in_fast_callback;
+            let counter = lua_abi::in_fast_callback.get();
             *counter = (*counter).wrapping_sub(1);
         }
     }

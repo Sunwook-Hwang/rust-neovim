@@ -1533,12 +1533,12 @@ fn emit_lua_api_fn(
         code.push_str("                lua_settop(lstate, 0);\n");
     }
 
-    code.push_str("                let save_active_lstate = active_lstate;\n");
-    code.push_str("                active_lstate = lstate;\n");
+    code.push_str("                let save_active_lstate = *active_lstate.get();\n");
+    code.push_str("                *active_lstate.get() = lstate;\n");
     let call_expr = format!("{api_name}({})", rust_call_args.join(", "));
     if ret_rust_ty == "()" {
         writeln!(code, "                {call_expr};").unwrap();
-        code.push_str("                active_lstate = save_active_lstate;\n");
+        code.push_str("                *active_lstate.get() = save_active_lstate;\n");
     } else {
         writeln!(code, "                let mut ret = {call_expr};").unwrap();
         let ret_rt = real_type(&f.return_type, false);
@@ -1572,7 +1572,7 @@ fn emit_lua_api_fn(
             )
             .unwrap();
         }
-        code.push_str("                active_lstate = save_active_lstate;\n");
+        code.push_str("                *active_lstate.get() = save_active_lstate;\n");
         if f.ret_alloc {
             writeln!(
                 code,

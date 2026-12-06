@@ -80,7 +80,7 @@ crate::foundations::layout!(reovim_autocmd_trigger_saved_layout, SavedEvent {});
 // Compile-time values that replaced `TriggerHost` fields (batch 21 h2). Each doc comment is the
 // C initializer expression of the removed field in the retired `autocmd.c`.
 /// `&pending_vimresume`
-pub(crate) const PENDING: *mut i32 = &raw mut crate::autocmd::retired::pending_vimresume;
+pub(crate) const PENDING: *mut i32 = crate::autocmd::retired::pending_vimresume.get();
 /// `&starting`
 pub(crate) const STARTING: *const i32 =
     (&raw const crate::startup::globals_retired::starting).cast();
@@ -88,16 +88,16 @@ pub(crate) const STARTING: *const i32 =
 pub(crate) const SECURE: *mut i32 = (&raw mut crate::startup::globals_retired::secure).cast();
 /// `&reovim_autocmd_ui_recursive`
 pub(crate) const UI_RECURSIVE: *mut bool =
-    &raw mut crate::autocmd::retired::reovim_autocmd_ui_recursive;
+    crate::autocmd::retired::reovim_autocmd_ui_recursive.get();
 /// `&reovim_autocmd_focus_recursive`
 pub(crate) const FOCUS_RECURSIVE: *mut bool =
-    &raw mut crate::autocmd::retired::reovim_autocmd_focus_recursive;
+    crate::autocmd::retired::reovim_autocmd_focus_recursive.get();
 /// `&reovim_autocmd_focus_last_time`
 pub(crate) const LAST_TIME: *mut u64 =
-    &raw mut crate::autocmd::retired::reovim_autocmd_focus_last_time;
+    crate::autocmd::retired::reovim_autocmd_focus_last_time.get();
 /// `&reovim_autocmd_filetype_recursive`
 pub(crate) const FILETYPE_RECURSIVE: *mut i32 =
-    &raw mut crate::autocmd::retired::reovim_autocmd_filetype_recursive;
+    crate::autocmd::retired::reovim_autocmd_filetype_recursive.get();
 /// `{EVENT_VIMRESUME, EVENT_VIMSUSPEND, EVENT_UIENTER, EVENT_UILEAVE, EVENT_FOCUSGAINED, EVENT_FOCUSLOST, EVENT_FILETYPE}`
 pub(crate) const EVENTS: [i32; 7] = [136, 137, 129, 130, 66, 67, 58];
 /// `NO_SCREEN`

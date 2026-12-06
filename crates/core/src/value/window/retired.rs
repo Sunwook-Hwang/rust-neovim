@@ -12,6 +12,7 @@ use super::ApiError;
 use crate::maps::Map;
 use crate::options::OptionSet;
 use core::{ffi::c_void, ptr};
+use reovim_base::SyncCell;
 
 /// Opaque by-value ABI shell matching C `WinConfig` (verified via cc probe: size 480, align 8).
 #[repr(C)]
@@ -57,13 +58,13 @@ unsafe fn map_del_int_ptr_t(map: *mut Map, key: i32, key_alloc: *mut i32) -> *mu
 }
 
 // File-scope state of retired `window.c`.
-static mut split_disallowed: i32 = 0;
-static mut close_disallowed: i32 = 0;
-static mut frame_locked: i32 = 0;
-static mut min_set_ch: i64 = 1;
-static mut command_frame_height: bool = true;
-static mut last_win_id: i32 = LOWEST_WIN_ID - 1;
-static mut did_initial_scroll_size_snapshot: bool = false;
+static split_disallowed: SyncCell<i32> = SyncCell::new(0);
+static close_disallowed: SyncCell<i32> = SyncCell::new(0);
+static frame_locked: SyncCell<i32> = SyncCell::new(0);
+static min_set_ch: SyncCell<i64> = SyncCell::new(1);
+static command_frame_height: SyncCell<bool> = SyncCell::new(true);
+static last_win_id: SyncCell<i32> = SyncCell::new(LOWEST_WIN_ID - 1);
+static did_initial_scroll_size_snapshot: SyncCell<bool> = SyncCell::new(false);
 
 #[allow(dead_code)]
 pub(super) unsafe extern "C" fn reovim_window_frame_trace(
@@ -115,25 +116,25 @@ pub(super) unsafe extern "C" fn reovim_window_frame_trace(
 #[unsafe(no_mangle)]
 // 20 `reovim_window_*` helpers exported by `window.c` for `reovim_window_host` (in `eval/window.c`).
 pub unsafe extern "C" fn reovim_window_frame_lock() -> *mut i32 {
-    &raw mut frame_locked
+    frame_locked.get()
 }
 pub unsafe extern "C" fn reovim_window_split_lock() -> *mut i32 {
-    &raw mut split_disallowed
+    split_disallowed.get()
 }
 pub unsafe extern "C" fn reovim_window_close_lock() -> *mut i32 {
-    &raw mut close_disallowed
+    close_disallowed.get()
 }
 pub unsafe extern "C" fn reovim_window_min_ch() -> *mut i64 {
-    &raw mut min_set_ch
+    min_set_ch.get()
 }
 pub unsafe extern "C" fn reovim_window_command_frame() -> *mut bool {
-    &raw mut command_frame_height
+    command_frame_height.get()
 }
 pub unsafe extern "C" fn reovim_window_last_win_id() -> *mut i32 {
-    &raw mut last_win_id
+    last_win_id.get()
 }
 pub unsafe extern "C" fn reovim_window_initial_snapshot() -> *mut bool {
-    &raw mut did_initial_scroll_size_snapshot
+    did_initial_scroll_size_snapshot.get()
 }
 pub unsafe extern "C" fn reovim_window_register_window(p: *mut c_void) {
     unsafe {

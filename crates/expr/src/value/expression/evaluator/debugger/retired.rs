@@ -13,6 +13,7 @@ use super::{
 use crate::garray::GArray;
 use core::ffi::c_void;
 use core::ptr;
+use reovim_base::SyncCell;
 
 use crate::completion::ex_getln_retired::{
     c_getcmdline_prompt as getcmdline_prompt, c_getexline as getexline,
@@ -277,13 +278,13 @@ pub(super) fn debug_last_command_set(v: i32) {
 }
 
 /// `static garray_T dbg_breakp = { 0, 0, sizeof(struct debuggy), 4, NULL }`.
-pub(super) static mut dbg_breakp: GArray = GArray {
+pub(super) static dbg_breakp: SyncCell<GArray> = SyncCell::new(GArray {
     len: 0,
     maxlen: 0,
     itemsize: size_of::<Entry>() as i32,
     growsize: 4,
     data: ptr::null_mut(),
-};
+});
 const _: () = assert!(size_of::<Entry>() == 48);
 
 /// `reovim_debug_stack_name`: `estack_sfile(ESTACK_NONE)`.

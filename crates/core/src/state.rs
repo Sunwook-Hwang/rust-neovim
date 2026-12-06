@@ -87,8 +87,8 @@ macro_rules! upcall_link_test_stubs {
     (singleton $($n:ident() -> *mut $t:ty;)*) => {$(
         #[unsafe(export_name = stringify!($n))]
         pub(crate) unsafe extern "C-unwind" fn $n() -> *mut $t {
-            static mut CELL: [u64; 8] = [0; 8];
-            (&raw mut CELL).cast()
+            static CELL: reovim_base::SyncCell<[u64; 8]> = reovim_base::SyncCell::new([0; 8]);
+            CELL.get().cast()
         }
     )*};
     ($($n:ident($($t:ty),*) $(-> $r:ty)?;)*) => {$(

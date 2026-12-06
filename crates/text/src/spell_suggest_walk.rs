@@ -16,6 +16,7 @@ use crate::upcalls::{
     reovim_upcall_l3_utf_iscomposing as utf_iscomposing,
 };
 use core::{ffi::CStr, mem, ptr};
+use reovim_base::SyncCell;
 use reovim_base::{
     garray::GArray,
     grapheme::{self, utf8proc_grapheme_break_stateful},
@@ -25,7 +26,7 @@ use reovim_base::{
 use std::time::{Duration, Instant};
 
 #[allow(non_upper_case_globals)]
-pub static mut spell_suggest_timeout: i32 = 5000;
+pub static spell_suggest_timeout: SyncCell<i32> = SyncCell::new(5000);
 
 const MAXWLEN: usize = 254;
 const WF_REGION: i32 = 0x01;
@@ -354,8 +355,8 @@ unsafe fn trie_walk(
 
         // The loop may take an indefinite amount of time. Break out after some time.
         let mut time_limit = 0u64;
-        if spell_suggest_timeout > 0 {
-            time_limit = profile_setlimit(i64::from(spell_suggest_timeout));
+        if *spell_suggest_timeout.get() > 0 {
+            time_limit = profile_setlimit(i64::from(*spell_suggest_timeout.get()));
         }
 
         // TRY_DEEPER(): whether going one level deeper with "add" more score is possible.
@@ -1539,7 +1540,8 @@ unsafe fn trie_walk(
                         if breakcheckcount == 0 {
                             os_breakcheck();
                             breakcheckcount = 1000;
-                            if spell_suggest_timeout > 0 && profile_passed_limit(time_limit) {
+                            if *spell_suggest_timeout.get() > 0 && profile_passed_limit(time_limit)
+                            {
                                 *got_int_ptr = true;
                             }
                         }

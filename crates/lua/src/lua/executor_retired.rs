@@ -20,6 +20,7 @@ use crate::startup::globals_retired as globals;
 use crate::value::expression::evaluator::parser::ScriptContext;
 use crate::value::expression::evaluator::userfunc::ExCommand;
 use core::mem::size_of;
+use reovim_base::SyncCell;
 
 pub(super) use crate::event::multiqueue::{
     entry_multiqueue_empty as multiqueue_empty,
@@ -173,20 +174,20 @@ pub(crate) fn main_loop_at(offset: usize) -> *mut c_void {
 // File-scope state of the retired file.
 
 /// `lua_State *active_lstate = NULL;`
-pub static mut active_lstate: *mut State = ptr::null_mut();
+pub static active_lstate: SyncCell<*mut State> = SyncCell::new(ptr::null_mut());
 pub(crate) use crate::script::lua_abi::{global_lstate, in_fast_callback};
-pub(crate) static mut in_script: bool = false;
-pub(crate) static mut require_ref: i32 = LUA_REFNIL;
-static mut main_thread: ThreadId = ThreadId::UNRECORDED;
+pub(crate) static in_script: SyncCell<bool> = SyncCell::new(false);
+pub(crate) static require_ref: SyncCell<i32> = SyncCell::new(LUA_REFNIL);
+static main_thread: SyncCell<ThreadId> = SyncCell::new(ThreadId::UNRECORDED);
 /// `static garray_T expand_result_array = GA_EMPTY_INIT_VALUE;`
-pub(crate) static mut expand_result_array: GArray = GArray {
+pub(crate) static expand_result_array: SyncCell<GArray> = SyncCell::new(GArray {
     len: 0,
     maxlen: 0,
     itemsize: 0,
     growsize: 1,
     data: ptr::null_mut(),
-};
-pub(crate) static mut reovim_lua_key_recursive: bool = false;
+});
+pub(crate) static reovim_lua_key_recursive: SyncCell<bool> = SyncCell::new(false);
 
 /// `static ModuleDef builtin_modules[]` (lua/vim_module.generated.h), embedded by `build.rs`.
 #[repr(transparent)]
@@ -772,14 +773,14 @@ pub(super) unsafe extern "C-unwind" fn reovim_lua_luv_thread(state: *mut State) 
 }
 pub(super) unsafe extern "C-unwind" fn reovim_lua_main_thread_current() -> bool {
     // SAFETY: Startup records the main thread before its ID is queried by Lua workers.
-    unsafe { main_thread.same_as(ThreadId::current()) }
+    unsafe { (*main_thread.get()).same_as(ThreadId::current()) }
 }
 pub(super) unsafe extern "C-unwind" fn reovim_lua_set_thread_callbacks() {
     luv_set_thread_cb(Some(nlua_thread_acquire_vm), Some(nlua_common_free_all_mem));
 }
 pub(super) unsafe extern "C-unwind" fn reovim_lua_record_main_thread() {
     // SAFETY: Startup records the main thread before starting Lua workers.
-    unsafe { main_thread = ThreadId::current() }
+    unsafe { *main_thread.get() = ThreadId::current() }
 }
 pub(super) unsafe extern "C-unwind" fn reovim_lua_stderr_write(text: *const u8) {
     unsafe {
@@ -924,13 +925,13 @@ pub static reovim_lua_native_callbacks: [Address; 63] = [
 /// `in_script`, `require_ref`, `expand_result_array`, `reovim_lua_key_recursive`,
 /// `main_thread`, `builtin_modules`.
 pub static reovim_lua_native_state: [Address; 8] = [
-    Address((&raw const global_lstate).cast()),
-    Address((&raw const in_fast_callback).cast()),
-    Address((&raw const in_script).cast()),
-    Address((&raw const require_ref).cast()),
-    Address((&raw const expand_result_array).cast()),
-    Address((&raw const reovim_lua_key_recursive).cast()),
-    Address((&raw const main_thread).cast()),
+    Address(global_lstate.get().cast_const().cast()),
+    Address(in_fast_callback.get().cast_const().cast()),
+    Address(in_script.get().cast_const().cast()),
+    Address(require_ref.get().cast_const().cast()),
+    Address(expand_result_array.get().cast_const().cast()),
+    Address(reovim_lua_key_recursive.get().cast_const().cast()),
+    Address(main_thread.get().cast_const().cast()),
     Address((&raw const BUILTIN_MODULES).cast()),
 ];
 /// Constants the ported helpers use, in the order the test names them.

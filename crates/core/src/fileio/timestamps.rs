@@ -20,7 +20,8 @@ use core::{
     mem::MaybeUninit,
     ptr,
 };
-static mut BUSY: bool = false;
+use reovim_base::SyncCell;
+static BUSY: SyncCell<bool> = SyncCell::new(false);
 #[derive(Copy, Clone, PartialEq)]
 enum Reload {
     None,
@@ -189,7 +190,7 @@ pub(super) unsafe extern "C-unwind" fn buffer(b: *mut c_void) -> i32 {
             || (*field::<*mut c_void>(b, crate::value::window::BUFFER_MEMFILE)).is_null()
             || !buffer::reovim_buffer_type(b, 1)
             || *field::<bool>(b, crate::value::window::BUFFER_SAVING)
-            || BUSY
+            || *BUSY.get()
         {
             return 0;
         }
@@ -248,7 +249,7 @@ pub(super) unsafe extern "C-unwind" fn buffer(b: *mut c_void) -> i32 {
                         Reason::Time
                     };
                     let text = reason.text();
-                    BUSY = true;
+                    *BUSY.get() = true;
                     crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(
                         retired::VV_FCS_REASON,
                         text.as_ptr().cast(),
@@ -269,7 +270,7 @@ pub(super) unsafe extern "C-unwind" fn buffer(b: *mut c_void) -> i32 {
                         b,
                     );
                     *retired::allbuf_lock_ptr() -= 1;
-                    BUSY = false;
+                    *BUSY.get() = false;
                     if handled {
                         if !window::reovim_bufref_valid(saved.as_mut_ptr()) {
                             message::reovim_emsg(retired::file_timestamp_translation(10));

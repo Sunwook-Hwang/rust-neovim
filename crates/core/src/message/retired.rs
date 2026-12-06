@@ -6,6 +6,7 @@ use crate::garray::GArray;
 use crate::script::api_object::{ApiArray, ApiData, ApiObject, ApiString};
 use core::ffi::c_void;
 use core::ptr;
+use reovim_base::SyncCell;
 
 // Exact compile-time constants verified against Neovim C headers.
 const K_OPT_DY_FLAG_UHEX: u32 = 4;
@@ -79,59 +80,59 @@ const PROGRESS_TARGET_CMD: i32 = 0x01;
 
 // Exported global previously defined in `message.c`.
 #[allow(non_upper_case_globals)]
-pub static mut msg_hist_last: *mut History = ptr::null_mut();
+pub static msg_hist_last: SyncCell<*mut History> = SyncCell::new(ptr::null_mut());
 
 // File-static state previously defined in `message.c`.
-static mut MSG_HIST_FIRST: *mut History = ptr::null_mut();
-static mut MSG_HIST_TEMP: *mut History = ptr::null_mut();
-static mut MSG_HIST_LEN: i32 = 0;
-static mut MSG_HIST_MAX: i32 = 500;
-static mut DO_CLEAR_HIST_TEMP: bool = true;
-static mut LAST_MSGCHUNK: *mut Scroll = ptr::null_mut();
-static mut DO_CLEAR_SB_TEXT: i32 = 0;
-static mut MSG_FLAGS: i32 =
-    K_OPT_MOPT_FLAG_HIT_ENTER | K_OPT_MOPT_FLAG_HISTORY | K_OPT_MOPT_FLAG_PROGRESS;
-static mut MSG_WAIT: i32 = 0;
-static mut PROGRESS_MSG_TARGET: i32 = PROGRESS_TARGET_CMD;
-static mut VERBOSE_FD: *mut c_void = ptr::null_mut();
-static mut VERBOSE_DID_OPEN: bool = false;
-static mut KEEP_MSG_MORE: bool = false;
-static mut CONFIRM_MSG_USED: i32 = 0;
-static mut CONFIRM_MSG: *mut u8 = ptr::null_mut();
-static mut CONFIRM_BUTTONS: *mut u8 = ptr::null_mut();
-static mut MSG_EXT_KIND: *const u8 = ptr::null();
-static mut MSG_EXT_TRIGGER: *const u8 = ptr::null();
-static mut MSG_EXT_ID: ApiObject = ApiObject {
+static MSG_HIST_FIRST: SyncCell<*mut History> = SyncCell::new(ptr::null_mut());
+static MSG_HIST_TEMP: SyncCell<*mut History> = SyncCell::new(ptr::null_mut());
+static MSG_HIST_LEN: SyncCell<i32> = SyncCell::new(0);
+static MSG_HIST_MAX: SyncCell<i32> = SyncCell::new(500);
+static DO_CLEAR_HIST_TEMP: SyncCell<bool> = SyncCell::new(true);
+static LAST_MSGCHUNK: SyncCell<*mut Scroll> = SyncCell::new(ptr::null_mut());
+static DO_CLEAR_SB_TEXT: SyncCell<i32> = SyncCell::new(0);
+static MSG_FLAGS: SyncCell<i32> =
+    SyncCell::new(K_OPT_MOPT_FLAG_HIT_ENTER | K_OPT_MOPT_FLAG_HISTORY | K_OPT_MOPT_FLAG_PROGRESS);
+static MSG_WAIT: SyncCell<i32> = SyncCell::new(0);
+static PROGRESS_MSG_TARGET: SyncCell<i32> = SyncCell::new(PROGRESS_TARGET_CMD);
+static VERBOSE_FD: SyncCell<*mut c_void> = SyncCell::new(ptr::null_mut());
+static VERBOSE_DID_OPEN: SyncCell<bool> = SyncCell::new(false);
+static KEEP_MSG_MORE: SyncCell<bool> = SyncCell::new(false);
+static CONFIRM_MSG_USED: SyncCell<i32> = SyncCell::new(0);
+static CONFIRM_MSG: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
+static CONFIRM_BUTTONS: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
+static MSG_EXT_KIND: SyncCell<*const u8> = SyncCell::new(ptr::null());
+static MSG_EXT_TRIGGER: SyncCell<*const u8> = SyncCell::new(ptr::null());
+static MSG_EXT_ID: SyncCell<ApiObject> = SyncCell::new(ApiObject {
     kind: K_OBJECT_TYPE_INTEGER,
     data: ApiData { integer: 1 },
-};
-static mut MSG_EXT_CHUNKS: *mut ApiArray = ptr::null_mut();
-static mut MSG_EXT_LAST_CHUNK: GArray = GArray {
+});
+static MSG_EXT_CHUNKS: SyncCell<*mut ApiArray> = SyncCell::new(ptr::null_mut());
+static MSG_EXT_LAST_CHUNK: SyncCell<GArray> = SyncCell::new(GArray {
     len: 0,
     maxlen: 0,
     itemsize: 1,
     growsize: 40,
     data: ptr::null_mut(),
-};
-static mut MSG_EXT_LAST_ATTR: i32 = -1;
-static mut MSG_EXT_LAST_HL_ID: i32 = 0;
-static mut MSG_EXT_HISTORY: bool = false;
-static mut MSG_EXT_APPEND: bool = false;
-static mut MSG_GRID_POS_AT_FLUSH: i32 = 0;
-static mut MSG_ID_NEXT: i64 = 1;
-static mut IS_MULTIHL: i32 = 0;
-static mut PRE_VERBOSE_KIND: *const u8 = ptr::null();
-static mut VERBOSE_KIND_PTR: *const u8 = c"verbose".as_ptr().cast();
-static mut LAST_SOURCING_NAME: *mut u8 = ptr::null_mut();
-static mut LAST_SOURCING_LNUM: i32 = 0;
-static mut REDIR_COL: i32 = 0;
-static mut MESSAGE_SPECIAL_BUFFER: [u8; 7] = [0; 7];
-static mut MESSAGE_SHOWMODE_CLEAR: bool = false;
-static mut MESSAGE_MORE_ENTERED: bool = false;
-static mut MESSAGE_KEEP_ENTERED: i32 = 0;
-static mut MESSAGE_SOURCE_RECURSIVE: bool = false;
-static mut MESSAGE_ERROR_BUFFER: [u8; IOSIZE] = [0; IOSIZE];
-static mut MESSAGE_MULTILINE_BUFFER: [u8; 8192] = [0; 8192];
+});
+static MSG_EXT_LAST_ATTR: SyncCell<i32> = SyncCell::new(-1);
+static MSG_EXT_LAST_HL_ID: SyncCell<i32> = SyncCell::new(0);
+static MSG_EXT_HISTORY: SyncCell<bool> = SyncCell::new(false);
+static MSG_EXT_APPEND: SyncCell<bool> = SyncCell::new(false);
+static MSG_GRID_POS_AT_FLUSH: SyncCell<i32> = SyncCell::new(0);
+static MSG_ID_NEXT: SyncCell<i64> = SyncCell::new(1);
+static IS_MULTIHL: SyncCell<i32> = SyncCell::new(0);
+static PRE_VERBOSE_KIND: SyncCell<*const u8> = SyncCell::new(ptr::null());
+static VERBOSE_KIND_PTR: SyncCell<*const u8> = SyncCell::new(c"verbose".as_ptr().cast());
+static LAST_SOURCING_NAME: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
+static LAST_SOURCING_LNUM: SyncCell<i32> = SyncCell::new(0);
+static REDIR_COL: SyncCell<i32> = SyncCell::new(0);
+static MESSAGE_SPECIAL_BUFFER: SyncCell<[u8; 7]> = SyncCell::new([0; 7]);
+static MESSAGE_SHOWMODE_CLEAR: SyncCell<bool> = SyncCell::new(false);
+static MESSAGE_MORE_ENTERED: SyncCell<bool> = SyncCell::new(false);
+static MESSAGE_KEEP_ENTERED: SyncCell<i32> = SyncCell::new(0);
+static MESSAGE_SOURCE_RECURSIVE: SyncCell<bool> = SyncCell::new(false);
+static MESSAGE_ERROR_BUFFER: SyncCell<[u8; IOSIZE]> = SyncCell::new([0; IOSIZE]);
+static MESSAGE_MULTILINE_BUFFER: SyncCell<[u8; 8192]> = SyncCell::new([0; 8192]);
 
 use crate::autocmd::dispatch::direct::has_event;
 use crate::autocmd::retired::apply_autocmds_group;
@@ -308,27 +309,27 @@ pub mod host_fns {
     use super::*;
     #[inline(always)]
     pub(crate) fn first() -> *mut *mut History {
-        &raw mut super::MSG_HIST_FIRST
+        super::MSG_HIST_FIRST.get()
     }
     #[inline(always)]
     pub(crate) fn last() -> *mut *mut History {
-        &raw mut super::msg_hist_last
+        super::msg_hist_last.get()
     }
     #[inline(always)]
     pub(crate) fn temporary() -> *mut *mut History {
-        &raw mut super::MSG_HIST_TEMP
+        super::MSG_HIST_TEMP.get()
     }
     #[inline(always)]
     pub(crate) fn length() -> *mut i32 {
-        &raw mut super::MSG_HIST_LEN
+        super::MSG_HIST_LEN.get()
     }
     #[inline(always)]
     pub(crate) fn maximum() -> *mut i32 {
-        &raw mut super::MSG_HIST_MAX
+        super::MSG_HIST_MAX.get()
     }
     #[inline(always)]
     pub(crate) fn clear_temporary() -> *mut bool {
-        &raw mut super::DO_CLEAR_HIST_TEMP
+        super::DO_CLEAR_HIST_TEMP.get()
     }
     #[inline(always)]
     pub fn history_off() -> *mut bool {
@@ -340,39 +341,39 @@ pub mod host_fns {
     }
     #[inline(always)]
     pub(crate) fn kind() -> *mut *const u8 {
-        &raw mut super::MSG_EXT_KIND
+        super::MSG_EXT_KIND.get()
     }
     #[inline(always)]
     pub(crate) fn append() -> *mut bool {
-        &raw mut super::MSG_EXT_APPEND
+        super::MSG_EXT_APPEND.get()
     }
     #[inline(always)]
     pub(crate) fn history_added() -> *mut bool {
-        &raw mut super::MSG_EXT_HISTORY
+        super::MSG_EXT_HISTORY.get()
     }
     #[inline(always)]
     pub(crate) fn scroll_last() -> *mut *mut Scroll {
-        &raw mut super::LAST_MSGCHUNK
+        super::LAST_MSGCHUNK.get()
     }
     #[inline(always)]
     pub(crate) fn scroll_clear() -> *mut i32 {
-        &raw mut super::DO_CLEAR_SB_TEXT
+        super::DO_CLEAR_SB_TEXT.get()
     }
     #[inline(always)]
     pub(crate) fn special_buffer() -> *mut u8 {
-        (&raw mut super::MESSAGE_SPECIAL_BUFFER).cast()
+        super::MESSAGE_SPECIAL_BUFFER.get().cast()
     }
     #[inline(always)]
     pub(crate) fn unescape_buffer() -> *mut u8 {
-        (&raw mut super::reovim_mb_unescape_buffer).cast()
+        super::reovim_mb_unescape_buffer.get().cast()
     }
     #[inline(always)]
     pub(crate) fn trigger() -> *mut *const u8 {
-        &raw mut super::MSG_EXT_TRIGGER
+        super::MSG_EXT_TRIGGER.get()
     }
     #[inline(always)]
     pub(crate) fn redirection_column() -> *mut i32 {
-        &raw mut super::REDIR_COL
+        super::REDIR_COL.get()
     }
     #[inline(always)]
     pub(crate) fn verbose_file() -> *const *const u8 {
@@ -383,11 +384,11 @@ pub mod host_fns {
     }
     #[inline(always)]
     pub(crate) fn previous_verbose_kind() -> *mut *const u8 {
-        &raw mut super::PRE_VERBOSE_KIND
+        super::PRE_VERBOSE_KIND.get()
     }
     #[inline(always)]
     pub(crate) fn verbose_kind() -> *const *const u8 {
-        &raw const super::VERBOSE_KIND_PTR
+        super::VERBOSE_KIND_PTR.get().cast_const()
     }
     #[inline(always)]
     pub(crate) fn skip_verbose() -> *mut bool {
@@ -470,19 +471,19 @@ pub mod host_fns {
     }
     #[inline(always)]
     pub(crate) fn chunks() -> *mut *mut crate::script::api_object::ApiArray {
-        &raw mut super::MSG_EXT_CHUNKS
+        super::MSG_EXT_CHUNKS.get()
     }
     #[inline(always)]
     pub(crate) fn last_chunk() -> *mut crate::garray::GArray {
-        &raw mut super::MSG_EXT_LAST_CHUNK
+        super::MSG_EXT_LAST_CHUNK.get()
     }
     #[inline(always)]
     pub(crate) fn last_attribute() -> *mut i32 {
-        &raw mut super::MSG_EXT_LAST_ATTR
+        super::MSG_EXT_LAST_ATTR.get()
     }
     #[inline(always)]
     pub(crate) fn last_highlight() -> *mut i32 {
-        &raw mut super::MSG_EXT_LAST_HL_ID
+        super::MSG_EXT_LAST_HL_ID.get()
     }
     #[inline(always)]
     pub(crate) fn skip_flush() -> *mut bool {
@@ -494,15 +495,15 @@ pub mod host_fns {
     }
     #[inline(always)]
     pub(crate) fn message_id() -> *mut crate::script::api_object::ApiObject {
-        &raw mut super::MSG_EXT_ID
+        super::MSG_EXT_ID.get()
     }
     #[inline(always)]
     pub(crate) fn next_id() -> *mut i64 {
-        &raw mut super::MSG_ID_NEXT
+        super::MSG_ID_NEXT.get()
     }
     #[inline(always)]
     pub(crate) fn showmode_clear() -> *mut bool {
-        &raw mut super::MESSAGE_SHOWMODE_CLEAR
+        super::MESSAGE_SHOWMODE_CLEAR.get()
     }
     #[inline(always)]
     pub fn scrolled() -> *mut i32 {
@@ -566,11 +567,11 @@ pub mod host_fns {
     }
     #[inline(always)]
     pub(crate) fn verbose_stream() -> *mut *mut c_void {
-        &raw mut super::VERBOSE_FD
+        super::VERBOSE_FD.get()
     }
     #[inline(always)]
     pub(crate) fn verbose_opened() -> *mut bool {
-        &raw mut super::VERBOSE_DID_OPEN
+        super::VERBOSE_DID_OPEN.get()
     }
     #[inline(always)]
     pub(crate) fn print_callback() -> *mut crate::value::Callback {
@@ -622,7 +623,7 @@ pub mod host_fns {
     }
     #[inline(always)]
     pub(crate) fn position_flushed() -> *mut i32 {
-        &raw mut super::MSG_GRID_POS_AT_FLUSH
+        super::MSG_GRID_POS_AT_FLUSH.get()
     }
     #[inline(always)]
     pub(crate) fn scrolled_flushed() -> *mut i32 {
@@ -687,7 +688,7 @@ pub mod host_fns {
     }
     #[inline(always)]
     pub(crate) fn confirm_buttons() -> *mut *mut u8 {
-        &raw mut super::CONFIRM_BUTTONS
+        super::CONFIRM_BUTTONS.get()
     }
     #[inline(always)]
     pub fn ruler_column() -> *const i32 {
@@ -703,7 +704,7 @@ pub mod host_fns {
     }
     #[inline(always)]
     pub(crate) fn kept_more() -> *mut bool {
-        &raw mut super::KEEP_MSG_MORE
+        super::KEEP_MSG_MORE.get()
     }
     #[inline(always)]
     pub fn kept_highlight() -> *mut i32 {
@@ -719,11 +720,11 @@ pub mod host_fns {
     }
     #[inline(always)]
     pub(crate) fn pager_entered() -> *mut bool {
-        &raw mut super::MESSAGE_MORE_ENTERED
+        super::MESSAGE_MORE_ENTERED.get()
     }
     #[inline(always)]
     pub(crate) fn confirm_used() -> *mut i32 {
-        &raw mut super::CONFIRM_MSG_USED
+        super::CONFIRM_MSG_USED.get()
     }
     #[inline(always)]
     pub fn skip_redraw() -> *mut bool {
@@ -763,19 +764,19 @@ pub mod host_fns {
     }
     #[inline(always)]
     pub(crate) fn multihl() -> *mut i32 {
-        &raw mut super::IS_MULTIHL
+        super::IS_MULTIHL.get()
     }
     #[inline(always)]
     pub(crate) fn message_entered() -> *mut i32 {
-        &raw mut super::MESSAGE_KEEP_ENTERED
+        super::MESSAGE_KEEP_ENTERED.get()
     }
     #[inline(always)]
     pub(crate) fn message_flags() -> *mut i32 {
-        &raw mut super::MSG_FLAGS
+        super::MSG_FLAGS.get()
     }
     #[inline(always)]
     pub(crate) fn message_wait() -> *mut i32 {
-        &raw mut super::MSG_WAIT
+        super::MSG_WAIT.get()
     }
     #[inline(always)]
     pub fn global_busy() -> *mut i32 {
@@ -795,11 +796,11 @@ pub mod host_fns {
     }
     #[inline(always)]
     pub(crate) fn last_source() -> *mut *mut u8 {
-        &raw mut super::LAST_SOURCING_NAME
+        super::LAST_SOURCING_NAME.get()
     }
     #[inline(always)]
     pub(crate) fn last_source_line() -> *mut i32 {
-        &raw mut super::LAST_SOURCING_LNUM
+        super::LAST_SOURCING_LNUM.get()
     }
     #[inline(always)]
     pub(crate) fn source_stack() -> *const crate::garray::GArray {
@@ -807,7 +808,7 @@ pub mod host_fns {
     }
     #[inline(always)]
     pub(crate) fn source_recursive() -> *mut bool {
-        &raw mut super::MESSAGE_SOURCE_RECURSIVE
+        super::MESSAGE_SOURCE_RECURSIVE.get()
     }
     #[inline(always)]
     pub(crate) fn error_off() -> *const i32 {
@@ -889,7 +890,7 @@ pub mod host_fns {
     }
     #[inline(always)]
     pub(crate) fn progress_target() -> *mut i32 {
-        &raw mut super::PROGRESS_MSG_TARGET
+        super::PROGRESS_MSG_TARGET.get()
     }
     #[inline(always)]
     pub(crate) fn messages_option() -> *const *mut u8 {
@@ -901,7 +902,7 @@ pub mod host_fns {
     }
     #[inline(always)]
     pub(crate) fn confirm_text() -> *mut *mut u8 {
-        &raw mut super::CONFIRM_MSG
+        super::CONFIRM_MSG.get()
     }
     #[inline(always)]
     pub(crate) fn warning_index() -> i32 {
@@ -921,11 +922,11 @@ pub mod host_fns {
     }
     #[inline(always)]
     pub fn error_buffer() -> *mut u8 {
-        (&raw mut super::MESSAGE_ERROR_BUFFER).cast()
+        super::MESSAGE_ERROR_BUFFER.get().cast()
     }
     #[inline(always)]
     pub fn multiline_buffer() -> *mut u8 {
-        (&raw mut super::MESSAGE_MULTILINE_BUFFER).cast()
+        super::MESSAGE_MULTILINE_BUFFER.get().cast()
     }
     #[inline(always)]
     pub fn multiline_capacity() -> usize {

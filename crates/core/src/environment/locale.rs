@@ -12,6 +12,7 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
+use reovim_base::SyncCell;
 
 #[cfg(any(
     target_vendor = "apple",
@@ -305,10 +306,10 @@ pub unsafe extern "C" fn ex_language(eap: *mut *mut u8) {
     }
 }
 
-static mut AVAILABLE: *mut *mut u8 = ptr::null_mut();
-static mut COUNT: usize = 0;
+static AVAILABLE: SyncCell<*mut *mut u8> = SyncCell::new(ptr::null_mut());
+static COUNT: SyncCell<usize> = SyncCell::new(0);
 #[cfg(not(windows))]
-static mut CHECKED: bool = false;
+static CHECKED: SyncCell<bool> = SyncCell::new(false);
 
 #[cfg(not(windows))]
 unsafe fn find_locales(count: *mut usize) -> *mut *mut u8 {
@@ -343,9 +344,9 @@ unsafe fn find_locales(count: *mut usize) -> *mut *mut u8 {
 unsafe fn init_locales() {
     #[cfg(not(windows))]
     unsafe {
-        if !CHECKED {
-            CHECKED = true;
-            AVAILABLE = find_locales(&raw mut COUNT);
+        if !*CHECKED.get() {
+            *CHECKED.get() = true;
+            *AVAILABLE.get() = find_locales(COUNT.get());
         }
     }
 }
@@ -353,15 +354,15 @@ unsafe fn init_locales() {
 #[allow(dead_code)]
 pub(crate) unsafe fn reovim_free_locales() {
     unsafe {
-        if AVAILABLE.is_null() {
+        if (*AVAILABLE.get()).is_null() {
             return;
         }
-        for index in 0..COUNT {
-            xfree((*AVAILABLE.add(index)).cast());
+        for index in 0..*COUNT.get() {
+            xfree((*(*AVAILABLE.get()).add(index)).cast());
         }
-        xfree(AVAILABLE.cast());
-        AVAILABLE = ptr::null_mut();
-        COUNT = 0;
+        xfree((*AVAILABLE.get()).cast());
+        *AVAILABLE.get() = ptr::null_mut();
+        *COUNT.get() = 0;
     }
 }
 
@@ -377,8 +378,8 @@ pub unsafe extern "C" fn free_locales() {
 pub unsafe extern "C" fn get_locales(_xp: *mut c_void, index: i32) -> *mut u8 {
     unsafe {
         init_locales();
-        if (index as usize) < COUNT {
-            *AVAILABLE.add(index as usize)
+        if (index as usize) < *COUNT.get() {
+            *(*AVAILABLE.get()).add(index as usize)
         } else {
             ptr::null_mut()
         }

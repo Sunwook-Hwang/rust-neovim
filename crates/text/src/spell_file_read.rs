@@ -211,12 +211,12 @@ unsafe fn region(r: &mut Reader, p: *mut Slang, n: i32) -> i32 {
 }
 unsafe fn finish(t: *mut Table) -> i32 {
     unsafe {
-        if did_set_spelltab {
+        if *did_set_spelltab.get() {
             for i in 0..256 {
-                if spelltab.word[i] != (*t).word[i]
-                    || spelltab.upper[i] != (*t).upper[i]
-                    || spelltab.fold[i] != (*t).fold[i]
-                    || spelltab.capitals[i] != (*t).capitals[i]
+                if (*spelltab.get()).word[i] != (*t).word[i]
+                    || (*spelltab.get()).upper[i] != (*t).upper[i]
+                    || (*spelltab.get()).fold[i] != (*t).fold[i]
+                    || (*spelltab.get()).capitals[i] != (*t).capitals[i]
                 {
                     emsg(
                         c"E763: Word characters differ between spell files"
@@ -227,8 +227,8 @@ unsafe fn finish(t: *mut Table) -> i32 {
                 }
             }
         } else {
-            ptr::copy_nonoverlapping(t, &raw mut spelltab, 1);
-            did_set_spelltab = true;
+            ptr::copy_nonoverlapping(t, spelltab.get(), 1);
+            *did_set_spelltab.get() = true;
         }
         1
     }
@@ -1122,8 +1122,8 @@ unsafe fn load(name: *mut u8, lang: *mut u8, old: *mut Slang, silent: bool) -> *
         };
         if ok {
             if old.is_null() && !lang.is_null() {
-                (*p).sl_next = first_lang;
-                first_lang = p;
+                (*p).sl_next = *first_lang.get();
+                *first_lang.get() = p;
             }
         } else {
             if !lang.is_null() {

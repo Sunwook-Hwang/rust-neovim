@@ -6,12 +6,13 @@ use super::imp::{
     reovim_os_conpty_set_size, reovim_os_conpty_spawn, reovim_os_dyn_conpty_init,
     reovim_os_has_conpty_working,
 };
+use reovim_base::SyncCell;
 
-pub static mut pCreatePseudoConsole: Option<Create> = None;
+pub static pCreatePseudoConsole: SyncCell<Option<Create>> = SyncCell::new(None);
 
-pub static mut pResizePseudoConsole: Option<Resize> = None;
+pub static pResizePseudoConsole: SyncCell<Option<Resize>> = SyncCell::new(None);
 
-pub static mut pClosePseudoConsole: Option<Close> = None;
+pub static pClosePseudoConsole: SyncCell<Option<Close>> = SyncCell::new(None);
 
 // 64-bit Windows (`x86_64-pc-windows-msvc` / `aarch64-pc-windows-msvc`) layout:
 // - `STARTUPINFOW` is 104 bytes (align 8)

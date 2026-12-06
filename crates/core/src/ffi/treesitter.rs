@@ -1,6 +1,7 @@
 //! Centralized `Tree-sitter` external C bindings.
 
 use core::ffi::c_void;
+use reovim_base::SyncCell;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -234,7 +235,7 @@ pub const BUF_P_EOL: usize = 10380;
 pub const BUF_NO_EOL_LNUM: usize = 11100;
 
 const INPUT_BUFFER_SIZE: usize = 4096;
-static mut INPUT_BUFFER: [u8; INPUT_BUFFER_SIZE] = [0; INPUT_BUFFER_SIZE];
+static INPUT_BUFFER: SyncCell<[u8; INPUT_BUFFER_SIZE]> = SyncCell::new([0; INPUT_BUFFER_SIZE]);
 
 /// Returns whether line `number` (1-based) in a `count`-line buffer has a trailing `\n`.
 #[inline]
@@ -375,7 +376,7 @@ pub unsafe extern "C" fn input_cb(
             payload,
             position,
             bytes_read,
-            (&raw mut INPUT_BUFFER).cast(),
+            INPUT_BUFFER.get().cast(),
             INPUT_BUFFER_SIZE,
         )
     }

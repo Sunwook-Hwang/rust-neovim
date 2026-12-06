@@ -23,7 +23,7 @@ unsafe fn field<T>(t: *mut u8, index: usize) -> *mut T {
     unsafe { t.add(OFFSETS[index]).cast() }
 }
 fn timer_map() -> *mut crate::maps::Map {
-    (&raw mut hosts::timers).cast()
+    hosts::timers.get().cast()
 }
 macro_rules! timer {
  ($name:ident,$symbol:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:block)=>{

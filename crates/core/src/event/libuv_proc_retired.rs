@@ -21,6 +21,7 @@ use crate::{
     },
 };
 use core::{ffi::c_void, ptr};
+use reovim_base::SyncCell;
 
 pub use crate::logging::retired::log_uv_handles;
 pub use crate::upcalls_features::{
@@ -42,16 +43,16 @@ const K_XDG_RUNTIME_DIR: i32 = 4;
 const VV_SEND_SERVER: i32 = 28;
 
 // File-scope statics previously defined in `event/libuv_proc.c`.
-pub(crate) static mut REOVIM_PROC_IS_TEARING_DOWN: bool = false;
-pub(crate) static mut REOVIM_EXIT_NEED_DELAY: i32 = 0;
-pub(crate) static mut REOVIM_SERVER_WATCHERS: GArray = GArray {
+pub(crate) static REOVIM_PROC_IS_TEARING_DOWN: SyncCell<bool> = SyncCell::new(false);
+pub(crate) static REOVIM_EXIT_NEED_DELAY: SyncCell<i32> = SyncCell::new(0);
+pub(crate) static REOVIM_SERVER_WATCHERS: SyncCell<GArray> = SyncCell::new(GArray {
     len: 0,
     maxlen: 0,
     itemsize: 0,
     growsize: 0,
     data: ptr::null_mut(),
-};
-pub(crate) static mut REOVIM_SERVER_COUNT: u32 = 0;
+});
+pub(crate) static REOVIM_SERVER_COUNT: SyncCell<u32> = SyncCell::new(0);
 
 // Static callbacks previously defined in `event/libuv_proc.c`.
 

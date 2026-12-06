@@ -256,7 +256,7 @@ pub(super) unsafe extern "C" fn text_windows_quote() -> bool {
 /// # Safety
 /// Returns a pointer to the global 256-byte character table owned by `charset.c`.
 pub extern "C" fn reovim_chartab() -> *const u8 {
-    (&raw const G_CHARTAB).cast()
+    G_CHARTAB.get().cast_const().cast()
 }
 
 macro_rules! entry {
@@ -305,7 +305,7 @@ entry!(internal "transchar", entry_transchar, (c: i32) -> *mut u8, {
     crate::text::reovim_text_translate(
         c,
         transchar_charbuf_ptr(),
-        (&raw const G_CHARTAB).cast(),
+        G_CHARTAB.get().cast_const().cast(),
         *chartab_initialized_ptr(),
         !(*curbuf()).is_null() && decoded == CAR && get_fileformat((*curbuf()).cast()) == EOL_MAC,
         ((*dy_flags()) & K_OPT_DY_FLAG_UHEX) != 0,
@@ -316,7 +316,7 @@ entry!("transchar_buf", entry_transchar_buf, (buf: *const c_void, c: i32) -> *mu
     crate::text::reovim_text_translate(
         c,
         transchar_charbuf_ptr(),
-        (&raw const G_CHARTAB).cast(),
+        G_CHARTAB.get().cast_const().cast(),
         *chartab_initialized_ptr(),
         !buf.is_null() && decoded == CAR && get_fileformat(buf) == EOL_MAC,
         ((*dy_flags()) & K_OPT_DY_FLAG_UHEX) != 0,
@@ -339,7 +339,7 @@ entry!("transchar_hex", entry_transchar_hex, (buf: *mut u8, c: i32) -> usize,
 entry!("rl_mirror_ascii", entry_rl_mirror_ascii, (s: *mut u8, end: *mut u8) -> (),
     crate::text::reovim_text_reverse(s, end));
 entry!(internal "byte2cells", entry_byte2cells, (b: i32) -> i32,
-    crate::text::reovim_text_byte_cells(b, (&raw const G_CHARTAB).cast()));
+    crate::text::reovim_text_byte_cells(b, G_CHARTAB.get().cast_const().cast()));
 entry!("char2cells", entry_char2cells, (c: i32) -> i32,
     reovim_char2cells(c));
 entry!("ptr2cells", entry_ptr2cells, (p: *const u8) -> i32,
@@ -367,7 +367,7 @@ entry!("vim_strnsize", entry_vim_strnsize, (s: *const u8, len: i32) -> i32, {
     )
 });
 entry!("vim_isIDc", entry_vim_is_idc, (c: i32) -> bool,
-    crate::text::reovim_text_chartab(c, (&raw const G_CHARTAB).cast(), CT_ID_CHAR, false));
+    crate::text::reovim_text_chartab(c, G_CHARTAB.get().cast_const().cast(), CT_ID_CHAR, false));
 entry!(internal "vim_iswordc", entry_vim_iswordc, (c: i32) -> bool,
 crate::unicode::reovim_isword(
     c,
@@ -391,16 +391,16 @@ entry!(internal "vim_iswordp", entry_vim_iswordp, (p: *const u8) -> bool,
 entry!(internal "vim_iswordp_buf", entry_vim_iswordp_buf, (p: *const u8, buf: *mut c_void) -> bool,
     reovim_vim_iswordp_buf(p, buf));
 entry!("vim_isfilec", entry_vim_isfilec, (c: i32) -> bool,
-    crate::text::reovim_text_chartab(c, (&raw const G_CHARTAB).cast(), CT_FNAME_CHAR, true));
+    crate::text::reovim_text_chartab(c, G_CHARTAB.get().cast_const().cast(), CT_FNAME_CHAR, true));
 entry!("vim_is_fname_char", entry_vim_is_fname_char, (c: i32) -> bool,
-    crate::text::reovim_text_fname(c, (&raw const G_CHARTAB).cast()));
+    crate::text::reovim_text_fname(c, G_CHARTAB.get().cast_const().cast()));
 entry!(internal "vim_isfilec_or_wc", entry_vim_isfilec_or_wc, (c: i32) -> bool,
     reovim_vim_isfilec_or_wc(c));
 entry!("vim_isprintc", entry_vim_isprintc, (c: i32) -> bool, {
     if c < 0x100 {
-        return c > 0 && (G_CHARTAB[c as usize] & CT_PRINT_CHAR) != 0;
+        return c > 0 && ((*G_CHARTAB.get())[c as usize] & CT_PRINT_CHAR) != 0;
     }
-    crate::unicode::reovim_isprint(c, (&raw const G_CHARTAB).cast())
+    crate::unicode::reovim_isprint(c, G_CHARTAB.get().cast_const().cast())
 });
 entry!(internal "getwhitecols_curline", entry_getwhitecols_curline, () -> isize,
     crate::text::reovim_text_white_columns(get_cursor_line_ptr()));

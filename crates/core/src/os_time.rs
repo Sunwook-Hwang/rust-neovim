@@ -5,6 +5,7 @@ use crate::text::{reovim_text_strlcat, reovim_text_strlcpy};
 #[cfg(unix)]
 use core::ffi::CStr;
 use core::{ffi::c_void, ptr};
+use reovim_base::SyncCell;
 
 const LOGLVL_ERR: i32 = 4;
 
@@ -119,7 +120,7 @@ pub unsafe extern "C" fn reovim_os_sleep(ms: u64) {
 }
 
 #[cfg(unix)]
-static mut TZ_CACHE: [u8; 64] = [0; 64];
+static TZ_CACHE: SyncCell<[u8; 64]> = SyncCell::new([0; 64]);
 
 unsafe extern "C" fn reovim_os_localtime_r(seconds: i64, result: *mut c_void) -> *mut c_void {
     unsafe {
@@ -129,7 +130,7 @@ unsafe extern "C" fn reovim_os_localtime_r(seconds: i64, result: *mut c_void) ->
             if tz.is_null() {
                 tz = c"".as_ptr().cast_mut().cast();
             }
-            let cache = (&raw mut TZ_CACHE).cast::<u8>();
+            let cache = TZ_CACHE.get().cast::<u8>();
             let old = CStr::from_ptr(cache.cast()).to_bytes();
             let new = CStr::from_ptr(tz.cast()).to_bytes();
             if old != &new[..new.len().min(63)] {

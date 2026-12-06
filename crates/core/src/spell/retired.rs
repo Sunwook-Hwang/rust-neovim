@@ -172,8 +172,6 @@ pub use reovim_text::spell_dictionary::{first_lang, int_wordlist, repl_from, rep
 
 pub use reovim_text::spell_characters::{did_set_spelltab, spelltab};
 
-pub static mut e_format: *const u8 = c"E759: Format error in spell file".as_ptr().cast();
-
 // ============================================================================
 // File-private static state from spell.c, spellfile.c, spellsuggest.c
 // ============================================================================

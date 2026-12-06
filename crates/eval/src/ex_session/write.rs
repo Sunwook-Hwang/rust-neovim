@@ -37,7 +37,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_mkrc(argument: *mut c_void) {
         let vimrc = super::retired::reovim_write_commands[2];
         let command = || arg_field::<i32>(argument, 0);
         let view_session = command() == session || command() == view;
-        super::retired::did_lcd = 0;
+        *super::retired::did_lcd.get() = 0;
         let text = arg_field::<*const u8>(argument, 1);
         let mut owned = ptr::null_mut();
         let mut using_directory = false;

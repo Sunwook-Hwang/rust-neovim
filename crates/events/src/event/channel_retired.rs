@@ -29,6 +29,7 @@ use crate::{
     value::{Callback, Dict, Value, abi_types::CallbackReader as Reader},
 };
 use core::{ffi::c_void, ptr};
+use reovim_base::SyncCell;
 
 pub(super) use crate::event::libuv_proc::retired::{
     pty_proc_close_master, pty_proc_resize, pty_proc_resume, pty_proc_tty_name,
@@ -57,9 +58,9 @@ const F_DUPFD_CLOEXEC: i32 = 67;
 const F_DUPFD_CLOEXEC: i32 = 1030;
 
 // File-scope statics previously defined in `channel.c`.
-pub(super) static mut DID_STDIO: bool = false;
+pub(super) static DID_STDIO: SyncCell<bool> = SyncCell::new(false);
 /// Next free id for a job or rpc channel (`CHAN_STDERR + 1` == 3).
-pub(super) static mut NEXT_CHAN_ID: u64 = 3;
+pub(super) static NEXT_CHAN_ID: SyncCell<u64> = SyncCell::new(3);
 
 // Static callbacks previously defined in `channel.c`.
 

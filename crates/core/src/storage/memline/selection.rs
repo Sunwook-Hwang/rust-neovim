@@ -62,7 +62,8 @@ pub unsafe fn select_swap(
                     ) == mem::size_of::<ZeroBlock>() as isize
                     {
                         let z = block.as_ptr();
-                        native::PROC_RUNNING = lifecycle::reovim_storage_process_running(z, name);
+                        *native::PROC_RUNNING.get() =
+                            lifecycle::reovim_storage_process_running(z, name);
                         let full = *field::<*mut u8>(buffer, lifecycle::B_FFNAME);
                         let compare = if (*z).filename[898] & SAME_DIRECTORY_FLAG != 0 {
                             super::native::path_fnamecmp(
@@ -126,7 +127,7 @@ pub unsafe fn select_swap(
                     {
                         choice = 1;
                     }
-                    native::PROC_RUNNING = 0;
+                    *native::PROC_RUNNING.get() = 0;
                     if choice == 0 {
                         *lifecycle::no_wait() += 1;
                         let mut message = Vector::<u8> {
@@ -143,8 +144,11 @@ pub unsafe fn select_swap(
                             != ACTIONS[0]
                         {
                             native::dialog_tail(ptr::addr_of_mut!(message).cast(), display);
-                            choice = native::swap_dialog(message.items, native::PROC_RUNNING != 0);
-                            if native::PROC_RUNNING != 0 && choice >= 4 {
+                            choice = native::swap_dialog(
+                                message.items,
+                                *native::PROC_RUNNING.get() != 0,
+                            );
+                            if *native::PROC_RUNNING.get() != 0 && choice >= 4 {
                                 choice += 1;
                             }
                             native::msg_reset_scroll();

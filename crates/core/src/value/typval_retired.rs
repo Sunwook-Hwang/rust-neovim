@@ -5,6 +5,7 @@
 use super::control::{SortCallback, SortInfo};
 use super::*;
 use crate::value::abi_types::EvalFuncData as Data;
+use reovim_base::SyncCell;
 
 use crate::ffi::libc_ext::qsort;
 
@@ -21,16 +22,16 @@ unsafe impl Sync for SyncPtr {}
 pub const LUA_NOREF: i32 = -2;
 const NUMBUFLEN: usize = 65;
 
-pub static mut tv_in_free_unref_items: bool = false;
+pub static tv_in_free_unref_items: SyncCell<bool> = SyncCell::new(false);
 
 pub static mut reovim_dictionary_number_buffer: [u8; NUMBUFLEN] = [0; NUMBUFLEN];
 
-static mut reovim_value_equal_count: i32 = 0;
-static mut tv_equal_recurse_limit: i32 = 0;
-static mut reovim_value_lock_depth: i32 = 0;
-static mut sortinfo: *mut SortInfo = ptr::null_mut();
-static mut reovim_value_unchecked_buffer: [u8; NUMBUFLEN] = [0; NUMBUFLEN];
-static mut reovim_value_checked_buffer: [u8; NUMBUFLEN] = [0; NUMBUFLEN];
+static reovim_value_equal_count: SyncCell<i32> = SyncCell::new(0);
+static tv_equal_recurse_limit: SyncCell<i32> = SyncCell::new(0);
+static reovim_value_lock_depth: SyncCell<i32> = SyncCell::new(0);
+static sortinfo: SyncCell<*mut SortInfo> = SyncCell::new(ptr::null_mut());
+static reovim_value_unchecked_buffer: SyncCell<[u8; NUMBUFLEN]> = SyncCell::new([0; NUMBUFLEN]);
+static reovim_value_checked_buffer: SyncCell<[u8; NUMBUFLEN]> = SyncCell::new([0; NUMBUFLEN]);
 
 static NUM_ERRORS: [SyncPtr; 11] = [
     SyncPtr(c"E685: using an invalid value as a Number".as_ptr().cast()),
@@ -66,11 +67,11 @@ struct ReovimSortCall {
     compare: SortCallback,
 }
 
-static mut reovim_sort_call: *mut ReovimSortCall = ptr::null_mut();
+static reovim_sort_call: SyncCell<*mut ReovimSortCall> = SyncCell::new(ptr::null_mut());
 
 unsafe extern "C" fn reovim_sort_compare_bridge(a: *const c_void, b: *const c_void) -> i32 {
     unsafe {
-        let call = &*reovim_sort_call;
+        let call = &**reovim_sort_call.get();
         (call.compare)(call.context, a, b)
     }
 }
@@ -84,10 +85,10 @@ unsafe extern "C" fn reovim_sort_array(
 ) {
     unsafe {
         let mut call = ReovimSortCall { context, compare };
-        let saved = reovim_sort_call;
-        reovim_sort_call = &raw mut call;
+        let saved = *reovim_sort_call.get();
+        *reovim_sort_call.get() = &raw mut call;
         qsort(array, count, width, reovim_sort_compare_bridge);
-        reovim_sort_call = saved;
+        *reovim_sort_call.get() = saved;
     }
 }
 
@@ -238,15 +239,15 @@ pub mod host_fns {
     }
     #[inline(always)]
     pub fn gc_list() -> *mut *mut List {
-        &raw mut GC_FIRST_LIST
+        GC_FIRST_LIST.get()
     }
     #[inline(always)]
     pub fn gc_dict() -> *mut *mut Dict {
-        &raw mut GC_FIRST_DICT
+        GC_FIRST_DICT.get()
     }
     #[inline(always)]
     pub fn in_free() -> *const bool {
-        &raw const tv_in_free_unref_items
+        tv_in_free_unref_items.get().cast_const()
     }
     #[inline(always)]
     pub fn got_int() -> *const bool {
@@ -275,11 +276,11 @@ pub mod host_fns {
     }
     #[inline(always)]
     pub(crate) fn equal_count() -> *mut i32 {
-        &raw mut reovim_value_equal_count
+        reovim_value_equal_count.get()
     }
     #[inline(always)]
     pub(crate) fn equal_limit() -> *mut i32 {
-        &raw mut tv_equal_recurse_limit
+        tv_equal_recurse_limit.get()
     }
     #[inline(always)]
     pub(crate) fn invalid_blob() -> unsafe extern "C" fn(i32) {
@@ -303,7 +304,7 @@ pub(crate) mod ctrl_hf {
     use super::*;
     #[inline(always)]
     pub(crate) fn depth() -> *mut i32 {
-        &raw mut reovim_value_lock_depth
+        reovim_value_lock_depth.get()
     }
     #[inline(always)]
     pub(crate) fn max_depth() -> i32 {
@@ -321,7 +322,7 @@ pub(crate) mod ctrl_hf {
     }
     #[inline(always)]
     pub(crate) fn sort_info() -> *mut *mut SortInfo {
-        &raw mut sortinfo
+        sortinfo.get()
     }
     #[inline(always)]
     pub(crate) fn compare_fail() -> i32 {
@@ -342,11 +343,11 @@ pub(crate) mod ctrl_hf {
     }
     #[inline(always)]
     pub(crate) fn unchecked_buffer() -> *mut u8 {
-        (&raw mut reovim_value_unchecked_buffer).cast()
+        reovim_value_unchecked_buffer.get().cast()
     }
     #[inline(always)]
     pub(crate) fn checked_buffer() -> *mut u8 {
-        (&raw mut reovim_value_checked_buffer).cast()
+        reovim_value_checked_buffer.get().cast()
     }
 }
 

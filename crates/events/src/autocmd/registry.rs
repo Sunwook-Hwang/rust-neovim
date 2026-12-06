@@ -236,15 +236,15 @@ pub unsafe extern "C" fn reovim_autocmd_registry_layout(out: *mut usize, capacit
 // Compile-time values that replaced `RegistryHost` fields (batch 21 h2). Each doc comment is the
 // C initializer expression of the removed field in the retired `autocmd.c`.
 /// `&autocmds`
-pub(crate) const COMMANDS: *mut Commands = (&raw mut crate::autocmd::retired::autocmds).cast();
+pub(crate) const COMMANDS: *mut Commands = crate::autocmd::retired::autocmds.get().cast();
 /// `NUM_EVENTS`
 pub(crate) const COUNT: i32 = crate::autocmd::retired::NUM_EVENTS as i32;
 /// `&autocmd_busy`
 pub(crate) const BUSY: *const bool =
     (&raw const crate::startup::globals_retired::autocmd_busy).cast();
 /// `&au_need_clean`
-pub(crate) const NEED_CLEAN: *mut bool = &raw mut crate::autocmd::retired::au_need_clean;
+pub(crate) const NEED_CLEAN: *mut bool = crate::autocmd::retired::au_need_clean.get();
 /// `&map_augroup_name_to_id`
-pub(crate) const NAMES: *mut Map = &raw mut crate::autocmd::retired::map_augroup_name_to_id;
+pub(crate) const NAMES: *mut Map = crate::autocmd::retired::map_augroup_name_to_id.get();
 /// `&map_augroup_id_to_name`
-pub(crate) const IDS: *mut Map = &raw mut crate::autocmd::retired::map_augroup_id_to_name;
+pub(crate) const IDS: *mut Map = crate::autocmd::retired::map_augroup_id_to_name.get();

@@ -40,6 +40,7 @@ use core::{
     mem::MaybeUninit,
     ptr,
 };
+use reovim_base::SyncCell;
 
 // Constants the retired callbacks used (verified against C by the retirement test).
 /// `EVENT_SWAPEXISTS`
@@ -295,7 +296,7 @@ unsafe fn msg_end() -> bool {
 // File-scope state of the retired memline.c.
 
 /// PID of swapfile owner, or zero if not running.
-pub(super) static mut PROC_RUNNING: i32 = 0;
+pub(super) static PROC_RUNNING: SyncCell<i32> = SyncCell::new(0);
 
 #[repr(transparent)]
 pub struct SyncWrap<T>(pub T);

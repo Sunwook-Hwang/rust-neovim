@@ -20,6 +20,7 @@ use crate::{
     },
 };
 use core::{ffi::c_void, mem, ptr};
+use reovim_base::SyncCell;
 use reovim_base::{
     allocation::{self, xmalloc},
     garray::GArray,
@@ -37,7 +38,7 @@ const OFF_B_ML_LINE_COUNT: usize = 8;
 const OFF_B_P_SPO_FLAGS: usize = 1120;
 
 #[allow(non_upper_case_globals)]
-static mut spell_expand_need_cap: bool = false;
+static spell_expand_need_cap: SyncCell<bool> = SyncCell::new(false);
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -338,7 +339,7 @@ unsafe fn word_start(start: i32) -> i32 {
 unsafe fn expand_cap(col: i32) {
     unsafe {
         let w = *curwin_ptr();
-        spell_expand_need_cap = needs_cap(w, (*cursor(w)).line, col);
+        *spell_expand_need_cap.get() = needs_cap(w, (*cursor(w)).line, col);
     }
 }
 unsafe fn expand(_n: i32, pattern: *mut u8, matches: *mut *mut *mut u8) -> i32 {
@@ -349,7 +350,7 @@ unsafe fn expand(_n: i32, pattern: *mut u8, matches: *mut *mut *mut u8) -> i32 {
             &mut array,
             pattern,
             100,
-            spell_expand_need_cap,
+            *spell_expand_need_cap.get(),
             true,
         );
         *matches = array.data.cast();

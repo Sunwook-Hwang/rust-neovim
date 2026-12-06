@@ -10,6 +10,7 @@ use crate::upcalls::{
     reovim_upcall_l3_valid_name as valid_name,
 };
 use core::{ffi::c_void, ptr};
+use reovim_base::SyncCell;
 use reovim_base::{
     garray::GArray,
     grapheme::{self, utf8proc_grapheme_break_stateful},
@@ -21,15 +22,15 @@ use reovim_base::{
 const UTF8PROC_CASEFOLD: i32 = 1024;
 
 #[allow(non_upper_case_globals)]
-pub static mut spelltab: Table = Table {
+pub static spelltab: SyncCell<Table> = SyncCell::new(Table {
     word: [false; 256],
     upper: [false; 256],
     fold: [0; 256],
     capitals: [0; 256],
-};
+});
 
 #[allow(non_upper_case_globals)]
-pub static mut did_set_spelltab: bool = false;
+pub static did_set_spelltab: SyncCell<bool> = SyncCell::new(false);
 
 pub const OFF_W_S: usize = 16;
 pub const OFF_W_P_SPELL: usize = 1036;
@@ -72,7 +73,7 @@ pub unsafe fn upper(c: i32) -> bool {
         if c >= 128 {
             mb_isupper(c)
         } else {
-            spelltab.upper[c as usize]
+            (*spelltab.get()).upper[c as usize]
         }
     }
 }
@@ -82,7 +83,7 @@ unsafe fn fold(c: i32) -> i32 {
         if c >= 128 {
             text_unicode::reovim_text_fold(c, UTF8PROC_CASEFOLD, utf8proc_decompose_char)
         } else {
-            spelltab.fold[c as usize].into()
+            (*spelltab.get()).fold[c as usize].into()
         }
     }
 }
@@ -92,7 +93,7 @@ pub unsafe fn capital(c: i32) -> i32 {
         if c >= 128 {
             mb_toupper(c)
         } else {
-            spelltab.capitals[c as usize].into()
+            (*spelltab.get()).capitals[c as usize].into()
         }
     }
 }
@@ -126,7 +127,7 @@ unsafe fn is_word(p: *const u8, w: *const c_void) -> bool {
         let s = syntax(w);
         let mid = field::<bool>(s, OFF_B_SPELL_ISMW);
         if (*p).is_ascii() && !*mid.add(*p as usize) {
-            return spelltab.word[*p as usize];
+            return (*spelltab.get()).word[*p as usize];
         }
         let decoded = render::decode_bounded(p, usize::MAX).unwrap();
         let l = if *p == 0 {
@@ -164,7 +165,7 @@ unsafe fn is_word(p: *const u8, w: *const c_void) -> bool {
         if c > 255 {
             word_class(class(c), w)
         } else {
-            spelltab.word[c as usize]
+            (*spelltab.get()).word[c as usize]
         }
     }
 }
@@ -174,7 +175,7 @@ unsafe fn is_word_without_mid(p: *const u8, w: *const c_void) -> bool {
         if c > 255 {
             word_class(class(c), w)
         } else {
-            spelltab.word[c as usize]
+            (*spelltab.get()).word[c as usize]
         }
     }
 }
@@ -191,7 +192,7 @@ unsafe fn wide_word(p: *const i32, w: *const c_void) -> bool {
         if *next > 255 {
             word_class(class(*next), w)
         } else {
-            spelltab.word[*next as usize]
+            (*spelltab.get()).word[*next as usize]
         }
     }
 }
@@ -320,15 +321,15 @@ unsafe fn clear_table(t: *mut Table) {
 }
 unsafe fn initialize_table() {
     unsafe {
-        did_set_spelltab = false;
-        clear_table(&raw mut spelltab);
+        *did_set_spelltab.get() = false;
+        clear_table(spelltab.get());
         for i in 128..256 {
             let f = fold(i as i32);
             let u = mb_toupper(i as i32);
-            spelltab.upper[i] = mb_isupper(i as i32);
-            spelltab.word[i] = spelltab.upper[i] || mb_islower(i as i32);
-            spelltab.fold[i] = if f < 256 { f as u8 } else { i as u8 };
-            spelltab.capitals[i] = if u < 256 { u as u8 } else { i as u8 };
+            (*spelltab.get()).upper[i] = mb_isupper(i as i32);
+            (*spelltab.get()).word[i] = (*spelltab.get()).upper[i] || mb_islower(i as i32);
+            (*spelltab.get()).fold[i] = if f < 256 { f as u8 } else { i as u8 };
+            (*spelltab.get()).capitals[i] = if u < 256 { u as u8 } else { i as u8 };
         }
     }
 }
@@ -347,7 +348,7 @@ unsafe fn casefold(w: *const c_void, str: *const u8, len: i32, buf: *mut u8, cap
                 return 0;
             }
             if *p != 0 && (*p).is_ascii() {
-                let folded = spelltab.fold[*p as usize];
+                let folded = (*spelltab.get()).fold[*p as usize];
                 if folded.is_ascii() {
                     *buf.add(out as usize) = folded;
                     out += 1;
@@ -423,7 +424,7 @@ unsafe fn all_cap(word: *const u8, output: *mut u8) {
         let mut dst = output;
         while *p != 0 {
             if (*p).is_ascii() {
-                let mapped = spelltab.capitals[*p as usize];
+                let mapped = (*spelltab.get()).capitals[*p as usize];
                 if mapped.is_ascii() {
                     if dst.offset_from(output) >= 254 - 21 {
                         break;

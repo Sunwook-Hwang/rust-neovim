@@ -38,7 +38,7 @@ pub unsafe extern "C-unwind" fn reovim_ses_get_fname(
             && flags == ssop_ptr
             && *ssop_ptr & (4096 | 2048) != 0
             && autochdir == 0
-            && super::retired::did_lcd == 0
+            && *super::retired::did_lcd.get() == 0
         {
             short
         } else {

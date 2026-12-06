@@ -97,15 +97,15 @@ pub(crate) unsafe extern "C" fn reovim_os_dyn_conpty_init() -> i32 {
         for (name, dest) in [
             (
                 c"CreatePseudoConsole",
-                (&raw mut pCreatePseudoConsole).cast::<c_void>(),
+                pCreatePseudoConsole.get().cast::<c_void>(),
             ),
             (
                 c"ResizePseudoConsole",
-                (&raw mut pResizePseudoConsole).cast::<c_void>(),
+                pResizePseudoConsole.get().cast::<c_void>(),
             ),
             (
                 c"ClosePseudoConsole",
-                (&raw mut pClosePseudoConsole).cast::<c_void>(),
+                pClosePseudoConsole.get().cast::<c_void>(),
             ),
         ] {
             let Ok(address) = library.symbol(name) else {
@@ -195,7 +195,13 @@ pub(crate) unsafe extern "C" fn reovim_os_conpty_init(
             to = pipe(output, "out", count, &mut attrs);
             if to == INVALID {
                 Err((c"create output pipe failed", GetLastError()))
-            } else if pCreatePseudoConsole.unwrap()(coord(width, height), from, to, 0, p.cast()) < 0
+            } else if (*pCreatePseudoConsole.get()).unwrap()(
+                coord(width, height),
+                from,
+                to,
+                0,
+                p.cast(),
+            ) < 0
             {
                 Err((c"create pseudo console failed", GetLastError()))
             } else {
@@ -265,7 +271,9 @@ pub(crate) unsafe extern "C" fn reovim_os_conpty_spawn(
 }
 pub(crate) unsafe extern "C" fn reovim_os_conpty_set_size(p: Handle, width: u16, height: u16) {
     unsafe {
-        if pResizePseudoConsole.unwrap()(p.cast::<Handle>().read(), coord(width, height)) != 0 {
+        if (*pResizePseudoConsole.get()).unwrap()(p.cast::<Handle>().read(), coord(width, height))
+            != 0
+        {
             crate::logging::log_fmt(
                 4,
                 ptr::null(),
@@ -293,7 +301,7 @@ pub(crate) unsafe extern "C" fn reovim_os_conpty_free(p: Handle) {
             }
             let terminal = p.cast::<Handle>().read();
             if !terminal.is_null() {
-                pClosePseudoConsole.unwrap()(terminal);
+                (*pClosePseudoConsole.get()).unwrap()(terminal);
             }
         }
         xfree(p);

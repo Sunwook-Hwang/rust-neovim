@@ -1,6 +1,7 @@
 //! Link-time upcall targets exported for L3 `reovim-text` (`R1b`).
 
 use core::ffi::c_void;
+use reovim_base::SyncCell;
 
 /// # Safety
 /// Returns the live global `curwin` pointer for `reovim-text::spell_wordtree`.
@@ -1495,16 +1496,16 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_tv_list_append_string(
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_option_engine_ptr() -> *mut i64 {
     // SAFETY: caches the static option variable address for `'regexpengine'`.
     unsafe {
-        static mut CACHED: *mut i64 = core::ptr::null_mut();
-        if CACHED.is_null() {
+        static CACHED: SyncCell<*mut i64> = SyncCell::new(core::ptr::null_mut());
+        if (*CACHED.get()).is_null() {
             let idx = crate::options::lookup::reovim_find_option(c"regexpengine".as_ptr().cast());
             let opt = crate::options::retired::get_option(idx);
-            CACHED = *opt
+            *CACHED.get() = *opt
                 .cast::<u8>()
                 .add(crate::options::OPTION_VAR)
                 .cast::<*mut i64>();
         }
-        CACHED
+        *CACHED.get()
     }
 }
 
@@ -1514,16 +1515,16 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_option_engine_ptr() -> *m
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_maxmem() -> i64 {
     // SAFETY: caches the static option variable address for `'maxmempattern'`.
     unsafe {
-        static mut CACHED: *const i64 = core::ptr::null();
-        if CACHED.is_null() {
+        static CACHED: SyncCell<*const i64> = SyncCell::new(core::ptr::null());
+        if (*CACHED.get()).is_null() {
             let idx = crate::options::lookup::reovim_find_option(c"maxmempattern".as_ptr().cast());
             let opt = crate::options::retired::get_option(idx);
-            CACHED = *opt
+            *CACHED.get() = *opt
                 .cast::<u8>()
                 .add(crate::options::OPTION_VAR)
                 .cast::<*const i64>();
         }
-        *CACHED
+        **CACHED.get()
     }
 }
 

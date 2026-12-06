@@ -3,6 +3,7 @@
 use super::{records, retired_prep, trace};
 use core::ffi::{c_char, c_int, c_void};
 use core::ptr;
+use reovim_base::SyncCell;
 
 const MAXPATHL: usize = 4096;
 #[allow(dead_code)]
@@ -12,7 +13,7 @@ const VV_SEND_SERVER: i32 = 28;
 const LOGLVL_WRN: i32 = 3;
 const OFF_G_STATS_LOG_SKIP: usize = 16;
 
-static mut LOG_FILE_PATH: [c_char; MAXPATHL + 1] = [0; MAXPATHL + 1];
+static LOG_FILE_PATH: SyncCell<[c_char; MAXPATHL + 1]> = SyncCell::new([0; MAXPATHL + 1]);
 
 use crate::ffi::libc_ext::fputs;
 use crate::os_time::entry_os_localtime as os_localtime;
@@ -128,7 +129,7 @@ unsafe extern "C" fn reovim_log_open_failed() {
             c"open_log_file".as_ptr().cast(),
             147,
             cause,
-            (&raw const LOG_FILE_PATH).cast(),
+            LOG_FILE_PATH.get().cast_const().cast(),
             &output,
         );
     }
@@ -183,7 +184,7 @@ pub(super) unsafe fn log_text(
 pub unsafe extern "C" fn log_init() {
     unsafe {
         records::reovim_log_init(
-            (&raw mut LOG_FILE_PATH).cast(),
+            LOG_FILE_PATH.get().cast(),
             MAXPATHL + 1,
             K_XDG_STATE_HOME,
             reovim_warn_log_dir,
@@ -220,7 +221,7 @@ pub unsafe extern "C" fn log_uv_handles(loop_: *mut c_void) {
 pub unsafe extern "C" fn open_log_file() -> *mut c_void {
     unsafe {
         super::reovim_open_log_file(
-            (&raw const LOG_FILE_PATH).cast(),
+            LOG_FILE_PATH.get().cast_const().cast(),
             stderr,
             reovim_log_open_failed,
         )

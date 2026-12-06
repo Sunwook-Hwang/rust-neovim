@@ -560,7 +560,7 @@ pub(crate) const STACK_ITEM: usize = 32;
 pub(crate) const STACK_LINE: usize = 0;
 /// `&active_apc_list`
 pub(crate) const ACTIVE: *const *mut ActiveCommand =
-    &raw const crate::autocmd::retired::active_apc_list;
+    crate::autocmd::retired::active_apc_list.get().cast_const();
 /// `&p_verbose`
 pub(crate) const VERBOSE: *const i64 =
     (&raw const crate::startup::globals_retired::p_verbose).cast();

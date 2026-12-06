@@ -35,11 +35,11 @@ pub mod proc_hf {
     }
     #[inline(always)]
     pub fn tearing_down() -> *mut bool {
-        &raw mut crate::event::libuv_proc::retired::REOVIM_PROC_IS_TEARING_DOWN
+        crate::event::libuv_proc::retired::REOVIM_PROC_IS_TEARING_DOWN.get()
     }
     #[inline(always)]
     pub fn exit_delay() -> *mut i32 {
-        &raw mut crate::event::libuv_proc::retired::REOVIM_EXIT_NEED_DELAY
+        crate::event::libuv_proc::retired::REOVIM_EXIT_NEED_DELAY.get()
     }
     #[inline(always)]
     pub fn got_int() -> *mut bool {

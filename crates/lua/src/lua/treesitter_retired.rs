@@ -30,6 +30,7 @@ use core::{
     mem::size_of,
     ptr,
 };
+use reovim_base::SyncCell;
 
 pub(super) use crate::allocation::xstrdup;
 pub(super) use crate::foundations::memory_retired::{xcalloc, xfree, xmalloc, xrealloc};
@@ -83,7 +84,7 @@ const LUA_REG_END: LuaLReg = LuaLReg {
 };
 
 // File-scope state previously owned by `lua/treesitter.c`.
-static mut LANGS: Vec<(*const u8, *mut c_void)> = Vec::new();
+static LANGS: SyncCell<Vec<(*const u8, *mut c_void)>> = SyncCell::new(Vec::new());
 
 struct ReaperState {
     queue: Vec<usize>,
@@ -250,14 +251,14 @@ unsafe fn cstr_eq(a: *const u8, b: *const u8) -> bool {
 
 pub(super) unsafe extern "C" fn reovim_ts_language_contains(name: *const u8) -> bool {
     unsafe {
-        let langs = &*(&raw const LANGS);
+        let langs = &*LANGS.get().cast_const();
         langs.iter().any(|&(k, _)| cstr_eq(k, name))
     }
 }
 
 pub(super) unsafe extern "C" fn reovim_ts_language_lookup(name: *const u8) -> *mut c_void {
     unsafe {
-        let langs = &*(&raw const LANGS);
+        let langs = &*LANGS.get().cast_const();
         for &(k, v) in langs {
             if cstr_eq(k, name) {
                 return v;
@@ -269,7 +270,7 @@ pub(super) unsafe extern "C" fn reovim_ts_language_lookup(name: *const u8) -> *m
 
 pub(super) unsafe extern "C" fn reovim_ts_language_insert(name: *const u8, language: *mut c_void) {
     unsafe {
-        let langs = &mut *(&raw mut LANGS);
+        let langs = &mut *LANGS.get();
         for entry in langs.iter_mut() {
             if cstr_eq(entry.0, name) {
                 entry.1 = language;
@@ -282,7 +283,7 @@ pub(super) unsafe extern "C" fn reovim_ts_language_insert(name: *const u8, langu
 
 pub(super) unsafe extern "C" fn reovim_ts_language_remove(name: *const u8, key: *mut *const u8) {
     unsafe {
-        let langs = &mut *(&raw mut LANGS);
+        let langs = &mut *LANGS.get();
         if let Some(pos) = langs.iter().position(|&(k, _)| cstr_eq(k, name)) {
             let (stored_key, _) = langs.swap_remove(pos);
             if !key.is_null() {

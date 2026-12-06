@@ -5,14 +5,15 @@ use crate::{
     garray::{GArray, ga_clear_strings, ga_grow},
 };
 use core::{ffi::CStr, ptr, slice};
+use reovim_base::SyncCell;
 // Like the script table, the autoload registry is mutated on the editor thread.
-static mut LOADED: GArray = GArray {
+static LOADED: SyncCell<GArray> = SyncCell::new(GArray {
     len: 0,
     maxlen: 0,
     itemsize: size_of::<*mut u8>() as i32,
     growsize: 4,
     data: ptr::null_mut(),
-};
+});
 pub unsafe extern "C" fn reovim_autoload_name(name: *const u8, len: usize) -> *mut u8 {
     unsafe {
         let name = slice::from_raw_parts(name, len);
@@ -44,14 +45,17 @@ pub(super) unsafe extern "C" fn reovim_script_autoload(
             return false;
         }
         let file = reovim_autoload_name(name, len);
-        let previously_loaded = (0..LOADED.len as usize).any(|i| {
-            let stored = *LOADED.data.cast::<*mut u8>().add(i);
+        let previously_loaded = (0..(*LOADED.get()).len as usize).any(|i| {
+            let stored = *(*LOADED.get()).data.cast::<*mut u8>().add(i);
             CStr::from_ptr(stored.cast()) == CStr::from_ptr(file.cast())
         });
         if !previously_loaded {
-            ga_grow(&raw mut LOADED, 1);
-            *LOADED.data.cast::<*mut u8>().add(LOADED.len as usize) = file;
-            LOADED.len += 1;
+            ga_grow(LOADED.get(), 1);
+            *(*LOADED.get())
+                .data
+                .cast::<*mut u8>()
+                .add((*LOADED.get()).len as usize) = file;
+            (*LOADED.get()).len += 1;
         }
         let mut sid = 0_i32;
         let ok = (!previously_loaded || reload)
@@ -65,6 +69,6 @@ pub(super) unsafe extern "C" fn reovim_script_autoload(
 }
 pub unsafe extern "C" fn reovim_free_autoload_scriptnames() {
     unsafe {
-        ga_clear_strings(&raw mut LOADED);
+        ga_clear_strings(LOADED.get());
     }
 }

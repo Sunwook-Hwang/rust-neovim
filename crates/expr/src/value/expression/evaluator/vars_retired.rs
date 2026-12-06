@@ -8,6 +8,7 @@ use crate::decoration::{ApiArray, ApiString};
 use crate::startup::globals_retired;
 use crate::value::expression::evaluator::LValue;
 use crate::value::expression::evaluator::{Builtin, MpackParser, RandomState};
+use reovim_base::SyncCell;
 
 use crate::value::expression::evaluator::remaining_builtins::remaining_builtins_funcs_retired::get_function_name;
 
@@ -146,18 +147,18 @@ thread_local! {
     };
 }
 
-static mut varnamebuf: *mut u8 = ptr::null_mut();
-static mut varnamebuflen: usize = 0;
-static mut redir_lval: *mut LValue = ptr::null_mut();
-static mut redir_endp: *mut u8 = ptr::null_mut();
-static mut redir_varname: *mut u8 = ptr::null_mut();
-static mut redir_ga: GArray = GArray {
+static varnamebuf: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
+static varnamebuflen: SyncCell<usize> = SyncCell::new(0);
+static redir_lval: SyncCell<*mut LValue> = SyncCell::new(ptr::null_mut());
+static redir_endp: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
+static redir_varname: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
+static redir_ga: SyncCell<GArray> = SyncCell::new(GArray {
     len: 0,
     maxlen: 0,
     itemsize: 0,
     growsize: 0,
     data: ptr::null_mut(),
-};
+});
 
 pub(super) const VIMVAR_COUNT: usize = 107;
 thread_local! {
@@ -569,27 +570,27 @@ pub mod var_host_fns {
     }
     #[inline(always)]
     pub(crate) fn redir_name() -> *mut *mut u8 {
-        &raw mut redir_varname
+        redir_varname.get()
     }
     #[inline(always)]
     pub(crate) fn redir_value() -> *mut *mut LValue {
-        &raw mut redir_lval
+        redir_lval.get()
     }
     #[inline(always)]
     pub(crate) fn redir_end() -> *mut *mut u8 {
-        &raw mut redir_endp
+        redir_endp.get()
     }
     #[inline(always)]
     pub(crate) fn redir_array() -> *mut GArray {
-        &raw mut redir_ga
+        redir_ga.get()
     }
     #[inline(always)]
     pub(crate) fn prefix_buffer() -> *mut *mut u8 {
-        &raw mut varnamebuf
+        varnamebuf.get()
     }
     #[inline(always)]
     pub(crate) fn prefix_capacity() -> *mut usize {
-        &raw mut varnamebuflen
+        varnamebuflen.get()
     }
 }
 
@@ -818,12 +819,12 @@ pub mod eval_host_fns {
 
 pub static reovim_variable_host: RetiredVariableTable = RetiredVariableTable {
     indices: (&raw const reovim_variable_indices).cast(),
-    redir_name: &raw mut redir_varname,
-    redir_value: &raw mut redir_lval,
-    redir_end: &raw mut redir_endp,
-    redir_array: &raw mut redir_ga,
-    prefix_buffer: &raw mut varnamebuf,
-    prefix_capacity: &raw mut varnamebuflen,
+    redir_name: redir_varname.get(),
+    redir_value: redir_lval.get(),
+    redir_end: redir_endp.get(),
+    redir_array: redir_ga.get(),
+    prefix_buffer: varnamebuf.get(),
+    prefix_capacity: varnamebuflen.get(),
 };
 
 pub mod var_runtime_host {
@@ -875,11 +876,11 @@ pub mod var_runtime_host {
     }
     #[inline(always)]
     pub(crate) fn prefix_buffer() -> *mut *mut u8 {
-        &raw mut varnamebuf
+        varnamebuf.get()
     }
     #[inline(always)]
     pub(crate) fn prefix_capacity() -> *mut usize {
-        &raw mut varnamebuflen
+        varnamebuflen.get()
     }
     #[inline(always)]
     pub(crate) fn script_context() -> *mut parser::ScriptContext {

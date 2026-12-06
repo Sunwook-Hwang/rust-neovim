@@ -58,7 +58,7 @@ unsafe fn bytes<'a>(s: *const u8) -> &'a [u8] {
 unsafe fn choose(sug: &SugInfo, msg_scroll_save: i32, verbose_level: i32) -> i32 {
     // SAFETY: `sug` holds valid suggestion entries and `badptr`.
     unsafe {
-        let flags = sps_flags;
+        let flags = *sps_flags.get();
         let rl = sugcmd_choose_begin(sug.badlen, sug.badptr);
         let count = sug.ga.len;
         let mut text = Vec::with_capacity(IOSIZE);
@@ -190,10 +190,10 @@ unsafe fn suggest(count: i32) {
             let line = allocation::xmalloc(len + 1).cast::<u8>();
             ptr::copy_nonoverlapping(curline, line, len);
             *line.add(len) = 0;
-            spell_suggest_timeout = 5000;
+            *spell_suggest_timeout.get() = 5000;
 
             let mut sug = mem::zeroed::<SugInfo>();
-            let limit = sps_limit.min(rows - 2);
+            let limit = (*sps_limit.get()).min(rows - 2);
             suggest_drive::find_suggest(
                 line.add((*cursor()).col as usize),
                 badlen,
@@ -220,21 +220,21 @@ unsafe fn suggest(count: i32) {
                 let stp = *sug.ga.data.cast::<Suggest>().add(selected as usize - 1);
                 let word = bytes(stp.word);
                 let after = sug.badptr.add(stp.orglen as usize);
-                allocation::xfree(repl_from.cast());
-                repl_from = ptr::null_mut();
-                allocation::xfree(repl_to.cast());
-                repl_to = ptr::null_mut();
+                allocation::xfree((*repl_from.get()).cast());
+                *repl_from.get() = ptr::null_mut();
+                allocation::xfree((*repl_to.get()).cast());
+                *repl_to.get() = ptr::null_mut();
                 if sug.badlen > stp.orglen {
                     let rest = bytes(after);
                     let rest = &rest[..rest.len().min((sug.badlen - stp.orglen) as usize)];
                     let mut to = [word, rest].concat();
                     to.truncate(IOSIZE - 1);
                     to.push(0);
-                    repl_from = allocation::xmemdupz(sug.badptr.cast(), sug.badlen as usize);
-                    repl_to = allocation::xstrdup(to.as_ptr());
+                    *repl_from.get() = allocation::xmemdupz(sug.badptr.cast(), sug.badlen as usize);
+                    *repl_to.get() = allocation::xstrdup(to.as_ptr());
                 } else {
-                    repl_from = allocation::xmemdupz(sug.badptr.cast(), stp.orglen as usize);
-                    repl_to = allocation::xstrdup(stp.word);
+                    *repl_from.get() = allocation::xmemdupz(sug.badptr.cast(), stp.orglen as usize);
+                    *repl_to.get() = allocation::xstrdup(stp.word);
                 }
 
                 let line_len = bytes(line).len();

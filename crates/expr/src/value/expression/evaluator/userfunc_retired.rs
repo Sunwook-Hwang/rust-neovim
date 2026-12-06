@@ -7,6 +7,7 @@ use crate::startup::globals_retired;
 use crate::value::expression::evaluator::EvalArg;
 use crate::value::expression::evaluator::FuncExec;
 use crate::value::expression::evaluator::parser::ScriptContext;
+use reovim_base::SyncCell;
 
 #[inline]
 const fn reovim_gc_host() -> *const gc::GcHost {
@@ -103,15 +104,15 @@ thread_local! {
     };
 }
 
-static mut funcargs: GArray = GArray {
+static funcargs: SyncCell<GArray> = SyncCell::new(GArray {
     len: 0,
     maxlen: 0,
     itemsize: 0,
     growsize: 0,
     data: ptr::null_mut(),
-};
-static mut current_funccal: *mut Call = ptr::null_mut();
-static mut funccal_stack: *mut SavedCall = ptr::null_mut();
+});
+static current_funccal: SyncCell<*mut Call> = SyncCell::new(ptr::null_mut());
+static funccal_stack: SyncCell<*mut SavedCall> = SyncCell::new(ptr::null_mut());
 
 pub(crate) unsafe extern "C" fn reovim_user_testing() -> bool {
     unsafe { super::super::vars::retired::entry_get_vim_var_nr(VV_TESTING) != 0 }
@@ -320,13 +321,13 @@ pub struct RetiredUserTable {
 
 /// `funcargs` (formerly reached through the removed `parser::UserHost`).
 pub(crate) fn function_arguments() -> *mut GArray {
-    &raw mut funcargs
+    funcargs.get()
 }
 
 unsafe impl Sync for RetiredUserTable {}
 unsafe impl Sync for UserRuntime {}
 pub static reovim_user_host: RetiredUserTable = RetiredUserTable {
-    arguments: &raw mut funcargs,
+    arguments: funcargs.get(),
 };
 
 pub mod def_host_fns {
@@ -355,7 +356,7 @@ pub mod user_host {
     }
     #[inline(always)]
     pub fn current() -> *mut *mut Call {
-        &raw mut current_funccal
+        current_funccal.get()
     }
     #[inline(always)]
     pub fn previous() -> *mut *mut Call {
@@ -363,7 +364,7 @@ pub mod user_host {
     }
     #[inline(always)]
     pub fn stack() -> *mut *mut SavedCall {
-        &raw mut funccal_stack
+        funccal_stack.get()
     }
     #[inline(always)]
     pub fn made_copy() -> *mut i32 {
@@ -383,7 +384,7 @@ pub mod user_host {
     }
     #[inline(always)]
     pub fn funcargs() -> *mut GArray {
-        &raw mut super::funcargs
+        super::funcargs.get()
     }
     #[inline(always)]
     pub fn gc() -> *const gc::GcHost {

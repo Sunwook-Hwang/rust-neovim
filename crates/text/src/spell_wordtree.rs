@@ -10,6 +10,7 @@ use crate::upcalls::{
     reovim_upcall_l3_veryfast_breakcheck as veryfast_breakcheck,
 };
 use core::{ffi::c_void, mem, ptr};
+use reovim_base::SyncCell;
 use reovim_base::{
     allocation,
     hashtab::{self, HashTable},
@@ -17,11 +18,11 @@ use reovim_base::{
 };
 
 #[allow(non_upper_case_globals)]
-pub static mut compress_start: i32 = 30000;
+pub static compress_start: SyncCell<i32> = SyncCell::new(30000);
 #[allow(non_upper_case_globals)]
-pub static mut compress_inc: i32 = 100;
+pub static compress_inc: SyncCell<i32> = SyncCell::new(100);
 #[allow(non_upper_case_globals)]
-pub static mut compress_added: i32 = 500000;
+pub static compress_added: SyncCell<i32> = SyncCell::new(500000);
 
 const SBLOCKSIZE: usize = 16000;
 const MAXWLEN: usize = 254;
@@ -362,17 +363,17 @@ pub unsafe fn add_word(
         if *cnt > 1 {
             *cnt -= 1;
             if *cnt == 1 {
-                *blocks += compress_inc;
+                *blocks += *compress_inc.get();
             }
         }
         let due = if *cnt == 1 {
             *at::<i32>(spin, OFF_SI_FREE_COUNT) < MAXWLEN as i32
         } else {
-            *blocks >= compress_start
+            *blocks >= *compress_start.get()
         };
         if due {
-            *blocks -= compress_inc;
-            *cnt = compress_added;
+            *blocks -= *compress_inc.get();
+            *cnt = *compress_added.get();
             if *at::<i32>(spin, OFF_SI_VERBOSE) != 0 {
                 reovim_spell_wordtree_compressing();
             }

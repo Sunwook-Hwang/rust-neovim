@@ -69,8 +69,9 @@ pub unsafe fn swap_info(name: *mut u8, msg: *mut c_void) -> i64 {
                     if pid != 0 {
                         append(msg, 15, ptr::null());
                         native::report_append(msg, 16, ptr::null(), pid as i32);
-                        native::PROC_RUNNING = lifecycle::reovim_storage_process_running(z, name);
-                        if native::PROC_RUNNING != 0 {
+                        *native::PROC_RUNNING.get() =
+                            lifecycle::reovim_storage_process_running(z, name);
+                        if *native::PROC_RUNNING.get() != 0 {
                             append(msg, 17, ptr::null());
                         }
                     }

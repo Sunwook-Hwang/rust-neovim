@@ -202,7 +202,7 @@ pub unsafe fn make(spin: *mut c_void, wfname: *const u8) {
         // Use the loaded language when there is one, otherwise read the .spl file back to
         // get the compressed tree of case-folded words.
         let mut free_slang = false;
-        let mut slang = first_lang;
+        let mut slang = *first_lang.get();
         while !slang.is_null() {
             if same_file(wfname, (*slang).sl_fname) {
                 break;

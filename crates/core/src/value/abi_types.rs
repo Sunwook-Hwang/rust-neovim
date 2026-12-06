@@ -6,6 +6,7 @@ use crate::options::OptionString;
 use crate::value::Callback;
 use crate::value::mbyte::Position;
 use core::ffi::c_void;
+use reovim_base::SyncCell;
 
 // --- L3 (`regex`, `search::patterns`) ---
 
@@ -489,16 +490,17 @@ pub static mut script_items: crate::garray::GArray = crate::garray::GArray {
 };
 
 #[allow(non_upper_case_globals)]
-pub static mut Versions: [*mut u8; 5] = [
+pub static Versions: SyncCell<[*mut u8; 5]> = SyncCell::new([
     c"8.1".as_ptr().cast_mut().cast(),
     c"8.2".as_ptr().cast_mut().cast(),
     c"9.0".as_ptr().cast_mut().cast(),
     c"9.1".as_ptr().cast_mut().cast(),
     c"9.2".as_ptr().cast_mut().cast(),
-];
+]);
 
 #[allow(non_upper_case_globals)]
-pub static mut longVersion: *mut u8 = c"NVIM v0.12.5".as_ptr().cast_mut().cast();
+pub static longVersion: SyncCell<*mut u8> =
+    SyncCell::new(c"NVIM v0.12.5".as_ptr().cast_mut().cast());
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -634,4 +636,4 @@ pub struct ExCommand {
     pub stack: *mut c_void,
 }
 
-pub static mut G_CHARTAB: [u8; 256] = [0; 256];
+pub static G_CHARTAB: SyncCell<[u8; 256]> = SyncCell::new([0; 256]);

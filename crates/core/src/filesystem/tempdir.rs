@@ -9,6 +9,7 @@ use crate::{
     text::length,
 };
 use core::{ffi::CStr, ptr};
+use reovim_base::SyncCell;
 use std::io::Write;
 
 use crate::fileio::retired::{
@@ -16,16 +17,16 @@ use crate::fileio::retired::{
     vim_tempdir_dp,
 };
 
-static mut DISAPPEARED: i32 = 0;
-static mut COUNT: u64 = 0;
+static DISAPPEARED: SyncCell<i32> = SyncCell::new(0);
+static COUNT: SyncCell<u64> = SyncCell::new(0);
 
 #[cfg(unix)]
 unsafe fn open_dir() {
     unsafe {
-        if vim_tempdir_dp.is_null() {
-            let dir = crate::ffi::libc_ext::opendir(VIM_TEMPDIR);
+        if (*vim_tempdir_dp.get()).is_null() {
+            let dir = crate::ffi::libc_ext::opendir(*VIM_TEMPDIR.get());
             if !dir.is_null() {
-                vim_tempdir_dp = dir;
+                *vim_tempdir_dp.get() = dir;
                 crate::fileio::retired::temp_lock(dir);
             }
         }
@@ -48,7 +49,7 @@ unsafe fn set(name: *const u8) -> bool {
             n += 1;
             *tmp.add(n) = 0;
         }
-        VIM_TEMPDIR = reovim_xmemdupz(tmp.cast(), n).cast();
+        *VIM_TEMPDIR.get() = reovim_xmemdupz(tmp.cast(), n).cast();
         open_dir();
         reovim_xfree(tmp.cast());
         true
@@ -137,21 +138,21 @@ unsafe fn make() {
 /// `vim_gettempdir()`: the private temp directory, created on first use.
 pub unsafe fn get() -> *mut u8 {
     unsafe {
-        if VIM_TEMPDIR.is_null() || !reovim_os_isdir(VIM_TEMPDIR) {
-            if !VIM_TEMPDIR.is_null() {
-                DISAPPEARED += 1;
+        if (*VIM_TEMPDIR.get()).is_null() || !reovim_os_isdir(*VIM_TEMPDIR.get()) {
+            if !(*VIM_TEMPDIR.get()).is_null() {
+                *DISAPPEARED.get() += 1;
                 log(
-                    if DISAPPEARED == 1 { 6 } else { 7 },
-                    VIM_TEMPDIR,
+                    if *DISAPPEARED.get() == 1 { 6 } else { 7 },
+                    *VIM_TEMPDIR.get(),
                     ptr::null(),
-                    DISAPPEARED,
+                    *DISAPPEARED.get(),
                 );
-                reovim_xfree(VIM_TEMPDIR.cast());
-                VIM_TEMPDIR = ptr::null_mut();
+                reovim_xfree((*VIM_TEMPDIR.get()).cast());
+                *VIM_TEMPDIR.get() = ptr::null_mut();
             }
             make();
         }
-        VIM_TEMPDIR
+        *VIM_TEMPDIR.get()
     }
 }
 
@@ -165,8 +166,8 @@ pub unsafe fn tempname() -> *mut u8 {
         let prefix = CStr::from_ptr(dir.cast()).to_bytes();
         let mut name = Vec::with_capacity(prefix.len() + 20);
         name.extend_from_slice(prefix);
-        let counter = COUNT;
-        COUNT = counter.wrapping_add(1);
+        let counter = *COUNT.get();
+        *COUNT.get() = counter.wrapping_add(1);
         write!(name, "{counter}").unwrap();
         reovim_xmemdupz(name.as_ptr().cast(), name.len()).cast()
     }

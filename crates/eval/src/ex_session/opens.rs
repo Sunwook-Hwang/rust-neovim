@@ -265,7 +265,7 @@ pub unsafe extern "C-unwind" fn reovim_makeopens(file: *mut c_void, directory: *
                 {
                     return 0;
                 }
-                super::retired::did_lcd = 1;
+                *super::retired::did_lcd.get() = 1;
             }
             window = first;
             while !window.is_null() {

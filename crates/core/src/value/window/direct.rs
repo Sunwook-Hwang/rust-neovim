@@ -2,6 +2,7 @@
 use super::*;
 use crate::runtime_rs::uv::error::UvError;
 use core::ffi::c_void;
+use reovim_base::SyncCell;
 
 const K_UI_TABLINE: i32 = 2;
 const K_UI_MULTIGRID: i32 = 6;
@@ -2116,21 +2117,22 @@ pub mod host_fns {
     }
     #[inline]
     pub(crate) unsafe fn default_fmark() -> *mut c_void {
-        static mut DEFAULT_FMARK: crate::value::abi_types::Mark = crate::value::abi_types::Mark {
-            position: crate::value::mbyte::Position {
-                line: 1,
-                col: 0,
-                extra: 0,
-            },
-            number: 0,
-            timestamp: 0,
-            view: crate::value::abi_types::MarkView {
-                top_offset: 0,
-                skipcol: 0,
-            },
-            additional: ptr::null_mut(),
-        };
-        (&raw mut DEFAULT_FMARK).cast()
+        static DEFAULT_FMARK: SyncCell<crate::value::abi_types::Mark> =
+            SyncCell::new(crate::value::abi_types::Mark {
+                position: crate::value::mbyte::Position {
+                    line: 1,
+                    col: 0,
+                    extra: 0,
+                },
+                number: 0,
+                timestamp: 0,
+                view: crate::value::abi_types::MarkView {
+                    top_offset: 0,
+                    skipcol: 0,
+                },
+                additional: ptr::null_mut(),
+            });
+        DEFAULT_FMARK.get().cast()
     }
     #[inline]
     pub(crate) unsafe fn emit_write_error(kind: i32, num: *const u8, message: *mut u8, error: i32) {

@@ -4,13 +4,14 @@ use crate::os_shell::argv::escape_text;
 use crate::paths::{after_pathsep, is_pathsep};
 use crate::text::{length, reovim_text_chartab, reovim_text_skipwhite};
 use core::{ffi::CStr, ptr};
+use reovim_base::SyncCell;
 
 const CT_ID_CHAR: u32 = 0x20;
 #[cfg(unix)]
 const CT_FNAME_CHAR: u32 = 0x40;
 
 #[allow(non_upper_case_globals)]
-pub(super) static mut reovim_env_homedir: *mut u8 = ptr::null_mut();
+pub(super) static reovim_env_homedir: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
 
 unsafe fn vim_is_id_c(c: i32) -> bool {
     unsafe {
@@ -84,7 +85,7 @@ unsafe fn lookup(src: &[u8], dst: *mut u8, max_name: usize) -> Option<(Value, us
         if matches!(src[1], 0 | b' ' | b',' | b'\t' | b'\n') || is_pathsep(i32::from(src[1])) {
             return Some((
                 Value {
-                    text: reovim_env_homedir,
+                    text: *reovim_env_homedir.get(),
                     owned: false,
                 },
                 1,

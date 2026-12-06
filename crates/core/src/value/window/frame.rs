@@ -1,5 +1,6 @@
 //! Frame resizing and separator allocation preserve the editor's traversal order.
 use super::*;
+use reovim_base::SyncCell;
 unsafe fn rows_available() -> i64 {
     unsafe {
         i64::from(*super::host::rows())
@@ -2619,20 +2620,20 @@ export!(reovim_check_colorcolumn,check_colorcolumn,(setting:*const u8,window:*mu
 
 unsafe fn win_new_screensize() {
     // The editor owns one screen state, matching the original function statics.
-    static mut OLD_ROWS: i32 = 0;
-    static mut OLD_COLUMNS: i32 = 0;
+    static OLD_ROWS: SyncCell<i32> = SyncCell::new(0);
+    static OLD_COLUMNS: SyncCell<i32> = SyncCell::new(0);
     unsafe {
-        if OLD_ROWS != *super::host::rows() {
-            if *super::host::window_option() == i64::from(OLD_ROWS - 1)
-                || (OLD_ROWS == 0 && !super::host::window_was_set())
+        if *OLD_ROWS.get() != *super::host::rows() {
+            if *super::host::window_option() == i64::from(*OLD_ROWS.get() - 1)
+                || (*OLD_ROWS.get() == 0 && !super::host::window_was_set())
             {
                 *super::host::window_option() = i64::from(*super::host::rows() - 1);
             }
-            OLD_ROWS = *super::host::rows();
+            *OLD_ROWS.get() = *super::host::rows();
             win_new_screen_rows();
         }
-        if OLD_COLUMNS != *super::host::columns() {
-            OLD_COLUMNS = *super::host::columns();
+        if *OLD_COLUMNS.get() != *super::host::columns() {
+            *OLD_COLUMNS.get() = *super::host::columns();
             win_new_screen_cols();
         }
     }
@@ -3542,14 +3543,14 @@ unsafe fn trigger_winnewpre() {
 }
 export!(reovim_trigger_winnewpre,trigger_winnewpre,()->());
 unsafe fn do_autocmd_winclosed(window: *mut c_void) {
-    static mut RECURSIVE: bool = false;
+    static RECURSIVE: SyncCell<bool> = SyncCell::new(false);
     unsafe {
-        if RECURSIVE
+        if *RECURSIVE.get()
             || !crate::value::window::eval_retired::reovim_window_has_event(super::EVENT_WINCLOSED)
         {
             return;
         }
-        RECURSIVE = true;
+        *RECURSIVE.get() = true;
         let name = WindowDecimal::new(i64::from(load::<i32>(
             window,
             crate::value::window::WIN_HANDLE,
@@ -3559,29 +3560,29 @@ unsafe fn do_autocmd_winclosed(window: *mut c_void) {
             name.as_ptr(),
             load(window, crate::value::window::WIN_BUFFER),
         );
-        RECURSIVE = false;
+        *RECURSIVE.get() = false;
     }
 }
 export!(reovim_do_autocmd_winclosed,do_autocmd_winclosed,(window:*mut c_void)->());
 unsafe fn trigger_tabclosedpre(tab: *mut c_void) {
-    static mut RECURSIVE: bool = false;
+    static RECURSIVE: SyncCell<bool> = SyncCell::new(false);
     unsafe {
         let previous = *super::host::current_tab();
         if !crate::value::window::eval_retired::reovim_window_has_event(super::EVENT_TABCLOSEDPRE)
-            || RECURSIVE
+            || *RECURSIVE.get()
         {
             return;
         }
         if valid_tabpage(tab) {
             goto_tabpage_tp(tab, false, false);
         }
-        RECURSIVE = true;
+        *RECURSIVE.get() = true;
         *retired::reovim_window_split_lock() += 1;
         *retired::reovim_window_close_lock() += 1;
         super::host::autocmd_null(super::EVENT_TABCLOSEDPRE);
         *retired::reovim_window_split_lock() -= 1;
         *retired::reovim_window_close_lock() -= 1;
-        RECURSIVE = false;
+        *RECURSIVE.get() = false;
         let target = if valid_tabpage(previous) {
             previous
         } else {
@@ -3901,11 +3902,11 @@ unsafe fn clear_float_config(config: *mut c_void, free_fields: bool) {
 export!(reovim_clear_float_config,clear_float_config,(config:*mut c_void,free_fields:bool)->());
 
 unsafe fn alloc_tabpage() -> *mut c_void {
-    static mut LAST_HANDLE: i32 = 0;
+    static LAST_HANDLE: SyncCell<i32> = SyncCell::new(0);
     unsafe {
         let tab = crate::allocation::xcalloc(1, super::TAB_SIZE);
-        LAST_HANDLE = LAST_HANDLE.wrapping_add(1);
-        *field::<i32>(tab, crate::value::window::TAB_HANDLE) = LAST_HANDLE;
+        *LAST_HANDLE.get() = (*LAST_HANDLE.get()).wrapping_add(1);
+        *field::<i32>(tab, crate::value::window::TAB_HANDLE) = *LAST_HANDLE.get();
         retired::reovim_window_register_tab(tab);
         let vars = reovim_tv_dict_alloc();
         *field::<*mut Dict>(tab, crate::value::window::TAB_VARS) = vars;
@@ -4667,13 +4668,13 @@ unsafe fn ui_ext_win_viewport(window: *mut c_void) {
 export!(reovim_ui_ext_win_viewport,ui_ext_win_viewport,(window:*mut c_void)->());
 
 unsafe fn may_trigger_win_scrolled_resized() {
-    static mut RECURSIVE: bool = false;
+    static RECURSIVE: SyncCell<bool> = SyncCell::new(false);
     unsafe {
         let resize =
             crate::value::window::eval_retired::reovim_window_has_event(super::EVENT_WINRESIZED);
         let scroll =
             crate::value::window::eval_retired::reovim_window_has_event(super::EVENT_WINSCROLLED);
-        if RECURSIVE || !(resize || scroll) || !*retired::reovim_window_initial_snapshot() {
+        if *RECURSIVE.get() || !(resize || scroll) || !*retired::reovim_window_initial_snapshot() {
             return;
         }
         let mut count = 0;
@@ -4715,7 +4716,7 @@ unsafe fn may_trigger_win_scrolled_resized() {
             );
         }
         snapshot_windows_scroll_size();
-        RECURSIVE = true;
+        *RECURSIVE.get() = true;
         let mut resize_ref = core::mem::MaybeUninit::<BufferRef>::uninit();
         let mut scroll_ref = core::mem::MaybeUninit::<BufferRef>::uninit();
         let resize_name = if resize {
@@ -4770,7 +4771,7 @@ unsafe fn may_trigger_win_scrolled_resized() {
             super::host::autocmd_named(super::EVENT_WINSCROLLED, scroll_name.as_ptr(), buffer);
             super::host::restore_event(event, save.as_mut_ptr().cast());
         }
-        RECURSIVE = false;
+        *RECURSIVE.get() = false;
     }
 }
 export!(reovim_may_trigger_win_scrolled_resized,may_trigger_win_scrolled_resized,()->());

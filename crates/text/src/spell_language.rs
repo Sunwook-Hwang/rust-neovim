@@ -24,6 +24,7 @@ use crate::{
     },
 };
 use core::{ffi::c_void, mem, ptr};
+use reovim_base::SyncCell;
 use reovim_base::{
     allocation::{self, xfree, xmalloc},
     garray::{self, GArray},
@@ -36,7 +37,7 @@ const UPD_NOT_VALID: i32 = 40;
 const UTF8PROC_CASEFOLD: i32 = 1 << 10;
 
 #[allow(non_upper_case_globals)]
-static mut reovim_spell_language_recursive: bool = false;
+static reovim_spell_language_recursive: SyncCell<bool> = SyncCell::new(false);
 
 pub const OFF_W_BUFFER: usize = 8;
 const OFF_B_LOCKED: usize = 144;
@@ -280,10 +281,10 @@ unsafe fn parse(w: *mut c_void) -> *mut u8 {
     unsafe {
         let mut reference: BufRefRaw = mem::zeroed();
         bufref_init((&raw mut reference).cast(), *field(w, OFF_W_BUFFER));
-        if reovim_spell_language_recursive {
+        if *reovim_spell_language_recursive.get() {
             return ptr::null_mut();
         }
-        reovim_spell_language_recursive = true;
+        *reovim_spell_language_recursive.get() = true;
         let mut array: GArray = mem::zeroed();
         garray::reovim_ga_init(&mut array, mem::size_of::<Language>() as i32, 2);
         dictionary::reovim_spell_dictionary_midword_clear(w);
@@ -331,7 +332,7 @@ unsafe fn parse(w: *mut c_void) -> *mut u8 {
                 } else {
                     dont_use_region = true;
                 }
-                let mut language = first_lang;
+                let mut language = *first_lang.get();
                 while !language.is_null() {
                     let matched = if filename {
                         same_file(name, (*language).sl_fname)
@@ -362,7 +363,7 @@ unsafe fn parse(w: *mut c_void) -> *mut u8 {
                         }
                     }
                 }
-                language = first_lang;
+                language = *first_lang.get();
                 while !language.is_null() {
                     let matched = if filename {
                         same_file(name, (*language).sl_fname)
@@ -409,7 +410,7 @@ unsafe fn parse(w: *mut c_void) -> *mut u8 {
                 let current_round = round;
                 round += 1;
                 if current_round == 0 {
-                    if int_wordlist.is_null() {
+                    if (*int_wordlist.get()).is_null() {
                         continue;
                     }
                     dictionary::reovim_spell_dictionary_wordlist_name(file);
@@ -429,7 +430,7 @@ unsafe fn parse(w: *mut c_void) -> *mut u8 {
                         continue;
                     }
                 }
-                let mut language = first_lang;
+                let mut language = *first_lang.get();
                 while !language.is_null() {
                     if same_file(file, (*language).sl_fname) {
                         break;
@@ -519,7 +520,7 @@ unsafe fn parse(w: *mut c_void) -> *mut u8 {
             ptr::null_mut()
         };
         xfree(copy.cast());
-        reovim_spell_language_recursive = false;
+        *reovim_spell_language_recursive.get() = false;
         result
     }
 }

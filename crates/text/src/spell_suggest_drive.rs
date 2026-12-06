@@ -22,6 +22,7 @@ use crate::upcalls::{
 };
 use core::sync::atomic::{AtomicBool, Ordering};
 use core::{ffi::CStr, ffi::c_void, mem, ptr};
+use reovim_base::SyncCell;
 use reovim_base::allocation;
 use reovim_base::{
     garray::{self, GArray},
@@ -33,7 +34,7 @@ use reovim_base::{
 const HLF_COUNT: i32 = 82;
 
 #[allow(non_upper_case_globals)]
-pub static mut sps_limit: i32 = 9999;
+pub static sps_limit: SyncCell<i32> = SyncCell::new(9999);
 
 const MAXWLEN: usize = 254;
 const MAXPATHL: usize = 4096;
@@ -54,8 +55,8 @@ unsafe fn bytes<'a>(s: *const u8) -> &'a [u8] {
 unsafe fn check_sps() -> i32 {
     unsafe {
         let mut buf = vec![0u8; MAXPATHL];
-        sps_flags = 0;
-        sps_limit = 9999;
+        *sps_flags.get() = 0;
+        *sps_limit.get() = 9999;
         let mut p = *p_sps_ptr();
         while *p != 0 {
             copy_option_part(
@@ -69,7 +70,7 @@ unsafe fn check_sps() -> i32 {
             let mut f = 0;
             if digit(0) {
                 let mut s = buf.as_mut_ptr();
-                sps_limit = getdigits_int(&mut s, true, 0);
+                *sps_limit.get() = getdigits_int(&mut s, true, 0);
                 if *s != 0 && !(*s).is_ascii_digit() {
                     f = -1;
                 }
@@ -86,17 +87,17 @@ unsafe fn check_sps() -> i32 {
             {
                 f = -1;
             }
-            if f == -1 || (sps_flags != 0 && f != 0) {
-                sps_flags = SPS_BEST;
-                sps_limit = 9999;
+            if f == -1 || (*sps_flags.get() != 0 && f != 0) {
+                *sps_flags.get() = SPS_BEST;
+                *sps_limit.get() = 9999;
                 return FAIL;
             }
             if f != 0 {
-                sps_flags = f;
+                *sps_flags.get() = f;
             }
         }
-        if sps_flags == 0 {
-            sps_flags = SPS_BEST;
+        if *sps_flags.get() == 0 {
+            *sps_flags.get() = SPS_BEST;
         }
         OK
     }
@@ -258,7 +259,7 @@ unsafe fn try_change(su: *mut SugInfo) {
 /// Find suggestions for the internal method indicated by the 'spellsuggest' flags.
 unsafe fn suggest_intern(su: *mut SugInfo, interactive: bool) {
     unsafe {
-        let flags = sps_flags;
+        let flags = *sps_flags.get();
         // Load the .sug file(s) that are available and not done yet.
         sugload::reovim_spell_sugload_files();
         // 1. Try special cases, such as repeating a word: "the the" -> "the".
@@ -502,11 +503,11 @@ pub unsafe fn find_suggest(
                 // Use list of suggestions in a file.
                 suggest_file(su, buf.as_ptr().add(5));
             } else if item.starts_with(b"timeout:") {
-                spell_suggest_timeout = atoi(&item[8..]);
+                *spell_suggest_timeout.get() = atoi(&item[8..]);
             } else if !did_intern {
                 // Use internal method once.
                 suggest_intern(su, interactive);
-                if sps_flags & SPS_DOUBLE != 0 {
+                if *sps_flags.get() & SPS_DOUBLE != 0 {
                     do_combine = true;
                 }
                 did_intern = true;

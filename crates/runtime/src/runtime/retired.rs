@@ -36,6 +36,7 @@ use core::{
     mem::{offset_of, size_of},
     ptr,
 };
+use reovim_base::SyncCell;
 use std::sync::OnceLock;
 
 #[cfg(target_os = "macos")]
@@ -102,22 +103,22 @@ struct SourceCookie {
 
 pub use crate::value::abi_types::{exestack, script_items};
 
-static mut RUNTIME_SEARCH_PATH: SearchPath = SearchPath {
+static RUNTIME_SEARCH_PATH: SyncCell<SearchPath> = SyncCell::new(SearchPath {
     size: 0,
     capacity: 0,
     items: ptr::null_mut(),
-};
-static mut RUNTIME_SEARCH_PATH_THREAD: SearchPath = SearchPath {
+});
+static RUNTIME_SEARCH_PATH_THREAD: SyncCell<SearchPath> = SyncCell::new(SearchPath {
     size: 0,
     capacity: 0,
     items: ptr::null_mut(),
-};
-static mut RUNTIME_SEARCH_PATH_VALID: bool = false;
-static mut RUNTIME_SEARCH_PATH_VALID_THREAD: bool = false;
-static mut RUNTIME_SEARCH_PATH_REF: *mut i32 = ptr::null_mut();
-static mut RUNTIME_SEARCH_PATH_MUTEX: [u64; 12] = [0; 12]; // uv_mutex_t (64 bytes on macOS/Linux)
-static mut LAST_CURRENT_SID_SEQ: i32 = 0;
-static mut RUNTIME_EXPAND_FLAGS: i32 = 0;
+});
+static RUNTIME_SEARCH_PATH_VALID: SyncCell<bool> = SyncCell::new(false);
+static RUNTIME_SEARCH_PATH_VALID_THREAD: SyncCell<bool> = SyncCell::new(false);
+static RUNTIME_SEARCH_PATH_REF: SyncCell<*mut i32> = SyncCell::new(ptr::null_mut());
+static RUNTIME_SEARCH_PATH_MUTEX: SyncCell<[u64; 12]> = SyncCell::new([0; 12]); // uv_mutex_t (64 bytes on macOS/Linux)
+static LAST_CURRENT_SID_SEQ: SyncCell<i32> = SyncCell::new(0);
+static RUNTIME_EXPAND_FLAGS: SyncCell<i32> = SyncCell::new(0);
 
 unsafe extern "C-unwind" fn source_command_error(kind: i32, filename: *const u8) {
     unsafe {
@@ -466,12 +467,12 @@ static SEARCH: Search = Search {
 };
 
 static CACHE: Cache = Cache {
-    main: &raw mut RUNTIME_SEARCH_PATH,
-    thread: &raw mut RUNTIME_SEARCH_PATH_THREAD,
-    valid: &raw mut RUNTIME_SEARCH_PATH_VALID,
-    thread_valid: &raw mut RUNTIME_SEARCH_PATH_VALID_THREAD,
-    reference: &raw mut RUNTIME_SEARCH_PATH_REF,
-    mutex: (&raw mut RUNTIME_SEARCH_PATH_MUTEX).cast(),
+    main: RUNTIME_SEARCH_PATH.get(),
+    thread: RUNTIME_SEARCH_PATH_THREAD.get(),
+    valid: RUNTIME_SEARCH_PATH_VALID.get(),
+    thread_valid: RUNTIME_SEARCH_PATH_VALID_THREAD.get(),
+    reference: RUNTIME_SEARCH_PATH_REF.get(),
+    mutex: RUNTIME_SEARCH_PATH_MUTEX.get().cast(),
 };
 
 static ENGINE: OnceLock<EngineLayout> = OnceLock::new();
@@ -580,7 +581,7 @@ pub(super) fn engine_host() -> &'static EngineLayout {
         source_cmd: EVENT_SOURCECMD,
         source_pre: EVENT_SOURCEPRE,
         source_post: EVENT_SOURCEPOST,
-        sequence: &raw mut LAST_CURRENT_SID_SEQ,
+        sequence: LAST_CURRENT_SID_SEQ.get(),
         range_is_lua: source_range_is_lua,
         message: source_message,
         time_message: source_time_message,
@@ -688,7 +689,9 @@ pub unsafe extern "C" fn c_expand_runtime_cmd(
     num_matches: *mut i32,
     matches: *mut *mut *mut u8,
 ) -> i32 {
-    unsafe { complete::reovim_expand_runtime_cmd(pat, RUNTIME_EXPAND_FLAGS, num_matches, matches) }
+    unsafe {
+        complete::reovim_expand_runtime_cmd(pat, *RUNTIME_EXPAND_FLAGS.get(), num_matches, matches)
+    }
 }
 #[unsafe(export_name = "f_getscriptinfo")]
 pub unsafe extern "C-unwind" fn c_f_getscriptinfo(
@@ -761,7 +764,7 @@ pub unsafe extern "C" fn c_set_context_in_runtime_cmd(xp: *mut c_void, arg: *con
         let xp_pattern = xp.byte_add(EXPAND_XP_PATTERN_OFF).cast::<*mut u8>();
         source::reovim_set_context_in_runtime_cmd(
             arg.cast_mut(),
-            &raw mut RUNTIME_EXPAND_FLAGS,
+            RUNTIME_EXPAND_FLAGS.get(),
             xp_context,
             EXPAND_RUNTIME,
             xp_pattern,

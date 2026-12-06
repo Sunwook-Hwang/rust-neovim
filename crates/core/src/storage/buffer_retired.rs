@@ -17,6 +17,7 @@ use super::buffer::{
 };
 use crate::value::window::{BufferRef, frame};
 use core::{ffi::c_void, ptr};
+use reovim_base::SyncCell;
 
 use crate::decoration::ApiString;
 use crate::upcalls_l6_ui::{
@@ -39,12 +40,12 @@ unsafe fn cstr_as_string(text: *const u8) -> ApiString {
 // File-scope state of the retired file.
 
 /// `static int buf_free_count = 0;` (number of times free_buffer() was called)
-static mut buf_free_count: i32 = 0;
+static buf_free_count: SyncCell<i32> = SyncCell::new(0);
 /// `static int top_file_num = 1;` (highest file number)
-static mut top_file_num: i32 = 1;
+static top_file_num: SyncCell<i32> = SyncCell::new(1);
 /// `static char *lasttitle = NULL;`, `static char *lasticon = NULL;`
-static mut lasttitle: *mut u8 = ptr::null_mut();
-static mut lasticon: *mut u8 = ptr::null_mut();
+static lasttitle: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
+static lasticon: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
 
 // Helpers named by `reovim_window_host`.
 
@@ -69,19 +70,19 @@ pub unsafe extern "C" fn reovim_buffer_register(buffer: *mut c_void, number: i32
     }
 }
 pub extern "C" fn reovim_buffer_free_count() -> *mut i32 {
-    &raw mut buf_free_count
+    buf_free_count.get()
 }
 pub extern "C" fn reovim_buffer_next_number() -> *mut i32 {
-    &raw mut top_file_num
+    top_file_num.get()
 }
 /// `CHECK_CURBUF`: a no-op unless `ABORT_ON_INTERNAL_ERROR`, which no build of this tree
 /// defines.
 pub extern "C" fn reovim_buffer_check_current() {}
 pub extern "C" fn reovim_buffer_last_title_value(icon: bool) -> *mut *mut u8 {
     if icon {
-        &raw mut lasticon
+        lasticon.get()
     } else {
-        &raw mut lasttitle
+        lasttitle.get()
     }
 }
 
@@ -110,10 +111,10 @@ pub(super) unsafe extern "C-unwind" fn storage_no_write_error(kind: i32) {
 }
 
 pub(super) fn top_number_ptr() -> *const i32 {
-    &raw const top_file_num
+    top_file_num.get().cast_const()
 }
 pub(super) fn free_count_ptr() -> *const i32 {
-    &raw const buf_free_count
+    buf_free_count.get().cast_const()
 }
 
 // Entry points on `reovim_storage_buffer_host`.

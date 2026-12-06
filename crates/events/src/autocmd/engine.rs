@@ -427,10 +427,9 @@ pub unsafe extern "C" fn reovim_autocmd_engine_saved_layout(
 // C initializer expression of the removed field in the retired `autocmd.c`.
 /// `&reovim_allocation_host`
 /// `&reovim_autocmd_nesting`
-pub(crate) const NESTING: *mut i32 = &raw mut crate::autocmd::retired::reovim_autocmd_nesting;
+pub(crate) const NESTING: *mut i32 = crate::autocmd::retired::reovim_autocmd_nesting.get();
 /// `&reovim_autocmd_shell_busy`
-pub(crate) const SHELL_BUSY: *mut bool =
-    &raw mut crate::autocmd::retired::reovim_autocmd_shell_busy;
+pub(crate) const SHELL_BUSY: *mut bool = crate::autocmd::retired::reovim_autocmd_shell_busy.get();
 /// `&autocmd_fname`
 pub(crate) const FILENAME: *mut *mut u8 =
     (&raw mut crate::startup::globals_retired::autocmd_fname).cast();

@@ -56,7 +56,11 @@ const LUA_TSTRING: i32 = 4;
 unsafe fn nlua_is_deferred_safe() -> bool {
     // SAFETY: `in_fast_callback` is a main-thread static i32 initialized for the editor lifetime.
     unsafe {
-        *(&raw const crate::lua::converter::executor::retired::in_fast_callback).cast::<i32>() == 0
+        *crate::lua::converter::executor::retired::in_fast_callback
+            .get()
+            .cast_const()
+            .cast::<i32>()
+            == 0
     }
 }
 
@@ -389,14 +393,14 @@ unsafe extern "C-unwind" fn nlua_api_nvim_list_runtime_paths(lstate: *mut State)
         }
         lua_createtable(lstate, 16, 0);
         let mut ctx = LuaRtpCtx { lstate, idx: 1 };
-        let save_active_lstate = active_lstate;
-        active_lstate = lstate;
+        let save_active_lstate = *active_lstate.get();
+        *active_lstate.get() = lstate;
         reovim_ui::api::vim::for_each_runtime_path(
             push_rtp_lua_cb,
             (&raw mut ctx).cast(),
             &mut err,
         );
-        active_lstate = save_active_lstate;
+        *active_lstate.get() = save_active_lstate;
         if err.kind != -1 {
             return nlua_api_error_cold(lstate, &mut err, core::ptr::null());
         }
@@ -462,8 +466,8 @@ unsafe extern "C-unwind" fn nlua_api_nvim_create_augroup(lstate: *mut State) -> 
         if lua_type(lstate, 1) == LUA_TSTRING && try_parse_augroup_opts(lstate, 2, &mut opts) {
             let mut len = 0usize;
             let ptr = lua_tolstring(lstate, 1, &mut len);
-            let save_active_lstate = active_lstate;
-            active_lstate = lstate;
+            let save_active_lstate = *active_lstate.get();
+            *active_lstate.get() = lstate;
             let ret = reovim_ui::api::autocmd::entry_nvim_create_augroup(
                 LUA_INTERNAL_CALL,
                 ApiString {
@@ -473,7 +477,7 @@ unsafe extern "C-unwind" fn nlua_api_nvim_create_augroup(lstate: *mut State) -> 
                 &opts,
                 &mut err,
             );
-            active_lstate = save_active_lstate;
+            *active_lstate.get() = save_active_lstate;
             if err.kind != -1 {
                 return nlua_api_error_cold(lstate, &mut err, core::ptr::null());
             }
@@ -504,8 +508,8 @@ unsafe extern "C-unwind" fn nlua_api_nvim_create_augroup(lstate: *mut State) -> 
                 err_param = c"name".as_ptr().cast();
                 break 'call;
             }
-            let save_active_lstate = active_lstate;
-            active_lstate = lstate;
+            let save_active_lstate = *active_lstate.get();
+            *active_lstate.get() = lstate;
             let ret = reovim_ui::api::autocmd::entry_nvim_create_augroup(
                 LUA_INTERNAL_CALL,
                 arg1,
@@ -513,7 +517,7 @@ unsafe extern "C-unwind" fn nlua_api_nvim_create_augroup(lstate: *mut State) -> 
                 &mut err,
             );
             lua_pushnumber(lstate, ret as f64);
-            active_lstate = save_active_lstate;
+            *active_lstate.get() = save_active_lstate;
         }
         nlua_api_finish(lstate, &mut arena, &mut err, err_param, 1)
     }
@@ -792,11 +796,11 @@ unsafe extern "C-unwind" fn nlua_api_nvim_echo(lstate: *mut State) -> i32 {
                         capacity: 8,
                         items: outer.as_mut_ptr(),
                     };
-                    let save_active_lstate = active_lstate;
-                    active_lstate = lstate;
+                    let save_active_lstate = *active_lstate.get();
+                    *active_lstate.get() = lstate;
                     let mut ret =
                         reovim_ui::api::vim::nvim_echo(chunks_arr, history, &opts, &mut err);
-                    active_lstate = save_active_lstate;
+                    *active_lstate.get() = save_active_lstate;
                     if err.kind != -1 {
                         return nlua_api_error_cold(lstate, &mut err, core::ptr::null());
                     }
@@ -838,12 +842,12 @@ unsafe extern "C-unwind" fn nlua_api_nvim_echo(lstate: *mut State) -> i32 {
                 err_param = c"chunks".as_ptr().cast();
                 break 'call;
             }
-            let save_active_lstate = active_lstate;
-            active_lstate = lstate;
+            let save_active_lstate = *active_lstate.get();
+            *active_lstate.get() = lstate;
             let mut ret =
                 reovim_ui::api::vim::nvim_echo(arg1, arg2, (&raw const arg3).cast(), &mut err);
             nlua_push_Object(lstate, &mut ret, 3);
-            active_lstate = save_active_lstate;
+            *active_lstate.get() = save_active_lstate;
         }
         nlua_api_finish(lstate, &mut arena, &mut err, err_param, 1)
     }
@@ -1287,15 +1291,15 @@ unsafe extern "C-unwind" fn nlua_api_nvim_get_commands(lstate: *mut State) -> i3
             if err.kind != -1 {
                 break 'call;
             }
-            let save_active_lstate = active_lstate;
-            active_lstate = lstate;
+            let save_active_lstate = *active_lstate.get();
+            *active_lstate.get() = lstate;
             let ret = reovim_ui::api::command::entry_nvim_get_commands(
                 (&raw const arg1).cast(),
                 &mut arena,
                 &mut err,
             );
             nlua_push_Dict(lstate, ret, 3);
-            active_lstate = save_active_lstate;
+            *active_lstate.get() = save_active_lstate;
         }
         nlua_api_finish(lstate, &mut arena, &mut err, err_param, 1)
     }
@@ -1371,8 +1375,8 @@ unsafe extern "C-unwind" fn nlua_api_nvim_buf_get_commands(lstate: *mut State) -
                 err_param = c"buf".as_ptr().cast();
                 break 'call;
             }
-            let save_active_lstate = active_lstate;
-            active_lstate = lstate;
+            let save_active_lstate = *active_lstate.get();
+            *active_lstate.get() = lstate;
             let ret = reovim_ui::api::command::entry_nvim_buf_get_commands(
                 arg1,
                 (&raw const arg2).cast(),
@@ -1380,7 +1384,7 @@ unsafe extern "C-unwind" fn nlua_api_nvim_buf_get_commands(lstate: *mut State) -
                 &mut err,
             );
             nlua_push_Dict(lstate, ret, 3);
-            active_lstate = save_active_lstate;
+            *active_lstate.get() = save_active_lstate;
         }
         nlua_api_finish(lstate, &mut arena, &mut err, err_param, 1)
     }
@@ -1406,10 +1410,10 @@ unsafe extern "C-unwind" fn nlua_api_nvim_set_current_buf(lstate: *mut State) ->
         if err.kind != -1 {
             return nlua_api_error_cold(lstate, &mut err, c"buf".as_ptr().cast());
         }
-        let save_active_lstate = active_lstate;
-        active_lstate = lstate;
+        let save_active_lstate = *active_lstate.get();
+        *active_lstate.get() = lstate;
         reovim_ui::api::vim::nvim_set_current_buf(buf, &mut err);
-        active_lstate = save_active_lstate;
+        *active_lstate.get() = save_active_lstate;
         if err.kind != -1 {
             return nlua_api_error_cold(lstate, &mut err, core::ptr::null());
         }

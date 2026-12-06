@@ -118,7 +118,7 @@ unsafe fn header(out: &mut Packer, limit: usize) -> bool {
             },
             ApiPair {
                 key: s(b"version"),
-                value: string(cstring(longVersion)),
+                value: string(cstring(*longVersion.get())),
             },
             ApiPair {
                 key: s(b"max_kbyte"),

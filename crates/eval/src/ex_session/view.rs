@@ -234,7 +234,7 @@ pub unsafe extern "C-unwind" fn reovim_put_view(
             {
                 return 0;
             }
-            super::retired::did_lcd = 1;
+            *super::retired::did_lcd.get() = 1;
         }
         1
     }

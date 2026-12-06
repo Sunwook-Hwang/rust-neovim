@@ -518,8 +518,8 @@ unsafe fn replace() {
         let saved = *cursor();
         let wrap = *p_ws_ptr() != 0;
         let mut previous = 0;
-        let from = repl_from;
-        let to = repl_to;
+        let from = *repl_from.get();
+        let to = *repl_to.get();
         if from.is_null() || to.is_null() {
             emsg(c"E752: No previous spell replacement".as_ptr().cast());
             return;
@@ -546,7 +546,7 @@ unsafe fn replace() {
             if difference <= 0
                 || strncmp(
                     old.add((*cursor()).col as usize).cast(),
-                    repl_to.cast(),
+                    (*repl_to.get()).cast(),
                     tolen,
                 ) != 0
             {
@@ -555,7 +555,7 @@ unsafe fn replace() {
                 let new = allocation::reovim_xmalloc(size + 1).cast::<u8>();
                 let col = (*cursor()).col as usize;
                 ptr::copy_nonoverlapping(old, new, col);
-                ptr::copy_nonoverlapping(repl_to, new.add(col), tolen + 1);
+                ptr::copy_nonoverlapping(*repl_to.get(), new.add(col), tolen + 1);
                 let suffix = old.add((*cursor()).col as usize + fromlen);
                 ptr::copy_nonoverlapping(
                     suffix,
@@ -581,7 +581,7 @@ unsafe fn replace() {
         *cursor() = saved;
         allocation::reovim_xfree(pattern.cast());
         if *sub_nsubs_ptr() == 0 {
-            semsg_str(c"E753: Not found: %s".as_ptr().cast(), repl_from);
+            semsg_str(c"E753: Not found: %s".as_ptr().cast(), *repl_from.get());
         } else {
             sub_message(false);
         }

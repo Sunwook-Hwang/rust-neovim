@@ -95,11 +95,11 @@ pub mod channel_hf {
     }
     #[inline(always)]
     pub(crate) fn next_id() -> *mut u64 {
-        &raw mut retired::NEXT_CHAN_ID
+        retired::NEXT_CHAN_ID.get()
     }
     #[inline(always)]
     pub(crate) fn did_stdio() -> *mut bool {
-        &raw mut retired::DID_STDIO
+        retired::DID_STDIO.get()
     }
     #[inline(always)]
     pub(crate) fn print_callback() -> *mut Callback {

@@ -19,6 +19,7 @@ use crate::{
     },
 };
 use core::{ffi::c_void, mem, ptr};
+use reovim_base::SyncCell;
 use reovim_base::allocation;
 use reovim_base::{
     garray::{self, GArray},
@@ -30,16 +31,16 @@ use reovim_base::{
 const BUF_SIZE: usize = 12752;
 
 #[allow(non_upper_case_globals)]
-pub static mut first_lang: *mut Slang = ptr::null_mut();
+pub static first_lang: SyncCell<*mut Slang> = SyncCell::new(ptr::null_mut());
 
 #[allow(non_upper_case_globals)]
-pub static mut int_wordlist: *mut u8 = ptr::null_mut();
+pub static int_wordlist: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
 
 #[allow(non_upper_case_globals)]
-pub static mut repl_from: *mut u8 = ptr::null_mut();
+pub static repl_from: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
 
 #[allow(non_upper_case_globals)]
-pub static mut repl_to: *mut u8 = ptr::null_mut();
+pub static repl_to: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
 
 const OFF_B_SPELL: usize = 11171;
 const OFF_B_P_SWF: usize = 10672;
@@ -470,7 +471,7 @@ unsafe fn open_buffer() -> *mut c_void {
 unsafe fn wordlist_filename(out: *mut u8) {
     unsafe {
         let pieces = [
-            int_wordlist,
+            *int_wordlist.get(),
             c".".as_ptr().cast_mut().cast(),
             characters::encoding(),
             c".spl".as_ptr().cast_mut().cast(),
@@ -487,14 +488,14 @@ unsafe fn wordlist_filename(out: *mut u8) {
 }
 unsafe fn delete_wordlist() {
     unsafe {
-        if int_wordlist.is_null() {
+        if (*int_wordlist.get()).is_null() {
             return;
         }
         let mut file = [0; 4096];
-        os_remove(int_wordlist);
+        os_remove(*int_wordlist.get());
         wordlist_filename(file.as_mut_ptr());
         os_remove(file.as_ptr());
-        free_slot(&raw mut int_wordlist);
+        free_slot(int_wordlist.get());
     }
 }
 unsafe fn free_all() {
@@ -504,14 +505,14 @@ unsafe fn free_all() {
             garray::ga_clear(field(b, OFF_BUF_LANGP));
             b = *field(b, OFF_B_NEXT);
         }
-        while !first_lang.is_null() {
-            let p = first_lang;
-            first_lang = (*p).sl_next;
+        while !(*first_lang.get()).is_null() {
+            let p = *first_lang.get();
+            *first_lang.get() = (*p).sl_next;
             free(p);
         }
         delete_wordlist();
-        free_slot(&raw mut repl_to);
-        free_slot(&raw mut repl_from);
+        free_slot(repl_to.get());
+        free_slot(repl_from.get());
     }
 }
 unsafe fn reload() {

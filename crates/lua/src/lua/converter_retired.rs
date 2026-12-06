@@ -7,6 +7,7 @@
 #![allow(dead_code, non_upper_case_globals)]
 use super::encode::reovim_lua_push_value;
 use super::*;
+use reovim_base::SyncCell;
 
 pub(super) use reovim_state::upcalls_l4_display::reovim_upcall_l4d_hg_syn_check_group as syn_check_group;
 
@@ -24,7 +25,7 @@ pub struct RefState {
 }
 
 /// `static bool typval_conv_special = false;`
-pub(super) static mut typval_conv_special: bool = false;
+pub(super) static typval_conv_special: SyncCell<bool> = SyncCell::new(false);
 
 // `static` C callbacks of the retired file, ported one to one.
 pub(super) unsafe extern "C-unwind" fn reovim_lua_container_stack_error(size: i32) {
@@ -72,7 +73,7 @@ pub static reovim_lua_converter_native_callbacks: [Address; 4] = [
 ];
 /// `&typval_conv_special`.
 pub static reovim_lua_converter_native_state: [Address; 1] =
-    [Address((&raw const typval_conv_special).cast())];
+    [Address(typval_conv_special.get().cast_const().cast())];
 /// The `nlua_ref_state_t` offsets the callbacks read: `nil_ref`, `empty_dict_ref`.
 pub static reovim_lua_converter_native_constants: [usize; 2] = [
     core::mem::offset_of!(RefState, nil_ref),

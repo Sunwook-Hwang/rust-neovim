@@ -8,6 +8,7 @@ use crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor as dn_check_cursor;
 use crate::value::Value;
 use crate::value::abi_types::EvalFuncData as Data;
 use crate::value::mbyte::Position;
+use reovim_base::SyncCell;
 // passb-adapter:check_cursor
 #[inline]
 unsafe fn check_cursor(wp: *mut c_void) {
@@ -85,32 +86,32 @@ const ZERO_PATTERN: Pattern = Pattern {
     additional: ptr::null_mut(),
 };
 
-static mut spats: [Pattern; 2] = [EMPTY_PATTERN, EMPTY_PATTERN];
-static mut last_idx: i32 = 0;
-static mut lastc: [u8; 2] = [0, 0];
-static mut lastcdir: i32 = 1;
-static mut last_t_cmd: bool = true;
-static mut lastc_bytes: [u8; 33] = [0; 33];
-static mut lastc_bytelen: i32 = 1;
+static spats: SyncCell<[Pattern; 2]> = SyncCell::new([EMPTY_PATTERN, EMPTY_PATTERN]);
+static last_idx: SyncCell<i32> = SyncCell::new(0);
+static lastc: SyncCell<[u8; 2]> = SyncCell::new([0, 0]);
+static lastcdir: SyncCell<i32> = SyncCell::new(1);
+static last_t_cmd: SyncCell<bool> = SyncCell::new(true);
+static lastc_bytes: SyncCell<[u8; 33]> = SyncCell::new([0; 33]);
+static lastc_bytelen: SyncCell<i32> = SyncCell::new(1);
 
-static mut saved_spats: [Pattern; 2] = [ZERO_PATTERN, ZERO_PATTERN];
-static mut saved_mr_pattern: *mut u8 = ptr::null_mut();
-static mut saved_mr_patternlen: usize = 0;
-static mut saved_spats_last_idx: i32 = 0;
-static mut saved_spats_no_hlsearch: bool = false;
+static saved_spats: SyncCell<[Pattern; 2]> = SyncCell::new([ZERO_PATTERN, ZERO_PATTERN]);
+static saved_mr_pattern: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
+static saved_mr_patternlen: SyncCell<usize> = SyncCell::new(0);
+static saved_spats_last_idx: SyncCell<i32> = SyncCell::new(0);
+static saved_spats_no_hlsearch: SyncCell<bool> = SyncCell::new(false);
 
-static mut mr_pattern: *mut u8 = ptr::null_mut();
-static mut mr_patternlen: usize = 0;
+static mr_pattern: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
+static mr_patternlen: SyncCell<usize> = SyncCell::new(0);
 
-static mut SAVE_LEVEL: i32 = 0;
-static mut saved_last_search_spat: Pattern = ZERO_PATTERN;
-static mut did_save_last_search_spat: i32 = 0;
-static mut saved_last_idx: i32 = 0;
-static mut saved_no_hlsearch: bool = false;
-static mut saved_search_match_endcol: i32 = 0;
-static mut saved_search_match_lines: i32 = 0;
+static SAVE_LEVEL: SyncCell<i32> = SyncCell::new(0);
+static saved_last_search_spat: SyncCell<Pattern> = SyncCell::new(ZERO_PATTERN);
+static did_save_last_search_spat: SyncCell<i32> = SyncCell::new(0);
+static saved_last_idx: SyncCell<i32> = SyncCell::new(0);
+static saved_no_hlsearch: SyncCell<bool> = SyncCell::new(false);
+static saved_search_match_endcol: SyncCell<i32> = SyncCell::new(0);
+static saved_search_match_lines: SyncCell<i32> = SyncCell::new(0);
 
-static mut reovim_search_stat_cache: SearchStatCache = SearchStatCache {
+static reovim_search_stat_cache: SyncCell<SearchStatCache> = SyncCell::new(SearchStatCache {
     last: Position {
         line: 0,
         col: 0,
@@ -127,13 +128,13 @@ static mut reovim_search_stat_cache: SearchStatCache = SearchStatCache {
     pattern: ptr::null_mut(),
     pattern_len: 0,
     buffer: ptr::null_mut(),
-};
+});
 
-static mut reovim_search_match_position: Position = Position {
+static reovim_search_match_position: SyncCell<Position> = SyncCell::new(Position {
     line: 0,
     col: 0,
     extra: 0,
-};
+});
 
 pub(super) unsafe extern "C" fn reovim_search_redraw() {
     unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(UPD_SOME_VALID) }
@@ -368,11 +369,11 @@ pub(super) unsafe extern "C" fn reovim_path_getfile(
 
 #[inline(always)]
 pub(crate) fn saved_endcol() -> *mut i32 {
-    &raw mut saved_search_match_endcol
+    saved_search_match_endcol.get()
 }
 #[inline(always)]
 pub(crate) fn saved_lines() -> *mut i32 {
-    &raw mut saved_search_match_lines
+    saved_search_match_lines.get()
 }
 
 #[inline(always)]
@@ -397,35 +398,35 @@ pub(crate) fn io_buffer() -> *mut u8 {
 }
 #[inline(always)]
 pub fn patterns() -> *mut Pattern {
-    (&raw mut spats).cast()
+    spats.get().cast()
 }
 #[inline(always)]
 pub fn saved_patterns() -> *mut Pattern {
-    (&raw mut saved_spats).cast()
+    saved_spats.get().cast()
 }
 #[inline(always)]
 pub fn saved_last() -> *mut Pattern {
-    &raw mut saved_last_search_spat
+    saved_last_search_spat.get()
 }
 #[inline(always)]
 pub fn last_index() -> *mut i32 {
-    &raw mut last_idx
+    last_idx.get()
 }
 #[inline(always)]
 pub fn saved_index() -> *mut i32 {
-    &raw mut saved_spats_last_idx
+    saved_spats_last_idx.get()
 }
 #[inline(always)]
 pub fn save_level() -> *mut i32 {
-    &raw mut SAVE_LEVEL
+    SAVE_LEVEL.get()
 }
 #[inline(always)]
 pub fn last_save_level() -> *mut i32 {
-    &raw mut did_save_last_search_spat
+    did_save_last_search_spat.get()
 }
 #[inline(always)]
 pub fn saved_last_index() -> *mut i32 {
-    &raw mut saved_last_idx
+    saved_last_idx.get()
 }
 #[inline(always)]
 pub fn no_smartcase() -> *mut bool {
@@ -437,11 +438,11 @@ pub fn no_highlight() -> *mut bool {
 }
 #[inline(always)]
 pub fn saved_highlight() -> *mut bool {
-    &raw mut saved_spats_no_hlsearch
+    saved_spats_no_hlsearch.get()
 }
 #[inline(always)]
 pub fn saved_last_highlight() -> *mut bool {
-    &raw mut saved_no_hlsearch
+    saved_no_hlsearch.get()
 }
 #[inline(always)]
 pub fn highlight_option() -> *const i32 {
@@ -449,31 +450,31 @@ pub fn highlight_option() -> *const i32 {
 }
 #[inline(always)]
 pub fn pattern() -> *mut *mut u8 {
-    &raw mut mr_pattern
+    mr_pattern.get()
 }
 #[inline(always)]
 pub fn saved_pattern() -> *mut *mut u8 {
-    &raw mut saved_mr_pattern
+    saved_mr_pattern.get()
 }
 #[inline(always)]
 pub fn pattern_len() -> *mut usize {
-    &raw mut mr_patternlen
+    mr_patternlen.get()
 }
 #[inline(always)]
 pub fn saved_pattern_len() -> *mut usize {
-    &raw mut saved_mr_patternlen
+    saved_mr_patternlen.get()
 }
 #[inline(always)]
 pub fn last_char() -> *mut u8 {
-    (&raw mut lastc).cast()
+    lastc.get().cast()
 }
 #[inline(always)]
 pub fn char_bytes() -> *mut u8 {
-    (&raw mut lastc_bytes).cast()
+    lastc_bytes.get().cast()
 }
 #[inline(always)]
 pub fn char_len() -> *mut i32 {
-    &raw mut lastc_bytelen
+    lastc_bytelen.get()
 }
 #[inline(always)]
 pub fn current_buf() -> *const *mut c_void {
@@ -509,11 +510,11 @@ pub fn key_stuffed() -> *const i32 {
 }
 #[inline(always)]
 pub fn last_direction() -> *mut i32 {
-    &raw mut lastcdir
+    lastcdir.get()
 }
 #[inline(always)]
 pub fn last_until() -> *mut bool {
-    &raw mut last_t_cmd
+    last_t_cmd.get()
 }
 #[inline(always)]
 pub fn cpo() -> *const *mut u8 {
@@ -557,7 +558,7 @@ pub fn max_search_count() -> *const i64 {
 }
 #[inline(always)]
 pub fn stat_cache() -> *mut SearchStatCache {
-    &raw mut reovim_search_stat_cache
+    reovim_search_stat_cache.get()
 }
 #[inline(always)]
 pub fn message_silent() -> *const i32 {
@@ -601,7 +602,7 @@ pub fn showcmd_col() -> *const i32 {
 }
 #[inline(always)]
 pub fn match_position() -> *mut crate::value::mbyte::Position {
-    &raw mut reovim_search_match_position
+    reovim_search_match_position.get()
 }
 
 macro_rules! search_entry {

@@ -19,6 +19,7 @@ use crate::{
     value::{Callback, abi_types::AutoCommandSave},
 };
 use core::{ffi::c_void, ptr};
+use reovim_base::SyncCell;
 
 #[cfg(windows)]
 pub(crate) use crate::startup::globals_retired::p_ssl;
@@ -135,42 +136,45 @@ unsafe impl Sync for EventName {}
 
 // File-scope state of the retired file and of `auevents_name_map.generated.h`.
 /// `static AutoCmdVec autocmds[NUM_EVENTS] = { 0 };`
-pub(crate) static mut autocmds: [Commands; NUM_EVENTS] = unsafe { core::mem::zeroed() };
+pub(crate) static autocmds: SyncCell<[Commands; NUM_EVENTS]> =
+    SyncCell::new(unsafe { core::mem::zeroed() });
 /// `static AutoPatCmd *active_apc_list = NULL;`
-pub(crate) static mut active_apc_list: *mut ActiveCommand = ptr::null_mut();
+pub(crate) static active_apc_list: SyncCell<*mut ActiveCommand> = SyncCell::new(ptr::null_mut());
 /// `static int next_augroup_id = 1;`
-pub(crate) static mut next_augroup_id: i32 = 1;
+pub(crate) static next_augroup_id: SyncCell<i32> = SyncCell::new(1);
 /// `static const char *deleted_augroup = NULL;`
-pub(crate) static mut deleted_augroup: *const u8 = ptr::null();
+pub(crate) static deleted_augroup: SyncCell<*const u8> = SyncCell::new(ptr::null());
 /// `static int current_augroup = AUGROUP_DEFAULT;`
-pub(crate) static mut current_augroup: i32 = -1;
+pub(crate) static current_augroup: SyncCell<i32> = SyncCell::new(-1);
 /// `static bool au_need_clean = false;`
-pub(crate) static mut au_need_clean: bool = false;
+pub(crate) static au_need_clean: SyncCell<bool> = SyncCell::new(false);
 /// `static int autocmd_blocked = 0;`
-pub(crate) static mut autocmd_blocked: i32 = 0;
+pub(crate) static autocmd_blocked: SyncCell<i32> = SyncCell::new(0);
 /// `static bool autocmd_nested = false;`
-pub(crate) static mut autocmd_nested: bool = false;
+pub(crate) static autocmd_nested: SyncCell<bool> = SyncCell::new(false);
 /// `static bool autocmd_include_groups = false;`
-pub(crate) static mut autocmd_include_groups: bool = false;
+pub(crate) static autocmd_include_groups: SyncCell<bool> = SyncCell::new(false);
 /// `static bool termresponse_changed = false;`
-pub(crate) static mut termresponse_changed: bool = false;
+pub(crate) static termresponse_changed: SyncCell<bool> = SyncCell::new(false);
 /// `static Map(String, int) map_augroup_name_to_id = MAP_INIT;`
-pub(crate) static mut map_augroup_name_to_id: Map = unsafe { core::mem::zeroed() };
+pub(crate) static map_augroup_name_to_id: SyncCell<Map> =
+    SyncCell::new(unsafe { core::mem::zeroed() });
 /// `static Map(int, String) map_augroup_id_to_name = MAP_INIT;`
-pub(crate) static mut map_augroup_id_to_name: Map = unsafe { core::mem::zeroed() };
+pub(crate) static map_augroup_id_to_name: SyncCell<Map> =
+    SyncCell::new(unsafe { core::mem::zeroed() });
 /// `static int reovim_autocmd_nesting;`
-pub(crate) static mut reovim_autocmd_nesting: i32 = 0;
+pub(crate) static reovim_autocmd_nesting: SyncCell<i32> = SyncCell::new(0);
 /// `static bool reovim_autocmd_shell_busy;`
-pub(crate) static mut reovim_autocmd_shell_busy: bool = false;
+pub(crate) static reovim_autocmd_shell_busy: SyncCell<bool> = SyncCell::new(false);
 /// `static TriState pending_vimresume = kFalse;`
-pub(crate) static mut pending_vimresume: i32 = 0;
+pub(crate) static pending_vimresume: SyncCell<i32> = SyncCell::new(0);
 /// `static bool reovim_autocmd_ui_recursive, reovim_autocmd_focus_recursive;`
-pub(crate) static mut reovim_autocmd_ui_recursive: bool = false;
-pub(crate) static mut reovim_autocmd_focus_recursive: bool = false;
+pub(crate) static reovim_autocmd_ui_recursive: SyncCell<bool> = SyncCell::new(false);
+pub(crate) static reovim_autocmd_focus_recursive: SyncCell<bool> = SyncCell::new(false);
 /// `static Timestamp reovim_autocmd_focus_last_time;`
-pub(crate) static mut reovim_autocmd_focus_last_time: u64 = 0;
+pub(crate) static reovim_autocmd_focus_last_time: SyncCell<u64> = SyncCell::new(0);
 /// `static int reovim_autocmd_filetype_recursive;`
-pub(crate) static mut reovim_autocmd_filetype_recursive: i32 = 0;
+pub(crate) static reovim_autocmd_filetype_recursive: SyncCell<i32> = SyncCell::new(0);
 
 /// `{len, name, event}` entry of `event_names`.
 const fn name(text: &'static core::ffi::CStr, event: i32) -> EventName {

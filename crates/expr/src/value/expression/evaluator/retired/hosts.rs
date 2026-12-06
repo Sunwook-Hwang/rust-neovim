@@ -11,6 +11,7 @@
 use crate::startup::globals_retired as globals;
 use core::ffi::c_void;
 use core::ptr;
+use reovim_base::SyncCell;
 
 type P = *const c_void;
 
@@ -245,7 +246,7 @@ pub static reovim_eval_native_layout: [usize; 9] = [
 
 // File-scope state of the retired file.
 /// `static int echo_hl_id = 0;`
-pub(crate) static mut echo_hl_id: i32 = 0;
+pub(crate) static echo_hl_id: SyncCell<i32> = SyncCell::new(0);
 thread_local! {
     /// `static uint64_t last_timer_id = 1;`
     static LAST_TIMER_ID: core::cell::Cell<u64> = const { core::cell::Cell::new(1) };
@@ -291,7 +292,7 @@ pub(crate) fn position_result_ptr() -> *mut [i32; 3] {
 }
 
 /// `static PMap(uint64_t) timers = MAP_INIT;` (48 zero bytes, 8-byte aligned)
-pub(crate) static mut timers: [u64; 6] = [0; 6];
+pub(crate) static timers: SyncCell<[u64; 6]> = SyncCell::new([0; 6]);
 
 unsafe fn read<T: Copy>(base: *const c_void, offset: usize) -> T {
     unsafe { base.byte_add(offset).cast::<T>().read() }

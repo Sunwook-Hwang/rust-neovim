@@ -19,11 +19,11 @@ pub(crate) mod server_hf {
     use crate::garray::GArray;
     #[inline(always)]
     pub(crate) fn watchers() -> *mut GArray {
-        &raw mut crate::event::libuv_proc::retired::REOVIM_SERVER_WATCHERS
+        crate::event::libuv_proc::retired::REOVIM_SERVER_WATCHERS.get()
     }
     #[inline(always)]
     pub(crate) fn count() -> *mut u32 {
-        &raw mut crate::event::libuv_proc::retired::REOVIM_SERVER_COUNT
+        crate::event::libuv_proc::retired::REOVIM_SERVER_COUNT.get()
     }
     #[inline(always)]
     pub(crate) fn name() -> *const u8 {

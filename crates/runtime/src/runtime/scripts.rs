@@ -7,6 +7,7 @@ use crate::{
     value::abi_types::ScriptContext,
 };
 use core::ffi::c_void;
+use reovim_base::SyncCell;
 
 #[repr(C)]
 pub(super) struct Layout {
@@ -36,10 +37,10 @@ pub(super) unsafe extern "C" fn reovim_new_script_item(
     filename: *mut u8,
     sid_out: *mut i32,
 ) -> *mut c_void {
-    static mut LAST_ID: i32 = 0;
+    static LAST_ID: SyncCell<i32> = SyncCell::new(0);
     unsafe {
-        LAST_ID += 1;
-        let id = LAST_ID;
+        *LAST_ID.get() += 1;
+        let id = *LAST_ID.get();
         if !sid_out.is_null() {
             sid_out.write(id);
         }

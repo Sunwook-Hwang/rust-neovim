@@ -167,7 +167,7 @@ pub(crate) unsafe fn reovim_debug_greedy(command: *const ExCommand) {
 pub(crate) unsafe fn reovim_debug_update_expression() {
     unsafe {
         retired::has_expr_breakpoint_set(false);
-        let breakpoints = &raw const retired::dbg_breakp;
+        let breakpoints = retired::dbg_breakp.get().cast_const();
         for index in 0..(*breakpoints).len {
             if (*(*breakpoints).data.cast::<Entry>().add(index as usize)).kind == 3 {
                 retired::has_expr_breakpoint_set(true);
@@ -351,7 +351,7 @@ pub(crate) unsafe fn reovim_debug_find_breakpoint(
             file,
             filename,
             after,
-            &raw mut retired::dbg_breakp,
+            retired::dbg_breakp.get(),
             ptr::null_mut(),
         )
     }
@@ -479,7 +479,7 @@ pub(crate) unsafe fn reovim_debug_add(command: *mut ExCommand) {
         let array = if (*command).index == CMD_PROFILE {
             retired::prof_ga_ptr()
         } else {
-            &raw mut retired::dbg_breakp
+            retired::dbg_breakp.get()
         };
         if reovim_debug_parse((*command).arg, array) != 1 {
             return;
@@ -508,7 +508,7 @@ pub(crate) unsafe fn reovim_debug_add(command: *mut ExCommand) {
             (*array).len = (*array).len.wrapping_add(1);
             (*entry).number = retired::next_breakp();
             (*retired::debug_tick()) = (*retired::debug_tick()).wrapping_add(1);
-            if array == &raw mut retired::dbg_breakp {
+            if array == retired::dbg_breakp.get() {
                 retired::has_expr_breakpoint_set(true);
             }
         }
@@ -522,7 +522,7 @@ pub(crate) unsafe fn reovim_debug_delete(command: *mut ExCommand) {
         let array = if (*command).index == CMD_PROFDEL {
             retired::prof_ga_ptr()
         } else {
-            &raw mut retired::dbg_breakp
+            retired::dbg_breakp.get()
         };
         let mut remove: i32 = -1;
         let mut all = false;
@@ -583,7 +583,7 @@ pub(crate) unsafe fn reovim_debug_delete(command: *mut ExCommand) {
         if (*array).len == 0 {
             crate::garray::reovim_ga_clear(array);
         }
-        if array == &raw mut retired::dbg_breakp {
+        if array == retired::dbg_breakp.get() {
             reovim_debug_update_expression();
         }
     }
@@ -593,7 +593,7 @@ pub(crate) unsafe fn reovim_debug_delete(command: *mut ExCommand) {
 /// Breakpoint names and shared filename buffer remain valid through message callbacks.
 pub(crate) unsafe fn reovim_debug_list() {
     unsafe {
-        let array = &raw const retired::dbg_breakp;
+        let array = retired::dbg_breakp.get().cast_const();
         if (*array).len == 0 {
             retired::reovim_debugger_native_message(10, 0, ptr::null(), ptr::null());
             return;

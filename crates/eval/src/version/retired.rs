@@ -10,6 +10,7 @@ use core::{
     ffi::{c_char, c_int, c_void},
     ptr,
 };
+use reovim_base::SyncCell;
 use std::ffi::CString;
 
 const NVIM_VERSION_MAJOR: c_int = 0;
@@ -35,7 +36,8 @@ use crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_start as grid_line_start
 
 pub use crate::value::abi_types::{Versions, longVersion};
 
-pub static mut version_buildtype: *mut u8 = c"Build type: Release".as_ptr().cast_mut().cast();
+pub static version_buildtype: SyncCell<*mut u8> =
+    SyncCell::new(c"Build type: Release".as_ptr().cast_mut().cast());
 
 #[repr(transparent)]
 struct IntroLines([*const u8; 18]);
@@ -221,9 +223,9 @@ pub unsafe extern "C-unwind" fn list_lua_version() {
 pub unsafe extern "C-unwind" fn list_version() {
     unsafe {
         let info = VersionInfo {
-            long: longVersion.cast_const(),
-            build_type: version_buildtype.cast_const(),
-            versions: (&raw const Versions).cast(),
+            long: (*longVersion.get()).cast_const(),
+            build_type: (*version_buildtype.get()).cast_const(),
+            versions: Versions.get().cast_const().cast(),
             count: 5,
             cflags: ptr::null(),
             sys_vimrc: c"$VIM/sysinit.vim".as_ptr().cast(),

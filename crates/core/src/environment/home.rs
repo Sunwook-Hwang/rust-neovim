@@ -10,12 +10,13 @@ use crate::paths::{is_pathsep, path_tail};
 use crate::text::reovim_text_strlcat;
 use crate::text::{length, reovim_text_skipwhite, reovim_text_strlcpy};
 use core::{ffi::c_void, ptr};
+use reovim_base::SyncCell;
 
 const MAXPATHL: usize = 4096;
 const IOSIZE: usize = 1025;
 const LOGLVL_ERR: i32 = 4;
 
-static mut HOMEDIR_BUF: [u8; MAXPATHL] = [0; MAXPATHL];
+static HOMEDIR_BUF: SyncCell<[u8; MAXPATHL]> = SyncCell::new([0; MAXPATHL]);
 
 use crate::runtime_rs::uv::{error::UvError, os};
 
@@ -23,7 +24,7 @@ use crate::upcalls_l4_eval::reovim_upcall_l4e_x_modify_fname as modify_fname;
 
 unsafe fn os_uv_homedir() -> *mut u8 {
     unsafe {
-        let uv_home = (&raw mut HOMEDIR_BUF).cast::<u8>();
+        let uv_home = HOMEDIR_BUF.get().cast::<u8>();
         *uv_home = 0;
         let mut size = MAXPATHL;
         let status = os::homedir_into(uv_home, &mut size);
@@ -98,8 +99,8 @@ unsafe fn windows_home(mut home: *mut u8) -> *mut u8 {
 
 pub(super) unsafe extern "C" fn reovim_init_homedir() {
     unsafe {
-        xfree(reovim_env_homedir.cast());
-        reovim_env_homedir = ptr::null_mut();
+        xfree((*reovim_env_homedir.get()).cast());
+        *reovim_env_homedir.get() = ptr::null_mut();
         let env = reovim_os_getenv(c"HOME".as_ptr().cast());
         #[cfg(windows)]
         let home = windows_home(env);
@@ -117,7 +118,7 @@ pub(super) unsafe extern "C" fn reovim_init_homedir() {
             home
         };
         if !home.is_null() {
-            reovim_env_homedir = xstrdup(home);
+            *reovim_env_homedir.get() = xstrdup(home);
         }
         xfree(env.cast());
     }
@@ -126,14 +127,14 @@ pub(super) unsafe extern "C" fn reovim_init_homedir() {
 #[allow(dead_code)]
 unsafe extern "C" fn reovim_os_homedir() -> *const u8 {
     unsafe {
-        if reovim_env_homedir.is_null() {
+        if (*reovim_env_homedir.get()).is_null() {
             crate::message::emsg(
                 c"os_homedir failed: homedir not initialized"
                     .as_ptr()
                     .cast(),
             );
         }
-        reovim_env_homedir
+        *reovim_env_homedir.get()
     }
 }
 
@@ -180,8 +181,8 @@ pub unsafe extern "C" fn reovim_home_replace(
                 }
             }
         }
-        let homes =
-            [reovim_env_homedir, modified].map(|p| (p, if p.is_null() { 0 } else { length(p) }));
+        let homes = [*reovim_env_homedir.get(), modified]
+            .map(|p| (p, if p.is_null() { 0 } else { length(p) }));
         if !one {
             src = reovim_text_skipwhite(src);
         }
@@ -273,5 +274,5 @@ pub(crate) unsafe fn init_homedir() {
 
 #[cfg(feature = "exitfree")]
 pub(crate) unsafe fn free_homedir() {
-    unsafe { xfree(reovim_env_homedir.cast()) }
+    unsafe { xfree((*reovim_env_homedir.get()).cast()) }
 }

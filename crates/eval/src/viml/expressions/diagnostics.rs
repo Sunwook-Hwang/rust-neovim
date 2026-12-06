@@ -2,8 +2,9 @@
 use super::{quoted::*, *};
 use crate::ffi::libc_ext::snprintf;
 use core::ffi::CStr;
-static mut CHARACTER: [u8; 13] = [0; 13];
-static mut REPRESENTATION: [u8; 1024] = [0; 1024];
+use reovim_base::SyncCell;
+static CHARACTER: SyncCell<[u8; 13]> = SyncCell::new([0; 13]);
+static REPRESENTATION: SyncCell<[u8; 1024]> = SyncCell::new([0; 1024]);
 const TOKEN_NAMES: [&CStr; 27] = [
     c"Invalid",
     c"Missing",
@@ -37,7 +38,7 @@ const TOKEN_NAMES: [&CStr; 27] = [
 /// The caller uses the shared result before the next diagnostic call.
 pub unsafe extern "C" fn reovim_viml_character_string(character: i32) -> *const u8 {
     unsafe {
-        let out = ptr::addr_of_mut!(CHARACTER).cast::<u8>();
+        let out = CHARACTER.get().cast::<u8>();
         if (32..127).contains(&character) {
             if (48..58).contains(&character) {
                 *out = b'\'';
@@ -63,7 +64,7 @@ pub unsafe extern "C" fn reovim_viml_token_string(
     result_size: *mut usize,
 ) -> *const u8 {
     unsafe {
-        let buffer = ptr::addr_of_mut!(REPRESENTATION).cast::<u8>();
+        let buffer = REPRESENTATION.get().cast::<u8>();
         let mut length = 0usize;
         macro_rules! add {($format:expr $(,$argument:expr)* $(,)?)=>{{
    let available=1024-length;

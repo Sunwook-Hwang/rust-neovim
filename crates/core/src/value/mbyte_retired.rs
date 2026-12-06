@@ -35,6 +35,7 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
+use reovim_base::SyncCell;
 
 #[cfg(target_os = "linux")]
 use crate::ffi::libc_ext::__errno_location;
@@ -351,11 +352,11 @@ static ENC_ALIAS_TABLE: [Alias; 64] = [
     },
 ];
 
-pub static mut reovim_mb_unescape_buffer: [u8; 6] = [0; 6];
+pub static reovim_mb_unescape_buffer: SyncCell<[u8; 6]> = SyncCell::new([0; 6]);
 
-static mut CW_TABLE: *mut CellInterval = ptr::null_mut();
-static mut CW_TABLE_SIZE: usize = 0;
-static mut REOVIM_ICONV_STATUS: i32 = 0;
+static CW_TABLE: SyncCell<*mut CellInterval> = SyncCell::new(ptr::null_mut());
+static CW_TABLE_SIZE: SyncCell<usize> = SyncCell::new(0);
+static REOVIM_ICONV_STATUS: SyncCell<i32> = SyncCell::new(0);
 static REOVIM_ICONV_ERRNOS: [i32; 3] = [ICONV_E2BIG, ICONV_EINVAL, ICONV_EILSEQ];
 
 #[inline]
@@ -604,7 +605,7 @@ pub mod mbyte_hf {
     }
     #[inline(always)]
     pub fn iconv_status() -> *mut i32 {
-        &raw mut REOVIM_ICONV_STATUS
+        REOVIM_ICONV_STATUS.get()
     }
     #[inline(always)]
     pub unsafe fn iconv_open(a0: *const u8, a1: *const u8) -> *mut c_void {
@@ -654,11 +655,11 @@ pub mod mbyte_hf {
     }
     #[inline(always)]
     pub fn widths() -> *mut *mut unicode::CellInterval {
-        &raw mut CW_TABLE
+        CW_TABLE.get()
     }
     #[inline(always)]
     pub fn widths_len() -> *mut usize {
-        &raw mut CW_TABLE_SIZE
+        CW_TABLE_SIZE.get()
     }
     #[inline(always)]
     pub unsafe fn width_error(a0: i32, a1: i64) {
@@ -1214,7 +1215,7 @@ pub unsafe extern "C" fn mb_unescape(pp: *mut *const u8) -> *const u8 {
     unsafe {
         reovim_text_mb_unescape(
             pp,
-            (&raw mut reovim_mb_unescape_buffer).cast(),
+            reovim_mb_unescape_buffer.get().cast(),
             K_SPECIAL,
             KS_SPECIAL,
             KE_FILLER,
@@ -1281,8 +1282,8 @@ pub unsafe extern "C" fn reovim_width_options() -> WidthOptions {
     unsafe {
         WidthOptions {
             chartab: reovim_chartab(),
-            intervals: CW_TABLE,
-            count: CW_TABLE_SIZE,
+            intervals: *CW_TABLE.get(),
+            count: *CW_TABLE_SIZE.get(),
             ambiguous: **(&raw const crate::startup::globals_retired::p_ambw).cast::<*const u8>()
                 == b'd',
             emoji: *(&raw const crate::startup::globals_retired::p_emoji).cast::<i32>() != 0,

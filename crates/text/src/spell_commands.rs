@@ -63,9 +63,9 @@ unsafe fn check_msm() -> i32 {
         if start == 0 || incr == 0 || added == 0 || incr > start {
             return FAIL;
         }
-        compress_start = start;
-        compress_inc = incr;
-        compress_added = added;
+        *compress_start.get() = start;
+        *compress_inc.get() = incr;
+        *compress_added.get() = added;
         OK
     }
 }
@@ -73,7 +73,7 @@ unsafe fn check_msm() -> i32 {
 pub unsafe fn reload_one(fname: *const u8, added_word: bool) {
     unsafe {
         let mut didit = false;
-        let mut slang = first_lang;
+        let mut slang = *first_lang.get();
         while !slang.is_null() {
             if same_file(fname, (*slang).sl_fname) {
                 dictionary::reovim_spell_dictionary_clear(slang);

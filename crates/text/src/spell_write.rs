@@ -265,7 +265,7 @@ pub unsafe fn write(spin: *mut c_void, fname: *const u8) -> i32 {
                 let mut folchars = [0u8; 128 * 8];
                 section(fd, SN_CHARFLAGS, SNF_REQUIRED);
                 let mut len = 0usize;
-                for &fold_byte in &spelltab.fold[128..256] {
+                for &fold_byte in &(&*spelltab.get()).fold[128..256] {
                     len += unicode::reovim_utf_char2bytes(
                         i32::from(fold_byte),
                         folchars.as_mut_ptr().add(len),
@@ -275,10 +275,10 @@ pub unsafe fn write(spin: *mut c_void, fname: *const u8) -> i32 {
                 fputc(128, fd);
                 for i in 128..256 {
                     let mut flags = 0;
-                    if spelltab.word[i] {
+                    if (*spelltab.get()).word[i] {
                         flags |= CF_WORD;
                     }
-                    if spelltab.upper[i] {
+                    if (*spelltab.get()).upper[i] {
                         flags |= CF_UPPER;
                     }
                     fputc(flags, fd);

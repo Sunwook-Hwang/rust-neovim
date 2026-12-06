@@ -4,6 +4,7 @@ use crate::hashtab::{HashItem, HashTable};
 use core::ffi::c_void;
 use core::mem::{offset_of, size_of};
 use core::ptr;
+use reovim_base::SyncCell;
 
 pub const UNKNOWN: i32 = 0;
 pub const NUMBER: i32 = 1;
@@ -100,10 +101,10 @@ pub struct Blob {
 }
 
 /// Head of list of all dictionaries (retires `eval/gc.c`).
-pub static mut GC_FIRST_DICT: *mut Dict = ptr::null_mut();
+pub static GC_FIRST_DICT: SyncCell<*mut Dict> = SyncCell::new(ptr::null_mut());
 
 /// Head of list of all lists (retires `eval/gc.c`).
-pub static mut GC_FIRST_LIST: *mut List = ptr::null_mut();
+pub static GC_FIRST_LIST: SyncCell<*mut List> = SyncCell::new(ptr::null_mut());
 /// `TV_CSTRING` / `TV_TRANSLATE` name-length sentinels (formerly `ValueHost` fields).
 pub const TV_CSTRING: usize = (-2isize) as usize;
 pub const TV_TRANSLATE: usize = (-1isize) as usize;

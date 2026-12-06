@@ -482,7 +482,7 @@ export!(reovim_autocmd_termresponse,(sequence:ApiString)->(),{
 pub(crate) const INTERRUPTED: *const bool =
     (&raw const crate::startup::globals_retired::got_int).cast();
 /// `&autocmd_nested`
-pub(crate) const NESTED: *mut bool = &raw mut crate::autocmd::retired::autocmd_nested;
+pub(crate) const NESTED: *mut bool = crate::autocmd::retired::autocmd_nested.get();
 /// `&current_sctx`
 pub(crate) const SCRIPT: *mut ScriptContext =
     (&raw mut crate::startup::globals_retired::current_sctx).cast();
@@ -497,7 +497,6 @@ pub(crate) const MATCHED: *const *mut u8 =
 pub(crate) const NUMBER: *const i32 =
     (&raw const crate::startup::globals_retired::autocmd_bufnr).cast();
 /// `reovim_autocmd_dispatch_host.response_changed`
-pub(crate) const RESPONSE_CHANGED: *mut bool =
-    &raw mut crate::autocmd::retired::termresponse_changed;
+pub(crate) const RESPONSE_CHANGED: *mut bool = crate::autocmd::retired::termresponse_changed.get();
 /// `EVENT_TERMRESPONSE`
 pub(crate) const RESPONSE_EVENT: i32 = 123;

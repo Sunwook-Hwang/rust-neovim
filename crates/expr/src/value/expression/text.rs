@@ -17,7 +17,7 @@ pub mod host {
 
     #[inline(always)]
     pub fn chartab() -> *mut u8 {
-        (&raw mut retired::G_CHARTAB).cast()
+        retired::G_CHARTAB.get().cast()
     }
     #[inline(always)]
     pub fn initialized() -> *mut bool {
