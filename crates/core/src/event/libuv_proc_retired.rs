@@ -9,7 +9,10 @@
     dead_code
 )]
 
-use super::{reovim_event_libuv_proc_libuv_proc_close, reovim_event_libuv_proc_libuv_proc_spawn};
+pub use super::{
+    reovim_event_libuv_proc_libuv_proc_close as libuv_proc_close,
+    reovim_event_libuv_proc_libuv_proc_spawn as libuv_proc_spawn,
+};
 use crate::runtime_rs::uv::error::UvError;
 use crate::{
     event::socket,
@@ -241,8 +244,7 @@ pub(crate) unsafe extern "C" fn reovim_server_log(kind: i32, text: *const u8, st
                 let bytes = if text.is_null() {
                     b"(null)".as_slice()
                 } else {
-                    let b = core::ffi::CStr::from_ptr(text.cast()).to_bytes();
-                    &b[..b.len().min(40)]
+                    truncate_server_address(core::ffi::CStr::from_ptr(text.cast()).to_bytes())
                 };
                 let trunc = String::from_utf8_lossy(bytes);
                 crate::logging::log_fmt(
@@ -280,23 +282,37 @@ pub(crate) unsafe extern "C" fn reovim_server_log(kind: i32, text: *const u8, st
     }
 }
 
+/// Pure Safe Rust truncation of a server address for diagnostic logging (max 40 bytes).
+pub fn truncate_server_address(bytes: &[u8]) -> &[u8] {
+    &bytes[..bytes.len().min(40)]
+}
+
+/// Pure Safe Rust format template selector for server initialization errors.
+pub fn server_init_error_fmt(supplied: bool) -> &'static core::ffi::CStr {
+    if supplied {
+        c"Failed to --listen: %s: \"%s\""
+    } else {
+        c"Failed $NVIM_LISTEN_ADDRESS: %s: \"%s\""
+    }
+}
+
+/// Pure Safe Rust fallback reason for non-libuv server initialization errors.
+pub fn server_init_non_uv_reason(status: i32) -> &'static core::ffi::CStr {
+    if status == 1 { c"empty address" } else { c"?" }
+}
+
 pub(crate) unsafe extern "C" fn reovim_server_init_error(
     supplied: bool,
     status: i32,
     address: *const u8,
 ) {
+    // SAFETY: `IObuff` is a valid global buffer of size `IOSIZE`; `address` is a NUL-terminated string.
     unsafe {
-        let fmt = if supplied {
-            c"Failed to --listen: %s: \"%s\""
-        } else {
-            c"Failed $NVIM_LISTEN_ADDRESS: %s: \"%s\""
-        };
+        let fmt = server_init_error_fmt(supplied);
         let reason: *const u8 = if status < 0 {
             UvError(status).message_ptr()
-        } else if status == 1 {
-            c"empty address".as_ptr().cast()
         } else {
-            c"?".as_ptr().cast()
+            server_init_non_uv_reason(status).as_ptr().cast()
         };
         let _ = snprintf(
             globals::IObuff.get().cast(),
@@ -308,10 +324,25 @@ pub(crate) unsafe extern "C" fn reovim_server_init_error(
     }
 }
 
-pub unsafe extern "C" fn libuv_proc_spawn(uvproc: *mut c_void) -> i32 {
-    unsafe { reovim_event_libuv_proc_libuv_proc_spawn(uvproc) }
-}
+#[cfg(test)]
+mod libuv_proc_retired_safe_tests {
+    use super::{server_init_error_fmt, server_init_non_uv_reason, truncate_server_address};
 
-pub unsafe extern "C" fn libuv_proc_close(uvproc: *mut c_void) {
-    unsafe { reovim_event_libuv_proc_libuv_proc_close(uvproc) }
+    #[test]
+    fn server_diagnostic_helpers_format_and_truncate_safely() {
+        assert_eq!(truncate_server_address(b"short"), b"short");
+        let long = [b'x'; 64];
+        assert_eq!(truncate_server_address(&long).len(), 40);
+        assert_eq!(
+            server_init_error_fmt(true),
+            c"Failed to --listen: %s: \"%s\""
+        );
+        assert_eq!(
+            server_init_error_fmt(false),
+            c"Failed $NVIM_LISTEN_ADDRESS: %s: \"%s\""
+        );
+        assert_eq!(server_init_non_uv_reason(1), c"empty address");
+        assert_eq!(server_init_non_uv_reason(0), c"?");
+        assert_eq!(server_init_non_uv_reason(2), c"?");
+    }
 }

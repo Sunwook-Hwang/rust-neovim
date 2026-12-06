@@ -24,12 +24,10 @@ use crate::startup::globals_retired::{g_min_log_level, g_stats, ui_client_channe
 use crate::startup::shutdown::exitfree::entered_free_all_mem;
 use crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_str as get_vim_var_str;
 
+use crate::environment::access::reovim_os_getenv_buf as os_getenv_buf;
 #[cfg(unix)]
 use crate::ffi::libc_ext::backtrace;
 use crate::ffi::libc_ext::{stderr, stdout, strerror, strftime};
-unsafe fn os_getenv_buf(name: *const u8, buf: *mut u8, bufsize: usize) -> *const u8 {
-    unsafe { crate::environment::access::reovim_os_getenv_buf(name, buf, bufsize) }
-}
 
 unsafe extern "C" fn reovim_log_payload_str(
     file: *mut c_void,
