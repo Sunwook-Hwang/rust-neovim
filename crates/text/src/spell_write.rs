@@ -22,10 +22,7 @@ use reovim_base::{
     unicode,
 };
 
-unsafe fn strlen(s: *const u8) -> usize {
-    // SAFETY: caller guarantees `s` is a valid NUL-terminated C string.
-    unsafe { core::ffi::CStr::from_ptr(s.cast()).count_bytes() }
-}
+use crate::spell_affix::strlen;
 
 unsafe fn hash_item_empty(hi: *const HashItem) -> bool {
     // SAFETY: caller guarantees `hi` points to a live hash table slot.

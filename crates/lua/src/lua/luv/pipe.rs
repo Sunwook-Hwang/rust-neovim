@@ -175,6 +175,15 @@ unsafe extern "C-unwind" fn pending_type(l: *mut State) -> i32 {
     }
 }
 
+/// Pure Safe Rust mapper from `pipe:chmod` Lua option index (`"r"`, `"w"`, `"rw"`, `"wr"`) to libuv flags.
+pub const fn pipe_chmod_flags(option_index: i32) -> i32 {
+    match option_index {
+        0 => uv::READABLE,
+        1 => uv::WRITABLE,
+        _ => uv::READABLE | uv::WRITABLE,
+    }
+}
+
 unsafe extern "C-unwind" fn chmod(l: *mut State) -> i32 {
     // SAFETY: The checked pipe and null-terminated option array are live throughout the call.
     unsafe {
@@ -186,11 +195,7 @@ unsafe extern "C-unwind" fn chmod(l: *mut State) -> i32 {
             c"wr".as_ptr().cast(),
             ptr::null(),
         ];
-        let flags = match lua::luaL_checkoption(l, 2, ptr::null(), options.as_ptr()) {
-            0 => uv::READABLE,
-            1 => uv::WRITABLE,
-            _ => uv::READABLE | uv::WRITABLE,
-        };
+        let flags = pipe_chmod_flags(lua::luaL_checkoption(l, 2, ptr::null(), options.as_ptr()));
         result(l, uv::pipe_chmod(h, flags))
     }
 }
@@ -275,5 +280,18 @@ pub(super) unsafe fn register(l: *mut State) {
     unsafe {
         register_functions(l, FUNCTIONS);
         stream::register_metatable(l, KIND, METHODS);
+    }
+}
+
+#[cfg(test)]
+mod pipe_safe_tests {
+    use super::{pipe_chmod_flags, uv};
+
+    #[test]
+    fn pipe_chmod_flags_maps_option_indices() {
+        assert_eq!(pipe_chmod_flags(0), uv::READABLE);
+        assert_eq!(pipe_chmod_flags(1), uv::WRITABLE);
+        assert_eq!(pipe_chmod_flags(2), uv::READABLE | uv::WRITABLE);
+        assert_eq!(pipe_chmod_flags(3), uv::READABLE | uv::WRITABLE);
     }
 }

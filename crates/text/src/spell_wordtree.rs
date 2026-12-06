@@ -64,9 +64,7 @@ pub struct Node {
     // In SPELL_PRINTTREE builds C uses this otherwise unused tail padding.
     pub number: i32,
 }
-unsafe fn strlen(s: *const u8) -> usize {
-    unsafe { core::ffi::CStr::from_ptr(s.cast()).count_bytes() }
-}
+use crate::spell_affix::strlen;
 pub unsafe fn at<T>(spin: *mut c_void, offset: usize) -> *mut T {
     // SAFETY: caller guarantees `spin` points to a live `spellinfo_T` record.
     unsafe { spin.cast::<u8>().add(offset).cast() }

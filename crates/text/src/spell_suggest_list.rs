@@ -74,9 +74,7 @@ pub unsafe fn win_langs() -> *mut GArray {
             .cast::<GArray>()
     }
 }
-unsafe fn strlen(s: *const u8) -> usize {
-    unsafe { CStr::from_ptr(s.cast()).count_bytes() }
-}
+use crate::spell_affix::strlen;
 unsafe fn items<'a>(gap: *const GArray) -> &'a mut [Suggest] {
     unsafe {
         if (*gap).len <= 0 {

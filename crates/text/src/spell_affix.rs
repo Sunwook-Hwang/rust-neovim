@@ -190,20 +190,31 @@ pub fn parse_c_atoi_bytes(bytes: &[u8]) -> i32 {
 pub unsafe fn strlen(s: *const u8) -> usize {
     unsafe { core::ffi::CStr::from_ptr(s.cast()).count_bytes() }
 }
+/// Pure Safe Rust parser for a leading optional `-` and ASCII decimal digits.
+/// Returns `(parsed_i32, bytes_consumed)`.
+pub fn parse_signed_digits(bytes: &[u8]) -> (i32, usize) {
+    let mut pos = 0usize;
+    let neg = bytes.first() == Some(&b'-');
+    if neg {
+        pos += 1;
+    }
+    let mut val: i64 = 0;
+    while let Some(&b) = bytes.get(pos) {
+        if !b.is_ascii_digit() {
+            break;
+        }
+        val = val.wrapping_mul(10).wrapping_add(i64::from(b - b'0'));
+        pos += 1;
+    }
+    let signed = if neg { -(val as i32) } else { val as i32 };
+    (signed, pos)
+}
 pub unsafe fn getdigits_int(pp: *mut *mut u8) -> i32 {
     unsafe {
-        let mut p = *pp;
-        let neg = *p == b'-';
-        if neg {
-            p = p.add(1);
-        }
-        let mut val: i64 = 0;
-        while (*p).is_ascii_digit() {
-            val = val.wrapping_mul(10).wrapping_add(i64::from(*p - b'0'));
-            p = p.add(1);
-        }
-        *pp = p;
-        if neg { -(val as i32) } else { val as i32 }
+        let p = *pp;
+        let (val, consumed) = parse_signed_digits(CStr::from_ptr(p.cast()).to_bytes());
+        *pp = p.add(consumed);
+        val
     }
 }
 unsafe fn char_adv(pp: *mut *mut u8) -> i32 {
@@ -521,19 +532,12 @@ pub unsafe fn save(spin: *mut c_void, s: *const u8) -> *mut u8 {
 pub unsafe fn empty(hi: *const HashItem) -> bool {
     unsafe { (*hi).key.is_null() || (*hi).key == &raw const hash_removed }
 }
+/// Pure Safe Rust check for whether a byte slice contains any non-ASCII byte (`>= 128`).
+pub fn has_non_ascii_byte(bytes: &[u8]) -> bool {
+    bytes.iter().any(|&b| b >= 128)
+}
 pub unsafe fn non_ascii(s: *const u8) -> bool {
-    unsafe {
-        if !s.is_null() {
-            let mut p = s;
-            while *p != 0 {
-                if *p >= 128 {
-                    return true;
-                }
-                p = p.add(1);
-            }
-        }
-        false
-    }
+    unsafe { !s.is_null() && has_non_ascii_byte(CStr::from_ptr(s.cast()).to_bytes()) }
 }
 unsafe fn is_rule(items: *const *mut u8, itemcnt: i32, name: *const u8, mincount: i32) -> bool {
     // SAFETY: Caller supplies valid NUL-terminated `items[0..itemcnt]` and `name`.
@@ -1518,7 +1522,10 @@ pub fn find_affix_flags_slash(add: &[u8]) -> Option<usize> {
 
 #[cfg(test)]
 mod spell_affix_safe_tests {
-    use super::{find_affix_flags_slash, is_comprule_op, is_reserved_compid};
+    use super::{
+        find_affix_flags_slash, has_non_ascii_byte, is_comprule_op, is_reserved_compid,
+        parse_signed_digits,
+    };
 
     #[test]
     fn comprule_op_and_reserved_compid_classify_ascii_bytes() {
@@ -1539,5 +1546,13 @@ mod spell_affix_safe_tests {
 
         assert_eq!(find_affix_flags_slash(b"ing/AB"), Some(3));
         assert_eq!(find_affix_flags_slash(b"ing"), None);
+
+        assert_eq!(parse_signed_digits(b"123abc"), (123, 3));
+        assert_eq!(parse_signed_digits(b"-42,9"), (-42, 3));
+        assert_eq!(parse_signed_digits(b"-x"), (0, 1));
+        assert_eq!(parse_signed_digits(b"abc"), (0, 0));
+
+        assert!(!has_non_ascii_byte(b"hello-123"));
+        assert!(has_non_ascii_byte("café".as_bytes()));
     }
 }

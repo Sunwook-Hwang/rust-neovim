@@ -164,24 +164,15 @@ const _: () = assert!(
         && mem::offset_of!(TryState, delidx) == 29
 );
 
-unsafe fn strlen(s: *const u8) -> usize {
-    unsafe { CStr::from_ptr(s.cast()).count_bytes() }
-}
+use crate::spell_affix::strlen;
 /// Whether C `strncmp(a, b, n)` is zero.
 unsafe fn strn_equal(a: *const u8, b: *const u8, n: usize) -> bool {
     unsafe {
-        let mut i = 0;
-        while i < n {
-            let c = *a.add(i);
-            if c != *b.add(i) {
-                return false;
-            }
-            if c == 0 {
-                break;
-            }
-            i += 1;
-        }
-        true
+        crate::spell_suggest_list::bytes_prefix_eq(
+            CStr::from_ptr(a.cast()).to_bytes(),
+            CStr::from_ptr(b.cast()).to_bytes(),
+            n,
+        )
     }
 }
 fn iswhite(c: u8) -> bool {
