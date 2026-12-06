@@ -1342,6 +1342,12 @@ pub fn parse_decimal_i64(bytes: &[u8]) -> Option<(i64, usize, bool)> {
     Some((val, idx, overflow))
 }
 
+/// Pure Safe Rust predicate for bytes that terminate a Vim Ex command (`NUL`, `\n`, `"`, `|`).
+#[inline]
+pub fn ends_excmd_byte(byte: i32) -> bool {
+    matches!(byte, 0 | 10 | 34 | 124)
+}
+
 /// Pure Safe Rust predicate for Neovim menu separator names (starts and ends with `'-'`).
 #[inline]
 pub fn menu_is_separator_bytes(name: &[u8]) -> bool {
@@ -1468,5 +1474,11 @@ mod striequal_tests {
         assert!(menu_is_separator_bytes(b"-"));
         assert!(!menu_is_separator_bytes(b"-sep"));
         assert!(!menu_is_separator_bytes(b""));
+
+        assert!(ends_excmd_byte(0));
+        assert!(ends_excmd_byte(i32::from(b'\n')));
+        assert!(ends_excmd_byte(i32::from(b'"')));
+        assert!(ends_excmd_byte(i32::from(b'|')));
+        assert!(!ends_excmd_byte(i32::from(b'a')));
     }
 }

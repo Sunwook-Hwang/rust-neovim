@@ -16,7 +16,6 @@ macro_rules! cf {
     };
 }
 
-cf!(reovim_upcall_l4e_ends_excmd, (N) -> N);
 cf!(reovim_upcall_l4e_compl_use_pum, (B) -> B);
 cf!(reovim_upcall_l4e_cmdline_last_prompt_id, () -> u32);
 cf!(reovim_upcall_l4e_expand_init, (V));

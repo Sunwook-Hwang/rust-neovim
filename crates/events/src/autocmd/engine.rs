@@ -24,7 +24,7 @@ const LEAVE: u16 = 256;
 const WIPE: u16 = 512;
 fn end(c: u8) -> bool {
     // SAFETY: pure byte-class check via L4 link-time upcall.
-    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_ends_excmd(c as i8 as i32) != 0 }
+    reovim_base::text::ends_excmd_byte(c as i8 as i32)
 }
 #[allow(clippy::too_many_arguments)]
 pub(super) unsafe fn apply(

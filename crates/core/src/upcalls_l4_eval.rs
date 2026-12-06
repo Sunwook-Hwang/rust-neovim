@@ -28,7 +28,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_alist_clear(a: V);
     pub fn reovim_upcall_l4e_alist_unlink(a: V);
     pub fn reovim_upcall_l4e_check_arg_idx(a: V);
-    pub fn reovim_upcall_l4e_ends_excmd(a: N) -> N;
     pub fn reovim_upcall_l4e_compl_use_pum(a: B) -> B;
     pub fn reovim_upcall_l4e_cmdline_last_prompt_id() -> u32;
     pub fn reovim_upcall_l4e_expand_init(a: V);

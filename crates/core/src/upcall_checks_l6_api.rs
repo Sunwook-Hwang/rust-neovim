@@ -3,7 +3,6 @@ use crate::allocation::Arena;
 use crate::api::upcall_exports as defs;
 use crate::event::unpacker::Dispatch;
 use crate::event::unpacker::Handler;
-use crate::highlight::core::dictionary::KeyHighlight;
 use crate::script::ScriptEngine;
 use crate::script::api_object::ApiArray as Array;
 use crate::script::api_object::ApiDict as Dict;
@@ -93,7 +92,6 @@ check_upcall_l6a!(
 );
 check_upcall_l6a!(reovim_upcall_l6a_reovim_api_api_metadata_native, () -> Object);
 check_upcall_l6a!(reovim_upcall_l6a_reovim_api_copy_array_native, (Array, A) -> Array);
-check_upcall_l6a!(reovim_upcall_l6a_reovim_api_copy_dict_native, (Dict, A) -> Dict);
 check_upcall_l6a!(reovim_upcall_l6a_reovim_api_copy_object_native, (Object, A) -> Object);
 check_upcall_l6a!(reovim_upcall_l6a_reovim_api_cstr_as_string, (*const u8) -> String);
 check_upcall_l6a!(reovim_upcall_l6a_reovim_api_string_to_array_native, (String, bool, A) -> Array);
@@ -257,10 +255,5 @@ check_upcall_l6a!(
 );
 check_upcall_l6a!(reovim_upcall_l6a_remote_ui_hl_group_set, (V, String, i64));
 check_upcall_l6a!(reovim_upcall_l6a_remote_ui_wait_for_attach, ());
-check_upcall_l6a!(
-    reovim_upcall_l6a_nvim_set_hl,
-    (u64, i64, String, *mut KeyHighlight, E)
-);
-check_upcall_l6a!(reovim_upcall_l6a_nvim_set_var, (String, Object, E));
 check_upcall_l6a!(reovim_upcall_l6a_reovim_api_win_config_winborder, (*mut Config, *mut u8, E) -> bool);
 check_upcall_l6a!(reovim_upcall_l6a_dump_dispatch_stats, ());

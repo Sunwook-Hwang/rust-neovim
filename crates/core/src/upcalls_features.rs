@@ -282,7 +282,6 @@ unsafe extern "C-unwind" {
     #[cfg(not(test))]
     pub fn reovim_upcall_feat_cmp_cmdline_compl_is_fuzzy() -> bool;
     #[cfg(not(test))]
-    pub fn reovim_upcall_feat_cmp_ends_excmd(c: i32) -> i32;
     #[cfg(not(test))]
     pub fn reovim_upcall_feat_cmp_expand_init(xp: *mut c_void);
     #[cfg(not(test))]
@@ -888,7 +887,6 @@ mod test_stubs {
         reovim_upcall_feat_cmp_get_cmdline_info() -> *mut c_void;
         reovim_upcall_feat_cmp_cmdline_compl_pattern() -> *mut u8;
         reovim_upcall_feat_cmp_cmdline_compl_is_fuzzy() -> bool;
-        reovim_upcall_feat_cmp_ends_excmd(i32) -> i32;
         reovim_upcall_feat_cmp_expand_init(*mut c_void);
         reovim_upcall_feat_cmp_expand_one(*mut c_void, *mut u8, *mut u8, i32, i32) -> *mut u8;
         reovim_upcall_feat_cmp_expand_cleanup(*mut c_void);

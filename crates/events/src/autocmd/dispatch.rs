@@ -137,7 +137,7 @@ export!(reovim_autocmd_do,(start:*mut u8,message:bool,did:*mut bool)->i32,h,{
  if *arg==b'*'{super::retired::reovim_autocmd_dispatch_message(0,ptr::null());return 0;}
  let mut fname=groups::event_skip(arg,group!=-3);if fname.is_null(){return 0;}
  while white(*fname){fname=fname.add(1);}
- while crate::upcalls_l4_eval::reovim_upcall_l4e_ends_excmd(*arg as i8 as i32)==0 && !white(*arg){
+ while !reovim_base::text::ends_excmd_byte(*arg as i8 as i32) && !white(*arg){
   let event=parse(arg,&mut arg);
   if apply_group(event,fname,ptr::null_mut(),true,group,*super::CURRENT_BUFFER,ptr::null_mut(),ptr::null_mut()){nothing=false;}
  }

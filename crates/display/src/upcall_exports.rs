@@ -185,7 +185,6 @@ e!(reovim_upcall_l4d_em_move_region, (buf: V, start_row: N, start_col: N, start_
 e!(reovim_upcall_l4d_em_adjust, (buf: V, line1: N, line2: N, amount: N, amount_after: N, undo: N), crate::extmark::native::extmark_adjust(buf, line1, line2, amount, amount_after, undo));
 e!(reovim_upcall_l4d_em_apply_undo, (undo_info: crate::extmark::UndoObject, undo: B), crate::extmark::native::extmark_apply_undo(undo_info, undo));
 e!(reovim_upcall_l4d_em_set, (buf: V, ns_id: u32, idp: *mut u32, row: N, col: N, end_row: N, end_col: N, decor: crate::decoration::InlineDecoration, decor_flags: u16, right_gravity: B, end_right_gravity: B, no_undo: B, invalidate: B, err: V), crate::extmark::native::extmark_set(buf, ns_id, idp, row, col, end_row, end_col, decor, decor_flags, right_gravity, end_right_gravity, no_undo, invalidate, err));
-e!(reovim_upcall_l4d_em_clear, (buf: V, ns_id: u32, l_row: N, l_col: N, u_row: N, u_col: N) -> B, crate::extmark::abi::reovim_em_extmark_clear(buf, ns_id, l_row, l_col, u_row, u_col));
 
 // Moved L2 decoration upcall exports.
 e!(reovim_upcall_l2_bump_decor_provider_hl_valid, (namespace: N), {

@@ -365,7 +365,6 @@ pub mod upcall_exports {
     }
 
     // Moved directly from upcall_exports_l4.rs (zero double-hop):
-    cmp_e!(reovim_upcall_l4e_ends_excmd, (a: i32) -> i32, cou::reovim_ends_excmd(a));
     cmp_e!(reovim_upcall_l4e_compl_use_pum, (a: bool) -> bool, cob::reovim_cmdline_compl_use_pum(a));
     cmp_e!(reovim_upcall_l4e_cmdline_last_prompt_id, () -> u32, cob::reovim_get_cmdline_last_prompt_id());
     cmp_e!(reovim_upcall_l4e_expand_init, (a: *mut c_void), cob::reovim_ExpandInit(a));
@@ -468,7 +467,6 @@ pub mod upcall_exports {
     cmp_e!(reovim_upcall_feat_cmp_get_cmdline_info, () -> *mut c_void, cob::reovim_get_cmdline_info());
     cmp_e!(reovim_upcall_feat_cmp_cmdline_compl_pattern, () -> *mut u8, cob::reovim_cmdline_compl_pattern());
     cmp_e!(reovim_upcall_feat_cmp_cmdline_compl_is_fuzzy, () -> bool, cob::reovim_cmdline_compl_is_fuzzy());
-    cmp_e!(reovim_upcall_feat_cmp_ends_excmd, (c: i32) -> i32, cou::reovim_ends_excmd(c));
     cmp_e!(reovim_upcall_feat_cmp_expand_init, (xp: *mut c_void), cor::ExpandInit(xp));
     cmp_e!(reovim_upcall_feat_cmp_expand_one, (xp: *mut c_void, str: *mut u8, orig: *mut u8, options: i32, mode: i32) -> *mut u8, cor::ExpandOne(xp, str, orig, options, mode));
     cmp_e!(reovim_upcall_feat_cmp_expand_cleanup, (xp: *mut c_void), cor::ExpandCleanup(xp));

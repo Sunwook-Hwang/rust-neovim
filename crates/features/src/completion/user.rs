@@ -101,7 +101,7 @@ pub unsafe extern "C" fn reovim_uc_nargs_upper_bound(arg: *const u8, length: usi
     count
 }
 pub extern "C" fn reovim_ends_excmd(byte: i32) -> i32 {
-    i32::from(matches!(byte, 0 | 10 | 34 | 124))
+    i32::from(reovim_base::text::ends_excmd_byte(byte))
 }
 /// # Safety
 /// `name` points to readable Native NUL-terminated name storage.

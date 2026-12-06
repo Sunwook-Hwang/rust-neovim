@@ -56,8 +56,7 @@ pub mod boundary {
 
 pub mod user {
     pub extern "C" fn reovim_ends_excmd(c: i32) -> i32 {
-        // SAFETY: Pure character classification helper.
-        unsafe { crate::upcalls_features::reovim_upcall_feat_cmp_ends_excmd(c) }
+        i32::from(reovim_base::text::ends_excmd_byte(c))
     }
     pub use crate::upcalls_features::{
         reovim_upcall_feat_cmp_uc_nargs_upper_bound as reovim_uc_nargs_upper_bound,

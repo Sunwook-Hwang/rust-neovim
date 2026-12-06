@@ -8,7 +8,6 @@
 use crate::allocation::Arena;
 use crate::event::unpacker::Dispatch;
 use crate::event::unpacker::Handler;
-use crate::highlight::core::dictionary::KeyHighlight;
 use crate::script::ScriptEngine;
 use crate::script::api_object::ApiArray as Array;
 use crate::script::api_object::ApiDict as Dict;
@@ -113,7 +112,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l6a_reovim_api_api_free_object_native(o: Object);
     pub fn reovim_upcall_l6a_reovim_api_api_metadata_native() -> Object;
     pub fn reovim_upcall_l6a_reovim_api_copy_array_native(a: Array, arena: A) -> Array;
-    pub fn reovim_upcall_l6a_reovim_api_copy_dict_native(d: Dict, arena: A) -> Dict;
     pub fn reovim_upcall_l6a_reovim_api_copy_object_native(o: Object, arena: A) -> Object;
     pub fn reovim_upcall_l6a_reovim_api_cstr_as_string(p: *const u8) -> String;
     pub fn reovim_upcall_l6a_reovim_api_string_to_array_native(
@@ -284,14 +282,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_window_try_leave(state: V, error: E);
     pub fn reovim_upcall_l6a_remote_ui_hl_group_set(ui: V, name: String, id: i64);
     pub fn reovim_upcall_l6a_remote_ui_wait_for_attach();
-    pub fn reovim_upcall_l6a_nvim_set_hl(
-        id: u64,
-        ns: i64,
-        name: String,
-        opts: *mut KeyHighlight,
-        err: E,
-    );
-    pub fn reovim_upcall_l6a_nvim_set_var(name: String, o: Object, err: E);
     pub fn reovim_upcall_l6a_reovim_api_win_config_winborder(
         c: *mut Config,
         value: *mut u8,

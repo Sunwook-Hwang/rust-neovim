@@ -206,7 +206,6 @@ c!(
         V
     )
 );
-c!(reovim_upcall_l4d_em_clear, (V, u32, N, N, N, N) -> B);
 
 // Moved L2/L3 decoration upcalls.
 c_l2!(reovim_upcall_l2_bump_decor_provider_hl_valid, (N));

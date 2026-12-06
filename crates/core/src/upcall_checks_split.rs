@@ -123,11 +123,6 @@ check_upcall_same!(
     reovim_features::upcall_exports::reovim_upcall_feat_cmp_do_ucmd
 );
 check_upcall_same!(
-    reovim_upcall_feat_cmp_ends_excmd,
-    reovim_state::upcalls_features::reovim_upcall_feat_cmp_ends_excmd,
-    reovim_features::upcall_exports::reovim_upcall_feat_cmp_ends_excmd
-);
-check_upcall_same!(
     reovim_upcall_feat_cmp_escape_text,
     reovim_state::upcalls_features::reovim_upcall_feat_cmp_escape_text,
     reovim_features::upcall_exports::reovim_upcall_feat_cmp_escape_text
@@ -863,11 +858,6 @@ check_upcall_same!(
     reovim_upcall_l4e_do_source,
     reovim_state::upcalls_l4_eval::reovim_upcall_l4e_do_source,
     reovim_runtime::upcall_exports::reovim_upcall_l4e_do_source
-);
-check_upcall_same!(
-    reovim_upcall_l4e_ends_excmd,
-    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_ends_excmd,
-    reovim_features::upcall_exports::reovim_upcall_l4e_ends_excmd
 );
 check_upcall_same!(
     reovim_upcall_l4e_enter_cleanup,

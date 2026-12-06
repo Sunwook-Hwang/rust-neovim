@@ -382,8 +382,7 @@ pub unsafe fn ex_match(e: *mut Exarg) {
             match_delete(*current_window(), id, false);
         }
         let arg = (*e).arg;
-        let ends =
-            |c: u8| crate::upcalls_l4_eval::reovim_upcall_l4e_ends_excmd(c as i8 as i32) != 0;
+        let ends = |c: u8| reovim_base::text::ends_excmd_byte(c as i8 as i32);
         let end;
         if ends(*arg) {
             end = arg
