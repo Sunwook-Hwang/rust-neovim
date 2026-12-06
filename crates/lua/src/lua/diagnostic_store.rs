@@ -448,6 +448,14 @@ pub(super) unsafe fn register(state: *mut State) {
     }
 }
 
+fn exact_i32_severity(num: f64) -> Option<i32> {
+    if num.is_finite() && num.fract() == 0.0 && num >= i32::MIN as f64 && num <= i32::MAX as f64 {
+        Some(num as i32)
+    } else {
+        None
+    }
+}
+
 fn parse_severity_str(s: &[u8]) -> Option<i32> {
     if s.eq_ignore_ascii_case(b"ERROR") || s.eq_ignore_ascii_case(b"E") {
         Some(1)
@@ -572,7 +580,16 @@ unsafe fn apply_diag_known_field(
                 *seen |= SEEN_SEVERITY;
                 match vtype {
                     LUA_TNIL => d.severity = 1,
-                    LUA_TNUMBER => d.severity = lua_tonumber(state, -1) as i32,
+                    LUA_TNUMBER => {
+                        let num = lua_tonumber(state, -1);
+                        if let Some(sev) = exact_i32_severity(num) {
+                            d.severity = sev;
+                        } else {
+                            lua_pushvalue(state, -1);
+                            d.severity_ref = store.make_ref(state);
+                            d.severity = 0;
+                        }
+                    }
                     LUA_TSTRING => {
                         let sb = lua_bytes(state, -1);
                         if let Some(sev) = parse_severity_str(sb) {
@@ -1238,7 +1255,16 @@ unsafe extern "C-unwind" fn lsp_diag_set(state: *mut State) -> i32 {
                 lua_rawget(state, diag_idx);
                 match lua_type(state, -1) {
                     LUA_TNIL => d.severity = 1,
-                    LUA_TNUMBER => d.severity = lua_tonumber(state, -1) as i32,
+                    LUA_TNUMBER => {
+                        let num = lua_tonumber(state, -1);
+                        if let Some(sev) = exact_i32_severity(num) {
+                            d.severity = sev;
+                        } else {
+                            lua_pushvalue(state, -1);
+                            d.severity_ref = store.make_ref(state);
+                            d.severity = 0;
+                        }
+                    }
                     LUA_TSTRING => {
                         let sb = lua_bytes(state, -1);
                         let sev = if sb == b"Error" {
@@ -2148,6 +2174,13 @@ impl SeverityFilter {
             SeverityFilter::Set(list) => list.contains(&sev),
         }
     }
+
+    fn matches_entry(&self, d: &StoredDiagnostic) -> bool {
+        if d.severity_ref != LUA_NOREF {
+            return matches!(self, SeverityFilter::Any);
+        }
+        self.matches(d.severity)
+    }
 }
 
 struct QueryOpts {
@@ -2901,7 +2934,7 @@ unsafe extern "C-unwind" fn diag_get(state: *mut State) -> i32 {
                     None
                 };
                 for d in &ns_store.diags {
-                    if !q.severity.matches(d.severity) {
+                    if !q.severity.matches_entry(d) {
                         continue;
                     }
                     if let Some(want_lnum) = q.lnum
@@ -2999,6 +3032,7 @@ unsafe extern "C-unwind" fn diag_count(state: *mut State) -> i32 {
         }
 
         let mut counts: BTreeMap<i32, i64> = BTreeMap::new();
+        let mut ref_counts: Vec<i32> = Vec::new();
         STORE.with(|cell| {
             let store = cell.borrow();
             for (b, ns) in active_pairs {
@@ -3009,7 +3043,7 @@ unsafe extern "C-unwind" fn diag_count(state: *mut State) -> i32 {
                     continue;
                 };
                 for d in &ns_store.diags {
-                    if !q.severity.matches(d.severity) {
+                    if !q.severity.matches_entry(d) {
                         continue;
                     }
                     if let Some(want_lnum) = q.lnum
@@ -3017,7 +3051,11 @@ unsafe extern "C-unwind" fn diag_count(state: *mut State) -> i32 {
                     {
                         continue;
                     }
-                    *counts.entry(d.severity).or_insert(0) += 1;
+                    if d.severity_ref != LUA_NOREF {
+                        ref_counts.push(d.severity_ref);
+                    } else {
+                        *counts.entry(d.severity).or_insert(0) += 1;
+                    }
                 }
             }
         });
@@ -3025,7 +3063,7 @@ unsafe extern "C-unwind" fn diag_count(state: *mut State) -> i32 {
         // Allocate array part for standard severities 1..=4 so `pairs(counts)`
         // iterates in E->W->I->H order (matching upstream `vim.diagnostic.status()`).
         let mut max_arr: i32 = 0;
-        let mut extra_hash: i32 = 0;
+        let mut extra_hash: i32 = ref_counts.len() as i32;
         for &sev in counts.keys() {
             if (1..=4).contains(&sev) {
                 if sev > max_arr {
@@ -3039,6 +3077,19 @@ unsafe extern "C-unwind" fn diag_count(state: *mut State) -> i32 {
         for (sev, cnt) in counts {
             lua_pushinteger(state, cnt as isize);
             lua_rawseti(state, -2, sev);
+        }
+        for sref in ref_counts {
+            lua_rawgeti(state, LUA_REGISTRYINDEX, sref);
+            lua_pushvalue(state, -1);
+            lua_rawget(state, -3);
+            let prev = if lua_type(state, -1) == LUA_TNUMBER {
+                lua_tointeger(state, -1)
+            } else {
+                0
+            };
+            lua_settop(state, -2);
+            lua_pushinteger(state, prev + 1);
+            lua_rawset(state, -3);
         }
         1
     }

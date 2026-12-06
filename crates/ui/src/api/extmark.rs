@@ -2488,9 +2488,15 @@ pub unsafe fn apply_diag_show_batch(
             }
         }
 
-        // v0.4.1 #20: Custom severities outside 1..=4 (e.g. 0 or 5) still receive default 'U' signs
+        // v0.4.1 #20 + v0.5.0 #25: Custom severities outside 1..=4 (e.g. 0 or 5) still receive
+        // default 'U' signs and `_tags` underlines (DiagnosticDeprecated / DiagnosticUnnecessary)
         // in Lua; fall back to Lua so they are never silently dropped.
-        if signs.is_some() && items.iter().any(|item| !(1..=4).contains(&item.severity)) {
+        if (signs.is_some() && items.iter().any(|item| !(1..=4).contains(&item.severity)))
+            || (ul.is_some()
+                && items
+                    .iter()
+                    .any(|item| !(1..=4).contains(&item.severity) && item.tags != 0))
+        {
             return false;
         }
 
