@@ -25,6 +25,7 @@ pub mod allocation;
 pub mod api_string;
 pub mod array_host;
 pub mod codec;
+pub mod editor_globals;
 pub mod environment_identity;
 pub mod environment_users;
 pub mod filesystem_attributes;

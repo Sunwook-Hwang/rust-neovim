@@ -214,7 +214,7 @@ pub unsafe extern "C" fn reovim_do_mouse(
                 &mut is_drag,
             );
             if is_drag
-                && *crate::input::buffer::buffer_hf::key_stuffed() == 0
+                && !reovim_base::editor_globals::key_stuffed()
                 && input_buffer::reovim_vpeekc() != 0
             {
                 let (g, r, col) = (*mouse_grid(), *mouse_row(), *mouse_col());

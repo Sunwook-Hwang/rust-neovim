@@ -439,7 +439,7 @@ pub(crate) unsafe extern "C" fn reovim_window_langmap_key(mut key: i32) -> i32 {
                 } else {
                     *KeyTyped.get().cast_const().cast::<bool>()
                 })
-            && *KeyStuffed.get().cast_const().cast::<i32>() == 0
+            && !reovim_base::editor_globals::key_stuffed()
             && key >= 0
         {
             key = if let Some(idx) = langmap_key_in_ascii_table(key) {
@@ -841,7 +841,6 @@ builtins! {
 
 use crate::startup::globals_retired::Columns;
 pub(crate) use crate::startup::globals_retired::IObuff;
-use crate::startup::globals_retired::KeyStuffed;
 use crate::startup::globals_retired::KeyTyped;
 pub(crate) use crate::startup::globals_retired::NameBuff;
 use crate::startup::globals_retired::RedrawingDisabled;

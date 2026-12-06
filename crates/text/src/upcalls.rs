@@ -297,8 +297,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l3_out_iobuff_ptr() -> *mut u8;
     pub fn reovim_upcall_l3_out_p_ic_val() -> i32;
     pub fn reovim_upcall_l3_out_p_ws_ptr() -> *mut i32;
-    pub fn reovim_upcall_l3_out_sub_nsubs_ptr() -> *mut i32;
-    pub fn reovim_upcall_l3_out_sub_nlines_ptr() -> *mut i32;
     pub fn reovim_upcall_l3_out_ml_append_current(n: i32, p: *mut u8);
     pub fn reovim_upcall_l3_out_ml_delete_current(n: i32);
     pub fn reovim_upcall_l3_out_ml_replace_current(lnum: i32, line: *mut u8, copy: bool);

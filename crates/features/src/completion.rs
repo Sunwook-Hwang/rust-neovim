@@ -4577,7 +4577,7 @@ internal!(reovim_command_line_execute, (state:*mut c_void,key:i32) -> i32, {
     }
     if *crate::options::host::key_typed() {
         *state_field::<bool>(state,4)=true;
-        if *crate::options::host::cmdline_rtl() && *crate::options::host::cmdline_key_stuffed()==0 {
+        if *crate::options::host::cmdline_rtl() && !reovim_base::editor_globals::key_stuffed() {
             for pair in keys[5..11].as_chunks::<2>().0 {
                 let key=state_load::<i32>(state,3);
                 if key==pair[0] { *state_field::<i32>(state,3)=pair[1];break; }

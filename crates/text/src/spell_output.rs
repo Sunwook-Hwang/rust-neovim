@@ -19,8 +19,6 @@ use crate::{
         reovim_upcall_l3_out_msg_end as msg_end, reovim_upcall_l3_out_msg_putchar as msg_putchar,
         reovim_upcall_l3_out_msg_start_list as msg_start_list,
         reovim_upcall_l3_out_p_ic_val as p_ic_val, reovim_upcall_l3_out_p_ws_ptr as p_ws_ptr,
-        reovim_upcall_l3_out_sub_nlines_ptr as sub_nlines_ptr,
-        reovim_upcall_l3_out_sub_nsubs_ptr as sub_nsubs_ptr,
         reovim_upcall_l3_redraw_later as redraw_later, reovim_upcall_l3_semsg_str as semsg_str,
         reovim_upcall_l3_sugcmd_msg_puts as msg_puts,
         reovim_upcall_l3_sugcmd_undo_save_cursor as undo_save_cursor,
@@ -535,8 +533,8 @@ unsafe fn replace() {
         );
         let length = text::length(pattern);
         *p_ws_ptr() = 0;
-        *sub_nsubs_ptr() = 0;
-        *sub_nlines_ptr() = 0;
+        reovim_base::editor_globals::set_sub_nsubs(0);
+        reovim_base::editor_globals::set_sub_nlines(0);
         (*cursor()).line = 0;
         loop {
             if *got_int_ptr() || do_search(pattern, length) == 0 || !undo_save_cursor() {
@@ -570,17 +568,17 @@ unsafe fn replace() {
                     tolen as i32,
                 );
                 if (*cursor()).line != previous {
-                    *sub_nlines_ptr() += 1;
+                    reovim_base::editor_globals::add_sub_nlines(1);
                     previous = (*cursor()).line;
                 }
-                *sub_nsubs_ptr() += 1;
+                reovim_base::editor_globals::add_sub_nsubs(1);
             }
             (*cursor()).col += tolen as i32;
         }
         *p_ws_ptr() = i32::from(wrap);
         *cursor() = saved;
         allocation::reovim_xfree(pattern.cast());
-        if *sub_nsubs_ptr() == 0 {
+        if reovim_base::editor_globals::sub_nsubs() == 0 {
             semsg_str(c"E753: Not found: %s".as_ptr().cast(), *repl_from.get());
         } else {
             sub_message(false);

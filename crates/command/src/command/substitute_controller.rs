@@ -230,10 +230,10 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
         let mut preview_needed = 0;
         let mut undo_saved = false;
         if *super::ex_cmds_retired::printing_native::busy() == 0 {
-            *super::ex_cmds_retired::printing_native::substitutions() = 0;
-            *super::ex_cmds_retired::printing_native::sub_lines() = 0;
+            reovim_base::editor_globals::set_sub_nsubs(0);
+            reovim_base::editor_globals::set_sub_nlines(0);
         }
-        let start_substitutions = *super::ex_cmds_retired::printing_native::substitutions();
+        let start_substitutions = reovim_base::editor_globals::sub_nsubs();
         let mut which = if (*e).cmdidx == IDS[1] {
             IDS[2]
         } else {
@@ -663,9 +663,8 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                             IDS[11],
                         );
                     }
-                    *super::ex_cmds_retired::printing_native::substitutions() +=
-                        match_cols.len() as i32;
-                    *super::ex_cmds_retired::printing_native::sub_lines() += 1;
+                    reovim_base::editor_globals::add_sub_nsubs(match_cols.len() as i32);
+                    reovim_base::editor_globals::add_sub_nlines(1);
                     if first_changed == 0 {
                         first_changed = line;
                     }
@@ -783,7 +782,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                                     nmatch = 1;
                                     skip_match = true;
                                 }
-                                *super::ex_cmds_retired::printing_native::substitutions() += 1;
+                                reovim_base::editor_globals::add_sub_nsubs(1);
                                 did_sub = true;
                                 if !expression(sub) {
                                     break 'replace;
@@ -1147,7 +1146,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                                     1 | 4 | if crate::options::magic_isset() { 2 } else { 0 },
                                 );
                                 *crate::command::ex_docmd_retired::filename_native::textlock() -= 1;
-                                *super::ex_cmds_retired::printing_native::substitutions() += 1;
+                                reovim_base::editor_globals::add_sub_nsubs(1);
                                 did_sub = true;
                                 (*cursor()).col = 0;
                                 copycol = (*m).end[0].col;
@@ -1378,7 +1377,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                         crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck();
                     }
                     if did_sub {
-                        *super::ex_cmds_retired::printing_native::sub_lines() += 1;
+                        reovim_base::editor_globals::add_sub_nlines(1);
                     }
                     reovim_xfree(new_text.cast());
                     reovim_xfree(first_text.cast());
@@ -1419,7 +1418,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
         if (*FLAGS.get()).do_count {
             *cursor() = old_cursor;
         }
-        if *super::ex_cmds_retired::printing_native::substitutions() > start_substitutions {
+        if reovim_base::editor_globals::sub_nsubs() > start_substitutions {
             if (*dispatch_native::modifiers()).flags & IDS[12] == 0 {
                 let start = super::slot_at::<crate::value::mbyte::Position>(
                     *super::ranges::buffer(),

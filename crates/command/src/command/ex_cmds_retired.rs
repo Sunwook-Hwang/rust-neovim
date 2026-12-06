@@ -481,18 +481,6 @@ pub(crate) mod printing_native {
             .cast::<bool>()
     }
     #[inline(always)]
-    pub(crate) fn substitutions() -> *mut i32 {
-        crate::startup::globals_retired::sub_nsubs
-            .get()
-            .cast::<i32>()
-    }
-    #[inline(always)]
-    pub(crate) fn sub_lines() -> *mut i32 {
-        crate::startup::globals_retired::sub_nlines
-            .get()
-            .cast::<i32>()
-    }
-    #[inline(always)]
     pub(crate) fn message_buffer() -> *mut u8 {
         crate::startup::globals_retired::msg_buf.get().cast::<u8>()
     }

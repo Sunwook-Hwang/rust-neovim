@@ -1217,7 +1217,7 @@ export!(reovim_char_avail,()->bool,h,{
 export!(reovim_vungetc,(character:i32)->(),h,{
     *buffer_hf::old_character()=character;*buffer_hf::old_modifiers()= *buffer_hf::modifiers();
     *buffer_hf::old_mouse_grid()= *buffer_hf::mouse_grid();*buffer_hf::old_mouse_row()= *buffer_hf::mouse_row();*buffer_hf::old_mouse_column()= *buffer_hf::mouse_column();
-    *buffer_hf::old_stuffed().cast_mut()= *buffer_hf::key_stuffed();
+    *buffer_hf::old_stuffed().cast_mut() = i32::from(reovim_base::editor_globals::key_stuffed());
 });
 export!(reovim_check_end_reg_executing,(advance:bool)->(),h,{
     if *buffer_hf::executing_register()!=0 && ((*buffer_hf::type_buffer()).mapped==0 || *buffer_hf::pending_register_end()) {

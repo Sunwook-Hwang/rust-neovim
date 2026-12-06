@@ -1329,14 +1329,6 @@ const _: () = {
         reovim_text::upcalls::reovim_upcall_l3_out_p_ws_ptr;
     let _: unsafe extern "C-unwind" fn() -> *mut i32 =
         crate::upcall_exports_l3::reovim_upcall_l3_out_p_ws_ptr;
-    let _: unsafe extern "C-unwind" fn() -> *mut i32 =
-        reovim_text::upcalls::reovim_upcall_l3_out_sub_nsubs_ptr;
-    let _: unsafe extern "C-unwind" fn() -> *mut i32 =
-        crate::upcall_exports_l3::reovim_upcall_l3_out_sub_nsubs_ptr;
-    let _: unsafe extern "C-unwind" fn() -> *mut i32 =
-        reovim_text::upcalls::reovim_upcall_l3_out_sub_nlines_ptr;
-    let _: unsafe extern "C-unwind" fn() -> *mut i32 =
-        crate::upcall_exports_l3::reovim_upcall_l3_out_sub_nlines_ptr;
     let _: unsafe extern "C-unwind" fn(i32, *mut u8) =
         reovim_text::upcalls::reovim_upcall_l3_out_ml_append_current;
     let _: unsafe extern "C-unwind" fn(i32, *mut u8) =

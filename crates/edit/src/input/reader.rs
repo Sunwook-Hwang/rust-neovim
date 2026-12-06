@@ -127,7 +127,7 @@ pub unsafe fn language(character: i32, condition: bool) -> i32 {
                 } else {
                     !*crate::input::buffer::buffer_hf::key_typed()
                 })
-            || *crate::input::buffer::buffer_hf::key_stuffed() != 0
+            || reovim_base::editor_globals::key_stuffed()
             || character < 0
         {
             return character;
@@ -725,7 +725,7 @@ pub unsafe extern "C" fn reovim_vgetorpeek(advance: bool) -> i32 {
         }
         *mr_hf::busy() += 1;
         if advance {
-            *crate::input::buffer::buffer_hf::key_stuffed().cast_mut() = 0;
+            reovim_base::editor_globals::set_key_stuffed(false);
             *rh_hf::was_empty() = false;
         }
         buffer::reovim_init_typebuf();
@@ -747,7 +747,7 @@ pub unsafe extern "C" fn reovim_vgetorpeek(advance: bool) -> i32 {
             };
             if character != 0 && !*crate::input::state::state_hf::interrupted() {
                 if advance {
-                    *crate::input::buffer::buffer_hf::key_stuffed().cast_mut() = 1;
+                    reovim_base::editor_globals::set_key_stuffed(true);
                 }
                 if (*t).no_abbreviation == 0 {
                     (*t).no_abbreviation = 1;

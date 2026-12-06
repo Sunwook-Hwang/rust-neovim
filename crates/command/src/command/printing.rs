@@ -301,8 +301,8 @@ pub(crate) unsafe extern "C-unwind" fn reovim_align_line_length(has_tab: *mut i3
 pub(crate) unsafe extern "C-unwind" fn reovim_sub_message(count_only: bool) -> bool {
     // SAFETY: Substitute counter globals and fixed-size message buffer are valid during synchronous message reporting.
     unsafe {
-        let subs = i64::from(*super::ex_cmds_retired::printing_native::substitutions());
-        let lines = i64::from(*super::ex_cmds_retired::printing_native::sub_lines());
+        let subs = i64::from(reovim_base::editor_globals::sub_nsubs());
+        let lines = i64::from(reovim_base::editor_globals::sub_nlines());
         let report = *super::ex_cmds_retired::printing_native::report();
         let key_typed = *super::ex_cmds_retired::printing_native::key_typed();
         if should_report_sub_message(subs, lines, report, key_typed, count_only)
@@ -524,8 +524,8 @@ pub(crate) unsafe extern "C-unwind" fn reovim_global_execute(cmd: *mut u8) {
         let original = buffer();
         crate::command::ex_docmd_retired::setpcmark();
         *super::ex_cmds_retired::printing_native::did_out() = true;
-        *super::ex_cmds_retired::printing_native::substitutions() = 0;
-        *super::ex_cmds_retired::printing_native::sub_lines() = 0;
+        reovim_base::editor_globals::set_sub_nsubs(0);
+        reovim_base::editor_globals::set_sub_nlines(0);
         *super::ex_cmds_retired::printing_native::need_kind() = true;
         *super::ex_cmds_retired::printing_native::need_begin() = 0;
         *super::ex_cmds_retired::printing_native::busy() = 1;
@@ -814,8 +814,8 @@ pub(crate) unsafe extern "C-unwind" fn reovim_sub_join_lines(
         let count = (*e).line2 - (*e).line1 + 1 + i32::from((*e).line2 < super::ranges::lines());
         if count > 1 {
             crate::command::ex_docmd_retired::do_join(count as usize, false, true, false, true);
-            *super::ex_cmds_retired::printing_native::substitutions() = count - 1;
-            *super::ex_cmds_retired::printing_native::sub_lines() = 1;
+            reovim_base::editor_globals::set_sub_nsubs(count - 1);
+            reovim_base::editor_globals::set_sub_nlines(1);
             reovim_sub_message(false);
             super::operations::reovim_ex_may_print(e);
         }

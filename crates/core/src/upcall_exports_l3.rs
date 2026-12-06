@@ -1846,22 +1846,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_out_p_ws_ptr() -> *mut i32 {
     crate::spell::retired::p_ws_ptr()
 }
 
-/// Returns mutable pointer to `sub_nsubs` for `reovim-text::spell_output`.
-#[unsafe(export_name = "reovim_upcall_l3_out_sub_nsubs_ptr")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_out_sub_nsubs_ptr() -> *mut i32 {
-    crate::startup::globals_retired::sub_nsubs
-        .get()
-        .cast::<i32>()
-}
-
-/// Returns mutable pointer to `sub_nlines` for `reovim-text::spell_output`.
-#[unsafe(export_name = "reovim_upcall_l3_out_sub_nlines_ptr")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_out_sub_nlines_ptr() -> *mut i32 {
-    crate::startup::globals_retired::sub_nlines
-        .get()
-        .cast::<i32>()
-}
-
 /// Appends a line to the current buffer for `reovim-text::spell_output`.
 #[unsafe(export_name = "reovim_upcall_l3_out_ml_append_current")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_out_ml_append_current(n: i32, p: *mut u8) {

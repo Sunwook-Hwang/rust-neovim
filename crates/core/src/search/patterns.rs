@@ -750,7 +750,7 @@ unsafe fn searchc(cap: *mut c_void, mut until: bool) -> i32 {
         let mut count = ptr::read(cap.add(SEARCHHOST_CAP_COUNT).cast::<i32>());
         let mut stop = true;
         if c != 0 {
-            if *retired::key_stuffed() == 0 {
+            if !reovim_base::editor_globals::key_stuffed() {
                 *retired::last_char() = c as u8;
                 *retired::last_direction() = dir;
                 *retired::last_until() = until;

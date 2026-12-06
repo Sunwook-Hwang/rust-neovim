@@ -371,10 +371,6 @@ pub fn wrapscan() -> *const i32 {
     globals::p_ws.get().cast_const().cast()
 }
 #[inline(always)]
-pub fn key_stuffed() -> *const i32 {
-    globals::KeyStuffed.get().cast_const().cast()
-}
-#[inline(always)]
 pub fn last_direction() -> *mut i32 {
     lastcdir.get()
 }

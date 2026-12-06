@@ -386,7 +386,7 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn read_select_regist
                 } else {
                     *globals::KeyTyped.get().cast_const().cast::<bool>()
                 })
-            && *globals::KeyStuffed.get().cast_const().cast::<i32>() == 0
+            && !reovim_base::editor_globals::key_stuffed()
             && reg >= 0
         {
             reg = if reg < 256 {

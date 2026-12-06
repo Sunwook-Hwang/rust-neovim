@@ -303,7 +303,7 @@ unsafe fn dispatch_command(s: *mut NormalState) -> bool {
         .read(reovim_state::typed_refs::win::RIGHTLEFT)
             != 0
             && *crate::input::buffer::buffer_hf::key_typed()
-            && *crate::input::buffer::buffer_hf::key_stuffed() == 0
+            && !reovim_base::editor_globals::key_stuffed()
             && (*crate::value::normal_mode::host::commands().add((*s).idx as usize)).flags & 0x80
                 != 0
         {

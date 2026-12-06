@@ -20,7 +20,6 @@ use crate::value::abi_types::{CommandContextRule, CommandKeyRule};
 // them with other pointee types.
 pub(crate) use crate::options::option_retired::p_vfile;
 use crate::startup::globals_retired::IObuff;
-use crate::startup::globals_retired::KeyStuffed;
 use crate::startup::globals_retired::KeyTyped;
 use crate::startup::globals_retired::NameBuff;
 pub(crate) use crate::startup::globals_retired::Rows;
@@ -2231,10 +2230,6 @@ pub(super) mod host_fns {
     #[inline(always)]
     pub fn cmdline_execute_keys() -> *const i32 {
         CMDLINE_EXECUTE_KEYS.as_ptr()
-    }
-    #[inline(always)]
-    pub fn cmdline_key_stuffed() -> *const i32 {
-        KeyStuffed.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn cmdline_global_busy() -> *const i32 {
