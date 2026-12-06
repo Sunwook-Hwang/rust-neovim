@@ -32,7 +32,7 @@ pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str as set_vim_va
 pub(super) use crate::upcalls_l5_edit::reovim_upcall_l5e_i_fixthisline as fixthisline;
 pub(super) use crate::upcalls_l6_ui::reovim_upcall_l6u_active as ui_active;
 pub(super) use crate::value::mbyte::retired::{
-    mb_adjust_cursor, mb_prevptr, utf_composinglike, utf_head_off, utf_iscomposing_first,
+    mb_adjust_cursor, mb_prevptr, utf_composinglike, utf_head_off,
     utfc_ptr2len,
 };
 
@@ -431,12 +431,6 @@ mod l2_upcall_exports {
     ) -> i32 {
         // SAFETY: L2 upcall forwarding valid `base <= p` UTF-8 line pointers.
         unsafe { utf_head_off(base, p) }
-    }
-
-    #[unsafe(export_name = "reovim_upcall_l2_chg_utf_iscomposing_first")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l2_chg_utf_iscomposing_first(c: i32) -> bool {
-        // SAFETY: L2 upcall querying first-composing-char predicate.
-        unsafe { utf_iscomposing_first(c) }
     }
 
     #[unsafe(export_name = "reovim_upcall_l2_chg_utfc_ptr2len")]

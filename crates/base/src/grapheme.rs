@@ -322,6 +322,12 @@ pub fn reovim_utf_iscomposing_legacy(category: i32) -> bool {
 pub fn utf_iscomposing_legacy(c: i32) -> bool {
     reovim_utf_iscomposing_legacy(crate::utf8proc::category(c))
 }
+
+/// Pure Safe Rust first-composing-character predicate using the bundled utf8proc table.
+#[inline]
+pub fn utf_iscomposing_first(c: i32) -> bool {
+    c >= 128 && !crate::utf8proc::grapheme_break(32, c)
+}
 /// # Safety
 /// The callback implements the native utf8proc Unicode pair predicate.
 pub unsafe fn reovim_utf_iscomposing_first(

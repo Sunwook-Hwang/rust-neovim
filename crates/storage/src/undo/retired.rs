@@ -93,14 +93,11 @@ pub(super) use crate::upcalls::{
     reovim_upcall_l2_undo_native_file_acl as reovim_undo_native_file_acl,
     reovim_upcall_l2_undo_native_file_group as reovim_undo_native_file_group,
     reovim_upcall_l2_undo_native_file_message as reovim_undo_native_file_message,
-    reovim_upcall_l2_undo_native_leaf_prefix as reovim_undo_native_leaf_prefix,
-    reovim_upcall_l2_undo_native_leaf_saved as reovim_undo_native_leaf_saved,
     reovim_upcall_l2_undo_native_list_message as reovim_undo_native_list_message,
     reovim_upcall_l2_undo_native_make_directory as reovim_undo_native_make_directory,
     reovim_upcall_l2_undo_native_owner_matches as reovim_undo_native_owner_matches,
     reovim_upcall_l2_undo_native_replay_message as reovim_undo_native_replay_message,
     reovim_upcall_l2_undo_native_resolve as reovim_undo_native_resolve,
-    reovim_upcall_l2_undo_native_seconds as reovim_undo_native_seconds,
     reovim_upcall_l2_undo_native_summary as reovim_undo_native_summary,
     reovim_upcall_l2_undo_native_time_error as reovim_undo_native_time_error,
     reovim_upcall_l2_undo_os_fsync as os_fsync, reovim_upcall_l2_undo_os_getperm as os_getperm,
@@ -120,6 +117,54 @@ pub(super) use crate::upcalls::{
 };
 pub(super) use reovim_base::libc_ext::{close, fclose, fdopen, fflush, fread, fwrite, getc};
 pub(super) use reovim_base::text::copy_option_part_cstr as copy_option_part;
+
+fn format_into_cstr_buf(out: &mut [u8], args: core::fmt::Arguments<'_>) {
+    if out.is_empty() {
+        return;
+    }
+    let cap = out.len() - 1;
+    let mut cursor = std::io::Cursor::new(&mut out[..cap]);
+    let _ = std::io::Write::write_fmt(&mut cursor, args);
+    let pos = (cursor.position() as usize).min(cap);
+    out[pos] = 0;
+}
+
+pub(super) unsafe fn reovim_undo_native_seconds(out: *mut u8, capacity: usize, seconds: i64) {
+    if capacity == 0 {
+        return;
+    }
+    // SAFETY: Caller passes writable `out[..capacity]`.
+    let dst = unsafe { core::slice::from_raw_parts_mut(out, capacity) };
+    if seconds as u32 == 1 {
+        format_into_cstr_buf(dst, format_args!("{seconds} second ago"));
+    } else {
+        format_into_cstr_buf(dst, format_args!("{seconds} seconds ago"));
+    }
+}
+
+pub(super) unsafe fn reovim_undo_native_leaf_prefix(
+    out: *mut u8,
+    capacity: usize,
+    sequence: i32,
+    changes: i32,
+) {
+    if capacity == 0 {
+        return;
+    }
+    // SAFETY: Caller passes writable `out[..capacity]`.
+    let dst = unsafe { core::slice::from_raw_parts_mut(out, capacity) };
+    format_into_cstr_buf(dst, format_args!("{sequence:6} {changes:7}  "));
+}
+
+pub(super) unsafe fn reovim_undo_native_leaf_saved(out: *mut u8, capacity: usize, saved: i32) {
+    if capacity == 0 {
+        return;
+    }
+    // SAFETY: Caller passes writable NUL-terminated `out[..capacity]`.
+    let dst = unsafe { core::slice::from_raw_parts_mut(out, capacity) };
+    let used = dst.iter().position(|&b| b == 0).unwrap_or(capacity - 1);
+    format_into_cstr_buf(&mut dst[used..], format_args!("  {saved:3}"));
+}
 
 /// Global pointers:
 /// 0=p_ul, 1=no_u_sync, 2=sandbox, 3=textlock, 4=p_verbose, 5=p_udir,

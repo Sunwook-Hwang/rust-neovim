@@ -970,16 +970,6 @@ mod l2_upcall_exports {
         unsafe { reovim_undo_native_calendar(out, capacity, stamp, format) }
     }
 
-    #[unsafe(export_name = "reovim_upcall_l2_undo_native_seconds")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_native_seconds(
-        out: *mut u8,
-        capacity: usize,
-        seconds: i64,
-    ) {
-        // SAFETY: Caller passes valid output buffer.
-        unsafe { reovim_undo_native_seconds(out, capacity, seconds) }
-    }
-
     #[unsafe(export_name = "reovim_upcall_l2_undo_native_summary")]
     pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_native_summary(
         kind: i32,
@@ -990,27 +980,6 @@ mod l2_upcall_exports {
     ) {
         // SAFETY: Caller passes valid stamp string.
         unsafe { reovim_undo_native_summary(kind, count, undo, sequence, stamp) }
-    }
-
-    #[unsafe(export_name = "reovim_upcall_l2_undo_native_leaf_prefix")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_native_leaf_prefix(
-        out: *mut u8,
-        capacity: usize,
-        sequence: i32,
-        changes: i32,
-    ) {
-        // SAFETY: Caller passes valid output buffer.
-        unsafe { reovim_undo_native_leaf_prefix(out, capacity, sequence, changes) }
-    }
-
-    #[unsafe(export_name = "reovim_upcall_l2_undo_native_leaf_saved")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_native_leaf_saved(
-        out: *mut u8,
-        capacity: usize,
-        saved: i32,
-    ) {
-        // SAFETY: Caller passes valid output buffer.
-        unsafe { reovim_undo_native_leaf_saved(out, capacity, saved) }
     }
 
     #[unsafe(export_name = "reovim_upcall_l2_undo_native_list_message")]

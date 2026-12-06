@@ -286,7 +286,6 @@ unsafe extern "C-unwind" {
         stamp: i64,
         format: *const u8,
     ) -> usize;
-    pub fn reovim_upcall_l2_undo_native_seconds(out: *mut u8, capacity: usize, seconds: i64);
     pub fn reovim_upcall_l2_undo_native_summary(
         kind: i32,
         count: i64,
@@ -294,13 +293,6 @@ unsafe extern "C-unwind" {
         sequence: i32,
         stamp: *const u8,
     );
-    pub fn reovim_upcall_l2_undo_native_leaf_prefix(
-        out: *mut u8,
-        capacity: usize,
-        sequence: i32,
-        changes: i32,
-    );
-    pub fn reovim_upcall_l2_undo_native_leaf_saved(out: *mut u8, capacity: usize, saved: i32);
     pub fn reovim_upcall_l2_undo_native_list_message(header: bool);
     pub fn reovim_upcall_l2_undo_native_make_directory(directory: *const u8) -> bool;
     pub fn reovim_upcall_l2_undo_native_metadata_string(value: *mut c_void) -> *const u8;
@@ -435,6 +427,5 @@ unsafe extern "C-unwind" {
         state: *mut i32,
     ) -> bool;
     pub fn reovim_upcall_l2_chg_utf_head_off(base: *const u8, p: *const u8) -> i32;
-    pub fn reovim_upcall_l2_chg_utf_iscomposing_first(c: i32) -> bool;
     pub fn reovim_upcall_l2_chg_utfc_ptr2len(p: *const u8) -> i32;
 }

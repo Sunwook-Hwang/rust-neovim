@@ -28,7 +28,6 @@ pub(super) use crate::upcalls::{
     reovim_upcall_l2_chg_ui_ext_messages as external_messages,
     reovim_upcall_l2_chg_update_changes as update_changes,
     reovim_upcall_l2_chg_utf_head_off as utf_head_off,
-    reovim_upcall_l2_chg_utf_iscomposing_first as utf_iscomposing_first,
     reovim_upcall_l2_chg_utfc_ptr2len as utfc_ptr2len,
     reovim_upcall_l2_chg_wait_return as wait_return,
     reovim_upcall_l2_chg_window_redraw_line as window_redraw_line,
@@ -78,6 +77,7 @@ pub(super) use crate::upcalls::{
     reovim_upcall_l6s_redraw_later as redraw_later,
     reovim_upcall_l6s_set_must_redraw as set_must_redraw, reovim_upcall_l6s_showmode as showmode,
 };
+pub(super) use reovim_base::grapheme::utf_iscomposing_first;
 
 pub(super) const FORWARD: i32 = 1;
 const KEY_OPEN_FORW: i32 = 0x101;
