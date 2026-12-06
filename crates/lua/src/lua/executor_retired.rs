@@ -5,7 +5,7 @@
 #![allow(non_upper_case_globals, non_snake_case)]
 use super::*;
 pub(super) use crate::ffi::libc_ext::exit;
-use crate::ffi::libc_ext::{fprintf, fputs, pthread_exit, snprintf, stderr};
+use crate::ffi::libc_ext::{fprintf, fputs, pthread_exit, stderr};
 use crate::ffi::luajit::lua_close;
 use crate::garray::GArray;
 pub(super) use crate::lua::luv::luaopen_luv;
@@ -593,10 +593,27 @@ pub(super) unsafe extern "C-unwind" fn reovim_lua_user_input(
 pub(super) unsafe extern "C-unwind" fn reovim_lua_command_ui() -> bool {
     unsafe { ui_has(UI_CMDLINE) }
 }
+/// Pure Safe Rust bounded formatter for `"lua_debug> <text>\0"` into a fixed buffer.
+pub fn format_lua_debug_line_into(out: &mut [u8], text: &[u8]) {
+    const PREFIX: &[u8] = b"lua_debug> ";
+    if out.is_empty() {
+        return;
+    }
+    let limit = out.len() - 1;
+    let prefix_len = PREFIX.len().min(limit);
+    out[..prefix_len].copy_from_slice(&PREFIX[..prefix_len]);
+    let body_len = text.len().min(limit - prefix_len);
+    out[prefix_len..prefix_len + body_len].copy_from_slice(&text[..body_len]);
+    out[prefix_len + body_len] = 0;
+}
+
 pub(super) unsafe extern "C-unwind" fn reovim_lua_debug_input_line(text: *const u8) {
+    // SAFETY: `IObuff` has `IOSIZE` writable bytes and `text` is a valid NUL-terminated string.
     unsafe {
         let buffer = globals::IObuff.get().cast::<u8>();
-        snprintf(buffer, IOSIZE, s(c"lua_debug> %s"), text);
+        let out = core::slice::from_raw_parts_mut(buffer, IOSIZE);
+        let text_bytes = core::ffi::CStr::from_ptr(text.cast()).to_bytes();
+        format_lua_debug_line_into(out, text_bytes);
         ui_ext_cmdline_block_append(0, buffer);
     }
 }

@@ -1125,21 +1125,22 @@ unsafe fn check_char_class(cls: i32, c: i32) -> i32 {
     }
 }
 mod execution;
-unsafe fn nfa_recognize_char_class(start: *mut u8, end: *const u8, extra: i32) -> i32 {
-    unsafe {
-        if *end != b']' {
-            return 0;
-        }
-        let mut p = start;
-        let mut config = 0;
-        let mut newline = extra == 1;
-        if *p == b'^' {
+/// Pure Safe Rust recognizer for Vim NFA bracket character-class shorthands
+/// (e.g., `[0-9]`, `[^0-9]`, `[0-9a-fA-F]`, `[0-9a-zA-Z_]`, with optional `\n`).
+pub fn recognize_nfa_char_class_bytes(body: &[u8], extra: i32) -> i32 {
+    let mut config = 0u8;
+    let mut newline = extra == 1;
+    let mut rest = match body {
+        [b'^', tail @ ..] => {
             config = 0x80;
-            p = p.add(1);
+            tail
         }
-        while p.cast_const() < end {
-            if end.offset_from(p) > 2 && *p.add(1) == b'-' {
-                config |= match (*p, *p.add(2)) {
+        _ => body,
+    };
+    while !rest.is_empty() {
+        match rest {
+            [lo, b'-', hi, tail @ ..] => {
+                config |= match (*lo, *hi) {
                     (b'0', b'9') => 2,
                     (b'0', b'7') => 4,
                     (b'a', b'z') => 0x10,
@@ -1148,44 +1149,55 @@ unsafe fn nfa_recognize_char_class(start: *mut u8, end: *const u8, extra: i32) -
                     (b'A', b'F') => 0x20,
                     _ => return 0,
                 };
-                p = p.add(3);
-            } else if end.offset_from(p) > 1 && *p == b'\\' && *p.add(1) == b'n' {
-                newline = true;
-                p = p.add(2);
-            } else if *p == b'_' {
-                config |= 1;
-                p = p.add(1);
-            } else if *p == b'\n' {
-                newline = true;
-                p = p.add(1);
-            } else {
-                return 0;
+                rest = tail;
             }
+            [b'\\', b'n', tail @ ..] => {
+                newline = true;
+                rest = tail;
+            }
+            [b'_', tail @ ..] => {
+                config |= 1;
+                rest = tail;
+            }
+            [b'\n', tail @ ..] => {
+                newline = true;
+                rest = tail;
+            }
+            _ => return 0,
         }
-        if p.cast_const() != end {
+    }
+    let extra = if newline { 31 } else { extra };
+    let class = match config {
+        2 => NFA_DIGIT,
+        0x82 => NFA_NDIGIT,
+        0x62 => NFA_HEX,
+        0xe2 => NFA_NHEX,
+        4 => NFA_OCTAL,
+        0x84 => NFA_NOCTAL,
+        0x1b => NFA_WORD,
+        0x9b => NFA_NWORD,
+        0x19 => NFA_HEAD,
+        0x99 => NFA_NHEAD,
+        0x18 => NFA_ALPHA,
+        0x98 => NFA_NALPHA,
+        0x10 => NFA_LOWER_IC,
+        0x90 => NFA_NLOWER_IC,
+        8 => NFA_UPPER_IC,
+        0x88 => NFA_NUPPER_IC,
+        _ => return 0,
+    };
+    extra + class
+}
+
+unsafe fn nfa_recognize_char_class(start: *mut u8, end: *const u8, extra: i32) -> i32 {
+    // SAFETY: Caller supplies `start <= end` within the same pattern buffer with readable `*end`.
+    unsafe {
+        if *end != b']' || start.cast_const() > end {
             return 0;
         }
-        let extra = if newline { 31 } else { extra };
-        let class = match config {
-            2 => NFA_DIGIT,
-            0x82 => NFA_NDIGIT,
-            0x62 => NFA_HEX,
-            0xe2 => NFA_NHEX,
-            4 => NFA_OCTAL,
-            0x84 => NFA_NOCTAL,
-            0x1b => NFA_WORD,
-            0x9b => NFA_NWORD,
-            0x19 => NFA_HEAD,
-            0x99 => NFA_NHEAD,
-            0x18 => NFA_ALPHA,
-            0x98 => NFA_NALPHA,
-            0x10 => NFA_LOWER_IC,
-            0x90 => NFA_NLOWER_IC,
-            8 => NFA_UPPER_IC,
-            0x88 => NFA_NUPPER_IC,
-            _ => return 0,
-        };
-        extra + class
+        let len = end.offset_from(start.cast_const()) as usize;
+        let body = core::slice::from_raw_parts(start.cast_const(), len);
+        recognize_nfa_char_class_bytes(body, extra)
     }
 }
 unsafe fn nfa_regpiece() -> i32 {
@@ -2273,5 +2285,28 @@ unsafe fn collection_atom(c: i32, old: *mut u8, mut extra: i32) -> i32 {
             emit(NFA_OR);
         }
         1
+    }
+}
+
+#[cfg(test)]
+mod nfa_char_class_tests {
+    use super::*;
+
+    #[test]
+    fn recognize_nfa_char_class_matches_vim_bracket_classes() {
+        assert_eq!(recognize_nfa_char_class_bytes(b"0-9", 0), NFA_DIGIT);
+        assert_eq!(recognize_nfa_char_class_bytes(b"^0-9", 0), NFA_NDIGIT);
+        assert_eq!(recognize_nfa_char_class_bytes(b"0-9a-fA-F", 0), NFA_HEX);
+        assert_eq!(recognize_nfa_char_class_bytes(b"^0-9a-fA-F", 0), NFA_NHEX);
+        assert_eq!(recognize_nfa_char_class_bytes(b"0-7", 0), NFA_OCTAL);
+        assert_eq!(recognize_nfa_char_class_bytes(b"0-9a-zA-Z_", 0), NFA_WORD);
+        assert_eq!(recognize_nfa_char_class_bytes(b"a-zA-Z_", 0), NFA_HEAD);
+        assert_eq!(recognize_nfa_char_class_bytes(b"a-zA-Z", 0), NFA_ALPHA);
+        assert_eq!(recognize_nfa_char_class_bytes(b"a-z", 0), NFA_LOWER_IC);
+        assert_eq!(recognize_nfa_char_class_bytes(b"A-Z", 0), NFA_UPPER_IC);
+        assert_eq!(recognize_nfa_char_class_bytes(b"0-9\\n", 0), 31 + NFA_DIGIT);
+        assert_eq!(recognize_nfa_char_class_bytes(b"0-9", 1), 31 + NFA_DIGIT);
+        assert_eq!(recognize_nfa_char_class_bytes(b"a-g", 0), 0);
+        assert_eq!(recognize_nfa_char_class_bytes(b"", 0), 0);
     }
 }

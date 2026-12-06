@@ -7,6 +7,52 @@ use core::ffi::CStr;
 const INVALID_ARG: *const u8 = c"E475: Invalid argument: %s".as_ptr().cast();
 const TRUST_ERROR: *const u8 = c"E5570: Cannot update trust file: %s".as_ptr().cast();
 
+/// Classified `:trust` action.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrustAction {
+    Allow,
+    Deny,
+    Remove,
+}
+
+impl TrustAction {
+    /// Pure Safe Rust parser for `:trust` flag tokens (`""`, `"++deny"`, `"++remove"`).
+    pub fn parse_ex_flag(token: &[u8]) -> Option<Self> {
+        match token {
+            b"" => Some(Self::Allow),
+            b"++deny" => Some(Self::Deny),
+            b"++remove" => Some(Self::Remove),
+            _ => None,
+        }
+    }
+
+    /// Pure Safe Rust parser for `vim.secure.trust` action names.
+    pub fn parse_name(action: &[u8]) -> Option<Self> {
+        match action {
+            b"allow" => Some(Self::Allow),
+            b"deny" => Some(Self::Deny),
+            b"remove" => Some(Self::Remove),
+            _ => None,
+        }
+    }
+
+    pub const fn as_cstr(self) -> &'static CStr {
+        match self {
+            Self::Allow => c"allow",
+            Self::Deny => c"deny",
+            Self::Remove => c"remove",
+        }
+    }
+
+    pub const fn success_message_fmt(self) -> &'static CStr {
+        match self {
+            Self::Allow => c"Allowed in trust database: \"%s\"",
+            Self::Deny => c"Denied in trust database: \"%s\"",
+            Self::Remove => c"Removed from trust database: \"%s\"",
+        }
+    }
+}
+
 unsafe fn secure_function(state: *mut State, name: *const u8) {
     unsafe {
         lua_getfield(state, -10002, c"vim".as_ptr().cast());
@@ -45,16 +91,12 @@ pub unsafe extern "C-unwind" fn reovim_lua_trust(action: *const u8, path: *const
         let message = lua_tolstring(state, -1, ptr::null_mut());
         if !message.is_null() {
             if success {
-                let format = match CStr::from_ptr(action.cast()).to_bytes() {
-                    b"allow" => Some(c"Allowed in trust database: \"%s\""),
-                    b"deny" => Some(c"Denied in trust database: \"%s\""),
-                    b"remove" => Some(c"Removed from trust database: \"%s\""),
-                    _ => None,
-                };
-                if let Some(format) = format {
+                if let Some(parsed) =
+                    TrustAction::parse_name(CStr::from_ptr(action.cast()).to_bytes())
+                {
                     crate::message::smsg_fmt(
                         0,
-                        format.as_ptr().cast(),
+                        parsed.success_message_fmt().as_ptr().cast(),
                         &[crate::message::FormatArg::Str(message)],
                     );
                 }
@@ -73,26 +115,21 @@ pub unsafe extern "C-unwind" fn reovim_lua_ex_trust(command: *mut ExCommand) {
         let start = (*command).arg;
         let end = crate::text::reovim_text_skiptowhite(start);
         let length = end.offset_from(start) as usize;
-        let action = match core::slice::from_raw_parts(start, length) {
-            b"++deny" => Some(c"deny"),
-            b"++remove" => Some(c"remove"),
-            b"" => Some(c"allow"),
-            _ => None,
-        };
-        if let Some(action) = action {
+        let token = core::slice::from_raw_parts(start, length);
+        if let Some(action) = TrustAction::parse_ex_flag(token) {
             let path = crate::text::reovim_text_skipwhite(end);
             reovim_lua_trust(
-                action.as_ptr().cast(),
+                action.as_cstr().as_ptr().cast(),
                 if *path == 0 { ptr::null() } else { path },
             );
         } else {
-            // Only the error service requires a terminated token. Valid actions
-            // are selected from the borrowed command span without allocating.
-            let first = crate::allocation::xmalloc(length + 1).cast::<u8>();
-            ptr::copy_nonoverlapping(start, first, length);
-            *first.add(length) = 0;
-            crate::message::semsg_fmt(INVALID_ARG, &[crate::message::FormatArg::Str(first)]);
-            crate::allocation::xfree(first.cast());
+            let mut first = Vec::with_capacity(length + 1);
+            first.extend_from_slice(token);
+            first.push(0);
+            crate::message::semsg_fmt(
+                INVALID_ARG,
+                &[crate::message::FormatArg::Str(first.as_ptr())],
+            );
         }
     }
 }
