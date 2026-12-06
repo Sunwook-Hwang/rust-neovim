@@ -12,6 +12,7 @@ use core::{
 };
 #[inline]
 pub(crate) unsafe fn fold(window: *mut c_void, line: i32, first: *mut i32, last: *mut i32) -> bool {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { crate::fold::reovim_fold_has(window, line, first, last) }
 }
 #[inline]
@@ -162,6 +163,7 @@ unsafe fn character() -> i32 {
     unsafe { crate::utf8::reovim_utf_ptr2char(cursor_text()) }
 }
 unsafe fn append(n: i32, p: *mut u8, len: i32) -> i32 {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { memline::reovim_ml_append_current(n, p, len, 0) }
 }
 unsafe fn replace(n: i32, p: *mut u8) {

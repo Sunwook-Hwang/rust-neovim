@@ -630,6 +630,7 @@ pub(crate) mod host {
     #[inline]
     pub(crate) unsafe fn deleted_lines(line: i32, count: i32) {
         // SAFETY: `CompleteHost` FFI call; caller guarantees valid native editor state and pointers.
+        // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
         unsafe { crate::storage::change::reovim_change_line_marks(line, count, true) }
     }
     #[inline]

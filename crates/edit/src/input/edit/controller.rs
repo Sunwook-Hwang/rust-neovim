@@ -87,6 +87,7 @@ pub(crate) unsafe fn autocommands(
     force: bool,
     buf: *mut c_void,
 ) -> bool {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { crate::autocmd::dispatch::reovim_autocmd_apply(event, fname, io, force, buf) }
 }
 #[inline]
@@ -107,6 +108,7 @@ pub(crate) unsafe fn backspace_allowed(kind: i32) -> bool {
 }
 #[inline]
 pub(crate) unsafe fn set_variable(index: i32, value: *const u8, length: isize) {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { crate::value::expression::evaluator::reovim_set_vim_var_string(index, value, length) }
 }
 #[inline]

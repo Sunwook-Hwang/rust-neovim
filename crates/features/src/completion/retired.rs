@@ -426,6 +426,7 @@ pub unsafe extern "C" fn ExpandGeneric(
     func: OptionGetter,
     escaped: bool,
 ) {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { reovim_ExpandGeneric(pat, xp, regmatch, matches, num_matches, func, escaped) }
 }
 /// # Safety

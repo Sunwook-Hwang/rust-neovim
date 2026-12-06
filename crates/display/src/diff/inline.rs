@@ -16,6 +16,7 @@ use crate::{
 use core::{ffi::c_void, ptr};
 
 unsafe fn head(text: *const u8, offset: i32) -> i32 {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { offset - reovim_utf_head_off(text, text.add(offset as usize)) }
 }
 fn space(byte: u8) -> bool {

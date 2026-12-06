@@ -4266,6 +4266,7 @@ pub unsafe fn format_to_buf_safelen(
     if capacity == 0 {
         return 0;
     }
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     let printed = unsafe { format_values(dst, capacity, format, args) };
     if printed < 0 {
         unsafe { *dst = 0 };

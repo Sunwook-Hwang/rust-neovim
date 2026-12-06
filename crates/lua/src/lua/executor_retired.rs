@@ -350,6 +350,7 @@ pub unsafe extern "C-unwind" fn nlua_exec(
     arena: *mut Arena,
     error: *mut ApiError,
 ) -> ApiObject {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { reovim_lua_exec(text, chunkname, args, mode, arena, error) }
 }
 /// # Safety
@@ -367,6 +368,7 @@ pub unsafe extern "C-unwind" fn nlua_call_ref(
     arena: *mut Arena,
     error: *mut ApiError,
 ) -> ApiObject {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { reovim_lua_call_ref(ref_, name, args, mode, arena, error) }
 }
 /// # Safety
@@ -380,6 +382,7 @@ pub unsafe extern "C-unwind" fn nlua_call_ref_ctx(
     arena: *mut Arena,
     error: *mut ApiError,
 ) -> ApiObject {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { reovim_lua_call_ref_ctx(fast, ref_, name, args, mode, arena, error) }
 }
 /// # Safety

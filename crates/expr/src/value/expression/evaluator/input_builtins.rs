@@ -59,6 +59,7 @@ input_builtin!(f_feedkeys,reovim_f_feedkeys,(h,args:*mut Value,ret:*mut Value)->
  unsafe{let _=ret;if crate::value::expression::evaluator::eval_host::secure(){return;}let mut keybuf=[0u8;65];let mut flagbuf=[0u8;65];let keys=string(args,keybuf.as_mut_ptr());let flags=if (*args.add(1)).kind!=UNKNOWN{string(args.add(1),flagbuf.as_mut_ptr())}else{ptr::null()};funcs_retired::native::reovim_api_indirect_reovim_evaluator_input_feed(keys,flags);}
 });
 input_builtin!(f_fnameescape,reovim_f_fnameescape,(h,args:*mut Value,ret:*mut Value)->(),{
+ // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
  unsafe{let mut buf=[0u8;65];(*ret).data.string=crate::completion::reovim_vim_strsave_fnameescape(string(args,buf.as_mut_ptr()),0);(*ret).kind=STRING;}
 });
 

@@ -33,6 +33,7 @@ pub(crate) unsafe fn error(text: *const u8) -> bool {
 }
 #[inline]
 pub(crate) unsafe fn digits(text: *mut *mut u8, strict: bool, default: i32) -> i32 {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { crate::value::expression::text::reovim_getdigits_int32(text, strict, default) }
 }
 #[inline]

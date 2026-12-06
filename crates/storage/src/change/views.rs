@@ -225,5 +225,6 @@ pub unsafe fn changed_lines(
     extra: i32,
     do_buf_event: bool,
 ) {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { reovim_change_lines(b, line, col, end, extra, do_buf_event) }
 }

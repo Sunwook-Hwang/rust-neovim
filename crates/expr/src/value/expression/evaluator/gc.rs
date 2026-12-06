@@ -209,6 +209,7 @@ marking!(garbage_collect,reovim_gc_collect,(testing:bool)->bool,{
 });
 
 marking!(f_garbagecollect,reovim_f_garbagecollect,(args:*mut Value,ret:*mut Value)->(),{
+ // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
  unsafe{let _=ret;*hosts::want_garbage_collect_ptr()=true;if (*args).kind!=UNKNOWN && crate::value::reovim_tv_get_number_chk(args,ptr::null_mut())==1{*hosts::garbage_collect_at_exit_ptr()=true;}}
 });
 

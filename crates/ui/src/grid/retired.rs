@@ -56,6 +56,7 @@ pub(super) unsafe extern "C" fn reovim_grid_glyph_insert(buf: *const u8, len: us
         data: buf.cast_mut(),
         size: len,
     };
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { crate::maps::reovim_mh_put_glyph(&raw mut glyph_cache, key, &mut status) }
 }
 pub(super) unsafe extern "C" fn reovim_grid_glyph_at(idx: u32) -> *const u8 {

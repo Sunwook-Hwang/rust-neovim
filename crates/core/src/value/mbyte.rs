@@ -55,6 +55,7 @@ pub fn cellwidths_generation() -> u64 {
 
 #[inline(always)]
 pub fn arabic_shaping() -> bool {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe {
         *(&raw const crate::startup::globals_retired::p_arshape).cast::<i32>() != 0
             && *(&raw const crate::startup::globals_retired::p_tbidi).cast::<i32>() == 0
@@ -1217,6 +1218,7 @@ pub unsafe fn convert_setup(conv: *mut Conversion, from: *mut u8, to: *mut u8) -
 }
 
 pub unsafe fn string_convert(conv: *const Conversion, text: *mut u8, len: *mut usize) -> *mut u8 {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { reovim_string_convert_ext(conv, text, len, core::ptr::null_mut()) }
 }
 

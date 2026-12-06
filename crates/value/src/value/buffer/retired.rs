@@ -343,6 +343,7 @@ builtin!(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn f_deletebufline(args: *mut Value, ret: *mut Value, data: Data) {
     let mut context = MaybeUninit::<ChangeContext>::uninit();
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { super::f_deletebufline(args, ret, data.null.cast_mut(), context.as_mut_ptr().cast()) }
 }
 /// # Safety

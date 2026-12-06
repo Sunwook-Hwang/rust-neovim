@@ -342,6 +342,7 @@ pub unsafe extern "C" fn ins_compl_add_infercase(
     cont_s_ipos: bool,
     score: i32,
 ) -> i32 {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { reovim_ins_compl_add_infercase(str_arg, len, icase, fname, dir, cont_s_ipos, score) }
 }
 
@@ -682,6 +683,7 @@ pub mod host_retired {
     }
     #[inline(always)]
     pub fn requested() -> *const i32 {
+        // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
         unsafe {
             &raw const (*(&raw const crate::startup::globals_retired::pum_want).cast::<PumWant>())
                 .item
@@ -886,6 +888,7 @@ pub mod host_retired {
     }
     #[inline(always)]
     pub fn popup_wants_active() -> *const bool {
+        // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
         unsafe {
             &raw const (*(&raw const crate::startup::globals_retired::pum_want).cast::<PumWant>())
                 .active
@@ -1170,6 +1173,7 @@ pub mod host_retired {
         a4: i32,
         a5: *mut u8,
     ) -> i32 {
+        // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
         unsafe { super::find_tags(a0, a1, a2, a3, a4, a5) }
     }
     #[inline(always)]

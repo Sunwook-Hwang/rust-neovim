@@ -4946,6 +4946,7 @@ unsafe extern "C" fn bt_regexec_multi_entry(
     timed_out: *mut i32,
 ) -> i32 {
     // SAFETY: Caller passes valid regex match, window, and buffer pointers.
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { boundaries::reovim_regex_bt_multi(rmp, win, buf, lnum, col, tm, timed_out) }
 }
 unsafe extern "C" fn nfa_regcomp_entry(expr: *mut u8, re_flags: i32) -> *mut Prog {
@@ -5347,6 +5348,7 @@ pub unsafe extern "C" fn entry_vim_regexec_prog(
     col: i32,
 ) -> bool {
     // SAFETY: Caller upholds the regex engine pointer and lifetime invariants.
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { boundaries::reovim_regex_exec_program(prog, ignore_case, line, col) }
 }
 /// # Safety

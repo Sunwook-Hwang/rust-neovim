@@ -18,6 +18,7 @@ pub(crate) unsafe fn block_prepare(
     lnum: i32,
     is_del: bool,
 ) {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { crate::value::operators::reovim_block_prep(oap.cast(), bdp.cast(), lnum, is_del) }
 }
 #[inline]

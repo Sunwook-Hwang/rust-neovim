@@ -181,6 +181,7 @@ pub unsafe extern "C" fn reovim_json_pop(
     comma: *mut bool,
     colon: *mut bool,
 ) -> i32 {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { pop_value(object, stack, containers, cursor, next, comma, colon) }
 }
 /// # Safety

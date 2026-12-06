@@ -211,6 +211,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_getdigits_int(
     def: i32,
 ) -> i32 {
     // SAFETY: caller guarantees valid pointer to a NUL-terminated byte cursor.
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { crate::value::expression::text::reovim_getdigits_int(pp, strict, def) }
 }
 
@@ -435,6 +436,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_getdigits(
     def: i32,
 ) -> i32 {
     // SAFETY: caller guarantees valid `pp` pointer to NUL-terminated string.
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { crate::value::expression::text::reovim_getdigits_int(pp, strict, def) }
 }
 

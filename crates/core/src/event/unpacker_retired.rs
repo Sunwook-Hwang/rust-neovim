@@ -222,5 +222,6 @@ pub unsafe extern "C" fn unpack_keydict(
     size: *mut usize,
     error: *mut *mut u8,
 ) -> bool {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { reovim_unpack_keydict(value, hash, ad, data, size, error) }
 }

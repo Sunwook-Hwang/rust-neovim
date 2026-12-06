@@ -82,15 +82,18 @@ unsafe fn fail(e: *mut Error, kind: i32, text: &[u8]) {
     unsafe { helpers::set_error(e, kind, text) }
 }
 unsafe fn expect(e: *mut Error, name: &CStr, text: &CStr, actual: *const u8) {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { helpers::expected(e, name.as_ptr().cast(), text.as_ptr().cast(), actual) }
 }
 unsafe fn invalid(e: *mut Error, name: &CStr, value: *const u8) {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { helpers::reovim_api_api_err_invalid(e, name.as_ptr().cast(), value, 0, true) }
 }
 unsafe fn required(e: *mut Error, name: &CStr) {
     unsafe { helpers::reovim_api_api_err_required(e, name.as_ptr().cast()) }
 }
 unsafe fn conflict(e: *mut Error, name: &CStr, other: &CStr) {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { helpers::reovim_api_api_err_conflict(e, name.as_ptr().cast(), other.as_ptr().cast()) }
 }
 unsafe fn defaults() -> Config {

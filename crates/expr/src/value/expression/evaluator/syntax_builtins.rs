@@ -46,6 +46,7 @@ syntax_builtin!(f_synID,reovim_f_synID,(h,args:*mut Value,ret:*mut Value)->(),{
  unsafe{let(line,col)=location(args);let mut error=false;let trans=crate::value::reovim_tv_get_number_chk(args.add(2),&mut error) as i32;let id=if !error && in_lines(line) && col>=0 && col<funcs_retired::native::ml_get_len(line){funcs_retired::native::syn_get_id(*WINDOW,line,col,trans,ptr::null_mut(),0)}else{0};(*ret).data.number=i64::from(id);}
 });
 syntax_builtin!(f_synIDattr,reovim_f_synIDattr,(h,args:*mut Value,ret:*mut Value)->(),{
+ // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
  unsafe{let id=crate::value::reovim_tv_get_number_chk(args,ptr::null_mut()) as i32;let mut whatbuf=[0u8;65];let what=string(args.add(1),whatbuf.as_mut_ptr());let mode=if (*args.add(2)).kind!=UNKNOWN{let mut buf=[0u8;65];let ch=(*string(args.add(2),buf.as_mut_ptr())).to_ascii_lowercase();if matches!(ch,b'c'|b'g'){i32::from(ch)}else{0}}else if funcs_retired::native::ui_rgb_attached(){i32::from(b'g')}else{i32::from(b'c')};
   let lower=|i:usize|(*what.add(i)).to_ascii_lowercase();let mut flag=None;let mut result=ptr::null();match lower(0){
    b'b'=>{if lower(1)==b'g'{result=funcs_retired::native::highlight_color(id,what,mode);}else{flag=Some(if lower(1)==b'l'{0}else{1});}},b'c'=>flag=Some(2),b'd'=>flag=Some(3),b'o'=>flag=Some(4),b'f'=>result=funcs_retired::native::highlight_color(id,what,mode),b'i'=>flag=Some(if lower(1)==b'n'{5}else{6}),b'n'=>{if lower(1)==b'o'{flag=Some(7);}else{result=syntax_builtins_funcs_retired::reovim_syntax_builtin_name(id.wrapping_sub(1));}},b'r'=>flag=Some(5),
@@ -55,9 +56,11 @@ syntax_builtin!(f_synIDattr,reovim_f_synIDattr,(h,args:*mut Value,ret:*mut Value
  }
 });
 syntax_builtin!(f_synIDtrans,reovim_f_synIDtrans,(h,args:*mut Value,ret:*mut Value)->(),{
+ // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
  unsafe{let id=crate::value::reovim_tv_get_number_chk(args,ptr::null_mut()) as i32;(*ret).data.number=i64::from(if id>0{funcs_retired::native::syn_get_final_id(id)}else{0});}
 });
 syntax_builtin!(f_synconcealed,reovim_f_synconcealed,(h,args:*mut Value,ret:*mut Value)->(),{
+ // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
  unsafe{let mut flags=0;let mut matchid=0;(*ret).kind=LIST;(*ret).data.list=ptr::null_mut();let(line,col)=location(args);let mut text=[0u8;65];
   if in_lines(line) && col>=0 && col<=funcs_retired::native::ml_get_len(line) && *(*WINDOW).add(OFFSETS[1]).cast::<i64>()>0{funcs_retired::native::syn_get_id(*WINDOW,line,col,0,ptr::null_mut(),0);flags=funcs_retired::native::get_syntax_info(&mut matchid);
    if flags&CONCEAL!=0 && *(*WINDOW).add(OFFSETS[1]).cast::<i64>()<3{let mut ch=funcs_retired::native::schar_from_char(funcs_retired::native::syn_get_sub_char());if ch==0 && *(*WINDOW).add(OFFSETS[1]).cast::<i64>()==1{let fallback=*(*WINDOW).add(OFFSETS[2]).cast::<u32>();ch=if fallback==0{u32::from(b' ')}else{fallback};}
@@ -66,6 +69,7 @@ if ch!=0{funcs_retired::native::schar_get(text.as_mut_ptr(),ch);}}
  }
 });
 syntax_builtin!(f_synstack,reovim_f_synstack,(h,args:*mut Value,ret:*mut Value)->(),{
+ // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
  unsafe{(*ret).kind=LIST;(*ret).data.list=ptr::null_mut();let(line,col)=location(args);if in_lines(line) && col>=0 && col<=funcs_retired::native::ml_get_len(line){crate::value::reovim_tv_list_alloc_ret(ret,-3);funcs_retired::native::syn_get_id(*WINDOW,line,col,0,ptr::null_mut(),1);let mut i=0;loop{let id=funcs_retired::native::syn_get_stack_item(i);i+=1;if id<0{break;}crate::value::reovim_tv_list_append_number((*ret).data.list,i64::from(id));}}}
 });
 

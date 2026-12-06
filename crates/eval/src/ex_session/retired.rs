@@ -167,6 +167,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_view_options(
     flags: i32,
     local: bool,
 ) -> i32 {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { crate::options::reovim_makeset(file, flags, i32::from(local)) }
 }
 

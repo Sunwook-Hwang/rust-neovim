@@ -2743,6 +2743,7 @@ parser!(eval_method,(e,arg:*mut *mut u8,ret:*mut Value,context:*mut EvalArg,verb
 parser_export!(eval_method,reovim_eval_method,(arg:*mut *mut u8,ret:*mut Value,context:*mut EvalArg,verbose:bool)->i32);
 
 parser!(f_slice,(e,args:*mut Value,ret:*mut Value)->(),{
+ // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
  unsafe{if check_can_index(e,args,true,false)!=1{return;}value_copy(args,ret);let second=if (*args.add(2)).kind==UNKNOWN{ptr::null_mut()}else{args.add(2)};eval_index_inner(e,ret,true,args.add(1),second,true,ptr::null(),0,false);}
 });
 parser_export!(f_slice,reovim_f_slice,(args:*mut Value,ret:*mut Value)->());

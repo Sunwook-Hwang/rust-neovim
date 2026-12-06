@@ -66,9 +66,11 @@ unsafe fn fail(e: *mut Error, kind: i32, text: &[u8]) {
     unsafe { helpers::set_error(e, kind, text) }
 }
 unsafe fn invalid(e: *mut Error, key: &CStr, text: *const u8, n: i64) {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { helpers::reovim_api_api_err_invalid(e, key.as_ptr().cast(), text, n, true) }
 }
 unsafe fn expect(e: *mut Error, key: &CStr, want: &CStr, actual: *const u8) {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { helpers::expected(e, key.as_ptr().cast(), want.as_ptr().cast(), actual) }
 }
 unsafe fn parse_map(arg: *const u8, arena: *mut Arena) -> Array {

@@ -992,6 +992,7 @@ pub unsafe extern "C-unwind" fn retired_print_line(
     list: bool,
     first: bool,
 ) {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { reovim_print_line(lnum, use_number, list, first) }
 }
 
@@ -1064,6 +1065,7 @@ pub unsafe extern "C-unwind" fn retired_getfile(
     lnum: i32,
     forceit: bool,
 ) -> i32 {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { reovim_write_getfile(fnum, ffname_arg, sfname_arg, setpm, lnum, forceit) }
 }
 

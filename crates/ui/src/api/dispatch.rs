@@ -58,5 +58,6 @@ pub unsafe extern "C" fn reovim_api_dispatch_native(
     n: usize,
     err: *mut Error,
 ) -> Handler {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { lookup(name, n, err) }
 }

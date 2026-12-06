@@ -251,5 +251,6 @@ pub(crate) unsafe fn buf_is_empty(b: *mut c_void) -> bool {
 }
 
 pub unsafe fn do_buffer(action: i32, start: i32, direction: i32, count: i32, force: i32) -> i32 {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { reovim_buffer_dispatch(action, start, direction, count, force) }
 }

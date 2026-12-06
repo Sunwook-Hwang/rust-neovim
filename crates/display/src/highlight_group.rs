@@ -1496,6 +1496,7 @@ pub unsafe extern "C" fn reovim_highlight_list_arg(
     text: *const u8,
     name: *const u8,
 ) -> bool {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { list_argument(id, did_header, kind, integer, text, name) }
 }
 /// # Safety

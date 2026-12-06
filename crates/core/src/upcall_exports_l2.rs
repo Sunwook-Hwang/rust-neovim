@@ -578,6 +578,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_pat_copy_option_part(
     sep_chars: *mut u8,
 ) -> usize {
     // SAFETY: Caller passes valid option cursor, scratch buffer, and separator string.
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { crate::options::reovim_copy_option_part(option, buf, maxlen, sep_chars) }
 }
 

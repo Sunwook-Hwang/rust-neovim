@@ -171,6 +171,7 @@ unsafe fn validate_namespace(ns: i64, err: *mut Error) -> bool {
     }
 }
 unsafe fn has(set: *mut Set, key: u32) -> bool {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { maps::reovim_set_has(set, ptr::addr_of!(key).cast(), 4, 0) }
 }
 unsafe fn insert(set: *mut Set, key: u32) {

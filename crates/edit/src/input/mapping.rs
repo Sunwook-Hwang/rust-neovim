@@ -453,6 +453,7 @@ pub(crate) mod host {
         less: bool,
         arena: *mut crate::script::api_object::UiArena,
     ) -> *mut u8 {
+        // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
         unsafe { crate::message::reovim_str2special_arena(text, spaces, less, arena.cast()) }
     }
 }

@@ -262,6 +262,7 @@ pub unsafe extern "C-unwind" fn find_help_tags(
     matches: *mut *mut *mut u8,
     keep_lang: bool,
 ) -> i32 {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { reovim_help_find_tags(arg, num_matches, matches, keep_lang) }
 }
 /// `void cleanup_help_tags(int num_file, char **file)`

@@ -3040,10 +3040,12 @@ impl Screen {
         a3: *mut i32,
         a4: *mut i32,
     ) {
+        // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
         unsafe { crate::cursor::plines::reovim_getvcols(a0, a1, a2, a3, a4) }
     }
     #[inline]
     pub(crate) unsafe fn range_height(&self, a0: *mut c_void, a1: i32, a2: i32, a3: i32) -> i32 {
+        // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
         unsafe { crate::cursor::plines::reovim_plines_m_win(a0, a1, a2, a3) }
     }
     #[inline]

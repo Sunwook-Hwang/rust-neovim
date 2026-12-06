@@ -39,6 +39,7 @@ pub(crate) unsafe fn forward_word(count: i32, bigword: bool, eol: bool) -> i32 {
 }
 #[inline]
 pub(crate) unsafe fn tab(count: i32) {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { crate::value::window::reovim_goto_tabpage(count) }
 }
 

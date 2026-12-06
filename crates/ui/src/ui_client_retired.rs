@@ -465,6 +465,7 @@ pub unsafe extern "C" fn handle_ui_client_redraw(
     arena: *mut Arena,
     error: *mut ApiError,
 ) -> ApiObject {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { reovim_handle_ui_client_redraw(channel_id, args, arena, error) }
 }
 

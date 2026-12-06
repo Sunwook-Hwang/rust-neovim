@@ -18,6 +18,7 @@ if !error{(*ret).data.number=i64::from(services_funcs_retired::reovim_service_di
  }
 });
 service!(libcall_common,reovim_libcall_common,(h,args:*mut Value,ret:*mut Value,output_kind:i32)->(),{
+ // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
  unsafe{(*ret).kind=output_kind;if output_kind!=NUMBER{(*ret).data.string=ptr::null_mut();}
 if crate::value::expression::evaluator::eval_host::secure(){return;}
 if (*args).kind!=STRING || (*args.add(1)).kind!=STRING{return;}

@@ -2068,6 +2068,7 @@ pub(crate) mod ops_hf {
         a4: *mut i32,
         a5: *mut i32,
     ) {
+        // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
         unsafe { super::tabstop_fromto(a0, a1, a2, a3, a4, a5) }
     }
     #[inline(always)]
@@ -2289,6 +2290,7 @@ pub(crate) mod ops_hf {
         a6: i32,
         a7: i32,
     ) {
+        // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
         unsafe { super::prep_redo_num2(a0, a1, a2, a3, a4, a5, a6, a7) }
     }
     #[inline(always)]
@@ -2956,6 +2958,7 @@ pub unsafe extern "C-unwind" fn shift_line(
     amount: i32,
     call_changed_bytes: i32,
 ) {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { reovim_shift_line(left, round, amount, call_changed_bytes) };
 }
 
@@ -3003,6 +3006,7 @@ pub unsafe extern "C-unwind" fn skip_comment(
     include_space: bool,
     is_comment: *mut bool,
 ) -> *mut u8 {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { reovim_skip_comment(line, process, include_space, is_comment) }
 }
 
@@ -3015,6 +3019,7 @@ pub unsafe extern "C-unwind" fn do_join(
     use_formatoptions: bool,
     setmark: bool,
 ) -> i32 {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { reovim_do_join(count, insert_space, save_undo, use_formatoptions, setmark) }
 }
 
@@ -3050,6 +3055,7 @@ pub unsafe extern "C-unwind" fn charwise_block_prep(
     lnum: i32,
     inclusive: bool,
 ) {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { reovim_charwise_block_prep(start, end, bdp, lnum, inclusive) };
 }
 
@@ -3113,5 +3119,6 @@ pub unsafe extern "C-unwind" fn get_region_bytecount(
     start_col: i32,
     end_col: i32,
 ) -> i64 {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { reovim_get_region_bytecount(buf, start_lnum, end_lnum, start_col, end_col) }
 }

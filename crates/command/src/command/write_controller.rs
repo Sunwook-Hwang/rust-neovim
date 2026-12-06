@@ -73,6 +73,7 @@ fn prompt_text(kind: i32) -> *mut u8 {
     s.as_ptr().cast_mut().cast()
 }
 unsafe fn confirm_dialog(text: *mut u8) -> i32 {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { crate::message::reovim_vim_dialog_yesno(0, ptr::null_mut(), text, 2) }
 }
 unsafe fn id(i: usize) -> i32 {

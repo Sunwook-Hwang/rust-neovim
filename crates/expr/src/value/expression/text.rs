@@ -1958,6 +1958,7 @@ if strict {debug_assert!(valid);}else if !valid {return default;}
 });
 text_internal!(getdigits_long,reovim_getdigits_long,(cursor:*mut *mut u8,strict:bool,default:core::ffi::c_long)->core::ffi::c_long);
 text!(f_str2list,(e,args:*mut Value,ret:*mut Value)->(),{
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe {let list=super::super::reovim_tv_list_alloc_ret(ret,-1);let mut p=retired::tv_get_string(args);
         while *p!=0 {super::super::reovim_tv_list_append_number(list,code(p) as i64);p=p.add(char_len(p) as usize);}
     }

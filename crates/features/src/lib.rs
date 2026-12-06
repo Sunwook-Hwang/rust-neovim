@@ -541,6 +541,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_fold_new_level() {
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_fold_deepest_window(
     w: *mut core::ffi::c_void,
 ) -> i32 {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { crate::fold::reovim_fold_deepest_window(w) }
 }
 #[unsafe(export_name = "reovim_upcall_l2_fold_delete_tree")]
@@ -548,6 +549,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_fold_delete_tree(
     b: *mut core::ffi::c_void,
     folds: *mut crate::garray::GArray,
 ) {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { crate::fold::reovim_fold_delete_tree(b, folds) }
 }
 #[unsafe(export_name = "reovim_upcall_l2_fold_copy_state")]
@@ -555,6 +557,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_fold_copy_state(
     old: *mut core::ffi::c_void,
     new: *mut core::ffi::c_void,
 ) {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { crate::fold::reovim_fold_copy_state(old, new) }
 }
 #[unsafe(export_name = "reovim_upcall_l2_fold_init")]
@@ -570,6 +573,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_fold_clone(
     source: *mut crate::garray::GArray,
     target: *mut crate::garray::GArray,
 ) {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { crate::fold::reovim_fold_clone(source, target) }
 }
 #[unsafe(export_name = "reovim_upcall_l2_has_folding")]
@@ -634,6 +638,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_feat_fold_open_cursor() {
 pub unsafe extern "C-unwind" fn reovim_upcall_feat_fold_method_manual(
     win: *mut core::ffi::c_void,
 ) -> bool {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { crate::fold::reovim_fold_method_manual(win) }
 }
 
@@ -796,6 +801,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_feat_prof_startup_message(
     mesg: *const u8,
     start: *const core::ffi::c_void,
 ) {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { crate::profile::reovim_startup_message(mesg, start.cast()) }
 }
 #[unsafe(export_name = "reovim_upcall_feat_prof_reset")]

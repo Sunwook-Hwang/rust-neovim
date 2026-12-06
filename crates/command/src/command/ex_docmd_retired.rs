@@ -517,6 +517,7 @@ pub(super) unsafe extern "C-unwind" fn msg_start() {
 }
 #[inline]
 pub(super) unsafe extern "C-unwind" fn msg_outtrans(str: *const u8, hl_id: i32, hist: bool) -> i32 {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { crate::message::reovim_msg_outtrans(str, hl_id, hist) }
 }
 #[inline]
@@ -751,6 +752,7 @@ pub(super) unsafe extern "C-unwind" fn ExpandGeneric(
 }
 #[inline]
 unsafe fn emsg_multiline(s: *const u8, kind: *const u8, hl_id: i32, multiline: bool) -> bool {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { crate::message::reovim_emsg_multiline(s, kind, hl_id, multiline) }
 }
 use crate::value::expression::evaluator::retired::callback_call;

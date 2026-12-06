@@ -131,6 +131,7 @@ pub unsafe extern "C" fn c_parse_pattern_and_range(
     skiplen: *mut i32,
     patlen: *mut i32,
 ) -> bool {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { reovim_parse_pattern_and_range(incsearch_start, search_delim, skiplen, patlen) }
 }
 
@@ -154,6 +155,7 @@ pub unsafe extern "C" fn c_getcmdline(
     indent: i32,
     _do_concat: bool,
 ) -> *mut u8 {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { reovim_getcmdline(firstc, count, indent) }
 }
 

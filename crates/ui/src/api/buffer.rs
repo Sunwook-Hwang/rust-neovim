@@ -1045,6 +1045,7 @@ unsafe fn set_keymap(
     opts: *mut mapping::KeymapOptions,
     e: *mut Error,
 ) {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { mapping::reovim_modify_keymap(c, id, false, mode, lhs, rhs, opts, e) }
 }
 unsafe fn del_keymap(c: u64, id: i32, mode: String, lhs: String, e: *mut Error) {

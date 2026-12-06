@@ -41,6 +41,7 @@ const FILTER: [u32; crate::marktree::META_COUNT] = [u32::MAX, 0, 0, 0, 0];
 // The production `fold` callback is a C relay (`hasFoldingWin`) to this Rust owner.
 // Line heights are computed for every window line, so they call it directly.
 unsafe fn has_fold(w: *mut c_void, n: i32, first: *mut i32, last: *mut i32, cache: bool) -> bool {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { crate::fold::reovim_fold_has_window(w, n, first, last, cache, ptr::null_mut()) }
 }
 macro_rules! export {
@@ -136,6 +137,7 @@ pub(crate) unsafe fn fast(
     col: i32,
     ch: i32,
 ) -> CharSize {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { fast_impl::<false>(w, p, use_tab, col, ch, 0) }
 }
 unsafe fn fast_impl<const DECODED: bool>(

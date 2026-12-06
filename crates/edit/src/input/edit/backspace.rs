@@ -428,5 +428,6 @@ pub(crate) unsafe fn nowrap(
     a3: i32,
     a4: i32,
 ) -> i32 {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { crate::cursor::plines::reovim_charsize_nowrap(a0, a1, a2, a3, a4) }
 }

@@ -466,6 +466,7 @@ pub(crate) unsafe extern "C" fn reovim_evaluator_json_decode(
     buf_len: usize,
     rettv: *mut Value,
 ) -> i32 {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { crate::value::decode::json::reovim_json_decode(buf, buf_len, rettv) }
 }
 
@@ -474,6 +475,7 @@ pub(crate) unsafe extern "C" fn reovim_evaluator_unpack_value(
     len: *mut usize,
     rettv: *mut Value,
 ) -> i32 {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { crate::value::decode::msgpack::reovim_mpack_unpack(buf, len, rettv) }
 }
 
@@ -482,6 +484,7 @@ pub(crate) unsafe extern "C" fn reovim_evaluator_parse_value(
     buf: *mut *const u8,
     len: *mut usize,
 ) -> i32 {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { crate::value::decode::msgpack::reovim_mpack_parse(parser.cast(), buf, len) }
 }
 

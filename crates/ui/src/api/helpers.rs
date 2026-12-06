@@ -1775,6 +1775,7 @@ pub(crate) unsafe fn dict_set_var(
     arena: *mut Arena,
     err: *mut Error,
 ) -> Object {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { reovim_api_dict_set_var(d, key, value, del, retval, arena, err) }
 }
 

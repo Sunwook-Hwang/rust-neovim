@@ -25,6 +25,7 @@ pub(super) unsafe fn apply(
     buf: *mut c_void,
     eap: *mut c_void,
 ) -> bool {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { apply_group(event, fname, io, force, -3, buf, eap, ptr::null_mut()) }
 }
 #[allow(clippy::too_many_arguments)]
@@ -38,6 +39,7 @@ pub(super) unsafe fn apply_group(
     eap: *mut c_void,
     data: *mut c_void,
 ) -> bool {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { super::engine::apply(event, fname, io, force, group, buf, eap, data.cast()) }
 }
 unsafe fn cursorhold() -> bool {

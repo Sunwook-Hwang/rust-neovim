@@ -229,6 +229,7 @@ pub(crate) mod host {
         value: *const crate::value::Value,
         number: i32,
     ) -> i32 {
+        // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
         unsafe { crate::value::control::reovim_value_check_optional_dict(value, number) }
     }
     #[inline]
@@ -1510,6 +1511,7 @@ export!(reovim_f_getcharstr,(arguments:*mut crate::value::Value,result:*mut crat
 export!(reovim_f_getcharmod,(_arguments:*mut crate::value::Value,result:*mut crate::value::Value,_function:super::HistoryFunctionData)->(),h,{(*result).data.number= *buffer_hf::modifiers() as i64;});
 
 pub unsafe fn ins_char_typebuf(character: i32, modifiers: i32, ignore: bool) -> i32 {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { reovim_ins_char_typebuf(character, modifiers, ignore) }
 }
 

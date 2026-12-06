@@ -204,6 +204,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_copy_option_part(
     sep_chars: *mut u8,
 ) -> usize {
     // SAFETY: caller guarantees valid option pointer, output buffer of `maxlen` bytes, and `sep_chars`.
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { crate::options::reovim_copy_option_part(option, buf, maxlen, sep_chars) }
 }
 
@@ -274,6 +275,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_exec_program(
     col: i32,
 ) -> bool {
     // SAFETY: caller guarantees valid `prog` pointer and NUL-terminated `line`.
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { crate::regex::boundaries::reovim_regex_exec_program(prog, ic, line, col) }
 }
 

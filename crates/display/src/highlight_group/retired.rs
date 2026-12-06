@@ -3689,6 +3689,7 @@ pub unsafe extern "C" fn ns_get_hl_defs(
     err: *mut ApiError,
 ) -> ApiDict {
     // SAFETY: Caller passes valid options, arena, and error pointers.
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { reovim_ns_get_hl_defs(ns_id, opts, arena, err) }
 }
 
@@ -3715,6 +3716,7 @@ pub unsafe extern "C" fn syn_list_header(
     force_newline: bool,
 ) -> bool {
     // SAFETY: Caller invokes with live highlight group host and message services.
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { reovim_syn_list_header(did_header, outlen, id, force_newline) }
 }
 
@@ -3771,6 +3773,7 @@ pub unsafe extern "C" fn syn_id2attr(hl_id: i32) -> i32 {
 /// Arguments satisfy the C `highlight_group.c` contract.
 pub unsafe extern "C" fn syn_ns_id2attr(ns_id: i32, hl_id: i32, optional: *mut bool) -> i32 {
     // SAFETY: Caller passes a valid optional output flag pointer (or null).
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { reovim_syn_ns_id2attr(ns_id, hl_id, optional) }
 }
 
@@ -3826,6 +3829,7 @@ pub unsafe extern "C" fn get_highlight_name_ext(
     skip_cleared: bool,
 ) -> *const u8 {
     // SAFETY: Caller passes a valid `expand_T` pointer.
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { reovim_get_highlight_name_ext(xp, idx, skip_cleared) }
 }
 

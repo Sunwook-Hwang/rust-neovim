@@ -47,6 +47,7 @@ pub unsafe extern "C" fn reovim_sign_sign_define_by_name(
     numhl: *mut u8,
     prio: i32,
 ) -> i32 {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { sign_define_by_name(name, icon, text, linehl, texthl, culhl, numhl, prio) }
 }
 /// # Safety
@@ -119,6 +120,7 @@ pub unsafe extern "C" fn reovim_sign_sign_place(
     lnum: i32,
     prio: i32,
 ) -> i32 {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { sign_place(id, group, name, buf, lnum, prio) }
 }
 
@@ -158,6 +160,7 @@ pub unsafe extern "C" fn reovim_sign_buf_mod_sign(
     prio: i32,
     sp: *mut Definition,
 ) -> i32 {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { buf_mod_sign(buf, id, group, prio, sp) }
 }
 
@@ -171,6 +174,7 @@ pub unsafe extern "C" fn reovim_sign_buf_set_sign(
     lnum: i32,
     sp: *mut Definition,
 ) {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { buf_set_sign(buf, id, group, prio, lnum, sp) }
 }
 
@@ -189,6 +193,7 @@ pub unsafe extern "C" fn reovim_sign_sign_get_placed(
     group: *const u8,
     retlist: *mut List,
 ) {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { sign_get_placed(buf, lnum, id, group, retlist) }
 }
 
@@ -201,6 +206,7 @@ pub unsafe extern "C" fn reovim_sign_sign_get_placed_in_buf(
     group: *const u8,
     retlist: *mut List,
 ) {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { sign_get_placed_in_buf(buf, lnum, sign_id, group, retlist) }
 }
 
@@ -268,6 +274,7 @@ pub unsafe extern "C" fn reovim_sign_sign_place_from_dict(
     buf_tv: *mut Value,
     dict: *mut Dict,
 ) -> i32 {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { builtins::sign_place_from_dict(id_tv, group_tv, name_tv, buf_tv, dict) }
 }
 
@@ -325,6 +332,7 @@ pub unsafe extern "C" fn reovim_sign_parse_sign_cmd_args(
     buf: *mut *mut c_void,
     lnum: *mut i32,
 ) -> i32 {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { commands::parse_sign_cmd_args(cmd, arg, name, id, group, prio, buf, lnum) }
 }
 
@@ -337,6 +345,7 @@ pub unsafe extern "C" fn reovim_sign_sign_jump_cmd(
     id: i32,
     group: *mut u8,
 ) {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { commands::sign_jump_cmd(buf, lnum, name, id, group) }
 }
 
@@ -349,6 +358,7 @@ pub unsafe extern "C" fn reovim_sign_sign_unplace_cmd(
     id: i32,
     group: *mut u8,
 ) {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { commands::sign_unplace_cmd(buf, lnum, name, id, group) }
 }
 
@@ -362,6 +372,7 @@ pub unsafe extern "C" fn reovim_sign_sign_place_cmd(
     group: *mut u8,
     prio: i32,
 ) {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { commands::sign_place_cmd(buf, lnum, name, id, group, prio) }
 }
 

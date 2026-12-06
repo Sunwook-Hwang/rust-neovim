@@ -44,6 +44,7 @@ pub(crate) unsafe fn increment() -> i32 {
 }
 #[inline]
 pub(crate) unsafe fn check_column(window: *mut core::ffi::c_void) {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { crate::cursor::reovim_check_cursor_col(window) }
 }
 #[inline]
@@ -56,6 +57,7 @@ pub(crate) unsafe fn check_visual() {
 }
 #[inline]
 pub(crate) unsafe fn delete_bytes(count: i32, fix: bool, combine: bool) -> i32 {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { crate::storage::change::reovim_change_delete_bytes(count, fix, combine) }
 }
 #[inline]
@@ -417,6 +419,7 @@ pub(crate) unsafe fn virtual_column(
     a3: *mut i32,
     a4: *mut i32,
 ) {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { crate::cursor::plines::reovim_getvcol(a0, a1, a2, a3, a4) }
 }
 #[inline]

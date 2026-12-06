@@ -809,6 +809,7 @@ pub unsafe extern "C-unwind" fn call_internal_func(
     argvars: *mut Value,
     rettv: *mut Value,
 ) -> i32 {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { reovim_call_internal_func(fname, argcount, argvars, rettv) }
 }
 
@@ -821,6 +822,7 @@ pub unsafe extern "C-unwind" fn call_internal_method(
     rettv: *mut Value,
     basetv: *mut Value,
 ) -> i32 {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { reovim_call_internal_method(fname, argcount, argvars, rettv, basetv) }
 }
 
@@ -835,6 +837,7 @@ pub unsafe extern "C" fn get_expr_name(xp: *mut c_void, idx: i32) -> *mut u8 {
 /// # Safety
 /// `fptr.float_func` is the entry's math function.
 pub unsafe extern "C" fn float_op_wrapper(args: *mut Value, ret: *mut Value, fptr: Data) {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { crate::value::expression::reovim_float_op_wrapper(args, ret, fptr.float_func) }
 }
 

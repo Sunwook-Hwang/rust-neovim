@@ -44,6 +44,7 @@ pub unsafe extern "C" fn get_function_name(xp: *mut c_void, idx: i32) -> *mut u8
 /// As every builtin.
 pub unsafe extern "C" fn f_expand(args: *mut Value, ret: *mut Value, _: Data) {
     let mut context = ExpandStorage::uninit();
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { super::reovim_remaining_expand(args, ret, context.as_mut_ptr().cast()) }
 }
 

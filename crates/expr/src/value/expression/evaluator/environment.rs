@@ -47,19 +47,23 @@ environment!(f_environ,reovim_f_environ,(args:*mut Value,ret:*mut Value)->(),{
  }
 });
 environment!(f_getenv,reovim_f_getenv,(args:*mut Value,ret:*mut Value)->(),{
+ // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
  unsafe{let mut buf=[0u8;65];let p=crate::value::expression::evaluator::eval_host::getenv(string(args,buf.as_mut_ptr()));if p.is_null(){(*ret).kind=SPECIAL;(*ret).data.small=0;}else{(*ret).data.string=p;(*ret).kind=STRING;}}
 });
 environment!(f_setenv,reovim_f_setenv,(args:*mut Value,ret:*mut Value)->(),{
+ // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
  unsafe{let _=ret;let mut namebuf=[0u8;65];let mut valuebuf=[0u8;65];let name=string(args,namebuf.as_mut_ptr());if crate::value::expression::evaluator::eval_host::secure(){return;}
 if (*args.add(1)).kind==SPECIAL && (*args.add(1)).data.small==0{funcs_retired::native::vim_unsetenv_ext(name);}else{funcs_retired::native::vim_setenv_ext(name,string(args.add(1),valuebuf.as_mut_ptr()));}}
 });
 environment!(get_xdg_var_list,reovim_xdg_var_list,(kind:i32,ret:*mut Value)->(),{
+ // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
  unsafe{let list=crate::value::reovim_tv_list_alloc(-2);(*ret).kind=LIST;(*ret).data.list=list;(*list).refs+=1;let dirs=environment_funcs_retired::reovim_environment_xdg(kind);if dirs.is_null(){return;}let mut cursor=ptr::null();let app=environment_funcs_retired::reovim_environment_app(false);
   loop{let mut len=0;let mut dir=ptr::null();cursor=funcs_retired::native::vim_env_iter(SEPARATOR,dirs,cursor,&mut dir,&mut len);if !dir.is_null() && len>0{let entry=funcs_retired::native::concat_fnames_realloc(duplicate(dir,len),app,true);crate::value::reovim_tv_list_append_allocated_string(list,entry);}
 if cursor.is_null(){break;}}crate::allocation::xfree(dirs.cast());
  }
 });
 environment!(f_stdpath,reovim_f_stdpath,(args:*mut Value,ret:*mut Value)->(),{
+ // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
  unsafe{(*ret).kind=STRING;(*ret).data.string=ptr::null_mut();let mut buf=[0u8;65];let key=crate::value::reovim_tv_get_string_buf_chk(args,buf.as_mut_ptr());if key.is_null(){return;}
   match std::ffi::CStr::from_ptr(key.cast()).to_bytes(){
    b"config"=>(*ret).data.string=environment_funcs_retired::reovim_environment_home(XDG_TYPES[0]),b"data"=>(*ret).data.string=environment_funcs_retired::reovim_environment_home(XDG_TYPES[1]),b"cache"=>(*ret).data.string=environment_funcs_retired::reovim_environment_home(XDG_TYPES[2]),b"state"|b"log"=>(*ret).data.string=environment_funcs_retired::reovim_environment_home(XDG_TYPES[3]),b"run"=>(*ret).data.string=environment_funcs_retired::reovim_environment_xdg(XDG_TYPES[4]),b"config_dirs"=>get_xdg_var_list(XDG_TYPES[5],ret),b"data_dirs"=>get_xdg_var_list(XDG_TYPES[6],ret),_=>(crate::value::typval_retired::reovim_value_string_error)(c"E6100: \"%s\" is not a valid stdpath".as_ptr().cast(),key),
@@ -73,6 +77,7 @@ environment!(f_getpid,reovim_f_getpid,(args:*mut Value,ret:*mut Value)->(),{unsa
 environment!(f_localtime,reovim_f_localtime,(args:*mut Value,ret:*mut Value)->(),{unsafe{let _=args;(*ret).data.number=environment_funcs_retired::reovim_environment_time();}});
 
 environment!(list2proftime,reovim_list2proftime,(arg:*mut Value,time:*mut u64)->i32,{
+ // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
  unsafe{if (*arg).kind!=LIST{return 0;}let list=(*arg).data.list;if list.is_null() || (*list).len!=2{return 0;}let mut error=false;let high=crate::value::reovim_tv_list_find_nr(list,0,&mut error) as i32;let low=crate::value::reovim_tv_list_find_nr(list,1,&mut error) as i32;if error{return 0;}
   let mut bytes=[0u8;8];bytes[..4].copy_from_slice(&low.to_ne_bytes());bytes[4..].copy_from_slice(&high.to_ne_bytes());*time=u64::from_ne_bytes(bytes);1
  }

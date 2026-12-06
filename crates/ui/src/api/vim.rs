@@ -2787,6 +2787,7 @@ pub unsafe extern "C" fn nvim__complete_set(
     // Native WinConfig scratch (the C wrapper's stack `WinConfig`); the
     // retirement test asserts sizeof/alignof(WinConfig) fit this storage.
     let mut scratch = mem::MaybeUninit::<[usize; 128]>::uninit();
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { complete_set(index, opts, arena, err, scratch.as_mut_ptr().cast()) }
 }
 

@@ -59,6 +59,7 @@ channel_builtin!(f_chanclose,reovim_f_chanclose,(args:*mut Value,ret:*mut Value)
 if (*args).kind!=NUMBER || !matches!((*args.add(1)).kind,STRING|UNKNOWN){invalid();return;}let mut part=PARTS[0];if (*args.add(1)).kind==STRING{let mut buf=[0u8;65];let stream=string(args.add(1),buf.as_mut_ptr());let which=match std::ffi::CStr::from_ptr(stream.cast()).to_bytes(){b"stdin"=>1,b"stdout"=>2,b"stderr"=>3,b"rpc"=>4,_=>{(crate::value::typval_retired::reovim_value_string_error)(c"Invalid channel stream \"%s\"".as_ptr().cast(),stream);return;}};part=PARTS[which];}let mut error=ptr::null();(*ret).data.number=i64::from(funcs_retired::native::reovim_channel_close_native((*args).data.number as u64,part,&mut error));if (*ret).data.number==0{(crate::value::typval_retired::reovim_value_message)(error);}}
 });
 channel_builtin!(f_chansend,reovim_f_chansend,(args:*mut Value,ret:*mut Value)->(),{
+ // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
  unsafe{if !initialize(ret){return;}
 if (*args).kind!=NUMBER || (*args.add(1)).kind==UNKNOWN{invalid();return;}let id=(*args).data.number as u64;let crlf=if UNIX{false}else{let channel=find(id);!channel.is_null() && !(*channel.add(OFFSETS[0]).cast::<*mut c_void>()).is_null()};let mut len=0isize;
   let input=if (*args.add(1)).kind==BLOB{let blob=(*args.add(1)).data.blob;len=if blob.is_null(){0}else{(*blob).array.len as isize};if len>0{let p=crate::allocation::xmalloc(len as usize).cast::<u8>();ptr::copy_nonoverlapping((*blob).array.data,p,len as usize);p}else{ptr::null_mut()}}else{system::reovim_system_save_string(SYSTEM,args.add(1),&mut len,false,crlf)};if input.is_null(){return;}let mut error=ptr::null();(*ret).data.number=funcs_retired::native::reovim_channel_send_native(id,input,len as usize,true,&mut error) as i64;if !error.is_null(){(crate::value::typval_retired::reovim_value_message)(error);}
@@ -78,6 +79,7 @@ channel_builtin!(f_jobstop,reovim_f_jobstop,(args:*mut Value,ret:*mut Value)->()
 if (*args).kind!=NUMBER{invalid();return;}let channel=system::reovim_system_find_job(SYSTEM,(*args).data.number as u64,false);if channel.is_null(){return;}let mut error=ptr::null();if *channel.add(OFFSETS[2]).cast::<bool>(){funcs_retired::native::reovim_channel_close_native(*channel.add(OFFSETS[1]).cast::<u64>(),PARTS[4],&mut error);}funcs_retired::native::proc_stop(channel.add(OFFSETS[3]).cast());(*ret).data.number=1;if !error.is_null(){(crate::value::typval_retired::reovim_value_message)(error);}}
 });
 channel_builtin!(f_sockconnect,reovim_f_sockconnect,(args:*mut Value,ret:*mut Value)->(),{
+ // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
  unsafe{if (*args).kind!=STRING || (*args.add(1)).kind!=STRING{invalid();return;}
 if !matches!((*args.add(2)).kind,DICT|UNKNOWN){(crate::value::typval_retired::reovim_value_string_error)(c"E475: Invalid argument: %s".as_ptr().cast(),c"expected dictionary".as_ptr().cast());return;}
   let mut modebuf=[0u8;65];let mut addressbuf=[0u8;65];let mode=string(args,modebuf.as_mut_ptr());let address=string(args.add(1),addressbuf.as_mut_ptr());let tcp=match std::ffi::CStr::from_ptr(mode.cast()).to_bytes(){b"tcp"=>true,b"pipe"=>false,_=>{(crate::value::typval_retired::reovim_value_string_error)(c"E475: Invalid argument: %s".as_ptr().cast(),c"invalid mode".as_ptr().cast());return;}};
@@ -86,6 +88,7 @@ if !matches!((*args.add(2)).kind,DICT|UNKNOWN){(crate::value::typval_retired::re
  }
 });
 channel_builtin!(f_stdioopen,reovim_f_stdioopen,(args:*mut Value,ret:*mut Value)->(),{
+ // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
  unsafe{if (*args).kind!=DICT{invalid();return;}let mut reader=core::mem::MaybeUninit::<CallbackReader>::zeroed().assume_init();let opts=(*args).data.dict;let rpc=crate::value::reovim_tv_dict_get_number_def(opts,c"rpc".as_ptr().cast(),0)!=0;
   if !crate::value::reovim_tv_dict_get_callback(opts,c"on_stdin".as_ptr().cast(),8,ptr::addr_of_mut!(reader.callback)){return;}
 if !crate::value::reovim_tv_dict_get_callback(opts,c"on_print".as_ptr().cast(),8,PRINT_CALLBACK){return;}reader.buffered=crate::value::reovim_tv_dict_get_number_def(opts,c"stdin_buffered".as_ptr().cast(),0)!=0;if reader.buffered && reader.callback.kind==0{reader.dict=opts;}let mut error=ptr::null();let id=funcs_retired::native::reovim_channel_from_stdio_native(rpc,reader,&mut error);if id==0{(crate::value::typval_retired::reovim_value_string_error)(c"E905: Couldn't open stdio channel: %s".as_ptr().cast(),error);}(*ret).data.number=id as i64;(*ret).kind=NUMBER;

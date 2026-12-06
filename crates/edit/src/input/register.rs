@@ -147,6 +147,7 @@ pub(crate) mod host {
         indent: i32,
         _do_concat: bool,
     ) -> *mut u8 {
+        // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
         unsafe { crate::completion::boundary::reovim_getcmdline(first, count, indent) }
     }
     #[inline]
@@ -336,6 +337,7 @@ pub(crate) mod host {
         highlight: i32,
         history: bool,
     ) -> i32 {
+        // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
         unsafe { crate::message::reovim_msg_outtrans_len(text, length, highlight, history) }
     }
 }
@@ -941,6 +943,7 @@ pub(crate) unsafe fn op_global_reg_iter(
     output: *mut YankRegister,
     unnamed: *mut bool,
 ) -> *const c_void {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { reovim_op_global_reg_iter(iterator, name, output, unnamed) }
 }
 

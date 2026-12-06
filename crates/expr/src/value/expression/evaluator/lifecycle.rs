@@ -25,9 +25,11 @@ lifecycle!(eval_clear,reovim_lifecycle_clear,()->(),{
  }
 });
 lifecycle!(eval_to_string,reovim_lifecycle_string,(source:*mut u8,join:bool,simple:bool)->*mut u8,{
+ // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
  unsafe{reovim_eval_to_string_eap(source,join,ptr::null_mut(),simple)}
 });
 lifecycle!(eval_expr,reovim_lifecycle_expression,(source:*mut u8,command:*mut c_void)->*mut Value,{
+ // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
  unsafe{parser::reovim_eval_expr_ext(source,command,false)}
 });
 lifecycle!(set_argv_var,reovim_lifecycle_argv,(argv:*mut *mut u8,count:i32)->(),{
@@ -38,9 +40,11 @@ lifecycle!(set_argv_var,reovim_lifecycle_argv,(argv:*mut *mut u8,count:i32)->(),
  }
 });
 lifecycle!(get_callback_depth,reovim_lifecycle_callback_depth,()->i32,{
+ // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
  unsafe{*crate::value::expression::evaluator::eval_host::callback_depth()}
 });
 lifecycle!(is_luafunc,reovim_lifecycle_luafunc,(partial:*mut Partial)->bool,{
+ // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
  unsafe{partial==crate::value::expression::evaluator::eval_host::lua_partial()}
 });
 lifecycle!(tv_is_luafunc,reovim_lifecycle_lua_value,(tv:*mut Value)->bool,{

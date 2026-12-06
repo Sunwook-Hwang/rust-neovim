@@ -4854,6 +4854,7 @@ pub mod eval_host {
         a4: *mut Value,
         a5: *mut FuncExec,
     ) -> i32 {
+        // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
         unsafe { userfunc::reovim_user_call_func(a0, a1, a2, a3, a4, a5) }
     }
     pub(crate) unsafe fn regex_compile(a0: *const u8, a1: i32) -> *mut c_void {
@@ -5012,6 +5013,7 @@ pub mod eval_host {
         a2: *mut c_void,
         a3: bool,
     ) -> i32 {
+        // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
         unsafe { crate::value::window::reovim_switch_win(a0.cast(), a1, a2, a3) }
     }
     pub(crate) unsafe fn restore_window(a0: *mut WindowSwitch, a1: bool) {

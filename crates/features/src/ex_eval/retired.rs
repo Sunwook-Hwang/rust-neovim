@@ -670,6 +670,7 @@ pub unsafe extern "C-unwind" fn c_cause_errthrow(
     severe: bool,
     ignore: *mut bool,
 ) -> bool {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { reovim_cause_errthrow(mesg, multiline, concat, severe, ignore) }
 }
 
@@ -707,6 +708,7 @@ pub unsafe extern "C-unwind" fn c_get_exception_string(
     cmdname: *mut u8,
     should_free: *mut bool,
 ) -> *mut u8 {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { reovim_get_exception_string(value, kind, cmdname, should_free) }
 }
 
@@ -900,6 +902,7 @@ pub unsafe extern "C-unwind" fn c_cleanup_conditionals(
     searched_cond: i32,
     inclusive: i32,
 ) -> i32 {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { reovim_cleanup_conditionals(cstack, searched_cond, inclusive) }
 }
 
@@ -913,6 +916,7 @@ pub unsafe extern "C-unwind" fn c_rewind_conditionals(
     cond_type: i32,
     cond_level: *mut i32,
 ) {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { reovim_rewind_conditionals(cstack, idx, cond_type, cond_level) }
 }
 

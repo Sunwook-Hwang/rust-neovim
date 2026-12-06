@@ -43,6 +43,7 @@ unsafe fn current_indent() -> i32 {
     unsafe { indentation(memline::reovim_ml_get((*cursor()).line)) }
 }
 unsafe fn lead(text: *mut u8, flags: *mut *mut u8, backward: bool) -> i32 {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { leader::reovim_change_leader_length(text, flags, backward, true) }
 }
 unsafe fn smart(w: &mut Work, dir: i32, flags: i32, second: i32, do_si: bool) {

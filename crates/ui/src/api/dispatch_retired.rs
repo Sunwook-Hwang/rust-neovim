@@ -146,5 +146,6 @@ pub unsafe extern "C" fn msgpack_rpc_get_handler_for(
     name_len: usize,
     error: *mut ApiError,
 ) -> Handler {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { reovim_api_msgpack_rpc_get_handler_for(name, name_len, error) }
 }

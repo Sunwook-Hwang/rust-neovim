@@ -79,6 +79,7 @@ unsafe fn virtual_columns(
     a3: *mut i32,
     a4: *mut i32,
 ) {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { crate::cursor::plines::reovim_getvvcol(a0, a1, a2, a3, a4) }
 }
 #[inline]

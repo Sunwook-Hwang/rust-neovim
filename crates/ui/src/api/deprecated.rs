@@ -76,6 +76,7 @@ unsafe fn command_output(id: u64, src: String, e: *mut Error) -> String {
     unsafe { exec(id, src, true, e) }
 }
 unsafe fn lua(code: String, args: Array, a: *mut Arena, e: *mut Error) -> Object {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { executor::reovim_lua_exec(code, ptr::null(), args, 0, a, e) }
 }
 unsafe fn number(id: i32, e: *mut Error) -> i64 {

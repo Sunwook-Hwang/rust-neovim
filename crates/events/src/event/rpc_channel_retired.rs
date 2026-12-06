@@ -319,6 +319,7 @@ pub unsafe extern "C" fn serialize_response(
     err: *mut Error,
     arg: *mut Object,
 ) {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { reovim_rpc_channel_serialize_response(channel, handler, kind, response_id, err, arg) }
 }
 

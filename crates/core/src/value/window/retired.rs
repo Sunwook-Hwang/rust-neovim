@@ -319,6 +319,7 @@ pub unsafe extern "C" fn win_close_othertab(
     tab: *mut c_void,
     force: bool,
 ) -> bool {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { super::frame::reovim_win_close_othertab(window, free_buffer, tab, force) }
 }
 pub unsafe extern "C" fn win_comp_pos() -> i32 {
@@ -363,6 +364,7 @@ pub unsafe extern "C" fn win_new_tabpage(
     enter: bool,
     first: *mut *mut c_void,
 ) -> *mut c_void {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { super::frame::reovim_win_new_tabpage(after, filename, enter, first) }
 }
 pub unsafe extern "C" fn win_remove(wp: *mut c_void, tp: *mut c_void) {
@@ -397,6 +399,7 @@ pub unsafe extern "C" fn win_split_ins(
     direction: i32,
     flatten: *mut c_void,
 ) -> *mut c_void {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { super::frame::reovim_win_split_ins(size, flags, new, direction, flatten) }
 }
 pub unsafe extern "C" fn win_splitmove(window: *mut c_void, size: i32, flags: i32) -> i32 {
@@ -423,5 +426,6 @@ pub unsafe extern "C" fn winframe_remove(
     tab: *mut c_void,
     unflattened: *mut *mut c_void,
 ) -> *mut c_void {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { super::frame::reovim_winframe_remove(win, direction, tab, unflattened) }
 }

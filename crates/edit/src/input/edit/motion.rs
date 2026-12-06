@@ -12,6 +12,7 @@ pub(crate) const ALL_FOLDS: u32 = 1;
 pub(crate) const WINDOW_BUFFER: usize = 8;
 #[inline]
 pub(crate) unsafe fn fold(window: *mut c_void, line: i32, first: *mut i32, last: *mut i32) -> bool {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { crate::fold::reovim_fold_has(window, line, first, last) }
 }
 #[inline]
@@ -23,6 +24,7 @@ pub(crate) unsafe fn fold_window(
     cache: bool,
     info: *mut c_void,
 ) -> bool {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { crate::fold::reovim_fold_has_window(window, line, first, last, cache, info.cast()) }
 }
 #[inline]

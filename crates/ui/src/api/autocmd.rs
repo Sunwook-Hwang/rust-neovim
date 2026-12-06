@@ -116,6 +116,7 @@ unsafe fn invalid(e: *mut Error, key: &CStr, text: *const u8, n: i64) {
     unsafe { helpers::invalid(e, key.as_ptr().cast(), text, n, true) }
 }
 unsafe fn conflict(e: *mut Error, a: &CStr, b: &CStr) {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { helpers::reovim_api_api_err_conflict(e, a.as_ptr().cast(), b.as_ptr().cast()) }
 }
 unsafe fn required(e: *mut Error, key: &CStr) {

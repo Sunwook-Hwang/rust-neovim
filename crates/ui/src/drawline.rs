@@ -138,6 +138,7 @@ unsafe fn attribute_entry(id: i32) -> crate::highlight::HlAttrs {
     unsafe { crate::highlight::core::abi::reovim_hlcore_syn_attr2entry(id) }
 }
 unsafe fn blend(base: i32, priority: i32, through: *mut bool) -> i32 {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { crate::highlight::core::abi::reovim_hlcore_hl_blend_attrs(base, priority, through) }
 }
 unsafe fn global_attribute(kind: i32) -> i32 {

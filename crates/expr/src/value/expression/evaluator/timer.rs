@@ -45,6 +45,7 @@ timer!(add_timer_info,reovim_timer_info,(ret:*mut Value,t:*mut u8)->(),{
  }
 });
 timer!(add_timer_info_all,reovim_timer_info_all,(ret:*mut Value)->(),{
+ // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
  unsafe{let map = timer_map(); crate::value::reovim_tv_list_alloc_ret(ret,(*map).set.hash.keys as isize);let mut i=0;while i<(*map).set.hash.keys{let t=*(*map).values.cast::<*mut u8>().add(i as usize);if !*field::<bool>(t,STOPPED) || *field::<i32>(t,REFS)>1{add_timer_info(ret,t);}i+=1;}}
 });
 timer!(timer_decref,reovim_timer_decref,(t:*mut u8)->(),{
@@ -54,6 +55,7 @@ timer!(timer_stop,reovim_timer_stop,(t:*mut u8)->(),{
  unsafe{if *field::<bool>(t,STOPPED){return;}*field::<bool>(t,STOPPED)=true;let w=field::<c_void>(t,WATCHER);crate::event::watchers::entry_time_watcher_stop(w);crate::event::watchers::entry_time_watcher_close(w,Some(super::retired::timer_close_cb));}
 });
 timer!(timer_close_cb,reovim_timer_closed,(watcher:*mut c_void,data:*mut c_void)->(),{
+ // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
  unsafe{let _=watcher;let t=data.cast::<u8>();let w=field::<u8>(t,WATCHER);crate::event::multiqueue::entry_multiqueue_free((*w.add(WATCHER_OFFSETS[0]).cast::<*mut c_void>()).cast());crate::value::expression::reovim_callback_free(field(t,CALLBACK));let mut key=*field::<i32>(t,ID) as u64;let mut removed=core::mem::MaybeUninit::<*mut u8>::uninit();crate::maps::reovim_map_del(timer_map(),ptr::addr_of_mut!(key).cast(),8,1,core::mem::size_of::<*mut u8>(),removed.as_mut_ptr().cast(),ptr::null_mut());timer_decref(t);}
 });
 timer!(timer_start,reovim_timer_start,(timeout:i64,repeat:i32,callback:*const Callback)->u64,{
@@ -112,6 +114,7 @@ timer!(f_timer_start,reovim_f_timer_start,(args:*mut Value,ret:*mut Value)->(),{
  }
 });
 timer!(f_timer_stop,reovim_f_timer_stop,(args:*mut Value,ret:*mut Value)->(),{
+ // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
  unsafe{let _=ret;if crate::value::expression::reovim_tv_check_for_number_arg(args,0)==0{return;}let t=find_timer_by_nr(crate::value::reovim_tv_get_number_chk(args,ptr::null_mut()));if !t.is_null(){timer_stop(t);}}
 });
 timer!(f_timer_stopall,reovim_f_timer_stopall,(args:*mut Value,ret:*mut Value)->(),{

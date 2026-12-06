@@ -47,5 +47,6 @@ pub unsafe extern "C" fn prompt_for_input(
     one_key: bool,
     mouse_used: *mut bool,
 ) -> i32 {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { reovim_prompt_for_input(prompt, hl_id, one_key, mouse_used) }
 }

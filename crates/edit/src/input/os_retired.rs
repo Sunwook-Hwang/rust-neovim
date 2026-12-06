@@ -92,6 +92,7 @@ unsafe extern "C" fn input_read_cb(
     data: *mut c_void,
     at_eof: bool,
 ) -> usize {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { reovim_input_read_cb(stream, buf, c, data, at_eof) }
 }
 

@@ -147,6 +147,7 @@ unsafe fn do_dialog(
     field: *const u8,
     ex_command: i32,
 ) -> i32 {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { message::reovim_do_dialog(kind, title, text, buttons, default, field, ex_command) }
 }
 unsafe fn shorten_dir(text: *mut u8) {

@@ -92,11 +92,17 @@ cursor!(set_position,reovim_set_position,(args:*mut Value,ret:*mut Value,charpos
   else{(crate::value::typval_retired::reovim_value_message)(c"E474: Invalid argument".as_ptr().cast());}
  }
 });
+// SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
 cursor!(f_getcharpos,reovim_f_getcharpos,(args:*mut Value,ret:*mut Value)->(),{unsafe{getpos_both(args,ret,false,true)}});
+// SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
 cursor!(f_getcurpos,reovim_f_getcurpos,(args:*mut Value,ret:*mut Value)->(),{unsafe{getpos_both(args,ret,true,false)}});
+// SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
 cursor!(f_getcursorcharpos,reovim_f_getcursorcharpos,(args:*mut Value,ret:*mut Value)->(),{unsafe{getpos_both(args,ret,true,true)}});
+// SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
 cursor!(f_getpos,reovim_f_getpos,(args:*mut Value,ret:*mut Value)->(),{unsafe{getpos_both(args,ret,false,false)}});
+// SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
 cursor!(f_setcharpos,reovim_f_setcharpos,(args:*mut Value,ret:*mut Value)->(),{unsafe{set_position(args,ret,true)}});
+// SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
 cursor!(f_setpos,reovim_f_setpos,(args:*mut Value,ret:*mut Value)->(),{unsafe{set_position(args,ret,false)}});
 
 cursor!(set_cursorpos,reovim_set_cursorpos,(args:*mut Value,ret:*mut Value,charcol:bool)->(),{
@@ -113,7 +119,9 @@ if column!=i32::MAX{column-=1;if column<0{column=0;}}
   (*field::<Position>(*current(),0)).column=column;(*field::<Position>(*current(),0)).added=added;check_cursor((*current()).cast());funcs_retired::native::mb_adjust_cursor();*field::<bool>(*current(),2)=set_wanted;(*ret).data.number=0;
  }
 });
+// SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
 cursor!(f_cursor,reovim_f_cursor,(args:*mut Value,ret:*mut Value)->(),{unsafe{set_cursorpos(args,ret,false)}});
+// SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
 cursor!(f_setcursorcharpos,reovim_f_setcursorcharpos,(args:*mut Value,ret:*mut Value)->(),{unsafe{set_cursorpos(args,ret,true)}});
 
 cursor!(get_col,reovim_get_col,(args:*mut Value,ret:*mut Value,charcol:bool)->(),{
@@ -127,6 +135,7 @@ cursor!(get_col,reovim_get_col,(args:*mut Value,ret:*mut Value,charcol:bool)->()
  }
 });
 cursor!(get_optional_window,reovim_get_optional_window,(args:*mut Value,index:i32)->*mut u8,{
+ // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
  unsafe{let arg=args.offset(index as isize);if (*arg).kind==UNKNOWN{return *current();}let window=funcs_retired::native::find_win_by_nr_or_id(arg);if window.is_null(){(crate::value::typval_retired::reovim_value_message)(c"E957: Invalid window number".as_ptr().cast());return ptr::null_mut();}window}
 });
 
@@ -137,12 +146,16 @@ cursor!(f_line,reovim_f_line,(args:*mut Value,ret:*mut Value)->(),{
  }
 });
 cursor!(f_line2byte,reovim_f_line2byte,(args:*mut Value,ret:*mut Value)->(),{
+ // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
  unsafe{let line=crate::value::expression::reovim_tv_get_lnum(args);let buffer=(*current_buffer()).cast::<u8>();(*ret).data.number=if line<1 || line>*buffer.add(position::OFFSETS[4]).cast::<i32>()+1{-1}else{i64::from(funcs_retired::native::ml_find_line_or_offset(buffer.cast(),line,ptr::null_mut(),false))};if (*ret).data.number>=0{(*ret).data.number+=1;}}
 });
 cursor!(f_byte2line,reovim_f_byte2line,(args:*mut Value,ret:*mut Value)->(),{
+ // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
  unsafe{let mut offset=(crate::value::reovim_tv_get_number_chk(args,ptr::null_mut()) as i32).wrapping_sub(1);(*ret).data.number=if offset<0{-1}else{i64::from(funcs_retired::native::ml_find_line_or_offset(*current_buffer(),0,&mut offset,false))};}
 });
+// SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
 cursor!(f_charcol,reovim_f_charcol,(args:*mut Value,ret:*mut Value)->(),{unsafe{get_col(args,ret,true)}});
+// SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
 cursor!(f_col,reovim_f_col,(args:*mut Value,ret:*mut Value)->(),{unsafe{get_col(args,ret,false)}});
 
 unsafe fn blank_line(line: i32) -> bool {
@@ -156,16 +169,20 @@ unsafe fn blank_line(line: i32) -> bool {
     }
 }
 cursor!(f_nextnonblank,reovim_f_nextnonblank,(args:*mut Value,ret:*mut Value)->(),{
+ // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
  unsafe{let mut line=crate::value::expression::reovim_tv_get_lnum(args);loop{let count=*(*current_buffer()).cast::<u8>().add(position::OFFSETS[4]).cast::<i32>();if line<0 || line>count{line=0;break;}
 if !blank_line(line){break;}line+=1;}(*ret).data.number=i64::from(line);}
 });
 cursor!(f_prevnonblank,reovim_f_prevnonblank,(args:*mut Value,ret:*mut Value)->(),{
+ // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
  unsafe{let mut line=crate::value::expression::reovim_tv_get_lnum(args);if line<1 || line>*(*current_buffer()).cast::<u8>().add(position::OFFSETS[4]).cast::<i32>(){line=0;}else{while line>=1 && blank_line(line){line-=1;}}(*ret).data.number=i64::from(line);}
 });
 cursor!(f_gettagstack,reovim_f_gettagstack,(args:*mut Value,ret:*mut Value)->(),{
+ // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
  unsafe{let mut window=*current();crate::value::reovim_tv_dict_alloc_ret(ret);if (*args).kind!=UNKNOWN{window=funcs_retired::native::find_win_by_nr_or_id(args);if window.is_null(){return;}}funcs_retired::native::get_tagstack(window,(*ret).data.dict);}
 });
 cursor!(f_settagstack,reovim_f_settagstack,(args:*mut Value,ret:*mut Value)->(),{
+ // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
  unsafe{let mut action=b'r';(*ret).data.number= -1;let window=funcs_retired::native::find_win_by_nr_or_id(args);if window.is_null(){return;}
 if crate::value::expression::reovim_tv_check_for_dict_arg(args,1)==0{return;}let d=(*args.add(1)).data.dict;if d.is_null(){return;}
   if (*args.add(2)).kind!=UNKNOWN{if crate::value::expression::reovim_tv_check_for_string_arg(args,2)==0{return;}let mut buf=[0u8;65];let text=crate::value::reovim_tv_get_string_buf_chk(args.add(2),buf.as_mut_ptr());if text.is_null(){return;}
@@ -174,14 +191,17 @@ if matches!(*text,b'r'|b'a'|b't') && *text.add(1)==0{action= *text;}else{(crate:
  }
 });
 cursor!(f_tabpagebuflist,reovim_f_tabpagebuflist,(args:*mut Value,ret:*mut Value)->(),{
+ // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
  unsafe{let mut window=ptr::null_mut();if (*args).kind==UNKNOWN{window= *first_window();}else{let tab=find_tab(crate::value::reovim_tv_get_number_chk(args,ptr::null_mut()) as i32);if !tab.is_null(){window=if tab.cast::<c_void>()==*current_tab(){*first_window()}else{*tab.add(TAB_WIN_LIST_OFFSETS[0]).cast::<*mut u8>()};}}
   if !window.is_null(){crate::value::reovim_tv_list_alloc_ret(ret,-3);while !window.is_null(){let buffer=*window.add(position::OFFSETS[0]).cast::<*mut u8>();crate::value::reovim_tv_list_append_number((*ret).data.list,i64::from(*buffer.add(BUF_NUMBER).cast::<i32>()));window= *window.add(TAB_WIN_LIST_OFFSETS[1]).cast::<*mut u8>();}}
  }
 });
 cursor!(f_visualmode,reovim_f_visualmode,(args:*mut Value,ret:*mut Value)->(),{
+ // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
  unsafe{let mode=*(*current_buffer()).cast::<u8>().add(BUFFER_VISUAL_MODE_EVAL).cast::<i32>();let buf=[mode as u8,0];(*ret).kind=STRING;let size=garray::string_len(buf.as_ptr())+1;let text=crate::allocation::xmalloc(size).cast::<u8>();ptr::copy_nonoverlapping(buf.as_ptr(),text,size);(*ret).data.string=text;if crate::value::expression::reovim_non_zero_arg(args){*(*current_buffer()).cast::<u8>().add(BUFFER_VISUAL_MODE_EVAL).cast::<i32>()=0;}}
 });
 cursor!(f_shiftwidth,reovim_f_shiftwidth,(args:*mut Value,ret:*mut Value)->(),{
+ // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
  unsafe{(*ret).data.number=0;if (*args).kind!=UNKNOWN{let col=crate::value::reovim_tv_get_number_chk(args,ptr::null_mut()) as i32;if col<0{return;}(*ret).data.number=i64::from(funcs_retired::native::get_sw_value_col(*current_buffer(),col,false));return;}(*ret).data.number=i64::from(funcs_retired::native::get_sw_value(*current_buffer()));}
 });
 

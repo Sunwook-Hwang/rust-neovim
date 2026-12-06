@@ -198,6 +198,7 @@ pub unsafe fn nlua_call_ref(
     error: *mut ApiError,
 ) -> ApiObject {
     // SAFETY: `reovim_lua_runtime_host` is a static marker valid for the program lifetime.
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { reovim_lua_call_ref(ref_, name, args, mode, arena, error) }
 }
 

@@ -32,6 +32,7 @@ register!(getreg_get_regname,reovim_getreg_get_regname,(args:*mut Value)->i32,{
  unsafe{let mut buf=[0u8;65];let name=if (*args).kind!=UNKNOWN{let p=crate::value::reovim_tv_get_string_buf_chk(args,buf.as_mut_ptr());if p.is_null(){return 0;}p}else{let p=crate::value::reovim_tv_get_string_buf_chk(ptr::addr_of_mut!((*crate::value::expression::evaluator::eval_host::variable_slot(VIM_REGISTER)).value),buf.as_mut_ptr());if p.is_null(){crate::value::host::empty()}else{p}};if *name==0{i32::from(b'"')}else{i32::from(*name)}}
 });
 register!(f_getreg,reovim_f_getreg,(args:*mut Value,ret:*mut Value)->(),{
+ // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
  unsafe{let mut expression=0;let mut as_list=false;let name=getreg_get_regname(args);if name==0{return;}
   if (*args).kind!=UNKNOWN && (*args.add(1)).kind!=UNKNOWN{let mut error=false;expression=crate::value::reovim_tv_get_number_chk(args.add(1),&mut error) as i32;if !error && (*args.add(2)).kind!=UNKNOWN{as_list=crate::value::reovim_tv_get_number_chk(args.add(2),&mut error)!=0;}
 if error{return;}}
@@ -42,9 +43,11 @@ register!(f_getregtype,reovim_f_getregtype,(args:*mut Value,ret:*mut Value)->(),
  unsafe{(*ret).kind=STRING;(*ret).data.string=ptr::null_mut();let name=getreg_get_regname(args);if name==0{return;}let mut width=0;let mut buf=[0u8;67];let kind=funcs_retired::native::get_reg_type(name,&mut width);funcs_retired::native::format_reg_type(kind,width,buf.as_mut_ptr(),67);(*ret).data.string=duplicate(buf.as_ptr());}
 });
 register!(get_yank_type,reovim_get_yank_type,(cursor:*mut *mut u8,kind:*mut i32,width:*mut i32)->i32,{
+ // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
  unsafe{let mut p=*cursor;match *p{b'v'|b'c'=>*kind=MOTIONS[0],b'V'|b'l'=>*kind=MOTIONS[1],b'b'|22=>{*kind=MOTIONS[2];if (*p.add(1)).is_ascii_digit(){p=p.add(1);*width=text::reovim_getdigits_int(&mut p,false,0)-1;p=p.sub(1);}},_=>return 0};*cursor=p;1}
 });
 register!(f_getreginfo,reovim_f_getreginfo,(args:*mut Value,ret:*mut Value)->(),{
+ // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
  unsafe{let mut name=getreg_get_regname(args);if name==0{return;}
 if name==i32::from(b'@'){name=i32::from(b'"');}crate::value::reovim_tv_dict_alloc_ret(ret);let dict=(*ret).data.dict;let list=funcs_retired::native::get_reg_contents(name,FLAGS[0]|FLAGS[1]).cast::<List>();if list.is_null(){return;}crate::value::reovim_tv_dict_add_list(dict,c"regcontents".as_ptr().cast(),11,list);
   let mut buf=[0u8;67];let mut width=0;let kind=funcs_retired::native::get_reg_type(name,&mut width);if kind==MOTIONS[1]{buf[0]=b'V';}else if kind==MOTIONS[0]{buf[0]=b'v';}else if kind==MOTIONS[2]{buf[0]=22;let number=width.wrapping_add(1);let mut digits=[0u8;11];let mut end=digits.len();let mut magnitude=number.unsigned_abs();loop{end-=1;digits[end]=b'0'+(magnitude%10) as u8;magnitude/=10;if magnitude==0{break;}}if number<0{end-=1;digits[end]=b'-';}buf[1..1+digits.len()-end].copy_from_slice(&digits[end..]);}else if kind==MOTIONS[3]{std::process::abort();}

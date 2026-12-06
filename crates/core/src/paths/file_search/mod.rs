@@ -125,6 +125,7 @@ unsafe extern "C" fn fs_column() -> i32 {
 }
 
 unsafe extern "C" fn fs_expr() -> *mut u8 {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { *crate::options::option_variable(K_OPT_INCLUDEEXPR, OPT_LOCAL).cast::<*mut u8>() }
 }
 
@@ -186,6 +187,7 @@ unsafe extern "C" fn fs_local_path() -> *mut u8 {
 }
 
 unsafe extern "C" fn fs_suffixes() -> *mut u8 {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { *crate::options::option_variable(K_OPT_SUFFIXESADD, OPT_LOCAL).cast::<*mut u8>() }
 }
 

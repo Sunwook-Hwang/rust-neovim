@@ -283,6 +283,7 @@ unsafe fn check_type(state: *mut State, error: *mut ApiError, kind: i32) -> Tabl
     }
 }
 convert!(reovim_lua_check_type,(state,error:*mut ApiError,kind:i32)->TableProps,{
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { check_type(state, error, kind) }
 });
 convert!(reovim_lua_pop_string,(state,arena:*mut Arena,error:*mut ApiError)->ApiString,{
@@ -544,12 +545,15 @@ unsafe fn push_script_ref_closure(state: *mut State, engine: crate::script::Scri
 }
 
 convert!(reovim_lua_push_array,(state,array:ApiArray,flags:i32)->(),{
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { push_array(state, array, flags) }
 });
 convert!(reovim_lua_push_dict,(state,dict:ApiDict,flags:i32)->(),{
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { push_dict(state, dict, flags) }
 });
 convert!(reovim_lua_push_object,(state,object:*mut ApiObject,flags:i32)->(),{
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { push_object(state, object, flags) }
 });
 fn nil_object() -> ApiObject {
@@ -808,6 +812,7 @@ unsafe fn pop_object(
     }
 }
 convert!(reovim_lua_pop_object,(state,reference:bool,arena:*mut Arena,error:*mut ApiError)->ApiObject,{
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { pop_object(state, reference, arena, error) }
 });
 unsafe fn pop_array_unchecked(
@@ -844,6 +849,7 @@ unsafe fn pop_array_unchecked(
     }
 }
 convert!(reovim_lua_pop_array_unchecked,(state,props:TableProps,arena:*mut Arena,error:*mut ApiError)->ApiArray,{
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { pop_array_unchecked(state, props, arena, error) }
 });
 convert!(reovim_lua_pop_array,(state,arena:*mut Arena,error:*mut ApiError)->ApiArray,{
@@ -920,6 +926,7 @@ unsafe fn pop_dict_unchecked(
     }
 }
 convert!(reovim_lua_pop_dict_unchecked,(state,props:TableProps,reference:bool,arena:*mut Arena,error:*mut ApiError)->ApiDict,{
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { pop_dict_unchecked(state, props, reference, arena, error) }
 });
 convert!(reovim_lua_pop_dict,(state,reference:bool,arena:*mut Arena,error:*mut ApiError)->ApiDict,{
@@ -1228,6 +1235,7 @@ unsafe fn pop_value(state: *mut State, output: *mut Value) -> bool {
     }
 }
 convert!(reovim_lua_pop_value,(state,output:*mut Value)->bool,{
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { pop_value(state, output) }
 });
 

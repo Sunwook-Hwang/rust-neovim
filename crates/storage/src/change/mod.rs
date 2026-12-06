@@ -683,10 +683,12 @@ pub mod open;
 mod retired;
 
 pub unsafe fn appended_lines_buf(b: *mut c_void, line: i32, count: i32) {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { reovim_change_appended(b, line, count) }
 }
 
 pub unsafe fn deleted_lines_buf(b: *mut c_void, line: i32, count: i32) {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { reovim_change_deleted(b, line, count) }
 }
 

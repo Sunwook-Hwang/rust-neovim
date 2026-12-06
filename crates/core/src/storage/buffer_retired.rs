@@ -119,6 +119,7 @@ pub(super) fn free_count_ptr() -> *const i32 {
 // Entry points on `reovim_storage_buffer_host`.
 
 pub extern "C" fn get_highest_fnum() -> i32 {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { reovim_buffer_highest_number() }
 }
 /// # Safety
@@ -242,6 +243,7 @@ pub unsafe extern "C" fn close_buffer(
     abort_if_last: bool,
     ignore_abort: bool,
 ) -> bool {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { frame::reovim_close_buffer(window, buffer, action, abort_if_last, ignore_abort) }
 }
 /// # Safety

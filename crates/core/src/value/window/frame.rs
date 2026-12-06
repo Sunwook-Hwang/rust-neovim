@@ -6721,6 +6721,7 @@ pub mod direct {
         col: i32,
         copy_options: bool,
     ) {
+        // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
         unsafe { reovim_buflist_setfpos(buffer, window, line, col, copy_options) }
     }
 
@@ -6761,6 +6762,7 @@ pub mod direct {
     }
 
     pub unsafe fn set_curbuf(buffer: *mut c_void, action: i32, update_jumplist: bool) {
+        // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
         unsafe { reovim_set_curbuf(buffer, action, update_jumplist) }
     }
 

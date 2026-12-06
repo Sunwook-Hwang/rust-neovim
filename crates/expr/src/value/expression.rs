@@ -1715,16 +1715,22 @@ expression!(f_reduce, reovim_f_reduce, (e, args: *mut Value, ret: *mut Value) ->
     }
 });
 
+// SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
 expression!(f_extend, reovim_f_extend, (e, args: *mut Value, ret: *mut Value) -> (), {unsafe {extend(e,args,ret,c"extend() argument".as_ptr().cast_mut().cast(),false);}});
 
+// SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
 expression!(f_extendnew, reovim_f_extendnew, (e, args: *mut Value, ret: *mut Value) -> (), {unsafe {extend(e,args,ret,c"extendnew() argument".as_ptr().cast_mut().cast(),true);}});
 
+// SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
 expression!(f_filter, reovim_f_filter, (e, args: *mut Value, ret: *mut Value) -> (), {unsafe {filter_map(e,args,ret,0);}});
 
+// SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
 expression!(f_map, reovim_f_map, (e, args: *mut Value, ret: *mut Value) -> (), {unsafe {filter_map(e,args,ret,1);}});
 
+// SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
 expression!(f_mapnew, reovim_f_mapnew, (e, args: *mut Value, ret: *mut Value) -> (), {unsafe {filter_map(e,args,ret,2);}});
 
+// SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
 expression!(f_foreach, reovim_f_foreach, (e, args: *mut Value, ret: *mut Value) -> (), {unsafe {filter_map(e,args,ret,3);}});
 
 pub use crate::value::abi_types::EvalFuncData;

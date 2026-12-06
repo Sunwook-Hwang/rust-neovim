@@ -64,6 +64,7 @@ global_ptr!(iobuff_ptr, IObuff, u8);
 
 #[inline]
 unsafe fn give_warning(text: *const c_char, highlight: bool, history: bool) {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { reovim_give_warning(text.cast(), highlight, history) }
 }
 #[inline]
@@ -708,6 +709,7 @@ pub unsafe extern "C-unwind" fn entry_spell_move_to(
     curline: bool,
     attrp: *mut i32,
 ) -> usize {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { navigation::reovim_spell_navigation_move(wp, dir, behaviour, curline, attrp) }
 }
 
@@ -851,6 +853,7 @@ pub unsafe extern "C" fn entry_spell_casefold(
 /// # Safety
 /// Matches C `check_need_cap` ABI contract.
 pub unsafe extern "C-unwind" fn entry_check_need_cap(wp: *mut c_void, lnum: i32, col: i32) -> bool {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { navigation::reovim_spell_navigation_cap(wp, lnum, col) }
 }
 
@@ -949,6 +952,7 @@ pub unsafe extern "C-unwind" fn entry_expand_spelling(
     pat: *mut u8,
     matchp: *mut *mut *mut u8,
 ) -> i32 {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { navigation::reovim_spell_navigation_expand(lnum, pat, matchp) }
 }
 

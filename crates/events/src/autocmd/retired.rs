@@ -692,6 +692,7 @@ pub unsafe extern "C-unwind" fn apply_autocmds_group(
     eap: *mut c_void,
     data: *mut ApiObject,
 ) -> bool {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { engine::reovim_autocmd_engine(event, fname, fname_io, force, group, buf, eap, data) }
 }
 

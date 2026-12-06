@@ -1254,6 +1254,7 @@ pub unsafe extern "C" fn convert_setup_ext(
     to: *mut u8,
     to_unicode_is_utf8: bool,
 ) -> i32 {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { reovim_convert_setup_ext(vcp, from, from_unicode_is_utf8, to, to_unicode_is_utf8) }
 }
 
@@ -1262,6 +1263,7 @@ pub unsafe extern "C" fn string_convert(
     ptr: *mut u8,
     lenp: *mut usize,
 ) -> *mut u8 {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { reovim_string_convert_ext(vcp, ptr, lenp, ptr::null_mut()) }
 }
 

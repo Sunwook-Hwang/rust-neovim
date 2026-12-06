@@ -111,5 +111,6 @@ pub unsafe fn decode_string(
     force_blob: bool,
     allocated: bool,
 ) -> Value {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { reovim_decode_string(text, length, force_blob, allocated) }
 }

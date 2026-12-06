@@ -290,6 +290,7 @@ pub(super) unsafe extern "C-unwind" fn typval_exec_lua_callable(
     argv: *mut Value,
     rettv: *mut Value,
 ) -> i32 {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { crate::upcalls::reovim_lua_typval_callable(lua_ref, argc, argv, rettv) }
 }
 
@@ -300,6 +301,7 @@ pub(super) unsafe extern "C-unwind" fn nlua_typval_call(
     argcount: i32,
     ret_tv: *mut Value,
 ) {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { crate::upcalls::reovim_lua_typval_call(str_arg, len, args, argcount, ret_tv) }
 }
 

@@ -128,6 +128,7 @@ lvalue!(get_lval,reovim_lvalue_get,(name:*mut u8,result:*mut Value,lp:*mut LValu
     }
 });
 lvalue!(clear_lval,reovim_lvalue_clear,(lp:*mut LValue)->(),{
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe{crate::allocation::xfree((*lp).expanded.cast());crate::allocation::xfree((*lp).key.cast());}
 });
 

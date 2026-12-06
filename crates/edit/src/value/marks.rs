@@ -2115,6 +2115,7 @@ pub mod direct {
         mode: i32,
         op: i32,
     ) {
+        // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
         unsafe { reovim_mark_adjust_buf(b, first, last, amount, after, adjust_folds, mode, op) }
     }
 
@@ -2154,10 +2155,12 @@ pub mod direct {
     }
 
     pub(crate) unsafe fn mark_set_global(name: i8, m: ExtendedMark, update: bool) -> bool {
+        // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
         unsafe { reovim_mark_set_global(name as c_char, m, update) }
     }
 
     pub(crate) unsafe fn mark_set_local(name: i8, b: *mut c_void, m: Mark, update: bool) -> bool {
+        // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
         unsafe { reovim_mark_set_local(name as c_char, b, m, update) }
     }
 

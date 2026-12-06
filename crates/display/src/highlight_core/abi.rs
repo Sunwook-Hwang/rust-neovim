@@ -38,6 +38,7 @@ pub unsafe extern "C" fn reovim_hlcore_dict2hlattrs(
     base: *mut HlAttrs,
     err: *mut ApiError,
 ) -> HlAttrs {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { dictionary::dict2hlattrs(dict, use_rgb, link_id, base, err) }
 }
 /// # Safety
@@ -49,6 +50,7 @@ pub unsafe extern "C" fn reovim_hlcore_hlattrs2dict(
     use_rgb: bool,
     short_keys: bool,
 ) {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { dictionary::hlattrs2dict(hl, hl_attrs, ae, use_rgb, short_keys) }
 }
 /// # Safety
@@ -184,6 +186,7 @@ pub unsafe extern "C" fn reovim_hlcore_ns_hl_def(
     link_id: i32,
     dict: *mut dictionary::KeyHighlight,
 ) {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { namespace::ns_hl_def(ns_id, hl_id, attrs, link_id, dict) }
 }
 /// # Safety

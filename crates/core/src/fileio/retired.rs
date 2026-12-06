@@ -659,6 +659,7 @@ pub unsafe extern "C-unwind" fn c_match_file_pat(
     tail: *mut u8,
     allow_dirs: i32,
 ) -> bool {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { patterns::matches(pattern, prog.cast(), fname, sfname, tail, allow_dirs) }
 }
 pub unsafe extern "C" fn c_modname(fname: *const u8, ext: *const u8, prepend_dot: bool) -> *mut u8 {
@@ -780,6 +781,7 @@ pub unsafe extern "C-unwind" fn c_set_file_options(set_options: bool, eap: *mut 
     unsafe { encoding::reovim_fileio_set_options(set_options, eap) }
 }
 pub unsafe extern "C-unwind" fn c_set_forced_fenc(eap: *mut Exarg) {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { encoding::reovim_fileio_set_encoding(eap, K_OPT_FILEENCODING) }
 }
 pub unsafe extern "C-unwind" fn c_set_rw_fname(fname: *const u8, sfname: *const u8) -> i32 {

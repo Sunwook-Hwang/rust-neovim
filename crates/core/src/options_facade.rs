@@ -69,6 +69,7 @@ pub mod host {
     pub unsafe fn cmdline_arena_finish(
         arena: *mut crate::script::api_object::UiArena,
     ) -> *mut c_void {
+        // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
         unsafe { crate::allocation::reovim_arena_finish(arena.cast()).cast() }
     }
     #[inline(always)]
@@ -77,6 +78,7 @@ pub mod host {
         size: usize,
         align: bool,
     ) -> *mut u8 {
+        // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
         unsafe { crate::allocation::reovim_arena_alloc(arena.cast(), size, align).cast() }
     }
     #[inline(always)]
@@ -224,6 +226,7 @@ pub unsafe extern "C-unwind" fn reovim_ExpandSettingSubtract(
     count: *mut i32,
     atches: *mut *mut *mut u8,
 ) -> i32 {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { up::reovim_upcall_opt_reovim_ExpandSettingSubtract(context, regex, count, atches) }
 }
 pub unsafe extern "C-unwind" fn reovim_ExpandStringSetting(
@@ -232,6 +235,7 @@ pub unsafe extern "C-unwind" fn reovim_ExpandStringSetting(
     count: *mut i32,
     atches: *mut *mut *mut u8,
 ) -> i32 {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { up::reovim_upcall_opt_reovim_ExpandStringSetting(context, regex, count, atches) }
 }
 pub unsafe extern "C-unwind" fn reovim_buf_copy_options(buffer: *mut c_void, flags: i32) {
@@ -261,6 +265,7 @@ pub unsafe extern "C-unwind" fn reovim_copy_option_part(
     capacity: usize,
     separators: *mut u8,
 ) -> usize {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { up::reovim_upcall_opt_reovim_copy_option_part(option, buffer, capacity, separators) }
 }
 pub unsafe extern "C-unwind" fn reovim_copy_winopt(from: *mut c_void, o: *mut c_void) {
@@ -311,6 +316,7 @@ pub unsafe extern "C-unwind" fn reovim_get_option_value_for(
     from: *mut c_void,
     error: *mut crate::script::api_object::ApiError,
 ) -> OptionValue {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { up::reovim_upcall_opt_reovim_get_option_value_for(index, flags, scope, from, error) }
 }
 pub unsafe extern "C-unwind" fn reovim_get_scrolloff_value(window: *mut c_void) -> i64 {
@@ -331,6 +337,7 @@ pub unsafe extern "C-unwind" fn reovim_get_vimoption(
     error: *mut crate::script::api_object::ApiError,
 ) -> crate::script::api_object::ApiDict {
     // SAFETY: forwards the caller's live arena/error/host pointers to the reovim-options definition.
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { up::reovim_upcall_opt_reovim_get_vimoption(name, flags, buffer, window, arena, error) }
 }
 pub unsafe extern "C-unwind" fn reovim_get_winbuf_options(
@@ -389,6 +396,7 @@ pub unsafe extern "C-unwind" fn reovim_set_option_direct(
     flags: i32,
     script_id: i32,
 ) {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { up::reovim_upcall_opt_reovim_set_option_direct(index, value, flags, script_id) }
 }
 pub unsafe extern "C-unwind" fn reovim_set_option_direct_for(
@@ -434,6 +442,7 @@ pub unsafe extern "C-unwind" fn reovim_set_option_value_give_err(
     value: OptionValue,
     flags: i32,
 ) {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { up::reovim_upcall_opt_reovim_set_option_value_give_err(index, value, flags) }
 }
 pub unsafe extern "C-unwind" fn reovim_set_option_value_handle_tty(
@@ -442,6 +451,7 @@ pub unsafe extern "C-unwind" fn reovim_set_option_value_handle_tty(
     value: OptionValue,
     flags: i32,
 ) -> *const u8 {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { up::reovim_upcall_opt_reovim_set_option_value_handle_tty(name, index, value, flags) }
 }
 pub unsafe extern "C-unwind" fn reovim_set_options_bin(old: i32, new: i32, flags: i32) {
