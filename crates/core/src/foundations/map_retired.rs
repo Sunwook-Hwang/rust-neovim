@@ -8,7 +8,7 @@
 use crate::{
     decoration::ApiString,
     highlight::core::{ColorItem, ColorKey, Entry as HlEntry},
-    maps::{self, Map, MapHash, Set},
+    maps::{self, Map, Set},
 };
 use core::{
     ffi::{c_char, c_void},
@@ -208,24 +208,3 @@ keys!(hl_entry_key "HlEntry" HlEntry, 4, u32_get = false;);
 keys!(color_key "ColorKey" ColorKey, 4, u32_get = false;
     v_color_item "ColorItem" ColorItem = INIT_COLOR_ITEM;
 );
-
-/// # Safety
-/// Retains Neovim's `mh_realloc` C entry point contract.
-#[allow(dead_code)]
-pub unsafe extern "C" fn entry_mh_realloc(hash: *mut MapHash, minimum: u32) {
-    unsafe { maps::reovim_mh_realloc(hash, minimum) }
-}
-
-/// # Safety
-/// Retains Neovim's `mh_clear` C entry point contract.
-#[allow(dead_code)]
-pub unsafe extern "C" fn entry_mh_clear(hash: *mut MapHash) {
-    unsafe { maps::reovim_mh_clear(hash) }
-}
-
-/// # Safety
-/// Retains Neovim's `pmap_del2` C entry point contract.
-#[allow(dead_code)]
-pub unsafe extern "C" fn entry_pmap_del2(map: *mut Map, key: *const c_char) {
-    unsafe { maps::reovim_pmap_del2(map, key.cast()) }
-}

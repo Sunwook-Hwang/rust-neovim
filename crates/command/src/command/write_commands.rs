@@ -48,8 +48,8 @@ unsafe fn write_error(kind: i32, name: *const u8) {
         }
     }
 }
-unsafe fn id(i: usize) -> i32 {
-    unsafe { *super::ex_cmds_retired::write_native::ids().add(i) }
+fn id(i: usize) -> i32 {
+    super::ex_cmds_retired::reovim_write_ids[i]
 }
 unsafe fn slot<T>(p: *mut c_void, i: usize) -> *mut T {
     unsafe {

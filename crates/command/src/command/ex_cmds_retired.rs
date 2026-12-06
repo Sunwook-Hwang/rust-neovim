@@ -336,11 +336,11 @@ static reovim_substitution_ids: [i32; 4] = [2, 1, 2, 4];
 static reovim_printing_offsets: [usize; 16] = [
     952, 1008, 10704, 10728, 504, 7704, 7728, 996, 988, 1096, 1136, 824, 1024, 500, 10108, 40,
 ];
-static reovim_printing_ids: [i32; 16] =
+pub(super) static reovim_printing_ids: [i32; 16] =
     [373, 229, 63, 2, 1, 2048, 5, 13, 102, -6, 49, 2, 1, 1, 4, 1];
 
 static reovim_write_offsets: [usize; 8] = [160, 168, 176, 140, 784, 768, 0, 136];
-static reovim_write_ids: [i32; 14] = [2, 387, 5, 4, 8, 256, 70, 1, 2, 0, -1, 6, 1, 8];
+pub(super) static reovim_write_ids: [i32; 14] = [2, 387, 5, 4, 8, 256, 70, 1, 2, 0, -1, 6, 1, 8];
 
 static reovim_write_controller_offsets: [usize; 10] =
     [10616, 160, 176, 140, 16, 168, 10172, 10416, 12480, 10176];

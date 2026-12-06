@@ -214,8 +214,8 @@ fn compute_z_range(
 fn is_sub_join_lines_candidate(pat: &[u8], sub: &[u8], cmd: &[u8]) -> bool {
     pat == b"\\n" && sub.is_empty() && (cmd.is_empty() || matches!(cmd, b"g" | b"l" | b"p" | b"#"))
 }
-unsafe fn id(i: usize) -> i32 {
-    unsafe { *super::ex_cmds_retired::printing_native::ids().add(i) }
+fn id(i: usize) -> i32 {
+    super::ex_cmds_retired::reovim_printing_ids[i]
 }
 unsafe fn field<T: Copy>(p: *mut c_void, i: usize) -> T {
     unsafe {

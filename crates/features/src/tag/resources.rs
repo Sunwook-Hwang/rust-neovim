@@ -42,12 +42,6 @@ pub(crate) unsafe fn reovim_tag_option_set(args: *mut OptionSet) -> *const u8 {
         }
     }
 }
-#[allow(dead_code)]
-pub(crate) unsafe fn reovim_tag_option_free() {
-    unsafe {
-        crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(super::retired::tfu_cb.get());
-    }
-}
 pub(crate) unsafe fn reovim_tag_option_reference(id: i32) -> bool {
     unsafe {
         crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_set_ref(

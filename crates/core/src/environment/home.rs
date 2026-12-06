@@ -124,20 +124,6 @@ pub(crate) unsafe extern "C" fn reovim_init_homedir() {
     }
 }
 
-#[allow(dead_code)]
-unsafe extern "C" fn reovim_os_homedir() -> *const u8 {
-    unsafe {
-        if (*reovim_env_homedir.get()).is_null() {
-            crate::message::emsg(
-                c"os_homedir failed: homedir not initialized"
-                    .as_ptr()
-                    .cast(),
-            );
-        }
-        *reovim_env_homedir.get()
-    }
-}
-
 pub unsafe extern "C" fn reovim_home_replace(
     help: bool,
     mut src: *const u8,
