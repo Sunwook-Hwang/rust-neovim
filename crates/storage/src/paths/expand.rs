@@ -184,7 +184,7 @@ pub unsafe extern "C-unwind" fn reovim_path_expand_eval(
             (*crate::upcalls::reovim_upcall_l2_path_emsg_off_ptr()) -= 1;
             if !evaluated.is_null() {
                 star = equals(p.add(used), b"*");
-                p = crate::upcalls::reovim_upcall_l4e_t_concat_str(evaluated, p.add(used));
+                p = reovim_base::text::concat_str_cstr(evaluated, p.add(used));
             }
         }
         let mut ok = if p.is_null() {

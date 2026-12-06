@@ -10,7 +10,7 @@ use crate::{
     options::strings::free_string_option,
     os_shell::utfc_ptr2len,
     paths::{full_name_save, path_tail},
-    value::expression::text::{reovim_getdigits_int, reovim_strrep},
+    value::expression::text::reovim_getdigits_int,
     value::{
         Callback, List, Value, reovim_tv_list_copy, reovim_tv_list_find, reovim_tv_list_find_str,
         reovim_tv_list_free,
@@ -378,7 +378,7 @@ pub unsafe extern "C-unwind" fn reovim_replace_makeprg(
                 local
             };
             arg = crate::text::reovim_text_skipwhite(arg);
-            let mut new = reovim_strrep(program, c"$*".as_ptr().cast(), arg);
+            let mut new = reovim_base::text::strrep_cstr(program, c"$*".as_ptr().cast(), arg);
             if new.is_null() {
                 let n = string_len(program);
                 let m = string_len(arg);

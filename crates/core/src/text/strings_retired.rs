@@ -131,9 +131,9 @@ pub unsafe extern "C" fn vim_strnsave_unquoted(string: *const u8, length: usize)
     unsafe { crate::text_unicode::reovim_text_unquote(string, length, alloc_u8) }
 }
 
-pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_concat_str as concat_str;
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_shellescape as vim_strsave_shellescape;
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_strcase_save as strcase_save;
+pub use reovim_base::text::concat_str_cstr as concat_str;
 
 /// # Safety
 /// `s` is a NUL-terminated string.
@@ -163,7 +163,7 @@ pub unsafe extern "C" fn striequal(a: *const u8, b: *const u8) -> bool {
     unsafe { super::reovim_striequal(a, b, striequal_compare) }
 }
 
-pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_strrep as strrep;
+pub use reovim_base::text::strrep_cstr as strrep;
 
 // --- Vimscript string builtins ---------------------------------------------------------
 

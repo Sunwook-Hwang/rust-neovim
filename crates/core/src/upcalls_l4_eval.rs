@@ -242,11 +242,9 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_t_getwhitecols_curline() -> isize;
     pub fn reovim_upcall_l4e_t_buf_init_chartab(a: V, b: B) -> N;
     pub fn reovim_upcall_l4e_t_parse_isopt(a: U, b: V, c: B) -> N;
-    pub fn reovim_upcall_l4e_t_concat_str(a: U, b: U) -> *mut u8;
     pub fn reovim_upcall_l4e_t_str_foldcase(a: U, b: N, c: *mut u8, d: N) -> *mut u8;
     pub fn reovim_upcall_l4e_t_shellescape(a: U, b: B, c: B) -> *mut u8;
     pub fn reovim_upcall_l4e_t_strcase_save(a: U, b: B) -> *mut u8;
-    pub fn reovim_upcall_l4e_t_strrep(a: U, b: U, c: U) -> *mut u8;
     pub fn reovim_upcall_l4e_t_tv_nr(a: *mut crate::value::Value, b: *mut N) -> i64;
     pub fn reovim_upcall_l4e_t_tv_str(a: *mut crate::value::Value, b: *mut N, c: *mut *mut u8)
     -> U;
@@ -601,7 +599,6 @@ mod link_test_stubs {
         reovim_upcall_l4e_t_buf_init_chartab(V, B) -> N;
         reovim_upcall_l4e_t_char2cells(N) -> N;
         reovim_upcall_l4e_t_chartab_init() -> B;
-        reovim_upcall_l4e_t_concat_str(U, U) -> *mut u8;
         reovim_upcall_l4e_t_fmt_overflow(U);
         reovim_upcall_l4e_t_getdigits_int(*mut *mut u8, B, N) -> N;
         reovim_upcall_l4e_t_parse_fmt_types(*mut *mut U, *mut N, U, *mut crate::value::Value) -> N;

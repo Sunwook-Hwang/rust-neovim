@@ -233,11 +233,9 @@ mod c6b {
     e!(reovim_upcall_l4e_t_getwhitecols_curline, () -> isize, etr::entry_getwhitecols_curline());
     e!(reovim_upcall_l4e_t_buf_init_chartab, (a: V, b: B) -> N, et::reovim_buf_init_chartab(a, b));
     e!(reovim_upcall_l4e_t_parse_isopt, (a: U, b: V, c: B) -> N, et::reovim_parse_isopt(a, b, c));
-    e!(reovim_upcall_l4e_t_concat_str, (a: U, b: U) -> *mut u8, et::reovim_concat_str(a, b));
     e!(reovim_upcall_l4e_t_str_foldcase, (a: U, b: N, c: *mut u8, d: N) -> *mut u8, et::reovim_str_foldcase(a, b, c, d));
     e!(reovim_upcall_l4e_t_shellescape, (a: U, b: B, c: B) -> *mut u8, et::reovim_vim_strsave_shellescape(a, b, c));
     e!(reovim_upcall_l4e_t_strcase_save, (a: U, b: B) -> *mut u8, et::reovim_strcase_save(a, b));
-    e!(reovim_upcall_l4e_t_strrep, (a: U, b: U, c: U) -> *mut u8, et::reovim_strrep(a, b, c));
     e!(reovim_upcall_l4e_t_tv_nr, (a: *mut crate::value::Value, b: *mut N) -> i64, et::reovim_tv_nr(a.cast(), b));
     e!(reovim_upcall_l4e_t_tv_str, (a: *mut crate::value::Value, b: *mut N, c: *mut *mut u8) -> U, et::reovim_tv_str(a.cast(), b, c));
     e!(reovim_upcall_l4e_t_tv_ptr, (a: *mut crate::value::Value, b: *mut N) -> CV, et::reovim_tv_ptr(a.cast(), b));

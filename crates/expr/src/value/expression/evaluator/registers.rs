@@ -99,7 +99,13 @@ register!(return_register,reovim_return_register,(name:i32,ret:*mut Value)->(),{
  unsafe{let buf=[name as u8,0];(*ret).kind=STRING;(*ret).data.string=duplicate(buf.as_ptr());}
 });
 register!(f_reg_executing,reovim_f_reg_executing,(args:*mut Value,ret:*mut Value)->(),{unsafe{let _=args;return_register(*EXECUTING,ret)}});
-register!(f_reg_recording,reovim_f_reg_recording,(args:*mut Value,ret:*mut Value)->(),{unsafe{let _=args;return_register(reovim_base::editor_globals::reg_recording(),ret)}});
+register!(f_reg_recording, reovim_f_reg_recording, (args: *mut Value, ret: *mut Value) -> (), {
+    // SAFETY: Caller supplies valid `ret` typval pointer for `return_register`.
+    unsafe {
+        let _ = args;
+        return_register(reovim_base::editor_globals::reg_recording(), ret)
+    }
+});
 register!(f_reg_recorded,reovim_f_reg_recorded,(args:*mut Value,ret:*mut Value)->(),{unsafe{let _=args;return_register(*RECORDED,ret)}});
 register!(f_setreg,reovim_f_setreg,(args:*mut Value,ret:*mut Value)->(),{
  unsafe{

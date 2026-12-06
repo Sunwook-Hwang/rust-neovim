@@ -470,8 +470,7 @@ pub(super) unsafe fn builtin_result(args: *mut Value, result: *mut Value) {
                     if chunk.is_null() {
                         break;
                     }
-                    let concatenated =
-                        crate::upcalls_l4_eval::reovim_upcall_l4e_t_concat_str(text, chunk);
+                    let concatenated = reovim_base::text::concat_str_cstr(text, chunk);
                     free(text);
                     text = concatenated;
                 }

@@ -84,16 +84,6 @@ macro_rules! text {
     };
 }
 
-text!(concat_str, (e, a: *const u8, b: *const u8) -> *mut u8, {
-    unsafe {
-        let n = garray::string_len(a);
-        let m = garray::string_len(b);
-        let out = crate::allocation::xmalloc(n + m + 1).cast::<u8>();
-        ptr::copy_nonoverlapping(a, out, n);
-        ptr::copy_nonoverlapping(b, out.add(n), m + 1);
-        out
-    }
-});
 /// Pure Safe Rust encoded byte length of a Vim/UTF-8 codepoint (`utf_char2len`).
 #[inline]
 pub fn utf8_char_byte_len(c: i32) -> usize {
@@ -247,59 +237,8 @@ text!(format_overflow_error, (e, start: *const u8) -> (), {
         retired::text_format_error(3, p.offset_from(start) as i32, start, ptr::null());
     }
 });
-/// Pure Safe Rust non-overlapping substring replacement (`strrep`): returns `None` when
-/// `needle` is empty or does not occur in `source`.
-pub fn strrep_bytes(source: &[u8], needle: &[u8], replacement: &[u8]) -> Option<Vec<u8>> {
-    if needle.is_empty() || needle.len() > source.len() {
-        return None;
-    }
-    let find_at = |slice: &[u8]| -> Option<usize> {
-        if needle.len() == 1 {
-            slice.iter().position(|&b| b == needle[0])
-        } else {
-            slice.windows(needle.len()).position(|w| w == needle)
-        }
-    };
-    let first = find_at(source)?;
-    if needle.len() == 1 && replacement.len() == 1 {
-        let mut out = source.to_vec();
-        let target = needle[0];
-        let repl = replacement[0];
-        for byte in &mut out[first..] {
-            if *byte == target {
-                *byte = repl;
-            }
-        }
-        return Some(out);
-    }
-    let mut out = Vec::with_capacity(source.len());
-    out.extend_from_slice(&source[..first]);
-    out.extend_from_slice(replacement);
-    let mut rest = &source[first + needle.len()..];
-    while let Some(pos) = find_at(rest) {
-        out.extend_from_slice(&rest[..pos]);
-        out.extend_from_slice(replacement);
-        rest = &rest[pos + needle.len()..];
-    }
-    out.extend_from_slice(rest);
-    Some(out)
-}
+pub use reovim_base::text::strrep_bytes;
 
-text!(strrep, (e, source: *const u8, needle: *const u8, replacement: *const u8) -> *mut u8, {
-    // SAFETY: Caller supplies valid NUL-terminated `source`, `needle`, and `replacement` strings.
-    unsafe {
-        let source_bytes = core::ffi::CStr::from_ptr(source.cast()).to_bytes();
-        let needle_bytes = core::ffi::CStr::from_ptr(needle.cast()).to_bytes();
-        let repl_bytes = core::ffi::CStr::from_ptr(replacement.cast()).to_bytes();
-        let Some(replaced) = strrep_bytes(source_bytes, needle_bytes, repl_bytes) else {
-            return ptr::null_mut();
-        };
-        let out = crate::allocation::xmalloc(replaced.len() + 1).cast::<u8>();
-        ptr::copy_nonoverlapping(replaced.as_ptr(), out, replaced.len());
-        *out.add(replaced.len()) = 0;
-        out
-    }
-});
 text!(byteidx_common, (e, args: *mut Value, ret: *mut Value, count_combining: bool) -> (), {
     unsafe {
         (*ret).data.number = -1;
@@ -1881,7 +1820,6 @@ macro_rules! text_export {
         }
     };
 }
-text_export!(concat_str, reovim_concat_str, (a: *const u8, b: *const u8) -> *mut u8);
 text_export!(strcase_save, reovim_strcase_save, (source: *const u8, upper: bool) -> *mut u8);
 text_export!(tv_nr, reovim_tv_nr, (args: *mut Value, index: *mut i32) -> i64);
 text_export!(tv_str, reovim_tv_str, (args: *mut Value, index: *mut i32, owned: *mut *mut u8) -> *const u8);
@@ -1890,7 +1828,6 @@ text_export!(tv_float, reovim_tv_float, (args: *const Value, index: *mut i32) ->
 text_export!(format_typename, reovim_format_typename, (spec: *const u8) -> *mut u8);
 text_export!(adjust_types, reovim_adjust_types, (types: *mut *mut *const u8, arg: i32, count: *mut i32, spec: *const u8) -> i32);
 text_export!(format_overflow_error, reovim_format_overflow_error, (start: *const u8) -> ());
-text_export!(strrep, reovim_strrep, (source: *const u8, needle: *const u8, replacement: *const u8) -> *mut u8);
 text_export!(byteidx_common, reovim_byteidx_common, (args: *mut Value, ret: *mut Value, count_combining: bool) -> ());
 text_export!(f_charidx, reovim_f_charidx, (args: *mut Value, ret: *mut Value) -> ());
 text_export!(f_str2nr, reovim_f_str2nr, (args: *mut Value, ret: *mut Value) -> ());

@@ -1227,6 +1227,81 @@ pub unsafe fn copy_option_part_cstr(
     }
 }
 
+/// Pure Safe Rust non-overlapping substring replacement (`strrep`): returns `None` when
+/// `needle` is empty or does not occur in `source`.
+pub fn strrep_bytes(source: &[u8], needle: &[u8], replacement: &[u8]) -> Option<Vec<u8>> {
+    if needle.is_empty() || needle.len() > source.len() {
+        return None;
+    }
+    let find_at = |slice: &[u8]| -> Option<usize> {
+        if needle.len() == 1 {
+            slice.iter().position(|&b| b == needle[0])
+        } else {
+            slice.windows(needle.len()).position(|w| w == needle)
+        }
+    };
+    let first = find_at(source)?;
+    if needle.len() == 1 && replacement.len() == 1 {
+        let mut out = source.to_vec();
+        let target = needle[0];
+        let repl = replacement[0];
+        for byte in &mut out[first..] {
+            if *byte == target {
+                *byte = repl;
+            }
+        }
+        return Some(out);
+    }
+    let mut out = Vec::with_capacity(source.len());
+    out.extend_from_slice(&source[..first]);
+    out.extend_from_slice(replacement);
+    let mut rest = &source[first + needle.len()..];
+    while let Some(pos) = find_at(rest) {
+        out.extend_from_slice(&rest[..pos]);
+        out.extend_from_slice(replacement);
+        rest = &rest[pos + needle.len()..];
+    }
+    out.extend_from_slice(rest);
+    Some(out)
+}
+
+/// # Safety
+/// `a` and `b` must be valid NUL-terminated C strings. Returns an `xmalloc`-owned NUL-terminated string.
+pub unsafe fn concat_str_cstr(a: *const u8, b: *const u8) -> *mut u8 {
+    // SAFETY: Caller guarantees valid NUL-terminated strings.
+    unsafe {
+        let ab = core::ffi::CStr::from_ptr(a.cast()).to_bytes();
+        let bb = core::ffi::CStr::from_ptr(b.cast()).to_bytes();
+        let total = ab.len() + bb.len();
+        let out = crate::allocation::reovim_xmalloc(total + 1).cast::<u8>();
+        let dst = core::slice::from_raw_parts_mut(out, total + 1);
+        dst[..ab.len()].copy_from_slice(ab);
+        dst[ab.len()..total].copy_from_slice(bb);
+        dst[total] = 0;
+        out
+    }
+}
+
+/// # Safety
+/// `source`, `needle`, and `replacement` must be valid NUL-terminated C strings.
+/// Returns `null_mut()` if `needle` is not found, otherwise an `xmalloc`-owned NUL-terminated string.
+pub unsafe fn strrep_cstr(source: *const u8, needle: *const u8, replacement: *const u8) -> *mut u8 {
+    // SAFETY: Caller guarantees valid NUL-terminated strings.
+    unsafe {
+        let sb = core::ffi::CStr::from_ptr(source.cast()).to_bytes();
+        let nb = core::ffi::CStr::from_ptr(needle.cast()).to_bytes();
+        let rb = core::ffi::CStr::from_ptr(replacement.cast()).to_bytes();
+        let Some(replaced) = strrep_bytes(sb, nb, rb) else {
+            return core::ptr::null_mut();
+        };
+        let out = crate::allocation::reovim_xmalloc(replaced.len() + 1).cast::<u8>();
+        let dst = core::slice::from_raw_parts_mut(out, replaced.len() + 1);
+        dst[..replaced.len()].copy_from_slice(&replaced);
+        dst[replaced.len()] = 0;
+        out
+    }
+}
+
 #[cfg(test)]
 mod striequal_tests {
     use super::*;
