@@ -429,11 +429,8 @@ pub(super) use crate::ffi::libc_ext::fclose;
 use crate::runtime::retired::exestack;
 pub(super) use crate::text::strings_retired::vim_strsave_escaped;
 
-#[inline]
-unsafe fn reovim_text_gettext(message: *const u8) -> *const u8 {
-    unsafe { crate::text::strings_retired::reovim_text_gettext(message).cast_const() }
-}
 pub(super) use crate::autocmd::retired::check_nomodeline;
+use crate::os_shell::reovim_text_gettext;
 pub(crate) use crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor as check_cursor;
 pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_m_setpcmark as setpcmark;
 pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_edit_beginline as beginline;

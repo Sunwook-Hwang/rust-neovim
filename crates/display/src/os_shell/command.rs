@@ -34,9 +34,7 @@ pub(super) use crate::ffi::libc_ext::{fclose, fread, fseek, ftell};
 pub(super) use crate::filesystem::tempdir::tempname as vim_tempname;
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_write_secure as check_secure;
 
-pub unsafe fn reovim_text_gettext(message: *const u8) -> *const u8 {
-    unsafe { crate::text::strings_retired::reovim_text_gettext(message).cast_const() }
-}
+pub use crate::os_shell::reovim_text_gettext;
 pub(super) unsafe fn free(p: *mut u8) {
     unsafe {
         xfree(p.cast());

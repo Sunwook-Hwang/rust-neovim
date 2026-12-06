@@ -2,7 +2,7 @@
 pub use argv::reovim_shell_free_argv;
 pub use reovim_base::os_shell_argv as argv;
 
-pub unsafe fn reovim_text_gettext(message: *const u8) -> *const u8 {
+pub unsafe extern "C" fn reovim_text_gettext(message: *const u8) -> *const u8 {
     unsafe { crate::text::strings_retired::reovim_text_gettext(message).cast_const() }
 }
 
