@@ -99,15 +99,39 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_rt_find_script_by_name(name: *const u8) -> i32;
 }
 
-// Direct-symbol re-exports for ex_cmds_defs.rs, options_table.rs, eval_funcs.rs:
-pub use self::reovim_upcall_rt_ex_finish as ex_finish;
-pub use self::reovim_upcall_rt_ex_options as ex_options;
-pub use self::reovim_upcall_rt_ex_packadd as ex_packadd;
-pub use self::reovim_upcall_rt_ex_packloadall as ex_packloadall;
-pub use self::reovim_upcall_rt_ex_runtime as ex_runtime;
-pub use self::reovim_upcall_rt_ex_scriptencoding as ex_scriptencoding;
-pub use self::reovim_upcall_rt_ex_scriptnames as ex_scriptnames;
-pub use self::reovim_upcall_rt_ex_source as ex_source;
+// Direct-symbol wrappers for ex_cmds_defs.rs, options_table.rs, eval_funcs.rs:
+pub unsafe extern "C-unwind" fn ex_finish(eap: *mut Exarg) {
+    // SAFETY: Caller obeys `ex_cmds_defs.rs` command table ABI.
+    unsafe { reovim_upcall_rt_ex_finish(eap) }
+}
+pub unsafe extern "C-unwind" fn ex_options(eap: *mut Exarg) {
+    // SAFETY: Caller obeys `ex_cmds_defs.rs` command table ABI.
+    unsafe { reovim_upcall_rt_ex_options(eap) }
+}
+pub unsafe extern "C-unwind" fn ex_packadd(eap: *mut Exarg) {
+    // SAFETY: Caller obeys `ex_cmds_defs.rs` command table ABI.
+    unsafe { reovim_upcall_rt_ex_packadd(eap) }
+}
+pub unsafe extern "C-unwind" fn ex_packloadall(eap: *mut Exarg) {
+    // SAFETY: Caller obeys `ex_cmds_defs.rs` command table ABI.
+    unsafe { reovim_upcall_rt_ex_packloadall(eap) }
+}
+pub unsafe extern "C-unwind" fn ex_runtime(eap: *mut Exarg) {
+    // SAFETY: Caller obeys `ex_cmds_defs.rs` command table ABI.
+    unsafe { reovim_upcall_rt_ex_runtime(eap) }
+}
+pub unsafe extern "C-unwind" fn ex_scriptencoding(eap: *mut Exarg) {
+    // SAFETY: Caller obeys `ex_cmds_defs.rs` command table ABI.
+    unsafe { reovim_upcall_rt_ex_scriptencoding(eap) }
+}
+pub unsafe extern "C-unwind" fn ex_scriptnames(eap: *mut Exarg) {
+    // SAFETY: Caller obeys `ex_cmds_defs.rs` command table ABI.
+    unsafe { reovim_upcall_rt_ex_scriptnames(eap) }
+}
+pub unsafe extern "C-unwind" fn ex_source(eap: *mut Exarg) {
+    // SAFETY: Caller obeys `ex_cmds_defs.rs` command table ABI.
+    unsafe { reovim_upcall_rt_ex_source(eap) }
+}
 pub unsafe extern "C" fn did_set_runtimepackpath(
     args: *mut crate::options::OptionSet,
 ) -> *const u8 {
