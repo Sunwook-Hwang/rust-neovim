@@ -58,7 +58,10 @@ pub(crate) const STOP_INSERT: *mut bool = crate::value::window::eval_retired::st
     .get()
     .cast();
 /// `&State`
-pub(crate) const STATE: *const i32 = (&raw const crate::value::window::eval_retired::State).cast();
+pub(crate) const STATE: *const i32 = crate::value::window::eval_retired::State
+    .get()
+    .cast_const()
+    .cast();
 /// `&starting`
 pub(crate) const STARTING: *const i32 = crate::value::window::eval_retired::starting
     .get()
@@ -133,8 +136,7 @@ pub(crate) const DEFAULT_GRID: *mut c_void = crate::value::window::eval_retired:
     .get()
     .cast();
 /// `&no_mapping`
-pub(crate) const NO_MAPPING: *mut i32 =
-    (&raw mut crate::value::window::eval_retired::no_mapping).cast();
+pub(crate) const NO_MAPPING: *mut i32 = crate::value::window::eval_retired::no_mapping.get().cast();
 /// `&allow_keys`
 pub(crate) const ALLOW_KEYS: *mut i32 = crate::value::window::eval_retired::allow_keys.get().cast();
 /// `&p_pvh`

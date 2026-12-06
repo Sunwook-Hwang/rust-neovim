@@ -50,13 +50,6 @@ pub(super) unsafe fn get_region_bytecount(
 }
 
 macro_rules! global_ptr {
-    ($fn_name:ident, $sym:ident, $ty:ty) => {
-        #[inline]
-        pub(super) fn $fn_name() -> *mut $ty {
-            (&raw mut globals_retired::$sym).cast()
-        }
-    };
-
     (cell $fn_name:ident, $sym:ident, $ty:ty) => {
         #[inline]
         pub(super) fn $fn_name() -> *mut $ty {
@@ -67,7 +60,7 @@ macro_rules! global_ptr {
 global_ptr!(cell iobuff_ptr, IObuff, u8);
 global_ptr!(cell key_typed_ptr, KeyTyped, bool);
 global_ptr!(cell got_int_ptr, got_int, bool);
-global_ptr!(textlock_ptr, textlock, i32);
+global_ptr!(cell textlock_ptr, textlock, i32);
 global_ptr!(cell p_efm_ptr, p_efm, *mut u8);
 global_ptr!(cell p_qftf_ptr, p_qftf, *mut u8);
 global_ptr!(cell p_swb_ptr, p_swb, *mut u8);
@@ -88,7 +81,7 @@ global_ptr!(cell p_ic_ptr, p_ic, i32);
 
 #[inline]
 pub(super) fn dict_number_buffer_ptr() -> *mut u8 {
-    (&raw mut dict_num_buf).cast()
+    dict_num_buf.get().cast()
 }
 
 #[cfg(target_os = "linux")]

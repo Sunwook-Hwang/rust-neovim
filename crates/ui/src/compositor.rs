@@ -67,11 +67,17 @@ impl Compositor {
     }
     #[inline(always)]
     pub(crate) fn rows(&self) -> *const i32 {
-        (&raw const crate::startup::globals_retired::Rows).cast()
+        crate::startup::globals_retired::Rows
+            .get()
+            .cast_const()
+            .cast()
     }
     #[inline(always)]
     pub(crate) fn columns(&self) -> *const i32 {
-        (&raw const crate::startup::globals_retired::Columns).cast()
+        crate::startup::globals_retired::Columns
+            .get()
+            .cast_const()
+            .cast()
     }
     #[inline(always)]
     pub(crate) fn debug_flags(&self) -> *const u32 {

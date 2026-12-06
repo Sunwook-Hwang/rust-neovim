@@ -91,7 +91,10 @@ pub fn sandbox() -> *const i32 {
 }
 #[inline(always)]
 pub fn textlock() -> *const i32 {
-    (&raw const crate::startup::globals_retired::textlock).cast()
+    crate::startup::globals_retired::textlock
+        .get()
+        .cast_const()
+        .cast()
 }
 
 /// Resolves effective `'undolevels'` from buffer-local and global values.

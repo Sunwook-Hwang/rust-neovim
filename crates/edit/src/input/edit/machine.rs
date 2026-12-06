@@ -563,7 +563,10 @@ pub unsafe extern "C" fn reovim_edit(command: i32, start_line: bool, count: i32)
             error(0);
             return false;
         }
-        if *(&raw mut crate::startup::globals_retired::textlock).cast::<i32>() != 0
+        if *crate::startup::globals_retired::textlock
+            .get()
+            .cast::<i32>()
+            != 0
             || complete::tail::reovim_ins_compl_active()
             || *crate::input::edit::retired::compl_busy.get().cast::<bool>()
             || crate::input::complete::host::popup_visible()

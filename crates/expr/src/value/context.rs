@@ -20,7 +20,7 @@ pub struct ContextVec {
     items: *mut Context,
 }
 #[allow(non_upper_case_globals)]
-pub static mut kCtxAll: i32 = 63;
+pub static kCtxAll: i32 = 63;
 
 thread_local! {
     static CTX_STACK: core::cell::RefCell<Vec<Context>> = const { core::cell::RefCell::new(Vec::new()) };

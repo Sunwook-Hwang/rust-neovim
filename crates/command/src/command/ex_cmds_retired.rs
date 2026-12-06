@@ -562,11 +562,17 @@ pub(crate) mod printing_native {
     }
     #[inline(always)]
     pub(crate) fn rows() -> *const i32 {
-        (&raw const crate::startup::globals_retired::Rows).cast::<i32>()
+        crate::startup::globals_retired::Rows
+            .get()
+            .cast_const()
+            .cast::<i32>()
     }
     #[inline(always)]
     pub(crate) fn columns() -> *const i32 {
-        (&raw const crate::startup::globals_retired::Columns).cast::<i32>()
+        crate::startup::globals_retired::Columns
+            .get()
+            .cast_const()
+            .cast::<i32>()
     }
     #[inline(always)]
     pub(crate) fn window_height() -> *mut i64 {

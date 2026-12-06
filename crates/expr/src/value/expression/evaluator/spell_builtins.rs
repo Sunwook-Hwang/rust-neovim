@@ -2,8 +2,8 @@
 #[allow(unused_imports)]
 use self::spell_builtins_funcs_retired::*;
 use super::*;
-const WINDOW: *const *mut u8 = (&raw const curwin).cast();
-const BUFFER: *const *mut u8 = (&raw const curbuf).cast();
+const WINDOW: *const *mut u8 = curwin.get().cast_const().cast();
+const BUFFER: *const *mut u8 = curbuf.get().cast_const().cast();
 const OFFSETS: [usize; 5] = [1036, 152, 16, 1104, 12368];
 const ATTRIBUTES: [i32; 5] = [76, 37, 39, 40, 38];
 const FORWARD: i32 = 1;

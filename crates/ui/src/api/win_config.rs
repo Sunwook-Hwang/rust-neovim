@@ -1030,7 +1030,11 @@ unsafe fn can_move(win: *mut c_void, tp: *mut c_void, e: *mut Error) -> bool {
         if window::reovim_window_layout_locked_err(crate::value::window::COMMAND_SIZE, e.cast()) {
             return false;
         }
-        if *(&raw const crate::startup::globals_retired::textlock).cast::<i32>() != 0
+        if *crate::startup::globals_retired::textlock
+            .get()
+            .cast_const()
+            .cast::<i32>()
+            != 0
             || crate::command::lifecycle::reovim_cmd_expression_locked()
         {
             fail(

@@ -26,7 +26,12 @@ use crate::ffi::libc_ext::snprintf;
 use crate::value::window::direct::slash_adjust;
 
 pub(super) unsafe fn script(id: i32) -> *mut c_void {
-    unsafe { *script_items.data.cast::<*mut c_void>().add(id as usize - 1) }
+    unsafe {
+        *(*script_items.get())
+            .data
+            .cast::<*mut c_void>()
+            .add(id as usize - 1)
+    }
 }
 
 pub(super) unsafe fn name(id: i32) -> *mut u8 {
@@ -42,17 +47,17 @@ pub(crate) unsafe fn reovim_new_script_item(filename: *mut u8, sid_out: *mut i32
         if !sid_out.is_null() {
             sid_out.write(id);
         }
-        ga_grow(&raw mut script_items, id - script_items.len);
+        ga_grow(script_items.get(), id - (*script_items.get()).len);
         let layout = super::retired::script_layout();
-        while script_items.len < id {
+        while (*script_items.get()).len < id {
             let item = xcalloc(1, layout.size);
-            script_items
+            (*script_items.get())
                 .data
                 .cast::<*mut c_void>()
-                .add(script_items.len as usize)
+                .add((*script_items.get()).len as usize)
                 .write(item);
-            script_items.len += 1;
-            crate::upcalls_l4_eval::reovim_upcall_l4e_x_vars_new_script(script_items.len);
+            (*script_items.get()).len += 1;
+            crate::upcalls_l4_eval::reovim_upcall_l4e_x_vars_new_script((*script_items.get()).len);
             field::<bool>(item, layout.profiling).write(false);
         }
         let item = script(id);
@@ -65,7 +70,7 @@ pub(crate) unsafe fn reovim_script_is_lua(id: i32) -> bool {
     // SAFETY: Main-thread read of `script_items`.
     unsafe {
         id == -8
-            || ((1..=script_items.len).contains(&id)
+            || ((1..=(*script_items.get()).len).contains(&id)
                 && load(script(id), super::retired::script_layout().lua))
     }
 }
@@ -73,7 +78,7 @@ pub(crate) unsafe fn reovim_script_is_lua(id: i32) -> bool {
 pub(crate) unsafe fn reovim_find_script_by_name(filename: *const u8) -> i32 {
     // SAFETY: `filename` is a NUL-terminated C string; `script_items` is read on the main thread.
     unsafe {
-        (1..=script_items.len)
+        (1..=(*script_items.get()).len)
             .rev()
             .find(|&id| {
                 let candidate = name(id);
@@ -86,7 +91,7 @@ pub(crate) unsafe fn reovim_find_script_by_name(filename: *const u8) -> i32 {
 #[cfg(windows)]
 unsafe extern "C" fn reovim_scriptnames_slash_adjust() {
     unsafe {
-        for id in 1..=script_items.len {
+        for id in 1..=(*script_items.get()).len {
             let path = name(id);
             if !path.is_null() {
                 slash_adjust(path);
@@ -137,13 +142,13 @@ pub unsafe fn reovim_free_scriptnames() {
     unsafe {
         crate::upcalls_features::reovim_upcall_feat_prof_reset();
         let layout = super::retired::script_layout();
-        for id in 1..=script_items.len {
+        for id in 1..=(*script_items.get()).len {
             let item = script(id);
             xfree(load(item, layout.variables));
             xfree(name(id).cast());
             ga_clear(field(item, layout.profile_lines));
             xfree(item);
         }
-        ga_clear(&raw mut script_items);
+        ga_clear(script_items.get());
     }
 }

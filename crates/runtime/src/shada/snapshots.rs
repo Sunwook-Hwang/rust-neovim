@@ -352,7 +352,9 @@ pub(super) unsafe extern "C" fn reovim_shada_init_jumps(out: *mut Entry, set: *m
     unsafe {
         setpcmark();
         cleanup_jumplist(
-            *(&raw mut crate::startup::globals_retired::curwin).cast::<Native>(),
+            *crate::startup::globals_retired::curwin
+                .get()
+                .cast::<Native>(),
             false,
         );
         let mut count = 0;
@@ -361,7 +363,9 @@ pub(super) unsafe extern "C" fn reovim_shada_init_jumps(out: *mut Entry, set: *m
             let mut mark = MaybeUninit::uninit();
             iter = mark_jumplist_iter(
                 iter,
-                *(&raw mut crate::startup::globals_retired::curwin).cast::<Native>(),
+                *crate::startup::globals_retired::curwin
+                    .get()
+                    .cast::<Native>(),
                 mark.as_mut_ptr(),
             );
             let fm = mark.assume_init();
@@ -374,11 +378,15 @@ pub(super) unsafe extern "C" fn reovim_shada_init_jumps(out: *mut Entry, set: *m
                     format_args!(
                         "ShaDa: mark lnum zero (ji:{:p}, js:{:p}, len:{})",
                         iter,
-                        (*(&raw mut crate::startup::globals_retired::curwin).cast::<Native>())
-                            .cast::<u8>()
-                            .add(h.jumplist),
+                        (*crate::startup::globals_retired::curwin
+                            .get()
+                            .cast::<Native>())
+                        .cast::<u8>()
+                        .add(h.jumplist),
                         read::<i32>(
-                            *(&raw mut crate::startup::globals_retired::curwin).cast::<Native>(),
+                            *crate::startup::globals_retired::curwin
+                                .get()
+                                .cast::<Native>(),
                             h.jump_count
                         ),
                     ),

@@ -41,7 +41,10 @@ pub mod reg_hf {
     }
     #[inline(always)]
     pub(crate) fn current_window() -> *const *mut c_void {
-        (&raw const crate::startup::globals_retired::curwin).cast()
+        crate::startup::globals_retired::curwin
+            .get()
+            .cast_const()
+            .cast()
     }
     #[inline(always)]
     pub(crate) fn restart_edit() -> *mut i32 {
@@ -106,7 +109,10 @@ pub mod reg_hf {
     }
     #[inline(always)]
     pub(crate) fn current_buffer() -> *const *mut c_void {
-        (&raw const crate::startup::globals_retired::curbuf).cast()
+        crate::startup::globals_retired::curbuf
+            .get()
+            .cast_const()
+            .cast()
     }
     #[inline(always)]
     pub(crate) fn missing_buffer_format() -> *const u8 {

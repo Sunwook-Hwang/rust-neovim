@@ -181,17 +181,23 @@ pub(super) unsafe extern "C" fn reovim_terminal_open(
             );
         }
         write(
-            *(&raw mut crate::startup::globals_retired::curwin).cast::<Terminal>(),
+            *crate::startup::globals_retired::curwin
+                .get()
+                .cast::<Terminal>(),
             h.scb,
             0i32,
         );
         write(
-            *(&raw mut crate::startup::globals_retired::curwin).cast::<Terminal>(),
+            *crate::startup::globals_retired::curwin
+                .get()
+                .cast::<Terminal>(),
             h.crb,
             0i32,
         );
         write(
-            *(&raw mut crate::startup::globals_retired::curwin).cast::<Terminal>(),
+            *crate::startup::globals_retired::curwin
+                .get()
+                .cast::<Terminal>(),
             h.cursor,
             [1i32, 0, 0],
         );

@@ -162,7 +162,7 @@ pub(super) unsafe fn log_text(
             recursive: reovim_log_recursive,
         };
         #[cfg(feature = "exitfree")]
-        let cleanup = entered_free_all_mem;
+        let cleanup = entered_free_all_mem.load(core::sync::atomic::Ordering::Acquire);
         #[cfg(not(feature = "exitfree"))]
         let cleanup = false;
         let skipped = g_stats

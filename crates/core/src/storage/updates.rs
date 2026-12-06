@@ -19,11 +19,16 @@ const B_UPDATE_NEED_POINTS: usize = 12704;
 
 #[inline(always)]
 pub(crate) fn preview() -> *const bool {
-    (&raw const crate::startup::globals_retired::cmdpreview).cast::<bool>()
+    crate::startup::globals_retired::cmdpreview
+        .get()
+        .cast_const()
+        .cast::<bool>()
 }
 #[inline(always)]
 pub(crate) fn textlock() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::textlock).cast::<i32>()
+    crate::startup::globals_retired::textlock
+        .get()
+        .cast::<i32>()
 }
 
 unsafe fn field<T>(b: *mut c_void, o: usize) -> *mut T {

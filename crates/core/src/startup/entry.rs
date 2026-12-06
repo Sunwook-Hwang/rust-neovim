@@ -514,7 +514,7 @@ unsafe fn enter(params: *mut Params, remote: bool) {
         }
         set_reg_var(get_default_register_name());
         if host::entry_scrollbound_diff() {
-            update_topline(*(&raw const globals_retired::curwin).cast::<Window>());
+            update_topline(*globals_retired::curwin.get().cast_const().cast::<Window>());
             check_scrollbind(0, 0);
             host::startup_time_msg(c"diff scrollbinding".as_ptr());
         }

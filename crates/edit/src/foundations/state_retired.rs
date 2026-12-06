@@ -70,7 +70,7 @@ pub(crate) mod state_hf {
     }
     #[inline(always)]
     pub(crate) fn mode() -> *const i32 {
-        (&raw const State).cast()
+        State.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn interrupted() -> *const bool {
@@ -114,7 +114,7 @@ pub(crate) mod state_hf {
     }
     #[inline(always)]
     pub(crate) fn buffer() -> *const *mut c_void {
-        (&raw const curbuf).cast()
+        curbuf.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn previous_mode() -> *mut u8 {

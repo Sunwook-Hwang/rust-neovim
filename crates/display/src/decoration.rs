@@ -49,11 +49,14 @@ impl DecorProviders {
     }
     #[inline(always)]
     pub(crate) fn textlock(&self) -> *mut i32 {
-        (&raw mut crate::startup::globals_retired::textlock).cast()
+        crate::startup::globals_retired::textlock.get().cast()
     }
     #[inline(always)]
     pub(crate) fn display_tick(&self) -> *const u64 {
-        (&raw const crate::startup::globals_retired::display_tick).cast()
+        crate::startup::globals_retired::display_tick
+            .get()
+            .cast_const()
+            .cast()
     }
     #[inline(always)]
     pub(crate) fn running(&self) -> *mut bool {

@@ -13,10 +13,10 @@ use core::ptr;
 
 /// `curwin` and `curbuf` (globals.h), read at every use like the C globals.
 unsafe fn curwin() -> *mut c_void {
-    unsafe { *(&raw const globals::curwin).cast() }
+    unsafe { *globals::curwin.get().cast_const().cast() }
 }
 unsafe fn curbuf() -> *mut c_void {
-    unsafe { *(&raw const globals::curbuf).cast() }
+    unsafe { *globals::curbuf.get().cast_const().cast() }
 }
 
 // Layout of the C structs the bodies touch (macOS/Linux LP64), verified by the test.
@@ -389,7 +389,7 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn redo(
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn read_select_register() {
     unsafe {
-        *(&raw mut globals::no_mapping).cast::<i32>() += 1;
+        *globals::no_mapping.get().cast::<i32>() += 1;
         let mut reg = plain_vgetc();
         // LANGMAP_ADJUST(reg, true)
         if **globals::p_langmap.get().cast_const().cast::<*const u8>() != NUL
@@ -413,7 +413,7 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn read_select_regist
                 langmap_adjust_mb(reg)
             };
         }
-        *(&raw mut globals::no_mapping).cast::<i32>() -= 1;
+        *globals::no_mapping.get().cast::<i32>() -= 1;
         if reg == i32::from(b'"') {
             // the unnamed register is 0
             reg = 0;

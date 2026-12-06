@@ -64,18 +64,18 @@ const CMDMOD: *const [u64; 16] = crate::startup::globals_retired::cmdmod
 unsafe fn push(kind: i32, name: *mut u8, line: i32, reserve: i32) -> *mut StackEntry {
     // SAFETY: Main-thread mutation of global `exestack`.
     unsafe {
-        ga_grow(&raw mut exestack, reserve);
-        let slot = exestack
+        ga_grow(exestack.get(), reserve);
+        let slot = (*exestack.get())
             .data
             .cast::<StackEntry>()
-            .add(exestack.len as usize);
+            .add((*exestack.get()).len as usize);
         slot.write(StackEntry {
             line,
             name,
             kind,
             info: ptr::null_mut(),
         });
-        exestack.len += 1;
+        (*exestack.get()).len += 1;
         slot
     }
 }
@@ -110,8 +110,8 @@ pub(crate) unsafe fn reovim_estack_push_ufunc(function: *mut c_void, line: i32) 
 pub(crate) unsafe fn reovim_estack_pop() {
     // SAFETY: Main-thread pop from global `exestack`.
     unsafe {
-        if exestack.len > 1 {
-            exestack.len -= 1;
+        if (*exestack.get()).len > 1 {
+            (*exestack.get()).len -= 1;
         }
     }
 }
@@ -133,8 +133,10 @@ unsafe fn context(entry: StackEntry) -> ScriptContext {
 pub(crate) unsafe fn reovim_estack_sfile(which: i32) -> *mut u8 {
     // SAFETY: `exestack` is initialized with at least one entry on the main thread.
     unsafe {
-        let entries =
-            core::slice::from_raw_parts(exestack.data.cast::<StackEntry>(), exestack.len as usize);
+        let entries = core::slice::from_raw_parts(
+            (*exestack.get()).data.cast::<StackEntry>(),
+            (*exestack.get()).len as usize,
+        );
         let last = entries.last().unwrap();
         if which == 1 && last.kind != 2 {
             return if last.name.is_null() {
@@ -151,7 +153,7 @@ pub(crate) unsafe fn reovim_estack_sfile(which: i32) -> *mut u8 {
                         if sid <= 0 {
                             return ptr::null_mut();
                         }
-                        let script = *script_items
+                        let script = *(*script_items.get())
                             .data
                             .cast::<*mut c_void>()
                             .add(sid as usize - 1);
@@ -233,10 +235,13 @@ unsafe fn reovim_stacktrace_push_item(
 pub(crate) unsafe fn reovim_stacktrace_create() -> *mut List {
     // SAFETY: `exestack` is valid on the main thread.
     unsafe {
-        let list = value::reovim_tv_list_alloc(exestack.len as isize);
+        let list = value::reovim_tv_list_alloc((*exestack.get()).len as isize);
         let mut idx = 0;
-        while idx < exestack.len {
-            let entry = *exestack.data.cast::<StackEntry>().add(idx as usize);
+        while idx < (*exestack.get()).len {
+            let entry = *(*exestack.get())
+                .data
+                .cast::<StackEntry>()
+                .add(idx as usize);
             match entry.kind {
                 1 => reovim_stacktrace_push_item(
                     list,

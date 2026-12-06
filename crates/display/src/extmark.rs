@@ -18,7 +18,7 @@ pub use reovim_state::extmark::{Move, NAMESPACE, SavePos, Splice, UndoData, Undo
 const SIGN_COUNT_LEN: usize = 9;
 #[inline(always)]
 fn current_buf() -> *mut *mut c_void {
-    (&raw mut crate::decoration_provider::curbuf).cast()
+    crate::decoration_provider::curbuf.get().cast()
 }
 #[inline(always)]
 fn splice_pending() -> *const i32 {

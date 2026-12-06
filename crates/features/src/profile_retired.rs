@@ -89,9 +89,9 @@ static pexpand_cmds: Commands = Commands([
 /// `SOURCING_LNUM`.
 pub(crate) unsafe extern "C" fn reovim_profile_source_line() -> i32 {
     unsafe {
-        exestack
+        (*exestack.get())
             .data
-            .add((exestack.len as usize - 1) * ESTACK_SIZE + ESTACK_LNUM)
+            .add(((*exestack.get()).len as usize - 1) * ESTACK_SIZE + ESTACK_LNUM)
             .cast::<i32>()
             .read()
     }

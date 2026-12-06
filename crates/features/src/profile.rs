@@ -297,10 +297,13 @@ unsafe fn script() -> *mut Script {
             .cast_const()
             .cast::<crate::value::abi_types::ScriptContext>())
         .id;
-        if id <= 0 || id > script_items.len {
+        if id <= 0 || id > (*script_items.get()).len {
             core::ptr::null_mut()
         } else {
-            *script_items.data.cast::<*mut Script>().add(id as usize - 1)
+            *(*script_items.get())
+                .data
+                .cast::<*mut Script>()
+                .add(id as usize - 1)
         }
     }
 }
@@ -436,7 +439,11 @@ pub unsafe extern "C" fn reovim_profile_script_force() -> bool {
             .cast::<crate::value::abi_types::ScriptContext>())
         .id;
         if id > 0 {
-            (**script_items.data.cast::<*mut Script>().add(id as usize - 1)).force
+            (**(*script_items.get())
+                .data
+                .cast::<*mut Script>()
+                .add(id as usize - 1))
+            .force
         } else {
             false
         }
@@ -484,8 +491,11 @@ pub use startup::{reovim_startup_finish, reovim_startup_message};
 pub unsafe extern "C" fn reovim_profile_reset() {
     unsafe {
         let mut id = 1i32;
-        while id <= script_items.len {
-            let si = &mut **script_items.data.cast::<*mut Script>().add(id as usize - 1);
+        while id <= (*script_items.get()).len {
+            let si = &mut **(*script_items.get())
+                .data
+                .cast::<*mut Script>()
+                .add(id as usize - 1);
             if si.profiling {
                 si.profiling = false;
                 si.force = false;

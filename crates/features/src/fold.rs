@@ -27,7 +27,10 @@ pub mod host {
     }
     #[inline(always)]
     pub(crate) fn state() -> *const i32 {
-        (&raw const crate::startup::globals_retired::State).cast()
+        crate::startup::globals_retired::State
+            .get()
+            .cast_const()
+            .cast()
     }
     #[inline(always)]
     pub fn invalid() -> usize {
@@ -44,7 +47,10 @@ pub mod host {
 
     #[inline(always)]
     pub(crate) fn current() -> *const *mut c_void {
-        (&raw const crate::startup::globals_retired::curwin).cast()
+        crate::startup::globals_retired::curwin
+            .get()
+            .cast_const()
+            .cast()
     }
     #[inline(always)]
     pub(crate) fn foldclose() -> *const *const u8 {

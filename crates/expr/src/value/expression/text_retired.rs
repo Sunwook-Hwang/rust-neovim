@@ -6,7 +6,7 @@ use super::*;
 
 #[inline]
 fn curbuf() -> *mut *mut u8 {
-    (&raw mut crate::startup::globals_retired::curbuf).cast()
+    crate::startup::globals_retired::curbuf.get().cast()
 }
 #[inline]
 fn dy_flags() -> *mut u32 {

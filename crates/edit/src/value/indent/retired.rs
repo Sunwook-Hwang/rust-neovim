@@ -115,10 +115,20 @@ const _: () =
     assert!(size_of::<CharacterSizeContext>() == 256 && align_of::<CharacterSizeContext>() == 8);
 
 pub(crate) unsafe fn curbuf() -> *mut c_void {
-    unsafe { *(&raw const crate::startup::globals_retired::curbuf).cast::<*mut c_void>() }
+    unsafe {
+        *crate::startup::globals_retired::curbuf
+            .get()
+            .cast_const()
+            .cast::<*mut c_void>()
+    }
 }
 pub(crate) unsafe fn curwin() -> *mut c_void {
-    unsafe { *(&raw const crate::startup::globals_retired::curwin).cast::<*mut c_void>() }
+    unsafe {
+        *crate::startup::globals_retired::curwin
+            .get()
+            .cast_const()
+            .cast::<*mut c_void>()
+    }
 }
 
 unsafe fn buffer_field<T>(offset: usize) -> *mut T {

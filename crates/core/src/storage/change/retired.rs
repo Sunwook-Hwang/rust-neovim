@@ -139,10 +139,10 @@ entry!("changed_lines_invalidate_buf",changed_lines_invalidate_buf,(buf:*mut c_v
 entry!("changed_bytes",changed_bytes,(lnum:i32,col:i32),views::reovim_change_bytes(lnum,col));
 entry!("inserted_bytes",inserted_bytes,(lnum:i32,start_col:i32,old_col:i32,new_col:i32),super::reovim_change_inserted(lnum,start_col,old_col,new_col));
 entry!("appended_lines_buf",appended_lines_buf,(buf:*mut c_void,lnum:i32,count:i32),super::reovim_change_appended(buf,lnum,count));
-entry!("appended_lines",appended_lines,(lnum:i32,count:i32),super::reovim_change_appended(*(&raw const curbuf).cast::<*mut c_void>(),lnum,count));
+entry!("appended_lines",appended_lines,(lnum:i32,count:i32),super::reovim_change_appended(*curbuf.get().cast_const().cast::<*mut c_void>(),lnum,count));
 entry!("appended_lines_mark",appended_lines_mark,(lnum:i32,count:i32),super::reovim_change_line_marks(lnum,count,false));
 entry!("deleted_lines_buf",deleted_lines_buf,(buf:*mut c_void,lnum:i32,count:i32),super::reovim_change_deleted(buf,lnum,count));
-entry!("deleted_lines",deleted_lines,(lnum:i32,count:i32),super::reovim_change_deleted(*(&raw const curbuf).cast::<*mut c_void>(),lnum,count));
+entry!("deleted_lines",deleted_lines,(lnum:i32,count:i32),super::reovim_change_deleted(*curbuf.get().cast_const().cast::<*mut c_void>(),lnum,count));
 entry!("deleted_lines_mark",deleted_lines_mark,(lnum:i32,count:i32),super::reovim_change_line_marks(lnum,count,true));
 entry!("changed_lines_redraw_buf",changed_lines_redraw_buf,(buf:*mut c_void,lnum:i32,lnume:i32,xtra:i32),views::reovim_change_redraw_range(buf,lnum,lnume,xtra));
 entry!("changed_lines",changed_lines,(buf:*mut c_void,lnum:i32,col:i32,lnume:i32,xtra:i32,do_buf_event:bool),views::reovim_change_lines(buf,lnum,col,lnume,xtra,do_buf_event));
@@ -176,13 +176,13 @@ mod l2_upcall_exports {
             2 => (g::curbuf_splice_pending.get()).cast(),
             3 => (g::p_deco.get()).cast(),
             4 => (g::restart_edit.get()).cast(),
-            5 => (&raw mut g::State).cast(),
+            5 => g::State.get().cast(),
             6 => (g::p_sm.get()).cast(),
             7 => (g::p_ri.get()).cast(),
             8 => (g::msg_silent.get()).cast(),
             9 => (g::p_cpo.get()).cast(),
             10 => (g::autocmd_busy.get()).cast(),
-            11 => (&raw mut g::Rows).cast(),
+            11 => g::Rows.get().cast(),
             12 => (g::msg_row.get()).cast(),
             13 => (g::msg_col.get()).cast(),
             14 => (g::redraw_cmdline.get()).cast(),

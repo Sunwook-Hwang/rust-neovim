@@ -85,7 +85,9 @@ unsafe fn autocmd(event: i32, name: *mut u8) -> bool {
             name,
             name,
             false,
-            *(&raw mut crate::startup::globals_retired::curbuf).cast::<*mut c_void>(),
+            *crate::startup::globals_retired::curbuf
+                .get()
+                .cast::<*mut c_void>(),
         )
     }
 }
@@ -104,7 +106,7 @@ unsafe fn verbose(kind: i32, name: *const u8) {
 }
 unsafe fn script(id: i32) -> *mut c_void {
     unsafe {
-        *script_items
+        *(*script_items.get())
             .data
             .cast::<*mut c_void>()
             .add((id - 1) as usize)
@@ -155,11 +157,15 @@ unsafe fn buffer_is_lua() -> bool {
     unsafe {
         let h = super::retired::engine_host();
         let ft = load::<*const u8>(
-            *(&raw mut crate::startup::globals_retired::curbuf).cast::<*mut c_void>(),
+            *crate::startup::globals_retired::curbuf
+                .get()
+                .cast::<*mut c_void>(),
             h.ft,
         );
         let name = load::<*const u8>(
-            *(&raw mut crate::startup::globals_retired::curbuf).cast::<*mut c_void>(),
+            *crate::startup::globals_retired::curbuf
+                .get()
+                .cast::<*mut c_void>(),
             h.fname,
         );
         (!ft.is_null() && CStr::from_ptr(ft.cast()) == c"lua")

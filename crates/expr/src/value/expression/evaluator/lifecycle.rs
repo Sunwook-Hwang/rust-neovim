@@ -97,7 +97,7 @@ pub fn format_source_name_line_bytes(source: Option<&[u8]>, line: i32, out: &mut
 lifecycle!(eval_fmt_source_name_line,reovim_lifecycle_source_name,(buffer:*mut u8,capacity:usize)->(),{
  // SAFETY: `exestack` is non-empty during execution and `buffer` is writable for `capacity` bytes.
  unsafe{
-  let stack = (&raw const super::retired::hosts::exestack).cast::<GArray>();
+  let stack = super::retired::hosts::exestack.get().cast_const().cast::<GArray>();
   let entry=(*stack).data.cast::<provider::StackEntry>().add(((*stack).len-1) as usize);
   let source=(*entry).name;
   if capacity==0{return;}

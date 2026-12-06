@@ -189,7 +189,7 @@ pub unsafe extern "C" fn reovim_rpc_request(args: *mut Value, result: *mut Value
         let current_script = super::retired::hosts::current_sctx
             .get()
             .cast::<parser::ScriptContext>();
-        let stack = (&raw mut super::retired::hosts::exestack).cast::<GArray>();
+        let stack = super::retired::hosts::exestack.get().cast::<GArray>();
         if nesting != 0 {
             script.write(*current_script);
             filename = *super::retired::hosts::autocmd_fname_ptr();

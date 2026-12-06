@@ -107,7 +107,7 @@ static reovim_search_match_position: SyncCell<Position> = SyncCell::new(Position
 pub(super) unsafe fn reovim_search_infercase() -> bool {
     // SAFETY: Accessed on the editor main thread with a valid current buffer pointer.
     unsafe {
-        let curbuf = *(&raw const globals::curbuf).cast::<*mut c_void>();
+        let curbuf = *globals::curbuf.get().cast_const().cast::<*mut c_void>();
         crate::upcalls_l5_input::reovim_upcall_l5i_compl_ctrl_x_not_default()
             && *curbuf.cast::<u8>().add(BUF_B_P_INF).cast::<i32>() != 0
     }
@@ -116,7 +116,7 @@ pub(super) unsafe fn reovim_search_infercase() -> bool {
 pub(super) unsafe fn reovim_search_changedtick() -> i64 {
     // SAFETY: Accessed on the editor main thread with a valid current buffer pointer.
     unsafe {
-        let curbuf = *(&raw const globals::curbuf).cast::<*mut c_void>();
+        let curbuf = *globals::curbuf.get().cast_const().cast::<*mut c_void>();
         *curbuf.cast::<u8>().add(BUF_CHANGEDTICK).cast::<i64>()
     }
 }
@@ -214,7 +214,7 @@ pub(super) unsafe fn reovim_path_ui(kind: i32, text: *mut u8) {
 pub(super) unsafe fn reovim_path_prepare(kind: i32) {
     // SAFETY: Accessed on the editor main thread with a valid current window pointer.
     unsafe {
-        let curwin = *(&raw const globals::curwin).cast::<*mut c_void>();
+        let curwin = *globals::curwin.get().cast_const().cast::<*mut c_void>();
         match kind {
             0 => {
                 crate::upcalls_l4_eval::reovim_upcall_l4e_prepare_tagpreview(true);
@@ -344,11 +344,11 @@ pub fn char_len() -> *mut i32 {
 }
 #[inline(always)]
 pub fn current_buf() -> *const *mut c_void {
-    (&raw const globals::curbuf).cast()
+    globals::curbuf.get().cast_const().cast()
 }
 #[inline(always)]
 pub fn current_win() -> *const *mut c_void {
-    (&raw const globals::curwin).cast()
+    globals::curwin.get().cast_const().cast()
 }
 #[inline(always)]
 pub fn cmd_flags() -> *const i32 {
@@ -408,7 +408,7 @@ pub fn dollar_col() -> *mut i32 {
 }
 #[inline(always)]
 pub fn state() -> *mut i32 {
-    (&raw mut globals::State).cast()
+    globals::State.get().cast()
 }
 #[inline(always)]
 pub fn fold_flags() -> *const u32 {
@@ -432,11 +432,11 @@ pub fn message_silent() -> *const i32 {
 }
 #[inline(always)]
 pub fn match_lines() -> *mut i32 {
-    (&raw mut globals::search_match_lines).cast()
+    globals::search_match_lines.get().cast()
 }
 #[inline(always)]
 pub fn match_endcol() -> *mut i32 {
-    (&raw mut globals::search_match_endcol).cast()
+    globals::search_match_endcol.get().cast()
 }
 #[inline(always)]
 pub fn command_len() -> *mut i32 {
@@ -448,11 +448,11 @@ pub fn command_silent() -> *const bool {
 }
 #[inline(always)]
 pub fn rows() -> *const i32 {
-    (&raw const globals::Rows).cast()
+    globals::Rows.get().cast_const().cast()
 }
 #[inline(always)]
 pub fn columns() -> *const i32 {
-    (&raw const globals::Columns).cast()
+    globals::Columns.get().cast_const().cast()
 }
 #[inline(always)]
 pub fn message_row() -> *const i32 {

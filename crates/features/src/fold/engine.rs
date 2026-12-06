@@ -51,7 +51,9 @@ unsafe fn expr_level(info: *mut FoldLine) {
         let previous = *super::host::current();
         let current = super::host::current().cast_mut();
         *current = (*info).window;
-        *(&raw mut crate::startup::globals_retired::curbuf).cast::<*mut c_void>() =
+        *crate::startup::globals_retired::curbuf
+            .get()
+            .cast::<*mut c_void>() =
             *reovim_state::typed_refs::WindowRef::from_raw_unchecked((*info).window)
                 .field(reovim_state::typed_refs::win::BUFFER)
                 .cast();
@@ -113,7 +115,10 @@ unsafe fn expr_level(info: *mut FoldLine) {
             }
             if line
                 == *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-                    *(&raw const crate::startup::globals_retired::curbuf).cast::<*mut c_void>(),
+                    *crate::startup::globals_retired::curbuf
+                        .get()
+                        .cast_const()
+                        .cast::<*mut c_void>(),
                 )
                 .field(reovim_state::typed_refs::buf::LINES)
             {
@@ -121,7 +126,9 @@ unsafe fn expr_level(info: *mut FoldLine) {
             }
         }
         *current = previous;
-        *(&raw mut crate::startup::globals_retired::curbuf).cast::<*mut c_void>() =
+        *crate::startup::globals_retired::curbuf
+            .get()
+            .cast::<*mut c_void>() =
             *reovim_state::typed_refs::WindowRef::from_raw_unchecked(*current)
                 .field(reovim_state::typed_refs::win::BUFFER)
                 .cast();

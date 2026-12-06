@@ -3189,7 +3189,7 @@ pub(crate) unsafe fn reovim_highlight_format_number(buffer: *mut u8, color: i32)
 pub(crate) unsafe fn reovim_highlight_source_line() -> i32 {
     // SAFETY: `exestack` is a live global grow-array with at least one entry when queried.
     unsafe {
-        let es = &raw const exestack;
+        let es = exestack.get().cast_const();
         (*es)
             .data
             .add(((*es).len as usize - 1) * ESTACK_SIZE + ESTACK_LNUM)
@@ -3201,7 +3201,7 @@ pub(crate) unsafe fn reovim_highlight_source_line() -> i32 {
 pub(crate) unsafe fn reovim_highlight_sourcing_named() -> bool {
     // SAFETY: `exestack` is a live global grow-array with at least one entry when queried.
     unsafe {
-        let es = &raw const exestack;
+        let es = exestack.get().cast_const();
         !(*es)
             .data
             .add(((*es).len as usize - 1) * ESTACK_SIZE + ESTACK_NAME)
@@ -3423,7 +3423,7 @@ pub(super) mod host_fns {
     }
     #[inline(always)]
     pub(crate) fn columns() -> *const i32 {
-        (&raw const globals_retired::Columns).cast()
+        globals_retired::Columns.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn get_fields() -> [usize; 4] {

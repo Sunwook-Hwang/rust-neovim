@@ -24,7 +24,10 @@ unsafe fn window() -> *mut c_void {
 unsafe fn line(lnum: i32) -> *mut u8 {
     unsafe {
         retired::ml_get_buf(
-            *(&raw const crate::startup::globals_retired::curbuf).cast::<*mut c_void>(),
+            *crate::startup::globals_retired::curbuf
+                .get()
+                .cast_const()
+                .cast::<*mut c_void>(),
             lnum,
         )
     }
@@ -39,7 +42,10 @@ unsafe fn cleanup(base: *mut u8) {
         let w = window();
         let cms = white(
             *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-                *(&raw const crate::startup::globals_retired::curbuf).cast::<*mut c_void>(),
+                *crate::startup::globals_retired::curbuf
+                    .get()
+                    .cast_const()
+                    .cast::<*mut c_void>(),
             )
             .field(reovim_state::typed_refs::buf::COMMENTSTRING),
         );
@@ -186,7 +192,9 @@ pub(super) unsafe fn get_text(
                     .cast_const()
                     .cast::<crate::value::abi_types::ScriptContext>();
                 *current = w;
-                *(&raw mut crate::startup::globals_retired::curbuf).cast::<*mut c_void>() =
+                *crate::startup::globals_retired::curbuf
+                    .get()
+                    .cast::<*mut c_void>() =
                     *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
                         .field(reovim_state::typed_refs::win::BUFFER)
                         .cast();
@@ -243,7 +251,9 @@ pub(super) unsafe fn get_text(
                     (*state).error = true;
                 }
                 *current = saved_window;
-                *(&raw mut crate::startup::globals_retired::curbuf).cast::<*mut c_void>() =
+                *crate::startup::globals_retired::curbuf
+                    .get()
+                    .cast::<*mut c_void>() =
                     *reovim_state::typed_refs::WindowRef::from_raw_unchecked(*current)
                         .field(reovim_state::typed_refs::win::BUFFER)
                         .cast();
@@ -322,7 +332,10 @@ pub(super) unsafe fn builtin(result: *mut Value) {
         if first > 0
             && last
                 <= *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-                    *(&raw const crate::startup::globals_retired::curbuf).cast::<*mut c_void>(),
+                    *crate::startup::globals_retired::curbuf
+                        .get()
+                        .cast_const()
+                        .cast::<*mut c_void>(),
                 )
                 .field(reovim_state::typed_refs::buf::LINES)
         {

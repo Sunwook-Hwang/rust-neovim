@@ -31,7 +31,10 @@ fn option_ptr() -> *const *mut u8 {
 }
 #[inline]
 fn state_ptr() -> *const i32 {
-    (&raw const crate::startup::globals_retired::State).cast()
+    crate::startup::globals_retired::State
+        .get()
+        .cast_const()
+        .cast()
 }
 #[inline]
 fn finish_operator_ptr() -> *const bool {

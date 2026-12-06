@@ -447,7 +447,7 @@ pub mod host_fns {
     }
     #[inline(always)]
     pub fn columns() -> *const i32 {
-        (&raw const super::Columns).cast()
+        super::Columns.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn clear_command() -> *mut bool {
@@ -640,11 +640,11 @@ pub mod host_fns {
     }
     #[inline(always)]
     pub fn rows() -> *const i32 {
-        (&raw const super::Rows).cast()
+        super::Rows.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn state() -> *mut i32 {
-        (&raw mut super::State).cast()
+        super::State.get().cast()
     }
     #[inline(always)]
     pub fn redraw_command() -> *mut bool {
@@ -809,7 +809,7 @@ pub mod host_fns {
     }
     #[inline(always)]
     pub(crate) fn source_stack() -> *const crate::garray::GArray {
-        &raw const super::exestack
+        super::exestack.get().cast_const()
     }
     #[inline(always)]
     pub(crate) fn source_recursive() -> *mut bool {

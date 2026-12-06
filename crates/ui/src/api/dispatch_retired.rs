@@ -123,7 +123,7 @@ unsafe fn handle_check_textlock(error: *mut ApiError, allow_cmdwin: bool) -> boo
                 api_set_error(error, 0, c"%s".as_ptr().cast(), get_text_locked_msg());
                 return true;
             }
-        } else if *(&raw const textlock).cast::<i32>() != 0 || expr_map_locked() {
+        } else if *textlock.get().cast_const().cast::<i32>() != 0 || expr_map_locked() {
             api_set_error(
                 error,
                 0,

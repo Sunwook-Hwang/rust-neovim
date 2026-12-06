@@ -125,7 +125,7 @@ pub(crate) fn need_changed() -> *mut bool {
 }
 #[inline(always)]
 pub(crate) fn current_window() -> *mut *mut c_void {
-    (&raw mut crate::startup::globals_retired::curwin).cast()
+    crate::startup::globals_retired::curwin.get().cast()
 }
 #[inline(always)]
 pub(crate) fn popup_blend() -> *const i64 {

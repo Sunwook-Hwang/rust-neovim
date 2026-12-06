@@ -69,8 +69,10 @@ pub unsafe extern "C-unwind" fn reovim_makeopens(file: *mut c_void, directory: *
             .get()
             .cast_const()
             .cast::<*mut c_void>();
-        let current_window =
-            (&raw const crate::startup::globals_retired::curwin).cast::<*mut c_void>();
+        let current_window = crate::startup::globals_retired::curwin
+            .get()
+            .cast_const()
+            .cast::<*mut c_void>();
         let global_directory = crate::startup::globals_retired::globaldir
             .get()
             .cast_const()

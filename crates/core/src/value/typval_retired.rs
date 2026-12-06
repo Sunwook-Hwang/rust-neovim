@@ -24,7 +24,8 @@ const NUMBUFLEN: usize = 65;
 
 pub static tv_in_free_unref_items: SyncCell<bool> = SyncCell::new(false);
 
-pub static mut reovim_dictionary_number_buffer: [u8; NUMBUFLEN] = [0; NUMBUFLEN];
+pub static reovim_dictionary_number_buffer: SyncCell<[u8; NUMBUFLEN]> =
+    SyncCell::new([0; NUMBUFLEN]);
 
 static reovim_value_equal_count: SyncCell<i32> = SyncCell::new(0);
 static tv_equal_recurse_limit: SyncCell<i32> = SyncCell::new(0);
@@ -450,12 +451,7 @@ pub unsafe extern "C" fn entry_tv_dict_get_string(
     save: bool,
 ) -> *mut u8 {
     unsafe {
-        super::reovim_tv_dict_get_string(
-            d,
-            key,
-            save,
-            (&raw mut reovim_dictionary_number_buffer).cast(),
-        )
+        super::reovim_tv_dict_get_string(d, key, save, reovim_dictionary_number_buffer.get().cast())
     }
 }
 val_entry!("tv_dict_get_string_buf", entry_tv_dict_get_string_buf, reovim_tv_dict_get_string_buf, (d: *const Dict, key: *const u8, buf: *mut u8) -> *const u8);

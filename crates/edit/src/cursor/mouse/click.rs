@@ -132,7 +132,10 @@ unsafe fn popup(button: i32, area: i32, mut pos: Position) -> i32 {
             crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
         }
         crate::upcalls_l6_ui::reovim_upcall_l6u_menu_show_popupmenu(
-            *(&raw const crate::startup::globals_retired::State).cast::<i32>(),
+            *crate::startup::globals_retired::State
+                .get()
+                .cast_const()
+                .cast::<i32>(),
             *crate::value::window::host::visual_active(),
             *crate::input::buffer::buffer_hf::visual_select(),
             *crate::startup::globals_retired::finish_op
@@ -166,7 +169,10 @@ pub unsafe extern "C" fn reovim_do_mouse(
     fixindent: bool,
 ) -> bool {
     unsafe {
-        let state = (&raw const crate::startup::globals_retired::State).cast::<i32>();
+        let state = crate::startup::globals_retired::State
+            .get()
+            .cast_const()
+            .cast::<i32>();
         let modifiers = crate::startup::globals_retired::mod_mask
             .get()
             .cast::<i32>();

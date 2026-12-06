@@ -747,10 +747,10 @@ runtime!(reovim_lua_schedule_event,(_h,args:*mut *mut c_void)->(),{
     lua_rawgeti(state, REGISTRY, callback);
     unreference(state, *crate::startup::globals_retired::nlua_global_refs.get().cast::<*mut crate::lua::converter::executor::RefState>(), callback);
     let expression = *crate::startup::globals_retired::expr_map_lock.get().cast::<i32>();
-    let textlock = *(&raw mut crate::startup::globals_retired::textlock).cast::<i32>();
+    let textlock = *crate::startup::globals_retired::textlock.get().cast::<i32>();
     if namespace > 0 {
         *crate::startup::globals_retired::expr_map_lock.get().cast::<i32>() = 0;
-        *(&raw mut crate::startup::globals_retired::textlock).cast::<i32>() = 0;
+        *crate::startup::globals_retired::textlock.get().cast::<i32>() = 0;
     }
     if pcall(state, 0, 0) != 0 {
         report(
@@ -760,7 +760,7 @@ runtime!(reovim_lua_schedule_event,(_h,args:*mut *mut c_void)->(),{
         retired::ui_remove_cb(namespace, true);
     }
     *crate::startup::globals_retired::expr_map_lock.get().cast::<i32>() = expression;
-    *(&raw mut crate::startup::globals_retired::textlock).cast::<i32>() = textlock;
+    *crate::startup::globals_retired::textlock.get().cast::<i32>() = textlock;
 });
 crate::foundations::layout!(
     reovim_lua_runtime_layout,
@@ -2292,10 +2292,10 @@ runtime!(reovim_lua_ex_luado,(h,command:*mut crate::value::expression::evaluator
         reovim_lua_error(state, retired::reovim_lua_translate(c"E5110: Lua: %.*s".as_ptr().cast()));
         return;
     }
-    let previous = *(&raw mut crate::startup::globals_retired::curbuf).cast::<*mut core::ffi::c_void>();
+    let previous = *crate::startup::globals_retired::curbuf.get().cast::<*mut core::ffi::c_void>();
     let mut line = (*command).firstline;
     while line <= (*command).lastline {
-        let buffer = *(&raw mut crate::startup::globals_retired::curbuf).cast::<*mut core::ffi::c_void>();
+        let buffer = *crate::startup::globals_retired::curbuf.get().cast::<*mut core::ffi::c_void>();
         if line > *buffer.byte_add(crate::lua::converter::executor::retired::BUFFER_LINE_COUNT).cast::<i32>() {
             break;
         }
@@ -2308,7 +2308,7 @@ runtime!(reovim_lua_ex_luado,(h,command:*mut crate::value::expression::evaluator
             reovim_lua_error(state, retired::reovim_lua_translate(c"E5111: Lua: %.*s".as_ptr().cast()));
             break;
         }
-        let buffer = *(&raw mut crate::startup::globals_retired::curbuf).cast::<*mut core::ffi::c_void>();
+        let buffer = *crate::startup::globals_retired::curbuf.get().cast::<*mut core::ffi::c_void>();
         if buffer != previous || line > *buffer.byte_add(crate::lua::converter::executor::retired::BUFFER_LINE_COUNT).cast::<i32>() {
             break;
         }
@@ -2571,7 +2571,9 @@ runtime!(reovim_lua_do_ucmd,(h,user:*mut c_void,command:*mut crate::value::expre
 pub(crate) unsafe fn check_cursor() {
     unsafe {
         crate::cursor::reovim_check_cursor(
-            *(&raw mut crate::startup::globals_retired::curwin).cast::<*mut c_void>(),
+            *crate::startup::globals_retired::curwin
+                .get()
+                .cast::<*mut c_void>(),
         )
     }
 }

@@ -237,7 +237,7 @@ pub(super) unsafe fn reovim_winline_visual(
                 crate::value::window::host::win_cursor(),
             ))
             .line
-                + *(&raw const globals::search_match_lines).cast::<i32>()
+                + *globals::search_match_lines.get().cast_const().cast::<i32>()
         {
             let current = *crate::value::window::host::current_win();
             let p = field::<Position>(current, crate::value::window::host::win_cursor());
@@ -258,11 +258,14 @@ pub(super) unsafe fn reovim_winline_visual(
                 crate::value::window::host::win_cursor(),
             ))
             .line
-                + *(&raw const globals::search_match_lines).cast::<i32>()
+                + *globals::search_match_lines.get().cast_const().cast::<i32>()
             {
                 let mut p = Position {
                     line: n,
-                    col: *(&raw const globals::search_match_endcol).cast::<i32>(),
+                    col: *globals::search_match_endcol
+                        .get()
+                        .cast_const()
+                        .cast::<i32>(),
                     extra: 0,
                 };
                 columns(
@@ -274,7 +277,11 @@ pub(super) unsafe fn reovim_winline_visual(
                 );
             }
             if (*line).from_column == (*line).to_column
-                && *(&raw const globals::search_match_endcol).cast::<i32>() != 0
+                && *globals::search_match_endcol
+                    .get()
+                    .cast_const()
+                    .cast::<i32>()
+                    != 0
             {
                 (*line).to_column = (*line).from_column + 1;
             }

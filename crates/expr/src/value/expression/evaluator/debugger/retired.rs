@@ -80,11 +80,11 @@ pub(super) fn NameBuff() -> *mut [u8; MAXPATHL] {
 }
 #[inline]
 fn curbuf() -> *mut *mut u8 {
-    (&raw mut crate::startup::globals_retired::curbuf).cast()
+    crate::startup::globals_retired::curbuf.get().cast()
 }
 #[inline]
 fn curwin() -> *mut *mut u8 {
-    (&raw mut crate::startup::globals_retired::curwin).cast()
+    crate::startup::globals_retired::curwin.get().cast()
 }
 #[inline]
 pub(super) fn msg_scroll() -> *mut i32 {
@@ -93,7 +93,7 @@ pub(super) fn msg_scroll() -> *mut i32 {
 #[allow(non_snake_case)]
 #[inline]
 pub(super) fn State() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::State).cast()
+    crate::startup::globals_retired::State.get().cast()
 }
 #[inline]
 pub(super) fn did_emsg() -> *mut i32 {
@@ -137,7 +137,7 @@ pub(super) fn lines_left() -> *mut i32 {
 #[allow(non_snake_case)]
 #[inline]
 pub(super) fn Rows() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::Rows).cast()
+    crate::startup::globals_retired::Rows.get().cast()
 }
 #[inline]
 pub(super) fn cmd_silent() -> *mut bool {
@@ -304,7 +304,7 @@ pub unsafe extern "C" fn reovim_debugger_native_stack_name() -> *mut u8 {
 /// `reovim_debug_source_line`: `SOURCING_LNUM`, the `es_lnum` of the last `exestack` entry.
 pub unsafe extern "C" fn reovim_debugger_native_source_line() -> i32 {
     unsafe {
-        let stack = &raw const exestack;
+        let stack = exestack.get().cast_const();
         let entry = (*stack).data.add(((*stack).len - 1) as usize * ESTACK_SIZE);
         *entry.add(ESTACK_LINE).cast::<i32>()
     }

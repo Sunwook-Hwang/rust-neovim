@@ -75,11 +75,15 @@ pub mod helpers_hf {
     use super::*;
     #[inline(always)]
     pub(crate) fn current_buffer() -> *mut *mut c_void {
-        (&raw mut crate::startup::globals_retired::curbuf).cast::<*mut c_void>()
+        crate::startup::globals_retired::curbuf
+            .get()
+            .cast::<*mut c_void>()
     }
     #[inline(always)]
     pub(crate) fn current_window() -> *mut *mut c_void {
-        (&raw mut crate::startup::globals_retired::curwin).cast::<*mut c_void>()
+        crate::startup::globals_retired::curwin
+            .get()
+            .cast::<*mut c_void>()
     }
     #[inline(always)]
     pub(crate) fn current_tab() -> *mut *mut c_void {

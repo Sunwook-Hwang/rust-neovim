@@ -529,7 +529,12 @@ unsafe fn fix_columns(
 ) {
     unsafe {
         let mode = if win == *crate::value::window::host::current_win()
-            && *(&raw const crate::startup::globals_retired::State).cast::<i32>() & 16i32 != 0
+            && *crate::startup::globals_retired::State
+                .get()
+                .cast_const()
+                .cast::<i32>()
+                & 16i32
+                != 0
         {
             0
         } else {

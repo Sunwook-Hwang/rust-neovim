@@ -597,7 +597,7 @@ mod l2_upcall_exports {
             0 => (g::p_ul.get()).cast(),
             1 => (g::no_u_sync.get()).cast(),
             2 => (g::sandbox.get()).cast(),
-            3 => (&raw mut g::textlock).cast(),
+            3 => g::textlock.get().cast(),
             4 => (g::p_verbose.get()).cast(),
             5 => (g::p_udir.get()).cast(),
             6 => (g::p_fs.get()).cast(),
@@ -613,7 +613,7 @@ mod l2_upcall_exports {
 
     #[unsafe(export_name = "reovim_upcall_l2_undo_curwin_ptr")]
     pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_curwin_ptr() -> *mut *mut c_void {
-        (&raw mut crate::startup::globals_retired::curwin).cast()
+        crate::startup::globals_retired::curwin.get().cast()
     }
 
     #[unsafe(export_name = "reovim_upcall_l2_undo_firstwin_ptr")]

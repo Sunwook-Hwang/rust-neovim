@@ -266,7 +266,7 @@ unsafe fn nlua_api_prologue_flags_slow(
             api_set_error(err, 0, c"%s".as_ptr().cast(), get_text_locked_msg());
             return false;
         } else if (flags & 4) != 0
-            && (*(&raw const textlock).cast::<i32>() != 0 || expr_map_locked())
+            && (*textlock.get().cast_const().cast::<i32>() != 0 || expr_map_locked())
         {
             api_set_error(
                 err,

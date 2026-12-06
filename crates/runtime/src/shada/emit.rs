@@ -419,7 +419,9 @@ unsafe fn write_records(
             result = reovim_shada_read_when_writing(reader, flags, o.limit, w, out, part);
         }
         let pos = read::<[i32; 3]>(
-            *(&raw mut crate::startup::globals_retired::curwin).cast::<Native>(),
+            *crate::startup::globals_retired::curwin
+                .get()
+                .cast::<Native>(),
             retired::write_layout().win_pos,
         );
         if o.global_marks && !reovim_shada_ignore_buf(*CURBUF, removable) && pos[0] != 0 {

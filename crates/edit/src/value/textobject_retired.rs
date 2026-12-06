@@ -37,11 +37,11 @@ pub(crate) use crate::value::normal_mode::retired::entry_unadjust_for_sel as una
 
 #[inline]
 pub(crate) fn curbuf() -> *mut *mut c_void {
-    (&raw mut crate::startup::globals_retired::curbuf).cast()
+    crate::startup::globals_retired::curbuf.get().cast()
 }
 #[inline]
 pub(crate) fn curwin() -> *mut *mut c_void {
-    (&raw mut crate::startup::globals_retired::curwin).cast()
+    crate::startup::globals_retired::curwin.get().cast()
 }
 #[inline]
 pub(crate) fn p_cpo() -> *mut *const u8 {

@@ -233,8 +233,11 @@ unsafe fn wild_error(command_failed: bool, flags: i32) {
                 message::reovim_msg_putchar(10);
                 *crate::startup::globals_retired::cmdline_row
                     .get()
-                    .cast::<i32>() =
-                    *(&raw const crate::startup::globals_retired::Rows).cast::<i32>() - 1;
+                    .cast::<i32>() = *crate::startup::globals_retired::Rows
+                    .get()
+                    .cast_const()
+                    .cast::<i32>()
+                    - 1;
             }
             message::reovim_msg(
                 reovim_text_gettext(

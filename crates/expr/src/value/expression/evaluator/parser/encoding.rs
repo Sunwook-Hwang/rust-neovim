@@ -1110,7 +1110,7 @@ pub(super) unsafe fn encode(
     unsafe {
         encode_walk(
             format >= 2,
-            (&raw const retired::eval_msgpack_type_lists).cast(),
+            retired::eval_msgpack_type_lists.get().cast(),
             format,
             output,
             root,

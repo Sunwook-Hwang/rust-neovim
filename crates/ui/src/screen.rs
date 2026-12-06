@@ -62,7 +62,10 @@ impl Screen {
     }
     #[inline(always)]
     pub(crate) fn state(&self) -> *const i32 {
-        (&raw const crate::startup::globals_retired::State).cast()
+        crate::startup::globals_retired::State
+            .get()
+            .cast_const()
+            .cast()
     }
     #[inline(always)]
     pub(crate) fn ruler_column(&self) -> *mut i32 {
@@ -84,7 +87,10 @@ impl Screen {
     }
     #[inline(always)]
     pub(crate) fn columns(&self) -> *const i32 {
-        (&raw const crate::startup::globals_retired::Columns).cast()
+        crate::startup::globals_retired::Columns
+            .get()
+            .cast_const()
+            .cast()
     }
     #[inline(always)]
     pub(crate) fn default_view(&self) -> *const c_void {
@@ -118,7 +124,10 @@ impl Screen {
     }
     #[inline(always)]
     pub(crate) fn rows(&self) -> *const i32 {
-        (&raw const crate::startup::globals_retired::Rows).cast()
+        crate::startup::globals_retired::Rows
+            .get()
+            .cast_const()
+            .cast()
     }
     #[inline(always)]
     pub(crate) fn tab_click_definitions(&self) -> *mut *mut c_void {

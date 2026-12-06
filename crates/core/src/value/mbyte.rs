@@ -810,7 +810,10 @@ unsafe fn utf_find_illegal() {
             fd: ptr::null_mut(),
             fail: false,
         };
-        let curbuf = (&raw const crate::startup::globals_retired::curbuf).cast::<*mut c_void>();
+        let curbuf = crate::startup::globals_retired::curbuf
+            .get()
+            .cast_const()
+            .cast::<*mut c_void>();
         let buffer = *curbuf;
         let encoding = *buffer
             .cast::<u8>()

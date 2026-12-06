@@ -12,7 +12,9 @@ const HLF_COUNT: i32 = 76;
 /// Native window option and syntax offsets are audited; Lua stack owns its strings.
 pub unsafe extern "C-unwind" fn reovim_lua_spell_check(state: *mut State) -> i32 {
     unsafe {
-        let window = (&raw mut crate::startup::globals_retired::curwin).cast::<*mut c_void>();
+        let window = crate::startup::globals_retired::curwin
+            .get()
+            .cast::<*mut c_void>();
         let spell = OFF_W_P_SPELL;
         let syntax_off = OFF_W_S;
         let language_off = OFF_B_P_SPL;

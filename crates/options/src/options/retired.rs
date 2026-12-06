@@ -1757,7 +1757,7 @@ pub(super) mod host_fns {
     }
     #[inline(always)]
     pub fn preview_active() -> *const bool {
-        (&raw const cmdpreview).cast()
+        cmdpreview.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn highlight_initial() -> *const u8 {
@@ -1783,7 +1783,7 @@ pub(super) mod host_fns {
     }
     #[inline(always)]
     pub fn state() -> *const i32 {
-        (&raw mut State).cast_const().cast()
+        State.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn global_scrolloff() -> *const i64 {
@@ -1932,7 +1932,7 @@ pub(super) mod host_fns {
     }
     #[inline(always)]
     pub fn text_lock() -> *const i32 {
-        (&raw mut textlock).cast_const().cast()
+        textlock.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn all_buffer_lock() -> *const i32 {
@@ -2094,11 +2094,11 @@ pub(super) mod host_fns {
     }
     #[inline(always)]
     pub fn search_match_lines() -> *const i32 {
-        ((&raw mut super::search_match_lines).cast_const()).cast()
+        (super::search_match_lines.get().cast_const()).cast()
     }
     #[inline(always)]
     pub fn search_match_end() -> *const i32 {
-        ((&raw mut search_match_endcol).cast_const()).cast()
+        (search_match_endcol.get().cast_const()).cast()
     }
     #[inline(always)]
     pub fn search_highlight_match() -> *mut bool {
@@ -2154,7 +2154,7 @@ pub(super) mod host_fns {
     }
     #[inline(always)]
     pub fn cmdline_no_mapping() -> *mut i32 {
-        (&raw mut no_mapping).cast()
+        no_mapping.get().cast()
     }
     #[inline(always)]
     pub fn cmdline_allow_keys() -> *mut i32 {
@@ -2218,7 +2218,7 @@ pub(super) mod host_fns {
     }
     #[inline(always)]
     pub fn completion_scripts() -> *const crate::garray::GArray {
-        (&raw mut script_items).cast_const()
+        script_items.get().cast_const()
     }
     #[inline(always)]
     pub fn completion_context_rules() -> *const CommandContextRule {

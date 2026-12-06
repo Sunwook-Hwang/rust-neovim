@@ -31,7 +31,7 @@ const fn cstr_mut(b: &'static [u8]) -> MutPtr {
 }
 
 #[unsafe(no_mangle)]
-pub static mut Columns: Align8<4> = Align8([80, 0, 0, 0]);
+pub static Columns: SyncCell<Align8<4>> = SyncCell::new(Align8([80, 0, 0, 0]));
 pub static EVALARG_EVALUATE: SyncCell<Align8<32>> = SyncCell::new(Align8([
     1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 ]));
@@ -43,9 +43,9 @@ pub static KeyTyped: SyncCell<Align8<1>> = SyncCell::new(Align8([0; 1]));
 pub static NameBuff: SyncCell<Align8<4096>> = SyncCell::new(Align8([0; 4096]));
 pub static RedrawingDisabled: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 #[unsafe(no_mangle)]
-pub static mut Rows: Align8<4> = Align8([24, 0, 0, 0]);
+pub static Rows: SyncCell<Align8<4>> = SyncCell::new(Align8([24, 0, 0, 0]));
 #[unsafe(no_mangle)]
-pub static mut State: Align8<4> = Align8([1, 0, 0, 0]);
+pub static State: SyncCell<Align8<4>> = SyncCell::new(Align8([1, 0, 0, 0]));
 pub static VIsual: SyncCell<Align8<12>> = SyncCell::new(Align8([0; 12]));
 pub static VIsual_active: SyncCell<Align8<1>> = SyncCell::new(Align8([0; 1]));
 pub static VIsual_mode: SyncCell<Align8<4>> = SyncCell::new(Align8([118, 0, 0, 0]));
@@ -114,7 +114,7 @@ pub static cmdline_win: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static cmdmod: SyncCell<Align8<248>> = SyncCell::new(Align8([0; 248]));
 pub static cmdmsg_rl: SyncCell<Align8<1>> = SyncCell::new(Align8([0; 1]));
 #[unsafe(no_mangle)]
-pub static mut cmdpreview: Align8<1> = Align8([0; 1]);
+pub static cmdpreview: SyncCell<Align8<1>> = SyncCell::new(Align8([0; 1]));
 pub static cmdwin_buf: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static cmdwin_level: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static cmdwin_old_curwin: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
@@ -127,14 +127,14 @@ pub static cterm_normal_bg_color: SyncCell<Align8<4>> = SyncCell::new(Align8([0;
 pub static cterm_normal_fg_color: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static ctrl_c_interrupts: SyncCell<Align8<1>> = SyncCell::new(Align8([1]));
 #[unsafe(no_mangle)]
-pub static mut curbuf: Align8<8> = Align8([0; 8]);
+pub static curbuf: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static curbuf_splice_pending: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static current_exception: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static current_sctx: SyncCell<Align8<24>> = SyncCell::new(Align8([0; 24]));
 pub static current_ui: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static curtab: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 #[unsafe(no_mangle)]
-pub static mut curwin: Align8<8> = Align8([0; 8]);
+pub static curwin: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static debug_backtrace_level: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static debug_break_level: SyncCell<Align8<4>> = SyncCell::new(Align8([255, 255, 255, 255]));
 pub static debug_did_msg: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
@@ -178,7 +178,7 @@ pub static diff_need_scrollbind: SyncCell<Align8<1>> = SyncCell::new(Align8([0; 
 pub static disable_fold_update: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 // The real `disptick_T` storage, exported for plugin `ffi.cdef` readers (statuscol.nvim).
 #[unsafe(no_mangle)]
-pub static mut display_tick: Align8<8> = Align8([0; 8]);
+pub static display_tick: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static do_profiling: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static do_redraw: SyncCell<Align8<1>> = SyncCell::new(Align8([0; 1]));
 pub static dollar_vcol: SyncCell<Align8<4>> = SyncCell::new(Align8([255, 255, 255, 255]));
@@ -1251,7 +1251,7 @@ pub static need_wait_return: SyncCell<Align8<1>> = SyncCell::new(Align8([0; 1]))
 pub static new_last_cmdline: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 // The real `handle_T` storage, exported for plugin `ffi.cdef` readers (statuscol.nvim).
 #[unsafe(no_mangle)]
-pub static mut next_namespace_id: Align8<4> = Align8([1, 0, 0, 0]);
+pub static next_namespace_id: SyncCell<Align8<4>> = SyncCell::new(Align8([1, 0, 0, 0]));
 pub static nlua_disable_preload: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static nlua_global_refs: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static no_abbr: SyncCell<Align8<1>> = SyncCell::new(Align8([1]));
@@ -1262,7 +1262,7 @@ pub static no_lines_msg: Align8<24> = Align8([
     45, 45, 0, 0,
 ]);
 #[unsafe(no_mangle)]
-pub static mut no_mapping: Align8<4> = Align8([0; 4]);
+pub static no_mapping: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static no_smartcase: SyncCell<Align8<1>> = SyncCell::new(Align8([0; 1]));
 pub static no_u_sync: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static no_wait_return: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
@@ -2122,9 +2122,9 @@ pub static search_first_line: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4])
 pub static search_hl_has_cursor_lnum: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static search_last_line: SyncCell<Align8<4>> = SyncCell::new(Align8([255, 255, 255, 127]));
 #[unsafe(no_mangle)]
-pub static mut search_match_endcol: Align8<4> = Align8([0; 4]);
+pub static search_match_endcol: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 #[unsafe(no_mangle)]
-pub static mut search_match_lines: Align8<4> = Align8([0; 4]);
+pub static search_match_lines: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static searchcmdlen: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static secure: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static showcmd_buf: SyncCell<Align8<41>> = SyncCell::new(Align8([0; 41]));
@@ -2159,7 +2159,7 @@ pub static tc_flags: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static tcl_flags: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static test_disable_char_avail: Align8<4> = Align8([0; 4]);
 #[unsafe(no_mangle)]
-pub static mut textlock: Align8<4> = Align8([0; 4]);
+pub static textlock: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static time_fd: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static top_bot_msg: Align8<37> = Align8([
     115, 101, 97, 114, 99, 104, 32, 104, 105, 116, 32, 84, 79, 80, 44, 32, 99, 111, 110, 116, 105,

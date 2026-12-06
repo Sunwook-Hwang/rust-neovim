@@ -199,7 +199,10 @@ pub(super) unsafe extern "C-unwind" fn reovim_menu_native_popup_autocmd(mode: *m
             mode,
             ptr::null_mut(),
             false,
-            *(&raw const globals_retired::curbuf).cast::<*mut c_void>(),
+            *globals_retired::curbuf
+                .get()
+                .cast_const()
+                .cast::<*mut c_void>(),
         );
     }
 }
@@ -348,7 +351,7 @@ pub unsafe extern "C" fn get_menu_names(_xp: *mut c_void, idx: i32) -> *mut u8 {
 pub unsafe extern "C" fn get_menu_mode_flag() -> i32 {
     unsafe {
         reovim_get_menu_mode_flag(
-            *(&raw const globals_retired::State).cast::<i32>(),
+            *globals_retired::State.get().cast_const().cast::<i32>(),
             *globals_retired::VIsual_active
                 .get()
                 .cast_const()
@@ -368,7 +371,7 @@ pub unsafe extern "C" fn get_menu_mode_flag() -> i32 {
 pub unsafe extern "C" fn show_popupmenu() {
     unsafe {
         reovim_show_popupmenu(
-            *(&raw const globals_retired::State).cast::<i32>(),
+            *globals_retired::State.get().cast_const().cast::<i32>(),
             *globals_retired::VIsual_active
                 .get()
                 .cast_const()

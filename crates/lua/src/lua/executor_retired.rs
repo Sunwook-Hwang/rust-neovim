@@ -510,7 +510,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_lua_format_function_name(
 }
 pub(super) unsafe extern "C-unwind" fn reovim_lua_cursor_line() -> i32 {
     unsafe {
-        let curwin = *(&raw const globals::curwin).cast::<*mut c_void>();
+        let curwin = *globals::curwin.get().cast_const().cast::<*mut c_void>();
         *curwin.cast::<u8>().add(WIN_CURSOR_LNUM).cast::<i32>()
     }
 }

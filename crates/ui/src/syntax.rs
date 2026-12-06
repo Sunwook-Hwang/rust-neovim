@@ -59,11 +59,11 @@ pub(crate) mod syn_hf {
     }
     #[inline(always)]
     pub(crate) fn display_tick() -> *const u64 {
-        (&raw const globals_retired::display_tick).cast()
+        globals_retired::display_tick.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn rows() -> *const i32 {
-        (&raw const globals_retired::Rows).cast()
+        globals_retired::Rows.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn empty_option() -> *mut u8 {
@@ -79,11 +79,11 @@ pub(crate) mod syn_hf {
     }
     #[inline(always)]
     pub(crate) fn curwin() -> *mut *mut c_void {
-        (&raw mut globals_retired::curwin).cast()
+        globals_retired::curwin.get().cast()
     }
     #[inline(always)]
     pub(crate) fn curbuf() -> *mut *mut c_void {
-        (&raw mut globals_retired::curbuf).cast()
+        globals_retired::curbuf.get().cast()
     }
     #[inline(always)]
     pub(crate) fn first_win() -> *mut *mut c_void {
@@ -119,7 +119,7 @@ pub(crate) mod syn_hf {
     }
     #[inline(always)]
     pub(crate) fn columns() -> *const i32 {
-        (&raw const globals_retired::Columns).cast()
+        globals_retired::Columns.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn syntax_fname() -> *const u8 {

@@ -348,8 +348,10 @@ pub(crate) const IGNORED: *const *mut u8 = crate::startup::globals_retired::p_ei
     .cast_const()
     .cast();
 /// `&curbuf`
-pub(crate) const CURRENT_BUFFER: *const *mut c_void =
-    (&raw const crate::startup::globals_retired::curbuf).cast();
+pub(crate) const CURRENT_BUFFER: *const *mut c_void = crate::startup::globals_retired::curbuf
+    .get()
+    .cast_const()
+    .cast();
 /// `offsetof(buf_T, b_fnum)`
 pub(crate) const BUFFER_NUMBER: usize = 0;
 /// `offsetof(buf_T, handle)`

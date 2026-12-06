@@ -279,7 +279,7 @@ pub(super) unsafe fn startup_unreadable(vimrc: *const c_char) {
 
 pub(super) unsafe fn startup_cursor() -> *mut c_int {
     unsafe {
-        let curwin = *(&raw const globals_retired::curwin).cast::<*mut u8>();
+        let curwin = *globals_retired::curwin.get().cast_const().cast::<*mut u8>();
         curwin.add(WIN_W_CURSOR_LNUM).cast()
     }
 }
@@ -370,7 +370,7 @@ pub(super) unsafe fn scan_set_height(height: c_int) {
 
 pub(super) unsafe fn scan_binary() {
     unsafe {
-        let curbuf = *(&raw const globals_retired::curbuf).cast::<*mut u8>();
+        let curbuf = *globals_retired::curbuf.get().cast_const().cast::<*mut u8>();
         let bin_ptr = curbuf.add(BUF_B_P_BIN).cast::<c_int>();
         set_options_bin(*bin_ptr, 1, 0);
         *bin_ptr = 1;
@@ -379,7 +379,7 @@ pub(super) unsafe fn scan_binary() {
 
 pub(super) unsafe fn scan_buffer_readonly() {
     unsafe {
-        let curbuf = *(&raw const globals_retired::curbuf).cast::<*mut u8>();
+        let curbuf = *globals_retired::curbuf.get().cast_const().cast::<*mut u8>();
         *curbuf.add(BUF_B_P_RO).cast::<c_int>() = 1;
     }
 }
@@ -547,7 +547,7 @@ pub(super) unsafe fn entry_unbuffer_stdout() {
 
 pub(super) unsafe fn entry_set_message_row() {
     unsafe {
-        let rows = *(&raw const globals_retired::Rows).cast::<c_int>();
+        let rows = *globals_retired::Rows.get().cast_const().cast::<c_int>();
         let p_ch = *globals_retired::p_ch.get().cast_const().cast::<i64>();
         debug_assert!(
             p_ch >= 0 && i64::from(rows) >= p_ch && i64::from(rows) - p_ch <= i64::from(i32::MAX)
@@ -649,7 +649,7 @@ pub(super) unsafe fn entry_init_oldfiles() {
 
 pub(super) unsafe fn entry_redraw_window() {
     unsafe {
-        let curwin = *(&raw const globals_retired::curwin).cast::<*mut u8>();
+        let curwin = *globals_retired::curwin.get().cast_const().cast::<*mut u8>();
         redraw_later(curwin.cast(), UPD_VALID);
     }
 }
@@ -662,8 +662,8 @@ pub(super) unsafe fn entry_clear_swap_command() {
 
 pub(super) unsafe fn entry_last_line() {
     unsafe {
-        let curbuf = *(&raw const globals_retired::curbuf).cast::<*mut u8>();
-        let curwin = *(&raw const globals_retired::curwin).cast::<*mut u8>();
+        let curbuf = *globals_retired::curbuf.get().cast_const().cast::<*mut u8>();
+        let curwin = *globals_retired::curwin.get().cast_const().cast::<*mut u8>();
         let line_count = *curbuf.add(BUF_ML_LINE_COUNT).cast::<c_int>();
         *curwin.add(WIN_W_CURSOR_LNUM).cast::<c_int>() = line_count;
     }
@@ -671,7 +671,7 @@ pub(super) unsafe fn entry_last_line() {
 
 pub(super) unsafe fn entry_buf_enter() {
     unsafe {
-        let curbuf = *(&raw const globals_retired::curbuf).cast::<*mut u8>();
+        let curbuf = *globals_retired::curbuf.get().cast_const().cast::<*mut u8>();
         crate::autocmd::apply_autocmds(
             EVENT_BUFENTER,
             ptr::null(),
@@ -721,7 +721,7 @@ pub(super) unsafe fn entry_redraw_all() {
 pub(super) unsafe fn entry_vim_enter() {
     unsafe {
         set_vim_var_nr(VV_VIM_DID_ENTER, 1);
-        let curbuf = *(&raw const globals_retired::curbuf).cast::<*mut u8>();
+        let curbuf = *globals_retired::curbuf.get().cast_const().cast::<*mut u8>();
         crate::autocmd::apply_autocmds(
             EVENT_VIMENTER,
             ptr::null(),
@@ -734,7 +734,7 @@ pub(super) unsafe fn entry_vim_enter() {
 
 pub(super) unsafe fn entry_scrollbound_diff() -> bool {
     unsafe {
-        let curwin = *(&raw const globals_retired::curwin).cast::<*mut u8>();
+        let curwin = *globals_retired::curwin.get().cast_const().cast::<*mut u8>();
         *curwin.add(WIN_W_P_DIFF).cast::<c_int>() != 0
             && *curwin.add(WIN_W_P_SCB).cast::<c_int>() != 0
     }
@@ -914,7 +914,7 @@ pub unsafe extern "C" fn reovim_exit_buffer_event(buffer: *mut c_void, unload: b
 
 pub unsafe extern "C" fn reovim_exit_vimleave(pre: bool) {
     unsafe {
-        let curbuf = *(&raw const globals_retired::curbuf).cast::<*mut u8>();
+        let curbuf = *globals_retired::curbuf.get().cast_const().cast::<*mut u8>();
         crate::autocmd::apply_autocmds(
             if pre {
                 EVENT_VIMLEAVEPRE

@@ -39,10 +39,10 @@ fn byte_array(growsize: i32) -> GArray {
 
 unsafe fn source_line() -> *mut i32 {
     unsafe {
-        let entry = exestack
+        let entry = (*exestack.get())
             .data
             .cast::<StackEntry>()
-            .add(exestack.len as usize - 1);
+            .add((*exestack.get()).len as usize - 1);
         &raw mut (*entry).line
     }
 }

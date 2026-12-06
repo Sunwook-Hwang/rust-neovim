@@ -87,12 +87,18 @@ pub(crate) const fn topframe_ptr() -> *const *const c_void {
 
 #[inline]
 pub(crate) const fn rows_ptr() -> *const i32 {
-    (&raw const crate::startup::globals_retired::Rows).cast::<i32>()
+    crate::startup::globals_retired::Rows
+        .get()
+        .cast_const()
+        .cast::<i32>()
 }
 
 #[inline]
 pub(crate) const fn columns_ptr() -> *const i32 {
-    (&raw const crate::startup::globals_retired::Columns).cast::<i32>()
+    crate::startup::globals_retired::Columns
+        .get()
+        .cast_const()
+        .cast::<i32>()
 }
 
 // C entry points of the retired `ex_session.c`.

@@ -4,8 +4,8 @@ use self::job_start_funcs_retired::*;
 use super::*;
 use crate::decoration::ApiError;
 const SYSTEM: *const system::SystemHost = &raw const reovim_system_host;
-const BUFFER: *const *mut u8 = (&raw const curbuf).cast();
-const WINDOW: *const *mut u8 = (&raw const curwin).cast();
+const BUFFER: *const *mut u8 = curbuf.get().cast_const().cast();
+const WINDOW: *const *mut u8 = curwin.get().cast_const().cast();
 const OFFSETS: [usize; 13] = [
     208, 12480, 0, 10672, 16, 144, 11160, 504, 500, 56, 32, 1848, 0,
 ];

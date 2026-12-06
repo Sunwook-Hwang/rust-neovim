@@ -28,11 +28,11 @@ use crate::ffi::libc_ext::snprintf;
 use crate::startup::globals_retired;
 
 const fn rows_ptr() -> *const i32 {
-    (&raw const globals_retired::Rows).cast::<i32>()
+    globals_retired::Rows.get().cast_const().cast::<i32>()
 }
 
 const fn columns_ptr() -> *const i32 {
-    (&raw const globals_retired::Columns).cast::<i32>()
+    globals_retired::Columns.get().cast_const().cast::<i32>()
 }
 
 const fn got_int_ptr() -> *const bool {

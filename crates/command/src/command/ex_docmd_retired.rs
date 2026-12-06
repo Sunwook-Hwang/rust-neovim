@@ -929,8 +929,8 @@ pub(super) unsafe extern "C" fn reovim_filename_stack(kind: i32) -> *mut u8 {
 #[inline(always)]
 unsafe fn sourcing_entry() -> *mut u8 {
     unsafe {
-        let len = exestack.len as usize;
-        exestack.data.cast::<u8>().add((len - 1) * 32)
+        let len = (*exestack.get()).len as usize;
+        (*exestack.get()).data.cast::<u8>().add((len - 1) * 32)
     }
 }
 
@@ -1376,7 +1376,7 @@ static reovim_filename_getters: SyncCompleteGetters<4> = SyncCompleteGetters([
 pub(crate) mod line_native {
     use super::*;
     pub(crate) fn stack() -> *mut GArray {
-        &raw mut exestack
+        exestack.get()
     }
     pub(crate) const STACK_ENTRY_SIZE: usize = 32;
     pub(crate) const STACK_LINE_OFFSET: usize = 0;
@@ -1648,7 +1648,9 @@ pub mod filename_native {
             .cast::<ScriptContext>()
     }
     pub(crate) fn textlock() -> *mut i32 {
-        (&raw mut crate::startup::globals_retired::textlock).cast::<i32>()
+        crate::startup::globals_retired::textlock
+            .get()
+            .cast::<i32>()
     }
     pub(crate) fn find_option() -> *const *mut u8 {
         crate::startup::globals_retired::p_ffu
@@ -1804,7 +1806,7 @@ pub mod normal_native {
     }
     #[inline]
     pub(crate) fn state() -> *mut i32 {
-        (&raw mut crate::startup::globals_retired::State).cast::<i32>()
+        crate::startup::globals_retired::State.get().cast::<i32>()
     }
     #[inline]
     pub(crate) fn finish() -> *mut bool {

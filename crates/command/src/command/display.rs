@@ -13,7 +13,10 @@ pub(crate) fn ids() -> *const i32 {
 }
 #[inline(always)]
 pub(crate) fn state() -> *const i32 {
-    (&raw const crate::startup::globals_retired::State).cast::<i32>()
+    crate::startup::globals_retired::State
+        .get()
+        .cast_const()
+        .cast::<i32>()
 }
 #[inline(always)]
 pub(crate) fn insert_mode() -> i32 {
@@ -44,7 +47,10 @@ pub(crate) fn visual() -> *const bool {
 }
 #[inline(always)]
 pub(crate) fn preview() -> *const bool {
-    (&raw const crate::startup::globals_retired::cmdpreview).cast::<bool>()
+    crate::startup::globals_retired::cmdpreview
+        .get()
+        .cast_const()
+        .cast::<bool>()
 }
 #[inline(always)]
 pub(crate) fn disabled() -> *mut i32 {

@@ -232,11 +232,11 @@ pub mod host_retired {
     use super::*;
     #[inline(always)]
     pub fn current_buf() -> *mut *mut c_void {
-        (&raw mut globals::curbuf).cast()
+        globals::curbuf.get().cast()
     }
     #[inline(always)]
     pub fn current_win() -> *mut *mut c_void {
-        (&raw mut globals::curwin).cast()
+        globals::curwin.get().cast()
     }
     #[inline(always)]
     pub fn current_tab() -> *mut *mut c_void {
@@ -284,7 +284,7 @@ pub mod host_retired {
     }
     #[inline(always)]
     pub fn columns() -> *const i32 {
-        (&raw const globals::Columns).cast()
+        globals::Columns.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn name_buffer() -> *mut u8 {

@@ -3,8 +3,8 @@
 #[allow(unused_imports)]
 use self::syntax_builtins_funcs_retired::*;
 use super::*;
-const WINDOW: *const *mut u8 = (&raw const curwin).cast();
-const BUFFER: *const *mut u8 = (&raw const curbuf).cast();
+const WINDOW: *const *mut u8 = curwin.get().cast_const().cast();
+const BUFFER: *const *mut u8 = curbuf.get().cast_const().cast();
 const OFFSETS: [usize; 3] = [8, 1128, 272];
 const ATTRIBUTES: [i32; 15] = [
     0x8000, 0x02, 0x10000, 0x200, 0x20000, 0x01, 0x04, 0x400, 0x80, 0x40, 0x08, 0x10, 0x28, 0x18,

@@ -53,9 +53,9 @@ use crate::startup::globals_retired as globals;
 #[cfg(feature = "exitfree")]
 use crate::startup::shutdown::exitfree::entered_free_all_mem;
 /// `&curbuf`
-const CURBUF: *mut *mut c_void = (&raw mut globals::curbuf).cast();
+const CURBUF: *mut *mut c_void = globals::curbuf.get().cast();
 /// `&State`
-const STATE: *mut i32 = (&raw mut globals::State).cast();
+const STATE: *mut i32 = globals::State.get().cast();
 /// `&exiting`
 const EXITING: *const bool = globals::exiting.get().cast_const().cast();
 /// `&main_loop`

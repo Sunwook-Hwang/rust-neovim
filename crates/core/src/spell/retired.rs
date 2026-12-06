@@ -37,13 +37,6 @@ use core::{
 };
 
 macro_rules! global_ptr {
-    ($fn_name:ident, $sym:ident, $ty:ty) => {
-        #[inline]
-        pub(crate) fn $fn_name() -> *mut $ty {
-            (&raw mut globals_retired::$sym).cast()
-        }
-    };
-
     (cell $fn_name:ident, $sym:ident, $ty:ty) => {
         #[inline]
         pub(crate) fn $fn_name() -> *mut $ty {
@@ -51,8 +44,8 @@ macro_rules! global_ptr {
         }
     };
 }
-global_ptr!(curwin_ptr, curwin, *mut c_void);
-global_ptr!(curbuf_ptr, curbuf, *mut c_void);
+global_ptr!(cell curwin_ptr, curwin, *mut c_void);
+global_ptr!(cell curbuf_ptr, curbuf, *mut c_void);
 global_ptr!(cell firstbuf_ptr, firstbuf, *mut c_void);
 global_ptr!(cell firstwin_ptr, firstwin, *mut c_void);
 global_ptr!(cell p_enc_ptr, p_enc, *mut u8);

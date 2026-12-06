@@ -6,7 +6,7 @@ use crate::value::expression::evaluator::funcs_retired::native::*;
 
 #[inline(always)]
 pub(super) fn current() -> *const *mut c_void {
-    (&raw const curbuf).cast()
+    curbuf.get().cast_const().cast()
 }
 #[inline(always)]
 pub(super) fn last() -> *const *mut c_void {

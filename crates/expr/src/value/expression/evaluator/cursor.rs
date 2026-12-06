@@ -27,11 +27,11 @@ fn position() -> *const position::PositionHost {
 }
 #[inline(always)]
 fn current() -> *const *mut u8 {
-    (&raw const funcs_retired::native::curwin).cast()
+    funcs_retired::native::curwin.get().cast_const().cast()
 }
 #[inline(always)]
 fn current_buffer() -> *const *mut c_void {
-    (&raw const funcs_retired::native::curbuf).cast()
+    funcs_retired::native::curbuf.get().cast_const().cast()
 }
 #[inline(always)]
 fn split_keep() -> *const *const u8 {

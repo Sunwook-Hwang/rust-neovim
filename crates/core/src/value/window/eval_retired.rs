@@ -577,8 +577,8 @@ pub(crate) unsafe extern "C" fn reovim_buffer_fix_filename_case(name: *mut u8) {
 }
 pub(crate) unsafe extern "C" fn reovim_buffer_may_end_visual() -> bool {
     #[cfg(feature = "exitfree")]
-    unsafe {
-        !entered_free_all_mem
+    {
+        !entered_free_all_mem.load(core::sync::atomic::Ordering::Acquire)
     }
     #[cfg(not(feature = "exitfree"))]
     true
@@ -1303,7 +1303,7 @@ pub mod host_fns {
     }
     #[inline(always)]
     pub fn current_win() -> *mut *mut c_void {
-        (&raw mut super::curwin).cast()
+        super::curwin.get().cast()
     }
     #[inline(always)]
     pub fn first_win() -> *mut *mut c_void {
@@ -1327,7 +1327,7 @@ pub mod host_fns {
     }
     #[inline(always)]
     pub fn current_buf() -> *mut *mut c_void {
-        (&raw mut super::curbuf).cast()
+        super::curbuf.get().cast()
     }
     #[inline(always)]
     pub fn command_win() -> *mut *mut c_void {
@@ -1367,7 +1367,7 @@ pub mod host_fns {
     }
     #[inline(always)]
     pub fn rows() -> *const i32 {
-        (&raw const super::Rows).cast()
+        super::Rows.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn winbar() -> *const *mut u8 {
@@ -1375,7 +1375,7 @@ pub mod host_fns {
     }
     #[inline(always)]
     pub fn columns() -> *const i32 {
-        (&raw const super::Columns).cast()
+        super::Columns.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn cmdline_row() -> *mut i32 {

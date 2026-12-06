@@ -775,8 +775,10 @@ unsafe fn raw_line(
                 highlight_set(ui, clear_attr as i32);
                 if clear_attr == 0
                     && clear
-                        == *(&raw const crate::startup::globals_retired::Columns).cast::<i32>()
-                            as i64
+                        == *crate::startup::globals_retired::Columns
+                            .get()
+                            .cast_const()
+                            .cast::<i32>() as i64
                 {
                     push(ui, c"eol_clear".as_ptr().cast(), helpers::empty_array());
                 } else {

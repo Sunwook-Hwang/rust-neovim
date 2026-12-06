@@ -472,22 +472,22 @@ pub struct ExCleanup {
 }
 
 #[allow(non_upper_case_globals)]
-pub static mut exestack: crate::garray::GArray = crate::garray::GArray {
+pub static exestack: SyncCell<crate::garray::GArray> = SyncCell::new(crate::garray::GArray {
     len: 0,
     maxlen: 0,
     itemsize: 32,
     growsize: 50,
     data: core::ptr::null_mut(),
-};
+});
 
 #[allow(non_upper_case_globals)]
-pub static mut script_items: crate::garray::GArray = crate::garray::GArray {
+pub static script_items: SyncCell<crate::garray::GArray> = SyncCell::new(crate::garray::GArray {
     len: 0,
     maxlen: 0,
     itemsize: core::mem::size_of::<*mut core::ffi::c_void>() as i32,
     growsize: 20,
     data: core::ptr::null_mut(),
-};
+});
 
 #[allow(non_upper_case_globals)]
 pub static Versions: SyncCell<[*mut u8; 5]> = SyncCell::new([
@@ -529,7 +529,8 @@ pub static encode_bool_var_names: VarNames<2> =
 pub static encode_special_var_names: VarNames<1> = VarNames([c"v:null".as_ptr().cast()]);
 
 #[allow(non_upper_case_globals)]
-pub static mut eval_msgpack_type_lists: [*const crate::value::List; 8] = [core::ptr::null(); 8];
+pub static eval_msgpack_type_lists: SyncCell<[*const crate::value::List; 8]> =
+    SyncCell::new([core::ptr::null(); 8]);
 
 #[repr(C)]
 pub struct BufferReference {

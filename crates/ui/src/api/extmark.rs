@@ -156,8 +156,10 @@ unsafe fn valid(ns: u32) -> bool {
     unsafe {
         ns >= 1
             && ns
-                < *(&raw const crate::startup::globals_retired::next_namespace_id).cast::<i32>()
-                    as u32
+                < *crate::startup::globals_retired::next_namespace_id
+                    .get()
+                    .cast_const()
+                    .cast::<i32>() as u32
     }
 }
 unsafe fn validate_namespace(ns: i64, err: *mut Error) -> bool {
@@ -226,9 +228,13 @@ unsafe fn create_namespace(name: String) -> i64 {
         if !found.is_null() && *found.cast::<i32>() > 0 {
             return *found.cast::<i32>() as i64;
         }
-        let id = *(&raw const crate::startup::globals_retired::next_namespace_id).cast::<i32>();
-        *(&raw mut crate::startup::globals_retired::next_namespace_id).cast::<i32>() =
-            id.wrapping_add(1);
+        let id = *crate::startup::globals_retired::next_namespace_id
+            .get()
+            .cast_const()
+            .cast::<i32>();
+        *crate::startup::globals_retired::next_namespace_id
+            .get()
+            .cast::<i32>() = id.wrapping_add(1);
         if name.size > 0 {
             let key = helpers::copy_string(name, ptr::null_mut());
             maps::reovim_map_put_ref(

@@ -319,11 +319,14 @@ unsafe fn source_range_is_lua(eap: *const c_void) -> bool {
 
 unsafe fn sourcing_top() -> (*const u8, i64) {
     unsafe {
-        let len = exestack.len;
-        if len <= 0 || exestack.data.is_null() {
+        let len = (*exestack.get()).len;
+        if len <= 0 || (*exestack.get()).data.is_null() {
             return (ptr::null(), 0);
         }
-        let top = exestack.data.cast::<StackEntry>().add((len - 1) as usize);
+        let top = (*exestack.get())
+            .data
+            .cast::<StackEntry>()
+            .add((len - 1) as usize);
         ((*top).name.cast_const(), i64::from((*top).line))
     }
 }

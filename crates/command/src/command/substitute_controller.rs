@@ -915,10 +915,14 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                                                 false,
                                             );
                                         }
-                                        (*(&raw mut crate::startup::globals_retired::search_match_lines).cast::<i32>()) = (*m).end[0].line - (*m).start[0].line;
-                                        (*(&raw mut crate::startup::globals_retired::search_match_endcol).cast::<i32>()) = (*m).end[0].col + length_change;
-                                        if (*(&raw mut crate::startup::globals_retired::search_match_lines).cast::<i32>()) == 0 && (*(&raw mut crate::startup::globals_retired::search_match_endcol).cast::<i32>()) == 0 {
-                                        (*(&raw mut crate::startup::globals_retired::search_match_endcol).cast::<i32>()) = 1;
+                                        (*crate::startup::globals_retired::search_match_lines
+                                            .get()
+                                            .cast::<i32>()) = (*m).end[0].line - (*m).start[0].line;
+                                        (*crate::startup::globals_retired::search_match_endcol
+                                            .get()
+                                            .cast::<i32>()) = (*m).end[0].col + length_change;
+                                        if (*crate::startup::globals_retired::search_match_lines.get().cast::<i32>()) == 0 && (*crate::startup::globals_retired::search_match_endcol.get().cast::<i32>()) == 0 {
+                                        (*crate::startup::globals_retired::search_match_endcol.get().cast::<i32>()) = 1;
                                     }
                                         (*crate::startup::globals_retired::highlight_match
                                             .get()

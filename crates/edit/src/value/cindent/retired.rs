@@ -40,11 +40,11 @@ pub(super) use native_get_c_indent as get_c_indent;
 
 #[inline]
 pub(super) fn curbuf() -> *mut *mut c_void {
-    (&raw mut crate::startup::globals_retired::curbuf).cast()
+    crate::startup::globals_retired::curbuf.get().cast()
 }
 #[inline]
 pub(super) fn curwin() -> *mut *mut c_void {
-    (&raw mut crate::startup::globals_retired::curwin).cast()
+    crate::startup::globals_retired::curwin.get().cast()
 }
 #[inline]
 pub(super) fn p_paste() -> *mut i32 {
@@ -53,7 +53,7 @@ pub(super) fn p_paste() -> *mut i32 {
 #[allow(non_snake_case)]
 #[inline]
 pub(super) fn State() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::State).cast()
+    crate::startup::globals_retired::State.get().cast()
 }
 
 /// `FM_BACKWARD` (search.h).

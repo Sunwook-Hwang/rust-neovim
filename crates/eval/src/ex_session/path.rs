@@ -188,8 +188,10 @@ fn encode_view_name<const UNIX: bool>(name: &[u8], output: &mut [u8], flags: u32
 pub unsafe extern "C-unwind" fn reovim_get_view_file(character: u8) -> *mut u8 {
     // SAFETY: Caller guarantees current buffer and `p_vdir` are live Native state.
     unsafe {
-        let current_buffer =
-            *(&raw const crate::startup::globals_retired::curbuf).cast::<*const c_void>();
+        let current_buffer = *crate::startup::globals_retired::curbuf
+            .get()
+            .cast_const()
+            .cast::<*const c_void>();
         let full = buffer_name(current_buffer, 1);
         if full.is_null() {
             let _ = super::retired::emsg(c"E32: No file name".as_ptr().cast());

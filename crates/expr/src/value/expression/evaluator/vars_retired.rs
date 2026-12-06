@@ -379,7 +379,7 @@ static reovim_vars_expr_options: [i32; 4] = [36, 72, 215, 288];
 #[inline]
 unsafe fn script_item_slot(id: i32) -> *mut *mut ScriptVars {
     unsafe {
-        let items = script_items.data.cast::<*mut *mut ScriptVars>();
+        let items = (*script_items.get()).data.cast::<*mut *mut ScriptVars>();
         *items.add((id - 1) as usize)
     }
 }
@@ -566,7 +566,7 @@ pub mod eval_host_fns {
     }
     #[inline(always)]
     pub(crate) fn script_count() -> *const i32 {
-        (&raw const script_items).cast()
+        script_items.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn sandbox() -> *const i32 {
@@ -606,7 +606,7 @@ pub mod eval_host_fns {
     }
     #[inline(always)]
     pub(crate) fn textlock() -> *mut i32 {
-        (&raw mut globals_retired::textlock).cast()
+        globals_retired::textlock.get().cast()
     }
     #[inline(always)]
     pub(crate) fn invexpr() -> *const u8 {
@@ -718,11 +718,11 @@ pub mod eval_host_fns {
     }
     #[inline(always)]
     pub(crate) fn current_buffer() -> *mut *mut c_void {
-        (&raw mut globals_retired::curbuf).cast()
+        globals_retired::curbuf.get().cast()
     }
     #[inline(always)]
     pub(crate) fn current_window() -> *mut *mut c_void {
-        (&raw mut globals_retired::curwin).cast()
+        globals_retired::curwin.get().cast()
     }
     #[inline(always)]
     pub(crate) fn current_tab() -> *mut *mut c_void {
@@ -805,7 +805,7 @@ pub mod var_runtime_host {
     }
     #[inline(always)]
     pub(crate) fn msgpack_lists() -> *mut *const List {
-        (&raw mut eval_msgpack_type_lists).cast()
+        eval_msgpack_type_lists.get().cast()
     }
     #[inline(always)]
     pub(crate) fn init_indices() -> *const i32 {
@@ -876,7 +876,7 @@ pub mod var_runtime_host {
 /// # Safety
 /// Retains the GC script count bridge of the retired `eval/vars.c`.
 pub unsafe extern "C" fn reovim_gc_script_count() -> i32 {
-    unsafe { script_items.len }
+    unsafe { (*script_items.get()).len }
 }
 
 /// # Safety

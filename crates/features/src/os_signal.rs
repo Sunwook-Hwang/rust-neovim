@@ -264,8 +264,10 @@ unsafe extern "C" fn on_signal(_watcher: *mut c_void, signum: i32, _data: *mut c
                 }
             }
             Some(k @ (USR1 | WINCH)) => {
-                let curbuf =
-                    *(&raw const crate::startup::globals_retired::curbuf).cast::<*mut c_void>();
+                let curbuf = *crate::startup::globals_retired::curbuf
+                    .get()
+                    .cast_const()
+                    .cast::<*mut c_void>();
                 let fname = curbuf.byte_add(BUF_FNAME_OFFSET).cast::<*const u8>().read();
                 crate::autocmd::apply_autocmds(
                     EVENT_SIGNAL,

@@ -72,7 +72,7 @@ const ESTACK_LNUM: usize = 0;
 /// `static linenr_T reovim_mapping_source_line(void) { return SOURCING_LNUM; }`
 pub(super) unsafe extern "C" fn reovim_mapping_source_line() -> i32 {
     unsafe {
-        let stack = &raw const crate::runtime::retired::exestack;
+        let stack = crate::runtime::retired::exestack.get().cast_const();
         let entry = (*stack).data.add(((*stack).len - 1) as usize * ESTACK_SIZE);
         entry.add(ESTACK_LNUM).cast::<i32>().read()
     }
@@ -131,7 +131,7 @@ pub(crate) mod host_retired {
     }
     #[inline(always)]
     pub(crate) fn current_buffer() -> *const *mut c_void {
-        (&raw const globals::curbuf).cast()
+        globals::curbuf.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn language_array() -> *mut GArray {
@@ -201,7 +201,9 @@ pub(crate) mod host_retired {
     }
     #[inline(always)]
     pub(crate) fn dictionary_number_buffer() -> *mut u8 {
-        (&raw mut crate::value::typval_retired::reovim_dictionary_number_buffer).cast()
+        crate::value::typval_retired::reovim_dictionary_number_buffer
+            .get()
+            .cast()
     }
     #[inline(always)]
     pub(crate) fn illegal_mode_format() -> *const u8 {

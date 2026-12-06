@@ -5,15 +5,15 @@ mod host {
     use super::*;
     #[inline(always)]
     pub(super) fn current_buf() -> *mut *mut c_void {
-        (&raw mut crate::startup::globals_retired::curbuf).cast()
+        crate::startup::globals_retired::curbuf.get().cast()
     }
     #[inline(always)]
     pub(super) fn current_win() -> *mut *mut c_void {
-        (&raw mut crate::startup::globals_retired::curwin).cast()
+        crate::startup::globals_retired::curwin.get().cast()
     }
     #[inline(always)]
     pub(super) fn state() -> *mut i32 {
-        (&raw mut crate::startup::globals_retired::State).cast()
+        crate::startup::globals_retired::State.get().cast()
     }
     #[inline(always)]
     pub(super) fn paste() -> *const i32 {
@@ -43,7 +43,7 @@ mod host {
     }
     #[inline(always)]
     pub(super) fn textlock() -> *mut i32 {
-        (&raw mut crate::startup::globals_retired::textlock).cast()
+        crate::startup::globals_retired::textlock.get().cast()
     }
     #[inline(always)]
     pub(super) fn trylevel() -> *mut i32 {

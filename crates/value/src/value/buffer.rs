@@ -4,7 +4,7 @@ pub mod retired;
 pub const BUF_VARS: usize = 11160;
 #[inline(always)]
 fn current_buf() -> *mut *mut c_void {
-    (&raw mut crate::startup::globals_retired::curbuf).cast()
+    crate::startup::globals_retired::curbuf.get().cast()
 }
 #[inline(always)]
 fn first_buf() -> *mut *mut c_void {
@@ -12,7 +12,7 @@ fn first_buf() -> *mut *mut c_void {
 }
 #[inline(always)]
 fn current_win() -> *mut *mut c_void {
-    (&raw mut crate::startup::globals_retired::curwin).cast()
+    crate::startup::globals_retired::curwin.get().cast()
 }
 #[inline(always)]
 fn current_tab() -> *mut *mut c_void {

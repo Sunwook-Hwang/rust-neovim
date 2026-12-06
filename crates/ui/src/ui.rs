@@ -377,7 +377,10 @@ pub unsafe extern "C" fn reovim_ui_check_mouse() {
         {
             return;
         }
-        let state = *(&raw const crate::startup::globals_retired::State).cast::<i32>();
+        let state = *crate::startup::globals_retired::State
+            .get()
+            .cast_const()
+            .cast::<i32>();
         let mode = if *crate::startup::globals_retired::VIsual_active
             .get()
             .cast_const()
@@ -422,7 +425,12 @@ pub unsafe extern "C" fn reovim_ui_cursor_shape_no_check_conceal() {
 /// Host points to native current window geometry and compositor grids.
 pub unsafe extern "C" fn reovim_ui_cursor_is_behind_floatwin() -> bool {
     unsafe {
-        if *(&raw const crate::startup::globals_retired::State).cast::<i32>() & 8 != 0
+        if *crate::startup::globals_retired::State
+            .get()
+            .cast_const()
+            .cast::<i32>()
+            & 8
+            != 0
             || !crate::compositor::reovim_ui_comp_should_draw()
         {
             return false;
@@ -689,11 +697,15 @@ pub unsafe extern "C" fn reovim_ui_call_event(name: *mut u8, args: ApiArray) {
         let expression_lock = *crate::startup::globals_retired::expr_map_lock
             .get()
             .cast::<i32>();
-        let text_lock = *(&raw mut crate::startup::globals_retired::textlock).cast::<i32>();
+        let text_lock = *crate::startup::globals_retired::textlock
+            .get()
+            .cast::<i32>();
         *crate::startup::globals_retired::expr_map_lock
             .get()
             .cast::<i32>() = 0;
-        *(&raw mut crate::startup::globals_retired::textlock).cast::<i32>() = 0;
+        *crate::startup::globals_retired::textlock
+            .get()
+            .cast::<i32>() = 0;
         let mut handled = false;
         let mut i = 0;
         while i < (*crate::ui::retired::ui_event_cbs.get()).set.hash.keys as usize {
@@ -727,7 +739,9 @@ pub unsafe extern "C" fn reovim_ui_call_event(name: *mut u8, args: ApiArray) {
         *crate::startup::globals_retired::expr_map_lock
             .get()
             .cast::<i32>() = expression_lock;
-        *(&raw mut crate::startup::globals_retired::textlock).cast::<i32>() = text_lock;
+        *crate::startup::globals_retired::textlock
+            .get()
+            .cast::<i32>() = text_lock;
         if !handled {
             let mut i = 0;
             let mut any = false;
@@ -831,7 +845,12 @@ pub unsafe extern "C" fn reovim_ui_flush() {
         }
         let trace_t0 = crate::key_trace::enter_stage();
         let win = *crate::value::window::host::current_win();
-        if (*(&raw const crate::startup::globals_retired::State).cast::<i32>() & 8) == 0
+        if (*crate::startup::globals_retired::State
+            .get()
+            .cast_const()
+            .cast::<i32>()
+            & 8)
+            == 0
             && reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
                 .read(reovim_state::typed_refs::win::FLOATING)
             && reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
@@ -856,7 +875,10 @@ pub unsafe extern "C" fn reovim_ui_flush() {
                 .cast::<bool>() = false;
         }
         crate::value::window::reovim_win_ui_flush(false);
-        if *(&raw mut crate::startup::globals_retired::textlock).cast::<i32>() == 0
+        if *crate::startup::globals_retired::textlock
+            .get()
+            .cast::<i32>()
+            == 0
             && *crate::startup::globals_retired::expr_map_lock
                 .get()
                 .cast::<i32>()

@@ -443,9 +443,9 @@ pub(in crate::completion) unsafe extern "C" fn reovim_usercmd_native_expansion_a
 /// `static int reovim_registry_sourcing(void) { return SOURCING_LNUM; }`
 pub(in crate::completion) unsafe extern "C" fn reovim_usercmd_native_registry_sourcing() -> i32 {
     unsafe {
-        let entry = exestack
+        let entry = (*exestack.get())
             .data
-            .add((exestack.len - 1) as usize * ESTACK_SIZE + ESTACK_LNUM);
+            .add(((*exestack.get()).len - 1) as usize * ESTACK_SIZE + ESTACK_LNUM);
         entry.cast::<i32>().read()
     }
 }

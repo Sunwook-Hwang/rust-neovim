@@ -165,7 +165,10 @@ pub unsafe extern "C" fn reovim_compute_bonus_codepoint(previous: i32, character
             || crate::unicode::reovim_isword(
                 character,
                 reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-                    *(&raw const crate::startup::globals_retired::curbuf).cast::<*mut c_void>(),
+                    *crate::startup::globals_retired::curbuf
+                        .get()
+                        .cast_const()
+                        .cast::<*mut c_void>(),
                 )
                 .field(reovim_state::typed_refs::buf::CHARTAB)
                 .cast(),
@@ -907,7 +910,10 @@ pub unsafe extern "C" fn reovim_search_for_fuzzy_match(
             )
         };
         let end = if buffer
-            == *(&raw const crate::startup::globals_retired::curbuf).cast::<*mut c_void>()
+            == *crate::startup::globals_retired::curbuf
+                .get()
+                .cast_const()
+                .cast::<*mut c_void>()
         {
             *start
         } else {

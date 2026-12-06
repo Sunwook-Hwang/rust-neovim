@@ -94,7 +94,10 @@ pub unsafe fn reovim_execute_menu(
 ) {
     unsafe {
         if index < 0 {
-            let state = *(&raw const crate::startup::globals_retired::State).cast::<i32>();
+            let state = *crate::startup::globals_retired::State
+                .get()
+                .cast_const()
+                .cast::<i32>();
             if state & 128 != 0 {
                 index = 6;
             } else if state & 8 != 0 {
@@ -118,10 +121,14 @@ pub unsafe fn reovim_execute_menu(
                 index = 1;
                 let line1 = load::<i32>(eap, retired::EXECUTION_OFFSETS[1]);
                 let line2 = load::<i32>(eap, retired::EXECUTION_OFFSETS[2]);
-                let curbuf =
-                    *(&raw const crate::startup::globals_retired::curbuf).cast::<*mut c_void>();
-                let curwin =
-                    *(&raw const crate::startup::globals_retired::curwin).cast::<*mut c_void>();
+                let curbuf = *crate::startup::globals_retired::curbuf
+                    .get()
+                    .cast_const()
+                    .cast::<*mut c_void>();
+                let curwin = *crate::startup::globals_retired::curwin
+                    .get()
+                    .cast_const()
+                    .cast::<*mut c_void>();
                 let visual = curbuf.cast::<u8>().add(retired::EXECUTION_OFFSETS[3]);
                 let end;
                 if load::<i32>(visual.cast(), 0) == line1 && load::<i32>(visual.cast(), 12) == line2

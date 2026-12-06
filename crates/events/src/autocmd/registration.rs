@@ -536,8 +536,10 @@ pub(crate) const EVENTS: [i32; 5] = [84, 39, 41, 144, 143];
 /// `last_mode`
 pub(crate) const MODE: *mut u8 = crate::startup::globals_retired::last_mode.get().cast();
 /// `&curwin`
-pub(crate) const WINDOW: *const *mut c_void =
-    (&raw const crate::startup::globals_retired::curwin).cast();
+pub(crate) const WINDOW: *const *mut c_void = crate::startup::globals_retired::curwin
+    .get()
+    .cast_const()
+    .cast();
 /// `&last_cursormoved_win`
 pub(crate) const LAST_WINDOW: *mut *mut c_void =
     crate::startup::globals_retired::last_cursormoved_win
@@ -567,7 +569,7 @@ pub(crate) const SCRIPT: *const ScriptContext = crate::startup::globals_retired:
     .cast_const()
     .cast();
 /// `&exestack`
-pub(crate) const STACK: *const GArray = &raw const crate::value::abi_types::exestack;
+pub(crate) const STACK: *const GArray = crate::value::abi_types::exestack.get().cast_const();
 /// `sizeof(estack_T)`
 pub(crate) const STACK_ITEM: usize = 32;
 /// `offsetof(estack_T, es_lnum)`

@@ -424,9 +424,13 @@ pub unsafe extern "C" fn reovim_do_autocmd_textyankpost(
         value::reovim_tv_dict_add_str_len(dict, c"operator".as_ptr().cast(), 8, text.as_ptr(), -1);
         value::reovim_tv_dict_add_bool(dict, c"visual".as_ptr().cast(), 6, i32::from((*o).visual));
         value::reovim_tv_dict_set_keys_readonly(dict);
-        *(&raw mut crate::startup::globals_retired::textlock).cast::<i32>() += 1;
+        *crate::startup::globals_retired::textlock
+            .get()
+            .cast::<i32>() += 1;
         autocommands();
-        *(&raw mut crate::startup::globals_retired::textlock).cast::<i32>() -= 1;
+        *crate::startup::globals_retired::textlock
+            .get()
+            .cast::<i32>() -= 1;
         value::expression::evaluator::parser::reovim_restore_v_event(dict, saved.as_mut_ptr());
         *crate::input::register::retired::reovim_yank_recursive
             .get()

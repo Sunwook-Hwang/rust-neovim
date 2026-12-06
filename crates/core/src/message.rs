@@ -2468,7 +2468,9 @@ unsafe fn wait_return(redraw: i32) {
                 hit_return(true);
                 loop {
                     let interrupted = *host::interrupt();
-                    *(&raw mut crate::startup::globals_retired::no_mapping).cast::<i32>() += 1;
+                    *crate::startup::globals_retired::no_mapping
+                        .get()
+                        .cast::<i32>() += 1;
                     *crate::startup::globals_retired::allow_keys
                         .get()
                         .cast::<i32>() += 1;
@@ -2491,7 +2493,9 @@ unsafe fn wait_return(redraw: i32) {
                     if interrupted && *host::global_busy() == 0 {
                         *host::interrupt() = false;
                     }
-                    *(&raw mut crate::startup::globals_retired::no_mapping).cast::<i32>() -= 1;
+                    *crate::startup::globals_retired::no_mapping
+                        .get()
+                        .cast::<i32>() -= 1;
                     *crate::startup::globals_retired::allow_keys
                         .get()
                         .cast::<i32>() -= 1;

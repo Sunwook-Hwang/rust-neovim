@@ -25,7 +25,7 @@ pub(super) fn p_dg_ptr() -> *const i32 {
 }
 #[inline]
 pub(super) fn no_mapping_ptr() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::no_mapping).cast()
+    crate::startup::globals_retired::no_mapping.get().cast()
 }
 #[inline]
 pub(super) fn allow_keys_ptr() -> *mut i32 {
@@ -51,7 +51,7 @@ pub(super) fn e_number_exp_ptr() -> *const u8 {
 }
 #[inline]
 pub(super) fn curbuf_ptr() -> *mut *mut c_void {
-    (&raw mut crate::startup::globals_retired::curbuf).cast()
+    crate::startup::globals_retired::curbuf.get().cast()
 }
 #[inline]
 pub(super) fn p_enc_ptr() -> *mut *mut u8 {
@@ -63,7 +63,7 @@ pub(super) fn p_cpo_ptr() -> *mut *mut u8 {
 }
 #[inline]
 pub(super) fn curwin_ptr() -> *mut *mut c_void {
-    (&raw mut crate::startup::globals_retired::curwin).cast()
+    crate::startup::globals_retired::curwin.get().cast()
 }
 #[inline]
 pub(super) fn emsg_skip_ptr() -> *mut i32 {

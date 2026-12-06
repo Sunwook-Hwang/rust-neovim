@@ -7,7 +7,7 @@ const UNIX: bool = cfg!(unix);
 const STARTING: *const i32 = starting.get().cast_const().cast();
 const STDIN_TTY: *const bool = stdin_isatty.get().cast_const().cast();
 const STDOUT_TTY: *const bool = stdout_isatty.get().cast_const().cast();
-const WINDOW: *const *mut c_void = (&raw const curwin).cast();
+const WINDOW: *const *mut c_void = curwin.get().cast_const().cast();
 const SHELL_ERROR: i32 = 6;
 
 /// # Safety

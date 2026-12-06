@@ -149,8 +149,8 @@ unsafe extern "C-unwind" fn reovim_exception_source() -> *mut u8 {
 
 unsafe extern "C" fn reovim_exception_source_line() -> i32 {
     unsafe {
-        let len = exestack.len as usize;
-        exestack
+        let len = (*exestack.get()).len as usize;
+        (*exestack.get())
             .data
             .cast::<u8>()
             .add((len - 1) * ESTACK_SIZE + ESTACK_LNUM_OFFSET)

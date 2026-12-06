@@ -33,10 +33,14 @@ pub unsafe extern "C-unwind" fn reovim_ex_mkrc(argument: *mut c_void) {
             .get()
             .cast_const()
             .cast::<*const u8>();
-        let current_window =
-            (&raw const crate::startup::globals_retired::curwin).cast::<*mut c_void>();
-        let current_buffer =
-            (&raw const crate::startup::globals_retired::curbuf).cast::<*mut c_void>();
+        let current_window = crate::startup::globals_retired::curwin
+            .get()
+            .cast_const()
+            .cast::<*mut c_void>();
+        let current_buffer = crate::startup::globals_retired::curbuf
+            .get()
+            .cast_const()
+            .cast::<*mut c_void>();
         let current_tab = crate::startup::globals_retired::curtab
             .get()
             .cast_const()

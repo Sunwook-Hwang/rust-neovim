@@ -61,11 +61,17 @@ pub(crate) fn split() -> *const i32 {
 }
 #[inline(always)]
 pub(crate) fn columns() -> *const i32 {
-    (&raw const crate::startup::globals_retired::Columns).cast::<i32>()
+    crate::startup::globals_retired::Columns
+        .get()
+        .cast_const()
+        .cast::<i32>()
 }
 #[inline(always)]
 pub(crate) fn rows() -> *const i32 {
-    (&raw const crate::startup::globals_retired::Rows).cast::<i32>()
+    crate::startup::globals_retired::Rows
+        .get()
+        .cast_const()
+        .cast::<i32>()
 }
 #[inline(always)]
 pub(crate) fn preview_height() -> *const i64 {

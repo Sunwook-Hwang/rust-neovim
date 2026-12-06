@@ -225,11 +225,15 @@ unsafe fn global_mark(cache: *mut Map, e: &mut Entry, force: bool) {
             }
             return;
         }
-        let list = (*(&raw mut crate::startup::globals_retired::curwin).cast::<Native>())
-            .byte_add(layout.jumps)
-            .cast::<ExtendedMark>();
+        let list = (*crate::startup::globals_retired::curwin
+            .get()
+            .cast::<Native>())
+        .byte_add(layout.jumps)
+        .cast::<ExtendedMark>();
         let count = read::<i32>(
-            *(&raw mut crate::startup::globals_retired::curwin).cast::<Native>(),
+            *crate::startup::globals_retired::curwin
+                .get()
+                .cast::<Native>(),
             layout.jump_count,
         );
         let mut i = count;
@@ -261,17 +265,23 @@ unsafe fn global_mark(cache: *mut Map, e: &mut Entry, force: bool) {
         list.add(i as usize).write(fm);
         let count = (count + 1).min(100);
         write(
-            *(&raw mut crate::startup::globals_retired::curwin).cast::<Native>(),
+            *crate::startup::globals_retired::curwin
+                .get()
+                .cast::<Native>(),
             layout.jump_count,
             count,
         );
         let idx = read::<i32>(
-            *(&raw mut crate::startup::globals_retired::curwin).cast::<Native>(),
+            *crate::startup::globals_retired::curwin
+                .get()
+                .cast::<Native>(),
             layout.jump_index,
         );
         if idx >= i && idx < count {
             write(
-                *(&raw mut crate::startup::globals_retired::curwin).cast::<Native>(),
+                *crate::startup::globals_retired::curwin
+                    .get()
+                    .cast::<Native>(),
                 layout.jump_index,
                 idx + 1,
             );
@@ -299,7 +309,9 @@ unsafe fn buffers(e: &mut Entry) {
                 });
                 buflist_setfpos(
                     buf,
-                    *(&raw mut crate::startup::globals_retired::curwin).cast::<Native>(),
+                    *crate::startup::globals_retired::curwin
+                        .get()
+                        .cast::<Native>(),
                     pos.line,
                     pos.col,
                     false,
@@ -495,7 +507,9 @@ pub(super) unsafe extern "C" fn reovim_shada_read(fp: *mut File, flags: i32) {
             if !reovim_find_shada_parameter(i32::from(b'%')).is_null()
                 && read::<i32>(
                     read::<Native>(
-                        *(&raw mut crate::startup::globals_retired::curwin).cast::<Native>(),
+                        *crate::startup::globals_retired::curwin
+                            .get()
+                            .cast::<Native>(),
                         h.args,
                     ),
                     h.argc,

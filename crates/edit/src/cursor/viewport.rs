@@ -19,7 +19,7 @@ fn visual_active_ptr() -> *const bool {
 }
 #[inline]
 fn current_buf_ptr() -> *mut *mut c_void {
-    (&raw mut crate::startup::globals_retired::curbuf).cast()
+    crate::startup::globals_retired::curbuf.get().cast()
 }
 const W_P_LCS_PREC: usize = 208;
 pub(crate) use crate::value::abi_types::W_VALID_CURSOR;

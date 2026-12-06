@@ -109,7 +109,7 @@ pub(super) unsafe fn read_stdin() {
             .get()
             .cast_const()
             .cast::<bool>();
-        let curbuf = *(&raw const globals_retired::curbuf).cast::<*mut u8>();
+        let curbuf = *globals_retired::curbuf.get().cast_const().cast::<*mut u8>();
         if !(*curbuf.add(host::BUF_B_FFNAME).cast::<*mut c_char>()).is_null() {
             let stdin = buflist_new(ptr::null_mut(), ptr::null_mut(), 0, 2);
             if stdin.is_null() {
@@ -129,7 +129,7 @@ pub(super) unsafe fn read_stdin() {
                 true,
             );
             let stdin_handle = *stdin.cast::<u8>().add(host::BUF_HANDLE).cast::<c_int>();
-            let curbuf = *(&raw const globals_retired::curbuf).cast::<*mut u8>();
+            let curbuf = *globals_retired::curbuf.get().cast_const().cast::<*mut u8>();
             let empty = buf_is_empty(curbuf.cast());
             let mut command = [0u8; 100];
             let text = format!("silent! buffer {initial_handle}");
@@ -147,7 +147,7 @@ pub(super) unsafe fn read_stdin() {
         } else {
             set_buflisted(1);
             open_buffer(true, ptr::null_mut(), 0);
-            let curbuf = *(&raw const globals_retired::curbuf).cast::<*mut u8>();
+            let curbuf = *globals_retired::curbuf.get().cast_const().cast::<*mut u8>();
             if buf_is_empty(curbuf.cast())
                 && !(*curbuf.add(host::BUF_B_NEXT).cast::<*mut u8>()).is_null()
             {

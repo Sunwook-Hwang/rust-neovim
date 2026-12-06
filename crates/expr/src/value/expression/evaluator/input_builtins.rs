@@ -6,7 +6,7 @@ use crate::value::abi_types::SavedTypeahead;
 const STARS: *mut i32 = cmdline_star.get().cast();
 const VERBOSE: *const i64 = p_verbose.get().cast_const().cast();
 const ROW: *mut i32 = msg_row.get().cast();
-const ROWS: *const i32 = (&raw const Rows).cast();
+const ROWS: *const i32 = Rows.get().cast_const().cast();
 const LINES_LEFT: *mut i32 = lines_left.get().cast();
 const SCROLL: *mut i32 = msg_scroll.get().cast();
 const COMMAND_ROW: *const i32 = cmdline_row.get().cast_const().cast();

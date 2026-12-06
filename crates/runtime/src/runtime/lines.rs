@@ -45,10 +45,10 @@ pub(crate) unsafe fn reovim_get_sourced_lnum(getter: Option<Getter>, cookie: *mu
         if getter.is_some_and(|g| core::ptr::eq(g as *const c_void, source_getter())) {
             load(cookie, super::retired::cookie().line)
         } else {
-            (*exestack
+            (*(*exestack.get())
                 .data
                 .cast::<StackEntry>()
-                .add(exestack.len as usize - 1))
+                .add((*exestack.get()).len as usize - 1))
             .line
         }
     }

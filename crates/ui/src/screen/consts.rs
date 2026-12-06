@@ -225,7 +225,7 @@ pub(crate) const NEED_DIFF_REDRAW: *const bool = crate::startup::globals_retired
     .cast();
 /// `&display_tick`
 pub(crate) const DISPLAY_TICK: *mut u64 =
-    (&raw mut crate::startup::globals_retired::display_tick).cast();
+    crate::startup::globals_retired::display_tick.get().cast();
 /// `&msg_did_scroll`
 pub(crate) const MESSAGE_DID_SCROLL: *mut bool =
     crate::startup::globals_retired::msg_did_scroll.get().cast();

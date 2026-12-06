@@ -266,8 +266,12 @@ pub(super) unsafe extern "C" fn reovim_terminal_send_mouse_event(
                 _ => None,
             };
             if let Some(dir) = scroll {
-                let save = *(&raw mut crate::startup::globals_retired::curwin).cast::<Terminal>();
-                *(&raw mut crate::startup::globals_retired::curwin).cast::<Terminal>() = win;
+                let save = *crate::startup::globals_retired::curwin
+                    .get()
+                    .cast::<Terminal>();
+                *crate::startup::globals_retired::curwin
+                    .get()
+                    .cast::<Terminal>() = win;
                 *CURBUF = win_buf;
                 let mut op: OperatorArguments = core::mem::zeroed();
                 let mut cmd: Command = core::mem::zeroed();
@@ -277,19 +281,27 @@ pub(super) unsafe extern "C" fn reovim_terminal_send_mouse_event(
                 cmd.argument = dir;
                 do_mousescroll(&raw mut cmd);
                 write(
-                    *(&raw mut crate::startup::globals_retired::curwin).cast::<Terminal>(),
+                    *crate::startup::globals_retired::curwin
+                        .get()
+                        .cast::<Terminal>(),
                     h.redraw,
                     true,
                 );
-                *(&raw mut crate::startup::globals_retired::curwin).cast::<Terminal>() = save;
+                *crate::startup::globals_retired::curwin
+                    .get()
+                    .cast::<Terminal>() = save;
                 *CURBUF = read(
-                    *(&raw mut crate::startup::globals_retired::curwin).cast::<Terminal>(),
+                    *crate::startup::globals_retired::curwin
+                        .get()
+                        .cast::<Terminal>(),
                     h.buffer,
                 );
                 redraw_later(win, h.invalid);
                 (h.invalidate)(term, -1, -1);
                 return win
-                    == *(&raw mut crate::startup::globals_retired::curwin).cast::<Terminal>();
+                    == *crate::startup::globals_retired::curwin
+                        .get()
+                        .cast::<Terminal>();
             }
             if c == K_LEFTRELEASE && own {
                 return false;

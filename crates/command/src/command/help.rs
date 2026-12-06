@@ -97,7 +97,10 @@ fn split_below() -> *const i32 {
 }
 #[inline(always)]
 fn columns() -> *const i32 {
-    (&raw const crate::startup::globals_retired::Columns).cast::<i32>()
+    crate::startup::globals_retired::Columns
+        .get()
+        .cast_const()
+        .cast::<i32>()
 }
 #[inline(always)]
 fn height() -> *const i64 {

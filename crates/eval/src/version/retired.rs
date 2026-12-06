@@ -251,8 +251,14 @@ pub unsafe extern "C-unwind" fn list_version() {
 
 pub unsafe extern "C" fn may_show_intro() -> bool {
     unsafe {
-        let buf = *(&raw const globals_retired::curbuf).cast::<*mut c_void>();
-        let win = *(&raw const globals_retired::curwin).cast::<*mut c_void>();
+        let buf = *globals_retired::curbuf
+            .get()
+            .cast_const()
+            .cast::<*mut c_void>();
+        let win = *globals_retired::curwin
+            .get()
+            .cast_const()
+            .cast::<*mut c_void>();
         let p_shm = *globals_retired::p_shm
             .get()
             .cast_const()

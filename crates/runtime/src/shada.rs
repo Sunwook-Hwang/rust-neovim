@@ -95,7 +95,10 @@ const P_VERBOSE: *const i64 = crate::startup::globals_retired::p_verbose
     .cast_const()
     .cast();
 /// `&curbuf`
-const CURBUF: *const Native = (&raw const crate::startup::globals_retired::curbuf).cast();
+const CURBUF: *const Native = crate::startup::globals_retired::curbuf
+    .get()
+    .cast_const()
+    .cast();
 #[allow(non_snake_case)]
 unsafe extern "C" fn KeyDict__shada_search_pat_get_field(
     str_: *const u8,

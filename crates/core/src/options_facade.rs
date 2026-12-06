@@ -57,7 +57,8 @@ pub mod host {
     }
     #[inline(always)]
     pub fn state() -> *const i32 {
-        (&raw mut crate::startup::globals_retired::State)
+        crate::startup::globals_retired::State
+            .get()
             .cast_const()
             .cast()
     }

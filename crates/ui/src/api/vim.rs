@@ -250,7 +250,9 @@ pub mod vim_hf {
     }
     #[inline(always)]
     pub(crate) fn textlock() -> *mut i32 {
-        ((&raw mut crate::startup::globals_retired::textlock).cast::<i32>())
+        (crate::startup::globals_retired::textlock
+            .get()
+            .cast::<i32>())
     }
     #[inline(always)]
     pub(crate) fn redraw_bits() -> [u64; 5] {
@@ -258,7 +260,10 @@ pub mod vim_hf {
     }
     #[inline(always)]
     pub(crate) fn command_preview() -> *const bool {
-        ((&raw const crate::startup::globals_retired::cmdpreview).cast::<bool>())
+        (crate::startup::globals_retired::cmdpreview
+            .get()
+            .cast_const()
+            .cast::<bool>())
     }
     #[inline(always)]
     pub(crate) fn complete_info_bit() -> u64 {

@@ -140,10 +140,10 @@ pub(super) unsafe extern "C" fn reovim_userfunc_undefined(name: *mut u8) -> bool
 #[inline]
 unsafe fn estack_top() -> *mut u8 {
     unsafe {
-        exestack
+        (*exestack.get())
             .data
             .cast::<u8>()
-            .add(((exestack.len - 1) as usize) * 32)
+            .add((((*exestack.get()).len - 1) as usize) * 32)
     }
 }
 
@@ -412,7 +412,7 @@ pub mod user_host {
     }
     #[inline(always)]
     pub fn rows() -> *const i32 {
-        (&raw const globals_retired::Rows).cast()
+        globals_retired::Rows.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn verbose() -> *const i64 {
@@ -420,7 +420,7 @@ pub mod user_host {
     }
     #[inline(always)]
     pub fn script_count() -> *const i32 {
-        (&raw const script_items).cast()
+        script_items.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn local_usage() -> *mut *mut bool {

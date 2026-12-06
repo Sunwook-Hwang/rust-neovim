@@ -104,7 +104,7 @@ pub mod input_hf {
     }
     #[inline(always)]
     pub(crate) fn columns() -> *const i32 {
-        (&raw const Columns).cast()
+        Columns.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn io_buffer() -> *mut u8 {

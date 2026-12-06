@@ -23,7 +23,10 @@ unsafe fn scroll(cap: *mut Command) {
             .get()
             .cast_const()
             .cast::<i32>();
-        let state = (&raw const crate::startup::globals_retired::State).cast::<i32>();
+        let state = crate::startup::globals_retired::State
+            .get()
+            .cast_const()
+            .cast::<i32>();
         let vertical = crate::startup::globals_retired::p_mousescroll_vert
             .get()
             .cast_const()

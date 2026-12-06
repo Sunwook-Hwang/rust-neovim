@@ -171,7 +171,11 @@ pub(super) unsafe fn kernel_check(
                     crate::value::window::host::win_cursor(),
                 );
                 if kind != SPELL_COUNT
-                    && *(&raw const crate::startup::globals_retired::State).cast::<i32>() & 0x10
+                    && *crate::startup::globals_retired::State
+                        .get()
+                        .cast_const()
+                        .cast::<i32>()
+                        & 0x10
                         != 0
                     && (*position).line == line.line
                     && (*position).col >= state.previous.offset_from(state.text) as i32

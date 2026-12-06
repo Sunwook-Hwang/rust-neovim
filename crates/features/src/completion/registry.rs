@@ -66,7 +66,7 @@ pub(crate) unsafe fn local_commands() -> *mut GArray {
 unsafe fn current() -> *mut GArray {
     unsafe {
         reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-            *(&raw mut globals_retired::curbuf).cast(),
+            *globals_retired::curbuf.get().cast(),
         )
         .field(reovim_state::typed_refs::buf::USER_COMMANDS)
         .cast()
@@ -119,7 +119,7 @@ pub unsafe extern "C-unwind" fn reovim_uc_clear(array: *mut GArray) {
 pub unsafe extern "C-unwind" fn reovim_ex_comclear() {
     unsafe {
         reovim_uc_clear(retired::ucmds.get());
-        if !(*(&raw mut globals_retired::curbuf).cast::<*mut c_void>()).is_null() {
+        if !(*globals_retired::curbuf.get().cast::<*mut c_void>()).is_null() {
             reovim_uc_clear(current());
         }
     }

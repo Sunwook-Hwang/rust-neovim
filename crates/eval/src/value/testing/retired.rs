@@ -100,7 +100,7 @@ pub(super) fn lines_left() -> *mut i32 {
 #[allow(non_snake_case)]
 #[inline]
 pub(super) fn Rows() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::Rows).cast()
+    crate::startup::globals_retired::Rows.get().cast()
 }
 #[inline]
 pub(super) fn emsg_assert_fails_msg() -> *mut *mut u8 {

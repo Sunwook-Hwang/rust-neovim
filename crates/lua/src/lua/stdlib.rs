@@ -55,7 +55,7 @@ fn get_buffer() -> unsafe extern "C-unwind" fn(i32) -> *mut c_void {
 }
 #[inline(always)]
 fn current_buffer() -> *mut *mut c_void {
-    (&raw mut retired::curbuf).cast()
+    retired::curbuf.get().cast()
 }
 #[inline(always)]
 fn get_window() -> unsafe extern "C-unwind" fn(i32) -> *mut c_void {

@@ -205,7 +205,11 @@ pub(crate) unsafe fn reovim_uc_list(name: *mut u8, name_length: usize) {
                     (*cmd).replacement,
                     false,
                     if name_length == 0 {
-                        *(&raw const crate::startup::globals_retired::Columns).cast::<i32>() - 47
+                        *crate::startup::globals_retired::Columns
+                            .get()
+                            .cast_const()
+                            .cast::<i32>()
+                            - 47
                     } else {
                         0
                     },

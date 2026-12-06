@@ -46,7 +46,7 @@ unsafe fn walk(
     unsafe {
         encode_walk(
             specials,
-            (&raw const eval_msgpack_type_lists).cast(),
+            eval_msgpack_type_lists.get().cast(),
             format,
             output,
             tv,
@@ -58,7 +58,7 @@ unsafe fn walk(
 // `static` C callbacks of the retired file, ported one to one. `_()` does not translate in
 // this build (`ENABLE_LIBINTL=OFF`).
 pub(crate) unsafe extern "C" fn reovim_codec_msgpack_string() -> *const List {
-    unsafe { eval_msgpack_type_lists[MP_STRING] }
+    unsafe { (*eval_msgpack_type_lists.get())[MP_STRING] }
 }
 pub(crate) unsafe extern "C" fn reovim_codec_json_error(kind: i32, length: i32, text: *const u8) {
     unsafe {

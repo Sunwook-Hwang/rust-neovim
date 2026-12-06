@@ -4,11 +4,14 @@ use crate::{input::edit::text::CharacterSizeContext as Context, value::mbyte::Po
 use core::{ffi::c_void, ptr};
 #[inline]
 fn current_win() -> *mut *mut c_void {
-    (&raw mut crate::startup::globals_retired::curwin).cast()
+    crate::startup::globals_retired::curwin.get().cast()
 }
 #[inline]
 fn state_ptr() -> *const i32 {
-    (&raw const crate::startup::globals_retired::State).cast()
+    crate::startup::globals_retired::State
+        .get()
+        .cast_const()
+        .cast()
 }
 #[inline]
 fn visual_active_ptr() -> *const bool {

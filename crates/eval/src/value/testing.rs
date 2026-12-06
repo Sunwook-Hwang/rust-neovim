@@ -273,10 +273,10 @@ pub(super) unsafe fn reovim_testing_prepare(array: *mut GArray) {
     // SAFETY: Caller guarantees `array` is writable and execution stack is initialized.
     unsafe {
         let source = retired::estack_sfile(retired::ESTACK_NONE);
-        let line = (*retired::exestack
+        let line = (*(*retired::exestack.get())
             .data
             .cast::<expression::evaluator::provider::StackEntry>()
-            .offset(retired::exestack.len as isize - 1))
+            .offset((*retired::exestack.get()).len as isize - 1))
         .line;
         garray::reovim_ga_init(array, 1, 100);
         if !source.is_null() {

@@ -210,7 +210,7 @@ text!(reovim_do_insert_char_pre,(character:i32)->*mut u8,_h,{
 let mode=crate::input::state::state_hf::mode().cast_mut();let saved= *mode;
  if character==29||!has_event(CHARACTER_PRE_EVENT){return core::ptr::null_mut();}
  let mut bytes=[0u8;22];let length=crate::unicode::reovim_utf_char2bytes(character,bytes.as_mut_ptr())as usize;bytes[length]=0;
- *(&raw mut crate::startup::globals_retired::textlock).cast::<i32>()+=1;crate::input::edit::controller::set_variable(CHARACTER_VARIABLE,bytes.as_ptr(),length as isize);
+ *crate::startup::globals_retired::textlock.get().cast::<i32>()+=1;crate::input::edit::controller::set_variable(CHARACTER_VARIABLE,bytes.as_ptr(),length as isize);
  let mut result=core::ptr::null_mut();
  if super::controller::reovim_ins_apply_autocmds(CHARACTER_PRE_EVENT)!=0{
   let value=variable_string(CHARACTER_VARIABLE);
@@ -218,7 +218,7 @@ let mode=crate::input::state::state_hf::mode().cast_mut();let saved= *mode;
    result=crate::allocation::reovim_xstrdup(variable_string(CHARACTER_VARIABLE));
   }
  }
- crate::input::edit::controller::set_variable(CHARACTER_VARIABLE,core::ptr::null(),-1);*(&raw mut crate::startup::globals_retired::textlock).cast::<i32>()-=1;*mode=saved;result
+ crate::input::edit::controller::set_variable(CHARACTER_VARIABLE,core::ptr::null(),-1);*crate::startup::globals_retired::textlock.get().cast::<i32>()-=1;*mode=saved;result
 });
 unsafe fn prompt_start() -> *mut super::Position {
     unsafe { super::buffer().add(super::PROMPT_START_OFFSET).cast() }

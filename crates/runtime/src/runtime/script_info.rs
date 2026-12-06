@@ -39,7 +39,7 @@ pub(crate) unsafe fn reovim_ex_scriptnames(e: *mut Exarg) {
         if (*e).addr_count > 0 || *(*e).arg != 0 {
             if (*e).addr_count > 0 {
                 let id = (*e).line2;
-                if !(1..=script_items.len).contains(&id) {
+                if !(1..=(*script_items.get()).len).contains(&id) {
                     (h.error)(ptr::null());
                     return;
                 }
@@ -53,7 +53,7 @@ pub(crate) unsafe fn reovim_ex_scriptnames(e: *mut Exarg) {
         }
         message::reovim_msg_ext_set_kind(c"list_cmd".as_ptr().cast());
         let mut id = 1;
-        while id <= script_items.len
+        while id <= (*script_items.get()).len
             && !*crate::startup::globals_retired::got_int
                 .get()
                 .cast::<bool>()
@@ -115,7 +115,7 @@ pub(super) unsafe fn reovim_f_getscriptinfo(args: *const Value, ret: *mut Value)
     // SAFETY: `args` and `ret` are valid builtin function value pointers on the main thread.
     unsafe {
         let h = super::retired::script_info_host();
-        let list = value::reovim_tv_list_alloc_ret(ret, script_items.len as isize);
+        let list = value::reovim_tv_list_alloc_ret(ret, (*script_items.get()).len as isize);
         if reovim_value_check_optional_dict(args, 0) == 0 {
             return;
         }
@@ -155,7 +155,7 @@ pub(super) unsafe fn reovim_f_getscriptinfo(args: *const Value, ret: *mut Value)
         }
         let filter = !matches.prog.is_null();
         let mut i = id.max(1);
-        while i <= i64::from(script_items.len) && (id <= 0 || i == id) {
+        while i <= i64::from((*script_items.get()).len) && (id <= 0 || i == id) {
             let n = i as i32;
             i += 1;
             let path = scripts::name(n);

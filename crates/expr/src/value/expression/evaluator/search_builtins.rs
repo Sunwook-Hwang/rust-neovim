@@ -12,8 +12,8 @@ pub struct Arguments {
 const WRAPSCAN: *mut i32 = p_ws.get().cast();
 const CPOPTIONS: *mut *mut u8 = p_cpo.get().cast();
 const EMPTY_OPTION: *mut u8 = empty_string_option.get().cast();
-const WINDOW: *const *mut u8 = (&raw const curwin).cast();
-const BUFFER: *const *mut c_void = (&raw const curbuf).cast();
+const WINDOW: *const *mut u8 = curwin.get().cast_const().cast();
+const BUFFER: *const *mut c_void = curbuf.get().cast_const().cast();
 const CURSOR: usize = 136;
 const WANTED: usize = 152;
 use crate::ffi::libc_ext::snprintf;

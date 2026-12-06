@@ -19,15 +19,18 @@ pub const BUF_LINES: usize = 8;
 pub(crate) const WIN_SET_CURSWANT: usize = 152;
 #[inline]
 fn current_win() -> *mut *mut c_void {
-    (&raw mut crate::startup::globals_retired::curwin).cast()
+    crate::startup::globals_retired::curwin.get().cast()
 }
 #[inline]
 fn current_buf() -> *mut *mut c_void {
-    (&raw mut crate::startup::globals_retired::curbuf).cast()
+    crate::startup::globals_retired::curbuf.get().cast()
 }
 #[inline]
 fn state_ptr() -> *const i32 {
-    (&raw const crate::startup::globals_retired::State).cast()
+    crate::startup::globals_retired::State
+        .get()
+        .cast_const()
+        .cast()
 }
 #[inline]
 fn restart_ptr() -> *const i32 {

@@ -7,7 +7,7 @@ pub(crate) const MP_EXT: i32 = 7;
 
 #[inline]
 pub unsafe fn msgpack_type_list(kind: usize) -> *const List {
-    unsafe { json::retired::eval_msgpack_type_lists[kind] }
+    unsafe { (*json::retired::eval_msgpack_type_lists.get())[kind] }
 }
 
 /// # Safety
@@ -16,7 +16,7 @@ pub unsafe extern "C" fn reovim_decode_special(output: *mut Value, kind: i32, va
     unsafe {
         let dict = reovim_tv_dict_alloc();
         let type_item = reovim_tv_dict_item_alloc_len(c"_TYPE".as_ptr().cast(), 5);
-        let list = json::retired::eval_msgpack_type_lists[kind as usize];
+        let list = (*json::retired::eval_msgpack_type_lists.get())[kind as usize];
         (*type_item).value = Value {
             kind: LIST,
             lock: 0,

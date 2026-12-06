@@ -588,7 +588,11 @@ pub mod mbyte_hf {
     }
     #[inline(always)]
     pub fn current_win() -> *const *mut c_void {
-        ((&raw const crate::startup::globals_retired::curwin).cast::<*mut u8>()).cast()
+        (crate::startup::globals_retired::curwin
+            .get()
+            .cast_const()
+            .cast::<*mut u8>())
+        .cast()
     }
     #[inline(always)]
     pub fn window_cursor() -> usize {
@@ -692,7 +696,10 @@ pub unsafe extern "C" fn enc_canon_props(name: *const u8) -> i32 {
 
 pub unsafe extern "C" fn bomb_size() -> i32 {
     unsafe {
-        let buf = *(&raw const crate::startup::globals_retired::curbuf).cast::<*mut u8>();
+        let buf = *crate::startup::globals_retired::curbuf
+            .get()
+            .cast_const()
+            .cast::<*mut u8>();
         let fenc = *buf.add(BUF_B_P_FENC).cast::<*const u8>();
         let bomb = *buf.add(BUF_B_P_BOMB).cast::<i32>() != 0;
         let bin = *buf.add(BUF_B_P_BIN).cast::<i32>() != 0;
@@ -708,9 +715,12 @@ pub unsafe extern "C" fn remove_bom(s: *mut u8) {
 
 pub unsafe extern "C" fn mb_get_class(p: *const u8) -> i32 {
     unsafe {
-        let chartab = (*(&raw const crate::startup::globals_retired::curbuf).cast::<*mut u8>())
-            .add(BUF_B_CHARTAB)
-            .cast::<u64>();
+        let chartab = (*crate::startup::globals_retired::curbuf
+            .get()
+            .cast_const()
+            .cast::<*mut u8>())
+        .add(BUF_B_CHARTAB)
+        .cast::<u64>();
         reovim_mb_class(p, chartab, reovim_unicode_property)
     }
 }
@@ -1016,9 +1026,12 @@ pub extern "C" fn utf_printable(c: i32) -> bool {
 
 pub unsafe extern "C" fn utf_class(c: i32) -> i32 {
     unsafe {
-        let chartab = (*(&raw const crate::startup::globals_retired::curbuf).cast::<*mut u8>())
-            .add(BUF_B_CHARTAB)
-            .cast::<u64>();
+        let chartab = (*crate::startup::globals_retired::curbuf
+            .get()
+            .cast_const()
+            .cast::<*mut u8>())
+        .add(BUF_B_CHARTAB)
+        .cast::<u64>();
         reovim_utf_class(c, chartab, reovim_unicode_property)
     }
 }
@@ -1178,11 +1191,18 @@ pub unsafe extern "C" fn utf_valid_string(s: *const u8, end: *const u8) -> bool 
 
 pub unsafe extern "C" fn mb_adjust_cursor() {
     unsafe {
-        let cursor = (*(&raw const crate::startup::globals_retired::curwin).cast::<*mut u8>())
-            .add(WIN_W_CURSOR)
-            .cast::<Position>();
+        let cursor = (*crate::startup::globals_retired::curwin
+            .get()
+            .cast_const()
+            .cast::<*mut u8>())
+        .add(WIN_W_CURSOR)
+        .cast::<Position>();
         crate::upcalls_l5_edit::reovim_upcall_l5e_m_mb_adjustpos(
-            (*(&raw const crate::startup::globals_retired::curbuf).cast::<*mut u8>()).cast(),
+            (*crate::startup::globals_retired::curbuf
+                .get()
+                .cast_const()
+                .cast::<*mut u8>())
+            .cast(),
             cursor,
         );
     }
@@ -1323,9 +1343,12 @@ pub unsafe extern "C" fn f_getcellwidths(argvars: *mut Value, rettv: *mut Value,
 
 pub unsafe extern "C" fn f_charclass(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
     unsafe {
-        let chartab = (*(&raw const crate::startup::globals_retired::curbuf).cast::<*mut u8>())
-            .add(BUF_B_CHARTAB)
-            .cast::<u64>();
+        let chartab = (*crate::startup::globals_retired::curbuf
+            .get()
+            .cast_const()
+            .cast::<*mut u8>())
+        .add(BUF_B_CHARTAB)
+        .cast::<u64>();
         reovim_upcall_l4e_t_f_charclass(
             argvars.cast(),
             rettv.cast(),

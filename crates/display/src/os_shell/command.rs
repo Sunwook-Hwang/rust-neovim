@@ -49,14 +49,17 @@ pub(super) unsafe fn free(p: *mut u8) {
 }
 unsafe extern "C" fn reovim_os_call_shell(cmd: *mut u8, flags: i32, extra: *mut u8) -> i32 {
     unsafe {
-        let previous = *(&raw const crate::startup::globals_retired::State).cast::<i32>();
+        let previous = *crate::startup::globals_retired::State
+            .get()
+            .cast_const()
+            .cast::<i32>();
         let mut input: NativeVec<u8> = mem::zeroed();
         let mut output = ptr::null_mut();
         let mut dest = ptr::null_mut();
         let mut forward = flags & (SHELL_OPT_HIDE_MESS | SHELL_OPT_EXPAND) == 0;
         reovim_signal_reject_deadly();
         if forward {
-            *(&raw mut crate::startup::globals_retired::State).cast::<i32>() = MODE_EXTERNCMD;
+            *crate::startup::globals_retired::State.get().cast::<i32>() = MODE_EXTERNCMD;
             if flags & SHELL_OPT_WRITE != 0 {
                 reovim_read_input(&mut input);
             }
@@ -101,7 +104,7 @@ unsafe extern "C" fn reovim_os_call_shell(cmd: *mut u8, flags: i32, extra: *mut 
             message::reovim_msg_puts(reovim_text_gettext(c"shell returned ".as_ptr().cast()));
             message::reovim_msg_outnum(code);
         }
-        *(&raw mut crate::startup::globals_retired::State).cast::<i32>() = previous;
+        *crate::startup::globals_retired::State.get().cast::<i32>() = previous;
         reovim_signal_accept_deadly();
         code
     }

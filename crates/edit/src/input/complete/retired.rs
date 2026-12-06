@@ -281,7 +281,10 @@ pub mod host_retired {
     }
     #[inline(always)]
     pub fn current_buffer() -> *const *mut c_void {
-        (&raw const crate::startup::globals_retired::curbuf).cast::<*mut c_void>()
+        crate::startup::globals_retired::curbuf
+            .get()
+            .cast_const()
+            .cast::<*mut c_void>()
     }
     #[inline(always)]
     pub fn ignore_case() -> *const i32 {
@@ -331,7 +334,7 @@ pub mod host_retired {
     }
     #[inline(always)]
     pub fn dictionary_number_buffer() -> *mut u8 {
-        (&raw mut reovim_dictionary_number_buffer).cast::<u8>()
+        reovim_dictionary_number_buffer.get().cast::<u8>()
     }
     #[inline(always)]
     pub fn completed_item_index() -> i32 {
@@ -679,7 +682,9 @@ pub mod host_retired {
     }
     #[inline(always)]
     pub fn text_lock() -> *mut i32 {
-        (&raw mut crate::startup::globals_retired::textlock).cast::<i32>()
+        crate::startup::globals_retired::textlock
+            .get()
+            .cast::<i32>()
     }
     #[inline(always)]
     pub fn first_buffer() -> *const *mut c_void {

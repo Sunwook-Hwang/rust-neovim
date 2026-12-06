@@ -3,7 +3,7 @@
 use self::viewport_builtins_funcs_retired::*;
 use super::*;
 const POSITION: *const position::PositionHost = &raw const reovim_position_host;
-const WINDOW: *const *mut u8 = (&raw const curwin).cast();
+const WINDOW: *const *mut u8 = curwin.get().cast_const().cast();
 const BUFFER_NUMBER_OFFSET: usize = 0;
 /// # Safety
 /// Host offsets, window lookup and persistent position storage match Native layouts.

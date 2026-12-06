@@ -371,7 +371,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_fs_replace_stdin_to_conin() {
 /// Returns mutable pointer to global `curbuf` for `reovim-storage::memline`.
 #[unsafe(export_name = "reovim_upcall_l2_ml_curbuf_ptr")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_ml_curbuf_ptr() -> *mut *mut c_void {
-    (&raw mut crate::startup::globals_retired::curbuf).cast()
+    crate::startup::globals_retired::curbuf.get().cast()
 }
 
 /// Returns pointer to `inhibit_delete_count` for `reovim-storage::memline`.

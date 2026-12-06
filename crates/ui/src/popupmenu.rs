@@ -489,7 +489,7 @@ unsafe fn vertical(
         let p_ph = *globals_retired::p_ph.get().cast_const().cast::<i64>();
         let place_above = should_place_above(size, cursor, above, below, border, p_ph);
         (*s).above = place_above;
-        let is_cmd = *(&raw const globals_retired::State).cast::<i32>() & COMMAND_MODE != 0
+        let is_cmd = *globals_retired::State.get().cast_const().cast::<i32>() & COMMAND_MODE != 0
             && target.is_null();
         let (row, height) = if place_above {
             let context = if is_cmd {
@@ -546,14 +546,15 @@ unsafe fn aligned_width(width: i32, available: i32) -> bool {
 unsafe fn horizontal(target: *mut c_void, cursor: i32, border: i32) {
     unsafe {
         let s = pum_state();
-        let max = (*(&raw const globals_retired::Columns).cast::<i32>()).max(if target.is_null() {
-            0
-        } else {
-            reovim_state::typed_refs::WindowRef::from_raw_unchecked(target)
-                .read(reovim_state::typed_refs::win::COL)
-                + reovim_state::typed_refs::WindowRef::from_raw_unchecked(target)
-                    .read(reovim_state::typed_refs::win::VIEW_WIDTH)
-        });
+        let max =
+            (*globals_retired::Columns.get().cast_const().cast::<i32>()).max(if target.is_null() {
+                0
+            } else {
+                reovim_state::typed_refs::WindowRef::from_raw_unchecked(target)
+                    .read(reovim_state::typed_refs::win::COL)
+                    + reovim_state::typed_refs::WindowRef::from_raw_unchecked(target)
+                        .read(reovim_state::typed_refs::win::VIEW_WIDTH)
+            });
         let desired = (*s).base_width + (*s).kind_width + (*s).extra_width;
         let mut available = if (*s).rightleft {
             cursor - (*s).scrollbar + 1 - border
@@ -655,7 +656,7 @@ unsafe fn text_attrs(text: *mut u8, kind: i32, user: i32) -> *mut i32 {
         {
             return ptr::null_mut();
         }
-        let command = *(&raw const globals_retired::State).cast::<i32>() & COMMAND_MODE != 0;
+        let command = *globals_retired::State.get().cast_const().cast::<i32>() & COMMAND_MODE != 0;
         let leader = if command {
             crate::completion::boundary::reovim_cmdline_compl_pattern()
         } else {
@@ -669,11 +670,12 @@ unsafe fn text_attrs(text: *mut u8, kind: i32, user: i32) -> *mut i32 {
             row.resize(string_width(text) as usize, 0);
             row.as_mut_ptr()
         });
-        let in_fuzzy = if *(&raw const globals_retired::State).cast::<i32>() & COMMAND_MODE != 0 {
-            crate::completion::boundary::reovim_cmdline_compl_is_fuzzy()
-        } else {
-            crate::input::complete::tail::reovim_get_cot_flags() & FUZZY_FLAG != 0
-        };
+        let in_fuzzy =
+            if *globals_retired::State.get().cast_const().cast::<i32>() & COMMAND_MODE != 0 {
+                crate::completion::boundary::reovim_cmdline_compl_is_fuzzy()
+            } else {
+                crate::input::complete::tail::reovim_get_cot_flags() & FUZZY_FLAG != 0
+            };
         let leader_length = crate::garray::string_len(leader);
         let mut matched_length = -1;
         if in_fuzzy && !fuzzy_positions(text, leader) {
@@ -952,8 +954,8 @@ unsafe fn position_at_mouse(minimum_width: i32) {
     unsafe {
         let s = pum_state();
         let (mut max_row, mut max_col) = (
-            *(&raw const globals_retired::Rows).cast::<i32>(),
-            *(&raw const globals_retired::Columns).cast::<i32>(),
+            *globals_retired::Rows.get().cast_const().cast::<i32>(),
+            *globals_retired::Columns.get().cast_const().cast::<i32>(),
         );
         let (mut grid, mut row, mut col) = (
             *globals_retired::mouse_grid.get().cast_const().cast::<i32>(),
@@ -981,10 +983,10 @@ unsafe fn position_at_mouse(minimum_width: i32) {
                 let width = reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
                     .read(reovim_state::typed_refs::win::VIEW_WIDTH);
                 if height > 0 || width > 0 {
-                    max_row =
-                        (*(&raw const globals_retired::Rows).cast::<i32>() - wr).max(wr + height);
-                    max_col =
-                        (*(&raw const globals_retired::Columns).cast::<i32>() - wc).max(wc + width);
+                    max_row = (*globals_retired::Rows.get().cast_const().cast::<i32>() - wr)
+                        .max(wr + height);
+                    max_col = (*globals_retired::Columns.get().cast_const().cast::<i32>() - wc)
+                        .max(wc + width);
                 }
             }
         }
@@ -1213,15 +1215,16 @@ unsafe fn display(
         let grids = &*grid_host();
         if !(*state).visible {
             (*state).external = *crate::ui::ui_hf::extensions().add(1)
-                || (*(&raw const globals_retired::State).cast::<i32>() & COMMAND_MODE != 0
+                || (*globals_retired::State.get().cast_const().cast::<i32>() & COMMAND_MODE != 0
                     && *crate::ui::ui_hf::extensions().add(3));
         }
-        (*state).rightleft = *(&raw const globals_retired::State).cast::<i32>() & COMMAND_MODE == 0
-            && reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-                *crate::value::window::host::current_win(),
-            )
-            .read(reovim_state::typed_refs::win::RIGHTLEFT)
-                != 0;
+        (*state).rightleft =
+            *globals_retired::State.get().cast_const().cast::<i32>() & COMMAND_MODE == 0
+                && reovim_state::typed_refs::WindowRef::from_raw_unchecked(
+                    *crate::value::window::host::current_win(),
+                )
+                .read(reovim_state::typed_refs::win::RIGHTLEFT)
+                    != 0;
         let border = border_width();
         let mut repeat = 0;
         loop {
@@ -1229,7 +1232,8 @@ unsafe fn display(
             (*state).drawn = true;
             validate_column(*crate::value::window::host::current_win());
             let current = *crate::value::window::host::current_win();
-            let command = *(&raw const globals_retired::State).cast::<i32>() & COMMAND_MODE != 0;
+            let command =
+                *globals_retired::State.get().cast_const().cast::<i32>() & COMMAND_MODE != 0;
             let mut above = 0;
             let mut below = (*globals_retired::cmdline_row
                 .get()
@@ -1286,7 +1290,7 @@ unsafe fn display(
                     )
                 }) + start;
                 col %= if command_window.is_null() {
-                    *(&raw const globals_retired::Columns).cast::<i32>()
+                    *globals_retired::Columns.get().cast_const().cast::<i32>()
                 } else {
                     reovim_state::typed_refs::WindowRef::from_raw_unchecked(command_window)
                         .read(reovim_state::typed_refs::win::VIEW_WIDTH)
@@ -1396,8 +1400,9 @@ unsafe fn display(
                 break;
             }
         }
-        (*pum_grid()).zindex = POPUP_ZINDEX
-            [usize::from(*(&raw const globals_retired::State).cast::<i32>() & COMMAND_MODE != 0)];
+        (*pum_grid()).zindex = POPUP_ZINDEX[usize::from(
+            *globals_retired::State.get().cast_const().cast::<i32>() & COMMAND_MODE != 0,
+        )];
         redraw(scratch);
     }
 }
@@ -1510,8 +1515,8 @@ unsafe fn preview_text(window: *mut c_void, info: *mut u8, line: *mut i32, max_w
             kind: -1,
             message: ptr::null_mut(),
         };
-        let saved_lock = *(&raw mut globals_retired::textlock).cast::<i32>();
-        *(&raw mut globals_retired::textlock).cast::<i32>() = 0;
+        let saved_lock = *globals_retired::textlock.get().cast::<i32>();
+        *globals_retired::textlock.get().cast::<i32>() = 0;
         pum_buffer_set_lines(
             0,
             load(buffer, PREVIEW_BUFFER[1]),
@@ -1522,7 +1527,7 @@ unsafe fn preview_text(window: *mut c_void, info: *mut u8, line: *mut i32, max_w
             &mut arena,
             &mut error,
         );
-        *(&raw mut globals_retired::textlock).cast::<i32>() = saved_lock;
+        *globals_retired::textlock.get().cast::<i32>() = saved_lock;
         if error.kind != -1 {
             crate::message::reovim_emsg(error.message);
             crate::options::host::clear_error(&mut error);
@@ -1600,7 +1605,7 @@ unsafe fn show_menu(
         let state = pum_state();
         (*state).size = 0;
         let mode = crate::menu::execution::reovim_get_menu_mode_flag(
-            *(&raw const globals_retired::State).cast::<i32>(),
+            *globals_retired::State.get().cast_const().cast::<i32>(),
             *crate::startup::globals_retired::VIsual_active
                 .get()
                 .cast_const()
@@ -1865,7 +1870,7 @@ unsafe fn set_selected(selected: i32, repeat: i32, scratch: *mut c_void) -> bool
             }
             (*s).first = (*s).first.min((*s).size - (*s).height);
             if !(*(*s).array.add((*s).selected as usize)).info.is_null()
-                && *(&raw const globals_retired::Rows).cast::<i32>() > 10
+                && *globals_retired::Rows.get().cast_const().cast::<i32>() > 10
                 && repeat <= 1
                 && flags & (PREVIEW_FLAGS[0] | PREVIEW_FLAGS[1]) != 0
                 && !(flags & PREVIEW_FLAGS[0] != 0
@@ -2632,7 +2637,7 @@ unsafe fn adjust_info(window: *mut c_void, width: i32, scratch: *mut c_void) -> 
         let config = window.cast::<u8>().add(crate::value::window::WIN_CONFIG);
         let state = pum_state();
         let col = (*state).col + (*state).width + 1 + border_width().max((*state).scrollbar);
-        let right = *(&raw const globals_retired::Columns).cast::<i32>() - col;
+        let right = *globals_retired::Columns.get().cast_const().cast::<i32>() - col;
         let left = (*state).col - 2;
         let available = right.max(left);
         if available < 10 {
@@ -2682,7 +2687,7 @@ unsafe fn adjust_info(window: *mut c_void, width: i32, scratch: *mut c_void) -> 
             reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
                 .read(reovim_state::typed_refs::win::TOPLINE),
             count,
-            *(&raw const globals_retired::Rows).cast::<i32>(),
+            *globals_retired::Rows.get().cast_const().cast::<i32>(),
         );
         config
             .add(crate::value::window::CONFIG_HEIGHT)

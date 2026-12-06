@@ -206,7 +206,7 @@ unsafe fn create_buffer(
         if (*e).kind != -1 {
             return;
         }
-        let curbuf: *mut *mut c_void = (&raw mut crate::startup::globals_retired::curbuf).cast();
+        let curbuf: *mut *mut c_void = crate::startup::globals_retired::curbuf.get().cast();
         let old = *curbuf;
         *curbuf = b;
         create(id, name, cmd, o, usercmd_retired::UC_BUFFER, e);
@@ -608,9 +608,11 @@ unsafe fn parse(
                 .cast::<Command>()
                 .add(ea.useridx as usize)
         } else if ea.cmdidx == usercmd_retired::CMD_USER_BUF {
-            (*(*(&raw mut crate::startup::globals_retired::curbuf).cast::<*mut c_void>())
-                .byte_add(usercmd_retired::BUF_UCMDS)
-                .cast::<GArray>())
+            (*(*crate::startup::globals_retired::curbuf
+                .get()
+                .cast::<*mut c_void>())
+            .byte_add(usercmd_retired::BUF_UCMDS)
+            .cast::<GArray>())
             .data
             .cast::<Command>()
             .add(ea.useridx as usize)

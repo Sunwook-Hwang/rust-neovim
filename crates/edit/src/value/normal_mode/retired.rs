@@ -1887,7 +1887,7 @@ pub(crate) mod host_retired {
     }
     #[inline(always)]
     pub(crate) fn current_buf() -> *mut *mut c_void {
-        (&raw mut globals::curbuf).cast()
+        globals::curbuf.get().cast()
     }
     #[inline(always)]
     pub(crate) fn keys() -> *const i32 {
@@ -1943,7 +1943,7 @@ pub(crate) mod host_retired {
     }
     #[inline(always)]
     pub(crate) fn state() -> *mut i32 {
-        (&raw mut globals::State).cast()
+        globals::State.get().cast()
     }
     #[inline(always)]
     pub(crate) fn redraw_mode() -> *mut bool {
@@ -1959,7 +1959,7 @@ pub(crate) mod host_retired {
     }
     #[inline(always)]
     pub(crate) fn current_win() -> *mut *mut c_void {
-        (&raw mut globals::curwin).cast()
+        globals::curwin.get().cast()
     }
     #[inline(always)]
     pub(crate) fn visual() -> *mut Pos {

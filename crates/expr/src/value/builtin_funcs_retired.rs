@@ -95,7 +95,7 @@ pub(crate) fn windows() -> bool {
 }
 #[inline(always)]
 pub(crate) fn current_buffer() -> *mut *mut c_void {
-    (&raw mut curbuf).cast()
+    curbuf.get().cast()
 }
 #[inline(always)]
 pub(crate) fn buffer_number() -> usize {
@@ -119,7 +119,7 @@ pub(crate) fn wild_menu() -> *const i32 {
 }
 #[inline(always)]
 pub(crate) fn state() -> *const i32 {
-    (&raw const State).cast()
+    State.get().cast_const().cast()
 }
 #[inline(always)]
 pub(crate) fn command_mode() -> i32 {
@@ -127,7 +127,7 @@ pub(crate) fn command_mode() -> i32 {
 }
 #[inline(always)]
 pub(crate) fn current_window() -> *mut *mut c_void {
-    (&raw mut curwin).cast()
+    curwin.get().cast()
 }
 #[inline(always)]
 pub(crate) fn buffer_offsets() -> [usize; 6] {

@@ -126,7 +126,7 @@ pub mod channel_hf {
     }
     #[inline(always)]
     pub(crate) fn curbuf() -> *mut *mut c_void {
-        (&raw mut globals_retired::curbuf).cast()
+        globals_retired::curbuf.get().cast()
     }
     #[inline(always)]
     pub(crate) fn errors() -> [*const u8; 5] {

@@ -247,7 +247,10 @@ pub mod buffer_hf {
     }
     #[inline(always)]
     pub(crate) fn current_window() -> *const *mut c_void {
-        ((&raw mut crate::startup::globals_retired::curwin).cast::<*mut c_void>()).cast_const()
+        (crate::startup::globals_retired::curwin
+            .get()
+            .cast::<*mut c_void>())
+        .cast_const()
     }
     #[inline(always)]
     pub(crate) fn visual_active() -> *mut bool {
@@ -414,7 +417,9 @@ pub mod buffer_hf {
     }
     #[inline(always)]
     pub(crate) fn no_mapping() -> *mut i32 {
-        (&raw mut crate::startup::globals_retired::no_mapping).cast::<i32>()
+        crate::startup::globals_retired::no_mapping
+            .get()
+            .cast::<i32>()
     }
     #[inline(always)]
     pub(crate) fn old_mouse_grid() -> *mut i32 {

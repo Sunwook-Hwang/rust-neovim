@@ -58,7 +58,7 @@ pub struct Item {
 }
 #[inline(always)]
 pub(crate) fn current_window() -> *mut *mut c_void {
-    (&raw mut retired::curwin).cast()
+    retired::curwin.get().cast()
 }
 #[inline(always)]
 pub(crate) fn offsets() -> [usize; 10] {

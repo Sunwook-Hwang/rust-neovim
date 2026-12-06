@@ -56,10 +56,12 @@ pub unsafe extern "C-unwind" fn reovim_put_view(
             .get()
             .cast_const()
             .cast();
-        let current_window =
-            (&raw mut crate::startup::globals_retired::curwin).cast::<*mut c_void>();
-        let current_buffer =
-            (&raw mut crate::startup::globals_retired::curbuf).cast::<*mut c_void>();
+        let current_window = crate::startup::globals_retired::curwin
+            .get()
+            .cast::<*mut c_void>();
+        let current_buffer = crate::startup::globals_retired::curbuf
+            .get()
+            .cast::<*mut c_void>();
         let alloc_free = |p: *mut c_void| reovim_base::allocation::ops::free(p);
         let mut did_next = false;
         let mut do_cursor = flags == ssop_ptr || *flags & 16384 != 0;

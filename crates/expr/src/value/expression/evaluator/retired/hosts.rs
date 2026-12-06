@@ -103,11 +103,11 @@ pub(crate) unsafe fn firstwin() -> *mut c_void {
 }
 #[inline]
 pub(crate) unsafe fn curbuf() -> *mut c_void {
-    unsafe { *(&raw const globals::curbuf).cast::<*mut c_void>() }
+    unsafe { *globals::curbuf.get().cast_const().cast::<*mut c_void>() }
 }
 #[inline]
 pub(crate) unsafe fn curwin() -> *mut c_void {
-    unsafe { *(&raw const globals::curwin).cast::<*mut c_void>() }
+    unsafe { *globals::curwin.get().cast_const().cast::<*mut c_void>() }
 }
 #[inline]
 pub(crate) unsafe fn p_verbose() -> i64 {
@@ -337,7 +337,7 @@ pub(crate) unsafe extern "C" fn reovim_expression_line_position(
             true,
             (&raw mut fnum).cast(),
             false,
-            *(&raw const globals::curwin).cast(),
+            *globals::curwin.get().cast_const().cast(),
         );
         if p.is_null() {
             i64::MIN

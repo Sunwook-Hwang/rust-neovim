@@ -129,10 +129,9 @@ unsafe fn free_highlight() {
 pub(crate) unsafe fn reovim_free_all_mem() {
     // SAFETY: Runs once at editor exit on the main thread; all global tables are exclusively owned.
     unsafe {
-        if entered_free_all_mem {
+        if entered_free_all_mem.swap(true, core::sync::atomic::Ordering::AcqRel) {
             return;
         }
-        entered_free_all_mem = true;
         block_autocmds();
         *crate::startup::globals_retired::p_ea.get().cast::<i32>() = 0;
         let first = *crate::startup::globals_retired::first_tabpage
@@ -143,18 +142,26 @@ pub(crate) unsafe fn reovim_free_all_mem() {
         }
         spell_free_all();
         ex_comclear(ptr::null_mut());
-        if !(*(&raw mut crate::startup::globals_retired::curbuf).cast::<*mut c_void>()).is_null() {
+        if !(*crate::startup::globals_retired::curbuf
+            .get()
+            .cast::<*mut c_void>())
+        .is_null()
+        {
             for command in [c"aunmenu *", c"tlunmenu *", c"menutranslate clear"] {
                 do_cmdline_cmd(command.as_ptr().cast());
             }
             map_clear_mode(
-                *(&raw mut crate::startup::globals_retired::curbuf).cast::<*mut c_void>(),
+                *crate::startup::globals_retired::curbuf
+                    .get()
+                    .cast::<*mut c_void>(),
                 MAP_ALL_MODES,
                 false,
                 false,
             );
             map_clear_mode(
-                *(&raw mut crate::startup::globals_retired::curbuf).cast::<*mut c_void>(),
+                *crate::startup::globals_retired::curbuf
+                    .get()
+                    .cast::<*mut c_void>(),
                 MAP_ALL_MODES,
                 false,
                 true,
@@ -210,7 +217,11 @@ pub(crate) unsafe fn reovim_free_all_mem() {
         init_history();
         free_quickfix();
         close_all_scripts();
-        if !(*(&raw mut crate::startup::globals_retired::curwin).cast::<*mut c_void>()).is_null() {
+        if !(*crate::startup::globals_retired::curwin
+            .get()
+            .cast::<*mut c_void>())
+        .is_null()
+        {
             crate::value::window::reovim_win_free_all();
         }
         free_all_options();
@@ -316,7 +327,8 @@ pub(crate) unsafe fn reovim_free_all_mem() {
 pub(crate) mod exitfree {
     use crate::startup::shutdown::reovim_free_all_mem;
 
-    pub static mut entered_free_all_mem: bool = false;
+    pub static entered_free_all_mem: core::sync::atomic::AtomicBool =
+        core::sync::atomic::AtomicBool::new(false);
 
     /// Free everything that we allocated (`EXITFREE` builds only).
     ///

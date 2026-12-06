@@ -144,7 +144,10 @@ pub(super) unsafe extern "C" fn fs_global_directory() -> *const u8 {
 
 pub(super) unsafe extern "C" fn fs_search_path() -> *const u8 {
     unsafe {
-        let curbuf = *(&raw const crate::startup::globals_retired::curbuf).cast::<*mut u8>();
+        let curbuf = *crate::startup::globals_retired::curbuf
+            .get()
+            .cast_const()
+            .cast::<*mut u8>();
         let bp = *(curbuf.add(BUF_B_P_PATH).cast::<*const u8>());
         if !bp.is_null() && *bp != 0 {
             bp
@@ -156,7 +159,10 @@ pub(super) unsafe extern "C" fn fs_search_path() -> *const u8 {
 
 pub(super) unsafe extern "C" fn fs_buffer_name() -> *const u8 {
     unsafe {
-        let curbuf = *(&raw const crate::startup::globals_retired::curbuf).cast::<*mut u8>();
+        let curbuf = *crate::startup::globals_retired::curbuf
+            .get()
+            .cast_const()
+            .cast::<*mut u8>();
         *(curbuf.add(BUF_B_FFNAME).cast::<*const u8>())
     }
 }

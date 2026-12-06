@@ -64,10 +64,10 @@ pub(crate) unsafe fn reovim_cmd_source_buffer(e: *const Exarg, lua: bool) {
 pub unsafe fn reovim_do_source_str(text: *const u8, mut name: *mut u8) -> i32 {
     // SAFETY: `text` and `name` are valid NUL-terminated C strings and `exestack` is non-empty.
     unsafe {
-        let entry = exestack
+        let entry = (*exestack.get())
             .data
             .cast::<StackEntry>()
-            .add(exestack.len as usize - 1);
+            .add((*exestack.get()).len as usize - 1);
         let mut buffer = [0u8; 256];
         if !(*entry).name.is_null() {
             snprintf(
@@ -179,12 +179,20 @@ pub(super) unsafe fn reovim_do_source_buffer_init(
 ) -> *mut u8 {
     // SAFETY: `cookie` points to a `SourceCookie` and `e` points to a valid `Exarg`.
     unsafe {
-        if (*(&raw const crate::startup::globals_retired::curbuf).cast::<*mut c_void>()).is_null() {
+        if (*crate::startup::globals_retired::curbuf
+            .get()
+            .cast_const()
+            .cast::<*mut c_void>())
+        .is_null()
+        {
             return ptr::null_mut();
         }
         let h = super::retired::commands_host();
         let mut name = load::<*mut u8>(
-            *(&raw const crate::startup::globals_retired::curbuf).cast::<*mut c_void>(),
+            *crate::startup::globals_retired::curbuf
+                .get()
+                .cast_const()
+                .cast::<*mut c_void>(),
             h.full_name,
         );
         if name.is_null() {
@@ -198,7 +206,10 @@ pub(super) unsafe fn reovim_do_source_buffer_init(
                 h.io_size,
                 pattern.as_ptr().cast(),
                 load::<i32>(
-                    *(&raw const crate::startup::globals_retired::curbuf).cast::<*mut c_void>(),
+                    *crate::startup::globals_retired::curbuf
+                        .get()
+                        .cast_const()
+                        .cast::<*mut c_void>(),
                     h.buffer_id,
                 ),
             );

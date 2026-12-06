@@ -182,8 +182,11 @@ pub unsafe extern "C" fn reovim_profile_report_scripts(file: *mut c_void) {
     unsafe {
         let io = crate::startup::globals_retired::IObuff.get().cast::<u8>();
         let mut id = 1i32;
-        while id <= script_items.len {
-            let si = *script_items.data.cast::<*mut Script>().add(id as usize - 1);
+        while id <= (*script_items.get()).len {
+            let si = *(*script_items.get())
+                .data
+                .cast::<*mut Script>()
+                .add(id as usize - 1);
             if (*si).profiling {
                 fprintf(file, c"SCRIPT  %s\n".as_ptr().cast(), (*si).name);
                 if (*si).count == 1 {

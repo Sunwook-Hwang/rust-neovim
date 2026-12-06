@@ -326,29 +326,39 @@ pub(super) unsafe extern "C" fn reovim_terminal_check_cursor() {
         let term = current();
         let n: i32 = read(*CURBUF, h.buf_lines);
         write(
-            *(&raw mut crate::startup::globals_retired::curwin).cast::<Terminal>(),
+            *crate::startup::globals_retired::curwin
+                .get()
+                .cast::<Terminal>(),
             h.cursor,
             n.min(reovim_terminal_row_to_linenr(term, read(term, h.row))),
         );
         let top = (n - read::<i32>(
-            *(&raw mut crate::startup::globals_retired::curwin).cast::<Terminal>(),
+            *crate::startup::globals_retired::curwin
+                .get()
+                .cast::<Terminal>(),
             h.view_height,
         ) + 1)
             .max(1);
         if top
             != read::<i32>(
-                *(&raw mut crate::startup::globals_retired::curwin).cast::<Terminal>(),
+                *crate::startup::globals_retired::curwin
+                    .get()
+                    .cast::<Terminal>(),
                 h.topline,
             )
         {
             set_topline(
-                *(&raw mut crate::startup::globals_retired::curwin).cast::<Terminal>(),
+                *crate::startup::globals_retired::curwin
+                    .get()
+                    .cast::<Terminal>(),
                 top,
             );
         }
         if reovim_terminal_suspended(term) && *STATE & 0x80 != 0 {
             write(
-                *(&raw mut crate::startup::globals_retired::curwin).cast::<Terminal>(),
+                *crate::startup::globals_retired::curwin
+                    .get()
+                    .cast::<Terminal>(),
                 h.cursor,
                 [n, 0, 0],
             );
@@ -356,7 +366,9 @@ pub(super) unsafe extern "C" fn reovim_terminal_check_cursor() {
             let off = if *STATE & 0x80 != 0 {
                 0
             } else if read::<i32>(
-                *(&raw mut crate::startup::globals_retired::curwin).cast::<Terminal>(),
+                *crate::startup::globals_retired::curwin
+                    .get()
+                    .cast::<Terminal>(),
                 h.win_rl,
             ) != 0
             {
@@ -365,7 +377,9 @@ pub(super) unsafe extern "C" fn reovim_terminal_check_cursor() {
                 -1
             };
             coladvance(
-                *(&raw mut crate::startup::globals_retired::curwin).cast::<Terminal>(),
+                *crate::startup::globals_retired::curwin
+                    .get()
+                    .cast::<Terminal>(),
                 (read::<i32>(term, h.col) + off).max(0),
             );
         }
@@ -381,7 +395,10 @@ pub(super) unsafe extern "C" fn reovim_terminal_adjust_topline_cursor(
         let n: i32 = read(buf, h.buf_lines);
         windows(|win| {
             if read::<Terminal>(win, h.win_buf) == buf {
-                if win == *(&raw mut crate::startup::globals_retired::curwin).cast::<Terminal>()
+                if win
+                    == *crate::startup::globals_retired::curwin
+                        .get()
+                        .cast::<Terminal>()
                     && reovim_terminal_is_focused(term)
                 {
                     reovim_terminal_check_cursor();
