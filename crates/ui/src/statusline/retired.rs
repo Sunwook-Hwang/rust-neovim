@@ -1,51 +1,162 @@
-//! Retired `statusline.c` (REOVIM_RUST_CORE): its C entry points, its file-scope state
-//! (`did_show_ext_ruler`, the busy flags, the ruler column, the item builder) and the
-//! `reovim_status_host` table now live here. Every scalar is the value of the original C
-//! initializer and every pointer names the same object or function (checked by
-//! `tests/display_retired_popupmenu_statusline_verify.py`).
+//! Retired `statusline.c` (REOVIM_RUST_CORE): its C entry points, thread-local state
+//! (`did_show_ext_ruler`, busy flags, ruler column, reusable Vec-backed item builder),
+//! and the `reovim_status_host` table.
 #![allow(non_upper_case_globals)]
-use super::{
-    BuilderState, ClickDefinition, ClickRecord, HighlightRecord, StatusColumn, StatusHost,
-};
+use super::{ClickDefinition, ClickRecord, HighlightRecord, StatusColumn, StatusHost, StatusItem};
 use crate::{decoration::ApiArray, startup::globals_retired};
-use core::{ffi::c_void, ptr};
-
-// File-scope state of the retired file.
-/// `static bool did_show_ext_ruler = false;`
-pub(super) static mut did_show_ext_ruler: bool = false;
-/// `static bool reovim_status_busy, reovim_winbar_busy, reovim_custom_status_busy;`
-pub(super) static mut STATUS_BUSY: bool = false;
-pub(super) static mut WINBAR_BUSY: bool = false;
-pub(super) static mut CUSTOM_STATUS_BUSY: bool = false;
-/// `static bool reovim_status_render_busy;`
-pub(super) static mut RENDER_BUSY: bool = false;
-/// `static int reovim_status_ruler_column = -1;`
-pub(super) static mut RULER_COLUMN: i32 = -1;
-/// `static ReovimBuilderState reovim_status_builder = { .capacity = 20 };`
-pub(super) static mut BUILDER: BuilderState = BuilderState {
-    capacity: 20,
-    items: ptr::null_mut(),
-    groups: ptr::null_mut(),
-    highlights: ptr::null_mut(),
-    clicks: ptr::null_mut(),
-    separators: ptr::null_mut(),
-    current: 0,
+use core::{
+    cell::{Cell, UnsafeCell},
+    ffi::c_void,
+    ptr,
 };
+
+/// Reusable `Vec`-backed storage for statusline/tabline/statuscolumn formatting,
+/// replacing the five raw `xmalloc`/`xrealloc` buffers of `ReovimBuilderState`.
+pub(super) struct StatusBuilder {
+    pub(super) capacity: usize,
+    items: Vec<StatusItem>,
+    groups: Vec<i32>,
+    highlights: Vec<HighlightRecord>,
+    clicks: Vec<ClickRecord>,
+    separators: Vec<i32>,
+    pub(super) current: i32,
+}
+
+impl StatusBuilder {
+    const INITIAL_CAPACITY: usize = 20;
+
+    const fn new() -> Self {
+        Self {
+            capacity: Self::INITIAL_CAPACITY,
+            items: Vec::new(),
+            groups: Vec::new(),
+            highlights: Vec::new(),
+            clicks: Vec::new(),
+            separators: Vec::new(),
+            current: 0,
+        }
+    }
+
+    pub(super) fn ensure_initialized(&mut self) {
+        if self.items.is_empty() {
+            self.resize_buffers(self.capacity);
+        }
+    }
+
+    pub(super) fn grow(&mut self) {
+        self.capacity = self.capacity * 3 / 2;
+        self.resize_buffers(self.capacity);
+    }
+
+    fn resize_buffers(&mut self, cap: usize) {
+        self.items.resize(
+            cap,
+            StatusItem {
+                start: ptr::null_mut(),
+                command: ptr::null_mut(),
+                minimum: 0,
+                maximum: 0,
+                kind: 0,
+            },
+        );
+        self.groups.resize(cap, 0);
+        self.highlights.resize(
+            cap + 1,
+            HighlightRecord {
+                start: ptr::null_mut(),
+                user_highlight: 0,
+                item: 0,
+            },
+        );
+        self.clicks.resize(
+            cap + 1,
+            ClickRecord {
+                definition: ClickDefinition {
+                    kind: 0,
+                    tab: 0,
+                    function: ptr::null_mut(),
+                },
+                start: ptr::null(),
+            },
+        );
+        self.separators.resize(cap, 0);
+    }
+
+    #[inline(always)]
+    pub(super) fn items_ptr(&mut self) -> *mut StatusItem {
+        self.items.as_mut_ptr()
+    }
+    #[inline(always)]
+    pub(super) fn groups_ptr(&mut self) -> *mut i32 {
+        self.groups.as_mut_ptr()
+    }
+    #[inline(always)]
+    pub(super) fn highlights_ptr(&mut self) -> *mut HighlightRecord {
+        self.highlights.as_mut_ptr()
+    }
+    #[inline(always)]
+    pub(super) fn clicks_ptr(&mut self) -> *mut ClickRecord {
+        self.clicks.as_mut_ptr()
+    }
+    #[inline(always)]
+    pub(super) fn separators_ptr(&mut self) -> *mut i32 {
+        self.separators.as_mut_ptr()
+    }
+}
+
+// Thread-local state previously held in file-scope `static mut` globals.
+thread_local! {
+    static DID_SHOW_EXT_RULER: Cell<bool> = const { Cell::new(false) };
+    static STATUS_BUSY: Cell<bool> = const { Cell::new(false) };
+    static WINBAR_BUSY: Cell<bool> = const { Cell::new(false) };
+    static CUSTOM_STATUS_BUSY: Cell<bool> = const { Cell::new(false) };
+    static RENDER_BUSY: Cell<bool> = const { Cell::new(false) };
+    static RULER_COLUMN: Cell<i32> = const { Cell::new(-1) };
+    static BUILDER: UnsafeCell<StatusBuilder> = const { UnsafeCell::new(StatusBuilder::new()) };
+}
+
+pub(super) fn did_show_ext_ruler() -> bool {
+    DID_SHOW_EXT_RULER.with(Cell::get)
+}
+pub(super) fn set_did_show_ext_ruler(v: bool) {
+    DID_SHOW_EXT_RULER.with(|c| c.set(v));
+}
+pub(super) fn status_busy() -> bool {
+    STATUS_BUSY.with(Cell::get)
+}
+pub(super) fn set_status_busy(v: bool) {
+    STATUS_BUSY.with(|c| c.set(v));
+}
+pub(super) fn winbar_busy() -> bool {
+    WINBAR_BUSY.with(Cell::get)
+}
+pub(super) fn set_winbar_busy(v: bool) {
+    WINBAR_BUSY.with(|c| c.set(v));
+}
+pub(super) fn custom_busy() -> bool {
+    CUSTOM_STATUS_BUSY.with(Cell::get)
+}
+pub(super) fn set_custom_busy(v: bool) {
+    CUSTOM_STATUS_BUSY.with(|c| c.set(v));
+}
+pub(super) fn render_busy() -> bool {
+    RENDER_BUSY.with(Cell::get)
+}
+pub(super) fn set_render_busy(v: bool) {
+    RENDER_BUSY.with(|c| c.set(v));
+}
+pub(super) fn ruler_column() -> i32 {
+    RULER_COLUMN.with(Cell::get)
+}
+pub(super) fn set_ruler_column(v: i32) {
+    RULER_COLUMN.with(|c| c.set(v));
+}
+pub(super) fn builder_ptr() -> *mut StatusBuilder {
+    BUILDER.with(UnsafeCell::get)
+}
 
 /// `STL_ALL`: every 'statusline' item flag, in the order of the C compound literal.
 pub(super) static STL_ALL: [u8; 45] = *b"fFtcvVlLnkoObBrRhHyYwWmMqpPaNSCs{=<*#$TX@TX@\0";
-
-/// `N_("%" PRId64 ",")` for the target C library.
-#[cfg(all(
-    target_pointer_width = "64",
-    not(any(target_vendor = "apple", windows))
-))]
-pub(super) static LINE_NUMBER_FORMAT: &[u8] = b"%ld,\0";
-#[cfg(not(all(
-    target_pointer_width = "64",
-    not(any(target_vendor = "apple", windows))
-)))]
-pub(super) static LINE_NUMBER_FORMAT: &[u8] = b"%lld,\0";
 
 /// `0 | 1 (UNIX) | 2 (BACKSLASH_IN_FILENAME) | 4 (MSWIN)`.
 #[cfg(unix)]
@@ -65,12 +176,14 @@ pub(super) unsafe extern "C" fn reovim_status_home_replace(
     size: usize,
     one: bool,
 ) {
+    // SAFETY: Caller passes valid buffer, NUL-terminated source path, and writable dst buffer.
     unsafe {
         crate::environment::home::home_replace_c(buf.cast_const(), src, dst, size, one);
     }
 }
 /// `HL_ATTR(group)`
 pub(crate) unsafe extern "C" fn reovim_status_global_attribute(group: i32) -> i32 {
+    // SAFETY: `hl_attr_active` is initialized with `HLF_COUNT` slots and `group` is a valid HLF index.
     unsafe {
         *(*(&raw const globals_retired::hl_attr_active).cast::<*const i32>()).offset(group as isize)
     }
@@ -82,10 +195,12 @@ pub(super) unsafe extern "C" fn reovim_status_tabline_event(
     buffer: i64,
     buffers: ApiArray,
 ) {
+    // SAFETY: Caller passes valid tabpage/buffer handles and API arrays.
     unsafe { crate::ui::retired::ui_call_tabline_update(tab as i32, tabs, buffer as i32, buffers) }
 }
 /// `local ? _(msg_loclist) : _(msg_qflist)`
 pub(super) unsafe extern "C" fn reovim_status_quickfix_name(local: bool) -> *mut u8 {
+    // SAFETY: `msg_loclist` and `msg_qflist` are process-lifetime static C string pointers.
     unsafe {
         if local {
             *(&raw const globals_retired::msg_loclist).cast::<*mut u8>()
@@ -108,7 +223,10 @@ const HOST: *const StatusHost = &raw const reovim_status_host;
 macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)$(->$ret:ty)?,$body:expr)=>{
  /// # Safety
  /// Retains the C entry point of the retired `statusline.c`; Native editor state is live.
- #[unsafe(export_name = $c)] pub unsafe extern "C" fn $name($($arg:$ty),*)$(->$ret)?{unsafe{$body}}
+ #[unsafe(export_name = $c)] pub unsafe extern "C" fn $name($($arg:$ty),*)$(->$ret)?{
+  // SAFETY: Caller satisfies the retired `statusline.c` C ABI contract.
+  unsafe{$body}
+ }
 }}
 entry!("win_redr_status",win_redr_status,(wp:*mut c_void),super::reovim_win_redr_status(wp,HOST));
 entry!("get_trans_bufname",get_trans_bufname,(buf:*mut c_void),super::reovim_get_trans_bufname(buf,HOST));

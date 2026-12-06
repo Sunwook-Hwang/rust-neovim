@@ -44,7 +44,7 @@ pub struct GroupHost(pub u8);
 impl GroupHost {
     #[inline(always)]
     pub(crate) fn groups(&self) -> *mut GArray {
-        &raw mut retired::highlight_ga
+        retired::highlight_ga_ptr()
     }
     #[inline(always)]
     pub(crate) fn normal_fg(&self) -> *const i32 {
@@ -937,36 +937,32 @@ pub unsafe extern "C" fn reovim_set_hl_group(
 
 unsafe fn load_colors(h: &GroupHost, name: *mut u8) -> i32 {
     unsafe {
-        if *h.loading_colors() {
+        if h.loading_colors() {
             return 1;
         }
-        *h.loading_colors() = true;
+        h.set_loading_colors(true);
         let length = core::ffi::CStr::from_ptr(name.cast()).count_bytes();
-        let pattern = crate::allocation::reovim_xmalloc(length + 12, (*h.messages()).allocation())
-            .cast::<u8>();
         let w = &*h.windows();
         let buffer = *w.current_buf();
         let file = *buffer.cast::<u8>().add(h.buffer_name()).cast::<*mut u8>();
         h.colors_autocmd(true, name, file, buffer);
         // Preserve snprintf truncation if a callback changes the caller's name bytes.
         let name_bytes = core::ffi::CStr::from_ptr(name.cast()).to_bytes();
-        let mut written = 0;
-        for byte in b"colors/".iter().chain(name_bytes).chain(b".*") {
-            if written == length + 11 {
+        let mut pattern = Vec::with_capacity(length + 12);
+        for &byte in b"colors/".iter().chain(name_bytes).chain(b".*") {
+            if pattern.len() == length + 11 {
                 break;
             }
-            *pattern.add(written) = *byte;
-            written += 1;
+            pattern.push(byte);
         }
-        *pattern.add(written) = 0;
-        let result = h.source_colors(pattern);
-        crate::allocation::reovim_xfree(pattern.cast(), (*h.messages()).allocation());
+        pattern.push(0);
+        let result = h.source_colors(pattern.as_mut_ptr());
         if result == 1 {
             let buffer = *w.current_buf();
             let file = *buffer.cast::<u8>().add(h.buffer_name()).cast::<*mut u8>();
             h.colors_autocmd(false, name, file, buffer);
         }
-        *h.loading_colors() = false;
+        h.set_loading_colors(false);
         result
     }
 }
@@ -1262,7 +1258,7 @@ pub unsafe extern "C" fn reovim_init_highlight(both: bool, reset: bool, host: *c
             }
         }
         if both {
-            *h.had_both() = true;
+            h.set_had_both(true);
             for def in &init_tables::INIT_BOTH_DEFS_0 {
                 apply_init_def(h, def, reset, true);
             }
@@ -1281,7 +1277,7 @@ pub unsafe extern "C" fn reovim_init_highlight(both: bool, reset: bool, host: *c
             for link in &init_tables::INIT_BOTH_LINKS_5 {
                 apply_init_link(h, link, reset, true);
             }
-        } else if !*h.had_both() {
+        } else if !h.had_both() {
             return;
         }
         let theme_defs: &[init_tables::InitDef] = if **h.background() == b'l' {

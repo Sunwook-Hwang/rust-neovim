@@ -3,13 +3,14 @@ use super::*;
 /// # Safety
 /// Host owns the Native group array, name map and arena, with no live consumers.
 pub unsafe extern "C" fn reovim_group_free_highlight() {
+    // SAFETY: Teardown runs once after all highlight-group consumers have exited.
     unsafe {
         let groups = &super::retired::reovim_highlight_group_host;
         let alloc = &raw const crate::foundations::memory_retired::reovim_allocation_host;
         garray::reovim_ga_clear(groups.array(), groups.groups());
-        crate::maps::reovim_map_destroy(&raw mut super::retired::highlight_unames, groups.array());
+        super::retired::clear_highlight_unames();
         let memory =
-            crate::allocation::reovim_arena_finish(&raw mut super::retired::highlight_arena, alloc);
+            crate::allocation::reovim_arena_finish(super::retired::highlight_arena_ptr(), alloc);
         crate::allocation::reovim_arena_mem_free(memory, alloc);
     }
 }
