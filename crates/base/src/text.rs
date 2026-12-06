@@ -791,7 +791,7 @@ pub unsafe fn reovim_text_screen_size(
         while offset < limit_usize && *p.add(offset) != 0 {
             let q = p.add(offset);
             let rem = limit_usize - offset;
-            let first = crate::render::decode_bounded(q, rem).unwrap();
+            let first = crate::render::decode_bounded(q, rem).unwrap_or((1, i32::from(*q)));
             let cells = if *q < 128 {
                 i32::from(*(*o).chartab.add(*q as usize) & 7)
             } else if first.0 == 1 {

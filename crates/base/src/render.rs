@@ -30,6 +30,16 @@ pub fn decode_bounded_slice(bytes: &[u8]) -> Option<(usize, i32)> {
     Some((len, code))
 }
 
+/// Decode one UTF-8 character within `bytes`, falling back to `(1, first as i32)` when
+/// `bytes` ends mid-sequence (matching Neovim `vim_strnsize` / `utf_ptr2len_len` on truncated leads).
+#[inline]
+pub fn decode_bounded_or_byte_slice(bytes: &[u8]) -> (usize, i32) {
+    let Some(&first) = bytes.first() else {
+        return (0, 0);
+    };
+    decode_bounded_slice(bytes).unwrap_or((1, first.into()))
+}
+
 // Decode and validate together: each continuation byte is visited once.
 // None means a truncated character; an invalid continuation returns the lead.
 #[inline]
@@ -648,6 +658,17 @@ mod tests {
         assert_eq!(decode_bounded_slice(&[0xe2, 0x82]), None);
         // Invalid continuation before truncation returns (1, lead).
         assert_eq!(decode_bounded_slice(&[0xe2, b'x']), Some((1, 0xe2)));
+
+        // Truncated leads fall back to (1, lead) without panicking.
+        assert_eq!(decode_bounded_or_byte_slice(b""), (0, 0));
+        assert_eq!(decode_bounded_or_byte_slice(&[0xc3]), (1, 0xc3));
+        assert_eq!(decode_bounded_or_byte_slice(&[0xe2]), (1, 0xe2));
+        assert_eq!(decode_bounded_or_byte_slice(&[0xe2, 0x82]), (1, 0xe2));
+        assert_eq!(decode_bounded_or_byte_slice(&[0xf0, 0x9f, 0x98]), (1, 0xf0));
+        assert_eq!(
+            decode_bounded_or_byte_slice("€".as_bytes()),
+            (3, '€' as i32)
+        );
     }
 
     #[test]

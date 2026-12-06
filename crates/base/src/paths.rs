@@ -508,7 +508,7 @@ pub unsafe fn reovim_path_shorten_dir(
         let last = tail_offset(&buf[..len], head_end, flags);
         let new_len = shorten_dir_in_place(&mut buf[..len], last, trim, flags, |rest| {
             let ptr = rest.as_ptr();
-            let first = decode_bounded(ptr, rest.len()).unwrap();
+            let first = decode_bounded(ptr, rest.len()).unwrap_or((1, i32::from(*ptr)));
             decoded_cluster::<false>(ptr, rest.len(), first, breaks, arabic)
         });
         buf[new_len] = 0;
