@@ -4537,68 +4537,98 @@ pub unsafe extern "C" fn reovim_reg_submatch_list_raw(no: i32) -> *mut c_void {
     // SAFETY: caller guarantees valid `host`.
     unsafe { reg_submatch_list(no) }
 }
+#[derive(Debug, PartialEq, Eq)]
+struct RegtildeTooLong;
+
+/// Pure Safe Rust single-pass O(N) expansion of `~` (when `magic`) or `\~` (when `!magic`)
+/// in a substitution string.
+///
+/// Returns:
+/// - `Ok(None)` when no unescaped tilde token occurs (zero allocation).
+/// - `Ok(Some(expanded))` when at least one tilde token was expanded.
+/// - `Err(RegtildeTooLong)` when the expanded length would exceed `i32::MAX`.
+fn expand_regtilde_bytes(
+    source: &[u8],
+    prev_sub: &[u8],
+    magic: bool,
+    cluster_len: impl Fn(&[u8]) -> usize,
+) -> Result<Option<Vec<u8>>, RegtildeTooLong> {
+    let tilde: &[u8] = if magic { b"~" } else { b"\\~" };
+    let mut out: Option<Vec<u8>> = None;
+    let mut i = 0usize;
+    while i < source.len() {
+        if source[i..].starts_with(tilde) {
+            let buf = out.get_or_insert_with(|| {
+                let mut v = Vec::with_capacity(source.len().saturating_add(prev_sub.len()));
+                v.extend_from_slice(&source[..i]);
+                v
+            });
+            let remaining = source.len() - (i + tilde.len());
+            let projected = buf
+                .len()
+                .saturating_add(prev_sub.len())
+                .saturating_add(remaining);
+            if projected > i32::MAX as usize {
+                return Err(RegtildeTooLong);
+            }
+            buf.extend_from_slice(prev_sub);
+            i += tilde.len();
+        } else {
+            let start = i;
+            if source[i] == b'\\' && i + 1 < source.len() {
+                i += 1;
+            }
+            let step = cluster_len(&source[i..]).max(1).min(source.len() - i);
+            i += step;
+            if let Some(buf) = out.as_mut() {
+                buf.extend_from_slice(&source[start..i]);
+            }
+        }
+    }
+    Ok(out)
+}
+
 unsafe fn regtilde(source: *mut u8, magic: i32, preview: bool) -> *mut u8 {
     // SAFETY: Caller upholds the regex engine pointer and lifetime invariants.
     unsafe {
-        let tilde: &[u8] = if magic != 0 { b"~" } else { b"\\~" };
-        let mut newsub = source;
-        let mut length = 0usize;
-        let mut p = newsub;
-        while *p != 0 {
-            if compare_bytes(p, tilde.as_ptr(), tilde.len()) == 0 {
-                let prefix = p.offset_from(newsub) as usize;
-                let postfix = p.add(tilde.len());
-                if length == 0 {
-                    length = garray::string_len(newsub);
-                }
-                length -= tilde.len();
-                let postfix_len = length - prefix;
-                let new_len = prefix + *previous_sub_len() + postfix_len;
-                if new_len > 0 && !(*previous_sub()).is_null() {
-                    if new_len > i32::MAX as usize {
-                        sub_too_long();
-                        if newsub != source {
-                            free(newsub.cast());
-                        }
-                        return source;
-                    }
-                    let replacement = alloc(new_len + 1).cast::<u8>();
-                    ptr::copy_nonoverlapping(newsub, replacement, prefix);
-                    ptr::copy_nonoverlapping(
-                        *previous_sub(),
-                        replacement.add(prefix),
-                        *previous_sub_len(),
-                    );
-                    ptr::copy_nonoverlapping(
-                        postfix,
-                        replacement.add(prefix + *previous_sub_len()),
-                        garray::string_len(postfix) + 1,
-                    );
-                    if newsub != source {
-                        free(newsub.cast());
-                    }
-                    newsub = replacement;
-                    length = new_len;
-                    p = newsub.add(prefix + *previous_sub_len());
-                } else {
-                    ptr::copy(postfix, p, postfix_len + 1);
-                }
-            } else {
-                if *p == b'\\' && *p.add(1) != 0 {
-                    p = p.add(1);
-                }
-                p = p.add(cluster(p));
+        let source_len = garray::string_len(source);
+        let source_slice = core::slice::from_raw_parts(source, source_len);
+        let prev_slice = if (*previous_sub()).is_null() {
+            &[][..]
+        } else {
+            core::slice::from_raw_parts(*previous_sub(), *previous_sub_len())
+        };
+
+        let expanded = expand_regtilde_bytes(source_slice, prev_slice, magic != 0, |tail| {
+            cluster(tail.as_ptr())
+        });
+
+        let (newsub, new_len) = match expanded {
+            Err(RegtildeTooLong) => {
+                sub_too_long();
+                return source;
             }
-        }
+            Ok(None) => (source, source_len),
+            Ok(Some(buf)) if buf.is_empty() => {
+                *source = 0;
+                (source, 0)
+            }
+            Ok(Some(buf)) => {
+                let replacement = alloc(buf.len() + 1).cast::<u8>();
+                ptr::copy_nonoverlapping(buf.as_ptr(), replacement, buf.len());
+                *replacement.add(buf.len()) = 0;
+                (replacement, buf.len())
+            }
+        };
+
         if !preview {
-            length = p.offset_from(newsub) as usize;
             free((*previous_sub()).cast());
-            *previous_sub() = if length == 0 {
+            *previous_sub() = if new_len == 0 {
                 ptr::null_mut()
             } else {
-                duplicate(newsub, length)
+                duplicate(newsub, new_len)
             };
-            *previous_sub_len() = length;
+            *previous_sub_len() = new_len;
             PREVIOUS_SUBSTITUTION_REVISION.fetch_add(1, Ordering::Relaxed);
         }
         newsub
@@ -5021,17 +5051,24 @@ pub unsafe extern "C" fn reovim_regex_line_len(buf: *mut c_void, lnum: i32) -> i
     // SAFETY: caller guarantees live `buf` and valid 1-based `lnum`.
     unsafe { regex_line_len(buf, lnum) }
 }
+/// Pure Safe Rust ASCII character class lookup (`0` whitespace/NUL, `2` word, `1` other).
+#[inline]
+const fn classify_ascii_regex_class(b0: u8, chartab_words: &[u64; 2]) -> i32 {
+    if b0 == 0 || b0 == b' ' || b0 == b'\t' {
+        return 0;
+    }
+    let word = (chartab_words[(b0 >> 6) as usize] & (1u64 << (b0 & 63))) != 0;
+    if word { 2 } else { 1 }
+}
+
 pub(crate) unsafe fn reovim_regex_class(p: *const u8, buf: *const c_void) -> i32 {
     // SAFETY: `buf` is a live buffer with chartab at offset 5592; `p` is NUL-terminated.
     unsafe {
         let chartab = buf.cast::<u8>().add(5592).cast::<u64>();
         let b0 = *p;
         if b0 < 0x80 {
-            if b0 == 0 || b0 == b' ' || b0 == b'\t' {
-                return 0;
-            }
-            let word = (*chartab.add((b0 >> 6) as usize) & (1u64 << (b0 & 63))) != 0;
-            return if word { 2 } else { 1 };
+            let words = &*chartab.cast::<[u64; 2]>();
+            return classify_ascii_regex_class(b0, words);
         }
         unsafe extern "C" fn prop_cb(c: i32) -> u32 {
             // SAFETY: pure Unicode codepoint property lookup.
@@ -5612,5 +5649,47 @@ mod posix_char_class_tests {
         assert!(!super::has_lookbehind_atom(b"@<"));
         assert!(!super::has_lookbehind_atom(b"@>="));
         assert!(!super::has_lookbehind_atom(b""));
+    }
+
+    #[test]
+    fn expand_regtilde_bytes_handles_magic_nomagic_escapes_and_empty_prev() {
+        let ascii_cluster = |_: &[u8]| 1usize;
+        // Zero-alloc fast path when no tilde token occurs.
+        assert_eq!(
+            super::expand_regtilde_bytes(b"hello", b"prev", true, ascii_cluster),
+            Ok(None)
+        );
+        // Magic `~` expands; escaped `\~` is preserved.
+        assert_eq!(
+            super::expand_regtilde_bytes(b"a~b\\~c~", b"XY", true, ascii_cluster),
+            Ok(Some(b"aXYb\\~cXY".to_vec()))
+        );
+        // Nomagic `\~` expands; bare `~` is preserved.
+        assert_eq!(
+            super::expand_regtilde_bytes(b"a~b\\~c", b"XY", false, ascii_cluster),
+            Ok(Some(b"a~bXYc".to_vec()))
+        );
+        // Empty previous substitution deletes `~`.
+        assert_eq!(
+            super::expand_regtilde_bytes(b"~", b"", true, ascii_cluster),
+            Ok(Some(Vec::new()))
+        );
+        assert_eq!(
+            super::expand_regtilde_bytes(b"a~b", b"", true, ascii_cluster),
+            Ok(Some(b"ab".to_vec()))
+        );
+    }
+
+    #[test]
+    fn classify_ascii_regex_class_matches_vim_chartab_rules() {
+        let mut chartab = [0u64; 2];
+        chartab[(b'a' >> 6) as usize] |= 1u64 << (b'a' & 63);
+        chartab[(b'_' >> 6) as usize] |= 1u64 << (b'_' & 63);
+        assert_eq!(super::classify_ascii_regex_class(0, &chartab), 0);
+        assert_eq!(super::classify_ascii_regex_class(b' ', &chartab), 0);
+        assert_eq!(super::classify_ascii_regex_class(b'\t', &chartab), 0);
+        assert_eq!(super::classify_ascii_regex_class(b'a', &chartab), 2);
+        assert_eq!(super::classify_ascii_regex_class(b'_', &chartab), 2);
+        assert_eq!(super::classify_ascii_regex_class(b'-', &chartab), 1);
     }
 }
