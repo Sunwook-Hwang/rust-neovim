@@ -678,6 +678,29 @@ unsafe fn repeat_any<const BULK: bool>(maxcount: i64, with_newline: bool) -> i32
     }
 }
 
+/// 128-bit ASCII membership bitset used by backtracking `repeat_set` fast paths.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AsciiBitset([u64; 2]);
+
+impl AsciiBitset {
+    /// Builds an [`AsciiBitset`] if every byte in `bytes` is strictly ASCII (`< 128`).
+    pub fn from_ascii_bytes(bytes: &[u8]) -> Option<Self> {
+        let mut bits = [0u64; 2];
+        for &b in bytes {
+            if b >= 128 {
+                return None;
+            }
+            bits[(b / 64) as usize] |= 1u64 << (b % 64);
+        }
+        Some(Self(bits))
+    }
+
+    #[inline]
+    pub const fn contains_codepoint(self, c: i32) -> bool {
+        c >= 0 && c < 128 && (self.0[(c / 64) as usize] & (1u64 << (c % 64))) != 0
+    }
+}
+
 unsafe fn repeat_set<const BITSET: bool>(
     operand: *mut u8,
     maxcount: i64,
@@ -688,18 +711,11 @@ unsafe fn repeat_set<const BITSET: bool>(
         let r = super::rex();
         let mut scan = (*r).input;
         let mut count = 0i64;
-        let mut ascii_set: Option<[u64; 2]> = None;
+        let mut ascii_set: Option<AsciiBitset> = None;
         while count < maxcount {
             if BITSET && count == 8 {
-                let mut bits = [0u64; 2];
-                let mut p = operand;
-                while *p != 0 && *p < 128 {
-                    bits[(*p / 64) as usize] |= 1u64 << (*p % 64);
-                    p = p.add(1);
-                }
-                if *p == 0 {
-                    ascii_set = Some(bits);
-                }
+                let bytes = core::ffi::CStr::from_ptr(operand.cast()).to_bytes();
+                ascii_set = AsciiBitset::from_ascii_bytes(bytes);
             }
             if *scan == 0 {
                 if !(*r).single.is_null()
@@ -725,7 +741,7 @@ unsafe fn repeat_set<const BITSET: bool>(
                 };
                 let included = if BITSET {
                     if let Some(bits) = ascii_set {
-                        (0..128).contains(&c) && bits[(c / 64) as usize] & (1u64 << (c % 64)) != 0
+                        bits.contains_codepoint(c)
                     } else {
                         !cstrchr(operand, c).is_null()
                     }
@@ -1526,5 +1542,19 @@ mod layout_tests {
         );
         assert_eq!(offset_of!(BtProg, re_flags), offset_of!(Prog, re_flags));
         assert_eq!(offset_of!(BtProg, in_use), offset_of!(Prog, in_use));
+    }
+
+    #[test]
+    fn ascii_bitset_builds_and_queries_membership() {
+        let set = AsciiBitset::from_ascii_bytes(b"09aZ_").unwrap();
+        assert!(set.contains_codepoint(i32::from(b'0')));
+        assert!(set.contains_codepoint(i32::from(b'9')));
+        assert!(set.contains_codepoint(i32::from(b'a')));
+        assert!(set.contains_codepoint(i32::from(b'Z')));
+        assert!(set.contains_codepoint(i32::from(b'_')));
+        assert!(!set.contains_codepoint(i32::from(b'b')));
+        assert!(!set.contains_codepoint(-1));
+        assert!(!set.contains_codepoint(128));
+        assert_eq!(AsciiBitset::from_ascii_bytes(b"a\xc3\xa9"), None);
     }
 }

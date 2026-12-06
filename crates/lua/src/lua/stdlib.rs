@@ -351,6 +351,44 @@ stdlib!(reovim_lua_std_regex_str,(state:*mut State)->i32,{
     }
     result
 });
+/// Validated byte range `[start, end)` for `regex:match_line(buf, row, start, end)`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RegexLineRange {
+    pub start: usize,
+    pub end: Option<usize>,
+}
+
+/// Range validation error for `regex:match_line`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RegexLineRangeError {
+    InvalidStart,
+    InvalidEnd,
+}
+
+/// Pure Safe Rust validator for `regex:match_line` `[start, end)` byte bounds.
+pub fn validate_regex_line_range(
+    len: i32,
+    start: i32,
+    end: Option<i32>,
+) -> Result<RegexLineRange, RegexLineRangeError> {
+    if start < 0 || start > len {
+        return Err(RegexLineRangeError::InvalidStart);
+    }
+    let validated_end = match end {
+        Some(e) => {
+            if e < 0 || e > len || e < start {
+                return Err(RegexLineRangeError::InvalidEnd);
+            }
+            Some(e as usize)
+        }
+        None => None,
+    };
+    Ok(RegexLineRange {
+        start: start as usize,
+        end: validated_end,
+    })
+}
+
 stdlib!(reovim_lua_std_regex_line,(state:*mut State)->i32,{
     let program = regex(state);
     let argc = lua_gettop(state);
@@ -369,9 +407,9 @@ stdlib!(reovim_lua_std_regex_line,(state:*mut State)->i32,{
         if end < 0 {
             return luaL_error(state, c"invalid end".as_ptr().cast());
         }
-        end
+        Some(end)
     } else {
-        -1
+        None
     };
     let buffer = if handle == 0 {
         *current_buffer()
@@ -386,20 +424,23 @@ stdlib!(reovim_lua_std_regex_line,(state:*mut State)->i32,{
     }
     let line = crate::storage::memline::native::ml_get_buf(buffer, row.wrapping_add(1));
     let len = crate::storage::memline::native::ml_get_buf_len(buffer, row.wrapping_add(1));
-    if start < 0 || start > len {
-        return luaL_error(state, c"invalid start".as_ptr().cast());
-    }
-    let mut saved = 0;
-    if end >= 0 {
-        if end > len || end < start {
+    let range = match validate_regex_line_range(len, start, end) {
+        Ok(range) => range,
+        Err(RegexLineRangeError::InvalidStart) => {
+            return luaL_error(state, c"invalid start".as_ptr().cast());
+        }
+        Err(RegexLineRangeError::InvalidEnd) => {
             return luaL_error(state, c"invalid end".as_ptr().cast());
         }
-        saved = *line.add(end as usize);
-        *line.add(end as usize) = 0;
+    };
+    let mut saved = 0;
+    if let Some(end_idx) = range.end {
+        saved = *line.add(end_idx);
+        *line.add(end_idx) = 0;
     }
-    let result = match_text(state, program, line.add(start as usize));
-    if end >= 0 {
-        *line.add(end as usize) = saved;
+    let result = match_text(state, program, line.add(range.start));
+    if let Some(end_idx) = range.end {
+        *line.add(end_idx) = saved;
     }
     if (*program).is_null() {
         return luaL_error(state, c"regex: internal error".as_ptr().cast());
@@ -828,7 +869,9 @@ stdlib!(reovim_lua_std_push_error_va,(state:*mut State,format:*const u8,args:*mu
 
 #[cfg(test)]
 mod stdlib_safe_tests {
-    use super::vim_stricmp_bytes;
+    use super::{
+        RegexLineRange, RegexLineRangeError, validate_regex_line_range, vim_stricmp_bytes,
+    };
 
     #[test]
     fn vim_stricmp_bytes_handles_case_length_and_embedded_nuls() {
@@ -840,5 +883,32 @@ mod stdlib_safe_tests {
         assert_eq!(vim_stricmp_bytes(b"a\0", b"a"), 1);
         assert_eq!(vim_stricmp_bytes(b"a", b"a\0"), -1);
         assert_eq!(vim_stricmp_bytes(b"a\0", b"ab"), -1);
+
+        assert_eq!(
+            validate_regex_line_range(10, 2, Some(8)),
+            Ok(RegexLineRange {
+                start: 2,
+                end: Some(8),
+            })
+        );
+        assert_eq!(
+            validate_regex_line_range(10, 0, None),
+            Ok(RegexLineRange {
+                start: 0,
+                end: None,
+            })
+        );
+        assert_eq!(
+            validate_regex_line_range(10, -1, None),
+            Err(RegexLineRangeError::InvalidStart)
+        );
+        assert_eq!(
+            validate_regex_line_range(10, 5, Some(3)),
+            Err(RegexLineRangeError::InvalidEnd)
+        );
+        assert_eq!(
+            validate_regex_line_range(10, 0, Some(11)),
+            Err(RegexLineRangeError::InvalidEnd)
+        );
     }
 }
