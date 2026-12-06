@@ -21,11 +21,11 @@ macro_rules! string_callback {
         }
     };
 }
-string_callback!(reovim_check_ff_value,(value:*mut u8)->i32,h,{reovim_opt_strings_flags(value,(&raw mut crate::startup::globals_retired::opt_ff_values).cast_const().cast(),ptr::null_mut(),false,h)});
+string_callback!(reovim_check_ff_value,(value:*mut u8)->i32,h,{reovim_opt_strings_flags(value,(&raw const crate::startup::globals_retired::opt_ff_values).cast(),ptr::null_mut(),false,h)});
 string_callback!(reovim_check_string_option,(slot:*mut *mut u8)->(),h,{if (*slot).is_null() {*slot=h.empty()}});
 string_callback!(reovim_free_string_option,(value:*mut u8)->(),h,{free_option(h,value)});
 string_callback!(reovim_valid_filetype,(value:*const u8)->bool,h,{let _=h;super::parse::is_valid_option_name(bytes(value),b".-_")});
-string_callback!(reovim_did_set_bufhidden,(args:*mut OptionSet)->*const u8,h,{reovim_did_set_opt_flags(BufferRef::from_raw_unchecked((*args).buffer).read(buf::HIDDEN).cast_const(),(&raw mut crate::startup::globals_retired::opt_bh_values).cast_const().cast(),ptr::null_mut(),false,h)});
+string_callback!(reovim_did_set_bufhidden,(args:*mut OptionSet)->*const u8,h,{reovim_did_set_opt_flags(BufferRef::from_raw_unchecked((*args).buffer).read(buf::HIDDEN).cast_const(),(&raw const crate::startup::globals_retired::opt_bh_values).cast(),ptr::null_mut(),false,h)});
 string_callback!(reovim_did_set_cinoptions,(args:*mut OptionSet)->*const u8,h,{let _=h;crate::upcalls_l5_edit::reovim_upcall_l5e_ci_parse_cino((*args).buffer);ptr::null()});
 string_callback!(reovim_did_set_colorcolumn,(args:*mut OptionSet)->*const u8,h,{let window=(*args).window;let slot=(*args).variable.cast::<*mut u8>();crate::value::window::reovim_check_colorcolumn(*slot,if slot==field(window,COLORCOLUMN_OFFSET) {window} else {ptr::null_mut()},h.windows())});
 string_callback!(reovim_did_set_completeslash,(args:*mut OptionSet)->*const u8,h,{let slash_global: *mut *mut u8 = ptr::null_mut(); let slash_values: *const *const u8 = ptr::null(); if reovim_opt_strings_flags(*slash_global,slash_values,ptr::null_mut(),false,h)!=1 || reovim_opt_strings_flags(load((*args).buffer,SLASH_OFFSET),slash_values,ptr::null_mut(),false,h)!=1 {h.invalid_argument()} else {ptr::null()}});
@@ -65,6 +65,6 @@ unsafe extern "C" fn get_highlight_name_cb(xp: *mut core::ffi::c_void, idx: i32)
 string_callback!(reovim_expand_set_winhighlight,(args:*mut c_void,count:*mut i32,matches:*mut *mut *mut u8)->i32,h,{reovim_expand_set_opt_generic(args.cast(),get_highlight_name_cb,count,matches,h)});
 string_callback!(reovim_expand_set_eventignore,(args:*mut c_void,count:*mut i32,matches:*mut *mut *mut u8)->i32,h,{let args=args.cast::<OptionExpand>();*super::EXPAND_EIW=(*args).variable.cast::<c_void>()!=(&raw mut crate::startup::globals_retired::p_ei).cast();reovim_expand_set_opt_generic(args,super::retired::get_eventignore_name,count,matches,h)});
 string_callback!(reovim_expand_set_str_generic,(args:*mut c_void,count:*mut i32,matches:*mut *mut *mut u8)->i32,h,{let args=args.cast::<OptionExpand>();let mut length=0;let values=option_values(h,(*args).index,&mut length);reovim_expand_set_opt_string(args,values,length,count,matches,h)});
-string_callback!(reovim_get_fileformat_name,(context:*mut c_void,index:i32)->*mut u8,h,{let _=(context,h);if index>=FILEFORMAT_COUNT as i32 {ptr::null_mut()} else {(*(&raw mut crate::startup::globals_retired::opt_ff_values).cast_const().cast::<*const u8>().offset(index as isize)).cast_mut()}});
+string_callback!(reovim_get_fileformat_name,(context:*mut c_void,index:i32)->*mut u8,h,{let _=(context,h);if index>=FILEFORMAT_COUNT as i32 {ptr::null_mut()} else {(*(&raw const crate::startup::globals_retired::opt_ff_values).cast::<*const u8>().offset(index as isize)).cast_mut()}});
 string_callback!(reovim_get_fillchars_name,(context:*mut c_void,index:i32)->*mut u8,h,{let _=context;if index<0 || index>=super::FILL_CHAR_TABLE_COUNT as i32 {ptr::null_mut()} else {(*super::FILL_CHAR_TABLE.add(index as usize)).name.data}});
 string_callback!(reovim_get_listchars_name,(context:*mut c_void,index:i32)->*mut u8,h,{let _=context;if index<0 || index>=super::LIST_CHAR_TABLE_COUNT as i32 {ptr::null_mut()} else {(*super::LIST_CHAR_TABLE.add(index as usize)).name.data}});

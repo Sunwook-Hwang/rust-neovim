@@ -633,7 +633,10 @@ pub fn generate_options_from_lua_with_resolver(
                 abbreviation.as_deref().unwrap_or(&full_name)
             );
             variables.insert(vname.clone());
-            entry.insert("values".into(), format!("(&raw mut {vname}).cast()"));
+            entry.insert(
+                "values".into(),
+                format!("(&raw const {vname}).cast_mut().cast()"),
+            );
             entry.insert("values_len".into(), vals.list.len().to_string());
             true
         } else {
@@ -781,7 +784,7 @@ pub fn render_options_rs_with_resolver(
     let mut direct_uses = BTreeSet::new();
     let mut extern_vars = Vec::new();
     for name in variables {
-        if let Some(u) = resolver.resolve_mut_static(name) {
+        if let Some(u) = resolver.resolve_static(name) {
             direct_uses.insert(u);
         } else if name == "p_vfile" && !resolver.mut_statics.is_empty() {
             // `p_vfile` lives in `option_retired.rs`, the parent module of

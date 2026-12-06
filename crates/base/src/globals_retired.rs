@@ -1290,17 +1290,17 @@ pub static mut nvim_testing: Align8<7> = Align8([0; 7]);
 pub static mut old_indent: Align8<4> = Align8([0; 4]);
 pub static mut on_print: Align8<16> = Align8([0; 16]);
 pub static mut opcount: Align8<4> = Align8([0; 4]);
-pub static mut opt_ambw_values: [MutPtr; 3] = [
+pub static opt_ambw_values: [MutPtr; 3] = [
     cstr_mut(b"single\0"),
     cstr_mut(b"double\0"),
     MutPtr(ptr::null_mut()),
 ];
-pub static mut opt_bg_values: [MutPtr; 3] = [
+pub static opt_bg_values: [MutPtr; 3] = [
     cstr_mut(b"light\0"),
     cstr_mut(b"dark\0"),
     MutPtr(ptr::null_mut()),
 ];
-pub static mut opt_bh_values: [MutPtr; 6] = [
+pub static opt_bh_values: [MutPtr; 6] = [
     cstr_mut(b"\0"),
     cstr_mut(b"hide\0"),
     cstr_mut(b"unload\0"),
@@ -1308,7 +1308,7 @@ pub static mut opt_bh_values: [MutPtr; 6] = [
     cstr_mut(b"wipe\0"),
     MutPtr(ptr::null_mut()),
 ];
-pub static mut opt_bkc_values: [MutPtr; 6] = [
+pub static opt_bkc_values: [MutPtr; 6] = [
     cstr_mut(b"yes\0"),
     cstr_mut(b"auto\0"),
     cstr_mut(b"no\0"),
@@ -1316,7 +1316,7 @@ pub static mut opt_bkc_values: [MutPtr; 6] = [
     cstr_mut(b"breakhardlink\0"),
     MutPtr(ptr::null_mut()),
 ];
-pub static mut opt_bo_values: [MutPtr; 21] = [
+pub static opt_bo_values: [MutPtr; 21] = [
     cstr_mut(b"all\0"),
     cstr_mut(b"backspace\0"),
     cstr_mut(b"cursor\0"),
@@ -1339,7 +1339,7 @@ pub static mut opt_bo_values: [MutPtr; 21] = [
     cstr_mut(b"wildmode\0"),
     MutPtr(ptr::null_mut()),
 ];
-pub static mut opt_briopt_values: [MutPtr; 6] = [
+pub static opt_briopt_values: [MutPtr; 6] = [
     cstr_mut(b"shift:\0"),
     cstr_mut(b"min:\0"),
     cstr_mut(b"sbr\0"),
@@ -1347,14 +1347,14 @@ pub static mut opt_briopt_values: [MutPtr; 6] = [
     cstr_mut(b"column:\0"),
     MutPtr(ptr::null_mut()),
 ];
-pub static mut opt_bs_values: [MutPtr; 5] = [
+pub static opt_bs_values: [MutPtr; 5] = [
     cstr_mut(b"indent\0"),
     cstr_mut(b"eol\0"),
     cstr_mut(b"start\0"),
     cstr_mut(b"nostop\0"),
     MutPtr(ptr::null_mut()),
 ];
-pub static mut opt_bt_values: [MutPtr; 9] = [
+pub static opt_bt_values: [MutPtr; 9] = [
     cstr_mut(b"\0"),
     cstr_mut(b"acwrite\0"),
     cstr_mut(b"help\0"),
@@ -1365,17 +1365,17 @@ pub static mut opt_bt_values: [MutPtr; 9] = [
     cstr_mut(b"prompt\0"),
     MutPtr(ptr::null_mut()),
 ];
-pub static mut opt_cb_values: [MutPtr; 3] = [
+pub static opt_cb_values: [MutPtr; 3] = [
     cstr_mut(b"unnamed\0"),
     cstr_mut(b"unnamedplus\0"),
     MutPtr(ptr::null_mut()),
 ];
-pub static mut opt_cmp_values: [MutPtr; 3] = [
+pub static opt_cmp_values: [MutPtr; 3] = [
     cstr_mut(b"internal\0"),
     cstr_mut(b"keepascii\0"),
     MutPtr(ptr::null_mut()),
 ];
-pub static mut opt_cot_values: [MutPtr; 12] = [
+pub static opt_cot_values: [MutPtr; 12] = [
     cstr_mut(b"menu\0"),
     cstr_mut(b"menuone\0"),
     cstr_mut(b"longest\0"),
@@ -1389,7 +1389,7 @@ pub static mut opt_cot_values: [MutPtr; 12] = [
     cstr_mut(b"nearest\0"),
     MutPtr(ptr::null_mut()),
 ];
-pub static mut opt_cpt_values: [MutPtr; 16] = [
+pub static opt_cpt_values: [MutPtr; 16] = [
     cstr_mut(b".\0"),
     cstr_mut(b"w\0"),
     cstr_mut(b"b\0"),
@@ -1407,40 +1407,40 @@ pub static mut opt_cpt_values: [MutPtr; 16] = [
     cstr_mut(b"o\0"),
     MutPtr(ptr::null_mut()),
 ];
-pub static mut opt_csl_values: [MutPtr; 4] = [
+pub static opt_csl_values: [MutPtr; 4] = [
     cstr_mut(b"\0"),
     cstr_mut(b"slash\0"),
     cstr_mut(b"backslash\0"),
     MutPtr(ptr::null_mut()),
 ];
-pub static mut opt_culopt_values: [MutPtr; 5] = [
+pub static opt_culopt_values: [MutPtr; 5] = [
     cstr_mut(b"line\0"),
     cstr_mut(b"screenline\0"),
     cstr_mut(b"number\0"),
     cstr_mut(b"both\0"),
     MutPtr(ptr::null_mut()),
 ];
-pub static mut opt_debug_values: [MutPtr; 4] = [
+pub static opt_debug_values: [MutPtr; 4] = [
     cstr_mut(b"msg\0"),
     cstr_mut(b"throw\0"),
     cstr_mut(b"beep\0"),
     MutPtr(ptr::null_mut()),
 ];
-pub static mut opt_dip_algorithm_values: [MutPtr; 5] = [
+pub static opt_dip_algorithm_values: [MutPtr; 5] = [
     cstr_mut(b"myers\0"),
     cstr_mut(b"minimal\0"),
     cstr_mut(b"patience\0"),
     cstr_mut(b"histogram\0"),
     MutPtr(ptr::null_mut()),
 ];
-pub static mut opt_dip_inline_values: [MutPtr; 5] = [
+pub static opt_dip_inline_values: [MutPtr; 5] = [
     cstr_mut(b"none\0"),
     cstr_mut(b"simple\0"),
     cstr_mut(b"char\0"),
     cstr_mut(b"word\0"),
     MutPtr(ptr::null_mut()),
 ];
-pub static mut opt_dip_values: [MutPtr; 20] = [
+pub static opt_dip_values: [MutPtr; 20] = [
     cstr_mut(b"filler\0"),
     cstr_mut(b"anchor\0"),
     cstr_mut(b"context:\0"),
@@ -1462,21 +1462,21 @@ pub static mut opt_dip_values: [MutPtr; 20] = [
     cstr_mut(b"linematch:\0"),
     MutPtr(ptr::null_mut()),
 ];
-pub static mut opt_dy_values: [MutPtr; 5] = [
+pub static opt_dy_values: [MutPtr; 5] = [
     cstr_mut(b"lastline\0"),
     cstr_mut(b"truncate\0"),
     cstr_mut(b"uhex\0"),
     cstr_mut(b"msgsep\0"),
     MutPtr(ptr::null_mut()),
 ];
-pub static mut opt_ead_values: [MutPtr; 4] = [
+pub static opt_ead_values: [MutPtr; 4] = [
     cstr_mut(b"both\0"),
     cstr_mut(b"ver\0"),
     cstr_mut(b"hor\0"),
     MutPtr(ptr::null_mut()),
 ];
-pub static mut opt_fcl_values: [MutPtr; 2] = [cstr_mut(b"all\0"), MutPtr(ptr::null_mut())];
-pub static mut opt_fdc_values: [MutPtr; 21] = [
+pub static opt_fcl_values: [MutPtr; 2] = [cstr_mut(b"all\0"), MutPtr(ptr::null_mut())];
+pub static opt_fdc_values: [MutPtr; 21] = [
     cstr_mut(b"auto\0"),
     cstr_mut(b"auto:1\0"),
     cstr_mut(b"auto:2\0"),
@@ -1499,7 +1499,7 @@ pub static mut opt_fdc_values: [MutPtr; 21] = [
     cstr_mut(b"9\0"),
     MutPtr(ptr::null_mut()),
 ];
-pub static mut opt_fdm_values: [MutPtr; 7] = [
+pub static opt_fdm_values: [MutPtr; 7] = [
     cstr_mut(b"manual\0"),
     cstr_mut(b"expr\0"),
     cstr_mut(b"marker\0"),
@@ -1508,7 +1508,7 @@ pub static mut opt_fdm_values: [MutPtr; 7] = [
     cstr_mut(b"diff\0"),
     MutPtr(ptr::null_mut()),
 ];
-pub static mut opt_fdo_values: [MutPtr; 12] = [
+pub static opt_fdo_values: [MutPtr; 12] = [
     cstr_mut(b"all\0"),
     cstr_mut(b"block\0"),
     cstr_mut(b"hor\0"),
@@ -1522,53 +1522,53 @@ pub static mut opt_fdo_values: [MutPtr; 12] = [
     cstr_mut(b"jump\0"),
     MutPtr(ptr::null_mut()),
 ];
-pub static mut opt_ff_values: [MutPtr; 4] = [
+pub static opt_ff_values: [MutPtr; 4] = [
     cstr_mut(b"unix\0"),
     cstr_mut(b"dos\0"),
     cstr_mut(b"mac\0"),
     MutPtr(ptr::null_mut()),
 ];
-pub static mut opt_icm_values: [MutPtr; 4] = [
+pub static opt_icm_values: [MutPtr; 4] = [
     cstr_mut(b"nosplit\0"),
     cstr_mut(b"split\0"),
     cstr_mut(b"\0"),
     MutPtr(ptr::null_mut()),
 ];
-pub static mut opt_jop_values: [MutPtr; 4] = [
+pub static opt_jop_values: [MutPtr; 4] = [
     cstr_mut(b"stack\0"),
     cstr_mut(b"view\0"),
     cstr_mut(b"clean\0"),
     MutPtr(ptr::null_mut()),
 ];
-pub static mut opt_km_values: [MutPtr; 3] = [
+pub static opt_km_values: [MutPtr; 3] = [
     cstr_mut(b"startsel\0"),
     cstr_mut(b"stopsel\0"),
     MutPtr(ptr::null_mut()),
 ];
-pub static mut opt_lop_values: [MutPtr; 3] = [
+pub static opt_lop_values: [MutPtr; 3] = [
     cstr_mut(b"expr:0\0"),
     cstr_mut(b"expr:1\0"),
     MutPtr(ptr::null_mut()),
 ];
-pub static mut opt_mopt_values: [MutPtr; 5] = [
+pub static opt_mopt_values: [MutPtr; 5] = [
     cstr_mut(b"hit-enter\0"),
     cstr_mut(b"wait:\0"),
     cstr_mut(b"history:\0"),
     cstr_mut(b"progress:\0"),
     MutPtr(ptr::null_mut()),
 ];
-pub static mut opt_mousem_values: [MutPtr; 4] = [
+pub static opt_mousem_values: [MutPtr; 4] = [
     cstr_mut(b"extend\0"),
     cstr_mut(b"popup\0"),
     cstr_mut(b"popup_setpos\0"),
     MutPtr(ptr::null_mut()),
 ];
-pub static mut opt_mousescroll_values: [MutPtr; 3] = [
+pub static opt_mousescroll_values: [MutPtr; 3] = [
     cstr_mut(b"hor:\0"),
     cstr_mut(b"ver:\0"),
     MutPtr(ptr::null_mut()),
 ];
-pub static mut opt_nf_values: [MutPtr; 7] = [
+pub static opt_nf_values: [MutPtr; 7] = [
     cstr_mut(b"bin\0"),
     cstr_mut(b"octal\0"),
     cstr_mut(b"hex\0"),
@@ -1577,7 +1577,7 @@ pub static mut opt_nf_values: [MutPtr; 7] = [
     cstr_mut(b"blank\0"),
     MutPtr(ptr::null_mut()),
 ];
-pub static mut opt_pumborder_values: [MutPtr; 9] = [
+pub static opt_pumborder_values: [MutPtr; 9] = [
     cstr_mut(b"\0"),
     cstr_mut(b"double\0"),
     cstr_mut(b"single\0"),
@@ -1588,7 +1588,7 @@ pub static mut opt_pumborder_values: [MutPtr; 9] = [
     cstr_mut(b"none\0"),
     MutPtr(ptr::null_mut()),
 ];
-pub static mut opt_rdb_values: [MutPtr; 7] = [
+pub static opt_rdb_values: [MutPtr; 7] = [
     cstr_mut(b"compositor\0"),
     cstr_mut(b"nothrottle\0"),
     cstr_mut(b"invalid\0"),
@@ -1597,14 +1597,14 @@ pub static mut opt_rdb_values: [MutPtr; 7] = [
     cstr_mut(b"flush\0"),
     MutPtr(ptr::null_mut()),
 ];
-pub static mut opt_rlc_values: [MutPtr; 2] = [cstr_mut(b"search\0"), MutPtr(ptr::null_mut())];
-pub static mut opt_sbo_values: [MutPtr; 4] = [
+pub static opt_rlc_values: [MutPtr; 2] = [cstr_mut(b"search\0"), MutPtr(ptr::null_mut())];
+pub static opt_sbo_values: [MutPtr; 4] = [
     cstr_mut(b"ver\0"),
     cstr_mut(b"hor\0"),
     cstr_mut(b"jump\0"),
     MutPtr(ptr::null_mut()),
 ];
-pub static mut opt_scl_values: [MutPtr; 23] = [
+pub static opt_scl_values: [MutPtr; 23] = [
     cstr_mut(b"yes\0"),
     cstr_mut(b"no\0"),
     cstr_mut(b"auto\0"),
@@ -1629,36 +1629,36 @@ pub static mut opt_scl_values: [MutPtr; 23] = [
     cstr_mut(b"number\0"),
     MutPtr(ptr::null_mut()),
 ];
-pub static mut opt_sel_values: [MutPtr; 4] = [
+pub static opt_sel_values: [MutPtr; 4] = [
     cstr_mut(b"inclusive\0"),
     cstr_mut(b"exclusive\0"),
     cstr_mut(b"old\0"),
     MutPtr(ptr::null_mut()),
 ];
-pub static mut opt_slm_values: [MutPtr; 4] = [
+pub static opt_slm_values: [MutPtr; 4] = [
     cstr_mut(b"mouse\0"),
     cstr_mut(b"key\0"),
     cstr_mut(b"cmd\0"),
     MutPtr(ptr::null_mut()),
 ];
-pub static mut opt_sloc_values: [MutPtr; 4] = [
+pub static opt_sloc_values: [MutPtr; 4] = [
     cstr_mut(b"last\0"),
     cstr_mut(b"statusline\0"),
     cstr_mut(b"tabline\0"),
     MutPtr(ptr::null_mut()),
 ];
-pub static mut opt_spk_values: [MutPtr; 4] = [
+pub static opt_spk_values: [MutPtr; 4] = [
     cstr_mut(b"cursor\0"),
     cstr_mut(b"screen\0"),
     cstr_mut(b"topline\0"),
     MutPtr(ptr::null_mut()),
 ];
-pub static mut opt_spo_values: [MutPtr; 3] = [
+pub static opt_spo_values: [MutPtr; 3] = [
     cstr_mut(b"camel\0"),
     cstr_mut(b"noplainbuffer\0"),
     MutPtr(ptr::null_mut()),
 ];
-pub static mut opt_sps_values: [MutPtr; 7] = [
+pub static opt_sps_values: [MutPtr; 7] = [
     cstr_mut(b"best\0"),
     cstr_mut(b"fast\0"),
     cstr_mut(b"double\0"),
@@ -1667,7 +1667,7 @@ pub static mut opt_sps_values: [MutPtr; 7] = [
     cstr_mut(b"timeout:\0"),
     MutPtr(ptr::null_mut()),
 ];
-pub static mut opt_ssop_values: [MutPtr; 19] = [
+pub static opt_ssop_values: [MutPtr; 19] = [
     cstr_mut(b"buffers\0"),
     cstr_mut(b"winpos\0"),
     cstr_mut(b"resize\0"),
@@ -1688,7 +1688,7 @@ pub static mut opt_ssop_values: [MutPtr; 19] = [
     cstr_mut(b"skiprtp\0"),
     MutPtr(ptr::null_mut()),
 ];
-pub static mut opt_swb_values: [MutPtr; 7] = [
+pub static opt_swb_values: [MutPtr; 7] = [
     cstr_mut(b"useopen\0"),
     cstr_mut(b"usetab\0"),
     cstr_mut(b"split\0"),
@@ -1697,7 +1697,7 @@ pub static mut opt_swb_values: [MutPtr; 7] = [
     cstr_mut(b"uselast\0"),
     MutPtr(ptr::null_mut()),
 ];
-pub static mut opt_tc_values: [MutPtr; 6] = [
+pub static opt_tc_values: [MutPtr; 6] = [
     cstr_mut(b"followic\0"),
     cstr_mut(b"ignore\0"),
     cstr_mut(b"match\0"),
@@ -1705,12 +1705,12 @@ pub static mut opt_tc_values: [MutPtr; 6] = [
     cstr_mut(b"smart\0"),
     MutPtr(ptr::null_mut()),
 ];
-pub static mut opt_tcl_values: [MutPtr; 3] = [
+pub static opt_tcl_values: [MutPtr; 3] = [
     cstr_mut(b"left\0"),
     cstr_mut(b"uselast\0"),
     MutPtr(ptr::null_mut()),
 ];
-pub static mut opt_tpf_values: [MutPtr; 8] = [
+pub static opt_tpf_values: [MutPtr; 8] = [
     cstr_mut(b"BS\0"),
     cstr_mut(b"HT\0"),
     cstr_mut(b"FF\0"),
@@ -1720,7 +1720,7 @@ pub static mut opt_tpf_values: [MutPtr; 8] = [
     cstr_mut(b"C1\0"),
     MutPtr(ptr::null_mut()),
 ];
-pub static mut opt_ve_values: [MutPtr; 7] = [
+pub static opt_ve_values: [MutPtr; 7] = [
     cstr_mut(b"block\0"),
     cstr_mut(b"insert\0"),
     cstr_mut(b"all\0"),
@@ -1729,13 +1729,13 @@ pub static mut opt_ve_values: [MutPtr; 7] = [
     cstr_mut(b"NONE\0"),
     MutPtr(ptr::null_mut()),
 ];
-pub static mut opt_wak_values: [MutPtr; 4] = [
+pub static opt_wak_values: [MutPtr; 4] = [
     cstr_mut(b"yes\0"),
     cstr_mut(b"menu\0"),
     cstr_mut(b"no\0"),
     MutPtr(ptr::null_mut()),
 ];
-pub static mut opt_wim_values: [MutPtr; 6] = [
+pub static opt_wim_values: [MutPtr; 6] = [
     cstr_mut(b"full\0"),
     cstr_mut(b"longest\0"),
     cstr_mut(b"list\0"),
@@ -1743,7 +1743,7 @@ pub static mut opt_wim_values: [MutPtr; 6] = [
     cstr_mut(b"noselect\0"),
     MutPtr(ptr::null_mut()),
 ];
-pub static mut opt_winborder_values: [MutPtr; 9] = [
+pub static opt_winborder_values: [MutPtr; 9] = [
     cstr_mut(b"\0"),
     cstr_mut(b"double\0"),
     cstr_mut(b"single\0"),
@@ -1754,7 +1754,7 @@ pub static mut opt_winborder_values: [MutPtr; 9] = [
     cstr_mut(b"none\0"),
     MutPtr(ptr::null_mut()),
 ];
-pub static mut opt_wop_values: [MutPtr; 5] = [
+pub static opt_wop_values: [MutPtr; 5] = [
     cstr_mut(b"fuzzy\0"),
     cstr_mut(b"tagfile\0"),
     cstr_mut(b"pum\0"),

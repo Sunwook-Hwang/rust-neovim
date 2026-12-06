@@ -37,6 +37,7 @@ impl FnSymbol {
 pub struct DirectSymbolIndex {
     pub fns: BTreeMap<String, FnSymbol>,
     pub mut_statics: BTreeMap<String, (String, String)>,
+    pub const_statics: BTreeMap<String, (String, String)>,
 }
 
 impl DirectSymbolIndex {
@@ -130,8 +131,11 @@ impl DirectSymbolIndex {
         Some(sym)
     }
 
-    pub fn resolve_mut_static(&self, name: &str) -> Option<String> {
-        let (mod_path, rust_name) = self.mut_statics.get(name)?;
+    pub fn resolve_static(&self, name: &str) -> Option<String> {
+        let (mod_path, rust_name) = self
+            .mut_statics
+            .get(name)
+            .or_else(|| self.const_statics.get(name))?;
         if rust_name == name {
             Some(format!("use {mod_path}::{rust_name};"))
         } else {
@@ -274,6 +278,15 @@ fn index_file(text: &str, mod_path: &str, index: &mut DirectSymbolIndex) {
                     let exported = exp_name.unwrap_or_else(|| sym.to_owned());
                     index
                         .mut_statics
+                        .entry(exported)
+                        .or_insert_with(|| (mod_path.to_owned(), sym.to_owned()));
+                }
+            } else if let Some(sym) = try_parse_pub_const_static(trimmed) {
+                let (has_cfg, exp_name) = scan_preceding_attrs(&lines, i);
+                if !has_cfg {
+                    let exported = exp_name.unwrap_or_else(|| sym.to_owned());
+                    index
+                        .const_statics
                         .entry(exported)
                         .or_insert_with(|| (mod_path.to_owned(), sym.to_owned()));
                 }
@@ -501,6 +514,22 @@ fn try_parse_pub_mut_static(trimmed: &str) -> Option<&str> {
     let rest = trimmed
         .strip_prefix("pub static mut ")
         .or_else(|| trimmed.strip_prefix("pub(crate) static mut "))?;
+    let colon = rest.find(':')?;
+    let name = rest[..colon].trim();
+    if !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+        Some(name)
+    } else {
+        None
+    }
+}
+
+fn try_parse_pub_const_static(trimmed: &str) -> Option<&str> {
+    let rest = trimmed
+        .strip_prefix("pub static ")
+        .or_else(|| trimmed.strip_prefix("pub(crate) static "))?;
+    if rest.starts_with("mut ") {
+        return None;
+    }
     let colon = rest.find(':')?;
     let name = rest[..colon].trim();
     if !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
