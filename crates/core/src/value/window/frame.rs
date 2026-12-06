@@ -1019,44 +1019,53 @@ unsafe fn valid_tabpage_win(target: *mut c_void) -> i32 {
     }
 }
 export!(reovim_valid_tabpage_win,valid_tabpage_win,(target:*mut c_void)->i32);
+/// Pure Safe Rust line-number clamp returning `(clamped, was_adjusted)`.
+#[inline]
+fn clamp_lnum_for_lines(value: i32, max_lines: i32) -> (i32, bool) {
+    if value > max_lines {
+        (max_lines, true)
+    } else {
+        (value, false)
+    }
+}
+
 unsafe fn check_lnums_both(current: bool, nested: bool) {
     use crate::value::mbyte::Position;
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
-        let mut tp = *super::host::first_tab();
-        while !tp.is_null() {
-            let mut wp = first(tp);
-            while !wp.is_null() {
-                if (current || wp != *super::host::current_win())
-                    && load::<*mut c_void>(wp, crate::value::window::WIN_BUFFER)
-                        == *super::host::current_buf()
+        let Some(cur_buf) =
+            reovim_base::typed_refs::LiveBuffer::from_raw(*super::host::current_buf())
+        else {
+            return;
+        };
+        let cur_buf_ref = cur_buf.raw();
+        let cur_win_ref = WindowRef::from_raw(*super::host::current_win());
+        let lines = cur_buf.line_count();
+        for tp in TabpageIter::from_raw(*super::host::first_tab()) {
+            for wp_ref in WindowIter::from_raw(first(tp.as_ptr())) {
+                let live_wp = wp_ref.as_live();
+                if (current || Some(wp_ref) != cur_win_ref)
+                    && live_wp.buffer().map(|b| b.raw()) == Some(cur_buf_ref)
                 {
+                    let wp = wp_ref.as_ptr();
                     let cursor = field::<Position>(wp, super::host::win_cursor());
                     let top = field::<i32>(wp, crate::value::window::WIN_TOPLINE);
-                    let lines =
-                        load::<i32>(*super::host::current_buf(), crate::value::window::BUF_LINES);
                     if !nested {
                         *field::<Position>(wp, super::WIN_SAVED_CURSOR) = *cursor;
-                        *field::<i32>(wp, super::WIN_SAVED_TOPLINE) = *top
+                        *field::<i32>(wp, super::WIN_SAVED_TOPLINE) = *top;
                     }
-                    let adjust = (*cursor).line > lines;
-                    if adjust {
-                        (*cursor).line = lines
-                    }
+                    let (new_line, adjust) = clamp_lnum_for_lines((*cursor).line, lines);
+                    (*cursor).line = new_line;
                     if adjust || !nested {
-                        *field::<Position>(wp, super::WIN_CORRECTED_CURSOR) = *cursor
+                        *field::<Position>(wp, super::WIN_CORRECTED_CURSOR) = *cursor;
                     }
-                    let adjust = *top > lines;
-                    if adjust {
-                        *top = lines
-                    }
+                    let (new_top, adjust) = clamp_lnum_for_lines(*top, lines);
+                    *top = new_top;
                     if adjust || !nested {
-                        *field::<i32>(wp, super::WIN_CORRECTED_TOPLINE) = *top
+                        *field::<i32>(wp, super::WIN_CORRECTED_TOPLINE) = *top;
                     }
                 }
-                wp = load(wp, crate::value::window::WIN_NEXT)
             }
-            tp = load(tp, crate::value::window::TAB_NEXT)
         }
     }
 }
@@ -1065,13 +1074,12 @@ unsafe fn reset_lnums() {
     use crate::value::mbyte::Position;
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
-        let mut tp = *super::host::first_tab();
-        while !tp.is_null() {
-            let mut wp = first(tp);
-            while !wp.is_null() {
-                if load::<*mut c_void>(wp, crate::value::window::WIN_BUFFER)
-                    == *super::host::current_buf()
-                {
+        let cur_buf_ref = reovim_base::typed_refs::BufferRef::from_raw(*super::host::current_buf());
+        for tp in TabpageIter::from_raw(*super::host::first_tab()) {
+            for wp_ref in WindowIter::from_raw(first(tp.as_ptr())) {
+                let live_wp = wp_ref.as_live();
+                if live_wp.buffer().map(|b| b.raw()) == cur_buf_ref {
+                    let wp = wp_ref.as_ptr();
                     let corrected = load::<Position>(wp, super::WIN_CORRECTED_CURSOR);
                     let cursor = load::<Position>(wp, super::host::win_cursor());
                     let saved = load::<Position>(wp, super::WIN_SAVED_CURSOR);
@@ -1079,27 +1087,19 @@ unsafe fn reset_lnums() {
                         == (cursor.line, cursor.col, cursor.extra)
                         && saved.line != 0
                     {
-                        *field::<Position>(wp, super::host::win_cursor()) = saved
+                        *field::<Position>(wp, super::host::win_cursor()) = saved;
                     }
                     let top = load::<i32>(wp, super::WIN_SAVED_TOPLINE);
-                    if load::<i32>(wp, super::WIN_CORRECTED_TOPLINE)
-                        == load::<i32>(wp, crate::value::window::WIN_TOPLINE)
+                    if load::<i32>(wp, super::WIN_CORRECTED_TOPLINE) == live_wp.topline()
                         && top != 0
                     {
-                        *field::<i32>(wp, crate::value::window::WIN_TOPLINE) = top
+                        *field::<i32>(wp, crate::value::window::WIN_TOPLINE) = top;
                     }
-                    if top
-                        > load::<i32>(
-                            load(wp, crate::value::window::WIN_BUFFER),
-                            crate::value::window::BUF_LINES,
-                        )
-                    {
-                        *field::<i32>(wp, crate::value::window::WIN_VALID) &= !0x80
+                    if live_wp.buffer().is_some_and(|b| top > b.line_count()) {
+                        *field::<i32>(wp, crate::value::window::WIN_VALID) &= !0x80;
                     }
                 }
-                wp = load(wp, crate::value::window::WIN_NEXT)
             }
-            tp = load(tp, crate::value::window::TAB_NEXT)
         }
     }
 }
@@ -1533,21 +1533,27 @@ export!(reovim_win_goto_hor,win_goto_hor,(backward:bool,count:i32)->());
 unsafe fn win_init_size() {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
-        let window = *super::host::first_win();
+        let Some(mut live_win) = LiveWindowMut::from_raw(*super::host::first_win()) else {
+            return;
+        };
+        let window = live_win.as_ptr();
         let height = rows_available() as i32;
-        *field::<i32>(window, crate::value::window::WIN_HEIGHT) = height;
+        let bar_height = live_win.as_ref().bar_height();
+        let cols = *super::host::columns();
+        live_win.set_height(height);
         *field::<i32>(window, super::WIN_PREV_HEIGHT) = height;
-        *field::<i32>(window, crate::value::window::WIN_VIEW_HEIGHT) =
-            height - load::<i32>(window, crate::value::window::WIN_BAR_HEIGHT);
+        *field::<i32>(window, crate::value::window::WIN_VIEW_HEIGHT) = height - bar_height;
         *field::<i32>(window, super::WIN_OUTER_HEIGHT) = height;
-        *field::<i32>(window, crate::value::window::WIN_ROW_OFFSET) =
-            load(window, crate::value::window::WIN_BAR_HEIGHT);
-        *field::<i32>(*super::host::topframe(), crate::value::window::FRAME_HEIGHT) = height;
-        *field::<i32>(window, crate::value::window::WIN_WIDTH) = *super::host::columns();
-        *field::<i32>(window, crate::value::window::WIN_VIEW_WIDTH) = *super::host::columns();
-        *field::<i32>(window, super::WIN_OUTER_WIDTH) = *super::host::columns();
-        *field::<i32>(*super::host::topframe(), crate::value::window::FRAME_WIDTH) =
-            *super::host::columns();
+        *field::<i32>(window, crate::value::window::WIN_ROW_OFFSET) = bar_height;
+        live_win.set_width(cols);
+        *field::<i32>(window, crate::value::window::WIN_VIEW_WIDTH) = cols;
+        *field::<i32>(window, super::WIN_OUTER_WIDTH) = cols;
+        if let Some(mut top) =
+            reovim_base::typed_refs::LiveFrameMut::from_raw(*super::host::topframe())
+        {
+            top.set_height(height);
+            top.set_width(cols);
+        }
     }
 }
 export!(reovim_win_init_size,win_init_size,()->());
@@ -7375,11 +7381,15 @@ mod frame_geometry_tests {
 
     #[test]
     fn desired_winbar_height_handles_floating_local_and_global() {
-        use super::desired_winbar_height;
+        use super::{clamp_lnum_for_lines, desired_winbar_height};
         assert_eq!(desired_winbar_height(true, true, false), 1);
         assert_eq!(desired_winbar_height(true, false, true), 0);
         assert_eq!(desired_winbar_height(false, false, true), 1);
         assert_eq!(desired_winbar_height(false, true, false), 1);
         assert_eq!(desired_winbar_height(false, false, false), 0);
+
+        assert_eq!(clamp_lnum_for_lines(5, 10), (5, false));
+        assert_eq!(clamp_lnum_for_lines(10, 10), (10, false));
+        assert_eq!(clamp_lnum_for_lines(15, 10), (10, true));
     }
 }
