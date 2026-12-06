@@ -315,21 +315,19 @@ pub unsafe extern "C" fn ex_diffupdate(eap: *mut Exarg) {
     }
 }
 
-pub unsafe extern "C" fn ex_diffpatch(eap: *mut Exarg) {
-    unsafe { patch::reovim_ex_diffpatch(eap) }
-}
-
-pub unsafe extern "C" fn ex_diffsplit(eap: *mut Exarg) {
-    unsafe { windows::reovim_ex_diffsplit(eap) }
-}
+pub use super::{
+    commands::{reovim_ex_diffgetput as ex_diffgetput, reovim_nv_diffgetput as nv_diffgetput},
+    patch::reovim_ex_diffpatch as ex_diffpatch,
+    status::{
+        reovim_diff_check_fill as diff_check_fill,
+        reovim_diff_check_with_linestatus as diff_check_with_linestatus,
+        reovim_diff_redraw as diff_redraw, reovim_diff_update_line as diff_update_line,
+    },
+    windows::{reovim_diff_win_options as diff_win_options, reovim_ex_diffsplit as ex_diffsplit},
+};
 
 pub unsafe extern "C" fn ex_diffthis(_eap: *mut Exarg) {
     unsafe { windows::reovim_ex_diffthis() }
-}
-
-#[allow(dead_code)]
-pub unsafe extern "C" fn diff_win_options(wp: *mut c_void, addbuf: bool) {
-    unsafe { windows::reovim_diff_win_options(wp, addbuf) }
 }
 
 pub unsafe extern "C" fn ex_diffoff(eap: *mut Exarg) {
@@ -392,10 +390,6 @@ pub unsafe extern "C" fn diff_internal() -> i32 {
     }
 }
 
-pub unsafe extern "C" fn diff_update_line(lnum: i32) {
-    unsafe { status::reovim_diff_update_line(lnum) }
-}
-
 pub unsafe extern "C" fn diff_change_parse(
     diffline: &DiffLine,
     change: &Change,
@@ -411,18 +405,6 @@ pub unsafe extern "C" fn diff_change_parse(
             core::ptr::eq(change, SIMPLE_DIFFLINE_CHANGE.get().cast_const()),
         )
     }
-}
-
-pub unsafe extern "C" fn diff_check_with_linestatus(
-    wp: *mut c_void,
-    lnum: i32,
-    linestatus: *mut i32,
-) -> i32 {
-    unsafe { status::reovim_diff_check_with_linestatus(wp, lnum, linestatus) }
-}
-
-pub unsafe extern "C" fn diff_check_fill(wp: *mut c_void, lnum: i32) -> i32 {
-    unsafe { status::reovim_diff_check_fill(wp, lnum) }
 }
 
 pub unsafe extern "C" fn diff_find_change(
@@ -444,14 +426,6 @@ pub unsafe extern "C" fn diff_infold(wp: *mut c_void, lnum: i32) -> bool {
     }
 }
 
-pub unsafe extern "C" fn nv_diffgetput(put: bool, count: usize) {
-    unsafe { commands::reovim_nv_diffgetput(put, count) }
-}
-
-pub unsafe extern "C" fn ex_diffgetput(eap: *mut Exarg) {
-    unsafe { commands::reovim_ex_diffgetput(eap) }
-}
-
 pub unsafe extern "C" fn diff_move_to(dir: i32, count: i32) -> i32 {
     unsafe { i32::from(super::reovim_diff_move_to(dir, count, diff_tabs())) }
 }
@@ -462,11 +436,6 @@ pub unsafe extern "C" fn diff_get_corresponding_line(buf1: *mut c_void, lnum1: i
 
 pub unsafe extern "C" fn diff_lnum_win(lnum: i32, wp: *mut c_void) -> i32 {
     unsafe { super::reovim_diff_lnum_win(lnum, wp, diff_tabs()) }
-}
-
-#[allow(dead_code)]
-pub unsafe extern "C" fn diff_redraw(dofold: bool) {
-    unsafe { status::reovim_diff_redraw(dofold) }
 }
 
 pub unsafe extern "C" fn f_diff_filler(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {

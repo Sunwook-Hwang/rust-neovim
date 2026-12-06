@@ -4,39 +4,14 @@
 //! statics and static callbacks previously owned by `highlight_group.c`.
 #![allow(non_upper_case_globals, non_snake_case)]
 
-use super::{
-    ColorName,
-    boundary::{
-        reovim_group_get_highlight_name, reovim_group_highlight_exists,
-        reovim_group_highlight_group_name, reovim_group_highlight_link_id,
-        reovim_group_highlight_num_groups, reovim_group_syn_get_final_id, reovim_group_syn_id2attr,
-        reovim_group_syn_id2name, reovim_group_syn_init_cmdline_highlight,
-        reovim_group_syn_name2attr, reovim_group_syn_name2id,
-    },
-    reovim_coloridx_to_name, reovim_do_highlight, reovim_get_highlight_name_ext,
-    reovim_highlight_attr_set_all, reovim_highlight_changed, reovim_highlight_color,
-    reovim_highlight_has_attr, reovim_init_highlight, reovim_load_colors, reovim_name_to_color,
-    reovim_name_to_ctermcolor, reovim_ns_get_hl_defs, reovim_restore_cterm_colors,
-    reovim_set_context_in_highlight_cmd, reovim_set_hl_group, reovim_syn_check_group,
-    reovim_syn_list_header, reovim_syn_name2id_len, reovim_syn_ns_get_final_id,
-    reovim_syn_ns_id2attr,
-};
-use crate::upcalls_l6_api::{
-    reovim_upcall_l6a_reovim_api_direct_arena_dict as reovim_api_direct_arena_dict,
-    reovim_upcall_l6a_reovim_api_indirect_reovim_highlight_id_error as reovim_api_indirect_reovim_highlight_id_error,
-};
+use super::ColorName;
+use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_arena_dict as reovim_api_direct_arena_dict;
 use crate::{
-    allocation::Arena,
-    autocmd::apply_autocmds,
-    decoration::{ApiDict, ApiError, ApiString},
-    garray::GArray,
-    highlight::HlAttrs,
-    script::api_object::UiArena,
+    allocation::Arena, autocmd::apply_autocmds, decoration::ApiString, garray::GArray,
     startup::globals_retired,
     upcalls_l4_eval::reovim_upcall_l4e_source_runtime_vim_lua as c_source_runtime_vim_lua,
     upcalls_l6_ui::reovim_upcall_l6u_c_hl_group_set as ui_call_hl_group_set,
-    value::abi_types::ScriptContext,
-    value::abi_types::exestack,
+    value::abi_types::ScriptContext, value::abi_types::exestack,
 };
 use core::{
     cell::{Cell, RefCell, UnsafeCell},
@@ -46,8 +21,6 @@ use core::{
 use std::collections::HashMap;
 
 pub(super) use crate::os_time::entry_os_delay as os_delay;
-
-use crate::ffi::libc_ext::atoi;
 
 pub(crate) use crate::ffi::libc_ext::strcasecmp;
 
@@ -3186,26 +3159,26 @@ fn put_uname_slice(name: &[u8], id: i32) {
     });
 }
 
-unsafe fn reovim_highlight_lookup(name: *const u8) -> i32 {
+pub(crate) unsafe fn reovim_highlight_lookup(name: *const u8) -> i32 {
     // SAFETY: Caller passes a valid NUL-terminated uppercase group name.
     let bytes = unsafe { CStr::from_ptr(name.cast()) }.to_bytes();
     lookup_uname_slice(bytes)
 }
 
-unsafe fn reovim_highlight_put(name: *const u8, id: i32) {
+pub(crate) unsafe fn reovim_highlight_put(name: *const u8, id: i32) {
     // SAFETY: Caller passes a valid NUL-terminated uppercase group name.
     let bytes = unsafe { CStr::from_ptr(name.cast()) }.to_bytes();
     put_uname_slice(bytes, id);
 }
 
-unsafe fn reovim_highlight_format_hex(buffer: *mut u8, color: i32) {
+pub(crate) unsafe fn reovim_highlight_format_hex(buffer: *mut u8, color: i32) {
     let encoded = format_hex_bytes(color);
     // SAFETY: Caller provides at least 8 writable bytes for `#rrggbb\0`.
     let out = unsafe { slice::from_raw_parts_mut(buffer, encoded.len()) };
     out.copy_from_slice(&encoded);
 }
 
-unsafe fn reovim_highlight_format_number(buffer: *mut u8, color: i32) {
+pub(crate) unsafe fn reovim_highlight_format_number(buffer: *mut u8, color: i32) {
     let mut scratch = [0u8; 20];
     let len = format_number_bytes(color, &mut scratch);
     // SAFETY: Caller provides at least 20 writable bytes for decimal i32 plus NUL.
@@ -3213,7 +3186,7 @@ unsafe fn reovim_highlight_format_number(buffer: *mut u8, color: i32) {
     out.copy_from_slice(&scratch[..len]);
 }
 
-unsafe fn reovim_highlight_source_line() -> i32 {
+pub(crate) unsafe fn reovim_highlight_source_line() -> i32 {
     // SAFETY: `exestack` is a live global grow-array with at least one entry when queried.
     unsafe {
         let es = &raw const exestack;
@@ -3225,7 +3198,7 @@ unsafe fn reovim_highlight_source_line() -> i32 {
     }
 }
 
-unsafe fn reovim_highlight_sourcing_named() -> bool {
+pub(crate) unsafe fn reovim_highlight_sourcing_named() -> bool {
     // SAFETY: `exestack` is a live global grow-array with at least one entry when queried.
     unsafe {
         let es = &raw const exestack;
@@ -3238,7 +3211,7 @@ unsafe fn reovim_highlight_sourcing_named() -> bool {
     }
 }
 
-unsafe fn reovim_highlight_colors_autocmd(
+pub(crate) unsafe fn reovim_highlight_colors_autocmd(
     before: bool,
     name: *mut u8,
     file: *mut u8,
@@ -3260,18 +3233,18 @@ unsafe fn reovim_highlight_colors_autocmd(
     }
 }
 
-unsafe fn reovim_highlight_source_colors(pattern: *mut u8) -> i32 {
+pub(crate) unsafe fn reovim_highlight_source_colors(pattern: *mut u8) -> i32 {
     // SAFETY: Caller passes a valid NUL-terminated runtime glob pattern.
     unsafe { c_source_runtime_vim_lua(pattern.cast(), DIP_START + DIP_OPT) }
 }
 
-unsafe fn reovim_highlight_parse_long(arg: *const u8) -> c_long {
+pub(crate) unsafe fn reovim_highlight_parse_long(arg: *const u8) -> c_long {
     // SAFETY: Caller passes a valid NUL-terminated string.
     let bytes = unsafe { CStr::from_ptr(arg.cast()) }.to_bytes();
     parse_leading_long(bytes)
 }
 
-unsafe fn reovim_highlight_group_event(name: ApiString, attribute: i32) {
+pub(crate) unsafe fn reovim_highlight_group_event(name: ApiString, attribute: i32) {
     // SAFETY: Caller passes a valid `ApiString` highlight group name.
     unsafe { ui_call_hl_group_set(name, i64::from(attribute)) };
 }
@@ -3281,21 +3254,17 @@ unsafe fn reovim_highlight_group_event(name: ApiString, attribute: i32) {
 pub(super) mod host_fns {
     use super::*;
 
-    #[inline(always)]
-    pub(crate) unsafe fn lookup_name(a0: *const u8) -> i32 {
-        // SAFETY: Caller passes a valid NUL-terminated uppercase group name.
-        unsafe { reovim_highlight_lookup(a0) }
-    }
-    #[inline(always)]
-    pub(crate) unsafe fn put_name(a0: *const u8, a1: i32) {
-        // SAFETY: Caller passes a valid NUL-terminated uppercase group name.
-        unsafe { reovim_highlight_put(a0, a1) }
-    }
-    #[inline(always)]
-    pub(crate) unsafe fn format_hex(a0: *mut u8, a1: i32) {
-        // SAFETY: Caller provides at least 8 writable bytes.
-        unsafe { reovim_highlight_format_hex(a0, a1) }
-    }
+    pub(crate) use super::{
+        reovim_highlight_colors_autocmd as colors_autocmd,
+        reovim_highlight_format_hex as format_hex, reovim_highlight_format_number as format_number,
+        reovim_highlight_group_event as group_event, reovim_highlight_lookup as lookup_name,
+        reovim_highlight_parse_long as parse_long, reovim_highlight_put as put_name,
+        reovim_highlight_source_colors as source_colors,
+        reovim_highlight_source_line as source_line,
+        reovim_highlight_sourcing_named as sourcing_named,
+    };
+    pub(crate) use crate::ffi::libc_ext::atoi as parse_integer;
+    pub(crate) use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_highlight_id_error as id_error;
     #[inline(always)]
     pub(crate) fn terminal_colors() -> *const i32 {
         (&raw const globals_retired::t_colors).cast()
@@ -3321,11 +3290,6 @@ pub(super) mod host_fns {
         color_scratch_ptr()
     }
     #[inline(always)]
-    pub(crate) unsafe fn format_number(a0: *mut u8, a1: i32) {
-        // SAFETY: Caller provides at least 20 writable bytes.
-        unsafe { reovim_highlight_format_number(a0, a1) }
-    }
-    #[inline(always)]
     pub(crate) fn highlight_attrs() -> *const i32 {
         (&raw const globals_retired::highlight_attr).cast()
     }
@@ -3348,11 +3312,6 @@ pub(super) mod host_fns {
     #[inline(always)]
     pub(crate) fn script_line() -> usize {
         SCTX_LNUM
-    }
-    #[inline(always)]
-    pub(crate) unsafe fn source_line() -> i32 {
-        // SAFETY: Caller invokes only while an active execution stack entry exists.
-        unsafe { reovim_highlight_source_line() }
     }
     #[inline(always)]
     pub(crate) fn normal_fg_mut() -> *mut i32 {
@@ -3385,21 +3344,6 @@ pub(super) mod host_fns {
     #[inline(always)]
     pub(crate) fn set_loading_colors(value: bool) {
         LOADING_COLORS.with(|flag| flag.set(value));
-    }
-    #[inline(always)]
-    pub(crate) unsafe fn colors_autocmd(
-        a0: bool,
-        a1: *mut u8,
-        a2: *mut u8,
-        a3: *mut c_void,
-    ) -> bool {
-        // SAFETY: Caller passes valid colorscheme name, filename, and buffer pointer.
-        unsafe { reovim_highlight_colors_autocmd(a0, a1, a2, a3) }
-    }
-    #[inline(always)]
-    pub(crate) unsafe fn source_colors(a0: *mut u8) -> i32 {
-        // SAFETY: Caller passes a valid NUL-terminated runtime glob pattern.
-        unsafe { reovim_highlight_source_colors(a0) }
     }
     #[inline(always)]
     pub(crate) fn builtin_names() -> *const *const u8 {
@@ -3439,11 +3383,6 @@ pub(super) mod host_fns {
             .cast::<u8>()
             .wrapping_add(MSG_GRID_BLENDING)
             .cast()
-    }
-    #[inline(always)]
-    pub(crate) unsafe fn group_event(a0: crate::decoration::ApiString, a1: i32) {
-        // SAFETY: Caller passes a valid `ApiString` highlight group name.
-        unsafe { reovim_highlight_group_event(a0, a1) }
     }
     #[inline(always)]
     pub(crate) fn completion_context() -> usize {
@@ -3514,28 +3453,8 @@ pub(super) mod host_fns {
         unsafe { reovim_api_direct_arena_dict(a0.cast(), a1) }
     }
     #[inline(always)]
-    pub(crate) unsafe fn id_error(a0: *mut crate::decoration::ApiError) {
-        // SAFETY: Caller passes a valid writable `ApiError` pointer.
-        unsafe { reovim_api_indirect_reovim_highlight_id_error(a0) }
-    }
-    #[inline(always)]
-    pub(crate) unsafe fn sourcing_named() -> bool {
-        // SAFETY: Caller invokes only while an active execution stack entry exists.
-        unsafe { reovim_highlight_sourcing_named() }
-    }
-    #[inline(always)]
     pub(crate) fn script_id() -> usize {
         SCTX_SID
-    }
-    #[inline(always)]
-    pub(crate) unsafe fn parse_integer(a0: *const u8) -> i32 {
-        // SAFETY: Caller passes a valid NUL-terminated string.
-        unsafe { atoi(a0) }
-    }
-    #[inline(always)]
-    pub(crate) unsafe fn parse_long(a0: *const u8) -> core::ffi::c_long {
-        // SAFETY: Caller passes a valid NUL-terminated string.
-        unsafe { reovim_highlight_parse_long(a0) }
     }
     #[inline(always)]
     pub(crate) fn background_index() -> i32 {
@@ -3559,248 +3478,32 @@ pub(super) mod host_fns {
     }
 }
 
-// All 31 non-static C entry points of `highlight_group.c`.
-
-/// # Safety
-/// Arguments satisfy the C `highlight_group.c` contract.
-pub unsafe extern "C" fn highlight_num_groups() -> i32 {
-    // SAFETY: Caller satisfies the highlight group array lifetime contract.
-    unsafe { reovim_group_highlight_num_groups() }
-}
-
-/// # Safety
-/// Arguments satisfy the C `highlight_group.c` contract.
-pub unsafe extern "C" fn highlight_group_name(id: i32) -> *mut u8 {
-    // SAFETY: Caller passes a valid zero-based highlight table index.
-    unsafe { reovim_group_highlight_group_name(id) }
-}
-
-/// # Safety
-/// Arguments satisfy the C `highlight_group.c` contract.
-pub unsafe extern "C" fn highlight_link_id(id: i32) -> i32 {
-    // SAFETY: Caller passes a valid zero-based highlight table index.
-    unsafe { reovim_group_highlight_link_id(id) }
-}
-
-/// # Safety
-/// Arguments satisfy the C `highlight_group.c` contract.
-pub unsafe extern "C" fn syn_init_cmdline_highlight(reset: bool, init: bool) {
-    // SAFETY: Caller invokes with live editor command execution services.
-    unsafe {
-        reovim_group_syn_init_cmdline_highlight(reset, init);
-    }
-}
-
-/// # Safety
-/// Arguments satisfy the C `highlight_group.c` contract.
-pub unsafe extern "C" fn init_highlight(both: bool, reset: bool) {
-    // SAFETY: Caller invokes with live highlight host and editor state.
-    unsafe { reovim_init_highlight(both, reset) };
-}
-
-/// # Safety
-/// Arguments satisfy the C `highlight_group.c` contract.
-pub unsafe extern "C" fn load_colors(name: *mut u8) -> i32 {
-    // SAFETY: Caller passes a valid NUL-terminated colorscheme name.
-    unsafe { reovim_load_colors(name) }
-}
-
-/// # Safety
-/// Arguments satisfy the C `highlight_group.c` contract.
-pub unsafe extern "C" fn set_hl_group(id: i32, attrs: HlAttrs, dict: *const u8, link_id: i32) {
-    // SAFETY: Caller passes a valid group ID and optional dict pointer.
-    unsafe {
-        reovim_set_hl_group(id, attrs, dict, link_id);
-    }
-}
-
-/// # Safety
-/// Arguments satisfy the C `highlight_group.c` contract.
-pub unsafe extern "C" fn do_highlight(line: *const u8, forceit: bool, init: bool) {
-    // SAFETY: Caller passes a valid NUL-terminated `:highlight` command line.
-    unsafe { reovim_do_highlight(line, forceit, init) };
-}
-
-/// # Safety
-/// Arguments satisfy the C `highlight_group.c` contract.
-pub unsafe extern "C" fn restore_cterm_colors() {
-    // SAFETY: Caller invokes with live highlight host and terminal color state.
-    unsafe { reovim_restore_cterm_colors() };
-}
-
-/// # Safety
-/// Arguments satisfy the C `highlight_group.c` contract.
-pub unsafe extern "C" fn ns_get_hl_defs(
-    ns_id: i32,
-    opts: *const u8,
-    arena: *mut UiArena,
-    err: *mut ApiError,
-) -> ApiDict {
-    // SAFETY: Caller passes valid options, arena, and error pointers.
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { reovim_ns_get_hl_defs(ns_id, opts, arena, err) }
-}
-
-/// # Safety
-/// Arguments satisfy the C `highlight_group.c` contract.
-pub unsafe extern "C" fn highlight_has_attr(id: i32, flag: i32, modec: i32) -> *const u8 {
-    // SAFETY: Caller invokes with live highlight group host state.
-    unsafe { reovim_highlight_has_attr(id, flag, modec) }
-}
-
-/// # Safety
-/// Arguments satisfy the C `highlight_group.c` contract.
-pub unsafe extern "C" fn highlight_color(id: i32, what: *const u8, modec: i32) -> *const u8 {
-    // SAFETY: Caller passes a valid NUL-terminated color query string.
-    unsafe { reovim_highlight_color(id, what, modec) }
-}
-
-/// # Safety
-/// Arguments satisfy the C `highlight_group.c` contract.
-pub unsafe extern "C" fn syn_list_header(
-    did_header: bool,
-    outlen: i32,
-    id: i32,
-    force_newline: bool,
-) -> bool {
-    // SAFETY: Caller invokes with live highlight group host and message services.
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { reovim_syn_list_header(did_header, outlen, id, force_newline) }
-}
-
-/// # Safety
-/// Arguments satisfy the C `highlight_group.c` contract.
-pub unsafe extern "C" fn syn_name2id(name: *const u8) -> i32 {
-    // SAFETY: Caller passes a valid NUL-terminated highlight group name.
-    unsafe { reovim_group_syn_name2id(name) }
-}
-
-/// # Safety
-/// Arguments satisfy the C `highlight_group.c` contract.
-pub unsafe extern "C" fn syn_name2id_len(name: *const u8, len: usize) -> i32 {
-    // SAFETY: Caller passes a readable byte range of length `len`.
-    unsafe { reovim_syn_name2id_len(name, len) }
-}
-
-/// # Safety
-/// Arguments satisfy the C `highlight_group.c` contract.
-pub unsafe extern "C" fn syn_name2attr(name: *const u8) -> i32 {
-    // SAFETY: Caller passes a valid NUL-terminated highlight group name.
-    unsafe { reovim_group_syn_name2attr(name) }
-}
-
-/// # Safety
-/// Arguments satisfy the C `highlight_group.c` contract.
-pub unsafe extern "C" fn highlight_exists(name: *const u8) -> i32 {
-    // SAFETY: Caller passes a valid NUL-terminated highlight group name.
-    unsafe { reovim_group_highlight_exists(name) }
-}
-
-/// # Safety
-/// Arguments satisfy the C `highlight_group.c` contract.
-pub unsafe extern "C" fn syn_id2name(id: i32) -> *mut u8 {
-    // SAFETY: Caller invokes with live highlight group table.
-    unsafe { reovim_group_syn_id2name(id) }
-}
-
-/// # Safety
-/// Arguments satisfy the C `highlight_group.c` contract.
-pub unsafe extern "C" fn syn_check_group(name: *const u8, len: usize) -> i32 {
-    // SAFETY: Caller passes a readable byte range of length `len`.
-    unsafe { reovim_syn_check_group(name, len) }
-}
-
-/// # Safety
-/// Arguments satisfy the C `highlight_group.c` contract.
-pub unsafe extern "C" fn syn_id2attr(hl_id: i32) -> i32 {
-    // SAFETY: Caller invokes with live highlight group and namespace state.
-    unsafe { reovim_group_syn_id2attr(hl_id) }
-}
-
-/// # Safety
-/// Arguments satisfy the C `highlight_group.c` contract.
-pub unsafe extern "C" fn syn_ns_id2attr(ns_id: i32, hl_id: i32, optional: *mut bool) -> i32 {
-    // SAFETY: Caller passes a valid optional output flag pointer (or null).
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { reovim_syn_ns_id2attr(ns_id, hl_id, optional) }
-}
-
-/// # Safety
-/// Arguments satisfy the C `highlight_group.c` contract.
-pub unsafe extern "C" fn syn_get_final_id(hl_id: i32) -> i32 {
-    // SAFETY: Caller invokes with live highlight group and namespace state.
-    unsafe { reovim_group_syn_get_final_id(hl_id) }
-}
-
-/// # Safety
-/// Arguments satisfy the C `highlight_group.c` contract.
-pub unsafe extern "C" fn syn_ns_get_final_id(ns_id: *mut i32, hl_idp: *mut i32) -> bool {
-    // SAFETY: Caller passes valid writable namespace and highlight ID pointers.
-    unsafe { reovim_syn_ns_get_final_id(ns_id, hl_idp) }
-}
-
-/// # Safety
-/// Arguments satisfy the C `highlight_group.c` contract.
-pub unsafe extern "C" fn highlight_attr_set_all() {
-    // SAFETY: Caller invokes with live highlight group host state.
-    unsafe { reovim_highlight_attr_set_all() };
-}
-
-/// # Safety
-/// Arguments satisfy the C `highlight_group.c` contract.
-pub unsafe extern "C" fn highlight_changed() {
-    // SAFETY: Caller invokes with live highlight group host state.
-    unsafe { reovim_highlight_changed() };
-}
-
-/// # Safety
-/// Arguments satisfy the C `highlight_group.c` contract.
-pub unsafe extern "C" fn set_context_in_highlight_cmd(xp: *mut u8, arg: *const u8) {
-    // SAFETY: Caller passes valid `expand_T` and NUL-terminated command argument pointers.
-    unsafe {
-        reovim_set_context_in_highlight_cmd(xp, arg);
-    }
-}
-
-/// # Safety
-/// Arguments satisfy the C `highlight_group.c` contract.
-pub unsafe extern "C" fn get_highlight_name(xp: *mut c_void, idx: i32) -> *mut u8 {
-    // SAFETY: Caller passes a valid `expand_T` pointer.
-    unsafe { reovim_group_get_highlight_name(xp, idx) }
-}
-
-/// # Safety
-/// Arguments satisfy the C `highlight_group.c` contract.
-pub unsafe extern "C" fn get_highlight_name_ext(
-    xp: *mut c_void,
-    idx: i32,
-    skip_cleared: bool,
-) -> *const u8 {
-    // SAFETY: Caller passes a valid `expand_T` pointer.
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { reovim_get_highlight_name_ext(xp, idx, skip_cleared) }
-}
-
-/// # Safety
-/// Arguments satisfy the C `highlight_group.c` contract.
-pub unsafe extern "C" fn name_to_color(name: *const u8, idx: *mut i32) -> i32 {
-    // SAFETY: Caller passes a valid NUL-terminated color name and optional index pointer.
-    unsafe { reovim_name_to_color(name, idx) }
-}
-
-/// # Safety
-/// Arguments satisfy the C `highlight_group.c` contract.
-pub unsafe extern "C" fn coloridx_to_name(idx: i32, val: i32, hexbuf: *mut u8) -> *const u8 {
-    // SAFETY: Caller passes a valid writable hex buffer of at least 8 bytes.
-    unsafe { reovim_coloridx_to_name(idx, val, hexbuf) }
-}
-
-/// # Safety
-/// Arguments satisfy the C `highlight_group.c` contract.
-pub unsafe extern "C" fn name_to_ctermcolor(name: *const u8) -> i32 {
-    // SAFETY: Caller passes a valid NUL-terminated cterm color name.
-    unsafe { reovim_name_to_ctermcolor(name) }
-}
+// All 31 non-static C entry points of `highlight_group.c`, re-exported directly.
+pub use super::{
+    boundary::{
+        reovim_group_get_highlight_name as get_highlight_name,
+        reovim_group_highlight_exists as highlight_exists,
+        reovim_group_highlight_group_name as highlight_group_name,
+        reovim_group_highlight_link_id as highlight_link_id,
+        reovim_group_highlight_num_groups as highlight_num_groups,
+        reovim_group_syn_get_final_id as syn_get_final_id, reovim_group_syn_id2attr as syn_id2attr,
+        reovim_group_syn_id2name as syn_id2name,
+        reovim_group_syn_init_cmdline_highlight as syn_init_cmdline_highlight,
+        reovim_group_syn_name2attr as syn_name2attr, reovim_group_syn_name2id as syn_name2id,
+    },
+    reovim_coloridx_to_name as coloridx_to_name, reovim_do_highlight as do_highlight,
+    reovim_get_highlight_name_ext as get_highlight_name_ext,
+    reovim_highlight_attr_set_all as highlight_attr_set_all,
+    reovim_highlight_changed as highlight_changed, reovim_highlight_color as highlight_color,
+    reovim_highlight_has_attr as highlight_has_attr, reovim_init_highlight as init_highlight,
+    reovim_load_colors as load_colors, reovim_name_to_color as name_to_color,
+    reovim_name_to_ctermcolor as name_to_ctermcolor, reovim_ns_get_hl_defs as ns_get_hl_defs,
+    reovim_restore_cterm_colors as restore_cterm_colors,
+    reovim_set_context_in_highlight_cmd as set_context_in_highlight_cmd,
+    reovim_set_hl_group as set_hl_group, reovim_syn_check_group as syn_check_group,
+    reovim_syn_list_header as syn_list_header, reovim_syn_name2id_len as syn_name2id_len,
+    reovim_syn_ns_get_final_id as syn_ns_get_final_id, reovim_syn_ns_id2attr as syn_ns_id2attr,
+};
 
 #[cfg(test)]
 mod tests {

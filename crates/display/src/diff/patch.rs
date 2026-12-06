@@ -109,7 +109,7 @@ unsafe fn apply(e: *mut Exarg, orig: *const u8, new: *mut u8) {
     }
 }
 
-pub(super) unsafe fn reovim_ex_diffpatch(e: *mut Exarg) {
+pub unsafe extern "C" fn reovim_ex_diffpatch(e: *mut Exarg) {
     unsafe {
         let old = *crate::value::window::host::current_win();
         let orig = TempFile(vim_tempname());

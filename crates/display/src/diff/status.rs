@@ -36,7 +36,7 @@ pub(super) unsafe extern "C" fn reovim_valid_diff(needle: *const Block) -> bool 
     }
 }
 
-pub(super) unsafe fn reovim_diff_update_line(line: i32) {
+pub unsafe extern "C" fn reovim_diff_update_line(line: i32) {
     unsafe {
         let tabs = diff_tabs();
         if *tabs.flags & (0x8000 | 0x10000) == 0 {
@@ -111,7 +111,7 @@ unsafe fn status(block: &Block, slots: &Buffers, index: usize, tabs: &DiffTabs) 
     }
 }
 
-pub(super) unsafe extern "C" fn reovim_diff_check_with_linestatus(
+pub unsafe extern "C" fn reovim_diff_check_with_linestatus(
     win: *mut c_void,
     line: i32,
     result: *mut i32,
@@ -191,7 +191,7 @@ pub(super) unsafe extern "C" fn reovim_diff_check_with_linestatus(
     }
 }
 
-pub(super) unsafe extern "C" fn reovim_diff_check_fill(win: *mut c_void, line: i32) -> i32 {
+pub unsafe extern "C" fn reovim_diff_check_fill(win: *mut c_void, line: i32) -> i32 {
     unsafe {
         if *diff_tabs().flags & 1 == 0 {
             0

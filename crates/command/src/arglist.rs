@@ -359,19 +359,16 @@ pub mod retired {
         })
     }
 
-    #[allow(dead_code)]
     pub unsafe extern "C" fn alist_clear(al: *mut ArgList) {
+        // SAFETY: `al` is a live `ArgList` pointer and we are on the editor thread.
         unsafe { reovim_arglist_clear(al, state_host()) }
     }
     pub unsafe extern "C" fn alist_init(al: *mut ArgList) {
         unsafe { reovim_arglist_init(al, state_host()) }
     }
     pub unsafe extern "C" fn alist_unlink(al: *mut ArgList) {
+        // SAFETY: `al` is a live `ArgList` pointer and we are on the editor thread.
         unsafe { reovim_arglist_unlink(al, state_host()) }
-    }
-    #[allow(dead_code)]
-    pub unsafe extern "C" fn alist_new() {
-        unsafe { reovim_arglist_new(state_host()) }
     }
     pub unsafe extern "C" fn alist_add(al: *mut ArgList, fname: *mut u8, set_fnum: i32) {
         unsafe { reovim_arglist_add(al, fname, set_fnum, state_host()) }
@@ -423,9 +420,7 @@ pub mod retired {
     pub unsafe extern "C" fn ex_argdedupe(_eap: *mut Exarg) {
         unsafe { index::reovim_arglist_dedupe(state_host()) }
     }
-    pub unsafe extern "C-unwind" fn do_argfile(eap: *mut Exarg, argn: i32) {
-        unsafe { commands::reovim_arglist_argfile(eap, argn) }
-    }
+    pub use commands::reovim_arglist_argfile as do_argfile;
     #[unsafe(export_name = "ex_previous")]
     pub unsafe extern "C-unwind" fn ex_previous(eap: *mut Exarg) {
         unsafe { commands::reovim_arglist_previous(eap) }

@@ -15,7 +15,7 @@ fn empty_color() -> ColorItem {
 }
 /// # Safety
 /// Namespace/group/dictionary and provider storage obey Native definition lifetimes.
-pub unsafe fn ns_hl_def(
+pub unsafe extern "C" fn ns_hl_def(
     ns: i32,
     id: i32,
     attrs: HlAttrs,
@@ -77,7 +77,7 @@ pub unsafe fn ns_hl_def(
 }
 /// # Safety
 /// Namespace pointer is writable; callbacks may relocate providers and group tables.
-pub unsafe fn ns_get_hl(ns: *mut i32, id: i32, link: bool, nodefault: bool) -> i32 {
+pub unsafe extern "C" fn ns_get_hl(ns: *mut i32, id: i32, link: bool, nodefault: bool) -> i32 {
     unsafe {
         if *ns == 0 {
             return -1;
@@ -192,7 +192,7 @@ pub unsafe fn ns_get_hl(ns: *mut i32, id: i32, link: bool, nodefault: bool) -> i
 }
 /// # Safety
 /// Global namespace pointers and attribute caches are Native-owned and live.
-pub unsafe fn hl_check_ns() -> bool {
+pub unsafe extern "C" fn hl_check_ns() -> bool {
     unsafe {
         let ns = if *super::ns_fast() > 0 {
             *super::ns_fast()
@@ -225,7 +225,7 @@ pub unsafe fn hl_check_ns() -> bool {
 }
 /// # Safety
 /// Window is optional; namespace field is readable for a live window.
-pub unsafe fn win_check_ns_hl(window: *mut c_void) -> bool {
+pub unsafe extern "C" fn win_check_ns_hl(window: *mut c_void) -> bool {
     unsafe {
         *super::ns_win() = if window.is_null() {
             -1
@@ -237,7 +237,12 @@ pub unsafe fn win_check_ns_hl(window: *mut c_void) -> bool {
 }
 /// # Safety
 /// Optional/attrs outputs are writable and group/namespace services are live.
-pub unsafe fn hl_ns_get_attrs(ns: i32, id: i32, optional: *mut bool, attrs: *mut HlAttrs) -> bool {
+pub unsafe extern "C" fn hl_ns_get_attrs(
+    ns: i32,
+    id: i32,
+    optional: *mut bool,
+    attrs: *mut HlAttrs,
+) -> bool {
     unsafe {
         let mut opt = optional.is_null() || *optional;
         let result =
@@ -254,7 +259,7 @@ pub unsafe fn hl_ns_get_attrs(ns: i32, id: i32, optional: *mut bool, attrs: *mut
 }
 /// # Safety
 /// Namespace/provider tables remain live through group and UI callbacks.
-pub unsafe fn update_ns_hl(ns: i32) {
+pub unsafe extern "C" fn update_ns_hl(ns: i32) {
     unsafe {
         if ns <= 0 {
             return;
@@ -301,7 +306,7 @@ pub unsafe fn update_ns_hl(ns: i32) {
 }
 /// # Safety
 /// Window remains owned across highlight callbacks; offsets match Native window/config fields.
-pub unsafe fn update_window_hl(window: *mut c_void, invalid: bool) {
+pub unsafe extern "C" fn update_window_hl(window: *mut c_void, invalid: bool) {
     unsafe {
         let o = super::window_offsets();
         let ns = *field::<i32>(window, o[0]);
@@ -388,7 +393,7 @@ pub unsafe fn update_window_hl(window: *mut c_void, invalid: bool) {
 }
 /// # Safety
 /// Window and current/active namespace attributes obey Native view lifetimes.
-pub unsafe fn win_bg_attr(window: *mut c_void) -> i32 {
+pub unsafe extern "C" fn win_bg_attr(window: *mut c_void) -> i32 {
     unsafe {
         if *super::ns_fast() < 0 {
             let offset = if window == *super::current_window() {

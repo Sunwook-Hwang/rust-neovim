@@ -1029,16 +1029,18 @@ pub unsafe extern "C" fn reovim_decor_check_invalid_glyphs() {
         }
     }
 }
+#[inline]
+fn decor_type_flags_inline(highlight: &InlineHighlight) -> u16 {
+    if highlight.flags & 1 != 0 { 2 } else { 32 }
+}
+
 /// # Safety
 /// Decoration references and host point to live native decoration chains.
 pub unsafe extern "C" fn reovim_decor_type_flags(decor: InlineDecoration) -> u16 {
+    // SAFETY: Caller passes a valid `InlineDecoration` whose linked nodes are live.
     unsafe {
         if !decor.ext {
-            return if decor.data.highlight.flags & 1 != 0 {
-                2
-            } else {
-                32
-            };
+            return decor_type_flags_inline(&decor.data.highlight);
         }
         let h = &Decorations;
         let mut flags = 1;
@@ -1133,6 +1135,13 @@ pub unsafe extern "C" fn reovim_decor_redraw_sh(
         redraw_sign(&Decorations, buffer, row1, row2, sh);
     }
 }
+#[inline]
+fn redraw_virt_target_line(row1: i32, flags: u8) -> (bool, i32) {
+    let lines = flags & 1 != 0;
+    let below = lines && flags & 4 == 0;
+    (lines, row1 + 1 + i32::from(below))
+}
+
 unsafe fn redraw(
     h: &Decorations,
     buffer: *mut c_void,
@@ -1141,14 +1150,13 @@ unsafe fn redraw(
     col1: i32,
     decor: InlineDecoration,
 ) {
+    // SAFETY: Caller passes a live buffer pointer and valid `InlineDecoration` chain.
     unsafe {
         if decor.ext {
             let ext = decor.data.ext;
             let mut vt = ext.virtual_text;
             while !vt.is_null() {
-                let lines = (*vt).flags & 1 != 0;
-                let below = lines && (*vt).flags & 4 == 0;
-                let lnum = row1 + 1 + i32::from(below);
+                let (lines, lnum) = redraw_virt_target_line(row1, (*vt).flags);
                 crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_buf_line_later(
                     buffer, lnum, true,
                 );
@@ -2353,34 +2361,43 @@ pub struct SignTextAttrs {
     pub text: [u32; 2],
     pub highlight: i32,
 }
-unsafe fn compare_signs(a: *const SignItem, b: *const SignItem) -> i32 {
-    unsafe {
-        let first = (*a).sign;
-        let second = (*b).sign;
-        if (*first).priority != (*second).priority {
-            return if (*first).priority < (*second).priority {
-                1
-            } else {
-                -1
-            };
-        }
-        if (*a).id != (*b).id {
-            return if (*a).id < (*b).id { 1 } else { -1 };
-        }
-        if (*first).sign_add_id != (*second).sign_add_id {
-            return if (*first).sign_add_id < (*second).sign_add_id {
-                1
-            } else {
-                -1
-            };
-        }
-        0
+fn compare_sign_keys(
+    a_priority: u16,
+    a_id: u32,
+    a_add_id: i32,
+    b_priority: u16,
+    b_id: u32,
+    b_add_id: i32,
+) -> i32 {
+    if a_priority != b_priority {
+        return if a_priority < b_priority { 1 } else { -1 };
     }
+    if a_id != b_id {
+        return if a_id < b_id { 1 } else { -1 };
+    }
+    if a_add_id != b_add_id {
+        return if a_add_id < b_add_id { 1 } else { -1 };
+    }
+    0
 }
 /// # Safety
 /// Inputs reference live native SignItem values and their sign decorations.
 pub unsafe extern "C" fn reovim_sign_item_cmp(first: *const c_void, second: *const c_void) -> i32 {
-    unsafe { compare_signs(first.cast(), second.cast()) }
+    // SAFETY: Caller passes valid `SignItem` pointers with non-null `sign` payloads.
+    unsafe {
+        let a = &*first.cast::<SignItem>();
+        let b = &*second.cast::<SignItem>();
+        let sa = &*a.sign;
+        let sb = &*b.sign;
+        compare_sign_keys(
+            sa.priority,
+            a.id,
+            sa.sign_add_id,
+            sb.priority,
+            b.id,
+            sb.sign_add_id,
+        )
+    }
 }
 unsafe fn find_sign(h: &Decorations, decor: InlineDecoration) -> *mut SignHighlight {
     unsafe {
@@ -2490,7 +2507,19 @@ pub unsafe extern "C" fn reovim_decor_redraw_signs(
             };
             let length = width.min(num_text);
             let mut index = 0;
-            signs.sort_unstable_by(|a, b| compare_signs(a, b).cmp(&0));
+            signs.sort_unstable_by(|a, b| {
+                let sa = &*a.sign;
+                let sb = &*b.sign;
+                compare_sign_keys(
+                    sa.priority,
+                    a.id,
+                    sa.sign_add_id,
+                    sb.priority,
+                    b.id,
+                    sb.sign_add_id,
+                )
+                .cmp(&0)
+            });
             for item in &signs {
                 let sh = item.sign;
                 if !attrs.is_null() && index < length && (*sh).text[0] != 0 {
@@ -3306,5 +3335,36 @@ mod layout_tests {
         // SAFETY: same local 32-entry buffer with its real length as above.
         assert!(unsafe { reovim_render_layout_provider(buf.as_mut_ptr(), buf.len()) } >= 2);
         assert!(unsafe { reovim_render_layout_inlinedecoration(buf.as_mut_ptr(), buf.len()) } >= 2);
+    }
+
+    #[test]
+    fn compare_sign_keys_orders_descending_by_priority_id_then_add_id() {
+        assert_eq!(compare_sign_keys(10, 1, 1, 20, 1, 1), 1);
+        assert_eq!(compare_sign_keys(20, 1, 1, 10, 1, 1), -1);
+        assert_eq!(compare_sign_keys(10, 2, 1, 10, 5, 1), 1);
+        assert_eq!(compare_sign_keys(10, 5, 1, 10, 2, 1), -1);
+        assert_eq!(compare_sign_keys(10, 5, 3, 10, 5, 9), 1);
+        assert_eq!(compare_sign_keys(10, 5, 9, 10, 5, 3), -1);
+        assert_eq!(compare_sign_keys(10, 5, 3, 10, 5, 3), 0);
+    }
+
+    #[test]
+    fn decor_type_flags_inline_distinguishes_highlight_and_sign() {
+        let hl = InlineHighlight {
+            flags: 0,
+            priority: 10,
+            highlight: 1,
+            conceal_char: 0,
+        };
+        let sign = InlineHighlight { flags: 1, ..hl };
+        assert_eq!(decor_type_flags_inline(&hl), 32);
+        assert_eq!(decor_type_flags_inline(&sign), 2);
+    }
+
+    #[test]
+    fn redraw_virt_target_line_accounts_for_above_and_below_virt_lines() {
+        assert_eq!(redraw_virt_target_line(5, 0), (false, 6));
+        assert_eq!(redraw_virt_target_line(5, 1), (true, 7)); // virt_lines below
+        assert_eq!(redraw_virt_target_line(5, 1 | 4), (true, 6)); // virt_lines above
     }
 }

@@ -431,7 +431,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_cmd_write_all(b: *mut c_void, forc
 }
 /// # Safety
 /// The current buffer remains live during name lookup and diagnostic callback.
-pub(crate) unsafe extern "C-unwind" fn reovim_cmd_check_filename() -> i32 {
+pub unsafe extern "C-unwind" fn reovim_cmd_check_filename() -> i32 {
     unsafe {
         if field::<*mut u8>(current(), 1).is_null() {
             buffer_message(1, ptr::null());

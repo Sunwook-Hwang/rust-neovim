@@ -38,7 +38,13 @@ unsafe fn move_folds(first: i32, last: i32, dest: i32) {
             };
             while !win.is_null() {
                 if *field::<*mut c_void>(win, 1) == *super::ranges::buffer() {
-                    foldMoveRange(win, field::<c_void>(win, 2), first, last, dest);
+                    foldMoveRange(
+                        win,
+                        field::<crate::garray::GArray>(win, 2),
+                        first,
+                        last,
+                        dest,
+                    );
                 }
                 win = read(win, 5);
             }

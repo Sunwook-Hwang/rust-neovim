@@ -15,18 +15,6 @@ use core::ffi::c_void;
 // other pointee types.
 use crate::ffi::libc_ext::qsort;
 
-// `static` comparators of the retired file: thin wrappers around the Rust kernels, handed
-// to `qsort` by the sort callbacks below exactly as the C callbacks did.
-unsafe extern "C" fn fuzzy_match_item_compare(s1: *const c_void, s2: *const c_void) -> i32 {
-    unsafe { super::reovim_fuzzy_match_item_compare(s1, s2) }
-}
-unsafe extern "C" fn fuzzy_match_str_compare(s1: *const c_void, s2: *const c_void) -> i32 {
-    unsafe { super::reovim_fuzzy_match_str_compare(s1, s2) }
-}
-unsafe extern "C" fn fuzzy_match_func_compare(s1: *const c_void, s2: *const c_void) -> i32 {
-    unsafe { super::reovim_fuzzy_match_func_compare(s1, s2) }
-}
-
 // `static` C callbacks of the retired file, ported one to one. `_()` does not translate in
 // this build (`ENABLE_LIBINTL=OFF`).
 pub(crate) unsafe extern "C" fn reovim_fuzzy_native_error(
@@ -61,26 +49,28 @@ unsafe extern "C" fn reovim_fuzzy_native_sort_strings(
     count: usize,
     functions: bool,
 ) {
+    // SAFETY: Caller passes `items` with at least `count` initialized `StringMatch` elements.
     unsafe {
         qsort(
             items.cast(),
             count,
             size_of::<StringMatch>(),
             if functions {
-                fuzzy_match_func_compare
+                super::reovim_fuzzy_match_func_compare
             } else {
-                fuzzy_match_str_compare
+                super::reovim_fuzzy_match_str_compare
             },
         )
     }
 }
 unsafe extern "C" fn reovim_fuzzy_native_sort_items(items: *mut Item, count: usize) {
+    // SAFETY: Caller passes `items` with at least `count` initialized `Item` elements.
     unsafe {
         qsort(
             items.cast(),
             count,
             size_of::<Item>(),
-            fuzzy_match_item_compare,
+            super::reovim_fuzzy_match_item_compare,
         )
     }
 }

@@ -16,7 +16,7 @@ use crate::{
         reovim_tv_list_free,
     },
 };
-use core::{ffi::c_void, mem, ptr};
+use core::{ffi::c_void, mem, ptr, slice};
 pub type CompleteGetter = unsafe extern "C" fn(*mut c_void, i32) -> *mut u8;
 pub(super) fn filename_error_text(kind: i32) -> *const u8 {
     match kind {
@@ -61,103 +61,143 @@ pub(super) fn filename_error_text(kind: i32) -> *const u8 {
         _ => c"E474: Invalid argument".as_ptr().cast(),
     }
 }
+/// Format `value` (or `<SNR>{value}_` when `script` is true) into `out`, NUL-terminating
+/// when `out` is non-empty. Returns the number of bytes written excluding the trailing NUL.
+pub(crate) fn format_number_slice(out: &mut [u8], value: i32, script: bool) -> usize {
+    if out.is_empty() {
+        return 0;
+    }
+    let mut buf = [0u8; 32];
+    let mut len = 0usize;
+    if script {
+        buf[..5].copy_from_slice(b"<SNR>");
+        len = 5;
+    }
+    let neg = value < 0;
+    let mut mag = value.unsigned_abs();
+    let mut digits = [0u8; 16];
+    let mut dpos = digits.len();
+    loop {
+        dpos -= 1;
+        digits[dpos] = b'0' + (mag % 10) as u8;
+        mag /= 10;
+        if mag == 0 {
+            break;
+        }
+    }
+    if neg {
+        buf[len] = b'-';
+        len += 1;
+    }
+    let dslice = &digits[dpos..];
+    buf[len..len + dslice.len()].copy_from_slice(dslice);
+    len += dslice.len();
+    if script {
+        buf[len] = b'_';
+        len += 1;
+    }
+    let n = len.min(out.len() - 1);
+    out[..n].copy_from_slice(&buf[..n]);
+    out[n] = 0;
+    n
+}
+
+/// Match a leading command-line filename variable (`%`, `#`, `<cword>`, `<SID>`, etc.),
+/// returning `Some((spec_index, matched_len))`.
+pub(crate) fn match_cmdline_variable(src: &[u8]) -> Option<(usize, usize)> {
+    const SUBJECTS: [&[u8]; 15] = [
+        b"%",
+        b"#",
+        b"<cword>",
+        b"<cWORD>",
+        b"<cexpr>",
+        b"<cfile>",
+        b"<sfile>",
+        b"<slnum>",
+        b"<stack>",
+        b"<script>",
+        b"<afile>",
+        b"<abuf>",
+        b"<amatch>",
+        b"<sflnum>",
+        b"<SID>",
+    ];
+    for (i, s) in SUBJECTS.iter().enumerate() {
+        if src.starts_with(s) {
+            return Some((i, s.len()));
+        }
+    }
+    None
+}
+
+/// Given the bytes before `=` in a `++opt=` completion context, return the completion
+/// getter table index (`0` = fileformat, `1` = encoding, `2` = bad), or `None`.
+pub(crate) fn argopt_value_getter_index(before_eq: &[u8]) -> Option<usize> {
+    const NAMES: [(&[u8], usize); 5] = [
+        (b"ff", 0),
+        (b"fileformat", 0),
+        (b"enc", 1),
+        (b"encoding", 1),
+        (b"bad", 2),
+    ];
+    for (name, index) in NAMES {
+        if before_eq.ends_with(name) {
+            return Some(index);
+        }
+    }
+    None
+}
+
 unsafe fn format_number(out: *mut u8, size: usize, value: i32, script: bool) {
+    if size == 0 {
+        return;
+    }
+    // SAFETY: `out` has `size` writable bytes.
     unsafe {
-        if size == 0 {
-            return;
-        }
-        let mut buf = [0u8; 32];
-        let mut len = 0usize;
-        if script {
-            buf[..5].copy_from_slice(b"<SNR>");
-            len = 5;
-        }
-        let neg = value < 0;
-        let mut mag = value.unsigned_abs();
-        let mut digits = [0u8; 16];
-        let mut dpos = digits.len();
-        loop {
-            dpos -= 1;
-            digits[dpos] = b'0' + (mag % 10) as u8;
-            mag /= 10;
-            if mag == 0 {
-                break;
-            }
-        }
-        if neg {
-            buf[len] = b'-';
-            len += 1;
-        }
-        let dslice = &digits[dpos..];
-        buf[len..len + dslice.len()].copy_from_slice(dslice);
-        len += dslice.len();
-        if script {
-            buf[len] = b'_';
-            len += 1;
-        }
-        let n = len.min(size - 1);
-        ptr::copy_nonoverlapping(buf.as_ptr(), out, n);
-        *out.add(n) = 0;
+        let dst = slice::from_raw_parts_mut(out, size);
+        format_number_slice(dst, value, script);
     }
 }
 unsafe fn id(i: usize) -> i32 {
+    // SAFETY: Caller passes a valid index into the static filename ID table.
     unsafe { *native::ids().add(i) }
 }
 unsafe fn slot<T>(p: *mut c_void, i: usize) -> *mut T {
+    // SAFETY: Caller passes a live host object matching the offset table entry `i`.
     unsafe { p.cast::<u8>().add(*native::offsets().add(i)).cast() }
 }
 unsafe fn buf() -> *mut c_void {
+    // SAFETY: Current buffer pointer is initialized on the editor thread.
     unsafe { *super::ranges::buffer() }
 }
 unsafe fn free(p: *mut u8) {
+    // SAFETY: `p` is null or allocated by `reovim_xmalloc`.
     unsafe { reovim_xfree(p.cast()) }
 }
 unsafe fn duplicate(p: *const u8) -> *mut u8 {
+    // SAFETY: `p` is a valid NUL-terminated C string.
     unsafe { reovim_xstrdup(p) }
 }
 unsafe fn prefix(p: *const u8, s: &[u8]) -> bool {
-    unsafe { s.iter().enumerate().all(|(i, v)| *p.add(i) == *v) }
+    // SAFETY: `p` is a valid NUL-terminated C string.
+    unsafe { slice::from_raw_parts(p, string_len(p)).starts_with(s) }
 }
 unsafe fn contains(p: *const u8, byte: u8) -> bool {
-    unsafe {
-        let mut p = p;
-        while *p != 0 {
-            if *p == byte {
-                return true;
-            }
-            p = p.add(1);
-        }
-        false
-    }
+    // SAFETY: `p` is a valid NUL-terminated C string.
+    unsafe { slice::from_raw_parts(p, string_len(p)).contains(&byte) }
 }
 /// # Safety
 /// Source is terminated; used points to writable storage and remains unchanged on no match.
 pub unsafe extern "C" fn reovim_cmdline_variable(src: *const u8, used: *mut usize) -> isize {
+    // SAFETY: `src` is a valid NUL-terminated C string and `used` is writable on match.
     unsafe {
-        const SUBJECTS: [&[u8]; 15] = [
-            b"%",
-            b"#",
-            b"<cword>",
-            b"<cWORD>",
-            b"<cexpr>",
-            b"<cfile>",
-            b"<sfile>",
-            b"<slnum>",
-            b"<stack>",
-            b"<script>",
-            b"<afile>",
-            b"<abuf>",
-            b"<amatch>",
-            b"<sflnum>",
-            b"<SID>",
-        ];
-        for (i, s) in SUBJECTS.iter().enumerate() {
-            if prefix(src, s) {
-                *used = s.len();
-                return i as isize;
-            }
+        let bytes = slice::from_raw_parts(src, string_len(src));
+        if let Some((idx, len)) = match_cmdline_variable(bytes) {
+            *used = len;
+            idx as isize
+        } else {
+            -1
         }
-        -1
     }
 }
 /// # Safety
@@ -169,25 +209,18 @@ pub unsafe extern "C-unwind" fn reovim_expand_argopt(
     matches: *mut *mut *mut u8,
     count: *mut i32,
 ) -> i32 {
+    // SAFETY: `xp` is a live `expand_T` with valid `pattern >= line` pointers into the command line.
     unsafe {
         let pattern = *slot::<*mut u8>(xp, 0);
         let line = *slot::<*mut u8>(xp, 1);
         if pattern > line && *pattern.sub(1) == b'=' {
             let end = pattern.sub(1);
             let len = end.offset_from(line) as usize;
-            let mut getter = None;
-            for (name, index) in [
-                (b"ff".as_slice(), 0),
-                (b"fileformat".as_slice(), 0),
-                (b"enc".as_slice(), 1),
-                (b"encoding".as_slice(), 1),
-                (b"bad".as_slice(), 2),
-            ] {
-                if len >= name.len() && prefix(end.sub(name.len()), name) {
-                    getter = *native::complete_getters().add(index);
-                    break;
-                }
-            }
+            let before_eq = slice::from_raw_parts(line, len);
+            let Some(index) = argopt_value_getter_index(before_eq) else {
+                return 0;
+            };
+            let getter = *native::complete_getters().add(index);
             if getter.is_none() {
                 return 0;
             }
@@ -366,7 +399,7 @@ pub unsafe extern "C-unwind" fn reovim_eval_filename(
         let mut length;
         if matches!(spec, 2..=4) {
             length = super::ex_docmd_retired::find_ident_under_cursor(
-                &mut result,
+                (&raw mut result).cast(),
                 match spec {
                     2 => id(7),
                     4 => id(8),
@@ -668,7 +701,7 @@ pub unsafe extern "C-unwind" fn reovim_separate_nextcmd(e: *mut Exarg) {
                 }
             } else if *p == b'`' && *p.add(1) == b'=' && (*e).argt & id(20) as u32 != 0 {
                 p = p.add(2);
-                super::ex_docmd_retired::skip_expr(&mut p, ptr::null_mut());
+                super::ex_docmd_retired::skip_expr((&raw mut p).cast(), ptr::null_mut());
                 if *p == 0 {
                     break;
                 }
@@ -711,7 +744,7 @@ pub unsafe extern "C-unwind" fn reovim_expand_filename(
         while *p != 0 {
             if *p == b'`' && *p.add(1) == b'=' {
                 p = p.add(2);
-                super::ex_docmd_retired::skip_expr(&mut p, ptr::null_mut());
+                super::ex_docmd_retired::skip_expr((&raw mut p).cast(), ptr::null_mut());
                 if *p == b'`' {
                     p = p.add(1);
                 }
@@ -851,7 +884,7 @@ pub unsafe extern "C-unwind" fn reovim_call_findfunc(pattern: *mut u8, complete:
         *native::textlock() += 1;
         let context = super::ex_docmd_retired::get_option_sctx(id(35));
         if !context.is_null() {
-            *native::context() = *context;
+            *native::context() = *context.cast();
         }
         let cb = reovim_find_callback();
         let mut result = mem::MaybeUninit::<Value>::uninit();
@@ -983,6 +1016,7 @@ pub unsafe extern "C" fn reovim_free_findfunc() {
 /// # Safety
 /// Callback tracing follows Native GC's copy identifier and null auxiliary stack contracts.
 pub unsafe extern "C" fn reovim_ref_findfunc(copy: i32) -> bool {
+    // SAFETY: Global findfunc callback is live and `copy` is the active GC copy ID.
     unsafe {
         native::reference(
             native::find_callback(),
@@ -990,5 +1024,55 @@ pub unsafe extern "C" fn reovim_ref_findfunc(copy: i32) -> bool {
             ptr::null_mut(),
             ptr::null_mut(),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn format_number_slice_handles_plain_negative_and_snr() {
+        let mut buf = [0u8; 32];
+        let n = format_number_slice(&mut buf, 42, false);
+        assert_eq!(&buf[..n], b"42");
+        assert_eq!(buf[n], 0);
+
+        let n = format_number_slice(&mut buf, -7, false);
+        assert_eq!(&buf[..n], b"-7");
+
+        let n = format_number_slice(&mut buf, i32::MIN, false);
+        assert_eq!(&buf[..n], b"-2147483648");
+
+        let n = format_number_slice(&mut buf, 12, true);
+        assert_eq!(&buf[..n], b"<SNR>12_");
+
+        let mut small = [0xFFu8; 6];
+        let n = format_number_slice(&mut small, 12, true);
+        assert_eq!(n, 5);
+        assert_eq!(&small, b"<SNR>\0");
+    }
+
+    #[test]
+    fn match_cmdline_variable_recognizes_all_specifiers() {
+        assert_eq!(match_cmdline_variable(b"%:p"), Some((0, 1)));
+        assert_eq!(match_cmdline_variable(b"#2"), Some((1, 1)));
+        assert_eq!(match_cmdline_variable(b"<cword>"), Some((2, 7)));
+        assert_eq!(match_cmdline_variable(b"<cWORD>x"), Some((3, 7)));
+        assert_eq!(match_cmdline_variable(b"<sfile>:h"), Some((6, 7)));
+        assert_eq!(match_cmdline_variable(b"<SID>foo"), Some((14, 5)));
+        assert_eq!(match_cmdline_variable(b"<unknown>"), None);
+        assert_eq!(match_cmdline_variable(b""), None);
+    }
+
+    #[test]
+    fn argopt_value_getter_index_matches_suffixes() {
+        assert_eq!(argopt_value_getter_index(b"e ++ff"), Some(0));
+        assert_eq!(argopt_value_getter_index(b"e ++fileformat"), Some(0));
+        assert_eq!(argopt_value_getter_index(b"e ++enc"), Some(1));
+        assert_eq!(argopt_value_getter_index(b"e ++encoding"), Some(1));
+        assert_eq!(argopt_value_getter_index(b"e ++bad"), Some(2));
+        assert_eq!(argopt_value_getter_index(b"e ++bin"), None);
+        assert_eq!(argopt_value_getter_index(b""), None);
     }
 }

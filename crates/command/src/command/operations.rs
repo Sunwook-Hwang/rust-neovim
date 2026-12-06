@@ -143,7 +143,7 @@ unsafe fn id(i: usize) -> i32 {
 pub unsafe extern "C-unwind" fn reovim_ex_equal(e: *mut Exarg) {
     unsafe {
         if *(*e).arg != 0 && *(*e).arg != b'|' {
-            super::ex_docmd_retired::ex_lua(e);
+            super::ex_docmd_retired::ex_lua(e.cast());
         } else {
             (*e).nextcmd = reovim_cmd_find_nextcmd((*e).arg);
             let mut buf = [0u8; 24];
@@ -192,7 +192,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_operators(e: *mut Exarg) {
             super::ex_docmd_retired::op_delete(oa);
         } else if (*e).cmdidx == id(0) {
             (*oa).op_type = id(12);
-            super::ex_docmd_retired::op_yank(oa, true);
+            super::ex_docmd_retired::op_yank(oa.cast(), true);
         } else {
             (*oa).op_type =
                 if ((*e).cmdidx == id(2)) ^ (state::<i32>(*super::ranges::window(), 1) != 0) {
@@ -200,7 +200,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_operators(e: *mut Exarg) {
                 } else {
                     id(14)
                 };
-            super::ex_docmd_retired::op_shift(oa, false, (*e).amount);
+            super::ex_docmd_retired::op_shift(oa.cast(), false, (*e).amount);
         }
         *virtual_op() = -1;
         reovim_ex_may_print(e);

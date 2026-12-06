@@ -154,6 +154,36 @@ unsafe fn find_byte(mut p: *const u8, needle: u8) -> *mut u8 {
         ptr::null_mut()
     }
 }
+/// Format `"E154: Duplicate tag \"<tag>\" in file <dir>/<file>\0"` into `out`,
+/// returning the number of bytes written excluding the trailing NUL.
+pub(crate) fn format_duplicate_tag_slice(
+    out: &mut [u8],
+    tag: &[u8],
+    dir: &[u8],
+    file: &[u8],
+) -> usize {
+    if out.is_empty() {
+        return 0;
+    }
+    let cap = out.len() - 1;
+    let parts: [&[u8]; 6] = [
+        b"E154: Duplicate tag \"",
+        tag,
+        b"\" in file ",
+        dir,
+        b"/",
+        file,
+    ];
+    let mut pos = 0usize;
+    for part in parts {
+        let take = part.len().min(cap - pos);
+        out[pos..pos + take].copy_from_slice(&part[..take]);
+        pos += take;
+    }
+    out[pos] = 0;
+    pos
+}
+
 unsafe fn format_duplicate(
     out: *mut u8,
     size: usize,
@@ -161,27 +191,16 @@ unsafe fn format_duplicate(
     dir: *const u8,
     file: *const u8,
 ) {
+    if size == 0 {
+        return;
+    }
+    // SAFETY: `out` has `size` writable bytes; `tag`, `dir`, and `file` are NUL-terminated.
     unsafe {
-        if size == 0 {
-            return;
-        }
         let dst = core::slice::from_raw_parts_mut(out, size);
-        let cap = size - 1;
-        let parts: [&[u8]; 6] = [
-            b"E154: Duplicate tag \"",
-            core::slice::from_raw_parts(tag, string_len(tag)),
-            b"\" in file ",
-            core::slice::from_raw_parts(dir, string_len(dir)),
-            b"/",
-            core::slice::from_raw_parts(file, string_len(file)),
-        ];
-        let mut pos = 0usize;
-        for part in parts {
-            let take = part.len().min(cap - pos);
-            dst[pos..pos + take].copy_from_slice(&part[..take]);
-            pos += take;
-        }
-        dst[pos] = 0;
+        let tag_bytes = core::slice::from_raw_parts(tag, string_len(tag));
+        let dir_bytes = core::slice::from_raw_parts(dir, string_len(dir));
+        let file_bytes = core::slice::from_raw_parts(file, string_len(file));
+        format_duplicate_tag_slice(dst, tag_bytes, dir_bytes, file_bytes);
     }
 }
 unsafe fn is_help_buffer(b: *mut c_void) -> bool {
@@ -208,18 +227,71 @@ fn alpha(c: u8) -> bool {
 fn white(c: u8) -> bool {
     c == b' ' || c == b'\t'
 }
+/// If `arg` ends with `@<letter><letter>`, return the byte index of `@`.
+pub(crate) fn help_language_suffix_offset(arg: &[u8]) -> Option<usize> {
+    if arg.len() >= 3 {
+        let at = arg.len() - 3;
+        if arg[at] == b'@' && alpha(arg[at + 1]) && alpha(arg[at + 2]) {
+            return Some(at);
+        }
+    }
+    None
+}
+
+/// Compute Neovim's help-tag match quality score for `subject` matched at `offset`.
+pub(crate) fn help_heuristic_score(subject: &[u8], mut offset: i32, wrong: bool) -> i32 {
+    if subject.is_empty() {
+        return offset + if wrong { 5000 } else { 0 };
+    }
+    if subject.len() == 1 {
+        return 100 * i32::from(subject[0].is_ascii_alphanumeric())
+            + 1
+            + offset
+            + if wrong { 5000 } else { 0 };
+    }
+    let letters: i32 = subject
+        .iter()
+        .map(|b| i32::from(b.is_ascii_alphanumeric()))
+        .sum();
+    if offset > 0
+        && let Some(idx) = usize::try_from(offset).ok()
+        && idx < subject.len()
+        && subject[idx].is_ascii_alphanumeric()
+        && subject[idx - 1].is_ascii_alphanumeric()
+    {
+        offset += 10000;
+    } else if offset > 2 {
+        offset *= 200;
+    }
+    if wrong {
+        offset += 5000;
+    }
+    if subject[0] == b'+' {
+        offset += 100;
+    }
+    100 * letters + subject.len() as i32 + offset
+}
+
+/// Order two help tag entries by heuristic key first, breaking ties by tag name.
+pub(crate) fn help_tag_compare(
+    a_tag: &[u8],
+    a_key: &[u8],
+    b_tag: &[u8],
+    b_key: &[u8],
+) -> core::cmp::Ordering {
+    a_key.cmp(b_key).then_with(|| a_tag.cmp(b_tag))
+}
+
 /// # Safety
 /// Subject is writable and terminated; language result remains borrowed inside it.
 pub unsafe extern "C" fn reovim_help_language(arg: *mut u8) -> *mut u8 {
+    // SAFETY: `arg` is a writable NUL-terminated string.
     unsafe {
         let len = string_len(arg);
-        if len >= 3
-            && *arg.add(len - 3) == b'@'
-            && alpha(*arg.add(len - 2))
-            && alpha(*arg.add(len - 1))
-        {
-            *arg.add(len - 3) = 0;
-            arg.add(len - 2)
+        let bytes = core::slice::from_raw_parts(arg, len);
+        if let Some(at) = help_language_suffix_offset(bytes) {
+            *arg.add(at) = 0;
+            arg.add(at + 1)
         } else {
             ptr::null_mut()
         }
@@ -229,50 +301,35 @@ pub unsafe extern "C" fn reovim_help_language(arg: *mut u8) -> *mut u8 {
 /// offset identifies a position inside the already matched terminated subject.
 pub unsafe extern "C" fn reovim_help_heuristic(
     subject: *const u8,
-    mut offset: i32,
+    offset: i32,
     wrong: bool,
 ) -> i32 {
+    // SAFETY: `subject` is a valid NUL-terminated C string.
     unsafe {
-        if *subject == 0 {
-            return offset + if wrong { 5000 } else { 0 };
-        }
-        if *subject.add(1) == 0 {
-            return 100 * i32::from((*subject).is_ascii_alphanumeric())
-                + 1
-                + offset
-                + if wrong { 5000 } else { 0 };
-        }
-        let len = string_len(subject);
-        let mut letters = 0;
-        for i in 0..len {
-            letters += i32::from((*subject.add(i)).is_ascii_alphanumeric());
-        }
-        if offset > 0
-            && (*subject.add(offset as usize)).is_ascii_alphanumeric()
-            && (*subject.add(offset as usize - 1)).is_ascii_alphanumeric()
-        {
-            offset += 10000;
-        } else if offset > 2 {
-            offset *= 200;
-        }
-        if wrong {
-            offset += 5000;
-        }
-        if *subject == b'+' && *subject.add(1) != 0 {
-            offset += 100;
-        }
-        100 * letters + len as i32 + offset
+        let bytes = core::slice::from_raw_parts(subject, string_len(subject));
+        help_heuristic_score(bytes, offset, wrong)
     }
 }
 /// # Safety
 /// Each sort item points to a tag followed by a second terminated heuristic string.
 pub unsafe extern "C" fn reovim_help_compare(a: *const c_void, b: *const c_void) -> i32 {
+    // SAFETY: `a` and `b` point to `*const u8` entries each holding `tag\0key\0`.
     unsafe {
-        use crate::ffi::libc_ext::strcmp;
-        let a = *a.cast::<*const u8>();
-        let b = *b.cast::<*const u8>();
-        let result = strcmp(a.add(string_len(a) + 1), b.add(string_len(b) + 1));
-        if result != 0 { result } else { strcmp(a, b) }
+        let a_ptr = *a.cast::<*const u8>();
+        let b_ptr = *b.cast::<*const u8>();
+        let a_tag_len = string_len(a_ptr);
+        let b_tag_len = string_len(b_ptr);
+        let a_key_ptr = a_ptr.add(a_tag_len + 1);
+        let b_key_ptr = b_ptr.add(b_tag_len + 1);
+        let a_tag = core::slice::from_raw_parts(a_ptr, a_tag_len);
+        let b_tag = core::slice::from_raw_parts(b_ptr, b_tag_len);
+        let a_key = core::slice::from_raw_parts(a_key_ptr, string_len(a_key_ptr));
+        let b_key = core::slice::from_raw_parts(b_key_ptr, string_len(b_key_ptr));
+        match help_tag_compare(a_tag, a_key, b_tag, b_key) {
+            core::cmp::Ordering::Less => -1,
+            core::cmp::Ordering::Equal => 0,
+            core::cmp::Ordering::Greater => 1,
+        }
     }
 }
 /// # Safety
@@ -666,8 +723,12 @@ pub unsafe extern "C-unwind" fn reovim_helptags_one(
         let mut ga: GArray = mem::zeroed();
         reovim_ga_init(&mut ga, mem::size_of::<*mut u8>() as i32, 100);
         if add
-            || retired::path_full_compare(c"$VIMRUNTIME/doc".as_ptr().cast(), dir, false, true)
-                == id(15)
+            || retired::path_full_compare(
+                c"$VIMRUNTIME/doc".as_ptr().cast::<u8>().cast_mut(),
+                dir,
+                false,
+                true,
+            ) == id(15)
         {
             let s = reovim_xmalloc(18 + string_len(tagfile)).cast::<u8>();
             concatenate(
@@ -919,5 +980,63 @@ pub unsafe extern "C-unwind" fn reovim_ex_helptags(e: *mut Exarg) {
             }
             reovim_xfree(dir.cast());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn help_language_suffix_detects_at_two_letters() {
+        assert_eq!(help_language_suffix_offset(b"foo@en"), Some(3));
+        assert_eq!(help_language_suffix_offset(b"@ja"), Some(0));
+        assert_eq!(help_language_suffix_offset(b"foo@12"), None);
+        assert_eq!(help_language_suffix_offset(b"foo@e"), None);
+        assert_eq!(help_language_suffix_offset(b""), None);
+    }
+
+    #[test]
+    fn help_heuristic_score_matches_neovim_rules() {
+        assert_eq!(help_heuristic_score(b"", 3, false), 3);
+        assert_eq!(help_heuristic_score(b"", 3, true), 5003);
+        assert_eq!(help_heuristic_score(b"a", 0, false), 101);
+        assert_eq!(help_heuristic_score(b":", 0, false), 1);
+        // Mid-word match adds +10000 penalty.
+        assert_eq!(help_heuristic_score(b"foobar", 3, false), 600 + 6 + 10003);
+        // Leading '+' with len > 1 adds +100.
+        assert_eq!(help_heuristic_score(b"+cmd", 1, false), 300 + 4 + 1 + 100);
+        // Offset > 2 without mid-word match scales by 200.
+        assert_eq!(
+            help_heuristic_score(b"---foo", 3, true),
+            300 + 6 + 600 + 5000
+        );
+    }
+
+    #[test]
+    fn format_duplicate_tag_formats_and_truncates_safely() {
+        let mut buf = [0u8; 64];
+        let n = format_duplicate_tag_slice(&mut buf, b"mytag", b"/doc", b"help.txt");
+        assert_eq!(
+            &buf[..n],
+            b"E154: Duplicate tag \"mytag\" in file /doc/help.txt"
+        );
+        assert_eq!(buf[n], 0);
+
+        let mut small = [0xFFu8; 10];
+        let n2 = format_duplicate_tag_slice(&mut small, b"t", b"d", b"f");
+        assert_eq!(n2, 9);
+        assert_eq!(&small, b"E154: Dup\0");
+    }
+
+    #[test]
+    fn help_tag_compare_orders_by_key_then_tag() {
+        use core::cmp::Ordering;
+        assert_eq!(help_tag_compare(b"z", b"001", b"a", b"002"), Ordering::Less);
+        assert_eq!(help_tag_compare(b"a", b"001", b"b", b"001"), Ordering::Less);
+        assert_eq!(
+            help_tag_compare(b"a", b"001", b"a", b"001"),
+            Ordering::Equal
+        );
     }
 }

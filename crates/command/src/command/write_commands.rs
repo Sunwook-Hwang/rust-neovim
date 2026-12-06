@@ -69,7 +69,7 @@ unsafe fn free(p: *mut u8) {
 }
 /// # Safety
 /// Host globals and callbacks must retain Native lifetimes across error reporting.
-pub(crate) unsafe extern "C-unwind" fn reovim_write_secure() -> bool {
+pub unsafe extern "C-unwind" fn reovim_write_secure() -> bool {
     unsafe {
         if *super::ex_cmds_retired::write_native::secure() != 0 {
             *super::ex_cmds_retired::write_native::secure() = 2;

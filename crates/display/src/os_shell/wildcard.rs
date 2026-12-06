@@ -77,7 +77,7 @@ unsafe extern "C" fn reovim_have_dollars(count: i32, list: *mut *mut u8) -> bool
     }
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Style {
     Echo,
     Glob,
@@ -86,28 +86,37 @@ enum Style {
     Backtick,
     Globstar,
 }
+
+fn style_from_parts(single_pattern: Option<&[u8]>, shell: &[u8], tail: &[u8]) -> Style {
+    if let Some(s) = single_pattern
+        && s.len() > 2
+        && s.first() == Some(&b'`')
+        && s.last() == Some(&b'`')
+    {
+        return Style::Backtick;
+    }
+    if shell.ends_with(b"csh") {
+        Style::Glob
+    } else if shell.ends_with(b"zsh") {
+        Style::Print
+    } else if tail.windows(4).any(|s| s == b"bash") {
+        Style::Globstar
+    } else if tail.windows(2).any(|s| s == b"sh") {
+        Style::Vimglob
+    } else {
+        Style::Echo
+    }
+}
+
 unsafe fn style(pats: &[*mut u8]) -> Style {
+    // SAFETY: Caller passes valid NUL-terminated pattern strings; `p_sh` is a live shell path.
     unsafe {
-        if let &[p] = pats {
-            let s = bytes(p);
-            if s.len() > 2 && s.first() == Some(&b'`') && s.last() == Some(&b'`') {
-                return Style::Backtick;
-            }
-        }
+        let single = match pats {
+            &[p] => Some(bytes(p)),
+            _ => None,
+        };
         let p_sh = *(&raw const crate::startup::globals_retired::p_sh).cast::<*mut u8>();
-        let shell = bytes(p_sh);
-        let tail = bytes(path_tail(p_sh));
-        if shell.ends_with(b"csh") {
-            Style::Glob
-        } else if shell.ends_with(b"zsh") {
-            Style::Print
-        } else if tail.windows(4).any(|s| s == b"bash") {
-            Style::Globstar
-        } else if tail.windows(2).any(|s| s == b"sh") {
-            Style::Vimglob
-        } else {
-            Style::Echo
-        }
+        style_from_parts(single, bytes(p_sh), bytes(path_tail(p_sh)))
     }
 }
 fn append_pattern(cmd: &mut Vec<u8>, pattern: &[u8], flags: i32) {
@@ -130,70 +139,84 @@ fn append_pattern(cmd: &mut Vec<u8>, pattern: &[u8], flags: i32) {
         cmd.push(c);
     }
 }
+fn build_wildcard_command(
+    pats: &[&[u8]],
+    style: Style,
+    name: &[u8],
+    flags: i32,
+    fish: bool,
+) -> (Vec<u8>, bool) {
+    let mut cmd = Vec::new();
+    let mut background = false;
+    if style == Style::Backtick {
+        cmd.extend_from_slice(if fish { b"begin; " } else { b"(" });
+        let body = pats[0];
+        cmd.extend_from_slice(&body[1..body.len() - 1]);
+        if let Some(c) = cmd.iter_mut().rfind(|&&mut c| !matches!(c, b' ' | b'\t'))
+            && *c == b'&'
+        {
+            *c = b' ';
+            background = true;
+        }
+        cmd.extend_from_slice(if fish { b"; end>" } else { b")>" });
+    } else {
+        match style {
+            Style::Glob => {
+                cmd.extend_from_slice(if flags & NOTFOUND != 0 {
+                    b"set nonomatch; "
+                } else {
+                    b"unset nonomatch; "
+                });
+                cmd.extend_from_slice(b"glob >");
+            }
+            Style::Print => cmd.extend_from_slice(b"print -N >"),
+            Style::Globstar => {
+                cmd.extend_from_slice(GLOBSTAR);
+                cmd.extend_from_slice(VIMGLOB);
+            }
+            Style::Vimglob => cmd.extend_from_slice(VIMGLOB),
+            Style::Echo => cmd.extend_from_slice(b"echo >"),
+            Style::Backtick => unreachable!(),
+        }
+    }
+    cmd.extend_from_slice(name);
+    if style != Style::Backtick {
+        for pat in pats {
+            append_pattern(&mut cmd, pat, flags);
+        }
+    }
+    if background {
+        cmd.push(b'&');
+    }
+    cmd.push(0);
+    (cmd, background)
+}
+
 unsafe fn command(pats: &[*mut u8], style: Style, name: &[u8], flags: i32) -> (Vec<u8>, bool) {
+    // SAFETY: Caller passes valid NUL-terminated pattern strings and live shell/message globals.
     unsafe {
-        let mut cmd = Vec::new();
-        let mut background = false;
-        if style == Style::Backtick {
-            let fish = {
-                #[cfg(unix)]
-                {
-                    bytes(crate::paths::reovim_path_invocation(
-                        *(&raw const crate::startup::globals_retired::p_sh).cast::<*mut u8>(),
-                        ptr::null_mut(),
-                        1,
-                        ascii_alpha,
-                        crate::message::host::breaks(),
-                        *crate::message::host::arabic() != 0 && *crate::message::host::bidi() == 0,
-                    ))
-                    .starts_with(b"fish")
-                }
-                #[cfg(not(unix))]
-                {
-                    false
-                }
-            };
-            cmd.extend_from_slice(if fish { b"begin; " } else { b"(" });
-            let body = bytes(pats[0]);
-            cmd.extend_from_slice(&body[1..body.len() - 1]);
-            if let Some(c) = cmd.iter_mut().rfind(|&&mut c| !matches!(c, b' ' | b'\t'))
-                && *c == b'&'
+        let fish = if style == Style::Backtick {
+            #[cfg(unix)]
             {
-                *c = b' ';
-                background = true;
+                bytes(crate::paths::reovim_path_invocation(
+                    *(&raw const crate::startup::globals_retired::p_sh).cast::<*mut u8>(),
+                    ptr::null_mut(),
+                    1,
+                    ascii_alpha,
+                    crate::message::host::breaks(),
+                    *crate::message::host::arabic() != 0 && *crate::message::host::bidi() == 0,
+                ))
+                .starts_with(b"fish")
             }
-            cmd.extend_from_slice(if fish { b"; end>" } else { b")>" });
+            #[cfg(not(unix))]
+            {
+                false
+            }
         } else {
-            match style {
-                Style::Glob => {
-                    cmd.extend_from_slice(if flags & NOTFOUND != 0 {
-                        b"set nonomatch; "
-                    } else {
-                        b"unset nonomatch; "
-                    });
-                    cmd.extend_from_slice(b"glob >");
-                }
-                Style::Print => cmd.extend_from_slice(b"print -N >"),
-                Style::Globstar => {
-                    cmd.extend_from_slice(GLOBSTAR);
-                    cmd.extend_from_slice(VIMGLOB);
-                }
-                Style::Vimglob => cmd.extend_from_slice(VIMGLOB),
-                Style::Echo => cmd.extend_from_slice(b"echo >"),
-                Style::Backtick => unreachable!(),
-            }
-        }
-        cmd.extend_from_slice(name);
-        if style != Style::Backtick {
-            for &p in pats {
-                append_pattern(&mut cmd, bytes(p), flags);
-            }
-        }
-        if background {
-            cmd.push(b'&');
-        }
-        cmd.push(0);
-        (cmd, background)
+            false
+        };
+        let pat_slices: Vec<&[u8]> = pats.iter().map(|&p| bytes(p)).collect();
+        build_wildcard_command(&pat_slices, style, name, flags, fish)
     }
 }
 
@@ -355,7 +378,9 @@ unsafe fn select_files(
         true
     }
 }
-unsafe extern "C" fn reovim_os_expand_wildcards(
+/// # Safety
+/// Retains Neovim's `os_expand_wildcards` C entry point contract.
+pub unsafe extern "C" fn reovim_os_expand_wildcards(
     count: i32,
     list: *mut *mut u8,
     num: *mut i32,
@@ -431,14 +456,82 @@ unsafe extern "C" fn reovim_os_expand_wildcards(
     }
 }
 
-/// # Safety
-/// Retains Neovim's `os_expand_wildcards` C entry point contract.
-pub unsafe extern "C" fn entry_os_expand_wildcards(
-    num_pat: i32,
-    pat: *mut *mut u8,
-    num_file: *mut i32,
-    file: *mut *mut *mut u8,
-    flags: i32,
-) -> i32 {
-    unsafe { reovim_os_expand_wildcards(num_pat, pat, num_file, file, flags) }
+pub use self::reovim_os_expand_wildcards as entry_os_expand_wildcards;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn style_from_parts_classifies_shells_and_backticks() {
+        assert_eq!(
+            style_from_parts(Some(b"`ls`"), b"/bin/bash", b"bash"),
+            Style::Backtick
+        );
+        assert_eq!(style_from_parts(None, b"/bin/csh", b"csh"), Style::Glob);
+        assert_eq!(style_from_parts(None, b"/bin/zsh", b"zsh"), Style::Print);
+        assert_eq!(
+            style_from_parts(None, b"/usr/local/bin/bash", b"bash"),
+            Style::Globstar
+        );
+        assert_eq!(style_from_parts(None, b"/bin/sh", b"sh"), Style::Vimglob);
+        assert_eq!(
+            style_from_parts(None, b"/usr/bin/fish", b"fish"),
+            Style::Echo
+        );
+    }
+
+    #[test]
+    fn build_wildcard_command_backtick_and_background_for_sh_and_fish() {
+        let (sh_cmd, sh_bg) =
+            build_wildcard_command(&[b"`echo hi &`"], Style::Backtick, b"/tmp/out", 0, false);
+        assert!(sh_bg);
+        assert_eq!(sh_cmd, b"(echo hi  )>/tmp/out&\0");
+
+        let (fish_cmd, fish_bg) =
+            build_wildcard_command(&[b"`echo hi`"], Style::Backtick, b"/tmp/out", 0, true);
+        assert!(!fish_bg);
+        assert_eq!(fish_cmd, b"begin; echo hi; end>/tmp/out\0");
+    }
+
+    #[test]
+    fn build_wildcard_command_glob_and_vimglob_prefixes() {
+        let (cmd, bg) = build_wildcard_command(&[b"*.rs"], Style::Glob, b"/tmp/f", NOTFOUND, false);
+        assert!(!bg);
+        assert_eq!(cmd, b"set nonomatch; glob >/tmp/f *.rs\0");
+
+        let (cmd2, _) = build_wildcard_command(&[b"a b$c"], Style::Echo, b"/tmp/f", 0, false);
+        assert_eq!(cmd2, b"echo >/tmp/f a\\ b\\$c\0");
+
+        let (cmd3, _) =
+            build_wildcard_command(&[b"a b$c"], Style::Echo, b"/tmp/f", KEEPDOLLAR, false);
+        assert_eq!(cmd3, b"echo >/tmp/f a\\ b$c\0");
+    }
+
+    #[test]
+    fn append_pattern_preserves_backtick_sections() {
+        let mut out = Vec::new();
+        append_pattern(&mut out, b"foo `a b` c d", 0);
+        assert_eq!(out, b" foo `a b` c\\ d");
+    }
+
+    #[test]
+    fn names_splits_nul_delimited_glob_output() {
+        let mut buf = b"one\0two three\0\0".to_vec();
+        let offsets = names(&mut buf, Style::Glob);
+        assert_eq!(offsets, vec![0, 4]);
+        assert_eq!(&buf[0..3], b"one");
+        assert_eq!(&buf[4..13], b"two three");
+    }
+
+    #[test]
+    fn names_splits_echo_and_vimglob_outputs() {
+        let mut echo_buf = b"foo  bar\tbaz\nignored\0".to_vec();
+        let echo_offsets = names(&mut echo_buf, Style::Echo);
+        assert_eq!(echo_offsets, vec![0, 5, 9]);
+
+        let mut vg_buf = b"alpha\nbeta gamma\n\0".to_vec();
+        let vg_offsets = names(&mut vg_buf, Style::Vimglob);
+        assert_eq!(vg_offsets, vec![0, 6]);
+    }
 }

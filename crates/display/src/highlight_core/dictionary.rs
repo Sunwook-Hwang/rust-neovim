@@ -46,25 +46,104 @@ const FLAGS: [i32; 19] = [
     1, 2, 4, 8, 16, 24, 32, 40, 64, 128, 256, 512, 0x8000, 0x10000, 0x20000, 0x1000, 0x800, 0x400,
     0x2000,
 ];
+#[inline]
+fn is_none_color_name(bytes: &[u8]) -> bool {
+    bytes.is_empty() || bytes.eq_ignore_ascii_case(b"NONE")
+}
+
+fn apply_highlight_flags(mut mask: i32, dict: &KeyHighlight, rgb: bool) -> i32 {
+    let values = [
+        dict.reverse,
+        dict.bold,
+        dict.italic,
+        dict.underline,
+        dict.undercurl,
+        dict.underdouble,
+        dict.underdotted,
+        dict.underdashed,
+        dict.standout,
+        dict.strikethrough,
+        dict.altfont,
+        dict.dim,
+        dict.blink,
+        dict.conceal,
+        dict.overline,
+        dict.fg_indexed,
+        dict.bg_indexed,
+        dict.nocombine,
+        dict.default,
+    ];
+    for (i, on) in values.into_iter().enumerate() {
+        if (!rgb && matches!(i, 15 | 16)) || dict.present & super::retired::MASKS[i] == 0 {
+            continue;
+        }
+        let flag = FLAGS[i];
+        let clear = if flag & 0x38 != 0 { 0x38 } else { flag };
+        if on {
+            mask = (mask & !clear) | flag;
+        } else if mask & clear == flag {
+            mask &= !clear;
+        }
+    }
+    mask
+}
+
+fn key_term_to_mask(t: &KeyTerm) -> i32 {
+    let mut termmask = 0;
+    let values = [
+        t.reverse,
+        t.bold,
+        t.italic,
+        t.underline,
+        t.undercurl,
+        t.underdouble,
+        t.underdotted,
+        t.underdashed,
+        t.standout,
+        t.strikethrough,
+        t.altfont,
+        t.dim,
+        t.blink,
+        t.conceal,
+        t.overline,
+        t.nocombine,
+    ];
+    for (i, on) in values.into_iter().enumerate() {
+        if on {
+            let flag = FLAGS[if i == 15 { 17 } else { i }];
+            if flag & 0x38 != 0 {
+                termmask &= !0x38;
+            }
+            termmask |= flag;
+        }
+    }
+    termmask
+}
+
 unsafe fn has(d: *const KeyHighlight, index: usize) -> bool {
+    // SAFETY: Caller passes a valid `KeyHighlight` pointer and `index < MASKS.len()`.
     unsafe { (*d).present & super::retired::MASKS[index] != 0 }
 }
 /// # Safety
 /// Object strings are NUL-terminated; error and group services follow Native contracts.
-pub unsafe fn object_to_color(
+pub unsafe extern "C" fn object_to_color(
     value: ApiObject,
     key: *const u8,
     rgb: bool,
     error: *mut ApiError,
 ) -> i32 {
+    // SAFETY: Caller passes a valid `ApiObject`, NUL-terminated `key`, and writable `error`.
     unsafe {
         match value.kind {
             2 => value.data.integer as i32,
             4 => {
                 let text = value.data.string;
-                if text.size == 0
-                    || crate::ffi::libc_ext::strcasecmp(text.data, c"NONE".as_ptr().cast()) == 0
-                {
+                let text_bytes = if text.size == 0 || text.data.is_null() {
+                    &[][..]
+                } else {
+                    core::slice::from_raw_parts(text.data, text.size)
+                };
+                if is_none_color_name(text_bytes) {
                     return -1;
                 }
                 let color = if rgb {
@@ -99,7 +178,7 @@ pub unsafe fn object_to_color(
 }
 /// # Safety
 /// Key dictionary/base/error are Native-compatible and valid through conversion callbacks.
-pub unsafe fn dict2hlattrs(
+pub unsafe extern "C" fn dict2hlattrs(
     d: *mut KeyHighlight,
     rgb: bool,
     link: *mut i32,
@@ -122,39 +201,7 @@ pub unsafe fn dict2hlattrs(
             b.cterm_bg_color as i32 - 1
         };
         let (mut mask, mut termmask) = (b.rgb_ae_attr, b.cterm_ae_attr);
-        let values = [
-            (*d).reverse,
-            (*d).bold,
-            (*d).italic,
-            (*d).underline,
-            (*d).undercurl,
-            (*d).underdouble,
-            (*d).underdotted,
-            (*d).underdashed,
-            (*d).standout,
-            (*d).strikethrough,
-            (*d).altfont,
-            (*d).dim,
-            (*d).blink,
-            (*d).conceal,
-            (*d).overline,
-            (*d).fg_indexed,
-            (*d).bg_indexed,
-            (*d).nocombine,
-            (*d).default,
-        ];
-        for i in 0..19 {
-            if (!rgb && matches!(i, 15 | 16)) || !has(d, i) {
-                continue;
-            }
-            let flag = FLAGS[i];
-            let clear = if flag & 0x38 != 0 { 0x38 } else { flag };
-            if values[i] {
-                mask = (mask & !clear) | flag;
-            } else if mask & clear == flag {
-                mask &= !clear;
-            }
-        }
+        mask = apply_highlight_flags(mask, &*d, rgb);
         for (short, long, target) in [(19, 20, &mut fg), (21, 22, &mut bg), (23, 24, &mut sp)] {
             let (value, key) = match short {
                 19 => {
@@ -225,34 +272,7 @@ pub unsafe fn dict2hlattrs(
             if !super::retired::reovim_hl_cterm_definition(&mut t, (*d).cterm, error) {
                 return empty;
             }
-            termmask = 0;
-            let values = [
-                t.reverse,
-                t.bold,
-                t.italic,
-                t.underline,
-                t.undercurl,
-                t.underdouble,
-                t.underdotted,
-                t.underdashed,
-                t.standout,
-                t.strikethrough,
-                t.altfont,
-                t.dim,
-                t.blink,
-                t.conceal,
-                t.overline,
-                t.nocombine,
-            ];
-            for (i, on) in values.into_iter().enumerate() {
-                if on {
-                    let flag = FLAGS[if i == 15 { 17 } else { i }];
-                    if flag & 0x38 != 0 {
-                        termmask &= !0x38;
-                    }
-                    termmask |= flag;
-                }
-            }
+            termmask = key_term_to_mask(&t);
         }
         if has(d, 29) {
             termfg = object_to_color((*d).ctermfg, c"ctermfg".as_ptr().cast(), false, error);
@@ -305,7 +325,7 @@ pub unsafe fn dict2hlattrs(
 }
 /// # Safety
 /// Dictionaries provide Native capacity24; output keys borrow static text.
-pub unsafe fn hlattrs2dict(
+pub unsafe extern "C" fn hlattrs2dict(
     dict: *mut ApiDict,
     attrs: *mut ApiDict,
     value: HlAttrs,
@@ -438,5 +458,43 @@ mod tests {
             );
             assert_eq!(items[2].value.data.integer, 25);
         }
+    }
+
+    #[test]
+    fn is_none_color_name_matches_empty_and_case_insensitive_none() {
+        assert!(is_none_color_name(b""));
+        assert!(is_none_color_name(b"NONE"));
+        assert!(is_none_color_name(b"none"));
+        assert!(is_none_color_name(b"NoNe"));
+        assert!(!is_none_color_name(b"NONE1"));
+        assert!(!is_none_color_name(b"#ff0000"));
+    }
+
+    #[test]
+    fn key_term_to_mask_packs_flags_and_last_underline_style_wins() {
+        let term = KeyTerm {
+            bold: true,
+            standout: false,
+            strikethrough: true,
+            underline: true,
+            undercurl: false,
+            underdouble: false,
+            underdotted: true,
+            underdashed: false,
+            italic: true,
+            reverse: false,
+            altfont: false,
+            dim: false,
+            blink: false,
+            conceal: false,
+            overline: false,
+            nocombine: true,
+        };
+        let mask = key_term_to_mask(&term);
+        assert_ne!(mask & 2, 0); // bold
+        assert_ne!(mask & 4, 0); // italic
+        assert_ne!(mask & 128, 0); // strikethrough
+        assert_ne!(mask & 0x400, 0); // nocombine
+        assert_eq!(mask & 0x38, 32); // underdotted replaced underline
     }
 }

@@ -87,7 +87,7 @@ unsafe fn signs(b: *mut c_void, first: i32, last: i32, clear: i32) {
 }
 /// # Safety
 /// Buffer, optional id/error and decoration obey the Native extmark-set contract.
-pub unsafe fn extmark_set(
+pub unsafe extern "C" fn extmark_set(
     b: *mut c_void,
     ns_id: u32,
     idp: *mut u32,
@@ -185,7 +185,13 @@ pub unsafe fn extmark_set(
 }
 /// # Safety
 /// Buffer and id refer to Native extended-mark storage.
-pub unsafe fn extmark_setraw(b: *mut c_void, id: u64, row: i32, col: i32, invalid: bool) {
+pub unsafe extern "C" fn extmark_setraw(
+    b: *mut c_void,
+    id: u64,
+    row: i32,
+    col: i32,
+    invalid: bool,
+) {
     unsafe {
         let mut itr: Iter = mem::zeroed();
         let key = marktree_lookup(tree(b), id, &mut itr);
@@ -232,7 +238,7 @@ pub unsafe fn extmark_setraw(b: *mut c_void, id: u64, row: i32, col: i32, invali
 }
 /// # Safety
 /// Buffer owns live extended-mark storage.
-pub unsafe fn extmark_del_id(b: *mut c_void, ns: u32, id: u32) -> bool {
+pub unsafe extern "C" fn extmark_del_id(b: *mut c_void, ns: u32, id: u32) -> bool {
     unsafe {
         let mut itr: Iter = mem::zeroed();
         let key = marktree_lookup_ns(tree(b), ns, id, false, &mut itr);
@@ -244,7 +250,7 @@ pub unsafe fn extmark_del_id(b: *mut c_void, ns: u32, id: u32) -> bool {
 }
 /// # Safety
 /// Iterator and key select a live mark in this buffer.
-pub unsafe fn extmark_del(b: *mut c_void, itr: *mut Iter, mut key: Key, restore: bool) {
+pub unsafe extern "C" fn extmark_del(b: *mut c_void, itr: *mut Iter, mut key: Key, restore: bool) {
     unsafe {
         debug_assert!(key.pos.row >= 0);
         let mut otherkey = key;
@@ -279,7 +285,7 @@ pub unsafe fn extmark_del(b: *mut c_void, itr: *mut Iter, mut key: Key, restore:
 }
 /// # Safety
 /// Buffer and inclusive range satisfy the Native clear contract.
-pub unsafe fn extmark_clear(
+pub unsafe extern "C" fn extmark_clear(
     b: *mut c_void,
     ns: u32,
     lrow: i32,
@@ -372,7 +378,7 @@ pub unsafe fn extmark_clear(
 }
 /// # Safety
 /// Output vector is exclusively owned and mark decoration remains live.
-pub unsafe fn push_mark(array: *mut NativeVec<Pair>, ns: u32, filter: i32, mark: Pair) {
+pub unsafe extern "C" fn push_mark(array: *mut NativeVec<Pair>, ns: u32, filter: i32, mark: Pair) {
     unsafe {
         if selected(mark.start, ns, filter) {
             push(array, mark);
@@ -464,7 +470,7 @@ pub unsafe fn extmark_get(
 }
 /// # Safety
 /// Buffer owns live extmarks.
-pub unsafe fn extmark_from_id(b: *mut c_void, ns: u32, id: u32) -> Pair {
+pub unsafe extern "C" fn extmark_from_id(b: *mut c_void, ns: u32, id: u32) -> Pair {
     unsafe {
         let mark = marktree_lookup_ns(tree(b), ns, id, false, ptr::null_mut());
         if mark.id == 0 {
@@ -476,7 +482,7 @@ pub unsafe fn extmark_from_id(b: *mut c_void, ns: u32, id: u32) -> Pair {
 }
 /// # Safety
 /// Buffer exclusively owns the tree, decorations and namespace map.
-pub unsafe fn extmark_free_all(b: *mut c_void) {
+pub unsafe extern "C" fn extmark_free_all(b: *mut c_void) {
     unsafe {
         let mut itr: Iter = mem::zeroed();
         marktree_itr_get(tree(b), 0, 0, &mut itr);
@@ -504,7 +510,7 @@ pub unsafe fn extmark_free_all(b: *mut c_void) {
 }
 /// # Safety
 /// Live buffer/range; optional undo vector is required when only_copy is true.
-pub unsafe fn extmark_splice_delete(
+pub unsafe extern "C" fn extmark_splice_delete(
     b: *mut c_void,
     lrow: i32,
     lcol: i32,
@@ -590,7 +596,7 @@ pub unsafe fn extmark_splice_delete(
 }
 /// # Safety
 /// Object belongs to the current Native buffer's undo header.
-pub unsafe fn extmark_apply_undo(info: UndoObject, undoing: bool) {
+pub unsafe extern "C" fn extmark_apply_undo(info: UndoObject, undoing: bool) {
     unsafe {
         match info.kind {
             0 => {
@@ -665,7 +671,7 @@ pub unsafe fn extmark_apply_undo(info: UndoObject, undoing: bool) {
 }
 /// # Safety
 /// Buffer and line-edit coordinates obey the Native adjust contract.
-pub unsafe fn extmark_adjust(
+pub unsafe extern "C" fn extmark_adjust(
     b: *mut c_void,
     line1: i32,
     line2: i32,
@@ -712,7 +718,7 @@ pub unsafe fn extmark_adjust(
 }
 /// # Safety
 /// Buffer and byte extents obey the Native splice contract.
-pub unsafe fn extmark_splice(
+pub unsafe extern "C" fn extmark_splice(
     b: *mut c_void,
     row: i32,
     col: i32,
@@ -747,7 +753,7 @@ pub unsafe fn extmark_splice(
 }
 /// # Safety
 /// Buffer's text state already reflects the splice; callbacks obey Native lifetimes.
-pub unsafe fn extmark_splice_impl(
+pub unsafe extern "C" fn extmark_splice_impl(
     b: *mut c_void,
     row: i32,
     col: i32,
@@ -848,7 +854,7 @@ pub unsafe fn extmark_splice_impl(
 }
 /// # Safety
 /// Buffer and columns obey the Native column-splice contract.
-pub unsafe fn extmark_splice_cols(
+pub unsafe extern "C" fn extmark_splice_cols(
     b: *mut c_void,
     row: i32,
     col: i32,
@@ -873,7 +879,7 @@ pub unsafe fn extmark_splice_cols(
 }
 /// # Safety
 /// Buffer, moved range and callback lifetimes obey the Native move contract.
-pub unsafe fn extmark_move_region(
+pub unsafe extern "C" fn extmark_move_region(
     b: *mut c_void,
     row: i32,
     col: i32,

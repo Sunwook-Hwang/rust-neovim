@@ -308,7 +308,7 @@ unsafe fn put(dict: *mut ApiDict, name: *const u8, value: ApiObject) {
 }
 /// # Safety
 /// Host points to exclusively updated Native attribute storage and event services.
-pub unsafe fn highlight_init() {
+pub unsafe extern "C" fn highlight_init() {
     unsafe {
         let key = entry(empty_attrs(), 7, 0, 0);
         let mut status = 0;
@@ -323,7 +323,7 @@ pub unsafe fn highlight_init() {
 }
 /// # Safety
 /// Host remains valid through highlight rebuild callbacks.
-pub unsafe fn highlight_use_hlstate() -> bool {
+pub unsafe extern "C" fn highlight_use_hlstate() -> bool {
     unsafe {
         if *self::active() {
             return false;
@@ -335,7 +335,7 @@ pub unsafe fn highlight_use_hlstate() -> bool {
 }
 /// # Safety
 /// Attribute/URL/maps and rebuild callbacks obey Native table ownership.
-pub unsafe fn clear_hl_tables(reinit: bool) {
+pub unsafe extern "C" fn clear_hl_tables(reinit: bool) {
     HL_TABLE_EPOCH.fetch_add(1, Ordering::Relaxed);
     unsafe {
         for i in 0..(*self::urls()).hash.keys {
@@ -365,7 +365,7 @@ pub unsafe fn clear_hl_tables(reinit: bool) {
 }
 /// # Safety
 /// Entry is initialized in every byte; host remains live across recursive rebuild/UI events.
-pub unsafe fn get_attr_entry(mut value: Entry) -> i32 {
+pub unsafe extern "C" fn get_attr_entry(mut value: Entry) -> i32 {
     unsafe {
         if !*self::active() {
             value.kind = 0;
@@ -427,7 +427,7 @@ pub unsafe fn get_attr_entry(mut value: Entry) -> i32 {
 }
 /// # Safety
 /// UI and host remain alive during each synchronous attribute event.
-pub unsafe fn ui_send_all_hls(ui: *mut c_void) {
+pub unsafe extern "C" fn ui_send_all_hls(ui: *mut c_void) {
     unsafe {
         let mut index = 1;
         while index < (*self::entries()).hash.keys {
@@ -470,7 +470,7 @@ pub unsafe fn ui_send_all_hls(ui: *mut c_void) {
 }
 /// # Safety
 /// Namespace/group ID and host follow Native highlight registration rules.
-pub unsafe fn hl_get_syn_attr(ns: i32, id: i32, attrs: HlAttrs) -> i32 {
+pub unsafe extern "C" fn hl_get_syn_attr(ns: i32, id: i32, attrs: HlAttrs) -> i32 {
     unsafe {
         if attrs.cterm_fg_color != 0
             || attrs.cterm_bg_color != 0
@@ -489,13 +489,13 @@ pub unsafe fn hl_get_syn_attr(ns: i32, id: i32, attrs: HlAttrs) -> i32 {
 }
 /// # Safety
 /// Attribute pointer references initialized Native attributes.
-pub unsafe fn hl_get_term_attr(attrs: *const HlAttrs) -> i32 {
+pub unsafe extern "C" fn hl_get_term_attr(attrs: *mut HlAttrs) -> i32 {
     unsafe { get_attr_entry(entry(*attrs, 3, 0, 0)) }
 }
 /// # Safety
 /// Host owns the entry table; invalid IDs return the Native default attributes.
 #[inline]
-pub unsafe fn syn_attr2entry(id: i32) -> HlAttrs {
+pub unsafe extern "C" fn syn_attr2entry(id: i32) -> HlAttrs {
     unsafe {
         if id <= 0 || id >= (*self::entries()).hash.keys as i32 {
             empty_attrs()
@@ -506,7 +506,7 @@ pub unsafe fn syn_attr2entry(id: i32) -> HlAttrs {
 }
 /// # Safety
 /// Arena/error are caller owned and remain valid for returned dictionary storage.
-pub unsafe fn hl_get_attr_by_id(
+pub unsafe extern "C" fn hl_get_attr_by_id(
     id: i64,
     rgb: bool,
     arena: *mut Arena,
@@ -533,7 +533,12 @@ pub unsafe fn hl_get_attr_by_id(
 }
 /// # Safety
 /// Namespace lookup and publication services may update tables but remain live.
-pub unsafe fn hl_get_ui_attr(ns: i32, index: i32, final_id: i32, mut optional: bool) -> i32 {
+pub unsafe extern "C" fn hl_get_ui_attr(
+    ns: i32,
+    index: i32,
+    final_id: i32,
+    mut optional: bool,
+) -> i32 {
     unsafe {
         let mut attrs = empty_attrs();
         let available =
@@ -552,13 +557,29 @@ pub unsafe fn hl_get_ui_attr(ns: i32, index: i32, final_id: i32, mut optional: b
         get_attr_entry(entry(attrs, 1, index, final_id))
     }
 }
+#[inline]
+fn combine_attr_cache_tag(low: i32, high: i32) -> u64 {
+    ((low as u32 as u64) << 32) | (high as u32 as u64)
+}
+
+#[inline]
+fn apply_winblend_attrs(mut attrs: HlAttrs, blend: i32) -> Option<HlAttrs> {
+    if attrs.hl_blend == -1 && blend > 0 {
+        attrs.hl_blend = blend;
+        Some(attrs)
+    } else {
+        None
+    }
+}
+
 /// # Safety
 /// ID selects an existing Native entry and host owns mutable ID storage.
-pub unsafe fn hl_apply_winblend(blend: i32, id: i32) -> i32 {
+pub unsafe extern "C" fn hl_apply_winblend(blend: i32, id: i32) -> i32 {
+    // SAFETY: Caller passes a valid highlight entry ID while highlight tables are live.
     unsafe {
         let mut value = read_entry(id);
-        if value.attr.hl_blend == -1 && blend > 0 {
-            value.attr.hl_blend = blend;
+        if let Some(updated) = apply_winblend_attrs(value.attr, blend) {
+            value.attr = updated;
             get_attr_entry(value)
         } else {
             id
@@ -568,6 +589,7 @@ pub unsafe fn hl_apply_winblend(blend: i32, id: i32) -> i32 {
 // Only a read-only cache hit can be reused without invoking Native callbacks.
 #[inline(always)]
 pub unsafe fn cached_combination(low: i32, high: i32) -> i32 {
+    // SAFETY: Caller queries the process-lifetime combine map on the main thread.
     unsafe {
         if low == 0 {
             return high;
@@ -575,8 +597,7 @@ pub unsafe fn cached_combination(low: i32, high: i32) -> i32 {
         if high == 0 {
             return low;
         }
-        let tag = ((low as u32 as u64) << 32) | (high as u32 as u64);
-        cached_attribute(self::combine_map(), tag)
+        cached_attribute(self::combine_map(), combine_attr_cache_tag(low, high))
     }
 }
 #[cold]
@@ -594,7 +615,7 @@ unsafe fn hl_combine_attr_miss(low: i32, high: i32, tag: u64) -> i32 {
 /// # Safety
 /// Host owns attribute IDs and their composition cache.
 #[inline(always)]
-pub unsafe fn hl_combine_attr(low: i32, high: i32) -> i32 {
+pub unsafe extern "C" fn hl_combine_attr(low: i32, high: i32) -> i32 {
     unsafe {
         if low == 0 {
             return high;
@@ -602,7 +623,7 @@ pub unsafe fn hl_combine_attr(low: i32, high: i32) -> i32 {
         if high == 0 {
             return low;
         }
-        let tag = ((low as u32 as u64) << 32) | (high as u32 as u64);
+        let tag = combine_attr_cache_tag(low, high);
         let cached = cached_attribute(self::combine_map(), tag);
         if cached > 0 {
             return cached;
@@ -612,7 +633,7 @@ pub unsafe fn hl_combine_attr(low: i32, high: i32) -> i32 {
 }
 /// # Safety
 /// Normal-color pointers and background option obey Native option lifetimes.
-pub unsafe fn get_colors_force(mut attrs: HlAttrs) -> HlAttrs {
+pub unsafe extern "C" fn get_colors_force(mut attrs: HlAttrs) -> HlAttrs {
     unsafe {
         reovim_hl_force_colors(
             &mut attrs,
@@ -626,7 +647,7 @@ pub unsafe fn get_colors_force(mut attrs: HlAttrs) -> HlAttrs {
 }
 /// # Safety
 /// IDs, through flag and cache storage are live; callbacks may rebuild the table.
-pub unsafe fn hl_blend_attrs(back: i32, front: i32, through: *mut bool) -> i32 {
+pub unsafe extern "C" fn hl_blend_attrs(back: i32, front: i32, through: *mut bool) -> i32 {
     unsafe {
         if front < 0 || back < 0 {
             return front;
@@ -638,7 +659,7 @@ pub unsafe fn hl_blend_attrs(back: i32, front: i32, through: *mut bool) -> i32 {
             *through = false;
             return front;
         }
-        let tag = ((back as u32 as u64) << 32) | (front as u32 as u64);
+        let tag = combine_attr_cache_tag(back, front);
         let map = if *through {
             self::through()
         } else {
@@ -669,7 +690,7 @@ pub unsafe fn hl_blend_attrs(back: i32, front: i32, through: *mut bool) -> i32 {
 }
 /// # Safety
 /// Host references mutable Native attribute IDs.
-pub unsafe fn hl_get_underline() -> i32 {
+pub unsafe extern "C" fn hl_get_underline() -> i32 {
     unsafe {
         let mut attrs = empty_attrs();
         attrs.rgb_ae_attr = 8;
@@ -679,7 +700,7 @@ pub unsafe fn hl_get_underline() -> i32 {
 }
 /// # Safety
 /// URL is NUL-terminated; host owns the URL set and attribute caches.
-pub unsafe fn hl_add_url(id: i32, url: *const u8) -> i32 {
+pub unsafe extern "C" fn hl_add_url(id: i32, url: *const u8) -> i32 {
     unsafe {
         let mut status = 0;
         let index = maps::reovim_mh_put(
@@ -701,7 +722,7 @@ pub unsafe fn hl_add_url(id: i32, url: *const u8) -> i32 {
 }
 /// # Safety
 /// Index is a live URL-table entry.
-pub unsafe fn hl_get_url(index: u32) -> *const u8 {
+pub unsafe extern "C" fn hl_get_url(index: u32) -> *const u8 {
     unsafe {
         debug_assert!(!(*self::urls()).keys.is_null());
         *(*self::urls()).keys.cast::<*const u8>().add(index as usize)
@@ -709,7 +730,7 @@ pub unsafe fn hl_get_url(index: u32) -> *const u8 {
 }
 /// # Safety
 /// ID table is live; composite entries form the Native acyclic composition history.
-pub unsafe fn hl_inspect_size(id: i32) -> usize {
+pub unsafe extern "C" fn hl_inspect_size(id: i32) -> usize {
     unsafe {
         if id <= 0 || id >= (*self::entries()).hash.keys as i32 {
             return 0;
@@ -724,7 +745,7 @@ pub unsafe fn hl_inspect_size(id: i32) -> usize {
 }
 /// # Safety
 /// Array and arena have sufficient caller-owned capacity for the entry history.
-pub unsafe fn hl_inspect_impl(array: *mut ApiArray, id: i32, arena: *mut Arena) {
+pub unsafe extern "C" fn hl_inspect_impl(array: *mut ApiArray, id: i32, arena: *mut Arena) {
     unsafe {
         if id <= 0 || id >= (*self::entries()).hash.keys as i32 {
             return;
@@ -808,7 +829,7 @@ pub fn dump_hl_inspect_stats() {
 
 /// # Safety
 /// Arena outlives all returned inspection dictionary storage.
-pub unsafe fn hl_inspect(id: i32, arena: *mut Arena) -> ApiArray {
+pub unsafe extern "C" fn hl_inspect(id: i32, arena: *mut Arena) -> ApiArray {
     unsafe {
         HL_INSPECT_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let mut array = alloc_array(arena, hl_inspect_size(id));
@@ -818,7 +839,7 @@ pub unsafe fn hl_inspect(id: i32, arena: *mut Arena) -> ApiArray {
 }
 /// # Safety
 /// Host and current window remain live through highlight callbacks.
-pub unsafe fn hl_invalidate_blends() {
+pub unsafe extern "C" fn hl_invalidate_blends() {
     unsafe {
         clear_map(self::blend());
         clear_map(self::through());
@@ -881,5 +902,30 @@ mod cache_tests {
             map.set.hash.buckets = 0;
             assert_eq!(cached_attribute(&mut map, 17), 0);
         }
+    }
+
+    #[test]
+    fn combine_attr_cache_tag_packs_low_high_without_sign_extension() {
+        assert_eq!(combine_attr_cache_tag(1, 2), (1u64 << 32) | 2);
+        assert_eq!(
+            combine_attr_cache_tag(-1, 5),
+            (u64::from(u32::MAX) << 32) | 5
+        );
+        assert_eq!(
+            combine_attr_cache_tag(5, -1),
+            (5u64 << 32) | u64::from(u32::MAX)
+        );
+    }
+
+    #[test]
+    fn apply_winblend_attrs_sets_blend_only_when_unset_and_positive() {
+        let mut base = empty_attrs();
+        assert_eq!(base.hl_blend, -1);
+        assert!(apply_winblend_attrs(base, 0).is_none());
+        assert!(apply_winblend_attrs(base, -5).is_none());
+        let blended = apply_winblend_attrs(base, 30).unwrap();
+        assert_eq!(blended.hl_blend, 30);
+        base.hl_blend = 10;
+        assert!(apply_winblend_attrs(base, 30).is_none());
     }
 }

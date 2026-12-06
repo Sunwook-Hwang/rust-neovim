@@ -190,7 +190,7 @@ pub unsafe extern "C-unwind" fn reovim_cmd_sleep(msec: i64, hide: bool) {
             }
             let queue = *self::events();
             if !queue.is_null() && !self::empty(queue) {
-                super::ex_docmd_retired::multiqueue_process_events(queue);
+                super::ex_docmd_retired::multiqueue_process_events(queue.cast());
             } else {
                 super::ex_docmd_retired::loop_poll_events(self::loop_(), remaining);
             }

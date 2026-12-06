@@ -162,7 +162,7 @@ unsafe fn finish(tabs: &DiffTabs) {
     }
 }
 
-pub(super) unsafe fn reovim_ex_diffgetput(e: *mut Exarg) {
+pub unsafe extern "C" fn reovim_ex_diffgetput(e: *mut Exarg) {
     unsafe {
         let tabs = diff_tabs();
         let commands = diff_command_host();
@@ -226,7 +226,7 @@ pub(super) unsafe fn reovim_ex_diffgetput(e: *mut Exarg) {
     }
 }
 
-pub(super) unsafe fn reovim_nv_diffgetput(put: bool, count: usize) {
+pub unsafe extern "C" fn reovim_nv_diffgetput(put: bool, count: usize) {
     unsafe {
         let h = diff_command_host();
         if buffer::reovim_buffer_type(*crate::value::window::host::current_buf(), 4) {

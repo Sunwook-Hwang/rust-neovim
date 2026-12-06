@@ -2,10 +2,10 @@
 pub use crate::value::abi_types::Exarg;
 use crate::{
     allocation::{reovim_xcalloc, reovim_xfree},
-    text::{reovim_text_skipdigits, reovim_text_skipwhite},
+    text::reovim_text_skipwhite,
     value::expression::text::reovim_getdigits_int32,
 };
-use core::{ffi::c_void, mem, ptr};
+use core::{ffi::c_void, mem, ptr, slice};
 
 #[inline(always)]
 pub(crate) fn offsets() -> *const usize {
@@ -142,21 +142,93 @@ pub unsafe extern "C" fn reovim_cmd_buffer_count(domain: i32, line: i32, offset:
         number(b)
     }
 }
+/// Map a `:wincmd` subcommand byte to its Ex address domain, or `None` if unrecognized.
+pub(crate) fn window_cmd_addr_domain(ch: u8) -> Option<i32> {
+    match ch {
+        b'S' | 19 | b's' | 14 | b'n' | b'j' | 10 | b'k' | 11 | b'T' | 18 | b'r' | b'R' | b'K'
+        | b'J' | b'+' | b'-' | 31 | b'_' | b'|' | b']' | 29 | b'g' | 7 | 22 | b'v' | b'h' | 8
+        | b'l' | 12 | b'H' | b'L' | b'>' | b'<' | b'}' | b'f' | b'F' | 6 | b'i' | 9 | b'd' | 4 => {
+            Some(OTHER)
+        }
+        30 | b'^' => Some(BUFFERS),
+        17 | b'q' | 3 | b'c' | 15 | b'o' | 23 | b'w' | b'W' | b'x' | 24 => Some(WINDOWS),
+        26 | b'z' | b'P' | b't' | 20 | b'b' | 2 | b'p' | 16 | b'=' | 13 => Some(NONE),
+        _ => None,
+    }
+}
+
+/// Apply a command count to `(line1, line2, addr_count)` according to `addr_type`.
+pub(crate) fn apply_cmd_count(
+    addr_type: i32,
+    line1: &mut i32,
+    line2: &mut i32,
+    addr_count: &mut i32,
+    count: i32,
+    validate: bool,
+    max_lines: i32,
+) {
+    if addr_type != LINES {
+        *line2 = count;
+        if *addr_count == 0 {
+            *addr_count = 1;
+        }
+    } else {
+        *line1 = *line2;
+        let delta = count.wrapping_sub(1);
+        *line2 = if *line2 >= i32::MAX.wrapping_sub(delta) {
+            i32::MAX
+        } else {
+            (*line2).wrapping_add(delta)
+        };
+        *addr_count += 1;
+        if validate && *line2 > max_lines {
+            *line2 = max_lines;
+        }
+    }
+}
+
+/// Normalize a zero range endpoint to line 1 when `EX_ZEROR` (`0x1000`) is not set.
+pub(crate) fn correct_zero_range(argt: u32, line1: &mut i32, line2: &mut i32) {
+    if argt & 0x1000 == 0 {
+        if *line1 == 0 {
+            *line1 = 1;
+        }
+        if *line2 == 0 {
+            *line2 = 1;
+        }
+    }
+}
+
+/// Return `true` if `arg` begins with a parseable Ex count for command flags `argt`.
+pub(crate) fn is_count_token_valid(argt: u32, arg: &[u8]) -> bool {
+    if argt & 0x400 == 0 {
+        return false;
+    }
+    let Some(&first) = arg.first() else {
+        return false;
+    };
+    if !first.is_ascii_digit() {
+        return false;
+    }
+    if argt & 0x8000 != 0 {
+        let tail = arg[1..].iter().copied().find(|b| !b.is_ascii_digit());
+        if let Some(b) = tail
+            && !matches!(b, b' ' | b'\t')
+        {
+            return false;
+        }
+    }
+    true
+}
+
 /// # Safety
 /// Argument and exarg are valid; unrecognized commands leave the domain unchanged.
 pub unsafe extern "C" fn reovim_cmd_window_address(arg: *const u8, e: *mut Exarg) {
+    // SAFETY: Caller passes valid readable `arg` byte pointer and writable `e`.
     unsafe {
-        let domain = match *arg {
-            b'S' | 19 | b's' | 14 | b'n' | b'j' | 10 | b'k' | 11 | b'T' | 18 | b'r' | b'R'
-            | b'K' | b'J' | b'+' | b'-' | 31 | b'_' | b'|' | b']' | 29 | b'g' | 7 | 22 | b'v'
-            | b'h' | 8 | b'l' | 12 | b'H' | b'L' | b'>' | b'<' | b'}' | b'f' | b'F' | 6 | b'i'
-            | 9 | b'd' | 4 => OTHER,
-            30 | b'^' => BUFFERS,
-            17 | b'q' | 3 | b'c' | 15 | b'o' | 23 | b'w' | b'W' | b'x' | 24 => WINDOWS,
-            26 | b'z' | b'P' | b't' | 20 | b'b' | 2 | b'p' | 16 | b'=' | 13 => NONE,
-            _ => return,
-        };
-        (*e).addr_type = domain;
+        if let Some(domain) = window_cmd_addr_domain(*arg) {
+            (*e).addr_type = domain;
+        }
     }
 }
 /// # Safety
@@ -248,25 +320,22 @@ pub unsafe extern "C-unwind" fn reovim_cmd_all_range(e: *mut Exarg) {
 /// # Safety
 /// Inputs satisfy Native linenr arithmetic preconditions; current buffer is live.
 pub unsafe extern "C" fn reovim_cmd_set_count(e: *mut Exarg, count: i32, validate: bool) {
+    // SAFETY: `e` is a valid writable `Exarg` and current buffer is live when `validate` is set.
     unsafe {
-        if (*e).addr_type != LINES {
-            (*e).line2 = count;
-            if (*e).addr_count == 0 {
-                (*e).addr_count = 1;
-            }
+        let max_lines = if validate && (*e).addr_type == LINES {
+            lines()
         } else {
-            (*e).line1 = (*e).line2;
-            let delta = count.wrapping_sub(1);
-            (*e).line2 = if (*e).line2 >= i32::MAX.wrapping_sub(delta) {
-                i32::MAX
-            } else {
-                (*e).line2.wrapping_add(delta)
-            };
-            (*e).addr_count += 1;
-            if validate && (*e).line2 > lines() {
-                (*e).line2 = lines();
-            }
-        }
+            0
+        };
+        apply_cmd_count(
+            (*e).addr_type,
+            &mut (*e).line1,
+            &mut (*e).line2,
+            &mut (*e).addr_count,
+            count,
+            validate,
+            max_lines,
+        );
     }
 }
 /// # Safety
@@ -310,15 +379,12 @@ pub unsafe extern "C-unwind" fn reovim_cmd_parse_count(
     error: *mut *const u8,
     validate: bool,
 ) -> i32 {
+    // SAFETY: `e` is a valid writable `Exarg` with NUL-terminated `(*e).arg`.
     unsafe {
-        if (*e).argt & 0x400 == 0 || !(*(*e).arg).is_ascii_digit() {
+        let arg_len = crate::garray::string_len((*e).arg);
+        let arg_bytes = slice::from_raw_parts((*e).arg, arg_len);
+        if !is_count_token_valid((*e).argt, arg_bytes) {
             return 1;
-        }
-        if (*e).argt & 0x8000 != 0 {
-            let tail = reovim_text_skipdigits((*e).arg.add(1));
-            if *tail != 0 && !matches!(*tail, b' ' | b'\t') {
-                return 1;
-            }
         }
         {
             let n = reovim_getdigits_int32(&mut (*e).arg, false, i32::MAX);
@@ -346,15 +412,9 @@ pub unsafe extern "C-unwind" fn reovim_cmd_parse_count(
 /// # Safety
 /// Exarg is writable and has Native range flags.
 pub unsafe extern "C" fn reovim_cmd_correct_range(e: *mut Exarg) {
+    // SAFETY: `e` is a valid writable `Exarg`.
     unsafe {
-        if (*e).argt & 0x1000 == 0 {
-            if (*e).line1 == 0 {
-                (*e).line1 = 1;
-            }
-            if (*e).line2 == 0 {
-                (*e).line2 = 1;
-            }
-        }
+        correct_zero_range((*e).argt, &mut (*e).line1, &mut (*e).line2);
     }
 }
 /// # Safety
@@ -428,5 +488,58 @@ pub unsafe extern "C-unwind" fn reovim_cmd_invalid_range(e: *mut Exarg) -> *mut 
 /// # Safety
 /// Native error strings remain borrowed and valid.
 pub unsafe extern "C-unwind" fn reovim_cmd_addr_error(domain: i32) -> *const u8 {
+    // SAFETY: `reovim_ex_range_error` returns a static NUL-terminated error message.
     unsafe { super::ex_docmd_retired::reovim_ex_range_error(if domain == NONE { 2 } else { 0 }) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn window_cmd_addr_domain_classifies_commands() {
+        assert_eq!(window_cmd_addr_domain(b'j'), Some(OTHER));
+        assert_eq!(window_cmd_addr_domain(b'^'), Some(BUFFERS));
+        assert_eq!(window_cmd_addr_domain(b'q'), Some(WINDOWS));
+        assert_eq!(window_cmd_addr_domain(b'='), Some(NONE));
+        assert_eq!(window_cmd_addr_domain(b'?'), None);
+    }
+
+    #[test]
+    fn apply_cmd_count_handles_lines_non_lines_clamp_and_saturation() {
+        let (mut l1, mut l2, mut cnt) = (1, 10, 0);
+        apply_cmd_count(LINES, &mut l1, &mut l2, &mut cnt, 5, true, 12);
+        assert_eq!((l1, l2, cnt), (10, 12, 1));
+
+        let (mut l1, mut l2, mut cnt) = (1, i32::MAX - 2, 1);
+        apply_cmd_count(LINES, &mut l1, &mut l2, &mut cnt, 10, false, 0);
+        assert_eq!((l1, l2, cnt), (i32::MAX - 2, i32::MAX, 2));
+
+        let (mut l1, mut l2, mut cnt) = (1, 3, 0);
+        apply_cmd_count(WINDOWS, &mut l1, &mut l2, &mut cnt, 4, true, 10);
+        assert_eq!((l1, l2, cnt), (1, 4, 1));
+    }
+
+    #[test]
+    fn correct_zero_range_respects_zero_flag() {
+        let (mut l1, mut l2) = (0, 0);
+        correct_zero_range(0, &mut l1, &mut l2);
+        assert_eq!((l1, l2), (1, 1));
+
+        let (mut l1, mut l2) = (0, 0);
+        correct_zero_range(0x1000, &mut l1, &mut l2);
+        assert_eq!((l1, l2), (0, 0));
+    }
+
+    #[test]
+    fn is_count_token_valid_checks_flags_and_word_boundary() {
+        assert!(!is_count_token_valid(0, b"12"));
+        assert!(!is_count_token_valid(0x400, b""));
+        assert!(!is_count_token_valid(0x400, b"abc"));
+        assert!(is_count_token_valid(0x400, b"12abc"));
+        assert!(!is_count_token_valid(0x400 | 0x8000, b"12abc"));
+        assert!(is_count_token_valid(0x400 | 0x8000, b"12 foo"));
+        assert!(is_count_token_valid(0x400 | 0x8000, b"12\tbar"));
+        assert!(is_count_token_valid(0x400 | 0x8000, b"12"));
+    }
 }

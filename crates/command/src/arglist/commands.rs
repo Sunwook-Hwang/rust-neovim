@@ -31,7 +31,7 @@ unsafe fn count(h: &Host) -> i32 {
     unsafe { (*current_list(h)).entries.len }
 }
 
-pub(super) unsafe fn reovim_arglist_argfile(e: *mut Exarg, arg: i32) {
+pub unsafe extern "C-unwind" fn reovim_arglist_argfile(e: *mut Exarg, arg: i32) {
     unsafe {
         let h = super::retired::state_host();
         let split = *(*e).cmd == b's';

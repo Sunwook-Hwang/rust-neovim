@@ -158,3 +158,52 @@ pub(super) extern "C" fn reovim_diffopt_filler(flags: i32) -> bool {
 pub(super) unsafe extern "C" fn reovim_diff_internal(flags: i32, diffexpr: *const u8) -> bool {
     flags & INTERNAL != 0 && unsafe { *diffexpr == 0 }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_default_and_flag_combinations() {
+        let opts = parse(b"internal,filler,closeoff,linematch:60,inline:char").unwrap();
+        assert_ne!(opts.flags & INTERNAL, 0);
+        assert_ne!(opts.flags & FILLER, 0);
+        assert_ne!(opts.flags & CLOSE_OFF, 0);
+        assert_ne!(opts.flags & LINEMATCH, 0);
+        assert_ne!(opts.flags & INLINE_CHAR, 0);
+        assert_eq!(opts.linematch, 60);
+        assert_eq!(opts.context, 6);
+        assert_eq!(opts.foldcolumn, 2);
+    }
+
+    #[test]
+    fn parse_algorithms_and_indent_heuristic() {
+        let opts = parse(b"algorithm:patience,indent-heuristic").unwrap();
+        assert_eq!(opts.algorithm, (1 << 14) | (1 << 23));
+        let hist = parse(b"algorithm:histogram").unwrap();
+        assert_eq!(hist.algorithm, 1 << 15);
+        assert!(parse(b"algorithm:unknown").is_none());
+    }
+
+    #[test]
+    fn parse_rejects_horizontal_and_vertical_together() {
+        assert!(parse(b"horizontal,vertical").is_none());
+        assert!(parse(b"horizontal").is_some());
+        assert!(parse(b"vertical").is_some());
+    }
+
+    #[test]
+    fn parse_clamps_context_and_replaces_inline_mode() {
+        let opts = parse(b"context:0,inline:simple,inline:word").unwrap();
+        assert_eq!(opts.context, 1);
+        assert_eq!(opts.flags & INLINE, INLINE_WORD);
+    }
+
+    #[test]
+    fn number_handles_invalid_and_overflow_fallback() {
+        assert_eq!(number(b"", 6), None);
+        assert_eq!(number(b"12x", 6), None);
+        assert_eq!(number(b"42", 6), Some(42));
+        assert_eq!(number(b"999999999999999999", 7), Some(7));
+    }
+}

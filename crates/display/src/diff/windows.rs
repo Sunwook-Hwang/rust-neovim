@@ -114,7 +114,7 @@ unsafe fn restore_text(win: *mut c_void, current: usize, saved: usize, default: 
     }
 }
 
-pub(super) unsafe fn reovim_diff_win_options(win: *mut c_void, add_buffer: bool) {
+pub unsafe extern "C" fn reovim_diff_win_options(win: *mut c_void, add_buffer: bool) {
     unsafe {
         let tabs = diff_tabs();
         let h = diff_window_host();
@@ -329,7 +329,7 @@ unsafe fn split_window() -> bool {
     }
 }
 
-pub(super) unsafe fn reovim_ex_diffsplit(e: *mut Exarg) {
+pub unsafe extern "C" fn reovim_ex_diffsplit(e: *mut Exarg) {
     unsafe {
         let tabs = diff_tabs();
         let old = *crate::value::window::host::current_win();

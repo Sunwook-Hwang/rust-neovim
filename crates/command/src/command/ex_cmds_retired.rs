@@ -63,224 +63,50 @@ fn s(text: &CStr) -> *const u8 {
 
 pub(super) use crate::command::ex_docmd_retired::dialog_msg;
 use crate::filesystem::operations::os_file_mkdir;
-use crate::fold::retired::entry_foldMoveRange as dn_foldMoveRange;
-use crate::fold::retired::entry_foldUpdate as dn_foldUpdate;
-use crate::fold::retired::entry_foldUpdateAll as dn_foldUpdateAll;
-pub(super) use crate::fold::retired::entry_hasAnyFolding as hasAnyFolding;
-use crate::paths::retired::entry_invocation_path_tail as dn_invocation_path_tail;
-use crate::paths::retired::entry_vim_full_name as dn_vim_FullName;
-use crate::storage::buffer_retired::bt_dontwrite_msg as dn_bt_dontwrite_msg;
-pub(super) use crate::storage::undo::retired::entry_bufIsChanged as bufIsChanged;
-use crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_line_abv_curs as dn_changed_line_abv_curs;
-use crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_window_setting as dn_changed_window_setting;
-use crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor as dn_check_cursor;
-use crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor_col as dn_check_cursor_col;
-use crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor_lnum as dn_check_cursor_lnum;
-use crate::upcalls_l5_cursor::reovim_upcall_l5c_check_pos as dn_check_pos;
-use crate::upcalls_l5_cursor::reovim_upcall_l5c_do_check_cursorbind as dn_do_check_cursorbind;
-pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_get_cursor_line_ptr as get_cursor_line_ptr;
-pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_get_cursor_pos_ptr as get_cursor_pos_ptr;
-use crate::upcalls_l5_cursor::reovim_upcall_l5c_getvcol as dn_getvcol;
-use crate::upcalls_l5_cursor::reovim_upcall_l5c_invalidate_botline_win as dn_invalidate_botline_win;
-pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_plines_m_win_fill as plines_m_win_fill;
-use crate::upcalls_l5_cursor::reovim_upcall_l5c_scrolldown_clamp as dn_scrolldown_clamp;
-use crate::upcalls_l5_cursor::reovim_upcall_l5c_scrollup_clamp as dn_scrollup_clamp;
-pub(super) use crate::upcalls_l5_edit::reovim_upcall_l5e_i_set_indent as set_indent;
-use crate::upcalls_l5_edit::reovim_upcall_l5e_m_adjust as dn_mark_adjust;
-use crate::upcalls_l5_edit::reovim_upcall_l5e_m_adjust_nofold as dn_mark_adjust_nofold;
-use crate::upcalls_l5_edit::reovim_upcall_l5e_m_setpcmark as dn_setpcmark;
-use crate::upcalls_l5_input::reovim_upcall_l5i_nm_reset_visual as dn_reset_VIsual;
-pub(super) use crate::value::expression::text::retired::entry_rem_backslash as rem_backslash;
-use crate::value::expression::text::retired::entry_transchar_nonprint as dn_transchar_nonprint;
-pub(super) use crate::value::expression::text::retired::entry_vim_is_idc as vim_isIDc;
-pub(super) use crate::value::expression::text::retired::entry_vim_isprintc as vim_isprintc;
-// passb-adapter:setpcmark
-#[inline]
-pub(super) unsafe fn setpcmark() {
-    unsafe { dn_setpcmark() }
-}
-
-// passb-adapter:mark_adjust
-#[inline]
-pub(super) unsafe fn mark_adjust(
-    line1: i32,
-    line2: i32,
-    amount: i32,
-    amount_after: i32,
-    set_op: i32,
-) {
-    unsafe {
-        dn_mark_adjust(
-            line1 as _,
-            line2 as _,
-            amount as _,
-            amount_after as _,
-            set_op as _,
-        )
-    }
-}
-
-// passb-adapter:mark_adjust_nofold
-#[inline]
-pub(super) unsafe fn mark_adjust_nofold(
-    line1: i32,
-    line2: i32,
-    amount: i32,
-    amount_after: i32,
-    set_op: i32,
-) {
-    unsafe {
-        dn_mark_adjust_nofold(
-            line1 as _,
-            line2 as _,
-            amount as _,
-            amount_after as _,
-            set_op as _,
-        )
-    }
-}
-// passb-adapter:invocation_path_tail
-#[inline]
-pub(super) unsafe fn invocation_path_tail(invocation: *mut u8, len: *mut usize) -> *mut u8 {
-    unsafe { dn_invocation_path_tail(invocation as _, len as _) as _ }
-}
-
-// passb-adapter:check_pos
-#[inline]
-pub(super) unsafe fn check_pos(buf: *mut c_void, pos: *mut Position) {
-    unsafe { dn_check_pos(buf as _, pos as _) }
-}
-
-// passb-adapter:check_cursor
-#[inline]
-pub(super) unsafe fn check_cursor(win: *mut c_void) {
-    unsafe { dn_check_cursor(win as _) }
-}
-
-// passb-adapter:changed_line_abv_curs
-#[inline]
-pub(super) unsafe fn changed_line_abv_curs() {
-    unsafe { dn_changed_line_abv_curs() }
-}
-
-// passb-adapter:check_cursor_lnum
-#[inline]
-pub(super) unsafe fn check_cursor_lnum(win: *mut c_void) {
-    unsafe { dn_check_cursor_lnum(win as _) }
-}
-
-// passb-adapter:invalidate_botline_win
-#[inline]
-pub(super) unsafe fn invalidate_botline_win(wp: *mut c_void) {
-    unsafe { dn_invalidate_botline_win(wp as _) }
-}
-
-// passb-adapter:foldUpdateAll
-#[inline]
-pub(super) unsafe fn foldUpdateAll(win: *mut c_void) {
-    unsafe { dn_foldUpdateAll(win as _) }
-}
-
-// passb-adapter:check_cursor_col
-#[inline]
-pub(super) unsafe fn check_cursor_col(win: *mut c_void) {
-    unsafe { dn_check_cursor_col(win as _) }
-}
-
-// passb-adapter:vim_FullName
-#[inline]
-unsafe fn vim_FullName(
-    fname: *const core::ffi::c_char,
-    buf: *mut core::ffi::c_char,
-    len: usize,
-    force: bool,
-) -> i32 {
-    unsafe { dn_vim_FullName(fname as _, buf as _, len as _, force as _) as _ }
-}
-
-// passb-adapter:transchar_nonprint
-#[inline]
-pub(super) unsafe fn transchar_nonprint(buf: *const c_void, charbuf: *mut u8, c: i32) {
-    unsafe { dn_transchar_nonprint(buf as _, charbuf as _, c as _) }
-}
-
-// passb-adapter:do_check_cursorbind
-#[inline]
-pub(super) unsafe fn do_check_cursorbind() {
-    unsafe { dn_do_check_cursorbind() }
-}
-
-// passb-adapter:getvcol
-#[inline]
-pub(super) unsafe fn getvcol(
-    wp: *mut c_void,
-    pos: *mut Position,
-    start: *mut i32,
-    cursor: *mut i32,
-    end: *mut i32,
-) {
-    unsafe { dn_getvcol(wp as _, pos as _, start as _, cursor as _, end as _) }
-}
-
-// passb-adapter:scrollup_clamp
-#[inline]
-pub(super) unsafe fn scrollup_clamp() {
-    unsafe { dn_scrollup_clamp() }
-}
-
-// passb-adapter:scrolldown_clamp
-#[inline]
-pub(super) unsafe fn scrolldown_clamp() {
-    unsafe { dn_scrolldown_clamp() }
-}
-
-// passb-adapter:changed_window_setting
-#[inline]
-pub(super) unsafe fn changed_window_setting(wp: *mut c_void) {
-    unsafe { dn_changed_window_setting(wp as _) }
-}
-
-// passb-adapter:foldMoveRange
-#[inline]
-pub(super) unsafe fn foldMoveRange(
-    wp: *mut c_void,
-    gap: *mut c_void,
-    line1: i32,
-    line2: i32,
-    dest: i32,
-) {
-    unsafe { dn_foldMoveRange(wp as _, gap as _, line1 as _, line2 as _, dest as _) }
-}
-
-// passb-adapter:reset_VIsual
-#[inline]
-pub(super) unsafe fn reset_VIsual() {
-    unsafe { dn_reset_VIsual() }
-}
-
-// passb-adapter:foldUpdate
-#[inline]
-pub(super) unsafe fn foldUpdate(wp: *mut c_void, top: i32, bot: i32) {
-    unsafe { dn_foldUpdate(wp as _, top as _, bot as _) }
-}
-// passb-adapter:bt_dontwrite_msg
-#[inline]
-pub(super) unsafe fn bt_dontwrite_msg(buf: *const c_void) -> bool {
-    unsafe { dn_bt_dontwrite_msg(buf as _) as _ }
-}
 pub(crate) use crate::filesystem::operations::reovim_os_remove as os_remove;
+pub(super) use crate::fold::retired::entry_foldMoveRange as foldMoveRange;
+pub(super) use crate::fold::retired::entry_foldUpdate as foldUpdate;
+pub(super) use crate::fold::retired::entry_foldUpdateAll as foldUpdateAll;
+pub(super) use crate::fold::retired::entry_hasAnyFolding as hasAnyFolding;
 pub(super) use crate::options::option_retired::c_buf_copy_options as buf_copy_options;
 pub(super) use crate::options::option_retired::c_get_fileformat as get_fileformat;
 pub(super) use crate::options::option_retired::c_shortmess as shortmess;
+pub(super) use crate::paths::retired::entry_invocation_path_tail as invocation_path_tail;
+use crate::paths::retired::entry_vim_full_name;
+pub(super) use crate::storage::buffer_retired::bt_dontwrite_msg;
 pub(super) use crate::storage::buffer_retired::buflist_findname;
 pub(super) use crate::storage::buffer_retired::fileinfo;
 pub(super) use crate::storage::buffer_retired::fname_expand;
 pub(super) use crate::storage::buffer_retired::otherfile;
+pub(super) use crate::storage::undo::retired::entry_bufIsChanged as bufIsChanged;
+pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_line_abv_curs as changed_line_abv_curs;
+pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_window_setting as changed_window_setting;
+pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor as check_cursor;
+pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor_col as check_cursor_col;
+pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor_lnum as check_cursor_lnum;
+pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_check_pos as check_pos;
+pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_do_check_cursorbind as do_check_cursorbind;
+pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_get_cursor_line_ptr as get_cursor_line_ptr;
+pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_get_cursor_pos_ptr as get_cursor_pos_ptr;
+pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_getvcol as getvcol;
+pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_invalidate_botline_win as invalidate_botline_win;
+pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_plines_m_win_fill as plines_m_win_fill;
+pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_scrolldown_clamp as scrolldown_clamp;
+pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_scrollup_clamp as scrollup_clamp;
 pub(super) use crate::upcalls_l5_edit::reovim_upcall_l5e_i_get_indent as get_indent;
 pub(super) use crate::upcalls_l5_edit::reovim_upcall_l5e_i_get_indent_lnum as get_indent_lnum;
+pub(super) use crate::upcalls_l5_edit::reovim_upcall_l5e_i_set_indent as set_indent;
+pub(super) use crate::upcalls_l5_edit::reovim_upcall_l5e_m_adjust as mark_adjust;
+pub(super) use crate::upcalls_l5_edit::reovim_upcall_l5e_m_adjust_nofold as mark_adjust_nofold;
+pub(super) use crate::upcalls_l5_edit::reovim_upcall_l5e_m_setpcmark as setpcmark;
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_buf_append_redobuff as AppendToRedobuff;
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_buf_append_redobuff_lit as AppendToRedobuffLit;
+pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_nm_reset_visual as reset_VIsual;
 pub(super) use crate::upcalls_l6_ui::reovim_upcall_l6u_cursor_goto as ui_cursor_goto;
+pub(super) use crate::value::expression::text::retired::entry_rem_backslash as rem_backslash;
+pub(super) use crate::value::expression::text::retired::entry_transchar_nonprint as transchar_nonprint;
+pub(super) use crate::value::expression::text::retired::entry_vim_is_idc as vim_isIDc;
+pub(super) use crate::value::expression::text::retired::entry_vim_isprintc as vim_isprintc;
 #[inline]
 pub(super) unsafe fn add_win_cmd_modifiers(
     buf: *mut u8,
@@ -588,7 +414,8 @@ pub(super) unsafe extern "C" fn reovim_buffer_full_name(
     len: usize,
     force: bool,
 ) -> i32 {
-    unsafe { vim_FullName(fname.cast(), buf.cast(), len, force) }
+    // SAFETY: Caller passes valid NUL-terminated `fname` and writable `buf` of `len` bytes.
+    unsafe { entry_vim_full_name(fname, buf, len, force) }
 }
 
 // ============================================================================
@@ -923,90 +750,35 @@ pub unsafe extern "C-unwind" fn retired_ex_uniq(eap: *mut Exarg) {
     unsafe { reovim_ex_uniq(eap) }
 }
 
-/// # Safety
-/// Called on the editor thread with valid line numbers for the current buffer.
-pub unsafe extern "C-unwind" fn retired_do_move(line1: i32, line2: i32, dest: i32) -> i32 {
-    unsafe { reovim_do_move(line1, line2, dest) }
-}
-
-/// # Safety
-/// Called on the editor thread with valid line numbers for the current buffer.
-pub unsafe extern "C-unwind" fn retired_ex_copy(line1: i32, line2: i32, n: i32) {
-    unsafe { reovim_ex_copy(line1, line2, n) }
-}
-
-/// # Safety
-/// `eap` is a live Ex command argument.
-pub unsafe extern "C-unwind" fn retired_do_bang(
-    addr_count: i32,
-    eap: *mut Exarg,
-    forceit: bool,
-    do_in: bool,
-    do_out: bool,
-) {
-    unsafe { reovim_do_bang(addr_count, eap, forceit, do_in, do_out) }
-}
-
-/// # Safety
-/// `cmd` is null or a NUL-terminated command string.
-pub unsafe extern "C-unwind" fn retired_do_shell(cmd: *mut u8, flags: i32) {
-    unsafe { reovim_do_shell(cmd, flags) }
-}
-
-/// # Safety
-/// Pointers follow the C contract of `make_filter_cmd`.
-pub unsafe extern "C" fn retired_make_filter_cmd(
-    cmd: *mut u8,
-    itmp: *mut u8,
-    otmp: *mut u8,
-    do_in: bool,
-) -> *mut u8 {
-    unsafe { reovim_filter_command(cmd, itmp, otmp, do_in) }
-}
-
-/// # Safety
-/// `buf` has capacity `buflen`; `opt` and `fname` are NUL-terminated.
-pub unsafe extern "C" fn retired_append_redir(
-    buf: *mut u8,
-    buflen: usize,
-    opt: *const u8,
-    fname: *const u8,
-) {
-    unsafe { reovim_filter_append_redir(buf, buflen, opt, fname) }
-}
-
-/// # Safety
-/// Called on the editor thread with a valid line number.
-pub unsafe extern "C-unwind" fn retired_print_line_no_prefix(
-    lnum: i32,
-    use_number: bool,
-    list: bool,
-) {
-    unsafe { reovim_print_line_body(lnum, use_number, list) }
-}
-
-/// # Safety
-/// Called on the editor thread with a valid line number.
-pub unsafe extern "C-unwind" fn retired_print_line(
-    lnum: i32,
-    use_number: bool,
-    list: bool,
-    first: bool,
-) {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { reovim_print_line(lnum, use_number, list, first) }
-}
-
-/// # Safety
-/// `new_fname` is null or NUL-terminated.
-pub unsafe extern "C-unwind" fn retired_rename_buffer(new_fname: *mut u8) -> i32 {
-    unsafe { reovim_write_rename(new_fname) }
-}
+pub use crate::command::buffer_commands::reovim_cmd_check_filename as retired_check_fname;
+pub(crate) use crate::command::buffer_commands::{
+    reovim_cmd_autowrite as retired_autowrite, reovim_cmd_check_changed as retired_check_changed,
+};
+pub use crate::command::file_edit::reovim_do_ecmd as retired_do_ecmd;
+pub(crate) use crate::command::line_editing::reovim_do_move as retired_do_move;
+pub use crate::command::printing::reovim_tag_prepare_preview as retired_prepare_tagpreview;
+pub(crate) use crate::command::printing::{
+    reovim_ex_copy as retired_ex_copy, reovim_global_execute as retired_global_exe,
+    reovim_print_line as retired_print_line,
+    reovim_print_line_body as retired_print_line_no_prefix,
+    reovim_set_swapcommand as retired_set_swapcommand,
+};
+pub(crate) use crate::command::shell_controller::reovim_do_bang as retired_do_bang;
+pub(crate) use crate::command::substitution::{
+    reovim_sub_get as retired_sub_get_replacement, reovim_sub_set as retired_sub_set_replacement,
+    reovim_vimgrep_pattern as retired_skip_vimgrep_pat,
+};
+pub(crate) use crate::command::write_commands::reovim_write_getfile as retired_getfile;
+pub use crate::command::write_commands::reovim_write_secure as retired_check_secure;
+pub(crate) use crate::command::write_controller::{
+    reovim_check_overwrite as retired_check_overwrite, reovim_do_write as retired_do_write,
+};
 
 /// # Safety
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_file")]
 pub unsafe extern "C-unwind" fn retired_ex_file(eap: *mut Exarg) {
+    // SAFETY: `eap` is a live Ex command argument.
     unsafe { reovim_ex_file(eap) }
 }
 
@@ -1014,6 +786,7 @@ pub unsafe extern "C-unwind" fn retired_ex_file(eap: *mut Exarg) {
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_update")]
 pub unsafe extern "C-unwind" fn retired_ex_update(eap: *mut Exarg) {
+    // SAFETY: `eap` is a live Ex command argument.
     unsafe { reovim_ex_update(eap) }
 }
 
@@ -1021,31 +794,15 @@ pub unsafe extern "C-unwind" fn retired_ex_update(eap: *mut Exarg) {
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_write")]
 pub unsafe extern "C-unwind" fn retired_ex_write(eap: *mut Exarg) {
+    // SAFETY: `eap` is a live Ex command argument.
     unsafe { reovim_ex_write(eap) }
-}
-
-/// # Safety
-/// `eap` is a live Ex command argument.
-pub unsafe extern "C-unwind" fn retired_do_write(eap: *mut Exarg) -> i32 {
-    unsafe { reovim_do_write(eap) }
-}
-
-/// # Safety
-/// Arguments follow the C contract of `check_overwrite`.
-pub unsafe extern "C-unwind" fn retired_check_overwrite(
-    eap: *mut Exarg,
-    buf: *mut c_void,
-    fname: *mut u8,
-    ffname: *mut u8,
-    other: bool,
-) -> i32 {
-    unsafe { reovim_check_overwrite(eap, buf, fname, ffname, other) }
 }
 
 /// # Safety
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_wnext")]
 pub unsafe extern "C-unwind" fn retired_ex_wnext(eap: *mut Exarg) {
+    // SAFETY: `eap` is a live Ex command argument.
     unsafe { reovim_ex_wnext(eap) }
 }
 
@@ -1053,47 +810,15 @@ pub unsafe extern "C-unwind" fn retired_ex_wnext(eap: *mut Exarg) {
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "do_wqall")]
 pub unsafe extern "C-unwind" fn retired_do_wqall(eap: *mut Exarg) {
+    // SAFETY: `eap` is a live Ex command argument.
     unsafe { reovim_do_wqall(eap) }
-}
-
-/// # Safety
-/// Arguments follow the C contract of `getfile`.
-pub unsafe extern "C-unwind" fn retired_getfile(
-    fnum: i32,
-    ffname_arg: *mut u8,
-    sfname_arg: *mut u8,
-    setpm: bool,
-    lnum: i32,
-    forceit: bool,
-) -> i32 {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { reovim_write_getfile(fnum, ffname_arg, sfname_arg, setpm, lnum, forceit) }
-}
-
-/// # Safety
-/// `command` is null or NUL-terminated.
-pub unsafe extern "C" fn retired_set_swapcommand(command: *mut u8, newlnum: i32) -> bool {
-    unsafe { reovim_set_swapcommand(command, newlnum) }
-}
-
-/// # Safety
-/// Arguments follow the C contract of `do_ecmd`.
-pub unsafe extern "C-unwind" fn retired_do_ecmd(
-    fnum: i32,
-    ffname: *mut u8,
-    sfname: *mut u8,
-    eap: *mut Exarg,
-    newlnum: i32,
-    flags: i32,
-    oldwin: *mut c_void,
-) -> i32 {
-    unsafe { reovim_do_ecmd(fnum, ffname, sfname, eap, newlnum, flags, oldwin) }
 }
 
 /// # Safety
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_append")]
 pub unsafe extern "C-unwind" fn retired_ex_append(eap: *mut Exarg) {
+    // SAFETY: `eap` is a live Ex command argument.
     unsafe { reovim_ex_append(eap) }
 }
 
@@ -1101,6 +826,7 @@ pub unsafe extern "C-unwind" fn retired_ex_append(eap: *mut Exarg) {
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_change")]
 pub unsafe extern "C-unwind" fn retired_ex_change(eap: *mut Exarg) {
+    // SAFETY: `eap` is a live Ex command argument.
     unsafe { reovim_ex_change(eap) }
 }
 
@@ -1108,56 +834,23 @@ pub unsafe extern "C-unwind" fn retired_ex_change(eap: *mut Exarg) {
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_z")]
 pub unsafe extern "C-unwind" fn retired_ex_z(eap: *mut Exarg) {
+    // SAFETY: `eap` is a live Ex command argument.
     unsafe { reovim_ex_z(eap) }
-}
-
-/// # Safety
-/// Called on the editor thread.
-pub unsafe extern "C-unwind" fn retired_check_secure() -> bool {
-    unsafe { reovim_write_secure() }
-}
-
-/// # Safety
-/// `ret_sub` is a valid writable `SubReplacementString`.
-pub unsafe extern "C" fn retired_sub_get_replacement(ret_sub: *mut Replacement) {
-    unsafe { reovim_sub_get(ret_sub) }
-}
-
-/// # Safety
-/// `sub` follows the ownership contract of `sub_set_replacement`.
-pub unsafe extern "C" fn retired_sub_set_replacement(sub: Replacement) {
-    unsafe { reovim_sub_set(sub) }
-}
-
-/// # Safety
-/// Called on the editor thread.
-pub unsafe extern "C-unwind" fn retired_do_sub_msg(count_only: bool) -> bool {
-    unsafe { reovim_sub_message(count_only) }
 }
 
 /// # Safety
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_global")]
 pub unsafe extern "C-unwind" fn retired_ex_global(eap: *mut Exarg) {
+    // SAFETY: `eap` is a live Ex command argument.
     unsafe { reovim_ex_global(eap) }
-}
-
-/// # Safety
-/// `cmd` is a NUL-terminated command string.
-pub unsafe extern "C-unwind" fn retired_global_exe(cmd: *mut u8) {
-    unsafe { reovim_global_execute(cmd) }
-}
-
-/// # Safety
-/// Called on the editor thread.
-pub unsafe extern "C-unwind" fn retired_prepare_tagpreview(undo_sync: bool) -> bool {
-    unsafe { reovim_tag_prepare_preview(undo_sync) }
 }
 
 /// # Safety
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_substitute")]
 pub unsafe extern "C-unwind" fn retired_ex_substitute(eap: *mut Exarg) {
+    // SAFETY: `eap` is a live Ex command argument.
     unsafe { reovim_ex_substitute_entry(eap) }
 }
 
@@ -1169,23 +862,15 @@ pub unsafe extern "C-unwind" fn retired_ex_substitute_preview(
     cmdpreview_ns: i32,
     cmdpreview_bufnr: i32,
 ) -> i32 {
+    // SAFETY: `eap` is a live Ex command argument.
     unsafe { reovim_ex_substitute_preview_entry(eap, cmdpreview_ns, cmdpreview_bufnr) }
-}
-
-/// # Safety
-/// Arguments follow the C contract of `skip_vimgrep_pat`.
-pub unsafe extern "C" fn retired_skip_vimgrep_pat(
-    p: *mut u8,
-    s_out: *mut *mut u8,
-    flags: *mut i32,
-) -> *mut u8 {
-    unsafe { reovim_vimgrep_pattern(p, s_out, flags) }
 }
 
 /// # Safety
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_oldfiles")]
 pub unsafe extern "C-unwind" fn retired_ex_oldfiles(eap: *mut Exarg) {
+    // SAFETY: `eap` is a live Ex command argument.
     unsafe { reovim_ex_oldfiles(eap) }
 }
 
@@ -1254,60 +939,6 @@ pub unsafe extern "C-unwind" fn retired_ex_perlfile(eap: *mut Exarg) {
 #[unsafe(export_name = "ex_perldo")]
 pub unsafe extern "C-unwind" fn retired_ex_perldo(eap: *mut Exarg) {
     unsafe { reovim_script_host_range(s(c"perl"), eap) }
-}
-
-/// # Safety
-/// `buf` is a live Neovim buffer.
-pub unsafe extern "C-unwind" fn retired_autowrite(buf: *mut c_void, forceit: bool) -> i32 {
-    unsafe { reovim_cmd_autowrite(buf, forceit) }
-}
-
-/// # Safety
-/// Called on the editor thread.
-pub unsafe extern "C-unwind" fn retired_autowrite_all() {
-    unsafe { reovim_cmd_autowrite_all() }
-}
-
-/// # Safety
-/// `buf` is a live Neovim buffer.
-pub unsafe extern "C-unwind" fn retired_check_changed(buf: *mut c_void, flags: i32) -> bool {
-    unsafe { reovim_cmd_check_changed(buf, flags) }
-}
-
-/// # Safety
-/// `buf` is a live Neovim buffer.
-pub unsafe extern "C-unwind" fn retired_dialog_changed(buf: *mut c_void, checkall: bool) {
-    unsafe { reovim_cmd_dialog_changed(buf, checkall) }
-}
-
-/// # Safety
-/// `buf` is a live Neovim terminal buffer.
-pub unsafe extern "C-unwind" fn retired_dialog_close_terminal(buf: *mut c_void) -> bool {
-    unsafe { reovim_cmd_close_terminal(buf) }
-}
-
-/// # Safety
-/// `buf` is a live Neovim buffer.
-pub unsafe extern "C-unwind" fn retired_can_abandon(buf: *mut c_void, forceit: bool) -> bool {
-    unsafe { reovim_cmd_can_abandon(buf, forceit) }
-}
-
-/// # Safety
-/// Called on the editor thread.
-pub unsafe extern "C-unwind" fn retired_check_changed_any(hidden: bool, unload: bool) -> bool {
-    unsafe { reovim_cmd_changed_any(hidden, unload) }
-}
-
-/// # Safety
-/// Called on the editor thread.
-pub unsafe extern "C-unwind" fn retired_check_fname() -> i32 {
-    unsafe { reovim_cmd_check_filename() }
-}
-
-/// # Safety
-/// `buf` is a live Neovim buffer.
-pub unsafe extern "C-unwind" fn retired_buf_write_all(buf: *mut c_void, forceit: bool) -> i32 {
-    unsafe { reovim_cmd_write_all(buf, forceit) }
 }
 
 /// # Safety

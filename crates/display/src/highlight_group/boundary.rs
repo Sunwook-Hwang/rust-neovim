@@ -119,10 +119,4 @@ pub unsafe extern "C" fn reovim_group_syn_name2id(name: *const u8) -> i32 {
     }
 }
 
-pub unsafe fn syn_name2id(name: *const u8) -> i32 {
-    unsafe { reovim_group_syn_name2id(name) }
-}
-
-pub unsafe fn syn_id2attr(id: i32) -> i32 {
-    unsafe { reovim_group_syn_id2attr(id) }
-}
+pub use self::{reovim_group_syn_id2attr as syn_id2attr, reovim_group_syn_name2id as syn_name2id};

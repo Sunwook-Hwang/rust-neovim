@@ -6,8 +6,9 @@ use crate::{
     garray::string_len,
     text::{reovim_text_skiptowhite, reovim_text_strlcat, reovim_text_strlcpy},
 };
-use core::ptr;
+use core::{ptr, slice};
 #[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Flags {
     pub do_all: bool,
     pub do_ask: bool,
@@ -18,70 +19,181 @@ pub struct Flags {
     pub do_number: bool,
     pub do_ic: i32,
 }
-unsafe fn format_percent_s(out: *mut u8, size: usize, fmt: *const u8, value: *const u8) {
-    unsafe {
-        if size == 0 {
+
+/// Format `fmt` into `out`, replacing the first `%s` with `value` and `%%` with `%`,
+/// always NUL-terminating when `out` is non-empty. Returns the number of bytes written
+/// excluding the trailing NUL.
+pub(crate) fn format_percent_s_slice(out: &mut [u8], fmt: &[u8], value: &[u8]) -> usize {
+    if out.is_empty() {
+        return 0;
+    }
+    let max = out.len() - 1;
+    let mut written = 0usize;
+    let mut i = 0usize;
+    let mut replaced = false;
+    while i < fmt.len() && written < max {
+        if fmt[i] == b'%' && i + 1 < fmt.len() && fmt[i + 1] == b'%' {
+            out[written] = b'%';
+            written += 1;
+            i += 2;
+        } else if !replaced && fmt[i] == b'%' && i + 1 < fmt.len() && fmt[i + 1] == b's' {
+            let take = value.len().min(max - written);
+            out[written..written + take].copy_from_slice(&value[..take]);
+            written += take;
+            replaced = true;
+            i += 2;
+        } else {
+            out[written] = fmt[i];
+            written += 1;
+            i += 1;
+        }
+    }
+    out[written] = 0;
+    written
+}
+
+/// Format `" <opt> <name>\0"` into `out`, truncating to `out.len() - 1` bytes plus NUL.
+/// Returns the number of bytes written excluding the trailing NUL.
+pub(crate) fn format_redir_pair_slice(out: &mut [u8], opt: &[u8], name: &[u8]) -> usize {
+    if out.is_empty() {
+        return 0;
+    }
+    let max = out.len() - 1;
+    let mut written = 0usize;
+    let push_bytes = |src: &[u8], dst: &mut [u8], w: &mut usize| {
+        let take = src.len().min(max - *w);
+        dst[*w..*w + take].copy_from_slice(&src[..take]);
+        *w += take;
+    };
+    push_bytes(b" ", out, &mut written);
+    push_bytes(opt, out, &mut written);
+    push_bytes(b" ", out, &mut written);
+    push_bytes(name, out, &mut written);
+    out[written] = 0;
+    written
+}
+
+/// Return `true` if `opt` contains an unescaped `%s` placeholder (skipping `%%`).
+pub(crate) fn has_percent_s(opt: &[u8]) -> bool {
+    let mut i = 0usize;
+    while i < opt.len() {
+        if opt[i] != b'%' {
+            i += 1;
+            continue;
+        }
+        if i + 1 < opt.len() {
+            if opt[i + 1] == b's' {
+                return true;
+            }
+            if opt[i + 1] == b'%' {
+                i += 2;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Append a shell redirection (`opt` + `name`) onto the NUL-terminated string already in `buf`.
+pub(crate) fn append_redir_slice(buf: &mut [u8], opt: &[u8], name: &[u8]) {
+    let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+    if end >= buf.len() {
+        return;
+    }
+    if has_percent_s(opt) {
+        if end + 1 >= buf.len() {
+            buf[end] = 0;
             return;
         }
-        let max = size - 1;
-        let mut written = 0usize;
-        let mut p = fmt;
-        let mut replaced = false;
-        while *p != 0 && written < max {
-            if *p == b'%' && *p.add(1) == b'%' {
-                *out.add(written) = b'%';
-                written += 1;
-                p = p.add(2);
-            } else if !replaced && *p == b'%' && *p.add(1) == b's' {
-                let mut v = value;
-                while *v != 0 && written < max {
-                    *out.add(written) = *v;
-                    written += 1;
-                    v = v.add(1);
-                }
-                replaced = true;
-                p = p.add(2);
-            } else {
-                *out.add(written) = *p;
-                written += 1;
-                p = p.add(1);
-            }
-        }
-        *out.add(written) = 0;
+        buf[end] = b' ';
+        format_percent_s_slice(&mut buf[end + 1..], opt, name);
+    } else {
+        format_redir_pair_slice(&mut buf[end..], opt, name);
     }
 }
-unsafe fn format_redir_pair(out: *mut u8, size: usize, opt: *const u8, name: *const u8) {
-    unsafe {
-        if size == 0 {
-            return;
-        }
-        let max = size - 1;
-        let mut written = 0usize;
-        let push_byte = |b: u8, w: &mut usize| {
-            if *w < max {
-                *out.add(*w) = b;
-                *w += 1;
-            }
-        };
-        let push_cstr = |mut s: *const u8, w: &mut usize| {
-            while *s != 0 && *w < max {
-                *out.add(*w) = *s;
-                *w += 1;
-                s = s.add(1);
-            }
-        };
-        push_byte(b' ', &mut written);
-        push_cstr(opt, &mut written);
-        push_byte(b' ', &mut written);
-        push_cstr(name, &mut written);
-        *out.add(written) = 0;
+
+/// Parse `:substitute` flags from `cmd`, updating `flags` and returning
+/// `(consumed_bytes, optional_pattern_override)`.
+pub(crate) fn parse_sub_flags(
+    cmd: &[u8],
+    flags: &mut Flags,
+    global_default: bool,
+    r_pattern_id: i32,
+) -> (usize, Option<i32>) {
+    let mut i = 0usize;
+    let mut pattern_override = None;
+    if cmd.first() == Some(&b'&') {
+        i = 1;
+    } else {
+        flags.do_all = global_default;
+        flags.do_ask = false;
+        flags.do_error = true;
+        flags.do_print = false;
+        flags.do_list = false;
+        flags.do_count = false;
+        flags.do_number = false;
+        flags.do_ic = 0;
     }
+    while i < cmd.len() {
+        match cmd[i] {
+            b'g' => flags.do_all = !flags.do_all,
+            b'c' => flags.do_ask = !flags.do_ask,
+            b'n' => flags.do_count = true,
+            b'e' => flags.do_error = !flags.do_error,
+            b'r' => pattern_override = Some(r_pattern_id),
+            b'p' => flags.do_print = true,
+            b'#' => {
+                flags.do_print = true;
+                flags.do_number = true;
+            }
+            b'l' => {
+                flags.do_print = true;
+                flags.do_list = true;
+            }
+            b'i' => flags.do_ic = 1,
+            b'I' => flags.do_ic = 2,
+            _ => break,
+        }
+        i += 1;
+    }
+    if flags.do_count {
+        flags.do_ask = false;
+    }
+    (i, pattern_override)
 }
+
+/// Parse trailing `:vimgrep` flags (`g`, `j`, `f`) and return `(consumed_bytes, flag_mask)`.
+pub(crate) fn parse_vimgrep_flags(
+    tail: &[u8],
+    g_flag: i32,
+    j_flag: i32,
+    f_flag: i32,
+) -> (usize, i32) {
+    let mut i = 0usize;
+    let mut mask = 0i32;
+    while i < tail.len() {
+        match tail[i] {
+            b'g' => mask |= g_flag,
+            b'j' => mask |= j_flag,
+            b'f' => mask |= f_flag,
+            _ => break,
+        }
+        i += 1;
+    }
+    (i, mask)
+}
+
 unsafe fn id(i: usize) -> i32 {
+    // SAFETY: Caller passes a valid index into the static substitution ID table.
     unsafe { *native::ids().add(i) }
 }
 unsafe fn prefix(p: *const u8, b: &[u8]) -> bool {
-    unsafe { b.iter().enumerate().all(|(i, v)| *p.add(i) == *v) }
+    // SAFETY: `p` is a NUL-terminated C string; we check length before comparing bytes.
+    unsafe {
+        let len = string_len(p);
+        slice::from_raw_parts(p, len).starts_with(b)
+    }
 }
 /// # Safety
 /// Replacement points to readable storage; the returned value retains Native borrowed ownership.
@@ -99,18 +211,6 @@ pub(crate) unsafe extern "C" fn reovim_sub_set(sub: Replacement) {
             reovim_xfree((*native::replacement()).additional_data);
         }
         *native::replacement() = sub;
-    }
-}
-/// # Safety
-/// Current replacement allocations belong to the Native allocator.
-#[allow(dead_code)]
-pub(crate) unsafe extern "C" fn reovim_sub_free() {
-    unsafe {
-        reovim_sub_set(Replacement {
-            sub: ptr::null_mut(),
-            timestamp: 0,
-            additional_data: ptr::null_mut(),
-        });
     }
 }
 /// # Safety
@@ -143,49 +243,20 @@ pub(crate) unsafe extern "C" fn reovim_sub_grow(
 /// # Safety
 /// Flags and pattern selector are writable and command is terminated.
 pub(crate) unsafe extern "C" fn reovim_sub_flags(
-    mut cmd: *mut u8,
+    cmd: *mut u8,
     f: *mut Flags,
     pattern: *mut i32,
 ) -> *mut u8 {
+    // SAFETY: `cmd` is NUL-terminated, `f` and `pattern` are valid writable pointers.
     unsafe {
-        if *cmd == b'&' {
-            cmd = cmd.add(1);
-        } else {
-            (*f).do_all = *native::global_default() != 0;
-            (*f).do_ask = false;
-            (*f).do_error = true;
-            (*f).do_print = false;
-            (*f).do_list = false;
-            (*f).do_count = false;
-            (*f).do_number = false;
-            (*f).do_ic = 0;
+        let len = string_len(cmd);
+        let cmd_bytes = slice::from_raw_parts(cmd, len);
+        let (consumed, pat) =
+            parse_sub_flags(cmd_bytes, &mut *f, *native::global_default() != 0, id(0));
+        if let Some(p) = pat {
+            *pattern = p;
         }
-        while *cmd != 0 {
-            match *cmd {
-                b'g' => (*f).do_all = !(*f).do_all,
-                b'c' => (*f).do_ask = !(*f).do_ask,
-                b'n' => (*f).do_count = true,
-                b'e' => (*f).do_error = !(*f).do_error,
-                b'r' => *pattern = id(0),
-                b'p' => (*f).do_print = true,
-                b'#' => {
-                    (*f).do_print = true;
-                    (*f).do_number = true;
-                }
-                b'l' => {
-                    (*f).do_print = true;
-                    (*f).do_list = true;
-                }
-                b'i' => (*f).do_ic = 1,
-                b'I' => (*f).do_ic = 2,
-                _ => break,
-            }
-            cmd = cmd.add(1);
-        }
-        if (*f).do_count {
-            (*f).do_ask = false;
-        }
-        cmd
+        cmd.add(consumed)
     }
 }
 /// # Safety
@@ -259,16 +330,12 @@ pub(crate) unsafe extern "C" fn reovim_vimgrep_pattern(
                 *p = 0;
             }
             p = p.add(1);
-            while matches!(*p, b'g' | b'j' | b'f') {
-                if !flags.is_null() {
-                    *flags |= id(match *p {
-                        b'g' => 1,
-                        b'j' => 2,
-                        _ => 3,
-                    });
-                }
-                p = p.add(1);
+            let tail = slice::from_raw_parts(p, string_len(p));
+            let (consumed, mask) = parse_vimgrep_flags(tail, id(1), id(2), id(3));
+            if !flags.is_null() {
+                *flags |= mask;
             }
+            p = p.add(consumed);
         }
         p
     }
@@ -301,45 +368,16 @@ pub(crate) unsafe extern "C" fn reovim_filter_append_redir(
     opt: *const u8,
     name: *const u8,
 ) {
+    // SAFETY: `buf` has `len` writable bytes; `opt` and `name` are NUL-terminated C strings.
     unsafe {
-        let end = string_len(buf);
-        let mut p = opt;
-        let mut found = false;
-        while *p != 0 {
-            if *p != b'%' {
-                p = p.add(1);
-                continue;
-            }
-            if *p.add(1) == b's' {
-                found = true;
-                break;
-            } else if *p.add(1) == b'%' {
-                p = p.add(1);
-            }
-            p = p.add(1);
-        }
-        if found {
-            *buf.add(end) = b' ';
-            format_percent_s(buf.add(end + 1), len.wrapping_sub(end + 1), opt, name);
-        } else {
-            format_redir_pair(buf.add(end), len.wrapping_sub(end), opt, name);
-        }
+        let out = slice::from_raw_parts_mut(buf, len);
+        let opt_bytes = slice::from_raw_parts(opt, string_len(opt));
+        let name_bytes = slice::from_raw_parts(name, string_len(name));
+        append_redir_slice(out, opt_bytes, name_bytes);
     }
 }
 
-pub(crate) unsafe fn append_redir(buf: *mut u8, len: usize, opt: *const u8, name: *const u8) {
-    unsafe {
-        reovim_filter_append_redir(buf, len, opt, name);
-    }
-}
-/// # Safety
-/// Previous command allocation is released without changing Native's borrowed global pointer.
-#[allow(dead_code)]
-pub(crate) unsafe extern "C" fn reovim_filter_free_previous() {
-    unsafe {
-        reovim_xfree((*native::previous()).cast());
-    }
-}
+pub(crate) use reovim_filter_append_redir as append_redir;
 /// # Safety
 /// Previous command global and error service retain Native contracts.
 pub(crate) unsafe extern "C-unwind" fn reovim_filter_has_previous() -> i32 {
@@ -411,15 +449,15 @@ pub(crate) unsafe extern "C" fn reovim_filter_command(
             }
         } else if cfg!(unix) {
             if !input.is_null() || !output.is_null() {
-                format_percent_s(
-                    buf,
-                    len,
-                    if fish {
-                        c"begin; %s; end".as_ptr().cast()
-                    } else {
-                        c"(%s)".as_ptr().cast()
-                    },
-                    cmd,
+                let fmt = if fish {
+                    b"begin; %s; end".as_slice()
+                } else {
+                    b"(%s)".as_slice()
+                };
+                format_percent_s_slice(
+                    slice::from_raw_parts_mut(buf, len),
+                    fmt,
+                    slice::from_raw_parts(cmd, string_len(cmd)),
                 );
             } else {
                 reovim_text_strlcpy(buf, cmd, len);
@@ -452,5 +490,105 @@ pub(crate) unsafe extern "C" fn reovim_filter_command(
             reovim_filter_append_redir(buf, len, *native::shell_redir(), output);
         }
         buf
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cstr_prefix(buf: &[u8]) -> &[u8] {
+        let len = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+        &buf[..len]
+    }
+
+    #[test]
+    fn format_percent_s_replaces_first_and_escapes_percent() {
+        let mut buf = [0u8; 32];
+        let n = format_percent_s_slice(&mut buf, b"2>&1 | tee %% %s %s", b"out.txt");
+        assert_eq!(cstr_prefix(&buf), b"2>&1 | tee % out.txt %s");
+        assert_eq!(n, b"2>&1 | tee % out.txt %s".len());
+    }
+
+    #[test]
+    fn format_percent_s_truncates_and_nul_terminates() {
+        let mut buf = [0xAAu8; 8];
+        let n = format_percent_s_slice(&mut buf, b"(%s)", b"abcdefghi");
+        assert_eq!(n, 7);
+        assert_eq!(&buf, b"(abcdef\0");
+
+        let mut empty: [u8; 0] = [];
+        assert_eq!(format_percent_s_slice(&mut empty, b"%s", b"x"), 0);
+    }
+
+    #[test]
+    fn format_redir_pair_writes_spaced_pair_and_truncates() {
+        let mut buf = [0u8; 20];
+        let n = format_redir_pair_slice(&mut buf, b">", b"/tmp/out");
+        assert_eq!(cstr_prefix(&buf), b" > /tmp/out");
+        assert_eq!(n, 11);
+
+        let mut small = [0xFFu8; 6];
+        let n = format_redir_pair_slice(&mut small, b">>", b"/tmp/file");
+        assert_eq!(n, 5);
+        assert_eq!(&small, b" >> /\0");
+    }
+
+    #[test]
+    fn has_percent_s_handles_escaped_percent_and_trailing_percent() {
+        assert!(has_percent_s(b"> %s 2>&1"));
+        assert!(!has_percent_s(b"> %%s 2>&1"));
+        assert!(has_percent_s(b"%%%s"));
+        assert!(!has_percent_s(b">"));
+        assert!(!has_percent_s(b"trailing%"));
+    }
+
+    #[test]
+    fn append_redir_uses_percent_s_or_pair_mode() {
+        let mut buf = [0u8; 40];
+        buf[..4].copy_from_slice(b"sort");
+        append_redir_slice(&mut buf, b"> %s 2>&1", b"out.log");
+        assert_eq!(cstr_prefix(&buf), b"sort > out.log 2>&1");
+
+        let mut buf2 = [0u8; 40];
+        buf2[..4].copy_from_slice(b"sort");
+        append_redir_slice(&mut buf2, b">", b"out.log");
+        assert_eq!(cstr_prefix(&buf2), b"sort > out.log");
+    }
+
+    #[test]
+    fn parse_sub_flags_resets_toggles_and_clears_ask_on_count() {
+        let mut f = Flags::default();
+        let (n, pat) = parse_sub_flags(b"gcer#liI tail", &mut f, false, 7);
+        assert_eq!(n, 8);
+        assert_eq!(pat, Some(7));
+        assert!(f.do_all);
+        assert!(f.do_ask);
+        assert!(!f.do_error);
+        assert!(f.do_print);
+        assert!(f.do_number);
+        assert!(f.do_list);
+        assert_eq!(f.do_ic, 2);
+
+        // Leading '&' preserves prior flags; 'n' forces do_ask = false.
+        let (n2, pat2) = parse_sub_flags(b"&n", &mut f, false, 7);
+        assert_eq!(n2, 2);
+        assert_eq!(pat2, None);
+        assert!(f.do_all);
+        assert!(f.do_count);
+        assert!(!f.do_ask);
+
+        // global_default = true toggled off by 'g'.
+        let (n3, _) = parse_sub_flags(b"g", &mut f, true, 7);
+        assert_eq!(n3, 1);
+        assert!(!f.do_all);
+        assert!(f.do_error);
+    }
+
+    #[test]
+    fn parse_vimgrep_flags_accumulates_bits_until_other_byte() {
+        assert_eq!(parse_vimgrep_flags(b"gjf rest", 1, 2, 4), (3, 7));
+        assert_eq!(parse_vimgrep_flags(b"jj", 1, 2, 4), (2, 2));
+        assert_eq!(parse_vimgrep_flags(b" foo", 1, 2, 4), (0, 0));
     }
 }

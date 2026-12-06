@@ -533,7 +533,7 @@ pub unsafe extern "C-unwind" fn reovim_parse_cmdline(
                 while !matches!(*p, 0 | b'|' | b'\n') {
                     let before = p;
                     *native::message_skip() += 1;
-                    super::ex_docmd_retired::skip_expr(&mut p, ptr::null_mut());
+                    super::ex_docmd_retired::skip_expr((&raw mut p).cast(), ptr::null_mut());
                     *native::message_skip() -= 1;
                     if p == before {
                         p = p.add(1);
@@ -691,7 +691,7 @@ pub unsafe extern "C-unwind" fn reovim_get_address(
                                 )
                                 .read(reovim_state::typed_refs::buf::NUMBER)
                         {
-                            super::ex_docmd_retired::mark_move_to(mark, 0);
+                            super::ex_docmd_retired::mark_move_to(mark.cast(), 0);
                             line = (*cursor()).line;
                         } else {
                             if !native::mark_check(mark, error) {

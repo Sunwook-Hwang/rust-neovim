@@ -7,7 +7,7 @@ use crate::{
 use core::ffi::c_void;
 
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Hunk {
     old_line: i32,
     old_count: i32,
@@ -17,24 +17,62 @@ pub(super) struct Hunk {
 
 pub(super) use crate::ffi::libc_ext::fclose;
 
-// The cursor points into the NUL-terminated line returned by vim_fgets.
-struct Header(*mut u8);
+// Pure Safe slice cursor over a diff header line.
+struct Header<'a>(&'a [u8]);
 
-impl Header {
-    fn take(&mut self, byte: u8) -> bool {
-        unsafe {
-            if *self.0 != byte {
-                return false;
-            }
-            self.0 = self.0.add(1);
-            true
-        }
+impl<'a> Header<'a> {
+    fn new(line: &'a [u8]) -> Self {
+        let len = line.iter().position(|&b| b == 0).unwrap_or(line.len());
+        Self(&line[..len])
     }
 
+    fn peek(&self) -> Option<u8> {
+        self.0.first().copied()
+    }
+
+    fn take(&mut self, byte: u8) -> bool {
+        if self.peek() != Some(byte) {
+            return false;
+        }
+        self.0 = &self.0[1..];
+        true
+    }
+
+    /// Parses a base-10 integer matching `getdigits_int(pp, true, 0)`:
+    /// consumes optional leading `-` and all following ASCII digits, returning `0` on overflow.
     fn number(&mut self) -> i32 {
-        // SAFETY: link-time L4 eval text upcall; caller satisfies editor invariants.
-        unsafe {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_t_getdigits_int(&raw mut self.0, true, 0)
+        let negative = self.take(b'-');
+        let mut acc: u64 = 0;
+        let mut overflow = false;
+        let mut any = false;
+        let limit = if negative {
+            (i32::MAX as u64) + 1
+        } else {
+            i32::MAX as u64
+        };
+        while let Some(b) = self.peek() {
+            if !b.is_ascii_digit() {
+                break;
+            }
+            self.0 = &self.0[1..];
+            any = true;
+            let digit = u64::from(b - b'0');
+            match acc.checked_mul(10).and_then(|v| v.checked_add(digit)) {
+                Some(next) if next <= limit => acc = next,
+                _ => overflow = true,
+            }
+        }
+        if !any || overflow {
+            return 0;
+        }
+        if negative {
+            if acc == (i32::MAX as u64) + 1 {
+                i32::MIN
+            } else {
+                -(acc as i32)
+            }
+        } else {
+            acc as i32
         }
     }
 
@@ -47,10 +85,11 @@ impl Header {
     }
 }
 
-fn parse_diff_ed(mut p: Header) -> Option<Hunk> {
+fn parse_diff_ed(line: &[u8]) -> Option<Hunk> {
+    let mut p = Header::new(line);
     let old_line = p.number();
     let old_end = p.suffix(old_line);
-    let op = unsafe { *p.0 };
+    let op = p.peek()?;
     if !matches!(op, b'a' | b'c' | b'd') {
         return None;
     }
@@ -76,7 +115,8 @@ fn parse_diff_ed(mut p: Header) -> Option<Hunk> {
     })
 }
 
-fn parse_diff_unified(mut p: Header) -> Option<Hunk> {
+fn parse_diff_unified(line: &[u8]) -> Option<Hunk> {
+    let mut p = Header::new(line);
     if !b"@@ -".iter().all(|&b| p.take(b)) {
         return None;
     }
@@ -124,10 +164,8 @@ unsafe fn reovim_extract_hunk(file: *mut c_void, style: &mut Style) -> Option<Hu
             }
         }
         let parsed = match *style {
-            Style::Ed if line[0].is_ascii_digit() => parse_diff_ed(Header(line.as_mut_ptr())),
-            Style::Unified if line.starts_with(b"@@ ") => {
-                parse_diff_unified(Header(line.as_mut_ptr()))
-            }
+            Style::Ed if line[0].is_ascii_digit() => parse_diff_ed(&line),
+            Style::Unified if line.starts_with(b"@@ ") => parse_diff_unified(&line),
             _ => None,
         };
         if parsed.is_some() {
@@ -361,5 +399,107 @@ pub(super) unsafe extern "C" fn reovim_diff_read(
             fclose(file);
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_diff_ed_handles_add_change_delete_and_ranges() {
+        assert_eq!(
+            parse_diff_ed(b"5a6,8\n\0"),
+            Some(Hunk {
+                old_line: 6,
+                old_count: 0,
+                new_line: 6,
+                new_count: 3,
+            })
+        );
+        assert_eq!(
+            parse_diff_ed(b"2,4c3,6\0"),
+            Some(Hunk {
+                old_line: 2,
+                old_count: 3,
+                new_line: 3,
+                new_count: 4,
+            })
+        );
+        assert_eq!(
+            parse_diff_ed(b"10,12d9\0"),
+            Some(Hunk {
+                old_line: 10,
+                old_count: 3,
+                new_line: 10,
+                new_count: 0,
+            })
+        );
+    }
+
+    #[test]
+    fn parse_diff_ed_rejects_invalid_op_and_reversed_ranges() {
+        assert_eq!(parse_diff_ed(b"5x6\0"), None);
+        assert_eq!(parse_diff_ed(b"8,5c1,2\0"), None);
+        assert_eq!(parse_diff_ed(b"1,2c9,4\0"), None);
+        assert_eq!(parse_diff_ed(b""), None);
+    }
+
+    #[test]
+    fn parse_diff_unified_handles_standard_and_omitted_counts() {
+        assert_eq!(
+            parse_diff_unified(b"@@ -10,3 +12,5 @@ fn foo()\0"),
+            Some(Hunk {
+                old_line: 10,
+                old_count: 3,
+                new_line: 12,
+                new_count: 5,
+            })
+        );
+        assert_eq!(
+            parse_diff_unified(b"@@ -4 +7 @@\0"),
+            Some(Hunk {
+                old_line: 4,
+                old_count: 1,
+                new_line: 7,
+                new_count: 1,
+            })
+        );
+    }
+
+    #[test]
+    fn parse_diff_unified_adjusts_zero_count_and_zero_new_line() {
+        assert_eq!(
+            parse_diff_unified(b"@@ -0,0 +1,2 @@\0"),
+            Some(Hunk {
+                old_line: 1,
+                old_count: 0,
+                new_line: 1,
+                new_count: 2,
+            })
+        );
+        assert_eq!(
+            parse_diff_unified(b"@@ -3,2 +0,0 @@\0"),
+            Some(Hunk {
+                old_line: 3,
+                old_count: 2,
+                new_line: 1,
+                new_count: 0,
+            })
+        );
+    }
+
+    #[test]
+    fn parse_diff_unified_rejects_malformed_headers() {
+        assert_eq!(parse_diff_unified(b"--- a/file"), None);
+        assert_eq!(parse_diff_unified(b"@@ -1,2 -3,4 @@"), None);
+        assert_eq!(parse_diff_unified(b"@@ +1,2 +3,4 @@"), None);
+    }
+
+    #[test]
+    fn header_number_overflow_falls_back_to_zero_and_consumes_digits() {
+        let mut h = Header::new(b"999999999999999999,5");
+        assert_eq!(h.number(), 0);
+        assert_eq!(h.suffix(1), 5);
     }
 }

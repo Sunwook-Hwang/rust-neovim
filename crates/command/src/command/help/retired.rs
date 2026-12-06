@@ -22,68 +22,19 @@ use core::{
 // C functions and globals still needed by `reovim_help_host` or direct retired helpers.
 use crate::completion::retired::ExpandInit;
 use crate::completion::retired::ExpandOne;
-pub(crate) use crate::paths::retired::entry_add_pathsep as add_pathsep;
-use crate::paths::retired::entry_free_wild as dn_FreeWild;
-pub(crate) use crate::paths::retired::entry_gen_expand_wildcards as gen_expand_wildcards;
-use crate::paths::retired::entry_path_full_compare as dn_path_full_compare;
-use crate::upcalls::nlua_exec as dn_nlua_exec;
-// passb-adapter:FreeWild
-#[inline]
-pub(crate) unsafe fn FreeWild(count: i32, files: *mut *mut u8) {
-    unsafe { dn_FreeWild(count as _, files as _) }
-}
-
-// passb-adapter:path_full_compare
-#[inline]
-pub(super) unsafe fn path_full_compare(
-    a: *const u8,
-    b: *const u8,
-    checkname: bool,
-    expandenv: bool,
-) -> i32 {
-    unsafe { dn_path_full_compare(a as _, b as _, checkname as _, expandenv as _) as _ }
-}
-// passb-adapter:nlua_exec
-#[inline]
-unsafe fn nlua_exec(
-    script: ApiString,
-    name: *const u8,
-    args: ApiArray,
-    mode: i32,
-    arena: *mut c_void,
-    err: *mut ApiError,
-) -> ApiObject {
-    unsafe {
-        dn_nlua_exec(
-            script as _,
-            name as _,
-            args as _,
-            mode as _,
-            arena as _,
-            err as _,
-        ) as _
-    }
-}
 pub(crate) use crate::fileio::stdio::vim_fgets;
 pub(crate) use crate::filesystem::descriptors::reovim_os_fopen as os_fopen;
+pub(crate) use crate::paths::retired::entry_add_pathsep as add_pathsep;
+pub(crate) use crate::paths::retired::entry_free_wild as FreeWild;
+pub(crate) use crate::paths::retired::entry_gen_expand_wildcards as gen_expand_wildcards;
+pub(super) use crate::paths::retired::entry_path_full_compare as path_full_compare;
+use crate::upcalls::nlua_exec;
 pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck as line_breakcheck;
 
 pub(crate) use crate::ffi::libc_ext::fclose;
 pub(crate) use crate::ffi::libc_ext::strcmp;
 
 pub(crate) use crate::ffi::libc_ext::strcasecmp;
-
-#[inline]
-unsafe fn set_option_direct(option: i32, value: OptVal, flags: i32, sid: i32) {
-    const _: () = assert!(
-        size_of::<OptVal>() == size_of::<crate::options::OptionValue>()
-            && align_of::<OptVal>() == align_of::<crate::options::OptionValue>()
-    );
-    // SAFETY: `OptVal` and `OptionValue` share the C `OptVal` layout (`{ i32, ApiString }`).
-    let value: crate::options::OptionValue = unsafe { core::mem::transmute(value) };
-    unsafe { crate::options::option_retired::c_set_option_direct(option, value, flags, sid) }
-}
-
 pub(super) use crate::upcalls_features::reovim_upcall_feat_tag_do_tag as do_tag;
 pub(super) use crate::upcalls_features::reovim_upcall_feat_tag_find_tags as find_tags;
 pub(crate) use crate::value::window::retired::win_split;
@@ -121,13 +72,6 @@ const RET_NIL_BOOL: i32 = 1;
 /// keeps one `expand_T` on the stack.
 const XP_CONTEXT: usize = 8;
 const EXPAND_SIZE: usize = 392;
-
-/// `OptVal` holding a `String` (`CSTR_AS_OPTVAL`).
-#[repr(C)]
-struct OptVal {
-    kind: i32,
-    data: ApiString,
-}
 
 /// `expand_T` (392 bytes, pointer aligned).
 #[repr(C, align(8))]
@@ -206,16 +150,18 @@ pub(crate) unsafe extern "C-unwind" fn reovim_help_native_set_option(
     flags: i32,
     sid: i32,
 ) {
+    // SAFETY: `value` is a NUL-terminated string and we are on the editor thread.
     unsafe {
-        set_option_direct(
-            index,
-            OptVal {
-                kind: OPT_VAL_STRING,
-                data: borrowed(value),
+        let val = crate::options::OptionValue {
+            kind: OPT_VAL_STRING,
+            data: reovim_base::options_consts::OptionData {
+                string: reovim_base::options_consts::OptionString {
+                    data: value.cast_mut(),
+                    size: string_len(value),
+                },
             },
-            flags,
-            sid,
-        )
+        };
+        crate::options::option_retired::c_set_option_direct(index, val, flags, sid);
     }
 }
 
@@ -237,61 +183,19 @@ pub(super) unsafe fn help_expand_directory(
 
 // C entry points of the retired file.
 
-/// `void ex_help(exarg_T *eap)`
-///
-/// # Safety
-/// `eap` is a live Ex command argument.
-pub unsafe extern "C-unwind" fn ex_help(eap: *mut Exarg) {
-    unsafe { reovim_ex_help(eap) }
-}
-/// `void ex_helpclose(exarg_T *eap)`
-///
-/// # Safety
-/// `eap` is a live Ex command argument.
-#[allow(dead_code)]
-pub unsafe extern "C-unwind" fn ex_helpclose(eap: *mut Exarg) {
-    unsafe { reovim_ex_helpclose(eap) }
-}
-/// `int find_help_tags(const char *arg, int *num_matches, char ***matches, bool keep_lang)`
-///
-/// # Safety
-/// Arguments follow the C contract.
-pub unsafe extern "C-unwind" fn find_help_tags(
-    arg: *const u8,
-    num_matches: *mut i32,
-    matches: *mut *mut *mut u8,
-    keep_lang: bool,
-) -> i32 {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { reovim_help_find_tags(arg, num_matches, matches, keep_lang) }
-}
-/// `void cleanup_help_tags(int num_file, char **file)`
-///
-/// # Safety
-/// `file` holds `num_file` allocated strings.
-pub unsafe extern "C" fn cleanup_help_tags(num_file: i32, file: *mut *mut u8) {
-    unsafe { reovim_help_cleanup(num_file, file) }
-}
-/// `void prepare_help_buffer(void)`
-///
-/// # Safety
-/// Runs on the editor thread with a current buffer.
-pub unsafe extern "C-unwind" fn prepare_help_buffer() {
-    unsafe { reovim_help_prepare_buffer() }
-}
-/// `void get_local_additions(void)`
-///
-/// # Safety
-/// Runs on the editor thread.
-pub unsafe extern "C-unwind" fn get_local_additions() {
-    unsafe { reovim_help_local_additions() }
-}
+pub use super::{
+    reovim_ex_help as ex_help, reovim_ex_helpclose as ex_helpclose,
+    reovim_ex_helptags as ex_helptags, reovim_help_cleanup as cleanup_help_tags,
+    reovim_help_find_tags as find_help_tags, reovim_help_local_additions as get_local_additions,
+    reovim_help_prepare_buffer as prepare_help_buffer,
+};
+
 /// `void ex_exusage(exarg_T *eap)`
 ///
 /// # Safety
 /// Runs on the editor thread.
-#[allow(dead_code)]
 pub unsafe extern "C-unwind" fn ex_exusage(_eap: *mut Exarg) {
+    // SAFETY: Runs on the editor thread with a static NUL-terminated command string.
     unsafe {
         reovim_do_cmdline_cmd(s(c"help ex-cmd-index"));
     }
@@ -300,17 +204,9 @@ pub unsafe extern "C-unwind" fn ex_exusage(_eap: *mut Exarg) {
 ///
 /// # Safety
 /// Runs on the editor thread.
-#[allow(dead_code)]
 pub unsafe extern "C-unwind" fn ex_viusage(_eap: *mut Exarg) {
+    // SAFETY: Runs on the editor thread with a static NUL-terminated command string.
     unsafe {
         reovim_do_cmdline_cmd(s(c"help normal-index"));
     }
-}
-/// `void ex_helptags(exarg_T *eap)`
-///
-/// # Safety
-/// `eap` is a live Ex command argument.
-#[allow(dead_code)]
-pub unsafe extern "C-unwind" fn ex_helptags(eap: *mut Exarg) {
-    unsafe { reovim_ex_helptags(eap) }
 }

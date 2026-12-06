@@ -585,13 +585,7 @@ pub unsafe extern "C" fn reovim_fuzzy_match(
                 *score = i32::MIN;
                 break;
             }
-            if current > 0 && *score > i32::MAX - current {
-                *score = i32::MAX;
-            } else if current < 0 && *score < i32::MIN + 1 - current {
-                *score = i32::MIN + 1;
-            } else {
-                *score += current;
-            }
+            *score = accumulate_fuzzy_score(*score, current);
             matched += word_length as i32;
             if complete || matched >= maximum_matches {
                 break;
@@ -617,17 +611,43 @@ pub unsafe extern "C" fn reovim_fuzzy_match_str(text: *mut u8, pattern: *const u
         score
     }
 }
-fn string_order<const FUNCTIONS: bool>(a: &StringMatch, b: &StringMatch) -> core::cmp::Ordering {
-    if FUNCTIONS {
-        unsafe {
-            let a_special = *a.string == b'<';
-            let b_special = *b.string == b'<';
-            if a_special != b_special {
-                return a_special.cmp(&b_special);
-            }
-        }
+#[inline]
+fn accumulate_fuzzy_score(total: i32, current: i32) -> i32 {
+    if current > 0 && total > i32::MAX - current {
+        i32::MAX
+    } else if current < 0 && total < i32::MIN + 1 - current {
+        i32::MIN + 1
+    } else {
+        total + current
     }
-    b.score.cmp(&a.score).then_with(|| a.index.cmp(&b.index))
+}
+
+#[inline]
+fn compare_string_match_keys(
+    functions: bool,
+    a_special: bool,
+    a_score: i32,
+    a_index: i32,
+    b_special: bool,
+    b_score: i32,
+    b_index: i32,
+) -> core::cmp::Ordering {
+    if functions && a_special != b_special {
+        return a_special.cmp(&b_special);
+    }
+    b_score.cmp(&a_score).then_with(|| a_index.cmp(&b_index))
+}
+
+fn string_order<const FUNCTIONS: bool>(a: &StringMatch, b: &StringMatch) -> core::cmp::Ordering {
+    let (a_special, b_special) = if FUNCTIONS {
+        // SAFETY: `StringMatch::string` is a valid NUL-terminated string pointer.
+        unsafe { (*a.string == b'<', *b.string == b'<') }
+    } else {
+        (false, false)
+    };
+    compare_string_match_keys(
+        FUNCTIONS, a_special, a.score, a.index, b_special, b.score, b.index,
+    )
 }
 unsafe fn sort_strings<const FUNCTIONS: bool>(matches: *mut StringMatch, count: i32) {
     unsafe {
@@ -1339,6 +1359,37 @@ mod tests {
         assert_eq!(
             compare_fuzzy_items(80, 3, false, 80, 3, false),
             Ordering::Equal
+        );
+    }
+
+    #[test]
+    fn accumulate_fuzzy_score_saturates_within_neovim_bounds() {
+        assert_eq!(accumulate_fuzzy_score(10, 25), 35);
+        assert_eq!(accumulate_fuzzy_score(i32::MAX - 5, 10), i32::MAX);
+        assert_eq!(accumulate_fuzzy_score(i32::MIN + 5, -10), i32::MIN + 1);
+        assert_eq!(accumulate_fuzzy_score(0, -100), -100);
+    }
+
+    #[test]
+    fn compare_string_match_keys_sorts_special_functions_last() {
+        use core::cmp::Ordering;
+        assert_eq!(
+            compare_string_match_keys(true, false, 10, 1, true, 999, 0),
+            Ordering::Less
+        );
+        assert_eq!(
+            compare_string_match_keys(true, true, 999, 0, false, 10, 1),
+            Ordering::Greater
+        );
+        // Non-function mode ignores special `<...>` prefix.
+        assert_eq!(
+            compare_string_match_keys(false, true, 999, 0, false, 10, 1),
+            Ordering::Less
+        );
+        // Tie-breaker by ascending index.
+        assert_eq!(
+            compare_string_match_keys(false, false, 50, 2, false, 50, 7),
+            Ordering::Less
         );
     }
 }
