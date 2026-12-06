@@ -1,13 +1,76 @@
 //! Time/sequence/file undo navigation walks and rewires the borrowed undo tree.
 use super::{apply, retired, *};
+
+/// Clamps a relative undo target against `[0, upper_bound - 1]` and returns `(target, closest)`.
+#[inline]
+fn clamp_target_and_closest(step: i32, target: i32, upper_bound: i32) -> (i32, i32) {
+    if step < 0 {
+        (target.max(0), -1)
+    } else {
+        let clamped = if target >= upper_bound {
+            upper_bound.wrapping_sub(1)
+        } else {
+            target
+        };
+        (clamped, upper_bound)
+    }
+}
+
+/// Evaluates whether a header with `(value, header_seq)` is a strictly better candidate than
+/// `(closest, closest_seq)` for navigating toward `target` in the direction of `step`.
+#[allow(clippy::too_many_arguments)]
+#[inline]
+fn is_better_candidate(
+    step: i32,
+    seconds: bool,
+    target: i32,
+    value: i32,
+    header_seq: i32,
+    current_seq: i32,
+    closest: i32,
+    closest_start: i32,
+    closest_seq: i32,
+) -> bool {
+    let direction = if step < 0 {
+        header_seq <= current_seq
+    } else {
+        header_seq > current_seq
+    };
+    if !direction {
+        return false;
+    }
+    if seconds && value == closest {
+        if step < 0 {
+            header_seq < closest_seq
+        } else {
+            header_seq > closest_seq
+        }
+    } else {
+        let closest_dist = if closest > target {
+            closest.wrapping_sub(target)
+        } else {
+            target.wrapping_sub(closest)
+        };
+        let value_dist = if value > target {
+            value.wrapping_sub(target)
+        } else {
+            target.wrapping_sub(value)
+        };
+        closest == closest_start || value_dist <= closest_dist
+    }
+}
+
 unsafe fn unseen(p: *mut Header, mark: i32, no_mark: i32) -> bool {
+    // SAFETY: Caller guarantees `p` is null or points to a live `Header` in the undo tree.
     unsafe { !p.is_null() && (*p).walk != mark && (*p).walk != no_mark }
 }
+
 /// # Safety
 /// The current buffer's undo tree is well formed; warning/apply callbacks retain Native reentry semantics.
 // Native callbacks can set the interrupt flag while traversing the tree.
 #[allow(clippy::while_immutable_condition)]
 pub unsafe fn undo_time(step: i32, mut seconds: bool, mut file: bool, absolute: bool) {
+    // SAFETY: Caller guarantees the current buffer and its undo tree are live and well formed.
     unsafe {
         if retired::text_locked() {
             retired::text_locked_msg();
@@ -32,8 +95,8 @@ pub unsafe fn undo_time(step: i32, mut seconds: bool, mut file: bool, absolute: 
             closest = -1;
         } else {
             let buf = current_buf();
-            if seconds {
-                target = (buf.read(buf::U_TIME_CUR) as i32).wrapping_add(step);
+            let raw_target = if seconds {
+                (buf.read(buf::U_TIME_CUR) as i32).wrapping_add(step)
             } else if file {
                 if step < 0 {
                     header = buf.read(buf::U_CURHEAD).cast::<Header>();
@@ -42,38 +105,35 @@ pub unsafe fn undo_time(step: i32, mut seconds: bool, mut file: bool, absolute: 
                     } else {
                         (*header).next.pointer
                     };
-                    target = buf.read(buf::U_SAVE_NR_CUR).wrapping_add(step);
+                    let mut t = buf.read(buf::U_SAVE_NR_CUR).wrapping_add(step);
                     if header.is_null() || (*header).save_number == 0 {
-                        target = target.wrapping_add(1);
+                        t = t.wrapping_add(1);
                     }
-                    if target <= 0 {
+                    if t <= 0 {
                         file = false;
                     }
+                    t
                 } else {
-                    target = buf.read(buf::U_SAVE_NR_CUR).wrapping_add(step);
-                    if target > buf.read(buf::U_SAVE_NR_LAST) {
-                        target = buf.read(buf::U_SEQ_LAST).wrapping_add(1);
+                    let mut t = buf.read(buf::U_SAVE_NR_CUR).wrapping_add(step);
+                    if t > buf.read(buf::U_SAVE_NR_LAST) {
+                        t = buf.read(buf::U_SEQ_LAST).wrapping_add(1);
                         file = false;
                     }
+                    t
                 }
             } else {
-                target = buf.read(buf::U_SEQ_CUR).wrapping_add(step);
-            }
-            if step < 0 {
-                target = target.max(0);
-                closest = -1;
+                buf.read(buf::U_SEQ_CUR).wrapping_add(step)
+            };
+            let upper_bound = if step < 0 {
+                0
+            } else if seconds {
+                retired::os_time().wrapping_add(1) as i32
+            } else if file {
+                buf.read(buf::U_SAVE_NR_LAST).wrapping_add(2)
             } else {
-                closest = if seconds {
-                    retired::os_time().wrapping_add(1) as i32
-                } else if file {
-                    buf.read(buf::U_SAVE_NR_LAST).wrapping_add(2)
-                } else {
-                    buf.read(buf::U_SEQ_LAST).wrapping_add(2)
-                };
-                if target >= closest {
-                    target = closest.wrapping_sub(1);
-                }
-            }
+                buf.read(buf::U_SEQ_LAST).wrapping_add(2)
+            };
+            (target, closest) = clamp_target_and_closest(step, raw_target, upper_bound);
         }
         let closest_start = closest;
         let mut closest_sequence = current_buf().read(buf::U_SEQ_CUR);
@@ -96,41 +156,22 @@ pub unsafe fn undo_time(step: i32, mut seconds: bool, mut file: bool, absolute: 
                     } else {
                         (*header).sequence
                     };
-                    if round == 1 && !(file && value == 0) {
-                        let current_sequence = current_buf().read(buf::U_SEQ_CUR);
-                        let direction = if step < 0 {
-                            (*header).sequence <= current_sequence
-                        } else {
-                            (*header).sequence > current_sequence
-                        };
-                        let nearer = if seconds && value == closest {
-                            if step < 0 {
-                                (*header).sequence < closest_sequence
-                            } else {
-                                (*header).sequence > closest_sequence
-                            }
-                        } else {
-                            closest == closest_start
-                                || if value > target {
-                                    value.wrapping_sub(target)
-                                        <= if closest > target {
-                                            closest.wrapping_sub(target)
-                                        } else {
-                                            target.wrapping_sub(closest)
-                                        }
-                                } else {
-                                    target.wrapping_sub(value)
-                                        <= if closest > target {
-                                            closest.wrapping_sub(target)
-                                        } else {
-                                            target.wrapping_sub(closest)
-                                        }
-                                }
-                        };
-                        if direction && nearer {
-                            closest = value;
-                            closest_sequence = (*header).sequence;
-                        }
+                    if round == 1
+                        && !(file && value == 0)
+                        && is_better_candidate(
+                            step,
+                            seconds,
+                            target,
+                            value,
+                            (*header).sequence,
+                            current_buf().read(buf::U_SEQ_CUR),
+                            closest,
+                            closest_start,
+                            closest_sequence,
+                        )
+                    {
+                        closest = value;
+                        closest_sequence = (*header).sequence;
                     }
                     if target == value && !seconds {
                         target = (*header).sequence;
@@ -261,5 +302,32 @@ pub unsafe fn undo_time(step: i32, mut seconds: bool, mut file: bool, absolute: 
             }
         }
         super::report::undo_end(did_undo, absolute, false);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clamp_target_and_closest_bounds() {
+        assert_eq!(clamp_target_and_closest(-1, -5, 0), (0, -1));
+        assert_eq!(clamp_target_and_closest(-1, 3, 0), (3, -1));
+        assert_eq!(clamp_target_and_closest(1, 10, 10), (9, 10));
+        assert_eq!(clamp_target_and_closest(1, 5, 10), (5, 10));
+    }
+
+    #[test]
+    fn is_better_candidate_direction_and_tiebreak() {
+        // Backward step requires header_seq <= current_seq
+        assert!(!is_better_candidate(-1, false, 5, 5, 11, 10, -1, -1, 10));
+        assert!(is_better_candidate(-1, false, 5, 6, 8, 10, -1, -1, 10));
+        // Closer distance wins
+        assert!(is_better_candidate(-1, false, 5, 6, 6, 10, 8, -1, 8));
+        assert!(!is_better_candidate(-1, false, 5, 9, 9, 10, 6, -1, 6));
+        // Equal timestamp tiebreak in seconds mode
+        assert!(is_better_candidate(-1, true, 100, 100, 4, 10, 100, -1, 5));
+        assert!(!is_better_candidate(-1, true, 100, 100, 6, 10, 100, -1, 5));
+        assert!(is_better_candidate(1, true, 100, 100, 12, 10, 100, 200, 11));
     }
 }

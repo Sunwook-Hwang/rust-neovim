@@ -85,21 +85,59 @@ unsafe fn errno_ptr() -> *mut i32 {
         target_os = "freebsd",
         target_os = "dragonfly",
     ))]
+    // SAFETY: Platform libc returns thread-local `errno` pointer.
     unsafe {
         __error()
     }
     #[cfg(any(target_os = "openbsd", target_os = "netbsd"))]
+    // SAFETY: Platform libc returns thread-local `errno` pointer.
     unsafe {
         __errno()
     }
     #[cfg(target_os = "linux")]
+    // SAFETY: Platform libc returns thread-local `errno` pointer.
     unsafe {
         __errno_location()
     }
     #[cfg(windows)]
+    // SAFETY: Platform CRT returns thread-local `errno` pointer.
     unsafe {
         _errno()
     }
+}
+
+/// Translates Neovim `kFile*` open flags into native OS `open(2)` flags.
+fn translate_open_flags(flags: i32, o_excl: i32, o_nofollow: i32) -> i32 {
+    let io = &reovim_fs_io;
+    let has_nofollow = o_nofollow != 0;
+    let modes = [
+        io.read_only,
+        io.create | io.write_only,
+        io.write_only,
+        o_nofollow,
+        io.create | o_excl | io.write_only,
+        io.truncate | io.write_only,
+        io.append | io.write_only,
+        0,
+        if has_nofollow {
+            io.create | io.write_only
+        } else {
+            0
+        },
+    ];
+    let mut native = 0;
+    for (bit, &flag) in modes.iter().enumerate() {
+        if flags & (1 << bit) != 0 {
+            native |= flag;
+        }
+    }
+    native
+}
+
+/// Returns `true` for `fsync` error codes that indicate an unsyncable descriptor (e.g. pipe/rofs).
+#[inline]
+fn is_ignorable_fsync_error(status: i32) -> bool {
+    status == UV_EINVAL || status == UV_EROFS || status == UV_ENOTSUP
 }
 
 impl Descriptor {
@@ -107,187 +145,85 @@ impl Descriptor {
         if self.write == self.read {
             0
         } else {
+            // SAFETY: `self.read <= self.write` within the same buffer allocation.
             unsafe { self.write.offset_from(self.read) as usize }
         }
     }
+
     fn reset(&mut self) {
         self.read = self.buffer;
         self.write = self.buffer;
     }
+
     fn advance(&mut self, n: usize) {
         self.read = self.read.wrapping_add(n);
         self.bytes_read += n as u64;
     }
-}
 
-unsafe extern "C" fn reovim_file_open(
-    file: *mut Descriptor,
-    path: *const u8,
-    flags: i32,
-    mode: i32,
-) -> i32 {
-    unsafe {
-        let io = &reovim_fs_io;
-        let o_excl = crate::memfile::flags()[1];
-        let o_nofollow = crate::memfile::flags()[4];
-        let has_nofollow = o_nofollow != 0;
-        let modes = [
-            io.read_only,
-            io.create | io.write_only,
-            io.write_only,
-            o_nofollow,
-            io.create | o_excl | io.write_only,
-            io.truncate | io.write_only,
-            io.append | io.write_only,
-            0,
-            if has_nofollow {
-                io.create | io.write_only
-            } else {
-                0
-            },
-        ];
-        debug_assert!(flags & CREATE_ONLY == 0 || flags & (CREATE | TRUNCATE | APPEND) == 0);
-        debug_assert!(flags & READ == 0 || flags & WRITING == 0);
-        if flags & MKDIR != 0 {
-            debug_assert!(flags & CREATE_ONLY == 0 || !has_nofollow);
-            let status = os_file_mkdir(path.cast_mut(), 0o755);
-            if status < 0 {
-                return status;
-            }
-        }
-        let mut native = 0;
-        for (bit, &flag) in modes.iter().enumerate() {
-            if flags & (1 << bit) != 0 {
-                native |= flag;
-            }
-        }
-        let fd = reovim_os_open(path, native, mode);
-        if fd < 0 {
-            fd
-        } else {
-            reovim_file_open_fd(file, fd, flags)
-        }
-    }
-}
-
-unsafe extern "C" fn reovim_file_open_fd(file: *mut Descriptor, fd: i32, flags: i32) -> i32 {
-    unsafe {
+    unsafe fn init_fd(file: *mut Self, fd: i32, flags: i32) -> i32 {
         let writing = flags & WRITING != 0;
         let nonblocking = flags & NONBLOCK != 0;
         debug_assert!(!writing || !nonblocking);
-        let buffer = reovim_alloc_block().cast();
-        file.write(Descriptor {
-            fd,
-            buffer,
-            read: buffer,
-            write: buffer,
-            writing,
-            eof: false,
-            nonblocking,
-            bytes_read: 0,
-        });
+        // SAFETY: `file` is writable; `reovim_alloc_block` returns a `ARENA_BLOCK_SIZE`-byte block.
+        unsafe {
+            let buffer = reovim_alloc_block().cast();
+            file.write(Self {
+                fd,
+                buffer,
+                read: buffer,
+                write: buffer,
+                writing,
+                eof: false,
+                nonblocking,
+                bytes_read: 0,
+            });
+        }
         0
     }
-}
 
-unsafe extern "C" fn reovim_file_open_stdin(
-    file: *mut Descriptor,
-    saved: i32,
-    stdin_: i32,
-    errno: *mut i32,
-) -> i32 {
-    unsafe {
-        reovim_file_open_fd(
-            file,
-            reovim_os_open_stdin_fd(saved, stdin_, errno),
-            READ | NONBLOCK,
-        )
-    }
-}
-
-unsafe extern "C" fn reovim_file_open_buffer(file: *mut Descriptor, data: *mut u8, size: usize) {
-    unsafe {
-        file.write(Descriptor {
-            fd: -1,
-            buffer: ptr::null_mut(),
-            read: data,
-            write: data.wrapping_add(size),
-            writing: false,
-            eof: true,
-            nonblocking: false,
-            bytes_read: 0,
-        })
-    }
-}
-
-unsafe fn full_write(file: &Descriptor, data: *const u8, count: usize, errno: *mut i32) -> isize {
-    unsafe {
-        let written = reovim_os_write(file.fd, data, count, file.nonblocking, errno);
+    unsafe fn full_write(&self, data: *const u8, count: usize, errno: *mut i32) -> isize {
+        // SAFETY: Caller ensures `data[..count]` is readable and `errno` is writable.
+        let written = unsafe { reovim_os_write(self.fd, data, count, self.nonblocking, errno) };
         if written >= 0 && written as usize != count {
             UV_EIO as isize
         } else {
             written
         }
     }
-}
 
-unsafe extern "C" fn reovim_file_flush(file: &mut Descriptor, errno: *mut i32) -> i32 {
-    unsafe {
-        if !file.writing {
+    unsafe fn flush(&mut self, errno: *mut i32) -> i32 {
+        if !self.writing {
             return 0;
         }
-        let count = file.available();
-        if count == 0 {
-            return 0;
-        }
-        let written = full_write(file, file.read, count, errno);
-        file.reset();
-        written.min(0) as i32
-    }
-}
-
-unsafe extern "C" fn reovim_file_fsync(file: &mut Descriptor, errno: *mut i32) -> i32 {
-    unsafe {
-        if !file.writing {
-            return 0;
-        }
-        let flush = reovim_file_flush(file, errno);
-        if flush != 0 {
-            return flush;
-        }
-        let status = reovim_os_fsync_fd(file.fd);
-        if status == UV_EINVAL || status == UV_EROFS || status == UV_ENOTSUP {
-            0
-        } else {
-            status
+        // SAFETY: `self.read..self.write` is valid buffered output and `errno` is writable.
+        unsafe {
+            let count = self.available();
+            if count == 0 {
+                return 0;
+            }
+            let written = self.full_write(self.read, count, errno);
+            self.reset();
+            written.min(0) as i32
         }
     }
-}
 
-unsafe extern "C" fn reovim_file_close(file: &mut Descriptor, sync: bool, errno: *mut i32) -> i32 {
-    unsafe {
-        if file.fd < 0 {
+    unsafe fn fsync(&mut self, errno: *mut i32) -> i32 {
+        if !self.writing {
             return 0;
         }
-        let flushed = if sync {
-            reovim_file_fsync(file, errno)
-        } else {
-            reovim_file_flush(file, errno)
-        };
-        let closed = reovim_os_close(file.fd);
-        reovim_free_block(file.buffer.cast());
-        if closed != 0 { closed } else { flushed }
-    }
-}
-
-unsafe extern "C" fn reovim_file_try_read_buffered(file: &mut Descriptor, size: usize) -> *mut u8 {
-    unsafe {
-        if size > file.available() {
-            return ptr::null_mut();
+        // SAFETY: `self.fd` is an open descriptor and `errno` is writable.
+        unsafe {
+            let flush = self.flush(errno);
+            if flush != 0 {
+                return flush;
+            }
+            let status = reovim_os_fsync_fd(self.fd);
+            if is_ignorable_fsync_error(status) {
+                0
+            } else {
+                status
+            }
         }
-        let data = file.read;
-        file.advance(size);
-        data
     }
 }
 
@@ -298,6 +234,7 @@ unsafe fn vectored_read(
     mut remaining: usize,
     errno: *mut i32,
 ) -> Result<usize, isize> {
+    // SAFETY: Caller ensures `out[..remaining]` and `file.write[..ARENA_BLOCK_SIZE]` are writable.
     unsafe {
         while remaining > 0 && !file.eof {
             let mut iov = [
@@ -344,6 +281,7 @@ unsafe fn scalar_read(
     remaining: usize,
     errno: *mut i32,
 ) -> Result<usize, isize> {
+    // SAFETY: Caller ensures `out[..remaining]` and `file.write[..ARENA_BLOCK_SIZE]` are writable.
     unsafe {
         if file.eof {
             return Ok(remaining);
@@ -377,17 +315,134 @@ unsafe fn scalar_read(
     }
 }
 
-unsafe extern "C" fn reovim_file_read(
-    file: &mut Descriptor,
-    out: *mut u8,
-    size: usize,
-    errno: *mut i32,
-) -> isize {
+/// # Safety
+/// Opens a buffered file descriptor matching `file_open`.
+pub unsafe fn file_open(
+    file: *mut core::ffi::c_void,
+    path: *const u8,
+    flags: i32,
+    mode: i32,
+) -> i32 {
+    // SAFETY: caller upholds `entry_file_open`'s pointer and path contract.
+    unsafe { entry_file_open(file.cast(), path, flags, mode) }
+}
+
+/// # Safety
+/// Opens a read-only buffered view over `data[..size]`.
+pub unsafe fn file_open_buffer(file: *mut core::ffi::c_void, data: *mut u8, size: usize) {
+    // SAFETY: caller provides a writable `Descriptor` and valid `data[..size]` slice.
     unsafe {
+        file.cast::<Descriptor>().write(Descriptor {
+            fd: -1,
+            buffer: ptr::null_mut(),
+            read: data,
+            write: data.wrapping_add(size),
+            writing: false,
+            eof: true,
+            nonblocking: false,
+            bytes_read: 0,
+        });
+    }
+}
+
+/// # Safety
+/// Attempts a zero-copy read of `size` buffered bytes from `file`.
+pub unsafe fn file_try_read_buffered(file: *mut core::ffi::c_void, size: usize) -> *mut u8 {
+    // SAFETY: caller guarantees `file` points to a valid `Descriptor`.
+    unsafe {
+        let desc = &mut *file.cast::<Descriptor>();
+        if size > desc.available() {
+            return ptr::null_mut();
+        }
+        let data = desc.read;
+        desc.advance(size);
+        data
+    }
+}
+
+/// # Safety
+/// Retains Neovim's `file_open` C entry point contract.
+pub unsafe extern "C" fn entry_file_open(
+    ret_fp: *mut Descriptor,
+    fname: *const u8,
+    flags: i32,
+    mode: i32,
+) -> i32 {
+    let o_excl = crate::memfile::flags()[1];
+    let o_nofollow = crate::memfile::flags()[4];
+    debug_assert!(flags & CREATE_ONLY == 0 || flags & (CREATE | TRUNCATE | APPEND) == 0);
+    debug_assert!(flags & READ == 0 || flags & WRITING == 0);
+    let native = translate_open_flags(flags, o_excl, o_nofollow);
+    // SAFETY: `fname` is a valid NUL-terminated path and `ret_fp` is writable.
+    unsafe {
+        if flags & MKDIR != 0 {
+            debug_assert!(flags & CREATE_ONLY == 0 || o_nofollow == 0);
+            let status = os_file_mkdir(fname.cast_mut(), 0o755);
+            if status < 0 {
+                return status;
+            }
+        }
+        let fd = reovim_os_open(fname, native, mode);
+        if fd < 0 {
+            fd
+        } else {
+            Descriptor::init_fd(ret_fp, fd, flags)
+        }
+    }
+}
+
+/// # Safety
+/// Retains Neovim's `file_open_stdin` C entry point contract.
+pub unsafe extern "C" fn entry_file_open_stdin(fp: *mut Descriptor) -> i32 {
+    // SAFETY: caller provides a writable `Descriptor`; `stdin_fd_val` reads the saved stdin fd.
+    unsafe {
+        let fd = reovim_os_open_stdin_fd(stdin_fd_val(), STDIN_FILENO, errno_ptr());
+        Descriptor::init_fd(fp, fd, READ | NONBLOCK)
+    }
+}
+
+/// # Safety
+/// Retains Neovim's `file_close` C entry point contract.
+pub unsafe extern "C" fn entry_file_close(fp: *mut Descriptor, do_fsync: bool) -> i32 {
+    // SAFETY: caller provides a valid `Descriptor` initialized by open.
+    unsafe {
+        let file = &mut *fp;
+        if file.fd < 0 {
+            return 0;
+        }
+        let errno = errno_ptr();
+        let flushed = if do_fsync {
+            file.fsync(errno)
+        } else {
+            file.flush(errno)
+        };
+        let closed = reovim_os_close(file.fd);
+        reovim_free_block(file.buffer.cast());
+        if closed != 0 { closed } else { flushed }
+    }
+}
+
+/// # Safety
+/// Retains Neovim's `file_flush` C entry point contract.
+pub unsafe extern "C" fn entry_file_flush(fp: *mut Descriptor) -> i32 {
+    // SAFETY: caller provides a valid `Descriptor`.
+    unsafe { (&mut *fp).flush(errno_ptr()) }
+}
+
+/// # Safety
+/// Retains Neovim's `file_read` C entry point contract.
+pub unsafe extern "C" fn entry_file_read(
+    fp: *mut Descriptor,
+    ret_buf: *mut u8,
+    size: usize,
+) -> isize {
+    // SAFETY: caller provides a valid `Descriptor` and writable `ret_buf[..size]`.
+    unsafe {
+        let file = &mut *fp;
         debug_assert!(!file.writing);
         let buffered = file.available().min(size);
         if buffered > 0 {
-            ptr::copy_nonoverlapping(file.read, out, buffered);
+            ptr::copy_nonoverlapping(file.read, ret_buf, buffered);
         }
         let remaining = size - buffered;
         if remaining == 0 {
@@ -395,7 +450,8 @@ unsafe extern "C" fn reovim_file_read(
             return buffered as isize;
         }
         file.reset();
-        let out = out.add(buffered);
+        let out = ret_buf.add(buffered);
+        let errno = errno_ptr();
         #[cfg(unix)]
         let remaining = vectored_read(file, out, remaining, errno);
         #[cfg(not(unix))]
@@ -411,39 +467,43 @@ unsafe extern "C" fn reovim_file_read(
     }
 }
 
-unsafe extern "C" fn reovim_file_write(
-    file: &mut Descriptor,
-    data: *const u8,
+/// # Safety
+/// Retains Neovim's `file_write` C entry point contract.
+pub unsafe extern "C" fn entry_file_write(
+    fp: *mut Descriptor,
+    buf: *const u8,
     size: usize,
-    errno: *mut i32,
 ) -> isize {
+    // SAFETY: caller provides a valid writable `Descriptor` and readable `buf[..size]`.
     unsafe {
+        let file = &mut *fp;
         debug_assert!(file.writing);
+        let errno = errno_ptr();
         let block = ARENA_BLOCK_SIZE;
         let space = block - file.write.offset_from(file.buffer) as usize;
         if size >= space {
-            let status = reovim_file_flush(file, errno);
+            let status = file.flush(errno);
             if status < 0 {
                 return status as isize;
             }
             if size >= block {
-                return full_write(file, data, size, errno);
+                return file.full_write(buf, size, errno);
             }
         }
         if size > 0 {
-            ptr::copy_nonoverlapping(data, file.write, size);
+            ptr::copy_nonoverlapping(buf, file.write, size);
             file.write = file.write.add(size);
         }
         size as isize
     }
 }
 
-unsafe extern "C" fn reovim_file_skip(
-    file: &mut Descriptor,
-    size: usize,
-    errno: *mut i32,
-) -> isize {
+/// # Safety
+/// Retains Neovim's `file_skip` C entry point contract.
+pub unsafe extern "C" fn entry_file_skip(fp: *mut Descriptor, size: usize) -> isize {
+    // SAFETY: caller provides a valid readable `Descriptor`.
     unsafe {
+        let file = &mut *fp;
         debug_assert!(!file.writing);
         let from_buffer = file.available().min(size);
         let mut remaining = size - from_buffer;
@@ -452,6 +512,7 @@ unsafe extern "C" fn reovim_file_skip(
             return from_buffer as isize;
         }
         file.reset();
+        let errno = errno_ptr();
         while remaining > 0 && !file.eof {
             let n = reovim_os_read(
                 file.fd,
@@ -482,116 +543,30 @@ unsafe extern "C" fn reovim_file_skip(
     }
 }
 
-/// # Safety
-/// Opens a buffered file descriptor matching `file_open`.
-pub unsafe fn file_open(
-    file: *mut core::ffi::c_void,
-    path: *const u8,
-    flags: i32,
-    mode: i32,
-) -> i32 {
-    // SAFETY: caller upholds `reovim_file_open`'s pointer and path contract.
-    unsafe { reovim_file_open(file.cast(), path, flags, mode) }
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-/// # Safety
-/// Opens a read-only buffered view over `data[..size]`.
-pub unsafe fn file_open_buffer(file: *mut core::ffi::c_void, data: *mut u8, size: usize) {
-    // SAFETY: caller upholds `reovim_file_open_buffer`'s pointer and slice contract.
-    unsafe { reovim_file_open_buffer(file.cast(), data, size) }
-}
+    #[test]
+    fn translate_open_flags_maps_read_write_create_truncate() {
+        let io = &reovim_fs_io;
+        assert_eq!(translate_open_flags(READ, 0x800, 0), io.read_only);
+        assert_eq!(
+            translate_open_flags(CREATE | TRUNCATE, 0x800, 0),
+            io.create | io.truncate | io.write_only
+        );
+        assert_eq!(
+            translate_open_flags(CREATE_ONLY, 0x800, 0),
+            io.create | 0x800 | io.write_only
+        );
+    }
 
-/// # Safety
-/// Attempts a zero-copy read of `size` buffered bytes from `file`.
-pub unsafe fn file_try_read_buffered(file: *mut core::ffi::c_void, size: usize) -> *mut u8 {
-    // SAFETY: caller guarantees `file` points to a valid `Descriptor`.
-    unsafe { reovim_file_try_read_buffered(&mut *file.cast::<Descriptor>(), size) }
-}
-
-/// # Safety
-/// Retains Neovim's `file_open` C entry point contract.
-pub unsafe extern "C" fn entry_file_open(
-    ret_fp: *mut Descriptor,
-    fname: *const u8,
-    flags: i32,
-    mode: i32,
-) -> i32 {
-    unsafe { reovim_file_open(ret_fp, fname, flags, mode) }
-}
-
-/// # Safety
-/// Retains Neovim's `file_open_fd` C entry point contract.
-#[allow(dead_code)]
-pub unsafe extern "C" fn entry_file_open_fd(ret_fp: *mut Descriptor, fd: i32, flags: i32) -> i32 {
-    unsafe { reovim_file_open_fd(ret_fp, fd, flags) }
-}
-
-/// # Safety
-/// Retains Neovim's `file_open_stdin` C entry point contract.
-pub unsafe extern "C" fn entry_file_open_stdin(fp: *mut Descriptor) -> i32 {
-    // SAFETY: caller provides a writable `Descriptor`; `stdin_fd_val` reads the saved stdin fd.
-    unsafe { reovim_file_open_stdin(fp, stdin_fd_val(), STDIN_FILENO, errno_ptr()) }
-}
-
-/// # Safety
-/// Retains Neovim's `file_open_buffer` C entry point contract.
-#[allow(dead_code)]
-pub unsafe extern "C" fn entry_file_open_buffer(
-    ret_fp: *mut Descriptor,
-    data: *mut u8,
-    len: usize,
-) {
-    unsafe { reovim_file_open_buffer(ret_fp, data, len) }
-}
-
-/// # Safety
-/// Retains Neovim's `file_close` C entry point contract.
-pub unsafe extern "C" fn entry_file_close(fp: *mut Descriptor, do_fsync: bool) -> i32 {
-    unsafe { reovim_file_close(&mut *fp, do_fsync, errno_ptr()) }
-}
-
-/// # Safety
-/// Retains Neovim's `file_fsync` C entry point contract.
-#[allow(dead_code)]
-pub unsafe extern "C" fn entry_file_fsync(fp: *mut Descriptor) -> i32 {
-    unsafe { reovim_file_fsync(&mut *fp, errno_ptr()) }
-}
-
-/// # Safety
-/// Retains Neovim's `file_flush` C entry point contract.
-pub unsafe extern "C" fn entry_file_flush(fp: *mut Descriptor) -> i32 {
-    unsafe { reovim_file_flush(&mut *fp, errno_ptr()) }
-}
-
-/// # Safety
-/// Retains Neovim's `file_read` C entry point contract.
-pub unsafe extern "C" fn entry_file_read(
-    fp: *mut Descriptor,
-    ret_buf: *mut u8,
-    size: usize,
-) -> isize {
-    unsafe { reovim_file_read(&mut *fp, ret_buf, size, errno_ptr()) }
-}
-
-/// # Safety
-/// Retains Neovim's `file_try_read_buffered` C entry point contract.
-#[allow(dead_code)]
-pub unsafe extern "C" fn entry_file_try_read_buffered(fp: *mut Descriptor, size: usize) -> *mut u8 {
-    unsafe { reovim_file_try_read_buffered(&mut *fp, size) }
-}
-
-/// # Safety
-/// Retains Neovim's `file_write` C entry point contract.
-pub unsafe extern "C" fn entry_file_write(
-    fp: *mut Descriptor,
-    buf: *const u8,
-    size: usize,
-) -> isize {
-    unsafe { reovim_file_write(&mut *fp, buf, size, errno_ptr()) }
-}
-
-/// # Safety
-/// Retains Neovim's `file_skip` C entry point contract.
-pub unsafe extern "C" fn entry_file_skip(fp: *mut Descriptor, size: usize) -> isize {
-    unsafe { reovim_file_skip(&mut *fp, size, errno_ptr()) }
+    #[test]
+    fn is_ignorable_fsync_error_matches_expected_codes() {
+        assert!(is_ignorable_fsync_error(UV_EINVAL));
+        assert!(is_ignorable_fsync_error(UV_EROFS));
+        assert!(is_ignorable_fsync_error(UV_ENOTSUP));
+        assert!(!is_ignorable_fsync_error(UV_EIO));
+        assert!(!is_ignorable_fsync_error(0));
+    }
 }

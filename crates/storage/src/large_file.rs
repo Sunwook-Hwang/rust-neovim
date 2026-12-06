@@ -114,8 +114,7 @@ impl StoreRegistry {
         self.last_buf = key;
         self.last_fnum = fnum;
         self.last_ptr = raw;
-        // SAFETY: `raw` points to the live `Box<LargeFileStore>` in `self.map`.
-        Some(unsafe { &mut *raw })
+        Some(store)
     }
 
     #[inline(always)]
@@ -284,8 +283,7 @@ impl OwnedPage {
     #[inline]
     fn line_ptr_len(&mut self, idx: usize) -> (*mut u8, usize) {
         let (start, len) = self.lines[idx];
-        // SAFETY: `start` is within `self.data` and the slice ends with NUL.
-        let ptr = unsafe { self.data.as_mut_ptr().add(start as usize) };
+        let ptr = self.data[start as usize..].as_mut_ptr();
         (ptr, len as usize)
     }
 
@@ -1318,8 +1316,7 @@ impl LargeFileStore {
                 };
                 let slot = &mut self.cache[slot_idx];
                 if let Some(&(s, l)) = slot.lines.get(in_block) {
-                    // SAFETY: `s` is within `slot.data` and slice ends with NUL.
-                    let ptr = unsafe { slot.data.as_mut_ptr().add(s as usize) };
+                    let ptr = slot.data[s as usize..].as_mut_ptr();
                     (ptr, l as usize)
                 } else {
                     (self.empty_line.as_mut_ptr(), 1)
@@ -2100,7 +2097,7 @@ impl LargeFileStore {
     /// - When `n > 0`: returns 0-based byte offset of 1-based line `n` (or `-1` if out of range).
     /// - When `n == 0`: searches by 0-based byte offset `*off`, returns 1-based line number (or `-1`)
     ///   and writes the 0-based byte offset within that line to `*off`.
-    fn find_offset(&self, n: i32, off: *mut i32, dos: i32, no_eol_last: bool) -> i32 {
+    fn find_offset(&self, n: i32, off: Option<&mut i32>, dos: i32, no_eol_last: bool) -> i32 {
         if n < 0 {
             return -1;
         }
@@ -2195,12 +2192,7 @@ impl LargeFileStore {
         }
 
         // `n == 0`: byte offset -> 1-based line number.
-        let offset = if off.is_null() {
-            0
-        } else {
-            // SAFETY: Caller passes a valid readable `*mut i32` when non-null.
-            i64::from(unsafe { *off })
-        };
+        let offset = off.as_deref().copied().map_or(0, i64::from);
         if offset <= 0 {
             return 1;
         }
@@ -2312,11 +2304,8 @@ impl LargeFileStore {
                                     line_bytes -= eol_target;
                                 }
                                 if offset < pos_size + line_bytes {
-                                    if !off.is_null() {
-                                        // SAFETY: `off` is non-null and writable per caller contract.
-                                        unsafe {
-                                            *off = (offset - pos_size) as i32;
-                                        }
+                                    if let Some(slot) = off {
+                                        *slot = (offset - pos_size) as i32;
                                     }
                                     return lnum;
                                 }
@@ -2339,11 +2328,8 @@ impl LargeFileStore {
                                     line_bytes -= eol_target;
                                 }
                                 if offset < size + line_bytes {
-                                    if !off.is_null() {
-                                        // SAFETY: `off` is non-null and writable per caller contract.
-                                        unsafe {
-                                            *off = (offset - size) as i32;
-                                        }
+                                    if let Some(slot) = off {
+                                        *slot = (offset - size) as i32;
                                     }
                                     return cur_line;
                                 }
@@ -2668,10 +2654,8 @@ where
                     let take = (sp_len - off).min(count - emitted);
                     match &s.spans.groups[gi].chunks[ci].spans[si] {
                         LineSpan::Owned(page) => {
-                            let base = page.data.as_ptr();
                             for &(st, ln) in &page.lines[off..off + take] {
-                                // SAFETY: `st` is within `page.data` and `ln` includes NUL.
-                                let ptr = unsafe { base.add(st as usize) };
+                                let ptr = page.data[st as usize..].as_ptr();
                                 cb(emitted, ptr, (ln as usize).saturating_sub(1));
                                 emitted += 1;
                             }
@@ -2717,8 +2701,7 @@ where
                                             if s.is_dos && end > pos && chunk[end - 1] == b'\r' {
                                                 end -= 1;
                                             }
-                                            // SAFETY: `pos <= end <= chunk.len()`.
-                                            let ptr = unsafe { chunk.as_ptr().add(pos) };
+                                            let ptr = chunk[pos..].as_ptr();
                                             cb(emitted, ptr, end - pos);
                                         } else {
                                             carry.extend_from_slice(&chunk[pos..nl]);
@@ -2760,13 +2743,11 @@ where
                                     idx
                                 };
                                 let slot = &s.cache[slot_idx];
-                                let base = slot.data.as_ptr();
                                 let avail = slot.lines.len().saturating_sub(in_block);
                                 let direct = in_this_block.min(avail);
                                 if direct > 0 {
                                     for &(st, ln) in &slot.lines[in_block..in_block + direct] {
-                                        // SAFETY: `st` is within `slot.data` and `ln` includes NUL.
-                                        let ptr = unsafe { base.add(st as usize) };
+                                        let ptr = slot.data[st as usize..].as_ptr();
                                         cb(emitted, ptr, (ln as usize).saturating_sub(1));
                                         emitted += 1;
                                     }
@@ -2919,11 +2900,11 @@ pub unsafe fn find_offset(
     if !has_active() || buf.is_null() {
         return None;
     }
-    // SAFETY: Caller passes live `buf_T*`.
-    let fnum = unsafe { buf_fnum(buf) };
+    // SAFETY: Caller passes live `buf_T*` and null or valid writable `off`.
+    let (fnum, off_ref) = unsafe { (buf_fnum(buf), off.as_mut()) };
     STORES.with_borrow(|reg| {
         let s = reg.get(buf as usize, fnum)?;
-        Some(s.find_offset(n, off, dos, no_eol_last))
+        Some(s.find_offset(n, off_ref, dos, no_eol_last))
     })
 }
 

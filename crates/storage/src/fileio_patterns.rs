@@ -6,171 +6,183 @@ use crate::upcalls::{
 };
 use core::{ffi::c_void, ptr, slice};
 use reovim_base::{
-    allocation::{reovim_xfree, reovim_xmalloc, reovim_xstrdup},
+    allocation::{reovim_xfree, reovim_xmemdupz, reovim_xstrdup},
     paths::{BACKSLASH, UNIX, WINDOWS, separator},
     text::{length, reovim_text_chartab},
 };
 
+/// Translates a filename wildcard pattern (`full[..limit_len]`) into a Vim regex byte string.
+///
+/// `full` is the NUL-free slice up to the NUL terminator so that trailing escapes can inspect
+/// one byte past a caller-specified prefix limit, matching Neovim's `file_pat_to_reg_pat`.
+fn translate_pattern_bytes(
+    full: &[u8],
+    limit_len: usize,
+    windows: bool,
+    no_backslash: bool,
+    is_fname_char: impl Fn(u8) -> bool,
+) -> Result<(Vec<u8>, bool), &'static core::ffi::CStr> {
+    if limit_len == 0 {
+        return Ok((b"^$".to_vec(), false));
+    }
+    let prefix = &full[..limit_len.min(full.len())];
+    let cap = 4 + prefix
+        .iter()
+        .map(|&b| match b {
+            b'/' | b'\\' if windows => 4,
+            b'*' | b'.' | b',' | b'{' | b'}' | b'~' => 2,
+            _ => 1,
+        })
+        .sum::<usize>();
+    let mut out = Vec::with_capacity(cap);
+    let mut has_dirs = false;
+    let sep_flags = if windows { BACKSLASH | WINDOWS } else { UNIX };
+
+    let mut i = 0usize;
+    let mut last = limit_len - 1;
+    if full.first() == Some(&b'*') {
+        while i < last && full.get(i) == Some(&b'*') {
+            i += 1;
+        }
+    } else {
+        out.push(b'^');
+    }
+    let dollar = full.get(last) != Some(&b'*');
+    if !dollar {
+        while last > i && full.get(last) == Some(&b'*') {
+            last -= 1;
+        }
+    }
+
+    let mut nested = 0i32;
+    while i <= last && nested >= 0 {
+        let Some(&byte) = full.get(i) else {
+            break;
+        };
+        if byte == 0 {
+            break;
+        }
+        match byte {
+            b'*' => {
+                out.extend_from_slice(b".*");
+                while full.get(i + 1) == Some(&b'*') {
+                    i += 1;
+                }
+            }
+            b'.' | b'~' => {
+                out.push(b'\\');
+                out.push(byte);
+            }
+            b'?' => out.push(b'.'),
+            b'\\' => {
+                let next = full.get(i + 1).copied().unwrap_or(0);
+                if next != 0 {
+                    let is_dir = windows
+                        && !no_backslash
+                        && next != b'+'
+                        && (matches!(next, b'*' | b'?') || is_fname_char(next));
+                    if is_dir {
+                        out.extend_from_slice(b"[\\/]");
+                        has_dirs = true;
+                    } else {
+                        i += 1;
+                        if (next == b'?' && (!windows || no_backslash))
+                            || matches!(next, b',' | b'%' | b'#' | b' ' | 9..=13 | b'{' | b'}')
+                        {
+                            out.push(next);
+                        } else if next == b'\\'
+                            && full.get(i + 1) == Some(&b'\\')
+                            && full.get(i + 2) == Some(&b'{')
+                        {
+                            out.extend_from_slice(b"\\{");
+                            i += 2;
+                        } else {
+                            if separator(i32::from(next), sep_flags, false)
+                                && (!windows || !no_backslash || next != b'\\')
+                            {
+                                has_dirs = true;
+                            }
+                            out.push(b'\\');
+                            out.push(next);
+                        }
+                    }
+                }
+            }
+            b'/' if windows => {
+                out.extend_from_slice(b"[\\/]");
+                has_dirs = true;
+            }
+            b'{' => {
+                out.extend_from_slice(b"\\(");
+                nested += 1;
+            }
+            b'}' => {
+                out.extend_from_slice(b"\\)");
+                nested -= 1;
+            }
+            b',' if nested != 0 => out.extend_from_slice(b"\\|"),
+            _ => {
+                if separator(i32::from(byte), sep_flags, false) {
+                    has_dirs = true;
+                }
+                out.push(byte);
+            }
+        }
+        i += 1;
+    }
+    if dollar {
+        out.push(b'$');
+    }
+    if nested != 0 {
+        return Err(if nested < 0 {
+            c"E219: Missing {."
+        } else {
+            c"E220: Missing }."
+        });
+    }
+    Ok((out, has_dirs))
+}
+
 pub unsafe fn translate(
-    mut p: *const u8,
+    p: *const u8,
     limit: *const u8,
     dirs: *mut u8,
     no_backslash: i32,
 ) -> *mut u8 {
+    // SAFETY: Caller passes a valid NUL-terminated `p`, optional `limit` within `p`, and optional writable `dirs`.
     unsafe {
         if !dirs.is_null() {
             *dirs = 0;
         }
-        let end = if limit.is_null() {
-            p.add(length(p))
+        let full_len = length(p);
+        let limit_len = if limit.is_null() {
+            full_len
         } else {
-            limit
+            limit.offset_from(p) as usize
         };
-        if p == end {
+        if limit_len == 0 {
             return reovim_xstrdup(c"^$".as_ptr().cast());
         }
-        let windows = cfg!(windows);
-        let bytes = slice::from_raw_parts(p, end.offset_from(p) as usize);
-        // A final escape can consume one byte beyond a caller-specified prefix.
-        let cap = 4 + bytes
-            .iter()
-            .map(|&b| match b {
-                b'/' | b'\\' if windows => 4,
-                b'*' | b'.' | b',' | b'{' | b'}' | b'~' => 2,
-                _ => 1,
-            })
-            .sum::<usize>();
-        let out = reovim_xmalloc(cap).cast::<u8>();
-        let mut dst = out;
-        let mut append = |s: &[u8]| {
-            ptr::copy_nonoverlapping(s.as_ptr(), dst, s.len());
-            dst = dst.add(s.len());
-        };
-        let mut last = end.sub(1);
-        if *p == b'*' {
-            while *p == b'*' && p < last {
-                p = p.add(1);
+        let full = slice::from_raw_parts(p, full_len);
+        match translate_pattern_bytes(full, limit_len, cfg!(windows), no_backslash != 0, |next| {
+            reovim_text_chartab(
+                i32::from(next),
+                reovim_upcall_l4e_t_chartab(),
+                0x40, /* CT_FNAME_CHAR */
+                true,
+            )
+        }) {
+            Ok((out, has_dirs)) => {
+                if !dirs.is_null() && has_dirs {
+                    *dirs = 1;
+                }
+                reovim_xmemdupz(out.as_ptr().cast(), out.len()).cast()
             }
-        } else {
-            append(b"^");
-        }
-        let dollar = *last != b'*';
-        if !dollar {
-            while last > p && *last == b'*' {
-                last = last.sub(1);
+            Err(msg) => {
+                reovim_upcall_l2_fileio_emsg(msg.as_ptr().cast());
+                ptr::null_mut()
             }
         }
-        let mut nested = 0i32;
-        while p <= last && *p != 0 && nested >= 0 {
-            let byte = *p;
-            match byte {
-                b'*' => {
-                    append(b".*");
-                    while *p.add(1) == b'*' {
-                        p = p.add(1);
-                    }
-                }
-                b'.' | b'~' => append(&[b'\\', byte]),
-                b'?' => append(b"."),
-                b'\\' => {
-                    let next = *p.add(1);
-                    if next != 0 {
-                        let is_dir = windows
-                            && no_backslash == 0
-                            && next != b'+'
-                            && (matches!(next, b'*' | b'?')
-                                || reovim_text_chartab(
-                                    i32::from(next),
-                                    reovim_upcall_l4e_t_chartab(),
-                                    0x40, /* CT_FNAME_CHAR */
-                                    true,
-                                ));
-                        if is_dir {
-                            append(b"[\\/]");
-                            if !dirs.is_null() {
-                                *dirs = 1;
-                            }
-                        } else {
-                            p = p.add(1);
-                            if (next == b'?' && (!windows || no_backslash != 0))
-                                || matches!(next, b',' | b'%' | b'#' | b' ' | 9..=13 | b'{' | b'}')
-                            {
-                                append(&[next]);
-                            } else if next == b'\\' && *p.add(1) == b'\\' && *p.add(2) == b'{' {
-                                append(b"\\{");
-                                p = p.add(2);
-                            } else {
-                                if !dirs.is_null()
-                                    && separator(
-                                        i32::from(next),
-                                        if cfg!(windows) {
-                                            BACKSLASH | WINDOWS
-                                        } else {
-                                            UNIX
-                                        },
-                                        false,
-                                    )
-                                    && (!windows || no_backslash == 0 || next != b'\\')
-                                {
-                                    *dirs = 1;
-                                }
-                                append(&[b'\\', next]);
-                            }
-                        }
-                    }
-                }
-                b'/' if windows => {
-                    append(b"[\\/]");
-                    if !dirs.is_null() {
-                        *dirs = 1;
-                    }
-                }
-                b'{' => {
-                    append(b"\\(");
-                    nested += 1;
-                }
-                b'}' => {
-                    append(b"\\)");
-                    nested -= 1;
-                }
-                b',' if nested != 0 => append(b"\\|"),
-                _ => {
-                    if !dirs.is_null()
-                        && separator(
-                            i32::from(byte),
-                            if cfg!(windows) {
-                                BACKSLASH | WINDOWS
-                            } else {
-                                UNIX
-                            },
-                            false,
-                        )
-                    {
-                        *dirs = 1;
-                    }
-                    append(&[byte]);
-                }
-            }
-            p = p.add(1);
-        }
-        if dollar {
-            append(b"$");
-        }
-        append(&[0]);
-        if nested != 0 {
-            reovim_upcall_l2_fileio_emsg(
-                if nested < 0 {
-                    c"E219: Missing {."
-                } else {
-                    c"E220: Missing }."
-                }
-                .as_ptr()
-                .cast(),
-            );
-            reovim_xfree(out.cast());
-            return ptr::null_mut();
-        }
-        out
     }
 }
 pub unsafe fn matches(
@@ -210,6 +222,7 @@ pub unsafe fn matches_list(
     scratch: *mut u8,
     cap: usize,
 ) -> bool {
+    // SAFETY: Caller passes valid NUL-terminated option list, file paths, and writable `scratch[..cap]`.
     unsafe {
         let tail = reovim_upcall_l2_pat_tail(short);
         let key = core::ffi::CStr::from_ptr(list.cast()).to_bytes();
@@ -318,6 +331,8 @@ unsafe fn free_progs(progs: Vec<(*mut c_void, i32)>) {
 
 #[cfg(test)]
 mod tests {
+    use super::translate_pattern_bytes;
+
     #[test]
     fn rs_217_matches_list_caches_compiled_patterns() {
         let src = include_str!("fileio_patterns.rs")
@@ -327,6 +342,27 @@ mod tests {
         assert!(
             src.contains("FILEPAT_CACHE"),
             "RS-217: matches_list must reuse compiled patterns until the option text changes"
+        );
+    }
+
+    #[test]
+    fn translate_pattern_bytes_handles_globs_braces_and_errors() {
+        let (pat, dirs) = translate_pattern_bytes(b"*.rs", 4, false, false, |_| false).unwrap();
+        assert_eq!(pat, b".*\\.rs$");
+        assert!(!dirs);
+
+        let (pat, dirs) =
+            translate_pattern_bytes(b"src/{a,b}.txt", 13, false, false, |_| false).unwrap();
+        assert_eq!(pat, b"^src/\\(a\\|b\\)\\.txt$");
+        assert!(dirs);
+
+        assert_eq!(
+            translate_pattern_bytes(b"{a,b", 4, false, false, |_| false).unwrap_err(),
+            c"E220: Missing }."
+        );
+        assert_eq!(
+            translate_pattern_bytes(b"a}", 2, false, false, |_| false).unwrap_err(),
+            c"E219: Missing {."
         );
     }
 }

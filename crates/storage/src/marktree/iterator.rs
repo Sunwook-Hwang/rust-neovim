@@ -1,15 +1,32 @@
 //! Iterator traversal uses node-relative positions and metadata directly.
 use super::*;
 use crate::ffi::libc_ext::abort;
+/// Finds the slot index of `id` in `keys`, returning `None` if absent.
+#[inline]
+pub(crate) fn find_key_index_by_id(keys: &[Key], id: u64) -> Option<usize> {
+    keys.iter().position(|&k| lookup_key(k) == id)
+}
+
+/// Constructs the search key used by `marktree_itr_get_ext`.
+#[inline]
+pub(crate) fn search_key_for_pos(pos: Pos, last: bool, gravity: bool) -> Key {
+    let mut key = invalid_key();
+    key.pos = pos;
+    key.flags = if gravity {
+        RIGHT
+    } else if last {
+        LAST
+    } else {
+        0
+    };
+    key
+}
+
 /// # Safety
 /// Iterator points at a valid key in its current node.
 pub unsafe fn raw_key(itr: *const Iter) -> *mut Key {
+    // SAFETY: Caller guarantees `itr` points at a valid key in a live node.
     unsafe { ptr::addr_of_mut!((*(*itr).node).keys[(*itr).index as usize]) }
-}
-/// # Safety
-/// Iterator is live; current node may be null.
-pub unsafe fn marktree_itr_node_done(itr: *const Iter) -> bool {
-    unsafe { (*itr).node.is_null() || (*itr).index == (*(*itr).node).count - 1 }
 }
 /// # Safety
 /// Iterator points at a valid key.
@@ -49,20 +66,18 @@ pub unsafe fn marktree_itr_get_ext(
     old_base: *mut Pos,
     filter: *const u32,
 ) -> bool {
+    // SAFETY: Caller guarantees `tree` and `itr` are live, and optional `old_base`/`filter` are valid.
     unsafe {
         if (*tree).key_count == 0 {
             (*itr).node = ptr::null_mut();
             return false;
         }
-        let mut key = invalid_key();
-        key.pos = pos;
-        key.flags = if gravity {
-            RIGHT
-        } else if last {
-            LAST
+        let filter_ref = if filter.is_null() {
+            None
         } else {
-            0
+            Some(&*filter.cast::<[u32; META_COUNT]>())
         };
+        let mut key = search_key_for_pos(pos, last, gravity);
         (*itr).pos = Pos::default();
         (*itr).node = (*tree).root;
         (*itr).level = 0;
@@ -71,12 +86,14 @@ pub unsafe fn marktree_itr_get_ext(
         }
         loop {
             let node = (*itr).node;
-            (*itr).index = marktree_getp_aux(node, key, ptr::null_mut()) + 1;
+            (*itr).index = marktree_getp_aux_ref(node, &key) + 1;
             if (*node).level == 0 {
                 break;
             }
             let index = (*itr).index as usize;
-            if !filter.is_null() && !meta_has((*inner(node)).meta[index].as_ptr(), filter) {
+            if let Some(f) = filter_ref
+                && !meta_matches_filter(&(*inner(node)).meta[index], f)
+            {
                 break;
             }
             let level = (*itr).level as usize;
@@ -119,57 +136,6 @@ pub unsafe fn marktree_itr_get(tree: *mut Tree, row: i32, col: i32, itr: *mut It
     }
 }
 /// # Safety
-/// Tree is live and iterator is writable.
-pub unsafe fn marktree_itr_first(tree: *mut Tree, itr: *mut Iter) -> bool {
-    unsafe {
-        if (*tree).key_count == 0 {
-            (*itr).node = ptr::null_mut();
-            return false;
-        }
-        (*itr).node = (*tree).root;
-        (*itr).index = 0;
-        (*itr).level = 0;
-        (*itr).pos = Pos::default();
-        while (*(*itr).node).level > 0 {
-            (*itr).steps[(*itr).level as usize] = Step::default();
-            (*itr).level += 1;
-            (*itr).node = (*inner((*itr).node)).children[0];
-        }
-        true
-    }
-}
-/// # Safety
-/// Tree is live and iterator is writable.
-pub unsafe fn marktree_itr_last(tree: *mut Tree, itr: *mut Iter) -> i32 {
-    unsafe {
-        if (*tree).key_count == 0 {
-            (*itr).node = ptr::null_mut();
-            return 0;
-        }
-        (*itr).pos = Pos::default();
-        (*itr).node = (*tree).root;
-        (*itr).level = 0;
-        loop {
-            let node = (*itr).node;
-            (*itr).index = (*node).count;
-            if (*node).level == 0 {
-                break;
-            }
-            let level = (*itr).level as usize;
-            (*itr).steps[level] = Step {
-                index: (*itr).index,
-                old_col: (*itr).pos.col,
-            };
-            debug_assert!((*itr).index > 0);
-            compose(&mut (*itr).pos, (*node).keys[(*itr).index as usize - 1].pos);
-            (*itr).node = (*inner(node)).children[(*itr).index as usize];
-            (*itr).level += 1;
-        }
-        (*itr).index -= 1;
-        1
-    }
-}
-/// # Safety
 /// Iterator stack describes a valid traversal; optional bases/filter arrays are valid.
 pub unsafe fn marktree_itr_next_skip(
     _tree: *mut Tree,
@@ -179,17 +145,20 @@ pub unsafe fn marktree_itr_next_skip(
     old_base: *mut Pos,
     filter: *const u32,
 ) -> bool {
+    // SAFETY: Caller guarantees `itr` describes a valid traversal and optional `old_base`/`filter` are valid.
     unsafe {
         if (*itr).node.is_null() {
             return false;
         }
+        let filter_ref = if filter.is_null() {
+            None
+        } else {
+            Some(&*filter.cast::<[u32; META_COUNT]>())
+        };
         (*itr).index += 1;
-        if !filter.is_null()
+        if let Some(f) = filter_ref
             && (*(*itr).node).level > 0
-            && !meta_has(
-                (*inner((*itr).node)).meta[(*itr).index as usize].as_ptr(),
-                filter,
-            )
+            && !meta_matches_filter(&(*inner((*itr).node)).meta[(*itr).index as usize], f)
         {
             skip = true;
         }
@@ -234,9 +203,9 @@ pub unsafe fn marktree_itr_next_skip(
                     break;
                 }
                 (*itr).index = 0;
-                if !filter.is_null()
+                if let Some(f) = filter_ref
                     && (*child).level != 0
-                    && !meta_has((*inner(child)).meta[0].as_ptr(), filter)
+                    && !meta_matches_filter(&(*inner(child)).meta[0], f)
                 {
                     break;
                 }
@@ -305,15 +274,13 @@ pub unsafe fn marktree_itr_check_filter(
     stop_col: i32,
     filter: *const u32,
 ) -> bool {
+    // SAFETY: Caller guarantees `tree`, `itr`, and 5-element `filter` are live.
     unsafe {
         let stop = Pos {
             row: stop_row,
             col: stop_col,
         };
-        let mut key_filter = 0;
-        for (m, flag) in META_FLAGS.iter().enumerate() {
-            key_filter |= flag & *filter.add(m);
-        }
+        let key_filter = meta_filter_mask(&*filter.cast::<[u32; META_COUNT]>());
         loop {
             if pos_leq(stop, marktree_itr_pos(itr)) {
                 (*itr).node = ptr::null_mut();
@@ -340,8 +307,9 @@ pub unsafe fn marktree_itr_get_filter(
     filter: *const u32,
     itr: *mut Iter,
 ) -> bool {
+    // SAFETY: Caller guarantees `tree`, `itr`, and 5-element `filter` are live.
     unsafe {
-        if !meta_has((*tree).meta.as_ptr(), filter)
+        if !meta_matches_filter(&(*tree).meta, &*filter.cast::<[u32; META_COUNT]>())
             || !marktree_itr_get_ext(
                 tree,
                 Pos { row, col },
@@ -366,6 +334,7 @@ pub unsafe fn marktree_itr_next_filter(
     stop_col: i32,
     filter: *const u32,
 ) -> bool {
+    // SAFETY: Caller guarantees `tree`, `itr`, and 5-element `filter` are live.
     unsafe {
         marktree_itr_next_skip(tree, itr, false, false, ptr::null_mut(), filter)
             && marktree_itr_check_filter(tree, itr, stop_row, stop_col, filter)
@@ -378,17 +347,19 @@ pub unsafe fn marktree_itr_step_out_filter(
     itr: *mut Iter,
     filter: *const u32,
 ) -> bool {
+    // SAFETY: Caller guarantees `tree`, `itr`, and 5-element `filter` are live.
     unsafe {
-        if !meta_has((*tree).meta.as_ptr(), filter) {
+        let filter_ref = &*filter.cast::<[u32; META_COUNT]>();
+        if !meta_matches_filter(&(*tree).meta, filter_ref) {
             (*itr).node = ptr::null_mut();
             return false;
         }
         while !(*itr).node.is_null() && !(*(*itr).node).parent.is_null() {
             let node = (*itr).node;
             let parent = (*node).parent;
-            if meta_has(
-                (*inner(parent)).meta[(*node).parent_index as usize].as_ptr(),
-                filter,
+            if meta_matches_filter(
+                &(*inner(parent)).meta[(*node).parent_index as usize],
+                filter_ref,
             ) {
                 return true;
             }
@@ -416,6 +387,7 @@ pub unsafe fn pseudo_index(mut node: *mut Node, mut index: i32) -> u64 {
 /// # Safety
 /// Lookup map and all linked tree nodes are live.
 pub unsafe fn pseudo_index_for_id(tree: *mut Tree, id: u64, sloppy: bool) -> u64 {
+    // SAFETY: Caller guarantees `tree` and its lookup map reference live nodes.
     unsafe {
         let node = id2node(tree, id);
         if node.is_null() {
@@ -423,9 +395,9 @@ pub unsafe fn pseudo_index_for_id(tree: *mut Tree, id: u64, sloppy: bool) -> u64
         }
         let mut index = 0;
         if (*node).level != 0 || !sloppy {
-            while index < (*node).count && lookup_key((*node).keys[index as usize]) != id {
-                index += 1;
-            }
+            let n = &*node;
+            let count = n.count as usize;
+            index = find_key_index_by_id(&n.keys[..count], id).unwrap_or(count) as i32;
             debug_assert!(index < (*node).count);
             if (*node).level != 0 {
                 index += 1;
@@ -488,6 +460,7 @@ pub unsafe fn marktree_itr_set_node(
 /// # Safety
 /// Tree lookup map references live nodes; optional iterator is writable.
 pub unsafe fn marktree_lookup(tree: *mut Tree, id: u64, itr: *mut Iter) -> Key {
+    // SAFETY: Caller guarantees `tree` lookup map references live nodes and optional `itr` is writable.
     unsafe {
         let node = id2node(tree, id);
         if node.is_null() {
@@ -496,10 +469,10 @@ pub unsafe fn marktree_lookup(tree: *mut Tree, id: u64, itr: *mut Iter) -> Key {
             }
             return invalid_key();
         }
-        for index in 0..(*node).count {
-            if lookup_key((*node).keys[index as usize]) == id {
-                return marktree_itr_set_node(tree, itr, node, index);
-            }
+        let n = &*node;
+        let count = n.count as usize;
+        if let Some(index) = find_key_index_by_id(&n.keys[..count], id) {
+            return marktree_itr_set_node(tree, itr, node, index as i32);
         }
         abort()
     }

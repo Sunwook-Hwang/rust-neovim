@@ -122,9 +122,112 @@ unsafe fn remove(m: *mut Map, mut key: i64) {
         );
     }
 }
+/// Chooses the memfile page size from the OS block size, clamping to `[1048, 50000]` or defaulting to `4096`.
+#[inline]
+pub(crate) fn choose_page_size(fd_block_size: u64) -> u32 {
+    if (1048..=50000).contains(&fd_block_size) {
+        fd_block_size as u32
+    } else {
+        4096
+    }
+}
+
+/// Computes the initial number of pages in an existing swap file of `file_size` bytes.
+#[inline]
+pub(crate) fn initial_block_count(file_size: i64, page_size: u32) -> i64 {
+    if file_size <= 0 {
+        0
+    } else {
+        let ps = i64::from(page_size);
+        assert!(file_size <= i64::MAX - (ps - 1));
+        (file_size + ps - 1) / ps
+    }
+}
+
+/// Computes the byte offset in the swap file for block `block_nr`.
+#[inline]
+pub(crate) fn block_byte_offset(block_nr: i64, page_size: u32) -> i64 {
+    block_nr.wrapping_mul(i64::from(page_size))
+}
+
+/// Computes `pages * page_size` with overflow check.
+#[inline]
+pub(crate) fn block_byte_len_checked(pages: u32, page_size: u32) -> u32 {
+    assert!(page_size > 0 && pages <= u32::MAX / page_size);
+    page_size * pages
+}
+
+/// Returns whether block number `nr` lies within `(minimum, maximum)`.
+#[inline]
+pub(crate) fn block_is_in_range(nr: i64, minimum: i64, maximum: i64) -> bool {
+    nr < maximum && nr > minimum
+}
+
+/// Returns whether block number `nr` exists on disk (`0 <= nr < infile`).
+#[inline]
+pub(crate) fn block_is_on_disk(nr: i64, infile: i64) -> bool {
+    nr >= 0 && nr < infile
+}
+
+/// Pure state transition for `reovim_mf_put`.
+/// Returns `(new_block_flags, new_memfile_dirty, was_unlocked)`.
+#[inline]
+pub(crate) fn put_block_state(
+    block_flags: u32,
+    dirty: bool,
+    memfile_dirty: i32,
+) -> (u32, i32, bool) {
+    let was_unlocked = block_flags & LOCKED == 0;
+    let mut flags = block_flags & !LOCKED;
+    let mut mf_dirty = memfile_dirty;
+    if dirty {
+        flags |= DIRTY;
+        if mf_dirty != 2 {
+            mf_dirty = 1;
+        }
+    }
+    (flags, mf_dirty, was_unlocked)
+}
+
+/// Returns whether a block should be written during `reovim_mf_sync`.
+#[inline]
+pub(crate) fn should_sync_block(
+    nr: i64,
+    block_flags: u32,
+    sync_flags: i32,
+    status: i32,
+    infile: i64,
+) -> bool {
+    if (sync_flags & 1 == 0 && nr < 0) || block_flags & DIRTY == 0 {
+        return false;
+    }
+    if status != 1 && !block_is_on_disk(nr, infile) {
+        return false;
+    }
+    !(sync_flags & 8 != 0 && nr != 0)
+}
+
+/// Selects the next block number to write: fills the gap at `infile` before writing `target_nr`.
+/// Returns `(nr_to_write, is_gap_fill)`.
+#[inline]
+pub(crate) fn next_write_block_nr(target_nr: i64, infile: i64) -> (i64, bool) {
+    if target_nr > infile {
+        (infile, true)
+    } else {
+        (target_nr, false)
+    }
+}
+
+/// Advances the on-disk `infile` high-water mark after writing `pages` starting at `written_nr`.
+#[inline]
+pub(crate) fn advance_infile(written_nr: i64, pages: u32, current_infile: i64) -> i64 {
+    current_infile.max(written_nr + i64::from(pages))
+}
+
 /// # Safety
 /// Native supplies live storage, allocator and filesystem services; fname ownership is consumed.
 pub unsafe extern "C-unwind" fn reovim_mf_open(name: *mut u8, flags: i32) -> *mut MemFile {
+    // SAFETY: Caller supplies valid filename ownership (or null) and allocator/OS services are live.
     unsafe {
         let m = reovim_xmalloc(mem::size_of::<MemFile>()).cast::<MemFile>();
         // This allocation is not zeroed. Define the retry state before it can be read.
@@ -142,24 +245,17 @@ pub unsafe extern "C-unwind" fn reovim_mf_open(name: *mut u8, flags: i32) -> *mu
         (*m).dirty = 0;
         ptr::write_bytes(&raw mut (*m).blocks, 0, 1);
         ptr::write_bytes(&raw mut (*m).translations, 0, 1);
-        (*m).page_size = 4096;
-        if (*m).fd >= 0 {
-            let size = block_size((*m).fd);
-            if (1048..=50000).contains(&size) {
-                (*m).page_size = size as u32;
-            }
-        }
+        (*m).page_size = if (*m).fd >= 0 {
+            choose_page_size(block_size((*m).fd))
+        } else {
+            4096
+        };
         let size = if (*m).fd < 0 || flags & (OPEN_FLAGS[0] | OPEN_FLAGS[1]) != 0 {
             0
         } else {
             lseek((*m).fd, 0, 2)
         };
-        if size <= 0 {
-            (*m).maximum = 0;
-        } else {
-            assert!(size <= i64::MAX - i64::from((*m).page_size - 1));
-            (*m).maximum = (size + i64::from((*m).page_size) - 1) / i64::from((*m).page_size);
-        }
+        (*m).maximum = initial_block_count(size, (*m).page_size);
         (*m).minimum = -1;
         (*m).negative = 0;
         (*m).infile = (*m).maximum;
@@ -191,11 +287,13 @@ pub unsafe extern "C-unwind" fn reovim_mf_close(m: *mut MemFile, delete: bool) {
         if delete && !(*m).name.is_null() {
             os_remove((*m).name);
         }
-        let mut i = 0;
-        while i < (*m).blocks.set.hash.keys {
-            let b = *(*m).blocks.values.cast::<*mut Block>().add(i as usize);
-            reovim_mf_free_block(b);
-            i += 1;
+        let count = (*m).blocks.set.hash.keys as usize;
+        if count > 0 {
+            let values =
+                core::slice::from_raw_parts((*m).blocks.values.cast::<*mut Block>(), count);
+            for &b in values {
+                reovim_mf_free_block(b);
+            }
         }
         while !(*m).free.is_null() {
             reovim_xfree(reovim_mf_remove_free(m).cast());
@@ -280,13 +378,14 @@ pub unsafe extern "C" fn reovim_mf_new(m: *mut MemFile, negative: bool, pages: u
 /// # Safety
 /// nr is a translated block number and the requested page count matches its disk block.
 pub unsafe extern "C-unwind" fn reovim_mf_get(m: *mut MemFile, nr: i64, pages: u32) -> *mut Block {
+    // SAFETY: Caller guarantees `m` is live and `pages` matches the on-disk block size.
     unsafe {
-        if nr >= (*m).maximum || nr <= (*m).minimum {
+        if !block_is_in_range(nr, (*m).minimum, (*m).maximum) {
             return ptr::null_mut();
         }
         let mut b = lookup(&raw mut (*m).blocks, nr);
         if b.is_null() {
-            if nr < 0 || nr >= (*m).infile {
+            if !block_is_on_disk(nr, (*m).infile) {
                 return ptr::null_mut();
             }
             if pages > 0 {
@@ -316,19 +415,14 @@ pub unsafe extern "C-unwind" fn reovim_mf_put(
     dirty: bool,
     infile: bool,
 ) {
+    // SAFETY: Caller guarantees `m` and `b` are live and `b` belongs to `m`.
     unsafe {
-        let mut flags = (*b).flags;
-        if flags & LOCKED == 0 {
+        let (flags, mf_dirty, was_unlocked) = put_block_state((*b).flags, dirty, (*m).dirty);
+        if was_unlocked {
             error(1);
         }
-        flags &= !LOCKED;
-        if dirty {
-            flags |= DIRTY;
-            if (*m).dirty != 2 {
-                (*m).dirty = 1;
-            }
-        }
         (*b).flags = flags;
+        (*m).dirty = mf_dirty;
         if infile {
             reovim_mf_translate_add(m, b);
         }
@@ -364,13 +458,7 @@ pub unsafe extern "C-unwind" fn reovim_mf_sync(m: *mut MemFile, flags: i32) -> i
         while i < (*m).blocks.set.hash.keys {
             b = *(*m).blocks.values.cast::<*mut Block>().add(i as usize);
             i += 1;
-            if (flags & 1 != 0 || (*b).number >= 0)
-                && (*b).flags & DIRTY != 0
-                && (status == 1 || ((*b).number >= 0 && (*b).number < (*m).infile))
-            {
-                if flags & 8 != 0 && (*b).number != 0 {
-                    continue;
-                }
+            if should_sync_block((*b).number, (*b).flags, flags, status, (*m).infile) {
                 if reovim_mf_write(m, b) == 0 {
                     if status == 0 {
                         break;
@@ -409,14 +497,17 @@ pub unsafe extern "C-unwind" fn reovim_mf_sync(m: *mut MemFile, flags: i32) -> i
 /// # Safety
 /// m's active map slots contain live block pointers.
 pub unsafe extern "C" fn reovim_mf_set_dirty(m: *mut MemFile) {
+    // SAFETY: Caller guarantees `m` is live and all active map slots contain live block pointers.
     unsafe {
-        let mut i = 0;
-        while i < (*m).blocks.set.hash.keys {
-            let b = *(*m).blocks.values.cast::<*mut Block>().add(i as usize);
-            if (*b).number > 0 {
-                (*b).flags |= DIRTY;
+        let count = (*m).blocks.set.hash.keys as usize;
+        if count > 0 {
+            let values =
+                core::slice::from_raw_parts((*m).blocks.values.cast::<*mut Block>(), count);
+            for &b in values {
+                if (*b).number > 0 {
+                    (*b).flags |= DIRTY;
+                }
             }
-            i += 1;
         }
         (*m).dirty = 1;
     }
@@ -490,18 +581,18 @@ pub unsafe extern "C" fn reovim_mf_remove_free(m: *mut MemFile) -> *mut Block {
 /// # Safety
 /// b's writable data allocation holds pages times the page size.
 pub unsafe extern "C-unwind" fn reovim_mf_read(m: *const MemFile, b: *mut Block) -> i32 {
+    // SAFETY: Caller guarantees `m` and `b` are live and `(*b).data` holds `pages * page_size` bytes.
     unsafe {
         if (*m).fd < 0 {
             return 0;
         }
         let page = (*m).page_size;
-        let offset = (*b).number.wrapping_mul(i64::from(page));
+        let offset = block_byte_offset((*b).number, page);
         if lseek((*m).fd, offset, 0) != offset {
             error(2);
             return 0;
         }
-        assert!(page > 0 && (*b).pages <= u32::MAX / page);
-        let size = page * (*b).pages;
+        let size = block_byte_len_checked((*b).pages, page);
         if read_eintr((*m).fd, (*b).data, size as usize) as u32 != size {
             error(3);
             return 0;
@@ -512,6 +603,7 @@ pub unsafe extern "C-unwind" fn reovim_mf_read(m: *const MemFile, b: *mut Block)
 /// # Safety
 /// m and b are live; each write retry retains Native error, reopen and padding-block order.
 pub unsafe extern "C-unwind" fn reovim_mf_write(m: *mut MemFile, b: *mut Block) -> i32 {
+    // SAFETY: Caller guarantees `m` and `b` are live and `(*b).data` holds `pages * page_size` bytes.
     unsafe {
         if (*m).fd < 0 && !(*m).reopen {
             return 0;
@@ -521,14 +613,13 @@ pub unsafe extern "C-unwind" fn reovim_mf_write(m: *mut MemFile, b: *mut Block) 
         }
         let page = (*m).page_size;
         loop {
-            let mut nr = (*b).number;
-            let other = if nr > (*m).infile {
-                nr = (*m).infile;
+            let (nr, is_gap_fill) = next_write_block_nr((*b).number, (*m).infile);
+            let other = if is_gap_fill {
                 lookup(&raw mut (*m).blocks, nr)
             } else {
                 b
             };
-            let offset = nr.wrapping_mul(i64::from(page));
+            let offset = block_byte_offset(nr, page);
             let pages = if other.is_null() { 1 } else { (*other).pages };
             let size = page.wrapping_mul(pages);
             for attempt in 1..=2 {
@@ -565,9 +656,7 @@ pub unsafe extern "C-unwind" fn reovim_mf_write(m: *mut MemFile, b: *mut Block) 
             if !other.is_null() {
                 (*other).flags &= !DIRTY;
             }
-            if nr + i64::from(pages) > (*m).infile {
-                (*m).infile = nr + i64::from(pages);
-            }
+            (*m).infile = advance_infile(nr, pages, (*m).infile);
             if nr == (*b).number {
                 break;
             }
@@ -740,6 +829,7 @@ macro_rules! native {
         /// Same contract as the retired memfile.c entry point of this name.
         #[unsafe(no_mangle)]
         pub unsafe extern "C-unwind" fn $name($($arg: $ty),*) $(-> $ret)? {
+            // SAFETY: Caller upholds the C ABI contract of the retired `memfile.c` entry point.
             unsafe { $inner($($call),*) }
         }
     )*};
@@ -762,4 +852,51 @@ native! {
     fn mf_set_fnames(m: *mut MemFile, name: *mut u8) = reovim_mf_set_names(m, name);
     fn mf_fullname(m: *mut MemFile) = reovim_mf_fullname(m);
     fn mf_need_trans(m: *const MemFile) -> bool = reovim_mf_need_translation(m);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn page_size_and_initial_blocks() {
+        assert_eq!(choose_page_size(512), 4096);
+        assert_eq!(choose_page_size(4096), 4096);
+        assert_eq!(choose_page_size(16384), 16384);
+        assert_eq!(choose_page_size(100_000), 4096);
+
+        assert_eq!(initial_block_count(0, 4096), 0);
+        assert_eq!(initial_block_count(-1, 4096), 0);
+        assert_eq!(initial_block_count(1, 4096), 1);
+        assert_eq!(initial_block_count(4096, 4096), 1);
+        assert_eq!(initial_block_count(4097, 4096), 2);
+    }
+
+    #[test]
+    fn block_range_offset_and_state_helpers() {
+        assert_eq!(block_byte_offset(3, 4096), 12288);
+        assert_eq!(block_byte_len_checked(2, 4096), 8192);
+        assert!(block_is_in_range(0, -1, 5));
+        assert!(!block_is_in_range(-1, -1, 5));
+        assert!(!block_is_in_range(5, -1, 5));
+        assert!(block_is_on_disk(0, 3));
+        assert!(!block_is_on_disk(-1, 3));
+        assert!(!block_is_on_disk(3, 3));
+
+        assert_eq!(put_block_state(LOCKED, true, 0), (DIRTY, 1, false));
+        assert_eq!(put_block_state(LOCKED, true, 2), (DIRTY, 2, false));
+        assert_eq!(put_block_state(0, false, 0), (0, 0, true));
+
+        assert!(should_sync_block(1, DIRTY, 0, 1, 5));
+        assert!(!should_sync_block(-1, DIRTY, 0, 1, 5));
+        assert!(should_sync_block(-1, DIRTY, 1, 1, 5));
+        assert!(!should_sync_block(1, DIRTY, 8, 1, 5));
+        assert!(should_sync_block(0, DIRTY, 8, 1, 5));
+        assert!(!should_sync_block(5, DIRTY, 0, 0, 5));
+
+        assert_eq!(next_write_block_nr(5, 3), (3, true));
+        assert_eq!(next_write_block_nr(2, 3), (2, false));
+        assert_eq!(advance_infile(3, 2, 3), 5);
+        assert_eq!(advance_infile(1, 1, 5), 5);
+    }
 }

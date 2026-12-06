@@ -5,7 +5,7 @@ use super::retired::{
     os_isdir, os_path_exists, path_link_exists,
 };
 use super::with_url;
-use core::{ffi::c_char, ptr};
+use core::{ffi::c_char, ptr, slice};
 use reovim_base::allocation::{reovim_xfree, reovim_xmalloc, reovim_xmemdupz};
 use reovim_base::garray::{GArray, grow};
 use reovim_base::text::{length, reovim_text_skipwhite};
@@ -19,8 +19,24 @@ const EW_EXEC: i32 = 0x40;
 const EW_ALLLINKS: i32 = 0x1000;
 const EW_SHELLCMD: i32 = 0x2000;
 
+/// Returns `true` if `bytes` is a backtick-quoted command (`len >= 2`, starts and ends with `` ` ``).
+fn is_backtick_quoted(bytes: &[u8]) -> bool {
+    bytes.len() >= 2 && bytes[0] == b'`' && bytes[bytes.len() - 1] == b'`'
+}
+
+/// Replaces every occurrence of `opposite` with `normal` in `bytes`.
+fn replace_slashes_in_place(bytes: &mut [u8], normal: u8, opposite: u8) {
+    for b in bytes {
+        if *b == opposite {
+            *b = normal;
+        }
+    }
+}
+
 pub unsafe extern "C" fn reovim_path_backtick(p: *const u8) -> bool {
-    unsafe { *p == b'`' && *p.add(1) != 0 && *p.add(length(p) - 1) == b'`' }
+    // SAFETY: Caller passes a valid NUL-terminated path string.
+    let bytes = unsafe { slice::from_raw_parts(p, length(p)) };
+    is_backtick_quoted(bytes)
 }
 
 pub unsafe extern "C" fn reovim_path_adjust_slashes(
@@ -28,18 +44,14 @@ pub unsafe extern "C" fn reovim_path_adjust_slashes(
     normal: c_char,
     opposite: c_char,
 ) {
+    // SAFETY: Caller passes a valid writable NUL-terminated path string.
     unsafe {
-        if with_url(path) != 0 || (*path == b'`' && length(path) > 2 && reovim_path_backtick(path))
-        {
+        let len = length(path);
+        let bytes = slice::from_raw_parts_mut(path, len);
+        if with_url(path) != 0 || (len > 2 && is_backtick_quoted(bytes)) {
             return;
         }
-        let mut p = path;
-        while *p != 0 {
-            if *p == opposite as u8 {
-                *p = normal as u8;
-            }
-            p = p.add(1);
-        }
+        replace_slashes_in_place(bytes, normal as u8, opposite as u8);
     }
 }
 
@@ -85,6 +97,7 @@ pub unsafe extern "C" fn reovim_path_add_file(
     expand: i32,
     platform: u32,
 ) {
+    // SAFETY: Caller guarantees `gap` is a live `GArray` and `name` is a valid NUL-terminated path.
     unsafe {
         if expand & EW_NOTFOUND == 0 {
             let exists = if expand & EW_ALLLINKS != 0 {
@@ -102,6 +115,7 @@ pub unsafe extern "C" fn reovim_path_add_file(
 }
 
 pub unsafe extern "C" fn reovim_path_free_wild(count: i32, files: *mut *mut u8) {
+    // SAFETY: Caller passes an owned `files[..count]` array of heap strings allocated by xmalloc.
     unsafe {
         if count <= 0 || files.is_null() {
             return;
@@ -119,6 +133,7 @@ pub unsafe extern "C-unwind" fn reovim_path_expand_backtick(
     expand: i32,
     platform: u32,
 ) -> i32 {
+    // SAFETY: Caller guarantees `gap` is a live `GArray` and `pattern` is a valid backtick-quoted string.
     unsafe {
         let cmd = reovim_xmemdupz(pattern.add(1).cast(), length(pattern) - 2).cast::<u8>();
         let output = if *cmd == b'=' {
@@ -162,6 +177,16 @@ pub unsafe extern "C-unwind" fn reovim_path_expand_backtick(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn backtick_quoted_checks_delimiters_and_length() {
+        assert!(!is_backtick_quoted(b""));
+        assert!(!is_backtick_quoted(b"`"));
+        assert!(is_backtick_quoted(b"``"));
+        assert!(is_backtick_quoted(b"`ls`"));
+        assert!(!is_backtick_quoted(b"`ls"));
+    }
+
     #[test]
     fn slash_adjust_respects_quoted_commands_and_urls() {
         for (input, expected) in [
@@ -173,6 +198,7 @@ mod tests {
         ] {
             let mut buf = input.as_bytes().to_vec();
             buf.push(0);
+            // SAFETY: `buf` is a valid NUL-terminated mutable buffer.
             unsafe {
                 reovim_path_adjust_slashes(buf.as_mut_ptr(), b'\\' as c_char, b'/' as c_char);
             }

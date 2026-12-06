@@ -222,9 +222,297 @@ pub fn key_cmp_ref(a: &Key, b: &Key) -> i32 {
         0
     }
 }
-#[inline(always)]
-pub fn key_cmp(a: Key, b: Key) -> i32 {
-    key_cmp_ref(&a, &b)
+/// Binary-searches sorted `keys` for `target` using `key_cmp_ref`.
+/// Returns `(index, exact_match)` where `index` is the matching slot or the largest slot `< target`
+/// (or `-1` if `keys` is empty or `target < keys[0]`).
+#[inline]
+pub(crate) fn search_keys(keys: &[Key], target: &Key) -> (i32, bool) {
+    let end = keys.len();
+    if end == 0 {
+        return (-1, false);
+    }
+    let c0 = key_cmp_ref(&keys[0], target);
+    if c0 >= 0 {
+        return if c0 == 0 { (0, true) } else { (-1, false) };
+    }
+    if key_cmp_ref(&keys[end - 1], target) < 0 {
+        return (end as i32 - 1, false);
+    }
+    let mut begin = 1usize;
+    let mut hi = end - 1;
+    while begin < hi {
+        let middle = (begin + hi) >> 1;
+        if key_cmp_ref(&keys[middle], target) < 0 {
+            begin = middle + 1;
+        } else {
+            hi = middle;
+        }
+    }
+    if key_cmp_ref(target, &keys[begin]) == 0 {
+        (begin as i32, true)
+    } else {
+        (begin as i32 - 1, false)
+    }
+}
+
+/// Rounds `size` up to the next power of two using the original 5-shift `kv_roundup32` formula.
+#[inline]
+pub(crate) fn roundup_pow2(mut size: usize) -> usize {
+    size -= 1;
+    for shift in [1, 2, 4, 8, 16] {
+        size |= size >> shift;
+    }
+    size + 1
+}
+
+/// Inserts `id` into sorted `buf[..len]`, writing into `buf[..len + 1]`.
+#[inline]
+pub(crate) fn sorted_insert_into_buf(buf: &mut [u64], len: usize, id: u64) {
+    if len == 0 || buf[len - 1] <= id {
+        buf[len] = id;
+    } else {
+        let pos = buf[..len].partition_point(|&v| v <= id);
+        buf.copy_within(pos..len, pos + 1);
+        buf[pos] = id;
+    }
+}
+
+/// Removes `id` from sorted `items` in place, returning the new length if found.
+#[inline]
+pub(crate) fn sorted_remove_from_slice(items: &mut [u64], id: u64) -> Option<usize> {
+    let idx = items.binary_search(&id).ok()?;
+    let len = items.len();
+    items.copy_within(idx + 1..len, idx);
+    Some(len - 1)
+}
+
+/// Splits common elements out of two sorted slices `x` and `y`, invoking `on_common` for each
+/// shared element and compacting the remaining elements in place. Returns `(new_x_len, new_y_len)`.
+pub(crate) fn sorted_merge_split(
+    x: &mut [u64],
+    y: &mut [u64],
+    mut on_common: impl FnMut(u64),
+) -> (usize, usize) {
+    let (x_len, y_len) = (x.len(), y.len());
+    if x_len == 0 || y_len == 0 || x[x_len - 1] < y[0] || y[y_len - 1] < x[0] {
+        return (x_len, y_len);
+    }
+    let (mut xi, mut yi, mut xn, mut yn) = (0, 0, 0, 0);
+    while xi < x_len && yi < y_len {
+        let a = x[xi];
+        let b = y[yi];
+        if a == b {
+            on_common(a);
+            xi += 1;
+            yi += 1;
+        } else if a < b {
+            x[xn] = a;
+            xn += 1;
+            xi += 1;
+        } else {
+            y[yn] = b;
+            yn += 1;
+            yi += 1;
+        }
+    }
+    if xi < x_len {
+        let n = x_len - xi;
+        if xn < xi {
+            x.copy_within(xi..x_len, xn);
+        }
+        xn += n;
+    }
+    if yi < y_len {
+        let n = y_len - yi;
+        if yn < yi {
+            y.copy_within(yi..y_len, yn);
+        }
+        yn += n;
+    }
+    (xn, yn)
+}
+
+/// Visits every element present in both sorted slices `x` and `y` in ascending order.
+pub(crate) fn sorted_common(x: &[u64], y: &[u64], mut on_common: impl FnMut(u64)) {
+    if x.is_empty() || y.is_empty() || x[x.len() - 1] < y[0] || y[y.len() - 1] < x[0] {
+        return;
+    }
+    let (mut xi, mut yi) = (0, 0);
+    while xi < x.len() && yi < y.len() {
+        let a = x[xi];
+        let b = y[yi];
+        if a == b {
+            on_common(a);
+            xi += 1;
+            yi += 1;
+        } else if a < b {
+            xi += 1;
+        } else {
+            yi += 1;
+        }
+    }
+}
+
+/// Counts how many elements in sorted `y` are not already in sorted `x`.
+pub(crate) fn sorted_union_extra(x: &[u64], y: &[u64]) -> usize {
+    let (mut xi, mut yi, mut extra) = (0, 0, 0);
+    while xi < x.len() && yi < y.len() {
+        let a = x[xi];
+        let b = y[yi];
+        if a == b {
+            xi += 1;
+            yi += 1;
+        } else if a < b {
+            xi += 1;
+        } else {
+            extra += 1;
+            yi += 1;
+        }
+    }
+    extra + (y.len() - yi)
+}
+
+/// Merges sorted `y` into sorted `buf[..x_len]` backwards into `buf[..x_len + extra]`.
+pub(crate) fn sorted_union_backwards(buf: &mut [u64], x_len: usize, y: &[u64]) {
+    let mut rx = x_len;
+    let mut ry = y.len();
+    let mut out = buf.len();
+    while ry > 0 {
+        if rx == 0 {
+            buf[..ry].copy_from_slice(&y[..ry]);
+            break;
+        }
+        let a = buf[rx - 1];
+        let b = y[ry - 1];
+        out -= 1;
+        if a == b {
+            buf[out] = a;
+            rx -= 1;
+            ry -= 1;
+        } else if a > b {
+            buf[out] = a;
+            rx -= 1;
+        } else {
+            buf[out] = b;
+            ry -= 1;
+        }
+        if out == rx {
+            break;
+        }
+    }
+}
+
+/// Subtracts sorted `y` from sorted `x` in place, returning the new length of `x`.
+pub(crate) fn sorted_subtract_in_place(x: &mut [u64], y: &[u64]) -> usize {
+    let x_len = x.len();
+    if x_len == 0 || y.is_empty() || x[x_len - 1] < y[0] || y[y.len() - 1] < x[0] {
+        return x_len;
+    }
+    let (mut xi, mut yi, mut xn) = (0, 0, 0);
+    while xi < x_len && yi < y.len() {
+        let a = x[xi];
+        let b = y[yi];
+        if a == b {
+            xi += 1;
+            yi += 1;
+        } else if a < b {
+            x[xn] = a;
+            xn += 1;
+            xi += 1;
+        } else {
+            yi += 1;
+        }
+    }
+    if xi < x_len {
+        let n = x_len - xi;
+        if xn < xi {
+            x.copy_within(xi..x_len, xn);
+        }
+        xn += n;
+    }
+    xn
+}
+
+/// Accumulates `key`'s metadata flags into `meta` (and notes invalidated marks).
+#[inline]
+pub fn meta_add_key(meta: &mut [u32; META_COUNT], key: &Key) {
+    if key.flags & (END | INVALID) == 0 {
+        for (slot, &flag) in meta.iter_mut().zip(META_FLAGS.iter()) {
+            *slot += u32::from(key.flags as u32 & flag != 0);
+        }
+    } else if key.flags & INVALID != 0 {
+        note_invalidated_mark();
+    }
+}
+
+/// Returns the metadata vector describing a single `key`.
+#[inline]
+pub fn meta_for_key(key: &Key) -> [u32; META_COUNT] {
+    let mut meta = [0; META_COUNT];
+    meta_add_key(&mut meta, key);
+    meta
+}
+
+/// Computes the combined metadata for a node's keys and (for internal nodes) child metadata.
+pub fn meta_accumulate_node(keys: &[Key], child_metas: &[[u32; META_COUNT]]) -> [u32; META_COUNT] {
+    let mut meta = [0; META_COUNT];
+    for key in keys {
+        meta_add_key(&mut meta, key);
+    }
+    for child in child_metas {
+        for (slot, &c) in meta.iter_mut().zip(child.iter()) {
+            *slot += c;
+        }
+    }
+    meta
+}
+
+/// Returns whether any masked metadata count is nonzero under `filter`.
+#[inline]
+pub fn meta_matches_filter(meta: &[u32; META_COUNT], filter: &[u32; META_COUNT]) -> bool {
+    let mut count = 0u32;
+    for (&m, &f) in meta.iter().zip(filter.iter()) {
+        count = count.wrapping_add(m & f);
+    }
+    count > 0
+}
+
+/// Collapses a 5-element metadata filter into a bitmask of `Key::flags`.
+#[inline]
+pub fn meta_filter_mask(filter: &[u32; META_COUNT]) -> u32 {
+    let mut mask = 0u32;
+    for (&flag, &f) in META_FLAGS.iter().zip(filter.iter()) {
+        mask |= flag & f;
+    }
+    mask
+}
+
+/// Adds `delta` into `dst` elementwise with wrapping arithmetic.
+#[inline]
+pub fn meta_wrapping_add(dst: &mut [u32; META_COUNT], delta: &[u32; META_COUNT]) {
+    for (slot, &d) in dst.iter_mut().zip(delta.iter()) {
+        *slot = slot.wrapping_add(d);
+    }
+}
+
+/// Subtracts `delta` from `dst` elementwise with wrapping arithmetic.
+#[inline]
+pub fn meta_wrapping_sub(dst: &mut [u32; META_COUNT], delta: &[u32; META_COUNT]) {
+    for (slot, &d) in dst.iter_mut().zip(delta.iter()) {
+        *slot = slot.wrapping_sub(d);
+    }
+}
+
+/// Applies `new - old` into `dst` elementwise with wrapping arithmetic.
+#[inline]
+pub fn meta_apply_delta(
+    dst: &mut [u32; META_COUNT],
+    old: &[u32; META_COUNT],
+    new: &[u32; META_COUNT],
+) {
+    for ((slot, &o), &n) in dst.iter_mut().zip(old.iter()).zip(new.iter()) {
+        *slot = slot.wrapping_add(n.wrapping_sub(o));
+    }
 }
 
 /// # Safety
@@ -233,33 +521,8 @@ pub fn key_cmp(a: Key, b: Key) -> i32 {
 pub(crate) unsafe fn marktree_getp_aux_ref(node: *const Node, key: &Key) -> i32 {
     // SAFETY: Caller guarantees `node` is a live mark-tree node with `count` valid keys.
     unsafe {
-        let end = (*node).count;
-        if end == 0 {
-            return -1;
-        }
-        let keys = (*node).keys.as_ptr();
-        let c0 = key_cmp_ref(&*keys, key);
-        if c0 >= 0 {
-            return if c0 == 0 { 0 } else { -1 };
-        }
-        if key_cmp_ref(&*keys.add(end as usize - 1), key) < 0 {
-            return end - 1;
-        }
-        let mut begin = 1;
-        let mut hi = end - 1;
-        while begin < hi {
-            let middle = (begin + hi) >> 1;
-            if key_cmp_ref(&*keys.add(middle as usize), key) < 0 {
-                begin = middle + 1;
-            } else {
-                hi = middle;
-            }
-        }
-        if key_cmp_ref(key, &*keys.add(begin as usize)) == 0 {
-            begin
-        } else {
-            begin - 1
-        }
+        let n = &*node;
+        search_keys(&n.keys[..n.count as usize], key).0
     }
 }
 
@@ -269,56 +532,24 @@ pub(crate) unsafe fn marktree_getp_aux_ref(node: *const Node, key: &Key) -> i32 
 pub unsafe fn marktree_getp_aux(node: *const Node, key: Key, matched: *mut bool) -> i32 {
     // SAFETY: Caller guarantees `node` is live and `matched`, if non-null, is writable.
     unsafe {
-        let mut end = (*node).count;
-        if end == 0 {
-            if !matched.is_null() {
-                *matched = false;
-            }
-            return -1;
-        }
-        let keys = (*node).keys.as_ptr();
-        let c0 = key_cmp_ref(&*keys, &key);
-        if c0 >= 0 {
-            let found = c0 == 0;
-            if !matched.is_null() {
-                *matched = found;
-            }
-            return if found { 0 } else { -1 };
-        }
-        if key_cmp_ref(&*keys.add(end as usize - 1), &key) < 0 {
-            if !matched.is_null() {
-                *matched = false;
-            }
-            return end - 1;
-        }
-        let mut begin = 1;
-        end -= 1;
-        while begin < end {
-            let middle = (begin + end) >> 1;
-            if key_cmp_ref(&*keys.add(middle as usize), &key) < 0 {
-                begin = middle + 1;
-            } else {
-                end = middle;
-            }
-        }
-        let found = key_cmp_ref(&key, &*keys.add(begin as usize)) == 0;
+        let n = &*node;
+        let (idx, found) = search_keys(&n.keys[..n.count as usize], &key);
         if !matched.is_null() {
             *matched = found;
         }
-        if !found {
-            begin -= 1;
-        }
-        begin
+        idx
     }
 }
 /// # Safety
 /// Only internal nodes have allocated trailing `Inner` storage.
 pub unsafe fn inner(node: *mut Node) -> *mut Inner {
+    // SAFETY: Caller guarantees `node` is an internal node allocated with trailing `Inner`.
     unsafe { ptr::addr_of_mut!((*node).inner).cast() }
 }
 /// # Safety
 /// Tree and hash storage are live and satisfy the Native map contract.
 pub unsafe fn id2node(tree: *mut Tree, id: u64) -> *mut Node {
+    // SAFETY: Caller guarantees `tree` and its `index` map are live.
     unsafe {
         let value = maps::reovim_map_ref(
             ptr::addr_of_mut!((*tree).index),
@@ -338,6 +569,7 @@ pub unsafe fn id2node(tree: *mut Tree, id: u64) -> *mut Node {
 /// # Safety
 /// Key belongs to the live node; map reallocations do not retain pointers to its slots.
 pub unsafe fn refkey(tree: *mut Tree, node: *mut Node, index: i32) {
+    // SAFETY: Caller guarantees `tree` and `node` are live and `index < (*node).count`.
     unsafe {
         let id = lookup_key((*node).keys[index as usize]);
         let initial = ptr::null_mut::<Node>();
@@ -357,6 +589,7 @@ pub unsafe fn refkey(tree: *mut Tree, node: *mut Node, index: i32) {
 /// # Safety
 /// Vector remains at its pinned address while its inline storage is referenced.
 pub unsafe fn init_intersection(vector: *mut Intersection) {
+    // SAFETY: Caller guarantees `vector` is writable and pinned while inline storage is active.
     unsafe {
         (*vector).size = 0;
         (*vector).capacity = 4;
@@ -366,6 +599,7 @@ pub unsafe fn init_intersection(vector: *mut Intersection) {
 /// # Safety
 /// Vector has Native inline/heap ownership, and allocation services are live.
 pub unsafe fn resize_intersection(vector: *mut Intersection, capacity: usize) {
+    // SAFETY: Caller guarantees `vector` has valid inline/heap ownership and `size <= capacity`.
     unsafe {
         let capacity = capacity.max(4);
         let local = ptr::addr_of_mut!((*vector).inline).cast::<u64>();
@@ -392,22 +626,17 @@ pub unsafe fn resize_intersection(vector: *mut Intersection, capacity: usize) {
 /// # Safety
 /// Vector is initialized; caller retains ownership of all existing entries.
 pub unsafe fn ensure_more(vector: *mut Intersection, count: usize) {
+    // SAFETY: Caller guarantees `vector` is initialized and exclusively owned.
     unsafe {
         if (*vector).capacity < (*vector).size + count {
-            // Same rounding as Native kv_roundup32, with the original five shift steps.
-            let mut size = (*vector).size + count;
-            size -= 1;
-            for shift in [1, 2, 4, 8, 16] {
-                size |= size >> shift;
-            }
-            size += 1;
-            resize_intersection(vector, size);
+            resize_intersection(vector, roundup_pow2((*vector).size + count));
         }
     }
 }
 /// # Safety
 /// Vector is initialized and may grow without aliasing another vector's heap storage.
 pub unsafe fn push_intersection(vector: *mut Intersection, id: u64) {
+    // SAFETY: Caller guarantees `vector` is initialized and exclusively owned.
     unsafe {
         if (*vector).size == (*vector).capacity {
             resize_intersection(vector, (*vector).capacity << 1);
@@ -419,6 +648,7 @@ pub unsafe fn push_intersection(vector: *mut Intersection, id: u64) {
 /// # Safety
 /// Vector has Native ownership; inline storage must never be freed.
 pub unsafe fn destroy_intersection(vector: *mut Intersection) {
+    // SAFETY: Caller guarantees `vector` owns its heap buffer if `items != &mut inline`.
     unsafe {
         if (*vector).items != ptr::addr_of_mut!((*vector).inline).cast() {
             crate::garray::ga_free((*vector).items.cast());
@@ -428,6 +658,7 @@ pub unsafe fn destroy_intersection(vector: *mut Intersection) {
 /// # Safety
 /// Sorted intersection vector is live and readable.
 pub unsafe fn intersection_has(vector: *const Intersection, id: u64) -> bool {
+    // SAFETY: Caller guarantees `vector` is live and `items[..size]` is readable.
     unsafe {
         let len = (*vector).size;
         if len == 0 {
@@ -447,14 +678,8 @@ unsafe fn intersect_node_slow(vector: *mut Intersection, id: u64) {
         if len == (*vector).capacity {
             resize_intersection(vector, (*vector).capacity << 1);
         }
-        let items = (*vector).items;
-        if len == 0 || *items.add(len - 1) <= id {
-            *items.add(len) = id;
-        } else {
-            let pos = core::slice::from_raw_parts(items, len).partition_point(|&v| v <= id);
-            ptr::copy(items.add(pos), items.add(pos + 1), len - pos);
-            *items.add(pos) = id;
-        }
+        let buf = core::slice::from_raw_parts_mut((*vector).items, len + 1);
+        sorted_insert_into_buf(buf, len, id);
         (*vector).size = len + 1;
     }
 }
@@ -479,20 +704,20 @@ pub unsafe fn intersect_node(_tree: *mut Tree, node: *mut Node, id: u64) {
 /// # Safety
 /// Node vector is exclusively mutated and its entries are sorted.
 pub unsafe fn unintersect_node(_tree: *mut Tree, node: *mut Node, id: u64, strict: bool) {
+    // SAFETY: Caller guarantees `node` is exclusively owned and `intersect` is sorted.
     unsafe {
         debug_assert!(id & 1 == 0);
         let vector = ptr::addr_of_mut!((*node).intersect);
         let len = (*vector).size;
-        let items = (*vector).items;
-        let found = if len == 0 {
-            Err(0)
-        } else {
-            core::slice::from_raw_parts(items, len).binary_search(&id)
-        };
-        debug_assert!(!strict || found.is_ok());
-        if let Ok(i) = found {
-            ptr::copy(items.add(i + 1), items.add(i), len - i - 1);
-            (*vector).size = len - 1;
+        if len == 0 {
+            debug_assert!(!strict);
+            return;
+        }
+        let items = core::slice::from_raw_parts_mut((*vector).items, len);
+        let removed = sorted_remove_from_slice(items, id);
+        debug_assert!(!strict || removed.is_some());
+        if let Some(new_len) = removed {
+            (*vector).size = new_len;
         }
     }
 }
@@ -503,49 +728,15 @@ pub unsafe fn intersect_merge(
     x: *mut Intersection,
     y: *mut Intersection,
 ) {
+    // SAFETY: Caller guarantees `merged`, `x`, and `y` have disjoint, valid buffers.
     unsafe {
-        let x_len = (*x).size;
-        let y_len = (*y).size;
+        let (x_len, y_len) = ((*x).size, (*y).size);
         if x_len == 0 || y_len == 0 {
             return;
         }
-        let x_items = (*x).items;
-        let y_items = (*y).items;
-        if *x_items.add(x_len - 1) < *y_items || *y_items.add(y_len - 1) < *x_items {
-            return;
-        }
-        let (mut xi, mut yi, mut xn, mut yn) = (0, 0, 0, 0);
-        while xi < x_len && yi < y_len {
-            let a = *x_items.add(xi);
-            let b = *y_items.add(yi);
-            if a == b {
-                push_intersection(merged, a);
-                xi += 1;
-                yi += 1;
-            } else if a < b {
-                *x_items.add(xn) = a;
-                xn += 1;
-                xi += 1;
-            } else {
-                *y_items.add(yn) = b;
-                yn += 1;
-                yi += 1;
-            }
-        }
-        if xi < x_len {
-            let n = x_len - xi;
-            if xn < xi {
-                ptr::copy(x_items.add(xi), x_items.add(xn), n);
-            }
-            xn += n;
-        }
-        if yi < y_len {
-            let n = y_len - yi;
-            if yn < yi {
-                ptr::copy(y_items.add(yi), y_items.add(yn), n);
-            }
-            yn += n;
-        }
+        let x_slice = core::slice::from_raw_parts_mut((*x).items, x_len);
+        let y_slice = core::slice::from_raw_parts_mut((*y).items, y_len);
+        let (xn, yn) = sorted_merge_split(x_slice, y_slice, |id| push_intersection(merged, id));
         (*x).size = xn;
         (*y).size = yn;
     }
@@ -557,149 +748,69 @@ pub unsafe fn intersect_common(
     x: *const Intersection,
     y: *const Intersection,
 ) {
+    // SAFETY: Caller guarantees `output`, `x`, and `y` have disjoint, valid buffers.
     unsafe {
-        let x_len = (*x).size;
-        let y_len = (*y).size;
+        let (x_len, y_len) = ((*x).size, (*y).size);
         if x_len == 0 || y_len == 0 {
             return;
         }
-        let x_items = (*x).items;
-        let y_items = (*y).items;
-        if *x_items.add(x_len - 1) < *y_items || *y_items.add(y_len - 1) < *x_items {
-            return;
-        }
-        let (mut xi, mut yi) = (0, 0);
-        while xi < x_len && yi < y_len {
-            let a = *x_items.add(xi);
-            let b = *y_items.add(yi);
-            if a == b {
-                push_intersection(output, a);
-                xi += 1;
-                yi += 1;
-            } else if a < b {
-                xi += 1;
-            } else {
-                yi += 1;
-            }
-        }
+        let x_slice = core::slice::from_raw_parts((*x).items, x_len);
+        let y_slice = core::slice::from_raw_parts((*y).items, y_len);
+        sorted_common(x_slice, y_slice, |id| push_intersection(output, id));
     }
 }
 /// # Safety
 /// Destination and source have disjoint storage; both are sorted.
 pub unsafe fn intersect_add(x: *mut Intersection, y: *const Intersection) {
+    // SAFETY: Caller guarantees `x` and `y` have disjoint, valid sorted buffers.
     unsafe {
         let y_len = (*y).size;
         if y_len == 0 {
             return;
         }
         let x_len = (*x).size;
-        let y_items = (*y).items;
+        let y_slice = core::slice::from_raw_parts((*y).items, y_len);
         if x_len == 0 {
             ensure_more(x, y_len);
-            ptr::copy_nonoverlapping(y_items, (*x).items, y_len);
+            core::slice::from_raw_parts_mut((*x).items, y_len).copy_from_slice(y_slice);
             (*x).size = y_len;
             return;
         }
-        let x_items = (*x).items;
-        // Fast path: all of `y` strictly follows `x`.
-        if *x_items.add(x_len - 1) < *y_items {
+        let x_slice = core::slice::from_raw_parts((*x).items, x_len);
+        if x_slice[x_len - 1] < y_slice[0] {
             ensure_more(x, y_len);
-            ptr::copy_nonoverlapping(y_items, (*x).items.add(x_len), y_len);
+            core::slice::from_raw_parts_mut((*x).items.add(x_len), y_len).copy_from_slice(y_slice);
             (*x).size = x_len + y_len;
             return;
         }
-        // O(N + M) in-place sorted union: count new elements, reserve once, then merge backwards.
-        let (mut xi, mut yi, mut extra) = (0, 0, 0);
-        while xi < x_len && yi < y_len {
-            let a = *x_items.add(xi);
-            let b = *y_items.add(yi);
-            if a == b {
-                xi += 1;
-                yi += 1;
-            } else if a < b {
-                xi += 1;
-            } else {
-                extra += 1;
-                yi += 1;
-            }
-        }
-        extra += y_len - yi;
+        let extra = sorted_union_extra(x_slice, y_slice);
         if extra == 0 {
             return;
         }
         ensure_more(x, extra);
-        let x_items = (*x).items;
-        let mut rx = x_len;
-        let mut ry = y_len;
-        let mut out = x_len + extra;
-        while ry > 0 {
-            if rx == 0 {
-                ptr::copy_nonoverlapping(y_items, x_items, ry);
-                break;
-            }
-            let a = *x_items.add(rx - 1);
-            let b = *y_items.add(ry - 1);
-            out -= 1;
-            if a == b {
-                *x_items.add(out) = a;
-                rx -= 1;
-                ry -= 1;
-            } else if a > b {
-                *x_items.add(out) = a;
-                rx -= 1;
-            } else {
-                *x_items.add(out) = b;
-                ry -= 1;
-            }
-            if out == rx {
-                break;
-            }
-        }
+        let buf = core::slice::from_raw_parts_mut((*x).items, x_len + extra);
+        sorted_union_backwards(buf, x_len, y_slice);
         (*x).size = x_len + extra;
     }
 }
 /// # Safety
 /// The two sorted vectors have disjoint storage.
 pub unsafe fn intersect_sub(x: *mut Intersection, y: *const Intersection) {
+    // SAFETY: Caller guarantees `x` and `y` have disjoint, valid sorted buffers.
     unsafe {
-        let x_len = (*x).size;
-        let y_len = (*y).size;
+        let (x_len, y_len) = ((*x).size, (*y).size);
         if x_len == 0 || y_len == 0 {
             return;
         }
-        let x_items = (*x).items;
-        let y_items = (*y).items;
-        if *x_items.add(x_len - 1) < *y_items || *y_items.add(y_len - 1) < *x_items {
-            return;
-        }
-        let (mut xi, mut yi, mut xn) = (0, 0, 0);
-        while xi < x_len && yi < y_len {
-            let a = *x_items.add(xi);
-            let b = *y_items.add(yi);
-            if a == b {
-                xi += 1;
-                yi += 1;
-            } else if a < b {
-                *x_items.add(xn) = a;
-                xn += 1;
-                xi += 1;
-            } else {
-                yi += 1;
-            }
-        }
-        if xi < x_len {
-            let n = x_len - xi;
-            if xn < xi {
-                ptr::copy(x_items.add(xi), x_items.add(xn), n);
-            }
-            xn += n;
-        }
-        (*x).size = xn;
+        let x_slice = core::slice::from_raw_parts_mut((*x).items, x_len);
+        let y_slice = core::slice::from_raw_parts((*y).items, y_len);
+        (*x).size = sorted_subtract_in_place(x_slice, y_slice);
     }
 }
 /// # Safety
 /// Copy/move follows Native kvi_move ownership: source must not subsequently destroy moved heap storage.
 pub unsafe fn kvi_move(dest: *mut Intersection, source: *const Intersection) {
+    // SAFETY: Caller guarantees `dest` and `source` are valid and `source` transfers ownership.
     unsafe {
         (*dest).size = (*source).size;
         (*dest).capacity = (*source).capacity;
@@ -718,6 +829,7 @@ pub unsafe fn kvi_move(dest: *mut Intersection, source: *const Intersection) {
 /// # Safety
 /// Tree host allocation may release unrelated storage but must not invalidate this live tree.
 pub unsafe fn marktree_alloc_node(tree: *mut Tree, internal: bool) -> *mut Node {
+    // SAFETY: Caller guarantees `tree` is live and allocator is initialized.
     unsafe {
         let size = mem::size_of::<Node>() + if internal { mem::size_of::<Inner>() } else { 0 };
         let node = allocation::reovim_xcalloc(1, size).cast::<Node>();
@@ -727,57 +839,25 @@ pub unsafe fn marktree_alloc_node(tree: *mut Tree, internal: bool) -> *mut Node 
     }
 }
 /// # Safety
-/// Metadata array has five writable elements and key is valid.
-pub unsafe fn meta_describe_key_inc(meta: *mut u32, key: *const Key) {
-    unsafe {
-        if (*key).flags & (END | INVALID) == 0 {
-            for (i, flag) in META_FLAGS.iter().enumerate() {
-                *meta.add(i) += u32::from((*key).flags as u32 & flag != 0);
-            }
-        } else if (*key).flags & INVALID != 0 {
-            note_invalidated_mark();
-        }
-    }
-}
-/// # Safety
-/// Metadata array has five writable elements.
-pub unsafe fn meta_describe_key(meta: *mut u32, key: Key) {
-    unsafe {
-        meta.write_bytes(0, META_COUNT);
-        meta_describe_key_inc(meta, &key);
-    }
-}
-/// # Safety
 /// Node is live; internal child metadata counts have been maintained.
-pub unsafe fn meta_describe_node(meta: *mut u32, node: *const Node) {
+pub unsafe fn meta_describe_node(node: *const Node) -> [u32; META_COUNT] {
+    // SAFETY: Caller guarantees `node` is live with `count` keys and (if internal) `count + 1` child metas.
     unsafe {
-        meta.write_bytes(0, META_COUNT);
-        for i in 0..(*node).count {
-            meta_describe_key_inc(meta, ptr::addr_of!((*node).keys[i as usize]));
-        }
-        if (*node).level != 0 {
-            for i in 0..=(*node).count {
-                for m in 0..META_COUNT {
-                    *meta.add(m) += (*inner(node.cast_mut())).meta[i as usize][m];
-                }
-            }
-        }
-    }
-}
-/// # Safety
-/// Both arrays have five readable elements; addition follows Native unsigned arithmetic.
-pub unsafe fn meta_has(meta: *const u32, filter: *const u32) -> bool {
-    unsafe {
-        let mut count = 0u32;
-        for m in 0..META_COUNT {
-            count = count.wrapping_add(*meta.add(m) & *filter.add(m));
-        }
-        count > 0
+        let n = &*node;
+        let count = n.count as usize;
+        let keys = &n.keys[..count];
+        let child_metas = if n.level != 0 {
+            &(&*inner(node.cast_mut())).meta[..=count]
+        } else {
+            &[]
+        };
+        meta_accumulate_node(keys, child_metas)
     }
 }
 /// # Safety
 /// Internal node owns its child intersections exclusively.
 pub unsafe fn bubble_up(node: *mut Node) {
+    // SAFETY: Caller guarantees `node` is an internal node owning its child intersections.
     unsafe {
         let first = (*inner(node)).children[0];
         let last = (*inner(node)).children[(*node).count as usize];
@@ -806,6 +886,7 @@ pub unsafe fn bubble_up(node: *mut Node) {
 /// # Safety
 /// Node is unlinked and its heap intersection belongs to this tree.
 pub unsafe fn marktree_free_node(tree: *mut Tree, node: *mut Node) {
+    // SAFETY: Caller guarantees `node` is unlinked and exclusively owned by `tree`.
     unsafe {
         destroy_intersection(ptr::addr_of_mut!((*node).intersect));
         crate::garray::ga_free(node.cast());
@@ -815,6 +896,7 @@ pub unsafe fn marktree_free_node(tree: *mut Tree, node: *mut Node) {
 /// # Safety
 /// Subtree ownership is exclusive and child pointers form a valid finite tree.
 pub unsafe fn marktree_free_subtree(tree: *mut Tree, node: *mut Node) {
+    // SAFETY: Caller guarantees `node` subtree is exclusively owned and acyclic.
     unsafe {
         if (*node).level != 0 {
             for i in 0..=(*node).count {
@@ -827,6 +909,7 @@ pub unsafe fn marktree_free_subtree(tree: *mut Tree, node: *mut Node) {
 /// # Safety
 /// Tree owns its node and map storage exclusively.
 pub unsafe fn marktree_clear(tree: *mut Tree) {
+    // SAFETY: Caller guarantees `tree` exclusively owns its nodes and index map.
     unsafe {
         if !(*tree).root.is_null() {
             marktree_free_subtree(tree, (*tree).root);
@@ -836,5 +919,126 @@ pub unsafe fn marktree_clear(tree: *mut Tree) {
         (*tree).key_count = 0;
         (*tree).meta = [0; META_COUNT];
         debug_assert!((*tree).node_count == 0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_key(row: i32, col: i32, id: u32, flags: u16) -> Key {
+        let mut k = invalid_key();
+        k.pos = Pos { row, col };
+        k.id = id;
+        k.flags = flags;
+        k
+    }
+
+    #[test]
+    fn search_keys_handles_empty_edges_and_matches() {
+        let target = test_key(1, 5, 1, 0);
+        assert_eq!(search_keys(&[], &target), (-1, false));
+
+        let keys = [
+            test_key(1, 2, 1, 0),
+            test_key(1, 5, 2, 0),
+            test_key(2, 0, 3, RIGHT),
+            test_key(3, 4, 4, 0),
+        ];
+        assert_eq!(search_keys(&keys, &test_key(0, 0, 0, 0)), (-1, false));
+        assert_eq!(search_keys(&keys, &test_key(1, 2, 0, 0)), (0, true));
+        assert_eq!(search_keys(&keys, &test_key(1, 5, 0, 0)), (1, true));
+        assert_eq!(search_keys(&keys, &test_key(1, 9, 0, 0)), (1, false));
+        assert_eq!(search_keys(&keys, &test_key(2, 0, 0, RIGHT)), (2, true));
+        assert_eq!(search_keys(&keys, &test_key(9, 9, 0, 0)), (3, false));
+    }
+
+    #[test]
+    fn sorted_intersection_operations_preserve_order() {
+        assert_eq!(roundup_pow2(5), 8);
+        assert_eq!(roundup_pow2(8), 8);
+        assert_eq!(roundup_pow2(9), 16);
+
+        let mut buf = [2, 6, 10, 0];
+        sorted_insert_into_buf(&mut buf, 3, 4);
+        assert_eq!(buf, [2, 4, 6, 10]);
+        assert_eq!(sorted_remove_from_slice(&mut buf, 6), Some(3));
+        assert_eq!(&buf[..3], &[2, 4, 10]);
+        assert_eq!(sorted_remove_from_slice(&mut buf[..3], 8), None);
+
+        let mut x = [2, 4, 6, 8];
+        let mut y = [4, 8, 12];
+        let mut common = Vec::new();
+        let (xn, yn) = sorted_merge_split(&mut x, &mut y, |v| common.push(v));
+        assert_eq!(common, vec![4, 8]);
+        assert_eq!(&x[..xn], &[2, 6]);
+        assert_eq!(&y[..yn], &[12]);
+
+        let mut seen = Vec::new();
+        sorted_common(&[2, 4, 6], &[4, 6, 10], |v| seen.push(v));
+        assert_eq!(seen, vec![4, 6]);
+
+        let extra = sorted_union_extra(&[2, 6, 10], &[4, 6, 8, 12]);
+        assert_eq!(extra, 3);
+        let mut union_buf = [2, 6, 10, 0, 0, 0];
+        sorted_union_backwards(&mut union_buf, 3, &[4, 6, 8, 12]);
+        assert_eq!(union_buf, [2, 4, 6, 8, 10, 12]);
+
+        let new_len = sorted_subtract_in_place(&mut union_buf, &[4, 10, 99]);
+        assert_eq!(&union_buf[..new_len], &[2, 6, 8, 12]);
+    }
+
+    #[test]
+    fn intersect_mov_slices_partitions_sets() {
+        let x = [2, 6];
+        let mut y = [1, 2, 5, 6, 8];
+        let w = [4, 6];
+        let mut w_out = Vec::new();
+        let mut d_out = Vec::new();
+        let yn = mutation::intersect_mov_slices(&x, &mut y, &w, &mut w_out, &mut d_out);
+        assert_eq!(&y[..yn], &[2, 6]);
+        assert_eq!(w_out, vec![4]);
+        assert_eq!(d_out, vec![1, 5, 8]);
+    }
+
+    #[test]
+    fn reorder_leaf_key_moves_forward_and_backward() {
+        let mut keys = [
+            test_key(0, 1, 1, 0),
+            test_key(0, 5, 2, 0),
+            test_key(0, 9, 3, 0),
+        ];
+        mutation::reorder_leaf_key(&mut keys, 2, Pos { row: 0, col: 3 });
+        assert_eq!([keys[0].id, keys[1].id, keys[2].id], [1, 3, 2]);
+        mutation::reorder_leaf_key(&mut keys, 0, Pos { row: 0, col: 8 });
+        assert_eq!([keys[0].id, keys[1].id, keys[2].id], [3, 2, 1]);
+    }
+
+    #[test]
+    fn meta_helpers_accumulate_and_filter() {
+        let k1 = test_key(0, 0, 1, META_FLAGS[0] as u16);
+        let k2 = test_key(0, 1, 2, (META_FLAGS[0] | META_FLAGS[2]) as u16);
+        let m1 = meta_for_key(&k1);
+        assert_eq!(m1, [1, 0, 0, 0, 0]);
+        let node_meta = meta_accumulate_node(&[k1, k2], &[[0, 2, 0, 0, 1]]);
+        assert_eq!(node_meta, [2, 2, 1, 0, 1]);
+        assert!(meta_matches_filter(&node_meta, &[0, 0, u32::MAX, 0, 0]));
+        assert!(!meta_matches_filter(&node_meta, &[0, 0, 0, u32::MAX, 0]));
+        assert_eq!(
+            meta_filter_mask(&[u32::MAX, 0, u32::MAX, 0, 0]),
+            META_FLAGS[0] | META_FLAGS[2]
+        );
+    }
+
+    #[test]
+    fn inspection_formatting_helpers() {
+        let mut out = Vec::new();
+        inspection::format_intersections_bracket(&mut out, &[2, 6]);
+        assert_eq!(out, b"{1;3},");
+        assert_eq!(inspection::format_dot_node_name(None, 0, 0), "MTNode");
+        assert_eq!(
+            inspection::format_dot_node_name(Some("MTNode"), 1, 2),
+            "MTNode_b2"
+        );
     }
 }

@@ -3,6 +3,40 @@ use super::*;
 // `buf_T` field offset (buffer_defs.h) retained for external module callers.
 pub const B_NEW_CHANGE: usize = 5588;
 
+/// Outcome of inspecting an existing undo entry during single-line save coalescing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CoalesceAction {
+    Break,
+    Match,
+    Continue,
+}
+
+#[inline]
+fn classify_coalesce_entry(
+    is_bottom_entry: bool,
+    top: i32,
+    bottom: i32,
+    size: i32,
+    line_count: i32,
+    buf_count: i32,
+    save_top: i32,
+) -> CoalesceAction {
+    let line_count_changed = if !is_bottom_entry {
+        let effective_bottom = if bottom == 0 { buf_count + 1 } else { bottom };
+        top + size + 1 != effective_bottom
+    } else {
+        line_count != buf_count
+    };
+    let overlaps_multi_line = size > 1 && save_top >= top && save_top + 2 <= top + size + 1;
+    if line_count_changed || overlaps_multi_line {
+        CoalesceAction::Break
+    } else if size == 1 && top == save_top {
+        CoalesceAction::Match
+    } else {
+        CoalesceAction::Continue
+    }
+}
+
 /// # Safety
 /// Buffer and bounds follow the Native undo save contract; callbacks may reload its text.
 pub unsafe extern "C-unwind" fn reovim_undo_save_common(
@@ -12,6 +46,8 @@ pub unsafe extern "C-unwind" fn reovim_undo_save_common(
     new_bottom: i32,
     reload: bool,
 ) -> i32 {
+    // SAFETY: Caller guarantees `b` is a live `buf_T*` and `top`/`bottom`/`new_bottom` obey the
+    // Native undo save contract.
     unsafe {
         if !reload {
             if !reovim_undo_allowed(b) {
@@ -26,7 +62,6 @@ pub unsafe extern "C-unwind" fn reovim_undo_save_common(
             }
         }
         let buf = BufferRef::from_raw_unchecked(b);
-        super::retired::reovim_undo_native_check(false);
         let size = bottom - top - 1;
         if buf.read(buf::UNDO_SYNCED) {
             buf.write(buf::NEW_CHANGE, true);
@@ -63,7 +98,6 @@ pub unsafe extern "C-unwind" fn reovim_undo_save_common(
                     }
                     reovim_undo_free_branch(b, remove, &raw mut old);
                 }
-                super::retired::reovim_undo_native_check(true);
             }
             if header.is_null() {
                 if !old.is_null() {
@@ -102,14 +136,14 @@ pub unsafe extern "C-unwind" fn reovim_undo_save_common(
             (*header).entry = ptr::null_mut();
             (*header).bottom_entry = ptr::null_mut();
             (*header).cursor = *cursor();
-            (*header).cursor_column = if crate::upcalls::reovim_upcall_l2_undo_virtual_active(
-                *super::window::current_win(),
-            ) && (*cursor()).extra > 0
-            {
-                crate::upcalls::reovim_upcall_l5c_getviscol()
-            } else {
-                -1
-            };
+            (*header).cursor_column =
+                if crate::upcalls::reovim_upcall_l2_undo_virtual_active(*retired::curwin_ptr())
+                    && (*cursor()).extra > 0
+                {
+                    crate::upcalls::reovim_upcall_l5c_getviscol()
+                } else {
+                    -1
+                };
             (*header).flags = i32::from(buf.read(buf::CHANGED) != 0)
                 + if (*state(b)).flags & 1 != 0 { 2 } else { 0 };
             let marks = buf.field(buf::NAMED_MARKS).cast::<Mark>();
@@ -134,31 +168,28 @@ pub unsafe extern "C-unwind" fn reovim_undo_save_common(
                     }
                     let newest = buf.read(buf::U_NEWHEAD).cast::<Header>();
                     let count = (*state(b)).count;
-                    if (if (*newest).bottom_entry != e {
-                        (*e).top + (*e).size + 1
-                            != if (*e).bottom == 0 {
-                                count + 1
-                            } else {
-                                (*e).bottom
+                    match classify_coalesce_entry(
+                        (*newest).bottom_entry == e,
+                        (*e).top,
+                        (*e).bottom,
+                        (*e).size,
+                        (*e).line_count,
+                        count,
+                        top,
+                    ) {
+                        CoalesceAction::Break => break,
+                        CoalesceAction::Match => {
+                            if i > 0 {
+                                reovim_undo_bottom(b);
+                                buf.write(buf::UNDO_SYNCED, false);
+                                (*previous).next = (*e).next;
+                                (*e).next = (*buf.read(buf::U_NEWHEAD).cast::<Header>()).entry;
+                                (*buf.read(buf::U_NEWHEAD).cast::<Header>()).entry = e;
                             }
-                    } else {
-                        (*e).line_count != count
-                    }) || ((*e).size > 1
-                        && top >= (*e).top
-                        && top + 2 <= (*e).top + (*e).size + 1)
-                    {
-                        break;
-                    }
-                    if (*e).size == 1 && (*e).top == top {
-                        if i > 0 {
-                            reovim_undo_bottom(b);
-                            buf.write(buf::UNDO_SYNCED, false);
-                            (*previous).next = (*e).next;
-                            (*e).next = (*buf.read(buf::U_NEWHEAD).cast::<Header>()).entry;
-                            (*buf.read(buf::U_NEWHEAD).cast::<Header>()).entry = e;
+                            set_bottom(b, e, bottom, new_bottom);
+                            return 1;
                         }
-                        set_bottom(b, e, bottom, new_bottom);
-                        return 1;
+                        CoalesceAction::Continue => {}
                     }
                     previous = e;
                     e = (*e).next;
@@ -171,13 +202,14 @@ pub unsafe extern "C-unwind" fn reovim_undo_save_common(
         (*e).top = top;
         if size > 0 {
             (*e).lines = allocation::reovim_xmalloc(size_of::<*mut u8>() * size as usize).cast();
-            for i in 0..size {
+            let lines = core::slice::from_raw_parts_mut((*e).lines, size as usize);
+            for (i, slot) in lines.iter_mut().enumerate() {
                 super::retired::fast_breakcheck();
                 if *crate::memfile::interrupt() {
-                    reovim_undo_free_entry(e, i);
+                    reovim_undo_free_entry(e, i as i32);
                     return 0;
                 }
-                *(*e).lines.add(i as usize) = reovim_undo_copy_line(b, top + 1 + i);
+                *slot = reovim_undo_copy_line(b, top + 1 + i as i32);
             }
         }
         set_bottom(b, e, bottom, new_bottom);
@@ -189,11 +221,13 @@ pub unsafe extern "C-unwind" fn reovim_undo_save_common(
         }
         buf.write(buf::UNDO_SYNCED, false);
         super::retired::set_undo_undoes(false);
-        super::retired::reovim_undo_native_check(false);
         1
     }
 }
+
 unsafe fn set_bottom(b: *mut c_void, e: *mut Entry, bottom: i32, new_bottom: i32) {
+    // SAFETY: Caller guarantees `b` is a live `buf_T*` with a non-null `U_NEWHEAD` and `e` is a
+    // valid `Entry`.
     unsafe {
         if new_bottom != 0 {
             (*e).bottom = new_bottom;
@@ -206,5 +240,34 @@ unsafe fn set_bottom(b: *mut c_void, e: *mut Entry, bottom: i32, new_bottom: i32
                 .cast::<Header>())
             .bottom_entry = e;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn classify_coalesce_entry_rules() {
+        // Exact single-line match
+        assert_eq!(
+            classify_coalesce_entry(false, 5, 7, 1, 10, 10, 5),
+            CoalesceAction::Match
+        );
+        // Different single line continues scanning
+        assert_eq!(
+            classify_coalesce_entry(false, 5, 7, 1, 10, 10, 8),
+            CoalesceAction::Continue
+        );
+        // Overlapping multi-line entry breaks scan
+        assert_eq!(
+            classify_coalesce_entry(false, 4, 8, 3, 10, 10, 5),
+            CoalesceAction::Break
+        );
+        // Changed line count breaks scan
+        assert_eq!(
+            classify_coalesce_entry(true, 5, 0, 1, 10, 11, 5),
+            CoalesceAction::Break
+        );
     }
 }

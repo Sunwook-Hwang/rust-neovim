@@ -2,9 +2,62 @@
 use super::{retired, *};
 use core::mem::MaybeUninit;
 use reovim_base::sha256;
+
+/// Formats a `'.'`-directory undofile name: inserts `'.'` before the basename at `tail_offset`
+/// and appends `".un~"`, followed by a NUL terminator.
+fn format_dot_undo_filename(path: &[u8], tail_offset: usize) -> Vec<u8> {
+    let split = tail_offset.min(path.len());
+    let mut out = Vec::with_capacity(path.len() + 6);
+    out.extend_from_slice(&path[..split]);
+    out.push(b'.');
+    out.extend_from_slice(&path[split..]);
+    out.extend_from_slice(b".un~\0");
+    out
+}
+
+/// Strips trailing path separators from a NUL-terminated directory buffer when `len > 1`,
+/// preserving Native's bytewise stripping order without raw-pointer underflow.
+fn strip_trailing_path_seps(dir: &mut [u8], len: usize, is_sep: impl Fn(u8) -> bool) {
+    dir[len] = 0;
+    if len > 1 {
+        let mut idx = len - 1;
+        while is_sep(dir[idx]) {
+            dir[idx] = 0;
+            if idx == 0 {
+                break;
+            }
+            idx -= 1;
+        }
+    }
+}
+
+/// Replaces path separators in `path` with `'%'`, stepping by UTF-8 character lengths, and appends
+/// a NUL terminator.
+fn munge_path_seps(
+    path: &[u8],
+    is_sep: impl Fn(u8) -> bool,
+    char_len: impl Fn(&[u8]) -> usize,
+) -> Vec<u8> {
+    let mut out = Vec::with_capacity(path.len() + 1);
+    let mut i = 0;
+    while i < path.len() {
+        let step = char_len(&path[i..]).max(1).min(path.len() - i);
+        if is_sep(path[i]) {
+            out.push(b'%');
+            out.extend_from_slice(&path[i + 1..i + step]);
+        } else {
+            out.extend_from_slice(&path[i..i + step]);
+        }
+        i += step;
+    }
+    out.push(0);
+    out
+}
+
 /// # Safety
 /// Buffer and output digest are live; host describes pinned Native storage.
 pub unsafe extern "C-unwind" fn reovim_undo_hash(b: *mut c_void, hash: *mut u8) {
+    // SAFETY: Caller guarantees `b` is a live `buf_T*` and `hash` points to 32 writable bytes.
     unsafe {
         let mut ctx = MaybeUninit::<sha256::Context>::uninit();
         sha256::reovim_sha256_start(ctx.as_mut_ptr());
@@ -17,63 +70,62 @@ pub unsafe extern "C-unwind" fn reovim_undo_hash(b: *mut c_void, hash: *mut u8) 
         sha256::reovim_sha256_finish(ctx.as_mut_ptr(), hash);
     }
 }
+
 /// # Safety
 /// Filename is nullable or terminated; returned allocation belongs to Native.
 pub unsafe fn file_name(filename: *const u8, reading: bool) -> *mut u8 {
+    if filename.is_null() {
+        return ptr::null_mut();
+    }
+    // Native's path limit is platform-dependent; allocation avoids assuming MAXPATHL.
+    let cap = 4096usize;
+    let mut resolved = vec![0u8; cap];
+    let mut directory = vec![0u8; cap + 1];
+    let mut munged: Option<Vec<u8>> = None;
+    let mut result = ptr::null_mut();
+    // SAFETY: `filename` is NUL-terminated; `resolved` and `directory` are owned Rust buffers of
+    // sizes `cap` and `cap + 1`; all returned pointers are Native-allocated and freed on mismatch.
     unsafe {
-        if filename.is_null() {
-            return ptr::null_mut();
-        }
-        // Native's path limit is platform-dependent; allocation avoids assuming MAXPATHL.
-        let cap = 4096usize;
-        let resolved = allocation::reovim_xmalloc(cap).cast::<u8>();
-        let name = if retired::reovim_undo_native_resolve(filename, resolved) == 1 {
-            resolved.cast_const()
+        let name = if retired::reovim_undo_native_resolve(filename, resolved.as_mut_ptr()) == 1 {
+            resolved.as_ptr()
         } else {
             filename
         };
-        let directory = allocation::reovim_xmalloc(cap + 1).cast::<u8>();
+        let name_bytes = core::slice::from_raw_parts(name, string_len(name));
         let mut parts = *super::retired::global_ptr::<*mut u8>(5);
-        let mut munged: *mut u8 = ptr::null_mut();
-        let mut result = ptr::null_mut();
         while *parts != 0 {
-            let len = retired::copy_option_part(&mut parts, directory, cap, c",".as_ptr().cast());
-            if len == 1 && *directory == b'.' {
-                let size = string_len(name);
-                result = allocation::reovim_xmalloc(size + 6).cast::<u8>();
-                ptr::copy_nonoverlapping(name, result, size + 1);
-                let tail = crate::upcalls::reovim_upcall_l2_pat_tail(result);
-                let tail_len = string_len(tail);
-                ptr::copy(tail, tail.add(1), tail_len + 1);
-                *tail = b'.';
-                ptr::copy_nonoverlapping(c".un~".as_ptr().cast::<u8>(), tail.add(tail_len + 1), 5);
+            let len = retired::copy_option_part(
+                &mut parts,
+                directory.as_mut_ptr(),
+                cap,
+                c",".as_ptr().cast_mut().cast(),
+            );
+            if len == 1 && directory[0] == b'.' {
+                let tail = crate::upcalls::reovim_upcall_l2_pat_tail(name.cast_mut());
+                let tail_offset = tail.offset_from(name).max(0) as usize;
+                let formatted = format_dot_undo_filename(name_bytes, tail_offset);
+                result = allocation::reovim_xmalloc(formatted.len()).cast::<u8>();
+                ptr::copy_nonoverlapping(formatted.as_ptr(), result, formatted.len());
             } else {
-                *directory.add(len) = 0;
-                // Keep Native's unmodified dir_len condition and bytewise stripping order.
-                if len > 1 {
-                    let mut end = directory.add(len - 1);
-                    while crate::upcalls::reovim_upcall_l2_undo_vim_ispathsep(i32::from(*end)) {
-                        *end = 0;
-                        end = end.sub(1);
-                    }
-                }
-                let mut exists = retired::os_isdir(directory);
+                strip_trailing_path_seps(&mut directory, len, |b| {
+                    crate::upcalls::reovim_upcall_l2_undo_vim_ispathsep(i32::from(b))
+                });
+                let mut exists = retired::os_isdir(directory.as_ptr());
                 if !exists && *parts == 0 && !reading {
-                    exists = retired::reovim_undo_native_make_directory(directory);
+                    exists = retired::reovim_undo_native_make_directory(directory.as_ptr());
                 }
                 if exists {
-                    if munged.is_null() {
-                        munged = allocation::reovim_xstrdup(name);
-                        let mut p = munged;
-                        while *p != 0 {
-                            if crate::upcalls::reovim_upcall_l2_undo_vim_ispathsep(i32::from(*p)) {
-                                *p = b'%';
-                            }
-                            p = p.add(reovim_base::utf8::reovim_utf_ptr2len(p) as usize);
-                        }
-                    }
+                    let munged_buf = munged.get_or_insert_with(|| {
+                        munge_path_seps(
+                            name_bytes,
+                            |b| crate::upcalls::reovim_upcall_l2_undo_vim_ispathsep(i32::from(b)),
+                            |rest| reovim_base::utf8::reovim_utf_ptr2len(rest.as_ptr()) as usize,
+                        )
+                    });
                     result = crate::upcalls::reovim_upcall_l2_undo_concat_fnames(
-                        directory, munged, true,
+                        directory.as_ptr(),
+                        munged_buf.as_ptr(),
+                        true,
                     );
                 }
             }
@@ -85,12 +137,10 @@ pub unsafe fn file_name(filename: *const u8, reading: bool) -> *mut u8 {
             allocation::reovim_xfree(result.cast());
             result = ptr::null_mut();
         }
-        allocation::reovim_xfree(munged.cast());
-        allocation::reovim_xfree(directory.cast());
-        allocation::reovim_xfree(resolved.cast());
-        result
     }
+    result
 }
+
 /// Returns whether a readable undofile already exists on disk for `filename`.
 ///
 /// # Safety
@@ -106,5 +156,36 @@ pub unsafe fn has_undofile(filename: *const u8) -> bool {
             allocation::reovim_xfree(path.cast());
             true
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn format_dot_undo_filename_inserts_dot_and_suffix() {
+        assert_eq!(
+            format_dot_undo_filename(b"/tmp/foo.txt", 5),
+            b"/tmp/.foo.txt.un~\0"
+        );
+        assert_eq!(format_dot_undo_filename(b"foo.txt", 0), b".foo.txt.un~\0");
+    }
+
+    #[test]
+    fn strip_trailing_path_seps_handles_normal_and_root() {
+        let mut buf = *b"/tmp/undo///\0\0";
+        strip_trailing_path_seps(&mut buf, 12, |b| b == b'/');
+        assert_eq!(&buf[..10], b"/tmp/undo\0");
+
+        let mut root = *b"/\0";
+        strip_trailing_path_seps(&mut root, 1, |b| b == b'/');
+        assert_eq!(&root, b"/\0");
+    }
+
+    #[test]
+    fn munge_path_seps_replaces_slashes() {
+        let out = munge_path_seps(b"/a/b/c.rs", |b| b == b'/', |_| 1);
+        assert_eq!(out, b"%a%b%c.rs\0");
     }
 }

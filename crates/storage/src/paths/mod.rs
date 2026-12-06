@@ -19,11 +19,8 @@ pub(crate) mod retired {
     use super::*;
     use crate::upcalls::{
         reovim_upcall_l2_ml_curbuf_ptr, reovim_upcall_l2_path_link_id,
-        reovim_upcall_l2_path_os_closedir, reovim_upcall_l2_path_os_fileid,
-        reovim_upcall_l2_path_os_scandir, reovim_upcall_l2_path_os_scandir_next,
-        reovim_upcall_l4e_e_eval_to_string, reovim_upcall_l5i_os_breakcheck,
+        reovim_upcall_l2_path_os_fileid, reovim_upcall_l4e_e_eval_to_string,
     };
-    use core::ffi::c_void;
     pub(super) use reovim_base::grapheme::utf8proc_grapheme_break_stateful;
     #[cfg(windows)]
     pub(super) use reovim_base::libc_ext::_getdrive;
@@ -55,6 +52,7 @@ pub(crate) mod retired {
     pub(super) use crate::upcalls::reovim_upcall_l2_path_get_cmd_output as get_cmd_output;
     pub(super) use crate::upcalls::reovim_upcall_l2_path_link_exists as path_link_exists;
     pub(super) use crate::upcalls::reovim_upcall_l2_path_os_can_exe as os_can_exe;
+    pub(super) use crate::upcalls::reovim_upcall_l2_path_os_closedir as os_closedir;
     pub(super) use crate::upcalls::reovim_upcall_l2_path_os_dirname as os_dirname;
     pub(super) use crate::upcalls::reovim_upcall_l2_path_os_expand_wildcards as os_expand_wildcards;
     #[cfg(not(unix))]
@@ -62,7 +60,10 @@ pub(crate) mod retired {
     pub(super) use crate::upcalls::reovim_upcall_l2_path_os_isdir as os_isdir;
     pub(super) use crate::upcalls::reovim_upcall_l2_path_os_path_exists as os_path_exists;
     pub(super) use crate::upcalls::reovim_upcall_l2_path_os_realpath as os_realpath;
+    pub(super) use crate::upcalls::reovim_upcall_l2_path_os_scandir as os_scandir;
+    pub(super) use crate::upcalls::reovim_upcall_l2_path_os_scandir_next as os_scandir_next;
     pub(super) use crate::upcalls::reovim_upcall_l4e_globpath as globpath;
+    pub(super) use crate::upcalls::reovim_upcall_l5i_os_breakcheck as path_breakcheck;
 
     #[inline]
     pub(super) unsafe extern "C" fn os_fileid(path: *const u8, id: *mut FileId) -> bool {
@@ -77,32 +78,9 @@ pub(crate) mod retired {
     }
 
     #[inline]
-    pub(super) unsafe fn os_scandir(dir: *mut c_void, path: *const u8) -> bool {
-        // SAFETY: Caller passes valid `DirectoryStorage` and path pointer.
-        unsafe { reovim_upcall_l2_path_os_scandir(dir, path) }
-    }
-
-    #[inline]
-    pub(super) unsafe fn os_scandir_next(dir: *mut c_void) -> *const u8 {
-        // SAFETY: Caller passes valid open `DirectoryStorage`.
-        unsafe { reovim_upcall_l2_path_os_scandir_next(dir) }
-    }
-
-    #[inline]
-    pub(super) unsafe fn os_closedir(dir: *mut c_void) {
-        // SAFETY: Caller passes valid open `DirectoryStorage`.
-        unsafe { reovim_upcall_l2_path_os_closedir(dir) }
-    }
-
-    #[inline]
     pub(super) unsafe fn eval_to_string(arg: *mut u8, convert: bool, use_sandbox: bool) -> *mut u8 {
         // SAFETY: Caller passes valid NUL-terminated expression string.
         unsafe { reovim_upcall_l4e_e_eval_to_string(arg.cast(), convert, use_sandbox).cast() }
-    }
-
-    pub(super) unsafe extern "C-unwind" fn path_breakcheck() {
-        // SAFETY: Invokes L5 breakcheck upcall.
-        unsafe { reovim_upcall_l5i_os_breakcheck() }
     }
 
     pub(super) unsafe extern "C" fn path_sort(names: *mut *mut u8, count: usize) {

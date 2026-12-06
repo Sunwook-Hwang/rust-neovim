@@ -1,27 +1,55 @@
 //! Modified ranges, changelist ownership and window invalidation compose directly in Rust.
-use super::{retired, *};
+use super::retired::{self, glob};
+use super::*;
 use abi_types::{Mark, MarkView as View};
 
 const KEEP_JUMPS: i32 = 1024;
 const JUMP_CAPACITY: i32 = 100;
 const NOT_VALID: i32 = 40;
 
+fn should_add_changelist_entry(
+    previous: Option<Position>,
+    line: i32,
+    column: i32,
+    textwidth: i32,
+) -> bool {
+    let Some(prev) = previous else {
+        return true;
+    };
+    if prev.line != line {
+        return true;
+    }
+    let columns = if textwidth == 0 { 79 } else { textwidth };
+    prev.col + columns < column || column + columns < prev.col
+}
+
+fn adjust_cursorline(last_cursorline: i32, line: i32, end: i32, extra: i32) -> i32 {
+    if last_cursorline < line {
+        last_cursorline
+    } else if last_cursorline < end {
+        0
+    } else {
+        last_cursorline + extra
+    }
+}
+
 /// # Safety
 /// Buffer and all tab windows remain live across Native folding/diff callbacks.
 pub unsafe fn change_common(buffer: *mut c_void, mut line: i32, column: i32, end: i32, extra: i32) {
+    // SAFETY: Caller guarantees `buffer` and all tab/window chains remain live on the main thread.
     unsafe {
         let buf_ref = BufferRef::from_raw_unchecked(buffer);
         notify::reovim_change_modified(buffer);
         for win in WindowIter::from_raw(*window::first_win()) {
             if win.read(win::BUFFER) == buffer
                 && win.read(win::DIFF) != 0
-                && super::retired::diff_internal() != 0
+                && retired::diff_internal() != 0
             {
-                TabpageRef::from_raw_unchecked(*window::current_tab()).write(tab::DIFF_UPDATE, 1);
+                TabpageRef::from_raw_unchecked(*glob::CURRENT_TAB.ptr()).write(tab::DIFF_UPDATE, 1);
                 retired::diff_update_line(line);
             }
         }
-        if *lifecycle::command_flags() & KEEP_JUMPS == 0 {
+        if *glob::CMDMOD.ptr() & KEEP_JUMPS == 0 {
             let mut view = View {
                 top_offset: i32::MAX,
                 skipcol: 0,
@@ -47,7 +75,7 @@ pub unsafe fn change_common(buffer: *mut c_void, mut line: i32, column: i32, end
                         extra: 0,
                     },
                     number: buf_ref.read(buf::NUMBER),
-                    timestamp: crate::upcalls::reovim_upcall_l2_undo_os_time(),
+                    timestamp: retired::undo_os_time(),
                     view,
                     additional: ptr::null_mut(),
                 },
@@ -56,27 +84,28 @@ pub unsafe fn change_common(buffer: *mut c_void, mut line: i32, column: i32, end
             let changes = buf_ref.field(buf::CHANGE_MARKS).cast::<Mark>();
             let new_change = buf_ref.field(buf::NEW_CHANGE);
             if *new_change || *length == 0 {
-                let add = if *length == 0 {
-                    true
+                let previous = if *length == 0 {
+                    None
                 } else {
-                    let previous = (*changes.add(*length as usize - 1)).position;
-                    if previous.line != line {
-                        true
-                    } else {
-                        let mut columns = retired::comp_textwidth(false);
-                        if columns == 0 {
-                            columns = 79;
-                        }
-                        previous.col + columns < column || column + columns < previous.col
-                    }
+                    Some((*changes.add(*length as usize - 1)).position)
+                };
+                let add = match previous {
+                    None => true,
+                    Some(prev) if prev.line != line => true,
+                    Some(prev) => should_add_changelist_entry(
+                        Some(prev),
+                        line,
+                        column,
+                        retired::comp_textwidth(false),
+                    ),
                 };
                 if add {
                     *new_change = false;
                     if *length == JUMP_CAPACITY {
                         *length = JUMP_CAPACITY - 1;
                         ptr::copy(changes.add(1), changes, *length as usize);
-                        for tab in TabpageIter::from_raw(*window::first_tab()) {
-                            for win in tab.windows(*window::current_tab(), *window::first_win()) {
+                        for tab in TabpageIter::from_raw(*glob::FIRST_TAB.ptr()) {
+                            for win in tab.windows(*glob::CURRENT_TAB.ptr(), *window::first_win()) {
                                 let index = win.field(win::CHANGELIST_INDEX);
                                 if win.read(win::BUFFER) == buffer && *index > 0 {
                                     *index -= 1;
@@ -84,8 +113,8 @@ pub unsafe fn change_common(buffer: *mut c_void, mut line: i32, column: i32, end
                             }
                         }
                     }
-                    for tab in TabpageIter::from_raw(*window::first_tab()) {
-                        for win in tab.windows(*window::current_tab(), *window::first_win()) {
+                    for tab in TabpageIter::from_raw(*glob::FIRST_TAB.ptr()) {
+                        for win in tab.windows(*glob::CURRENT_TAB.ptr(), *window::first_win()) {
                             let index = win.field(win::CHANGELIST_INDEX);
                             if win.read(win::BUFFER) == buffer && *index == *length {
                                 *index += 1;
@@ -106,18 +135,16 @@ pub unsafe fn change_common(buffer: *mut c_void, mut line: i32, column: i32, end
         {
             retired::check_visual_pos();
         }
-        for tab in TabpageIter::from_raw(*window::first_tab()) {
-            for win in tab.windows(*window::current_tab(), *window::first_win()) {
+        for tab in TabpageIter::from_raw(*glob::FIRST_TAB.ptr()) {
+            for win in tab.windows(*glob::CURRENT_TAB.ptr(), *window::first_win()) {
                 let win_ptr = win.as_ptr();
                 if win.read(win::BUFFER) == buffer {
                     let redraw = win.field(win::REDRAW_TYPE);
-                    if !*(super::retired::global_ptr::<u8>(37)).cast::<bool>()
-                        && *redraw < views::UPD_VALID
-                    {
+                    if !*glob::REDRAW_NOT_ALLOWED.ptr() && *redraw < views::UPD_VALID {
                         *redraw = views::UPD_VALID;
                     }
                     if extra != 0 && win.read(win::REDRAW_TOP) != 0 {
-                        crate::upcalls::reovim_upcall_l6s_redraw_later(win_ptr, NOT_VALID);
+                        retired::redraw_later(win_ptr, NOT_VALID);
                     }
                     let mut last = end + extra - 1;
                     let top = win.read(win::TOPLINE);
@@ -148,15 +175,11 @@ pub unsafe fn change_common(buffer: *mut c_void, mut line: i32, column: i32, end
                         win.write(win::LAST_CURSOR_LNUM_RNU, 0);
                     }
                     let cursorline = win.field(win::LAST_CURSORLINE);
-                    if win.read(win::CURSORLINE) != 0 && *cursorline >= line {
-                        if *cursorline < end {
-                            *cursorline = 0;
-                        } else {
-                            *cursorline += extra;
-                        }
+                    if win.read(win::CURSORLINE) != 0 {
+                        *cursorline = adjust_cursorline(*cursorline, line, end, extra);
                     }
                 }
-                let search_cursor_line = (super::retired::global_ptr::<u8>(38)).cast::<i32>();
+                let search_cursor_line = glob::SEARCH_HL_HAS_CURSOR_LNUM.ptr();
                 if win_ptr == *window::current_win() && extra != 0 && *search_cursor_line >= line {
                     *search_cursor_line += extra;
                 }
@@ -165,12 +188,39 @@ pub unsafe fn change_common(buffer: *mut c_void, mut line: i32, column: i32, end
         retired::set_must_redraw(views::UPD_VALID);
         let current = WindowRef::from_raw_unchecked(*window::current_win());
         let cursor = current.read(win::CURSOR).line;
-        if *(super::retired::global_ptr::<u8>(33)).cast::<*mut c_void>() == current.as_ptr()
+        if *glob::LAST_CURSORMOVED_WIN.ptr() == current.as_ptr()
             && current.read(win::BUFFER) == buffer
             && line <= cursor
             && end + extra.abs() > cursor
         {
-            (*(super::retired::global_ptr::<u8>(32)).cast::<Position>()).line = 0;
+            (*glob::LAST_CURSORMOVED.ptr()).line = 0;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn changelist_entry_decision() {
+        let p = Position {
+            line: 10,
+            col: 5,
+            extra: 0,
+        };
+        assert!(should_add_changelist_entry(None, 10, 5, 0));
+        assert!(should_add_changelist_entry(Some(p), 11, 5, 0));
+        assert!(!should_add_changelist_entry(Some(p), 10, 20, 0));
+        assert!(should_add_changelist_entry(Some(p), 10, 90, 0));
+        assert!(should_add_changelist_entry(Some(p), 10, 20, 10));
+    }
+
+    #[test]
+    fn cursorline_adjustment() {
+        assert_eq!(adjust_cursorline(3, 5, 8, 2), 3);
+        assert_eq!(adjust_cursorline(6, 5, 8, 2), 0);
+        assert_eq!(adjust_cursorline(8, 5, 8, 2), 10);
+        assert_eq!(adjust_cursorline(10, 5, 8, -2), 8);
     }
 }

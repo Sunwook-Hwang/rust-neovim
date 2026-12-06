@@ -22,22 +22,63 @@ const LITTLE: i32 = 0x80;
 const KEEP: i32 = -1;
 const DROP: i32 = -2;
 
-unsafe fn read_linenr(before: i32, start: *const u8, end: *const u8, current: i32) -> i32 {
-    unsafe {
-        let n = if end > start {
-            end.offset_from(start) as usize
-        } else {
-            0
-        };
-        let newlines = if n == 0 {
-            0
-        } else {
-            slice::from_raw_parts(start, n)
-                .iter()
-                .filter(|&&b| b == b'\n')
-                .count() as i32
-        };
-        current - before + 1 + newlines
+fn count_line_number(before: i32, bytes: &[u8], current: i32) -> i32 {
+    let newlines = memchr::memchr_iter(b'\n', bytes).count() as i32;
+    current - before + 1 + newlines
+}
+
+#[inline]
+fn decode_u16(pair: [u8; 2], little: bool) -> u16 {
+    if little {
+        u16::from_le_bytes(pair)
+    } else {
+        u16::from_be_bytes(pair)
+    }
+}
+
+#[inline]
+fn decode_u32(bytes: [u8; 4], little: bool) -> u32 {
+    if little {
+        u32::from_le_bytes(bytes)
+    } else {
+        u32::from_be_bytes(bytes)
+    }
+}
+
+/// Computes the byte length of the complete leading code-unit prefix in `data`,
+/// leaving any trailing incomplete sequence to be carried into the next read.
+fn complete_prefix_len(data: &[u8], flags: i32, utf8_byte_len: impl Fn(u8) -> usize) -> usize {
+    let size = data.len();
+    if size == 0 {
+        return 0;
+    }
+    let little = flags & LITTLE != 0;
+    match flags {
+        LATIN1 => size,
+        UTF8 => {
+            let mut index = size - 1;
+            while index > 0 && data[index] & 0xc0 == 0x80 {
+                index -= 1;
+            }
+            if utf8_byte_len(data[index]) > size - index {
+                index
+            } else {
+                size
+            }
+        }
+        _ if flags & (UCS2 | UTF16) != 0 => {
+            let aligned = size & !1;
+            if flags & UTF16 != 0
+                && aligned >= 2
+                && (0xd800..=0xdbff)
+                    .contains(&decode_u16([data[aligned - 2], data[aligned - 1]], little))
+            {
+                aligned - 2
+            } else {
+                aligned
+            }
+        }
+        _ => size & !3,
     }
 }
 
@@ -49,11 +90,12 @@ struct Decoder {
 }
 
 impl Decoder {
-    unsafe fn line(&self, base: *const u8, end: *const u8) -> i32 {
-        unsafe { read_linenr(self.lines_before, base, end, self.current_line_count) }
+    fn line_in(&self, bytes: &[u8]) -> i32 {
+        count_line_number(self.lines_before, bytes, self.current_line_count)
     }
 
     unsafe fn with_iconv(&self, block: &mut Block, fd: *mut c_void) -> bool {
+        // SAFETY: Caller provides a valid `Block` buffer with `cursor..cursor + capacity` writable and live `iconv` handle `fd`.
         unsafe {
             let mut input = block.cursor.cast_const();
             let mut left = block.size as usize;
@@ -77,7 +119,15 @@ impl Decoder {
                     return true;
                 }
                 if block.conv_error == 0 {
-                    block.conv_error = self.line(block.cursor, output);
+                    let produced = if output > block.cursor {
+                        slice::from_raw_parts(
+                            block.cursor,
+                            output.offset_from(block.cursor) as usize,
+                        )
+                    } else {
+                        &[]
+                    };
+                    block.conv_error = self.line_in(produced);
                 }
                 if left == 0 {
                     break;
@@ -117,39 +167,18 @@ impl Decoder {
     }
 
     unsafe fn unicode(&self, block: &mut Block, flags: i32) -> bool {
+        // SAFETY: Caller provides a valid `Block` with `cursor..cursor + capacity` writable and `size <= capacity`.
         unsafe {
             let base = block.cursor;
             let size = block.size as usize;
             let little = flags & LITTLE != 0;
-            let mut end = match flags {
-                LATIN1 => size,
-                UTF8 => {
-                    let mut index = size - 1;
-                    while index > 0 && *base.add(index) & 0xc0 == 0x80 {
-                        index -= 1;
-                    }
-                    if reovim_utf_byte2len(i32::from(*base.add(index))) as usize > size - index {
-                        index
-                    } else {
-                        size
-                    }
-                }
-                _ if flags & (UCS2 | UTF16) != 0 => {
-                    let aligned = size & !1;
-                    if flags & UTF16 != 0
-                        && aligned >= 2
-                        && (0xd800..=0xdbff).contains(&word(base.add(aligned - 2), little))
-                    {
-                        aligned - 2
-                    } else {
-                        aligned
-                    }
-                }
-                _ => size & !3,
-            };
+            let input_slice = slice::from_raw_parts(base, size);
+            let mut end = complete_prefix_len(input_slice, flags, |b| {
+                reovim_utf_byte2len(i32::from(b)) as usize
+            });
             if end < size {
                 let tail = size - end;
-                ptr::copy(base.add(end), block.carry.as_mut_ptr(), tail);
+                block.carry[..tail].copy_from_slice(&input_slice[end..size]);
                 block.carry_len = tail as i32;
             }
             let limit = base.add(block.capacity as usize);
@@ -161,14 +190,14 @@ impl Decoder {
                     u32::from(*base.add(end))
                 } else if flags & (UTF16 | UCS2) != 0 {
                     end -= 2;
-                    let low = word(base.add(end), little);
+                    let low = decode_u16([*base.add(end), *base.add(end + 1)], little);
                     if flags & UTF16 != 0 && (0xdc00..=0xdfff).contains(&low) {
                         if end < 2 {
                             invalid = true;
                             u32::from(low)
                         } else {
                             end -= 2;
-                            let high = word(base.add(end), little);
+                            let high = decode_u16([*base.add(end), *base.add(end + 1)], little);
                             invalid = !(0xd800..=0xdbff).contains(&high);
                             0x10000 + ((u32::from(high) & 0x3ff) << 10) + (u32::from(low) & 0x3ff)
                         }
@@ -178,11 +207,7 @@ impl Decoder {
                 } else if flags & UCS4 != 0 {
                     end -= 4;
                     let bytes = base.add(end).cast::<[u8; 4]>().read();
-                    let value = if little {
-                        u32::from_le_bytes(bytes)
-                    } else {
-                        u32::from_be_bytes(bytes)
-                    };
+                    let value = decode_u32(bytes, little);
                     if value > i32::MAX as u32 {
                         0xfffd
                     } else {
@@ -205,7 +230,7 @@ impl Decoder {
                         return true;
                     }
                     if block.conv_error == 0 {
-                        block.conv_error = self.line(base, base.add(end));
+                        block.conv_error = self.line_in(slice::from_raw_parts(base, end));
                     }
                     if self.bad == DROP {
                         continue;
@@ -228,6 +253,7 @@ impl Decoder {
     }
 
     unsafe fn validate(&self, block: &mut Block, converted: bool, filesize: i64) -> bool {
+        // SAFETY: Caller provides a valid `Block` with `cursor..cursor + size` writable.
         unsafe {
             let base = block.cursor;
             let mut p = base;
@@ -256,11 +282,19 @@ impl Decoder {
                 if self.retry && !incomplete {
                     return true;
                 }
+                let err_line = || {
+                    let n = if p > base {
+                        p.offset_from(base) as usize
+                    } else {
+                        0
+                    };
+                    self.line_in(slice::from_raw_parts(base, n))
+                };
                 if converted && block.conv_error == 0 {
-                    block.conv_error = self.line(base, p);
+                    block.conv_error = err_line();
                 }
                 if block.conv_error == 0 && block.illegal == 0 {
-                    block.illegal = self.line(base, p);
+                    block.illegal = err_line();
                 }
                 if self.bad == DROP {
                     ptr::copy(p.add(1), p, left as usize - 1);
@@ -277,15 +311,6 @@ impl Decoder {
     }
 }
 
-unsafe fn word(p: *const u8, little: bool) -> u16 {
-    let pair = unsafe { p.cast::<[u8; 2]>().read() };
-    if little {
-        u16::from_le_bytes(pair)
-    } else {
-        u16::from_be_bytes(pair)
-    }
-}
-
 #[allow(clippy::too_many_arguments)]
 pub unsafe fn decode(
     block: &mut Block,
@@ -296,6 +321,7 @@ pub unsafe fn decode(
     filesize: i64,
     linecnt: i32,
 ) -> bool {
+    // SAFETY: Caller provides a valid `Block`, live `iconv` descriptor (or `usize::MAX`), and valid editor state.
     unsafe {
         let mut current_line_count = 0i32;
         let mut is_binary = false;
@@ -317,5 +343,32 @@ pub unsafe fn decode(
         } else {
             false
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn complete_prefix_len_handles_utf8_utf16_ucs4() {
+        // UTF-8: trailing incomplete 3-byte sequence (0xe2, 0x82)
+        assert_eq!(
+            complete_prefix_len(&[b'a', 0xe2, 0x82], UTF8, |b| if b >= 0xe0 { 3 } else { 1 }),
+            1
+        );
+        // UTF-16LE: trailing lone high surrogate 0xD83D (0x3D, 0xD8)
+        assert_eq!(
+            complete_prefix_len(&[0x41, 0x00, 0x3d, 0xd8], UTF16 | LITTLE, |_| 1),
+            2
+        );
+        // UCS-4: truncates to multiple of 4
+        assert_eq!(complete_prefix_len(&[0; 7], UCS4, |_| 1), 4);
+    }
+
+    #[test]
+    fn count_line_number_counts_newlines() {
+        assert_eq!(count_line_number(10, b"a\nb\nc", 12), 5);
+        assert_eq!(count_line_number(10, b"", 10), 1);
     }
 }

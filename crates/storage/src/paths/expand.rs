@@ -27,14 +27,17 @@ unsafe fn option_str(opt_idx: i32) -> *mut u8 {
     unsafe { *(crate::upcalls::reovim_upcall_l2_path_option_var(opt_idx).cast::<*mut u8>()) }
 }
 
+/// Maps `EW_*` expand flags to `WILD_*` globpath flags.
 #[inline]
-unsafe fn wildignore() -> *mut u8 {
-    unsafe { option_str(K_OPT_WILDIGNORE) }
-}
-
-#[inline]
-unsafe fn suffixes() -> *mut u8 {
-    unsafe { option_str(K_OPT_SUFFIXES) }
+fn glob_flags_from_expand(expand: i32) -> i32 {
+    let mut glob_flags = 0;
+    if expand & 0x100 != 0 {
+        glob_flags |= 0x100; // EW_ICASE -> WILD_ICASE
+    }
+    if expand & 0x08 != 0 {
+        glob_flags |= 0x10; // EW_ADDSLASH -> WILD_ADD_SLASH
+    }
+    glob_flags
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -48,6 +51,7 @@ pub unsafe extern "C-unwind" fn reovim_path_expand_in(
     cdpath: *mut u8,
     file: *const u8,
 ) -> i32 {
+    // SAFETY: Caller provides a valid `GArray`, NUL-terminated pattern/options/file paths.
     unsafe {
         let cd = expand & 0x20000 != 0; // EW_CDPATH
         let option = if cd {
@@ -77,13 +81,7 @@ pub unsafe extern "C-unwind" fn reovim_path_expand_in(
         }
         let paths = reovim_ga_concat_strings(&dirs, c",".as_ptr().cast());
         reovim_ga_clear_strings(&mut dirs);
-        let mut glob_flags = 0;
-        if expand & 0x100 != 0 {
-            glob_flags |= 0x100;
-        } // EW_ICASE to WILD_ICASE
-        if expand & 0x08 != 0 {
-            glob_flags |= 0x10;
-        } // EW_ADDSLASH to WILD_ADD_SLASH
+        let glob_flags = glob_flags_from_expand(expand);
         globpath(paths, pattern, gap, glob_flags, cd);
         reovim_xfree(paths.cast());
         (*gap).len
@@ -98,6 +96,7 @@ pub unsafe extern "C-unwind" fn reovim_path_expand_wildcards(
     expand: i32,
     platform: u32,
 ) -> i32 {
+    // SAFETY: Caller provides `patterns[..count]` and valid out pointers `num_files`, `files`.
     unsafe {
         let ok = super::generate::reovim_path_generate(
             count,
@@ -110,7 +109,7 @@ pub unsafe extern "C-unwind" fn reovim_path_expand_wildcards(
         if ok == 0 || expand & EW_KEEPALL != 0 {
             return ok;
         }
-        let wig = wildignore();
+        let wig = option_str(K_OPT_WILDIGNORE);
         if *wig != 0 {
             let scratch = reovim_xmalloc(MAXPATHL).cast::<u8>();
             let mut i = 0;
@@ -133,7 +132,7 @@ pub unsafe extern "C-unwind" fn reovim_path_expand_wildcards(
                 .read_volatile()
         {
             let mut primary = 0;
-            let su = suffixes();
+            let su = option_str(K_OPT_SUFFIXES);
             for i in 0..*num_files as usize {
                 let name = *(*files).add(i);
                 if !reovim_path_match_suffix(name, su, platform) {
@@ -160,6 +159,7 @@ pub unsafe extern "C-unwind" fn reovim_path_expand_eval(
     expand: i32,
     platform: u32,
 ) -> i32 {
+    // SAFETY: Caller provides valid `pattern` pointer and out pointers `num_files`, `files`.
     unsafe {
         let mut p = *pattern;
         let filename = matches!(*p, b'%' | b'#');
@@ -215,6 +215,7 @@ pub unsafe extern "C" fn reovim_path_guess_executable(
     platform: u32,
     getenv: unsafe extern "C" fn(*const u8) -> *mut u8,
 ) {
+    // SAFETY: Caller provides NUL-terminated `name`, writable `buf[..cap]`, `scratch[..scratch_cap]`, and valid `getenv`.
     unsafe {
         let paths = getenv(c"PATH".as_ptr().cast());
         if !paths.is_null() && !absolute(name, platform) && cap != 0 {

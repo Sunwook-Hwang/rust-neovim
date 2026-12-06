@@ -1,28 +1,49 @@
 //! Undo entry reversal splices saved lines through Rust text storage.
-use super::updates;
 use super::{codec::Extmark, retired, *};
 use reovim_base::typed_refs::{BufferTag, FieldOffset};
+
+#[inline]
+fn compute_header_flags(changed: bool, buf_empty_flag: bool, old_flags: i32) -> i32 {
+    i32::from(changed) | if buf_empty_flag { 2 } else { 0 } | (old_flags & 4)
+}
+
+#[inline]
+fn validate_entry_bounds(top: i32, bottom: i32, line_count: i32) -> bool {
+    top <= line_count && top < bottom && bottom <= line_count + 1
+}
+
+#[inline]
+fn update_op_end_line(end_line: i32, top: i32, new_size: i32) -> i32 {
+    let candidate = if new_size == 0 {
+        top + 1
+    } else {
+        top + new_size
+    };
+    end_line.max(candidate)
+}
+
 unsafe fn operator(b: BufferRef, offset: FieldOffset<BufferTag, c_void>) -> *mut Position {
+    // SAFETY: Caller guarantees `b` is a live `BufferRef` and `offset` points to a `Position` field.
     unsafe { b.field(offset).cast() }
 }
+
 /// # Safety
 /// Current header/entries own their line arrays; Native autocommands are blocked during reversal.
 pub unsafe fn undo_apply(undo: bool, event: bool) {
+    // SAFETY: Caller guarantees the current buffer, window, and `U_CURHEAD` undo tree are live
+    // and well formed on the main editor thread.
     unsafe {
         let mut new_line = i32::MAX;
         let mut new_cursor = *cursor();
         let mut new_list: *mut Entry = ptr::null_mut();
         let header = current_buf().read(buf::U_CURHEAD).cast::<Header>();
         retired::block_autocmds();
-        super::retired::reovim_undo_native_check(false);
         let old_flags = (*header).flags;
-        let new_flags = i32::from(current_buf().read(buf::CHANGED) != 0)
-            | if (*state(current())).flags & 1 != 0 {
-                2
-            } else {
-                0
-            }
-            | (old_flags & 4);
+        let new_flags = compute_header_flags(
+            current_buf().read(buf::CHANGED) != 0,
+            (*state(current())).flags & 1 != 0,
+            old_flags,
+        );
         crate::upcalls::reovim_upcall_l2_undo_setpcmark();
         let marks = current_buf().field(buf::NAMED_MARKS).cast::<Mark>();
         reovim_undo_clear_mark_data(marks);
@@ -37,15 +58,13 @@ pub unsafe fn undo_apply(undo: bool, event: bool) {
         let mut entry = (*header).entry;
         while !entry.is_null() {
             let top = (*entry).top;
+            let line_count = (*state(current())).count;
             let bottom = if (*entry).bottom == 0 {
-                (*state(current())).count + 1
+                line_count + 1
             } else {
                 (*entry).bottom
             };
-            if top > (*state(current())).count
-                || top >= bottom
-                || bottom > (*state(current())).count + 1
-            {
+            if !validate_entry_bounds(top, bottom, line_count) {
                 retired::unblock_autocmds();
                 retired::reovim_undo_native_apply_error();
                 retired::changed(current());
@@ -53,6 +72,11 @@ pub unsafe fn undo_apply(undo: bool, event: bool) {
             }
             let old_size = bottom - top - 1;
             let new_size = (*entry).size;
+            let entry_lines = if new_size > 0 {
+                core::slice::from_raw_parts((*entry).lines, new_size as usize)
+            } else {
+                &[]
+            };
             let saved_line = (*header).cursor.line;
             if saved_line >= top && saved_line <= top + new_size + 1 {
                 new_cursor = (*header).cursor;
@@ -61,8 +85,7 @@ pub unsafe fn undo_apply(undo: bool, event: bool) {
                 let mut i = 0;
                 while i < new_size && i < old_size {
                     let old = memline::reovim_ml_get_impl(current(), top + 1 + i, false);
-                    if CStr::from_ptr((*(*entry).lines.add(i as usize)).cast())
-                        != CStr::from_ptr(old.cast())
+                    if CStr::from_ptr(entry_lines[i as usize].cast()) != CStr::from_ptr(old.cast())
                     {
                         break;
                     }
@@ -83,10 +106,11 @@ pub unsafe fn undo_apply(undo: bool, event: bool) {
             {
                 let array = allocation::reovim_xmalloc(size_of::<*mut u8>() * old_size as usize)
                     .cast::<*mut u8>();
-                for i in 0..old_size {
-                    let line = top + 1 + i;
-                    *array.add(i as usize) = reovim_undo_copy_line(current(), line);
-                    let text = *(*entry).lines.add(i as usize);
+                let array_slice = core::slice::from_raw_parts_mut(array, old_size as usize);
+                for (i, (slot, &text)) in array_slice.iter_mut().zip(entry_lines.iter()).enumerate()
+                {
+                    let line = top + 1 + i as i32;
+                    *slot = reovim_undo_copy_line(current(), line);
                     memline::reovim_ml_replace_current(line, text, true);
                     allocation::reovim_xfree(text.cast());
                 }
@@ -95,17 +119,17 @@ pub unsafe fn undo_apply(undo: bool, event: bool) {
                 if (*cursor()).line > post_delete_count {
                     (*cursor()).line = post_delete_count;
                 }
-                retired::check_cursor_lnum(*super::window::current_win());
+                retired::check_cursor_lnum(*retired::curwin_ptr());
                 array
             } else {
                 let array = if old_size > 0 {
                     let array =
                         allocation::reovim_xmalloc(size_of::<*mut u8>() * old_size as usize)
                             .cast::<*mut u8>();
+                    let array_slice = core::slice::from_raw_parts_mut(array, old_size as usize);
                     if old_size > 1 {
-                        for i in 0..old_size {
-                            let line = top + 1 + i;
-                            *array.add(i as usize) = reovim_undo_copy_line(current(), line);
+                        for (i, slot) in array_slice.iter_mut().enumerate() {
+                            *slot = reovim_undo_copy_line(current(), top + 1 + i as i32);
                         }
                         if old_size >= (*state(current())).count {
                             empty = true;
@@ -113,7 +137,7 @@ pub unsafe fn undo_apply(undo: bool, event: bool) {
                         memline::reovim_ml_delete_range(current(), top + 1, old_size, 0);
                     } else {
                         let line = top + 1;
-                        *array = reovim_undo_copy_line(current(), line);
+                        array_slice[0] = reovim_undo_copy_line(current(), line);
                         if (*state(current())).count == 1 {
                             empty = true;
                         }
@@ -123,11 +147,10 @@ pub unsafe fn undo_apply(undo: bool, event: bool) {
                 } else {
                     ptr::null_mut()
                 };
-                retired::check_cursor_lnum(*super::window::current_win());
-                if new_size != 0 {
-                    for i in 0..new_size {
-                        let text = *(*entry).lines.add(i as usize);
-                        let line = top + i;
+                retired::check_cursor_lnum(*retired::curwin_ptr());
+                if !entry_lines.is_empty() {
+                    for (i, &text) in entry_lines.iter().enumerate() {
+                        let line = top + i as i32;
                         if empty && line == 0 {
                             memline::reovim_ml_replace_current(1, text, true);
                         } else {
@@ -155,18 +178,11 @@ pub unsafe fn undo_apply(undo: bool, event: bool) {
                 }
             }
             if old_size > 0 || new_size > 0 {
-                change::views::reovim_change_lines(
-                    current(),
-                    top + 1,
-                    0,
-                    bottom,
-                    new_size - old_size,
-                    event,
-                );
-                if crate::upcalls::reovim_upcall_l3_spell_check_window(*super::window::current_win())
+                retired::change_lines(current(), top + 1, 0, bottom, new_size - old_size, event);
+                if crate::upcalls::reovim_upcall_l3_spell_check_window(*retired::curwin_ptr())
                     && bottom <= (*state(current())).count
                 {
-                    retired::redrawWinline(*super::window::current_win(), bottom);
+                    retired::redrawWinline(*retired::curwin_ptr(), bottom);
                 }
             }
             (*operator(current_buf(), buf::OPERATION_START)).line =
@@ -174,11 +190,7 @@ pub unsafe fn undo_apply(undo: bool, event: bool) {
                     .line
                     .min(top + 1);
             let end = operator(current_buf(), buf::OPERATION_END);
-            if new_size == 0 && top + 1 > (*end).line {
-                (*end).line = top + 1;
-            } else if top + new_size > (*end).line {
-                (*end).line = top + new_size;
-            }
+            (*end).line = update_op_end_line((*end).line, top, new_size);
             retired::add_u_newcount(new_size);
             retired::add_u_oldcount(old_size);
             (*entry).size = old_size;
@@ -193,43 +205,44 @@ pub unsafe fn undo_apply(undo: bool, event: bool) {
             let p = operator(current_buf(), offset);
             (*p).line = (*p).line.min((*state(current())).count);
         }
-        let extmarks = ptr::addr_of!((*header).extmarks).cast::<Vector<Extmark>>();
+        let extmarks = &*ptr::addr_of!((*header).extmarks).cast::<Vector<Extmark>>();
+        let extmark_slice = if extmarks.size == 0 {
+            &[][..]
+        } else {
+            core::slice::from_raw_parts(extmarks.items, extmarks.size)
+        };
         if undo {
-            let mut i = ((*extmarks).size as i32).wrapping_sub(1);
-            while i >= 0 {
-                retired::reovim_undo_native_extmark((*extmarks).items.add(i as usize).cast(), undo);
-                i -= 1;
+            for extmark in extmark_slice.iter().rev() {
+                retired::reovim_undo_native_extmark((extmark as *const Extmark).cast(), undo);
             }
         } else {
-            let mut i = 0;
-            while i < (*extmarks).size as i32 {
-                retired::reovim_undo_native_extmark((*extmarks).items.add(i as usize).cast(), undo);
-                i += 1;
+            for extmark in extmark_slice {
+                retired::reovim_undo_native_extmark((extmark as *const Extmark).cast(), undo);
             }
         }
         if (*header).flags & 4 != 0 {
-            updates::reovim_update_unload(current(), true);
+            retired::update_unload(current(), true);
         }
         *cursor() = new_cursor;
-        retired::check_cursor_lnum(*super::window::current_win());
+        retired::check_cursor_lnum(*retired::curwin_ptr());
         (*header).entry = new_list;
         (*header).flags = new_flags;
-        if old_flags & 2 != 0 && buffer::reovim_buffer_empty(current()) {
+        if old_flags & 2 != 0 && retired::buffer_empty(current()) {
             (*state(current())).flags |= 1;
         }
         if old_flags & 1 != 0 {
             retired::changed(current());
         } else {
-            change::reovim_change_unchanged(current(), false, true);
+            retired::change_unchanged(current(), false, true);
         }
         if event {
-            updates::reovim_update_tick(current());
+            retired::update_tick(current());
         }
+        let named_marks = &mut *current_buf().field(buf::NAMED_MARKS).cast::<[Mark; 26]>();
         for (i, saved) in saved_marks.into_iter().enumerate() {
             if (*header).marks[i].position.line != 0 {
-                let dest = current_buf().field(buf::NAMED_MARKS).cast::<Mark>().add(i);
-                allocation::reovim_xfree((*dest).additional.cast());
-                *dest = (*header).marks[i];
+                allocation::reovim_xfree(named_marks[i].additional.cast());
+                named_marks[i] = (*header).marks[i];
             }
             if saved.position.line != 0 {
                 (*header).marks[i] = saved;
@@ -247,12 +260,11 @@ pub unsafe fn undo_apply(undo: bool, event: bool) {
         if (*cursor()).line <= (*state(current())).count {
             if (*header).cursor.line == (*cursor()).line {
                 (*cursor()).col = (*header).cursor.col;
-                if crate::upcalls::reovim_upcall_l2_undo_virtual_active(
-                    *super::window::current_win(),
-                ) && (*header).cursor_column >= 0
+                if crate::upcalls::reovim_upcall_l2_undo_virtual_active(*retired::curwin_ptr())
+                    && (*header).cursor_column >= 0
                 {
                     crate::upcalls::reovim_upcall_l5c_coladvance(
-                        *super::window::current_win(),
+                        *retired::curwin_ptr(),
                         (*header).cursor_column,
                     );
                 } else {
@@ -265,7 +277,7 @@ pub unsafe fn undo_apply(undo: bool, event: bool) {
             (*cursor()).col = 0;
             (*cursor()).extra = 0;
         }
-        crate::upcalls::reovim_upcall_l5c_check_cursor(*super::window::current_win());
+        crate::upcalls::reovim_upcall_l5c_check_cursor(*retired::curwin_ptr());
         current_buf().write(buf::U_SEQ_CUR, (*header).sequence);
         if undo {
             current_buf().write(
@@ -282,6 +294,22 @@ pub unsafe fn undo_apply(undo: bool, event: bool) {
         }
         current_buf().write(buf::U_TIME_CUR, (*header).time);
         retired::unblock_autocmds();
-        super::retired::reovim_undo_native_check(false);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn apply_pure_helpers() {
+        assert_eq!(compute_header_flags(true, false, 4), 5);
+        assert_eq!(compute_header_flags(false, true, 0), 2);
+        assert!(validate_entry_bounds(0, 2, 1));
+        assert!(!validate_entry_bounds(2, 2, 5));
+        assert!(!validate_entry_bounds(0, 7, 5));
+        assert_eq!(update_op_end_line(0, 3, 0), 4);
+        assert_eq!(update_op_end_line(10, 3, 2), 10);
+        assert_eq!(update_op_end_line(4, 3, 5), 8);
     }
 }

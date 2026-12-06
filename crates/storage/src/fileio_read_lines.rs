@@ -5,13 +5,21 @@ use crate::upcalls::{
     reovim_upcall_l2_fileio_set_fileformat as reovim_set_fileformat,
 };
 use core::slice;
-use reovim_base::libc_ext::memchr;
 use reovim_base::sha256::{Context, reovim_sha256_update};
 
 pub const UNIX: i32 = 0;
 pub const DOS: i32 = 1;
 pub const MAC: i32 = 2;
 pub const UNKNOWN: i32 = -1;
+
+/// Replaces every embedded NUL byte in `line` with `b'\n'` (Neovim's in-memory representation).
+fn replace_nuls_with_newlines(line: &mut [u8]) {
+    let mut offset = 0;
+    while let Some(pos) = memchr::memchr(0, &line[offset..]) {
+        line[offset + pos] = b'\n';
+        offset += pos + 1;
+    }
+}
 
 /// The enabled formats are counts while guessing, and boolean options thereafter.
 #[derive(Clone, Copy)]
@@ -22,57 +30,65 @@ pub struct Formats {
     pub mac: i32,
 }
 impl Formats {
+    /// Detects the line-ending format from `bytes`, returning `None` when the editor default
+    /// fileformat should be used.
+    pub fn detect_bytes(&mut self, bytes: &[u8]) -> Option<i32> {
+        let mut format = UNKNOWN;
+        if self.dos != 0 || self.unix != 0 {
+            if self.mac != 0 {
+                self.mac = 1;
+            }
+            let mut before_cr = false;
+            for (i, &byte) in bytes.iter().enumerate() {
+                if byte == b'\n' {
+                    format = if self.unix == 0 || (self.dos != 0 && i > 0 && bytes[i - 1] == b'\r')
+                    {
+                        DOS
+                    } else {
+                        UNIX
+                    };
+                    break;
+                }
+                if byte == b'\r' && self.mac != 0 {
+                    self.mac += 1;
+                    before_cr = true;
+                }
+            }
+            if format == UNIX && self.mac != 0 {
+                self.unix = 1;
+                self.mac = 1;
+                if before_cr {
+                    for &byte in bytes {
+                        match byte {
+                            b'\n' => self.unix += 1,
+                            b'\r' => self.mac += 1,
+                            _ => {}
+                        }
+                    }
+                    if self.mac > self.unix {
+                        format = MAC;
+                    }
+                }
+            } else if format == UNKNOWN && self.mac == 1 {
+                return None;
+            }
+        }
+        if format == UNKNOWN {
+            if self.mac != 0 {
+                return Some(MAC);
+            }
+            return None;
+        }
+        Some(format)
+    }
+
     pub unsafe fn detect(&mut self, data: *const u8, size: usize, set: bool) -> i32 {
+        // SAFETY: Caller provides `data[..size]` readable and valid editor state for upcalls.
         unsafe {
             let bytes = slice::from_raw_parts(data, size);
-            let mut format = UNKNOWN;
-            if self.dos != 0 || self.unix != 0 {
-                if self.mac != 0 {
-                    self.mac = 1;
-                }
-                let mut before_cr = false;
-                for (i, &byte) in bytes.iter().enumerate() {
-                    if byte == b'\n' {
-                        format = if self.unix == 0
-                            || (self.dos != 0 && i > 0 && bytes[i - 1] == b'\r')
-                        {
-                            DOS
-                        } else {
-                            UNIX
-                        };
-                        break;
-                    }
-                    if byte == b'\r' && self.mac != 0 {
-                        self.mac += 1;
-                        before_cr = true;
-                    }
-                }
-                if format == UNIX && self.mac != 0 {
-                    self.unix = 1;
-                    self.mac = 1;
-                    if before_cr {
-                        for &byte in bytes {
-                            match byte {
-                                b'\n' => self.unix += 1,
-                                b'\r' => self.mac += 1,
-                                _ => {}
-                            }
-                        }
-                        if self.mac > self.unix {
-                            format = MAC;
-                        }
-                    }
-                } else if format == UNKNOWN && self.mac == 1 {
-                    format = reovim_default_fileformat();
-                }
-            }
-            if format == UNKNOWN {
-                format = if self.mac != 0 {
-                    MAC
-                } else {
-                    reovim_default_fileformat()
-                };
-            }
+            let format = self
+                .detect_bytes(bytes)
+                .unwrap_or_else(|| reovim_default_fileformat());
             if set {
                 reovim_set_fileformat(format, 2);
             }
@@ -110,6 +126,7 @@ pub enum ScanResult {
 }
 impl LineBlock {
     unsafe fn append(&mut self, input: &LineInput) -> ScanResult {
+        // SAFETY: Caller ensures `start..=cursor` lies within the live decoded block buffer and `input` callbacks/hash are valid.
         unsafe {
             if self.skip != 0 {
                 self.skip -= 1;
@@ -151,6 +168,7 @@ impl LineBlock {
     }
 
     pub unsafe fn scan(&mut self, input: &LineInput) -> ScanResult {
+        // SAFETY: Caller ensures `cursor..cursor + size` is a valid writable byte range inside the block buffer.
         unsafe {
             if self.format == MAC {
                 while self.size > 0 {
@@ -173,25 +191,13 @@ impl LineBlock {
             } else {
                 let end = self.cursor.offset(self.size);
                 while self.cursor < end {
-                    let nl = memchr(
-                        self.cursor.cast(),
-                        b'\n'.into(),
-                        end.offset_from(self.cursor) as usize,
-                    )
-                    .cast::<u8>();
-                    let limit = if nl.is_null() { end } else { nl };
-                    let mut scan = self.cursor;
-                    while scan < limit {
-                        let nul =
-                            memchr(scan.cast(), 0, limit.offset_from(scan) as usize).cast::<u8>();
-                        if nul.is_null() {
-                            break;
-                        }
-                        *nul = b'\n';
-                        scan = nul.add(1);
-                    }
-                    self.cursor = limit;
-                    if nl.is_null() {
+                    let rem_len = end.offset_from(self.cursor) as usize;
+                    let rem_slice = slice::from_raw_parts_mut(self.cursor, rem_len);
+                    let nl_pos = memchr::memchr(b'\n', rem_slice);
+                    let scan_len = nl_pos.unwrap_or(rem_len);
+                    replace_nuls_with_newlines(&mut rem_slice[..scan_len]);
+                    self.cursor = self.cursor.add(scan_len);
+                    if nl_pos.is_none() {
                         break;
                     }
                     let result = self.append(input);
@@ -208,5 +214,48 @@ impl LineBlock {
             }
             ScanResult::Continue
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detect_bytes_identifies_unix_dos_mac_and_default() {
+        let mut f = Formats {
+            unix: 1,
+            dos: 1,
+            mac: 1,
+        };
+        assert_eq!(f.detect_bytes(b"hello\r\nworld\r\n"), Some(DOS));
+
+        let mut f = Formats {
+            unix: 1,
+            dos: 1,
+            mac: 1,
+        };
+        assert_eq!(f.detect_bytes(b"hello\nworld\n"), Some(UNIX));
+
+        let mut f = Formats {
+            unix: 1,
+            dos: 1,
+            mac: 1,
+        };
+        assert_eq!(f.detect_bytes(b"a\rb\rc\n"), Some(MAC));
+
+        let mut f = Formats {
+            unix: 1,
+            dos: 1,
+            mac: 1,
+        };
+        assert_eq!(f.detect_bytes(b"no-eol-here"), None);
+    }
+
+    #[test]
+    fn replace_nuls_converts_all_embedded_nuls() {
+        let mut buf = *b"a\0b\0\0c";
+        replace_nuls_with_newlines(&mut buf);
+        assert_eq!(&buf, b"a\nb\n\nc");
     }
 }

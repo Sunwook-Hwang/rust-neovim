@@ -3,7 +3,7 @@ use super::compare::reovim_path_fnamecmp;
 use super::identity::reovim_path_simplify;
 use super::retired::{MAXPATHL, PATHSEP_STR, os_dirname};
 use super::{Alpha, Compare, WINDOWS, absolute, reovim_path_shorten, separator, tail, with_url};
-use core::ptr;
+use core::{ptr, slice};
 use reovim_base::allocation::{reovim_xfree, reovim_xmalloc, reovim_xmemdupz};
 use reovim_base::garray::{GArray, grow};
 use reovim_base::grapheme::{Break, reovim_cluster_len};
@@ -18,6 +18,7 @@ pub unsafe extern "C" fn reovim_path_previous_separator(
     flags: u32,
     _mbyte: *const core::ffi::c_void,
 ) -> i32 {
+    // SAFETY: Caller provides valid NUL-terminated path `base` and `position` within `base`.
     unsafe {
         let mut p = *position;
         let sep = |p: *mut u8| separator(i32::from(*p), flags, false);
@@ -39,6 +40,7 @@ pub unsafe extern "C" fn reovim_path_unique(
     index: i32,
     flags: u32,
 ) -> bool {
+    // SAFETY: Caller provides valid NUL-terminated `candidate` and `GArray` of NUL-terminated path strings.
     unsafe {
         let size = length(candidate);
         for i in 0..paths.len {
@@ -60,6 +62,16 @@ pub unsafe extern "C" fn reovim_path_unique(
     }
 }
 
+/// Returns the length of the longest common prefix of `name` and `directory`,
+/// treating `/` and `\` as equal on Windows.
+fn common_prefix_len(name: &[u8], directory: &[u8], flags: u32) -> usize {
+    let sep = |c: u8| separator(i32::from(c), flags, false);
+    name.iter()
+        .zip(directory.iter())
+        .take_while(|&(&a, &b)| a == b || (flags & WINDOWS != 0 && sep(a) && sep(b)))
+        .count()
+}
+
 pub unsafe extern "C" fn reovim_path_cutoff(
     name: *mut u8,
     dirs: &GArray,
@@ -67,20 +79,15 @@ pub unsafe extern "C" fn reovim_path_cutoff(
     breaks: Break,
     arabic: bool,
 ) -> *mut u8 {
+    // SAFETY: Caller provides valid NUL-terminated `name` and `GArray` of NUL-terminated directory strings.
     unsafe {
         let sep = |c: u8| separator(i32::from(c), flags, false);
+        let name_bytes = slice::from_raw_parts(name, length(name));
         let mut longest = 0;
         for i in 0..dirs.len {
             let directory = *dirs.data.cast::<*const u8>().add(i as usize);
-            let mut n = 0;
-            loop {
-                let (a, b) = (*name.add(n), *directory.add(n));
-                if a == 0 || b == 0 || (a != b && !(flags & WINDOWS != 0 && sep(a) && sep(b))) {
-                    break;
-                }
-                n += 1;
-            }
-            longest = longest.max(n);
+            let dir_bytes = slice::from_raw_parts(directory, length(directory));
+            longest = longest.max(common_prefix_len(name_bytes, dir_bytes, flags));
         }
         if longest == 0 {
             return ptr::null_mut();
@@ -99,6 +106,7 @@ pub unsafe extern "C" fn reovim_path_try_shorten(
     alpha: Alpha,
     compare: Compare,
 ) -> *mut u8 {
+    // SAFETY: Caller provides valid NUL-terminated `path` and valid callback pointers.
     unsafe {
         let dir = reovim_xmalloc(MAXPATHL).cast();
         let mut result = path;
@@ -123,6 +131,7 @@ pub unsafe extern "C" fn reovim_path_expand_option(
     alpha: Alpha,
     _options: *const core::ffi::c_void,
 ) {
+    // SAFETY: Caller provides valid NUL-terminated `cwd`, `option`, optional `file`, and live `GArray` `dirs`.
     unsafe {
         let cap = MAXPATHL;
         let buf = reovim_xmalloc(cap).cast::<u8>();

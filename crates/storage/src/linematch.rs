@@ -13,7 +13,17 @@ impl File {
         if self.size == 0 {
             &[]
         } else {
+            // SAFETY: Caller guarantees `self.data` is valid for `self.size` readable bytes.
             unsafe { slice::from_raw_parts(self.data, self.size as usize) }
+        }
+    }
+
+    unsafe fn optional_bytes(&self) -> Option<&[u8]> {
+        if self.data.is_null() {
+            None
+        } else {
+            // SAFETY: Non-null `self.data` is valid for `self.size` readable bytes per caller contract.
+            Some(unsafe { self.bytes() })
         }
     }
 }
@@ -321,13 +331,17 @@ fn count_n_matched_chars(lines: &[Option<&[u8]>], white: bool) -> i32 {
 /// # Safety
 /// The file descriptor and its indicated bytes must be readable for this call.
 pub unsafe extern "C" fn reovim_linematch_line_len(file: *const File) -> usize {
-    unsafe { line_len((*file).bytes()) }
+    // SAFETY: Caller guarantees `file` and its indicated bytes are readable.
+    let bytes = unsafe { (*file).bytes() };
+    line_len(bytes)
 }
 
 /// # Safety
 /// Both descriptors and their indicated bytes must be readable for this call.
 pub unsafe extern "C" fn reovim_linematch_matching_chars(a: *const File, b: *const File) -> i32 {
-    unsafe { matching_chars((*a).bytes(), (*b).bytes()) }
+    // SAFETY: Caller guarantees `a`, `b`, and their indicated bytes are readable.
+    let (a_bytes, b_bytes) = unsafe { ((*a).bytes(), (*b).bytes()) };
+    matching_chars(a_bytes, b_bytes)
 }
 
 /// # Safety
@@ -336,7 +350,9 @@ pub unsafe extern "C" fn reovim_linematch_matching_chars_iwhite(
     a: *const File,
     b: *const File,
 ) -> i32 {
-    unsafe { matching_chars_iwhite((*a).bytes(), (*b).bytes()) }
+    // SAFETY: Caller guarantees `a`, `b`, and their indicated bytes are readable.
+    let (a_bytes, b_bytes) = unsafe { ((*a).bytes(), (*b).bytes()) };
+    matching_chars_iwhite(a_bytes, b_bytes)
 }
 
 /// # Safety
@@ -348,36 +364,53 @@ pub unsafe extern "C" fn reovim_linematch_count_n_matched_chars(
 ) -> i32 {
     let mut lines = [None; 8];
     for (i, slot) in lines[..n].iter_mut().enumerate() {
-        let f = unsafe { &**files.add(i) };
-        if !f.data.is_null() {
-            *slot = Some(unsafe { f.bytes() });
-        }
+        // SAFETY: Caller guarantees `files` has `n <= 8` valid pointers to `File` descriptors.
+        *slot = unsafe { (**files.add(i)).optional_bytes() };
     }
     count_n_matched_chars(&lines[..n], white)
 }
 
+/// Computes the byte offset of 1-based `line` inside a newline-delimited byte buffer,
+/// returning `None` if fewer than `line` lines exist.
+fn fastforward_offset(bytes: &[u8], line: i32) -> Option<usize> {
+    let mut offset = 0usize;
+    for _ in 1..line {
+        let rest = &bytes[offset..];
+        let n = line_len(rest);
+        if n == rest.len() {
+            return None;
+        }
+        offset += n + 1;
+    }
+    Some(offset)
+}
+
 impl File {
     /// Advance through newline-terminated lines while retaining the remainder of the original file.
-    pub unsafe fn fastforward_buf_to_lnum(mut self, line: i32) -> Self {
-        for _ in 1..line {
-            let bytes = unsafe { self.bytes() };
-            let n = line_len(bytes);
-            if n == bytes.len() {
-                return Self {
-                    data: core::ptr::null_mut(),
-                    size: 0,
-                };
-            }
-            self.data = unsafe { self.data.add(n + 1) };
-            self.size -= (n + 1) as i32;
+    pub unsafe fn fastforward_buf_to_lnum(self, line: i32) -> Self {
+        if line <= 1 {
+            return self;
         }
-        self
+        // SAFETY: Caller guarantees `self.data` is valid for `self.size` readable bytes.
+        let bytes = unsafe { self.bytes() };
+        match fastforward_offset(bytes, line) {
+            Some(offset) => Self {
+                // SAFETY: `offset <= bytes.len() == self.size`, so `self.data.add(offset)` is in bounds.
+                data: unsafe { self.data.add(offset) },
+                size: self.size - offset as i32,
+            },
+            None => Self {
+                data: core::ptr::null_mut(),
+                size: 0,
+            },
+        }
     }
 }
 
 /// # Safety
 /// The descriptor's data must be readable for its declared size.
 pub unsafe extern "C" fn reovim_fastforward_buf_to_lnum(file: File, line: i32) -> File {
+    // SAFETY: Caller guarantees `file` is valid for its declared size.
     unsafe { file.fastforward_buf_to_lnum(line) }
 }
 
@@ -671,10 +704,10 @@ impl Tensor {
     }
 }
 
-/// The descriptors borrow xdiff input storage for this invocation only.
-pub unsafe fn linematch_nbuffers(files: &[File], lengths: &[i32], white: bool) -> Vec<i32> {
-    debug_assert_eq!(files.len(), lengths.len());
-    if files.len() != lengths.len() || lengths.len() > 8 || lengths.iter().any(|&n| n < 0) {
+/// Pure Safe Rust multi-buffer line alignment over optional newline-delimited byte slices.
+pub fn linematch_slices(buffers: &[Option<&[u8]>], lengths: &[i32], white: bool) -> Vec<i32> {
+    debug_assert_eq!(buffers.len(), lengths.len());
+    if buffers.len() != lengths.len() || lengths.len() > 8 || lengths.iter().any(|&n| n < 0) {
         return Vec::new();
     }
     let only = lengths.iter().enumerate().filter(|(_, n)| **n > 0);
@@ -689,15 +722,11 @@ pub unsafe fn linematch_nbuffers(files: &[File], lengths: &[i32], white: bool) -
     };
     if white {
         let mut arena = Vec::new();
-        let ranges: Vec<Vec<Option<(usize, usize)>>> = files
+        let ranges: Vec<Vec<Option<(usize, usize)>>> = buffers
             .iter()
             .zip(lengths)
-            .map(|(file, &len)| {
-                let mut remaining = if file.data.is_null() {
-                    None
-                } else {
-                    Some(unsafe { file.bytes() })
-                };
+            .map(|(&bytes, &len)| {
+                let mut remaining = bytes;
                 (0..len)
                     .map(|_| {
                         let line = remaining;
@@ -707,25 +736,21 @@ pub unsafe fn linematch_nbuffers(files: &[File], lengths: &[i32], white: bool) -
                     .collect()
             })
             .collect();
-        let buffers: Vec<Vec<Option<&[u8]>>> = ranges
+        let lines: Vec<Vec<Option<&[u8]>>> = ranges
             .iter()
             .map(|buf| buf.iter().map(|r| r.map(|(s, e)| &arena[s..e])).collect())
             .collect();
-        if buffers.len() == 2 {
-            tensor.populate_2buf(&buffers[0], &buffers[1]);
+        if lines.len() == 2 {
+            tensor.populate_2buf(&lines[0], &lines[1]);
         } else {
-            tensor.populate_nbuf(&buffers);
+            tensor.populate_nbuf(&lines);
         }
     } else {
-        let buffers: Vec<Vec<Option<&[u8]>>> = files
+        let lines: Vec<Vec<Option<&[u8]>>> = buffers
             .iter()
             .zip(lengths)
-            .map(|(file, &len)| {
-                let mut remaining = if file.data.is_null() {
-                    None
-                } else {
-                    Some(unsafe { file.bytes() })
-                };
+            .map(|(&bytes, &len)| {
+                let mut remaining = bytes;
                 (0..len)
                     .map(|_| {
                         let line = remaining;
@@ -735,10 +760,10 @@ pub unsafe fn linematch_nbuffers(files: &[File], lengths: &[i32], white: bool) -
                     .collect()
             })
             .collect();
-        if buffers.len() == 2 {
-            tensor.populate_2buf(&buffers[0], &buffers[1]);
+        if lines.len() == 2 {
+            tensor.populate_2buf(&lines[0], &lines[1]);
         } else {
-            tensor.populate_nbuf(&buffers);
+            tensor.populate_nbuf(&lines);
         }
     }
     if !tensor.test_charmatch_paths() {
@@ -753,6 +778,19 @@ pub unsafe fn linematch_nbuffers(files: &[File], lengths: &[i32], white: bool) -
     }
     decisions.reverse();
     decisions
+}
+
+/// The descriptors borrow xdiff input storage for this invocation only.
+pub unsafe fn linematch_nbuffers(files: &[File], lengths: &[i32], white: bool) -> Vec<i32> {
+    if files.len() != lengths.len() || lengths.len() > 8 {
+        return Vec::new();
+    }
+    let mut slices: [Option<&[u8]>; 8] = [None; 8];
+    for (dst, file) in slices[..files.len()].iter_mut().zip(files) {
+        // SAFETY: Caller guarantees each non-null descriptor in `files` is readable for `file.size` bytes.
+        *dst = unsafe { file.optional_bytes() };
+    }
+    linematch_slices(&slices[..files.len()], lengths, white)
 }
 
 /// # Safety
@@ -775,16 +813,15 @@ pub unsafe extern "C" fn reovim_linematch_nbuffers(
         }
         return 0;
     }
-    let mut input = [File {
-        data: core::ptr::null_mut(),
-        size: 0,
-    }; 8];
-    for (i, dst) in input[..n].iter_mut().enumerate() {
-        *dst = unsafe { **files.add(i) };
+    let mut slices: [Option<&[u8]>; 8] = [None; 8];
+    for (i, dst) in slices[..n].iter_mut().enumerate() {
+        // SAFETY: Caller guarantees `files` has `n <= 8` valid pointers to `File` descriptors.
+        *dst = unsafe { (**files.add(i)).optional_bytes() };
     }
     // SAFETY: `lengths` is non-null, `1 <= n <= 8`, and the C caller guarantees `n` valid `i32`s.
     let lengths = unsafe { slice::from_raw_parts(lengths, n) };
-    let decisions = unsafe { linematch_nbuffers(&input[..n], lengths, white) };
+    let decisions = linematch_slices(&slices[..n], lengths, white);
+    // SAFETY: `out` is non-null; `xmalloc` allocates `decisions.len() * size_of::<i32>()` bytes.
     unsafe {
         *out = crate::allocation::xmalloc(core::mem::size_of_val(decisions.as_slice())).cast();
         core::ptr::copy_nonoverlapping(decisions.as_ptr(), *out, decisions.len());
@@ -795,6 +832,7 @@ pub unsafe extern "C" fn reovim_linematch_nbuffers(
 /// # Safety
 /// Retains Neovim's `fastforward_buf_to_lnum` C entry point contract.
 pub unsafe extern "C" fn entry_fastforward_buf_to_lnum(file: File, line: i32) -> File {
+    // SAFETY: Delegates directly to `reovim_fastforward_buf_to_lnum` with the same FFI contract.
     unsafe { reovim_fastforward_buf_to_lnum(file, line) }
 }
 
@@ -807,6 +845,7 @@ pub unsafe extern "C" fn entry_linematch_nbuffers(
     out: *mut *mut i32,
     white: bool,
 ) -> usize {
+    // SAFETY: Delegates directly to `reovim_linematch_nbuffers` with the same FFI contract.
     unsafe { reovim_linematch_nbuffers(files, lengths, n, out, white) }
 }
 
@@ -966,13 +1005,6 @@ mod tests {
         out
     }
 
-    fn make_file(buf: &mut [u8]) -> File {
-        File {
-            data: buf.as_mut_ptr(),
-            size: buf.len() as i32,
-        }
-    }
-
     fn split_raw_lines(mut bytes: Option<&[u8]>, len: i32) -> Vec<Option<&[u8]>> {
         (0..len)
             .map(|_| {
@@ -981,6 +1013,15 @@ mod tests {
                 line
             })
             .collect()
+    }
+
+    #[test]
+    fn fastforward_offset_advances_lines_safely() {
+        let data = b"one\ntwo\nthree";
+        assert_eq!(fastforward_offset(data, 1), Some(0));
+        assert_eq!(fastforward_offset(data, 2), Some(4));
+        assert_eq!(fastforward_offset(data, 3), Some(8));
+        assert_eq!(fastforward_offset(data, 4), None);
     }
 
     #[test]
@@ -1033,28 +1074,28 @@ mod tests {
 
     #[test]
     fn linematch_2buf_and_3buf_match_naive_oracle() {
-        let mut b0 = b"    let alpha = 1;\n    let beta = 2;\n    let gamma = 3;\n    let delta = 4;\n    // trailing".to_vec();
-        let mut b1 = b"    let alpha = 10;\n        let gamma = 3;\n    let extra = 99;\n    let delta = 4;\n".to_vec();
-        let mut b2 = b"    let beta = 2;\n    let gamma = 30;\n    let delta = 4;\n".to_vec();
+        let b0 = b"    let alpha = 1;\n    let beta = 2;\n    let gamma = 3;\n    let delta = 4;\n    // trailing";
+        let b1 = b"    let alpha = 10;\n        let gamma = 3;\n    let extra = 99;\n    let delta = 4;\n";
+        let b2 = b"    let beta = 2;\n    let gamma = 30;\n    let delta = 4;\n";
 
         for white in [false, true] {
             // 2-buffer parity (including unterminated last line in b0)
-            let files2 = [make_file(&mut b0), make_file(&mut b1)];
+            let files2 = [Some(&b0[..]), Some(&b1[..])];
             let lens2 = [5, 4];
-            let raw2 = vec![split_raw_lines(Some(&b0), 5), split_raw_lines(Some(&b1), 4)];
-            let got2 = unsafe { linematch_nbuffers(&files2, &lens2, white) };
+            let raw2 = vec![split_raw_lines(Some(b0), 5), split_raw_lines(Some(b1), 4)];
+            let got2 = linematch_slices(&files2, &lens2, white);
             let exp2 = naive_linematch_nbuffers(&raw2, white);
             assert_eq!(got2, exp2, "2-buf mismatch (white={white})");
 
             // 3-buffer parity
-            let files3 = [make_file(&mut b0), make_file(&mut b1), make_file(&mut b2)];
+            let files3 = [Some(&b0[..]), Some(&b1[..]), Some(&b2[..])];
             let lens3 = [5, 4, 3];
             let raw3 = vec![
-                split_raw_lines(Some(&b0), 5),
-                split_raw_lines(Some(&b1), 4),
-                split_raw_lines(Some(&b2), 3),
+                split_raw_lines(Some(b0), 5),
+                split_raw_lines(Some(b1), 4),
+                split_raw_lines(Some(b2), 3),
             ];
-            let got3 = unsafe { linematch_nbuffers(&files3, &lens3, white) };
+            let got3 = linematch_slices(&files3, &lens3, white);
             let exp3 = naive_linematch_nbuffers(&raw3, white);
             assert_eq!(got3, exp3, "3-buf mismatch (white={white})");
         }
@@ -1075,13 +1116,13 @@ mod tests {
             "x".repeat(90),
             "z".repeat(40)
         );
-        let mut a = long_a.into_bytes();
-        let mut b = long_b.into_bytes();
+        let a = long_a.into_bytes();
+        let b = long_b.into_bytes();
         for white in [false, true] {
-            let files = [make_file(&mut a), make_file(&mut b)];
+            let files = [Some(a.as_slice()), Some(b.as_slice())];
             let lens = [3, 3];
             let raw = vec![split_raw_lines(Some(&a), 3), split_raw_lines(Some(&b), 3)];
-            let got = unsafe { linematch_nbuffers(&files, &lens, white) };
+            let got = linematch_slices(&files, &lens, white);
             let exp = naive_linematch_nbuffers(&raw, white);
             assert_eq!(got, exp, "long-line mismatch (white={white})");
         }
@@ -1193,23 +1234,20 @@ mod tests {
                     }
                 }
 
-                let files: Vec<File> = raw_storage
-                    .iter_mut()
+                let slices: Vec<Option<&[u8]>> = raw_storage
+                    .iter()
                     .zip(&is_null)
                     .map(|(buf, &null_flag)| {
                         if null_flag {
-                            File {
-                                data: core::ptr::null_mut(),
-                                size: 0,
-                            }
+                            None
                         } else {
-                            make_file(buf)
+                            Some(buf.as_slice())
                         }
                     })
                     .collect();
 
                 for (wi, white) in [false, true].into_iter().enumerate() {
-                    let got = unsafe { linematch_nbuffers(&files, &lens, white) };
+                    let got = linematch_slices(&slices, &lens, white);
                     assert_eq!(
                         got, exps[wi],
                         "fuzz mismatch nbuf={nbuf} iter={iter} white={white} lens={lens:?}"
@@ -1226,13 +1264,8 @@ mod tests {
         assert!(Tensor::try_new(&[-1, 2]).is_none());
         assert!(Tensor::try_new(&[1; 9]).is_none());
 
-        let empty_files = [File {
-            data: core::ptr::null_mut(),
-            size: 0,
-        }; 9];
         let overflow_lens = [100_000, 100_000, 100_000, 100_000];
-        // SAFETY: `empty_files[..4]` holds four null-data descriptors; overflow returns before reads.
-        let got = unsafe { linematch_nbuffers(&empty_files[..4], &overflow_lens, false) };
+        let got = linematch_slices(&[None; 4], &overflow_lens, false);
         assert!(got.is_empty());
 
         let mut out: *mut i32 = core::ptr::null_mut();

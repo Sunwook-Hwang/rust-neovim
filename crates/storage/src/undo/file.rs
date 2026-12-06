@@ -1,6 +1,116 @@
 //! Persistent undo file controllers compose the Rust record and tree kernels.
 use super::{codec, io, metadata, retired, *};
+
+/// Sanitizes file permissions for an undofile, defaulting to `0o600` on error and masking to `0o666`.
+#[inline]
+fn sanitize_undo_perm(perm: i32) -> i32 {
+    let base = if perm < 0 { 0o600 } else { perm };
+    base & 0o666
+}
+
+/// Resolves whether to `fsync` the undofile from buffer-local (`>= 0`) or global `'fsync'`.
+#[inline]
+fn should_fsync(buf_fsync: i32, global_fsync: i32) -> bool {
+    if buf_fsync >= 0 {
+        buf_fsync != 0
+    } else {
+        global_fsync != 0
+    }
+}
+
+/// Reads the TLV extra-fields section of a buffer undofile header and returns `save_nr_last`.
+fn read_buffer_extra_fields(stream: &mut io::BufferInfo) -> i32 {
+    let mut saved = 0;
+    loop {
+        let len = stream.read_i32(io::NumberWidth::U8);
+        if len == 0 || len == -1 {
+            break;
+        }
+        let kind = stream.read_i32(io::NumberWidth::U8);
+        if kind == 1 {
+            saved = stream.read_i32(io::NumberWidth::U32);
+        } else {
+            for _ in 0..len {
+                stream.read_i32(io::NumberWidth::U8);
+            }
+        }
+    }
+    saved
+}
+
+/// Sequence numbers read from one serialized `Header` (`[next, previous, alternate, alternate_previous]`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct HeaderSeqEntry {
+    seq: i32,
+    links: [i32; 4],
+}
+
+/// Validates unique header sequence numbers and resolves each header's 4 link indices plus the
+/// `[old, new, cur]` root indices. Preserves Native's allocation-free small-tree path (`< 32`)
+/// and linear expected time `HashMap` path (`>= 32`).
+type ResolvedHeaderLinks = (Vec<[Option<usize>; 4]>, [Option<usize>; 3]);
+
+fn resolve_header_links(
+    entries: &[Option<HeaderSeqEntry>],
+    roots: [i32; 3],
+) -> Result<ResolvedHeaderLinks, &'static CStr> {
+    let heads = entries.len();
+    let sequences = if heads >= 32 {
+        let mut map = std::collections::HashMap::<i32, (usize, bool)>::with_capacity(heads);
+        for (index, entry) in entries.iter().enumerate() {
+            if let Some(entry) = entry {
+                map.entry(entry.seq)
+                    .and_modify(|slot| slot.1 = true)
+                    .or_insert((index, false));
+            }
+        }
+        Some(map)
+    } else {
+        None
+    };
+
+    let mut resolved_links = vec![[None; 4]; heads];
+    let mut root_indices = [None; 3];
+
+    for (i, entry) in entries.iter().enumerate() {
+        let Some(entry) = entry else {
+            continue;
+        };
+        let duplicate = if let Some(map) = &sequences {
+            map[&entry.seq].1
+        } else {
+            entries
+                .iter()
+                .enumerate()
+                .any(|(j, other)| j != i && matches!(other, Some(other) if other.seq == entry.seq))
+        };
+        if duplicate {
+            return Err(c"duplicate uh_seq");
+        }
+        for (slot, &seq) in resolved_links[i].iter_mut().zip(entry.links.iter()) {
+            *slot = if let Some(map) = &sequences {
+                map.get(&seq)
+                    .map(|&(index, _)| index)
+                    .filter(|&index| index != i)
+            } else {
+                entries.iter().enumerate().find_map(|(j, other)| {
+                    (j != i && matches!(other, Some(other) if other.seq == seq)).then_some(j)
+                })
+            };
+        }
+        for (slot, root_seq) in root_indices.iter_mut().zip(roots) {
+            if root_seq > 0 && slot.is_none() && entry.seq == root_seq {
+                assert!(i <= i16::MAX as usize);
+                *slot = Some(i);
+            }
+        }
+    }
+
+    Ok((resolved_links, root_indices))
+}
+
 unsafe fn message(kind: i32, name: *const u8, verbose: bool) {
+    // SAFETY: Caller passes a valid message kind and NUL-terminated (or null for kind 0) `name`.
     unsafe {
         if verbose {
             retired::verbose_enter();
@@ -11,16 +121,21 @@ unsafe fn message(kind: i32, name: *const u8, verbose: bool) {
         }
     }
 }
+
 /// # Safety
 /// Error strings are terminated and host messages use Native ownership.
 pub unsafe fn reovim_undo_corruption(tag: *const u8, name: *const u8) {
+    // SAFETY: Caller guarantees `tag` and `name` are NUL-terminated C strings.
     unsafe {
         retired::reovim_undo_native_file_message(14, name, tag, 0, 0);
     }
 }
+
 /// # Safety
 /// Buffer and digest are live. File services preserve Native FILE/descriptor contracts.
 pub unsafe fn reovim_undo_write_file(name: *const u8, force: bool, b: *mut c_void, hash: *mut u8) {
+    // SAFETY: Caller guarantees `b` is a live `buf_T*`, `hash` points to 32 readable bytes, and
+    // `name` is null or NUL-terminated.
     unsafe {
         let buf = BufferRef::from_raw_unchecked(b);
         let filename = if name.is_null() {
@@ -37,15 +152,12 @@ pub unsafe fn reovim_undo_write_file(name: *const u8, force: bool, b: *mut c_voi
         // A labeled scope keeps the original single cleanup boundary and ordering.
         'write: {
             let original = buf.read(buf::FULL_NAME);
-            let mut perm = if original.is_null() {
+            let raw_perm = if original.is_null() {
                 0o600
             } else {
                 retired::os_getperm(original)
             };
-            if perm < 0 {
-                perm = 0o600;
-            }
-            perm &= 0o666;
+            let perm = sanitize_undo_perm(raw_perm);
             if crate::upcalls::reovim_upcall_l2_path_os_path_exists(filename) {
                 if name.is_null() || !force {
                     let fd = retired::os_open(filename, retired::READ_FLAGS, 0);
@@ -63,7 +175,7 @@ pub unsafe fn reovim_undo_write_file(name: *const u8, force: bool, b: *mut c_voi
                     let len =
                         retired::reovim_undo_native_descriptor_read(fd, magic.as_mut_ptr(), 9);
                     retired::close(fd);
-                    if len < 9 || magic != *b"Vim\x9fUnDo\xe5" {
+                    if len < 9 || magic != io::MAGIC {
                         if !name.is_null()
                             || *(&raw const crate::startup::globals_retired::p_verbose)
                                 .cast::<i64>()
@@ -105,13 +217,11 @@ pub unsafe fn reovim_undo_write_file(name: *const u8, force: bool, b: *mut c_voi
                 break 'write;
             }
             reovim_undo_sync(true);
-            let mut info = io::BufferInfo {
-                buffer: b,
-                stream: fp,
-            };
+            let mut info = io::BufferInfo::new(b, fp);
+            let hash_arr: &[u8; 32] = &*hash.cast::<[u8; 32]>();
             let mut write_ok = false;
             'encode: {
-                if !codec::serialize_buffer(&mut info, hash) {
+                if !codec::serialize_buffer(&mut info, hash_arr) {
                     break 'encode;
                 }
                 let mark = retired::next_lastmark();
@@ -142,13 +252,9 @@ pub unsafe fn reovim_undo_write_file(name: *const u8, force: bool, b: *mut c_voi
                         (*header).next.pointer
                     };
                 }
-                write_ok = io::write_number(&mut info, 0xe7aa, 2);
-                let sync = buf.read(buf::FSYNC);
-                if (if sync >= 0 {
-                    sync != 0
-                } else {
-                    *super::retired::global_ptr::<i32>(6) != 0
-                }) && retired::fflush(fp) == 0
+                write_ok = info.write_number(io::END_MAGIC, 2);
+                if should_fsync(buf.read(buf::FSYNC), *super::retired::global_ptr::<i32>(6))
+                    && retired::fflush(fp) == 0
                     && retired::os_fsync(fd) != 0
                 {
                     write_ok = false;
@@ -168,9 +274,12 @@ pub unsafe fn reovim_undo_write_file(name: *const u8, force: bool, b: *mut c_voi
         }
     }
 }
+
 /// # Safety
 /// Digest contains 32 bytes; optional filenames and file services obey Native contracts.
 pub unsafe fn reovim_undo_read_file(name: *mut u8, hash: *const u8, original: *const u8) {
+    // SAFETY: Caller guarantees `hash` points to 32 readable bytes and `name`/`original` are
+    // null or NUL-terminated.
     unsafe {
         let filename = if name.is_null() {
             metadata::file_name(current_buf().read(buf::FULL_NAME).cast_const(), true)
@@ -191,9 +300,8 @@ pub unsafe fn reovim_undo_read_file(name: *mut u8, hash: *const u8, original: *c
             message(8, filename, true);
         }
         let fp = retired::os_fopen(filename, c"r".as_ptr().cast());
-        let mut table: *mut *mut Header = ptr::null_mut();
+        let mut table: Vec<*mut Header> = Vec::new();
         let mut line = ptr::null_mut();
-        let mut read_headers = 0i32;
         let mut accepted = false;
         'read: {
             if fp.is_null() {
@@ -202,27 +310,22 @@ pub unsafe fn reovim_undo_read_file(name: *mut u8, hash: *const u8, original: *c
                 }
                 break 'read;
             }
-            let mut info = io::BufferInfo {
-                buffer: current(),
-                stream: fp,
-            };
+            let mut info = io::BufferInfo::new(current(), fp);
             let mut magic = [0u8; 9];
-            if retired::fread(magic.as_mut_ptr().cast(), 9, 1, fp) != 1
-                || magic != *b"Vim\x9fUnDo\xe5"
-            {
+            if !info.read_exact_or_zero(&mut magic) || magic != io::MAGIC {
                 message(10, filename, false);
                 break 'read;
             }
-            if retired::get2c(fp) != 3 {
+            if info.read_i32(io::NumberWidth::U16) != i32::from(io::VERSION) {
                 message(11, filename, false);
                 break 'read;
             }
             let mut digest = [0u8; 32];
-            if !io::read(&mut info, digest.as_mut_ptr(), 32) {
+            if !info.read_exact_or_zero(&mut digest) {
                 reovim_undo_corruption(c"hash".as_ptr().cast(), filename);
                 break 'read;
             }
-            let count = io::read_number(&mut info, 0) as i32;
+            let count = info.read_i32(io::NumberWidth::U32);
             if core::slice::from_raw_parts(hash, 32) != digest || count != (*state(current())).count
             {
                 if *super::retired::global_ptr::<i64>(4) > 0 || !name.is_null() {
@@ -230,49 +333,32 @@ pub unsafe fn reovim_undo_read_file(name: *mut u8, hash: *const u8, original: *c
                 }
                 break 'read;
             }
-            let len = io::read_number(&mut info, 0) as i32;
+            let len = info.read_i32(io::NumberWidth::U32);
             if len < 0 {
                 break 'read;
             }
             if len > 0 {
-                line = io::read_string(&mut info, len as usize);
+                line = info.read_string(len as usize);
             }
-            let line_number = io::read_number(&mut info, 0) as i32;
-            let column = io::read_number(&mut info, 0) as i32;
+            let line_number = info.read_i32(io::NumberWidth::U32);
+            let column = info.read_i32(io::NumberWidth::U32);
             if line_number < 0 || column < 0 {
                 reovim_undo_corruption(c"line lnum/col".as_ptr().cast(), filename);
                 break 'read;
             }
             let mut sequence = [0i32; 6];
             for n in &mut sequence {
-                *n = io::read_number(&mut info, 0) as i32;
+                *n = info.read_i32(io::NumberWidth::U32);
             }
             let [old, new, cur, heads, last, current_sequence] = sequence;
-            let time = io::read_number(&mut info, 3);
-            let mut saved = 0;
-            loop {
-                let len = io::read_number(&mut info, 2) as i32;
-                if len == 0 || len == -1 {
-                    break;
-                }
-                let kind = io::read_number(&mut info, 2) as i32;
-                if kind == 1 {
-                    saved = io::read_number(&mut info, 0) as i32;
-                } else {
-                    for _ in 0..len {
-                        io::read_number(&mut info, 2);
-                    }
-                }
-            }
+            let time = info.read_number(io::NumberWidth::I64Time);
+            let saved = read_buffer_extra_fields(&mut info);
             if heads > 0 && (heads as usize) < usize::MAX / core::mem::size_of::<*mut Header>() {
-                table = allocation::reovim_xmalloc(
-                    heads as usize * core::mem::size_of::<*mut Header>(),
-                )
-                .cast();
+                table.reserve_exact(heads as usize);
             }
-            let mut marker = io::read_number(&mut info, 1) as i32;
-            while marker == 0x5fd0 {
-                if read_headers >= heads {
+            let mut marker = info.read_i32(io::NumberWidth::U16);
+            while marker == io::HEADER_MAGIC {
+                if (table.len() as i32) >= heads {
                     reovim_undo_corruption(c"num_head too small".as_ptr().cast(), filename);
                     break 'read;
                 }
@@ -280,95 +366,58 @@ pub unsafe fn reovim_undo_read_file(name: *mut u8, hash: *const u8, original: *c
                 if header.is_null() {
                     break 'read;
                 }
-                *table.add(read_headers as usize) = header;
-                read_headers += 1;
-                marker = io::read_number(&mut info, 1) as i32;
+                table.push(header);
+                marker = info.read_i32(io::NumberWidth::U16);
             }
-            if read_headers != heads {
+            if (table.len() as i32) != heads {
                 reovim_undo_corruption(c"num_head".as_ptr().cast(), filename);
                 break 'read;
             }
-            if marker != 0xe7aa {
+            if marker != io::END_MAGIC as i32 {
                 reovim_undo_corruption(c"end marker".as_ptr().cast(), filename);
                 break 'read;
             }
-            // Keep the allocation-free small-tree path. Larger histories resolve
-            // sequence links in linear expected time, retaining first-match order.
-            let sequences = if heads >= 32 {
-                let mut map =
-                    std::collections::HashMap::<i32, (usize, bool)>::with_capacity(heads as usize);
-                for index in 0..heads as usize {
-                    let header = *table.add(index);
-                    if !header.is_null() {
-                        map.entry((*header).sequence)
-                            .and_modify(|entry| entry.1 = true)
-                            .or_insert((index, false));
+            let seq_entries: Vec<Option<HeaderSeqEntry>> = table
+                .iter()
+                .map(|&header| {
+                    (!header.is_null()).then(|| HeaderSeqEntry {
+                        seq: (*header).sequence,
+                        links: [
+                            (*header).next.sequence,
+                            (*header).previous.sequence,
+                            (*header).alternate.sequence,
+                            (*header).alternate_previous.sequence,
+                        ],
+                    })
+                })
+                .collect();
+            let (resolved_links, root_indices) =
+                match resolve_header_links(&seq_entries, [old, new, cur]) {
+                    Ok(res) => res,
+                    Err(tag) => {
+                        reovim_undo_corruption(tag.as_ptr().cast(), filename);
+                        break 'read;
                     }
-                }
-                Some(map)
-            } else {
-                None
-            };
-            let mut indices = [-1i16; 3];
-            for i in 0..heads as usize {
-                let header = *table.add(i);
+                };
+            for (&header, links) in table.iter().zip(resolved_links.iter()) {
                 if header.is_null() {
                     continue;
                 }
-                let duplicate = if let Some(map) = &sequences {
-                    map[&(*header).sequence].1
-                } else {
-                    (0..heads as usize).any(|j| {
-                        let other = *table.add(j);
-                        !other.is_null() && i != j && (*header).sequence == (*other).sequence
-                    })
-                };
-                if duplicate {
-                    reovim_undo_corruption(c"duplicate uh_seq".as_ptr().cast(), filename);
-                    break 'read;
-                }
-                for link in [
-                    ptr::addr_of_mut!((*header).next),
-                    ptr::addr_of_mut!((*header).previous),
-                    ptr::addr_of_mut!((*header).alternate),
-                    ptr::addr_of_mut!((*header).alternate_previous),
-                ] {
-                    let sequence = (*link).sequence;
-                    (*link).pointer = ptr::null_mut();
-                    let index = if let Some(map) = &sequences {
-                        map.get(&sequence)
-                            .map(|&(index, _)| index)
-                            .filter(|&index| index != i)
-                    } else {
-                        (0..heads as usize).find(|&j| {
-                            let other = *table.add(j);
-                            !other.is_null() && i != j && (*other).sequence == sequence
-                        })
-                    };
-                    if let Some(j) = index {
-                        (*link).pointer = *table.add(j);
-                    }
-                }
-                for (slot, sequence) in indices.iter_mut().zip([old, new, cur]) {
-                    if sequence > 0 && *slot < 0 && (*header).sequence == sequence {
-                        assert!(i <= i16::MAX as usize);
-                        *slot = i as i16;
-                    }
-                }
+                let target_ptrs = links.map(|opt| opt.map_or(ptr::null_mut(), |j| table[j]));
+                (*header).next.pointer = target_ptrs[0];
+                (*header).previous.pointer = target_ptrs[1];
+                (*header).alternate.pointer = target_ptrs[2];
+                (*header).alternate_previous.pointer = target_ptrs[3];
             }
             reovim_undo_block_free(current());
             let buf = current_buf();
             for (offset, index) in [buf::U_OLDHEAD, buf::U_NEWHEAD, buf::U_CURHEAD]
                 .into_iter()
-                .zip(indices)
+                .zip(root_indices)
             {
                 buf.write(
                     offset,
-                    if index < 0 {
-                        ptr::null_mut()
-                    } else {
-                        (*table.add(index as usize)).cast()
-                    },
+                    index.map_or(ptr::null_mut(), |idx| table[idx].cast()),
                 );
             }
             buf.write(buf::U_LINE_PTR, line);
@@ -381,8 +430,6 @@ pub unsafe fn reovim_undo_read_file(name: *mut u8, hash: *const u8, original: *c
             buf.write(buf::U_SAVE_NR_LAST, saved);
             buf.write(buf::U_SAVE_NR_CUR, saved);
             buf.write(buf::UNDO_SYNCED, true);
-            allocation::reovim_xfree(table.cast());
-            table = ptr::null_mut();
             if !name.is_null() {
                 message(13, filename, false);
             }
@@ -390,14 +437,10 @@ pub unsafe fn reovim_undo_read_file(name: *mut u8, hash: *const u8, original: *c
         }
         if !accepted {
             allocation::reovim_xfree(line.cast());
-            if !table.is_null() {
-                for i in 0..read_headers as usize {
-                    let p = *table.add(i);
-                    if !p.is_null() {
-                        reovim_undo_free_header_data(p);
-                    }
+            for p in table {
+                if !p.is_null() {
+                    reovim_undo_free_header_data(p);
                 }
-                allocation::reovim_xfree(table.cast());
             }
         }
         if !fp.is_null() {
@@ -406,5 +449,65 @@ pub unsafe fn reovim_undo_read_file(name: *mut u8, hash: *const u8, original: *c
         if filename != name {
             allocation::reovim_xfree(filename.cast());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sanitize_perm_and_fsync_rules() {
+        assert_eq!(sanitize_undo_perm(-1), 0o600);
+        assert_eq!(sanitize_undo_perm(0o755), 0o644);
+        assert!(should_fsync(1, 0));
+        assert!(!should_fsync(0, 1));
+        assert!(should_fsync(-1, 1));
+        assert!(!should_fsync(-1, 0));
+    }
+
+    #[test]
+    fn resolve_header_links_small_and_large_trees() {
+        let entries = vec![
+            Some(HeaderSeqEntry {
+                seq: 1,
+                links: [0, 2, 0, 0],
+            }),
+            Some(HeaderSeqEntry {
+                seq: 2,
+                links: [1, 0, 0, 0],
+            }),
+        ];
+        let (links, roots) = resolve_header_links(&entries, [1, 2, 0]).unwrap();
+        assert_eq!(links[0], [None, Some(1), None, None]);
+        assert_eq!(links[1], [Some(0), None, None, None]);
+        assert_eq!(roots, [Some(0), Some(1), None]);
+
+        // Duplicate sequence detection
+        let dup = vec![
+            Some(HeaderSeqEntry {
+                seq: 5,
+                links: [0; 4],
+            }),
+            Some(HeaderSeqEntry {
+                seq: 5,
+                links: [0; 4],
+            }),
+        ];
+        assert_eq!(resolve_header_links(&dup, [0; 3]), Err(c"duplicate uh_seq"));
+
+        // Large tree (>= 32) exercises HashMap path and self-link exclusion
+        let large: Vec<Option<HeaderSeqEntry>> = (1..=40)
+            .map(|seq| {
+                Some(HeaderSeqEntry {
+                    seq,
+                    links: [seq - 1, if seq < 40 { seq + 1 } else { 0 }, seq, 0],
+                })
+            })
+            .collect();
+        let (links, roots) = resolve_header_links(&large, [1, 40, 20]).unwrap();
+        assert_eq!(links[0], [None, Some(1), None, None]);
+        assert_eq!(links[39], [Some(38), None, None, None]);
+        assert_eq!(roots, [Some(0), Some(39), Some(19)]);
     }
 }

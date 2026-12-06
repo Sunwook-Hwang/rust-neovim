@@ -138,16 +138,178 @@ pub enum ScanOutcome<T> {
     Fallback,
 }
 
+/// Immutable, lifetime-bound view of a RAM-resident `memline` `DataBlock`.
+/// Automatically `Send + Sync` so worker threads can scan disjoint blocks in safe Rust.
 #[derive(Clone, Copy)]
-struct BlockRef {
-    /// Raw pointer to `DataBlock` stored as `usize` so `BlockRef` is `Send + Sync`.
-    /// Read-only for the entire duration of `std::thread::scope` while the main thread
-    /// holds exclusive access to the editor state and never mutates `memline`.
-    data_addr: usize,
+struct BlockView<'a> {
+    raw: &'a [u8],
+    text_start: usize,
+    indices: &'a [u32],
     low: i32,
     scan_lo: i32,
     scan_hi: i32,
-    byte_len: usize,
+}
+
+impl<'a> BlockView<'a> {
+    #[inline]
+    fn byte_len(&self) -> usize {
+        self.raw.len() - self.text_start
+    }
+
+    #[inline]
+    fn block_text(&self) -> &'a [u8] {
+        &self.raw[self.text_start..]
+    }
+
+    /// Extracts line slice (without trailing NUL) for `lnum` inside this block.
+    #[inline]
+    fn line_bytes(&self, lnum: i32) -> &'a [u8] {
+        let index = (lnum - self.low) as usize;
+        let start = (self.indices[index] & MASK) as usize;
+        let end = if index == 0 {
+            self.raw.len()
+        } else {
+            (self.indices[index - 1] & MASK) as usize
+        };
+        if start >= end || end > self.raw.len() {
+            return &[];
+        }
+        let raw_line = &self.raw[start..end];
+        if raw_line.first() == Some(&0) {
+            &[]
+        } else {
+            &raw_line[..raw_line.len().saturating_sub(1)]
+        }
+    }
+}
+
+/// Main-thread interrupt poller (`got_int` + optional `breakcheck` callback).
+/// Intentionally `!Send` / `!Sync` because it holds a raw pointer.
+struct MainInterruptGuard {
+    got_int: *const bool,
+    breakcheck: Option<unsafe extern "C-unwind" fn()>,
+}
+
+impl MainInterruptGuard {
+    /// # Safety
+    /// Must be constructed on the main editor thread with live `got_int` and valid `breakcheck`.
+    #[inline]
+    unsafe fn new(got_int: *const bool, breakcheck: Option<unsafe extern "C-unwind" fn()>) -> Self {
+        Self {
+            got_int,
+            breakcheck,
+        }
+    }
+
+    #[inline]
+    fn poll_interrupted(&self) -> bool {
+        if let Some(f) = self.breakcheck {
+            // SAFETY: Constructed on the main editor thread with a valid breakcheck callback.
+            unsafe { f() };
+        }
+        // SAFETY: `got_int` is live for the duration of the main-thread scan.
+        !self.got_int.is_null() && unsafe { ptr::read_volatile(self.got_int) }
+    }
+}
+
+#[inline]
+fn should_stop(
+    main_guard: Option<&MainInterruptGuard>,
+    deadline: Option<std::time::Instant>,
+    cancel: &AtomicBool,
+    fallback: &AtomicBool,
+) -> bool {
+    if main_guard.is_some_and(MainInterruptGuard::poll_interrupted) {
+        cancel.store(true, Ordering::Relaxed);
+        return true;
+    }
+    if deadline.is_some_and(|d| std::time::Instant::now() >= d) {
+        cancel.store(true, Ordering::Relaxed);
+        return true;
+    }
+    cancel.load(Ordering::Relaxed) || fallback.load(Ordering::Relaxed)
+}
+
+#[inline]
+fn strip_trailing_cr(line: &[u8], is_dos: bool) -> &[u8] {
+    if is_dos && line.last() == Some(&b'\r') {
+        &line[..line.len() - 1]
+    } else {
+        line
+    }
+}
+
+#[inline]
+fn strip_trailing_nul(line: &[u8]) -> &[u8] {
+    if line.last() == Some(&0) {
+        &line[..line.len() - 1]
+    } else {
+        line
+    }
+}
+
+fn scan_file_chunk_lines(
+    raw: &[u8],
+    first_lnum: i32,
+    is_dos: bool,
+    matcher: &PreparedMatcher<'_>,
+    hits: &mut Vec<LineHit>,
+) {
+    let mut pos = 0usize;
+    let mut lnum = first_lnum;
+    for nl in memchr::memchr_iter(b'\n', raw) {
+        let line = strip_trailing_cr(&raw[pos..nl], is_dos);
+        if let Some(needs_verify) = matcher.match_line(line) {
+            hits.push(LineHit {
+                lnum,
+                needs_combining_verify: needs_verify,
+            });
+        }
+        pos = nl + 1;
+        lnum += 1;
+    }
+    if pos < raw.len() {
+        let line = strip_trailing_cr(&raw[pos..], is_dos);
+        if let Some(needs_verify) = matcher.match_line(line) {
+            hits.push(LineHit {
+                lnum,
+                needs_combining_verify: needs_verify,
+            });
+        }
+    }
+}
+
+fn find_first_in_file_chunk(
+    raw: &[u8],
+    first_lnum: i32,
+    is_dos: bool,
+    forward: bool,
+    matcher: &PreparedMatcher<'_>,
+) -> Option<i32> {
+    let mut pos = 0usize;
+    let mut lnum = first_lnum;
+    let mut last_hit: Option<i32> = None;
+    for nl in memchr::memchr_iter(b'\n', raw) {
+        let line = strip_trailing_cr(&raw[pos..nl], is_dos);
+        if matcher.match_line(line).is_some() {
+            if forward {
+                return Some(lnum);
+            }
+            last_hit = Some(lnum);
+        }
+        pos = nl + 1;
+        lnum += 1;
+    }
+    if pos < raw.len() {
+        let line = strip_trailing_cr(&raw[pos..], is_dos);
+        if matcher.match_line(line).is_some() {
+            if forward {
+                return Some(lnum);
+            }
+            last_hit = Some(lnum);
+        }
+    }
+    last_hit
 }
 
 fn worker_count(total_lines: i32, total_bytes: usize, num_blocks: usize) -> usize {
@@ -171,12 +333,16 @@ fn worker_count(total_lines: i32, total_bytes: usize, num_blocks: usize) -> usiz
     }
 }
 
-/// Collects immutable `BlockRef` descriptors for `[start_lnum..=end_lnum]` on the main thread.
-unsafe fn collect_blocks(
+/// Collects immutable `BlockView` slices for `[start_lnum..=end_lnum]` on the main thread.
+///
+/// # Safety
+/// Caller must hold exclusive main-thread access to `buf` and its `memline` for the
+/// lifetime `'a` of the returned `BlockView`s (no `memline` mutations until dropped).
+unsafe fn collect_blocks<'a>(
     buf: *mut c_void,
     start_lnum: i32,
     end_lnum: i32,
-) -> Option<(Vec<BlockRef>, usize)> {
+) -> Option<(Vec<BlockView<'a>>, usize)> {
     if start_lnum > end_lnum || start_lnum < 1 {
         return Some((Vec::new(), 0));
     }
@@ -189,7 +355,7 @@ unsafe fn collect_blocks(
         }
         // When a swapfile is active (`mf_fd >= 0`), `reovim_ml_find` may evict earlier
         // `DataBlock`s via `mf_release`/`xfree` once `'maxmem'` is reached, which would
-        // dangle raw `BlockRef` pointers in worker threads. Fall back to sequential search.
+        // invalidate borrowed `BlockView` slices in worker threads. Fall back to sequential search.
         if (*(*l).file).fd >= 0 {
             return None;
         }
@@ -218,14 +384,19 @@ unsafe fn collect_blocks(
             if d.is_null() || (*d).start > (*d).end {
                 return None;
             }
-            let byte_len = ((*d).end - (*d).start) as usize;
+            let raw = core::slice::from_raw_parts(d.cast::<u8>(), (*d).end as usize);
+            let line_count = (high - low + 1) as usize;
+            let indices = core::slice::from_raw_parts(memline::indices(d), line_count);
+            let text_start = (*d).start as usize;
+            let byte_len = raw.len() - text_start;
             total_bytes = total_bytes.saturating_add(byte_len);
-            blocks.push(BlockRef {
-                data_addr: d as usize,
+            blocks.push(BlockView {
+                raw,
+                text_start,
+                indices,
                 low,
                 scan_lo: cur.max(low),
                 scan_hi: hi_limit.min(high),
-                byte_len,
             });
             cur = high.saturating_add(1);
         }
@@ -408,71 +579,22 @@ impl<'a> PreparedMatcher<'a> {
     }
 }
 
-/// Extracts line slice (without trailing NUL) for `index = (lnum - low)` inside `d`.
-#[inline]
-unsafe fn block_line_bytes<'a>(d: *const DataBlock, index: usize) -> &'a [u8] {
-    // SAFETY: `d` is a valid immutable `DataBlock` and `index < high - low + 1`.
-    unsafe {
-        let idxs = memline::indices(d.cast_mut());
-        let start = (*idxs.add(index) & MASK) as usize;
-        let end = if index == 0 {
-            (*d).end as usize
-        } else {
-            (*idxs.add(index - 1) & MASK) as usize
-        };
-        if start >= end {
-            return &[];
-        }
-        let base = d.cast::<u8>();
-        let raw_len = end - start;
-        let len = if *base.add(start) == 0 {
-            0
-        } else {
-            raw_len.saturating_sub(1)
-        };
-        core::slice::from_raw_parts(base.add(start), len)
-    }
-}
-
-/// Scans a contiguous slice of `BlockRef`s and appends matching `LineHit`s in ascending `lnum` order.
+/// Scans a contiguous slice of `BlockView`s in safe Rust and returns matching `LineHit`s
+/// in ascending `lnum` order.
 fn scan_block_chunk_all(
-    blocks: &[BlockRef],
+    blocks: &[BlockView<'_>],
     matcher: &PreparedMatcher<'_>,
     cancel: &AtomicBool,
     fallback: &AtomicBool,
-    got_int_main: Option<(*const bool, Option<unsafe extern "C-unwind" fn()>)>,
+    main_guard: Option<&MainInterruptGuard>,
     deadline: Option<std::time::Instant>,
 ) -> Vec<LineHit> {
     let mut hits = Vec::new();
     for (bi, blk) in blocks.iter().enumerate() {
-        if (bi & 63) == 0 {
-            if let Some((gi, bc)) = got_int_main {
-                if let Some(f) = bc {
-                    // SAFETY: main-thread breakcheck callback.
-                    unsafe { f() };
-                }
-                // SAFETY: `gi` points to `got_int` on main thread.
-                if !gi.is_null() && unsafe { ptr::read_volatile(gi) } {
-                    cancel.store(true, Ordering::Relaxed);
-                    break;
-                }
-            }
-            if deadline.is_some_and(|d| std::time::Instant::now() >= d) {
-                cancel.store(true, Ordering::Relaxed);
-                break;
-            }
-            if cancel.load(Ordering::Relaxed) || fallback.load(Ordering::Relaxed) {
-                break;
-            }
+        if (bi & 63) == 0 && should_stop(main_guard, deadline, cancel, fallback) {
+            break;
         }
-        let d = blk.data_addr as *const DataBlock;
-        // SAFETY: `d` is a pinned RAM-resident `DataBlock` valid for the scope lifetime.
-        let block_text = unsafe {
-            let start = (*d).start as usize;
-            let end = (*d).end as usize;
-            core::slice::from_raw_parts(d.cast::<u8>().add(start), end - start)
-        };
-        match matcher.block_may_match(block_text) {
+        match matcher.block_may_match(blk.block_text()) {
             Ok(false) => continue,
             Err(()) => {
                 fallback.store(true, Ordering::Relaxed);
@@ -481,9 +603,7 @@ fn scan_block_chunk_all(
             Ok(true) => {}
         }
         for lnum in blk.scan_lo..=blk.scan_hi {
-            let idx = (lnum - blk.low) as usize;
-            // SAFETY: `idx` is within `0..=(blk.high - blk.low)`.
-            let line = unsafe { block_line_bytes(d, idx) };
+            let line = blk.line_bytes(lnum);
             if let Some(needs_verify) = matcher.match_line(line) {
                 hits.push(LineHit {
                     lnum,
@@ -495,53 +615,26 @@ fn scan_block_chunk_all(
     hits
 }
 
-/// Partitions `blocks` into `k` contiguous byte-balanced slices.
-fn partition_blocks(blocks: &[BlockRef], k: usize) -> Vec<&[BlockRef]> {
-    if k <= 1 || blocks.len() <= 1 {
-        return vec![blocks];
+/// Partitions `items` into `k` contiguous weight-balanced slices.
+fn partition_by_weight<T>(items: &[T], k: usize, weight: impl Fn(&T) -> usize) -> Vec<&[T]> {
+    if k <= 1 || items.len() <= 1 {
+        return vec![items];
     }
-    let total_bytes: usize = blocks.iter().map(|b| b.byte_len.max(1)).sum();
-    let target = (total_bytes / k).max(1);
+    let total_weight: usize = items.iter().map(|item| weight(item).max(1)).sum();
+    let target = (total_weight / k).max(1);
     let mut parts = Vec::with_capacity(k);
     let mut start = 0usize;
     let mut acc = 0usize;
-    for (i, b) in blocks.iter().enumerate() {
-        acc += b.byte_len.max(1);
-        if parts.len() + 1 < k && acc >= target && i + 1 < blocks.len() {
-            parts.push(&blocks[start..=i]);
+    for (i, item) in items.iter().enumerate() {
+        acc += weight(item).max(1);
+        if parts.len() + 1 < k && acc >= target && i + 1 < items.len() {
+            parts.push(&items[start..=i]);
             start = i + 1;
             acc = 0;
         }
     }
-    if start < blocks.len() {
-        parts.push(&blocks[start..]);
-    }
-    parts
-}
-
-/// Partitions `units` into `k` contiguous byte-balanced slices.
-fn partition_units(
-    units: &[crate::large_file::SearchUnit],
-    k: usize,
-) -> Vec<&[crate::large_file::SearchUnit]> {
-    if k <= 1 || units.len() <= 1 {
-        return vec![units];
-    }
-    let total_bytes: usize = units.iter().map(|u| u.byte_len().max(1)).sum();
-    let target = (total_bytes / k).max(1);
-    let mut parts = Vec::with_capacity(k);
-    let mut start = 0usize;
-    let mut acc = 0usize;
-    for (i, u) in units.iter().enumerate() {
-        acc += u.byte_len().max(1);
-        if parts.len() + 1 < k && acc >= target && i + 1 < units.len() {
-            parts.push(&units[start..=i]);
-            start = i + 1;
-            acc = 0;
-        }
-    }
-    if start < units.len() {
-        parts.push(&units[start..]);
+    if start < items.len() {
+        parts.push(&items[start..]);
     }
     parts
 }
@@ -554,32 +647,15 @@ fn scan_lf_units_all(
     matcher: &PreparedMatcher<'_>,
     cancel: &AtomicBool,
     fallback: &AtomicBool,
-    got_int_main: Option<(*const bool, Option<unsafe extern "C-unwind" fn()>)>,
+    main_guard: Option<&MainInterruptGuard>,
     deadline: Option<std::time::Instant>,
 ) -> Vec<LineHit> {
     use crate::large_file::SearchUnit;
     let mut hits = Vec::new();
     let mut scratch: Vec<u8> = Vec::new();
     for (ui, unit) in units.iter().enumerate() {
-        if (ui & 7) == 0 {
-            if let Some((gi, bc)) = got_int_main {
-                if let Some(f) = bc {
-                    // SAFETY: main-thread breakcheck callback.
-                    unsafe { f() };
-                }
-                // SAFETY: `gi` points to `got_int` on main thread.
-                if !gi.is_null() && unsafe { ptr::read_volatile(gi) } {
-                    cancel.store(true, Ordering::Relaxed);
-                    break;
-                }
-            }
-            if deadline.is_some_and(|d| std::time::Instant::now() >= d) {
-                cancel.store(true, Ordering::Relaxed);
-                break;
-            }
-            if cancel.load(Ordering::Relaxed) || fallback.load(Ordering::Relaxed) {
-                break;
-            }
+        if (ui & 7) == 0 && should_stop(main_guard, deadline, cancel, fallback) {
+            break;
         }
         match unit {
             SearchUnit::FileChunk {
@@ -611,43 +687,11 @@ fn scan_lf_units_all(
                     }
                     Ok(true) => {}
                 }
-                let mut pos = 0usize;
-                let mut lnum = *first_lnum;
-                for nl in memchr::memchr_iter(b'\n', raw) {
-                    let mut end = nl;
-                    if is_dos && end > pos && raw[end - 1] == b'\r' {
-                        end -= 1;
-                    }
-                    if let Some(needs_verify) = matcher.match_line(&raw[pos..end]) {
-                        hits.push(LineHit {
-                            lnum,
-                            needs_combining_verify: needs_verify,
-                        });
-                    }
-                    pos = nl + 1;
-                    lnum += 1;
-                }
-                if pos < len {
-                    let mut end = len;
-                    if is_dos && end > pos && raw[end - 1] == b'\r' {
-                        end -= 1;
-                    }
-                    if let Some(needs_verify) = matcher.match_line(&raw[pos..end]) {
-                        hits.push(LineHit {
-                            lnum,
-                            needs_combining_verify: needs_verify,
-                        });
-                    }
-                }
+                scan_file_chunk_lines(raw, *first_lnum, is_dos, matcher, &mut hits);
             }
             SearchUnit::Owned { first_lnum, page } => {
                 for i in 0..page.len() {
-                    let line_nul = page.line_slice(i);
-                    let line = if line_nul.last() == Some(&0) {
-                        &line_nul[..line_nul.len() - 1]
-                    } else {
-                        line_nul
-                    };
+                    let line = strip_trailing_nul(page.line_slice(i));
                     if matcher.has_ic_fold_risk && block_has_unicode_ic_fold_bytes(line) {
                         fallback.store(true, Ordering::Relaxed);
                         return hits;
@@ -665,28 +709,25 @@ fn scan_lf_units_all(
     hits
 }
 
-#[allow(clippy::too_many_arguments)]
-unsafe fn scan_large_file_all(
+/// Flushes dirty `memline` cache and snapshots large-file units for `[start_lnum..=end_lnum]`.
+unsafe fn take_large_file_snapshot(
     buf: *mut c_void,
     start_lnum: i32,
     end_lnum: i32,
-    pat: SimplePattern<'_>,
-    got_int: *const bool,
-    breakcheck: Option<unsafe extern "C-unwind" fn()>,
-    deadline: Option<std::time::Instant>,
-) -> ScanOutcome<Vec<LineHit>> {
-    if deadline.is_some_and(|d| std::time::Instant::now() >= d) {
-        return ScanOutcome::Interrupted;
-    }
+) -> Option<crate::large_file::LargeFileSearchSnapshot> {
     // SAFETY: Caller guarantees main-thread ownership of `buf` and `ml`.
     unsafe {
         memline::reovim_ml_flush(buf, false);
+        crate::large_file::search_snapshot(buf, start_lnum, end_lnum)
     }
-    // SAFETY: `buf` is live on the main thread and dirty line was just flushed.
-    let Some(snap) = (unsafe { crate::large_file::search_snapshot(buf, start_lnum, end_lnum) })
-    else {
-        return ScanOutcome::Fallback;
-    };
+}
+
+fn scan_large_file_all(
+    snap: &crate::large_file::LargeFileSearchSnapshot,
+    pat: SimplePattern<'_>,
+    main_guard: &MainInterruptGuard,
+    deadline: Option<std::time::Instant>,
+) -> ScanOutcome<Vec<LineHit>> {
     if snap.units.is_empty() {
         return ScanOutcome::Done(Vec::new());
     }
@@ -703,7 +744,7 @@ unsafe fn scan_large_file_all(
             &matcher,
             &cancel,
             &fallback,
-            Some((got_int, breakcheck)),
+            Some(main_guard),
             deadline,
         );
         if cancel.load(Ordering::Relaxed) {
@@ -715,7 +756,7 @@ unsafe fn scan_large_file_all(
         return ScanOutcome::Done(hits);
     }
 
-    let chunks = partition_units(&snap.units, n_workers);
+    let chunks = partition_by_weight(&snap.units, n_workers, |u| u.byte_len());
     let mut results: Vec<Vec<LineHit>> = Vec::with_capacity(chunks.len());
     std::thread::scope(|s| {
         let mut handles = Vec::with_capacity(chunks.len().saturating_sub(1));
@@ -735,7 +776,7 @@ unsafe fn scan_large_file_all(
             &matcher,
             &cancel,
             &fallback,
-            Some((got_int, breakcheck)),
+            Some(main_guard),
             deadline,
         );
         results.push(first);
@@ -761,30 +802,14 @@ unsafe fn scan_large_file_all(
     ScanOutcome::Done(merged)
 }
 
-#[allow(clippy::too_many_arguments)]
-unsafe fn find_large_file_first(
-    buf: *mut c_void,
-    start_lnum: i32,
-    end_lnum: i32,
+fn find_large_file_first(
+    snap: &crate::large_file::LargeFileSearchSnapshot,
     dir: i32,
     pat: SimplePattern<'_>,
-    got_int: *const bool,
-    breakcheck: Option<unsafe extern "C-unwind" fn()>,
+    main_guard: &MainInterruptGuard,
     deadline: Option<std::time::Instant>,
 ) -> ScanOutcome<Option<i32>> {
     use crate::large_file::SearchUnit;
-    if deadline.is_some_and(|d| std::time::Instant::now() >= d) {
-        return ScanOutcome::Interrupted;
-    }
-    // SAFETY: Caller guarantees main-thread ownership of `buf` and `ml`.
-    unsafe {
-        memline::reovim_ml_flush(buf, false);
-    }
-    // SAFETY: `buf` is live on the main thread and dirty line was just flushed.
-    let Some(snap) = (unsafe { crate::large_file::search_snapshot(buf, start_lnum, end_lnum) })
-    else {
-        return ScanOutcome::Fallback;
-    };
     if snap.units.is_empty() {
         return ScanOutcome::Done(None);
     }
@@ -797,32 +822,15 @@ unsafe fn find_large_file_first(
 
     let scan_range = |base_idx: usize,
                       slice: &[SearchUnit],
-                      main_ctrl: Option<(*const bool, Option<unsafe extern "C-unwind" fn()>)>|
+                      main_ctrl: Option<&MainInterruptGuard>|
      -> Option<i32> {
         let len = slice.len();
         let mut scratch: Vec<u8> = Vec::new();
         for step in 0..len {
             let local_i = if forward { step } else { len - 1 - step };
             let global_i = base_idx + local_i;
-            if (step & 7) == 0 {
-                if let Some((gi, bc)) = main_ctrl {
-                    if let Some(f) = bc {
-                        // SAFETY: main-thread breakcheck callback.
-                        unsafe { f() };
-                    }
-                    // SAFETY: `gi` points to `got_int` on main thread.
-                    if !gi.is_null() && unsafe { ptr::read_volatile(gi) } {
-                        cancel.store(true, Ordering::Relaxed);
-                        return None;
-                    }
-                }
-                if deadline.is_some_and(|d| std::time::Instant::now() >= d) {
-                    cancel.store(true, Ordering::Relaxed);
-                    return None;
-                }
-                if cancel.load(Ordering::Relaxed) || fallback.load(Ordering::Relaxed) {
-                    return None;
-                }
+            if (step & 7) == 0 && should_stop(main_ctrl, deadline, &cancel, &fallback) {
+                return None;
             }
             let cur_best = best_unit.load(Ordering::Relaxed);
             if forward {
@@ -862,75 +870,48 @@ unsafe fn find_large_file_first(
                         }
                         Ok(true) => {}
                     }
-                    let mut pos = 0usize;
-                    let mut lnum = *first_lnum;
-                    let mut last_hit: Option<i32> = None;
-                    for nl in memchr::memchr_iter(b'\n', raw) {
-                        let mut end = nl;
-                        if snap.is_dos && end > pos && raw[end - 1] == b'\r' {
-                            end -= 1;
+                    if let Some(hit) =
+                        find_first_in_file_chunk(raw, *first_lnum, snap.is_dos, forward, &matcher)
+                    {
+                        if forward {
+                            best_unit.fetch_min(global_i, Ordering::Relaxed);
+                        } else {
+                            best_unit.fetch_max(global_i + 1, Ordering::Relaxed);
                         }
-                        if matcher.match_line(&raw[pos..end]).is_some() {
-                            if forward {
-                                best_unit.fetch_min(global_i, Ordering::Relaxed);
-                                return Some(lnum);
-                            }
-                            last_hit = Some(lnum);
-                        }
-                        pos = nl + 1;
-                        lnum += 1;
-                    }
-                    if pos < blen {
-                        let mut end = blen;
-                        if snap.is_dos && end > pos && raw[end - 1] == b'\r' {
-                            end -= 1;
-                        }
-                        if matcher.match_line(&raw[pos..end]).is_some() {
-                            if forward {
-                                best_unit.fetch_min(global_i, Ordering::Relaxed);
-                                return Some(lnum);
-                            }
-                            last_hit = Some(lnum);
-                        }
-                    }
-                    if let Some(hit) = last_hit {
-                        best_unit.fetch_max(global_i + 1, Ordering::Relaxed);
                         return Some(hit);
                     }
                 }
                 SearchUnit::Owned { first_lnum, page } => {
+                    let check_line = |i: usize| -> Result<Option<i32>, ()> {
+                        let line = strip_trailing_nul(page.line_slice(i));
+                        if matcher.has_ic_fold_risk && block_has_unicode_ic_fold_bytes(line) {
+                            fallback.store(true, Ordering::Relaxed);
+                            return Err(());
+                        }
+                        if matcher.match_line(line).is_some() {
+                            if forward {
+                                best_unit.fetch_min(global_i, Ordering::Relaxed);
+                            } else {
+                                best_unit.fetch_max(global_i + 1, Ordering::Relaxed);
+                            }
+                            return Ok(Some(*first_lnum + i as i32));
+                        }
+                        Ok(None)
+                    };
                     if forward {
                         for i in 0..page.len() {
-                            let line_nul = page.line_slice(i);
-                            let line = if line_nul.last() == Some(&0) {
-                                &line_nul[..line_nul.len() - 1]
-                            } else {
-                                line_nul
-                            };
-                            if matcher.has_ic_fold_risk && block_has_unicode_ic_fold_bytes(line) {
-                                fallback.store(true, Ordering::Relaxed);
-                                return None;
-                            }
-                            if matcher.match_line(line).is_some() {
-                                best_unit.fetch_min(global_i, Ordering::Relaxed);
-                                return Some(*first_lnum + i as i32);
+                            match check_line(i) {
+                                Ok(Some(hit)) => return Some(hit),
+                                Ok(None) => {}
+                                Err(()) => return None,
                             }
                         }
                     } else {
                         for i in (0..page.len()).rev() {
-                            let line_nul = page.line_slice(i);
-                            let line = if line_nul.last() == Some(&0) {
-                                &line_nul[..line_nul.len() - 1]
-                            } else {
-                                line_nul
-                            };
-                            if matcher.has_ic_fold_risk && block_has_unicode_ic_fold_bytes(line) {
-                                fallback.store(true, Ordering::Relaxed);
-                                return None;
-                            }
-                            if matcher.match_line(line).is_some() {
-                                best_unit.fetch_max(global_i + 1, Ordering::Relaxed);
-                                return Some(*first_lnum + i as i32);
+                            match check_line(i) {
+                                Ok(Some(hit)) => return Some(hit),
+                                Ok(None) => {}
+                                Err(()) => return None,
                             }
                         }
                     }
@@ -941,7 +922,7 @@ unsafe fn find_large_file_first(
     };
 
     if n_workers == 1 {
-        let hit = scan_range(0, &snap.units, Some((got_int, breakcheck)));
+        let hit = scan_range(0, &snap.units, Some(main_guard));
         if cancel.load(Ordering::Relaxed) {
             return ScanOutcome::Interrupted;
         }
@@ -951,7 +932,7 @@ unsafe fn find_large_file_first(
         return ScanOutcome::Done(hit);
     }
 
-    let chunks = partition_units(&snap.units, n_workers);
+    let chunks = partition_by_weight(&snap.units, n_workers, |u| u.byte_len());
     let mut base_offsets = Vec::with_capacity(chunks.len());
     let mut off = 0usize;
     for ch in &chunks {
@@ -970,11 +951,8 @@ unsafe fn find_large_file_first(
             let sr = &scan_range;
             handles.push((ci, s.spawn(move || sr(bo, ch, None))));
         }
-        chunk_hits[main_idx] = scan_range(
-            base_offsets[main_idx],
-            chunks[main_idx],
-            Some((got_int, breakcheck)),
-        );
+        chunk_hits[main_idx] =
+            scan_range(base_offsets[main_idx], chunks[main_idx], Some(main_guard));
         for (ci, h) in handles {
             match h.join() {
                 Ok(res) => chunk_hits[ci] = res,
@@ -1033,16 +1011,17 @@ pub unsafe fn scan_matching_lines_with_deadline(
     if deadline.is_some_and(|d| std::time::Instant::now() >= d) {
         return ScanOutcome::Interrupted;
     }
+    // SAFETY: Caller guarantees main-thread ownership of `got_int` and valid `breakcheck`.
+    let main_guard = unsafe { MainInterruptGuard::new(got_int, breakcheck) };
     // SAFETY: Caller guarantees main-thread ownership of `buf`.
     if unsafe { crate::large_file::is_active(buf) } {
-        // SAFETY: Caller guarantees main-thread ownership of `buf`, `ml`, and `got_int`.
-        return unsafe {
-            scan_large_file_all(
-                buf, start_lnum, end_lnum, pat, got_int, breakcheck, deadline,
-            )
+        // SAFETY: Caller guarantees main-thread ownership of `buf` and `ml`.
+        let Some(snap) = (unsafe { take_large_file_snapshot(buf, start_lnum, end_lnum) }) else {
+            return ScanOutcome::Fallback;
         };
+        return scan_large_file_all(&snap, pat, &main_guard, deadline);
     }
-    // SAFETY: Caller guarantees main-thread ownership of `buf` and `ml`.
+    // SAFETY: Caller guarantees main-thread ownership of `buf` and `ml` across this call.
     let Some((blocks, total_bytes)) = (unsafe { collect_blocks(buf, start_lnum, end_lnum) }) else {
         return ScanOutcome::Fallback;
     };
@@ -1061,7 +1040,7 @@ pub unsafe fn scan_matching_lines_with_deadline(
             &matcher,
             &cancel,
             &fallback,
-            Some((got_int, breakcheck)),
+            Some(&main_guard),
             deadline,
         );
         if cancel.load(Ordering::Relaxed) {
@@ -1073,7 +1052,7 @@ pub unsafe fn scan_matching_lines_with_deadline(
         return ScanOutcome::Done(hits);
     }
 
-    let chunks = partition_blocks(&blocks, n_workers);
+    let chunks = partition_by_weight(&blocks, n_workers, BlockView::byte_len);
     let mut results: Vec<Vec<LineHit>> = Vec::with_capacity(chunks.len());
     std::thread::scope(|s| {
         let mut handles = Vec::with_capacity(chunks.len().saturating_sub(1));
@@ -1088,7 +1067,7 @@ pub unsafe fn scan_matching_lines_with_deadline(
             &matcher,
             &cancel,
             &fallback,
-            Some((got_int, breakcheck)),
+            Some(&main_guard),
             deadline,
         );
         results.push(first);
@@ -1136,16 +1115,17 @@ pub unsafe fn find_first_matching_line(
     if deadline.is_some_and(|d| std::time::Instant::now() >= d) {
         return ScanOutcome::Interrupted;
     }
+    // SAFETY: Caller guarantees main-thread ownership of `got_int` and valid `breakcheck`.
+    let main_guard = unsafe { MainInterruptGuard::new(got_int, breakcheck) };
     // SAFETY: Caller guarantees main-thread ownership of `buf`.
     if unsafe { crate::large_file::is_active(buf) } {
-        // SAFETY: Caller guarantees main-thread ownership of `buf`, `ml`, and `got_int`.
-        return unsafe {
-            find_large_file_first(
-                buf, start_lnum, end_lnum, dir, pat, got_int, breakcheck, deadline,
-            )
+        // SAFETY: Caller guarantees main-thread ownership of `buf` and `ml`.
+        let Some(snap) = (unsafe { take_large_file_snapshot(buf, start_lnum, end_lnum) }) else {
+            return ScanOutcome::Fallback;
         };
+        return find_large_file_first(&snap, dir, pat, &main_guard, deadline);
     }
-    // SAFETY: Caller guarantees main-thread ownership of `buf` and `ml`.
+    // SAFETY: Caller guarantees main-thread ownership of `buf` and `ml` across this call.
     let Some((blocks, total_bytes)) = (unsafe { collect_blocks(buf, start_lnum, end_lnum) }) else {
         return ScanOutcome::Fallback;
     };
@@ -1164,32 +1144,15 @@ pub unsafe fn find_first_matching_line(
     let best_block = AtomicUsize::new(if forward { usize::MAX } else { 0 });
 
     let scan_range = |base_idx: usize,
-                      slice: &[BlockRef],
-                      main_ctrl: Option<(*const bool, Option<unsafe extern "C-unwind" fn()>)>|
+                      slice: &[BlockView<'_>],
+                      main_ctrl: Option<&MainInterruptGuard>|
      -> Option<i32> {
         let len = slice.len();
         for step in 0..len {
             let local_i = if forward { step } else { len - 1 - step };
             let global_i = base_idx + local_i;
-            if (step & 63) == 0 {
-                if let Some((gi, bc)) = main_ctrl {
-                    if let Some(f) = bc {
-                        // SAFETY: main-thread breakcheck callback.
-                        unsafe { f() };
-                    }
-                    // SAFETY: `gi` points to `got_int` on main thread.
-                    if !gi.is_null() && unsafe { ptr::read_volatile(gi) } {
-                        cancel.store(true, Ordering::Relaxed);
-                        return None;
-                    }
-                }
-                if deadline.is_some_and(|d| std::time::Instant::now() >= d) {
-                    cancel.store(true, Ordering::Relaxed);
-                    return None;
-                }
-                if cancel.load(Ordering::Relaxed) || fallback.load(Ordering::Relaxed) {
-                    return None;
-                }
+            if (step & 63) == 0 && should_stop(main_ctrl, deadline, &cancel, &fallback) {
+                return None;
             }
             let cur_best = best_block.load(Ordering::Relaxed);
             if forward {
@@ -1200,14 +1163,7 @@ pub unsafe fn find_first_matching_line(
                 return None;
             }
             let blk = &slice[local_i];
-            let d = blk.data_addr as *const DataBlock;
-            // SAFETY: `d` is a pinned RAM-resident `DataBlock`.
-            let block_text = unsafe {
-                let start = (*d).start as usize;
-                let end = (*d).end as usize;
-                core::slice::from_raw_parts(d.cast::<u8>().add(start), end - start)
-            };
-            match matcher.block_may_match(block_text) {
+            match matcher.block_may_match(blk.block_text()) {
                 Ok(false) => continue,
                 Err(()) => {
                     fallback.store(true, Ordering::Relaxed);
@@ -1217,20 +1173,14 @@ pub unsafe fn find_first_matching_line(
             }
             if forward {
                 for lnum in blk.scan_lo..=blk.scan_hi {
-                    let idx = (lnum - blk.low) as usize;
-                    // SAFETY: `idx` is within `0..=(blk.high - blk.low)`.
-                    let line = unsafe { block_line_bytes(d, idx) };
-                    if matcher.match_line(line).is_some() {
+                    if matcher.match_line(blk.line_bytes(lnum)).is_some() {
                         best_block.fetch_min(global_i, Ordering::Relaxed);
                         return Some(lnum);
                     }
                 }
             } else {
                 for lnum in (blk.scan_lo..=blk.scan_hi).rev() {
-                    let idx = (lnum - blk.low) as usize;
-                    // SAFETY: `idx` is within `0..=(blk.high - blk.low)`.
-                    let line = unsafe { block_line_bytes(d, idx) };
-                    if matcher.match_line(line).is_some() {
+                    if matcher.match_line(blk.line_bytes(lnum)).is_some() {
                         best_block.fetch_max(global_i + 1, Ordering::Relaxed);
                         return Some(lnum);
                     }
@@ -1241,7 +1191,7 @@ pub unsafe fn find_first_matching_line(
     };
 
     if n_workers == 1 {
-        let hit = scan_range(0, &blocks, Some((got_int, breakcheck)));
+        let hit = scan_range(0, &blocks, Some(&main_guard));
         if cancel.load(Ordering::Relaxed) {
             return ScanOutcome::Interrupted;
         }
@@ -1251,7 +1201,7 @@ pub unsafe fn find_first_matching_line(
         return ScanOutcome::Done(hit);
     }
 
-    let chunks = partition_blocks(&blocks, n_workers);
+    let chunks = partition_by_weight(&blocks, n_workers, BlockView::byte_len);
     let mut base_offsets = Vec::with_capacity(chunks.len());
     let mut off = 0usize;
     for ch in &chunks {
@@ -1272,11 +1222,8 @@ pub unsafe fn find_first_matching_line(
             let sr = &scan_range;
             handles.push((ci, s.spawn(move || sr(bo, ch, None))));
         }
-        chunk_hits[main_idx] = scan_range(
-            base_offsets[main_idx],
-            chunks[main_idx],
-            Some((got_int, breakcheck)),
-        );
+        chunk_hits[main_idx] =
+            scan_range(base_offsets[main_idx], chunks[main_idx], Some(&main_guard));
         for (ci, h) in handles {
             match h.join() {
                 Ok(res) => chunk_hits[ci] = res,
@@ -1337,5 +1284,65 @@ mod tests {
         let m = PreparedMatcher::new(p);
         assert_eq!(m.match_line(b"abc NEEDLE xyz"), Some(false));
         assert_eq!(m.match_line(b"abc needl xyz"), None);
+    }
+
+    #[test]
+    fn block_view_extracts_lines_safely() {
+        // Layout mirrors DataBlock: lines grow downward from `raw.len()`.
+        // Line 1 (idx 0): "foo\0" at [6..10]
+        // Line 2 (idx 1): "\0"    at [5..6]
+        // Line 3 (idx 2): "bar\0" at [1..5]
+        let raw = b"\0bar\0\0foo\0";
+        let indices = [6u32, 5u32, 1u32];
+        let view = BlockView {
+            raw,
+            text_start: 1,
+            indices: &indices,
+            low: 10,
+            scan_lo: 10,
+            scan_hi: 12,
+        };
+        assert_eq!(view.byte_len(), 9);
+        assert_eq!(view.block_text(), &raw[1..]);
+        assert_eq!(view.line_bytes(10), b"foo");
+        assert_eq!(view.line_bytes(11), b"");
+        assert_eq!(view.line_bytes(12), b"bar");
+    }
+
+    #[test]
+    fn file_chunk_line_scanners_handle_unix_and_dos() {
+        let pat = parse_simple_pattern(b"hit", false).unwrap();
+        let matcher = PreparedMatcher::new(pat);
+        let raw = b"alpha\r\nhit one\r\nbeta\r\nhit two";
+        let mut hits = Vec::new();
+        scan_file_chunk_lines(raw, 10, true, &matcher, &mut hits);
+        assert_eq!(
+            hits,
+            vec![
+                LineHit {
+                    lnum: 11,
+                    needs_combining_verify: false
+                },
+                LineHit {
+                    lnum: 13,
+                    needs_combining_verify: false
+                },
+            ]
+        );
+        assert_eq!(
+            find_first_in_file_chunk(raw, 10, true, true, &matcher),
+            Some(11)
+        );
+        assert_eq!(
+            find_first_in_file_chunk(raw, 10, true, false, &matcher),
+            Some(13)
+        );
+    }
+
+    #[test]
+    fn partition_by_weight_balances_contiguous_slices() {
+        let items = [10usize, 10, 10, 10];
+        let parts = partition_by_weight(&items, 2, |&x| x);
+        assert_eq!(parts, vec![&items[0..2], &items[2..4]]);
     }
 }

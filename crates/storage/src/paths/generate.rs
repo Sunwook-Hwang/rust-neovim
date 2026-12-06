@@ -27,14 +27,16 @@ unsafe fn option_str(opt_idx: i32) -> *mut u8 {
     unsafe { *(crate::upcalls::reovim_upcall_l2_path_option_var(opt_idx).cast::<*mut u8>()) }
 }
 
-#[inline]
-unsafe fn path_opt() -> *mut u8 {
-    unsafe { option_str(K_OPT_PATH) }
-}
-
-#[inline]
-unsafe fn cdpath_opt() -> *mut u8 {
-    unsafe { option_str(K_OPT_CDPATH) }
+/// Returns `true` if `pat` starts with `./` or `../` (using platform path separators).
+fn is_dot_relative(pat: &[u8], platform: u32) -> bool {
+    pat.first() == Some(&b'.')
+        && (pat
+            .get(1)
+            .is_some_and(|&b| separator(b.into(), platform, false))
+            || (pat.get(1) == Some(&b'.')
+                && pat
+                    .get(2)
+                    .is_some_and(|&b| separator(b.into(), platform, false))))
 }
 
 static RECURSIVE: AtomicBool = AtomicBool::new(false);
@@ -54,9 +56,14 @@ pub unsafe extern "C-unwind" fn reovim_path_generate(
     flags: i32,
     platform: u32,
 ) -> i32 {
+    // SAFETY: Caller passes `patterns[..count]` of NUL-terminated strings and valid out pointers `num`, `files`.
     unsafe {
         let local = path_local_option();
-        let option = if *local == 0 { path_opt() } else { local };
+        let option = if *local == 0 {
+            option_str(K_OPT_PATH)
+        } else {
+            local
+        };
         #[cfg(unix)]
         let special: *const u8 = c"`'{".as_ptr().cast();
         #[cfg(not(unix))]
@@ -133,10 +140,8 @@ pub unsafe extern "C-unwind" fn reovim_path_generate(
                     }
                 }
                 if reovim_path_wild(pat, platform, 1) || flags & ICASE != 0 {
-                    let dotted = *pat == b'.'
-                        && (separator((*pat.add(1)).into(), platform, false)
-                            || (*pat.add(1) == b'.'
-                                && separator((*pat.add(2)).into(), platform, false)));
+                    let pat_bytes = slice::from_raw_parts(pat, length(pat));
+                    let dotted = is_dot_relative(pat_bytes, platform);
                     // These paths poll editor events, which may request another expansion.
                     RECURSIVE.store(false, Relaxed);
                     if flags & (PATH | CDPATH) != 0 && !absolute(pat, platform) && !dotted {
@@ -146,8 +151,8 @@ pub unsafe extern "C-unwind" fn reovim_path_generate(
                             flags,
                             platform,
                             path_local_option(),
-                            path_opt(),
-                            cdpath_opt(),
+                            option_str(K_OPT_PATH),
+                            option_str(K_OPT_CDPATH),
                             path_buffer_file(),
                         );
                         expanded_in_path = true;

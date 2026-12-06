@@ -18,7 +18,30 @@ use reovim_base::libc_ext::strncmp;
 
 #[inline]
 pub unsafe fn ignore_case() -> bool {
+    // SAFETY: `reovim_upcall_l2_path_option_var(0)` returns the valid `p_fic` option slot.
     unsafe { *(crate::upcalls::reovim_upcall_l2_path_option_var(0).cast::<i32>()) != 0 }
+}
+
+/// Compares two ASCII path bytes respecting separator equivalence, case folding, and separator ordering.
+#[inline]
+fn compare_ascii_bytes(ba: u8, bb: u8, flags: u32, ic: bool) -> i32 {
+    let slash = |c: i32| c == 47 || (flags & BACKSLASH != 0 && c == 92);
+    if ba == bb || (slash(i32::from(ba)) && slash(i32::from(bb))) {
+        return 0;
+    }
+    let fa = i32::from(if ic { ba.to_ascii_uppercase() } else { ba });
+    let fb = i32::from(if ic { bb.to_ascii_uppercase() } else { bb });
+    let diff = fa - fb;
+    if diff == 0 {
+        return 0;
+    }
+    if separator(i32::from(ba), flags, false) {
+        return -1;
+    }
+    if separator(i32::from(bb), flags, false) {
+        return 1;
+    }
+    diff
 }
 
 #[inline]
@@ -40,19 +63,9 @@ pub(super) unsafe fn path_compare_inline(
             let (ba, bb) = (*left, *right);
             if ba < 0x80 && bb < 0x80 {
                 if ba != 0 && bb != 0 && *left.add(1) < 0x80 && *right.add(1) < 0x80 {
-                    if ba != bb && !(slash(ba as i32) && slash(bb as i32)) {
-                        let fa = if ic { ba.to_ascii_uppercase() } else { ba } as i32;
-                        let fb = if ic { bb.to_ascii_uppercase() } else { bb } as i32;
-                        let diff = fa - fb;
-                        if diff != 0 {
-                            if separator(ba as i32, flags, false) {
-                                return -1;
-                            }
-                            if separator(bb as i32, flags, false) {
-                                return 1;
-                            }
-                            return diff;
-                        }
+                    let diff = compare_ascii_bytes(ba, bb, flags, ic);
+                    if diff != 0 {
+                        return diff;
                     }
                     i += 1;
                     j += 1;
@@ -126,6 +139,7 @@ pub unsafe extern "C" fn reovim_path_compare_slots(
     b: *const *const u8,
     flags: u32,
 ) -> i32 {
+    // SAFETY: Caller passes valid pointers to NUL-terminated path string pointers.
     unsafe { reovim_path_compare(*a, *b, -1, flags) }
 }
 
@@ -136,6 +150,7 @@ pub unsafe extern "C" fn reovim_path_same_directory(
     cap: usize,
     flags: u32,
 ) -> bool {
+    // SAFETY: Caller passes nullable NUL-terminated paths and writable `full[..cap]`.
     unsafe {
         if first.is_null() || second.is_null() {
             return false;
@@ -148,6 +163,7 @@ pub unsafe extern "C" fn reovim_path_same_directory(
 }
 
 pub unsafe extern "C" fn reovim_path_with_extension(name: *const u8, extension: *const u8) -> bool {
+    // SAFETY: Caller passes valid NUL-terminated `name` and `extension` strings.
     unsafe {
         let bytes = slice::from_raw_parts(name, length(name));
         bytes.iter().rposition(|&c| c == b'.').is_some_and(|dot| {
@@ -165,6 +181,7 @@ pub unsafe extern "C" fn reovim_path_match_suffix(
     mut option: *mut u8,
     flags: u32,
 ) -> bool {
+    // SAFETY: Caller passes valid NUL-terminated `name` and suffix `option` strings.
     unsafe {
         let len = length(name);
         let mut suffix = [0u8; 30]; // MAXSUFLEN, including its NUL
@@ -190,6 +207,7 @@ pub unsafe extern "C" fn reovim_path_match_suffix(
 }
 
 pub unsafe extern "C" fn reovim_path_fnamecmp(a: *const u8, b: *const u8, flags: u32) -> i32 {
+    // SAFETY: Caller passes valid NUL-terminated path strings `a` and `b`.
     unsafe {
         if flags & BACKSLASH != 0 {
             reovim_path_fnamencmp(a, b, length(a).max(length(b)), flags)
@@ -205,6 +223,7 @@ pub unsafe extern "C" fn reovim_path_fnamencmp(
     mut len: usize,
     flags: u32,
 ) -> i32 {
+    // SAFETY: Caller passes valid NUL-terminated path strings `a` and `b`.
     unsafe {
         let ignore = ignore_case();
         if flags & BACKSLASH == 0 {

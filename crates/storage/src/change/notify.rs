@@ -1,117 +1,71 @@
 //! Readonly warning and modified-state transitions compose Rust swap and undo services.
+use super::retired::{self, glob};
 use super::*;
 
-#[inline(always)]
-fn autocmd_busy() -> *const bool {
-    // SAFETY: global_ptr returns the address of a process-lifetime host global whose type matches this index; only the pointer is returned here.
-    unsafe { super::retired::global_ptr(10) }
-}
-#[inline(always)]
-fn rows() -> *const i32 {
-    // SAFETY: global_ptr returns the address of a process-lifetime host global whose type matches this index; only the pointer is returned here.
-    unsafe { super::retired::global_ptr(11) }
-}
-#[inline(always)]
-fn message_row() -> *mut i32 {
-    // SAFETY: global_ptr returns the address of a process-lifetime host global whose type matches this index; only the pointer is returned here.
-    unsafe { super::retired::global_ptr(12) }
-}
-#[inline(always)]
-fn message_column() -> *mut i32 {
-    // SAFETY: global_ptr returns the address of a process-lifetime host global whose type matches this index; only the pointer is returned here.
-    unsafe { super::retired::global_ptr(13) }
-}
-#[inline(always)]
-fn redraw_command() -> *mut bool {
-    // SAFETY: global_ptr returns the address of a process-lifetime host global whose type matches this index; only the pointer is returned here.
-    unsafe { super::retired::global_ptr(14) }
-}
-#[inline(always)]
-fn message_scroll() -> *mut i32 {
-    // SAFETY: global_ptr returns the address of a process-lifetime host global whose type matches this index; only the pointer is returned here.
-    unsafe { super::retired::global_ptr(15) }
-}
-#[inline(always)]
-fn silent_mode() -> *const bool {
-    // SAFETY: global_ptr returns the address of a process-lifetime host global whose type matches this index; only the pointer is returned here.
-    unsafe { super::retired::global_ptr(16) }
-}
-#[inline(always)]
-fn error_silent() -> *const i32 {
-    // SAFETY: global_ptr returns the address of a process-lifetime host global whose type matches this index; only the pointer is returned here.
-    unsafe { super::retired::global_ptr(17) }
-}
-#[inline(always)]
-fn assertion() -> *const bool {
-    // SAFETY: global_ptr returns the address of a process-lifetime host global whose type matches this index; only the pointer is returned here.
-    unsafe { super::retired::global_ptr(18) }
-}
-#[inline(always)]
-fn highlight_match() -> *mut bool {
-    // SAFETY: global_ptr returns the address of a process-lifetime host global whose type matches this index; only the pointer is returned here.
-    unsafe { super::retired::global_ptr(19) }
-}
 /// # Safety
 /// Buffer stays live during readonly autocommands and Native message services.
 pub unsafe extern "C-unwind" fn reovim_change_warning(buffer: *mut c_void, column: i32) {
+    // SAFETY: Caller guarantees `buffer` is a live `buf_T` on the main editor thread.
     unsafe {
         let buf_ref = BufferRef::from_raw_unchecked(buffer);
         if !buf_ref.read(buf::WARNED)
             && !crate::undo::reovim_undo_buffer_changed(*crate::memline::current())
-            && !*autocmd_busy()
+            && !*glob::AUTOCMD_BUSY.ptr()
             && buf_ref.read(buf::READONLY) != 0
         {
             *buf_ref.field(buf::READ_LOCK) += 1;
-            super::retired::readonly_event(buffer);
+            retired::readonly_event(buffer);
             *buf_ref.field(buf::READ_LOCK) -= 1;
             if buf_ref.read(buf::READONLY) == 0 {
                 return;
             }
-            super::retired::msg_start();
-            if *message_row() == *rows() - 1 {
-                *message_column() = column;
+            retired::msg_start();
+            if *glob::MSG_ROW.ptr() == *glob::ROWS.ptr() - 1 {
+                *glob::MSG_COL.ptr() = column;
             }
-            super::retired::readonly_warning();
-            super::retired::msg_clr_eos();
-            super::retired::msg_end();
-            if *lifecycle::silent() == 0 && !*silent_mode() && super::retired::active() {
-                super::retired::msg_delay(1002, true);
+            retired::readonly_warning();
+            retired::msg_clr_eos();
+            retired::msg_end();
+            if *glob::MSG_SILENT.ptr() == 0 && !*glob::SILENT_MODE.ptr() && retired::active() {
+                retired::msg_delay(1002, true);
             }
             buf_ref.write(buf::WARNED, true);
-            *redraw_command() = false;
-            if *message_row() < *rows() - 1 {
-                super::retired::showmode();
+            *glob::REDRAW_CMDLINE.ptr() = false;
+            if *glob::MSG_ROW.ptr() < *glob::ROWS.ptr() - 1 {
+                retired::showmode();
             }
         }
     }
 }
+
 /// # Safety
 /// Buffer remains live during message and swap creation callbacks.
 pub unsafe extern "C-unwind" fn reovim_change_modified(buffer: *mut c_void) {
+    // SAFETY: Caller guarantees `buffer` is a live `buf_T` on the main editor thread.
     unsafe {
         let buf_ref = BufferRef::from_raw_unchecked(buffer);
         if buf_ref.read(buf::CHANGED) == 0 {
-            let scroll = *message_scroll();
+            let scroll = *glob::MSG_SCROLL.ptr();
             reovim_change_warning(buffer, 0);
-            if buf_ref.read(buf::MAY_SWAP) && !window::reovim_bt_dontwrite(buffer) {
-                let wait = *lifecycle::need_wait();
-                *lifecycle::need_wait() = false;
-                lifecycle::reovim_storage_open_file(buffer);
-                if *lifecycle::need_wait()
-                    && *error_silent() == 0
-                    && !*assertion()
-                    && !super::retired::external_messages()
+            if buf_ref.read(buf::MAY_SWAP) && !retired::bt_dontwrite(buffer) {
+                let wait = *glob::NEED_WAIT_RETURN.ptr();
+                *glob::NEED_WAIT_RETURN.ptr() = false;
+                retired::storage_open_file(buffer);
+                if *glob::NEED_WAIT_RETURN.ptr()
+                    && *glob::EMSG_SILENT.ptr() == 0
+                    && !*glob::IN_ASSERT_FAILS.ptr()
+                    && !retired::external_messages()
                 {
-                    super::retired::msg_delay(2002, true);
-                    super::retired::wait_return(1);
-                    *message_scroll() = scroll;
+                    retired::msg_delay(2002, true);
+                    retired::wait_return(1);
+                    *glob::MSG_SCROLL.ptr() = scroll;
                 } else {
-                    *lifecycle::need_wait() = wait;
+                    *glob::NEED_WAIT_RETURN.ptr() = wait;
                 }
             }
             reovim_change_internal(buffer);
         }
-        buffer::reovim_buffer_increment_tick(buffer);
-        *highlight_match() = false;
+        retired::buffer_increment_tick(buffer);
+        *glob::HIGHLIGHT_MATCH.ptr() = false;
     }
 }

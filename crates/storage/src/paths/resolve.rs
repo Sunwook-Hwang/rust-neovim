@@ -15,6 +15,7 @@ pub unsafe extern "C" fn reovim_path_full_directory(
     cap: usize,
     flags: u32,
 ) -> i32 {
+    // SAFETY: Caller provides a NUL-terminated `directory` and writable `buf[..cap]`.
     unsafe {
         if cap == 0 {
             return 0;
@@ -78,6 +79,7 @@ unsafe fn path_to_absolute(
     force: bool,
     flags: u32,
 ) -> i32 {
+    // SAFETY: Caller provides NUL-terminated `name` matching `bytes`, and writable `buf[..cap]`.
     unsafe {
         let windows = flags & WINDOWS != 0;
         let implicit_drive = windows && matches!(bytes.first(), Some(b'/' | b'\\'));
@@ -108,6 +110,7 @@ pub unsafe extern "C" fn reovim_path_full_name(
     force: bool,
     flags: u32,
 ) -> i32 {
+    // SAFETY: Caller provides nullable NUL-terminated `name` and writable `buf[..cap]`.
     unsafe {
         if cap == 0 {
             return 0;
@@ -137,6 +140,7 @@ pub unsafe extern "C" fn reovim_path_save_full_name(
     force: bool,
     flags: u32,
 ) -> *mut u8 {
+    // SAFETY: Caller provides a nullable NUL-terminated `name`.
     unsafe {
         if name.is_null() {
             return ptr::null_mut();
@@ -151,6 +155,7 @@ pub unsafe extern "C" fn reovim_path_save_full_name(
 }
 
 pub unsafe extern "C" fn reovim_path_save_absolute(name: *const u8, flags: u32) -> *mut u8 {
+    // SAFETY: Caller provides a valid NUL-terminated `name`.
     unsafe {
         if absolute(name, flags) {
             reovim_xstrdup(name)
@@ -160,18 +165,23 @@ pub unsafe extern "C" fn reovim_path_save_absolute(name: *const u8, flags: u32) 
     }
 }
 
+/// Returns whether a non-Unix path requires full-name normalization before case fixing.
+fn needs_full_name_fix(bytes: &[u8], is_abs: bool, has_url: bool, flags: u32) -> bool {
+    (!is_abs && !has_url)
+        || (flags & WINDOWS != 0 && matches!(bytes.first(), Some(b'/' | b'\\')))
+        || bytes.windows(2).any(|pair| {
+            pair == b".." || pair == b"//" || (flags & BACKSLASH != 0 && pair == b"\\\\")
+        })
+}
+
 pub unsafe extern "C" fn reovim_path_fix_name(name: *const u8, flags: u32) -> *mut u8 {
+    // SAFETY: Caller provides a valid NUL-terminated `name`.
     unsafe {
         if flags & UNIX != 0 {
             return reovim_path_save_full_name(name, true, flags);
         }
         let bytes = slice::from_raw_parts(name, length(name));
-        if (!absolute(name, flags) && with_url(name) == 0)
-            || (flags & WINDOWS != 0 && matches!(bytes.first(), Some(b'/' | b'\\')))
-            || bytes.windows(2).any(|pair| {
-                pair == b".." || pair == b"//" || (flags & BACKSLASH != 0 && pair == b"\\\\")
-            })
-        {
+        if needs_full_name_fix(bytes, absolute(name, flags), with_url(name) != 0, flags) {
             return reovim_path_save_full_name(name, false, flags);
         }
         let owned = reovim_xstrdup(name);

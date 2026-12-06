@@ -2,10 +2,11 @@ use super::{ApiString, Context, FileId, List, Stack, StateCfg, Visited};
 use crate::paths::{reovim_path_separator, reovim_path_with_url, wildcard::reovim_path_free_wild};
 use core::{
     mem::{offset_of, size_of},
-    ptr,
+    ptr, slice,
 };
 use reovim_base::allocation::{reovim_xfree, reovim_xmalloc, reovim_xmemdupz};
 use reovim_base::grapheme::reovim_cluster_len;
+use reovim_base::text::length;
 use reovim_base::utf8::reovim_utf_ptr2char;
 
 pub unsafe fn copy_string(mut p: *const u8, mut size: usize, _h: &StateCfg) -> ApiString {
@@ -298,24 +299,54 @@ pub unsafe extern "C" fn reovim_file_search_in_stoplist(
         false
     }
 }
-pub unsafe extern "C" fn reovim_file_search_split_stopdir(mut src: *mut u8) -> *mut u8 {
+/// Splits a `;`-delimited stopdir string in place, unescaping `\;` to `;`.
+///
+/// Writes a NUL terminator at the end of the first segment (and at the `;` separator if present),
+/// returning the byte index of the start of the next segment, or `None` if there is no `;`.
+fn split_stopdir_in_place(bytes: &mut [u8]) -> Option<usize> {
+    let mut src = 0usize;
+    let mut dst = 0usize;
+    while src < bytes.len() && bytes[src] != 0 && bytes[src] != b';' {
+        if bytes[src] == b'\\' && bytes.get(src + 1) == Some(&b';') {
+            src += 1;
+        }
+        bytes[dst] = bytes[src];
+        dst += 1;
+        src += 1;
+    }
+    let has_next = bytes.get(src) == Some(&b';');
+    bytes[dst] = 0;
+    if has_next {
+        bytes[src] = 0;
+        Some(src + 1)
+    } else {
+        None
+    }
+}
+
+pub unsafe extern "C" fn reovim_file_search_split_stopdir(src: *mut u8) -> *mut u8 {
+    // SAFETY: Caller passes a valid mutable NUL-terminated stopdir string.
     unsafe {
-        let mut dst = src;
-        while *src != 0 && *src != b';' {
-            if *src == b'\\' && *src.add(1) == b';' {
-                src = src.add(1);
-            }
-            *dst = *src;
-            dst = dst.add(1);
-            src = src.add(1);
+        let len = length(src);
+        let bytes = slice::from_raw_parts_mut(src, len + 1);
+        match split_stopdir_in_place(bytes) {
+            Some(next) => src.add(next),
+            None => ptr::null_mut(),
         }
-        let has_next = *src == b';';
-        *dst = 0;
-        if has_next {
-            *src = 0;
-            src.add(1)
-        } else {
-            ptr::null_mut()
-        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::split_stopdir_in_place;
+
+    #[test]
+    fn split_stopdir_unescapes_semicolons_and_advances() {
+        let mut buf = b"a\\;b;c\0".to_vec();
+        let next = split_stopdir_in_place(&mut buf).unwrap();
+        assert_eq!(&buf[..3], b"a;b");
+        assert_eq!(buf[3], 0);
+        assert_eq!(&buf[next..next + 1], b"c");
+        assert_eq!(split_stopdir_in_place(&mut buf[next..]), None);
     }
 }

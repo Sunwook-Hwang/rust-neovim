@@ -1,5 +1,74 @@
 //! Tree insertion and metadata repair compose direct Rust intersection/iterator kernels.
 use super::{iterator::*, *};
+/// Pure safe set transition for pivoting a child node between siblings:
+/// given sorted `x`, `y`, and `w`, computes:
+/// - `y[..new_y_len] = y ∩ (x ∪ w)` (in place)
+/// - `w_out = (x ∪ w) \ y`
+/// - `d_out` extended with `y \ (x ∪ w)`
+///
+/// Returns `new_y_len`.
+pub(crate) fn intersect_mov_slices(
+    x: &[u64],
+    y: &mut [u64],
+    w: &[u64],
+    w_out: &mut Vec<u64>,
+    d_out: &mut Vec<u64>,
+) -> usize {
+    let (mut xi, mut wi, mut yi, mut yn) = (0, 0, 0, 0);
+    while wi < w.len() || xi < x.len() {
+        let value = if wi < w.len() && (xi >= x.len() || x[xi] >= w[wi]) {
+            let v = w[wi];
+            if xi < x.len() && x[xi] == v {
+                xi += 1;
+            }
+            wi += 1;
+            v
+        } else {
+            let v = x[xi];
+            xi += 1;
+            v
+        };
+        while yi < y.len() && y[yi] < value {
+            d_out.push(y[yi]);
+            yi += 1;
+        }
+        if yi < y.len() && y[yi] == value {
+            y[yn] = value;
+            yn += 1;
+            yi += 1;
+        } else {
+            w_out.push(value);
+        }
+    }
+    if yi < y.len() {
+        d_out.extend_from_slice(&y[yi..]);
+    }
+    yn
+}
+
+/// Reorders a leaf node's keys in place when key at `old_idx` moves to `new_pos`.
+pub(crate) fn reorder_leaf_key(keys: &mut [Key], old_idx: usize, new_pos: Pos) {
+    let mut key = keys[old_idx];
+    if key.pos == new_pos {
+        return;
+    }
+    key.pos = new_pos;
+    let (mut index, matched) = search_keys(keys, &key);
+    if !matched {
+        index += 1;
+    }
+    let idx = index as usize;
+    if idx == old_idx {
+        keys[idx].pos = new_pos;
+    } else if idx < old_idx {
+        keys.copy_within(idx..old_idx, idx + 1);
+        keys[idx] = key;
+    } else {
+        keys.copy_within(old_idx + 1..idx, old_idx);
+        keys[idx - 1] = key;
+    }
+}
+
 /// # Safety
 /// Iterators delimit a valid ordered range and reference live tree nodes.
 pub unsafe fn marktree_intersect_pair(
@@ -103,65 +172,39 @@ pub unsafe fn split_node(tree: *mut Tree, parent: *mut Node, index: i32, next: K
                 }
             }
         }
-        ptr::copy_nonoverlapping(
-            (*y).keys.as_ptr().add(BRANCH),
-            (*z).keys.as_mut_ptr(),
-            BRANCH - 1,
-        );
+        (&mut (*z).keys)[..BRANCH - 1].copy_from_slice(&(&(*y).keys)[BRANCH..2 * BRANCH - 1]);
         for j in 0..BRANCH - 1 {
             refkey(tree, z, j as i32);
         }
         if (*y).level != 0 {
-            let ys = inner(y);
-            let zs = inner(z);
-            ptr::copy_nonoverlapping(
-                (*ys).children.as_ptr().add(BRANCH),
-                (*zs).children.as_mut_ptr(),
-                BRANCH,
-            );
-            ptr::copy_nonoverlapping(
-                (*ys).meta.as_ptr().add(BRANCH),
-                (*zs).meta.as_mut_ptr(),
-                BRANCH,
-            );
-            for j in 0..BRANCH {
-                let child = (*zs).children[j];
+            let ys = &*inner(y);
+            let zs = &mut *inner(z);
+            zs.children[..BRANCH].copy_from_slice(&ys.children[BRANCH..2 * BRANCH]);
+            zs.meta[..BRANCH].copy_from_slice(&ys.meta[BRANCH..2 * BRANCH]);
+            for (j, &child) in zs.children.iter().enumerate().take(BRANCH) {
                 (*child).parent = z;
                 (*child).parent_index = j as i16;
             }
         }
         (*y).count = BRANCH as i32 - 1;
-        let ps = inner(parent);
-        let remaining = (*parent).count as usize - i;
-        ptr::copy(
-            (*ps).children.as_ptr().add(i + 1),
-            (*ps).children.as_mut_ptr().add(i + 2),
-            remaining,
-        );
-        ptr::copy(
-            (*ps).meta.as_ptr().add(i + 1),
-            (*ps).meta.as_mut_ptr().add(i + 2),
-            remaining,
-        );
-        (*ps).children[i + 1] = z;
-        meta_describe_node((*ps).meta[i + 1].as_mut_ptr(), z);
+        let ps = &mut *inner(parent);
+        let pcount = (*parent).count as usize;
+        ps.children.copy_within(i + 1..=pcount, i + 2);
+        ps.meta.copy_within(i + 1..=pcount, i + 2);
+        ps.children[i + 1] = z;
+        ps.meta[i + 1] = meta_describe_node(z);
         (*z).parent = parent;
-        for j in i + 1..(*parent).count as usize + 2 {
-            (*(*ps).children[j]).parent_index = j as i16;
+        for (j, &child) in ps.children.iter().enumerate().take(pcount + 2).skip(i + 1) {
+            (*child).parent_index = j as i16;
         }
-        ptr::copy(
-            (*parent).keys.as_ptr().add(i),
-            (*parent).keys.as_mut_ptr().add(i + 1),
-            remaining,
-        );
+        (*parent).keys.copy_within(i..pcount, i + 1);
         (*parent).keys[i] = (*y).keys[BRANCH - 1];
         refkey(tree, parent, index);
         (*parent).count += 1;
-        let mut increment = [0; META_COUNT];
-        meta_describe_key(increment.as_mut_ptr(), (*parent).keys[i]);
-        for (m, delta) in increment.iter().enumerate() {
-            (*ps).meta[i][m] =
-                (*ps).meta[i][m].wrapping_sub((*ps).meta[i + 1][m].wrapping_add(*delta));
+        let increment = meta_for_key(&(*parent).keys[i]);
+        let right_meta = ps.meta[i + 1];
+        for m in 0..META_COUNT {
+            ps.meta[i][m] = ps.meta[i][m].wrapping_sub(right_meta[m].wrapping_add(increment[m]));
         }
         for j in 0..BRANCH - 1 {
             relative((*parent).keys[i].pos, &mut (*z).keys[j].pos);
@@ -179,20 +222,17 @@ unsafe fn marktree_putp_aux_pos(
     tree: *mut Tree,
     mut node: *mut Node,
     mut key: Key,
-    increment: *const u32,
+    increment: &[u32; META_COUNT],
     did_split: &mut bool,
 ) -> (*mut Node, i32) {
-    // SAFETY: Caller guarantees `node` is nonfull and writable and `increment` has `META_COUNT` entries.
+    // SAFETY: Caller guarantees `node` is nonfull and writable.
     unsafe {
         loop {
             let mut i = (marktree_getp_aux_ref(node, &key) + 1) as usize;
             if (*node).level == 0 {
-                if i != (*node).count as usize {
-                    ptr::copy(
-                        (*node).keys.as_ptr().add(i),
-                        (*node).keys.as_mut_ptr().add(i + 1),
-                        (*node).count as usize - i,
-                    );
+                let count = (*node).count as usize;
+                if i != count {
+                    (*node).keys.copy_within(i..count, i + 1);
                 }
                 (*node).keys[i] = key;
                 refkey(tree, node, i as i32);
@@ -210,21 +250,9 @@ unsafe fn marktree_putp_aux_pos(
                 relative((*node).keys[i - 1].pos, &mut key.pos);
             }
             let parent_inner = inner(node);
-            for m in 0..META_COUNT {
-                (*parent_inner).meta[i][m] =
-                    (*parent_inner).meta[i][m].wrapping_add(*increment.add(m));
-            }
+            meta_wrapping_add(&mut (*parent_inner).meta[i], increment);
             node = (*parent_inner).children[i];
         }
-    }
-}
-/// # Safety
-/// Node is nonfull and writable; increment has five readable entries.
-pub unsafe fn marktree_putp_aux(tree: *mut Tree, node: *mut Node, key: Key, increment: *const u32) {
-    // SAFETY: Same preconditions as `marktree_putp_aux_pos`.
-    unsafe {
-        let mut did_split = false;
-        let _ = marktree_putp_aux_pos(tree, node, key, increment, &mut did_split);
     }
 }
 unsafe fn marktree_put_key_pos(
@@ -252,12 +280,9 @@ unsafe fn marktree_put_key_pos(
             *did_split = true;
             root = new_root;
         }
-        let mut increment = [0; META_COUNT];
-        meta_describe_key(increment.as_mut_ptr(), key);
-        let inserted = marktree_putp_aux_pos(tree, root, key, increment.as_ptr(), did_split);
-        for (m, value) in increment.iter().enumerate() {
-            (*tree).meta[m] = (*tree).meta[m].wrapping_add(*value);
-        }
+        let increment = meta_for_key(&key);
+        let inserted = marktree_putp_aux_pos(tree, root, key, &increment, did_split);
+        meta_wrapping_add(&mut (*tree).meta, &increment);
         (*tree).key_count += 1;
         inserted
     }
@@ -437,26 +462,24 @@ pub unsafe fn marktree_put(
 /// # Safety
 /// Iterator key and old key describe the same identity before/after metadata change.
 pub unsafe fn marktree_revise_meta(tree: *mut Tree, itr: *const Iter, old: Key) {
+    // SAFETY: Caller guarantees `tree` and `itr` are live and reference the same mark identity.
     unsafe {
-        let mut previous = [0; META_COUNT];
-        let mut current = [0; META_COUNT];
-        meta_describe_key(previous.as_mut_ptr(), old);
-        meta_describe_key(current.as_mut_ptr(), *raw_key(itr));
+        let previous = meta_for_key(&old);
+        let current = meta_for_key(&*raw_key(itr));
         if previous == current {
             return;
         }
         let mut node = (*itr).node;
         while !(*node).parent.is_null() {
             let parent = (*node).parent;
-            let meta = &mut (*inner(parent)).meta[(*node).parent_index as usize];
-            for m in 0..META_COUNT {
-                meta[m] = meta[m].wrapping_add(current[m].wrapping_sub(previous[m]));
-            }
+            meta_apply_delta(
+                &mut (*inner(parent)).meta[(*node).parent_index as usize],
+                &previous,
+                &current,
+            );
             node = parent;
         }
-        for m in 0..META_COUNT {
-            (*tree).meta[m] = (*tree).meta[m].wrapping_add(current[m].wrapping_sub(previous[m]));
-        }
+        meta_apply_delta(&mut (*tree).meta, &previous, &current);
     }
 }
 /// # Safety
@@ -467,66 +490,40 @@ pub unsafe fn intersect_mov(
     w: *mut Intersection,
     d: *mut Intersection,
 ) {
+    // SAFETY: Caller guarantees `x`, `y`, `w`, and `d` own disjoint sorted buffers.
     unsafe {
-        let (mut wi, mut yi, mut wn, mut yn, mut xi) = (0, 0, 0, 0, 0);
-        while wi < (*w).size || xi < (*x).size {
-            if wi < (*w).size && (xi >= (*x).size || *(*x).items.add(xi) >= *(*w).items.add(wi)) {
-                let value = *(*w).items.add(wi);
-                if xi < (*x).size && *(*x).items.add(xi) == value {
-                    xi += 1;
-                }
-                while yi < (*y).size && *(*y).items.add(yi) < value {
-                    push_intersection(d, *(*y).items.add(yi));
-                    yi += 1;
-                }
-                if yi < (*y).size && *(*y).items.add(yi) == value {
-                    *(*y).items.add(yn) = *(*y).items.add(yi);
-                    yn += 1;
-                    yi += 1;
-                    wi += 1;
-                } else {
-                    *(*w).items.add(wn) = value;
-                    wn += 1;
-                    wi += 1;
-                }
-            } else {
-                let value = *(*x).items.add(xi);
-                while yi < (*y).size && *(*y).items.add(yi) < value {
-                    push_intersection(d, *(*y).items.add(yi));
-                    yi += 1;
-                }
-                if yi < (*y).size && *(*y).items.add(yi) == value {
-                    *(*y).items.add(yn) = *(*y).items.add(yi);
-                    yn += 1;
-                    yi += 1;
-                    xi += 1;
-                } else {
-                    if wi == wn {
-                        let n = (*w).size - wn;
-                        push_intersection(w, 0);
-                        if n > 0 {
-                            ptr::copy((*w).items.add(wn), (*w).items.add(wn + 1), n);
-                        }
-                        *(*w).items.add(wi) = value;
-                        wn += 1;
-                        wi += 1;
-                    } else {
-                        debug_assert!(wn < wi);
-                        *(*w).items.add(wn) = value;
-                        wn += 1;
-                    }
-                    xi += 1;
-                }
-            }
-        }
-        if yi < (*y).size {
-            let n = (*y).size - yi;
-            ensure_more(d, n);
-            ptr::copy_nonoverlapping((*y).items.add(yi), (*d).items.add((*d).size), n);
-            (*d).size += n;
-        }
-        (*w).size = wn;
+        let x_slice = if (*x).size == 0 {
+            &[]
+        } else {
+            core::slice::from_raw_parts((*x).items, (*x).size)
+        };
+        let y_slice = if (*y).size == 0 {
+            &mut []
+        } else {
+            core::slice::from_raw_parts_mut((*y).items, (*y).size)
+        };
+        let w_slice = if (*w).size == 0 {
+            &[]
+        } else {
+            core::slice::from_raw_parts((*w).items, (*w).size)
+        };
+        let mut w_out = Vec::with_capacity(x_slice.len() + w_slice.len());
+        let mut d_out = Vec::with_capacity(y_slice.len());
+        let yn = intersect_mov_slices(x_slice, y_slice, w_slice, &mut w_out, &mut d_out);
         (*y).size = yn;
+        if w_out.len() > (*w).capacity {
+            resize_intersection(w, roundup_pow2(w_out.len()));
+        }
+        if !w_out.is_empty() {
+            core::slice::from_raw_parts_mut((*w).items, w_out.len()).copy_from_slice(&w_out);
+        }
+        (*w).size = w_out.len();
+        if !d_out.is_empty() {
+            ensure_more(d, d_out.len());
+            core::slice::from_raw_parts_mut((*d).items.add((*d).size), d_out.len())
+                .copy_from_slice(&d_out);
+            (*d).size += d_out.len();
+        }
     }
 }
 /// # Safety
@@ -551,34 +548,25 @@ pub unsafe fn merge_node(tree: *mut Tree, parent: *mut Node, index: i32) -> *mut
         if i > 0 {
             relative((*parent).keys[i - 1].pos, &mut (*x).keys[xn].pos);
         }
-        let mut increment = [0; META_COUNT];
-        meta_describe_key(increment.as_mut_ptr(), (*x).keys[xn]);
-        ptr::copy_nonoverlapping((*y).keys.as_ptr(), (*x).keys.as_mut_ptr().add(xn + 1), yn);
+        let increment = meta_for_key(&(*x).keys[xn]);
+        (&mut (*x).keys)[xn + 1..xn + 1 + yn].copy_from_slice(&(&(*y).keys)[..yn]);
         for k in 0..yn {
             refkey(tree, x, (xn + 1 + k) as i32);
             unrelative((*x).keys[xn].pos, &mut (*x).keys[xn + 1 + k].pos);
         }
         if (*x).level != 0 {
-            let xs = inner(x);
-            let ys = inner(y);
-            ptr::copy_nonoverlapping(
-                (*ys).children.as_ptr(),
-                (*xs).children.as_mut_ptr().add(xn + 1),
-                yn + 1,
-            );
-            ptr::copy_nonoverlapping(
-                (*ys).meta.as_ptr(),
-                (*xs).meta.as_mut_ptr().add(xn + 1),
-                yn + 1,
-            );
-            for k in 0..=xn {
+            let xs = &mut *inner(x);
+            let ys = &*inner(y);
+            xs.children[xn + 1..xn + 2 + yn].copy_from_slice(&ys.children[..=yn]);
+            xs.meta[xn + 1..xn + 2 + yn].copy_from_slice(&ys.meta[..=yn]);
+            for &child in &xs.children[..=xn] {
                 for j in 0..(*x).intersect.size {
-                    intersect_node(tree, (*xs).children[k], *(*x).intersect.items.add(j));
+                    intersect_node(tree, child, *(*x).intersect.items.add(j));
                 }
             }
             for ky in 0..=yn {
                 let k = xn + ky + 1;
-                let child = (*xs).children[k];
+                let child = xs.children[k];
                 (*child).parent = x;
                 (*child).parent_index = k as i16;
                 for j in 0..(*y).intersect.size {
@@ -587,26 +575,15 @@ pub unsafe fn merge_node(tree: *mut Tree, parent: *mut Node, index: i32) -> *mut
             }
         }
         (*x).count += (*y).count + 1;
-        for (m, delta) in increment.iter().enumerate() {
+        let right_meta = (*ps).meta[i + 1];
+        for m in 0..META_COUNT {
             (*ps).meta[i][m] =
-                (*ps).meta[i][m].wrapping_add((*ps).meta[i + 1][m].wrapping_add(*delta));
+                (*ps).meta[i][m].wrapping_add(right_meta[m].wrapping_add(increment[m]));
         }
-        let n = (*parent).count as usize - i - 1;
-        ptr::copy(
-            (*parent).keys.as_ptr().add(i + 1),
-            (*parent).keys.as_mut_ptr().add(i),
-            n,
-        );
-        ptr::copy(
-            (*ps).children.as_ptr().add(i + 2),
-            (*ps).children.as_mut_ptr().add(i + 1),
-            n,
-        );
-        ptr::copy(
-            (*ps).meta.as_ptr().add(i + 2),
-            (*ps).meta.as_mut_ptr().add(i + 1),
-            n,
-        );
+        let pcount = (*parent).count as usize;
+        (*parent).keys.copy_within(i + 1..pcount, i);
+        (*ps).children.copy_within(i + 2..=pcount, i + 1);
+        (*ps).meta.copy_within(i + 2..=pcount, i + 1);
         for j in i + 1..(*parent).count as usize {
             (*(*ps).children[j]).parent_index = j as i16;
         }
@@ -626,40 +603,30 @@ pub unsafe fn pivot_right(tree: *mut Tree, _parent_pos: Pos, parent: *mut Node, 
         let x = (*ps).children[i];
         let y = (*ps).children[i + 1];
         let yn = (*y).count as usize;
-        ptr::copy((*y).keys.as_ptr(), (*y).keys.as_mut_ptr().add(1), yn);
+        (*y).keys.copy_within(0..yn, 1);
         if (*y).level != 0 {
-            let ys = inner(y);
-            ptr::copy(
-                (*ys).children.as_ptr(),
-                (*ys).children.as_mut_ptr().add(1),
-                yn + 1,
-            );
-            ptr::copy((*ys).meta.as_ptr(), (*ys).meta.as_mut_ptr().add(1), yn + 1);
-            for j in 1..yn + 2 {
-                (*(*ys).children[j]).parent_index = j as i16;
+            let ys = &mut *inner(y);
+            ys.children.copy_within(0..=yn, 1);
+            ys.meta.copy_within(0..=yn, 1);
+            for (j, &child) in ys.children.iter().enumerate().take(yn + 2).skip(1) {
+                (*child).parent_index = j as i16;
             }
         }
         (*y).keys[0] = (*parent).keys[i];
         refkey(tree, y, 0);
         (*parent).keys[i] = (*x).keys[(*x).count as usize - 1];
         refkey(tree, parent, index);
-        let mut yi = [0; META_COUNT];
-        let mut xi = [0; META_COUNT];
-        meta_describe_key(yi.as_mut_ptr(), (*y).keys[0]);
-        meta_describe_key(xi.as_mut_ptr(), (*parent).keys[i]);
-        for m in 0..META_COUNT {
-            (*ps).meta[i + 1][m] = (*ps).meta[i + 1][m].wrapping_add(yi[m]);
-            (*ps).meta[i][m] = (*ps).meta[i][m].wrapping_sub(xi[m]);
-        }
+        let yi = meta_for_key(&(*y).keys[0]);
+        let xi = meta_for_key(&(*parent).keys[i]);
+        meta_wrapping_add(&mut (*ps).meta[i + 1], &yi);
+        meta_wrapping_sub(&mut (*ps).meta[i], &xi);
         if (*x).level != 0 {
             let xs = inner(x);
             let ys = inner(y);
             (*ys).children[0] = (*xs).children[(*x).count as usize];
             (*ys).meta[0] = (*xs).meta[(*x).count as usize];
-            for m in 0..META_COUNT {
-                (*ps).meta[i + 1][m] = (*ps).meta[i + 1][m].wrapping_add((*ys).meta[0][m]);
-                (*ps).meta[i][m] = (*ps).meta[i][m].wrapping_sub((*ys).meta[0][m]);
-            }
+            meta_wrapping_add(&mut (*ps).meta[i + 1], &(*ys).meta[0]);
+            meta_wrapping_sub(&mut (*ps).meta[i], &(*ys).meta[0]);
             (*(*ys).children[0]).parent = y;
             (*(*ys).children[0]).parent_index = 0;
         }
@@ -727,37 +694,27 @@ pub unsafe fn pivot_left(tree: *mut Tree, _parent_pos: Pos, parent: *mut Node, i
         refkey(tree, x, xn as i32);
         (*parent).keys[i] = (*y).keys[0];
         refkey(tree, parent, index);
-        let mut xi = [0; META_COUNT];
-        let mut yi = [0; META_COUNT];
-        meta_describe_key(xi.as_mut_ptr(), (*x).keys[xn]);
-        meta_describe_key(yi.as_mut_ptr(), (*parent).keys[i]);
-        for m in 0..META_COUNT {
-            (*ps).meta[i][m] = (*ps).meta[i][m].wrapping_add(xi[m]);
-            (*ps).meta[i + 1][m] = (*ps).meta[i + 1][m].wrapping_sub(yi[m]);
-        }
+        let xi = meta_for_key(&(*x).keys[xn]);
+        let yi = meta_for_key(&(*parent).keys[i]);
+        meta_wrapping_add(&mut (*ps).meta[i], &xi);
+        meta_wrapping_sub(&mut (*ps).meta[i + 1], &yi);
         if (*x).level != 0 {
             let xs = inner(x);
             let ys = inner(y);
             (*xs).children[xn + 1] = (*ys).children[0];
             (*xs).meta[xn + 1] = (*ys).meta[0];
-            for m in 0..META_COUNT {
-                (*ps).meta[i + 1][m] = (*ps).meta[i + 1][m].wrapping_sub((*ys).meta[0][m]);
-                (*ps).meta[i][m] = (*ps).meta[i][m].wrapping_add((*ys).meta[0][m]);
-            }
+            meta_wrapping_sub(&mut (*ps).meta[i + 1], &(*ys).meta[0]);
+            meta_wrapping_add(&mut (*ps).meta[i], &(*ys).meta[0]);
             (*(*xs).children[xn + 1]).parent = x;
             (*(*xs).children[xn + 1]).parent_index = (xn + 1) as i16;
         }
-        ptr::copy((*y).keys.as_ptr().add(1), (*y).keys.as_mut_ptr(), yn - 1);
+        (*y).keys.copy_within(1..yn, 0);
         if (*y).level != 0 {
-            let ys = inner(y);
-            ptr::copy(
-                (*ys).children.as_ptr().add(1),
-                (*ys).children.as_mut_ptr(),
-                yn,
-            );
-            ptr::copy((*ys).meta.as_ptr().add(1), (*ys).meta.as_mut_ptr(), yn);
-            for j in 0..yn {
-                (*(*ys).children[j]).parent_index = j as i16;
+            let ys = &mut *inner(y);
+            ys.children.copy_within(1..=yn, 0);
+            ys.meta.copy_within(1..=yn, 0);
+            for (j, &child) in ys.children.iter().enumerate().take(yn) {
+                (*child).parent_index = j as i16;
             }
         }
         (*x).count += 1;
@@ -827,15 +784,11 @@ pub unsafe fn marktree_del_itr(tree: *mut Tree, itr: *mut Iter, reverse: bool) -
         let mut node = (*itr).node;
         debug_assert!((*node).level == 0);
         let mut internal_key = (*node).keys[(*itr).index as usize];
-        let mut increment = [0; META_COUNT];
-        meta_describe_key(increment.as_mut_ptr(), internal_key);
+        let mut increment = meta_for_key(&internal_key);
+        let ncount = (*node).count as usize;
         if (*node).count > (*itr).index + 1 {
             let i = (*itr).index as usize;
-            ptr::copy(
-                (*node).keys.as_ptr().add(i + 1),
-                (*node).keys.as_mut_ptr().add(i),
-                (*node).count as usize - i - 1,
-            );
+            (*node).keys.copy_within(i + 1..ncount, i);
         }
         (*node).count -= 1;
         (*tree).key_count -= 1;
@@ -881,10 +834,10 @@ pub unsafe fn marktree_del_itr(tree: *mut Tree, itr: *mut Iter, reverse: bool) -
                     intersect_node(tree, parent, start_id);
                     bubbled = true;
                 }
-                for (m, delta) in increment.iter().enumerate() {
-                    let meta = &mut (*inner(parent)).meta[(*child).parent_index as usize][m];
-                    *meta = meta.wrapping_sub(*delta);
-                }
+                meta_wrapping_sub(
+                    &mut (*inner(parent)).meta[(*child).parent_index as usize],
+                    &increment,
+                );
                 child = parent;
                 level -= 1;
                 if child == current {
@@ -892,7 +845,7 @@ pub unsafe fn marktree_del_itr(tree: *mut Tree, itr: *mut Iter, reverse: bool) -
                 }
             }
             let mut deleted = (*current).keys[current_index as usize];
-            meta_describe_key(increment.as_mut_ptr(), deleted);
+            increment = meta_for_key(&deleted);
             (*current).keys[current_index as usize] = internal_key;
             refkey(tree, current, current_index);
             if internal_key.flags & END != 0 && !bubbled {
@@ -921,16 +874,16 @@ pub unsafe fn marktree_del_itr(tree: *mut Tree, itr: *mut Iter, reverse: bool) -
         let mut child = current;
         while !(*child).parent.is_null() {
             let parent = (*child).parent;
-            for (m, delta) in increment.iter().enumerate() {
-                let meta = &mut (*inner(parent)).meta[(*child).parent_index as usize][m];
-                *meta = meta.wrapping_sub(*delta);
-            }
+            meta_wrapping_sub(
+                &mut (*inner(parent)).meta[(*child).parent_index as usize],
+                &increment,
+            );
             child = parent;
         }
         for (m, delta) in increment.iter().enumerate() {
             debug_assert!((*tree).meta[m] >= *delta);
-            (*tree).meta[m] = (*tree).meta[m].wrapping_sub(*delta);
         }
+        meta_wrapping_sub(&mut (*tree).meta, &increment);
         let mut dirty = false;
         let mut level = (*itr).level - 1;
         let mut last_index = ptr::addr_of_mut!((*itr).index);
@@ -979,11 +932,8 @@ pub unsafe fn marktree_del_itr(tree: *mut Tree, itr: *mut Iter, reverse: bool) -
         }
         if (*(*tree).root).count == 0 {
             if (*itr).level > 0 {
-                ptr::copy(
-                    (*itr).steps.as_ptr().add(1),
-                    (*itr).steps.as_mut_ptr(),
-                    (*itr).level as usize - 1,
-                );
+                let lvl = (*itr).level as usize;
+                (*itr).steps.copy_within(1..lvl, 0);
                 (*itr).level -= 1;
             }
             let old_root = (*tree).root;
@@ -1068,28 +1018,28 @@ pub unsafe fn swap_keys(tree: *mut Tree, a: *const Iter, b: *const Iter, damage:
             }
         }
         if (*a).node != (*b).node {
-            let mut am = [0; META_COUNT];
-            let mut bm = [0; META_COUNT];
-            meta_describe_key(am.as_mut_ptr(), *raw_key(a));
-            meta_describe_key(bm.as_mut_ptr(), *raw_key(b));
+            let am = meta_for_key(&*raw_key(a));
+            let bm = meta_for_key(&*raw_key(b));
             if am != bm {
                 let mut x = (*a).node;
                 let mut y = (*b).node;
                 while x != y {
                     if (*x).level <= (*y).level {
                         let parent = (*x).parent;
-                        for m in 0..META_COUNT {
-                            let value = &mut (*inner(parent)).meta[(*x).parent_index as usize][m];
-                            *value = value.wrapping_add(bm[m].wrapping_sub(am[m]));
-                        }
+                        meta_apply_delta(
+                            &mut (*inner(parent)).meta[(*x).parent_index as usize],
+                            &am,
+                            &bm,
+                        );
                         x = parent;
                     }
                     if (*y).level < (*x).level {
                         let parent = (*y).parent;
-                        for m in 0..META_COUNT {
-                            let value = &mut (*inner(parent)).meta[(*y).parent_index as usize][m];
-                            *value = value.wrapping_add(am[m].wrapping_sub(bm[m]));
-                        }
+                        meta_apply_delta(
+                            &mut (*inner(parent)).meta[(*y).parent_index as usize],
+                            &bm,
+                            &am,
+                        );
                         y = parent;
                     }
                 }
@@ -1365,34 +1315,9 @@ pub unsafe fn marktree_move(tree: *mut Tree, itr: *mut Iter, row: i32, col: i32)
                 internal = true;
             }
             if internal {
-                if key.pos == position {
-                    return;
-                }
-                key.pos = position;
-                let mut matched = false;
-                let mut index = marktree_getp_aux(node, key, &mut matched);
-                if !matched {
-                    index += 1;
-                }
-                if index == (*itr).index {
-                    (*node).keys[index as usize].pos = position;
-                } else if index < (*itr).index {
-                    let i = index as usize;
-                    ptr::copy(
-                        (*node).keys.as_ptr().add(i),
-                        (*node).keys.as_mut_ptr().add(i + 1),
-                        ((*itr).index - index) as usize,
-                    );
-                    (*node).keys[i] = key;
-                } else {
-                    let i = (*itr).index as usize;
-                    ptr::copy(
-                        (*node).keys.as_ptr().add(i + 1),
-                        (*node).keys.as_mut_ptr().add(i),
-                        (index - (*itr).index - 1) as usize,
-                    );
-                    (*node).keys[index as usize - 1] = key;
-                }
+                let n = &mut *node;
+                let count = n.count as usize;
+                reorder_leaf_key(&mut n.keys[..count], (*itr).index as usize, position);
                 return;
             }
         }
@@ -1438,22 +1363,14 @@ pub unsafe fn marktree_move_region(
             ptr::null_mut(),
             ptr::null(),
         );
-        let mut saved: *mut Key = ptr::null_mut();
-        let mut count = 0;
-        let mut capacity = 0;
+        let mut saved: Vec<Key> = Vec::new();
         while !itr.node.is_null() {
             let mut key = marktree_itr_current(&itr);
             if !pos_leq(key.pos, end) || (key.pos == end && key.flags & RIGHT != 0) {
                 break;
             }
             relative(start, &mut key.pos);
-            if count == capacity {
-                capacity = if capacity != 0 { capacity << 1 } else { 2 };
-                saved = allocation::reovim_xrealloc(saved.cast(), capacity * mem::size_of::<Key>())
-                    .cast();
-            }
-            *saved.add(count) = key;
-            count += 1;
+            saved.push(key);
             marktree_del_itr(tree, &mut itr, false);
         }
         marktree_splice(tree, start.row, start.col, size.row, size.col, 0, 0);
@@ -1462,14 +1379,12 @@ pub unsafe fn marktree_move_region(
             col: new_col,
         };
         marktree_splice(tree, new_start.row, new_start.col, 0, 0, size.row, size.col);
-        for i in 0..count {
-            let mut key = *saved.add(i);
+        for mut key in saved {
             unrelative(new_start, &mut key.pos);
             marktree_put_key(tree, key);
             if key.flags & PAIRED != 0 {
                 marktree_restore_pair(tree, key);
             }
         }
-        crate::garray::ga_free(saved.cast());
     }
 }

@@ -1,8 +1,22 @@
 //! Undo/redo traversal keeps branch selection and forgetting in Rust.
 use super::{retired, *};
+
+/// Computes the next `undo_undoes` direction flag for `u`/`<C-r>` given `'cpoptions'` `'u'` flag.
+#[inline]
+fn next_undo_direction(redo: bool, vi_compatible: bool, current_undoes: bool) -> bool {
+    if redo {
+        if vi_compatible { current_undoes } else { false }
+    } else if vi_compatible {
+        !current_undoes
+    } else {
+        true
+    }
+}
+
 /// # Safety
 /// Current buffer is loaded; apply/warning callbacks may change current buffer and undo links.
 pub unsafe fn undo_do(count: i32, quiet: bool, event: bool) {
+    // SAFETY: Caller guarantees current buffer and undo tree are live on the main editor thread.
     unsafe {
         if !reovim_undo_allowed(current()) {
             return;
@@ -58,9 +72,11 @@ pub unsafe fn undo_do(count: i32, quiet: bool, event: bool) {
         super::report::undo_end(retired::get_undo_undoes(), false, quiet);
     }
 }
+
 /// # Safety
 /// Count is a valid undo/redo request; live cpoptions string controls vi undo toggling.
 pub unsafe fn undo_command(mut count: i32, redo: bool) {
+    // SAFETY: Caller guarantees current buffer and global `'cpoptions'` string are initialized.
     unsafe {
         if !redo && !current_buf().read(buf::UNDO_SYNCED) {
             reovim_undo_sync(true);
@@ -69,23 +85,15 @@ pub unsafe fn undo_command(mut count: i32, redo: bool) {
         let vi = CStr::from_ptr((*super::retired::global_ptr::<*mut u8>(7)).cast())
             .to_bytes()
             .contains(&b'u');
-        if redo {
-            if !vi {
-                retired::set_undo_undoes(false);
-            }
-        } else {
-            retired::set_undo_undoes(if vi {
-                !retired::get_undo_undoes()
-            } else {
-                true
-            });
-        }
+        retired::set_undo_undoes(next_undo_direction(redo, vi, retired::get_undo_undoes()));
         undo_do(count, false, true);
     }
 }
+
 /// # Safety
 /// Current undo tree obeys ownership links; forgotten branch is freed with Native allocation.
 pub unsafe fn undo_forget(mut count: i32, event: bool) -> bool {
+    // SAFETY: Caller guarantees current buffer's undo tree satisfies link and ownership invariants.
     unsafe {
         if !current_buf().read(buf::UNDO_SYNCED) {
             reovim_undo_sync(true);
@@ -134,9 +142,11 @@ pub unsafe fn undo_forget(mut count: i32, event: bool) -> bool {
         true
     }
 }
+
 /// # Safety
 /// Current buffer has initialized undo state; Native error reporting is allowed.
 pub unsafe fn undo_join() {
+    // SAFETY: Caller guarantees current buffer has initialized undo metadata.
     unsafe {
         let b = current();
         let buf = BufferRef::from_raw_unchecked(b);
@@ -151,5 +161,21 @@ pub unsafe fn undo_join() {
             return;
         }
         buf.write(buf::UNDO_SYNCED, false);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn next_undo_direction_vim_and_vi_modes() {
+        assert!(!next_undo_direction(true, false, true));
+        assert!(next_undo_direction(false, false, false));
+        // Vi mode toggles on undo and preserves on redo
+        assert!(!next_undo_direction(false, true, true));
+        assert!(next_undo_direction(false, true, false));
+        assert!(next_undo_direction(true, true, true));
+        assert!(!next_undo_direction(true, true, false));
     }
 }

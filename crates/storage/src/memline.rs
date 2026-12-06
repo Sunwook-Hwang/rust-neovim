@@ -53,6 +53,7 @@ pub struct Stack {
     pub index: i32,
 }
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct Chunk {
     pub lines: i32,
     pub bytes: i32,
@@ -189,6 +190,246 @@ pub fn set_last_chunk(v: i32) {
 pub const fn allocate_lines() -> bool {
     false
 }
+/// Encodes the low 32 bits of `n` as little-endian bytes for swap headers.
+#[inline]
+pub(crate) fn long_to_le4(n: i64) -> [u8; 4] {
+    (n as u32).to_le_bytes()
+}
+
+/// Decodes 4 little-endian bytes into an unsigned 32-bit value widened to `i64`.
+#[inline]
+pub(crate) fn le4_to_long(bytes: [u8; 4]) -> i64 {
+    i64::from(u32::from_le_bytes(bytes))
+}
+
+/// Validates the swap header discriminator bytes (`"b0"`).
+#[inline]
+pub(crate) fn zero_block_has_valid_id(z: &ZeroBlock) -> bool {
+    z.id == *b"b0"
+}
+
+/// Validates that all fixed-width C string fields in `ZeroBlock` are NUL-terminated.
+#[inline]
+pub(crate) fn zero_block_has_valid_strings(z: &ZeroBlock) -> bool {
+    z.version.contains(&0)
+        && z.user.contains(&0)
+        && z.hostname.contains(&0)
+        && z.filename[..890].contains(&0)
+}
+
+/// Returns `1` if any magic sentinel in `ZeroBlock` mismatches, `0` if all match.
+#[inline]
+pub(crate) fn zero_block_magic_wrong(z: &ZeroBlock) -> i32 {
+    i32::from(
+        z.magic_long != 0x30313233
+            || z.magic_int != 0x20212223
+            || z.magic_short != 0x1213
+            || z.magic_char != 0x55,
+    )
+}
+
+/// Returns the byte length up to the first NUL byte in `bytes`, or `bytes.len()`.
+#[inline]
+pub(crate) fn bounded_cstr_len(bytes: &[u8]) -> usize {
+    bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len())
+}
+
+/// Returns the initial free byte count of a freshly allocated `DataBlock` of `block_bytes` bytes.
+#[inline]
+pub(crate) fn datablock_initial_free(block_bytes: u32) -> u32 {
+    block_bytes.wrapping_sub(mem::offset_of!(DataBlock, indices) as u32)
+}
+
+/// Returns the maximum number of `Entry` records that fit in a `PointerBlock` of `page_size` bytes.
+#[inline]
+pub(crate) fn pointer_block_max_entries(page_size: u32) -> u16 {
+    ((page_size as usize - mem::offset_of!(PointerBlock, entries)) / mem::size_of::<Entry>()) as u16
+}
+
+/// Returns the exclusive end byte offset of line slot `index` inside a `DataBlock`.
+#[inline]
+pub(crate) fn datablock_line_end(indices: &[u32], block_end: u32, index: usize) -> i32 {
+    if index == 0 {
+        block_end as i32
+    } else {
+        (indices[index - 1] & MASK) as i32
+    }
+}
+
+/// Returns `(start_offset, len_with_nul)` for line slot `index` inside a `DataBlock`.
+#[inline]
+pub(crate) fn datablock_line_span(indices: &[u32], block_end: u32, index: usize) -> (i32, i32) {
+    let start = (indices[index] & MASK) as i32;
+    let end = datablock_line_end(indices, block_end, index);
+    (start, end - start)
+}
+
+/// Returns the total byte span (including NUL terminators) for lines `start_index..=end_index`.
+#[inline]
+pub(crate) fn datablock_range_bytes(
+    indices: &[u32],
+    block_end: u32,
+    start_index: usize,
+    end_index: usize,
+) -> i32 {
+    datablock_line_end(indices, block_end, start_index) - (indices[end_index] & MASK) as i32
+}
+
+/// Subtracts `delta` (wrapping) from every offset slot in `indices`.
+#[inline]
+pub(crate) fn datablock_shift_indices_sub(indices: &mut [u32], delta: u32) {
+    for value in indices {
+        *value = value.wrapping_sub(delta);
+    }
+}
+
+/// Finds and clears the first `MARK`-flagged slot in `indices[start_index..]`, returning its index.
+#[inline]
+pub(crate) fn datablock_pop_first_marked(indices: &mut [u32], start_index: usize) -> Option<usize> {
+    for (offset, slot) in indices[start_index..].iter_mut().enumerate() {
+        if *slot & MARK != 0 {
+            *slot &= MASK;
+            return Some(start_index + offset);
+        }
+    }
+    None
+}
+
+/// Clears all `MARK` bits in `indices[start_index..]`, returning whether any slot was marked.
+#[inline]
+pub(crate) fn datablock_clear_marked(indices: &mut [u32], start_index: usize) -> bool {
+    let mut cleared = false;
+    for slot in &mut indices[start_index..] {
+        if *slot & MARK != 0 {
+            *slot &= MASK;
+            cleared = true;
+        }
+    }
+    cleared
+}
+
+/// Scans `indices[start_index..]` inside a `DataBlock` for `target_offset`, returning
+/// `(end_index, updated_size, extra)` matching `reovim_ml_find_offset`.
+pub(crate) fn datablock_find_offset_in_block(
+    indices: &[u32],
+    block_end: u32,
+    start_index: usize,
+    target_offset: i32,
+    mut size: i32,
+    dos: i32,
+) -> (usize, i32, i32) {
+    let count = indices.len();
+    let text_end = datablock_line_end(indices, block_end, start_index);
+    let mut i = start_index;
+    let mut extra = 0;
+    loop {
+        if target_offset < size + text_end - (indices[i] & MASK) as i32 + dos {
+            break;
+        }
+        if dos != 0 {
+            size += 1;
+        }
+        if i == count - 1 {
+            extra = 1;
+            break;
+        }
+        i += 1;
+    }
+    (i, size, extra)
+}
+
+/// Finds the highest stack frame in `stack` whose `low..=high` range contains `line`.
+#[inline]
+pub(crate) fn find_stack_level(stack: &[Stack], line: i32) -> Option<usize> {
+    stack
+        .iter()
+        .rposition(|frame| frame.low <= line && frame.high >= line)
+}
+
+/// Finds the child entry in a `PointerBlock` whose cumulative line range contains `line`.
+/// Returns `Some((entry_index, child_low, child_high))`.
+#[inline]
+pub(crate) fn find_pointer_entry(
+    entries: &[Entry],
+    mut low: i32,
+    line: i32,
+) -> Option<(usize, i32, i32)> {
+    for (index, entry) in entries.iter().enumerate() {
+        let count = entry.count;
+        low += count;
+        if low > line {
+            return Some((index, low - count, low - 1));
+        }
+    }
+    None
+}
+
+/// Finds the chunk index and starting 1-based line number containing `line`.
+#[inline]
+pub(crate) fn find_chunk_for_line(chunks: &[Chunk], line: i32) -> (usize, i32) {
+    let mut current_line = 1;
+    let mut current_index = 0;
+    while current_index + 1 < chunks.len() && line >= current_line + chunks[current_index].lines {
+        current_line += chunks[current_index].lines;
+        current_index += 1;
+    }
+    (current_index, current_line)
+}
+
+/// Advances through `chunks` for `reovim_ml_find_offset`, returning `(chunk_index, line, size)`.
+#[inline]
+pub(crate) fn find_chunk_for_offset(
+    chunks: &[Chunk],
+    n: i32,
+    offset: i32,
+    dos: i32,
+) -> (usize, i32, i32) {
+    let mut line = 1;
+    let mut index = 0;
+    let mut size = 0;
+    while index + 1 < chunks.len() {
+        let chunk = &chunks[index];
+        if !((n != 0 && n >= line + chunk.lines)
+            || (offset != 0 && offset > size + chunk.bytes + dos * chunk.lines))
+        {
+            break;
+        }
+        line += chunk.lines;
+        size += chunk.bytes;
+        if offset != 0 && dos != 0 {
+            size += chunk.lines;
+        }
+        index += 1;
+    }
+    (index, line, size)
+}
+
+/// Coalesces or removes a chunk at `index` after a line deletion, returning the new `chunk_count`.
+pub(crate) fn coalesce_chunk_after_delete(
+    chunks: &mut [Chunk],
+    mut count: usize,
+    mut index: usize,
+) -> usize {
+    if index + 1 < count && chunks[index].lines + chunks[index + 1].lines <= 400 {
+        index += 1;
+    } else if index == 0 && chunks[index].lines <= 0 {
+        count -= 1;
+        chunks.copy_within(1..=count, 0);
+        return count;
+    } else if index == 0
+        || (chunks[index].lines > 10 && chunks[index].lines + chunks[index - 1].lines > 400)
+    {
+        return count;
+    }
+    chunks[index - 1].lines += chunks[index].lines;
+    chunks[index - 1].bytes += chunks[index].bytes;
+    count -= 1;
+    if index < count {
+        chunks.copy_within(index + 1..=count, index);
+    }
+    count
+}
+
 pub unsafe fn field<T>(b: *mut c_void, o: usize) -> *mut T {
     // SAFETY: Caller upholds memline buffer, block, and host pointer invariants.
     unsafe { b.cast::<u8>().add(o).cast() }
@@ -404,11 +645,8 @@ pub unsafe extern "C" fn reovim_ml_deleted_len(b: *mut c_void, text: *mut u8, mu
         }
         if (0..=16).contains(&len) {
             // A short deleted prefix does not require scanning the remaining line.
-            let mut prefix = 0;
-            while prefix < len && *text.add(prefix as usize) != 0 {
-                prefix += 1;
-            }
-            len = prefix;
+            let slice = core::slice::from_raw_parts(text, len as usize);
+            len = bounded_cstr_len(slice) as isize;
         } else if len >= 0 {
             use reovim_base::libc_ext::strnlen;
             len = strnlen(text.cast(), len as usize) as isize;
@@ -497,19 +735,19 @@ pub unsafe extern "C-unwind" fn reovim_ml_find(b: *mut c_void, n: i32, action: i
         let mut low = 1;
         let mut high = (*l).count;
         if action == 0x13 {
-            let mut top = (*l).top - 1;
-            while top >= 0 {
-                let ip = (*l).stack.add(top as usize);
-                if (*ip).low <= n && (*ip).high >= n {
-                    number = (*ip).number;
-                    low = (*ip).low;
-                    high = (*ip).high;
-                    (*l).top = top;
-                    break;
-                }
-                top -= 1;
-            }
-            if top < 0 {
+            let stack_len = (*l).top.max(0) as usize;
+            let stack_slice = if stack_len == 0 {
+                &[]
+            } else {
+                core::slice::from_raw_parts((*l).stack, stack_len)
+            };
+            if let Some(top) = find_stack_level(stack_slice, n) {
+                let frame = &stack_slice[top];
+                number = frame.number;
+                low = frame.low;
+                high = frame.high;
+                (*l).top = top as i32;
+            } else {
                 (*l).top = 0;
             }
         } else {
@@ -547,30 +785,10 @@ pub unsafe extern "C-unwind" fn reovim_ml_find(b: *mut c_void, n: i32, action: i
             (*ip).high = high;
             (*ip).index = -1;
             let mut dirty = false;
-            let mut index = 0;
-            while index < i32::from((*p).count) {
-                let entry = entries(p).add(index as usize);
-                let count = (*entry).count;
-                low += count;
-                if low > n {
-                    (*ip).index = index;
-                    number = (*entry).number;
-                    pages = (*entry).pages;
-                    high = low - 1;
-                    low -= count;
-                    if number < 0 {
-                        let translated = memfile::reovim_mf_translate_delete(m, number);
-                        if number != translated {
-                            number = translated;
-                            (*entry).number = number;
-                            dirty = true;
-                        }
-                    }
-                    break;
-                }
-                index += 1;
-            }
-            if index >= i32::from((*p).count) {
+            let pcount = usize::from((*p).count);
+            let entry_slice = core::slice::from_raw_parts_mut(entries(p), pcount);
+            let Some((index, child_low, child_high)) = find_pointer_entry(entry_slice, low, n)
+            else {
                 if n > (*l).count {
                     reovim_upcall_l2_ml_error(3, b, i64::from(n - (*l).count));
                 } else {
@@ -578,13 +796,26 @@ pub unsafe extern "C-unwind" fn reovim_ml_find(b: *mut c_void, n: i32, action: i
                 }
                 memfile::reovim_mf_put(m, block, false, false);
                 break;
+            };
+            let entry = &mut entry_slice[index];
+            (*ip).index = index as i32;
+            number = entry.number;
+            pages = entry.pages;
+            low = child_low;
+            high = child_high;
+            if number < 0 {
+                let translated = memfile::reovim_mf_translate_delete(m, number);
+                if number != translated {
+                    number = translated;
+                    entry.number = number;
+                    dirty = true;
+                }
             }
-            let entry = entries(p).add(index as usize);
             if action == 0x11 {
-                (*entry).count -= 1;
+                entry.count -= 1;
                 dirty = true;
             } else if action == 0x12 {
-                (*entry).count += 1;
+                entry.count += 1;
                 dirty = true;
             }
             memfile::reovim_mf_put(m, block, dirty, false);
@@ -701,14 +932,11 @@ unsafe fn datablock_replace_in_place(
     // SAFETY: Caller guarantees `b`, `l`, `d`, `h` are live, `n` is within `(*l).low..=(*l).high`,
     // and `text` does not overlap `[d, d + (*d).end)`.
     unsafe {
+        let count = (*l).high - (*l).low + 1;
         let index = (n - (*l).low) as usize;
-        let start = (*indices(d).add(index) & MASK) as i32;
+        let idx_slice = core::slice::from_raw_parts_mut(indices(d), count as usize);
+        let (start, old_len) = datablock_line_span(idx_slice, (*d).end, index);
         let old = d.cast::<u8>().add(start as usize);
-        let old_len = if index == 0 {
-            (*d).end as i32 - start
-        } else {
-            (*indices(d).add(index - 1) & MASK) as i32 - start
-        };
         let extra = len_with_nul - old_len;
         if ((*d).free as i32) < extra {
             return None;
@@ -718,23 +946,15 @@ unsafe fn datablock_replace_in_place(
         {
             reovim_ml_deleted_len(b, old, (old_len - 1) as isize);
         }
-        let count = (*l).high - (*l).low + 1;
         if extra != 0 && (index as i32) < count - 1 {
             ptr::copy(
                 d.cast::<u8>().offset((*d).start as isize),
                 d.cast::<u8>().offset((*d).start as isize - extra as isize),
                 (start - (*d).start as i32) as usize,
             );
-            let offsets = core::slice::from_raw_parts_mut(
-                indices(d).add(index + 1),
-                count as usize - index - 1,
-            );
-            for value in offsets {
-                *value = value.wrapping_sub(extra as u32);
-            }
+            datablock_shift_indices_sub(&mut idx_slice[index + 1..], extra as u32);
         }
-        let slot = indices(d).add(index);
-        *slot = (*slot).wrapping_sub(extra as u32);
+        idx_slice[index] = idx_slice[index].wrapping_sub(extra as u32);
         (*d).free = (*d).free.wrapping_sub(extra as u32);
         (*d).start = (*d).start.wrapping_sub(extra as u32);
         let dst = old.offset(-(extra as isize));
@@ -856,9 +1076,7 @@ pub unsafe extern "C" fn reovim_ml_new_data(
         (*d).id = DATA;
         (*d).start = (pages as u32).wrapping_mul((*m).page_size);
         (*d).end = (*d).start;
-        (*d).free = (*d)
-            .start
-            .wrapping_sub(mem::offset_of!(DataBlock, indices) as u32);
+        (*d).free = datablock_initial_free((*d).start);
         (*d).count = 0;
         block
     }
@@ -872,8 +1090,7 @@ pub unsafe extern "C" fn reovim_ml_new_pointer(m: *mut MemFile) -> *mut Block {
         let p = (*block).data.cast::<PointerBlock>();
         (*p).id = POINTER;
         (*p).count = 0;
-        (*p).maximum = (((*m).page_size as usize - mem::offset_of!(PointerBlock, entries))
-            / mem::size_of::<Entry>()) as u16;
+        (*p).maximum = pointer_block_max_entries((*m).page_size);
         block
     }
 }
@@ -1010,19 +1227,17 @@ pub unsafe extern "C-unwind" fn reovim_ml_first_marked() -> i32 {
             if block.is_null() {
                 return 0;
             }
-            let d = (*block).data.cast();
-            let mut index = n - (*l).low;
-            while n <= (*l).high {
-                let value = indices(d).add(index as usize);
-                if *value & MARK != 0 {
-                    *value &= MASK;
-                    (*l).flags |= 4;
-                    set_lowest(n + 1);
-                    return n;
-                }
-                index += 1;
-                n += 1;
+            let d = (*block).data.cast::<DataBlock>();
+            let count = ((*l).high - (*l).low + 1) as usize;
+            let idx_slice = core::slice::from_raw_parts_mut(indices(d), count);
+            if let Some(found_idx) = datablock_pop_first_marked(idx_slice, (n - (*l).low) as usize)
+            {
+                let found_line = (*l).low + found_idx as i32;
+                (*l).flags |= 4;
+                set_lowest(found_line + 1);
+                return found_line;
             }
+            n = (*l).high + 1;
         }
         0
     }
@@ -1048,17 +1263,13 @@ pub unsafe extern "C-unwind" fn reovim_ml_clear_marked() {
             if block.is_null() {
                 return;
             }
-            let d = (*block).data.cast();
-            let mut index = n - (*l).low;
-            while n <= (*l).high {
-                let value = indices(d).add(index as usize);
-                if *value & MARK != 0 {
-                    *value &= MASK;
-                    (*l).flags |= 4;
-                }
-                index += 1;
-                n += 1;
+            let d = (*block).data.cast::<DataBlock>();
+            let count = ((*l).high - (*l).low + 1) as usize;
+            let idx_slice = core::slice::from_raw_parts_mut(indices(d), count);
+            if datablock_clear_marked(idx_slice, (n - (*l).low) as usize) {
+                (*l).flags |= 4;
             }
+            n = (*l).high + 1;
         }
         set_lowest(0);
     }
@@ -1084,44 +1295,32 @@ pub struct ZeroBlock {
 pub unsafe extern "C" fn reovim_ml_long_to_bytes(n: i64, s: *mut u8) {
     // SAFETY: Caller upholds memline buffer, block, and host pointer invariants.
     unsafe {
-        ptr::copy_nonoverlapping((n as u32).to_le_bytes().as_ptr(), s, 4);
+        ptr::copy_nonoverlapping(long_to_le4(n).as_ptr(), s, 4);
     }
 }
 /// # Safety
 /// Input has four readable bytes and may be unaligned.
 pub unsafe extern "C" fn reovim_ml_bytes_to_long(s: *const u8) -> i64 {
     // SAFETY: Caller upholds memline buffer, block, and host pointer invariants.
-    unsafe { i64::from(u32::from_le_bytes(ptr::read_unaligned(s.cast::<[u8; 4]>()))) }
+    unsafe { le4_to_long(ptr::read_unaligned(s.cast::<[u8; 4]>())) }
 }
 /// # Safety
 /// ZeroBlock is the exact Native swap-header layout with initialized discriminator bytes.
 pub unsafe extern "C" fn reovim_ml_check_id(z: *const ZeroBlock) -> bool {
     // SAFETY: Caller upholds memline buffer, block, and host pointer invariants.
-    unsafe { (*z).id == *b"b0" }
+    unsafe { zero_block_has_valid_id(&*z) }
 }
 /// # Safety
 /// Only initialized bounded byte arrays of the disk header are inspected.
 pub unsafe extern "C" fn reovim_ml_check_strings(z: *const ZeroBlock) -> bool {
     // SAFETY: Caller upholds memline buffer, block, and host pointer invariants.
-    unsafe {
-        (*z).version.contains(&0)
-            && (*z).user.contains(&0)
-            && (*z).hostname.contains(&0)
-            && (&(*z).filename)[..890].contains(&0)
-    }
+    unsafe { zero_block_has_valid_strings(&*z) }
 }
 /// # Safety
 /// Initialized magic fields use the Native ABI; signed short conversion preserves the format.
 pub unsafe extern "C" fn reovim_ml_magic_wrong(z: *const ZeroBlock) -> i32 {
     // SAFETY: Caller upholds memline buffer, block, and host pointer invariants.
-    unsafe {
-        i32::from(
-            (*z).magic_long != 0x30313233
-                || (*z).magic_int != 0x20212223
-                || (*z).magic_short != 0x1213
-                || (*z).magic_char != 0x55,
-        )
-    }
+    unsafe { zero_block_magic_wrong(&*z) }
 }
 /// # Safety
 /// Native current buffer is live and line numbers follow ml_get's contract.
@@ -1238,17 +1437,14 @@ pub unsafe fn reovim_ml_replace_same_len_in_place(n: i32, new_bytes: &[u8]) -> b
             return false;
         }
         let d = (*block).data.cast::<DataBlock>();
+        let count = ((*l).high - (*l).low + 1) as usize;
+        let idx_slice = core::slice::from_raw_parts(indices(d), count);
         let index = (n - (*l).low) as usize;
-        let start = (*indices(d).add(index) & MASK) as i32;
-        let old = d.cast::<u8>().add(start as usize);
-        let old_len = if index == 0 {
-            (*d).end as i32 - start
-        } else {
-            (*indices(d).add(index - 1) & MASK) as i32 - start
-        };
+        let (start, old_len) = datablock_line_span(idx_slice, (*d).end, index);
         if old_len != expected_len {
             return false;
         }
+        let old = d.cast::<u8>().add(start as usize);
         ptr::copy_nonoverlapping(new_bytes.as_ptr(), old, new_bytes.len());
         buf_ref.write(buf::FLUSH_COUNT, buf_ref.read(buf::FLUSH_COUNT) + 1);
         bump_edit_generation();
@@ -1830,14 +2026,10 @@ unsafe fn update_chunk(b: *mut c_void, line: i32, mut len: i32, kind: i32) {
             return;
         }
         if b != last_buffer() || line != last_line() + 1 || kind != 1 {
-            current_line = 1;
-            current_index = 0;
-            while current_index < (*l).chunk_count - 1
-                && line >= current_line + (*(*l).chunks.add(current_index as usize)).lines
-            {
-                current_line += (*(*l).chunks.add(current_index as usize)).lines;
-                current_index += 1;
-            }
+            let chunk_slice = core::slice::from_raw_parts((*l).chunks, (*l).chunk_count as usize);
+            let (idx, first_line) = find_chunk_for_line(chunk_slice, line);
+            current_index = idx as i32;
+            current_line = first_line;
         } else if current_index < (*l).chunk_count - 1
             && line >= current_line + (*(*l).chunks.add(current_index as usize)).lines
         {
@@ -1886,12 +2078,13 @@ unsafe fn update_chunk(b: *mut c_void, line: i32, mut len: i32, kind: i32) {
                         end_index = count - 1;
                         line_count += rest;
                     }
-                    let text_end = if index == 0 {
-                        (*d).end as i32
-                    } else {
-                        (*indices(d).add((index - 1) as usize) & MASK) as i32
-                    };
-                    size += text_end - (*indices(d).add(end_index as usize) & MASK) as i32;
+                    let idx_slice = core::slice::from_raw_parts(indices(d), count as usize);
+                    size += datablock_range_bytes(
+                        idx_slice,
+                        (*d).end,
+                        index as usize,
+                        end_index as usize,
+                    );
                 }
                 chunk = (*l).chunks.add(current_index as usize);
                 (*chunk).lines = line_count;
@@ -1932,29 +2125,13 @@ unsafe fn update_chunk(b: *mut c_void, line: i32, mut len: i32, kind: i32) {
         } else if kind == 2 {
             (*chunk).lines -= 1;
             clear_last_buffer();
-            if current_index < (*l).chunk_count - 1 && (*chunk).lines + (*chunk.add(1)).lines <= 400
-            {
-                current_index += 1;
-                chunk = (*l).chunks.add(current_index as usize);
-            } else if current_index == 0 && (*chunk).lines <= 0 {
-                (*l).chunk_count -= 1;
-                ptr::copy((*l).chunks.add(1), (*l).chunks, (*l).chunk_count as usize);
-                return;
-            } else if current_index == 0
-                || ((*chunk).lines > 10 && (*chunk).lines + (*chunk.sub(1)).lines > 400)
-            {
-                return;
-            }
-            (*chunk.sub(1)).lines += (*chunk).lines;
-            (*chunk.sub(1)).bytes += (*chunk).bytes;
-            (*l).chunk_count -= 1;
-            if current_index < (*l).chunk_count {
-                ptr::copy(
-                    (*l).chunks.add(current_index as usize + 1),
-                    (*l).chunks.add(current_index as usize),
-                    ((*l).chunk_count - current_index) as usize,
-                );
-            }
+            let chunks_slice =
+                core::slice::from_raw_parts_mut((*l).chunks, (*l).chunk_count as usize);
+            (*l).chunk_count = coalesce_chunk_after_delete(
+                chunks_slice,
+                (*l).chunk_count as usize,
+                current_index as usize,
+            ) as i32;
             return;
         }
         set_last_buffer(b);
@@ -2004,23 +2181,8 @@ pub unsafe extern "C-unwind" fn reovim_ml_find_offset(
         if n == 0 && offset <= 0 {
             return 1;
         }
-        let mut line = 1;
-        let mut index = 0;
-        let mut size = 0;
-        while index < (*l).chunk_count - 1 {
-            let chunk = (*l).chunks.add(index as usize);
-            if !((n != 0 && n >= line + (*chunk).lines)
-                || (offset != 0 && offset > size + (*chunk).bytes + dos * (*chunk).lines))
-            {
-                break;
-            }
-            line += (*chunk).lines;
-            size += (*chunk).bytes;
-            if offset != 0 && dos != 0 {
-                size += (*chunk).lines;
-            }
-            index += 1;
-        }
+        let chunk_slice = core::slice::from_raw_parts((*l).chunks, (*l).chunk_count as usize);
+        let (_, mut line, mut size) = find_chunk_for_offset(chunk_slice, n, offset, dos);
         while (n != 0 && line < n) || (offset != 0 && size < offset) {
             if line > (*l).count {
                 return -1;
@@ -2031,37 +2193,29 @@ pub unsafe extern "C-unwind" fn reovim_ml_find_offset(
             }
             let d = (*block).data.cast::<DataBlock>();
             let count = (*l).high - (*l).low + 1;
+            let idx_slice = core::slice::from_raw_parts(indices(d), count as usize);
             let start_index = line - (*l).low;
-            let mut i = start_index;
-            let text_end = if i == 0 {
-                (*d).end as i32
-            } else {
-                (*indices(d).add((i - 1) as usize) & MASK) as i32
-            };
-            if n != 0 {
-                if line + count - i >= n {
-                    i += n - line - 1;
+            let text_end = datablock_line_end(idx_slice, (*d).end, start_index as usize);
+            let i = if n != 0 {
+                if line + count - start_index >= n {
+                    start_index + n - line - 1
                 } else {
-                    i = count - 1;
+                    count - 1
                 }
             } else {
-                extra = 0;
-                loop {
-                    if offset < size + text_end - (*indices(d).add(i as usize) & MASK) as i32 + dos
-                    {
-                        break;
-                    }
-                    if dos != 0 {
-                        size += 1;
-                    }
-                    if i == count - 1 {
-                        extra = 1;
-                        break;
-                    }
-                    i += 1;
-                }
-            }
-            let len = text_end - (*indices(d).add(i as usize) & MASK) as i32;
+                let (end_idx, new_size, new_extra) = datablock_find_offset_in_block(
+                    idx_slice,
+                    (*d).end,
+                    start_index as usize,
+                    offset,
+                    size,
+                    dos,
+                );
+                size = new_size;
+                extra = new_extra;
+                end_idx as i32
+            };
+            let len = text_end - (idx_slice[i as usize] & MASK) as i32;
             size += len;
             if offset != 0 && size >= offset {
                 if size + dos == offset {
@@ -2070,7 +2224,7 @@ pub unsafe extern "C-unwind" fn reovim_ml_find_offset(
                     *off = offset - size + len;
                 } else {
                     *off = offset - size + len
-                        - (text_end - (*indices(d).add((i - 1) as usize) & MASK) as i32);
+                        - (text_end - (idx_slice[(i - 1) as usize] & MASK) as i32);
                 }
                 line += i - start_index + extra;
                 if line > (*l).count {
@@ -2890,5 +3044,113 @@ mod tests {
         assert!(!super::read_cache_hit(&cached_lines(10, 11, file), 11));
         assert!(!super::read_cache_hit(&cached_lines(10, 4, file), 5));
         assert!(!super::read_cache_hit(&cached_lines(10, 0, file), 0));
+    }
+
+    #[test]
+    fn zero_block_and_codec_helpers() {
+        let bytes = super::long_to_le4(0x1234_5678);
+        assert_eq!(bytes, [0x78, 0x56, 0x34, 0x12]);
+        assert_eq!(super::le4_to_long(bytes), 0x1234_5678);
+        assert_eq!(super::bounded_cstr_len(b"abc\0def"), 3);
+        assert_eq!(super::bounded_cstr_len(b"abcdef"), 6);
+
+        let z = super::ZeroBlock {
+            id: *b"b0",
+            version: [0; 10],
+            page_size: [0; 4],
+            mtime: [0; 4],
+            inode: [0; 4],
+            pid: [0; 4],
+            user: [0; 40],
+            hostname: [0; 40],
+            filename: [0; 900],
+            magic_long: 0x30313233,
+            magic_int: 0x20212223,
+            magic_short: 0x1213,
+            magic_char: 0x55,
+        };
+        assert!(super::zero_block_has_valid_id(&z));
+        assert!(super::zero_block_has_valid_strings(&z));
+        assert_eq!(super::zero_block_magic_wrong(&z), 0);
+    }
+
+    #[test]
+    fn datablock_and_pointer_helpers() {
+        // Block end=100, 3 lines: [90..100) (len 10), [75..90) (len 15), [70..75) (len 5)
+        let mut idx = [90u32, 75 | super::MARK, 70 | super::MARK];
+        assert_eq!(super::datablock_line_span(&idx, 100, 0), (90, 10));
+        assert_eq!(super::datablock_line_span(&idx, 100, 1), (75, 15));
+        assert_eq!(super::datablock_range_bytes(&idx, 100, 0, 2), 30);
+        assert_eq!(super::datablock_pop_first_marked(&mut idx, 0), Some(1));
+        assert_eq!(idx[1] & super::MARK, 0);
+        assert!(super::datablock_clear_marked(&mut idx, 0));
+        assert!(!super::datablock_clear_marked(&mut idx, 0));
+
+        let entries = [
+            super::Entry {
+                number: 1,
+                count: 10,
+                old_line: 0,
+                pages: 1,
+            },
+            super::Entry {
+                number: 2,
+                count: 15,
+                old_line: 0,
+                pages: 1,
+            },
+        ];
+        assert_eq!(super::find_pointer_entry(&entries, 1, 10), Some((0, 1, 10)));
+        assert_eq!(
+            super::find_pointer_entry(&entries, 1, 11),
+            Some((1, 11, 25))
+        );
+        assert_eq!(super::find_pointer_entry(&entries, 1, 26), None);
+
+        let stack = [
+            super::Stack {
+                number: 1,
+                low: 1,
+                high: 100,
+                index: 0,
+            },
+            super::Stack {
+                number: 2,
+                low: 1,
+                high: 20,
+                index: 1,
+            },
+        ];
+        assert_eq!(super::find_stack_level(&stack, 15), Some(1));
+        assert_eq!(super::find_stack_level(&stack, 50), Some(0));
+        assert_eq!(super::find_stack_level(&stack, 101), None);
+    }
+
+    #[test]
+    fn chunk_table_helpers() {
+        let mut chunks = [
+            super::Chunk {
+                lines: 100,
+                bytes: 1000,
+            },
+            super::Chunk {
+                lines: 200,
+                bytes: 2500,
+            },
+            super::Chunk {
+                lines: 50,
+                bytes: 500,
+            },
+        ];
+        assert_eq!(super::find_chunk_for_line(&chunks, 1), (0, 1));
+        assert_eq!(super::find_chunk_for_line(&chunks, 101), (1, 101));
+        assert_eq!(
+            super::find_chunk_for_offset(&chunks, 101, 0, 0),
+            (1, 101, 1000)
+        );
+        let new_count = super::coalesce_chunk_after_delete(&mut chunks, 3, 1);
+        assert_eq!(new_count, 2);
+        assert_eq!(chunks[1].lines, 250);
+        assert_eq!(chunks[1].bytes, 3000);
     }
 }
