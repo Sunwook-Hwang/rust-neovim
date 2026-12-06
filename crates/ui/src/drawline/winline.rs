@@ -543,7 +543,7 @@ pub(super) unsafe fn reovim_winline_finish_row(
         (*state).virtual_index = -1;
         (*state).virtual_flags = 0;
         (*line).filler_todo == 0
-            && (*field::<i32>(w, crate::screen::WINDOW_BOTTOM_FILL) != 0 || !draw_text)
+            && (*field::<bool>(w, crate::screen::WINDOW_BOTTOM_FILL) || !draw_text)
     }
 }
 
