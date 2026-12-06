@@ -135,19 +135,7 @@ pub(super) unsafe extern "C" fn reovim_mark_ui_error(n: i32, arg: *const u8) {
     }
 }
 
-pub(super) unsafe extern "C" fn reovim_mark_qf(
-    b: *mut c_void,
-    w: *mut c_void,
-    l1: i32,
-    l2: i32,
-    amount: i32,
-    after: i32,
-) -> bool {
-    // SAFETY: Caller obeys Neovim `qf_mark_adjust` C ABI.
-    unsafe {
-        crate::upcalls_features::reovim_upcall_feat_qf_mark_adjust(b, w, l1, l2, amount, after)
-    }
-}
+pub(super) use crate::upcalls_features::reovim_upcall_feat_qf_mark_adjust as reovim_mark_qf;
 
 pub(crate) unsafe extern "C" fn reovim_mark_directory(buf: *mut u8, len: usize) -> bool {
     unsafe { crate::filesystem::operations::reovim_os_dirname(buf, len) != 0 }

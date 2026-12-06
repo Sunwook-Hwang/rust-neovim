@@ -39,14 +39,8 @@ pub(crate) mod edit_hf {
     pub(crate) fn keycodes() -> [i32; 3] {
         [128, 254, 88]
     }
-    #[inline(always)]
-    pub(crate) unsafe fn show_command(character: i32) -> bool {
-        unsafe { crate::value::normal_mode::showcmd::reovim_add_to_showcmd(character) }
-    }
-    #[inline(always)]
-    pub(crate) unsafe fn insert_bytes(text: *mut u8, length: usize) {
-        unsafe { crate::storage::change::reovim_change_insert_bytes(text, length) }
-    }
+    pub(crate) use crate::storage::change::reovim_change_insert_bytes as insert_bytes;
+    pub(crate) use crate::value::normal_mode::showcmd::reovim_add_to_showcmd as show_command;
     #[inline(always)]
     pub(crate) unsafe fn decrement() -> i32 {
         unsafe { crate::storage::memline::reovim_ml_decrement(cursor()) }

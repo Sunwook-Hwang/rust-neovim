@@ -53,10 +53,7 @@ pub(crate) mod ui_hf {
         retired::ui_ext.get().cast()
     }
 
-    #[inline]
-    pub(crate) unsafe fn mode_idx() -> i32 {
-        unsafe { crate::cursor::shape::reovim_cursor_get_mode_idx() }
-    }
+    pub(crate) use crate::cursor::shape::reovim_cursor_get_mode_idx as mode_idx;
     #[inline]
     pub(crate) unsafe fn mode_styles(a0: *mut Arena) -> ApiArray {
         unsafe { crate::cursor::shape::reovim_mode_style_array(a0.cast()) }

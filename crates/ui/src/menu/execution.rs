@@ -264,11 +264,5 @@ pub(crate) unsafe fn reovim_ex_emenu(eap: *const c_void, saved: *mut c_void) {
     }
 }
 
-#[inline]
-unsafe fn cursor_character() -> i32 {
-    unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_gchar_cursor() }
-}
-#[inline]
-unsafe fn check_cursor(a0: *mut c_void) {
-    unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(a0) }
-}
+use crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor as check_cursor;
+use crate::upcalls_l5_cursor::reovim_upcall_l5c_gchar_cursor as cursor_character;

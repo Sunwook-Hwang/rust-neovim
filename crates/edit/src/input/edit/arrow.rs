@@ -5,14 +5,8 @@ use crate::input::buffer as input_buffer;
 /// address token because exports and other hosts still pass `&ArrowHost` pointers.
 /// `offsetof(buf_T,b_ml.ml_line_count)`.
 pub(crate) const LINE_COUNT_OFFSET: usize = 8;
-#[inline]
-pub(crate) unsafe fn open_fold() {
-    unsafe { crate::fold::reovim_fold_open_cursor() }
-}
-#[inline]
-pub(crate) unsafe fn redraw_line(window: *mut c_void, line: i32) {
-    unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_winline(window, line) }
-}
+pub(crate) use crate::fold::reovim_fold_open_cursor as open_fold;
+pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_winline as redraw_line;
 
 pub(crate) unsafe fn current_line() -> *mut u8 {
     unsafe { crate::storage::memline::reovim_ml_get((*cursor()).line) }

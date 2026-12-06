@@ -38,10 +38,7 @@ fn breakat_ptr() -> *const bool {
         .cast_const()
         .cast()
 }
-#[inline]
-unsafe fn width_options() -> crate::unicode::WidthOptions {
-    unsafe { crate::value::mbyte::retired::reovim_width_options() }
-}
+use crate::value::mbyte::retired::reovim_width_options as width_options;
 const W_P_LCS_TAB1: usize = 220;
 const W_P_LCS_EOL: usize = 200;
 const B_P_VTS_ARRAY: usize = 10784;

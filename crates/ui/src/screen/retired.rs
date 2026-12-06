@@ -219,10 +219,7 @@ pub unsafe extern "C" fn check_screensize() {
     unsafe { super::reovim_check_screensize(min_rows, super::MIN_COLUMNS) }
 }
 
-/// `min_rows_for_all_tabpages()` without the C trampoline.
-unsafe extern "C" fn min_rows() -> i32 {
-    unsafe { crate::value::window::reovim_min_rows_for_all_tabpages() }
-}
+use crate::value::window::reovim_min_rows_for_all_tabpages as min_rows;
 
 /// `bool redrawing(void)`: `reovim_redrawing(&p_lz, &do_redraw, &reovim_screen_host)`.
 ///

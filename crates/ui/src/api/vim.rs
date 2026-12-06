@@ -1453,9 +1453,7 @@ pub unsafe fn for_each_runtime_path(
         helpers::reovim_api_try_leave(&saved, err);
     }
 }
-unsafe fn runtime_inspect(arena: *mut Arena) -> Array {
-    unsafe { crate::runtime::named::reovim_runtime_inspect(arena) }
-}
+use crate::runtime::named::reovim_runtime_inspect as runtime_inspect;
 unsafe fn lib_dir() -> String {
     unsafe { cstring(crate::runtime::reovim_get_lib_dir()) }
 }

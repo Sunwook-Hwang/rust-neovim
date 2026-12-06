@@ -507,14 +507,4 @@ pub unsafe extern "C" fn reovim_ins_bs(
     }
 }
 
-#[inline]
-pub(crate) unsafe fn nowrap(
-    a0: *mut core::ffi::c_void,
-    a1: *const u8,
-    a2: bool,
-    a3: i32,
-    a4: i32,
-) -> i32 {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { crate::cursor::plines::reovim_charsize_nowrap(a0, a1, a2, a3, a4) }
-}
+pub(crate) use crate::cursor::plines::reovim_charsize_nowrap as nowrap;

@@ -98,10 +98,7 @@ pub(super) unsafe extern "C" fn reovim_insert_line_width(s: *mut u8) -> i32 {
     unsafe { crate::cursor::plines::retired::entry_linetabsize_col(0, s) }
 }
 
-/// `check_timestamps(focus)`, through the message host's pointer to the same C function.
-pub(super) unsafe extern "C" fn reovim_insert_timestamps(focus: i32) -> i32 {
-    unsafe { crate::fileio::retired::c_check_timestamps(focus) }
-}
+pub(super) use crate::fileio::retired::c_check_timestamps as reovim_insert_timestamps;
 
 #[repr(transparent)]
 pub struct NativeCallback(*const ());

@@ -60,14 +60,8 @@ unsafe extern "C-unwind" fn command_key_line(
     }
 }
 
-#[inline]
-pub(crate) unsafe fn smart_indent(character: i32) {
-    unsafe { crate::value::indent::reovim_ins_try_si(character) }
-}
-#[inline]
-pub(crate) unsafe fn flush() {
-    unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_flush() }
-}
+pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_flush as flush;
+pub(crate) use crate::value::indent::reovim_ins_try_si as smart_indent;
 
 const K_INS: i64 = -100000;
 const K_KINS: i64 = -100001;

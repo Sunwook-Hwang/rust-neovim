@@ -37,14 +37,8 @@ const MOTION_CHAR: i32 = 0;
 const MOTION_LINE: i32 = 1;
 const MOTION_BLOCK: i32 = 2;
 
-#[inline]
-unsafe fn redirecting() -> i32 {
-    unsafe { crate::message::reovim_redirecting() }
-}
-#[inline]
-unsafe fn msg(s: *const u8, hl_id: i32) -> bool {
-    unsafe { crate::message::reovim_msg(s, hl_id) }
-}
+use crate::message::reovim_msg as msg;
+use crate::message::reovim_redirecting as redirecting;
 
 unsafe fn clipboard_available() -> bool {
     unsafe { eval_has_provider(c"clipboard".as_ptr(), false) }

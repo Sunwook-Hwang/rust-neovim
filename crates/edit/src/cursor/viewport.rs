@@ -46,9 +46,7 @@ unsafe fn flags(w: *mut c_void) -> *mut i32 {
             .field(reovim_state::typed_refs::win::VALID)
     }
 }
-unsafe fn redraw(w: *mut c_void, kind: i32) {
-    unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(w, kind) }
-}
+use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later as redraw;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct ColOffsetInputs {
     has_number_or_status: bool,
@@ -354,9 +352,7 @@ unsafe fn validate_height(w: *mut c_void) {
         *flags(w) |= 8;
     }
 }
-unsafe fn anchored(w: *mut c_void) {
-    unsafe { crate::value::window::reovim_win_check_anchored_floats(w) }
-}
+use crate::value::window::reovim_win_check_anchored_floats as anchored;
 unsafe fn adjust_plines(w: *mut c_void) -> i32 {
     unsafe {
         let skip = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)

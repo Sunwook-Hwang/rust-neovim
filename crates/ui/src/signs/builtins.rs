@@ -27,9 +27,7 @@ unsafe fn find(dict: *const Dict, key: &CStr) -> *mut Value {
         }
     }
 }
-unsafe fn buffer(tv: *mut Value) -> *mut c_void {
-    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_e_get_buf_arg(tv) }
-}
+use crate::upcalls_l4_eval::reovim_upcall_l4e_e_get_buf_arg as buffer;
 unsafe fn optional_dict(args: *const Value, index: usize) -> bool {
     unsafe {
         (*args.add(index)).kind == UNKNOWN

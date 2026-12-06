@@ -147,9 +147,7 @@ unsafe fn popup(button: i32, area: i32, mut pos: Position) -> i32 {
         flags
     }
 }
-unsafe fn character(p: *const Position) -> i32 {
-    unsafe { crate::storage::memline::reovim_ml_position_char(p) }
-}
+use crate::storage::memline::reovim_ml_position_char as character;
 unsafe fn word_character(c: i32) -> bool {
     unsafe {
         crate::unicode::reovim_isword(

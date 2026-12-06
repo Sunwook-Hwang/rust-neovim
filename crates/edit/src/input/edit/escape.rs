@@ -17,18 +17,12 @@ pub(crate) unsafe fn mouse() {
         crate::upcalls_l6_ui::reovim_upcall_l6u_check_mouse()
     }
 }
-#[inline]
-pub(crate) unsafe fn skip_mode() -> bool {
-    unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_skip_showmode() }
-}
+pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_skip_showmode as skip_mode;
 #[inline]
 pub(crate) unsafe fn external_messages() -> bool {
     unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_has(4) }
 }
-#[inline]
-pub(crate) unsafe fn unshow(force: bool) {
-    unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_unshowmode(force) }
-}
+pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_unshowmode as unshow;
 
 /// # Safety
 /// Native globals and insert services follow the exit/redo and callback reentry contracts.

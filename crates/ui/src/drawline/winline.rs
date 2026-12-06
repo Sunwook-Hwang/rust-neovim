@@ -61,27 +61,9 @@ pub(super) unsafe fn spell_attributes() -> *const i32 {
     globals::highlight_attr.get().cast_const().cast()
 }
 
-#[inline]
-unsafe fn columns(a0: *mut c_void, a1: *mut Position, a2: *mut i32, a3: *mut i32, a4: *mut i32) {
-    // SAFETY: Caller passes a valid window pointer, position, and writable/null column outputs.
-    unsafe { crate::cursor::plines::reovim_getvcol(a0, a1, a2, a3, a4) }
-}
-#[inline]
-unsafe fn virtual_columns(
-    a0: *mut c_void,
-    a1: *mut Position,
-    a2: *mut i32,
-    a3: *mut i32,
-    a4: *mut i32,
-) {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { crate::cursor::plines::reovim_getvvcol(a0, a1, a2, a3, a4) }
-}
-#[inline]
-unsafe fn cursor_block(a0: bool) -> bool {
-    // SAFETY: Native cursor shape state is initialized.
-    unsafe { crate::cursor::shape::reovim_cursor_is_block_during_visual(a0) }
-}
+use crate::cursor::plines::reovim_getvcol as columns;
+use crate::cursor::plines::reovim_getvvcol as virtual_columns;
+use crate::cursor::shape::reovim_cursor_is_block_during_visual as cursor_block;
 
 #[inline]
 fn order_positions(a: Position, b: Position) -> (Position, Position) {

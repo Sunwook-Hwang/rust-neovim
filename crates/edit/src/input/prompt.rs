@@ -28,22 +28,13 @@ pub(crate) unsafe fn set_mouse() {
     }
 }
 
-#[inline]
-pub(crate) unsafe fn flush() {
-    unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_flush() }
-}
+pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_flush as flush;
 #[inline]
 pub(crate) unsafe fn external_messages() -> bool {
     unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_has(4) }
 }
-#[inline]
-pub(crate) unsafe fn put_character(character: i32) {
-    unsafe { crate::message::reovim_msg_putchar(character) }
-}
-#[inline]
-pub(crate) unsafe fn keep(text: *const u8, highlight: i32) {
-    unsafe { crate::message::reovim_set_keep_msg(text, highlight) }
-}
+pub(crate) use crate::message::reovim_msg_putchar as put_character;
+pub(crate) use crate::message::reovim_set_keep_msg as keep;
 
 /// `HLF_R` (`hlf_T`).
 const HLF_R: i32 = 18;

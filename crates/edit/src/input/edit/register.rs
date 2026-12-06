@@ -4,10 +4,7 @@ use crate::input::{buffer, register};
 use core::ptr;
 /// `kOptBoFlagRegister`.
 pub(crate) const BEEP_FLAGS: u32 = 32768;
-#[inline]
-pub(crate) unsafe fn end_visual() {
-    unsafe { crate::value::normal_mode::reovim_end_visual_mode() }
-}
+pub(crate) use crate::value::normal_mode::reovim_end_visual_mode as end_visual;
 /// # Safety
 /// Insert/register state and callbacks obey Native ownership, undo and reentry ordering.
 pub unsafe extern "C" fn reovim_ins_reg(_host: *const core::ffi::c_void) {

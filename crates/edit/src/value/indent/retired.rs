@@ -306,14 +306,7 @@ pub(crate) unsafe fn set_got_int_if_not_try() {
 }
 
 // reovim_indent_option_host callbacks
-pub(crate) unsafe extern "C" fn native_option_tabstop_at(
-    col: i32,
-    ts: i64,
-    vts: *const i32,
-    left: bool,
-) -> i32 {
-    unsafe { crate::regex::reovim_tabstop_at(col, ts, vts, left) }
-}
+pub(crate) use crate::regex::reovim_tabstop_at as native_option_tabstop_at;
 pub(crate) unsafe extern "C" fn native_option_size(p: *const u8, ts: i64, vts: *mut i32) -> i32 {
     unsafe { super::indent_size_ts(p, ts, vts) }
 }
