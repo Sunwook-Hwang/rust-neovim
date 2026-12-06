@@ -4,6 +4,7 @@
 use core::ffi::{CStr, c_char, c_int, c_long, c_uint, c_ulong, c_void};
 use core::mem::MaybeUninit;
 use core::ptr;
+use std::os::unix::ffi::OsStrExt;
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
@@ -21,14 +22,7 @@ const UV_VERSION_HEX: u32 = 0x01_34_01; // 1.52.1, pinned by Neovim 0.12.6 (cmak
 const UV_VERSION_STR: &CStr = c"1.52.1";
 
 fn raw_errno() -> i32 {
-    // SAFETY: Platform errno pointer is always valid for the current thread.
-    unsafe {
-        #[cfg(target_os = "macos")]
-        let e = *libc_ext::__error();
-        #[cfg(target_os = "linux")]
-        let e = *libc_ext::__errno_location();
-        e
-    }
+    std::io::Error::last_os_error().raw_os_error().unwrap_or(0)
 }
 
 fn last_errno() -> i32 {
@@ -59,20 +53,22 @@ unsafe fn copy_str_enobufs(src: &[u8], buf: *mut u8, size: *mut usize) -> i32 {
         return -EINVAL;
     }
     // SAFETY: Caller guarantees `size` is valid and `buf` is writable for `*size` bytes.
-    unsafe {
-        let cap = *size;
+    let (size_ref, out) = unsafe {
+        let size_ref = &mut *size;
+        let cap = *size_ref;
         if cap == 0 {
             return -EINVAL;
         }
-        if src.len() + 1 > cap {
-            *size = src.len() + 1;
-            return -ENOBUFS;
-        }
-        ptr::copy_nonoverlapping(src.as_ptr(), buf, src.len());
-        *buf.add(src.len()) = 0;
-        *size = src.len();
-        0
+        (size_ref, core::slice::from_raw_parts_mut(buf, cap))
+    };
+    if src.len() + 1 > out.len() {
+        *size_ref = src.len() + 1;
+        return -ENOBUFS;
     }
+    out[..src.len()].copy_from_slice(src);
+    out[src.len()] = 0;
+    *size_ref = src.len();
+    0
 }
 
 #[repr(C)]
@@ -217,41 +213,9 @@ use crate::ffi::libc_ext::{
     task_info, task_self_trap,
 };
 use crate::ffi::libc_ext::{
-    chdir, getcwd, getenv, gethostname, getloadavg, getpid, getppid, getpriority, if_indextoname,
-    realpath, setenv, setpriority, sysconf, unsetenv,
+    chdir, getcwd, getenv, gethostname, getloadavg, getppid, getpriority, if_indextoname, realpath,
+    setenv, setpriority, sysconf, unsetenv,
 };
-
-unsafe fn clock_gettime(clk_id: c_int, tp: *mut Timespec) -> c_int {
-    // SAFETY: Caller supplies a valid writable `Timespec` pointer.
-    unsafe { libc_ext::clock_gettime(clk_id, tp.cast()) }
-}
-unsafe fn gettimeofday(tv: *mut Timeval, tz: *mut c_void) -> c_int {
-    // SAFETY: Caller supplies a valid writable `Timeval` pointer.
-    unsafe { libc_ext::gettimeofday(tv.cast(), tz) }
-}
-unsafe fn getrusage(who: c_int, usage: *mut SysRusage) -> c_int {
-    // SAFETY: Caller supplies a valid writable `SysRusage` pointer.
-    unsafe { libc_ext::getrusage(who, usage.cast()) }
-}
-unsafe fn uname(buf: *mut Utsname) -> c_int {
-    // SAFETY: Caller supplies a valid writable `Utsname` pointer.
-    unsafe { libc_ext::uname(buf.cast()) }
-}
-unsafe fn getpwuid_r(
-    uid: u32,
-    pwd: *mut Passwd,
-    buf: *mut c_char,
-    buflen: usize,
-    result: *mut *mut Passwd,
-) -> c_int {
-    // SAFETY: Caller supplies valid writable `Passwd`, buffer, and out-pointer.
-    unsafe { libc_ext::getpwuid_r(uid, pwd.cast(), buf, buflen, result.cast()) }
-}
-#[cfg(target_os = "linux")]
-unsafe fn readlink(path: *const c_char, buf: *mut c_char, bufsiz: usize) -> isize {
-    // SAFETY: Caller supplies valid NUL-terminated `path` and writable `buf`.
-    unsafe { libc_ext::readlink(path.cast(), buf.cast(), bufsiz) }
-}
 
 // --- Version ---
 
@@ -281,7 +245,7 @@ pub fn uv_hrtime() -> u64 {
         };
         // SAFETY: `ts` is writable.
         unsafe {
-            let _ = clock_gettime(CLOCK_MONOTONIC, &mut ts);
+            let _ = libc_ext::clock_gettime(CLOCK_MONOTONIC, (&raw mut ts).cast());
         }
         (ts.tv_sec as u64)
             .saturating_mul(1_000_000_000)
@@ -319,7 +283,7 @@ pub unsafe fn uv_clock_gettime(clock_id: i32, ts: *mut c_void) -> i32 {
     };
     // SAFETY: `raw` and `ts` are valid writable pointers.
     unsafe {
-        if clock_gettime(sys_clk, &mut raw) != 0 {
+        if libc_ext::clock_gettime(sys_clk, (&raw mut raw).cast()) != 0 {
             return last_errno();
         }
         ts.cast::<UvTimespec64>().write(UvTimespec64 {
@@ -342,7 +306,7 @@ pub unsafe fn uv_gettimeofday(tv: *mut c_void) -> i32 {
     };
     // SAFETY: `raw` and `tv` are valid writable pointers.
     unsafe {
-        if gettimeofday(&mut raw, ptr::null_mut()) != 0 {
+        if libc_ext::gettimeofday((&raw mut raw).cast(), ptr::null_mut()) != 0 {
             return last_errno();
         }
         #[allow(clippy::unnecessary_cast)]
@@ -595,7 +559,7 @@ pub unsafe fn uv_uptime(uptime: *mut f64) -> i32 {
             {
                 return last_errno();
             }
-            if gettimeofday(&mut now, ptr::null_mut()) != 0 {
+            if libc_ext::gettimeofday((&raw mut now).cast(), ptr::null_mut()) != 0 {
                 return last_errno();
             }
             let diff = (now.tv_sec - boottime.tv_sec) as f64
@@ -728,7 +692,11 @@ pub unsafe fn uv_exepath(buf: *mut u8, size: *mut usize) -> i32 {
             const PATH_CAPACITY: usize = 4096;
             let mut scratch = MaybeUninit::<[u8; PATH_CAPACITY]>::uninit();
             let path = scratch.as_mut_ptr().cast::<u8>();
-            let n = readlink(c"/proc/self/exe".as_ptr(), path.cast(), PATH_CAPACITY - 1);
+            let n = libc_ext::readlink(
+                c"/proc/self/exe".as_ptr().cast(),
+                path.cast(),
+                PATH_CAPACITY - 1,
+            );
             if n < 0 {
                 return last_errno();
             }
@@ -764,37 +732,59 @@ pub unsafe fn uv_exepath(buf: *mut u8, size: *mut usize) -> i32 {
     }
 }
 
-/// Query `getpwuid_r` with dynamic buffer doubling on `ERANGE` (matching libuv's `uv__getpwuid_r`).
-unsafe fn lookup_passwd_r(
+struct PasswdRecord {
+    username: Vec<u8>,
     uid: u32,
-    pwd: &mut MaybeUninit<Passwd>,
-    storage: &mut Vec<u8>,
-) -> Result<*mut Passwd, i32> {
+    gid: u32,
+    shell: Option<Vec<u8>>,
+    homedir: Option<Vec<u8>>,
+}
+
+/// Query `getpwuid_r` for the current user with dynamic buffer doubling on `ERANGE`
+/// (matching libuv's `uv__getpwuid_r`).
+fn lookup_current_passwd() -> Result<PasswdRecord, i32> {
+    let mut pwd = MaybeUninit::<Passwd>::zeroed();
+    let mut storage = Vec::new();
     let mut cap = 4096usize;
     loop {
         storage.resize(cap, 0);
         let mut res: *mut c_void = ptr::null_mut();
-        // SAFETY: `pwd`, `storage`, and `res` are valid writable pointers.
-        let rc = unsafe {
-            libc_ext::getpwuid_r(
+        // SAFETY: `pwd`, `storage`, and `res` are valid writable pointers; if `res` is non-null
+        // on success, its `pw_*` C-string fields point into `storage` for the duration of this call.
+        unsafe {
+            let uid = libc_ext::getuid();
+            let rc = libc_ext::getpwuid_r(
                 uid,
                 pwd.as_mut_ptr().cast(),
                 storage.as_mut_ptr().cast(),
                 storage.len(),
                 &mut res,
-            )
-        };
-        if rc == ERANGE && cap < 1024 * 1024 {
-            cap *= 2;
-            continue;
+            );
+            if rc == ERANGE && cap < 1024 * 1024 {
+                cap *= 2;
+                continue;
+            }
+            if rc != 0 {
+                return Err(-rc);
+            }
+            if res.is_null() {
+                return Err(-ENOENT);
+            }
+            let p = &*res.cast::<Passwd>();
+            if p.pw_name.is_null() {
+                return Err(-ENOENT);
+            }
+            let copy_opt = |src: *const c_char| -> Option<Vec<u8>> {
+                (!src.is_null()).then(|| CStr::from_ptr(src).to_bytes().to_vec())
+            };
+            return Ok(PasswdRecord {
+                username: CStr::from_ptr(p.pw_name).to_bytes().to_vec(),
+                uid: p.pw_uid,
+                gid: p.pw_gid,
+                shell: copy_opt(p.pw_shell),
+                homedir: copy_opt(p.pw_dir),
+            });
         }
-        if rc != 0 {
-            return Err(-rc);
-        }
-        if res.is_null() {
-            return Err(-ENOENT);
-        }
-        return Ok(res.cast::<Passwd>());
     }
 }
 
@@ -804,27 +794,20 @@ pub unsafe extern "C" fn uv_os_homedir(buf: *mut u8, size: *mut usize) -> i32 {
     if buf.is_null() || size.is_null() {
         return -EINVAL;
     }
-    // SAFETY: `getenv` and `copy_str_enobufs` follow POSIX/libuv contracts.
-    unsafe {
-        let env = getenv(c"HOME".as_ptr());
-        if !env.is_null() {
-            let bytes = CStr::from_ptr(env).to_bytes();
-            if !bytes.is_empty() {
-                return copy_str_enobufs(bytes, buf, size);
-            }
-        }
-        let mut pwd = MaybeUninit::<Passwd>::zeroed();
-        let mut storage = Vec::new();
-        let res = match lookup_passwd_r(libc_ext::getuid(), &mut pwd, &mut storage) {
-            Ok(p) => p,
+    let home = std::env::var_os("HOME").filter(|v| !v.is_empty());
+    let dir_bytes: Vec<u8> = if let Some(h) = home {
+        h.as_bytes().to_vec()
+    } else {
+        match lookup_current_passwd() {
+            Ok(rec) => match rec.homedir {
+                Some(dir) => dir,
+                None => return -ENOENT,
+            },
             Err(e) => return e,
-        };
-        if (*res).pw_dir.is_null() {
-            return -ENOENT;
         }
-        let dir = CStr::from_ptr((*res).pw_dir).to_bytes();
-        copy_str_enobufs(dir, buf, size)
-    }
+    };
+    // SAFETY: Caller guarantees `buf` and `size` satisfy `copy_str_enobufs`.
+    unsafe { copy_str_enobufs(&dir_bytes, buf, size) }
 }
 
 /// # Safety
@@ -833,24 +816,16 @@ pub unsafe extern "C" fn uv_os_tmpdir(buf: *mut u8, size: *mut usize) -> i32 {
     if buf.is_null() || size.is_null() {
         return -EINVAL;
     }
-    // SAFETY: `getenv` returns static/env string or NULL.
-    unsafe {
-        let mut chosen: &[u8] = b"/tmp";
-        for key in [c"TMPDIR", c"TMP", c"TEMP", c"TEMPDIR"] {
-            let p = getenv(key.as_ptr());
-            if !p.is_null() {
-                let b = CStr::from_ptr(p).to_bytes();
-                if !b.is_empty() {
-                    chosen = b;
-                    break;
-                }
-            }
-        }
-        while chosen.len() > 1 && chosen.ends_with(b"/") {
-            chosen = &chosen[..chosen.len() - 1];
-        }
-        copy_str_enobufs(chosen, buf, size)
+    let env_val = ["TMPDIR", "TMP", "TEMP", "TEMPDIR"]
+        .into_iter()
+        .find_map(std::env::var_os)
+        .filter(|v| !v.is_empty());
+    let mut chosen: &[u8] = env_val.as_ref().map_or(b"/tmp", |v| v.as_bytes());
+    while chosen.len() > 1 && chosen.ends_with(b"/") {
+        chosen = &chosen[..chosen.len() - 1];
     }
+    // SAFETY: Caller guarantees `buf` and `size` satisfy `copy_str_enobufs`.
+    unsafe { copy_str_enobufs(chosen, buf, size) }
 }
 
 /// # Safety
@@ -872,8 +847,7 @@ pub unsafe fn uv_os_gethostname(buf: *mut u8, size: *mut usize) -> i32 {
 }
 
 pub fn uv_os_getpid() -> i32 {
-    // SAFETY: Stateless POSIX syscall.
-    unsafe { getpid() }
+    std::process::id() as i32
 }
 
 pub fn uv_os_getppid() -> i32 {
@@ -938,25 +912,13 @@ pub unsafe fn uv_os_environ(envitems: *mut *mut c_void, count: *mut i32) -> i32 
     if envitems.is_null() || count.is_null() {
         return -EINVAL;
     }
-    // SAFETY: Reads process `environ` table and allocates copies via `libc_ext::malloc`.
+    let pairs: Vec<(Vec<u8>, Vec<u8>)> = std::env::vars_os()
+        .map(|(k, v)| (k.as_bytes().to_vec(), v.as_bytes().to_vec()))
+        .collect();
+    let n = pairs.len();
+    // SAFETY: Allocates C-heap `UvEnvItem` array and NUL-terminated string copies freed via
+    // `uv_os_free_environ`, and writes the validated non-null `envitems`/`count` out-pointers.
     unsafe {
-        #[cfg(target_os = "macos")]
-        let envp = *libc_ext::_NSGetEnviron() as *const *const c_char;
-        #[cfg(target_os = "linux")]
-        let envp = libc_ext::environ as *const *const c_char;
-
-        let mut pairs: Vec<(&[u8], &[u8])> = Vec::new();
-        if !envp.is_null() {
-            let mut cur = envp;
-            while !(*cur).is_null() {
-                let entry = CStr::from_ptr(*cur).to_bytes();
-                if let Some(eq) = entry.iter().position(|&b| b == b'=') {
-                    pairs.push((&entry[..eq], &entry[eq + 1..]));
-                }
-                cur = cur.add(1);
-            }
-        }
-        let n = pairs.len();
         if n == 0 {
             *envitems = ptr::null_mut();
             *count = 0;
@@ -1057,7 +1019,7 @@ unsafe fn fill_rusage(who: c_int, out: *mut c_void) -> i32 {
     let mut sys = MaybeUninit::<SysRusage>::zeroed();
     // SAFETY: `sys` and `out` are valid, properly aligned writable pointers.
     unsafe {
-        if getrusage(who, sys.as_mut_ptr()) != 0 {
+        if libc_ext::getrusage(who, sys.as_mut_ptr().cast()) != 0 {
             return last_errno();
         }
         let s = sys.assume_init();
@@ -1199,10 +1161,9 @@ pub unsafe fn uv_get_process_title(buf: *mut c_char, size: usize) -> i32 {
         return -ENOBUFS;
     }
     // SAFETY: `buf` is writable for `size >= bytes.len() + 1`.
-    unsafe {
-        ptr::copy_nonoverlapping(bytes.as_ptr(), buf.cast::<u8>(), bytes.len());
-        *buf.add(bytes.len()) = 0;
-    }
+    let dst = unsafe { core::slice::from_raw_parts_mut(buf.cast::<u8>(), size) };
+    dst[..bytes.len()].copy_from_slice(bytes);
+    dst[bytes.len()] = 0;
     0
 }
 
@@ -1231,23 +1192,24 @@ pub unsafe fn uv_os_uname(name: *mut c_void) -> i32 {
     }
     let mut uts = MaybeUninit::<Utsname>::zeroed();
     // SAFETY: `uts` and `name` are valid writable buffers.
-    unsafe {
-        if uname(uts.as_mut_ptr()) != 0 {
+    let (u, out) = unsafe {
+        if libc_ext::uname(uts.as_mut_ptr().cast()) != 0 {
             return last_errno();
         }
-        let u = uts.assume_init();
-        let out = &mut *name.cast::<[[u8; 256]; 4]>();
-        for (dst, src_ptr) in out.iter_mut().zip([
-            u.sysname.as_ptr(),
-            u.release.as_ptr(),
-            u.version.as_ptr(),
-            u.machine.as_ptr(),
-        ]) {
-            dst.fill(0);
-            let bytes = CStr::from_ptr(src_ptr.cast()).to_bytes();
-            let n = bytes.len().min(255);
-            dst[..n].copy_from_slice(&bytes[..n]);
-        }
+        (uts.assume_init(), &mut *name.cast::<[[u8; 256]; 4]>())
+    };
+    for (dst, src) in out.iter_mut().zip([
+        u.sysname.as_slice(),
+        u.release.as_slice(),
+        u.version.as_slice(),
+        u.machine.as_slice(),
+    ]) {
+        dst.fill(0);
+        let bytes = CStr::from_bytes_until_nul(src)
+            .map(CStr::to_bytes)
+            .unwrap_or(src);
+        let n = bytes.len().min(255);
+        dst[..n].copy_from_slice(&bytes[..n]);
     }
     0
 }
@@ -1258,23 +1220,13 @@ pub unsafe fn uv_os_get_passwd(pwd: *mut c_void) -> i32 {
     if pwd.is_null() {
         return -EINVAL;
     }
-    // SAFETY: Populates `UvPasswd` with `libc_ext::malloc`-owned strings.
+    let rec = match lookup_current_passwd() {
+        Ok(r) => r,
+        Err(e) => return e,
+    };
+    // SAFETY: Populates `UvPasswd` with `libc_ext::malloc`-owned NUL-terminated copies.
     unsafe {
-        let mut sys = MaybeUninit::<Passwd>::zeroed();
-        let mut buf = Vec::new();
-        let res = match lookup_passwd_r(libc_ext::getuid(), &mut sys, &mut buf) {
-            Ok(p) => p,
-            Err(e) => return e,
-        };
-        let p = &*res;
-        if p.pw_name.is_null() {
-            return -ENOENT;
-        }
-        let dup_opt = |src: *const c_char| -> Result<*mut c_char, i32> {
-            if src.is_null() {
-                return Ok(ptr::null_mut());
-            }
-            let bytes = CStr::from_ptr(src).to_bytes();
+        let dup_bytes = |bytes: &[u8]| -> Result<*mut c_char, i32> {
             let dst = libc_ext::malloc(bytes.len() + 1).cast::<u8>();
             if dst.is_null() {
                 return Err(-ENOMEM);
@@ -1283,18 +1235,24 @@ pub unsafe fn uv_os_get_passwd(pwd: *mut c_void) -> i32 {
             *dst.add(bytes.len()) = 0;
             Ok(dst.cast())
         };
-        let username = match dup_opt(p.pw_name) {
+        let dup_opt = |opt: Option<&[u8]>| -> Result<*mut c_char, i32> {
+            match opt {
+                Some(b) => dup_bytes(b),
+                None => Ok(ptr::null_mut()),
+            }
+        };
+        let username = match dup_bytes(&rec.username) {
             Ok(ptr) => ptr,
             Err(e) => return e,
         };
-        let shell = match dup_opt(p.pw_shell) {
+        let shell = match dup_opt(rec.shell.as_deref()) {
             Ok(ptr) => ptr,
             Err(e) => {
                 libc_ext::free(username.cast());
                 return e;
             }
         };
-        let homedir = match dup_opt(p.pw_dir) {
+        let homedir = match dup_opt(rec.homedir.as_deref()) {
             Ok(ptr) => ptr,
             Err(e) => {
                 libc_ext::free(username.cast());
@@ -1306,8 +1264,8 @@ pub unsafe fn uv_os_get_passwd(pwd: *mut c_void) -> i32 {
         };
         pwd.cast::<UvPasswd>().write(UvPasswd {
             username,
-            uid: c_ulong::from(p.pw_uid),
-            gid: c_ulong::from(p.pw_gid),
+            uid: c_ulong::from(rec.uid),
+            gid: c_ulong::from(rec.gid),
             shell,
             homedir,
         });

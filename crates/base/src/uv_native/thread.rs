@@ -117,6 +117,44 @@ struct NativeSem {
     cvar: Condvar,
 }
 
+impl NativeSem {
+    fn post(&self) {
+        let mut guard = self
+            .count
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *guard = guard.saturating_add(1);
+        self.cvar.notify_one();
+    }
+
+    fn wait(&self) {
+        let mut guard = self
+            .count
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        while *guard == 0 {
+            guard = self
+                .cvar
+                .wait(guard)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+        }
+        *guard -= 1;
+    }
+
+    fn try_wait(&self) -> i32 {
+        let mut guard = self
+            .count
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if *guard > 0 {
+            *guard -= 1;
+            0
+        } else {
+            -EAGAIN
+        }
+    }
+}
+
 /// # Safety
 /// `sem` must point to writable storage at least `size_of::<*mut c_void>()` bytes, aligned to pointer width.
 pub unsafe fn uv_sem_init(sem: *mut c_void, value: u32) -> i32 {
@@ -157,12 +195,7 @@ pub unsafe fn uv_sem_post(sem: *mut c_void) {
     }
     // SAFETY: Caller provides a live initialized semaphore.
     let inner = unsafe { &**sem.cast::<*mut NativeSem>() };
-    let mut guard = inner
-        .count
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    *guard = guard.saturating_add(1);
-    inner.cvar.notify_one();
+    inner.post();
 }
 
 /// # Safety
@@ -173,17 +206,7 @@ pub unsafe fn uv_sem_wait(sem: *mut c_void) {
     }
     // SAFETY: Caller provides a live initialized semaphore.
     let inner = unsafe { &**sem.cast::<*mut NativeSem>() };
-    let mut guard = inner
-        .count
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    while *guard == 0 {
-        guard = inner
-            .cvar
-            .wait(guard)
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-    }
-    *guard -= 1;
+    inner.wait();
 }
 
 /// # Safety
@@ -192,23 +215,11 @@ pub unsafe fn uv_sem_trywait(sem: *mut c_void) -> i32 {
     if sem.is_null() {
         return -EINVAL;
     }
-    // SAFETY: Caller provides a live initialized semaphore.
-    let slot = unsafe { *sem.cast::<*mut NativeSem>() };
-    if slot.is_null() {
+    // SAFETY: Caller provides a live initialized semaphore slot; `as_ref` guards null.
+    let Some(inner) = (unsafe { (*sem.cast::<*mut NativeSem>()).as_ref() }) else {
         return -EINVAL;
-    }
-    // SAFETY: Non-null pointer initialized by `uv_sem_init`.
-    let inner = unsafe { &*slot };
-    let mut guard = inner
-        .count
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if *guard > 0 {
-        *guard -= 1;
-        0
-    } else {
-        -EAGAIN
-    }
+    };
+    inner.try_wait()
 }
 
 // ---------------------------------------------------------------------------
@@ -220,11 +231,57 @@ struct ThreadStartPayload {
     arg: *mut c_void,
 }
 
+struct ScopedPthreadAttr(PthreadAttr);
+
+impl ScopedPthreadAttr {
+    fn with_stack_size(stack_size: usize) -> Result<Self, i32> {
+        let mut attr = PthreadAttr([0u8; 64]);
+        // SAFETY: `attr` is 8-byte aligned and 64 bytes wide (>= sizeof(pthread_attr_t)).
+        let init_rc = unsafe { libc_ext::pthread_attr_init((&raw mut attr).cast()) };
+        if init_rc != 0 {
+            return Err(-init_rc);
+        }
+        let mut guard = Self(attr);
+        // SAFETY: `guard.0` was initialized above; `Drop` destroys it on error.
+        let set_rc =
+            unsafe { libc_ext::pthread_attr_setstacksize((&raw mut guard.0).cast(), stack_size) };
+        if set_rc != 0 {
+            return Err(-set_rc);
+        }
+        Ok(guard)
+    }
+
+    fn as_ptr(&self) -> *const c_void {
+        (&raw const self.0).cast()
+    }
+}
+
+impl Drop for ScopedPthreadAttr {
+    fn drop(&mut self) {
+        // SAFETY: `self.0` was initialized in `ScopedPthreadAttr::with_stack_size`.
+        unsafe {
+            let _ = libc_ext::pthread_attr_destroy((&raw mut self.0).cast());
+        }
+    }
+}
+
+fn requested_stack_size(opts: &ThreadOptions) -> usize {
+    if (opts.flags & UV_THREAD_HAS_STACK_SIZE) == 0 || opts.stack_size == 0 {
+        return 0;
+    }
+    const PAGE_SIZE: usize = 16384;
+    const MIN_STACK: usize = 65536;
+    let rounded = opts.stack_size.saturating_add(PAGE_SIZE - 1) & !(PAGE_SIZE - 1);
+    rounded.max(MIN_STACK)
+}
+
 unsafe extern "C" fn thread_trampoline(raw: *mut c_void) -> *mut c_void {
-    // SAFETY: `raw` was allocated via `Box::into_raw` in `uv_thread_create_ex`.
-    let payload = unsafe { Box::from_raw(raw.cast::<ThreadStartPayload>()) };
-    // SAFETY: Caller supplied a valid entry function and argument pointer.
-    unsafe { (payload.entry)(payload.arg) };
+    // SAFETY: `raw` was allocated via `Box::into_raw` in `uv_thread_create_ex` with a valid
+    // caller-supplied entry function and argument pointer.
+    unsafe {
+        let payload = Box::from_raw(raw.cast::<ThreadStartPayload>());
+        (payload.entry)(payload.arg);
+    }
     ptr::null_mut()
 }
 
@@ -255,55 +312,36 @@ pub unsafe fn uv_thread_create_ex(
         return -EINVAL;
     }
 
-    let mut stack_size = 0usize;
-    if !params.is_null() {
+    let stack_size = if params.is_null() {
+        0
+    } else {
         // SAFETY: Caller passes a valid `ThreadOptions` pointer when non-null.
-        let opts = unsafe { &*params.cast::<ThreadOptions>() };
-        if (opts.flags & UV_THREAD_HAS_STACK_SIZE) != 0 && opts.stack_size != 0 {
-            let page_size = 16384usize;
-            let min_stack = 65536usize;
-            let rounded = (opts.stack_size.saturating_add(page_size - 1)) & !(page_size - 1);
-            stack_size = rounded.max(min_stack);
-        }
-    }
+        requested_stack_size(unsafe { &*params.cast::<ThreadOptions>() })
+    };
 
-    let mut attr = PthreadAttr([0u8; 64]);
-    let mut use_attr = false;
-    if stack_size != 0 {
-        // SAFETY: `attr` is 8-byte aligned and 64 bytes wide (>= sizeof(pthread_attr_t)).
-        let init_rc = unsafe { libc_ext::pthread_attr_init((&raw mut attr).cast()) };
-        if init_rc != 0 {
-            return -init_rc;
+    let attr_guard = if stack_size != 0 {
+        match ScopedPthreadAttr::with_stack_size(stack_size) {
+            Ok(g) => Some(g),
+            Err(e) => return e,
         }
-        // SAFETY: `attr` was just initialized.
-        let set_rc =
-            unsafe { libc_ext::pthread_attr_setstacksize((&raw mut attr).cast(), stack_size) };
-        if set_rc != 0 {
-            // SAFETY: Destroy initialized `attr` before returning error.
-            unsafe { libc_ext::pthread_attr_destroy((&raw mut attr).cast()) };
-            return -set_rc;
-        }
-        use_attr = true;
-    }
+    } else {
+        None
+    };
 
     let payload = Box::into_raw(Box::new(ThreadStartPayload { entry, arg }));
-    let attr_ptr = if use_attr {
-        (&raw const attr).cast()
-    } else {
-        ptr::null()
+    let attr_ptr = attr_guard
+        .as_ref()
+        .map_or(ptr::null(), ScopedPthreadAttr::as_ptr);
+    // SAFETY: `tid`, `attr_ptr`, `thread_trampoline`, and `payload` are valid for `pthread_create`;
+    // if creation fails, reclaim `payload` immediately.
+    let rc = unsafe {
+        let rc = libc_ext::pthread_create(tid, attr_ptr, thread_trampoline, payload.cast());
+        if rc != 0 {
+            drop(Box::from_raw(payload));
+        }
+        rc
     };
-    // SAFETY: `tid`, `attr_ptr`, `thread_trampoline`, and `payload` are valid for `pthread_create`.
-    let rc = unsafe { libc_ext::pthread_create(tid, attr_ptr, thread_trampoline, payload.cast()) };
-    if use_attr {
-        // SAFETY: `attr` was initialized above.
-        unsafe { libc_ext::pthread_attr_destroy((&raw mut attr).cast()) };
-    }
-    if rc != 0 {
-        // SAFETY: Thread creation failed, so reclaim `payload`.
-        unsafe { drop(Box::from_raw(payload)) };
-        return -rc;
-    }
-    0
+    neg_err(rc)
 }
 
 /// # Safety
@@ -341,12 +379,7 @@ pub unsafe fn uv_thread_detach(tid: *mut usize) -> i32 {
 // Thread priority (`uv_thread_getpriority`, `uv_thread_setpriority`)
 // ---------------------------------------------------------------------------
 
-/// # Safety
-/// `priority` must be a valid writable pointer.
-pub unsafe fn uv_thread_getpriority(tid: usize, priority: *mut i32) -> i32 {
-    if priority.is_null() {
-        return -EINVAL;
-    }
+fn get_thread_sched_param(tid: usize) -> Result<(c_int, SchedParam), i32> {
     let mut policy: c_int = 0;
     let mut param = SchedParam {
         sched_priority: 0,
@@ -356,8 +389,37 @@ pub unsafe fn uv_thread_getpriority(tid: usize, priority: *mut i32) -> i32 {
     let rc =
         unsafe { libc_ext::pthread_getschedparam(tid, &raw mut policy, (&raw mut param).cast()) };
     if rc != 0 {
-        return -rc;
+        Err(-rc)
+    } else {
+        Ok((policy, param))
     }
+}
+
+fn map_thread_priority(priority: i32, min: c_int, max: c_int) -> Option<c_int> {
+    if min < 0 || max < 0 {
+        return None;
+    }
+    let normal = (min + max) / 2;
+    match priority {
+        UV_THREAD_PRIORITY_LOWEST => Some(min),
+        UV_THREAD_PRIORITY_BELOW_NORMAL => Some((min + normal) / 2),
+        UV_THREAD_PRIORITY_NORMAL => Some(normal),
+        UV_THREAD_PRIORITY_ABOVE_NORMAL => Some((normal + max) / 2),
+        UV_THREAD_PRIORITY_HIGHEST => Some(max),
+        _ => None,
+    }
+}
+
+/// # Safety
+/// `priority` must be a valid writable pointer.
+pub unsafe fn uv_thread_getpriority(tid: usize, priority: *mut i32) -> i32 {
+    if priority.is_null() {
+        return -EINVAL;
+    }
+    let (_, param) = match get_thread_sched_param(tid) {
+        Ok(v) => v,
+        Err(e) => return e,
+    };
     // SAFETY: Checked non-null above.
     unsafe { *priority = param.sched_priority };
     0
@@ -369,32 +431,19 @@ pub unsafe fn uv_thread_setpriority(tid: usize, priority: i32) -> i32 {
     if !(UV_THREAD_PRIORITY_LOWEST..=UV_THREAD_PRIORITY_HIGHEST).contains(&priority) {
         return -EINVAL;
     }
-    let mut policy: c_int = 0;
-    let mut param = SchedParam {
-        sched_priority: 0,
-        _opaque: [0; 4],
+    let (policy, mut param) = match get_thread_sched_param(tid) {
+        Ok(v) => v,
+        Err(e) => return e,
     };
-    // SAFETY: `policy` and `param` are valid writable buffers.
-    let rc =
-        unsafe { libc_ext::pthread_getschedparam(tid, &raw mut policy, (&raw mut param).cast()) };
-    if rc != 0 {
-        return -rc;
-    }
     // SAFETY: `policy` was returned by `pthread_getschedparam`.
-    let min = unsafe { libc_ext::sched_get_priority_min(policy) };
-    // SAFETY: `policy` was returned by `pthread_getschedparam`.
-    let max = unsafe { libc_ext::sched_get_priority_max(policy) };
-    if min < 0 || max < 0 {
+    let (min, max) = unsafe {
+        (
+            libc_ext::sched_get_priority_min(policy),
+            libc_ext::sched_get_priority_max(policy),
+        )
+    };
+    let Some(mapped) = map_thread_priority(priority, min, max) else {
         return -EINVAL;
-    }
-    let normal = (min + max) / 2;
-    let mapped = match priority {
-        UV_THREAD_PRIORITY_LOWEST => min,
-        UV_THREAD_PRIORITY_BELOW_NORMAL => (min + normal) / 2,
-        UV_THREAD_PRIORITY_NORMAL => normal,
-        UV_THREAD_PRIORITY_ABOVE_NORMAL => (normal + max) / 2,
-        UV_THREAD_PRIORITY_HIGHEST => max,
-        _ => return -EINVAL,
     };
     param.sched_priority = mapped;
     // SAFETY: `param` has a valid priority within `[min, max]` for `policy`.
@@ -527,10 +576,9 @@ pub unsafe fn uv_thread_getname(tid: *mut usize, name: *mut c_char, size: usize)
     let nul_pos = tmp.iter().position(|&b| b == 0).unwrap_or(tmp.len() - 1);
     let copy_len = nul_pos.min(size - 1);
     // SAFETY: `name` is writable for `size` bytes (`copy_len + 1 <= size`).
-    unsafe {
-        ptr::copy_nonoverlapping(tmp.as_ptr(), name.cast::<u8>(), copy_len);
-        *name.add(copy_len) = 0;
-    }
+    let dst = unsafe { core::slice::from_raw_parts_mut(name.cast::<u8>(), size) };
+    dst[..copy_len].copy_from_slice(&tmp[..copy_len]);
+    dst[copy_len] = 0;
     0
 }
 

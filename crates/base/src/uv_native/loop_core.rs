@@ -5,6 +5,9 @@ use core::ffi::{c_int, c_void};
 use core::ptr;
 use core::sync::atomic::Ordering;
 use std::collections::{BinaryHeap, HashMap};
+use std::fs::File;
+use std::io::{Read, Write};
+use std::os::fd::{AsRawFd, FromRawFd};
 use std::sync::{Arc, Mutex};
 
 use crate::ffi::libc_ext;
@@ -46,21 +49,22 @@ pub struct Completion {
 /// `post_completion` / `uv_async_send` can never UAF `LoopInner` during `uv_loop_close`.
 pub struct SharedLoopSync {
     pub completions: Vec<Completion>,
-    pub wakeup_wr: c_int,
-    pub closed: bool,
+    wakeup_wr: Option<File>,
+}
+
+impl SharedLoopSync {
+    fn signal_wakeup(&mut self) {
+        if let Some(wr) = &mut self.wakeup_wr {
+            let _ = wr.write(&[1u8]);
+        }
+    }
 }
 
 pub fn wake_shared(sync: &Arc<Mutex<SharedLoopSync>>) {
-    let guard = sync
+    let mut guard = sync
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if !guard.closed {
-        let byte: u8 = 1;
-        // SAFETY: `guard.wakeup_wr` is live while `!guard.closed` under the mutex.
-        unsafe {
-            let _ = libc_ext::write(guard.wakeup_wr, (&raw const byte).cast(), 1);
-        }
-    }
+    guard.signal_wakeup();
 }
 
 pub fn post_completion_shared(sync: &Arc<Mutex<SharedLoopSync>>, item: Completion) {
@@ -68,13 +72,7 @@ pub fn post_completion_shared(sync: &Arc<Mutex<SharedLoopSync>>, item: Completio
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     guard.completions.push(item);
-    if !guard.closed {
-        let byte: u8 = 1;
-        // SAFETY: `guard.wakeup_wr` is live while `!guard.closed` under the mutex.
-        unsafe {
-            let _ = libc_ext::write(guard.wakeup_wr, (&raw const byte).cast(), 1);
-        }
-    }
+    guard.signal_wakeup();
 }
 
 pub type FdReadyCb = unsafe fn(*mut c_void, ReadyEvent);
@@ -119,7 +117,7 @@ struct UvMetrics {
 
 pub struct LoopInner {
     poller: Poller,
-    wakeup_rd: c_int,
+    wakeup_rd: File,
     now_ms: u64,
     stop_flag: bool,
     track_idle_time: bool,
@@ -149,13 +147,9 @@ impl Drop for LoopInner {
             .sync
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        guard.closed = true;
-        // SAFETY: `wakeup_wr` and `wakeup_rd` are owned by `LoopInner`; closing `wakeup_wr`
-        // under `self.sync` guarantees no worker writes to a closed fd.
-        unsafe {
-            let _ = libc_ext::close(guard.wakeup_wr);
-            let _ = libc_ext::close(self.wakeup_rd);
-        }
+        // Drop `wakeup_wr` under `self.sync` so no worker can write to a closed fd;
+        // `self.wakeup_rd` is closed automatically when `LoopInner` drops.
+        guard.wakeup_wr = None;
     }
 }
 
@@ -163,54 +157,59 @@ impl Drop for LoopInner {
 #[repr(C)]
 pub struct NativeLoop {
     pub data: *mut c_void,
-    pub state: *mut LoopInner,
+    state: *mut LoopInner,
 }
 
 const _: () = assert!(core::mem::size_of::<NativeLoop>() <= 1072);
 
-fn set_nonblock_cloexec(fd: c_int) {
-    // SAFETY: `fd` is a freshly created pipe descriptor.
+fn create_nonblock_pipe() -> Result<(File, File), i32> {
+    let mut fds = [0 as c_int; 2];
+    // SAFETY: `pipe` initializes `fds[0..2]`; we immediately configure `FD_CLOEXEC`/`O_NONBLOCK`
+    // and transfer ownership of both fresh descriptors to `File`.
     unsafe {
-        let _ = libc_ext::fcntl(fd, F_SETFD, FD_CLOEXEC);
-        let flags = libc_ext::fcntl(fd, F_GETFL, 0);
-        if flags >= 0 {
-            let _ = libc_ext::fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+        if libc_ext::pipe(fds.as_mut_ptr()) != 0 {
+            return Err(-EINVAL);
         }
+        for fd in fds {
+            let _ = libc_ext::fcntl(fd, F_SETFD, FD_CLOEXEC);
+            let flags = libc_ext::fcntl(fd, F_GETFL, 0);
+            if flags >= 0 {
+                let _ = libc_ext::fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+            }
+        }
+        Ok((File::from_raw_fd(fds[0]), File::from_raw_fd(fds[1])))
     }
 }
 
 impl NativeLoop {
     #[inline]
-    unsafe fn inner(&self) -> &LoopInner {
-        // SAFETY: `self.state` is live between `uv_loop_init` and `uv_loop_close`.
+    fn inner(&self) -> &LoopInner {
+        debug_assert!(!self.state.is_null());
+        // SAFETY: `state` is private to this module and non-null for every live `NativeLoop`
+        // between `uv_loop_init` and `uv_loop_close`.
         unsafe { &*self.state }
     }
 
     #[inline]
-    unsafe fn inner_mut(&mut self) -> &mut LoopInner {
-        // SAFETY: `self.state` is live between `uv_loop_init` and `uv_loop_close`.
+    fn inner_mut(&mut self) -> &mut LoopInner {
+        debug_assert!(!self.state.is_null());
+        // SAFETY: `state` is private to this module and non-null for every live `NativeLoop`
+        // between `uv_loop_init` and `uv_loop_close`.
         unsafe { &mut *self.state }
     }
 
     pub fn now_ms(&self) -> u64 {
-        // SAFETY: `self` is an initialized `NativeLoop`.
-        unsafe { self.inner().now_ms }
+        self.inner().now_ms
     }
 
     pub fn update_time(&mut self) {
-        // SAFETY: `self` is an initialized `NativeLoop`.
-        unsafe {
-            self.inner_mut().now_ms = uv_hrtime() / 1_000_000;
-        }
+        self.inner_mut().now_ms = uv_hrtime() / 1_000_000;
     }
 
     pub fn next_timer_id(&mut self) -> u64 {
-        // SAFETY: `self` is an initialized `NativeLoop`.
-        unsafe {
-            let inner = self.inner_mut();
-            inner.next_timer_id = inner.next_timer_id.wrapping_add(1);
-            inner.next_timer_id
-        }
+        let inner = self.inner_mut();
+        inner.next_timer_id = inner.next_timer_id.wrapping_add(1);
+        inner.next_timer_id
     }
 
     pub fn push_timer(
@@ -220,128 +219,101 @@ impl NativeLoop {
         generation: u64,
         handle: *mut c_void,
     ) {
-        // SAFETY: `self` is an initialized `NativeLoop`.
-        unsafe {
-            self.inner_mut().timers.push(TimerEntry {
-                expiry_ms,
-                start_id,
-                generation,
-                handle: handle.addr(),
-            });
-        }
+        self.inner_mut().timers.push(TimerEntry {
+            expiry_ms,
+            start_id,
+            generation,
+            handle: handle.addr(),
+        });
     }
 
     pub fn note_stale_timer(&mut self) {
-        // SAFETY: `self` is an initialized `NativeLoop`; all handles remaining in `timers`
-        // are guaranteed live because `enqueue_closing` eagerly removes closed timers.
-        unsafe {
-            let inner = self.inner_mut();
-            inner.stale_timers = inner.stale_timers.saturating_add(1);
-            if inner.stale_timers >= 64 && inner.stale_timers * 2 >= inner.timers.len() {
-                inner.timers.retain(|entry| {
-                    let t = &*(entry.handle as *const NativeTimer);
-                    t.header.is_active() && t.generation == entry.generation
-                });
-                inner.stale_timers = 0;
-            }
+        let inner = self.inner_mut();
+        inner.stale_timers = inner.stale_timers.saturating_add(1);
+        if inner.stale_timers >= 64 && inner.stale_timers * 2 >= inner.timers.len() {
+            inner.timers.retain(|entry| {
+                // SAFETY: All handles remaining in `timers` are live because `enqueue_closing`
+                // eagerly removes closed timers.
+                let t = unsafe { &*(entry.handle as *const NativeTimer) };
+                t.header.is_active() && t.generation == entry.generation
+            });
+            inner.stale_timers = 0;
         }
     }
 
     #[cfg(test)]
     pub fn timer_heap_len(&self) -> usize {
-        // SAFETY: `self` is an initialized `NativeLoop`.
-        unsafe { self.inner().timers.len() }
+        self.inner().timers.len()
     }
 
     pub fn inc_active_handles(&mut self) {
-        // SAFETY: `self` is an initialized `NativeLoop`.
-        unsafe {
-            let inner = self.inner_mut();
-            inner.active_handles = inner.active_handles.saturating_add(1);
-        }
+        let inner = self.inner_mut();
+        inner.active_handles = inner.active_handles.saturating_add(1);
     }
 
     pub fn dec_active_handles(&mut self) {
-        // SAFETY: `self` is an initialized `NativeLoop`.
-        unsafe {
-            let inner = self.inner_mut();
-            inner.active_handles = inner.active_handles.saturating_sub(1);
-        }
+        let inner = self.inner_mut();
+        inner.active_handles = inner.active_handles.saturating_sub(1);
     }
 
     pub fn inc_active_reqs(&mut self) {
-        // SAFETY: `self` is an initialized `NativeLoop`.
-        unsafe {
-            let inner = self.inner_mut();
-            inner.active_reqs = inner.active_reqs.saturating_add(1);
-        }
+        let inner = self.inner_mut();
+        inner.active_reqs = inner.active_reqs.saturating_add(1);
     }
 
     pub fn register_handle(&mut self, h: *mut NativeHandleHeader) {
-        // SAFETY: `self` is an initialized `NativeLoop`.
-        unsafe { self.inner_mut().handles.push(h) };
+        self.inner_mut().handles.push(h);
     }
 
     pub fn enqueue_closing(&mut self, h: *mut NativeHandleHeader) {
-        // SAFETY: `self` is an initialized `NativeLoop`.
-        unsafe {
-            let inner = self.inner_mut();
-            let ptr = h.cast::<c_void>();
-            let addr = ptr.addr();
-            inner.idles.retain(|&x| x != ptr);
-            inner.prepares.retain(|&x| x != ptr);
-            inner.checks.retain(|&x| x != ptr);
-            inner.asyncs.retain(|&x| x != ptr);
-            let removed_fds: Vec<c_int> = inner
-                .fd_watchers
-                .values()
-                .filter(|w| w.handle == ptr)
-                .map(|w| w.fd)
-                .collect();
-            inner.fd_watchers.retain(|_, w| w.handle != ptr);
-            for fd in removed_fds {
-                inner.poller.remove(fd);
-            }
-            let before = inner.timers.len();
-            inner.timers.retain(|e| e.handle != addr);
-            let removed = before.saturating_sub(inner.timers.len());
-            inner.stale_timers = inner.stale_timers.saturating_sub(removed);
-            inner.closing.push(h);
+        let inner = self.inner_mut();
+        let ptr = h.cast::<c_void>();
+        let addr = ptr.addr();
+        inner.idles.retain(|&x| x != ptr);
+        inner.prepares.retain(|&x| x != ptr);
+        inner.checks.retain(|&x| x != ptr);
+        inner.asyncs.retain(|&x| x != ptr);
+        let removed_fds: Vec<c_int> = inner
+            .fd_watchers
+            .values()
+            .filter(|w| w.handle == ptr)
+            .map(|w| w.fd)
+            .collect();
+        inner.fd_watchers.retain(|_, w| w.handle != ptr);
+        for fd in removed_fds {
+            inner.poller.remove(fd);
         }
+        let before = inner.timers.len();
+        inner.timers.retain(|e| e.handle != addr);
+        let removed = before.saturating_sub(inner.timers.len());
+        inner.stale_timers = inner.stale_timers.saturating_sub(removed);
+        inner.closing.push(h);
     }
 
     pub fn add_idle(&mut self, h: *mut c_void) {
-        // SAFETY: `self` is an initialized `NativeLoop`.
-        unsafe { self.inner_mut().idles.push(h) };
+        self.inner_mut().idles.push(h);
     }
     pub fn remove_idle(&mut self, h: *mut c_void) {
-        // SAFETY: `self` is an initialized `NativeLoop`.
-        unsafe { self.inner_mut().idles.retain(|&x| x != h) };
+        self.inner_mut().idles.retain(|&x| x != h);
     }
     pub fn add_prepare(&mut self, h: *mut c_void) {
-        // SAFETY: `self` is an initialized `NativeLoop`.
-        unsafe { self.inner_mut().prepares.push(h) };
+        self.inner_mut().prepares.push(h);
     }
     pub fn remove_prepare(&mut self, h: *mut c_void) {
-        // SAFETY: `self` is an initialized `NativeLoop`.
-        unsafe { self.inner_mut().prepares.retain(|&x| x != h) };
+        self.inner_mut().prepares.retain(|&x| x != h);
     }
     pub fn add_check(&mut self, h: *mut c_void) {
-        // SAFETY: `self` is an initialized `NativeLoop`.
-        unsafe { self.inner_mut().checks.push(h) };
+        self.inner_mut().checks.push(h);
     }
     pub fn remove_check(&mut self, h: *mut c_void) {
-        // SAFETY: `self` is an initialized `NativeLoop`.
-        unsafe { self.inner_mut().checks.retain(|&x| x != h) };
+        self.inner_mut().checks.retain(|&x| x != h);
     }
     pub fn add_async(&mut self, h: *mut c_void) {
-        // SAFETY: `self` is an initialized `NativeLoop`.
-        unsafe { self.inner_mut().asyncs.push(h) };
+        self.inner_mut().asyncs.push(h);
     }
 
     pub fn shared_sync(&self) -> Arc<Mutex<SharedLoopSync>> {
-        // SAFETY: `self` is an initialized `NativeLoop`.
-        unsafe { Arc::clone(&self.inner().sync) }
+        Arc::clone(&self.inner().sync)
     }
 
     /// Thread-safe wakeup of the poller via the non-blocking self-pipe.
@@ -350,8 +322,7 @@ impl NativeLoop {
         if self.state.is_null() {
             return;
         }
-        // SAFETY: `self.state` is live; `wake_shared` writes under `SharedLoopSync` lock.
-        unsafe { wake_shared(&(*self.state).sync) };
+        wake_shared(&self.inner().sync);
     }
 
     /// Thread-safe completion push from the worker threadpool.
@@ -360,8 +331,7 @@ impl NativeLoop {
         if self.state.is_null() {
             return;
         }
-        // SAFETY: `self.state` is live; `post_completion_shared` pushes and wakes under one lock.
-        unsafe { post_completion_shared(&(*self.state).sync, item) };
+        post_completion_shared(&self.inner().sync, item);
     }
 
     /// Register or update an fd watcher on this loop's `Poller`.
@@ -375,69 +345,59 @@ impl NativeLoop {
         mut watcher: FdWatcher,
     ) -> Result<(), i32> {
         watcher.fd = fd;
-        // SAFETY: `self` is an initialized `NativeLoop`.
-        unsafe {
-            let inner = self.inner_mut();
-            inner.poller.set_interest(fd, token, readable, writable)?;
-            if readable || writable {
-                inner.fd_watchers.insert(token, watcher);
-            } else {
-                inner.fd_watchers.remove(&token);
-            }
+        let inner = self.inner_mut();
+        inner.poller.set_interest(fd, token, readable, writable)?;
+        if readable || writable {
+            inner.fd_watchers.insert(token, watcher);
+        } else {
+            inner.fd_watchers.remove(&token);
         }
         Ok(())
     }
 
-    fn drain_wakeup(&self) {
-        // SAFETY: `wakeup_rd` is non-blocking; drain all coalesced wakeup bytes.
-        unsafe {
-            let fd = self.inner().wakeup_rd;
-            let mut buf = [0u8; 64];
-            while libc_ext::read(fd, buf.as_mut_ptr().cast(), buf.len()) > 0 {}
-        }
+    fn drain_wakeup(&mut self) {
+        let mut buf = [0u8; 64];
+        let rd = &mut self.inner_mut().wakeup_rd;
+        while rd.read(&mut buf).is_ok_and(|n| n > 0) {}
     }
 
     fn is_alive(&self) -> bool {
-        // SAFETY: `self` is an initialized `NativeLoop`.
-        unsafe {
-            let inner = self.inner();
-            inner.active_handles > 0 || inner.active_reqs > 0 || !inner.closing.is_empty()
-        }
+        let inner = self.inner();
+        inner.active_handles > 0 || inner.active_reqs > 0 || !inner.closing.is_empty()
     }
 
     fn compute_timeout(&mut self) -> i32 {
-        // SAFETY: `self` is an initialized `NativeLoop`.
-        unsafe {
-            let inner = self.inner_mut();
-            if inner.stop_flag
-                || !inner.idles.is_empty()
-                || !inner.closing.is_empty()
-                || inner
-                    .sync
-                    .lock()
-                    .map(|q| !q.completions.is_empty())
-                    .unwrap_or(false)
-            {
-                return 0;
-            }
-            if inner.active_handles == 0 && inner.active_reqs == 0 {
-                return 0;
-            }
-            // Prune stale timer entries at heap top
-            while let Some(&top) = inner.timers.peek() {
-                let t = &*(top.handle as *const NativeTimer);
-                if !t.header.is_active() || t.generation != top.generation {
-                    inner.timers.pop();
-                    continue;
-                }
-                if top.expiry_ms <= inner.now_ms {
-                    return 0;
-                }
-                let diff = top.expiry_ms - inner.now_ms;
-                return diff.min(i32::MAX as u64) as i32;
-            }
-            -1
+        let inner = self.inner_mut();
+        if inner.stop_flag
+            || !inner.idles.is_empty()
+            || !inner.closing.is_empty()
+            || inner
+                .sync
+                .lock()
+                .map(|q| !q.completions.is_empty())
+                .unwrap_or(false)
+        {
+            return 0;
         }
+        if inner.active_handles == 0 && inner.active_reqs == 0 {
+            return 0;
+        }
+        // Prune stale timer entries at heap top
+        while let Some(&top) = inner.timers.peek() {
+            // SAFETY: All handles remaining in `timers` are live because `enqueue_closing`
+            // eagerly removes closed timers.
+            let t = unsafe { &*(top.handle as *const NativeTimer) };
+            if !t.header.is_active() || t.generation != top.generation {
+                inner.timers.pop();
+                continue;
+            }
+            if top.expiry_ms <= inner.now_ms {
+                return 0;
+            }
+            let diff = top.expiry_ms - inner.now_ms;
+            return diff.min(i32::MAX as u64) as i32;
+        }
+        -1
     }
 
     unsafe fn run_timers(&mut self) {
@@ -598,24 +558,16 @@ pub unsafe fn uv_loop_init(loop_: *mut c_void) -> i32 {
         Ok(p) => p,
         Err(e) => return e,
     };
-    let mut fds = [0 as c_int; 2];
-    // SAFETY: `pipe` initializes `fds[0..2]`.
-    if unsafe { libc_ext::pipe(fds.as_mut_ptr()) } != 0 {
-        return -EINVAL;
-    }
-    set_nonblock_cloexec(fds[0]);
-    set_nonblock_cloexec(fds[1]);
-    if let Err(e) = poller.set_interest(fds[0], TOKEN_WAKEUP, true, false) {
-        // SAFETY: Closing freshly created pipe descriptors on init error.
-        unsafe {
-            let _ = libc_ext::close(fds[0]);
-            let _ = libc_ext::close(fds[1]);
-        }
+    let (wakeup_rd, wakeup_wr) = match create_nonblock_pipe() {
+        Ok(pair) => pair,
+        Err(e) => return e,
+    };
+    if let Err(e) = poller.set_interest(wakeup_rd.as_raw_fd(), TOKEN_WAKEUP, true, false) {
         return e;
     }
     let inner = Box::into_raw(Box::new(LoopInner {
         poller,
-        wakeup_rd: fds[0],
+        wakeup_rd,
         now_ms: uv_hrtime() / 1_000_000,
         stop_flag: false,
         track_idle_time: false,
@@ -637,8 +589,7 @@ pub unsafe fn uv_loop_init(loop_: *mut c_void) -> i32 {
         fd_watchers: HashMap::new(),
         sync: Arc::new(Mutex::new(SharedLoopSync {
             completions: Vec::new(),
-            wakeup_wr: fds[1],
-            closed: false,
+            wakeup_wr: Some(wakeup_wr),
         })),
         ready_buf: Vec::with_capacity(64),
     }));
@@ -1033,7 +984,6 @@ mod tests {
 
         let mut lp = MaybeUninit::<NativeLoop>::zeroed();
         let mut timer = MaybeUninit::<NativeTimer>::zeroed();
-        let mut fds = [0 as c_int; 2];
 
         // SAFETY: All stack handles and fds are cleaned up before return.
         unsafe {
@@ -1060,21 +1010,18 @@ mod tests {
             uv_walk(lp_ptr, on_walk, ptr::null_mut());
             assert_eq!(WALK_COUNT.load(AOrd::SeqCst), 1);
 
-            assert_eq!(libc_ext::pipe(fds.as_mut_ptr()), 0);
-            set_nonblock_cloexec(fds[0]);
-            set_nonblock_cloexec(fds[1]);
-            let byte: u8 = 42;
-            assert_eq!(libc_ext::write(fds[1], (&raw const byte).cast(), 1), 1);
+            let (rd, mut wr) = create_nonblock_pipe().unwrap();
+            assert_eq!(wr.write(&[42u8]).unwrap(), 1);
 
             let token = 0x1234usize;
             (*lp_ptr.cast::<NativeLoop>())
                 .watch_fd(
-                    fds[0],
+                    rd.as_raw_fd(),
                     token,
                     true,
                     false,
                     FdWatcher {
-                        fd: fds[0],
+                        fd: rd.as_raw_fd(),
                         handle: lp_ptr,
                         cb: on_fd_ready,
                     },
@@ -1085,18 +1032,17 @@ mod tests {
             assert_eq!(FD_READ_HIT.load(AOrd::SeqCst), 1);
 
             let _ = (*lp_ptr.cast::<NativeLoop>()).watch_fd(
-                fds[0],
+                rd.as_raw_fd(),
                 token,
                 false,
                 false,
                 FdWatcher {
-                    fd: fds[0],
+                    fd: rd.as_raw_fd(),
                     handle: ptr::null_mut(),
                     cb: on_fd_ready,
                 },
             );
-            let _ = libc_ext::close(fds[0]);
-            let _ = libc_ext::close(fds[1]);
+            drop((rd, wr));
 
             uv_close(timer.as_mut_ptr().cast(), None);
             assert_eq!(uv_run(lp_ptr, UV_RUN_NOWAIT), 0);
@@ -1398,22 +1344,16 @@ mod tests {
 
     #[test]
     fn poller_separates_eof_from_error() {
-        let mut fds = [0 as c_int; 2];
-        // SAFETY: Pipe descriptors are closed before test exit.
-        unsafe {
-            assert_eq!(libc_ext::pipe(fds.as_mut_ptr()), 0);
-            set_nonblock_cloexec(fds[0]);
-            let _ = libc_ext::close(fds[1]);
-        }
+        let (rd, wr) = create_nonblock_pipe().unwrap();
+        drop(wr);
         let poller = Poller::new().unwrap();
-        poller.set_interest(fds[0], 77, true, false).unwrap();
+        poller
+            .set_interest(rd.as_raw_fd(), 77, true, false)
+            .unwrap();
         let mut ready = Vec::new();
         let n = poller.poll(50, &mut ready).unwrap();
-        poller.remove(fds[0]);
-        // SAFETY: `fds[0]` is owned by this test.
-        unsafe {
-            let _ = libc_ext::close(fds[0]);
-        }
+        poller.remove(rd.as_raw_fd());
+        drop(rd);
         assert!(n >= 1, "expected EOF event on closed pipe write-end");
         let ev = ready
             .iter()
@@ -1592,7 +1532,6 @@ mod tests {
 
         let mut lp = MaybeUninit::<NativeLoop>::zeroed();
         let mut h = MaybeUninit::<NativeTimer>::zeroed();
-        let mut fds = [0 as c_int; 2];
 
         // SAFETY: Pipe fds and stack handles cleaned up before return.
         unsafe {
@@ -1604,21 +1543,18 @@ mod tests {
                 0
             );
 
-            assert_eq!(libc_ext::pipe(fds.as_mut_ptr()), 0);
-            set_nonblock_cloexec(fds[0]);
-            set_nonblock_cloexec(fds[1]);
-            let b: u8 = 7;
-            assert_eq!(libc_ext::write(fds[1], (&raw const b).cast(), 1), 1);
+            let (rd, mut wr) = create_nonblock_pipe().unwrap();
+            assert_eq!(wr.write(&[7u8]).unwrap(), 1);
 
             let token = 0x9999usize;
             (*lp_ptr.cast::<NativeLoop>())
                 .watch_fd(
-                    fds[0],
+                    rd.as_raw_fd(),
                     token,
                     true,
                     false,
                     FdWatcher {
-                        fd: fds[0],
+                        fd: rd.as_raw_fd(),
                         handle: h.as_mut_ptr().cast(),
                         cb: noop_fd,
                     },
@@ -1639,8 +1575,7 @@ mod tests {
                 "expected 0 poller events after handle close (no busy-spin), got {ready:?}"
             );
 
-            let _ = libc_ext::close(fds[0]);
-            let _ = libc_ext::close(fds[1]);
+            drop((rd, wr));
             assert_eq!(uv_loop_close(lp_ptr), 0);
         }
     }
