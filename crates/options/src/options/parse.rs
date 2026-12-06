@@ -525,6 +525,51 @@ pub(super) fn validate_comments(value: &[u8]) -> Result<(), CommentsError> {
     Ok(())
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum CompleteError {
+    IllegalChar(u8),
+    IllegalAfter(u8),
+}
+
+/// Validates `'complete'` option entries (`.wbuksid]tUfFo` flags, optional `^<digits>` limits).
+pub(super) fn validate_complete(value: &[u8]) -> Result<(), CompleteError> {
+    let mut pos = 0;
+    while pos < value.len() {
+        let mut part = [0u8; 512];
+        let mut length = 0;
+        let mut escape = false;
+        while pos < value.len() && (value[pos] != b',' || escape) && length < part.len() - 1 {
+            if value[pos] == b'\\' && value.get(pos + 1) == Some(&b',') {
+                escape = true;
+                pos += 1;
+            } else {
+                escape = false;
+                part[length] = value[pos];
+                length += 1;
+            }
+            pos += 1;
+        }
+        if part[0] == 0 || !b".wbuksid]tUfFo".contains(&part[0]) {
+            return Err(CompleteError::IllegalChar(part[0]));
+        }
+        if !b"ksF".contains(&part[0]) && part[1] != 0 && part[1] != b'^' {
+            return Err(CompleteError::IllegalAfter(part[0]));
+        }
+        if let Some(caret) = part[..length].iter().position(|&ch| ch == b'^')
+            && (caret + 1 == length
+                || part[caret + 1..length]
+                    .iter()
+                    .any(|ch| !ch.is_ascii_digit()))
+        {
+            return Err(CompleteError::IllegalAfter(b'^'));
+        }
+        while pos < value.len() && matches!(value[pos], b',' | b' ') {
+            pos += 1;
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -776,5 +821,27 @@ mod tests {
         );
         assert_eq!(validate_comments(b"b"), Err(CommentsError::MissingColon));
         assert_eq!(validate_comments(b"b:,://"), Err(CommentsError::ZeroLength));
+    }
+
+    #[test]
+    fn validate_complete_checks_flags_and_caret_limits() {
+        assert_eq!(validate_complete(b".,w,b,u,t,i"), Ok(()));
+        assert_eq!(validate_complete(b".,w^5,k/usr/share/dict"), Ok(()));
+        assert_eq!(
+            validate_complete(b"z"),
+            Err(CompleteError::IllegalChar(b'z'))
+        );
+        assert_eq!(
+            validate_complete(b".x"),
+            Err(CompleteError::IllegalAfter(b'.'))
+        );
+        assert_eq!(
+            validate_complete(b"w^abc"),
+            Err(CompleteError::IllegalAfter(b'^'))
+        );
+        assert_eq!(
+            validate_complete(b"w^"),
+            Err(CompleteError::IllegalAfter(b'^'))
+        );
     }
 }

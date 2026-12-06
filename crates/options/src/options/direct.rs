@@ -195,12 +195,7 @@ impl OptionHost {
     host_forward!(with_messages completion_display_long(s: *const u8, hl: i32) => crate::message::reovim_msg_outtrans_long);
     host_forward!(with_messages completion_display_plain(s: *const u8) => crate::message::reovim_msg_puts);
     host_forward!(with_messages completion_message_kind(kind: *const u8) => crate::message::reovim_msg_ext_set_kind);
-    #[inline]
-    pub unsafe fn empty_message(&self) {
-        unsafe {
-            let _ = crate::message::reovim_msg(c"".as_ptr().cast(), 0, self.messages());
-        }
-    }
+    host_forward!(call empty_message() => { let _ = crate::message::reovim_msg(c"".as_ptr().cast(), 0, (&raw const crate::message::retired::reovim_message_core_host).cast()); });
     host_forward!(with_messages search_message_start() => crate::message::reovim_msg_starthere);
     host_forward!(with_messages completion_message_scroll_up(throttle: bool, zerocmd: bool) => crate::message::reovim_msg_scroll_up);
     host_forward!(with_messages cmdline_message_puts_len(s: *const u8, len: isize, hl: i32, hist: bool) => crate::message::reovim_msg_puts_len);
@@ -336,17 +331,7 @@ impl OptionHost {
     host_forward!(call cmdline_arena_alloc(arena: *mut crate::script::api_object::UiArena, size: usize, align: bool) -> *mut u8 => crate::allocation::reovim_arena_alloc( arena.cast(), size, align, &raw const reovim_allocation_host, ) .cast());
     host_forward!(call cmdline_arena_finish(arena: *mut crate::script::api_object::UiArena) -> *mut c_void => crate::allocation::reovim_arena_finish(arena.cast(), &raw const reovim_allocation_host) .cast());
     host_forward!(call cmdline_arena_free(memory: *mut c_void) => crate::allocation::reovim_arena_mem_free( memory.cast(), &raw const reovim_allocation_host, ));
-    #[inline]
-    pub unsafe fn completion_home_display(
-        &self,
-        source: *const u8,
-        destination: *mut u8,
-        length: usize,
-    ) {
-        unsafe {
-            crate::environment::reovim_home_replace(false, source, destination, length, true);
-        }
-    }
+    host_forward!(call completion_home_display(source: *const u8, destination: *mut u8, length: usize) => { crate::environment::reovim_home_replace(false, source, destination, length, true); });
 
     // ── Pass-2 collapsed callbacks ──────────────────────────────────────────
     host_forward!(set_mouse() => crate::upcalls_l5_cursor::reovim_upcall_l5c_setmouse);

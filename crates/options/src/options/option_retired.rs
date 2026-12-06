@@ -318,7 +318,7 @@ static OPERATIONS: [BufferOptionOperation; 147] = [
     op(0, 0, 10440, 4, (&raw const p_inf).cast(), 0), // offsetof(buf_T,b_p_inf)
     op(2, 150, 9072, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptInfercase]) kOptInfercase
     op(6, 297, 10672, 4, p_swf.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_swf) kOptSwapfile
-    op(1, 0, 10256, 8, p_cpt.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_cpt)
+    op(1, 0, 10256, 8, p_cpt.get().cast_const().cast(), 0),   // offsetof(buf_T,b_p_cpt)
     op(2, 51, 8328, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptComplete]) kOptComplete
     op(5, 0, 0, 0, ptr::null(), 0),      // 0
     op(1, 0, 10280, 8, p_cfu.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_cfu)
@@ -333,11 +333,11 @@ static OPERATIONS: [BufferOptionOperation; 147] = [
     op(0, 0, 10648, 8, p_sts.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_sts)
     op(2, 282, 9600, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptSofttabstop]) kOptSofttabstop
     op(0, 0, 10656, 8, P_STS_NOPASTE.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_sts_nopaste)
-    op(1, 0, 10752, 8, p_vsts.get().cast_const().cast(), 0),              // offsetof(buf_T,b_p_vsts)
+    op(1, 0, 10752, 8, p_vsts.get().cast_const().cast(), 0),        // offsetof(buf_T,b_p_vsts)
     op(2, 337, 10032, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptVarsofttabstop]) kOptVarsofttabstop
     op(7, 0, 10760, 8, p_vsts.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_vsts_array)
     op(8, 0, 10768, 8, P_VSTS_NOPASTE.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_vsts_nopaste)
-    op(1, 0, 10224, 8, p_com.get().cast_const().cast(), 0),                // offsetof(buf_T,b_p_com)
+    op(1, 0, 10224, 8, p_com.get().cast_const().cast(), 0),          // offsetof(buf_T,b_p_com)
     op(2, 48, 8280, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptComments]) kOptComments
     op(1, 0, 10232, 8, p_cms.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_cms)
     op(2, 49, 8304, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptCommentstring]) kOptCommentstring
@@ -436,34 +436,10 @@ static OPERATIONS: [BufferOptionOperation; 147] = [
     op(3, 0, 10560, 8, ptr::null(), 0),   // offsetof(buf_T,b_p_menc)
 ];
 static BINARY_FIELDS: [DependentOptionField; 4] = [
-    dep(
-        10704,
-        10712,
-        8,
-        p_tw.get().cast(),
-        P_TW_NOBIN.get().cast(),
-    ), // b_p_tw, b_p_tw_nobin
-    dep(
-        10728,
-        10736,
-        8,
-        p_wm.get().cast(),
-        P_WM_NOBIN.get().cast(),
-    ), // b_p_wm, b_p_wm_nobin
-    dep(
-        10576,
-        10580,
-        4,
-        p_ml.get().cast(),
-        P_ML_NOBIN.get().cast(),
-    ), // b_p_ml, b_p_ml_nobin
-    dep(
-        10388,
-        10392,
-        4,
-        p_et.get().cast(),
-        P_ET_NOBIN.get().cast(),
-    ), // b_p_et, b_p_et_nobin
+    dep(10704, 10712, 8, p_tw.get().cast(), P_TW_NOBIN.get().cast()), // b_p_tw, b_p_tw_nobin
+    dep(10728, 10736, 8, p_wm.get().cast(), P_WM_NOBIN.get().cast()), // b_p_wm, b_p_wm_nobin
+    dep(10576, 10580, 4, p_ml.get().cast(), P_ML_NOBIN.get().cast()), // b_p_ml, b_p_ml_nobin
+    dep(10388, 10392, 4, p_et.get().cast(), P_ET_NOBIN.get().cast()), // b_p_et, b_p_et_nobin
 ];
 static PASTE_FIELDS: [DependentOptionField; 5] = [
     dep(

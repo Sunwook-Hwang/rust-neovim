@@ -2,7 +2,7 @@
 #[cfg(unix)]
 use crate::ffi::libc_ext::getuid;
 use crate::ffi::libc_ext::{fprintf, fputs, snprintf, strncmp};
-use crate::typed_refs::{BufferRef, WindowRef, buf, win};
+use crate::typed_refs::{BufferIter, BufferRef, TabpageIter, WindowIter, WindowRef, buf, tab, win};
 use crate::value::abi_types::PopupItem;
 use core::ffi::{CStr, c_void};
 use core::ptr;
@@ -905,13 +905,11 @@ option_cb!(reovim_did_set_previewwindow, (args:*mut OptionSet) -> *const u8, h, 
     let window=(*args).window;
     if WindowRef::from_raw_unchecked(window).read(win::PREVIEW)==0 { return ptr::null(); }
     let w=&*h.windows();
-    let mut other = *w.first_win();
-    while !other.is_null() {
-        if WindowRef::from_raw_unchecked(other).read(win::PREVIEW)!=0 && other!=window {
-            *WindowRef::from_raw_unchecked(window).field(win::PREVIEW)=0;
+    for other in WindowIter::from_raw(*w.first_win()) {
+        if other.read(win::PREVIEW) != 0 && other.as_ptr() != window {
+            *WindowRef::from_raw_unchecked(window).field(win::PREVIEW) = 0;
             return h.preview_window_error();
         }
-        other=WindowRef::from_raw_unchecked(other).read(win::NEXT);
     }
     ptr::null()
 });
@@ -963,14 +961,11 @@ option_cb!(reovim_did_set_swapfile, (args:*mut OptionSet) -> *const u8, h, {
 });
 option_cb!(reovim_did_set_textwidth, (_args:*mut OptionSet) -> *const u8, h, {
     let w=&*h.windows();
-    let mut tab = *w.first_tab();
-    while !tab.is_null() {
-        let mut window=if tab== *w.current_tab() { *w.first_win() } else { load(tab,crate::value::window::TAB_FIRST) };
-        while !window.is_null() {
-            let _ = crate::value::window::reovim_check_colorcolumn(core::ptr::null(), window, h.windows());
-            window=WindowRef::from_raw_unchecked(window).read(win::NEXT);
+    for tab in TabpageIter::from_raw(*w.first_tab()) {
+        let first = if tab.as_ptr() == *w.current_tab() { *w.first_win() } else { tab.read(tab::FIRST) };
+        for window in WindowIter::from_raw(first) {
+            let _ = crate::value::window::reovim_check_colorcolumn(core::ptr::null(), window.as_ptr(), h.windows());
         }
-        tab=load(tab,crate::value::window::TAB_NEXT);
     }
     ptr::null()
 });
@@ -1046,33 +1041,21 @@ option_cb!(reovim_did_set_mousescroll, (_args:*mut OptionSet) -> *const u8, h, {
     }
 });
 option_cb!(reovim_did_set_complete, (args:*mut OptionSet) -> *const u8, h, {
-    let mut value=option_text(args);
-    let mut before=0;
-    while *value!=0 {
-        let mut part=[0u8;512];
-        let mut length=0;
-        let mut escape=false;
-        while *value!=0 && (*value!=b',' || escape) && length<part.len()-1 {
-            if *value==b'\\' && *value.add(1)==b',' { escape=true;value=value.add(1); }
-            else { escape=false;part[length] = *value;length+=1; }
-            value=value.add(1);
+    match parse::validate_complete(bytes(option_text(args))) {
+        Ok(()) => {}
+        Err(parse::CompleteError::IllegalChar(ch)) => {
+            return reovim_illegal_char((*args).error, (*args).error_capacity, i32::from(ch), h);
         }
-        if part[0]==0 || !b".wbuksid]tUfFo".contains(&part[0]) {
-            return reovim_illegal_char((*args).error,(*args).error_capacity,part[0] as i32,h);
+        Err(parse::CompleteError::IllegalAfter(ch)) => {
+            return if (*args).error.is_null() {
+                ptr::null()
+            } else {
+                reovim_illegal_char_after_chr((*args).error, (*args).error_capacity, i32::from(ch), h)
+            };
         }
-        if !b"ksF".contains(&part[0]) && part[1]!=0 && part[1]!=b'^' { before=part[0]; }
-        else if let Some(caret)=part[..length].iter().position(|&character|character==b'^') {
-            part[caret]=0;
-            if caret+1==length || part[caret+1..length].iter().any(|character|!character.is_ascii_digit()) { before=b'^'; }
-        }
-        if before!=0 {
-            return if (*args).error.is_null() { ptr::null() }
-                else { reovim_illegal_char_after_chr((*args).error,(*args).error_capacity,before as i32,h) };
-        }
-        while matches!(*value,b','|b' ') { value=value.add(1); }
     }
-    if crate::upcalls_l5_input::reovim_upcall_l5i_compl_set_cpt_callbacks((args).cast())==0 {
-        return reovim_illegal_char_after_chr((*args).error,(*args).error_capacity,b'F' as i32,h);
+    if crate::upcalls_l5_input::reovim_upcall_l5i_compl_set_cpt_callbacks((args).cast()) == 0 {
+        return reovim_illegal_char_after_chr((*args).error, (*args).error_capacity, b'F' as i32, h);
     }
     ptr::null()
 });
@@ -1107,15 +1090,12 @@ option_safe!(reovim_check_chars_options, () -> *const u8, h, {
     let w=&*h.windows();
     if !reovim_set_chars_option(*w.current_win(),*LISTCHARS,1,false,ptr::null_mut(),0,h).is_null() {return LISTCHARS_CONFLICT;}
     if !reovim_set_chars_option(*w.current_win(),*FILLCHARS,0,false,ptr::null_mut(),0,h).is_null() {return FILLCHARS_CONFLICT;}
-    let mut tab = *w.first_tab();
-    while !tab.is_null() {
-        let mut window=if tab== *w.current_tab(){*w.first_win()}else{load(tab,crate::value::window::TAB_FIRST)};
-        while !window.is_null() {
-            if !reovim_set_chars_option(window,WindowRef::from_raw_unchecked(window).read(win::LISTCHARS).cast_const(),1,true,ptr::null_mut(),0,h).is_null(){return LISTCHARS_CONFLICT;}
-            if !reovim_set_chars_option(window,WindowRef::from_raw_unchecked(window).read(win::FILLCHARS).cast_const(),0,true,ptr::null_mut(),0,h).is_null(){return FILLCHARS_CONFLICT;}
-            window=WindowRef::from_raw_unchecked(window).read(win::NEXT);
+    for tab in TabpageIter::from_raw(*w.first_tab()) {
+        let first = if tab.as_ptr() == *w.current_tab() { *w.first_win() } else { tab.read(tab::FIRST) };
+        for window in WindowIter::from_raw(first) {
+            if !reovim_set_chars_option(window.as_ptr(),window.read(win::LISTCHARS).cast_const(),1,true,ptr::null_mut(),0,h).is_null(){return LISTCHARS_CONFLICT;}
+            if !reovim_set_chars_option(window.as_ptr(),window.read(win::FILLCHARS).cast_const(),0,true,ptr::null_mut(),0,h).is_null(){return FILLCHARS_CONFLICT;}
         }
-        tab=load(tab,crate::value::window::TAB_NEXT);
     }
     ptr::null()
 });
@@ -1305,15 +1285,12 @@ export!(reovim_did_set_global_chars_option, (window:*mut c_void, value:*mut u8, 
     if !result.is_null() { return result; }
     if flags & 1 == 0 { reovim_clear_string_option(local, h); }
     let w = &*h.windows();
-    let mut tab = *w.first_tab();
-    while !tab.is_null() {
-        let mut window = if tab == *w.current_tab() { *w.first_win() } else { load(tab, crate::value::window::TAB_FIRST) };
-        while !window.is_null() {
-            let value: *mut u8 = load(window, offset);
-            if *value == 0 { reovim_set_chars_option(window, value, what, true, error, capacity, h); }
-            window = WindowRef::from_raw_unchecked(window).read(win::NEXT);
+    for tab in TabpageIter::from_raw(*w.first_tab()) {
+        let first = if tab.as_ptr() == *w.current_tab() { *w.first_win() } else { tab.read(tab::FIRST) };
+        for window in WindowIter::from_raw(first) {
+            let value: *mut u8 = window.read_raw(offset);
+            if *value == 0 { reovim_set_chars_option(window.as_ptr(), value, what, true, error, capacity, h); }
         }
-        tab = load(tab, crate::value::window::TAB_NEXT);
     }
     h.all_redraw(40);
     ptr::null()
@@ -1765,11 +1742,9 @@ option_cb!(reovim_did_set_background, (args:*mut OptionSet) -> *const u8, h, {
         crate::upcalls_l2::reovim_upcall_l2_init_highlight(false,false);
     }
     let w = &*h.windows();
-    let mut buffer = *w.first_buffer();
-    while !buffer.is_null() {
-        let terminal: *mut c_void = BufferRef::from_raw_unchecked(buffer).read(buf::TERMINAL);
+    for buffer in BufferIter::from_raw(*w.first_buffer()) {
+        let terminal: *mut c_void = buffer.read(buf::TERMINAL);
         if !terminal.is_null() { crate::options::retired::terminal_notify_theme(terminal,dark); }
-        buffer = BufferRef::from_raw_unchecked(buffer).read(buf::NEXT);
     }
     ptr::null()
 });
@@ -2598,14 +2573,11 @@ export!(reovim_set_options_default, (flags:i32) -> (), h, {
         }
     }
     let w=&*h.windows();
-    let mut tab= *w.first_tab();
-    while !tab.is_null() {
-        let mut window=if tab== *w.current_tab() { *w.first_win() }else{load(tab,crate::value::window::TAB_FIRST)};
-        while !window.is_null() {
-            crate::value::window::reovim_win_comp_scroll(window,h.windows());
-            window=WindowRef::from_raw_unchecked(window).read(win::NEXT);
+    for tab in TabpageIter::from_raw(*w.first_tab()) {
+        let first = if tab.as_ptr() == *w.current_tab() { *w.first_win() } else { tab.read(tab::FIRST) };
+        for window in WindowIter::from_raw(first) {
+            crate::value::window::reovim_win_comp_scroll(window.as_ptr(),h.windows());
         }
-        tab=load(tab,crate::value::window::TAB_NEXT);
     }
     crate::upcalls_l5_edit::reovim_upcall_l5e_ci_parse_cino(*w.current_buf());
 });
@@ -2765,14 +2737,12 @@ option_cb!(reovim_did_set_undofile, (args:*mut OptionSet) -> *const u8, h, {
     if BufferRef::from_raw_unchecked(buffer).read(buf::UNDO_FILE) == 0 && *UNDO_FILE == 0 { return ptr::null(); }
     let w = &*h.windows();
     let mut hash = [0u8;32];
-    let mut candidate = *w.first_buffer();
-    while !candidate.is_null() {
-        if (candidate == buffer || (*args).flags & 1 != 0 || (*args).flags == 0)
-            && !crate::value::window::eval_retired::reovim_window_buffer_changed(candidate) && !BufferRef::from_raw_unchecked(candidate).read(buf::MEMFILE).is_null() {
-            crate::upcalls_l2_storage::reovim_upcall_l2s_undo_hash(candidate,hash.as_mut_ptr());
-            h.read_undo(ptr::null_mut(),hash.as_ptr(),load(candidate,crate::value::window::BUF_FNAME));
+    for candidate in BufferIter::from_raw(*w.first_buffer()) {
+        if (candidate.as_ptr() == buffer || (*args).flags & 1 != 0 || (*args).flags == 0)
+            && !crate::value::window::eval_retired::reovim_window_buffer_changed(candidate.as_ptr()) && !candidate.read(buf::MEMFILE).is_null() {
+            crate::upcalls_l2_storage::reovim_upcall_l2s_undo_hash(candidate.as_ptr(),hash.as_mut_ptr());
+            h.read_undo(ptr::null_mut(),hash.as_ptr(),candidate.read(buf::FNAME).cast_const());
         }
-        candidate = BufferRef::from_raw_unchecked(candidate).read(buf::NEXT);
     }
     ptr::null()
 });
@@ -3168,17 +3138,8 @@ export!(reovim_get_option_value_for, (index:i32,flags:i32,scope:i32,from:*mut c_
         {
             return None;
         }
-        let mut shown = false;
-        if window.is_null() {
-            let mut win_cur = *w.first_win();
-            while !win_cur.is_null() {
-                if WindowRef::from_raw_unchecked(win_cur).read(win::BUFFER) == buffer {
-                    shown = true;
-                    break;
-                }
-                win_cur = WindowRef::from_raw_unchecked(win_cur).read(win::NEXT);
-            }
-        }
+        let shown = window.is_null()
+            && WindowIter::from_raw(*w.first_win()).any(|win_cur| win_cur.read(win::BUFFER) == buffer);
         if window.is_null() && !shown {
             let current = *w.current_buf();
             if *BufferRef::from_raw_unchecked(current).read(buf::TYPE) == b'p' {
@@ -3314,14 +3275,12 @@ option_cb!(reovim_did_set_paste, (_args:*mut OptionSet) -> *const u8, h, {
     let free = crate::allocation::xfree;
     if **globals.last().unwrap() != 0 {
         if PASTE_STATE[0].load(Ordering::Relaxed) == 0 {
-            let mut buffer = *w.first_buffer();
-            while !buffer.is_null() {
-                for entry in fields { ptr::copy_nonoverlapping(field::<u8>(buffer,entry.value),field::<u8>(buffer,entry.saved),entry.size); }
-                let saved = BufferRef::from_raw_unchecked(buffer).field(buf::SOFT_TABSTOP_SAVED);
+            for buffer in BufferIter::from_raw(*w.first_buffer()) {
+                for entry in fields { ptr::copy_nonoverlapping(buffer.raw_field::<u8>(entry.value),buffer.raw_field::<u8>(entry.saved),entry.size); }
+                let saved = buffer.field(buf::SOFT_TABSTOP_SAVED);
                 if !(*saved).is_null() { free((*saved).cast()); }
-                let text = BufferRef::from_raw_unchecked(buffer).read(buf::SOFT_TABSTOP_TEXT);
+                let text = buffer.read(buf::SOFT_TABSTOP_TEXT);
                 *saved = if !text.is_null() && text != h.empty() { duplicate_option_text(h,bytes(text)) } else { ptr::null_mut() };
-                buffer = BufferRef::from_raw_unchecked(buffer).read(buf::NEXT);
             }
             for (index,global) in globals[..4].iter().enumerate() {
                 PASTE_STATE[index + 1].store(**global, Ordering::Relaxed);
@@ -3336,16 +3295,14 @@ option_cb!(reovim_did_set_paste, (_args:*mut OptionSet) -> *const u8, h, {
             let text = *crate::options::retired::reovim_paste_strings(0);
             *saved = if !text.is_null() && text != h.empty() { duplicate_option_text(h,bytes(text)) } else { ptr::null_mut() };
         }
-        let mut buffer = *w.first_buffer();
-        while !buffer.is_null() {
-            for entry in fields { ptr::write_bytes(field::<u8>(buffer,entry.value),0,entry.size); }
-            let text = BufferRef::from_raw_unchecked(buffer).field(buf::SOFT_TABSTOP_TEXT);
+        for buffer in BufferIter::from_raw(*w.first_buffer()) {
+            for entry in fields { ptr::write_bytes(buffer.raw_field::<u8>(entry.value),0,entry.size); }
+            let text = buffer.field(buf::SOFT_TABSTOP_TEXT);
             if !(*text).is_null() { free_option(h,*text); }
             *text = h.empty();
-            let array = BufferRef::from_raw_unchecked(buffer).field(buf::SOFT_TABSTOPS);
+            let array = buffer.field(buf::SOFT_TABSTOPS);
             free((*array).cast());
             *array = ptr::null_mut();
-            buffer = BufferRef::from_raw_unchecked(buffer).read(buf::NEXT);
         }
         *globals[0] = 0;
         *globals[1] = 0;
@@ -3357,18 +3314,16 @@ option_cb!(reovim_did_set_paste, (_args:*mut OptionSet) -> *const u8, h, {
         if !(*text).is_null() { free_option(h,*text); }
         *text = h.empty();
     } else if PASTE_STATE[0].load(Ordering::Relaxed) != 0 {
-        let mut buffer = *w.first_buffer();
-        while !buffer.is_null() {
-            for entry in fields { ptr::copy_nonoverlapping(field::<u8>(buffer,entry.saved),field::<u8>(buffer,entry.value),entry.size); }
-            let text = BufferRef::from_raw_unchecked(buffer).field(buf::SOFT_TABSTOP_TEXT);
+        for buffer in BufferIter::from_raw(*w.first_buffer()) {
+            for entry in fields { ptr::copy_nonoverlapping(buffer.raw_field::<u8>(entry.saved),buffer.raw_field::<u8>(entry.value),entry.size); }
+            let text = buffer.field(buf::SOFT_TABSTOP_TEXT);
             if !(*text).is_null() { free_option(h,*text); }
-            let saved = BufferRef::from_raw_unchecked(buffer).read(buf::SOFT_TABSTOP_SAVED);
+            let saved = buffer.read(buf::SOFT_TABSTOP_SAVED);
             *text = if saved.is_null() { h.empty() } else { duplicate_option_text(h,bytes(saved)) };
-            let array = BufferRef::from_raw_unchecked(buffer).field(buf::SOFT_TABSTOPS);
+            let array = buffer.field(buf::SOFT_TABSTOPS);
             free((*array).cast());
             if !(*text).is_null() && *text != h.empty() { crate::upcalls_l3::reovim_upcall_l3_tabstop_set(*text,array); }
             else { *array = ptr::null_mut(); }
-            buffer = BufferRef::from_raw_unchecked(buffer).read(buf::NEXT);
         }
         *globals[0] = PASTE_STATE[1].load(Ordering::Relaxed);
         *globals[1] = PASTE_STATE[2].load(Ordering::Relaxed);

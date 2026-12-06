@@ -210,77 +210,45 @@ use crate::value::abi_types::exestack;
 use crate::value::abi_types::script_items;
 use crate::value::mbyte::retired::reovim_mbyte_host;
 use crate::value::window::eval_retired::REOVIM_WINDOW_HOST;
-pub unsafe extern "C" fn last_set_msg(a0: OptionContext) {
-    unsafe {
-        crate::upcalls_l4_eval::reovim_upcall_l4e_e_last_set_msg(core::mem::transmute::<
-            OptionContext,
-            crate::value::abi_types::ScriptContext,
-        >(a0))
-    }
+macro_rules! retired_shim {
+    (safe $(#[$meta:meta])* $name:ident ($($arg:ident : $typ:ty),* $(,)?) $(-> $ret:ty)? => $body:expr) => {
+        $(#[$meta])*
+        pub extern "C" fn $name($($arg: $typ),*) $(-> $ret)? {
+            // SAFETY: Main-thread option/UI upcall with no raw caller pointers.
+            unsafe { $body }
+        }
+    };
+    ($(#[$meta:meta])* $name:ident ($($arg:ident : $typ:ty),* $(,)?) $(-> $ret:ty)? => $body:expr) => {
+        $(#[$meta])*
+        pub unsafe extern "C" fn $name($($arg: $typ),*) $(-> $ret)? {
+            // SAFETY: Caller obeys the forwarded C-ABI contract on the main thread.
+            unsafe { $body }
+        }
+    };
 }
-pub unsafe extern "C" fn pum_display(a0: *mut PopupItem, a1: i32, a2: i32, a3: bool, a4: i32) {
-    unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_pum_display(a0.cast(), a1, a2, a3, a4) }
-}
-pub extern "C" fn sb_text_start_cmdline() {
-    // SAFETY: Main-thread message host call.
-    unsafe {
-        crate::message::reovim_sb_text_start_cmdline(
-            &raw const crate::message::retired::reovim_message_core_host,
-        );
-    }
-}
+
+retired_shim!(last_set_msg(a0: OptionContext) => crate::upcalls_l4_eval::reovim_upcall_l4e_e_last_set_msg(core::mem::transmute::<OptionContext, crate::value::abi_types::ScriptContext>(a0)));
+retired_shim!(pum_display(a0: *mut PopupItem, a1: i32, a2: i32, a3: bool, a4: i32) => crate::upcalls_l6_grid::reovim_upcall_l6g_pum_display(a0.cast(), a1, a2, a3, a4));
+retired_shim!(safe sb_text_start_cmdline() => crate::message::reovim_sb_text_start_cmdline(&raw const crate::message::retired::reovim_message_core_host));
 pub use crate::autocmd::retired::set_context_in_autocmd;
 pub(super) use crate::upcalls_l3::reovim_upcall_l3_spell_compile_cap as reovim_spell_compile_cap_direct;
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_viml_free_ast as viml_pexpr_free_ast;
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_viml_parse as viml_pexpr_parse;
 pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_pum_redraw as pum_redraw;
-pub unsafe extern "C" fn xmalloc(a0: usize) -> *mut u8 {
-    // SAFETY: Caller handles allocation lifetime per Vim `xmalloc` contract.
-    unsafe { crate::allocation::xmalloc(a0).cast() }
-}
+retired_shim!(xmalloc(a0: usize) -> *mut u8 => crate::allocation::xmalloc(a0).cast());
 pub use crate::upcalls_l3::reovim_upcall_l3_last_search_pattern as last_search_pattern;
 pub use crate::upcalls_l3::reovim_upcall_l3_last_search_pattern_len as last_search_pattern_len;
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_backslash_halve_save as backslash_halve_save;
-pub unsafe extern "C" fn call_func_retlist(
-    a0: *const u8,
-    a1: i32,
-    a2: *mut crate::value::Value,
-) -> *mut c_void {
-    // SAFETY: Caller passes valid function name, arg count, and Value array.
-    unsafe {
-        crate::upcalls_l4_eval::reovim_upcall_l4e_e_call_func_retlist(a0.cast(), a1, a2.cast())
-    }
-}
-pub unsafe extern "C" fn call_func_retstr(
-    a0: *const u8,
-    a1: i32,
-    a2: *mut crate::value::Value,
-) -> *mut c_void {
-    // SAFETY: Caller passes valid function name, arg count, and Value array.
-    unsafe {
-        crate::upcalls_l4_eval::reovim_upcall_l4e_e_call_func_retstr(a0.cast(), a1, a2.cast())
-    }
-}
+retired_shim!(call_func_retlist(a0: *const u8, a1: i32, a2: *mut crate::value::Value) -> *mut c_void => crate::upcalls_l4_eval::reovim_upcall_l4e_e_call_func_retlist(a0.cast(), a1, a2.cast()));
+retired_shim!(call_func_retstr(a0: *const u8, a1: i32, a2: *mut crate::value::Value) -> *mut c_void => crate::upcalls_l4_eval::reovim_upcall_l4e_e_call_func_retstr(a0.cast(), a1, a2.cast()));
 pub(crate) use crate::autocmd::retired::check_ei;
 pub(crate) use crate::autocmd::retired::do_filetype_autocmd;
 pub use crate::paths::retired::entry_expand_wildcards_eval as expand_wildcards_eval;
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_e_get_echo_hl_id as get_echo_hl_id;
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_ptr2cells as ptr2cells;
 pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_on_scrollback_option_changed as on_scrollback_option_changed;
-pub unsafe extern "C" fn rem_backslash(a0: *const u8) -> bool {
-    // SAFETY: Caller passes valid C string pointer; wrapper adapts `C-unwind` upcall to `extern "C"` fn pointer.
-    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_t_rem_backslash(a0) }
-}
-pub unsafe extern "C" fn set_context_for_expression(a0: *mut c_void, a1: *const u8, a2: i32) {
-    // SAFETY: Caller passes valid expand_T pointer and expression C string.
-    unsafe {
-        crate::upcalls_l4_eval::reovim_upcall_l4e_e_set_context_for_expr(
-            a0,
-            a1.cast_mut().cast(),
-            a2,
-        )
-    }
-}
+retired_shim!(rem_backslash(a0: *const u8) -> bool => crate::upcalls_l4_eval::reovim_upcall_l4e_t_rem_backslash(a0));
+retired_shim!(set_context_for_expression(a0: *mut c_void, a1: *const u8, a2: i32) => crate::upcalls_l4_eval::reovim_upcall_l4e_e_set_context_for_expr(a0, a1.cast_mut().cast(), a2));
 pub use crate::options::option_retired::c_csh_like_shell as csh_like_shell;
 pub(crate) use crate::upcalls_l2::reovim_upcall_l2_diff_buf_adjust as diff_buf_adjust;
 pub(crate) use crate::upcalls_l2::reovim_upcall_l2_diffanchors_changed as diffanchors_changed;
@@ -295,20 +263,8 @@ pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_isprintc as vim_isprintc
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_iswordc as vim_iswordc;
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_strsize as vim_strsize;
 pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_notify_theme as terminal_notify_theme;
-pub unsafe extern "C" fn expand_argopt(
-    a0: *mut u8,
-    a1: *mut c_void,
-    a2: *mut crate::value::abi_types::Match,
-    a3: *mut *mut *mut u8,
-    a4: *mut i32,
-) -> i32 {
-    // SAFETY: Caller passes valid completion arguments per `expand_argopt` ABI.
-    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_expand_argopt(a0, a1, a2.cast(), a3, a4) }
-}
-pub unsafe extern "C" fn expand_env_save_opt(a0: *mut u8, a1: bool) -> *mut u8 {
-    // SAFETY: Caller passes valid C string pointer for environment expansion.
-    unsafe { crate::environment::expand::expand_env_save_opt_c(a0.cast_const().cast(), a1) }
-}
+retired_shim!(expand_argopt(a0: *mut u8, a1: *mut c_void, a2: *mut crate::value::abi_types::Match, a3: *mut *mut *mut u8, a4: *mut i32) -> i32 => crate::upcalls_l4_eval::reovim_upcall_l4e_expand_argopt(a0, a1, a2.cast(), a3, a4));
+retired_shim!(expand_env_save_opt(a0: *mut u8, a1: bool) -> *mut u8 => crate::environment::expand::expand_env_save_opt_c(a0.cast_const().cast(), a1));
 pub use crate::options::option_retired::c_find_option_len as find_option_len;
 pub use crate::options::option_retired::c_get_option as get_option;
 pub(crate) use crate::upcalls_l2::reovim_upcall_l2_get_shada_parameter as get_shada_parameter;
@@ -318,10 +274,7 @@ pub use crate::upcalls_l4_eval::reovim_upcall_l4e_expand_packadd_dir as ExpandPa
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_expand_rt_dir as ExpandRTDir;
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_expand_runtime_cmd as expand_runtime_cmd;
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_find_help_tags as find_help_tags;
-pub unsafe extern "C" fn match_user(a0: *mut u8) -> i32 {
-    // SAFETY: Caller passes valid C string pointer for user name matching.
-    unsafe { crate::environment::users::entry_match_user(a0.cast_const().cast()) }
-}
+retired_shim!(match_user(a0: *mut u8) -> i32 => crate::environment::users::entry_match_user(a0.cast_const().cast()));
 pub(crate) use crate::environment::access::reovim_vim_unsetenv_ext as vim_unsetenv_ext;
 pub use crate::environment::runtime::reovim_vim_getenv as vim_getenv;
 pub(crate) use crate::options::option_retired::c_reovim_buffer_option_callback as reovim_buffer_option_callback;
@@ -1529,85 +1482,50 @@ pub unsafe extern "C" fn init_window_config(config: *mut c_void) {
         base.add(472).cast::<i32>().write(i32::MAX);
     }
 }
-/// `expand_env_esc(source, out, (int)capacity, escape, one, (char *)start)`
-pub unsafe extern "C" fn expand_environment(
-    source: *const u8,
-    out: *mut u8,
-    capacity: usize,
-    escape: bool,
-    one: bool,
-    start: *const u8,
-) {
-    unsafe {
-        crate::environment::expand::reovim_expand_env_esc(
-            source,
-            out,
-            capacity as i32,
-            escape,
-            one,
-            start,
-        );
-    }
-}
+retired_shim!(
+    /// `expand_env_esc(source, out, (int)capacity, escape, one, (char *)start)`
+    expand_environment(source: *const u8, out: *mut u8, capacity: usize, escape: bool, one: bool, start: *const u8) => { crate::environment::expand::reovim_expand_env_esc(source, out, capacity as i32, escape, one, start); }
+);
 /// `_(text)`: the build has no libintl, so `_()` is the identity.
 pub unsafe extern "C" fn translate(text: *const u8) -> *const u8 {
     text
 }
-/// `emsg(_(message))`
-pub unsafe extern "C" fn error_message(message: *const u8) {
-    unsafe {
-        crate::message::emsg(message);
-    }
-}
-/// `vim_beep(kOptBoFlagWildmode)`
-pub extern "C" fn completion_beep() {
-    // SAFETY: Main-thread UI beep upcall with constant flag.
-    unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_vim_beep(524288) }
-}
-/// `vim_beep(kOptBoFlagError)`
-pub extern "C" fn cmdline_error_beep() {
-    // SAFETY: Main-thread UI beep upcall with constant flag.
-    unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_vim_beep(64) }
-}
-/// `ui_has(kUICmdline)`
-pub extern "C" fn cmdline_external_ui() -> bool {
-    // SAFETY: Main-thread UI capability query with constant capability ID.
-    unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_has(0) }
-}
-/// `ui_has(kUIWildmenu)`
-pub extern "C" fn completion_external_wildmenu() -> bool {
-    // SAFETY: Main-thread UI capability query with constant capability ID.
-    unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_has(3) }
-}
-/// `ui_call_cmdline_pos(position, level)`
-pub extern "C" fn cmdline_ui_position(position: i32, level: i32) {
-    // SAFETY: Main-thread UI cmdline position notification with scalar coordinates.
-    unsafe {
-        crate::upcalls_l6_ui::reovim_upcall_l6u_c_cmdline_pos(i64::from(position), i64::from(level))
-    }
-}
-/// `semsg(_(e_nomatch2), pattern)`
-pub unsafe extern "C" fn completion_no_match(pattern: *const u8) {
-    unsafe {
-        semsg_fmt(c"E480: No match: %s".as_ptr().cast(), &[Str(pattern)]);
-    }
-}
-/// `semsg(_(e_invarg2), type)`
-pub unsafe extern "C" fn completion_type_error(kind: *const u8) {
-    unsafe {
-        semsg_fmt(c"E475: Invalid argument: %s".as_ptr().cast(), &[Str(kind)]);
-    }
-}
-/// `eval_has_provider("clipboard", false)`
-pub extern "C" fn cmdline_clipboard_provider() -> bool {
-    // SAFETY: Static C string literal `"clipboard"` passed to main-thread provider query.
-    unsafe {
-        crate::upcalls_l4_eval::reovim_upcall_l4e_e_eval_has_provider(
-            c"clipboard".as_ptr().cast(),
-            false,
-        )
-    }
-}
+retired_shim!(
+    /// `emsg(_(message))`
+    error_message(message: *const u8) => { crate::message::emsg(message); }
+);
+retired_shim!(safe
+    /// `vim_beep(kOptBoFlagWildmode)`
+    completion_beep() => crate::upcalls_l6_ui::reovim_upcall_l6u_vim_beep(524288)
+);
+retired_shim!(safe
+    /// `vim_beep(kOptBoFlagError)`
+    cmdline_error_beep() => crate::upcalls_l6_ui::reovim_upcall_l6u_vim_beep(64)
+);
+retired_shim!(safe
+    /// `ui_has(kUICmdline)`
+    cmdline_external_ui() -> bool => crate::upcalls_l6_ui::reovim_upcall_l6u_has(0)
+);
+retired_shim!(safe
+    /// `ui_has(kUIWildmenu)`
+    completion_external_wildmenu() -> bool => crate::upcalls_l6_ui::reovim_upcall_l6u_has(3)
+);
+retired_shim!(safe
+    /// `ui_call_cmdline_pos(position, level)`
+    cmdline_ui_position(position: i32, level: i32) => crate::upcalls_l6_ui::reovim_upcall_l6u_c_cmdline_pos(i64::from(position), i64::from(level))
+);
+retired_shim!(
+    /// `semsg(_(e_nomatch2), pattern)`
+    completion_no_match(pattern: *const u8) => { semsg_fmt(c"E480: No match: %s".as_ptr().cast(), &[Str(pattern)]); }
+);
+retired_shim!(
+    /// `semsg(_(e_invarg2), type)`
+    completion_type_error(kind: *const u8) => { semsg_fmt(c"E475: Invalid argument: %s".as_ptr().cast(), &[Str(kind)]); }
+);
+retired_shim!(safe
+    /// `eval_has_provider("clipboard", false)`
+    cmdline_clipboard_provider() -> bool => crate::upcalls_l4_eval::reovim_upcall_l4e_e_eval_has_provider(c"clipboard".as_ptr().cast(), false)
+);
 /// `viml_parser_init(state, parser_simple_get_line, cookie, colors)` (an inline wrapper of
 /// `reovim_viml_init`).
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_viml_init_simple as cmdline_expression_parser_init;

@@ -200,22 +200,106 @@ impl<Tag> TypedRef<Tag> {
 
 macro_rules! typed_getter {
     ($(#[$meta:meta])* $name:ident -> $ret:ty, $field:path) => {
+        typed_getter!(@impl $(#[$meta])* $name -> $ret, $field, |v| v);
+    };
+    (opt_ref $(#[$meta:meta])* $name:ident -> $target:ident, $field:path) => {
+        typed_getter!(@impl $(#[$meta])* $name -> Option<$target>, $field, $target::from_raw);
+    };
+    (@impl $(#[$meta:meta])* $name:ident -> $ret:ty, $field:path, $map:expr) => {
         $(#[$meta])*
         #[inline(always)]
         pub unsafe fn $name(self) -> $ret {
+            let map = $map;
             // SAFETY: Caller guarantees `self` is a live native struct; `$field` is a verified single-source offset.
-            unsafe { self.read($field) }
-        }
-    };
-    (opt_ref $(#[$meta:meta])* $name:ident -> $target:ident, $field:path) => {
-        $(#[$meta])*
-        #[inline(always)]
-        pub unsafe fn $name(self) -> Option<$target> {
-            // SAFETY: Caller guarantees `self` is a live native struct; `$field` is a verified single-source offset.
-            $target::from_raw(unsafe { self.read($field) })
+            map(unsafe { self.read($field) })
         }
     };
 }
+
+/// Tag types whose native structs form an intrusive singly-linked list via a `NEXT` pointer.
+pub trait LinkedListTag: Sized {
+    /// Byte offset of the `*_next` pointer field within the native struct.
+    const NEXT: FieldOffset<Self, *mut c_void>;
+}
+
+impl LinkedListTag for BufferTag {
+    const NEXT: FieldOffset<Self, *mut c_void> = buf::NEXT;
+}
+
+impl LinkedListTag for WindowTag {
+    const NEXT: FieldOffset<Self, *mut c_void> = win::NEXT;
+}
+
+impl LinkedListTag for TabpageTag {
+    const NEXT: FieldOffset<Self, *mut c_void> = tab::NEXT;
+}
+
+/// Safe iterator over a native intrusive linked list (`buf_T`, `win_T`, or `tabpage_T`).
+///
+/// The safety invariant is established once at construction (`from_raw` / `from_ref` / `iter`):
+/// every node reachable via `NEXT` must remain live and non-cyclic for the iterator's lifetime.
+pub struct ListIter<Tag: LinkedListTag> {
+    current: Option<TypedRef<Tag>>,
+}
+
+impl<Tag: LinkedListTag> ListIter<Tag> {
+    /// Creates an iterator starting at raw head pointer `first` (empty if null).
+    ///
+    /// # Safety
+    /// If `first` is non-null, `first` and every node reachable via `Tag::NEXT` must be a live,
+    /// non-cyclic native struct matching `Tag` for the lifetime of the iterator.
+    #[inline(always)]
+    pub unsafe fn from_raw(first: *mut c_void) -> Self {
+        Self {
+            current: TypedRef::from_raw(first),
+        }
+    }
+
+    /// Creates an iterator starting at an optional typed handle `first`.
+    ///
+    /// # Safety
+    /// If `first` is `Some`, every node reachable via `Tag::NEXT` must remain live and non-cyclic
+    /// for the lifetime of the iterator.
+    #[inline(always)]
+    pub unsafe fn from_ref(first: Option<TypedRef<Tag>>) -> Self {
+        Self { current: first }
+    }
+}
+
+impl<Tag: LinkedListTag> Iterator for ListIter<Tag> {
+    type Item = TypedRef<Tag>;
+
+    #[inline(always)]
+    fn next(&mut self) -> Option<Self::Item> {
+        let current = self.current?;
+        // SAFETY: Constructor safety contract guarantees `current` is live and `Tag::NEXT` is valid.
+        self.current = TypedRef::from_raw(unsafe { current.read(Tag::NEXT) });
+        Some(current)
+    }
+}
+
+impl<Tag: LinkedListTag> TypedRef<Tag> {
+    /// Iterates starting from `self` through the intrusive `Tag::NEXT` chain.
+    ///
+    /// # Safety
+    /// `self` and every node reachable via `Tag::NEXT` must remain live and non-cyclic for the
+    /// lifetime of the iterator.
+    #[inline(always)]
+    pub unsafe fn iter(self) -> ListIter<Tag> {
+        ListIter {
+            current: Some(self),
+        }
+    }
+}
+
+/// Iterator over a `buf_T` linked list (`b_next`).
+pub type BufferIter = ListIter<BufferTag>;
+
+/// Iterator over a `win_T` linked list (`w_next`).
+pub type WindowIter = ListIter<WindowTag>;
+
+/// Iterator over a `tabpage_T` linked list (`tp_next`).
+pub type TabpageIter = ListIter<TabpageTag>;
 
 impl BufferRef {
     typed_getter!(opt_ref
@@ -763,6 +847,17 @@ mod tests {
             assert_eq!(t1.last_win(), Some(w2));
             assert_eq!(t1.read(tab::CH_USED), 2);
             assert!(t1.read(tab::CLOSED_PRE));
+
+            let bufs: Vec<BufferRef> = BufferIter::from_raw(b1.as_ptr()).collect();
+            assert_eq!(bufs, vec![b1, b2]);
+            assert_eq!(BufferIter::from_raw(core::ptr::null_mut()).count(), 0);
+
+            let wins: Vec<WindowRef> = w1.iter().collect();
+            assert_eq!(wins, vec![w1, w2]);
+
+            let tabs: Vec<TabpageRef> = TabpageIter::from_ref(Some(t1)).collect();
+            assert_eq!(tabs, vec![t1, t2]);
+            assert_eq!(TabpageIter::from_ref(None).count(), 0);
         }
     }
 
