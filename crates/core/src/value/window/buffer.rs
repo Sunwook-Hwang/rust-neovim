@@ -1,12 +1,52 @@
 // Buffer identities and window history use borrowed native storage.
-unsafe fn buf_valid(buffer: *mut c_void) -> bool {
+use reovim_base::typed_refs::BufferRef as BufHandle;
+
+fn resolve_buf_lookup_number(number: i32, alt_fnum: i32) -> i32 {
+    if number == 0 { alt_fnum } else { number }
+}
+
+fn should_reuse_buffer(
+    has_full_name: bool,
+    window_count: i32,
+    has_terminal: bool,
+    empty_or_unloaded: bool,
+    is_special_bt: bool,
+    is_changed: bool,
+) -> bool {
+    !has_full_name
+        && window_count <= 1
+        && !has_terminal
+        && empty_or_unloaded
+        && !is_special_bt
+        && !is_changed
+}
+
+fn matches_wininfo_primary(
+    same_window: bool,
+    skip_diff: bool,
+    other_tab_diff: bool,
+    options: bool,
+    optset: bool,
+) -> bool {
+    same_window && (!skip_diff || !other_tab_diff) && (!options || optset)
+}
+
+fn matches_wininfo_fallback(
+    other_tab_diff: bool,
+    options: bool,
+    optset: bool,
+    same_buffer: bool,
+) -> bool {
+    !other_tab_diff && (!options || optset || same_buffer)
+}
+
+unsafe fn buf_valid_ref(buf: BufHandle) -> bool {
+    // SAFETY: Walks the intrusive buffer doubly-linked list on the main thread.
     unsafe {
-        if buffer.is_null() {
-            return false;
-        }
+        let target = buf.as_ptr();
         let mut current = *super::LAST_BUFFER;
         while !current.is_null() {
-            if current == buffer {
+            if current == target {
                 return true;
             }
             current = load(current, super::BUFFER_PREV);
@@ -14,44 +54,79 @@ unsafe fn buf_valid(buffer: *mut c_void) -> bool {
         false
     }
 }
+
+unsafe fn buf_valid(buffer: *mut c_void) -> bool {
+    let Some(buf) = BufHandle::from_raw(buffer) else {
+        return false;
+    };
+    // SAFETY: `buf` is non-null; `buf_valid_ref` walks the live buffer list on the main thread.
+    unsafe { buf_valid_ref(buf) }
+}
 export!(reovim_buf_valid,buf_valid,(buffer:*mut c_void)->bool);
 unsafe fn bufref_valid(reference: *mut BufferRef) -> bool {
+    // SAFETY: Caller passes a valid `BufferRef` pointer on the main thread.
     unsafe {
         (*reference).free_count == *crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_free_count()
             || (buf_valid((*reference).buffer)
-                && (*reference).number == load::<i32>((*reference).buffer, crate::value::window::BUF_NUMBER))
+                && (*reference).number
+                    == load::<i32>((*reference).buffer, crate::value::window::BUF_NUMBER))
     }
 }
 export!(reovim_bufref_valid,bufref_valid,(reference:*mut BufferRef)->bool);
 unsafe fn curbuf_reusable() -> bool {
+    // SAFETY: Reads current buffer fields on the main thread.
     unsafe {
-        let buffer = *super::host::current_buf();
-        !buffer.is_null()
-            && load::<*mut c_void>(buffer, crate::value::window::BUFFER_FULL_NAME).is_null()
-            && load::<i32>(buffer, crate::value::window::BUF_WINDOWS) <= 1
-            && load::<*mut c_void>(buffer, crate::value::window::BUF_TERMINAL).is_null()
-            && (load::<*mut c_void>(buffer, crate::value::window::BUFFER_MEMFILE).is_null() || super::host::buffer_empty(buffer))
-            && !super::host::buffer_type(buffer, false)
-            && !crate::value::window::eval_retired::reovim_window_buffer_changed(buffer)
+        let Some(buf) = BufHandle::from_raw(*super::host::current_buf()) else {
+            return false;
+        };
+        let ptr = buf.as_ptr();
+        let has_full_name = !load::<*mut c_void>(ptr, crate::value::window::BUFFER_FULL_NAME).is_null();
+        let window_count = load::<i32>(ptr, crate::value::window::BUF_WINDOWS);
+        let has_terminal = !load::<*mut c_void>(ptr, crate::value::window::BUF_TERMINAL).is_null();
+        if !should_reuse_buffer(has_full_name, window_count, has_terminal, true, false, false) {
+            return false;
+        }
+        let empty_or_unloaded = load::<*mut c_void>(ptr, crate::value::window::BUFFER_MEMFILE)
+            .is_null()
+            || super::host::buffer_empty(ptr);
+        if !empty_or_unloaded {
+            return false;
+        }
+        let is_special_bt = super::host::buffer_type(ptr, false);
+        let is_changed = crate::value::window::eval_retired::reovim_window_buffer_changed(ptr);
+        should_reuse_buffer(
+            has_full_name,
+            window_count,
+            has_terminal,
+            empty_or_unloaded,
+            is_special_bt,
+            is_changed,
+        )
     }
 }
 export!(reovim_curbuf_reusable,curbuf_reusable,()->bool);
 unsafe fn buflist_findnr(number: i32) -> *mut c_void {
+    // SAFETY: Looks up buffer by number or current window's alternate file number on the main thread.
     unsafe {
-        eval_retired::reovim_buffer_lookup(if number == 0 {
-            load(*super::host::current_win(), super::WIN_ALT_FNUM)
-        } else {
-            number
-        })
+        let lookup = resolve_buf_lookup_number(
+            number,
+            if number == 0 {
+                load(*super::host::current_win(), super::WIN_ALT_FNUM)
+            } else {
+                0
+            },
+        );
+        eval_retired::reovim_buffer_lookup(lookup)
     }
 }
 export!(reovim_buflist_findnr,buflist_findnr,(number:i32)->*mut c_void);
 unsafe fn buflist_nr2name(number: i32, full: i32, help: i32) -> *mut u8 {
+    // SAFETY: Looks up live buffer by number and formats its filename on the main thread.
     unsafe {
-        let buffer = buflist_findnr(number);
-        if buffer.is_null() {
+        let Some(buf) = BufHandle::from_raw(buflist_findnr(number)) else {
             return ptr::null_mut();
-        }
+        };
+        let buffer = buf.as_ptr();
         eval_retired::reovim_buffer_replace_home(
             if help != 0 { buffer } else { ptr::null_mut() },
             load(
@@ -67,17 +142,17 @@ unsafe fn buflist_nr2name(number: i32, full: i32, help: i32) -> *mut u8 {
 }
 export!(reovim_buflist_nr2name,buflist_nr2name,(number:i32,full:i32,help:i32)->*mut u8);
 unsafe fn wininfo_other_tab_diff(info: *mut c_void) -> bool {
+    // SAFETY: Caller passes a live `wininfo_T` pointer on the main thread.
     unsafe {
         load::<i32>(info, super::INFO_DIFF) != 0
             && !tabpage_win_valid(*super::host::current_tab(), load(info, super::INFO_WINDOW))
     }
 }
 export!(reovim_wininfo_other_tab_diff,wininfo_other_tab_diff,(info:*mut c_void)->bool);
-unsafe fn find_wininfo(buffer: *mut c_void,
-    options: bool,
-    skip_diff: bool,
-) -> *mut c_void {
+unsafe fn find_wininfo_ref(buf: BufHandle, options: bool, skip_diff: bool) -> *mut c_void {
+    // SAFETY: Caller guarantees `buf` is a live `buf_T` with initialized `b_wininfo` list.
     unsafe {
+        let buffer = buf.as_ptr();
         let count = load::<usize>(buffer, crate::value::window::BUFFER_INFOS_SIZE);
         let items = load::<*mut *mut c_void>(buffer, crate::value::window::BUFFER_INFOS_ITEMS);
         let infos = core::slice::from_raw_parts(
@@ -88,23 +163,23 @@ unsafe fn find_wininfo(buffer: *mut c_void,
             },
             count,
         );
+        let cur_win = *super::host::current_win();
         for &info in infos {
-            if load::<*mut c_void>(info, super::INFO_WINDOW) == *super::host::current_win()
-                && (!skip_diff || !wininfo_other_tab_diff(info))
-                && (!options || load::<bool>(info, super::INFO_OPTSET))
-            {
+            let same_window = load::<*mut c_void>(info, super::INFO_WINDOW) == cur_win;
+            let other_tab_diff = same_window && skip_diff && wininfo_other_tab_diff(info);
+            let optset = options && load::<bool>(info, super::INFO_OPTSET);
+            if matches_wininfo_primary(same_window, skip_diff, other_tab_diff, options, optset) {
                 return info;
             }
         }
         if skip_diff {
             for &info in infos {
                 let window = load::<*mut c_void>(info, super::INFO_WINDOW);
-                if !wininfo_other_tab_diff(info)
-                    && (!options
-                        || load::<bool>(info, super::INFO_OPTSET)
-                        || (!window.is_null()
-                            && load::<*mut c_void>(window, crate::value::window::WIN_BUFFER) == buffer))
-                {
+                let other_tab_diff = wininfo_other_tab_diff(info);
+                let optset = options && load::<bool>(info, super::INFO_OPTSET);
+                let same_buffer = !window.is_null()
+                    && load::<*mut c_void>(window, crate::value::window::WIN_BUFFER) == buffer;
+                if matches_wininfo_fallback(other_tab_diff, options, optset, same_buffer) {
                     return info;
                 }
             }
@@ -114,10 +189,15 @@ unsafe fn find_wininfo(buffer: *mut c_void,
         ptr::null_mut()
     }
 }
+unsafe fn find_wininfo(buffer: *mut c_void, options: bool, skip_diff: bool) -> *mut c_void {
+    // SAFETY: Caller guarantees `buffer` is a live non-null `buf_T`.
+    unsafe { find_wininfo_ref(BufHandle::from_raw_unchecked(buffer), options, skip_diff) }
+}
 export!(reovim_find_wininfo,find_wininfo,(buffer:*mut c_void,options:bool,skip_diff:bool)->*mut c_void);
-unsafe fn buflist_findfmark(buffer: *mut c_void) -> *mut c_void {
+unsafe fn buflist_findfmark_ref(buf: BufHandle) -> *mut c_void {
+    // SAFETY: Caller guarantees `buf` is a live `buf_T`.
     unsafe {
-        let info = find_wininfo(buffer, false, false);
+        let info = find_wininfo_ref(buf, false, false);
         if info.is_null() {
             super::host::default_fmark()
         } else {
@@ -125,21 +205,30 @@ unsafe fn buflist_findfmark(buffer: *mut c_void) -> *mut c_void {
         }
     }
 }
+unsafe fn buflist_findfmark(buffer: *mut c_void) -> *mut c_void {
+    // SAFETY: Caller guarantees `buffer` is a live non-null `buf_T`.
+    unsafe { buflist_findfmark_ref(BufHandle::from_raw_unchecked(buffer)) }
+}
 export!(reovim_buflist_findfmark,buflist_findfmark,(buffer:*mut c_void)->*mut c_void);
 unsafe fn buflist_name_nr(number: i32, name: *mut *mut u8, line: *mut i32) -> i32 {
+    // SAFETY: Caller passes writable `name`/`line` out-pointers on the main thread.
     unsafe {
-        let buffer = buflist_findnr(number);
-        if buffer.is_null() || load::<*mut u8>(buffer, crate::value::window::BUF_FNAME).is_null() {
+        let Some(buf) = BufHandle::from_raw(buflist_findnr(number)) else {
+            return 0;
+        };
+        let buffer = buf.as_ptr();
+        if load::<*mut u8>(buffer, crate::value::window::BUF_FNAME).is_null() {
             return 0;
         }
         *name = load(buffer, crate::value::window::BUF_FNAME);
-        let mark = buflist_findfmark(buffer);
+        let mark = buflist_findfmark_ref(buf);
         *line = load::<crate::value::mbyte::Position>(mark, crate::value::window::FMARK_POSITION).line;
         1
     }
 }
 export!(reovim_buflist_name_nr,buflist_name_nr,(number:i32,name:*mut *mut u8,line:*mut i32)->i32);
 unsafe fn getaltfname(message: bool) -> *mut u8 {
+    // SAFETY: Queries alternate buffer filename on the main thread.
     unsafe {
         let mut filename = ptr::null_mut();
         let mut line = 0;
@@ -155,6 +244,7 @@ unsafe fn getaltfname(message: bool) -> *mut u8 {
 }
 export!(reovim_getaltfname,getaltfname,(message:bool)->*mut u8);
 unsafe fn buflist_getfpos() {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let mark = buflist_findfmark(*super::host::current_buf());
         let position = load::<crate::value::mbyte::Position>(mark, crate::value::window::FMARK_POSITION);
@@ -177,6 +267,7 @@ unsafe fn buflist_getfpos() {
 }
 export!(reovim_buflist_getfpos,buflist_getfpos,()->());
 unsafe fn buf_hide(buffer: *mut c_void) -> bool {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         match *load::<*mut u8>(buffer, crate::value::window::BUFFER_HIDDEN) {
             b'u' | b'w' | b'd' => false,
@@ -195,6 +286,7 @@ unsafe fn calc_percentage(part: i64, whole: i64) -> i32 {
 }
 export!(reovim_calc_percentage,calc_percentage,(part:i64,whole:i64)->i32);
 unsafe fn buf_get_fname(buffer: *mut c_void) -> *const u8 {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let name = load::<*mut u8>(buffer, crate::value::window::BUF_FNAME);
         if name.is_null() { super::host::no_name() } else { name }
@@ -202,6 +294,7 @@ unsafe fn buf_get_fname(buffer: *mut c_void) -> *const u8 {
 }
 export!(reovim_buf_get_fname,buf_get_fname,(buffer:*mut c_void)->*const u8);
 unsafe fn clear_wininfo(buffer: *mut c_void) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let count = load::<usize>(buffer, crate::value::window::BUFFER_INFOS_SIZE);
         let items = load::<*mut *mut c_void>(buffer, crate::value::window::BUFFER_INFOS_ITEMS);
@@ -218,6 +311,7 @@ unsafe fn buflist_setfpos(buffer: *mut c_void,
     col: i32,
     copy_options: bool,
 ) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let count = load::<usize>(buffer, crate::value::window::BUFFER_INFOS_SIZE);
         let items = load::<*mut *mut c_void>(buffer, crate::value::window::BUFFER_INFOS_ITEMS);
@@ -276,6 +370,7 @@ unsafe fn buflist_setfpos(buffer: *mut c_void,
 }
 export!(reovim_buflist_setfpos,buflist_setfpos,(buffer:*mut c_void,window:*mut c_void,line:i32,col:i32,copy_options:bool)->());
 unsafe fn get_winopts(buffer: *mut c_void) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let window = *super::host::current_win();
         let options = field::<u8>(window, crate::value::window::WIN_ONEBUF_OPTIONS).cast();
@@ -337,6 +432,7 @@ unsafe fn get_winopts(buffer: *mut c_void) {
 }
 export!(reovim_get_winopts,get_winopts,(buffer:*mut c_void)->());
 pub unsafe fn bt_nofilename(buffer: *mut c_void) -> bool {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         if buffer.is_null() {
             return false;
@@ -350,6 +446,7 @@ pub unsafe fn bt_nofilename(buffer: *mut c_void) -> bool {
 }
 export!(reovim_bt_nofilename,bt_nofilename,(buffer:*mut c_void)->bool);
 unsafe fn bt_nofileread(buffer: *mut c_void) -> bool {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         if buffer.is_null() {
             return false;
@@ -360,6 +457,7 @@ unsafe fn bt_nofileread(buffer: *mut c_void) -> bool {
 }
 export!(reovim_bt_nofileread,bt_nofileread,(buffer:*mut c_void)->bool);
 unsafe fn bt_dontwrite(buffer: *mut c_void) -> bool {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         !buffer.is_null()
             && (matches!(*load::<*const u8>(buffer, super::BUFFER_BUFTYPE), b'n' | b'p')
@@ -368,6 +466,7 @@ unsafe fn bt_dontwrite(buffer: *mut c_void) -> bool {
 }
 export!(reovim_bt_dontwrite,bt_dontwrite,(buffer:*mut c_void)->bool);
 unsafe fn bt_dontwrite_msg(buffer: *mut c_void) -> bool {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         if bt_dontwrite(buffer) {
             super::host::buffer_write_error();
@@ -379,6 +478,7 @@ unsafe fn bt_dontwrite_msg(buffer: *mut c_void) -> bool {
 }
 export!(reovim_bt_dontwrite_msg,bt_dontwrite_msg,(buffer:*mut c_void)->bool);
 unsafe fn buf_spname(buffer: *mut c_void) -> *mut u8 {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let kind = load::<*const u8>(buffer, super::BUFFER_BUFTYPE);
         if *kind == b'q' {
@@ -409,6 +509,7 @@ unsafe fn buf_spname(buffer: *mut c_void) -> *mut u8 {
 }
 export!(reovim_buf_spname,buf_spname,(buffer:*mut c_void)->*mut u8);
 unsafe fn set_buflisted(on: i32) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let buffer = *super::host::current_buf();
         if on == load::<i32>(buffer, crate::value::window::BUF_LISTED) {
@@ -424,6 +525,7 @@ unsafe fn set_buflisted(on: i32) {
 }
 export!(reovim_set_buflisted,set_buflisted,(on:i32)->());
 unsafe fn value_change(text: *mut u8, last: *mut *mut u8) -> bool {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let old = *last;
         if text.is_null() != old.is_null()
@@ -454,6 +556,7 @@ struct BufferFileId {
     device: u64,
 }
 unsafe fn buf_set_file_id(buffer: *mut c_void) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let name = load::<*mut u8>(buffer, crate::value::window::BUF_FNAME);
         let mut id = core::mem::MaybeUninit::<BufferFileId>::uninit();
@@ -466,6 +569,7 @@ unsafe fn buf_set_file_id(buffer: *mut c_void) {
 }
 export!(reovim_buf_set_file_id,buf_set_file_id,(buffer:*mut c_void)->());
 unsafe fn buf_same_file_id(buffer: *mut c_void, id: *mut c_void) -> bool {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         load::<bool>(buffer, super::BUFFER_FILE_ID_VALID)
             && load::<BufferFileId>(buffer, super::BUFFER_FILE_ID) == *id.cast::<BufferFileId>()
@@ -477,6 +581,7 @@ unsafe fn otherfile_buf(buffer: *mut c_void,
     mut id: *mut c_void,
     mut valid: bool,
 ) -> bool {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let full = load::<*mut u8>(buffer, crate::value::window::BUFFER_FULL_NAME);
         if filename.is_null() || *filename == 0 || full.is_null() {
@@ -507,6 +612,7 @@ unsafe fn buflist_findname_file_id(filename: *mut u8,
     id: *mut c_void,
     valid: bool,
 ) -> *mut c_void {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let mut buffer = *super::LAST_BUFFER;
         while !buffer.is_null() {
@@ -522,6 +628,7 @@ unsafe fn buflist_findname_file_id(filename: *mut u8,
 }
 export!(reovim_buflist_findname_file_id,buflist_findname_file_id,(filename:*mut u8,id:*mut c_void,valid:bool)->*mut c_void);
 unsafe fn buflist_findname(filename: *mut u8) -> *mut c_void {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let mut id = core::mem::MaybeUninit::<BufferFileId>::uninit();
         let valid = super::host::file_id(filename, id.as_mut_ptr().cast());
@@ -530,6 +637,7 @@ unsafe fn buflist_findname(filename: *mut u8) -> *mut c_void {
 }
 export!(reovim_buflist_findname,buflist_findname,(filename:*mut u8)->*mut c_void);
 unsafe fn buflist_findname_exp(filename: *mut u8) -> *mut c_void {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let full = super::host::full_name(filename);
         if full.is_null() {
@@ -542,6 +650,7 @@ unsafe fn buflist_findname_exp(filename: *mut u8) -> *mut c_void {
 }
 export!(reovim_buflist_findname_exp,buflist_findname_exp,(filename:*mut u8)->*mut c_void);
 unsafe fn buf_time_compare(first: *const c_void, second: *const c_void) -> i32 {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let first = load::<i64>(*first.cast::<*mut c_void>(), crate::value::window::BUFFER_LAST_USED);
         let second = load::<i64>(*second.cast::<*mut c_void>(), crate::value::window::BUFFER_LAST_USED);
@@ -554,6 +663,7 @@ unsafe fn buf_time_compare(first: *const c_void, second: *const c_void) -> i32 {
 }
 export!(reovim_buf_time_compare,buf_time_compare,(first:*const c_void,second:*const c_void)->i32);
 unsafe fn buflist_slash_adjust() {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let mut buffer = *super::host::first_buffer();
         while !buffer.is_null() {
@@ -569,6 +679,7 @@ unsafe fn buflist_slash_adjust() {
 }
 export!(reovim_buflist_slash_adjust,buflist_slash_adjust,()->());
 unsafe fn can_unload_buffer(buffer: *mut c_void) -> bool {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let mut can_unload = load::<i32>(buffer, crate::value::window::BUFFER_LOCKED) == 0;
         if can_unload && *super::UPDATING_SCREEN {
@@ -596,6 +707,7 @@ unsafe fn can_unload_buffer(buffer: *mut c_void) -> bool {
 }
 export!(reovim_can_unload_buffer,can_unload_buffer,(buffer:*mut c_void)->bool);
 unsafe fn buf_close_terminal(buffer: *mut c_void) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         debug_assert!(!load::<*mut c_void>(buffer, crate::value::window::BUF_TERMINAL).is_null());
         *field::<i32>(buffer, crate::value::window::BUFFER_LOCKED) += 1;
@@ -605,6 +717,7 @@ unsafe fn buf_close_terminal(buffer: *mut c_void) {
 }
 export!(reovim_buf_close_terminal,buf_close_terminal,(buffer:*mut c_void)->());
 unsafe fn buf_clear_file(buffer: *mut c_void) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         *field::<i32>(buffer, crate::value::window::BUF_LINES) = 1;
         super::host::unchanged_buffer(buffer);
@@ -625,6 +738,7 @@ unsafe fn buf_clear_file(buffer: *mut c_void) {
 }
 export!(reovim_buf_clear_file,buf_clear_file,(buffer:*mut c_void)->());
 unsafe fn buf_clear() {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let count = load::<i32>(*super::host::current_buf(), crate::value::window::BUF_LINES);
         super::host::free_extmarks(*super::host::current_buf());
@@ -636,6 +750,7 @@ unsafe fn buf_clear() {
 }
 export!(reovim_buf_clear,buf_clear,()->());
 unsafe fn trigger_undo_ftplugin(buffer: *mut c_void, window: *mut c_void) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let was_locked = load::<bool>(window, crate::value::window::WIN_LOCKED);
         *retired::reovim_window_split_lock() += 1;
@@ -655,6 +770,7 @@ unsafe fn trigger_undo_ftplugin(buffer: *mut c_void, window: *mut c_void) {
 }
 export!(reovim_trigger_undo_ftplugin,trigger_undo_ftplugin,(buffer:*mut c_void,window:*mut c_void)->());
 unsafe fn buf_ensure_loaded(buffer: *mut c_void) -> bool {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         if !load::<*mut c_void>(buffer, crate::value::window::BUFFER_MEMFILE).is_null() {
             return true;
@@ -669,6 +785,7 @@ unsafe fn buf_ensure_loaded(buffer: *mut c_void) -> bool {
 }
 export!(reovim_buf_ensure_loaded,buf_ensure_loaded,(buffer:*mut c_void)->bool);
 unsafe fn do_autochdir() {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         if *super::AUTO_CHDIR_OPTION != 0 && *super::STARTING == 0 {
             let name = load::<*mut u8>(*super::host::current_buf(), crate::value::window::BUFFER_FULL_NAME);
@@ -681,6 +798,7 @@ unsafe fn do_autochdir() {
 }
 export!(reovim_do_autochdir,do_autochdir,()->());
 unsafe fn buf_name_changed(buffer: *mut c_void) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         if !load::<*mut c_void>(buffer, crate::value::window::BUFFER_MEMFILE).is_null() {
             super::host::memline_setname(buffer);
@@ -699,6 +817,7 @@ unsafe fn fname_expand(_buffer: *mut c_void,
     full: *mut *mut u8,
     short: *mut *mut u8,
 ) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         if (*full).is_null() {
             return;
@@ -720,6 +839,7 @@ unsafe fn fname_expand(_buffer: *mut c_void,
 }
 export!(reovim_fname_expand,fname_expand,(buffer:*mut c_void,full:*mut *mut u8,short:*mut *mut u8)->());
 unsafe fn buf_set_name(number: i32, name: *mut u8) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let buffer = buflist_findnr(number);
         if buffer.is_null() {
@@ -745,6 +865,7 @@ unsafe fn buf_set_name(number: i32, name: *mut u8) {
 }
 export!(reovim_buf_set_name,buf_set_name,(number:i32,name:*mut u8)->());
 unsafe fn buf_open_scratch(number: i32, name: *mut u8) -> i32 {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         if super::host::edit_scratch(number) == 0 {
             return 0;
@@ -762,6 +883,7 @@ unsafe fn buf_open_scratch(number: i32, name: *mut u8) -> i32 {
 }
 export!(reovim_buf_open_scratch,buf_open_scratch,(number:i32,name:*mut u8)->i32);
 unsafe fn buf_set_changedtick(buffer: *mut c_void, tick: i64) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let value = field::<Value>(buffer, crate::value::window::BUFFER_TICK_VALUE);
         let mut old = *value;
@@ -786,6 +908,7 @@ unsafe fn read_buffer_into(buffer: *mut c_void,
     end: i32,
     builder: *mut c_void,
 ) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         if load::<i32>(buffer, crate::value::window::BUFFER_MLFLAGS) & crate::value::window::EMPTY_ML_FLAG != 0 {
             return;
@@ -822,6 +945,7 @@ unsafe fn read_buffer_into(buffer: *mut c_void,
 export!(reovim_read_buffer_into,read_buffer_into,(buffer:*mut c_void,start:i32,end:i32,builder:*mut c_void)->());
 
 unsafe fn clear_buffer_string(buffer: *mut c_void, offset: usize) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let slot = field::<*mut u8>(buffer, offset);
         super::host::free_string_option(*slot);
@@ -829,6 +953,7 @@ unsafe fn clear_buffer_string(buffer: *mut c_void, offset: usize) {
     }
 }
 unsafe fn free_buf_options(buffer: *mut c_void, free_file: bool) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         if free_file {
             clear_buffer_string(buffer, super::CLEANUP_B_P_FENC);
@@ -920,6 +1045,7 @@ unsafe fn free_buf_options(buffer: *mut c_void, free_file: bool) {
 }
 export!(reovim_free_buf_options,free_buf_options,(buffer:*mut c_void,free_file:bool)->());
 unsafe fn free_buffer_stuff(buffer: *mut c_void, flags: i32) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         if flags & 1 != 0 {
             clear_wininfo(buffer);
@@ -953,6 +1079,7 @@ unsafe fn free_buffer_stuff(buffer: *mut c_void, flags: i32) {
 }
 export!(reovim_free_buffer_stuff,free_buffer_stuff,(buffer:*mut c_void,flags:i32)->());
 unsafe fn wipe_buffer(buffer: *mut c_void, autocommands: bool) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         if !autocommands {
             crate::value::window::eval_retired::reovim_window_block(true);
@@ -965,6 +1092,7 @@ unsafe fn wipe_buffer(buffer: *mut c_void, autocommands: bool) {
 }
 export!(reovim_wipe_buffer,wipe_buffer,(buffer:*mut c_void,autocommands:bool)->());
 unsafe fn no_write_message_buf(buffer: *mut c_void) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let running = !load::<*mut c_void>(buffer, crate::value::window::BUF_TERMINAL).is_null()
             && super::host::job_running(load::<i64>(buffer, super::BUFFER_CHANNEL) as u64);
@@ -973,6 +1101,7 @@ unsafe fn no_write_message_buf(buffer: *mut c_void) {
 }
 export!(reovim_no_write_message_buf,no_write_message_buf,(buffer:*mut c_void)->());
 unsafe fn read_buffer(stdin: bool, args: *mut c_void, flags: i32) -> i32 {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let silent = super::host::fileinfo_silent();
         let mut count = load::<i32>(*super::host::current_buf(), crate::value::window::BUF_LINES);
@@ -1023,6 +1152,7 @@ export!(reovim_read_buffer,read_buffer,(stdin:bool,args:*mut c_void,flags:i32)->
 static MODELINE_ENTERED: core::sync::atomic::AtomicBool =
     core::sync::atomic::AtomicBool::new(false);
 unsafe fn do_modelines(flags: i32) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let mut limit = *super::MODELINE_LINES as i32;
         if load::<i32>(*super::host::current_buf(), super::BUFFER_MODELINE) == 0 || limit == 0 {
@@ -1057,6 +1187,7 @@ unsafe fn do_modelines(flags: i32) {
 }
 export!(reovim_do_modelines,do_modelines,(flags:i32)->());
 unsafe fn chk_modeline(line_number: i32, flags: i32) -> i32 {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let line = eval_retired::reovim_buffer_get_line(*super::host::current_buf(), line_number);
         let line_len = eval_retired::reovim_buffer_get_line_len(*super::host::current_buf(), line_number) as usize;
@@ -1200,6 +1331,7 @@ unsafe fn col_print(buffer: *mut u8,
     let second = WindowDecimal::new(i64::from(virtual_col));
     let mut length = 0;
     let columns_differ = col != virtual_col;
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         for &byte in first
             .digits()
@@ -1227,6 +1359,7 @@ unsafe fn col_print(buffer: *mut u8,
 }
 export!(reovim_col_print,col_print,(buffer:*mut u8,capacity:usize,col:i32,virtual_col:i32)->i32);
 unsafe fn get_rel_pos(window: *mut c_void, buffer: *mut u8, capacity: i32) -> i32 {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         if capacity < 3 {
             return 0;
@@ -1260,6 +1393,7 @@ unsafe fn fname_match(regex: *mut c_void,
     name: *mut u8,
     ignore_case: bool,
 ) -> *mut u8 {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         if name.is_null() || load::<*mut c_void>(regex, super::MATCH_PROGRAM).is_null() {
             return ptr::null_mut();
@@ -1284,6 +1418,7 @@ unsafe fn buflist_match(regex: *mut c_void,
     buffer: *mut c_void,
     ignore_case: bool,
 ) -> *mut u8 {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let mut name = fname_match(regex, load(buffer, crate::value::window::BUF_SFNAME), ignore_case);
         if name.is_null() && !load::<*mut c_void>(regex, super::MATCH_PROGRAM).is_null() {
@@ -1299,6 +1434,7 @@ unsafe fn buflist_findpat(pattern: *const u8,
     diffmode: bool,
     current_tab_only: bool,
 ) -> i32 {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let mut found = -1;
         if pattern_end == pattern.add(1) && matches!(*pattern, b'%' | b'#') {
@@ -1388,6 +1524,7 @@ unsafe fn buflist_getfile(number: i32,
     options: i32,
     force: i32,
 ) -> i32 {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let buffer = buflist_findnr(number);
         if buffer.is_null() {
@@ -1458,6 +1595,7 @@ unsafe fn buflist_getfile(number: i32,
 }
 export!(reovim_buflist_getfile,buflist_getfile,(number:i32,line:i32,options:i32,force:i32)->i32);
 unsafe fn buf_freeall(buffer: *mut c_void, flags: i32) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let was_current = buffer == *super::host::current_buf();
         let old_window = *super::host::current_win();
@@ -1544,6 +1682,7 @@ unsafe fn buf_freeall(buffer: *mut c_void, flags: i32) {
 }
 export!(reovim_buf_freeall,buf_freeall,(buffer:*mut c_void,flags:i32)->());
 unsafe fn free_buffer(buffer: *mut c_void) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         eval_retired::reovim_buffer_unregister(load(buffer, crate::value::window::BUF_NUMBER));
         let epoch = crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_free_count();
@@ -1613,6 +1752,7 @@ unsafe fn free_buffer(buffer: *mut c_void) {
 }
 export!(reovim_free_buffer,free_buffer,(buffer:*mut c_void)->());
 unsafe fn empty_curbuf(close_others: bool, force: i32, action: i32) -> i32 {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let buffer = *super::host::current_buf();
         if action == super::UNLOAD_BUFFER {
@@ -1655,6 +1795,7 @@ unsafe fn empty_curbuf(close_others: bool, force: i32, action: i32) -> i32 {
 }
 export!(reovim_empty_curbuf,empty_curbuf,(close_others:bool,force:i32,action:i32)->i32);
 unsafe fn setaltfname(full: *mut u8, short: *mut u8, line: i32) -> *mut c_void {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let buffer = buflist_new(full, short, line, 0);
         if !buffer.is_null() && *super::COMMAND_FLAGS & super::KEEP_ALT_FLAG == 0 {
@@ -1668,6 +1809,7 @@ unsafe fn append_arg_number(window: *mut c_void,
     buffer: *mut u8,
     capacity: usize,
 ) -> i32 {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let count = load::<i32>(load(*super::host::current_win(), crate::value::window::WIN_ALIST), super::ARGUMENT_COUNT);
         if count <= 1 {
@@ -1688,6 +1830,7 @@ unsafe fn setfname(buffer: *mut c_void,
     mut short: *mut u8,
     message: bool,
 ) -> i32 {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let mut id = core::mem::MaybeUninit::<BufferFileId>::uninit();
         let mut valid = false;
@@ -1757,6 +1900,7 @@ unsafe fn setfname(buffer: *mut c_void,
 }
 export!(reovim_setfname,setfname,(buffer:*mut c_void,full:*mut u8,short:*mut u8,message:bool)->i32);
 unsafe fn enter_buffer(buffer: *mut c_void) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         if *super::host::visual_active() && eval_retired::reovim_buffer_may_end_visual() {
             crate::value::window::eval_retired::end_visual_mode();
@@ -1832,6 +1976,7 @@ unsafe fn enter_buffer(buffer: *mut c_void) {
 }
 export!(reovim_enter_buffer,enter_buffer,(buffer:*mut c_void)->());
 unsafe fn set_curbuf(buffer: *mut c_void, action: i32, update_jumplist: bool) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let unload = action == super::UNLOAD_BUFFER
             || action == super::DELETE_BUFFER_ACTION
@@ -1937,6 +2082,7 @@ unsafe fn set_curbuf(buffer: *mut c_void, action: i32, update_jumplist: bool) {
 }
 export!(reovim_set_curbuf,set_curbuf,(buffer:*mut c_void,action:i32,update_jumplist:bool)->());
 unsafe fn handle_swap_exists(old_buffer: *mut BufferRef) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let old_width = load::<i64>(*super::host::current_buf(), super::BUF_TEXTWIDTH);
         let mut cleanup = core::mem::MaybeUninit::<[usize; 16]>::uninit();
@@ -1987,6 +2133,7 @@ unsafe fn handle_swap_exists(old_buffer: *mut BufferRef) {
 }
 export!(reovim_handle_swap_exists,handle_swap_exists,(old_buffer:*mut BufferRef)->());
 unsafe fn goto_buffer(args: *mut c_void, start: i32, direction: i32, count: i32) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let previous_action = *super::host::swap_action();
         let command = load::<i32>(args, super::EX_COMMAND_ID);
@@ -2031,6 +2178,7 @@ unsafe fn goto_buffer(args: *mut c_void, start: i32, direction: i32, count: i32)
 export!(reovim_goto_buffer,goto_buffer,(args:*mut c_void,start:i32,direction:i32,count:i32)->());
 // Constructor forwarding is support code and does not increase the migration count.
 unsafe fn buflist_add(filename: *mut u8, flags: i32) -> i32 {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let buffer = buflist_new(filename, ptr::null_mut(), 0, flags);
         if buffer.is_null() {
@@ -2042,6 +2190,7 @@ unsafe fn buflist_add(filename: *mut u8, flags: i32) -> i32 {
 }
 export!(reovim_buflist_add,buflist_add,(filename:*mut u8,flags:i32)->i32);
 unsafe fn buf_contents_changed(buffer: *mut c_void) -> bool {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let new_buffer = buflist_new(ptr::null_mut(),
             ptr::null_mut(),
@@ -2102,6 +2251,7 @@ unsafe fn do_bufdel(command: i32,
     last_number: i32,
     force: i32,
 ) -> *mut u8 {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let flags = if force != 0 { crate::value::window::FORCE_BUFFER_FLAG } else { 0 };
         if address_count == 0 {
@@ -2190,6 +2340,7 @@ unsafe fn do_bufdel(command: i32,
 export!(reovim_do_bufdel,do_bufdel,(command:i32,argument:*mut u8,address_count:i32,first_number:i32,last_number:i32,force:i32)->*mut u8);
 
 unsafe fn open_buffer(stdin: bool, args: *mut c_void, mut flags: i32) -> i32 {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let mut status = 1;
         let old_width = load::<i64>(*super::host::current_buf(), super::BUF_TEXTWIDTH);
@@ -2344,6 +2495,7 @@ unsafe fn buflist_new(mut full: *mut u8,
     line: i32,
     flags: i32,
 ) -> *mut c_void {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         fname_expand(*super::host::current_buf(), &mut full, &mut short);
         let mut id = core::mem::MaybeUninit::<BufferFileId>::uninit();
@@ -2538,6 +2690,7 @@ unsafe fn close_buffer(window: *mut c_void,
     abort_if_last: bool,
     ignore_abort: bool,
 ) -> bool {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let mut unload = action != 0;
         let mut delete = action == super::DELETE_BUFFER_ACTION || action == super::WIPE_ACTION;
@@ -2725,6 +2878,7 @@ unsafe fn close_buffer(window: *mut c_void,
 export!(reovim_close_buffer,close_buffer,(window:*mut c_void,buffer:*mut c_void,action:i32,abort_if_last:bool,ignore_abort:bool)->bool);
 
 unsafe fn maketitle() {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         if !super::host::title_redrawing() {
             *super::NEED_TITLE = true;
@@ -2813,6 +2967,7 @@ unsafe fn maketitle() {
 export!(reovim_maketitle,maketitle,()->());
 
 unsafe fn ex_buffer_all(args: *mut c_void) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let mut split_status = 1;
         let mut open_windows = 0;
@@ -3006,6 +3161,7 @@ export!(reovim_ex_buffer_all,ex_buffer_all,(args:*mut c_void)->());
 
 // snprintf("%s")'s bounded byte copy, with the same returned stored length.
 unsafe fn fileinfo_append(output: *mut u8, capacity: usize, bytes: &[u8]) -> usize {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let length = bytes.len().min(capacity.saturating_sub(1));
         if capacity != 0 {
@@ -3016,6 +3172,7 @@ unsafe fn fileinfo_append(output: *mut u8, capacity: usize, bytes: &[u8]) -> usi
     }
 }
 unsafe fn fileinfo(full: i32, short_help: i32, dont_truncate: bool) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let output = crate::allocation::xmalloc(1025).cast::<u8>();
         let mut length = 0;
@@ -3154,6 +3311,7 @@ unsafe fn fileinfo(full: i32, short_help: i32, dont_truncate: bool) {
 export!(reovim_fileinfo,fileinfo,(full:i32,short_help:i32,dont_truncate:bool)->());
 
 unsafe fn buflist_list(args: *mut c_void) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         super::host::list_message_kind();
         let time_order = CStr::from_ptr(load::<*mut u8>(args, super::EX_ARGUMENT).cast())
@@ -3320,6 +3478,7 @@ unsafe fn do_buffer_ext(action: i32,
     mut count: i32,
     flags: i32,
 ) -> i32 {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let mut update_jumplist = true;
         let unload = action == super::UNLOAD_BUFFER_ACTION
@@ -3701,6 +3860,7 @@ unsafe fn ExpandBufnames(pattern: *mut u8,
     files: *mut *mut *mut u8,
     options: i32,
 ) -> i32 {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         *count_out = 0;
         *files = ptr::null_mut();
@@ -3875,5 +4035,34 @@ mod buffer_layout_tests {
             ],
             [16, 8, 0, 8, 24, 8, 0, 8, 16]
         );
+    }
+
+    #[test]
+    fn buffer_lookup_reuse_and_wininfo_predicates() {
+        use super::{
+            matches_wininfo_fallback, matches_wininfo_primary, resolve_buf_lookup_number,
+            should_reuse_buffer,
+        };
+
+        assert_eq!(resolve_buf_lookup_number(0, 7), 7);
+        assert_eq!(resolve_buf_lookup_number(3, 7), 3);
+
+        assert!(should_reuse_buffer(false, 1, false, true, false, false));
+        assert!(!should_reuse_buffer(true, 1, false, true, false, false));
+        assert!(!should_reuse_buffer(false, 2, false, true, false, false));
+        assert!(!should_reuse_buffer(false, 1, true, true, false, false));
+        assert!(!should_reuse_buffer(false, 1, false, false, false, false));
+        assert!(!should_reuse_buffer(false, 1, false, true, true, false));
+        assert!(!should_reuse_buffer(false, 1, false, true, false, true));
+
+        assert!(matches_wininfo_primary(true, false, true, false, false));
+        assert!(!matches_wininfo_primary(true, true, true, false, false));
+        assert!(!matches_wininfo_primary(true, false, false, true, false));
+        assert!(matches_wininfo_primary(true, true, false, true, true));
+
+        assert!(matches_wininfo_fallback(false, true, true, false));
+        assert!(matches_wininfo_fallback(false, true, false, true));
+        assert!(!matches_wininfo_fallback(false, true, false, false));
+        assert!(!matches_wininfo_fallback(true, false, true, true));
     }
 }
