@@ -24,53 +24,22 @@ pub unsafe fn copy_option_part(
     len: usize,
     sep: *const u8,
 ) -> usize {
+    // SAFETY: Caller passes valid option cursor, writable output buffer, and NUL-terminated separator string.
     unsafe { crate::options::copy_option_part(option, buf, len, sep.cast_mut()) }
 }
-unsafe fn emsg(text: *const u8) -> bool {
-    unsafe { crate::message::reovim_emsg(text) }
-}
-unsafe fn iemsg(text: *const u8) {
-    unsafe { crate::message::reovim_iemsg(text) }
-}
-unsafe fn internal_error(place: *const u8) {
-    unsafe { crate::message::reovim_internal_error(place) }
-}
-pub(super) unsafe fn messaging() -> bool {
-    unsafe { crate::message::reovim_messaging() }
-}
-unsafe fn msg(text: *const u8, highlight: i32) -> bool {
-    unsafe { crate::message::reovim_msg(text, highlight) }
-}
-pub(super) unsafe fn msg_end() -> bool {
-    unsafe { crate::message::reovim_msg_end() }
-}
-pub unsafe fn msg_ext_set_kind(kind: *const u8) {
-    unsafe { crate::message::reovim_msg_ext_set_kind(kind) }
-}
-pub(super) unsafe fn msg_putchar(c: i32) {
-    unsafe { crate::message::reovim_msg_putchar(c) }
-}
-pub unsafe fn msg_puts(text: *const u8) {
-    unsafe { crate::message::reovim_msg_puts(text) }
-}
-unsafe fn msg_puts_hl(text: *const u8, highlight: i32, history: bool) {
-    unsafe { crate::message::reovim_msg_puts_hl(text, highlight, history) }
-}
-pub unsafe fn msg_start() {
-    unsafe { crate::message::reovim_msg_start() }
-}
-unsafe fn verb_msg(text: *const u8) -> i32 {
-    unsafe { crate::message::reovim_verb_msg(text) }
-}
-unsafe fn give_warning(text: *const u8, highlight: bool, history: bool) {
-    unsafe { crate::message::reovim_give_warning(text, highlight, history) }
-}
-pub(super) unsafe fn verbose_enter() {
-    unsafe { crate::message::reovim_verbose_enter() }
-}
-pub(super) unsafe fn verbose_leave() {
-    unsafe { crate::message::reovim_verbose_leave() }
-}
+use crate::message::{
+    reovim_emsg as emsg, reovim_give_warning as give_warning, reovim_iemsg as iemsg,
+    reovim_internal_error as internal_error, reovim_msg as msg, reovim_msg_puts_hl as msg_puts_hl,
+    reovim_verb_msg as verb_msg,
+};
+pub(super) use crate::message::{
+    reovim_messaging as messaging, reovim_msg_end as msg_end, reovim_msg_putchar as msg_putchar,
+    reovim_verbose_enter as verbose_enter, reovim_verbose_leave as verbose_leave,
+};
+pub use crate::message::{
+    reovim_msg_ext_set_kind as msg_ext_set_kind, reovim_msg_puts as msg_puts,
+    reovim_msg_start as msg_start,
+};
 
 use crate::allocation::xfree;
 pub(super) use crate::autocmd::retired::{block_autocmds, unblock_autocmds};
@@ -136,10 +105,61 @@ const fn s(text: &CStr) -> *const u8 {
     text.as_ptr().cast()
 }
 
+#[inline]
+fn undo_summary_label(kind: i32) -> Option<&'static str> {
+    const MESSAGES: [&str; 6] = [
+        "more line",
+        "more lines",
+        "line less",
+        "fewer lines",
+        "change",
+        "changes",
+    ];
+    usize::try_from(kind)
+        .ok()
+        .and_then(|idx| MESSAGES.get(idx).copied())
+}
+
+fn format_undo_time_error(step: i32, buf: &mut [u8; 64]) -> usize {
+    crate::message::format_into_stack_buf(
+        buf,
+        format_args!("E830: Undo number {} not found", i64::from(step)),
+    )
+}
+
+fn format_undo_seconds(seconds: i64, buf: &mut [u8; 64]) -> usize {
+    if seconds as u32 == 1 {
+        crate::message::format_into_stack_buf(buf, format_args!("{seconds} second ago"))
+    } else {
+        crate::message::format_into_stack_buf(buf, format_args!("{seconds} seconds ago"))
+    }
+}
+
+fn format_undo_leaf_prefix(sequence: i32, changes: i32, buf: &mut [u8; 64]) -> usize {
+    crate::message::format_into_stack_buf(buf, format_args!("{sequence:6} {changes:7}  "))
+}
+
+fn format_undo_leaf_saved(saved: i32, buf: &mut [u8; 32]) -> usize {
+    crate::message::format_into_stack_buf(buf, format_args!("  {saved:3}"))
+}
+
+#[cfg(any(unix, test))]
+#[inline]
+fn fallback_group_perm(perm: i32) -> i32 {
+    (perm & 0o707) | ((perm & 0o7) << 3)
+}
+
+#[cfg(any(unix, test))]
+#[inline]
+fn undo_owner_matches_uids(original_uid: u64, undo_uid: u64, current_uid: u64) -> bool {
+    !(original_uid != undo_uid && undo_uid != current_uid)
+}
+
 // Static C callbacks of the retired file, ported. `reovim_undo_native_callbacks` lists
 // them so the retirement test can compare the host fields against them.
 
 pub(crate) unsafe extern "C-unwind" fn reovim_undo_native_error(id: i32) {
+    // SAFETY: Emits static error message strings on the main thread.
     unsafe {
         match id {
             0 => {
@@ -164,10 +184,12 @@ pub(super) unsafe extern "C-unwind" fn reovim_undo_native_corruption(
     tag: *const u8,
     name: *const u8,
 ) {
+    // SAFETY: Caller passes valid NUL-terminated `tag` and `name` C strings.
     unsafe { file::reovim_undo_corruption(tag, name) }
 }
 pub(super) unsafe extern "C-unwind" fn reovim_undo_native_check(_may_be_null: bool) {}
 pub(super) unsafe extern "C-unwind" fn reovim_undo_native_replay_message(kind: i32) {
+    // SAFETY: Emits static undo replay status/error message on the main thread.
     unsafe {
         match kind {
             0 => {
@@ -186,18 +208,22 @@ pub(super) unsafe extern "C-unwind" fn reovim_undo_native_extmark(
     object: *const Extmark,
     undo: bool,
 ) {
+    // SAFETY: Caller passes a valid `Extmark*` pointer.
     unsafe { extmark_apply_undo(*object.cast(), undo) }
 }
 pub(super) unsafe extern "C-unwind" fn reovim_undo_native_apply_error() {
+    // SAFETY: Emits static internal error message on the main thread.
     unsafe { iemsg(s(c"E438: u_undo: line numbers wrong")) }
 }
 pub(super) unsafe extern "C-unwind" fn reovim_undo_native_time_error(step: i32, internal: bool) {
+    // SAFETY: Emits static or stack-formatted error message on the main thread.
     unsafe {
         if internal {
             internal_error(c"undo_time()".as_ptr().cast());
         } else {
-            let text = format!("E830: Undo number {} not found", i64::from(step));
-            crate::message::semsg_bytes(text.as_bytes());
+            let mut buf = [0u8; 64];
+            let n = format_undo_time_error(step, &mut buf);
+            crate::message::semsg_bytes(&buf[..n]);
         }
     }
 }
@@ -209,6 +235,7 @@ pub(super) unsafe extern "C" fn reovim_undo_native_calendar(
 ) -> usize {
     // `struct tm` is at most 56 bytes on the supported C libraries.
     let mut local = core::mem::MaybeUninit::<[u64; 8]>::zeroed();
+    // SAFETY: `local` has capacity for `struct tm`; caller passes valid `out`/`capacity`/`format`.
     unsafe {
         os_localtime_r(&stamp, local.as_mut_ptr().cast());
         strftime(out, capacity, format, local.as_ptr().cast())
@@ -219,13 +246,11 @@ pub(super) unsafe extern "C" fn reovim_undo_native_seconds(
     capacity: usize,
     seconds: i64,
 ) {
-    let text = if seconds as u32 == 1 {
-        format!("{seconds} second ago")
-    } else {
-        format!("{seconds} seconds ago")
-    };
+    let mut buf = [0u8; 64];
+    let n = format_undo_seconds(seconds, &mut buf);
+    // SAFETY: Caller passes writable `out` buffer of at least `capacity` bytes.
     unsafe {
-        crate::message::copy_bytes_to_buf(out, capacity, text.as_bytes());
+        crate::message::copy_bytes_to_buf(out, capacity, &buf[..n]);
     }
 }
 pub(super) unsafe extern "C-unwind" fn reovim_undo_native_summary(
@@ -235,20 +260,15 @@ pub(super) unsafe extern "C-unwind" fn reovim_undo_native_summary(
     sequence: i32,
     stamp: *const u8,
 ) {
-    const MESSAGES: [&str; 6] = [
-        "more line",
-        "more lines",
-        "line less",
-        "fewer lines",
-        "change",
-        "changes",
-    ];
+    let Some(label) = undo_summary_label(kind) else {
+        return;
+    };
+    // SAFETY: Caller passes a valid NUL-terminated `stamp` C string on the main thread.
     unsafe {
         let dir = if undo { "before" } else { "after" };
         let stamp_str = crate::logging::cstr_lossy(stamp);
         let text = format!(
-            "{count} {}; {dir} #{}  {stamp_str}",
-            MESSAGES[kind as usize],
+            "{count} {label}; {dir} #{}  {stamp_str}",
             i64::from(sequence),
         );
         crate::message::smsg_keep_bytes(0, text.as_bytes());
@@ -260,9 +280,11 @@ pub(super) unsafe extern "C" fn reovim_undo_native_leaf_prefix(
     sequence: i32,
     changes: i32,
 ) {
-    let text = format!("{sequence:6} {changes:7}  ");
+    let mut buf = [0u8; 64];
+    let n = format_undo_leaf_prefix(sequence, changes, &mut buf);
+    // SAFETY: Caller passes writable `out` buffer of at least `capacity` bytes.
     unsafe {
-        crate::message::copy_bytes_to_buf(out, capacity, text.as_bytes());
+        crate::message::copy_bytes_to_buf(out, capacity, &buf[..n]);
     }
 }
 pub(super) unsafe extern "C" fn reovim_undo_native_leaf_saved(
@@ -270,12 +292,15 @@ pub(super) unsafe extern "C" fn reovim_undo_native_leaf_saved(
     capacity: usize,
     saved: i32,
 ) {
-    let text = format!("  {saved:3}");
+    let mut buf = [0u8; 32];
+    let n = format_undo_leaf_saved(saved, &mut buf);
+    // SAFETY: Caller passes writable NUL-terminated `out` buffer of at least `capacity` bytes.
     unsafe {
-        crate::message::append_bytes_to_buf(out, capacity, text.as_bytes());
+        crate::message::append_bytes_to_buf(out, capacity, &buf[..n]);
     }
 }
 pub(super) unsafe extern "C-unwind" fn reovim_undo_native_list_message(header: bool) {
+    // SAFETY: Emits static `:undolist` message on the main thread.
     unsafe {
         if header {
             msg_puts_hl(s(c"number changes  when               saved"), HLF_T, false);
@@ -287,6 +312,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_undo_native_list_message(header: b
 pub(super) unsafe extern "C-unwind" fn reovim_undo_native_make_directory(
     directory: *const u8,
 ) -> bool {
+    // SAFETY: Caller passes a valid NUL-terminated directory path; `failed` is freed if allocated.
     unsafe {
         let mut failed: *mut u8 = ptr::null_mut();
         let ret = os_mkdir_recurse(directory, 0o755, &mut failed, ptr::null_mut());
@@ -309,10 +335,12 @@ pub(super) unsafe extern "C-unwind" fn reovim_undo_native_make_directory(
 pub(super) unsafe extern "C-unwind" fn reovim_undo_native_metadata_string(
     value: *mut Value,
 ) -> *const u8 {
+    // SAFETY: Caller passes a live `typval_T*` (`Value*`).
     unsafe { tv_get_string(value) }
 }
 pub(super) unsafe extern "C" fn reovim_undo_native_resolve(name: *const u8, out: *mut u8) -> i32 {
     #[cfg(unix)]
+    // SAFETY: Caller passes valid NUL-terminated `name` and writable `MAXPATHL` `out` buffer.
     unsafe {
         resolve_symlink(name, out)
     }
@@ -327,6 +355,7 @@ pub(super) unsafe extern "C" fn reovim_undo_native_descriptor_read(
     out: *mut u8,
     length: usize,
 ) -> isize {
+    // SAFETY: Caller passes an open fd and writable `out` buffer of at least `length` bytes.
     unsafe { read_eintr(fd, out.cast(), length) }
 }
 pub(super) unsafe extern "C" fn reovim_undo_native_file_group(
@@ -336,6 +365,7 @@ pub(super) unsafe extern "C" fn reovim_undo_native_file_group(
     perm: i32,
 ) {
     #[cfg(unix)]
+    // SAFETY: `os_fileinfo` initializes `old_info`/`new_info` when returning true; paths are NUL-terminated.
     unsafe {
         let mut old_info = core::mem::MaybeUninit::<FileInfo>::uninit();
         let mut new_info = core::mem::MaybeUninit::<FileInfo>::uninit();
@@ -345,7 +375,7 @@ pub(super) unsafe extern "C" fn reovim_undo_native_file_group(
         {
             let gid = old_info.assume_init_ref().gid;
             if gid != new_info.assume_init_ref().gid && os_fchown(fd, u32::MAX, gid as u32) != 0 {
-                os_setperm(filename, (perm & 0o707) | ((perm & 0o7) << 3));
+                os_setperm(filename, fallback_group_perm(perm));
             }
         }
     }
@@ -367,13 +397,21 @@ pub(super) unsafe extern "C" fn reovim_undo_native_owner_matches(
     filename: *const u8,
 ) -> bool {
     #[cfg(unix)]
+    // SAFETY: `os_fileinfo` initializes `original_info`/`undo_info` when returning true; paths are NUL-terminated.
     unsafe {
         let mut original_info = core::mem::MaybeUninit::<FileInfo>::uninit();
         let mut undo_info = core::mem::MaybeUninit::<FileInfo>::uninit();
-        !(os_fileinfo(original, original_info.as_mut_ptr().cast())
+        if os_fileinfo(original, original_info.as_mut_ptr().cast())
             && os_fileinfo(filename, undo_info.as_mut_ptr().cast())
-            && original_info.assume_init_ref().uid != undo_info.assume_init_ref().uid
-            && undo_info.assume_init_ref().uid != u64::from(getuid()))
+        {
+            undo_owner_matches_uids(
+                original_info.assume_init_ref().uid,
+                undo_info.assume_init_ref().uid,
+                u64::from(getuid()),
+            )
+        } else {
+            true
+        }
     }
     #[cfg(not(unix))]
     {
@@ -388,6 +426,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_undo_native_file_message(
     count: i64,
     heads: i64,
 ) {
+    // SAFETY: Caller passes valid NUL-terminated `name`/`tag` C strings for the chosen message `kind`.
     unsafe {
         use crate::message::{FormatArg, semsg_bytes, semsg_fmt, smsg_bytes, smsg_fmt};
         match kind {
@@ -489,14 +528,26 @@ pub(super) unsafe extern "C-unwind" fn reovim_undo_native_file_message(
                 );
             }
             15 => {
-                let first = format!("Written {count} headers, ...");
-                let second = format!("... but numhead is {heads}");
-                semsg_bytes(first.as_bytes());
-                semsg_bytes(second.as_bytes());
+                let mut first = [0u8; 64];
+                let n1 = crate::message::format_into_stack_buf(
+                    &mut first,
+                    format_args!("Written {count} headers, ..."),
+                );
+                let mut second = [0u8; 64];
+                let n2 = crate::message::format_into_stack_buf(
+                    &mut second,
+                    format_args!("... but numhead is {heads}"),
+                );
+                semsg_bytes(&first[..n1]);
+                semsg_bytes(&second[..n2]);
             }
             16 => {
-                let text = format!("uhp_table entry {count} not used, leaking memory");
-                semsg_bytes(text.as_bytes());
+                let mut text = [0u8; 96];
+                let n = crate::message::format_into_stack_buf(
+                    &mut text,
+                    format_args!("uhp_table entry {count} not used, leaking memory"),
+                );
+                semsg_bytes(&text[..n]);
             }
             _ => {}
         }
@@ -540,7 +591,10 @@ pub static reovim_undo_native_callbacks: [Callback; 21] = [
 macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
  /// # Safety
  /// Retains the C entry point of the retired `undo.c`; same contract as the C function.
- #[unsafe(export_name = $c)] pub unsafe extern "C-unwind" fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
+ #[unsafe(export_name = $c)] pub unsafe extern "C-unwind" fn $name($($arg:$ty),*)->$ret{
+  // SAFETY: Exported C-unwind entry point forwarding validated ABI arguments to the Rust undo kernel.
+  unsafe{$body}
+ }
 }}
 entry!("u_save_cursor",entry_u_save_cursor,()->i32,reovim_undo_save_cursor());
 entry!("u_save",entry_u_save,(top:i32,bot:i32)->i32,reovim_undo_save_current(top,bot));
@@ -1051,5 +1105,45 @@ mod l2_upcall_exports {
     ) {
         // SAFETY: Caller passes valid strings.
         unsafe { reovim_undo_native_file_message(kind, name, tag, count, heads) }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn undo_summary_and_zero_alloc_formatters() {
+        assert_eq!(undo_summary_label(0), Some("more line"));
+        assert_eq!(undo_summary_label(5), Some("changes"));
+        assert_eq!(undo_summary_label(-1), None);
+        assert_eq!(undo_summary_label(6), None);
+
+        let mut buf = [0u8; 64];
+        let n = format_undo_time_error(42, &mut buf);
+        assert_eq!(&buf[..n], b"E830: Undo number 42 not found");
+
+        let n1 = format_undo_seconds(1, &mut buf);
+        assert_eq!(&buf[..n1], b"1 second ago");
+        let n5 = format_undo_seconds(5, &mut buf);
+        assert_eq!(&buf[..n5], b"5 seconds ago");
+
+        let np = format_undo_leaf_prefix(3, 12, &mut buf);
+        assert_eq!(&buf[..np], b"     3      12  ");
+
+        let mut sbuf = [0u8; 32];
+        let ns = format_undo_leaf_saved(7, &mut sbuf);
+        assert_eq!(&sbuf[..ns], b"    7");
+    }
+
+    #[test]
+    fn undo_file_group_perm_and_owner_predicates() {
+        assert_eq!(fallback_group_perm(0o640), 0o600);
+        assert_eq!(fallback_group_perm(0o644), 0o644);
+        assert_eq!(fallback_group_perm(0o751), 0o711);
+
+        assert!(undo_owner_matches_uids(1000, 1000, 500));
+        assert!(undo_owner_matches_uids(1000, 500, 500));
+        assert!(!undo_owner_matches_uids(1000, 2000, 500));
     }
 }
