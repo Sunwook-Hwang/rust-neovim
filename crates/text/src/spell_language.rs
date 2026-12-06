@@ -83,13 +83,6 @@ unsafe fn case_equal(a: *const u8, b: *const u8) -> bool {
         ) == 0
     }
 }
-unsafe fn equal(a: *const u8, b: *const u8) -> bool {
-    // SAFETY: Caller supplies valid NUL-terminated strings `a` and `b`.
-    unsafe {
-        core::ffi::CStr::from_ptr(a.cast()).to_bytes()
-            == core::ffi::CStr::from_ptr(b.cast()).to_bytes()
-    }
-}
 /// Equivalent to `path_full_compare(a, b, false, true) == kEqualFiles`.
 ///
 /// # Safety
@@ -313,7 +306,7 @@ unsafe fn parse(w: *mut c_void) -> *mut u8 {
                 if !characters::reovim_spell_valid_language(name) {
                     continue;
                 }
-                if equal(name, c"cjk".as_ptr().cast()) {
+                if crate::spell_suggest_drive::bytes(name) == b"cjk" {
                     *field::<i32>(syntax(w), OFF_B_CJK) = 1;
                     continue;
                 }
@@ -349,7 +342,10 @@ unsafe fn parse(w: *mut c_void) -> *mut u8 {
                     language = (*language).sl_next;
                 }
                 if !region.is_null() {
-                    if !use_region.is_null() && !equal(region, use_region) {
+                    if !use_region.is_null()
+                        && crate::spell_suggest_drive::bytes(region)
+                            != crate::spell_suggest_drive::bytes(use_region)
+                    {
                         dont_use_region = true;
                     }
                     use_region = region;

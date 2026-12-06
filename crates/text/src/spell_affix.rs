@@ -561,18 +561,14 @@ pub fn is_sal_truthy(bytes: &[u8]) -> bool {
     matches!(bytes, b"1" | b"true")
 }
 
+/// Pure Safe Rust equality on optional byte slices (matches nullable C-string equality).
+pub fn opt_cstr_bytes_eq(a: Option<&[u8]>, b: Option<&[u8]>) -> bool {
+    a == b
+}
+
 unsafe fn info_item(s: *const u8) -> bool {
     // SAFETY: Caller supplies a valid NUL-terminated string.
     unsafe { is_affix_info_key(CStr::from_ptr(s.cast()).to_bytes()) }
-}
-unsafe fn str_equal(s1: *const u8, s2: *const u8) -> bool {
-    // SAFETY: Non-null `s1` and `s2` are valid NUL-terminated strings.
-    unsafe {
-        if s1.is_null() || s2.is_null() {
-            return s1 == s2;
-        }
-        CStr::from_ptr(s1.cast()).to_bytes() == CStr::from_ptr(s2.cast()).to_bytes()
-    }
 }
 unsafe fn sal_bool(s: *const u8) -> bool {
     // SAFETY: Caller supplies a valid NUL-terminated string.
@@ -1289,7 +1285,11 @@ pub unsafe fn read(spin: *mut c_void, fname: *const u8) -> *mut AffFile {
                             let mut idx = (*gap).len - 1;
                             while idx >= 0 {
                                 let p = *(*gap).data.cast::<*mut u8>().add(idx as usize);
-                                if str_equal(p, (*e).cond) {
+                                let left =
+                                    (!p.is_null()).then(|| CStr::from_ptr(p.cast()).to_bytes());
+                                let right = (!(*e).cond.is_null())
+                                    .then(|| CStr::from_ptr((*e).cond.cast()).to_bytes());
+                                if opt_cstr_bytes_eq(left, right) {
                                     break;
                                 }
                                 idx -= 1;
@@ -1533,7 +1533,7 @@ pub fn find_affix_flags_slash(add: &[u8]) -> Option<usize> {
 mod spell_affix_safe_tests {
     use super::{
         find_affix_flags_slash, has_non_ascii_byte, is_affix_info_key, is_comprule_op,
-        is_reserved_compid, is_sal_truthy, parse_signed_digits,
+        is_reserved_compid, is_sal_truthy, opt_cstr_bytes_eq, parse_signed_digits,
     };
 
     #[test]
@@ -1582,5 +1582,10 @@ mod spell_affix_safe_tests {
         assert!(!is_sal_truthy(b"0"));
         assert!(!is_sal_truthy(b"false"));
         assert!(!is_sal_truthy(b"TRUE"));
+
+        assert!(opt_cstr_bytes_eq(None, None));
+        assert!(!opt_cstr_bytes_eq(Some(b"a"), None));
+        assert!(opt_cstr_bytes_eq(Some(b"cond"), Some(b"cond")));
+        assert!(!opt_cstr_bytes_eq(Some(b"a"), Some(b"b")));
     }
 }

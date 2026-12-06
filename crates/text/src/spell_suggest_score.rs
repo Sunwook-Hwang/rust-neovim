@@ -68,14 +68,6 @@ pub unsafe fn char_len(p: *const u8) -> i32 {
 unsafe fn same(a: *const u8, b: *const u8) -> bool {
     unsafe { CStr::from_ptr(a.cast()) == CStr::from_ptr(b.cast()) }
 }
-unsafe fn len(s: *const u8) -> i32 {
-    unsafe { CStr::from_ptr(s.cast()).count_bytes() as i32 }
-}
-unsafe fn in_str(s: *const u8, byte: i32) -> bool {
-    unsafe {
-        crate::spell_characters::byte_in_cstr_bytes(CStr::from_ptr(s.cast()).to_bytes(), byte)
-    }
-}
 /// Whether a word with compound flag `flag` can follow the compound words so far.
 pub unsafe fn can_be_compound(
     sp: *const c_void,
@@ -94,7 +86,10 @@ pub unsafe fn can_be_compound(
         } else {
             (*slang).sl_compallflags
         };
-        if !in_str(flags, flag) {
+        if !crate::spell_characters::byte_in_cstr_bytes(
+            CStr::from_ptr(flags.cast()).to_bytes(),
+            flag,
+        ) {
             return false;
         }
         // If there are no wildcards, we can check if the flags collected so far possibly can
@@ -310,7 +305,8 @@ pub unsafe fn soundalike_score(goodstart: *const u8, badstart: *const u8) -> i32
         }
 
         // Return quickly if the lengths are too different to be fixed by two changes.
-        let n = len(goodsound) - len(badsound);
+        let n = crate::spell_affix::strlen(goodsound) as i32
+            - crate::spell_affix::strlen(badsound) as i32;
         if !(-2..=2).contains(&n) {
             return SCORE_MAXMAX;
         }
