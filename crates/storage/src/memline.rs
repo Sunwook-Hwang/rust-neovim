@@ -1319,7 +1319,7 @@ pub unsafe extern "C" fn reovim_ml_check_strings(z: *const ZeroBlock) -> bool {
 /// # Safety
 /// Initialized magic fields use the Native ABI; signed short conversion preserves the format.
 pub unsafe extern "C" fn reovim_ml_magic_wrong(z: *const ZeroBlock) -> i32 {
-    // SAFETY: Caller upholds memline buffer, block, and host pointer invariants.
+    // SAFETY: Caller provides a valid, initialized `ZeroBlock` pointer.
     unsafe { zero_block_magic_wrong(&*z) }
 }
 /// # Safety
