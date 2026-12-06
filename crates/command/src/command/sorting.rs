@@ -705,6 +705,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_uniq(e: *mut Exarg) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use core::cmp::Ordering;
 
     #[test]
     fn compare_number_keys_orders_absent_before_present_and_compares_values() {

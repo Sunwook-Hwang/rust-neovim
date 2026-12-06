@@ -290,30 +290,24 @@ pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck as os_br
 pub(crate) unsafe extern "C" fn win_valid(win: *const c_void) -> bool {
     unsafe { crate::value::window::retired::win_valid(win.cast_mut().cast()) }
 }
-#[inline]
-pub(crate) unsafe extern "C" fn validate_cursor(win: *mut c_void) {
-    unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_cursor(win) }
-}
+use crate::command::ex_cmds_retired::retired_check_fname as check_fname;
+pub(super) use crate::completion::ex_getln_retired::c_allbuf_locked as allbuf_locked;
 pub(super) use crate::completion::ex_getln_retired::c_curbuf_locked as curbuf_locked;
 pub(crate) use crate::completion::ex_getln_retired::c_text_locked as text_locked;
+pub(super) use crate::filesystem::operations::reovim_os_dirname as os_dirname;
+use crate::paths::file_search::vim_chdir;
+pub(crate) use crate::regex::entry_skip_regexp as skip_regexp;
+pub(super) use crate::storage::buffer_retired::otherfile;
+pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_update_topline as update_topline;
+pub(crate) use crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_cursor as validate_cursor;
+use crate::upcalls_l5_input::reovim_upcall_l5i_cb_end_batch as end_batch_changes;
+pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_cb_start_batch as start_batch_changes;
+pub(super) use crate::value::window::retired::check_can_set_curbuf_forceit;
 pub(crate) use crate::value::window::retired::find_tabpage;
 pub(crate) use crate::value::window::retired::valid_tabpage;
 pub(crate) use crate::value::window::retired::win_setheight_win;
 pub(crate) use crate::value::window::retired::win_setwidth_win;
 pub(crate) use crate::value::window::retired::window_layout_locked;
-#[inline]
-pub(super) unsafe extern "C" fn update_topline(wp: *mut c_void) {
-    unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_update_topline(wp) }
-}
-use crate::command::ex_cmds_retired::retired_check_fname as check_fname;
-pub(super) use crate::completion::ex_getln_retired::c_allbuf_locked as allbuf_locked;
-pub(super) use crate::filesystem::operations::reovim_os_dirname as os_dirname;
-use crate::paths::file_search::vim_chdir;
-pub(crate) use crate::regex::entry_skip_regexp as skip_regexp;
-pub(super) use crate::storage::buffer_retired::otherfile;
-use crate::upcalls_l5_input::reovim_upcall_l5i_cb_end_batch as end_batch_changes;
-pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_cb_start_batch as start_batch_changes;
-pub(super) use crate::value::window::retired::check_can_set_curbuf_forceit;
 #[inline]
 unsafe fn get_vim_var_list(index: i32) -> *mut List {
     unsafe { (crate::value::expression::evaluator::vars::get_vim_var_list(index)).cast() }
@@ -365,16 +359,13 @@ unsafe extern "C" fn save_typeahead(tp: *mut c_void) {
 unsafe extern "C" fn restore_typeahead(tp: *mut c_void) {
     unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_buf_restore_typeahead(tp.cast()) }
 }
+pub(crate) use crate::upcalls_l5_cursor::reovim_upcall_l5c_setmouse as setmouse;
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_buf_ins_typebuf as ins_typebuf;
 pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_buf_stuff_empty as stuff_empty;
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_buf_typebuf_typed as typebuf_typed;
-pub(super) use crate::upcalls_l6_ui::reovim_upcall_l6u_cursor_shape as ui_cursor_shape;
-#[inline]
-pub(crate) unsafe extern "C" fn setmouse() {
-    unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_setmouse() }
-}
 pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_active as ui_active;
 pub(super) use crate::upcalls_l6_ui::reovim_upcall_l6u_c_error_exit as ui_call_error_exit;
+pub(super) use crate::upcalls_l6_ui::reovim_upcall_l6u_cursor_shape as ui_cursor_shape;
 #[inline]
 pub(super) unsafe extern "C" fn add_win_cmd_modifiers(
     buf: *mut u8,
@@ -427,21 +418,12 @@ unsafe fn create_environment(
     }
 }
 use crate::autocmd::retired::getnextac;
-#[inline]
-pub(super) unsafe extern "C" fn script_line_end() {
-    unsafe { crate::profile::script_line_end() }
-}
-#[inline]
-pub(super) unsafe extern "C" fn script_line_start() {
-    unsafe { crate::profile::script_line_start() }
-}
 pub(super) use crate::completion::ex_getln_retired::c_ui_ext_cmdline_block_append as ui_ext_cmdline_block_append;
 pub(super) use crate::completion::ex_getln_retired::c_ui_ext_cmdline_block_leave as ui_ext_cmdline_block_leave;
+use crate::message::emsg;
+pub(super) use crate::profile::script_line_end;
+pub(super) use crate::profile::script_line_start;
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck as line_breakcheck;
-#[inline]
-unsafe extern "C" fn emsg(s: *const u8) -> bool {
-    unsafe { crate::message::emsg(s) }
-}
 
 pub(super) use crate::ffi::libc_ext::fclose;
 use crate::runtime::retired::exestack;
@@ -468,58 +450,36 @@ pub(crate) unsafe extern "C" fn hasFolding(
 ) -> bool {
     unsafe { crate::fold::retired::entry_hasFolding(win.cast(), lnum, firstp, lastp) }
 }
+pub(super) use crate::event::channel::reovim_channel_find_native;
 pub(super) use crate::filesystem::operations::reovim_os_mkdir as os_mkdir;
+pub(super) use crate::message::reovim_msg_make as msg_make;
+pub(super) use crate::message::reovim_msg_outtrans as msg_outtrans;
+pub(super) use crate::message::reovim_msg_puts as msg_puts;
+pub(super) use crate::message::reovim_msg_start as msg_start;
+pub(crate) use crate::message::reovim_redirecting as redirecting;
+pub(super) use crate::message::reovim_verbose_enter_scroll as verbose_enter_scroll;
+pub(super) use crate::message::reovim_verbose_leave_scroll as verbose_leave_scroll;
+use crate::options::option_retired::c_option_set_callback_func as option_set_callback_func;
 use crate::options::retired::get_fileformat_name;
+pub(super) use crate::profile_retired::func_line_exec;
+pub(super) use crate::profile_retired::script_line_exec;
+use crate::runtime::retired::c_estack_sfile as estack_sfile;
+pub(super) use crate::search::patterns::retired::entry_restore_last_search_pattern as restore_last_search_pattern;
+pub(super) use crate::search::patterns::retired::entry_save_last_search_pattern as save_last_search_pattern;
 pub(super) use crate::storage::buffer_retired::bt_prompt;
 pub(crate) use crate::storage::memline::native::goto_byte;
 pub(super) use crate::storage::memline::native::ml_clearmarked;
 pub(super) use crate::storage::memline::native::ml_delete;
 pub(super) use crate::storage::memline::native::ml_setmarked;
+pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_m_check as mark_check;
 pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_setcursor_mayforce as setcursor_mayforce;
-pub(super) use crate::value::expression::evaluator::vars::retired::entry_get_vim_var_str as get_vim_var_str;
-#[inline]
-pub(super) unsafe extern "C-unwind" fn msg_make(arg: *const u8) {
-    unsafe { crate::message::reovim_msg_make(arg) }
-}
-use crate::options::option_retired::c_option_set_callback_func as option_set_callback_func;
-use crate::runtime::retired::c_estack_sfile as estack_sfile;
 use crate::value::expression::entry_callback_free as callback_free;
 use crate::value::expression::evaluator::retired::set_ref_in_callback;
 pub(super) use crate::value::expression::evaluator::userfunc::retired::entry_get_scriptlocal_funcname as get_scriptlocal_funcname;
-use crate::value::fs::retired::entry_modify_fname as modify_fname;
-#[inline]
-pub(super) unsafe extern "C-unwind" fn verbose_enter_scroll() {
-    unsafe { crate::message::reovim_verbose_enter_scroll() }
-}
-#[inline]
-pub(super) unsafe extern "C-unwind" fn verbose_leave_scroll() {
-    unsafe { crate::message::reovim_verbose_leave_scroll() }
-}
-#[inline]
-pub(super) unsafe extern "C-unwind" fn msg_puts(s: *const u8) {
-    unsafe { crate::message::reovim_msg_puts(s) }
-}
-pub(super) use crate::event::channel::reovim_channel_find_native;
-pub(super) use crate::profile_retired::func_line_exec;
-pub(super) use crate::profile_retired::script_line_exec;
+pub(super) use crate::value::expression::evaluator::vars::retired::entry_get_vim_var_str as get_vim_var_str;
 pub(super) use crate::value::expression::evaluator::vars::retired::entry_v_exception as v_exception;
 pub(super) use crate::value::expression::evaluator::vars::retired::entry_v_throwpoint as v_throwpoint;
-#[inline]
-pub(super) unsafe extern "C-unwind" fn msg_start() {
-    unsafe { crate::message::reovim_msg_start() }
-}
-#[inline]
-pub(super) unsafe extern "C-unwind" fn msg_outtrans(str: *const u8, hl_id: i32, hist: bool) -> i32 {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { crate::message::reovim_msg_outtrans(str, hl_id, hist) }
-}
-#[inline]
-pub(crate) unsafe extern "C-unwind" fn redirecting() -> i32 {
-    unsafe { crate::message::reovim_redirecting() }
-}
-pub(super) use crate::search::patterns::retired::entry_restore_last_search_pattern as restore_last_search_pattern;
-pub(super) use crate::search::patterns::retired::entry_save_last_search_pattern as save_last_search_pattern;
-pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_m_check as mark_check;
+use crate::value::fs::retired::entry_modify_fname as modify_fname;
 #[inline]
 pub(super) unsafe extern "C" fn tv_dict_add_str(
     d: *mut c_void,
@@ -552,14 +512,11 @@ unsafe fn set_option_direct(opt_idx: i32, value: OptVal, opt_flags: i32, set_sid
     }
 }
 use crate::fileio::retired::c_shorten_fnames as shorten_fnames;
-use crate::storage::memline::native::ml_recover;
-pub(crate) use crate::value::typval_retired::entry_tv_get_string as tv_get_string;
-#[inline]
-unsafe fn iemsg(s: *const u8) {
-    unsafe { crate::message::reovim_iemsg(s) }
-}
+use crate::message::reovim_iemsg as iemsg;
 #[cfg(windows)]
 use crate::os_win_console_retired::os_swap_to_hidden_console;
+use crate::storage::memline::native::ml_recover;
+pub(crate) use crate::value::typval_retired::entry_tv_get_string as tv_get_string;
 
 pub(super) use crate::command::ex_cmds_retired::retired_check_changed as check_changed;
 pub(crate) use crate::command::ex_cmds_retired::retired_do_bang as do_bang;
@@ -598,17 +555,11 @@ const getexline: Getter = unsafe {
         crate::completion::ex_getln_retired::c_getexline,
     )
 };
-#[inline]
-unsafe extern "C-unwind" fn win_split(size: i32, flags: i32) -> i32 {
-    unsafe { crate::value::window::retired::win_split(size, flags) }
-}
-#[inline]
-unsafe extern "C-unwind" fn msg_ext_set_kind(kind: *const u8) {
-    unsafe { crate::message::reovim_msg_ext_set_kind(kind) }
-}
+use crate::message::reovim_msg_ext_set_kind as msg_ext_set_kind;
 use crate::runtime::retired::c_getsourceline as getsourceline;
 use crate::startup::main_retired::getout;
 use crate::value::expression::evaluator::debugger::retired::entry_dbg_breakpoint as dbg_breakpoint;
+use crate::value::window::retired::win_split;
 #[inline]
 pub(crate) unsafe extern "C-unwind" fn op_delete(oap: *mut Operator) -> i32 {
     unsafe { crate::upcalls_l5_edit::reovim_upcall_l5e_op_delete(oap.cast()) }
@@ -642,10 +593,7 @@ pub(super) unsafe extern "C-unwind" fn eval_to_string(
         .cast()
     }
 }
-#[inline]
-pub(crate) unsafe extern "C-unwind" fn msg(s: *const u8, hl_id: i32) -> bool {
-    unsafe { crate::message::reovim_msg(s, hl_id) }
-}
+pub(crate) use crate::message::reovim_msg as msg;
 #[inline]
 unsafe fn set_option_value_give_err(opt_idx: i32, value: OptVal, opt_flags: i32) {
     unsafe {
@@ -737,11 +685,7 @@ pub(super) unsafe extern "C-unwind" fn ExpandGeneric(
         )
     }
 }
-#[inline]
-unsafe fn emsg_multiline(s: *const u8, kind: *const u8, hl_id: i32, multiline: bool) -> bool {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { crate::message::reovim_emsg_multiline(s, kind, hl_id, multiline) }
-}
+use crate::message::reovim_emsg_multiline as emsg_multiline;
 use crate::value::expression::evaluator::retired::callback_call;
 #[inline]
 pub(crate) unsafe extern "C-unwind" fn normal_cmd(oap: *mut Operator, toplevel: bool) {
@@ -752,25 +696,16 @@ pub(super) use crate::event::channel::reovim_channel_close_native;
 pub(crate) unsafe extern "C-unwind" fn do_ucmd(eap: *mut Exarg, preview: bool) -> i32 {
     unsafe { crate::completion::user_context::usercmd_retired::do_ucmd(eap.cast(), preview) }
 }
+pub(super) use crate::event::server::entry_server_start as server_start;
+pub(crate) use crate::event::server::entry_server_stop as server_stop;
+pub(crate) use crate::ex_eval::retired::c_enter_cleanup as enter_cleanup;
+pub(crate) use crate::ex_eval::retired::c_leave_cleanup as leave_cleanup;
+pub(super) use crate::message::reovim_msg_clr_eos as msg_clr_eos;
+pub(super) use crate::message::reovim_msg_scroll_flush as msg_scroll_flush;
 pub(super) use crate::search::patterns::retired::entry_do_search as do_search;
 pub(super) use crate::search::patterns::retired::entry_searchit as searchit;
 pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_m_get as mark_get;
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_st_may_trigger_modechanged as may_trigger_modechanged;
-#[inline]
-pub(super) unsafe extern "C-unwind" fn msg_scroll_flush() {
-    unsafe { crate::message::reovim_msg_scroll_flush() }
-}
-#[inline]
-pub(super) unsafe extern "C-unwind" fn msg_clr_eos() {
-    unsafe { crate::message::reovim_msg_clr_eos() }
-}
-pub(crate) use crate::event::server::entry_server_stop as server_stop;
-pub(crate) use crate::ex_eval::retired::c_enter_cleanup as enter_cleanup;
-pub(crate) use crate::ex_eval::retired::c_leave_cleanup as leave_cleanup;
-#[inline]
-pub(super) unsafe extern "C-unwind" fn server_start(endpoint: *const u8) -> i32 {
-    unsafe { crate::event::server::entry_server_start(endpoint) }
-}
 #[inline]
 #[allow(clippy::too_many_arguments)]
 unsafe fn channel_job_start(
@@ -838,10 +773,7 @@ pub(super) unsafe extern "C-unwind" fn do_return(
         )
     }
 }
-#[inline]
-unsafe extern "C-unwind" fn wait_return(redraw: i32) {
-    unsafe { crate::message::reovim_wait_return(redraw) }
-}
+use crate::message::reovim_wait_return as wait_return;
 
 // ---------------------------------------------------------------------------
 // Static callbacks used by the 23 host tables
@@ -922,9 +854,7 @@ pub(super) unsafe extern "C" fn reovim_filename_oldfiles() -> *mut List {
     unsafe { get_vim_var_list(VV_OLDFILES) }
 }
 
-pub(super) unsafe extern "C" fn reovim_filename_stack(kind: i32) -> *mut u8 {
-    unsafe { estack_sfile(kind) }
-}
+pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_estack_sfile as reovim_filename_stack;
 
 #[inline(always)]
 unsafe fn sourcing_entry() -> *mut u8 {

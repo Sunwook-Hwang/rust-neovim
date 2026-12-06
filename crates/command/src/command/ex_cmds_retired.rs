@@ -370,9 +370,7 @@ pub(super) static reovim_buffer_command_ids: [i32; 23] = [
 // Static C callbacks previously in `ex_cmds.c` and `ex_cmds2.c`.
 // ============================================================================
 
-pub(super) unsafe extern "C-unwind" fn delbuf_msg(name: *mut u8) {
-    unsafe { reovim_write_deleted(name) }
-}
+pub(super) use super::write_commands::reovim_write_deleted as delbuf_msg;
 
 pub(super) unsafe extern "C" fn reovim_file_edit_case(text: *mut u8) {
     #[cfg(any(target_os = "macos", windows))]
@@ -404,9 +402,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_file_edit_autocmd_retval(
     }
 }
 
-pub(super) unsafe extern "C-unwind" fn reovim_buffer_check_timestamp(buf: *mut c_void) -> i32 {
-    unsafe { buf_check_timestamp(buf) }
-}
+pub(super) use crate::fileio::retired::c_buf_check_timestamp as reovim_buffer_check_timestamp;
 
 pub(super) unsafe extern "C" fn reovim_buffer_full_name(
     fname: *const u8,
