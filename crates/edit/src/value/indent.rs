@@ -534,6 +534,23 @@ struct BreakindentCache {
     list: i32,
 }
 
+impl BreakindentCache {
+    fn matches(&self, key: &BreakindentKey, line_with_nul: &[u8], pattern_with_nul: &[u8]) -> bool {
+        self.key.as_ref() == Some(key)
+            && self.line.as_slice() == line_with_nul
+            && self.pattern.as_slice() == pattern_with_nul
+    }
+
+    fn update(&mut self, key: BreakindentKey, line_with_nul: &[u8], pattern_with_nul: &[u8]) {
+        self.key = Some(key);
+        self.line.clear();
+        self.line.extend_from_slice(line_with_nul);
+        self.pattern.clear();
+        self.pattern.extend_from_slice(pattern_with_nul);
+        self.list = 0;
+    }
+}
+
 thread_local! {
     static BRI_CACHE: std::cell::RefCell<BreakindentCache> =
         std::cell::RefCell::new(BreakindentCache::default());
@@ -585,15 +602,13 @@ unsafe fn get_breakindent_win(w: *mut c_void, line: *mut u8) -> i32 {
                 && load::<u32>(w, retired::W_LCS_TAB) == 0,
             display_width,
         };
+        let line_bytes = core::ffi::CStr::from_ptr(line.cast()).to_bytes_with_nul();
+        let flp_bytes = core::ffi::CStr::from_ptr(flp.cast()).to_bytes_with_nul();
         let (indent, list) = BRI_CACHE.with(|slot| {
             let mut cache = slot.borrow_mut();
             // Match the upstream line cache. Regex options only affect compilation
             // when the cached indent is recomputed, not when it is read.
-            // A populated key always has NUL-terminated copies of both strings.
-            if cache.key.as_ref() != Some(&key)
-                || crate::ffi::libc_ext::strcmp(cache.line.as_ptr(), line) != 0
-                || crate::ffi::libc_ext::strcmp(cache.pattern.as_ptr(), flp) != 0
-            {
+            if !cache.matches(&key, line_bytes, flp_bytes) {
                 if column == 0 {
                     cache.indent = if key.no_tabstop {
                         indent_size_no_ts(line)
@@ -601,16 +616,7 @@ unsafe fn get_breakindent_win(w: *mut c_void, line: *mut u8) -> i32 {
                         indent_size_ts(line, key.tabstop, vts)
                     };
                 }
-                cache.key = Some(key);
-                cache.line.clear();
-                cache
-                    .line
-                    .extend_from_slice(core::ffi::CStr::from_ptr(line.cast()).to_bytes_with_nul());
-                cache.pattern.clear();
-                cache
-                    .pattern
-                    .extend_from_slice(core::ffi::CStr::from_ptr(flp.cast()).to_bytes_with_nul());
-                cache.list = 0;
+                cache.update(key, line_bytes, flp_bytes);
 
                 if listopt != 0 && column == 0 {
                     drop(cache);
@@ -1953,5 +1959,36 @@ mod tests {
         assert_eq!(super::lisp_paren_delta(b"(let ([a 1] ; ) ignored"), 2);
         assert_eq!(super::lisp_paren_delta(b"(str \"(\\\"(\") )"), 0);
         assert_eq!(super::lisp_paren_delta(b"\\( )"), -1);
+    }
+
+    #[test]
+    fn breakindent_cache_matches_and_updates_without_strcmp() {
+        let make_key = |changedtick| super::BreakindentKey {
+            buffer_number: 1,
+            changedtick,
+            tabstop: 4,
+            vartabstop: Box::new([]),
+            listopt: 0,
+            no_tabstop: false,
+            display_width: crate::unicode::DisplayWidthKey {
+                ambiguous: false,
+                emoji: false,
+                arabic_shaping: false,
+                uhex: false,
+                chartab_gen: 0,
+                cellwidths_gen: 0,
+            },
+        };
+        let key1 = make_key(10);
+        let key2 = make_key(11);
+        let mut cache = super::BreakindentCache::default();
+        assert!(!cache.matches(&key1, b"  foo\0", b"^\\s*\\d+\\.\0"));
+        cache.list = 7;
+        cache.update(key1, b"  foo\0", b"^\\s*\\d+\\.\0");
+        assert_eq!(cache.list, 0);
+        assert!(cache.matches(cache.key.as_ref().unwrap(), b"  foo\0", b"^\\s*\\d+\\.\0"));
+        assert!(!cache.matches(cache.key.as_ref().unwrap(), b"  bar\0", b"^\\s*\\d+\\.\0"));
+        assert!(!cache.matches(cache.key.as_ref().unwrap(), b"  foo\0", b"other\0"));
+        assert!(!cache.matches(&key2, b"  foo\0", b"^\\s*\\d+\\.\0"));
     }
 }

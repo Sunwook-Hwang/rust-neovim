@@ -34,8 +34,6 @@ use core::{
     slice::Iter,
 };
 
-use crate::ffi::libc_ext::snprintf;
-
 #[derive(Clone, Copy, Default)]
 #[repr(C)]
 pub(crate) struct Param {
@@ -74,100 +72,208 @@ impl Stack {
     }
 }
 
-struct Output {
-    start: *mut u8,
-    len: usize,
-    cap: usize,
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct FormatSpec {
+    code: u8,
+    width: usize,
+    precision: Option<usize>,
+    left_align: bool,
+    alt_form: bool,
+    space_sign: bool,
+    zero_pad: bool,
 }
 
-impl Output {
-    fn ochar(&mut self, c: u8) -> Option<()> {
-        if self.cap - self.len < 2 {
+struct Output<'a> {
+    buf: &'a mut [u8],
+    len: usize,
+}
+
+impl<'a> Output<'a> {
+    fn new(buf: &'a mut [u8]) -> Self {
+        Self { buf, len: 0 }
+    }
+
+    fn remaining(&self) -> usize {
+        self.buf.len().saturating_sub(self.len)
+    }
+
+    fn push_bytes(&mut self, bytes: &[u8]) -> Option<()> {
+        if self.remaining() < bytes.len() + 1 {
             return None;
         }
-        unsafe {
-            self.start
-                .add(self.len)
-                .write(if c == 0 { 0x80 } else { c });
+        self.buf[self.len..self.len + bytes.len()].copy_from_slice(bytes);
+        self.len += bytes.len();
+        Some(())
+    }
+
+    fn push_repeat(&mut self, byte: u8, count: usize) -> Option<()> {
+        if self.remaining() < count + 1 {
+            return None;
         }
+        self.buf[self.len..self.len + count].fill(byte);
+        self.len += count;
+        Some(())
+    }
+
+    fn ochar(&mut self, c: u8) -> Option<()> {
+        if self.remaining() < 2 {
+            return None;
+        }
+        self.buf[self.len] = if c == 0 { 0x80 } else { c };
         self.len += 1;
         Some(())
     }
 
-    fn onum(&mut self, fmt: &[u8; 64], code: u8, num: c_long, width: usize) -> Option<()> {
-        let size = width.max(21) + 2;
-        if self.cap - self.len < size {
+    fn onum(&mut self, spec: FormatSpec, num: c_long) -> Option<()> {
+        let mut digits = [0u8; 32];
+        let mut digit_len = 0usize;
+        let (prefix, mag): (&[u8], c_ulong) = match spec.code {
+            b'd' => {
+                let sign: &[u8] = if num < 0 {
+                    b"-"
+                } else if spec.space_sign {
+                    b" "
+                } else {
+                    b""
+                };
+                (sign, num.unsigned_abs())
+            }
+            b'o' => (b"", num as c_ulong),
+            b'x' => (
+                if spec.alt_form && num != 0 {
+                    b"0x"
+                } else {
+                    b""
+                },
+                num as c_ulong,
+            ),
+            b'X' => (
+                if spec.alt_form && num != 0 {
+                    b"0X"
+                } else {
+                    b""
+                },
+                num as c_ulong,
+            ),
+            _ => return Some(()),
+        };
+
+        let (radix, hex_digits): (c_ulong, &[u8; 16]) = match spec.code {
+            b'o' => (8, b"0123456789abcdef"),
+            b'x' => (16, b"0123456789abcdef"),
+            b'X' => (16, b"0123456789ABCDEF"),
+            _ => (10, b"0123456789abcdef"),
+        };
+
+        if mag == 0 {
+            if spec.precision != Some(0) || (spec.code == b'o' && spec.alt_form) {
+                digits[0] = b'0';
+                digit_len = 1;
+            }
+        } else {
+            let mut v = mag;
+            while v > 0 {
+                digits[digit_len] = hex_digits[(v % radix) as usize];
+                digit_len += 1;
+                v /= radix;
+            }
+            digits[..digit_len].reverse();
+        }
+
+        let oct_alt_zero = spec.code == b'o'
+            && spec.alt_form
+            && mag != 0
+            && spec.precision.unwrap_or(0) <= digit_len;
+        let zero_prec = spec
+            .precision
+            .unwrap_or(0)
+            .saturating_sub(digit_len)
+            .max(usize::from(oct_alt_zero));
+        let content_len = prefix.len() + zero_prec + digit_len;
+        let pad = spec.width.saturating_sub(content_len);
+        let use_zero_pad = spec.zero_pad && !spec.left_align && spec.precision.is_none();
+
+        if self.remaining() < content_len + pad + 1 {
             return None;
         }
-        let buf = unsafe { self.start.add(self.len) };
-        // The synthesized format contains a long conversion on every platform.
-        let written = if code == b'd' {
-            unsafe { snprintf(buf, size, fmt.as_ptr(), num) }
-        } else {
-            unsafe { snprintf(buf, size, fmt.as_ptr(), num as c_ulong) }
-        };
-        self.len += usize::try_from(written).ok()?;
-        (self.len <= self.cap).then_some(())
+        if !spec.left_align && !use_zero_pad {
+            self.push_repeat(b' ', pad)?;
+        }
+        self.push_bytes(prefix)?;
+        if use_zero_pad {
+            self.push_repeat(b'0', pad)?;
+        }
+        self.push_repeat(b'0', zero_prec)?;
+        self.push_bytes(&digits[..digit_len])?;
+        if spec.left_align {
+            self.push_repeat(b' ', pad)?;
+        }
+        Some(())
     }
 
-    fn string(&mut self, fmt: &[u8; 64], value: *const u8, width: usize) -> Option<()> {
-        if !value.is_null() {
-            let size = unsafe { CStr::from_ptr(value.cast()).to_bytes().len() }.max(width) + 1;
-            if self.cap - self.len < size {
-                return None;
-            }
-            let written = unsafe { snprintf(self.start.add(self.len), size, fmt.as_ptr(), value) };
-            if written >= 0 {
-                self.len += written as usize;
-            }
+    fn string_bytes(&mut self, spec: FormatSpec, value: &[u8]) -> Option<()> {
+        let slice = match spec.precision {
+            Some(max_len) => &value[..value.len().min(max_len)],
+            None => value,
+        };
+        let pad = spec.width.saturating_sub(slice.len());
+        if self.remaining() < slice.len() + pad + 1 {
+            return None;
+        }
+        if !spec.left_align {
+            self.push_repeat(b' ', pad)?;
+        }
+        self.push_bytes(slice)?;
+        if spec.left_align {
+            self.push_repeat(b' ', pad)?;
         }
         Some(())
     }
 }
 
-fn conversion(input: &mut Iter<'_, u8>, mut code: u8, fmt: &mut [u8; 64]) -> Option<(u8, usize)> {
-    let mut used = 1;
-    fmt[0] = b'%';
+fn conversion(input: &mut Iter<'_, u8>, mut code: u8) -> Option<FormatSpec> {
+    let mut spec = FormatSpec::default();
     let mut width = None;
-    let mut digits = 0;
+    let mut digits = 0usize;
     let mut allow_minus = false;
     loop {
         match code {
             b':' => allow_minus = true,
             b'0'..=b'9' => {
+                if code == b'0' && digits == 0 && width.is_none() {
+                    spec.zero_pad = true;
+                }
                 digits = digits * 10 + usize::from(code - b'0');
                 if digits > 10000 {
                     break;
                 }
-                *fmt.get_mut(used)? = code;
-                used += 1;
             }
-            b'#' | b' ' | b'.' | b'-' if code != b'-' || allow_minus => {
-                if code == b'.' {
+            b'#' | b' ' | b'.' | b'-' if code != b'-' || allow_minus => match code {
+                b'#' => spec.alt_form = true,
+                b' ' => spec.space_sign = true,
+                b'-' => spec.left_align = true,
+                b'.' => {
                     if width.is_some() {
                         break;
                     }
                     width = Some(digits);
                     digits = 0;
                 }
-                *fmt.get_mut(used)? = code;
-                used += 1;
-            }
-            b'd' | b'o' | b'x' | b'X' | b'c' | b's' => {
-                if !matches!(code, b'c' | b's') {
-                    *fmt.get_mut(used)? = b'l';
-                    used += 1;
-                }
-                *fmt.get_mut(used)? = code;
-                used += 1;
-                break;
-            }
+                _ => {}
+            },
+            b'd' | b'o' | b'x' | b'X' | b'c' | b's' => break,
             _ => break,
         }
         code = *input.next()?;
     }
-    *fmt.get_mut(used)? = 0;
-    Some((code, digits.max(width.unwrap_or(0))))
+    spec.code = code;
+    if let Some(w) = width {
+        spec.width = w;
+        spec.precision = Some(digits);
+    } else {
+        spec.width = digits;
+    }
+    Some(spec)
 }
 
 fn variable(input: &Iter<'_, u8>) -> Option<usize> {
@@ -194,7 +300,7 @@ fn skip_branch(input: &mut Iter<'_, u8>, stop_at_else: bool) {
     }
 }
 
-fn expand(out: &mut Output, text: &[u8], params: &mut [Param; 9]) -> Option<usize> {
+fn expand(out: &mut Output<'_>, text: &[u8], params: &mut [Param; 9]) -> Option<usize> {
     let mut input = text.iter();
     let mut stack = Stack::default();
     let mut variables = [0; 52];
@@ -208,12 +314,18 @@ fn expand(out: &mut Output, text: &[u8], params: &mut [Param; 9]) -> Option<usiz
             out.ochar(b'%')?;
             continue;
         }
-        let mut fmt = [0; 64];
-        let (code, width) = conversion(&mut input, code, &mut fmt)?;
-        match code {
+        let spec = conversion(&mut input, code)?;
+        match spec.code {
             b'c' => out.ochar(stack.pop().num as u8)?,
-            b's' => out.string(&fmt, stack.pop().string, width)?,
-            b'd' | b'o' | b'x' | b'X' => out.onum(&fmt, code, stack.pop().num, width)?,
+            b's' => {
+                let value = stack.pop().string;
+                if !value.is_null() {
+                    // SAFETY: non-null terminfo string parameters are NUL-terminated C strings.
+                    let bytes = unsafe { CStr::from_ptr(value.cast()).to_bytes() };
+                    out.string_bytes(spec, bytes)?;
+                }
+            }
+            b'd' | b'o' | b'x' | b'X' => out.onum(spec, stack.pop().num)?,
             b'l' => {
                 let string = stack.pop().string;
                 let len = if string.is_null() {
@@ -263,7 +375,7 @@ fn expand(out: &mut Output, text: &[u8], params: &mut [Param; 9]) -> Option<usiz
             }
             b'!' | b'~' => {
                 let a = stack.pop().num;
-                stack.push(Param::number(if code == b'!' {
+                stack.push(Param::number(if spec.code == b'!' {
                     c_long::from(a == 0)
                 } else {
                     !a
@@ -273,7 +385,7 @@ fn expand(out: &mut Output, text: &[u8], params: &mut [Param; 9]) -> Option<usiz
             | b'>' => {
                 let rhs = stack.pop().num;
                 let lhs = stack.pop().num;
-                let n = match code {
+                let n = match spec.code {
                     b'+' => lhs.wrapping_add(rhs),
                     b'-' => lhs.wrapping_sub(rhs),
                     b'*' => lhs.wrapping_mul(rhs),
@@ -318,12 +430,96 @@ pub(crate) unsafe extern "C" fn terminfo_fmt(
 ) -> usize {
     unsafe {
         let cap = end.offset_from_unsigned(start);
-        let mut out = Output { start, len: 0, cap };
+        let buf = core::slice::from_raw_parts_mut(start, cap);
+        let mut out = Output::new(buf);
         expand(
             &mut out,
             CStr::from_ptr(text.cast()).to_bytes(),
             &mut *params,
         )
         .unwrap_or(0)
+    }
+}
+
+#[cfg(test)]
+mod terminfo_safe_tests {
+    use super::*;
+
+    fn fmt_num(spec_text: &[u8], num: c_long) -> Vec<u8> {
+        let mut buf = [0u8; 64];
+        let mut out = Output::new(&mut buf);
+        let mut iter = spec_text.iter();
+        let first = *iter.next().unwrap();
+        let spec = conversion(&mut iter, first).unwrap();
+        out.onum(spec, num).unwrap();
+        let len = out.len;
+        buf[..len].to_vec()
+    }
+
+    fn fmt_str(spec_text: &[u8], s: &[u8]) -> Vec<u8> {
+        let mut buf = [0u8; 64];
+        let mut out = Output::new(&mut buf);
+        let mut iter = spec_text.iter();
+        let first = *iter.next().unwrap();
+        let spec = conversion(&mut iter, first).unwrap();
+        out.string_bytes(spec, s).unwrap();
+        let len = out.len;
+        buf[..len].to_vec()
+    }
+
+    #[test]
+    fn terminfo_ochar_maps_nul_and_bounds() {
+        let mut buf = [0u8; 4];
+        let mut out = Output::new(&mut buf);
+        assert_eq!(out.ochar(b'A'), Some(()));
+        assert_eq!(out.ochar(0), Some(()));
+        assert_eq!(out.ochar(b'B'), Some(()));
+        assert_eq!(out.ochar(b'C'), None);
+        let len = out.len;
+        assert_eq!(&buf[..len], &[b'A', 0x80, b'B']);
+    }
+
+    #[test]
+    fn terminfo_onum_formats_decimal_octal_hex_flags() {
+        assert_eq!(fmt_num(b"d", 42), b"42");
+        assert_eq!(fmt_num(b"d", -7), b"-7");
+        assert_eq!(fmt_num(b" d", 7), b" 7");
+        assert_eq!(fmt_num(b" d", -7), b"-7");
+        assert_eq!(fmt_num(b"05d", 42), b"00042");
+        assert_eq!(fmt_num(b"05d", -42), b"-0042");
+        assert_eq!(fmt_num(b":-5d", 42), b"42   ");
+        assert_eq!(fmt_num(b".4d", 42), b"0042");
+        assert_eq!(fmt_num(b".0d", 0), b"");
+        assert_eq!(fmt_num(b"#o", 0), b"0");
+        assert_eq!(fmt_num(b"#o", 8), b"010");
+        assert_eq!(fmt_num(b"#.0o", 0), b"0");
+        assert_eq!(fmt_num(b"#x", 0), b"0");
+        assert_eq!(fmt_num(b"#x", 0x2a), b"0x2a");
+        assert_eq!(fmt_num(b"#06X", 0x2a), b"0X002A");
+        assert_eq!(
+            fmt_num(b"d", c_long::MIN),
+            c_long::MIN.to_string().as_bytes()
+        );
+    }
+
+    #[test]
+    fn terminfo_string_bytes_width_precision_align() {
+        assert_eq!(fmt_str(b"s", b"hello"), b"hello");
+        assert_eq!(fmt_str(b"7s", b"hi"), b"     hi");
+        assert_eq!(fmt_str(b":-7s", b"hi"), b"hi     ");
+        assert_eq!(fmt_str(b".3s", b"hello"), b"hel");
+        assert_eq!(fmt_str(b"5.3s", b"hello"), b"  hel");
+        assert_eq!(fmt_str(b":-5.3s", b"hello"), b"hel  ");
+    }
+
+    #[test]
+    fn terminfo_expand_cup_and_branch() {
+        let mut buf = [0u8; 64];
+        let mut out = Output::new(&mut buf);
+        let mut params = [Param::number(0); 9];
+        params[0] = Param::number(4);
+        params[1] = Param::number(9);
+        let len = expand(&mut out, b"\x1b[%i%p1%d;%p2%dH", &mut params).unwrap();
+        assert_eq!(&buf[..len], b"\x1b[5;10H");
     }
 }

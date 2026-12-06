@@ -86,7 +86,20 @@ pub(crate) const BUFFER_ABBREVIATION: usize = 7672;
 pub(crate) const BUFFER_HANDLE: usize = 0;
 pub(crate) const FUNCTION_FLAGS: usize = 4;
 pub(crate) const FUNCTION_LUA: usize = 96;
-use crate::ffi::libc_ext::{fputc, fputs, strncmp, strstr};
+use crate::ffi::libc_ext::{fputc, fputs};
+
+/// Pure Safe Rust equivalent of C `strstr(haystack, needle) != NULL` on byte slices.
+fn bytes_contains_subslice(haystack: &[u8], needle: &[u8]) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
+    haystack.windows(needle.len()).any(|w| w == needle)
+}
+
+/// Pure Safe Rust abbreviation key match: checks mode bitmask and exact byte equality.
+fn abbrev_key_matches(entry_mode: i32, state: i32, key: &[u8], word: &[u8]) -> bool {
+    entry_mode & state != 0 && key == word
+}
 fn string_value(text: *const u8) -> Value {
     Value {
         kind: 2,
@@ -933,11 +946,15 @@ export!(reovim_map_clear_mode,(buffer:*mut c_void,mode:i32,local:bool,abbreviati
     }
 });
 export!(reovim_map_to_exists_mode,(right:*const u8,mode:i32,abbreviation:bool)->bool,h,{
+    let needle = CStr::from_ptr(right.cast()).to_bytes();
     for local in [false,true] {
         for index in 0..if abbreviation { 1 } else { 256 } {
             let mut entry= *head(*host::current_buffer(),local,abbreviation,index);
             while !entry.is_null() {
-                if (*entry).mode & mode !=0 && !strstr((*entry).text,right).is_null() { return true; }
+                if (*entry).mode & mode !=0 {
+                    let text = CStr::from_ptr((*entry).text.cast()).to_bytes();
+                    if bytes_contains_subslice(text, needle) { return true; }
+                }
                 entry=(*entry).next;
             }
         }
@@ -1533,7 +1550,9 @@ export!(reovim_check_abbr,(character:i32,line:*mut u8,column:i32,minimum:i32)->b
             key=crate::input::save_string(key,CStr::from_ptr(key.cast()).count_bytes());
             crate::text_unicode::reovim_text_unescape_keys(key,128,254,88);key_length=CStr::from_ptr(key.cast()).count_bytes() as i32;
         }
-        let matched=(*entry).mode & *crate::options::host::state()!=0 && key_length==length && strncmp(key.cast(),word.cast(),length as usize)==0;
+        let key_slice = core::slice::from_raw_parts(key, key_length.max(0) as usize);
+        let word_slice = core::slice::from_raw_parts(word, length.max(0) as usize);
+        let matched = abbrev_key_matches((*entry).mode, *crate::options::host::state(), key_slice, word_slice);
         if key!=(*entry).keys {crate::input::free(key.cast());}
         if matched {break;}
         if (*entry).next.is_null() {entry=global;global=ptr::null_mut();} else {entry=(*entry).next;}
@@ -1717,5 +1736,17 @@ mod tests {
         assert_eq!(super::langmap_lookup(&table, 0x0432), b'd' as i32);
         assert_eq!(super::langmap_lookup(&table, 0x0440), 0x0440);
         assert_eq!(super::langmap_lookup(&[], 0x0430), 0x0430);
+
+        assert!(super::bytes_contains_subslice(b"hello world", b""));
+        assert!(super::bytes_contains_subslice(b"", b""));
+        assert!(super::bytes_contains_subslice(b"hello world", b"world"));
+        assert!(super::bytes_contains_subslice(b"hello world", b"hello"));
+        assert!(!super::bytes_contains_subslice(b"hello world", b"worlds"));
+        assert!(!super::bytes_contains_subslice(b"hi", b"hello"));
+
+        assert!(super::abbrev_key_matches(0b101, 0b001, b"teh", b"teh"));
+        assert!(!super::abbrev_key_matches(0b100, 0b001, b"teh", b"teh"));
+        assert!(!super::abbrev_key_matches(0b101, 0b001, b"teh", b"the"));
+        assert!(!super::abbrev_key_matches(0b101, 0b001, b"teh", b"te"));
     }
 }
