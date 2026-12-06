@@ -13,7 +13,6 @@ use core::ffi::{c_char, c_void};
 #[allow(clashing_extern_declarations, dead_code)]
 unsafe extern "C-unwind" {
     // --- fileio ---
-    pub fn reovim_upcall_l2_fileio_forward_slash(name: *mut u8);
     pub fn reovim_upcall_l2_check_timestamps(focus: i32) -> i32;
     pub fn reovim_upcall_l2_file_pat_to_reg_pat(
         pat: *const u8,

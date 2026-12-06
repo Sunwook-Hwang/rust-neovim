@@ -15,10 +15,6 @@ macro_rules! check_upcall_l2 {
 }
 
 check_upcall_l2!(
-    reovim_upcall_l2_fileio_forward_slash,
-    unsafe extern "C-unwind" fn(*mut u8)
-);
-check_upcall_l2!(
     reovim_upcall_l2_check_timestamps,
     unsafe extern "C-unwind" fn(i32) -> i32
 );

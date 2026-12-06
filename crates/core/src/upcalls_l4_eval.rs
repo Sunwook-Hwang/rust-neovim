@@ -217,13 +217,6 @@ unsafe extern "C-unwind" {
 
     // C6b-2a: value::expression::text
     pub fn reovim_upcall_l4e_t_chartab() -> U;
-    pub fn reovim_upcall_l4e_t_getdigits_int(a: *mut *mut u8, b: B, c: N) -> N;
-    pub fn reovim_upcall_l4e_t_getdigits_int32(a: *mut *mut u8, b: B, c: N) -> N;
-    pub fn reovim_upcall_l4e_t_getdigits_long(
-        a: *mut *mut u8,
-        b: B,
-        c: core::ffi::c_long,
-    ) -> core::ffi::c_long;
     pub fn reovim_upcall_l4e_t_vim_isprintc(a: N) -> B;
     pub fn reovim_upcall_l4e_t_vim_iswordc(a: N) -> B;
     pub fn reovim_upcall_l4e_t_vim_iswordp(a: U) -> B;
@@ -598,7 +591,6 @@ mod link_test_stubs {
         reovim_upcall_l4e_t_char2cells(N) -> N;
         reovim_upcall_l4e_t_chartab_init() -> B;
         reovim_upcall_l4e_t_fmt_overflow(U);
-        reovim_upcall_l4e_t_getdigits_int(*mut *mut u8, B, N) -> N;
         reovim_upcall_l4e_t_parse_fmt_types(*mut *mut U, *mut N, U, *mut crate::value::Value) -> N;
         reovim_upcall_l4e_t_parse_isopt(U, V, B) -> N;
         reovim_upcall_l4e_t_ptr2cells(U) -> N;

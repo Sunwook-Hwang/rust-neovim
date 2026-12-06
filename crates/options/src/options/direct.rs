@@ -201,7 +201,12 @@ pub(super) mod host_fns {
         }
     });
     host_forward!(char_cells(c: i32) -> i32 => crate::upcalls_l4_eval::reovim_upcall_l4e_t_char2cells);
-    host_forward!(digits_int(pp: *mut *mut u8, strict: bool, def: i32) -> i32 => crate::upcalls_l4_eval::reovim_upcall_l4e_t_getdigits_int);
+    host_forward!(call digits_int(pp: *mut *mut u8, strict: bool, def: i32) -> i32 => {
+        let slice = core::ffi::CStr::from_ptr((*pp).cast()).to_bytes();
+        let (val, consumed) = reovim_base::text::getdigits_i32_bytes(slice, strict, def);
+        *pp = (*pp).add(consumed);
+        val
+    });
     host_forward!(call completion_translate_byte(c: i32) -> *mut u8 => crate::upcalls_l4_eval::reovim_upcall_l4e_t_transchar_byte_buf(*crate::value::window::host::current_buf(), c));
     host_forward!(menu_separator(name: *const u8) -> bool => crate::upcalls_l4_eval::reovim_upcall_l4e_menu_is_separator);
     host_forward!(completion_is_directory(name: *const u8) -> bool => crate::filesystem::reovim_os_isdir);

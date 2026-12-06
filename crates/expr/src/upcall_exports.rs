@@ -207,9 +207,6 @@ mod c6b {
 
     use crate::value::expression::text::{self as et, retired as etr};
     e!(reovim_upcall_l4e_t_chartab, () -> U, etr::reovim_chartab());
-    e!(reovim_upcall_l4e_t_getdigits_int, (a: *mut *mut u8, b: B, c: N) -> N, et::reovim_getdigits_int(a, b, c));
-    e!(reovim_upcall_l4e_t_getdigits_int32, (a: *mut *mut u8, b: B, c: N) -> N, et::reovim_getdigits_int32(a, b, c));
-    e!(reovim_upcall_l4e_t_getdigits_long, (a: *mut *mut u8, b: B, c: core::ffi::c_long) -> core::ffi::c_long, et::reovim_getdigits_long(a, b, c));
     e!(reovim_upcall_l4e_t_vim_isprintc, (a: N) -> B, etr::entry_vim_isprintc(a));
     e!(reovim_upcall_l4e_t_vim_iswordc, (a: N) -> B, etr::entry_vim_iswordc(a));
     e!(reovim_upcall_l4e_t_vim_iswordp, (a: U) -> B, etr::entry_vim_iswordp(a));

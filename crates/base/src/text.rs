@@ -1342,14 +1342,38 @@ pub fn parse_decimal_i64(bytes: &[u8]) -> Option<(i64, usize, bool)> {
     Some((val, idx, overflow))
 }
 
-/// Pure Safe Rust wrapper around [`parse_decimal_i64`] matching `try_getdigits` semantics:
-/// skips leading ASCII whitespace and returns `(value, total_bytes_consumed, no_overflow)`.
+/// Pure Safe Rust signed decimal `i64` parser matching `try_getdigits` semantics.
+/// Skips leading ASCII whitespace, then parses an optional sign and decimal digits.
+/// Returns `(value, bytes_consumed, valid)` where `valid` is `false` on overflow.
 pub fn try_getdigits_bytes(bytes: &[u8]) -> (i64, usize, bool) {
-    let skip = bytes.iter().take_while(|b| b.is_ascii_whitespace()).count();
-    match parse_decimal_i64(&bytes[skip..]) {
-        Some((val, consumed, overflow)) => (val, skip + consumed, !overflow),
-        None => (0, 0, true),
+    let ws = bytes
+        .iter()
+        .position(|b| !b.is_ascii_whitespace())
+        .unwrap_or(bytes.len());
+    let Some((val, consumed, overflow)) = parse_decimal_i64(&bytes[ws..]) else {
+        return (0, 0, true);
+    };
+    (val, ws + consumed, !overflow)
+}
+
+/// Pure Safe Rust `getdigits` matching Neovim's signed `i64` digit parser.
+pub fn getdigits_i64_bytes(bytes: &[u8], strict: bool, default: i64) -> (i64, usize) {
+    let (val, consumed, valid) = try_getdigits_bytes(bytes);
+    if strict && !valid {
+        std::process::abort();
     }
+    (if valid { val } else { default }, consumed)
+}
+
+/// Pure Safe Rust `getdigits_int` / `getdigits_int32` matching Neovim's `i32` digit parser.
+pub fn getdigits_i32_bytes(bytes: &[u8], strict: bool, default: i32) -> (i32, usize) {
+    let (n, consumed) = getdigits_i64_bytes(bytes, strict, i64::from(default));
+    if strict {
+        debug_assert!(i32::try_from(n).is_ok());
+    } else if i32::try_from(n).is_err() {
+        return (default, consumed);
+    }
+    (n as i32, consumed)
 }
 
 #[cfg(test)]
@@ -1424,5 +1448,14 @@ mod striequal_tests {
         assert_eq!((olen, ocons), (7, 8));
         assert_eq!(&opt_out[..8], b"foo,bar\0");
         assert_eq!(skip_to_option_part_offset(b",  foo"), 3);
+
+        assert_eq!(try_getdigits_bytes(b"  -42abc"), (-42, 5, true));
+        assert_eq!(try_getdigits_bytes(b"  abc"), (0, 0, true));
+        assert_eq!(getdigits_i32_bytes(b"  123xyz", false, -1), (123, 5));
+        assert_eq!(
+            getdigits_i32_bytes(b"99999999999999999999", false, 7),
+            (7, 20)
+        );
+        assert_eq!(getdigits_i64_bytes(b"+99!", false, 0), (99, 3));
     }
 }

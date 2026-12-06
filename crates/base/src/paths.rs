@@ -471,6 +471,18 @@ pub unsafe fn with_url(p: *const u8) -> i32 {
     with_url_bytes(unsafe { c_bytes(p) })
 }
 pub use with_url as reovim_path_with_url;
+
+/// Replaces ASCII backslashes with forward slashes in-place unless `path` starts with a URL scheme.
+pub fn forward_slash_bytes(path: &mut [u8]) {
+    if with_url_bytes(path) != 0 {
+        return;
+    }
+    for b in path.iter_mut() {
+        if *b == b'\\' {
+            *b = b'/';
+        }
+    }
+}
 #[inline]
 pub unsafe fn absolute(p: *const u8, flags: u32) -> bool {
     let mut prefix = [0u8; 3];

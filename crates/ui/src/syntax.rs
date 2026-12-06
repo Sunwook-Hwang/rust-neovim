@@ -574,7 +574,16 @@ pub(crate) mod syn_hf {
             crate::message::reovim_msg_outtrans_len(s, n, 0, false);
         }
     }
-    pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_t_getdigits_int as digits;
+    #[inline]
+    pub(crate) unsafe fn digits(pp: *mut *mut u8, strict: bool, def: i32) -> i32 {
+        // SAFETY: Caller passes a valid NUL-terminated cursor pointer.
+        unsafe {
+            let slice = core::ffi::CStr::from_ptr((*pp).cast()).to_bytes();
+            let (val, consumed) = reovim_base::text::getdigits_i32_bytes(slice, strict, def);
+            *pp = (*pp).add(consumed);
+            val
+        }
+    }
     pub(crate) use reovim_state::paths::native::is_absolute as path_absolute;
     #[inline]
     pub(crate) unsafe fn plain_error(error: *const u8) {
@@ -598,7 +607,7 @@ pub(crate) mod syn_hf {
             }
         }
     }
-    pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_t_getdigits_int32 as digits32;
+    pub(crate) use digits as digits32;
 }
 
 macro_rules! export {

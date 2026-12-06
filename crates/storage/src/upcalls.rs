@@ -195,12 +195,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l2_path_fix_case(name: *mut u8);
     pub fn reovim_upcall_l2_path_regexec_ic(prog: *mut c_void, ic: bool, line: *mut u8) -> bool;
     // PR A4l (`paths/file_search` 5 submodules)
-    pub fn reovim_upcall_l4e_t_getdigits_int32(a: *mut *mut u8, b: bool, c: i32) -> i32;
-    pub fn reovim_upcall_l4e_t_getdigits_long(
-        a: *mut *mut u8,
-        b: bool,
-        c: core::ffi::c_long,
-    ) -> core::ffi::c_long;
     pub fn reovim_upcall_l2_path_mb_tolower(c: i32) -> i32;
     pub fn reovim_upcall_l2_fs_p_cpo() -> *mut u8;
     pub fn reovim_upcall_l2_fs_init_error(invalid_depth: bool);
@@ -326,7 +320,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4d_diff_internal() -> i32;
     pub fn reovim_upcall_l4d_diff_update_line(lnum: i32);
     pub fn reovim_upcall_l4d_diff_lnum_win(lnum: i32, wp: *mut c_void) -> i32;
-    pub fn reovim_upcall_l4e_t_getdigits_int(a: *mut *mut u8, b: bool, c: i32) -> i32;
     pub fn reovim_upcall_l4e_t_ptr2cells(a: *const u8) -> i32;
     pub fn reovim_upcall_l4e_t_vim_strnsize(a: *const u8, b: i32) -> i32;
     pub fn reovim_upcall_l4e_t_getwhitecols_curline() -> isize;

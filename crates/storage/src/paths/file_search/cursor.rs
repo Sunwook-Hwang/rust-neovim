@@ -232,11 +232,12 @@ pub unsafe fn reovim_file_search_in_line<S: Copy>(
                 }
                 suffix = reovim_text_skipwhite(suffix);
                 if (*suffix).is_ascii_digit() {
-                    *lnum = crate::upcalls::reovim_upcall_l4e_t_getdigits_long(
-                        &raw mut suffix,
+                    let (val, _) = reovim_base::text::getdigits_i64_bytes(
+                        core::ffi::CStr::from_ptr(suffix.cast()).to_bytes(),
                         false,
                         0,
-                    ) as i32;
+                    );
+                    *lnum = val as i32;
                 }
             }
         }
@@ -282,8 +283,13 @@ pub unsafe fn reovim_file_search_grab<S: Copy>(
             return ptr::null_mut();
         }
         if !lnum.is_null() && *p.add(size) == b':' && (*p.add(size + 1)).is_ascii_digit() {
-            let mut digits = p.add(size + 1);
-            *lnum = crate::upcalls::reovim_upcall_l4e_t_getdigits_int32(&raw mut digits, false, 0);
+            let digits = p.add(size + 1);
+            let (val, _) = reovim_base::text::getdigits_i32_bytes(
+                core::ffi::CStr::from_ptr(digits.cast()).to_bytes(),
+                false,
+                0,
+            );
+            *lnum = val;
         }
         reovim_file_search_name(p, size, flags, count.into(), (h.file)(), platform, h)
     }

@@ -11,21 +11,13 @@ use crate::{
 };
 use core::{
     ffi::{CStr, c_void},
-    ptr, slice,
+    ptr,
 };
 
 fn is_dev_fd_bytes(path: &[u8]) -> bool {
     path.strip_prefix(b"/dev/fd/").is_some_and(|fd| {
         !fd.is_empty() && fd.iter().all(u8::is_ascii_digit) && !matches!(fd, b"0" | b"1" | b"2")
     })
-}
-
-fn replace_backslashes(bytes: &mut [u8]) {
-    for b in bytes {
-        if *b == b'\\' {
-            *b = b'/';
-        }
-    }
 }
 
 fn build_modname_bytes(
@@ -66,17 +58,6 @@ pub(super) unsafe extern "C" fn reovim_fileio_is_dev_fd(name: *const u8) -> bool
     // SAFETY: Caller passes a valid NUL-terminated path pointer.
     let bytes = unsafe { CStr::from_ptr(name.cast()).to_bytes() };
     is_dev_fd_bytes(bytes)
-}
-
-pub(crate) unsafe extern "C" fn reovim_fileio_forward_slash(name: *mut u8) {
-    // SAFETY: Caller passes a valid mutable NUL-terminated path pointer.
-    unsafe {
-        if reovim_path_with_url(name) != 0 {
-            return;
-        }
-        let len = length(name);
-        replace_backslashes(slice::from_raw_parts_mut(name, len));
-    }
 }
 
 pub unsafe extern "C-unwind" fn shorten(buf: *mut c_void, dir: *mut u8, force: i32) {
@@ -177,7 +158,7 @@ mod tests {
     #[test]
     fn backslash_replacement() {
         let mut s = *b"a\\b\\c";
-        replace_backslashes(&mut s);
+        reovim_base::paths::forward_slash_bytes(&mut s);
         assert_eq!(&s, b"a/b/c");
     }
 

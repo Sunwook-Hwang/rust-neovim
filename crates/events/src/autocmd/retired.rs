@@ -32,7 +32,14 @@ use crate::message::retired::msg::{
 };
 pub(super) use crate::message::retired::msg::{verbose_enter, verbose_leave};
 #[cfg(windows)]
-pub(super) use crate::upcalls_l2::reovim_upcall_l2_fileio_forward_slash as forward_slash;
+pub(super) unsafe fn forward_slash(name: *mut u8) {
+    // SAFETY: Caller passes a valid mutable NUL-terminated path pointer.
+    let slice = unsafe {
+        let len = reovim_base::text::length(name);
+        core::slice::from_raw_parts_mut(name, len)
+    };
+    reovim_base::paths::forward_slash_bytes(slice);
+}
 
 pub(super) use crate::environment::expand::expand_env_save_c as expand_env_save;
 pub(super) use crate::os_time::entry_os_now as os_now;

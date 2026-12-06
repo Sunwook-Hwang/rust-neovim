@@ -344,7 +344,13 @@ pub unsafe extern "C" fn parse_sign_cmd_args(
         let mut filename = ptr::null_mut();
         let mut has_line = false;
         if (*arg).is_ascii_digit() {
-            *id = crate::upcalls_l4_eval::reovim_upcall_l4e_t_getdigits_int(&mut arg, true, 0);
+            let (val, consumed) = reovim_base::text::getdigits_i32_bytes(
+                CStr::from_ptr(arg.cast()).to_bytes(),
+                true,
+                0,
+            );
+            *id = val;
+            arg = arg.add(consumed);
             if !matches!(*arg, b' ' | b'\t' | 0) {
                 *id = -1;
                 arg = original;
@@ -397,8 +403,12 @@ pub unsafe extern "C" fn parse_sign_cmd_args(
             } else if starts(arg, b"buffer=") {
                 arg = arg.add(7);
                 filename = arg;
-                let nr =
-                    crate::upcalls_l4_eval::reovim_upcall_l4e_t_getdigits_int(&mut arg, true, 0);
+                let (nr, consumed) = reovim_base::text::getdigits_i32_bytes(
+                    CStr::from_ptr(arg.cast()).to_bytes(),
+                    true,
+                    0,
+                );
+                arg = arg.add(consumed);
                 *buffer = value::window::reovim_buflist_findnr(nr);
                 if *white(arg) != 0 {
                     report_sign_error(10, arg);

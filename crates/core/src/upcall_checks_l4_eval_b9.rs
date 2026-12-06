@@ -77,9 +77,6 @@ c!(reovim_upcall_l4e_x_modify_fname, (*mut u8, B, *mut usize, *mut *mut u8, *mut
 
 // Moved from `upcall_exports_l4.rs` (state) with `value::expression`.
 c!(reovim_upcall_l4e_t_chartab, () -> U);
-c!(reovim_upcall_l4e_t_getdigits_int, (*mut *mut u8, B, N) -> N);
-c!(reovim_upcall_l4e_t_getdigits_int32, (*mut *mut u8, B, N) -> N);
-c!(reovim_upcall_l4e_t_getdigits_long, (*mut *mut u8, B, core::ffi::c_long) -> core::ffi::c_long);
 c!(reovim_upcall_l4e_t_vim_isprintc, (N) -> B);
 c!(reovim_upcall_l4e_t_vim_iswordc, (N) -> B);
 c!(reovim_upcall_l4e_t_vim_iswordp, (U) -> B);

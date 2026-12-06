@@ -2396,10 +2396,13 @@ unsafe fn do_bufdel(command: i32,
                     }
                     argument = end;
                 } else {
-                    number = crate::upcalls_l4_eval::reovim_upcall_l4e_t_getdigits_int(&mut argument,
+                    let (val, consumed) = reovim_base::text::getdigits_i32_bytes(
+                        core::ffi::CStr::from_ptr(argument.cast()).to_bytes(),
                         false,
                         0,
                     );
+                    number = val;
+                    argument = argument.add(consumed);
                 }
             }
             super::host::buffer_poll();
