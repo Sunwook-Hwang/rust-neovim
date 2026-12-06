@@ -129,12 +129,16 @@ unsafe fn delete_buffer(id: i32, name: String, e: *mut Error) {
             }
             b.byte_add(usercmd_retired::BUF_UCMDS).cast::<GArray>()
         };
-        use crate::ffi::libc_ext::strcmp;
         if (*array).len > 0 {
+            let target = core::ffi::CStr::from_ptr(name.data.cast()).to_bytes();
             let commands =
                 core::slice::from_raw_parts((*array).data.cast::<Command>(), (*array).len as usize);
-            let i = commands.partition_point(|cmd| strcmp(cmd.name, name.data) < 0);
-            if i < commands.len() && strcmp(commands[i].name, name.data) == 0 {
+            let i = commands.partition_point(|cmd| {
+                core::ffi::CStr::from_ptr(cmd.name.cast()).to_bytes() < target
+            });
+            if i < commands.len()
+                && core::ffi::CStr::from_ptr(commands[i].name.cast()).to_bytes() == target
+            {
                 let cmd = (*array).data.cast::<Command>().add(i);
                 registry::reovim_free_ucmd(cmd);
                 (*array).len -= 1;

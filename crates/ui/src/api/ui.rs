@@ -59,7 +59,6 @@ pub struct RemoteUi {
 /// Retired `api/ui.c` file-scope `static PMap(uint64_t) connected_uis = MAP_INIT;`.
 // SAFETY: `crate::maps::Map` is a C-layout POD struct whose all-zero bit pattern is `MAP_INIT`.
 static CONNECTED_UIS: SyncCell<crate::maps::Map> = SyncCell::new(unsafe { mem::zeroed() });
-use crate::ffi::libc_ext::strcmp;
 
 use crate::autocmd::retired::do_autocmd_focusgained;
 pub(crate) use crate::autocmd::retired::may_trigger_vim_suspend_resume;
@@ -242,7 +241,9 @@ unsafe fn prepare(ui: *mut RemoteUi, name: *const u8) {
             alloc(ui);
         }
         if (*ui).current_event.is_null()
-            || ((*ui).current_event != name && strcmp((*ui).current_event, name) != 0)
+            || ((*ui).current_event != name
+                && core::ffi::CStr::from_ptr((*ui).current_event.cast()).to_bytes()
+                    != core::ffi::CStr::from_ptr(name.cast()).to_bytes())
         {
             let buf = ptr::addr_of_mut!((*ui).packer.cursor);
             if (*ui).events_pos.is_null() {

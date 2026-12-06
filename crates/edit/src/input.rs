@@ -18,8 +18,6 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use crate::ffi::libc_ext::strcmp;
-
 pub use crate::value::abi_types::HistoryEntry;
 
 pub(crate) const EXPANSION_BUFFER: usize = 120;
@@ -301,7 +299,8 @@ unsafe fn contains(kind: i32, string: *const u8, move_to_front: i32, separator: 
             if (*entry).string.is_null() {
                 return 0;
             }
-            if strcmp((*entry).string, string) == 0
+            if core::ffi::CStr::from_ptr((*entry).string.cast()).to_bytes()
+                == core::ffi::CStr::from_ptr(string.cast()).to_bytes()
                 && (kind != 1
                     || separator == *(*entry).string.add((*entry).length + 1) as i8 as i32)
             {

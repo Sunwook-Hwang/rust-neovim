@@ -862,10 +862,10 @@ unsafe fn get(o: *const GetOptions, a: *mut Arena, e: *mut Error) -> Array {
                         continue;
                     }
                     if count > 0 {
-                        use crate::ffi::libc_ext::strcmp;
+                        let ap_pat = core::ffi::CStr::from_ptr(ap.pattern.cast()).to_bytes();
                         let matched = active_filters
                             .iter()
-                            .any(|&pat| strcmp(ap.pattern, pat) == 0);
+                            .any(|&pat| ap_pat == core::ffi::CStr::from_ptr(pat.cast()).to_bytes());
                         if !matched {
                             continue;
                         }

@@ -107,7 +107,12 @@ pub(crate) unsafe fn beep() {
     unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_vim_beep(BEEP_FLAGS) }
 }
 
-use crate::ffi::libc_ext::strncmp;
+/// Pure Safe Rust equivalent of C `strncmp(a, b, n) == 0` on NUL-terminated byte slices.
+fn cstr_prefix_eq(a: &[u8], b: &[u8], n: usize) -> bool {
+    let a_len = a.len().min(n);
+    let b_len = b.len().min(n);
+    a_len == b_len && a[..a_len] == b[..b_len]
+}
 
 /// Apply the language map under the same typing/mapping conditions as LANGMAP_ADJUST.
 /// # Safety
@@ -431,11 +436,17 @@ pub unsafe extern "C" fn reovim_handle_mapping(
                     },
                 )
             };
+            let repl_bytes = core::ffi::CStr::from_ptr(replacement.cast()).to_bytes();
+            let keys_bytes = core::ffi::CStr::from_ptr(keys.cast()).to_bytes();
             let noremap = if remap != 0 {
                 remap
-            } else if strncmp(replacement.cast(), keys.cast(), keylen as usize) == 0
+            } else if cstr_prefix_eq(repl_bytes, keys_bytes, keylen as usize)
                 || (!other.is_null()
-                    && strncmp(replacement.cast(), other.cast(), alternate_length as usize) == 0)
+                    && cstr_prefix_eq(
+                        repl_bytes,
+                        core::ffi::CStr::from_ptr(other.cast()).to_bytes(),
+                        alternate_length as usize,
+                    ))
             {
                 -3
             } else {
@@ -1008,5 +1019,21 @@ pub unsafe extern "C" fn reovim_vgetorpeek(advance: bool) -> i32 {
         }
         *mr_hf::busy() -= 1;
         character
+    }
+}
+
+#[cfg(test)]
+mod reader_safe_tests {
+    use super::cstr_prefix_eq;
+
+    #[test]
+    fn cstr_prefix_eq_matches_c_strncmp_semantics_including_raw_bytes() {
+        assert!(cstr_prefix_eq(b"abcdef", b"abcxyz", 3));
+        assert!(!cstr_prefix_eq(b"abcdef", b"abcxyz", 4));
+        assert!(cstr_prefix_eq(b"ab", b"ab", 10));
+        assert!(!cstr_prefix_eq(b"ab", b"abc", 10));
+        assert!(cstr_prefix_eq(b"anything", b"other", 0));
+        assert!(cstr_prefix_eq(b"\xff\xfe\x01", b"\xff\xfe\x02", 2));
+        assert!(!cstr_prefix_eq(b"\xff\xfe\x01", b"\xff\xfe\x02", 3));
     }
 }
