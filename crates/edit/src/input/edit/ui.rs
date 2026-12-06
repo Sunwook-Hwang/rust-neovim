@@ -36,9 +36,7 @@ pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_getchar as gr
 pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_put_schar as grid_put;
 pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_puts as grid_text;
 
-unsafe fn window() -> *mut u8 {
-    unsafe { *crate::input::buffer::buffer_hf::current_window() as *mut u8 }
-}
+use crate::input::edit::motion::window;
 macro_rules! ui {
  ($name:ident,($($arg:ident:$typ:ty),*)->$ret:ty,$h:ident,$body:block)=>{
  /// # Safety

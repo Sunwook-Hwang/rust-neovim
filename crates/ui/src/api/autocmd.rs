@@ -144,9 +144,7 @@ fn boolean(b: bool) -> Object {
         data: ApiData { boolean: b },
     }
 }
-unsafe fn borrowed(p: *const u8) -> String {
-    unsafe { helpers::reovim_api_cstr_as_string(p) }
-}
+use super::helpers::reovim_api_cstr_as_string as borrowed;
 unsafe fn put(d: &mut Dict, k: &CStr, v: Object) {
     unsafe {
         d.items.add(d.size).write(Pair {

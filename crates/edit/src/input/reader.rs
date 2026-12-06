@@ -610,9 +610,7 @@ pub(crate) use crate::completion::reovim_putcmdline as put_command;
 pub(crate) use crate::completion::reovim_unputcmdline as unput_command;
 pub(crate) use crate::cursor::viewport::reovim_win_col_off as column_offset;
 
-unsafe fn window() -> *mut u8 {
-    unsafe { *crate::input::buffer::buffer_hf::current_window() as *mut u8 }
-}
+use crate::input::edit::motion::window;
 unsafe fn column() -> *mut i32 {
     unsafe { window().add(crate::input::edit::ui::COLUMN).cast() }
 }

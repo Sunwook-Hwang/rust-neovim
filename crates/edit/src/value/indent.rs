@@ -146,9 +146,7 @@ macro_rules! export {
 }
 use crate::cursor::field;
 use crate::cursor::load;
-unsafe fn cursor() -> *mut Position {
-    unsafe { field(*host::current_win(), retired::W_CURSOR) }
-}
+use crate::value::cindent::cursor;
 fn parse_retab_indentonly(arg: &[u8]) -> Option<usize> {
     let rest = arg.strip_prefix(b"-indentonly")?;
     if !matches!(rest.first(), None | Some(b' ' | b'\t')) {

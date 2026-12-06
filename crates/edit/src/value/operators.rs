@@ -34,9 +34,7 @@ const VREPLACE_FLAG: i32 = 0x200;
 const CTRL_A: i32 = 1;
 const CTRL_X: i32 = 24;
 
-unsafe fn cursor() -> *mut Position {
-    unsafe { field(*ops_hf::current_win(), ops_hf::win_cursor()) }
-}
+use crate::value::cindent::cursor;
 unsafe fn opchar(op: i32, index: usize) -> i32 {
     unsafe { i32::from(*ops_hf::opchars().offset(op as isize * 3).add(index) as i8) }
 }

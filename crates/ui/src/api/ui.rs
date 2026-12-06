@@ -149,9 +149,7 @@ fn object_string(s: String) -> Object {
         data: ApiData { string: s },
     }
 }
-unsafe fn borrowed(p: *const u8) -> String {
-    unsafe { helpers::reovim_api_cstr_as_string(p) }
-}
+use super::helpers::reovim_api_cstr_as_string as borrowed;
 #[inline]
 fn borrowed_array(values: &mut [Object]) -> Array {
     Array {

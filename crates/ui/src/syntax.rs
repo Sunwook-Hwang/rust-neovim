@@ -3543,13 +3543,7 @@ fn skiptowhite_offset(bytes: &[u8]) -> usize {
         .position(|&byte| byte == b' ' || byte == b'\t')
         .unwrap_or(bytes.len())
 }
-unsafe fn skipwhite(p: *mut u8) -> *mut u8 {
-    // SAFETY: Caller passes a valid NUL-terminated byte string.
-    unsafe {
-        let bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
-        p.add(skipwhite_offset(bytes))
-    }
-}
+use crate::menu::registry::skipwhite;
 unsafe fn skiptowhite(p: *mut u8) -> *mut u8 {
     // SAFETY: Caller passes a valid NUL-terminated byte string.
     unsafe {

@@ -62,9 +62,7 @@ unsafe fn has(o: &UserOptions, k: usize) -> bool {
 unsafe fn bytes<'a>(p: *const u8) -> &'a [u8] {
     unsafe { CStr::from_ptr(p.cast()).to_bytes() }
 }
-unsafe fn fail(e: *mut Error, kind: i32, text: &[u8]) {
-    unsafe { helpers::set_error(e, kind, text) }
-}
+use super::helpers::set_error as fail;
 unsafe fn invalid(e: *mut Error, key: &CStr, text: *const u8, n: i64) {
     // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { helpers::reovim_api_api_err_invalid(e, key.as_ptr().cast(), text, n, true) }

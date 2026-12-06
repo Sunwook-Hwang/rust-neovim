@@ -36,9 +36,7 @@ macro_rules! export {
 use crate::cursor::field;
 use crate::cursor::load;
 /// The current window's cursor; re-read after every callback that may switch windows.
-unsafe fn cursor() -> *mut Position {
-    unsafe { field(*retired::curwin(), retired::W_CURSOR) }
-}
+use crate::value::cindent::cursor;
 fn white(c: i32) -> bool {
     c == 32 || c == 9
 }

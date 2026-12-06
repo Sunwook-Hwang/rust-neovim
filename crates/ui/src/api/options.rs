@@ -29,9 +29,7 @@ const OPTION_BITS: [u64; 4] = [
     super::keydict_masks::option::BIT_BUF,
     super::keydict_masks::option::BIT_FILETYPE,
 ];
-unsafe fn fail(e: *mut Error, kind: i32, text: &[u8]) {
-    unsafe { helpers::set_error(e, kind, text) }
-}
+use super::helpers::set_error as fail;
 use crate::screen::field;
 unsafe fn bytes<'a>(p: *const u8) -> &'a [u8] {
     unsafe { CStr::from_ptr(p.cast()).to_bytes() }

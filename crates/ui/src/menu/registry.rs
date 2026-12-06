@@ -17,7 +17,7 @@ unsafe fn equal(name: *const u8, menu: *const Menu) -> bool {
         )
     }
 }
-unsafe fn skipwhite(mut text: *mut u8) -> *mut u8 {
+pub(crate) unsafe fn skipwhite(mut text: *mut u8) -> *mut u8 {
     unsafe {
         while matches!(*text, b' ' | b'\t') {
             text = text.add(1);

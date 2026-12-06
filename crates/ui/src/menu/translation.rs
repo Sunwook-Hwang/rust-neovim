@@ -7,14 +7,7 @@ use crate::allocation::reovim_xmemdupz;
 use crate::garray::{GArray, reovim_ga_append_via_ptr, reovim_ga_clear, reovim_ga_init};
 use core::ptr;
 
-unsafe fn skipwhite(mut p: *mut u8) -> *mut u8 {
-    unsafe {
-        while matches!(*p, b' ' | b'\t') {
-            p = p.add(1);
-        }
-    }
-    p
-}
+use super::registry::skipwhite;
 /// # Safety
 /// Mutable Ex argument and translation array obey the original Native registration contract.
 pub unsafe fn ex_menutranslate_impl(

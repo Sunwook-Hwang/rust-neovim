@@ -76,9 +76,7 @@ use crate::screen::field;
 fn has(o: &Options, key: usize) -> bool {
     o.present & KEY_BITS[key] != 0
 }
-unsafe fn fail(e: *mut Error, kind: i32, text: &[u8]) {
-    unsafe { helpers::set_error(e, kind, text) }
-}
+use super::helpers::set_error as fail;
 unsafe fn expect(e: *mut Error, name: &CStr, text: &CStr, actual: *const u8) {
     // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { helpers::expected(e, name.as_ptr().cast(), text.as_ptr().cast(), actual) }

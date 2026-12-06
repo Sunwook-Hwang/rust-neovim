@@ -62,12 +62,8 @@ unsafe fn add(a: &mut Array, o: Object) {
         a.size += 1;
     }
 }
-unsafe fn buffer(id: i32, e: *mut Error) -> *mut c_void {
-    unsafe { helpers::reovim_api_find_buffer_by_handle(id, e) }
-}
-unsafe fn window(id: i32, e: *mut Error) -> *mut c_void {
-    unsafe { helpers::reovim_api_find_window_by_handle(id, e) }
-}
+use super::helpers::reovim_api_find_buffer_by_handle as buffer;
+use super::helpers::reovim_api_find_window_by_handle as window;
 unsafe fn exec(id: u64, src: String, output: bool, e: *mut Error) -> String {
     unsafe {
         vimscript::reovim_api_vimscript_exec_impl(id, src, &vimscript::ExecOptions { output }, e)

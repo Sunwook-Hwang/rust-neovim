@@ -20,7 +20,7 @@ use crate::cursor::field;
 #[allow(dead_code)]
 use crate::cursor::load;
 
-unsafe fn cursor() -> *mut Position {
+pub(crate) unsafe fn cursor() -> *mut Position {
     unsafe { field(*retired::curwin(), retired::W_CURSOR) }
 }
 const FM_BLOCKSTOP: i32 = 0x04;

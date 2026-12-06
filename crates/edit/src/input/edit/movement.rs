@@ -36,9 +36,7 @@ pub(crate) use crate::value::window::reovim_goto_tabpage as tab;
 pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later as redraw;
 pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_vim_beep as beep;
 
-unsafe fn window() -> *mut u8 {
-    unsafe { *crate::input::buffer::buffer_hf::current_window() as *mut u8 }
-}
+use crate::input::edit::motion::window;
 unsafe fn wraps(byte: u8) -> bool {
     unsafe {
         let mut p = *crate::startup::globals_retired::p_ww
