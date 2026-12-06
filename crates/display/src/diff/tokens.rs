@@ -143,9 +143,11 @@ unsafe fn refine_chars(first: *mut Block, map: &[Token], slot: usize) {
                 let end = (*block).line[slot] + (*block).count[slot] - 1;
                 let start = (*next).line[slot] - 1;
                 let gap = start - end;
-                if let (Some(a), Some(b)) = (map.get(end as usize), map.get(start as usize))
-                    && a.line == b.line
-                    && gap <= 3
+                if let (Some(a), Some(b)) = (
+                    usize::try_from(end).ok().and_then(|i| map.get(i)),
+                    usize::try_from(start).ok().and_then(|i| map.get(i)),
+                ) && a.line == b.line
+                    && (0..=3).contains(&gap)
                 {
                     let widest = (0..SLOTS)
                         .map(|i| (*block).count[i] + (*next).count[i])
@@ -171,7 +173,11 @@ fn changed_bytes(block: &Block, maps: &Maps, buffers: &Buffers) -> i64 {
     active_slots(buffers)
         .map(|i| {
             (0..block.count[i])
-                .filter_map(|n| maps[i].get((block.line[i] + n - 1) as usize))
+                .filter_map(|n| {
+                    usize::try_from(block.line[i] + n - 1)
+                        .ok()
+                        .and_then(|idx| maps[i].get(idx))
+                })
                 .map(|e| i64::from(e.len))
                 .sum::<i64>()
         })
@@ -194,15 +200,25 @@ unsafe fn refine_words(
                 let end = (*block).line[slot] + (*block).count[slot] - 1;
                 let start = (*next).line[slot] - 1;
                 let map = &maps[slot];
-                if end < map.len() as i32
-                    && let (Some(a), Some(b)) =
-                        (map.get((end - 1) as usize), map.get(start as usize))
-                    && a.line == b.line
+                let prev_pos = if end == 0 {
+                    Some((0, 0))
+                } else {
+                    usize::try_from(end - 1)
+                        .ok()
+                        .and_then(|i| map.get(i))
+                        .map(|a| (a.line, a.byte + a.len))
+                };
+                if end >= 0
+                    && end < map.len() as i32
+                    && let (Some((end_line, pos)), Some(b)) = (
+                        prev_pos,
+                        usize::try_from(start).ok().and_then(|i| map.get(i)),
+                    )
+                    && end_line == b.line
                 {
-                    let pos = a.byte + a.len;
                     let gap = b.byte - pos;
                     if (1..=5).contains(&gap) {
-                        let line = reovim_ml_get_buf(buffers[slot], start_line + a.line);
+                        let line = reovim_ml_get_buf(buffers[slot], start_line + end_line);
                         let text = line.add(pos as usize);
                         let only_separators = *text != 0
                             && (0..gap as usize)
