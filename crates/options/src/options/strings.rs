@@ -50,7 +50,8 @@ string_callback!(reovim_did_set_shortmess,(args:*mut OptionSet)->*const u8,h,{re
 string_callback!(reovim_expand_set_shortmess,(args:*mut c_void,count:*mut i32,matches:*mut *mut *mut u8)->i32,h,{reovim_expand_set_opt_listflag(args.cast(),super::retired::SHM_ALL.as_ptr().cast_mut(),count,matches,h)});
 
 string_callback!(reovim_did_set_whichwrap,(args:*mut OptionSet)->*const u8,h,{reovim_did_set_option_listflag(option_text(args),c"bshl<>[]~,".as_ptr().cast_mut().cast(),(*args).error,(*args).error_capacity,h)});
-string_callback!(reovim_expand_set_whichwrap,(args:*mut c_void,count:*mut i32,matches:*mut *mut *mut u8)->i32,h,{reovim_expand_set_opt_listflag(args.cast(),c"bshl<>[]~,".as_ptr().cast_mut().cast(),count,matches,h)});
+// `whichwrap` has `P_COMMA`, so `,` is valid in values (`WW_ALL`) but omitted from flag completion.
+string_callback!(reovim_expand_set_whichwrap,(args:*mut c_void,count:*mut i32,matches:*mut *mut *mut u8)->i32,h,{reovim_expand_set_opt_listflag(args.cast(),c"bshl<>[]~".as_ptr().cast_mut().cast(),count,matches,h)});
 string_callback!(reovim_did_set_rulerformat,(args:*mut OptionSet)->*const u8,h,{reovim_did_set_statustabline_rulerformat(args,true,false,h)});
 string_callback!(reovim_did_set_statuscolumn,(args:*mut OptionSet)->*const u8,h,{reovim_did_set_statustabline_rulerformat(args,false,true,h)});
 string_callback!(reovim_did_set_statusline,(args:*mut OptionSet)->*const u8,h,{reovim_did_set_statustabline_rulerformat(args,false,false,h)});
