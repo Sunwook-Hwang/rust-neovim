@@ -1,8 +1,6 @@
 //! Startup and teardown controllers preserve Native service and ownership order.
 use super::*;
-// Batch 24 z2: former `StartupHost` scalar field, initialized in `option_retired.rs`.
-/// `offsetof(buf_T,b_p_initialized)`
-pub(crate) const BUFFER_INITIALIZED: usize = 7888;
+use crate::typed_refs::{BufferRef, buf};
 macro_rules! startup {
     ($name:ident,($($arg:ident:$typ:ty),*),$h:ident,$body:block)=>{
         /// # Safety
@@ -35,9 +33,10 @@ startup!(reovim_set_init_1,(clean:bool),h,{
     }
     reovim_set_options_default(0,h);
     let w=&*h.windows();
-    *field::<bool>(*w.current_buf(),BUFFER_INITIALIZED)=true;
-    for index in 0..3 {*field::<i32>(*w.current_buf(),*buffer_sentinels.add(index)) = -1;}
-    *field::<i64>(*w.current_buf(),super::BUFFER_UNDOLEVELS) = -123456;
+    let cur_buf = BufferRef::from_raw_unchecked(*w.current_buf());
+    cur_buf.write(buf::INITIALIZED, true);
+    for index in 0..3 {*cur_buf.raw_field::<i32>(*buffer_sentinels.add(index)) = -1;}
+    cur_buf.write(buf::UNDOLEVELS, -123456);
     reovim_check_buf_options(*w.current_buf(),h);
     lifecycle::reovim_check_win_options(*w.current_win());
     reovim_check_options(h);
@@ -69,7 +68,7 @@ startup!(reovim_set_init_2,(headless:bool),h,{
     lifecycle::reovim_change_option_default(index,OptionValue{kind:1,data:OptionData{number: *(*h.windows()).rows() as i64-1}});
 });
 startup!(reovim_set_init_3, (), h, {
-    h.parse_cursor_shape(2);
+    crate::upcalls_l5_cursor::reovim_upcall_l5c_parse_shape_opt(2);
     let redir = super::option_retired::STARTUP_INDICES[10];
     let pipe = super::option_retired::STARTUP_INDICES[9];
     let do_redir = !lifecycle::reovim_option_was_set(redir);

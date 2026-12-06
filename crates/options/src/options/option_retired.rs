@@ -275,12 +275,10 @@ pub unsafe extern "C" fn c_reovim_buffer_option_operations(
     OPERATIONS.as_ptr()
 }
 
-/// offsetof(buf_T,b_s).
-const BUFFER_SYNBLOCK: usize = 11264;
-
 /// # Safety
 /// `buffer` is a live `buf_T`.
 pub unsafe extern "C" fn c_reovim_buffer_option_callback(kind: i32, buffer: *mut c_void) {
+    // SAFETY: Caller passes a live `buf_T*`; `buf::SYNBLOCK` is `offsetof(buf_T, b_s)`.
     unsafe {
         match kind {
             0 => crate::upcalls_l5_input::reovim_upcall_l5i_compl_set_buflocal_cpt(buffer),
@@ -288,8 +286,9 @@ pub unsafe extern "C" fn c_reovim_buffer_option_callback(kind: i32, buffer: *mut
             2 => crate::upcalls_l5_input::reovim_upcall_l5i_compl_set_buflocal_ofu(buffer),
             3 => crate::upcalls_l3::reovim_upcall_l3_set_buflocal_tfu_callback(buffer),
             _ => {
+                let buf = crate::typed_refs::BufferRef::from_raw_unchecked(buffer);
                 crate::upcalls_l3::reovim_upcall_l3_spell_compile_cap(
-                    buffer.cast::<u8>().add(BUFFER_SYNBLOCK).cast(),
+                    buf.field(crate::typed_refs::buf::SYNBLOCK),
                 );
             }
         }

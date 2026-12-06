@@ -13,6 +13,9 @@ pub mod environment;
 pub mod event;
 #[path = "../../state/src/event_multiqueue.rs"]
 pub mod event_multiqueue;
+#[path = "../../state/src/typed_refs.rs"]
+pub mod typed_refs;
+pub use typed_refs::{BufferRef, WindowRef};
 pub mod extmark;
 pub mod ffi;
 pub mod fileio;

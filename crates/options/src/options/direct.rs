@@ -268,14 +268,6 @@ impl OptionHost {
         unsafe { fputs(text, stream) }
     }
     #[inline]
-    pub unsafe fn option_write_eol(&self, stream: *mut c_void) -> i32 {
-        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_put_eol(stream) }
-    }
-    #[inline]
-    pub unsafe fn option_write_line(&self, stream: *mut c_void, text: *mut u8) -> i32 {
-        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_put_line(stream, text) }
-    }
-    #[inline]
     pub unsafe fn option_write_escaped(
         &self,
         stream: *mut c_void,
@@ -348,18 +340,6 @@ impl OptionHost {
     #[inline]
     pub unsafe fn valid_spelllang(&self, path: *const u8) -> bool {
         unsafe { crate::upcalls_l3::reovim_upcall_l3_spell_valid_language(path) }
-    }
-    #[inline]
-    pub unsafe fn spell_option(&self) -> *const u8 {
-        unsafe { crate::upcalls_l3::reovim_upcall_l3_spell_option() }
-    }
-    #[inline]
-    pub unsafe fn reload_spell(&self) {
-        unsafe { crate::upcalls_l3::reovim_upcall_l3_spell_reload() }
-    }
-    #[inline]
-    pub unsafe fn compile_spell_cap(&self, synblock: *mut c_void) -> *const u8 {
-        unsafe { crate::upcalls_l3::reovim_upcall_l3_spell_compile_cap(synblock) }
     }
     #[inline]
     pub unsafe fn clear_error(&self, err: *mut ApiError) {
@@ -461,48 +441,8 @@ impl OptionHost {
         unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(kind) }
     }
     #[inline]
-    pub unsafe fn buffer_redraw(&self, kind: i32) {
-        unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later(kind) }
-    }
-    #[inline]
-    pub unsafe fn redraw_buffer_status(&self, buffer: *mut c_void) {
-        unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_buf_status_later(buffer) }
-    }
-    #[inline]
-    pub unsafe fn redraw_buffer(&self, buffer: *mut c_void, kind: i32) {
-        unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_buf_later(buffer, kind) }
-    }
-    #[inline]
-    pub unsafe fn redraw_window_line(&self, window: *mut c_void, line: i32) {
-        unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_winline(window, line) }
-    }
-    #[inline]
-    pub unsafe fn status_redraw_buffer(&self, buffer: *mut c_void) {
-        unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_status_redraw_buf(buffer) }
-    }
-    #[inline]
     pub unsafe fn compute_columns(&self) {
         unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_comp_col() }
-    }
-    #[inline]
-    pub unsafe fn show_mode(&self) -> i32 {
-        unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_showmode() }
-    }
-    #[inline]
-    pub unsafe fn status_redraw(&self) {
-        unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_status_redraw_curbuf() }
-    }
-    #[inline]
-    pub unsafe fn screen_resize(&self, width: i32, height: i32) {
-        unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_screen_resize(width, height) }
-    }
-    #[inline]
-    pub unsafe fn glyph_from_char(&self, c: i32) -> u32 {
-        unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_schar_from_char(c) }
-    }
-    #[inline]
-    pub unsafe fn glyph_from_string(&self, s: *const u8) -> u32 {
-        unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_schar_from_str(s) }
     }
     #[inline]
     pub unsafe fn completion_grid_puts(
@@ -516,10 +456,6 @@ impl OptionHost {
         unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_puts(col, text, len, attr) }
     }
     #[inline]
-    pub unsafe fn invalidate_blends(&self) {
-        unsafe { crate::upcalls_l2::reovim_upcall_l2_hl_invalidate_blends() }
-    }
-    #[inline]
     pub unsafe fn define_highlight(&self, ns: i32, id: i32, attrs: HlAttrs, link: i32) {
         unsafe {
             crate::upcalls_l2::reovim_upcall_l2_ns_hl_def(ns, id, attrs, link, ptr::null_mut())
@@ -528,14 +464,6 @@ impl OptionHost {
     #[inline]
     pub unsafe fn init_highlight(&self, both: bool, reset: bool) {
         unsafe { crate::upcalls_l2::reovim_upcall_l2_init_highlight(both, reset) }
-    }
-    #[inline]
-    pub unsafe fn highlight_changed(&self) {
-        unsafe { crate::upcalls_l2::reovim_upcall_l2_highlight_changed() }
-    }
-    #[inline]
-    pub unsafe fn popup_drawn(&self) -> bool {
-        unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_pum_drawn() }
     }
     #[inline]
     pub unsafe fn popup_height(&self) -> i32 {
@@ -764,10 +692,6 @@ impl OptionHost {
         unsafe { reovim_fill_culopt_flags(val, win, self) }
     }
     #[inline]
-    pub unsafe fn check_wildmode(&self) -> i32 {
-        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_check_opt_wim() }
-    }
-    #[inline]
     pub unsafe fn set_fileformat_string(&self, s: *const u8, flags: i32) {
         unsafe {
             let value = OptionValue {
@@ -940,11 +864,6 @@ impl OptionHost {
 
     // ── Evaluator / Expression / Vars / Userfunc / Lua / Hashtab ────────────
     #[inline]
-    pub unsafe fn unlet(&self, name: *const u8, len: usize, force: bool) -> i32 {
-        // SAFETY: link-time L4 eval upcall; caller satisfies editor invariants.
-        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_p_do_unlet(name, len, force) }
-    }
-    #[inline]
     pub unsafe fn option_as_tv(&self, value: OptionValue, numbool: bool) -> Value {
         unsafe {
             let eval_val: crate::value::abi_types::OptionValue =
@@ -953,33 +872,8 @@ impl OptionHost {
         }
     }
     #[inline]
-    pub unsafe fn set_vim_string(&self, index: i32, value: *const u8, size: isize) {
-        // SAFETY: caller upholds C string / length preconditions of `set_vim_var_string`.
-        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(index, value, size) }
-    }
-    #[inline]
     pub unsafe fn callback_free(&self, cb: *mut Callback) {
         unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(cb) }
-    }
-    #[inline]
-    pub unsafe fn callback_from_value(&self, cb: *mut Callback, arg: *const Value) -> bool {
-        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_from_tv(cb, arg) }
-    }
-    #[inline]
-    pub unsafe fn variable_value(&self, name: *const u8) -> *mut u8 {
-        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_var_value(name) }
-    }
-    #[inline]
-    pub unsafe fn get_vim_string(&self, index: i32) -> *mut u8 {
-        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_str(index) }
-    }
-    #[inline]
-    pub unsafe fn set_vim_value(&self, index: i32, value: *mut Value) {
-        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_tv(index, value) }
-    }
-    #[inline]
-    pub unsafe fn reset_option_vars(&self) {
-        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_v_reset_options() }
     }
     #[inline]
     pub unsafe fn script_heredoc(
@@ -998,10 +892,6 @@ impl OptionHost {
     #[inline]
     pub unsafe fn cmdline_set_variable_character(&self, c: i32) {
         unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_char(c) }
-    }
-    #[inline]
-    pub unsafe fn scriptlocal_name(&self, name: *mut u8) -> *mut u8 {
-        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_e_user_get_scriptlocal_funcname(name) }
     }
     #[inline]
     pub unsafe fn completion_hash_insert(
@@ -1053,10 +943,6 @@ impl OptionHost {
     }
 
     // ── Input / Digraph / Mapping / State / Register / Clipboard / History ──
-    #[inline]
-    pub unsafe fn init_keymap(&self) -> *mut u8 {
-        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_dig_keymap_init() }
-    }
     #[inline]
     pub unsafe fn cmdline_digraph(&self, ch: i32) -> i32 {
         unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_dig_do(ch) }
@@ -1287,26 +1173,6 @@ impl OptionHost {
 
     // ── Fold / Storage / Memline / Undo / Normal Mode / Extmark ─────────────
     #[inline]
-    pub unsafe fn fold_expression(&self, w: *mut c_void) -> bool {
-        unsafe { crate::upcalls_l2::reovim_upcall_l2_fold_method_expr(w) }
-    }
-    #[inline]
-    pub unsafe fn fold_indent(&self, w: *mut c_void) -> bool {
-        unsafe { crate::upcalls_l2::reovim_upcall_l2_fold_method_indent(w) }
-    }
-    #[inline]
-    pub unsafe fn fold_marker(&self, w: *mut c_void) -> bool {
-        unsafe { crate::upcalls_l2::reovim_upcall_l2_fold_method_marker(w) }
-    }
-    #[inline]
-    pub unsafe fn fold_diff(&self, w: *mut c_void) -> bool {
-        unsafe { crate::upcalls_l2::reovim_upcall_l2_fold_method_diff(w) }
-    }
-    #[inline]
-    pub unsafe fn fold_syntax(&self, w: *mut c_void) -> bool {
-        unsafe { crate::upcalls_l2::reovim_upcall_l2_fold_method_syntax(w) }
-    }
-    #[inline]
     pub unsafe fn fold_update(&self, w: *mut c_void) {
         unsafe { crate::upcalls_l2::reovim_upcall_l2_fold_update_all(w) }
     }
@@ -1319,20 +1185,8 @@ impl OptionHost {
         unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_type(b, 4) }
     }
     #[inline]
-    pub unsafe fn save_file_format(&self, b: *mut c_void) {
-        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_change_save_format(b) }
-    }
-    #[inline]
-    pub unsafe fn open_swap(&self, b: *mut c_void) {
-        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_storage_open_file(b) }
-    }
-    #[inline]
     pub unsafe fn open_swapfiles(&self) {
         unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_storage_all(0, false) }
-    }
-    #[inline]
-    pub unsafe fn memline_flags(&self, b: *mut c_void) {
-        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_storage_set_flags(b) }
     }
     #[inline]
     pub unsafe fn buffer_is_changed(&self) -> bool {
@@ -1341,10 +1195,6 @@ impl OptionHost {
     #[inline]
     pub unsafe fn undo_sync(&self, force: bool) {
         unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_undo_sync(force) }
-    }
-    #[inline]
-    pub unsafe fn undo_hash(&self, b: *mut c_void, hash: *mut u8) {
-        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_undo_hash(b, hash) }
     }
     #[inline]
     pub unsafe fn read_undo(&self, name: *mut u8, hash: *const u8, orig: *const u8) {
@@ -1395,10 +1245,6 @@ impl OptionHost {
     #[inline]
     pub unsafe fn check_scrollbind(&self, check: bool) {
         unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_nm_do_check_scrollbind(check) }
-    }
-    #[inline]
-    pub unsafe fn get_topline(&self, w: *mut c_void) -> i32 {
-        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_nm_get_vtopline(w) }
     }
     #[inline]
     pub unsafe fn cmdwin_normal_enter(&self, cmdwin: bool, noexmode: bool) {
@@ -1661,9 +1507,14 @@ impl OptionHost {
     }
     #[inline]
     pub unsafe fn configure_float(&self, window: *mut c_void) {
+        // SAFETY: Caller passes a live `win_T*`; `win::CONFIG` is `offsetof(win_T, w_config)`.
         unsafe {
-            let config = window.byte_add(crate::value::window::WIN_CONFIG);
-            crate::value::window::reovim_win_config_float(window, config, self.windows());
+            let win = crate::typed_refs::WindowRef::from_raw_unchecked(window);
+            crate::value::window::reovim_win_config_float(
+                win.as_ptr(),
+                win.field(crate::typed_refs::win::CONFIG),
+                self.windows(),
+            );
         }
     }
     #[inline]
@@ -1697,7 +1548,7 @@ impl OptionHost {
             let msgs = self.messages();
             crate::message::reovim_msg_source(HLF_W, msgs);
             crate::message::reovim_msg(warning, HLF_W, msgs);
-            self.set_vim_string(VV_WARNINGMSG, warning, -1);
+            crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(VV_WARNINGMSG, warning, -1);
         }
     }
 }
