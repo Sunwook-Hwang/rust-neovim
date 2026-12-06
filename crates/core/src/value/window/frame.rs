@@ -2560,16 +2560,35 @@ unsafe fn make_tabpages(maximum: i32) -> i32 {
 }
 export!(reovim_make_tabpages,make_tabpages,(maximum:i32)->i32);
 
+/// Pure Safe Rust flag assembly for `enter_tabpage` -> `win_enter_ext`.
+#[inline]
+fn tabpage_enter_flags(enter: bool, leave: bool) -> i32 {
+    super::ENTER_INVALID
+        | if enter {
+            crate::value::window::ENTER_AUTOCMD
+        } else {
+            0
+        }
+        | if leave {
+            crate::value::window::LEAVE_AUTOCMD
+        } else {
+            0
+        }
+}
+
 unsafe fn leaving_window(window: *mut c_void) {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
-        let buffer = load::<*mut c_void>(window, crate::value::window::WIN_BUFFER);
-        if !super::host::prompt(buffer)
+        let Some(buffer) = LiveWindow::from_raw(window).and_then(|w| w.buffer()) else {
+            return;
+        };
+        let buf_ptr = buffer.as_ptr();
+        if !super::host::prompt(buf_ptr)
             || crate::value::window::eval_retired::reovim_window_aucmd(window)
         {
             return;
         }
-        *field::<i32>(buffer, crate::value::window::BUF_PROMPT_INSERT) =
+        *field::<i32>(buf_ptr, crate::value::window::BUF_PROMPT_INSERT) =
             *super::host::restart_edit();
         if *super::host::restart_edit() != 0 && reovim_base::editor_globals::mode_displayed() {
             reovim_base::editor_globals::set_clear_cmdline(true);
@@ -2579,8 +2598,8 @@ unsafe fn leaving_window(window: *mut c_void) {
             && !reovim_base::editor_globals::stop_insert_mode()
         {
             reovim_base::editor_globals::set_stop_insert_mode(true);
-            if load::<i32>(buffer, crate::value::window::BUF_PROMPT_INSERT) == 0 {
-                *field::<i32>(buffer, crate::value::window::BUF_PROMPT_INSERT) = i32::from(b'A');
+            if load::<i32>(buf_ptr, crate::value::window::BUF_PROMPT_INSERT) == 0 {
+                *field::<i32>(buf_ptr, crate::value::window::BUF_PROMPT_INSERT) = i32::from(b'A');
             }
         }
     }
@@ -2589,13 +2608,16 @@ export!(reovim_leaving_window,leaving_window,(window:*mut c_void)->());
 unsafe fn entering_window(window: *mut c_void) {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
-        let buffer = load::<*mut c_void>(window, crate::value::window::WIN_BUFFER);
-        if !super::host::prompt(buffer)
+        let Some(buffer) = LiveWindow::from_raw(window).and_then(|w| w.buffer()) else {
+            return;
+        };
+        let buf_ptr = buffer.as_ptr();
+        if !super::host::prompt(buf_ptr)
             || crate::value::window::eval_retired::reovim_window_aucmd(window)
         {
             return;
         }
-        let insert = load::<i32>(buffer, crate::value::window::BUF_PROMPT_INSERT);
+        let insert = load::<i32>(buf_ptr, crate::value::window::BUF_PROMPT_INSERT);
         if insert != 0 {
             reovim_base::editor_globals::set_stop_insert_mode(false);
         }
@@ -2628,10 +2650,12 @@ unsafe fn leave_tabpage(new_buffer: *mut c_void, trigger: bool) -> i32 {
             }
         }
         crate::upcalls_l5_cursor::reovim_upcall_l5c_reset_dragwin();
-        *field::<*mut c_void>(tab, crate::value::window::TAB_CURRENT) = *super::host::current_win();
-        *field::<*mut c_void>(tab, crate::value::window::TAB_PREV) = *super::host::prev_win();
-        *field::<*mut c_void>(tab, crate::value::window::TAB_FIRST) = *super::host::first_win();
-        *field::<*mut c_void>(tab, super::TAB_LAST) = *super::host::last_win();
+        if let Some(mut live_tab) = LiveTabpageMut::from_raw(tab) {
+            live_tab.set_current_win(WindowRef::from_raw(*super::host::current_win()));
+            live_tab.set_prev_win(WindowRef::from_raw(*super::host::prev_win()));
+            live_tab.set_first_win(WindowRef::from_raw(*super::host::first_win()));
+            live_tab.set_last_win(WindowRef::from_raw(*super::host::last_win()));
+        }
         *field::<i32>(tab, super::TAB_OLD_ROWS) = rows_available() as i32;
         if load::<i32>(tab, super::TAB_OLD_COLUMNS) != -1 {
             *field::<i32>(tab, super::TAB_OLD_COLUMNS) = *super::host::columns();
@@ -2649,7 +2673,9 @@ unsafe fn enter_tabpage(tab: *mut c_void, old_buffer: *mut c_void, enter: bool, 
             load(tab, crate::value::window::TAB_FIRST),
             crate::value::window::WIN_ROW,
         );
-        let previous = load::<*mut c_void>(tab, crate::value::window::TAB_PREV);
+        let previous = reovim_base::typed_refs::LiveTabpage::from_raw(tab)
+            .and_then(|tp| tp.prev_win())
+            .map_or(ptr::null_mut(), LiveWindow::as_ptr);
         let old_tab = *super::host::current_tab();
         use_tabpage(tab);
         if old_tab != *super::host::current_tab() {
@@ -2664,35 +2690,27 @@ unsafe fn enter_tabpage(tab: *mut c_void, old_buffer: *mut c_void, enter: bool, 
                 *resize = true;
             }
         }
-        let flags = super::ENTER_INVALID
-            | if enter {
-                crate::value::window::ENTER_AUTOCMD
-            } else {
-                0
-            }
-            | if leave {
-                crate::value::window::LEAVE_AUTOCMD
-            } else {
-                0
-            };
-        win_enter_ext(load(tab, crate::value::window::TAB_CURRENT), flags);
+        let flags = tabpage_enter_flags(enter, leave);
+        let tab_curwin = reovim_base::typed_refs::LiveTabpage::from_raw(tab)
+            .and_then(|tp| tp.current_win())
+            .map_or(ptr::null_mut(), LiveWindow::as_ptr);
+        win_enter_ext(tab_curwin, flags);
         *super::host::prev_win() = previous;
         last_status(false);
         crate::value::window::frame::reovim_win_float_update_statusline();
         win_comp_pos();
         reovim_base::editor_globals::set_diff_need_scrollbind(true);
         crate::upcalls_l5_cursor::reovim_upcall_l5c_reset_dragwin();
-        if i64::from(load::<i32>(
-            *super::host::current_tab(),
-            super::TAB_OLD_ROWS,
-        )) != rows_available()
-            || old_offset != load::<i32>(*super::host::first_win(), crate::value::window::WIN_ROW)
+        let cur_tab_live =
+            reovim_base::typed_refs::LiveTabpage::from_raw(*super::host::current_tab());
+        let first_win_row =
+            LiveWindow::from_raw(*super::host::first_win()).map_or(0, LiveWindow::row);
+        if cur_tab_live.is_some_and(|tp| i64::from(tp.old_rows()) != rows_available())
+            || old_offset != first_win_row
         {
             win_new_screen_rows();
         }
-        if load::<i32>(*super::host::current_tab(), super::TAB_OLD_COLUMNS)
-            != *super::host::columns()
-        {
+        if cur_tab_live.is_some_and(|tp| tp.old_columns() != *super::host::columns()) {
             if *super::STARTING == 0 {
                 win_new_screen_cols();
                 *field::<i32>(*super::host::current_tab(), super::TAB_OLD_COLUMNS) =
@@ -7391,5 +7409,20 @@ mod frame_geometry_tests {
         assert_eq!(clamp_lnum_for_lines(5, 10), (5, false));
         assert_eq!(clamp_lnum_for_lines(10, 10), (10, false));
         assert_eq!(clamp_lnum_for_lines(15, 10), (10, true));
+
+        assert_eq!(
+            super::tabpage_enter_flags(false, false),
+            super::super::ENTER_INVALID
+        );
+        assert_eq!(
+            super::tabpage_enter_flags(true, false),
+            super::super::ENTER_INVALID | crate::value::window::ENTER_AUTOCMD
+        );
+        assert_eq!(
+            super::tabpage_enter_flags(true, true),
+            super::super::ENTER_INVALID
+                | crate::value::window::ENTER_AUTOCMD
+                | crate::value::window::LEAVE_AUTOCMD
+        );
     }
 }
