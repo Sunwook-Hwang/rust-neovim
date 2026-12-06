@@ -455,7 +455,7 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
         if flags & 2 != 0 && !*crate::value::window::host::visual_active() {
             *crate::value::window::host::visual() = old_cursor;
             *crate::value::window::host::visual_active() = true;
-            *crate::value::window::host::visual_reselect() = 1;
+            reovim_base::editor_globals::set_visual_reselect(1);
             super::retired::may_start_select(i32::from(b'o'));
             super::reovim_setmouse();
             if *showmode != 0 && *crate::value::window::host::message_silent() == 0 {

@@ -608,8 +608,8 @@ option_cb!(reovim_did_set_vartabstop, (args:*mut OptionSet) -> *const u8, {
 });
 export!(reovim_did_set_titleiconstring, (args:*mut OptionSet, flag:i32) -> *const u8, {
     let value = option_text(args);
-    if bytes(value).contains(&b'%') && reovim_check_stl_option(value).is_null() { *TITLE_SYNTAX |= flag; }
-    else { *TITLE_SYNTAX &= !flag; }
+    if bytes(value).contains(&b'%') && reovim_check_stl_option(value).is_null() { reovim_base::editor_globals::set_stl_syntax(reovim_base::editor_globals::stl_syntax() | flag); }
+    else { reovim_base::editor_globals::set_stl_syntax(reovim_base::editor_globals::stl_syntax() & !flag); }
     lifecycle::reovim_did_set_title();
     ptr::null()
 });

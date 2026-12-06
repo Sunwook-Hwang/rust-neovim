@@ -106,7 +106,9 @@ pub(super) unsafe fn apply(
                 super::retired::reovim_autocmd_deep_error();
                 break 'run;
             }
-            if (*NO_ENTER != 0 && flags & ENTER != 0) || (*NO_LEAVE != 0 && flags & LEAVE != 0) {
+            if (reovim_base::editor_globals::autocmd_no_enter() != 0 && flags & ENTER != 0)
+                || (reovim_base::editor_globals::autocmd_no_leave() != 0 && flags & LEAVE != 0)
+            {
                 break 'run;
             }
             let target_buf = if buf.is_null() {
@@ -439,16 +441,6 @@ pub(crate) const FILENAME_FULL: *mut bool = crate::startup::globals_retired::aut
     .cast();
 /// `&autocmd_busy`
 pub(crate) const BUSY: *mut bool = crate::startup::globals_retired::autocmd_busy.get().cast();
-/// `&autocmd_no_enter`
-pub(crate) const NO_ENTER: *const i32 = crate::startup::globals_retired::autocmd_no_enter
-    .get()
-    .cast_const()
-    .cast();
-/// `&autocmd_no_leave`
-pub(crate) const NO_LEAVE: *const i32 = crate::startup::globals_retired::autocmd_no_leave
-    .get()
-    .cast_const()
-    .cast();
 /// `&ENGINE_FLAGS`
 pub(crate) const FLAGS: *const u16 = (&raw const crate::autocmd::retired::ENGINE_FLAGS).cast();
 /// `{offsetof(win_T, w_buffer), offsetof(win_T, w_p_eiw), offsetof(win_T, w_next)}`

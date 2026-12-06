@@ -75,10 +75,6 @@ pub mod reg_hf {
             .cast()
     }
     #[inline(always)]
-    pub(crate) fn executing() -> *mut i32 {
-        crate::startup::globals_retired::reg_executing.get().cast()
-    }
-    #[inline(always)]
     pub(crate) fn pending_execution_end() -> *mut bool {
         crate::startup::globals_retired::pending_end_reg_executing
             .get()
@@ -898,7 +894,7 @@ export!(reovim_do_execreg,(name:i32,colon:i32,add_newline:i32,silent:i32)->i32,h
         crate::input::free(escaped.cast());if result==0 {return 0;}
         if colon!=0 && super::buffer::reovim_ins_typebuf(c":".as_ptr().cast_mut().cast(),remap,0,true,silent!=0)==0 {return 0;}
     }
-    *reg_hf::executing()=if name==0 {34} else {name};*reg_hf::pending_execution_end()=false;1
+    reovim_base::editor_globals::set_reg_executing(if name==0 {34} else {name});*reg_hf::pending_execution_end()=false;1
 });
 
 export!(reovim_do_record,(character:i32)->i32,h,{

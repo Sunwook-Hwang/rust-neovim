@@ -346,7 +346,9 @@ unsafe fn mark_forget_file(w: *mut c_void, num: i32) {
 export!(reovim_mark_forget_file,mark_forget_file,(w:*mut c_void,num:i32) -> ());
 unsafe fn setpcmark() {
     unsafe {
-        if *host::global_busy() != 0 || *host::listcmd_busy() || *host::command_flags() & 0x400 != 0
+        if *host::global_busy() != 0
+            || reovim_base::editor_globals::listcmd_busy()
+            || *host::command_flags() & 0x400 != 0
         {
             return;
         }
@@ -570,8 +572,8 @@ unsafe fn mark_get_motion(b: *mut c_void, w: *mut c_void, name: i32) -> *mut Mar
     unsafe {
         let current = *host::current_win();
         let saved = load::<Position>(current, 136_usize);
-        let busy = *host::listcmd_busy();
-        *host::listcmd_busy() = true;
+        let busy = reovim_base::editor_globals::listcmd_busy();
+        reovim_base::editor_globals::set_listcmd_busy(true);
         let found = match name {
             123 | 125 => {
                 let mut inclusive = false;
@@ -594,7 +596,7 @@ unsafe fn mark_get_motion(b: *mut c_void, w: *mut c_void, name: i32) -> *mut Mar
             ptr::null_mut()
         };
         *field::<Position>(*host::current_win(), 136_usize) = saved;
-        *host::listcmd_busy() = busy;
+        reovim_base::editor_globals::set_listcmd_busy(busy);
         m
     }
 }

@@ -52,6 +52,20 @@ static NORMAL_SP: AtomicI32 = AtomicI32::new(-1);
 static OLD_INDENT: AtomicI32 = AtomicI32::new(0);
 static REPLACE_OFFSET: AtomicI32 = AtomicI32::new(0);
 static STDIN_ISATTY: AtomicBool = AtomicBool::new(true);
+static VISUAL_RESELECT: AtomicI32 = AtomicI32::new(0);
+static AUTOCMD_NO_ENTER: AtomicI32 = AtomicI32::new(0);
+static AUTOCMD_NO_LEAVE: AtomicI32 = AtomicI32::new(0);
+static DEBUG_MODE: AtomicBool = AtomicBool::new(false);
+static DID_ENDIF: AtomicBool = AtomicBool::new(false);
+static EXPR_MAP_LOCK: AtomicI32 = AtomicI32::new(0);
+static G_DO_TAGPREVIEW: AtomicI32 = AtomicI32::new(0);
+static IGNORE_SCRIPT: AtomicBool = AtomicBool::new(false);
+static LISTCMD_BUSY: AtomicBool = AtomicBool::new(false);
+static OPCOUNT: AtomicI32 = AtomicI32::new(0);
+static REG_EXECUTING: AtomicI32 = AtomicI32::new(0);
+static SKIP_UPDATE_TOPLINE: AtomicBool = AtomicBool::new(false);
+static STL_SYNTAX: AtomicI32 = AtomicI32::new(0);
+static VGETC_BUSY: AtomicI32 = AtomicI32::new(0);
 
 /// Number of substitutions performed by the last `:substitute` / spell-replace.
 #[inline]
@@ -623,6 +637,186 @@ pub fn set_stdin_isatty(value: bool) {
     STDIN_ISATTY.store(value, Ordering::Relaxed);
 }
 
+/// Whether Visual mode should be reselected (`VIsual_reselect`).
+#[inline]
+pub fn visual_reselect() -> i32 {
+    VISUAL_RESELECT.load(Ordering::Relaxed)
+}
+
+/// Set whether Visual mode should be reselected (`VIsual_reselect`).
+#[inline]
+pub fn set_visual_reselect(value: i32) {
+    VISUAL_RESELECT.store(value, Ordering::Relaxed);
+}
+
+/// Nesting count suppressing `BufEnter`/`WinEnter` autocmds (`autocmd_no_enter`).
+#[inline]
+pub fn autocmd_no_enter() -> i32 {
+    AUTOCMD_NO_ENTER.load(Ordering::Relaxed)
+}
+
+/// Increment/decrement `autocmd_no_enter` by `delta`.
+#[inline]
+pub fn add_autocmd_no_enter(delta: i32) {
+    AUTOCMD_NO_ENTER.fetch_add(delta, Ordering::Relaxed);
+}
+
+/// Nesting count suppressing `BufLeave`/`WinLeave` autocmds (`autocmd_no_leave`).
+#[inline]
+pub fn autocmd_no_leave() -> i32 {
+    AUTOCMD_NO_LEAVE.load(Ordering::Relaxed)
+}
+
+/// Increment/decrement `autocmd_no_leave` by `delta`.
+#[inline]
+pub fn add_autocmd_no_leave(delta: i32) {
+    AUTOCMD_NO_LEAVE.fetch_add(delta, Ordering::Relaxed);
+}
+
+/// Whether the Vimscript debugger prompt is active (`debug_mode`).
+#[inline]
+pub fn debug_mode() -> bool {
+    DEBUG_MODE.load(Ordering::Relaxed)
+}
+
+/// Set whether the Vimscript debugger prompt is active (`debug_mode`).
+#[inline]
+pub fn set_debug_mode(value: bool) {
+    DEBUG_MODE.store(value, Ordering::Relaxed);
+}
+
+/// Whether `:endif` was just executed (`did_endif`).
+#[inline]
+pub fn did_endif() -> bool {
+    DID_ENDIF.load(Ordering::Relaxed)
+}
+
+/// Set whether `:endif` was just executed (`did_endif`).
+#[inline]
+pub fn set_did_endif(value: bool) {
+    DID_ENDIF.store(value, Ordering::Relaxed);
+}
+
+/// Nesting lock during `<expr>` mapping evaluation (`expr_map_lock`).
+#[inline]
+pub fn expr_map_lock() -> i32 {
+    EXPR_MAP_LOCK.load(Ordering::Relaxed)
+}
+
+/// Set nesting lock during `<expr>` mapping evaluation (`expr_map_lock`).
+#[inline]
+pub fn set_expr_map_lock(value: i32) {
+    EXPR_MAP_LOCK.store(value, Ordering::Relaxed);
+}
+
+/// Increment/decrement `expr_map_lock` by `delta`.
+#[inline]
+pub fn add_expr_map_lock(delta: i32) {
+    EXPR_MAP_LOCK.fetch_add(delta, Ordering::Relaxed);
+}
+
+/// Preview-window height for `:ptag` (`g_do_tagpreview`).
+#[inline]
+pub fn g_do_tagpreview() -> i32 {
+    G_DO_TAGPREVIEW.load(Ordering::Relaxed)
+}
+
+/// Set preview-window height for `:ptag` (`g_do_tagpreview`).
+#[inline]
+pub fn set_g_do_tagpreview(value: i32) {
+    G_DO_TAGPREVIEW.store(value, Ordering::Relaxed);
+}
+
+/// Whether to ignore `-s` script input (`ignore_script`).
+#[inline]
+pub fn ignore_script() -> bool {
+    IGNORE_SCRIPT.load(Ordering::Relaxed)
+}
+
+/// Set whether to ignore `-s` script input (`ignore_script`).
+#[inline]
+pub fn set_ignore_script(value: bool) {
+    IGNORE_SCRIPT.store(value, Ordering::Relaxed);
+}
+
+/// Whether `:bufdo`/`:windo`/`:argdo`/`:tabdo` is running (`listcmd_busy`).
+#[inline]
+pub fn listcmd_busy() -> bool {
+    LISTCMD_BUSY.load(Ordering::Relaxed)
+}
+
+/// Set whether `:bufdo`/`:windo`/`:argdo`/`:tabdo` is running (`listcmd_busy`).
+#[inline]
+pub fn set_listcmd_busy(value: bool) {
+    LISTCMD_BUSY.store(value, Ordering::Relaxed);
+}
+
+/// Operator count prefix (`opcount`).
+#[inline]
+pub fn opcount() -> i32 {
+    OPCOUNT.load(Ordering::Relaxed)
+}
+
+/// Set operator count prefix (`opcount`).
+#[inline]
+pub fn set_opcount(value: i32) {
+    OPCOUNT.store(value, Ordering::Relaxed);
+}
+
+/// Register currently being executed via `@` (`reg_executing`, 0 when inactive).
+#[inline]
+pub fn reg_executing() -> i32 {
+    REG_EXECUTING.load(Ordering::Relaxed)
+}
+
+/// Set register currently being executed (`reg_executing`).
+#[inline]
+pub fn set_reg_executing(value: i32) {
+    REG_EXECUTING.store(value, Ordering::Relaxed);
+}
+
+/// Whether `update_topline` should be skipped (`skip_update_topline`).
+#[inline]
+pub fn skip_update_topline() -> bool {
+    SKIP_UPDATE_TOPLINE.load(Ordering::Relaxed)
+}
+
+/// Set whether `update_topline` should be skipped (`skip_update_topline`).
+#[inline]
+pub fn set_skip_update_topline(value: bool) {
+    SKIP_UPDATE_TOPLINE.store(value, Ordering::Relaxed);
+}
+
+/// Statusline syntax highlight state (`stl_syntax`).
+#[inline]
+pub fn stl_syntax() -> i32 {
+    STL_SYNTAX.load(Ordering::Relaxed)
+}
+
+/// Set statusline syntax highlight state (`stl_syntax`).
+#[inline]
+pub fn set_stl_syntax(value: i32) {
+    STL_SYNTAX.store(value, Ordering::Relaxed);
+}
+
+/// Nesting count of `vgetc()` calls (`vgetc_busy`).
+#[inline]
+pub fn vgetc_busy() -> i32 {
+    VGETC_BUSY.load(Ordering::Relaxed)
+}
+
+/// Set nesting count of `vgetc()` calls (`vgetc_busy`).
+#[inline]
+pub fn set_vgetc_busy(value: i32) {
+    VGETC_BUSY.store(value, Ordering::Relaxed);
+}
+
+/// Increment/decrement `vgetc_busy` by `delta`.
+#[inline]
+pub fn add_vgetc_busy(delta: i32) {
+    VGETC_BUSY.fetch_add(delta, Ordering::Relaxed);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -829,5 +1023,64 @@ mod tests {
         add_replace_offset(3);
         assert_eq!(replace_offset(), 3);
         set_replace_offset(0);
+    }
+
+    #[test]
+    fn pillar_a6_scalar_globals_roundtrip() {
+        set_visual_reselect(1);
+        assert_eq!(visual_reselect(), 1);
+        set_visual_reselect(0);
+
+        add_autocmd_no_enter(1);
+        assert_eq!(autocmd_no_enter(), 1);
+        add_autocmd_no_enter(-1);
+
+        add_autocmd_no_leave(1);
+        assert_eq!(autocmd_no_leave(), 1);
+        add_autocmd_no_leave(-1);
+
+        set_debug_mode(true);
+        assert!(debug_mode());
+        set_debug_mode(false);
+
+        set_did_endif(true);
+        assert!(did_endif());
+        set_did_endif(false);
+
+        add_expr_map_lock(1);
+        assert_eq!(expr_map_lock(), 1);
+        add_expr_map_lock(-1);
+
+        set_g_do_tagpreview(12);
+        assert_eq!(g_do_tagpreview(), 12);
+        set_g_do_tagpreview(0);
+
+        set_ignore_script(true);
+        assert!(ignore_script());
+        set_ignore_script(false);
+
+        set_listcmd_busy(true);
+        assert!(listcmd_busy());
+        set_listcmd_busy(false);
+
+        set_opcount(5);
+        assert_eq!(opcount(), 5);
+        set_opcount(0);
+
+        set_reg_executing(b'q' as i32);
+        assert_eq!(reg_executing(), b'q' as i32);
+        set_reg_executing(0);
+
+        set_skip_update_topline(true);
+        assert!(skip_update_topline());
+        set_skip_update_topline(false);
+
+        set_stl_syntax(2);
+        assert_eq!(stl_syntax(), 2);
+        set_stl_syntax(0);
+
+        add_vgetc_busy(1);
+        assert_eq!(vgetc_busy(), 1);
+        set_vgetc_busy(0);
     }
 }

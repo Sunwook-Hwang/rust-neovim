@@ -147,10 +147,7 @@ unsafe fn reovim_cmd_source(name: *mut u8, e: *mut Exarg) {
                     .cast_const()
                     .cast::<i32>()
                     != 0
-                    || *crate::startup::globals_retired::listcmd_busy
-                        .get()
-                        .cast_const()
-                        .cast::<bool>()
+                    || reovim_base::editor_globals::listcmd_busy()
                     || !e.nextcmd.is_null()
                     || crate::upcalls_features::reovim_upcall_feat_ex_cstack_index(e.cstack.cast())
                         >= 0;

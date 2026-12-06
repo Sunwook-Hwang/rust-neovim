@@ -304,7 +304,7 @@ unsafe extern "C-unwind" fn reovim_arglist_open_windows(s: &mut State, count: i3
                 stop = !move_open(s, i, a);
             } else if split_ok {
                 if tab_drop_empty && i == count - 1 {
-                    *crate::value::window::host::buffer_no_enter() -= 1;
+                    reovim_base::editor_globals::add_autocmd_no_enter(-1);
                 }
                 if !s.use_firstwin {
                     let equal = *crate::value::window::host::equal_always() != 0;
@@ -315,7 +315,7 @@ unsafe extern "C-unwind" fn reovim_arglist_open_windows(s: &mut State, count: i3
                         continue;
                     }
                 } else {
-                    *crate::value::window::host::buffer_no_leave() -= 1;
+                    reovim_base::editor_globals::add_autocmd_no_leave(-1);
                 }
                 *reovim_state::typed_refs::WindowRef::from_raw_unchecked(
                     *crate::value::window::host::current_win(),
@@ -343,10 +343,10 @@ unsafe extern "C-unwind" fn reovim_arglist_open_windows(s: &mut State, count: i3
                     *crate::value::window::host::current_win(),
                 );
                 if tab_drop_empty && i == count - 1 {
-                    *crate::value::window::host::buffer_no_enter() += 1;
+                    reovim_base::editor_globals::add_autocmd_no_enter(1);
                 }
                 if s.use_firstwin {
-                    *crate::value::window::host::buffer_no_leave() += 1;
+                    reovim_base::editor_globals::add_autocmd_no_leave(1);
                 }
                 s.use_firstwin = false;
             }
@@ -399,15 +399,15 @@ unsafe extern "C-unwind" fn reovim_arglist_open_all(count: i32, force: i32, keep
         } else {
             count
         };
-        *crate::value::window::host::buffer_no_enter() += 1;
-        *crate::value::window::host::buffer_no_leave() += 1;
+        reovim_base::editor_globals::add_autocmd_no_enter(1);
+        reovim_base::editor_globals::add_autocmd_no_leave(1);
         let last_win = *crate::value::window::host::current_win();
         let last_tab = *crate::value::window::host::current_tab();
         reovim_win_enter(reovim_lastwin_nofloating(ptr::null_mut()), false);
         reovim_arglist_open_windows(&mut s, count, a);
         reovim_arglist_unlink(s.list, h);
         *h.locked = locked;
-        *crate::value::window::host::buffer_no_enter() -= 1;
+        reovim_base::editor_globals::add_autocmd_no_enter(-1);
         if last_tab != s.new_tab {
             if reovim_valid_tabpage(last_tab) {
                 reovim_goto_tabpage_tp(last_tab, true, true);
@@ -425,7 +425,7 @@ unsafe extern "C-unwind" fn reovim_arglist_open_all(count: i32, force: i32, keep
         if reovim_win_valid(s.new_win) {
             reovim_win_enter(s.new_win, false);
         }
-        *crate::value::window::host::buffer_no_leave() -= 1;
+        reovim_base::editor_globals::add_autocmd_no_leave(-1);
         reovim_xfree(s.opened.cast());
     }
 }

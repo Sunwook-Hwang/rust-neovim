@@ -113,10 +113,6 @@ pub(super) fn redir_off() -> *mut bool {
     crate::startup::globals_retired::redir_off.get().cast()
 }
 #[inline]
-pub(super) fn debug_mode() -> *mut bool {
-    crate::startup::globals_retired::debug_mode.get().cast()
-}
-#[inline]
 pub(super) fn debug_did_msg() -> *mut bool {
     crate::startup::globals_retired::debug_did_msg.get().cast()
 }
@@ -125,10 +121,6 @@ pub(super) fn need_wait_return() -> *mut bool {
     crate::startup::globals_retired::need_wait_return
         .get()
         .cast()
-}
-#[inline]
-pub(super) fn ignore_script() -> *mut bool {
-    crate::startup::globals_retired::ignore_script.get().cast()
 }
 #[inline]
 fn e_invarg2() -> *const u8 {

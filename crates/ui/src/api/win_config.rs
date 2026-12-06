@@ -1238,16 +1238,16 @@ unsafe fn open_window_inner(
         {
             let block = *crate::value::window::host::current_win() != win && !c.noautocmd;
             if block {
-                *crate::value::window::host::buffer_no_enter() += 1;
-                *crate::value::window::host::buffer_no_leave() += 1
+                reovim_base::editor_globals::add_autocmd_no_enter(1);
+                reovim_base::editor_globals::add_autocmd_no_leave(1)
             }
             window::reovim_win_set_buf(win, b, e.cast());
             if !c.noautocmd {
                 tp = window::reovim_win_find_tabpage(win);
             }
             if block {
-                *crate::value::window::host::buffer_no_enter() -= 1;
-                *crate::value::window::host::buffer_no_leave() -= 1
+                reovim_base::editor_globals::add_autocmd_no_enter(-1);
+                reovim_base::editor_globals::add_autocmd_no_leave(-1)
             }
         }
         if tp.is_null() {

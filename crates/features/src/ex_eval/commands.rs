@@ -110,9 +110,7 @@ command!(reovim_ex_if, e, {
     }
 });
 command!(reovim_ex_endif, e, {
-    *crate::startup::globals_retired::did_endif
-        .get()
-        .cast::<bool>() = true;
+    reovim_base::editor_globals::set_did_endif(true);
     let s = stack(e);
     if (*s).index < 0 || (*s).flags[(*s).index as usize] & (8 | 16 | 256) != 0 {
         error(e, 1);

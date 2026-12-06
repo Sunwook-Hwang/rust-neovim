@@ -4191,7 +4191,7 @@ unsafe fn do_pending_operator(cap: *mut c_void, old_col: i32, gui_yank: bool) {
                 }
                 *ops_hf::visual_mode() = CTRL_V;
                 *ops_hf::visual_select() = false;
-                *ops_hf::visual_reselect() = 0;
+                reovim_base::editor_globals::set_visual_reselect(0);
             }
 
             // Only redo yank when 'y' flag is in 'cpoptions'.
@@ -4620,7 +4620,7 @@ unsafe fn do_pending_operator(cap: *mut c_void, old_col: i32, gui_yank: bool) {
                 }
 
                 OP_DELETE => {
-                    *ops_hf::visual_reselect() = 0; // don't reselect now
+                    reovim_base::editor_globals::set_visual_reselect(0); // don't reselect now
                     if empty_region_error {
                         beep_cancel();
                     } else {
@@ -4653,7 +4653,7 @@ unsafe fn do_pending_operator(cap: *mut c_void, old_col: i32, gui_yank: bool) {
                 }
 
                 OP_CHANGE => {
-                    *ops_hf::visual_reselect() = 0; // don't reselect now
+                    reovim_base::editor_globals::set_visual_reselect(0); // don't reselect now
                     if empty_region_error {
                         beep_cancel();
                     } else {
@@ -4772,7 +4772,7 @@ unsafe fn do_pending_operator(cap: *mut c_void, old_col: i32, gui_yank: bool) {
                 }
 
                 OP_INSERT | OP_APPEND => {
-                    *ops_hf::visual_reselect() = 0; // don't reselect now
+                    reovim_base::editor_globals::set_visual_reselect(0); // don't reselect now
                     if empty_region_error {
                         beep_cancel();
                     } else {
@@ -4817,7 +4817,7 @@ unsafe fn do_pending_operator(cap: *mut c_void, old_col: i32, gui_yank: bool) {
                 }
 
                 OP_REPLACE => {
-                    *ops_hf::visual_reselect() = 0; // don't reselect now
+                    reovim_base::editor_globals::set_visual_reselect(0); // don't reselect now
                     if empty_region_error {
                         beep_cancel();
                     } else {
@@ -4829,7 +4829,7 @@ unsafe fn do_pending_operator(cap: *mut c_void, old_col: i32, gui_yank: bool) {
                 }
 
                 OP_FOLD => {
-                    *ops_hf::visual_reselect() = 0; // don't reselect now
+                    reovim_base::editor_globals::set_visual_reselect(0); // don't reselect now
                     crate::fold::retired::entry_foldCreate(
                         *crate::startup::globals_retired::curwin
                             .get()
@@ -4840,7 +4840,7 @@ unsafe fn do_pending_operator(cap: *mut c_void, old_col: i32, gui_yank: bool) {
                 }
 
                 OP_FOLDOPEN | OP_FOLDOPENREC | OP_FOLDCLOSE | OP_FOLDCLOSEREC => {
-                    *ops_hf::visual_reselect() = 0; // don't reselect now
+                    reovim_base::editor_globals::set_visual_reselect(0); // don't reselect now
                     crate::fold::retired::entry_opFoldRange(
                         *o_start,
                         *o_end,
@@ -4851,7 +4851,7 @@ unsafe fn do_pending_operator(cap: *mut c_void, old_col: i32, gui_yank: bool) {
                 }
 
                 OP_FOLDDEL | OP_FOLDDELREC => {
-                    *ops_hf::visual_reselect() = 0; // don't reselect now
+                    reovim_base::editor_globals::set_visual_reselect(0); // don't reselect now
                     crate::fold::retired::entry_deleteFold(
                         *crate::startup::globals_retired::curwin
                             .get()

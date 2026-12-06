@@ -255,10 +255,6 @@ pub(crate) fn joinspaces() -> *const i32 {
     globals::p_js.get().cast_const().cast()
 }
 #[inline(always)]
-pub(crate) fn tag_preview() -> *const i32 {
-    globals::g_do_tagpreview.get().cast_const().cast()
-}
-#[inline(always)]
 pub(crate) fn io_buffer() -> *mut u8 {
     globals::IObuff.get().cast()
 }

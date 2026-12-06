@@ -227,7 +227,7 @@ unsafe fn safe_now() -> bool {
             && *state_hf::typeahead_length() == 0
             && super::reader::reovim_using_script() == 0
             && *state_hf::global_busy() == 0
-            && !*state_hf::debug_mode()
+            && !reovim_base::editor_globals::debug_mode()
     }
 }
 export!(reovim_is_safe_now,()->bool,h,{safe_now()});

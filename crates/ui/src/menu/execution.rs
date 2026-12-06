@@ -169,9 +169,7 @@ pub unsafe fn reovim_execute_menu(
                 *crate::startup::globals_retired::VIsual_active
                     .get()
                     .cast::<bool>() = true;
-                *crate::startup::globals_retired::VIsual_reselect
-                    .get()
-                    .cast::<i32>() = 1;
+                reovim_base::editor_globals::set_visual_reselect(1);
                 check_cursor(curwin);
                 *crate::startup::globals_retired::VIsual
                     .get()

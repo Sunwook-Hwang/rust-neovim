@@ -137,7 +137,7 @@ pub unsafe fn reovim_do_cmdline(
                     if *self.did_block {
                         super::ex_docmd_retired::ui_ext_cmdline_block_leave();
                     }
-                    *commandline_native::did_endif() = false;
+                    reovim_base::editor_globals::set_did_endif(false);
                     reovim_do_cmdline_end();
                 }
             }
@@ -324,7 +324,7 @@ pub unsafe fn reovim_do_cmdline(
                 } else {
                     (getter, cookie)
                 };
-            *commandline_native::did_endif() = false;
+            reovim_base::editor_globals::set_did_endif(false);
             let previous_count = count;
             count += 1;
             if previous_count == 0 && flags & 2 == 0 && *commandline_native::recursive() == 0 {
@@ -559,7 +559,7 @@ pub unsafe fn reovim_do_cmdline(
             *commandline_native::no_wait() -= 1;
             *normal_native::scroll() = 0;
             if result == 0
-                || (*commandline_native::did_endif()
+                || (reovim_base::editor_globals::did_endif()
                     && *super::ex_docmd_retired::line_native::key_typed()
                     && *ex_exc::errors() == 0)
             {
@@ -575,7 +575,7 @@ pub unsafe fn reovim_do_cmdline(
         if did_block {
             super::ex_docmd_retired::ui_ext_cmdline_block_leave();
         }
-        *commandline_native::did_endif() = false;
+        reovim_base::editor_globals::set_did_endif(false);
         reovim_do_cmdline_end();
         result
     }
@@ -775,7 +775,7 @@ impl CompiledBody {
                 reovim_base::editor_globals::add_ex_nesting_level(-1);
             }
             *ex_exc::messages() = self.saved_messages;
-            *commandline_native::did_endif() = false;
+            reovim_base::editor_globals::set_did_endif(false);
             reovim_do_cmdline_end();
         }
     }

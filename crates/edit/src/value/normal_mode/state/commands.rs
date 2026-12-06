@@ -275,7 +275,7 @@ unsafe fn normal_finish_command(s: *mut NormalState) {
         if *crate::value::normal_mode::host::restart_visual_select() == 2 {
             *crate::value::normal_mode::host::restart_visual_select() = 1;
         }
-        *crate::value::normal_mode::host::opcount() = (*s).ca.operator_count;
+        reovim_base::editor_globals::set_opcount((*s).ca.operator_count);
     }
 }
 export!(reovim_normal_finish_command,normal_finish_command,(s:*mut NormalState)->());

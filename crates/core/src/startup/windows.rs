@@ -113,8 +113,8 @@ pub(super) unsafe fn create_windows(params: *mut StartupParams) {
             do_modelines(0);
             return;
         }
-        *globals_retired::autocmd_no_enter.get().cast::<i32>() += 1;
-        *globals_retired::autocmd_no_leave.get().cast::<i32>() += 1;
+        reovim_base::editor_globals::add_autocmd_no_enter(1);
+        reovim_base::editor_globals::add_autocmd_no_leave(1);
         let tabs = p.window_layout == 3;
         let mut from_start = true;
         for _ in 0..1000 {
@@ -164,8 +164,8 @@ pub(super) unsafe fn create_windows(params: *mut StartupParams) {
         rewind(tabs);
         let curwin = *globals_retired::curwin.get().cast_const().cast::<*mut u8>();
         *globals_retired::curbuf.get().cast::<*mut u8>() = *field(curwin, host::WIN_W_BUFFER);
-        *globals_retired::autocmd_no_enter.get().cast::<i32>() -= 1;
-        *globals_retired::autocmd_no_leave.get().cast::<i32>() -= 1;
+        reovim_base::editor_globals::add_autocmd_no_enter(-1);
+        reovim_base::editor_globals::add_autocmd_no_leave(-1);
     }
 }
 
@@ -179,8 +179,8 @@ pub(super) unsafe fn edit_buffers(params: *const StartupParams) {
         let tabs = p.window_layout == 3;
         let mut advance = true;
         let mut saved: *mut c_char = ptr::null_mut();
-        *globals_retired::autocmd_no_enter.get().cast::<i32>() += 1;
-        *globals_retired::autocmd_no_leave.get().cast::<i32>() += 1;
+        reovim_base::editor_globals::add_autocmd_no_enter(1);
+        reovim_base::editor_globals::add_autocmd_no_leave(1);
         let curwin = *globals_retired::curwin.get().cast_const().cast::<*mut u8>();
         if *field::<i32>(curwin, host::WIN_W_ARG_IDX) == -1 {
             win_close(curwin.cast(), true, false);
@@ -278,7 +278,7 @@ pub(super) unsafe fn edit_buffers(params: *const StartupParams) {
         if tabs {
             goto_tabpage(1);
         }
-        *globals_retired::autocmd_no_enter.get().cast::<i32>() -= 1;
+        reovim_base::editor_globals::add_autocmd_no_enter(-1);
         let firstwin = *globals_retired::firstwin
             .get()
             .cast_const()
@@ -292,7 +292,7 @@ pub(super) unsafe fn edit_buffers(params: *const StartupParams) {
             }
         }
         win_enter(win.cast(), false);
-        *globals_retired::autocmd_no_leave.get().cast::<i32>() -= 1;
+        reovim_base::editor_globals::add_autocmd_no_leave(-1);
         host::startup_time_msg(c"editing files in windows".as_ptr());
         if p.window_count > 1 && !tabs {
             let curwin = *globals_retired::curwin.get().cast_const().cast::<*mut u8>();

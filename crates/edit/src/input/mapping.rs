@@ -1591,7 +1591,7 @@ export!(reovim_eval_map_expr,(entry:*mut MapBlock,character:i32)->*mut u8,h,{
         crate::text_unicode::reovim_text_unescape_keys(expression,128,254,88);
     }
     let replace=(*entry).replace_keycodes;
-    *host::expression_lock()+=1;host::set_character(character);
+    reovim_base::editor_globals::add_expr_map_lock(1);host::set_character(character);
     let cursor=(*crate::input::buffer::buffer_hf::current_window()).cast::<u8>().add(crate::input::buffer::WINDOW_CURSOR).cast::<crate::value::mbyte::Position>();
     let saved_cursor=cursor.read();let saved_column= *host::message_column();let saved_row= *host::message_row();
     let mut text=ptr::null_mut();
@@ -1606,7 +1606,7 @@ export!(reovim_eval_map_expr,(entry:*mut MapBlock,character:i32)->*mut u8,h,{
         host::free_object(result);
         if error.kind!= -1 {host::report_lua_error(error.message);host::clear_error(&mut error);}
     } else {text=host::eval_string(expression,false,false);crate::input::free(expression.cast());}
-    *host::expression_lock()-=1;
+    reovim_base::editor_globals::add_expr_map_lock(-1);
     let cursor=(*crate::input::buffer::buffer_hf::current_window()).cast::<u8>().add(crate::input::buffer::WINDOW_CURSOR).cast::<crate::value::mbyte::Position>();cursor.write(saved_cursor);
     *host::message_column().cast_mut()=saved_column;*host::message_row()=saved_row;
     if text.is_null() {return ptr::null_mut();}

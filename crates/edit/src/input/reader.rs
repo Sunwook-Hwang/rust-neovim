@@ -29,10 +29,6 @@ pub(crate) mod mr_hf {
             .cast()
     }
     #[inline(always)]
-    pub(crate) fn busy() -> *mut i32 {
-        crate::startup::globals_retired::vgetc_busy.get().cast()
-    }
-    #[inline(always)]
     pub(crate) fn maximum_depth() -> *const i64 {
         crate::startup::globals_retired::p_mmd
             .get()
@@ -118,7 +114,7 @@ pub unsafe fn language(character: i32, condition: bool) -> i32 {
         if **super::mapping::host::language_option() == 0
             || !condition
             || (*mr_hf::language_remap() == 0
-                && if *mr_hf::busy() != 0 {
+                && if reovim_base::editor_globals::vgetc_busy() != 0 {
                     (*crate::input::buffer::buffer_hf::type_buffer()).mapped != 0
                 } else {
                     !*crate::input::buffer::buffer_hf::key_typed()
@@ -381,10 +377,10 @@ pub unsafe extern "C" fn reovim_handle_mapping(
         let mut saved_alternate = ptr::null_mut();
         let mut replacement;
         if expression {
-            let busy = *mr_hf::busy();
+            let busy = reovim_base::editor_globals::vgetc_busy();
             let collect = *mr_hf::collect();
             let previous_error = *mr_hf::did_error();
-            *mr_hf::busy() = 0;
+            reovim_base::editor_globals::set_vgetc_busy(0);
             *mr_hf::collect() = false;
             saved_keys =
                 crate::input::save_string((*selected).keys, (*selected).key_length as usize);
@@ -406,7 +402,7 @@ pub unsafe extern "C" fn reovim_handle_mapping(
                     crate::input::buffer::host::set_cursor();
                 }
             }
-            *mr_hf::busy() = busy;
+            reovim_base::editor_globals::set_vgetc_busy(busy);
             *mr_hf::collect() = collect;
         } else {
             replacement = (*selected).text;
@@ -689,10 +685,12 @@ unsafe fn escape_position() -> (i32, i32) {
 pub unsafe extern "C" fn reovim_vgetorpeek(advance: bool) -> i32 {
     unsafe {
         let t = crate::input::buffer::buffer_hf::type_buffer();
-        if *mr_hf::busy() > 0 && reovim_base::editor_globals::ex_normal_busy() == 0 {
+        if reovim_base::editor_globals::vgetc_busy() > 0
+            && reovim_base::editor_globals::ex_normal_busy() == 0
+        {
             return 0;
         }
-        *mr_hf::busy() += 1;
+        reovim_base::editor_globals::add_vgetc_busy(1);
         if advance {
             reovim_base::editor_globals::set_key_stuffed(false);
             *rh_hf::was_empty() = false;
@@ -986,7 +984,7 @@ pub unsafe extern "C" fn reovim_vgetorpeek(advance: bool) -> i32 {
         if timed_out && character == 27 {
             buffer::reovim_gotchars_ignore();
         }
-        *mr_hf::busy() -= 1;
+        reovim_base::editor_globals::add_vgetc_busy(-1);
         character
     }
 }

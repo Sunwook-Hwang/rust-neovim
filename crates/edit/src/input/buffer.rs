@@ -651,7 +651,7 @@ export!(reovim_start_redo,(count:i32,old:bool)->i32,h,{
     }
     if character==118 {
         *buffer_hf::visual()= *(*buffer_hf::current_window()).cast::<u8>().add(WINDOW_CURSOR).cast::<Position>();
-        *buffer_hf::visual_active()=true;*buffer_hf::visual_select()=false;*buffer_hf::visual_reselect()=1;*buffer_hf::redo_visual_busy()=true;
+        *buffer_hf::visual_active()=true;*buffer_hf::visual_select()=false;reovim_base::editor_globals::set_visual_reselect(1);*buffer_hf::redo_visual_busy()=true;
         character=read_redo(false,old);
     }
     if count!=0 {
@@ -1221,8 +1221,8 @@ export!(reovim_vungetc,(character:i32)->(),h,{
     *buffer_hf::old_stuffed().cast_mut() = i32::from(reovim_base::editor_globals::key_stuffed());
 });
 export!(reovim_check_end_reg_executing,(advance:bool)->(),h,{
-    if *buffer_hf::executing_register()!=0 && ((*buffer_hf::type_buffer()).mapped==0 || *buffer_hf::pending_register_end()) {
-        if advance { *buffer_hf::executing_register()=0;*buffer_hf::pending_register_end()=false; }
+    if reovim_base::editor_globals::reg_executing()!=0 && ((*buffer_hf::type_buffer()).mapped==0 || *buffer_hf::pending_register_end()) {
+        if advance { reovim_base::editor_globals::set_reg_executing(0);*buffer_hf::pending_register_end()=false; }
         else { *buffer_hf::pending_register_end()=true; }
     }
 });
@@ -1276,7 +1276,7 @@ export!(reovim_open_scriptin,(name:*mut u8)->bool,h,{
 });
 export!(reovim_openscript,(name:*mut u8,directly:bool)->(),h,{
     if *buffer_hf::current_script()+1==MAXIMUM_SCRIPTS {host::error(buffer_hf::nesting_error());return;}
-    if crate::input::check_secure() || *buffer_hf::ignore_script() {return;}
+    if crate::input::check_secure() || reovim_base::editor_globals::ignore_script() {return;}
     *buffer_hf::current_script().cast_mut()+=1;host::expand_environment(name,buffer_hf::name_buffer(),NAME_CAPACITY);
     let error=host::open_file(script_file(),buffer_hf::name_buffer(),READ_ONLY,0);
     if error!=0 {host::open_error(name,error);*buffer_hf::current_script().cast_mut()-=1;return;}
@@ -1423,7 +1423,7 @@ export!(reovim_inchar,(buffer:*mut u8,maximum:i32,wait:isize)->i32,h,{
     if wait== -1 || wait>100 {host::flush_ui();}
     if *crate::input::state::state_hf::mode()!=8193 {for flag in buffer_hf::input_error_flags() {*flag=false;}}
     let mut read= -1;
-    while *buffer_hf::current_script()>=0 && read<=0 && !*buffer_hf::ignore_script() {
+    while *buffer_hf::current_script()>=0 && read<=0 && !reovim_base::editor_globals::ignore_script() {
         let mut byte=0u8;
         if *crate::input::state::state_hf::interrupted() || {read=crate::filesystem::buffered::entry_file_read(script_file().cast(),&mut byte,1);read!=1} {
             reovim_closescript();

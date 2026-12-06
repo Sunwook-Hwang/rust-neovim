@@ -2085,7 +2085,7 @@ unsafe fn set_curbuf(buffer: *mut c_void, action: i32, update_jumplist: bool) {
             cursor.col,
             true,
         );
-        *super::host::visual_reselect() = 0;
+        reovim_base::editor_globals::set_visual_reselect(0);
         let previous = *super::host::current_buf();
         let mut previous_ref = BufferRef {
             buffer: previous,
@@ -2994,7 +2994,7 @@ unsafe fn maketitle() {
             };
             let format = *super::TITLE_FORMAT;
             if *format != 0 {
-                if *super::STATUSLINE_SYNTAX & super::STATUSLINE_IN_TITLE != 0 {
+                if reovim_base::editor_globals::stl_syntax() & super::STATUSLINE_IN_TITLE != 0 {
                     super::host::build_title(*super::host::current_win(), output, 1025, format, false, width);
                     title = output;
                 } else {
@@ -3021,7 +3021,7 @@ unsafe fn maketitle() {
             icon = output;
             let format = *super::ICON_FORMAT;
             if *format != 0 {
-                if *super::STATUSLINE_SYNTAX & super::STATUSLINE_IN_ICON != 0 {
+                if reovim_base::editor_globals::stl_syntax() & super::STATUSLINE_IN_ICON != 0 {
                     super::host::build_title(*super::host::current_win(), output, 1025, format, true, 0);
                 } else {
                     icon = format;
@@ -3138,11 +3138,11 @@ unsafe fn ex_buffer_all(args: *mut c_void) {
             }
             goto_tabpage_tp(next_tab, true, true);
         }
-        *super::host::buffer_no_enter() += 1;
+        reovim_base::editor_globals::add_autocmd_no_enter(1);
         win_enter_ext(lastwin_nofloating(ptr::null_mut()),
             crate::value::window::ENTER_AUTOCMD | crate::value::window::LEAVE_AUTOCMD,
         );
-        *super::host::buffer_no_leave() += 1;
+        reovim_base::editor_globals::add_autocmd_no_leave(1);
         let mut buffer = *super::host::first_buffer();
         while !buffer.is_null() && open_windows < count {
             if (!all && load::<*mut c_void>(buffer, crate::value::window::BUFFER_MEMFILE).is_null())
@@ -3221,9 +3221,9 @@ unsafe fn ex_buffer_all(args: *mut c_void) {
             }
             buffer = load(buffer, crate::value::window::BUFFER_NEXT);
         }
-        *super::host::buffer_no_enter() -= 1;
+        reovim_base::editor_globals::add_autocmd_no_enter(-1);
         win_enter_ext(*super::host::first_win(), crate::value::window::ENTER_AUTOCMD | crate::value::window::LEAVE_AUTOCMD);
-        *super::host::buffer_no_leave() -= 1;
+        reovim_base::editor_globals::add_autocmd_no_leave(-1);
         let mut window = *super::host::last_win();
         while open_windows > count {
             let buffer = load::<*mut c_void>(window, crate::value::window::WIN_BUFFER);

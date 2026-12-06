@@ -32,13 +32,6 @@ pub(crate) fn quit_more() -> *mut i32 {
     super::ex_docmd_retired::quitmore.get()
 }
 #[inline(always)]
-pub(crate) fn mapping_lock() -> *const i32 {
-    crate::startup::globals_retired::expr_map_lock
-        .get()
-        .cast_const()
-        .cast::<i32>()
-}
-#[inline(always)]
 pub(crate) fn interrupted() -> *const bool {
     crate::startup::globals_retired::got_int
         .get()
@@ -181,7 +174,7 @@ pub unsafe extern "C-unwind" fn reovim_cmd_before_quit_all(e: *mut Exarg) -> i32
 /// Current buffer flags use Native BF_DUMMY and expression mapping lock state.
 pub unsafe extern "C" fn reovim_cmd_expression_locked() -> bool {
     unsafe {
-        *self::mapping_lock() > 0
+        reovim_base::editor_globals::expr_map_lock() > 0
             && super::read_at::<i32>(buffer(), self::offsets(), 7) & id(6) == 0
     }
 }

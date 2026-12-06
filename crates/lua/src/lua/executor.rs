@@ -781,10 +781,10 @@ runtime!(reovim_lua_schedule_event,(_h,args:*mut *mut c_void)->(),{
     let state = ensure_global_lstate();
     lua_rawgeti(state, REGISTRY, callback);
     unreference(state, *crate::startup::globals_retired::nlua_global_refs.get().cast::<*mut crate::lua::converter::executor::RefState>(), callback);
-    let expression = *crate::startup::globals_retired::expr_map_lock.get().cast::<i32>();
+    let expression = reovim_base::editor_globals::expr_map_lock();
     let textlock = *crate::startup::globals_retired::textlock.get().cast::<i32>();
     if namespace > 0 {
-        *crate::startup::globals_retired::expr_map_lock.get().cast::<i32>() = 0;
+        reovim_base::editor_globals::set_expr_map_lock(0);
         *crate::startup::globals_retired::textlock.get().cast::<i32>() = 0;
     }
     if pcall(state, 0, 0) != 0 {
@@ -794,7 +794,7 @@ runtime!(reovim_lua_schedule_event,(_h,args:*mut *mut c_void)->(),{
         );
         retired::ui_remove_cb(namespace, true);
     }
-    *crate::startup::globals_retired::expr_map_lock.get().cast::<i32>() = expression;
+    reovim_base::editor_globals::set_expr_map_lock(expression);
     *crate::startup::globals_retired::textlock.get().cast::<i32>() = textlock;
 });
 crate::foundations::layout!(

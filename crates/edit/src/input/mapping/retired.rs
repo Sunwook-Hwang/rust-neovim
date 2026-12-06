@@ -170,10 +170,6 @@ pub(crate) mod host_retired {
         E_MAPSET_ENTRIES_MISSING
     }
     #[inline(always)]
-    pub(crate) fn expression_lock() -> *mut i32 {
-        globals::expr_map_lock.get().cast()
-    }
-    #[inline(always)]
     pub(crate) fn message_row() -> *mut i32 {
         globals::msg_row.get().cast()
     }

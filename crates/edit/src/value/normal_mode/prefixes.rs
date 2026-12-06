@@ -50,7 +50,7 @@ pub(super) unsafe fn nv_g_cmd(cap: *mut Command) {
                 crate::value::normal_mode::retired::do_cmdline_cmd(c"%s//~/&".as_ptr().cast());
             }
             Some(b'v') => nv_gv_cmd(raw),
-            Some(b'V') => *crate::value::normal_mode::host::visual_reselect() = 0,
+            Some(b'V') => reovim_base::editor_globals::set_visual_reselect(0),
             Some(b'h' | b'H' | 8) => {
                 (*cap).character = (*cap).next + i32::from(b'v' - b'h');
                 (*cap).argument = 1;

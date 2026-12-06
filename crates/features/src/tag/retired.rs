@@ -58,7 +58,6 @@ global_ptr!(cell got_int_ptr, got_int, bool);
 global_ptr!(cell tc_flags_ptr, tc_flags, u32);
 global_ptr!(cell emsg_off_ptr, emsg_off, i32);
 global_ptr!(cell g_tag_at_cursor_ptr, g_tag_at_cursor, bool);
-global_ptr!(cell g_do_tagpreview_ptr, g_do_tagpreview, i32);
 global_ptr!(cell iobuff_ptr, IObuff, u8);
 global_ptr!(cell keep_help_flag_ptr, keep_help_flag, bool);
 global_ptr!(cell magic_overruled_ptr, magic_overruled, i32);

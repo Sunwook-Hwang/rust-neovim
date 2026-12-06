@@ -6,7 +6,6 @@ use crate::value::expression::text;
 const VIM_REGISTER: i32 = 32;
 const FLAGS: [i32; 2] = [2, 4];
 const MOTIONS: [i32; 4] = [0, 1, 2, -1];
-const EXECUTING: *const i32 = reg_executing.get().cast_const().cast();
 const RECORDED: *const i32 = reg_recorded.get().cast_const().cast();
 macro_rules! register{
  ($name:ident,$symbol:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:block)=>{
@@ -98,7 +97,13 @@ if name==i32::from(b'@'){name=i32::from(b'"');}crate::value::reovim_tv_dict_allo
 register!(return_register,reovim_return_register,(name:i32,ret:*mut Value)->(),{
  unsafe{let buf=[name as u8,0];(*ret).kind=STRING;(*ret).data.string=duplicate(buf.as_ptr());}
 });
-register!(f_reg_executing,reovim_f_reg_executing,(args:*mut Value,ret:*mut Value)->(),{unsafe{let _=args;return_register(*EXECUTING,ret)}});
+register!(f_reg_executing, reovim_f_reg_executing, (args: *mut Value, ret: *mut Value) -> (), {
+    // SAFETY: Caller supplies valid `ret` typval pointer for `return_register`.
+    unsafe {
+        let _ = args;
+        return_register(reovim_base::editor_globals::reg_executing(), ret)
+    }
+});
 register!(f_reg_recording, reovim_f_reg_recording, (args: *mut Value, ret: *mut Value) -> (), {
     // SAFETY: Caller supplies valid `ret` typval pointer for `return_register`.
     unsafe {

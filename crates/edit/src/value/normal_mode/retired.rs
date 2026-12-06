@@ -1730,10 +1730,6 @@ pub(crate) mod host_retired {
         globals::VIsual_active.get().cast()
     }
     #[inline(always)]
-    pub(crate) fn visual_reselect() -> *mut i32 {
-        globals::VIsual_reselect.get().cast()
-    }
-    #[inline(always)]
     pub(crate) fn visual_select() -> *mut bool {
         globals::VIsual_select.get().cast()
     }
@@ -1782,10 +1778,6 @@ pub(crate) mod host_retired {
         globals::VIsual_select_reg.get().cast()
     }
     #[inline(always)]
-    pub(crate) fn reg_executing() -> *const i32 {
-        globals::reg_executing.get().cast_const().cast()
-    }
-    #[inline(always)]
     pub(crate) fn may_garbage_collect() -> *mut bool {
         globals::may_garbage_collect.get().cast()
     }
@@ -1808,10 +1800,6 @@ pub(crate) mod host_retired {
     #[inline(always)]
     pub(crate) fn visual_select_exclu_adj() -> *mut bool {
         globals::VIsual_select_exclu_adj.get().cast()
-    }
-    #[inline(always)]
-    pub(crate) fn opcount() -> *mut i32 {
-        globals::opcount.get().cast()
     }
     #[inline(always)]
     pub(crate) fn commands() -> *const crate::value::normal_mode::command_index::NormalCommand {

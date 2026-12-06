@@ -1983,13 +1983,14 @@ unsafe fn set_selected(selected: i32, repeat: i32, scratch: *mut c_void) -> bool
                 if floating {
                     crate::autocmd::retired::block_autocmds();
                 }
-                *globals_retired::g_do_tagpreview.get().cast::<i32>() = 3;
+                reovim_base::editor_globals::set_g_do_tagpreview(3);
                 if *globals_retired::p_pvh.get().cast_const().cast::<i64>() > 0
                     && *globals_retired::p_pvh.get().cast_const().cast::<i64>()
-                        < *globals_retired::g_do_tagpreview.get().cast::<i32>() as i64
+                        < reovim_base::editor_globals::g_do_tagpreview() as i64
                 {
-                    *globals_retired::g_do_tagpreview.get().cast::<i32>() =
-                        *globals_retired::p_pvh.get().cast_const().cast::<i64>() as i32;
+                    reovim_base::editor_globals::set_g_do_tagpreview(
+                        *globals_retired::p_pvh.get().cast_const().cast::<i64>() as i32,
+                    );
                 }
                 *crate::value::window::host::redrawing_disabled() += 1;
                 *globals_retired::no_u_sync.get().cast::<i32>() += 1;
@@ -2007,7 +2008,7 @@ unsafe fn set_selected(selected: i32, repeat: i32, scratch: *mut c_void) -> bool
                 }
                 *globals_retired::no_u_sync.get().cast::<i32>() -= 1;
                 *crate::value::window::host::redrawing_disabled() -= 1;
-                *globals_retired::g_do_tagpreview.get().cast::<i32>() = 0;
+                reovim_base::editor_globals::set_g_do_tagpreview(0);
                 if reovim_state::typed_refs::WindowRef::from_raw_unchecked(
                     *crate::value::window::host::current_win(),
                 )

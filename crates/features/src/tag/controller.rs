@@ -284,14 +284,14 @@ pub(crate) unsafe fn reovim_tag_control(
             if *super::retired::p_tgst_ptr() == 0 && *tag != 0 {
                 use_stack = false;
                 new_tag = true;
-                if *crate::value::window::host::tag_preview() != 0 {
+                if reovim_base::editor_globals::g_do_tagpreview() != 0 {
                     super::stack::reovim_tag_stack_free(preview);
                     (*preview).name = duplicate(tag);
                 }
             } else {
-                use_stack = *crate::value::window::host::tag_preview() == 0;
+                use_stack = reovim_base::editor_globals::g_do_tagpreview() == 0;
                 if *tag != 0 && matches!(kind, 1 | 7 | 9 | 11) {
-                    if *crate::value::window::host::tag_preview() != 0 {
+                    if reovim_base::editor_globals::g_do_tagpreview() != 0 {
                         if !(*preview).name.is_null() && strcmp((*preview).name, tag) == 0 {
                             current = (*preview).current;
                             number = (*preview).number;
@@ -324,7 +324,7 @@ pub(crate) unsafe fn reovim_tag_control(
                     }
                     new_tag = true;
                 } else {
-                    if if *crate::value::window::host::tag_preview() != 0 {
+                    if if reovim_base::editor_globals::g_do_tagpreview() != 0 {
                         (*preview).name.is_null()
                     } else {
                         length == 0
@@ -413,7 +413,7 @@ pub(crate) unsafe fn reovim_tag_control(
                         break 'done;
                     }
                     if matches!(kind, 1 | 11) {
-                        if *crate::value::window::host::tag_preview() != 0 {
+                        if reovim_base::editor_globals::g_do_tagpreview() != 0 {
                             current = (*preview).current;
                             number = (*preview).number;
                         } else {
@@ -434,7 +434,7 @@ pub(crate) unsafe fn reovim_tag_control(
                         new_tag = true;
                     } else {
                         previous_index = index;
-                        if *crate::value::window::host::tag_preview() != 0 {
+                        if reovim_base::editor_globals::g_do_tagpreview() != 0 {
                             current = (*preview).current;
                             number = (*preview).number;
                         } else {
@@ -462,7 +462,7 @@ pub(crate) unsafe fn reovim_tag_control(
                         }
                     }
                 }
-                if *crate::value::window::host::tag_preview() != 0 {
+                if reovim_base::editor_globals::g_do_tagpreview() != 0 {
                     if !matches!(kind, 7 | 9) {
                         (*preview).current = current;
                         (*preview).number = number;
@@ -527,7 +527,7 @@ pub(crate) unsafe fn reovim_tag_control(
                     name = duplicate((*entries.add(index as usize)).name);
                     crate::allocation::xfree(owned.cast());
                     owned = name;
-                } else if *crate::value::window::host::tag_preview() != 0 {
+                } else if reovim_base::editor_globals::g_do_tagpreview() != 0 {
                     name = (*preview).name;
                 } else {
                     name = tag;
@@ -614,7 +614,7 @@ pub(crate) unsafe fn reovim_tag_control(
                     if verbose {
                         formatted(0, name);
                     }
-                    *crate::value::window::host::tag_preview() = 0;
+                    reovim_base::editor_globals::set_g_do_tagpreview(0);
                 } else {
                     let mut choose = false;
                     if kind == 1 && *tag != 0 {
@@ -687,7 +687,7 @@ pub(crate) unsafe fn reovim_tag_control(
                             (*e).user = p;
                         }
                         index += 1;
-                    } else if *crate::value::window::host::tag_preview() != 0 {
+                    } else if reovim_base::editor_globals::g_do_tagpreview() != 0 {
                         (*preview).current = current;
                         (*preview).number = number;
                     }
@@ -779,7 +779,7 @@ pub(crate) unsafe fn reovim_tag_control(
             .field(reovim_state::typed_refs::win::TAGSTACK_INDEX) = index;
         }
         reovim_base::editor_globals::set_postponed_split(0);
-        *crate::value::window::host::tag_preview() = 0;
+        reovim_base::editor_globals::set_g_do_tagpreview(0);
         crate::allocation::xfree(owned.cast());
     }
 }

@@ -259,12 +259,6 @@ pub mod buffer_hf {
             .cast::<bool>()
     }
     #[inline(always)]
-    pub(crate) fn visual_reselect() -> *mut i32 {
-        crate::startup::globals_retired::VIsual_reselect
-            .get()
-            .cast::<i32>()
-    }
-    #[inline(always)]
     pub(crate) fn redo_visual_busy() -> *mut bool {
         crate::startup::globals_retired::redo_VIsual_busy
             .get()
@@ -373,12 +367,6 @@ pub mod buffer_hf {
             .cast::<i32>()
     }
     #[inline(always)]
-    pub(crate) fn executing_register() -> *mut i32 {
-        crate::startup::globals_retired::reg_executing
-            .get()
-            .cast::<i32>()
-    }
-    #[inline(always)]
     pub(crate) fn pending_register_end() -> *mut bool {
         crate::startup::globals_retired::pending_end_reg_executing
             .get()
@@ -416,13 +404,6 @@ pub mod buffer_hf {
     #[inline(always)]
     pub(crate) fn ignored_keys() -> [i32; 4] {
         [-13821, -22777, -22776, -25853]
-    }
-    #[inline(always)]
-    pub(crate) fn ignore_script() -> *const bool {
-        crate::startup::globals_retired::ignore_script
-            .get()
-            .cast_const()
-            .cast::<bool>()
     }
     #[inline(always)]
     pub(crate) fn script_files() -> *mut c_void {

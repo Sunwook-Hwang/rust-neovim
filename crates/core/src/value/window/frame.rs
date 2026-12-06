@@ -2198,7 +2198,7 @@ unsafe fn win_fix_scroll(resize: bool) {
         if **super::SPLIT_KEEP == b'c' {
             return;
         }
-        *super::host::skip_update_topline() = true;
+        reovim_base::editor_globals::set_skip_update_topline(true);
         let mut window = first(*super::host::current_tab());
         while !window.is_null() {
             let height = load::<i32>(window, crate::value::window::WIN_HEIGHT);
@@ -2241,7 +2241,7 @@ unsafe fn win_fix_scroll(resize: bool) {
                 load(window, crate::value::window::WIN_ROW);
             window = load(window, crate::value::window::WIN_NEXT);
         }
-        *super::host::skip_update_topline() = false;
+        reovim_base::editor_globals::set_skip_update_topline(false);
         if super::host::real_state() & super::NORMAL_MODES == 0 {
             win_fix_cursor(false);
         } else if resize {
@@ -6930,7 +6930,7 @@ unsafe fn do_window(command: i32, mut count: i32, mut extra: i32) {
                 win_setwidth_win(width, *super::host::current_win());
             }
             125 | 93 => {
-                *super::host::tag_preview() = if command == 125 {
+                reovim_base::editor_globals::set_g_do_tagpreview(if command == 125 {
                     if count != 0 {
                         count
                     } else {
@@ -6938,7 +6938,7 @@ unsafe fn do_window(command: i32, mut count: i32, mut extra: i32) {
                     }
                 } else {
                     0
-                };
+                });
                 reovim_base::editor_globals::set_postponed_split(if count != 0 {
                     count
                 } else {
@@ -6983,11 +6983,11 @@ unsafe fn do_window(command: i32, mut count: i32, mut extra: i32) {
                     125 | 93 | 29 => {
                         if extra == 125 {
                             extra = 29;
-                            *super::host::tag_preview() = if count != 0 {
+                            reovim_base::editor_globals::set_g_do_tagpreview(if count != 0 {
                                 count
                             } else {
                                 *super::PREVIEW_HEIGHT as i32
-                            };
+                            });
                         }
                         reovim_base::editor_globals::set_postponed_split(if count != 0 {
                             count

@@ -580,7 +580,7 @@ pub unsafe extern "C-unwind" fn reovim_tag_prepare_preview(undo: bool) -> bool {
             }
             w = super::ranges::read(w, 5);
         }
-        let size = (*super::navigation::tag_preview()).max(0);
+        let size = (reovim_base::editor_globals::g_do_tagpreview()).max(0);
         if super::help::retired::win_split(size, 0) == 0 {
             return false;
         }

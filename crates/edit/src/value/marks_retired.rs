@@ -273,10 +273,6 @@ pub mod host_retired {
         globals::global_busy.get().cast_const().cast()
     }
     #[inline(always)]
-    pub fn listcmd_busy() -> *mut bool {
-        globals::listcmd_busy.get().cast()
-    }
-    #[inline(always)]
     pub fn command_flags() -> *const i32 {
         globals::cmdmod.get().cast_const().cast()
     }

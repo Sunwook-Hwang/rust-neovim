@@ -206,13 +206,6 @@ pub mod vim_hf {
             .cast::<*mut u8>())
     }
     #[inline(always)]
-    pub(crate) fn input_busy() -> *const i32 {
-        (crate::startup::globals_retired::vgetc_busy
-            .get()
-            .cast_const()
-            .cast::<i32>())
-    }
-    #[inline(always)]
     pub(crate) fn key_special() -> [i32; 3] {
         ([128, 254, 88])
     }
@@ -1049,7 +1042,7 @@ unsafe fn feedkeys(keys: String, mode: String, escape: bool) {
                 !typed,
                 false,
             );
-            if *vim_hf::input_busy() != 0 {
+            if reovim_base::editor_globals::vgetc_busy() != 0 {
                 *crate::input::buffer::buffer_hf::filled() = true;
             }
         }

@@ -39,7 +39,7 @@ pub(crate) unsafe fn reovim_tag_jump(
             return 0;
         }
         let old_typed = *crate::search::patterns::retired::key_typed();
-        let preview = *crate::value::window::host::tag_preview();
+        let preview = reovim_base::editor_globals::g_do_tagpreview();
         let len = super::packed_len(source) + 1;
         let line = crate::regex::alloc(len).cast::<u8>();
         ptr::copy(source, line, len);
@@ -373,7 +373,7 @@ pub(crate) unsafe fn reovim_tag_jump(
                 }
             }
         }
-        *crate::value::window::host::tag_preview() = 0;
+        reovim_base::editor_globals::set_g_do_tagpreview(0);
         crate::regex::free(line.cast());
         crate::regex::free(pattern.cast());
         crate::regex::free(owned_filename.cast());

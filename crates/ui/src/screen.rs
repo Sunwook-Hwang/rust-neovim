@@ -846,7 +846,9 @@ pub unsafe extern "C" fn reovim_compute_foldcolumn(window: *mut c_void, col: i32
 /// Host references native title/icon flags and the pending title-update slot.
 pub unsafe extern "C" fn reovim_redraw_custom_title_later() -> bool {
     unsafe {
-        if (*ICON != 0 && *STATUS_SYNTAX & 1 != 0) || (*TITLE != 0 && *STATUS_SYNTAX & 2 != 0) {
+        if (*ICON != 0 && reovim_base::editor_globals::stl_syntax() & 1 != 0)
+            || (*TITLE != 0 && reovim_base::editor_globals::stl_syntax() & 2 != 0)
+        {
             *NEED_TITLE = true;
             true
         } else {

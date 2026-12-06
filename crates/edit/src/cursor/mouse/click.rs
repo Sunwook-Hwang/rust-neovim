@@ -727,7 +727,7 @@ pub unsafe extern "C" fn reovim_do_mouse(
                         *position(*crate::value::window::host::current_win());
                     *original_cursor = *crate::value::window::host::visual();
                     *crate::value::window::host::visual_active() = true;
-                    *crate::value::window::host::visual_reselect() = 1;
+                    reovim_base::editor_globals::set_visual_reselect(1);
                     super::retired::may_start_select(111);
                     super::reovim_setmouse();
                 }

@@ -669,15 +669,11 @@ pub unsafe extern "C" fn reovim_ui_call_event(name: *mut u8, args: ApiArray) {
             ]
             .contains(&category);
         }
-        let expression_lock = *crate::startup::globals_retired::expr_map_lock
-            .get()
-            .cast::<i32>();
+        let expression_lock = reovim_base::editor_globals::expr_map_lock();
         let text_lock = *crate::startup::globals_retired::textlock
             .get()
             .cast::<i32>();
-        *crate::startup::globals_retired::expr_map_lock
-            .get()
-            .cast::<i32>() = 0;
+        reovim_base::editor_globals::set_expr_map_lock(0);
         *crate::startup::globals_retired::textlock
             .get()
             .cast::<i32>() = 0;
@@ -711,9 +707,7 @@ pub unsafe extern "C" fn reovim_ui_call_event(name: *mut u8, args: ApiArray) {
             crate::decoration::clear_api_error(&mut error);
             i += 1;
         }
-        *crate::startup::globals_retired::expr_map_lock
-            .get()
-            .cast::<i32>() = expression_lock;
+        reovim_base::editor_globals::set_expr_map_lock(expression_lock);
         *crate::startup::globals_retired::textlock
             .get()
             .cast::<i32>() = text_lock;
@@ -854,10 +848,7 @@ pub unsafe extern "C" fn reovim_ui_flush() {
             .get()
             .cast::<i32>()
             == 0
-            && *crate::startup::globals_retired::expr_map_lock
-                .get()
-                .cast::<i32>()
-                == 0
+            && reovim_base::editor_globals::expr_map_lock() == 0
         {
             crate::completion::reovim_cmdline_ui_flush();
             crate::message::reovim_msg_ext_ui_flush();

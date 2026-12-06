@@ -434,7 +434,7 @@ pub(crate) unsafe extern "C" fn reovim_window_langmap_key(mut key: i32) -> i32 {
         // LANGMAP_ADJUST(key, true)
         if **p_langmap.get().cast_const().cast::<*mut u8>() != 0
             && (*p_lrm.get().cast_const().cast::<i32>() != 0
-                || if *vgetc_busy.get().cast_const().cast::<i32>() != 0 {
+                || if reovim_base::editor_globals::vgetc_busy() != 0 {
                     typebuf_maplen() == 0
                 } else {
                     *KeyTyped.get().cast_const().cast::<bool>()
@@ -848,15 +848,12 @@ use crate::startup::globals_retired::Rows;
 pub(crate) use crate::startup::globals_retired::State;
 use crate::startup::globals_retired::VIsual;
 use crate::startup::globals_retired::VIsual_active;
-use crate::startup::globals_retired::VIsual_reselect;
 pub(crate) use crate::startup::globals_retired::allow_keys;
 pub(crate) use crate::startup::globals_retired::au_new_curbuf;
 pub(crate) use crate::startup::globals_retired::au_pending_free_buf;
 pub(crate) use crate::startup::globals_retired::au_pending_free_win;
 pub(crate) use crate::startup::globals_retired::aucmd_win_vec;
 use crate::startup::globals_retired::autocmd_busy;
-use crate::startup::globals_retired::autocmd_no_enter;
-use crate::startup::globals_retired::autocmd_no_leave;
 use crate::startup::globals_retired::buffer_handles;
 pub(crate) use crate::startup::globals_retired::cmdline_row;
 use crate::startup::globals_retired::cmdline_win;
@@ -879,7 +876,6 @@ use crate::startup::globals_retired::first_tabpage;
 use crate::startup::globals_retired::firstbuf;
 use crate::startup::globals_retired::firstwin;
 use crate::startup::globals_retired::float_anchor_str;
-use crate::startup::globals_retired::g_do_tagpreview;
 pub(crate) use crate::startup::globals_retired::global_alist;
 pub(crate) use crate::startup::globals_retired::globaldir;
 use crate::startup::globals_retired::got_int;
@@ -950,18 +946,15 @@ use crate::startup::globals_retired::redraw_cmdline;
 use crate::startup::globals_retired::redraw_tabline;
 use crate::startup::globals_retired::restart_edit;
 pub(crate) use crate::startup::globals_retired::secure;
-use crate::startup::globals_retired::skip_update_topline;
 use crate::startup::globals_retired::skip_win_fix_cursor;
 pub(crate) use crate::startup::globals_retired::skip_win_fix_scroll;
 pub(crate) use crate::startup::globals_retired::starting;
-pub(crate) use crate::startup::globals_retired::stl_syntax;
 pub(crate) use crate::startup::globals_retired::swap_exists_did_quit;
 use crate::startup::globals_retired::swb_flags;
 use crate::startup::globals_retired::tabpage_move_disallowed;
 pub(crate) use crate::startup::globals_retired::tcl_flags;
 use crate::startup::globals_retired::topframe;
 use crate::startup::globals_retired::v_dying;
-use crate::startup::globals_retired::vgetc_busy;
 use crate::startup::main_retired::getout;
 #[cfg(feature = "exitfree")]
 use crate::startup::shutdown::exitfree::entered_free_all_mem;
@@ -1220,10 +1213,6 @@ pub mod host_fns {
         super::skip_win_fix_cursor.get().cast_const().cast()
     }
     #[inline(always)]
-    pub fn skip_update_topline() -> *mut bool {
-        super::skip_update_topline.get().cast()
-    }
-    #[inline(always)]
     pub fn msg_scrolled() -> *const i32 {
         super::msg_scrolled.get().cast_const().cast()
     }
@@ -1300,10 +1289,6 @@ pub mod host_fns {
         super::empty_string_option.get().cast()
     }
     #[inline(always)]
-    pub fn tag_preview() -> *mut i32 {
-        super::g_do_tagpreview.get().cast()
-    }
-    #[inline(always)]
     pub fn start_of_line() -> *const i32 {
         super::p_sol.get().cast_const().cast()
     }
@@ -1328,10 +1313,6 @@ pub mod host_fns {
         super::need_fileinfo.get().cast()
     }
     #[inline(always)]
-    pub fn visual_reselect() -> *mut i32 {
-        super::VIsual_reselect.get().cast()
-    }
-    #[inline(always)]
     pub fn buffer_interrupt() -> *const bool {
         super::got_int.get().cast_const().cast()
     }
@@ -1342,14 +1323,6 @@ pub mod host_fns {
     #[inline(always)]
     pub fn no_wait_return() -> *mut i32 {
         super::no_wait_return.get().cast()
-    }
-    #[inline(always)]
-    pub fn buffer_no_enter() -> *mut i32 {
-        super::autocmd_no_enter.get().cast()
-    }
-    #[inline(always)]
-    pub fn buffer_no_leave() -> *mut i32 {
-        super::autocmd_no_leave.get().cast()
     }
     #[inline(always)]
     pub fn message_wait_return() -> *const bool {

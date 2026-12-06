@@ -164,7 +164,7 @@ unsafe fn reset_visual_and_resel() {
             (crate::value::normal_mode::retired::entry_end_visual_mode)();
             crate::value::normal_mode::retired::callbacks::redraw_inverted(); // delete the inversion later
         }
-        *host::visual_reselect() = 0;
+        reovim_base::editor_globals::set_visual_reselect(0);
     }
 }
 export!(reovim_reset_VIsual_and_resel,reset_visual_and_resel,() -> ());
@@ -175,7 +175,7 @@ unsafe fn reset_visual() {
         if *host::visual_active() {
             (crate::value::normal_mode::retired::entry_end_visual_mode)();
             crate::value::normal_mode::retired::callbacks::redraw_inverted(); // delete the inversion later
-            *host::visual_reselect() = 0;
+            reovim_base::editor_globals::set_visual_reselect(0);
         }
     }
 }
@@ -1843,7 +1843,7 @@ unsafe fn nv_select(cap: *mut c_void) {
         if *host::visual_active() {
             *host::visual_select() = true;
             *host::visual_select_reg() = 0;
-        } else if *host::visual_reselect() != 0 {
+        } else if reovim_base::editor_globals::visual_reselect() != 0 {
             *field::<i32>(cap, 16_usize) = i32::from(b'v'); // fake "gv" command
             *arg(cap) = 1;
             prefixes::nv_g_cmd(cap.cast());
@@ -2225,7 +2225,7 @@ unsafe fn nv_record(cap: *mut c_void) {
             }
             crate::value::normal_mode::retired::stuffcharReadbuff(nchar);
             crate::value::normal_mode::retired::stuffcharReadbuff(*host::keys().add(K_CMDWIN));
-        } else if *host::reg_executing() == 0
+        } else if reovim_base::editor_globals::reg_executing() == 0
             && !crate::value::normal_mode::retired::callbacks::record(nchar)
         {
             // (stop) recording into a named register, unless executing a
@@ -2703,7 +2703,7 @@ unsafe fn n_start_visual_mode(c: i32) {
     unsafe {
         *host::visual_mode() = c;
         *host::visual_active() = true;
-        *host::visual_reselect() = 1;
+        reovim_base::editor_globals::set_visual_reselect(1);
         // Corner case: the 0 position in a tab may change when going into
         // virtualedit.  Recalculate curwin->w_cursor to avoid bad highlighting.
         if c == CTRL_V
@@ -2761,7 +2761,7 @@ unsafe fn nv_gv_cmd(cap: *mut c_void) {
         }
 
         *host::visual_active() = true;
-        *host::visual_reselect() = 1;
+        reovim_base::editor_globals::set_visual_reselect(1);
 
         // Set Visual to the start and w_cursor to the end of the Visual
         // area.  Make sure they are on an existing character.

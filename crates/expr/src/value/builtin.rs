@@ -253,7 +253,7 @@ builtin!(reovim_builtin_did_filetype, (_args, ret), {
     );
 });
 builtin!(reovim_builtin_eventhandler, (_args, ret), {
-    (*ret).data.number = *bfr::getchar_busy() as i64;
+    (*ret).data.number = reovim_base::editor_globals::vgetc_busy() as i64;
 });
 builtin!(reovim_builtin_foreground, (_args, _ret), {});
 builtin!(reovim_builtin_getfontname, (_args, ret), {

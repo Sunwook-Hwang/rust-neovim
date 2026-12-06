@@ -82,11 +82,6 @@ pub(crate) const TITLE: *const i32 = crate::startup::globals_retired::p_title
     .get()
     .cast_const()
     .cast();
-/// `&stl_syntax`
-pub(crate) const STATUS_SYNTAX: *const i32 = crate::startup::globals_retired::stl_syntax
-    .get()
-    .cast_const()
-    .cast();
 /// `VV_ECHOSPACE`
 pub(crate) const ECHO_SPACE_INDEX: i32 = 87;
 /// `&sc_col`

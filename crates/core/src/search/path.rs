@@ -132,7 +132,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
             let mut shown = false;
             let mut found = false;
             let mut already = ptr::null_mut::<u8>();
-            let preview = *retired::tag_preview();
+            let preview = reovim_base::editor_globals::g_do_tagpreview();
             let mut saved_window = ptr::null_mut();
             end_line = end_line.min(ptr::read(
                 (*retired::current_buf())

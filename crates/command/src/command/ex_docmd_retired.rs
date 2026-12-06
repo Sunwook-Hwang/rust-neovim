@@ -1653,16 +1653,6 @@ pub mod normal_native {
             .cast::<bool>()
     }
     #[inline]
-    pub(crate) fn count() -> *mut i32 {
-        crate::startup::globals_retired::opcount.get().cast::<i32>()
-    }
-    #[inline]
-    pub(crate) fn register() -> *mut i32 {
-        crate::startup::globals_retired::reg_executing
-            .get()
-            .cast::<i32>()
-    }
-    #[inline]
     pub(crate) fn pending_register() -> *mut bool {
         crate::startup::globals_retired::pending_end_reg_executing
             .get()
@@ -2075,12 +2065,6 @@ pub(crate) mod commandline_native {
     #[inline]
     pub(crate) fn interrupted() -> *mut bool {
         crate::startup::globals_retired::got_int
-            .get()
-            .cast::<bool>()
-    }
-    #[inline]
-    pub(crate) fn did_endif() -> *mut bool {
-        crate::startup::globals_retired::did_endif
             .get()
             .cast::<bool>()
     }

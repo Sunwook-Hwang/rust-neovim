@@ -56,8 +56,8 @@ pub unsafe extern "C" fn reovim_save_current_state(saved: *mut SavedState) -> bo
         ptr::addr_of_mut!((*saved).did_out).write(reovim_base::editor_globals::msg_didout());
         ptr::addr_of_mut!((*saved).state).write(*native::state());
         ptr::addr_of_mut!((*saved).finish).write(*native::finish());
-        ptr::addr_of_mut!((*saved).count).write(*native::count());
-        ptr::addr_of_mut!((*saved).register).write(*native::register());
+        ptr::addr_of_mut!((*saved).count).write(reovim_base::editor_globals::opcount());
+        ptr::addr_of_mut!((*saved).register).write(reovim_base::editor_globals::reg_executing());
         ptr::addr_of_mut!((*saved).pending_register).write(*native::pending_register());
         *native::scroll() = 0;
         *native::restart() = 0;
@@ -77,8 +77,8 @@ pub unsafe extern "C" fn reovim_restore_current_state(saved: *mut SavedState) {
             *native::restart() = (*saved).restart;
         }
         *native::finish() = (*saved).finish;
-        *native::count() = (*saved).count;
-        *native::register() = (*saved).register;
+        reovim_base::editor_globals::set_opcount((*saved).count);
+        reovim_base::editor_globals::set_reg_executing((*saved).register);
         *native::pending_register() = (*saved).pending_register;
         reovim_base::editor_globals::set_msg_didout(
             reovim_base::editor_globals::msg_didout() | (*saved).did_out,

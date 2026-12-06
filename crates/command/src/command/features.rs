@@ -169,7 +169,9 @@ pub unsafe extern "C-unwind" fn reovim_ex_stag(e: *mut Exarg) {
 /// Preview height and tag command services retain Native state ordering.
 pub unsafe extern "C-unwind" fn reovim_ex_ptag(e: *mut Exarg) {
     unsafe {
-        *super::navigation::tag_preview() = *super::navigation::preview_height() as i32;
+        reovim_base::editor_globals::set_g_do_tagpreview(
+            *super::navigation::preview_height() as i32
+        );
         reovim_ex_tag_command(e, name(e).add(1));
     }
 }
@@ -239,9 +241,11 @@ pub unsafe extern "C-unwind" fn reovim_ex_findpat(e: *mut Exarg) {
 /// Preview state is cleared after Native pattern search services.
 pub unsafe extern "C-unwind" fn reovim_ex_psearch(e: *mut Exarg) {
     unsafe {
-        *super::navigation::tag_preview() = *super::navigation::preview_height() as i32;
+        reovim_base::editor_globals::set_g_do_tagpreview(
+            *super::navigation::preview_height() as i32
+        );
         reovim_ex_findpat(e);
-        *super::navigation::tag_preview() = 0;
+        reovim_base::editor_globals::set_g_do_tagpreview(0);
     }
 }
 /// # Safety

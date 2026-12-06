@@ -2263,7 +2263,7 @@ unsafe fn update_top(w: *mut c_void) {
             crate::options::host::global_scrolloff().cast_mut()
         };
         let saved = *so;
-        if *crate::value::window::host::skip_update_topline() {
+        if reovim_base::editor_globals::skip_update_topline() {
             return;
         }
         if (*crate::startup::globals_retired::default_grid

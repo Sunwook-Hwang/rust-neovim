@@ -64,7 +64,7 @@ unsafe fn normal_prepare(s: *mut NormalState) {
         let ca = &raw mut (*s).ca;
         ptr::write_bytes(ca, 0, 1);
         (*ca).operator = &raw mut (*s).oa;
-        (*ca).operator_count = *crate::value::normal_mode::host::opcount();
+        (*ca).operator_count = reovim_base::editor_globals::opcount();
         let finishing = (*s).oa.operation != OP_NOP;
         if crate::value::normal_mode::host::finish_op().replace(finishing) != finishing {
             crate::upcalls_l6_ui::reovim_upcall_l6u_cursor_shape();
@@ -154,7 +154,7 @@ unsafe fn normal_need_additional_char(s: *mut NormalState) -> bool {
                 || (key == i32::from(b'q')
                     && !pending
                     && reovim_base::editor_globals::reg_recording() == 0
-                    && *crate::value::normal_mode::host::reg_executing() == 0)
+                    && reovim_base::editor_globals::reg_executing() == 0)
                 || ((key == i32::from(b'a') || key == i32::from(b'i'))
                     && (pending || *crate::value::normal_mode::host::visual_active())))
     }

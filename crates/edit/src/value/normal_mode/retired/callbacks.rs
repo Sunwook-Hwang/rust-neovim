@@ -381,7 +381,7 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn read_select_regist
         // LANGMAP_ADJUST(reg, true)
         if **globals::p_langmap.get().cast_const().cast::<*const u8>() != NUL
             && (*globals::p_lrm.get().cast_const().cast::<i32>() != 0
-                || if *globals::vgetc_busy.get().cast_const().cast::<i32>() != 0 {
+                || if reovim_base::editor_globals::vgetc_busy() != 0 {
                     typebuf_maplen() == 0
                 } else {
                     *globals::KeyTyped.get().cast_const().cast::<bool>()

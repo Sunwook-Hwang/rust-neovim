@@ -66,13 +66,6 @@ pub(crate) fn exiting() -> *mut bool {
         .cast::<bool>()
 }
 #[inline(always)]
-pub(crate) fn get_busy() -> *const i32 {
-    crate::startup::globals_retired::vgetc_busy
-        .get()
-        .cast_const()
-        .cast::<i32>()
-}
-#[inline(always)]
 pub(crate) fn message_row() -> *mut i32 {
     crate::startup::globals_retired::msg_row.get().cast::<i32>()
 }
@@ -92,12 +85,6 @@ pub(crate) fn no_wait() -> *mut i32 {
     crate::startup::globals_retired::no_wait_return
         .get()
         .cast::<i32>()
-}
-#[inline(always)]
-pub(crate) fn list_busy() -> *mut bool {
-    crate::startup::globals_retired::listcmd_busy
-        .get()
-        .cast::<bool>()
 }
 #[inline(always)]
 pub(crate) fn interrupted() -> *const bool {
@@ -559,7 +546,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_cmd_changed_any(hidden: bool, unlo
         }
         *exiting() = false;
         if !confirmed() {
-            if *get_busy() > 0 {
+            if reovim_base::editor_globals::vgetc_busy() > 0 {
                 *message_row() = *command_row();
                 *message_col() = 0;
                 reovim_base::editor_globals::set_msg_didout(false);
@@ -934,7 +921,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_listdo(e: *mut Exarg) {
             } else {
                 super::ex_cmds_retired::setpcmark();
             }
-            *list_busy() = true;
+            reovim_base::editor_globals::set_listcmd_busy(true);
             while !*interrupted() && !b.is_null() {
                 let mut execute = true;
                 if (*e).cmdidx == id(6) {
@@ -1037,7 +1024,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_listdo(e: *mut Exarg) {
                     break;
                 }
             }
-            *list_busy() = false;
+            reovim_base::editor_globals::set_listcmd_busy(false);
         }
         *overwrite() -= 1;
         if !save_ei.is_null() {

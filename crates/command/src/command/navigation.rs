@@ -110,12 +110,6 @@ pub(crate) fn preview_height() -> *const i64 {
         .cast_const()
         .cast::<i64>()
 }
-#[inline(always)]
-pub(crate) fn tag_preview() -> *mut i32 {
-    crate::startup::globals_retired::g_do_tagpreview
-        .get()
-        .cast::<i32>()
-}
 pub(crate) use super::ex_docmd_retired::ex_splitview as split_view;
 unsafe fn nav_error(kind: i32, arg: *const u8) -> *mut u8 {
     unsafe {
@@ -277,14 +271,14 @@ pub unsafe extern "C-unwind" fn reovim_ex_back_window(saved: *mut c_void) {
             );
             super::ex_docmd_retired::win_enter(saved, true);
         }
-        *self::tag_preview() = 0;
+        reovim_base::editor_globals::set_g_do_tagpreview(0);
     }
 }
 /// # Safety
 /// Preview state and Native service callback remain live.
 pub unsafe extern "C-unwind" fn reovim_ex_prepare_preview() {
     unsafe {
-        *self::tag_preview() = *self::preview_height() as i32;
+        reovim_base::editor_globals::set_g_do_tagpreview(*self::preview_height() as i32);
         super::ex_docmd_retired::prepare_tagpreview(true);
     }
 }

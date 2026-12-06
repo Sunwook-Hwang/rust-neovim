@@ -38,10 +38,6 @@ fn split_keep() -> *const *const u8 {
     funcs_retired::native::p_spk.get().cast_const().cast()
 }
 #[inline(always)]
-fn skip_top() -> *mut bool {
-    funcs_retired::native::skip_update_topline.get().cast()
-}
-#[inline(always)]
 fn current_tab() -> *const *mut c_void {
     funcs_retired::native::curtab.get().cast_const().cast()
 }
@@ -133,7 +129,7 @@ cursor!(get_optional_window,reovim_get_optional_window,(args:*mut Value,index:i3
 
 cursor!(f_line,reovim_f_line,(args:*mut Value,ret:*mut Value)->(),{
  unsafe{
-  let mut number=0;let mut fp=ptr::null_mut();if (*args.add(1)).kind!=UNKNOWN{let id=crate::value::reovim_tv_get_number_chk(args.add(1),ptr::null_mut()) as i32;let mut tab=ptr::null_mut();let window=funcs_retired::native::win_id2wp_tp(id,&mut tab);if !window.is_null() && !tab.is_null(){if **split_keep()!=b'c' || (*window.add(WIN_DIFF).cast::<i32>()!=0 && *(*current()).add(WIN_DIFF).cast::<i32>()!=0){*skip_top()=true;}check_cursor(window.cast());fp=position::reovim_var2fpos(position(),args,true,&mut number,false,window);*skip_top()=false;}}
+  let mut number=0;let mut fp=ptr::null_mut();if (*args.add(1)).kind!=UNKNOWN{let id=crate::value::reovim_tv_get_number_chk(args.add(1),ptr::null_mut()) as i32;let mut tab=ptr::null_mut();let window=funcs_retired::native::win_id2wp_tp(id,&mut tab);if !window.is_null() && !tab.is_null(){if **split_keep()!=b'c' || (*window.add(WIN_DIFF).cast::<i32>()!=0 && *(*current()).add(WIN_DIFF).cast::<i32>()!=0){reovim_base::editor_globals::set_skip_update_topline(true);}check_cursor(window.cast());fp=position::reovim_var2fpos(position(),args,true,&mut number,false,window);reovim_base::editor_globals::set_skip_update_topline(false);}}
   else{fp=position::reovim_var2fpos(position(),args,true,&mut number,false,*current());}(*ret).data.number=if fp.is_null(){0}else{i64::from((*fp).line)};
  }
 });

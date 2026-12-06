@@ -729,13 +729,13 @@ unsafe fn open_tab(bid: i32, enter: bool, opts: *const TabOptions, e: *mut Error
         {
             let block = *crate::value::window::host::current_win() != p;
             if block {
-                *crate::value::window::host::buffer_no_enter() += 1;
-                *crate::value::window::host::buffer_no_leave() += 1
+                reovim_base::editor_globals::add_autocmd_no_enter(1);
+                reovim_base::editor_globals::add_autocmd_no_leave(1)
             }
             window::reovim_win_set_buf(p, b, e.cast());
             if block {
-                *crate::value::window::host::buffer_no_enter() -= 1;
-                *crate::value::window::host::buffer_no_leave() -= 1
+                reovim_base::editor_globals::add_autocmd_no_enter(-1);
+                reovim_base::editor_globals::add_autocmd_no_leave(-1)
             }
             if !window::reovim_valid_tabpage(t) {
                 helpers::reovim_api_api_clear_error(e);

@@ -682,7 +682,7 @@ pub(crate) unsafe fn reovim_debug_loop(command: *mut u8) {
         (*retired::emsg_silent()) = 0;
         (*retired::redir_off()) = true;
         (*retired::State()) = MODE_NORMAL;
-        (*retired::debug_mode()) = true;
+        reovim_base::editor_globals::set_debug_mode(true);
         if !(*retired::debug_did_msg()) {
             retired::reovim_debugger_native_message(13, 0, ptr::null(), ptr::null());
         }
@@ -714,8 +714,8 @@ pub(crate) unsafe fn reovim_debug_loop(command: *mut u8) {
                     typeahead.as_mut_ptr().cast(),
                 );
                 typeahead_saved = true;
-                saved_ignore = *retired::ignore_script();
-                (*retired::ignore_script()) = true;
+                saved_ignore = reovim_base::editor_globals::ignore_script();
+                reovim_base::editor_globals::set_ignore_script(true);
             }
             let level = *retired::debug_break_level();
             (*retired::debug_break_level()) = -1;
@@ -726,7 +726,7 @@ pub(crate) unsafe fn reovim_debug_loop(command: *mut u8) {
                 crate::upcalls_l5_input::reovim_upcall_l5i_buf_restore_typeahead(
                     typeahead.as_mut_ptr().cast(),
                 );
-                (*retired::ignore_script()) = saved_ignore;
+                reovim_base::editor_globals::set_ignore_script(saved_ignore);
             }
             reovim_base::editor_globals::set_ex_normal_busy(busy);
             (*retired::cmdline_row()) = *retired::msg_row();
@@ -833,7 +833,7 @@ pub(crate) unsafe fn reovim_debug_loop(command: *mut u8) {
         (*retired::msg_scroll()) = saved_scroll;
         (*retired::lines_left()) = (*retired::Rows()).wrapping_sub(1);
         (*retired::State()) = saved_state;
-        (*retired::debug_mode()) = false;
+        reovim_base::editor_globals::set_debug_mode(false);
         (*retired::did_emsg()) = saved_error;
         reovim_base::editor_globals::set_cmd_silent(saved_silent_command);
         (*retired::msg_silent()) = saved_silent_message;

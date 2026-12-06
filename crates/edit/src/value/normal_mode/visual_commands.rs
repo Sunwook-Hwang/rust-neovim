@@ -41,7 +41,7 @@ pub(super) unsafe fn nv_visual(cap: *mut Command) {
         if (*cap).count > 0 && *crate::value::operators::retired::ops_hf::resel_visual_mode() != 0 {
             *crate::value::normal_mode::host::visual() = *cursor();
             *crate::value::normal_mode::host::visual_active() = true;
-            *crate::value::normal_mode::host::visual_reselect() = 1;
+            reovim_base::editor_globals::set_visual_reselect(1);
             if (*cap).argument == 0 {
                 may_start_select(i32::from(b'c'));
             }

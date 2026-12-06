@@ -1492,12 +1492,6 @@ pub(crate) mod ops_hf {
             .cast::<bool>()
     }
     #[inline(always)]
-    pub(crate) fn visual_reselect() -> *mut i32 {
-        crate::startup::globals_retired::VIsual_reselect
-            .get()
-            .cast::<i32>()
-    }
-    #[inline(always)]
     pub(crate) fn resel_visual_mode() -> *mut i32 {
         crate::startup::globals_retired::resel_VIsual_mode
             .get()

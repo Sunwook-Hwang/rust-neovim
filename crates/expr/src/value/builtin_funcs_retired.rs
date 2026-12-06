@@ -110,10 +110,6 @@ pub(crate) fn buffer_filetype() -> usize {
     7742
 }
 #[inline(always)]
-pub(crate) fn getchar_busy() -> *const i32 {
-    vgetc_busy.get().cast_const().cast()
-}
-#[inline(always)]
 pub(crate) fn wild_menu() -> *const i32 {
     wild_menu_showing.get().cast_const().cast()
 }

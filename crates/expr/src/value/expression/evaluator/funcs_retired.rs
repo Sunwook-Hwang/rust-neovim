@@ -148,9 +148,7 @@ pub mod native {
     pub(crate) use crate::startup::globals_retired::p_wic;
     pub(crate) use crate::startup::globals_retired::p_ws;
     pub(crate) use crate::startup::globals_retired::redir_off;
-    pub(crate) use crate::startup::globals_retired::reg_executing;
     pub(crate) use crate::startup::globals_retired::reg_recorded;
-    pub(crate) use crate::startup::globals_retired::skip_update_topline;
     pub(crate) use crate::startup::globals_retired::starting;
     pub(crate) use crate::startup::globals_retired::stdout_isatty;
     pub(crate) use crate::startup::globals_retired::virtual_op;
@@ -341,7 +339,6 @@ pub mod native {
     #[cfg(windows)]
     pub(crate) use crate::startup::globals_retired::p_csl;
     pub(crate) use crate::startup::globals_retired::typebuf;
-    pub(crate) use crate::startup::globals_retired::vgetc_busy;
     pub(crate) use crate::startup::globals_retired::vim_ignored;
     pub(crate) use crate::startup::globals_retired::wild_menu_showing;
     pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_prompt_for_input as prompt_for_input;

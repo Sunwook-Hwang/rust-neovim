@@ -2612,11 +2612,7 @@ unsafe fn wait_return(redraw: i32) {
         {
             return;
         }
-        if *crate::startup::globals_retired::vgetc_busy
-            .get()
-            .cast::<i32>()
-            > 0
-        {
+        if reovim_base::editor_globals::vgetc_busy() > 0 {
             return;
         }
         *host::wait_return() = true;

@@ -210,11 +210,6 @@ pub(crate) const TITLE_FORMAT: *mut *mut u8 = crate::value::window::eval_retired
 pub(crate) const ICON_FORMAT: *mut *mut u8 = crate::value::window::eval_retired::p_iconstring
     .get()
     .cast();
-/// `&stl_syntax`
-pub(crate) const STATUSLINE_SYNTAX: *const i32 = crate::value::window::eval_retired::stl_syntax
-    .get()
-    .cast_const()
-    .cast();
 /// `&need_maketitle`
 pub(crate) const NEED_TITLE: *mut bool = crate::value::window::eval_retired::need_maketitle
     .get()
