@@ -5,14 +5,59 @@ use super::{
 };
 use core::{mem, ptr};
 const FOLD_FLAGS: i32 = 1024;
-use crate::ffi::libc_ext::strncmp;
 use crate::text_unicode::reovim_utf8proc_decompose_casefold as utf8proc_decompose_char;
-#[inline]
-unsafe fn literal(a: *const u8, b: *const u8, n: usize) -> i32 {
-    unsafe { strncmp(a.cast(), b.cast(), n) }
+
+fn compare_c_prefix(a: &[u8], b: &[u8], n: usize) -> core::cmp::Ordering {
+    let a_len = a
+        .iter()
+        .take(n)
+        .position(|&x| x == 0)
+        .unwrap_or(a.len().min(n));
+    let b_len = b
+        .iter()
+        .take(n)
+        .position(|&x| x == 0)
+        .unwrap_or(b.len().min(n));
+    a[..a_len].cmp(&b[..b_len])
 }
+
+#[inline]
+fn clamp_tag_length(n: i32, taglength: i64) -> i32 {
+    if taglength != 0 && i64::from(n) > taglength {
+        taglength as i32
+    } else {
+        n
+    }
+}
+
+#[inline]
+fn initial_sort_char(first_byte: u8, fold: bool) -> i32 {
+    if fold {
+        let c = first_byte as i8 as i32;
+        if (b'a' as i32..=b'z' as i32).contains(&c) {
+            c - 32
+        } else {
+            c
+        }
+    } else {
+        first_byte as i32
+    }
+}
+
+fn unpack_tag_record_in_place(record: &mut [u8]) {
+    if let Some((first, rest)) = record.split_first_mut() {
+        *first = first.wrapping_sub(1);
+        for byte in rest {
+            if *byte == 2 {
+                *byte = 0;
+            }
+        }
+    }
+}
+
 #[inline]
 unsafe fn folded(a: *const u8, b: *const u8, n: usize) -> i32 {
+    // SAFETY: Caller guarantees `a` and `b` are readable for at least `n` bytes or NUL-terminated.
     unsafe {
         crate::text_unicode::reovim_text_utf_compare(
             a,
@@ -24,38 +69,13 @@ unsafe fn folded(a: *const u8, b: *const u8, n: usize) -> i32 {
         )
     }
 }
-#[inline]
-unsafe fn clamp(n: i32) -> i32 {
-    unsafe {
-        let length = *super::retired::p_tl_ptr();
-        if length != 0 && i64::from(n) > length {
-            length as i32
-        } else {
-            n
-        }
-    }
-}
-#[inline]
-unsafe fn initial(p: *const u8, fold: bool) -> i32 {
-    unsafe {
-        if fold {
-            let c = *p as i8 as i32;
-            if (b'a' as i32..=b'z' as i32).contains(&c) {
-                c - 32
-            } else {
-                c
-            }
-        } else {
-            *p as i32
-        }
-    }
-}
 pub(crate) unsafe fn reovim_tag_parse_candidate(
     s: *mut State,
     t: *mut Pointers,
     a: *mut MatchArgs,
     i: *mut SearchInfo,
 ) -> i32 {
+    // SAFETY: Caller guarantees `s`, `t`, `a`, `i`, and the tag line/pattern buffers are valid.
     unsafe {
         let pattern = (*s).pattern;
         let status;
@@ -66,21 +86,25 @@ pub(crate) unsafe fn reovim_tag_parse_candidate(
             if (*t).name_end.is_null() {
                 return 2;
             }
-            let mut n = clamp((*t).name_end.offset_from((*t).name) as i32);
+            let raw_name_len = (*t).name_end.offset_from((*t).name) as i32;
+            let mut n = clamp_tag_length(raw_name_len, *super::retired::p_tl_ptr());
             if (*s).flags & 4 != 0 && (*pattern).head_len < n {
                 n = (*pattern).head_len;
             } else if (*s).state == 1 && (*pattern).head_len != n {
                 return 4;
             }
             if (*s).state == 2 {
-                let c = initial((*t).name, (*a).sorted_case);
+                let c = initial_sort_char(*(*t).name, (*a).sorted_case);
                 if c < (*i).low_char || c > (*i).high_char {
                     (*a).sort_error = true;
                 }
                 let mut cmp = if (*a).sorted_case {
                     super::compare((*t).name, (*pattern).head, n as usize)
                 } else {
-                    literal((*t).name, (*pattern).head, n as usize)
+                    let name_slice = core::slice::from_raw_parts((*t).name, n as usize);
+                    let head_slice =
+                        core::slice::from_raw_parts((*pattern).head, (*pattern).head_len as usize);
+                    compare_c_prefix(name_slice, head_slice, n as usize) as i32
                 };
                 if cmp == 0 {
                     cmp = n.cmp(&(*pattern).head_len) as i32;
@@ -94,13 +118,13 @@ pub(crate) unsafe fn reovim_tag_parse_candidate(
                     (*i).current = super::stream::tell_file((*s).file);
                     if (*i).current < (*i).high {
                         (*i).low = (*i).current;
-                        (*i).low_char = initial((*t).name, (*a).sorted_case);
+                        (*i).low_char = initial_sort_char(*(*t).name, (*a).sorted_case);
                         return 4;
                     }
                 }
                 if cmp > 0 && (*i).current != (*i).high {
                     (*i).high = (*i).current;
-                    (*i).high_char = initial((*t).name, (*a).sorted_case);
+                    (*i).high_char = initial_sort_char(*(*t).name, (*a).sorted_case);
                     return 4;
                 }
                 return 3;
@@ -141,18 +165,22 @@ pub(crate) unsafe fn reovim_tag_match_candidate(
     t: *mut Pointers,
     a: *mut MatchArgs,
 ) -> bool {
+    // SAFETY: Caller guarantees `s`, `t`, `a`, and tag name/pattern buffers are valid.
     unsafe {
         let pattern = (*s).pattern;
-        let n = clamp((*t).name_end.offset_from((*t).name) as i32);
+        let raw_name_len = (*t).name_end.offset_from((*t).name) as i32;
+        let n = clamp_tag_length(raw_name_len, *super::retired::p_tl_ptr());
         let mut matched = false;
         if (*pattern).len == n {
+            let name_slice = core::slice::from_raw_parts((*t).name, n as usize);
+            let pat_slice = core::slice::from_raw_parts((*pattern).pattern, n as usize);
             if (*pattern).matched.ic {
                 matched = folded((*t).name, (*pattern).pattern, n as usize) == 0;
                 if matched {
-                    (*a).exact_case = literal((*t).name, (*pattern).pattern, n as usize) == 0;
+                    (*a).exact_case = compare_c_prefix(name_slice, pat_slice, n as usize).is_eq();
                 }
             } else {
-                matched = literal((*t).name, (*pattern).pattern, n as usize) == 0;
+                matched = compare_c_prefix(name_slice, pat_slice, n as usize).is_eq();
             }
         }
         (*a).regexp = false;
@@ -183,6 +211,7 @@ pub(crate) unsafe fn reovim_tag_match_candidate(
     }
 }
 pub(crate) unsafe fn reovim_tag_copy_matches(s: *mut State, out: *mut *mut *mut u8) -> i32 {
+    // SAFETY: Caller guarantees `s` and `out` are valid and match records are NUL-terminated.
     unsafe {
         let names = (*s).flags & 2 != 0;
         let results = if (*s).count > 0 {
@@ -202,16 +231,9 @@ pub(crate) unsafe fn reovim_tag_copy_matches(s: *mut State, out: *mut *mut *mut 
                     crate::regex::free(record.cast());
                 } else {
                     if !names {
-                        *record = (*record).wrapping_sub(1);
-                        let mut p = record.add(1);
-                        loop {
-                            p = super::find(p, 2);
-                            if p.is_null() {
-                                break;
-                            }
-                            *p = 0;
-                            p = p.add(1);
-                        }
+                        let rest_len = super::length(record.add(1));
+                        let slice = core::slice::from_raw_parts_mut(record, rest_len + 1);
+                        unpack_tag_record_in_place(slice);
                     }
                     *results.add((*s).count as usize) = record;
                     (*s).count += 1;
@@ -223,5 +245,43 @@ pub(crate) unsafe fn reovim_tag_copy_matches(s: *mut State, out: *mut *mut *mut 
         }
         *out = results;
         (*s).count
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::cmp::Ordering;
+
+    #[test]
+    fn compare_c_prefix_respects_bound_and_nul_termination() {
+        assert_eq!(compare_c_prefix(b"foobar", b"foobaz", 3), Ordering::Equal);
+        assert_eq!(compare_c_prefix(b"foobar", b"foobaz", 6), Ordering::Less);
+        assert_eq!(compare_c_prefix(b"foo\0x", b"foo\0y", 5), Ordering::Equal);
+        assert_eq!(compare_c_prefix(b"foo\0", b"foobar", 6), Ordering::Less);
+    }
+
+    #[test]
+    fn clamp_tag_length_applies_positive_limit_only() {
+        assert_eq!(clamp_tag_length(10, 0), 10);
+        assert_eq!(clamp_tag_length(10, 6), 6);
+        assert_eq!(clamp_tag_length(4, 6), 4);
+    }
+
+    #[test]
+    fn initial_sort_char_folds_ascii_lowercase_when_enabled() {
+        assert_eq!(initial_sort_char(b'a', true), i32::from(b'A'));
+        assert_eq!(initial_sort_char(b'z', true), i32::from(b'Z'));
+        assert_eq!(initial_sort_char(b'A', true), i32::from(b'A'));
+        assert_eq!(initial_sort_char(b'a', false), i32::from(b'a'));
+        assert_eq!(initial_sort_char(0xFF, false), 255);
+        assert_eq!(initial_sort_char(0xFF, true), -1);
+    }
+
+    #[test]
+    fn unpack_tag_record_in_place_decrements_header_and_replaces_stx_with_nul() {
+        let mut buf = vec![5u8, b'a', 2, b'b', 2, b'c'];
+        unpack_tag_record_in_place(&mut buf);
+        assert_eq!(buf, vec![4u8, b'a', 0, b'b', 0, b'c']);
     }
 }

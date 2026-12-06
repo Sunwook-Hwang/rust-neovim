@@ -18,10 +18,146 @@ unsafe fn white(p: *mut u8) -> *mut u8 {
 fn iswhite(c: u8) -> bool {
     c == b' ' || c == b'\t'
 }
+
+fn trim_ascii_white_start(mut s: &[u8]) -> &[u8] {
+    while let Some(&b) = s.first() {
+        if iswhite(b) {
+            s = &s[1..];
+        } else {
+            break;
+        }
+    }
+    s
+}
+
+fn trim_ascii_white_end(mut s: &[u8]) -> &[u8] {
+    while let Some(&b) = s.last() {
+        if iswhite(b) {
+            s = &s[..s.len() - 1];
+        } else {
+            break;
+        }
+    }
+    s
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct CommentStringParts<'a> {
+    start: &'a [u8],
+    end: Option<&'a [u8]>,
+}
+
+fn parse_commentstring(cms: &[u8]) -> CommentStringParts<'_> {
+    let trimmed = trim_ascii_white_end(trim_ascii_white_start(cms));
+    if let Some(pos) = trimmed.windows(2).position(|w| w == b"%s") {
+        let start = trim_ascii_white_end(&trimmed[..pos]);
+        let end = trim_ascii_white_start(&trimmed[pos + 2..]);
+        CommentStringParts {
+            start,
+            end: Some(end),
+        }
+    } else {
+        CommentStringParts {
+            start: trimmed,
+            end: None,
+        }
+    }
+}
+
+fn cleanup_fold_text_buf(
+    buf: &mut [u8],
+    cms: &[u8],
+    start_marker: &[u8],
+    end_marker: &[u8],
+    char_len: impl Fn(&[u8]) -> usize,
+) -> usize {
+    let parts = parse_commentstring(cms);
+    let mut cur_len = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+    let (mut did_start, mut did_end) = (false, false);
+    let mut i = 0;
+    while i < cur_len {
+        let tail = &buf[i..cur_len];
+        let mut len = if tail.starts_with(start_marker) {
+            start_marker.len()
+        } else if tail.starts_with(end_marker) {
+            end_marker.len()
+        } else {
+            0
+        };
+        if len > 0 {
+            if i + len < cur_len && buf[i + len].is_ascii_digit() {
+                len += 1;
+            }
+            let mut p = i;
+            while p > 0 && iswhite(buf[p - 1]) {
+                p -= 1;
+            }
+            if p >= parts.start.len() && &buf[p - parts.start.len()..p] == parts.start {
+                len += (i - p) + parts.start.len();
+                i = p - parts.start.len();
+            }
+        } else if let Some(end) = parts.end {
+            if !did_start && !parts.start.is_empty() && tail.starts_with(parts.start) {
+                len = parts.start.len();
+                did_start = true;
+            } else if !did_end && !end.is_empty() && tail.starts_with(end) {
+                len = end.len();
+                did_end = true;
+            }
+        }
+        if len != 0 {
+            while i + len < cur_len && iswhite(buf[i + len]) {
+                len += 1;
+            }
+            buf.copy_within(i + len..cur_len, i);
+            cur_len -= len;
+            if cur_len < buf.len() {
+                buf[cur_len] = 0;
+            }
+        } else {
+            let next_byte = if i + 1 < cur_len { buf[i + 1] } else { 0 };
+            let step = if buf[i] < 0x80 && next_byte < 0x80 {
+                1
+            } else {
+                char_len(&buf[i..]).max(1)
+            };
+            i = (i + step).min(cur_len);
+        }
+    }
+    cur_len
+}
+
+fn fold_dashes(level: i32) -> ([u8; 22], usize) {
+    let mut dashes = [b'-'; 22];
+    let len = level.clamp(0, 21) as usize;
+    dashes[len] = 0;
+    (dashes, len)
+}
+
+fn strip_c_comment_opener(line: &[u8]) -> (&[u8], bool) {
+    let s = trim_ascii_white_start(line);
+    if s.starts_with(b"/*") || s.starts_with(b"//") {
+        (trim_ascii_white_start(&s[2..]), true)
+    } else {
+        (s, false)
+    }
+}
+
+fn strip_c_comment_continuation(line: &[u8]) -> &[u8] {
+    let s = trim_ascii_white_start(line);
+    if let Some(rest) = s.strip_prefix(b"*") {
+        trim_ascii_white_start(rest)
+    } else {
+        s
+    }
+}
+
 unsafe fn window() -> *mut c_void {
+    // SAFETY: Caller guarantees the current window pointer is initialized.
     unsafe { *super::host::current() }
 }
 unsafe fn line(lnum: i32) -> *mut u8 {
+    // SAFETY: Caller guarantees `curbuf` is valid and `lnum` is in range.
     unsafe {
         retired::ml_get_buf(
             *crate::startup::globals_retired::curbuf
@@ -33,112 +169,35 @@ unsafe fn line(lnum: i32) -> *mut u8 {
     }
 }
 unsafe fn free(p: *mut u8) {
+    // SAFETY: Caller passes a pointer allocated by `reovim_base::array_host::alloc` or null.
     unsafe {
         reovim_base::array_host::free(p.cast());
     }
 }
 unsafe fn cleanup(base: *mut u8) {
+    // SAFETY: Caller guarantees `base` is a mutable NUL-terminated buffer and `curbuf`/current window are valid.
     unsafe {
         let w = window();
-        let cms = white(
-            *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-                *crate::startup::globals_retired::curbuf
-                    .get()
-                    .cast_const()
-                    .cast::<*mut c_void>(),
-            )
-            .field(reovim_state::typed_refs::buf::COMMENTSTRING),
-        );
-        let mut start_len = garray::string_len(cms);
-        while start_len > 0 && iswhite(*cms.add(start_len - 1)) {
-            start_len -= 1;
-        }
-        let mut end = crate::ffi::libc_ext::strstr(cms, c"%s".as_ptr().cast());
-        let mut end_len = 0;
-        if !end.is_null() {
-            end_len = start_len.wrapping_sub(end.offset_from(cms) as usize);
-            start_len = end.offset_from(cms) as usize;
-            while start_len > 0 && iswhite(*cms.add(start_len - 1)) {
-                start_len -= 1;
-            }
-            let after = white(end.add(2));
-            end_len = end_len.wrapping_sub(after.offset_from(end) as usize);
-            end = after;
-        }
+        let cms_ptr = *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+            *crate::startup::globals_retired::curbuf
+                .get()
+                .cast_const()
+                .cast::<*mut c_void>(),
+        )
+        .field(reovim_state::typed_refs::buf::COMMENTSTRING);
+        let cms = core::slice::from_raw_parts(cms_ptr, garray::string_len(cms_ptr));
         parse_markers(w);
-        let (mut did_start, mut did_end) = (false, false);
-        let mut s = base;
-        while *s != 0 {
-            let mut len = if (*retired::foldstartmarkerlen.get() == 0
-                || *s
-                    == **reovim_state::typed_refs::WindowRef::from_raw_unchecked(window())
-                        .field(reovim_state::typed_refs::win::FOLDMARKER))
-                && crate::ffi::libc_ext::strncmp(
-                    s.cast(),
-                    (*reovim_state::typed_refs::WindowRef::from_raw_unchecked(window())
-                        .field(reovim_state::typed_refs::win::FOLDMARKER))
-                    .cast(),
-                    *retired::foldstartmarkerlen.get(),
-                ) == 0
-            {
-                *retired::foldstartmarkerlen.get()
-            } else if (*retired::foldendmarkerlen.get() == 0
-                || *s == **retired::foldendmarker.get())
-                && crate::ffi::libc_ext::strncmp(
-                    s.cast(),
-                    (*retired::foldendmarker.get()).cast(),
-                    *retired::foldendmarkerlen.get(),
-                ) == 0
-            {
-                *retired::foldendmarkerlen.get()
-            } else {
-                0
-            };
-            if len > 0 {
-                if (*s.add(len)).is_ascii_digit() {
-                    len += 1;
-                }
-                let mut p = s;
-                while p > base && iswhite(*p.sub(1)) {
-                    p = p.sub(1);
-                }
-                if p.offset_from(base) as usize >= start_len
-                    && crate::ffi::libc_ext::strncmp(p.sub(start_len).cast(), cms.cast(), start_len)
-                        == 0
-                {
-                    len += s.offset_from(p) as usize + start_len;
-                    s = p.sub(start_len);
-                }
-            } else if !end.is_null() {
-                if !did_start
-                    && start_len > 0
-                    && *s == *cms
-                    && crate::ffi::libc_ext::strncmp(s.cast(), cms.cast(), start_len) == 0
-                {
-                    len = start_len;
-                    did_start = true;
-                } else if !did_end
-                    && end_len > 0
-                    && *s == *end
-                    && crate::ffi::libc_ext::strncmp(s.cast(), end.cast(), end_len) == 0
-                {
-                    len = end_len;
-                    did_end = true;
-                }
-            }
-            if len != 0 {
-                while iswhite(*s.add(len)) {
-                    len += 1;
-                }
-                ptr::copy(s.add(len), s, garray::string_len(s.add(len)) + 1);
-            } else {
-                s = s.add(if *s < 0x80 && *s.add(1) < 0x80 {
-                    1
-                } else {
-                    retired::utfc_ptr2len(s) as usize
-                });
-            }
-        }
+        let start_ptr = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(window())
+            .field(reovim_state::typed_refs::win::FOLDMARKER);
+        let start_marker =
+            core::slice::from_raw_parts(start_ptr, *retired::foldstartmarkerlen.get());
+        let end_ptr = *retired::foldendmarker.get();
+        let end_marker = core::slice::from_raw_parts(end_ptr, *retired::foldendmarkerlen.get());
+        let text_len = garray::string_len(base);
+        let buf = core::slice::from_raw_parts_mut(base, text_len + 1);
+        cleanup_fold_text_buf(buf, cms, start_marker, end_marker, |slice| {
+            retired::utfc_ptr2len(slice.as_ptr()) as usize
+        });
     }
 }
 pub(super) unsafe fn get_text(
@@ -149,6 +208,7 @@ pub(super) unsafe fn get_text(
     buf: *mut u8,
     vt: *mut NativeVec<VirtChunk>,
 ) -> *mut u8 {
+    // SAFETY: Caller guarantees `w`, `buf`, `vt`, and global foldtext state are valid.
     unsafe {
         let mut result = ptr::null_mut();
         let state = retired::reovim_fold_text_state.get();
@@ -173,9 +233,7 @@ pub(super) unsafe fn get_text(
             .cast::<*const u8>()
             != 0
         {
-            let mut dashes = [b'-'; 22];
-            let level = info.level.min(21);
-            dashes[level as usize] = 0;
+            let (dashes, level) = fold_dashes(info.level);
             retired::reovim_fold_native_set_number(retired::VV_FOLDSTART, first as i64);
             retired::reovim_fold_native_set_number(retired::VV_FOLDEND, last as i64);
             crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(
@@ -323,6 +381,7 @@ pub(super) unsafe fn get_text(
     }
 }
 pub(super) unsafe fn builtin(result: *mut Value) {
+    // SAFETY: Caller guarantees `result` is writable and `curbuf` and fold v: variables are valid.
     unsafe {
         (*result).kind = 2;
         (*result).data.string = ptr::null_mut();
@@ -346,24 +405,24 @@ pub(super) unsafe fn builtin(result: *mut Value) {
                 }
                 n += 1;
             }
-            let mut s = white(line(n));
-            if *s == b'/' && (*s.add(1) == b'*' || *s.add(1) == b'/') {
-                s = white(s.add(2));
-                if *white(s) == 0 && n + 1 < last {
-                    s = white(line(n + 1));
-                    if *s == b'*' {
-                        s = white(s.add(1));
-                    }
-                }
+            let raw_line = line(n);
+            let line_slice = core::slice::from_raw_parts(raw_line, garray::string_len(raw_line));
+            let (mut text_slice, was_comment) = strip_c_comment_opener(line_slice);
+            if was_comment && text_slice.is_empty() && n + 1 < last {
+                let next_raw = line(n + 1);
+                let next_slice =
+                    core::slice::from_raw_parts(next_raw, garray::string_len(next_raw));
+                text_slice = strip_c_comment_continuation(next_slice);
             }
             let count = last - first + 1;
             let fmt = retired::reovim_fold_native_text_plural(true, count);
-            let text_length = garray::string_len(s);
+            let text_length = text_slice.len();
             let size = garray::string_len(fmt) + garray::string_len(dashes) + 20 + text_length;
             let r = reovim_base::array_host::alloc(size).cast::<u8>();
             snprintf(r, size, fmt, dashes, count);
             let prefix = garray::string_len(r);
-            ptr::copy_nonoverlapping(s, r.add(prefix), text_length + 1);
+            ptr::copy_nonoverlapping(text_slice.as_ptr(), r.add(prefix), text_length);
+            *r.add(prefix + text_length) = 0;
             cleanup(r.add(prefix));
             (*result).data.string = r;
         }
@@ -423,5 +482,75 @@ pub(super) unsafe fn builtin_result(args: *mut Value, result: *mut Value) {
             (*result).data.string = text;
         }
         (*state).entered = false;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_commentstring_splits_delimiters_and_trims_whitespace() {
+        assert_eq!(
+            parse_commentstring(b"  /* %s */  "),
+            CommentStringParts {
+                start: b"/*",
+                end: Some(b"*/"),
+            }
+        );
+        assert_eq!(
+            parse_commentstring(b" // %s "),
+            CommentStringParts {
+                start: b"//",
+                end: Some(b""),
+            }
+        );
+        assert_eq!(
+            parse_commentstring(b"  #  "),
+            CommentStringParts {
+                start: b"#",
+                end: None,
+            }
+        );
+    }
+
+    #[test]
+    fn cleanup_fold_text_strips_markers_digits_and_comment_delimiters() {
+        let mut buf = b"/* hello {{{1 world */ \0".to_vec();
+        let len = cleanup_fold_text_buf(&mut buf, b"/* %s */", b"{{{", b"}}}", |_| 1);
+        assert_eq!(&buf[..len], b"hello world ");
+    }
+
+    #[test]
+    fn cleanup_fold_text_removes_preceding_comment_start_before_marker() {
+        let mut buf = b"fn foo() // {{{2\0".to_vec();
+        let len = cleanup_fold_text_buf(&mut buf, b"// %s", b"{{{", b"}}}", |_| 1);
+        assert_eq!(&buf[..len], b"fn foo() ");
+    }
+
+    #[test]
+    fn fold_dashes_clamps_level_and_nul_terminates() {
+        let (buf, len) = fold_dashes(3);
+        assert_eq!(len, 3);
+        assert_eq!(&buf[..4], b"---\0");
+
+        let (buf_max, len_max) = fold_dashes(99);
+        assert_eq!(len_max, 21);
+        assert_eq!(buf_max[21], 0);
+    }
+
+    #[test]
+    fn strip_c_comment_helpers_handle_openers_and_continuations() {
+        assert_eq!(
+            strip_c_comment_opener(b"  /*  hello"),
+            (b"hello".as_slice(), true)
+        );
+        assert_eq!(strip_c_comment_opener(b"\t//  "), (b"".as_slice(), true));
+        assert_eq!(
+            strip_c_comment_opener(b"  plain"),
+            (b"plain".as_slice(), false)
+        );
+        assert_eq!(strip_c_comment_continuation(b"  *  body"), b"body");
+        assert_eq!(strip_c_comment_continuation(b"  body"), b"body");
     }
 }

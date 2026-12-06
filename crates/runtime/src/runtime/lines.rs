@@ -4,7 +4,6 @@ use crate::{
     allocation::xmemdupz,
     garray::{GArray, ga_append_via_ptr, ga_concat_len, ga_init, ga_set_growsize},
     options::{field, load},
-    text::reovim_text_skipwhite_len,
     upcalls_l4_eval::{
         Getter, reovim_upcall_l4e_cmd_getline_cookie as reovim_cmd_getline_cookie,
         reovim_upcall_l4e_cmd_getline_equal as reovim_cmd_getline_equal,
@@ -71,6 +70,44 @@ pub unsafe fn reovim_source_finished(getter: Option<Getter>, cookie: *mut c_void
             )
     }
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LineContinuation<'a> {
+    Comment,
+    Continued(&'a [u8]),
+    NotContinued,
+}
+
+fn classify_continued_line(line: &[u8]) -> LineContinuation<'_> {
+    let start = line
+        .iter()
+        .position(|&b| !matches!(b, b' ' | b'\t'))
+        .unwrap_or(line.len());
+    let trimmed = &line[start..];
+    if trimmed.starts_with(b"\"\\ ") {
+        LineContinuation::Comment
+    } else if let Some(rest) = trimmed.strip_prefix(b"\\") {
+        LineContinuation::Continued(rest)
+    } else {
+        LineContinuation::NotContinued
+    }
+}
+
+fn next_growsize(current_len: i32, initial: i32) -> Option<i32> {
+    (current_len > initial).then(|| current_len.min(8000))
+}
+
+fn split_source_lines(mut rest: &[u8]) -> impl Iterator<Item = &[u8]> {
+    core::iter::from_fn(move || {
+        if rest.is_empty() {
+            return None;
+        }
+        let end = rest.iter().position(|&c| c == b'\n').unwrap_or(rest.len());
+        let line = &rest[..end];
+        rest = &rest[(end + usize::from(end < rest.len()))..];
+        Some(line)
+    })
+}
+
 pub(super) unsafe fn reovim_concat_continued_line(
     arr: *mut GArray,
     initial: i32,
@@ -79,19 +116,22 @@ pub(super) unsafe fn reovim_concat_continued_line(
 ) -> bool {
     // SAFETY: `arr` is a valid byte `GArray` and `p` points to `len` valid bytes.
     unsafe {
-        let s = reovim_text_skipwhite_len(p, len);
-        let bytes = core::slice::from_raw_parts(s, len - s.offset_from(p) as usize);
-        if bytes.starts_with(b"\"\\ ") {
-            return true;
-        }
-        let Some(rest) = bytes.strip_prefix(b"\\") else {
-            return false;
+        let raw = if len == 0 {
+            &[]
+        } else {
+            core::slice::from_raw_parts(p, len)
         };
-        if (*arr).len > initial {
-            ga_set_growsize(arr, (*arr).len.min(8000));
+        match classify_continued_line(raw) {
+            LineContinuation::Comment => true,
+            LineContinuation::NotContinued => false,
+            LineContinuation::Continued(rest) => {
+                if let Some(growsize) = next_growsize((*arr).len, initial) {
+                    ga_set_growsize(arr, growsize);
+                }
+                ga_concat_len(arr, rest.as_ptr(), rest.len());
+                true
+            }
         }
-        ga_concat_len(arr, rest.as_ptr(), rest.len());
-        true
     }
 }
 pub(super) unsafe fn reovim_do_source_str_init(cookie: *mut c_void, text: *const u8) {
@@ -100,14 +140,12 @@ pub(super) unsafe fn reovim_do_source_str_init(cookie: *mut c_void, text: *const
         let h = super::retired::cookie();
         let arr = field::<GArray>(cookie, h.lines);
         ga_init(arr, size_of::<*mut u8>() as i32, 100);
-        let mut rest = CStr::from_ptr(text.cast()).to_bytes();
-        while !rest.is_empty() {
-            let end = rest.iter().position(|&c| c == b'\n').unwrap_or(rest.len());
-            let line = xmemdupz(rest.as_ptr().cast(), end);
+        let bytes = CStr::from_ptr(text.cast()).to_bytes();
+        for segment in split_source_lines(bytes) {
+            let line = xmemdupz(segment.as_ptr().cast(), segment.len());
             ga_append_via_ptr(arr, size_of::<*mut u8>())
                 .cast::<*mut u8>()
                 .write(line);
-            rest = &rest[(end + usize::from(end < rest.len()))..];
         }
         field::<i32>(cookie, h.buf_line).write(0);
         field::<bool>(cookie, h.from_buffer).write(true);
@@ -132,7 +170,61 @@ pub(super) unsafe fn start_buffer(cookie: *mut c_void, first: i32) {
 }
 
 pub(super) unsafe fn set_finished(cookie: *mut c_void, value: bool) {
+    // SAFETY: `cookie` points to a valid `SourceCookie`.
     unsafe {
         field::<bool>(cookie, super::retired::cookie().finished).write(value);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn classify_continued_line_distinguishes_comment_continuation_and_plain() {
+        assert_eq!(
+            classify_continued_line(b"  \t\"\\ comment"),
+            LineContinuation::Comment
+        );
+        assert_eq!(
+            classify_continued_line(b"\t \\ + 1"),
+            LineContinuation::Continued(b" + 1")
+        );
+        assert_eq!(
+            classify_continued_line(b"\\"),
+            LineContinuation::Continued(b"")
+        );
+        assert_eq!(
+            classify_continued_line(b"  \"\\no-space"),
+            LineContinuation::NotContinued
+        );
+        assert_eq!(
+            classify_continued_line(b"let x = 1"),
+            LineContinuation::NotContinued
+        );
+        assert_eq!(classify_continued_line(b""), LineContinuation::NotContinued);
+    }
+
+    #[test]
+    fn next_growsize_caps_at_8000_only_when_above_initial() {
+        assert_eq!(next_growsize(10, 10), None);
+        assert_eq!(next_growsize(5, 10), None);
+        assert_eq!(next_growsize(11, 10), Some(11));
+        assert_eq!(next_growsize(12000, 10), Some(8000));
+    }
+
+    #[test]
+    fn split_source_lines_matches_vim_source_str_splitting() {
+        fn collect(s: &[u8]) -> Vec<&[u8]> {
+            split_source_lines(s).collect()
+        }
+        assert_eq!(collect(b""), Vec::<&[u8]>::new());
+        assert_eq!(collect(b"echo 1"), vec![b"echo 1".as_slice()]);
+        assert_eq!(collect(b"echo 1\n"), vec![b"echo 1".as_slice()]);
+        assert_eq!(
+            collect(b"a\nb\nc"),
+            vec![b"a".as_slice(), b"b".as_slice(), b"c".as_slice()]
+        );
+        assert_eq!(collect(b"\n\n"), vec![b"".as_slice(), b"".as_slice()]);
     }
 }

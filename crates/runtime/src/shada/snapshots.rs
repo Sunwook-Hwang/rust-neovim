@@ -157,19 +157,6 @@ pub(super) unsafe extern "C" fn reovim_shada_marklist_insert(
         idx
     }
 }
-pub(super) unsafe extern "C" fn reovim_shada_compare_file_marks(
-    a: *const Native,
-    b: *const Native,
-) -> i32 {
-    unsafe {
-        let offset = retired::snapshots().timestamp;
-        match read::<u64>(*b, offset).cmp(&read::<u64>(*a, offset)) {
-            core::cmp::Ordering::Less => -1,
-            core::cmp::Ordering::Equal => 0,
-            core::cmp::Ordering::Greater => 1,
-        }
-    }
-}
 pub(super) unsafe extern "C" fn reovim_shada_ignore_buf(buf: Native, set: *mut Set) -> bool {
     unsafe {
         let h = retired::snapshots();

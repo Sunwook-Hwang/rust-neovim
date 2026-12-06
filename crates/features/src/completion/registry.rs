@@ -18,35 +18,60 @@ pub struct Command {
     // Uses the tail padding of ucmd_T. Zero means no native callback.
     pub native_reference: i32,
 }
-use crate::ffi::libc_ext::strcmp;
-use crate::ffi::libc_ext::strncmp;
-unsafe fn ordered_comparison(name: *const u8, length: usize, candidate: *const u8) -> i32 {
-    unsafe {
-        let comparison = strncmp(name.cast(), candidate.cast(), length);
-        if comparison != 0 {
-            comparison
-        } else {
-            length.cmp(&bytes(candidate).len()) as i32
-        }
+fn compare_bounded_c_name(name: &[u8], candidate: &[u8]) -> core::cmp::Ordering {
+    let nul_pos = name.iter().position(|&b| b == 0).unwrap_or(name.len());
+    let name_c = &name[..nul_pos];
+    match name_c.cmp(candidate) {
+        core::cmp::Ordering::Equal => name.len().cmp(&candidate.len()),
+        ord => ord,
     }
 }
-unsafe fn insertion_index(name: *const u8, length: usize, array: *mut GArray) -> i32 {
-    unsafe {
-        // Caller has already established that the first entry is smaller.
-        let mut left = 1;
-        let mut right = (*array).len;
-        while left < right {
-            let middle = left + (right - left) / 2;
-            let candidate = (*entry(array, middle)).name;
-            let comparison = strncmp(name.cast(), candidate.cast(), length);
-            let greater = comparison > 0 || (comparison == 0 && length > bytes(candidate).len());
-            if greater {
-                left = middle + 1;
-            } else {
-                right = middle;
-            }
+
+fn find_insertion_index<'a, F>(len: usize, name: &[u8], mut candidate_at: F) -> usize
+where
+    F: FnMut(usize) -> &'a [u8],
+{
+    // Caller has already established that the first entry is smaller.
+    let mut left = 1;
+    let mut right = len;
+    while left < right {
+        let middle = left + (right - left) / 2;
+        if compare_bounded_c_name(name, candidate_at(middle)).is_gt() {
+            left = middle + 1;
+        } else {
+            right = middle;
         }
-        left
+    }
+    left
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct DelCommandArg<'a> {
+    buffer_only: bool,
+    name: &'a [u8],
+    name_offset: usize,
+}
+
+fn parse_delcommand_arg(arg: &[u8]) -> DelCommandArg<'_> {
+    if let Some(rest) = arg.strip_prefix(b"-buffer")
+        && matches!(rest.first(), Some(b' ' | b'\t'))
+    {
+        let spaces = rest
+            .iter()
+            .take_while(|&&b| matches!(b, b' ' | b'\t'))
+            .count();
+        let offset = 7 + spaces;
+        DelCommandArg {
+            buffer_only: true,
+            name: &arg[offset..],
+            name_offset: offset,
+        }
+    } else {
+        DelCommandArg {
+            buffer_only: false,
+            name: arg,
+            name_offset: 0,
+        }
     }
 }
 unsafe fn entry(array: *mut GArray, index: i32) -> *mut Command {
@@ -127,6 +152,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_comclear() {
 /// # Safety
 /// Index is in the Native completion range; command arrays and borrowed names remain valid.
 pub unsafe extern "C" fn reovim_get_user_commands(mut index: i32) -> *mut u8 {
+    // SAFETY: Caller guarantees command arrays and NUL-terminated command names are valid.
     unsafe {
         let local = local_commands();
         if index < (*local).len {
@@ -141,8 +167,9 @@ pub unsafe extern "C" fn reovim_get_user_commands(mut index: i32) -> *mut u8 {
                     (*local).data.cast::<Command>(),
                     (*local).len as usize,
                 );
+                let target = bytes(name);
                 if commands
-                    .binary_search_by(|command| strcmp(command.name, name).cmp(&0))
+                    .binary_search_by(|command| bytes(command.name).cmp(target))
                     .is_ok()
                 {
                     return c"".as_ptr().cast_mut().cast();
@@ -190,38 +217,35 @@ pub unsafe extern "C" fn reovim_get_user_cmd_addr_type(index: i32) -> *mut u8 {
 /// # Safety
 /// Argument is readable Native NUL storage; arrays/ownership/services follow Native command contracts.
 pub unsafe extern "C-unwind" fn reovim_ex_delcommand(argument: *const u8) {
+    // SAFETY: Caller guarantees `argument` is NUL-terminated and command arrays are valid.
     unsafe {
-        let mut arg = argument;
-        let mut buffer_only = false;
-        if has_prefix(arg, b"-buffer") && matches!(*arg.add(7), b' ' | b'\t') {
-            buffer_only = true;
-            arg = arg.add(7);
-            while matches!(*arg, b' ' | b'\t') {
-                arg = arg.add(1);
-            }
-        }
+        let parsed = parse_delcommand_arg(bytes(argument));
+        let arg = argument.add(parsed.name_offset);
         let global = retired::ucmds.get();
         let mut array = current();
         let mut command = ptr::null_mut();
-        let mut result = -1;
+        let mut ordering = core::cmp::Ordering::Less;
         let mut index;
         loop {
             index = 0;
             while index < (*array).len {
                 command = entry(array, index);
-                result = strcmp(arg.cast(), (*command).name.cast());
-                if result <= 0 {
+                ordering = parsed.name.cmp(bytes((*command).name));
+                if !ordering.is_gt() {
                     break;
                 }
                 index += 1;
             }
-            if array == global || result == 0 || buffer_only {
+            if array == global || ordering.is_eq() || parsed.buffer_only {
                 break;
             }
             array = global;
         }
-        if result != 0 {
-            retired::reovim_usercmd_native_registry_error(if buffer_only { 2 } else { 1 }, arg);
+        if !ordering.is_eq() {
+            retired::reovim_usercmd_native_registry_error(
+                if parsed.buffer_only { 2 } else { 1 },
+                arg,
+            );
             return;
         }
         reovim_free_ucmd(command);
@@ -251,7 +275,10 @@ pub unsafe extern "C-unwind" fn reovim_uc_add_command(
     mut native_reference: i32,
     force: bool,
 ) -> i32 {
+    // SAFETY: Caller guarantees `name` has `name_length` readable bytes, `replacement` is
+    // NUL-terminated, and command arrays and script contexts are valid.
     unsafe {
+        let name_slice = core::slice::from_raw_parts(name, name_length);
         let context = globals_retired::current_sctx.get().cast::<ScriptContext>();
         let mut converted = ptr::null_mut();
         retired::replace_termcodes(
@@ -279,22 +306,24 @@ pub unsafe extern "C-unwind" fn reovim_uc_add_command(
             retired::ucmds.get()
         };
         let mut command = ptr::null_mut();
-        let mut comparison = 1;
+        let mut comparison = core::cmp::Ordering::Greater;
         let mut index = 0;
         if (*array).len > 0 {
             command = entry(array, 0);
-            comparison = ordered_comparison(name, name_length, (*command).name);
-            if comparison > 0 {
-                index = insertion_index(name, name_length, array);
+            comparison = compare_bounded_c_name(name_slice, bytes((*command).name));
+            if comparison.is_gt() {
+                index = find_insertion_index((*array).len as usize, name_slice, |i| {
+                    bytes((*entry(array, i as i32)).name)
+                }) as i32;
                 if index < (*array).len {
                     command = entry(array, index);
-                    comparison = ordered_comparison(name, name_length, (*command).name);
+                    comparison = compare_bounded_c_name(name_slice, bytes((*command).name));
                 } else {
-                    comparison = 1;
+                    comparison = core::cmp::Ordering::Greater;
                 }
             }
         }
-        if comparison == 0 {
+        if comparison.is_eq() {
             if !force
                 && ((*command).context.id != (*context).id
                     || (*command).context.sequence == (*context).sequence)
@@ -320,7 +349,7 @@ pub unsafe extern "C-unwind" fn reovim_uc_add_command(
             release_reference(ptr::addr_of_mut!((*command).completion_reference));
             release_reference(ptr::addr_of_mut!((*command).preview_reference));
         }
-        if comparison != 0 {
+        if !comparison.is_eq() {
             crate::garray::grow(array, 1);
             let stored = crate::allocation::reovim_xstrnsave(name, name_length);
             command = entry(array, index);
@@ -342,5 +371,69 @@ pub unsafe extern "C-unwind" fn reovim_uc_add_command(
         (*command).lua_reference = lua_reference;
         (*command).native_reference = native_reference;
         1
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::cmp::Ordering;
+
+    #[test]
+    fn compare_bounded_c_name_handles_prefixes_exact_and_embedded_nul() {
+        assert_eq!(compare_bounded_c_name(b"Foo", b"Foo"), Ordering::Equal);
+        assert_eq!(compare_bounded_c_name(b"Foo", b"FooBar"), Ordering::Less);
+        assert_eq!(compare_bounded_c_name(b"FooBar", b"Foo"), Ordering::Greater);
+        assert_eq!(compare_bounded_c_name(b"Alpha", b"Beta"), Ordering::Less);
+        assert_eq!(compare_bounded_c_name(b"Foo\0x", b"Foo"), Ordering::Greater);
+        assert_eq!(compare_bounded_c_name(b"Foo\0x", b"FooB"), Ordering::Less);
+    }
+
+    #[test]
+    fn find_insertion_index_locates_sorted_slot_and_duplicates() {
+        let names: &[&[u8]] = &[b"Alpha", b"Beta", b"Delta", b"Gamma"];
+        assert_eq!(find_insertion_index(names.len(), b"Beta", |i| names[i]), 1);
+        assert_eq!(
+            find_insertion_index(names.len(), b"Charlie", |i| names[i]),
+            2
+        );
+        assert_eq!(find_insertion_index(names.len(), b"Zeta", |i| names[i]), 4);
+        assert_eq!(find_insertion_index(names.len(), b"Bet", |i| names[i]), 1);
+    }
+
+    #[test]
+    fn parse_delcommand_arg_handles_buffer_flag_and_plain_names() {
+        assert_eq!(
+            parse_delcommand_arg(b"-buffer   MyCmd"),
+            DelCommandArg {
+                buffer_only: true,
+                name: b"MyCmd",
+                name_offset: 10,
+            }
+        );
+        assert_eq!(
+            parse_delcommand_arg(b"-buffer\tFoo"),
+            DelCommandArg {
+                buffer_only: true,
+                name: b"Foo",
+                name_offset: 8,
+            }
+        );
+        assert_eq!(
+            parse_delcommand_arg(b"-bufferExtra"),
+            DelCommandArg {
+                buffer_only: false,
+                name: b"-bufferExtra",
+                name_offset: 0,
+            }
+        );
+        assert_eq!(
+            parse_delcommand_arg(b"PlainCmd"),
+            DelCommandArg {
+                buffer_only: false,
+                name: b"PlainCmd",
+                name_offset: 0,
+            }
+        );
     }
 }

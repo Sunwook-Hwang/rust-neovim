@@ -1,12 +1,10 @@
 //! File, buffer and expression intake preserves autocommand and list lifetimes.
 use super::{List, Stack, command, control, jump, properties, render, retired, window_state};
-use crate::ffi::libc_ext::atoi;
 use crate::ffi::libc_ext::snprintf;
 use crate::{
     autocmd::dispatch,
     options::{self, OptionData, OptionString, OptionValue},
     storage::memline::Lines,
-    text,
     value::abi_types::Exarg,
     value::{self, Value, window},
 };
@@ -16,14 +14,66 @@ const IDS: [i32; 18] = [
 ];
 pub(super) const EVENTS: [i32; 2] = [90, 89];
 const ERRORFILE_OPTION: i32 = 86;
-unsafe fn intake_error(code: i32) {
-    let msg = match code {
-        0 => c"E474: Invalid argument",
-        1 => c"E681: Buffer is not loaded",
-        2 => c"E16: Invalid range",
-        3 => c"E777: String or List expected",
-        _ => return,
+
+fn intake_error_message(code: i32) -> Option<&'static core::ffi::CStr> {
+    match code {
+        0 => Some(c"E474: Invalid argument"),
+        1 => Some(c"E681: Buffer is not loaded"),
+        2 => Some(c"E16: Invalid range"),
+        3 => Some(c"E777: String or List expected"),
+        _ => None,
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum BufferArgTarget {
+    Current,
+    Number(i32),
+    Invalid,
+}
+
+fn parse_buffer_arg(arg: &[u8]) -> BufferArgTarget {
+    if arg.is_empty() {
+        return BufferArgTarget::Current;
+    }
+    let digits_end = arg.iter().take_while(|b| b.is_ascii_digit()).count();
+    if !arg[digits_end..].iter().all(|&b| matches!(b, b' ' | b'\t')) {
+        return BufferArgTarget::Invalid;
+    }
+    let mut n: i32 = 0;
+    for &b in &arg[..digits_end] {
+        n = n.wrapping_mul(10).wrapping_add(i32::from(b - b'0'));
+    }
+    BufferArgTarget::Number(n)
+}
+
+fn validate_line_range(
+    addr_count: i32,
+    line1: i32,
+    line2: i32,
+    total_lines: i32,
+) -> Option<(i32, i32)> {
+    let (l1, l2) = if addr_count == 0 {
+        (1, total_lines)
+    } else {
+        (line1, line2)
     };
+    if l1 < 1 || l1 > total_lines || l2 < 1 || l2 > total_lines {
+        None
+    } else {
+        Some((l1, l2))
+    }
+}
+
+fn is_valid_expr_value(kind: i32, has_string: bool) -> bool {
+    (kind == 2 && has_string) || kind == 4
+}
+
+unsafe fn intake_error(code: i32) {
+    let Some(msg) = intake_error_message(code) else {
+        return;
+    };
+    // SAFETY: `msg` is a static NUL-terminated error message.
     unsafe {
         crate::message::emsg(msg.as_ptr().cast());
     }
@@ -176,13 +226,14 @@ unsafe fn buffer_args(
     first: *mut i32,
     last: *mut i32,
 ) -> i32 {
+    // SAFETY: Caller guarantees `e`, `out`, `first`, `last`, and `(*e).arg` are valid.
     unsafe {
-        let mut b = ptr::null_mut();
-        if *(*e).arg == 0 {
-            b = *crate::value::window::host::current_buf();
-        } else if *text::reovim_text_skipwhite(text::reovim_text_skipdigits((*e).arg)) == 0 {
-            b = window::reovim_buflist_findnr(atoi((*e).arg));
-        }
+        let arg_bytes = core::ffi::CStr::from_ptr((*e).arg.cast()).to_bytes();
+        let b = match parse_buffer_arg(arg_bytes) {
+            BufferArgTarget::Current => *crate::value::window::host::current_buf(),
+            BufferArgTarget::Number(nr) => window::reovim_buflist_findnr(nr),
+            BufferArgTarget::Invalid => ptr::null_mut(),
+        };
         if b.is_null() {
             intake_error(0);
             return 0;
@@ -192,17 +243,20 @@ unsafe fn buffer_args(
             intake_error(1);
             return 0;
         }
-        if (*e).addr_count == 0 {
-            (*e).line1 = 1;
-            (*e).line2 = lines.count;
-        }
-        if (*e).line1 < 1 || (*e).line1 > lines.count || (*e).line2 < 1 || (*e).line2 > lines.count
-        {
+        let Some((l1, l2)) =
+            validate_line_range((*e).addr_count, (*e).line1, (*e).line2, lines.count)
+        else {
+            if (*e).addr_count == 0 {
+                (*e).line1 = 1;
+                (*e).line2 = lines.count;
+            }
             intake_error(2);
             return 0;
-        }
-        *first = (*e).line1;
-        *last = (*e).line2;
+        };
+        (*e).line1 = l1;
+        (*e).line2 = l2;
+        *first = l1;
+        *last = l2;
         *out = b;
         1
     }
@@ -272,10 +326,11 @@ unsafe fn expr_pre(cmd: i32) -> i32 {
     unsafe { i32::from(pre(cmd, 2, true)) }
 }
 unsafe fn expr_core(e: *const Exarg, tv: *mut Value) -> i32 {
+    // SAFETY: Caller guarantees `e` and `tv` are valid pointers.
     unsafe {
         let mut win = ptr::null_mut();
         let s = command::reovim_qf_command_allocate(e, &mut win);
-        if !(((*tv).kind == 2 && !(*tv).data.string.is_null()) || (*tv).kind == 4) {
+        if !is_valid_expr_value((*tv).kind, !(*tv).data.string.is_null()) {
             intake_error(3);
             return 0;
         }
@@ -338,3 +393,47 @@ export!(reovim_qf_intake_buffer,buffer,(e:*mut Exarg)->());
 export!(reovim_qf_intake_expr_pre,expr_pre,(cmd:i32)->i32);
 export!(reovim_qf_intake_expr_core,expr_core,(e:*const Exarg,tv:*mut Value)->i32);
 export!(reovim_qf_intake_expr,expr,(e:*mut Exarg)->());
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_buffer_arg_handles_empty_numeric_trailing_space_and_invalid() {
+        assert_eq!(parse_buffer_arg(b""), BufferArgTarget::Current);
+        assert_eq!(parse_buffer_arg(b"42"), BufferArgTarget::Number(42));
+        assert_eq!(parse_buffer_arg(b"7  \t"), BufferArgTarget::Number(7));
+        assert_eq!(parse_buffer_arg(b"   "), BufferArgTarget::Number(0));
+        assert_eq!(parse_buffer_arg(b"12abc"), BufferArgTarget::Invalid);
+        assert_eq!(parse_buffer_arg(b"-5"), BufferArgTarget::Invalid);
+    }
+
+    #[test]
+    fn validate_line_range_defaults_when_no_addr_and_rejects_out_of_bounds() {
+        assert_eq!(validate_line_range(0, 0, 0, 10), Some((1, 10)));
+        assert_eq!(validate_line_range(0, 0, 0, 0), None);
+        assert_eq!(validate_line_range(2, 2, 8, 10), Some((2, 8)));
+        assert_eq!(validate_line_range(2, 0, 8, 10), None);
+        assert_eq!(validate_line_range(2, 2, 11, 10), None);
+    }
+
+    #[test]
+    fn is_valid_expr_value_accepts_non_null_string_or_list() {
+        assert!(is_valid_expr_value(2, true));
+        assert!(!is_valid_expr_value(2, false));
+        assert!(is_valid_expr_value(4, false));
+        assert!(!is_valid_expr_value(1, true));
+    }
+
+    #[test]
+    fn intake_error_message_maps_known_codes() {
+        assert_eq!(intake_error_message(0), Some(c"E474: Invalid argument"));
+        assert_eq!(intake_error_message(1), Some(c"E681: Buffer is not loaded"));
+        assert_eq!(intake_error_message(2), Some(c"E16: Invalid range"));
+        assert_eq!(
+            intake_error_message(3),
+            Some(c"E777: String or List expected")
+        );
+        assert_eq!(intake_error_message(99), None);
+    }
+}

@@ -4,21 +4,39 @@ use super::modifiers::CommandModifiers;
 use super::registry::Command;
 use super::user_context::usercmd_retired as retired;
 use super::*;
-use crate::ffi::libc_ext::strchr;
 use crate::startup::globals_retired;
-unsafe fn find(mut p: *mut u8, target: u8) -> *mut u8 {
-    unsafe {
-        for _ in 0..8 {
-            let byte = *p;
-            if byte == target {
-                return p;
-            }
-            if byte == 0 {
-                return ptr::null_mut();
-            }
-            p = p.add(1);
-        }
-        strchr(p, target as i32)
+
+#[derive(Debug, PartialEq, Eq)]
+enum ReplacementStep {
+    Special { prefix_len: usize },
+    Code { prefix_len: usize, code_len: usize },
+    Tail,
+}
+
+fn next_replacement_step(input: &[u8], decode_special: bool) -> ReplacementStep {
+    let start = input.iter().position(|&b| b == b'<');
+    let end = start.and_then(|s| {
+        input[s + 1..]
+            .iter()
+            .position(|&b| b == b'>')
+            .map(|rel| s + 1 + rel)
+    });
+    if decode_special
+        && let Some(special) = input.iter().position(|&b| b == retired::K_SPECIAL)
+        && (start.is_none_or(|s| special < s) || end.is_none())
+        && input.get(special + 1) == Some(&retired::KS_SPECIAL)
+        && input.get(special + 2) == Some(&retired::KE_FILLER)
+    {
+        return ReplacementStep::Special {
+            prefix_len: special,
+        };
+    }
+    match (start, end) {
+        (Some(s), Some(e)) => ReplacementStep::Code {
+            prefix_len: s,
+            code_len: (e + 1) - s,
+        },
+        _ => ReplacementStep::Tail,
     }
 }
 
@@ -50,6 +68,7 @@ unsafe fn state(eap: *mut c_void, cmd: *mut Command) -> ExpansionState {
 /// # Safety
 /// Native parser/command storage and services follow do_ucmd's original lifetime contract.
 pub unsafe extern "C-unwind" fn reovim_do_ucmd(eap: *mut c_void, preview: bool) -> i32 {
+    // SAFETY: Caller guarantees `eap`, command arrays, and replacement strings are valid.
     unsafe {
         let array = if load::<i32>(eap, retired::EA_CMDIDX) == retired::CMD_USER {
             retired::ucmds.get()
@@ -79,81 +98,64 @@ pub unsafe extern "C-unwind" fn reovim_do_ucmd(eap: *mut c_void, preview: bool) 
         let mut split_length = 0;
         let mut split_buffer = ptr::null_mut();
         let mut buffer: *mut u8 = ptr::null_mut();
+        let replacement = bytes((*cmd).replacement);
         loop {
-            let mut p = (*cmd).replacement;
+            let mut offset = 0;
             let mut q = buffer;
             let mut total = 0;
             loop {
-                let start = find(p, b'<');
-                let mut end = if start.is_null() {
-                    ptr::null_mut()
-                } else {
-                    find(start.add(1), b'>')
-                };
-                if !buffer.is_null() {
-                    let mut special = p;
-                    while *special != 0 && *special != retired::K_SPECIAL {
-                        special = special.add(1);
-                        if special.offset_from(p) == 16 {
-                            special = strchr(special, retired::K_SPECIAL as i32);
-                            break;
-                        }
-                    }
-                    if !special.is_null()
-                        && *special == retired::K_SPECIAL
-                        && (start.is_null() || special < start || end.is_null())
-                        && *special.add(1) == retired::KS_SPECIAL
-                        && *special.add(2) == retired::KE_FILLER
-                    {
-                        let length = special.offset_from(p) as usize;
-                        if length != 0 {
-                            ptr::copy(p, q, length);
-                            q = q.add(length);
+                let p = (*cmd).replacement.add(offset);
+                match next_replacement_step(&replacement[offset..], !buffer.is_null()) {
+                    ReplacementStep::Special { prefix_len } => {
+                        if prefix_len != 0 {
+                            ptr::copy(p, q, prefix_len);
+                            q = q.add(prefix_len);
                         }
                         *q = retired::K_SPECIAL;
                         q = q.add(1);
-                        p = special.add(3);
-                        continue;
+                        offset += prefix_len + 3;
                     }
-                }
-                if start.is_null() || end.is_null() {
-                    break;
-                }
-                end = end.add(1);
-                let prefix = start.offset_from(p) as usize;
-                if buffer.is_null() {
-                    total += prefix;
-                } else {
-                    ptr::copy(p, q, prefix);
-                    q = q.add(prefix);
-                }
-                // Snapshot each token at the original call site, without caching across services.
-                let snapshot = state(eap, cmd);
-                let mut length = reovim_uc_check_code(
-                    start,
-                    end.offset_from(start) as usize,
-                    q,
-                    &snapshot,
-                    &mut split_buffer,
-                    &mut split_length,
-                );
-                if length == usize::MAX {
-                    p = start.add(1);
-                    length = 1;
-                } else {
-                    p = end;
-                }
-                if buffer.is_null() {
-                    total += length;
-                } else {
-                    q = q.add(length);
+                    ReplacementStep::Code {
+                        prefix_len,
+                        code_len,
+                    } => {
+                        if buffer.is_null() {
+                            total += prefix_len;
+                        } else {
+                            ptr::copy(p, q, prefix_len);
+                            q = q.add(prefix_len);
+                        }
+                        // Snapshot each token at the original call site, without caching across services.
+                        let snapshot = state(eap, cmd);
+                        let mut length = reovim_uc_check_code(
+                            p.add(prefix_len),
+                            code_len,
+                            q,
+                            &snapshot,
+                            &mut split_buffer,
+                            &mut split_length,
+                        );
+                        if length == usize::MAX {
+                            offset += prefix_len + 1;
+                            length = 1;
+                        } else {
+                            offset += prefix_len + code_len;
+                        }
+                        if buffer.is_null() {
+                            total += length;
+                        } else {
+                            q = q.add(length);
+                        }
+                    }
+                    ReplacementStep::Tail => break,
                 }
             }
+            let remaining = replacement.len() - offset;
             if !buffer.is_null() {
-                ptr::copy(p, q, bytes(p).len() + 1);
+                ptr::copy((*cmd).replacement.add(offset), q, remaining + 1);
                 break;
             }
-            total += bytes(p).len();
+            total += remaining;
             buffer = reovim_base::allocation::ops::malloc(total + 1).cast::<u8>();
         }
         let restore = (*cmd).flags & retired::ATTRIBUTE_MASKS[2] == 0;
@@ -172,5 +174,54 @@ pub unsafe extern "C-unwind" fn reovim_do_ucmd(eap: *mut c_void, preview: bool) 
         reovim_base::allocation::ops::free(buffer.cast());
         reovim_base::allocation::ops::free(split_buffer.cast());
         0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn next_replacement_step_finds_angle_codes_and_tails() {
+        assert_eq!(
+            next_replacement_step(b"echo <args>!", false),
+            ReplacementStep::Code {
+                prefix_len: 5,
+                code_len: 6,
+            }
+        );
+        assert_eq!(
+            next_replacement_step(b"plain text", false),
+            ReplacementStep::Tail
+        );
+        assert_eq!(
+            next_replacement_step(b"unclosed <args", false),
+            ReplacementStep::Tail
+        );
+    }
+
+    #[test]
+    fn next_replacement_step_decodes_k_special_only_in_write_pass_and_before_code() {
+        let mut buf = b"ab".to_vec();
+        buf.extend_from_slice(&[retired::K_SPECIAL, retired::KS_SPECIAL, retired::KE_FILLER]);
+        buf.extend_from_slice(b"<args>");
+
+        assert_eq!(
+            next_replacement_step(&buf, false),
+            ReplacementStep::Code {
+                prefix_len: 5,
+                code_len: 6,
+            }
+        );
+        assert_eq!(
+            next_replacement_step(&buf, true),
+            ReplacementStep::Special { prefix_len: 2 }
+        );
+    }
+
+    #[test]
+    fn next_replacement_step_ignores_incomplete_k_special_sequence() {
+        let buf = [b'x', retired::K_SPECIAL, retired::KS_SPECIAL];
+        assert_eq!(next_replacement_step(&buf, true), ReplacementStep::Tail);
     }
 }

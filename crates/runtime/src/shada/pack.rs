@@ -26,9 +26,71 @@ unsafe fn encode_vim_to_msgpack(
 ) -> i32 {
     unsafe { reovim_upcall_l4e_p_encode_vim_to_msgpack(packer.cast(), value, description) }
 }
+fn buffer_needs_flush(remaining: isize) -> bool {
+    remaining < 36
+}
+
+fn encode_msgpack_bool(v: bool) -> u8 {
+    0xc2 + u8::from(v)
+}
+
+fn search_flag_entries(s: &Search) -> [(&'static [u8], bool, bool); 8] {
+    [
+        (b"sm", s.magic, true),
+        (b"su", s.last, true),
+        (b"sc", s.smartcase, false),
+        (b"sl", s.has_offset, false),
+        (b"se", s.at_end, false),
+        (b"ss", s.substitute, false),
+        (b"sh", s.highlight, false),
+        (b"sb", s.backward, false),
+    ]
+}
+
+fn search_map_len(s: &Search, extra: u32) -> u32 {
+    let flags = search_flag_entries(s);
+    1 + extra
+        + u32::from(s.offset != 0)
+        + flags
+            .iter()
+            .filter(|(_, value, default)| value != default)
+            .count() as u32
+}
+
+fn register_map_len(r: &Register, extra: u32) -> u32 {
+    2 + extra + u32::from(r.kind != 0) + u32::from(r.width != 0) + u32::from(r.unnamed)
+}
+
+fn mark_default_name(kind: i32) -> u8 {
+    if kind == 7 || kind == 10 { b'"' } else { 0 }
+}
+
+fn mark_map_len(kind: i32, m: &Mark, extra: u32) -> u32 {
+    let [line, col, _] = m.position;
+    let default_name = mark_default_name(kind);
+    1 + extra + u32::from(line != 1) + u32::from(col != 0) + u32::from(m.name != default_name)
+}
+
+fn buffer_map_len(pos: [i32; 3], extra: u32) -> u32 {
+    let [line, col, _] = pos;
+    1 + u32::from(line != 1) + u32::from(col != 0) + extra
+}
+
+fn format_var_description(name_with_nul: &[u8]) -> Vec<u8> {
+    let mut description = Vec::with_capacity(b"variable g:".len() + name_with_nul.len());
+    description.extend_from_slice(b"variable g:");
+    description.extend_from_slice(name_with_nul);
+    description
+}
+
+fn pack_within_limit(size: usize, limit: usize) -> bool {
+    limit == 0 || size <= limit.wrapping_mul(1024)
+}
+
 unsafe extern "C" fn reovim_shada_check_buffer(b: *mut Packer) {
+    // SAFETY: `b` points to an initialized `Packer` whose `cursor` lies within `[start, end]`.
     unsafe {
-        if (*b).end.offset_from((*b).cursor) < 36 {
+        if buffer_needs_flush((*b).end.offset_from((*b).cursor)) {
             ((*b).flush)(b);
         }
     }
@@ -52,8 +114,9 @@ unsafe extern "C" fn reovim_shada_flush_file_buffer(b: *mut Packer) {
     }
 }
 pub(super) unsafe extern "C" fn reovim_shada_packer_buffer_for_file(fd: *mut File) -> Packer {
+    // SAFETY: `fd` points to a valid `File` with a 4096-byte buffer and `write_pos` within it.
     unsafe {
-        if (*fd).buffer.add(4096).offset_from((*fd).write_pos) < 36 {
+        if buffer_needs_flush((*fd).buffer.add(4096).offset_from((*fd).write_pos)) {
             file_flush(fd);
         }
         Packer {
@@ -96,8 +159,9 @@ unsafe fn uint64(out: &mut Packer, n: u64) {
     }
 }
 unsafe fn bool_value(out: &mut Packer, v: bool) {
+    // SAFETY: Caller ensured at least 1 byte of space remains in `out`.
     unsafe {
-        *out.cursor = 0xc2 + u8::from(v);
+        *out.cursor = encode_msgpack_bool(v);
         out.cursor = out.cursor.add(1);
     }
 }
@@ -118,6 +182,7 @@ unsafe fn take(b: &mut Packer) -> ApiString {
     unsafe { packer::reovim_rpc_packer_take_string(b) }
 }
 unsafe fn pack_payload(b: &mut Packer, e: &mut Entry) -> bool {
+    // SAFETY: `b` is an initialized `Packer` and `e` holds a valid payload matching `e.kind`.
     unsafe {
         let extra = reovim_shada_additional_data_len(e.extra);
         match e.kind {
@@ -140,25 +205,8 @@ unsafe fn pack_payload(b: &mut Packer, e: &mut Entry) -> bool {
             }
             2 => {
                 let s = e.data.search;
-                let flags: [(&[u8], bool, bool); 8] = [
-                    (b"sm", s.magic, true),
-                    (b"su", s.last, true),
-                    (b"sc", s.smartcase, false),
-                    (b"sl", s.has_offset, false),
-                    (b"se", s.at_end, false),
-                    (b"ss", s.substitute, false),
-                    (b"sh", s.highlight, false),
-                    (b"sb", s.backward, false),
-                ];
-                map(
-                    b,
-                    1 + extra
-                        + u32::from(s.offset != 0)
-                        + flags
-                            .iter()
-                            .filter(|(_, value, default)| value != default)
-                            .count() as u32,
-                );
+                let flags = search_flag_entries(&s);
+                map(b, search_map_len(&s, extra));
                 key(b, b"sp");
                 bin(b, s.pattern);
                 for (name, value, default) in flags {
@@ -191,13 +239,7 @@ unsafe fn pack_payload(b: &mut Packer, e: &mut Entry) -> bool {
             }
             5 => {
                 let r = e.data.reg;
-                map(
-                    b,
-                    2 + extra
-                        + u32::from(r.kind != 0)
-                        + u32::from(r.width != 0)
-                        + u32::from(r.unnamed),
-                );
+                map(b, register_map_len(&r, extra));
                 key(b, b"rc");
                 array(b, r.count as u32);
                 for i in 0..r.count {
@@ -224,8 +266,8 @@ unsafe fn pack_payload(b: &mut Packer, e: &mut Entry) -> bool {
                 let blob = var.value.kind == 10;
                 array(b, 2 + u32::from(blob) + extra);
                 bin(b, cstring(var.name));
-                let mut description = b"variable g:".to_vec();
-                description.extend_from_slice(CStr::from_ptr(var.name.cast()).to_bytes_with_nul());
+                let description =
+                    format_var_description(CStr::from_ptr(var.name.cast()).to_bytes_with_nul());
                 if encode_vim_to_msgpack(b, &raw mut var.value, description.as_ptr()) == 0 {
                     semsg_fmt(
                         (retired::io().message)(Message::FailedVariable as i32).cast(),
@@ -242,14 +284,8 @@ unsafe fn pack_payload(b: &mut Packer, e: &mut Entry) -> bool {
             7 | 8 | 10 | 11 => {
                 let m = e.data.mark;
                 let [line, col, _] = m.position;
-                let default_name = if e.kind == 7 || e.kind == 10 { b'"' } else { 0 };
-                map(
-                    b,
-                    1 + extra
-                        + u32::from(line != 1)
-                        + u32::from(col != 0)
-                        + u32::from(m.name != default_name),
-                );
+                let default_name = mark_default_name(e.kind);
+                map(b, mark_map_len(e.kind, &m, extra));
                 key(b, b"f");
                 bin(b, cstring(m.filename));
                 if line != 1 {
@@ -274,9 +310,7 @@ unsafe fn pack_payload(b: &mut Packer, e: &mut Entry) -> bool {
                     let [line, col, _] = buf.pos;
                     map(
                         b,
-                        1 + u32::from(line != 1)
-                            + u32::from(col != 0)
-                            + reovim_shada_additional_data_len(buf.extra),
+                        buffer_map_len(buf.pos, reovim_shada_additional_data_len(buf.extra)),
                     );
                     key(b, b"f");
                     bin(b, cstring(buf.filename));
@@ -301,6 +335,7 @@ pub(super) unsafe extern "C" fn reovim_shada_pack_entry(
     source: *const Entry,
     limit: usize,
 ) -> i32 {
+    // SAFETY: `source` points to a valid `Entry` and `out` is an initialized `Packer`.
     unsafe {
         let mut e = *source;
         let mut payload = string_buffer();
@@ -308,7 +343,7 @@ pub(super) unsafe extern "C" fn reovim_shada_pack_entry(
         let mut status = 0;
         if pack_payload(&mut payload, &mut e) {
             let packed = take(&mut payload);
-            if limit == 0 || packed.size <= limit.wrapping_mul(1024) {
+            if pack_within_limit(packed.size, limit) {
                 reovim_shada_check_buffer(out);
                 uint64(
                     out,
@@ -434,5 +469,111 @@ pub(crate) unsafe fn reovim_shada_encode_gvars() -> ApiString {
             }
         }
         take(&mut out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn encode_msgpack_bool_and_buffer_flush_threshold() {
+        assert_eq!(encode_msgpack_bool(false), 0xc2);
+        assert_eq!(encode_msgpack_bool(true), 0xc3);
+        assert!(buffer_needs_flush(35));
+        assert!(buffer_needs_flush(0));
+        assert!(!buffer_needs_flush(36));
+        assert!(!buffer_needs_flush(4096));
+    }
+
+    #[test]
+    fn search_map_len_counts_only_non_default_fields() {
+        let defaults = Search {
+            fields: 0,
+            magic: true,
+            smartcase: false,
+            has_offset: false,
+            at_end: false,
+            last: true,
+            substitute: false,
+            highlight: false,
+            backward: false,
+            offset: 0,
+            pattern: ApiString {
+                data: ptr::null_mut(),
+                size: 0,
+            },
+        };
+        assert_eq!(search_map_len(&defaults, 0), 1);
+        assert_eq!(search_map_len(&defaults, 2), 3);
+
+        let customized = Search {
+            magic: false,
+            smartcase: true,
+            backward: true,
+            offset: -3,
+            ..defaults
+        };
+        // pattern(1) + magic(1) + smartcase(1) + backward(1) + offset(1) + extra(1) = 6
+        assert_eq!(search_map_len(&customized, 1), 6);
+    }
+
+    #[test]
+    fn register_map_len_counts_optional_fields() {
+        let minimal = Register {
+            name: b'a',
+            kind: 0,
+            contents: ptr::null_mut(),
+            count: 1,
+            unnamed: false,
+            width: 0,
+        };
+        assert_eq!(register_map_len(&minimal, 0), 2);
+        let full = Register {
+            kind: 2,
+            unnamed: true,
+            width: 12,
+            ..minimal
+        };
+        assert_eq!(register_map_len(&full, 3), 8);
+    }
+
+    #[test]
+    fn mark_and_buffer_map_len_omit_default_values() {
+        assert_eq!(mark_default_name(7), b'"');
+        assert_eq!(mark_default_name(10), b'"');
+        assert_eq!(mark_default_name(8), 0);
+        assert_eq!(mark_default_name(11), 0);
+
+        let default_local = Mark {
+            name: b'"',
+            position: [1, 0, 0],
+            filename: ptr::null_mut(),
+        };
+        assert_eq!(mark_map_len(10, &default_local, 0), 1);
+        let custom_jump = Mark {
+            name: b'A',
+            position: [42, 7, 0],
+            filename: ptr::null_mut(),
+        };
+        assert_eq!(mark_map_len(8, &custom_jump, 2), 6);
+
+        assert_eq!(buffer_map_len([1, 0, 0], 0), 1);
+        assert_eq!(buffer_map_len([10, 0, 0], 0), 2);
+        assert_eq!(buffer_map_len([10, 5, 0], 1), 4);
+    }
+
+    #[test]
+    fn format_var_description_prefixes_global_namespace() {
+        assert_eq!(format_var_description(b"FOO\0"), b"variable g:FOO\0");
+        assert_eq!(format_var_description(b"\0"), b"variable g:\0");
+    }
+
+    #[test]
+    fn pack_within_limit_handles_unlimited_and_kibibyte_boundary() {
+        assert!(pack_within_limit(999_999, 0));
+        assert!(pack_within_limit(1024, 1));
+        assert!(!pack_within_limit(1025, 1));
+        assert!(pack_within_limit(0, 10));
     }
 }

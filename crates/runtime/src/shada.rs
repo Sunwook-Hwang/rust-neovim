@@ -85,7 +85,6 @@ enum Status {
     Malformed,
 }
 
-use crate::ffi::libc_ext::atoi;
 pub(crate) use crate::message::retired::msg::{verbose_enter, verbose_leave};
 use crate::paths::retired::entry_concat_fnames_realloc as concat_fnames_realloc;
 use crate::runtime_rs::uv::error::UvError;
@@ -141,42 +140,94 @@ use crate::message::{FormatArg, semsg_fmt, smsg_fmt};
 fn msg(id: Message) -> *const c_char {
     (retired::io().message)(id as i32)
 }
-unsafe fn eof(fp: *mut File) -> bool {
-    unsafe { (*fp).eof && (*fp).read_pos == (*fp).write_pos }
+fn file_is_eof(fp: &File) -> bool {
+    fp.eof && fp.read_pos == fp.write_pos
 }
+
+/// Find the byte offset immediately following the `kind` option flag in a comma-separated
+/// `'shada'` option string, stopping if an `'n'` (filename) flag is encountered first.
+fn find_shada_parameter_offset(shada: &[u8], kind: u8) -> Option<usize> {
+    let mut i = 0;
+    while i < shada.len() {
+        if shada[i] == kind {
+            return Some(i + 1);
+        }
+        if shada[i] == b'n' {
+            break;
+        }
+        match shada[i..].iter().position(|&b| b == b',') {
+            Some(comma) => i += comma + 1,
+            None => break,
+        }
+    }
+    None
+}
+
+/// Parse the leading ASCII decimal integer following the `kind` flag in a `'shada'` option
+/// string, returning `-1` if the flag is absent or not followed by an ASCII digit.
+fn parse_shada_parameter_int(shada: &[u8], kind: u8) -> i32 {
+    let Some(offset) = find_shada_parameter_offset(shada, kind) else {
+        return -1;
+    };
+    let rest = &shada[offset..];
+    if !rest.first().is_some_and(u8::is_ascii_digit) {
+        return -1;
+    }
+    let mut acc: i32 = 0;
+    for &b in rest {
+        if !b.is_ascii_digit() {
+            break;
+        }
+        acc = acc.wrapping_mul(10).wrapping_add(i32::from(b - b'0'));
+    }
+    acc
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MsgpackUintLead {
+    Inline(u64),
+    ReadBytes(usize),
+    Invalid,
+}
+
+fn decode_msgpack_uint_lead(lead: u8) -> MsgpackUintLead {
+    match lead {
+        0..=127 => MsgpackUintLead::Inline(u64::from(lead)),
+        0xcc..=0xcf => MsgpackUintLead::ReadBytes(1usize << (lead - 0xcc)),
+        _ => MsgpackUintLead::Invalid,
+    }
+}
+
+fn decode_msgpack_be_uint(bytes: &[u8]) -> u64 {
+    let mut buf = [0u8; 8];
+    buf[8 - bytes.len()..].copy_from_slice(bytes);
+    u64::from_be_bytes(buf)
+}
+
 unsafe fn reovim_find_shada_parameter(kind: i32) -> *mut u8 {
+    let Ok(kind) = u8::try_from(kind) else {
+        return ptr::null_mut();
+    };
     // SAFETY: Main-thread read of global NUL-terminated `p_shada`.
     unsafe {
-        let mut p = *crate::startup::globals_retired::p_shada
+        let p = *crate::startup::globals_retired::p_shada
             .get()
             .cast::<*mut u8>();
-        while *p != 0 {
-            if i32::from(*p) == kind {
-                return p.add(1);
-            }
-            if *p == b'n' {
-                break;
-            }
-            while *p != 0 && *p != b',' {
-                p = p.add(1);
-            }
-            if *p == 0 {
-                break;
-            }
-            p = p.add(1);
-        }
-        ptr::null_mut()
+        let bytes = CStr::from_ptr(p.cast()).to_bytes();
+        find_shada_parameter_offset(bytes, kind).map_or(ptr::null_mut(), |offset| p.add(offset))
     }
 }
 pub(crate) unsafe fn reovim_get_shada_parameter(kind: i32) -> i32 {
+    let Ok(kind) = u8::try_from(kind) else {
+        return -1;
+    };
     // SAFETY: Main-thread read of global NUL-terminated `p_shada`.
     unsafe {
-        let p = reovim_find_shada_parameter(kind);
-        if !p.is_null() && (*p).is_ascii_digit() {
-            atoi(p)
-        } else {
-            -1
-        }
+        let p = *crate::startup::globals_retired::p_shada
+            .get()
+            .cast::<*mut u8>();
+        let bytes = CStr::from_ptr(p.cast()).to_bytes();
+        parse_shada_parameter_int(bytes, kind)
     }
 }
 static DEFAULT_FILE: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
@@ -264,7 +315,7 @@ unsafe fn reovim_shada_sd_reader_skip(fp: *mut File, n: usize) -> Status {
             return Status::ReadError;
         }
         if count as usize != n {
-            if eof(fp) {
+            if file_is_eof(&*fp) {
                 semsg_fmt(
                     msg(Message::SkipEof).cast(),
                     &[FormatArg::Unsigned(n as u64)],
@@ -422,7 +473,7 @@ unsafe fn reovim_shada_msgpack_read_uint64(
             return Status::ReadError;
         }
         if count == 0 {
-            if allow_eof && eof(fp) {
+            if allow_eof && file_is_eof(&*fp) {
                 return Status::Finished;
             }
             semsg_fmt(
@@ -431,18 +482,17 @@ unsafe fn reovim_shada_msgpack_read_uint64(
             );
             return Status::NotShaDa;
         }
-        match lead {
-            0..=127 => *out = u64::from(lead),
-            0xcc..=0xcf => {
-                let n = 1usize << (lead - 0xcc);
+        match decode_msgpack_uint_lead(lead) {
+            MsgpackUintLead::Inline(value) => *out = value,
+            MsgpackUintLead::ReadBytes(n) => {
                 let mut bytes = [0u8; 8];
-                let result = reovim_shada_fread_len(fp, bytes.as_mut_ptr().add(8 - n), n);
+                let result = reovim_shada_fread_len(fp, bytes[..n].as_mut_ptr(), n);
                 if result != Status::Success {
                     return result;
                 }
-                *out = u64::from_be_bytes(bytes);
+                *out = decode_msgpack_be_uint(&bytes[..n]);
             }
-            _ => {
+            MsgpackUintLead::Invalid => {
                 semsg_fmt(
                     msg(Message::InvalidInteger).cast(),
                     &[FormatArg::Unsigned(pos)],
@@ -451,5 +501,74 @@ unsafe fn reovim_shada_msgpack_read_uint64(
             }
         }
         Status::Success
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn find_shada_parameter_handles_flags_and_n_terminator() {
+        let opt = b"!,'100,<50,s10,h,n/tmp/a,b,'999";
+        assert_eq!(find_shada_parameter_offset(opt, b'!'), Some(1));
+        assert_eq!(find_shada_parameter_offset(opt, b'\''), Some(3));
+        assert_eq!(find_shada_parameter_offset(opt, b'<'), Some(8));
+        assert_eq!(find_shada_parameter_offset(opt, b's'), Some(12));
+        assert_eq!(find_shada_parameter_offset(opt, b'h'), Some(16));
+        assert_eq!(find_shada_parameter_offset(opt, b'n'), Some(18));
+        // Flags appearing after `n` (part of filename) must not be matched.
+        assert_eq!(find_shada_parameter_offset(opt, b'b'), None);
+        assert_eq!(find_shada_parameter_offset(b"n/tmp/foo,'10", b'\''), None);
+        assert_eq!(find_shada_parameter_offset(b"", b'\''), None);
+        assert_eq!(find_shada_parameter_offset(b",h", b'h'), Some(2));
+    }
+
+    #[test]
+    fn parse_shada_parameter_int_parses_digits_and_rejects_non_digits() {
+        let opt = b"!,'100,<0,s10,h,:500";
+        assert_eq!(parse_shada_parameter_int(opt, b'\''), 100);
+        assert_eq!(parse_shada_parameter_int(opt, b'<'), 0);
+        assert_eq!(parse_shada_parameter_int(opt, b's'), 10);
+        assert_eq!(parse_shada_parameter_int(opt, b':'), 500);
+        assert_eq!(parse_shada_parameter_int(opt, b'!'), -1);
+        assert_eq!(parse_shada_parameter_int(opt, b'h'), -1);
+        assert_eq!(parse_shada_parameter_int(opt, b'%'), -1);
+        assert_eq!(parse_shada_parameter_int(b"s12abc", b's'), 12);
+    }
+
+    #[test]
+    fn decode_msgpack_uint_lead_and_be_values() {
+        assert_eq!(decode_msgpack_uint_lead(0), MsgpackUintLead::Inline(0));
+        assert_eq!(decode_msgpack_uint_lead(127), MsgpackUintLead::Inline(127));
+        assert_eq!(
+            decode_msgpack_uint_lead(0xcc),
+            MsgpackUintLead::ReadBytes(1)
+        );
+        assert_eq!(
+            decode_msgpack_uint_lead(0xcd),
+            MsgpackUintLead::ReadBytes(2)
+        );
+        assert_eq!(
+            decode_msgpack_uint_lead(0xce),
+            MsgpackUintLead::ReadBytes(4)
+        );
+        assert_eq!(
+            decode_msgpack_uint_lead(0xcf),
+            MsgpackUintLead::ReadBytes(8)
+        );
+        assert_eq!(decode_msgpack_uint_lead(0x80), MsgpackUintLead::Invalid);
+        assert_eq!(decode_msgpack_uint_lead(0xd0), MsgpackUintLead::Invalid);
+
+        assert_eq!(decode_msgpack_be_uint(&[0xfe]), 0xfe);
+        assert_eq!(decode_msgpack_be_uint(&[0x12, 0x34]), 0x1234);
+        assert_eq!(
+            decode_msgpack_be_uint(&[0x01, 0x02, 0x03, 0x04]),
+            0x0102_0304
+        );
+        assert_eq!(
+            decode_msgpack_be_uint(&[0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef]),
+            0x0123_4567_89ab_cdef
+        );
     }
 }

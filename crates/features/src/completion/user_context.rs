@@ -2,6 +2,121 @@
 use super::registry::{Command, local_commands};
 use super::*;
 pub mod usercmd_retired;
+
+fn is_plain_cmd_name(cmd: &[u8]) -> bool {
+    cmd.len() >= 8 && !cmd.iter().any(u8::is_ascii_digit)
+}
+
+fn cmp_prefix_bytes(candidate: &[u8], prefix: &[u8]) -> core::cmp::Ordering {
+    let n = candidate.len().min(prefix.len());
+    candidate[..n].cmp(prefix)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct UserCmdCandidateMatch {
+    match_len: usize,
+    exact: bool,
+    full_input: bool,
+}
+
+fn match_user_cmd_name(cmd: &[u8], candidate: &[u8], plain: bool) -> Option<UserCmdCandidateMatch> {
+    let length = cmd.len();
+    if plain {
+        if !candidate.starts_with(cmd) {
+            return None;
+        }
+        return Some(UserCmdCandidateMatch {
+            match_len: length,
+            exact: candidate.len() == length,
+            full_input: true,
+        });
+    }
+    let mut k = 0;
+    let mut np_idx = 0;
+    while k < length && np_idx < candidate.len() {
+        let equal = cmd[k] == candidate[np_idx];
+        np_idx += 1;
+        if !equal {
+            break;
+        }
+        k += 1;
+    }
+    let np_at_nul = np_idx == candidate.len();
+    if k == length || (np_at_nul && cmd[k].is_ascii_digit()) {
+        Some(UserCmdCandidateMatch {
+            match_len: k,
+            exact: k == length && np_at_nul,
+            full_input: k == length,
+        })
+    } else {
+        None
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum UserCmdContextOutcome {
+    SetContext { context: i32, pattern_offset: usize },
+    Ignore,
+    ContinueAt(usize),
+}
+
+fn skip_to_ascii_white(bytes: &[u8], start: usize) -> usize {
+    start
+        + bytes[start..]
+            .iter()
+            .position(|&b| matches!(b, b' ' | b'\t'))
+            .unwrap_or(bytes.len() - start)
+}
+
+fn skip_ascii_white(bytes: &[u8], start: usize) -> usize {
+    start
+        + bytes[start..]
+            .iter()
+            .take_while(|&&b| matches!(b, b' ' | b'\t'))
+            .count()
+}
+
+fn parse_user_cmd_context(input: &[u8]) -> UserCmdContextOutcome {
+    let mut pos = 0;
+    while pos < input.len() && input[pos] == b'-' {
+        pos += 1;
+        let word_end = skip_to_ascii_white(input, pos);
+        if word_end == input.len() {
+            let Some(equal) = input[pos..word_end].iter().position(|&b| b == b'=') else {
+                return UserCmdContextOutcome::SetContext {
+                    context: usercmd_retired::EXPAND_USER_CMD_FLAGS,
+                    pattern_offset: pos,
+                };
+            };
+            let flag = &input[pos..pos + equal];
+            const FLAG_CONTEXTS: [(&[u8], i32); 3] = [
+                (b"complete", usercmd_retired::EXPAND_USER_COMPLETE),
+                (b"nargs", usercmd_retired::EXPAND_USER_NARGS),
+                (b"addr", usercmd_retired::EXPAND_USER_ADDR_TYPE),
+            ];
+            for &(name, context) in &FLAG_CONTEXTS {
+                if equal <= name.len() && flag.eq_ignore_ascii_case(&name[..equal]) {
+                    return UserCmdContextOutcome::SetContext {
+                        context,
+                        pattern_offset: pos + equal + 1,
+                    };
+                }
+            }
+            return UserCmdContextOutcome::Ignore;
+        }
+        pos = skip_ascii_white(input, word_end);
+    }
+    let word_end = skip_to_ascii_white(input, pos);
+    if word_end == input.len() {
+        UserCmdContextOutcome::SetContext {
+            context: usercmd_retired::EXPAND_USER_COMMANDS,
+            pattern_offset: pos,
+        }
+    } else {
+        UserCmdContextOutcome::ContinueAt(skip_ascii_white(input, word_end))
+    }
+}
+
 /// # Safety
 /// All pointers and offsets obey the Native find_ucmd parser contract.
 pub unsafe extern "C" fn reovim_find_ucmd(
@@ -11,13 +126,12 @@ pub unsafe extern "C" fn reovim_find_ucmd(
     xp: *mut c_void,
     completion: *mut i32,
 ) -> *mut u8 {
+    // SAFETY: Caller guarantees `eap`, `p`, optional outputs, and command arrays are valid.
     unsafe {
         let command = load::<*mut u8>(eap, usercmd_retired::EA_CMD);
         let length = p.offset_from(command) as i32;
-        let plain = length >= 8
-            && !core::slice::from_raw_parts(command, length as usize)
-                .iter()
-                .any(u8::is_ascii_digit);
+        let cmd_slice = core::slice::from_raw_parts(command, length as usize);
+        let plain = is_plain_cmd_name(cmd_slice);
         let mut match_length = 0;
         let mut found = false;
         let mut possible = false;
@@ -26,49 +140,28 @@ pub unsafe extern "C" fn reovim_find_ucmd(
         let mut array = local_commands();
         loop {
             let global = array == global_arr;
-            use crate::ffi::libc_ext::strncmp;
             let mut j = 0;
             if plain && (*array).len >= 16 {
                 let commands = core::slice::from_raw_parts(
                     (*array).data.cast::<Command>(),
                     (*array).len as usize,
                 );
-                j = commands.partition_point(|entry| {
-                    strncmp(entry.name.cast(), command.cast(), length as usize) < 0
-                }) as i32;
+                j = commands
+                    .partition_point(|entry| cmp_prefix_bytes(bytes(entry.name), cmd_slice).is_lt())
+                    as i32;
             }
             while j < (*array).len {
                 let uc = (*array).data.cast::<Command>().offset(j as isize);
-                let mut np = (*uc).name;
-                let mut k = 0;
-                if plain {
-                    if strncmp(np.cast(), command.cast(), length as usize) != 0 {
-                        j += 1;
-                        continue;
-                    }
-                    np = np.add(length as usize);
-                    k = length;
-                } else {
-                    let mut cp = command;
-                    while k < length && *np != 0 {
-                        let equal = *cp == *np;
-                        cp = cp.add(1);
-                        np = np.add(1);
-                        if !equal {
-                            break;
-                        }
-                        k += 1;
-                    }
-                }
-                if k == length || (*np == 0 && (*command.offset(k as isize)).is_ascii_digit()) {
-                    if k == length && found && *np != 0 {
+                let candidate = bytes((*uc).name);
+                if let Some(m) = match_user_cmd_name(cmd_slice, candidate, plain) {
+                    if m.full_input && found && !m.exact {
                         if global {
                             return ptr::null_mut();
                         }
                         ambiguous_local = true;
                     }
-                    if !found || (k == length && *np == 0) {
-                        if k == length {
+                    if !found || m.exact {
+                        if m.full_input {
                             found = true;
                         } else {
                             possible = true;
@@ -99,8 +192,8 @@ pub unsafe extern "C" fn reovim_find_ucmd(
                             ))
                             .line += usercmd_retired::reovim_usercmd_native_registry_sourcing();
                         }
-                        match_length = k;
-                        if k == length && *np == 0 {
+                        match_length = m.match_len as i32;
+                        if m.exact {
                             if !full.is_null() {
                                 *full = 1;
                             }
@@ -136,44 +229,20 @@ pub unsafe extern "C" fn reovim_set_context_in_user_cmd(
     xp: *mut c_void,
     argument: *const u8,
 ) -> *const u8 {
+    // SAFETY: Caller guarantees `xp` is writable and `argument` is NUL-terminated.
     unsafe {
-        let mut arg = argument;
-        while *arg == b'-' {
-            arg = arg.add(1);
-            let p = crate::text::reovim_text_skiptowhite(arg);
-            if *p == 0 {
-                let equal = core::slice::from_raw_parts(arg, p.offset_from(arg) as usize)
-                    .iter()
-                    .position(|&b| b == b'=');
-                let Some(equal) = equal else {
-                    *field::<i32>(xp, usercmd_retired::XP_CONTEXT) =
-                        usercmd_retired::EXPAND_USER_CMD_FLAGS;
-                    *field::<*const u8>(xp, usercmd_retired::XP_PATTERN) = arg;
-                    return ptr::null();
-                };
-                let contexts = [
-                    usercmd_retired::EXPAND_USER_COMPLETE,
-                    usercmd_retired::EXPAND_USER_NARGS,
-                    usercmd_retired::EXPAND_USER_ADDR_TYPE,
-                ];
-                for (index, name) in [c"complete", c"nargs", c"addr"].iter().enumerate() {
-                    if usercmd_retired::strncasecmp(arg, name.as_ptr().cast(), equal) == 0 {
-                        *field::<i32>(xp, usercmd_retired::XP_CONTEXT) = contexts[index];
-                        *field::<*const u8>(xp, usercmd_retired::XP_PATTERN) = arg.add(equal + 1);
-                        break;
-                    }
-                }
-                return ptr::null();
+        match parse_user_cmd_context(bytes(argument)) {
+            UserCmdContextOutcome::SetContext {
+                context,
+                pattern_offset,
+            } => {
+                *field::<i32>(xp, usercmd_retired::XP_CONTEXT) = context;
+                *field::<*const u8>(xp, usercmd_retired::XP_PATTERN) = argument.add(pattern_offset);
+                ptr::null()
             }
-            arg = skipwhite(p);
+            UserCmdContextOutcome::Ignore => ptr::null(),
+            UserCmdContextOutcome::ContinueAt(offset) => argument.add(offset),
         }
-        let p = crate::text::reovim_text_skiptowhite(arg);
-        if *p == 0 {
-            *field::<i32>(xp, usercmd_retired::XP_CONTEXT) = usercmd_retired::EXPAND_USER_COMMANDS;
-            *field::<*const u8>(xp, usercmd_retired::XP_PATTERN) = arg;
-            return ptr::null();
-        }
-        skipwhite(p)
     }
 }
 /// # Safety
@@ -219,5 +288,102 @@ pub unsafe extern "C" fn reovim_set_context_in_user_cmdarg(
         *field::<*const u8>(xp, usercmd_retired::XP_PATTERN) = arg;
         *field::<i32>(xp, usercmd_retired::XP_CONTEXT) = context;
         ptr::null()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::cmp::Ordering;
+
+    #[test]
+    fn is_plain_cmd_name_requires_len_8_and_no_digits() {
+        assert!(!is_plain_cmd_name(b"Short"));
+        assert!(!is_plain_cmd_name(b"LongCmd1"));
+        assert!(is_plain_cmd_name(b"LongCommand"));
+    }
+
+    #[test]
+    fn cmp_prefix_bytes_orders_candidates_against_prefix() {
+        assert_eq!(cmp_prefix_bytes(b"AlphaBeta", b"Alpha"), Ordering::Equal);
+        assert_eq!(cmp_prefix_bytes(b"Alp", b"Alpha"), Ordering::Less);
+        assert_eq!(cmp_prefix_bytes(b"Beta", b"Alpha"), Ordering::Greater);
+    }
+
+    #[test]
+    fn match_user_cmd_name_handles_plain_prefix_exact_and_digit_suffix() {
+        assert_eq!(
+            match_user_cmd_name(b"LongCommand", b"LongCommand", true),
+            Some(UserCmdCandidateMatch {
+                match_len: 11,
+                exact: true,
+                full_input: true,
+            })
+        );
+        assert_eq!(
+            match_user_cmd_name(b"LongComm", b"LongCommand", true),
+            Some(UserCmdCandidateMatch {
+                match_len: 8,
+                exact: false,
+                full_input: true,
+            })
+        );
+        assert_eq!(match_user_cmd_name(b"OtherCmd", b"LongCommand", true), None);
+        assert_eq!(
+            match_user_cmd_name(b"Foo12", b"Foo", false),
+            Some(UserCmdCandidateMatch {
+                match_len: 3,
+                exact: false,
+                full_input: false,
+            })
+        );
+        assert_eq!(match_user_cmd_name(b"FooBar", b"Foo", false), None);
+    }
+
+    #[test]
+    fn parse_user_cmd_context_classifies_flags_values_and_commands() {
+        assert_eq!(
+            parse_user_cmd_context(b"-bang"),
+            UserCmdContextOutcome::SetContext {
+                context: usercmd_retired::EXPAND_USER_CMD_FLAGS,
+                pattern_offset: 1,
+            }
+        );
+        assert_eq!(
+            parse_user_cmd_context(b"-comp=file"),
+            UserCmdContextOutcome::SetContext {
+                context: usercmd_retired::EXPAND_USER_COMPLETE,
+                pattern_offset: 6,
+            }
+        );
+        assert_eq!(
+            parse_user_cmd_context(b"-NARGS=*"),
+            UserCmdContextOutcome::SetContext {
+                context: usercmd_retired::EXPAND_USER_NARGS,
+                pattern_offset: 7,
+            }
+        );
+        assert_eq!(
+            parse_user_cmd_context(b"-addr=lines"),
+            UserCmdContextOutcome::SetContext {
+                context: usercmd_retired::EXPAND_USER_ADDR_TYPE,
+                pattern_offset: 6,
+            }
+        );
+        assert_eq!(
+            parse_user_cmd_context(b"-unknown=val"),
+            UserCmdContextOutcome::Ignore
+        );
+        assert_eq!(
+            parse_user_cmd_context(b"-bang  MyCmd"),
+            UserCmdContextOutcome::SetContext {
+                context: usercmd_retired::EXPAND_USER_COMMANDS,
+                pattern_offset: 7,
+            }
+        );
+        assert_eq!(
+            parse_user_cmd_context(b"-bang MyCmd   echo 1"),
+            UserCmdContextOutcome::ContinueAt(14)
+        );
     }
 }

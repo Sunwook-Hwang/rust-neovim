@@ -42,7 +42,7 @@ struct BufDict {
     file: ApiString,
 }
 #[repr(i32)]
-#[derive(Copy, Clone)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
 enum Error {
     ExtraMsgpack,
     IncompleteMsgpack,
@@ -86,13 +86,94 @@ unsafe fn dupz(s: ApiString) -> *mut u8 {
 fn has(fields: u64, index: u32) -> bool {
     fields & (1u64 << index) != 0
 }
+fn error_has_detail(id: Error) -> bool {
+    matches!(
+        id,
+        Error::SearchDict | Error::MarkDict | Error::RegDict | Error::BufferDict
+    )
+}
+
+fn classify_unpack_status(status: i32, remaining: usize) -> Result<(), Error> {
+    match (status, remaining) {
+        (0, 0) => Ok(()),
+        (0, _) => Err(Error::ExtraMsgpack),
+        (1, _) => Err(Error::IncompleteMsgpack),
+        _ => Err(Error::Parser),
+    }
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+struct ItemHeaderPlan {
+    len: usize,
+    unknown: bool,
+    ignored: bool,
+    verify: bool,
+}
+
+fn plan_item_header(
+    kind: u64,
+    len: u64,
+    flags: u32,
+    limit: usize,
+    pos: u64,
+) -> Result<ItemHeaderPlan, Error> {
+    if len > isize::MAX as u64 {
+        return Err(Error::TooLong);
+    }
+    if kind == 0 {
+        return Err(Error::Missing);
+    }
+    let len = len as usize;
+    let unknown = kind > 11;
+    let flag_bit = if unknown { 12 } else { kind as u32 };
+    let ignored = flags & (1u32 << flag_bit) == 0 || (limit != 0 && len > limit.wrapping_mul(1024));
+    let verify = ignored && pos == 0 && (kind == 10 || unknown);
+    Ok(ItemHeaderPlan {
+        len,
+        unknown,
+        ignored,
+        verify,
+    })
+}
+
+fn validate_mark_fields(line: i32, col: i32, has_file: bool) -> Result<(), Error> {
+    if !has_file {
+        return Err(Error::MarkFile);
+    }
+    if line <= 0 {
+        return Err(Error::MarkLine);
+    }
+    if col < 0 {
+        return Err(Error::MarkCol);
+    }
+    Ok(())
+}
+
+fn validate_buffer_fields(line: i32, col: i32, has_file: bool) -> Result<(), Error> {
+    if line <= 0 {
+        return Err(Error::BufferLine);
+    }
+    if col < 0 {
+        return Err(Error::BufferCol);
+    }
+    if !has_file {
+        return Err(Error::BufferFile);
+    }
+    Ok(())
+}
+
+fn validate_history_text(bytes: &[u8]) -> Result<(), Error> {
+    if bytes.contains(&0) {
+        return Err(Error::HistoryZero);
+    }
+    Ok(())
+}
+
 unsafe fn error(id: Error, pos: u64, detail: *const u8) {
+    // SAFETY: `fmt` is a static format string from `parser_message`; `detail` is valid when `error_has_detail(id)`.
     unsafe {
         let fmt = retired::parser_message(id as i32).cast();
-        if matches!(
-            id,
-            Error::SearchDict | Error::MarkDict | Error::RegDict | Error::BufferDict
-        ) {
+        if error_has_detail(id) {
             semsg_fmt(fmt, &[FormatArg::Unsigned(pos), FormatArg::Str(detail)]);
         } else {
             semsg_fmt(fmt, &[FormatArg::Unsigned(pos)]);
@@ -100,15 +181,13 @@ unsafe fn error(id: Error, pos: u64, detail: *const u8) {
     }
 }
 unsafe extern "C" fn reovim_shada_check_status(pos: u64, status: i32, remaining: usize) -> Status {
-    unsafe {
-        let id = match (status, remaining) {
-            (0, 0) => return Status::Success,
-            (0, _) => Error::ExtraMsgpack,
-            (1, _) => Error::IncompleteMsgpack,
-            _ => Error::Parser,
-        };
-        error(id, pos, ptr::null());
-        Status::NotShaDa
+    match classify_unpack_status(status, remaining) {
+        Ok(()) => Status::Success,
+        Err(id) => {
+            // SAFETY: Main-thread error reporting with static format string and null detail.
+            unsafe { error(id, pos, ptr::null()) };
+            Status::NotShaDa
+        }
     }
 }
 struct Reader {
@@ -146,6 +225,7 @@ impl Reader {
         unsafe { unpack_skip(&raw mut self.pos, &raw mut self.len) }
     }
     unsafe fn payload(&mut self, e: &mut Entry, kind: i32) -> Result<usize, Error> {
+        // SAFETY: `self.pos`/`self.len` point to a valid MessagePack payload buffer; `e` is initialized for `kind`.
         unsafe {
             let ad = &raw mut self.extra;
             match kind {
@@ -182,15 +262,7 @@ impl Reader {
                     if has(dict.fields, 2) {
                         m.filename = dupz(dict.file);
                     }
-                    if m.filename.is_null() {
-                        return Err(Error::MarkFile);
-                    }
-                    if m.position[0] <= 0 {
-                        return Err(Error::MarkLine);
-                    }
-                    if m.position[1] < 0 {
-                        return Err(Error::MarkCol);
-                    }
+                    validate_mark_fields(m.position[0], m.position[1], !m.filename.is_null())?;
                 }
                 5 => {
                     let mut d: RegDict = mem::zeroed();
@@ -233,9 +305,7 @@ impl Reader {
                     if s.data.is_null() {
                         return Err(Error::HistoryString);
                     }
-                    if core::slice::from_raw_parts(s.data, s.size).contains(&0) {
-                        return Err(Error::HistoryZero);
-                    }
+                    validate_history_text(core::slice::from_raw_parts(s.data, s.size))?;
                     let search = kind == 1;
                     let separator = if search {
                         if n < 3 {
@@ -321,15 +391,7 @@ impl Reader {
                         if has(d.fields, 2) {
                             b.filename = dupz(d.file);
                         }
-                        if b.pos[0] <= 0 {
-                            return Err(Error::BufferLine);
-                        }
-                        if b.pos[1] < 0 {
-                            return Err(Error::BufferCol);
-                        }
-                        if b.filename.is_null() {
-                            return Err(Error::BufferFile);
-                        }
+                        validate_buffer_fields(b.pos[0], b.pos[1], !b.filename.is_null())?;
                     }
                 }
                 _ => std::process::abort(),
@@ -371,10 +433,11 @@ pub(super) unsafe extern "C" fn reovim_shada_read_next_item(
     flags: u32,
     limit: usize,
 ) -> Status {
+    // SAFETY: Caller supplies valid `fp` and writable `out` on the main thread.
     unsafe {
         loop {
             out.write(mem::zeroed());
-            if eof(fp) {
+            if file_is_eof(&*fp) {
                 return Status::Finished;
             }
             let pos = (*fp).bytes_read;
@@ -387,21 +450,25 @@ pub(super) unsafe extern "C" fn reovim_shada_read_next_item(
                     return status;
                 }
             }
-            if len > isize::MAX as u64 {
-                error(Error::TooLong, pos, ptr::null());
-                return Status::NotShaDa;
-            }
+            let plan = match plan_item_header(kind, len, flags, limit, pos) {
+                Ok(plan) => plan,
+                Err(id) => {
+                    if id == Error::Missing {
+                        (*out).timestamp = stamp;
+                        (*out).owned = true;
+                    }
+                    error(id, pos, ptr::null());
+                    return Status::NotShaDa;
+                }
+            };
             (*out).timestamp = stamp;
             (*out).owned = true;
-            if kind == 0 {
-                error(Error::Missing, pos, ptr::null());
-                return Status::NotShaDa;
-            }
-            let len = len as usize;
-            let unknown = kind > 11;
-            let ignored = flags & (1 << if unknown { 12 } else { kind as u32 }) == 0
-                || limit != 0 && len > limit.wrapping_mul(1024);
-            let verify = ignored && pos == 0 && (kind == 10 || unknown);
+            let ItemHeaderPlan {
+                len,
+                unknown,
+                ignored,
+                verify,
+            } = plan;
             if ignored && !verify {
                 let result = reovim_shada_sd_reader_skip(fp, len);
                 if result != Status::Success {
@@ -468,5 +535,116 @@ pub(super) unsafe extern "C" fn reovim_shada_read_next_item(
             deallocate(reader.extra.items);
             return Status::Malformed;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn classify_unpack_status_maps_codes_and_remaining_bytes() {
+        assert_eq!(classify_unpack_status(0, 0), Ok(()));
+        assert_eq!(classify_unpack_status(0, 4), Err(Error::ExtraMsgpack));
+        assert_eq!(classify_unpack_status(1, 0), Err(Error::IncompleteMsgpack));
+        assert_eq!(classify_unpack_status(1, 7), Err(Error::IncompleteMsgpack));
+        assert_eq!(classify_unpack_status(2, 0), Err(Error::Parser));
+        assert_eq!(classify_unpack_status(-1, 3), Err(Error::Parser));
+    }
+
+    #[test]
+    fn error_has_detail_matches_only_dict_errors() {
+        assert!(error_has_detail(Error::SearchDict));
+        assert!(error_has_detail(Error::MarkDict));
+        assert!(error_has_detail(Error::RegDict));
+        assert!(error_has_detail(Error::BufferDict));
+        assert!(!error_has_detail(Error::Parser));
+        assert!(!error_has_detail(Error::TooLong));
+        assert!(!error_has_detail(Error::ExtraBytes));
+    }
+
+    #[test]
+    fn plan_item_header_rejects_missing_and_oversized() {
+        assert_eq!(plan_item_header(0, 10, u32::MAX, 0, 0), Err(Error::Missing));
+        assert_eq!(
+            plan_item_header(2, (isize::MAX as u64) + 1, u32::MAX, 0, 0),
+            Err(Error::TooLong)
+        );
+    }
+
+    #[test]
+    fn plan_item_header_computes_unknown_ignored_and_verify() {
+        // Known item allowed by flags and within limit.
+        assert_eq!(
+            plan_item_header(5, 512, 1 << 5, 1, 10),
+            Ok(ItemHeaderPlan {
+                len: 512,
+                unknown: false,
+                ignored: false,
+                verify: false,
+            })
+        );
+        // Exceeds limit (1 * 1024) -> ignored.
+        assert_eq!(
+            plan_item_header(5, 1025, 1 << 5, 1, 10),
+            Ok(ItemHeaderPlan {
+                len: 1025,
+                unknown: false,
+                ignored: true,
+                verify: false,
+            })
+        );
+        // Local mark (kind 10) at pos 0 when ignored requires verification.
+        assert_eq!(
+            plan_item_header(10, 64, 0, 0, 0),
+            Ok(ItemHeaderPlan {
+                len: 64,
+                unknown: false,
+                ignored: true,
+                verify: true,
+            })
+        );
+        // Unknown kind (> 11) checks bit 12 and verifies at pos 0 when ignored.
+        assert_eq!(
+            plan_item_header(42, 16, 0, 0, 0),
+            Ok(ItemHeaderPlan {
+                len: 16,
+                unknown: true,
+                ignored: true,
+                verify: true,
+            })
+        );
+        assert_eq!(
+            plan_item_header(42, 16, 1 << 12, 0, 0),
+            Ok(ItemHeaderPlan {
+                len: 16,
+                unknown: true,
+                ignored: false,
+                verify: false,
+            })
+        );
+    }
+
+    #[test]
+    fn validate_mark_and_buffer_fields_preserve_error_order() {
+        assert_eq!(validate_mark_fields(1, 0, true), Ok(()));
+        assert_eq!(validate_mark_fields(0, -1, false), Err(Error::MarkFile));
+        assert_eq!(validate_mark_fields(0, -1, true), Err(Error::MarkLine));
+        assert_eq!(validate_mark_fields(1, -1, true), Err(Error::MarkCol));
+
+        assert_eq!(validate_buffer_fields(1, 0, true), Ok(()));
+        assert_eq!(validate_buffer_fields(0, -1, false), Err(Error::BufferLine));
+        assert_eq!(validate_buffer_fields(1, -1, false), Err(Error::BufferCol));
+        assert_eq!(validate_buffer_fields(1, 0, false), Err(Error::BufferFile));
+    }
+
+    #[test]
+    fn validate_history_text_rejects_embedded_nul() {
+        assert_eq!(validate_history_text(b""), Ok(()));
+        assert_eq!(validate_history_text(b":write"), Ok(()));
+        assert_eq!(
+            validate_history_text(b":write\0extra"),
+            Err(Error::HistoryZero)
+        );
     }
 }

@@ -38,7 +38,6 @@ pub(super) struct Replacement {
     pub timestamp: u64,
     pub extra: Native,
 }
-use crate::ffi::libc_ext::qsort;
 use crate::upcalls_l3::{
     reovim_upcall_l3_get_search_pattern as entry_get_search_pattern,
     reovim_upcall_l3_get_substitute_pattern as entry_get_substitute_pattern,
@@ -89,7 +88,7 @@ pub(super) unsafe fn walk_windows(mut f: impl FnMut(Native)) {
         }
     }
 }
-unsafe fn mark_entry(kind: i32, name: u8, fname: *mut u8, m: EditorMark) -> Entry {
+fn mark_entry(kind: i32, name: u8, fname: *mut u8, m: EditorMark) -> Entry {
     Entry {
         kind,
         owned: false,
@@ -103,6 +102,35 @@ unsafe fn mark_entry(kind: i32, name: u8, fname: *mut u8, m: EditorMark) -> Entr
             },
         },
     }
+}
+
+fn compare_file_marks_desc(a: &FileMarks, b: &FileMarks) -> core::cmp::Ordering {
+    b.timestamp.cmp(&a.timestamp)
+}
+
+fn compute_read_when_writing_flags(o: &Options) -> u32 {
+    (1 << 2)
+        | (1 << 3)
+        | (1 << 8)
+        | (1 << 12)
+        | (u32::from(o.history.contains(&true)) << 4)
+        | (u32::from(o.reg_lines != 0) << 5)
+        | (u32::from(o.vars) << 6)
+        | (u32::from(o.global_marks) << 7)
+        | if o.files > 0 {
+            (1 << 10) | (1 << 11)
+        } else {
+            0
+        }
+}
+
+fn resolve_reg_lines(lt_param: i32, quote_param: i32) -> i32 {
+    if lt_param < 0 { quote_param } else { lt_param }
+}
+
+fn resolve_history_limit(param: i32, p_hi: i64) -> Option<usize> {
+    let n = if param == -1 { p_hi as i32 } else { param };
+    (n > 0).then_some(n as usize)
 }
 unsafe fn header(out: &mut Packer, limit: usize) -> bool {
     unsafe {
@@ -318,9 +346,6 @@ unsafe fn pack_entries(out: &mut Packer, items: &mut [Entry], limit: usize) -> b
         true
     }
 }
-unsafe extern "C" fn compare(a: *const c_void, b: *const c_void) -> i32 {
-    unsafe { reovim_shada_compare_file_marks(a.cast(), b.cast()) }
-}
 unsafe fn write_records(
     w: &mut WriterState,
     o: &Options,
@@ -329,6 +354,7 @@ unsafe fn write_records(
     removable: *mut Set,
     part: *mut u8,
 ) -> i32 {
+    // SAFETY: Main-thread ShaDa gather, merge, and serialization with initialized `WriterState` and `Packer`.
     unsafe {
         walk_windows(|win| set_last_cursor(win));
         reovim_shada_find_removable_bufs(removable, part);
@@ -403,19 +429,7 @@ unsafe fn write_records(
         }
         let mut result = 0;
         if !reader.is_null() {
-            let flags = (1 << 2)
-                | (1 << 3)
-                | (1 << 8)
-                | (1 << 12)
-                | u32::from(o.history.contains(&true)) << 4
-                | u32::from(o.reg_lines != 0) << 5
-                | u32::from(o.vars) << 6
-                | u32::from(o.global_marks) << 7
-                | if o.files > 0 {
-                    (1 << 10) | (1 << 11)
-                } else {
-                    0
-                };
+            let flags = compute_read_when_writing_flags(o);
             result = reovim_shada_read_when_writing(reader, flags, o.limit, w, out, part);
         }
         let pos = read::<[i32; 3]>(
@@ -458,12 +472,7 @@ unsafe fn write_records(
         for i in 0..count {
             order.push(*w.files.values.cast::<*mut FileMarks>().add(i));
         }
-        qsort(
-            order.as_mut_ptr().cast(),
-            order.len(),
-            size_of::<*mut FileMarks>(),
-            compare,
-        );
+        order.sort_by(|&a, &b| compare_file_marks_desc(&*a, &*b));
         for file in order.into_iter().take(o.files) {
             let f = &mut *file;
             if !pack_entries(out, &mut f.marks, o.limit)
@@ -503,6 +512,7 @@ pub(super) unsafe extern "C" fn reovim_shada_write(
     reader: *mut File,
     part: *mut u8,
 ) -> i32 {
+    // SAFETY: Caller supplies valid `writer`, optional `reader`, and `part` buffer on the main thread.
     unsafe {
         let option = |ch: u8| reovim_get_shada_parameter(i32::from(ch));
         let limit = option(b's');
@@ -514,29 +524,18 @@ pub(super) unsafe extern "C" fn reovim_shada_write(
             files: option(b'\'') as usize,
             global_marks: option(b'f') != 0,
             vars: !reovim_find_shada_parameter(i32::from(b'!')).is_null(),
-            reg_lines: option(b'<'),
+            reg_lines: resolve_reg_lines(option(b'<'), option(b'"')),
             history: [false; 5],
         };
-        if o.reg_lines < 0 {
-            o.reg_lines = option(b'"');
-        }
         let state = xcalloc(1, size_of::<WriterState>()).cast::<WriterState>();
         let w = &mut *state;
         let mut removable: Set = mem::zeroed();
+        let p_hi = *crate::startup::globals_retired::p_hi.get().cast::<i64>();
         for i in 0..5 {
-            let mut n = reovim_get_shada_parameter(reovim_shada_hist_type2char(i as i32));
-            if n == -1 {
-                n = (*crate::startup::globals_retired::p_hi.get().cast::<i64>()) as i32
-            }
-            if n > 0 {
+            let param = reovim_get_shada_parameter(reovim_shada_hist_type2char(i as i32));
+            if let Some(n) = resolve_history_limit(param, p_hi) {
                 o.history[i] = true;
-                reovim_shada_hms_init(
-                    &mut w.histories[i],
-                    i as u8,
-                    n as usize,
-                    !reader.is_null(),
-                    false,
-                );
+                reovim_shada_hms_init(&mut w.histories[i], i as u8, n, !reader.is_null(), false);
             }
         }
         let mut out = reovim_shada_packer_buffer_for_file(writer);
@@ -558,5 +557,108 @@ pub(super) unsafe extern "C" fn reovim_shada_write(
         maps::reovim_set_destroy(&raw mut w.variables);
         xfree(state.cast());
         result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compute_read_when_writing_flags_sets_expected_bits() {
+        let minimal = Options {
+            limit: 10,
+            files: 0,
+            global_marks: false,
+            vars: false,
+            reg_lines: 0,
+            history: [false; 5],
+        };
+        assert_eq!(
+            compute_read_when_writing_flags(&minimal),
+            (1 << 2) | (1 << 3) | (1 << 8) | (1 << 12)
+        );
+
+        let full = Options {
+            limit: 10,
+            files: 100,
+            global_marks: true,
+            vars: true,
+            reg_lines: 50,
+            history: [false, true, false, false, false],
+        };
+        assert_eq!(
+            compute_read_when_writing_flags(&full),
+            (1 << 2)
+                | (1 << 3)
+                | (1 << 4)
+                | (1 << 5)
+                | (1 << 6)
+                | (1 << 7)
+                | (1 << 8)
+                | (1 << 10)
+                | (1 << 11)
+                | (1 << 12)
+        );
+    }
+
+    #[test]
+    fn resolve_reg_lines_falls_back_to_quote_when_lt_absent() {
+        assert_eq!(resolve_reg_lines(50, 20), 50);
+        assert_eq!(resolve_reg_lines(0, 20), 0);
+        assert_eq!(resolve_reg_lines(-1, 20), 20);
+        assert_eq!(resolve_reg_lines(-1, -1), -1);
+    }
+
+    #[test]
+    fn resolve_history_limit_uses_p_hi_fallback_and_filters_non_positive() {
+        assert_eq!(resolve_history_limit(100, 50), Some(100));
+        assert_eq!(resolve_history_limit(0, 50), None);
+        assert_eq!(resolve_history_limit(-1, 50), Some(50));
+        assert_eq!(resolve_history_limit(-1, 0), None);
+        assert_eq!(resolve_history_limit(-1, -5), None);
+    }
+
+    #[test]
+    fn compare_file_marks_desc_orders_newer_timestamps_first() {
+        let make_file_marks = |ts: u64| FileMarks {
+            marks: [Entry {
+                kind: 0,
+                owned: false,
+                timestamp: 0,
+                extra: ptr::null_mut(),
+                data: Data {
+                    substitution: ptr::null_mut(),
+                },
+            }; 29],
+            changes: [Entry {
+                kind: 0,
+                owned: false,
+                timestamp: 0,
+                extra: ptr::null_mut(),
+                data: Data {
+                    substitution: ptr::null_mut(),
+                },
+            }; 100],
+            count: 0,
+            extra: ptr::null_mut(),
+            extra_count: 0,
+            timestamp: ts,
+        };
+        let older = make_file_marks(10);
+        let newer = make_file_marks(20);
+        let same = make_file_marks(20);
+        assert_eq!(
+            compare_file_marks_desc(&newer, &older),
+            core::cmp::Ordering::Less
+        );
+        assert_eq!(
+            compare_file_marks_desc(&older, &newer),
+            core::cmp::Ordering::Greater
+        );
+        assert_eq!(
+            compare_file_marks_desc(&newer, &same),
+            core::cmp::Ordering::Equal
+        );
     }
 }

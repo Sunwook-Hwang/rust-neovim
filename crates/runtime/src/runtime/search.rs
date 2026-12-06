@@ -43,12 +43,36 @@ unsafe fn message(kind: i32, a: *const u8, b: *const u8, c: *const u8) {
     }
 }
 
+fn path_is_after_bytes(path: &[u8], is_sep: impl Fn(u8) -> bool) -> bool {
+    let Some(prefix) = path.strip_suffix(b"after") else {
+        return false;
+    };
+    prefix.last().is_none_or(|&b| is_sep(b))
+}
+
+fn wild_flags(flags: i32, cached: bool) -> i32 {
+    let mut wild = if flags & DIRECTORY != 0 {
+        EW_DIR
+    } else {
+        EW_FILE
+    };
+    if flags & DIRECTORY_OR_FILE != 0 {
+        wild |= EW_DIR | EW_FILE;
+    }
+    if cached {
+        wild |= EW_NOBREAK;
+    }
+    wild
+}
+
 pub(super) unsafe fn reovim_path_is_after(path: *const u8, length: usize) -> bool {
     // SAFETY: `path` points to a NUL-terminated string of at least `length` bytes.
     unsafe {
-        length >= 5
-            && (length == 5 || crate::paths::native::is_separator(*path.add(length - 6)))
-            && CStr::from_ptr(path.add(length - 5).cast()).to_bytes() == b"after"
+        if length < 5 {
+            return false;
+        }
+        let bytes = core::slice::from_raw_parts(path, length);
+        path_is_after_bytes(bytes, crate::paths::native::is_separator) && *path.add(length) == 0
     }
 }
 
@@ -97,22 +121,13 @@ impl Match {
     }
 
     unsafe fn patterns(&mut self, buf: *mut u8, cached: bool) {
+        // SAFETY: `buf` is a NUL-terminated scratch buffer of `search_host().limit` bytes; `self.name` is valid.
         unsafe {
             let base = len(buf);
             let tail = buf.add(base);
             let limit = super::retired::search_host().limit - base;
             let mut name = self.name;
-            let mut wild = if self.flags & DIRECTORY != 0 {
-                EW_DIR
-            } else {
-                EW_FILE
-            };
-            if self.flags & DIRECTORY_OR_FILE != 0 {
-                wild |= EW_DIR | EW_FILE;
-            }
-            if cached {
-                wild |= EW_NOBREAK;
-            }
+            let wild = wild_flags(self.flags, cached);
             while *name != 0 && self.keep_searching() {
                 reovim_copy_option_part(&mut name, tail, limit, c"\t ".as_ptr().cast_mut().cast());
                 if *crate::startup::globals_retired::p_verbose
@@ -280,5 +295,44 @@ pub(super) unsafe fn reovim_do_in_cached_path(
         query.missing(ptr::null());
         reovim_runtime_search_path_unref(path, &reference);
         i32::from(query.found)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn path_is_after_bytes_requires_exact_component() {
+        let is_sep = |b: u8| b == b'/' || b == b'\\';
+        assert!(path_is_after_bytes(b"after", is_sep));
+        assert!(path_is_after_bytes(b"/usr/share/nvim/after", is_sep));
+        assert!(path_is_after_bytes(b"C:\\nvim\\after", is_sep));
+        assert!(!path_is_after_bytes(b"before_after", is_sep));
+        assert!(!path_is_after_bytes(b"/after/", is_sep));
+        assert!(!path_is_after_bytes(b"aft", is_sep));
+        assert!(!path_is_after_bytes(b"", is_sep));
+    }
+
+    #[test]
+    fn allowed_filters_after_and_no_after_flags() {
+        assert!(allowed(false, 0));
+        assert!(allowed(true, 0));
+        assert!(!allowed(true, NO_AFTER));
+        assert!(allowed(false, NO_AFTER));
+        assert!(allowed(true, AFTER));
+        assert!(!allowed(false, AFTER));
+    }
+
+    #[test]
+    fn wild_flags_combines_directory_file_and_cached_bits() {
+        assert_eq!(wild_flags(0, false), EW_FILE);
+        assert_eq!(wild_flags(0, true), EW_FILE | EW_NOBREAK);
+        assert_eq!(wild_flags(DIRECTORY, false), EW_DIR);
+        assert_eq!(wild_flags(DIRECTORY_OR_FILE, false), EW_DIR | EW_FILE);
+        assert_eq!(
+            wild_flags(DIRECTORY_OR_FILE, true),
+            EW_DIR | EW_FILE | EW_NOBREAK
+        );
     }
 }

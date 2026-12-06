@@ -8,7 +8,10 @@ use crate::{
     value::abi_types::Exarg,
     value::mbyte::{Conversion, reovim_convert_setup_ext, reovim_enc_canonize},
 };
-use core::{ffi::c_void, ptr};
+use core::{
+    ffi::{CStr, c_void},
+    ptr,
+};
 
 #[repr(C)]
 pub(super) struct Commands {
@@ -24,7 +27,41 @@ pub(super) struct Commands {
     pub(super) error: unsafe fn(i32, *const u8),
 }
 
-use crate::ffi::libc_ext::snprintf;
+fn write_truncated_cstr(buf: &mut [u8], parts: &[&[u8]]) {
+    if buf.is_empty() {
+        return;
+    }
+    let max_bytes = buf.len() - 1;
+    let mut pos = 0;
+    for &part in parts {
+        let remaining = max_bytes - pos;
+        if remaining == 0 {
+            break;
+        }
+        let take = part.len().min(remaining);
+        buf[pos..pos + take].copy_from_slice(&part[..take]);
+        pos += take;
+    }
+    buf[pos] = 0;
+}
+
+fn format_source_str_name(buf: &mut [u8], name: &[u8], caller: &[u8], line: i32) {
+    let line_text = line.to_string();
+    write_truncated_cstr(
+        buf,
+        &[name, b" called at ", caller, b":", line_text.as_bytes()],
+    );
+}
+
+fn format_source_buffer_name(buf: &mut [u8], lua: bool, buf_id: i32) {
+    let prefix: &[u8] = if lua {
+        b":{range}lua buffer="
+    } else {
+        b":source buffer="
+    };
+    let id_text = buf_id.to_string();
+    write_truncated_cstr(buf, &[prefix, id_text.as_bytes()]);
+}
 
 pub(crate) unsafe fn reovim_do_source(
     name: *mut u8,
@@ -70,14 +107,9 @@ pub unsafe fn reovim_do_source_str(text: *const u8, mut name: *mut u8) -> i32 {
             .add((*exestack.get()).len as usize - 1);
         let mut buffer = [0u8; 256];
         if !(*entry).name.is_null() {
-            snprintf(
-                buffer.as_mut_ptr(),
-                buffer.len(),
-                c"%s called at %s:%d".as_ptr().cast(),
-                name,
-                (*entry).name,
-                (*entry).line,
-            );
+            let name_bytes = CStr::from_ptr(name.cast()).to_bytes();
+            let caller_bytes = CStr::from_ptr((*entry).name.cast()).to_bytes();
+            format_source_str_name(&mut buffer, name_bytes, caller_bytes, (*entry).line);
             name = buffer.as_mut_ptr();
         }
         super::engine::reovim_do_source_ext(
@@ -196,23 +228,15 @@ pub(super) unsafe fn reovim_do_source_buffer_init(
             h.full_name,
         );
         if name.is_null() {
-            let pattern = if lua {
-                c":{range}lua buffer=%d"
-            } else {
-                c":source buffer=%d"
-            };
-            snprintf(
-                h.io,
-                h.io_size,
-                pattern.as_ptr().cast(),
-                load::<i32>(
-                    *crate::startup::globals_retired::curbuf
-                        .get()
-                        .cast_const()
-                        .cast::<*mut c_void>(),
-                    h.buffer_id,
-                ),
+            let buf_id = load::<i32>(
+                *crate::startup::globals_retired::curbuf
+                    .get()
+                    .cast_const()
+                    .cast::<*mut c_void>(),
+                h.buffer_id,
             );
+            let io_buf = core::slice::from_raw_parts_mut(h.io, h.io_size);
+            format_source_buffer_name(io_buf, lua, buf_id);
             name = h.io;
         }
         let result = xstrdup(name);
@@ -270,5 +294,50 @@ pub(crate) unsafe fn reovim_ex_finish(e: *mut Exarg) {
         } else {
             (super::retired::commands_host().error)(4, ptr::null());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cstr_prefix(buf: &[u8]) -> &[u8] {
+        let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+        &buf[..end]
+    }
+
+    #[test]
+    fn format_source_str_name_formats_full_and_negative_line() {
+        let mut buf = [0xffu8; 64];
+        format_source_str_name(&mut buf, b"nvim_exec2", b"init.lua", 42);
+        assert_eq!(cstr_prefix(&buf), b"nvim_exec2 called at init.lua:42");
+
+        format_source_str_name(&mut buf, b"cmd", b"a.vim", -1);
+        assert_eq!(cstr_prefix(&buf), b"cmd called at a.vim:-1");
+    }
+
+    #[test]
+    fn format_source_str_name_truncates_and_nul_terminates() {
+        let mut small = [0xffu8; 10];
+        format_source_str_name(&mut small, b"nvim_exec2", b"init.lua", 42);
+        assert_eq!(small[9], 0);
+        assert_eq!(cstr_prefix(&small), b"nvim_exec");
+
+        let mut tiny = [0xffu8; 1];
+        format_source_str_name(&mut tiny, b"a", b"b", 1);
+        assert_eq!(tiny, [0]);
+
+        let mut empty = [];
+        format_source_str_name(&mut empty, b"a", b"b", 1);
+    }
+
+    #[test]
+    fn format_source_buffer_name_matches_lua_and_vim_formats() {
+        let mut buf = [0xffu8; 64];
+        format_source_buffer_name(&mut buf, false, 7);
+        assert_eq!(cstr_prefix(&buf), b":source buffer=7");
+
+        format_source_buffer_name(&mut buf, true, 123);
+        assert_eq!(cstr_prefix(&buf), b":{range}lua buffer=123");
     }
 }
