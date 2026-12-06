@@ -28,7 +28,7 @@ macro_rules! boundary {
         /// # Safety
         /// Native borrowed line/view/value storage and callbacks retain their contracts.
         #[allow(non_snake_case, unused_variables)]
-        pub unsafe fn $name($($arg:$typ),*)->$ret {
+        pub unsafe extern "C" fn $name($($arg:$typ),*)->$ret {
             #[allow(unused_unsafe)]
             unsafe {$body}
         }

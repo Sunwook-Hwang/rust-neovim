@@ -294,20 +294,9 @@ pub(crate) unsafe extern "C" fn reovim_restore_env_var(
     }
 }
 
-pub(crate) unsafe fn os_getenv(name: *const u8) -> *mut u8 {
-    // SAFETY: Caller passes a valid NUL-terminated `name` pointer.
-    unsafe { reovim_os_getenv(name) }
-}
-
-pub unsafe fn os_getenv_noalloc(name: *const u8) -> *mut u8 {
-    // SAFETY: Caller passes a valid NUL-terminated `name` pointer on the main thread.
-    unsafe { reovim_os_getenv_noalloc(name) }
-}
-
-pub(crate) unsafe fn os_unsetenv(name: *const u8) -> i32 {
-    // SAFETY: Caller passes a valid NUL-terminated `name` pointer.
-    unsafe { reovim_os_unsetenv(name) }
-}
+pub(crate) use reovim_os_getenv as os_getenv;
+pub use reovim_os_getenv_noalloc as os_getenv_noalloc;
+pub(crate) use reovim_os_unsetenv as os_unsetenv;
 
 #[cfg(test)]
 mod tests {

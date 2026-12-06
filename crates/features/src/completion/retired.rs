@@ -8,16 +8,20 @@
 //! against the original C definitions.
 #![allow(non_upper_case_globals, non_snake_case, dead_code)]
 pub use super::boundary::reovim_ExpandInit as ExpandInit;
-use super::boundary::{reovim_get_mapclear_arg, reovim_get_messages_arg, reovim_get_retab_arg};
+use super::boundary::{
+    reovim_get_mapclear_arg as get_mapclear_arg, reovim_get_messages_arg as get_messages_arg,
+    reovim_get_retab_arg as get_retab_arg,
+};
 use super::user_context::usercmd_retired::{
     get_user_cmd_addr_type, get_user_cmd_complete, get_user_cmd_flags, get_user_cmd_nargs,
     get_user_commands,
 };
 use super::{
     CompletionRuntime, GenericCompletion, PopupItem, reovim_f_cmdcomplete_info,
-    reovim_f_getcompletion, reovim_f_getcompletiontype, reovim_get_breakadd_arg,
-    reovim_get_filetypecmd_arg, reovim_get_healthcheck_names, reovim_get_lsp_arg,
-    reovim_get_scriptnames_arg,
+    reovim_f_getcompletion, reovim_f_getcompletiontype,
+    reovim_get_breakadd_arg as get_breakadd_arg, reovim_get_filetypecmd_arg as get_filetypecmd_arg,
+    reovim_get_healthcheck_names as get_healthcheck_names, reovim_get_lsp_arg as get_lsp_arg,
+    reovim_get_scriptnames_arg as get_scriptnames_arg,
 };
 pub use super::{
     reovim_ExpandCleanup as ExpandCleanup, reovim_ExpandGeneric as ExpandGeneric,
@@ -152,40 +156,7 @@ static RUNTIME: Runtime = Runtime(CompletionRuntime {
     search_first: globals_retired::search_first_line.get().cast(),
 });
 
-// `static` getters of the retired file, which forwarded to the Rust ports with the host
-// table of the C wrapper.
-unsafe extern "C" fn get_filetypecmd_arg(xp: *mut c_void, idx: i32) -> *mut u8 {
-    // SAFETY: Caller passes a valid expand context pointer and completion index.
-    unsafe { reovim_get_filetypecmd_arg(xp, idx) }
-}
-unsafe extern "C" fn get_breakadd_arg(xp: *mut c_void, idx: i32) -> *mut u8 {
-    // SAFETY: Caller passes a valid expand context pointer and completion index.
-    unsafe { reovim_get_breakadd_arg(xp, idx) }
-}
-unsafe extern "C" fn get_scriptnames_arg(xp: *mut c_void, idx: i32) -> *mut u8 {
-    // SAFETY: Caller passes a valid expand context pointer and completion index.
-    unsafe { reovim_get_scriptnames_arg(xp, idx) }
-}
-unsafe extern "C" fn get_retab_arg(xp: *mut c_void, idx: i32) -> *mut u8 {
-    // SAFETY: Caller passes a valid expand context pointer and completion index.
-    unsafe { reovim_get_retab_arg(xp, idx) }
-}
-unsafe extern "C" fn get_messages_arg(xp: *mut c_void, idx: i32) -> *mut u8 {
-    // SAFETY: Caller passes a valid expand context pointer and completion index.
-    unsafe { reovim_get_messages_arg(xp, idx) }
-}
-unsafe extern "C" fn get_mapclear_arg(xp: *mut c_void, idx: i32) -> *mut u8 {
-    // SAFETY: Caller passes a valid expand context pointer and completion index.
-    unsafe { reovim_get_mapclear_arg(xp, idx) }
-}
-unsafe extern "C" fn get_healthcheck_names(xp: *mut c_void, idx: i32) -> *mut u8 {
-    // SAFETY: Caller passes a valid expand context pointer and completion index.
-    unsafe { reovim_get_healthcheck_names(xp, idx) }
-}
-unsafe extern "C" fn get_lsp_arg(xp: *mut c_void, idx: i32) -> *mut u8 {
-    // SAFETY: Caller passes a valid expand context pointer and completion index.
-    unsafe { reovim_get_lsp_arg(xp, idx) }
-}
+// `static` getters of the retired file are imported directly above.
 
 /// `EXPAND_*` (cmdexpand_defs.h) of the generic-completion table.
 const EXPAND_COMMANDS: i32 = 1;

@@ -6900,74 +6900,19 @@ unsafe fn text_screenpos(
 }
 
 pub mod direct {
-    use super::*;
-
-    pub unsafe fn buflist_findnr(number: i32) -> *mut c_void {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-        unsafe { reovim_buflist_findnr(number) }
-    }
-
-    pub unsafe fn buflist_new(full: *mut u8, short: *mut u8, line: i32, flags: i32) -> *mut c_void {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-        unsafe { reovim_buflist_new(full, short, line, flags) }
-    }
-
-    pub unsafe fn buflist_setfpos(
-        buffer: *mut c_void,
-        window: *mut c_void,
-        line: i32,
-        col: i32,
-        copy_options: bool,
-    ) {
-        // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-        unsafe { reovim_buflist_setfpos(buffer, window, line, col, copy_options) }
-    }
-
-    pub unsafe fn do_autochdir() {
-        unsafe { reovim_do_autochdir() }
-    }
-
-    pub unsafe fn do_modelines(flags: i32) {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-        unsafe { reovim_do_modelines(flags) }
-    }
-
-    pub unsafe fn goto_tabpage(count: i32) {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-        unsafe { reovim_goto_tabpage(count) }
-    }
-
-    pub unsafe fn handle_swap_exists(old_buffer: *mut BufferRef) {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-        unsafe { reovim_handle_swap_exists(old_buffer) }
-    }
-
-    pub(crate) unsafe fn make_tabpages(maximum: i32) -> i32 {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-        unsafe { reovim_make_tabpages(maximum) }
-    }
-
-    pub(crate) unsafe fn make_windows(count: i32, vertical: bool) -> i32 {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-        unsafe { reovim_make_windows(count, vertical) }
-    }
-
-    pub unsafe fn may_trigger_win_scrolled_resized() {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-        unsafe { reovim_may_trigger_win_scrolled_resized() }
-    }
-
-    pub unsafe fn open_buffer(stdin: bool, args: *mut c_void, flags: i32) -> i32 {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-        unsafe { reovim_open_buffer(stdin, args, flags) }
-    }
-
-    pub unsafe fn set_buflisted(on: i32) {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-        unsafe { reovim_set_buflisted(on) }
-    }
-
     pub(crate) use super::super::reovim_win_count as win_count;
+    pub use super::reovim_buflist_findnr as buflist_findnr;
+    pub use super::reovim_buflist_new as buflist_new;
+    pub use super::reovim_buflist_setfpos as buflist_setfpos;
+    pub use super::reovim_do_autochdir as do_autochdir;
+    pub use super::reovim_do_modelines as do_modelines;
+    pub use super::reovim_goto_tabpage as goto_tabpage;
+    pub use super::reovim_handle_swap_exists as handle_swap_exists;
+    pub(crate) use super::reovim_make_tabpages as make_tabpages;
+    pub(crate) use super::reovim_make_windows as make_windows;
+    pub use super::reovim_may_trigger_win_scrolled_resized as may_trigger_win_scrolled_resized;
+    pub use super::reovim_open_buffer as open_buffer;
+    pub use super::reovim_set_buflisted as set_buflisted;
     pub use super::reovim_set_curbuf as set_curbuf;
     pub use super::reovim_setfname as setfname;
     pub(crate) use super::reovim_win_alloc_first as win_alloc_first;

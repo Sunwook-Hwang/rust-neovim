@@ -62,7 +62,7 @@ pub(crate) unsafe extern "C" fn reovim_os_chown(path: *const u8, uid: Owner, gid
     // SAFETY: the editor passes NUL-terminated paths.
     unsafe { UvError::status(fs::chown(CStr::from_ptr(path.cast()), uid, gid)) }
 }
-pub(crate) unsafe extern "C" fn reovim_os_fchown(fd: i32, uid: Owner, gid: Owner) -> i32 {
+pub unsafe extern "C" fn reovim_os_fchown(fd: i32, uid: Owner, gid: Owner) -> i32 {
     UvError::status(fs::fchown(fd, uid, gid))
 }
 pub(crate) unsafe extern "C" fn reovim_os_file_settime(
@@ -236,13 +236,8 @@ pub unsafe extern "C" fn reovim_os_realpath(name: *const u8, buf: *mut u8, size:
     }
 }
 
-pub(crate) unsafe fn os_exepath(buf: *mut u8, size: *mut usize) -> i32 {
-    unsafe { reovim_os_exepath(buf, size) }
-}
-
-pub unsafe fn os_fchown(fd: i32, uid: Owner, gid: Owner) -> i32 {
-    unsafe { reovim_os_fchown(fd, uid, gid) }
-}
+pub(crate) use reovim_os_exepath as os_exepath;
+pub use reovim_os_fchown as os_fchown;
 
 pub unsafe fn os_mkdir_recurse(
     path: *const u8,
@@ -254,6 +249,4 @@ pub unsafe fn os_mkdir_recurse(
     unsafe { reovim_os_mkdir_recurse(path, mode, failed, created, sep) }
 }
 
-pub unsafe fn os_remove(path: *const u8) -> i32 {
-    unsafe { reovim_os_remove(path) }
-}
+pub use reovim_os_remove as os_remove;

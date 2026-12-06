@@ -2387,22 +2387,9 @@ pub use frame::{bt_nofilename, reovim_bt_dontwrite};
 
 pub use frame::reovim_buf_jump_open_win;
 
-pub unsafe fn one_window_native(win: *mut c_void, tp: *mut c_void) -> bool {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe { reovim_one_window(win, tp) }
-}
-
-pub(crate) unsafe fn buf_valid_native(buf: *mut c_void) -> bool {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe { reovim_buf_valid(buf) }
-}
-
-pub(crate) unsafe fn buf_set_changedtick_native(buf: *mut c_void, tick: i64) {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        reovim_buf_set_changedtick(buf, tick);
-    }
-}
+pub(crate) use reovim_buf_set_changedtick as buf_set_changedtick_native;
+pub(crate) use reovim_buf_valid as buf_valid_native;
+pub use reovim_one_window as one_window_native;
 
 pub use frame::reovim_buflist_findname_exp;
 
@@ -2439,22 +2426,10 @@ pub use frame::{
 pub mod host {
     pub use super::direct::host_fns::*;
     pub use super::eval_retired::host_fns::*;
+    pub(crate) use super::frame::reovim_may_open_tabpage as may_open_tab;
     use super::*;
-    #[inline]
-    pub(crate) unsafe fn may_open_tab() -> i32 {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-        unsafe { frame::reovim_may_open_tabpage() }
-    }
-    #[inline]
-    pub unsafe fn check_cursor_col(a0: *mut c_void) {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-        unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor_col(a0) }
-    }
-    #[inline]
-    pub unsafe fn get_window_fill(a0: *mut c_void, a1: i32) -> i32 {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-        unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_win_get_fill(a0, a1) }
-    }
+    pub use crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor_col as check_cursor_col;
+    pub use crate::upcalls_l5_cursor::reovim_upcall_l5c_win_get_fill as get_window_fill;
     #[inline]
     pub(crate) unsafe fn scroll_halfway(a0: *mut c_void) {
         // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.

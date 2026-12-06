@@ -2438,19 +2438,9 @@ pub unsafe extern "C" fn reovim_render_layout_group(out: *mut usize, capacity: u
     values.len()
 }
 
-#[inline]
-pub(crate) unsafe fn cursor_uses_group(a0: i32) -> bool {
-    unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_cursor_mode_uses_syn_id(a0) }
-}
-
-pub unsafe fn init_highlight(both: bool, reset: bool) {
-    unsafe { reovim_init_highlight(both, reset) }
-}
-
-pub unsafe fn name_to_color(name: *const u8, index: *mut i32) -> i32 {
-    // SAFETY: Caller satisfies `reovim_name_to_color` contract.
-    unsafe { reovim_name_to_color(name, index) }
-}
+pub(crate) use crate::upcalls_l5_cursor::reovim_upcall_l5c_cursor_mode_uses_syn_id as cursor_uses_group;
+pub use reovim_init_highlight as init_highlight;
+pub use reovim_name_to_color as name_to_color;
 
 /// Parses a non-negative ASCII integer prefix matching `atoi` on a digit-leading argument.
 fn parse_cterm_color_number(bytes: &[u8]) -> i32 {

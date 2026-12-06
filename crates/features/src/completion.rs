@@ -24,7 +24,7 @@ macro_rules! internal {
         /// # Safety
         /// Arguments and host storage must obey the original completion contract.
         #[allow(non_snake_case, clippy::too_many_arguments)]
-        pub unsafe fn $name($($arg:$typ),*) -> $ret {
+        pub unsafe extern "C" fn $name($($arg:$typ),*) -> $ret {
             // SAFETY: Caller upholds the completion host and argument invariants.
             #[allow(unused_unsafe)]
             unsafe { $body }
@@ -36,7 +36,7 @@ macro_rules! export {
         /// # Safety
         /// Arguments and host storage must obey the original completion contract.
         #[allow(non_snake_case, clippy::too_many_arguments)]
-        pub unsafe fn $name($($arg:$typ),*) -> $ret {
+        pub unsafe extern "C" fn $name($($arg:$typ),*) -> $ret {
             // SAFETY: Caller upholds the completion host and argument invariants.
             #[allow(unused_unsafe)]
             unsafe { $body }

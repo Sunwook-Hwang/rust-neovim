@@ -14,23 +14,6 @@ pub mod recovery;
 pub mod report;
 pub mod selection;
 
-pub unsafe fn ml_append_buf(b: *mut c_void, n: i32, text: *mut u8, len: i32, newfile: bool) -> i32 {
-    // SAFETY: Caller upholds `ml_append_buf` buffer and line pointer contracts.
-    unsafe { reovim_ml_append_buffer(b, n, text, len, newfile) }
-}
-
-pub unsafe fn ml_delete_buf(b: *mut c_void, n: i32, message: bool) -> i32 {
-    // SAFETY: Caller upholds `ml_delete_buf` buffer contract.
-    unsafe { reovim_ml_delete_buffer(b, n, message) }
-}
-
-pub unsafe fn ml_replace_buf(
-    b: *mut c_void,
-    n: i32,
-    text: *mut u8,
-    copy: bool,
-    noalloc: bool,
-) -> i32 {
-    // SAFETY: Caller upholds `ml_replace_buf` buffer and line pointer contracts.
-    unsafe { reovim_ml_replace_buf(b, n, text, copy, noalloc) }
-}
+pub use reovim_ml_append_buffer as ml_append_buf;
+pub use reovim_ml_delete_buffer as ml_delete_buf;
+pub use reovim_ml_replace_buf as ml_replace_buf;

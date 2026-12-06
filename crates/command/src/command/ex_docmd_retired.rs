@@ -292,9 +292,9 @@ pub(crate) unsafe extern "C" fn win_valid(win: *const c_void) -> bool {
 }
 use crate::command::ex_cmds_retired::retired_check_fname as check_fname;
 pub(super) use crate::completion::ex_getln_retired::c_allbuf_locked as allbuf_locked;
-pub(super) use crate::completion::ex_getln_retired::c_curbuf_locked as curbuf_locked;
+pub(crate) use crate::completion::ex_getln_retired::c_curbuf_locked as curbuf_locked;
 pub(crate) use crate::completion::ex_getln_retired::c_text_locked as text_locked;
-pub(super) use crate::filesystem::operations::reovim_os_dirname as os_dirname;
+pub(crate) use crate::filesystem::operations::reovim_os_dirname as os_dirname;
 use crate::paths::file_search::vim_chdir;
 pub(crate) use crate::regex::entry_skip_regexp as skip_regexp;
 pub(super) use crate::storage::buffer_retired::otherfile;
@@ -398,7 +398,7 @@ pub(crate) unsafe extern "C" fn vim_regfree(prog: *mut Prog) {
 }
 pub(crate) use crate::arglist::retired::check_arg_idx;
 pub(super) use crate::autocmd::context::is_aucmd_win;
-use crate::completion::ex_getln_retired::c_cmdpreview_get_bufnr as cmdpreview_get_bufnr;
+pub(crate) use crate::completion::ex_getln_retired::c_cmdpreview_get_bufnr as cmdpreview_get_bufnr;
 pub(crate) use crate::completion::ex_getln_retired::c_cmdpreview_get_ns as cmdpreview_get_ns;
 use crate::completion::ex_getln_retired::c_get_text_locked_msg as get_text_locked_msg;
 pub(super) use crate::paths::file_search::vim_findfile_cleanup;
@@ -559,7 +559,7 @@ use crate::message::reovim_msg_ext_set_kind as msg_ext_set_kind;
 use crate::runtime::retired::c_getsourceline as getsourceline;
 use crate::startup::main_retired::getout;
 use crate::value::expression::evaluator::debugger::retired::entry_dbg_breakpoint as dbg_breakpoint;
-use crate::value::window::retired::win_split;
+pub(crate) use crate::value::window::retired::win_split;
 #[inline]
 pub(crate) unsafe extern "C-unwind" fn op_delete(oap: *mut Operator) -> i32 {
     unsafe { crate::upcalls_l5_edit::reovim_upcall_l5e_op_delete(oap.cast()) }
@@ -579,7 +579,7 @@ pub(crate) use crate::autocmd::retired::do_doautocmd;
 pub(crate) use crate::runtime::retired::c_source_runtime_vim_lua as source_runtime_vim_lua;
 pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_screen_resize as screen_resize;
 #[inline]
-pub(super) unsafe extern "C-unwind" fn eval_to_string(
+pub(crate) unsafe extern "C-unwind" fn eval_to_string(
     arg: *mut u8,
     convert: bool,
     use_sandbox: bool,
@@ -864,7 +864,7 @@ unsafe fn sourcing_entry() -> *mut u8 {
     }
 }
 
-unsafe extern "C" fn reovim_filename_source_name() -> *const u8 {
+pub(crate) unsafe extern "C" fn reovim_filename_source_name() -> *const u8 {
     unsafe { *(sourcing_entry().add(8).cast::<*const u8>()) }
 }
 
@@ -1328,9 +1328,7 @@ pub(crate) mod setting_native {
     /// Former `SettingHost.runtime_flags` (`DIP_ALL`).
     pub(crate) const RUNTIME_FLAGS: i32 = 1;
     /// Former `SettingHost.evaluate`.
-    pub(crate) unsafe fn evaluate(arg: *mut u8, convert: bool, use_sandbox: bool) -> *mut u8 {
-        unsafe { eval_to_string(arg, convert, use_sandbox) }
-    }
+    pub(crate) use super::eval_to_string as evaluate;
     /// Former `SettingHost.kind`.
     pub(crate) unsafe fn kind(kind: *const u8) {
         unsafe {
@@ -1447,11 +1445,9 @@ pub(crate) mod feature_native {
 }
 
 pub(crate) mod directory_native {
-    use super::*;
     #[allow(dead_code)]
-    pub(crate) unsafe fn dirname(buf: *mut u8, len: usize) -> i32 {
-        unsafe { super::os_dirname(buf, len) }
-    }
+    pub(crate) use super::os_dirname as dirname;
+    use super::*;
     pub(crate) fn offsets() -> *const usize {
         reovim_directory_offsets.as_ptr()
     }
@@ -1638,9 +1634,7 @@ pub mod filename_native {
             f(options, count, lnum)
         }
     }
-    pub(crate) unsafe fn sourcing_name() -> *const u8 {
-        unsafe { reovim_filename_source_name() }
-    }
+    pub(crate) use super::reovim_filename_source_name as sourcing_name;
     pub(crate) unsafe fn modify(
         src: *mut u8,
         tilde: bool,
@@ -2058,18 +2052,9 @@ pub mod dispatch_native {
             .cast_const()
             .cast::<i32>()
     }
-    #[inline]
-    pub(crate) unsafe fn text_locked() -> bool {
-        unsafe { super::text_locked() }
-    }
-    #[inline]
-    pub(crate) unsafe fn buffer_locked() -> bool {
-        unsafe { curbuf_locked() }
-    }
-    #[inline]
-    pub(crate) unsafe fn preview_buffer() -> i32 {
-        unsafe { cmdpreview_get_bufnr() }
-    }
+    pub(crate) use super::cmdpreview_get_bufnr as preview_buffer;
+    pub(crate) use super::curbuf_locked as buffer_locked;
+    pub(crate) use super::text_locked;
 }
 
 pub(crate) mod parser_native {
@@ -2103,9 +2088,7 @@ pub(crate) mod parser_native {
             .get()
             .cast::<i32>()
     }
-    pub(crate) unsafe fn message(s: *const u8, hl_id: i32) -> bool {
-        unsafe { msg(s, hl_id) }
-    }
+    pub(crate) use super::msg as message;
 }
 
 pub(crate) mod editing_native {
@@ -2187,9 +2170,7 @@ pub(crate) mod editing_native {
             f()
         }
     }
-    pub(crate) unsafe fn split(size: i32, flags: i32) -> i32 {
-        unsafe { win_split(size, flags) }
-    }
+    pub(crate) use super::win_split as split;
 }
 
 /// Former `CommandlineHost` fields, read directly from Native globals/callbacks.
