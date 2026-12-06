@@ -13,10 +13,10 @@ use crate::upcalls::{
     reovim_upcall_l3_profile_passed_limit as profile_passed_limit,
     reovim_upcall_l3_profile_setlimit as profile_setlimit,
     reovim_upcall_l3_utf_head_off as utf_head_off,
-    reovim_upcall_l3_utf_iscomposing as utf_iscomposing,
 };
 use core::{ffi::CStr, mem, ptr};
 use reovim_base::SyncCell;
+use reovim_base::grapheme::utf_iscomposing_legacy as utf_iscomposing;
 use reovim_base::{
     garray::GArray,
     grapheme::{self, utf8proc_grapheme_break_stateful},

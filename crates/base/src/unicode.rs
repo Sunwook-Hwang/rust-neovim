@@ -317,6 +317,17 @@ pub fn utf_class_with(c: i32, chartab: &[u64; 4], mut property: impl FnMut(i32) 
 
 /// # Safety
 /// chartab has four readable u64 keyword bitsets. property obeys the above contract.
+unsafe extern "C" fn unicode_property_bits_c(c: i32) -> u32 {
+    crate::utf8proc::unicode_property_bits(c)
+}
+
+/// # Safety
+/// `chartab` is null or points to the active buffer's 4-word `b_chartab` table.
+pub unsafe fn utf_class_with_chartab(c: i32, chartab: *const u64) -> i32 {
+    // SAFETY: Caller guarantees `chartab` is null or readable for 4 `u64` words.
+    unsafe { reovim_utf_class(c, chartab, unicode_property_bits_c) }
+}
+
 pub unsafe fn reovim_utf_class(c: i32, chartab: *const u64, property: Property) -> i32 {
     static EMPTY: [u64; 4] = [0; 4];
     // SAFETY: when `chartab` is non-null it has four readable `u64` keyword bitsets.

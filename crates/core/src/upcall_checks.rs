@@ -763,10 +763,6 @@ const _: () = {
         reovim_text::upcalls::reovim_upcall_l3_utf_head_off;
     let _: unsafe extern "C-unwind" fn(*const u8, *const u8) -> i32 =
         crate::upcall_exports_l3::reovim_upcall_l3_utf_head_off;
-    let _: unsafe extern "C-unwind" fn(i32, *const u64) -> i32 =
-        reovim_text::upcalls::reovim_upcall_l3_utf_class;
-    let _: unsafe extern "C-unwind" fn(i32, *const u64) -> i32 =
-        crate::upcall_exports_l3::reovim_upcall_l3_utf_class;
     let _: unsafe extern "C-unwind" fn(*const u8) = reovim_text::upcalls::reovim_upcall_l3_emsg;
     let _: unsafe extern "C-unwind" fn(*const u8) = crate::upcall_exports_l3::reovim_upcall_l3_emsg;
     let _: unsafe extern "C-unwind" fn(i32) -> bool =
@@ -975,10 +971,6 @@ const _: () = {
         reovim_text::upcalls::reovim_upcall_l3_ml_get_buf;
     let _: unsafe extern "C-unwind" fn(*mut c_void, i32) -> *mut u8 =
         crate::upcall_exports_l3::reovim_upcall_l3_ml_get_buf;
-    let _: unsafe extern "C-unwind" fn(i32) -> bool =
-        reovim_text::upcalls::reovim_upcall_l3_utf_iscomposing;
-    let _: unsafe extern "C-unwind" fn(i32) -> bool =
-        crate::upcall_exports_l3::reovim_upcall_l3_utf_iscomposing;
     let _: unsafe extern "C-unwind" fn() = reovim_text::upcalls::reovim_upcall_l3_os_breakcheck;
     let _: unsafe extern "C-unwind" fn() = crate::upcall_exports_l3::reovim_upcall_l3_os_breakcheck;
     let _: unsafe extern "C-unwind" fn(i64) -> u64 =
@@ -1025,10 +1017,6 @@ const _: () = {
         reovim_text::upcalls::reovim_upcall_l3_free_wild;
     let _: unsafe extern "C-unwind" fn(i32, *mut *mut u8) =
         crate::upcall_exports_l3::reovim_upcall_l3_free_wild;
-    let _: unsafe extern "C-unwind" fn(i32) -> bool =
-        reovim_text::upcalls::reovim_upcall_l3_is_pathsep;
-    let _: unsafe extern "C-unwind" fn(i32) -> bool =
-        crate::upcall_exports_l3::reovim_upcall_l3_is_pathsep;
     let _: unsafe extern "C-unwind" fn(i32) -> *mut u8 =
         reovim_text::upcalls::reovim_upcall_l3_get_xdg_home;
     let _: unsafe extern "C-unwind" fn(i32) -> *mut u8 =

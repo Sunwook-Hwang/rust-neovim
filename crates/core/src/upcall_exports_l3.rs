@@ -161,20 +161,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_utf_head_off(
 }
 
 /// # Safety
-/// Forwards `reovim_utf_class` with `reovim_unicode_property` for `reovim-text::spell_characters`.
-#[unsafe(export_name = "reovim_upcall_l3_utf_class")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_utf_class(c: i32, chartab: *const u64) -> i32 {
-    // SAFETY: caller guarantees `chartab` points to the active buffer's character table.
-    unsafe {
-        reovim_base::unicode::reovim_utf_class(
-            c,
-            chartab,
-            crate::value::mbyte::retired::reovim_unicode_property,
-        )
-    }
-}
-
-/// # Safety
 /// Forwards `message::emsg` for `reovim-text::spell_characters`.
 #[unsafe(export_name = "reovim_upcall_l3_emsg")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_emsg(s: *const u8) {
@@ -733,14 +719,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_ml_get_buf(
 }
 
 /// # Safety
-/// Forwards `utf_iscomposing_legacy` for `reovim-text::spell_suggest_walk`.
-#[unsafe(export_name = "reovim_upcall_l3_utf_iscomposing")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_utf_iscomposing(c: i32) -> bool {
-    // SAFETY: pure Unicode table lookup on codepoint `c`.
-    unsafe { crate::value::mbyte::retired::utf_iscomposing_legacy(c) }
-}
-
-/// # Safety
 /// Forwards `input::os::reovim_os_breakcheck` for `reovim-text::spell_suggest_walk`.
 #[unsafe(export_name = "reovim_upcall_l3_os_breakcheck")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_os_breakcheck() {
@@ -797,13 +775,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_redraw_all_later(kind: i32) {
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_free_wild(count: i32, files: *mut *mut u8) {
     // SAFETY: caller guarantees `files` came from `get_arglist_exp`.
     unsafe { crate::paths::native::free_wild(count, files) }
-}
-
-/// # Safety
-/// Forwards `paths::is_pathsep` for `reovim-text::spell_wordlist`.
-#[unsafe(export_name = "reovim_upcall_l3_is_pathsep")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_is_pathsep(c: i32) -> bool {
-    crate::paths::is_pathsep(c)
 }
 
 /// # Safety

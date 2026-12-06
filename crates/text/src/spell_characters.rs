@@ -5,11 +5,12 @@ use crate::upcalls::{
     reovim_upcall_l3_mb_isupper as mb_isupper, reovim_upcall_l3_mb_toupper as mb_toupper,
     reovim_upcall_l3_p_arshape_ptr as p_arshape_ptr, reovim_upcall_l3_p_enc_ptr as p_enc_ptr,
     reovim_upcall_l3_p_tbidi_ptr as p_tbidi_ptr, reovim_upcall_l3_text_fname as text_fname,
-    reovim_upcall_l3_utf_class as utf_class, reovim_upcall_l3_utf_head_off as utf_head_off,
+    reovim_upcall_l3_utf_head_off as utf_head_off,
 };
 use core::{ffi::c_void, ptr};
 use reovim_base::SyncCell;
 use reovim_base::text::{copy_option_part_cstr as copy_option_part, valid_name_cstr as valid_name};
+use reovim_base::unicode::utf_class_with_chartab as utf_class;
 use reovim_base::{
     garray::GArray,
     grapheme::{self, utf8proc_grapheme_break_stateful},

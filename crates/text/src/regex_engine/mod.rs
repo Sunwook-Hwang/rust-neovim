@@ -67,13 +67,13 @@ pub(crate) use crate::upcalls::reovim_upcall_l3_regex_message_arg as message_arg
 pub(crate) use crate::upcalls::reovim_upcall_l3_regex_sub_error as reovim_regex_sub_error;
 pub(crate) use crate::upcalls::reovim_upcall_l3_regex_virtual_width as reovim_regex_virtual_width;
 pub(crate) use crate::upcalls::reovim_upcall_l3_regex_word_text as word_text;
-pub(crate) use crate::upcalls::reovim_upcall_l3_utf_iscomposing as iscomposing;
 pub(crate) use allocation::reovim_xcalloc as calloc;
 pub use allocation::reovim_xfree as free;
 pub use allocation::reovim_xmalloc as alloc;
 pub(crate) use boundaries::reovim_regex_cpo_flags as cpo;
 pub(crate) use boundaries::reovim_regex_word as is_word;
 pub(crate) use garray::reovim_ga_grow as grow;
+pub(crate) use reovim_base::grapheme::utf_iscomposing_legacy as iscomposing;
 
 #[inline(always)]
 pub const fn bt_program_offset() -> usize {
@@ -842,7 +842,7 @@ fn reg_breakcheck() {
 #[inline]
 fn legacy_composing(c: i32) -> bool {
     // SAFETY: The pinned utf8proc Mn/Me categories begin at U+0300; pure codepoint lookup.
-    unsafe { c >= 0x300 && iscomposing(c) }
+    c >= 0x300 && iscomposing(c)
 }
 #[inline]
 /// # Safety

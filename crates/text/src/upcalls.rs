@@ -33,7 +33,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l3_mb_islower(c: i32) -> bool;
     pub fn reovim_upcall_l3_mb_toupper(c: i32) -> i32;
     pub fn reovim_upcall_l3_utf_head_off(base: *const u8, p: *const u8) -> i32;
-    pub fn reovim_upcall_l3_utf_class(c: i32, chartab: *const u64) -> i32;
     pub fn reovim_upcall_l3_emsg(s: *const u8);
     pub fn reovim_upcall_l3_text_fname(c: i32) -> bool;
     pub fn reovim_upcall_l3_os_fopen(path: *const u8, flags: *const u8) -> *mut c_void;
@@ -102,7 +101,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l3_spell_builder_conv_reset(spin: *mut c_void);
     pub fn reovim_upcall_l3_internal_error(msg: *const u8);
     pub fn reovim_upcall_l3_ml_get_buf(buf: *mut c_void, lnum: i32) -> *mut u8;
-    pub fn reovim_upcall_l3_utf_iscomposing(c: i32) -> bool;
     pub fn reovim_upcall_l3_os_breakcheck();
     pub fn reovim_upcall_l3_profile_setlimit(msec: i64) -> u64;
     pub fn reovim_upcall_l3_profile_passed_limit(tm: u64) -> bool;
@@ -118,7 +116,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l3_p_msm_ptr() -> *mut *mut u8;
     pub fn reovim_upcall_l3_redraw_all_later(kind: i32);
     pub fn reovim_upcall_l3_free_wild(count: i32, files: *mut *mut u8);
-    pub fn reovim_upcall_l3_is_pathsep(c: i32) -> bool;
     pub fn reovim_upcall_l3_get_xdg_home(kind: i32) -> *mut u8;
     pub fn reovim_upcall_l3_os_mkdir_recurse(
         path: *const u8,

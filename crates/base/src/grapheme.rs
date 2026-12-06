@@ -316,6 +316,12 @@ pub fn reovim_utf_byte2len(byte: i32) -> i32 {
 pub fn reovim_utf_iscomposing_legacy(category: i32) -> bool {
     matches!(category, 6 | 8)
 }
+
+/// Pure Safe Rust legacy composing-character predicate directly on a Unicode codepoint.
+#[inline]
+pub fn utf_iscomposing_legacy(c: i32) -> bool {
+    reovim_utf_iscomposing_legacy(crate::utf8proc::category(c))
+}
 /// # Safety
 /// The callback implements the native utf8proc Unicode pair predicate.
 pub unsafe fn reovim_utf_iscomposing_first(

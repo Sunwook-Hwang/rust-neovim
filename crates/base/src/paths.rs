@@ -360,6 +360,12 @@ unsafe extern "C" fn ascii_alpha_c(c: i32) -> i32 {
 
 const HOST_PATH_FLAGS: u32 = if cfg!(windows) { 1 } else { 0 };
 
+/// Returns `true` if `c` is a path separator on the current host platform.
+#[inline]
+pub fn is_pathsep(c: i32) -> bool {
+    separator(c, HOST_PATH_FLAGS, false)
+}
+
 /// # Safety
 /// `p` is null or a valid NUL-terminated path buffer.
 pub unsafe fn path_tail_cstr(p: *const u8) -> *mut u8 {
