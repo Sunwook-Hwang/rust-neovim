@@ -2117,17 +2117,45 @@ export!(reovim_ins_compl_infercase_gettext,(text:*const u8,character_count:i32,o
     if !array.data.is_null() {*to_free=array.data;array.data} else {*output=0;host::io_buffer()}
 });
 export_c!(reovim_ins_compl_add_infercase,(text:*mut u8,length:i32,ignore_case:bool,filename:*mut u8,direction:i32,continuation:bool,score:i32)->i32,{
-    let mut text=text;let mut to_free=ptr::null_mut();
-    if *host::ignore_case()!=0 && *(*host::current_buffer()).cast::<u8>().add(host::buffer_infer_case_offset()).cast::<i32>()!=0 && length>0 {
-        let mut source=text;let mut count=0;
-        while *source!=0 {source=advance_cluster(source);count+=1;}
-        let mut source=(*host::original()).data;let mut original_count=0;
-        while *source!=0 {source=advance_cluster(source);original_count+=1;}
-        text=reovim_ins_compl_infercase_gettext(text,count,original_count,count.min(original_count),&mut to_free);
+    let mut text = text;
+    let mut to_free = ptr::null_mut();
+    if *host::ignore_case() != 0
+        && *(*host::current_buffer())
+            .cast::<u8>()
+            .add(host::buffer_infer_case_offset())
+            .cast::<i32>()
+            != 0
+        && length > 0
+    {
+        let text_bytes = core::ffi::CStr::from_ptr(text.cast()).to_bytes();
+        let orig_bytes = core::ffi::CStr::from_ptr((*host::original()).data.cast()).to_bytes();
+        let step = |s: &[u8]| advance_cluster(s.as_ptr().cast_mut()).offset_from(s.as_ptr()) as usize;
+        let count = count_clusters(text_bytes, step);
+        let original_count = count_clusters(orig_bytes, step);
+        text = reovim_ins_compl_infercase_gettext(
+            text,
+            count,
+            original_count,
+            count.min(original_count),
+            &mut to_free,
+        );
     }
-    let flags=(if continuation {4} else {0}) | (if ignore_case {16} else {0});
-    let result=reovim_ins_compl_add(text,length,filename,ptr::null(),false,ptr::null_mut(),direction,flags,false,ptr::null(),score);
-    crate::allocation::xfree(to_free.cast());result
+    let flags = infercase_add_flags(continuation, ignore_case);
+    let result = reovim_ins_compl_add(
+        text,
+        length,
+        filename,
+        ptr::null(),
+        false,
+        ptr::null_mut(),
+        direction,
+        flags,
+        false,
+        ptr::null(),
+        score,
+    );
+    crate::allocation::xfree(to_free.cast());
+    result
 });
 export!(reovim_ins_compl_add_matches,(count:i32,matches:*mut *mut u8,ignore_case:i32)->(),{
     let mut direction= *host::direction();
@@ -4208,6 +4236,24 @@ fn leading_indent_len(line: &[u8]) -> usize {
         .count()
 }
 
+/// Counts grapheme clusters in `bytes` using the supplied cluster-length function.
+fn count_clusters(bytes: &[u8], cluster_len: impl Fn(&[u8]) -> usize) -> i32 {
+    let mut i = 0usize;
+    let mut count = 0i32;
+    while i < bytes.len() {
+        let step = cluster_len(&bytes[i..]).max(1).min(bytes.len() - i);
+        i += step;
+        count += 1;
+    }
+    count
+}
+
+/// Computes `CP_CONT | CP_ICASE` flags for `reovim_ins_compl_add_infercase`.
+#[inline]
+const fn infercase_add_flags(continuation: bool, ignore_case: bool) -> i32 {
+    (if continuation { 4 } else { 0 }) | (if ignore_case { 16 } else { 0 })
+}
+
 #[cfg(test)]
 mod common_prefix_tests {
     use super::common_char_bytes;
@@ -4515,5 +4561,21 @@ mod arena_tests {
         assert_eq!(leading_indent_len(b"abc"), 0);
         assert_eq!(leading_indent_len(b" \t  abc"), 4);
         assert_eq!(leading_indent_len(b"\t\t"), 2);
+
+        assert_eq!(count_clusters(b"", |_| 1), 0);
+        assert_eq!(count_clusters(b"hello", |_| 1), 5);
+        assert_eq!(
+            count_clusters("한글a".as_bytes(), |s| {
+                core::str::from_utf8(s)
+                    .ok()
+                    .and_then(|t| t.chars().next())
+                    .map_or(1, char::len_utf8)
+            }),
+            3
+        );
+        assert_eq!(infercase_add_flags(false, false), 0);
+        assert_eq!(infercase_add_flags(true, false), 4);
+        assert_eq!(infercase_add_flags(false, true), 16);
+        assert_eq!(infercase_add_flags(true, true), 20);
     }
 }
