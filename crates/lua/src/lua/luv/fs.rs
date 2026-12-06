@@ -398,23 +398,29 @@ unsafe fn access_mode(l: *mut State, index: i32) -> i32 {
             );
         }
         let string = lua::lua_tolstring(l, index, ptr::null_mut());
-        let mut mode = 0;
-        for byte in CStr::from_ptr(string.cast()).to_bytes() {
-            mode |= match byte {
-                b'r' | b'R' => 4,
-                b'w' | b'W' => 2,
-                b'x' | b'X' => 1,
-                _ => {
-                    return lua::luaL_argerror(
-                        l,
-                        index,
-                        c"Unknown character in access mode string".as_ptr().cast(),
-                    );
-                }
-            };
-        }
+        let Some(mode) = parse_access_mode(CStr::from_ptr(string.cast()).to_bytes()) else {
+            return lua::luaL_argerror(
+                l,
+                index,
+                c"Unknown character in access mode string".as_ptr().cast(),
+            );
+        };
         mode
     }
+}
+
+/// Pure Safe Rust parser for `uv.fs_access` mode strings (`r`/`w`/`x`, case-insensitive).
+pub fn parse_access_mode(bytes: &[u8]) -> Option<i32> {
+    let mut mode = 0;
+    for &byte in bytes {
+        mode |= match byte {
+            b'r' | b'R' => 4,
+            b'w' | b'W' => 2,
+            b'x' | b'X' => 1,
+            _ => return None,
+        };
+    }
+    Some(mode)
 }
 
 unsafe fn modification_time(l: *mut State, index: i32) -> f64 {
@@ -877,3 +883,22 @@ pub(super) const FUNCTIONS: &[Method] = &[
     (c"fs_closedir", closedir),
     (c"fs_statfs", statfs),
 ];
+
+#[cfg(test)]
+mod fs_safe_tests {
+    use super::{open_flags, parse_access_mode};
+
+    #[test]
+    fn parse_access_mode_and_open_flags_validate_inputs() {
+        assert_eq!(parse_access_mode(b""), Some(0));
+        assert_eq!(parse_access_mode(b"r"), Some(4));
+        assert_eq!(parse_access_mode(b"W"), Some(2));
+        assert_eq!(parse_access_mode(b"x"), Some(1));
+        assert_eq!(parse_access_mode(b"rWx"), Some(7));
+        assert_eq!(parse_access_mode(b"rz"), None);
+
+        assert!(open_flags("r").is_some());
+        assert!(open_flags("w+").is_some());
+        assert!(open_flags("invalid_mode").is_none());
+    }
+}

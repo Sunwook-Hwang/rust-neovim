@@ -25,14 +25,17 @@ use crate::upcalls::{
     reovim_upcall_l3_utf_head_off as utf_head_off, reovim_upcall_l3_utfc_ptr2len as utfc_ptr2len,
     reovim_upcall_l3_vim_fgets as vim_fgets,
 };
-use core::{ffi::c_void, mem, ptr};
+use core::{
+    ffi::{CStr, c_void},
+    mem, ptr,
+};
 use reovim_base::allocation;
 use reovim_base::{
     hash::reovim_hash_hash,
     hashtab::{self, HashTable},
     hashtab_retired::HASH_REMOVED as hash_removed,
     libc_ext::fclose,
-    text_unicode, utf8,
+    utf8,
 };
 
 const OK: i32 = 1;
@@ -883,34 +886,23 @@ pub unsafe fn read_words(spin: *mut c_void, fname: *const u8) -> i32 {
             let mut regionmask = *region;
 
             // Check for flags and region after a slash.
-            let mut p = text_unicode::reovim_text_strchr(line, i32::from(b'/'));
-            if !p.is_null() {
+            let line_bytes = CStr::from_ptr(line.cast()).to_bytes();
+            if let Some(slash_idx) = find_wordfile_slash(line_bytes) {
+                let p = line.add(slash_idx);
                 *p = 0;
-                p = p.add(1);
-                while *p != 0 {
-                    if *p == b'=' {
-                        flags |= WF_KEEPCAP | WF_FIXCAP;
-                    } else if *p == b'!' {
-                        flags |= WF_BANNED;
-                    } else if *p == b'?' {
-                        flags |= WF_RARE;
-                    } else if (*p).is_ascii_digit() {
-                        // The first region number resets the mask to no regions.
-                        if flags & WF_REGION == 0 {
-                            regionmask = 0;
-                        }
-                        flags |= WF_REGION;
-                        let nr = i32::from(*p - b'0');
-                        if nr == 0 || nr > *region_count {
-                            message(M_REGION_NUMBER, fname, lnum, p, 0);
-                            break;
-                        }
-                        regionmask |= 1 << (nr - 1);
-                    } else {
-                        message(M_FLAGS, fname, lnum, p, 0);
-                        break;
+                let suffix_ptr = p.add(1);
+                let suffix = &line_bytes[slash_idx + 1..];
+                let parsed = parse_wordfile_slash_flags(suffix, regionmask, *region_count);
+                flags = parsed.flags;
+                regionmask = parsed.regionmask;
+                match parsed.error {
+                    Some(WordfileSlashError::InvalidRegion { offset }) => {
+                        message(M_REGION_NUMBER, fname, lnum, suffix_ptr.add(offset), 0);
                     }
-                    p = p.add(1);
+                    Some(WordfileSlashError::InvalidFlag { offset }) => {
+                        message(M_FLAGS, fname, lnum, suffix_ptr.add(offset), 0);
+                    }
+                    None => {}
                 }
             }
 
@@ -934,5 +926,111 @@ pub unsafe fn read_words(spin: *mut c_void, fname: *const u8) -> i32 {
             reovim_spell_wordfile_ignored(spin, non_ascii);
         }
         retval
+    }
+}
+
+/// Error reported while parsing wordfile `/flags` suffixes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WordfileSlashError {
+    InvalidRegion { offset: usize },
+    InvalidFlag { offset: usize },
+}
+
+/// Parsed wordfile `/flags` and region mask result.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WordfileSlashFlags {
+    pub flags: i32,
+    pub regionmask: i32,
+    pub error: Option<WordfileSlashError>,
+}
+
+/// Pure Safe Rust finder for the first `/` byte in a wordfile entry line.
+pub fn find_wordfile_slash(line: &[u8]) -> Option<usize> {
+    line.iter().position(|&b| b == b'/')
+}
+
+/// Pure Safe Rust parser for wordfile `/=!?\d` suffixes following a word entry.
+pub fn parse_wordfile_slash_flags(
+    suffix: &[u8],
+    default_region: i32,
+    region_count: i32,
+) -> WordfileSlashFlags {
+    let mut flags = 0;
+    let mut regionmask = default_region;
+    let mut error = None;
+    for (offset, &byte) in suffix.iter().enumerate() {
+        match byte {
+            b'=' => flags |= WF_KEEPCAP | WF_FIXCAP,
+            b'!' => flags |= WF_BANNED,
+            b'?' => flags |= WF_RARE,
+            b'0'..=b'9' => {
+                if flags & WF_REGION == 0 {
+                    regionmask = 0;
+                }
+                flags |= WF_REGION;
+                let nr = i32::from(byte - b'0');
+                if nr == 0 || nr > region_count {
+                    error = Some(WordfileSlashError::InvalidRegion { offset });
+                    break;
+                }
+                regionmask |= 1 << (nr - 1);
+            }
+            _ => {
+                error = Some(WordfileSlashError::InvalidFlag { offset });
+                break;
+            }
+        }
+    }
+    WordfileSlashFlags {
+        flags,
+        regionmask,
+        error,
+    }
+}
+
+#[cfg(test)]
+mod spell_wordfile_safe_tests {
+    use super::{
+        WF_BANNED, WF_FIXCAP, WF_KEEPCAP, WF_RARE, WF_REGION, WordfileSlashError,
+        WordfileSlashFlags, find_wordfile_slash, parse_wordfile_slash_flags,
+    };
+
+    #[test]
+    fn wordfile_slash_flags_parse_valid_and_invalid_suffixes() {
+        assert_eq!(find_wordfile_slash(b"hello/=!12"), Some(5));
+        assert_eq!(find_wordfile_slash(b"hello"), None);
+
+        assert_eq!(
+            parse_wordfile_slash_flags(b"=!?13", 0xff, 4),
+            WordfileSlashFlags {
+                flags: WF_KEEPCAP | WF_FIXCAP | WF_BANNED | WF_RARE | WF_REGION,
+                regionmask: 0b0101,
+                error: None,
+            }
+        );
+        assert_eq!(
+            parse_wordfile_slash_flags(b"=0", 0xff, 4),
+            WordfileSlashFlags {
+                flags: WF_KEEPCAP | WF_FIXCAP | WF_REGION,
+                regionmask: 0,
+                error: Some(WordfileSlashError::InvalidRegion { offset: 1 }),
+            }
+        );
+        assert_eq!(
+            parse_wordfile_slash_flags(b"5", 0xff, 4),
+            WordfileSlashFlags {
+                flags: WF_REGION,
+                regionmask: 0,
+                error: Some(WordfileSlashError::InvalidRegion { offset: 0 }),
+            }
+        );
+        assert_eq!(
+            parse_wordfile_slash_flags(b"?x", 0x0f, 4),
+            WordfileSlashFlags {
+                flags: WF_RARE,
+                regionmask: 0x0f,
+                error: Some(WordfileSlashError::InvalidFlag { offset: 1 }),
+            }
+        );
     }
 }

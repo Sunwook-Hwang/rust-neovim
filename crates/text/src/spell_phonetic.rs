@@ -5,7 +5,7 @@ use crate::{
     upcalls::reovim_upcall_l3_curwin_ptr as curwin_ptr,
 };
 use core::{ffi::c_void, ptr};
-use reovim_base::{allocation, garray::GArray, text, text_unicode, unicode, utf8};
+use reovim_base::{allocation, garray::GArray, text, unicode, utf8};
 unsafe fn field<T>(p: *mut c_void, n: usize) -> *mut T {
     unsafe { p.cast::<u8>().add(n).cast() }
 }
@@ -238,7 +238,9 @@ unsafe fn sal(slang: *mut Slang, input: *const u8, res: *mut u8) {
                     }
                     ws = (*rule).sm_to_w;
                     s = (*rule).sm_rules;
-                    p0 = i32::from(!text_unicode::reovim_text_strchr(s, 60).is_null());
+                    p0 = i32::from(sal_rules_has_followup(
+                        core::ffi::CStr::from_ptr(s.cast()).to_bytes(),
+                    ));
                     if p0 == 1 && z == 0 {
                         if reslen > 0
                             && !ws.is_null()
@@ -368,3 +370,21 @@ export!(reovim_spell_phonetic_sofo,sofo,(p:*mut Slang,w:*const u8,r:*mut u8)->()
 export!(reovim_spell_phonetic_sal,sal,(p:*mut Slang,w:*const u8,r:*mut u8)->());
 export!(reovim_spell_phonetic_fold,fold,(p:*mut Slang,w:*mut u8,f:bool,r:*mut u8)->());
 export!(reovim_spell_phonetic_eval,eval,(w:*const u8)->*mut u8);
+
+/// Pure Safe Rust check for whether a SAL rule suffix contains the `<` follow-up directive.
+pub fn sal_rules_has_followup(rules: &[u8]) -> bool {
+    rules.contains(&b'<')
+}
+
+#[cfg(test)]
+mod spell_phonetic_safe_tests {
+    use super::sal_rules_has_followup;
+
+    #[test]
+    fn sal_rules_has_followup_detects_angle_bracket() {
+        assert!(sal_rules_has_followup(b"<"));
+        assert!(sal_rules_has_followup(b"abc<def"));
+        assert!(!sal_rules_has_followup(b"abc>def"));
+        assert!(!sal_rules_has_followup(b""));
+    }
+}
