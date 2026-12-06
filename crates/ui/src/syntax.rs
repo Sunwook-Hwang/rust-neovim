@@ -5569,6 +5569,22 @@ unsafe fn init_syn_patterns() {
     }
 }
 export!(reovim_init_syn_patterns,init_syn_patterns,()->());
+/// Parse one `:syntax keyword` token up to ASCII whitespace, unescaping `\` + next byte,
+/// append the unescaped token followed by a NUL byte into `out`, and return the number
+/// of input bytes consumed.
+pub(crate) fn push_unescaped_syn_keyword(input: &[u8], out: &mut Vec<u8>) -> usize {
+    let mut i = 0usize;
+    while i < input.len() && input[i] != b' ' && input[i] != b'\t' {
+        if input[i] == b'\\' && i + 1 < input.len() {
+            i += 1;
+        }
+        out.push(input[i]);
+        i += 1;
+    }
+    out.push(0);
+    i
+}
+
 unsafe fn syn_cmd_keyword(args: *mut c_void, _syncing: i32) {
     // SAFETY: `syn_cmd_keyword` upholds native syntax pointer, GArray, and host lifetime invariants.
     unsafe {
@@ -5605,14 +5621,11 @@ unsafe fn syn_cmd_keyword(args: *mut c_void, _syncing: i32) {
                     if rest.is_null() || ends_command(*rest) {
                         break;
                     }
-                    while *rest != 0 && *rest != b' ' && *rest != b'\t' {
-                        if *rest == b'\\' && *rest.add(1) != 0 {
-                            rest = rest.add(1);
-                        }
-                        buffer.push(*rest);
-                        rest = rest.add(1);
-                    }
-                    buffer.push(0);
+                    let consumed = push_unescaped_syn_keyword(
+                        core::ffi::CStr::from_ptr(rest.cast()).to_bytes(),
+                        &mut buffer,
+                    );
+                    rest = rest.add(consumed);
                     count += 1;
                     rest = skipwhite(rest);
                 }
@@ -6911,5 +6924,18 @@ mod tests {
         );
         assert_eq!(parse_syn_region_key(b"contains=ALL"), None);
         assert_eq!(parse_syn_region_key(b""), None);
+    }
+
+    #[test]
+    fn push_unescaped_syn_keyword_unescapes_and_nul_terminates() {
+        let mut out = Vec::new();
+        let n = push_unescaped_syn_keyword(b"foo\\ bar baz", &mut out);
+        assert_eq!(n, 8);
+        assert_eq!(out, b"foo bar\0");
+
+        out.clear();
+        let n = push_unescaped_syn_keyword(b"end\\", &mut out);
+        assert_eq!(n, 4);
+        assert_eq!(out, b"end\\\0");
     }
 }

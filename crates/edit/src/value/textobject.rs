@@ -118,15 +118,9 @@ unsafe fn findsent(dir: i32, mut count: i32) -> i32 {
 
                 // remember the line where the search started
                 let startlnum = pos.line;
-                let mut cpo = *retired::p_cpo();
-                let mut cpo_j = false;
-                while *cpo != 0 {
-                    if *cpo == b'J' {
-                        cpo_j = true;
-                        break;
-                    }
-                    cpo = cpo.add(1);
-                }
+                let cpo_j = core::ffi::CStr::from_ptr((*retired::p_cpo()).cast())
+                    .to_bytes()
+                    .contains(&b'J');
 
                 loop {
                     // find end of sentence

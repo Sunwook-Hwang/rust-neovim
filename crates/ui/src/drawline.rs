@@ -840,11 +840,11 @@ pub(crate) unsafe fn reovim_get_rightmost_vcol(win: *mut c_void, columns: *const
             0
         };
         if !columns.is_null() {
-            let mut i = 0;
-            while *columns.add(i) >= 0 {
-                right = right.max(*columns.add(i));
-                i += 1;
+            let mut len = 0usize;
+            while *columns.add(len) >= 0 {
+                len += 1;
             }
+            right = max_non_negative_column(right, core::slice::from_raw_parts(columns, len));
         }
         right
     }
@@ -1862,6 +1862,11 @@ impl Drop for StatusColScratch {
 pub mod retired;
 pub mod winline;
 
+/// Pure Safe helper returning the maximum of `initial` and all values in `columns`.
+pub(crate) fn max_non_negative_column(initial: i32, columns: &[i32]) -> i32 {
+    columns.iter().copied().fold(initial, i32::max)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
@@ -1915,5 +1920,9 @@ mod tests {
             select_number_highlight_kind(false, false, 5, 10),
             NUMBER_HIGHLIGHT
         );
+
+        assert_eq!(super::max_non_negative_column(0, &[80, 120, 40]), 120);
+        assert_eq!(super::max_non_negative_column(100, &[80, 40]), 100);
+        assert_eq!(super::max_non_negative_column(0, &[]), 0);
     }
 }

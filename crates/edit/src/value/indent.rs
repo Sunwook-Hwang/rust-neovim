@@ -818,15 +818,9 @@ unsafe fn get_expr_indent() -> i32 {
         crate::cursor::reovim_check_cursor_col(*host::current_win());
         *host::state() = state;
         if *host::did_throw() {
-            let mut p = *host::debug();
-            let mut has_t = false;
-            while *p != 0 {
-                if *p == b't' {
-                    has_t = true;
-                    break;
-                }
-                p = p.add(1);
-            }
+            let has_t = core::ffi::CStr::from_ptr((*host::debug()).cast())
+                .to_bytes()
+                .contains(&b't');
             if !has_t || *host::trylevel() == 0 {
                 retired::handle_did_throw();
                 *host::did_throw() = false;
@@ -1251,46 +1245,8 @@ unsafe fn get_lisp_indent(context: *mut c_void) -> i32 {
             if retired::linewhite((*cursor()).line) {
                 continue;
             }
-            let mut that = retired::native_edit_line(*host::current_buf(), (*cursor()).line);
-            while *that != 0 {
-                if *that == b';' {
-                    while *that.add(1) != 0 {
-                        that = that.add(1);
-                    }
-                } else if *that == b'\\' {
-                    if *that.add(1) != 0 {
-                        that = that.add(1);
-                    }
-                } else {
-                    if *that == b'"' && *that.add(1) != 0 {
-                        loop {
-                            that = that.add(1);
-                            if *that == 0 || *that == b'"' {
-                                break;
-                            }
-                            if *that == b'\\' {
-                                that = that.add(1);
-                                if *that == 0 {
-                                    break;
-                                }
-                                if *that.add(1) == 0 {
-                                    that = that.add(1);
-                                    break;
-                                }
-                            }
-                        }
-                        if *that == 0 {
-                            break;
-                        }
-                    }
-                    if matches!(*that, b'(' | b'[') {
-                        parencount += 1;
-                    } else if matches!(*that, b')' | b']') {
-                        parencount -= 1;
-                    }
-                }
-                that = that.add(1);
-            }
+            let that = retired::native_edit_line(*host::current_buf(), (*cursor()).line);
+            parencount += lisp_paren_delta(core::ffi::CStr::from_ptr(that.cast()).to_bytes());
             if parencount == 0 {
                 amount = retired::entry_get_indent_lnum((*cursor()).line);
                 break;
@@ -1794,6 +1750,48 @@ export!(reovim_ex_retab,ex_retab,(ex:*mut c_void,context:*mut c_void) -> ());
 
 pub mod retired;
 
+/// Pure Safe Rust Lisp parenthesis/bracket balance delta for a single line.
+/// Ignores `;` line comments, `\`-escaped characters, and `"..."` string literals.
+pub(crate) fn lisp_paren_delta(line: &[u8]) -> i32 {
+    let mut delta = 0i32;
+    let mut i = 0usize;
+    while i < line.len() {
+        match line[i] {
+            b';' => break,
+            b'\\' => {
+                i += if i + 1 < line.len() { 2 } else { 1 };
+            }
+            b'"' if i + 1 < line.len() => {
+                i += 1;
+                while i < line.len() && line[i] != b'"' {
+                    if line[i] == b'\\' {
+                        i += 1;
+                        if i >= line.len() {
+                            break;
+                        }
+                    }
+                    i += 1;
+                }
+                if i < line.len() {
+                    i += 1;
+                }
+            }
+            b'(' | b'[' => {
+                delta += 1;
+                i += 1;
+            }
+            b')' | b']' => {
+                delta -= 1;
+                i += 1;
+            }
+            _ => {
+                i += 1;
+            }
+        }
+    }
+    delta
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1950,5 +1948,10 @@ mod tests {
         assert_eq!(super::parse_retab_indentonly(b"-indentonly  \t4"), Some(14));
         assert_eq!(super::parse_retab_indentonly(b"-indentonlyx"), None);
         assert_eq!(super::parse_retab_indentonly(b"4"), None);
+
+        assert_eq!(super::lisp_paren_delta(b"(defun foo (x) (+ x 1))"), 0);
+        assert_eq!(super::lisp_paren_delta(b"(let ([a 1] ; ) ignored"), 2);
+        assert_eq!(super::lisp_paren_delta(b"(str \"(\\\"(\") )"), 0);
+        assert_eq!(super::lisp_paren_delta(b"\\( )"), -1);
     }
 }
