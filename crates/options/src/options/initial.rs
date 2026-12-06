@@ -12,11 +12,6 @@ pub(crate) const BACKUP_INDEX: i32 = 19;
 pub(crate) const CDPATH_INDEX: i32 = 33;
 /// 1: UNIX, 2: BACKSLASH_IN_FILENAME, 4: MSWIN.
 pub(crate) const PATH_FLAGS: u32 = if cfg!(windows) { 2 | 4 } else { 1 };
-/// `STRNICMP`: `strncasecmp` on Unix, `_strnicmp` on Windows.
-#[cfg(windows)]
-use crate::ffi::libc_ext::_strnicmp as prefix_compare;
-#[cfg(unix)]
-use crate::ffi::libc_ext::strncasecmp as prefix_compare;
 const SEPARATOR: *const u8 = if cfg!(windows) {
     c"\\".as_ptr().cast()
 } else {
@@ -29,15 +24,6 @@ const TEMPORARY: *const u8 = if cfg!(target_os = "macos") {
 } else {
     ptr::null()
 };
-macro_rules! initial {
-    ($name:ident,($($arg:ident:$typ:ty),*)->$ret:ty,$h:ident,$body:block)=>{
-        /// # Safety
-        /// Native storage, returned environment ownership and platform services obey the original contracts.
-        pub unsafe extern "C" fn $name($($arg:$typ,)*)->$ret {
-            unsafe {let $h=&super::retired::REOVIM_OPTION_HOST.0;$body}
-        }
-    };
-}
 fn shell_contains(needle: &[u8]) -> bool {
     // SAFETY: Main-thread read of the initialized NUL-terminated `'shell'` global `p_sh`.
     unsafe {
@@ -53,26 +39,21 @@ pub extern "C" fn reovim_csh_like_shell() -> i32 {
 pub extern "C" fn reovim_fish_like_shell() -> bool {
     shell_contains(b"fish")
 }
-initial!(reovim_is_tty_option,(name:*const u8)->bool,h,{!reovim_find_tty_option_end(name,h).is_null()});
-initial!(reovim_did_set_shellslash,()->*const u8,h,{
+option_cb!(reovim_is_tty_option,(name:*const u8)->bool,h,{!reovim_find_tty_option_end(name,h).is_null()});
+option_cb!(reovim_did_set_shellslash,()->*const u8,h,{
     let _=h;
     // buf_adjust / alist_adjust / scripts_adjust (BACKSLASH_IN_FILENAME) were `NULL` host
     // entries: Windows is not built, so this is never reached (as before).
     core::hint::unreachable_unchecked()
 });
-initial!(reovim_set_helplang_default,(language:*const u8)->(),h,{
-    if language.is_null() {return;}
-    let length=bytes(language).len();
-    if length<2 || lifecycle::reovim_option_was_set(HELP_INDEX) {return;}
+option_cb!(reovim_set_helplang_default,(language:*const u8)->(),h,{
+    if language.is_null() || lifecycle::reovim_option_was_set(HELP_INDEX) { return; }
+    let Some(code) = parse::normalize_helplang(bytes(language)) else { return; };
     let help_language = (&raw mut crate::startup::globals_retired::p_hlg).cast::<*mut u8>();
-    free_option(h,*help_language);
-    let text=duplicate_option_text(h,core::slice::from_raw_parts(language,length));*help_language=text;
-    if prefix_compare(text,c"zh_".as_ptr().cast(),3)==0 && length>=5 {
-        *text=(*text.add(3)).to_ascii_lowercase();*text.add(1)=(*text.add(4)).to_ascii_lowercase();
-    }else if *text==b'C' {*text=b'e';*text.add(1)=b'n';}
-    *text.add(2)=0;
+    free_option(h, *help_language);
+    *help_language = duplicate_option_text(h, &code);
 });
-initial!(reovim_set_init_default_shell,()->(),h,{
+option_cb!(reovim_set_init_default_shell,()->(),h,{
     let _=h;
     let shell=crate::environment::access::reovim_os_getenv(c"SHELL".as_ptr().cast());
     if !shell.is_null() {
@@ -85,7 +66,7 @@ initial!(reovim_set_init_default_shell,()->(),h,{
         crate::allocation::xfree(shell.cast());
     }
 });
-initial!(reovim_set_init_default_cdpath,()->(),h,{
+option_cb!(reovim_set_init_default_cdpath,()->(),h,{
     let _=h;
     let value=crate::options::retired::vim_getenv(c"CDPATH".as_ptr().cast());
     if value.is_null() {return;}
@@ -98,7 +79,7 @@ initial!(reovim_set_init_default_cdpath,()->(),h,{
     lifecycle::reovim_change_option_default(CDPATH_INDEX,OptionValue{kind:2,data:OptionData{string:OptionString{data:text,size:length}}});
     crate::allocation::xfree(value.cast());
 });
-initial!(reovim_set_init_default_backupskip,()->(),h,{
+option_cb!(reovim_set_init_default_backupskip,()->(),h,{
     let mut output=vec![0u8];let mut item=Vec::new();
     for index in 0..4 {
         let temporary=index==0;
@@ -121,7 +102,7 @@ initial!(reovim_set_init_default_backupskip,()->(),h,{
         let text=duplicate_option_text(h,&output[..output.len()-1]);lifecycle::reovim_set_string_default(BACKUP_INDEX,text,true);
     }
 });
-initial!(reovim_set_init_expand_env,()->(),h,{
+option_cb!(reovim_set_init_expand_env,()->(),h,{
     for index in 0..super::OPTION_COUNT as i32 {
         let option=lifecycle::reovim_get_option(index);let flags=load::<u32>(option,super::OPTION_FLAGS);
         if flags&2!=0 {continue;}
@@ -133,7 +114,7 @@ initial!(reovim_set_init_expand_env,()->(),h,{
         }
     }
 });
-initial!(reovim_set_init_fenc_default,()->(),h,{
+option_cb!(reovim_set_init_fenc_default,()->(),h,{
     let encoding=crate::value::mbyte::retired::enc_locale();
     let file_encoding = (&raw mut crate::startup::globals_retired::fenc_default).cast::<*mut u8>();
     *file_encoding=if encoding.is_null() {duplicate_option_text(h,b"utf-8")}else{encoding};

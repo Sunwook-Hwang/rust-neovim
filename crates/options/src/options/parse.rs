@@ -579,6 +579,117 @@ pub(super) fn validate_complete(value: &[u8]) -> Result<(), CompleteError> {
     Ok(())
 }
 
+/// Parses `'completeitemalign'` into its 3-digit base-10 column order code (`abbr`=0, `kind`=1, `menu`=2).
+///
+/// Returns `None` if any item is invalid, duplicated, or fewer/more than 3 items are given.
+pub(super) fn parse_completeitemalign(mut remaining: &[u8]) -> Option<u32> {
+    let mut flags = 0u32;
+    let mut seen = [false; 3];
+    let mut count = 0usize;
+    while !remaining.is_empty() {
+        let mut part = [0u8; 10];
+        let (len, consumed) = copy_option_part_bytes(remaining, b",", &mut part);
+        remaining = &remaining[consumed..];
+        let skip = skip_to_option_part_offset(remaining);
+        remaining = &remaining[skip..];
+        if count >= 3 {
+            return None;
+        }
+        let kind = match &part[..len] {
+            b"abbr" => 0,
+            b"kind" => 1,
+            b"menu" => 2,
+            _ => return None,
+        };
+        if seen[kind] {
+            return None;
+        }
+        flags = flags * 10 + kind as u32;
+        seen[kind] = true;
+        count += 1;
+    }
+    if flags == 0 || count != 3 {
+        return None;
+    }
+    Some(flags)
+}
+
+/// Searches `original` for an occurrence of `needle`, respecting comma boundaries and `\` escapes
+/// when `comma_separated` is true. Returns the starting byte offset if found.
+pub(super) fn find_dup_item(
+    original: &[u8],
+    needle: &[u8],
+    comma_separated: bool,
+) -> Option<usize> {
+    let mut pos = 0usize;
+    let mut backslashes = 0usize;
+    while pos < original.len() {
+        let boundary_before =
+            !comma_separated || pos == 0 || (original[pos - 1] == b',' && backslashes & 1 == 0);
+        if boundary_before
+            && original[pos..].starts_with(needle)
+            && (!comma_separated
+                || matches!(
+                    original.get(pos + needle.len()).copied().unwrap_or(0),
+                    0 | b','
+                ))
+        {
+            return Some(pos);
+        }
+        if (pos > 1 && original[pos - 1] == b'\\' && original[pos - 2] != b',')
+            || (pos == 1 && original[pos - 1] == b'\\')
+        {
+            backslashes += 1;
+        } else {
+            backslashes = 0;
+        }
+        pos += 1;
+    }
+    None
+}
+
+/// Copies `src` into `dst` with a trailing NUL byte, truncating to `dst.len() - 1`.
+#[inline]
+pub(super) fn copy_cstr_into(dst: &mut [u8], src: &[u8]) {
+    if dst.is_empty() {
+        return;
+    }
+    let len = src.len().min(dst.len() - 1);
+    dst[..len].copy_from_slice(&src[..len]);
+    dst[len] = 0;
+}
+
+/// Compares two byte slices ASCII case-insensitively, stopping at the first mismatch or NUL.
+#[inline]
+pub(super) fn compare_ascii_insensitive(a: &[u8], b: &[u8]) -> i32 {
+    for (&ca, &cb) in a.iter().zip(b.iter()) {
+        let la = ca.to_ascii_lowercase();
+        let lb = cb.to_ascii_lowercase();
+        if la != lb || ca == 0 {
+            return i32::from(la) - i32::from(lb);
+        }
+    }
+    0
+}
+
+/// Normalizes a locale name into a 2-byte `'helplang'` code (`"zh_TW"` -> `"tw"`, `"C..."` -> `"en"`).
+#[inline]
+pub(super) fn normalize_helplang(language: &[u8]) -> Option<[u8; 2]> {
+    if language.len() < 2 {
+        return None;
+    }
+    if language.len() >= 5 && language[..3].eq_ignore_ascii_case(b"zh_") {
+        Some([
+            language[3].to_ascii_lowercase(),
+            language[4].to_ascii_lowercase(),
+        ])
+    } else if language[0] == b'C' {
+        Some(*b"en")
+    } else {
+        Some([language[0], language[1]])
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -890,5 +1001,47 @@ mod tests {
             validate_complete(b"w^"),
             Err(CompleteError::IllegalAfter(b'^'))
         );
+    }
+
+    #[test]
+    fn parse_completeitemalign_validates_permutations() {
+        assert_eq!(parse_completeitemalign(b"abbr,kind,menu"), Some(12));
+        assert_eq!(parse_completeitemalign(b"menu,abbr,kind"), Some(201));
+        assert_eq!(parse_completeitemalign(b"kind,menu,abbr"), Some(120));
+        assert_eq!(parse_completeitemalign(b"abbr,kind"), None);
+        assert_eq!(parse_completeitemalign(b"abbr,abbr,menu"), None);
+        assert_eq!(parse_completeitemalign(b"abbr,kind,menu,abbr"), None);
+        assert_eq!(parse_completeitemalign(b"abbr,bad,menu"), None);
+        assert_eq!(parse_completeitemalign(b""), None);
+    }
+
+    #[test]
+    fn find_dup_item_respects_commas_and_backslash_escapes() {
+        assert_eq!(find_dup_item(b"foo,bar,baz", b"bar", true), Some(4));
+        assert_eq!(find_dup_item(b"foobar,baz", b"bar", true), None);
+        assert_eq!(find_dup_item(b"foobar,baz", b"bar", false), Some(3));
+        assert_eq!(find_dup_item(b"a\\,bar,bar", b"bar", true), Some(7));
+        assert_eq!(find_dup_item(b"a\\\\,bar", b"bar", true), Some(4));
+        assert_eq!(find_dup_item(b"", b"bar", true), None);
+    }
+
+    #[test]
+    fn copy_cstr_compare_and_normalize_helplang() {
+        let mut buf = [0xAAu8; 6];
+        copy_cstr_into(&mut buf, b"hi");
+        assert_eq!(&buf[..3], b"hi\0");
+        copy_cstr_into(&mut buf, b"abcdefgh");
+        assert_eq!(&buf, b"abcde\0");
+        copy_cstr_into(&mut [], b"x");
+
+        assert_eq!(compare_ascii_insensitive(b"AbC", b"aBc"), 0);
+        assert!(compare_ascii_insensitive(b"ab\0", b"abc") < 0);
+        assert_eq!(compare_ascii_insensitive(b"ab\0x", b"ab\0y"), 0);
+
+        assert_eq!(normalize_helplang(b"en_US.UTF-8"), Some(*b"en"));
+        assert_eq!(normalize_helplang(b"zh_TW"), Some(*b"tw"));
+        assert_eq!(normalize_helplang(b"ZH_CN.utf8"), Some(*b"cn"));
+        assert_eq!(normalize_helplang(b"C.UTF-8"), Some(*b"en"));
+        assert_eq!(normalize_helplang(b"x"), None);
     }
 }

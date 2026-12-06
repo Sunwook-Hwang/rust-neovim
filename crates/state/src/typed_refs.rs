@@ -200,18 +200,18 @@ impl<Tag> TypedRef<Tag> {
 
 macro_rules! typed_getter {
     ($(#[$meta:meta])* $name:ident -> $ret:ty, $field:path) => {
-        typed_getter!(@impl $(#[$meta])* $name -> $ret, $field, |v| v);
+        typed_getter!(@impl $(#[$meta])* $name() -> $ret, $field, |_, v| v);
     };
     (opt_ref $(#[$meta:meta])* $name:ident -> $target:ident, $field:path) => {
-        typed_getter!(@impl $(#[$meta])* $name -> Option<$target>, $field, $target::from_raw);
+        typed_getter!(@impl $(#[$meta])* $name() -> Option<$target>, $field, |_, v| $target::from_raw(v));
     };
-    (@impl $(#[$meta:meta])* $name:ident -> $ret:ty, $field:path, $map:expr) => {
+    (@impl $(#[$meta:meta])* $name:ident($($arg:ident: $arg_ty:ty),*) -> $ret:ty, $field:path, $map:expr) => {
         $(#[$meta])*
         #[inline(always)]
-        pub unsafe fn $name(self) -> $ret {
+        pub unsafe fn $name(self, $($arg: $arg_ty),*) -> $ret {
             let map = $map;
             // SAFETY: Caller guarantees `self` is a live native struct; `$field` is a verified single-source offset.
-            map(unsafe { self.read($field) })
+            map(self, unsafe { self.read($field) })
         }
     };
 }
@@ -468,6 +468,27 @@ impl TabpageRef {
         /// # Safety
         /// `self` must point to a live `tabpage_T`.
         vars -> *mut c_void, tab::VARS
+    );
+    typed_getter!(@impl
+        /// Iterates over the windows of this tabpage (`current_first_win` when `self` is
+        /// `current_tab`, otherwise `self.tp_firstwin`).
+        ///
+        /// Matches Neovim's `FOR_ALL_TAB_WINDOWS` invariant: the active tabpage's live window
+        /// list head lives in the global `firstwin`, while inactive tabpages store theirs in
+        /// `tp_firstwin`.
+        ///
+        /// # Safety
+        /// `self` must point to a live `tabpage_T`, and every window reachable from the selected
+        /// head via `win::NEXT` must remain live and non-cyclic for the lifetime of the iterator.
+        windows(current_tab: *mut c_void, current_first_win: *mut c_void) -> WindowIter,
+        tab::FIRST,
+        |tab: TabpageRef, tp_first| WindowIter {
+            current: WindowRef::from_raw(if tab.as_ptr() == current_tab {
+                current_first_win
+            } else {
+                tp_first
+            }),
+        }
     );
 }
 
@@ -858,6 +879,14 @@ mod tests {
             let tabs: Vec<TabpageRef> = TabpageIter::from_ref(Some(t1)).collect();
             assert_eq!(tabs, vec![t1, t2]);
             assert_eq!(TabpageIter::from_ref(None).count(), 0);
+
+            // Inactive tabpage reads `tp_firstwin`; active tabpage uses global `current_first_win`.
+            let inactive_wins: Vec<WindowRef> = t1.windows(t2.as_ptr(), w2.as_ptr()).collect();
+            assert_eq!(inactive_wins, vec![w1, w2]);
+            let active_wins: Vec<WindowRef> = t1.windows(t1.as_ptr(), w2.as_ptr()).collect();
+            assert_eq!(active_wins, vec![w2]);
+            let empty_wins: Vec<WindowRef> = t2.windows(t1.as_ptr(), w1.as_ptr()).collect();
+            assert!(empty_wins.is_empty());
         }
     }
 

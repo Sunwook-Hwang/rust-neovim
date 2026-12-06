@@ -1469,10 +1469,10 @@ pub(crate) static E_WRONG_NUMBER_OF_CHARACTERS_FOR_FIELD_STR: &CStr =
 
 // Former `static` helpers the host names.
 
-/// `*(WinConfig *)config = WIN_CONFIG_INIT;`: zero except `bufpos.lnum = -1`, `focusable`,
-/// `mouse`, `zindex = kZIndexFloatDefault` and `_cmdline_offset = INT_MAX`.
-pub unsafe extern "C" fn init_window_config(config: *mut c_void) {
-    unsafe {
+retired_shim!(
+    /// `*(WinConfig *)config = WIN_CONFIG_INIT;`: zero except `bufpos.lnum = -1`, `focusable`,
+    /// `mouse`, `zindex = kZIndexFloatDefault` and `_cmdline_offset = INT_MAX`.
+    init_window_config(config: *mut c_void) => {
         let base = config.cast::<u8>();
         ptr::write_bytes(base, 0, 480);
         base.add(4).cast::<i32>().write(-1);
@@ -1481,7 +1481,7 @@ pub unsafe extern "C" fn init_window_config(config: *mut c_void) {
         base.add(56).cast::<i32>().write(50);
         base.add(472).cast::<i32>().write(i32::MAX);
     }
-}
+);
 retired_shim!(
     /// `expand_env_esc(source, out, (int)capacity, escape, one, (char *)start)`
     expand_environment(source: *const u8, out: *mut u8, capacity: usize, escape: bool, one: bool, start: *const u8) => { crate::environment::expand::reovim_expand_env_esc(source, out, capacity as i32, escape, one, start); }
@@ -1529,94 +1529,43 @@ retired_shim!(safe
 /// `viml_parser_init(state, parser_simple_get_line, cookie, colors)` (an inline wrapper of
 /// `reovim_viml_init`).
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_viml_init_simple as cmdline_expression_parser_init;
-fn strings_to_api_object(items: Vec<String>) -> ApiObject {
-    let count = items.len();
-    if count == 0 {
-        return ApiObject {
-            kind: 5, // kObjectTypeArray
+
+retired_shim!(
+    /// `NLUA_EXEC_STATIC("return vim.health._complete()", ...)` for kind 0, otherwise
+    /// `require'vim._core.ex_cmd'.lsp_complete(line)`; `kRetObject`, no arena.
+    completion_lua_names(kind: i32, line: *const u8, error: *mut ApiError) -> ApiObject => {
+        let mut argument = ApiObject {
+            kind: 4, // kObjectTypeString
             data: ApiData {
-                array: ApiArray {
+                string: ApiString {
+                    data: line.cast_mut(),
+                    size: if line.is_null() { 0 } else { bytes(line).len() },
+                },
+            },
+        };
+        let (code, arguments): (&CStr, ApiArray) = if kind == 0 {
+            (
+                c"return vim.health._complete()",
+                ApiArray {
                     size: 0,
                     capacity: 0,
                     items: ptr::null_mut(),
                 },
-            },
+            )
+        } else {
+            (
+                c"return require'vim._core.ex_cmd'.lsp_complete(...)",
+                ApiArray {
+                    size: 1,
+                    capacity: 1,
+                    items: &raw mut argument,
+                },
+            )
         };
-    }
-    // SAFETY: Matches `api_free_object`'s `xfree` contract for kObjectTypeArray/String.
-    unsafe {
-        let buf = crate::allocation::xcalloc(count, core::mem::size_of::<ApiObject>())
-            .cast::<ApiObject>();
-        for (i, s) in items.iter().enumerate() {
-            let dup = crate::allocation::xmemdupz(s.as_ptr().cast(), s.len()).cast::<u8>();
-            *buf.add(i) = ApiObject {
-                kind: 4, // kObjectTypeString
-                data: ApiData {
-                    string: ApiString {
-                        data: dup,
-                        size: s.len(),
-                    },
-                },
-            };
-        }
-        ApiObject {
-            kind: 5, // kObjectTypeArray
-            data: ApiData {
-                array: ApiArray {
-                    size: count,
-                    capacity: count,
-                    items: buf,
-                },
-            },
-        }
-    }
-}
-
-/// `NLUA_EXEC_STATIC("return vim.health._complete()", ...)` for kind 0, otherwise
-/// `require'vim._core.ex_cmd'.lsp_complete(line)`; `kRetObject`, no arena.
-pub unsafe extern "C" fn completion_lua_names(
-    kind: i32,
-    line: *const u8,
-    error: *mut ApiError,
-) -> ApiObject {
-    let mut argument = ApiObject {
-        kind: 4, // kObjectTypeString
-        data: ApiData {
-            string: ApiString {
-                data: line.cast_mut(),
-                size: if line.is_null() {
-                    0
-                } else {
-                    unsafe { bytes(line) }.len()
-                },
-            },
-        },
-    };
-    let (code, arguments): (&CStr, ApiArray) = if kind == 0 {
-        (
-            c"return vim.health._complete()",
-            ApiArray {
-                size: 0,
-                capacity: 0,
-                items: ptr::null_mut(),
-            },
-        )
-    } else {
-        (
-            c"return require'vim._core.ex_cmd'.lsp_complete(...)",
-            ApiArray {
-                size: 1,
-                capacity: 1,
-                items: &raw mut argument,
-            },
-        )
-    };
-    let text = ApiString {
-        data: code.as_ptr().cast_mut().cast(),
-        size: code.to_bytes().len(),
-    };
-    // SAFETY: Caller passes valid Lua code string, arguments array, and error slot.
-    unsafe {
+        let text = ApiString {
+            data: code.as_ptr().cast_mut().cast(),
+            size: code.to_bytes().len(),
+        };
         crate::upcalls::nlua_exec(
             text,
             ptr::null(),
@@ -1626,71 +1575,63 @@ pub unsafe extern "C" fn completion_lua_names(
             error.cast(),
         )
     }
-}
-/// The `g:Nvim_color_cmdline` callback errors (`smsg(HLF_E, ...)`).
-pub unsafe extern "C" fn cmdline_color_error(
-    kind: i32,
-    index: i32,
-    start: i64,
-    end: i64,
-    previous: i64,
-    length: i32,
-    message: *const u8,
-) {
-    const HLF_E: i32 = 6;
-    let (format, args): (&CStr, &[FormatArg]) = match kind {
-        0 => (
-            c"%s",
-            &[Str(c"E5400: Callback should return list".as_ptr().cast())],
-        ),
-        1 => (
-            c"E5401: List item %i is not a List",
-            &[Signed(index.into())],
-        ),
-        2 => (
-            c"E5402: List item %i has incorrect length: %d /= 3",
-            &[Signed(index.into()), Signed(length.into())],
-        ),
-        3 => (
-            c"E5403: Chunk %i start %lld not in range [%lld, %i)",
-            &[
-                Signed(index.into()),
-                Signed(start),
-                Signed(previous),
-                Signed(length.into()),
-            ],
-        ),
-        4 => (
-            c"E5404: Chunk %i end %lld not in range (%lld, %i]",
-            &[
-                Signed(index.into()),
-                Signed(end),
-                Signed(start),
-                Signed(length.into()),
-            ],
-        ),
-        5 => (
-            c"E5405: Chunk %i start %lld splits multibyte character",
-            &[Signed(index.into()), Signed(start)],
-        ),
-        6 => (
-            c"E5406: Chunk %i end %lld splits multibyte character",
-            &[Signed(index.into()), Signed(end)],
-        ),
-        7 => (
-            c"E5407: Callback has thrown an exception: %s",
-            &[Str(message)],
-        ),
-        8 => (
-            c"E5408: Unable to get g:Nvim_color_cmdline callback: %s",
-            &[Str(message)],
-        ),
-        _ => (c"E685: Internal error: %s", &[Str(message)]),
-    };
-    unsafe {
+);
+retired_shim!(
+    /// The `g:Nvim_color_cmdline` callback errors (`smsg(HLF_E, ...)`).
+    cmdline_color_error(kind: i32, index: i32, start: i64, end: i64, previous: i64, length: i32, message: *const u8) => {
+        const HLF_E: i32 = 6;
+        let (format, args): (&CStr, &[FormatArg]) = match kind {
+            0 => (
+                c"%s",
+                &[Str(c"E5400: Callback should return list".as_ptr().cast())],
+            ),
+            1 => (
+                c"E5401: List item %i is not a List",
+                &[Signed(index.into())],
+            ),
+            2 => (
+                c"E5402: List item %i has incorrect length: %d /= 3",
+                &[Signed(index.into()), Signed(length.into())],
+            ),
+            3 => (
+                c"E5403: Chunk %i start %lld not in range [%lld, %i)",
+                &[
+                    Signed(index.into()),
+                    Signed(start),
+                    Signed(previous),
+                    Signed(length.into()),
+                ],
+            ),
+            4 => (
+                c"E5404: Chunk %i end %lld not in range (%lld, %i]",
+                &[
+                    Signed(index.into()),
+                    Signed(end),
+                    Signed(start),
+                    Signed(length.into()),
+                ],
+            ),
+            5 => (
+                c"E5405: Chunk %i start %lld splits multibyte character",
+                &[Signed(index.into()), Signed(start)],
+            ),
+            6 => (
+                c"E5406: Chunk %i end %lld splits multibyte character",
+                &[Signed(index.into()), Signed(end)],
+            ),
+            7 => (
+                c"E5407: Callback has thrown an exception: %s",
+                &[Str(message)],
+            ),
+            8 => (
+                c"E5408: Unable to get g:Nvim_color_cmdline callback: %s",
+                &[Str(message)],
+            ),
+            _ => (c"E685: Internal error: %s", &[Str(message)]),
+        };
         smsg_fmt(HLF_E, format.as_ptr().cast(), args);
     }
-}
+);
 
 // C entry points of the retired file.
 pub(crate) use super::reovim_did_set_ambiwidth as did_set_ambiwidth;

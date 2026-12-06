@@ -2,7 +2,7 @@
 #[cfg(unix)]
 use crate::ffi::libc_ext::getuid;
 use crate::ffi::libc_ext::{fprintf, fputs, snprintf, strncmp};
-use crate::typed_refs::{BufferIter, BufferRef, TabpageIter, WindowIter, WindowRef, buf, tab, win};
+use crate::typed_refs::{BufferIter, BufferRef, TabpageIter, WindowIter, WindowRef, buf, win};
 use crate::value::abi_types::PopupItem;
 use core::ffi::{CStr, c_void};
 use core::ptr;
@@ -81,7 +81,7 @@ macro_rules! option_safe {
             // SAFETY: Main-thread option query/update against the static `REOVIM_OPTION_HOST`; no raw caller pointers.
             unsafe {
                 #[allow(unused_variables)]
-                let $h = &retired::REOVIM_OPTION_HOST.0;
+                let $h = &$crate::options::retired::REOVIM_OPTION_HOST.0;
                 $body
             }
         }
@@ -97,12 +97,14 @@ macro_rules! option_cb {
             // SAFETY: Option callbacks run on the main thread against the static `REOVIM_OPTION_HOST`.
             unsafe {
                 #[allow(unused_variables)]
-                let $h = &retired::REOVIM_OPTION_HOST.0;
+                let $h = &$crate::options::retired::REOVIM_OPTION_HOST.0;
                 $body
             }
         }
     };
 }
+pub(crate) use option_cb;
+pub(crate) use option_safe;
 
 export!(reovim_illegal_char, (buffer:*mut u8, capacity:usize, character:i32) -> *mut u8, h, {
     if buffer.is_null() { return h.empty(); }
@@ -558,21 +560,9 @@ export!(reovim_get_showbreak_value, (window:*mut c_void) -> *mut u8, h, {
         && *value.add(3) == b'E' && *value.add(4) == 0 { h.empty() } else { value }
 });
 option_cb!(reovim_did_set_completeitemalign, (_args:*mut OptionSet) -> *const u8, h, {
-    let mut value = *ITEMALIGN;
-    let mut flags = 0;
-    let mut seen = [false; 3];
-    let mut count = 0;
-    while *value != 0 {
-        let mut part = [0u8;10];
-        reovim_copy_option_part(&mut value, part.as_mut_ptr(), part.len(), c",".as_ptr().cast_mut().cast(), h);
-        if count >= 3 { return h.invalid_argument(); }
-        let kind = match bytes(part.as_ptr()) { b"abbr" => 0, b"kind" => 1, b"menu" => 2, _ => return h.invalid_argument() };
-        if seen[kind] { return h.invalid_argument(); }
-        flags = flags * 10 + kind as u32;
-        seen[kind] = true;
-        count += 1;
-    }
-    if flags == 0 || count != 3 { return h.invalid_argument(); }
+    let Some(flags) = parse::parse_completeitemalign(bytes(*ITEMALIGN)) else {
+        return h.invalid_argument();
+    };
     *ITEMALIGN_FLAGS = flags;
     ptr::null()
 });
@@ -962,8 +952,7 @@ option_cb!(reovim_did_set_swapfile, (args:*mut OptionSet) -> *const u8, h, {
 option_cb!(reovim_did_set_textwidth, (_args:*mut OptionSet) -> *const u8, h, {
     let w=&*h.windows();
     for tab in TabpageIter::from_raw(*w.first_tab()) {
-        let first = if tab.as_ptr() == *w.current_tab() { *w.first_win() } else { tab.read(tab::FIRST) };
-        for window in WindowIter::from_raw(first) {
+        for window in tab.windows(*w.current_tab(), *w.first_win()) {
             let _ = crate::value::window::reovim_check_colorcolumn(core::ptr::null(), window.as_ptr(), h.windows());
         }
     }
@@ -1091,8 +1080,7 @@ option_safe!(reovim_check_chars_options, () -> *const u8, h, {
     if !reovim_set_chars_option(*w.current_win(),*LISTCHARS,1,false,ptr::null_mut(),0,h).is_null() {return LISTCHARS_CONFLICT;}
     if !reovim_set_chars_option(*w.current_win(),*FILLCHARS,0,false,ptr::null_mut(),0,h).is_null() {return FILLCHARS_CONFLICT;}
     for tab in TabpageIter::from_raw(*w.first_tab()) {
-        let first = if tab.as_ptr() == *w.current_tab() { *w.first_win() } else { tab.read(tab::FIRST) };
-        for window in WindowIter::from_raw(first) {
+        for window in tab.windows(*w.current_tab(), *w.first_win()) {
             if !reovim_set_chars_option(window.as_ptr(),window.read(win::LISTCHARS).cast_const(),1,true,ptr::null_mut(),0,h).is_null(){return LISTCHARS_CONFLICT;}
             if !reovim_set_chars_option(window.as_ptr(),window.read(win::FILLCHARS).cast_const(),0,true,ptr::null_mut(),0,h).is_null(){return FILLCHARS_CONFLICT;}
         }
@@ -1286,8 +1274,7 @@ export!(reovim_did_set_global_chars_option, (window:*mut c_void, value:*mut u8, 
     if flags & 1 == 0 { reovim_clear_string_option(local, h); }
     let w = &*h.windows();
     for tab in TabpageIter::from_raw(*w.first_tab()) {
-        let first = if tab.as_ptr() == *w.current_tab() { *w.first_win() } else { tab.read(tab::FIRST) };
-        for window in WindowIter::from_raw(first) {
+        for window in tab.windows(*w.current_tab(), *w.first_win()) {
             let value: *mut u8 = window.read_raw(offset);
             if *value == 0 { reovim_set_chars_option(window.as_ptr(), value, what, true, error, capacity, h); }
         }
@@ -1330,18 +1317,12 @@ const OP_REMOVE: i32 = 3;
 
 export!(reovim_find_dup_item, (original:*const u8, value:*const u8, length:usize, flags:u32) -> *const u8, _h, {
     if original.is_null() { return ptr::null(); }
-    let mut position = original;
-    let mut backslashes = 0;
-    while *position != 0 {
-        if (flags & OPTION_COMMA == 0 || position == original || (*position.sub(1) == b',' && backslashes & 1 == 0))
-            && bounded_string_equal(position, value, length)
-            && (flags & OPTION_COMMA == 0 || matches!(*position.add(length), 0 | b',')) { return position; }
-        if (position.offset_from(original) > 1 && *position.sub(1) == b'\\' && *position.sub(2) != b',')
-            || (position == original.add(1) && *position.sub(1) == b'\\') { backslashes += 1; }
-        else { backslashes = 0; }
-        position = position.add(1);
+    let needle_len = crate::ffi::libc_ext::strnlen(value.cast(), length);
+    let needle = core::slice::from_raw_parts(value, needle_len);
+    match parse::find_dup_item(bytes(original), needle, flags & OPTION_COMMA != 0) {
+        Some(offset) => original.add(offset),
+        None => ptr::null(),
     }
-    ptr::null()
 });
 
 unsafe fn bounded_string_equal(left: *const u8, right: *const u8, length: usize) -> bool {
@@ -2574,8 +2555,7 @@ export!(reovim_set_options_default, (flags:i32) -> (), h, {
     }
     let w=&*h.windows();
     for tab in TabpageIter::from_raw(*w.first_tab()) {
-        let first = if tab.as_ptr() == *w.current_tab() { *w.first_win() } else { tab.read(tab::FIRST) };
-        for window in WindowIter::from_raw(first) {
+        for window in tab.windows(*w.current_tab(), *w.first_win()) {
             crate::value::window::reovim_win_comp_scroll(window.as_ptr(),h.windows());
         }
     }
@@ -2946,32 +2926,23 @@ option_safe!(reovim_get_winbuf_options, (buffer_options:i32) -> *mut crate::valu
 export!(reovim_escape_option_str_cmdline, (value:*mut u8) -> *mut u8, h, {
     crate::text_unicode::reovim_text_escape(value,*ESCAPE_CHARACTERS,92,false,crate::options::retired::rem_backslash,crate::options::retired::utf8proc_grapheme_break_stateful,*h.arabic_shape()!=0 && *h.terminal_bidi()==0,crate::options::retired::xmalloc)
 });
-unsafe fn copy_option_buffer(destination: *mut u8, source: *const u8, capacity: usize) {
-    unsafe {
-        if capacity == 0 {
-            return;
-        }
-        let length = bytes(source).len().min(capacity - 1);
-        ptr::copy(source, destination, length);
-        *destination.add(length) = 0;
-    }
-}
 export!(reovim_option_value2string, (option:*mut c_void, flags:i32) -> (), h, {
     let index = option_index(h,option);
     let variable = option_variable(h,index,flags);
     debug_assert!(!variable.is_null());
+    let name_buf = core::slice::from_raw_parts_mut(h.name_buffer(), PATH_CAPACITY);
     if load::<i32>(option,OPTION_TYPE) == 1 {
         let mut character = 0;
         if reovim_wc_use_keyname(variable,&mut character,h) != 0 {
             let name = crate::keycodes::reovim_get_special_key_name(character as i32,0,h.keys());
-            copy_option_buffer(h.name_buffer(),name,PATH_CAPACITY);
+            parse::copy_cstr_into(name_buf, bytes(name));
         } else if character != 0 {
-            copy_option_buffer(h.name_buffer(),crate::options::retired::transchar(character as i32),PATH_CAPACITY);
-        } else { parse::format_i64_into(core::slice::from_raw_parts_mut(h.name_buffer(),PATH_CAPACITY),*variable.cast::<i64>()); }
+            parse::copy_cstr_into(name_buf, bytes(crate::options::retired::transchar(character as i32)));
+        } else { parse::format_i64_into(name_buf, *variable.cast::<i64>()); }
     } else {
         let value = *variable.cast::<*mut u8>();
         if load::<u32>(option,OPTION_FLAGS) & 1 != 0 { crate::environment::reovim_home_replace(false, value, h.name_buffer(), PATH_CAPACITY, false); }
-        else { copy_option_buffer(h.name_buffer(),value,PATH_CAPACITY); }
+        else { parse::copy_cstr_into(name_buf, bytes(value)); }
     }
 });
 export!(reovim_ExpandOldSetting, (count:*mut i32, matches:*mut *mut *mut u8) -> i32, h, {
@@ -3788,19 +3759,6 @@ export!(reovim_buf_copy_options, (buffer:*mut c_void,flags:i32) -> (), h, {
 pub use consts::*;
 pub(crate) use refs::*;
 
-impl OptionHost {
-    #[inline]
-    pub unsafe fn cmdwin_valid_window(&self, a0: *mut c_void) -> bool {
-        // SAFETY: Caller passes valid window pointer; `self.windows()` is process-lifetime.
-        unsafe { crate::value::window::control::valid_window(&*self.windows(), a0) }
-    }
-    #[inline]
-    pub unsafe fn cmdwin_last_window(&self, a0: *mut c_void) -> bool {
-        // SAFETY: Caller passes valid window pointer; `self.windows()` is process-lifetime.
-        unsafe { crate::value::window::control::last_window(&*self.windows(), a0) }
-    }
-}
-
 /// An `OptionHost` with null tables and aborting callbacks, for kernels that read only the
 /// fields a test fills (the C harnesses installed the same `forbidden` callbacks).
 #[doc(hidden)]
@@ -3812,39 +3770,6 @@ pub fn inert_option_host() -> OptionHost {
 #[cfg(test)]
 mod optval_tests {
     use super::{OptionData, OptionString, OptionValue, reovim_optval_equal};
-
-    /// The pinned `optval_equal` body of `option.c`, including `strnequal`'s first-NUL stop.
-    fn pinned_equal(a: OptionValue, b: OptionValue) -> bool {
-        unsafe {
-            if a.kind != b.kind {
-                return false;
-            }
-            match a.kind {
-                -1 => true,
-                0 => a.data.boolean == b.data.boolean,
-                1 => a.data.number == b.data.number,
-                _ => {
-                    let (x, y) = (a.data.string, b.data.string);
-                    if x.size != y.size {
-                        return false;
-                    }
-                    if x.data == y.data {
-                        return true;
-                    }
-                    for i in 0..x.size {
-                        let (l, r) = (*x.data.add(i), *y.data.add(i));
-                        if l != r {
-                            return false;
-                        }
-                        if l == 0 {
-                            return true;
-                        }
-                    }
-                    true
-                }
-            }
-        }
-    }
 
     fn string(data: *const u8, size: usize) -> OptionValue {
         OptionValue {
@@ -3860,10 +3785,41 @@ mod optval_tests {
 
     fn compare(a: OptionValue, b: OptionValue) {
         let host = super::inert_option_host();
-        assert_eq!(
-            unsafe { reovim_optval_equal(a, b, &host) },
-            pinned_equal(a, b)
-        );
+        // SAFETY: Test values are constructed with valid backing buffers of at least `size` bytes.
+        let (actual, expected) = unsafe {
+            let expected = if a.kind != b.kind {
+                false
+            } else {
+                match a.kind {
+                    -1 => true,
+                    0 => a.data.boolean == b.data.boolean,
+                    1 => a.data.number == b.data.number,
+                    _ => {
+                        let (x, y) = (a.data.string, b.data.string);
+                        if x.size != y.size {
+                            false
+                        } else if x.data == y.data {
+                            true
+                        } else {
+                            let mut eq = true;
+                            for i in 0..x.size {
+                                let (l, r) = (*x.data.add(i), *y.data.add(i));
+                                if l != r {
+                                    eq = false;
+                                    break;
+                                }
+                                if l == 0 {
+                                    break;
+                                }
+                            }
+                            eq
+                        }
+                    }
+                }
+            };
+            (reovim_optval_equal(a, b, &host), expected)
+        };
+        assert_eq!(actual, expected);
     }
 
     #[test]

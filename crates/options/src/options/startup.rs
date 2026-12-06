@@ -1,15 +1,7 @@
 //! Startup and teardown controllers preserve Native service and ownership order.
 use super::*;
 use crate::typed_refs::{BufferRef, buf};
-macro_rules! startup {
-    ($name:ident,($($arg:ident:$typ:ty),*),$h:ident,$body:block)=>{
-        pub extern "C" fn $name($($arg:$typ,)*) {
-            // SAFETY: Startup/teardown controllers run on the main thread against the process-lifetime `OptionHost`.
-            unsafe {let $h=&super::retired::REOVIM_OPTION_HOST.0;$body}
-        }
-    };
-}
-startup!(reovim_set_init_1,(clean:bool),h,{
+option_safe!(reovim_set_init_1,(clean:bool) -> (),h,{
     super::option_retired::langmap_init();
     lifecycle::reovim_own_hidden_defaults();
     initial::reovim_set_init_default_shell();
@@ -56,7 +48,7 @@ startup!(reovim_set_init_1,(clean:bool),h,{
     // init_gettext_codeset: a `NULL` host entry (HAVE_WORKING_LIBINTL is unset).
     initial::reovim_set_helplang_default(crate::environment::locale::get_mess_lang());
 });
-startup!(reovim_set_init_2,(headless:bool),h,{
+option_safe!(reovim_set_init_2,(headless:bool) -> (),h,{
     let _=headless;
     // ILOG("startup runtimepath/packpath value: %s", p_rtp): empty without NVIM_LOG_DEBUG.
     if !lifecycle::reovim_option_was_set(super::SCROLL_INDEX) {reovim_set_option_default(super::SCROLL_INDEX,2,h);}
@@ -66,7 +58,7 @@ startup!(reovim_set_init_2,(headless:bool),h,{
     if !lifecycle::reovim_option_was_set(index) {*window_value= *(*h.windows()).rows() as i64-1;}
     lifecycle::reovim_change_option_default(index,OptionValue{kind:1,data:OptionData{number: *(*h.windows()).rows() as i64-1}});
 });
-startup!(reovim_set_init_3, (), h, {
+option_safe!(reovim_set_init_3, () -> (), h, {
     crate::upcalls_l5_cursor::reovim_upcall_l5c_parse_shape_opt(2);
     let redir = super::option_retired::STARTUP_INDICES[10];
     let pipe = super::option_retired::STARTUP_INDICES[9];
@@ -121,7 +113,7 @@ startup!(reovim_set_init_3, (), h, {
     }
     lifecycle::reovim_set_title_defaults();
 });
-startup!(reovim_free_all_options, (), h, {
+option_safe!(reovim_free_all_options, () -> (), h, {
     for index in 0..super::OPTION_COUNT as i32 {
         let hidden = lifecycle::reovim_is_option_hidden(index);
         if if reovim_option_is_global_only(index, h) || hidden {

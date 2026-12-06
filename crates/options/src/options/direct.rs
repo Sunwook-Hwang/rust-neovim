@@ -30,9 +30,13 @@ macro_rules! host_forward {
         }
     };
     (call $(#[$meta:meta])* $name:ident ($($arg:ident : $typ:ty),* $(,)?) $(-> $ret:ty)? => $body:expr) => {
+        host_forward!(call_self $(#[$meta])* $name(&self, $($arg: $typ),*) $(-> $ret)? => $body);
+    };
+    (call_self $(#[$meta:meta])* $name:ident (&$this:ident $(, $arg:ident : $typ:ty)* $(,)?) $(-> $ret:ty)? => $body:expr) => {
         $(#[$meta])*
         #[inline]
-        pub unsafe fn $name(&self, $($arg: $typ),*) $(-> $ret)? {
+        #[allow(unused_variables)]
+        pub unsafe fn $name(&$this, $($arg: $typ),*) $(-> $ret)? {
             // SAFETY: Caller obeys the forwarded C-ABI contract on the main thread.
             unsafe { $body }
         }
@@ -83,46 +87,22 @@ impl OptionHost {
     }
 
     // ── Pure Rust / libc / static-counter helpers ───────────────────────────
-    #[inline]
-    pub unsafe fn option_write_header(
-        &self,
-        stream: *mut c_void,
-        kind: i32,
-        command: *const u8,
-        name: *const u8,
-        argument: *const u8,
-    ) -> i32 {
-        unsafe {
-            match kind {
-                0 => fprintf(stream, c"%s %s%s".as_ptr().cast(), command, argument, name),
-                1 => fprintf(stream, c"%s %s=".as_ptr().cast(), command, name),
-                2 => fprintf(stream, c"%s %s+=".as_ptr().cast(), command, name),
-                _ => fprintf(stream, c"if &%s != '%s'".as_ptr().cast(), name, argument),
-            }
-        }
-    }
-    #[inline]
-    pub unsafe fn cmdline_compare_insensitive(
-        &self,
-        a: *const u8,
-        b: *const u8,
-        size: usize,
-    ) -> i32 {
-        unsafe {
-            let mut i = 0usize;
-            while i < size {
-                let ca = *a.add(i);
-                let cb = *b.add(i);
-                let la = ca.to_ascii_lowercase();
-                let lb = cb.to_ascii_lowercase();
-                if la != lb || ca == 0 {
-                    return i32::from(la) - i32::from(lb);
-                }
-                i += 1;
-            }
-            0
-        }
-    }
+    host_forward!(call option_write_header(stream: *mut c_void, kind: i32, command: *const u8, name: *const u8, argument: *const u8) -> i32 => match kind {
+        0 => fprintf(stream, c"%s %s%s".as_ptr().cast(), command, argument, name),
+        1 => fprintf(stream, c"%s %s=".as_ptr().cast(), command, name),
+        2 => fprintf(stream, c"%s %s+=".as_ptr().cast(), command, name),
+        _ => fprintf(stream, c"if &%s != '%s'".as_ptr().cast(), name, argument),
+    });
+    host_forward!(call cmdline_compare_insensitive(a: *const u8, b: *const u8, size: usize) -> i32 => {
+        let a_len = (crate::ffi::libc_ext::strnlen(a.cast(), size) + 1).min(size);
+        let b_len = (crate::ffi::libc_ext::strnlen(b.cast(), size) + 1).min(size);
+        parse::compare_ascii_insensitive(
+            core::slice::from_raw_parts(a, a_len),
+            core::slice::from_raw_parts(b, b_len),
+        )
+    });
+    host_forward!(call_self cmdwin_valid_window(&self, a0: *mut c_void) -> bool => crate::value::window::control::valid_window(&*self.windows(), a0));
+    host_forward!(call_self cmdwin_last_window(&self, a0: *mut c_void) -> bool => crate::value::window::control::last_window(&*self.windows(), a0));
     #[inline]
     pub unsafe fn completion_is_user_command(&self, index: i32) -> bool {
         index < 0
@@ -210,15 +190,12 @@ impl OptionHost {
     host_forward!(cmdpreview_save_search() => crate::upcalls_l3::reovim_upcall_l3_save_search_patterns);
     host_forward!(cmdpreview_restore_search() => crate::upcalls_l3::reovim_upcall_l3_restore_search_patterns);
     host_forward!(character(p: *const u8) -> i32 => crate::utf8::reovim_utf_ptr2char);
-    #[inline]
-    pub unsafe fn cluster_length(&self, p: *const u8) -> i32 {
-        unsafe {
-            if *p == 0 {
-                return 0;
-            }
-            if *p < 0x80 && *p.add(1) < 0x80 {
-                return 1;
-            }
+    host_forward!(call_self cluster_length(&self, p: *const u8) -> i32 => {
+        if *p == 0 {
+            0
+        } else if *p < 0x80 && *p.add(1) < 0x80 {
+            1
+        } else {
             crate::grapheme::reovim_cluster_len(
                 p,
                 0,
@@ -227,32 +204,20 @@ impl OptionHost {
                 *self.arabic_shape() != 0 && *self.terminal_bidi() == 0,
             )
         }
-    }
+    });
     host_forward!(char_cells(c: i32) -> i32 => crate::upcalls_l4_eval::reovim_upcall_l4e_t_char2cells);
     host_forward!(digits_int(pp: *mut *mut u8, strict: bool, def: i32) -> i32 => crate::upcalls_l4_eval::reovim_upcall_l4e_t_getdigits_int);
-    #[inline]
-    pub unsafe fn completion_translate_byte(&self, c: i32) -> *mut u8 {
-        unsafe {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_t_transchar_byte_buf(
-                *(*self.windows()).current_buf(),
-                c,
-            )
-        }
-    }
+    host_forward!(call_self completion_translate_byte(&self, c: i32) -> *mut u8 => crate::upcalls_l4_eval::reovim_upcall_l4e_t_transchar_byte_buf(*(*self.windows()).current_buf(), c));
     host_forward!(menu_separator(name: *const u8) -> bool => crate::upcalls_l4_eval::reovim_upcall_l4e_menu_is_separator);
     host_forward!(completion_is_directory(name: *const u8) -> bool => crate::filesystem::reovim_os_isdir);
     host_forward!(completion_next_command(p: *const u8) -> *mut u8 => crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_find_nextcmd);
     host_forward!(call search_skip_range(cmd: *const u8, ctx: *mut i32) -> *mut u8 => crate::upcalls_l4_eval::reovim_upcall_l4e_ex_range(cmd, ctx, 0));
 
     // ── Evaluator / Expression / Vars / Userfunc / Lua / Hashtab ────────────
-    #[inline]
-    pub unsafe fn option_as_tv(&self, value: OptionValue, numbool: bool) -> Value {
-        unsafe {
-            let eval_val: crate::value::abi_types::OptionValue =
-                core::ptr::read((&raw const value).cast());
-            crate::upcalls_l4_eval::reovim_upcall_l4e_e_optval_as_tv(eval_val, numbool)
-        }
-    }
+    host_forward!(call option_as_tv(value: OptionValue, numbool: bool) -> Value => {
+        let eval_val: crate::value::abi_types::OptionValue = core::ptr::read((&raw const value).cast());
+        crate::upcalls_l4_eval::reovim_upcall_l4e_e_optval_as_tv(eval_val, numbool)
+    });
     host_forward!(callback_free(cb: *mut Callback) => crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free);
     host_forward!(call script_heredoc(command: *mut c_void, cmd: *mut u8, script: bool) -> *mut List => crate::upcalls_l4_eval::reovim_upcall_l4e_v_heredoc(command.cast(), cmd, script));
     host_forward!(cmdline_color_global_dictionary() -> *mut Dict => crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_global_dict);
