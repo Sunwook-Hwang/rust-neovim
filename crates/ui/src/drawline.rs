@@ -723,31 +723,14 @@ pub(crate) unsafe fn reovim_get_line_number_attr(win: *mut c_void, line: *mut Li
 }
 #[inline]
 unsafe fn cpo_has_number_flag() -> bool {
-    use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-    static CACHED_PTR: AtomicUsize = AtomicUsize::new(0);
-    static CACHED_GEN: AtomicU64 = AtomicU64::new(0);
-    static CACHED_HAS_N: AtomicBool = AtomicBool::new(false);
     // SAFETY: `p_cpo` is a live NUL-terminated global option string on the main thread.
-    let ptr = unsafe { *(&raw const globals::p_cpo).cast::<*const u8>() };
-    let epoch = crate::options::strings::CPOPTIONS_GENERATION.load(Ordering::Relaxed);
-    let addr = ptr as usize;
-    if addr == CACHED_PTR.load(Ordering::Relaxed) && epoch == CACHED_GEN.load(Ordering::Relaxed) {
-        return CACHED_HAS_N.load(Ordering::Relaxed);
-    }
-    // SAFETY: `ptr` is non-null when `p_cpo` is initialized.
-    let has_n = if ptr.is_null() {
-        false
-    } else {
-        unsafe {
-            core::ffi::CStr::from_ptr(ptr.cast())
+    unsafe {
+        let ptr = *(&raw const globals::p_cpo).cast::<*const u8>();
+        !ptr.is_null()
+            && core::ffi::CStr::from_ptr(ptr.cast())
                 .to_bytes()
                 .contains(&b'n')
-        }
-    };
-    CACHED_PTR.store(addr, Ordering::Relaxed);
-    CACHED_GEN.store(epoch, Ordering::Relaxed);
-    CACHED_HAS_N.store(has_n, Ordering::Relaxed);
-    has_n
+    }
 }
 
 pub(crate) unsafe fn reovim_draw_lnum_col(win: *mut c_void, line: *mut LineVars) {

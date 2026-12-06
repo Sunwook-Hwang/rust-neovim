@@ -1304,9 +1304,17 @@ text!(vim_strsave_shellescape, (e, source: *const u8, special: bool, newline: bo
         out
     }
 });
+static CHARTAB_GENERATION: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+#[inline]
+pub fn chartab_generation() -> u64 {
+    CHARTAB_GENERATION.load(core::sync::atomic::Ordering::Relaxed)
+}
+
 text!(buf_init_chartab, (e, buffer: *mut c_void, global: bool) -> i32, {
     unsafe {
         if global {
+            CHARTAB_GENERATION.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
             let unprint = if retired::text_uhex() { 4 } else { 2 };
             for c in 0..256 {
                 *e.chartab().add(c) = if (32..=126).contains(&c) {

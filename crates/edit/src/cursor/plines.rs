@@ -613,10 +613,11 @@ struct VcolCacheKey {
     /// Window and buffer handles, never reused in a session (unlike pointers).
     win: i32,
     buf: i32,
-    /// `changedtick` lags the text inside `on_bytes` callbacks; the line pointer does not.
-    text: usize,
     changedtick: i64,
+    flush_count: i32,
+    memline_gen: u64,
     lnum: i32,
+    line_len: i32,
     tabstop: bool,
     ts: i64,
     list: i32,
@@ -625,6 +626,9 @@ struct VcolCacheKey {
     width2: i32,
     emoji: bool,
     ambiwidth: bool,
+    arabic_shaping: bool,
+    chartab_gen: u64,
+    cellwidths_gen: u64,
 }
 
 struct VcolCache {
@@ -647,7 +651,6 @@ unsafe fn vcol_cache_key(
     h: &Host,
     w: *mut c_void,
     lnum: i32,
-    text: *const u8,
     tabstop: bool,
 ) -> Option<VcolCacheKey> {
     // SAFETY: `w` is a live window pointer on the main thread.
@@ -670,9 +673,11 @@ unsafe fn vcol_cache_key(
         Some(VcolCacheKey {
             win: load(w, crate::value::window::WIN_HANDLE),
             buf: load(b, crate::value::window::BUF_NUMBER),
-            text: text as usize,
             changedtick: crate::storage::buffer::buf_changedtick(b),
+            flush_count: load(b, crate::storage::memline::B_FLUSH_COUNT),
+            memline_gen: crate::storage::memline::edit_generation(),
             lnum,
+            line_len: crate::storage::memline::reovim_ml_get_length(b, lnum, memline_host()),
             tabstop,
             ts: load(b, B_P_TS),
             list: load(w, W_P_LIST),
@@ -681,6 +686,9 @@ unsafe fn vcol_cache_key(
             width2,
             emoji: wopts.emoji,
             ambiwidth: wopts.ambiguous,
+            arabic_shaping: crate::value::mbyte::MbyteHost::arabic_shaping(),
+            chartab_gen: crate::value::expression::text::chartab_generation(),
+            cellwidths_gen: crate::value::mbyte::cellwidths_generation(),
         })
     }
 }
@@ -709,7 +717,7 @@ pub(crate) unsafe fn vcol(
         if fast_type {
             let mut start_byte: i32 = 0;
             let cache_key = if end_col >= VCOL_CHECKPOINT_STRIDE {
-                vcol_cache_key(h, w, (*pos).line, text, (*ctx).tabstop)
+                vcol_cache_key(h, w, (*pos).line, (*ctx).tabstop)
             } else {
                 None
             };

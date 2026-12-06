@@ -717,10 +717,6 @@ pub mod lookup {
 
 pub mod strings {
     use super::*;
-    /// Bumped by `reovim-options` on every accepted `'cpoptions'` set; lets
-    /// `reovim-ui` cache the `cpo-n` scan without reaching up into the options crate (`RS-004`).
-    pub static CPOPTIONS_GENERATION: core::sync::atomic::AtomicU64 =
-        core::sync::atomic::AtomicU64::new(1);
     pub unsafe extern "C-unwind" fn free_string_option(value: *mut u8) {
         unsafe { up::reovim_upcall_opt_st_free_string_option(value) }
     }

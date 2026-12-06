@@ -29,7 +29,19 @@ pub const DATA: u16 = 0x6461;
 pub const POINTER: u16 = 0x7074;
 // `buf_T` field offsets (buffer_defs.h).
 const B_PREV_LINE_COUNT: usize = 12648;
-const B_FLUSH_COUNT: usize = 12744;
+pub const B_FLUSH_COUNT: usize = 12744;
+
+static EDIT_GENERATION: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+#[inline]
+pub fn edit_generation() -> u64 {
+    EDIT_GENERATION.load(core::sync::atomic::Ordering::Relaxed)
+}
+
+#[inline]
+fn bump_edit_generation() {
+    EDIT_GENERATION.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+}
 const B_DELETED_CODEPOINTS: usize = 12728;
 const B_DELETED_CODEUNITS: usize = 12736;
 const B_UPDATE_NEED_CODEPOINTS: usize = 12704;
@@ -688,6 +700,7 @@ pub unsafe fn sync_dirty_large_file_line(b: *mut c_void) {
             return;
         }
         *field::<i32>(b, B_FLUSH_COUNT) += 1;
+        bump_edit_generation();
         let len = if (*l).text_length > 0 {
             (*l).text_length as usize
         } else {
@@ -709,8 +722,9 @@ pub unsafe fn sync_dirty_large_file_line(b: *mut c_void) {
 }
 
 /// Replaces line `n` in-place inside its locked `DataBlock` when `(*d).free >= extra`.
-/// Returns `Some(dst)` pointing to the written NUL-terminated line in `d`, or `None` if
-/// the block lacks free space and the caller must fall back to append+delete / dirty cache.
+/// Returns `Some((dst, extra))` with the written NUL-terminated line in `d` and the byte-length
+/// delta so the caller can update `(*l).text_length` *before* calling `reovim_ml_update_chunk`,
+/// or `None` if the block lacks free space and the caller must fall back to append+delete / dirty cache.
 #[inline]
 #[allow(clippy::too_many_arguments)]
 unsafe fn datablock_replace_in_place(
@@ -723,7 +737,7 @@ unsafe fn datablock_replace_in_place(
     write_nul_byte: bool,
     record_deleted_if_callbacks: bool,
     h: &Host,
-) -> Option<*mut u8> {
+) -> Option<(*mut u8, i32)> {
     // SAFETY: Caller guarantees `b`, `l`, `d`, `h` are live, `n` is within `(*l).low..=(*l).high`,
     // and `text` does not overlap `[d, d + (*d).end)`.
     unsafe {
@@ -770,10 +784,8 @@ unsafe fn datablock_replace_in_place(
             ptr::copy(text, dst, len_with_nul as usize);
         }
         (*l).flags |= 4 | 8;
-        if extra != 0 {
-            reovim_ml_update_chunk(b, n, extra, 3, h);
-        }
-        Some(dst)
+        bump_edit_generation();
+        Some((dst, extra))
     }
 }
 
@@ -794,6 +806,7 @@ pub unsafe extern "C-unwind" fn reovim_ml_flush(b: *mut c_void, noalloc: bool, h
                 }
                 h.set_flushing(true);
                 *field::<i32>(b, B_FLUSH_COUNT) += 1;
+                bump_edit_generation();
                 let len = if (*l).text_length > 0 {
                     (*l).text_length as usize
                 } else {
@@ -821,6 +834,7 @@ pub unsafe extern "C-unwind" fn reovim_ml_flush(b: *mut c_void, noalloc: bool, h
             }
             h.set_flushing(true);
             *field::<i32>(b, B_FLUSH_COUNT) += 1;
+            bump_edit_generation();
             let n = (*l).number;
             let text = (*l).text;
             let block = reovim_ml_find(b, n, 0x13, h);
@@ -830,7 +844,13 @@ pub unsafe extern "C-unwind" fn reovim_ml_flush(b: *mut c_void, noalloc: bool, h
                 let d = (*block).data.cast::<DataBlock>();
                 let index = (n - (*l).low) as usize;
                 let length = (*l).text_length;
-                if datablock_replace_in_place(b, l, d, n, text, length, false, false, h).is_none() {
+                if let Some((_, extra)) =
+                    datablock_replace_in_place(b, l, d, n, text, length, false, false, h)
+                {
+                    if extra != 0 {
+                        reovim_ml_update_chunk(b, n, extra, 3, h);
+                    }
+                } else {
                     reovim_ml_append_impl(
                         b,
                         n,
@@ -939,7 +959,7 @@ pub unsafe extern "C-unwind" fn reovim_ml_replace(
                     let aliases_block = text_addr >= blk_start && text_addr < blk_end;
                     if !aliases_block {
                         let new_len = (length as i32).wrapping_add(1);
-                        if let Some(dst) =
+                        if let Some((dst, extra)) =
                             datablock_replace_in_place(b, l, d, n, text, new_len, true, true, h)
                         {
                             *field::<i32>(b, B_FLUSH_COUNT) += 1;
@@ -948,6 +968,9 @@ pub unsafe extern "C-unwind" fn reovim_ml_replace(
                             (*l).number = n;
                             (*l).byte_offset = 0;
                             (*l).flags &= !(1 | 2 | 16);
+                            if extra != 0 {
+                                reovim_ml_update_chunk(b, n, extra, 3, h);
+                            }
                             return 1;
                         }
                     }
@@ -972,6 +995,7 @@ pub unsafe extern "C-unwind" fn reovim_ml_replace(
         (*l).text_length = (length as i32).wrapping_add(1);
         (*l).number = n;
         (*l).flags = ((*l).flags | 2) & !1;
+        bump_edit_generation();
         if noalloc {
             reovim_ml_flush(b, true, h);
         }
@@ -1283,6 +1307,8 @@ pub unsafe fn reovim_ml_replace_same_len_in_place(
             return false;
         }
         ptr::copy_nonoverlapping(new_bytes.as_ptr(), old, new_bytes.len());
+        *field::<i32>(b, B_FLUSH_COUNT) += 1;
+        bump_edit_generation();
         (*l).text = old;
         (*l).flags |= 4 | 8;
         true
@@ -1632,6 +1658,7 @@ pub unsafe extern "C-unwind" fn reovim_ml_append_impl(
             }
         }
         reovim_ml_update_chunk(b, n + 1, len, 1, h);
+        bump_edit_generation();
         1
     }
 }
@@ -1784,6 +1811,7 @@ pub unsafe extern "C-unwind" fn reovim_ml_delete_impl(
             (*l).flags |= 4 | 8;
         }
         reovim_ml_update_chunk(b, n, size, 2, h);
+        bump_edit_generation();
         1
     }
 }
@@ -2278,6 +2306,7 @@ pub unsafe fn reovim_ml_delete_range(
         if count <= 0 || first < 1 {
             return 0;
         }
+        bump_edit_generation();
         let h = &*host;
         reovim_ml_flush(b, false, h);
         let l = lines(b, h);
@@ -2705,6 +2734,7 @@ pub unsafe fn ml_append_bulk_current(
         if (*l).file.is_null() || (*l).count != 1 || (*l).flags & 1 == 0 || (*l).chunk_count == -1 {
             return None;
         }
+        bump_edit_generation();
         let first_nl =
             reovim_base::libc_ext::memchr(body.as_ptr().cast(), i32::from(b'\n'), body.len());
         if first_nl.is_null() {
@@ -2912,6 +2942,7 @@ pub unsafe fn ml_attach_large_file_current(
         if (*l).file.is_null() || (*l).count != 1 || (*l).flags & 1 == 0 {
             return None;
         }
+        bump_edit_generation();
         let line_count = crate::large_file::attach(b, idx);
         (*l).count = line_count + 1;
         (*l).flags = ((*l).flags & !1) | 4;
