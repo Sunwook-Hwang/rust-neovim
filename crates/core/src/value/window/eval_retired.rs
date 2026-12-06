@@ -24,6 +24,7 @@ use crate::upcalls_l6_ui::{
     reovim_upcall_l6u_c_win_viewport_margins as ui_call_win_viewport_margins,
 };
 use core::{ffi::c_void, ptr};
+use reovim_base::typed_refs::{BufferRef, WindowRef};
 
 /// `offsetof(cmdmod_T, cmod_flags / cmod_split / cmod_tab)`.
 pub(crate) const CMOD_FLAGS: usize = 0;
@@ -164,15 +165,63 @@ pub static reovim_eval_window_native_constants: [i64; 18] = [
 
 #[inline]
 unsafe fn at<T>(base: *mut c_void, offset: usize) -> *mut T {
+    // SAFETY: Caller guarantees `base` is a valid C struct pointer with a `T` field at `offset`.
     unsafe { base.cast::<u8>().add(offset).cast() }
+}
+
+#[inline]
+fn window_resize_event_id(resize: bool) -> i32 {
+    if resize {
+        super::EVENT_WINRESIZED
+    } else {
+        super::EVENT_WINSCROLLED
+    }
+}
+
+#[inline]
+fn dirchanged_scope(scope: i32) -> i32 {
+    match scope {
+        0 => CD_SCOPE_WINDOW,
+        1 => CD_SCOPE_TABPAGE,
+        _ => CD_SCOPE_GLOBAL,
+    }
+}
+
+#[inline]
+fn next_history_capacity(current: usize) -> usize {
+    if current != 0 { current << 1 } else { 8 }
+}
+
+/// Computes the next `kv_roundup32`-aligned capacity when extending a byte builder.
+/// Returns `None` if `current_cap` already holds `old_len + count`.
+#[inline]
+fn next_builder_capacity(current_cap: usize, old_len: usize, count: usize) -> Option<usize> {
+    let needed = old_len + count;
+    if current_cap >= needed || needed == 0 {
+        return None;
+    }
+    let mut x = needed - 1;
+    x |= x >> 1;
+    x |= x >> 2;
+    x |= x >> 4;
+    x |= x >> 8;
+    x |= x >> 16;
+    Some(x.wrapping_add(1))
+}
+
+#[inline]
+fn langmap_key_in_ascii_table(key: i32) -> Option<usize> {
+    (0..256).contains(&key).then_some(key as usize)
 }
 
 // The 74 static callbacks of eval/window.c, in source order.
 
 pub unsafe extern "C" fn reovim_window_aucmd(w: *mut c_void) -> bool {
+    // SAFETY: Caller passes a valid `win_T*` (or NULL, handled by `is_aucmd_win`).
     unsafe { is_aucmd_win(w) }
 }
 pub unsafe extern "C" fn reovim_window_block(block: bool) {
+    // SAFETY: Toggles autocmd blocking on the main thread.
     unsafe {
         if block {
             block_autocmds();
@@ -182,22 +231,24 @@ pub unsafe extern "C" fn reovim_window_block(block: bool) {
     }
 }
 pub unsafe extern "C" fn reovim_window_redraw_level(p: *mut c_void, level: i32) {
+    // SAFETY: `p` is NULL (redraw all) or a live `win_T*`.
     unsafe {
-        if p.is_null() {
-            redraw_all_later(level);
-        } else {
-            redraw_later(p, level);
+        match WindowRef::from_raw(p) {
+            None => redraw_all_later(level),
+            Some(win_ref) => redraw_later(win_ref.as_ptr(), level),
         }
     }
 }
 pub(crate) unsafe extern "C" fn reovim_window_event_ignored(p: *mut c_void, resize: bool) -> bool {
+    // SAFETY: Caller passes a live `win_T*`; `W_P_EIW` is its `w_p_eiw` C-string field.
     unsafe {
-        let event = if resize {
-            super::EVENT_WINRESIZED
-        } else {
-            super::EVENT_WINSCROLLED
+        let Some(win_ref) = WindowRef::from_raw(p) else {
+            return false;
         };
-        event_ignored(event, *at::<*mut u8>(p, W_P_EIW))
+        event_ignored(
+            window_resize_event_id(resize),
+            *at::<*mut u8>(win_ref.as_ptr(), W_P_EIW),
+        )
     }
 }
 pub unsafe extern "C" fn reovim_window_folding(
@@ -206,62 +257,76 @@ pub unsafe extern "C" fn reovim_window_folding(
     start: *mut i32,
     end: *mut i32,
 ) -> bool {
+    // SAFETY: Caller passes a live `win_T*` and valid (or NULL) out-pointers `start`/`end`.
     unsafe { hasFolding(w, line, start, end) }
 }
 pub unsafe extern "C" fn reovim_window_terminal_size(terminal: *mut c_void) {
+    // SAFETY: Caller passes a valid `Terminal*`.
     unsafe { terminal_check_size(terminal) }
 }
 pub(crate) unsafe extern "C" fn reovim_window_viewport_margins(p: *mut c_void) {
+    // SAFETY: Caller passes a live `win_T*` with valid border adjustment and handle fields.
     unsafe {
+        let Some(win_ref) = WindowRef::from_raw(p) else {
+            return;
+        };
         if ui_has(UI_MULTIGRID) {
-            let adj = at::<i32>(p, crate::value::window::WIN_BORDER_ADJ);
+            let wp = win_ref.as_ptr();
+            let adj = at::<i32>(wp, crate::value::window::WIN_BORDER_ADJ);
             ui_call_win_viewport_margins(
-                i64::from(*at::<i32>(p, super::GRID_HANDLE)),
-                *at::<i32>(p, crate::value::window::WIN_HANDLE),
-                i64::from(*at::<i32>(p, crate::value::window::WIN_ROW_OFFSET)),
+                i64::from(*at::<i32>(wp, super::GRID_HANDLE)),
+                *at::<i32>(wp, crate::value::window::WIN_HANDLE),
+                i64::from(*at::<i32>(wp, crate::value::window::WIN_ROW_OFFSET)),
                 i64::from(*adj.add(2)),
-                i64::from(*at::<i32>(p, crate::value::window::WIN_COL_OFFSET)),
+                i64::from(*at::<i32>(wp, crate::value::window::WIN_COL_OFFSET)),
                 i64::from(*adj.add(1)),
             );
         }
     }
 }
 pub(crate) unsafe extern "C" fn reovim_window_redraw_line(w: *mut c_void, line: i32) {
+    // SAFETY: Caller passes a live `win_T*`.
     unsafe { redrawWinline(w, line) }
 }
 pub(crate) unsafe extern "C" fn reovim_window_diff_clear(t: *mut c_void) {
+    // SAFETY: Caller passes a live `tabpage_T*`.
     unsafe { diff_clear(t) }
 }
 pub(crate) unsafe extern "C" fn reovim_window_hide_grid(grid: i32) {
+    // SAFETY: Emits UI `win_hide` event on the main thread.
     unsafe { ui_call_win_hide(i64::from(grid)) }
 }
 pub(crate) unsafe extern "C" fn reovim_window_copy_loclist(old: *mut c_void, new: *mut c_void) {
+    // SAFETY: Caller passes live source and destination `win_T*` pointers.
     unsafe { copy_loclist_stack(old, new) }
 }
 pub unsafe extern "C" fn reovim_window_buffer_changed(b: *mut c_void) -> bool {
+    // SAFETY: Caller passes a live `buf_T*`.
     unsafe { bufIsChanged(b) }
 }
 pub unsafe extern "C" fn reovim_window_set_buffer_ref(r: *mut c_void, b: *mut c_void) {
+    // SAFETY: Caller passes a writable `bufref_T*` and a valid (or NULL) `buf_T*`.
     unsafe { set_bufref(r, b) }
 }
 pub unsafe extern "C" fn reovim_window_has_event(event: i32) -> bool {
+    // SAFETY: Queries autocmd event registry on the main thread.
     unsafe { has_event(event) }
 }
 pub(crate) unsafe extern "C" fn reovim_window_path_compare(a: *const u8, b: *const u8) -> i32 {
+    // SAFETY: Caller passes valid NUL-terminated path C strings.
     unsafe { pathcmp(a, b, -1) }
 }
 pub(crate) unsafe extern "C" fn reovim_window_dirchanged(dir: *mut u8, scope: i32, pre: bool) {
-    let scope = match scope {
-        0 => CD_SCOPE_WINDOW,
-        1 => CD_SCOPE_TABPAGE,
-        _ => CD_SCOPE_GLOBAL,
-    };
+    let scope = dirchanged_scope(scope);
+    // SAFETY: Caller passes a valid NUL-terminated directory C string.
     unsafe { do_autocmd_dirchanged(dir, scope, CD_CAUSE_WINDOW, pre) }
 }
 pub unsafe extern "C" fn reovim_window_shorten_names() {
+    // SAFETY: Shortens buffer filenames on the main thread.
     unsafe { shorten_fnames(1) }
 }
 pub(crate) unsafe extern "C" fn reovim_window_destroy_aucmd_vec() {
+    // SAFETY: `aucmd_win_vec` is a main-thread `kvec_t` whose `items` buffer is owned by `xmalloc`.
     unsafe {
         let v: *mut c_void = aucmd_win_vec.get().cast();
         xfree(*at::<*mut c_void>(v, KV_ITEMS));
@@ -271,6 +336,7 @@ pub(crate) unsafe extern "C" fn reovim_window_destroy_aucmd_vec() {
     }
 }
 pub unsafe extern "C" fn reovim_window_init_config(p: *mut c_void) {
+    // SAFETY: Caller passes a writable `WinConfig*` of size `CONFIG_SIZE`.
     unsafe {
         p.cast::<u8>().write_bytes(0, CONFIG_SIZE);
         *at::<i32>(p, CONFIG_BUFPOS_LNUM) = -1;
@@ -281,24 +347,39 @@ pub unsafe extern "C" fn reovim_window_init_config(p: *mut c_void) {
     }
 }
 pub(crate) unsafe extern "C" fn reovim_window_init_namespace_set(p: *mut c_void) {
-    unsafe { at::<Set>(p, W_NS_SET).write_bytes(0, 1) }
+    // SAFETY: Caller passes a live `win_T*` with `w_ns_set` at offset `W_NS_SET`.
+    unsafe {
+        if let Some(win_ref) = WindowRef::from_raw(p) {
+            at::<Set>(win_ref.as_ptr(), W_NS_SET).write_bytes(0, 1);
+        }
+    }
 }
 pub(crate) unsafe extern "C" fn reovim_window_unlink_alist(a: *mut c_void) {
+    // SAFETY: Caller passes a live `alist_T*`.
     unsafe { alist_unlink(a) }
 }
 pub(crate) unsafe extern "C" fn reovim_window_destroy_namespace_set(p: *mut c_void) {
-    unsafe { reovim_set_destroy(at::<Set>(p, W_NS_SET)) }
+    // SAFETY: Caller passes a live `win_T*` with an initialized `Set` at `W_NS_SET`.
+    unsafe {
+        if let Some(win_ref) = WindowRef::from_raw(p) {
+            reovim_set_destroy(at::<Set>(win_ref.as_ptr(), W_NS_SET));
+        }
+    }
 }
 pub(crate) unsafe extern "C" fn reovim_window_clear_tag_entry(p: *mut c_void) {
+    // SAFETY: Caller passes a live `taggy_T*`.
     unsafe { tagstack_clear_entry(p) }
 }
 pub(crate) unsafe extern "C" fn reovim_window_free_quickfix(p: *mut c_void) {
+    // SAFETY: Caller passes a live `win_T*`.
     unsafe { qf_free_all(p) }
 }
 pub(crate) unsafe extern "C" fn reovim_window_virtual_active(w: *mut c_void) -> bool {
+    // SAFETY: Caller passes a live `win_T*`.
     unsafe { virtual_active(w) }
 }
 pub(crate) unsafe extern "C" fn reovim_window_clear_command_area() {
+    // SAFETY: Accesses main-thread screen grid globals and clears the command line area.
     unsafe {
         let mut grid: *mut c_void = default_gridview.get().cast();
         if !ui_has(UI_MESSAGES) {
@@ -326,6 +407,7 @@ pub(crate) unsafe extern "C" fn reovim_window_send_viewport(
     count: i32,
     delta: i64,
 ) {
+    // SAFETY: Emits UI `win_viewport` event on the main thread.
     unsafe {
         ui_call_win_viewport(
             i64::from(grid),
@@ -340,17 +422,23 @@ pub(crate) unsafe extern "C" fn reovim_window_send_viewport(
     }
 }
 pub unsafe extern "C" fn reovim_window_help_buffer(b: *mut c_void) -> bool {
+    // SAFETY: Caller passes a valid (or NULL) `buf_T*`.
     unsafe { bt_help(b) }
 }
 pub(crate) unsafe extern "C" fn reovim_window_send_position(p: *mut c_void) {
+    // SAFETY: Caller passes a live `win_T*` with valid geometry and handle fields.
     unsafe {
+        let Some(win_ref) = WindowRef::from_raw(p) else {
+            return;
+        };
+        let wp = win_ref.as_ptr();
         ui_call_win_pos(
-            i64::from(*at::<i32>(p, super::GRID_HANDLE)),
-            *at::<i32>(p, crate::value::window::WIN_HANDLE),
-            i64::from(*at::<i32>(p, crate::value::window::WIN_ROW)),
-            i64::from(*at::<i32>(p, crate::value::window::WIN_COL)),
-            i64::from(*at::<i32>(p, crate::value::window::WIN_WIDTH)),
-            i64::from(*at::<i32>(p, crate::value::window::WIN_HEIGHT)),
+            i64::from(*at::<i32>(wp, super::GRID_HANDLE)),
+            *at::<i32>(wp, crate::value::window::WIN_HANDLE),
+            i64::from(*at::<i32>(wp, crate::value::window::WIN_ROW)),
+            i64::from(*at::<i32>(wp, crate::value::window::WIN_COL)),
+            i64::from(*at::<i32>(wp, crate::value::window::WIN_WIDTH)),
+            i64::from(*at::<i32>(wp, crate::value::window::WIN_HEIGHT)),
         );
     }
 }
@@ -361,6 +449,7 @@ pub(crate) unsafe extern "C" fn reovim_window_send_float_position(
     row: f64,
     col: f64,
 ) {
+    // SAFETY: Caller passes live `win_T*`, `WinConfig*`, and `ScreenGrid*` pointers.
     unsafe {
         let anchor = *at::<i32>(config, crate::value::window::CONFIG_ANCHOR);
         let anchor = cstr_as_string(
@@ -385,9 +474,11 @@ pub(crate) unsafe extern "C" fn reovim_window_send_float_position(
     }
 }
 pub(crate) unsafe extern "C" fn reovim_window_send_external_position(grid: i32, win: i32) {
+    // SAFETY: Emits UI `win_external_pos` event on the main thread.
     unsafe { ui_call_win_external_pos(i64::from(grid), win) }
 }
 pub(crate) unsafe extern "C" fn reovim_window_langmap_key(mut key: i32) -> i32 {
+    // SAFETY: Reads main-thread langmap/input state globals; `langmap_mapchar` has 256 entries.
     unsafe {
         // LANGMAP_ADJUST(key, true)
         if **p_langmap.get().cast_const().cast::<*mut u8>() != 0
@@ -400,14 +491,8 @@ pub(crate) unsafe extern "C" fn reovim_window_langmap_key(mut key: i32) -> i32 {
             && *KeyStuffed.get().cast_const().cast::<i32>() == 0
             && key >= 0
         {
-            key = if key < 256 {
-                i32::from(
-                    *langmap_mapchar
-                        .get()
-                        .cast_const()
-                        .cast::<u8>()
-                        .add(key as usize),
-                )
+            key = if let Some(idx) = langmap_key_in_ascii_table(key) {
+                i32::from(*langmap_mapchar.get().cast_const().cast::<u8>().add(idx))
             } else {
                 langmap_adjust_mb(key)
             };
@@ -416,28 +501,37 @@ pub(crate) unsafe extern "C" fn reovim_window_langmap_key(mut key: i32) -> i32 {
     }
 }
 pub(crate) unsafe extern "C" fn reovim_window_view_quickfix() {
+    // SAFETY: Displays quickfix result on the main thread.
     unsafe { qf_view_result(true) }
 }
 pub(crate) unsafe extern "C" fn reovim_buffer_lookup(number: i32) -> *mut c_void {
+    // SAFETY: `buffer_handles` is the main-thread global buffer handle map.
     unsafe { crate::maps::pmap_get_int(buffer_handles.get().cast(), number) }
 }
 pub unsafe extern "C" fn reovim_buffer_replace_home(b: *mut c_void, name: *mut u8) -> *mut u8 {
+    // SAFETY: Caller passes a valid (or NULL) `buf_T*` and NUL-terminated path C string.
     unsafe { home_replace_save(b, name) }
 }
 pub(crate) unsafe extern "C" fn reovim_buffer_history_push(b: *mut c_void) {
+    // SAFETY: Caller passes a live `buf_T*` whose `b_wininfo` is a `kvec_t` owned by `xmalloc`.
     unsafe {
+        let Some(buf_ref) = BufferRef::from_raw(b) else {
+            return;
+        };
+        let bp = buf_ref.as_ptr();
         // kv_pushp(buf->b_wininfo); the new slot is left for the caller.
-        let size = at::<usize>(b, crate::value::window::BUFFER_INFOS_SIZE);
-        let capacity = at::<usize>(b, super::BUFFER_INFOS_CAPACITY);
-        let items = at::<*mut c_void>(b, crate::value::window::BUFFER_INFOS_ITEMS);
+        let size = at::<usize>(bp, crate::value::window::BUFFER_INFOS_SIZE);
+        let capacity = at::<usize>(bp, super::BUFFER_INFOS_CAPACITY);
+        let items = at::<*mut c_void>(bp, crate::value::window::BUFFER_INFOS_ITEMS);
         if *size == *capacity {
-            *capacity = if *capacity != 0 { *capacity << 1 } else { 8 };
+            *capacity = next_history_capacity(*capacity);
             *items = xrealloc(*items, size_of::<*mut c_void>() * *capacity);
         }
         *size += 1;
     }
 }
 pub(crate) unsafe extern "C" fn reovim_buffer_history_view(i: *mut c_void, w: *mut c_void) {
+    // SAFETY: Caller passes live `wininfo_T*` and `win_T*` pointers.
     unsafe {
         let mark: *mut c_void = at(i, super::INFO_MARK);
         let view = crate::upcalls_l5_edit::reovim_upcall_l5e_m_view_make(
@@ -448,6 +542,7 @@ pub(crate) unsafe extern "C" fn reovim_buffer_history_view(i: *mut c_void, w: *m
     }
 }
 pub unsafe extern "C" fn reovim_buffer_didset_options(w: *mut c_void, valid: bool) {
+    // SAFETY: Caller passes a live `win_T*`.
     unsafe { didset_window_options(w, valid) }
 }
 pub(crate) unsafe extern "C" fn reovim_buffer_iconv_native(
@@ -458,6 +553,7 @@ pub(crate) unsafe extern "C" fn reovim_buffer_iconv_native(
     tolen: *mut usize,
     incomplete: *mut bool,
 ) -> usize {
+    // SAFETY: Caller passes a valid `iconv_t` descriptor and valid buffer/length/out-pointers.
     unsafe {
         let result = iconv(fd, from, fromlen, to, tolen);
         *incomplete = *errno() == EINVAL;
@@ -465,13 +561,16 @@ pub(crate) unsafe extern "C" fn reovim_buffer_iconv_native(
     }
 }
 pub(crate) unsafe extern "C" fn reovim_buffer_terminal_close(terminal: *mut *mut c_void) {
+    // SAFETY: Caller passes a valid pointer to a `Terminal*` slot.
     unsafe { terminal_close(terminal, -1) }
 }
 pub(crate) unsafe extern "C" fn reovim_buffer_chdir_file(name: *mut u8) -> i32 {
+    // SAFETY: Caller passes a valid NUL-terminated file path C string.
     unsafe { vim_chdirfile(name, CD_CAUSE_AUTO) }
 }
 pub(crate) unsafe extern "C" fn reovim_buffer_resolve_shortcut(name: *mut u8) -> *mut u8 {
     #[cfg(windows)]
+    // SAFETY: Caller passes a valid NUL-terminated path C string.
     unsafe {
         os_resolve_shortcut(name)
     }
@@ -482,40 +581,38 @@ pub(crate) unsafe extern "C" fn reovim_buffer_resolve_shortcut(name: *mut u8) ->
     }
 }
 pub(crate) unsafe extern "C" fn reovim_buffer_check_arg_index(window: *mut c_void) {
+    // SAFETY: Caller passes a live `win_T*`.
     unsafe { check_arg_idx(window) }
 }
 pub unsafe extern "C" fn reovim_buffer_prep_buffer(context: *mut c_void, buffer: *mut c_void) {
+    // SAFETY: Caller passes valid `aco_save_T*` and `buf_T*` pointers.
     unsafe { aucmd_prepbuf(context, buffer) }
 }
 pub unsafe extern "C" fn reovim_buffer_restore_buffer(context: *mut c_void) {
+    // SAFETY: Caller passes a valid `aco_save_T*` prepared by `aucmd_prepbuf`.
     unsafe { aucmd_restbuf(context) }
 }
 pub unsafe extern "C" fn reovim_buffer_get_line(buffer: *mut c_void, line: i32) -> *mut u8 {
+    // SAFETY: Caller passes a live `buf_T*` and valid 1-based line number.
     unsafe { ml_get_buf(buffer, line) }
 }
 pub unsafe extern "C" fn reovim_buffer_get_line_len(buffer: *mut c_void, line: i32) -> i32 {
+    // SAFETY: Caller passes a live `buf_T*` and valid 1-based line number.
     unsafe { ml_get_buf_len(buffer, line) }
 }
 pub(crate) unsafe extern "C" fn reovim_buffer_builder_extend(
     builder: *mut c_void,
     count: usize,
 ) -> *mut u8 {
+    // SAFETY: Caller passes a valid `StringBuilder` (`kvec_t(char)`) owned by `xmalloc`.
     unsafe {
         let size = at::<usize>(builder, KV_SIZE);
         let capacity = at::<usize>(builder, KV_CAPACITY);
         let items = at::<*mut u8>(builder, KV_ITEMS);
         let old = *size;
-        // kv_ensure_space(*sb, count)
-        if *capacity < old + count {
-            // kv_roundup32 on the size_t capacity
-            let mut x = old + count - 1;
-            x |= x >> 1;
-            x |= x >> 2;
-            x |= x >> 4;
-            x |= x >> 8;
-            x |= x >> 16;
-            *capacity = x.wrapping_add(1);
-            *items = xrealloc((*items).cast(), *capacity).cast();
+        if let Some(new_cap) = next_builder_capacity(*capacity, old, count) {
+            *capacity = new_cap;
+            *items = xrealloc((*items).cast(), new_cap).cast();
         }
         *size = old + count;
         (*items).add(old)
@@ -529,6 +626,7 @@ pub(crate) unsafe extern "C" fn reovim_buffer_read_file(
     flags: i32,
     silent: bool,
 ) -> i32 {
+    // SAFETY: Caller passes valid path C strings (or NULL) and `exarg_T*` pointer.
     unsafe {
         readfile(
             full,
@@ -547,12 +645,14 @@ pub(crate) unsafe extern "C" fn reovim_buffer_time_differs(
     seconds: i64,
     ns: i64,
 ) -> bool {
+    // SAFETY: Caller passes a valid `FileInfo*`.
     unsafe { time_differs(info, seconds, ns) }
 }
 pub(crate) unsafe extern "C" fn reovim_buffer_file_pattern(
     pattern: *const u8,
     end: *const u8,
 ) -> *mut u8 {
+    // SAFETY: Caller passes valid `pattern..end` byte range pointers.
     unsafe { file_pat_to_reg_pat(pattern, end, ptr::null_mut(), 0) }
 }
 pub unsafe extern "C" fn reovim_buffer_apply_event(
@@ -560,18 +660,22 @@ pub unsafe extern "C" fn reovim_buffer_apply_event(
     name: *mut u8,
     buffer: *mut c_void,
 ) -> bool {
+    // SAFETY: Caller passes a valid (or NULL) `name` C string and `buf_T*`.
     unsafe { apply_autocmds(event, name, name, false, buffer) }
 }
 pub(crate) unsafe extern "C" fn reovim_buffer_unregister(number: i32) {
+    // SAFETY: `buffer_handles` is the main-thread global buffer handle map.
     unsafe {
         map_del_int_ptr_t(buffer_handles.get().cast(), number, ptr::null_mut());
     }
 }
 pub(crate) unsafe extern "C" fn reovim_buffer_remove_local_autocommands(buffer: *mut c_void) {
+    // SAFETY: Caller passes a live `buf_T*`.
     unsafe { aubuflocal_remove(buffer) }
 }
 pub(crate) unsafe extern "C" fn reovim_buffer_fix_filename_case(name: *mut u8) {
     if CASE_INSENSITIVE_FILENAME {
+        // SAFETY: Caller passes a valid mutable NUL-terminated path C string.
         unsafe { path_fix_case(name) }
     }
 }
@@ -584,36 +688,44 @@ pub(crate) unsafe extern "C" fn reovim_buffer_may_end_visual() -> bool {
     true
 }
 pub(crate) unsafe extern "C" fn reovim_buffer_check_timestamp(buffer: *mut c_void) {
+    // SAFETY: Caller passes a live `buf_T*`.
     unsafe {
         buf_check_timestamp(buffer);
     }
 }
 pub(crate) unsafe extern "C" fn reovim_buffer_keymap_init() {
+    // SAFETY: Initializes buffer keymap state on the main thread.
     unsafe {
         keymap_init();
     }
 }
 pub(crate) unsafe extern "C" fn reovim_buffer_parse_spell_language(window: *mut c_void) {
+    // SAFETY: Caller passes a live `win_T*`.
     unsafe {
         parse_spelllang(window);
     }
 }
 pub unsafe extern "C" fn reovim_buffer_current_time() -> i64 {
+    // SAFETY: `time(NULL)` has no memory preconditions.
     unsafe { time(ptr::null_mut()) }
 }
 pub(crate) unsafe extern "C" fn reovim_buffer_recover() {
+    // SAFETY: Runs swap-file recovery on the main thread.
     unsafe { ml_recover(false) }
 }
 pub(crate) unsafe extern "C" fn reovim_buffer_prepare_read_arguments(
     args: *mut c_void,
     buffer: *mut c_void,
 ) {
+    // SAFETY: Caller passes valid `exarg_T*` and `buf_T*` pointers.
     unsafe { prep_exarg(args, buffer) }
 }
 pub unsafe extern "C" fn reovim_buffer_open_memline(buffer: *mut c_void) -> i32 {
+    // SAFETY: Caller passes a live `buf_T*`.
     unsafe { ml_open(buffer) }
 }
 pub(crate) unsafe extern "C" fn reovim_buffer_allocation_error(fatal: bool) {
+    // SAFETY: Emits translated allocation error message and exits on fatal OOM on main thread.
     unsafe {
         if fatal {
             emsg(reovim_text_gettext(
@@ -633,12 +745,15 @@ pub(crate) unsafe extern "C" fn reovim_buffer_allocation_error(fatal: bool) {
     }
 }
 pub unsafe extern "C" fn reovim_buffer_autowrite(buffer: *mut c_void) -> i32 {
+    // SAFETY: Caller passes a live `buf_T*`.
     unsafe { autowrite(buffer, false) }
 }
 pub unsafe extern "C" fn reovim_buffer_messages_ui() -> bool {
+    // SAFETY: Queries UI capability flag on the main thread.
     unsafe { ui_has(UI_MESSAGES) }
 }
 pub unsafe extern "C" fn reovim_buffer_terminal_running(terminal: *mut c_void) -> bool {
+    // SAFETY: Caller passes a valid (or NULL) `Terminal*`.
     unsafe { terminal_running(terminal) }
 }
 pub(crate) unsafe extern "C" fn reovim_buffer_list_format_time(
@@ -646,15 +761,19 @@ pub(crate) unsafe extern "C" fn reovim_buffer_list_format_time(
     size: usize,
     used: i64,
 ) {
+    // SAFETY: Caller passes a writable `text` buffer of at least `size` bytes.
     unsafe { undo_fmt_time(text, size, used) }
 }
 pub(crate) unsafe extern "C" fn reovim_write_busy_message(buffer: *mut c_void, name: *mut u8) {
+    // SAFETY: Caller passes a live `buf_T*` and valid NUL-terminated path C string.
     unsafe { filemess(buffer, name, c"".as_ptr().cast_mut().cast()) }
 }
 pub(crate) unsafe extern "C" fn reovim_write_need_conversion(encoding: *mut u8) -> bool {
+    // SAFETY: Caller passes a valid NUL-terminated encoding name C string.
     unsafe { need_conversion(encoding) }
 }
 pub(crate) unsafe extern "C" fn reovim_write_iconv_close(descriptor: *mut c_void) {
+    // SAFETY: Caller passes a valid `iconv_t` descriptor.
     unsafe {
         iconv_close(descriptor);
     }
@@ -664,15 +783,18 @@ pub(crate) unsafe extern "C" fn reovim_write_quoted_name(
     buffer: *mut c_void,
     name: *mut u8,
 ) {
+    // SAFETY: Caller passes a live `buf_T*` and valid NUL-terminated path C string.
     unsafe { add_quoted_fname(super::IO_BUFFER, size, buffer, name) }
 }
 pub(crate) unsafe extern "C" fn reovim_write_message_counts(space: bool, lines: i32, chars: i64) {
+    // SAFETY: Appends line/char counts to the main-thread `IObuff` message buffer.
     unsafe { msg_add_lines(i32::from(space), lines, chars) }
 }
 pub(crate) unsafe extern "C" fn reovim_write_store_file_info(
     buffer: *mut c_void,
     info: *mut c_void,
 ) {
+    // SAFETY: Caller passes live `buf_T*` and `FileInfo*` pointers.
     unsafe { buf_store_file_info(buffer, info) }
 }
 
@@ -755,14 +877,17 @@ pub static reovim_eval_window_native_callbacks: SyncCallbacks = SyncCallbacks([
 ]);
 #[repr(transparent)]
 pub struct SyncCallbacks(pub [*const c_void; 74]);
+// SAFETY: Function pointers in `SyncCallbacks` are immutable static code addresses.
 unsafe impl Sync for SyncCallbacks {}
 
 unsafe fn errno() -> *mut i32 {
     #[cfg(any(target_os = "macos", target_os = "ios", target_os = "freebsd"))]
+    // SAFETY: `__error()` returns the thread-local `errno` pointer on Apple/BSD targets.
     unsafe {
         __error()
     }
     #[cfg(any(target_os = "linux", target_os = "android"))]
+    // SAFETY: `__errno_location()` returns the thread-local `errno` pointer on Linux/Android.
     unsafe {
         __errno_location()
     }
@@ -774,6 +899,7 @@ macro_rules! entry {
     ($($c_name:ident => $kernel:ident ($($arg:ident: $ty:ty),*) -> $ret:ty;)*) => {$(
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $c_name($($arg: $ty),*) -> $ret {
+            // SAFETY: ABI shim forwarding validated C arguments to the Rust kernel.
             unsafe { super::$kernel($($arg),*) }
         }
     )*};
@@ -782,6 +908,7 @@ macro_rules! builtins {
     ($($c_name:ident => $kernel:ident;)*) => {$(
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $c_name(a: *mut Value, r: *mut Value, d: *mut c_void) {
+            // SAFETY: ABI shim forwarding Vimscript builtin arguments to the Rust kernel.
             unsafe { super::$kernel(a, r, d) }
         }
     )*};
@@ -988,73 +1115,104 @@ use crate::startup::main_retired::getout;
 use crate::startup::shutdown::exitfree::entered_free_all_mem;
 use crate::upcalls_l2_storage::reovim_upcall_l2s_bt_help as bt_help;
 unsafe fn map_del_int_ptr_t(map: *mut Map, key: i32, key_alloc: *mut i32) -> *mut c_void {
+    // SAFETY: Caller passes a live `Map*` and optional `key_alloc` out-pointer.
     unsafe { crate::foundations::map_retired::int_key::v_ptr::map_del(map.cast(), key, key_alloc) }
 }
-unsafe fn msg_grid_validate() {
-    unsafe { crate::message::reovim_msg_grid_validate() }
-}
+use crate::message::reovim_msg_grid_validate as msg_grid_validate;
 unsafe fn cstr_as_string(text: *const u8) -> ApiString {
+    // SAFETY: Caller passes a valid NUL-terminated C string (or NULL).
     let s = unsafe { crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_cstr_as_string(text) };
     ApiString {
         data: s.data,
         size: s.size,
     }
 }
-use crate::upcalls_l5_input::reovim_upcall_l5i_dig_keymap_init as keymap_init;
-use crate::upcalls_l5_input::reovim_upcall_l5i_map_langmap_adjust_mb as langmap_adjust_mb;
-pub unsafe fn msg_puts(text: *const u8) {
-    unsafe { crate::message::reovim_msg_puts(text) }
-}
-pub unsafe fn msg_start() {
-    unsafe { crate::message::reovim_msg_start() }
-}
-unsafe extern "C" fn redraw_later(a0: *mut c_void, a1: i32) {
-    unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(a0, a1) }
-}
-unsafe extern "C" fn redraw_all_later(a0: i32) {
-    unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(a0) }
-}
-unsafe extern "C" fn redrawWinline(a0: *mut c_void, a1: i32) {
-    unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_winline(a0, a1) }
-}
-unsafe extern "C" fn xfree(a0: *mut c_void) {
-    unsafe { crate::allocation::xfree(a0) }
-}
-unsafe extern "C" fn xrealloc(a0: *mut c_void, a1: usize) -> *mut c_void {
-    unsafe { crate::allocation::xrealloc(a0, a1) }
-}
-unsafe extern "C" fn ml_get_buf(a0: *mut c_void, a1: i32) -> *mut u8 {
-    unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_ml_get_buf(a0, a1) }
-}
-unsafe extern "C" fn ml_get_buf_len(a0: *mut c_void, a1: i32) -> i32 {
-    unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_ml_get_buf_len(a0, a1) }
-}
-unsafe extern "C" fn ml_recover(a0: bool) {
-    unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_ml_recover(a0) }
-}
-unsafe extern "C" fn ml_open(a0: *mut c_void) -> i32 {
-    unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_ml_open(a0) }
-}
+use crate::allocation::{xfree, xrealloc};
+use crate::autocmd::retired::{
+    apply_autocmds, aubuflocal_remove, block_autocmds, event_ignored, has_event, is_aucmd_win,
+    unblock_autocmds,
+};
+#[cfg(windows)]
+use crate::filesystem::windows_links::os_resolve_shortcut;
+use crate::message::emsg;
+pub use crate::message::reovim_msg_puts as msg_puts;
+pub use crate::message::reovim_msg_start as msg_start;
+use crate::options::option_retired::c_didset_window_options as didset_window_options;
+use crate::paths::file_search::do_autocmd_dirchanged;
+pub(crate) use crate::paths::file_search::grab_file_name;
+pub use crate::paths::retired::entry_fix_fname as fix_fname;
+use crate::paths::retired::{entry_path_fix_case as path_fix_case, entry_pathcmp as pathcmp};
+use crate::upcalls_l2::{
+    reovim_upcall_l2_add_quoted_fname as add_quoted_fname,
+    reovim_upcall_l2_buf_check_timestamp as buf_check_timestamp,
+    reovim_upcall_l2_diff_clear as diff_clear,
+    reovim_upcall_l2_file_pat_to_reg_pat as file_pat_to_reg_pat,
+    reovim_upcall_l2_has_folding as hasFolding, reovim_upcall_l2_msg_add_lines as msg_add_lines,
+    reovim_upcall_l2_need_conversion as need_conversion,
+    reovim_upcall_l2_shorten_fnames as shorten_fnames,
+    reovim_upcall_l2_time_differs as time_differs,
+};
+pub(crate) use crate::upcalls_l2::{
+    reovim_upcall_l2_diffopt_closeoff as diffopt_closeoff,
+    reovim_upcall_l2_diffopt_hiddenoff as diffopt_hiddenoff,
+    reovim_upcall_l2_get_fio_flags as get_fio_flags, reovim_upcall_l2_modname as modname,
+    reovim_upcall_l2_msg_add_fileformat as msg_add_fileformat,
+    reovim_upcall_l2_vim_rename as vim_rename, reovim_upcall_l2_vim_tempname as vim_tempname,
+};
+use crate::upcalls_l2_storage::{
+    reovim_upcall_l2s_buf_is_changed as bufIsChanged, reovim_upcall_l2s_ml_get_buf as ml_get_buf,
+    reovim_upcall_l2s_ml_get_buf_len as ml_get_buf_len, reovim_upcall_l2s_ml_open as ml_open,
+    reovim_upcall_l2s_ml_recover as ml_recover, reovim_upcall_l2s_undo_fmt_time as undo_fmt_time,
+};
+use crate::upcalls_l3::{
+    reovim_upcall_l3_parse_spelllang as parse_spelllang,
+    reovim_upcall_l3_qf_view_result as qf_view_result,
+    reovim_upcall_l3_tagstack_clear_entry as tagstack_clear_entry,
+};
+pub use crate::upcalls_l4_eval::reovim_upcall_l4e_text_locked_msg as text_locked_msg;
+use crate::upcalls_l4_eval::{
+    reovim_upcall_l4e_alist_unlink as alist_unlink, reovim_upcall_l4e_autowrite as autowrite,
+    reovim_upcall_l4e_check_arg_idx as check_arg_idx,
+};
+pub(crate) use crate::upcalls_l4_eval::{
+    reovim_upcall_l4e_e_execute_common as execute_common,
+    reovim_upcall_l4e_get_local_additions as get_local_additions,
+};
+use crate::upcalls_l5_input::{
+    reovim_upcall_l5i_buf_typebuf_maplen as typebuf_maplen,
+    reovim_upcall_l5i_dig_keymap_init as keymap_init,
+    reovim_upcall_l5i_map_langmap_adjust_mb as langmap_adjust_mb,
+    reovim_upcall_l5i_st_virtual_active as virtual_active,
+};
+pub use crate::upcalls_l5_input::{
+    reovim_upcall_l5i_nm_end_visual_mode as end_visual_mode,
+    reovim_upcall_l5i_nm_reset_visual_and_resel as reset_VIsual_and_resel,
+};
+pub(crate) use crate::upcalls_l6_api::{
+    reovim_upcall_l6a_reovim_api_indirect_reovim_window_find_api_window as reovim_api_indirect_reovim_window_find_api_window,
+    reovim_upcall_l6a_reovim_api_indirect_reovim_window_try_enter as reovim_api_indirect_reovim_window_try_enter,
+};
+use crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_check_size as terminal_check_size;
+use crate::upcalls_l6_screen::{
+    reovim_upcall_l6s_redraw_all_later as redraw_all_later,
+    reovim_upcall_l6s_redraw_later as redraw_later,
+    reovim_upcall_l6s_redraw_winline as redrawWinline,
+};
+use crate::upcalls_l6_ui::reovim_upcall_l6u_has as ui_has;
+
 pub(crate) unsafe extern "C" fn reovim_api_indirect_reovim_window_create_preview_buffer(
     a0: *mut c_void,
 ) -> i32 {
+    // SAFETY: Caller passes a valid `Error*` pointer.
     unsafe {
         crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_window_create_preview_buffer(a0.cast())
-    }
-}
-pub(crate) unsafe extern "C" fn reovim_api_indirect_reovim_window_find_api_window(
-    a0: i32,
-) -> *mut c_void {
-    unsafe {
-        crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_window_find_api_window(
-            a0,
-        )
     }
 }
 pub(crate) unsafe extern "C" fn reovim_api_indirect_reovim_window_find_for_float(
     a0: i32,
     a1: *mut c_void,
 ) -> *mut c_void {
+    // SAFETY: Caller passes a window handle and valid `Error*` pointer.
     unsafe {
         crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_window_find_for_float(
             a0,
@@ -1066,6 +1224,7 @@ pub(crate) unsafe extern "C" fn reovim_api_indirect_reovim_window_find_preview_b
     a0: i32,
     a1: *mut c_void,
 ) -> *mut c_void {
+    // SAFETY: Caller passes a buffer handle and valid `Error*` pointer.
     unsafe {
         crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_window_find_preview_buffer(a0, a1.cast())
     }
@@ -1074,6 +1233,7 @@ pub(crate) unsafe extern "C" fn reovim_api_indirect_reovim_window_float_error(
     a0: *mut c_void,
     a1: bool,
 ) {
+    // SAFETY: Caller passes a valid `Error*` pointer.
     unsafe {
         crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_window_float_error(
             a0.cast(),
@@ -1085,6 +1245,7 @@ pub(crate) unsafe extern "C" fn reovim_api_indirect_reovim_window_switch_error(
     a0: *mut c_void,
     a1: i32,
 ) {
+    // SAFETY: Caller passes a valid `Error*` pointer.
     unsafe {
         crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_window_switch_error(
             a0.cast(),
@@ -1092,15 +1253,11 @@ pub(crate) unsafe extern "C" fn reovim_api_indirect_reovim_window_switch_error(
         )
     }
 }
-pub(crate) unsafe extern "C" fn reovim_api_indirect_reovim_window_try_enter(a0: *mut c_void) {
-    unsafe {
-        crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_window_try_enter(a0)
-    }
-}
 pub(crate) unsafe extern "C" fn reovim_api_indirect_reovim_window_try_leave(
     a0: *mut c_void,
     a1: *mut c_void,
 ) {
+    // SAFETY: Caller passes valid `TryEnterState*` and `Error*` pointers.
     unsafe {
         crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_window_try_leave(
             a0,
@@ -1108,102 +1265,38 @@ pub(crate) unsafe extern "C" fn reovim_api_indirect_reovim_window_try_leave(
         )
     }
 }
-use crate::autocmd::retired::apply_autocmds;
-unsafe extern "C" fn emsg(a0: *const u8) -> bool {
-    unsafe { crate::message::emsg(a0) }
-}
-unsafe extern "C" fn is_aucmd_win(a0: *mut c_void) -> bool {
-    unsafe { crate::autocmd::retired::is_aucmd_win(a0) }
-}
-unsafe extern "C" fn block_autocmds() {
-    unsafe { crate::autocmd::retired::block_autocmds() }
-}
-unsafe extern "C" fn unblock_autocmds() {
-    unsafe { crate::autocmd::retired::unblock_autocmds() }
-}
-unsafe extern "C" fn event_ignored(a0: i32, a1: *mut u8) -> bool {
-    unsafe { crate::autocmd::retired::event_ignored(a0, a1) }
-}
-unsafe extern "C" fn hasFolding(a0: *mut c_void, a1: i32, a2: *mut i32, a3: *mut i32) -> bool {
-    unsafe { crate::upcalls_l2::reovim_upcall_l2_has_folding(a0, a1, a2, a3) }
-}
-use crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_check_size as terminal_check_size;
-unsafe extern "C" fn bufIsChanged(a0: *mut c_void) -> bool {
-    unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_buf_is_changed(a0) }
-}
-unsafe extern "C" fn has_event(a0: i32) -> bool {
-    unsafe { crate::autocmd::retired::has_event(a0) }
-}
-unsafe extern "C" fn pathcmp(a0: *const u8, a1: *const u8, a2: i32) -> i32 {
-    unsafe { crate::paths::retired::entry_pathcmp(a0, a1, a2) }
-}
-unsafe extern "C" fn virtual_active(a0: *mut c_void) -> bool {
-    unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_st_virtual_active(a0) }
-}
 unsafe extern "C" fn grid_clear(a0: *mut c_void, a1: i32, a2: i32, a3: i32, a4: i32, a5: i32) {
+    // SAFETY: Caller passes a live `ScreenGrid*` and valid clear bounds.
     unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_grid_clear(a0.cast(), a1, a2, a3, a4, a5) }
 }
 unsafe extern "C" fn aucmd_prepbuf(a0: *mut c_void, a1: *mut c_void) {
+    // SAFETY: Caller passes valid `aco_save_T*` and `buf_T*` pointers.
     unsafe { crate::autocmd::retired::aucmd_prepbuf(a0.cast(), a1) }
 }
 unsafe extern "C" fn aucmd_restbuf(a0: *mut c_void) {
+    // SAFETY: Caller passes a valid `aco_save_T*` prepared by `aucmd_prepbuf`.
     unsafe { crate::autocmd::retired::aucmd_restbuf(a0.cast()) }
 }
-unsafe extern "C" fn aubuflocal_remove(a0: *mut c_void) {
-    unsafe { crate::autocmd::retired::aubuflocal_remove(a0) }
-}
-unsafe extern "C" fn path_fix_case(a0: *mut u8) {
-    unsafe { crate::paths::retired::entry_path_fix_case(a0) }
-}
 unsafe extern "C" fn terminal_running(a0: *const c_void) -> bool {
+    // SAFETY: Caller passes a valid (or NULL) `Terminal*`.
     unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_running(a0.cast_mut().cast()) }
 }
-unsafe extern "C" fn undo_fmt_time(a0: *mut u8, a1: usize, a2: i64) {
-    unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_undo_fmt_time(a0, a1, a2) }
-}
-pub unsafe extern "C" fn end_visual_mode() {
-    unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_nm_end_visual_mode() }
-}
-pub unsafe extern "C" fn fix_fname(a0: *const u8) -> *mut u8 {
-    unsafe { crate::paths::retired::entry_fix_fname(a0) }
-}
-pub unsafe extern "C" fn reset_VIsual_and_resel() {
-    unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_nm_reset_visual_and_resel() }
-}
-use crate::upcalls_l2::reovim_upcall_l2_diff_clear as diff_clear;
-use crate::upcalls_l6_ui::reovim_upcall_l6u_has as ui_has;
 unsafe extern "C" fn set_bufref(a0: *mut c_void, a1: *mut c_void) {
+    // SAFETY: Caller passes a writable `bufref_T*` and valid (or NULL) `buf_T*`.
     unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_set_bufref(a0.cast(), a1) }
 }
-unsafe extern "C" fn do_autocmd_dirchanged(a0: *mut u8, a1: i32, a2: i32, a3: bool) {
-    unsafe { crate::paths::file_search::do_autocmd_dirchanged(a0, a1, a2, a3) }
-}
-unsafe extern "C" fn shorten_fnames(a0: i32) {
-    unsafe { crate::upcalls_l2::reovim_upcall_l2_shorten_fnames(a0) }
-}
-unsafe extern "C" fn alist_unlink(a0: *mut c_void) {
-    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_alist_unlink(a0) }
-}
-unsafe extern "C" fn tagstack_clear_entry(a0: *mut c_void) {
-    unsafe { crate::upcalls_l3::reovim_upcall_l3_tagstack_clear_entry(a0) }
-}
-use crate::upcalls_l5_input::reovim_upcall_l5i_buf_typebuf_maplen as typebuf_maplen;
-unsafe extern "C" fn qf_view_result(a0: bool) {
-    unsafe { crate::upcalls_l3::reovim_upcall_l3_qf_view_result(a0) }
-}
 unsafe extern "C" fn home_replace_save(a0: *mut c_void, a1: *const u8) -> *mut u8 {
+    // SAFETY: Caller passes a valid (or NULL) `buf_T*` and NUL-terminated path C string.
     unsafe { crate::environment::home::home_replace_save_c(a0.cast_const().cast(), a1) }
 }
-use crate::options::option_retired::c_didset_window_options as didset_window_options;
 unsafe extern "C" fn terminal_close(a0: *mut *mut c_void, a1: i32) {
+    // SAFETY: Caller passes a valid pointer to a `Terminal*` slot.
     unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_close(a0.cast(), a1) }
 }
 unsafe extern "C" fn vim_chdirfile(a0: *mut u8, a1: i32) -> i32 {
+    // SAFETY: Caller passes a valid NUL-terminated path C string.
     unsafe { crate::paths::file_search::vim_chdirfile(a0.cast_const().cast(), a1) }
 }
-#[cfg(windows)]
-use crate::filesystem::windows_links::os_resolve_shortcut;
-use crate::upcalls_l4_eval::reovim_upcall_l4e_check_arg_idx as check_arg_idx;
 #[allow(clippy::too_many_arguments)]
 unsafe extern "C" fn readfile(
     a0: *mut u8,
@@ -1218,37 +1311,20 @@ unsafe extern "C" fn readfile(
     // SAFETY: caller upholds `readfile` FFI pointer and flag preconditions.
     unsafe { crate::upcalls_l2::reovim_upcall_l2_readfile(a0, a1, a2, a3, a4, a5.cast(), a6, a7) }
 }
-unsafe extern "C" fn time_differs(a0: *const c_void, a1: i64, a2: i64) -> bool {
-    unsafe { crate::upcalls_l2::reovim_upcall_l2_time_differs(a0, a1, a2) }
-}
-unsafe extern "C" fn file_pat_to_reg_pat(
-    a0: *const u8,
-    a1: *const u8,
-    a2: *mut u8,
-    a3: i32,
-) -> *mut u8 {
-    unsafe { crate::upcalls_l2::reovim_upcall_l2_file_pat_to_reg_pat(a0, a1, a2, a3) }
-}
-unsafe extern "C" fn buf_check_timestamp(a0: *mut c_void) -> i32 {
-    unsafe { crate::upcalls_l2::reovim_upcall_l2_buf_check_timestamp(a0) }
-}
-unsafe extern "C" fn parse_spelllang(a0: *mut c_void) -> *mut u8 {
-    unsafe { crate::upcalls_l3::reovim_upcall_l3_parse_spelllang(a0) }
-}
 unsafe extern "C" fn prep_exarg(a0: *mut c_void, a1: *const c_void) {
+    // SAFETY: Caller passes valid `exarg_T*` and `buf_T*` pointers.
     unsafe { crate::upcalls_l2::reovim_upcall_l2_prep_exarg(a0.cast(), a1) }
 }
 unsafe extern "C" fn reovim_text_gettext(a0: *const u8) -> *const u8 {
+    // SAFETY: Caller passes a valid NUL-terminated message C string.
     unsafe {
         crate::text::strings_retired::reovim_text_gettext(a0)
             .cast_const()
             .cast()
     }
 }
-unsafe extern "C" fn autowrite(a0: *mut c_void, a1: bool) -> i32 {
-    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_autowrite(a0, a1) }
-}
 unsafe extern "C" fn filemess(a0: *mut c_void, a1: *mut u8, a2: *mut u8) {
+    // SAFETY: Caller passes a live `buf_T*` and valid NUL-terminated C strings.
     unsafe {
         crate::upcalls_l2::reovim_upcall_l2_filemess(
             a0,
@@ -1257,42 +1333,18 @@ unsafe extern "C" fn filemess(a0: *mut c_void, a1: *mut u8, a2: *mut u8) {
         )
     }
 }
-use crate::upcalls_l2::reovim_upcall_l2_need_conversion as need_conversion;
-unsafe extern "C" fn add_quoted_fname(a0: *mut u8, a1: usize, a2: *const c_void, a3: *const u8) {
-    unsafe { crate::upcalls_l2::reovim_upcall_l2_add_quoted_fname(a0, a1, a2, a3) }
-}
-unsafe extern "C" fn msg_add_lines(a0: i32, a1: i32, a2: i64) {
-    unsafe { crate::upcalls_l2::reovim_upcall_l2_msg_add_lines(a0, a1, a2) }
-}
 unsafe extern "C" fn buf_store_file_info(a0: *mut c_void, a1: *mut c_void) {
+    // SAFETY: Caller passes live `buf_T*` and `FileInfo*` pointers.
     unsafe { crate::upcalls_l2::reovim_upcall_l2_buf_store_file_info(a0, a1.cast_const()) }
 }
-pub(crate) use crate::upcalls_l2::reovim_upcall_l2_diffopt_closeoff as diffopt_closeoff;
-pub(crate) use crate::upcalls_l2::reovim_upcall_l2_diffopt_hiddenoff as diffopt_hiddenoff;
-pub(crate) use crate::upcalls_l2::reovim_upcall_l2_get_fio_flags as get_fio_flags;
-pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_e_execute_common as execute_common;
-pub(crate) unsafe extern "C" fn get_local_additions() {
-    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_get_local_additions() }
-}
-pub(crate) unsafe extern "C" fn grab_file_name(a0: i32, a1: *mut i32) -> *mut u8 {
-    unsafe { crate::paths::file_search::grab_file_name(a0, a1) }
-}
-pub(crate) use crate::upcalls_l2::reovim_upcall_l2_modname as modname;
-pub(crate) unsafe extern "C" fn msg_add_fileformat(a0: i32) -> bool {
-    unsafe { crate::upcalls_l2::reovim_upcall_l2_msg_add_fileformat(a0) }
-}
 pub(crate) unsafe extern "C" fn set_rw_fname(a0: *mut u8, a1: *mut u8) -> i32 {
+    // SAFETY: Caller passes valid NUL-terminated filename C strings.
     unsafe {
         crate::upcalls_l2::reovim_upcall_l2_set_rw_fname(
             a0.cast_const().cast(),
             a1.cast_const().cast(),
         )
     }
-}
-pub(crate) use crate::upcalls_l2::reovim_upcall_l2_vim_rename as vim_rename;
-pub use crate::upcalls_l4_eval::reovim_upcall_l4e_text_locked_msg as text_locked_msg;
-pub(crate) unsafe extern "C" fn vim_tempname() -> *mut u8 {
-    unsafe { crate::upcalls_l2::reovim_upcall_l2_vim_tempname() }
 }
 
 pub mod host_fns {
@@ -1576,5 +1628,41 @@ pub mod host_fns {
     #[inline(always)]
     pub(crate) fn ex_no_reprint() -> *mut bool {
         super::ex_no_reprint.get().cast()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn window_event_and_dirchanged_scope_helpers() {
+        assert_eq!(window_resize_event_id(true), super::super::EVENT_WINRESIZED);
+        assert_eq!(
+            window_resize_event_id(false),
+            super::super::EVENT_WINSCROLLED
+        );
+        assert_eq!(dirchanged_scope(0), CD_SCOPE_WINDOW);
+        assert_eq!(dirchanged_scope(1), CD_SCOPE_TABPAGE);
+        assert_eq!(dirchanged_scope(2), CD_SCOPE_GLOBAL);
+        assert_eq!(dirchanged_scope(-1), CD_SCOPE_GLOBAL);
+    }
+
+    #[test]
+    fn kvec_growth_and_langmap_helpers() {
+        assert_eq!(next_history_capacity(0), 8);
+        assert_eq!(next_history_capacity(8), 16);
+        assert_eq!(next_history_capacity(16), 32);
+
+        assert_eq!(next_builder_capacity(0, 0, 0), None);
+        assert_eq!(next_builder_capacity(16, 10, 6), None);
+        assert_eq!(next_builder_capacity(0, 0, 1), Some(1));
+        assert_eq!(next_builder_capacity(0, 0, 5), Some(8));
+        assert_eq!(next_builder_capacity(8, 6, 5), Some(16));
+
+        assert_eq!(langmap_key_in_ascii_table(-1), None);
+        assert_eq!(langmap_key_in_ascii_table(0), Some(0));
+        assert_eq!(langmap_key_in_ascii_table(255), Some(255));
+        assert_eq!(langmap_key_in_ascii_table(256), None);
     }
 }
