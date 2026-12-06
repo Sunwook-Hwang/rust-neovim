@@ -5,28 +5,32 @@
 //! the same object or function. Message and Lua executor calls go straight to their Rust
 //! entry points (Phase 7A, `tests/phase7a_completion_version_marktree_verify.py`).
 #![allow(non_upper_case_globals, non_snake_case)]
-use crate::completion::attributes::{
-    AddressName, reovim_parse_addr_type_arg, reovim_parse_compl_arg,
-};
+use crate::completion::attributes::AddressName;
+pub use crate::completion::attributes::reovim_parse_compl_arg as parse_compl_arg;
 use crate::completion::definition::reovim_ex_command;
-use crate::completion::execution::reovim_do_ucmd;
-use crate::completion::listing::reovim_uc_list;
-use crate::completion::metadata::reovim_commands_array;
+pub use crate::completion::execution::reovim_do_ucmd as do_ucmd;
+pub(in crate::completion) use crate::completion::listing::reovim_uc_list as reovim_usercmd_native_list;
+pub use crate::completion::metadata::reovim_commands_array as commands_array;
 use crate::completion::modifiers::{
     CommandModifiers, reovim_add_win_cmd_modifiers, reovim_uc_mods,
 };
+pub use crate::completion::registry::reovim_uc_clear as uc_clear;
 use crate::completion::registry::{
-    Command, reovim_ex_comclear, reovim_ex_delcommand, reovim_expand_user_command_name,
-    reovim_free_ucmd, reovim_get_user_cmd_addr_type, reovim_get_user_command_name,
-    reovim_get_user_commands, reovim_uc_add_command, reovim_uc_clear,
+    Command, reovim_ex_comclear, reovim_ex_delcommand, reovim_get_user_cmd_addr_type,
+    reovim_get_user_commands,
+};
+pub use crate::completion::user::{
+    reovim_cmdcomplete_str_to_type as cmdcomplete_str_to_type,
+    reovim_cmdcomplete_type_to_str as cmdcomplete_type_to_str,
+    reovim_uc_nargs_upper_bound as uc_nargs_upper_bound,
+    reovim_uc_split_args_iter as uc_split_args_iter,
 };
 use crate::completion::user::{
-    reovim_cmdcomplete_str_to_type, reovim_cmdcomplete_type_to_str, reovim_get_user_cmd_complete,
-    reovim_get_user_cmd_flags, reovim_get_user_cmd_nargs, reovim_uc_nargs_upper_bound,
-    reovim_uc_split_args_iter, reovim_uc_validate_name,
+    reovim_get_user_cmd_complete, reovim_get_user_cmd_flags, reovim_get_user_cmd_nargs,
 };
-use crate::completion::user_context::{
-    reovim_find_ucmd, reovim_set_context_in_user_cmd, reovim_set_context_in_user_cmdarg,
+pub use crate::completion::user_context::{
+    reovim_find_ucmd as find_ucmd, reovim_set_context_in_user_cmd as set_context_in_user_cmd,
+    reovim_set_context_in_user_cmdarg as set_context_in_user_cmdarg,
 };
 use crate::decoration::{ApiDict, ApiString};
 use crate::garray::GArray;
@@ -84,6 +88,7 @@ pub(in crate::completion) unsafe fn reovim_api_indirect_reovim_metadata_dictiona
     arena: *mut c_void,
     size: usize,
 ) -> ApiDict {
+    // SAFETY: Caller passes a valid arena pointer for metadata allocation.
     unsafe {
         crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_metadata_dictionary(
             arena.cast(),
@@ -96,6 +101,7 @@ pub(in crate::completion) unsafe fn reovim_api_indirect_reovim_metadata_string(
     arena: *mut c_void,
     text: ApiString,
 ) -> ApiString {
+    // SAFETY: Caller passes a valid arena pointer and ApiString for metadata allocation.
     unsafe {
         crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_metadata_string(
             arena.cast(),
@@ -270,11 +276,6 @@ const ESTACK_LNUM: usize = 0;
 const fn s(text: &CStr) -> *const u8 {
     text.as_ptr().cast()
 }
-
-#[repr(transparent)]
-pub struct Address(*const ());
-// SAFETY: the addresses name immutable code or statics.
-unsafe impl Sync for Address {}
 
 // File-scope data of the retired file.
 
@@ -481,6 +482,7 @@ pub(super) unsafe extern "C" fn reovim_usercmd_native_context_mapping(
     arg: *const u8,
     force: bool,
 ) -> *const u8 {
+    // SAFETY: Caller passes valid expand-context and argument pointers.
     unsafe {
         set_context_in_map_cmd(
             xp,
@@ -495,16 +497,9 @@ pub(super) unsafe extern "C" fn reovim_usercmd_native_context_mapping(
     }
 }
 
-/// `static void uc_list(char *name, size_t name_len)`
-pub(in crate::completion) unsafe extern "C-unwind" fn reovim_usercmd_native_list(
-    name: *mut u8,
-    length: usize,
-) {
-    unsafe { reovim_uc_list(name, length) }
-}
-
 /// `static void reovim_definition_error(int kind)`
 pub(in crate::completion) unsafe extern "C" fn reovim_usercmd_native_definition_error(kind: i32) {
+    // SAFETY: All error literals are valid NUL-terminated static strings.
     unsafe {
         match kind {
             0 => {
@@ -534,6 +529,7 @@ pub(in crate::completion) unsafe extern "C-unwind" fn reovim_usercmd_native_exec
     eap: *mut c_void,
     flags: i32,
 ) {
+    // SAFETY: Caller passes a valid `exarg_T` pointer with readable `ea_getline` and `cookie` fields.
     unsafe {
         let eap = eap.cast::<u8>();
         do_cmdline(
@@ -545,15 +541,8 @@ pub(in crate::completion) unsafe extern "C-unwind" fn reovim_usercmd_native_exec
     }
 }
 
-/// `arena_printf(arena,"%" PRId64,number)`
-unsafe extern "C" fn reovim_usercmd_native_metadata_number(
-    arena: *mut c_void,
-    number: i64,
-) -> ApiString {
-    unsafe { crate::format::output::arena_push_fmt(arena.cast(), format_args!("{number}")) }
-}
-
 pub(in crate::completion) unsafe extern "C-unwind" fn reovim_usercmd_native_listing_title() {
+    // SAFETY: Static NUL-terminated title literal passed to message output on editor thread.
     unsafe {
         msg_puts_title(s(
             c"\n    Name              Args Address Complete    Definition",
@@ -562,80 +551,25 @@ pub(in crate::completion) unsafe extern "C-unwind" fn reovim_usercmd_native_list
 }
 
 pub(in crate::completion) unsafe extern "C-unwind" fn reovim_usercmd_native_listing_none() {
+    // SAFETY: Static NUL-terminated message literal passed to message output on editor thread.
     unsafe {
         msg(s(c"No user-defined commands found"), 0);
     }
 }
 
-/// `snprintf(output,size,count ? "%" PRId64 "c" : "%" PRId64,value)`; the C `assert(n>0)`
-/// is compiled out (NDEBUG).
-unsafe extern "C" fn reovim_usercmd_native_listing_number(
-    output: *mut u8,
-    size: usize,
-    value: i64,
-    count: bool,
-) -> usize {
-    let format = if count { s(c"%lldc") } else { s(c"%lld") };
-    unsafe { snprintf(output, size, format, value as core::ffi::c_longlong) as usize }
-}
-
-/// `snprintf(output,size,"%s",text)`
-unsafe extern "C" fn reovim_usercmd_native_listing_text(
-    output: *mut u8,
-    size: usize,
-    text: *const u8,
-) -> usize {
-    unsafe { snprintf(output, size, s(c"%s"), text) as usize }
-}
-
-/// The ported `static` callbacks, in the order the test names them.
-pub static reovim_usercmd_native_callbacks: [Address; 13] = [
-    Address(reovim_usercmd_native_attribute_error as *const ()),
-    Address(reovim_usercmd_native_expansion_arabic as *const ()),
-    Address(reovim_usercmd_native_registry_sourcing as *const ()),
-    Address(reovim_usercmd_native_registry_error as *const ()),
-    Address(reovim_usercmd_native_context_mapping as *const ()),
-    Address(reovim_usercmd_native_list as *const ()),
-    Address(reovim_usercmd_native_definition_error as *const ()),
-    Address(reovim_usercmd_native_execution_command as *const ()),
-    Address(reovim_usercmd_native_metadata_number as *const ()),
-    Address(reovim_usercmd_native_listing_title as *const ()),
-    Address(reovim_usercmd_native_listing_none as *const ()),
-    Address(reovim_usercmd_native_listing_number as *const ()),
-    Address(reovim_usercmd_native_listing_text as *const ()),
-];
-/// The file-scope tables the host tables point to: `command_complete`,
-/// `addr_type_complete`.
-pub static reovim_usercmd_native_state: [Address; 2] = [
-    Address((&raw const command_complete).cast()),
-    Address((&raw const addr_type_complete).cast()),
-];
-/// Constants the ported callbacks and entry points use, in the order the test names them.
-pub static reovim_usercmd_native_constants: [usize; 12] = [
-    EA_ARG,
-    EA_FORCEIT,
-    EA_GETLINE,
-    EA_COOKIE,
-    CMOD_FLAGS_AT,
-    CMOD_SPLIT_AT,
-    CMOD_TAB_AT,
-    CMOD_VERBOSE_AT,
-    ESTACK_SIZE,
-    ESTACK_LNUM,
-    CMD_map as usize,
-    COMPLETION_COUNT,
-];
 // The `ucmd_T` the registry stores must keep the C size.
 const _: () = assert!(size_of::<Command>() == 88);
 
 // C entry points of the retired file. Each forwards to its Rust implementation.
 
 unsafe fn load<T: Copy>(base: *const c_void, offset: usize) -> T {
+    // SAFETY: Caller guarantees `base + offset` is valid and properly aligned for `T`.
     unsafe { base.cast::<u8>().add(offset).cast::<T>().read() }
 }
 
 /// `ReovimCommandModifiers` built from `cmod->cmod_{flags,split,tab,verbose}`.
 unsafe fn modifiers(cmod: *const c_void) -> CommandModifiers {
+    // SAFETY: Caller passes a valid `cmdmod_T` pointer.
     unsafe {
         CommandModifiers {
             flags: load(cmod, CMOD_FLAGS_AT),
@@ -646,66 +580,13 @@ unsafe fn modifiers(cmod: *const c_void) -> CommandModifiers {
     }
 }
 
-/// `char *find_ucmd(exarg_T *eap, char *p, int *full, expand_T *xp, int *complp)`
-///
-/// # Safety
-/// Arguments follow the C contract.
-pub unsafe extern "C" fn find_ucmd(
-    eap: *mut c_void,
-    p: *mut u8,
-    full: *mut i32,
-    xp: *mut c_void,
-    complp: *mut i32,
-) -> *mut u8 {
-    unsafe { reovim_find_ucmd(eap, p, full, xp, complp) }
-}
-
-/// `const char *set_context_in_user_cmd(expand_T *xp, const char *arg_in)`
-///
-/// # Safety
-/// Arguments follow the C contract.
-pub unsafe extern "C" fn set_context_in_user_cmd(xp: *mut c_void, arg: *const u8) -> *const u8 {
-    unsafe { reovim_set_context_in_user_cmd(xp, arg) }
-}
-
-/// `const char *set_context_in_user_cmdarg(const char *cmd, const char *arg, uint32_t argt,
-/// int context, expand_T *xp, bool forceit)`
-///
-/// # Safety
-/// Arguments follow the C contract.
-pub unsafe extern "C" fn set_context_in_user_cmdarg(
-    cmd: *const u8,
-    arg: *const u8,
-    argt: u32,
-    context: i32,
-    xp: *mut c_void,
-    forceit: bool,
-) -> *const u8 {
-    unsafe { reovim_set_context_in_user_cmdarg(cmd, arg, argt, context, xp, forceit) }
-}
-
-/// `char *expand_user_command_name(int idx)`
-///
-/// # Safety
-/// The registry is initialized.
-pub unsafe extern "C" fn expand_user_command_name(idx: i32) -> *mut u8 {
-    unsafe { reovim_expand_user_command_name(idx) }
-}
-
 /// `char *get_user_commands(expand_T *xp, int idx)`
 ///
 /// # Safety
 /// The registry is initialized.
 pub unsafe extern "C" fn get_user_commands(_xp: *mut c_void, idx: i32) -> *mut u8 {
+    // SAFETY: Caller upholds the user-command registry initialization contract.
     unsafe { reovim_get_user_commands(idx) }
-}
-
-/// `char *get_user_command_name(int idx, int cmdidx)`
-///
-/// # Safety
-/// The registry is initialized.
-pub unsafe extern "C" fn get_user_command_name(idx: i32, cmdidx: i32) -> *mut u8 {
-    unsafe { reovim_get_user_command_name(idx, cmdidx) }
 }
 
 /// `char *get_user_cmd_addr_type(expand_T *xp, int idx)`
@@ -713,6 +594,7 @@ pub unsafe extern "C" fn get_user_command_name(idx: i32, cmdidx: i32) -> *mut u8
 /// # Safety
 /// The registry is initialized.
 pub unsafe extern "C" fn get_user_cmd_addr_type(_xp: *mut c_void, idx: i32) -> *mut u8 {
+    // SAFETY: Caller upholds the user-command registry initialization contract.
     unsafe { reovim_get_user_cmd_addr_type(idx) }
 }
 
@@ -731,99 +613,8 @@ pub extern "C" fn get_user_cmd_nargs(_xp: *mut c_void, idx: i32) -> *mut u8 {
 /// # Safety
 /// Arguments follow the C contract.
 pub unsafe extern "C" fn get_user_cmd_complete(_xp: *mut c_void, idx: i32) -> *mut u8 {
+    // SAFETY: Caller upholds the user-command completion contract.
     unsafe { reovim_get_user_cmd_complete(idx) }
-}
-
-/// `char *cmdcomplete_type_to_str(int expand, const char *compl_arg)`
-///
-/// # Safety
-/// Arguments follow the C contract.
-pub unsafe extern "C" fn cmdcomplete_type_to_str(expand: i32, compl_arg: *const u8) -> *mut u8 {
-    unsafe { reovim_cmdcomplete_type_to_str(expand, compl_arg) }
-}
-
-/// `int cmdcomplete_str_to_type(const char *complete_str)`
-///
-/// # Safety
-/// Arguments follow the C contract.
-pub unsafe extern "C" fn cmdcomplete_str_to_type(complete_str: *const u8) -> i32 {
-    unsafe { reovim_cmdcomplete_str_to_type(complete_str) }
-}
-
-/// `int parse_addr_type_arg(char *value, int vallen, cmd_addr_T *addr_type_arg)`
-///
-/// # Safety
-/// Arguments follow the C contract.
-pub unsafe extern "C" fn parse_addr_type_arg(
-    value: *mut u8,
-    vallen: i32,
-    addr_type_arg: *mut i32,
-) -> i32 {
-    unsafe { reovim_parse_addr_type_arg(value, vallen, addr_type_arg) }
-}
-
-/// `int parse_compl_arg(const char *value, int vallen, int *complp, uint32_t *argt,
-/// char **compl_arg)`
-///
-/// # Safety
-/// Arguments follow the C contract.
-pub unsafe extern "C" fn parse_compl_arg(
-    value: *const u8,
-    vallen: i32,
-    complp: *mut i32,
-    argt: *mut u32,
-    compl_arg: *mut *mut u8,
-) -> i32 {
-    unsafe { reovim_parse_compl_arg(value, vallen, complp, argt, compl_arg) }
-}
-
-/// `char *uc_validate_name(char *name)`
-///
-/// # Safety
-/// `name` is a NUL-terminated string.
-pub unsafe extern "C" fn uc_validate_name(name: *mut u8) -> *mut u8 {
-    unsafe { reovim_uc_validate_name(name) }
-}
-
-/// `int uc_add_command(char *name, size_t name_len, const char *rep, uint32_t argt,
-/// int64_t def, int flags, int context, char *compl_arg, LuaRef compl_luaref,
-/// LuaRef preview_luaref, cmd_addr_T addr_type, LuaRef luaref, bool force)`
-///
-/// # Safety
-/// Arguments follow the C contract.
-pub unsafe extern "C-unwind" fn uc_add_command(
-    name: *mut u8,
-    name_len: usize,
-    rep: *const u8,
-    argt: u32,
-    def: i64,
-    flags: i32,
-    context: i32,
-    compl_arg: *mut u8,
-    compl_luaref: i32,
-    preview_luaref: i32,
-    addr_type: i32,
-    luaref: i32,
-    force: bool,
-) -> i32 {
-    unsafe {
-        reovim_uc_add_command(
-            name,
-            name_len,
-            rep,
-            argt,
-            def,
-            flags,
-            context,
-            compl_arg,
-            compl_luaref,
-            preview_luaref,
-            addr_type,
-            luaref,
-            0,
-            force,
-        )
-    }
 }
 
 /// `void ex_command(exarg_T *eap)`
@@ -832,6 +623,7 @@ pub unsafe extern "C-unwind" fn uc_add_command(
 /// `eap` is a valid `exarg_T`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn ex_command(eap: *mut c_void) {
+    // SAFETY: Caller passes a valid `exarg_T` pointer.
     unsafe { reovim_ex_command(load(eap, EA_ARG), load::<i32>(eap, EA_FORCEIT) != 0) }
 }
 
@@ -841,23 +633,8 @@ pub unsafe extern "C-unwind" fn ex_command(eap: *mut c_void) {
 /// The registry is initialized.
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn ex_comclear(_eap: *mut c_void) {
+    // SAFETY: Caller runs on the editor thread with initialized registry.
     unsafe { reovim_ex_comclear() }
-}
-
-/// `void free_ucmd(ucmd_T *cmd)`
-///
-/// # Safety
-/// `cmd` is a valid `ucmd_T`.
-pub unsafe extern "C-unwind" fn free_ucmd(cmd: *mut Command) {
-    unsafe { reovim_free_ucmd(cmd) }
-}
-
-/// `void uc_clear(garray_T *gap)`
-///
-/// # Safety
-/// `gap` is a valid array of `ucmd_T`.
-pub unsafe extern "C-unwind" fn uc_clear(gap: *mut GArray) {
-    unsafe { reovim_uc_clear(gap) }
 }
 
 /// `void ex_delcommand(exarg_T *eap)`
@@ -866,30 +643,8 @@ pub unsafe extern "C-unwind" fn uc_clear(gap: *mut GArray) {
 /// `eap` is a valid `exarg_T`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn ex_delcommand(eap: *mut c_void) {
+    // SAFETY: Caller passes a valid `exarg_T` pointer.
     unsafe { reovim_ex_delcommand(load(eap, EA_ARG)) }
-}
-
-/// `bool uc_split_args_iter(const char *arg, size_t arglen, size_t *end, char *buf,
-/// size_t *len)`
-///
-/// # Safety
-/// Arguments follow the C contract.
-pub unsafe extern "C" fn uc_split_args_iter(
-    arg: *const u8,
-    arglen: usize,
-    end: *mut usize,
-    buf: *mut u8,
-    len: *mut usize,
-) -> bool {
-    unsafe { reovim_uc_split_args_iter(arg, arglen, end, buf, len) }
-}
-
-/// `size_t uc_nargs_upper_bound(const char *arg, size_t arglen)`
-///
-/// # Safety
-/// `arg` points to `arglen` readable bytes.
-pub unsafe extern "C" fn uc_nargs_upper_bound(arg: *const u8, arglen: usize) -> usize {
-    unsafe { reovim_uc_nargs_upper_bound(arg, arglen) }
 }
 
 /// `size_t add_win_cmd_modifiers(char *buf, const cmdmod_T *cmod, bool *multi_mods)`
@@ -901,6 +656,7 @@ pub unsafe extern "C" fn add_win_cmd_modifiers(
     cmod: *const c_void,
     multi_mods: *mut bool,
 ) -> usize {
+    // SAFETY: Caller passes valid output buffer, `cmdmod_T`, and `multi_mods` pointers.
     unsafe {
         let state = modifiers(cmod);
         reovim_add_win_cmd_modifiers(buf, &state, multi_mods)
@@ -912,24 +668,9 @@ pub unsafe extern "C" fn add_win_cmd_modifiers(
 /// # Safety
 /// Arguments follow the C contract.
 pub unsafe extern "C" fn uc_mods(buf: *mut u8, cmod: *const c_void, quote: bool) -> usize {
+    // SAFETY: Caller passes valid output buffer and `cmdmod_T` pointers.
     unsafe {
         let state = modifiers(cmod);
         reovim_uc_mods(buf, &state, quote)
     }
-}
-
-/// `int do_ucmd(exarg_T *eap, bool preview)`
-///
-/// # Safety
-/// `eap` is a valid `exarg_T` naming a user command.
-pub unsafe extern "C-unwind" fn do_ucmd(eap: *mut c_void, preview: bool) -> i32 {
-    unsafe { reovim_do_ucmd(eap, preview) }
-}
-
-/// `Dict commands_array(buf_T *buf, Arena *arena)`
-///
-/// # Safety
-/// Arguments follow the C contract.
-pub unsafe extern "C-unwind" fn commands_array(buf: *mut c_void, arena: *mut c_void) -> ApiDict {
-    unsafe { reovim_commands_array(buf, arena) }
 }

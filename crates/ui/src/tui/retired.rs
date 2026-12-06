@@ -648,47 +648,38 @@ pub(super) fn style_host() -> &'static Style {
     &STYLE
 }
 
-pub unsafe extern "C" fn c_tui_add_url(_tui: Tui, url: *const u8) -> i32 {
-    unsafe { attrs::reovim_tui_add_url(url) }
-}
-pub unsafe extern "C" fn c_tui_bell(tui: Tui) {
-    unsafe { output::reovim_tui_bell(tui) }
-}
-pub unsafe extern "C" fn c_tui_busy_start(tui: Tui) {
-    unsafe { output::reovim_tui_busy_start(tui) }
-}
-pub unsafe extern "C" fn c_tui_busy_stop(tui: Tui) {
-    unsafe { output::reovim_tui_busy_stop(tui) }
-}
+pub use super::{
+    reovim_tui_enable_extended_underline as c_tui_enable_extended_underline,
+    reovim_tui_handle_term_mode as c_tui_handle_term_mode, reovim_tui_mouse_off as c_tui_mouse_off,
+    reovim_tui_mouse_on as c_tui_mouse_on, reovim_tui_query_bg_color as c_tui_query_bg_color,
+};
+pub use events::{
+    reovim_tui_default_colors_set as c_tui_default_colors_set, reovim_tui_flush as c_tui_flush,
+    reovim_tui_set_icon as c_tui_set_icon, reovim_tui_set_size as c_tui_set_size,
+    reovim_tui_update_menu as c_tui_update_menu,
+};
+pub use life::reovim_tui_suspend as c_tui_suspend;
+pub use output::{
+    reovim_tui_bell as c_tui_bell, reovim_tui_busy_start as c_tui_busy_start,
+    reovim_tui_busy_stop as c_tui_busy_stop, reovim_tui_ui_send as c_tui_ui_send,
+    reovim_tui_visual_bell as c_tui_visual_bell,
+};
+pub use style::{
+    reovim_tui_mode_info_set as c_tui_mode_info_set, reovim_tui_option_set as c_tui_option_set,
+    reovim_tui_screenshot as c_tui_screenshot, reovim_tui_set_title as c_tui_set_title,
+};
+
 pub unsafe extern "C" fn c_tui_chdir(_tui: Tui, path: ApiString) {
+    // SAFETY: Caller passes a valid `ApiString` path on the UI thread.
     unsafe { style::reovim_tui_chdir(path) }
 }
-pub unsafe extern "C" fn c_tui_default_colors_set(
-    tui: Tui,
-    rgb_fg: i64,
-    rgb_bg: i64,
-    rgb_sp: i64,
-    cterm_fg: i64,
-    cterm_bg: i64,
-) {
-    unsafe {
-        events::reovim_tui_default_colors_set(tui, rgb_fg, rgb_bg, rgb_sp, cterm_fg, cterm_bg)
-    }
-}
-pub unsafe extern "C" fn c_tui_enable_extended_underline(tui: Tui) {
-    unsafe { super::reovim_tui_enable_extended_underline(tui) }
-}
-pub unsafe extern "C" fn c_tui_flush(tui: Tui) {
-    unsafe { events::reovim_tui_flush(tui) }
-}
 pub unsafe extern "C" fn c_tui_grid_clear(tui: Tui, _g: i64) {
+    // SAFETY: Caller passes a valid `Tui` handle on the UI thread.
     unsafe { events::reovim_tui_grid_clear(tui) }
 }
 pub unsafe extern "C" fn c_tui_grid_cursor_goto(tui: Tui, _grid: i64, row: i64, col: i64) {
+    // SAFETY: Caller passes a valid `Tui` handle and cursor coordinates.
     unsafe { events::reovim_tui_grid_cursor_goto(tui, row, col) }
-}
-pub unsafe extern "C" fn c_tui_grid_resize(tui: Tui, _g: i64, width: i64, height: i64) {
-    unsafe { events::reovim_tui_grid_resize(tui, width, height) }
 }
 pub unsafe extern "C" fn c_tui_grid_scroll(
     tui: Tui,
@@ -700,10 +691,8 @@ pub unsafe extern "C" fn c_tui_grid_scroll(
     rows: i64,
     _cols: i64,
 ) {
+    // SAFETY: Caller passes a valid `Tui` handle and grid scroll bounds.
     unsafe { events::reovim_tui_grid_scroll(tui, startrow, endrow, startcol, endcol, rows) }
-}
-pub unsafe extern "C" fn c_tui_handle_term_mode(tui: Tui, mode: i32, state: i32) {
-    unsafe { super::reovim_tui_handle_term_mode(tui, mode, state) }
 }
 pub unsafe extern "C" fn c_tui_hl_attr_define(
     tui: Tui,
@@ -712,80 +701,10 @@ pub unsafe extern "C" fn c_tui_hl_attr_define(
     cterm_attrs: HlAttrs,
     _info: ApiArray,
 ) {
+    // SAFETY: Caller passes a valid `Tui` handle and highlight attribute structs.
     unsafe { events::reovim_tui_hl_attr_define(tui, id, attrs, cterm_attrs) }
 }
-pub unsafe extern "C" fn c_tui_is_stopped(tui: Tui) -> bool {
-    unsafe { events::reovim_tui_is_stopped(tui) }
-}
 pub unsafe extern "C" fn c_tui_mode_change(tui: Tui, _mode: ApiString, mode_idx: i64) {
+    // SAFETY: Caller passes a valid `Tui` handle and mode index.
     unsafe { style::reovim_tui_mode_change(tui, mode_idx) }
-}
-pub unsafe extern "C" fn c_tui_mode_info_set(tui: Tui, enabled: bool, args: ApiArray) {
-    unsafe { style::reovim_tui_mode_info_set(tui, enabled, args) }
-}
-pub unsafe extern "C" fn c_tui_mouse_off(tui: Tui) {
-    unsafe { super::reovim_tui_mouse_off(tui) }
-}
-pub unsafe extern "C" fn c_tui_mouse_on(tui: Tui) {
-    unsafe { super::reovim_tui_mouse_on(tui) }
-}
-pub unsafe extern "C" fn c_tui_option_set(tui: Tui, name: ApiString, value: ApiObject) {
-    unsafe { style::reovim_tui_option_set(tui, name, value) }
-}
-pub unsafe extern "C" fn c_tui_query_bg_color(tui: Tui) {
-    unsafe { super::reovim_tui_query_bg_color(tui) }
-}
-pub unsafe extern "C" fn c_tui_raw_line(
-    tui: Tui,
-    _g: i64,
-    linerow: i64,
-    startcol: i64,
-    endcol: i64,
-    clearcol: i64,
-    clearattr: i64,
-    flags: i32,
-    chunk: *const u32,
-    attrs: *const i32,
-) {
-    unsafe {
-        events::reovim_tui_raw_line(
-            tui, linerow, startcol, endcol, clearcol, clearattr, flags, chunk, attrs,
-        )
-    }
-}
-pub unsafe extern "C" fn c_tui_screenshot(tui: Tui, path: ApiString) {
-    unsafe { style::reovim_tui_screenshot(tui, path) }
-}
-pub unsafe extern "C" fn c_tui_set_icon(tui: Tui, icon: ApiString) {
-    unsafe { events::reovim_tui_set_icon(tui, icon) }
-}
-pub unsafe extern "C" fn c_tui_set_size(tui: Tui, width: i32, height: i32) {
-    unsafe { events::reovim_tui_set_size(tui, width, height) }
-}
-pub unsafe extern "C" fn c_tui_set_title(tui: Tui, title: ApiString) {
-    unsafe { style::reovim_tui_set_title(tui, title) }
-}
-pub unsafe extern "C" fn c_tui_start(
-    tui_p: *mut Tui,
-    width: *mut i32,
-    height: *mut i32,
-    term: *mut *mut u8,
-    rgb: *mut bool,
-) {
-    unsafe { life::reovim_tui_start(tui_p, width, height, term, rgb) }
-}
-pub unsafe extern "C" fn c_tui_stop(tui: Tui) {
-    unsafe { life::reovim_tui_stop(tui) }
-}
-pub unsafe extern "C" fn c_tui_suspend(tui: Tui) {
-    unsafe { life::reovim_tui_suspend(tui) }
-}
-pub unsafe extern "C" fn c_tui_ui_send(tui: Tui, content: ApiString) {
-    unsafe { output::reovim_tui_ui_send(tui, content) }
-}
-pub unsafe extern "C" fn c_tui_update_menu(tui: Tui) {
-    unsafe { events::reovim_tui_update_menu(tui) }
-}
-pub unsafe extern "C" fn c_tui_visual_bell(tui: Tui) {
-    unsafe { output::reovim_tui_visual_bell(tui) }
 }

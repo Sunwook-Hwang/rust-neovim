@@ -443,7 +443,10 @@ macro_rules! export {
  ($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:block)=>{
  /// # Safety
  /// Native-owned UI-client storage and existing RPC/TUI/OS contracts remain valid.
-pub unsafe fn $name($($arg:$ty),*)->$ret {unsafe {$body}}
+pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret {
+    // SAFETY: Caller upholds the native UI-client storage and RPC/TUI/OS contracts.
+    unsafe {$body}
+}
  };
 }
 macro_rules! internal {
@@ -451,7 +454,10 @@ macro_rules! internal {
  /// # Safety
  /// Native-owned UI-client storage and existing RPC/TUI/OS contracts remain valid.
  #[allow(unused_unsafe)]
- pub unsafe fn $name($($arg:$ty),*)->$ret {unsafe {$body}}
+ pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret {
+     // SAFETY: Caller upholds the native UI-client storage and RPC/TUI/OS contracts.
+     unsafe {$body}
+ }
  };
 }
 internal!(reovim_ui_client_start_server,(exepath:*const u8,argc:usize,argv:*const *const u8)->u64,{start_server(exepath,argc,argv)});
@@ -464,7 +470,7 @@ internal!(reovim_ui_client_get_redraw_handler,(name:*const u8,length:usize,error
 internal!(reovim_handle_ui_client_redraw,(channel:u64,args:ApiArray,arena:*mut crate::allocation::Arena,error:*mut ApiError)->ApiObject,{let _=(channel,args,arena);crate::api::incoming::reovim_api_indirect_reovim_ui_client_request_error(error);ApiObject{kind:0,data:ApiData{integer:0}}});
 export!(reovim_ui_client_dict2hlattrs,(d:ApiDict,rgb:bool)->HlAttrs,{attributes(d,rgb)});
 export!(reovim_ui_client_event_grid_resize,(args:ApiArray)->(),{resize(args)});
-internal!(reovim_ui_client_event_grid_line,(args:ApiArray)->!,{let _=args;std::process::abort();});
+internal!(reovim_ui_client_event_grid_line,(args:ApiArray)->(),{let _=args;std::process::abort();});
 export!(reovim_ui_client_event_raw_line,(line:*mut GridLine)->(),{let g=&*line;let end=i64::from(g.args[2].wrapping_add(g.column));let clear=end+i64::from(g.clear);crate::tui::reovim_tui_raw_line(*crate::ui_client::retired::tui.get().cast::<*mut core::ffi::c_void>(),i64::from(g.args[1]),i64::from(g.args[2]),end,clear,i64::from(g.attribute),i32::from(g.wrap),*(&raw mut crate::startup::globals_retired::grid_line_buf_char).cast::<*mut u32>(),*(&raw mut crate::startup::globals_retired::grid_line_buf_attr).cast::<*mut i32>());});
 internal!(reovim_ui_client_event_connect,(args:ApiArray)->(),{if args.size<1 || (*args.items).kind!=4 {retired::reovim_ui_client_log(6,c"connect".as_ptr().cast(),ptr::null(),0);return;}let text=(*args.items).data.string;let address=crate::allocation::reovim_xmemdupz(text.data.cast(),text.size).cast();OWN_SERVER.store(false,Relaxed);retired::reovim_ui_client_enqueue_connect(reovim_channel_connect_callback,address);*(&raw mut crate::startup::globals_retired::ui_client_channel_id).cast::<u64>()=u64::MAX;});
 internal!(reovim_channel_connect_event,(args:*mut *mut c_void)->(),{connect_event(args)});

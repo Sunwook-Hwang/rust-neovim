@@ -224,25 +224,27 @@ unsafe fn buf_has_signs(buffer: *mut c_void) -> bool {
         (*tree).meta[2].wrapping_add((*tree).meta[3]) != 0
     }
 }
+pub(crate) fn sign_cmd_idx_bytes(word: &[u8]) -> i32 {
+    [
+        b"define".as_slice(),
+        b"undefine",
+        b"list",
+        b"place",
+        b"unplace",
+        b"jump",
+    ]
+    .iter()
+    .position(|s| *s == word)
+    .unwrap_or(6) as i32
+}
+
 unsafe fn sign_cmd_idx(begin: *const u8, end: *mut u8) -> i32 {
-    unsafe {
-        let saved = *end;
-        *end = 0;
-        let word = CStr::from_ptr(begin.cast()).to_bytes();
-        let index = [
-            b"define".as_slice(),
-            b"undefine",
-            b"list",
-            b"place",
-            b"unplace",
-            b"jump",
-        ]
-        .iter()
-        .position(|s| *s == word)
-        .unwrap_or(6);
-        *end = saved;
-        index as i32
-    }
+    // SAFETY: Caller passes valid pointers into the same buffer with `begin <= end`.
+    let word = unsafe {
+        let len = end.offset_from(begin).max(0) as usize;
+        core::slice::from_raw_parts(begin, len)
+    };
+    sign_cmd_idx_bytes(word)
 }
 unsafe fn describe_sign_text(buffer: *mut u8, text: *const u32) -> usize {
     unsafe {
@@ -1237,5 +1239,24 @@ unsafe fn show_message(
             10 => crate::message::reovim_msg_puts(text),
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sign_cmd_idx_bytes;
+
+    #[test]
+    fn sign_cmd_idx_maps_known_subcommands_and_unknown() {
+        assert_eq!(sign_cmd_idx_bytes(b"define"), 0);
+        assert_eq!(sign_cmd_idx_bytes(b"undefine"), 1);
+        assert_eq!(sign_cmd_idx_bytes(b"list"), 2);
+        assert_eq!(sign_cmd_idx_bytes(b"place"), 3);
+        assert_eq!(sign_cmd_idx_bytes(b"unplace"), 4);
+        assert_eq!(sign_cmd_idx_bytes(b"jump"), 5);
+        assert_eq!(sign_cmd_idx_bytes(b""), 6);
+        assert_eq!(sign_cmd_idx_bytes(b"DEFINE"), 6);
+        assert_eq!(sign_cmd_idx_bytes(b"def"), 6);
+        assert_eq!(sign_cmd_idx_bytes(b"unknown"), 6);
     }
 }

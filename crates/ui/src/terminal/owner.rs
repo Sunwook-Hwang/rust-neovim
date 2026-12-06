@@ -230,7 +230,7 @@ pub(super) unsafe extern "C" fn reovim_terminal_open(
         }
     }
 }
-pub(super) unsafe extern "C" fn reovim_terminal_destroy(slot: *mut Terminal) {
+pub unsafe extern "C" fn reovim_terminal_destroy(slot: *mut Terminal) {
     unsafe {
         let term = *slot;
         let h = retired::owner();

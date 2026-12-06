@@ -3482,21 +3482,26 @@ unsafe fn syn_add_cluster(name: *mut u8) -> i32 {
     }
 }
 export!(reovim_syn_add_cluster,syn_add_cluster,(name:*mut u8)->i32);
+fn get_group_name_bytes(arg: &[u8]) -> (usize, Option<usize>) {
+    let end = skiptowhite_offset(arg);
+    let next = end + skipwhite_offset(&arg[end..]);
+    let first = arg.first().copied().unwrap_or(0);
+    if matches!(first, 0 | b'\n' | b'|' | b'"') || next >= arg.len() {
+        (end, None)
+    } else {
+        (end, Some(next))
+    }
+}
+
 unsafe fn get_group_name(arg: *mut u8, end: *mut *mut u8) -> *mut u8 {
     // SAFETY: `get_group_name` upholds native syntax pointer, GArray, and host lifetime invariants.
     unsafe {
-        let mut p = arg;
-        while *p != 0 && *p != b' ' && *p != b'\t' {
-            p = p.add(1);
-        }
-        *end = p;
-        while *p == b' ' || *p == b'\t' {
-            p = p.add(1);
-        }
-        if *arg == 0 || *arg == b'\n' || *arg == b'|' || *arg == b'"' || *p == 0 {
-            ptr::null_mut()
-        } else {
-            p
+        let bytes = core::ffi::CStr::from_ptr(arg.cast()).to_bytes();
+        let (end_off, next_off) = get_group_name_bytes(bytes);
+        *end = arg.add(end_off);
+        match next_off {
+            Some(off) => arg.add(off),
+            None => ptr::null_mut(),
         }
     }
 }
@@ -3607,12 +3612,73 @@ unsafe fn command_next(args: *mut c_void, p: *mut u8) {
         *field::<*mut u8>(args, syn_hf::ex_nextcmd()) = p;
     }
 }
-unsafe fn token_matches(p: *const u8, length: usize, token: &[u8]) -> bool {
-    // SAFETY: `token_matches` upholds native syntax pointer, GArray, and host lifetime invariants.
-    unsafe {
-        length == token.len() && core::slice::from_raw_parts(p, length).eq_ignore_ascii_case(token)
+fn parse_syn_conceal_arg(arg: &[u8]) -> Option<Option<i32>> {
+    if arg.is_empty() {
+        return Some(None);
+    }
+    let word = &arg[..skiptowhite_offset(arg)];
+    if word.eq_ignore_ascii_case(b"on") {
+        Some(Some(1))
+    } else if word.eq_ignore_ascii_case(b"off") {
+        Some(Some(0))
+    } else {
+        None
     }
 }
+
+fn parse_syn_case_arg(arg: &[u8]) -> Option<Option<i32>> {
+    if arg.is_empty() {
+        return Some(None);
+    }
+    let word = &arg[..skiptowhite_offset(arg)];
+    if word.eq_ignore_ascii_case(b"match") {
+        Some(Some(0))
+    } else if word.eq_ignore_ascii_case(b"ignore") {
+        Some(Some(1))
+    } else {
+        None
+    }
+}
+
+/// Parses `:syntax foldlevel` arguments.
+/// Returns `Ok(None)` for empty query, `Ok(Some(0|1))` for `start`/`minimum`,
+/// or `Err(offset)` pointing to the invalid or trailing argument.
+fn parse_syn_foldlevel_arg(arg: &[u8]) -> Result<Option<i32>, usize> {
+    if arg.is_empty() {
+        return Ok(None);
+    }
+    let end = skiptowhite_offset(arg);
+    let word = &arg[..end];
+    let val = if word.eq_ignore_ascii_case(b"start") {
+        0
+    } else if word.eq_ignore_ascii_case(b"minimum") {
+        1
+    } else {
+        return Err(0);
+    };
+    let rest = end + skipwhite_offset(&arg[end..]);
+    if rest < arg.len() {
+        return Err(rest);
+    }
+    Ok(Some(val))
+}
+
+fn parse_syn_spell_arg(arg: &[u8]) -> Option<Option<i32>> {
+    if arg.is_empty() {
+        return Some(None);
+    }
+    let word = &arg[..skiptowhite_offset(arg)];
+    if word.eq_ignore_ascii_case(b"toplevel") {
+        Some(Some(1))
+    } else if word.eq_ignore_ascii_case(b"notoplevel") {
+        Some(Some(2))
+    } else if word.eq_ignore_ascii_case(b"default") {
+        Some(Some(0))
+    } else {
+        None
+    }
+}
+
 unsafe fn syn_cmd_conceal(args: *mut c_void, _syncing: i32) {
     // SAFETY: `syn_cmd_conceal` upholds native syntax pointer, GArray, and host lifetime invariants.
     unsafe {
@@ -3621,22 +3687,18 @@ unsafe fn syn_cmd_conceal(args: *mut c_void, _syncing: i32) {
         if command_skipped(args) {
             return;
         }
-        let end = skiptowhite(arg);
-        if *arg == 0 {
-            syn_hf::error(
+        let arg_bytes = core::ffi::CStr::from_ptr(arg.cast()).to_bytes();
+        match parse_syn_conceal_arg(arg_bytes) {
+            Some(None) => syn_hf::error(
                 21,
                 if (*window_block()).conceal != 0 {
                     c"syntax conceal on".as_ptr().cast()
                 } else {
                     c"syntax conceal off".as_ptr().cast()
                 },
-            );
-        } else if token_matches(arg, end.offset_from(arg) as usize, b"on") {
-            (*window_block()).conceal = 1;
-        } else if token_matches(arg, end.offset_from(arg) as usize, b"off") {
-            (*window_block()).conceal = 0;
-        } else {
-            syn_hf::error(0, arg);
+            ),
+            Some(Some(val)) => (*window_block()).conceal = val,
+            None => syn_hf::error(0, arg),
         }
     }
 }
@@ -3649,22 +3711,18 @@ unsafe fn syn_cmd_case(args: *mut c_void, _syncing: i32) {
         if command_skipped(args) {
             return;
         }
-        let end = skiptowhite(arg);
-        if *arg == 0 {
-            syn_hf::error(
+        let arg_bytes = core::ffi::CStr::from_ptr(arg.cast()).to_bytes();
+        match parse_syn_case_arg(arg_bytes) {
+            Some(None) => syn_hf::error(
                 21,
                 if (*window_block()).ic != 0 {
                     c"syntax case ignore".as_ptr().cast()
                 } else {
                     c"syntax case match".as_ptr().cast()
                 },
-            );
-        } else if token_matches(arg, end.offset_from(arg) as usize, b"match") {
-            (*window_block()).ic = 0;
-        } else if token_matches(arg, end.offset_from(arg) as usize, b"ignore") {
-            (*window_block()).ic = 1;
-        } else {
-            syn_hf::error(0, arg);
+            ),
+            Some(Some(val)) => (*window_block()).ic = val,
+            None => syn_hf::error(0, arg),
         }
     }
 }
@@ -3677,26 +3735,21 @@ unsafe fn syn_cmd_foldlevel(args: *mut c_void, _syncing: i32) {
         if command_skipped(args) {
             return;
         }
-        if *arg == 0 {
-            match (*window_block()).foldlevel {
+        let arg_bytes = core::ffi::CStr::from_ptr(arg.cast()).to_bytes();
+        match parse_syn_foldlevel_arg(arg_bytes) {
+            Ok(None) => match (*window_block()).foldlevel {
                 0 => syn_hf::error(21, c"syntax foldlevel start".as_ptr().cast()),
                 1 => syn_hf::error(21, c"syntax foldlevel minimum".as_ptr().cast()),
                 _ => {}
+            },
+            Ok(Some(val)) => (*window_block()).foldlevel = val,
+            Err(0) => syn_hf::error(0, arg),
+            Err(rest_off) => {
+                // Match original behavior: set foldlevel before reporting trailing error.
+                let word = &arg_bytes[..skiptowhite_offset(arg_bytes)];
+                (*window_block()).foldlevel = i32::from(word.eq_ignore_ascii_case(b"minimum"));
+                syn_hf::error(0, arg.add(rest_off));
             }
-            return;
-        }
-        let end = skiptowhite(arg);
-        if token_matches(arg, end.offset_from(arg) as usize, b"start") {
-            (*window_block()).foldlevel = 0;
-        } else if token_matches(arg, end.offset_from(arg) as usize, b"minimum") {
-            (*window_block()).foldlevel = 1;
-        } else {
-            syn_hf::error(0, arg);
-            return;
-        }
-        let rest = skipwhite(end);
-        if *rest != 0 {
-            syn_hf::error(0, rest);
         }
     }
 }
@@ -3709,25 +3762,21 @@ unsafe fn syn_cmd_spell(args: *mut c_void, _syncing: i32) {
         if command_skipped(args) {
             return;
         }
-        let end = skiptowhite(arg);
-        if *arg == 0 {
-            syn_hf::error(
+        let arg_bytes = core::ffi::CStr::from_ptr(arg.cast()).to_bytes();
+        match parse_syn_spell_arg(arg_bytes) {
+            Some(None) => syn_hf::error(
                 21,
                 match (*window_block()).spell {
                     1 => c"syntax spell toplevel".as_ptr().cast(),
                     2 => c"syntax spell notoplevel".as_ptr().cast(),
                     _ => c"syntax spell default".as_ptr().cast(),
                 },
-            );
-        } else if token_matches(arg, end.offset_from(arg) as usize, b"toplevel") {
-            (*window_block()).spell = 1;
-        } else if token_matches(arg, end.offset_from(arg) as usize, b"notoplevel") {
-            (*window_block()).spell = 2;
-        } else if token_matches(arg, end.offset_from(arg) as usize, b"default") {
-            (*window_block()).spell = 0;
-        } else {
-            syn_hf::error(0, arg);
-            return;
+            ),
+            Some(Some(val)) => (*window_block()).spell = val,
+            None => {
+                syn_hf::error(0, arg);
+                return;
+            }
         }
         reovim_syntax_redraw(*syn_hf::curwin(), 40);
     }
@@ -3751,8 +3800,8 @@ unsafe fn syn_cmd_iskeyword(args: *mut c_void, _syncing: i32) {
             }
         } else {
             // Original prefix match accepts any argument beginning with 'clear'.
-            let length = std::ffi::CStr::from_ptr(arg.cast()).count_bytes();
-            if length >= 5 && token_matches(arg, 5, b"clear") {
+            let arg_bytes = core::ffi::CStr::from_ptr(arg.cast()).to_bytes();
+            if arg_bytes.len() >= 5 && arg_bytes[..5].eq_ignore_ascii_case(b"clear") {
                 ptr::copy(
                     field::<u8>(*syn_hf::curbuf(), syn_hf::buf_chartab()),
                     field::<u8>(window_block().cast(), syn_hf::block_chartab()),
@@ -6603,5 +6652,41 @@ mod tests {
             0
         );
         assert_eq!(bad_flags, 0);
+    }
+
+    #[test]
+    fn get_group_name_bytes_splits_group_and_next_arg() {
+        assert_eq!(get_group_name_bytes(b"Comment /foo/"), (7, Some(8)));
+        assert_eq!(get_group_name_bytes(b"String\t\trest"), (6, Some(8)));
+        assert_eq!(get_group_name_bytes(b"OnlyGroup"), (9, None));
+        assert_eq!(get_group_name_bytes(b"OnlyGroup   "), (9, None));
+        assert_eq!(get_group_name_bytes(b""), (0, None));
+        assert_eq!(get_group_name_bytes(b"|cmd rest"), (4, None));
+        assert_eq!(get_group_name_bytes(b"\"comment rest"), (8, None));
+    }
+
+    #[test]
+    fn parse_syn_subcommand_args_handle_case_and_errors() {
+        assert_eq!(parse_syn_conceal_arg(b""), Some(None));
+        assert_eq!(parse_syn_conceal_arg(b"ON"), Some(Some(1)));
+        assert_eq!(parse_syn_conceal_arg(b"off extra"), Some(Some(0)));
+        assert_eq!(parse_syn_conceal_arg(b"invalid"), None);
+
+        assert_eq!(parse_syn_case_arg(b""), Some(None));
+        assert_eq!(parse_syn_case_arg(b"Match"), Some(Some(0)));
+        assert_eq!(parse_syn_case_arg(b"IGNORE"), Some(Some(1)));
+        assert_eq!(parse_syn_case_arg(b"other"), None);
+
+        assert_eq!(parse_syn_foldlevel_arg(b""), Ok(None));
+        assert_eq!(parse_syn_foldlevel_arg(b"start"), Ok(Some(0)));
+        assert_eq!(parse_syn_foldlevel_arg(b"MINIMUM   "), Ok(Some(1)));
+        assert_eq!(parse_syn_foldlevel_arg(b"start extra"), Err(6));
+        assert_eq!(parse_syn_foldlevel_arg(b"bad"), Err(0));
+
+        assert_eq!(parse_syn_spell_arg(b""), Some(None));
+        assert_eq!(parse_syn_spell_arg(b"toplevel"), Some(Some(1)));
+        assert_eq!(parse_syn_spell_arg(b"NoTopLevel"), Some(Some(2)));
+        assert_eq!(parse_syn_spell_arg(b"DEFAULT"), Some(Some(0)));
+        assert_eq!(parse_syn_spell_arg(b"bogus"), None);
     }
 }

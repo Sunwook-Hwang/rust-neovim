@@ -21,6 +21,7 @@ use reovim_base::SyncCell;
 
 #[allow(non_snake_case)]
 pub(super) unsafe extern "C" fn foldOpenCursor() {
+    // SAFETY: Caller invokes on the main editor thread with valid cursor/fold state.
     unsafe { crate::fold::retired::entry_foldOpenCursor() }
 }
 

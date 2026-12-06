@@ -461,14 +461,6 @@ export!(reovim_input_get,(bytes:*mut u8,maximum:i32,milliseconds:i32,change:i32,
     if result== -1 && milliseconds!=0 {reovim_read_error_exit();}0
 });
 
-pub(crate) unsafe fn input_start() {
-    unsafe { reovim_input_start() }
-}
-
-pub(crate) unsafe fn line_breakcheck() {
-    unsafe { reovim_line_breakcheck() }
-}
-
-pub(crate) unsafe fn os_breakcheck() {
-    unsafe { reovim_os_breakcheck() }
-}
+pub(crate) use reovim_input_start as input_start;
+pub(crate) use reovim_line_breakcheck as line_breakcheck;
+pub(crate) use reovim_os_breakcheck as os_breakcheck;

@@ -11,16 +11,22 @@ use super::completion::{
 use super::execution::{
     reovim_ex_emenu, reovim_execute_menu, reovim_get_menu_mode_flag, reovim_show_popupmenu,
 };
-use super::metadata::{reovim_f_menu_info, reovim_menu_get};
+use super::metadata::reovim_f_menu_info;
+pub(crate) use super::metadata::reovim_menu_get as menu_get;
 use super::ownership::Menu;
 use super::registry::reovim_ex_menu;
 use super::translation::ex_menutranslate_impl;
-use super::tree::reovim_menu_find;
+pub use super::tree::reovim_menu_find as menu_find;
+pub use super::{
+    reovim_get_menu_cmd_modes as get_menu_cmd_modes, reovim_menu_is_menubar as menu_is_menubar,
+    reovim_menu_is_popup as menu_is_popup, reovim_menu_is_separator as menu_is_separator,
+    reovim_menu_is_toolbar as menu_is_toolbar,
+};
 use crate::garray::GArray;
 use crate::startup::globals_retired;
 use crate::upcalls_l6_grid::reovim_upcall_l6g_pum_show_popupmenu as dn_pum_show_popupmenu;
+use crate::value::Value;
 use crate::value::abi_types::EvalFuncData as Data;
-use crate::value::{List, Value};
 use reovim_base::SyncCell;
 // passb-adapter:pum_show_popupmenu
 #[inline]
@@ -39,33 +45,14 @@ pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_exec_normal_cmd as 
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_restore_current_state as restore_current_state;
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_save_current_state as save_current_state;
 
-pub(super) unsafe fn msg_puts(text: *const u8) {
-    unsafe { crate::message::reovim_msg_puts(text) }
-}
-pub(super) unsafe fn msg_outnum(n: i32) {
-    unsafe { crate::message::reovim_msg_outnum(n) }
-}
-pub(super) unsafe fn msg_puts_title(text: *const u8) {
-    unsafe { crate::message::reovim_msg_puts_title(text) }
-}
-pub unsafe fn msg_outtrans(text: *const u8, hl_id: i32, hist: bool) -> i32 {
-    unsafe { crate::message::reovim_msg_outtrans(text, hl_id, hist) }
-}
-pub(super) unsafe fn msg_puts_hl(text: *const u8, hl_id: i32, hist: bool) {
-    unsafe { crate::message::reovim_msg_puts_hl(text, hl_id, hist) }
-}
-pub(super) unsafe fn msg_outtrans_special(text: *const u8, from: bool, maxlen: i32) -> i32 {
-    unsafe { crate::message::reovim_msg_outtrans_special(text, from, maxlen) }
-}
-pub(super) unsafe fn str2special_save(
-    text: *const u8,
-    replace_spaces: bool,
-    replace_lt: bool,
-) -> *mut u8 {
-    unsafe { crate::message::reovim_str2special_save(text, replace_spaces, replace_lt) }
-}
 pub(super) use crate::autocmd::retired::apply_autocmds;
+pub use crate::message::reovim_msg_outtrans as msg_outtrans;
 pub(super) use crate::message::{emsg, msg_putchar};
+pub(super) use crate::message::{
+    reovim_msg_outnum as msg_outnum, reovim_msg_outtrans_special as msg_outtrans_special,
+    reovim_msg_puts as msg_puts, reovim_msg_puts_hl as msg_puts_hl,
+    reovim_msg_puts_title as msg_puts_title, reovim_str2special_save as str2special_save,
+};
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_x_del_menutrans_vars as del_menutrans_vars;
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_buf_ins_typebuf as ins_typebuf;
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_st_get_real_state as get_real_state;
@@ -319,13 +306,6 @@ pub unsafe extern "C" fn ex_menu(eap: *const c_void) {
         )
     }
 }
-/// `bool menu_get(char *const path_name, int modes, list_T *list)`
-///
-/// # Safety
-/// Arguments follow the C contract.
-pub unsafe extern "C" fn menu_get(path_name: *mut u8, modes: i32, list: *mut List) -> bool {
-    unsafe { reovim_menu_get(path_name, modes, list) }
-}
 /// `char *set_context_in_menu_cmd(expand_T *xp, const char *cmd, char *arg, bool forceit)`
 ///
 /// # Safety
@@ -360,46 +340,6 @@ pub unsafe extern "C" fn get_menu_name(_xp: *mut c_void, idx: i32) -> *mut u8 {
 /// Called from the single editor thread by ExpandGeneric().
 pub unsafe extern "C" fn get_menu_names(_xp: *mut c_void, idx: i32) -> *mut u8 {
     unsafe { reovim_get_menu_completion(idx, false, names_cursor.get()) }
-}
-/// `int get_menu_cmd_modes(const char *cmd, bool forceit, int *noremap, bool *unmenu)`
-///
-/// # Safety
-/// Arguments follow the C contract.
-pub unsafe extern "C" fn get_menu_cmd_modes(
-    cmd: *const u8,
-    forceit: bool,
-    noremap: *mut i32,
-    unmenu: *mut bool,
-) -> i32 {
-    unsafe { super::reovim_get_menu_cmd_modes(cmd, forceit, noremap, unmenu) }
-}
-/// `bool menu_is_menubar(const char *name)`
-///
-/// # Safety
-/// `name` is a NUL-terminated menu name.
-pub unsafe extern "C" fn menu_is_menubar(name: *const u8) -> bool {
-    unsafe { super::reovim_menu_is_menubar(name) }
-}
-/// `bool menu_is_popup(const char *name)`
-///
-/// # Safety
-/// `name` is a NUL-terminated menu name.
-pub unsafe extern "C" fn menu_is_popup(name: *const u8) -> bool {
-    unsafe { super::reovim_menu_is_popup(name) }
-}
-/// `bool menu_is_toolbar(const char *name)`
-///
-/// # Safety
-/// `name` is a NUL-terminated menu name.
-pub unsafe extern "C" fn menu_is_toolbar(name: *const u8) -> bool {
-    unsafe { super::reovim_menu_is_toolbar(name) }
-}
-/// `bool menu_is_separator(char *name)`
-///
-/// # Safety
-/// `name` is a NUL-terminated menu name.
-pub unsafe extern "C" fn menu_is_separator(name: *const u8) -> bool {
-    unsafe { super::reovim_menu_is_separator(name) }
 }
 /// `int get_menu_mode_flag(void)`
 ///
@@ -444,13 +384,6 @@ pub unsafe extern "C" fn execute_menu(eap: *const c_void, menu: *mut Menu, mode_
 pub unsafe extern "C" fn ex_emenu(eap: *const c_void) {
     let mut saved = core::mem::MaybeUninit::<SaveState>::uninit();
     unsafe { reovim_ex_emenu(eap, saved.as_mut_ptr().cast()) }
-}
-/// `vimmenu_T *menu_find(const char *path_name)`
-///
-/// # Safety
-/// `path_name` is a NUL-terminated menu path.
-pub unsafe extern "C" fn menu_find(path_name: *const u8) -> *mut Menu {
-    unsafe { reovim_menu_find(path_name) }
 }
 /// `void ex_menutranslate(exarg_T *eap)`
 ///

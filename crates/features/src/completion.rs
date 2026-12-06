@@ -150,22 +150,92 @@ export!(reovim_map_wildopts_to_ewflags, (options:i32) -> i32, {
     }
     flags
 });
-export!(reovim_set_context_in_filetype_cmd, (xp:*mut c_void,argument:*const u8) -> *const u8, {
-    *field::<i32>(xp,crate::options::EXPAND_CONTEXT) = context(7);
-    *field::<*const u8>(xp,crate::options::EXPAND_PATTERN) = argument;
-    *crate::completion::retired::reovim_completion_selector(0) = 0;
-    let mut text = skipwhite(argument);
-    if *text == 0 { return ptr::null(); }
+
+/// Skips leading ASCII spaces and tabs in `input`, returning the index of the first non-blank byte.
+fn skip_ascii_blanks(input: &[u8], mut index: usize) -> usize {
+    while index < input.len() && matches!(input[index], b' ' | b'\t') {
+        index += 1;
+    }
+    index
+}
+
+/// Parses `:filetype` completion arguments into `(pattern_offset, selector)`.
+pub(crate) fn parse_filetype_cmd_context(input: &[u8]) -> (usize, i32) {
+    let mut index = skip_ascii_blanks(input, 0);
+    if index >= input.len() {
+        return (0, 0);
+    }
     let mut value = 0;
     loop {
-        if has_prefix(text, b"plugin") { value |= 1; text = skipwhite(text.add(6)); }
-        else if has_prefix(text, b"indent") { value |= 2; text = skipwhite(text.add(6)); }
-        else { break; }
+        if input[index..].starts_with(b"plugin") {
+            value |= 1;
+            index = skip_ascii_blanks(input, index + 6);
+        } else if input[index..].starts_with(b"indent") {
+            value |= 2;
+            index = skip_ascii_blanks(input, index + 6);
+        } else {
+            break;
+        }
     }
-    if value & 3 == 3 { *crate::completion::retired::reovim_completion_selector(0) = 3; }
-    else if value & 1 != 0 { *crate::completion::retired::reovim_completion_selector(0) = 2; }
-    else if value & 2 != 0 { *crate::completion::retired::reovim_completion_selector(0) = 1; }
-    *field::<*const u8>(xp,crate::options::EXPAND_PATTERN) = text;
+    let selector = match value & 3 {
+        3 => 3,
+        1 => 2,
+        2 => 1,
+        _ => 0,
+    };
+    (index, selector)
+}
+
+/// Completion context resolved from a `:breakadd` / `:breakdel` argument.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BreakaddContext {
+    Default,
+    Nothing,
+    Files,
+    UserFunc,
+    Expression,
+}
+
+/// Parses `:breakadd` / `:breakdel` arguments into `(context, pattern_offset)`.
+pub(crate) fn parse_breakadd_cmd_context(input: &[u8]) -> (BreakaddContext, usize) {
+    let mut index = skip_ascii_blanks(input, 0);
+    if index >= input.len() {
+        return (BreakaddContext::Default, 0);
+    }
+    let sub = &input[index..];
+    if sub.starts_with(b"file ") || sub.starts_with(b"func ") {
+        let is_file = sub.starts_with(b"file");
+        index = skip_ascii_blanks(input, index + 4);
+        if index < input.len() && input[index].is_ascii_digit() {
+            while index < input.len() && input[index].is_ascii_digit() {
+                index += 1;
+            }
+            if index >= input.len() || input[index] != b' ' {
+                return (BreakaddContext::Nothing, 0);
+            }
+            index = skip_ascii_blanks(input, index);
+        }
+        let kind = if is_file {
+            BreakaddContext::Files
+        } else {
+            BreakaddContext::UserFunc
+        };
+        (kind, index)
+    } else if sub.starts_with(b"expr ") {
+        (
+            BreakaddContext::Expression,
+            skip_ascii_blanks(input, index + 5),
+        )
+    } else {
+        (BreakaddContext::Default, 0)
+    }
+}
+
+export!(reovim_set_context_in_filetype_cmd, (xp:*mut c_void,argument:*const u8) -> *const u8, {
+    *field::<i32>(xp,crate::options::EXPAND_CONTEXT) = context(7);
+    let (offset, selector) = parse_filetype_cmd_context(bytes(argument));
+    *crate::completion::retired::reovim_completion_selector(0) = selector;
+    *field::<*const u8>(xp,crate::options::EXPAND_PATTERN) = argument.add(offset);
     ptr::null()
 });
 export!(reovim_set_context_in_breakadd_cmd, (xp:*mut c_void,argument:*const u8,command:i32) -> *const u8, {
@@ -173,26 +243,23 @@ export!(reovim_set_context_in_breakadd_cmd, (xp:*mut c_void,argument:*const u8,c
     *field::<*const u8>(xp,crate::options::EXPAND_PATTERN) = argument;
     *crate::completion::retired::reovim_completion_selector(1) = if command == *crate::options::host::completion_commands() { 0 }
         else if command == *crate::options::host::completion_commands().add(1) { 1 } else { 2 };
-    let mut text = skipwhite(argument);
-    if *text == 0 { return ptr::null(); }
-    let subcommand = text;
-    if has_prefix(text, b"file ") || has_prefix(text, b"func ") {
-        text = skipwhite(text.add(4));
-        if (*text).is_ascii_digit() {
-            while (*text).is_ascii_digit() { text = text.add(1); }
-            if *text != b' ' {
-                *field::<i32>(xp,crate::options::EXPAND_CONTEXT) = context(9);
-                return ptr::null();
-            }
-            text = skipwhite(text);
+    match parse_breakadd_cmd_context(bytes(argument)) {
+        (BreakaddContext::Default, _) => {}
+        (BreakaddContext::Nothing, _) => {
+            *field::<i32>(xp,crate::options::EXPAND_CONTEXT) = context(9);
         }
-        *field::<i32>(xp,crate::options::EXPAND_CONTEXT) = if has_prefix(subcommand, b"file") {
-            context(4)
-        } else { context(10) };
-        *field::<*const u8>(xp,crate::options::EXPAND_PATTERN) = text;
-    } else if has_prefix(text, b"expr ") {
-        *field::<i32>(xp,crate::options::EXPAND_CONTEXT) = context(11);
-        *field::<*const u8>(xp,crate::options::EXPAND_PATTERN) = skipwhite(text.add(5));
+        (BreakaddContext::Files, offset) => {
+            *field::<i32>(xp,crate::options::EXPAND_CONTEXT) = context(4);
+            *field::<*const u8>(xp,crate::options::EXPAND_PATTERN) = argument.add(offset);
+        }
+        (BreakaddContext::UserFunc, offset) => {
+            *field::<i32>(xp,crate::options::EXPAND_CONTEXT) = context(10);
+            *field::<*const u8>(xp,crate::options::EXPAND_PATTERN) = argument.add(offset);
+        }
+        (BreakaddContext::Expression, offset) => {
+            *field::<i32>(xp,crate::options::EXPAND_CONTEXT) = context(11);
+            *field::<*const u8>(xp,crate::options::EXPAND_PATTERN) = argument.add(offset);
+        }
     }
     ptr::null()
 });
@@ -5073,3 +5140,56 @@ pub mod execution;
 pub mod metadata;
 
 pub mod listing;
+
+#[cfg(test)]
+mod context_parse_tests {
+    use super::*;
+
+    #[test]
+    fn parse_filetype_cmd_context_handles_all_combinations() {
+        assert_eq!(parse_filetype_cmd_context(b""), (0, 0));
+        assert_eq!(parse_filetype_cmd_context(b"   \t "), (0, 0));
+        assert_eq!(parse_filetype_cmd_context(b"on"), (0, 0));
+        assert_eq!(parse_filetype_cmd_context(b"plugin on"), (7, 2));
+        assert_eq!(parse_filetype_cmd_context(b"indent off"), (7, 1));
+        assert_eq!(parse_filetype_cmd_context(b"  plugin\tindent  on"), (17, 3));
+        assert_eq!(parse_filetype_cmd_context(b"indent plugin "), (14, 3));
+        assert_eq!(parse_filetype_cmd_context(b"plug"), (0, 0));
+    }
+
+    #[test]
+    fn parse_breakadd_cmd_context_handles_file_func_expr_and_digits() {
+        assert_eq!(
+            parse_breakadd_cmd_context(b""),
+            (BreakaddContext::Default, 0)
+        );
+        assert_eq!(
+            parse_breakadd_cmd_context(b"unknown"),
+            (BreakaddContext::Default, 0)
+        );
+        assert_eq!(
+            parse_breakadd_cmd_context(b"file foo.vim"),
+            (BreakaddContext::Files, 5)
+        );
+        assert_eq!(
+            parse_breakadd_cmd_context(b"  file 42 bar.vim"),
+            (BreakaddContext::Files, 10)
+        );
+        assert_eq!(
+            parse_breakadd_cmd_context(b"file 42x"),
+            (BreakaddContext::Nothing, 0)
+        );
+        assert_eq!(
+            parse_breakadd_cmd_context(b"file 42"),
+            (BreakaddContext::Nothing, 0)
+        );
+        assert_eq!(
+            parse_breakadd_cmd_context(b"func 10 MyFunc"),
+            (BreakaddContext::UserFunc, 8)
+        );
+        assert_eq!(
+            parse_breakadd_cmd_context(b"expr  g:var"),
+            (BreakaddContext::Expression, 6)
+        );
+    }
+}

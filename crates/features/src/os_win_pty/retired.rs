@@ -1,10 +1,13 @@
 //! Retired C entry points and layout metadata for `neovim/src/nvim/os/pty_proc_win.c`.
 #![allow(non_upper_case_globals, non_snake_case, clippy::missing_safety_doc)]
 
-use super::process::{
-    Handle, Layout, reovim_pty_proc_close, reovim_pty_proc_close_master,
-    reovim_pty_proc_flush_master, reovim_pty_proc_resize, reovim_pty_proc_resume,
-    reovim_pty_proc_spawn, reovim_pty_proc_teardown, reovim_pty_proc_tty_name,
+use super::process::Layout;
+pub use super::process::{
+    reovim_pty_proc_close as pty_proc_close, reovim_pty_proc_close_master as pty_proc_close_master,
+    reovim_pty_proc_flush_master as pty_proc_flush_master,
+    reovim_pty_proc_resize as pty_proc_resize, reovim_pty_proc_resume as pty_proc_resume,
+    reovim_pty_proc_spawn as pty_proc_spawn, reovim_pty_proc_teardown as pty_proc_teardown,
+    reovim_pty_proc_tty_name as pty_proc_tty_name,
 };
 
 // 64-bit Windows (`_WIN64`) layout for `PtyProc` and `uv_connect_t` (libuv 1.x):
@@ -26,35 +29,3 @@ pub static reovim_win_pty: Layout = Layout {
     uv_once: 1,          // UV_RUN_ONCE
     unavailable: -4054,  // UV_ENOSYS
 };
-
-pub unsafe extern "C" fn pty_proc_spawn(ptyproc: Handle) -> i32 {
-    unsafe { reovim_pty_proc_spawn(ptyproc) }
-}
-
-pub unsafe extern "C" fn pty_proc_tty_name(ptyproc: Handle) -> *const u8 {
-    unsafe { reovim_pty_proc_tty_name(ptyproc) }
-}
-
-pub unsafe extern "C" fn pty_proc_resize(ptyproc: Handle, width: u16, height: u16) {
-    unsafe { reovim_pty_proc_resize(ptyproc, width, height) }
-}
-
-pub unsafe extern "C" fn pty_proc_resume(ptyproc: Handle) {
-    unsafe { reovim_pty_proc_resume(ptyproc) }
-}
-
-pub unsafe extern "C" fn pty_proc_flush_master(ptyproc: Handle) {
-    unsafe { reovim_pty_proc_flush_master(ptyproc) }
-}
-
-pub unsafe extern "C" fn pty_proc_close(ptyproc: Handle) {
-    unsafe { reovim_pty_proc_close(ptyproc) }
-}
-
-pub unsafe extern "C" fn pty_proc_close_master(ptyproc: Handle) {
-    unsafe { reovim_pty_proc_close_master(ptyproc) }
-}
-
-pub unsafe extern "C" fn pty_proc_teardown(loop_: Handle) {
-    unsafe { reovim_pty_proc_teardown(loop_) }
-}

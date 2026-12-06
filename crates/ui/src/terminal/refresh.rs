@@ -198,7 +198,7 @@ pub(super) unsafe fn reovim_term_movecursor(term: Terminal, row: i32, col: i32) 
         reovim_terminal_invalidate_terminal(term, -1, -1);
     }
 }
-pub(super) unsafe extern "C" fn reovim_terminal_check_refresh() {
+pub unsafe extern "C" fn reovim_terminal_check_refresh() {
     unsafe {
         q::reovim_multiqueue_process_events(*retired::refresh_host().timer_events);
     }
@@ -263,7 +263,7 @@ pub(crate) unsafe extern "C" fn reovim_terminal_set_state(term: Terminal, suspen
         write(term, retired::transport().suspended, suspended);
     }
 }
-pub(super) unsafe extern "C" fn reovim_terminal_check_size(term: Terminal) {
+pub unsafe extern "C" fn reovim_terminal_check_size(term: Terminal) {
     unsafe {
         if !reovim_terminal_running(term) {
             return;

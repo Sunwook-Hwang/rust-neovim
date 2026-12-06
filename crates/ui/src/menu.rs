@@ -1,6 +1,5 @@
 //! Menu names and command modes retain Native byte-string contracts.
 use crate::options::bytes;
-use core::ptr;
 
 const NORMAL: i32 = 1;
 const VISUAL: i32 = 2;
@@ -12,21 +11,128 @@ const TERMINAL: i32 = 64;
 const TIP: i32 = 128;
 
 unsafe fn prefix(name: *const u8, expected: &[u8]) -> bool {
-    unsafe {
-        for (i, &byte) in expected.iter().enumerate() {
-            if *name.add(i) != byte {
-                return false;
-            }
-        }
-    }
-    true
+    // SAFETY: Caller passes a valid NUL-terminated byte string.
+    unsafe { bytes(name) }.starts_with(expected)
 }
+
+pub(crate) fn menu_is_menubar_bytes(name: &[u8]) -> bool {
+    !name.starts_with(b"PopUp")
+        && !name.starts_with(b"ToolBar")
+        && !name.starts_with(b"WinBar")
+        && !name.starts_with(b"]")
+}
+
+pub(crate) fn menu_is_separator_bytes(name: &[u8]) -> bool {
+    name.starts_with(b"-") && name.ends_with(b"-")
+}
+
+pub(crate) fn menu_is_hidden_bytes(name: &[u8]) -> bool {
+    name.starts_with(b"]") || (name.starts_with(b"PopUp") && name.len() > 5)
+}
+
+pub(crate) fn menu_namecmp_bytes(name: &[u8], other: &[u8]) -> bool {
+    let name_part = name.split(|&b| b == b'\t').next().unwrap_or(name);
+    let other_part = other.split(|&b| b == b'\t').next().unwrap_or(other);
+    name_part == other_part
+}
+
+pub(crate) fn parse_menu_cmd_modes_bytes(cmd: &[u8], force: bool) -> (i32, i32, bool) {
+    let first = cmd.first().copied().unwrap_or(0);
+    let second = cmd.get(1).copied().unwrap_or(0);
+    let (modes, tail_idx) = match first {
+        b'v' => (VISUAL | SELECT, 1),
+        b'x' => (VISUAL, 1),
+        b's' => (SELECT, 1),
+        b'o' => (OPERATOR, 1),
+        b'i' => (INSERT, 1),
+        b't' if second == b'l' => (TERMINAL, 2),
+        b't' => (TIP, 1),
+        b'c' => (COMMAND, 1),
+        b'a' => (INSERT | COMMAND | NORMAL | VISUAL | SELECT | OPERATOR, 1),
+        b'n' if second != b'o' => (NORMAL, 1),
+        _ => (
+            if force {
+                INSERT | COMMAND
+            } else {
+                NORMAL | VISUAL | SELECT | OPERATOR
+            },
+            0,
+        ),
+    };
+    let tail_byte = cmd.get(tail_idx).copied().unwrap_or(0);
+    let noremap = if tail_byte == b'n' { -1 } else { 0 };
+    let unmenu = tail_byte == b'u';
+    (modes, noremap, unmenu)
+}
+
+pub(crate) fn menu_skip_part_bytes(path: &[u8]) -> usize {
+    let mut idx = 0;
+    while idx < path.len() && !matches!(path[idx], b'.' | b' ' | b'\t') {
+        if matches!(path[idx], b'\\' | 22) && idx + 1 < path.len() {
+            idx += 1;
+        }
+        idx += 1;
+    }
+    idx
+}
+
+/// Translates `<Tab>` (case-insensitive) inside the first menu-name token of a
+/// NUL-terminated buffer `buf` into `\t`, NUL-terminates the menu name, skips
+/// following spaces/tabs, and returns the byte offset of the next token.
+pub(crate) fn menu_translate_tab_and_shift_bytes(buf: &mut [u8]) -> usize {
+    let mut arg = 0usize;
+    let mut literal = 0usize;
+    let mut write = 0usize;
+    while arg < buf.len() && !matches!(buf[arg], 0 | b' ' | b'\t') {
+        if matches!(buf[arg], b'\\' | 22) && arg + 1 < buf.len() && buf[arg + 1] != 0 {
+            arg += 1;
+        } else if arg + 4 < buf.len()
+            && buf[arg] == b'<'
+            && matches!(buf[arg + 1], b't' | b'T')
+            && matches!(buf[arg + 2], b'a' | b'A')
+            && matches!(buf[arg + 3], b'b' | b'B')
+            && buf[arg + 4] == b'>'
+        {
+            let count = arg - literal;
+            if literal != write {
+                buf.copy_within(literal..arg, write);
+            }
+            write += count;
+            buf[write] = b'\t';
+            write += 1;
+            arg += 5;
+            literal = arg;
+            continue;
+        }
+        arg += 1;
+    }
+    if literal != write {
+        let count = arg - literal;
+        let tail_len = buf[arg..]
+            .iter()
+            .position(|&b| b == 0)
+            .unwrap_or(buf.len() - arg);
+        let copy_end = (arg + tail_len + 1).min(buf.len());
+        buf.copy_within(literal..copy_end, write);
+        arg = write + count;
+    }
+    if arg < buf.len() && buf[arg] != 0 {
+        buf[arg] = 0;
+        arg += 1;
+    }
+    while arg < buf.len() && matches!(buf[arg], b' ' | b'\t') {
+        arg += 1;
+    }
+    arg
+}
+
 macro_rules! predicate {
     ($symbol:ident, $prefix:literal) => {
         /// # Safety
         /// Name must be a Native NUL-terminated menu name.
         pub unsafe extern "C" fn $symbol(name: *const u8) -> bool {
-            unsafe { prefix(name, $prefix) }
+            // SAFETY: Caller passes a valid NUL-terminated menu name.
+            unsafe { bytes(name) }.starts_with($prefix)
         }
     };
 }
@@ -36,36 +142,27 @@ predicate!(reovim_menu_is_toolbar, b"ToolBar");
 /// # Safety
 /// Name must be a Native NUL-terminated menu name.
 pub unsafe extern "C" fn reovim_menu_is_menubar(name: *const u8) -> bool {
-    unsafe {
-        !reovim_menu_is_popup(name)
-            && !reovim_menu_is_toolbar(name)
-            && !reovim_menu_is_winbar(name)
-            && *name != b']'
-    }
+    // SAFETY: Caller passes a valid NUL-terminated menu name.
+    menu_is_menubar_bytes(unsafe { bytes(name) })
 }
 /// # Safety
 /// Name must be a Native NUL-terminated menu name.
 pub unsafe extern "C" fn reovim_menu_is_separator(name: *const u8) -> bool {
-    unsafe { *name == b'-' && *name.add(bytes(name).len() - 1) == b'-' }
+    // SAFETY: Caller passes a valid NUL-terminated menu name.
+    menu_is_separator_bytes(unsafe { bytes(name) })
 }
 /// # Safety
 /// Name must be a Native NUL-terminated menu name.
 pub unsafe extern "C" fn reovim_menu_is_hidden(name: *const u8) -> bool {
-    unsafe { *name == b']' || (reovim_menu_is_popup(name) && *name.add(5) != 0) }
+    // SAFETY: Caller passes a valid NUL-terminated menu name.
+    menu_is_hidden_bytes(unsafe { bytes(name) })
 }
 /// # Safety
 /// Both names must be NUL-terminated menu names.
 pub unsafe extern "C" fn reovim_menu_namecmp(name: *const u8, other: *const u8) -> bool {
-    unsafe {
-        let mut i = 0;
-        while *name.add(i) != 0 && *name.add(i) != b'\t' {
-            if *name.add(i) != *other.add(i) {
-                break;
-            }
-            i += 1;
-        }
-        matches!(*name.add(i), 0 | b'\t') && matches!(*other.add(i), 0 | b'\t')
-    }
+    // SAFETY: Caller passes valid NUL-terminated menu names.
+    let (a, b) = unsafe { (bytes(name), bytes(other)) };
+    menu_namecmp_bytes(a, b)
 }
 /// # Safety
 /// Native menu name fields obey the original nullable translation contract.
@@ -76,6 +173,7 @@ pub unsafe extern "C" fn reovim_menu_name_equal(
     english: *const u8,
     english_displayed: *const u8,
 ) -> bool {
+    // SAFETY: Caller passes valid NUL-terminated menu name pointers (english nullable).
     unsafe {
         if !english.is_null()
             && (reovim_menu_namecmp(name, english) || reovim_menu_namecmp(name, english_displayed))
@@ -93,39 +191,17 @@ pub unsafe extern "C" fn reovim_get_menu_cmd_modes(
     noremap: *mut i32,
     unmenu: *mut bool,
 ) -> i32 {
-    unsafe {
-        let mut tail = cmd.add(1);
-        let modes = match *cmd {
-            b'v' => VISUAL | SELECT,
-            b'x' => VISUAL,
-            b's' => SELECT,
-            b'o' => OPERATOR,
-            b'i' => INSERT,
-            b't' if *tail == b'l' => {
-                tail = tail.add(1);
-                TERMINAL
-            }
-            b't' => TIP,
-            b'c' => COMMAND,
-            b'a' => INSERT | COMMAND | NORMAL | VISUAL | SELECT | OPERATOR,
-            b'n' if *tail != b'o' => NORMAL,
-            _ => {
-                tail = cmd;
-                if force {
-                    INSERT | COMMAND
-                } else {
-                    NORMAL | VISUAL | SELECT | OPERATOR
-                }
-            }
-        };
-        if !noremap.is_null() {
-            *noremap = if *tail == b'n' { -1 } else { 0 };
-        }
-        if !unmenu.is_null() {
-            *unmenu = *tail == b'u';
-        }
-        modes
+    // SAFETY: Caller passes a valid NUL-terminated command string and optional writable out pointers.
+    let (modes, nr, um) = parse_menu_cmd_modes_bytes(unsafe { bytes(cmd) }, force);
+    if !noremap.is_null() {
+        // SAFETY: Caller guarantees `noremap` is writable when non-null.
+        unsafe { *noremap = nr };
     }
+    if !unmenu.is_null() {
+        // SAFETY: Caller guarantees `unmenu` is writable when non-null.
+        unsafe { *unmenu = um };
+    }
+    modes
 }
 const MODE_TEXTS: [&core::ffi::CStr; 13] = [
     c"a", c" ", c"!", c"v", c"x", c"s", c"o", c"i", c"tl", c"c", c"n", c"t", c"",
@@ -167,60 +243,22 @@ pub extern "C" fn reovim_get_menu_mode_str(modes: i32) -> *const u8 {
 }
 /// # Safety
 /// Path must be a Native mutable NUL-terminated menu argument.
-pub unsafe extern "C" fn reovim_menu_skip_part(mut path: *mut u8) -> *mut u8 {
-    unsafe {
-        while !matches!(*path, 0 | b'.' | b' ' | b'\t') {
-            if matches!(*path, b'\\' | 22) && *path.add(1) != 0 {
-                path = path.add(1);
-            }
-            path = path.add(1);
-        }
-    }
-    path
+pub unsafe extern "C" fn reovim_menu_skip_part(path: *mut u8) -> *mut u8 {
+    // SAFETY: Caller passes a valid mutable NUL-terminated menu argument.
+    let offset = menu_skip_part_bytes(unsafe { bytes(path) });
+    // SAFETY: `offset <= bytes(path).len()`, so `path.add(offset)` is in-bounds.
+    unsafe { path.add(offset) }
 }
 /// # Safety
 /// Argument must be a Native mutable NUL-terminated menu argument.
 pub unsafe extern "C" fn reovim_menu_translate_tab_and_shift(start: *mut u8) -> *mut u8 {
-    unsafe {
-        let mut arg = start;
-        let mut literal = start;
-        let mut write = start;
-        while !matches!(*arg, 0 | b' ' | b'\t') {
-            if matches!(*arg, b'\\' | 22) && *arg.add(1) != 0 {
-                arg = arg.add(1);
-            } else if *arg == b'<'
-                && matches!(*arg.add(1), b't' | b'T')
-                && matches!(*arg.add(2), b'a' | b'A')
-                && matches!(*arg.add(3), b'b' | b'B')
-                && *arg.add(4) == b'>'
-            {
-                let count = arg.offset_from(literal) as usize;
-                if literal != write {
-                    ptr::copy(literal, write, count);
-                }
-                write = write.add(count);
-                *write = b'\t';
-                write = write.add(1);
-                arg = arg.add(5);
-                literal = arg;
-                continue;
-            }
-            arg = arg.add(1);
-        }
-        if literal != write {
-            let count = arg.offset_from(literal) as usize;
-            ptr::copy(literal, write, count + bytes(arg).len() + 1);
-            arg = write.add(count);
-        }
-        if *arg != 0 {
-            *arg = 0;
-            arg = arg.add(1);
-        }
-        while matches!(*arg, b' ' | b'\t') {
-            arg = arg.add(1);
-        }
-        arg
-    }
+    // SAFETY: Caller passes a valid mutable NUL-terminated buffer.
+    let total_len = unsafe { bytes(start) }.len() + 1;
+    // SAFETY: `start` is valid for `total_len` writable bytes (including NUL).
+    let buf = unsafe { core::slice::from_raw_parts_mut(start, total_len) };
+    let next_offset = menu_translate_tab_and_shift_bytes(buf);
+    // SAFETY: `next_offset <= total_len`, so `start.add(next_offset)` is in-bounds.
+    unsafe { start.add(next_offset) }
 }
 
 pub mod ownership;
@@ -244,59 +282,143 @@ pub mod retired;
 #[cfg(test)]
 mod pure_tests {
     use super::*;
-    use core::ffi::CStr;
 
     #[test]
-    fn menu_predicates_modes_and_parsers_match_contract() {
-        unsafe {
-            assert!(reovim_menu_is_winbar(c"WinBar.File".as_ptr().cast()));
-            assert!(!reovim_menu_is_winbar(c"PopUp.Edit".as_ptr().cast()));
-            assert!(reovim_menu_is_popup(c"PopUp.Edit".as_ptr().cast()));
-            assert!(reovim_menu_is_toolbar(c"ToolBar.Open".as_ptr().cast()));
-            assert!(reovim_menu_is_separator(c"-sep-".as_ptr().cast()));
-            assert!(!reovim_menu_is_separator(c"-sep".as_ptr().cast()));
-            assert!(reovim_menu_is_hidden(c"]hidden".as_ptr().cast()));
-            assert!(reovim_menu_is_menubar(c"File".as_ptr().cast()));
-            assert!(!reovim_menu_is_menubar(c"]hidden".as_ptr().cast()));
-            assert!(!reovim_menu_is_menubar(c"PopUp".as_ptr().cast()));
-            assert_ne!(
-                reovim_menu_namecmp(c"File".as_ptr().cast(), c"File".as_ptr().cast()),
-                reovim_menu_namecmp(c"File".as_ptr().cast(), c"Edit".as_ptr().cast()),
-            );
-            assert!(reovim_menu_name_equal(
-                c"File".as_ptr().cast(),
-                c"File".as_ptr().cast(),
-                c"File".as_ptr().cast(),
-                ptr::null(),
-                ptr::null(),
-            ));
-            let mut noremap = 0;
-            let mut unmenu = false;
-            assert_eq!(
-                reovim_get_menu_cmd_modes(
-                    c"nnoremenu".as_ptr().cast(),
-                    false,
-                    &mut noremap,
-                    &mut unmenu
-                ),
-                NORMAL,
-            );
-            assert_eq!(noremap, -1);
-            assert!(!unmenu);
-            assert_eq!(
-                CStr::from_ptr(reovim_get_menu_mode_str(NORMAL).cast()),
-                c"n",
-            );
-            assert_eq!(
-                CStr::from_ptr(reovim_get_menu_mode_str(VISUAL).cast()),
-                c"x",
-            );
-            let mut buf = *b"a\\.b.c\0";
-            let rest = reovim_menu_skip_part(buf.as_mut_ptr());
-            assert_eq!(rest.offset_from(buf.as_ptr()), 4);
-            let mut tab_buf = *b"a<TAB>b next\0";
-            let after = reovim_menu_translate_tab_and_shift(tab_buf.as_mut_ptr());
-            assert!(after.offset_from(tab_buf.as_ptr()) > 0);
-        }
+    fn menu_predicates_classify_names() {
+        assert!(menu_is_menubar_bytes(b"File"));
+        assert!(menu_is_menubar_bytes(b""));
+        assert!(!menu_is_menubar_bytes(b"]hidden"));
+        assert!(!menu_is_menubar_bytes(b"PopUp"));
+        assert!(!menu_is_menubar_bytes(b"PopUp.Edit"));
+        assert!(!menu_is_menubar_bytes(b"ToolBar.Open"));
+        assert!(!menu_is_menubar_bytes(b"WinBar.File"));
+
+        assert!(menu_is_separator_bytes(b"-sep-"));
+        assert!(menu_is_separator_bytes(b"-"));
+        assert!(!menu_is_separator_bytes(b"-sep"));
+        assert!(!menu_is_separator_bytes(b"sep-"));
+        assert!(!menu_is_separator_bytes(b""));
+
+        assert!(menu_is_hidden_bytes(b"]hidden"));
+        assert!(menu_is_hidden_bytes(b"PopUp.Edit"));
+        assert!(!menu_is_hidden_bytes(b"PopUp"));
+        assert!(!menu_is_hidden_bytes(b"File"));
+        assert!(!menu_is_hidden_bytes(b""));
+    }
+
+    #[test]
+    fn menu_namecmp_ignores_tab_shortcut_suffix() {
+        assert!(menu_namecmp_bytes(b"File", b"File"));
+        assert!(menu_namecmp_bytes(b"File\tCtrl+F", b"File"));
+        assert!(menu_namecmp_bytes(b"File\tA", b"File\tB"));
+        assert!(!menu_namecmp_bytes(b"File", b"Edit"));
+        assert!(!menu_namecmp_bytes(b"File", b"File2"));
+        assert!(menu_namecmp_bytes(b"", b"\tshortcut"));
+    }
+
+    #[test]
+    fn parse_menu_cmd_modes_handles_all_prefixes_and_flags() {
+        assert_eq!(
+            parse_menu_cmd_modes_bytes(b"nnoremenu", false),
+            (NORMAL, -1, false)
+        );
+        assert_eq!(
+            parse_menu_cmd_modes_bytes(b"nunmenu", false),
+            (NORMAL, 0, true)
+        );
+        assert_eq!(
+            parse_menu_cmd_modes_bytes(b"noremenu", false),
+            (NORMAL | VISUAL | SELECT | OPERATOR, -1, false)
+        );
+        assert_eq!(
+            parse_menu_cmd_modes_bytes(b"noremenu", true),
+            (INSERT | COMMAND, -1, false)
+        );
+        assert_eq!(
+            parse_menu_cmd_modes_bytes(b"vmenu", false),
+            (VISUAL | SELECT, 0, false)
+        );
+        assert_eq!(
+            parse_menu_cmd_modes_bytes(b"xmenu", false),
+            (VISUAL, 0, false)
+        );
+        assert_eq!(
+            parse_menu_cmd_modes_bytes(b"smenu", false),
+            (SELECT, 0, false)
+        );
+        assert_eq!(
+            parse_menu_cmd_modes_bytes(b"omenu", false),
+            (OPERATOR, 0, false)
+        );
+        assert_eq!(
+            parse_menu_cmd_modes_bytes(b"imenu", false),
+            (INSERT, 0, false)
+        );
+        assert_eq!(
+            parse_menu_cmd_modes_bytes(b"cmenu", false),
+            (COMMAND, 0, false)
+        );
+        assert_eq!(
+            parse_menu_cmd_modes_bytes(b"tlmenu", false),
+            (TERMINAL, 0, false)
+        );
+        assert_eq!(
+            parse_menu_cmd_modes_bytes(b"tlnoremenu", false),
+            (TERMINAL, -1, false)
+        );
+        assert_eq!(parse_menu_cmd_modes_bytes(b"tmenu", false), (TIP, 0, false));
+        assert_eq!(
+            parse_menu_cmd_modes_bytes(b"amenu", false),
+            (
+                INSERT | COMMAND | NORMAL | VISUAL | SELECT | OPERATOR,
+                0,
+                false
+            )
+        );
+        assert_eq!(
+            parse_menu_cmd_modes_bytes(b"unmenu", false),
+            (NORMAL | VISUAL | SELECT | OPERATOR, 0, true)
+        );
+        assert_eq!(
+            parse_menu_cmd_modes_bytes(b"", true),
+            (INSERT | COMMAND, 0, false)
+        );
+    }
+
+    #[test]
+    fn menu_skip_part_respects_escapes_and_delimiters() {
+        assert_eq!(menu_skip_part_bytes(b"a\\.b.c"), 4);
+        assert_eq!(menu_skip_part_bytes(b"File.Open"), 4);
+        assert_eq!(menu_skip_part_bytes(b"File Open"), 4);
+        assert_eq!(menu_skip_part_bytes(b"File\tOpen"), 4);
+        assert_eq!(menu_skip_part_bytes(b"a\x16.b.c"), 4);
+        assert_eq!(menu_skip_part_bytes(b"trailing\\"), 9);
+        assert_eq!(menu_skip_part_bytes(b""), 0);
+    }
+
+    #[test]
+    fn menu_translate_tab_and_shift_rewrites_case_insensitively() {
+        let mut buf = *b"a<TAB>b next\0";
+        let after = menu_translate_tab_and_shift_bytes(&mut buf);
+        assert_eq!(&buf[..3], b"a\tb");
+        assert_eq!(buf[3], 0);
+        assert_eq!(&buf[after..after + 4], b"next");
+
+        let mut multi = *b"x<tAb>y<Tab>z   rest\0";
+        let after2 = menu_translate_tab_and_shift_bytes(&mut multi);
+        assert_eq!(&multi[..5], b"x\ty\tz");
+        assert_eq!(multi[5], 0);
+        assert_eq!(&multi[after2..after2 + 4], b"rest");
+
+        let mut escaped = *b"a\\<TAB>b next\0";
+        let after3 = menu_translate_tab_and_shift_bytes(&mut escaped);
+        assert_eq!(&escaped[..8], b"a\\<TAB>b");
+        assert_eq!(escaped[8], 0);
+        assert_eq!(&escaped[after3..after3 + 4], b"next");
+
+        let mut plain = *b"OnlyName\0";
+        let after4 = menu_translate_tab_and_shift_bytes(&mut plain);
+        assert_eq!(after4, 8);
+        assert_eq!(plain[8], 0);
     }
 }

@@ -312,22 +312,22 @@ pub(super) unsafe extern "C" fn reovim_tui_flush_buf(tui: Tui) {
         write(tui, h.pos, 0usize);
     }
 }
-pub(super) unsafe extern "C" fn reovim_tui_busy_start(tui: Tui) {
+pub unsafe extern "C" fn reovim_tui_busy_start(tui: Tui) {
     unsafe {
         write(tui, super::retired::output_host().busy, true);
     }
 }
-pub(super) unsafe extern "C" fn reovim_tui_busy_stop(tui: Tui) {
+pub unsafe extern "C" fn reovim_tui_busy_stop(tui: Tui) {
     unsafe {
         write(tui, super::retired::output_host().busy, false);
     }
 }
-pub(super) unsafe extern "C" fn reovim_tui_bell(tui: Tui) {
+pub unsafe extern "C" fn reovim_tui_bell(tui: Tui) {
     unsafe {
         super::out(tui, b"\x07");
     }
 }
-pub(super) unsafe extern "C" fn reovim_tui_visual_bell(tui: Tui) {
+pub unsafe extern "C" fn reovim_tui_visual_bell(tui: Tui) {
     unsafe {
         if read::<bool>(tui, super::retired::output_host().screen_or_tmux) {
             super::out(tui, b"\x1bg");
@@ -340,7 +340,7 @@ pub(super) unsafe extern "C" fn reovim_tui_visual_bell(tui: Tui) {
         reovim_tui_flush_buf(tui);
     }
 }
-pub(super) unsafe extern "C" fn reovim_tui_ui_send(tui: Tui, content: ApiString) {
+pub unsafe extern "C" fn reovim_tui_ui_send(tui: Tui, content: ApiString) {
     unsafe {
         super::retired::tui_write(tui, &content, 1, c"tui_ui_send".as_ptr().cast());
     }

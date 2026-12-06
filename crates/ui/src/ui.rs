@@ -1315,30 +1315,10 @@ pub unsafe extern "C" fn reovim_ui_event_callback_layout(
     fields.len()
 }
 
-pub(crate) unsafe fn do_autocmd_uienter_all() {
-    unsafe { reovim_do_autocmd_uienter_all() }
-}
-
-pub(crate) unsafe fn ui_busy_start() {
-    unsafe { reovim_ui_busy_start() }
-}
-
-pub(crate) unsafe fn ui_busy_stop() {
-    unsafe { reovim_ui_busy_stop() }
-}
-
-pub(crate) unsafe fn ui_cursor_shape() {
-    unsafe { reovim_ui_cursor_shape() }
-}
-
-pub(crate) unsafe fn ui_flush() {
-    unsafe { reovim_ui_flush() }
-}
-
-pub(crate) unsafe fn ui_mode_info_set() {
-    unsafe { reovim_ui_mode_info_set() }
-}
-
-pub(crate) unsafe fn vim_beep(value: u32) {
-    unsafe { reovim_vim_beep(value) }
-}
+pub(crate) use reovim_do_autocmd_uienter_all as do_autocmd_uienter_all;
+pub(crate) use reovim_ui_busy_start as ui_busy_start;
+pub(crate) use reovim_ui_busy_stop as ui_busy_stop;
+pub(crate) use reovim_ui_cursor_shape as ui_cursor_shape;
+pub(crate) use reovim_ui_flush as ui_flush;
+pub(crate) use reovim_ui_mode_info_set as ui_mode_info_set;
+pub(crate) use reovim_vim_beep as vim_beep;

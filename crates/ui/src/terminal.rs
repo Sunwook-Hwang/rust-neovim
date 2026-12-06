@@ -124,7 +124,7 @@ unsafe extern "C" fn reovim_terminal_is_filter_char(c: i32) -> bool {
     };
     unsafe { *(&raw mut crate::startup::globals_retired::tpf_flags).cast::<u32>() & flag != 0 }
 }
-unsafe extern "C" fn reovim_terminal_set_streamed_paste(term: Terminal, streamed: bool) {
+pub unsafe extern "C" fn reovim_terminal_set_streamed_paste(term: Terminal, streamed: bool) {
     unsafe {
         let field = retired::transport().stream;
         if read::<bool>(term, field) != streamed {
@@ -230,16 +230,16 @@ pub(crate) unsafe extern "C" fn reovim_terminal_receive(
         }
     }
 }
-unsafe extern "C" fn reovim_terminal_buf(term: Terminal) -> i32 {
+pub unsafe extern "C" fn reovim_terminal_buf(term: Terminal) -> i32 {
     unsafe { read(term, retired::transport().buf_handle) }
 }
-unsafe extern "C" fn reovim_terminal_running(term: Terminal) -> bool {
+pub unsafe extern "C" fn reovim_terminal_running(term: Terminal) -> bool {
     unsafe { !read::<bool>(term, retired::transport().closed) }
 }
-unsafe extern "C" fn reovim_terminal_suspended(term: Terminal) -> bool {
+pub unsafe extern "C" fn reovim_terminal_suspended(term: Terminal) -> bool {
     unsafe { read(term, retired::transport().suspended) }
 }
-unsafe extern "C" fn reovim_terminal_notify_theme(term: Terminal, dark: bool) {
+pub unsafe extern "C" fn reovim_terminal_notify_theme(term: Terminal, dark: bool) {
     unsafe {
         if read::<bool>(term, retired::transport().theme) {
             let response = if dark { b"\x1b[997;1n" } else { b"\x1b[997;2n" };

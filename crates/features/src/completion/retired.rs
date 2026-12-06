@@ -7,28 +7,24 @@
 //! passed. `tests/cmdline_retired_cmdexpand_verify.py` checks the table and the state
 //! against the original C definitions.
 #![allow(non_upper_case_globals, non_snake_case, dead_code)]
-use super::boundary::{
-    reovim_ExpandInit, reovim_clear_cmdline_orig, reovim_cmdline_compl_is_fuzzy,
-    reovim_cmdline_compl_pattern, reovim_cmdline_pum_cleanup, reovim_get_mapclear_arg,
-    reovim_get_messages_arg, reovim_get_retab_arg,
-};
+pub use super::boundary::reovim_ExpandInit as ExpandInit;
+use super::boundary::{reovim_get_mapclear_arg, reovim_get_messages_arg, reovim_get_retab_arg};
 use super::user_context::usercmd_retired::{
     get_user_cmd_addr_type, get_user_cmd_complete, get_user_cmd_flags, get_user_cmd_nargs,
     get_user_commands,
 };
 use super::{
-    CompletionRuntime, GenericCompletion, PopupItem, reovim_ExpandCleanup, reovim_ExpandGeneric,
-    reovim_ExpandOne, reovim_addstar, reovim_cmdline_fuzzy_complete, reovim_cmdline_pum_active,
-    reovim_cmdline_pum_display, reovim_cmdline_pum_remove, reovim_expand_cmdline,
-    reovim_f_cmdcomplete_info, reovim_f_getcompletion, reovim_f_getcompletiontype,
-    reovim_get_breakadd_arg, reovim_get_filetypecmd_arg, reovim_get_healthcheck_names,
-    reovim_get_lsp_arg, reovim_get_scriptnames_arg, reovim_globpath, reovim_nextwild,
-    reovim_set_cmd_context, reovim_set_expand_context, reovim_showmatches, reovim_wildmenu_cleanup,
-    reovim_wildmenu_process_key, reovim_wildmenu_translate_key,
+    CompletionRuntime, GenericCompletion, PopupItem, reovim_f_cmdcomplete_info,
+    reovim_f_getcompletion, reovim_f_getcompletiontype, reovim_get_breakadd_arg,
+    reovim_get_filetypecmd_arg, reovim_get_healthcheck_names, reovim_get_lsp_arg,
+    reovim_get_scriptnames_arg,
+};
+pub use super::{
+    reovim_ExpandCleanup as ExpandCleanup, reovim_ExpandGeneric as ExpandGeneric,
+    reovim_ExpandOne as ExpandOne, reovim_globpath as globpath,
 };
 use crate::environment::get_env_name;
 use crate::environment::locale::{get_lang_arg, get_locales};
-use crate::garray::GArray;
 use reovim_base::SyncCell;
 unsafe extern "C" fn get_highlight_name(xp: *mut c_void, idx: i32) -> *mut u8 {
     // SAFETY: forwarded to `reovim_display::highlight_group::retired::get_highlight_name`.
@@ -43,7 +39,6 @@ pub(crate) unsafe extern "C" fn get_menu_names(xp: *mut c_void, idx: i32) -> *mu
     unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_menu_get_names(xp, idx) }
 }
 use crate::options::OptionGetter;
-use crate::regex::Match;
 use crate::startup::globals_retired;
 use crate::value::abi_types::EvalFuncData as Data;
 use crate::value::{Value, mbyte::Position};
@@ -156,27 +151,35 @@ static RUNTIME: Runtime = Runtime(CompletionRuntime {
 // `static` getters of the retired file, which forwarded to the Rust ports with the host
 // table of the C wrapper.
 unsafe extern "C" fn get_filetypecmd_arg(xp: *mut c_void, idx: i32) -> *mut u8 {
+    // SAFETY: Caller passes a valid expand context pointer and completion index.
     unsafe { reovim_get_filetypecmd_arg(xp, idx) }
 }
 unsafe extern "C" fn get_breakadd_arg(xp: *mut c_void, idx: i32) -> *mut u8 {
+    // SAFETY: Caller passes a valid expand context pointer and completion index.
     unsafe { reovim_get_breakadd_arg(xp, idx) }
 }
 unsafe extern "C" fn get_scriptnames_arg(xp: *mut c_void, idx: i32) -> *mut u8 {
+    // SAFETY: Caller passes a valid expand context pointer and completion index.
     unsafe { reovim_get_scriptnames_arg(xp, idx) }
 }
 unsafe extern "C" fn get_retab_arg(xp: *mut c_void, idx: i32) -> *mut u8 {
+    // SAFETY: Caller passes a valid expand context pointer and completion index.
     unsafe { reovim_get_retab_arg(xp, idx) }
 }
 unsafe extern "C" fn get_messages_arg(xp: *mut c_void, idx: i32) -> *mut u8 {
+    // SAFETY: Caller passes a valid expand context pointer and completion index.
     unsafe { reovim_get_messages_arg(xp, idx) }
 }
 unsafe extern "C" fn get_mapclear_arg(xp: *mut c_void, idx: i32) -> *mut u8 {
+    // SAFETY: Caller passes a valid expand context pointer and completion index.
     unsafe { reovim_get_mapclear_arg(xp, idx) }
 }
 unsafe extern "C" fn get_healthcheck_names(xp: *mut c_void, idx: i32) -> *mut u8 {
+    // SAFETY: Caller passes a valid expand context pointer and completion index.
     unsafe { reovim_get_healthcheck_names(xp, idx) }
 }
 unsafe extern "C" fn get_lsp_arg(xp: *mut c_void, idx: i32) -> *mut u8 {
+    // SAFETY: Caller passes a valid expand context pointer and completion index.
     unsafe { reovim_get_lsp_arg(xp, idx) }
 }
 
@@ -292,6 +295,7 @@ pub unsafe extern "C" fn reovim_completion_runtime() -> *const CompletionRuntime
 /// # Safety
 /// `count` must be writable.
 pub unsafe extern "C" fn reovim_completion_generics(count: *mut usize) -> *const GenericCompletion {
+    // SAFETY: Caller passes a valid writable `count` pointer.
     unsafe { *count = GENERICS.len() };
     GENERICS.as_ptr()
 }
@@ -299,184 +303,34 @@ pub unsafe extern "C" fn reovim_completion_search_origin() -> *const Position {
     pre_incsearch_pos.get().cast_const()
 }
 pub unsafe extern "C" fn reovim_completion_original_line() -> *mut u8 {
+    // SAFETY: Editor-thread access to the static `cmdline_orig` cell.
     unsafe { *cmdline_orig.get() }
 }
 pub unsafe extern "C" fn reovim_completion_original_slot() -> *mut *mut u8 {
     cmdline_orig.get()
 }
 
-// C entry points of the retired file.
+// Exported C entry points of the retired file.
 
 /// # Safety
-/// The arguments of every entry point below obey the C contract of the function of the
-/// same name in cmdexpand.c.
-pub unsafe extern "C" fn cmdline_fuzzy_complete(fuzzystr: *const u8) -> bool {
-    unsafe { reovim_cmdline_fuzzy_complete(fuzzystr) }
-}
-/// # Safety
-/// See `cmdline_fuzzy_complete`.
-pub unsafe extern "C" fn nextwild(xp: *mut c_void, kind: i32, options: i32, escape: bool) -> i32 {
-    unsafe { reovim_nextwild(xp, kind, options, escape) }
-}
-/// # Safety
-/// See `cmdline_fuzzy_complete`.
-pub unsafe extern "C" fn cmdline_pum_display(changed_array: bool) {
-    unsafe { reovim_cmdline_pum_display(changed_array) }
-}
-/// # Safety
-/// See `cmdline_fuzzy_complete`.
-pub unsafe extern "C" fn cmdline_pum_active() -> bool {
-    unsafe { reovim_cmdline_pum_active() }
-}
-/// # Safety
-/// See `cmdline_fuzzy_complete`.
-pub unsafe extern "C" fn cmdline_pum_remove(defer_redraw: bool) {
-    unsafe { reovim_cmdline_pum_remove(defer_redraw) }
-}
-/// # Safety
-/// See `cmdline_fuzzy_complete`.
-pub unsafe extern "C" fn cmdline_pum_cleanup(cclp: *mut c_void) {
-    unsafe { reovim_cmdline_pum_cleanup(cclp) }
-}
-/// # Safety
-/// See `cmdline_fuzzy_complete`.
-pub unsafe extern "C" fn cmdline_compl_pattern() -> *mut u8 {
-    unsafe { reovim_cmdline_compl_pattern() }
-}
-/// # Safety
-/// See `cmdline_fuzzy_complete`.
-pub unsafe extern "C" fn cmdline_compl_is_fuzzy() -> bool {
-    unsafe { reovim_cmdline_compl_is_fuzzy() }
-}
-/// # Safety
-/// See `cmdline_fuzzy_complete`.
-pub unsafe extern "C" fn ExpandOne(
-    xp: *mut c_void,
-    str: *mut u8,
-    orig: *mut u8,
-    options: i32,
-    mode: i32,
-) -> *mut u8 {
-    unsafe { reovim_ExpandOne(xp, str, orig, options, mode) }
-}
-/// # Safety
-/// See `cmdline_fuzzy_complete`.
-pub unsafe extern "C" fn ExpandInit(xp: *mut c_void) {
-    unsafe { reovim_ExpandInit(xp) }
-}
-/// # Safety
-/// See `cmdline_fuzzy_complete`.
-pub unsafe extern "C" fn ExpandCleanup(xp: *mut c_void) {
-    unsafe { reovim_ExpandCleanup(xp) }
-}
-/// # Safety
-/// See `cmdline_fuzzy_complete`.
-pub unsafe extern "C" fn clear_cmdline_orig() {
-    unsafe { reovim_clear_cmdline_orig() }
-}
-/// # Safety
-/// See `cmdline_fuzzy_complete`.
-pub unsafe extern "C" fn showmatches(
-    xp: *mut c_void,
-    display_wildmenu: bool,
-    display_list: bool,
-    noselect: bool,
-) -> i32 {
-    unsafe { reovim_showmatches(xp, display_wildmenu, display_list, noselect) }
-}
-/// # Safety
-/// See `cmdline_fuzzy_complete`.
-pub unsafe extern "C" fn addstar(fname: *mut u8, len: usize, context: i32) -> *mut u8 {
-    unsafe { reovim_addstar(fname, len, context) }
-}
-/// # Safety
-/// See `cmdline_fuzzy_complete`.
-pub unsafe extern "C" fn set_expand_context(xp: *mut c_void) {
-    unsafe { reovim_set_expand_context(xp) }
-}
-/// # Safety
-/// See `cmdline_fuzzy_complete`.
-pub unsafe extern "C" fn set_cmd_context(
-    xp: *mut c_void,
-    str: *mut u8,
-    len: i32,
-    col: i32,
-    use_ccline: i32,
-) {
-    unsafe { reovim_set_cmd_context(xp, str, len, col, use_ccline) }
-}
-/// # Safety
-/// See `cmdline_fuzzy_complete`.
-pub unsafe extern "C" fn expand_cmdline(
-    xp: *mut c_void,
-    str: *const u8,
-    col: i32,
-    matchcount: *mut i32,
-    matches: *mut *mut *mut u8,
-) -> i32 {
-    unsafe { reovim_expand_cmdline(xp, str, col, matchcount, matches) }
-}
-/// # Safety
-/// See `cmdline_fuzzy_complete`.
-pub unsafe extern "C" fn ExpandGeneric(
-    pat: *const u8,
-    xp: *mut c_void,
-    regmatch: *mut Match,
-    matches: *mut *mut *mut u8,
-    num_matches: *mut i32,
-    func: OptionGetter,
-    escaped: bool,
-) {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { reovim_ExpandGeneric(pat, xp, regmatch, matches, num_matches, func, escaped) }
-}
-/// # Safety
-/// See `cmdline_fuzzy_complete`.
-pub unsafe extern "C" fn globpath(
-    path: *mut u8,
-    file: *mut u8,
-    ga: *mut GArray,
-    expand_options: i32,
-    dirs: bool,
-) {
-    unsafe { reovim_globpath(path, file, ga, expand_options, dirs) }
-}
-/// # Safety
-/// See `cmdline_fuzzy_complete`.
-pub unsafe extern "C" fn wildmenu_translate_key(
-    cclp: *mut c_void,
-    key: i32,
-    xp: *mut c_void,
-    did_wild_list: bool,
-) -> i32 {
-    unsafe { reovim_wildmenu_translate_key(cclp, key, xp, did_wild_list) }
-}
-/// # Safety
-/// See `cmdline_fuzzy_complete`.
-pub unsafe extern "C" fn wildmenu_process_key(cclp: *mut c_void, key: i32, xp: *mut c_void) -> i32 {
-    unsafe { reovim_wildmenu_process_key(cclp, key, xp) }
-}
-/// # Safety
-/// See `cmdline_fuzzy_complete`.
-pub unsafe extern "C" fn wildmenu_cleanup(cclp: *mut c_void) {
-    unsafe { reovim_wildmenu_cleanup(cclp) }
-}
-/// # Safety
-/// See `cmdline_fuzzy_complete`.
+/// The arguments obey the C contract of `f_getcompletion` in `cmdexpand.c`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn f_getcompletion(argvars: *mut Value, rettv: *mut Value, fptr: Data) {
+    // SAFETY: Caller passes valid evaluator argument and return value pointers.
     unsafe { reovim_f_getcompletion(argvars, rettv, fptr.null.cast_mut()) }
 }
 /// # Safety
-/// See `cmdline_fuzzy_complete`.
+/// The arguments obey the C contract of `f_getcompletiontype` in `cmdexpand.c`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn f_getcompletiontype(argvars: *mut Value, rettv: *mut Value, fptr: Data) {
+    // SAFETY: Caller passes valid evaluator argument and return value pointers.
     unsafe { reovim_f_getcompletiontype(argvars, rettv, fptr.null.cast_mut()) }
 }
 /// # Safety
-/// See `cmdline_fuzzy_complete`.
+/// The arguments obey the C contract of `f_cmdcomplete_info` in `cmdexpand.c`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn f_cmdcomplete_info(argvars: *mut Value, rettv: *mut Value, fptr: Data) {
+    // SAFETY: Caller passes valid evaluator argument and return value pointers.
     unsafe { reovim_f_cmdcomplete_info(argvars, rettv, fptr.null.cast_mut()) }
 }
 

@@ -230,7 +230,6 @@ pub(crate) mod host {
         value: *const crate::value::Value,
         number: i32,
     ) -> i32 {
-        // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
         unsafe { crate::value::control::reovim_value_check_optional_dict(value, number) }
     }
     #[inline]
@@ -998,47 +997,84 @@ pub struct RecordingState {
     pub special: u32,
     pub multibyte: u32,
 }
-unsafe fn recording_byte(state: *mut RecordingState, byte: u8) -> bool {
-    unsafe {
-        let mut character = byte as i32;
-        (*state).bytes[(*state).length] = byte;
-        (*state).length += 1;
-        let special = (*state).special > 0;
-        let multibyte = (*state).multibyte > 0;
+/// Feed one input byte into `RecordingState`, returning `true` when a complete key/character
+/// (including `K_SPECIAL` 3-byte sequences, `KS_MODIFIER` prefixes, and multibyte UTF-8) finishes.
+fn recording_byte(state: &mut RecordingState, byte: u8) -> bool {
+    let mut character = i32::from(byte);
+    state.bytes[state.length] = byte;
+    state.length += 1;
+    let special = state.special > 0;
+    let multibyte = state.multibyte > 0;
+    if special {
+        state.special -= 1;
+    } else if character == 128 {
+        state.special = 2;
+    }
+    if state.special > 0 {
+        state.previous = character;
+        return false;
+    }
+    if multibyte {
+        state.multibyte -= 1;
+    } else {
         if special {
-            (*state).special -= 1;
-        } else if character == 128 {
-            (*state).special = 2;
-        }
-        if (*state).special > 0 {
-            (*state).previous = character;
-            return false;
-        }
-        if multibyte {
-            (*state).multibyte -= 1;
-        } else {
-            if special {
-                if (*state).previous == 252 {
-                    (*state).previous = character;
-                    return false;
-                }
-                character = if (*state).previous == 254 {
-                    128
-                } else {
-                    -((*state).previous + (character << 8))
-                };
+            if state.previous == 252 {
+                state.previous = character;
+                return false;
             }
-            (*state).multibyte = if (0..=255).contains(&character) {
-                crate::utf8::lead_length(character as u8) as u32 - 1
+            character = if state.previous == 254 {
+                128
             } else {
-                0
+                -(state.previous + (character << 8))
             };
         }
-        (*state).previous = character;
-        (*state).multibyte == 0
+        state.multibyte = if (0..=255).contains(&character) {
+            crate::utf8::lead_length(character as u8) as u32 - 1
+        } else {
+            0
+        };
+    }
+    state.previous = character;
+    state.multibyte == 0
+}
+
+/// Merge `MOD_MASK_CTRL` (bit `4`) into ASCII `character`, clearing the Ctrl bit when folded.
+fn merge_ctrl_modifiers(character: i32, modifiers: &mut i32) -> i32 {
+    let mut result = character;
+    if *modifiers & 4 != 0 {
+        if (64..=127).contains(&result) {
+            result &= 31;
+            if result == 0 {
+                result = -(255 + (88 << 8));
+            }
+        } else if result == 54 {
+            result = 30;
+        }
+        if result != character {
+            *modifiers &= !4;
+        }
+    }
+    result
+}
+
+/// Decode the 2nd and 3rd bytes following `K_SPECIAL` (`128`) into a Neovim key code.
+fn decode_special_key_pair(second: i32, third: i32, zero_key: i32) -> i32 {
+    match second {
+        254 => 128,
+        255 => zero_key,
+        _ => -(second | (third << 8)),
     }
 }
-export!(reovim_gotchars_add_byte,(state:*mut RecordingState,byte:u8)->bool,_h,{recording_byte(state,byte)});
+
+/// Validate `getchar()`/`getcharstr()` `"cursor"` option values (`"hide"`, `"keep"`, `"msg"`).
+fn parse_getchar_cursor_option(text: &[u8]) -> Option<u8> {
+    match text {
+        b"hide" | b"keep" | b"msg" => Some(text[0]),
+        _ => None,
+    }
+}
+
+export!(reovim_gotchars_add_byte,(state:*mut RecordingState,byte:u8)->bool,_h,{recording_byte(&mut *state,byte)});
 unsafe fn update_script(character: i32) {
     unsafe {
         if character != 0 && !(*buffer_hf::script_output()).is_null() {
@@ -1074,7 +1110,7 @@ unsafe fn record(characters: *const u8, length: usize) {
     unsafe {
         let state = buffer_hf::recording_state();
         for index in 0..length {
-            if !recording_byte(state, *characters.add(index)) {
+            if !recording_byte(&mut *state, *characters.add(index)) {
                 continue;
             }
             for byte in 0..(*state).length {
@@ -1116,15 +1152,7 @@ export!(reovim_ungetchars,(length:i32)->(),h,{
     reovim_delete_buff_tail(buffer_hf::recorded(),length);*buffer_hf::last_recorded()-=length as usize;
 });
 export!(reovim_merge_modifiers,(character:i32,modifiers:*mut i32)->i32,_h,{
-    let mut result=character;
-    if *modifiers & 4 !=0 {
-        if (64..=127).contains(&result) {
-            result &=31;
-            if result==0 { result= -(255+(88<<8)); }
-        } else if result==54 { result=30; }
-        if result!=character { *modifiers &= !4; }
-    }
-    result
+    merge_ctrl_modifiers(character,&mut *modifiers)
 });
 unsafe fn safe_get() -> i32 {
     unsafe {
@@ -1141,9 +1169,7 @@ export!(reovim_plain_vgetc,()->i32,h,{
     loop { let character=safe_get();if !buffer_hf::ignored_keys().contains(&character) { return character; } }
 });
 
-pub(crate) unsafe fn plain_vgetc() -> i32 {
-    unsafe { reovim_plain_vgetc() }
-}
+pub(crate) use reovim_plain_vgetc as plain_vgetc;
 unsafe fn peek() -> i32 {
     unsafe {
         if *buffer_hf::old_character() != -1
@@ -1358,7 +1384,7 @@ export!(reovim_paste_repeat,(count:i32)->(),h,{
         crate::garray::reovim_ga_grow(&mut line,32);let mut byte=super::reader::reovim_vgetorpeek(true) as u8;
         if byte==128 {
             byte=super::reader::reovim_vgetorpeek(true) as u8;let third=super::reader::reovim_vgetorpeek(true) as u8;
-            let character=match byte {254=>128,255=>buffer_hf::paste_keys()[2],_=>-(byte as i32 | ((third as i32)<<8))};
+            let character=decode_special_key_pair(i32::from(byte),i32::from(third),buffer_hf::paste_keys()[2]);
             if character==buffer_hf::paste_keys()[1] {break;}
             else if character==buffer_hf::paste_keys()[2] {crate::garray::reovim_ga_append(&mut line,0);}
             else if character==128 {crate::garray::reovim_ga_append(&mut line,128);}
@@ -1415,7 +1441,7 @@ export!(reovim_vgetc,()->i32,h,{
                 let allow= *buffer_hf::allow_keys();*buffer_hf::no_mapping()+=1;*buffer_hf::allow_keys()=0;
                 let second=super::reader::reovim_vgetorpeek(true);character=super::reader::reovim_vgetorpeek(true);*buffer_hf::no_mapping()-=1;*buffer_hf::allow_keys()=allow;
                 if second==252 {*buffer_hf::modifiers().cast_mut()=character;continue;}
-                character=match second {254=>128,255=>buffer_hf::paste_keys()[2],_=>-(second | (character<<8))};
+                character=decode_special_key_pair(second,character,buffer_hf::paste_keys()[2]);
             }
             let length=if (0..=255).contains(&character) {crate::utf8::lead_length(character as u8)} else {1};
             if length>1 {
@@ -1467,7 +1493,7 @@ export!(reovim_getchar_common,(arguments:*mut crate::value::Value,result:*mut cr
         let setting=crate::input::complete::host::dictionary_string(dictionary,c"cursor".as_ptr().cast(),false);
         if !setting.is_null() {
             let text=CStr::from_ptr(setting.cast()).to_bytes();
-            if matches!(text,b"hide"|b"keep"|b"msg") {cursor= *setting;} else {host::invalid_cursor_option(setting);}
+            if let Some(mode)=parse_getchar_cursor_option(text) {cursor=mode;} else {host::invalid_cursor_option(setting);}
         }
     }
     if *buffer_hf::called_error()!=previous_error {return;}
@@ -1512,34 +1538,105 @@ export!(reovim_f_getchar,(arguments:*mut crate::value::Value,result:*mut crate::
 export!(reovim_f_getcharstr,(arguments:*mut crate::value::Value,result:*mut crate::value::Value,_function:super::HistoryFunctionData)->(),h,{reovim_getchar_common(arguments,result,false);});
 export!(reovim_f_getcharmod,(_arguments:*mut crate::value::Value,result:*mut crate::value::Value,_function:super::HistoryFunctionData)->(),h,{(*result).data.number= *buffer_hf::modifiers() as i64;});
 
-pub unsafe fn ins_char_typebuf(character: i32, modifiers: i32, ignore: bool) -> i32 {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { reovim_ins_char_typebuf(character, modifiers, ignore) }
-}
-
-pub unsafe fn map_execute_lua(may_repeat: bool, discard: bool) -> bool {
-    unsafe { reovim_map_execute_lua(may_repeat, discard) }
-}
-
-pub unsafe fn merge_modifiers(character: i32, modifiers: *mut i32) -> i32 {
-    unsafe { reovim_merge_modifiers(character, modifiers) }
-}
-
-pub(crate) unsafe fn open_scriptin(name: *mut u8) -> bool {
-    unsafe { reovim_open_scriptin(name) }
-}
-
-pub unsafe fn paste_repeat(count: i32) {
-    unsafe { reovim_paste_repeat(count) }
-}
-
-pub unsafe fn ungetchars(length: i32) {
-    unsafe { reovim_ungetchars(length) }
-}
-
-pub(crate) unsafe fn vgetc() -> i32 {
-    unsafe { reovim_vgetc() }
-}
+pub use reovim_ins_char_typebuf as ins_char_typebuf;
+pub use reovim_map_execute_lua as map_execute_lua;
+pub use reovim_merge_modifiers as merge_modifiers;
+pub(crate) use reovim_open_scriptin as open_scriptin;
+pub use reovim_paste_repeat as paste_repeat;
+pub use reovim_ungetchars as ungetchars;
+pub(crate) use reovim_vgetc as vgetc;
 
 #[path = "getchar_retired.rs"]
 pub mod retired;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn empty_recording_state() -> RecordingState {
+        RecordingState {
+            bytes: [0; 22],
+            previous: 0,
+            length: 0,
+            special: 0,
+            multibyte: 0,
+        }
+    }
+
+    #[test]
+    fn recording_byte_ascii_and_utf8_sequences() {
+        let mut st = empty_recording_state();
+        assert!(recording_byte(&mut st, b'a'));
+        assert_eq!(&st.bytes[..st.length], b"a");
+
+        st.length = 0;
+        // 3-byte UTF-8 '한' = [0xED, 0x95, 0x9C]
+        assert!(!recording_byte(&mut st, 0xED));
+        assert!(!recording_byte(&mut st, 0x95));
+        assert!(recording_byte(&mut st, 0x9C));
+        assert_eq!(&st.bytes[..st.length], &[0xED, 0x95, 0x9C]);
+    }
+
+    #[test]
+    fn recording_byte_special_and_modifier_sequences() {
+        let mut st = empty_recording_state();
+        // K_SPECIAL (128), KS_MODIFIER (252), modmask (4), then 'a'
+        assert!(!recording_byte(&mut st, 128));
+        assert!(!recording_byte(&mut st, 252));
+        assert!(!recording_byte(&mut st, 4));
+        assert!(recording_byte(&mut st, b'a'));
+        assert_eq!(&st.bytes[..st.length], &[128, 252, 4, b'a']);
+
+        // K_SPECIAL (128), KS_SPECIAL (254), KE_FILLER (88) -> literal 0x80 (1-byte lead)
+        st.length = 0;
+        assert!(!recording_byte(&mut st, 128));
+        assert!(!recording_byte(&mut st, 254));
+        assert!(recording_byte(&mut st, 88));
+        assert_eq!(st.previous, 128);
+    }
+
+    #[test]
+    fn merge_ctrl_modifiers_folds_and_clears_ctrl_bit() {
+        let mut mods = 4;
+        assert_eq!(merge_ctrl_modifiers(i32::from(b'a'), &mut mods), 1);
+        assert_eq!(mods, 0);
+
+        let mut mods = 4 | 8;
+        assert_eq!(
+            merge_ctrl_modifiers(i32::from(b'@'), &mut mods),
+            -(255 + (88 << 8))
+        );
+        assert_eq!(mods, 8);
+
+        let mut mods = 4;
+        assert_eq!(merge_ctrl_modifiers(i32::from(b'6'), &mut mods), 30);
+        assert_eq!(mods, 0);
+
+        // Non-foldable character leaves Ctrl bit intact
+        let mut mods = 4;
+        assert_eq!(
+            merge_ctrl_modifiers(i32::from(b'1'), &mut mods),
+            i32::from(b'1')
+        );
+        assert_eq!(mods, 4);
+    }
+
+    #[test]
+    fn decode_special_key_pair_cases() {
+        assert_eq!(decode_special_key_pair(254, 88, -999), 128);
+        assert_eq!(decode_special_key_pair(255, 88, -999), -999);
+        assert_eq!(
+            decode_special_key_pair(b'k' as i32, b'u' as i32, -999),
+            -((b'k' as i32) | ((b'u' as i32) << 8))
+        );
+    }
+
+    #[test]
+    fn parse_getchar_cursor_option_cases() {
+        assert_eq!(parse_getchar_cursor_option(b"hide"), Some(b'h'));
+        assert_eq!(parse_getchar_cursor_option(b"keep"), Some(b'k'));
+        assert_eq!(parse_getchar_cursor_option(b"msg"), Some(b'm'));
+        assert_eq!(parse_getchar_cursor_option(b""), None);
+        assert_eq!(parse_getchar_cursor_option(b"show"), None);
+    }
+}

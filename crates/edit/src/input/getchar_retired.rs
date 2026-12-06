@@ -4,33 +4,13 @@
 #![allow(non_upper_case_globals, non_snake_case, clippy::missing_safety_doc)]
 
 use super::{
-    Block, Buffer, RecordingState, SavedRedo, SavedTypeahead, TypeBuffer,
-    reovim_AppendCharToRedobuff, reovim_AppendNumberToRedobuff, reovim_AppendToRedobuff,
-    reovim_AppendToRedobuffLit, reovim_AppendToRedobuffSpec, reovim_CancelRedo,
-    reovim_ResetRedobuff, reovim_before_blocking, reovim_char_avail,
-    reovim_check_end_reg_executing, reovim_del_typebuf, reovim_f_getchar, reovim_f_getcharmod,
-    reovim_f_getcharstr, reovim_fix_input_buffer, reovim_flush_buffers, reovim_get_inserted,
-    reovim_get_recorded, reovim_getcmdkeycmd, reovim_gotchars_ignore, reovim_ins_char_typebuf,
-    reovim_ins_typebuf, reovim_map_execute_lua, reovim_may_sync_undo, reovim_merge_modifiers,
-    reovim_noremap_keys, reovim_open_scriptin, reovim_openscript, reovim_paste_repeat,
-    reovim_paste_store, reovim_plain_vgetc, reovim_readbuf1_empty, reovim_restore_typeahead,
-    reovim_restoreRedobuff, reovim_safe_vgetc, reovim_save_typeahead, reovim_saveRedobuff,
-    reovim_start_redo, reovim_start_redo_ins, reovim_stop_redo_ins, reovim_stuff_empty,
-    reovim_stuffReadbuff, reovim_stuffReadbuffLen, reovim_stuffReadbuffSpec,
-    reovim_stuffRedoReadbuff, reovim_stuffcharReadbuff, reovim_stuffescaped,
-    reovim_stuffnumReadbuff, reovim_typeahead_noflush, reovim_typebuf_changed,
-    reovim_typebuf_maplen, reovim_typebuf_typed, reovim_ungetchars, reovim_vgetc, reovim_vpeekc,
-    reovim_vpeekc_any, reovim_vungetc,
+    Block, Buffer, RecordingState, TypeBuffer, reovim_CancelRedo, reovim_f_getchar,
+    reovim_f_getcharmod, reovim_f_getcharstr, reovim_getcmdkeycmd,
 };
 use crate::runtime_rs::uv::error::UvError;
 use crate::{
     allocation::{xfree, xmalloc, xrealloc},
-    decoration::ApiString,
-    input::{
-        HistoryFunctionData,
-        reader::{reovim_beep_flush, reovim_using_script},
-    },
-    options::OptionString,
+    input::HistoryFunctionData,
     value::{Value, mbyte::Position},
 };
 use core::{
@@ -599,210 +579,33 @@ pub mod buffer_hf {
     }
 }
 
-// All 59 non-static C entry points of `getchar.c`.
-
-pub unsafe extern "C" fn get_recorded() -> *mut u8 {
-    unsafe { reovim_get_recorded() }
-}
-
-pub unsafe extern "C" fn get_inserted() -> OptionString {
-    unsafe { reovim_get_inserted() }
-}
-
-pub unsafe extern "C" fn stuff_empty() -> bool {
-    unsafe { reovim_stuff_empty() }
-}
-
-pub unsafe extern "C" fn readbuf1_empty() -> bool {
-    unsafe { reovim_readbuf1_empty() }
-}
-
-pub unsafe extern "C" fn typeahead_noflush(c: i32) {
-    unsafe { reovim_typeahead_noflush(c) }
-}
-
-pub unsafe extern "C" fn flush_buffers(flush_typeahead: i32) {
-    unsafe { reovim_flush_buffers(flush_typeahead) }
-}
-
-pub unsafe extern "C" fn beep_flush() {
-    unsafe { reovim_beep_flush() }
-}
-
-pub unsafe extern "C" fn ResetRedobuff() {
-    unsafe { reovim_ResetRedobuff() }
-}
+// Live `getchar.c` entry points re-exported directly without redundant wrappers.
+pub use super::{
+    reovim_AppendCharToRedobuff as AppendCharToRedobuff,
+    reovim_AppendNumberToRedobuff as AppendNumberToRedobuff,
+    reovim_AppendToRedobuff as AppendToRedobuff, reovim_AppendToRedobuffLit as AppendToRedobuffLit,
+    reovim_AppendToRedobuffSpec as AppendToRedobuffSpec, reovim_ResetRedobuff as ResetRedobuff,
+    reovim_before_blocking as before_blocking, reovim_flush_buffers as flush_buffers,
+    reovim_ins_char_typebuf as ins_char_typebuf, reovim_ins_typebuf as ins_typebuf,
+    reovim_map_execute_lua as map_execute_lua, reovim_merge_modifiers as merge_modifiers,
+    reovim_open_scriptin as open_scriptin, reovim_paste_repeat as paste_repeat,
+    reovim_plain_vgetc as plain_vgetc, reovim_restore_typeahead as restore_typeahead,
+    reovim_restoreRedobuff as restoreRedobuff, reovim_save_typeahead as save_typeahead,
+    reovim_saveRedobuff as saveRedobuff, reovim_start_redo as start_redo,
+    reovim_stuff_empty as stuff_empty, reovim_stuffReadbuff as stuffReadbuff,
+    reovim_stuffcharReadbuff as stuffcharReadbuff, reovim_stuffnumReadbuff as stuffnumReadbuff,
+    reovim_typebuf_maplen as typebuf_maplen, reovim_typebuf_typed as typebuf_typed,
+    reovim_ungetchars as ungetchars, reovim_vgetc as vgetc, reovim_vpeekc as vpeekc,
+};
+pub use crate::input::reader::{
+    reovim_beep_flush as beep_flush, reovim_using_script as using_script,
+};
 
 // Exported for plugin `ffi.cdef` callers (mini.nvim).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn CancelRedo() {
+    // SAFETY: Caller obeys the `CancelRedo` C-ABI contract.
     unsafe { reovim_CancelRedo() }
-}
-
-pub unsafe extern "C" fn saveRedobuff(save_redo: *mut SavedRedo) {
-    unsafe { reovim_saveRedobuff(save_redo) }
-}
-
-pub unsafe extern "C" fn restoreRedobuff(save_redo: *mut SavedRedo) {
-    unsafe { reovim_restoreRedobuff(save_redo) }
-}
-
-pub unsafe extern "C" fn AppendToRedobuff(text: *const u8) {
-    unsafe { reovim_AppendToRedobuff(text) }
-}
-
-pub unsafe extern "C" fn AppendToRedobuffLit(text: *const u8, len: i32) {
-    unsafe { reovim_AppendToRedobuffLit(text, len) }
-}
-
-pub unsafe extern "C" fn AppendToRedobuffSpec(text: *const u8) {
-    unsafe { reovim_AppendToRedobuffSpec(text) }
-}
-
-pub unsafe extern "C" fn AppendCharToRedobuff(c: i32) {
-    unsafe { reovim_AppendCharToRedobuff(c) }
-}
-
-pub unsafe extern "C" fn AppendNumberToRedobuff(n: i32) {
-    unsafe { reovim_AppendNumberToRedobuff(n) }
-}
-
-pub unsafe extern "C" fn stuffReadbuff(text: *const u8) {
-    unsafe { reovim_stuffReadbuff(text) }
-}
-
-pub unsafe extern "C" fn stuffRedoReadbuff(text: *const u8) {
-    unsafe { reovim_stuffRedoReadbuff(text) }
-}
-
-pub unsafe extern "C" fn stuffReadbuffLen(text: *const u8, len: isize) {
-    unsafe { reovim_stuffReadbuffLen(text, len) }
-}
-
-pub unsafe extern "C" fn stuffReadbuffSpec(text: *const u8) {
-    unsafe { reovim_stuffReadbuffSpec(text) }
-}
-
-pub unsafe extern "C" fn stuffcharReadbuff(c: i32) {
-    unsafe { reovim_stuffcharReadbuff(c) }
-}
-
-pub unsafe extern "C" fn stuffnumReadbuff(n: i32) {
-    unsafe { reovim_stuffnumReadbuff(n) }
-}
-
-pub unsafe extern "C" fn stuffescaped(arg: *const u8, literally: bool) {
-    unsafe { reovim_stuffescaped(arg, literally) }
-}
-
-pub unsafe extern "C" fn start_redo(count: i32, old_redo: bool) -> i32 {
-    unsafe { reovim_start_redo(count, old_redo) }
-}
-
-pub unsafe extern "C" fn start_redo_ins() -> i32 {
-    unsafe { reovim_start_redo_ins() }
-}
-
-pub unsafe extern "C" fn stop_redo_ins() {
-    unsafe { reovim_stop_redo_ins() }
-}
-
-pub unsafe extern "C" fn noremap_keys() -> bool {
-    unsafe { reovim_noremap_keys() }
-}
-
-pub unsafe extern "C" fn ins_typebuf(
-    str_ptr: *mut u8,
-    noremap: i32,
-    offset: i32,
-    nottyped: bool,
-    silent: bool,
-) -> i32 {
-    unsafe { reovim_ins_typebuf(str_ptr, noremap, offset, nottyped, silent) }
-}
-
-pub unsafe extern "C" fn ins_char_typebuf(c: i32, modifiers: i32, on_key_ignore: bool) -> i32 {
-    unsafe { reovim_ins_char_typebuf(c, modifiers, on_key_ignore) }
-}
-
-pub unsafe extern "C" fn typebuf_changed(tb_change_cnt: i32) -> bool {
-    unsafe { reovim_typebuf_changed(tb_change_cnt) }
-}
-
-pub unsafe extern "C" fn typebuf_typed() -> i32 {
-    unsafe { reovim_typebuf_typed() }
-}
-
-pub unsafe extern "C" fn typebuf_maplen() -> i32 {
-    unsafe { reovim_typebuf_maplen() }
-}
-
-pub unsafe extern "C" fn del_typebuf(len: i32, offset: i32) {
-    unsafe { reovim_del_typebuf(len, offset) }
-}
-
-pub unsafe extern "C" fn gotchars_ignore() {
-    unsafe { reovim_gotchars_ignore() }
-}
-
-pub unsafe extern "C" fn ungetchars(len: i32) {
-    unsafe { reovim_ungetchars(len) }
-}
-
-pub unsafe extern "C" fn may_sync_undo() {
-    unsafe { reovim_may_sync_undo() }
-}
-
-pub unsafe extern "C" fn save_typeahead(tp: *mut SavedTypeahead) {
-    unsafe { reovim_save_typeahead(tp) }
-}
-
-pub unsafe extern "C" fn restore_typeahead(tp: *mut SavedTypeahead) {
-    unsafe { reovim_restore_typeahead(tp) }
-}
-
-pub unsafe extern "C" fn openscript(name: *mut u8, directly: bool) {
-    unsafe { reovim_openscript(name, directly) }
-}
-
-pub unsafe extern "C" fn open_scriptin(scriptin_name: *mut u8) -> bool {
-    unsafe { reovim_open_scriptin(scriptin_name) }
-}
-
-pub unsafe extern "C" fn using_script() -> i32 {
-    unsafe { reovim_using_script() }
-}
-
-pub unsafe extern "C" fn before_blocking() {
-    unsafe { reovim_before_blocking() }
-}
-
-pub unsafe extern "C" fn merge_modifiers(c_arg: i32, modifiers: *mut i32) -> i32 {
-    unsafe { reovim_merge_modifiers(c_arg, modifiers) }
-}
-
-pub unsafe extern "C" fn vgetc() -> i32 {
-    unsafe { reovim_vgetc() }
-}
-
-pub unsafe extern "C" fn safe_vgetc() -> i32 {
-    unsafe { reovim_safe_vgetc() }
-}
-
-pub unsafe extern "C" fn plain_vgetc() -> i32 {
-    unsafe { reovim_plain_vgetc() }
-}
-
-pub unsafe extern "C" fn vpeekc() -> i32 {
-    unsafe { reovim_vpeekc() }
-}
-
-pub unsafe extern "C" fn vpeekc_any() -> i32 {
-    unsafe { reovim_vpeekc_any() }
-}
-
-pub unsafe extern "C" fn char_avail() -> bool {
-    unsafe { reovim_char_avail() }
 }
 
 #[unsafe(no_mangle)]
@@ -811,6 +614,7 @@ pub unsafe extern "C" fn f_getchar(
     rettv: *mut Value,
     fptr: HistoryFunctionData,
 ) {
+    // SAFETY: Caller obeys the VimL builtin C-ABI contract for `f_getchar`.
     unsafe { reovim_f_getchar(argvars, rettv, fptr) }
 }
 
@@ -820,6 +624,7 @@ pub unsafe extern "C" fn f_getcharstr(
     rettv: *mut Value,
     fptr: HistoryFunctionData,
 ) {
+    // SAFETY: Caller obeys the VimL builtin C-ABI contract for `f_getcharstr`.
     unsafe { reovim_f_getcharstr(argvars, rettv, fptr) }
 }
 
@@ -829,19 +634,8 @@ pub unsafe extern "C" fn f_getcharmod(
     rettv: *mut Value,
     fptr: HistoryFunctionData,
 ) {
+    // SAFETY: Caller obeys the VimL builtin C-ABI contract for `f_getcharmod`.
     unsafe { reovim_f_getcharmod(argvars, rettv, fptr) }
-}
-
-pub unsafe extern "C" fn vungetc(c: i32) {
-    unsafe { reovim_vungetc(c) }
-}
-
-pub unsafe extern "C" fn check_end_reg_executing(advance: bool) {
-    unsafe { reovim_check_end_reg_executing(advance) }
-}
-
-pub unsafe extern "C" fn fix_input_buffer(buf: *mut u8, len: i32) -> i32 {
-    unsafe { reovim_fix_input_buffer(buf, len) }
 }
 
 pub unsafe extern "C" fn getcmdkeycmd(
@@ -850,17 +644,6 @@ pub unsafe extern "C" fn getcmdkeycmd(
     indent: i32,
     do_concat: bool,
 ) -> *mut u8 {
+    // SAFETY: Passed as `extern "C"` getline callback to `do_cmdline`; caller obeys contract.
     unsafe { reovim_getcmdkeycmd(promptc, cookie, indent, do_concat) }
-}
-
-pub unsafe extern "C" fn map_execute_lua(may_repeat: bool, discard: bool) -> bool {
-    unsafe { reovim_map_execute_lua(may_repeat, discard) }
-}
-
-pub unsafe extern "C" fn paste_store(channel_id: u64, state: i32, str_val: ApiString, crlf: bool) {
-    unsafe { reovim_paste_store(channel_id, state, str_val, crlf) }
-}
-
-pub unsafe extern "C" fn paste_repeat(count: i32) {
-    unsafe { reovim_paste_repeat(count) }
 }

@@ -3,42 +3,41 @@
 //! now live here.
 #![allow(non_upper_case_globals, non_snake_case)]
 
+pub use super::boundary::{
+    reovim_cmdpreview_get_bufnr as c_cmdpreview_get_bufnr,
+    reovim_cmdpreview_get_ns as c_cmdpreview_get_ns,
+    reovim_get_text_locked_msg as c_get_text_locked_msg,
+    reovim_text_locked_msg as c_text_locked_msg,
+    reovim_ui_ext_cmdline_block_leave as c_ui_ext_cmdline_block_leave,
+};
 use super::{
     boundary::{
-        reovim_cmdline_at_end, reovim_cmdline_init, reovim_cmdline_overstrike,
-        reovim_cmdpreview_get_bufnr, reovim_cmdpreview_get_ns, reovim_f_getcmdcomplpat,
-        reovim_f_getcmdcompltype, reovim_f_getcmdline, reovim_f_getcmdpos,
-        reovim_f_getcmdscreenpos, reovim_f_getcmdtype, reovim_get_cmdline_firstc,
-        reovim_get_cmdline_info, reovim_get_cmdline_last_prompt_id, reovim_get_text_locked_msg,
-        reovim_getcmdline, reovim_init_incsearch_state, reovim_is_in_cmdwin,
-        reovim_text_locked_msg, reovim_trigger_cmd_autocmd, reovim_ui_ext_cmdline_block_leave,
-        reovim_ui_ext_cmdline_hide,
+        reovim_f_getcmdcomplpat, reovim_f_getcmdcompltype, reovim_f_getcmdline, reovim_f_getcmdpos,
+        reovim_f_getcmdscreenpos, reovim_f_getcmdtype, reovim_getcmdline,
+        reovim_trigger_cmd_autocmd,
     },
-    reovim_allbuf_locked, reovim_check_opt_wim, reovim_cmd_screencol, reovim_cmdline_paste_str,
-    reovim_cmdline_screen_cleared, reovim_cmdline_ui_flush, reovim_command_line_check,
-    reovim_command_line_execute, reovim_compute_cmdrow, reovim_curbuf_locked, reovim_cursorcmd,
-    reovim_escape_fname, reovim_f_getcmdprompt, reovim_f_setcmdline, reovim_f_setcmdpos,
-    reovim_f_wildtrigger, reovim_get_list_range, reovim_get_user_input, reovim_getcmdline_prompt,
-    reovim_getexline, reovim_gotocmdline, reovim_parse_pattern_and_range, reovim_put_on_cmdline,
-    reovim_putcmdline, reovim_realloc_cmdbuff, reovim_redrawcmd, reovim_redrawcmdline,
-    reovim_script_get, reovim_text_locked, reovim_text_or_buf_locked, reovim_tilde_replace,
-    reovim_ui_ext_cmdline_block_append, reovim_unputcmdline, reovim_vim_strsave_fnameescape,
+    reovim_command_line_check, reovim_command_line_execute, reovim_f_getcmdprompt,
+    reovim_f_setcmdline, reovim_f_setcmdpos, reovim_f_wildtrigger,
 };
+pub use super::{
+    reovim_allbuf_locked as c_allbuf_locked, reovim_curbuf_locked as c_curbuf_locked,
+    reovim_get_user_input as c_get_user_input, reovim_getcmdline_prompt as c_getcmdline_prompt,
+    reovim_getexline as c_getexline, reovim_gotocmdline as c_gotocmdline,
+    reovim_script_get as c_script_get, reovim_text_locked as c_text_locked,
+    reovim_text_or_buf_locked as c_text_or_buf_locked,
+    reovim_ui_ext_cmdline_block_append as c_ui_ext_cmdline_block_append,
+};
+pub use crate::options::reovim_did_set_cedit as did_set_cedit;
 use crate::value::abi_types::EvalFuncData as Data;
 use crate::{
     decoration::{ApiArray, ApiString},
-    options::OptionSet,
-    value::{Callback, Value, mbyte::Position},
+    value::Value,
 };
 use core::{ffi::c_void, ptr};
 use reovim_base::SyncCell;
 
 use crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline as do_cmdline;
 use crate::upcalls_l4_eval::reovim_upcall_l4e_x_set_vim_var_char as set_vim_var_char;
-use crate::upcalls_l4_eval::{
-    reovim_upcall_l4e_parse_address as parse_cmd_address,
-    reovim_upcall_l4e_parse_modifiers as parse_command_modifiers,
-};
 use crate::upcalls_l5_input::reovim_upcall_l5i_buf_getcmdkeycmd as getcmdkeycmd;
 use crate::upcalls_l5_input::reovim_upcall_l5i_st_enter as state_enter;
 use crate::upcalls_l6_ui::{
@@ -61,7 +60,6 @@ const EVENT_CMDWINENTER: i32 = 30;
 const EVENT_CMDWINLEAVE: i32 = 31;
 const K_UI_POPUPMENU: i32 = 1;
 pub(super) const K_OPT_WOP_FLAG_PUM: u32 = 4;
-const MAX_CB_ERRORS: i32 = 1;
 
 #[repr(C, align(8))]
 pub(super) struct CmdlineStorage([u8; CMDLINE_INFO_SIZE]);
@@ -86,9 +84,6 @@ static GETLN_INTERRUPTED_HIGHLIGHT: SyncCell<bool> = SyncCell::new(false);
 static CEDIT_KEY: SyncCell<i32> = SyncCell::new(-1);
 pub(super) static CMDPREVIEW_BUFNR: SyncCell<i32> = SyncCell::new(0);
 pub(super) static CMDPREVIEW_NS: SyncCell<i32> = SyncCell::new(0);
-static COLOR_PREVIOUS_PROMPT: SyncCell<u32> = SyncCell::new(u32::MAX);
-static COLOR_PREVIOUS_ERRORS: SyncCell<i32> = SyncCell::new(0);
-static CMDLINE_LEVEL: SyncCell<i32> = SyncCell::new(0);
 
 // Layout tables verified against Neovim C structs.
 static SEARCH_INCSTATE_FIELDS: [usize; 10] = [0, 12, 108, 56, 112, 109, 84, 96, 28, 24];
@@ -112,42 +107,21 @@ static CMDLINE_ENTER_LAYOUT: [usize; 3] = [640, 1016, 40];
 
 // Static callbacks of retired `ex_getln.c`.
 pub(super) unsafe extern "C" fn reovim_command_popup_ui() -> bool {
+    // SAFETY: Caller runs on the editor thread where UI capabilities are initialized.
     unsafe { ui_has(K_UI_POPUPMENU) }
 }
 
 unsafe extern "C" fn command_line_check(state: *mut c_void) -> i32 {
+    // SAFETY: Caller passes a valid `CommandLineState` pointer from the state loop.
     unsafe { reovim_command_line_check(state) }
 }
 
 unsafe extern "C" fn command_line_execute(state: *mut c_void, key: i32) -> i32 {
+    // SAFETY: Caller passes a valid `CommandLineState` pointer from the state loop.
     unsafe { reovim_command_line_execute(state, key) }
 }
 
 // Public C entry points of retired `ex_getln.c`.
-
-/// # Safety
-/// Arguments follow the C contract of `parse_pattern_and_range`.
-pub unsafe extern "C" fn c_parse_pattern_and_range(
-    incsearch_start: *mut Position,
-    search_delim: *mut i32,
-    skiplen: *mut i32,
-    patlen: *mut i32,
-) -> bool {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { reovim_parse_pattern_and_range(incsearch_start, search_delim, skiplen, patlen) }
-}
-
-/// # Safety
-/// Runs on the editor thread.
-pub unsafe extern "C" fn c_cmdpreview_get_bufnr() -> i32 {
-    unsafe { reovim_cmdpreview_get_bufnr() }
-}
-
-/// # Safety
-/// Runs on the editor thread.
-pub unsafe extern "C" fn c_cmdpreview_get_ns() -> i32 {
-    unsafe { reovim_cmdpreview_get_ns() }
-}
 
 /// # Safety
 /// Arguments follow the C contract of `getcmdline`.
@@ -157,225 +131,15 @@ pub unsafe extern "C" fn c_getcmdline(
     indent: i32,
     _do_concat: bool,
 ) -> *mut u8 {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
+    // SAFETY: Caller upholds the `getcmdline` editor-thread preconditions.
     unsafe { reovim_getcmdline(firstc, count, indent) }
-}
-
-/// # Safety
-/// Arguments follow the C contract of `getcmdline_prompt`.
-pub unsafe extern "C" fn c_getcmdline_prompt(
-    firstc: i32,
-    prompt: *const u8,
-    hl_id: i32,
-    xp_context: i32,
-    xp_arg: *const u8,
-    highlight_callback: Callback,
-    one_key: bool,
-    mouse_used: *mut bool,
-) -> *mut u8 {
-    unsafe {
-        reovim_getcmdline_prompt(
-            firstc,
-            prompt,
-            hl_id,
-            xp_context,
-            xp_arg,
-            highlight_callback,
-            one_key,
-            mouse_used,
-        )
-    }
-}
-
-/// # Safety
-/// Runs on the editor thread.
-pub unsafe extern "C" fn c_check_opt_wim() -> i32 {
-    unsafe { reovim_check_opt_wim() }
-}
-
-/// # Safety
-/// Runs on the editor thread.
-pub unsafe extern "C" fn c_text_locked() -> bool {
-    unsafe { reovim_text_locked() }
-}
-
-/// # Safety
-/// Runs on the editor thread.
-pub unsafe extern "C" fn c_text_locked_msg() {
-    unsafe { reovim_text_locked_msg() }
-}
-
-/// # Safety
-/// Runs on the editor thread.
-pub unsafe extern "C" fn c_get_text_locked_msg() -> *const u8 {
-    unsafe { reovim_get_text_locked_msg() }
-}
-
-/// # Safety
-/// Runs on the editor thread.
-pub unsafe extern "C" fn c_text_or_buf_locked() -> bool {
-    unsafe { reovim_text_or_buf_locked() }
-}
-
-/// # Safety
-/// Runs on the editor thread.
-pub unsafe extern "C" fn c_curbuf_locked() -> bool {
-    unsafe { reovim_curbuf_locked() }
-}
-
-/// # Safety
-/// Runs on the editor thread.
-pub unsafe extern "C" fn c_allbuf_locked() -> bool {
-    unsafe { reovim_allbuf_locked() }
-}
-
-/// # Safety
-/// Runs on the editor thread.
-pub unsafe extern "C" fn c_cmd_screencol(bytepos: i32) -> i32 {
-    unsafe { reovim_cmd_screencol(bytepos) }
-}
-
-/// # Safety
-/// Arguments follow the C contract of `getexline`.
-pub unsafe extern "C" fn c_getexline(
-    c: i32,
-    cookie: *mut c_void,
-    indent: i32,
-    do_concat: bool,
-) -> *mut u8 {
-    unsafe { reovim_getexline(c, cookie, indent, do_concat) }
-}
-
-/// # Safety
-/// Runs on the editor thread.
-pub unsafe extern "C" fn c_cmdline_overstrike() -> bool {
-    unsafe { reovim_cmdline_overstrike() }
-}
-
-/// # Safety
-/// Runs on the editor thread.
-pub unsafe extern "C" fn c_cmdline_at_end() -> bool {
-    unsafe { reovim_cmdline_at_end() }
-}
-
-/// # Safety
-/// Runs on the editor thread.
-pub unsafe extern "C" fn c_realloc_cmdbuff(len: i32) {
-    unsafe { reovim_realloc_cmdbuff(len) }
-}
-
-/// # Safety
-/// Arguments follow the C contract of `ui_ext_cmdline_block_append`.
-pub unsafe extern "C" fn c_ui_ext_cmdline_block_append(indent: usize, line: *const u8) {
-    unsafe { reovim_ui_ext_cmdline_block_append(indent, line) }
-}
-
-/// # Safety
-/// Runs on the editor thread.
-pub unsafe extern "C" fn c_ui_ext_cmdline_block_leave() {
-    unsafe { reovim_ui_ext_cmdline_block_leave() }
-}
-
-/// # Safety
-/// Runs on the editor thread.
-pub unsafe extern "C" fn c_cmdline_screen_cleared() {
-    unsafe { reovim_cmdline_screen_cleared() }
-}
-
-/// # Safety
-/// Runs on the editor thread.
-pub unsafe extern "C" fn c_cmdline_ui_flush() {
-    unsafe { reovim_cmdline_ui_flush() }
-}
-
-/// # Safety
-/// Runs on the editor thread.
-pub unsafe extern "C" fn c_putcmdline(c: i8, shift: bool) {
-    unsafe { reovim_putcmdline(c, shift) }
-}
-
-/// # Safety
-/// Runs on the editor thread.
-pub unsafe extern "C" fn c_unputcmdline() {
-    unsafe { reovim_unputcmdline() }
-}
-
-/// # Safety
-/// Arguments follow the C contract of `put_on_cmdline`.
-pub unsafe extern "C" fn c_put_on_cmdline(str_: *const u8, len: i32, redraw: bool) {
-    unsafe { reovim_put_on_cmdline(str_, len, redraw) }
-}
-
-/// # Safety
-/// Arguments follow the C contract of `cmdline_paste_str`.
-pub unsafe extern "C" fn c_cmdline_paste_str(s: *const u8, literally: bool) {
-    unsafe { reovim_cmdline_paste_str(s, literally) }
-}
-
-/// # Safety
-/// Runs on the editor thread.
-pub unsafe extern "C" fn c_redrawcmdline() {
-    unsafe { reovim_redrawcmdline() }
-}
-
-/// # Safety
-/// Runs on the editor thread.
-pub unsafe extern "C" fn c_redrawcmd() {
-    unsafe { reovim_redrawcmd() }
-}
-
-/// # Safety
-/// Runs on the editor thread.
-pub unsafe extern "C" fn c_compute_cmdrow() {
-    unsafe { reovim_compute_cmdrow() }
-}
-
-/// # Safety
-/// Runs on the editor thread.
-pub unsafe extern "C" fn c_cursorcmd() {
-    unsafe { reovim_cursorcmd() }
-}
-
-/// # Safety
-/// Runs on the editor thread.
-pub unsafe extern "C" fn c_gotocmdline(clr: bool) {
-    unsafe { reovim_gotocmdline(clr) }
-}
-
-/// # Safety
-/// Arguments follow the C contract of `vim_strsave_fnameescape`.
-pub unsafe extern "C" fn c_vim_strsave_fnameescape(fname: *const u8, what: i32) -> *mut u8 {
-    unsafe { reovim_vim_strsave_fnameescape(fname, what) }
-}
-
-/// # Safety
-/// Arguments follow the C contract of `escape_fname`.
-pub unsafe extern "C" fn c_escape_fname(pp: *mut *mut u8) {
-    unsafe { reovim_escape_fname(pp) }
-}
-
-/// # Safety
-/// Arguments follow the C contract of `tilde_replace`.
-pub unsafe extern "C" fn c_tilde_replace(orig_pat: *mut u8, num_files: i32, files: *mut *mut u8) {
-    unsafe { reovim_tilde_replace(orig_pat, num_files, files) }
-}
-
-/// # Safety
-/// Runs on the editor thread.
-pub unsafe extern "C" fn c_get_cmdline_info() -> *mut c_void {
-    unsafe { reovim_get_cmdline_info() }
-}
-
-/// # Safety
-/// Runs on the editor thread.
-pub unsafe extern "C" fn c_get_cmdline_last_prompt_id() -> u32 {
-    unsafe { reovim_get_cmdline_last_prompt_id() }
 }
 
 /// # Safety
 /// Arguments follow the C contract of `f_getcmdcomplpat`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn f_getcmdcomplpat(_argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
+    // SAFETY: Caller passes a valid return `Value` pointer from the Vimscript evaluator.
     unsafe { reovim_f_getcmdcomplpat(rettv) }
 }
 
@@ -383,6 +147,7 @@ pub unsafe extern "C" fn f_getcmdcomplpat(_argvars: *mut Value, rettv: *mut Valu
 /// Arguments follow the C contract of `f_getcmdcompltype`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn f_getcmdcompltype(_argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
+    // SAFETY: Caller passes a valid return `Value` pointer from the Vimscript evaluator.
     unsafe { reovim_f_getcmdcompltype(rettv) }
 }
 
@@ -390,6 +155,7 @@ pub unsafe extern "C" fn f_getcmdcompltype(_argvars: *mut Value, rettv: *mut Val
 /// Arguments follow the C contract of `f_getcmdline`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn f_getcmdline(_argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
+    // SAFETY: Caller passes a valid return `Value` pointer from the Vimscript evaluator.
     unsafe { reovim_f_getcmdline(rettv) }
 }
 
@@ -397,6 +163,7 @@ pub unsafe extern "C" fn f_getcmdline(_argvars: *mut Value, rettv: *mut Value, _
 /// Arguments follow the C contract of `f_getcmdpos`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn f_getcmdpos(_argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
+    // SAFETY: Caller passes a valid return `Value` pointer from the Vimscript evaluator.
     unsafe { reovim_f_getcmdpos(rettv) }
 }
 
@@ -404,6 +171,7 @@ pub unsafe extern "C" fn f_getcmdpos(_argvars: *mut Value, rettv: *mut Value, _f
 /// Arguments follow the C contract of `f_getcmdprompt`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn f_getcmdprompt(argvars: *mut Value, rettv: *mut Value, fptr: Data) {
+    // SAFETY: Caller passes valid evaluator argument and return value pointers.
     unsafe { reovim_f_getcmdprompt(argvars, rettv, fptr.null.cast_mut()) }
 }
 
@@ -411,6 +179,7 @@ pub unsafe extern "C" fn f_getcmdprompt(argvars: *mut Value, rettv: *mut Value, 
 /// Arguments follow the C contract of `f_getcmdscreenpos`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn f_getcmdscreenpos(_argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
+    // SAFETY: Caller passes a valid return `Value` pointer from the Vimscript evaluator.
     unsafe { reovim_f_getcmdscreenpos(rettv) }
 }
 
@@ -418,6 +187,7 @@ pub unsafe extern "C" fn f_getcmdscreenpos(_argvars: *mut Value, rettv: *mut Val
 /// Arguments follow the C contract of `f_getcmdtype`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn f_getcmdtype(_argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
+    // SAFETY: Caller passes a valid return `Value` pointer from the Vimscript evaluator.
     unsafe { reovim_f_getcmdtype(rettv) }
 }
 
@@ -425,6 +195,7 @@ pub unsafe extern "C" fn f_getcmdtype(_argvars: *mut Value, rettv: *mut Value, _
 /// Arguments follow the C contract of `f_setcmdline`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn f_setcmdline(argvars: *mut Value, rettv: *mut Value, fptr: Data) {
+    // SAFETY: Caller passes valid evaluator argument and return value pointers.
     unsafe { reovim_f_setcmdline(argvars, rettv, fptr.null.cast_mut()) }
 }
 
@@ -432,64 +203,15 @@ pub unsafe extern "C" fn f_setcmdline(argvars: *mut Value, rettv: *mut Value, fp
 /// Arguments follow the C contract of `f_setcmdpos`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn f_setcmdpos(argvars: *mut Value, rettv: *mut Value, fptr: Data) {
+    // SAFETY: Caller passes valid evaluator argument and return value pointers.
     unsafe { reovim_f_setcmdpos(argvars, rettv, fptr.null.cast_mut()) }
-}
-
-/// # Safety
-/// Runs on the editor thread.
-pub unsafe extern "C" fn c_get_cmdline_firstc() -> i32 {
-    unsafe { reovim_get_cmdline_firstc() }
-}
-
-/// # Safety
-/// Arguments follow the C contract of `get_list_range`.
-pub unsafe extern "C" fn c_get_list_range(
-    str_: *mut *mut u8,
-    num1: *mut i32,
-    num2: *mut i32,
-) -> i32 {
-    unsafe { reovim_get_list_range(str_, num1, num2) }
-}
-
-/// # Safety
-/// Runs on the editor thread.
-pub unsafe extern "C" fn c_cmdline_init() {
-    unsafe { reovim_cmdline_init() }
-}
-
-/// # Safety
-/// Arguments follow the C contract of `did_set_cedit`.
-pub unsafe extern "C" fn did_set_cedit(args: *mut OptionSet) -> *const u8 {
-    unsafe { crate::options::reovim_did_set_cedit(args) }
-}
-
-/// # Safety
-/// Runs on the editor thread.
-pub unsafe extern "C" fn c_is_in_cmdwin() -> bool {
-    unsafe { reovim_is_in_cmdwin() }
-}
-
-/// # Safety
-/// Arguments follow the C contract of `script_get`.
-pub unsafe extern "C" fn c_script_get(eap: *mut c_void, lenp: *mut usize) -> *mut u8 {
-    unsafe { reovim_script_get(eap, lenp) }
-}
-
-/// # Safety
-/// Arguments follow the C contract of `get_user_input`.
-pub unsafe extern "C" fn c_get_user_input(
-    argvars: *const Value,
-    rettv: *mut Value,
-    inputdialog: bool,
-    secret: bool,
-) {
-    unsafe { reovim_get_user_input(argvars, rettv, inputdialog, secret) }
 }
 
 /// # Safety
 /// Arguments follow the C contract of `f_wildtrigger`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn f_wildtrigger(argvars: *mut Value, rettv: *mut Value, fptr: Data) {
+    // SAFETY: Caller passes valid evaluator argument and return value pointers.
     unsafe { reovim_f_wildtrigger(argvars, rettv, fptr.null.cast_mut()) }
 }
 
@@ -515,6 +237,7 @@ pub unsafe extern "C" fn c_reovim_cmdline_special_ui(character: i32, shift: bool
         data: text.as_mut_ptr(),
         size: usize::from(text[0] != 0),
     };
+    // SAFETY: `text` is a stack buffer valid for the duration of the UI call.
     unsafe { ui_call_cmdline_special_char(s, shift, i64::from(level)) }
 }
 
@@ -527,6 +250,7 @@ pub unsafe extern "C" fn c_reovim_cmdline_edit_key() -> *mut i32 {
 /// # Safety
 /// Initializes `exarg_T` storage at `command` with `line1 = 1`, `line2 = 1`, `cmd = text`, `addr_type = ADDR_LINES`.
 pub unsafe extern "C" fn c_reovim_search_parse_initialize(command: *mut c_void, text: *mut u8) {
+    // SAFETY: Caller passes writable `exarg_T` storage of at least `EXARG_SIZE` bytes.
     unsafe {
         let base = command.cast::<u8>();
         ptr::write_bytes(base, 0, EXARG_SIZE);
@@ -537,27 +261,6 @@ pub unsafe extern "C" fn c_reovim_search_parse_initialize(command: *mut c_void, 
             .cast::<i32>()
             .write(ADDR_LINES);
     }
-}
-
-/// # Safety
-/// Forwards to `parse_command_modifiers`.
-pub unsafe extern "C" fn c_reovim_search_parse_modifiers(
-    command: *mut c_void,
-    error: *mut *const u8,
-    modifiers: *mut c_void,
-    skip: bool,
-) -> i32 {
-    unsafe { parse_command_modifiers(command.cast(), error, modifiers.cast(), skip) }
-}
-
-/// # Safety
-/// Forwards to `parse_cmd_address`.
-pub unsafe extern "C" fn c_reovim_search_parse_address(
-    command: *mut c_void,
-    error: *mut *const u8,
-    silent: bool,
-) -> i32 {
-    unsafe { parse_cmd_address(command.cast(), error, silent) }
 }
 
 /// # Safety
@@ -599,6 +302,7 @@ pub unsafe extern "C" fn c_reovim_cmdpreview_state_layout() -> *const usize {
 /// # Safety
 /// Returns the current `cmdpreview_ns` value.
 pub unsafe extern "C" fn c_reovim_cmdpreview_namespace() -> i32 {
+    // SAFETY: Editor-thread access to the static `CMDPREVIEW_NS` cell.
     unsafe { *CMDPREVIEW_NS.get() }
 }
 
@@ -627,27 +331,9 @@ pub unsafe extern "C" fn c_reovim_cmdline_block() -> *mut ApiArray {
 }
 
 /// # Safety
-/// Returns the static previous-prompt slot for cmdline coloring.
-pub unsafe extern "C" fn c_reovim_cmdline_color_previous_prompt() -> *mut u32 {
-    COLOR_PREVIOUS_PROMPT.get()
-}
-
-/// # Safety
-/// Returns the static previous-errors slot for cmdline coloring.
-pub unsafe extern "C" fn c_reovim_cmdline_color_previous_errors() -> *mut i32 {
-    COLOR_PREVIOUS_ERRORS.get()
-}
-
-/// # Safety
 /// Returns the static `getln_interrupted_highlight` flag slot.
 pub unsafe extern "C" fn c_reovim_cmdline_color_interrupted() -> *mut bool {
     GETLN_INTERRUPTED_HIGHLIGHT.get()
-}
-
-/// # Safety
-/// Returns `MAX_CB_ERRORS`.
-pub unsafe extern "C" fn c_reovim_cmdline_color_error_limit() -> i32 {
-    MAX_CB_ERRORS
 }
 
 /// # Safety
@@ -659,6 +345,7 @@ pub unsafe extern "C" fn c_reovim_cmdline_execute_layout() -> *const usize {
 /// # Safety
 /// Runs `do_cmdline(NULL, getcmdkeycmd, NULL, DOCMD_NOWAIT)`.
 pub unsafe extern "C" fn c_reovim_cmdline_execute_command() {
+    // SAFETY: Caller runs on the editor thread with valid cmdline state.
     unsafe {
         do_cmdline(
             ptr::null_mut(),
@@ -670,24 +357,13 @@ pub unsafe extern "C" fn c_reovim_cmdline_execute_command() {
 }
 
 /// # Safety
-/// Initializes `incsearch_state_T` at `search`.
-pub unsafe extern "C" fn c_reovim_cmdline_init_search(search: *mut c_void) {
-    unsafe { reovim_init_incsearch_state(search) }
-}
-
-/// # Safety
 /// Sets `v:char` to `key` and triggers `EVENT_CMDLINELEAVEPRE`.
 pub unsafe extern "C" fn c_reovim_cmdline_leave_pre(key: i32, kind: i32) {
+    // SAFETY: Caller runs on the editor thread where Vim vars and autocmds are initialized.
     unsafe {
         set_vim_var_char(key);
         reovim_trigger_cmd_autocmd(kind, EVENT_CMDLINELEAVEPRE);
     }
-}
-
-/// # Safety
-/// Returns the static `cmdline_level` slot.
-pub unsafe extern "C" fn c_reovim_cmdline_level() -> *mut i32 {
-    CMDLINE_LEVEL.get()
 }
 
 /// # Safety
@@ -699,6 +375,7 @@ pub unsafe extern "C" fn c_reovim_cmdline_enter_layout() -> *const usize {
 /// # Safety
 /// Installs `command_line_check`/`command_line_execute` into `CommandLineState::state` and enters the state loop.
 pub unsafe extern "C" fn c_reovim_cmdline_state_enter(state: *mut c_void) {
+    // SAFETY: Caller passes a valid `CommandLineState` pointer whose prefix is `VimState`.
     unsafe {
         let vim_state = state.cast::<VimState>();
         (*vim_state).check = command_line_check;
@@ -708,14 +385,9 @@ pub unsafe extern "C" fn c_reovim_cmdline_state_enter(state: *mut c_void) {
 }
 
 /// # Safety
-/// Forwards to `ui_ext_cmdline_hide`.
-pub unsafe extern "C" fn c_reovim_cmdline_ui_hide(abort: bool) {
-    unsafe { reovim_ui_ext_cmdline_hide(abort) }
-}
-
-/// # Safety
 /// Triggers `EVENT_CMDWINENTER` or `EVENT_CMDWINLEAVE`.
 pub unsafe extern "C" fn c_reovim_cmdwin_trigger_event(kind: i32, enter: bool) {
+    // SAFETY: Caller runs on the editor thread where autocmds are initialized.
     unsafe {
         reovim_trigger_cmd_autocmd(
             kind,
@@ -726,12 +398,4 @@ pub unsafe extern "C" fn c_reovim_cmdwin_trigger_event(kind: i32, enter: bool) {
             },
         );
     }
-}
-
-/// # Safety
-/// Returns the static `E199` error string.
-pub unsafe extern "C" fn c_reovim_option_private_cmdwin_changed_error() -> *const u8 {
-    c"E199: Active window or buffer changed or deleted"
-        .as_ptr()
-        .cast()
 }

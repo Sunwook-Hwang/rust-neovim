@@ -362,7 +362,7 @@ std::thread_local! {
         const { core::cell::RefCell::new(Vec::new()) };
 }
 
-pub(super) unsafe extern "C" fn reovim_terminal_get_line_attributes(
+pub unsafe extern "C" fn reovim_terminal_get_line_attributes(
     term: Terminal,
     _win: Terminal,
     line: i32,
@@ -529,7 +529,7 @@ unsafe fn adjust_marks(buf: Terminal, count: i32) {
         );
     }
 }
-pub(super) unsafe extern "C" fn reovim_terminal_on_scrollback_option_changed(term: Terminal) {
+pub unsafe extern "C" fn reovim_terminal_on_scrollback_option_changed(term: Terminal) {
     unsafe {
         if !rows(term).is_null() {
             (retired::transport().refresh)(term);

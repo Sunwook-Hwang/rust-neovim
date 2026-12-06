@@ -9,15 +9,50 @@ pub struct AddressName {
 }
 /// Entries in the Native `addr_type_complete` table.
 pub(in crate::completion) const ADDRESS_COUNT: usize = 8;
-unsafe fn equal_name(name: &[u8], value: *const u8) -> bool {
-    for (index, byte) in name.iter().enumerate() {
-        if unsafe { *value.add(index) } != *byte {
-            return false;
-        }
+
+/// Splits a `-complete=` argument at the first comma into `(name, extra)`.
+pub(crate) fn split_compl_arg(value: &[u8]) -> (&[u8], Option<&[u8]>) {
+    match value.iter().position(|&b| b == b',') {
+        Some(idx) => (&value[..idx], Some(&value[idx + 1..])),
+        None => (value, None),
     }
-    true
 }
+
+/// Splits a user-command attribute at the first `=` into `(name, value)`.
+pub(crate) fn split_attr_kv(attr: &[u8]) -> (&[u8], Option<&[u8]>) {
+    match attr.iter().position(|&b| b == b'=') {
+        Some(idx) => (&attr[..idx], Some(&attr[idx + 1..])),
+        None => (attr, None),
+    }
+}
+
+/// Case-insensitive ASCII prefix match matching C `strncasecmp(input, keyword, input.len()) == 0`.
+pub(crate) fn ascii_prefix_eq_ignore_case(input: &[u8], keyword: &[u8]) -> bool {
+    input.len() <= keyword.len() && keyword[..input.len()].eq_ignore_ascii_case(input)
+}
+
+/// Classifies a valueless user-command attribute (`bang`, `buffer`, `register`, `keepscript`, `bar`).
+pub(crate) fn classify_simple_attr(attr: &[u8]) -> Option<usize> {
+    const SIMPLE: [&[u8]; 5] = [b"bang", b"buffer", b"register", b"keepscript", b"bar"];
+    SIMPLE
+        .iter()
+        .position(|&name| ascii_prefix_eq_ignore_case(attr, name))
+}
+
+/// Maps a `-nargs=` value (`0`, `1`, `*`, `?`, `+`) to its `EX_*` flag bitmask.
+pub(crate) fn parse_nargs_flags(value: &[u8], masks: &[u32; 13]) -> Option<u32> {
+    match value {
+        b"0" => Some(0),
+        b"1" => Some(masks[4] | masks[5] | masks[6]),
+        b"*" => Some(masks[4]),
+        b"?" => Some(masks[4] | masks[5]),
+        b"+" => Some(masks[4] | masks[6]),
+        _ => None,
+    }
+}
+
 unsafe fn fail(error: i32, text: *const u8) -> i32 {
+    // SAFETY: Caller passes a valid error code and NUL-terminated or null text pointer.
     unsafe {
         retired::reovim_usercmd_native_attribute_error(error, text);
     }
@@ -30,11 +65,17 @@ pub unsafe extern "C" fn reovim_parse_addr_type_arg(
     length: i32,
     address: *mut i32,
 ) -> i32 {
+    // SAFETY: Caller passes a valid writable NUL-terminated string with at least `length` bytes
+    // (when `length > 0`) and a writable `address` output pointer.
     unsafe {
+        let slice = if length > 0 {
+            core::slice::from_raw_parts(value, length as usize)
+        } else {
+            &[]
+        };
         for index in 0..ADDRESS_COUNT {
             let entry = &retired::addr_type_complete.0[index];
-            let name = bytes(entry.name);
-            if name.len() as i32 == length && equal_name(name, value) {
+            if bytes(entry.name) == slice {
                 *address = entry.kind;
                 return 1;
             }
@@ -56,29 +97,25 @@ pub unsafe extern "C" fn reovim_parse_compl_arg(
     flags: *mut u32,
     argument: *mut *mut u8,
 ) -> i32 {
+    // SAFETY: Caller passes readable `value` of at least `length` bytes (when `length > 0`) and
+    // valid output pointers `completion`, `flags`, and `argument`.
     unsafe {
-        let mut end = length;
-        let mut extra = ptr::null();
-        let mut extra_length = 0;
-        for index in 0..length {
-            if *value.add(index as usize) == b',' {
-                extra = value.add(index as usize + 1);
-                extra_length = (length - index - 1) as usize;
-                end = index;
-                break;
-            }
-        }
+        let slice = if length > 0 {
+            core::slice::from_raw_parts(value, length as usize)
+        } else {
+            &[]
+        };
+        let (head, extra) = split_compl_arg(slice);
         let mut found = false;
         for index in 0..retired::COMPLETION_COUNT {
             let candidate = retired::command_complete.0[index];
             if candidate.is_null() {
                 continue;
             }
-            if end > 0 && *candidate != *value {
+            if !head.is_empty() && *candidate != head[0] {
                 continue;
             }
-            let name = bytes(candidate);
-            if name.len() as i32 == end && equal_name(name, value) {
+            if bytes(candidate) == head {
                 *completion = index as i32;
                 if *completion == retired::ATTRIBUTE_CONTEXTS[3] {
                     *flags |= retired::ATTRIBUTE_MASKS[11];
@@ -94,16 +131,16 @@ pub unsafe extern "C" fn reovim_parse_compl_arg(
         }
         let custom =
             *completion == retired::EXPAND_USER_DEFINED || *completion == retired::EXPAND_USER_LIST;
-        if !custom && !extra.is_null() {
+        if !custom && extra.is_some() {
             return fail(2, ptr::null());
         }
-        if custom && extra.is_null() {
+        if custom && extra.is_none() {
             return fail(3, ptr::null());
         }
-        if !extra.is_null() {
-            let output = crate::options::retired::xmalloc(extra_length + 1);
-            crate::text::reovim_text_stpncpy(output, extra, extra_length);
-            *output.add(extra_length) = 0;
+        if let Some(extra_bytes) = extra {
+            let output = crate::options::retired::xmalloc(extra_bytes.len() + 1);
+            crate::text::reovim_text_stpncpy(output, extra_bytes.as_ptr(), extra_bytes.len());
+            *output.add(extra_bytes.len()) = 0;
             *argument = output;
         }
         1
@@ -122,56 +159,38 @@ pub unsafe extern "C" fn reovim_uc_scan_attr(
     argument: *mut *mut u8,
     address: *mut i32,
 ) -> i32 {
+    // SAFETY: Caller passes writable `attr` covering `length + 1` bytes and valid output pointers.
     unsafe {
         if length == 0 {
             return fail(4, ptr::null());
         }
-        let simple = [c"bang", c"buffer", c"register", c"keepscript", c"bar"];
-        for (index, name) in simple.iter().enumerate() {
-            if retired::strncasecmp(attr, name.as_ptr().cast(), length) == 0 {
-                match index {
-                    0 => *flags |= retired::ATTRIBUTE_MASKS[0],
-                    1 => *local |= retired::UC_BUFFER,
-                    2 => *flags |= retired::ATTRIBUTE_MASKS[1],
-                    3 => *flags |= retired::ATTRIBUTE_MASKS[2],
-                    _ => *flags |= retired::ATTRIBUTE_MASKS[3],
-                }
-                return 1;
+        let attr_slice = core::slice::from_raw_parts(attr, length);
+        if let Some(index) = classify_simple_attr(attr_slice) {
+            match index {
+                0 => *flags |= retired::ATTRIBUTE_MASKS[0],
+                1 => *local |= retired::UC_BUFFER,
+                2 => *flags |= retired::ATTRIBUTE_MASKS[1],
+                3 => *flags |= retired::ATTRIBUTE_MASKS[2],
+                _ => *flags |= retired::ATTRIBUTE_MASKS[3],
             }
+            return 1;
         }
-        let mut value = ptr::null_mut();
-        let mut value_length = 0;
-        let mut name_length = length;
-        for index in 0..length as i32 {
-            if *attr.add(index as usize) == b'=' {
-                value = attr.add(index as usize + 1);
-                value_length = length - index as usize - 1;
-                name_length = index as usize;
-                break;
-            }
-        }
-        let matches = |name: &core::ffi::CStr| {
-            retired::strncasecmp(attr, name.as_ptr().cast(), name_length) == 0
+        let (name_slice, val_opt) = split_attr_kv(attr_slice);
+        let (value, value_length) = match val_opt {
+            Some(v) => (attr.add(name_slice.len() + 1), v.len()),
+            None => (ptr::null_mut(), 0),
         };
-        if matches(c"nargs") {
-            if value_length != 1 {
+        if ascii_prefix_eq_ignore_case(name_slice, b"nargs") {
+            let Some(val) = val_opt else {
                 return fail(5, ptr::null());
-            }
-            *flags |= match *value {
-                b'0' => 0,
-                b'1' => {
-                    retired::ATTRIBUTE_MASKS[4]
-                        | retired::ATTRIBUTE_MASKS[5]
-                        | retired::ATTRIBUTE_MASKS[6]
-                }
-                b'*' => retired::ATTRIBUTE_MASKS[4],
-                b'?' => retired::ATTRIBUTE_MASKS[4] | retired::ATTRIBUTE_MASKS[5],
-                b'+' => retired::ATTRIBUTE_MASKS[4] | retired::ATTRIBUTE_MASKS[6],
-                _ => return fail(5, ptr::null()),
             };
-        } else if matches(c"range") {
+            let Some(mask) = parse_nargs_flags(val, &retired::ATTRIBUTE_MASKS) else {
+                return fail(5, ptr::null());
+            };
+            *flags |= mask;
+        } else if ascii_prefix_eq_ignore_case(name_slice, b"range") {
             *flags |= retired::ATTRIBUTE_MASKS[7];
-            if value_length == 1 && *value == b'%' {
+            if val_opt == Some(b"%".as_slice()) {
                 *flags |= retired::ATTRIBUTE_MASKS[8];
             } else if !value.is_null() {
                 if *default >= 0 {
@@ -188,7 +207,7 @@ pub unsafe extern "C" fn reovim_uc_scan_attr(
             if *address == retired::ATTRIBUTE_CONTEXTS[0] {
                 *address = retired::ATTRIBUTE_CONTEXTS[1];
             }
-        } else if matches(c"count") {
+        } else if ascii_prefix_eq_ignore_case(name_slice, b"count") {
             *flags |= retired::ATTRIBUTE_MASKS[10]
                 | retired::ATTRIBUTE_MASKS[9]
                 | retired::ATTRIBUTE_MASKS[7];
@@ -207,7 +226,7 @@ pub unsafe extern "C" fn reovim_uc_scan_attr(
                 }
             }
             *default = (*default).max(0);
-        } else if matches(c"complete") {
+        } else if ascii_prefix_eq_ignore_case(name_slice, b"complete") {
             if value.is_null() {
                 return fail(8, c"-complete".as_ptr().cast());
             }
@@ -215,7 +234,7 @@ pub unsafe extern "C" fn reovim_uc_scan_attr(
             {
                 return 0;
             }
-        } else if matches(c"addr") {
+        } else if ascii_prefix_eq_ignore_case(name_slice, b"addr") {
             *flags |= retired::ATTRIBUTE_MASKS[7];
             if value.is_null() {
                 return fail(8, c"-addr".as_ptr().cast());
@@ -234,5 +253,71 @@ pub unsafe extern "C" fn reovim_uc_scan_attr(
             return 0;
         }
         1
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn split_compl_arg_handles_comma_and_plain() {
+        assert_eq!(split_compl_arg(b"file"), (b"file".as_slice(), None));
+        assert_eq!(
+            split_compl_arg(b"custom,MyFunc"),
+            (b"custom".as_slice(), Some(b"MyFunc".as_slice()))
+        );
+        assert_eq!(
+            split_compl_arg(b"customlist,v:lua.foo,bar"),
+            (b"customlist".as_slice(), Some(b"v:lua.foo,bar".as_slice()))
+        );
+        assert_eq!(
+            split_compl_arg(b"custom,"),
+            (b"custom".as_slice(), Some(b"".as_slice()))
+        );
+        assert_eq!(split_compl_arg(b""), (b"".as_slice(), None));
+    }
+
+    #[test]
+    fn split_attr_kv_handles_equals_and_bare() {
+        assert_eq!(split_attr_kv(b"bang"), (b"bang".as_slice(), None));
+        assert_eq!(
+            split_attr_kv(b"nargs=+"),
+            (b"nargs".as_slice(), Some(b"+".as_slice()))
+        );
+        assert_eq!(
+            split_attr_kv(b"range="),
+            (b"range".as_slice(), Some(b"".as_slice()))
+        );
+        assert_eq!(
+            split_attr_kv(b"a=b=c"),
+            (b"a".as_slice(), Some(b"b=c".as_slice()))
+        );
+    }
+
+    #[test]
+    fn classify_simple_attr_matches_case_insensitive_prefixes() {
+        assert_eq!(classify_simple_attr(b"bang"), Some(0));
+        assert_eq!(classify_simple_attr(b"BAN"), Some(0));
+        assert_eq!(classify_simple_attr(b"buffer"), Some(1));
+        assert_eq!(classify_simple_attr(b"buf"), Some(1));
+        assert_eq!(classify_simple_attr(b"register"), Some(2));
+        assert_eq!(classify_simple_attr(b"keepscript"), Some(3));
+        assert_eq!(classify_simple_attr(b"bar"), Some(4));
+        assert_eq!(classify_simple_attr(b"bangs"), None);
+        assert_eq!(classify_simple_attr(b"nargs"), None);
+    }
+
+    #[test]
+    fn parse_nargs_flags_maps_all_valid_and_rejects_invalid() {
+        let m = retired::ATTRIBUTE_MASKS;
+        assert_eq!(parse_nargs_flags(b"0", &m), Some(0));
+        assert_eq!(parse_nargs_flags(b"1", &m), Some(m[4] | m[5] | m[6]));
+        assert_eq!(parse_nargs_flags(b"*", &m), Some(m[4]));
+        assert_eq!(parse_nargs_flags(b"?", &m), Some(m[4] | m[5]));
+        assert_eq!(parse_nargs_flags(b"+", &m), Some(m[4] | m[6]));
+        assert_eq!(parse_nargs_flags(b"", &m), None);
+        assert_eq!(parse_nargs_flags(b"2", &m), None);
+        assert_eq!(parse_nargs_flags(b"10", &m), None);
     }
 }

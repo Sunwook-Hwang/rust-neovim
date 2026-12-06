@@ -1359,7 +1359,7 @@ fn completion_unknown() -> Value {
     }
 }
 
-use crate::ffi::libc_ext::{atoi, fclose, strncmp};
+use crate::ffi::libc_ext::{fclose, strncmp};
 macro_rules! export {
     ($name:ident, ($($arg:ident:$typ:ty),*) -> $ret:ty, $body:block) => {
         /// # Safety
@@ -1402,18 +1402,118 @@ macro_rules! export_c {
 }
 export!(reovim_ctrl_x_mode_not_default,()->bool,{*host::mode()!=0});
 export!(reovim_compl_status_local,()->bool,{*host::continuation() & 32!=0});
+/// Classify whether `key` is a recognized CTRL-X completion key in `mode`.
+/// Returns `None` for an unknown `ctrl_x_mode` so the caller can report an internal error.
+fn classify_ctrl_x_key(mode: i32, key: i32) -> Option<bool> {
+    Some(match mode {
+        0 => matches!(key, 14 | 16 | 24),
+        1 | 17 => matches!(
+            key,
+            24 | 25
+                | 5
+                | 12
+                | 6
+                | 29
+                | 9
+                | 4
+                | 16
+                | 14
+                | 20
+                | 22
+                | 17
+                | 21
+                | 15
+                | 19
+                | 11
+                | 115
+                | 26
+                | 18
+        ),
+        2 => matches!(key, 25 | 5),
+        3 => matches!(key, 12 | 16 | 14),
+        4 => matches!(key, 6 | 16 | 14),
+        265 => matches!(key, 11 | 16 | 14),
+        266 => matches!(key, 20 | 16 | 14),
+        261 => matches!(key, 29 | 16 | 14),
+        262 => matches!(key, 16 | 14),
+        263 => matches!(key, 4 | 16 | 14),
+        11 => matches!(key, 22 | 17 | 16 | 14 | 24),
+        12 => matches!(key, 21 | 16 | 14),
+        13 => matches!(key, 14..=16),
+        14 => matches!(key, 19 | 16 | 14),
+        16 | 18 => matches!(key, 16 | 14),
+        19 => matches!(key, 18 | 16 | 14),
+        _ => return None,
+    })
+}
+
+/// Strip `^<digits>` count suffixes immediately preceding `,` or end-of-slice in place,
+/// returning the compacted byte length.
+fn strip_caret_numbers_slice(buf: &mut [u8]) -> usize {
+    let mut read = 0usize;
+    let mut write = 0usize;
+    while read < buf.len() {
+        if buf[read] == b'^' {
+            let mut end = read + 1;
+            while end < buf.len() && buf[end].is_ascii_digit() {
+                end += 1;
+            }
+            if end > read + 1 && (end == buf.len() || buf[end] == b',') {
+                read = end;
+                continue;
+            }
+        }
+        buf[write] = buf[read];
+        write += 1;
+        read += 1;
+    }
+    write
+}
+
+/// Parse the optional `^<count>` maximum-matches suffix in a `'complete'` option entry.
+/// Matches C `atoi` semantics on the bytes after the first `^`.
+fn parse_cpt_max_matches(part: &[u8]) -> Option<i32> {
+    let caret = part.iter().position(|&b| b == b'^')?;
+    let mut rest = &part[caret + 1..];
+    while let Some(&b) = rest.first() {
+        if b.is_ascii_whitespace() {
+            rest = &rest[1..];
+        } else {
+            break;
+        }
+    }
+    let (neg, rest) = match rest.first() {
+        Some(&b'-') => (true, &rest[1..]),
+        Some(&b'+') => (false, &rest[1..]),
+        _ => (false, rest),
+    };
+    let mut val: i64 = 0;
+    for &b in rest {
+        if !b.is_ascii_digit() {
+            break;
+        }
+        val = val.wrapping_mul(10).wrapping_add(i64::from(b - b'0'));
+    }
+    Some(if neg {
+        val.wrapping_neg() as i32
+    } else {
+        val as i32
+    })
+}
+
 export!(reovim_vim_is_ctrl_x_key,(key:i32)->bool,{
-    if key==18 && *host::mode()!=19 {return true;}
-    if tail::reovim_ins_compl_pum_key(key) {return true;}
-    match *host::mode() {
-        0=>matches!(key,14|16|24),
-        1|17=>matches!(key,24|25|5|12|6|29|9|4|16|14|20|22|17|21|15|19|11|115|26|18),
-        2=>matches!(key,25|5),3=>matches!(key,12|16|14),4=>matches!(key,6|16|14),
-        265=>matches!(key,11|16|14),266=>matches!(key,20|16|14),261=>matches!(key,29|16|14),
-        262=>matches!(key,16|14),263=>matches!(key,4|16|14),11=>matches!(key,22|17|16|14|24),
-        12=>matches!(key,21|16|14),13=>matches!(key,14..=16),14=>matches!(key,19|16|14),
-        16|18=>matches!(key,16|14),19=>matches!(key,18|16|14),
-        _=>{host::internal_error(c"vim_is_ctrl_x_key()".as_ptr().cast());false}
+    if key == 18 && *host::mode() != 19 {
+        return true;
+    }
+    if tail::reovim_ins_compl_pum_key(key) {
+        return true;
+    }
+    match classify_ctrl_x_key(*host::mode(), key) {
+        Some(matched) => matched,
+        None => {
+            host::internal_error(c"vim_is_ctrl_x_key()".as_ptr().cast());
+            false
+        }
     }
 });
 export!(reovim_ins_compl_accept_char,(character:i32)->bool,{
@@ -1450,16 +1550,13 @@ export!(reovim_find_word_end,(text:*mut u8)->*mut u8,{
     text
 });
 export!(reovim_strip_caret_numbers_in_place,(text:*mut u8)->(),{
-    if text.is_null() {return;}
-    let mut read=text;let mut write=text;
-    while *read!=0 {
-        if *read==94 {
-            let mut end=read.add(1);while (*end).is_ascii_digit() {end=end.add(1);}
-            if matches!(*end,44|0) && end!=read.add(1) {read=end;continue;}
-        }
-        *write= *read;write=write.add(1);read=read.add(1);
+    if text.is_null() {
+        return;
     }
-    *write=0;
+    let len = crate::garray::string_len(text);
+    let slice = core::slice::from_raw_parts_mut(text, len);
+    let new_len = strip_caret_numbers_slice(slice);
+    *text.add(new_len) = 0;
 });
 export!(reovim_ins_compl_key2dir,(key:i32)->i32,{
     if host::deferred_keys().contains(&key) {return if *host::requested()<*host::selected() {-1} else {1};}
@@ -2204,9 +2301,10 @@ export!(reovim_setup_cpt_sources,()->(),{
         if *source!=0 {
             (*sources.add(index)).flag= *source as i8;let mut text=[0u8;512];
             let length=crate::options::reovim_copy_option_part(&mut source,text.as_mut_ptr(),512,c",".as_ptr().cast_mut().cast());
-            if length>0 {
-                let mut caret=text.as_ptr();while *caret!=0 && *caret!=b'^' {caret=caret.add(1);}
-                if *caret==b'^' {(*sources.add(index)).maximum_matches=atoi(caret.add(1).cast());}
+            if length > 0
+                && let Some(max_matches) = parse_cpt_max_matches(&text[..length])
+            {
+                (*sources.add(index)).maximum_matches = max_matches;
             }
             index+=1;
         }
@@ -4097,6 +4195,47 @@ mod common_prefix_tests {
         assert_eq!(common_char_bytes(b"\xe3\x81\0", b"\xe3\x81\0", 3), Some(2));
         assert_eq!(common_char_bytes(b"\xe3\0", b"\xe3x\0", 3), None);
         assert_eq!(common_char_bytes(b"\xf0\0", b"\xf0\0", 4), Some(1));
+    }
+}
+
+#[cfg(test)]
+mod safe_scanner_tests {
+    use super::{classify_ctrl_x_key, parse_cpt_max_matches, strip_caret_numbers_slice};
+
+    #[test]
+    fn classify_ctrl_x_key_modes() {
+        assert_eq!(classify_ctrl_x_key(0, 14), Some(true));
+        assert_eq!(classify_ctrl_x_key(0, 15), Some(false));
+        assert_eq!(classify_ctrl_x_key(2, 25), Some(true));
+        assert_eq!(classify_ctrl_x_key(2, 14), Some(false));
+        assert_eq!(classify_ctrl_x_key(13, 15), Some(true));
+        assert_eq!(classify_ctrl_x_key(19, 18), Some(true));
+        assert_eq!(classify_ctrl_x_key(999, 14), None);
+    }
+
+    #[test]
+    fn strip_caret_numbers_slice_handles_lists_and_edge_cases() {
+        let mut buf = *b".,w^5,b^12,u^,t^3x,i^0";
+        let len = strip_caret_numbers_slice(&mut buf);
+        assert_eq!(&buf[..len], b".,w,b,u^,t^3x,i");
+
+        let mut single = *b"o^42";
+        let len = strip_caret_numbers_slice(&mut single);
+        assert_eq!(&single[..len], b"o");
+
+        let mut empty = [];
+        assert_eq!(strip_caret_numbers_slice(&mut empty), 0);
+    }
+
+    #[test]
+    fn parse_cpt_max_matches_cases() {
+        assert_eq!(parse_cpt_max_matches(b"w^10"), Some(10));
+        assert_eq!(parse_cpt_max_matches(b"b^0"), Some(0));
+        assert_eq!(parse_cpt_max_matches(b"o^ 25abc"), Some(25));
+        assert_eq!(parse_cpt_max_matches(b"u^-3"), Some(-3));
+        assert_eq!(parse_cpt_max_matches(b"w^"), Some(0));
+        assert_eq!(parse_cpt_max_matches(b"w"), None);
+        assert_eq!(parse_cpt_max_matches(b""), None);
     }
 }
 

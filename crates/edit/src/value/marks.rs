@@ -1348,6 +1348,92 @@ unsafe fn show_one_mark(c: i32, arg: *mut u8, p: *mut Position, name_arg: *mut u
     }
 }
 export!(reovim_show_one_mark,show_one_mark,(c:i32,arg:*mut u8,p:*mut Position,name_arg:*mut u8,current:i32) -> ());
+/// Map an uppercase letter `'A'..='Z'` (`0..26`) or digit `'0'..='9'` (`26..36`)
+/// to its global mark table slot index.
+fn global_mark_index(key: u8) -> Option<usize> {
+    if key.is_ascii_uppercase() {
+        Some(usize::from(key - b'A'))
+    } else if key.is_ascii_digit() {
+        Some(usize::from(key - b'0') + 26)
+    } else {
+        None
+    }
+}
+
+/// Map a global mark table slot index (`0..36`) back to its mark character (`'A'..='Z'`, `'0'..='9'`).
+fn global_mark_char(idx: usize) -> Option<u8> {
+    if idx < 26 {
+        Some(b'A' + idx as u8)
+    } else if idx < 36 {
+        Some(b'0' + (idx - 26) as u8)
+    } else {
+        None
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DelmarkAction {
+    LowerRange(u8, u8),
+    GlobalRange(u8, u8),
+    Special { key: u8, offset: usize, full: bool },
+    Skip,
+}
+
+/// Parse the next token from `:delmarks` argument bytes, returning `(action, bytes_consumed)`
+/// or `Err(())` when the current position starts an invalid mark or range.
+fn parse_delmark_token(input: &[u8]) -> Result<(DelmarkAction, usize), ()> {
+    let Some(&c) = input.first() else {
+        return Err(());
+    };
+    let lower = c.is_ascii_lowercase();
+    let digit = c.is_ascii_digit();
+    if lower || digit || c.is_ascii_uppercase() {
+        let (to, consumed) = if input.get(1) == Some(&b'-') {
+            let Some(&end) = input.get(2) else {
+                return Err(());
+            };
+            let same_class = if lower {
+                end.is_ascii_lowercase()
+            } else if digit {
+                end.is_ascii_digit()
+            } else {
+                end.is_ascii_uppercase()
+            };
+            if !same_class || end < c {
+                return Err(());
+            }
+            (end, 3)
+        } else {
+            (c, 1)
+        };
+        let action = if lower {
+            DelmarkAction::LowerRange(c, to)
+        } else {
+            DelmarkAction::GlobalRange(c, to)
+        };
+        return Ok((action, consumed));
+    }
+    let (offset, full) = match c {
+        b'"' => (MARKHOST_BUF_LAST_CURSOR, true),
+        b'^' => (MARKHOST_BUF_LAST_INSERT, true),
+        b'.' => (1544_usize, true),
+        b'[' => (MARKHOST_BUF_OP_START, false),
+        b']' => (7728_usize, false),
+        b'<' => (MARKHOST_BUF_VISUAL_START, false),
+        b'>' => (MARKHOST_BUF_VISUAL_END, false),
+        b':' | b' ' => return Ok((DelmarkAction::Skip, 1)),
+        _ => return Err(()),
+    };
+    Ok((
+        DelmarkAction::Special {
+            key: c,
+            offset,
+            full,
+        },
+        1,
+    ))
+}
+
 unsafe fn ex_marks(eap: *mut c_void) {
     unsafe {
         let mut arg = load::<*mut u8>(eap, MARKHOST_EX_ARG);
@@ -1380,11 +1466,7 @@ unsafe fn ex_marks(eap: *mut c_void) {
             };
             if !name.is_null() {
                 show_one_mark(
-                    if i >= 26 {
-                        i as i32 - 26 + 48
-                    } else {
-                        i as i32 + 65
-                    },
+                    i32::from(global_mark_char(i).unwrap_or(0)),
                     arg,
                     &raw mut (*m).mark.position,
                     name,
@@ -1480,33 +1562,16 @@ unsafe fn ex_delmarks(eap: *mut c_void) {
             return;
         }
         let time = crate::os_time::reovim_os_time();
-        let mut p = arg;
-        while *p != 0 {
-            let c = *p;
-            let lower = c.is_ascii_lowercase();
-            let digit = c.is_ascii_digit();
-            if lower || digit || c.is_ascii_uppercase() {
-                let from = c;
-                let to;
-                if *p.add(1) == b'-' {
-                    to = *p.add(2);
-                    if !(if lower {
-                        to.is_ascii_lowercase()
-                    } else if digit {
-                        to.is_ascii_digit()
-                    } else {
-                        to.is_ascii_uppercase()
-                    }) || to < from
-                    {
-                        self::retired::reovim_mark_ui_error(4, p);
-                        return;
-                    }
-                    p = p.add(2);
-                } else {
-                    to = from;
-                }
-                for key in from..=to {
-                    if lower {
+        let arg_bytes = core::ffi::CStr::from_ptr(arg.cast()).to_bytes();
+        let mut offset = 0usize;
+        while offset < arg_bytes.len() {
+            let Ok((action, consumed)) = parse_delmark_token(&arg_bytes[offset..]) else {
+                self::retired::reovim_mark_ui_error(4, arg.add(offset));
+                return;
+            };
+            match action {
+                DelmarkAction::LowerRange(from, to) => {
+                    for key in from..=to {
                         let m = field::<Mark>(*host::current_buf(), MARKHOST_BUF_NAMED)
                             .add((key - b'a') as usize);
                         if (*m).position.line != 0 {
@@ -1514,9 +1579,14 @@ unsafe fn ex_delmarks(eap: *mut c_void) {
                         }
                         (*m).position.line = 0;
                         (*m).timestamp = time;
-                    } else {
-                        let index = if digit { key - b'0' + 26 } else { key - b'A' };
-                        let m = host::global_marks().add(index as usize);
+                    }
+                }
+                DelmarkAction::GlobalRange(from, to) => {
+                    for key in from..=to {
+                        let Some(index) = global_mark_index(key) else {
+                            continue;
+                        };
+                        let m = host::global_marks().add(index);
                         if (*m).mark.position.line != 0 {
                             let b = crate::value::window::reovim_buflist_findnr((*m).mark.number);
                             do_markset_autocmd(
@@ -1532,35 +1602,24 @@ unsafe fn ex_delmarks(eap: *mut c_void) {
                         (*m).name = ptr::null_mut();
                     }
                 }
-            } else {
-                let (off, full) = match c {
-                    b'"' => (MARKHOST_BUF_LAST_CURSOR, true),
-                    b'^' => (MARKHOST_BUF_LAST_INSERT, true),
-                    b'.' => (1544_usize, true),
-                    b'[' => (MARKHOST_BUF_OP_START, false),
-                    b']' => (7728_usize, false),
-                    b'<' => (MARKHOST_BUF_VISUAL_START, false),
-                    b'>' => (MARKHOST_BUF_VISUAL_END, false),
-                    b':' | b' ' => {
-                        p = p.add(1);
-                        continue;
+                DelmarkAction::Special {
+                    key,
+                    offset: field_off,
+                    full,
+                } => {
+                    let target = field::<Position>(*host::current_buf(), field_off);
+                    if (*target).line != 0 {
+                        do_markset_autocmd(key as i8, &mut pos, *host::current_buf());
                     }
-                    _ => {
-                        self::retired::reovim_mark_ui_error(4, p);
-                        return;
+                    if full {
+                        clear_mark(target.cast(), time);
+                    } else {
+                        (*target).line = 0;
                     }
-                };
-                let target = field::<Position>(*host::current_buf(), off);
-                if (*target).line != 0 {
-                    do_markset_autocmd(c as i8, &mut pos, *host::current_buf());
                 }
-                if full {
-                    clear_mark(target.cast(), time);
-                } else {
-                    (*target).line = 0;
-                }
+                DelmarkAction::Skip => {}
             }
-            p = p.add(1);
+            offset += consumed;
         }
     }
 }
@@ -2157,97 +2216,103 @@ export!(reovim_get_raw_global_mark,get_raw_global_mark,(name:c_char) -> Extended
 pub mod direct {
     use super::*;
 
-    pub(crate) unsafe fn cleanup_jumplist(w: *mut c_void, loadfiles: bool) {
-        unsafe { reovim_cleanup_jumplist(w, loadfiles) }
-    }
-
-    pub(crate) unsafe fn free_fmark(m: Mark) {
-        unsafe { reovim_free_fmark(m) }
-    }
-
-    pub(crate) unsafe fn free_xfmark(m: ExtendedMark) {
-        unsafe { reovim_free_xfmark(m) }
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub unsafe fn mark_adjust_buf(
-        b: *mut c_void,
-        first: i32,
-        last: i32,
-        amount: i32,
-        after: i32,
-        adjust_folds: bool,
-        mode: i32,
-        op: i32,
-    ) {
-        // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-        unsafe { reovim_mark_adjust_buf(b, first, last, amount, after, adjust_folds, mode, op) }
-    }
-
-    pub(crate) unsafe fn mark_buffer_iter(
-        iter: *const c_void,
-        b: *mut c_void,
-        name: *mut c_char,
-        out: *mut Mark,
-    ) -> *const c_void {
-        unsafe { reovim_mark_buffer_iter(iter, b, name, out) }
-    }
-
-    pub(crate) unsafe fn mark_get(
-        b: *mut c_void,
-        w: *mut c_void,
-        out: *mut Mark,
-        flags: i32,
-        name: i32,
-    ) -> *mut Mark {
-        unsafe { reovim_mark_get(b, w, out, flags, name) }
-    }
-
-    pub(crate) unsafe fn mark_global_iter(
-        iter: *const c_void,
-        name: *mut c_char,
-        out: *mut ExtendedMark,
-    ) -> *const c_void {
-        unsafe { reovim_mark_global_iter(iter, name, out) }
-    }
-
-    pub(crate) unsafe fn mark_jumplist_iter(
-        iter: *const c_void,
-        w: *mut c_void,
-        out: *mut ExtendedMark,
-    ) -> *const c_void {
-        unsafe { reovim_mark_jumplist_iter(iter, w, out) }
-    }
+    pub(crate) use super::reovim_cleanup_jumplist as cleanup_jumplist;
+    pub(crate) use super::reovim_free_fmark as free_fmark;
+    pub(crate) use super::reovim_free_xfmark as free_xfmark;
+    pub use super::reovim_mark_adjust_buf as mark_adjust_buf;
+    pub(crate) use super::reovim_mark_buffer_iter as mark_buffer_iter;
+    pub(crate) use super::reovim_mark_get as mark_get;
+    pub(crate) use super::reovim_mark_global_iter as mark_global_iter;
+    pub(crate) use super::reovim_mark_jumplist_iter as mark_jumplist_iter;
+    pub(crate) use super::reovim_set_last_cursor as set_last_cursor;
+    pub(crate) use super::reovim_setpcmark as setpcmark;
 
     pub(crate) unsafe fn mark_set_global(name: i8, m: ExtendedMark, update: bool) -> bool {
-        // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
+        // SAFETY: Caller obeys the `reovim_mark_set_global` C-ABI contract.
         unsafe { reovim_mark_set_global(name as c_char, m, update) }
     }
 
     pub(crate) unsafe fn mark_set_local(name: i8, b: *mut c_void, m: Mark, update: bool) -> bool {
-        // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
+        // SAFETY: Caller obeys the `reovim_mark_set_local` C-ABI contract.
         unsafe { reovim_mark_set_local(name as c_char, b, m, update) }
-    }
-
-    pub(crate) unsafe fn set_last_cursor(w: *mut c_void) {
-        unsafe { reovim_set_last_cursor(w) }
-    }
-
-    pub(crate) unsafe fn setpcmark() {
-        unsafe { reovim_setpcmark() }
     }
 }
 
 pub mod host {
     pub use super::retired::host_retired::*;
+    pub use crate::cursor::plines::reovim_linetabsize_eol as tabsize;
+    pub use crate::cursor::viewport::reovim_set_topline as topline;
+}
+
+#[cfg(test)]
+mod tests {
     use super::*;
 
-    #[inline]
-    pub unsafe fn topline(a0: *mut c_void, a1: i32) {
-        unsafe { crate::cursor::viewport::reovim_set_topline(a0, a1) }
+    #[test]
+    fn global_mark_index_and_char_roundtrip() {
+        for idx in 0..26 {
+            let ch = b'A' + idx as u8;
+            assert_eq!(global_mark_index(ch), Some(idx));
+            assert_eq!(global_mark_char(idx), Some(ch));
+        }
+        for idx in 26..36 {
+            let ch = b'0' + (idx - 26) as u8;
+            assert_eq!(global_mark_index(ch), Some(idx));
+            assert_eq!(global_mark_char(idx), Some(ch));
+        }
+        assert_eq!(global_mark_index(b'a'), None);
+        assert_eq!(global_mark_index(b'!'), None);
+        assert_eq!(global_mark_char(36), None);
     }
-    #[inline]
-    pub unsafe fn tabsize(a0: *mut c_void, a1: i32) -> i32 {
-        unsafe { crate::cursor::plines::reovim_linetabsize_eol(a0, a1) }
+
+    #[test]
+    fn parse_delmark_token_ranges_specials_and_errors() {
+        assert_eq!(
+            parse_delmark_token(b"a-z"),
+            Ok((DelmarkAction::LowerRange(b'a', b'z'), 3))
+        );
+        assert_eq!(
+            parse_delmark_token(b"A-Z"),
+            Ok((DelmarkAction::GlobalRange(b'A', b'Z'), 3))
+        );
+        assert_eq!(
+            parse_delmark_token(b"0-9"),
+            Ok((DelmarkAction::GlobalRange(b'0', b'9'), 3))
+        );
+        assert_eq!(
+            parse_delmark_token(b"ab"),
+            Ok((DelmarkAction::LowerRange(b'a', b'a'), 1))
+        );
+        assert_eq!(
+            parse_delmark_token(b"\"x"),
+            Ok((
+                DelmarkAction::Special {
+                    key: b'"',
+                    offset: MARKHOST_BUF_LAST_CURSOR,
+                    full: true,
+                },
+                1,
+            ))
+        );
+        assert_eq!(
+            parse_delmark_token(b"["),
+            Ok((
+                DelmarkAction::Special {
+                    key: b'[',
+                    offset: MARKHOST_BUF_OP_START,
+                    full: false,
+                },
+                1,
+            ))
+        );
+        assert_eq!(parse_delmark_token(b" "), Ok((DelmarkAction::Skip, 1)));
+        assert_eq!(parse_delmark_token(b":"), Ok((DelmarkAction::Skip, 1)));
+        // Invalid ranges and trailing dash
+        assert_eq!(parse_delmark_token(b"z-a"), Err(()));
+        assert_eq!(parse_delmark_token(b"a-Z"), Err(()));
+        assert_eq!(parse_delmark_token(b"0-a"), Err(()));
+        assert_eq!(parse_delmark_token(b"a-"), Err(()));
+        assert_eq!(parse_delmark_token(b"!"), Err(()));
+        assert_eq!(parse_delmark_token(b""), Err(()));
     }
 }

@@ -286,22 +286,11 @@ const PUM_WIDTH_CACHE_MAX_ENTRIES: usize = 4096;
 /// Fast printable-ASCII display width (`0x20..=0x7e` -> width == byte length).
 /// Returns `None` if any control char, DEL, or non-ASCII byte is present.
 #[inline]
-unsafe fn ascii_printable_width(text: *const u8) -> Option<i32> {
-    // SAFETY: caller guarantees `text` is a valid NUL-terminated C string.
-    unsafe {
-        let mut p = text;
-        let mut len = 0i32;
-        loop {
-            let b = *p;
-            if b == 0 {
-                return Some(len);
-            }
-            if !(0x20..=0x7e).contains(&b) {
-                return None;
-            }
-            len += 1;
-            p = p.add(1);
-        }
+fn ascii_printable_width_bytes(bytes: &[u8]) -> Option<i32> {
+    if bytes.iter().all(|&b| (0x20..=0x7e).contains(&b)) {
+        i32::try_from(bytes.len()).ok()
+    } else {
+        None
     }
 }
 
@@ -313,13 +302,13 @@ unsafe fn cached_item_width(
 ) -> i32 {
     // SAFETY: caller guarantees `text` is a valid NUL-terminated C string.
     unsafe {
+        let len = crate::garray::string_len(text);
+        let bytes = core::slice::from_raw_parts(text, len);
         if widths.count == 0
-            && let Some(w) = ascii_printable_width(text)
+            && let Some(w) = ascii_printable_width_bytes(bytes)
         {
             return w;
         }
-        let len = crate::garray::string_len(text);
-        let bytes = core::slice::from_raw_parts(text, len);
         if let Some(&w) = cache.non_ascii.get(bytes) {
             return w;
         }
@@ -386,6 +375,103 @@ unsafe fn compute_size_cached(changed: bool) {
     }
 }
 
+fn should_place_above(
+    size: i32,
+    cursor: i32,
+    above: i32,
+    below: i32,
+    border: i32,
+    p_ph: i64,
+) -> bool {
+    let mut height = size.min(10);
+    if p_ph > 0 && (height as i64) > p_ph {
+        height = p_ph as i32;
+    }
+    cursor + 2 + border >= below - height && cursor - above > (below - above) / 2
+}
+
+fn compute_vertical_above(
+    size: i32,
+    cursor: i32,
+    above: i32,
+    border: i32,
+    p_ph: i64,
+    context: i32,
+) -> (i32, i32) {
+    let (mut row, mut height) = if cursor >= size + context {
+        (cursor - size - context, size)
+    } else {
+        (0, cursor - context)
+    };
+    if p_ph > 0 && (height as i64) > p_ph {
+        row += height - p_ph as i32;
+        height = p_ph as i32;
+    }
+    if border > 0 && border + row + height >= cursor {
+        if row < 2 {
+            height -= border;
+        } else {
+            row -= border;
+        }
+    }
+    if above > 0 && row < above && height > above {
+        row = above;
+        height = cursor - above;
+    }
+    (row, height)
+}
+
+struct VerticalBelowInput {
+    size: i32,
+    cursor: i32,
+    above: i32,
+    below: i32,
+    border: i32,
+    p_ph: i64,
+    cmdline_row: i32,
+    context: i32,
+}
+
+fn compute_vertical_below(input: VerticalBelowInput) -> (i32, i32) {
+    let mut row = input.cursor + input.context;
+    let mut height = (input.below - row).min(input.size);
+    if input.p_ph > 0 && (height as i64) > input.p_ph {
+        height = input.p_ph as i32;
+    }
+    if row + height + input.border >= input.cmdline_row {
+        height -= input.border;
+    }
+    if input.above > 0 && row < input.above && height > input.above {
+        row = input.above;
+        height = input.cursor - input.above;
+    }
+    (row, height)
+}
+
+fn compute_aligned_width(mut width: i32, p_pw: i64, p_pmw: i64, available: i32) -> (i32, bool) {
+    let mut padding = true;
+    if (width as i64) < p_pw {
+        width = p_pw as i32;
+        padding = false;
+    }
+    if p_pmw > 0 && (width as i64) > p_pmw {
+        width = p_pmw as i32;
+        padding = false;
+    }
+    let final_width = width + i32::from(padding && (width as i64) >= p_pw);
+    (final_width, available >= final_width)
+}
+
+fn border_width_from_value(value: &[u8], none_val: &[u8], shadow_val: &[u8]) -> i32 {
+    if value.is_empty() || value == none_val {
+        0
+    } else if value == shadow_val {
+        1
+    } else {
+        2
+    }
+}
+
 unsafe fn vertical(
     size: i32,
     target: *mut c_void,
@@ -394,19 +480,16 @@ unsafe fn vertical(
     below: i32,
     border: i32,
 ) {
+    // SAFETY: Caller invokes on the main editor thread with valid window/global state.
     unsafe {
         let s = pum_state();
-        (*s).height = size.min(10);
-        if *(&raw const globals_retired::p_ph).cast::<i64>() > 0
-            && (*s).height as i64 > *(&raw const globals_retired::p_ph).cast::<i64>()
-        {
-            (*s).height = *(&raw const globals_retired::p_ph).cast::<i64>() as i32;
-        }
-        if cursor + 2 + border >= below - (*s).height && cursor - above > (below - above) / 2 {
-            (*s).above = true;
-            let context = if *(&raw const globals_retired::State).cast::<i32>() & COMMAND_MODE != 0
-                && target.is_null()
-            {
+        let p_ph = *(&raw const globals_retired::p_ph).cast::<i64>();
+        let place_above = should_place_above(size, cursor, above, below, border, p_ph);
+        (*s).above = place_above;
+        let is_cmd = *(&raw const globals_retired::State).cast::<i32>() & COMMAND_MODE != 0
+            && target.is_null();
+        let (row, height) = if place_above {
+            let context = if is_cmd {
                 0
             } else {
                 2.min(
@@ -415,31 +498,9 @@ unsafe fn vertical(
                         - load::<i32>(target, WINDOW_CLINE[0]),
                 )
             };
-            if cursor >= size + context {
-                (*s).row = cursor - size - context;
-                (*s).height = size;
-            } else {
-                (*s).row = 0;
-                (*s).height = cursor - context;
-            }
-            if *(&raw const globals_retired::p_ph).cast::<i64>() > 0
-                && (*s).height as i64 > *(&raw const globals_retired::p_ph).cast::<i64>()
-            {
-                (*s).row += (*s).height - *(&raw const globals_retired::p_ph).cast::<i64>() as i32;
-                (*s).height = *(&raw const globals_retired::p_ph).cast::<i64>() as i32;
-            }
-            if border > 0 && border + (*s).row + (*s).height >= cursor {
-                if (*s).row < 2 {
-                    (*s).height -= border;
-                } else {
-                    (*s).row -= border;
-                }
-            }
+            compute_vertical_above(size, cursor, above, border, p_ph, context)
         } else {
-            (*s).above = false;
-            let context = if *(&raw const globals_retired::State).cast::<i32>() & COMMAND_MODE != 0
-                && target.is_null()
-            {
+            let context = if is_cmd {
                 0
             } else {
                 // The callback may change editor state; borrow only after it returns.
@@ -450,43 +511,30 @@ unsafe fn vertical(
                             .read(reovim_state::typed_refs::win::WROW),
                 )
             };
-            (*s).row = cursor + context;
-            (*s).height = (below - (*s).row).min(size);
-            if *(&raw const globals_retired::p_ph).cast::<i64>() > 0
-                && (*s).height as i64 > *(&raw const globals_retired::p_ph).cast::<i64>()
-            {
-                (*s).height = *(&raw const globals_retired::p_ph).cast::<i64>() as i32;
-            }
-            if (*s).row + (*s).height + border
-                >= *(&raw const globals_retired::cmdline_row).cast::<i32>()
-            {
-                (*s).height -= border;
-            }
-        }
-        if above > 0 && (*s).row < above && (*s).height > above {
-            (*s).row = above;
-            (*s).height = cursor - above;
-        }
+            let cmdline_row = *(&raw const globals_retired::cmdline_row).cast::<i32>();
+            compute_vertical_below(VerticalBelowInput {
+                size,
+                cursor,
+                above,
+                below,
+                border,
+                p_ph,
+                cmdline_row,
+                context,
+            })
+        };
+        (*s).row = row;
+        (*s).height = height;
     }
 }
-unsafe fn aligned_width(mut width: i32, available: i32) -> bool {
+unsafe fn aligned_width(width: i32, available: i32) -> bool {
+    // SAFETY: Caller invokes on the main editor thread with valid popupmenu globals.
     unsafe {
-        let mut padding = true;
-        if (width as i64) < *(&raw const globals_retired::p_pw).cast::<i64>() {
-            width = *(&raw const globals_retired::p_pw).cast::<i64>() as i32;
-            padding = false;
-        }
-        if *(&raw const globals_retired::p_pmw).cast::<i64>() > 0
-            && width as i64 > *(&raw const globals_retired::p_pmw).cast::<i64>()
-        {
-            width = *(&raw const globals_retired::p_pmw).cast::<i64>() as i32;
-            padding = false;
-        }
-        (*pum_state()).width = width
-            + i32::from(
-                padding && width as i64 >= *(&raw const globals_retired::p_pw).cast::<i64>(),
-            );
-        available >= (*pum_state()).width
+        let p_pw = *(&raw const globals_retired::p_pw).cast::<i64>();
+        let p_pmw = *(&raw const globals_retired::p_pmw).cast::<i64>();
+        let (final_width, fits) = compute_aligned_width(width, p_pw, p_pmw, available);
+        (*pum_state()).width = final_width;
+        fits
     }
 }
 unsafe fn horizontal(target: *mut c_void, cursor: i32, border: i32) {
@@ -532,40 +580,21 @@ unsafe fn horizontal(target: *mut c_void, cursor: i32, border: i32) {
         (*s).width = max - (*s).scrollbar - border;
     }
 }
-unsafe fn equal(mut a: *const u8, mut b: *const u8) -> bool {
-    unsafe {
-        while *a == *b {
-            if *a == 0 {
-                return true;
-            }
-            a = a.add(1);
-            b = b.add(1);
-        }
-        false
-    }
-}
 unsafe fn border_width() -> i32 {
+    // SAFETY: `popup_border` and `opt_winborder_values` hold valid NUL-terminated C strings.
     unsafe {
-        let value = *crate::options::host::popup_border();
-        if *value == 0
-            || equal(
-                value,
-                *(&raw const globals_retired::opt_winborder_values)
-                    .cast::<*const u8>()
-                    .add(7),
-            )
-        {
-            0
-        } else if equal(
-            value,
+        let value = crate::options::bytes(*crate::options::host::popup_border());
+        let none_val = crate::options::bytes(
+            *(&raw const globals_retired::opt_winborder_values)
+                .cast::<*const u8>()
+                .add(7),
+        );
+        let shadow_val = crate::options::bytes(
             *(&raw const globals_retired::opt_winborder_values)
                 .cast::<*const u8>()
                 .add(3),
-        ) {
-            1
-        } else {
-            2
-        }
+        );
+        border_width_from_value(value, none_val, shadow_val)
     }
 }
 unsafe fn window_attribute(kind: i32) -> i32 {
@@ -2136,12 +2165,13 @@ unsafe fn redraw(config: *mut c_void) {
                 crate::options::host::clear_error(&mut error);
                 return;
             }
-            if equal(
-                *crate::options::host::popup_border(),
-                *(&raw const globals_retired::opt_winborder_values)
-                    .cast::<*const u8>()
-                    .add(3),
-            ) {
+            if crate::options::bytes(*crate::options::host::popup_border())
+                == crate::options::bytes(
+                    *(&raw const globals_retired::opt_winborder_values)
+                        .cast::<*const u8>()
+                        .add(3),
+                )
+            {
                 config
                     .cast::<u8>()
                     .add(BORDER_SHADOW)
@@ -2836,5 +2866,67 @@ mod tests {
         let fp_a_bc = pum_slices_fingerprint(&[(Some(b"a"), Some(b"bc"), None)]);
         assert_ne!(fp_null, fp_empty);
         assert_ne!(fp_ab_c, fp_a_bc);
+    }
+
+    #[test]
+    fn ascii_printable_width_bytes_accepts_printable_and_rejects_control_or_utf8() {
+        assert_eq!(ascii_printable_width_bytes(b""), Some(0));
+        assert_eq!(ascii_printable_width_bytes(b"hello world!~"), Some(13));
+        assert_eq!(ascii_printable_width_bytes(b"a\tb"), None);
+        assert_eq!(ascii_printable_width_bytes(b"a\x1fb"), None);
+        assert_eq!(ascii_printable_width_bytes(b"a\x7fb"), None);
+        assert_eq!(ascii_printable_width_bytes("café".as_bytes()), None);
+    }
+
+    #[test]
+    fn compute_aligned_width_clamps_and_pads() {
+        assert_eq!(compute_aligned_width(10, 15, 0, 20), (15, true));
+        assert_eq!(compute_aligned_width(10, 15, 0, 14), (15, false));
+        assert_eq!(compute_aligned_width(20, 15, 0, 25), (21, true));
+        assert_eq!(compute_aligned_width(30, 15, 25, 25), (25, true));
+        assert_eq!(compute_aligned_width(30, 15, 25, 24), (25, false));
+    }
+
+    #[test]
+    fn vertical_layout_places_above_or_below_with_pumheight_and_border() {
+        assert!(!should_place_above(5, 3, 0, 24, 0, 0));
+        assert!(should_place_above(5, 20, 0, 24, 0, 0));
+        assert_eq!(compute_vertical_above(5, 20, 0, 0, 0, 1), (14, 5));
+        assert_eq!(compute_vertical_above(10, 20, 0, 2, 4, 0), (14, 4));
+        assert_eq!(
+            compute_vertical_below(VerticalBelowInput {
+                size: 10,
+                cursor: 5,
+                above: 0,
+                below: 24,
+                border: 0,
+                p_ph: 6,
+                cmdline_row: 24,
+                context: 1,
+            }),
+            (6, 6)
+        );
+        assert_eq!(
+            compute_vertical_below(VerticalBelowInput {
+                size: 10,
+                cursor: 15,
+                above: 0,
+                below: 24,
+                border: 2,
+                p_ph: 0,
+                cmdline_row: 24,
+                context: 1,
+            }),
+            (16, 6)
+        );
+    }
+
+    #[test]
+    fn border_width_from_value_classifies_styles() {
+        assert_eq!(border_width_from_value(b"", b"none", b"shadow"), 0);
+        assert_eq!(border_width_from_value(b"none", b"none", b"shadow"), 0);
+        assert_eq!(border_width_from_value(b"shadow", b"none", b"shadow"), 1);
+        assert_eq!(border_width_from_value(b"single", b"none", b"shadow"), 2);
+        assert_eq!(border_width_from_value(b"rounded", b"none", b"shadow"), 2);
     }
 }

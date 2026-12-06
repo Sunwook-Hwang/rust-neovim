@@ -7,7 +7,10 @@ pub(crate) mod retired;
 
 macro_rules! export {
     ($symbol:ident,$kernel:ident,($($arg:ident:$ty:ty),*) -> $ret:ty) => {
-        pub(super) unsafe fn $symbol($($arg:$ty),*) -> $ret {
+        /// # Safety
+        /// Caller satisfies the corresponding `indent_c.c` editor-state contract.
+        pub unsafe fn $symbol($($arg:$ty),*) -> $ret {
+            // SAFETY: Caller satisfies the corresponding `indent_c.c` editor-state contract.
             unsafe { $kernel($($arg),*) }
         }
     };

@@ -190,7 +190,7 @@ pub(in crate::tui) unsafe extern "C" fn reovim_tui_grid_cursor_goto(tui: Tui, ro
         write(tui, h.col, col as i32);
     }
 }
-pub(in crate::tui) unsafe extern "C" fn reovim_tui_set_size(tui: Tui, width: i32, height: i32) {
+pub unsafe extern "C" fn reovim_tui_set_size(tui: Tui, width: i32, height: i32) {
     unsafe {
         let h = super::super::retired::grid_events_host();
         let r = super::super::retired::render_host();
@@ -311,7 +311,7 @@ pub(in crate::tui) unsafe extern "C" fn reovim_tui_hl_attr_define(
         (*v).items.add(index).write(attrs);
     }
 }
-pub(in crate::tui) unsafe extern "C" fn reovim_tui_default_colors_set(
+pub unsafe extern "C" fn reovim_tui_default_colors_set(
     tui: Tui,
     fg: i64,
     bg: i64,
@@ -495,7 +495,7 @@ pub(crate) unsafe extern "C" fn reovim_tui_raw_line(
         }
     }
 }
-pub(in crate::tui) unsafe extern "C" fn reovim_tui_flush(tui: Tui) {
+pub unsafe extern "C" fn reovim_tui_flush(tui: Tui) {
     unsafe {
         let h = super::super::retired::grid_events_host();
         let loop_ = read(tui, h.loop_);
@@ -520,8 +520,8 @@ pub(in crate::tui) unsafe extern "C" fn reovim_tui_flush(tui: Tui) {
 pub(crate) unsafe extern "C" fn reovim_tui_is_stopped(tui: Tui) -> bool {
     unsafe { read(tui, super::super::retired::grid_events_host().stopped) }
 }
-pub(in crate::tui) unsafe extern "C" fn reovim_tui_update_menu(_: Tui) {}
-pub(in crate::tui) unsafe extern "C" fn reovim_tui_set_icon(_: Tui, _: ApiString) {}
+pub unsafe extern "C" fn reovim_tui_update_menu(_: Tui) {}
+pub unsafe extern "C" fn reovim_tui_set_icon(_: Tui, _: ApiString) {}
 
 #[cfg(test)]
 mod tests {

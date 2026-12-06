@@ -71,7 +71,7 @@ unsafe extern "C" fn reovim_tui_set_term_mode(tui: Tui, mode: i32, set: bool) {
         mode_sequence(tui, mode, if set { b"h" } else { b"l" });
     }
 }
-unsafe extern "C" fn reovim_tui_handle_term_mode(tui: Tui, mode: i32, state: i32) {
+pub unsafe extern "C" fn reovim_tui_handle_term_mode(tui: Tui, mode: i32, state: i32) {
     unsafe {
         let h = retired::modes();
         let detected = matches!(state, 1..=3);
@@ -119,7 +119,7 @@ unsafe extern "C" fn reovim_tui_query_extended_underline(tui: Tui) {
         write(tui, retired::modes().attr, -1i32);
     }
 }
-unsafe extern "C" fn reovim_tui_enable_extended_underline(tui: Tui) {
+pub unsafe extern "C" fn reovim_tui_enable_extended_underline(tui: Tui) {
     unsafe {
         let h = retired::modes();
         (h.set_if_empty)(tui, h.underline_style, c"\x1b[4:%p1%dm".as_ptr().cast());
@@ -159,13 +159,13 @@ unsafe extern "C" fn reovim_tui_query_bg_color_noflush(tui: Tui) {
         out(tui, b"\x1b]11;?\x07\x1b[5n");
     }
 }
-unsafe extern "C" fn reovim_tui_query_bg_color(tui: Tui) {
+pub unsafe extern "C" fn reovim_tui_query_bg_color(tui: Tui) {
     unsafe {
         reovim_tui_query_bg_color_noflush(tui);
         (retired::modes().flush)(tui);
     }
 }
-unsafe extern "C" fn reovim_tui_mouse_on(tui: Tui) {
+pub unsafe extern "C" fn reovim_tui_mouse_on(tui: Tui) {
     unsafe {
         let h = retired::modes();
         if read::<bool>(tui, h.mouse) {
@@ -179,7 +179,7 @@ unsafe extern "C" fn reovim_tui_mouse_on(tui: Tui) {
         write(tui, h.mouse, true);
     }
 }
-unsafe extern "C" fn reovim_tui_mouse_off(tui: Tui) {
+pub unsafe extern "C" fn reovim_tui_mouse_off(tui: Tui) {
     unsafe {
         let h = retired::modes();
         if !read::<bool>(tui, h.mouse) {

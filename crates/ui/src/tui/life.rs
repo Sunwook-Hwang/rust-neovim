@@ -284,7 +284,7 @@ pub(crate) unsafe extern "C" fn reovim_tui_stop(tui: Tui) {
         legacy::close_handle(tui.byte_add(h.startup_delay_timer), None);
     }
 }
-pub(super) unsafe extern "C" fn reovim_tui_suspend(tui: Tui) {
+pub unsafe extern "C" fn reovim_tui_suspend(tui: Tui) {
     unsafe {
         if super::retired::life_host().stop != 0 {
             reovim_ui_client_detach();

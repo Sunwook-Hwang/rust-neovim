@@ -9,15 +9,17 @@
     dead_code
 )]
 
-use super::{
-    EXT_COUNT, EventCallback, MAX_UI_COUNT, RemoteUi, reovim_do_autocmd_uienter_all,
-    reovim_ui_active, reovim_ui_add_cb, reovim_ui_busy_start, reovim_ui_busy_stop,
-    reovim_ui_call_event, reovim_ui_can_attach_more, reovim_ui_check_cursor_grid,
-    reovim_ui_current_col, reovim_ui_current_row, reovim_ui_cursor_goto, reovim_ui_cursor_shape,
-    reovim_ui_default_colors_set, reovim_ui_flush, reovim_ui_grid_cursor_goto,
-    reovim_ui_gui_attached, reovim_ui_has, reovim_ui_log, reovim_ui_mode_info_set,
-    reovim_ui_override, reovim_ui_refresh, reovim_ui_remove_cb, reovim_ui_rgb_attached,
-    reovim_vim_beep,
+use super::{EXT_COUNT, EventCallback, MAX_UI_COUNT, RemoteUi, reovim_ui_log};
+pub use super::{
+    reovim_do_autocmd_uienter_all as do_autocmd_uienter_all, reovim_ui_active as ui_active,
+    reovim_ui_add_cb as ui_add_cb, reovim_ui_busy_start as ui_busy_start,
+    reovim_ui_busy_stop as ui_busy_stop, reovim_ui_call_event as ui_call_event,
+    reovim_ui_current_col as ui_current_col, reovim_ui_current_row as ui_current_row,
+    reovim_ui_cursor_goto as ui_cursor_goto, reovim_ui_cursor_shape as ui_cursor_shape,
+    reovim_ui_flush as ui_flush, reovim_ui_gui_attached as ui_gui_attached,
+    reovim_ui_has as ui_has, reovim_ui_mode_info_set as ui_mode_info_set,
+    reovim_ui_remove_cb as ui_remove_cb, reovim_ui_rgb_attached as ui_rgb_attached,
+    reovim_vim_beep as vim_beep,
 };
 use crate::decoration::{ApiArray, ApiData, ApiObject, ApiString};
 use crate::highlight::HlAttrs;
@@ -228,77 +230,6 @@ pub(super) unsafe fn reovim_ui_enqueue_refresh(
 }
 
 // SAFETY: the table is immutable; its pointers name process-lifetime objects and callbacks.
-
-// 36 public C entry points retired from `ui.c`.
-pub unsafe extern "C" fn ui_rgb_attached() -> bool {
-    unsafe { reovim_ui_rgb_attached() }
-}
-pub unsafe extern "C" fn ui_gui_attached() -> bool {
-    unsafe { reovim_ui_gui_attached() }
-}
-pub unsafe extern "C" fn ui_override() -> bool {
-    unsafe { reovim_ui_override() }
-}
-pub unsafe extern "C" fn ui_active() -> usize {
-    unsafe { reovim_ui_active() }
-}
-pub unsafe extern "C" fn ui_refresh() {
-    unsafe { reovim_ui_refresh() }
-}
-pub unsafe extern "C" fn ui_default_colors_set() {
-    unsafe { reovim_ui_default_colors_set() }
-}
-pub unsafe extern "C" fn ui_busy_start() {
-    unsafe { reovim_ui_busy_start() }
-}
-pub unsafe extern "C" fn ui_busy_stop() {
-    unsafe { reovim_ui_busy_stop() }
-}
-pub unsafe extern "C" fn vim_beep(val: u32) {
-    unsafe { reovim_vim_beep(val) }
-}
-pub unsafe extern "C" fn do_autocmd_uienter_all() {
-    unsafe { reovim_do_autocmd_uienter_all() }
-}
-pub unsafe extern "C" fn ui_can_attach_more() -> bool {
-    unsafe { reovim_ui_can_attach_more() }
-}
-pub unsafe extern "C" fn ui_cursor_goto(new_row: i32, new_col: i32) {
-    unsafe { reovim_ui_cursor_goto(new_row, new_col) }
-}
-pub unsafe extern "C" fn ui_grid_cursor_goto(grid_handle: i32, new_row: i32, new_col: i32) {
-    unsafe { reovim_ui_grid_cursor_goto(grid_handle, new_row, new_col) }
-}
-pub unsafe extern "C" fn ui_check_cursor_grid(grid_handle: i32) {
-    unsafe { reovim_ui_check_cursor_grid(grid_handle) }
-}
-pub unsafe extern "C" fn ui_mode_info_set() {
-    unsafe { reovim_ui_mode_info_set() }
-}
-pub unsafe extern "C" fn ui_current_row() -> i32 {
-    unsafe { reovim_ui_current_row() }
-}
-pub unsafe extern "C" fn ui_current_col() -> i32 {
-    unsafe { reovim_ui_current_col() }
-}
-pub unsafe extern "C" fn ui_flush() {
-    unsafe { reovim_ui_flush() }
-}
-pub unsafe extern "C" fn ui_cursor_shape() {
-    unsafe { reovim_ui_cursor_shape() }
-}
-pub unsafe extern "C" fn ui_has(ext: i32) -> bool {
-    unsafe { reovim_ui_has(ext) }
-}
-pub unsafe extern "C" fn ui_call_event(name: *mut u8, args: ApiArray) {
-    unsafe { reovim_ui_call_event(name, args) }
-}
-pub unsafe extern "C" fn ui_add_cb(ns_id: u32, cb: i32, ext_widgets: *const bool) {
-    unsafe { reovim_ui_add_cb(ns_id, cb, ext_widgets) }
-}
-pub unsafe extern "C" fn ui_remove_cb(ns_id: u32, checkerr: bool) {
-    unsafe { reovim_ui_remove_cb(ns_id, checkerr) }
-}
 
 // 74 generated `ui_call_*` / `ui_composed_call_*` dispatchers from `ui_events_call.generated.h`.
 pub unsafe extern "C" fn ui_call_mode_info_set(enabled: bool, cursor_styles: ApiArray) {

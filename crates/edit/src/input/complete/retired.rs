@@ -4,36 +4,9 @@
 #![allow(non_upper_case_globals, non_snake_case, clippy::missing_safety_doc)]
 
 use super::{
-    Match, NextState, PopupItem, Source, reovim_check_compl_option, reovim_clear_cpt_callbacks,
-    reovim_compl_match_curr_select, reovim_compl_status_local, reovim_ctrl_x_mode_not_default,
-    reovim_did_set_completefunc, reovim_did_set_omnifunc, reovim_did_set_thesaurusfunc,
-    reovim_f_complete, reovim_f_complete_check, reovim_f_complete_info, reovim_find_line_end,
-    reovim_find_word_end, reovim_find_word_start, reovim_ins_compl_accept_char,
-    reovim_ins_compl_add_infercase, reovim_ins_compl_addfrommatch, reovim_ins_compl_addleader,
-    reovim_ins_compl_bs, reovim_ins_compl_check_keys, reovim_ins_compl_clear,
-    reovim_ins_compl_col_range_attr, reovim_ins_compl_delete, reovim_ins_compl_has_autocomplete,
-    reovim_ins_compl_has_preinsert, reovim_ins_compl_insert, reovim_ins_compl_lnum_in_range,
-    reovim_ins_compl_prep, reovim_ins_compl_show_pum, reovim_ins_complete, reovim_ins_ctrl_x,
-    reovim_pum_wanted, reovim_set_buflocal_cfu_callback, reovim_set_buflocal_cpt_callbacks,
-    reovim_set_buflocal_ofu_callback, reovim_set_cpt_callbacks, reovim_set_ref_in_cpt_callbacks,
-    reovim_set_ref_in_insexpand_funcs, reovim_vim_is_ctrl_x_key,
-    tail::{
-        reovim_compl_status_adding, reovim_compl_status_clear, reovim_compl_status_sol,
-        reovim_ctrl_x_mode_cmdline, reovim_ctrl_x_mode_dictionary, reovim_ctrl_x_mode_files,
-        reovim_ctrl_x_mode_function, reovim_ctrl_x_mode_line_or_eval, reovim_ctrl_x_mode_none,
-        reovim_ctrl_x_mode_normal, reovim_ctrl_x_mode_not_defined_yet, reovim_ctrl_x_mode_omni,
-        reovim_ctrl_x_mode_path_defines, reovim_ctrl_x_mode_path_patterns,
-        reovim_ctrl_x_mode_register, reovim_ctrl_x_mode_scroll, reovim_ctrl_x_mode_spell,
-        reovim_ctrl_x_mode_tags, reovim_ctrl_x_mode_thesaurus, reovim_ctrl_x_mode_whole_line,
-        reovim_f_complete_add, reovim_f_preinserted, reovim_get_cot_flags, reovim_ins_compl_active,
-        reovim_ins_compl_cancel, reovim_ins_compl_col, reovim_ins_compl_enable_autocomplete,
-        reovim_ins_compl_enter_selects, reovim_ins_compl_has_shown_match,
-        reovim_ins_compl_init_get_longest, reovim_ins_compl_interrupted,
-        reovim_ins_compl_is_match_selected, reovim_ins_compl_leader, reovim_ins_compl_len,
-        reovim_ins_compl_long_shown_match, reovim_ins_compl_preinsert_effect,
-        reovim_ins_compl_preinsert_longest, reovim_ins_compl_used_match,
-        reovim_ins_compl_win_active,
-    },
+    Match, NextState, PopupItem, Source, reovim_f_complete, reovim_f_complete_check,
+    reovim_f_complete_info,
+    tail::{reovim_f_complete_add, reovim_f_preinserted},
 };
 use crate::fileio::retired::c_vim_fgets as vim_fgets;
 use crate::upcalls_features::reovim_upcall_feat_tag_find_tags as find_tags;
@@ -41,7 +14,6 @@ use crate::value::typval_retired::reovim_dictionary_number_buffer;
 use crate::{
     decoration::ApiString,
     input::HistoryFunctionData,
-    options::OptionSet,
     storage::{undo::codec::Extmark, updates::Vector},
     value::{Callback, CallbackPayload, Value, mbyte::Position},
 };
@@ -228,292 +200,27 @@ static reovim_completion_next_state: SyncCell<NextState> = SyncCell::new(NextSta
 });
 static reovim_completion_next_state_cleared: SyncCell<bool> = SyncCell::new(false);
 
-// All 78 non-static C entry points of `insexpand.c`.
-
-pub unsafe extern "C" fn ins_ctrl_x() {
-    unsafe { reovim_ins_ctrl_x() }
-}
-
-pub unsafe extern "C" fn ctrl_x_mode_none() -> bool {
-    unsafe { reovim_ctrl_x_mode_none() }
-}
-
-pub unsafe extern "C" fn ctrl_x_mode_normal() -> bool {
-    unsafe { reovim_ctrl_x_mode_normal() }
-}
-
-pub unsafe extern "C" fn ctrl_x_mode_scroll() -> bool {
-    unsafe { reovim_ctrl_x_mode_scroll() }
-}
-
-pub unsafe extern "C" fn ctrl_x_mode_whole_line() -> bool {
-    unsafe { reovim_ctrl_x_mode_whole_line() }
-}
-
-pub unsafe extern "C" fn ctrl_x_mode_files() -> bool {
-    unsafe { reovim_ctrl_x_mode_files() }
-}
-
-pub unsafe extern "C" fn ctrl_x_mode_tags() -> bool {
-    unsafe { reovim_ctrl_x_mode_tags() }
-}
-
-pub unsafe extern "C" fn ctrl_x_mode_path_patterns() -> bool {
-    unsafe { reovim_ctrl_x_mode_path_patterns() }
-}
-
-pub unsafe extern "C" fn ctrl_x_mode_path_defines() -> bool {
-    unsafe { reovim_ctrl_x_mode_path_defines() }
-}
-
-pub unsafe extern "C" fn ctrl_x_mode_dictionary() -> bool {
-    unsafe { reovim_ctrl_x_mode_dictionary() }
-}
-
-pub unsafe extern "C" fn ctrl_x_mode_thesaurus() -> bool {
-    unsafe { reovim_ctrl_x_mode_thesaurus() }
-}
-
-pub unsafe extern "C" fn ctrl_x_mode_cmdline() -> bool {
-    unsafe { reovim_ctrl_x_mode_cmdline() }
-}
-
-pub unsafe extern "C" fn ctrl_x_mode_function() -> bool {
-    unsafe { reovim_ctrl_x_mode_function() }
-}
-
-pub unsafe extern "C" fn ctrl_x_mode_omni() -> bool {
-    unsafe { reovim_ctrl_x_mode_omni() }
-}
-
-pub unsafe extern "C" fn ctrl_x_mode_spell() -> bool {
-    unsafe { reovim_ctrl_x_mode_spell() }
-}
-
-pub unsafe extern "C" fn ctrl_x_mode_line_or_eval() -> bool {
-    unsafe { reovim_ctrl_x_mode_line_or_eval() }
-}
-
-pub unsafe extern "C" fn ctrl_x_mode_register() -> bool {
-    unsafe { reovim_ctrl_x_mode_register() }
-}
-
-pub unsafe extern "C" fn ctrl_x_mode_not_default() -> bool {
-    unsafe { reovim_ctrl_x_mode_not_default() }
-}
-
-pub unsafe extern "C" fn ctrl_x_mode_not_defined_yet() -> bool {
-    unsafe { reovim_ctrl_x_mode_not_defined_yet() }
-}
-
-pub unsafe extern "C" fn compl_status_adding() -> bool {
-    unsafe { reovim_compl_status_adding() }
-}
-
-pub unsafe extern "C" fn compl_status_sol() -> bool {
-    unsafe { reovim_compl_status_sol() }
-}
-
-pub unsafe extern "C" fn compl_status_local() -> bool {
-    unsafe { reovim_compl_status_local() }
-}
-
-pub unsafe extern "C" fn compl_status_clear() {
-    unsafe { reovim_compl_status_clear() }
-}
-
-pub unsafe extern "C" fn check_compl_option(dict_opt: bool) -> bool {
-    unsafe { reovim_check_compl_option(dict_opt) }
-}
-
-pub unsafe extern "C" fn vim_is_ctrl_x_key(c: i32) -> bool {
-    unsafe { reovim_vim_is_ctrl_x_key(c) }
-}
-
-pub unsafe extern "C" fn ins_compl_accept_char(c: i32) -> bool {
-    unsafe { reovim_ins_compl_accept_char(c) }
-}
-
-pub unsafe extern "C" fn ins_compl_add_infercase(
-    str_arg: *mut u8,
-    len: i32,
-    icase: bool,
-    fname: *mut u8,
-    dir: i32,
-    cont_s_ipos: bool,
-    score: i32,
-) -> i32 {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { reovim_ins_compl_add_infercase(str_arg, len, icase, fname, dir, cont_s_ipos, score) }
-}
-
-pub unsafe extern "C" fn ins_compl_is_match_selected() -> bool {
-    unsafe { reovim_ins_compl_is_match_selected() }
-}
-
-pub unsafe extern "C" fn ins_compl_preinsert_longest() -> bool {
-    unsafe { reovim_ins_compl_preinsert_longest() }
-}
-
-pub unsafe extern "C" fn ins_compl_leader() -> *mut u8 {
-    unsafe { reovim_ins_compl_leader() }
-}
-
-pub unsafe extern "C" fn ins_compl_col_range_attr(lnum: i32, col: i32) -> i32 {
-    unsafe { reovim_ins_compl_col_range_attr(lnum, col) }
-}
-
-pub unsafe extern "C" fn ins_compl_lnum_in_range(lnum: i32) -> bool {
-    unsafe { reovim_ins_compl_lnum_in_range(lnum) }
-}
-
-pub unsafe extern "C" fn ins_compl_has_shown_match() -> bool {
-    unsafe { reovim_ins_compl_has_shown_match() }
-}
-
-pub unsafe extern "C" fn ins_compl_long_shown_match() -> bool {
-    unsafe { reovim_ins_compl_long_shown_match() }
-}
-
-pub unsafe extern "C" fn get_cot_flags() -> u32 {
-    unsafe { reovim_get_cot_flags() }
-}
-
-pub unsafe extern "C" fn pum_wanted() -> bool {
-    unsafe { reovim_pum_wanted() }
-}
-
-pub unsafe extern "C" fn ins_compl_show_pum() {
-    unsafe { reovim_ins_compl_show_pum() }
-}
-
-pub unsafe extern "C" fn compl_match_curr_select(selected: i32) -> bool {
-    unsafe { reovim_compl_match_curr_select(selected) }
-}
-
-pub unsafe extern "C" fn find_word_start(ptr_arg: *mut u8) -> *mut u8 {
-    unsafe { reovim_find_word_start(ptr_arg) }
-}
-
-pub unsafe extern "C" fn find_word_end(ptr_arg: *mut u8) -> *mut u8 {
-    unsafe { reovim_find_word_end(ptr_arg) }
-}
-
-pub unsafe extern "C" fn find_line_end(ptr_arg: *mut u8) -> *mut u8 {
-    unsafe { reovim_find_line_end(ptr_arg) }
-}
-
-pub unsafe extern "C" fn ins_compl_clear() {
-    unsafe { reovim_ins_compl_clear() }
-}
-
-pub unsafe extern "C" fn ins_compl_active() -> bool {
-    unsafe { reovim_ins_compl_active() }
-}
-
-pub unsafe extern "C" fn ins_compl_win_active(wp: *mut c_void) -> bool {
-    unsafe { reovim_ins_compl_win_active(wp) }
-}
-
-pub unsafe extern "C" fn ins_compl_used_match() -> bool {
-    unsafe { reovim_ins_compl_used_match() }
-}
-
-pub unsafe extern "C" fn ins_compl_init_get_longest() {
-    unsafe { reovim_ins_compl_init_get_longest() }
-}
-
-pub unsafe extern "C" fn ins_compl_interrupted() -> bool {
-    unsafe { reovim_ins_compl_interrupted() }
-}
-
-pub unsafe extern "C" fn ins_compl_enter_selects() -> bool {
-    unsafe { reovim_ins_compl_enter_selects() }
-}
-
-pub unsafe extern "C" fn ins_compl_col() -> i32 {
-    unsafe { reovim_ins_compl_col() }
-}
-
-pub unsafe extern "C" fn ins_compl_len() -> i32 {
-    unsafe { reovim_ins_compl_len() }
-}
-
-pub unsafe extern "C" fn ins_compl_has_preinsert() -> bool {
-    unsafe { reovim_ins_compl_has_preinsert() }
-}
-
-pub unsafe extern "C" fn ins_compl_preinsert_effect() -> bool {
-    unsafe { reovim_ins_compl_preinsert_effect() }
-}
-
-pub unsafe extern "C" fn ins_compl_bs() -> i32 {
-    unsafe { reovim_ins_compl_bs() }
-}
-
-pub unsafe extern "C" fn ins_compl_has_autocomplete() -> bool {
-    unsafe { reovim_ins_compl_has_autocomplete() }
-}
-
-pub unsafe extern "C" fn ins_compl_addleader(c: i32) {
-    unsafe { reovim_ins_compl_addleader(c) }
-}
-
-pub unsafe extern "C" fn ins_compl_addfrommatch() {
-    unsafe { reovim_ins_compl_addfrommatch() }
-}
-
-pub unsafe extern "C" fn ins_compl_cancel() -> bool {
-    unsafe { reovim_ins_compl_cancel() }
-}
-
-pub unsafe extern "C" fn ins_compl_prep(c: i32) -> bool {
-    unsafe { reovim_ins_compl_prep(c) }
-}
-
-pub unsafe extern "C" fn did_set_completefunc(args: *mut OptionSet) -> *const u8 {
-    unsafe { reovim_did_set_completefunc(args) }
-}
-
-pub unsafe extern "C" fn set_buflocal_cfu_callback(buf: *mut c_void) {
-    unsafe { reovim_set_buflocal_cfu_callback(buf) }
-}
-
-pub unsafe extern "C" fn did_set_omnifunc(args: *mut OptionSet) -> *const u8 {
-    unsafe { reovim_did_set_omnifunc(args) }
-}
-
-pub unsafe extern "C" fn set_buflocal_ofu_callback(buf: *mut c_void) {
-    unsafe { reovim_set_buflocal_ofu_callback(buf) }
-}
-
-pub unsafe extern "C" fn clear_cpt_callbacks(callbacks: *mut *mut Callback, count: i32) {
-    unsafe { reovim_clear_cpt_callbacks(callbacks, count) }
-}
-
-pub unsafe extern "C" fn set_buflocal_cpt_callbacks(buf: *mut c_void) {
-    unsafe { reovim_set_buflocal_cpt_callbacks(buf) }
-}
-
-pub unsafe extern "C" fn set_cpt_callbacks(args: *mut OptionSet) -> i32 {
-    unsafe { reovim_set_cpt_callbacks(args) }
-}
-
-pub unsafe extern "C" fn did_set_thesaurusfunc(args: *mut OptionSet) -> *const u8 {
-    unsafe { reovim_did_set_thesaurusfunc(args) }
-}
-
-pub unsafe extern "C" fn set_ref_in_cpt_callbacks(
-    callbacks: *mut Callback,
-    count: i32,
-    copy_id: i32,
-) -> bool {
-    unsafe { reovim_set_ref_in_cpt_callbacks(callbacks, count, copy_id) }
-}
-
-pub unsafe extern "C" fn set_ref_in_insexpand_funcs(copy_id: i32) -> bool {
-    unsafe { reovim_set_ref_in_insexpand_funcs(copy_id) }
-}
+// Live `insexpand.c` entry points re-exported directly without redundant wrappers.
+pub use super::{
+    reovim_ctrl_x_mode_not_default as ctrl_x_mode_not_default,
+    reovim_did_set_completefunc as did_set_completefunc,
+    reovim_did_set_omnifunc as did_set_omnifunc,
+    reovim_did_set_thesaurusfunc as did_set_thesaurusfunc,
+    reovim_ins_compl_add_infercase as ins_compl_add_infercase,
+    reovim_ins_compl_check_keys as ins_compl_check_keys, reovim_ins_complete as ins_complete,
+    reovim_set_buflocal_cfu_callback as set_buflocal_cfu_callback,
+    reovim_set_buflocal_cpt_callbacks as set_buflocal_cpt_callbacks,
+    reovim_set_buflocal_ofu_callback as set_buflocal_ofu_callback,
+    reovim_set_ref_in_cpt_callbacks as set_ref_in_cpt_callbacks,
+    reovim_set_ref_in_insexpand_funcs as set_ref_in_insexpand_funcs,
+    reovim_vim_is_ctrl_x_key as vim_is_ctrl_x_key,
+    tail::{
+        reovim_compl_status_adding as compl_status_adding,
+        reovim_compl_status_sol as compl_status_sol, reovim_ins_compl_active as ins_compl_active,
+        reovim_ins_compl_interrupted as ins_compl_interrupted,
+        reovim_ins_compl_len as ins_compl_len,
+    },
+};
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn f_complete(
@@ -521,6 +228,7 @@ pub unsafe extern "C" fn f_complete(
     rettv: *mut Value,
     fptr: HistoryFunctionData,
 ) {
+    // SAFETY: Caller obeys the VimL builtin C-ABI contract for `f_complete`.
     unsafe { reovim_f_complete(argvars, rettv, fptr) }
 }
 
@@ -530,6 +238,7 @@ pub unsafe extern "C" fn f_complete_add(
     rettv: *mut Value,
     _fptr: HistoryFunctionData,
 ) {
+    // SAFETY: Caller obeys the VimL builtin C-ABI contract for `f_complete_add`.
     unsafe { reovim_f_complete_add(argvars, rettv) }
 }
 
@@ -539,6 +248,7 @@ pub unsafe extern "C" fn f_complete_check(
     rettv: *mut Value,
     fptr: HistoryFunctionData,
 ) {
+    // SAFETY: Caller obeys the VimL builtin C-ABI contract for `f_complete_check`.
     unsafe { reovim_f_complete_check(argvars, rettv, fptr) }
 }
 
@@ -548,27 +258,8 @@ pub unsafe extern "C" fn f_complete_info(
     rettv: *mut Value,
     fptr: HistoryFunctionData,
 ) {
+    // SAFETY: Caller obeys the VimL builtin C-ABI contract for `f_complete_info`.
     unsafe { reovim_f_complete_info(argvars, rettv, fptr) }
-}
-
-pub unsafe extern "C" fn ins_compl_delete(new_leader: bool) {
-    unsafe { reovim_ins_compl_delete(new_leader) }
-}
-
-pub unsafe extern "C" fn ins_compl_insert(move_cursor: bool, insert_prefix: bool) {
-    unsafe { reovim_ins_compl_insert(move_cursor, insert_prefix) }
-}
-
-pub unsafe extern "C" fn ins_compl_check_keys(frequency: i32, in_compl_func: bool) {
-    unsafe { reovim_ins_compl_check_keys(frequency, in_compl_func) }
-}
-
-pub unsafe extern "C" fn ins_complete(c: i32, enable_pum: bool) -> i32 {
-    unsafe { reovim_ins_complete(c, enable_pum) }
-}
-
-pub unsafe extern "C" fn ins_compl_enable_autocomplete() {
-    unsafe { reovim_ins_compl_enable_autocomplete() }
 }
 
 #[unsafe(no_mangle)]
@@ -577,6 +268,7 @@ pub unsafe extern "C" fn f_preinserted(
     rettv: *mut Value,
     _fptr: HistoryFunctionData,
 ) {
+    // SAFETY: Caller obeys the VimL builtin C-ABI contract for `f_preinserted`.
     unsafe { reovim_f_preinserted(rettv) }
 }
 
@@ -684,7 +376,6 @@ pub mod host_retired {
     }
     #[inline(always)]
     pub fn requested() -> *const i32 {
-        // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
         unsafe {
             &raw const (*(&raw const crate::startup::globals_retired::pum_want).cast::<PumWant>())
                 .item
@@ -889,7 +580,6 @@ pub mod host_retired {
     }
     #[inline(always)]
     pub fn popup_wants_active() -> *const bool {
-        // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
         unsafe {
             &raw const (*(&raw const crate::startup::globals_retired::pum_want).cast::<PumWant>())
                 .active
@@ -1174,7 +864,6 @@ pub mod host_retired {
         a4: i32,
         a5: *mut u8,
     ) -> i32 {
-        // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
         unsafe { super::find_tags(a0, a1, a2, a3, a4, a5) }
     }
     #[inline(always)]

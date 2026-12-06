@@ -171,55 +171,18 @@ pub(super) unsafe fn findmatch_any(maxtravel: i64) -> *mut Position {
     unsafe { findmatchlimit(ptr::null_mut(), 0, 0, maxtravel) }
 }
 
-// Entry points `indent_c.c` exported, with their C names and signatures.
-
-/// # Safety
-/// The C contract of `find_start_comment()`.
-pub unsafe extern "C-unwind" fn native_find_start_comment(ind_maxcomment: i32) -> *mut Position {
-    unsafe { reovim_find_start_comment(ind_maxcomment) }
-}
-/// # Safety
-/// "line" is a NUL-terminated line.
-pub unsafe extern "C-unwind" fn native_is_pos_in_string(line: *const u8, col: i32) -> i32 {
-    unsafe { reovim_is_pos_in_string(line, col) }
-}
-/// # Safety
-/// "line" is a NUL-terminated line.
-pub unsafe extern "C-unwind" fn native_cin_is_cinword(line: *const u8) -> bool {
-    unsafe { reovim_cin_is_cinword(line) }
-}
-/// # Safety
-/// `curbuf` is valid.
-pub unsafe extern "C-unwind" fn native_cindent_on() -> bool {
-    unsafe { reovim_cindent_on() }
-}
-/// # Safety
-/// "buf" is a valid buffer.
-pub unsafe extern "C-unwind" fn native_parse_cino(buf: *mut c_void) {
-    unsafe { reovim_parse_cino(buf) }
-}
-/// # Safety
-/// `curbuf`/`curwin` are valid.
-pub unsafe extern "C-unwind" fn native_get_c_indent() -> i32 {
-    unsafe { reovim_get_c_indent() }
-}
-/// # Safety
-/// `curbuf`/`curwin` are valid.
-pub unsafe extern "C-unwind" fn native_in_cinkeys(
-    keytyped: i32,
-    when: i32,
-    line_is_empty: bool,
-) -> bool {
-    unsafe { reovim_in_cinkeys(keytyped, when, line_is_empty) }
-}
-/// # Safety
-/// `curbuf`/`curwin` are valid.
-pub unsafe extern "C-unwind" fn native_do_c_expr_indent() {
-    unsafe { reovim_do_c_expr_indent() }
-}
+// Entry points `indent_c.c` exported, re-exported directly without redundant wrappers.
+pub use super::{
+    reovim_cin_is_cinword as native_cin_is_cinword, reovim_cindent_on as native_cindent_on,
+    reovim_do_c_expr_indent as native_do_c_expr_indent,
+    reovim_find_start_comment as native_find_start_comment,
+    reovim_get_c_indent as native_get_c_indent, reovim_in_cinkeys as native_in_cinkeys,
+    reovim_is_pos_in_string as native_is_pos_in_string, reovim_parse_cino as native_parse_cino,
+};
 /// # Safety
 /// The C contract of the `cindent()` builtin; `fptr` is the pointer-sized
 /// `EvalFuncData` union.
 pub unsafe extern "C" fn f_cindent(argvars: *mut Value, rettv: *mut Value, fptr: Data) {
+    // SAFETY: Caller obeys the `cindent()` builtin C-ABI contract.
     unsafe { reovim_f_cindent(argvars.cast(), rettv.cast(), fptr.null.cast_mut()) }
 }

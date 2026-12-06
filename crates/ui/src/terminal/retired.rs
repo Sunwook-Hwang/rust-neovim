@@ -458,11 +458,24 @@ pub(super) fn mode_host() -> &'static ModeLayout {
     })
 }
 
-pub unsafe extern "C" fn c_on_scrollback_option_changed(term: Terminal) {
-    unsafe { cells::reovim_terminal_on_scrollback_option_changed(term) }
-}
+pub use super::{
+    reovim_terminal_buf as c_terminal_buf, reovim_terminal_notify_theme as c_terminal_notify_theme,
+    reovim_terminal_running as c_terminal_running,
+    reovim_terminal_set_streamed_paste as c_terminal_set_streamed_paste,
+    reovim_terminal_suspended as c_terminal_suspended,
+};
+pub use cells::{
+    reovim_terminal_get_line_attributes as c_terminal_get_line_attributes,
+    reovim_terminal_on_scrollback_option_changed as c_on_scrollback_option_changed,
+};
+pub use owner::reovim_terminal_destroy as c_terminal_destroy;
+pub use refresh::{
+    reovim_terminal_check_refresh as c_terminal_check_refresh,
+    reovim_terminal_check_size as c_terminal_check_size,
+};
 
 pub unsafe extern "C" fn c_terminal_alloc(buf: Terminal, opts: TerminalOptions) -> Terminal {
+    // SAFETY: Caller supplies a valid buffer handle and initialized `TerminalOptions`.
     unsafe {
         owner::reovim_terminal_alloc(
             buf,
@@ -473,19 +486,8 @@ pub unsafe extern "C" fn c_terminal_alloc(buf: Terminal, opts: TerminalOptions) 
     }
 }
 
-pub unsafe extern "C" fn c_terminal_buf(term: Terminal) -> i32 {
-    unsafe { super::reovim_terminal_buf(term) }
-}
-
-pub unsafe extern "C" fn c_terminal_check_refresh() {
-    unsafe { refresh::reovim_terminal_check_refresh() }
-}
-
-pub unsafe extern "C" fn c_terminal_check_size(term: Terminal) {
-    unsafe { refresh::reovim_terminal_check_size(term) }
-}
-
 pub unsafe extern "C" fn c_terminal_close(termpp: *mut Terminal, status: i32) {
+    // SAFETY: Caller passes a valid pointer to a `Terminal` handle on the main thread.
     unsafe {
         let mut save = [0u64; 48];
         #[cfg(feature = "exitfree")]
@@ -496,42 +498,10 @@ pub unsafe extern "C" fn c_terminal_close(termpp: *mut Terminal, status: i32) {
     }
 }
 
-pub unsafe extern "C" fn c_terminal_destroy(termpp: *mut Terminal) {
-    unsafe { owner::reovim_terminal_destroy(termpp) }
-}
-
-pub unsafe extern "C" fn c_terminal_get_line_attributes(
-    term: Terminal,
-    wp: Terminal,
-    linenr: i32,
-    term_attrs: *mut i32,
-) {
-    unsafe { cells::reovim_terminal_get_line_attributes(term, wp, linenr, term_attrs) }
-}
-
-pub unsafe extern "C" fn c_terminal_notify_theme(term: Terminal, dark: bool) {
-    unsafe { super::reovim_terminal_notify_theme(term, dark) }
-}
-
 pub unsafe extern "C" fn c_terminal_open(termpp: *mut Terminal, buf: Terminal) {
+    // SAFETY: Caller passes valid `termpp` and `buf` handles on the main thread.
     unsafe {
         let mut aco = [0u64; 16];
         owner::reovim_terminal_open(termpp, buf, aco.as_mut_ptr().cast());
     }
-}
-
-pub unsafe extern "C" fn c_terminal_receive(term: Terminal, data: *const u8, len: usize) {
-    unsafe { super::reovim_terminal_receive(term, data, len) }
-}
-
-pub unsafe extern "C" fn c_terminal_running(term: Terminal) -> bool {
-    unsafe { super::reovim_terminal_running(term) }
-}
-
-pub unsafe extern "C" fn c_terminal_set_streamed_paste(term: Terminal, streamed: bool) {
-    unsafe { super::reovim_terminal_set_streamed_paste(term, streamed) }
-}
-
-pub unsafe extern "C" fn c_terminal_suspended(term: Terminal) -> bool {
-    unsafe { super::reovim_terminal_suspended(term) }
 }

@@ -147,7 +147,6 @@ pub(crate) mod host {
         indent: i32,
         _do_concat: bool,
     ) -> *mut u8 {
-        // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
         unsafe { crate::completion::boundary::reovim_getcmdline(first, count, indent) }
     }
     #[inline]
@@ -176,10 +175,6 @@ pub(crate) mod host {
                     && *crate::options::host::terminal_bidi() == 0,
             )
         }
-    }
-    #[inline]
-    pub(crate) unsafe fn digits(cursor: *mut *mut u8, strict: bool, default: i32) -> i32 {
-        unsafe { crate::value::expression::text::reovim_getdigits_int(cursor, strict, default) }
     }
     #[inline]
     pub(crate) unsafe fn reallocate(allocation: *mut c_void, size: usize) -> *mut c_void {
@@ -337,7 +332,6 @@ pub(crate) mod host {
         highlight: i32,
         history: bool,
     ) -> i32 {
-        // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
         unsafe { crate::message::reovim_msg_outtrans_len(text, length, highlight, history) }
     }
 }
@@ -436,9 +430,77 @@ export!(reovim_get_expr_line,()->*mut u8,h,{
 export!(reovim_get_expr_line_src,()->*mut u8,h,{
     if (*reg_hf::expression()).is_null() {ptr::null_mut()} else {duplicate(*reg_hf::expression(),CStr::from_ptr((*reg_hf::expression()).cast()).count_bytes())}
 });
+/// Classify whether `register` is a valid yank register name for reading or writing.
+fn is_valid_yank_register(register: i32, writing: bool) -> bool {
+    matches!(register, 48..=57 | 65..=90 | 97..=122 | 35 | 34 | 45 | 95 | 42 | 43)
+        || (!writing && matches!(register, 47 | 46 | 37 | 58 | 61))
+}
+
+/// Parse a Vim register type string (`""`, `"v"`, `"c"`, `"V"`, `"l"`, `"b"`, `"\x16"`, `"b10"`, ...)
+/// into `(motion, width)` where `motion` is `-1` (auto), `0` (charwise), `1` (linewise), or `2` (blockwise).
+fn parse_yankreg_type(regtype: &[u8]) -> Option<(i32, i32)> {
+    let first = regtype.first().copied().unwrap_or(0);
+    let motion = match first {
+        0 => -1,
+        b'v' | b'c' => 0,
+        b'V' | b'l' => 1,
+        b'b' | 22 => 2,
+        _ => return None,
+    };
+    let mut width = 0i32;
+    if regtype.len() > 1 {
+        if motion != 2 {
+            return None;
+        }
+        let digits = &regtype[1..];
+        if !digits.iter().all(u8::is_ascii_digit) {
+            return None;
+        }
+        let mut value: i64 = 0;
+        for &b in digits {
+            value = value.saturating_mul(10).saturating_add(i64::from(b - b'0'));
+            if value > i64::from(i32::MAX) {
+                value = i64::from(i32::MAX);
+                break;
+            }
+        }
+        width = (value as i32) - 1;
+    }
+    Some((motion, width))
+}
+
+/// Return true if `line` begins with a Vimscript line-continuation (`\` or `"\\ `) after leading ASCII blanks.
+fn is_continuation_line(line: &[u8]) -> bool {
+    let trimmed = line
+        .iter()
+        .position(|&b| b != b' ' && b != b'\t')
+        .map_or(&[][..], |idx| &line[idx..]);
+    trimmed.starts_with(b"\\") || trimmed.starts_with(b"\"\\ ")
+}
+
+/// Strip leading ASCII blanks and a single `\` continuation marker, returning the remainder.
+fn strip_continuation_prefix(line: &[u8]) -> Option<&[u8]> {
+    let trimmed = line
+        .iter()
+        .position(|&b| b != b' ' && b != b'\t')
+        .map_or(&[][..], |idx| &line[idx..]);
+    trimmed.strip_prefix(b"\\")
+}
+
+/// Encode `restart_edit` state into NUL-terminated key bytes for typeahead re-entry.
+fn reedit_typebuf_bytes(restart: i32) -> [u8; 3] {
+    let mut bytes = [0u8; 3];
+    if restart == 86 {
+        bytes[0] = b'g';
+        bytes[1] = b'R';
+    } else {
+        bytes[0] = if restart == 73 { b'i' } else { restart as u8 };
+    }
+    bytes
+}
+
 export!(reovim_valid_yank_reg,(register:i32,writing:bool)->bool,_h,{
-    matches!(register,48..=57|65..=90|97..=122|35|34|45|95|42|43)
-        || (!writing && matches!(register,47|46|37|58|61))
+    is_valid_yank_register(register,writing)
 });
 export!(reovim_get_default_register_name,()->i32,_h,{let mut name=0;super::clipboard::reovim_clipboard_adjust(&mut name,true,false);name});
 export!(reovim_op_reg_iter,(iterator:*const c_void,registers:*const YankRegister,output_name:*mut u8,output:*mut YankRegister,unnamed:*mut bool)->*const c_void,h,{
@@ -514,16 +576,19 @@ export!(reovim_free_register,(register:*mut YankRegister)->(),h,{
     crate::input::free((*register).lines.cast());(*register).lines=ptr::null_mut();
 });
 export!(reovim_prepare_yankreg_from_object,(register:*mut YankRegister,regtype:ApiString,_lines:usize)->bool,h,{
-    (*register).motion=match if regtype.data.is_null() {0} else {*regtype.data} {
-        0=>-1,b'v'|b'c'=>0,b'V'|b'l'=>1,b'b'|22=>2,_=>return false,
+    let slice = if regtype.data.is_null() {
+        &[]
+    } else {
+        core::slice::from_raw_parts(regtype.data, regtype.size)
     };
-    (*register).width=0;
-    if regtype.size>1 {
-        if (*register).motion!=2 || !(*regtype.data.add(1)).is_ascii_digit() {return false;}
-        let mut cursor=regtype.data.add(1);(*register).width=host::digits(&mut cursor,false,1)-1;
-        if regtype.size>cursor.offset_from(regtype.data) as usize {return false;}
-    }
-    (*register).additional=ptr::null_mut();(*register).timestamp=0;true
+    let Some((motion, width)) = parse_yankreg_type(slice) else {
+        return false;
+    };
+    (*register).motion = motion;
+    (*register).width = width;
+    (*register).additional = ptr::null_mut();
+    (*register).timestamp = 0;
+    true
 });
 export!(reovim_finish_yankreg_from_object,(register:*mut YankRegister,clipboard_adjust:bool)->(),h,{
     if (*register).count>0 && (*(*register).lines.add((*register).count-1)).size==0 {
@@ -712,11 +777,14 @@ export!(reovim_get_reg_contents,(name:i32,flags:i32)->*mut c_void,h,{
     *output.add(length)=0;output.cast()
 });
 export!(reovim_put_reedit_in_typebuf,(silent:i32)->(),h,{
-    let restart= *reg_hf::restart_edit();if restart==0 {return;}
-    let mut bytes=[0u8;3];
-    if restart==86 {bytes[0]=b'g';bytes[1]=b'R';}
-    else {bytes[0]=if restart==73 {b'i'} else {restart as u8};}
-    if super::buffer::reovim_ins_typebuf(bytes.as_mut_ptr(),-1,0,true,silent!=0)==1 {*reg_hf::restart_edit()=0;}
+    let restart = *reg_hf::restart_edit();
+    if restart == 0 {
+        return;
+    }
+    let mut bytes = reedit_typebuf_bytes(restart);
+    if super::buffer::reovim_ins_typebuf(bytes.as_mut_ptr(), -1, 0, true, silent != 0) == 1 {
+        *reg_hf::restart_edit() = 0;
+    }
 });
 export!(reovim_put_in_typebuf,(text:*mut u8,escape:bool,colon:bool,silent:i32)->i32,h,{
     let mut result=1;
@@ -732,25 +800,44 @@ export!(reovim_put_in_typebuf,(text:*mut u8,escape:bool,colon:bool,silent:i32)->
     result
 });
 export!(reovim_execreg_line_continuation,(lines:*mut ApiString,index:*mut usize)->*mut u8,h,{
-    let end= *index;debug_assert!(end>0);let mut start=end;
-    let mut array=crate::garray::GArray {len:0,maxlen:0,itemsize:1,growsize:400,data:ptr::null_mut()};
+    let end = *index;
+    debug_assert!(end > 0);
+    let mut start = end;
+    let mut array = crate::garray::GArray {
+        len: 0,
+        maxlen: 0,
+        itemsize: 1,
+        growsize: 400,
+        data: ptr::null_mut(),
+    };
     loop {
-        start-=1;if start==0 {break;}
-        let mut text=(*lines.add(start)).data;while matches!(*text,b' '|b'\t') {text=text.add(1);}
-        if *text!=92 && (*text!=34 || *text.add(1)!=92 || *text.add(2)!=32) {break;}
-    }
-    let first= *lines.add(start);crate::garray::reovim_ga_concat_len(&mut array,first.data,first.size);
-    for position in start+1..=end {
-        let line= *lines.add(position);let mut text=line.data;while matches!(*text,b' '|b'\t') {text=text.add(1);}
-        if *text==92 {
-            if array.len>400 {array.growsize=array.len.min(8000);}
-            text=text.add(1);
-            crate::garray::reovim_ga_concat_len(&mut array,text,line.size-text.offset_from(line.data) as usize);
+        start -= 1;
+        if start == 0 {
+            break;
+        }
+        let cur = *lines.add(start);
+        let cur_bytes = core::slice::from_raw_parts(cur.data, cur.size);
+        if !is_continuation_line(cur_bytes) {
+            break;
         }
     }
-    crate::garray::reovim_ga_append(&mut array,0);
-    let result=duplicate(array.data,array.len as usize);crate::garray::clear(&mut array);
-    *index=start;result
+    let first = *lines.add(start);
+    crate::garray::reovim_ga_concat_len(&mut array, first.data, first.size);
+    for position in start + 1..=end {
+        let line = *lines.add(position);
+        let line_bytes = core::slice::from_raw_parts(line.data, line.size);
+        if let Some(rest) = strip_continuation_prefix(line_bytes) {
+            if array.len > 400 {
+                array.growsize = array.len.min(8000);
+            }
+            crate::garray::reovim_ga_concat_len(&mut array, rest.as_ptr(), rest.len());
+        }
+    }
+    crate::garray::reovim_ga_append(&mut array, 0);
+    let result = duplicate(array.data, array.len as usize);
+    crate::garray::clear(&mut array);
+    *index = start;
+    result
 });
 
 export!(reovim_do_execreg,(name:i32,colon:i32,add_newline:i32,silent:i32)->i32,h,{
@@ -782,10 +869,12 @@ export!(reovim_do_execreg,(name:i32,colon:i32,add_newline:i32,silent:i32)->i32,h
         if ((*register).motion==1 || index<(*register).count-1 || add_newline!=0)
             && super::buffer::reovim_ins_typebuf(c"\n".as_ptr().cast_mut().cast(),remap,0,true,silent!=0)==0 {return 0;}
         let mut text=(*(*register).lines.add(index)).data;let mut allocated=false;
-        if colon!=0 && index>0 {
-            let mut content=text;while matches!(*content,b' '|b'\t') {content=content.add(1);}
-            if *content==92 || (*content==34 && *content.add(1)==92 && *content.add(2)==32) {
-                text=reovim_execreg_line_continuation((*register).lines,&mut index);allocated=true;
+        if colon != 0 && index > 0 {
+            let line = *(*register).lines.add(index);
+            let line_bytes = core::slice::from_raw_parts(line.data, line.size);
+            if is_continuation_line(line_bytes) {
+                text = reovim_execreg_line_continuation((*register).lines, &mut index);
+                allocated = true;
             }
         }
         let escaped=crate::text_unicode::reovim_text_escape_keys(text,128,254,88,crate::options::retired::xmalloc);
@@ -933,24 +1022,95 @@ export!(reovim_op_yank,(operator:*mut c_void,message:bool)->bool,h,{
     super::clipboard::reovim_clipboard_set(name,register);controller::reovim_do_autocmd_textyankpost(operator.cast(),register);true
 });
 
-pub(crate) unsafe fn get_default_register_name() -> i32 {
-    unsafe { reovim_get_default_register_name() }
-}
+pub(crate) use reovim_get_default_register_name as get_default_register_name;
+pub(crate) use reovim_op_global_reg_iter as op_global_reg_iter;
+pub(crate) use reovim_op_reg_get as op_reg_get;
+pub(crate) use reovim_op_reg_set as op_reg_set;
 
-pub(crate) unsafe fn op_global_reg_iter(
-    iterator: *const c_void,
-    name: *mut u8,
-    output: *mut YankRegister,
-    unnamed: *mut bool,
-) -> *const c_void {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { reovim_op_global_reg_iter(iterator, name, output, unnamed) }
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-pub(crate) unsafe fn op_reg_get(name: i8) -> *const YankRegister {
-    unsafe { reovim_op_reg_get(name) }
-}
+    #[test]
+    fn register_index_and_name_roundtrip() {
+        assert_eq!(name(-1), b'"');
+        for d in 0..=9 {
+            let ch = b'0' + d as u8;
+            assert_eq!(index(i32::from(ch)), d);
+            assert_eq!(name(d), ch);
+        }
+        for i in 0..26 {
+            let lower = b'a' + i as u8;
+            let upper = b'A' + i as u8;
+            assert_eq!(index(i32::from(lower)), 10 + i);
+            assert_eq!(index(i32::from(upper)), 10 + i);
+            assert_eq!(name(10 + i), lower);
+        }
+        assert_eq!(index(i32::from(b'-')), 36);
+        assert_eq!(name(36), b'-');
+        assert_eq!(index(i32::from(b'*')), 37);
+        assert_eq!(name(37), b'*');
+        assert_eq!(index(i32::from(b'+')), 38);
+        assert_eq!(name(38), b'+');
+        assert_eq!(index(i32::from(b'@')), -1);
+    }
 
-pub(crate) unsafe fn op_reg_set(name: i8, value: YankRegister, unnamed: bool) -> bool {
-    unsafe { reovim_op_reg_set(name, value, unnamed) }
+    #[test]
+    fn valid_yank_register_read_vs_write() {
+        for &c in b"09azAZ#\"-_*+" {
+            assert!(is_valid_yank_register(i32::from(c), true));
+            assert!(is_valid_yank_register(i32::from(c), false));
+        }
+        for &c in b"/.%:=" {
+            assert!(!is_valid_yank_register(i32::from(c), true));
+            assert!(is_valid_yank_register(i32::from(c), false));
+        }
+        assert!(!is_valid_yank_register(0, false));
+        assert!(!is_valid_yank_register(i32::from(b'!'), false));
+    }
+
+    #[test]
+    fn parse_yankreg_type_variants_and_errors() {
+        assert_eq!(parse_yankreg_type(b""), Some((-1, 0)));
+        assert_eq!(parse_yankreg_type(b"\0"), Some((-1, 0)));
+        assert_eq!(parse_yankreg_type(b"v"), Some((0, 0)));
+        assert_eq!(parse_yankreg_type(b"c"), Some((0, 0)));
+        assert_eq!(parse_yankreg_type(b"V"), Some((1, 0)));
+        assert_eq!(parse_yankreg_type(b"l"), Some((1, 0)));
+        assert_eq!(parse_yankreg_type(b"b"), Some((2, 0)));
+        assert_eq!(parse_yankreg_type(&[22]), Some((2, 0)));
+        assert_eq!(parse_yankreg_type(b"b10"), Some((2, 9)));
+        assert_eq!(parse_yankreg_type(&[22, b'1']), Some((2, 0)));
+        assert_eq!(parse_yankreg_type(b"b0"), Some((2, -1)));
+        assert_eq!(
+            parse_yankreg_type(b"b999999999999"),
+            Some((2, i32::MAX - 1))
+        );
+        assert_eq!(parse_yankreg_type(b"v10"), None);
+        assert_eq!(parse_yankreg_type(b"b10x"), None);
+        assert_eq!(parse_yankreg_type(b"bx"), None);
+        assert_eq!(parse_yankreg_type(b"x"), None);
+    }
+
+    #[test]
+    fn continuation_line_detection_and_strip() {
+        assert!(is_continuation_line(b"\\ foo"));
+        assert!(is_continuation_line(b" \t\\bar"));
+        assert!(is_continuation_line(b"  \"\\ comment"));
+        assert!(!is_continuation_line(b"  \"\\nospace"));
+        assert!(!is_continuation_line(b"echo 1"));
+        assert!(!is_continuation_line(b"   "));
+
+        assert_eq!(strip_continuation_prefix(b"  \t\\rest"), Some(&b"rest"[..]));
+        assert_eq!(strip_continuation_prefix(b"\\"), Some(&b""[..]));
+        assert_eq!(strip_continuation_prefix(b"  \"\\ comment"), None);
+        assert_eq!(strip_continuation_prefix(b"plain"), None);
+    }
+
+    #[test]
+    fn reedit_typebuf_bytes_encodings() {
+        assert_eq!(reedit_typebuf_bytes(86), [b'g', b'R', 0]);
+        assert_eq!(reedit_typebuf_bytes(73), [b'i', 0, 0]);
+        assert_eq!(reedit_typebuf_bytes(i32::from(b'a')), [b'a', 0, 0]);
+    }
 }

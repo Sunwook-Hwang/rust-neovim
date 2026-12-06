@@ -320,19 +320,32 @@ unsafe fn initialize(
         )
     }
 }
+/// Formats a quickfix command title (`:<cmd>`) into `out` with trailing NUL,
+/// returning the number of non-NUL bytes written.
+pub(crate) fn format_qf_title(cmd: &[u8], out: &mut [u8]) -> usize {
+    if out.is_empty() {
+        return 0;
+    }
+    if out.len() == 1 {
+        out[0] = 0;
+        return 0;
+    }
+    out[0] = b':';
+    let copy_len = cmd.len().min(out.len() - 2);
+    out[1..1 + copy_len].copy_from_slice(&cmd[..copy_len]);
+    let total = 1 + copy_len;
+    out[total] = 0;
+    total
+}
+
 unsafe fn title(cmd: *const u8) -> *mut u8 {
+    // SAFETY: Caller passes a valid NUL-terminated command string; `reovim_qf_command_title_buffer`
+    // is an editor-thread static buffer of `IOSIZE` bytes.
     unsafe {
         let buf = retired::reovim_qf_command_title_buffer.get().cast::<u8>();
-        let n = retired::IOSIZE;
-        if n != 0 {
-            *buf = b':';
-            let mut i = 1;
-            while i + 1 < n && *cmd.add(i - 1) != 0 {
-                *buf.add(i) = *cmd.add(i - 1);
-                i += 1;
-            }
-            *buf.add(i.min(n - 1)) = 0;
-        }
+        let out = core::slice::from_raw_parts_mut(buf, retired::IOSIZE);
+        let cmd_bytes = core::ffi::CStr::from_ptr(cmd.cast()).to_bytes();
+        format_qf_title(cmd_bytes, out);
         buf
     }
 }
@@ -412,3 +425,33 @@ export!(reovim_qf_command_title,(cmd:*const u8)->*mut u8,title);
 export!(reovim_qf_command_bottom,(e:*mut Exarg)->(),bottom);
 export!(reovim_qf_command_close,(e:*mut Exarg)->(),close);
 export!(reovim_qf_command_window,(e:*mut Exarg)->(),cwindow);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn format_qf_title_prefixes_colon_and_respects_bounds() {
+        let mut buf = [0xAAu8; 16];
+        let len = format_qf_title(b"make", &mut buf);
+        assert_eq!(len, 5);
+        assert_eq!(&buf[..5], b":make");
+        assert_eq!(buf[5], 0);
+
+        let empty_len = format_qf_title(b"", &mut buf);
+        assert_eq!(empty_len, 1);
+        assert_eq!(&buf[..2], b":\0");
+
+        let mut small = [0xAAu8; 4];
+        let trunc = format_qf_title(b"vimgrep", &mut small);
+        assert_eq!(trunc, 3);
+        assert_eq!(&small[..4], b":vi\0");
+
+        let mut one = [0xAAu8; 1];
+        assert_eq!(format_qf_title(b"x", &mut one), 0);
+        assert_eq!(one[0], 0);
+
+        let mut zero: [u8; 0] = [];
+        assert_eq!(format_qf_title(b"x", &mut zero), 0);
+    }
+}

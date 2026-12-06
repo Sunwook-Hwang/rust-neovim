@@ -4,20 +4,25 @@
 //! `ui_client_handler_hash`, all 10 core C entry points, and all 28
 //! `ui_client_event_*` handlers (22 generated + 6 manual).
 
-use super::{
-    GridLine, Handler, reovim_handle_ui_client_redraw, reovim_ui_client_attach_to_restarted_server,
-    reovim_ui_client_dict2hlattrs, reovim_ui_client_event_connect,
-    reovim_ui_client_event_error_exit, reovim_ui_client_event_grid_line,
-    reovim_ui_client_event_grid_resize, reovim_ui_client_event_raw_line,
-    reovim_ui_client_event_restart, reovim_ui_client_get_redraw_handler, reovim_ui_client_run,
-    reovim_ui_client_start_server, reovim_ui_client_stop,
+use super::{Handler, reovim_ui_client_dict2hlattrs};
+pub use super::{
+    reovim_handle_ui_client_redraw as handle_ui_client_redraw,
+    reovim_ui_client_attach_to_restarted_server as ui_client_attach_to_restarted_server,
+    reovim_ui_client_event_connect as ui_client_event_connect,
+    reovim_ui_client_event_error_exit as ui_client_event_error_exit,
+    reovim_ui_client_event_grid_line as ui_client_event_grid_line,
+    reovim_ui_client_event_grid_resize as ui_client_event_grid_resize,
+    reovim_ui_client_event_raw_line as ui_client_event_raw_line,
+    reovim_ui_client_event_restart as ui_client_event_restart,
+    reovim_ui_client_get_redraw_handler as ui_client_get_redraw_handler,
+    reovim_ui_client_run as ui_client_run, reovim_ui_client_start_server as ui_client_start_server,
+    reovim_ui_client_stop as ui_client_stop,
 };
 use crate::ffi::libc_ext::close;
 #[cfg(not(windows))]
 use crate::ffi::libc_ext::dup;
 use crate::{
-    allocation::Arena,
-    decoration::{ApiArray, ApiDict, ApiError, ApiObject},
+    decoration::{ApiArray, ApiDict, ApiError},
     highlight::core::dictionary::KeyHighlight,
 };
 use core::{ffi::c_void, ptr};
@@ -372,146 +377,98 @@ pub(super) unsafe fn reovim_ui_client_process_events() {
     }
 }
 
-pub unsafe extern "C" fn ui_client_handler_hash(s: *const u8, len: usize) -> i32 {
-    unsafe {
-        let low: i32 = match len {
-            4 => 0,
-            5 => match *s {
-                b'c' => 1,
-                b'f' => 2,
-                _ => -1,
-            },
-            7 => match *s {
-                b'c' => 3,
-                b'r' => 4,
-                b's' => 5,
-                b'u' => 6,
-                _ => -1,
-            },
-            8 => match *s {
-                b'm' => 7,
-                b's' => 8,
-                _ => -1,
-            },
-            9 => match *s {
-                b'b' => 9,
-                b'g' => 10,
-                b'm' => 11,
-                b's' => 12,
-                _ => -1,
-            },
-            10 => match *s {
-                b'b' => 13,
-                b'e' => 14,
-                b'g' => 15,
-                b'o' => 16,
-                b's' => 17,
-                _ => -1,
-            },
-            11 => match *s.add(5) {
-                b'c' => 18,
-                b'e' => 19,
-                b'l' => 20,
-                b'r' => 21,
-                b's' => 22,
-                _ => -1,
-            },
-            13 => 23,
-            14 => 24,
-            16 => 25,
-            18 => 26,
+const EVENT_HANDLER_NAMES: [&[u8]; 27] = [
+    b"bell",
+    b"chdir",
+    b"flush",
+    b"connect",
+    b"restart",
+    b"suspend",
+    b"ui_send",
+    b"mouse_on",
+    b"set_icon",
+    b"busy_stop",
+    b"grid_line",
+    b"mouse_off",
+    b"set_title",
+    b"busy_start",
+    b"error_exit",
+    b"grid_clear",
+    b"option_set",
+    b"screenshot",
+    b"mode_change",
+    b"update_menu",
+    b"visual_bell",
+    b"grid_resize",
+    b"grid_scroll",
+    b"mode_info_set",
+    b"hl_attr_define",
+    b"grid_cursor_goto",
+    b"default_colors_set",
+];
+
+pub(crate) fn ui_client_handler_hash_bytes(s: &[u8]) -> i32 {
+    let low: i32 = match s.len() {
+        4 => 0,
+        5 => match s[0] {
+            b'c' => 1,
+            b'f' => 2,
             _ => -1,
-        };
-        if low < 0
-            || core::slice::from_raw_parts(s, len)
-                != core::slice::from_raw_parts(EVENT_HANDLERS.0[low as usize].name, len)
-        {
-            return -1;
-        }
-        low
+        },
+        7 => match s[0] {
+            b'c' => 3,
+            b'r' => 4,
+            b's' => 5,
+            b'u' => 6,
+            _ => -1,
+        },
+        8 => match s[0] {
+            b'm' => 7,
+            b's' => 8,
+            _ => -1,
+        },
+        9 => match s[0] {
+            b'b' => 9,
+            b'g' => 10,
+            b'm' => 11,
+            b's' => 12,
+            _ => -1,
+        },
+        10 => match s[0] {
+            b'b' => 13,
+            b'e' => 14,
+            b'g' => 15,
+            b'o' => 16,
+            b's' => 17,
+            _ => -1,
+        },
+        11 => match s[5] {
+            b'c' => 18,
+            b'e' => 19,
+            b'l' => 20,
+            b'r' => 21,
+            b's' => 22,
+            _ => -1,
+        },
+        13 => 23,
+        14 => 24,
+        16 => 25,
+        18 => 26,
+        _ => -1,
+    };
+    if low < 0 || s != EVENT_HANDLER_NAMES[low as usize] {
+        return -1;
     }
+    low
 }
 
-// Core C entry points (10).
-
-pub unsafe extern "C" fn ui_client_start_server(
-    exepath: *const u8,
-    argc: usize,
-    argv: *const *const u8,
-) -> u64 {
-    unsafe { reovim_ui_client_start_server(exepath, argc, argv) }
-}
-
-pub unsafe extern "C" fn ui_client_run() -> ! {
-    unsafe { reovim_ui_client_run() }
-}
-
-pub unsafe extern "C" fn ui_client_stop() {
-    unsafe {
-        reovim_ui_client_stop();
+pub unsafe extern "C" fn ui_client_handler_hash(s: *const u8, len: usize) -> i32 {
+    if len == 0 || s.is_null() {
+        return -1;
     }
-}
-
-pub unsafe extern "C" fn ui_client_get_redraw_handler(
-    name: *const u8,
-    name_len: usize,
-    error: *mut ApiError,
-) -> Handler {
-    unsafe { reovim_ui_client_get_redraw_handler(name, name_len, error) }
-}
-
-pub unsafe extern "C" fn handle_ui_client_redraw(
-    channel_id: u64,
-    args: ApiArray,
-    arena: *mut Arena,
-    error: *mut ApiError,
-) -> ApiObject {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { reovim_handle_ui_client_redraw(channel_id, args, arena, error) }
-}
-
-pub unsafe extern "C" fn ui_client_attach_to_restarted_server() {
-    unsafe {
-        reovim_ui_client_attach_to_restarted_server();
-    }
-}
-
-// Manual `ui_client_event_*` handlers (6).
-
-pub unsafe extern "C" fn ui_client_event_grid_resize(args: ApiArray) {
-    unsafe {
-        reovim_ui_client_event_grid_resize(args);
-    }
-}
-
-pub unsafe extern "C" fn ui_client_event_grid_line(args: ApiArray) {
-    unsafe {
-        reovim_ui_client_event_grid_line(args);
-    }
-}
-
-pub unsafe extern "C" fn ui_client_event_raw_line(g: *mut GridLine) {
-    unsafe {
-        reovim_ui_client_event_raw_line(g);
-    }
-}
-
-pub unsafe extern "C" fn ui_client_event_connect(args: ApiArray) {
-    unsafe {
-        reovim_ui_client_event_connect(args);
-    }
-}
-
-pub unsafe extern "C" fn ui_client_event_restart(args: ApiArray) {
-    unsafe {
-        reovim_ui_client_event_restart(args);
-    }
-}
-
-pub unsafe extern "C" fn ui_client_event_error_exit(args: ApiArray) {
-    unsafe {
-        reovim_ui_client_event_error_exit(args);
-    }
+    // SAFETY: Caller guarantees `s` is valid for `len` bytes.
+    let bytes = unsafe { core::slice::from_raw_parts(s, len) };
+    ui_client_handler_hash_bytes(bytes)
 }
 
 // Generated `ui_client_event_*` handlers from `ui_events_client.generated.h` (22).
@@ -784,5 +741,27 @@ pub unsafe extern "C" fn ui_client_event_grid_scroll(args: ApiArray) {
             (*args.items.add(5)).data.integer,
             (*args.items.add(6)).data.integer,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{EVENT_HANDLER_NAMES, ui_client_handler_hash_bytes};
+
+    #[test]
+    fn ui_client_handler_hash_matches_all_27_handlers() {
+        for (idx, name) in EVENT_HANDLER_NAMES.iter().enumerate() {
+            assert_eq!(ui_client_handler_hash_bytes(name), idx as i32);
+        }
+    }
+
+    #[test]
+    fn ui_client_handler_hash_rejects_unknown_and_edge_inputs() {
+        assert_eq!(ui_client_handler_hash_bytes(b""), -1);
+        assert_eq!(ui_client_handler_hash_bytes(b"bel"), -1);
+        assert_eq!(ui_client_handler_hash_bytes(b"bellx"), -1);
+        assert_eq!(ui_client_handler_hash_bytes(b"bells"), -1);
+        assert_eq!(ui_client_handler_hash_bytes(b"grid_lines"), -1);
+        assert_eq!(ui_client_handler_hash_bytes(b"unknown_event_name"), -1);
     }
 }

@@ -104,7 +104,7 @@ unsafe extern "C" fn reovim_tui_cursor_reset_style(tui: Tui) {
         output::reovim_tui_terminfo_out(tui, super::retired::style_host().reset_cursor_style);
     }
 }
-pub(super) unsafe extern "C" fn reovim_tui_mode_info_set(tui: Tui, enabled: bool, args: ApiArray) {
+pub unsafe extern "C" fn reovim_tui_mode_info_set(tui: Tui, enabled: bool, args: ApiArray) {
     unsafe {
         ENABLED.store(enabled, Ordering::Relaxed);
         if !enabled {
@@ -206,7 +206,7 @@ pub(super) unsafe extern "C" fn reovim_tui_mode_change(tui: Tui, mode: i64) {
         write(tui, h.showing_mode, mode as i32);
     }
 }
-pub(super) unsafe extern "C" fn reovim_tui_set_title(tui: Tui, title: ApiString) {
+pub unsafe extern "C" fn reovim_tui_set_title(tui: Tui, title: ApiString) {
     unsafe {
         let h = super::retired::style_host();
         if !read::<bool>(tui, h.can_set_title) {
@@ -239,7 +239,7 @@ pub(super) unsafe extern "C" fn reovim_tui_set_title(tui: Tui, title: ApiString)
         }
     }
 }
-pub(super) unsafe extern "C" fn reovim_tui_screenshot(tui: Tui, path: ApiString) {
+pub unsafe extern "C" fn reovim_tui_screenshot(tui: Tui, path: ApiString) {
     unsafe {
         let f = fopen(path.data, c"w".as_ptr().cast());
         if f.is_null() {
@@ -268,7 +268,7 @@ pub(super) unsafe extern "C" fn reovim_tui_screenshot(tui: Tui, path: ApiString)
         fclose(f);
     }
 }
-pub(super) unsafe extern "C" fn reovim_tui_option_set(tui: Tui, name: ApiString, value: ApiObject) {
+pub unsafe extern "C" fn reovim_tui_option_set(tui: Tui, name: ApiString, value: ApiObject) {
     unsafe {
         let h = super::retired::style_host();
         let m = super::retired::modes();

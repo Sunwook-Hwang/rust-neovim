@@ -218,7 +218,7 @@ unsafe fn attach_master(p: *mut c_void, fd: i32) -> Result<(), i32> {
         Ok(())
     }
 }
-pub(super) unsafe extern "C" fn reovim_pty_proc_spawn(p: *mut c_void) -> i32 {
+pub unsafe extern "C" fn reovim_pty_proc_spawn(p: *mut c_void) -> i32 {
     unsafe {
         let c = &reovim_unix_pty;
         let h = &reovim_unix_pty_spawn;

@@ -26,9 +26,10 @@ pub(super) use crate::upcalls_l4_display::reovim_upcall_l4d_diff_lnum_win as dif
 pub(super) use crate::upcalls_l4_display::reovim_upcall_l4d_em_splice_cols as extmark_splice_cols;
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_e_eval_foldexpr as eval_foldexpr;
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_isprintc as vim_isprintc;
-use crate::upcalls_l4_eval::{
-    reovim_upcall_l4e_v_get_nr as get_vim_var_nr, reovim_upcall_l4e_v_get_str as get_vim_var_str,
-    reovim_upcall_l4e_v_set_nr as set_vim_var_nr,
+pub(super) use crate::upcalls_l4_eval::{
+    reovim_upcall_l4e_v_get_nr as reovim_fold_native_text_number,
+    reovim_upcall_l4e_v_get_str as reovim_fold_native_text_string,
+    reovim_upcall_l4e_v_set_nr as reovim_fold_native_set_number,
 };
 pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_window_setting as changed_window_setting;
 pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor_col as check_cursor_col;
@@ -99,12 +100,6 @@ use core::ffi::CStr;
 // them so the retirement test can compare the host fields against them. `_()` and
 // `NGETTEXT()` do not translate in this build (`ENABLE_LIBINTL=OFF`).
 
-pub(super) unsafe extern "C-unwind" fn reovim_fold_native_text_number(index: i32) -> i64 {
-    unsafe { get_vim_var_nr(index) }
-}
-pub(super) unsafe extern "C-unwind" fn reovim_fold_native_text_string(index: i32) -> *mut u8 {
-    unsafe { get_vim_var_str(index) }
-}
 pub(super) unsafe extern "C-unwind" fn reovim_fold_native_text_plural(
     builtin: bool,
     count: i32,
@@ -117,15 +112,14 @@ pub(super) unsafe extern "C-unwind" fn reovim_fold_native_text_plural(
     };
     text.as_ptr().cast()
 }
-pub(super) unsafe extern "C-unwind" fn reovim_fold_native_set_number(index: i32, value: i64) {
-    unsafe { set_vim_var_nr(index, value) }
-}
 pub(super) unsafe extern "C-unwind" fn reovim_fold_native_marker_error() {
+    // SAFETY: `e_modifiable` is a valid NUL-terminated global error string.
     unsafe {
         emsg((&raw const globals_retired::e_modifiable).cast());
     }
 }
 pub(super) unsafe extern "C-unwind" fn reovim_fold_native_manual_error(create: bool) {
+    // SAFETY: Static NUL-terminated error strings passed to `emsg` on the editor thread.
     unsafe {
         emsg(
             if create {
@@ -138,6 +132,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_fold_native_manual_error(create: b
     }
 }
 pub(super) unsafe extern "C-unwind" fn reovim_fold_native_nofold_error() {
+    // SAFETY: Static NUL-terminated error string passed to `emsg` on the editor thread.
     unsafe {
         emsg(s(c"E490: No fold found").cast());
     }
@@ -145,18 +140,23 @@ pub(super) unsafe extern "C-unwind" fn reovim_fold_native_nofold_error() {
 // The `foldlevel*` level getters: `foldUpdateIEMSRecurse` callers identify the method by
 // these addresses.
 pub(super) unsafe extern "C-unwind" fn reovim_fold_native_indent_getter(info: *mut FoldLine) {
+    // SAFETY: Caller passes a valid `FoldLine` pointer from the fold update loop.
     unsafe { engine::reovim_fold_indent_level(info) }
 }
 pub(super) unsafe extern "C-unwind" fn reovim_fold_native_expr_getter(info: *mut FoldLine) {
+    // SAFETY: Caller passes a valid `FoldLine` pointer from the fold update loop.
     unsafe { engine::reovim_fold_expr_level(info) }
 }
 pub(super) unsafe extern "C-unwind" fn reovim_fold_native_marker_getter(info: *mut FoldLine) {
+    // SAFETY: Caller passes a valid `FoldLine` pointer from the fold update loop.
     unsafe { reovim_fold_marker_level(info) }
 }
 pub(super) unsafe extern "C-unwind" fn reovim_fold_native_syntax_getter(info: *mut FoldLine) {
+    // SAFETY: Caller passes a valid `FoldLine` pointer from the fold update loop.
     unsafe { engine::reovim_fold_syntax_level(info) }
 }
 pub(super) unsafe extern "C-unwind" fn reovim_fold_native_diff_getter(info: *mut FoldLine) {
+    // SAFETY: Caller passes a valid `FoldLine` pointer from the fold update loop.
     unsafe { engine::reovim_fold_diff_level(info) }
 }
 

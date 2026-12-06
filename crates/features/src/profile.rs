@@ -83,17 +83,42 @@ pub extern "C" fn reovim_profile_cmp(left: u64, right: u64) -> i32 {
         1
     }
 }
-use crate::ffi::libc_ext::snprintf;
+/// Formats a profiling nanosecond duration into `out` as `%10.6f` with trailing NUL,
+/// returning the number of non-NUL bytes written.
+pub(crate) fn format_profile_time(time: u64, out: &mut [u8]) -> usize {
+    use core::fmt::Write;
+    if out.is_empty() {
+        return 0;
+    }
+    struct SliceWriter<'a> {
+        buf: &'a mut [u8],
+        pos: usize,
+    }
+    impl Write for SliceWriter<'_> {
+        fn write_str(&mut self, s: &str) -> core::fmt::Result {
+            let max = self.buf.len() - 1;
+            let avail = max.saturating_sub(self.pos);
+            let take = avail.min(s.len());
+            self.buf[self.pos..self.pos + take].copy_from_slice(&s.as_bytes()[..take]);
+            self.pos += take;
+            Ok(())
+        }
+    }
+    let mut writer = SliceWriter { buf: out, pos: 0 };
+    let seconds = reovim_profile_signed(time) as f64 / 1_000_000_000.0;
+    let _ = write!(writer, "{seconds:10.6}");
+    let len = writer.pos;
+    out[len] = 0;
+    len
+}
+
 /// # Safety
 /// Native pointers and clock callbacks are valid for the editor-thread call.
 pub unsafe extern "C" fn reovim_profile_msg(time: u64, buffer: *mut u8, size: usize) -> *const u8 {
-    unsafe {
-        snprintf(
-            buffer,
-            size,
-            c"%10.6lf".as_ptr().cast(),
-            reovim_profile_signed(time) as f64 / 1_000_000_000.0,
-        );
+    if size > 0 {
+        // SAFETY: Caller passes a writable `buffer` of at least `size` bytes.
+        let slice = unsafe { core::slice::from_raw_parts_mut(buffer, size) };
+        format_profile_time(time, slice);
     }
     buffer
 }
@@ -528,6 +553,31 @@ pub unsafe extern "C" fn reovim_profile_completion_name(
         }
     }
 }
+/// Parses `:profile <subcmd> <arg>` completion input into `(context_index, pattern_offset)`.
+///
+/// Context indices: `0` = profile subcommand, `1` = files, `2` = user function, `3` = nothing.
+pub(crate) fn parse_profile_completion_context(arg: &[u8]) -> (usize, usize) {
+    let end = arg
+        .iter()
+        .position(|&b| matches!(b, b' ' | b'\t'))
+        .unwrap_or(arg.len());
+    if end == arg.len() {
+        return (0, 0);
+    }
+    let word = &arg[..end];
+    let mut next = end;
+    while next < arg.len() && matches!(arg[next], b' ' | b'\t') {
+        next += 1;
+    }
+    if word == b"start" || word == b"file" {
+        (1, next)
+    } else if word == b"func" {
+        (2, next)
+    } else {
+        (3, 0)
+    }
+}
+
 /// # Safety
 /// Expansion offsets and enum values correspond to the Native expand_T layout.
 pub unsafe extern "C" fn reovim_profile_completion_context(
@@ -537,29 +587,16 @@ pub unsafe extern "C" fn reovim_profile_completion_context(
     offsets: *const usize,
     contexts: *const i32,
 ) {
+    // SAFETY: Caller passes valid `expand_T`, NUL-terminated `arg`, writable `mode`, 2-element
+    // `offsets` table, and 4-element `contexts` table.
     unsafe {
         let context = expansion.byte_add(*offsets).cast::<i32>();
         let pattern = expansion.byte_add(*offsets.add(1)).cast::<*mut u8>();
-        *context = *contexts;
         *mode = 0;
-        *pattern = arg.cast_mut();
-        let end = crate::text::reovim_text_skiptowhite(arg);
-        if *end == 0 {
-            return;
-        }
-        let length = end.offset_from(arg) as usize;
-        let bytes = core::slice::from_raw_parts(arg, length);
-        if bytes == b"start" || bytes == b"file" {
-            *context = *contexts.add(1);
-            *pattern = crate::text::reovim_text_skipwhite(end);
-            return;
-        }
-        if bytes == b"func" {
-            *context = *contexts.add(2);
-            *pattern = crate::text::reovim_text_skipwhite(end);
-            return;
-        }
-        *context = *contexts.add(3);
+        let slice = core::ffi::CStr::from_ptr(arg.cast()).to_bytes();
+        let (ctx_index, pat_offset) = parse_profile_completion_context(slice);
+        *context = *contexts.add(ctx_index);
+        *pattern = arg.add(pat_offset).cast_mut();
     }
 }
 
@@ -591,22 +628,57 @@ crate::foundations::layout!(
 
 crate::foundations::layout!(reovim_final_layout_58, ScriptLine { count, total, own });
 
-pub unsafe fn prof_child_enter(time: *mut u64) {
-    unsafe { reovim_profile_child_enter(time) }
-}
+pub use reovim_profile_child_enter as prof_child_enter;
+pub use reovim_profile_child_exit as prof_child_exit;
+pub use reovim_profile_script_init as profile_init;
+pub use reovim_profile_script_line_end as script_line_end;
+pub use reovim_profile_script_line_start as script_line_start;
 
-pub unsafe fn prof_child_exit(time: *mut u64) {
-    unsafe { reovim_profile_child_exit(time) }
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-pub unsafe fn profile_init(item: *mut c_void) {
-    unsafe { reovim_profile_script_init(item) }
-}
+    #[test]
+    fn format_profile_time_formats_seconds_and_truncates_safely() {
+        let mut buf = [0xAAu8; 50];
+        let len = format_profile_time(1_500_000_000, &mut buf);
+        assert_eq!(&buf[..len], b"  1.500000");
+        assert_eq!(buf[len], 0);
 
-pub unsafe fn script_line_end() {
-    unsafe { reovim_profile_script_line_end() }
-}
+        let len0 = format_profile_time(0, &mut buf);
+        assert_eq!(&buf[..len0], b"  0.000000");
+        assert_eq!(buf[len0], 0);
 
-pub unsafe fn script_line_start() {
-    unsafe { reovim_profile_script_line_start() }
+        let mut tiny = [0xAAu8; 5];
+        let tiny_len = format_profile_time(1_500_000_000, &mut tiny);
+        assert_eq!(tiny_len, 4);
+        assert_eq!(&tiny[..4], b"  1.");
+        assert_eq!(tiny[4], 0);
+
+        let mut empty: [u8; 0] = [];
+        assert_eq!(format_profile_time(123, &mut empty), 0);
+    }
+
+    #[test]
+    fn parse_profile_completion_context_classifies_subcommands() {
+        assert_eq!(parse_profile_completion_context(b""), (0, 0));
+        assert_eq!(parse_profile_completion_context(b"start"), (0, 0));
+        assert_eq!(parse_profile_completion_context(b"start  out.log"), (1, 7));
+        assert_eq!(parse_profile_completion_context(b"file\tfoo.vim"), (1, 5));
+        assert_eq!(parse_profile_completion_context(b"func MyFunc"), (2, 5));
+        assert_eq!(parse_profile_completion_context(b"pause extra"), (3, 0));
+        assert_eq!(parse_profile_completion_context(b"unknown arg"), (3, 0));
+    }
+
+    #[test]
+    fn profile_arithmetic_handles_edge_cases() {
+        assert_eq!(reovim_profile_divide(100, 0), 0);
+        assert_eq!(reovim_profile_divide(100, -1), 0);
+        assert_eq!(reovim_profile_divide(10, 4), 3);
+        assert_eq!(reovim_profile_self(5, 10, 12), 5);
+        assert_eq!(reovim_profile_self(5, 10, 4), 11);
+        assert_eq!(reovim_profile_cmp(10, 10), 0);
+        assert_eq!(reovim_profile_cmp(10, 20), 1);
+        assert_eq!(reovim_profile_cmp(20, 10), -1);
+    }
 }

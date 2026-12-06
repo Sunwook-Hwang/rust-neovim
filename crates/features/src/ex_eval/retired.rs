@@ -5,27 +5,28 @@ use crate::value::Value;
 use crate::value::expr_types::EvalArg;
 use reovim_base::SyncCell;
 
+pub use super::cleanup::{
+    reovim_do_throw as c_do_throw, reovim_enter_cleanup as c_enter_cleanup,
+    reovim_leave_cleanup as c_leave_cleanup,
+};
+pub use super::lifecycle::reovim_discard_current_exception as c_discard_current_exception;
+pub use super::pending::reovim_report_make_pending as c_report_make_pending;
 use super::{
-    ExceptionState, Message,
-    cleanup::{
-        Cleanup, ConditionalStack, reovim_cleanup_conditionals, reovim_do_throw,
-        reovim_enter_cleanup, reovim_leave_cleanup,
-    },
+    Message,
     commands::{
         reovim_ex_break, reovim_ex_continue, reovim_ex_else, reovim_ex_endfunction,
         reovim_ex_endif, reovim_ex_endwhile, reovim_ex_eval, reovim_ex_if, reovim_ex_throw,
         reovim_ex_try, reovim_ex_while,
     },
-    lifecycle::{
-        Exception, reovim_discard_current_exception, reovim_do_errthrow, reovim_do_intthrow,
-        reovim_get_exception_string,
-    },
-    pending::{reovim_cause_errthrow, reovim_report_make_pending},
-    reovim_aborted_in_try, reovim_aborting, reovim_exception_state_clear,
-    reovim_exception_state_restore, reovim_exception_state_save, reovim_free_global_msglist,
-    reovim_has_loop_cmd, reovim_rewind_conditionals, reovim_should_abort,
-    reovim_update_force_abort,
+    lifecycle::Exception,
     try_commands::{reovim_ex_catch, reovim_ex_endtry, reovim_ex_finally},
+};
+pub use super::{
+    reovim_aborted_in_try as c_aborted_in_try, reovim_aborting as c_aborting,
+    reovim_exception_state_clear as c_exception_state_clear,
+    reovim_exception_state_restore as c_exception_state_restore,
+    reovim_exception_state_save as c_exception_state_save, reovim_should_abort as c_should_abort,
+    reovim_update_force_abort as c_update_force_abort,
 };
 use crate::garray::GArray;
 pub use crate::message::emsg;
@@ -126,13 +127,11 @@ pub(super) unsafe extern "C" fn find_nextcmd(p: *const u8) -> *mut u8 {
     unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_find_nextcmd(p) }
 }
 
-unsafe extern "C-unwind" fn reovim_exception_handle_throw() {
-    unsafe { handle_did_throw() }
-}
-
-unsafe extern "C-unwind" fn reovim_exception_free_for(info: *mut c_void) {
-    unsafe { free_for_info(info) }
-}
+use crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_handle_did_throw as reovim_exception_handle_throw;
+use crate::upcalls_l4_eval::{
+    reovim_upcall_l4e_x_free_for_info as reovim_exception_free_for,
+    reovim_upcall_l4e_x_get_return_cmd as reovim_pending_return_command,
+};
 
 unsafe extern "C" fn reovim_exception_end_error(kind: i32) -> *const u8 {
     match kind {
@@ -289,10 +288,6 @@ unsafe extern "C" fn reovim_pending_interrupt() -> *const u8 {
 
 unsafe extern "C" fn reovim_pending_errors_throw() -> bool {
     true
-}
-
-unsafe extern "C-unwind" fn reovim_pending_return_command(value: *mut c_void) -> *mut u8 {
-    unsafe { get_return_cmd(value) }
 }
 
 unsafe extern "C" fn reovim_pending_format(
@@ -626,132 +621,7 @@ pub mod clean {
     }
 }
 
-// C entry points of the retired `ex_eval.c`.
-
-/// `bool aborting(void)`
-///
-/// # Safety
-/// Runs on the editor thread.
-pub unsafe extern "C-unwind" fn c_aborting() -> bool {
-    unsafe { reovim_aborting() }
-}
-
-/// `void update_force_abort(void)`
-///
-/// # Safety
-/// Runs on the editor thread.
-pub unsafe extern "C-unwind" fn c_update_force_abort() {
-    unsafe { reovim_update_force_abort() }
-}
-
-/// `bool should_abort(int retcode)`
-///
-/// # Safety
-/// Runs on the editor thread.
-pub unsafe extern "C-unwind" fn c_should_abort(retcode: i32) -> bool {
-    unsafe { reovim_should_abort(retcode) }
-}
-
-/// `bool aborted_in_try(void)`
-///
-/// # Safety
-/// Runs on the editor thread.
-pub unsafe extern "C-unwind" fn c_aborted_in_try() -> bool {
-    unsafe { reovim_aborted_in_try() }
-}
-
-/// `bool cause_errthrow(const char *mesg, bool multiline, bool concat, bool severe, bool *ignore)`
-///
-/// # Safety
-/// `mesg` is NUL-terminated and `ignore` is writable.
-pub unsafe extern "C-unwind" fn c_cause_errthrow(
-    mesg: *const u8,
-    multiline: bool,
-    concat: bool,
-    severe: bool,
-    ignore: *mut bool,
-) -> bool {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { reovim_cause_errthrow(mesg, multiline, concat, severe, ignore) }
-}
-
-/// `void free_global_msglist(void)`
-///
-/// # Safety
-/// Runs on the editor thread with a valid `msg_list`.
-pub unsafe extern "C-unwind" fn c_free_global_msglist() {
-    unsafe { reovim_free_global_msglist() }
-}
-
-/// `void do_errthrow(cstack_T *cstack, char *cmdname)`
-///
-/// # Safety
-/// Arguments follow the C `do_errthrow` contract.
-pub unsafe extern "C-unwind" fn c_do_errthrow(cstack: *mut c_void, cmdname: *mut u8) {
-    unsafe { reovim_do_errthrow(cstack, cmdname) }
-}
-
-/// `bool do_intthrow(cstack_T *cstack)`
-///
-/// # Safety
-/// `cstack` is a valid conditional stack.
-pub unsafe extern "C-unwind" fn c_do_intthrow(cstack: *mut c_void) -> bool {
-    unsafe { reovim_do_intthrow(cstack) }
-}
-
-/// `char *get_exception_string(void *value, except_type_T type, char *cmdname, bool *should_free)`
-///
-/// # Safety
-/// Arguments follow the C `get_exception_string` contract.
-pub unsafe extern "C-unwind" fn c_get_exception_string(
-    value: *mut c_void,
-    kind: i32,
-    cmdname: *mut u8,
-    should_free: *mut bool,
-) -> *mut u8 {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { reovim_get_exception_string(value, kind, cmdname, should_free) }
-}
-
-/// `void discard_current_exception(void)`
-///
-/// # Safety
-/// Runs on the editor thread.
-pub unsafe extern "C-unwind" fn c_discard_current_exception() {
-    unsafe { reovim_discard_current_exception() }
-}
-
-/// `void exception_state_save(exception_state_T *estate)`
-///
-/// # Safety
-/// `estate` is writable.
-pub unsafe extern "C-unwind" fn c_exception_state_save(estate: *mut ExceptionState) {
-    unsafe { reovim_exception_state_save(estate) }
-}
-
-/// `void exception_state_restore(exception_state_T *estate)`
-///
-/// # Safety
-/// `estate` was initialized by `exception_state_save`.
-pub unsafe extern "C-unwind" fn c_exception_state_restore(estate: *mut ExceptionState) {
-    unsafe { reovim_exception_state_restore(estate) }
-}
-
-/// `void exception_state_clear(void)`
-///
-/// # Safety
-/// Runs on the editor thread.
-pub unsafe extern "C-unwind" fn c_exception_state_clear() {
-    unsafe { reovim_exception_state_clear() }
-}
-
-/// `void report_make_pending(int pending, void *value)`
-///
-/// # Safety
-/// Arguments follow the C `report_make_pending` contract.
-pub unsafe extern "C-unwind" fn c_report_make_pending(pending: i32, value: *mut c_void) {
-    unsafe { reovim_report_make_pending(pending, value) }
-}
+// Exported C entry points of the retired `ex_eval.c`.
 
 /// `void ex_eval(exarg_T *eap)`
 ///
@@ -759,6 +629,7 @@ pub unsafe extern "C-unwind" fn c_report_make_pending(pending: i32, value: *mut 
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_eval")]
 pub unsafe extern "C-unwind" fn c_ex_eval(eap: *mut c_void) {
+    // SAFETY: Caller passes a valid `exarg_T` pointer.
     unsafe { reovim_ex_eval(eap) }
 }
 
@@ -768,6 +639,7 @@ pub unsafe extern "C-unwind" fn c_ex_eval(eap: *mut c_void) {
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_if")]
 pub unsafe extern "C-unwind" fn c_ex_if(eap: *mut c_void) {
+    // SAFETY: Caller passes a valid `exarg_T` pointer.
     unsafe { reovim_ex_if(eap) }
 }
 
@@ -777,6 +649,7 @@ pub unsafe extern "C-unwind" fn c_ex_if(eap: *mut c_void) {
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_endif")]
 pub unsafe extern "C-unwind" fn c_ex_endif(eap: *mut c_void) {
+    // SAFETY: Caller passes a valid `exarg_T` pointer.
     unsafe { reovim_ex_endif(eap) }
 }
 
@@ -786,6 +659,7 @@ pub unsafe extern "C-unwind" fn c_ex_endif(eap: *mut c_void) {
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_else")]
 pub unsafe extern "C-unwind" fn c_ex_else(eap: *mut c_void) {
+    // SAFETY: Caller passes a valid `exarg_T` pointer.
     unsafe { reovim_ex_else(eap) }
 }
 
@@ -795,6 +669,7 @@ pub unsafe extern "C-unwind" fn c_ex_else(eap: *mut c_void) {
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_while")]
 pub unsafe extern "C-unwind" fn c_ex_while(eap: *mut c_void) {
+    // SAFETY: Caller passes a valid `exarg_T` pointer.
     unsafe { reovim_ex_while(eap) }
 }
 
@@ -804,6 +679,7 @@ pub unsafe extern "C-unwind" fn c_ex_while(eap: *mut c_void) {
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_continue")]
 pub unsafe extern "C-unwind" fn c_ex_continue(eap: *mut c_void) {
+    // SAFETY: Caller passes a valid `exarg_T` pointer.
     unsafe { reovim_ex_continue(eap) }
 }
 
@@ -813,6 +689,7 @@ pub unsafe extern "C-unwind" fn c_ex_continue(eap: *mut c_void) {
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_break")]
 pub unsafe extern "C-unwind" fn c_ex_break(eap: *mut c_void) {
+    // SAFETY: Caller passes a valid `exarg_T` pointer.
     unsafe { reovim_ex_break(eap) }
 }
 
@@ -822,6 +699,7 @@ pub unsafe extern "C-unwind" fn c_ex_break(eap: *mut c_void) {
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_endwhile")]
 pub unsafe extern "C-unwind" fn c_ex_endwhile(eap: *mut c_void) {
+    // SAFETY: Caller passes a valid `exarg_T` pointer.
     unsafe { reovim_ex_endwhile(eap) }
 }
 
@@ -831,15 +709,8 @@ pub unsafe extern "C-unwind" fn c_ex_endwhile(eap: *mut c_void) {
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_throw")]
 pub unsafe extern "C-unwind" fn c_ex_throw(eap: *mut c_void) {
+    // SAFETY: Caller passes a valid `exarg_T` pointer.
     unsafe { reovim_ex_throw(eap) }
-}
-
-/// `void do_throw(cstack_T *cstack)`
-///
-/// # Safety
-/// `cstack` is a valid conditional stack.
-pub unsafe extern "C-unwind" fn c_do_throw(cstack: *mut ConditionalStack) {
-    unsafe { reovim_do_throw(cstack) }
 }
 
 /// `void ex_try(exarg_T *eap)`
@@ -848,6 +719,7 @@ pub unsafe extern "C-unwind" fn c_do_throw(cstack: *mut ConditionalStack) {
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_try")]
 pub unsafe extern "C-unwind" fn c_ex_try(eap: *mut c_void) {
+    // SAFETY: Caller passes a valid `exarg_T` pointer.
     unsafe { reovim_ex_try(eap) }
 }
 
@@ -857,6 +729,7 @@ pub unsafe extern "C-unwind" fn c_ex_try(eap: *mut c_void) {
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_catch")]
 pub unsafe extern "C-unwind" fn c_ex_catch(eap: *mut c_void) {
+    // SAFETY: Caller passes a valid `exarg_T` pointer.
     unsafe { reovim_ex_catch(eap) }
 }
 
@@ -866,6 +739,7 @@ pub unsafe extern "C-unwind" fn c_ex_catch(eap: *mut c_void) {
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_finally")]
 pub unsafe extern "C-unwind" fn c_ex_finally(eap: *mut c_void) {
+    // SAFETY: Caller passes a valid `exarg_T` pointer.
     unsafe { reovim_ex_finally(eap) }
 }
 
@@ -875,50 +749,8 @@ pub unsafe extern "C-unwind" fn c_ex_finally(eap: *mut c_void) {
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_endtry")]
 pub unsafe extern "C-unwind" fn c_ex_endtry(eap: *mut c_void) {
+    // SAFETY: Caller passes a valid `exarg_T` pointer.
     unsafe { reovim_ex_endtry(eap) }
-}
-
-/// `void enter_cleanup(cleanup_T *csp)`
-///
-/// # Safety
-/// `csp` is writable cleanup storage.
-pub unsafe extern "C-unwind" fn c_enter_cleanup(csp: *mut Cleanup) {
-    unsafe { reovim_enter_cleanup(csp) }
-}
-
-/// `void leave_cleanup(cleanup_T *csp)`
-///
-/// # Safety
-/// `csp` was initialized by `enter_cleanup`.
-pub unsafe extern "C-unwind" fn c_leave_cleanup(csp: *mut Cleanup) {
-    unsafe { reovim_leave_cleanup(csp) }
-}
-
-/// `int cleanup_conditionals(cstack_T *cstack, int searched_cond, int inclusive)`
-///
-/// # Safety
-/// `cstack` is a valid conditional stack.
-pub unsafe extern "C-unwind" fn c_cleanup_conditionals(
-    cstack: *mut ConditionalStack,
-    searched_cond: i32,
-    inclusive: i32,
-) -> i32 {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { reovim_cleanup_conditionals(cstack, searched_cond, inclusive) }
-}
-
-/// `void rewind_conditionals(cstack_T *cstack, int idx, int cond_type, int *cond_level)`
-///
-/// # Safety
-/// `cstack` and `cond_level` follow the C `rewind_conditionals` contract.
-pub unsafe extern "C-unwind" fn c_rewind_conditionals(
-    cstack: *mut c_void,
-    idx: i32,
-    cond_type: i32,
-    cond_level: *mut i32,
-) {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { reovim_rewind_conditionals(cstack, idx, cond_type, cond_level) }
 }
 
 /// `void ex_endfunction(exarg_T *eap)`
@@ -927,13 +759,6 @@ pub unsafe extern "C-unwind" fn c_rewind_conditionals(
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_endfunction")]
 pub unsafe extern "C-unwind" fn c_ex_endfunction(eap: *mut c_void) {
+    // SAFETY: Caller passes a valid `exarg_T` pointer.
     unsafe { reovim_ex_endfunction(eap) }
-}
-
-/// `bool has_loop_cmd(char *p)`
-///
-/// # Safety
-/// `p` is a NUL-terminated command string.
-pub unsafe extern "C-unwind" fn c_has_loop_cmd(p: *mut u8) -> bool {
-    unsafe { reovim_has_loop_cmd(p) }
 }
