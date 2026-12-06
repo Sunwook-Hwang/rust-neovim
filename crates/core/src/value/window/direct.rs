@@ -251,11 +251,6 @@ pub mod host_fns {
     pub(crate) use crate::text::vim_strsize as list_text_width;
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_min_vim_version as vim_version;
     #[inline]
-    pub(crate) unsafe fn digits_int(s: *mut *const u8) -> i32 {
-        // SAFETY: link-time L4 eval text upcall; caller satisfies editor invariants.
-        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_t_getdigits_int(s.cast(), true, 0) }
-    }
-    #[inline]
     pub(crate) unsafe fn no_name() -> *mut u8 {
         c"[No Name]".as_ptr().cast_mut().cast()
     }

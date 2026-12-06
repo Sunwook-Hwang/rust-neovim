@@ -1,12 +1,21 @@
 //! Frame resizing and separator allocation preserve the editor's traversal order.
 use super::*;
 use reovim_base::SyncCell;
+/// Pure Safe Rust calculation of available rows for window frames.
+#[inline]
+fn compute_available_rows(rows: i32, cmdheight: i64, tabline_h: i32, global_stl_h: i32) -> i64 {
+    i64::from(rows) - cmdheight - i64::from(tabline_h + global_stl_h)
+}
+
 unsafe fn rows_available() -> i64 {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
-        i64::from(*super::host::rows())
-            - *super::host::command_height()
-            - i64::from(tabline_height() + global_stl_height())
+        compute_available_rows(
+            *super::host::rows(),
+            *super::host::command_height(),
+            tabline_height(),
+            global_stl_height(),
+        )
     }
 }
 unsafe fn frame_set_size<const HEIGHT: bool>(fr: *mut c_void, mut size: i32) {
@@ -841,35 +850,49 @@ unsafe fn frame_flatten(fr: *mut c_void) {
     }
 }
 export!(reovim_frame_flatten,frame_flatten,(fr:*mut c_void)->());
-unsafe fn get_maximum_wincount(fr: *mut c_void, mut height: i32) -> i32 {
+/// Pure Safe Rust maximum window count calculation for a vertical frame stack.
+fn compute_max_wincount(
+    mut height: i32,
+    min_height: i64,
+    global_winbar: bool,
+    child_winbar_heights: impl Iterator<Item = i32>,
+) -> i32 {
+    if global_winbar {
+        return height / (min_height as i32 + 2);
+    }
+    let mut count = 0;
+    for wb_h in child_winbar_heights {
+        let needed = min_height + 1 + i64::from(wb_h);
+        if i64::from(height) < needed {
+            break;
+        }
+        height -= min_height as i32 + 1 + wb_h;
+        count += 1;
+    }
+    count + height / (min_height as i32 + 1)
+}
+
+unsafe fn get_maximum_wincount(fr: *mut c_void, height: i32) -> i32 {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
+        let min_h = *super::host::min_height();
         if load::<u8>(fr, crate::value::window::FRAME_LAYOUT) != 2 {
             return height
-                / (*super::host::min_height() as i32
+                / (min_h as i32
                     + 1
                     + load::<i32>(frame2win(fr), crate::value::window::WIN_BAR_HEIGHT));
         }
-        if global_winbar_height() != 0 {
-            return height / (*super::host::min_height() as i32 + 2);
-        }
-        let mut count = 0;
         let mut child = load::<*mut c_void>(fr, crate::value::window::FRAME_CHILD);
-        while !child.is_null() {
-            let wp = frame2win(child);
-            let needed = *super::host::min_height()
-                + 1
-                + i64::from(load::<i32>(wp, crate::value::window::WIN_BAR_HEIGHT));
-            if i64::from(height) < needed {
-                break;
+        let child_iter = core::iter::from_fn(|| {
+            if child.is_null() {
+                None
+            } else {
+                let wb_h = load::<i32>(frame2win(child), crate::value::window::WIN_BAR_HEIGHT);
+                child = load(child, crate::value::window::FRAME_NEXT);
+                Some(wb_h)
             }
-            height -= *super::host::min_height() as i32
-                + 1
-                + load::<i32>(wp, crate::value::window::WIN_BAR_HEIGHT);
-            count += 1;
-            child = load(child, crate::value::window::FRAME_NEXT)
-        }
-        count + height / (*super::host::min_height() as i32 + 1)
+        });
+        compute_max_wincount(height, min_h, global_winbar_height() != 0, child_iter)
     }
 }
 export!(reovim_get_maximum_wincount,get_maximum_wincount,(fr:*mut c_void,height:i32)->i32);
@@ -1752,11 +1775,17 @@ unsafe fn win_valid_any_tab(target: *mut c_void) -> bool {
 }
 export!(reovim_win_valid_any_tab,win_valid_any_tab,(target:*mut c_void)->bool);
 
+/// Pure Safe Rust default `'scroll'` value for a window view height.
+#[inline]
+fn default_scroll_amount(view_height: i32) -> i64 {
+    i64::from((view_height / 2).max(1))
+}
+
 unsafe fn win_comp_scroll(window: *mut c_void) {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let scroll =
-            i64::from((load::<i32>(window, crate::value::window::WIN_VIEW_HEIGHT) / 2).max(1));
+            default_scroll_amount(load::<i32>(window, crate::value::window::WIN_VIEW_HEIGHT));
         let old = load::<i64>(window, crate::value::window::WIN_SCROLL);
         *field::<i64>(window, crate::value::window::WIN_SCROLL) = scroll;
         if scroll != old {
@@ -2662,6 +2691,80 @@ unsafe fn win_free_grid(window: *mut c_void, reinit: bool) {
 }
 export!(reovim_win_free_grid,win_free_grid,(window:*mut c_void,reinit:bool)->());
 
+/// Pure Safe Rust parser, sorter, and deduplicator for `'colorcolumn'`.
+/// Writes sorted unique 0-based column indices into `out[..used]` followed by `-1` at `out[used]`.
+/// Returns `Ok(used)` on valid input or `Err(())` on syntax error.
+fn parse_colorcolumns(input: &[u8], textwidth: i64, out: &mut [i32; 256]) -> Result<usize, ()> {
+    let mut pos = 0usize;
+    let mut count = 0usize;
+    while pos < input.len() && count < 255 {
+        let mut skip = false;
+        let column = if matches!(input[pos], b'-' | b'+') {
+            let sign = if input[pos] == b'-' { -1i32 } else { 1i32 };
+            pos += 1;
+            if pos >= input.len() || !input[pos].is_ascii_digit() {
+                return Err(());
+            }
+            let mut val = 0i32;
+            while pos < input.len() && input[pos].is_ascii_digit() {
+                val = val
+                    .wrapping_mul(10)
+                    .wrapping_add(i32::from(input[pos] - b'0'));
+                pos += 1;
+            }
+            let mut col = sign.wrapping_mul(val);
+            if textwidth == 0 {
+                skip = true;
+            } else {
+                col = col.wrapping_add(textwidth as i32);
+                if col < 0 {
+                    skip = true;
+                }
+            }
+            col
+        } else if input[pos].is_ascii_digit() {
+            let mut val = 0i32;
+            while pos < input.len() && input[pos].is_ascii_digit() {
+                val = val
+                    .wrapping_mul(10)
+                    .wrapping_add(i32::from(input[pos] - b'0'));
+                pos += 1;
+            }
+            val
+        } else {
+            return Err(());
+        };
+        if !skip {
+            out[count] = column - 1;
+            count += 1;
+        }
+        if pos >= input.len() {
+            break;
+        }
+        if input[pos] != b',' {
+            return Err(());
+        }
+        pos += 1;
+        if pos >= input.len() {
+            return Err(());
+        }
+    }
+    if count == 0 {
+        return Ok(0);
+    }
+    out[..count].sort_unstable();
+    let mut used = 0usize;
+    for i in 0..count {
+        let col = out[i];
+        if used == 0 || out[used - 1] != col {
+            out[used] = col;
+            used += 1;
+        }
+    }
+    out[used] = -1;
+    Ok(used)
+}
+
 unsafe fn check_colorcolumn(setting: *const u8, window: *mut c_void) -> *const u8 {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
@@ -2670,7 +2773,7 @@ unsafe fn check_colorcolumn(setting: *const u8, window: *mut c_void) -> *const u
         {
             return ptr::null();
         }
-        let mut text = if !setting.is_null() {
+        let text = if !setting.is_null() {
             setting
         } else if !window.is_null() {
             load(window, super::WIN_COLORCOLUMN)
@@ -2685,66 +2788,23 @@ unsafe fn check_colorcolumn(setting: *const u8, window: *mut c_void) -> *const u
                 super::BUF_TEXTWIDTH,
             )
         };
+        let input = core::ffi::CStr::from_ptr(text.cast()).to_bytes();
         let mut columns = [0i32; 256];
-        let mut count = 0;
-        while *text != 0 && count < 255 {
-            let mut column;
-            let mut skip = false;
-            if *text == b'-' || *text == b'+' {
-                let sign = if *text == b'-' { -1 } else { 1 };
-                text = text.add(1);
-                if !(*text).is_ascii_digit() {
-                    return super::INVALID_ARGUMENT;
-                }
-                column = sign * super::host::digits_int(&mut text);
-                if textwidth == 0 {
-                    skip = true;
-                } else {
-                    column += textwidth as i32;
-                    if column < 0 {
-                        skip = true;
-                    }
-                }
-            } else if (*text).is_ascii_digit() {
-                column = super::host::digits_int(&mut text);
-            } else {
-                return super::INVALID_ARGUMENT;
-            }
-            if !skip {
-                columns[count] = column - 1;
-                count += 1;
-            }
-            if *text == 0 {
-                break;
-            }
-            if *text != b',' {
-                return super::INVALID_ARGUMENT;
-            }
-            text = text.add(1);
-            if *text == 0 {
-                return super::INVALID_ARGUMENT;
-            }
-        }
+        let Ok(used) = parse_colorcolumns(input, textwidth, &mut columns) else {
+            return super::INVALID_ARGUMENT;
+        };
         if window.is_null() {
             return ptr::null();
         }
         let destination = field::<*mut i32>(window, super::WIN_COLORCOLUMNS);
         crate::allocation::xfree((*destination).cast());
-        if count == 0 {
+        if used == 0 {
             *destination = ptr::null_mut();
         } else {
             let output =
-                crate::allocation::xmalloc((count + 1) * core::mem::size_of::<i32>()).cast::<i32>();
+                crate::allocation::xmalloc((used + 1) * core::mem::size_of::<i32>()).cast::<i32>();
             *destination = output;
-            columns[..count].sort_unstable();
-            let mut used = 0;
-            for &column in &columns[..count] {
-                if used == 0 || *output.add(used - 1) != column {
-                    *output.add(used) = column;
-                    used += 1;
-                }
-            }
-            *output.add(used) = -1;
+            ptr::copy_nonoverlapping(columns.as_ptr(), output, used + 1);
         }
         ptr::null()
     }
@@ -6924,7 +6984,10 @@ pub mod direct {
 
 #[cfg(test)]
 mod frame_geometry_tests {
-    use super::{clamp_win_height, clamp_win_width, frame_outer_height, frame_outer_width};
+    use super::{
+        clamp_win_height, clamp_win_width, compute_available_rows, compute_max_wincount,
+        default_scroll_amount, frame_outer_height, frame_outer_width, parse_colorcolumns,
+    };
 
     #[test]
     fn window_height_and_width_clamping_respects_current_and_minimums() {
@@ -6940,5 +7003,30 @@ mod frame_geometry_tests {
 
         assert_eq!(frame_outer_height(10, 1, 1), 12);
         assert_eq!(frame_outer_width(40, 1), 41);
+    }
+
+    #[test]
+    fn available_rows_scroll_and_max_wincount_compute_correctly() {
+        assert_eq!(compute_available_rows(40, 1, 1, 1), 37);
+        assert_eq!(default_scroll_amount(0), 1);
+        assert_eq!(default_scroll_amount(1), 1);
+        assert_eq!(default_scroll_amount(25), 12);
+        assert_eq!(compute_max_wincount(20, 1, true, core::iter::empty()), 6);
+        assert_eq!(compute_max_wincount(10, 1, false, [1, 0, 1].into_iter()), 4);
+    }
+
+    #[test]
+    fn parse_colorcolumns_handles_absolute_relative_dedup_and_errors() {
+        let mut out = [0i32; 256];
+        assert_eq!(parse_colorcolumns(b"80,120,80", 0, &mut out), Ok(2));
+        assert_eq!(&out[..3], &[79, 119, -1]);
+
+        assert_eq!(parse_colorcolumns(b"+1,-2,80", 80, &mut out), Ok(3));
+        assert_eq!(&out[..4], &[77, 79, 80, -1]);
+
+        assert_eq!(parse_colorcolumns(b"+1,-2", 0, &mut out), Ok(0));
+        assert_eq!(parse_colorcolumns(b"80,", 0, &mut out), Err(()));
+        assert_eq!(parse_colorcolumns(b"+", 80, &mut out), Err(()));
+        assert_eq!(parse_colorcolumns(b"abc", 80, &mut out), Err(()));
     }
 }
