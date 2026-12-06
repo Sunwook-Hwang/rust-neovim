@@ -3595,7 +3595,7 @@ kernel!(skip_to_start,(c:i32,col:*mut i32)->i32, {
     }
 });
 #[inline(always)]
-unsafe fn literal_fold(c: i32) -> i32 {
+fn literal_fold(c: i32) -> i32 {
     // ASCII folding is invariant in the pinned utf_fold implementation.
     if (0..128).contains(&c) {
         if (65..=90).contains(&c) { c + 32 } else { c }
@@ -3644,12 +3644,10 @@ fn range_contains_fold<'a>(
         .any(|&(_, c)| (low..=high).contains(&c))
 }
 /// The `ignorecase` branch of a collection range (`[a-z]`, `[가-힣]`, ...).
-unsafe fn range_contains_folded(low: i32, high: i32, current: i32) -> bool {
-    // SAFETY: Pure Unicode case-folding lookup on process-lifetime host.
-    let fold = |c| unsafe { literal_fold(c) };
+fn range_contains_folded(low: i32, high: i32, current: i32) -> bool {
     range_contains_fold(
-        fold,
-        || FOLD_PREIMAGES.get_or_init(|| fold_preimages(fold, 0..0x11_0000)),
+        literal_fold,
+        || FOLD_PREIMAGES.get_or_init(|| fold_preimages(literal_fold, 0..0x11_0000)),
         low,
         high,
         current,

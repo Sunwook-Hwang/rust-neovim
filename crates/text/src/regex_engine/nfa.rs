@@ -62,38 +62,58 @@ pub(super) unsafe fn sub_equal(a: *mut Sub, b: *mut Sub) -> bool {
         }
     }
 }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MatchFollowsAction {
+    Accept,
+    Split,
+    SkipInvisible,
+    Reject,
+    FollowOut,
+}
+
+#[inline]
+const fn classify_match_follows_op(c: i32) -> MatchFollowsAction {
+    match c {
+        NFA_MATCH | NFA_MCLOSE | NFA_END_INVISIBLE | NFA_END_INVISIBLE_NEG | NFA_END_PATTERN => {
+            MatchFollowsAction::Accept
+        }
+        NFA_SPLIT => MatchFollowsAction::Split,
+        NFA_START_INVISIBLE
+        | NFA_START_INVISIBLE_FIRST
+        | NFA_START_INVISIBLE_BEFORE
+        | NFA_START_INVISIBLE_BEFORE_FIRST
+        | NFA_START_INVISIBLE_NEG
+        | NFA_START_INVISIBLE_NEG_FIRST
+        | NFA_START_INVISIBLE_BEFORE_NEG
+        | NFA_START_INVISIBLE_BEFORE_NEG_FIRST
+        | NFA_COMPOSING => MatchFollowsAction::SkipInvisible,
+        NFA_ANY_COMPOSING | NFA_START_COLL | NFA_START_NEG_COLL | NFA_NEWL => {
+            MatchFollowsAction::Reject
+        }
+        NFA_ANY..=NFA_NUPPER_IC => MatchFollowsAction::Reject,
+        c if c > 0 => MatchFollowsAction::Reject,
+        _ => MatchFollowsAction::FollowOut,
+    }
+}
+
 unsafe fn match_follows(mut state: *const State, depth: i32) -> bool {
     unsafe {
         if depth > 10 {
             return false;
         }
         while !state.is_null() {
-            match (*state).c {
-                NFA_MATCH
-                | NFA_MCLOSE
-                | NFA_END_INVISIBLE
-                | NFA_END_INVISIBLE_NEG
-                | NFA_END_PATTERN => return true,
-                NFA_SPLIT => {
+            match classify_match_follows_op((*state).c) {
+                MatchFollowsAction::Accept => return true,
+                MatchFollowsAction::Split => {
                     return match_follows((*state).out, depth + 1)
                         || match_follows((*state).out1, depth + 1);
                 }
-                NFA_START_INVISIBLE
-                | NFA_START_INVISIBLE_FIRST
-                | NFA_START_INVISIBLE_BEFORE
-                | NFA_START_INVISIBLE_BEFORE_FIRST
-                | NFA_START_INVISIBLE_NEG
-                | NFA_START_INVISIBLE_NEG_FIRST
-                | NFA_START_INVISIBLE_BEFORE_NEG
-                | NFA_START_INVISIBLE_BEFORE_NEG_FIRST
-                | NFA_COMPOSING => {
+                MatchFollowsAction::SkipInvisible => {
                     state = (*(*state).out1).out;
                     continue;
                 }
-                NFA_ANY_COMPOSING | NFA_START_COLL | NFA_START_NEG_COLL | NFA_NEWL => return false,
-                NFA_ANY..=NFA_NUPPER_IC => return false,
-                c if c > 0 => return false,
-                _ => state = (*state).out,
+                MatchFollowsAction::Reject => return false,
+                MatchFollowsAction::FollowOut => state = (*state).out,
             }
         }
         false
@@ -880,13 +900,40 @@ unsafe fn nfa_max_width(mut state: *mut State, depth: i32) -> i32 {
         -1
     }
 }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FailureChanceAction {
+    Split,
+    FollowOut,
+    Score(i32),
+}
+
+#[inline]
+const fn classify_failure_chance_op(c: i32) -> FailureChanceAction {
+    match c {
+        NFA_SPLIT => FailureChanceAction::Split,
+        NFA_ANY => FailureChanceAction::Score(1),
+        NFA_MATCH | NFA_MCLOSE | NFA_ANY_COMPOSING => FailureChanceAction::Score(0),
+        NFA_START_INVISIBLE..=NFA_START_PATTERN => FailureChanceAction::Score(5),
+        NFA_BOL | NFA_EOL | NFA_BOF | NFA_EOF | NFA_NEWL => FailureChanceAction::Score(99),
+        NFA_BOW | NFA_EOW | NFA_LNUM => FailureChanceAction::Score(90),
+        NFA_MOPEN..=NFA_ZCLOSE9 | NFA_NOPEN | NFA_NCLOSE => FailureChanceAction::FollowOut,
+        NFA_BACKREF1..=NFA_ZREF9 => FailureChanceAction::Score(94),
+        NFA_LNUM_GT | NFA_LNUM_LT | NFA_COL_GT | NFA_COL_LT | NFA_VCOL_GT | NFA_VCOL_LT
+        | NFA_MARK_GT | NFA_MARK_LT | NFA_VISUAL => FailureChanceAction::Score(85),
+        NFA_CURSOR | NFA_COL | NFA_VCOL | NFA_MARK => FailureChanceAction::Score(98),
+        NFA_COMPOSING => FailureChanceAction::Score(95),
+        c if c > 0 => FailureChanceAction::Score(95),
+        _ => FailureChanceAction::Score(50),
+    }
+}
+
 unsafe fn failure_chance(state: *mut State, depth: i32) -> i32 {
     unsafe {
         if depth > 4 {
             return 1;
         }
-        match (*state).c {
-            NFA_SPLIT => {
+        match classify_failure_chance_op((*state).c) {
+            FailureChanceAction::Split => {
                 if (*(*state).out).c == NFA_SPLIT || (*(*state).out1).c == NFA_SPLIT {
                     1
                 } else {
@@ -894,21 +941,8 @@ unsafe fn failure_chance(state: *mut State, depth: i32) -> i32 {
                         .min(failure_chance((*state).out1, depth + 1))
                 }
             }
-            NFA_ANY => 1,
-            NFA_MATCH | NFA_MCLOSE | NFA_ANY_COMPOSING => 0,
-            NFA_START_INVISIBLE..=NFA_START_PATTERN => 5,
-            NFA_BOL | NFA_EOL | NFA_BOF | NFA_EOF | NFA_NEWL => 99,
-            NFA_BOW | NFA_EOW | NFA_LNUM => 90,
-            NFA_MOPEN..=NFA_ZCLOSE9 | NFA_NOPEN | NFA_NCLOSE => {
-                failure_chance((*state).out, depth + 1)
-            }
-            NFA_BACKREF1..=NFA_ZREF9 => 94,
-            NFA_LNUM_GT | NFA_LNUM_LT | NFA_COL_GT | NFA_COL_LT | NFA_VCOL_GT | NFA_VCOL_LT
-            | NFA_MARK_GT | NFA_MARK_LT | NFA_VISUAL => 85,
-            NFA_CURSOR | NFA_COL | NFA_VCOL | NFA_MARK => 98,
-            NFA_COMPOSING => 95,
-            c if c > 0 => 95,
-            _ => 50,
+            FailureChanceAction::FollowOut => failure_chance((*state).out, depth + 1),
+            FailureChanceAction::Score(score) => score,
         }
     }
 }
@@ -2387,5 +2421,50 @@ mod nfa_char_class_tests {
         assert!(line_pos_equal(&[l1], &[l1_diff_end], false));
         assert!(!line_pos_equal(&[l1], &[l1_diff_end], true));
         assert!(!line_pos_equal(&[l1], &[l1, l1], false));
+    }
+
+    #[test]
+    fn classify_match_follows_and_failure_chance_ops() {
+        assert_eq!(
+            classify_match_follows_op(NFA_MATCH),
+            MatchFollowsAction::Accept
+        );
+        assert_eq!(
+            classify_match_follows_op(NFA_SPLIT),
+            MatchFollowsAction::Split
+        );
+        assert_eq!(
+            classify_match_follows_op(NFA_START_INVISIBLE),
+            MatchFollowsAction::SkipInvisible
+        );
+        assert_eq!(
+            classify_match_follows_op(i32::from(b'a')),
+            MatchFollowsAction::Reject
+        );
+        assert_eq!(
+            classify_match_follows_op(NFA_BOL),
+            MatchFollowsAction::FollowOut
+        );
+
+        assert_eq!(
+            classify_failure_chance_op(NFA_SPLIT),
+            FailureChanceAction::Split
+        );
+        assert_eq!(
+            classify_failure_chance_op(NFA_MOPEN),
+            FailureChanceAction::FollowOut
+        );
+        assert_eq!(
+            classify_failure_chance_op(NFA_BOL),
+            FailureChanceAction::Score(99)
+        );
+        assert_eq!(
+            classify_failure_chance_op(i32::from(b'x')),
+            FailureChanceAction::Score(95)
+        );
+        assert_eq!(
+            classify_failure_chance_op(NFA_MATCH),
+            FailureChanceAction::Score(0)
+        );
     }
 }
