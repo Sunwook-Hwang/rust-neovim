@@ -26,9 +26,8 @@ unsafe extern "C" fn transchar(c: i32) -> *const u8 {
     unsafe { crate::upcalls::reovim_upcall_l0_transchar(c) }
 }
 
-// SAFETY: `Name` and `KeyHost` hold immutable static table pointers and function pointers.
+// SAFETY: `Name` holds immutable static table pointers.
 unsafe impl Sync for Name {}
-unsafe impl Sync for KeyHost {}
 
 static MOD_MASK_TABLE: [Modifier; 10] = [
     Modifier {
@@ -1364,52 +1363,50 @@ thread_local! {
         const { core::cell::UnsafeCell::new([0; 33]) };
 }
 
-#[unsafe(no_mangle)]
-pub static reovim_key_host: KeyHost = KeyHost(0);
-
-impl KeyHost {
+pub(crate) mod host {
+    use super::*;
     #[inline(always)]
-    pub(crate) fn modifiers_slice(&self) -> &'static [Modifier] {
+    pub(crate) fn modifiers_slice() -> &'static [Modifier] {
         &MOD_MASK_TABLE
     }
     #[inline(always)]
-    pub(crate) fn modifier_keys_slice(&self) -> &'static [u8] {
+    pub(crate) fn modifier_keys_slice() -> &'static [u8] {
         &MODIFIER_KEYS
     }
     #[inline(always)]
-    pub(crate) fn names_slice(&self) -> &'static [Name] {
+    pub(crate) fn names_slice() -> &'static [Name] {
         &KEY_NAMES
     }
     #[inline(always)]
-    pub(crate) fn mice_slice(&self) -> &'static [Mouse] {
+    pub(crate) fn mice_slice() -> &'static [Mouse] {
         &MICE
     }
     #[inline(always)]
-    pub(crate) fn xkeys_slice(&self) -> &'static [[i32; 2]] {
+    pub(crate) fn xkeys_slice() -> &'static [[i32; 2]] {
         &XKEYS
     }
     #[inline(always)]
-    pub(crate) fn keys_slice(&self) -> &'static [i32] {
+    pub(crate) fn keys_slice() -> &'static [i32] {
         &KEYS
     }
     #[inline(always)]
-    pub(crate) fn modifiers(&self) -> *const Modifier {
+    pub(crate) fn modifiers() -> *const Modifier {
         MOD_MASK_TABLE.as_ptr()
     }
     #[inline(always)]
-    pub(crate) fn modifier_keys(&self) -> *const u8 {
+    pub(crate) fn modifier_keys() -> *const u8 {
         MODIFIER_KEYS.as_ptr()
     }
     #[inline(always)]
-    pub(crate) fn names(&self) -> *const Name {
+    pub(crate) fn names() -> *const Name {
         KEY_NAMES.as_ptr()
     }
     #[inline(always)]
-    pub(crate) fn output(&self) -> *mut u8 {
+    pub(crate) fn output() -> *mut u8 {
         KEY_OUTPUT.with(|buf| buf.get().cast())
     }
     #[inline(always)]
-    pub(crate) unsafe fn hash(&self, s: *const u8, len: usize) -> i32 {
+    pub(crate) unsafe fn hash(s: *const u8, len: usize) -> i32 {
         if s.is_null() || !(2..=16).contains(&len) {
             return -1;
         }
@@ -1428,45 +1425,42 @@ impl KeyHost {
         -1
     }
     #[inline(always)]
-    pub(crate) unsafe fn print(&self, c: i32) -> bool {
+    pub(crate) unsafe fn print(c: i32) -> bool {
         unsafe { vim_isprintc(c) }
     }
     #[inline(always)]
-    pub(crate) unsafe fn transchar(&self, c: i32) -> *const u8 {
-        unsafe { transchar(c) }
+    pub(crate) unsafe fn transchar(c: i32) -> *const u8 {
+        unsafe { super::transchar(c) }
     }
     #[inline(always)]
     pub(crate) fn compose_fn(
-        &self,
     ) -> unsafe extern "C" fn(*const u8, *const u8, *mut i32) -> bool {
         utf_composinglike
     }
     #[inline(always)]
-    pub(crate) unsafe fn malloc(&self, size: usize) -> *mut c_void {
+    pub(crate) unsafe fn malloc(size: usize) -> *mut c_void {
         unsafe { xmalloc(size) }
     }
     #[inline(always)]
-    pub(crate) unsafe fn realloc(&self, ptr: *mut c_void, size: usize) -> *mut c_void {
+    pub(crate) unsafe fn realloc(ptr: *mut c_void, size: usize) -> *mut c_void {
         unsafe { xrealloc(ptr, size) }
     }
     #[inline(always)]
-    pub(crate) unsafe fn variable(&self, name: *const u8) -> *mut u8 {
+    pub(crate) unsafe fn variable(name: *const u8) -> *mut u8 {
         unsafe { get_var_value(name) }
     }
     #[inline(always)]
-    pub(crate) fn sid(&self) -> *const i32 {
+    pub(crate) fn sid() -> *const i32 {
         (&raw const crate::startup::globals_retired::current_sctx).cast::<i32>()
     }
     #[inline(always)]
-    pub(crate) unsafe fn message(&self, msg: *const u8) {
+    pub(crate) unsafe fn message(msg: *const u8) {
         // SAFETY: `msg` is a NUL-terminated static error string; `emsg` is an exported C symbol.
         unsafe {
             crate::upcalls::emsg(msg);
         }
     }
 }
-
-const HOST: *const KeyHost = &raw const reovim_key_host;
 
 macro_rules! entry {
     ($c:literal, $name:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $body:expr) => {
@@ -1480,32 +1474,32 @@ macro_rules! entry {
 }
 
 entry!("name_to_mod_mask", entry_name_to_mod_mask, (c: i32) -> i32,
-    reovim_name_to_mod_mask(c, HOST));
+    reovim_name_to_mod_mask(c));
 entry!("simplify_key", entry_simplify_key, (key: i32, modifiers: *mut i32) -> i32,
-    reovim_simplify_key(key, modifiers, HOST));
+    reovim_simplify_key(key, modifiers));
 entry!("handle_x_keys", entry_handle_x_keys, (key: i32) -> i32,
-    reovim_handle_x_keys(key, HOST));
+    reovim_handle_x_keys(key));
 entry!("get_special_key_name", entry_get_special_key_name, (c: i32, modifiers: i32) -> *mut u8,
-    reovim_get_special_key_name(c, modifiers, HOST));
+    reovim_get_special_key_name(c, modifiers));
 entry!("trans_special", entry_trans_special,
     (srcp: *mut *const u8, src_len: usize, dst: *mut u8, flags: i32, escape_ks: bool, did_simplify: *mut bool) -> u32,
-    reovim_trans_special(srcp, src_len, dst, flags, escape_ks, did_simplify, HOST));
+    reovim_trans_special(srcp, src_len, dst, flags, escape_ks, did_simplify));
 entry!("special_to_buf", entry_special_to_buf,
     (key: i32, modifiers: i32, escape_ks: bool, dst: *mut u8) -> u32,
-    reovim_special_to_buf(key, modifiers, escape_ks, dst, HOST));
+    reovim_special_to_buf(key, modifiers, escape_ks, dst));
 entry!("find_special_key", entry_find_special_key,
     (srcp: *mut *const u8, src_len: usize, modp: *mut i32, flags: i32, did_simplify: *mut bool) -> i32,
-    reovim_find_special_key(srcp, src_len, modp, flags, did_simplify, HOST));
+    reovim_find_special_key(srcp, src_len, modp, flags, did_simplify));
 entry!("find_special_key_in_table", entry_find_special_key_in_table, (c: i32) -> i32,
-    reovim_find_special_key_in_table(c, HOST));
+    reovim_find_special_key_in_table(c));
 entry!("get_special_key_code", entry_get_special_key_code, (name: *const u8) -> i32,
-    reovim_get_special_key_code(name, HOST));
+    reovim_get_special_key_code(name));
 entry!("get_mouse_button", entry_get_mouse_button,
     (code: i32, is_click: *mut bool, is_drag: *mut bool) -> i32,
-    reovim_get_mouse_button(code, is_click, is_drag, HOST));
+    reovim_get_mouse_button(code, is_click, is_drag));
 entry!("replace_termcodes", entry_replace_termcodes,
     (from: *const u8, from_len: usize, bufp: *mut *mut u8, sid_arg: i32, flags: i32, did_simplify: *mut bool, cpo_val: *const u8) -> *mut u8,
-    reovim_replace_termcodes(from, from_len, bufp, sid_arg, flags, did_simplify, cpo_val, HOST));
+    reovim_replace_termcodes(from, from_len, bufp, sid_arg, flags, did_simplify, cpo_val));
 entry!("add_char2buf", entry_add_char2buf, (c: i32, s: *mut u8) -> *mut u8,
     text_unicode::reovim_text_add_keychar(c, s, 128, 254, 88));
 unsafe extern "C" fn alloc_u8(size: usize) -> *mut u8 {

@@ -3,10 +3,6 @@ use super::*;
 const NOTIFYHOST_READONLY_LOCK: usize = 152;
 
 #[inline(always)]
-fn change() -> *const ChangeHost {
-    &raw const super::retired::reovim_storage_change_host
-}
-#[inline(always)]
 fn autocmd_busy() -> *const bool {
     // SAFETY: global_ptr returns the address of a process-lifetime host global whose type matches this index; only the pointer is returned here.
     unsafe { super::retired::global_ptr(10) }
@@ -60,11 +56,8 @@ fn highlight_match() -> *mut bool {
 /// Buffer stays live during readonly autocommands and Native message services.
 pub unsafe extern "C-unwind" fn reovim_change_warning(buffer: *mut c_void, column: i32) {
     unsafe {
-        let c = &*change();
-        let u = &*c.undo();
-        let l = &*c.lifecycle();
         if !*field::<bool>(buffer, crate::undo::B_DID_WARN)
-            && !crate::undo::reovim_undo_buffer_changed(*(*u.memline()).current(), c.undo())
+            && !crate::undo::reovim_undo_buffer_changed(*crate::memline::current())
             && !*autocmd_busy()
             && *field::<i32>(buffer, lifecycle::B_P_RO) != 0
         {
@@ -81,7 +74,7 @@ pub unsafe extern "C-unwind" fn reovim_change_warning(buffer: *mut c_void, colum
             super::retired::readonly_warning();
             super::retired::msg_clr_eos();
             super::retired::msg_end();
-            if *l.silent() == 0 && !*silent_mode() && super::retired::active() {
+            if *lifecycle::silent() == 0 && !*silent_mode() && super::retired::active() {
                 super::retired::msg_delay(1002, true);
             }
             *field::<bool>(buffer, crate::undo::B_DID_WARN) = true;
@@ -96,18 +89,15 @@ pub unsafe extern "C-unwind" fn reovim_change_warning(buffer: *mut c_void, colum
 /// Buffer remains live during message and swap creation callbacks.
 pub unsafe extern "C-unwind" fn reovim_change_modified(buffer: *mut c_void) {
     unsafe {
-        let c = &*change();
-        let l = &*c.lifecycle();
         if *field::<i32>(buffer, lifecycle::B_CHANGED) == 0 {
             let scroll = *message_scroll();
             reovim_change_warning(buffer, 0);
-            if *field::<bool>(buffer, lifecycle::B_MAY_SWAP)
-                && !window::reovim_bt_dontwrite(buffer, c.window())
+            if *field::<bool>(buffer, lifecycle::B_MAY_SWAP) && !window::reovim_bt_dontwrite(buffer)
             {
-                let wait = *l.need_wait();
-                *l.need_wait() = false;
-                lifecycle::reovim_storage_open_file(buffer, c.lifecycle());
-                if *l.need_wait()
+                let wait = *lifecycle::need_wait();
+                *lifecycle::need_wait() = false;
+                lifecycle::reovim_storage_open_file(buffer);
+                if *lifecycle::need_wait()
                     && *error_silent() == 0
                     && !*assertion()
                     && !super::retired::external_messages()
@@ -116,12 +106,12 @@ pub unsafe extern "C-unwind" fn reovim_change_modified(buffer: *mut c_void) {
                     super::retired::wait_return(1);
                     *message_scroll() = scroll;
                 } else {
-                    *l.need_wait() = wait;
+                    *lifecycle::need_wait() = wait;
                 }
             }
-            reovim_change_internal(buffer, change());
+            reovim_change_internal(buffer);
         }
-        buffer::reovim_buffer_increment_tick(buffer, c.buffer());
+        buffer::reovim_buffer_increment_tick(buffer);
         *highlight_match() = false;
     }
 }

@@ -47,8 +47,6 @@ pub(super) struct Database {
     pub(super) ext_names: [Text; CAPS - STANDARD],
 }
 
-use crate::value::expression::text::retired::reovim_text_host;
-
 pub(crate) fn family(term: &[u8], name: &[u8]) -> bool {
     matches!(term.strip_prefix(name), Some([] | [b'-' | b'.', ..]))
 }
@@ -138,9 +136,7 @@ pub(crate) unsafe extern "C" fn terminfo_from_database(
         let copy = |s: Option<&CStr>| -> Text {
             match s {
                 None => ptr::null(),
-                Some(s) => {
-                    reovim_arena_strdup(arena, s.as_ptr().cast(), crate::allocation::host()).cast()
-                }
+                Some(s) => reovim_arena_strdup(arena, s.as_ptr().cast()).cast(),
             }
         };
         (*ti).bce = term.get_bool(db.bce);
@@ -229,7 +225,7 @@ pub(crate) unsafe extern "C" fn terminfo_info_msg(
             ),
         );
         let translate = |s: Text| {
-            reovim_kv_transstr(&raw const reovim_text_host, out.cast(), s.cast(), false);
+            reovim_kv_transstr(out.cast(), s.cast(), false);
         };
         for (i, &cap) in ti.caps.iter().enumerate() {
             if !cap.is_null() {

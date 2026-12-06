@@ -2,7 +2,7 @@
 use super::{
     loop_state::{read, write},
     multiqueue as q,
-    runtime::{self, Host, native_host, runtime_hf},
+    runtime::{self, Host, native_host},
 };
 use crate::runtime_rs::uv::legacy;
 use core::{ffi::c_void, ptr};
@@ -26,7 +26,6 @@ unsafe fn dispatch(
                     handler: Some(handler),
                     argv,
                 },
-                runtime_hf::allocation(),
             );
         }
     }
@@ -87,9 +86,7 @@ unsafe fn time_watcher(handle: *mut c_void, h: &Host) {
     unsafe {
         let w = legacy::handle_data(handle);
         let events = read::<*mut q::Queue>(w, runtime::TIME_EVENTS);
-        if read::<bool>(w, runtime::TIME_BLOCKABLE)
-            && !q::reovim_multiqueue_empty(events, runtime_hf::allocation())
-        {
+        if read::<bool>(w, runtime::TIME_BLOCKABLE) && !q::reovim_multiqueue_empty(events) {
             return;
         }
         dispatch(events, time_event_native, w, h);
@@ -198,8 +195,8 @@ macro_rules! export {
     ($name:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
         /// # Safety
         /// Native watcher/loop layout and static host services are valid; queued callbacks retain their watcher and callback until consumption.
-        pub unsafe extern "C" fn $name($($arg: $ty,)* host: *const Host) -> $ret {
-            unsafe { $kernel($($arg,)* &*host) }
+        pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
+            unsafe { $kernel($($arg,)* &0) }
         }
     };
     (entry $c_name:literal, $entry:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
@@ -213,8 +210,8 @@ macro_rules! export {
     (entry $c_name:literal, $entry:ident, $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
         /// # Safety
         /// Native watcher/loop layout and static host services are valid; queued callbacks retain their watcher and callback until consumption.
-        pub unsafe fn $helper($($arg: $ty,)* host: *const Host) -> $ret {
-            unsafe { $kernel($($arg,)* &*host) }
+        pub unsafe fn $helper($($arg: $ty),*) -> $ret {
+            unsafe { $kernel($($arg,)* &0) }
         }
         /// # Safety
         /// Retains Neovim's C watcher entry point contract.

@@ -3,7 +3,7 @@ use super::*;
 fn white(c: u8) -> bool {
     c == b' ' || c == b'\t'
 }
-unsafe fn part(list: *mut *mut u8, buffer: *mut u8, _h: &ChangeHost) {
+unsafe fn part(list: *mut *mut u8, buffer: *mut u8) {
     unsafe {
         crate::upcalls::reovim_upcall_l2_pat_copy_option_part(
             list,
@@ -28,10 +28,8 @@ pub unsafe extern "C" fn reovim_change_leader_length(
     flags: *mut *mut u8,
     backward: bool,
     space: bool,
-    host: *const ChangeHost,
 ) -> i32 {
     unsafe {
-        let h = &*host;
         let mut got = false;
         let mut buffer = [0u8; 50];
         let mut middle = 0;
@@ -43,13 +41,13 @@ pub unsafe extern "C" fn reovim_change_leader_length(
         }
         while *line.add(i) != 0 {
             let mut found = false;
-            let mut list = *field::<*mut u8>(current(h), B_P_COM);
+            let mut list = *field::<*mut u8>(current(), B_P_COM);
             while *list != 0 {
                 if !got && !flags.is_null() {
                     *flags = list;
                 }
                 let previous = list;
-                part(&mut list, buffer.as_mut_ptr(), h);
+                part(&mut list, buffer.as_mut_ptr());
                 let Some(mut string) = split(buffer.as_mut_ptr()) else {
                     continue;
                 };
@@ -127,13 +125,8 @@ pub unsafe extern "C" fn reovim_change_leader_length(
 }
 /// # Safety
 /// Line/comments option obey Native validation. flags receives only an option-owned pointer, never a local part.
-pub unsafe extern "C" fn reovim_change_last_leader(
-    line: *mut u8,
-    flags: *mut *mut u8,
-    host: *const ChangeHost,
-) -> i32 {
+pub unsafe extern "C" fn reovim_change_last_leader(line: *mut u8, flags: *mut *mut u8) -> i32 {
     unsafe {
-        let h = &*host;
         let mut result = -1;
         let mut lower = 0;
         let mut buffer = [0u8; 50];
@@ -146,10 +139,10 @@ pub unsafe extern "C" fn reovim_change_last_leader(
             let mut found = false;
             let mut leader = ptr::null_mut();
             let mut matched_flags = ptr::null_mut();
-            let mut list = *field::<*mut u8>(current(h), B_P_COM);
+            let mut list = *field::<*mut u8>(current(), B_P_COM);
             while *list != 0 {
                 let previous = list;
-                part(&mut list, buffer.as_mut_ptr(), h);
+                part(&mut list, buffer.as_mut_ptr());
                 let Some(mut string) = split(buffer.as_mut_ptr()) else {
                     continue;
                 };
@@ -207,10 +200,10 @@ pub unsafe extern "C" fn reovim_change_last_leader(
                 let first = CStr::from_ptr(leader.cast()).to_bytes();
                 let len1 = first.len() as i32;
                 let mut other = [0u8; 50];
-                let mut list = *field::<*mut u8>(current(h), B_P_COM);
+                let mut list = *field::<*mut u8>(current(), B_P_COM);
                 while *list != 0 {
                     let previous = list;
-                    part(&mut list, other.as_mut_ptr(), h);
+                    part(&mut list, other.as_mut_ptr());
                     if previous == matched_flags {
                         continue;
                     }

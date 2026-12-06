@@ -23,7 +23,6 @@ unsafe fn search(dir: i32, p: *mut u8, len: usize, flags: i32) -> i32 {
             1,
             flags,
             ptr::null_mut(),
-            &raw const super::retired::reovim_search_host,
         )
     }
 }
@@ -37,22 +36,17 @@ pub(crate) unsafe fn reovim_tag_jump(
     frame: *mut c_void,
 ) -> i32 {
     unsafe {
-        let m = &raw const super::retired::reovim_message_core_host;
-        let w = super::retired::window_host();
-        let wp = super::retired::window_host() as *const _;
-        if *w.postponed_split() == 0
-            && !crate::value::window::reovim_check_can_set_curbuf_forceit(force, wp)
+        if *crate::value::window::host::postponed_split() == 0
+            && !crate::value::window::reovim_check_can_set_curbuf_forceit(force)
         {
             return 0;
         }
-        let r = &super::retired::reovim_regex_host;
-        let s = &super::retired::reovim_search_host;
-        let old_typed = *s.key_typed();
-        let preview = *w.tag_preview();
+        let old_typed = *crate::search::patterns::retired::key_typed();
+        let preview = *crate::value::window::host::tag_preview();
         let len = super::packed_len(source) + 1;
-        let line = r.alloc(len).cast::<u8>();
+        let line = crate::regex::alloc(len).cast::<u8>();
         ptr::copy(source, line, len);
-        let pattern = r.alloc(LINE_SIZE).cast::<u8>();
+        let pattern = crate::regex::alloc(LINE_SIZE).cast::<u8>();
         let mut owned_filename = ptr::null_mut();
         let mut full = ptr::null_mut();
         let mut ret = 0;
@@ -91,58 +85,78 @@ pub(crate) unsafe fn reovim_tag_jump(
                 )
             {
                 ret = 99;
-                r.free(super::retired::nofile_fname.cast());
+                crate::regex::free(super::retired::nofile_fname.cast());
                 let n = crate::text::length(filename) + 1;
-                super::retired::nofile_fname = r.alloc(n).cast();
+                super::retired::nofile_fname = crate::regex::alloc(n).cast();
                 ptr::copy_nonoverlapping(filename, super::retired::nofile_fname, n);
                 break 'work;
             }
-            *w.redrawing_disabled() += 1;
+            *crate::value::window::host::redrawing_disabled() += 1;
             let mut saved_window = ptr::null_mut();
             let mut getfile = 8;
             if preview != 0 {
-                *w.postponed_split() = 0;
-                saved_window = *w.current_win();
-                if *slot::<i32>(*w.current_win(), crate::value::window::WIN_PREVIEW) == 0 {
+                *crate::value::window::host::postponed_split() = 0;
+                saved_window = *crate::value::window::host::current_win();
+                if *slot::<i32>(
+                    *crate::value::window::host::current_win(),
+                    crate::value::window::WIN_PREVIEW,
+                ) == 0
+                {
                     full = crate::paths::full_name_save(filename, false);
                     filename = full;
                     crate::upcalls_l4_eval::reovim_upcall_l4e_prepare_tagpreview(true);
                 }
             }
-            if *w.postponed_split() != 0
-                && *w.switchbuf_flags()
+            if *crate::value::window::host::postponed_split() != 0
+                && *crate::value::window::host::switchbuf_flags()
                     & (crate::value::window::SWITCHBUF_USEOPEN
                         | crate::value::window::SWITCHBUF_USETAB)
                     != 0
             {
-                let buffer = crate::value::window::reovim_buflist_findname_exp(filename, wp);
+                let buffer = crate::value::window::reovim_buflist_findname_exp(filename);
                 if !buffer.is_null()
-                    && !crate::value::window::reovim_swbuf_goto_win_with_buf(buffer, wp).is_null()
+                    && !crate::value::window::reovim_swbuf_goto_win_with_buf(buffer).is_null()
                 {
                     getfile = 0;
                 }
             }
-            if getfile == 8 && (*w.postponed_split() != 0 || *w.tab_modifier() != 0) {
-                if *w.switchbuf_flags() & crate::value::window::SWITCHBUF_VSPLIT != 0 {
-                    *w.split_modifiers().cast_mut() |= crate::value::window::SPLIT_VERTICAL;
-                }
-                if *w.switchbuf_flags() & crate::value::window::SWITCHBUF_NEWTAB != 0
-                    && *w.tab_modifier() == 0
+            if getfile == 8
+                && (*crate::value::window::host::postponed_split() != 0
+                    || *crate::value::window::host::tab_modifier() != 0)
+            {
+                if *crate::value::window::host::switchbuf_flags()
+                    & crate::value::window::SWITCHBUF_VSPLIT
+                    != 0
                 {
-                    *w.tab_modifier() =
-                        crate::value::window::reovim_tabpage_index(*w.current_tab(), wp) + 1;
+                    *crate::value::window::host::split_modifiers().cast_mut() |=
+                        crate::value::window::SPLIT_VERTICAL;
+                }
+                if *crate::value::window::host::switchbuf_flags()
+                    & crate::value::window::SWITCHBUF_NEWTAB
+                    != 0
+                    && *crate::value::window::host::tab_modifier() == 0
+                {
+                    *crate::value::window::host::tab_modifier() =
+                        crate::value::window::reovim_tabpage_index(
+                            *crate::value::window::host::current_tab(),
+                        ) + 1;
                 }
                 if crate::value::window::reovim_win_split(
-                    (*w.postponed_split()).max(0),
+                    (*crate::value::window::host::postponed_split()).max(0),
                     *super::retired::postponed_split_flags_ptr(),
-                    wp,
                 ) == 0
                 {
-                    *w.redrawing_disabled() -= 1;
+                    *crate::value::window::host::redrawing_disabled() -= 1;
                     break 'work;
                 }
-                *slot::<i32>(*w.current_win(), crate::value::window::WIN_SCROLLBIND) = 0;
-                *slot::<i32>(*w.current_win(), crate::value::window::WIN_CURSORBIND) = 0;
+                *slot::<i32>(
+                    *crate::value::window::host::current_win(),
+                    crate::value::window::WIN_SCROLLBIND,
+                ) = 0;
+                *slot::<i32>(
+                    *crate::value::window::host::current_win(),
+                    crate::value::window::WIN_CURSORBIND,
+                ) = 0;
             }
             if keep_help {
                 *super::retired::keep_help_flag_ptr() = if preview != 0 {
@@ -153,7 +167,10 @@ pub(crate) unsafe fn reovim_tag_jump(
                         crate::value::window::WIN_BUFFER,
                     ))
                 } else {
-                    *slot::<bool>(*w.current_buf(), super::files::BUFFER_HELP)
+                    *slot::<bool>(
+                        *crate::value::window::host::current_buf(),
+                        super::files::BUFFER_HELP,
+                    )
                 };
             }
             if getfile == 8 {
@@ -168,39 +185,51 @@ pub(crate) unsafe fn reovim_tag_jump(
             }
             *super::retired::keep_help_flag_ptr() = false;
             if getfile <= 0 {
-                *slot::<i32>(*w.current_win(), crate::value::window::WIN_SET_CURSWANT) = 1;
-                *w.postponed_split() = 0;
+                *slot::<i32>(
+                    *crate::value::window::host::current_win(),
+                    crate::value::window::WIN_SET_CURSWANT,
+                ) = 1;
+                *crate::value::window::host::postponed_split() = 0;
                 let old_magic = *super::retired::magic_overruled_ptr();
                 *super::retired::magic_overruled_ptr() = MAGIC_OFF;
-                let old_highlight = *s.no_highlight();
-                let flags =
-                    if crate::text_unicode::entry_vim_strchr(*s.cpo(), i32::from(b't')).is_null() {
-                        KEEP_SEARCH
-                    } else {
-                        0
-                    };
+                let old_highlight = *crate::search::patterns::retired::no_highlight();
+                let flags = if crate::text_unicode::entry_vim_strchr(
+                    *crate::search::patterns::retired::cpo(),
+                    i32::from(b't'),
+                )
+                .is_null()
+                {
+                    KEEP_SEARCH
+                } else {
+                    0
+                };
                 let mut text = pattern;
                 if matches!(*pattern, b'/' | b'?') {
                     text = crate::regex::boundaries::reovim_regex_skip(
                         pattern.add(1),
                         i32::from(*pattern),
                         0,
-                        &raw const super::retired::reovim_regex_boundary_host,
                     )
                     .add(1);
                 }
                 if text > end.wrapping_sub(1) {
                     let mut len = end.offset_from(pattern) as usize;
-                    let old_wrap = *s.wrapscan() != 0;
-                    let old_ic = *s.ignorecase();
-                    let old_scs = *s.smartcase();
-                    *s.wrapscan().cast_mut() = 1;
-                    *s.ignorecase().cast_mut() = 0;
-                    *s.smartcase().cast_mut() = 0;
-                    let old_line =
-                        (*slot::<Position>(*w.current_win(), super::function::WINDOW_CURSOR)).line;
-                    (*slot::<Position>(*w.current_win(), super::function::WINDOW_CURSOR)).line =
-                        if (*t).line > 0 { (*t).line - 1 } else { 0 };
+                    let old_wrap = *crate::search::patterns::retired::wrapscan() != 0;
+                    let old_ic = *crate::search::patterns::retired::ignorecase();
+                    let old_scs = *crate::search::patterns::retired::smartcase();
+                    *crate::search::patterns::retired::wrapscan().cast_mut() = 1;
+                    *crate::search::patterns::retired::ignorecase().cast_mut() = 0;
+                    *crate::search::patterns::retired::smartcase().cast_mut() = 0;
+                    let old_line = (*slot::<Position>(
+                        *crate::value::window::host::current_win(),
+                        super::function::WINDOW_CURSOR,
+                    ))
+                    .line;
+                    (*slot::<Position>(
+                        *crate::value::window::host::current_win(),
+                        super::function::WINDOW_CURSOR,
+                    ))
+                    .line = if (*t).line > 0 { (*t).line - 1 } else { 0 };
                     if search(
                         i32::from(*pattern),
                         pattern.add(1),
@@ -211,7 +240,7 @@ pub(crate) unsafe fn reovim_tag_jump(
                         ret = 1;
                     } else {
                         let mut found = 1;
-                        *s.ignorecase().cast_mut() = 1;
+                        *crate::search::patterns::retired::ignorecase().cast_mut() = 1;
                         if search(
                             i32::from(*pattern),
                             pattern.add(1),
@@ -243,14 +272,14 @@ pub(crate) unsafe fn reovim_tag_jump(
                             *(*t).name_end = byte;
                         }
                         if found == 0 {
-                            crate::message::reovim_emsg(
-                                super::display::translate(
-                                    c"E434: Can't find tag pattern".as_ptr().cast(),
-                                ),
-                                m,
-                            );
-                            (*slot::<Position>(*w.current_win(), super::function::WINDOW_CURSOR))
-                                .line = old_line;
+                            crate::message::reovim_emsg(super::display::translate(
+                                c"E434: Can't find tag pattern".as_ptr().cast(),
+                            ));
+                            (*slot::<Position>(
+                                *crate::value::window::host::current_win(),
+                                super::function::WINDOW_CURSOR,
+                            ))
+                            .line = old_line;
                         } else {
                             if found == 2 || old_ic == 0 {
                                 crate::message::reovim_msg(
@@ -258,32 +287,38 @@ pub(crate) unsafe fn reovim_tag_jump(
                                         c"E435: Couldn't find tag, just guessing!".as_ptr().cast(),
                                     ),
                                     0,
-                                    m,
                                 );
-                                if *(*m).scrolled() == 0 && *(*m).silent() == 0 {
-                                    crate::message::reovim_msg_delay(1010, true, m);
+                                if *crate::message::host::scrolled() == 0
+                                    && *crate::message::host::silent() == 0
+                                {
+                                    crate::message::reovim_msg_delay(1010, true);
                                 }
                             }
                             ret = 1;
                         }
                     }
-                    *s.wrapscan().cast_mut() = i32::from(old_wrap);
-                    *s.ignorecase().cast_mut() = old_ic;
-                    *s.smartcase().cast_mut() = old_scs;
-                    crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(*w.current_win());
+                    *crate::search::patterns::retired::wrapscan().cast_mut() = i32::from(old_wrap);
+                    *crate::search::patterns::retired::ignorecase().cast_mut() = old_ic;
+                    *crate::search::patterns::retired::smartcase().cast_mut() = old_scs;
+                    crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(
+                        *crate::value::window::host::current_win(),
+                    );
                 } else {
                     let secure = (&raw mut crate::startup::globals_retired::secure).cast::<i32>();
                     let old_secure = *secure;
                     *secure = 1;
                     *super::retired::sandbox_ptr() += 1;
-                    let cursor = slot::<Position>(*w.current_win(), super::function::WINDOW_CURSOR);
+                    let cursor = slot::<Position>(
+                        *crate::value::window::host::current_win(),
+                        super::function::WINDOW_CURSOR,
+                    );
                     (*cursor).line = 1;
                     (*cursor).col = 0;
                     (*cursor).extra = 0;
                     crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd(pattern);
                     ret = 1;
                     if *secure == 2 {
-                        crate::message::reovim_wait_return(1, m);
+                        crate::message::reovim_wait_return(1);
                     }
                     *secure = old_secure;
                     *super::retired::sandbox_ptr() -= 1;
@@ -296,53 +331,56 @@ pub(crate) unsafe fn reovim_tag_jump(
                     ret = 1;
                 }
                 if ret == 1 {
-                    if *slot::<bool>(*w.current_buf(), super::files::BUFFER_HELP) {
-                        let line =
-                            (*slot::<Position>(*w.current_win(), super::function::WINDOW_CURSOR))
-                                .line;
+                    if *slot::<bool>(
+                        *crate::value::window::host::current_buf(),
+                        super::files::BUFFER_HELP,
+                    ) {
+                        let line = (*slot::<Position>(
+                            *crate::value::window::host::current_win(),
+                            super::function::WINDOW_CURSOR,
+                        ))
+                        .line;
                         crate::upcalls_l5_cursor::reovim_upcall_l5c_set_topline(
-                            *w.current_win(),
+                            *crate::value::window::host::current_win(),
                             line,
                         );
                     }
-                    if *s.fold_flags() & FOLD_TAG != 0 && old_typed {
-                        crate::fold::reovim_fold_open_cursor(
-                            &raw const crate::fold::retired::reovim_fold_query_host,
-                        );
+                    if *crate::search::patterns::retired::fold_flags() & FOLD_TAG != 0 && old_typed
+                    {
+                        crate::fold::reovim_fold_open_cursor();
                     }
                 }
                 if preview != 0
-                    && *w.current_win() != saved_window
-                    && crate::value::window::control::reovim_win_valid(
-                        saved_window,
-                        &raw const super::retired::reovim_window_control_host,
-                    )
+                    && *crate::value::window::host::current_win() != saved_window
+                    && crate::value::window::control::reovim_win_valid(saved_window)
                 {
-                    crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_cursor(*w.current_win());
+                    crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_cursor(
+                        *crate::value::window::host::current_win(),
+                    );
                     crate::value::window::eval_retired::reovim_window_redraw_level(
-                        *w.current_win(),
+                        *crate::value::window::host::current_win(),
                         VALID_REDRAW,
                     );
-                    crate::value::window::control::reovim_win_enter(
-                        saved_window,
-                        true,
-                        &raw const super::retired::reovim_window_control_host,
-                    );
+                    crate::value::window::control::reovim_win_enter(saved_window, true);
                 }
-                *w.redrawing_disabled() -= 1;
+                *crate::value::window::host::redrawing_disabled() -= 1;
             } else {
-                *w.redrawing_disabled() -= 1;
-                if *w.postponed_split() != 0 {
-                    crate::value::window::reovim_win_close(*w.current_win(), false, false, wp);
-                    *w.postponed_split() = 0;
+                *crate::value::window::host::redrawing_disabled() -= 1;
+                if *crate::value::window::host::postponed_split() != 0 {
+                    crate::value::window::reovim_win_close(
+                        *crate::value::window::host::current_win(),
+                        false,
+                        false,
+                    );
+                    *crate::value::window::host::postponed_split() = 0;
                 }
             }
         }
-        *w.tag_preview() = 0;
-        r.free(line.cast());
-        r.free(pattern.cast());
-        r.free(owned_filename.cast());
-        r.free(full.cast());
+        *crate::value::window::host::tag_preview() = 0;
+        crate::regex::free(line.cast());
+        crate::regex::free(pattern.cast());
+        crate::regex::free(owned_filename.cast());
+        crate::regex::free(full.cast());
         ret
     }
 }

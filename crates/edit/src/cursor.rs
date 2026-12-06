@@ -2,39 +2,9 @@
 pub mod mouse;
 pub mod plines;
 pub mod retired;
-pub mod upcall_exports;
-pub mod hosts {
-    #[inline(always)]
-    pub fn cursor() -> *const super::CursorHost {
-        &raw const super::retired::reovim_cursor_host
-    }
-    #[inline(always)]
-    pub fn cursor_shape() -> *const super::shape::Host {
-        &raw const super::shape_retired::reovim_cursor_shape_host
-    }
-    #[inline(always)]
-    pub fn plines() -> *const super::plines::Host {
-        &raw const super::plines::retired::reovim_plines_host
-    }
-    #[inline(always)]
-    pub fn scroll() -> *const super::viewport::scroll::ScrollHost {
-        &raw const super::viewport::retired::reovim_scroll_host
-    }
-    #[inline(always)]
-    pub(crate) unsafe fn mouse() -> *const super::mouse::Host {
-        &raw const super::mouse::retired::reovim_mouse_host
-    }
-    #[inline(always)]
-    pub(crate) unsafe fn mouse_control() -> *const super::mouse::control::Host {
-        &raw const super::mouse::retired::reovim_mouse_control_host
-    }
-    #[inline(always)]
-    pub(crate) unsafe fn viewport() -> *const super::viewport::Host {
-        &raw const super::viewport::retired::reovim_viewport_host
-    }
-}
 pub mod shape;
 pub mod shape_retired;
+pub mod upcall_exports;
 pub mod viewport;
 use crate::value::mbyte::Position;
 use core::{ffi::c_void, ptr};
@@ -49,28 +19,6 @@ pub const BUF_LINES: usize = 8;
 pub const WIN_VIRTCOL: usize = 596;
 /// `offsetof(win_T, w_set_curswant)`
 pub(crate) const WIN_SET_CURSWANT: usize = 152;
-#[repr(C)]
-pub struct CursorHost(pub u8);
-#[inline]
-fn values_host() -> *const crate::value::ValueHost {
-    (&raw const crate::value::typval_retired::reovim_value_host).cast()
-}
-#[inline]
-fn memline_host() -> *const crate::storage::memline::Host {
-    (&raw const crate::storage::memline::native::REOVIM_MEMLINE_HOST).cast()
-}
-#[inline]
-fn plines_host() -> *const plines::Host {
-    &raw const plines::retired::reovim_plines_host
-}
-#[inline]
-fn mbyte_host() -> *const crate::value::mbyte::MbyteHost {
-    (&raw const crate::value::mbyte::retired::reovim_mbyte_host).cast()
-}
-#[inline]
-fn viewport_host() -> *const viewport::Host {
-    &raw const viewport::retired::reovim_viewport_host
-}
 #[inline]
 fn current_win() -> *mut *mut c_void {
     (&raw mut crate::startup::globals_retired::curwin).cast()
@@ -111,8 +59,8 @@ macro_rules! export {
     ($symbol:ident,$kernel:ident,($($arg:ident:$ty:ty),*) -> $ret:ty) => {
         /// # Safety
         /// Borrowed editor objects and stack character-size context satisfy the pinned C contract.
-        pub unsafe extern "C" fn $symbol($($arg:$ty,)*host:*const CursorHost) -> $ret {
-            unsafe { $kernel(&*host,$($arg),*) }
+        pub unsafe extern "C" fn $symbol($($arg:$ty),*) -> $ret {
+            unsafe { $kernel($($arg),*) }
         }
     };
 }
@@ -122,10 +70,10 @@ unsafe fn field<T>(p: *mut c_void, offset: usize) -> *mut T {
 unsafe fn load<T: Copy>(p: *mut c_void, offset: usize) -> T {
     unsafe { ptr::read(field(p, offset)) }
 }
-unsafe fn cursor(_h: &CursorHost, w: *mut c_void) -> *mut Position {
+unsafe fn cursor(w: *mut c_void) -> *mut Position {
     unsafe { field(w, W_CURSOR) }
 }
-unsafe fn one_more(_h: &CursorHost, w: *mut c_void, wcol: i32, flags: u32) -> bool {
+unsafe fn one_more(w: *mut c_void, wcol: i32, flags: u32) -> bool {
     unsafe {
         let _ = w;
         *state_ptr() & (0x10 | 0x80) != 0
@@ -135,7 +83,6 @@ unsafe fn one_more(_h: &CursorHost, w: *mut c_void, wcol: i32, flags: u32) -> bo
     }
 }
 unsafe fn coladvance2(
-    h: &CursorHost,
     w: *mut c_void,
     pos: *mut Position,
     addspaces: bool,
@@ -147,22 +94,20 @@ unsafe fn coladvance2(
         let mut wcol = wcol_arg;
         let mut col = 0i32;
         let mut head = 0;
-        let more = one_more(h, w, wcol, crate::cursor::retired::get_ve_flags(w));
+        let more = one_more(w, wcol, crate::cursor::retired::get_ve_flags(w));
         let b: *mut c_void = load(w, W_BUFFER);
-        let line = crate::storage::memline::reovim_ml_get_buf(b, (*pos).line, memline_host());
-        let linelen = crate::storage::memline::reovim_ml_get_length(b, (*pos).line, memline_host());
+        let line = crate::storage::memline::reovim_ml_get_buf(b, (*pos).line);
+        let linelen = crate::storage::memline::reovim_ml_get_length(b, (*pos).line);
         let mut idx;
         if wcol == MAXCOL {
             idx = linelen - 1 + i32::from(more);
             col = wcol;
             if (addspaces || finetune) && !*visual_active_ptr() {
-                let want =
-                    plines::reovim_linetabsize(w, (*pos).line, plines_host()) + i32::from(more);
+                let want = plines::reovim_linetabsize(w, (*pos).line) + i32::from(more);
                 *field::<i32>(w, W_CURSWANT) = if want > 0 { want - 1 } else { want };
             }
         } else {
-            let width =
-                load::<i32>(w, W_VIEW_WIDTH) - viewport::reovim_win_col_off(w, viewport_host());
+            let width = load::<i32>(w, W_VIEW_WIDTH) - viewport::reovim_win_col_off(w);
             let mut csize = 0;
             if finetune
                 && load::<i32>(w, W_P_WRAP) != 0
@@ -170,7 +115,7 @@ unsafe fn coladvance2(
                 && wcol >= width
                 && width > 0
             {
-                csize = plines::reovim_linetabsize_eol(w, (*pos).line, plines_host());
+                csize = plines::reovim_linetabsize_eol(w, (*pos).line);
                 if csize > 0 {
                     csize -= 1;
                 }
@@ -178,10 +123,10 @@ unsafe fn coladvance2(
                     wcol = (csize / width + 1) * width - 1;
                 }
             }
-            let typ = plines::init(&*plines_host(), context.cast(), w, (*pos).line, line);
+            let typ = plines::init(context.cast(), w, (*pos).line, line);
             let mut ci = crate::render::char_info(line);
             while col <= wcol && *ci.ptr != 0 {
-                let size = plines::size_decoded(&*plines_host(), context.cast(), typ, ci, col);
+                let size = plines::size_decoded(context.cast(), typ, ci, col);
                 csize = size.width;
                 head = size.head;
                 col += size.width;
@@ -192,7 +137,7 @@ unsafe fn coladvance2(
                     crate::render::reovim_utfc_next_direct(
                         ci,
                         crate::grapheme::utf8proc_grapheme_break_stateful,
-                        crate::value::mbyte::MbyteHost::arabic_shaping(),
+                        crate::value::mbyte::arabic_shaping(),
                     )
                 };
             }
@@ -208,7 +153,6 @@ unsafe fn coladvance2(
                 && wcol >= 0
                 && ((col != wcol && col != wcol + 1) || csize > 1)
             {
-                let _values = &*values_host();
                 if *line.add(idx as usize) == 0 {
                     let correct = wcol - col;
                     let size = (idx as usize) + (correct as usize);
@@ -246,7 +190,7 @@ unsafe fn coladvance2(
             if wcol == MAXCOL {
                 if !more {
                     let (mut s, mut e) = (0, 0);
-                    plines::vcol(&*plines_host(), w, pos, &mut s, ptr::null_mut(), &mut e);
+                    plines::vcol(w, pos, &mut s, ptr::null_mut(), &mut e);
                     (*pos).extra = e - s;
                 }
             } else {
@@ -262,24 +206,23 @@ unsafe fn coladvance2(
     }
 }
 export!(reovim_coladvance2,coladvance2,(w:*mut c_void,pos:*mut Position,addspaces:bool,finetune:bool,wcol_arg:i32,context:*mut c_void) -> i32);
-unsafe fn coladvance_force(h: &CursorHost, wcol: i32, context: *mut c_void) -> i32 {
+unsafe fn coladvance_force(wcol: i32, context: *mut c_void) -> i32 {
     unsafe {
         let w = *current_win();
-        let rc = coladvance2(h, w, cursor(h, w), true, false, wcol, context);
+        let rc = coladvance2(w, cursor(w), true, false, wcol, context);
         if wcol == MAXCOL {
             *field::<i32>(w, W_VALID) &= !4;
         } else {
-            viewport::reovim_set_valid_virtcol(w, wcol, viewport_host());
+            viewport::reovim_set_valid_virtcol(w, wcol);
         }
         rc
     }
 }
 export!(reovim_coladvance_force,coladvance_force,(wcol:i32,context:*mut c_void) -> i32);
-unsafe fn coladvance(h: &CursorHost, w: *mut c_void, wcol: i32, context: *mut c_void) -> i32 {
+unsafe fn coladvance(w: *mut c_void, wcol: i32, context: *mut c_void) -> i32 {
     unsafe {
-        let p = cursor(h, w);
+        let p = cursor(w);
         let rc = coladvance2(
-            h,
             w,
             p,
             false,
@@ -289,23 +232,19 @@ unsafe fn coladvance(h: &CursorHost, w: *mut c_void, wcol: i32, context: *mut c_
         );
         if wcol == MAXCOL || rc == 0 {
             *field::<i32>(w, W_VALID) &= !4;
-        } else if *crate::storage::memline::reovim_ml_get_buf(
-            load(w, W_BUFFER),
-            (*p).line,
-            memline_host(),
-        )
-        .add((*p).col as usize)
+        } else if *crate::storage::memline::reovim_ml_get_buf(load(w, W_BUFFER), (*p).line)
+            .add((*p).col as usize)
             != b'\t'
         {
-            viewport::reovim_set_valid_virtcol(*current_win(), wcol, viewport_host());
+            viewport::reovim_set_valid_virtcol(*current_win(), wcol);
         }
         rc
     }
 }
 export!(reovim_coladvance,coladvance,(w:*mut c_void,wcol:i32,context:*mut c_void) -> i32);
-unsafe fn get_cursor_rel_lnum(h: &CursorHost, w: *mut c_void, line: i32) -> i32 {
+unsafe fn get_cursor_rel_lnum(w: *mut c_void, line: i32) -> i32 {
     unsafe {
-        let cur = (*cursor(h, w)).line;
+        let cur = (*cursor(w)).line;
         if line == cur || !crate::cursor::retired::any_fold(w) {
             return line - cur;
         }
@@ -323,9 +262,9 @@ unsafe fn get_cursor_rel_lnum(h: &CursorHost, w: *mut c_void, line: i32) -> i32 
     }
 }
 export!(reovim_get_cursor_rel_lnum,get_cursor_rel_lnum,(w:*mut c_void,line:i32) -> i32);
-unsafe fn check_cursor_lnum(h: &CursorHost, w: *mut c_void) {
+unsafe fn check_cursor_lnum(w: *mut c_void) {
     unsafe {
-        let p = cursor(h, w);
+        let p = cursor(w);
         let count = load::<i32>(load(w, W_BUFFER), crate::cursor::BUF_LINES);
         if (*p).line > count
             && !crate::fold::retired::entry_hasFolding(
@@ -343,20 +282,18 @@ unsafe fn check_cursor_lnum(h: &CursorHost, w: *mut c_void) {
     }
 }
 export!(reovim_check_cursor_lnum,check_cursor_lnum,(w:*mut c_void) -> ());
-unsafe fn check_cursor_col(h: &CursorHost, w: *mut c_void) {
+unsafe fn check_cursor_col(w: *mut c_void) {
     unsafe {
-        let p = cursor(h, w);
+        let p = cursor(w);
         let oldcol = (*p).col;
         let oldadd = (*p).col.wrapping_add((*p).extra);
         let flags = crate::cursor::retired::get_ve_flags(w);
         let b: *mut c_void = load(w, W_BUFFER);
-        let len = crate::storage::memline::reovim_ml_get_length(b, (*p).line, memline_host());
+        let len = crate::storage::memline::reovim_ml_get_length(b, (*p).line);
         if len == 0 {
             (*p).col = 0;
         } else if (*p).col >= len {
-            if one_more(h, w, 0, flags)
-                || crate::foundations::state_retired::entry_virtual_active(w)
-            {
+            if one_more(w, 0, flags) || crate::foundations::state_retired::entry_virtual_active(w) {
                 (*p).col = len;
             } else {
                 (*p).col = len - 1;
@@ -372,7 +309,7 @@ unsafe fn check_cursor_col(h: &CursorHost, w: *mut c_void) {
                 (*p).extra = oldadd - (*p).col;
                 if (*p).col + 1 < len {
                     let (mut s, mut e) = (0, 0);
-                    plines::vcol(&*plines_host(), w, p, &mut s, ptr::null_mut(), &mut e);
+                    plines::vcol(w, p, &mut s, ptr::null_mut(), &mut e);
                     (*p).extra = (*p).extra.min(e - s);
                 }
             } else {
@@ -382,7 +319,7 @@ unsafe fn check_cursor_col(h: &CursorHost, w: *mut c_void) {
     }
 }
 export!(reovim_check_cursor_col,check_cursor_col,(w:*mut c_void) -> ());
-unsafe fn check_visual_pos(_h: &CursorHost) {
+unsafe fn check_visual_pos() {
     unsafe {
         let p = visual_ptr();
         let count = load::<i32>(*current_buf(), crate::cursor::BUF_LINES);
@@ -391,11 +328,7 @@ unsafe fn check_visual_pos(_h: &CursorHost) {
             (*p).col = 0;
             (*p).extra = 0;
         } else {
-            let len = crate::storage::memline::reovim_ml_get_length(
-                *current_buf(),
-                (*p).line,
-                memline_host(),
-            );
+            let len = crate::storage::memline::reovim_ml_get_length(*current_buf(), (*p).line);
             if (*p).col > len {
                 (*p).col = len;
                 (*p).extra = 0;
@@ -404,53 +337,42 @@ unsafe fn check_visual_pos(_h: &CursorHost) {
     }
 }
 export!(reovim_check_visual_pos,check_visual_pos,() -> ());
-unsafe fn set_leftcol(h: &CursorHost, left: i32, context: *mut c_void) -> bool {
+unsafe fn set_leftcol(left: i32, context: *mut c_void) -> bool {
     unsafe {
         let w = *current_win();
         if load::<i32>(w, W_LEFTCOL) == left {
             return false;
         }
         *field::<i32>(w, W_LEFTCOL) = left;
-        viewport::reovim_changed_cline_bef_curs(w, viewport_host());
-        let last = i64::from(
-            left + load::<i32>(w, W_VIEW_WIDTH)
-                - viewport::reovim_win_col_off(w, viewport_host())
-                - 1,
-        );
-        viewport::reovim_validate_virtcol(w, viewport_host());
+        viewport::reovim_changed_cline_bef_curs(w);
+        let last =
+            i64::from(left + load::<i32>(w, W_VIEW_WIDTH) - viewport::reovim_win_col_off(w) - 1);
+        viewport::reovim_validate_virtcol(w);
         let mut moved = false;
         let siso = self::retired::get_sidescrolloff_value(w);
         if load::<i32>(w, WIN_VIRTCOL) > (last - siso) as i32 {
             moved = true;
-            coladvance(h, w, (last - siso) as i32, context);
+            coladvance(w, (last - siso) as i32, context);
         } else if i64::from(load::<i32>(w, WIN_VIRTCOL))
             < i64::from(load::<i32>(w, W_LEFTCOL)) + siso
         {
             moved = true;
             coladvance(
-                h,
                 w,
                 (i64::from(load::<i32>(w, W_LEFTCOL)) + siso) as i32,
                 context,
             );
         }
         let (mut start, mut end) = (0, 0);
-        plines::vvcol(
-            &*plines_host(),
-            w,
-            cursor(h, w),
-            &mut start,
-            ptr::null_mut(),
-            &mut end,
-        );
+        plines::vvcol(w, cursor(w), &mut start, ptr::null_mut(), &mut end);
         if end > last as i32 {
             moved = true;
-            coladvance(h, w, start - 1, context);
+            coladvance(w, start - 1, context);
         } else if start < load::<i32>(w, W_LEFTCOL) {
             moved = true;
-            if coladvance(h, w, end + 1, context) == 0 {
+            if coladvance(w, end + 1, context) == 0 {
                 *field::<i32>(w, W_LEFTCOL) = start;
-                viewport::reovim_changed_cline_bef_curs(w, viewport_host());
+                viewport::reovim_changed_cline_bef_curs(w);
             }
         }
         if moved {
@@ -461,93 +383,62 @@ unsafe fn set_leftcol(h: &CursorHost, left: i32, context: *mut c_void) -> bool {
     }
 }
 export!(reovim_set_leftcol,set_leftcol,(left:i32,context:*mut c_void) -> bool);
-unsafe fn char_before_cursor(h: &CursorHost) -> i32 {
+unsafe fn char_before_cursor() -> i32 {
     unsafe {
-        let p = cursor(h, *current_win());
+        let p = cursor(*current_win());
         if (*p).col == 0 {
             return -1;
         }
-        let s =
-            crate::storage::memline::reovim_ml_get_buf(*current_buf(), (*p).line, memline_host());
+        let s = crate::storage::memline::reovim_ml_get_buf(*current_buf(), (*p).line);
         let text = s.add((*p).col as usize);
-        let len = crate::value::mbyte::reovim_utf_head_off(s, text.sub(1), mbyte_host()) + 1;
+        let len = crate::value::mbyte::reovim_utf_head_off(s, text.sub(1)) + 1;
         crate::utf8::reovim_utf_ptr2char(text.sub(len as usize))
     }
 }
 export!(reovim_char_before_cursor,char_before_cursor,() -> i32);
 
-/// # Safety
-/// Output is writable for capacity usize values, or null for a size query.
-pub unsafe extern "C" fn reovim_cursor_layout(out: *mut usize, capacity: usize) -> usize {
-    const DATA: &[usize] = &[
-        core::mem::size_of::<CharSize>(),
-        core::mem::align_of::<CharSize>(),
-        core::mem::offset_of!(CharSize, width),
-        core::mem::offset_of!(CharSize, head),
-    ];
-    if !out.is_null() && capacity >= DATA.len() {
-        unsafe {
-            ptr::copy_nonoverlapping(DATA.as_ptr(), out, DATA.len());
-        }
-    }
-    DATA.len()
-}
-
-unsafe fn get_cursor_line_ptr(h: &CursorHost) -> *mut u8 {
+unsafe fn get_cursor_line_ptr() -> *mut u8 {
     unsafe {
-        crate::storage::memline::reovim_ml_get_buf(
-            *current_buf(),
-            (*cursor(h, *current_win())).line,
-            memline_host(),
-        )
+        crate::storage::memline::reovim_ml_get_buf(*current_buf(), (*cursor(*current_win())).line)
     }
 }
-unsafe fn get_cursor_pos_ptr(h: &CursorHost) -> *mut u8 {
-    unsafe { get_cursor_line_ptr(h).add((*cursor(h, *current_win())).col as usize) }
+unsafe fn get_cursor_pos_ptr() -> *mut u8 {
+    unsafe { get_cursor_line_ptr().add((*cursor(*current_win())).col as usize) }
 }
-unsafe fn get_cursor_line_len(h: &CursorHost) -> i32 {
+unsafe fn get_cursor_line_len() -> i32 {
     unsafe {
         crate::storage::memline::reovim_ml_get_length(
             *current_buf(),
-            (*cursor(h, *current_win())).line,
-            memline_host(),
+            (*cursor(*current_win())).line,
         )
     }
 }
-unsafe fn get_cursor_pos_len(h: &CursorHost) -> i32 {
-    unsafe { get_cursor_line_len(h) - (*cursor(h, *current_win())).col }
+unsafe fn get_cursor_pos_len() -> i32 {
+    unsafe { get_cursor_line_len() - (*cursor(*current_win())).col }
 }
-unsafe fn gchar_cursor(h: &CursorHost) -> i32 {
-    unsafe { crate::utf8::reovim_utf_ptr2char(get_cursor_pos_ptr(h)) }
+unsafe fn gchar_cursor() -> i32 {
+    unsafe { crate::utf8::reovim_utf_ptr2char(get_cursor_pos_ptr()) }
 }
-unsafe fn pchar_cursor(h: &CursorHost, character: u8) {
+unsafe fn pchar_cursor(character: u8) {
     unsafe {
-        let position = cursor(h, *current_win());
-        let text = crate::storage::memline::reovim_ml_get_mut(
-            *current_buf(),
-            (*position).line,
-            memline_host(),
-        );
+        let position = cursor(*current_win());
+        let text = crate::storage::memline::reovim_ml_get_mut(*current_buf(), (*position).line);
         *text.add((*position).col as usize) = character;
     }
 }
-unsafe fn inc_cursor(h: &CursorHost) -> i32 {
+unsafe fn inc_cursor() -> i32 {
+    unsafe { crate::storage::memline::reovim_ml_increment(cursor(*current_win())) }
+}
+unsafe fn dec_cursor() -> i32 {
+    unsafe { crate::storage::memline::reovim_ml_decrement(cursor(*current_win())) }
+}
+unsafe fn check_cursor(window: *mut c_void) {
     unsafe {
-        crate::storage::memline::reovim_ml_increment(cursor(h, *current_win()), memline_host())
+        check_cursor_lnum(window);
+        check_cursor_col(window);
     }
 }
-unsafe fn dec_cursor(h: &CursorHost) -> i32 {
-    unsafe {
-        crate::storage::memline::reovim_ml_decrement(cursor(h, *current_win()), memline_host())
-    }
-}
-unsafe fn check_cursor(h: &CursorHost, window: *mut c_void) {
-    unsafe {
-        check_cursor_lnum(h, window);
-        check_cursor_col(h, window);
-    }
-}
-unsafe fn check_pos(_h: &CursorHost, buffer: *mut c_void, position: *mut Position) {
+unsafe fn check_pos(buffer: *mut c_void, position: *mut Position) {
     unsafe {
         (*position).line = (*position).line.min(load(buffer, crate::cursor::BUF_LINES));
         if (*position).col > 0 {
@@ -556,28 +447,26 @@ unsafe fn check_pos(_h: &CursorHost, buffer: *mut c_void, position: *mut Positio
                 .min(crate::storage::memline::reovim_ml_get_length(
                     buffer,
                     (*position).line,
-                    memline_host(),
                 ));
         }
     }
 }
-unsafe fn adjust_cursor_col(h: &CursorHost) {
+unsafe fn adjust_cursor_col() {
     unsafe {
-        if (*cursor(h, *current_win())).col > 0
+        if (*cursor(*current_win())).col > 0
             && (!*visual_active_ptr() || **selection_ptr() == b'o')
-            && gchar_cursor(h) == 0
+            && gchar_cursor() == 0
         {
-            (*cursor(h, *current_win())).col -= 1;
+            (*cursor(*current_win())).col -= 1;
         }
     }
 }
-unsafe fn getviscol(h: &CursorHost) -> i32 {
+unsafe fn getviscol() -> i32 {
     unsafe {
         let mut column = 0;
         plines::vvcol(
-            &*plines_host(),
             *current_win(),
-            cursor(h, *current_win()),
+            cursor(*current_win()),
             &mut column,
             ptr::null_mut(),
             ptr::null_mut(),
@@ -585,16 +474,15 @@ unsafe fn getviscol(h: &CursorHost) -> i32 {
         column
     }
 }
-unsafe fn getviscol2(h: &CursorHost, column: i32, extra: i32) -> i32 {
+unsafe fn getviscol2(column: i32, extra: i32) -> i32 {
     unsafe {
         let mut position = Position {
-            line: (*cursor(h, *current_win())).line,
+            line: (*cursor(*current_win())).line,
             col: column,
             extra,
         };
         let mut result = 0;
         plines::vvcol(
-            &*plines_host(),
             *current_win(),
             &mut position,
             &mut result,
@@ -605,7 +493,6 @@ unsafe fn getviscol2(h: &CursorHost, column: i32, extra: i32) -> i32 {
     }
 }
 unsafe fn getvpos(
-    h: &CursorHost,
     window: *mut c_void,
     position: *mut Position,
     column: i32,
@@ -613,7 +500,6 @@ unsafe fn getvpos(
 ) -> i32 {
     unsafe {
         coladvance2(
-            h,
             window,
             position,
             false,
@@ -638,33 +524,20 @@ export!(reovim_getviscol,getviscol,()->i32);
 export!(reovim_getviscol2,getviscol2,(column:i32,extra:i32)->i32);
 export!(reovim_getvpos,getvpos,(window:*mut c_void,position:*mut Position,column:i32,context:*mut c_void)->i32);
 
-impl CursorHost {
-    pub unsafe fn init_size(
-        &self,
-        context: *mut c_void,
-        window: *mut c_void,
-        line: i32,
-        text: *mut u8,
-    ) -> bool {
-        unsafe { plines::init(&*plines_host(), context.cast(), window, line, text) }
-    }
-    pub unsafe fn char_size(
-        &self,
-        fast: bool,
-        column: i32,
-        text: *mut u8,
-        character: i32,
-        context: *mut c_void,
-    ) -> CharSize {
-        unsafe {
-            plines::size(
-                &*plines_host(),
-                context.cast(),
-                fast,
-                text,
-                column,
-                character,
-            )
-        }
-    }
+pub unsafe fn init_size(
+    context: *mut c_void,
+    window: *mut c_void,
+    line: i32,
+    text: *mut u8,
+) -> bool {
+    unsafe { plines::init(context.cast(), window, line, text) }
+}
+pub unsafe fn char_size(
+    fast: bool,
+    column: i32,
+    text: *mut u8,
+    character: i32,
+    context: *mut c_void,
+) -> CharSize {
+    unsafe { plines::size(context.cast(), fast, text, column, character) }
 }

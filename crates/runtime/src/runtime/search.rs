@@ -25,11 +25,6 @@ pub(super) struct Search {
     pub(super) runtime_option: i32,
     pub(super) message: unsafe extern "C" fn(i32, *const u8, *const u8, *const u8),
 }
-use crate::options::retired::REOVIM_OPTION_HOST;
-
-pub fn native_paths() -> &'static crate::paths::NativePathHost {
-    crate::paths::native_paths()
-}
 
 pub(super) fn runtime_option() -> i32 {
     super::retired::search_host().runtime_option
@@ -51,7 +46,7 @@ unsafe fn message(kind: i32, a: *const u8, b: *const u8, c: *const u8) {
 pub(super) unsafe extern "C" fn reovim_path_is_after(path: *const u8, length: usize) -> bool {
     unsafe {
         length >= 5
-            && (length == 5 || native_paths().is_separator(*path.add(length - 6)))
+            && (length == 5 || crate::paths::native::is_separator(*path.add(length - 6)))
             && CStr::from_ptr(path.add(length - 5).cast()).to_bytes() == b"after"
     }
 }
@@ -67,12 +62,14 @@ pub(super) unsafe extern "C" fn reovim_gen_expand_wildcards_and_cb(
     unsafe {
         let mut total = 0;
         let mut files = ptr::null_mut();
-        if native_paths().gen_expand_wildcards(count, patterns, &mut total, &mut files, flags) != 1
+        if crate::paths::native::gen_expand_wildcards(
+            count, patterns, &mut total, &mut files, flags,
+        ) != 1
         {
             return 0;
         }
         callback(total, files, all, cookie);
-        native_paths().free_wild(total, files);
+        crate::paths::native::free_wild(total, files);
         1
     }
 }
@@ -115,13 +112,7 @@ impl Match {
                 wild |= EW_NOBREAK;
             }
             while *name != 0 && self.keep_searching() {
-                reovim_copy_option_part(
-                    &mut name,
-                    tail,
-                    limit,
-                    c"\t ".as_ptr().cast_mut().cast(),
-                    &raw const REOVIM_OPTION_HOST.0,
-                );
+                reovim_copy_option_part(&mut name, tail, limit, c"\t ".as_ptr().cast_mut().cast());
                 if *(&raw const crate::startup::globals_retired::p_verbose).cast::<i64>() > 10 {
                     message(2, buf, ptr::null(), ptr::null());
                 }
@@ -184,13 +175,8 @@ pub(super) unsafe extern "C" fn reovim_do_in_path(
             message(0, name, prefix, path);
         }
         while *cursor != 0 && query.keep_searching() {
-            let length = reovim_copy_option_part(
-                &mut cursor,
-                buf,
-                limit,
-                c",".as_ptr().cast_mut().cast(),
-                &raw const REOVIM_OPTION_HOST.0,
-            );
+            let length =
+                reovim_copy_option_part(&mut cursor, buf, limit, c",".as_ptr().cast_mut().cast());
             if flags & (NO_AFTER | AFTER) != 0 && !allowed(reovim_path_is_after(buf, length), flags)
             {
                 continue;
@@ -199,7 +185,7 @@ pub(super) unsafe extern "C" fn reovim_do_in_path(
                 callback(1, &mut buf, flags & ALL != 0, cookie);
                 query.found = true;
             } else if length + 2 + len(prefix) + len(name) < limit {
-                native_paths().add_pathsep(buf);
+                crate::paths::native::add_pathsep(buf);
                 ptr::copy_nonoverlapping(prefix, buf.add(len(buf)), len(prefix) + 1);
                 query.patterns(buf, false);
             }
@@ -262,7 +248,7 @@ pub(super) unsafe extern "C" fn reovim_do_in_cached_path(
             }
             if length + len(name) + 2 < limit {
                 ptr::copy_nonoverlapping(item.path, scratch.as_mut_ptr(), length + 1);
-                native_paths().add_pathsep(scratch.as_mut_ptr());
+                crate::paths::native::add_pathsep(scratch.as_mut_ptr());
                 query.patterns(scratch.as_mut_ptr(), true);
             }
         }

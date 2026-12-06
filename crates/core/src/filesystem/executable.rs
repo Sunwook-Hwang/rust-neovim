@@ -8,7 +8,6 @@ use crate::environment::reovim_os_getenv;
 use crate::message::{reovim_verbose_enter, reovim_verbose_leave};
 #[cfg(windows)]
 use crate::options::{OptionHost, reovim_copy_option_part};
-use crate::paths::native_paths;
 use crate::text::length;
 #[cfg(windows)]
 use crate::text::reovim_text_strlcpy;
@@ -37,40 +36,35 @@ const MAXPATHL: usize = 4096;
 const ENV_SEP: u8 = b';';
 #[cfg(not(windows))]
 const ENV_SEP: u8 = b':';
-
-use crate::decoration_provider::reovim_message_core_host;
 #[cfg(windows)]
 use crate::ffi::libc_ext::_close;
 #[cfg(windows)]
-use crate::options::retired::REOVIM_OPTION_HOST;
 #[cfg(windows)]
 use crate::runtime_rs::uv::legacy;
 use crate::runtime_rs::uv::os;
 
 unsafe fn save_abs_path(name: *const u8) -> *mut u8 {
     unsafe {
-        let paths = native_paths();
-        if paths.is_absolute(name) {
+        if crate::paths::native::is_absolute(name) {
             xstrdup(name)
         } else {
-            paths.full_name(name, true)
+            crate::paths::native::full_name(name, true)
         }
     }
 }
 
 unsafe fn gettail_dir(path: *const u8) -> *const u8 {
     unsafe {
-        let paths = native_paths();
         let mut end = path;
         let mut sep_start = None;
         let mut p = path;
         while *p != 0 {
-            if paths.is_separator(*p) {
+            if crate::paths::native::is_separator(*p) {
                 sep_start.get_or_insert(p);
             } else if let Some(start) = sep_start.take() {
                 end = start;
             }
-            p = p.add(paths.character_len(p));
+            p = p.add(crate::paths::native::character_len(p));
         }
         end
     }
@@ -79,8 +73,7 @@ unsafe fn gettail_dir(path: *const u8) -> *const u8 {
 pub(crate) unsafe fn reovim_os_chdir(path: *const u8, verbosity: i64) -> i32 {
     unsafe {
         if verbosity >= 5 {
-            let msg = &raw const reovim_message_core_host;
-            reovim_verbose_enter(msg);
+            reovim_verbose_enter();
             let path_bytes = if path.is_null() {
                 b"[NULL]".as_slice()
             } else {
@@ -91,7 +84,7 @@ pub(crate) unsafe fn reovim_os_chdir(path: *const u8, verbosity: i64) -> i32 {
             text.extend_from_slice(path_bytes);
             text.push(b')');
             crate::message::smsg_bytes(0, &text);
-            reovim_verbose_leave(msg);
+            reovim_verbose_leave();
         }
         // SAFETY: The editor supplies a C path or the legacy null path.
         let result = os::chdir_legacy(path);
@@ -240,7 +233,6 @@ pub(crate) unsafe fn reovim_is_executable_ext(name: *const u8, absolute: *mut *m
                 scratch.add(used),
                 scratch_size - used,
                 separators.cast_mut(),
-                &raw const REOVIM_OPTION_HOST.0,
             );
             if n != 0 {
                 let matches = suffix
@@ -282,7 +274,7 @@ unsafe fn reovim_is_executable_in_path(name: *const u8, absolute: *mut *mut u8) 
             .any(|dir| {
                 buf[..dir.len()].copy_from_slice(dir);
                 buf[dir.len()] = 0;
-                native_paths().append(buf.as_mut_ptr(), name, buf.len());
+                crate::paths::native::append(buf.as_mut_ptr(), name, buf.len());
                 reovim_is_executable_ext(buf.as_ptr(), absolute)
             });
         xfree(env.cast());

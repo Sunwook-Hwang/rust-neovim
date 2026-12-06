@@ -4,7 +4,6 @@ use super::expand::reovim_path_expand_in;
 use super::retired::os_expand_wildcards;
 use super::retired::{
     entry_path_fnamencmp, expand_env_save_opt, path_buffer_file, path_local_option,
-    reovim_allocation_host, reovim_array_host,
 };
 use super::tree::reovim_path_expand;
 use super::unique::reovim_path_uniquefy;
@@ -56,8 +55,6 @@ pub unsafe extern "C-unwind" fn reovim_path_generate(
     platform: u32,
 ) -> i32 {
     unsafe {
-        let alloc = &raw const reovim_allocation_host;
-        let arrays = &raw const reovim_array_host;
         let local = path_local_option();
         let option = if *local == 0 { path_opt() } else { local };
         #[cfg(unix)]
@@ -98,7 +95,7 @@ pub unsafe extern "C-unwind" fn reovim_path_generate(
         };
         RECURSIVE.store(true, Relaxed);
         let mut ga = MaybeUninit::<GArray>::uninit();
-        reovim_ga_init(arrays, ga.as_mut_ptr(), size_of::<*mut u8>() as i32, 30);
+        reovim_ga_init(ga.as_mut_ptr(), size_of::<*mut u8>() as i32, 30);
         let mut ga = ga.assume_init();
         let mut expanded_in_path = false;
         for i in 0..count {
@@ -114,7 +111,7 @@ pub unsafe extern "C-unwind" fn reovim_path_generate(
                 added = reovim_path_expand_backtick(&mut ga, pat, flags, platform);
                 if added == -1 {
                     RECURSIVE.store(false, Relaxed);
-                    reovim_ga_clear_strings(arrays, &mut ga);
+                    reovim_ga_clear_strings(&mut ga);
                     *num = 0;
                     *files = ptr::null_mut();
                     return 0;
@@ -127,8 +124,8 @@ pub unsafe extern "C-unwind" fn reovim_path_generate(
                         if platform & UNIX != 0
                             && (reovim_path_wild(pat, platform, 2) || *pat == b'~')
                         {
-                            reovim_xfree(pat.cast(), alloc);
-                            reovim_ga_clear_strings(arrays, &mut ga);
+                            reovim_xfree(pat.cast());
+                            reovim_ga_clear_strings(&mut ga);
                             let result = shell(flags | KEEPDOLLAR);
                             RECURSIVE.store(false, Relaxed);
                             return result;
@@ -162,7 +159,7 @@ pub unsafe extern "C-unwind" fn reovim_path_generate(
             }
 
             if added == -1 || (added == 0 && flags & NOTFOUND != 0) {
-                let literal = reovim_xmemdupz(pat.cast(), length(pat), alloc).cast::<u8>();
+                let literal = reovim_xmemdupz(pat.cast(), length(pat)).cast::<u8>();
                 halve_with(literal, |p| {
                     crate::upcalls::reovim_upcall_l4e_t_rem_backslash(p)
                 });
@@ -172,7 +169,7 @@ pub unsafe extern "C-unwind" fn reovim_path_generate(
                     flags
                 };
                 reovim_path_add_file(&mut ga, literal, flags, platform);
-                reovim_xfree(literal.cast(), alloc);
+                reovim_xfree(literal.cast());
             }
             if expanded_in_path && ga.len != 0 && flags & (PATH | CDPATH) != 0 {
                 RECURSIVE.store(false, Relaxed);
@@ -187,7 +184,7 @@ pub unsafe extern "C-unwind" fn reovim_path_generate(
                 RECURSIVE.store(true, Relaxed);
             }
             if pat != *slot {
-                reovim_xfree(pat.cast(), alloc);
+                reovim_xfree(pat.cast());
             }
         }
         *num = ga.len;

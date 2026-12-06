@@ -19,7 +19,6 @@ pub const DETACH: usize = 1753;
 pub const RPC_OFFSET: usize = 1760;
 pub const TERM: usize = 1848;
 pub const NO_REF: i32 = -2;
-pub type Host = u8;
 
 #[repr(C)]
 pub struct TerminalOptions {
@@ -34,23 +33,17 @@ pub struct TerminalOptions {
     pub force_crlf: bool,
 }
 
-pub mod channel_hf {
-    pub fn rpc() -> *const super::super::rpc_channel::Host {
-        &raw const super::super::rpc_channel::retired::RPC_CHANNEL_HOST_TOKEN
-    }
-}
-
-pub unsafe fn reovim_channel_channel_alloc(kind: i32, _h: *const Host) -> *mut c_void {
+pub unsafe fn reovim_channel_channel_alloc(kind: i32) -> *mut c_void {
     // SAFETY: Caller obeys Neovim `channel_alloc` C ABI.
     unsafe { ue::reovim_upcall_ev_ch_alloc(kind) }
 }
 
-pub unsafe fn reovim_channel_channel_incref(ch: *mut c_void, _h: *const Host) {
+pub unsafe fn reovim_channel_channel_incref(ch: *mut c_void) {
     // SAFETY: Caller passes live `Channel*`.
     unsafe { ue::reovim_upcall_ev_ch_incref_native(ch) }
 }
 
-pub unsafe fn reovim_channel_channel_decref(ch: *mut c_void, _h: *const Host) {
+pub unsafe fn reovim_channel_channel_decref(ch: *mut c_void) {
     // SAFETY: Caller passes live `Channel*`.
     unsafe { ue::reovim_upcall_ev_ch_decref_native(ch) }
 }
@@ -61,37 +54,32 @@ pub unsafe fn reovim_channel_channel_send(
     len: usize,
     owned: bool,
     error: *mut *const u8,
-    _h: *const Host,
 ) -> usize {
     // SAFETY: Caller obeys Neovim `channel_send` C ABI.
     unsafe { ue::reovim_upcall_ev_ch_send_native(id, data, len, owned, error) }
 }
 
-pub unsafe fn reovim_channel_channel_info(id: u64, arena: *mut Arena, _h: *const Host) -> ApiDict {
+pub unsafe fn reovim_channel_channel_info(id: u64, arena: *mut Arena) -> ApiDict {
     // SAFETY: Caller passes valid `Arena*`.
     unsafe { ue::reovim_upcall_ev_ch_info_native(id, arena) }
 }
 
-pub unsafe fn reovim_channel_channel_all_info(arena: *mut Arena, _h: *const Host) -> Array {
+pub unsafe fn reovim_channel_channel_all_info(arena: *mut Arena) -> Array {
     // SAFETY: Caller passes valid `Arena*`.
     unsafe { ue::reovim_upcall_ev_ch_all_info_native(arena) }
 }
 
-pub unsafe fn native_host() -> &'static Host {
-    &retired::CHANNEL_HOST_TOKEN
-}
-
-pub unsafe fn find(id: u64, _h: &Host) -> *mut c_void {
+pub unsafe fn find(id: u64) -> *mut c_void {
     // SAFETY: Main thread channel table lookup.
     unsafe { ue::reovim_upcall_ev_ch_find_native(id) }
 }
 
-pub unsafe fn reovim_channel_channel_init(_h: *const Host) {
+pub unsafe fn reovim_channel_channel_init() {
     // SAFETY: Runs once during editor startup.
     unsafe { ue::reovim_upcall_ev_ch_init() }
 }
 
-pub unsafe fn reovim_channel_channel_teardown(_h: *const Host) {
+pub unsafe fn reovim_channel_channel_teardown() {
     // SAFETY: Runs once during editor shutdown.
     unsafe { ue::reovim_upcall_ev_ch_teardown() }
 }
@@ -104,7 +92,6 @@ pub unsafe fn reovim_channel_channel_connect(
     timeout: i32,
     error: *mut *const u8,
     req: *mut c_void,
-    _h: *const Host,
 ) -> u64 {
     // SAFETY: Caller obeys Neovim `channel_connect` C ABI.
     unsafe { ue::reovim_upcall_ev_ch_connect_raw(tcp, address, rpc_mode, out, timeout, error, req) }
@@ -274,7 +261,4 @@ pub mod retired {
             )
         }
     }
-
-    pub static CHANNEL_HOST_TOKEN: super::Host = 0;
-    pub use CHANNEL_HOST_TOKEN as reovim_channel_host;
 }

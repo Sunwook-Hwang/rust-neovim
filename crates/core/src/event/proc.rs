@@ -17,13 +17,11 @@ unsafe fn runtime(_h: &Host) -> &'static super::runtime::Host {
 }
 unsafe fn process(loop_: *mut c_void, queue: *mut q::Queue, ms: i64, h: &Host) {
     unsafe {
-        let r = runtime(h);
-        if !queue.is_null()
-            && !q::reovim_multiqueue_empty(queue, event_runtime::runtime_hf::allocation())
-        {
-            q::reovim_multiqueue_process_events(queue, event_runtime::runtime_hf::allocation());
+        let _r = runtime(h);
+        if !queue.is_null() && !q::reovim_multiqueue_empty(queue) {
+            q::reovim_multiqueue_process_events(queue);
         } else {
-            loop_state::reovim_event_loop_loop_poll_events(loop_, ms, r);
+            loop_state::reovim_event_loop_loop_poll_events(loop_, ms);
         }
     }
 }
@@ -71,7 +69,6 @@ unsafe fn dispatch(
                     handler: Some(handler),
                     argv,
                 },
-                event_runtime::runtime_hf::allocation(),
             );
         }
     }
@@ -328,7 +325,6 @@ unsafe fn spawn(p: *mut c_void, input: bool, out: bool, err: bool, h: &Host) -> 
             let items = reovim_xrealloc(
                 read(loop_, event_runtime::CHILDREN_ITEMS),
                 next.wrapping_mul(mem::size_of::<*mut c_void>()),
-                event_runtime::runtime_hf::allocation(),
             );
             write(loop_, event_runtime::CHILDREN_ITEMS, items);
             write(loop_, event_runtime::CHILDREN_CAPACITY, next);
@@ -361,7 +357,7 @@ unsafe fn teardown(loop_: *mut c_void, h: &Host) {
         let events = read::<*mut q::Queue>(loop_, event_runtime::LOOP_EVENTS);
         until(loop_, events, -1, h, || {
             read::<usize>(loop_, event_runtime::CHILDREN_SIZE) == 0
-                && q::reovim_multiqueue_empty(events, event_runtime::runtime_hf::allocation())
+                && q::reovim_multiqueue_empty(events)
         });
         super::libuv_proc::retired::pty_proc_teardown(loop_);
     }
@@ -401,10 +397,7 @@ unsafe fn wait(p: *mut c_void, ms: i32, mut events: *mut q::Queue, h: &Host) -> 
             decref(p, h);
             let events = read::<*mut q::Queue>(p, crate::event::proc_host::EVENTS);
             if !events.is_null() {
-                q::reovim_multiqueue_process_events(
-                    events,
-                    event_runtime::runtime_hf::allocation(),
-                );
+                q::reovim_multiqueue_process_events(events);
             }
         } else {
             write(
@@ -416,7 +409,7 @@ unsafe fn wait(p: *mut c_void, ms: i32, mut events: *mut q::Queue, h: &Host) -> 
         read(p, proc_host::STATUS)
     }
 }
-unsafe fn flush(p: *mut c_void, s: *mut c_void, h: &Host) {
+unsafe fn flush(p: *mut c_void, s: *mut c_void, _h: &Host) {
     unsafe {
         if s.is_null() || read::<bool>(s, stream_host::CLOSED) {
             return;
@@ -444,14 +437,10 @@ unsafe fn flush(p: *mut c_void, s: *mut c_void, h: &Host) {
             loop_state::reovim_event_loop_loop_poll_events(
                 read(p, crate::event::proc_host::LOOP),
                 0,
-                runtime(h),
             );
             let events = read::<*mut q::Queue>(s, stream_host::EVENTS);
             if !events.is_null() {
-                q::reovim_multiqueue_process_events(
-                    events,
-                    event_runtime::runtime_hf::allocation(),
-                );
+                q::reovim_multiqueue_process_events(events);
             }
             if before == read::<usize>(s, rstream_host::NUM_BYTES) {
                 type Read =
@@ -604,19 +593,19 @@ macro_rules! export {
         /// # Safety
         /// Native process/loop layout and callback lifetimes obey the static host contract.
         #[unsafe(no_mangle)]
-        pub unsafe extern "C" fn $name($($arg: $ty,)* h: *const Host) -> $ret {
-            unsafe { $kernel($($arg,)* &*h) }
+        pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
+            unsafe { $kernel($($arg,)* &0) }
         }
     };
     (helper $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
         #[allow(dead_code)]
-        pub(crate) unsafe fn $helper($($arg: $ty,)* h: *const Host) -> $ret {
-            unsafe { $kernel($($arg,)* &*h) }
+        pub(crate) unsafe fn $helper($($arg: $ty),*) -> $ret {
+            unsafe { $kernel($($arg,)* &0) }
         }
     };
     (entry $c_name:literal, $entry:ident, $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        pub unsafe fn $helper($($arg: $ty,)* h: *const Host) -> $ret {
-            unsafe { $kernel($($arg,)* &*h) }
+        pub unsafe fn $helper($($arg: $ty),*) -> $ret {
+            unsafe { $kernel($($arg,)* &0) }
         }
         /// # Safety
         /// Retains Neovim's C process entry point contract.

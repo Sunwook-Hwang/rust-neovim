@@ -11,10 +11,8 @@ use crate::decoration::{
 };
 use crate::decoration_lifecycle as lifecycle;
 use crate::startup::globals_retired;
-use core::{ffi::c_void, mem, ptr};
-
-use crate::foundations::garray_retired::reovim_array_host;
 use crate::upcalls_features::reovim_upcall_feat_fold_has_folding as hasFolding;
+use core::{ffi::c_void, mem, ptr};
 
 // Globals of the retired file.
 /// `uint32_t decor_freelist = UINT32_MAX;`
@@ -88,7 +86,6 @@ pub unsafe extern "C" fn visible_namespace(namespace: u32, window: *mut c_void) 
                 (&raw const namespace).cast(),
                 mem::size_of::<u32>(),
                 0,
-                &raw const reovim_array_host,
             )
         };
         !has((&raw mut globals_retired::namespace_localscope).cast())

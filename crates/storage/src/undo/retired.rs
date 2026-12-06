@@ -1,11 +1,7 @@
 //! L2 bridge for `reovim-storage::undo` submodules (delegates to L2/Track C upcalls).
 #![allow(non_upper_case_globals, non_snake_case, dead_code, unused_imports)]
-use super::UndoHost;
-use super::save::SaveHost;
 use core::ffi::c_void;
 
-pub(super) const reovim_storage_undo_host: UndoHost = UndoHost(0);
-pub(super) const reovim_storage_undo_save_host: SaveHost = SaveHost(0);
 
 use core::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 

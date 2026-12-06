@@ -12,7 +12,7 @@ use crate::{
     screen, upcalls as executor,
     value::{
         mbyte::Position,
-        window::{self, WindowHost},
+        window::{self},
     },
 };
 const WINDOW_KIND: i32 = 9;
@@ -41,13 +41,7 @@ unsafe fn read<T: Copy>(p: *mut c_void, o: usize) -> T {
     unsafe { field::<T>(p, o).read() }
 }
 unsafe fn win(id: i32, e: *mut Error) -> *mut c_void {
-    unsafe {
-        helpers::reovim_api_find_window_by_handle(
-            (&raw const crate::api::helpers::reovim_api_helpers_host),
-            id,
-            e,
-        )
-    }
+    unsafe { helpers::reovim_api_find_window_by_handle(id, e) }
 }
 /// Re-evaluate expression fold levels without resetting manually opened folds.
 pub fn update_folds(id: i32, last: i32) {
@@ -61,32 +55,22 @@ pub fn update_folds(id: i32, last: i32) {
         if !window.is_null() {
             reovim_features::reovim_upcall_feat_fold_update(window, 1, last);
         }
-        helpers::reovim_api_api_clear_error(
-            &raw const helpers::reovim_api_helpers_host,
-            &raw mut err,
-        );
+        helpers::reovim_api_api_clear_error(&raw mut err);
     }
 }
 
 unsafe fn tab(id: i32, e: *mut Error) -> *mut c_void {
-    unsafe {
-        helpers::reovim_api_find_tab_by_handle(
-            (&raw const crate::api::helpers::reovim_api_helpers_host),
-            id,
-            e,
-        )
-    }
+    unsafe { helpers::reovim_api_find_tab_by_handle(id, e) }
 }
 unsafe fn error(e: *mut Error, text: &[u8]) {
-    unsafe { helpers::set_error(&crate::api::helpers::reovim_api_helpers_host, e, 0, text) }
+    unsafe { helpers::set_error(e, 0, text) }
 }
 unsafe fn invalid(e: *mut Error, text: &[u8]) {
-    unsafe { helpers::set_error(&crate::api::helpers::reovim_api_helpers_host, e, 1, text) }
+    unsafe { helpers::set_error(e, 1, text) }
 }
 unsafe fn range(e: *mut Error, name: &CStr) {
     unsafe {
         helpers::reovim_api_api_err_invalid(
-            (&raw const crate::api::helpers::reovim_api_helpers_host),
             e,
             name.as_ptr().cast(),
             c"out of range".as_ptr().cast(),
@@ -103,11 +87,7 @@ fn number(n: i64) -> Object {
 }
 unsafe fn pair(a: *mut Arena, x: i64, y: i64) -> Array {
     unsafe {
-        let mut r = helpers::reovim_api_arena_array(
-            (&raw const crate::api::helpers::reovim_api_helpers_host),
-            a,
-            2,
-        );
+        let mut r = helpers::reovim_api_arena_array(a, 2);
         r.items.write(number(x));
         r.items.add(1).write(number(y));
         r.size = 2;
@@ -131,28 +111,21 @@ unsafe fn get_buf(id: i32, e: *mut Error) -> i32 {
 unsafe fn set_buf(id: i32, bid: i32, e: *mut Error) {
     unsafe {
         let p = win(id, e);
-        let b = helpers::reovim_api_find_buffer_by_handle(
-            (&raw const crate::api::helpers::reovim_api_helpers_host),
-            bid,
-            e,
-        );
+        let b = helpers::reovim_api_find_buffer_by_handle(bid, e);
         if p.is_null() || b.is_null() {
             return;
         }
-        let w = &*(&raw const reovim_window_host).cast::<WindowHost>();
-        if p == *w.command_win() || p == *w.cmdwin_old_win() || b == *w.cmdwin_buffer() {
+        if p == *crate::value::window::host::command_win()
+            || p == *crate::value::window::host::cmdwin_old_win()
+            || b == *crate::value::window::host::cmdwin_buffer()
+        {
             error(
                 e,
                 helpers::bytes((&raw const crate::startup::globals_retired::e_cmdwin).cast()),
             );
             return;
         }
-        window::reovim_win_set_buf(
-            p,
-            b,
-            e.cast(),
-            (&raw const reovim_window_host).cast::<WindowHost>(),
-        );
+        window::reovim_win_set_buf(p, b, e.cast());
     }
 }
 unsafe fn get_cursor(id: i32, a: *mut Arena, e: *mut Error) -> Array {
@@ -161,10 +134,7 @@ unsafe fn get_cursor(id: i32, a: *mut Arena, e: *mut Error) -> Array {
         if p.is_null() {
             helpers::empty_array()
         } else {
-            let pos = read::<Position>(
-                p,
-                (*(&raw const reovim_window_host).cast::<WindowHost>()).win_cursor(),
-            );
+            let pos = read::<Position>(p, crate::value::window::host::win_cursor());
             pair(a, pos.line as i64, pos.col as i64)
         }
     }
@@ -187,16 +157,10 @@ pub(crate) fn cursor(id: i32) -> Result<(i64, i64), std::string::String> {
                     .to_string_lossy()
                     .into_owned()
             };
-            helpers::reovim_api_api_clear_error(
-                &raw const helpers::reovim_api_helpers_host,
-                &mut e,
-            );
+            helpers::reovim_api_api_clear_error(&mut e);
             return Err(message);
         }
-        let pos = read::<Position>(
-            p,
-            (*(&raw const reovim_window_host).cast::<WindowHost>()).win_cursor(),
-        );
+        let pos = read::<Position>(p, crate::value::window::host::win_cursor());
         Ok((pos.line as i64, pos.col as i64))
     }
 }
@@ -208,7 +172,6 @@ unsafe fn set_cursor(id: i32, pos: Array, e: *mut Error) {
         }
         if pos.size != 2 || (*pos.items).kind != 2 || (*pos.items.add(1)).kind != 2 {
             helpers::expected(
-                &crate::api::helpers::reovim_api_helpers_host,
                 e,
                 c"pos".as_ptr().cast(),
                 c"[row, col] array".as_ptr().cast(),
@@ -218,7 +181,6 @@ unsafe fn set_cursor(id: i32, pos: Array, e: *mut Error) {
         }
         let row = (*pos.items).data.integer;
         let col = (*pos.items.add(1)).data.integer;
-        let w = &*(&raw const reovim_window_host).cast::<WindowHost>();
         if row <= 0
             || row
                 > read::<i32>(
@@ -233,32 +195,18 @@ unsafe fn set_cursor(id: i32, pos: Array, e: *mut Error) {
             range(e, c"cursor column");
             return;
         }
-        *field::<Position>(p, w.win_cursor()) = Position {
+        *field::<Position>(p, crate::value::window::host::win_cursor()) = Position {
             line: row as i32,
             col: col as i32,
             extra: 0,
         };
-        let viewport = (&raw const crate::cursor::viewport::retired::reovim_viewport_host);
-        cursor::reovim_check_cursor_col(p, crate::cursor::hosts::cursor());
+        cursor::reovim_check_cursor_col(p);
         *field::<i32>(p, crate::value::window::WIN_SET_CURSWANT) = 1;
         let mut saved = mem::zeroed();
-        window::reovim_switch_win(
-            &mut saved,
-            p,
-            ptr::null_mut(),
-            true,
-            (&raw const reovim_window_host).cast::<WindowHost>(),
-        );
-        cursor::viewport::scroll::reovim_update_topline(
-            *w.current_win(),
-            crate::cursor::hosts::scroll(),
-        );
-        cursor::viewport::reovim_validate_cursor(*w.current_win(), viewport);
-        window::reovim_restore_win(
-            &mut saved,
-            true,
-            (&raw const reovim_window_host).cast::<WindowHost>(),
-        );
+        window::reovim_switch_win(&mut saved, p, ptr::null_mut(), true);
+        cursor::viewport::scroll::reovim_update_topline(*crate::value::window::host::current_win());
+        cursor::viewport::reovim_validate_cursor(*crate::value::window::host::current_win());
+        window::reovim_restore_win(&mut saved, true);
         screen::reovim_redraw_later(p, 10i32);
         *field::<bool>(p, crate::value::window::WIN_REDR_STATUS) = true;
     }
@@ -287,28 +235,13 @@ unsafe fn set_dimension<const HEIGHT: bool>(id: i32, n: i64, e: *mut Error) {
             return;
         }
         let mut saved = mem::zeroed();
-        helpers::reovim_api_try_enter(
-            (&raw const crate::api::helpers::reovim_api_helpers_host),
-            &mut saved,
-        );
+        helpers::reovim_api_try_enter(&mut saved);
         if HEIGHT {
-            window::reovim_win_setheight_win(
-                n as i32,
-                p,
-                (&raw const reovim_window_host).cast::<WindowHost>(),
-            )
+            window::reovim_win_setheight_win(n as i32, p)
         } else {
-            window::reovim_win_setwidth_win(
-                n as i32,
-                p,
-                (&raw const reovim_window_host).cast::<WindowHost>(),
-            )
+            window::reovim_win_setwidth_win(n as i32, p)
         }
-        helpers::reovim_api_try_leave(
-            (&raw const crate::api::helpers::reovim_api_helpers_host),
-            &saved,
-            e,
-        );
+        helpers::reovim_api_try_leave(&saved, e);
     }
 }
 unsafe fn get_height(id: i32, e: *mut Error) -> i64 {
@@ -346,13 +279,7 @@ unsafe fn get_var<const TAB: bool>(id: i32, n: String, a: *mut Arena, e: *mut Er
         if d.is_null() {
             helpers::nil()
         } else {
-            helpers::reovim_api_dict_get_value(
-                (&raw const crate::api::helpers::reovim_api_helpers_host),
-                d,
-                n,
-                a,
-                e,
-            )
+            helpers::reovim_api_dict_get_value(d, n, a, e)
         }
     }
 }
@@ -365,16 +292,7 @@ unsafe fn set_var<const TAB: bool, const DELETE: bool>(
     unsafe {
         let d = vars::<TAB>(id, e);
         if !d.is_null() {
-            helpers::reovim_api_dict_set_var(
-                (&raw const crate::api::helpers::reovim_api_helpers_host),
-                d,
-                n,
-                v,
-                DELETE,
-                false,
-                ptr::null_mut(),
-                e,
-            );
+            helpers::reovim_api_dict_set_var(d, n, v, DELETE, false, ptr::null_mut(), e);
         }
     }
 }
@@ -429,10 +347,7 @@ unsafe fn get_tabpage(id: i32, e: *mut Error) -> i32 {
             0
         } else {
             read(
-                window::reovim_win_find_tabpage(
-                    p,
-                    (&raw const reovim_window_host).cast::<WindowHost>(),
-                ),
+                window::reovim_win_find_tabpage(p),
                 crate::value::window::TAB_HANDLE,
             )
         }
@@ -446,12 +361,7 @@ unsafe fn get_number(id: i32, e: *mut Error) -> i64 {
         }
         let mut t = 0;
         let mut n = 0;
-        window::reovim_win_get_tabwin(
-            read(p, crate::value::window::WIN_HANDLE),
-            &mut t,
-            &mut n,
-            (&raw const reovim_window_host).cast::<WindowHost>(),
-        );
+        window::reovim_win_get_tabwin(read(p, crate::value::window::WIN_HANDLE), &mut t, &mut n);
         n as i64
     }
 }
@@ -466,10 +376,7 @@ unsafe fn valid<const TAB: bool>(id: i32) -> bool {
         } else {
             win(id, &mut e)
         };
-        helpers::reovim_api_api_clear_error(
-            (&raw const crate::api::helpers::reovim_api_helpers_host),
-            &mut e,
-        );
+        helpers::reovim_api_api_clear_error(&mut e);
         !p.is_null()
     }
 }
@@ -479,87 +386,43 @@ unsafe fn is_valid(id: i32) -> bool {
 unsafe fn hide(id: i32, e: *mut Error) {
     unsafe {
         let p = win(id, e);
-        if p.is_null()
-            || !window::reovim_can_close_in_cmdwin(
-                p,
-                e.cast(),
-                (&raw const reovim_window_host).cast::<WindowHost>(),
-            )
-        {
+        if p.is_null() || !window::reovim_can_close_in_cmdwin(p, e.cast()) {
             return;
         }
-        let w = &*(&raw const reovim_window_host).cast::<WindowHost>();
-        let t = window::reovim_win_find_tabpage(
-            p,
-            (&raw const reovim_window_host).cast::<WindowHost>(),
-        );
+        let t = window::reovim_win_find_tabpage(p);
         let mut saved = mem::zeroed();
-        helpers::reovim_api_try_enter(
-            (&raw const crate::api::helpers::reovim_api_helpers_host),
-            &mut saved,
-        );
+        helpers::reovim_api_try_enter(&mut saved);
         if crate::value::window::eval_retired::reovim_window_aucmd(p) {
             crate::command::ex_docmd_retired::filename_native::error(
                 crate::command::ex_docmd_retired::reovim_editing_error_text(3),
             );
-        } else if t == *w.current_tab() {
-            window::reovim_win_close(
-                p,
-                false,
-                false,
-                (&raw const reovim_window_host).cast::<WindowHost>(),
-            );
+        } else if t == *crate::value::window::host::current_tab() {
+            window::reovim_win_close(p, false, false);
         } else {
-            window::reovim_win_close_othertab(
-                p,
-                0,
-                t,
-                false,
-                (&raw const reovim_window_host).cast::<WindowHost>(),
-            );
+            window::reovim_win_close_othertab(p, 0, t, false);
         }
-        helpers::reovim_api_try_leave(
-            (&raw const crate::api::helpers::reovim_api_helpers_host),
-            &saved,
-            e,
-        );
+        helpers::reovim_api_try_leave(&saved, e);
     }
 }
 unsafe fn close(id: i32, force: bool, e: *mut Error) {
     unsafe {
         let p = win(id, e);
-        if p.is_null()
-            || !window::reovim_can_close_in_cmdwin(
-                p,
-                e.cast(),
-                (&raw const reovim_window_host).cast::<WindowHost>(),
-            )
-        {
+        if p.is_null() || !window::reovim_can_close_in_cmdwin(p, e.cast()) {
             return;
         }
-        let t = window::reovim_win_find_tabpage(
-            p,
-            (&raw const reovim_window_host).cast::<WindowHost>(),
-        );
+        let t = window::reovim_win_find_tabpage(p);
         let mut saved = mem::zeroed();
-        helpers::reovim_api_try_enter(
-            (&raw const crate::api::helpers::reovim_api_helpers_host),
-            &mut saved,
-        );
+        helpers::reovim_api_try_enter(&mut saved);
         editing::reovim_ex_window_close(
             i32::from(force),
             p,
-            if t == *(*(&raw const reovim_window_host).cast::<WindowHost>()).current_tab() {
+            if t == *crate::value::window::host::current_tab() {
                 ptr::null_mut()
             } else {
                 t
             },
         );
-        helpers::reovim_api_try_leave(
-            (&raw const crate::api::helpers::reovim_api_helpers_host),
-            &saved,
-            e,
-        );
+        helpers::reovim_api_try_leave(&saved, e);
     }
 }
 unsafe fn call(id: i32, fun: i32, e: *mut Error, scratch: *mut c_void) -> Object {
@@ -568,41 +431,22 @@ unsafe fn call(id: i32, fun: i32, e: *mut Error, scratch: *mut c_void) -> Object
         if p.is_null() {
             return helpers::nil();
         }
-        let t = window::reovim_win_find_tabpage(
-            p,
-            (&raw const reovim_window_host).cast::<WindowHost>(),
-        );
+        let t = window::reovim_win_find_tabpage(p);
         let mut saved = mem::zeroed();
-        helpers::reovim_api_try_enter(
-            (&raw const crate::api::helpers::reovim_api_helpers_host),
-            &mut saved,
-        );
+        helpers::reovim_api_try_enter(&mut saved);
         let mut result = helpers::nil();
-        if window::reovim_win_execute_before(
-            scratch,
-            p,
-            t,
-            (&raw const reovim_window_host).cast::<WindowHost>(),
-        ) {
+        if window::reovim_win_execute_before(scratch, p, t) {
             result = executor::reovim_lua_call_ref(
                 fun,
                 ptr::null(),
                 helpers::empty_array(),
                 2,
                 ptr::null_mut(),
-                e,
-                crate::host_tables::lua_runtime().cast(),
+                e.cast(),
             );
         }
-        window::reovim_win_execute_after(
-            scratch,
-            (&raw const reovim_window_host).cast::<WindowHost>(),
-        );
-        helpers::reovim_api_try_leave(
-            (&raw const crate::api::helpers::reovim_api_helpers_host),
-            &saved,
-            e,
-        );
+        window::reovim_win_execute_after(scratch);
+        helpers::reovim_api_try_leave(&saved, e);
         result
     }
 }
@@ -614,7 +458,6 @@ unsafe fn set_hl_ns(id: i32, ns: i64, e: *mut Error) {
         }
         if ns < -1 {
             helpers::reovim_api_api_err_invalid(
-                (&raw const crate::api::helpers::reovim_api_helpers_host),
                 e,
                 c"namespace".as_ptr().cast(),
                 c"".as_ptr().cast(),
@@ -642,16 +485,11 @@ unsafe fn put(d: *mut Dict, key: &CStr, value: Object) {
 }
 unsafe fn text_height(id: i32, opts: *const HeightOptions, a: *mut Arena, e: *mut Error) -> Dict {
     unsafe {
-        let mut r = helpers::reovim_api_arena_dict(
-            (&raw const crate::api::helpers::reovim_api_helpers_host),
-            a,
-            4,
-        );
+        let mut r = helpers::reovim_api_arena_dict(a, 4);
         let p = win(id, e);
         if p.is_null() {
             return r;
         }
-        let _w = &*(&raw const reovim_window_host).cast::<WindowHost>();
         let b = read(p, crate::value::window::WIN_BUFFER);
         let count = read::<i32>(b, crate::value::window::BUF_LINES);
         let o = &*opts;
@@ -662,22 +500,10 @@ unsafe fn text_height(id: i32, opts: *const HeightOptions, a: *mut Arena, e: *mu
         let mut ec = -1;
         let mut oob = false;
         if has(0) {
-            start = helpers::reovim_api_normalize_index(
-                (&raw const crate::api::helpers::reovim_api_helpers_host),
-                b,
-                o.start_row,
-                false,
-                &mut oob,
-            ) as i32;
+            start = helpers::reovim_api_normalize_index(b, o.start_row, false, &mut oob) as i32;
         }
         if has(1) {
-            end = helpers::reovim_api_normalize_index(
-                (&raw const crate::api::helpers::reovim_api_helpers_host),
-                b,
-                o.end_row,
-                false,
-                &mut oob,
-            ) as i32;
+            end = helpers::reovim_api_normalize_index(b, o.end_row, false, &mut oob) as i32;
         }
         if oob {
             invalid(e, b"Line index out of bounds");
@@ -722,13 +548,11 @@ unsafe fn text_height(id: i32, opts: *const HeightOptions, a: *mut Arena, e: *mu
             invalid(e, b"'start_vcol' is higher than 'end_vcol'");
             return r;
         }
-        let text = crate::cursor::hosts::plines();
         let mut fill = 0;
-        let mut all = cursor::plines::reovim_win_text_height(
-            p, start, sc, &mut end, &mut ec, &mut fill, max, text,
-        );
+        let mut all =
+            cursor::plines::reovim_win_text_height(p, start, sc, &mut end, &mut ec, &mut fill, max);
         if !has(1) {
-            let extra = cursor::plines::reovim_win_get_fill(p, count + 1, text) as i64;
+            let extra = cursor::plines::reovim_win_get_fill(p, count + 1) as i64;
             fill += extra;
             all += extra;
         }
@@ -739,10 +563,10 @@ unsafe fn text_height(id: i32, opts: *const HeightOptions, a: *mut Arena, e: *mu
         r
     }
 }
-unsafe fn first(h: &WindowHost, t: *mut c_void) -> *mut c_void {
+unsafe fn first(t: *mut c_void) -> *mut c_void {
     unsafe {
-        if t == *h.current_tab() {
-            *h.first_win()
+        if t == *crate::value::window::host::current_tab() {
+            *crate::value::window::host::first_win()
         } else {
             read(t, crate::value::window::TAB_FIRST)
         }
@@ -751,27 +575,17 @@ unsafe fn first(h: &WindowHost, t: *mut c_void) -> *mut c_void {
 unsafe fn list_wins(id: i32, a: *mut Arena, e: *mut Error) -> Array {
     unsafe {
         let t = tab(id, e);
-        if t.is_null()
-            || !window::reovim_valid_tabpage(
-                t,
-                (&raw const reovim_window_host).cast::<WindowHost>(),
-            )
-        {
+        if t.is_null() || !window::reovim_valid_tabpage(t) {
             return helpers::empty_array();
         }
-        let w = &*(&raw const reovim_window_host).cast::<WindowHost>();
-        let mut p = first(w, t);
+        let mut p = first(t);
         let mut n = 0;
         while !p.is_null() {
             n += 1;
             p = read(p, crate::value::window::WIN_NEXT)
         }
-        let mut r = helpers::reovim_api_arena_array(
-            (&raw const crate::api::helpers::reovim_api_helpers_host),
-            a,
-            n,
-        );
-        p = first(w, t);
+        let mut r = helpers::reovim_api_arena_array(a, n);
+        p = first(t);
         while !p.is_null() {
             r.items.add(r.size).write(Object {
                 kind: WINDOW_KIND,
@@ -797,20 +611,17 @@ unsafe fn tab_del_var(id: i32, n: String, e: *mut Error) {
 unsafe fn tab_get_win(id: i32, e: *mut Error) -> i32 {
     unsafe {
         let t = tab(id, e);
-        if t.is_null()
-            || !window::reovim_valid_tabpage(
-                t,
-                (&raw const reovim_window_host).cast::<WindowHost>(),
-            )
-        {
+        if t.is_null() || !window::reovim_valid_tabpage(t) {
             return 0;
         }
-        let w = &*(&raw const reovim_window_host).cast::<WindowHost>();
-        if t == *w.current_tab() {
-            return read(*w.current_win(), crate::value::window::WIN_HANDLE);
+        if t == *crate::value::window::host::current_tab() {
+            return read(
+                *crate::value::window::host::current_win(),
+                crate::value::window::WIN_HANDLE,
+            );
         }
         let current = read::<*mut c_void>(t, crate::value::window::TAB_CURRENT);
-        let mut p = first(w, t);
+        let mut p = first(t);
         while !p.is_null() {
             if p == current {
                 return read(p, crate::value::window::WIN_HANDLE);
@@ -821,7 +632,6 @@ unsafe fn tab_get_win(id: i32, e: *mut Error) -> i32 {
     }
 }
 use crate::ffi::libc_ext::abort;
-pub(super) use crate::value::window::eval_retired::REOVIM_WINDOW_HOST as reovim_window_host;
 unsafe fn tab_set_win(id: i32, wid: i32, e: *mut Error) {
     unsafe {
         let t = tab(id, e);
@@ -832,12 +642,7 @@ unsafe fn tab_set_win(id: i32, wid: i32, e: *mut Error) {
         if p.is_null() {
             return;
         }
-        let w = &*(&raw const reovim_window_host).cast::<WindowHost>();
-        if !window::reovim_tabpage_win_valid(
-            t,
-            p,
-            (&raw const reovim_window_host).cast::<WindowHost>(),
-        ) {
+        if !window::reovim_tabpage_win_valid(t, p) {
             let message = format!(
                 "Window does not belong to tabpage {}",
                 read::<i32>(t, crate::value::window::TAB_HANDLE)
@@ -845,18 +650,11 @@ unsafe fn tab_set_win(id: i32, wid: i32, e: *mut Error) {
             error(e, message.as_bytes());
             return;
         }
-        if t == *w.current_tab() {
+        if t == *crate::value::window::host::current_tab() {
             let mut saved = mem::zeroed();
-            helpers::reovim_api_try_enter(
-                (&raw const crate::api::helpers::reovim_api_helpers_host),
-                &mut saved,
-            );
-            window::reovim_win_goto(p, (&raw const reovim_window_host).cast::<WindowHost>());
-            helpers::reovim_api_try_leave(
-                (&raw const crate::api::helpers::reovim_api_helpers_host),
-                &saved,
-                e,
-            );
+            helpers::reovim_api_try_enter(&mut saved);
+            window::reovim_win_goto(p);
+            helpers::reovim_api_try_leave(&saved, e);
         } else if read::<*mut c_void>(t, crate::value::window::TAB_CURRENT) != p {
             *field::<*mut c_void>(t, crate::value::window::TAB_PREV) =
                 read(t, crate::value::window::TAB_CURRENT);
@@ -870,8 +668,7 @@ unsafe fn tab_number(id: i32, e: *mut Error) -> i64 {
         if t.is_null() {
             0
         } else {
-            window::reovim_tabpage_index(t, (&raw const reovim_window_host).cast::<WindowHost>())
-                as i64
+            window::reovim_tabpage_index(t) as i64
         }
     }
 }
@@ -880,16 +677,13 @@ unsafe fn tab_valid(id: i32) -> bool {
 }
 unsafe fn open_tab(bid: i32, enter: bool, opts: *const TabOptions, e: *mut Error) -> i32 {
     unsafe {
-        let b = helpers::reovim_api_find_buffer_by_handle(
-            (&raw const crate::api::helpers::reovim_api_helpers_host),
-            bid,
-            e,
-        );
+        let b = helpers::reovim_api_find_buffer_by_handle(bid, e);
         if b.is_null() {
             return 0;
         }
-        let w = &*(&raw const reovim_window_host).cast::<WindowHost>();
-        if (*w.cmdwin_type() != 0 && enter) || b == *w.cmdwin_buffer() {
+        if (*crate::value::window::host::cmdwin_type() != 0 && enter)
+            || b == *crate::value::window::host::cmdwin_buffer()
+        {
             error(
                 e,
                 helpers::bytes((&raw const crate::startup::globals_retired::e_cmdwin).cast()),
@@ -903,65 +697,35 @@ unsafe fn open_tab(bid: i32, enter: bool, opts: *const TabOptions, e: *mut Error
         };
         let mut p = ptr::null_mut();
         let mut saved = mem::zeroed();
-        helpers::reovim_api_try_enter(
-            (&raw const crate::api::helpers::reovim_api_helpers_host),
-            &mut saved,
-        );
-        let t = window::reovim_win_new_tabpage(
-            after.wrapping_add(1),
-            ptr::null(),
-            enter,
-            &mut p,
-            (&raw const reovim_window_host).cast::<WindowHost>(),
-        );
-        helpers::reovim_api_try_leave(
-            (&raw const crate::api::helpers::reovim_api_helpers_host),
-            &saved,
-            e,
-        );
+        helpers::reovim_api_try_enter(&mut saved);
+        let t = window::reovim_win_new_tabpage(after.wrapping_add(1), ptr::null(), enter, &mut p);
+        helpers::reovim_api_try_leave(&saved, e);
         if t.is_null() {
             if (*e).kind == -1 {
                 error(e, b"Failed to create new tabpage")
             }
             return 0;
         }
-        if !window::reovim_valid_tabpage(t, (&raw const reovim_window_host).cast::<WindowHost>()) {
-            helpers::reovim_api_api_clear_error(
-                (&raw const crate::api::helpers::reovim_api_helpers_host),
-                e,
-            );
+        if !window::reovim_valid_tabpage(t) {
+            helpers::reovim_api_api_clear_error(e);
             error(e, b"Tabpage was closed immediately");
             return 0;
         }
-        if window::reovim_tabpage_win_valid(
-            t,
-            p,
-            (&raw const reovim_window_host).cast::<WindowHost>(),
-        ) && read::<*mut c_void>(p, crate::value::window::WIN_BUFFER) != b
+        if window::reovim_tabpage_win_valid(t, p)
+            && read::<*mut c_void>(p, crate::value::window::WIN_BUFFER) != b
         {
-            let block = *w.current_win() != p;
+            let block = *crate::value::window::host::current_win() != p;
             if block {
-                *w.buffer_no_enter() += 1;
-                *w.buffer_no_leave() += 1
+                *crate::value::window::host::buffer_no_enter() += 1;
+                *crate::value::window::host::buffer_no_leave() += 1
             }
-            window::reovim_win_set_buf(
-                p,
-                b,
-                e.cast(),
-                (&raw const reovim_window_host).cast::<WindowHost>(),
-            );
+            window::reovim_win_set_buf(p, b, e.cast());
             if block {
-                *w.buffer_no_enter() -= 1;
-                *w.buffer_no_leave() -= 1
+                *crate::value::window::host::buffer_no_enter() -= 1;
+                *crate::value::window::host::buffer_no_leave() -= 1
             }
-            if !window::reovim_valid_tabpage(
-                t,
-                (&raw const reovim_window_host).cast::<WindowHost>(),
-            ) {
-                helpers::reovim_api_api_clear_error(
-                    (&raw const crate::api::helpers::reovim_api_helpers_host),
-                    e,
-                );
+            if !window::reovim_valid_tabpage(t) {
+                helpers::reovim_api_api_clear_error(e);
                 error(e, b"Tabpage was closed immediately");
                 return 0;
             }
@@ -1076,15 +840,8 @@ pub fn win_call<T>(
                 };
                 // SAFETY: `scratch` and `saved` were initialized before constructing this guard.
                 unsafe {
-                    window::reovim_win_execute_after(
-                        (&raw mut self.scratch).cast(),
-                        (&raw const reovim_window_host).cast::<WindowHost>(),
-                    );
-                    helpers::reovim_api_try_leave(
-                        &raw const crate::api::helpers::reovim_api_helpers_host,
-                        &self.saved,
-                        &mut ignore_err,
-                    );
+                    window::reovim_win_execute_after((&raw mut self.scratch).cast());
+                    helpers::reovim_api_try_leave(&self.saved, &mut ignore_err);
                     if ignore_err.kind != -1 {
                         helpers::api_clear_error(&mut ignore_err);
                     }
@@ -1103,9 +860,7 @@ pub fn win_call<T>(
         return Err(api_error_message(&mut err));
     }
     // SAFETY: `p` is a live window pointer.
-    let t = unsafe {
-        window::reovim_win_find_tabpage(p, (&raw const reovim_window_host).cast::<WindowHost>())
-    };
+    let t = unsafe { window::reovim_win_find_tabpage(p) };
 
     let mut guard = WinCallGuard {
         scratch: WinExecute(mem::MaybeUninit::uninit()),
@@ -1115,16 +870,8 @@ pub fn win_call<T>(
     };
     // SAFETY: `saved` and `scratch` are exclusively owned on stack; `p` and `t` are live.
     let entered = unsafe {
-        helpers::reovim_api_try_enter(
-            &raw const crate::api::helpers::reovim_api_helpers_host,
-            &mut guard.saved,
-        );
-        window::reovim_win_execute_before(
-            (&raw mut guard.scratch).cast(),
-            p,
-            t,
-            (&raw const reovim_window_host).cast::<WindowHost>(),
-        )
+        helpers::reovim_api_try_enter(&mut guard.saved);
+        window::reovim_win_execute_before((&raw mut guard.scratch).cast(), p, t)
     };
 
     let result = if entered { Some(f()) } else { None };
@@ -1132,15 +879,8 @@ pub fn win_call<T>(
     guard.restored = true;
     // SAFETY: Mirrors `call()` restoration order (`reovim_win_execute_after` then `reovim_api_try_leave`).
     unsafe {
-        window::reovim_win_execute_after(
-            (&raw mut guard.scratch).cast(),
-            (&raw const reovim_window_host).cast::<WindowHost>(),
-        );
-        helpers::reovim_api_try_leave(
-            &raw const crate::api::helpers::reovim_api_helpers_host,
-            &guard.saved,
-            &mut err,
-        );
+        window::reovim_win_execute_after((&raw mut guard.scratch).cast());
+        helpers::reovim_api_try_leave(&guard.saved, &mut err);
     }
 
     match result {

@@ -7,31 +7,17 @@ use crate::value::{self, Dict, List, Value};
 use core::{ffi::CStr, ptr};
 unsafe fn string(d: *mut Dict, key: &CStr, text: *const u8) {
     unsafe {
-        value::reovim_tv_dict_add_str_len(
-            &raw const retired::reovim_value_host,
-            d,
-            key.as_ptr().cast(),
-            key.to_bytes().len(),
-            text,
-            -1,
-        );
+        value::reovim_tv_dict_add_str_len(d, key.as_ptr().cast(), key.to_bytes().len(), text, -1);
     }
 }
 unsafe fn number(d: *mut Dict, key: &CStr, number: i64) {
     unsafe {
-        value::reovim_tv_dict_add_nr(
-            &raw const retired::reovim_value_host,
-            d,
-            key.as_ptr().cast(),
-            key.to_bytes().len(),
-            number,
-        );
+        value::reovim_tv_dict_add_nr(d, key.as_ptr().cast(), key.to_bytes().len(), number);
     }
 }
 unsafe fn boolean(d: *mut Dict, key: &CStr, yes: bool) {
     unsafe {
         value::reovim_tv_dict_add_bool(
-            &raw const retired::reovim_value_host,
             d,
             key.as_ptr().cast(),
             key.to_bytes().len(),
@@ -41,24 +27,12 @@ unsafe fn boolean(d: *mut Dict, key: &CStr, yes: bool) {
 }
 unsafe fn owned(d: *mut Dict, key: &CStr, text: *mut u8) {
     unsafe {
-        value::reovim_tv_dict_add_allocated_str(
-            &raw const retired::reovim_value_host,
-            d,
-            key.as_ptr().cast(),
-            key.to_bytes().len(),
-            text,
-        );
+        value::reovim_tv_dict_add_allocated_str(d, key.as_ptr().cast(), key.to_bytes().len(), text);
     }
 }
 unsafe fn add_list(d: *mut Dict, key: &CStr, list: *mut List) {
     unsafe {
-        value::reovim_tv_dict_add_list(
-            &raw const retired::reovim_value_host,
-            d,
-            key.as_ptr().cast(),
-            key.to_bytes().len(),
-            list,
-        );
+        value::reovim_tv_dict_add_list(d, key.as_ptr().cast(), key.to_bytes().len(), list);
     }
 }
 fn first_mode(modes: i32) -> usize {
@@ -74,7 +48,7 @@ pub(crate) unsafe fn reovim_menu_get_recursive(menu: *const Menu, modes: i32) ->
         if menu.is_null() || (*menu).modes & modes == 0 {
             return ptr::null_mut();
         }
-        let dict = value::reovim_tv_dict_alloc(&raw const retired::reovim_value_host);
+        let dict = value::reovim_tv_dict_alloc();
         string(dict, c"name", (*menu).displayed);
         number(dict, c"priority", i64::from((*menu).priority));
         number(
@@ -94,18 +68,11 @@ pub(crate) unsafe fn reovim_menu_get_recursive(menu: *const Menu, modes: i32) ->
             string(dict, c"tooltip", (*menu).strings[7]);
         }
         if (*menu).children.is_null() {
-            let commands = value::reovim_tv_dict_alloc(&raw const retired::reovim_value_host);
-            value::reovim_tv_dict_add_dict(
-                &raw const retired::reovim_value_host,
-                dict,
-                c"mappings".as_ptr().cast(),
-                8,
-                commands,
-            );
+            let commands = value::reovim_tv_dict_alloc();
+            value::reovim_tv_dict_add_dict(dict, c"mappings".as_ptr().cast(), 8, commands);
             for bit in 0..8 {
                 if (*menu).modes & modes & (1 << bit) != 0 {
-                    let implementation =
-                        value::reovim_tv_dict_alloc(&raw const retired::reovim_value_host);
+                    let implementation = value::reovim_tv_dict_alloc();
                     let rhs = retired::str2special_save((*menu).strings[bit], false, false);
                     owned(implementation, c"rhs", rhs);
                     number(implementation, c"silent", i64::from((*menu).silent[bit]));
@@ -127,26 +94,16 @@ pub(crate) unsafe fn reovim_menu_get_recursive(menu: *const Menu, modes: i32) ->
                     let key = *(&raw const retired::menu_mode_chars)
                         .cast::<*const u8>()
                         .add(bit);
-                    value::reovim_tv_dict_add_dict(
-                        &raw const retired::reovim_value_host,
-                        commands,
-                        key,
-                        1,
-                        implementation,
-                    );
+                    value::reovim_tv_dict_add_dict(commands, key, 1, implementation);
                 }
             }
         } else {
-            let children = value::reovim_tv_list_alloc(&raw const retired::reovim_value_host, -3);
+            let children = value::reovim_tv_list_alloc(-3);
             let mut child = (*menu).children;
             while !child.is_null() {
                 let item = reovim_menu_get_recursive(child, modes);
                 if nonempty(item) {
-                    value::reovim_tv_list_append_dict(
-                        &raw const retired::reovim_value_host,
-                        children,
-                        item,
-                    );
+                    value::reovim_tv_list_append_dict(children, item);
                 }
                 child = (*child).next;
             }
@@ -169,11 +126,7 @@ pub(crate) unsafe fn reovim_menu_get(path: *mut u8, modes: i32, list: *mut List)
         while !menu.is_null() {
             let item = reovim_menu_get_recursive(menu, modes);
             if nonempty(item) {
-                value::reovim_tv_list_append_dict(
-                    &raw const retired::reovim_value_host,
-                    list,
-                    item,
-                );
+                value::reovim_tv_list_append_dict(list, item);
             }
             if *path != 0 {
                 break;
@@ -193,17 +146,12 @@ pub(crate) unsafe fn reovim_menuitem_getinfo(
 ) {
     unsafe {
         if *name == 0 {
-            let list = value::reovim_tv_list_alloc(&raw const retired::reovim_value_host, -3);
+            let list = value::reovim_tv_list_alloc(-3);
             add_list(dict, c"submenus", list);
             let mut top = menu;
             while !top.is_null() {
                 if !super::reovim_menu_is_hidden((*top).displayed) {
-                    value::reovim_tv_list_append_string(
-                        &raw const retired::reovim_value_host,
-                        list,
-                        (*top).displayed,
-                        -1,
-                    );
+                    value::reovim_tv_list_append_string(list, (*top).displayed, -1);
                 }
                 top = (*top).next;
             }
@@ -230,10 +178,7 @@ pub(crate) unsafe fn reovim_menuitem_getinfo(
             if bit < 8 {
                 if !(*menu).strings[bit].is_null() {
                     let rhs = if *(*menu).strings[bit] == 0 {
-                        reovim_xstrdup(
-                            c"<Nop>".as_ptr().cast(),
-                            &raw const retired::reovim_allocation_host,
-                        )
+                        reovim_xstrdup(c"<Nop>".as_ptr().cast())
                     } else {
                         retired::str2special_save((*menu).strings[bit], false, false)
                     };
@@ -245,16 +190,11 @@ pub(crate) unsafe fn reovim_menuitem_getinfo(
                 boolean(dict, c"enabled", (*menu).enabled & (1 << bit) != 0);
             }
         } else {
-            let list = value::reovim_tv_list_alloc(&raw const retired::reovim_value_host, -3);
+            let list = value::reovim_tv_list_alloc(-3);
             add_list(dict, c"submenus", list);
             let mut child = (*menu).children;
             while !child.is_null() {
-                value::reovim_tv_list_append_string(
-                    &raw const retired::reovim_value_host,
-                    list,
-                    (*child).displayed,
-                    -1,
-                );
+                value::reovim_tv_list_append_string(list, (*child).displayed, -1);
                 child = (*child).next;
             }
         }
@@ -264,7 +204,7 @@ pub(crate) unsafe fn reovim_menuitem_getinfo(
 /// Arguments and return value follow f_menu_info's Native typval contract.
 pub(crate) unsafe fn reovim_f_menu_info(arguments: *const Value, result: *mut Value) {
     unsafe {
-        value::reovim_tv_dict_alloc_ret(&raw const retired::reovim_value_host, result);
+        value::reovim_tv_dict_alloc_ret(result);
         let dict = (*result).data.dict;
         let name = retired::tv_get_string_chk(arguments);
         if name.is_null() {
@@ -285,8 +225,7 @@ pub(crate) unsafe fn reovim_f_menu_info(arguments: *const Value, result: *mut Va
             ptr::null_mut(),
         );
         let mut menu = *(&raw const crate::startup::globals_retired::root_menu).cast::<*mut Menu>();
-        let allocation = &raw const retired::reovim_allocation_host;
-        let saved = reovim_xstrdup(name, allocation);
+        let saved = reovim_xstrdup(name);
         let mut component = saved;
         while *component != 0 {
             let next = reovim_menu_name_skip(component);
@@ -308,7 +247,7 @@ pub(crate) unsafe fn reovim_f_menu_info(arguments: *const Value, result: *mut Va
             menu = (*menu).children;
             component = next;
         }
-        (*allocation).free(saved.cast());
+        reovim_base::allocation::ops::free(saved.cast());
         if !menu.is_null() && (*menu).modes & modes != 0 {
             reovim_menuitem_getinfo(name, menu, modes, dict);
         }

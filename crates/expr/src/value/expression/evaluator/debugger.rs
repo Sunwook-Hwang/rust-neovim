@@ -30,18 +30,6 @@ const MODE_NORMAL: i32 = 1;
 const UPD_NOT_VALID: i32 = 40;
 const DOCMD_FLAGS: i32 = 17;
 
-unsafe fn evaluator() -> *const EvaluatorHost {
-    (&raw const retired::reovim_evaluator_host).cast()
-}
-
-unsafe fn values() -> &'static ValueHost {
-    &crate::value::typval_retired::reovim_value_host
-}
-
-unsafe fn text_host() -> *const super::super::text::TextHost {
-    (&raw const retired::reovim_text_host).cast()
-}
-
 use crate::ffi::libc_ext::atoi;
 
 unsafe fn separator(mut text: *mut u8) -> *mut u8 {
@@ -195,7 +183,7 @@ pub(crate) unsafe fn reovim_debug_eval(entry: *const Entry) -> *mut Value {
     unsafe {
         (*retired::emsg_off()) = (*retired::emsg_off()).wrapping_add(1);
         let result =
-            parser::reovim_eval_expr_ext(evaluator(), (*entry).name, ptr::null_mut(), false);
+            parser::reovim_eval_expr_ext((*entry).name, ptr::null_mut(), false);
         (*retired::emsg_off()) = (*retired::emsg_off()).wrapping_sub(1);
         result
     }
@@ -266,7 +254,7 @@ pub(crate) unsafe fn reovim_debug_check_skipped(command: *mut ExCommand) -> bool
 unsafe fn replace_value_text(slot: *mut *mut u8, value: *mut Value) {
     unsafe {
         crate::allocation::xfree((*slot).cast());
-        *slot = parser::reovim_typval_tostring(evaluator(), value, true);
+        *slot = parser::reovim_typval_tostring(value, true);
     }
 }
 
@@ -318,7 +306,7 @@ pub(crate) unsafe fn reovim_debug_find(
                         replace_value_text(retired::debug_newval_ptr(), (*entry).value);
                         changed = true;
                     } else {
-                        if reovim_typval_compare(evaluator(), current, (*entry).value, 9, false)
+                        if reovim_typval_compare(current, (*entry).value, 9, false)
                             == 1
                             && (*current).data.number == 0
                         {
@@ -327,15 +315,15 @@ pub(crate) unsafe fn reovim_debug_find(
                             // Comparison consumes current's payload; evaluate again for the saved value.
                             let replacement = reovim_debug_eval(entry);
                             replace_value_text(retired::debug_newval_ptr(), replacement);
-                            crate::value::reovim_tv_free(values(), (*entry).value);
+                            crate::value::reovim_tv_free((*entry).value);
                             (*entry).value = replacement;
                         }
-                        crate::value::reovim_tv_free(values(), current);
+                        crate::value::reovim_tv_free(current);
                     }
                 } else if !(*entry).value.is_null() {
                     replace_value_text(retired::debug_oldval_ptr(), (*entry).value);
                     replace_value_text(retired::debug_newval_ptr(), ptr::null_mut());
-                    crate::value::reovim_tv_free(values(), (*entry).value);
+                    crate::value::reovim_tv_free((*entry).value);
                     (*entry).value = ptr::null_mut();
                     changed = true;
                 }
@@ -419,7 +407,7 @@ pub(crate) unsafe fn reovim_debug_parse(arg: *mut u8, array: *mut GArray) -> i32
     unsafe {
         let mut text = arg;
         let mut here = false;
-        crate::garray::reovim_ga_grow(values().array(), array, 1);
+        crate::garray::reovim_ga_grow(array, 1);
         let entry = (*array).data.cast::<Entry>().add((*array).len as usize);
         if begins(text, b"func") {
             (*entry).kind = 1;
@@ -443,7 +431,7 @@ pub(crate) unsafe fn reovim_debug_parse(arg: *mut u8, array: *mut GArray) -> i32
             (*entry).line = retired::reovim_debugger_native_cursor_line();
         } else if array != retired::prof_ga_ptr() && (*text).is_ascii_digit() {
             (*entry).line =
-                super::super::text::reovim_getdigits_int32(text_host(), &mut text, true, 0);
+                super::super::text::reovim_getdigits_int32(&mut text, true, 0);
             text = crate::text::reovim_text_skipwhite(text);
         } else {
             (*entry).line = 0;
@@ -581,7 +569,7 @@ pub(crate) unsafe fn reovim_debug_delete(command: *mut ExCommand) {
             let entry = (*array).data.cast::<Entry>().add(remove as usize);
             crate::allocation::xfree((*entry).name.cast());
             if (*entry).kind == 3 && !(*entry).value.is_null() {
-                crate::value::reovim_tv_free(values(), (*entry).value);
+                crate::value::reovim_tv_free((*entry).value);
             }
             retired::vim_regfree((*entry).program);
             (*array).len -= 1;
@@ -596,7 +584,7 @@ pub(crate) unsafe fn reovim_debug_delete(command: *mut ExCommand) {
             }
         }
         if (*array).len == 0 {
-            crate::garray::reovim_ga_clear(values().array(), array);
+            crate::garray::reovim_ga_clear(array);
         }
         if array == &raw mut retired::dbg_breakp {
             reovim_debug_update_expression();

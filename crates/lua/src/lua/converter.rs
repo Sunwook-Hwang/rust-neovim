@@ -1,7 +1,7 @@
 #![allow(unused_variables)]
 //! Typed Lua table classification and scalar conversion without C dispatch loops.
 use super::stack::Stack;
-use crate::allocation::{self, AllocationHost, Arena};
+use crate::allocation::{self, Arena};
 use crate::decoration::{ApiArray, ApiData, ApiDict, ApiError, ApiObject, ApiPair, ApiString};
 use crate::ffi::luajit::{
     lua_checkstack, lua_createtable, lua_getmetatable, lua_gettop, lua_newuserdata, lua_next,
@@ -10,8 +10,8 @@ use crate::ffi::luajit::{
     lua_rawseti, lua_setmetatable, lua_settop, lua_toboolean, lua_tolstring, lua_tonumber,
     lua_touserdata, lua_type,
 };
-use crate::value::decode::{self, DecodeHost};
-use crate::value::expression::evaluator::userfunc::{self, UserFunctionHost};
+use crate::value::decode;
+use crate::value::expression::evaluator::userfunc;
 use crate::value::{self, Payload, Value};
 use core::{ffi::c_void, ptr};
 
@@ -74,30 +74,13 @@ pub(crate) const ERROR_EXCEPTION: i32 = 0;
 pub(crate) const ERROR_NONE: i32 = -1;
 pub(crate) const SPECIAL_NULL: i32 = 0;
 
-pub type ConverterHost = u8;
-#[inline]
-pub(super) fn allocator_host() -> *const AllocationHost {
-    &raw const crate::foundations::memory_retired::reovim_allocation_host
-}
-#[inline]
-pub(super) fn decode_host() -> *const DecodeHost {
-    &raw const crate::value::decode::json::retired::reovim_decode_host
-}
-#[inline]
-pub(super) fn user_host() -> *const UserFunctionHost {
-    &raw const crate::value::expression::evaluator::userfunc::retired::reovim_user_function_host
-}
-#[inline]
-pub(super) fn evaluator_host() -> *const crate::value::expression::evaluator::EvaluatorHost {
-    &raw const crate::value::expression::evaluator::vars::retired::reovim_evaluator_host
-}
 #[inline]
 unsafe fn pop(state: *mut State, count: i32) {
     unsafe {
         lua_settop(state, -count - 1);
     }
 }
-unsafe fn traverse(state: *mut State, _host: &ConverterHost) -> TableProps {
+unsafe fn traverse(state: *mut State) -> TableProps {
     unsafe {
         let mut total = 0usize;
         let mut value_type = 0;
@@ -202,26 +185,25 @@ unsafe fn traverse(state: *mut State, _host: &ConverterHost) -> TableProps {
     }
 }
 macro_rules! convert {
-    ($symbol:ident,($state:ident $(,$arg:ident:$ty:ty)*;$host:ident)->$ret:ty,$body:block) => {
+    ($symbol:ident,($state:ident $(,$arg:ident:$ty:ty)*)->$ret:ty,$body:block) => {
         /// # Safety
         /// Lua stack, Native allocator and error/reference services are live.
         #[unsafe(no_mangle)]
-        pub unsafe extern "C-unwind" fn $symbol($state:*mut State,$($arg:$ty,)*$host:*const ConverterHost)->$ret {
-            let _ = $host;
+        pub unsafe extern "C-unwind" fn $symbol($state:*mut State $(,$arg:$ty)*)->$ret {
             $body
         }
     };
 }
-convert!(reovim_lua_traverse,(state;host)->TableProps,{
-    unsafe { traverse(state, &*host) }
+convert!(reovim_lua_traverse,(state)->TableProps,{
+    unsafe { traverse(state) }
 });
-convert!(reovim_lua_push_type_index,(state;host)->(),{
+convert!(reovim_lua_push_type_index,(state)->(),{
     unsafe { lua_pushboolean(state, 1) }
 });
-convert!(reovim_lua_push_value_index,(state;host)->(),{
+convert!(reovim_lua_push_value_index,(state)->(),{
     unsafe { lua_pushboolean(state, 0) }
 });
-convert!(reovim_lua_push_type,(state,kind:i32;host)->(),{
+convert!(reovim_lua_push_type,(state,kind:i32)->(),{
     unsafe { lua_pushnumber(state, f64::from(kind)) }
 });
 unsafe fn typed_table(state: *mut State, array: usize, record: usize, kind: i32) {
@@ -232,10 +214,10 @@ unsafe fn typed_table(state: *mut State, array: usize, record: usize, kind: i32)
         lua_rawset(state, -3);
     }
 }
-convert!(reovim_lua_create_typed_table,(state,array:usize,record:usize,kind:i32;host)->(),{
+convert!(reovim_lua_create_typed_table,(state,array:usize,record:usize,kind:i32)->(),{
     unsafe { typed_table(state, array, record, kind) }
 });
-convert!(reovim_lua_push_string,(state,text:ApiString,flags:i32;host)->(),{
+convert!(reovim_lua_push_string,(state,text:ApiString,flags:i32)->(),{
     unsafe {
         let _ = flags;
         lua_pushlstring(
@@ -249,19 +231,19 @@ convert!(reovim_lua_push_string,(state,text:ApiString,flags:i32;host)->(),{
         )
     }
 });
-convert!(reovim_lua_push_integer,(state,number:i64,flags:i32;host)->(),{
+convert!(reovim_lua_push_integer,(state,number:i64,flags:i32)->(),{
     unsafe {
         let _ = flags;
         lua_pushnumber(state, number as f64)
     }
 });
-convert!(reovim_lua_push_boolean,(state,value:bool,flags:i32;host)->(),{
+convert!(reovim_lua_push_boolean,(state,value:bool,flags:i32)->(),{
     unsafe {
         let _ = flags;
         lua_pushboolean(state, i32::from(value))
     }
 });
-convert!(reovim_lua_push_float,(state,number:f64,flags:i32;host)->(),{
+convert!(reovim_lua_push_float,(state,number:f64,flags:i32)->(),{
     unsafe {
         if flags & 1 != 0 {
             typed_table(state, 0, 1, FLOAT_OBJECT);
@@ -273,18 +255,13 @@ convert!(reovim_lua_push_float,(state,number:f64,flags:i32;host)->(),{
         }
     }
 });
-convert!(reovim_lua_push_handle,(state,number:i32,flags:i32;host)->(),{
+convert!(reovim_lua_push_handle,(state,number:i32,flags:i32)->(),{
     unsafe {
         let _ = flags;
         lua_pushnumber(state, f64::from(number))
     }
 });
-unsafe fn check_type(
-    state: *mut State,
-    error: *mut ApiError,
-    kind: i32,
-    host: &ConverterHost,
-) -> TableProps {
+unsafe fn check_type(state: *mut State, error: *mut ApiError, kind: i32) -> TableProps {
     unsafe {
         if lua_type(state, -1) != TABLE {
             if !error.is_null() {
@@ -292,7 +269,7 @@ unsafe fn check_type(
             }
             return TableProps::empty();
         }
-        let mut props = traverse(state, host);
+        let mut props = traverse(state);
         if kind == DICT_OBJECT
             && props.kind == ARRAY_OBJECT
             && props.max_index == 0
@@ -306,12 +283,11 @@ unsafe fn check_type(
         props
     }
 }
-convert!(reovim_lua_check_type,(state,error:*mut ApiError,kind:i32;host)->TableProps,{
-    unsafe { check_type(state, error, kind, &*host) }
+convert!(reovim_lua_check_type,(state,error:*mut ApiError,kind:i32)->TableProps,{
+    unsafe { check_type(state, error, kind) }
 });
-convert!(reovim_lua_pop_string,(state,arena:*mut Arena,error:*mut ApiError;host)->ApiString,{
+convert!(reovim_lua_pop_string,(state,arena:*mut Arena,error:*mut ApiError)->ApiString,{
     unsafe {
-        let h = &*host;
         if lua_type(state, -1) != STRING {
             pop(state, 1);
             crate::api::incoming::reovim_api_indirect_reovim_lua_conversion_error(error, ERROR_VALIDATION, c"Expected Lua string".as_ptr().cast());
@@ -322,17 +298,12 @@ convert!(reovim_lua_pop_string,(state,arena:*mut Arena,error:*mut ApiError;host)
         }
         let mut size = 0;
         let text = lua_tolstring(state, -1, &mut size);
-        let data = allocation::reovim_arena_memdupz(arena, text, size, allocator_host());
+        let data = allocation::reovim_arena_memdupz(arena, text, size);
         pop(state, 1);
         ApiString { data, size }
     }
 });
-unsafe fn integer_with_type(
-    state: *mut State,
-    kind: i32,
-    error: *mut ApiError,
-    _h: &ConverterHost,
-) -> i64 {
+unsafe fn integer_with_type(state: *mut State, kind: i32, error: *mut ApiError) -> i64 {
     unsafe {
         if kind != NUMBER {
             pop(state, 1);
@@ -360,13 +331,13 @@ unsafe fn integer_with_type(
         }
     }
 }
-convert!(reovim_lua_pop_integer,(state,arena:*mut Arena,error:*mut ApiError;host)->i64,{
+convert!(reovim_lua_pop_integer,(state,arena:*mut Arena,error:*mut ApiError)->i64,{
     unsafe {
         let _ = arena;
-        integer_with_type(state, lua_type(state, -1), error, &*host)
+        integer_with_type(state, lua_type(state, -1), error)
     }
 });
-convert!(reovim_lua_pop_boolean,(state,arena:*mut Arena,error:*mut ApiError;host)->bool,{
+convert!(reovim_lua_pop_boolean,(state,arena:*mut Arena,error:*mut ApiError)->bool,{
     unsafe {
         let _ = (arena, error);
         let value = lua_toboolean(state, -1) != 0;
@@ -374,9 +345,8 @@ convert!(reovim_lua_pop_boolean,(state,arena:*mut Arena,error:*mut ApiError;host
         value
     }
 });
-convert!(reovim_lua_pop_boolean_strict,(state,error:*mut ApiError;host)->bool,{
+convert!(reovim_lua_pop_boolean_strict,(state,error:*mut ApiError)->bool,{
     unsafe {
-        let _ = host;
         let value = match lua_type(state, -1) {
             BOOLEAN => lua_toboolean(state, -1) != 0,
             NUMBER => lua_tonumber(state, -1) != 0.0,
@@ -390,7 +360,7 @@ convert!(reovim_lua_pop_boolean_strict,(state,error:*mut ApiError;host)->bool,{
         value
     }
 });
-convert!(reovim_lua_pop_float,(state,arena:*mut Arena,error:*mut ApiError;host)->f64,{
+convert!(reovim_lua_pop_float,(state,arena:*mut Arena,error:*mut ApiError)->f64,{
     unsafe {
         let _ = arena;
         if lua_type(state, -1) == NUMBER {
@@ -398,7 +368,7 @@ convert!(reovim_lua_pop_float,(state,arena:*mut Arena,error:*mut ApiError;host)-
             pop(state, 1);
             return value;
         }
-        let props = check_type(state, error, FLOAT_OBJECT, &*host);
+        let props = check_type(state, error, FLOAT_OBJECT);
         pop(state, 1);
         if props.kind == FLOAT_OBJECT {
             props.value
@@ -407,7 +377,7 @@ convert!(reovim_lua_pop_float,(state,arena:*mut Arena,error:*mut ApiError;host)-
         }
     }
 });
-convert!(reovim_lua_pop_ref,(state,arena:*mut Arena,error:*mut ApiError;host)->i32,{
+convert!(reovim_lua_pop_ref,(state,arena:*mut Arena,error:*mut ApiError)->i32,{
     unsafe {
         let _ = (arena, error);
         let reference = executor::retired::nlua_ref_global(state, -1);
@@ -415,9 +385,9 @@ convert!(reovim_lua_pop_ref,(state,arena:*mut Arena,error:*mut ApiError;host)->i
         reference
     }
 });
-convert!(reovim_lua_pop_handle,(state,arena:*mut Arena,error:*mut ApiError;host)->i32,{
+convert!(reovim_lua_pop_handle,(state,arena:*mut Arena,error:*mut ApiError)->i32,{
     unsafe {
-        let _ = (arena, host);
+        let _ = arena;
         let value = if lua_type(state, -1) != NUMBER {
             crate::api::incoming::reovim_api_indirect_reovim_lua_conversion_error(error, ERROR_VALIDATION, c"Expected Lua number".as_ptr().cast());
             -1
@@ -440,16 +410,16 @@ crate::foundations::layout!(
     }
 );
 
-unsafe fn push_array(state: *mut State, array: ApiArray, flags: i32, host: &ConverterHost) {
+unsafe fn push_array(state: *mut State, array: ApiArray, flags: i32) {
     unsafe {
         lua_createtable(state, array.size as i32, 0);
         for index in 0..array.size {
-            push_object(state, array.items.add(index), flags, host);
+            push_object(state, array.items.add(index), flags);
             lua_rawseti(state, -2, (index as i32).wrapping_add(1));
         }
     }
 }
-unsafe fn push_dict(state: *mut State, dict: ApiDict, flags: i32, host: &ConverterHost) {
+unsafe fn push_dict(state: *mut State, dict: ApiDict, flags: i32) {
     unsafe {
         lua_createtable(state, 0, dict.size as i32);
         if dict.size == 0 {
@@ -461,13 +431,13 @@ unsafe fn push_dict(state: *mut State, dict: ApiDict, flags: i32, host: &Convert
         }
         for index in 0..dict.size {
             let pair = dict.items.add(index);
-            reovim_lua_push_string(state, (*pair).key, flags, host);
-            push_object(state, ptr::addr_of_mut!((*pair).value), flags, host);
+            reovim_lua_push_string(state, (*pair).key, flags);
+            push_object(state, ptr::addr_of_mut!((*pair).value), flags);
             lua_rawset(state, -3);
         }
     }
 }
-unsafe fn push_object(state: *mut State, object: *mut ApiObject, flags: i32, host: &ConverterHost) {
+unsafe fn push_object(state: *mut State, object: *mut ApiObject, flags: i32) {
     unsafe {
         match (*object).kind {
             0 => {
@@ -482,10 +452,10 @@ unsafe fn push_object(state: *mut State, object: *mut ApiObject, flags: i32, hos
             }
             1 => lua_pushboolean(state, i32::from((*object).data.boolean)),
             2 => lua_pushnumber(state, (*object).data.integer as f64),
-            3 => reovim_lua_push_float(state, (*object).data.floating, flags, host),
-            4 => reovim_lua_push_string(state, (*object).data.string, flags, host),
-            5 => push_array(state, (*object).data.array, flags, host),
-            6 => push_dict(state, (*object).data.dict, flags, host),
+            3 => reovim_lua_push_float(state, (*object).data.floating, flags),
+            4 => reovim_lua_push_string(state, (*object).data.string, flags),
+            5 => push_array(state, (*object).data.array, flags),
+            6 => push_dict(state, (*object).data.dict, flags),
             7 => {
                 executor::retired::nlua_pushref(state, (*object).data.lua_ref);
                 if flags & 2 != 0 {
@@ -574,14 +544,14 @@ unsafe fn push_script_ref_closure(state: *mut State, engine: crate::script::Scri
     }
 }
 
-convert!(reovim_lua_push_array,(state,array:ApiArray,flags:i32;host)->(),{
-    unsafe { push_array(state, array, flags, &*host) }
+convert!(reovim_lua_push_array,(state,array:ApiArray,flags:i32)->(),{
+    unsafe { push_array(state, array, flags) }
 });
-convert!(reovim_lua_push_dict,(state,dict:ApiDict,flags:i32;host)->(),{
-    unsafe { push_dict(state, dict, flags, &*host) }
+convert!(reovim_lua_push_dict,(state,dict:ApiDict,flags:i32)->(),{
+    unsafe { push_dict(state, dict, flags) }
 });
-convert!(reovim_lua_push_object,(state,object:*mut ApiObject,flags:i32;host)->(),{
-    unsafe { push_object(state, object, flags, &*host) }
+convert!(reovim_lua_push_object,(state,object:*mut ApiObject,flags:i32)->(),{
+    unsafe { push_object(state, object, flags) }
 });
 fn nil_object() -> ApiObject {
     ApiObject {
@@ -595,7 +565,7 @@ fn nil_object() -> ApiObject {
         },
     }
 }
-unsafe fn array(arena: *mut Arena, length: usize, host: &ConverterHost) -> ApiArray {
+unsafe fn array(arena: *mut Arena, length: usize) -> ApiArray {
     unsafe {
         ApiArray {
             size: 0,
@@ -604,13 +574,12 @@ unsafe fn array(arena: *mut Arena, length: usize, host: &ConverterHost) -> ApiAr
                 arena,
                 length * core::mem::size_of::<ApiObject>(),
                 true,
-                allocator_host(),
             )
             .cast(),
         }
     }
 }
-unsafe fn dict(arena: *mut Arena, length: usize, host: &ConverterHost) -> ApiDict {
+unsafe fn dict(arena: *mut Arena, length: usize) -> ApiDict {
     unsafe {
         ApiDict {
             size: 0,
@@ -619,7 +588,6 @@ unsafe fn dict(arena: *mut Arena, length: usize, host: &ConverterHost) -> ApiDic
                 arena,
                 length * core::mem::size_of::<ApiPair>(),
                 true,
-                allocator_host(),
             )
             .cast(),
         }
@@ -634,19 +602,15 @@ unsafe fn pop_object_mode<const REFERENCE: bool>(
     state: *mut State,
     arena: *mut Arena,
     error: *mut ApiError,
-    host: &ConverterHost,
 ) -> ApiObject {
     unsafe {
         let mut result = nil_object();
         let initial = lua_gettop(state);
         let mut stack = Stack::new();
-        stack.push(
-            ObjectItem {
-                object: &mut result,
-                container: false,
-            },
-            allocator_host(),
-        );
+        stack.push(ObjectItem {
+            object: &mut result,
+            container: false,
+        });
         while (*error).kind == ERROR_NONE && stack.len() != 0 {
             let mut current = stack.pop();
             if current.container {
@@ -679,15 +643,10 @@ unsafe fn pop_object_mode<const REFERENCE: bool>(
                         (*container).size += 1;
                         let pair = (*container).items.add(index);
                         (*pair).key = ApiString {
-                            data: allocation::reovim_arena_memdupz(
-                                arena,
-                                text,
-                                length,
-                                allocator_host(),
-                            ),
+                            data: allocation::reovim_arena_memdupz(arena, text, length),
                             size: length,
                         };
-                        stack.push(current, allocator_host());
+                        stack.push(current);
                         current = ObjectItem {
                             object: ptr::addr_of_mut!((*pair).value),
                             container: false,
@@ -705,7 +664,7 @@ unsafe fn pop_object_mode<const REFERENCE: bool>(
                     let index = (*container).size;
                     (*container).size += 1;
                     lua_rawgeti(state, -1, (index as i32).wrapping_add(1));
-                    stack.push(current, allocator_host());
+                    stack.push(current);
                     current = ObjectItem {
                         object: (*container).items.add(index),
                         container: false,
@@ -724,12 +683,7 @@ unsafe fn pop_object_mode<const REFERENCE: bool>(
                     let text = lua_tolstring(state, -1, &mut length);
                     (*current.object).kind = 4;
                     (*current.object).data.string = ApiString {
-                        data: allocation::reovim_arena_memdupz(
-                            arena,
-                            text,
-                            length,
-                            allocator_host(),
-                        ),
+                        data: allocation::reovim_arena_memdupz(arena, text, length),
                         size: length,
                     };
                 }
@@ -747,7 +701,7 @@ unsafe fn pop_object_mode<const REFERENCE: bool>(
                     }
                 }
                 TABLE => {
-                    let props = traverse(state, host);
+                    let props = traverse(state);
                     match props.kind {
                         ARRAY_OBJECT => {
                             (*current.object).kind = ARRAY_OBJECT;
@@ -757,9 +711,9 @@ unsafe fn pop_object_mode<const REFERENCE: bool>(
                                 items: ptr::null_mut(),
                             };
                             if props.max_index != 0 {
-                                (*current.object).data.array = array(arena, props.max_index, host);
+                                (*current.object).data.array = array(arena, props.max_index);
                                 current.container = true;
-                                stack.push(current, allocator_host());
+                                stack.push(current);
                             }
                         }
                         DICT_OBJECT => {
@@ -770,9 +724,9 @@ unsafe fn pop_object_mode<const REFERENCE: bool>(
                                 items: ptr::null_mut(),
                             };
                             if props.string_keys != 0 {
-                                (*current.object).data.dict = dict(arena, props.string_keys, host);
+                                (*current.object).data.dict = dict(arena, props.string_keys);
                                 current.container = true;
-                                stack.push(current, allocator_host());
+                                stack.push(current);
                                 lua_pushnil(state);
                             }
                         }
@@ -828,7 +782,7 @@ unsafe fn pop_object_mode<const REFERENCE: bool>(
                 pop(state, 1);
             }
         }
-        stack.destroy(allocator_host());
+        stack.destroy();
         if (*error).kind != ERROR_NONE {
             if arena.is_null() {
                 crate::api::incoming::reovim_api_direct_api_free_object(result);
@@ -845,35 +799,33 @@ unsafe fn pop_object(
     reference: bool,
     arena: *mut Arena,
     error: *mut ApiError,
-    host: &ConverterHost,
 ) -> ApiObject {
     unsafe {
         if reference {
-            pop_object_mode::<true>(state, arena, error, host)
+            pop_object_mode::<true>(state, arena, error)
         } else {
-            pop_object_mode::<false>(state, arena, error, host)
+            pop_object_mode::<false>(state, arena, error)
         }
     }
 }
-convert!(reovim_lua_pop_object,(state,reference:bool,arena:*mut Arena,error:*mut ApiError;host)->ApiObject,{
-    unsafe { pop_object(state, reference, arena, error, &*host) }
+convert!(reovim_lua_pop_object,(state,reference:bool,arena:*mut Arena,error:*mut ApiError)->ApiObject,{
+    unsafe { pop_object(state, reference, arena, error) }
 });
 unsafe fn pop_array_unchecked(
     state: *mut State,
     props: TableProps,
     arena: *mut Arena,
     error: *mut ApiError,
-    host: &ConverterHost,
 ) -> ApiArray {
     unsafe {
-        let mut result = array(arena, props.max_index, host);
+        let mut result = array(arena, props.max_index);
         if props.max_index == 0 {
             pop(state, 1);
             return result;
         }
         for index in 1..=props.max_index {
             lua_rawgeti(state, -1, index as i32);
-            let value = pop_object_mode::<false>(state, arena, error, host);
+            let value = pop_object_mode::<false>(state, arena, error);
             if (*error).kind != ERROR_NONE {
                 pop(state, 1);
                 if arena.is_null() {
@@ -892,13 +844,12 @@ unsafe fn pop_array_unchecked(
         result
     }
 }
-convert!(reovim_lua_pop_array_unchecked,(state,props:TableProps,arena:*mut Arena,error:*mut ApiError;host)->ApiArray,{
-    unsafe { pop_array_unchecked(state, props, arena, error, &*host) }
+convert!(reovim_lua_pop_array_unchecked,(state,props:TableProps,arena:*mut Arena,error:*mut ApiError)->ApiArray,{
+    unsafe { pop_array_unchecked(state, props, arena, error) }
 });
-convert!(reovim_lua_pop_array,(state,arena:*mut Arena,error:*mut ApiError;host)->ApiArray,{
+convert!(reovim_lua_pop_array,(state,arena:*mut Arena,error:*mut ApiError)->ApiArray,{
     unsafe {
-        let h = &*host;
-        let props = check_type(state, error, ARRAY_OBJECT, h);
+        let props = check_type(state, error, ARRAY_OBJECT);
         if props.kind != ARRAY_OBJECT {
             return ApiArray {
                 size: 0,
@@ -906,7 +857,7 @@ convert!(reovim_lua_pop_array,(state,arena:*mut Arena,error:*mut ApiError;host)-
                 items: ptr::null_mut(),
             };
         }
-        pop_array_unchecked(state, props, arena, error, h)
+        pop_array_unchecked(state, props, arena, error)
     }
 });
 unsafe fn pop_dict_unchecked_mode<const REFERENCE: bool>(
@@ -914,10 +865,9 @@ unsafe fn pop_dict_unchecked_mode<const REFERENCE: bool>(
     props: TableProps,
     arena: *mut Arena,
     error: *mut ApiError,
-    host: &ConverterHost,
 ) -> ApiDict {
     unsafe {
-        let mut result = dict(arena, props.string_keys, host);
+        let mut result = dict(arena, props.string_keys);
         if props.string_keys == 0 {
             pop(state, 1);
             return result;
@@ -927,9 +877,9 @@ unsafe fn pop_dict_unchecked_mode<const REFERENCE: bool>(
         while lua_next(state, -2) != 0 && index < props.string_keys {
             if lua_type(state, -2) == STRING {
                 lua_pushvalue(state, -2);
-                let key = reovim_lua_pop_string(state, arena, error, host);
+                let key = reovim_lua_pop_string(state, arena, error);
                 if (*error).kind == ERROR_NONE {
-                    let value = pop_object_mode::<REFERENCE>(state, arena, error, host);
+                    let value = pop_object_mode::<REFERENCE>(state, arena, error);
                     ptr::write(result.items.add(result.size), ApiPair { key, value });
                     result.size += 1;
                 } else {
@@ -961,23 +911,21 @@ unsafe fn pop_dict_unchecked(
     reference: bool,
     arena: *mut Arena,
     error: *mut ApiError,
-    host: &ConverterHost,
 ) -> ApiDict {
     unsafe {
         if reference {
-            pop_dict_unchecked_mode::<true>(state, props, arena, error, host)
+            pop_dict_unchecked_mode::<true>(state, props, arena, error)
         } else {
-            pop_dict_unchecked_mode::<false>(state, props, arena, error, host)
+            pop_dict_unchecked_mode::<false>(state, props, arena, error)
         }
     }
 }
-convert!(reovim_lua_pop_dict_unchecked,(state,props:TableProps,reference:bool,arena:*mut Arena,error:*mut ApiError;host)->ApiDict,{
-    unsafe { pop_dict_unchecked(state, props, reference, arena, error, &*host) }
+convert!(reovim_lua_pop_dict_unchecked,(state,props:TableProps,reference:bool,arena:*mut Arena,error:*mut ApiError)->ApiDict,{
+    unsafe { pop_dict_unchecked(state, props, reference, arena, error) }
 });
-convert!(reovim_lua_pop_dict,(state,reference:bool,arena:*mut Arena,error:*mut ApiError;host)->ApiDict,{
+convert!(reovim_lua_pop_dict,(state,reference:bool,arena:*mut Arena,error:*mut ApiError)->ApiDict,{
     unsafe {
-        let h = &*host;
-        let props = check_type(state, error, DICT_OBJECT, h);
+        let props = check_type(state, error, DICT_OBJECT);
         if props.kind != DICT_OBJECT {
             pop(state, 1);
             return ApiDict {
@@ -986,10 +934,10 @@ convert!(reovim_lua_pop_dict,(state,reference:bool,arena:*mut Arena,error:*mut A
                 items: ptr::null_mut(),
             };
         }
-        pop_dict_unchecked(state, props, reference, arena, error, h)
+        pop_dict_unchecked(state, props, reference, arena, error)
     }
 });
-convert!(reovim_lua_init_types,(state;host)->(),{
+convert!(reovim_lua_init_types,(state)->(),{
     unsafe {
         lua_pushlstring(state, b"type_idx".as_ptr(), 8);
         lua_pushboolean(state, 1);
@@ -1034,13 +982,12 @@ impl ValueItem {
         }
     }
 }
-unsafe fn pop_value(state: *mut State, output: *mut Value, host: &ConverterHost) -> bool {
+unsafe fn pop_value(state: *mut State, output: *mut Value) -> bool {
     unsafe {
-        let v = crate::value::decode::value_host();
         let mut success = true;
         let initial = lua_gettop(state);
         let mut stack = Stack::new();
-        stack.push(ValueItem::leaf(output), allocator_host());
+        stack.push(ValueItem::leaf(output));
         while success && stack.len() != 0 {
             if lua_checkstack(state, lua_gettop(state) + 3) == 0 {
                 converter_retired::reovim_lua_stack_error(lua_gettop(state) + 3);
@@ -1062,17 +1009,10 @@ unsafe fn pop_value(state: *mut State, output: *mut Value, host: &ConverterHost)
                         let mut length = 0;
                         let text = lua_tolstring(state, -2, &mut length);
                         if current.special {
-                            let pair = value::reovim_tv_list_alloc(v, 2);
-                            let key = decode::reovim_decode_string(
-                                decode_host(),
-                                text,
-                                length,
-                                true,
-                                false,
-                            );
-                            value::reovim_tv_list_append_owned_tv(v, pair, key);
+                            let pair = value::reovim_tv_list_alloc(2);
+                            let key = decode::reovim_decode_string(text, length, true, false);
+                            value::reovim_tv_list_append_owned_tv(pair, key);
                             let slot = value::reovim_tv_list_append_owned_tv(
-                                v,
                                 pair,
                                 Value {
                                     kind: 0,
@@ -1080,15 +1020,15 @@ unsafe fn pop_value(state: *mut State, output: *mut Value, host: &ConverterHost)
                                     data: Payload { number: 0 },
                                 },
                             );
-                            stack.push(current, allocator_host());
-                            value::reovim_tv_list_append_list(v, (*current.value).data.list, pair);
+                            stack.push(current);
+                            value::reovim_tv_list_append_list((*current.value).data.list, pair);
                             current = ValueItem::leaf(slot);
                         } else {
-                            let item = value::reovim_tv_dict_item_alloc_len(v, text, length);
-                            if value::reovim_tv_dict_add(v, (*current.value).data.dict, item) == 0 {
+                            let item = value::reovim_tv_dict_item_alloc_len(text, length);
+                            if value::reovim_tv_dict_add((*current.value).data.dict, item) == 0 {
                                 std::process::abort();
                             }
-                            stack.push(current, allocator_host());
+                            stack.push(current);
                             current = ValueItem::leaf(ptr::addr_of_mut!((*item).value));
                         }
                     } else {
@@ -1103,7 +1043,6 @@ unsafe fn pop_value(state: *mut State, output: *mut Value, host: &ConverterHost)
                     }
                     lua_rawgeti(state, -1, (*list).len + 1);
                     let slot = value::reovim_tv_list_append_owned_tv(
-                        v,
                         list,
                         Value {
                             kind: 0,
@@ -1111,7 +1050,7 @@ unsafe fn pop_value(state: *mut State, output: *mut Value, host: &ConverterHost)
                             data: Payload { number: 0 },
                         },
                     );
-                    stack.push(current, allocator_host());
+                    stack.push(current);
                     current = ValueItem::leaf(slot);
                 }
             }
@@ -1132,8 +1071,7 @@ unsafe fn pop_value(state: *mut State, output: *mut Value, host: &ConverterHost)
                 STRING => {
                     let mut length = 0;
                     let text = lua_tolstring(state, -1, &mut length);
-                    *current.value =
-                        decode::reovim_decode_string(decode_host(), text, length, false, false);
+                    *current.value = decode::reovim_decode_string(text, length, false, false);
                 }
                 NUMBER => {
                     let number = lua_tonumber(state, -1);
@@ -1153,12 +1091,12 @@ unsafe fn pop_value(state: *mut State, output: *mut Value, host: &ConverterHost)
                         pop(state, 1);
                         reference = executor::retired::nlua_ref_global(state, -1);
                     }
-                    let props = traverse(state, host);
+                    let props = traverse(state);
                     let mut recursive = false;
                     for index in 0..stack.len() {
                         let parent = stack.item(index);
                         if parent.container && lua_rawequal(state, -1, parent.index) != 0 {
-                            value::reovim_tv_copy(v, parent.value, current.value);
+                            value::reovim_tv_copy(parent.value, current.value);
                             current.container = false;
                             recursive = true;
                             break;
@@ -1167,7 +1105,7 @@ unsafe fn pop_value(state: *mut State, output: *mut Value, host: &ConverterHost)
                     if !recursive {
                         match props.kind {
                             ARRAY_OBJECT => {
-                                let list = value::reovim_tv_list_alloc(v, props.max_index as isize);
+                                let list = value::reovim_tv_list_alloc(props.max_index as isize);
                                 (*list).lua_ref = reference;
                                 (*list).refs += 1;
                                 *current.value = Value {
@@ -1179,12 +1117,12 @@ unsafe fn pop_value(state: *mut State, output: *mut Value, host: &ConverterHost)
                                 if props.max_index != 0 {
                                     current.container = true;
                                     current.index = lua_gettop(state);
-                                    stack.push(current, allocator_host());
+                                    stack.push(current);
                                 }
                             }
                             DICT_OBJECT => {
                                 if props.string_keys == 0 {
-                                    let dict = value::reovim_tv_dict_alloc(v);
+                                    let dict = value::reovim_tv_dict_alloc();
                                     (*dict).refs += 1;
                                     (*dict).lua_ref = reference;
                                     *current.value = Value {
@@ -1196,12 +1134,10 @@ unsafe fn pop_value(state: *mut State, output: *mut Value, host: &ConverterHost)
                                     current.special = props.string_with_nul;
                                     if current.special {
                                         decode::reovim_decode_map(
-                                            decode_host(),
                                             current.value,
                                             props.string_keys as isize,
                                         );
                                         let item = value::reovim_tv_dict_find(
-                                            v,
                                             (*current.value).data.dict,
                                             c"_VAL".as_ptr().cast(),
                                             4,
@@ -1210,7 +1146,7 @@ unsafe fn pop_value(state: *mut State, output: *mut Value, host: &ConverterHost)
                                         (*(*current.value).data.list).lua_ref = reference;
                                         current.length = props.string_keys;
                                     } else {
-                                        let dict = value::reovim_tv_dict_alloc(v);
+                                        let dict = value::reovim_tv_dict_alloc();
                                         (*dict).refs += 1;
                                         (*dict).lua_ref = reference;
                                         *current.value = Value {
@@ -1221,7 +1157,7 @@ unsafe fn pop_value(state: *mut State, output: *mut Value, host: &ConverterHost)
                                     }
                                     current.container = true;
                                     current.index = lua_gettop(state);
-                                    stack.push(current, allocator_host());
+                                    stack.push(current);
                                     lua_pushnil(state);
                                 }
                             }
@@ -1239,7 +1175,7 @@ unsafe fn pop_value(state: *mut State, output: *mut Value, host: &ConverterHost)
                 }
                 6 => {
                     let reference = executor::retired::nlua_ref_global(state, -1);
-                    let name = userfunc::reovim_user_register_luafunc(user_host(), reference);
+                    let name = userfunc::reovim_user_register_luafunc(reference);
                     let size = crate::garray::string_len(name) + 1;
                     let copy = crate::allocation::xmalloc(size).cast::<u8>();
                     ptr::copy_nonoverlapping(name, copy, size);
@@ -1278,7 +1214,7 @@ unsafe fn pop_value(state: *mut State, output: *mut Value, host: &ConverterHost)
                 pop(state, 1);
             }
         }
-        stack.destroy(allocator_host());
+        stack.destroy();
         if !success {
             crate::value::typval_retired::entry_tv_clear(output);
             *output = Value {
@@ -1292,8 +1228,8 @@ unsafe fn pop_value(state: *mut State, output: *mut Value, host: &ConverterHost)
         success
     }
 }
-convert!(reovim_lua_pop_value,(state,output:*mut Value;host)->bool,{
-    unsafe { pop_value(state, output, &*host) }
+convert!(reovim_lua_pop_value,(state,output:*mut Value)->bool,{
+    unsafe { pop_value(state, output) }
 });
 
 #[repr(C)]
@@ -1305,9 +1241,8 @@ pub struct KeyField {
     highlight: bool,
 }
 pub type FieldLookup = unsafe extern "C-unwind" fn(*const u8, usize) -> *mut KeyField;
-convert!(reovim_lua_pop_keydict,(state,output:*mut c_void,lookup:FieldLookup,error_option:*mut *mut u8,arena:*mut Arena,error:*mut ApiError;host)->(),{
+convert!(reovim_lua_pop_keydict,(state,output:*mut c_void,lookup:FieldLookup,error_option:*mut *mut u8,arena:*mut Arena,error:*mut ApiError)->(),{
     unsafe {
-        let h = &*host;
         if lua_type(state, -1) != TABLE {
             crate::api::incoming::reovim_api_indirect_reovim_lua_conversion_error(error, ERROR_VALIDATION, c"Expected Lua table".as_ptr().cast());
             pop(state, -1);
@@ -1335,11 +1270,11 @@ convert!(reovim_lua_pop_keydict,(state,output:*mut c_void,lookup:FieldLookup,err
             match (*field).kind {
                 0 => ptr::write(
                     destination.cast::<ApiObject>(),
-                    pop_object_mode::<true>(state, arena, error, h),
+                    pop_object_mode::<true>(state, arena, error),
                 ),
                 1 => ptr::write(
                     destination.cast::<bool>(),
-                    reovim_lua_pop_boolean_strict(state, error, h),
+                    reovim_lua_pop_boolean_strict(state, error),
                 ),
                 2 => {
                     let number = if (*field).highlight {
@@ -1354,36 +1289,36 @@ convert!(reovim_lua_pop_keydict,(state,output:*mut c_void,lookup:FieldLookup,err
                                 0
                             }
                         } else {
-                            integer_with_type(state, kind, error, h)
+                            integer_with_type(state, kind, error)
                         }
                     } else {
-                        reovim_lua_pop_integer(state, arena, error, h)
+                        reovim_lua_pop_integer(state, arena, error)
                     };
                     ptr::write(destination.cast::<i64>(), number);
                 }
                 3 => ptr::write(
                     destination.cast::<f64>(),
-                    reovim_lua_pop_float(state, arena, error, h),
+                    reovim_lua_pop_float(state, arena, error),
                 ),
                 4 => ptr::write(
                     destination.cast::<ApiString>(),
-                    reovim_lua_pop_string(state, arena, error, h),
+                    reovim_lua_pop_string(state, arena, error),
                 ),
                 5 => ptr::write(
                     destination.cast::<ApiArray>(),
-                    reovim_lua_pop_array(state, arena, error, h),
+                    reovim_lua_pop_array(state, arena, error),
                 ),
                 6 => ptr::write(
                     destination.cast::<ApiDict>(),
-                    reovim_lua_pop_dict(state, false, arena, error, h),
+                    reovim_lua_pop_dict(state, false, arena, error),
                 ),
                 7 => ptr::write(
                     destination.cast::<i32>(),
-                    reovim_lua_pop_ref(state, arena, error, h),
+                    reovim_lua_pop_ref(state, arena, error),
                 ),
                 8..=10 => ptr::write(
                     destination.cast::<i32>(),
-                    reovim_lua_pop_handle(state, arena, error, h),
+                    reovim_lua_pop_handle(state, arena, error),
                 ),
                 _ => std::process::abort(),
             }
@@ -1395,9 +1330,8 @@ convert!(reovim_lua_pop_keydict,(state,output:*mut c_void,lookup:FieldLookup,err
         pop(state, 1);
     }
 });
-convert!(reovim_lua_push_keydict,(state,output:*mut c_void,fields:*mut KeyField;host)->(),{
+convert!(reovim_lua_push_keydict,(state,output:*mut c_void,fields:*mut KeyField)->(),{
     unsafe {
-        let h = &*host;
         lua_createtable(state, 0, 0);
         let mut index = 0;
         loop {
@@ -1412,13 +1346,13 @@ convert!(reovim_lua_push_keydict,(state,output:*mut c_void,fields:*mut KeyField;
             let source = output.cast::<u8>().add((*field).offset);
             lua_pushstring(state, (*field).name);
             match (*field).kind {
-                0 => push_object(state, source.cast(), 0, h),
+                0 => push_object(state, source.cast(), 0),
                 1 => lua_pushboolean(state, i32::from(*source.cast::<bool>())),
                 2 => lua_pushinteger(state, *source.cast::<i64>() as isize),
                 3 => lua_pushnumber(state, *source.cast::<f64>()),
-                4 => reovim_lua_push_string(state, *source.cast::<ApiString>(), 0, h),
-                5 => push_array(state, *source.cast::<ApiArray>(), 0, h),
-                6 => push_dict(state, *source.cast::<ApiDict>(), 0, h),
+                4 => reovim_lua_push_string(state, *source.cast::<ApiString>(), 0),
+                5 => push_array(state, *source.cast::<ApiArray>(), 0),
+                6 => push_dict(state, *source.cast::<ApiDict>(), 0),
                 7 => executor::retired::nlua_pushref(state, *source.cast::<i32>()),
                 8..=10 => lua_pushinteger(state, *source.cast::<i32>() as isize),
                 _ => std::process::abort(),

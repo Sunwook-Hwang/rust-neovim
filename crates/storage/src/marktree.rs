@@ -40,8 +40,7 @@ pub mod iterator;
 pub mod mutation;
 pub mod retired;
 use crate::{
-    allocation::{self, AllocationHost},
-    garray::ArrayHost,
+    allocation::{self},
     maps::{self, Map},
 };
 use core::{
@@ -151,16 +150,8 @@ pub struct Iter {
     pub intersect_pos: Pos,
     pub intersect_node_pos: Pos,
 }
-#[inline(always)]
-pub(crate) fn allocation_host() -> *const AllocationHost {
-    crate::allocation::host()
-}
 
 #[inline(always)]
-pub fn array_host() -> *const ArrayHost {
-    &raw const mutation::reovim_array_host
-}
-
 pub fn invalid_key() -> Key {
     Key {
         pos: Pos { row: -1, col: -1 },
@@ -336,7 +327,6 @@ pub unsafe fn id2node(tree: *mut Tree, id: u64) -> *mut Node {
             1,
             mem::size_of::<*mut Node>(),
             ptr::null_mut(),
-            array_host(),
         );
         if value.is_null() {
             ptr::null_mut()
@@ -360,7 +350,6 @@ pub unsafe fn refkey(tree: *mut Tree, node: *mut Node, index: i32) {
             ptr::addr_of!(initial).cast(),
             ptr::null_mut(),
             ptr::null_mut(),
-            array_host(),
         );
         *slot.cast::<*mut Node>() = node;
     }
@@ -384,20 +373,17 @@ pub unsafe fn resize_intersection(vector: *mut Intersection, capacity: usize) {
         if capacity == 4 {
             if (*vector).items != local {
                 ptr::copy_nonoverlapping((*vector).items, local, (*vector).size);
-                (*array_host()).free((*vector).items.cast());
+                crate::garray::ga_free((*vector).items.cast());
                 (*vector).items = local;
             }
         } else if (*vector).items == local {
-            let data =
-                allocation::reovim_xmalloc(capacity * mem::size_of::<u64>(), allocation_host())
-                    .cast::<u64>();
+            let data = allocation::reovim_xmalloc(capacity * mem::size_of::<u64>()).cast::<u64>();
             ptr::copy_nonoverlapping(local, data, (*vector).size);
             (*vector).items = data;
         } else {
             (*vector).items = allocation::reovim_xrealloc(
                 (*vector).items.cast(),
                 capacity * mem::size_of::<u64>(),
-                allocation_host(),
             )
             .cast();
         }
@@ -435,7 +421,7 @@ pub unsafe fn push_intersection(vector: *mut Intersection, id: u64) {
 pub unsafe fn destroy_intersection(vector: *mut Intersection) {
     unsafe {
         if (*vector).items != ptr::addr_of_mut!((*vector).inline).cast() {
-            (*array_host()).free((*vector).items.cast());
+            crate::garray::ga_free((*vector).items.cast());
         }
     }
 }
@@ -734,7 +720,7 @@ pub unsafe fn kvi_move(dest: *mut Intersection, source: *const Intersection) {
 pub unsafe fn marktree_alloc_node(tree: *mut Tree, internal: bool) -> *mut Node {
     unsafe {
         let size = mem::size_of::<Node>() + if internal { mem::size_of::<Inner>() } else { 0 };
-        let node = allocation::reovim_xcalloc(1, size, allocation_host()).cast::<Node>();
+        let node = allocation::reovim_xcalloc(1, size).cast::<Node>();
         init_intersection(ptr::addr_of_mut!((*node).intersect));
         (*tree).node_count += 1;
         node
@@ -822,7 +808,7 @@ pub unsafe fn bubble_up(node: *mut Node) {
 pub unsafe fn marktree_free_node(tree: *mut Tree, node: *mut Node) {
     unsafe {
         destroy_intersection(ptr::addr_of_mut!((*node).intersect));
-        (*array_host()).free(node.cast());
+        crate::garray::ga_free(node.cast());
         (*tree).node_count -= 1;
     }
 }
@@ -846,7 +832,7 @@ pub unsafe fn marktree_clear(tree: *mut Tree) {
             marktree_free_subtree(tree, (*tree).root);
             (*tree).root = ptr::null_mut();
         }
-        maps::reovim_map_destroy(ptr::addr_of_mut!((*tree).index), array_host());
+        maps::reovim_map_destroy(ptr::addr_of_mut!((*tree).index));
         (*tree).key_count = 0;
         (*tree).meta = [0; META_COUNT];
         debug_assert!((*tree).node_count == 0);

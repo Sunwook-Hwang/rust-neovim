@@ -16,8 +16,6 @@ pub unsafe extern "C-unwind" fn reovim_execute_common(
     offset: i32,
 ) {
     unsafe {
-        let e = &vars::retired::reovim_evaluator_host;
-        let v = &crate::value::typval_retired::reovim_value_host;
         let saved_message = *MESSAGE_SILENT;
         let saved_error = *ERROR_SILENT;
         let saved_no_redirect = *ERROR_NO_REDIRECT;
@@ -25,13 +23,13 @@ pub unsafe extern "C-unwind" fn reovim_execute_common(
         let saved_capture = *CAPTURE;
         let saved_column = *COLUMN;
         let mut echo = false;
-        if e.secure() {
+        if super::eval_host::secure() {
             return;
         }
         let optional = args.offset(offset as isize + 1);
         if (*optional).kind != UNKNOWN {
             let mut buf = [0u8; 65];
-            let mode = crate::value::reovim_tv_get_string_buf_chk(v, optional, buf.as_mut_ptr());
+            let mode = crate::value::reovim_tv_get_string_buf_chk(optional, buf.as_mut_ptr());
             if mode.is_null() {
                 return;
             }
@@ -48,7 +46,7 @@ pub unsafe extern "C-unwind" fn reovim_execute_common(
             *MESSAGE_SILENT += 1;
         }
         let mut local = core::mem::MaybeUninit::<GArray>::uninit();
-        garray::reovim_ga_init(v.array(), local.as_mut_ptr(), 1, 80);
+        garray::reovim_ga_init(local.as_mut_ptr(), 1, 80);
         *CAPTURE = local.as_mut_ptr();
         *REDIRECT_OFF = false;
         if !echo {
@@ -57,9 +55,9 @@ pub unsafe extern "C-unwind" fn reovim_execute_common(
         let input = args.offset(offset as isize);
         if (*input).kind != LIST {
             let mut buf = [0u8; 65];
-            let command = crate::value::reovim_tv_get_string_buf_chk(v, input, buf.as_mut_ptr());
+            let command = crate::value::reovim_tv_get_string_buf_chk(input, buf.as_mut_ptr());
             capture_funcs_retired::reovim_capture_command(if command.is_null() {
-                v.empty()
+                crate::value::host::empty()
             } else {
                 command
             });
@@ -72,7 +70,7 @@ pub unsafe extern "C-unwind" fn reovim_execute_common(
                     item: (*list).first,
                 };
                 capture_funcs_retired::reovim_capture_lines(ptr::addr_of_mut!(cookie).cast());
-                crate::value::reovim_tv_list_unref(v, list);
+                crate::value::reovim_tv_list_unref(list);
             }
         }
         *MESSAGE_SILENT = saved_message;
@@ -80,7 +78,7 @@ pub unsafe extern "C-unwind" fn reovim_execute_common(
         *ERROR_NO_REDIRECT = saved_no_redirect;
         *REDIRECT_OFF = saved_redirect;
         *COLUMN = if echo { 0 } else { saved_column };
-        garray::reovim_ga_append(v.array(), *CAPTURE, 0);
+        garray::reovim_ga_append(*CAPTURE, 0);
         (*ret).kind = STRING;
         (*ret).data.string = (**CAPTURE).data;
         *CAPTURE = saved_capture;

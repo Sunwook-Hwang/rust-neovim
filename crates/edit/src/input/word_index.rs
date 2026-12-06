@@ -289,21 +289,20 @@ fn build_index_from_ascii_snapshot(job: BgJob) -> (usize, BufferWordIndex) {
 unsafe fn snapshot_ascii_lines(
     buf: *mut c_void,
     line_count: i32,
-    ml: *const crate::storage::memline::Host,
 ) -> Option<Vec<u8>> {
     use crate::storage::memline::{self, DataBlock, MASK};
     // SAFETY: Caller guarantees live main-thread `buf` and `ml`.
     unsafe {
-        let l = memline::lines(buf, &*ml);
+        let l = memline::lines(buf);
         if (*l).file.is_null() {
             return None;
         }
-        memline::reovim_ml_flush(buf, false, ml);
+        memline::reovim_ml_flush(buf, false);
         let mut packed =
             Vec::with_capacity((line_count as usize * 48).clamp(4096, 2 * 1024 * 1024));
         let mut cur_lnum = 1i32;
         while cur_lnum <= line_count {
-            let block = memline::reovim_ml_find(buf, cur_lnum, 0x13, ml);
+            let block = memline::reovim_ml_find(buf, cur_lnum, 0x13);
             if block.is_null() {
                 return None;
             }
@@ -460,18 +459,16 @@ unsafe fn build_index(
     fnum: i32,
     changedtick: i64,
     chartab: [u64; 4],
-    ml: *const crate::storage::memline::Host,
-    text_host: *const crate::value::expression::text::TextHost,
 ) -> Option<BufferWordIndex> {
     use crate::storage::memline::{self, DataBlock, MASK};
-    // SAFETY: Caller guarantees live main-thread `buf`, `ml`, and `text_host`.
+    // SAFETY: Caller guarantees live main-thread `buf`, `ml`, and `crate::value::expression::text::chartab()`.
     unsafe {
-        let l = memline::lines(buf, &*ml);
+        let l = memline::lines(buf);
         if (*l).file.is_null() {
             return None;
         }
         let line_count = (*l).count;
-        memline::reovim_ml_flush(buf, false, ml);
+        memline::reovim_ml_flush(buf, false);
 
         let mut arena: Vec<u8> = Vec::with_capacity((line_count as usize * 8).clamp(256, 131_072));
         let mut entries: Vec<WordEntry> =
@@ -530,7 +527,7 @@ unsafe fn build_index(
         let property = crate::value::mbyte::retired::reovim_unicode_property;
         let mut cur_lnum = 1i32;
         while cur_lnum <= line_count {
-            let block = memline::reovim_ml_find(buf, cur_lnum, 0x13, ml);
+            let block = memline::reovim_ml_find(buf, cur_lnum, 0x13);
             if block.is_null() {
                 return None;
             }
@@ -586,7 +583,6 @@ unsafe fn build_index(
                             None
                         }
                     } else if crate::value::expression::text::reovim_vim_iswordp_buf(
-                        text_host,
                         line_ptr.add(pos),
                         curbuf,
                     ) {
@@ -700,11 +696,8 @@ fn has_at_least_chars(idx: &BufferWordIndex, entry: &WordEntry, min_chars: usize
 /// Returns `true` if handled via the index, or `false` to fall back to the standard scanner.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn with_buffer_matches<S, F>(
-    h: &super::complete::CompleteHost,
     buf: *mut c_void,
     curbuf: *mut c_void,
-    ml: *const crate::storage::memline::Host,
-    text_host: *const crate::value::expression::text::TextHost,
     prefix: &[u8],
     min_word_len: usize,
     min_word_chars: usize,
@@ -732,14 +725,14 @@ where
     // SAFETY: `buf` and `curbuf` are live `buf_T` pointers on the main editor thread.
     // Fall back to native scanner when `curbuf` and `buf` have different `'iskeyword'` tables.
     let (fnum, changedtick, chartab, line_count, prefix_single_cluster) = unsafe {
-        let l = crate::storage::memline::lines(buf, &*ml);
+        let l = crate::storage::memline::lines(buf);
         if (*l).file.is_null() {
             return false;
         }
-        let fnum = h.buffer_fnum(buf);
-        let tick = h.buffer_changedtick(buf);
-        let cur_ctab = h.buffer_chartab(curbuf);
-        let buf_ctab = h.buffer_chartab(buf);
+        let fnum = super::complete::host::buffer_fnum(buf);
+        let tick = super::complete::host::buffer_changedtick(buf);
+        let cur_ctab = super::complete::host::buffer_chartab(curbuf);
+        let buf_ctab = super::complete::host::buffer_chartab(buf);
         if cur_ctab != buf_ctab {
             return false;
         }
@@ -773,7 +766,7 @@ where
                 let job_key = (key, fnum, changedtick, chartab_hash(&chartab));
                 if !cache.inflight.contains(&job_key) {
                     // SAFETY: main-thread read-only snapshot of `buf`'s `DataBlock`s.
-                    if let Some(packed_lines) = unsafe { snapshot_ascii_lines(buf, line_count, ml) }
+                    if let Some(packed_lines) = unsafe { snapshot_ascii_lines(buf, line_count) }
                     {
                         cache.inflight.insert(job_key);
                         let _ = bg_sender().send(BgJob {
@@ -790,9 +783,9 @@ where
                     return false;
                 }
             }
-            // SAFETY: main-thread `buf`, `curbuf`, `ml`, `text_host`.
+            // SAFETY: main-thread `buf`, `curbuf`, `ml`, `crate::value::expression::text::chartab()`.
             let Some(new_idx) =
-                (unsafe { build_index(buf, curbuf, fnum, changedtick, chartab, ml, text_host) })
+                (unsafe { build_index(buf, curbuf, fnum, changedtick, chartab) })
             else {
                 return false;
             };

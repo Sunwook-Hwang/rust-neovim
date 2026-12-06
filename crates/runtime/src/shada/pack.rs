@@ -2,7 +2,6 @@
 use super::{history::*, snapshots::*, *};
 use crate::{
     event::packer::{self, Buffer as Packer},
-    garray::array_host,
     maps::{self, Set},
     os_time::reovim_os_time as os_time,
     value::{Value, control::clear::tv_clear, tv_copy},
@@ -15,7 +14,6 @@ struct Additional {
     size: u32,
     bytes: [u8; 0],
 }
-use crate::event::packer_retired::reovim_packer_host;
 use crate::filesystem::buffered::entry_file_flush;
 use crate::upcalls_l4_eval::reovim_upcall_l4e_p_encode_vim_to_msgpack;
 unsafe fn file_flush(file: *mut File) -> i32 {
@@ -41,12 +39,7 @@ unsafe extern "C" fn reovim_shada_additional_data_len(p: Native) -> u32 {
 unsafe extern "C" fn reovim_shada_dump_additional_data(p: Native, b: *mut Packer) {
     unsafe {
         if let Some(a) = p.cast::<Additional>().as_ref() {
-            packer::reovim_rpc_mpack_raw(
-                a.bytes.as_ptr(),
-                a.size as usize,
-                b,
-                &raw const reovim_packer_host,
-            );
+            packer::reovim_rpc_mpack_raw(a.bytes.as_ptr(), a.size as usize, b);
         }
     }
 }
@@ -84,22 +77,22 @@ pub(super) unsafe fn cstring(s: *const u8) -> ApiString {
 }
 unsafe fn key(out: &mut Packer, name: &[u8]) {
     unsafe {
-        packer::reovim_rpc_mpack_str(str_bytes(name), out, &raw const reovim_packer_host);
+        packer::reovim_rpc_mpack_str(str_bytes(name), out);
     }
 }
 unsafe fn bin(out: &mut Packer, s: ApiString) {
     unsafe {
-        packer::reovim_rpc_mpack_bin(s, out, &raw const reovim_packer_host);
+        packer::reovim_rpc_mpack_bin(s, out);
     }
 }
 unsafe fn int(out: &mut Packer, n: i64) {
     unsafe {
-        packer::reovim_rpc_mpack_integer(&raw mut out.cursor, n, &raw const reovim_packer_host);
+        packer::reovim_rpc_mpack_integer(&raw mut out.cursor, n);
     }
 }
 unsafe fn uint64(out: &mut Packer, n: u64) {
     unsafe {
-        packer::reovim_rpc_mpack_uint64(&raw mut out.cursor, n, &raw const reovim_packer_host);
+        packer::reovim_rpc_mpack_uint64(&raw mut out.cursor, n);
     }
 }
 unsafe fn bool_value(out: &mut Packer, v: bool) {
@@ -119,10 +112,10 @@ unsafe fn array(out: &mut Packer, n: u32) {
     }
 }
 unsafe fn string_buffer() -> Packer {
-    unsafe { packer::reovim_rpc_packer_string_buffer(&raw const reovim_packer_host) }
+    unsafe { packer::reovim_rpc_packer_string_buffer() }
 }
 unsafe fn take(b: &mut Packer) -> ApiString {
-    unsafe { packer::reovim_rpc_packer_take_string(b, &raw const reovim_packer_host) }
+    unsafe { packer::reovim_rpc_packer_take_string(b) }
 }
 unsafe fn pack_payload(b: &mut Packer, e: &mut Entry) -> bool {
     unsafe {
@@ -130,14 +123,14 @@ unsafe fn pack_payload(b: &mut Packer, e: &mut Entry) -> bool {
         match e.kind {
             -1 => {
                 let u = e.data.unknown;
-                packer::reovim_rpc_mpack_raw(u.bytes, u.len, b, &raw const reovim_packer_host);
+                packer::reovim_rpc_mpack_raw(u.bytes, u.len, b);
             }
             1 => {
                 let d = e.data.header;
                 map(b, d.size as u32);
                 for i in 0..d.size {
                     let pair = &*d.items.add(i);
-                    packer::reovim_rpc_mpack_str(pair.key, b, &raw const reovim_packer_host);
+                    packer::reovim_rpc_mpack_str(pair.key, b);
                     match pair.value.kind {
                         4 => bin(b, pair.value.data.string),
                         2 => int(b, pair.value.data.integer),
@@ -241,7 +234,7 @@ unsafe fn pack_payload(b: &mut Packer, e: &mut Entry) -> bool {
                     return false;
                 }
                 if blob {
-                    packer::reovim_rpc_mpack_check_buffer(b, &raw const reovim_packer_host);
+                    packer::reovim_rpc_mpack_check_buffer(b);
                     int(b, 10);
                 }
                 reovim_shada_dump_additional_data(e.extra, b);
@@ -328,12 +321,7 @@ pub(super) unsafe extern "C" fn reovim_shada_pack_entry(
                 uint64(out, e.timestamp);
                 if packed.size > 0 {
                     uint64(out, packed.size as u64);
-                    packer::reovim_rpc_mpack_raw(
-                        packed.data,
-                        packed.size,
-                        out,
-                        &raw const reovim_packer_host,
-                    );
+                    packer::reovim_rpc_mpack_raw(packed.data, packed.size, out);
                 }
                 if out.integer != 0 {
                     status = 2;
@@ -377,7 +365,7 @@ pub(super) unsafe extern "C" fn reovim_shada_encode_jumps(part: *mut u8) -> ApiS
         let mut jumps = MaybeUninit::<[Entry; 100]>::uninit();
         let items = jumps.as_mut_ptr().cast::<Entry>();
         let count = reovim_shada_init_jumps(items, &raw mut set);
-        maps::reovim_set_destroy(&raw mut set, array_host());
+        maps::reovim_set_destroy(&raw mut set);
         let mut out = string_buffer();
         for i in 0..count {
             if reovim_shada_pack_pfreed_entry(&mut out, items.add(i), 0) == 2 {
@@ -392,7 +380,7 @@ pub(super) unsafe extern "C" fn reovim_shada_encode_buflist(part: *mut u8) -> Ap
         let mut set: Set = mem::zeroed();
         reovim_shada_find_removable_bufs(&raw mut set, part);
         let entry = reovim_shada_get_buflist(&raw mut set);
-        maps::reovim_set_destroy(&raw mut set, array_host());
+        maps::reovim_set_destroy(&raw mut set);
         let mut out = string_buffer();
         if reovim_shada_pack_entry(&mut out, &raw const entry, 0) == 2 {
             std::process::abort()

@@ -62,114 +62,97 @@ pub unsafe extern "C" fn reovim_builtin_find_buffer(arg: *mut Value, diff: bool)
     use crate::value::expression::evaluator::buffer_builtins::buffer_builtins_funcs_retired;
     unsafe { buffer_builtins_funcs_retired::tv_get_buf(arg, i32::from(diff)) }
 }
-
-// SAFETY: the host only names immutable tables, C globals and C services.
-unsafe impl Sync for BuiltinHost {}
-
-#[unsafe(no_mangle)]
-pub static reovim_builtin_host: BuiltinHost = BuiltinHost(0);
-
-impl BuiltinHost {
-    #[inline(always)]
-    pub(crate) fn values(&self) -> *const ValueHost {
-        &raw const reovim_value_host
-    }
-    #[inline(always)]
-    pub(crate) fn control(&self) -> *const control::ControlHost {
-        &raw const reovim_value_control_host
-    }
-    #[inline(always)]
-    pub(crate) fn invalid_argument(&self) -> *const u8 {
-        (&raw const e_invarg).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn typebuf_length(&self) -> *const i32 {
-        (&raw const typebuf).wrapping_byte_add(TYPEBUF_LEN).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn autocmd_busy(&self) -> *const bool {
-        (&raw const autocmd_busy).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn message_scrolled(&self) -> *const i32 {
-        (&raw const msg_scrolled).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn search_keep(&self) -> i32 {
-        0x400
-    }
-    #[inline(always)]
-    pub(crate) fn windows(&self) -> bool {
-        cfg!(windows)
-    }
-    #[inline(always)]
-    pub(crate) fn current_buffer(&self) -> *mut *mut c_void {
-        (&raw mut curbuf).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn buffer_number(&self) -> usize {
-        0
-    }
-    #[inline(always)]
-    pub(crate) fn buffer_sequence(&self) -> usize {
-        7792
-    }
-    #[inline(always)]
-    pub(crate) fn buffer_filetype(&self) -> usize {
-        7742
-    }
-    #[inline(always)]
-    pub(crate) fn getchar_busy(&self) -> *const i32 {
-        (&raw const vgetc_busy).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn wild_menu(&self) -> *const i32 {
-        (&raw const wild_menu_showing).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn state(&self) -> *const i32 {
-        (&raw const State).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn command_mode(&self) -> i32 {
-        8
-    }
-    #[inline(always)]
-    pub(crate) fn current_window(&self) -> *mut *mut c_void {
-        (&raw mut curwin).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn buffer_offsets(&self) -> [usize; 6] {
-        [1584, 5584, 288, 16, 0, 0]
-    }
-    #[inline(always)]
-    pub(crate) fn window_offsets(&self) -> [usize; 5] {
-        [4184, 8984, 8988, 8, 8992]
-    }
-    #[inline(always)]
-    pub(crate) fn wininfo_offsets(&self) -> [usize; 2] {
-        [0, 1728]
-    }
-    #[inline(always)]
-    pub(crate) fn mark_offsets(&self) -> [usize; 4] {
-        [0, 12, 40, 0]
-    }
-    #[inline(always)]
-    pub(crate) fn mark_sizes(&self) -> [usize; 2] {
-        [40, 48]
-    }
-    #[inline(always)]
-    pub(crate) fn emsg_off(&self) -> *mut i32 {
-        (&raw mut emsg_off).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn ignored(&self) -> *mut i32 {
-        (&raw mut vim_ignored).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn block_offsets(&self) -> [usize; 4] {
-        [0, 4, 8, 16]
-    }
+#[inline(always)]
+pub(crate) fn invalid_argument() -> *const u8 {
+    (&raw const e_invarg).cast()
+}
+#[inline(always)]
+pub(crate) fn typebuf_length() -> *const i32 {
+    (&raw const typebuf).wrapping_byte_add(TYPEBUF_LEN).cast()
+}
+#[inline(always)]
+pub(crate) fn autocmd_busy() -> *const bool {
+    (&raw const crate::startup::globals_retired::autocmd_busy).cast()
+}
+#[inline(always)]
+pub(crate) fn message_scrolled() -> *const i32 {
+    (&raw const msg_scrolled).cast()
+}
+#[inline(always)]
+pub(crate) fn search_keep() -> i32 {
+    0x400
+}
+#[inline(always)]
+pub(crate) fn windows() -> bool {
+    cfg!(windows)
+}
+#[inline(always)]
+pub(crate) fn current_buffer() -> *mut *mut c_void {
+    (&raw mut curbuf).cast()
+}
+#[inline(always)]
+pub(crate) fn buffer_number() -> usize {
+    0
+}
+#[inline(always)]
+pub(crate) fn buffer_sequence() -> usize {
+    7792
+}
+#[inline(always)]
+pub(crate) fn buffer_filetype() -> usize {
+    7742
+}
+#[inline(always)]
+pub(crate) fn getchar_busy() -> *const i32 {
+    (&raw const vgetc_busy).cast()
+}
+#[inline(always)]
+pub(crate) fn wild_menu() -> *const i32 {
+    (&raw const wild_menu_showing).cast()
+}
+#[inline(always)]
+pub(crate) fn state() -> *const i32 {
+    (&raw const State).cast()
+}
+#[inline(always)]
+pub(crate) fn command_mode() -> i32 {
+    8
+}
+#[inline(always)]
+pub(crate) fn current_window() -> *mut *mut c_void {
+    (&raw mut curwin).cast()
+}
+#[inline(always)]
+pub(crate) fn buffer_offsets() -> [usize; 6] {
+    [1584, 5584, 288, 16, 0, 0]
+}
+#[inline(always)]
+pub(crate) fn window_offsets() -> [usize; 5] {
+    [4184, 8984, 8988, 8, 8992]
+}
+#[inline(always)]
+pub(crate) fn wininfo_offsets() -> [usize; 2] {
+    [0, 1728]
+}
+#[inline(always)]
+pub(crate) fn mark_offsets() -> [usize; 4] {
+    [0, 12, 40, 0]
+}
+#[inline(always)]
+pub(crate) fn mark_sizes() -> [usize; 2] {
+    [40, 48]
+}
+#[inline(always)]
+pub(crate) fn emsg_off() -> *mut i32 {
+    (&raw mut crate::startup::globals_retired::emsg_off).cast()
+}
+#[inline(always)]
+pub(crate) fn ignored() -> *mut i32 {
+    (&raw mut vim_ignored).cast()
+}
+#[inline(always)]
+pub(crate) fn block_offsets() -> [usize; 4] {
+    [0, 4, 8, 16]
 }
 
 /// Seeds the `rand()` state.
@@ -177,10 +160,10 @@ impl BuiltinHost {
 /// # Safety
 /// `x` points to the four-word xoshiro state.
 pub unsafe extern "C" fn reovim_expression_seed(x: *mut u32) {
-    unsafe { reovim_builtin_init_srand(&reovim_builtin_host, x) }
+    unsafe { reovim_builtin_init_srand(x) }
 }
 
-funcs_retired::builtin_wrappers!(&raw const reovim_builtin_host;
+funcs_retired::builtin_wrappers!(@nohost;
     f_changenr => reovim_builtin_changenr,
     f_debugbreak => reovim_builtin_debugbreak,
     f_did_filetype => reovim_builtin_did_filetype,

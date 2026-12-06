@@ -67,12 +67,8 @@ pub unsafe extern "C-unwind" fn reovim_ses_escape_fname(
             };
             p = p.add(length);
         }
-        let escaped = crate::completion::reovim_vim_strsave_fnameescape(
-            home,
-            0,
-            &raw const super::retired::REOVIM_OPTION_HOST.0,
-        );
-        super::retired::reovim_allocation_host.free(home.cast());
+        let escaped = crate::completion::reovim_vim_strsave_fnameescape(home, 0);
+        reovim_base::allocation::ops::free(home.cast());
         escaped
     }
 }
@@ -86,7 +82,7 @@ pub unsafe extern "C-unwind" fn reovim_ses_put_fname(
     unsafe {
         let escaped = reovim_ses_escape_fname(name, flags);
         let result = i32::from(fputs(escaped, file) >= 0);
-        super::retired::reovim_allocation_host.free(escaped.cast());
+        reovim_base::allocation::ops::free(escaped.cast());
         result
     }
 }
@@ -119,7 +115,6 @@ pub unsafe extern "C-unwind" fn reovim_ses_arglist(
     flags: *const u32,
 ) -> i32 {
     unsafe {
-        let allocation = &raw const super::retired::reovim_allocation_host;
         let mut buffer = ptr::null_mut::<u8>();
         if fprintf(
             file,
@@ -136,18 +131,18 @@ pub unsafe extern "C-unwind" fn reovim_ses_arglist(
             let mut name = super::retired::reovim_session_entry(entry);
             if !name.is_null() {
                 if full {
-                    buffer = reovim_xmalloc(MAXPATHL, allocation).cast();
+                    buffer = reovim_xmalloc(MAXPATHL).cast();
                     super::retired::reovim_session_full_name(name, buffer, MAXPATHL, false);
                     name = buffer;
                 }
                 let escaped = reovim_ses_escape_fname(name, flags);
                 if fprintf(file, c"$argadd %s\n".as_ptr().cast(), escaped) < 0 {
-                    (*allocation).free(escaped.cast());
-                    (*allocation).free(buffer.cast());
+                    reovim_base::allocation::ops::free(escaped.cast());
+                    reovim_base::allocation::ops::free(buffer.cast());
                     return 0;
                 }
-                (*allocation).free(escaped.cast());
-                (*allocation).free(buffer.cast());
+                reovim_base::allocation::ops::free(escaped.cast());
+                reovim_base::allocation::ops::free(buffer.cast());
             }
             index += 1;
         }
@@ -192,7 +187,6 @@ unsafe fn encode_view_name<const UNIX: bool>(
 /// the source/target lifetimes used by get_view_file.
 pub unsafe extern "C-unwind" fn reovim_get_view_file(character: u8) -> *mut u8 {
     unsafe {
-        let allocation = &raw const super::retired::reovim_allocation_host;
         let current_buffer =
             *(&raw const crate::startup::globals_retired::curbuf).cast::<*const c_void>();
         let full = buffer_name(current_buffer, 1);
@@ -219,7 +213,7 @@ pub unsafe extern "C-unwind" fn reovim_get_view_file(character: u8) -> *mut u8 {
         let name_length = name.len();
         let view_dir = *(&raw const crate::startup::globals_retired::p_vdir).cast::<*const u8>();
         let dir_length = bytes(view_dir).len();
-        let result = reovim_xmalloc(name_length + extra + dir_length + 9, allocation).cast::<u8>();
+        let result = reovim_xmalloc(name_length + extra + dir_length + 9).cast::<u8>();
         ptr::copy_nonoverlapping(view_dir, result, dir_length + 1);
         // add_pathsep reports success both when adding and when already present.
         // Its only possible mutation is one separator plus NUL; retain MAXPATHL
@@ -240,7 +234,7 @@ pub unsafe extern "C-unwind" fn reovim_get_view_file(character: u8) -> *mut u8 {
         *output = b'=';
         *output.add(1) = character;
         ptr::copy_nonoverlapping(c".vim".as_ptr().cast::<u8>(), output.add(2), 5);
-        (*allocation).free(home.cast());
+        reovim_base::allocation::ops::free(home.cast());
         result
     }
 }
@@ -255,6 +249,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_loadview(character: u8) {
         if super::retired::reovim_session_source(name) == 0 {
             super::retired::reovim_session_path_error(1, name);
         }
-        super::retired::reovim_allocation_host.free(name.cast());
+        reovim_base::allocation::ops::free(name.cast());
     }
 }

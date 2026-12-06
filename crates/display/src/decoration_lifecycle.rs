@@ -1,8 +1,6 @@
 //! Decoration storage lifecycle and virtual-position entry points.
-use crate::{
-    allocation,
-    decoration::{self, ApiObject, DecorRange, DecorState, VirtText},
-};
+use crate::allocation;
+use crate::decoration::{self, ApiObject, DecorRange, DecorState, VirtText};
 use core::{ffi::c_void, ptr};
 /// # Safety
 /// Text payload is transferred into Native-owned allocated decoration storage.
@@ -11,11 +9,7 @@ pub unsafe extern "C" fn reovim_decor_put_vt(
     next: *mut VirtText,
 ) -> *mut VirtText {
     unsafe {
-        let data = allocation::reovim_xmalloc(
-            core::mem::size_of::<VirtText>(),
-            (&raw const crate::foundations::memory_retired::reovim_allocation_host).cast(),
-        )
-        .cast::<VirtText>();
+        let data = allocation::reovim_xmalloc(core::mem::size_of::<VirtText>()).cast::<VirtText>();
         text.next = next;
         data.write(text);
         data
@@ -32,12 +26,11 @@ pub unsafe extern "C" fn reovim_decor_redraw_end(state: *mut DecorState) {
 /// State vectors exclusively own their Native allocations.
 pub unsafe extern "C" fn reovim_decor_state_free(state: *mut DecorState) {
     unsafe {
-        let alloc = (&raw const crate::foundations::memory_retired::reovim_allocation_host).cast();
-        allocation::reovim_xfree((*state).slots.items.cast(), alloc);
+        allocation::reovim_xfree((*state).slots.items.cast());
         (*state).slots.size = 0;
         (*state).slots.capacity = 0;
         (*state).slots.items = ptr::null_mut();
-        allocation::reovim_xfree((*state).indices.items.cast(), alloc);
+        allocation::reovim_xfree((*state).indices.items.cast());
         (*state).indices.size = 0;
         (*state).indices.capacity = 0;
         (*state).indices.items = ptr::null_mut();

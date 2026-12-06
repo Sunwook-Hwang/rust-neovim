@@ -69,16 +69,13 @@ pub static reovim_decode_native_callbacks: RetiredDecodeCallbacks = RetiredDecod
     conversion_error: reovim_json_conversion_error,
 };
 
-#[unsafe(no_mangle)]
-pub static reovim_decode_host: DecodeHost = 0;
-
 /// # Safety
 /// `decode_create_map_special_dict()` contract: `output` is writable.
 pub unsafe extern "C" fn retired_decode_create_map_special_dict(
     output: *mut Value,
     length: isize,
 ) -> *mut List {
-    unsafe { reovim_decode_map(&reovim_decode_host, output, length) }
+    unsafe { reovim_decode_map(output, length) }
 }
 /// # Safety
 /// `decode_string()` contract: `text` is readable for `length` bytes.
@@ -88,7 +85,7 @@ pub unsafe extern "C" fn retired_decode_string(
     force_blob: bool,
     allocated: bool,
 ) -> Value {
-    unsafe { reovim_decode_string(&reovim_decode_host, text, length, force_blob, allocated) }
+    unsafe { reovim_decode_string(text, length, force_blob, allocated) }
 }
 /// # Safety
 /// `json_decode_string()` contract: `buffer` is readable for `length` bytes.
@@ -97,12 +94,12 @@ pub unsafe extern "C" fn retired_json_decode_string(
     length: usize,
     result: *mut Value,
 ) -> i32 {
-    unsafe { reovim_json_decode(&reovim_decode_host, buffer, length, result) }
+    unsafe { reovim_json_decode(buffer, length, result) }
 }
 /// # Safety
 /// `typval_parser_error_free()` contract: `parser` is an active typval parser.
 pub unsafe extern "C" fn retired_typval_parser_error_free(parser: *mut Parser) {
-    unsafe { reovim_mpack_error_free(&reovim_decode_host, parser) }
+    unsafe { reovim_mpack_error_free(parser) }
 }
 /// # Safety
 /// `mpack_parse_typval()` contract: cursor and size describe readable input.
@@ -111,7 +108,7 @@ pub unsafe extern "C" fn retired_mpack_parse_typval(
     data: *mut *const u8,
     size: *mut usize,
 ) -> i32 {
-    unsafe { reovim_mpack_parse(&reovim_decode_host, parser, data, size) }
+    unsafe { reovim_mpack_parse(parser, data, size) }
 }
 /// # Safety
 /// `unpack_typval()` contract: cursor and size describe readable input.
@@ -120,5 +117,5 @@ pub unsafe extern "C" fn retired_unpack_typval(
     size: *mut usize,
     result: *mut Value,
 ) -> i32 {
-    unsafe { reovim_mpack_unpack(&reovim_decode_host, data, size, result) }
+    unsafe { reovim_mpack_unpack(data, size, result) }
 }

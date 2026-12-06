@@ -18,8 +18,6 @@ pub struct Entry {
     pub name: *mut u8,
     pub used_for: u8,
 }
-#[repr(C)]
-pub struct Host(pub u8);
 #[inline]
 fn table_ptr() -> *mut Entry {
     (&raw mut super::shape_retired::shape_table).cast()
@@ -44,27 +42,14 @@ fn visual_ptr() -> *const bool {
 fn selection_ptr() -> *const *mut u8 {
     (&raw const crate::startup::globals_retired::p_sel).cast()
 }
-#[inline]
-fn text_host() -> *const crate::value::expression::text::TextHost {
-    (&raw const crate::value::expression::text::retired::reovim_text_host).cast()
-}
-#[inline]
-fn commandline_host() -> *const crate::completion::boundary::BoundaryHost {
-    (&raw const crate::completion::ex_getln_retired::reovim_command_boundary_host).cast()
-}
-#[inline]
-fn options_host() -> *const crate::options::OptionHost {
-    (&raw const crate::value::expression::evaluator::funcs_retired::native::reovim_option_host)
-        .cast()
-}
 macro_rules! shape {
- ($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$h:ident,$body:block)=>{
+ ($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$_h:ident,$body:block)=>{
  /// # Safety
  /// Native table, global mode state, arena and callback order obey the original cursor-style contract.
- pub unsafe extern "C" fn $name($($arg:$ty,)*host:*const Host)->$ret{unsafe{let $h=&*host;$body}}
+ pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
  };
 }
-unsafe fn clear(_h: &Host) {
+unsafe fn clear() {
     unsafe {
         for i in 0..18 {
             let p = table_ptr().add(i);
@@ -80,12 +65,12 @@ unsafe fn clear(_h: &Host) {
 unsafe fn prefix(p: *const u8, name: &CStr) -> bool {
     unsafe { crate::text::reovim_vim_strnicmp(p, name.as_ptr().cast(), name.to_bytes().len()) == 0 }
 }
-unsafe fn parse(h: &Host, what: i32) -> *const u8 {
+unsafe fn parse(what: i32) -> *const u8 {
     unsafe {
         let mut found_visual_exclusive = false;
         for round in 1..=2 {
             if round == 2 || **option_ptr() == 0 {
-                clear(h);
+                clear();
                 if **option_ptr() == 0 {
                     crate::upcalls_l6_ui::reovim_upcall_l6u_mode_info_set();
                     return ptr::null();
@@ -163,10 +148,7 @@ unsafe fn parse(h: &Host, what: i32) -> *const u8 {
                                 return c"E548: Digit expected".as_ptr().cast();
                             }
                             let n = crate::value::expression::text::reovim_getdigits_int(
-                                text_host(),
-                                &mut p,
-                                false,
-                                0,
+                                &mut p, false, 0,
                             );
                             if length == 3 {
                                 if n == 0 {
@@ -286,7 +268,7 @@ unsafe fn put(dict: &mut ApiDict, key: &CStr, value: ApiObject) {
         dict.size += 1;
     }
 }
-unsafe fn styles(_h: &Host, arena: *mut c_void) -> ApiArray {
+unsafe fn styles(arena: *mut c_void) -> ApiArray {
     unsafe {
         let mut all = crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_arena_array(
             arena.cast(),
@@ -294,8 +276,10 @@ unsafe fn styles(_h: &Host, arena: *mut c_void) -> ApiArray {
         );
         for i in 0..18 {
             let p = table_ptr().add(i);
-            let mut d =
-                (*options_host()).arena_dict(arena, 3 + if (*p).used_for & 2 != 0 { 9 } else { 0 });
+            let mut d = crate::options::host::arena_dict(
+                arena,
+                3 + if (*p).used_for & 2 != 0 { 9 } else { 0 },
+            );
             put(&mut d, c"name", string((*p).full_name));
             put(&mut d, c"short_name", string((*p).name));
             if (*p).used_for & 1 != 0 {
@@ -341,15 +325,15 @@ unsafe fn styles(_h: &Host, arena: *mut c_void) -> ApiArray {
         all
     }
 }
-shape!(reovim_clear_shape_table,()->(),h,{clear(h)});
-shape!(reovim_parse_shape_opt,(what:i32)->*const u8,h,{parse(h,what)});
-shape!(reovim_mode_style_array,(arena:*mut c_void)->ApiArray,h,{styles(h,arena)});
+shape!(reovim_clear_shape_table,()->(),h,{clear()});
+shape!(reovim_parse_shape_opt,(what:i32)->*const u8,h,{parse(what)});
+shape!(reovim_mode_style_array,(arena:*mut c_void)->ApiArray,h,{styles(arena)});
 shape!(reovim_cursor_is_block_during_visual,(exclusive:bool)->bool,_h,{let p=table_ptr().add(if exclusive{8}else{1});(*p).shape==0&&(*p).blinkon==0});
 shape!(reovim_cursor_mode_str2int,(mode:*const u8)->i32,_h,{for i in 0..18{if CStr::from_ptr((*table_ptr().add(i)).full_name.cast())==CStr::from_ptr(mode.cast()){return i as i32;}}super::shape_retired::unknown_mode(mode);-1});
 shape!(reovim_cursor_mode_uses_syn_id,(id:i32)->bool,_h,{if **option_ptr()==0{return false;}for i in 0..18{let p=table_ptr().add(i);if (*p).id==id||(*p).language_id==id{return true;}}false});
 shape!(reovim_cursor_get_mode_idx,()->i32,_h,{
  let state=*state_ptr();if state==0x6010{16}else if state==0x80{17}else if state&(0x200|0x100)!=0{3}else if state&0x10!=0{2}else if state&8!=0{
-  if crate::completion::boundary::reovim_cmdline_at_end(commandline_host()){4}else if crate::completion::boundary::reovim_cmdline_overstrike(commandline_host()){6}else{5}
+  if crate::completion::boundary::reovim_cmdline_at_end(){4}else if crate::completion::boundary::reovim_cmdline_overstrike(){6}else{5}
  }else if *finish_operator_ptr(){7}else if *visual_ptr(){if **selection_ptr()==b'e'{8}else{1}}else{0}
 });
 
@@ -380,5 +364,5 @@ pub unsafe extern "C" fn reovim_shape_layout(out: *mut usize, capacity: usize) -
 }
 
 pub unsafe fn parse_shape_opt(what: i32) -> *const u8 {
-    unsafe { reovim_parse_shape_opt(what, crate::cursor::hosts::cursor_shape()) }
+    unsafe { reovim_parse_shape_opt(what) }
 }

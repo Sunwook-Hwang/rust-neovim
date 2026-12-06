@@ -9,7 +9,7 @@ pub(crate) mod libuv_proc_hf {
     use super::proc_host;
     #[inline(always)]
     pub(crate) fn proc() -> *const proc_host::Host {
-        &raw const crate::event::libuv_proc::retired::reovim_proc_host
+        &0u8 as *const u8
     }
     #[inline(always)]
     pub(crate) fn forward_stdin() -> *const bool {
@@ -18,5 +18,5 @@ pub(crate) mod libuv_proc_hf {
 }
 pub use super::libuv_proc::retired::{reovim_libuv_is_cmd, reovim_libuv_to_env};
 pub unsafe fn native_host() -> &'static Host {
-    &super::libuv_proc::retired::reovim_libuv_proc_host
+    &0
 }

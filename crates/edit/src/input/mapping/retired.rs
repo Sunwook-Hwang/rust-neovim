@@ -4,7 +4,7 @@
 //! host field is the value of the original C initializer and every pointer names the same
 //! object or function (checked by `tests/input_retired_mapping_verify.py`).
 #![allow(non_upper_case_globals)]
-use super::{MapBlock, MappingHost};
+use super::MapBlock;
 use crate::grapheme::utf8proc_grapheme_break_stateful;
 use crate::startup::globals_retired as globals;
 use crate::{
@@ -18,9 +18,7 @@ use crate::{
 };
 use core::{ffi::c_void, ptr};
 
-use crate::value::expression::evaluator::retired::hosts::{
-    reovim_expression_host, reovim_message_host,
-};
+use crate::value::expression::evaluator::retired::hosts::reovim_message_host;
 
 /// `offsetof(buf_T, …)`, `offsetof(expand_T, …)` and `offsetof(ufunc_T, …)` of the
 /// original initializer.
@@ -78,131 +76,107 @@ pub(super) unsafe extern "C" fn reovim_mapping_source_line() -> i32 {
     }
 }
 
-pub static reovim_mapping_host: MappingHost = MappingHost(0);
+pub(crate) mod host_retired {
+    use super::*;
 
-impl MappingHost {
     #[inline(always)]
-    pub(crate) fn input(&self) -> *const crate::input::InputHost {
-        &raw const crate::foundations::cmdhist_retired::reovim_input_host
-    }
-    #[inline(always)]
-    pub(crate) fn arrays(&self) -> *const crate::garray::ArrayHost {
-        &raw const crate::foundations::garray_retired::reovim_array_host
-    }
-    #[inline(always)]
-    pub(crate) fn options(&self) -> *const crate::options::OptionHost {
-        (&raw const crate::options::retired::REOVIM_OPTION_HOST).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn keys(&self) -> *const crate::keycodes::KeyHost {
-        &raw const crate::keycodes::retired::reovim_key_host
-    }
-    #[inline(always)]
-    pub(crate) fn compatibility(&self) -> *const *mut u8 {
+    pub(crate) fn compatibility() -> *const *mut u8 {
         (&raw const globals::p_cpo).cast()
     }
     #[inline(always)]
-    pub(crate) fn current_script(&self) -> *const super::MappingScriptContext {
+    pub(crate) fn current_script() -> *const super::super::MappingScriptContext {
         (&raw const globals::current_sctx).cast()
     }
     #[inline(always)]
-    pub(crate) fn mapped_control_c(&self) -> *mut i32 {
+    pub(crate) fn mapped_control_c() -> *mut i32 {
         (&raw mut globals::mapped_ctrl_c).cast()
     }
     #[inline(always)]
-    pub(crate) fn expansion_modes(&self) -> *mut i32 {
+    pub(crate) fn expansion_modes() -> *mut i32 {
         &raw mut expand_mapmodes
     }
     #[inline(always)]
-    pub(crate) fn expansion_abbreviation(&self) -> *mut bool {
+    pub(crate) fn expansion_abbreviation() -> *mut bool {
         &raw mut expand_isabbrev
     }
     #[inline(always)]
-    pub(crate) fn expansion_local(&self) -> *mut bool {
+    pub(crate) fn expansion_local() -> *mut bool {
         &raw mut expand_buffer
     }
     #[inline(always)]
-    pub(crate) fn no_abbreviation(&self) -> *mut bool {
+    pub(crate) fn no_abbreviation() -> *mut bool {
         (&raw mut globals::no_abbr).cast()
     }
     #[inline(always)]
-    pub(crate) fn message_column(&self) -> *const i32 {
+    pub(crate) fn message_column() -> *const i32 {
         (&raw const globals::msg_col).cast()
     }
     #[inline(always)]
-    pub(crate) fn message_silent(&self) -> *const i32 {
+    pub(crate) fn message_silent() -> *const i32 {
         (&raw const globals::msg_silent).cast()
     }
     #[inline(always)]
-    pub(crate) fn verbose(&self) -> *const i64 {
+    pub(crate) fn verbose() -> *const i64 {
         (&raw const globals::p_verbose).cast()
     }
     #[inline(always)]
-    pub(crate) fn global_maps(&self) -> *mut *mut MapBlock {
+    pub(crate) fn global_maps() -> *mut *mut MapBlock {
         (&raw mut maphash).cast()
     }
     #[inline(always)]
-    pub(crate) fn global_abbreviation(&self) -> *mut *mut MapBlock {
+    pub(crate) fn global_abbreviation() -> *mut *mut MapBlock {
         &raw mut first_abbr
     }
     #[inline(always)]
-    pub(crate) fn current_buffer(&self) -> *const *mut c_void {
+    pub(crate) fn current_buffer() -> *const *mut c_void {
         (&raw const globals::curbuf).cast()
     }
     #[inline(always)]
-    pub(crate) fn language_array(&self) -> *mut GArray {
+    pub(crate) fn language_array() -> *mut GArray {
         &raw mut langmap_mapga
     }
     #[inline(always)]
-    pub(crate) fn language_characters(&self) -> *mut u8 {
+    pub(crate) fn language_characters() -> *mut u8 {
         (&raw mut globals::langmap_mapchar).cast()
     }
     #[inline(always)]
-    pub(crate) fn language_option(&self) -> *const *mut u8 {
+    pub(crate) fn language_option() -> *const *mut u8 {
         (&raw const globals::p_langmap).cast()
     }
     #[inline(always)]
-    pub(crate) fn arabic_shape(&self) -> *const i32 {
+    pub(crate) fn arabic_shape() -> *const i32 {
         (&raw const globals::p_arshape).cast()
     }
     #[inline(always)]
-    pub(crate) fn terminal_bidi(&self) -> *const i32 {
+    pub(crate) fn terminal_bidi() -> *const i32 {
         (&raw const globals::p_tbidi).cast()
     }
     #[inline(always)]
-    pub(crate) fn grapheme_break(&self) -> crate::grapheme::Break {
+    pub(crate) fn grapheme_break() -> crate::grapheme::Break {
         utf8proc_grapheme_break_stateful
     }
     #[inline(always)]
-    pub(crate) fn invalid_argument(&self) -> *const u8 {
+    pub(crate) fn invalid_argument() -> *const u8 {
         (&raw const globals::e_invarg).cast()
     }
     #[inline(always)]
-    pub(crate) fn no_mapping(&self) -> [*const u8; 2] {
+    pub(crate) fn no_mapping() -> [*const u8; 2] {
         [E_NOMAP, E_NOABBR]
     }
     #[inline(always)]
-    pub(crate) fn expression_host(&self) -> *const crate::value::expression::ExpressionHost {
-        (&raw const reovim_expression_host).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn missing_entries(&self) -> *const u8 {
+    pub(crate) fn missing_entries() -> *const u8 {
         E_MAPSET_ENTRIES_MISSING
     }
     #[inline(always)]
-    pub(crate) fn buffers(&self) -> *const crate::input::buffer::BufferHost {
-        &raw const crate::input::buffer::retired::reovim_input_buffer_host
-    }
-    #[inline(always)]
-    pub(crate) fn expression_lock(&self) -> *mut i32 {
+    pub(crate) fn expression_lock() -> *mut i32 {
         (&raw mut globals::expr_map_lock).cast()
     }
     #[inline(always)]
-    pub(crate) fn message_row(&self) -> *mut i32 {
+    pub(crate) fn message_row() -> *mut i32 {
         (&raw mut globals::msg_row).cast()
     }
     #[inline(always)]
-    pub(crate) fn api_exists_errors(&self) -> [*const u8; 4] {
+    pub(crate) fn api_exists_errors() -> [*const u8; 4] {
         [
             E_MAPPING_EXISTS,
             E_ABBREVIATION_EXISTS,
@@ -211,25 +185,24 @@ impl MappingHost {
         ]
     }
     #[inline(always)]
-    pub fn callback_present(&self) -> u64 {
+    pub(crate) fn callback_present() -> u64 {
         1 << KEYMAP_CALLBACK
     }
     #[inline(always)]
-    pub(crate) fn description_present(&self) -> u64 {
+    pub(crate) fn description_present() -> u64 {
         1 << KEYMAP_DESC
     }
     #[inline(always)]
-    pub(crate) fn evaluation_messages(
-        &self,
-    ) -> *const crate::value::expression::evaluator::message::MessageHost {
+    pub(crate) fn evaluation_messages()
+    -> *const crate::value::expression::evaluator::message::MessageHost {
         (&raw const reovim_message_host).cast()
     }
     #[inline(always)]
-    pub(crate) fn dictionary_number_buffer(&self) -> *mut u8 {
+    pub(crate) fn dictionary_number_buffer() -> *mut u8 {
         (&raw mut crate::value::typval_retired::reovim_dictionary_number_buffer).cast()
     }
     #[inline(always)]
-    pub(crate) fn illegal_mode_format(&self) -> *const u8 {
+    pub(crate) fn illegal_mode_format() -> *const u8 {
         E_ILLEGAL_MAP_MODE
     }
 }
@@ -241,7 +214,7 @@ macro_rules! entry {
         /// Borrowed editor objects, options, and arguments satisfy the pinned C contract.
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
-            unsafe { super::$kernel($($arg,)* &raw const reovim_mapping_host) }
+            unsafe { super::$kernel($($arg),*) }
         }
     )*};
 }
@@ -310,7 +283,6 @@ pub unsafe extern "C" fn check_map(
             mp_ptr,
             local_ptr,
             rhs_lua,
-            &raw const reovim_mapping_host,
         )
     }
 }
@@ -320,9 +292,7 @@ pub unsafe extern "C" fn check_map(
 /// # Safety
 /// `lhs` and `rhs` are NUL-terminated strings.
 pub unsafe extern "C" fn add_map(lhs: *mut u8, rhs: *mut u8, mode: i32, buffer: bool) {
-    unsafe {
-        super::entry::reovim_mapping_add(lhs, rhs, mode, buffer, &raw const reovim_mapping_host)
-    }
+    unsafe { super::entry::reovim_mapping_add(lhs, rhs, mode, buffer) }
 }
 
 // `:abbreviate`, `:map`, `:unmap`, `:mapclear` and `:abclear` and friends.

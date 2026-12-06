@@ -5,8 +5,8 @@ use super::{
     read, write,
 };
 use crate::{
-    allocation::xstrdup, format::output::Builder, garray::array_host, highlight::HlAttrs,
-    maps::reovim_mh_put, storage::updates::Vector, terminfo::Param,
+    allocation::xstrdup, format::output::Builder, highlight::HlAttrs, maps::reovim_mh_put,
+    storage::updates::Vector, terminfo::Param,
 };
 
 #[repr(C)]
@@ -50,7 +50,6 @@ pub(crate) unsafe extern "C" fn reovim_tui_add_url(url: *const u8) -> i32 {
             size_of::<*const u8>(),
             2,
             &mut status,
-            array_host(),
         );
         if status != 0 {
             (*set)

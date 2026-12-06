@@ -9,7 +9,7 @@ const BUFFER_NUMBER_OFFSET: usize = 0;
 /// Host offsets, window lookup and persistent position storage match Native layouts.
 pub unsafe extern "C" fn reovim_viewport_virtcol(args: *const Value, result: *mut Value) {
     unsafe {
-        let v = (&raw const crate::value::typval_retired::reovim_value_host);
+        let _v = ();
         let mut first: i32 = 0;
         let mut last: i32 = 0;
         let mut window = *WINDOW;
@@ -17,7 +17,7 @@ pub unsafe extern "C" fn reovim_viewport_virtcol(args: *const Value, result: *mu
             if (*args.add(1)).kind != UNKNOWN && (*args.add(2)).kind != UNKNOWN {
                 let mut tab = ptr::null_mut();
                 window = funcs_retired::native::win_id2wp_tp(
-                    crate::value::reovim_tv_get_number_chk(v, args.add(2), ptr::null_mut()) as i32,
+                    crate::value::reovim_tv_get_number_chk(args.add(2), ptr::null_mut()) as i32,
                     &mut tab,
                 );
                 if window.is_null() || tab.is_null() {
@@ -53,11 +53,11 @@ pub unsafe extern "C" fn reovim_viewport_virtcol(args: *const Value, result: *mu
             }
         }
         if (*args.add(1)).kind != UNKNOWN
-            && crate::value::reovim_tv_get_number_chk(v, args.add(1), ptr::null_mut()) != 0
+            && crate::value::reovim_tv_get_number_chk(args.add(1), ptr::null_mut()) != 0
         {
-            crate::value::reovim_tv_list_alloc_ret(v, result, 2);
-            crate::value::reovim_tv_list_append_number(v, (*result).data.list, i64::from(first));
-            crate::value::reovim_tv_list_append_number(v, (*result).data.list, i64::from(last));
+            crate::value::reovim_tv_list_alloc_ret(result, 2);
+            crate::value::reovim_tv_list_append_number((*result).data.list, i64::from(first));
+            crate::value::reovim_tv_list_append_number((*result).data.list, i64::from(last));
         } else {
             (*result).data.number = i64::from(last);
         }

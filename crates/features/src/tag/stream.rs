@@ -277,10 +277,9 @@ pub(crate) unsafe fn reovim_tag_state_init(
     minimum: i32,
 ) {
     unsafe {
-        let r = &super::retired::reovim_regex_host;
-        (*s).filename = r.alloc(MAX_PATH + 1).cast();
+        (*s).filename = crate::regex::alloc(MAX_PATH + 1).cast();
         (*s).file = ptr::null_mut();
-        (*s).pattern = r.alloc(mem::size_of::<Pattern>()).cast();
+        (*s).pattern = crate::regex::alloc(mem::size_of::<Pattern>()).cast();
         (*(*s).pattern).pattern = pattern;
         (*(*s).pattern).len = crate::text::length(pattern) as i32;
         (*(*s).pattern).matched.prog = ptr::null_mut();
@@ -295,12 +294,11 @@ pub(crate) unsafe fn reovim_tag_state_init(
         (*s).priority = 0;
         (*s).minimum = minimum;
         (*s).line_size = LINE_SIZE;
-        (*s).line = r.alloc(LINE_SIZE as usize).cast();
+        (*s).line = crate::regex::alloc(LINE_SIZE as usize).cast();
         (*s).count = 0;
         (*s).stop = false;
         for i in 0..16 {
             crate::garray::reovim_ga_init(
-                &raw const crate::foundations::garray_retired::reovim_array_host,
                 ptr::addr_of_mut!((*s).arrays[i]),
                 mem::size_of::<*mut u8>() as i32,
                 100,
@@ -311,14 +309,10 @@ pub(crate) unsafe fn reovim_tag_state_init(
 }
 pub(crate) unsafe fn reovim_tag_state_free(s: *mut State) {
     unsafe {
-        let r = &super::retired::reovim_regex_host;
-        r.free((*s).filename.cast());
-        r.free((*s).line.cast());
-        crate::regex::boundaries::reovim_regex_free_program(
-            (*(*s).pattern).matched.prog,
-            &raw const super::retired::reovim_regex_boundary_host,
-        );
-        r.free((*s).pattern.cast());
+        crate::regex::free((*s).filename.cast());
+        crate::regex::free((*s).line.cast());
+        crate::regex::boundaries::reovim_regex_free_program((*(*s).pattern).matched.prog);
+        crate::regex::free((*s).pattern.cast());
     }
 }
 pub(crate) unsafe fn reovim_tag_help_init(s: *mut State) -> bool {
@@ -404,7 +398,6 @@ unsafe fn header(s: *mut State) -> bool {
                 true,
                 *super::retired::p_enc_ptr(),
                 true,
-                &raw const super::retired::reovim_mbyte_host,
             );
         }
         false
@@ -527,20 +520,18 @@ pub(crate) unsafe fn reovim_tag_convert_line(s: *mut State) {
             (*s).line,
             ptr::null_mut(),
             ptr::null_mut(),
-            &raw const super::retired::reovim_mbyte_host,
         );
         if result.is_null() {
             return;
         }
         let len = (crate::text::length(result) as i32) + 1;
-        let r = &super::retired::reovim_regex_host;
         if len > (*s).line_size {
-            r.free((*s).line.cast());
+            crate::regex::free((*s).line.cast());
             (*s).line = result;
             (*s).line_size = len;
         } else {
             ptr::copy_nonoverlapping(result, (*s).line, len as usize);
-            r.free(result.cast());
+            crate::regex::free(result.cast());
         }
     }
 }

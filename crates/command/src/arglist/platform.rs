@@ -16,24 +16,26 @@ pub(crate) unsafe fn reovim_arglist_expand_startup(
     unsafe {
         let saved = *suffixes;
         let global = h.global;
-        let old = reovim_xmalloc(
-            size_of::<*mut u8>() * (*global).entries.len as usize,
-            h.allocation,
-        )
-        .cast::<*mut u8>();
+        let old =
+            reovim_xmalloc(size_of::<*mut u8>() * (*global).entries.len as usize).cast::<*mut u8>();
         *suffixes = empty;
         for i in 0..(*global).entries.len {
-            *old.add(i as usize) = reovim_xstrdup((*entry(global, i)).name, h.allocation);
+            *old.add(i as usize) = reovim_xstrdup((*entry(global, i)).name);
         }
         let count = (*global).entries.len;
         let mut expanded = ptr::null_mut();
         let mut n = 0;
-        let paths = &*h.paths;
-        if paths.expand_wildcards(count, old, &mut n, &mut expanded, 2 | 4 | 8 | 0x200) != 0
+        if crate::paths::native::expand_wildcards(
+            count,
+            old,
+            &mut n,
+            &mut expanded,
+            2 | 4 | 8 | 0x200,
+        ) != 0
             && n > 0
         {
             reovim_arglist_set(global, n, expanded, 1, numbers, number_count, h);
-            paths.free_wild(count, old);
+            crate::paths::native::free_wild(count, old);
         }
         *suffixes = saved;
     }
@@ -56,11 +58,10 @@ pub(crate) unsafe fn reovim_arglist_adjust_slashes(h: &Host) {
             return;
         };
         adjust_list(h.global, adjust);
-        let w = &*h.windows;
-        let mut tab = *w.first_tab();
+        let mut tab = *crate::value::window::host::first_tab();
         while !tab.is_null() {
-            let mut win: *mut c_void = if tab == *w.current_tab() {
-                *w.first_win()
+            let mut win: *mut c_void = if tab == *crate::value::window::host::current_tab() {
+                *crate::value::window::host::first_win()
             } else {
                 load(tab, crate::value::window::TAB_FIRST)
             };

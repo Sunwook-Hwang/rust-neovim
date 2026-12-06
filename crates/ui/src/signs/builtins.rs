@@ -4,22 +4,22 @@ use crate::value::Value;
 const UNKNOWN: i32 = 0;
 const LIST: i32 = 4;
 const DICT: i32 = 5;
-unsafe fn get_string(tv: *const Value, h: &Host) -> *const u8 {
-    unsafe { value::reovim_tv_get_string_buf_chk(h.values(), tv, h.number_scratch()) }
+unsafe fn get_string(tv: *const Value) -> *const u8 {
+    unsafe { value::reovim_tv_get_string_buf_chk(tv, host_number_scratch()) }
 }
-unsafe fn unchecked_string(tv: *const Value, h: &Host) -> *const u8 {
+unsafe fn unchecked_string(tv: *const Value) -> *const u8 {
     unsafe {
-        let text = get_string(tv, h);
+        let text = get_string(tv);
         if text.is_null() {
-            (*h.values()).empty()
+            crate::value::host::empty()
         } else {
             text
         }
     }
 }
-unsafe fn find(dict: *const Dict, key: &CStr, h: &Host) -> *mut Value {
+unsafe fn find(dict: *const Dict, key: &CStr) -> *mut Value {
     unsafe {
-        let item = value::reovim_tv_dict_find(h.values(), dict, key.as_ptr().cast(), -1);
+        let item = value::reovim_tv_dict_find(dict, key.as_ptr().cast(), -1);
         if item.is_null() {
             ptr::null_mut()
         } else {
@@ -27,31 +27,31 @@ unsafe fn find(dict: *const Dict, key: &CStr, h: &Host) -> *mut Value {
         }
     }
 }
-unsafe fn buffer(tv: *mut Value, _h: &Host) -> *mut c_void {
+unsafe fn buffer(tv: *mut Value) -> *mut c_void {
     unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_e_get_buf_arg(tv) }
 }
-unsafe fn optional_dict(args: *const Value, index: usize, _h: &Host) -> bool {
+unsafe fn optional_dict(args: *const Value, index: usize) -> bool {
     unsafe {
         (*args.add(index)).kind == UNKNOWN
             || crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_check_dict(args, index as i32) != 0
     }
 }
-unsafe fn return_list(ret: *mut Value, len: i32, h: &Host) -> *mut List {
+unsafe fn return_list(ret: *mut Value, len: i32) -> *mut List {
     unsafe {
-        value::reovim_tv_list_alloc_ret(h.values(), ret, len as isize);
+        value::reovim_tv_list_alloc_ret(ret, len as isize);
         (*ret).data.list
     }
 }
-pub(super) unsafe fn f_sign_define(args: *mut Value, ret: *mut Value, h: &Host) {
+pub(super) unsafe fn f_sign_define(args: *mut Value, ret: *mut Value) {
     unsafe {
         if (*args).kind == LIST && (*args.add(1)).kind == UNKNOWN {
-            let out = return_list(ret, -3, h);
-            sign_define_multiple((*args).data.list, out, h);
+            let out = return_list(ret, -3);
+            sign_define_multiple((*args).data.list, out);
             return;
         }
         (*ret).data.number = -1;
-        let name = get_string(args, h);
-        if name.is_null() || !optional_dict(args, 1, h) {
+        let name = get_string(args);
+        if name.is_null() || !optional_dict(args, 1) {
             return;
         }
         let dict = if (*args.add(1)).kind == DICT {
@@ -59,40 +59,40 @@ pub(super) unsafe fn f_sign_define(args: *mut Value, ret: *mut Value, h: &Host) 
         } else {
             ptr::null_mut()
         };
-        (*ret).data.number = sign_define_from_dict(name.cast_mut(), dict, h) as i64;
+        (*ret).data.number = sign_define_from_dict(name.cast_mut(), dict) as i64;
     }
 }
-pub(super) unsafe fn f_sign_getdefined(args: *mut Value, ret: *mut Value, h: &Host) {
+pub(super) unsafe fn f_sign_getdefined(args: *mut Value, ret: *mut Value) {
     unsafe {
-        let out = return_list(ret, 0, h);
+        let out = return_list(ret, 0);
         if (*args).kind == UNKNOWN {
             let mut i = 0;
-            while i < (*h.names()).set.hash.keys {
-                let sp = *(*h.names())
+            while i < (*host_names()).set.hash.keys {
+                let sp = *(*host_names())
                     .values
                     .cast::<*mut Definition>()
                     .add(i as usize);
-                value::reovim_tv_list_append_dict(h.values(), out, sign_get_info_dict(sp, h));
+                value::reovim_tv_list_append_dict(out, sign_get_info_dict(sp));
                 i += 1;
             }
         } else {
-            let sp = lookup(unchecked_string(args, h), h);
+            let sp = lookup(unchecked_string(args));
             if !sp.is_null() {
-                value::reovim_tv_list_append_dict(h.values(), out, sign_get_info_dict(sp, h));
+                value::reovim_tv_list_append_dict(out, sign_get_info_dict(sp));
             }
         }
     }
 }
-pub(super) unsafe fn f_sign_getplaced(args: *mut Value, ret: *mut Value, h: &Host) {
+pub(super) unsafe fn f_sign_getplaced(args: *mut Value, ret: *mut Value) {
     unsafe {
-        let out = return_list(ret, 0, h);
+        let out = return_list(ret, 0);
         let mut buf = ptr::null_mut();
         let mut line = 0;
         let mut id = 0;
         let mut group = ptr::null();
         let mut error = false;
         if (*args).kind != UNKNOWN {
-            buf = buffer(args, h);
+            buf = buffer(args);
             if buf.is_null() {
                 return;
             }
@@ -101,23 +101,23 @@ pub(super) unsafe fn f_sign_getplaced(args: *mut Value, ret: *mut Value, h: &Hos
                     return;
                 }
                 let dict = (*args.add(1)).data.dict;
-                let v = find(dict, c"lnum", h);
+                let v = find(dict, c"lnum");
                 if !v.is_null() {
                     line = crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_get_lnum(v);
                     if line <= 0 {
                         return;
                     }
                 }
-                let v = find(dict, c"id", h);
+                let v = find(dict, c"id");
                 if !v.is_null() {
-                    id = value::reovim_tv_get_number_chk(h.values(), v, &mut error) as i32;
+                    id = value::reovim_tv_get_number_chk(v, &mut error) as i32;
                     if error {
                         return;
                     }
                 }
-                let v = find(dict, c"group", h);
+                let v = find(dict, c"group");
                 if !v.is_null() {
-                    group = get_string(v, h);
+                    group = get_string(v);
                     if group.is_null() {
                         return;
                     }
@@ -127,33 +127,33 @@ pub(super) unsafe fn f_sign_getplaced(args: *mut Value, ret: *mut Value, h: &Hos
                 }
             }
         }
-        sign_get_placed(buf, line, id, group, out, h);
+        sign_get_placed(buf, line, id, group, out);
     }
 }
-pub(super) unsafe fn f_sign_jump(args: *mut Value, ret: *mut Value, h: &Host) {
+pub(super) unsafe fn f_sign_jump(args: *mut Value, ret: *mut Value) {
     unsafe {
         (*ret).data.number = -1;
         let mut error = false;
-        let id = value::reovim_tv_get_number_chk(h.values(), args, &mut error) as i32;
+        let id = value::reovim_tv_get_number_chk(args, &mut error) as i32;
         if error {
             return;
         }
         if id <= 0 {
-            report_sign_error(4, ptr::null(), h);
+            report_sign_error(4, ptr::null());
             return;
         }
-        let mut group = get_string(args.add(1), h);
+        let mut group = get_string(args.add(1));
         if group.is_null() {
             return;
         }
         if *group == 0 {
             group = ptr::null();
         }
-        let buf = buffer(args.add(2), h);
+        let buf = buffer(args.add(2));
         if buf.is_null() {
             return;
         }
-        (*ret).data.number = sign_jump(id, group, buf, h) as i64;
+        (*ret).data.number = sign_jump(id, group, buf) as i64;
     }
 }
 pub(super) unsafe fn sign_place_from_dict(
@@ -162,30 +162,29 @@ pub(super) unsafe fn sign_place_from_dict(
     mut name_tv: *mut Value,
     mut buf_tv: *mut Value,
     dict: *const Dict,
-    h: &Host,
 ) -> i32 {
     unsafe {
         let mut id = 0;
         let mut error = false;
         if id_tv.is_null() {
-            id_tv = find(dict, c"id", h);
+            id_tv = find(dict, c"id");
         }
         if !id_tv.is_null() {
-            id = value::reovim_tv_get_number_chk(h.values(), id_tv, &mut error) as i32;
+            id = value::reovim_tv_get_number_chk(id_tv, &mut error) as i32;
             if error {
                 return -1;
             }
             if id < 0 {
-                report_sign_error(4, ptr::null(), h);
+                report_sign_error(4, ptr::null());
                 return -1;
             }
         }
         let mut group = ptr::null();
         if group_tv.is_null() {
-            group_tv = find(dict, c"group", h);
+            group_tv = find(dict, c"group");
         }
         if !group_tv.is_null() {
-            group = get_string(group_tv, h);
+            group = get_string(group_tv);
             if group.is_null() {
                 return -1;
             }
@@ -194,51 +193,51 @@ pub(super) unsafe fn sign_place_from_dict(
             }
         }
         if name_tv.is_null() {
-            name_tv = find(dict, c"name", h);
+            name_tv = find(dict, c"name");
         }
         if name_tv.is_null() {
             return -1;
         }
-        let name = get_string(name_tv, h);
+        let name = get_string(name_tv);
         if name.is_null() {
             return -1;
         }
         if buf_tv.is_null() {
-            buf_tv = find(dict, c"buffer", h);
+            buf_tv = find(dict, c"buffer");
         }
         if buf_tv.is_null() {
             return -1;
         }
-        let buf = buffer(buf_tv, h);
+        let buf = buffer(buf_tv);
         if buf.is_null() {
             return -1;
         }
         let mut line = 0;
-        let tv = find(dict, c"lnum", h);
+        let tv = find(dict, c"lnum");
         if !tv.is_null() {
             line = crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_get_lnum(tv);
             if line <= 0 {
-                report_sign_error(4, ptr::null(), h);
+                report_sign_error(4, ptr::null());
                 return -1;
             }
         }
         let mut priority = -1;
-        let tv = find(dict, c"priority", h);
+        let tv = find(dict, c"priority");
         if !tv.is_null() {
-            priority = value::reovim_tv_get_number_chk(h.values(), tv, &mut error) as i32;
+            priority = value::reovim_tv_get_number_chk(tv, &mut error) as i32;
             if error {
                 return -1;
             }
         }
         let mut uid = id as u32;
-        if sign_place(&mut uid, group, name, buf, line, priority, h) == 1 {
+        if sign_place(&mut uid, group, name, buf, line, priority) == 1 {
             uid as i32
         } else {
             -1
         }
     }
 }
-pub(super) unsafe fn f_sign_place(args: *mut Value, ret: *mut Value, h: &Host) {
+pub(super) unsafe fn f_sign_place(args: *mut Value, ret: *mut Value) {
     unsafe {
         (*ret).data.number = -1;
         let mut dict = ptr::null_mut();
@@ -249,14 +248,14 @@ pub(super) unsafe fn f_sign_place(args: *mut Value, ret: *mut Value, h: &Host) {
             dict = (*args.add(4)).data.dict;
         }
         (*ret).data.number =
-            sign_place_from_dict(args, args.add(1), args.add(2), args.add(3), dict, h) as i64;
+            sign_place_from_dict(args, args.add(1), args.add(2), args.add(3), dict) as i64;
     }
 }
-pub(super) unsafe fn f_sign_placelist(args: *mut Value, ret: *mut Value, h: &Host) {
+pub(super) unsafe fn f_sign_placelist(args: *mut Value, ret: *mut Value) {
     unsafe {
-        let out = return_list(ret, -3, h);
+        let out = return_list(ret, -3);
         if (*args).kind != LIST {
-            report_sign_error(5, ptr::null(), h);
+            report_sign_error(5, ptr::null());
             return;
         }
         let list = (*args).data.list;
@@ -274,53 +273,47 @@ pub(super) unsafe fn f_sign_placelist(args: *mut Value, ret: *mut Value, h: &Hos
                     ptr::null_mut(),
                     ptr::null_mut(),
                     (*tv).data.dict,
-                    h,
                 )
             } else {
-                report_sign_error(2, ptr::null(), h);
+                report_sign_error(2, ptr::null());
                 -1
             };
-            value::reovim_tv_list_append_number(h.values(), out, result as i64);
+            value::reovim_tv_list_append_number(out, result as i64);
             node = (*node).next;
         }
     }
 }
-pub(super) unsafe fn f_sign_undefine(args: *mut Value, ret: *mut Value, h: &Host) {
+pub(super) unsafe fn f_sign_undefine(args: *mut Value, ret: *mut Value) {
     unsafe {
         if (*args).kind == LIST && (*args.add(1)).kind == UNKNOWN {
-            let out = return_list(ret, -3, h);
-            sign_undefine_multiple((*args).data.list, out, h);
+            let out = return_list(ret, -3);
+            sign_undefine_multiple((*args).data.list, out);
             return;
         }
         (*ret).data.number = -1;
         if (*args).kind == UNKNOWN {
-            free_signs(h);
+            free_signs();
             (*ret).data.number = 0;
         } else {
-            let name = get_string(args, h);
-            if !name.is_null() && sign_undefine_by_name(name, h) == 1 {
+            let name = get_string(args);
+            if !name.is_null() && sign_undefine_by_name(name) == 1 {
                 (*ret).data.number = 0;
             }
         }
     }
 }
-pub(super) unsafe fn sign_unplace_from_dict(
-    group_tv: *const Value,
-    dict: *const Dict,
-    h: &Host,
-) -> i32 {
+pub(super) unsafe fn sign_unplace_from_dict(group_tv: *const Value, dict: *const Dict) -> i32 {
     unsafe {
         let mut group = if group_tv.is_null() {
             value::reovim_tv_dict_get_string(
-                h.values(),
                 dict,
                 c"group".as_ptr().cast(),
                 false,
-                h.number_scratch(),
+                host_number_scratch(),
             )
             .cast_const()
         } else {
-            unchecked_string(group_tv, h)
+            unchecked_string(group_tv)
         };
         if !group.is_null() && *group == 0 {
             group = ptr::null();
@@ -328,34 +321,29 @@ pub(super) unsafe fn sign_unplace_from_dict(
         let mut buf = ptr::null_mut();
         let mut id = 0;
         if !dict.is_null() {
-            let v = find(dict, c"buffer", h);
+            let v = find(dict, c"buffer");
             if !v.is_null() {
-                buf = buffer(v, h);
+                buf = buffer(v);
                 if buf.is_null() {
                     return -1;
                 }
             }
-            if !find(dict, c"id", h).is_null() {
-                id = value::reovim_tv_dict_get_number_def(
-                    h.values(),
-                    dict,
-                    c"id".as_ptr().cast(),
-                    0,
-                ) as i32;
+            if !find(dict, c"id").is_null() {
+                id = value::reovim_tv_dict_get_number_def(dict, c"id".as_ptr().cast(), 0) as i32;
                 if id <= 0 {
-                    report_sign_error(4, ptr::null(), h);
+                    report_sign_error(4, ptr::null());
                     return -1;
                 }
             }
         }
-        sign_unplace(buf, id, group, 0, h) - 1
+        sign_unplace(buf, id, group, 0) - 1
     }
 }
-pub(super) unsafe fn f_sign_unplace(args: *mut Value, ret: *mut Value, h: &Host) {
+pub(super) unsafe fn f_sign_unplace(args: *mut Value, ret: *mut Value) {
     unsafe {
         (*ret).data.number = -1;
         if crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_check_str(args, 0) == 0
-            || !optional_dict(args, 1, h)
+            || !optional_dict(args, 1)
         {
             return;
         }
@@ -364,14 +352,14 @@ pub(super) unsafe fn f_sign_unplace(args: *mut Value, ret: *mut Value, h: &Host)
         } else {
             ptr::null_mut()
         };
-        (*ret).data.number = sign_unplace_from_dict(args, dict, h) as i64;
+        (*ret).data.number = sign_unplace_from_dict(args, dict) as i64;
     }
 }
-pub(super) unsafe fn f_sign_unplacelist(args: *mut Value, ret: *mut Value, h: &Host) {
+pub(super) unsafe fn f_sign_unplacelist(args: *mut Value, ret: *mut Value) {
     unsafe {
-        let out = return_list(ret, -3, h);
+        let out = return_list(ret, -3);
         if (*args).kind != LIST {
-            report_sign_error(5, ptr::null(), h);
+            report_sign_error(5, ptr::null());
             return;
         }
         let list = (*args).data.list;
@@ -383,12 +371,12 @@ pub(super) unsafe fn f_sign_unplacelist(args: *mut Value, ret: *mut Value, h: &H
         while !node.is_null() {
             let tv = ptr::addr_of!((*node).value);
             let result = if (*tv).kind == DICT {
-                sign_unplace_from_dict(ptr::null(), (*tv).data.dict, h)
+                sign_unplace_from_dict(ptr::null(), (*tv).data.dict)
             } else {
-                report_sign_error(2, ptr::null(), h);
+                report_sign_error(2, ptr::null());
                 -1
             };
-            value::reovim_tv_list_append_number(h.values(), out, result as i64);
+            value::reovim_tv_list_append_number(out, result as i64);
             node = (*node).next;
         }
     }

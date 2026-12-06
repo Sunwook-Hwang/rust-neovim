@@ -11,9 +11,6 @@ const WATCHER_SIZE: usize = 192;
 const WATCHER_EVENTS: usize = 176;
 const CALLED_EMSG: *const i32 = (&raw const called_emsg).cast();
 const GOT_INT: *mut bool = (&raw mut got_int).cast();
-unsafe fn values() -> *const ValueHost {
-    &raw const crate::value::typval_retired::reovim_value_host
-}
 /// # Safety
 /// Watcher uses Native allocation and may outlive this call until its close callback runs.
 pub unsafe extern "C" fn reovim_wait_closed(watcher: *mut c_void) {
@@ -38,7 +35,6 @@ pub unsafe extern "C" fn reovim_wait_due(watcher: *mut c_void) {
 /// Arguments have the Native wait contract; callbacks may reenter the evaluator and mutate error state.
 pub unsafe extern "C" fn reovim_wait_builtin(args: *mut Value, result: *mut Value) {
     unsafe {
-        let v = values();
         (*result).kind = NUMBER;
         (*result).data.number = -1;
         if (*args).kind != NUMBER {
@@ -83,15 +79,8 @@ pub unsafe extern "C" fn reovim_wait_builtin(args: *mut Value, result: *mut Valu
             0
         };
         loop {
-            if reovim_eval_expr_typval(
-                (&raw const vars::retired::reovim_evaluator_host),
-                &expression,
-                false,
-                &mut argv,
-                0,
-                &mut value,
-            ) != 1
-                || crate::value::reovim_tv_get_number_chk(v, &value, &mut error) != 0
+            if reovim_eval_expr_typval(&expression, false, &mut argv, 0, &mut value) != 1
+                || crate::value::reovim_tv_get_number_chk(&value, &mut error) != 0
                 || *CALLED_EMSG > before_errors
                 || error
                 || *GOT_INT
@@ -121,7 +110,7 @@ pub unsafe extern "C" fn reovim_wait_builtin(args: *mut Value, result: *mut Valu
             *GOT_INT = false;
             funcs_retired::native::vgetc();
             (*result).data.number = -2;
-        } else if crate::value::reovim_tv_get_number_chk(v, &value, &mut error) != 0 {
+        } else if crate::value::reovim_tv_get_number_chk(&value, &mut error) != 0 {
             (*result).data.number = 0;
         }
         // Original expression result cleanup belongs to its evaluator; no new clear is added here.

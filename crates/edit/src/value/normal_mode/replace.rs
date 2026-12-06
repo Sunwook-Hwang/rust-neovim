@@ -6,14 +6,14 @@ use crate::{
     storage::change,
 };
 
-pub(super) unsafe fn nv_replace(h: &NormalHost, cap: *mut Command) {
+pub(super) unsafe fn nv_replace(cap: *mut Command) {
     unsafe {
         let oa = (*cap).operator;
-        if checkclearop(h, oa.cast()) {
+        if checkclearop(oa.cast()) {
             return;
         }
         if crate::value::normal_mode::retired::callbacks::prompt_not_editable() {
-            clearopbeep(h, oa.cast());
+            clearopbeep(oa.cast());
             return;
         }
         let mut literal = 0;
@@ -25,11 +25,11 @@ pub(super) unsafe fn nv_replace(h: &NormalHost, cap: *mut Command) {
         }
         let c = (*cap).next;
         if c < 0 {
-            clearopbeep(h, oa.cast());
+            clearopbeep(oa.cast());
             return;
         }
-        if *h.visual_active() {
-            *h.got_int() = false;
+        if *crate::value::normal_mode::host::visual_active() {
+            *crate::value::normal_mode::host::got_int() = false;
             if literal != 0 {
                 (*cap).next = match c {
                     13 => -1,
@@ -37,15 +37,10 @@ pub(super) unsafe fn nv_replace(h: &NormalHost, cap: *mut Command) {
                     _ => c,
                 };
             }
-            nv_operator(h, cap.cast());
+            nv_operator(cap.cast());
             return;
         }
         let count = (*cap).count_one;
-        let _m = &*h.messages();
-        let insert = &*(&raw const crate::input::edit::retired::reovim_insert_text_host)
-            .cast::<crate::input::edit::text::InsertTextHost>();
-        let edit = (&raw const crate::input::edit::retired::reovim_edit_host);
-        let _view = &crate::cursor::viewport::retired::reovim_viewport_host;
         if crate::value::normal_mode::retired::callbacks::virtual_is_active() {
             if !crate::value::normal_mode::retired::callbacks::save_cursor() {
                 return;
@@ -54,29 +49,28 @@ pub(super) unsafe fn nv_replace(h: &NormalHost, cap: *mut Command) {
             if matches!(chr, 0 | 9) {
                 let mut context =
                     core::mem::MaybeUninit::<edit::text::CharacterSizeContext>::uninit();
-                let col = cursor::reovim_getviscol(crate::cursor::hosts::cursor());
+                let col = cursor::reovim_getviscol();
                 cursor::reovim_coladvance_force(
                     if chr == 0 { col + count } else { col },
                     context.as_mut_ptr().cast(),
-                    crate::cursor::hosts::cursor(),
                 );
                 if chr == 0 {
-                    (*cursor(h)).col -= count;
+                    (*cursor()).col -= count;
                 }
             }
         }
-        if (cursor::reovim_get_cursor_pos_len(crate::cursor::hosts::cursor()) as usize)
-            < count as u32 as usize
+        if (cursor::reovim_get_cursor_pos_len() as usize) < count as u32 as usize
             || crate::value::normal_mode::retired::mb_charlen(
                 crate::value::normal_mode::retired::get_cursor_pos_ptr().cast(),
             ) < count
         {
-            clearopbeep(h, oa.cast());
+            clearopbeep(oa.cast());
             return;
         }
         if literal == 0
             && c == 9
-            && (load::<i32>(*h.current_buf(), 10388_usize) != 0 || *h.smarttab() != 0)
+            && (load::<i32>(*crate::value::normal_mode::host::current_buf(), 10388_usize) != 0
+                || *crate::value::normal_mode::host::smarttab() != 0)
         {
             crate::value::normal_mode::retired::stuffnumReadbuff(count);
             for key in [i32::from(b'R'), 9, 27] {
@@ -88,18 +82,15 @@ pub(super) unsafe fn nv_replace(h: &NormalHost, cap: *mut Command) {
             return;
         }
         if literal == 0 && matches!(c, 10 | 13) {
-            change::reovim_change_delete_characters(
-                count,
-                0,
-                (&raw const crate::storage::change::retired::reovim_storage_change_host),
-            );
+            change::reovim_change_delete_characters(count, 0);
             crate::value::normal_mode::retired::stuffcharReadbuff(13);
             crate::value::normal_mode::retired::stuffcharReadbuff(27);
-            invoke_edit(h, cap.cast(), 1, i32::from(b'r'), 0);
+            invoke_edit(cap.cast(), 1, i32::from(b'r'), 0);
         } else {
-            prep_redo(h, (*oa).register, count, 0, i32::from(b'r'), 0, literal, 0);
-            *field::<Position>(*h.current_buf(), 7704_usize) = *cursor(h);
-            let state = *h.state();
+            prep_redo((*oa).register, count, 0, i32::from(b'r'), 0, literal, 0);
+            *field::<Position>(*crate::value::normal_mode::host::current_buf(), 7704_usize) =
+                *cursor();
+            let state = *crate::value::normal_mode::host::state();
             if (*cap).composing_length > 0 {
                 crate::value::normal_mode::retired::AppendToRedobuff(
                     (&raw const (*cap).composing).cast(),
@@ -108,34 +99,31 @@ pub(super) unsafe fn nv_replace(h: &NormalHost, cap: *mut Command) {
                 crate::value::normal_mode::retired::AppendCharToRedobuff(c);
             }
             for _ in 0..count {
-                *h.state() = 0x110; // MODE_REPLACE
+                *crate::value::normal_mode::host::state() = 0x110; // MODE_REPLACE
                 if matches!(c, 5 | 25) {
-                    let other = (*cursor(h)).line + if c == 25 { -1 } else { 1 };
-                    let copied = edit::text::reovim_ins_copychar(other, insert);
+                    let other = (*cursor()).line + if c == 25 { -1 } else { 1 };
+                    let copied = edit::text::reovim_ins_copychar(other);
                     if copied != 0 {
-                        change::reovim_change_insert_character(copied, (&raw const crate::storage::change::retired::reovim_storage_change_host));
+                        change::reovim_change_insert_character(copied);
                     } else {
-                        (*cursor(h)).col += 1;
+                        (*cursor()).col += 1;
                     }
                 } else if (*cap).composing_length != 0 {
                     change::reovim_change_insert_character_bytes(
                         (&raw mut (*cap).composing).cast(),
                         (*cap).composing_length as usize,
-                        (&raw const crate::storage::change::retired::reovim_storage_change_host),
                     );
                 } else {
-                    change::reovim_change_insert_character(
-                        c,
-                        (&raw const crate::storage::change::retired::reovim_storage_change_host),
-                    );
+                    change::reovim_change_insert_character(c);
                 }
-                *h.state() = state;
+                *crate::value::normal_mode::host::state() = state;
             }
-            (*cursor(h)).col -= 1;
+            (*cursor()).col -= 1;
             crate::value::normal_mode::retired::mb_adjust_cursor();
-            *field::<Position>(*h.current_buf(), 7728_usize) = *cursor(h);
-            set_curswant_later(h, true);
-            edit::reovim_set_last_insert(c, edit);
+            *field::<Position>(*crate::value::normal_mode::host::current_buf(), 7728_usize) =
+                *cursor();
+            set_curswant_later(true);
+            edit::reovim_set_last_insert(c);
         }
         crate::value::normal_mode::retired::foldUpdateAfterInsert();
     }

@@ -3,7 +3,7 @@
 use crate::spell_characters::{self as characters, OFF_B_P_SPL, OFF_W_P_SPELL};
 use crate::spell_dictionary::{repl_from, repl_to};
 use crate::spell_language as language;
-use crate::spell_navigation::{self as navigation, NavigationHost};
+use crate::spell_navigation as navigation;
 use crate::spell_suggest_drive::{self as suggest_drive, sps_limit};
 use crate::spell_suggest_list::{self as suggest_list, SugInfo, Suggest};
 use crate::spell_suggest_score as suggest_score;
@@ -40,8 +40,6 @@ const M_REPLACES: i32 = 5;
 const FORWARD: i32 = 1;
 const SMT_ALL: i32 = 0;
 const OFF_W_CURSOR: usize = 136;
-
-const NAV_HOST: NavigationHost = NavigationHost(0);
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -162,7 +160,6 @@ unsafe fn suggest(count: i32) {
                     SMT_ALL,
                     true,
                     ptr::null_mut(),
-                    &NAV_HOST,
                 ) == 0
                     || (*cursor()).col > prev_cursor.col)
             {
@@ -186,7 +183,6 @@ unsafe fn suggest(count: i32) {
                 *curwin_ptr(),
                 (*cursor()).lnum,
                 (*cursor()).col,
-                &NAV_HOST,
             );
 
             let mut len = 0usize;

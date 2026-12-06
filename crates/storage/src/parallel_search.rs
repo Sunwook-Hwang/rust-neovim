@@ -6,7 +6,7 @@
 //! `memchr`/`memmem` SIMD, merging results in deterministic ascending `(lnum, col)`
 //! order while honoring `<C-c>` cancellation via a shared `AtomicBool`.
 
-use crate::memline::{self, DataBlock, Host as MemlineHost, MASK};
+use crate::memline::{self, DataBlock, MASK};
 use core::ffi::c_void;
 use core::ptr;
 use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -176,7 +176,6 @@ unsafe fn collect_blocks(
     buf: *mut c_void,
     start_lnum: i32,
     end_lnum: i32,
-    ml: *const MemlineHost,
 ) -> Option<(Vec<BlockRef>, usize)> {
     if start_lnum > end_lnum || start_lnum < 1 {
         return Some((Vec::new(), 0));
@@ -184,7 +183,7 @@ unsafe fn collect_blocks(
     // SAFETY: `buf` and `ml` are live main-thread pointers; flushing commits any dirty
     // cached line into its `DataBlock` before we take read-only block snapshots.
     unsafe {
-        let l = memline::lines(buf, &*ml);
+        let l = memline::lines(buf);
         if (*l).file.is_null() {
             return None;
         }
@@ -199,14 +198,14 @@ unsafe fn collect_blocks(
         if start_lnum > hi_limit {
             return Some((Vec::new(), 0));
         }
-        memline::reovim_ml_flush(buf, false, ml);
+        memline::reovim_ml_flush(buf, false);
 
         let est_blocks = ((hi_limit - start_lnum) as usize / 64).max(16);
         let mut blocks = Vec::with_capacity(est_blocks);
         let mut total_bytes: usize = 0;
         let mut cur = start_lnum;
         while cur <= hi_limit {
-            let block = memline::reovim_ml_find(buf, cur, 0x13, ml);
+            let block = memline::reovim_ml_find(buf, cur, 0x13);
             if block.is_null() {
                 return None;
             }
@@ -672,7 +671,6 @@ unsafe fn scan_large_file_all(
     start_lnum: i32,
     end_lnum: i32,
     pat: SimplePattern<'_>,
-    ml: *const MemlineHost,
     got_int: *const bool,
     breakcheck: Option<unsafe extern "C-unwind" fn()>,
     deadline: Option<std::time::Instant>,
@@ -682,7 +680,7 @@ unsafe fn scan_large_file_all(
     }
     // SAFETY: Caller guarantees main-thread ownership of `buf` and `ml`.
     unsafe {
-        memline::reovim_ml_flush(buf, false, ml);
+        memline::reovim_ml_flush(buf, false);
     }
     // SAFETY: `buf` is live on the main thread and dirty line was just flushed.
     let Some(snap) = (unsafe { crate::large_file::search_snapshot(buf, start_lnum, end_lnum) })
@@ -770,7 +768,6 @@ unsafe fn find_large_file_first(
     end_lnum: i32,
     dir: i32,
     pat: SimplePattern<'_>,
-    ml: *const MemlineHost,
     got_int: *const bool,
     breakcheck: Option<unsafe extern "C-unwind" fn()>,
     deadline: Option<std::time::Instant>,
@@ -781,7 +778,7 @@ unsafe fn find_large_file_first(
     }
     // SAFETY: Caller guarantees main-thread ownership of `buf` and `ml`.
     unsafe {
-        memline::reovim_ml_flush(buf, false, ml);
+        memline::reovim_ml_flush(buf, false);
     }
     // SAFETY: `buf` is live on the main thread and dirty line was just flushed.
     let Some(snap) = (unsafe { crate::large_file::search_snapshot(buf, start_lnum, end_lnum) })
@@ -1010,15 +1007,12 @@ pub unsafe fn scan_matching_lines(
     start_lnum: i32,
     end_lnum: i32,
     pat: SimplePattern<'_>,
-    ml: *const MemlineHost,
     got_int: *const bool,
     breakcheck: Option<unsafe extern "C-unwind" fn()>,
 ) -> ScanOutcome<Vec<LineHit>> {
     // SAFETY: Caller guarantees main-thread ownership of `buf`, `ml`, and `got_int`.
     unsafe {
-        scan_matching_lines_with_deadline(
-            buf, start_lnum, end_lnum, pat, ml, got_int, breakcheck, None,
-        )
+        scan_matching_lines_with_deadline(buf, start_lnum, end_lnum, pat, got_int, breakcheck, None)
     }
 }
 
@@ -1032,7 +1026,6 @@ pub unsafe fn scan_matching_lines_with_deadline(
     start_lnum: i32,
     end_lnum: i32,
     pat: SimplePattern<'_>,
-    ml: *const MemlineHost,
     got_int: *const bool,
     breakcheck: Option<unsafe extern "C-unwind" fn()>,
     deadline: Option<std::time::Instant>,
@@ -1045,13 +1038,12 @@ pub unsafe fn scan_matching_lines_with_deadline(
         // SAFETY: Caller guarantees main-thread ownership of `buf`, `ml`, and `got_int`.
         return unsafe {
             scan_large_file_all(
-                buf, start_lnum, end_lnum, pat, ml, got_int, breakcheck, deadline,
+                buf, start_lnum, end_lnum, pat, got_int, breakcheck, deadline,
             )
         };
     }
     // SAFETY: Caller guarantees main-thread ownership of `buf` and `ml`.
-    let Some((blocks, total_bytes)) = (unsafe { collect_blocks(buf, start_lnum, end_lnum, ml) })
-    else {
+    let Some((blocks, total_bytes)) = (unsafe { collect_blocks(buf, start_lnum, end_lnum) }) else {
         return ScanOutcome::Fallback;
     };
     if blocks.is_empty() {
@@ -1137,7 +1129,6 @@ pub unsafe fn find_first_matching_line(
     end_lnum: i32,
     dir: i32,
     pat: SimplePattern<'_>,
-    ml: *const MemlineHost,
     got_int: *const bool,
     breakcheck: Option<unsafe extern "C-unwind" fn()>,
     deadline: Option<std::time::Instant>,
@@ -1150,13 +1141,12 @@ pub unsafe fn find_first_matching_line(
         // SAFETY: Caller guarantees main-thread ownership of `buf`, `ml`, and `got_int`.
         return unsafe {
             find_large_file_first(
-                buf, start_lnum, end_lnum, dir, pat, ml, got_int, breakcheck, deadline,
+                buf, start_lnum, end_lnum, dir, pat, got_int, breakcheck, deadline,
             )
         };
     }
     // SAFETY: Caller guarantees main-thread ownership of `buf` and `ml`.
-    let Some((blocks, total_bytes)) = (unsafe { collect_blocks(buf, start_lnum, end_lnum, ml) })
-    else {
+    let Some((blocks, total_bytes)) = (unsafe { collect_blocks(buf, start_lnum, end_lnum) }) else {
         return ScanOutcome::Fallback;
     };
     if blocks.is_empty() {

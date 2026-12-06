@@ -13,10 +13,7 @@
 use super::{reovim_event_libuv_proc_libuv_proc_close, reovim_event_libuv_proc_libuv_proc_spawn};
 use crate::runtime_rs::uv::error::UvError;
 use crate::{
-    event::{
-        libuv_proc_host, proc_host, rstream_host, runtime, server, socket, socket_host,
-        stream_host, wstream,
-    },
+    event::socket,
     ffi::libc_ext::snprintf,
     garray::GArray,
     startup::{
@@ -176,7 +173,6 @@ pub(crate) unsafe extern "C" fn reovim_socket_alive_scratch(
             addr,
             stream.as_mut_ptr().cast(),
             req.as_mut_ptr().cast(),
-            &raw const reovim_socket_host,
         )
     }
 }
@@ -312,26 +308,10 @@ pub(crate) unsafe extern "C" fn reovim_server_init_error(
     }
 }
 
-pub static reovim_libuv_proc_host: libuv_proc_host::Host = 0;
-
-pub static reovim_event_runtime_host: runtime::Host = 0;
-
-pub static reovim_stream_host: stream_host::Host = 0;
-
-pub static reovim_rstream_host: rstream_host::Host = 0;
-
-pub static reovim_wstream_host: wstream::Host = 0;
-
-pub static reovim_proc_host: proc_host::Host = 0;
-
-pub static reovim_socket_host: socket_host::Host = 0;
-
-pub static reovim_server_host: server::Host = 0;
-
 pub unsafe extern "C" fn libuv_proc_spawn(uvproc: *mut c_void) -> i32 {
-    unsafe { reovim_event_libuv_proc_libuv_proc_spawn(uvproc, &raw const reovim_libuv_proc_host) }
+    unsafe { reovim_event_libuv_proc_libuv_proc_spawn(uvproc) }
 }
 
 pub unsafe extern "C" fn libuv_proc_close(uvproc: *mut c_void) {
-    unsafe { reovim_event_libuv_proc_libuv_proc_close(uvproc, &raw const reovim_libuv_proc_host) }
+    unsafe { reovim_event_libuv_proc_libuv_proc_close(uvproc) }
 }

@@ -1,6 +1,6 @@
 //! Autocommand storage owns reference release and stable deferred compaction.
 use crate::{
-    garray::{ArrayHost, string_len},
+    garray::string_len,
     maps::{self, Map},
     script::api_object::ApiString,
     value::abi_types::{Command, Commands},
@@ -12,14 +12,14 @@ pub(super) unsafe fn unref_pattern(pat: *mut crate::value::abi_types::Pattern) {
     unsafe {
         (*pat).refs -= 1;
         if (*pat).refs == 0 {
-            (*ARRAYS).free((*pat).pattern.cast());
+            reovim_base::array_host::free((*pat).pattern.cast());
             (*pat).pattern = ptr::null_mut();
-            (*ARRAYS).free((*pat).name.cast());
+            reovim_base::array_host::free((*pat).name.cast());
             (*pat).name = ptr::null_mut();
             // Non-null `(*pat).regex` pointers are refcounted in `registration::INTERNED_REGEX`.
             super::registration::release_interned_regex((*pat).regex);
             (*pat).regex = ptr::null_mut();
-            (*ARRAYS).free(pat.cast());
+            reovim_base::array_host::free(pat.cast());
         }
     }
 }
@@ -32,12 +32,12 @@ pub(super) unsafe fn release(ac: *mut Command) {
         }
         (*ac).pattern = ptr::null_mut();
         if !(*ac).command.is_null() {
-            (*ARRAYS).free((*ac).command.cast());
+            reovim_base::array_host::free((*ac).command.cast());
             (*ac).command = ptr::null_mut();
         } else {
             crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(ptr::addr_of_mut!((*ac).callback));
         }
-        (*ARRAYS).free((*ac).desc.cast());
+        reovim_base::array_host::free((*ac).desc.cast());
         (*ac).desc = ptr::null_mut();
         if (*ac).id > 0 {
             DEAD_IDS.with_borrow_mut(|ids| ids.insert((*ac).id));
@@ -55,7 +55,7 @@ thread_local! {
 }
 unsafe fn destroy(commands: *mut Commands) {
     unsafe {
-        (*ARRAYS).free((*commands).items.cast());
+        reovim_base::array_host::free((*commands).items.cast());
         (*commands).items = ptr::null_mut();
         (*commands).size = 0;
         (*commands).capacity = 0;
@@ -179,7 +179,7 @@ export!(reovim_autocmd_handler_string, (ac:*mut Command) -> *mut u8,|| {
         crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_to_string(ptr::addr_of_mut!((*ac).callback),ptr::null_mut())
     } else {
         let length=string_len((*ac).command)+1;
-        let result=(*ARRAYS).alloc(length).cast::<u8>();
+        let result=reovim_base::array_host::alloc(length).cast::<u8>();
         ptr::copy_nonoverlapping((*ac).command,result,length);
         result
     }
@@ -195,14 +195,14 @@ export!(reovim_autocmd_free_all, () -> (),|| {
     DEAD_IDS.with_borrow_mut(std::collections::HashSet::clear);
     for i in 0..(*NAMES).set.hash.keys {
         let name=(*NAMES).set.keys.cast::<ApiString>().add(i as usize);
-        (*ARRAYS).free((*name).data.cast());
+        reovim_base::array_host::free((*name).data.cast());
     }
-    maps::reovim_map_destroy(NAMES,ARRAYS);
+    maps::reovim_map_destroy(NAMES);
     for i in 0..(*IDS).set.hash.keys {
         let name=(*IDS).values.cast::<ApiString>().add(i as usize);
-        (*ARRAYS).free((*name).data.cast());
+        reovim_base::array_host::free((*name).data.cast());
     }
-    maps::reovim_map_destroy(IDS,ARRAYS);
+    maps::reovim_map_destroy(IDS);
     super::registration::free_interned_regexes();
 });
 /// # Safety
@@ -245,9 +245,6 @@ pub(crate) const BUSY: *const bool =
     (&raw const crate::startup::globals_retired::autocmd_busy).cast();
 /// `&au_need_clean`
 pub(crate) const NEED_CLEAN: *mut bool = &raw mut crate::autocmd::retired::au_need_clean;
-/// `&reovim_array_host`
-pub(crate) const ARRAYS: *const ArrayHost =
-    &raw const crate::foundations::garray_retired::reovim_array_host;
 /// `&map_augroup_name_to_id`
 pub(crate) const NAMES: *mut Map = &raw mut crate::autocmd::retired::map_augroup_name_to_id;
 /// `&map_augroup_id_to_name`

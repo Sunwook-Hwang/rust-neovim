@@ -17,7 +17,7 @@ use super::{
 use crate::{
     decoration::{ApiDict, ApiString},
     filesystem::{Stat, reovim_os_fileinfo},
-    value::{Payload, Value, mbyte::Position, window::reovim_window_host},
+    value::{Payload, Value, mbyte::Position},
 };
 use core::{
     ffi::c_char,
@@ -390,7 +390,7 @@ pub(super) fn write_layout() -> &'static WriteLayout {
         tab_next: crate::value::window::TAB_NEXT,
         tab_first: crate::value::window::TAB_FIRST,
         win_next: crate::value::window::WIN_NEXT,
-        win_pos: reovim_window_host.win_cursor(),
+        win_pos: crate::value::window::host::win_cursor(),
         changes: crate::value::window::BUFFER_CHANGE_MARKS,
         change_count: crate::value::window::BUFFER_CHANGE_COUNT,
     })

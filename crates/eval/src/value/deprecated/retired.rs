@@ -5,7 +5,7 @@
 #![allow(non_upper_case_globals)]
 use crate::garray::GArray;
 use crate::value::expression::evaluator::CallbackReader;
-use crate::value::{Callback, Value, ValueHost};
+use crate::value::{Callback, Value};
 use core::ffi::c_void;
 
 pub(super) use crate::command::ex_cmds_retired::retired_check_secure as check_secure;
@@ -14,7 +14,6 @@ use crate::startup::globals_retired::{e_api_spawn_failed, e_invarg, e_invarg2, f
 use crate::value::expression::evaluator::channel_builtins::channel_builtins_funcs_retired::f_jobstop;
 use crate::value::expression::evaluator::job_start::job_start_funcs_retired::f_jobstart;
 use crate::value::expression::evaluator::retired::find_job;
-use crate::value::typval_retired::reovim_value_host;
 
 /// `kChannelStdinPipe` (channel_defs.h) and `kChannelPartRpc` (channel.h).
 const CHANNEL_STDIN_PIPE: i32 = 0;
@@ -23,9 +22,6 @@ const CHANNEL_PART_RPC: i32 = 3;
 pub(super) const B_NEXT: usize = 120;
 pub(super) const B_FNUM: usize = 0;
 
-pub(super) const fn values() -> *const ValueHost {
-    (&raw const reovim_value_host).cast::<ValueHost>()
-}
 pub(super) const fn invalid_argument() -> *const u8 {
     (&raw const e_invarg).cast()
 }

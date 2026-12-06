@@ -1,228 +1,215 @@
 //! Ex display and insertion-mode controllers keep Native redraw/state callback order.
-use super::ranges::{Exarg, RangeHost};
+use super::ranges::Exarg;
 use crate::value::mbyte::Position;
 use core::{ffi::c_void, ptr};
-#[repr(C)]
-pub struct DisplayHost(pub u8);
-impl DisplayHost {
-    #[inline(always)]
-    pub(crate) fn range(&self) -> *const RangeHost {
-        &raw const super::ex_docmd_retired::reovim_ex_range_host
-    }
-    #[inline(always)]
-    pub(crate) fn offsets(&self) -> *const usize {
-        super::ex_docmd_retired::reovim_ex_display_offsets.as_ptr()
-    }
-    #[inline(always)]
-    pub(crate) fn ids(&self) -> *const i32 {
-        super::ex_docmd_retired::reovim_ex_display_ids.as_ptr()
-    }
-    #[inline(always)]
-    pub(crate) fn state(&self) -> *const i32 {
-        (&raw const crate::startup::globals_retired::State).cast::<i32>()
-    }
-    #[inline(always)]
-    pub(crate) fn insert_mode(&self) -> i32 {
-        16
-    }
-    #[inline(always)]
-    pub(crate) fn command_mode(&self) -> i32 {
-        8
-    }
-    #[inline(always)]
-    pub(crate) fn restart(&self) -> *mut i32 {
-        (&raw mut crate::startup::globals_retired::restart_edit).cast::<i32>()
-    }
-    #[inline(always)]
-    pub(crate) fn stop_insert(&self) -> *mut bool {
-        (&raw mut crate::startup::globals_retired::stop_insert_mode).cast::<bool>()
-    }
-    #[inline(always)]
-    pub(crate) fn visual(&self) -> *const bool {
-        (&raw const crate::startup::globals_retired::VIsual_active).cast::<bool>()
-    }
-    #[inline(always)]
-    pub(crate) fn preview(&self) -> *const bool {
-        (&raw const crate::startup::globals_retired::cmdpreview).cast::<bool>()
-    }
-    #[inline(always)]
-    pub(crate) fn disabled(&self) -> *mut i32 {
-        (&raw mut crate::startup::globals_retired::RedrawingDisabled).cast::<i32>()
-    }
-    #[inline(always)]
-    pub(crate) fn lazy(&self) -> *mut i32 {
-        (&raw mut crate::startup::globals_retired::p_lz).cast::<i32>()
-    }
-    #[inline(always)]
-    pub(crate) fn must_redraw(&self) -> *mut i32 {
-        (&raw mut crate::startup::globals_retired::must_redraw).cast::<i32>()
-    }
-    #[inline(always)]
-    pub(crate) fn redraw_command(&self) -> *mut bool {
-        (&raw mut crate::startup::globals_retired::redraw_cmdline).cast::<bool>()
-    }
-    #[inline(always)]
-    pub(crate) fn need_title(&self) -> *const bool {
-        (&raw const crate::startup::globals_retired::need_maketitle).cast::<bool>()
-    }
-    #[inline(always)]
-    pub(crate) fn message_output(&self) -> *mut bool {
-        (&raw mut crate::startup::globals_retired::msg_didout).cast::<bool>()
-    }
-    #[inline(always)]
-    pub(crate) fn message_column(&self) -> *mut i32 {
-        (&raw mut crate::startup::globals_retired::msg_col).cast::<i32>()
-    }
-    #[inline(always)]
-    pub(crate) fn wait_return(&self) -> *mut bool {
-        (&raw mut crate::startup::globals_retired::need_wait_return).cast::<bool>()
-    }
-    #[inline(always)]
-    pub(crate) fn exiting(&self) -> *mut bool {
-        (&raw mut crate::startup::globals_retired::exiting).cast::<bool>()
-    }
-    #[inline(always)]
-    pub(crate) unsafe fn check_cursor(&self, wp: *mut c_void) {
-        unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(wp.cast()) }
-    }
+
+#[inline(always)]
+pub(crate) fn offsets() -> *const usize {
+    super::ex_docmd_retired::reovim_ex_display_offsets.as_ptr()
 }
-unsafe fn field<T>(p: *mut c_void, i: usize, h: &DisplayHost) -> *mut T {
-    unsafe { p.cast::<u8>().add(*h.offsets().add(i)).cast() }
+#[inline(always)]
+pub(crate) fn ids() -> *const i32 {
+    super::ex_docmd_retired::reovim_ex_display_ids.as_ptr()
 }
-unsafe fn window(h: &DisplayHost) -> *mut c_void {
-    unsafe { *(*h.range()).window() }
+#[inline(always)]
+pub(crate) fn state() -> *const i32 {
+    (&raw const crate::startup::globals_retired::State).cast::<i32>()
 }
-unsafe fn id(h: &DisplayHost, i: usize) -> i32 {
-    unsafe { *h.ids().add(i) }
+#[inline(always)]
+pub(crate) fn insert_mode() -> i32 {
+    16
+}
+#[inline(always)]
+pub(crate) fn command_mode() -> i32 {
+    8
+}
+#[inline(always)]
+pub(crate) fn restart() -> *mut i32 {
+    (&raw mut crate::startup::globals_retired::restart_edit).cast::<i32>()
+}
+#[inline(always)]
+pub(crate) fn stop_insert() -> *mut bool {
+    (&raw mut crate::startup::globals_retired::stop_insert_mode).cast::<bool>()
+}
+#[inline(always)]
+pub(crate) fn visual() -> *const bool {
+    (&raw const crate::startup::globals_retired::VIsual_active).cast::<bool>()
+}
+#[inline(always)]
+pub(crate) fn preview() -> *const bool {
+    (&raw const crate::startup::globals_retired::cmdpreview).cast::<bool>()
+}
+#[inline(always)]
+pub(crate) fn disabled() -> *mut i32 {
+    (&raw mut crate::startup::globals_retired::RedrawingDisabled).cast::<i32>()
+}
+#[inline(always)]
+pub(crate) fn lazy() -> *mut i32 {
+    (&raw mut crate::startup::globals_retired::p_lz).cast::<i32>()
+}
+#[inline(always)]
+pub(crate) fn must_redraw() -> *mut i32 {
+    (&raw mut crate::startup::globals_retired::must_redraw).cast::<i32>()
+}
+#[inline(always)]
+pub(crate) fn redraw_command() -> *mut bool {
+    (&raw mut crate::startup::globals_retired::redraw_cmdline).cast::<bool>()
+}
+#[inline(always)]
+pub(crate) fn need_title() -> *const bool {
+    (&raw const crate::startup::globals_retired::need_maketitle).cast::<bool>()
+}
+#[inline(always)]
+pub(crate) fn message_output() -> *mut bool {
+    (&raw mut crate::startup::globals_retired::msg_didout).cast::<bool>()
+}
+#[inline(always)]
+pub(crate) fn message_column() -> *mut i32 {
+    (&raw mut crate::startup::globals_retired::msg_col).cast::<i32>()
+}
+#[inline(always)]
+pub(crate) fn wait_return() -> *mut bool {
+    (&raw mut crate::startup::globals_retired::need_wait_return).cast::<bool>()
+}
+#[inline(always)]
+pub(crate) fn exiting() -> *mut bool {
+    (&raw mut crate::startup::globals_retired::exiting).cast::<bool>()
+}
+#[inline(always)]
+pub(crate) unsafe fn check_cursor(wp: *mut c_void) {
+    unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(wp.cast()) }
+}
+unsafe fn field<T>(p: *mut c_void, i: usize) -> *mut T {
+    unsafe { p.cast::<u8>().add(*self::offsets().add(i)).cast() }
+}
+unsafe fn window() -> *mut c_void {
+    unsafe { *super::ranges::window() }
+}
+unsafe fn id(i: usize) -> i32 {
+    unsafe { *self::ids().add(i) }
 }
 /// # Safety
 /// Current window and insertion globals are reread after Native callbacks.
-pub unsafe extern "C-unwind" fn reovim_ex_startinsert(e: *mut Exarg, host: *const DisplayHost) {
+pub unsafe extern "C-unwind" fn reovim_ex_startinsert(e: *mut Exarg) {
     unsafe {
-        let h = &*host;
         if (*e).forceit != 0 {
-            let p = field::<Position>(window(h), 0, h);
+            let p = field::<Position>(window(), 0);
             if (*p).line == 0 {
                 (*p).line = 1;
             }
             super::ex_docmd_retired::set_cursor_for_append_to_line();
         }
-        if *h.state() & h.insert_mode() != 0 {
+        if *self::state() & self::insert_mode() != 0 {
             return;
         }
-        *h.restart() = if (*e).cmdidx == id(h, 0) {
+        *self::restart() = if (*e).cmdidx == id(0) {
             i32::from(b'a')
-        } else if (*e).cmdidx == id(h, 1) {
+        } else if (*e).cmdidx == id(1) {
             i32::from(b'R')
         } else {
             i32::from(b'V')
         };
         if (*e).forceit == 0 {
-            if (*e).cmdidx == id(h, 0) {
-                *h.restart() = i32::from(b'i');
+            if (*e).cmdidx == id(0) {
+                *self::restart() = i32::from(b'i');
             }
-            *field::<i32>(window(h), 1, h) = 0;
+            *field::<i32>(window(), 1) = 0;
         }
-        if *h.visual() {
+        if *self::visual() {
             crate::upcalls_l6_screen::reovim_upcall_l6s_showmode();
         }
     }
 }
 /// # Safety
 /// Native insertion globals and mode-clearing callback remain live.
-pub unsafe extern "C" fn reovim_ex_stopinsert(_e: *mut Exarg, host: *const DisplayHost) {
+pub unsafe extern "C" fn reovim_ex_stopinsert(_e: *mut Exarg) {
     unsafe {
-        let h = &*host;
-        *h.restart() = 0;
-        *h.stop_insert() = true;
+        *self::restart() = 0;
+        *self::stop_insert() = true;
         super::ex_docmd_retired::clearmode();
     }
 }
 /// # Safety
 /// Redraw globals are restored after screen/title services using original snapshot semantics.
-pub unsafe extern "C-unwind" fn reovim_ex_redraw(e: *mut Exarg, host: *const DisplayHost) {
+pub unsafe extern "C-unwind" fn reovim_ex_redraw(e: *mut Exarg) {
     unsafe {
-        let h = &*host;
-        if *h.preview() {
+        if *self::preview() {
             return;
         }
-        let disabled = *h.disabled();
-        let lazy = *h.lazy();
-        *h.disabled() = 0;
-        *h.lazy() = 0;
-        super::ex_docmd_retired::validate_cursor(window(h));
-        super::ex_docmd_retired::update_topline(window(h));
+        let disabled = *self::disabled();
+        let lazy = *self::lazy();
+        *self::disabled() = 0;
+        *self::lazy() = 0;
+        super::ex_docmd_retired::validate_cursor(window());
+        super::ex_docmd_retired::update_topline(window());
         if (*e).forceit != 0 {
-            crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(id(h, 3));
-            *h.redraw_command() = true;
-        } else if *h.visual() {
-            super::ex_docmd_retired::redraw_curbuf_later(id(h, 4));
+            crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(id(3));
+            *self::redraw_command() = true;
+        } else if *self::visual() {
+            super::ex_docmd_retired::redraw_curbuf_later(id(4));
         }
         crate::upcalls_l6_screen::reovim_upcall_l6s_update_screen();
-        if *h.need_title() {
+        if *self::need_title() {
             super::ex_docmd_retired::maketitle();
         }
-        *h.disabled() = disabled;
-        *h.lazy() = lazy;
-        *h.message_output() = false;
-        *h.message_column() = 0;
-        *h.wait_return() = false;
+        *self::disabled() = disabled;
+        *self::lazy() = lazy;
+        *self::message_output() = false;
+        *self::message_column() = 0;
+        *self::wait_return() = false;
         crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
     }
 }
 /// # Safety
 /// Native display state is borrowed and restored across redraw callbacks.
-pub unsafe extern "C-unwind" fn reovim_ex_redrawstatus(e: *mut Exarg, host: *const DisplayHost) {
+pub unsafe extern "C-unwind" fn reovim_ex_redrawstatus(e: *mut Exarg) {
     unsafe {
-        let h = &*host;
-        if *h.preview() {
+        if *self::preview() {
             return;
         }
-        let disabled = *h.disabled();
-        let lazy = *h.lazy();
+        let disabled = *self::disabled();
+        let lazy = *self::lazy();
         if (*e).forceit != 0 {
             crate::upcalls_l6_screen::reovim_upcall_l6s_status_redraw_all();
         } else {
             super::ex_docmd_retired::status_redraw_curbuf();
         }
-        *h.disabled() = 0;
-        *h.lazy() = 0;
-        if *h.state() & h.command_mode() != 0 {
+        *self::disabled() = 0;
+        *self::lazy() = 0;
+        if *self::state() & self::command_mode() != 0 {
             crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_statuslines();
         } else {
-            if *h.visual() {
-                super::ex_docmd_retired::redraw_curbuf_later(id(h, 4));
+            if *self::visual() {
+                super::ex_docmd_retired::redraw_curbuf_later(id(4));
             }
             crate::upcalls_l6_screen::reovim_upcall_l6s_update_screen();
         }
-        *h.disabled() = disabled;
-        *h.lazy() = lazy;
+        *self::disabled() = disabled;
+        *self::lazy() = lazy;
         crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
     }
 }
 /// # Safety
 /// Native disabled/lazy globals are restored after tabline drawing.
-pub unsafe extern "C-unwind" fn reovim_ex_redrawtabline(_e: *mut Exarg, host: *const DisplayHost) {
+pub unsafe extern "C-unwind" fn reovim_ex_redrawtabline(_e: *mut Exarg) {
     unsafe {
-        let h = &*host;
-        let disabled = *h.disabled();
-        let lazy = *h.lazy();
-        *h.disabled() = 0;
-        *h.lazy() = 0;
+        let disabled = *self::disabled();
+        let lazy = *self::lazy();
+        *self::disabled() = 0;
+        *self::lazy() = 0;
         super::ex_docmd_retired::draw_tabline();
-        *h.disabled() = disabled;
-        *h.lazy() = lazy;
+        *self::disabled() = disabled;
+        *self::lazy() = lazy;
         crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
     }
 }
 /// # Safety
 /// Exarg and display callbacks follow Native :mode behavior.
-pub unsafe extern "C-unwind" fn reovim_ex_mode(e: *mut Exarg, host: *const DisplayHost) {
+pub unsafe extern "C-unwind" fn reovim_ex_mode(e: *mut Exarg) {
     unsafe {
-        let h = &*host;
         if *(*e).arg == 0 {
-            *h.must_redraw() = id(h, 2);
-            reovim_ex_redraw(e, host);
+            *self::must_redraw() = id(2);
+            reovim_ex_redraw(e);
         } else {
             crate::message::emsg(c"E359: Screen mode setting not supported".as_ptr().cast());
         }
@@ -230,23 +217,21 @@ pub unsafe extern "C-unwind" fn reovim_ex_mode(e: *mut Exarg, host: *const Displ
 }
 /// # Safety
 /// Current window is reacquired after cursor/topline callbacks.
-pub unsafe extern "C" fn reovim_update_topline_cursor(host: *const DisplayHost) {
+pub unsafe extern "C" fn reovim_update_topline_cursor() {
     unsafe {
-        let h = &*host;
-        h.check_cursor(window(h));
-        super::ex_docmd_retired::update_topline(window(h));
-        if *field::<i32>(window(h), 2, h) == 0 {
-            super::ex_docmd_retired::validate_cursor(window(h));
+        self::check_cursor(window());
+        super::ex_docmd_retired::update_topline(window());
+        if *field::<i32>(window(), 2) == 0 {
+            super::ex_docmd_retired::validate_cursor(window());
         }
         super::ex_docmd_retired::update_curswant();
     }
 }
 /// # Safety
 /// Exiting state and Native Vim variable string callback follow original contracts.
-pub unsafe extern "C" fn reovim_not_exiting(saved: bool, host: *const DisplayHost) {
+pub unsafe extern "C" fn reovim_not_exiting(saved: bool) {
     unsafe {
-        let h = &*host;
-        *h.exiting() = saved;
-        crate::value::expression::evaluator::direct::set_vim_var_string(id(h, 5), ptr::null(), -1);
+        *self::exiting() = saved;
+        crate::value::expression::evaluator::direct::set_vim_var_string(id(5), ptr::null(), -1);
     }
 }

@@ -340,7 +340,7 @@ pub(super) unsafe extern "C" fn reovim_diff_read(
     tabs: &DiffTabs,
 ) -> bool {
     unsafe {
-        let tab = *tabs.windows().current_tab();
+        let tab = *crate::value::window::host::current_tab();
         let head = field(tab, tabs.first);
         let buffers = &*field(tab, tabs.buffers);
         if internal {

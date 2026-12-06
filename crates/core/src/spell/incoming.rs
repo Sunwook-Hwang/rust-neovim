@@ -1,9 +1,6 @@
 //! Production callback defaults enter Rust owners without a C parent relay.
 //! Custom Host callbacks and the public Native spell ABI remain available.
-use super::{
-    characters, dictionary, file_read, language, lookup, navigation, output, phonetic,
-    retired::reovim_spell_navigation_host,
-};
+use super::{characters, dictionary, file_read, language, lookup, navigation, output, phonetic};
 use crate::value::abi_types::Exarg;
 use core::{ffi::c_void, ptr};
 
@@ -27,11 +24,11 @@ macro_rules! direct {
     };
 }
 direct_export!(reovim_spell_lookup_check_direct,(w:*mut c_void,p:*mut u8,a:*mut i32,c:*mut i32,n:bool)->usize,lookup::reovim_spell_lookup_check(w,p,a,c,n));
-direct_export!(reovim_spell_navigation_move_direct,(w:*mut c_void,d:i32,b:i32,c:bool,a:*mut i32)->usize,navigation::reovim_spell_navigation_move(w,d,b,c,a,&reovim_spell_navigation_host));
+direct_export!(reovim_spell_navigation_move_direct,(w:*mut c_void,d:i32,b:i32,c:bool,a:*mut i32)->usize,navigation::reovim_spell_navigation_move(w,d,b,c,a));
 direct_export!(reovim_spell_word_end_direct,(p:*mut u8,w:*mut c_void)->*mut u8,characters::reovim_spell_word_end(p,w));
-direct!(reovim_spell_word_start_direct,(c:i32)->i32,navigation::reovim_spell_navigation_word_start(c,&reovim_spell_navigation_host));
-direct!(reovim_spell_expand_cap_direct,(c:i32)->(),navigation::reovim_spell_navigation_expand_cap(c,&reovim_spell_navigation_host));
-direct!(reovim_spell_previous_direct,(w:*mut c_void)->usize,navigation::reovim_spell_navigation_move(w,-1,0,true,ptr::null_mut(),&reovim_spell_navigation_host));
+direct!(reovim_spell_word_start_direct,(c:i32)->i32,navigation::reovim_spell_navigation_word_start(c));
+direct!(reovim_spell_expand_cap_direct,(c:i32)->(),navigation::reovim_spell_navigation_expand_cap(c));
+direct!(reovim_spell_previous_direct,(w:*mut c_void)->usize,navigation::reovim_spell_navigation_move(w,-1,0,true,ptr::null_mut()));
 direct!(reovim_spell_dump_direct,(p:*mut u8,i:i32,d:*mut i32,f:i32)->(),output::reovim_spell_output_dump(p,i,d,f));
 direct_export!(reovim_spell_repall_direct,(e:*mut Exarg)->(),output::reovim_spell_output_replace(e));
 direct_export!(reovim_spell_info_direct,(e:*mut Exarg)->(),output::reovim_spell_output_info(e));
@@ -44,9 +41,9 @@ direct!(reovim_spell_reload_direct,()->(),dictionary::reovim_spell_dictionary_re
 direct!(reovim_spell_window_direct,(w:*mut c_void)->bool,characters::reovim_spell_check_window(w));
 direct_export!(reovim_spell_table_init_direct,()->(),characters::reovim_spell_table_init());
 
-direct_export!(reovim_spell_need_cap_direct,(w:*mut c_void,n:i32,c:i32)->bool,navigation::reovim_spell_navigation_cap(w,n,c,&reovim_spell_navigation_host));
+direct_export!(reovim_spell_need_cap_direct,(w:*mut c_void,n:i32,c:i32)->bool,navigation::reovim_spell_navigation_cap(w,n,c));
 direct_export!(reovim_spell_cat_line_direct,(b:*mut u8,l:*mut u8,n:i32)->(),characters::reovim_spell_cat_line(b,l,n));
-direct!(reovim_spell_expand_direct,(n:i32,p:*mut u8,m:*mut *mut *mut u8)->i32,navigation::reovim_spell_navigation_expand(n,p,m,&reovim_spell_navigation_host));
+direct!(reovim_spell_expand_direct,(n:i32,p:*mut u8,m:*mut *mut *mut u8)->i32,navigation::reovim_spell_navigation_expand(n,p,m));
 direct_export!(reovim_spell_soundfold_direct,(w:*const u8)->*mut u8,phonetic::reovim_spell_phonetic_eval(w));
 
 direct!(reovim_spell_valid_file_direct,(p:*const u8)->bool,characters::reovim_spell_valid_file(p));

@@ -10,9 +10,7 @@ pub(crate) const ENTER_EVENT: i32 = 73;
 pub(crate) const LAST_TICK: usize = 248;
 #[inline]
 pub(crate) unsafe fn update_folds() {
-    unsafe {
-        crate::fold::reovim_fold_update_after_insert(&raw const super::reovim_fold_mutation_host)
-    }
+    unsafe { crate::fold::reovim_fold_update_after_insert() }
 }
 #[inline]
 unsafe fn warning(buffer: *mut c_void, column: i32) {
@@ -22,19 +20,11 @@ unsafe fn warning(buffer: *mut c_void, column: i32) {
 
 #[inline]
 pub(crate) unsafe fn delay(scroll: bool) {
-    unsafe {
-        let e = &crate::input::edit::retired::reovim_edit_host;
-        let m = super::messages(e);
-        crate::message::reovim_msg_check_for_delay(scroll, m)
-    }
+    unsafe { crate::message::reovim_msg_check_for_delay(scroll) }
 }
 #[inline]
 pub(crate) unsafe fn highlight() {
-    unsafe {
-        let e = &crate::input::edit::retired::reovim_edit_host;
-        let m = super::messages(e);
-        crate::upcalls_l4_display::reovim_upcall_l4d_hg_changed()
-    }
+    unsafe { crate::upcalls_l4_display::reovim_upcall_l4d_hg_changed() }
 }
 
 /// # Safety
@@ -46,12 +36,6 @@ pub unsafe extern "C" fn reovim_insert_enter(
     unsafe {
         let s = state;
 
-        let esc = &*(&raw const crate::input::edit::retired::reovim_insert_escape_host)
-            .cast::<crate::input::edit::escape::EscapeHost>();
-        let c = &crate::input::edit::retired::reovim_insert_controller_host;
-        let a = &crate::input::edit::retired::reovim_insert_arrow_host;
-        let e = &crate::input::edit::retired::reovim_edit_host;
-        let b = &*crate::input::edit::edit_hf::buffers();
         let mode = crate::input::state::state_hf::mode().cast_mut();
         (*s).did_backspace = true;
         (*s).old_top_fill = -1;
@@ -63,12 +47,9 @@ pub unsafe extern "C" fn reovim_insert_enter(
             .cast_mut() = *(&raw mut crate::startup::globals_retired::restart_edit).cast::<i32>();
         delay(true);
         *(&raw mut crate::input::edit::retired::update_Insstart_orig).cast::<bool>() = true;
-        complete::reovim_ins_compl_clear(
-            (&raw const crate::input::complete::retired::reovim_complete_host)
-                .cast::<crate::input::complete::CompleteHost>(),
-        );
+        complete::reovim_ins_compl_clear();
         if !matches!((*s).command_character, 114 | 118) {
-            let saved = *cursor(e);
+            let saved = *cursor();
             let name = if (*s).command_character == 82 {
                 c"r"
             } else if (*s).command_character == 86 {
@@ -86,12 +67,12 @@ pub unsafe extern "C" fn reovim_insert_enter(
                 core::ptr::null(),
                 -1,
             );
-            super::controller::reovim_ins_apply_autocmds(ENTER_EVENT, c);
+            super::controller::reovim_ins_apply_autocmds(ENTER_EVENT);
             if *(&raw const crate::startup::globals_retired::need_highlight_changed).cast::<bool>()
             {
                 highlight();
             }
-            let current = *cursor(e);
+            let current = *cursor();
             if (current.line != saved.line
                 || current.col != saved.col
                 || current.extra != saved.extra)
@@ -99,12 +80,12 @@ pub unsafe extern "C" fn reovim_insert_enter(
                     crate::input::edit::text::CHARACTER_VARIABLE,
                 ) == 0
                 && saved.line
-                    <= *super::buffer(e)
+                    <= *super::buffer()
                         .add(crate::input::edit::arrow::LINE_COUNT_OFFSET)
                         .cast::<i32>()
             {
                 let saved_mode = *mode;
-                *cursor(e) = saved;
+                *cursor() = saved;
                 *mode = 16;
                 crate::input::edit::lifecycle::check_column(
                     *crate::input::buffer::buffer_hf::current_window(),
@@ -123,7 +104,7 @@ pub unsafe extern "C" fn reovim_insert_enter(
                     .cast::<crate::value::mbyte::Position>();
         } else {
             *((&raw mut crate::startup::globals_retired::Insstart)
-                .cast::<crate::value::mbyte::Position>()) = *cursor(e);
+                .cast::<crate::value::mbyte::Position>()) = *cursor();
             if (*s).start_line != 0 {
                 (*((&raw mut crate::startup::globals_retired::Insstart)
                     .cast::<crate::value::mbyte::Position>()))
@@ -131,7 +112,7 @@ pub unsafe extern "C" fn reovim_insert_enter(
             }
         }
         *(&raw mut crate::input::edit::retired::Insstart_textlen).cast::<i32>() =
-            crate::input::edit::retired::reovim_insert_line_width(super::arrow::current_line(a));
+            crate::input::edit::retired::reovim_insert_line_width(super::arrow::current_line());
         *(&raw const crate::input::edit::retired::Insstart_blank_vcol)
             .cast::<i32>()
             .cast_mut() = crate::input::edit::movement::MAX_COLUMN;
@@ -141,22 +122,19 @@ pub unsafe extern "C" fn reovim_insert_enter(
         if (*s).command_character != 0
             && *(&raw mut crate::startup::globals_retired::restart_edit).cast::<i32>() == 0
         {
-            buffer::reovim_ResetRedobuff(b);
-            buffer::reovim_AppendNumberToRedobuff((*s).count, b);
+            buffer::reovim_ResetRedobuff();
+            buffer::reovim_AppendNumberToRedobuff((*s).count);
             if matches!((*s).command_character, 86 | 118) {
-                buffer::reovim_AppendCharToRedobuff(103, b);
-                buffer::reovim_AppendCharToRedobuff(
-                    if (*s).command_character == 118 {
-                        114
-                    } else {
-                        82
-                    },
-                    b,
-                );
+                buffer::reovim_AppendCharToRedobuff(103);
+                buffer::reovim_AppendCharToRedobuff(if (*s).command_character == 118 {
+                    114
+                } else {
+                    82
+                });
             } else {
-                buffer::reovim_AppendCharToRedobuff((*s).command_character, b);
+                buffer::reovim_AppendCharToRedobuff((*s).command_character);
                 if (*s).command_character == 103 {
-                    buffer::reovim_AppendCharToRedobuff(73, b);
+                    buffer::reovim_AppendCharToRedobuff(73);
                 } else if (*s).command_character == 114 {
                     (*s).count = 1;
                 }
@@ -168,16 +146,14 @@ pub unsafe extern "C" fn reovim_insert_enter(
             *mode = 0x310;
             (*s).replace_state = 0x310;
             *(&raw mut crate::startup::globals_retired::orig_line_count).cast::<i32>() =
-                *super::buffer(e)
+                *super::buffer()
                     .add(crate::input::edit::arrow::LINE_COUNT_OFFSET)
                     .cast::<i32>();
             *(&raw mut crate::startup::globals_retired::vr_lines_changed).cast::<i32>() = 1;
         } else {
             *mode = 16;
         }
-        super::super::state::reovim_may_trigger_modechanged(
-            crate::input::buffer::buffer_hf::state(),
-        );
+        super::super::state::reovim_may_trigger_modechanged();
         *(&raw const crate::startup::globals_retired::stop_insert_mode)
             .cast::<bool>()
             .cast_mut() = false;
@@ -189,7 +165,7 @@ pub unsafe extern "C" fn reovim_insert_enter(
                 .add(crate::input::edit::escape::WINDOW_VALID)
                 .cast::<i32>() &= !7;
         }
-        if *super::buffer(e)
+        if *super::buffer()
             .add(crate::input::edit::controller::INPUT_MODE_OFFSET)
             .cast::<i64>()
             == 1
@@ -201,9 +177,7 @@ pub unsafe extern "C" fn reovim_insert_enter(
         *((&raw const crate::input::edit::retired::revins_on).cast::<bool>()).cast_mut() =
             *mode == 16 && *(&raw mut crate::startup::globals_retired::p_ri).cast::<i32>() != 0;
         if *((&raw const crate::input::edit::retired::revins_on).cast::<bool>()) {
-            super::ui::reovim_undisplay_dollar(
-                (&raw const crate::input::edit::retired::reovim_insert_ui_host),
-            );
+            super::ui::reovim_undisplay_dollar();
         }
         *(&raw mut crate::input::edit::retired::revins_chars).cast::<i32>() = 0;
         *(&raw mut crate::input::edit::retired::revins_legal).cast::<i32>() = 0;
@@ -211,7 +185,7 @@ pub unsafe extern "C" fn reovim_insert_enter(
             .cast::<i32>()
             .cast_mut() = -1;
         if *(&raw mut crate::startup::globals_retired::restart_edit).cast::<i32>() != 0
-            && buffer::reovim_stuff_empty(b)
+            && buffer::reovim_stuff_empty()
         {
             *super::retired::arrow_used() =
                 (*(&raw mut crate::startup::globals_retired::where_paste_started)
@@ -224,7 +198,7 @@ pub unsafe extern "C" fn reovim_insert_enter(
             );
             crate::input::edit::redraw::cursor_want();
             if (*super::retired::ins_at_eol()
-                && (*cursor(e)).line
+                && (*cursor()).line
                     == *(&raw mut crate::input::edit::retired::o_lnum).cast::<i32>())
                 || *(*crate::input::buffer::buffer_hf::current_window())
                     .cast::<u8>()
@@ -235,17 +209,17 @@ pub unsafe extern "C" fn reovim_insert_enter(
                         .add(crate::input::edit::ui::VIRTUAL_COLUMN)
                         .cast::<i32>()
             {
-                let p = super::arrow::current_line(a).add((*cursor(e)).col as usize);
+                let p = super::arrow::current_line().add((*cursor()).col as usize);
                 if *p != 0 {
                     if *p.add(1) == 0 {
-                        (*cursor(e)).col += 1;
+                        (*cursor()).col += 1;
                     } else {
                         (*s).index = crate::grapheme::reovim_utfc_ptr2len(
                             p,
                             crate::value::mbyte::retired::utf_composinglike,
                         );
                         if *p.add((*s).index as usize) == 0 {
-                            (*cursor(e)).col += (*s).index;
+                            (*cursor()).col += (*s).index;
                         }
                     }
                 }
@@ -271,54 +245,47 @@ pub unsafe extern "C" fn reovim_insert_enter(
         }
         if *(&raw const crate::input::edit::retired::did_restart_edit).cast::<i32>() == 0 {
             warning(
-                super::buffer(e).cast(),
+                super::buffer().cast(),
                 if (*s).index == 0 { 0 } else { (*s).index + 1 },
             );
         }
         crate::input::edit::controller::cursor_shape();
         crate::input::digraph::reovim_do_digraph(-1);
-        let inserted = buffer::reovim_get_inserted(b);
+        let inserted = buffer::reovim_get_inserted();
         *(&raw mut crate::input::edit::retired::new_insert_skip).cast::<i32>() =
             inserted.size as i32;
         if !inserted.data.is_null() {
-            crate::allocation::reovim_xfree(
-                inserted.data.cast(),
-                crate::input::edit::edit_hf::allocation(),
-            );
+            crate::allocation::reovim_xfree(inserted.data.cast());
         }
         *(&raw mut crate::startup::globals_retired::old_indent).cast::<i32>() = 0;
         loop {
-            crate::input::state::reovim_state_enter(
-                core::ptr::addr_of_mut!((*s).state),
-                crate::input::buffer::buffer_hf::state(),
-            );
+            crate::input::state::reovim_state_enter(core::ptr::addr_of_mut!((*s).state));
             if super::escape::reovim_ins_esc(
                 core::ptr::addr_of_mut!((*s).count),
                 (*s).command_character,
                 (*s).no_move,
-                esc,
             ) {
                 break;
             }
         }
         if *super::retired::ins_at_eol() {
-            *(&raw mut crate::input::edit::retired::o_lnum).cast::<i32>() = (*cursor(e)).line;
+            *(&raw mut crate::input::edit::retired::o_lnum).cast::<i32>() = (*cursor()).line;
         }
         crate::input::edit::redraw::clear_popup();
         update_folds();
         if !matches!((*s).command_character, 114 | 118) && (*s).character != 3 {
-            super::controller::reovim_ins_apply_autocmds(LEAVE_EVENT, c);
+            super::controller::reovim_ins_apply_autocmds(LEAVE_EVENT);
         }
         *super::retired::did_cursorhold() = false;
-        if !buffer::reovim_char_avail(b)
-            && *super::buffer(e)
+        if !buffer::reovim_char_avail()
+            && *super::buffer()
                 .add(crate::input::edit::redraw::TICKS[0])
                 .cast::<i64>()
-                == *super::buffer(e)
+                == *super::buffer()
                     .add(crate::input::edit::controller::CHANGED_TICK_OFFSET)
                     .cast::<i64>()
         {
-            *super::buffer(e).add(LAST_TICK).cast::<i64>() = *super::buffer(e)
+            *super::buffer().add(LAST_TICK).cast::<i64>() = *super::buffer()
                 .add(crate::input::edit::controller::CHANGED_TICK_OFFSET)
                 .cast::<i64>();
         }

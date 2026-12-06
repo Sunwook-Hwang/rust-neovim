@@ -106,13 +106,7 @@ impl ApiArena {
         }
         // SAFETY: the arena hands out aligned, uninitialised memory valid until drop.
         unsafe {
-            allocation::reovim_arena_alloc(
-                &mut self.0,
-                count * mem::size_of::<T>(),
-                true,
-                allocation::host(),
-            )
-            .cast()
+            allocation::reovim_arena_alloc(&mut self.0, count * mem::size_of::<T>(), true).cast()
         }
     }
 
@@ -222,8 +216,8 @@ impl Drop for ApiArena {
     fn drop(&mut self) {
         // SAFETY: every object built in this arena is dead once the owner drops it.
         unsafe {
-            let memory = allocation::reovim_arena_finish(&mut self.0, allocation::host());
-            allocation::reovim_arena_mem_free(memory, allocation::host());
+            let memory = allocation::reovim_arena_finish(&mut self.0);
+            allocation::reovim_arena_mem_free(memory);
         }
     }
 }

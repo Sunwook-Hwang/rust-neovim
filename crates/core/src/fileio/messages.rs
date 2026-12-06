@@ -1,5 +1,5 @@
 //! File read/write progress and localized file summary text.
-use super::retired::{file_message_translation, msg_listdo_overwrite, reovim_message_core_host};
+use super::retired::{file_message_translation, msg_listdo_overwrite};
 use crate::ffi::libc_ext::snprintf;
 use crate::{
     environment::reovim_home_replace,
@@ -33,46 +33,53 @@ pub(super) unsafe fn quoted(dst: *mut u8, cap: usize, buffer: *mut c_void, name:
 
 pub(super) unsafe fn message(buf: *mut c_void, name: *const u8, text: *const u8) {
     unsafe {
-        let h = &reovim_message_core_host;
-        let prev = *h.column();
-        if *h.silent() != 0 {
+        let prev = *crate::message::host::column();
+        if *crate::message::host::silent() != 0 {
             return;
         }
-        quoted(h.io_buffer(), h.io_capacity() - 100, buf, name);
-        reovim_text_strlcat(h.io_buffer(), text, h.io_capacity());
-        let scroll = *h.scroll();
-        if reovim_shortmess(b'O'.into(), h.options())
+        quoted(
+            crate::message::host::io_buffer(),
+            crate::message::host::io_capacity() - 100,
+            buf,
+            name,
+        );
+        reovim_text_strlcat(
+            crate::message::host::io_buffer(),
+            text,
+            crate::message::host::io_capacity(),
+        );
+        let scroll = *crate::message::host::scroll();
+        if reovim_shortmess(b'O'.into())
             && msg_listdo_overwrite() == 0
-            && !*h.exiting()
-            && *h.verbose_level() == 0
+            && !*crate::message::host::exiting()
+            && *crate::message::host::verbose_level() == 0
         {
-            *h.scroll() = 0;
+            *crate::message::host::scroll() = 0;
         }
-        if *h.scroll() == 0 {
-            reovim_msg_check_for_delay(false, h);
+        if *crate::message::host::scroll() == 0 {
+            reovim_msg_check_for_delay(false);
         }
-        reovim_msg_start(h);
-        if prev != 0 && *h.column() == 0 {
-            reovim_msg_putchar(i32::from(b'\r'), h);
+        reovim_msg_start();
+        if prev != 0 && *crate::message::host::column() == 0 {
+            reovim_msg_putchar(i32::from(b'\r'));
         }
-        *h.scroll() = scroll;
-        *h.scrolled_ignore() = true;
+        *crate::message::host::scroll() = scroll;
+        *crate::message::host::scrolled_ignore() = true;
         if *text == 0 {
             reovim_msg_progress(
-                h.io_buffer(),
+                crate::message::host::io_buffer(),
                 c"bufwrite".as_ptr().cast(),
                 c"running".as_ptr().cast(),
                 0,
                 false,
                 true,
-                h,
             );
         } else {
-            let msg = reovim_msg_may_trunc(false, h.io_buffer(), h);
-            reovim_msg_outtrans(msg, 0, false, h);
+            let msg = reovim_msg_may_trunc(false, crate::message::host::io_buffer());
+            reovim_msg_outtrans(msg, 0, false);
         }
-        reovim_msg_clr_eos(h);
-        *h.scrolled_ignore() = false;
+        reovim_msg_clr_eos();
+        *crate::message::host::scrolled_ignore() = false;
     }
 }
 
@@ -82,21 +89,23 @@ pub(super) unsafe fn format(eol: i32) -> bool {
         if !(eol == 2 || (eol == 0 && crnl) || (eol == 1 && !crnl)) {
             return false;
         }
-        let h = &reovim_message_core_host;
         let word = file_message_translation(eol, 0);
-        reovim_text_strlcat(h.io_buffer(), word, h.io_capacity());
+        reovim_text_strlcat(
+            crate::message::host::io_buffer(),
+            word,
+            crate::message::host::io_capacity(),
+        );
         true
     }
 }
 
 pub(super) unsafe fn count(insert: i32, lines: i32, bytes: i64) {
     unsafe {
-        let h = &reovim_message_core_host;
         let sep = if insert != 0 { c" " } else { c"" }.as_ptr();
-        let n = length(h.io_buffer());
-        let tail = h.io_buffer().add(n);
-        let cap = h.io_capacity() - n;
-        if reovim_shortmess(b'l'.into(), h.options()) {
+        let n = length(crate::message::host::io_buffer());
+        let tail = crate::message::host::io_buffer().add(n);
+        let cap = crate::message::host::io_capacity() - n;
+        if reovim_shortmess(b'l'.into()) {
             snprintf(
                 tail,
                 cap,

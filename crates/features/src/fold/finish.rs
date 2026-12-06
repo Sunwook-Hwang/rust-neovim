@@ -6,11 +6,9 @@ use crate::upcalls_l4_eval::{
 };
 unsafe fn visual() {
     unsafe {
-        let q = &retired::reovim_fold_query_host;
-        let c = &*q.control();
-        let w = *c.current();
+        let w = *super::host::current();
         if !*(&raw const crate::startup::globals_retired::VIsual_active).cast::<bool>()
-            || reovim_fold_any(w, c.tree()) == 0
+            || reovim_fold_any(w) == 0
         {
             return;
         }
@@ -24,7 +22,6 @@ unsafe fn visual() {
             (cursor, visual)
         };
         if has_fold(
-            q,
             w,
             (*start).line,
             ptr::addr_of_mut!((*start).line),
@@ -35,7 +32,6 @@ unsafe fn visual() {
             (*start).col = 0;
         }
         if !has_fold(
-            q,
             w,
             (*end).line,
             ptr::null_mut(),
@@ -66,25 +62,20 @@ unsafe fn closed(args: *mut c_void, result: *mut c_void, end: bool) {
 /// The fold hosts and the current window are live (editor main thread).
 pub unsafe fn closed_fold(line: i32) -> Option<(i32, i32)> {
     unsafe {
-        let q = &retired::reovim_fold_query_host;
-        let w = *(*q.control()).current();
+        let w = *super::host::current();
         if line < 1 || line > *field::<i32>(*field::<*mut c_void>(w, W_BUFFER), B_ML_LINE_COUNT) {
             return None;
         }
         let (mut first, mut last) = (0, 0);
-        has_fold(q, w, line, &mut first, &mut last, false, ptr::null_mut()).then_some((first, last))
+        has_fold(w, line, &mut first, &mut last, false, ptr::null_mut()).then_some((first, last))
     }
 }
 unsafe fn script_level(args: *mut c_void, result: *mut c_void) {
     unsafe {
         let line = crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_get_lnum(args.cast());
-        let q = &retired::reovim_fold_query_host;
-        let c = &*q.control();
-        let _tree = &*c.tree();
-        let w = *c.current();
+        let w = *super::host::current();
         if line >= 1 && line <= *field::<i32>(*field::<*mut c_void>(w, W_BUFFER), B_ML_LINE_COUNT) {
-            field::<i64>(result, retired::TV_NUMBER)
-                .write(reovim_fold_level(line, q.control()) as i64);
+            field::<i64>(result, retired::TV_NUMBER).write(reovim_fold_level(line) as i64);
         }
     }
 }
@@ -128,7 +119,6 @@ unsafe fn put_open_close(file: *mut c_void, f: *mut Fold, offset: i32) -> i32 {
 }
 unsafe fn put_open_tree(file: *mut c_void, w: *mut c_void, array: *mut GArray, offset: i32) -> i32 {
     unsafe {
-        let c = &*retired::reovim_fold_query_host.control();
         for i in 0..(*array).len as usize {
             let f = (*array).data.cast::<Fold>().add(i);
             if (*f).flags == LEVEL {
@@ -151,7 +141,7 @@ unsafe fn put_open_tree(file: *mut c_void, w: *mut c_void, array: *mut GArray, o
                     return 0;
                 }
             } else {
-                let depth = level(&*c.tree(), w, offset + (*f).top);
+                let depth = level(w, offset + (*f).top);
                 let limit = *field::<i64>(w, super::retired::W_P_FDL);
                 if (((*f).flags == 1 && limit >= depth as i64)
                     || ((*f).flags != 1 && limit < (depth as i64)))
@@ -166,8 +156,7 @@ unsafe fn put_open_tree(file: *mut c_void, w: *mut c_void, array: *mut GArray, o
 }
 unsafe fn put(file: *mut c_void, w: *mut c_void) -> i32 {
     unsafe {
-        let tree = &*(*retired::reovim_fold_query_host.control()).tree();
-        if method(tree, w, 3, b'u')
+        if method(w, 3, b'u')
             && (reovim_put_line(file, c"silent! normal! zE".as_ptr().cast()) == 0
                 || put_tree(file, field(w, W_FOLDS), 0) == 0
                 || reovim_put_line(file, c"let &fdl = &fdl".as_ptr().cast()) == 0)

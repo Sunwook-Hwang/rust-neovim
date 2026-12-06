@@ -32,16 +32,9 @@ pub const RUN_DEFAULT: i32 = 0;
 pub(crate) const BUSY: i32 = -16;
 pub(crate) const EXITFREE: bool = cfg!(feature = "exitfree");
 
-pub mod runtime_hf {
-    use crate::allocation::AllocationHost;
-
-    #[inline(always)]
-    pub fn allocation() -> *const AllocationHost {
-        &raw const crate::foundations::memory_retired::reovim_allocation_host
-    }
-}
+pub mod runtime_hf {}
 
 /// The Native descriptor is immutable and static; callbacks do not cache mutable state.
 pub unsafe fn native_host() -> &'static Host {
-    &super::libuv_proc::retired::reovim_event_runtime_host
+    &0
 }

@@ -5,7 +5,7 @@
 #![allow(non_upper_case_globals, non_snake_case)]
 
 use super::{
-    ColorName, GroupHost,
+    ColorName,
     boundary::{
         reovim_group_get_highlight_name, reovim_group_highlight_exists,
         reovim_group_highlight_group_name, reovim_group_highlight_link_id,
@@ -29,14 +29,14 @@ use crate::{
     allocation::Arena,
     autocmd::apply_autocmds,
     decoration::{ApiDict, ApiError, ApiString},
-    garray::{ArrayHost, GArray},
+    garray::{GArray},
     highlight::HlAttrs,
     script::api_object::UiArena,
     startup::globals_retired,
     upcalls_l4_eval::reovim_upcall_l4e_source_runtime_vim_lua as c_source_runtime_vim_lua,
     upcalls_l6_ui::reovim_upcall_l6u_c_hl_group_set as ui_call_hl_group_set,
     value::abi_types::exestack,
-    value::{abi_types::ScriptContext, window::eval_retired::REOVIM_WINDOW_HOST},
+    value::abi_types::ScriptContext,
 };
 use core::{
     cell::{Cell, RefCell, UnsafeCell},
@@ -48,7 +48,6 @@ use std::collections::HashMap;
 pub(super) use crate::os_time::entry_os_delay as os_delay;
 
 use crate::ffi::libc_ext::atoi;
-use crate::foundations::garray_retired::reovim_array_host;
 
 pub(crate) use crate::ffi::libc_ext::strcasecmp;
 use crate::ffi::libc_ext::strncasecmp;
@@ -3302,138 +3301,128 @@ unsafe fn reovim_highlight_group_event(name: ApiString, attribute: i32) {
 
 // SAFETY: both host tables are immutable and their pointers name process-lifetime objects.
 
-#[unsafe(no_mangle)]
-pub static reovim_highlight_group_host: GroupHost = GroupHost(0);
+pub(super) mod host_fns {
+    use super::*;
 
-impl GroupHost {
     #[inline(always)]
-    pub(crate) fn array(&self) -> *const ArrayHost {
-        &raw const reovim_array_host
+    pub(crate) fn color_names() -> *const *const u8 {
+        super::color_names.as_ptr().cast()
     }
     #[inline(always)]
-    pub(crate) fn color_names(&self) -> *const *const u8 {
-        color_names.as_ptr().cast()
+    pub(crate) fn color_names_count() -> usize {
+        super::color_names.len()
     }
     #[inline(always)]
-    pub(crate) fn color_names_count(&self) -> usize {
-        color_names.len()
-    }
-    #[inline(always)]
-    pub(crate) unsafe fn lookup_name(&self, a0: *const u8) -> i32 {
+    pub(crate) unsafe fn lookup_name(a0: *const u8) -> i32 {
         // SAFETY: Caller passes a valid NUL-terminated uppercase group name.
         unsafe { reovim_highlight_lookup(a0) }
     }
     #[inline(always)]
-    pub(crate) unsafe fn put_name(&self, a0: *const u8, a1: i32) {
+    pub(crate) unsafe fn put_name(a0: *const u8, a1: i32) {
         // SAFETY: Caller passes a valid NUL-terminated uppercase group name.
         unsafe { reovim_highlight_put(a0, a1) }
     }
     #[inline(always)]
-    pub(crate) unsafe fn format_hex(&self, a0: *mut u8, a1: i32) {
+    pub(crate) unsafe fn format_hex(a0: *mut u8, a1: i32) {
         // SAFETY: Caller provides at least 8 writable bytes.
         unsafe { reovim_highlight_format_hex(a0, a1) }
     }
     #[inline(always)]
-    pub(crate) fn terminal_colors(&self) -> *const i32 {
+    pub(crate) fn terminal_colors() -> *const i32 {
         (&raw const globals_retired::t_colors).cast()
     }
     #[inline(always)]
-    pub(crate) fn numbers_8(&self) -> *const i32 {
+    pub(crate) fn numbers_8() -> *const i32 {
         color_numbers_8.as_ptr()
     }
     #[inline(always)]
-    pub(crate) fn numbers_16(&self) -> *const i32 {
+    pub(crate) fn numbers_16() -> *const i32 {
         color_numbers_16.as_ptr()
     }
     #[inline(always)]
-    pub(crate) fn numbers_88(&self) -> *const i32 {
+    pub(crate) fn numbers_88() -> *const i32 {
         color_numbers_88.as_ptr()
     }
     #[inline(always)]
-    pub(crate) fn numbers_256(&self) -> *const i32 {
+    pub(crate) fn numbers_256() -> *const i32 {
         color_numbers_256.as_ptr()
     }
     #[inline(always)]
-    pub(crate) fn color_scratch(&self) -> *mut u8 {
+    pub(crate) fn color_scratch() -> *mut u8 {
         color_scratch_ptr()
     }
     #[inline(always)]
-    pub(crate) unsafe fn format_number(&self, a0: *mut u8, a1: i32) {
+    pub(crate) unsafe fn format_number(a0: *mut u8, a1: i32) {
         // SAFETY: Caller provides at least 20 writable bytes.
         unsafe { reovim_highlight_format_number(a0, a1) }
     }
     #[inline(always)]
-    pub(crate) fn highlight_attrs(&self) -> *const i32 {
+    pub(crate) fn highlight_attrs() -> *const i32 {
         (&raw const globals_retired::highlight_attr).cast()
     }
     #[inline(always)]
-    pub(crate) fn dict_fields(&self) -> [usize; 8] {
+    pub(crate) fn dict_fields() -> [usize; 8] {
         [346, 347, 88, 152, 280, 56, 120, 248]
     }
     #[inline(always)]
-    pub(crate) fn dict_masks(&self) -> [u64; 4] {
+    pub(crate) fn dict_masks() -> [u64; 4] {
         [1u64 << 13, 1u64 << 2, 1u64 << 1, 1u64 << 3]
     }
     #[inline(always)]
-    pub(crate) fn dict_keys(&self) -> usize {
+    pub(crate) fn dict_keys() -> usize {
         0
     }
     #[inline(always)]
-    pub(crate) fn script_context(&self) -> *const ScriptContext {
+    pub(crate) fn script_context() -> *const ScriptContext {
         (&raw const globals_retired::current_sctx).cast()
     }
     #[inline(always)]
-    pub(crate) fn script_line(&self) -> usize {
+    pub(crate) fn script_line() -> usize {
         SCTX_LNUM
     }
     #[inline(always)]
-    pub(crate) unsafe fn source_line(&self) -> i32 {
+    pub(crate) unsafe fn source_line() -> i32 {
         // SAFETY: Caller invokes only while an active execution stack entry exists.
         unsafe { reovim_highlight_source_line() }
     }
     #[inline(always)]
-    pub(crate) fn normal_fg_mut(&self) -> *mut i32 {
+    pub(crate) fn normal_fg_mut() -> *mut i32 {
         (&raw mut globals_retired::normal_fg).cast()
     }
     #[inline(always)]
-    pub(crate) fn normal_bg_mut(&self) -> *mut i32 {
+    pub(crate) fn normal_bg_mut() -> *mut i32 {
         (&raw mut globals_retired::normal_bg).cast()
     }
     #[inline(always)]
-    pub(crate) fn normal_cterm_fg(&self) -> *mut i32 {
+    pub(crate) fn normal_cterm_fg() -> *mut i32 {
         (&raw mut globals_retired::cterm_normal_fg_color).cast()
     }
     #[inline(always)]
-    pub(crate) fn updating_screen(&self) -> *const bool {
+    pub(crate) fn updating_screen() -> *const bool {
         (&raw const globals_retired::updating_screen).cast()
     }
     #[inline(always)]
-    pub(crate) fn windows(&self) -> *const crate::value::window::WindowHost {
-        &raw const REOVIM_WINDOW_HOST
-    }
-    #[inline(always)]
-    pub(crate) fn buffer_name(&self) -> usize {
+    pub(crate) fn buffer_name() -> usize {
         BUF_FNAME
     }
     #[inline(always)]
-    pub(crate) fn had_both(&self) -> bool {
+    pub(crate) fn had_both() -> bool {
         HAD_BOTH.with(Cell::get)
     }
     #[inline(always)]
-    pub(crate) fn set_had_both(&self, value: bool) {
+    pub(crate) fn set_had_both(value: bool) {
         HAD_BOTH.with(|flag| flag.set(value));
     }
     #[inline(always)]
-    pub(crate) fn loading_colors(&self) -> bool {
+    pub(crate) fn loading_colors() -> bool {
         LOADING_COLORS.with(Cell::get)
     }
     #[inline(always)]
-    pub(crate) fn set_loading_colors(&self, value: bool) {
+    pub(crate) fn set_loading_colors(value: bool) {
         LOADING_COLORS.with(|flag| flag.set(value));
     }
     #[inline(always)]
     pub(crate) unsafe fn colors_autocmd(
-        &self,
         a0: bool,
         a1: *mut u8,
         a2: *mut u8,
@@ -3443,125 +3432,124 @@ impl GroupHost {
         unsafe { reovim_highlight_colors_autocmd(a0, a1, a2, a3) }
     }
     #[inline(always)]
-    pub(crate) unsafe fn source_colors(&self, a0: *mut u8) -> i32 {
+    pub(crate) unsafe fn source_colors(a0: *mut u8) -> i32 {
         // SAFETY: Caller passes a valid NUL-terminated runtime glob pattern.
         unsafe { reovim_highlight_source_colors(a0) }
     }
     #[inline(always)]
-    pub(crate) fn builtin_names(&self) -> *const *const u8 {
+    pub(crate) fn builtin_names() -> *const *const u8 {
         (&raw const globals_retired::hlf_names).cast()
     }
     #[inline(always)]
-    pub(crate) fn previous_attributes(&self) -> *mut i32 {
+    pub(crate) fn previous_attributes() -> *mut i32 {
         (&raw mut globals_retired::highlight_attr_last).cast()
     }
     #[inline(always)]
-    pub(crate) fn builtin_count(&self) -> i32 {
+    pub(crate) fn builtin_count() -> i32 {
         HLF_COUNT
     }
     #[inline(always)]
-    pub(crate) fn status_group(&self) -> i32 {
+    pub(crate) fn status_group() -> i32 {
         HLF_S
     }
     #[inline(always)]
-    pub(crate) fn inactive_status_group(&self) -> i32 {
+    pub(crate) fn inactive_status_group() -> i32 {
         HLF_SNC
     }
     #[inline(always)]
-    pub(crate) fn inactive_group(&self) -> i32 {
+    pub(crate) fn inactive_group() -> i32 {
         HLF_INACTIVE
     }
     #[inline(always)]
-    pub(crate) fn message_group(&self) -> i32 {
+    pub(crate) fn message_group() -> i32 {
         HLF_MSG
     }
     #[inline(always)]
-    pub(crate) fn clear_commandline(&self) -> *mut bool {
+    pub(crate) fn clear_commandline() -> *mut bool {
         (&raw mut globals_retired::clear_cmdline).cast()
     }
     #[inline(always)]
-    pub(crate) fn message_blending(&self) -> *mut bool {
+    pub(crate) fn message_blending() -> *mut bool {
         (&raw mut globals_retired::msg_grid)
             .cast::<u8>()
             .wrapping_add(MSG_GRID_BLENDING)
             .cast()
     }
     #[inline(always)]
-    pub(crate) unsafe fn group_event(&self, a0: crate::decoration::ApiString, a1: i32) {
+    pub(crate) unsafe fn group_event(a0: crate::decoration::ApiString, a1: i32) {
         // SAFETY: Caller passes a valid `ApiString` highlight group name.
         unsafe { reovim_highlight_group_event(a0, a1) }
     }
     #[inline(always)]
-    pub(crate) fn completion_context(&self) -> usize {
+    pub(crate) fn completion_context() -> usize {
         XP_CONTEXT
     }
     #[inline(always)]
-    pub(crate) fn completion_pattern(&self) -> usize {
+    pub(crate) fn completion_pattern() -> usize {
         XP_PATTERN
     }
     #[inline(always)]
-    pub(crate) fn expand_highlight(&self) -> i32 {
+    pub(crate) fn expand_highlight() -> i32 {
         EXPAND_HIGHLIGHT
     }
     #[inline(always)]
-    pub(crate) fn expand_nothing(&self) -> i32 {
+    pub(crate) fn expand_nothing() -> i32 {
         EXPAND_NOTHING
     }
     #[inline(always)]
-    pub(crate) fn display_highlight(&self) -> i32 {
+    pub(crate) fn display_highlight() -> i32 {
         HLF_D
     }
     #[inline(always)]
-    pub(crate) fn interrupted(&self) -> *const bool {
+    pub(crate) fn interrupted() -> *const bool {
         (&raw const globals_retired::got_int).cast()
     }
     #[inline(always)]
-    pub(crate) fn verbose(&self) -> *const i64 {
+    pub(crate) fn verbose() -> *const i64 {
         (&raw const globals_retired::p_verbose).cast()
     }
     #[inline(always)]
-    pub(crate) fn message_column(&self) -> *mut i32 {
+    pub(crate) fn message_column() -> *mut i32 {
         (&raw mut globals_retired::msg_col).cast()
     }
     #[inline(always)]
-    pub(crate) fn message_silent(&self) -> *const i32 {
+    pub(crate) fn message_silent() -> *const i32 {
         (&raw const globals_retired::msg_silent).cast()
     }
     #[inline(always)]
-    pub(crate) fn columns(&self) -> *const i32 {
+    pub(crate) fn columns() -> *const i32 {
         (&raw const globals_retired::Columns).cast()
     }
     #[inline(always)]
-    pub(crate) fn attribute_flags(&self) -> *const i32 {
+    pub(crate) fn attribute_flags() -> *const i32 {
         hl_attr_table.as_ptr()
     }
     #[inline(always)]
-    pub(crate) fn attribute_names(&self) -> *const *const u8 {
+    pub(crate) fn attribute_names() -> *const *const u8 {
         hl_name_table.as_ptr().cast()
     }
     #[inline(always)]
-    pub(crate) fn get_fields(&self) -> [usize; 4] {
+    pub(crate) fn get_fields() -> [usize; 4] {
         [32, 33, 16, 8]
     }
     #[inline(always)]
-    pub(crate) fn get_keys(&self) -> usize {
+    pub(crate) fn get_keys() -> usize {
         0
     }
     #[inline(always)]
-    pub(crate) fn get_masks(&self) -> [u64; 4] {
+    pub(crate) fn get_masks() -> [u64; 4] {
         [1u64 << 2, 1u64 << 4, 1u64 << 3, 1u64 << 1]
     }
     #[inline(always)]
-    pub(crate) fn active_namespace(&self) -> usize {
+    pub(crate) fn active_namespace() -> usize {
         WIN_NS_HL_ACTIVE
     }
     #[inline(always)]
-    pub(crate) fn attribute_dict_size(&self) -> usize {
+    pub(crate) fn attribute_dict_size() -> usize {
         HLATTRS_DICT_SIZE
     }
     #[inline(always)]
     pub(crate) unsafe fn make_dict(
-        &self,
         a0: *mut crate::script::api_object::UiArena,
         a1: usize,
     ) -> crate::decoration::ApiDict {
@@ -3569,59 +3557,61 @@ impl GroupHost {
         unsafe { reovim_api_direct_arena_dict(a0.cast(), a1) }
     }
     #[inline(always)]
-    pub(crate) unsafe fn id_error(&self, a0: *mut crate::decoration::ApiError) {
+    pub(crate) unsafe fn id_error(a0: *mut crate::decoration::ApiError) {
         // SAFETY: Caller passes a valid writable `ApiError` pointer.
         unsafe { reovim_api_indirect_reovim_highlight_id_error(a0) }
     }
     #[inline(always)]
-    pub(crate) unsafe fn sourcing_named(&self) -> bool {
+    pub(crate) unsafe fn sourcing_named() -> bool {
         // SAFETY: Caller invokes only while an active execution stack entry exists.
         unsafe { reovim_highlight_sourcing_named() }
     }
     #[inline(always)]
-    pub(crate) fn script_id(&self) -> usize {
+    pub(crate) fn script_id() -> usize {
         SCTX_SID
     }
     #[inline(always)]
-    pub(crate) fn attribute_count(&self) -> usize {
+    pub(crate) fn attribute_count() -> usize {
         hl_attr_table.len()
     }
     #[inline(always)]
-    pub(crate) unsafe fn compare_n(&self, a0: *const u8, a1: *const u8, a2: usize) -> i32 {
+    pub(crate) unsafe fn compare_n(a0: *const u8, a1: *const u8, a2: usize) -> i32 {
         // SAFETY: Caller passes valid readable byte pointers for up to `a2` bytes.
         unsafe { strncasecmp(a0, a1, a2) }
     }
     #[inline(always)]
-    pub(crate) unsafe fn parse_integer(&self, a0: *const u8) -> i32 {
+    pub(crate) unsafe fn parse_integer(a0: *const u8) -> i32 {
         // SAFETY: Caller passes a valid NUL-terminated string.
         unsafe { atoi(a0) }
     }
     #[inline(always)]
-    pub(crate) unsafe fn parse_long(&self, a0: *const u8) -> core::ffi::c_long {
+    pub(crate) unsafe fn parse_long(a0: *const u8) -> core::ffi::c_long {
         // SAFETY: Caller passes a valid NUL-terminated string.
         unsafe { reovim_highlight_parse_long(a0) }
     }
     #[inline(always)]
-    pub(crate) fn background_index(&self) -> i32 {
+    pub(crate) fn background_index() -> i32 {
         K_OPT_BACKGROUND
     }
     #[inline(always)]
-    pub(crate) fn starting(&self) -> *const i32 {
+    pub(crate) fn starting() -> *const i32 {
         (&raw const globals_retired::starting).cast()
     }
     #[inline(always)]
-    pub(crate) fn name_arena(&self) -> *mut crate::allocation::Arena {
+    pub(crate) fn name_arena() -> *mut crate::allocation::Arena {
         highlight_arena_ptr()
     }
     #[inline(always)]
-    pub(crate) fn error_texts(&self) -> *const *const u8 {
+    pub(crate) fn error_texts() -> *const *const u8 {
         reovim_highlight_error_texts.as_ptr().cast()
     }
     #[inline(always)]
-    pub(crate) fn command_error_texts(&self) -> *const *const u8 {
+    pub(crate) fn command_error_texts() -> *const *const u8 {
         reovim_highlight_command_error_texts.as_ptr().cast()
     }
+
 }
+
 
 // All 31 non-static C entry points of `highlight_group.c`.
 
@@ -3659,14 +3649,14 @@ pub unsafe extern "C" fn syn_init_cmdline_highlight(reset: bool, init: bool) {
 /// Arguments satisfy the C `highlight_group.c` contract.
 pub unsafe extern "C" fn init_highlight(both: bool, reset: bool) {
     // SAFETY: Caller invokes with live highlight host and editor state.
-    unsafe { reovim_init_highlight(both, reset, &raw const reovim_highlight_group_host) };
+    unsafe { reovim_init_highlight(both, reset) };
 }
 
 /// # Safety
 /// Arguments satisfy the C `highlight_group.c` contract.
 pub unsafe extern "C" fn load_colors(name: *mut u8) -> i32 {
     // SAFETY: Caller passes a valid NUL-terminated colorscheme name.
-    unsafe { reovim_load_colors(name, &raw const reovim_highlight_group_host) }
+    unsafe { reovim_load_colors(name) }
 }
 
 /// # Safety
@@ -3679,7 +3669,6 @@ pub unsafe extern "C" fn set_hl_group(id: i32, attrs: HlAttrs, dict: *const u8, 
             attrs,
             dict,
             link_id,
-            &raw const reovim_highlight_group_host,
         );
     }
 }
@@ -3688,14 +3677,14 @@ pub unsafe extern "C" fn set_hl_group(id: i32, attrs: HlAttrs, dict: *const u8, 
 /// Arguments satisfy the C `highlight_group.c` contract.
 pub unsafe extern "C" fn do_highlight(line: *const u8, forceit: bool, init: bool) {
     // SAFETY: Caller passes a valid NUL-terminated `:highlight` command line.
-    unsafe { reovim_do_highlight(line, forceit, init, &raw const reovim_highlight_group_host) };
+    unsafe { reovim_do_highlight(line, forceit, init) };
 }
 
 /// # Safety
 /// Arguments satisfy the C `highlight_group.c` contract.
 pub unsafe extern "C" fn restore_cterm_colors() {
     // SAFETY: Caller invokes with live highlight host and terminal color state.
-    unsafe { reovim_restore_cterm_colors(&raw const reovim_highlight_group_host) };
+    unsafe { reovim_restore_cterm_colors() };
 }
 
 /// # Safety
@@ -3713,7 +3702,6 @@ pub unsafe extern "C" fn ns_get_hl_defs(
             opts,
             arena,
             err,
-            &raw const reovim_highlight_group_host,
         )
     }
 }
@@ -3722,14 +3710,14 @@ pub unsafe extern "C" fn ns_get_hl_defs(
 /// Arguments satisfy the C `highlight_group.c` contract.
 pub unsafe extern "C" fn highlight_has_attr(id: i32, flag: i32, modec: i32) -> *const u8 {
     // SAFETY: Caller invokes with live highlight group host state.
-    unsafe { reovim_highlight_has_attr(id, flag, modec, &raw const reovim_highlight_group_host) }
+    unsafe { reovim_highlight_has_attr(id, flag, modec) }
 }
 
 /// # Safety
 /// Arguments satisfy the C `highlight_group.c` contract.
 pub unsafe extern "C" fn highlight_color(id: i32, what: *const u8, modec: i32) -> *const u8 {
     // SAFETY: Caller passes a valid NUL-terminated color query string.
-    unsafe { reovim_highlight_color(id, what, modec, &raw const reovim_highlight_group_host) }
+    unsafe { reovim_highlight_color(id, what, modec) }
 }
 
 /// # Safety
@@ -3747,7 +3735,6 @@ pub unsafe extern "C" fn syn_list_header(
             outlen,
             id,
             force_newline,
-            &raw const reovim_highlight_group_host,
         )
     }
 }
@@ -3763,7 +3750,7 @@ pub unsafe extern "C" fn syn_name2id(name: *const u8) -> i32 {
 /// Arguments satisfy the C `highlight_group.c` contract.
 pub unsafe extern "C" fn syn_name2id_len(name: *const u8, len: usize) -> i32 {
     // SAFETY: Caller passes a readable byte range of length `len`.
-    unsafe { reovim_syn_name2id_len(name, len, &raw const reovim_highlight_group_host) }
+    unsafe { reovim_syn_name2id_len(name, len) }
 }
 
 /// # Safety
@@ -3791,7 +3778,7 @@ pub unsafe extern "C" fn syn_id2name(id: i32) -> *mut u8 {
 /// Arguments satisfy the C `highlight_group.c` contract.
 pub unsafe extern "C" fn syn_check_group(name: *const u8, len: usize) -> i32 {
     // SAFETY: Caller passes a readable byte range of length `len`.
-    unsafe { reovim_syn_check_group(name, len, &raw const reovim_highlight_group_host) }
+    unsafe { reovim_syn_check_group(name, len) }
 }
 
 /// # Safety
@@ -3810,7 +3797,6 @@ pub unsafe extern "C" fn syn_ns_id2attr(ns_id: i32, hl_id: i32, optional: *mut b
             ns_id,
             hl_id,
             optional,
-            &raw const reovim_highlight_group_host,
         )
     }
 }
@@ -3826,21 +3812,21 @@ pub unsafe extern "C" fn syn_get_final_id(hl_id: i32) -> i32 {
 /// Arguments satisfy the C `highlight_group.c` contract.
 pub unsafe extern "C" fn syn_ns_get_final_id(ns_id: *mut i32, hl_idp: *mut i32) -> bool {
     // SAFETY: Caller passes valid writable namespace and highlight ID pointers.
-    unsafe { reovim_syn_ns_get_final_id(ns_id, hl_idp, &raw const reovim_highlight_group_host) }
+    unsafe { reovim_syn_ns_get_final_id(ns_id, hl_idp) }
 }
 
 /// # Safety
 /// Arguments satisfy the C `highlight_group.c` contract.
 pub unsafe extern "C" fn highlight_attr_set_all() {
     // SAFETY: Caller invokes with live highlight group host state.
-    unsafe { reovim_highlight_attr_set_all(&raw const reovim_highlight_group_host) };
+    unsafe { reovim_highlight_attr_set_all() };
 }
 
 /// # Safety
 /// Arguments satisfy the C `highlight_group.c` contract.
 pub unsafe extern "C" fn highlight_changed() {
     // SAFETY: Caller invokes with live highlight group host state.
-    unsafe { reovim_highlight_changed(&raw const reovim_highlight_group_host) };
+    unsafe { reovim_highlight_changed() };
 }
 
 /// # Safety
@@ -3848,7 +3834,7 @@ pub unsafe extern "C" fn highlight_changed() {
 pub unsafe extern "C" fn set_context_in_highlight_cmd(xp: *mut u8, arg: *const u8) {
     // SAFETY: Caller passes valid `expand_T` and NUL-terminated command argument pointers.
     unsafe {
-        reovim_set_context_in_highlight_cmd(xp, arg, &raw const reovim_highlight_group_host);
+        reovim_set_context_in_highlight_cmd(xp, arg);
     }
 }
 
@@ -3872,7 +3858,6 @@ pub unsafe extern "C" fn get_highlight_name_ext(
             xp,
             idx,
             skip_cleared,
-            &raw const reovim_highlight_group_host,
         )
     }
 }
@@ -3881,21 +3866,21 @@ pub unsafe extern "C" fn get_highlight_name_ext(
 /// Arguments satisfy the C `highlight_group.c` contract.
 pub unsafe extern "C" fn name_to_color(name: *const u8, idx: *mut i32) -> i32 {
     // SAFETY: Caller passes a valid NUL-terminated color name and optional index pointer.
-    unsafe { reovim_name_to_color(name, idx, &raw const reovim_highlight_group_host) }
+    unsafe { reovim_name_to_color(name, idx) }
 }
 
 /// # Safety
 /// Arguments satisfy the C `highlight_group.c` contract.
 pub unsafe extern "C" fn coloridx_to_name(idx: i32, val: i32, hexbuf: *mut u8) -> *const u8 {
     // SAFETY: Caller passes a valid writable hex buffer of at least 8 bytes.
-    unsafe { reovim_coloridx_to_name(idx, val, hexbuf, &raw const reovim_highlight_group_host) }
+    unsafe { reovim_coloridx_to_name(idx, val, hexbuf) }
 }
 
 /// # Safety
 /// Arguments satisfy the C `highlight_group.c` contract.
 pub unsafe extern "C" fn name_to_ctermcolor(name: *const u8) -> i32 {
     // SAFETY: Caller passes a valid NUL-terminated cterm color name.
-    unsafe { reovim_name_to_ctermcolor(name, &raw const reovim_highlight_group_host) }
+    unsafe { reovim_name_to_ctermcolor(name) }
 }
 
 #[cfg(test)]

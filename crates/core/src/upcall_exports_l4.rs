@@ -9,8 +9,6 @@ type V = *mut c_void;
 type U = *const u8;
 type Clock = unsafe extern "C" fn() -> u64;
 type RtpCb = unsafe extern "C" fn(N, *mut *mut u8, B, V) -> B;
-const OPT: *const crate::options::OptionHost =
-    (&raw const crate::options::retired::REOVIM_OPTION_HOST).cast();
 
 macro_rules! e {
     ($n:ident, ($($a:ident: $t:ty),*) $(-> $r:ty)?, $body:expr) => {

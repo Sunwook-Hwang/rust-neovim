@@ -2,18 +2,14 @@
 #[allow(unused_imports)]
 use self::datetime_funcs_retired::*;
 use super::*;
-use crate::value::mbyte::{self, Conversion, MbyteHost};
-const MBYTE: *const MbyteHost = &raw const reovim_mbyte_host;
+use crate::value::mbyte::{self, Conversion};
 const HOST_TM_SIZE: usize = TM_SIZE;
 const DST_OFFSET: usize = TM_ISDST;
-unsafe fn values() -> &'static ValueHost {
-    &crate::value::typval_retired::reovim_value_host
-}
 unsafe fn string(tv: *const Value, buf: *mut u8) -> *mut u8 {
     unsafe {
-        let p = crate::value::reovim_tv_get_string_buf_chk(values(), tv, buf);
+        let p = crate::value::reovim_tv_get_string_buf_chk(tv, buf);
         if p.is_null() {
-            values().empty().cast_mut()
+            crate::value::host::empty().cast_mut()
         } else {
             p.cast_mut()
         }
@@ -29,24 +25,23 @@ unsafe fn duplicate(p: *const u8) -> *mut u8 {
 }
 unsafe fn setup(c: *mut Conversion, from: *mut u8, to: *mut u8) {
     unsafe {
-        mbyte::reovim_convert_setup_ext(c, from, true, to, true, MBYTE);
+        mbyte::reovim_convert_setup_ext(c, from, true, to, true);
     }
 }
 unsafe fn convert(c: *const Conversion, p: *mut u8) -> *mut u8 {
-    unsafe { mbyte::reovim_string_convert_ext(c, p, ptr::null_mut(), ptr::null_mut(), MBYTE) }
+    unsafe { mbyte::reovim_string_convert_ext(c, p, ptr::null_mut(), ptr::null_mut()) }
 }
 /// # Safety
 /// tm points to native aligned stack storage of tm_size bytes; values follow builtin ABI.
 pub unsafe extern "C" fn reovim_f_strftime(args: *mut Value, ret: *mut Value, tm: *mut c_void) {
     unsafe {
-        let v = values();
         (*ret).kind = STRING;
         let mut buffer = [0u8; 65];
         let mut format = string(args, buffer.as_mut_ptr());
         let seconds = if (*args.add(1)).kind == UNKNOWN {
             datetime_funcs_retired::reovim_datetime_now()
         } else {
-            crate::value::reovim_tv_get_number_chk(v, args.add(1), ptr::null_mut())
+            crate::value::reovim_tv_get_number_chk(args.add(1), ptr::null_mut())
         };
         let local = datetime_funcs_retired::reovim_datetime_local(seconds, tm);
         if local.is_null() {
@@ -57,7 +52,7 @@ pub unsafe extern "C" fn reovim_f_strftime(args: *mut Value, ret: *mut Value, tm
         }
         let mut conv = core::mem::MaybeUninit::<Conversion>::uninit();
         ptr::addr_of_mut!((*conv.as_mut_ptr()).kind).write(0);
-        let enc = mbyte::reovim_enc_locale(MBYTE);
+        let enc = mbyte::reovim_enc_locale();
         setup(
             conv.as_mut_ptr(),
             *(&raw const crate::startup::globals_retired::p_enc).cast::<*mut u8>(),
@@ -98,7 +93,6 @@ pub unsafe extern "C" fn reovim_f_strftime(args: *mut Value, ret: *mut Value, tm
 /// tm points to native aligned stack storage of tm_size bytes; values follow builtin ABI.
 pub unsafe extern "C" fn reovim_f_strptime(args: *mut Value, ret: *mut Value, tm: *mut c_void) {
     unsafe {
-        let _v = values();
         ptr::write_bytes(tm.cast::<u8>(), 0, HOST_TM_SIZE);
         tm.cast::<u8>().add(DST_OFFSET).cast::<i32>().write(-1);
         let mut fmtbuf = [0u8; 65];
@@ -106,7 +100,7 @@ pub unsafe extern "C" fn reovim_f_strptime(args: *mut Value, ret: *mut Value, tm
         let mut fmt = string(args, fmtbuf.as_mut_ptr());
         let text = string(args.add(1), textbuf.as_mut_ptr());
         let mut conv = core::mem::MaybeUninit::<Conversion>::zeroed();
-        let enc = mbyte::reovim_enc_locale(MBYTE);
+        let enc = mbyte::reovim_enc_locale();
         setup(
             conv.as_mut_ptr(),
             *(&raw const crate::startup::globals_retired::p_enc).cast::<*mut u8>(),

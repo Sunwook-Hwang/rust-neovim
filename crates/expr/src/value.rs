@@ -3,7 +3,7 @@ pub use reovim_state::value::*;
 pub use reovim_value::value::{buffer, decode, fs};
 
 // The private imports of `reovim_state::value` that the moved `use super::*` files rely on.
-use crate::garray::{self, ArrayHost, GArray};
+use crate::garray::{self, GArray};
 use crate::hashtab::{HashItem, HashTable};
 use core::ffi::c_void;
 use core::mem::{offset_of, size_of};

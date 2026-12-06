@@ -9,16 +9,11 @@ macro_rules! screen_builtin{
   pub unsafe extern "C" fn $symbol($($arg:$ty),*)->$ret{unsafe{$name($($arg),*)}}
  };
 }
-unsafe fn values() -> &'static ValueHost {
-    &crate::value::typval_retired::reovim_value_host
-}
 unsafe fn coordinates(args: *mut Value) -> (i32, i32) {
     unsafe {
-        let v = values();
         (
-            (crate::value::reovim_tv_get_number_chk(v, args, ptr::null_mut()) as i32)
-                .wrapping_sub(1),
-            (crate::value::reovim_tv_get_number_chk(v, args.add(1), ptr::null_mut()) as i32)
+            (crate::value::reovim_tv_get_number_chk(args, ptr::null_mut()) as i32).wrapping_sub(1),
+            (crate::value::reovim_tv_get_number_chk(args.add(1), ptr::null_mut()) as i32)
                 .wrapping_sub(1),
         )
     }
@@ -36,10 +31,10 @@ screen_builtin!(f_screenchar,reovim_f_screenchar,(h,args:*mut Value,ret:*mut Val
  unsafe{let(mut row,mut col)=coordinates(args);let mut grid=ptr::null_mut();screenchar_adjust(&mut grid,&mut row,&mut col);(*ret).data.number=if !valid(grid,row,col){-1}else{let mut buf=[0u8;33];funcs_retired::native::schar_get(buf.as_mut_ptr(),funcs_retired::native::grid_getchar(grid,row,col,ptr::null_mut()));i64::from(crate::utf8::reovim_utf_ptr2char(buf.as_ptr()))};}
 });
 screen_builtin!(f_screenchars,reovim_f_screenchars,(h,args:*mut Value,ret:*mut Value)->(),{
- unsafe{let v=values();let(mut row,mut col)=coordinates(args);let mut grid=ptr::null_mut();screenchar_adjust(&mut grid,&mut row,&mut col);crate::value::reovim_tv_list_alloc_ret(v,ret,-3);if !valid(grid,row,col){return;}let mut buf=[0u8;33];funcs_retired::native::schar_get(buf.as_mut_ptr(),funcs_retired::native::grid_getchar(grid,row,col,ptr::null_mut()));let mut i=0;loop{let p=buf.as_ptr().add(i);let ch=crate::utf8::reovim_utf_ptr2char(p);crate::value::reovim_tv_list_append_number(v,(*ret).data.list,i64::from(ch));i+=crate::utf8::reovim_utf_ptr2len(p) as usize;if buf[i]==0{break;}}}
+ unsafe{let(mut row,mut col)=coordinates(args);let mut grid=ptr::null_mut();screenchar_adjust(&mut grid,&mut row,&mut col);crate::value::reovim_tv_list_alloc_ret(ret,-3);if !valid(grid,row,col){return;}let mut buf=[0u8;33];funcs_retired::native::schar_get(buf.as_mut_ptr(),funcs_retired::native::grid_getchar(grid,row,col,ptr::null_mut()));let mut i=0;loop{let p=buf.as_ptr().add(i);let ch=crate::utf8::reovim_utf_ptr2char(p);crate::value::reovim_tv_list_append_number((*ret).data.list,i64::from(ch));i+=crate::utf8::reovim_utf_ptr2len(p) as usize;if buf[i]==0{break;}}}
 });
 screen_builtin!(f_screenstring,reovim_f_screenstring,(h,args:*mut Value,ret:*mut Value)->(),{
- unsafe{let _v=values();(*ret).data.string=ptr::null_mut();(*ret).kind=STRING;let(mut row,mut col)=coordinates(args);let mut grid=ptr::null_mut();screenchar_adjust(&mut grid,&mut row,&mut col);if !valid(grid,row,col){return;}let mut buf=[0u8;33];funcs_retired::native::schar_get(buf.as_mut_ptr(),funcs_retired::native::grid_getchar(grid,row,col,ptr::null_mut()));let size=garray::string_len(buf.as_ptr())+1;let text=crate::allocation::xmalloc(size).cast::<u8>();ptr::copy_nonoverlapping(buf.as_ptr(),text,size);(*ret).data.string=text;}
+ unsafe{(*ret).data.string=ptr::null_mut();(*ret).kind=STRING;let(mut row,mut col)=coordinates(args);let mut grid=ptr::null_mut();screenchar_adjust(&mut grid,&mut row,&mut col);if !valid(grid,row,col){return;}let mut buf=[0u8;33];funcs_retired::native::schar_get(buf.as_mut_ptr(),funcs_retired::native::grid_getchar(grid,row,col,ptr::null_mut()));let size=garray::string_len(buf.as_ptr())+1;let text=crate::allocation::xmalloc(size).cast::<u8>();ptr::copy_nonoverlapping(buf.as_ptr(),text,size);(*ret).data.string=text;}
 });
 screen_builtin!(f_screencol,reovim_f_screencol,(h,args:*mut Value,ret:*mut Value)->(),{unsafe{let _=args;(*ret).data.number=i64::from(funcs_retired::native::ui_current_col()+1)}});
 screen_builtin!(f_screenrow,reovim_f_screenrow,(h,args:*mut Value,ret:*mut Value)->(),{unsafe{let _=args;(*ret).data.number=i64::from(funcs_retired::native::ui_current_row()+1)}});

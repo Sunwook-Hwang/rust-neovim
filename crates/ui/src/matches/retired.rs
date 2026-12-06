@@ -9,18 +9,11 @@ use super::{
     prepare_search_hl, prepare_search_hl_line, update_search_hl,
 };
 use crate::fold::retired::entry_hasFolding as hasFolding;
-pub(super) use crate::foundations::memory_retired::reovim_allocation_host;
-pub(super) use crate::highlight::core::retired::reovim_highlight_core_host;
-pub(super) use crate::highlight_group::retired::reovim_highlight_group_host;
-pub(super) use crate::regex::reovim_regex_host;
 pub(super) use crate::startup::globals_retired::{
     called_emsg, curwin, e_dictreq, e_invalwindow, e_invarg2, e_invcmd, e_listarg, e_listreq,
     e_trailing_arg, got_int, p_cpo, p_rdt, search_first_line, search_hl_has_cursor_lnum,
     search_last_line,
 };
-pub(super) use crate::storage::memline::native::REOVIM_MEMLINE_HOST as reovim_memline_host;
-pub(super) use crate::value::typval_retired::reovim_value_host;
-pub(super) use crate::value::window::eval_retired::REOVIM_WINDOW_HOST as reovim_window_host;
 use crate::{value::Value, value::abi_types::Exarg};
 use core::ffi::c_void;
 

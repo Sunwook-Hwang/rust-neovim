@@ -22,8 +22,6 @@ pub unsafe fn reovim_undo_corruption(tag: *const u8, name: *const u8) {
 /// Buffer and digest are live. File services preserve Native FILE/descriptor contracts.
 pub unsafe fn reovim_undo_write_file(name: *const u8, force: bool, b: *mut c_void, hash: *mut u8) {
     unsafe {
-        let u = &retired::reovim_storage_undo_host;
-        let a = u.allocation();
         let filename = if name.is_null() {
             metadata::file_name(*field::<*mut u8>(b, retired::B_FFNAME), false)
         } else {
@@ -106,7 +104,7 @@ pub unsafe fn reovim_undo_write_file(name: *const u8, force: bool, b: *mut c_voi
                 retired::os_remove(filename);
                 break 'write;
             }
-            reovim_undo_sync(true, u);
+            reovim_undo_sync(true);
             let mut info = io::BufferInfo {
                 buffer: b,
                 stream: fp,
@@ -166,7 +164,7 @@ pub unsafe fn reovim_undo_write_file(name: *const u8, force: bool, b: *mut c_voi
             }
         }
         if filename.cast_const() != name {
-            allocation::reovim_xfree(filename.cast(), a);
+            allocation::reovim_xfree(filename.cast());
         }
     }
 }
@@ -174,10 +172,8 @@ pub unsafe fn reovim_undo_write_file(name: *const u8, force: bool, b: *mut c_voi
 /// Digest contains 32 bytes; optional filenames and file services obey Native contracts.
 pub unsafe fn reovim_undo_read_file(name: *mut u8, hash: *const u8, original: *const u8) {
     unsafe {
-        let u = &retired::reovim_storage_undo_host;
-        let a = u.allocation();
         let filename = if name.is_null() {
-            metadata::file_name(*field::<*mut u8>(current(u), retired::B_FFNAME), true)
+            metadata::file_name(*field::<*mut u8>(current(), retired::B_FFNAME), true)
         } else {
             name
         };
@@ -207,7 +203,7 @@ pub unsafe fn reovim_undo_read_file(name: *mut u8, hash: *const u8, original: *c
                 break 'read;
             }
             let mut info = io::BufferInfo {
-                buffer: current(u),
+                buffer: current(),
                 stream: fp,
             };
             let mut magic = [0u8; 9];
@@ -227,8 +223,7 @@ pub unsafe fn reovim_undo_read_file(name: *mut u8, hash: *const u8, original: *c
                 break 'read;
             }
             let count = io::read_number(&mut info, 0) as i32;
-            if core::slice::from_raw_parts(hash, 32) != digest
-                || count != (*state(current(u), u)).count
+            if core::slice::from_raw_parts(hash, 32) != digest || count != (*state(current())).count
             {
                 if *super::retired::global_ptr::<i64>(4) > 0 || !name.is_null() {
                     message(12, filename, name.is_null());
@@ -272,7 +267,6 @@ pub unsafe fn reovim_undo_read_file(name: *mut u8, hash: *const u8, original: *c
             if heads > 0 && (heads as usize) < usize::MAX / core::mem::size_of::<*mut Header>() {
                 table = allocation::reovim_xmalloc(
                     heads as usize * core::mem::size_of::<*mut Header>(),
-                    a,
                 )
                 .cast();
             }
@@ -362,8 +356,8 @@ pub unsafe fn reovim_undo_read_file(name: *mut u8, hash: *const u8, original: *c
                     }
                 }
             }
-            reovim_undo_block_free(current(u), u);
-            let b = current(u);
+            reovim_undo_block_free(current());
+            let b = current();
             for (offset, index) in [B_U_OLDHEAD, B_U_NEWHEAD, B_U_CURHEAD]
                 .into_iter()
                 .zip(indices)
@@ -384,7 +378,7 @@ pub unsafe fn reovim_undo_read_file(name: *mut u8, hash: *const u8, original: *c
             *field::<i32>(b, B_U_SAVE_NR_LAST) = saved;
             *field::<i32>(b, B_U_SAVE_NR_CUR) = saved;
             *field::<bool>(b, B_U_SYNCED) = true;
-            allocation::reovim_xfree(table.cast(), a);
+            allocation::reovim_xfree(table.cast());
             table = ptr::null_mut();
             if !name.is_null() {
                 message(13, filename, false);
@@ -392,22 +386,22 @@ pub unsafe fn reovim_undo_read_file(name: *mut u8, hash: *const u8, original: *c
             accepted = true;
         }
         if !accepted {
-            allocation::reovim_xfree(line.cast(), a);
+            allocation::reovim_xfree(line.cast());
             if !table.is_null() {
                 for i in 0..read_headers as usize {
                     let p = *table.add(i);
                     if !p.is_null() {
-                        reovim_undo_free_header_data(p, u);
+                        reovim_undo_free_header_data(p);
                     }
                 }
-                allocation::reovim_xfree(table.cast(), a);
+                allocation::reovim_xfree(table.cast());
             }
         }
         if !fp.is_null() {
             retired::fclose(fp);
         }
         if filename != name {
-            allocation::reovim_xfree(filename.cast(), a);
+            allocation::reovim_xfree(filename.cast());
         }
     }
 }

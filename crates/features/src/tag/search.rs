@@ -41,7 +41,6 @@ pub(crate) unsafe fn reovim_tag_find(
     frame: *mut c_void,
 ) -> i32 {
     unsafe {
-        let r = &super::retired::reovim_regex_host;
         let saved_ic = *super::retired::p_ic_ptr();
         let local_case = *(*super::retired::curbuf_ptr())
             .cast::<u8>()
@@ -58,20 +57,13 @@ pub(crate) unsafe fn reovim_tag_find(
         } else if case == 4 {
             *super::retired::p_ic_ptr() = 0;
         } else if case == 8 {
-            let search = &super::retired::reovim_search_host;
             *super::retired::p_ic_ptr() = crate::search::patterns::reovim_ignorecase_opt(
                 pat,
-                *search.ignorecase(),
-                *search.smartcase(),
-                &raw const super::retired::reovim_search_host,
+                *crate::search::patterns::retired::ignorecase(),
+                *crate::search::patterns::retired::smartcase(),
             );
         } else if case == 16 {
-            *super::retired::p_ic_ptr() = crate::search::patterns::reovim_ignorecase_opt(
-                pat,
-                1,
-                1,
-                &raw const super::retired::reovim_search_host,
-            );
+            *super::retired::p_ic_ptr() = crate::search::patterns::reovim_ignorecase_opt(pat, 1, 1);
         } else {
             std::process::abort();
         }
@@ -101,7 +93,7 @@ pub(crate) unsafe fn reovim_tag_find(
                 && (*pat.add(len - 1)).is_ascii_alphabetic()
             {
                 let size = len - 3;
-                saved_pat = r.alloc(size + 1).cast::<u8>();
+                saved_pat = crate::regex::alloc(size + 1).cast::<u8>();
                 ptr::copy_nonoverlapping(pat, saved_pat, size);
                 *saved_pat.add(size) = 0;
                 (*s).language_find = pat.add(len - 2);
@@ -176,8 +168,7 @@ pub(crate) unsafe fn reovim_tag_find(
             }
             if !(*s).stop {
                 if !(*s).opened && flags & 32 != 0 {
-                    let m = &raw const super::retired::reovim_message_core_host;
-                    crate::message::reovim_emsg(c"E433: No tags file".as_ptr().cast(), m);
+                    crate::message::reovim_emsg(c"E433: No tags file".as_ptr().cast());
                 }
                 result = 1;
             }
@@ -192,7 +183,7 @@ pub(crate) unsafe fn reovim_tag_find(
             .cast::<u8>()
             .add(super::files::BUFFER_HELP)
             .cast::<bool>() = saved_help;
-        r.free(saved_pat.cast());
+        crate::regex::free(saved_pat.cast());
         *super::retired::p_ic_ptr() = saved_ic;
         result
     }

@@ -19,7 +19,6 @@ pub mod registry;
 pub mod retired;
 pub mod triggers;
 use crate::ffi::libc_ext::{atoi, snprintf, strncmp as compare_native};
-use retired::reovim_autocmd_dispatch_host;
 
 pub unsafe fn apply_autocmds(
     event: i32,
@@ -29,14 +28,7 @@ pub unsafe fn apply_autocmds(
     buf: *mut c_void,
 ) -> bool {
     unsafe {
-        dispatch::reovim_autocmd_apply(
-            event,
-            fname.cast_mut(),
-            fname_io.cast_mut(),
-            force,
-            buf,
-            &raw const reovim_autocmd_dispatch_host,
-        )
+        dispatch::reovim_autocmd_apply(event, fname.cast_mut(), fname_io.cast_mut(), force, buf)
     }
 }
 
@@ -53,7 +45,6 @@ pub unsafe fn apply_autocmds_group(
 ) -> bool {
     unsafe {
         dispatch::apply_group(
-            &reovim_autocmd_dispatch_host,
             event,
             fname.cast_mut(),
             fname_io.cast_mut(),
@@ -67,11 +58,11 @@ pub unsafe fn apply_autocmds_group(
 }
 
 pub unsafe fn block_autocmds() {
-    unsafe { dispatch::reovim_autocmd_block(&raw const reovim_autocmd_dispatch_host) }
+    unsafe { dispatch::reovim_autocmd_block() }
 }
 
 pub unsafe fn unblock_autocmds() {
-    unsafe { dispatch::reovim_autocmd_unblock(&raw const reovim_autocmd_dispatch_host) }
+    unsafe { dispatch::reovim_autocmd_unblock() }
 }
 fn white(c: u8) -> bool {
     c == b' ' || c == b'\t'

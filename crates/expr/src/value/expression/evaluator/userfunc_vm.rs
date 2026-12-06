@@ -91,13 +91,19 @@ thread_local! {
 ///
 /// # Safety
 /// Main editor thread, during a mark phase; registered slots belong to live calls.
-pub(super) unsafe fn set_ref_in_slots(h: &UserFunctionHost, fc: *const Call, id: i32) -> bool {
+pub(super) unsafe fn set_ref_in_slots(fc: *const Call, id: i32) -> bool {
     SLOT_FRAMES.with(|f| {
         f.borrow().iter().filter(|e| e.0 == fc).any(|&(_, slots)| {
             // SAFETY: `slots` stays registered only while its `try_run` frame owns the
             // array; zeroed slots are UNKNOWN, which marking skips.
             (0..expr::MAX_LOCALS).any(|i| unsafe {
-                gc::reovim_gc_item(h.gc(), slots.add(i), id, ptr::null_mut(), ptr::null_mut())
+                gc::reovim_gc_item(
+                    super::userfunc::retired::user_host::gc(),
+                    slots.add(i),
+                    id,
+                    ptr::null_mut(),
+                    ptr::null_mut(),
+                )
             })
         })
     })
@@ -553,19 +559,14 @@ fn with_mut_cstr<R>(src: &[u8], f: impl FnOnce(*mut u8) -> R) -> R {
 /// # Safety
 /// Main editor thread, from `call_user_func` with its live `fc`, `fp` and argument array.
 #[inline(never)]
-pub(super) unsafe fn try_run(
-    h: &UserFunctionHost,
-    fc: *mut Call,
-    fp: *mut Function,
-    args: *const Value,
-) -> bool {
+pub(super) unsafe fn try_run(fc: *mut Call, fp: *mut Function, args: *const Value) -> bool {
     use compiled_body::{CompiledBody, PendingTry};
     // SAFETY: Caller contract above; every statement runs on the editor thread between
     // `CompiledBody::begin` and `end`, with slot values cleared before returning.
     unsafe {
-        if *h.profiling() == 1
-            || *h.verbose() >= 12
-            || *h.debug_tick() != 0
+        if *super::userfunc::retired::user_host::profiling() == 1
+            || *super::userfunc::retired::user_host::verbose() >= 12
+            || *super::userfunc::retired::user_host::debug_tick() != 0
             || (*fc).breakpoint != 0
         {
             return false;
@@ -587,7 +588,6 @@ pub(super) unsafe fn try_run(
         let slots = locals.as_mut_ptr();
         SLOT_FRAMES.with(|f| f.borrow_mut().push((fc, slots)));
         let mut ctx = expr::EvalCtx {
-            h,
             locals: slots,
             args,
         };
@@ -649,9 +649,9 @@ pub(super) unsafe fn try_run(
                         expr::Expr::Raw(src) => with_mut_cstr(src, |p| {
                             let mut cmd: ExCommand = core::mem::zeroed();
                             cmd.arg = p;
-                            cmd.firstline = (*h.evaluator()).cursor_line();
+                            cmd.firstline = super::eval_host::cursor_line();
                             cmd.lastline = cmd.firstline;
-                            ex_call(h, &mut cmd);
+                            ex_call(&mut cmd);
                         }),
                         _ => {
                             let mut tv: Value = core::mem::zeroed();
@@ -704,14 +704,8 @@ pub(super) unsafe fn try_run(
                     let (mut err, mut truthy) = (false, false);
                     let stop = body.run(cmd, || match cond {
                         expr::Expr::Raw(src) => with_mut_cstr(src, |p| {
-                            truthy = reovim_eval_to_bool(
-                                h.evaluator(),
-                                p,
-                                &mut err,
-                                ptr::null_mut(),
-                                false,
-                                false,
-                            );
+                            truthy =
+                                reovim_eval_to_bool(p, &mut err, ptr::null_mut(), false, false);
                         }),
                         // eval_to_bool: a failed evaluation or conversion is an error.
                         _ => {
@@ -738,7 +732,7 @@ pub(super) unsafe fn try_run(
                 Stmt::BackJump { target } => {
                     crate::upcalls_l5_input::reovim_upcall_l5i_os_fast_breakcheck();
                     pc = *target;
-                    *(*h.values()).got_int()
+                    *crate::value::host::got_int()
                 }
                 Stmt::PushFinally { finally_pc } => {
                     body.enter_try();
@@ -762,8 +756,10 @@ pub(super) unsafe fn try_run(
                 }
             };
             // get_func_line: an `abort` function stops at its first error outside `:try`.
-            let stop =
-                stop || ((*fp).flags & 1 != 0 && *h.did_emsg() != 0 && !retired::aborted_in_try());
+            let stop = stop
+                || ((*fp).flags & 1 != 0
+                    && *super::userfunc::retired::user_host::did_emsg() != 0
+                    && !retired::aborted_in_try());
             if stop {
                 unwind!();
             }

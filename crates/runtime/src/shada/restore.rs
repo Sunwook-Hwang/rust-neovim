@@ -12,7 +12,6 @@ use crate::upcalls_l5_edit::{
     reovim_upcall_l5e_m_set_local as mark_set_local,
 };
 use crate::{
-    garray::array_host,
     maps::{self, Map, Set},
     options::magic_isset,
     os_time::reovim_os_time as os_time,
@@ -65,8 +64,6 @@ use crate::upcalls_l4_eval::{
     reovim_upcall_l4e_sub_get_replacement as retired_sub_get_replacement,
     reovim_upcall_l4e_sub_set_replacement as retired_sub_set_replacement,
 };
-use crate::value::typval_retired::reovim_value_host;
-use crate::value::window::eval_retired::REOVIM_WINDOW_HOST;
 unsafe fn get_search_pattern(p: *mut Pattern) {
     unsafe { entry_get_search_pattern(p.cast()) }
 }
@@ -288,7 +285,7 @@ unsafe fn buffers(e: &mut Entry) {
         for i in 0..v.count {
             let b = &mut *v.items.add(i);
             let short = path_try_shorten_fname(b.filename);
-            let buf = reovim_buflist_new(b.filename, short, 0, 2, &raw const REOVIM_WINDOW_HOST);
+            let buf = reovim_buflist_new(b.filename, short, 0, 2);
             if !buf.is_null() {
                 let m = buf.byte_add(layout.last_cursor).cast::<EditorMark>();
                 free_fmark(*m);
@@ -337,7 +334,6 @@ impl Restore {
                     (&raw const name).cast(),
                     size_of::<Native>(),
                     2,
-                    array_host(),
                 )
             {
                 let saved = if self.marks {
@@ -352,7 +348,6 @@ impl Restore {
                     size_of::<Native>(),
                     2,
                     ptr::null_mut(),
-                    array_host(),
                 );
                 tv_list_append_allocated_string(self.oldfiles, saved);
             }
@@ -385,7 +380,6 @@ impl Restore {
                     size_of::<Native>(),
                     (size_of::<Native>() == 8) as u32,
                     ptr::null_mut(),
-                    array_host(),
                 );
                 let list = b.byte_add(layout.changes).cast::<EditorMark>();
                 let count = read::<i32>(b, layout.change_count);
@@ -466,18 +460,17 @@ impl Restore {
                         (&raw const b).cast(),
                         size_of::<Native>(),
                         (size_of::<Native>() == 8) as u32,
-                        array_host(),
                     ) {
                         write(w, h.change_index, read::<i32>(b, h.change_count));
                     }
                 });
             }
-            maps::reovim_set_destroy(&raw mut self.changed, array_host());
+            maps::reovim_set_destroy(&raw mut self.changed);
             for i in 0..self.files.set.hash.keys as usize {
                 free(*self.files.set.keys.cast::<Native>().add(i));
             }
-            maps::reovim_map_destroy(&raw mut self.files, array_host());
-            maps::reovim_set_destroy(&raw mut self.names, array_host());
+            maps::reovim_map_destroy(&raw mut self.files);
+            maps::reovim_set_destroy(&raw mut self.names);
         }
     }
 }
@@ -535,7 +528,7 @@ pub(super) unsafe extern "C" fn reovim_shada_read(fp: *mut File, flags: i32) {
             }
         }
         if state.get_old && (state.oldfiles.is_null() || state.force) {
-            state.oldfiles = reovim_tv_list_alloc(&raw const reovim_value_host, -1);
+            state.oldfiles = reovim_tv_list_alloc(-1);
             crate::upcalls_l4_eval::reovim_upcall_l4e_e_set_vim_var_list(
                 h.oldfiles,
                 state.oldfiles,

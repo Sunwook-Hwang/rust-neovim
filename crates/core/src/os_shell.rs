@@ -2,10 +2,6 @@
 pub use argv::reovim_shell_free_argv;
 pub use reovim_base::os_shell_argv as argv;
 
-pub fn message_host() -> *const crate::message::Host {
-    &raw const crate::decoration_provider::reovim_message_core_host
-}
-
 pub unsafe fn reovim_text_gettext(message: *const u8) -> *const u8 {
     unsafe { crate::text::strings_retired::reovim_text_gettext(message).cast_const() }
 }
@@ -17,8 +13,11 @@ pub unsafe fn reovim_text_gettext(message: *const u8) -> *const u8 {
 pub unsafe fn utfc_ptr2len(p: *const u8) -> i32 {
     // SAFETY: caller guarantees `p` is NUL-terminated and the global message host is live.
     unsafe {
-        let m = &*message_host();
-        crate::grapheme::cluster_len_with(p, m.breaks(), *m.arabic() != 0 && *m.bidi() == 0)
+        crate::grapheme::cluster_len_with(
+            p,
+            crate::message::host::breaks(),
+            *crate::message::host::arabic() != 0 && *crate::message::host::bidi() == 0,
+        )
     }
 }
 

@@ -21,8 +21,6 @@ pub struct Mouse {
     click: bool,
     drag: bool,
 }
-#[repr(transparent)]
-pub struct KeyHost(pub u8);
 #[inline]
 fn termcap(a: u8, b: u8) -> i32 {
     -(a as i32 + ((b as i32) << 8))
@@ -40,12 +38,12 @@ fn ident(c: u8) -> bool {
     c.is_ascii_alphanumeric() || c == b'_'
 }
 #[inline]
-fn key(h: &KeyHost, n: usize) -> i32 {
-    h.keys_slice()[n]
+fn key(n: usize) -> i32 {
+    retired::host::keys_slice()[n]
 }
-fn name_to_mod_mask(h: &KeyHost, c: i32) -> i32 {
+fn name_to_mod_mask(c: i32) -> i32 {
     let c = if (97..=122).contains(&c) { c - 32 } else { c };
-    for m in h.modifiers_slice() {
+    for m in retired::host::modifiers_slice() {
         if m.mask == 0 {
             break;
         }
@@ -55,7 +53,7 @@ fn name_to_mod_mask(h: &KeyHost, c: i32) -> i32 {
     }
     0
 }
-unsafe fn simplify_key(h: &KeyHost, c: i32, mods: *mut i32) -> i32 {
+unsafe fn simplify_key(c: i32, mods: *mut i32) -> i32 {
     // SAFETY: caller provides a valid writable `mods` pointer.
     let mods = unsafe { &mut *mods };
     if *mods & 6 == 0 {
@@ -63,9 +61,9 @@ unsafe fn simplify_key(h: &KeyHost, c: i32, mods: *mut i32) -> i32 {
     }
     if c == 9 && *mods & 2 != 0 {
         *mods &= !2;
-        return key(h, 0);
+        return key(0);
     }
-    for chunk in h.modifier_keys_slice().as_chunks::<5>().0 {
+    for chunk in retired::host::modifier_keys_slice().as_chunks::<5>().0 {
         if chunk[0] == 0 {
             break;
         }
@@ -76,8 +74,8 @@ unsafe fn simplify_key(h: &KeyHost, c: i32, mods: *mut i32) -> i32 {
     }
     c
 }
-fn handle_x_keys(h: &KeyHost, c: i32) -> i32 {
-    for pair in h.xkeys_slice() {
+fn handle_x_keys(c: i32) -> i32 {
+    for pair in retired::host::xkeys_slice() {
         if pair[0] == c {
             return pair[1];
         }
@@ -85,7 +83,6 @@ fn handle_x_keys(h: &KeyHost, c: i32) -> i32 {
     c
 }
 unsafe fn extract_modifiers(
-    h: &KeyHost,
     mut c: i32,
     mods: *mut i32,
     simplify: bool,
@@ -110,7 +107,7 @@ unsafe fn extract_modifiers(
             c ^= 0x40;
             m &= !4;
             if c == 0 {
-                c = key(h, 1);
+                c = key(1);
             }
             if !did.is_null() {
                 *did = true;
@@ -120,15 +117,15 @@ unsafe fn extract_modifiers(
         c
     }
 }
-fn find_special_key_in_table(h: &KeyHost, c: i32) -> i32 {
-    for (i, row) in h.names_slice().iter().enumerate() {
+fn find_special_key_in_table(c: i32) -> i32 {
+    for (i, row) in retired::host::names_slice().iter().enumerate() {
         if row.key == c && !row.alt {
             return i as i32;
         }
     }
     -1
 }
-unsafe fn get_special_key_code(h: &KeyHost, name: *const u8) -> i32 {
+unsafe fn get_special_key_code(name: *const u8) -> i32 {
     // SAFETY: `name` is a readable NUL-terminated string.
     unsafe {
         if *name == b't' && *name.add(1) == b'_' && *name.add(2) != 0 && *name.add(3) != 0 {
@@ -138,16 +135,16 @@ unsafe fn get_special_key_code(h: &KeyHost, name: *const u8) -> i32 {
         while ident(*end) {
             end = end.add(1);
         }
-        let index = h.hash(name, end.offset_from(name) as usize);
+        let index = retired::host::hash(name, end.offset_from(name) as usize);
         if index < 0 {
             0
         } else {
-            h.names_slice()[index as usize].key
+            retired::host::names_slice()[index as usize].key
         }
     }
 }
-unsafe fn get_mouse_button(h: &KeyHost, c: i32, click: *mut bool, drag: *mut bool) -> i32 {
-    for row in h.mice_slice() {
+unsafe fn get_mouse_button(c: i32, click: *mut bool, drag: *mut bool) -> i32 {
+    for row in retired::host::mice_slice() {
         if row.code == 0 {
             break;
         }
@@ -162,7 +159,7 @@ unsafe fn get_mouse_button(h: &KeyHost, c: i32, click: *mut bool, drag: *mut boo
     }
     0
 }
-unsafe fn special_to_buf(_h: &KeyHost, c: i32, mods: i32, escape: bool, dest: *mut u8) -> u32 {
+unsafe fn special_to_buf(c: i32, mods: i32, escape: bool, dest: *mut u8) -> u32 {
     unsafe {
         let mut n = 0usize;
         if mods != 0 {
@@ -185,16 +182,16 @@ unsafe fn special_to_buf(_h: &KeyHost, c: i32, mods: i32, escape: bool, dest: *m
         n as u32
     }
 }
-unsafe fn get_special_key_name(h: &KeyHost, mut c: i32, mut mods: i32) -> *mut u8 {
+unsafe fn get_special_key_name(mut c: i32, mut mods: i32) -> *mut u8 {
     unsafe {
-        let out = h.output();
+        let out = retired::host::output();
         *out = b'<';
         let mut n = 1usize;
         if c < 0 && cap0(c) == 242 {
             c = cap1(c) as i32;
         }
         if c < 0 {
-            let mut m = h.modifier_keys();
+            let mut m = retired::host::modifier_keys();
             while *m != 0 {
                 if cap0(c) == *m.add(1) && cap1(c) == *m.add(2) {
                     mods |= *m as i32;
@@ -204,19 +201,19 @@ unsafe fn get_special_key_name(h: &KeyHost, mut c: i32, mut mods: i32) -> *mut u
                 m = m.add(5);
             }
         }
-        let mut index = find_special_key_in_table(h, c);
+        let mut index = find_special_key_in_table(c);
         if c > 0 && c < 128 {
-            if index < 0 && (!h.print(c) || c & 0x7f == 32) && c & 0x80 != 0 {
+            if index < 0 && (!retired::host::print(c) || c & 0x7f == 32) && c & 0x80 != 0 {
                 c &= 0x7f;
                 mods |= 8;
-                index = find_special_key_in_table(h, c);
+                index = find_special_key_in_table(c);
             }
-            if index < 0 && !h.print(c) && c < 32 {
+            if index < 0 && !retired::host::print(c) && c < 32 {
                 c += 64;
                 mods |= 4;
             }
         }
-        let mut m = h.modifiers();
+        let mut m = retired::host::modifiers();
         while (*m).name != b'A' {
             if mods & (*m).mask as i32 == (*m).flag as i32 {
                 *out.add(n) = (*m).name;
@@ -232,19 +229,19 @@ unsafe fn get_special_key_name(h: &KeyHost, mut c: i32, mut mods: i32) -> *mut u
                 *out.add(n + 2) = cap0(c);
                 *out.add(n + 3) = cap1(c);
                 n += 4;
-            } else if c < 128 && h.print(c) {
+            } else if c < 128 && retired::host::print(c) {
                 *out.add(n) = c as u8;
                 n += 1;
             } else if c >= 128 {
                 n += unicode::reovim_utf_char2bytes(c, out.add(n)) as usize;
             } else {
-                let text = h.transchar(c);
+                let text = retired::host::transchar(c);
                 let len = garray::string_len(text);
                 ptr::copy_nonoverlapping(text, out.add(n), len);
                 n += len;
             }
         } else {
-            let row = &*h.names().add(index as usize);
+            let row = &*retired::host::names().add(index as usize);
             if row.len + n + 2 <= 32 {
                 ptr::copy_nonoverlapping(row.data, out.add(n), row.len + 1);
                 n += row.len;
@@ -281,7 +278,6 @@ unsafe fn number(p: *const u8, out: *mut u64) -> i32 {
     }
 }
 unsafe fn find_special_key(
-    h: &KeyHost,
     srcp: *mut *const u8,
     len: usize,
     modp: *mut i32,
@@ -307,7 +303,7 @@ unsafe fn find_special_key(
                     let n = grapheme::reovim_utfc_ptr2len_len(
                         p.add(1),
                         end.offset_from(p) as i32 + 1,
-                        h.compose_fn(),
+                        retired::host::compose_fn(),
                     ) as isize;
                     if end.offset_from(p) > n
                         && !(in_string && *p.add(1) == b'"')
@@ -329,7 +325,7 @@ unsafe fn find_special_key(
             } else if end.offset_from(p) > 4 && ascii_prefix(p, b"char-") {
                 let n = number(p.add(5), ptr::null_mut());
                 if n == 0 {
-                    h.message(c"E474: Invalid argument".as_ptr().cast());
+                    retired::host::message(c"E474: Invalid argument".as_ptr().cast());
                     return 0;
                 }
                 p = p.add(n as usize + 5);
@@ -345,7 +341,7 @@ unsafe fn find_special_key(
         p = src.add(1);
         while p < dash {
             if *p != b'-' {
-                let bit = name_to_mod_mask(h, *p as i32);
+                let bit = name_to_mod_mask(*p as i32);
                 if bit == 0 {
                     return 0;
                 }
@@ -357,7 +353,7 @@ unsafe fn find_special_key(
         if ascii_prefix(dash.add(1), b"char-") && (*dash.add(6)).is_ascii_digit() {
             let mut n = 0;
             if number(dash.add(6), &mut n) == 0 {
-                h.message(c"E474: Invalid argument".as_ptr().cast());
+                retired::host::message(c"E474: Invalid argument".as_ptr().cast());
                 return 0;
             }
             c = n as i32;
@@ -367,31 +363,31 @@ unsafe fn find_special_key(
             } else {
                 (
                     1,
-                    grapheme::reovim_utfc_ptr2len(dash.add(1), h.compose_fn()) as usize,
+                    grapheme::reovim_utfc_ptr2len(dash.add(1), retired::host::compose_fn()) as usize,
                 )
             };
             if mods != 0 && *dash.add(n + 1) == b'>' {
                 c = utf8::reovim_utf_ptr2char(dash.add(off));
             } else {
-                c = get_special_key_code(h, dash.add(off));
+                c = get_special_key_code(dash.add(off));
                 if flags & 2 == 0 {
-                    c = handle_x_keys(h, c);
+                    c = handle_x_keys(c);
                 }
             }
         }
         if c == 0 {
             return 0;
         }
-        c = simplify_key(h, c, &mut mods);
+        c = simplify_key(c, &mut mods);
         if flags & 1 == 0 {
-            if c == key(h, 2) {
+            if c == key(2) {
                 c = 8;
-            } else if c == key(h, 3) || c == key(h, 4) {
+            } else if c == key(3) || c == key(4) {
                 c = 127;
             }
         }
         if c >= 0 {
-            c = extract_modifiers(h, c, &mut mods, flags & 8 != 0, did);
+            c = extract_modifiers(c, &mut mods, flags & 8 != 0, did);
         }
         *modp = mods;
         *srcp = after;
@@ -399,7 +395,6 @@ unsafe fn find_special_key(
     }
 }
 unsafe fn trans_special(
-    h: &KeyHost,
     srcp: *mut *const u8,
     len: usize,
     dst: *mut u8,
@@ -409,11 +404,11 @@ unsafe fn trans_special(
 ) -> u32 {
     unsafe {
         let mut mods = 0;
-        let c = find_special_key(h, srcp, len, &mut mods, flags, did);
+        let c = find_special_key(srcp, len, &mut mods, flags, did);
         if c == 0 {
             0
         } else {
-            special_to_buf(h, c, mods, escape, dst)
+            special_to_buf(c, mods, escape, dst)
         }
     }
 }
@@ -436,7 +431,6 @@ unsafe fn decimal(mut n: i32, dst: *mut u8) -> usize {
 }
 #[allow(clippy::too_many_arguments)]
 unsafe fn replace_termcodes_inner<const BULK: bool>(
-    h: &KeyHost,
     from: *const u8,
     len: usize,
     bufp: *mut *mut u8,
@@ -452,7 +446,7 @@ unsafe fn replace_termcodes_inner<const BULK: bool>(
         let allocated = (*bufp).is_null();
         let capacity = if allocated { len * 6 + 1 } else { 128 };
         let out = if allocated {
-            h.malloc(capacity).cast::<u8>()
+            retired::host::malloc(capacity).cast::<u8>()
         } else {
             *bufp
         };
@@ -491,13 +485,13 @@ unsafe fn replace_termcodes_inner<const BULK: bool>(
                 && (flags & 2 != 0 || (left >= 4 && core::slice::from_raw_parts(src, 4) != b"<lt>"))
             {
                 if left >= 5 && ascii_prefix(src, b"<SID>") {
-                    if sid_arg < 0 || (sid_arg == 0 && *h.sid() <= 0) {
-                        h.message(c"E81: Using <SID> not in a script context".as_ptr().cast());
+                    if sid_arg < 0 || (sid_arg == 0 && *retired::host::sid() <= 0) {
+                        retired::host::message(c"E81: Using <SID> not in a script context".as_ptr().cast());
                     } else {
-                        let sid = if sid_arg == 0 { *h.sid() } else { sid_arg };
+                        let sid = if sid_arg == 0 { *retired::host::sid() } else { sid_arg };
                         *out.add(n) = 128;
                         *out.add(n + 1) = 253;
-                        *out.add(n + 2) = key(h, 5) as u8;
+                        *out.add(n + 2) = key(5) as u8;
                         n += 3;
                         n += decimal(sid, out.add(n));
                         *out.add(n) = b'_';
@@ -506,9 +500,7 @@ unsafe fn replace_termcodes_inner<const BULK: bool>(
                         continue;
                     }
                 }
-                let added = trans_special(
-                    h,
-                    &mut src,
+                let added = trans_special(&mut src,
                     left,
                     out.add(n),
                     1 | if flags & 8 != 0 { 0 } else { 8 },
@@ -523,9 +515,9 @@ unsafe fn replace_termcodes_inner<const BULK: bool>(
             }
             if special {
                 let (size, value) = if left >= 8 && ascii_prefix(src, b"<Leader>") {
-                    (8, h.variable(c"g:mapleader".as_ptr().cast()))
+                    (8, retired::host::variable(c"g:mapleader".as_ptr().cast()))
                 } else if left >= 13 && ascii_prefix(src, b"<LocalLeader>") {
-                    (13, h.variable(c"g:maplocalleader".as_ptr().cast()))
+                    (13, retired::host::variable(c"g:maplocalleader".as_ptr().cast()))
                 } else {
                     (0, ptr::null_mut())
                 };
@@ -562,7 +554,7 @@ unsafe fn replace_termcodes_inner<const BULK: bool>(
             src = from.add(i);
             // A bounded API string may contain NUL: consume it instead of stalling.
             let count =
-                grapheme::reovim_utfc_ptr2len_len(src, (len - i) as i32, h.compose_fn()).max(1);
+                grapheme::reovim_utfc_ptr2len_len(src, (len - i) as i32, retired::host::compose_fn()).max(1);
             for _ in 0..count {
                 let c = *from.add(i);
                 if c == 128 {
@@ -579,14 +571,13 @@ unsafe fn replace_termcodes_inner<const BULK: bool>(
         }
         *out.add(n) = 0;
         if allocated {
-            *bufp = h.realloc(out.cast(), n + 1).cast();
+            *bufp = retired::host::realloc(out.cast(), n + 1).cast();
         }
         *bufp
     }
 }
 #[allow(clippy::too_many_arguments)]
 unsafe fn replace_termcodes(
-    h: &KeyHost,
     from: *const u8,
     len: usize,
     bufp: *mut *mut u8,
@@ -598,9 +589,9 @@ unsafe fn replace_termcodes(
     unsafe {
         // Select once; the Unicode/fixed-buffer loop has no bulk-path checks.
         if (*bufp).is_null() && len > 1 && *from < 128 && *from.add(1) < 128 {
-            replace_termcodes_inner::<true>(h, from, len, bufp, sid, flags, did, cpo)
+            replace_termcodes_inner::<true>(from, len, bufp, sid, flags, did, cpo)
         } else {
-            replace_termcodes_inner::<false>(h, from, len, bufp, sid, flags, did, cpo)
+            replace_termcodes_inner::<false>(from, len, bufp, sid, flags, did, cpo)
         }
     }
 }
@@ -613,8 +604,9 @@ macro_rules! export {
         /// # Safety
         /// The borrowed table and arguments obey the corresponding pinned C contract.
         #[allow(clippy::too_many_arguments)]
-        pub unsafe fn $symbol($($arg: $ty,)* host: *const KeyHost) -> $ret {
-            unsafe { $kernel(&*host, $($arg),*) }
+        pub unsafe fn $symbol($($arg: $ty),*) -> $ret {
+            #[allow(unused_unsafe)]
+            unsafe { $kernel($($arg),*) }
         }
     };
 }

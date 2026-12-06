@@ -1,5 +1,5 @@
 //! Construct the ordered default runtimepath from the editor installation and XDG directories.
-use super::search::{native_paths, path_limit};
+use super::search::path_limit;
 use crate::{
     allocation::{xfree, xmemdupz, xstrdup},
     environment::{
@@ -23,7 +23,9 @@ pub unsafe extern "C" fn reovim_get_lib_dir() -> *mut u8 {
         }
         let mut path = vec![0; path_limit()];
         reovim_vim_get_prefix_from_exepath(path.as_mut_ptr());
-        if native_paths().append(path.as_mut_ptr(), c"lib/nvim".as_ptr().cast(), path.len()) == 0 {
+        if crate::paths::native::append(path.as_mut_ptr(), c"lib/nvim".as_ptr().cast(), path.len())
+            == 0
+        {
             return ptr::null_mut();
         }
         xstrdup(path.as_ptr())
@@ -50,7 +52,7 @@ impl RuntimePath<'_> {
         let Some(&last) = path.last() else { return };
         comma_escaped(&mut self.bytes, path);
         if let Some(app) = app {
-            if !native_paths().is_separator(last) {
+            if !crate::paths::native::is_separator(last) {
                 self.bytes.push(self.sep);
             }
             self.bytes.extend_from_slice(app);
@@ -116,7 +118,7 @@ pub(super) unsafe extern "C" fn reovim_runtimepath_default(clean: bool) -> *mut 
         let mut out = RuntimePath {
             bytes: Vec::new(),
             app: CStr::from_ptr(reovim_get_appname(false).cast()).to_bytes(),
-            sep: native_paths().separator_byte(),
+            sep: crate::paths::native::separator_byte(),
         };
         out.home(config_home, false, &[]);
         out.directories(config_dirs, &[], false);

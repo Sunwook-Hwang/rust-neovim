@@ -46,52 +46,46 @@ use core::{
 };
 
 // Message and Lua executor entry points, called directly with their Rust hosts.
-use crate::host_tables::lua_runtime;
 use crate::upcalls as lua;
-#[inline]
-fn message_host() -> *const crate::message::Host {
-    &raw const crate::decoration_provider::reovim_message_core_host
-}
 pub(in crate::completion) unsafe fn message_filtered(text: *const u8) -> bool {
-    unsafe { crate::message::reovim_message_filtered(text, message_host()) }
+    unsafe { crate::message::reovim_message_filtered(text) }
 }
 pub(in crate::completion) unsafe fn msg_puts_title(text: *const u8) {
-    unsafe { crate::message::reovim_msg_puts_title(text, message_host()) }
+    unsafe { crate::message::reovim_msg_puts_title(text) }
 }
 pub(in crate::completion) unsafe fn msg_outtrans(text: *const u8, hl_id: i32, hist: bool) -> i32 {
-    unsafe { crate::message::reovim_msg_outtrans(text, hl_id, hist, message_host()) }
+    unsafe { crate::message::reovim_msg_outtrans(text, hl_id, hist) }
 }
 pub(in crate::completion) unsafe fn msg_outtrans_special(
     text: *const u8,
     from: bool,
     maxlen: i32,
 ) -> i32 {
-    unsafe { crate::message::reovim_msg_outtrans_special(text, from, maxlen, message_host()) }
+    unsafe { crate::message::reovim_msg_outtrans_special(text, from, maxlen) }
 }
 pub(in crate::completion) unsafe fn nlua_funcref_str(
     reference: i32,
     arena: *mut c_void,
 ) -> *mut u8 {
-    unsafe { lua::reovim_lua_funcref_str(reference, arena.cast(), lua_runtime()) }
+    unsafe { lua::reovim_lua_funcref_str(reference, arena.cast()) }
 }
 pub(in crate::completion) unsafe fn nlua_set_sctx(context: *mut ScriptContext) {
-    unsafe { lua::reovim_lua_set_sctx(context, lua_runtime()) }
+    unsafe { lua::reovim_lua_set_sctx(context) }
 }
 pub(in crate::completion) unsafe fn api_free_luaref(reference: i32) {
-    unsafe { lua::reovim_lua_free_ref(reference, lua_runtime()) }
+    unsafe { lua::reovim_lua_free_ref(reference) }
 }
 pub(in crate::completion) unsafe fn api_new_luaref(reference: i32) -> i32 {
-    unsafe { lua::reovim_lua_copy_ref(reference, lua_runtime()) }
+    unsafe { lua::reovim_lua_copy_ref(reference) }
 }
 pub(in crate::completion) unsafe fn nlua_do_ucmd(
     cmd: *mut Command,
     eap: *mut c_void,
     preview: bool,
 ) -> i32 {
-    unsafe { lua::reovim_lua_do_ucmd(cmd.cast(), eap.cast(), preview, lua_runtime()) }
+    unsafe { lua::reovim_lua_do_ucmd(cmd.cast(), eap.cast(), preview) }
 }
 pub(in crate::completion) use crate::ffi::libc_ext::{snprintf, strncasecmp};
-pub(in crate::completion) use crate::foundations::garray_retired::reovim_array_host;
 pub(in crate::completion) use crate::grapheme::utf8proc_grapheme_break_stateful;
 pub(in crate::completion) use crate::message::retired::msg::{
     msg, msg_ext_set_kind, msg_puts, msg_puts_hl,

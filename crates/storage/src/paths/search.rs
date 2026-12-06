@@ -1,11 +1,11 @@
 //! Expand search directories and find the shortest distinguishing path suffix.
 use super::compare::reovim_path_fnamecmp;
 use super::identity::reovim_path_simplify;
-use super::retired::{MAXPATHL, PATHSEP_STR, os_dirname, reovim_allocation_host};
+use super::retired::{MAXPATHL, PATHSEP_STR, os_dirname};
 use super::{Alpha, Compare, WINDOWS, absolute, reovim_path_shorten, separator, tail, with_url};
 use core::ptr;
 use reovim_base::allocation::{reovim_xfree, reovim_xmalloc, reovim_xmemdupz};
-use reovim_base::garray::{ArrayHost, GArray, grow};
+use reovim_base::garray::{GArray, grow};
 use reovim_base::grapheme::{Break, reovim_cluster_len};
 use reovim_base::text::length;
 use reovim_base::text_unicode::reovim_text_strchr;
@@ -100,8 +100,7 @@ pub unsafe extern "C" fn reovim_path_try_shorten(
     compare: Compare,
 ) -> *mut u8 {
     unsafe {
-        let alloc = &raw const reovim_allocation_host;
-        let dir = reovim_xmalloc(MAXPATHL, alloc).cast();
+        let dir = reovim_xmalloc(MAXPATHL).cast();
         let mut result = path;
         if os_dirname(dir, MAXPATHL) != 0 {
             let suffix = reovim_path_shorten(path, dir, flags, alpha, compare);
@@ -109,7 +108,7 @@ pub unsafe extern "C" fn reovim_path_try_shorten(
                 result = suffix;
             }
         }
-        reovim_xfree(dir.cast(), alloc);
+        reovim_xfree(dir.cast());
         result
     }
 }
@@ -123,12 +122,10 @@ pub unsafe extern "C" fn reovim_path_expand_option(
     flags: u32,
     alpha: Alpha,
     _options: *const core::ffi::c_void,
-    arrays: *const ArrayHost,
 ) {
     unsafe {
-        let alloc = &raw const reovim_allocation_host;
         let cap = MAXPATHL;
-        let buf = reovim_xmalloc(cap, alloc).cast::<u8>();
+        let buf = reovim_xmalloc(cap).cast::<u8>();
         let cwd_len = length(cwd);
         while *option != 0 {
             let mut size = crate::upcalls::reovim_upcall_l2_pat_copy_option_part(
@@ -170,11 +167,11 @@ pub unsafe extern "C" fn reovim_path_expand_option(
                 *buf.add(cwd_len) = *PATHSEP_STR;
                 size = reovim_path_simplify(buf, flags, ptr::null());
             }
-            grow(arrays, dirs, 1);
-            let entry = reovim_xmemdupz(buf.cast(), size, alloc).cast::<u8>();
+            grow(dirs, 1);
+            let entry = reovim_xmemdupz(buf.cast(), size).cast::<u8>();
             *(*dirs).data.cast::<*mut u8>().add((*dirs).len as usize) = entry;
             (*dirs).len += 1;
         }
-        reovim_xfree(buf.cast(), alloc);
+        reovim_xfree(buf.cast());
     }
 }

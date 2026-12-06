@@ -1,26 +1,18 @@
 //! Quickfix mutation follows live list selection, value ownership and update boundaries.
 use super::{Entry, List, Stack, control, flow, retired};
-use crate::value::{self, Callback, Dict, DictItem, List as Values, Value, ValueHost};
+use crate::value::{self, Callback, Dict, DictItem, List as Values, Value};
 use core::{
     mem::{MaybeUninit, size_of},
     ptr,
 };
-unsafe fn owner() -> &'static super::Host {
-    &retired::reovim_quickfix_host
-}
-unsafe fn values() -> *const ValueHost {
-    &raw const retired::reovim_value_host
-}
 unsafe fn find(d: *const Dict, key: *const u8) -> *mut DictItem {
-    unsafe { value::reovim_tv_dict_find(values(), d, key, -1) }
+    unsafe { value::reovim_tv_dict_find(d, key, -1) }
 }
 unsafe fn text(d: *const Dict, key: *const u8, save: bool) -> *mut u8 {
-    unsafe {
-        value::reovim_tv_dict_get_string(values(), d, key, save, retired::dict_number_buffer_ptr())
-    }
+    unsafe { value::reovim_tv_dict_get_string(d, key, save, retired::dict_number_buffer_ptr()) }
 }
 unsafe fn number(d: *const Dict, key: *const u8) -> i32 {
-    unsafe { value::reovim_tv_dict_get_number_def(values(), d, key, 0) as i32 }
+    unsafe { value::reovim_tv_dict_get_number_def(d, key, 0) as i32 }
 }
 unsafe fn free(p: *mut u8) {
     unsafe { crate::allocation::xfree(p.cast()) }
@@ -76,12 +68,9 @@ unsafe fn add_dict(l: *mut List, d: *mut Dict, first: bool, valid_entry: *mut bo
             message = crate::allocation::xcalloc(1, 1).cast()
         }
         let mut user: Value = core::mem::zeroed();
-        value::reovim_tv_dict_get_tv(values(), d, c"user_data".as_ptr().cast(), &mut user);
+        value::reovim_tv_dict_get_tv(d, c"user_data".as_ptr().cast(), &mut user);
         let mut valid = !((filename.is_null() && buffer == 0) || (line == 0 && pattern.is_null()));
-        if buffer != 0
-            && value::window::reovim_buflist_findnr(buffer, retired::window_host() as *const _)
-                .is_null()
-        {
+        if buffer != 0 && value::window::reovim_buflist_findnr(buffer).is_null() {
             if !retired::reovim_qf_buffer_error_seen {
                 retired::reovim_qf_buffer_error_seen = true;
                 crate::message::semsg_bytes(format!("E92: Buffer {buffer} not found").as_bytes());
@@ -90,7 +79,7 @@ unsafe fn add_dict(l: *mut List, d: *mut Dict, first: bool, valid_entry: *mut bo
             buffer = 0;
         }
         if !find(d, c"valid".as_ptr().cast()).is_null() {
-            valid = value::reovim_tv_dict_get_bool(values(), d, c"valid".as_ptr().cast(), 0) != 0
+            valid = value::reovim_tv_dict_get_bool(d, c"valid".as_ptr().cast(), 0) != 0
         }
         let result = flow::reovim_qf_add_entry(
             l,
@@ -114,7 +103,7 @@ unsafe fn add_dict(l: *mut List, d: *mut Dict, first: bool, valid_entry: *mut bo
         free(module);
         free(pattern);
         free(message);
-        value::clear_value(&*values(), &mut user);
+        value::clear_value(&mut user);
         if valid {
             *valid_entry = true
         }
@@ -178,7 +167,7 @@ unsafe fn add_entries(
         let mut nearest = false;
         if action == 32 || index == (*s).count {
             first = true;
-            super::reovim_qf_new_list(s, title, owner());
+            super::reovim_qf_new_list(s, title);
             index = (*s).current;
             l = list(s, index)
         } else if action == 97 {
@@ -190,8 +179,8 @@ unsafe fn add_entries(
         } else if action == 114 || action == 117 {
             first = action == 114;
             nearest = action == 117;
-            super::reovim_qf_free_items(l, owner());
-            super::reovim_qf_title(l, title, owner())
+            super::reovim_qf_free_items(l);
+            super::reovim_qf_title(l, title)
         }
         let mut select: *mut Entry = ptr::null_mut();
         let mut select_index = 0;
@@ -332,7 +321,7 @@ unsafe fn lines(
             return 0;
         }
         if action == 114 || action == 117 {
-            super::reovim_qf_free_items(list(s, index), owner())
+            super::reovim_qf_free_items(list(s, index))
         }
         i32::from(
             control::reovim_qf_initialize(
@@ -353,9 +342,9 @@ unsafe fn lines(
 }
 unsafe fn context(l: *mut List, di: *mut DictItem) -> i32 {
     unsafe {
-        value::reovim_tv_free(values(), (*l).context);
+        value::reovim_tv_free((*l).context);
         let p = crate::allocation::xcalloc(1, size_of::<Value>()).cast();
-        value::reovim_tv_copy(values(), &raw const (*di).value, p);
+        value::reovim_tv_copy(&raw const (*di).value, p);
         (*l).context = p;
         1
     }
@@ -372,7 +361,7 @@ unsafe fn current(s: *mut Stack, l: *mut List, di: *const DictItem) -> i32 {
             index = (*l).count
         } else {
             let mut error = false;
-            index = value::reovim_tv_get_number_chk(values(), v, &mut error) as i32;
+            index = value::reovim_tv_get_number_chk(v, &mut error) as i32;
             if error {
                 return 0;
             }
@@ -403,7 +392,7 @@ unsafe fn properties(s: *mut Stack, what: *const Dict, action: i32, title_text: 
         }
         if new {
             (*s).current = idx;
-            super::reovim_qf_new_list(s, title_text, owner());
+            super::reovim_qf_new_list(s, title_text);
             idx = (*s).current
         }
         let l = list(s, idx);

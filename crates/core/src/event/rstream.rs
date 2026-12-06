@@ -3,7 +3,6 @@ use super::{
     loop_state::{read, write},
     multiqueue as q,
     rstream_host::{self, Host, native_host, rstream_hf},
-    runtime::runtime_hf,
     stream, stream_host,
 };
 use crate::allocation::{reovim_xfree, reovim_xmalloc, reovim_xrealloc};
@@ -37,7 +36,7 @@ unsafe fn init(s: *mut c_void, _h: &Host) {
         write(s, rstream_host::READ_CB, None::<ReadCallback>);
         write(s, rstream_host::NUM_BYTES, 0usize);
         write(s, rstream_host::GROWN, false);
-        let p = reovim_xmalloc(rstream_host::INITIAL_SIZE, runtime_hf::allocation()).cast::<u8>();
+        let p = reovim_xmalloc(rstream_host::INITIAL_SIZE).cast::<u8>();
         for offset in [
             rstream_host::BUFFER,
             rstream_host::READ_POS,
@@ -139,7 +138,6 @@ unsafe fn invoke(s: *mut c_void, eof: bool, h: &Host) {
                     handler: Some(event_native),
                     argv,
                 },
-                runtime_hf::allocation(),
             );
         }
     }
@@ -213,12 +211,7 @@ unsafe fn grow_if_full(s: *mut c_void) {
         let old = read::<*mut u8>(s, rstream_host::BUFFER);
         let rd = read::<*mut u8>(s, rstream_host::READ_POS).offset_from(old) as usize;
         let wr = read::<*mut u8>(s, rstream_host::WRITE_POS).offset_from(old) as usize;
-        let p = reovim_xrealloc(
-            old.cast(),
-            rstream_host::BLOCK_SIZE,
-            runtime_hf::allocation(),
-        )
-        .cast::<u8>();
+        let p = reovim_xrealloc(old.cast(), rstream_host::BLOCK_SIZE).cast::<u8>();
         write(s, rstream_host::BUFFER, p);
         write(s, rstream_host::READ_POS, p.add(rd));
         write(s, rstream_host::WRITE_POS, p.add(wr));
@@ -285,7 +278,7 @@ unsafe fn close(s: *mut c_void, data: *mut c_void, _h: &Host) {
         assert!(!data.is_null() && s == data);
         let buffer = read::<*mut c_void>(data, rstream_host::BUFFER);
         if !buffer.is_null() {
-            reovim_xfree(buffer, runtime_hf::allocation());
+            reovim_xfree(buffer);
         }
     }
 }
@@ -324,13 +317,13 @@ macro_rules! export {
         /// # Safety
         /// Native read stream/handle/buffer layout and pending callback lifetime match the static host.
         #[unsafe(no_mangle)]
-        pub unsafe extern "C" fn $name($($arg: $ty,)* h: *const Host) -> $ret {
-            unsafe { $kernel($($arg,)* &*h) }
+        pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
+            unsafe { $kernel($($arg,)* &0) }
         }
     };
     (entry $c_name:literal, $entry:ident, $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        pub unsafe fn $helper($($arg: $ty,)* h: *const Host) -> $ret {
-            unsafe { $kernel($($arg,)* &*h) }
+        pub unsafe fn $helper($($arg: $ty),*) -> $ret {
+            unsafe { $kernel($($arg,)* &0) }
         }
         /// # Safety
         /// Retains Neovim's C read stream entry point contract.

@@ -6,18 +6,13 @@
 //! `tests/misc2_retired_help_verify.py`).
 #![allow(unused_imports, non_upper_case_globals, non_snake_case)]
 use super::{
-    HelpHost, reovim_ex_help, reovim_ex_helpclose, reovim_ex_helptags, reovim_help_cleanup,
+    reovim_ex_help, reovim_ex_helpclose, reovim_ex_helptags, reovim_help_cleanup,
     reovim_help_find_tags, reovim_help_heuristic, reovim_help_language,
     reovim_help_local_additions, reovim_help_prepare_buffer,
 };
-use crate::command::{
-    navigation::NavigationHost,
-    ranges::{Exarg, RangeHost},
-    services::{ServiceHost, reovim_do_cmdline_cmd},
-};
+use crate::command::{ranges::Exarg, services::reovim_do_cmdline_cmd};
 use crate::decoration::{ApiArray, ApiError, ApiObject, ApiString};
-use crate::foundations::garray_retired::reovim_array_host;
-use crate::garray::{ArrayHost, string_len};
+use crate::garray::string_len;
 use core::{
     ffi::{CStr, c_void},
     mem::{MaybeUninit, align_of, size_of},
@@ -25,9 +20,6 @@ use core::{
 };
 
 // C functions and globals still needed by `reovim_help_host` or direct retired helpers.
-use crate::command::ex_docmd_retired::reovim_ex_navigation_host;
-use crate::command::ex_docmd_retired::reovim_ex_range_host;
-use crate::command::ex_docmd_retired::reovim_ex_service_host;
 use crate::completion::retired::ExpandInit;
 use crate::completion::retired::ExpandOne;
 pub(crate) use crate::paths::retired::entry_add_pathsep as add_pathsep;
@@ -243,16 +235,14 @@ pub(super) unsafe fn help_expand_directory(
     }
 }
 
-pub static reovim_help_host: HelpHost = HelpHost(0);
-
-// C entry points of the retired file; each calls the Rust kernel with the table above.
+// C entry points of the retired file.
 
 /// `void ex_help(exarg_T *eap)`
 ///
 /// # Safety
 /// `eap` is a live Ex command argument.
 pub unsafe extern "C-unwind" fn ex_help(eap: *mut Exarg) {
-    unsafe { reovim_ex_help(eap, &raw const reovim_help_host) }
+    unsafe { reovim_ex_help(eap) }
 }
 /// `void ex_helpclose(exarg_T *eap)`
 ///
@@ -260,7 +250,7 @@ pub unsafe extern "C-unwind" fn ex_help(eap: *mut Exarg) {
 /// `eap` is a live Ex command argument.
 #[allow(dead_code)]
 pub unsafe extern "C-unwind" fn ex_helpclose(eap: *mut Exarg) {
-    unsafe { reovim_ex_helpclose(eap, &raw const reovim_help_host) }
+    unsafe { reovim_ex_helpclose(eap) }
 }
 /// `int find_help_tags(const char *arg, int *num_matches, char ***matches, bool keep_lang)`
 ///
@@ -272,36 +262,28 @@ pub unsafe extern "C-unwind" fn find_help_tags(
     matches: *mut *mut *mut u8,
     keep_lang: bool,
 ) -> i32 {
-    unsafe {
-        reovim_help_find_tags(
-            arg,
-            num_matches,
-            matches,
-            keep_lang,
-            &raw const reovim_help_host,
-        )
-    }
+    unsafe { reovim_help_find_tags(arg, num_matches, matches, keep_lang) }
 }
 /// `void cleanup_help_tags(int num_file, char **file)`
 ///
 /// # Safety
 /// `file` holds `num_file` allocated strings.
 pub unsafe extern "C" fn cleanup_help_tags(num_file: i32, file: *mut *mut u8) {
-    unsafe { reovim_help_cleanup(num_file, file, &raw const reovim_help_host) }
+    unsafe { reovim_help_cleanup(num_file, file) }
 }
 /// `void prepare_help_buffer(void)`
 ///
 /// # Safety
 /// Runs on the editor thread with a current buffer.
 pub unsafe extern "C-unwind" fn prepare_help_buffer() {
-    unsafe { reovim_help_prepare_buffer(&raw const reovim_help_host) }
+    unsafe { reovim_help_prepare_buffer() }
 }
 /// `void get_local_additions(void)`
 ///
 /// # Safety
 /// Runs on the editor thread.
 pub unsafe extern "C-unwind" fn get_local_additions() {
-    unsafe { reovim_help_local_additions(&raw const reovim_help_host) }
+    unsafe { reovim_help_local_additions() }
 }
 /// `void ex_exusage(exarg_T *eap)`
 ///
@@ -310,7 +292,7 @@ pub unsafe extern "C-unwind" fn get_local_additions() {
 #[allow(dead_code)]
 pub unsafe extern "C-unwind" fn ex_exusage(_eap: *mut Exarg) {
     unsafe {
-        reovim_do_cmdline_cmd(s(c"help ex-cmd-index"), &raw const reovim_ex_service_host);
+        reovim_do_cmdline_cmd(s(c"help ex-cmd-index"));
     }
 }
 /// `void ex_viusage(exarg_T *eap)`
@@ -320,7 +302,7 @@ pub unsafe extern "C-unwind" fn ex_exusage(_eap: *mut Exarg) {
 #[allow(dead_code)]
 pub unsafe extern "C-unwind" fn ex_viusage(_eap: *mut Exarg) {
     unsafe {
-        reovim_do_cmdline_cmd(s(c"help normal-index"), &raw const reovim_ex_service_host);
+        reovim_do_cmdline_cmd(s(c"help normal-index"));
     }
 }
 /// `void ex_helptags(exarg_T *eap)`
@@ -329,5 +311,5 @@ pub unsafe extern "C-unwind" fn ex_viusage(_eap: *mut Exarg) {
 /// `eap` is a live Ex command argument.
 #[allow(dead_code)]
 pub unsafe extern "C-unwind" fn ex_helptags(eap: *mut Exarg) {
-    unsafe { reovim_ex_helptags(eap, &raw const reovim_help_host) }
+    unsafe { reovim_ex_helptags(eap) }
 }

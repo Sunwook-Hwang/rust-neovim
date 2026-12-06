@@ -5,7 +5,7 @@ use crate::upcalls::{
 };
 use core::{ffi::CStr, ptr, slice};
 use reovim_base::{
-    allocation::{AllocationHost, reovim_xfree, reovim_xmemdupz},
+    allocation::{reovim_xfree, reovim_xmemdupz},
     text::length,
 };
 
@@ -53,7 +53,6 @@ pub unsafe extern "C" fn reovim_fileio_need_conversion(name: *const u8) -> bool 
 pub unsafe extern "C" fn reovim_fileio_next_encoding(
     cursor: *mut *mut u8,
     owned: *mut bool,
-    alloc: *const AllocationHost,
 ) -> *mut u8 {
     unsafe {
         *owned = false;
@@ -64,10 +63,10 @@ pub unsafe extern "C" fn reovim_fileio_next_encoding(
         }
         let bytes = slice::from_raw_parts(start, length(start));
         let name = if let Some(i) = bytes.iter().position(|&b| b == b',') {
-            let portion = reovim_xmemdupz(start.cast(), i, alloc);
+            let portion = reovim_xmemdupz(start.cast(), i);
             *cursor = start.add(i + 1);
             let result = reovim_upcall_l2_fileio_enc_canonize(portion.cast());
-            reovim_xfree(portion, alloc);
+            reovim_xfree(portion);
             result
         } else {
             let result = reovim_upcall_l2_fileio_enc_canonize(start);

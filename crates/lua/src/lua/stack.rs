@@ -1,5 +1,5 @@
 //! Native-owned work stacks keep Lua longjmp paths free of Rust drop state.
-use crate::allocation::{self, AllocationHost};
+use crate::allocation::{self};
 use core::{
     mem::{MaybeUninit, size_of},
     ptr,
@@ -42,20 +42,18 @@ impl<T: Copy> Stack<T> {
             ptr::write(self.data().add(index), value);
         }
     }
-    pub(super) unsafe fn push(&mut self, value: T, host: *const AllocationHost) {
+    pub(super) unsafe fn push(&mut self, value: T) {
         unsafe {
             if self.len == self.capacity {
                 let capacity = self.capacity * 2;
                 if self.allocation.is_null() {
-                    let pointer =
-                        allocation::reovim_xmalloc(capacity * size_of::<T>(), host).cast::<T>();
+                    let pointer = allocation::reovim_xmalloc(capacity * size_of::<T>()).cast::<T>();
                     ptr::copy_nonoverlapping(self.data(), pointer, self.len);
                     self.allocation = pointer;
                 } else {
                     self.allocation = allocation::reovim_xrealloc(
                         self.allocation.cast(),
                         capacity * size_of::<T>(),
-                        host,
                     )
                     .cast();
                 }
@@ -72,10 +70,10 @@ impl<T: Copy> Stack<T> {
             *self.data().add(self.len)
         }
     }
-    pub(super) unsafe fn destroy(&mut self, host: *const AllocationHost) {
+    pub(super) unsafe fn destroy(&mut self) {
         unsafe {
             if !self.allocation.is_null() {
-                (*host).free(self.allocation.cast());
+                reovim_base::allocation::ops::free(self.allocation.cast());
                 self.allocation = ptr::null_mut();
             }
         }

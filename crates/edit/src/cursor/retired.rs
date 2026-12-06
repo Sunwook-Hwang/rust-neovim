@@ -3,7 +3,6 @@
 //! C initializer and every pointer names the same object or function (checked by
 //! `tests/display_retired_cursor_verify.py`).
 #![allow(non_upper_case_globals)]
-use super::CursorHost;
 use crate::{input::edit::text::CharacterSizeContext, value::mbyte::Position};
 use core::{
     ffi::{c_char, c_void},
@@ -31,11 +30,6 @@ pub(crate) unsafe extern "C" fn redraw(window: *mut c_void) {
 }
 
 /// `reovim_cursor_host` of the retired `cursor.c`.
-#[unsafe(no_mangle)]
-pub static reovim_cursor_host: CursorHost = CursorHost(0);
-
-const HOST: &CursorHost = &reovim_cursor_host;
-
 macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
  /// # Safety
  /// Retains the C entry point of the retired `cursor.c`; same contract as the C function.
@@ -45,30 +39,30 @@ macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$b
 macro_rules! scratch {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$kernel:path,($($pass:expr),*))=>{
  entry!($c,$name,($($arg:$ty),*)->$ret,{
   let mut context=MaybeUninit::<CharacterSizeContext>::uninit();
-  $kernel(HOST,$($pass,)*context.as_mut_ptr().cast())
+  $kernel($($pass,)*context.as_mut_ptr().cast())
  });
 }}
 type Window = *mut c_void;
-entry!("getviscol",entry_getviscol,()->i32,super::getviscol(HOST));
-entry!("getviscol2",entry_getviscol2,(col:i32,coladd:i32)->i32,super::getviscol2(HOST,col,coladd));
+entry!("getviscol",entry_getviscol,()->i32,super::getviscol());
+entry!("getviscol2",entry_getviscol2,(col:i32,coladd:i32)->i32,super::getviscol2(col,coladd));
 scratch!("coladvance_force",entry_coladvance_force,(wcol:i32)->i32,super::coladvance_force,(wcol));
 scratch!("coladvance",entry_coladvance,(wp:Window,wcol:i32)->i32,super::coladvance,(wp,wcol));
 scratch!("getvpos",entry_getvpos,(wp:Window,pos:*mut Position,wcol:i32)->i32,super::getvpos,(wp,pos,wcol));
-entry!("inc_cursor",entry_inc_cursor,()->i32,super::inc_cursor(HOST));
-entry!("dec_cursor",entry_dec_cursor,()->i32,super::dec_cursor(HOST));
+entry!("inc_cursor",entry_inc_cursor,()->i32,super::inc_cursor());
+entry!("dec_cursor",entry_dec_cursor,()->i32,super::dec_cursor());
 entry!("get_cursor_rel_lnum",entry_get_cursor_rel_lnum,(wp:Window,lnum:i32)->i32,
-    super::get_cursor_rel_lnum(HOST,wp,lnum));
-entry!("check_pos",entry_check_pos,(buf:*mut c_void,pos:*mut Position)->(),super::check_pos(HOST,buf,pos));
-entry!("check_cursor_lnum",entry_check_cursor_lnum,(win:Window)->(),super::check_cursor_lnum(HOST,win));
-entry!("check_cursor_col",entry_check_cursor_col,(win:Window)->(),super::check_cursor_col(HOST,win));
-entry!("check_cursor",entry_check_cursor,(wp:Window)->(),super::check_cursor(HOST,wp));
-entry!("check_visual_pos",entry_check_visual_pos,()->(),super::check_visual_pos(HOST));
-entry!("adjust_cursor_col",entry_adjust_cursor_col,()->(),super::adjust_cursor_col(HOST));
+    super::get_cursor_rel_lnum(wp,lnum));
+entry!("check_pos",entry_check_pos,(buf:*mut c_void,pos:*mut Position)->(),super::check_pos(buf,pos));
+entry!("check_cursor_lnum",entry_check_cursor_lnum,(win:Window)->(),super::check_cursor_lnum(win));
+entry!("check_cursor_col",entry_check_cursor_col,(win:Window)->(),super::check_cursor_col(win));
+entry!("check_cursor",entry_check_cursor,(wp:Window)->(),super::check_cursor(wp));
+entry!("check_visual_pos",entry_check_visual_pos,()->(),super::check_visual_pos());
+entry!("adjust_cursor_col",entry_adjust_cursor_col,()->(),super::adjust_cursor_col());
 scratch!("set_leftcol",entry_set_leftcol,(leftcol:i32)->bool,super::set_leftcol,(leftcol));
-entry!("gchar_cursor",entry_gchar_cursor,()->i32,super::gchar_cursor(HOST));
-entry!("char_before_cursor",entry_char_before_cursor,()->i32,super::char_before_cursor(HOST));
-entry!("pchar_cursor",entry_pchar_cursor,(c:c_char)->(),super::pchar_cursor(HOST,c as u8));
-entry!("get_cursor_line_ptr",entry_get_cursor_line_ptr,()->*mut u8,super::get_cursor_line_ptr(HOST));
-entry!("get_cursor_pos_ptr",entry_get_cursor_pos_ptr,()->*mut u8,super::get_cursor_pos_ptr(HOST));
-entry!("get_cursor_line_len",entry_get_cursor_line_len,()->i32,super::get_cursor_line_len(HOST));
-entry!("get_cursor_pos_len",entry_get_cursor_pos_len,()->i32,super::get_cursor_pos_len(HOST));
+entry!("gchar_cursor",entry_gchar_cursor,()->i32,super::gchar_cursor());
+entry!("char_before_cursor",entry_char_before_cursor,()->i32,super::char_before_cursor());
+entry!("pchar_cursor",entry_pchar_cursor,(c:c_char)->(),super::pchar_cursor(c as u8));
+entry!("get_cursor_line_ptr",entry_get_cursor_line_ptr,()->*mut u8,super::get_cursor_line_ptr());
+entry!("get_cursor_pos_ptr",entry_get_cursor_pos_ptr,()->*mut u8,super::get_cursor_pos_ptr());
+entry!("get_cursor_line_len",entry_get_cursor_line_len,()->i32,super::get_cursor_line_len());
+entry!("get_cursor_pos_len",entry_get_cursor_pos_len,()->i32,super::get_cursor_pos_len());

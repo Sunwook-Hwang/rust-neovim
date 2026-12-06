@@ -120,7 +120,6 @@ pub(crate) unsafe fn reovim_signal_init() {
                     (&raw mut crate::startup::globals_retired::main_loop).cast(),
                     watcher_ptr(i),
                     ptr::null_mut(),
-                    native_host(),
                 );
             }
         }
@@ -139,7 +138,7 @@ pub(crate) unsafe fn reovim_signal_teardown() {
         signal_stop();
         for (i, &num) in SIGNAL_NUMBERS.iter().enumerate() {
             if num >= 0 || i <= TSTP {
-                close(watcher_ptr(i), None, native_host());
+                close(watcher_ptr(i), None);
             }
         }
     }
@@ -157,7 +156,7 @@ pub unsafe extern "C" fn signal_start() {
     unsafe {
         for (i, &num) in SIGNAL_NUMBERS.iter().enumerate() {
             if num >= 0 {
-                start(watcher_ptr(i), on_signal, num, native_host());
+                start(watcher_ptr(i), on_signal, num);
             }
         }
     }
@@ -170,7 +169,7 @@ pub unsafe extern "C" fn signal_stop() {
         for (kind, &num) in SIGNAL_NUMBERS.iter().enumerate() {
             // The suspend watcher stays active until it is closed by teardown.
             if kind != TSTP && num >= 0 {
-                stop(watcher_ptr(kind), native_host());
+                stop(watcher_ptr(kind));
             }
         }
     }

@@ -7,8 +7,7 @@ use super::{
     characters::{self, OFF_B_P_SPL, OFF_W_S, Table},
     commands, dictionary, file_read, language, lookup,
     models::Slang,
-    navigation::{self, NavigationHost},
-    output, phonetic, sugfile, suggest_command, suggest_drive, sugload, wordlist,
+    navigation, output, phonetic, sugfile, suggest_command, suggest_drive, sugload, wordlist,
 };
 use crate::{
     environment::home::home_replace_c,
@@ -18,22 +17,10 @@ use crate::{
         emsg, reovim_give_warning, reovim_msg, reovim_msg_clr_eos, reovim_msg_outtrans_long,
         reovim_msg_puts, reovim_msg_start, reovim_verbose_enter, reovim_verbose_leave,
     },
-    options::OptionHost,
     startup::globals_retired,
     storage::{
-        buffer::Host as BufferHost,
-        buffer_retired::{
-            buflist_findname_exp as buffer_findname_exp,
-            reovim_storage_buffer_host as storage_buffer_host_raw,
-        },
-        memline::{
-            Host as MemlineHost,
-            lifecycle::LifecycleHost,
-            native::{
-                REOVIM_MEMLINE_HOST, REOVIM_STORAGE_LIFECYCLE_HOST, ml_get_buf as memline_get_buf,
-                ml_get_buf_len,
-            },
-        },
+        buffer_retired::buflist_findname_exp as buffer_findname_exp,
+        memline::native::{ml_get_buf as memline_get_buf, ml_get_buf_len},
         undo::retired::entry_bufIsChanged as bufIsChanged,
     },
     upcalls_l4_eval::{
@@ -45,36 +32,12 @@ use crate::{
     value::{
         mbyte::{self, Conversion},
         typval_retired::entry_tv_list_unref,
-        window::{WindowHost, eval_retired::REOVIM_WINDOW_HOST},
     },
 };
 use core::{
     ffi::{CStr, c_char, c_int, c_void},
     ptr,
 };
-
-pub(super) use crate::decoration_provider::reovim_message_core_host;
-
-#[inline]
-pub(crate) fn storage_buffer_host() -> *const BufferHost {
-    (&raw const storage_buffer_host_raw).cast()
-}
-#[inline]
-pub(crate) fn option_host() -> &'static OptionHost {
-    &crate::options::retired::REOVIM_OPTION_HOST.0
-}
-#[inline]
-pub(crate) fn storage_lifecycle_host() -> &'static LifecycleHost {
-    &REOVIM_STORAGE_LIFECYCLE_HOST.0
-}
-#[inline]
-pub(crate) fn window_host() -> &'static WindowHost {
-    &REOVIM_WINDOW_HOST
-}
-#[inline]
-pub(crate) fn memline_host() -> &'static MemlineHost {
-    &REOVIM_MEMLINE_HOST.0
-}
 
 macro_rules! global_ptr {
     ($fn_name:ident, $sym:ident, $ty:ty) => {
@@ -101,42 +64,35 @@ global_ptr!(iobuff_ptr, IObuff, u8);
 
 #[inline]
 unsafe fn give_warning(text: *const c_char, highlight: bool, history: bool) {
-    unsafe {
-        reovim_give_warning(
-            text.cast(),
-            highlight,
-            history,
-            &raw const reovim_message_core_host,
-        )
-    }
+    unsafe { reovim_give_warning(text.cast(), highlight, history) }
 }
 #[inline]
 pub(crate) unsafe fn verbose_enter() {
-    unsafe { reovim_verbose_enter(&raw const reovim_message_core_host) }
+    unsafe { reovim_verbose_enter() }
 }
 #[inline]
 pub(crate) unsafe fn verbose_leave() {
-    unsafe { reovim_verbose_leave(&raw const reovim_message_core_host) }
+    unsafe { reovim_verbose_leave() }
 }
 #[inline]
 unsafe fn msg(s: *const u8, hl_id: i32) -> bool {
-    unsafe { reovim_msg(s, hl_id, &raw const reovim_message_core_host) }
+    unsafe { reovim_msg(s, hl_id) }
 }
 #[inline]
 unsafe fn msg_start() {
-    unsafe { reovim_msg_start(&raw const reovim_message_core_host) }
+    unsafe { reovim_msg_start() }
 }
 #[inline]
 unsafe fn msg_puts(text: *const u8) {
-    unsafe { reovim_msg_puts(text, &raw const reovim_message_core_host) }
+    unsafe { reovim_msg_puts(text) }
 }
 #[inline]
 unsafe fn msg_clr_eos() {
-    unsafe { reovim_msg_clr_eos(&raw const reovim_message_core_host) }
+    unsafe { reovim_msg_clr_eos() }
 }
 #[inline]
 unsafe fn msg_outtrans_long(text: *const u8, attr: i32) {
-    unsafe { reovim_msg_outtrans_long(text, attr, &raw const reovim_message_core_host) }
+    unsafe { reovim_msg_outtrans_long(text, attr) }
 }
 #[inline]
 unsafe fn ml_get_buf(buf: *mut c_void, lnum: i32) -> *const u8 {
@@ -564,12 +520,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_spell_wordlist_set(name: *const u8
                 },
             },
         };
-        crate::options::reovim_set_option_value_give_err(
-            OPT_SPELLFILE,
-            val,
-            OPT_LOCAL,
-            option_host() as *const _,
-        );
+        crate::options::reovim_set_option_value_give_err(OPT_SPELLFILE, val, OPT_LOCAL);
     }
 }
 
@@ -673,9 +624,6 @@ pub unsafe fn window_spelllang(window: *mut c_void) -> *const u8 {
     }
 }
 
-/// Referenced by `normal.c` (`normal_mode` retired).
-pub static reovim_spell_navigation_host: NavigationHost = NavigationHost(0);
-
 // ============================================================================
 // Exported C entry points from spell.c (49 functions)
 // ============================================================================
@@ -760,16 +708,7 @@ pub unsafe extern "C-unwind" fn entry_spell_move_to(
     curline: bool,
     attrp: *mut i32,
 ) -> usize {
-    unsafe {
-        navigation::reovim_spell_navigation_move(
-            wp,
-            dir,
-            behaviour,
-            curline,
-            attrp,
-            &raw const reovim_spell_navigation_host,
-        )
-    }
+    unsafe { navigation::reovim_spell_navigation_move(wp, dir, behaviour, curline, attrp) }
 }
 
 /// # Safety
@@ -912,14 +851,7 @@ pub unsafe extern "C" fn entry_spell_casefold(
 /// # Safety
 /// Matches C `check_need_cap` ABI contract.
 pub unsafe extern "C-unwind" fn entry_check_need_cap(wp: *mut c_void, lnum: i32, col: i32) -> bool {
-    unsafe {
-        navigation::reovim_spell_navigation_cap(
-            wp,
-            lnum,
-            col,
-            &raw const reovim_spell_navigation_host,
-        )
-    }
+    unsafe { navigation::reovim_spell_navigation_cap(wp, lnum, col) }
 }
 
 /// # Safety
@@ -1001,20 +933,13 @@ pub unsafe extern "C" fn entry_spell_to_word_end(start: *mut u8, win: *mut c_voi
 /// # Safety
 /// Matches C `spell_word_start` ABI contract.
 pub unsafe extern "C-unwind" fn entry_spell_word_start(startcol: i32) -> i32 {
-    unsafe {
-        navigation::reovim_spell_navigation_word_start(
-            startcol,
-            &raw const reovim_spell_navigation_host,
-        )
-    }
+    unsafe { navigation::reovim_spell_navigation_word_start(startcol) }
 }
 
 /// # Safety
 /// Matches C `spell_expand_check_cap` ABI contract.
 pub unsafe extern "C-unwind" fn entry_spell_expand_check_cap(col: i32) {
-    unsafe {
-        navigation::reovim_spell_navigation_expand_cap(col, &raw const reovim_spell_navigation_host)
-    }
+    unsafe { navigation::reovim_spell_navigation_expand_cap(col) }
 }
 
 /// # Safety
@@ -1024,14 +949,7 @@ pub unsafe extern "C-unwind" fn entry_expand_spelling(
     pat: *mut u8,
     matchp: *mut *mut *mut u8,
 ) -> i32 {
-    unsafe {
-        navigation::reovim_spell_navigation_expand(
-            lnum,
-            pat,
-            matchp,
-            &raw const reovim_spell_navigation_host,
-        )
-    }
+    unsafe { navigation::reovim_spell_navigation_expand(lnum, pat, matchp) }
 }
 
 /// # Safety

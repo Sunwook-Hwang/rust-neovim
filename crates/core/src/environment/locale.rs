@@ -301,9 +301,7 @@ pub unsafe extern "C" fn ex_language(eap: *mut *mut u8) {
             }
         }
         set_lang_var();
-        reovim_maketitle(
-            (&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST).cast(),
-        );
+        reovim_maketitle();
     }
 }
 

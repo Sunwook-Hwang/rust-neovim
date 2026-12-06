@@ -2,7 +2,6 @@
 use crate::{
     allocation::{xfree, xmalloc},
     message::{reovim_msg_ext_set_kind, reovim_msg_puts},
-    os_shell::message_host,
     os_shell::utfc_ptr2len,
     storage::buffer::is_empty as buf_is_empty,
     text::vim_strsize,
@@ -53,11 +52,11 @@ unsafe fn starting() -> i32 {
 use super::retired::{intro_message, list_lua_version, list_version};
 
 unsafe fn msg_ext_set_kind(kind: *const u8) {
-    unsafe { reovim_msg_ext_set_kind(kind, message_host()) }
+    unsafe { reovim_msg_ext_set_kind(kind) }
 }
 
 unsafe fn msg_puts(s: *const u8) {
-    unsafe { reovim_msg_puts(s, message_host()) }
+    unsafe { reovim_msg_puts(s) }
 }
 use crate::message::msg_putchar;
 

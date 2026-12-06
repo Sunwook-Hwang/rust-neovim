@@ -23,15 +23,8 @@ pub unsafe fn ex_menutranslate_impl(
     error: unsafe extern "C-unwind" fn(),
 ) {
     unsafe {
-        let array = &raw const retired::reovim_array_host;
-        let allocation = &raw const retired::reovim_allocation_host;
         if (*translations).itemsize == 0 {
-            reovim_ga_init(
-                array,
-                translations,
-                core::mem::size_of::<Translation>() as i32,
-                5,
-            );
+            reovim_ga_init(translations, core::mem::size_of::<Translation>() as i32, 5);
         }
         if super::prefix(arg, b"clear")
             && crate::completion::user::reovim_ends_excmd(*skipwhite(arg.add(5)) as i32) != 0
@@ -43,13 +36,13 @@ pub unsafe fn ex_menutranslate_impl(
                         .data
                         .cast::<Translation>()
                         .offset(i as isize);
-                    (*allocation).free((*entry).from.cast());
-                    (*allocation).free((*entry).without_ampersand.cast());
-                    (*allocation).free((*entry).to.cast());
+                    reovim_base::allocation::ops::free((*entry).from.cast());
+                    reovim_base::allocation::ops::free((*entry).without_ampersand.cast());
+                    reovim_base::allocation::ops::free((*entry).to.cast());
                     i += 1;
                 }
             }
-            reovim_ga_clear(array, translations);
+            reovim_ga_clear(translations);
             retired::del_menutrans_vars();
         } else {
             let mut from = arg;
@@ -61,20 +54,16 @@ pub unsafe fn ex_menutranslate_impl(
             if arg == to {
                 error();
             } else {
-                from = reovim_xmemdupz(from.cast(), from_length, allocation).cast();
+                from = reovim_xmemdupz(from.cast(), from_length).cast();
                 let without_ampersand = reovim_menu_text(from, ptr::null_mut(), ptr::null_mut());
-                let to = reovim_xmemdupz(to.cast(), arg.offset_from(to) as usize, allocation)
-                    .cast::<u8>();
+                let to = reovim_xmemdupz(to.cast(), arg.offset_from(to) as usize).cast::<u8>();
                 super::reovim_menu_translate_tab_and_shift(from);
                 super::reovim_menu_translate_tab_and_shift(to);
                 reovim_menu_unescape_name(from);
                 reovim_menu_unescape_name(to);
-                let entry = reovim_ga_append_via_ptr(
-                    array,
-                    translations,
-                    core::mem::size_of::<Translation>(),
-                )
-                .cast::<Translation>();
+                let entry =
+                    reovim_ga_append_via_ptr(translations, core::mem::size_of::<Translation>())
+                        .cast::<Translation>();
                 (*entry).from = from;
                 (*entry).without_ampersand = without_ampersand;
                 (*entry).to = to;

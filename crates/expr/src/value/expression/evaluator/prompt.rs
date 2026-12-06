@@ -12,12 +12,6 @@ const CALLBACK: usize = 3;
 const INTERRUPT: usize = 4;
 const APPEND_LINE: usize = 5;
 const CURSOR: usize = 6;
-unsafe fn values() -> &'static ValueHost {
-    &crate::value::typval_retired::reovim_value_host
-}
-fn lookup_host() -> *const buffer_builtins::BufferBuiltinHost {
-    (&raw const hosts::reovim_buffer_builtin_host).cast()
-}
 unsafe fn field<T>(b: *mut u8, i: usize) -> *mut T {
     unsafe { b.add(OFFSETS[i]).cast() }
 }
@@ -41,7 +35,6 @@ prompt!(prompt_get_input,reovim_prompt_input,(b:*mut u8)->*mut u8,{
    // original scan for a negative offset rather than assuming byte ownership.
    used=if column>=0{used-column as usize}else{garray::string_len(text)};
   }
-  let allocator=&*values().array();
   let mut capacity=used+1;
   let mut full=crate::allocation::xmalloc(capacity).cast::<u8>();
   ptr::copy_nonoverlapping(text,full,used+1);
@@ -53,7 +46,7 @@ prompt!(prompt_get_input,reovim_prompt_input,(b:*mut u8)->*mut u8,{
    let required=used+length+2;
    if required>capacity{
     capacity=required.max(capacity.saturating_mul(2));
-    full=allocator.realloc(full.cast(),capacity).cast();
+    full=reovim_base::array_host::realloc(full.cast(),capacity).cast();
    }
    *full.add(used)=b'\n';
    ptr::copy_nonoverlapping(text,full.add(used+1),length+1);
@@ -74,7 +67,7 @@ prompt!(prompt_invoke_callback,reovim_prompt_submit,()->(),{
   if (*cb).kind==0{crate::allocation::xfree(input.cast());}
   else{
    let mut argv=[Value{kind:STRING,lock:0,data:Payload{string:input}},Value{kind:UNKNOWN,lock:0,data:Payload{number:0}}];let mut ret=core::mem::MaybeUninit::<Value>::uninit();
-   reovim_callback_call(crate::host_tables::evaluator(),cb,1,argv.as_mut_ptr(),ret.as_mut_ptr());crate::value::typval_retired::entry_tv_clear(&mut argv[0]);crate::value::typval_retired::entry_tv_clear(ret.as_mut_ptr());
+   reovim_callback_call(cb,1,argv.as_mut_ptr(),ret.as_mut_ptr());crate::value::typval_retired::entry_tv_clear(&mut argv[0]);crate::value::typval_retired::entry_tv_clear(ret.as_mut_ptr());
   }
   crate::storage::undo::retired::entry_u_clearallandblockfree(curbuf.cast());*field::<i32>(curbuf,START_LINE)= *field::<i32>(curbuf,LINES);*field::<bool>(curbuf,APPEND_LINE)=true;
  }
@@ -83,14 +76,14 @@ prompt!(invoke_prompt_interrupt,reovim_prompt_interrupt,()->bool,{
  unsafe{
   let curbuf = hosts::curbuf().cast::<u8>();
   let cb=field::<Callback>(curbuf,INTERRUPT);if (*cb).kind==0{return false;}
-  let mut argv=Value{kind:UNKNOWN,lock:0,data:Payload{number:0}};let mut ret=core::mem::MaybeUninit::<Value>::uninit();*values().got_int().cast_mut()=false;
-  let result=reovim_callback_call(crate::host_tables::evaluator(),cb,0,&mut argv,ret.as_mut_ptr());crate::value::typval_retired::entry_tv_clear(ret.as_mut_ptr());result
+  let mut argv=Value{kind:UNKNOWN,lock:0,data:Payload{number:0}};let mut ret=core::mem::MaybeUninit::<Value>::uninit();*crate::value::host::got_int().cast_mut()=false;
+  let result=reovim_callback_call(cb,0,&mut argv,ret.as_mut_ptr());crate::value::typval_retired::entry_tv_clear(ret.as_mut_ptr());result
  }
 });
 prompt!(f_prompt_getprompt,reovim_f_prompt_getprompt,(args:*mut Value,ret:*mut Value)->(),{
  // SAFETY: link-time L5 input upcall; caller satisfies editor invariants.
- unsafe{let _v=values();(*ret).kind=STRING;(*ret).data.string=ptr::null_mut();let b=buffer_builtins::reovim_tv_get_buf_from_arg(lookup_host(),args);if b.is_null() || !hosts::bt_prompt(b){return;}let text=crate::upcalls_l5_input::reovim_upcall_l5i_edit_buf_prompt_text(b.cast());let size=garray::string_len(text)+1;let copy=crate::allocation::xmalloc(size).cast::<u8>();ptr::copy_nonoverlapping(text,copy,size);(*ret).data.string=copy;}
+ unsafe{(*ret).kind=STRING;(*ret).data.string=ptr::null_mut();let b=buffer_builtins::reovim_tv_get_buf_from_arg(args);if b.is_null() || !hosts::bt_prompt(b){return;}let text=crate::upcalls_l5_input::reovim_upcall_l5i_edit_buf_prompt_text(b.cast());let size=garray::string_len(text)+1;let copy=crate::allocation::xmalloc(size).cast::<u8>();ptr::copy_nonoverlapping(text,copy,size);(*ret).data.string=copy;}
 });
 prompt!(f_prompt_getinput,reovim_f_prompt_getinput,(args:*mut Value,ret:*mut Value)->(),{
- unsafe{(*ret).kind=STRING;(*ret).data.string=ptr::null_mut();let b=buffer_builtins::reovim_tv_get_buf_from_arg(lookup_host(),args);if b.is_null() || !hosts::bt_prompt(b){return;}(*ret).data.string=prompt_get_input(b.cast());}
+ unsafe{(*ret).kind=STRING;(*ret).data.string=ptr::null_mut();let b=buffer_builtins::reovim_tv_get_buf_from_arg(args);if b.is_null() || !hosts::bt_prompt(b){return;}(*ret).data.string=prompt_get_input(b.cast());}
 });

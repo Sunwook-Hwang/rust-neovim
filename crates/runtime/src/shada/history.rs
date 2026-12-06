@@ -3,7 +3,6 @@ use super::*;
 use crate::{
     allocation::xcalloc,
     decoration::ApiDict,
-    garray::array_host,
     maps::{self, Map},
     upcalls_l5_input::reovim_upcall_l5i_h_iter,
     upcalls_l6_api::{
@@ -203,7 +202,6 @@ unsafe extern "C" fn reovim_shada_hmll_remove(p: *mut List, node: *mut Node) {
             PTR,
             (&raw mut old).cast(),
             ptr::null_mut(),
-            array_host(),
         );
         debug_assert!(!old.is_null());
         let (next, prev) = ((*node).next, (*node).prev);
@@ -255,7 +253,6 @@ unsafe extern "C" fn reovim_shada_hmll_insert(
             (&raw const empty).cast(),
             ptr::null_mut(),
             &raw mut new,
-            array_host(),
         )
         .cast::<*mut Node>();
         if new {
@@ -279,7 +276,7 @@ unsafe extern "C" fn reovim_shada_hmll_insert(
 }
 unsafe extern "C" fn reovim_shada_hmll_dealloc(p: *mut List) {
     unsafe {
-        maps::reovim_map_destroy(&raw mut (*p).by_text, array_host());
+        maps::reovim_map_destroy(&raw mut (*p).by_text);
         free((*p).entries);
     }
 }
@@ -342,7 +339,6 @@ pub(super) unsafe extern "C" fn reovim_shada_hms_insert(
             CSTR,
             PTR,
             &raw mut stored,
-            array_host(),
         )
         .cast::<*mut Node>();
         if !slot.is_null() {

@@ -5,8 +5,8 @@ use crate::fileio_read_decode as read_decode;
 use crate::fileio_read_lines::{self as read_lines, Formats, LineBlock, LineInput, ScanResult};
 use crate::filesystem_descriptors::reovim_fileio_read_eintr;
 use crate::memline::{
-    Host as MemlineHost, ml_append_bulk_current, ml_attach_large_file_current,
-    reovim_ml_delete_current, reovim_ml_get, reovim_ml_length,
+    ml_append_bulk_current, ml_attach_large_file_current, reovim_ml_delete_current, reovim_ml_get,
+    reovim_ml_length,
 };
 use crate::upcalls::{
     reovim_upcall_l2_fileio_convert, reovim_upcall_l2_fileio_emsg,
@@ -18,13 +18,11 @@ use crate::upcalls::{
     reovim_upcall_l2_fileio_my_iconv_open as reovim_my_iconv_open,
     reovim_upcall_l2_fileio_os_remove as reovim_os_remove, reovim_upcall_l2_fileio_p_ccv as p_ccv,
     reovim_upcall_l2_fileio_p_fencs as p_fencs, reovim_upcall_l2_fileio_p_ffs as p_ffs,
-    reovim_upcall_l2_fileio_read_host_ptr, reovim_upcall_l2_fileio_set_ff as reovim_set_fileformat,
-    reovim_upcall_l2_ml_curbuf_ptr, reovim_upcall_l2_ml_get_fileformat as reovim_get_fileformat,
-    reovim_upcall_l5i_os_breakcheck,
+    reovim_upcall_l2_fileio_set_ff as reovim_set_fileformat, reovim_upcall_l2_ml_curbuf_ptr,
+    reovim_upcall_l2_ml_get_fileformat as reovim_get_fileformat, reovim_upcall_l5i_os_breakcheck,
 };
 use reovim_base::{
     allocation::{reovim_verbose_try_malloc, reovim_xfree},
-    memory_retired::reovim_allocation_host,
     sha256::{Context, reovim_sha256_start},
 };
 
@@ -67,8 +65,6 @@ unsafe extern "C" fn read_errno_address() -> *const i32 {
         unsafe { reovim_base::libc_ext::_errno() }
     }
 }
-
-const MEMLINE_HOST: MemlineHost = MemlineHost(0);
 
 #[inline]
 unsafe fn field<T>(p: *mut c_void, off: usize) -> *mut T {
@@ -201,11 +197,7 @@ impl<'a> Stream<'a> {
                 state.encoding = *field::<*mut u8>(current, BUFFER_ENCODING);
             } else {
                 next = p_fencs();
-                state.encoding = reovim_fileio_next_encoding(
-                    &mut next,
-                    &mut state.owned,
-                    &raw const reovim_allocation_host,
-                );
+                state.encoding = reovim_fileio_next_encoding(&mut next, &mut state.owned);
             }
             Self {
                 input,
@@ -248,7 +240,7 @@ impl<'a> Stream<'a> {
                     return Action::Stop;
                 }
                 while s.line > i.from {
-                    reovim_ml_delete_current(s.line, 0, &MEMLINE_HOST);
+                    reovim_ml_delete_current(s.line, 0);
                     s.line -= 1;
                 }
                 self.rewind = false;
@@ -281,7 +273,7 @@ impl<'a> Stream<'a> {
             if self.advance {
                 self.advance = false;
                 if s.owned {
-                    reovim_xfree(s.encoding.cast(), &raw const reovim_allocation_host);
+                    reovim_xfree(s.encoding.cast());
                 }
                 if self.forced {
                     s.not_converted = true;
@@ -291,15 +283,11 @@ impl<'a> Stream<'a> {
                     s.encoding = c"".as_ptr().cast_mut().cast();
                     s.owned = false;
                 } else {
-                    s.encoding = reovim_fileio_next_encoding(
-                        &mut self.next,
-                        &mut s.owned,
-                        &raw const reovim_allocation_host,
-                    );
+                    s.encoding = reovim_fileio_next_encoding(&mut self.next, &mut s.owned);
                 }
                 if !s.temp.is_null() {
                     reovim_os_remove(s.temp);
-                    reovim_xfree(s.temp.cast(), &raw const reovim_allocation_host);
+                    reovim_xfree(s.temp.cast());
                     s.temp = ptr::null_mut();
                 }
             }
@@ -355,10 +343,8 @@ impl<'a> Stream<'a> {
             let b = &mut self.block;
             let mut total = 0;
             loop {
-                let src =
-                    reovim_ml_get(self.buffer_line, &MEMLINE_HOST).add(self.buffer_col as usize);
-                let n =
-                    (reovim_ml_length(self.buffer_line, &MEMLINE_HOST) - self.buffer_col) as usize;
+                let src = reovim_ml_get(self.buffer_line).add(self.buffer_col as usize);
+                let n = (reovim_ml_length(self.buffer_line) - self.buffer_col) as usize;
                 let room = b.size as usize - total;
                 let take = n.min(room);
                 for offset in 0..take {
@@ -404,11 +390,8 @@ impl<'a> Stream<'a> {
             } else if !self.reuse {
                 let mut allocation = ptr::null_mut::<u8>();
                 while b.size >= 10 {
-                    allocation = reovim_verbose_try_malloc(
-                        (b.size + b.linerest + 1) as usize,
-                        &raw const reovim_allocation_host,
-                    )
-                    .cast();
+                    allocation =
+                        reovim_verbose_try_malloc((b.size + b.linerest + 1) as usize).cast();
                     if !allocation.is_null() {
                         break;
                     }
@@ -425,7 +408,7 @@ impl<'a> Stream<'a> {
                         b.linerest as usize,
                     );
                 }
-                reovim_xfree(b.buffer.cast(), &raw const reovim_allocation_host);
+                reovim_xfree(b.buffer.cast());
                 b.buffer = allocation;
                 b.cursor = allocation.offset(b.linerest);
                 b.start = allocation;
@@ -531,7 +514,7 @@ impl<'a> Stream<'a> {
                         self.advance = true;
                     } else {
                         if s.owned {
-                            reovim_xfree(s.encoding.cast(), &raw const reovim_allocation_host);
+                            reovim_xfree(s.encoding.cast());
                         }
                         s.encoding = name;
                         s.owned = false;
@@ -685,15 +668,11 @@ impl<'a> Stream<'a> {
                         next_enc = c"".as_ptr().cast_mut().cast();
                         next_owned = false;
                     } else {
-                        next_enc = reovim_fileio_next_encoding(
-                            &mut next_cursor,
-                            &mut next_owned,
-                            &raw const reovim_allocation_host,
-                        );
+                        next_enc = reovim_fileio_next_encoding(&mut next_cursor, &mut next_owned);
                     }
                     if reovim_fileio_need_conversion(next_enc) {
                         if next_owned {
-                            reovim_xfree(next_enc.cast(), &raw const reovim_allocation_host);
+                            reovim_xfree(next_enc.cast());
                         }
                         return false;
                     }
@@ -705,7 +684,7 @@ impl<'a> Stream<'a> {
                 || !reovim_base::libc_ext::memchr(body.as_ptr().cast(), 0, body.len()).is_null()
             {
                 if enc_changed && next_owned {
-                    reovim_xfree(next_enc.cast(), &raw const reovim_allocation_host);
+                    reovim_xfree(next_enc.cast());
                 }
                 return false;
             }
@@ -713,19 +692,14 @@ impl<'a> Stream<'a> {
             let mut formats_copy = self.input.formats;
             let was_unknown = self.state.format == read_lines::UNKNOWN;
             let mut fmt = if was_unknown {
-                formats_copy.detect(
-                    body.as_ptr(),
-                    body.len().min(0x10000),
-                    false,
-                    reovim_upcall_l2_fileio_read_host_ptr(),
-                )
+                formats_copy.detect(body.as_ptr(), body.len().min(0x10000), false)
             } else {
                 self.state.format
             };
             let mut switched_to_unix = false;
             if fmt == read_lines::MAC {
                 if enc_changed && next_owned {
-                    reovim_xfree(next_enc.cast(), &raw const reovim_allocation_host);
+                    reovim_xfree(next_enc.cast());
                 }
                 return false;
             }
@@ -735,7 +709,7 @@ impl<'a> Stream<'a> {
                     switched_to_unix = true;
                 } else {
                     if enc_changed && next_owned {
-                        reovim_xfree(next_enc.cast(), &raw const reovim_allocation_host);
+                        reovim_xfree(next_enc.cast());
                     }
                     return false;
                 }
@@ -747,10 +721,10 @@ impl<'a> Stream<'a> {
                 ptr::null_mut()
             };
             let Some((lines_added, consumed)) =
-                ml_append_bulk_current(body, fmt == read_lines::DOS, hash_ptr, &MEMLINE_HOST)
+                ml_append_bulk_current(body, fmt == read_lines::DOS, hash_ptr)
             else {
                 if enc_changed && next_owned {
-                    reovim_xfree(next_enc.cast(), &raw const reovim_allocation_host);
+                    reovim_xfree(next_enc.cast());
                 }
                 return false;
             };
@@ -761,10 +735,7 @@ impl<'a> Stream<'a> {
             }
             if enc_changed {
                 if self.state.owned {
-                    reovim_xfree(
-                        self.state.encoding.cast(),
-                        &raw const reovim_allocation_host,
-                    );
+                    reovim_xfree(self.state.encoding.cast());
                 }
                 self.state.encoding = next_enc;
                 self.state.owned = next_owned;
@@ -783,9 +754,7 @@ impl<'a> Stream<'a> {
 
             let tail_len = body.len() - consumed;
             if tail_len > 0 {
-                let tail_buf =
-                    reovim_verbose_try_malloc(tail_len + 1, &raw const reovim_allocation_host)
-                        .cast::<u8>();
+                let tail_buf = reovim_verbose_try_malloc(tail_len + 1).cast::<u8>();
                 if tail_buf.is_null() {
                     self.state.error = true;
                     return true;
@@ -864,15 +833,11 @@ impl<'a> Stream<'a> {
                         next_enc = c"".as_ptr().cast_mut().cast();
                         next_owned = false;
                     } else {
-                        next_enc = reovim_fileio_next_encoding(
-                            &mut next_cursor,
-                            &mut next_owned,
-                            &raw const reovim_allocation_host,
-                        );
+                        next_enc = reovim_fileio_next_encoding(&mut next_cursor, &mut next_owned);
                     }
                     if reovim_fileio_need_conversion(next_enc) {
                         if next_owned {
-                            reovim_xfree(next_enc.cast(), &raw const reovim_allocation_host);
+                            reovim_xfree(next_enc.cast());
                         }
                         return false;
                     }
@@ -883,18 +848,13 @@ impl<'a> Stream<'a> {
             let mut formats_copy = self.input.formats;
             let was_unknown = self.state.format == read_lines::UNKNOWN;
             let mut fmt = if was_unknown {
-                formats_copy.detect(
-                    head_body.as_ptr(),
-                    head_body.len(),
-                    false,
-                    reovim_upcall_l2_fileio_read_host_ptr(),
-                )
+                formats_copy.detect(head_body.as_ptr(), head_body.len(), false)
             } else {
                 self.state.format
             };
             if fmt == read_lines::MAC {
                 if enc_changed && next_owned {
-                    reovim_xfree(next_enc.cast(), &raw const reovim_allocation_host);
+                    reovim_xfree(next_enc.cast());
                 }
                 return false;
             }
@@ -907,7 +867,7 @@ impl<'a> Stream<'a> {
                 formats_copy.unix != 0,
             ) else {
                 if enc_changed && next_owned {
-                    reovim_xfree(next_enc.cast(), &raw const reovim_allocation_host);
+                    reovim_xfree(next_enc.cast());
                 }
                 return false;
             };
@@ -917,9 +877,9 @@ impl<'a> Stream<'a> {
             }
             let tail = core::mem::take(&mut idx.tail);
 
-            let Some(lines_added) = ml_attach_large_file_current(idx, &MEMLINE_HOST) else {
+            let Some(lines_added) = ml_attach_large_file_current(idx) else {
                 if enc_changed && next_owned {
-                    reovim_xfree(next_enc.cast(), &raw const reovim_allocation_host);
+                    reovim_xfree(next_enc.cast());
                 }
                 return false;
             };
@@ -930,10 +890,7 @@ impl<'a> Stream<'a> {
             }
             if enc_changed {
                 if self.state.owned {
-                    reovim_xfree(
-                        self.state.encoding.cast(),
-                        &raw const reovim_allocation_host,
-                    );
+                    reovim_xfree(self.state.encoding.cast());
                 }
                 self.state.encoding = next_enc;
                 self.state.owned = next_owned;
@@ -952,9 +909,7 @@ impl<'a> Stream<'a> {
 
             if !tail.is_empty() {
                 let tail_len = tail.len();
-                let tail_buf =
-                    reovim_verbose_try_malloc(tail_len + 1, &raw const reovim_allocation_host)
-                        .cast::<u8>();
+                let tail_buf = reovim_verbose_try_malloc(tail_len + 1).cast::<u8>();
                 if tail_buf.is_null() {
                     self.state.error = true;
                     return true;
@@ -1035,7 +990,6 @@ impl<'a> Stream<'a> {
                         self.state.bad,
                         self.state.bytes,
                         self.input.lines_before,
-                        reovim_upcall_l2_fileio_read_host_ptr(),
                     ) {
                         self.retry_encoding();
                         continue 'retry;
@@ -1048,7 +1002,6 @@ impl<'a> Stream<'a> {
                             b.cursor,
                             b.size as usize,
                             self.input.set_options,
-                            reovim_upcall_l2_fileio_read_host_ptr(),
                         );
                     }
                     let mut lines = LineBlock {
@@ -1075,7 +1028,7 @@ impl<'a> Stream<'a> {
                         },
                         rewind: read_rewind,
                     };
-                    let result = lines.scan(&input, reovim_upcall_l2_fileio_read_host_ptr());
+                    let result = lines.scan(&input);
                     b.cursor = lines.cursor;
                     b.start = lines.start;
                     b.size = lines.size;

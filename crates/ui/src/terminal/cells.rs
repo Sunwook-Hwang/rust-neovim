@@ -105,7 +105,7 @@ pub(super) unsafe extern "C" fn reovim_term_may_alloc_scrollback(
             return true;
         }
         if buf.is_null() {
-            buf = reovim_api_helpers_host.find_buffer(reovim_terminal_buf(term));
+            buf = crate::api::helpers::find_buffer(reovim_terminal_buf(term));
             if buf.is_null() {
                 return false;
             }

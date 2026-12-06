@@ -3,8 +3,8 @@ use super::unpacker_retired::{
     EXT_OBJECT_TYPE_MAX, EXT_OBJECT_TYPE_SHIFT, K_ERROR_TYPE_EXCEPTION, K_ERROR_TYPE_NONE,
     K_ERROR_TYPE_VALIDATION, grid_line_buf_attr, grid_line_buf_char, grid_line_buf_size,
     is_grid_line_handler, is_redraw_handler, mpack_read, mpack_rtoken, mpack_tokbuf_init,
-    parse as mpack_parse, parser_init as mpack_parser_init, reovim_allocation_host,
-    reovim_unpacker_key_error, ui_client_get_redraw_handler,
+    parse as mpack_parse, parser_init as mpack_parser_init, reovim_unpacker_key_error,
+    ui_client_get_redraw_handler,
 };
 use crate::upcalls_l6_api::{
     reovim_upcall_l6a_reovim_api_dispatch_native as reovim_api_dispatch_native,
@@ -163,7 +163,7 @@ pub type Hash = unsafe extern "C" fn(*const u8, usize) -> *mut Field;
 pub type Host = u8;
 pub(crate) mod unpacker_hf {}
 pub unsafe fn native_host() -> &'static Host {
-    &super::unpacker_retired::reovim_unpacker_host
+    &0
 }
 fn nil() -> Object {
     Object {
@@ -317,13 +317,9 @@ unsafe fn enter(parser: *mut Parser, node: *mut Node, h: &Host) {
                 },
             }),
             STR | BIN => {
-                let data = reovim_arena_alloc(
-                    ptr::addr_of_mut!((*p).arena),
-                    t.len as usize + 1,
-                    false,
-                    &raw const reovim_allocation_host,
-                )
-                .cast::<u8>();
+                let data =
+                    reovim_arena_alloc(ptr::addr_of_mut!((*p).arena), t.len as usize + 1, false)
+                        .cast::<u8>();
                 *data.add(t.len as usize) = 0;
                 let s = String {
                     data,
@@ -393,7 +389,6 @@ unsafe fn enter(parser: *mut Parser, node: *mut Node, h: &Host) {
                     ptr::addr_of_mut!((*p).arena),
                     count * mem::size_of::<Object>(),
                     true,
-                    &raw const reovim_allocation_host,
                 )
                 .cast();
                 result.write(Object {
@@ -414,7 +409,6 @@ unsafe fn enter(parser: *mut Parser, node: *mut Node, h: &Host) {
                     ptr::addr_of_mut!((*p).arena),
                     count * mem::size_of::<ApiPair>(),
                     true,
-                    &raw const reovim_allocation_host,
                 )
                 .cast();
                 result.write(Object {
@@ -435,7 +429,7 @@ unsafe fn enter(parser: *mut Parser, node: *mut Node, h: &Host) {
 }
 unsafe extern "C" fn enter_native(parser: *mut Parser, node: *mut Node) {
     unsafe {
-        enter(parser, node, native_host());
+        enter(parser, node, &0);
     }
 }
 unsafe extern "C" fn nop(_parser: *mut Parser, _node: *mut Node) {}
@@ -458,11 +452,8 @@ unsafe fn init(p: *mut Unpacker, _h: &Host) {
 }
 unsafe fn teardown(p: *mut Unpacker, _h: &Host) {
     unsafe {
-        let memory = reovim_arena_finish(
-            ptr::addr_of_mut!((*p).arena),
-            &raw const reovim_allocation_host,
-        );
-        reovim_arena_mem_free(memory, &raw const reovim_allocation_host);
+        let memory = reovim_arena_finish(ptr::addr_of_mut!((*p).arena));
+        reovim_arena_mem_free(memory);
     }
 }
 // Complete compact objects avoid parser stack initialization and walk callbacks.
@@ -511,8 +502,7 @@ unsafe fn compact_object(
         }
         if (0xa0..=0xbf).contains(&tag) && size == (tag & 31) as usize + 1 {
             let len = size - 1;
-            let text = reovim_arena_alloc(arena, len + 1, false, &raw const reovim_allocation_host)
-                .cast::<u8>();
+            let text = reovim_arena_alloc(arena, len + 1, false).cast::<u8>();
             ptr::copy_nonoverlapping(data.add(1), text, len);
             *text.add(len) = 0;
             return Some(Object {
@@ -530,13 +520,8 @@ unsafe fn compact_object(
             for i in 0..count {
                 compact_scalar(*data.add(i + 1))?;
             }
-            let items = reovim_arena_alloc(
-                arena,
-                count * mem::size_of::<Object>(),
-                true,
-                &raw const reovim_allocation_host,
-            )
-            .cast::<Object>();
+            let items =
+                reovim_arena_alloc(arena, count * mem::size_of::<Object>(), true).cast::<Object>();
             for i in 0..count {
                 items
                     .add(i)
@@ -996,12 +981,7 @@ unsafe fn append(ad: *mut Bytes, data: *const u8, len: usize, _h: &Host) {
         let needed = (*ad).size + len;
         if (*ad).capacity < needed {
             (*ad).capacity = capacity(needed);
-            (*ad).items = reovim_xrealloc(
-                (*ad).items.cast(),
-                (*ad).capacity,
-                &raw const reovim_allocation_host,
-            )
-            .cast();
+            (*ad).items = reovim_xrealloc((*ad).items.cast(), (*ad).capacity).cast();
         }
         ptr::copy_nonoverlapping(data, (*ad).items.add((*ad).size), len);
         (*ad).size += len;
@@ -1033,10 +1013,7 @@ unsafe fn keydict(
         let count = match read(data, size, h) {
             Ok(t) if t.kind == MAP => t.len as usize,
             _ => {
-                *error = reovim_xstrdup(
-                    c"is not a dict".as_ptr().cast(),
-                    &raw const reovim_allocation_host,
-                );
+                *error = reovim_xstrdup(c"is not a dict".as_ptr().cast());
                 return false;
             }
         };
@@ -1044,17 +1021,11 @@ unsafe fn keydict(
             let begin = *data;
             let key = string(data, size, h);
             if key.data.is_null() {
-                *error = reovim_xstrdup(
-                    c"has key value which is not a string".as_ptr().cast(),
-                    &raw const reovim_allocation_host,
-                );
+                *error = reovim_xstrdup(c"has key value which is not a string".as_ptr().cast());
                 return false;
             }
             if key.size == 0 {
-                *error = reovim_xstrdup(
-                    c"has empty key".as_ptr().cast(),
-                    &raw const reovim_allocation_host,
-                );
+                *error = reovim_xstrdup(c"has empty key".as_ptr().cast());
                 return false;
             }
             let field = hash(key.data, key.size);
@@ -1071,10 +1042,7 @@ unsafe fn keydict(
             let flag = 1u64 << (*field).index;
             let mask = value.cast::<u64>();
             if mask.read() & flag != 0 {
-                *error = reovim_xstrdup(
-                    c"duplicate key".as_ptr().cast(),
-                    &raw const reovim_allocation_host,
-                );
+                *error = reovim_xstrdup(c"duplicate key".as_ptr().cast());
                 return false;
             }
             mask.write(mask.read() | flag);
@@ -1118,7 +1086,6 @@ unsafe fn keydict(
                             (*a).items = reovim_xrealloc(
                                 (*a).items.cast(),
                                 (*a).capacity * mem::size_of::<String>(),
-                                &raw const reovim_allocation_host,
                             )
                             .cast();
                         }
@@ -1138,7 +1105,6 @@ unsafe fn keydict(
                                 (*a).items = reovim_xrealloc(
                                     (*a).items.cast(),
                                     (*a).capacity * mem::size_of::<String>(),
-                                    &raw const reovim_allocation_host,
                                 )
                                 .cast();
                             }
@@ -1161,7 +1127,7 @@ unsafe fn keydict(
 macro_rules! export{($name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
  /// # Safety
  /// Native layouts, parser callbacks, arena/borrowed input and field ownership obey the original contract.
- pub unsafe extern "C" fn $name($($arg:$ty,)*h:*const Host)->$ret{unsafe{$kernel($($arg,)*&*h)}}
+ pub unsafe extern "C" fn $name($($arg: $ty),*)->$ret{unsafe{$kernel($($arg,)*&0)}}
 }}
 export!(reovim_unpack,unpack,(data:*const u8,size:usize,arena:*mut Arena,error:*mut Error)->Object);
 export!(reovim_unpacker_init,init,(p:*mut Unpacker)->());
@@ -1200,15 +1166,15 @@ pub unsafe extern "C" fn reovim_unpacker_parse_nop(
 }
 
 pub unsafe fn push_additional_data(ad: *mut Bytes, data: *const u8, size: usize) {
-    unsafe { reovim_unpacker_push_additional_data(ad, data, size, crate::host_tables::unpacker()) }
+    unsafe { reovim_unpacker_push_additional_data(ad, data, size) }
 }
 
 pub unsafe fn unpack_array(data: *mut *const u8, size: *mut usize) -> isize {
-    unsafe { reovim_unpack_array(data, size, crate::host_tables::unpacker()) }
+    unsafe { reovim_unpack_array(data, size) }
 }
 
 pub unsafe fn unpack_integer(data: *mut *const u8, size: *mut usize, result: *mut i64) -> bool {
-    unsafe { reovim_unpack_integer(data, size, result, crate::host_tables::unpacker()) }
+    unsafe { reovim_unpack_integer(data, size, result) }
 }
 
 pub unsafe fn unpack_keydict(
@@ -1219,23 +1185,13 @@ pub unsafe fn unpack_keydict(
     size: *mut usize,
     error: *mut *mut u8,
 ) -> bool {
-    unsafe {
-        reovim_unpack_keydict(
-            value,
-            hash,
-            ad,
-            data,
-            size,
-            error,
-            crate::host_tables::unpacker(),
-        )
-    }
+    unsafe { reovim_unpack_keydict(value, hash, ad, data, size, error) }
 }
 
 pub unsafe fn unpack_skip(data: *mut *const u8, size: *mut usize) -> i32 {
-    unsafe { reovim_unpack_skip(data, size, crate::host_tables::unpacker()) }
+    unsafe { reovim_unpack_skip(data, size) }
 }
 
 pub unsafe fn unpack_string(data: *mut *const u8, size: *mut usize) -> String {
-    unsafe { reovim_unpack_string(data, size, crate::host_tables::unpacker()) }
+    unsafe { reovim_unpack_string(data, size) }
 }

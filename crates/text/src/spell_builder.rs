@@ -26,16 +26,7 @@ use crate::upcalls::{
     reovim_upcall_l3_spell_builder_conv_reset as reovim_spell_builder_conv_reset,
 };
 use core::{ffi::CStr, ffi::c_void, mem, ptr};
-use reovim_base::{
-    garray,
-    hashtab::{self, HashHost},
-    hashtab_retired::REOVIM_HASH_HOST,
-};
-
-#[inline]
-fn hash_host() -> &'static HashHost {
-    &REOVIM_HASH_HOST
-}
+use reovim_base::{garray, hashtab};
 
 const SPELLINFO_SIZE: usize = 736;
 
@@ -261,11 +252,7 @@ pub unsafe fn build(
             garray::ga_clear(at(spin, OFF_SI_MAP));
             garray::ga_clear(at(spin, OFF_SI_COMPPAT));
             garray::ga_clear(at(spin, OFF_SI_PREFCOND));
-            hashtab::reovim_hash_clear_all(
-                at(spin, OFF_SI_COMMONWORDS),
-                0,
-                hash_host() as *const _,
-            );
+            hashtab::reovim_hash_clear_all(at(spin, OFF_SI_COMMONWORDS), 0);
             // Free the .aff file structures.
             for slot in afile.iter().take(incount) {
                 if !slot.is_null() {

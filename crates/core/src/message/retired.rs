@@ -1,7 +1,7 @@
 //! Retired `src/nvim/message.c` symbols, host table (`reovim_message_core_host`),
 //! and `msg_hist_last` global.
 
-use super::{Highlighted, History, Host, MessageData, Scroll};
+use super::{Highlighted, History, MessageData, Scroll};
 use crate::garray::GArray;
 use crate::script::api_object::{ApiArray, ApiData, ApiObject, ApiString};
 use core::ffi::c_void;
@@ -140,13 +140,9 @@ use crate::event::loop_state::entry_loop_schedule_deferred;
 use crate::event::multiqueue::{Event, entry_multiqueue_process_events};
 pub(super) use crate::ffi::libc_ext::{fclose, fputs};
 pub(super) use crate::filesystem::descriptors::reovim_os_fopen as os_fopen;
-use crate::foundations::garray_retired::reovim_array_host;
 #[cfg(not(test))]
-use crate::foundations::memory_retired::reovim_allocation_host;
 #[cfg(not(test))]
 use crate::grapheme::utf8proc_grapheme_break_stateful;
-use crate::keycodes::retired::reovim_key_host;
-use crate::options::retired::REOVIM_OPTION_HOST;
 pub(super) use crate::os_time::entry_os_delay as os_delay;
 use crate::startup::globals_retired::{
     Columns, IObuff, Rows, State, called_emsg, capture_ga, clear_cmdline, cmd_silent, cmdline_row,
@@ -174,8 +170,7 @@ pub(super) use crate::upcalls_l6_ui::{
     reovim_upcall_l6u_c_msg_showmode as ui_call_msg_showmode,
 };
 use crate::value::abi_types::exestack;
-use crate::value::mbyte::retired::{reovim_mb_unescape_buffer, reovim_mbyte_host};
-use crate::value::typval_retired::reovim_value_control_host;
+use crate::value::mbyte::retired::reovim_mb_unescape_buffer;
 
 pub use crate::ffi::libc_ext::fputc;
 use crate::ffi::libc_ext::{stderr, stdout};
@@ -205,11 +200,11 @@ pub(super) unsafe fn home_replace_save(buf: *mut c_void, src: *const u8) -> *mut
 }
 
 unsafe extern "C" fn msg_semsg_event_handler(argv: *mut *mut c_void) {
-    unsafe { super::reovim_msg_semsg_event(argv, &raw const reovim_message_core_host) }
+    unsafe { super::reovim_msg_semsg_event(argv) }
 }
 
 unsafe extern "C" fn msg_semsg_multiline_event_handler(argv: *mut *mut c_void) {
-    unsafe { super::reovim_msg_semsg_multiline_event(argv, &raw const reovim_message_core_host) }
+    unsafe { super::reovim_msg_semsg_multiline_event(argv) }
 }
 
 pub(super) unsafe extern "C-unwind" fn reovim_message_schedule(text: *mut u8, multiline: bool) {
@@ -309,443 +304,413 @@ pub(super) unsafe extern "C-unwind" fn reovim_message_delay_log(ms: u64) {
     }
 }
 
-impl Host {
-    #[cfg(not(test))]
+pub mod host_fns {
+    use super::*;
     #[inline(always)]
-    pub fn allocation(&self) -> *const crate::allocation::AllocationHost {
-        &raw const reovim_allocation_host
-    }
-    #[cfg(test)]
-    #[inline(always)]
-    pub(crate) fn allocation(&self) -> *const crate::allocation::AllocationHost {
-        static TEST_ALLOC: crate::allocation::AllocationHost = crate::allocation::AllocationHost(0);
-        &raw const TEST_ALLOC
+    pub(crate) fn first() -> *mut *mut History {
+        &raw mut super::MSG_HIST_FIRST
     }
     #[inline(always)]
-    pub(crate) fn first(&self) -> *mut *mut History {
-        &raw mut MSG_HIST_FIRST
+    pub(crate) fn last() -> *mut *mut History {
+        &raw mut super::msg_hist_last
     }
     #[inline(always)]
-    pub(crate) fn last(&self) -> *mut *mut History {
-        &raw mut msg_hist_last
+    pub(crate) fn temporary() -> *mut *mut History {
+        &raw mut super::MSG_HIST_TEMP
     }
     #[inline(always)]
-    pub(crate) fn temporary(&self) -> *mut *mut History {
-        &raw mut MSG_HIST_TEMP
+    pub(crate) fn length() -> *mut i32 {
+        &raw mut super::MSG_HIST_LEN
     }
     #[inline(always)]
-    pub(crate) fn length(&self) -> *mut i32 {
-        &raw mut MSG_HIST_LEN
+    pub(crate) fn maximum() -> *mut i32 {
+        &raw mut super::MSG_HIST_MAX
     }
     #[inline(always)]
-    pub(crate) fn maximum(&self) -> *mut i32 {
-        &raw mut MSG_HIST_MAX
+    pub(crate) fn clear_temporary() -> *mut bool {
+        &raw mut super::DO_CLEAR_HIST_TEMP
     }
     #[inline(always)]
-    pub(crate) fn clear_temporary(&self) -> *mut bool {
-        &raw mut DO_CLEAR_HIST_TEMP
+    pub fn history_off() -> *mut bool {
+        (&raw mut super::msg_hist_off).cast()
     }
     #[inline(always)]
-    pub fn history_off(&self) -> *mut bool {
-        (&raw mut msg_hist_off).cast()
+    pub fn silent() -> *mut i32 {
+        (&raw mut super::msg_silent).cast()
     }
     #[inline(always)]
-    pub fn silent(&self) -> *mut i32 {
-        (&raw mut msg_silent).cast()
+    pub(crate) fn kind() -> *mut *const u8 {
+        &raw mut super::MSG_EXT_KIND
     }
     #[inline(always)]
-    pub(crate) fn kind(&self) -> *mut *const u8 {
-        &raw mut MSG_EXT_KIND
+    pub(crate) fn append() -> *mut bool {
+        &raw mut super::MSG_EXT_APPEND
     }
     #[inline(always)]
-    pub(crate) fn append(&self) -> *mut bool {
-        &raw mut MSG_EXT_APPEND
+    pub(crate) fn history_added() -> *mut bool {
+        &raw mut super::MSG_EXT_HISTORY
     }
     #[inline(always)]
-    pub(crate) fn history_added(&self) -> *mut bool {
-        &raw mut MSG_EXT_HISTORY
+    pub(crate) fn scroll_last() -> *mut *mut Scroll {
+        &raw mut super::LAST_MSGCHUNK
     }
     #[inline(always)]
-    pub(crate) fn scroll_last(&self) -> *mut *mut Scroll {
-        &raw mut LAST_MSGCHUNK
+    pub(crate) fn scroll_clear() -> *mut i32 {
+        &raw mut super::DO_CLEAR_SB_TEXT
     }
     #[inline(always)]
-    pub(crate) fn scroll_clear(&self) -> *mut i32 {
-        &raw mut DO_CLEAR_SB_TEXT
+    pub(crate) fn special_buffer() -> *mut u8 {
+        (&raw mut super::MESSAGE_SPECIAL_BUFFER).cast()
     }
     #[inline(always)]
-    pub fn keys(&self) -> *const crate::keycodes::KeyHost {
-        &raw const reovim_key_host
+    pub(crate) fn unescape_buffer() -> *mut u8 {
+        (&raw mut super::reovim_mb_unescape_buffer).cast()
     }
     #[inline(always)]
-    pub fn arrays(&self) -> *const crate::garray::ArrayHost {
-        &raw const reovim_array_host
+    pub(crate) fn trigger() -> *mut *const u8 {
+        &raw mut super::MSG_EXT_TRIGGER
     }
     #[inline(always)]
-    pub(crate) fn special_buffer(&self) -> *mut u8 {
-        (&raw mut MESSAGE_SPECIAL_BUFFER).cast()
+    pub(crate) fn redirection_column() -> *mut i32 {
+        &raw mut super::REDIR_COL
     }
     #[inline(always)]
-    pub(crate) fn unescape_buffer(&self) -> *mut u8 {
-        (&raw mut reovim_mb_unescape_buffer).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn trigger(&self) -> *mut *const u8 {
-        &raw mut MSG_EXT_TRIGGER
-    }
-    #[inline(always)]
-    pub(crate) fn redirection_column(&self) -> *mut i32 {
-        &raw mut REDIR_COL
-    }
-    #[inline(always)]
-    pub(crate) fn verbose_file(&self) -> *const *const u8 {
+    pub(crate) fn verbose_file() -> *const *const u8 {
         // SAFETY: returns `&p_vfile`, a process-lifetime static in reovim-options.
         unsafe { crate::upcalls_options::reovim_upcall_opt_p_vfile_ptr() }
             .cast_const()
             .cast()
     }
     #[inline(always)]
-    pub(crate) fn previous_verbose_kind(&self) -> *mut *const u8 {
-        &raw mut PRE_VERBOSE_KIND
+    pub(crate) fn previous_verbose_kind() -> *mut *const u8 {
+        &raw mut super::PRE_VERBOSE_KIND
     }
     #[inline(always)]
-    pub(crate) fn verbose_kind(&self) -> *const *const u8 {
-        &raw const VERBOSE_KIND_PTR
+    pub(crate) fn verbose_kind() -> *const *const u8 {
+        &raw const super::VERBOSE_KIND_PTR
     }
     #[inline(always)]
-    pub(crate) fn skip_verbose(&self) -> *mut bool {
-        (&raw mut msg_ext_skip_verbose).cast()
+    pub(crate) fn skip_verbose() -> *mut bool {
+        (&raw mut super::msg_ext_skip_verbose).cast()
     }
     #[inline(always)]
-    pub fn scroll(&self) -> *mut i32 {
-        (&raw mut msg_scroll).cast()
+    pub fn scroll() -> *mut i32 {
+        (&raw mut super::msg_scroll).cast()
     }
     #[inline(always)]
-    pub(crate) fn command_row(&self) -> *mut i32 {
-        (&raw mut cmdline_row).cast()
+    pub(crate) fn command_row() -> *mut i32 {
+        (&raw mut super::cmdline_row).cast()
     }
     #[inline(always)]
-    pub(crate) fn message_row(&self) -> *mut i32 {
-        (&raw mut msg_row).cast()
+    pub(crate) fn message_row() -> *mut i32 {
+        (&raw mut super::msg_row).cast()
     }
     #[inline(always)]
-    pub fn options(&self) -> *const crate::options::OptionHost {
-        (&raw const REOVIM_OPTION_HOST).cast()
-    }
     #[cfg(not(test))]
-    #[inline(always)]
-    pub fn breaks(&self) -> crate::grapheme::Break {
+    pub fn breaks() -> crate::grapheme::Break {
         utf8proc_grapheme_break_stateful
     }
     #[cfg(test)]
     #[inline(always)]
-    pub(crate) fn breaks(&self) -> crate::grapheme::Break {
+    pub(crate) fn breaks() -> crate::grapheme::Break {
         unsafe extern "C" fn test_breaks(_a: i32, _b: i32, _state: *mut i32) -> bool {
             true
         }
         test_breaks
     }
     #[inline(always)]
-    pub fn arabic(&self) -> *const i32 {
-        (&raw const p_arshape).cast()
+    pub fn arabic() -> *const i32 {
+        (&raw const super::p_arshape).cast()
     }
     #[inline(always)]
-    pub fn bidi(&self) -> *const i32 {
-        (&raw const p_tbidi).cast()
+    pub fn bidi() -> *const i32 {
+        (&raw const super::p_tbidi).cast()
     }
     #[inline(always)]
-    pub fn display_flags(&self) -> *const u32 {
-        (&raw const dy_flags).cast()
+    pub fn display_flags() -> *const u32 {
+        (&raw const super::dy_flags).cast()
     }
     #[inline(always)]
-    pub fn uhex_mask(&self) -> u32 {
+    pub fn uhex_mask() -> u32 {
         K_OPT_DY_FLAG_UHEX
     }
     #[inline(always)]
-    pub fn interrupt(&self) -> *mut bool {
-        (&raw mut got_int).cast()
+    pub fn interrupt() -> *mut bool {
+        (&raw mut super::got_int).cast()
     }
     #[inline(always)]
-    pub fn column(&self) -> *mut i32 {
-        (&raw mut msg_col).cast()
+    pub fn column() -> *mut i32 {
+        (&raw mut super::msg_col).cast()
     }
     #[inline(always)]
-    pub fn columns(&self) -> *const i32 {
-        (&raw const Columns).cast()
+    pub fn columns() -> *const i32 {
+        (&raw const super::Columns).cast()
     }
     #[inline(always)]
-    pub(crate) fn clear_command(&self) -> *mut bool {
-        (&raw mut clear_cmdline).cast()
+    pub(crate) fn clear_command() -> *mut bool {
+        (&raw mut super::clear_cmdline).cast()
     }
     #[inline(always)]
-    pub(crate) fn mode_displayed(&self) -> *mut bool {
-        (&raw mut mode_displayed).cast()
+    pub(crate) fn mode_displayed() -> *mut bool {
+        (&raw mut super::mode_displayed).cast()
     }
     #[inline(always)]
-    pub fn ui_ext(&self) -> *mut bool {
+    pub fn ui_ext() -> *mut bool {
         // SAFETY: Link-time L6 ui downcall returning singleton ui_ext flag pointer.
         unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_ext() }
     }
     #[inline(always)]
-    pub(crate) fn ui_count(&self) -> *mut usize {
+    pub(crate) fn ui_count() -> *mut usize {
         // SAFETY: Link-time L6 ui downcall returning singleton ui_count pointer.
         unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_count() }
     }
     #[inline(always)]
-    pub(crate) fn highlights(&self) -> [i32; 2] {
+    pub(crate) fn highlights() -> [i32; 2] {
         [HLF_8, HLF_T]
     }
     #[inline(always)]
-    pub(crate) fn chunks(&self) -> *mut *mut crate::script::api_object::ApiArray {
-        &raw mut MSG_EXT_CHUNKS
+    pub(crate) fn chunks() -> *mut *mut crate::script::api_object::ApiArray {
+        &raw mut super::MSG_EXT_CHUNKS
     }
     #[inline(always)]
-    pub(crate) fn last_chunk(&self) -> *mut crate::garray::GArray {
-        &raw mut MSG_EXT_LAST_CHUNK
+    pub(crate) fn last_chunk() -> *mut crate::garray::GArray {
+        &raw mut super::MSG_EXT_LAST_CHUNK
     }
     #[inline(always)]
-    pub(crate) fn last_attribute(&self) -> *mut i32 {
-        &raw mut MSG_EXT_LAST_ATTR
+    pub(crate) fn last_attribute() -> *mut i32 {
+        &raw mut super::MSG_EXT_LAST_ATTR
     }
     #[inline(always)]
-    pub(crate) fn last_highlight(&self) -> *mut i32 {
-        &raw mut MSG_EXT_LAST_HL_ID
+    pub(crate) fn last_highlight() -> *mut i32 {
+        &raw mut super::MSG_EXT_LAST_HL_ID
     }
     #[inline(always)]
-    pub(crate) fn skip_flush(&self) -> *mut bool {
-        (&raw mut msg_ext_skip_flush).cast()
+    pub(crate) fn skip_flush() -> *mut bool {
+        (&raw mut super::msg_ext_skip_flush).cast()
     }
     #[inline(always)]
-    pub(crate) fn overwrite(&self) -> *mut bool {
-        (&raw mut msg_ext_overwrite).cast()
+    pub(crate) fn overwrite() -> *mut bool {
+        (&raw mut super::msg_ext_overwrite).cast()
     }
     #[inline(always)]
-    pub(crate) fn message_id(&self) -> *mut crate::script::api_object::ApiObject {
-        &raw mut MSG_EXT_ID
+    pub(crate) fn message_id() -> *mut crate::script::api_object::ApiObject {
+        &raw mut super::MSG_EXT_ID
     }
     #[inline(always)]
-    pub(crate) fn next_id(&self) -> *mut i64 {
-        &raw mut MSG_ID_NEXT
+    pub(crate) fn next_id() -> *mut i64 {
+        &raw mut super::MSG_ID_NEXT
     }
     #[inline(always)]
-    pub(crate) fn showmode_clear(&self) -> *mut bool {
-        &raw mut MESSAGE_SHOWMODE_CLEAR
+    pub(crate) fn showmode_clear() -> *mut bool {
+        &raw mut super::MESSAGE_SHOWMODE_CLEAR
     }
     #[inline(always)]
-    pub fn scrolled(&self) -> *mut i32 {
-        (&raw mut msg_scrolled).cast()
+    pub fn scrolled() -> *mut i32 {
+        (&raw mut super::msg_scrolled).cast()
     }
     #[inline(always)]
-    pub fn command_height(&self) -> *const i64 {
-        (&raw const p_ch).cast()
+    pub fn command_height() -> *const i64 {
+        (&raw const super::p_ch).cast()
     }
     #[inline(always)]
-    pub(crate) fn scrolled_ignore(&self) -> *mut bool {
-        (&raw mut msg_scrolled_ign).cast()
+    pub(crate) fn scrolled_ignore() -> *mut bool {
+        (&raw mut super::msg_scrolled_ign).cast()
     }
     #[inline(always)]
-    pub fn wait_return(&self) -> *mut bool {
-        (&raw mut need_wait_return).cast()
+    pub fn wait_return() -> *mut bool {
+        (&raw mut super::need_wait_return).cast()
     }
     #[inline(always)]
-    pub fn did_any(&self) -> *mut bool {
-        (&raw mut msg_didany).cast()
+    pub fn did_any() -> *mut bool {
+        (&raw mut super::msg_didany).cast()
     }
     #[inline(always)]
-    pub(crate) fn embedded(&self) -> *const bool {
-        (&raw const embedded_mode).cast()
+    pub(crate) fn embedded() -> *const bool {
+        (&raw const super::embedded_mode).cast()
     }
     #[inline(always)]
-    pub(crate) fn headless(&self) -> *const bool {
-        (&raw const headless_mode).cast()
+    pub(crate) fn headless() -> *const bool {
+        (&raw const super::headless_mode).cast()
     }
     #[inline(always)]
-    pub(crate) fn default_grid(&self) -> *const crate::value::abi_types::ScreenGrid {
-        (&raw const default_grid).cast()
+    pub(crate) fn default_grid() -> *const crate::value::abi_types::ScreenGrid {
+        (&raw const super::default_grid).cast()
     }
     #[inline(always)]
-    pub(crate) fn command_drawn(&self) -> *mut bool {
-        (&raw mut cmdline_was_last_drawn).cast()
+    pub(crate) fn command_drawn() -> *mut bool {
+        (&raw mut super::cmdline_was_last_drawn).cast()
     }
     #[inline(always)]
-    pub fn file_info(&self) -> *mut bool {
-        (&raw mut need_fileinfo).cast()
+    pub fn file_info() -> *mut bool {
+        (&raw mut super::need_fileinfo).cast()
     }
     #[inline(always)]
-    pub fn redirect_off(&self) -> *mut bool {
-        (&raw mut redir_off).cast()
+    pub fn redirect_off() -> *mut bool {
+        (&raw mut super::redir_off).cast()
     }
     #[inline(always)]
-    pub(crate) fn redirect_file(&self) -> *const *mut c_void {
-        (&raw const redir_fd).cast()
+    pub(crate) fn redirect_file() -> *const *mut c_void {
+        (&raw const super::redir_fd).cast()
     }
     #[inline(always)]
-    pub(crate) fn redirect_register(&self) -> *const i32 {
-        (&raw const redir_reg).cast()
+    pub(crate) fn redirect_register() -> *const i32 {
+        (&raw const super::redir_reg).cast()
     }
     #[inline(always)]
-    pub(crate) fn redirect_variable(&self) -> *const bool {
-        (&raw const redir_vname).cast()
+    pub(crate) fn redirect_variable() -> *const bool {
+        (&raw const super::redir_vname).cast()
     }
     #[inline(always)]
-    pub fn capture(&self) -> *const *mut crate::garray::GArray {
-        (&raw const capture_ga).cast()
+    pub fn capture() -> *const *mut crate::garray::GArray {
+        (&raw const super::capture_ga).cast()
     }
     #[inline(always)]
-    pub(crate) fn verbose_stream(&self) -> *mut *mut c_void {
-        &raw mut VERBOSE_FD
+    pub(crate) fn verbose_stream() -> *mut *mut c_void {
+        &raw mut super::VERBOSE_FD
     }
     #[inline(always)]
-    pub(crate) fn verbose_opened(&self) -> *mut bool {
-        &raw mut VERBOSE_DID_OPEN
+    pub(crate) fn verbose_opened() -> *mut bool {
+        &raw mut super::VERBOSE_DID_OPEN
     }
     #[inline(always)]
-    pub fn value_control(&self) -> *const crate::value::control::ControlHost {
-        &raw const reovim_value_control_host
+    pub(crate) fn print_callback() -> *mut crate::value::Callback {
+        (&raw mut super::on_print).cast()
     }
     #[inline(always)]
-    pub(crate) fn print_callback(&self) -> *mut crate::value::Callback {
-        (&raw mut on_print).cast()
+    pub(crate) fn silent_mode() -> *const bool {
+        (&raw const super::silent_mode).cast()
     }
     #[inline(always)]
-    pub(crate) fn silent_mode(&self) -> *const bool {
-        (&raw const silent_mode).cast()
+    pub(crate) fn verbose_level() -> *const i64 {
+        (&raw const super::p_verbose).cast()
     }
     #[inline(always)]
-    pub(crate) fn verbose_level(&self) -> *const i64 {
-        (&raw const p_verbose).cast()
+    pub(crate) fn information() -> *const bool {
+        (&raw const super::info_message).cast()
     }
     #[inline(always)]
-    pub(crate) fn information(&self) -> *const bool {
-        (&raw const info_message).cast()
+    pub(crate) fn standard_out() -> *const *mut c_void {
+        &raw const super::stdout
     }
     #[inline(always)]
-    pub(crate) fn standard_out(&self) -> *const *mut c_void {
-        &raw const stdout
+    pub(crate) fn standard_error() -> *const *mut c_void {
+        &raw const super::stderr
     }
     #[inline(always)]
-    pub(crate) fn standard_error(&self) -> *const *mut c_void {
-        &raw const stderr
+    pub fn did_out() -> *mut bool {
+        (&raw mut super::msg_didout).cast()
     }
     #[inline(always)]
-    pub fn did_out(&self) -> *mut bool {
-        (&raw mut msg_didout).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn message_grid(&self) -> *mut crate::value::abi_types::ScreenGrid {
+    pub(crate) fn message_grid() -> *mut crate::value::abi_types::ScreenGrid {
         (&raw mut crate::startup::globals_retired::msg_grid).cast()
     }
     #[inline(always)]
-    pub(crate) fn default_hl(&self) -> *mut *mut i32 {
+    pub(crate) fn default_hl() -> *mut *mut i32 {
         (&raw mut crate::startup::globals_retired::hl_attr_active).cast()
     }
     #[inline(always)]
-    pub(crate) fn full_screen(&self) -> *const bool {
+    pub(crate) fn full_screen() -> *const bool {
         (&raw const crate::startup::globals_retired::full_screen).cast()
     }
     #[inline(always)]
-    pub(crate) fn windows(&self) -> *const crate::value::window::WindowHost {
-        (&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST).cast()
+    pub fn view() -> *mut crate::value::abi_types::GridView {
+        (&raw mut super::msg_grid_adj).cast()
     }
     #[inline(always)]
-    pub fn view(&self) -> *mut crate::value::abi_types::GridView {
-        (&raw mut msg_grid_adj).cast()
+    pub(crate) fn position() -> *mut i32 {
+        (&raw mut super::msg_grid_pos).cast()
     }
     #[inline(always)]
-    pub(crate) fn position(&self) -> *mut i32 {
-        (&raw mut msg_grid_pos).cast()
+    pub(crate) fn position_flushed() -> *mut i32 {
+        &raw mut super::MSG_GRID_POS_AT_FLUSH
     }
     #[inline(always)]
-    pub(crate) fn position_flushed(&self) -> *mut i32 {
-        &raw mut MSG_GRID_POS_AT_FLUSH
+    pub(crate) fn scrolled_flushed() -> *mut i32 {
+        (&raw mut super::msg_scrolled_at_flush).cast()
     }
     #[inline(always)]
-    pub(crate) fn scrolled_flushed(&self) -> *mut i32 {
-        (&raw mut msg_scrolled_at_flush).cast()
+    pub(crate) fn scroll_discount() -> *mut i32 {
+        (&raw mut super::msg_grid_scroll_discount).cast()
     }
     #[inline(always)]
-    pub(crate) fn scroll_discount(&self) -> *mut i32 {
-        (&raw mut msg_grid_scroll_discount).cast()
+    pub fn rows() -> *const i32 {
+        (&raw const super::Rows).cast()
     }
     #[inline(always)]
-    pub fn rows(&self) -> *const i32 {
-        (&raw const Rows).cast()
+    pub(crate) fn state() -> *mut i32 {
+        (&raw mut super::State).cast()
     }
     #[inline(always)]
-    pub(crate) fn state(&self) -> *mut i32 {
-        (&raw mut State).cast()
+    pub fn redraw_command() -> *mut bool {
+        (&raw mut super::redraw_cmdline).cast()
     }
     #[inline(always)]
-    pub fn redraw_command(&self) -> *mut bool {
-        (&raw mut redraw_cmdline).cast()
+    pub(crate) fn command_rightleft() -> *const bool {
+        (&raw const super::cmdmsg_rl).cast()
     }
     #[inline(always)]
-    pub(crate) fn command_rightleft(&self) -> *const bool {
-        (&raw const cmdmsg_rl).cast()
+    pub(crate) fn did_scroll() -> *mut bool {
+        (&raw mut super::msg_did_scroll).cast()
     }
     #[inline(always)]
-    pub(crate) fn did_scroll(&self) -> *mut bool {
-        (&raw mut msg_did_scroll).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn redraw_flags(&self) -> *const u32 {
-        (&raw const rdb_flags).cast()
+    pub(crate) fn redraw_flags() -> *const u32 {
+        (&raw const super::rdb_flags).cast()
     }
 
     #[inline(always)]
-    pub fn did_wait(&self) -> *mut bool {
-        (&raw mut did_wait_return).cast()
+    pub fn did_wait() -> *mut bool {
+        (&raw mut super::did_wait_return).cast()
     }
     #[inline(always)]
-    pub(crate) fn redrawing_command(&self) -> *const bool {
-        (&raw const redrawing_cmdline).cast()
+    pub(crate) fn redrawing_command() -> *const bool {
+        (&raw const super::redrawing_cmdline).cast()
     }
     #[inline(always)]
-    pub(crate) fn more(&self) -> *mut i32 {
-        (&raw mut p_more).cast()
+    pub(crate) fn more() -> *mut i32 {
+        (&raw mut super::p_more).cast()
     }
     #[inline(always)]
-    pub fn no_more(&self) -> *const bool {
-        (&raw const msg_no_more).cast()
+    pub fn no_more() -> *const bool {
+        (&raw const super::msg_no_more).cast()
     }
     #[inline(always)]
-    pub fn lines_left(&self) -> *mut i32 {
-        (&raw mut lines_left).cast()
+    pub fn lines_left() -> *mut i32 {
+        (&raw mut super::lines_left).cast()
     }
     #[inline(always)]
-    pub(crate) fn exmode(&self) -> *const bool {
-        (&raw const exmode_active).cast()
+    pub(crate) fn exmode() -> *const bool {
+        (&raw const super::exmode_active).cast()
     }
     #[inline(always)]
-    pub fn quit_more(&self) -> *mut bool {
-        (&raw mut quit_more).cast()
+    pub fn quit_more() -> *mut bool {
+        (&raw mut super::quit_more).cast()
     }
     #[inline(always)]
-    pub(crate) fn confirm_buttons(&self) -> *mut *mut u8 {
-        &raw mut CONFIRM_BUTTONS
+    pub(crate) fn confirm_buttons() -> *mut *mut u8 {
+        &raw mut super::CONFIRM_BUTTONS
     }
     #[inline(always)]
-    pub fn ruler_column(&self) -> *const i32 {
-        (&raw const sc_col).cast()
+    pub fn ruler_column() -> *const i32 {
+        (&raw const super::sc_col).cast()
     }
     #[inline(always)]
-    pub(crate) fn shell_bell(&self) -> u32 {
+    pub(crate) fn shell_bell() -> u32 {
         K_OPT_BO_FLAG_SHELL
     }
     #[inline(always)]
-    pub fn kept(&self) -> *mut *mut u8 {
-        (&raw mut keep_msg).cast()
+    pub fn kept() -> *mut *mut u8 {
+        (&raw mut super::keep_msg).cast()
     }
     #[inline(always)]
-    pub(crate) fn kept_more(&self) -> *mut bool {
-        &raw mut KEEP_MSG_MORE
+    pub(crate) fn kept_more() -> *mut bool {
+        &raw mut super::KEEP_MSG_MORE
     }
     #[inline(always)]
-    pub fn kept_highlight(&self) -> *mut i32 {
-        (&raw mut keep_msg_hl_id).cast()
+    pub fn kept_highlight() -> *mut i32 {
+        (&raw mut super::keep_msg_hl_id).cast()
     }
     #[inline(always)]
-    pub(crate) unsafe fn set_mouse(&self) {
+    pub(crate) unsafe fn set_mouse() {
         // SAFETY: L6 UI cursor shape and mouse state update via link-time upcalls.
         unsafe {
             crate::upcalls_l6_ui::reovim_upcall_l6u_cursor_shape();
@@ -753,235 +718,228 @@ impl Host {
         }
     }
     #[inline(always)]
-    pub(crate) fn pager_entered(&self) -> *mut bool {
-        &raw mut MESSAGE_MORE_ENTERED
+    pub(crate) fn pager_entered() -> *mut bool {
+        &raw mut super::MESSAGE_MORE_ENTERED
     }
     #[inline(always)]
-    pub(crate) fn confirm_used(&self) -> *mut i32 {
-        &raw mut CONFIRM_MSG_USED
+    pub(crate) fn confirm_used() -> *mut i32 {
+        &raw mut super::CONFIRM_MSG_USED
     }
     #[inline(always)]
-    pub fn skip_redraw(&self) -> *mut bool {
-        (&raw mut skip_redraw).cast()
+    pub fn skip_redraw() -> *mut bool {
+        (&raw mut super::skip_redraw).cast()
     }
     #[inline(always)]
-    pub(crate) fn resize_events(&self) -> *const *mut c_void {
-        (&raw const resize_events).cast()
+    pub(crate) fn resize_events() -> *const *mut c_void {
+        (&raw const super::resize_events).cast()
     }
     #[inline(always)]
-    pub(crate) fn need_clear(&self) -> *mut bool {
-        (&raw mut need_clr_eos).cast()
+    pub(crate) fn need_clear() -> *mut bool {
+        (&raw mut super::need_clr_eos).cast()
     }
     #[inline(always)]
-    pub(crate) fn exiting(&self) -> *const bool {
-        (&raw const exiting).cast()
+    pub(crate) fn exiting() -> *const bool {
+        (&raw const super::exiting).cast()
     }
     #[inline(always)]
-    pub fn error_displayed(&self) -> *mut bool {
-        (&raw mut emsg_on_display).cast()
+    pub fn error_displayed() -> *mut bool {
+        (&raw mut super::emsg_on_display).cast()
     }
     #[inline(always)]
-    pub fn error_silent(&self) -> *const i32 {
-        (&raw const emsg_silent).cast()
+    pub fn error_silent() -> *const i32 {
+        (&raw const super::emsg_silent).cast()
     }
     #[inline(always)]
-    pub fn assert_fails(&self) -> *const bool {
-        (&raw const in_assert_fails).cast()
+    pub fn assert_fails() -> *const bool {
+        (&raw const super::in_assert_fails).cast()
     }
     #[inline(always)]
-    pub(crate) fn testing(&self) -> *const bool {
-        (&raw const nvim_testing).cast()
+    pub(crate) fn testing() -> *const bool {
+        (&raw const super::nvim_testing).cast()
     }
     #[inline(always)]
-    pub fn command_mode(&self) -> i32 {
+    pub fn command_mode() -> i32 {
         MODE_CMDLINE
     }
     #[inline(always)]
-    pub fn mbyte(&self) -> *const crate::value::mbyte::MbyteHost {
-        &raw const reovim_mbyte_host
+    pub(crate) fn multihl() -> *mut i32 {
+        &raw mut super::IS_MULTIHL
     }
     #[inline(always)]
-    pub(crate) fn multihl(&self) -> *mut i32 {
-        &raw mut IS_MULTIHL
+    pub(crate) fn message_entered() -> *mut i32 {
+        &raw mut super::MESSAGE_KEEP_ENTERED
     }
     #[inline(always)]
-    pub(crate) fn message_entered(&self) -> *mut i32 {
-        &raw mut MESSAGE_KEEP_ENTERED
+    pub(crate) fn message_flags() -> *mut i32 {
+        &raw mut super::MSG_FLAGS
     }
     #[inline(always)]
-    pub(crate) fn message_flags(&self) -> *mut i32 {
-        &raw mut MSG_FLAGS
+    pub(crate) fn message_wait() -> *mut i32 {
+        &raw mut super::MSG_WAIT
     }
     #[inline(always)]
-    pub(crate) fn message_wait(&self) -> *mut i32 {
-        &raw mut MSG_WAIT
+    pub fn global_busy() -> *mut i32 {
+        (&raw mut super::global_busy).cast()
     }
     #[inline(always)]
-    pub fn global_busy(&self) -> *mut i32 {
-        (&raw mut global_busy).cast()
+    pub fn need_timestamps() -> *const bool {
+        (&raw const super::need_check_timestamps).cast()
     }
     #[inline(always)]
-    pub fn need_timestamps(&self) -> *const bool {
-        (&raw const need_check_timestamps).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn ignored_keys(&self) -> [i32; 12] {
+    pub(crate) fn ignored_keys() -> [i32; 12] {
         IGNORED_KEYS
     }
     #[inline(always)]
-    pub fn do_redraw(&self) -> *mut bool {
-        (&raw mut do_redraw).cast()
+    pub fn do_redraw() -> *mut bool {
+        (&raw mut super::do_redraw).cast()
     }
     #[inline(always)]
-    pub(crate) fn last_source(&self) -> *mut *mut u8 {
-        &raw mut LAST_SOURCING_NAME
+    pub(crate) fn last_source() -> *mut *mut u8 {
+        &raw mut super::LAST_SOURCING_NAME
     }
     #[inline(always)]
-    pub(crate) fn last_source_line(&self) -> *mut i32 {
-        &raw mut LAST_SOURCING_LNUM
+    pub(crate) fn last_source_line() -> *mut i32 {
+        &raw mut super::LAST_SOURCING_LNUM
     }
     #[inline(always)]
-    pub(crate) fn source_stack(&self) -> *const crate::garray::GArray {
-        &raw const exestack
+    pub(crate) fn source_stack() -> *const crate::garray::GArray {
+        &raw const super::exestack
     }
     #[inline(always)]
-    pub(crate) fn source_recursive(&self) -> *mut bool {
-        &raw mut MESSAGE_SOURCE_RECURSIVE
+    pub(crate) fn source_recursive() -> *mut bool {
+        &raw mut super::MESSAGE_SOURCE_RECURSIVE
     }
     #[inline(always)]
-    pub(crate) fn error_off(&self) -> *const i32 {
-        (&raw const emsg_off).cast()
+    pub(crate) fn error_off() -> *const i32 {
+        (&raw const super::emsg_off).cast()
     }
     #[inline(always)]
-    pub(crate) fn error_skip(&self) -> *const i32 {
-        (&raw const emsg_skip).cast()
+    pub(crate) fn error_skip() -> *const i32 {
+        (&raw const super::emsg_skip).cast()
     }
     #[inline(always)]
-    pub(crate) fn debug_option(&self) -> *const *const u8 {
-        (&raw const p_debug).cast()
+    pub(crate) fn debug_option() -> *const *const u8 {
+        (&raw const super::p_debug).cast()
     }
     #[inline(always)]
-    pub(crate) fn called_error(&self) -> *mut i32 {
-        (&raw mut called_emsg).cast()
+    pub(crate) fn called_error() -> *mut i32 {
+        (&raw mut super::called_emsg).cast()
     }
     #[inline(always)]
-    pub(crate) fn severe_error(&self) -> *mut bool {
-        (&raw mut emsg_severe).cast()
+    pub(crate) fn severe_error() -> *mut bool {
+        (&raw mut super::emsg_severe).cast()
     }
     #[inline(always)]
-    pub fn did_error(&self) -> *mut i32 {
-        (&raw mut did_emsg).cast()
+    pub fn did_error() -> *mut i32 {
+        (&raw mut super::did_emsg).cast()
     }
     #[inline(always)]
-    pub(crate) fn assert_message(&self) -> *mut *mut u8 {
-        (&raw mut emsg_assert_fails_msg).cast()
+    pub(crate) fn assert_message() -> *mut *mut u8 {
+        (&raw mut super::emsg_assert_fails_msg).cast()
     }
     #[inline(always)]
-    pub(crate) fn assert_line(&self) -> *mut i64 {
-        (&raw mut emsg_assert_fails_lnum).cast()
+    pub(crate) fn assert_line() -> *mut i64 {
+        (&raw mut super::emsg_assert_fails_lnum).cast()
     }
     #[inline(always)]
-    pub(crate) fn assert_context(&self) -> *mut *mut u8 {
-        (&raw mut emsg_assert_fails_context).cast()
+    pub(crate) fn assert_context() -> *mut *mut u8 {
+        (&raw mut super::emsg_assert_fails_context).cast()
     }
     #[inline(always)]
-    pub(crate) fn error_no_redirect(&self) -> *const bool {
-        (&raw const emsg_noredir).cast()
+    pub(crate) fn error_no_redirect() -> *const bool {
+        (&raw const super::emsg_noredir).cast()
     }
     #[inline(always)]
-    pub(crate) fn exit_value(&self) -> *mut i32 {
-        (&raw mut ex_exitval).cast()
+    pub(crate) fn exit_value() -> *mut i32 {
+        (&raw mut super::ex_exitval).cast()
     }
     #[inline(always)]
-    pub(crate) fn command_silent(&self) -> *mut bool {
-        (&raw mut cmd_silent).cast()
+    pub(crate) fn command_silent() -> *mut bool {
+        (&raw mut super::cmd_silent).cast()
     }
     #[inline(always)]
-    pub(crate) fn error_bell(&self) -> *const i32 {
-        (&raw const p_eb).cast()
+    pub(crate) fn error_bell() -> *const i32 {
+        (&raw const super::p_eb).cast()
     }
     #[inline(always)]
-    pub fn nowait(&self) -> *mut bool {
-        (&raw mut msg_nowait).cast()
+    pub fn nowait() -> *mut bool {
+        (&raw mut super::msg_nowait).cast()
     }
     #[inline(always)]
-    pub(crate) fn error_highlight(&self) -> i32 {
+    pub(crate) fn error_highlight() -> i32 {
         HLF_E
     }
     #[inline(always)]
-    pub(crate) fn filter_match(&self) -> *mut crate::value::abi_types::Match {
+    pub(crate) fn filter_match() -> *mut crate::value::abi_types::Match {
         unsafe {
-            (&raw mut cmdmod)
+            (&raw mut super::cmdmod)
                 .cast::<u8>()
                 .add(OFF_CMDMOD_FILTER_REGMATCH)
                 .cast()
         }
     }
     #[inline(always)]
-    pub(crate) fn filter_force(&self) -> *const bool {
+    pub(crate) fn filter_force() -> *const bool {
         unsafe {
-            (&raw const cmdmod)
+            (&raw const super::cmdmod)
                 .cast::<u8>()
                 .add(OFF_CMDMOD_FILTER_FORCE)
                 .cast()
         }
     }
     #[inline(always)]
-    pub(crate) fn progress_target(&self) -> *mut i32 {
-        &raw mut PROGRESS_MSG_TARGET
+    pub(crate) fn progress_target() -> *mut i32 {
+        &raw mut super::PROGRESS_MSG_TARGET
     }
     #[inline(always)]
-    pub(crate) fn messages_option(&self) -> *const *mut u8 {
-        (&raw const p_mopt).cast()
+    pub(crate) fn messages_option() -> *const *mut u8 {
+        (&raw const super::p_mopt).cast()
     }
     #[inline(always)]
-    pub(crate) fn invalid_argument(&self) -> *const u8 {
-        (&raw const e_invarg).cast()
+    pub(crate) fn invalid_argument() -> *const u8 {
+        (&raw const super::e_invarg).cast()
     }
     #[inline(always)]
-    pub(crate) fn confirm_text(&self) -> *mut *mut u8 {
-        &raw mut CONFIRM_MSG
+    pub(crate) fn confirm_text() -> *mut *mut u8 {
+        &raw mut super::CONFIRM_MSG
     }
     #[inline(always)]
-    pub(crate) fn warning_index(&self) -> i32 {
+    pub(crate) fn warning_index() -> i32 {
         VV_WARNINGMSG
     }
     #[inline(always)]
-    pub fn warning_highlight(&self) -> i32 {
+    pub fn warning_highlight() -> i32 {
         HLF_W
     }
     #[inline(always)]
-    pub fn io_buffer(&self) -> *mut u8 {
-        (&raw mut IObuff).cast()
+    pub fn io_buffer() -> *mut u8 {
+        (&raw mut super::IObuff).cast()
     }
     #[inline(always)]
-    pub fn io_capacity(&self) -> usize {
+    pub fn io_capacity() -> usize {
         IOSIZE
     }
     #[inline(always)]
-    pub fn error_buffer(&self) -> *mut u8 {
-        (&raw mut MESSAGE_ERROR_BUFFER).cast()
+    pub fn error_buffer() -> *mut u8 {
+        (&raw mut super::MESSAGE_ERROR_BUFFER).cast()
     }
     #[inline(always)]
-    pub fn multiline_buffer(&self) -> *mut u8 {
-        (&raw mut MESSAGE_MULTILINE_BUFFER).cast()
+    pub fn multiline_buffer() -> *mut u8 {
+        (&raw mut super::MESSAGE_MULTILINE_BUFFER).cast()
     }
     #[inline(always)]
-    pub fn multiline_capacity(&self) -> usize {
+    pub fn multiline_capacity() -> usize {
         8192
     }
     #[inline(always)]
-    pub(crate) fn line_buffer(&self) -> *mut u8 {
-        (&raw mut msg_buf).cast()
+    pub(crate) fn line_buffer() -> *mut u8 {
+        (&raw mut super::msg_buf).cast()
     }
     #[inline(always)]
-    pub(crate) fn report(&self) -> *const i64 {
-        (&raw const p_report).cast()
+    pub(crate) fn report() -> *const i64 {
+        (&raw const super::p_report).cast()
     }
 }
-
-#[unsafe(no_mangle)]
-pub static reovim_message_core_host: Host = Host(0);
 
 // --- All 97 non-variadic `src/nvim/message.c` exports ----------------------------------
 
@@ -991,7 +949,7 @@ macro_rules! msg_wrap {
         /// Arguments obey the original `src/nvim/message.c` ABI contract.
         #[unsafe(no_mangle)]
         pub unsafe extern "C-unwind" fn $c_name($($arg: $ty),*) -> $ret {
-            unsafe { super::$rust_fn($($arg,)* &raw const reovim_message_core_host) }
+            unsafe { super::$rust_fn($($arg),*) }
         }
     };
 }
@@ -1101,7 +1059,7 @@ pub mod msg {
             /// # Safety
             /// Arguments obey the original `src/nvim/message.c` ABI contract.
             pub unsafe extern "C-unwind" fn $c($($a: $t),*) -> $r {
-                unsafe { m::$k($($a,)* (&raw const super::reovim_message_core_host).cast()) }
+                unsafe { m::$k($($a),*) }
             }
         )*};
     }

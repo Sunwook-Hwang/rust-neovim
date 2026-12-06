@@ -5,23 +5,21 @@
 //! names the same object or function (checked by `tests/evalrpc_retired_msgpack_verify.py`).
 #![allow(dead_code)]
 use super::unpacker::{
-    Bytes, Hash, Host, Parser, Token, UiHandler, Unpacker, Walk, reovim_unpack,
-    reovim_unpack_array, reovim_unpack_integer, reovim_unpack_keydict, reovim_unpack_skip,
-    reovim_unpack_string, reovim_unpack_uint_or_sint, reovim_unpacker_advance,
-    reovim_unpacker_init, reovim_unpacker_parse_header, reovim_unpacker_parse_redraw,
+    Bytes, Hash, Parser, Token, UiHandler, Unpacker, Walk, reovim_unpack, reovim_unpack_array,
+    reovim_unpack_integer, reovim_unpack_keydict, reovim_unpack_skip, reovim_unpack_string,
+    reovim_unpack_uint_or_sint, reovim_unpacker_advance, reovim_unpacker_init,
+    reovim_unpacker_parse_header, reovim_unpacker_parse_redraw,
     reovim_unpacker_push_additional_data, reovim_unpacker_teardown,
 };
 use crate::allocation::Arena;
 use crate::script::api_object::{ApiError as Error, ApiObject as Object, ApiString as String};
 use crate::startup::globals_retired;
-use core::ffi::c_void;
-use core::mem::transmute;
-
-pub(super) use crate::foundations::memory_retired::reovim_allocation_host;
 pub(super) use crate::upcalls_l6_ui::{
     reovim_upcall_l6u_is_grid_line_handler as is_grid_line_handler,
     reovim_upcall_l6u_is_redraw_handler as is_redraw_handler,
 };
+use core::ffi::c_void;
+use core::mem::transmute;
 
 #[inline]
 pub(super) unsafe fn grid_line_buf_size() -> usize {
@@ -133,14 +131,6 @@ pub unsafe extern "C" fn reovim_unpacker_key_error(
     unsafe { crate::format::output::arena_push_bytes(core::ptr::null_mut(), &out).data }
 }
 
-/// `reovim_unpacker_host` of the retired `unpacker.c`.
-#[allow(non_upper_case_globals)]
-pub static reovim_unpacker_host: Host = 0;
-
-fn host() -> *const Host {
-    &raw const reovim_unpacker_host
-}
-
 /// # Safety
 /// Same contract as the C `unpack`.
 #[unsafe(export_name = "unpack")]
@@ -150,49 +140,49 @@ pub unsafe extern "C" fn unpack(
     arena: *mut Arena,
     error: *mut Error,
 ) -> Object {
-    unsafe { reovim_unpack(data, size, arena, error, host()) }
+    unsafe { reovim_unpack(data, size, arena, error) }
 }
 
 /// # Safety
 /// `p` points to writable `Unpacker` storage.
 pub unsafe extern "C" fn unpacker_init(p: *mut Unpacker) {
-    unsafe { reovim_unpacker_init(p, host()) }
+    unsafe { reovim_unpacker_init(p) }
 }
 
 /// # Safety
 /// `p` was initialized by `unpacker_init`.
 pub unsafe extern "C" fn unpacker_teardown(p: *mut Unpacker) {
-    unsafe { reovim_unpacker_teardown(p, host()) }
+    unsafe { reovim_unpacker_teardown(p) }
 }
 
 /// # Safety
 /// `p` was initialized by `unpacker_init`.
 pub unsafe extern "C" fn unpacker_parse_header(p: *mut Unpacker) -> bool {
-    unsafe { reovim_unpacker_parse_header(p, host()) }
+    unsafe { reovim_unpacker_parse_header(p) }
 }
 
 /// # Safety
 /// `p` was initialized by `unpacker_init`.
 pub unsafe extern "C" fn unpacker_advance(p: *mut Unpacker) -> bool {
-    unsafe { reovim_unpacker_advance(p, host()) }
+    unsafe { reovim_unpacker_advance(p) }
 }
 
 /// # Safety
 /// `p` was initialized by `unpacker_init`.
 pub unsafe extern "C" fn unpacker_parse_redraw(p: *mut Unpacker) -> bool {
-    unsafe { reovim_unpacker_parse_redraw(p, host()) }
+    unsafe { reovim_unpacker_parse_redraw(p) }
 }
 
 /// # Safety
 /// `*data[..*size]` is readable.
 pub unsafe extern "C" fn unpack_string(data: *mut *const u8, size: *mut usize) -> String {
-    unsafe { reovim_unpack_string(data, size, host()) }
+    unsafe { reovim_unpack_string(data, size) }
 }
 
 /// # Safety
 /// `*data[..*size]` is readable.
 pub unsafe extern "C" fn unpack_array(data: *mut *const u8, size: *mut usize) -> isize {
-    unsafe { reovim_unpack_array(data, size, host()) }
+    unsafe { reovim_unpack_array(data, size) }
 }
 
 /// # Safety
@@ -202,25 +192,25 @@ pub unsafe extern "C" fn unpack_integer(
     size: *mut usize,
     result: *mut i64,
 ) -> bool {
-    unsafe { reovim_unpack_integer(data, size, result, host()) }
+    unsafe { reovim_unpack_integer(data, size, result) }
 }
 
 /// # Safety
 /// `result` is writable.
 pub unsafe extern "C" fn unpack_uint_or_sint(token: Token, result: *mut i64) -> bool {
-    unsafe { reovim_unpack_uint_or_sint(token, result, host()) }
+    unsafe { reovim_unpack_uint_or_sint(token, result) }
 }
 
 /// # Safety
 /// `*data[..*size]` is readable.
 pub unsafe extern "C" fn unpack_skip(data: *mut *const u8, size: *mut usize) -> i32 {
-    unsafe { reovim_unpack_skip(data, size, host()) }
+    unsafe { reovim_unpack_skip(data, size) }
 }
 
 /// # Safety
 /// `ad` is a live `AdditionalDataBuilder`, `data[..size]` is readable.
 pub unsafe extern "C" fn push_additional_data(ad: *mut Bytes, data: *const u8, size: usize) {
-    unsafe { reovim_unpacker_push_additional_data(ad, data, size, host()) }
+    unsafe { reovim_unpacker_push_additional_data(ad, data, size) }
 }
 
 /// # Safety
@@ -233,5 +223,5 @@ pub unsafe extern "C" fn unpack_keydict(
     size: *mut usize,
     error: *mut *mut u8,
 ) -> bool {
-    unsafe { reovim_unpack_keydict(value, hash, ad, data, size, error, host()) }
+    unsafe { reovim_unpack_keydict(value, hash, ad, data, size, error) }
 }

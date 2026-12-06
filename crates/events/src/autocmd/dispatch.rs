@@ -5,15 +5,12 @@ use core::{ffi::c_void, ptr};
 /// Address token: `aborting` is the direct `aborting()` call and `engine` the constant
 /// `context::ENGINE` now; the type stays because entry points and other hosts still pass
 /// `&reovim_autocmd_dispatch_host`.
-pub type DispatchHost = u8;
 pub(super) unsafe fn has_event(event: i32) -> bool {
     unsafe { (*crate::autocmd::registry::COMMANDS.add(event as usize)).size != 0 }
 }
 unsafe fn duplicate(text: *const u8, length: usize) -> *mut u8 {
     unsafe {
-        let p = (*crate::autocmd::registry::ARRAYS)
-            .alloc(length + 1)
-            .cast::<u8>();
+        let p = reovim_base::array_host::alloc(length + 1).cast::<u8>();
         ptr::copy_nonoverlapping(text, p, length);
         *p.add(length) = 0;
         p
@@ -21,7 +18,6 @@ unsafe fn duplicate(text: *const u8, length: usize) -> *mut u8 {
 }
 #[allow(clippy::too_many_arguments)]
 pub(super) unsafe fn apply(
-    h: &DispatchHost,
     event: i32,
     fname: *mut u8,
     io: *mut u8,
@@ -29,11 +25,10 @@ pub(super) unsafe fn apply(
     buf: *mut c_void,
     eap: *mut c_void,
 ) -> bool {
-    unsafe { apply_group(h, event, fname, io, force, -3, buf, eap, ptr::null_mut()) }
+    unsafe { apply_group(event, fname, io, force, -3, buf, eap, ptr::null_mut()) }
 }
 #[allow(clippy::too_many_arguments)]
 pub(super) unsafe fn apply_group(
-    h: &DispatchHost,
     event: i32,
     fname: *mut u8,
     io: *mut u8,
@@ -43,22 +38,7 @@ pub(super) unsafe fn apply_group(
     eap: *mut c_void,
     data: *mut c_void,
 ) -> bool {
-    unsafe {
-        {
-            let _ = h;
-            super::engine::apply(
-                &*super::context::ENGINE,
-                event,
-                fname,
-                io,
-                force,
-                group,
-                buf,
-                eap,
-                data.cast(),
-            )
-        }
-    }
+    unsafe { super::engine::apply(event, fname, io, force, group, buf, eap, data.cast()) }
 }
 unsafe fn cursorhold() -> bool {
     unsafe {
@@ -75,7 +55,7 @@ macro_rules! export {
  ($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$h:ident,$body:block)=>{
  /// # Safety
  /// Host points to actual editor state; input pointers follow the Native lifetime contract.
- #[unsafe(no_mangle)] pub unsafe extern "C-unwind" fn $name($($arg:$ty,)*host:*const DispatchHost)->$ret{unsafe{#[allow(unused_variables)] let $h=&*host;$body}}
+ #[unsafe(no_mangle)] pub unsafe extern "C-unwind" fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
  };
 }
 export!(reovim_autocmd_has_event,(event:i32)->bool,h,{has_event(event)});
@@ -83,15 +63,15 @@ export!(reovim_autocmd_has_cursorhold,()->bool,h,{cursorhold()});
 export!(reovim_autocmd_trigger_cursorhold,()->bool,h,{
  if !*DID_HOLD && cursorhold() && *RECORDING==0 && *TYPE_LENGTH==0 && !super::retired::ins_compl_active(){let state=super::retired::get_real_state();state==NORMAL || state & INSERT!=0}else{false}
 });
-export!(reovim_autocmd_apply,(event:i32,fname:*mut u8,io:*mut u8,force:bool,buf:*mut c_void)->bool,h,{apply(h,event,fname,io,force,buf,ptr::null_mut())});
-export!(reovim_autocmd_apply_exarg,(event:i32,fname:*mut u8,io:*mut u8,force:bool,buf:*mut c_void,eap:*mut c_void)->bool,h,{apply(h,event,fname,io,force,buf,eap)});
+export!(reovim_autocmd_apply,(event:i32,fname:*mut u8,io:*mut u8,force:bool,buf:*mut c_void)->bool,h,{apply(event,fname,io,force,buf,ptr::null_mut())});
+export!(reovim_autocmd_apply_exarg,(event:i32,fname:*mut u8,io:*mut u8,force:bool,buf:*mut c_void,eap:*mut c_void)->bool,h,{apply(event,fname,io,force,buf,eap)});
 export!(reovim_autocmd_apply_retval,(event:i32,fname:*mut u8,io:*mut u8,force:bool,buf:*mut c_void,retval:*mut i32)->bool,h,{
- if super::retired::should_abort(*retval){return false;}let did=apply(h,event,fname,io,force,buf,ptr::null_mut());if did && crate::upcalls_l4_eval::reovim_upcall_l4e_aborting(){*retval=0;}did
+ if super::retired::should_abort(*retval){return false;}let did=apply(event,fname,io,force,buf,ptr::null_mut());if did && crate::upcalls_l4_eval::reovim_upcall_l4e_aborting(){*retval=0;}did
 });
 export!(reovim_autocmd_is_blocked,()->bool,h,{*BLOCKED!=0});
 
 pub(crate) unsafe fn is_blocked() -> bool {
-    unsafe { reovim_autocmd_is_blocked(crate::host_tables::autocmd_dispatch()) }
+    unsafe { reovim_autocmd_is_blocked() }
 }
 export!(reovim_autocmd_block,()->(),h,{if *BLOCKED==0{*RESPONSE_CHANGED=false;}*BLOCKED+=1;});
 export!(reovim_autocmd_unblock,()->(),h,{
@@ -100,17 +80,17 @@ export!(reovim_autocmd_unblock,()->(),h,{
   let text=super::retired::reovim_autocmd_response();let length=if text.is_null(){0}else{string_len(text)};
   // Native cstr_to_string(NULL) retains a NULL data pointer, including size zero.
   let copy=if text.is_null(){ptr::null_mut()}else{duplicate(text,length)};
-  super::retired::do_termresponse_autocmd(ApiString{data:copy,size:length});(*crate::autocmd::registry::ARRAYS).free(copy.cast());
+  super::retired::do_termresponse_autocmd(ApiString{data:copy,size:length});reovim_base::array_host::free(copy.cast());
  }
 });
 export!(reovim_autocmd_disable_event,(what:*mut u8)->*mut u8,h,{
  let ignored=*super::IGNORED;let length=string_len(ignored);let size=string_len(what);
- let saved=duplicate(ignored,length);let new=(*crate::autocmd::registry::ARRAYS).alloc(length+size+1).cast::<u8>();
+ let saved=duplicate(ignored,length);let new=reovim_base::array_host::alloc(length+size+1).cast::<u8>();
  ptr::copy_nonoverlapping(ignored,new,length);
  if *what==b',' && *ignored==0{ptr::copy_nonoverlapping(what.add(1),new,size);}else{ptr::copy_nonoverlapping(what,new.add(length),size+1);}
- super::retired::reovim_autocmd_set_ignore(new);(*crate::autocmd::registry::ARRAYS).free(new.cast());saved
+ super::retired::reovim_autocmd_set_ignore(new);reovim_base::array_host::free(new.cast());saved
 });
-export!(reovim_autocmd_restore_event,(old:*mut u8)->(),h,{if !old.is_null(){super::retired::reovim_autocmd_set_ignore(old);(*crate::autocmd::registry::ARRAYS).free(old.cast());}});
+export!(reovim_autocmd_restore_event,(old:*mut u8)->(),h,{if !old.is_null(){super::retired::reovim_autocmd_set_ignore(old);reovim_base::array_host::free(old.cast());}});
 export!(reovim_autocmd_do,(start:*mut u8,message:bool,did:*mut bool)->i32,h,{
  let mut arg=start;let mut nothing=true;
  if !did.is_null(){*did=false;}let group=groups::argument_group(&mut arg);
@@ -119,7 +99,7 @@ export!(reovim_autocmd_do,(start:*mut u8,message:bool,did:*mut bool)->i32,h,{
  while white(*fname){fname=fname.add(1);}
  while crate::upcalls_l4_eval::reovim_upcall_l4e_ends_excmd(*arg as i8 as i32)==0 && !white(*arg){
   let event=parse(arg,&mut arg);
-  if apply_group(h,event,fname,ptr::null_mut(),true,group,*super::CURRENT_BUFFER,ptr::null_mut(),ptr::null_mut()){nothing=false;}
+  if apply_group(event,fname,ptr::null_mut(),true,group,*super::CURRENT_BUFFER,ptr::null_mut(),ptr::null_mut()){nothing=false;}
  }
  if nothing && message && !crate::upcalls_l4_eval::reovim_upcall_l4e_aborting(){super::retired::reovim_autocmd_dispatch_message(1,start);}
  if !did.is_null(){*did = !nothing;}
@@ -127,14 +107,14 @@ export!(reovim_autocmd_do,(start:*mut u8,message:bool,did:*mut bool)->i32,h,{
 });
 
 pub unsafe fn is_autocmd_blocked() -> bool {
-    unsafe { reovim_autocmd_is_blocked(crate::host_tables::autocmd_dispatch()) }
+    unsafe { reovim_autocmd_is_blocked() }
 }
 
 pub mod direct {
     use super::reovim_autocmd_has_event;
 
     pub unsafe fn has_event(event: i32) -> bool {
-        unsafe { reovim_autocmd_has_event(event, crate::host_tables::autocmd_dispatch()) }
+        unsafe { reovim_autocmd_has_event(event) }
     }
 }
 

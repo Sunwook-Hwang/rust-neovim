@@ -64,10 +64,9 @@ pub unsafe extern "C" fn reovim_cmd_getline_equal(
 /// Array owns Native allocations; line is borrowed; execution stack remains live after allocation.
 pub unsafe extern "C" fn reovim_cmd_store_line(array: *mut GArray, line: *const u8) {
     unsafe {
-        let p =
-            reovim_ga_append_via_ptr(native::array(), array, core::mem::size_of::<StoredLine>())
-                .cast::<StoredLine>();
-        (*p).line = reovim_xstrdup(line, native::allocation());
+        let p = reovim_ga_append_via_ptr(array, core::mem::size_of::<StoredLine>())
+            .cast::<StoredLine>();
+        (*p).line = reovim_xstrdup(line);
         (*p).number = *source_line();
     }
 }
@@ -88,7 +87,7 @@ pub unsafe extern "C-unwind" fn reovim_cmd_loop_line(
             let line = if let Some(getter) = (*cp).getter {
                 getter(c, (*cp).cookie, indent, concat)
             } else {
-                reovim_getcmdline(c, 0, indent, native::command())
+                reovim_getcmdline(c, 0, indent)
             };
             if !line.is_null() {
                 reovim_cmd_store_line((*cp).lines, line);
@@ -103,6 +102,6 @@ pub unsafe extern "C-unwind" fn reovim_cmd_loop_line(
             .cast::<StoredLine>()
             .add((*cp).current as usize);
         *source_line() = (*p).number;
-        reovim_xstrdup((*p).line, native::allocation())
+        reovim_xstrdup((*p).line)
     }
 }

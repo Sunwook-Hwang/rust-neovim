@@ -1,7 +1,5 @@
 //! Clipboard provider conversion and deferred batch ownership compose Rust register/value kernels.
 use super::register::{self, YankRegister};
-use crate::foundations::memory_retired::reovim_allocation_host;
-use crate::input::register::retired::reovim_register_host;
 use crate::value::expression::evaluator::retired::eval_call_provider as dn_eval_call_provider;
 use crate::value::expression::evaluator::retired::eval_has_provider as dn_eval_has_provider;
 use crate::{
@@ -40,21 +38,11 @@ const MOTION_BLOCK: i32 = 2;
 
 #[inline]
 unsafe fn redirecting() -> i32 {
-    unsafe {
-        crate::message::reovim_redirecting(
-            (&raw const crate::message::retired::reovim_message_core_host).cast(),
-        )
-    }
+    unsafe { crate::message::reovim_redirecting() }
 }
 #[inline]
 unsafe fn msg(s: *const u8, hl_id: i32) -> bool {
-    unsafe {
-        crate::message::reovim_msg(
-            s,
-            hl_id,
-            (&raw const crate::message::retired::reovim_message_core_host).cast(),
-        )
-    }
+    unsafe { crate::message::reovim_msg(s, hl_id) }
 }
 
 unsafe fn clipboard_available() -> bool {
@@ -123,10 +111,7 @@ pub(crate) unsafe fn reovim_clipboard_adjust(
         }
         if explicit {
             let star = *name == 42;
-            let target = register::reovim_get_y_register(
-                if star { 37 } else { 38 },
-                &raw const reovim_register_host,
-            );
+            let target = register::reovim_get_y_register(if star { 37 } else { 38 });
             if writing && cb_flags() & (if star { UNNAMED } else { UNNAMED_PLUS }) != 0 {
                 CLIPBOARD_NEEDS_UPDATE = false;
             }
@@ -145,10 +130,10 @@ pub(crate) unsafe fn reovim_clipboard_adjust(
             } else {
                 43
             };
-            register::reovim_get_y_register(38, &raw const reovim_register_host)
+            register::reovim_get_y_register(38)
         } else {
             *name = 42;
-            register::reovim_get_y_register(37, &raw const reovim_register_host)
+            register::reovim_get_y_register(37)
         }
     }
 }
@@ -163,16 +148,14 @@ pub(crate) unsafe fn reovim_clipboard_get(
     quiet: bool,
 ) -> bool {
     unsafe {
-        let _r = &reovim_register_host;
-        let v = register::reg_hf::values();
         let reg = reovim_clipboard_adjust(&mut name, quiet, false);
         if reg.is_null() {
             return false;
         }
-        register::reovim_free_register(reg, &raw const reovim_register_host);
-        let args = value::reovim_tv_list_alloc(v, 1);
+        register::reovim_free_register(reg);
+        let args = value::reovim_tv_list_alloc(1);
         let byte = name as u8;
-        value::reovim_tv_list_append_string(v, args, &byte, 1);
+        value::reovim_tv_list_append_string(args, &byte, 1);
         let result = clipboard_provider(false, args);
         let mut show_error = true;
         let success = 'convert: {
@@ -206,12 +189,8 @@ pub(crate) unsafe fn reovim_clipboard_get(
                 (*reg).motion = MOTION_UNKNOWN;
             }
             let count = length(lines) as usize;
-            (*reg).lines = allocation::reovim_xcalloc(
-                count,
-                core::mem::size_of::<ApiString>(),
-                &raw const reovim_allocation_host,
-            )
-            .cast();
+            (*reg).lines =
+                allocation::reovim_xcalloc(count, core::mem::size_of::<ApiString>()).cast();
             (*reg).count = count;
             (*reg).width = 0;
             (*reg).additional = ptr::null_mut();
@@ -239,7 +218,7 @@ pub(crate) unsafe fn reovim_clipboard_get(
                 let data = if owned && !(*item).value.data.string.is_null() {
                     core::mem::replace(&mut (*item).value.data.string, ptr::null_mut())
                 } else {
-                    (*register::reg_hf::input()).save_string(text, len)
+                    crate::input::save_string(text, len)
                 };
                 *(*reg).lines.add(index) = ApiString { data, size: len };
                 index += 1;
@@ -247,8 +226,7 @@ pub(crate) unsafe fn reovim_clipboard_get(
             }
             if (*reg).count > 0 && (*(*reg).lines.add((*reg).count - 1)).size == 0 {
                 if (*reg).motion != MOTION_CHAR {
-                    (*register::reg_hf::input())
-                        .free((*(*reg).lines.add((*reg).count - 1)).data.cast());
+                    crate::input::free((*(*reg).lines.add((*reg).count - 1)).data.cast());
                     (*reg).count -= 1;
                     if (*reg).motion == MOTION_UNKNOWN {
                         (*reg).motion = MOTION_LINE;
@@ -257,15 +235,15 @@ pub(crate) unsafe fn reovim_clipboard_get(
             } else if (*reg).motion == MOTION_UNKNOWN {
                 (*reg).motion = MOTION_CHAR;
             }
-            register::reovim_update_yankreg_width(reg, &raw const reovim_register_host);
+            register::reovim_update_yankreg_width(reg);
             true
         };
         if !success {
             if !(*reg).lines.is_null() {
                 for index in 0..(*reg).count {
-                    (*register::reg_hf::input()).free((*(*reg).lines.add(index)).data.cast());
+                    crate::input::free((*(*reg).lines.add(index)).data.cast());
                 }
-                (*register::reg_hf::input()).free((*reg).lines.cast());
+                crate::input::free((*reg).lines.cast());
             }
             (*reg).lines = ptr::null_mut();
             (*reg).count = 0;
@@ -286,31 +264,29 @@ pub(crate) unsafe fn reovim_clipboard_set(mut name: i32, reg: *mut YankRegister)
         if reovim_clipboard_adjust(&mut name, false, true).is_null() {
             return;
         }
-        let v = register::reg_hf::values();
         let lines = value::reovim_tv_list_alloc(
-            v,
             (*reg).count as isize + isize::from((*reg).motion != MOTION_CHAR),
         );
         for index in 0..(*reg).count {
             let line = &*(*reg).lines.add(index);
-            value::reovim_tv_list_append_string(v, lines, line.data, line.size as i32 as isize);
+            value::reovim_tv_list_append_string(lines, line.data, line.size as i32 as isize);
         }
         let kind = if (*reg).motion == MOTION_LINE {
-            value::reovim_tv_list_append_string(v, lines, ptr::null(), 0);
+            value::reovim_tv_list_append_string(lines, ptr::null(), 0);
             b'V'
         } else if (*reg).motion == MOTION_CHAR {
             b'v'
         } else if (*reg).motion == MOTION_BLOCK {
-            value::reovim_tv_list_append_string(v, lines, ptr::null(), 0);
+            value::reovim_tv_list_append_string(lines, ptr::null(), 0);
             b'b'
         } else {
             std::process::abort()
         };
-        let args = value::reovim_tv_list_alloc(v, 3);
-        value::reovim_tv_list_append_list(v, args, lines);
-        value::reovim_tv_list_append_string(v, args, &kind, 1);
+        let args = value::reovim_tv_list_alloc(3);
+        value::reovim_tv_list_append_list(args, lines);
+        value::reovim_tv_list_append_string(args, &kind, 1);
         let byte = name as u8;
-        value::reovim_tv_list_append_string(v, args, &byte, 1);
+        value::reovim_tv_list_append_string(args, &byte, 1);
         clipboard_provider(true, args);
     }
 }
@@ -335,10 +311,7 @@ unsafe fn reovim_clipboard_end() {
         CLIPBOARD_DELAY_UPDATE = false;
         if CLIPBOARD_NEEDS_UPDATE {
             CLIPBOARD_NEEDS_UPDATE = false;
-            reovim_clipboard_set(
-                0,
-                register::reovim_get_y_previous(&raw const reovim_register_host),
-            );
+            reovim_clipboard_set(0, register::reovim_get_y_previous());
         }
     }
 }
@@ -351,10 +324,7 @@ pub(crate) unsafe fn reovim_clipboard_save() -> i32 {
         CLIPBOARD_DELAY_UPDATE = false;
         if CLIPBOARD_NEEDS_UPDATE {
             CLIPBOARD_NEEDS_UPDATE = false;
-            reovim_clipboard_set(
-                0,
-                register::reovim_get_y_previous(&raw const reovim_register_host),
-            );
+            reovim_clipboard_set(0, register::reovim_get_y_previous());
         }
         saved
     }

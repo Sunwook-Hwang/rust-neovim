@@ -45,13 +45,12 @@ unsafe fn full_command(command: *const u8, file: *const u8) -> *mut u8 {
                 file,
             );
         }
-        let m = &raw const retired::reovim_message_core_host;
-        if *retired::reovim_message_core_host.column() == 0 {
-            *retired::reovim_message_core_host.did_out() = false;
+        if *crate::message::host::column() == 0 {
+            *crate::message::host::did_out() = false;
         }
-        message::reovim_msg_start(m);
-        message::reovim_msg_puts(c":!".as_ptr().cast(), m);
-        message::reovim_msg_outtrans(out, 0, false, m);
+        message::reovim_msg_start();
+        message::reovim_msg_puts(c":!".as_ptr().cast());
+        message::reovim_msg_outtrans(out, 0, false);
         out
     }
 }
@@ -113,8 +112,7 @@ unsafe fn internal(cmd: i32) -> i32 {
         if !IDS[2..].contains(&cmd) {
             return 0;
         }
-        let w = retired::window_host();
-        let local = *field::<*mut u8>(*w.current_buf(), LOCAL_GREP);
+        let local = *field::<*mut u8>(*crate::value::window::host::current_buf(), LOCAL_GREP);
         let p = if *local == 0 {
             *retired::p_gp_ptr()
         } else {
@@ -131,9 +129,10 @@ unsafe fn internal(cmd: i32) -> i32 {
 }
 unsafe fn run(e: *mut Exarg) {
     unsafe {
-        let w = retired::window_host();
-        let owner = &retired::reovim_quickfix_host;
-        let local = *field::<*mut u8>(*w.current_buf(), intake::BUFFER_ENCODING);
+        let local = *field::<*mut u8>(
+            *crate::value::window::host::current_buf(),
+            intake::BUFFER_ENCODING,
+        );
         let encoding = if *local != 0 {
             local
         } else {
@@ -145,21 +144,20 @@ unsafe fn run(e: *mut Exarg) {
         }
         let au = name((*e).cmdidx);
         let event = |post: bool| {
-            let b = *w.current_buf();
+            let b = *crate::value::window::host::current_buf();
             dispatch::reovim_autocmd_apply(
                 intake::EVENTS[usize::from(post)],
                 au,
                 *field(b, render::BUFFER_NAME),
                 true,
                 b,
-                &raw const retired::reovim_autocmd_dispatch_host,
             )
         };
         if !au.is_null() && event(false) && crate::upcalls_l4_eval::reovim_upcall_l4e_aborting() {
             return;
         }
         let win = if crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_is_loclist((*e).cmdidx) {
-            *w.current_win()
+            *crate::value::window::host::current_win()
         } else {
             ptr::null_mut()
         };
@@ -171,11 +169,12 @@ unsafe fn run(e: *mut Exarg) {
         crate::filesystem::operations::reovim_os_remove(file);
         let cmd = full_command((*e).arg, file);
         crate::upcalls_l4_eval::reovim_upcall_l4e_do_shell(cmd, 0);
-        super::reovim_qf_increment_busy(owner);
+        super::reovim_qf_increment_busy();
         let format = if IDS[..2].contains(&(*e).cmdidx) {
             *retired::p_efm_ptr()
         } else {
-            let local = *field::<*mut u8>(*w.current_buf(), LOCAL_GREPFORMAT);
+            let local =
+                *field::<*mut u8>(*crate::value::window::host::current_buf(), LOCAL_GREPFORMAT);
             if *local != 0 {
                 local
             } else {
@@ -190,7 +189,7 @@ unsafe fn run(e: *mut Exarg) {
             command::reovim_qf_command_title(*(*e).cmdlinep),
             encoding,
         );
-        let mut s = *owner.global();
+        let mut s = *super::global();
         assert!(!s.is_null());
         if !win.is_null() {
             s = *field(
@@ -215,7 +214,7 @@ unsafe fn run(e: *mut Exarg) {
                 jump::reovim_qf_jump_first(s, id, 0);
             }
         }
-        super::reovim_qf_decrement_busy(owner);
+        super::reovim_qf_decrement_busy();
         crate::filesystem::operations::reovim_os_remove(file);
         crate::allocation::xfree(file.cast());
         crate::allocation::xfree(cmd.cast());

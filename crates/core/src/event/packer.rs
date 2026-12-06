@@ -1,6 +1,6 @@
 //! MessagePack byte emission and iterative Object traversal own one Rust boundary.
 use crate::{
-    allocation::{host as allocation_host, reovim_xfree, reovim_xmalloc, reovim_xrealloc},
+    allocation::{reovim_xfree, reovim_xmalloc, reovim_xrealloc},
     script::api_object::{ApiArray as Array, ApiData, ApiObject as Object, ApiString as String},
 };
 use core::{ffi::c_void, mem, ptr};
@@ -235,21 +235,16 @@ impl Stack {
             if self.len == self.capacity {
                 let capacity = self.capacity * 2;
                 if self.heap.is_null() {
-                    self.heap =
-                        reovim_xmalloc(capacity * mem::size_of::<Frame>(), allocation_host())
-                            .cast();
+                    self.heap = reovim_xmalloc(capacity * mem::size_of::<Frame>()).cast();
                     ptr::copy_nonoverlapping(
                         self.inline.as_ptr().cast::<Frame>(),
                         self.heap,
                         self.len,
                     );
                 } else {
-                    self.heap = reovim_xrealloc(
-                        self.heap.cast(),
-                        capacity * mem::size_of::<Frame>(),
-                        allocation_host(),
-                    )
-                    .cast();
+                    self.heap =
+                        reovim_xrealloc(self.heap.cast(), capacity * mem::size_of::<Frame>())
+                            .cast();
                 }
                 self.capacity = capacity;
             }
@@ -365,7 +360,7 @@ unsafe fn inner(
             }
         }
         if !stack.heap.is_null() {
-            reovim_xfree(stack.heap.cast(), allocation_host());
+            reovim_xfree(stack.heap.cast());
         }
     }
 }
@@ -682,7 +677,7 @@ unsafe fn array(value: Array, buffer: *mut Buffer, h: &Host) {
 }
 unsafe fn string_buffer(_h: &Host) -> Buffer {
     unsafe {
-        let start = reovim_xmalloc(64, allocation_host()).cast();
+        let start = reovim_xmalloc(64).cast();
         Buffer {
             start,
             cursor: start,
@@ -697,8 +692,7 @@ unsafe fn flush(buffer: *mut Buffer, _h: &Host) {
     unsafe {
         let capacity = (*buffer).end.offset_from((*buffer).start) as usize;
         let len = (*buffer).cursor.offset_from((*buffer).start) as usize;
-        let start =
-            reovim_xrealloc((*buffer).start.cast(), capacity * 2, allocation_host()).cast::<u8>();
+        let start = reovim_xrealloc((*buffer).start.cast(), capacity * 2).cast::<u8>();
         (*buffer).start = start;
         (*buffer).cursor = start.add(len);
         (*buffer).end = start.add(capacity * 2);
@@ -720,8 +714,7 @@ pub unsafe fn reserve_owned_raw(buffer: *mut Buffer, length: usize) -> bool {
         while capacity < required {
             capacity *= 2;
         }
-        let start =
-            reovim_xrealloc((*buffer).start.cast(), capacity, allocation_host()).cast::<u8>();
+        let start = reovim_xrealloc((*buffer).start.cast(), capacity).cast::<u8>();
         (*buffer).start = start;
         (*buffer).cursor = start.add(len);
         (*buffer).end = start.add(capacity);
@@ -738,13 +731,13 @@ unsafe fn take(buffer: *mut Buffer, _h: &Host) -> String {
 }
 unsafe extern "C" fn flush_native(buffer: *mut Buffer) {
     unsafe {
-        flush(buffer, &super::packer_retired::reovim_packer_host);
+        flush(buffer, &0);
     }
 }
 macro_rules! export{($name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
  /// # Safety
  /// Native buffer/object layout, header room, flush callback and object ownership remain valid.
- pub unsafe extern "C" fn $name($($arg:$ty,)*h:*const Host)->$ret{unsafe{$kernel($($arg,)*&*h)}}
+ pub unsafe extern "C" fn $name($($arg: $ty),*)->$ret{unsafe{$kernel($($arg,)*&0)}}
 }}
 export!(reovim_rpc_mpack_check_buffer,check,(buffer:*mut Buffer)->());
 export!(reovim_rpc_mpack_uint64,uint64,(out:*mut *mut u8,value:u64)->());
@@ -757,11 +750,7 @@ export!(reovim_rpc_mpack_ext,extension,(data:*mut u8,len:usize,kind:i8,buffer:*m
 export!(reovim_rpc_mpack_handle,handle,(kind:i32,value:i32,buffer:*mut Buffer)->());
 /// # Safety
 /// Native object/buffer/host layouts and flush callback lifetime remain valid.
-pub unsafe extern "C" fn reovim_rpc_mpack_object(
-    value: *mut Object,
-    buffer: *mut Buffer,
-    h: *const Host,
-) {
+pub unsafe extern "C" fn reovim_rpc_mpack_object(value: *mut Object, buffer: *mut Buffer) {
     unsafe {
         // Nil bypasses even the call frame and host-dependent scalar dispatch.
         if (*value).kind == 0 && (*buffer).end.offset_from((*buffer).cursor) >= 18 {
@@ -769,7 +758,7 @@ pub unsafe extern "C" fn reovim_rpc_mpack_object(
             return;
         }
         if (*buffer).end.offset_from((*buffer).cursor) < 18 {
-            inner(value, ptr::null_mut(), 0, buffer, &*h);
+            inner(value, ptr::null_mut(), 0, buffer, &0);
             return;
         }
         // Nested arrays keep the direct general entry. Dictionaries use a separate
@@ -778,7 +767,7 @@ pub unsafe extern "C" fn reovim_rpc_mpack_object(
             if (*value).data.dict.size == 0 {
                 byte(ptr::addr_of_mut!((*buffer).cursor), 0x80);
             } else {
-                dictionary_ready(value, buffer, &*h);
+                dictionary_ready(value, buffer, &0);
             }
             return;
         }
@@ -792,7 +781,7 @@ pub unsafe extern "C" fn reovim_rpc_mpack_object(
                 match (*array.items).kind {
                     0..=3 => {
                         byte(ptr::addr_of_mut!((*buffer).cursor), 0x91);
-                        primitive(array.items, ptr::addr_of_mut!((*buffer).cursor), &*h);
+                        primitive(array.items, ptr::addr_of_mut!((*buffer).cursor), &0);
                         return;
                     }
                     4 if leaf_fits(
@@ -819,11 +808,11 @@ pub unsafe extern "C" fn reovim_rpc_mpack_object(
                 && (*buffer).end.offset_from((*buffer).cursor) >= 23
                 && matches!((*array.items).kind, 8..=10)
             {
-                inner(value, ptr::null_mut(), 0, buffer, &*h);
+                inner(value, ptr::null_mut(), 0, buffer, &0);
                 return;
             }
         }
-        object_ready(value, buffer, &*h);
+        object_ready(value, buffer, &0);
     }
 }
 export!(reovim_rpc_mpack_object_array,array,(value:Array,buffer:*mut Buffer)->());

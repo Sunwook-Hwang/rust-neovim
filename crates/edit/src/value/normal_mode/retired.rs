@@ -6,13 +6,11 @@
 //! object (checked by `tests/normal_retired_normal_verify.py`).
 #![allow(non_upper_case_globals, non_snake_case)]
 pub(crate) mod callbacks;
-use super::{NormalHost, Pos};
+use super::Pos;
 use crate::input::state::VimState;
 use crate::startup::globals_retired as globals;
 use core::ffi::{c_char, c_void};
 use core::ptr;
-
-const HOST: *const NormalHost = &raw const reovim_normal_mode_host;
 
 // C entry points of the retired file (same names and signatures as normal.h).
 macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
@@ -22,242 +20,242 @@ macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$b
 }}
 entry!("init_normal_cmds",entry_init_normal_cmds,()->(),
     NV_MAX_LINEAR = super::command_index::reovim_init_normal_cmds(NV_CMDS.as_ptr().cast(), (&raw mut NV_CMD_IDX).cast(), NV_CMDS_SIZE));
-entry!("check_text_or_curbuf_locked",entry_check_text_or_curbuf_locked,(oap:*mut c_void)->bool,super::state::reovim_check_text_or_curbuf_locked(oap.cast(), HOST));
-entry!("op_pending",entry_op_pending,()->bool,super::reovim_op_pending(HOST));
-entry!("normal_enter",entry_normal_enter,(cmdwin:bool,noexmode:bool)->(),super::state::reovim_normal_enter(cmdwin, noexmode, HOST));
-entry!("end_visual_mode",entry_end_visual_mode,()->(),super::reovim_end_visual_mode(HOST));
-entry!("reset_VIsual_and_resel",entry_reset_VIsual_and_resel,()->(),super::reovim_reset_VIsual_and_resel(HOST));
-entry!("reset_VIsual",entry_reset_VIsual,()->(),super::reovim_reset_VIsual(HOST));
-entry!("restore_visual_mode",entry_restore_visual_mode,()->(),super::reovim_restore_visual_mode(HOST));
-entry!("find_ident_under_cursor",entry_find_ident_under_cursor,(text:*mut *mut c_char,find_type:i32,offset:*mut i32)->usize,super::ident::reovim_find_ident_under_cursor(text.cast(), find_type, offset.cast(), HOST));
-entry!("find_ident_at_pos",entry_find_ident_at_pos,(wp:*mut c_void,lnum:i32,startcol:i32,text:*mut *mut c_char,textcol:*mut i32,find_type:i32)->usize,super::ident::reovim_find_ident_at_pos(wp.cast(), lnum, startcol, text.cast(), textcol.cast(), find_type, HOST));
-entry!("prep_redo",entry_prep_redo,(regname:i32,num:i32,cmd1:i32,cmd2:i32,cmd3:i32,cmd4:i32,cmd5:i32)->(),super::reovim_prep_redo(regname, num, cmd1, cmd2, cmd3, cmd4, cmd5, HOST));
-entry!("prep_redo_num2",entry_prep_redo_num2,(regname:i32,num1:i32,cmd1:i32,cmd2:i32,num2:i32,cmd3:i32,cmd4:i32,cmd5:i32)->(),super::reovim_prep_redo_num2(regname, num1, cmd1, cmd2, num2, cmd3, cmd4, cmd5, HOST));
-entry!("clearop",entry_clearop,(oap:*mut c_void)->(),super::reovim_clearop(oap.cast(), HOST));
-entry!("clearopbeep",entry_clearopbeep,(oap:*mut c_void)->(),super::reovim_clearopbeep(oap.cast(), HOST));
-entry!("may_clear_cmdline",entry_may_clear_cmdline,()->(),super::reovim_may_clear_cmdline(HOST));
-entry!("clear_showcmd",entry_clear_showcmd,()->(),super::showcmd::reovim_clear_showcmd(HOST));
-entry!("add_to_showcmd",entry_add_to_showcmd,(c:i32)->bool,super::showcmd::reovim_add_to_showcmd(c, HOST));
-entry!("add_to_showcmd_c",entry_add_to_showcmd_c,(c:i32)->(),super::showcmd::reovim_add_to_showcmd_c(c, HOST));
-entry!("push_showcmd",entry_push_showcmd,()->(),super::showcmd::reovim_push_showcmd(HOST));
-entry!("pop_showcmd",entry_pop_showcmd,()->(),super::showcmd::reovim_pop_showcmd(HOST));
-entry!("get_vtopline",entry_get_vtopline,(wp:*mut c_void)->i32,super::scrollbind::reovim_get_vtopline(wp.cast(), HOST));
-entry!("do_check_scrollbind",entry_do_check_scrollbind,(check:bool)->(),super::scrollbind::reovim_do_check_scrollbind(check, HOST));
-entry!("check_scrollbind",entry_check_scrollbind,(vtopline_diff:i32,leftcol_diff:i32)->(),super::scrollbind::reovim_check_scrollbind(vtopline_diff, leftcol_diff, HOST));
-entry!("find_decl",entry_find_decl,(ptr:*mut c_char,len:usize,locally:bool,thisblock:bool,flags_arg:i32)->bool,super::ident::reovim_find_decl(ptr.cast(), len, locally, thisblock, flags_arg, HOST));
-entry!("nv_screengo",entry_nv_screengo,(oap:*mut c_void,dir:i32,dist:i32,skip_conceal:bool)->bool,super::screen_motion::reovim_nv_screengo(oap.cast(), dir, dist, skip_conceal, HOST));
-entry!("nv_scroll_line",entry_nv_scroll_line,(cap:*mut c_void)->(),super::reovim_nv_scroll_line(cap.cast(), HOST));
-entry!("do_nv_ident",entry_do_nv_ident,(c1:i32,c2:i32)->(),super::ident::reovim_do_nv_ident(c1, c2, HOST));
-entry!("get_visual_text",entry_get_visual_text,(cap:*mut c_void,pp:*mut *mut c_char,lenp:*mut usize)->bool,super::visual_commands::reovim_get_visual_text(cap.cast(), pp.cast(), lenp.cast(), HOST));
-entry!("start_selection",entry_start_selection,()->(),super::reovim_start_selection(HOST));
-entry!("may_start_select",entry_may_start_select,(c:i32)->(),super::reovim_may_start_select(c, HOST));
-entry!("nv_g_home_m_cmd",entry_nv_g_home_m_cmd,(cap:*mut c_void)->(),super::screen_motion::reovim_nv_g_home_m_cmd(cap.cast(), HOST));
-entry!("unadjust_for_sel",entry_unadjust_for_sel,()->bool,super::reovim_unadjust_for_sel(HOST));
-entry!("unadjust_for_sel_inner",entry_unadjust_for_sel_inner,(pp:*mut Pos)->bool,super::reovim_unadjust_for_sel_inner(pp.cast(), HOST));
-entry!("set_cursor_for_append_to_line",entry_set_cursor_for_append_to_line,()->(),super::reovim_set_cursor_for_append_to_line(HOST));
-entry!("normal_cmd",entry_normal_cmd,(oap:*mut c_void,toplevel:bool)->(),super::state::reovim_normal_cmd(oap.cast(), toplevel, HOST));
+entry!("check_text_or_curbuf_locked",entry_check_text_or_curbuf_locked,(oap:*mut c_void)->bool,super::state::reovim_check_text_or_curbuf_locked(oap.cast()));
+entry!("op_pending",entry_op_pending,()->bool,super::reovim_op_pending());
+entry!("normal_enter",entry_normal_enter,(cmdwin:bool,noexmode:bool)->(),super::state::reovim_normal_enter(cmdwin, noexmode));
+entry!("end_visual_mode",entry_end_visual_mode,()->(),super::reovim_end_visual_mode());
+entry!("reset_VIsual_and_resel",entry_reset_VIsual_and_resel,()->(),super::reovim_reset_VIsual_and_resel());
+entry!("reset_VIsual",entry_reset_VIsual,()->(),super::reovim_reset_VIsual());
+entry!("restore_visual_mode",entry_restore_visual_mode,()->(),super::reovim_restore_visual_mode());
+entry!("find_ident_under_cursor",entry_find_ident_under_cursor,(text:*mut *mut c_char,find_type:i32,offset:*mut i32)->usize,super::ident::reovim_find_ident_under_cursor(text.cast(), find_type, offset.cast()));
+entry!("find_ident_at_pos",entry_find_ident_at_pos,(wp:*mut c_void,lnum:i32,startcol:i32,text:*mut *mut c_char,textcol:*mut i32,find_type:i32)->usize,super::ident::reovim_find_ident_at_pos(wp.cast(), lnum, startcol, text.cast(), textcol.cast(), find_type));
+entry!("prep_redo",entry_prep_redo,(regname:i32,num:i32,cmd1:i32,cmd2:i32,cmd3:i32,cmd4:i32,cmd5:i32)->(),super::reovim_prep_redo(regname, num, cmd1, cmd2, cmd3, cmd4, cmd5));
+entry!("prep_redo_num2",entry_prep_redo_num2,(regname:i32,num1:i32,cmd1:i32,cmd2:i32,num2:i32,cmd3:i32,cmd4:i32,cmd5:i32)->(),super::reovim_prep_redo_num2(regname, num1, cmd1, cmd2, num2, cmd3, cmd4, cmd5));
+entry!("clearop",entry_clearop,(oap:*mut c_void)->(),super::reovim_clearop(oap.cast()));
+entry!("clearopbeep",entry_clearopbeep,(oap:*mut c_void)->(),super::reovim_clearopbeep(oap.cast()));
+entry!("may_clear_cmdline",entry_may_clear_cmdline,()->(),super::reovim_may_clear_cmdline());
+entry!("clear_showcmd",entry_clear_showcmd,()->(),super::showcmd::reovim_clear_showcmd());
+entry!("add_to_showcmd",entry_add_to_showcmd,(c:i32)->bool,super::showcmd::reovim_add_to_showcmd(c));
+entry!("add_to_showcmd_c",entry_add_to_showcmd_c,(c:i32)->(),super::showcmd::reovim_add_to_showcmd_c(c));
+entry!("push_showcmd",entry_push_showcmd,()->(),super::showcmd::reovim_push_showcmd());
+entry!("pop_showcmd",entry_pop_showcmd,()->(),super::showcmd::reovim_pop_showcmd());
+entry!("get_vtopline",entry_get_vtopline,(wp:*mut c_void)->i32,super::scrollbind::reovim_get_vtopline(wp.cast()));
+entry!("do_check_scrollbind",entry_do_check_scrollbind,(check:bool)->(),super::scrollbind::reovim_do_check_scrollbind(check));
+entry!("check_scrollbind",entry_check_scrollbind,(vtopline_diff:i32,leftcol_diff:i32)->(),super::scrollbind::reovim_check_scrollbind(vtopline_diff, leftcol_diff));
+entry!("find_decl",entry_find_decl,(ptr:*mut c_char,len:usize,locally:bool,thisblock:bool,flags_arg:i32)->bool,super::ident::reovim_find_decl(ptr.cast(), len, locally, thisblock, flags_arg));
+entry!("nv_screengo",entry_nv_screengo,(oap:*mut c_void,dir:i32,dist:i32,skip_conceal:bool)->bool,super::screen_motion::reovim_nv_screengo(oap.cast(), dir, dist, skip_conceal));
+entry!("nv_scroll_line",entry_nv_scroll_line,(cap:*mut c_void)->(),super::reovim_nv_scroll_line(cap.cast()));
+entry!("do_nv_ident",entry_do_nv_ident,(c1:i32,c2:i32)->(),super::ident::reovim_do_nv_ident(c1, c2));
+entry!("get_visual_text",entry_get_visual_text,(cap:*mut c_void,pp:*mut *mut c_char,lenp:*mut usize)->bool,super::visual_commands::reovim_get_visual_text(cap.cast(), pp.cast(), lenp.cast()));
+entry!("start_selection",entry_start_selection,()->(),super::reovim_start_selection());
+entry!("may_start_select",entry_may_start_select,(c:i32)->(),super::reovim_may_start_select(c));
+entry!("nv_g_home_m_cmd",entry_nv_g_home_m_cmd,(cap:*mut c_void)->(),super::screen_motion::reovim_nv_g_home_m_cmd(cap.cast()));
+entry!("unadjust_for_sel",entry_unadjust_for_sel,()->bool,super::reovim_unadjust_for_sel());
+entry!("unadjust_for_sel_inner",entry_unadjust_for_sel_inner,(pp:*mut Pos)->bool,super::reovim_unadjust_for_sel_inner(pp.cast()));
+entry!("set_cursor_for_append_to_line",entry_set_cursor_for_append_to_line,()->(),super::reovim_set_cursor_for_append_to_line());
+entry!("normal_cmd",entry_normal_cmd,(oap:*mut c_void,toplevel:bool)->(),super::state::reovim_normal_cmd(oap.cast(), toplevel));
 
 // The static C functions `normal.c` named in `nv_cmds` and the host table.
 pub(super) unsafe extern "C" fn normal_execute(state: *mut VimState, key: i32) -> i32 {
-    unsafe { super::state::commands::reovim_normal_execute(state.cast(), key, HOST) }
+    unsafe { super::state::commands::reovim_normal_execute(state.cast(), key) }
 }
 pub(super) unsafe extern "C" fn normal_check(state: *mut VimState) -> i32 {
-    unsafe { super::state::reovim_normal_check(state.cast(), HOST) }
+    unsafe { super::state::reovim_normal_check(state.cast()) }
 }
 unsafe extern "C-unwind" fn nv_ignore(cap: *mut c_void) {
-    unsafe { super::reovim_nv_ignore(cap.cast(), HOST) }
+    unsafe { super::reovim_nv_ignore(cap.cast()) }
 }
 unsafe extern "C-unwind" fn nv_nop(cap: *mut c_void) {
-    unsafe { super::reovim_nv_nop(cap.cast(), HOST) }
+    unsafe { super::reovim_nv_nop(cap.cast()) }
 }
 unsafe extern "C-unwind" fn nv_error(cap: *mut c_void) {
-    unsafe { super::reovim_nv_error(cap.cast(), HOST) }
+    unsafe { super::reovim_nv_error(cap.cast()) }
 }
 unsafe extern "C-unwind" fn nv_help(cap: *mut c_void) {
-    unsafe { super::reovim_nv_help(cap.cast(), HOST) }
+    unsafe { super::reovim_nv_help(cap.cast()) }
 }
 unsafe extern "C-unwind" fn nv_addsub(cap: *mut c_void) {
-    unsafe { super::reovim_nv_addsub(cap.cast(), HOST) }
+    unsafe { super::reovim_nv_addsub(cap.cast()) }
 }
 unsafe extern "C-unwind" fn nv_page(cap: *mut c_void) {
-    unsafe { super::reovim_nv_page(cap.cast(), HOST) }
+    unsafe { super::reovim_nv_page(cap.cast()) }
 }
 unsafe extern "C-unwind" fn nv_zet(cap: *mut c_void) {
-    unsafe { super::prefixes::reovim_nv_zet(cap.cast(), HOST) }
+    unsafe { super::prefixes::reovim_nv_zet(cap.cast()) }
 }
 unsafe extern "C-unwind" fn nv_regreplay(cap: *mut c_void) {
-    unsafe { super::reovim_nv_regreplay(cap.cast(), HOST) }
+    unsafe { super::reovim_nv_regreplay(cap.cast()) }
 }
 unsafe extern "C-unwind" fn nv_colon(cap: *mut c_void) {
-    unsafe { super::ex_commands::reovim_nv_colon(cap.cast(), HOST) }
+    unsafe { super::ex_commands::reovim_nv_colon(cap.cast()) }
 }
 unsafe extern "C-unwind" fn nv_ctrlg(cap: *mut c_void) {
-    unsafe { super::reovim_nv_ctrlg(cap.cast(), HOST) }
+    unsafe { super::reovim_nv_ctrlg(cap.cast()) }
 }
 unsafe extern "C-unwind" fn nv_ctrlh(cap: *mut c_void) {
-    unsafe { super::reovim_nv_ctrlh(cap.cast(), HOST) }
+    unsafe { super::reovim_nv_ctrlh(cap.cast()) }
 }
 unsafe extern "C-unwind" fn nv_clear(cap: *mut c_void) {
-    unsafe { super::reovim_nv_clear(cap.cast(), HOST) }
+    unsafe { super::reovim_nv_clear(cap.cast()) }
 }
 unsafe extern "C-unwind" fn nv_ctrlo(cap: *mut c_void) {
-    unsafe { super::reovim_nv_ctrlo(cap.cast(), HOST) }
+    unsafe { super::reovim_nv_ctrlo(cap.cast()) }
 }
 unsafe extern "C-unwind" fn nv_hat(cap: *mut c_void) {
-    unsafe { super::reovim_nv_hat(cap.cast(), HOST) }
+    unsafe { super::reovim_nv_hat(cap.cast()) }
 }
 unsafe extern "C-unwind" fn nv_Zet(cap: *mut c_void) {
-    unsafe { super::ex_commands::reovim_nv_Zet(cap.cast(), HOST) }
+    unsafe { super::ex_commands::reovim_nv_Zet(cap.cast()) }
 }
 unsafe extern "C-unwind" fn nv_ident(cap: *mut c_void) {
-    unsafe { super::ident::reovim_nv_ident(cap.cast(), HOST) }
+    unsafe { super::ident::reovim_nv_ident(cap.cast()) }
 }
 unsafe extern "C-unwind" fn nv_tagpop(cap: *mut c_void) {
-    unsafe { super::reovim_nv_tagpop(cap.cast(), HOST) }
+    unsafe { super::reovim_nv_tagpop(cap.cast()) }
 }
 unsafe extern "C-unwind" fn nv_scroll(cap: *mut c_void) {
-    unsafe { super::screen_motion::reovim_nv_scroll(cap.cast(), HOST) }
+    unsafe { super::screen_motion::reovim_nv_scroll(cap.cast()) }
 }
 unsafe extern "C-unwind" fn nv_right(cap: *mut c_void) {
-    unsafe { super::reovim_nv_right(cap.cast(), HOST) }
+    unsafe { super::reovim_nv_right(cap.cast()) }
 }
 pub(super) unsafe extern "C-unwind" fn nv_left(cap: *mut c_void) {
-    unsafe { super::reovim_nv_left(cap.cast(), HOST) }
+    unsafe { super::reovim_nv_left(cap.cast()) }
 }
 unsafe extern "C-unwind" fn nv_up(cap: *mut c_void) {
-    unsafe { super::reovim_nv_up(cap.cast(), HOST) }
+    unsafe { super::reovim_nv_up(cap.cast()) }
 }
 unsafe extern "C-unwind" fn nv_down(cap: *mut c_void) {
-    unsafe { super::reovim_nv_down(cap.cast(), HOST) }
+    unsafe { super::reovim_nv_down(cap.cast()) }
 }
 unsafe extern "C-unwind" fn nv_end(cap: *mut c_void) {
-    unsafe { super::reovim_nv_end(cap.cast(), HOST) }
+    unsafe { super::reovim_nv_end(cap.cast()) }
 }
 pub(super) unsafe extern "C-unwind" fn nv_dollar(cap: *mut c_void) {
-    unsafe { super::reovim_nv_dollar(cap.cast(), HOST) }
+    unsafe { super::reovim_nv_dollar(cap.cast()) }
 }
 unsafe extern "C-unwind" fn nv_search(cap: *mut c_void) {
-    unsafe { super::reovim_nv_search(cap.cast(), HOST) }
+    unsafe { super::reovim_nv_search(cap.cast()) }
 }
 unsafe extern "C-unwind" fn nv_next(cap: *mut c_void) {
-    unsafe { super::reovim_nv_next(cap.cast(), HOST) }
+    unsafe { super::reovim_nv_next(cap.cast()) }
 }
 unsafe extern "C-unwind" fn nv_csearch(cap: *mut c_void) {
-    unsafe { super::reovim_nv_csearch(cap.cast(), HOST) }
+    unsafe { super::reovim_nv_csearch(cap.cast()) }
 }
 unsafe extern "C-unwind" fn nv_brackets(cap: *mut c_void) {
-    unsafe { super::brackets::reovim_nv_brackets(cap.cast(), HOST) }
+    unsafe { super::brackets::reovim_nv_brackets(cap.cast()) }
 }
 unsafe extern "C-unwind" fn nv_percent(cap: *mut c_void) {
-    unsafe { super::reovim_nv_percent(cap.cast(), HOST) }
+    unsafe { super::reovim_nv_percent(cap.cast()) }
 }
 unsafe extern "C-unwind" fn nv_brace(cap: *mut c_void) {
-    unsafe { super::reovim_nv_brace(cap.cast(), HOST) }
+    unsafe { super::reovim_nv_brace(cap.cast()) }
 }
 unsafe extern "C-unwind" fn nv_mark(cap: *mut c_void) {
-    unsafe { super::reovim_nv_mark(cap.cast(), HOST) }
+    unsafe { super::reovim_nv_mark(cap.cast()) }
 }
 unsafe extern "C-unwind" fn nv_findpar(cap: *mut c_void) {
-    unsafe { super::reovim_nv_findpar(cap.cast(), HOST) }
+    unsafe { super::reovim_nv_findpar(cap.cast()) }
 }
 unsafe extern "C-unwind" fn nv_undo(cap: *mut c_void) {
-    unsafe { super::reovim_nv_undo(cap.cast(), HOST) }
+    unsafe { super::reovim_nv_undo(cap.cast()) }
 }
 unsafe extern "C-unwind" fn nv_kundo(cap: *mut c_void) {
-    unsafe { super::reovim_nv_kundo(cap.cast(), HOST) }
+    unsafe { super::reovim_nv_kundo(cap.cast()) }
 }
 unsafe extern "C-unwind" fn nv_replace(cap: *mut c_void) {
-    unsafe { super::replace::reovim_nv_replace(cap.cast(), HOST) }
+    unsafe { super::replace::reovim_nv_replace(cap.cast()) }
 }
 pub(super) unsafe extern "C-unwind" fn v_swap_corners(cmdchar: i32) {
-    unsafe { super::reovim_v_swap_corners(cmdchar, HOST) }
+    unsafe { super::reovim_v_swap_corners(cmdchar) }
 }
 unsafe extern "C-unwind" fn nv_Replace(cap: *mut c_void) {
-    unsafe { super::reovim_nv_Replace(cap.cast(), HOST) }
+    unsafe { super::reovim_nv_Replace(cap.cast()) }
 }
 pub(super) unsafe extern "C-unwind" fn n_swapchar(cap: *mut c_void) {
-    unsafe { super::reovim_n_swapchar(cap.cast(), HOST) }
+    unsafe { super::reovim_n_swapchar(cap.cast()) }
 }
 unsafe extern "C-unwind" fn nv_subst(cap: *mut c_void) {
-    unsafe { super::reovim_nv_subst(cap.cast(), HOST) }
+    unsafe { super::reovim_nv_subst(cap.cast()) }
 }
 unsafe extern "C-unwind" fn nv_abbrev(cap: *mut c_void) {
-    unsafe { super::reovim_nv_abbrev(cap.cast(), HOST) }
+    unsafe { super::reovim_nv_abbrev(cap.cast()) }
 }
 unsafe extern "C-unwind" fn nv_optrans(cap: *mut c_void) {
-    unsafe { super::reovim_nv_optrans(cap.cast(), HOST) }
+    unsafe { super::reovim_nv_optrans(cap.cast()) }
 }
 unsafe extern "C-unwind" fn nv_gomark(cap: *mut c_void) {
-    unsafe { super::reovim_nv_gomark(cap.cast(), HOST) }
+    unsafe { super::reovim_nv_gomark(cap.cast()) }
 }
 pub(super) unsafe extern "C-unwind" fn nv_pcmark(cap: *mut c_void) {
-    unsafe { super::reovim_nv_pcmark(cap.cast(), HOST) }
+    unsafe { super::reovim_nv_pcmark(cap.cast()) }
 }
 unsafe extern "C-unwind" fn nv_regname(cap: *mut c_void) {
-    unsafe { super::reovim_nv_regname(cap.cast(), HOST) }
+    unsafe { super::reovim_nv_regname(cap.cast()) }
 }
 unsafe extern "C-unwind" fn nv_visual(cap: *mut c_void) {
-    unsafe { super::visual_commands::reovim_nv_visual(cap.cast(), HOST) }
+    unsafe { super::visual_commands::reovim_nv_visual(cap.cast()) }
 }
 unsafe extern "C-unwind" fn n_start_visual_mode(c: i32) {
-    unsafe { super::reovim_n_start_visual_mode(c, HOST) }
+    unsafe { super::reovim_n_start_visual_mode(c) }
 }
 unsafe extern "C-unwind" fn nv_window(cap: *mut c_void) {
-    unsafe { super::reovim_nv_window(cap.cast(), HOST) }
+    unsafe { super::reovim_nv_window(cap.cast()) }
 }
 unsafe extern "C-unwind" fn nv_suspend(cap: *mut c_void) {
-    unsafe { super::reovim_nv_suspend(cap.cast(), HOST) }
+    unsafe { super::reovim_nv_suspend(cap.cast()) }
 }
 unsafe extern "C-unwind" fn nv_g_cmd(cap: *mut c_void) {
-    unsafe { super::prefixes::reovim_nv_g_cmd(cap.cast(), HOST) }
+    unsafe { super::prefixes::reovim_nv_g_cmd(cap.cast()) }
 }
 unsafe extern "C-unwind" fn nv_dot(cap: *mut c_void) {
-    unsafe { super::reovim_nv_dot(cap.cast(), HOST) }
+    unsafe { super::reovim_nv_dot(cap.cast()) }
 }
 unsafe extern "C-unwind" fn nv_redo_or_register(cap: *mut c_void) {
-    unsafe { super::reovim_nv_redo_or_register(cap.cast(), HOST) }
+    unsafe { super::reovim_nv_redo_or_register(cap.cast()) }
 }
 unsafe extern "C-unwind" fn nv_Undo(cap: *mut c_void) {
-    unsafe { super::reovim_nv_Undo(cap.cast(), HOST) }
+    unsafe { super::reovim_nv_Undo(cap.cast()) }
 }
 unsafe extern "C-unwind" fn nv_tilde(cap: *mut c_void) {
-    unsafe { super::reovim_nv_tilde(cap.cast(), HOST) }
+    unsafe { super::reovim_nv_tilde(cap.cast()) }
 }
 pub(super) unsafe extern "C-unwind" fn nv_operator(cap: *mut c_void) {
-    unsafe { super::reovim_nv_operator(cap.cast(), HOST) }
+    unsafe { super::reovim_nv_operator(cap.cast()) }
 }
 unsafe extern "C-unwind" fn nv_lineop(cap: *mut c_void) {
-    unsafe { super::reovim_nv_lineop(cap.cast(), HOST) }
+    unsafe { super::reovim_nv_lineop(cap.cast()) }
 }
 unsafe extern "C-unwind" fn nv_home(cap: *mut c_void) {
-    unsafe { super::reovim_nv_home(cap.cast(), HOST) }
+    unsafe { super::reovim_nv_home(cap.cast()) }
 }
 unsafe extern "C-unwind" fn nv_pipe(cap: *mut c_void) {
-    unsafe { super::reovim_nv_pipe(cap.cast(), HOST) }
+    unsafe { super::reovim_nv_pipe(cap.cast()) }
 }
 unsafe extern "C-unwind" fn nv_bck_word(cap: *mut c_void) {
-    unsafe { super::reovim_nv_bck_word(cap.cast(), HOST) }
+    unsafe { super::reovim_nv_bck_word(cap.cast()) }
 }
 pub(super) unsafe extern "C-unwind" fn nv_wordcmd(cap: *mut c_void) {
-    unsafe { super::reovim_nv_wordcmd(cap.cast(), HOST) }
+    unsafe { super::reovim_nv_wordcmd(cap.cast()) }
 }
 unsafe extern "C-unwind" fn nv_beginline(cap: *mut c_void) {
-    unsafe { super::reovim_nv_beginline(cap.cast(), HOST) }
+    unsafe { super::reovim_nv_beginline(cap.cast()) }
 }
 unsafe extern "C-unwind" fn nv_select(cap: *mut c_void) {
-    unsafe { super::reovim_nv_select(cap.cast(), HOST) }
+    unsafe { super::reovim_nv_select(cap.cast()) }
 }
 pub(super) unsafe extern "C-unwind" fn nv_goto(cap: *mut c_void) {
-    unsafe { super::reovim_nv_goto(cap.cast(), HOST) }
+    unsafe { super::reovim_nv_goto(cap.cast()) }
 }
 unsafe extern "C-unwind" fn nv_normal(cap: *mut c_void) {
-    unsafe { super::reovim_nv_normal(cap.cast(), HOST) }
+    unsafe { super::reovim_nv_normal(cap.cast()) }
 }
 unsafe extern "C-unwind" fn nv_esc(cap: *mut c_void) {
-    unsafe { super::reovim_nv_esc(cap.cast(), HOST) }
+    unsafe { super::reovim_nv_esc(cap.cast()) }
 }
 pub(super) unsafe extern "C-unwind" fn nv_edit(cap: *mut c_void) {
-    unsafe { super::reovim_nv_edit(cap.cast(), HOST) }
+    unsafe { super::reovim_nv_edit(cap.cast()) }
 }
 pub(super) unsafe extern "C-unwind" fn invoke_edit(
     cap: *mut c_void,
@@ -265,31 +263,31 @@ pub(super) unsafe extern "C-unwind" fn invoke_edit(
     cmd: i32,
     startln: i32,
 ) {
-    unsafe { super::reovim_invoke_edit(cap.cast(), repl, cmd, startln, HOST) }
+    unsafe { super::reovim_invoke_edit(cap.cast(), repl, cmd, startln) }
 }
 unsafe extern "C-unwind" fn nv_record(cap: *mut c_void) {
-    unsafe { super::reovim_nv_record(cap.cast(), HOST) }
+    unsafe { super::reovim_nv_record(cap.cast()) }
 }
 unsafe extern "C-unwind" fn nv_at(cap: *mut c_void) {
-    unsafe { super::reovim_nv_at(cap.cast(), HOST) }
+    unsafe { super::reovim_nv_at(cap.cast()) }
 }
 unsafe extern "C-unwind" fn nv_halfpage(cap: *mut c_void) {
-    unsafe { super::reovim_nv_halfpage(cap.cast(), HOST) }
+    unsafe { super::reovim_nv_halfpage(cap.cast()) }
 }
 unsafe extern "C-unwind" fn nv_join(cap: *mut c_void) {
-    unsafe { super::reovim_nv_join(cap.cast(), HOST) }
+    unsafe { super::reovim_nv_join(cap.cast()) }
 }
 unsafe extern "C-unwind" fn nv_put(cap: *mut c_void) {
-    unsafe { super::reovim_nv_put(cap.cast(), HOST) }
+    unsafe { super::reovim_nv_put(cap.cast()) }
 }
 unsafe extern "C-unwind" fn nv_open(cap: *mut c_void) {
-    unsafe { super::reovim_nv_open(cap.cast(), HOST) }
+    unsafe { super::reovim_nv_open(cap.cast()) }
 }
 unsafe extern "C-unwind" fn nv_paste(cap: *mut c_void) {
-    unsafe { super::reovim_nv_paste(cap.cast(), HOST) }
+    unsafe { super::reovim_nv_paste(cap.cast()) }
 }
 unsafe extern "C-unwind" fn nv_event(cap: *mut c_void) {
-    unsafe { super::reovim_nv_event(cap.cast(), HOST) }
+    unsafe { super::reovim_nv_event(cap.cast()) }
 }
 
 type LineGetter = unsafe extern "C-unwind" fn(i32, *mut c_void, i32, bool) -> *mut u8;
@@ -1635,9 +1633,6 @@ static SHOWCMD_IGNORED: [i32; 23] = [
 /// `ReovimNormalEvents` of normal.c (the layout of `value::normal_events::NormalEvents`).
 #[repr(C)]
 struct Events {
-    normal: *const NormalHost,
-    dispatch: *const c_void,
-    windows: *const c_void,
     last_window: *mut c_void,
     last_cursor: *mut c_void,
     changedtick: usize,
@@ -1651,9 +1646,6 @@ struct Events {
 unsafe impl Sync for Events {}
 /// `normal_events` of normal.c.
 static NORMAL_EVENTS: Events = Events {
-    normal: HOST,
-    dispatch: (&raw const crate::autocmd::retired::reovim_autocmd_dispatch_host).cast(),
-    windows: (&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST).cast(),
     last_window: (&raw mut globals::last_cursormoved_win).cast(),
     last_cursor: (&raw mut globals::last_cursormoved).cast(),
     changedtick: 224,
@@ -1665,268 +1657,6 @@ static NORMAL_EVENTS: Events = Events {
 };
 
 /// Fixed scalars are the C initializer values; pointers name the same C objects.
-#[unsafe(no_mangle)]
-pub static reovim_normal_mode_host: NormalHost = NormalHost(0);
-
-impl NormalHost {
-    #[inline(always)]
-    pub(crate) fn motion_force(&self) -> *mut i32 {
-        (&raw mut globals::motion_force).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn visual_active(&self) -> *mut bool {
-        (&raw mut globals::VIsual_active).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn visual_reselect(&self) -> *mut i32 {
-        (&raw mut globals::VIsual_reselect).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn visual_select(&self) -> *mut bool {
-        (&raw mut globals::VIsual_select).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn current_oap(&self) -> *mut *mut c_void {
-        (&raw mut CURRENT_OAP).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn finish_op(&self) -> *mut bool {
-        (&raw mut globals::finish_op).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn visual_mode_orig(&self) -> *mut i32 {
-        (&raw mut VISUAL_MODE_ORIG).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn visual_mode(&self) -> *mut i32 {
-        (&raw mut globals::VIsual_mode).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn current_buf(&self) -> *mut *mut c_void {
-        (&raw mut globals::curbuf).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn keys(&self) -> *const i32 {
-        (&raw const KEYS).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn mod_mask(&self) -> *mut i32 {
-        (&raw mut globals::mod_mask).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn got_int(&self) -> *mut bool {
-        (&raw mut globals::got_int).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn restart_visual_select(&self) -> *mut i32 {
-        (&raw mut globals::restart_VIsual_select).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn fdo_ids(&self) -> *const i32 {
-        (&raw const FDO_IDS).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn cmdwin_type(&self) -> *const i32 {
-        (&raw const globals::cmdwin_type).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn cmdwin_result(&self) -> *mut i32 {
-        (&raw mut globals::cmdwin_result).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn restart_edit(&self) -> *mut i32 {
-        (&raw mut globals::restart_edit).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn arrow_used(&self) -> *const bool {
-        (&raw const globals::arrow_used).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn ins_at_eol(&self) -> *mut bool {
-        (&raw mut globals::ins_at_eol).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn visual_select_reg(&self) -> *mut i32 {
-        (&raw mut globals::VIsual_select_reg).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn reg_executing(&self) -> *const i32 {
-        (&raw const globals::reg_executing).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn may_garbage_collect(&self) -> *mut bool {
-        (&raw mut globals::may_garbage_collect).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn state(&self) -> *mut i32 {
-        (&raw mut globals::State).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn redraw_mode(&self) -> *mut bool {
-        (&raw mut globals::redraw_mode).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn mode_displayed(&self) -> *const bool {
-        (&raw const globals::mode_displayed).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn clear_cmdline(&self) -> *mut bool {
-        (&raw mut globals::clear_cmdline).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn current_win(&self) -> *mut *mut c_void {
-        (&raw mut globals::curwin).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn visual(&self) -> *mut Pos {
-        (&raw mut globals::VIsual).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn selection(&self) -> *const *const u8 {
-        (&raw const globals::p_sel).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn visual_select_exclu_adj(&self) -> *mut bool {
-        (&raw mut globals::VIsual_select_exclu_adj).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn input_state(&self) -> *const crate::input::state::StateHost {
-        (&raw const crate::foundations::state_retired::reovim_state_host).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn messages(&self) -> *const crate::message::Host {
-        (&raw const crate::message::retired::reovim_message_core_host).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn command_line(&self) -> *const crate::completion::boundary::BoundaryHost {
-        (&raw const crate::completion::ex_getln_retired::reovim_command_boundary_host).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn opcount(&self) -> *mut i32 {
-        (&raw mut globals::opcount).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn commands(&self) -> *const super::command_index::NormalCommand {
-        (&raw const NV_CMDS).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn command_index(&self) -> *const i16 {
-        (&raw const NV_CMD_IDX).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn max_linear(&self) -> *const i32 {
-        (&raw const NV_MAX_LINEAR).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn reg_recording(&self) -> *const i32 {
-        (&raw const globals::reg_recording).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn start_selection_keys(&self) -> *const bool {
-        (&raw const globals::km_startsel).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn stop_selection_keys(&self) -> *const bool {
-        (&raw const globals::km_stopsel).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn did_timestamps(&self) -> *mut bool {
-        (&raw mut globals::did_check_timestamps).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn exmode(&self) -> *mut bool {
-        (&raw mut globals::exmode_active).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn foldopen_flags(&self) -> *const u32 {
-        (&raw const globals::fdo_flags).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn showcmd(&self) -> *mut u8 {
-        (&raw mut globals::showcmd_buf).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn saved_showcmd(&self) -> *mut u8 {
-        (&raw mut OLD_SHOWCMD_BUF).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn showcmd_visual(&self) -> *mut bool {
-        (&raw mut SHOWCMD_VISUAL).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn showcmd_clear(&self) -> *mut bool {
-        (&raw mut SHOWCMD_IS_CLEAR).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn showbreak(&self) -> *mut *mut u8 {
-        (&raw mut globals::p_sbr).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn empty_option(&self) -> *mut u8 {
-        (&raw mut globals::empty_string_option).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn showcmd_ignored(&self) -> *const i32 {
-        (&raw const SHOWCMD_IGNORED).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn ex_normal_busy(&self) -> *const i32 {
-        (&raw const globals::ex_normal_busy).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn no_zero_mapping(&self) -> *mut i32 {
-        (&raw mut globals::no_zero_mapping).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn scroll_options(&self) -> *const *const c_char {
-        (&raw const globals::p_sbo).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn did_syncbind(&self) -> *mut bool {
-        (&raw mut globals::did_syncbind).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn ops(&self) -> *const crate::value::operators::OpsHost {
-        (&raw const crate::value::operators::retired::reovim_ops_host).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn smarttab(&self) -> *const i32 {
-        (&raw const globals::p_sta).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn keywordprg(&self) -> *const *const u8 {
-        (&raw const globals::p_kp).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn tag_at_cursor(&self) -> *mut bool {
-        (&raw mut globals::g_tag_at_cursor).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn spell_navigation(&self) -> *const crate::spell::navigation::NavigationHost {
-        (&raw const crate::spell::retired::reovim_spell_navigation_host).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn path_search(&self) -> *const crate::search::patterns::PathHost {
-        (&raw const crate::search::patterns::retired::reovim_search_path_host).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn mouse_click(&self) -> *const crate::cursor::mouse::click::Host {
-        (&raw const crate::cursor::mouse::retired::reovim_mouse_click_host).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn change_events(&self) -> *const crate::value::normal_events::NormalEvents {
-        (&raw const NORMAL_EVENTS).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn did_cursorhold(&self) -> *mut bool {
-        (&raw mut globals::did_cursorhold).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn no_undo_sync(&self) -> *mut i32 {
-        (&raw mut globals::no_u_sync).cast()
-    }
-}
-
 /// A callback address; immutable and process-lifetime.
 #[repr(transparent)]
 pub struct Callback(*const ());
@@ -2119,3 +1849,236 @@ pub static reovim_normal_native_callbacks: [Callback; 182] = [
     Callback(callbacks::undo_timeline as *const ()),
     Callback(callbacks::fold_erase_error as *const ()),
 ];
+
+pub(crate) mod host_retired {
+    use super::*;
+
+    #[inline(always)]
+    pub(crate) fn motion_force() -> *mut i32 {
+        (&raw mut globals::motion_force).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn visual_active() -> *mut bool {
+        (&raw mut globals::VIsual_active).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn visual_reselect() -> *mut i32 {
+        (&raw mut globals::VIsual_reselect).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn visual_select() -> *mut bool {
+        (&raw mut globals::VIsual_select).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn current_oap() -> *mut *mut c_void {
+        (&raw mut CURRENT_OAP).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn finish_op() -> *mut bool {
+        (&raw mut globals::finish_op).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn visual_mode_orig() -> *mut i32 {
+        (&raw mut VISUAL_MODE_ORIG).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn visual_mode() -> *mut i32 {
+        (&raw mut globals::VIsual_mode).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn current_buf() -> *mut *mut c_void {
+        (&raw mut globals::curbuf).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn keys() -> *const i32 {
+        (&raw const KEYS).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn mod_mask() -> *mut i32 {
+        (&raw mut globals::mod_mask).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn got_int() -> *mut bool {
+        (&raw mut globals::got_int).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn restart_visual_select() -> *mut i32 {
+        (&raw mut globals::restart_VIsual_select).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn fdo_ids() -> *const i32 {
+        (&raw const FDO_IDS).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn cmdwin_type() -> *const i32 {
+        (&raw const globals::cmdwin_type).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn cmdwin_result() -> *mut i32 {
+        (&raw mut globals::cmdwin_result).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn restart_edit() -> *mut i32 {
+        (&raw mut globals::restart_edit).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn arrow_used() -> *const bool {
+        (&raw const globals::arrow_used).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn ins_at_eol() -> *mut bool {
+        (&raw mut globals::ins_at_eol).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn visual_select_reg() -> *mut i32 {
+        (&raw mut globals::VIsual_select_reg).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn reg_executing() -> *const i32 {
+        (&raw const globals::reg_executing).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn may_garbage_collect() -> *mut bool {
+        (&raw mut globals::may_garbage_collect).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn state() -> *mut i32 {
+        (&raw mut globals::State).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn redraw_mode() -> *mut bool {
+        (&raw mut globals::redraw_mode).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn mode_displayed() -> *const bool {
+        (&raw const globals::mode_displayed).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn clear_cmdline() -> *mut bool {
+        (&raw mut globals::clear_cmdline).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn current_win() -> *mut *mut c_void {
+        (&raw mut globals::curwin).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn visual() -> *mut Pos {
+        (&raw mut globals::VIsual).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn selection() -> *const *const u8 {
+        (&raw const globals::p_sel).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn visual_select_exclu_adj() -> *mut bool {
+        (&raw mut globals::VIsual_select_exclu_adj).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn opcount() -> *mut i32 {
+        (&raw mut globals::opcount).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn commands() -> *const crate::value::normal_mode::command_index::NormalCommand {
+        (&raw const NV_CMDS).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn command_index() -> *const i16 {
+        (&raw const NV_CMD_IDX).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn max_linear() -> *const i32 {
+        (&raw const NV_MAX_LINEAR).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn reg_recording() -> *const i32 {
+        (&raw const globals::reg_recording).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn start_selection_keys() -> *const bool {
+        (&raw const globals::km_startsel).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn stop_selection_keys() -> *const bool {
+        (&raw const globals::km_stopsel).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn did_timestamps() -> *mut bool {
+        (&raw mut globals::did_check_timestamps).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn exmode() -> *mut bool {
+        (&raw mut globals::exmode_active).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn foldopen_flags() -> *const u32 {
+        (&raw const globals::fdo_flags).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn showcmd() -> *mut u8 {
+        (&raw mut globals::showcmd_buf).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn saved_showcmd() -> *mut u8 {
+        (&raw mut OLD_SHOWCMD_BUF).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn showcmd_visual() -> *mut bool {
+        (&raw mut SHOWCMD_VISUAL).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn showcmd_clear() -> *mut bool {
+        (&raw mut SHOWCMD_IS_CLEAR).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn showbreak() -> *mut *mut u8 {
+        (&raw mut globals::p_sbr).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn empty_option() -> *mut u8 {
+        (&raw mut globals::empty_string_option).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn showcmd_ignored() -> *const i32 {
+        (&raw const SHOWCMD_IGNORED).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn ex_normal_busy() -> *const i32 {
+        (&raw const globals::ex_normal_busy).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn no_zero_mapping() -> *mut i32 {
+        (&raw mut globals::no_zero_mapping).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn scroll_options() -> *const *const c_char {
+        (&raw const globals::p_sbo).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn did_syncbind() -> *mut bool {
+        (&raw mut globals::did_syncbind).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn smarttab() -> *const i32 {
+        (&raw const globals::p_sta).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn keywordprg() -> *const *const u8 {
+        (&raw const globals::p_kp).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn tag_at_cursor() -> *mut bool {
+        (&raw mut globals::g_tag_at_cursor).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn change_events() -> *const crate::value::normal_events::NormalEvents {
+        (&raw const NORMAL_EVENTS).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn did_cursorhold() -> *mut bool {
+        (&raw mut globals::did_cursorhold).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn no_undo_sync() -> *mut i32 {
+        (&raw mut globals::no_u_sync).cast()
+    }
+}

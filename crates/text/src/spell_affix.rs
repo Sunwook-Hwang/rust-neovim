@@ -23,19 +23,13 @@ use core::{
     ffi::{CStr, c_void},
     mem, ptr,
 };
+use reovim_base::allocation;
 use reovim_base::{
-    allocation,
     garray::{self, GArray},
-    hashtab::{self, HashHost, HashItem, HashTable},
-    hashtab_retired::{HASH_REMOVED as hash_removed, REOVIM_HASH_HOST},
-    memory_retired::reovim_allocation_host,
+    hashtab::{self, HashItem, HashTable},
+    hashtab_retired::HASH_REMOVED as hash_removed,
     text_unicode, utf8,
 };
-
-#[inline]
-fn hash_host() -> &'static HashHost {
-    &REOVIM_HASH_HOST
-}
 
 const PFX_FLAGS: i32 = -256;
 const WFP_NC: i32 = 2;
@@ -715,11 +709,7 @@ unsafe fn compflags(spin: *mut c_void, aff: *mut AffFile, flags: *mut u8) {
                         }
                         id = next;
                         (*ci).new_id = id;
-                        hashtab::reovim_hash_add(
-                            &mut (*aff).comp,
-                            (*ci).key.as_mut_ptr(),
-                            hash_host() as *const _,
-                        );
+                        hashtab::reovim_hash_add(&mut (*aff).comp, (*ci).key.as_mut_ptr());
                     }
                     *tp = id as u8;
                     tp = tp.add(1);
@@ -804,7 +794,7 @@ unsafe fn underscores(s: *mut u8) {
 }
 pub unsafe fn free_aff(aff: *mut AffFile) {
     unsafe {
-        allocation::reovim_xfree((*aff).enc.cast(), &raw const reovim_allocation_host);
+        allocation::reovim_xfree((*aff).enc.cast());
         for ht in [
             ptr::addr_of_mut!((*aff).pref),
             ptr::addr_of_mut!((*aff).suff),
@@ -823,16 +813,14 @@ pub unsafe fn free_aff(aff: *mut AffFile) {
                 hi = hi.add(1);
             }
         }
-        let hashes = hash_host() as *const _;
-        hashtab::reovim_hash_clear(ptr::addr_of_mut!((*aff).pref), hashes);
-        hashtab::reovim_hash_clear(ptr::addr_of_mut!((*aff).suff), hashes);
-        hashtab::reovim_hash_clear(ptr::addr_of_mut!((*aff).comp), hashes);
+        hashtab::reovim_hash_clear(ptr::addr_of_mut!((*aff).pref));
+        hashtab::reovim_hash_clear(ptr::addr_of_mut!((*aff).suff));
+        hashtab::reovim_hash_clear(ptr::addr_of_mut!((*aff).comp));
     }
 }
 #[allow(clippy::too_many_lines, clippy::cognitive_complexity)]
 pub unsafe fn read(spin: *mut c_void, fname: *const u8) -> *mut AffFile {
     unsafe {
-        let allocator = &raw const reovim_allocation_host;
         let mut rline = [0u8; MAXLINELEN];
         let mut pc: *mut u8 = ptr::null_mut();
         let mut items = [ptr::null_mut::<u8>(); MAXITEMCNT];
@@ -880,7 +868,7 @@ pub unsafe fn read(spin: *mut c_void, fname: *const u8) -> *mut AffFile {
             if rline[0] == b'#' {
                 continue;
             }
-            allocation::reovim_xfree(pc.cast(), allocator);
+            allocation::reovim_xfree(pc.cast());
             let line;
             if reovim_spell_affix_conv_active(spin) {
                 pc = reovim_spell_affix_convert(spin, rline.as_mut_ptr());
@@ -1135,7 +1123,7 @@ pub unsafe fn read(spin: *mut c_void, fname: *const u8) -> *mut AffFile {
                         message(M_AFFIX_ALSO_USED, fname, lnum, items[1]);
                     }
                     ptr::copy_nonoverlapping(items[1], (*cur).key.as_mut_ptr(), name_len + 1);
-                    hashtab::reovim_hash_add(tp, (*cur).key.as_mut_ptr(), hash_host() as *const _);
+                    hashtab::reovim_hash_add(tp, (*cur).key.as_mut_ptr());
                     (*cur).combine = combine;
                 }
 
@@ -1375,9 +1363,9 @@ pub unsafe fn read(spin: *mut c_void, fname: *const u8) -> *mut AffFile {
                 for item in &items[1..itemcnt] {
                     if empty(hash_find(common, *item, &raw const hash_removed)) {
                         let size = strlen(*item) + 1;
-                        let p: *mut u8 = allocation::reovim_xmalloc(size, allocator).cast();
+                        let p: *mut u8 = allocation::reovim_xmalloc(size).cast();
                         ptr::copy_nonoverlapping(*item, p, size);
-                        hashtab::reovim_hash_add(common, p, hash_host() as *const _);
+                        hashtab::reovim_hash_add(common, p);
                     }
                 }
             } else {
@@ -1460,7 +1448,7 @@ pub unsafe fn read(spin: *mut c_void, fname: *const u8) -> *mut AffFile {
             *slot = midword;
         }
 
-        allocation::reovim_xfree(pc.cast(), allocator);
+        allocation::reovim_xfree(pc.cast());
         fclose(fd);
         aff
     }

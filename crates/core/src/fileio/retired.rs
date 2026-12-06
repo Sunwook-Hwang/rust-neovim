@@ -1,11 +1,7 @@
-//! Direct C entry points, globals (`vim_tempdir_dp`, `reovim_file_pattern_host`), and host structs for retired `fileio.c`.
-use super::{
-    encoding, messages, names, patterns::PatternHost, read, read_support::ReadHost, reload, stdio,
-    timestamps,
-};
-pub(super) use crate::decoration_provider::reovim_message_core_host;
+//! Direct C entry points and globals (`vim_tempdir_dp`) for retired `fileio.c`.
+use super::{encoding, messages, names, patterns, read, read_support, reload, stdio, timestamps};
 use crate::{
-    allocation::{AllocationHost, reovim_xfree, reovim_xstrdup},
+    allocation::{reovim_xfree, reovim_xstrdup},
     filesystem::{
         Stat,
         operations::{
@@ -16,17 +12,11 @@ use crate::{
         reovim_fileio_read_eintr, reovim_os_fileinfo, reovim_os_fileinfo_id_equal,
         reovim_os_fileinfo_link,
     },
-    foundations::memory_retired::reovim_allocation_host,
     garray::{GArray, reovim_ga_grow, reovim_ga_init},
     message::{FormatArg, emsg, semsg_fmt, smsg_fmt},
-    paths::{NativePathHost, retired::reovim_native_path_host},
     startup::globals_retired,
-    storage::memfile::{Host as MemfileHost, reovim_memfile_host},
     value::abi_types::Exarg,
-    value::{
-        mbyte::{MbyteHost, Position, retired::reovim_mbyte_host},
-        window::reovim_window_host,
-    },
+    value::mbyte::Position,
 };
 use core::{
     ffi::{CStr, c_long, c_void},
@@ -165,8 +155,6 @@ use crate::ffi::libc_ext::__errno_location;
 use crate::ffi::libc_ext::__error;
 #[cfg(windows)]
 use crate::ffi::libc_ext::_errno;
-use crate::foundations::garray_retired::reovim_array_host;
-pub(super) use crate::options::retired::REOVIM_OPTION_HOST;
 use crate::runtime_rs::uv::error::UvError;
 
 #[cfg(unix)]
@@ -458,36 +446,6 @@ pub(crate) unsafe fn temp_log(message: i32, path: *const u8, user: *const u8, nu
     }
 }
 
-#[allow(non_upper_case_globals)]
-pub static reovim_file_pattern_host: PatternHost = PatternHost(0);
-
-unsafe impl Send for ReadHost {}
-unsafe impl Sync for ReadHost {}
-
-pub(super) unsafe fn windows() -> &'static crate::value::window::WindowHost {
-    &reovim_window_host
-}
-
-pub(super) unsafe fn paths() -> &'static NativePathHost {
-    &reovim_native_path_host
-}
-
-pub(super) fn allocation() -> *const AllocationHost {
-    &raw const reovim_allocation_host
-}
-
-pub(super) fn memfile() -> *const MemfileHost {
-    &raw const reovim_memfile_host
-}
-
-pub(super) fn mbyte() -> *const MbyteHost {
-    &raw const reovim_mbyte_host
-}
-
-pub(crate) fn read_host() -> &'static ReadHost {
-    &READ_HOST
-}
-
 pub(super) unsafe fn undo_limit() -> i64 {
     unsafe { *(&raw const globals_retired::p_ur).cast::<i64>() }
 }
@@ -531,8 +489,6 @@ pub(super) fn allbuf_lock_ptr() -> *mut i32 {
 pub(super) fn autoread_ptr() -> *const i32 {
     (&raw const globals_retired::p_ar).cast()
 }
-
-static READ_HOST: ReadHost = ReadHost(0);
 
 pub(super) const INPUT_EVENTS: [i32; 11] = [
     EVENT_BUFREADCMD,
@@ -590,9 +546,9 @@ unsafe fn remove_recursive(name: *const u8) -> i32 {
             if remove_recursive(full.as_ptr()) != 0 {
                 ret = -1;
             }
-            reovim_xfree(entry.cast(), &raw const reovim_allocation_host);
+            reovim_xfree(entry.cast());
         }
-        reovim_xfree(gap.data.cast(), &raw const reovim_allocation_host);
+        reovim_xfree(gap.data.cast());
         if os_rmdir(name) != 0 {
             ret = -1;
         }
@@ -659,7 +615,7 @@ pub unsafe extern "C-unwind" fn c_file_pat_to_reg_pat(
     allow_dirs: *mut u8,
     no_bslash: i32,
 ) -> *mut u8 {
-    unsafe { reovim_file_pattern_host.translate(pat, pat_end, allow_dirs, no_bslash) }
+    unsafe { patterns::translate(pat, pat_end, allow_dirs, no_bslash) }
 }
 pub unsafe extern "C-unwind" fn c_filemess(buf: *mut c_void, name: *const u8, s: *const u8) {
     unsafe { messages::message(buf, name, s) }
@@ -692,7 +648,7 @@ pub unsafe extern "C-unwind" fn c_match_file_list(
 ) -> bool {
     unsafe {
         let mut buf = [0u8; 100];
-        reovim_file_pattern_host.matches_list(list, sfname, ffname, buf.as_mut_ptr(), buf.len())
+        patterns::matches_list(list, sfname, ffname, buf.as_mut_ptr(), buf.len())
     }
 }
 pub unsafe extern "C-unwind" fn c_match_file_pat(
@@ -703,9 +659,7 @@ pub unsafe extern "C-unwind" fn c_match_file_pat(
     tail: *mut u8,
     allow_dirs: i32,
 ) -> bool {
-    unsafe {
-        reovim_file_pattern_host.matches(pattern, prog.cast(), fname, sfname, tail, allow_dirs)
-    }
+    unsafe { patterns::matches(pattern, prog.cast(), fname, sfname, tail, allow_dirs) }
 }
 pub unsafe extern "C" fn c_modname(fname: *const u8, ext: *const u8, prepend_dot: bool) -> *mut u8 {
     unsafe { names::modname(fname, ext, prepend_dot) }
@@ -735,7 +689,7 @@ pub unsafe extern "C" fn c_prep_exarg(eap: *mut Exarg, buf: *const c_void) {
             .byte_add(crate::value::window::BUFFER_BINARY)
             .cast::<i32>()
             != 0;
-        encoding::reovim_fileio_prep_exarg(eap, fenc, ff, bad_char, bin, &reovim_allocation_host);
+        encoding::reovim_fileio_prep_exarg(eap, fenc, ff, bad_char, bin);
     }
 }
 #[allow(dead_code)]
@@ -744,14 +698,14 @@ pub unsafe extern "C" fn c_put_bytes(fd: *mut c_void, number: u64, len: usize) -
 }
 #[allow(dead_code)]
 pub unsafe extern "C" fn c_put_time(fd: *mut c_void, time_: i64) -> i32 {
-    unsafe { stdio::reovim_fileio_put_time(fd, time_, &reovim_allocation_host) }
+    unsafe { stdio::reovim_fileio_put_time(fd, time_) }
 }
 pub unsafe extern "C" fn c_read_eintr(fd: i32, buf: *mut c_void, bufsize: usize) -> isize {
     unsafe { reovim_fileio_read_eintr(fd, buf.cast(), bufsize, errno_ptr(), EINTR) }
 }
 #[allow(dead_code)]
 pub unsafe extern "C" fn c_read_string(fd: *mut c_void, cnt: usize) -> *mut u8 {
-    unsafe { stdio::reovim_fileio_read_string(fd, cnt, &reovim_allocation_host) }
+    unsafe { stdio::reovim_fileio_read_string(fd, cnt) }
 }
 pub unsafe extern "C-unwind" fn c_readdir_core(
     gap: *mut GArray,
@@ -760,12 +714,7 @@ pub unsafe extern "C-unwind" fn c_readdir_core(
     checkitem: Option<unsafe extern "C-unwind" fn(*mut c_void, *const u8) -> i32>,
 ) -> i32 {
     unsafe {
-        reovim_ga_init(
-            &raw const reovim_array_host,
-            gap,
-            size_of::<*mut u8>() as i32,
-            20,
-        );
+        reovim_ga_init(gap, size_of::<*mut u8>() as i32, 20);
         let mut request = MaybeUninit::<Request>::uninit();
         let dir = request.as_mut_ptr().cast();
         if !os_scandir(dir, path) {
@@ -789,12 +738,12 @@ pub unsafe extern "C-unwind" fn c_readdir_core(
                     continue;
                 }
             }
-            reovim_ga_grow(&raw const reovim_array_host, gap, 1);
+            reovim_ga_grow(gap, 1);
             (*gap)
                 .data
                 .cast::<*mut u8>()
                 .add((*gap).len as usize)
-                .write(reovim_xstrdup(name, &raw const reovim_allocation_host));
+                .write(reovim_xstrdup(name));
             (*gap).len += 1;
         }
         os_closedir(dir);
@@ -828,20 +777,13 @@ pub unsafe extern "C-unwind" fn c_readfile(
     }
 }
 pub unsafe extern "C-unwind" fn c_set_file_options(set_options: bool, eap: *mut Exarg) {
-    unsafe { encoding::reovim_fileio_set_options(set_options, eap, &REOVIM_OPTION_HOST.0) }
+    unsafe { encoding::reovim_fileio_set_options(set_options, eap) }
 }
 pub unsafe extern "C-unwind" fn c_set_forced_fenc(eap: *mut Exarg) {
-    unsafe {
-        encoding::reovim_fileio_set_encoding(
-            eap,
-            K_OPT_FILEENCODING,
-            &REOVIM_OPTION_HOST.0,
-            &reovim_allocation_host,
-        )
-    }
+    unsafe { encoding::reovim_fileio_set_encoding(eap, K_OPT_FILEENCODING) }
 }
 pub unsafe extern "C-unwind" fn c_set_rw_fname(fname: *const u8, sfname: *const u8) -> i32 {
-    unsafe { READ_HOST.set_name(fname.cast_mut(), sfname.cast_mut()) }
+    unsafe { read_support::set_name(fname.cast_mut(), sfname.cast_mut()) }
 }
 pub unsafe extern "C-unwind" fn c_shorten_buf_fname(
     buf: *mut c_void,
@@ -859,9 +801,9 @@ pub unsafe extern "C-unwind" fn c_shorten_fnames(force: i32) {
 pub unsafe extern "C" fn c_time_differs(file_info: *const Stat, mtime: i64, mtime_ns: i64) -> bool {
     unsafe {
         let (sec, nsec) = stat_mtime(file_info);
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(target_os = "linux")]
         const SLOP: u64 = 1;
-        #[cfg(not(any(target_os = "linux", windows)))]
+        #[cfg(not(target_os = "linux"))]
         const SLOP: u64 = 0;
         super::reovim_fileio_time_differs(sec, nsec, mtime, mtime_ns, SLOP)
     }
@@ -903,9 +845,9 @@ pub unsafe extern "C-unwind" fn c_vim_deltempdir() {
             closedir(vim_tempdir_dp);
             vim_tempdir_dp = ptr::null_mut();
         }
-        *reovim_native_path_host.tail(dir).sub(1) = 0;
+        *crate::paths::native::tail(dir).sub(1) = 0;
         remove_recursive(dir);
-        reovim_xfree(dir.cast(), &raw const reovim_allocation_host);
+        reovim_xfree(dir.cast());
         VIM_TEMPDIR = ptr::null_mut();
     }
 }
@@ -918,11 +860,11 @@ pub unsafe extern "C-unwind" fn c_vim_gettempdir() -> *mut u8 {
 }
 pub unsafe extern "C" fn c_vim_rename(from: *const u8, to: *const u8) -> i32 {
     unsafe {
-        let paths = &reovim_native_path_host;
         let mut use_tmp = false;
-        if paths.fnamecmp(from, to) == 0 {
+        if crate::paths::native::fnamecmp(from, to) == 0 {
             if *(&raw const globals_retired::p_fic).cast::<i32>() == 0
-                || CStr::from_ptr(paths.tail(from).cast()) == CStr::from_ptr(paths.tail(to).cast())
+                || CStr::from_ptr(crate::paths::native::tail(from).cast())
+                    == CStr::from_ptr(crate::paths::native::tail(to).cast())
             {
                 return 0;
             }
@@ -990,7 +932,7 @@ pub unsafe extern "C" fn c_write_eintr(fd: i32, buf: *const c_void, bufsize: usi
 }
 pub unsafe extern "C" fn c_write_lnum_adjust(offset: i32) {
     unsafe {
-        let curbuf = *reovim_window_host.current_buf();
+        let curbuf = *crate::value::window::host::current_buf();
         super::reovim_fileio_adjust_write_line(
             curbuf
                 .byte_add(crate::value::window::BUFFER_NOEOL_LINE)

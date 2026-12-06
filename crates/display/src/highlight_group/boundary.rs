@@ -3,15 +3,12 @@ use super::*;
 /// # Safety
 /// Host owns the Native group array, name map and arena, with no live consumers.
 pub unsafe extern "C" fn reovim_group_free_highlight() {
-    // SAFETY: Teardown runs once after all highlight-group consumers have exited.
     unsafe {
-        let groups = &super::retired::reovim_highlight_group_host;
-        let alloc = &raw const crate::foundations::memory_retired::reovim_allocation_host;
-        garray::reovim_ga_clear(groups.array(), groups.groups());
+        garray::reovim_ga_clear(super::groups());
         super::retired::clear_highlight_unames();
         let memory =
-            crate::allocation::reovim_arena_finish(super::retired::highlight_arena_ptr(), alloc);
-        crate::allocation::reovim_arena_mem_free(memory, alloc);
+            crate::allocation::reovim_arena_finish(super::retired::highlight_arena_ptr());
+        crate::allocation::reovim_arena_mem_free(memory);
     }
 }
 /// # Safety
@@ -20,15 +17,7 @@ pub unsafe extern "C" fn reovim_group_get_highlight_name(
     expand: *mut c_void,
     index: i32,
 ) -> *mut u8 {
-    unsafe {
-        reovim_get_highlight_name_ext(
-            expand,
-            index,
-            true,
-            &raw const super::retired::reovim_highlight_group_host,
-        )
-        .cast_mut()
-    }
+    unsafe { reovim_get_highlight_name_ext(expand, index, true).cast_mut() }
 }
 /// # Safety
 /// Name is Native NUL-terminated text and the group host is live.
@@ -38,18 +27,17 @@ pub unsafe extern "C" fn reovim_group_highlight_exists(name: *const u8) -> i32 {
 /// # Safety
 /// Index is a valid zero-based Native highlight table slot.
 pub unsafe extern "C" fn reovim_group_highlight_group_name(index: i32) -> *mut u8 {
-    unsafe { (*group(&super::retired::reovim_highlight_group_host, index)).name }
+    unsafe { (*group(index)).name }
 }
 /// # Safety
 /// Index is a valid zero-based Native highlight table slot.
 pub unsafe extern "C" fn reovim_group_highlight_link_id(index: i32) -> i32 {
-    unsafe { (*group(&super::retired::reovim_highlight_group_host, index)).link }
+    unsafe { (*group(index)).link }
 }
 /// # Safety
 /// Count follows the Native list pacing range; host services obey message lifetimes.
 pub unsafe extern "C" fn reovim_group_highlight_list_two(count: i32, id: i32) {
     unsafe {
-        let groups = &super::retired::reovim_highlight_group_host;
         crate::message::reovim_msg_puts_hl(
             c"N \x08I \x08!  \x08"
                 .as_ptr()
@@ -57,9 +45,8 @@ pub unsafe extern "C" fn reovim_group_highlight_list_two(count: i32, id: i32) {
                 .offset((count / 11) as isize),
             id,
             false,
-            groups.messages(),
         );
-        crate::message::reovim_msg_clr_eos(groups.messages());
+        crate::message::reovim_msg_clr_eos();
         crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
         super::retired::os_delay(
             if count == 99 {
@@ -74,35 +61,29 @@ pub unsafe extern "C" fn reovim_group_highlight_list_two(count: i32, id: i32) {
 /// # Safety
 /// Group array is live.
 pub unsafe extern "C" fn reovim_group_highlight_num_groups() -> i32 {
-    unsafe { (*super::retired::reovim_highlight_group_host.groups()).len }
+    unsafe { (*super::groups()).len }
 }
 /// # Safety
 /// Current window and namespace/group services obey their Native lifetimes.
 pub unsafe extern "C" fn reovim_group_syn_get_final_id(id: i32) -> i32 {
-    unsafe { current_final_id(&super::retired::reovim_highlight_group_host, id) }
+    unsafe { current_final_id(id) }
 }
 /// # Safety
 /// ID names a valid Native group.
 pub unsafe extern "C" fn reovim_group_syn_id2attr(id: i32) -> i32 {
     unsafe {
         let mut optional = false;
-        reovim_syn_ns_id2attr(
-            -1,
-            id,
-            &mut optional,
-            &raw const super::retired::reovim_highlight_group_host,
-        )
+        reovim_syn_ns_id2attr(-1, id, &mut optional)
     }
 }
 /// # Safety
 /// Host points to a live Native group array; result is borrowed storage.
 pub unsafe extern "C" fn reovim_group_syn_id2name(id: i32) -> *mut u8 {
     unsafe {
-        let h = &super::retired::reovim_highlight_group_host;
-        if id <= 0 || id > (*h.groups()).len {
+        if id <= 0 || id > (*super::groups()).len {
             c"".as_ptr().cast::<u8>().cast_mut()
         } else {
-            (*group(h, id - 1)).name
+            (*group(id - 1)).name
         }
     }
 }
@@ -110,7 +91,7 @@ pub unsafe extern "C" fn reovim_group_syn_id2name(id: i32) -> *mut u8 {
 /// Command list and Native command execution services remain live through callbacks.
 pub unsafe extern "C" fn reovim_group_syn_init_cmdline_highlight(reset: bool, init: bool) {
     unsafe {
-        apply_init_cmdline(&super::retired::reovim_highlight_group_host, reset, init);
+        apply_init_cmdline(reset, init);
     }
 }
 /// # Safety
@@ -129,12 +110,11 @@ pub unsafe extern "C" fn reovim_group_syn_name2attr(name: *const u8) -> i32 {
 /// Name is Native NUL-terminated text; @ lookup can add parent groups.
 pub unsafe extern "C" fn reovim_group_syn_name2id(name: *const u8) -> i32 {
     unsafe {
-        let h = &super::retired::reovim_highlight_group_host;
         let length = garray::string_len(name);
         if *name == b'@' {
-            check_group(h, name, length)
+            check_group(name, length)
         } else {
-            lookup(h, name, length)
+            lookup(name, length)
         }
     }
 }

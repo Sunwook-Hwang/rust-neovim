@@ -8,9 +8,6 @@ use core::{ffi::c_void, ptr};
 pub(super) const BUFFER_NAME: usize = 176;
 pub(super) const BUFFER_SHORT_NAME: usize = 168;
 const PATH_FLAGS: u32 = 1;
-unsafe fn values() -> &'static value::ValueHost {
-    &retired::reovim_value_host
-}
 unsafe fn field<T>(p: *mut c_void, offset: usize) -> *mut T {
     unsafe { p.cast::<u8>().add(offset).cast() }
 }
@@ -19,7 +16,7 @@ unsafe fn get() -> *mut GArray {
         let array = (&raw mut retired::qfga).cast::<GArray>();
         if !retired::reovim_qf_render_initialized {
             retired::reovim_qf_render_initialized = true;
-            garray::reovim_ga_init(values().array(), array, 1, 256);
+            garray::reovim_ga_init(array, 1, 256);
         }
         (*array).len = 0;
         array
@@ -29,7 +26,7 @@ unsafe fn clear() {
     unsafe {
         let array = (&raw mut retired::qfga).cast::<GArray>();
         if (*array).maxlen > 1000 {
-            garray::reovim_ga_clear(values().array(), array);
+            garray::reovim_ga_clear(array);
         } else {
             (*array).len = 0;
         }
@@ -37,11 +34,10 @@ unsafe fn clear() {
 }
 unsafe fn format(gap: *mut GArray, mut text: *const u8) {
     unsafe {
-        let arrays = values().array();
         let end = text.add(crate::text::length(text));
         while text < end {
             // Grow at the same boundaries as appending one byte at a time.
-            garray::grow(arrays, gap, 1);
+            garray::grow(gap, 1);
             let at = (*gap).data.add((*gap).len as usize);
             if *text == b'\n' {
                 *at = b' ';
@@ -111,7 +107,7 @@ unsafe fn range(gap: *mut GArray, e: *const Entry) {
         // Native IOSIZE is larger than the maximum four i32 fields plus separators.
         ptr::copy_nonoverlapping(output.as_ptr(), io, len);
         *io.add(len) = 0;
-        garray::reovim_ga_concat_len(values().array(), gap, io, len);
+        garray::reovim_ga_concat_len(gap, io, len);
     }
 }
 unsafe fn types(c: i32, n: i32) -> *mut u8 {
@@ -161,23 +157,19 @@ unsafe fn line(
 ) -> i32 {
     unsafe {
         let gap = get();
-        let arrays = values().array();
         if !custom.is_null() && *custom != 0 {
-            garray::reovim_ga_concat(arrays, gap, custom);
+            garray::reovim_ga_concat(gap, custom);
         } else {
             if !(*e).module.is_null() {
-                garray::reovim_ga_concat(arrays, gap, (*e).module);
+                garray::reovim_ga_concat(gap, (*e).module);
             } else if (*e).buffer != 0 {
-                let error_buffer = value::window::reovim_buflist_findnr(
-                    (*e).buffer,
-                    retired::window_host() as *const _,
-                );
+                let error_buffer = value::window::reovim_buflist_findnr((*e).buffer);
                 if !error_buffer.is_null()
                     && !(*field::<*mut u8>(error_buffer, BUFFER_NAME)).is_null()
                 {
                     if (*e).kind == 1 {
                         let tail = crate::paths::path_tail(*field(error_buffer, BUFFER_NAME));
-                        garray::reovim_ga_concat(arrays, gap, tail);
+                        garray::reovim_ga_concat(gap, tail);
                     } else {
                         let short = *field::<*mut u8>(error_buffer, BUFFER_SHORT_NAME);
                         if first
@@ -194,19 +186,19 @@ unsafe fn line(
                         } else {
                             (*e).filename
                         };
-                        garray::reovim_ga_concat(arrays, gap, name);
+                        garray::reovim_ga_concat(gap, name);
                     }
                 }
             }
-            garray::reovim_ga_append(arrays, gap, b'|');
+            garray::reovim_ga_append(gap, b'|');
             if (*e).line > 0 {
                 range(gap, e);
-                garray::reovim_ga_concat(arrays, gap, types(i32::from((*e).kind), (*e).number));
+                garray::reovim_ga_concat(gap, types(i32::from((*e).kind), (*e).number));
             } else if !(*e).pattern.is_null() {
                 format(gap, (*e).pattern);
             }
-            garray::reovim_ga_append(arrays, gap, b'|');
-            garray::reovim_ga_append(arrays, gap, b' ');
+            garray::reovim_ga_append(gap, b'|');
+            garray::reovim_ga_append(gap, b' ');
             format(
                 gap,
                 if (*gap).len > 3 {
@@ -216,16 +208,10 @@ unsafe fn line(
                 },
             );
         }
-        garray::reovim_ga_append(arrays, gap, 0);
+        garray::reovim_ga_append(gap, 0);
         i32::from(
-            crate::storage::memline::reovim_ml_append_buffer(
-                b,
-                n,
-                (*gap).data,
-                (*gap).len,
-                false,
-                retired::memline_host() as *const _,
-            ) != 0,
+            crate::storage::memline::reovim_ml_append_buffer(b, n, (*gap).data, (*gap).len, false)
+                != 0,
         )
     }
 }
@@ -242,8 +228,7 @@ unsafe fn callback(l: *mut List, win: i32, first: i32, last: i32) -> *mut value:
             (&raw mut retired::qftf_cb).cast()
         };
         if (*cb).kind != 0 {
-            let v = values();
-            let d = value::reovim_tv_dict_alloc_lock(v, 2);
+            let d = value::reovim_tv_dict_alloc_lock(2);
             for (key, n) in [
                 (c"quickfix", i64::from((*l).kind == 0)),
                 (c"winid", i64::from(win)),
@@ -251,7 +236,7 @@ unsafe fn callback(l: *mut List, win: i32, first: i32, last: i32) -> *mut value:
                 (c"start_idx", i64::from(first)),
                 (c"end_idx", i64::from(last)),
             ] {
-                value::reovim_tv_dict_add_nr(v, d, key.as_ptr().cast(), key.count_bytes(), n);
+                value::reovim_tv_dict_add_nr(d, key.as_ptr().cast(), key.count_bytes(), n);
             }
             (*d).refs += 1;
             let mut argument = Value {
@@ -273,10 +258,10 @@ unsafe fn callback(l: *mut List, win: i32, first: i32, last: i32) -> *mut value:
                         (*result).refs += 1;
                     }
                 }
-                value::clear_value(v, ret.as_mut_ptr());
+                value::clear_value(ret.as_mut_ptr());
             }
             *retired::textlock_ptr() -= 1;
-            value::reovim_tv_dict_unref(v, d);
+            value::reovim_tv_dict_unref(d);
         }
         retired::reovim_qf_render_recursive = false;
         result

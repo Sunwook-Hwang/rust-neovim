@@ -24,8 +24,6 @@ pub(super) use crate::upcalls_l4_eval::{
     reovim_upcall_l4e_cmd_changedir_func as changedir_func,
     reovim_upcall_l4e_cmd_vim_mkdir_emsg as vim_mkdir_emsg,
 };
-pub(super) use crate::value::typval_retired::{reovim_value_control_host, reovim_value_host};
-pub(super) use crate::value::window::reovim_window_host;
 
 #[inline]
 pub(super) unsafe fn file_open(fp: *mut c_void, name: *const u8, flags: i32, mode: i32) -> i32 {

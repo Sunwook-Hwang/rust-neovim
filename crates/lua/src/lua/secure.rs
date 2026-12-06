@@ -2,7 +2,6 @@
 #![allow(dead_code)]
 use super::*;
 use crate::ffi::luajit::{lua_getfield, lua_settable};
-use crate::lua::converter::executor::retired::reovim_lua_runtime_host;
 use crate::value::expression::evaluator::userfunc::ExCommand;
 use core::ffi::CStr;
 
@@ -20,16 +19,14 @@ unsafe fn secure_function(state: *mut State, name: *const u8) {
 /// Path is borrowed Native storage; Lua state belongs to this thread.
 pub unsafe extern "C-unwind" fn reovim_lua_read_secure(path: *const u8) -> *mut u8 {
     unsafe {
-        let runtime = &raw const reovim_lua_runtime_host;
-        let state = executor::reovim_lua_get_global(runtime);
+        let state = executor::reovim_lua_get_global();
         let top = lua_gettop(state);
         secure_function(state, c"read".as_ptr().cast());
         lua_pushstring(state, path);
-        if executor::reovim_lua_pcall(state, 1, 1, runtime) != 0 {
+        if executor::reovim_lua_pcall(state, 1, 1) != 0 {
             executor::reovim_lua_error(
                 state,
                 crate::os_shell::reovim_text_gettext(c"vim.secure.read: %.*s".as_ptr().cast()),
-                runtime,
             );
             lua_settop(state, top);
             return ptr::null_mut();
@@ -49,8 +46,7 @@ pub unsafe extern "C-unwind" fn reovim_lua_read_secure(path: *const u8) -> *mut 
 /// Action/path are borrowed C strings; Lua stack cleanup follows protected calls.
 pub unsafe extern "C-unwind" fn reovim_lua_trust(action: *const u8, path: *const u8) -> bool {
     unsafe {
-        let runtime = &raw const reovim_lua_runtime_host;
-        let state = executor::reovim_lua_get_global(runtime);
+        let state = executor::reovim_lua_get_global();
         let top = lua_gettop(state);
         secure_function(state, c"trust".as_ptr().cast());
         lua_createtable(state, 0, 0);
@@ -65,11 +61,10 @@ pub unsafe extern "C-unwind" fn reovim_lua_trust(action: *const u8, path: *const
             lua_pushstring(state, path);
         }
         lua_settable(state, -3);
-        if executor::reovim_lua_pcall(state, 1, 2, runtime) != 0 {
+        if executor::reovim_lua_pcall(state, 1, 2) != 0 {
             executor::reovim_lua_error(
                 state,
                 crate::os_shell::reovim_text_gettext(c"vim.secure.trust: %.*s".as_ptr().cast()),
-                runtime,
             );
             lua_settop(state, top);
             return false;

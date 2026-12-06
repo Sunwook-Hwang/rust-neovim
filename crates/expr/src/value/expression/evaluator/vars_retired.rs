@@ -5,25 +5,15 @@
 use super::funcs_retired::Data;
 use super::*;
 use crate::decoration::{ApiArray, ApiString};
-use crate::hashtab::HashHost;
 use crate::startup::globals_retired;
 use crate::value::expression::evaluator::LValue;
-use crate::value::expression::evaluator::{Builtin, EvaluatorHost, MpackParser, RandomState};
+use crate::value::expression::evaluator::{Builtin, MpackParser, RandomState};
 
 use crate::value::expression::evaluator::remaining_builtins::remaining_builtins_funcs_retired::get_function_name;
 
 #[inline]
-const fn reovim_window_host() -> *const crate::value::window::WindowHost {
-    (&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST).cast()
-}
-use crate::value::expression::reovim_expression_host;
-#[inline]
 const fn reovim_gc_host() -> *const gc::GcHost {
     (&raw const crate::value::expression::evaluator::retired::hosts::reovim_gc_host).cast()
-}
-#[inline]
-const fn reovim_hash_host() -> *const HashHost {
-    (&raw const crate::foundations::hashtab_retired::REOVIM_HASH_HOST).cast()
 }
 #[inline]
 const fn reovim_lvalue_host() -> *const lvalue::LValueHost {
@@ -400,9 +390,7 @@ pub(crate) unsafe extern "C" fn reovim_evaluator_script_dict(id: i32) -> *mut Di
 pub(crate) unsafe extern "C" fn reovim_evaluator_resolve_context() {
     unsafe {
         crate::upcalls::reovim_lua_set_sctx(
-            (&raw mut globals_retired::current_sctx).cast(),
-            crate::host_tables::lua_runtime(),
-        )
+            (&raw mut globals_retired::current_sctx).cast())
     }
 }
 
@@ -436,23 +424,21 @@ pub(crate) unsafe extern "C" fn reovim_evaluator_lua_callback(ref_id: i32) -> bo
             },
             1,
             ptr::null_mut(),
-            ptr::null_mut(),
-            crate::host_tables::lua_runtime(),
-        );
+            ptr::null_mut());
         rv.kind == 1 && rv.data.boolean
     }
 }
 
 pub(crate) unsafe extern "C" fn reovim_evaluator_lua_table(arg: *const Value) -> bool {
-    unsafe { crate::upcalls::reovim_lua_is_table(arg, crate::host_tables::lua_runtime()) }
+    unsafe { crate::upcalls::reovim_lua_is_table(arg) }
 }
 
 pub(crate) unsafe extern "C" fn reovim_evaluator_lua_register_table(arg: *const Value) -> *mut u8 {
-    unsafe { crate::upcalls::reovim_lua_table_callable(arg, crate::host_tables::lua_runtime()) }
+    unsafe { crate::upcalls::reovim_lua_table_callable(arg) }
 }
 
 pub(crate) unsafe extern "C" fn reovim_evaluator_lua_exists(name: *const u8) -> bool {
-    unsafe { crate::upcalls::reovim_lua_func_exists(name, crate::host_tables::lua_runtime()) }
+    unsafe { crate::upcalls::reovim_lua_func_exists(name) }
 }
 
 pub(crate) unsafe extern "C" fn reovim_evaluator_command_exists(name: *const u8) -> i32 {
@@ -463,8 +449,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_evaluator_lua_eval(
     text: *const u8,
     len: usize,
     argvars: *mut Value,
-    rettv: *mut Value,
-) {
+    rettv: *mut Value) {
     unsafe {
         crate::upcalls::reovim_lua_typval_eval(
             ApiString {
@@ -472,70 +457,56 @@ pub(crate) unsafe extern "C-unwind" fn reovim_evaluator_lua_eval(
                 size: len,
             },
             argvars,
-            rettv,
-            crate::host_tables::lua_runtime(),
-        )
+            rettv)
     }
 }
 
 pub(crate) unsafe extern "C" fn reovim_evaluator_json_decode(
     buf: *const u8,
     buf_len: usize,
-    rettv: *mut Value,
-) -> i32 {
+    rettv: *mut Value) -> i32 {
     unsafe {
         crate::value::decode::json::reovim_json_decode(
-            &raw const crate::value::decode::json::retired::reovim_decode_host,
             buf,
             buf_len,
-            rettv,
-        )
+            rettv)
     }
 }
 
 pub(crate) unsafe extern "C" fn reovim_evaluator_unpack_value(
     buf: *mut *const u8,
     len: *mut usize,
-    rettv: *mut Value,
-) -> i32 {
+    rettv: *mut Value) -> i32 {
     unsafe {
         crate::value::decode::msgpack::reovim_mpack_unpack(
-            &raw const crate::value::decode::json::retired::reovim_decode_host,
             buf,
             len,
-            rettv,
-        )
+            rettv)
     }
 }
 
 pub(crate) unsafe extern "C" fn reovim_evaluator_parse_value(
     parser: *mut MpackParser,
     buf: *mut *const u8,
-    len: *mut usize,
-) -> i32 {
+    len: *mut usize) -> i32 {
     unsafe {
         crate::value::decode::msgpack::reovim_mpack_parse(
-            &raw const crate::value::decode::json::retired::reovim_decode_host,
             parser.cast(),
             buf,
-            len,
-        )
+            len)
     }
 }
 
 pub(crate) unsafe extern "C" fn reovim_evaluator_parser_error_free(parser: *mut MpackParser) {
     unsafe {
         crate::value::decode::msgpack::reovim_mpack_error_free(
-            &raw const crate::value::decode::json::retired::reovim_decode_host,
-            parser.cast(),
-        )
+            parser.cast())
     }
 }
 
 pub(crate) unsafe extern "C" fn reovim_evaluator_function_completion(
     xp: *mut c_void,
-    idx: i32,
-) -> *mut u8 {
+    idx: i32) -> *mut u8 {
     unsafe { get_function_name(xp, idx) }
 }
 
@@ -547,8 +518,7 @@ pub(crate) unsafe extern "C" fn reovim_evaluator_item_lock(
     tv: *mut Value,
     deep: i32,
     lock: bool,
-    check_refcount: bool,
-) {
+    check_refcount: bool) {
     unsafe { crate::value::typval_retired::entry_tv_item_lock(tv, deep, lock, check_refcount) }
 }
 
@@ -566,8 +536,7 @@ pub(crate) unsafe extern "C" fn reovim_evaluator_option_func(opt_idx: i32) -> bo
 
 pub(crate) unsafe extern "C" fn reovim_evaluator_value_buffer(
     tv: *const Value,
-    curtab_only: bool,
-) -> *mut c_void {
+    curtab_only: bool) -> *mut c_void {
     unsafe { tv_get_buf(tv.cast_mut(), i32::from(curtab_only)) }
 }
 
@@ -600,267 +569,265 @@ pub struct RetiredVariableTable {
     prefix_capacity: *mut usize,
 }
 
-impl parser::VariableHost {
+pub mod var_host_fns {
+    use super::*;
+
     #[inline(always)]
-    pub(crate) fn indices(&self) -> *const i32 {
+    pub(crate) fn indices() -> *const i32 {
         (&raw const reovim_variable_indices).cast()
     }
     #[inline(always)]
-    pub(crate) fn redir_name(&self) -> *mut *mut u8 {
+    pub(crate) fn redir_name() -> *mut *mut u8 {
         &raw mut redir_varname
     }
     #[inline(always)]
-    pub(crate) fn redir_value(&self) -> *mut *mut LValue {
+    pub(crate) fn redir_value() -> *mut *mut LValue {
         &raw mut redir_lval
     }
     #[inline(always)]
-    pub(crate) fn redir_end(&self) -> *mut *mut u8 {
+    pub(crate) fn redir_end() -> *mut *mut u8 {
         &raw mut redir_endp
     }
     #[inline(always)]
-    pub(crate) fn redir_array(&self) -> *mut GArray {
+    pub(crate) fn redir_array() -> *mut GArray {
         &raw mut redir_ga
     }
     #[inline(always)]
-    pub(crate) fn prefix_buffer(&self) -> *mut *mut u8 {
+    pub(crate) fn prefix_buffer() -> *mut *mut u8 {
         &raw mut varnamebuf
     }
     #[inline(always)]
-    pub(crate) fn prefix_capacity(&self) -> *mut usize {
+    pub(crate) fn prefix_capacity() -> *mut usize {
         &raw mut varnamebuflen
     }
+
 }
+
 
 unsafe impl Sync for RetiredVariableTable {}
 
-pub static reovim_evaluator_host: EvaluatorHost = EvaluatorHost(0);
+pub mod eval_host_fns {
+    use super::*;
 
-impl EvaluatorHost {
     #[inline(always)]
-    pub(crate) fn window_owner(&self) -> *const crate::value::window::WindowHost {
-        reovim_window_host()
-    }
-    #[inline(always)]
-    pub(crate) fn expression(&self) -> *const ExpressionHost {
-        &raw const reovim_expression_host
-    }
-    #[inline(always)]
-    pub(crate) fn compat_table(&self) -> *mut HashTable {
+    pub(crate) fn compat_table() -> *mut HashTable {
         COMPAT_HASHTAB.with(core::cell::UnsafeCell::get)
     }
     #[inline(always)]
-    pub fn global_dict(&self) -> *mut Dict {
+    pub fn global_dict() -> *mut Dict {
         GLOBVARDICT.with(core::cell::UnsafeCell::get)
     }
     #[inline(always)]
-    pub fn vim_dict(&self) -> *mut Dict {
+    pub fn vim_dict() -> *mut Dict {
         VIMVARDICT.with(core::cell::UnsafeCell::get)
     }
     #[inline(always)]
-    pub(crate) fn script_id(&self) -> *mut i32 {
+    pub(crate) fn script_id() -> *mut i32 {
         (&raw mut globals_retired::current_sctx).cast()
     }
     #[inline(always)]
-    pub(crate) fn script_count(&self) -> *const i32 {
+    pub(crate) fn script_count() -> *const i32 {
         (&raw const script_items).cast()
     }
     #[inline(always)]
-    pub(crate) fn sandbox(&self) -> *const i32 {
+    pub(crate) fn sandbox() -> *const i32 {
         (&raw const globals_retired::sandbox).cast()
     }
     #[inline(always)]
-    pub(crate) fn illvar(&self) -> *const u8 {
+    pub(crate) fn illvar() -> *const u8 {
         c"E461: Illegal variable name: %s".as_ptr().cast()
     }
     #[inline(always)]
-    pub(crate) fn fixed_var(&self) -> *const u8 {
+    pub(crate) fn fixed_var() -> *const u8 {
         c"E795: Cannot delete variable %.*s".as_ptr().cast()
     }
     #[inline(always)]
-    pub(crate) fn readonly_var(&self) -> *const u8 {
+    pub(crate) fn readonly_var() -> *const u8 {
         c"E46: Cannot change read-only variable \"%.*s\""
             .as_ptr()
             .cast()
     }
     #[inline(always)]
-    pub(crate) fn sandbox_var(&self) -> *const u8 {
+    pub(crate) fn sandbox_var() -> *const u8 {
         c"E794: Cannot set variable in the sandbox: \"%.*s\""
             .as_ptr()
             .cast()
     }
     #[inline(always)]
-    pub(crate) fn no_hlsearch(&self) -> *mut bool {
+    pub(crate) fn no_hlsearch() -> *mut bool {
         (&raw mut globals_retired::no_hlsearch).cast()
     }
     #[inline(always)]
-    pub(crate) fn ignorecase(&self) -> *const i32 {
+    pub(crate) fn ignorecase() -> *const i32 {
         (&raw const globals_retired::p_ic).cast()
     }
     #[inline(always)]
-    pub(crate) fn emsg_skip(&self) -> *mut i32 {
+    pub(crate) fn emsg_skip() -> *mut i32 {
         (&raw mut globals_retired::emsg_skip).cast()
     }
     #[inline(always)]
-    pub(crate) fn textlock(&self) -> *mut i32 {
+    pub(crate) fn textlock() -> *mut i32 {
         (&raw mut globals_retired::textlock).cast()
     }
     #[inline(always)]
-    pub(crate) fn invexpr(&self) -> *const u8 {
+    pub(crate) fn invexpr() -> *const u8 {
         c"E15: Invalid expression: \"%s\"".as_ptr().cast()
     }
     #[inline(always)]
-    pub(crate) fn trailing_arg(&self) -> *const u8 {
+    pub(crate) fn trailing_arg() -> *const u8 {
         c"E488: Trailing characters: %s".as_ptr().cast()
     }
     #[inline(always)]
-    pub(crate) fn index_funcref(&self) -> *const u8 {
+    pub(crate) fn index_funcref() -> *const u8 {
         c"E695: Cannot index a Funcref".as_ptr().cast()
     }
     #[inline(always)]
-    pub(crate) fn index_float(&self) -> *const u8 {
+    pub(crate) fn index_float() -> *const u8 {
         c"E806: Using a Float as a String".as_ptr().cast()
     }
     #[inline(always)]
-    pub(crate) fn index_special(&self) -> *const u8 {
+    pub(crate) fn index_special() -> *const u8 {
         c"E909: Cannot index a special variable".as_ptr().cast()
     }
     #[inline(always)]
-    pub(crate) fn stray_curly(&self) -> *const u8 {
+    pub(crate) fn stray_curly() -> *const u8 {
         c"E1278: Stray '}' without a matching '{': %s"
             .as_ptr()
             .cast()
     }
     #[inline(always)]
-    pub(crate) fn emsg_off(&self) -> *mut i32 {
+    pub(crate) fn emsg_off() -> *mut i32 {
         (&raw mut globals_retired::emsg_off).cast()
     }
     #[inline(always)]
-    pub(crate) fn evaluate_context(&self) -> *mut EvalArg {
+    pub(crate) fn evaluate_context() -> *mut EvalArg {
         (&raw mut globals_retired::EVALARG_EVALUATE).cast()
     }
     #[inline(always)]
-    pub(crate) fn list_end(&self) -> *const u8 {
+    pub(crate) fn list_end() -> *const u8 {
         c"E697: Missing end of List ']': %s".as_ptr().cast()
     }
     #[inline(always)]
-    pub(crate) fn cpoptions(&self) -> *mut *mut u8 {
+    pub(crate) fn cpoptions() -> *mut *mut u8 {
         (&raw mut globals_retired::p_cpo).cast()
     }
     #[inline(always)]
-    pub(crate) fn empty_option(&self) -> *mut u8 {
+    pub(crate) fn empty_option() -> *mut u8 {
         (&raw mut globals_retired::empty_string_option).cast()
     }
     #[inline(always)]
-    pub fn gc(&self) -> *const gc::GcHost {
+    pub fn gc() -> *const gc::GcHost {
         reovim_gc_host()
     }
     #[inline(always)]
-    pub(crate) fn double_semicolon(&self) -> *const u8 {
+    pub(crate) fn double_semicolon() -> *const u8 {
         c"E452: Double ; in list of variables".as_ptr().cast()
     }
     #[inline(always)]
-    pub(crate) fn invarg(&self) -> *const u8 {
+    pub(crate) fn invarg() -> *const u8 {
         c"E475: Invalid argument: %s".as_ptr().cast()
     }
     #[inline(always)]
-    pub(crate) fn callback_depth(&self) -> *mut i32 {
-        super::super::retired::reovim_callback_depth_ptr()
+    pub(crate) fn callback_depth() -> *mut i32 {
+        super::super::super::retired::reovim_callback_depth_ptr()
     }
     #[inline(always)]
-    pub(crate) fn max_callback_depth(&self) -> *const i64 {
+    pub(crate) fn max_callback_depth() -> *const i64 {
         (&raw const globals_retired::p_mfd).cast()
     }
     #[inline(always)]
-    pub(crate) fn empty_func(&self) -> *const u8 {
+    pub(crate) fn empty_func() -> *const u8 {
         c"E1192: Empty function name".as_ptr().cast()
     }
     #[inline(always)]
-    pub(crate) fn command_recursive(&self) -> *const u8 {
+    pub(crate) fn command_recursive() -> *const u8 {
         c"E169: Command too recursive".as_ptr().cast()
     }
     #[inline(always)]
-    pub(crate) fn too_many_args(&self) -> *const u8 {
+    pub(crate) fn too_many_args() -> *const u8 {
         c"E118: Too many arguments for function: %s".as_ptr().cast()
     }
     #[inline(always)]
-    pub(crate) fn too_few_args(&self) -> *const u8 {
+    pub(crate) fn too_few_args() -> *const u8 {
         c"E119: Not enough arguments for function: %s"
             .as_ptr()
             .cast()
     }
     #[inline(always)]
-    pub(crate) fn need_clear_eos(&self) -> *mut bool {
+    pub(crate) fn need_clear_eos() -> *mut bool {
         (&raw mut globals_retired::need_clr_eos).cast()
     }
     #[inline(always)]
-    pub(crate) fn unknown_func(&self) -> *const u8 {
+    pub(crate) fn unknown_func() -> *const u8 {
         c"E117: Unknown function: %s".as_ptr().cast()
     }
     #[inline(always)]
-    pub(crate) fn random(&self) -> *mut RandomState {
+    pub(crate) fn random() -> *mut RandomState {
         REOVIM_RANDOM_STATE.with(core::cell::UnsafeCell::get)
     }
     #[inline(always)]
-    pub(crate) fn lock_unlock(&self) -> *const u8 {
+    pub(crate) fn lock_unlock() -> *const u8 {
         c"E940: Cannot lock or unlock variable %s".as_ptr().cast()
     }
     #[inline(always)]
-    pub(crate) fn unknown_option(&self) -> *const u8 {
+    pub(crate) fn unknown_option() -> *const u8 {
         c"E355: Unknown option: %s".as_ptr().cast()
     }
     #[inline(always)]
-    pub(crate) fn string_required(&self) -> *const u8 {
+    pub(crate) fn string_required() -> *const u8 {
         c"E928: String required".as_ptr().cast()
     }
     #[inline(always)]
-    pub(crate) fn current_buffer(&self) -> *mut *mut c_void {
+    pub(crate) fn current_buffer() -> *mut *mut c_void {
         (&raw mut globals_retired::curbuf).cast()
     }
     #[inline(always)]
-    pub(crate) fn current_window(&self) -> *mut *mut c_void {
+    pub(crate) fn current_window() -> *mut *mut c_void {
         (&raw mut globals_retired::curwin).cast()
     }
     #[inline(always)]
-    pub(crate) fn current_tab(&self) -> *mut *mut c_void {
+    pub(crate) fn current_tab() -> *mut *mut c_void {
         (&raw mut globals_retired::curtab).cast()
     }
     #[inline(always)]
-    pub(crate) fn last_tab(&self) -> *mut *mut c_void {
+    pub(crate) fn last_tab() -> *mut *mut c_void {
         (&raw mut globals_retired::lastused_tabpage).cast()
     }
     #[inline(always)]
-    pub(crate) fn first_window(&self) -> *mut *mut c_void {
+    pub(crate) fn first_window() -> *mut *mut c_void {
         (&raw mut globals_retired::firstwin).cast()
     }
     #[inline(always)]
-    pub(crate) fn list_argument(&self) -> *const u8 {
+    pub(crate) fn list_argument() -> *const u8 {
         c"E686: Argument of %s must be a List".as_ptr().cast()
     }
     #[inline(always)]
-    pub(crate) fn list_blob_argument(&self) -> *const u8 {
+    pub(crate) fn list_blob_argument() -> *const u8 {
         c"E899: Argument of %s must be a List or Blob"
             .as_ptr()
             .cast()
     }
     #[inline(always)]
-    pub(crate) fn list_dict_blob(&self) -> *const u8 {
+    pub(crate) fn list_dict_blob() -> *const u8 {
         c"E896: Argument of %s must be a List, Dictionary or Blob"
             .as_ptr()
             .cast()
     }
     #[inline(always)]
-    pub(crate) fn invalid_argument_value(&self) -> *const u8 {
+    pub(crate) fn invalid_argument_value() -> *const u8 {
         c"E475: Invalid value for argument %s".as_ptr().cast()
     }
     #[inline(always)]
-    pub(crate) fn invalid_buffer_name(&self) -> *const u8 {
+    pub(crate) fn invalid_buffer_name() -> *const u8 {
         c"E158: Invalid buffer name: %s".as_ptr().cast()
     }
     #[inline(always)]
-    pub(crate) fn buffer_not_loaded(&self) -> *const u8 {
+    pub(crate) fn buffer_not_loaded() -> *const u8 {
         c"E681: Buffer is not loaded".as_ptr().cast()
     }
+
 }
+
 
 #[unsafe(export_name = "reovim_variable_host")]
 pub static reovim_variable_host: RetiredVariableTable = RetiredVariableTable {
@@ -873,122 +840,105 @@ pub static reovim_variable_host: RetiredVariableTable = RetiredVariableTable {
     prefix_capacity: &raw mut varnamebuflen,
 };
 
-pub static reovim_var_runtime_host: VarRuntimeHost = VarRuntimeHost(0);
+pub mod var_runtime_host {
+    use super::*;
 
-impl VarRuntimeHost {
     #[inline(always)]
-    pub(crate) fn window_control(&self) -> *const crate::value::window::control::ControlHost {
-        &raw const crate::value::window::retired::reovim_window_control_host
-    }
-    #[inline(always)]
-    pub fn evaluator(&self) -> *const EvaluatorHost {
-        &raw const reovim_evaluator_host
-    }
-    #[inline(always)]
-    pub fn user(&self) -> *const userfunc::UserFunctionHost {
-        &raw const super::super::userfunc::retired::reovim_user_function_host
-    }
-    #[inline(always)]
-    pub(crate) fn hash(&self) -> *const HashHost {
-        reovim_hash_host()
-    }
-    #[inline(always)]
-    pub(crate) fn vimvars(&self) -> *mut VimVar {
+    pub(crate) fn vimvars() -> *mut VimVar {
         VIMVARS.with(core::cell::UnsafeCell::get).cast()
     }
     #[inline(always)]
-    pub(crate) fn reset_indices(&self) -> *const i32 {
+    pub(crate) fn reset_indices() -> *const i32 {
         (&raw const reovim_vars_option_reset).cast()
     }
     #[inline(always)]
-    pub(crate) fn locals_used(&self) -> *mut *mut bool {
-        super::super::retired::eval_lavars_used_ptr()
+    pub(crate) fn locals_used() -> *mut *mut bool {
+        super::super::super::retired::eval_lavars_used_ptr()
     }
     #[inline(always)]
-    pub(crate) fn global_scope(&self) -> *mut DictItem {
+    pub(crate) fn global_scope() -> *mut DictItem {
         GLOBVARS_VAR.with(core::cell::UnsafeCell::get).cast()
     }
     #[inline(always)]
-    pub(crate) fn vim_scope(&self) -> *mut DictItem {
+    pub(crate) fn vim_scope() -> *mut DictItem {
         VIMVARS_VAR.with(core::cell::UnsafeCell::get).cast()
     }
     #[inline(always)]
-    pub(crate) fn msgpack_names(&self) -> *const *const u8 {
+    pub(crate) fn msgpack_names() -> *const *const u8 {
         (&raw const msgpack_type_names).cast()
     }
     #[inline(always)]
-    pub(crate) fn msgpack_lists(&self) -> *mut *const List {
+    pub(crate) fn msgpack_lists() -> *mut *const List {
         (&raw mut eval_msgpack_type_lists).cast()
     }
     #[inline(always)]
-    pub(crate) fn init_indices(&self) -> *const i32 {
+    pub(crate) fn init_indices() -> *const i32 {
         (&raw const reovim_vars_init_indices).cast()
     }
     #[inline(always)]
-    pub(crate) fn seeds(&self) -> *const InitSeed {
+    pub(crate) fn seeds() -> *const InitSeed {
         (&raw const reovim_vars_init_seeds).cast()
     }
     #[inline(always)]
-    pub(crate) fn screen_column(&self) -> *const i32 {
+    pub(crate) fn screen_column() -> *const i32 {
         (&raw const globals_retired::sc_col).cast()
     }
     #[inline(always)]
-    pub(crate) fn text(&self) -> *const crate::value::expression::text::TextHost {
-        &raw const crate::value::expression::text::retired::reovim_text_host
-    }
     #[inline(always)]
-    pub(crate) fn completion(&self) -> *mut VarCompletion {
+    pub(crate) fn completion() -> *mut VarCompletion {
         REOVIM_VARS_COMPLETION.with(core::cell::UnsafeCell::get)
     }
     #[inline(always)]
-    pub(crate) fn prefix_buffer(&self) -> *mut *mut u8 {
+    pub(crate) fn prefix_buffer() -> *mut *mut u8 {
         &raw mut varnamebuf
     }
     #[inline(always)]
-    pub(crate) fn prefix_capacity(&self) -> *mut usize {
+    pub(crate) fn prefix_capacity() -> *mut usize {
         &raw mut varnamebuflen
     }
     #[inline(always)]
-    pub(crate) fn script_context(&self) -> *mut parser::ScriptContext {
+    pub(crate) fn script_context() -> *mut parser::ScriptContext {
         (&raw mut globals_retired::current_sctx).cast()
     }
     #[inline(always)]
-    pub(crate) fn expr_indices(&self) -> *const i32 {
+    pub(crate) fn expr_indices() -> *const i32 {
         (&raw const reovim_vars_expr_indices).cast()
     }
     #[inline(always)]
-    pub(crate) fn expr_options(&self) -> *const i32 {
+    pub(crate) fn expr_options() -> *const i32 {
         (&raw const reovim_vars_expr_options).cast()
     }
     #[inline(always)]
-    pub(crate) fn charconvert_expr(&self) -> *mut *mut u8 {
+    pub(crate) fn charconvert_expr() -> *mut *mut u8 {
         (&raw mut globals_retired::p_ccv).cast()
     }
     #[inline(always)]
-    pub(crate) fn diff_expr(&self) -> *mut *mut u8 {
+    pub(crate) fn diff_expr() -> *mut *mut u8 {
         (&raw mut globals_retired::p_dex).cast()
     }
     #[inline(always)]
-    pub(crate) fn patch_expr(&self) -> *mut *mut u8 {
+    pub(crate) fn patch_expr() -> *mut *mut u8 {
         (&raw mut globals_retired::p_pex).cast()
     }
     #[inline(always)]
-    pub(crate) fn verbose(&self) -> *const i64 {
+    pub(crate) fn verbose() -> *const i64 {
         (&raw const globals_retired::p_verbose).cast()
     }
     #[inline(always)]
-    pub(crate) fn invalid_argument(&self) -> *const u8 {
+    pub(crate) fn invalid_argument() -> *const u8 {
         c"E474: Invalid argument".as_ptr().cast()
     }
     #[inline(always)]
-    pub(crate) fn severe(&self) -> *mut bool {
+    pub(crate) fn severe() -> *mut bool {
         (&raw mut globals_retired::emsg_severe).cast()
     }
     #[inline(always)]
-    pub(crate) fn lvalue(&self) -> *const lvalue::LValueHost {
+    pub(crate) fn lvalue() -> *const lvalue::LValueHost {
         reovim_lvalue_host()
     }
+
 }
+
 
 /// # Safety
 /// Retains the GC script count bridge of the retired `eval/vars.c`.
@@ -1021,7 +971,7 @@ macro_rules! var_entry {
         #[allow(clippy::too_many_arguments)]
         #[unsafe(export_name = $c)]
         pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
-            unsafe { super::$target($($arg,)* &raw const reovim_var_runtime_host) }
+            unsafe { super::$target($($arg),* ) }
         }
     };
     (internal $c:literal, $name:ident, $target:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
@@ -1029,7 +979,7 @@ macro_rules! var_entry {
         /// Internal Rust entry point of the retired `eval/vars.c`.
         #[allow(clippy::too_many_arguments)]
         pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
-            unsafe { super::$target($($arg,)* &raw const reovim_var_runtime_host) }
+            unsafe { super::$target($($arg),* ) }
         }
     };
 }
@@ -1041,7 +991,7 @@ macro_rules! eval_entry {
         #[allow(clippy::too_many_arguments)]
         #[unsafe(export_name = $c)]
         pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
-            unsafe { $target(&raw const reovim_evaluator_host $(, $arg)*) }
+            unsafe { $target($( $arg),*) }
         }
     };
     (internal $c:literal, $name:ident, $target:path, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
@@ -1049,7 +999,7 @@ macro_rules! eval_entry {
         /// Internal Rust entry point of the retired `eval/vars.c`.
         #[allow(clippy::too_many_arguments)]
         pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
-            unsafe { $target(&raw const reovim_evaluator_host $(, $arg)*) }
+            unsafe { $target($( $arg),*) }
         }
     };
 }
@@ -1151,40 +1101,40 @@ eval_entry!(internal "var_redir_stop", entry_var_redir_stop, super::super::parse
 /// # Safety
 /// Retains the C entry point of the retired `eval/vars.c`; same contract as the C function.
 pub unsafe extern "C" fn f_gettabvar(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
-    unsafe { super::super::reovim_f_gettabvar(&raw const reovim_evaluator_host, argvars, rettv) }
+    unsafe { super::super::reovim_f_gettabvar(argvars, rettv) }
 }
 /// # Safety
 /// Retains the C entry point of the retired `eval/vars.c`; same contract as the C function.
 pub unsafe extern "C" fn f_gettabwinvar(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
-    unsafe { super::reovim_vars_gettabwinvar(argvars, rettv, &raw const reovim_var_runtime_host) }
+    unsafe { super::reovim_vars_gettabwinvar(argvars, rettv) }
 }
 /// # Safety
 /// Retains the C entry point of the retired `eval/vars.c`; same contract as the C function.
 pub unsafe extern "C" fn f_getwinvar(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
-    unsafe { super::reovim_vars_getwinvar(argvars, rettv, &raw const reovim_var_runtime_host) }
+    unsafe { super::reovim_vars_getwinvar(argvars, rettv) }
 }
 /// # Safety
 /// Retains the C entry point of the retired `eval/vars.c`; same contract as the C function.
 pub unsafe extern "C" fn f_getbufvar(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
-    unsafe { super::reovim_vars_getbufvar(argvars, rettv, &raw const reovim_var_runtime_host) }
+    unsafe { super::reovim_vars_getbufvar(argvars, rettv) }
 }
 /// # Safety
 /// Retains the C entry point of the retired `eval/vars.c`; same contract as the C function.
 pub unsafe extern "C" fn f_settabvar(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
-    unsafe { super::super::reovim_f_settabvar(&raw const reovim_evaluator_host, argvars, rettv) }
+    unsafe { super::super::reovim_f_settabvar(argvars, rettv) }
 }
 /// # Safety
 /// Retains the C entry point of the retired `eval/vars.c`; same contract as the C function.
 pub unsafe extern "C" fn f_settabwinvar(argvars: *mut Value, _rettv: *mut Value, _fptr: Data) {
-    unsafe { super::reovim_vars_settabwinvar(argvars, &raw const reovim_var_runtime_host) }
+    unsafe { super::reovim_vars_settabwinvar(argvars) }
 }
 /// # Safety
 /// Retains the C entry point of the retired `eval/vars.c`; same contract as the C function.
 pub unsafe extern "C" fn f_setwinvar(argvars: *mut Value, _rettv: *mut Value, _fptr: Data) {
-    unsafe { super::reovim_vars_setwinvar(argvars, &raw const reovim_var_runtime_host) }
+    unsafe { super::reovim_vars_setwinvar(argvars) }
 }
 /// # Safety
 /// Retains the C entry point of the retired `eval/vars.c`; same contract as the C function.
 pub unsafe extern "C" fn f_setbufvar(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
-    unsafe { super::super::reovim_f_setbufvar(&raw const reovim_evaluator_host, argvars, rettv) }
+    unsafe { super::super::reovim_f_setbufvar(argvars, rettv) }
 }

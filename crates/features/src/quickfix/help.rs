@@ -19,13 +19,14 @@ unsafe fn field<T>(p: *mut c_void, n: usize) -> *mut T {
 }
 unsafe fn location(new: *mut bool) -> *mut Stack {
     unsafe {
-        let w = retired::window_host();
-        let owner = &retired::reovim_quickfix_host;
         let p = if open::is_type(
-            *field(*w.current_win(), crate::value::window::WIN_BUFFER),
+            *field(
+                *crate::value::window::host::current_win(),
+                crate::value::window::WIN_BUFFER,
+            ),
             0,
         ) {
-            *w.current_win()
+            *crate::value::window::host::current_win()
         } else {
             open::reovim_qf_open_find_help()
         };
@@ -35,7 +36,7 @@ unsafe fn location(new: *mut bool) -> *mut Stack {
             *field(p, crate::quickfix::OFF_WIN_LL)
         };
         if s.is_null() {
-            s = super::reovim_qf_alloc_stack(1, 1, owner);
+            s = super::reovim_qf_alloc_stack(1, 1);
             *new = true;
         }
         s
@@ -59,7 +60,6 @@ unsafe fn file(list: *mut List, name: *mut u8, m: *mut Match) {
                 (&raw mut crate::startup::globals_retired::IObuff).cast::<u8>(),
                 0,
                 false,
-                &raw const crate::regex::reovim_regex_host,
             ) {
                 let mut n =
                     string_len((&raw mut crate::startup::globals_retired::IObuff).cast::<u8>());
@@ -158,7 +158,6 @@ unsafe fn runtime(list: *mut List, m: *mut Match, lang: *const u8) {
                 (&raw mut crate::startup::globals_retired::NameBuff).cast::<u8>(),
                 4096,
                 c",".as_ptr().cast_mut().cast(),
-                retired::option_host() as *const _,
             );
             directory(
                 list,
@@ -171,9 +170,7 @@ unsafe fn runtime(list: *mut List, m: *mut Match, lang: *const u8) {
 }
 unsafe fn execute(e: *mut Exarg) {
     unsafe {
-        let w = retired::window_host();
-        let owner = &retired::reovim_quickfix_host;
-        let mut s = *owner.global();
+        let mut s = *super::global();
         assert!(!s.is_null());
         let name: *mut u8 = if (*e).cmdidx == IDS[0] {
             c"helpgrep".as_ptr().cast_mut().cast()
@@ -183,48 +180,40 @@ unsafe fn execute(e: *mut Exarg) {
             ptr::null_mut()
         };
         let event = |post: bool| {
-            let b = *w.current_buf();
+            let b = *crate::value::window::host::current_buf();
             dispatch::reovim_autocmd_apply(
                 intake::EVENTS[usize::from(post)],
                 name,
                 *field(b, render::BUFFER_NAME),
                 true,
                 b,
-                &raw const retired::reovim_autocmd_dispatch_host,
             )
         };
         if !name.is_null() && event(false) && crate::upcalls_l4_eval::reovim_upcall_l4e_aborting() {
             return;
         }
         let saved = *retired::p_cpo_ptr();
-        *retired::p_cpo_ptr() = retired::option_host().empty();
+        *retired::p_cpo_ptr() = crate::options::host::empty();
         let mut new = false;
         if crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_is_loclist((*e).cmdidx) {
             s = location(&mut new);
         }
-        super::reovim_qf_increment_busy(owner);
+        super::reovim_qf_increment_busy();
         let lang = crate::upcalls_l4_eval::reovim_upcall_l4e_help_language((*e).arg);
         let mut m: Match = mem::zeroed();
-        m.prog = regex::reovim_vim_regcomp(
-            (*e).arg,
-            FLAGS[1],
-            &raw const crate::regex::reovim_regex_host,
-        );
+        m.prog = regex::reovim_vim_regcomp((*e).arg, FLAGS[1]);
         let updated = !m.prog.is_null();
         if updated {
-            super::reovim_qf_new_list(s, command::reovim_qf_command_title(*(*e).cmdlinep), owner);
+            super::reovim_qf_new_list(s, command::reovim_qf_command_title(*(*e).cmdlinep));
             let list = super::reovim_qf_current_list(s);
             runtime(list, &mut m, lang);
-            regex::boundaries::reovim_regex_free_program(
-                m.prog,
-                &raw const retired::reovim_regex_boundary_host,
-            );
+            regex::boundaries::reovim_regex_free_program(m.prog);
             (*list).none_valid = false;
             (*list).current = (*list).first;
             (*list).index = 1;
             super::reovim_qf_changed(list);
         }
-        if *retired::p_cpo_ptr() == retired::option_host().empty() {
+        if *retired::p_cpo_ptr() == crate::options::host::empty() {
             *retired::p_cpo_ptr() = saved;
         } else {
             if **retired::p_cpo_ptr() == 0 {
@@ -240,10 +229,9 @@ unsafe fn execute(e: *mut Exarg) {
                         },
                     },
                     0,
-                    retired::option_host() as *const _,
                 );
             }
-            options::free_option(retired::option_host(), saved);
+            options::free_option(saved);
         }
         if updated {
             buffer::reovim_qf_buffer_update(s, ptr::null_mut());
@@ -251,7 +239,7 @@ unsafe fn execute(e: *mut Exarg) {
         if !name.is_null() {
             event(true);
             if !new && (*s).kind == 1 && properties::reovim_qf_find_file_window(s).is_null() {
-                super::reovim_qf_decrement_busy(owner);
+                super::reovim_qf_decrement_busy();
                 return;
             }
         }
@@ -263,16 +251,22 @@ unsafe fn execute(e: *mut Exarg) {
                 &[crate::message::FormatArg::Str((*e).arg)],
             );
         }
-        super::reovim_qf_decrement_busy(owner);
+        super::reovim_qf_decrement_busy();
         if (*e).cmdidx == IDS[1] {
-            let slot = field::<*mut Stack>(*w.current_win(), crate::quickfix::OFF_WIN_LL);
+            let slot = field::<*mut Stack>(
+                *crate::value::window::host::current_win(),
+                crate::quickfix::OFF_WIN_LL,
+            );
             if !open::is_type(
-                *field(*w.current_win(), crate::value::window::WIN_BUFFER),
+                *field(
+                    *crate::value::window::host::current_win(),
+                    crate::value::window::WIN_BUFFER,
+                ),
                 0,
             ) || *slot == s
             {
                 if new {
-                    super::reovim_qf_free_location(&mut s, owner);
+                    super::reovim_qf_free_location(&mut s);
                 }
             } else if (*slot).is_null() && new {
                 *slot = s;

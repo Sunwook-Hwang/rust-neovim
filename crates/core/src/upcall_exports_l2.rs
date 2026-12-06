@@ -145,10 +145,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_mf_error(kind: i32) {
             0 => {
                 crate::message::emsg(c"E72: Close error on swap file".as_ptr().cast());
             }
-            1 => crate::message::reovim_iemsg(
-                c"E293: Block was not locked".as_ptr().cast(),
-                &raw const crate::decoration_provider::reovim_message_core_host,
-            ),
+            1 => crate::message::reovim_iemsg(c"E293: Block was not locked".as_ptr().cast()),
             2 => perror(c"E294: Seek error in swap file read"),
             3 => perror(c"E295: Read error in swap file"),
             4 => perror(c"E296: Seek error in swap file write"),
@@ -194,65 +191,44 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_diff_ml_get_length(
     lnum: i32,
 ) -> i32 {
     // SAFETY: forwards to `reovim_ml_get_length` with the active memline host.
-    unsafe {
-        crate::storage::memline::reovim_ml_get_length(
-            buffer,
-            lnum,
-            &crate::storage::memline::native::REOVIM_MEMLINE_HOST.0,
-        )
-    }
+    unsafe { crate::storage::memline::reovim_ml_get_length(buffer, lnum) }
 }
 
 /// # Safety
-/// `read_host` must point to a valid `crate::fileio::read_support::ReadHost`.
+/// Caller must ensure the option table is initialized.
 #[unsafe(export_name = "reovim_upcall_l2_fileio_default_fileformat")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_default_fileformat(
-    read_host: *const c_void,
-) -> i32 {
-    // SAFETY: caller guarantees `read_host` points to a live `ReadHost`.
-    unsafe {
-        let h = &*read_host.cast::<crate::fileio::read_support::ReadHost>();
-        crate::options::reovim_default_fileformat((*h.messages()).options())
-    }
+pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_default_fileformat() -> i32 {
+    // SAFETY: option table is initialized.
+    unsafe { crate::options::reovim_default_fileformat() }
 }
 
 /// # Safety
-/// `read_host` must point to a valid `crate::fileio::read_support::ReadHost`.
+/// Caller must ensure the option table is initialized.
 #[unsafe(export_name = "reovim_upcall_l2_fileio_set_fileformat")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_set_fileformat(
-    format: i32,
-    flags: i32,
-    read_host: *const c_void,
-) {
-    // SAFETY: caller guarantees `read_host` points to a live `ReadHost`.
+pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_set_fileformat(format: i32, flags: i32) {
+    // SAFETY: option table is initialized.
     unsafe {
-        let h = &*read_host.cast::<crate::fileio::read_support::ReadHost>();
-        crate::options::reovim_set_fileformat(format, flags, (*h.messages()).options());
+        crate::options::reovim_set_fileformat(format, flags);
     }
 }
 
 /// # Safety
-/// `read_host` must point to a valid `crate::fileio::read_support::ReadHost` and `line` to a valid line buffer.
+/// `line` must point to a valid line buffer.
 #[unsafe(export_name = "reovim_upcall_l2_fileio_ml_append_current")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_ml_append_current(
     lnum: i32,
     line: *mut u8,
     len: i32,
     newfile: i32,
-    read_host: *const c_void,
 ) -> i32 {
-    // SAFETY: caller guarantees `read_host` points to a live `ReadHost`.
-    unsafe {
-        let h = &*read_host.cast::<crate::fileio::read_support::ReadHost>();
-        crate::storage::memline::reovim_ml_append_current(lnum, line, len, newfile, h.lines())
-    }
+    // SAFETY: caller passes valid line buffer.
+    unsafe { crate::storage::memline::reovim_ml_append_current(lnum, line, len, newfile) }
 }
 
 /// # Safety
-/// `read_host` must point to a live `ReadHost` and all output pointers must be non-null writable.
+/// All output pointers must be non-null writable.
 #[unsafe(export_name = "reovim_upcall_l2_fileio_iconv_step")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_iconv_step(
-    read_host: *const c_void,
     fd: *mut c_void,
     input: *mut *const u8,
     left: *mut usize,
@@ -262,42 +238,35 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_iconv_step(
 ) -> usize {
     // SAFETY: forwards to `mbyte.iconv` and reads the iconv errno slot.
     unsafe {
-        let h = &*read_host.cast::<crate::fileio::read_support::ReadHost>();
-        let mbyte = &*(*h.messages()).mbyte();
-        let result = mbyte.iconv(fd, input, left, output, room);
-        *incomplete = result == usize::MAX && mbyte.get_errno() == *mbyte.errnos().add(1);
+        let result = crate::value::mbyte::retired::mbyte_hf::iconv(fd, input, left, output, room);
+        *incomplete = result == usize::MAX
+            && crate::value::mbyte::retired::mbyte_hf::get_errno()
+                == *crate::value::mbyte::retired::mbyte_hf::errnos().add(1);
         result
     }
 }
 
 /// # Safety
-/// `read_host` must point to a live `ReadHost` and `base <= p` in a valid UTF-8 buffer.
+/// `base <= p` in a valid UTF-8 buffer.
 #[unsafe(export_name = "reovim_upcall_l2_fileio_utf_head_off")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_utf_head_off(
-    read_host: *const c_void,
     base: *const u8,
     p: *const u8,
 ) -> i32 {
     // SAFETY: forwards to `reovim_utf_head_off` using the active `MbyteHost`.
-    unsafe {
-        let h = &*read_host.cast::<crate::fileio::read_support::ReadHost>();
-        let mbyte = &*(*h.messages()).mbyte();
-        crate::value::mbyte::reovim_utf_head_off(base, p, mbyte)
-    }
+    unsafe { crate::value::mbyte::reovim_utf_head_off(base, p) }
 }
 
 /// # Safety
-/// `read_host` must point to a live `ReadHost` and `line_count`/`is_binary` must be non-null writable.
+/// `line_count`/`is_binary` must be non-null writable.
 #[unsafe(export_name = "reovim_upcall_l2_fileio_decode_context")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_decode_context(
-    read_host: *const c_void,
     line_count: *mut i32,
     is_binary: *mut bool,
 ) {
     // SAFETY: reads `Lines.count` and `BUFFER_BINARY` from the active buffer.
     unsafe {
-        let h = &*read_host.cast::<crate::fileio::read_support::ReadHost>();
-        let buffer = *h.windows().current_buf();
+        let buffer = *crate::value::window::host::current_buf();
         *line_count = (*crate::options::field::<crate::storage::memline::Lines>(
             buffer,
             crate::storage::memline::LINES_OFFSET,
@@ -434,13 +403,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_ml_utf_head_off(
     p: *const u8,
 ) -> i32 {
     // SAFETY: Caller passes valid pointers within the same line buffer.
-    unsafe {
-        crate::value::mbyte::reovim_utf_head_off(
-            base,
-            p,
-            &raw const crate::value::mbyte::retired::reovim_mbyte_host,
-        )
-    }
+    unsafe { crate::value::mbyte::reovim_utf_head_off(base, p) }
 }
 
 /// Computes grapheme cluster byte length for `reovim-storage::memline`.
@@ -477,7 +440,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_p_fencs() -> *mut u8 {
 #[unsafe(export_name = "reovim_upcall_l2_fileio_p_ffs")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_p_ffs() -> *mut u8 {
     // SAFETY: `p_ffs` is a process-global option string pointer.
-    unsafe { *crate::options::retired::REOVIM_OPTION_HOST.0.fileformats() }
+    unsafe { *crate::options::host::fileformats() }
 }
 
 /// Returns mutable pointer to `got_int` for `reovim-storage::fileio_read_stream`.
@@ -490,24 +453,14 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_got_int_ptr() -> *mut bo
 #[unsafe(export_name = "reovim_upcall_l2_fileio_enc_canon_props")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_enc_canon_props(name: *const u8) -> i32 {
     // SAFETY: Caller passes valid NUL-terminated encoding name.
-    unsafe {
-        crate::value::mbyte::reovim_enc_canon_props(
-            name,
-            &crate::value::mbyte::retired::reovim_mbyte_host,
-        )
-    }
+    unsafe { crate::value::mbyte::reovim_enc_canon_props(name) }
 }
 
 /// Canonicalizes an encoding name for `reovim-storage::fileio_encoding` / `fileio_read_stream`.
 #[unsafe(export_name = "reovim_upcall_l2_fileio_enc_canonize")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_enc_canonize(name: *const u8) -> *mut u8 {
     // SAFETY: Caller passes valid NUL-terminated encoding name.
-    unsafe {
-        crate::value::mbyte::reovim_enc_canonize(
-            name.cast_mut(),
-            &crate::value::mbyte::retired::reovim_mbyte_host,
-        )
-    }
+    unsafe { crate::value::mbyte::reovim_enc_canonize(name.cast_mut()) }
 }
 
 /// Opens an iconv descriptor for `reovim-storage::fileio_read_stream`.
@@ -517,13 +470,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_my_iconv_open(
     from: *const u8,
 ) -> *mut c_void {
     // SAFETY: Caller passes valid NUL-terminated encoding names.
-    unsafe {
-        crate::value::mbyte::reovim_my_iconv_open(
-            to.cast_mut(),
-            from.cast_mut(),
-            &crate::value::mbyte::retired::reovim_mbyte_host,
-        )
-    }
+    unsafe { crate::value::mbyte::reovim_my_iconv_open(to.cast_mut(), from.cast_mut()) }
 }
 
 /// Reads forced fileformat from buffer + `Exarg` for `reovim-storage::fileio_read_stream`.
@@ -533,13 +480,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_get_fileformat_force(
     eap: *mut c_void,
 ) -> i32 {
     // SAFETY: Caller passes valid buffer and Exarg pointers.
-    unsafe {
-        crate::options::reovim_get_fileformat_force(
-            buf,
-            eap,
-            &crate::options::retired::REOVIM_OPTION_HOST.0,
-        )
-    }
+    unsafe { crate::options::reovim_get_fileformat_force(buf, eap) }
 }
 
 /// Sets `'fileformat'` option for `reovim-storage::fileio_read_stream`.
@@ -547,11 +488,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_get_fileformat_force(
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_set_ff(t: i32, flags: i32) {
     // SAFETY: `REOVIM_OPTION_HOST` is a static immutable host descriptor.
     unsafe {
-        crate::options::reovim_set_fileformat(
-            t,
-            flags,
-            &crate::options::retired::REOVIM_OPTION_HOST.0,
-        );
+        crate::options::reovim_set_fileformat(t, flags);
     }
 }
 
@@ -583,14 +520,8 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_emsg(msg: *const u8) {
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_iconv_close(cd: *mut c_void) {
     // SAFETY: Caller passes a valid iconv descriptor.
     unsafe {
-        crate::value::mbyte::retired::reovim_mbyte_host.iconv_close(cd);
+        crate::value::mbyte::retired::mbyte_hf::iconv_close(cd);
     }
-}
-
-/// Returns opaque pointer to `ReadHost` for `reovim-storage::fileio_read_stream`.
-#[unsafe(export_name = "reovim_upcall_l2_fileio_read_host_ptr")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_read_host_ptr() -> *const c_void {
-    (crate::fileio::retired::read_host() as *const crate::fileio::read_support::ReadHost).cast()
 }
 
 /// Runs `'charconvert'` conversion for `reovim-storage::fileio_read_stream`.
@@ -601,7 +532,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_convert(
     fd: *mut i32,
 ) -> *mut u8 {
     // SAFETY: Caller passes valid file name, encoding name, and fd pointer.
-    unsafe { crate::fileio::retired::read_host().convert(name, enc, fd) }
+    unsafe { crate::fileio::read_support::convert(name, enc, fd) }
 }
 
 /// Extracts `bad_char`, `force_ff`, and forced encoding pointer from an `Exarg` pointer.
@@ -635,7 +566,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_exarg_info(
 #[unsafe(export_name = "reovim_upcall_l2_pat_tail")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_pat_tail(p: *mut u8) -> *mut u8 {
     // SAFETY: Caller passes valid NUL-terminated path pointer.
-    unsafe { crate::paths::retired::reovim_native_path_host.tail(p) }
+    unsafe { crate::paths::native::tail(p) }
 }
 
 /// Splits an option part for `reovim-storage::fileio_patterns`.
@@ -647,15 +578,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_pat_copy_option_part(
     sep_chars: *mut u8,
 ) -> usize {
     // SAFETY: Caller passes valid option cursor, scratch buffer, and separator string.
-    unsafe {
-        crate::options::reovim_copy_option_part(
-            option,
-            buf,
-            maxlen,
-            sep_chars,
-            &raw const crate::options::retired::REOVIM_OPTION_HOST.0,
-        )
-    }
+    unsafe { crate::options::reovim_copy_option_part(option, buf, maxlen, sep_chars) }
 }
 
 /// Compiles a file pattern regex for `reovim-storage::fileio_patterns`.
@@ -676,9 +599,8 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_pat_regexec_file(
 ) -> bool {
     // SAFETY: Caller passes valid compiled `Prog` and NUL-terminated subject string.
     unsafe {
-        let options = &crate::options::retired::REOVIM_OPTION_HOST.0;
         let mut m: crate::value::abi_types::Match = core::mem::zeroed();
-        m.ic = *options.file_ignore_case() != 0;
+        m.ic = *crate::options::host::file_ignore_case() != 0;
         m.prog = prog.cast();
         crate::upcalls_l3::reovim_upcall_l3_vim_regexec_string(&mut m, line, 0, false)
     }
@@ -689,9 +611,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_pat_regexec_file(
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_pat_regfree(prog: *mut c_void) {
     // SAFETY: Caller passes a compiled `Prog` allocated by `reovim_upcall_l2_pat_regcomp`.
     unsafe {
-        crate::options::retired::REOVIM_OPTION_HOST
-            .0
-            .completion_free_regex(prog.cast());
+        crate::options::host::completion_free_regex(prog.cast());
     }
 }
 
@@ -856,18 +776,14 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_path_option_var(which: i32) -> 
 #[unsafe(export_name = "reovim_upcall_l2_path_mb_isalpha")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_path_mb_isalpha(c: i32) -> bool {
     // SAFETY: `reovim_mbyte_host` is a static immutable host descriptor.
-    unsafe {
-        crate::value::mbyte::reovim_mb_isalpha(c, &crate::value::mbyte::retired::reovim_mbyte_host)
-    }
+    unsafe { crate::value::mbyte::reovim_mb_isalpha(c) }
 }
 
 /// Converts a codepoint to uppercase for `reovim-storage::paths::compare`.
 #[unsafe(export_name = "reovim_upcall_l2_path_mb_toupper")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_path_mb_toupper(c: i32) -> i32 {
     // SAFETY: `reovim_mbyte_host` is a static immutable host descriptor.
-    unsafe {
-        crate::value::mbyte::reovim_mb_toupper(c, &crate::value::mbyte::retired::reovim_mbyte_host)
-    }
+    unsafe { crate::value::mbyte::reovim_mb_toupper(c) }
 }
 
 /// Case-insensitive string compare for `reovim-storage::paths::compare`.
@@ -893,7 +809,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_path_mb_strcmp_ic(
 /// Returns whether Arabic shaping is enabled for `reovim-storage::paths`.
 #[unsafe(export_name = "reovim_upcall_l2_path_arabic_shaping")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_path_arabic_shaping() -> bool {
-    crate::value::mbyte::MbyteHost::arabic_shaping()
+    crate::value::mbyte::arabic_shaping()
 }
 
 /// Returns mutable pointer to `emsg_off` for `reovim-storage::paths`.
@@ -935,9 +851,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_path_regexec_ic(
 #[unsafe(export_name = "reovim_upcall_l2_path_mb_tolower")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_path_mb_tolower(c: i32) -> i32 {
     // SAFETY: `reovim_mbyte_host` is a static immutable host descriptor.
-    unsafe {
-        crate::value::mbyte::reovim_mb_tolower(c, &crate::value::mbyte::retired::reovim_mbyte_host)
-    }
+    unsafe { crate::value::mbyte::reovim_mb_tolower(c) }
 }
 
 /// Returns global `'cpoptions'` pointer for `reovim-storage::paths::file_search::init`.

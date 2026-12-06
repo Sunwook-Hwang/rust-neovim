@@ -4,7 +4,12 @@
 //! value of the original C initializer and every pointer names the same object or
 //! function (checked by `tests/misc_retired_sign_verify.py`).
 #![allow(non_upper_case_globals)]
-use super::{Definition, Host, builtins, commands};
+use super::{Definition, builtins, commands};
+pub(super) use crate::grapheme::utf8proc_grapheme_break;
+pub(super) use crate::startup::globals_retired::{
+    decor_items, e_argreq, e_dictreq, e_invalid_buffer_name_str, e_invarg, e_invarg2, e_listreq,
+    e_trailing_arg, firstbuf, namespace_ids,
+};
 use crate::{
     decoration::NativeVec,
     maps::Map,
@@ -12,18 +17,6 @@ use crate::{
     value::{List, Value},
 };
 use core::{ffi::c_void, mem, ptr};
-
-pub(super) use crate::foundations::garray_retired::reovim_array_host;
-pub(super) use crate::foundations::memory_retired::reovim_allocation_host;
-pub(super) use crate::grapheme::utf8proc_grapheme_break;
-pub(super) use crate::highlight_group::retired::reovim_highlight_group_host;
-pub(super) use crate::options::retired::REOVIM_OPTION_HOST as reovim_option_host;
-pub(super) use crate::startup::globals_retired::{
-    decor_items, e_argreq, e_dictreq, e_invalid_buffer_name_str, e_invarg, e_invarg2, e_listreq,
-    e_trailing_arg, firstbuf, namespace_ids,
-};
-pub(super) use crate::value::typval_retired::reovim_value_host;
-pub(super) use crate::value::window::eval_retired::REOVIM_WINDOW_HOST as reovim_window_host;
 
 #[allow(non_snake_case)]
 pub(super) unsafe extern "C" fn foldOpenCursor() {
@@ -78,35 +71,27 @@ pub(super) static MESSAGE_FORMATS: Texts<7> = Texts([
     c"E157: Invalid sign ID: %d".as_ptr().cast(),
 ]);
 
-// SAFETY: the table is immutable; its pointers name process-lifetime Native objects.
-unsafe impl Sync for Host {}
-
-/// `reovim_sign_host` of the retired `sign.c`.
-pub static reovim_sign_host: Host = Host(0);
-
-pub(super) const HOST: &Host = &reovim_sign_host;
-
 // C entry points of the retired `sign.c`, calling the Rust controllers directly.
 macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)$(->$ret:ty)?,$body:expr)=>{
  /// # Safety
  /// Retains the C entry point of the retired `sign.c`; Native editor state is live.
  #[unsafe(export_name = $c)] pub unsafe extern "C" fn $name($($arg:$ty),*)$(->$ret)?{unsafe{$body}}
 }}
-entry!("buf_has_signs",buf_has_signs,(buf:*mut c_void)->bool,super::buf_has_signs(buf,HOST));
-entry!("describe_sign_text",describe_sign_text,(buf:*mut u8,sign_text:*mut u32)->usize,super::describe_sign_text(buf,sign_text,HOST));
-entry!("init_sign_text",init_sign_text,(sp:*mut Definition,sign_text:*mut u32,text:*mut u8)->i32,super::init_sign_text(sp,sign_text,text,HOST));
-entry!("ex_sign",ex_sign,(eap:*mut Exarg),commands::ex_sign(eap,HOST));
-entry!("get_buffer_signs",get_buffer_signs,(buf:*mut c_void)->*mut List,super::get_buffer_signs(buf,HOST));
-entry!("free_signs", free_signs, (), super::free_signs(HOST));
-entry!("get_sign_name",get_sign_name,(xp:*mut c_void,idx:i32)->*mut u8,commands::get_sign_name(xp,idx,HOST));
-entry!("set_context_in_sign_cmd",set_context_in_sign_cmd,(xp:*mut c_void,arg:*mut u8),commands::set_context_in_sign_cmd(xp,arg,HOST));
+entry!("buf_has_signs",buf_has_signs,(buf:*mut c_void)->bool,super::buf_has_signs(buf));
+entry!("describe_sign_text",describe_sign_text,(buf:*mut u8,sign_text:*mut u32)->usize,super::describe_sign_text(buf,sign_text));
+entry!("init_sign_text",init_sign_text,(sp:*mut Definition,sign_text:*mut u32,text:*mut u8)->i32,super::init_sign_text(sp,sign_text,text));
+entry!("ex_sign",ex_sign,(eap:*mut Exarg),commands::ex_sign(eap));
+entry!("get_buffer_signs",get_buffer_signs,(buf:*mut c_void)->*mut List,super::get_buffer_signs(buf));
+entry!("free_signs", free_signs, (), super::free_signs());
+entry!("get_sign_name",get_sign_name,(xp:*mut c_void,idx:i32)->*mut u8,commands::get_sign_name(xp,idx));
+entry!("set_context_in_sign_cmd",set_context_in_sign_cmd,(xp:*mut c_void,arg:*mut u8),commands::set_context_in_sign_cmd(xp,arg));
 // `void f_*(typval_T *argvars, typval_T *rettv, EvalFuncData fptr)`; `fptr` is unused.
-entry!("f_sign_define",f_sign_define,(argvars:*mut Value,rettv:*mut Value,_fptr:*mut c_void),builtins::f_sign_define(argvars,rettv,HOST));
-entry!("f_sign_getdefined",f_sign_getdefined,(argvars:*mut Value,rettv:*mut Value,_fptr:*mut c_void),builtins::f_sign_getdefined(argvars,rettv,HOST));
-entry!("f_sign_getplaced",f_sign_getplaced,(argvars:*mut Value,rettv:*mut Value,_fptr:*mut c_void),builtins::f_sign_getplaced(argvars,rettv,HOST));
-entry!("f_sign_jump",f_sign_jump,(argvars:*mut Value,rettv:*mut Value,_fptr:*mut c_void),builtins::f_sign_jump(argvars,rettv,HOST));
-entry!("f_sign_place",f_sign_place,(argvars:*mut Value,rettv:*mut Value,_fptr:*mut c_void),builtins::f_sign_place(argvars,rettv,HOST));
-entry!("f_sign_placelist",f_sign_placelist,(argvars:*mut Value,rettv:*mut Value,_fptr:*mut c_void),builtins::f_sign_placelist(argvars,rettv,HOST));
-entry!("f_sign_undefine",f_sign_undefine,(argvars:*mut Value,rettv:*mut Value,_fptr:*mut c_void),builtins::f_sign_undefine(argvars,rettv,HOST));
-entry!("f_sign_unplace",f_sign_unplace,(argvars:*mut Value,rettv:*mut Value,_fptr:*mut c_void),builtins::f_sign_unplace(argvars,rettv,HOST));
-entry!("f_sign_unplacelist",f_sign_unplacelist,(argvars:*mut Value,rettv:*mut Value,_fptr:*mut c_void),builtins::f_sign_unplacelist(argvars,rettv,HOST));
+entry!("f_sign_define",f_sign_define,(argvars:*mut Value,rettv:*mut Value,_fptr:*mut c_void),builtins::f_sign_define(argvars,rettv));
+entry!("f_sign_getdefined",f_sign_getdefined,(argvars:*mut Value,rettv:*mut Value,_fptr:*mut c_void),builtins::f_sign_getdefined(argvars,rettv));
+entry!("f_sign_getplaced",f_sign_getplaced,(argvars:*mut Value,rettv:*mut Value,_fptr:*mut c_void),builtins::f_sign_getplaced(argvars,rettv));
+entry!("f_sign_jump",f_sign_jump,(argvars:*mut Value,rettv:*mut Value,_fptr:*mut c_void),builtins::f_sign_jump(argvars,rettv));
+entry!("f_sign_place",f_sign_place,(argvars:*mut Value,rettv:*mut Value,_fptr:*mut c_void),builtins::f_sign_place(argvars,rettv));
+entry!("f_sign_placelist",f_sign_placelist,(argvars:*mut Value,rettv:*mut Value,_fptr:*mut c_void),builtins::f_sign_placelist(argvars,rettv));
+entry!("f_sign_undefine",f_sign_undefine,(argvars:*mut Value,rettv:*mut Value,_fptr:*mut c_void),builtins::f_sign_undefine(argvars,rettv));
+entry!("f_sign_unplace",f_sign_unplace,(argvars:*mut Value,rettv:*mut Value,_fptr:*mut c_void),builtins::f_sign_unplace(argvars,rettv));
+entry!("f_sign_unplacelist",f_sign_unplacelist,(argvars:*mut Value,rettv:*mut Value,_fptr:*mut c_void),builtins::f_sign_unplacelist(argvars,rettv));

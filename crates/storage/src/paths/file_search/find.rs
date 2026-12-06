@@ -123,8 +123,8 @@ pub unsafe fn reovim_file_search_option(
             *end = 0;
             let mut n = (h.expand)(input, buf, cap as i32, false, true, ptr::null_mut());
             *end = saved;
-            reovim_xfree((*file).cast(), state.alloc);
-            *file = reovim_xmemdupz(buf.cast(), n, state.alloc).cast();
+            reovim_xfree((*file).cast());
+            *file = reovim_xmemdupz(buf.cast(), n).cast();
             if flags & 32 != 0 {
                 let mut i = 0;
                 while i < n {
@@ -152,7 +152,7 @@ pub unsafe fn reovim_file_search_option(
             if first == 1 {
                 let size = FILE_LEN.load(Relaxed).min(length(name));
                 if reovim_path_with_url(name) != 0 {
-                    return reovim_xmemdupz(name.cast(), size, state.alloc).cast();
+                    return reovim_xmemdupz(name.cast(), size).cast();
                 }
                 let use_related =
                     dotted && flags & 16 != 0 && !related.is_null() && length(related) + size < cap;
@@ -174,7 +174,7 @@ pub unsafe fn reovim_file_search_option(
                     let mut suffix = suffixes;
                     loop {
                         if (h.exists)(buf) && (what == 2 || ((what == 1) == (h.isdir)(buf))) {
-                            return reovim_xmemdupz(buf.cast(), written, state.alloc).cast();
+                            return reovim_xmemdupz(buf.cast(), written).cast();
                         }
                         if *suffix == 0 {
                             break;

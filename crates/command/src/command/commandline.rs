@@ -12,6 +12,7 @@ use super::{
     services::{reovim_do_cmdline_end, reovim_do_cmdline_start},
 };
 use crate::command::ex_docmd_retired::{commandline_native, normal_native};
+use crate::ex_eval::retired::{exc as ex_exc, life as ex_life};
 use crate::{
     allocation::{reovim_xfree, reovim_xstrdup},
     ex_eval::{
@@ -42,10 +43,9 @@ unsafe fn clear_lines(lines: *mut GArray) {
                 (*(*lines).data.cast::<StoredLine>().add(i as usize))
                     .line
                     .cast(),
-                super::ex_docmd_retired::line_native::allocation(),
             );
         }
-        clear(super::ex_docmd_retired::line_native::array(), lines);
+        clear(lines);
     }
 }
 /// # Safety
@@ -57,8 +57,6 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline(
     flags: i32,
 ) -> i32 {
     unsafe {
-        let life = &*normal_native::exceptions();
-        let ex = &*life.primitive();
         let mut copy: *mut u8 = ptr::null_mut();
         let mut used_getter = false;
         let mut output_before = false;
@@ -82,12 +80,12 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline(
         let mut saved_debug: DebugState = mem::zeroed();
         let mut private_messages: *mut Message = ptr::null_mut();
         let mut loop_cookie: Cookie = mem::zeroed();
-        let saved_messages = *ex.messages();
-        *ex.messages() = &mut private_messages;
-        if reovim_do_cmdline_start(normal_native::services()) == 0 {
-            (life.error())(commandline_error_text(0));
-            reovim_do_errthrow(ptr::null_mut(), ptr::null(), normal_native::exceptions());
-            *ex.messages() = saved_messages;
+        let saved_messages = *ex_exc::messages();
+        *ex_exc::messages() = &mut private_messages;
+        if reovim_do_cmdline_start() == 0 {
+            (ex_life::error())(commandline_error_text(0));
+            reovim_do_errthrow(ptr::null_mut(), ptr::null());
+            *ex_exc::messages() = saved_messages;
             return 0;
         }
         struct CmdlineCleanup {
@@ -111,7 +109,6 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline(
                 // SAFETY: Unwind-only cleanup restoring global `msg_list` before stack-local
                 // `private_messages` leaves scope, and unwinding command nesting/debug/silent state.
                 unsafe {
-                    let ex = &*(*normal_native::exceptions()).primitive();
                     if self.inc_nesting {
                         *super::execution::nesting() -= 1;
                     }
@@ -119,25 +116,17 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline(
                         reovim_restore_debug(self.saved_debug);
                     }
                     if !(*self.private_messages).is_null() {
-                        crate::ex_eval::reovim_free_global_msglist(
-                            (*normal_native::exceptions()).primitive(),
-                        );
+                        crate::ex_eval::reovim_free_global_msglist();
                     }
-                    *ex.messages() = self.saved_messages;
+                    *ex_exc::messages() = self.saved_messages;
                     clear_lines(self.lines);
                     if !self.copy.is_null() {
-                        reovim_xfree(
-                            (*self.copy).cast(),
-                            super::ex_docmd_retired::line_native::allocation(),
-                        );
+                        reovim_xfree((*self.copy).cast());
                     }
                     let mut silent = (*self.stack).silent_states;
                     while !silent.is_null() {
                         let next = (*silent).next;
-                        reovim_xfree(
-                            silent.cast(),
-                            super::ex_docmd_retired::line_native::allocation(),
-                        );
+                        reovim_xfree(silent.cast());
                         silent = next;
                     }
                     if *self.did_inc {
@@ -149,7 +138,7 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline(
                         super::ex_docmd_retired::ui_ext_cmdline_block_leave();
                     }
                     *commandline_native::did_endif() = false;
-                    reovim_do_cmdline_end(normal_native::services());
+                    reovim_do_cmdline_end();
                 }
             }
         }
@@ -186,16 +175,16 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline(
             debug_tick = crate::runtime::lines::reovim_source_dbg_tick(real_cookie);
         }
         if *commandline_native::recursive() == 0 {
-            *ex.force_abort() = false;
-            *life.suppress() = false;
+            *ex_exc::force_abort() = false;
+            *ex_life::suppress() = false;
         }
         if flags & 0x10 != 0 {
             reovim_save_debug(&mut saved_debug);
             cmdline_cleanup.restore_debug = true;
         }
-        let initial_try = *ex.try_level();
-        *ex.thrown() = false;
-        *ex.errors() = 0;
+        let initial_try = *ex_exc::try_level();
+        *ex_exc::thrown() = false;
+        *ex_exc::errors() = 0;
         let ex_getter = normal_native::ex_getter().map_or(ptr::null(), |g| g as *const c_void);
         if flags & 8 == 0 && !equal(ex_getter) {
             *super::ex_docmd_retired::line_native::key_typed() = false;
@@ -204,17 +193,14 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline(
         loop {
             is_function = equal(normal_native::function_getter());
             if next.is_null()
-                && !*ex.force_abort()
+                && !*ex_exc::force_abort()
                 && stack.index < 0
                 && !(is_function && super::ex_docmd_retired::func_has_abort(real_cookie) != 0)
             {
-                *ex.errors() = 0;
+                *ex_exc::errors() = 0;
             }
             if stack.loop_level > 0 && current_line < lines.len {
-                reovim_xfree(
-                    copy.cast(),
-                    super::ex_docmd_retired::line_native::allocation(),
-                );
+                reovim_xfree(copy.cast());
                 copy = ptr::null_mut();
                 if is_function {
                     if *normal_native::profiling() == *normal_native::ids().add(9) {
@@ -306,23 +292,20 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline(
                     super::ex_docmd_retired::ui_ext_cmdline_block_append(indent as usize, next);
                 }
                 if flags & 0x20 != 0 {
-                    reovim_xfree(
-                        (*commandline_native::repeat()).cast(),
-                        super::ex_docmd_retired::line_native::allocation(),
-                    );
+                    reovim_xfree((*commandline_native::repeat()).cast());
                     *commandline_native::repeat() = if count == 0 {
-                        reovim_xstrdup(next, super::ex_docmd_retired::line_native::allocation())
+                        reovim_xstrdup(next)
                     } else {
                         ptr::null_mut()
                     };
                 }
             } else if copy.is_null() {
-                next = reovim_xstrdup(next, super::ex_docmd_retired::line_native::allocation());
+                next = reovim_xstrdup(next);
             }
             copy = next;
             let mut before = 0;
             let (command_getter, command_cookie) =
-                if stack.loop_level > 0 || reovim_has_loop_cmd(next, life.primitive()) {
+                if stack.loop_level > 0 || reovim_has_loop_cmd(next) {
                     loop_cookie.lines = &mut lines;
                     loop_cookie.current = current_line;
                     loop_cookie.getter = getter;
@@ -351,9 +334,9 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline(
                 *commandline_native::redraw_disabled() += 1;
                 did_inc = true;
             }
-            if (*life.verbose() >= 15
+            if (*ex_life::verbose() >= 15
                 && !super::ex_docmd_retired::reovim_commandline_source_name().is_null())
-                || *life.verbose() >= 16
+                || *ex_life::verbose() >= 16
             {
                 reovim_verbose_command(
                     *super::ex_docmd_retired::reovim_commandline_source_line(),
@@ -367,16 +350,10 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline(
                 current_line = loop_cookie.current;
             }
             if next.is_null() {
-                reovim_xfree(
-                    copy.cast(),
-                    super::ex_docmd_retired::line_native::allocation(),
-                );
+                reovim_xfree(copy.cast());
                 copy = ptr::null_mut();
                 if equal(ex_getter) && !(*commandline_native::new_last()).is_null() {
-                    reovim_xfree(
-                        (*commandline_native::last()).cast(),
-                        super::ex_docmd_retired::line_native::allocation(),
-                    );
+                    reovim_xfree((*commandline_native::last()).cast());
                     *commandline_native::last() = *commandline_native::new_last();
                     *commandline_native::new_last() = ptr::null_mut();
                 }
@@ -384,20 +361,20 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline(
                 ptr::copy(next, copy, string_len(next) + 1);
                 next = copy;
             }
-            if *ex.errors() != 0
-                && !*ex.force_abort()
+            if *ex_exc::errors() != 0
+                && !*ex_exc::force_abort()
                 && equal(normal_native::function_getter())
                 && super::ex_docmd_retired::func_has_abort(real_cookie) == 0
             {
-                *ex.errors() = 0;
+                *ex_exc::errors() = 0;
             }
             if stack.loop_level > 0 {
                 current_line += 1;
                 if stack.loop_flags & 6 != 0 {
                     stack.loop_flags &= !6;
-                    if *ex.errors() == 0
-                        && !*ex.interrupted()
-                        && !*ex.thrown()
+                    if *ex_exc::errors() == 0
+                        && !*ex_exc::interrupted()
+                        && !*ex_exc::thrown()
                         && stack.index >= 0
                         && stack.flags[stack.index as usize] & 24 != 0
                         && stack.lines[stack.index as usize] >= 0
@@ -422,7 +399,6 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline(
                             stack.index - 1,
                             24,
                             &mut stack.loop_level,
-                            life.primitive(),
                         );
                     }
                 } else if stack.loop_flags & 1 != 0 {
@@ -445,29 +421,31 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline(
                 stack.loop_flags &= !8;
                 reovim_report_make_pending(
                     stack.pending[stack.index as usize] as i32 & 7,
-                    if *ex.thrown() {
-                        *ex.current()
+                    if *ex_exc::thrown() {
+                        *ex_exc::current()
                     } else {
                         ptr::null_mut()
                     },
-                    (*commandline_native::cleanup()).pending(),
                 );
-                *ex.errors() = 0;
+                *ex_exc::errors() = 0;
                 *commandline_native::interrupted() = false;
-                *ex.thrown() = false;
+                *ex_exc::thrown() = false;
                 stack.flags[stack.index as usize] |= 514;
             }
-            *ex.try_level() = initial_try + stack.try_level;
-            if *ex.try_level() == 0 && *ex.errors() == 0 && !*ex.interrupted() && !*ex.thrown() {
-                *ex.force_abort() = false;
+            *ex_exc::try_level() = initial_try + stack.try_level;
+            if *ex_exc::try_level() == 0
+                && *ex_exc::errors() == 0
+                && !*ex_exc::interrupted()
+                && !*ex_exc::thrown()
+            {
+                *ex_exc::force_abort() = false;
             }
-            reovim_do_intthrow(
-                (&mut stack as *mut ConditionalStack).cast(),
-                normal_native::exceptions(),
-            );
-            if ((*ex.interrupted() || (*ex.errors() != 0 && *ex.force_abort()) || *ex.thrown())
+            reovim_do_intthrow((&mut stack as *mut ConditionalStack).cast());
+            if ((*ex_exc::interrupted()
+                || (*ex_exc::errors() != 0 && *ex_exc::force_abort())
+                || *ex_exc::thrown())
                 && stack.try_level == 0)
-                || (*ex.errors() != 0
+                || (*ex_exc::errors() != 0
                     && (stack.try_level == 0 || *super::execution::syntax_error())
                     && used_getter
                     && equal(ex_getter))
@@ -476,24 +454,21 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline(
                 break;
             }
         }
-        reovim_xfree(
-            copy.cast(),
-            super::ex_docmd_retired::line_native::allocation(),
-        );
+        reovim_xfree(copy.cast());
         cmdline_cleanup.copy = ptr::null();
         *super::execution::syntax_error() = false;
         clear_lines(&mut lines);
         if stack.index >= 0 {
-            if !*ex.interrupted()
-                && !*ex.thrown()
-                && !reovim_aborting(life.primitive())
+            if !*ex_exc::interrupted()
+                && !*ex_exc::thrown()
+                && !reovim_aborting()
                 && ((equal(commandline_native::source_getter())
                     && !crate::runtime::lines::reovim_source_finished(getter, cookie))
                     || (equal(normal_native::function_getter())
                         && super::ex_docmd_retired::func_has_ended(real_cookie) == 0))
             {
                 let active = stack.flags[stack.index as usize];
-                (life.error())(commandline_error_text(if active & 256 != 0 {
+                (ex_life::error())(commandline_error_text(if active & 256 != 0 {
                     1
                 } else if active & 8 != 0 {
                     2
@@ -504,8 +479,7 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline(
                 }));
             }
             loop {
-                let mut index =
-                    reovim_cleanup_conditionals(&mut stack, 0, 1, commandline_native::cleanup());
+                let mut index = reovim_cleanup_conditionals(&mut stack, 0, 1);
                 if index >= 0 {
                     index -= 1;
                 }
@@ -514,13 +488,12 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline(
                     index,
                     24,
                     &mut stack.loop_level,
-                    life.primitive(),
                 );
                 if stack.index < 0 {
                     break;
                 }
             }
-            *ex.try_level() = initial_try;
+            *ex_exc::try_level() = initial_try;
         }
         reovim_do_errthrow(
             (&mut stack as *mut ConditionalStack).cast(),
@@ -529,17 +502,16 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline(
             } else {
                 ptr::null()
             },
-            normal_native::exceptions(),
         );
-        if *ex.try_level() == 0 {
-            if *ex.thrown() {
+        if *ex_exc::try_level() == 0 {
+            if *ex_exc::thrown() {
                 reovim_handle_did_throw();
-            } else if *ex.interrupted() || (*ex.errors() != 0 && *ex.force_abort()) {
-                *life.suppress() = true;
+            } else if *ex_exc::interrupted() || (*ex_exc::errors() != 0 && *ex_exc::force_abort()) {
+                *ex_life::suppress() = true;
             }
         }
-        if *ex.thrown() {
-            *ex.rethrow() = true;
+        if *ex_exc::thrown() {
+            *ex_exc::rethrow() = true;
         }
         if (equal(commandline_native::source_getter())
             && *super::execution::nesting()
@@ -548,7 +520,7 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline(
                 && *super::execution::nesting()
                     > super::ex_docmd_retired::func_level(real_cookie) + 1)
         {
-            if !*ex.thrown() {
+            if !*ex_exc::thrown() {
                 *normal_native::check_stack() = true;
             }
         } else {
@@ -572,14 +544,11 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline(
         if flags & 0x10 != 0 {
             reovim_restore_debug(&mut saved_debug);
         }
-        *ex.messages() = saved_messages;
+        *ex_exc::messages() = saved_messages;
         let mut silent = stack.silent_states;
         while !silent.is_null() {
             let next = (*silent).next;
-            reovim_xfree(
-                silent.cast(),
-                super::ex_docmd_retired::line_native::allocation(),
-            );
+            reovim_xfree(silent.cast());
             silent = next;
         }
         if did_inc {
@@ -589,7 +558,7 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline(
             if result == 0
                 || (*commandline_native::did_endif()
                     && *super::ex_docmd_retired::line_native::key_typed()
-                    && *ex.errors() == 0)
+                    && *ex_exc::errors() == 0)
             {
                 *commandline_native::need_wait() = false;
                 *commandline_native::did_any() = false;
@@ -602,7 +571,7 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline(
             super::ex_docmd_retired::ui_ext_cmdline_block_leave();
         }
         *commandline_native::did_endif() = false;
-        reovim_do_cmdline_end(normal_native::services());
+        reovim_do_cmdline_end();
         result
     }
 }
@@ -651,22 +620,20 @@ impl CompiledBody {
     /// Main thread; `cookie` is the live `funccall` of the function being run.
     pub(crate) unsafe fn begin(cookie: *mut c_void) -> Option<Self> {
         unsafe {
-            let life = &*normal_native::exceptions();
-            let ex = &*life.primitive();
             let mut body = Self {
                 private: Box::new(ptr::null_mut()),
-                saved_messages: *ex.messages(),
+                saved_messages: *ex_exc::messages(),
                 initial_try: 0,
                 stack: mem::zeroed(),
                 cookie,
                 entered_nesting: false,
             };
             body.stack.index = -1;
-            *ex.messages() = &mut *body.private;
-            if reovim_do_cmdline_start(normal_native::services()) == 0 {
-                (life.error())(commandline_error_text(0));
-                reovim_do_errthrow(ptr::null_mut(), ptr::null(), normal_native::exceptions());
-                *ex.messages() = body.saved_messages;
+            *ex_exc::messages() = &mut *body.private;
+            if reovim_do_cmdline_start() == 0 {
+                (ex_life::error())(commandline_error_text(0));
+                reovim_do_errthrow(ptr::null_mut(), ptr::null());
+                *ex_exc::messages() = body.saved_messages;
                 return None;
             }
             if *super::execution::nesting() == super::ex_docmd_retired::func_level(cookie) {
@@ -674,12 +641,12 @@ impl CompiledBody {
                 body.entered_nesting = true;
             }
             if *commandline_native::recursive() == 0 {
-                *ex.force_abort() = false;
-                *life.suppress() = false;
+                *ex_exc::force_abort() = false;
+                *ex_life::suppress() = false;
             }
-            body.initial_try = *ex.try_level();
-            *ex.thrown() = false;
-            *ex.errors() = 0;
+            body.initial_try = *ex_exc::try_level();
+            *ex_exc::thrown() = false;
+            *ex_exc::errors() = 0;
             *super::ex_docmd_retired::line_native::key_typed() = false;
             Some(body)
         }
@@ -704,29 +671,33 @@ impl CompiledBody {
     /// Main thread, right after `run_pre` and the statement.
     pub(crate) unsafe fn run_post(&mut self, name: *const u8) -> bool {
         unsafe {
-            let life = &*normal_native::exceptions();
-            let ex = &*life.primitive();
             let stack = (&raw mut self.stack).cast::<c_void>();
-            if *ex.rethrow() {
-                (life.do_throw())(stack);
+            if *ex_exc::rethrow() {
+                (ex_life::do_throw())(stack);
             }
-            *ex.rethrow() = false;
+            *ex_exc::rethrow() = false;
             *normal_native::check_stack() = false;
-            reovim_do_errthrow(stack, name, normal_native::exceptions());
+            reovim_do_errthrow(stack, name);
             *super::execution::nesting() -= 1;
             *commandline_native::recursive() -= 1;
-            if *ex.errors() != 0
-                && !*ex.force_abort()
+            if *ex_exc::errors() != 0
+                && !*ex_exc::force_abort()
                 && super::ex_docmd_retired::func_has_abort(self.cookie) == 0
             {
-                *ex.errors() = 0;
+                *ex_exc::errors() = 0;
             }
-            *ex.try_level() = self.initial_try + self.stack.try_level;
-            if *ex.try_level() == 0 && *ex.errors() == 0 && !*ex.interrupted() && !*ex.thrown() {
-                *ex.force_abort() = false;
+            *ex_exc::try_level() = self.initial_try + self.stack.try_level;
+            if *ex_exc::try_level() == 0
+                && *ex_exc::errors() == 0
+                && !*ex_exc::interrupted()
+                && !*ex_exc::thrown()
+            {
+                *ex_exc::force_abort() = false;
             }
-            reovim_do_intthrow(stack, normal_native::exceptions());
-            *ex.interrupted() || (*ex.errors() != 0 && *ex.force_abort()) || *ex.thrown()
+            reovim_do_intthrow(stack);
+            *ex_exc::interrupted()
+                || (*ex_exc::errors() != 0 && *ex_exc::force_abort())
+                || *ex_exc::thrown()
         }
     }
 
@@ -734,20 +705,18 @@ impl CompiledBody {
     pub(crate) unsafe fn enter_try(&mut self) {
         unsafe {
             self.stack.try_level += 1;
-            *(*(*normal_native::exceptions()).primitive()).try_level() =
-                self.initial_try + self.stack.try_level;
+            *ex_exc::try_level() = self.initial_try + self.stack.try_level;
         }
     }
 
     /// Entering `:finally`: set the pending state aside so the clause runs clean.
     pub(crate) unsafe fn enter_finally(&mut self) -> PendingTry {
         unsafe {
-            let ex = &*(*normal_native::exceptions()).primitive();
             PendingTry {
-                errors: mem::replace(&mut *ex.errors(), 0),
+                errors: mem::replace(&mut *ex_exc::errors(), 0),
                 interrupted: mem::replace(&mut *commandline_native::interrupted(), false),
-                thrown: mem::replace(&mut *ex.thrown(), false),
-                exception: *ex.current(),
+                thrown: mem::replace(&mut *ex_exc::thrown(), false),
+                exception: *ex_exc::current(),
             }
         }
     }
@@ -761,58 +730,53 @@ impl CompiledBody {
     /// Main thread, between `begin` and `end`, once per `enter_try`.
     pub(crate) unsafe fn leave_try(&mut self, pending: Option<PendingTry>, resume: bool) -> bool {
         unsafe {
-            let life = normal_native::exceptions();
-            let ex = &*(*life).primitive();
             self.stack.try_level -= 1;
-            *ex.try_level() = self.initial_try + self.stack.try_level;
+            *ex_exc::try_level() = self.initial_try + self.stack.try_level;
             if let Some(pending) = pending {
-                let own = *ex.errors() != 0 || *ex.interrupted() || *ex.thrown();
+                let own = *ex_exc::errors() != 0 || *ex_exc::interrupted() || *ex_exc::thrown();
                 if resume && !own {
-                    *ex.errors() = pending.errors;
+                    *ex_exc::errors() = pending.errors;
                     *commandline_native::interrupted() = pending.interrupted;
-                    *ex.thrown() = pending.thrown;
+                    *ex_exc::thrown() = pending.thrown;
                     if pending.thrown {
-                        *ex.current() = pending.exception;
+                        *ex_exc::current() = pending.exception;
                     }
                 } else if pending.thrown && !pending.exception.is_null() {
                     crate::ex_eval::lifecycle::reovim_discard_exception(
                         pending.exception.cast(),
                         false,
-                        life,
                     );
                 }
             }
-            *ex.interrupted() || (*ex.errors() != 0 && *ex.force_abort()) || *ex.thrown()
+            *ex_exc::interrupted()
+                || (*ex_exc::errors() != 0 && *ex_exc::force_abort())
+                || *ex_exc::thrown()
         }
     }
 
     /// Epilogue, as at the end of `do_cmdline` for a function body.
     pub(crate) unsafe fn end(mut self) {
         unsafe {
-            let life = &*normal_native::exceptions();
-            let ex = &*life.primitive();
-            *ex.try_level() = self.initial_try;
-            reovim_do_errthrow(
-                (&raw mut self.stack).cast(),
-                c"endfunction".as_ptr().cast(),
-                normal_native::exceptions(),
-            );
-            if *ex.try_level() == 0 {
-                if *ex.thrown() {
+            *ex_exc::try_level() = self.initial_try;
+            reovim_do_errthrow((&raw mut self.stack).cast(), c"endfunction".as_ptr().cast());
+            if *ex_exc::try_level() == 0 {
+                if *ex_exc::thrown() {
                     reovim_handle_did_throw();
-                } else if *ex.interrupted() || (*ex.errors() != 0 && *ex.force_abort()) {
-                    *life.suppress() = true;
+                } else if *ex_exc::interrupted()
+                    || (*ex_exc::errors() != 0 && *ex_exc::force_abort())
+                {
+                    *ex_life::suppress() = true;
                 }
             }
-            if *ex.thrown() {
-                *ex.rethrow() = true;
+            if *ex_exc::thrown() {
+                *ex_exc::rethrow() = true;
             }
             if self.entered_nesting {
                 *super::execution::nesting() -= 1;
             }
-            *ex.messages() = self.saved_messages;
+            *ex_exc::messages() = self.saved_messages;
             *commandline_native::did_endif() = false;
-            reovim_do_cmdline_end(normal_native::services());
+            reovim_do_cmdline_end();
         }
     }
 }

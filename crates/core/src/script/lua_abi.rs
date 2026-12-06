@@ -5,14 +5,6 @@ use crate::ffi::luajit::State;
 use core::ptr;
 use core::sync::atomic::{AtomicU64, Ordering as CounterOrdering};
 
-/// All of the former `RuntimeHost` fields are constants or direct references now;
-/// the type is kept as a marker for the `reovim_lua_*` entry points.
-pub type RuntimeHost = u8;
-
-/// Static marker passed to `reovim_lua_*` entry points.
-#[unsafe(no_mangle)]
-pub static reovim_lua_runtime_host: RuntimeHost = 0;
-
 /// `offsetof(expand_T, xp_luaref)`.
 pub const XP_LUAREF: usize = 40;
 

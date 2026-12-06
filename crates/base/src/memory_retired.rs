@@ -8,7 +8,7 @@
 #[cfg(not(test))]
 use crate::allocation::ReusePool;
 use crate::allocation::{
-    AllocationHost, Arena, Block, Compare, Get, Set, reovim_alloc_block, reovim_arena_alloc,
+    Arena, Block, Compare, Get, Set, reovim_alloc_block, reovim_arena_alloc,
     reovim_arena_alloc_block, reovim_arena_allocz, reovim_arena_finish, reovim_arena_mem_free,
     reovim_arena_memdupz, reovim_arena_strdup, reovim_free_block, reovim_mergesort_list,
     reovim_strequal, reovim_strnequal, reovim_time_to_bytes, reovim_try_malloc,
@@ -108,9 +108,6 @@ pub(crate) unsafe fn reovim_allocation_report(size: usize) {
     unsafe { crate::upcalls::emsg(report.as_ptr()) };
 }
 
-#[unsafe(no_mangle)]
-pub static reovim_allocation_host: AllocationHost = AllocationHost(0);
-
 // C entry points of the retired file; each calls the Rust kernel with the table above.
 macro_rules! entry {
     ($($name:ident => $kernel:ident($($arg:ident: $ty:ty),*) -> $ret:ty;)*) => {$(
@@ -118,7 +115,7 @@ macro_rules! entry {
         /// Arguments satisfy the C contract of the function of the same name in `memory.h`.
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
-            unsafe { $kernel($($arg,)* &raw const reovim_allocation_host) }
+            unsafe { $kernel($($arg),*) }
         }
     )*};
 }

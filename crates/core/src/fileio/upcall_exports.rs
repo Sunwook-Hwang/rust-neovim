@@ -30,7 +30,7 @@ upcall_export!(reovim_upcall_l2_match_file_pat, (pattern: *mut u8, prog: *mut *m
 upcall_export!(
     reovim_upcall_l2_match_file_pat_list,
     (list: *mut u8, short: *mut u8, full: *mut u8, scratch: *mut u8, cap: usize) -> bool,
-    super::retired::reovim_file_pattern_host.matches_list(list, short, full, scratch, cap)
+    super::patterns::matches_list(list, short, full, scratch, cap)
 );
 upcall_export!(reovim_upcall_l2_shorten_fnames, (force: i32), super::retired::c_shorten_fnames(force));
 upcall_export!(reovim_upcall_l2_readfile, (fname: *mut u8, sfname: *mut u8, from: i32, skip: i32, count: i32, eap: *mut Exarg, flags: i32, silent: bool) -> i32, super::read::readfile(fname, sfname, from, skip, count, eap, flags, silent));

@@ -76,8 +76,7 @@ pub(super) unsafe extern "C" fn reovim_find_script_by_name(filename: *const u8) 
             .rev()
             .find(|&id| {
                 let candidate = name(id);
-                !candidate.is_null()
-                    && super::search::native_paths().fnamecmp(candidate, filename) == 0
+                !candidate.is_null() && crate::paths::native::fnamecmp(candidate, filename) == 0
             })
             .unwrap_or(-1)
     }

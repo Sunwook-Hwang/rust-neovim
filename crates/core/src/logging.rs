@@ -6,7 +6,6 @@ use crate::{
         reovim_stdpaths_user_state_subpath,
     },
     filesystem::{operations::reovim_os_mkdir_recurse, reovim_os_isdir},
-    paths::native_paths,
     text::reovim_text_strlcpy,
 };
 use core::ffi::{CStr, c_char, c_int, c_void};
@@ -139,7 +138,7 @@ pub unsafe fn log_fmt_raw(
 
 #[inline]
 fn pathsep() -> u8 {
-    native_paths().separator_byte()
+    crate::paths::native::separator_byte()
 }
 
 /// # Safety

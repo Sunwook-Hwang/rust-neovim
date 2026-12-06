@@ -15,8 +15,6 @@ impl Getter {
 }
 unsafe fn indent_level(info: *mut FoldLine) {
     unsafe {
-        let query = &retired::reovim_fold_query_host;
-        let _tree = &*(*query.control()).tree();
         let line = (*info).line + (*info).offset;
         let window = (*info).window;
         let buffer = *field::<*mut c_void>(window, W_BUFFER);
@@ -42,11 +40,9 @@ unsafe fn indent_level(info: *mut FoldLine) {
 }
 unsafe fn expr_level(info: *mut FoldLine) {
     unsafe {
-        let query = &retired::reovim_fold_query_host;
-        let control = &*query.control();
         let line = (*info).line + (*info).offset;
-        let previous = *control.current();
-        let current = control.current().cast_mut();
+        let previous = *super::host::current();
+        let current = super::host::current().cast_mut();
         *current = (*info).window;
         *(&raw mut crate::startup::globals_retired::curbuf).cast::<*mut c_void>() =
             *field((*info).window, W_BUFFER);
@@ -117,8 +113,6 @@ unsafe fn expr_level(info: *mut FoldLine) {
 }
 unsafe fn syntax_level(info: *mut FoldLine) {
     unsafe {
-        let query = &retired::reovim_fold_query_host;
-        let _tree = &*(*query.control()).tree();
         let line = (*info).line + (*info).offset;
         (*info).level = retired::syn_get_foldlevel((*info).window, line);
         (*info).start = 0;
@@ -164,11 +158,7 @@ unsafe fn recurse(
     outer_flags: i8,
 ) -> i32 {
     unsafe {
-        let mutation = &retired::reovim_fold_mutation_host;
-        let query = &*mutation.query();
-        let control = &*query.control();
-        let tree = &*control.tree();
-        let interrupted = mutation.interrupted();
+        let interrupted = super::host::interrupted();
         let window = (*info).window;
         let mut fold = ptr::null_mut::<Fold>();
         if matches!(getter, Getter::Marker)
@@ -250,7 +240,6 @@ unsafe fn recurse(
                             } else if (*fold).top >= start_line {
                                 if (*fold).top > first_line {
                                     adjust(
-                                        tree,
                                         ptr::addr_of_mut!((*fold).nested),
                                         0,
                                         i32::MAX,
@@ -259,7 +248,6 @@ unsafe fn recurse(
                                     );
                                 } else {
                                     adjust(
-                                        tree,
                                         ptr::addr_of_mut!((*fold).nested),
                                         0,
                                         first_line - (*fold).top - 1,
@@ -270,7 +258,7 @@ unsafe fn recurse(
                                 (*fold).len += (*fold).top - first_line;
                                 (*fold).top = first_line;
                                 (*fold).small = NONE;
-                                *tree.changed() = true;
+                                *super::host::changed() = true;
                             } else if ((*info).start != 0 && level == depth)
                                 || first_line != start_line
                             {
@@ -280,13 +268,12 @@ unsafe fn recurse(
                                     ((*info).line, (*info).line)
                                 };
                                 remove(
-                                    tree,
                                     ptr::addr_of_mut!((*fold).nested),
                                     first - (*fold).top,
                                     last - (*fold).top,
                                 );
                                 let index = fold.offset_from((*array).data.cast()) as i32;
-                                split(tree, array, index, first, last - 1);
+                                split(array, index, first, last - 1);
                                 fold = (*array).data.cast::<Fold>().add((index + 1) as usize);
                                 if getter.extends() {
                                     finish = true;
@@ -297,7 +284,7 @@ unsafe fn recurse(
                                 if index != 0 {
                                     let previous = fold.sub(1);
                                     if (*previous).top + (*previous).len == (*fold).top {
-                                        merge(tree, previous, array, fold);
+                                        merge(previous, array, fold);
                                         fold = previous;
                                     }
                                 }
@@ -306,7 +293,6 @@ unsafe fn recurse(
                         }
                         if (*fold).top >= start_line {
                             delete_entry(
-                                tree,
                                 array,
                                 fold.offset_from((*array).data.cast()) as i32,
                                 true,
@@ -314,14 +300,13 @@ unsafe fn recurse(
                         } else {
                             (*fold).len = start_line - (*fold).top;
                             adjust(
-                                tree,
                                 ptr::addr_of_mut!((*fold).nested),
                                 (*fold).len,
                                 i32::MAX,
                                 i32::MAX,
                                 0,
                             );
-                            *tree.changed() = true;
+                            *super::host::changed() = true;
                         }
                     } else {
                         let index = if (*array).len == 0 {
@@ -329,7 +314,7 @@ unsafe fn recurse(
                         } else {
                             fold.offset_from((*array).data.cast()) as i32
                         };
-                        insert(tree, array, index);
+                        insert(array, index);
                         fold = (*array).data.cast::<Fold>().add(index as usize);
                         (*fold).top = first_line;
                         (*fold).len = bottom - first_line + 1;
@@ -348,7 +333,7 @@ unsafe fn recurse(
                         if getter.extends() {
                             finish = true;
                         }
-                        *tree.changed() = true;
+                        *super::host::changed() = true;
                         break;
                     }
                 }
@@ -406,12 +391,11 @@ unsafe fn recurse(
         if (*fold).len < (*info).line - (*fold).top {
             (*fold).len = (*info).line - (*fold).top;
             (*fold).small = NONE;
-            *tree.changed() = true;
+            *super::host::changed() = true;
         } else if (*fold).top + (*fold).len > line_count {
             (*fold).len = line_count - (*fold).top + 1;
         }
         remove(
-            tree,
             ptr::addr_of_mut!((*fold).nested),
             nested_start - (*fold).top,
             (*info).line - 1 - (*fold).top,
@@ -423,13 +407,13 @@ unsafe fn recurse(
                     (*fold).len = (*info).line - (*fold).top;
                 } else {
                     let index = fold.offset_from((*array).data.cast()) as i32;
-                    split(tree, array, index, (*info).line, bottom);
+                    split(array, index, (*info).line, bottom);
                     fold = (*array).data.cast::<Fold>().add(index as usize);
                 }
             } else {
                 (*fold).len = (*info).line - (*fold).top;
             }
-            *tree.changed() = true;
+            *super::host::changed() = true;
         }
         loop {
             let next = fold.add(1);
@@ -441,7 +425,6 @@ unsafe fn recurse(
             if (*next).top + (*next).len > (*info).line {
                 if (*next).top < (*info).line {
                     adjust(
-                        tree,
                         ptr::addr_of_mut!((*next).nested),
                         0,
                         (*info).line - (*next).top - 1,
@@ -450,20 +433,15 @@ unsafe fn recurse(
                     );
                     (*next).len -= (*info).line - (*next).top;
                     (*next).top = (*info).line;
-                    *tree.changed() = true;
+                    *super::host::changed() = true;
                 }
                 if level >= depth {
-                    merge(tree, fold, array, next);
+                    merge(fold, array, next);
                 }
                 break;
             }
-            *tree.changed() = true;
-            delete_entry(
-                tree,
-                array,
-                next.offset_from((*array).data.cast()) as i32,
-                true,
-            );
+            *super::host::changed() = true;
+            delete_entry(array, next.offset_from((*array).data.cast()) as i32, true);
         }
         bottom.max((*info).line - 1)
     }
@@ -472,10 +450,6 @@ unsafe fn recurse(
 #[allow(clippy::while_immutable_condition)]
 unsafe fn update(window: *mut c_void, mut top: i32, mut bottom: i32) {
     unsafe {
-        let mutation = &retired::reovim_fold_mutation_host;
-        let query = &*mutation.query();
-        let control = &*query.control();
-        let tree = &*control.tree();
         if retired::invalid_top != 0 {
             return;
         }
@@ -486,7 +460,7 @@ unsafe fn update(window: *mut c_void, mut top: i32, mut bottom: i32) {
             *field::<bool>(window, W_FOLDINVALID) = false;
             small_maybe(field(window, W_FOLDS));
         }
-        if method(tree, window, 0, b'd') {
+        if method(window, 0, b'd') {
             let diff_context =
                 *(&raw const crate::startup::globals_retired::diff_context).cast::<i32>();
             top = if top > diff_context {
@@ -500,7 +474,7 @@ unsafe fn update(window: *mut c_void, mut top: i32, mut bottom: i32) {
             *field::<*mut c_void>(window, W_BUFFER),
             B_ML_LINE_COUNT,
         ));
-        *tree.changed() = false;
+        *super::host::changed() = false;
         let mut info = FoldLine {
             window,
             line: 0,
@@ -515,11 +489,11 @@ unsafe fn update(window: *mut c_void, mut top: i32, mut bottom: i32) {
         retired::invalid_top = top;
         retired::invalid_bot = bottom;
         let getter;
-        if method(tree, window, 2, b'r') {
+        if method(window, 2, b'r') {
             getter = Getter::Marker;
             parse_markers(window);
             if top > 1 {
-                let previous = level(tree, window, top - 1);
+                let previous = level(window, top - 1);
                 info.line = top - 1;
                 info.level = previous;
                 get_level(getter, &mut info);
@@ -533,14 +507,14 @@ unsafe fn update(window: *mut c_void, mut top: i32, mut bottom: i32) {
             get_level(getter, &mut info);
         } else {
             info.line = top;
-            if method(tree, window, 1, b'x') {
+            if method(window, 1, b'x') {
                 getter = Getter::Expr;
                 if top > 1 {
                     info.line -= 1;
                 }
-            } else if method(tree, window, 0, b's') {
+            } else if method(window, 0, b's') {
                 getter = Getter::Syntax;
-            } else if method(tree, window, 0, b'd') {
+            } else if method(window, 0, b'd') {
                 getter = Getter::Diff;
             } else {
                 getter = Getter::Indent;
@@ -549,7 +523,7 @@ unsafe fn update(window: *mut c_void, mut top: i32, mut bottom: i32) {
                 }
             }
             info.level = -1;
-            while !*mutation.interrupted() {
+            while !*super::host::interrupted() {
                 info.next_level = -1;
                 get_level(getter, &mut info);
                 if info.level >= 0 {
@@ -584,7 +558,7 @@ unsafe fn update(window: *mut c_void, mut top: i32, mut bottom: i32) {
         {
             end = start;
         }
-        while !*mutation.interrupted() {
+        while !*super::host::interrupted() {
             if info.line > *field::<i32>(*field::<*mut c_void>(window, W_BUFFER), B_ML_LINE_COUNT) {
                 break;
             }
@@ -602,8 +576,7 @@ unsafe fn update(window: *mut c_void, mut top: i32, mut bottom: i32) {
                         && (*fold).top < info.line)
                 {
                     end = (*fold).top + (*fold).len - 1;
-                } else if matches!(getter, Getter::Syntax)
-                    && level(tree, window, info.line) != info.level
+                } else if matches!(getter, Getter::Syntax) && level(window, info.line) != info.level
                 {
                     end = info.line;
                 } else {
@@ -634,8 +607,8 @@ unsafe fn update(window: *mut c_void, mut top: i32, mut bottom: i32) {
                 get_level(getter, &mut info);
             }
         }
-        remove(tree, field(window, W_FOLDS), start, end);
-        if *tree.changed() && *field::<i32>(window, W_P_FEN) != 0 {
+        remove(field(window, W_FOLDS), start, end);
+        if *super::host::changed() && *field::<i32>(window, W_P_FEN) != 0 {
             super::retired::changed_window_setting(window);
         }
         if end != bottom {

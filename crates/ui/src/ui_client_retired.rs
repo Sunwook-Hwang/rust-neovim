@@ -5,13 +5,12 @@
 //! `ui_client_event_*` handlers (22 generated + 6 manual).
 
 use super::{
-    GridLine, Handler, Host, reovim_handle_ui_client_redraw,
-    reovim_ui_client_attach_to_restarted_server, reovim_ui_client_dict2hlattrs,
-    reovim_ui_client_event_connect, reovim_ui_client_event_error_exit,
-    reovim_ui_client_event_grid_line, reovim_ui_client_event_grid_resize,
-    reovim_ui_client_event_raw_line, reovim_ui_client_event_restart,
-    reovim_ui_client_get_redraw_handler, reovim_ui_client_run, reovim_ui_client_start_server,
-    reovim_ui_client_stop,
+    GridLine, Handler, reovim_handle_ui_client_redraw, reovim_ui_client_attach_to_restarted_server,
+    reovim_ui_client_dict2hlattrs, reovim_ui_client_event_connect,
+    reovim_ui_client_event_error_exit, reovim_ui_client_event_grid_line,
+    reovim_ui_client_event_grid_resize, reovim_ui_client_event_raw_line,
+    reovim_ui_client_event_restart, reovim_ui_client_get_redraw_handler, reovim_ui_client_run,
+    reovim_ui_client_start_server, reovim_ui_client_stop,
 };
 use crate::ffi::libc_ext::close;
 #[cfg(not(windows))]
@@ -45,10 +44,6 @@ const _: () = assert!(
         && size_of::<CallbackReader>() == 64
         && size_of::<Callback>() == 16
 );
-
-pub(crate) use crate::foundations::memory_retired::reovim_allocation_host;
-pub(crate) use crate::highlight::core::retired::reovim_highlight_core_host;
-pub(crate) use crate::profile_retired::reovim_startup_host;
 use crate::startup::globals_retired::main_loop;
 
 use crate::api::dispatch_retired::KeyDict_highlight_get_field;
@@ -256,12 +251,10 @@ pub(super) unsafe fn reovim_ui_client_replace_stdin(fd: i32) {
 pub(super) unsafe fn reovim_ui_client_enqueue_connect(
     callback: unsafe extern "C" fn(*mut *mut c_void),
     address: *mut u8,
-    host: *const Host,
 ) {
     unsafe {
         let mut argv = [ptr::null_mut(); 10];
         argv[0] = address.cast();
-        argv[1] = host.cast_mut().cast();
         let fast_events = *(&raw mut main_loop)
             .cast::<u8>()
             .add(LOOP_FAST_EVENTS_OFFSET)
@@ -378,9 +371,6 @@ pub(super) unsafe fn reovim_ui_client_process_events() {
     }
 }
 
-#[unsafe(no_mangle)]
-pub static reovim_ui_client_host: Host = 0;
-
 pub unsafe extern "C" fn ui_client_handler_hash(s: *const u8, len: usize) -> i32 {
     unsafe {
         let low: i32 = match len {
@@ -448,16 +438,16 @@ pub unsafe extern "C" fn ui_client_start_server(
     argc: usize,
     argv: *const *const u8,
 ) -> u64 {
-    unsafe { reovim_ui_client_start_server(exepath, argc, argv, &raw const reovim_ui_client_host) }
+    unsafe { reovim_ui_client_start_server(exepath, argc, argv) }
 }
 
 pub unsafe extern "C" fn ui_client_run() -> ! {
-    unsafe { reovim_ui_client_run(&raw const reovim_ui_client_host) }
+    unsafe { reovim_ui_client_run() }
 }
 
 pub unsafe extern "C" fn ui_client_stop() {
     unsafe {
-        reovim_ui_client_stop(&raw const reovim_ui_client_host);
+        reovim_ui_client_stop();
     }
 }
 
@@ -466,9 +456,7 @@ pub unsafe extern "C" fn ui_client_get_redraw_handler(
     name_len: usize,
     error: *mut ApiError,
 ) -> Handler {
-    unsafe {
-        reovim_ui_client_get_redraw_handler(name, name_len, error, &raw const reovim_ui_client_host)
-    }
+    unsafe { reovim_ui_client_get_redraw_handler(name, name_len, error) }
 }
 
 pub unsafe extern "C" fn handle_ui_client_redraw(
@@ -477,20 +465,12 @@ pub unsafe extern "C" fn handle_ui_client_redraw(
     arena: *mut Arena,
     error: *mut ApiError,
 ) -> ApiObject {
-    unsafe {
-        reovim_handle_ui_client_redraw(
-            channel_id,
-            args,
-            arena,
-            error,
-            &raw const reovim_ui_client_host,
-        )
-    }
+    unsafe { reovim_handle_ui_client_redraw(channel_id, args, arena, error) }
 }
 
 pub unsafe extern "C" fn ui_client_attach_to_restarted_server() {
     unsafe {
-        reovim_ui_client_attach_to_restarted_server(&raw const reovim_ui_client_host);
+        reovim_ui_client_attach_to_restarted_server();
     }
 }
 
@@ -498,37 +478,37 @@ pub unsafe extern "C" fn ui_client_attach_to_restarted_server() {
 
 pub unsafe extern "C" fn ui_client_event_grid_resize(args: ApiArray) {
     unsafe {
-        reovim_ui_client_event_grid_resize(args, &raw const reovim_ui_client_host);
+        reovim_ui_client_event_grid_resize(args);
     }
 }
 
 pub unsafe extern "C" fn ui_client_event_grid_line(args: ApiArray) {
     unsafe {
-        reovim_ui_client_event_grid_line(args, &raw const reovim_ui_client_host);
+        reovim_ui_client_event_grid_line(args);
     }
 }
 
 pub unsafe extern "C" fn ui_client_event_raw_line(g: *mut GridLine) {
     unsafe {
-        reovim_ui_client_event_raw_line(g, &raw const reovim_ui_client_host);
+        reovim_ui_client_event_raw_line(g);
     }
 }
 
 pub unsafe extern "C" fn ui_client_event_connect(args: ApiArray) {
     unsafe {
-        reovim_ui_client_event_connect(args, &raw const reovim_ui_client_host);
+        reovim_ui_client_event_connect(args);
     }
 }
 
 pub unsafe extern "C" fn ui_client_event_restart(args: ApiArray) {
     unsafe {
-        reovim_ui_client_event_restart(args, &raw const reovim_ui_client_host);
+        reovim_ui_client_event_restart(args);
     }
 }
 
 pub unsafe extern "C" fn ui_client_event_error_exit(args: ApiArray) {
     unsafe {
-        reovim_ui_client_event_error_exit(args, &raw const reovim_ui_client_host);
+        reovim_ui_client_event_error_exit(args);
     }
 }
 
@@ -745,16 +725,8 @@ pub unsafe extern "C" fn ui_client_event_hl_attr_define(args: ApiArray) {
             return;
         }
         let arg_1 = (*args.items).data.integer;
-        let arg_2 = reovim_ui_client_dict2hlattrs(
-            (*args.items.add(1)).data.dict,
-            true,
-            &raw const reovim_ui_client_host,
-        );
-        let arg_3 = reovim_ui_client_dict2hlattrs(
-            (*args.items.add(2)).data.dict,
-            false,
-            &raw const reovim_ui_client_host,
-        );
+        let arg_2 = reovim_ui_client_dict2hlattrs((*args.items.add(1)).data.dict, true);
+        let arg_3 = reovim_ui_client_dict2hlattrs((*args.items.add(2)).data.dict, false);
         let arg_4 = (*args.items.add(3)).data.array;
         tui_hl_attr_define(tui, arg_1, arg_2, arg_3, arg_4);
     }

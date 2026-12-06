@@ -75,7 +75,7 @@ unsafe fn apply(cmd: i32, group: usize, post: bool, file: bool) -> bool {
         if n.is_null() {
             return false;
         }
-        let b = *retired::window_host().current_buf();
+        let b = *crate::value::window::host::current_buf();
         dispatch::reovim_autocmd_apply(
             EVENTS[usize::from(post)],
             n,
@@ -86,7 +86,6 @@ unsafe fn apply(cmd: i32, group: usize, post: bool, file: bool) -> bool {
             },
             file,
             b,
-            &raw const retired::reovim_autocmd_dispatch_host,
         )
     }
 }
@@ -103,9 +102,7 @@ fn jumps(cmd: i32, group: usize) -> bool {
 }
 unsafe fn file(e: *mut Exarg) {
     unsafe {
-        let w = retired::window_host();
-        let owner = &retired::reovim_quickfix_host;
-        let mut s = *owner.global();
+        let mut s = *super::global();
         assert!(!s.is_null());
         if !pre((*e).cmdidx, 0, false) {
             return;
@@ -124,21 +121,20 @@ unsafe fn file(e: *mut Exarg) {
                 },
                 0,
                 0,
-                retired::option_host() as *const _,
             );
         }
-        let local = *field::<*mut u8>(*w.current_buf(), BUFFER_ENCODING);
+        let local = *field::<*mut u8>(*crate::value::window::host::current_buf(), BUFFER_ENCODING);
         let encoding = if *local != 0 {
             local
         } else {
             *retired::p_menc_ptr()
         };
         let win = if crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_is_loclist((*e).cmdidx) {
-            *w.current_win()
+            *crate::value::window::host::current_win()
         } else {
             ptr::null_mut()
         };
-        super::reovim_qf_increment_busy(owner);
+        super::reovim_qf_increment_busy();
         let result = command::reovim_qf_command_initialize(
             win,
             *retired::p_ef_ptr(),
@@ -157,7 +153,7 @@ unsafe fn file(e: *mut Exarg) {
                 },
             );
             if s.is_null() {
-                super::reovim_qf_decrement_busy(owner);
+                super::reovim_qf_decrement_busy();
                 return;
             }
         }
@@ -169,7 +165,7 @@ unsafe fn file(e: *mut Exarg) {
         if result > 0 && jumps((*e).cmdidx, 0) && window_state::reovim_qf_valid_id(win, id) {
             jump::reovim_qf_jump_first(s, id, (*e).forceit);
         }
-        super::reovim_qf_decrement_busy(owner);
+        super::reovim_qf_decrement_busy();
     }
 }
 unsafe fn buffer_args(
@@ -179,12 +175,11 @@ unsafe fn buffer_args(
     last: *mut i32,
 ) -> i32 {
     unsafe {
-        let w = retired::window_host();
         let mut b = ptr::null_mut();
         if *(*e).arg == 0 {
-            b = *w.current_buf();
+            b = *crate::value::window::host::current_buf();
         } else if *text::reovim_text_skipwhite(text::reovim_text_skipdigits((*e).arg)) == 0 {
-            b = window::reovim_buflist_findnr(atoi((*e).arg), w);
+            b = window::reovim_buflist_findnr(atoi((*e).arg));
         }
         if b.is_null() {
             intake_error(0);
@@ -215,8 +210,6 @@ unsafe fn buffer(e: *mut Exarg) {
         if !pre((*e).cmdidx, 1, true) {
             return;
         }
-        let w = retired::window_host();
-        let owner = &retired::reovim_quickfix_host;
         let mut win = ptr::null_mut();
         let s = command::reovim_qf_command_allocate(e, &mut win);
         let mut b = ptr::null_mut();
@@ -237,7 +230,7 @@ unsafe fn buffer(e: *mut Exarg) {
             );
             title = io;
         }
-        super::reovim_qf_increment_busy(owner);
+        super::reovim_qf_increment_busy();
         let mut result = control::reovim_qf_initialize(
             s,
             (*s).current,
@@ -252,24 +245,24 @@ unsafe fn buffer(e: *mut Exarg) {
             ptr::null_mut(),
         );
         if (*s).count <= 0 {
-            super::reovim_qf_decrement_busy(owner);
+            super::reovim_qf_decrement_busy();
             return;
         }
         if result >= 0 {
             super::reovim_qf_changed(current(s));
         }
         let id = (*current(s)).id;
-        let previous = *w.current_buf();
+        let previous = *crate::value::window::host::current_buf();
         if !name((*e).cmdidx, 1).is_null() {
             apply((*e).cmdidx, 1, true, true);
-            if *w.current_buf() != previous {
+            if *crate::value::window::host::current_buf() != previous {
                 result = 0;
             }
         }
         if result > 0 && jumps((*e).cmdidx, 1) && window_state::reovim_qf_valid_id(win, id) {
             jump::reovim_qf_jump_first(s, id, (*e).forceit);
         }
-        super::reovim_qf_decrement_busy(owner);
+        super::reovim_qf_decrement_busy();
     }
 }
 unsafe fn expr_pre(cmd: i32) -> i32 {
@@ -277,14 +270,13 @@ unsafe fn expr_pre(cmd: i32) -> i32 {
 }
 unsafe fn expr_core(e: *const Exarg, tv: *mut Value) -> i32 {
     unsafe {
-        let owner = &retired::reovim_quickfix_host;
         let mut win = ptr::null_mut();
         let s = command::reovim_qf_command_allocate(e, &mut win);
         if !(((*tv).kind == 2 && !(*tv).data.string.is_null()) || (*tv).kind == 4) {
             intake_error(3);
             return 0;
         }
-        super::reovim_qf_increment_busy(owner);
+        super::reovim_qf_increment_busy();
         let result = control::reovim_qf_initialize(
             s,
             (*s).current,
@@ -299,7 +291,7 @@ unsafe fn expr_core(e: *const Exarg, tv: *mut Value) -> i32 {
             ptr::null_mut(),
         );
         if (*s).count <= 0 {
-            super::reovim_qf_decrement_busy(owner);
+            super::reovim_qf_decrement_busy();
             return 0;
         }
         if result >= 0 {
@@ -310,7 +302,7 @@ unsafe fn expr_core(e: *const Exarg, tv: *mut Value) -> i32 {
         if result > 0 && jumps((*e).cmdidx, 2) && window_state::reovim_qf_valid_id(win, id) {
             jump::reovim_qf_jump_first(s, id, (*e).forceit);
         }
-        super::reovim_qf_decrement_busy(owner);
+        super::reovim_qf_decrement_busy();
         1
     }
 }
@@ -324,7 +316,7 @@ unsafe fn expr(e: *mut Exarg) {
             return;
         }
         expr_core(e, tv);
-        value::reovim_tv_free(&raw const retired::reovim_value_host, tv);
+        value::reovim_tv_free(tv);
     }
 }
 macro_rules! export{($name:ident,$inner:ident,($($a:ident:$t:ty),*)->$r:ty)=>{

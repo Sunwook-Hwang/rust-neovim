@@ -12,31 +12,21 @@ const FALLBACK: [i32; 3] = [5, 12, 58];
 unsafe fn field<T>(p: *mut c_void, n: usize) -> *mut T {
     unsafe { p.cast::<u8>().add(n).cast() }
 }
-unsafe fn messages() -> *const message::Host {
-    &raw const retired::reovim_message_core_host
-}
 unsafe fn append(a: *mut GArray, c: u8) {
     unsafe {
-        garray::grow((*messages()).arrays(), a, 1);
+        garray::grow(a, 1);
         *(*a).data.add((*a).len as usize) = c;
         (*a).len += 1;
     }
 }
 unsafe fn separator() {
     unsafe {
-        message::reovim_msg_puts_hl(
-            c":".as_ptr().cast(),
-            retired::qfSep_hl_id,
-            false,
-            messages(),
-        );
+        message::reovim_msg_puts_hl(c":".as_ptr().cast(), retired::qfSep_hl_id, false);
     }
 }
 unsafe fn list_entry(e: *mut Entry, index: i32, selected: bool) {
     unsafe {
-        let w = retired::window_host();
         let io = retired::iobuff_ptr();
-        let m = messages();
         let mut fname = ptr::null_mut();
         let module = !(*e).module.is_null() && *(*e).module != 0;
         if module {
@@ -49,7 +39,7 @@ unsafe fn list_entry(e: *mut Entry, index: i32, selected: bool) {
             );
         } else {
             if (*e).buffer != 0 {
-                let b = window::reovim_buflist_findnr((*e).buffer, w);
+                let b = window::reovim_buflist_findnr((*e).buffer);
                 if !b.is_null() {
                     fname = if (*e).filename.is_null() {
                         *field(b, render::BUFFER_NAME)
@@ -69,22 +59,22 @@ unsafe fn list_entry(e: *mut Entry, index: i32, selected: bool) {
         }
         let mut filtered = true;
         if module {
-            filtered = message::reovim_message_filtered((*e).module, m);
+            filtered = message::reovim_message_filtered((*e).module);
         }
         if filtered && !fname.is_null() {
-            filtered = message::reovim_message_filtered(fname, m);
+            filtered = message::reovim_message_filtered(fname);
         }
         if filtered && !(*e).pattern.is_null() {
-            filtered = message::reovim_message_filtered((*e).pattern, m);
+            filtered = message::reovim_message_filtered((*e).pattern);
         }
         if filtered {
-            filtered = message::reovim_message_filtered((*e).text, m);
+            filtered = message::reovim_message_filtered((*e).text);
         }
         if filtered {
             return;
         }
-        if *(*m).column() > 0 {
-            message::reovim_msg_putchar(i32::from(b'\n'), m);
+        if *crate::message::host::column() > 0 {
+            message::reovim_msg_putchar(i32::from(b'\n'));
         }
         message::reovim_msg_outtrans(
             io,
@@ -94,7 +84,6 @@ unsafe fn list_entry(e: *mut Entry, index: i32, selected: bool) {
                 retired::qfFile_hl_id
             },
             false,
-            m,
         );
         if (*e).line != 0 {
             separator();
@@ -104,20 +93,20 @@ unsafe fn list_entry(e: *mut Entry, index: i32, selected: bool) {
             render::reovim_qf_render_range(a, e);
         }
         let types = render::reovim_qf_render_types(i32::from((*e).kind), (*e).number);
-        garray::concat((*m).arrays(), a, types, garray::string_len(types));
+        garray::concat(a, types, garray::string_len(types));
         append(a, 0);
         if *(*a).data != 0 {
-            message::reovim_msg_puts_hl((*a).data, retired::qfLine_hl_id, false, m);
+            message::reovim_msg_puts_hl((*a).data, retired::qfLine_hl_id, false);
         }
         separator();
         if !(*e).pattern.is_null() {
             a = render::reovim_qf_render_get();
             render::reovim_qf_render_format(a, (*e).pattern);
             append(a, 0);
-            message::reovim_msg_puts((*a).data, m);
+            message::reovim_msg_puts((*a).data);
             separator();
         }
-        message::reovim_msg_puts(c" ".as_ptr().cast(), m);
+        message::reovim_msg_puts(c" ".as_ptr().cast());
         a = render::reovim_qf_render_get();
         let value = if !fname.is_null() || (*e).line != 0 {
             text::reovim_text_skipwhite((*e).text)
@@ -126,7 +115,7 @@ unsafe fn list_entry(e: *mut Entry, index: i32, selected: bool) {
         };
         render::reovim_qf_render_format(a, value);
         append(a, 0);
-        message::reovim_msg_prt_line((*a).data, false, m);
+        message::reovim_msg_prt_line((*a).data, false);
     }
 }
 unsafe fn list(e: *mut Exarg) {
@@ -198,7 +187,7 @@ unsafe fn list(e: *mut Exarg) {
             };
         }
         let all = (*e).forceit != 0 || (*l).none_valid;
-        message::reovim_msg_ext_set_kind(c"list_cmd".as_ptr().cast(), messages());
+        message::reovim_msg_ext_set_kind(c"list_cmd".as_ptr().cast());
         let mut item = (*l).first;
         let mut i = 1;
         while !*retired::got_int_ptr() && i <= (*l).count && !item.is_null() {
@@ -214,11 +203,11 @@ unsafe fn list(e: *mut Exarg) {
 }
 unsafe fn jump_message(s: *mut Stack, index: i32, e: *mut Entry, old: *mut c_void, line: i32) {
     unsafe {
-        let w = retired::window_host();
-        let m = messages();
         let a = render::reovim_qf_render_get();
-        if *(*m).scrolled() == 0 {
-            crate::upcalls_l5_cursor::reovim_upcall_l5c_update_topline(*w.current_win());
+        if *crate::message::host::scrolled() == 0 {
+            crate::upcalls_l5_cursor::reovim_upcall_l5c_update_topline(
+                *crate::value::window::host::current_win(),
+            );
             if *retired::must_redraw_ptr() != 0 {
                 crate::upcalls_l6_screen::reovim_upcall_l6s_update_screen();
             }
@@ -240,23 +229,29 @@ unsafe fn jump_message(s: *mut Stack, index: i32, e: *mut Entry, old: *mut c_voi
             types,
         )
         .max(0) as usize;
-        garray::concat((*m).arrays(), a, io, length.min(retired::IOSIZE - 1));
+        garray::concat(a, io, length.min(retired::IOSIZE - 1));
         render::reovim_qf_render_format(a, text::reovim_text_skipwhite((*e).text));
         append(a, 0);
-        let scroll = *(*m).scroll();
-        if *w.current_buf() == old
-            && (*field::<crate::value::mbyte::Position>(*w.current_win(), w.win_cursor())).line
+        let scroll = *crate::message::host::scroll();
+        if *crate::value::window::host::current_buf() == old
+            && (*field::<crate::value::mbyte::Position>(
+                *crate::value::window::host::current_win(),
+                crate::value::window::host::win_cursor(),
+            ))
+            .line
                 == line
         {
-            *(*m).scroll() = 1;
-        } else if (*(*m).scrolled() == 0 || (*(*m).command_height() == 0 && *(*m).scrolled() == 1))
-            && crate::options::reovim_shortmess(i32::from(b'O'), (*m).options().cast())
+            *crate::message::host::scroll() = 1;
+        } else if (*crate::message::host::scrolled() == 0
+            || (*crate::message::host::command_height() == 0
+                && *crate::message::host::scrolled() == 1))
+            && crate::options::reovim_shortmess(i32::from(b'O'))
         {
-            *(*m).scroll() = 0;
+            *crate::message::host::scroll() = 0;
         }
-        message::reovim_msg_ext_set_kind(c"quickfix".as_ptr().cast(), m);
-        message::reovim_msg_keep((*a).data, 0, true, false, m);
-        *(*m).scroll() = scroll;
+        message::reovim_msg_ext_set_kind(c"quickfix".as_ptr().cast());
+        message::reovim_msg_keep((*a).data, 0, true, false);
+        *crate::message::host::scroll() = scroll;
         render::reovim_qf_render_clear();
     }
 }

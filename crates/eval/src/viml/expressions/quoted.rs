@@ -290,7 +290,6 @@ pub(crate) unsafe fn reovim_viml_quoted_string(
                             flags,
                             false,
                             ptr::null_mut(),
-                            &raw const crate::viml::retired::reovim_key_host,
                         ) as usize;
                         if written != 0 {
                             position = cursor.offset_from(source) as usize;

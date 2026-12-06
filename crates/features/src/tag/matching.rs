@@ -163,7 +163,6 @@ pub(crate) unsafe fn reovim_tag_match_candidate(
                 ptr::addr_of_mut!((*pattern).matched),
                 (*t).name,
                 0,
-                &raw const super::retired::reovim_regex_boundary_host,
             );
             if matched {
                 (*a).offset = (*pattern).matched.start[0].offset_from((*t).name) as i32;
@@ -173,7 +172,6 @@ pub(crate) unsafe fn reovim_tag_match_candidate(
                         ptr::addr_of_mut!((*pattern).matched),
                         (*t).name,
                         0,
-                        &raw const super::retired::reovim_regex_boundary_host,
                     );
                     (*pattern).matched.ic = true;
                 }
@@ -186,11 +184,9 @@ pub(crate) unsafe fn reovim_tag_match_candidate(
 }
 pub(crate) unsafe fn reovim_tag_copy_matches(s: *mut State, out: *mut *mut *mut u8) -> i32 {
     unsafe {
-        let r = &super::retired::reovim_regex_host;
         let names = (*s).flags & 2 != 0;
         let results = if (*s).count > 0 {
-            r.alloc((*s).count as usize * mem::size_of::<*mut u8>())
-                .cast::<*mut u8>()
+            crate::regex::alloc((*s).count as usize * mem::size_of::<*mut u8>()).cast::<*mut u8>()
         } else {
             ptr::null_mut()
         };
@@ -203,7 +199,7 @@ pub(crate) unsafe fn reovim_tag_copy_matches(s: *mut State, out: *mut *mut *mut 
                     .cast::<*mut u8>()
                     .add(index as usize);
                 if results.is_null() {
-                    r.free(record.cast());
+                    crate::regex::free(record.cast());
                 } else {
                     if !names {
                         *record = (*record).wrapping_sub(1);
@@ -222,14 +218,8 @@ pub(crate) unsafe fn reovim_tag_copy_matches(s: *mut State, out: *mut *mut *mut 
                 }
                 index += 1;
             }
-            crate::garray::clear(
-                &raw const crate::foundations::garray_retired::reovim_array_host,
-                ptr::addr_of_mut!((*s).arrays[bucket]),
-            );
-            crate::hashtab::reovim_hash_clear(
-                ptr::addr_of_mut!((*s).tables[bucket]),
-                super::retired::hash_host() as *const _,
-            );
+            crate::garray::clear(ptr::addr_of_mut!((*s).arrays[bucket]));
+            crate::hashtab::reovim_hash_clear(ptr::addr_of_mut!((*s).tables[bucket]));
         }
         *out = results;
         (*s).count

@@ -3,7 +3,6 @@ use super::controller::InsertState;
 use crate::input::{buffer, complete};
 /// Every former `DispatchHost` field is a constant or a direct reference now; the type stays as an
 /// address token because exports and other hosts still pass `&DispatchHost` pointers.
-pub type DispatchHost = u8;
 /// `DOCMD_VERBOSE|DOCMD_NOWAIT|DOCMD_KEYTYPED`.
 pub(crate) const QUICKFIX_FLAGS: i32 = 11;
 /// `offsetof(buf_T,b_p_cpt)`.
@@ -27,7 +26,7 @@ unsafe fn command() {
         crate::command::commandline::reovim_do_cmdline(
             core::ptr::null_mut(),
             Some(command_key_line),
-            crate::input::edit::edit_hf::buffers().cast_mut().cast(),
+            core::ptr::null_mut(),
             0,
         );
     }
@@ -57,28 +56,17 @@ unsafe extern "C-unwind" fn command_key_line(
             core::ptr::null_mut(),
             indent,
             concatenate,
-            cookie.cast(),
         )
     }
 }
 
 #[inline]
 pub(crate) unsafe fn smart_indent(character: i32) {
-    unsafe {
-        crate::value::indent::reovim_ins_try_si(
-            character,
-            (&raw const crate::value::indent::retired::reovim_indent_edit_host)
-                .cast::<crate::value::indent::IndentEditHost>(),
-        )
-    }
+    unsafe { crate::value::indent::reovim_ins_try_si(character) }
 }
 #[inline]
 pub(crate) unsafe fn flush() {
-    unsafe {
-        let e = &crate::input::edit::retired::reovim_edit_host;
-        let m = super::messages(e);
-        crate::upcalls_l6_ui::reovim_upcall_l6u_flush()
-    }
+    unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_flush() }
 }
 
 const K_INS: i64 = -100000;
@@ -144,27 +132,16 @@ const K_S_TAB: i64 = -100059;
 const K_KENTER: i64 = -100060;
 unsafe fn autocomplete(s: *mut InsertState, after_delete: bool) {
     unsafe {
-        let c = &crate::input::edit::retired::reovim_insert_controller_host;
-        let e = &crate::input::edit::retired::reovim_edit_host;
-        let b = &*crate::input::edit::edit_hf::buffers();
-        if complete::reovim_ins_compl_has_autocomplete(
-            (&raw const crate::input::complete::retired::reovim_complete_host)
-                .cast::<crate::input::complete::CompleteHost>(),
-        ) && !buffer::reovim_char_avail(b)
-        {
+        if complete::reovim_ins_compl_has_autocomplete() && !buffer::reovim_char_avail() {
             if after_delete {
-                if (*super::cursor(e)).col <= 0 {
+                if (*super::cursor()).col <= 0 {
                     return;
                 }
-                (*s).character = crate::cursor::reovim_char_before_cursor(
-                    &raw const crate::cursor::retired::reovim_cursor_host,
-                );
+                (*s).character = crate::cursor::reovim_char_before_cursor();
             }
             if crate::unicode::reovim_isprint(
                 (*s).character,
-                (*((&raw const crate::value::expression::text::retired::reovim_text_host)
-                    .cast::<crate::value::expression::text::TextHost>()))
-                .chartab(),
+                crate::value::expression::text::chartab(),
             ) {
                 crate::input::edit::movement::redraw(
                     *crate::input::buffer::buffer_hf::current_window(),
@@ -172,27 +149,18 @@ unsafe fn autocomplete(s: *mut InsertState, after_delete: bool) {
                 );
                 crate::input::edit::redraw::screen();
                 flush();
-                complete::tail::reovim_ins_compl_enable_autocomplete(
-                    (&raw const crate::input::complete::retired::reovim_complete_host)
-                        .cast::<crate::input::complete::CompleteHost>(),
-                );
-                super::controller::reovim_insert_do_complete(s, c);
+                complete::tail::reovim_ins_compl_enable_autocomplete();
+                super::controller::reovim_insert_do_complete(s);
             }
         }
     }
 }
 unsafe fn normal(s: *mut InsertState) {
     unsafe {
-        let t = &*(&raw const crate::input::edit::retired::reovim_insert_text_host)
-            .cast::<crate::input::edit::text::InsertTextHost>();
-        let l = &crate::input::edit::retired::reovim_insert_lifecycle_host;
-        let a = &crate::input::edit::retired::reovim_insert_arrow_host;
-        let e = &crate::input::edit::retired::reovim_edit_host;
-        let b = &*crate::input::edit::edit_hf::buffers();
         if *(&raw const crate::startup::globals_retired::p_paste).cast::<i32>() == 0 {
-            let text = super::text::reovim_do_insert_char_pre((*s).character, t);
+            let text = super::text::reovim_do_insert_char_pre((*s).character);
             if !text.is_null() {
-                if *text != 0 && super::arrow::reovim_stop_arrow(a) != 0 {
+                if *text != 0 && super::arrow::reovim_stop_arrow() != 0 {
                     let mut p = text;
                     while *p != 0 {
                         (*s).character = crate::utf8::reovim_utf_ptr2char(p);
@@ -200,24 +168,18 @@ unsafe fn normal(s: *mut InsertState) {
                             || (*s).character == KEYS[60]
                             || (*s).character == 10
                         {
-                            super::lifecycle::reovim_ins_eol((*s).character, l);
+                            super::lifecycle::reovim_ins_eol((*s).character);
                         } else {
-                            crate::storage::change::reovim_change_insert_character(
-                                (*s).character,
-                                (&raw const crate::storage::change::retired::reovim_storage_change_host).cast::<crate::storage::change::ChangeHost>(),
-                            );
+                            crate::storage::change::reovim_change_insert_character((*s).character);
                         }
                         p = p.add(crate::grapheme::reovim_utfc_ptr2len(
                             p,
                             crate::value::mbyte::retired::utf_composinglike,
                         ) as usize);
                     }
-                    buffer::reovim_AppendToRedobuffLit(text, -1, b);
+                    buffer::reovim_AppendToRedobuffLit(text, -1);
                 }
-                crate::allocation::reovim_xfree(
-                    text.cast(),
-                    crate::input::edit::edit_hf::allocation(),
-                );
+                crate::allocation::reovim_xfree(text.cast());
                 (*s).character = 0;
             }
             if (*s).character == 0 {
@@ -227,44 +189,34 @@ unsafe fn normal(s: *mut InsertState) {
         smart_indent((*s).character);
         if (*s).character == 32 {
             (*s).inserted_space = 1;
-            if crate::value::indent::reovim_inindent(
-                0,
-                (&raw const crate::value::indent::retired::reovim_indent_edit_host)
-                    .cast::<crate::value::indent::IndentEditHost>(),
-            ) {
+            if crate::value::indent::reovim_inindent(0) {
                 *crate::input::edit::edit_hf::cindent() = false;
             }
             if *(&raw const crate::input::edit::retired::Insstart_blank_vcol).cast::<i32>()
                 == crate::input::edit::movement::MAX_COLUMN
-                && (*super::cursor(e)).line
+                && (*super::cursor()).line
                     == (*((&raw mut crate::startup::globals_retired::Insstart)
                         .cast::<crate::value::mbyte::Position>()))
                     .line
             {
                 *(&raw const crate::input::edit::retired::Insstart_blank_vcol)
                     .cast::<i32>()
-                    .cast_mut() = super::ui::reovim_get_nolist_virtcol(
-                    (&raw const crate::input::edit::retired::reovim_insert_ui_host)
-                        .cast::<crate::input::edit::ui::InsertUiHost>(),
-                );
+                    .cast_mut() = super::ui::reovim_get_nolist_virtcol();
             }
         }
         if crate::unicode::reovim_isword(
             (*s).character,
-            super::buffer(e)
+            super::buffer()
                 .add(crate::input::edit::text::KEYWORD_OFFSET)
                 .cast(),
             super::reovim_input_unicode_property,
-        ) || (!super::arrow::reovim_echeck_abbr(
-            if (*s).character >= 256 {
-                (*s).character + 256
-            } else {
-                (*s).character
-            },
-            a,
-        ) && (*s).character != 29)
+        ) || (!super::arrow::reovim_echeck_abbr(if (*s).character >= 256 {
+            (*s).character + 256
+        } else {
+            (*s).character
+        }) && (*s).character != 29)
         {
-            super::text::reovim_insert_special((*s).character, 0, 0, t);
+            super::text::reovim_insert_special((*s).character, 0, 0);
             *(&raw mut crate::input::edit::retired::revins_legal).cast::<i32>() += 1;
             *(&raw mut crate::input::edit::retired::revins_chars).cast::<i32>() += 1;
         }
@@ -275,56 +227,34 @@ unsafe fn normal(s: *mut InsertState) {
 }
 unsafe fn popup(s: *mut InsertState) {
     unsafe {
-        let c = &crate::input::edit::retired::reovim_insert_controller_host;
-        let e = &crate::input::edit::retired::reovim_edit_host;
         if (*(&raw mut crate::startup::globals_retired::pum_want)
             .cast::<crate::value::abi_types::PumWant>())
         .active
         {
-            if (*(&raw const crate::input::complete::retired::reovim_complete_host)
-                .cast::<crate::input::complete::CompleteHost>())
-            .popup_visible()
-            {
+            if crate::input::complete::host::popup_visible() {
                 *super::retired::edit_submode_extra() = core::ptr::null_mut();
-                super::controller::reovim_insert_do_complete(s, c);
+                super::controller::reovim_insert_do_complete(s);
                 if (*(&raw const crate::startup::globals_retired::pum_want)
                     .cast::<crate::value::abi_types::PumWant>())
                 .finish
                 {
-                    complete::reovim_ins_compl_prep(
-                        25,
-                        (&raw const crate::input::complete::retired::reovim_complete_host)
-                            .cast::<crate::input::complete::CompleteHost>(),
-                    );
+                    complete::reovim_ins_compl_prep(25);
                 }
             }
             (*(&raw mut crate::startup::globals_retired::pum_want)
                 .cast::<crate::value::abi_types::PumWant>())
             .active = false;
         }
-        if *super::buffer(e).add(UNDO_SYNCED).cast::<bool>() {
+        if *super::buffer().add(UNDO_SYNCED).cast::<bool>() {
             *crate::input::edit::edit_hf::need_undo().cast_mut() = true;
         }
     }
 }
 /// # Safety
 /// Live InsertState and Native owner services follow the original insert-key branch contracts.
-pub unsafe extern "C" fn reovim_insert_handle_key(
-    s: *mut InsertState,
-    _host: *const DispatchHost,
-) -> i32 {
+pub unsafe extern "C" fn reovim_insert_handle_key(s: *mut InsertState) -> i32 {
     unsafe {
         let trace_t0 = crate::key_trace::enter_edit();
-        let t = &*(&raw const crate::input::edit::retired::reovim_insert_text_host)
-            .cast::<crate::input::edit::text::InsertTextHost>();
-        let c = &crate::input::edit::retired::reovim_insert_controller_host;
-        let l = &crate::input::edit::retired::reovim_insert_lifecycle_host;
-        let a = &crate::input::edit::retired::reovim_insert_arrow_host;
-        let e = &crate::input::edit::retired::reovim_edit_host;
-        let b = &*crate::input::edit::edit_hf::buffers();
-        let m = &crate::input::edit::retired::reovim_insert_movement_host;
-        let cp = (&raw const crate::input::complete::retired::reovim_complete_host)
-            .cast::<crate::input::complete::CompleteHost>();
         let raw = (*s).character;
         let key = if raw >= 0 {
             i64::from(raw)
@@ -335,7 +265,7 @@ pub unsafe extern "C" fn reovim_insert_handle_key(
         };
         match key {
             27 | 3 => {
-                if raw != 27 || !super::arrow::reovim_echeck_abbr(283, a) {
+                if raw != 27 || !super::arrow::reovim_echeck_abbr(283) {
                     if raw == 3 && *super::retired::cmdwin_type() != 0 {
                         *super::retired::cmdwin_result() = KEYS[32];
                         *crate::input::state::state_hf::interrupted().cast_mut() = false;
@@ -343,19 +273,14 @@ pub unsafe extern "C" fn reovim_insert_handle_key(
                         return 0;
                     }
                     if raw == 3
-                        && crate::storage::buffer::reovim_buffer_type(
-                            super::buffer(e).cast(),
-                            4,
-                            (*((&raw const crate::storage::change::retired::reovim_storage_change_host).cast::<crate::storage::change::ChangeHost>())).buffer().cast(),
-                        )
+                        && crate::storage::buffer::reovim_buffer_type(super::buffer().cast(), 4)
                     {
                         if crate::value::expression::evaluator::prompt::reovim_prompt_interrupt(
                             (&raw const crate::value::expression::evaluator::retired::hosts::reovim_prompt_host).cast(),
                         ) {
                             if !crate::storage::buffer::reovim_buffer_type(
-                                super::buffer(e).cast(),
-                                4,
-                                (*((&raw const crate::storage::change::retired::reovim_storage_change_host).cast::<crate::storage::change::ChangeHost>())).buffer().cast(),
+                                super::buffer().cast(),
+                                4
                             ) {
                                 return 0;
                             }
@@ -368,10 +293,10 @@ pub unsafe extern "C" fn reovim_insert_handle_key(
                 }
             }
             15 => {
-                if complete::tail::reovim_ctrl_x_mode_omni(cp) {
-                    super::controller::reovim_insert_do_complete(s, c);
-                } else if !super::arrow::reovim_echeck_abbr(271, a) {
-                    super::lifecycle::reovim_ins_ctrl_o(l);
+                if complete::tail::reovim_ctrl_x_mode_omni() {
+                    super::controller::reovim_insert_do_complete(s);
+                } else if !super::arrow::reovim_echeck_abbr(271) {
+                    super::lifecycle::reovim_ins_ctrl_o();
                     if super::motion::virtual_flags(
                         *crate::input::buffer::buffer_hf::current_window(),
                     ) & crate::input::edit::motion::ONEMORE
@@ -384,17 +309,17 @@ pub unsafe extern "C" fn reovim_insert_handle_key(
                     return 0;
                 }
             }
-            K_INS | K_KINS => super::controller::reovim_ins_insert((*s).replace_state, c),
+            K_INS | K_KINS => super::controller::reovim_ins_insert((*s).replace_state),
             K_SELECT => {}
             K_HELP | K_F1 | K_XF1 => {
-                buffer::reovim_stuffcharReadbuff(KEYS[3], b);
+                buffer::reovim_stuffcharReadbuff(KEYS[3]);
                 return 0;
             }
             32 | K_ZERO | 0 | 1 => {
                 if raw == 32 && *crate::input::buffer::buffer_hf::modifiers() != 4 {
                     normal(s);
                 } else {
-                    if super::text::reovim_stuff_inserted(0, 1, i32::from(raw == 1), t) == 0
+                    if super::text::reovim_stuff_inserted(0, 1, i32::from(raw == 1)) == 0
                         && raw != 1
                     {
                         return 0;
@@ -403,40 +328,40 @@ pub unsafe extern "C" fn reovim_insert_handle_key(
                 }
             }
             18 => {
-                if complete::tail::reovim_ctrl_x_mode_register(cp)
-                    && !complete::tail::reovim_ins_compl_active(cp)
+                if complete::tail::reovim_ctrl_x_mode_register()
+                    && !complete::tail::reovim_ins_compl_active()
                 {
-                    super::controller::reovim_insert_do_complete(s, c);
+                    super::controller::reovim_insert_do_complete(s);
                 } else {
                     super::register::reovim_ins_reg(core::ptr::null());
                     crate::input::edit::lifecycle::auto_format(false, true);
                     (*s).inserted_space = 0;
                 }
             }
-            7 => super::controller::reovim_ins_ctrl_g(c),
-            30 => super::controller::reovim_ins_ctrl_hat(c),
+            7 => super::controller::reovim_ins_ctrl_g(),
+            30 => super::controller::reovim_ins_ctrl_hat(),
             31 => {
                 if *super::retired::p_ari() == 0 {
                     normal(s);
                 } else {
-                    super::controller::reovim_ins_ctrl_(c);
+                    super::controller::reovim_ins_ctrl_();
                 }
             }
             4 | 20 => {
-                if raw == 4 && complete::tail::reovim_ctrl_x_mode_path_defines(cp) {
-                    super::controller::reovim_insert_do_complete(s, c);
-                } else if raw == 20 && complete::tail::reovim_ctrl_x_mode_thesaurus(cp) {
-                    if complete::reovim_check_compl_option(false, cp) {
-                        super::controller::reovim_insert_do_complete(s, c);
+                if raw == 4 && complete::tail::reovim_ctrl_x_mode_path_defines() {
+                    super::controller::reovim_insert_do_complete(s);
+                } else if raw == 20 && complete::tail::reovim_ctrl_x_mode_thesaurus() {
+                    if complete::reovim_check_compl_option(false) {
+                        super::controller::reovim_insert_do_complete(s);
                     }
                 } else {
-                    super::text::reovim_ins_shift(raw, (*s).last_character, t);
+                    super::text::reovim_ins_shift(raw, (*s).last_character);
                     crate::input::edit::lifecycle::auto_format(false, true);
                     (*s).inserted_space = 0;
                 }
             }
             K_DEL | K_KDEL => {
-                super::controller::reovim_ins_del(c);
+                super::controller::reovim_ins_del();
                 crate::input::edit::lifecycle::auto_format(false, true);
             }
             K_BS | 8 => {
@@ -452,16 +377,10 @@ pub unsafe extern "C" fn reovim_insert_handle_key(
                 }
             }
             23 => {
-                if crate::storage::buffer::reovim_buffer_type(
-                    super::buffer(e).cast(),
-                    4,
-                    (*((&raw const crate::storage::change::retired::reovim_storage_change_host)
-                        .cast::<crate::storage::change::ChangeHost>()))
-                    .buffer()
-                    .cast(),
-                ) && *crate::input::buffer::buffer_hf::modifiers() & 2 == 0
+                if crate::storage::buffer::reovim_buffer_type(super::buffer().cast(), 4)
+                    && *crate::input::buffer::buffer_hf::modifiers() & 2 == 0
                 {
-                    buffer::reovim_stuffcharReadbuff(23, b);
+                    buffer::reovim_stuffcharReadbuff(23);
                     *(&raw mut crate::startup::globals_retired::restart_edit).cast::<i32>() = 65;
                     (*s).no_move = true;
                     (*s).count = 0;
@@ -479,8 +398,8 @@ pub unsafe extern "C" fn reovim_insert_handle_key(
                 }
             }
             21 => {
-                if complete::tail::reovim_ctrl_x_mode_function(cp) {
-                    super::controller::reovim_insert_do_complete(s, c);
+                if complete::tail::reovim_ctrl_x_mode_function() {
+                    super::controller::reovim_insert_do_complete(s);
                 } else {
                     (*s).did_backspace = super::backspace::reovim_ins_bs(
                         raw,
@@ -498,40 +417,18 @@ pub unsafe extern "C" fn reovim_insert_handle_key(
             K_LEFTMOUSE | K_LEFTMOUSE_NM | K_LEFTDRAG | K_LEFTRELEASE | K_LEFTRELEASE_NM
             | K_MOUSEMOVE | K_MIDDLEMOUSE | K_MIDDLEDRAG | K_MIDDLERELEASE | K_RIGHTMOUSE
             | K_RIGHTDRAG | K_RIGHTRELEASE | K_X1MOUSE | K_X1DRAG | K_X1RELEASE | K_X2MOUSE
-            | K_X2DRAG | K_X2RELEASE => crate::cursor::mouse::click::reovim_ins_mouse(
-                raw,
-                (&raw const crate::cursor::mouse::retired::reovim_mouse_click_host)
-                    .cast::<crate::cursor::mouse::click::Host>(),
-            ),
-            K_MOUSEDOWN => crate::cursor::mouse::control::reovim_ins_mousescroll(
-                0,
-                (&raw const crate::cursor::mouse::retired::reovim_mouse_control_host)
-                    .cast::<crate::cursor::mouse::control::Host>(),
-            ),
-            K_MOUSEUP => crate::cursor::mouse::control::reovim_ins_mousescroll(
-                1,
-                (&raw const crate::cursor::mouse::retired::reovim_mouse_control_host)
-                    .cast::<crate::cursor::mouse::control::Host>(),
-            ),
-            K_MOUSELEFT => crate::cursor::mouse::control::reovim_ins_mousescroll(
-                -1,
-                (&raw const crate::cursor::mouse::retired::reovim_mouse_control_host)
-                    .cast::<crate::cursor::mouse::control::Host>(),
-            ),
-            K_MOUSERIGHT => crate::cursor::mouse::control::reovim_ins_mousescroll(
-                -2,
-                (&raw const crate::cursor::mouse::retired::reovim_mouse_control_host)
-                    .cast::<crate::cursor::mouse::control::Host>(),
-            ),
+            | K_X2DRAG | K_X2RELEASE => crate::cursor::mouse::click::reovim_ins_mouse(raw),
+            K_MOUSEDOWN => crate::cursor::mouse::control::reovim_ins_mousescroll(0),
+            K_MOUSEUP => crate::cursor::mouse::control::reovim_ins_mousescroll(1),
+            K_MOUSELEFT => crate::cursor::mouse::control::reovim_ins_mousescroll(-1),
+            K_MOUSERIGHT => crate::cursor::mouse::control::reovim_ins_mousescroll(-2),
             K_IGNORE => {}
             K_PASTE_START => {
-                buffer::reovim_paste_repeat(1, b);
+                buffer::reovim_paste_repeat(1);
                 popup(s);
             }
             K_EVENT => {
-                crate::input::state::reovim_state_handle_k_event(
-                    crate::input::buffer::buffer_hf::state(),
-                );
+                crate::input::state::reovim_state_handle_k_event();
                 if *(&raw mut crate::input::edit::retired::dont_sync_undo).cast::<i32>() == 1 {
                     *(&raw mut crate::input::edit::retired::dont_sync_undo).cast::<i32>() = -1;
                 }
@@ -542,65 +439,65 @@ pub unsafe extern "C" fn reovim_insert_handle_key(
                 popup(s);
             }
             K_LUA => {
-                buffer::reovim_map_execute_lua(false, false, b);
+                buffer::reovim_map_execute_lua(false, false);
                 popup(s);
             }
-            K_HOME | K_KHOME | K_S_HOME | K_C_HOME => super::movement::reovim_ins_home(raw, m),
-            K_END | K_KEND | K_S_END | K_C_END => super::movement::reovim_ins_end(raw, m),
+            K_HOME | K_KHOME | K_S_HOME | K_C_HOME => super::movement::reovim_ins_home(raw),
+            K_END | K_KEND | K_S_END | K_C_END => super::movement::reovim_ins_end(raw),
             K_LEFT => {
                 if *crate::input::buffer::buffer_hf::modifiers() & 6 != 0 {
-                    super::movement::reovim_ins_s_left(m);
+                    super::movement::reovim_ins_s_left();
                 } else {
-                    super::movement::reovim_ins_left(m);
+                    super::movement::reovim_ins_left();
                 }
             }
-            K_S_LEFT | K_C_LEFT => super::movement::reovim_ins_s_left(m),
+            K_S_LEFT | K_C_LEFT => super::movement::reovim_ins_s_left(),
             K_RIGHT => {
                 if *crate::input::buffer::buffer_hf::modifiers() & 6 != 0 {
-                    super::movement::reovim_ins_s_right(m);
+                    super::movement::reovim_ins_s_right();
                 } else {
-                    super::movement::reovim_ins_right(m);
+                    super::movement::reovim_ins_right();
                 }
             }
-            K_S_RIGHT | K_C_RIGHT => super::movement::reovim_ins_s_right(m),
+            K_S_RIGHT | K_C_RIGHT => super::movement::reovim_ins_s_right(),
             K_UP => {
-                if (*cp).popup_visible() {
-                    super::controller::reovim_insert_do_complete(s, c);
+                if crate::input::complete::host::popup_visible() {
+                    super::controller::reovim_insert_do_complete(s);
                 } else if *crate::input::buffer::buffer_hf::modifiers() & 2 != 0 {
-                    super::movement::reovim_ins_pageup(m);
+                    super::movement::reovim_ins_pageup();
                 } else {
-                    super::movement::reovim_ins_up(false, m);
+                    super::movement::reovim_ins_up(false);
                 }
             }
             K_S_UP | K_PAGEUP | K_KPAGEUP => {
-                if (*cp).popup_visible() {
-                    super::controller::reovim_insert_do_complete(s, c);
+                if crate::input::complete::host::popup_visible() {
+                    super::controller::reovim_insert_do_complete(s);
                 } else {
-                    super::movement::reovim_ins_pageup(m);
+                    super::movement::reovim_ins_pageup();
                 }
             }
             K_DOWN => {
-                if (*cp).popup_visible() {
-                    super::controller::reovim_insert_do_complete(s, c);
+                if crate::input::complete::host::popup_visible() {
+                    super::controller::reovim_insert_do_complete(s);
                 } else if *crate::input::buffer::buffer_hf::modifiers() & 2 != 0 {
-                    super::movement::reovim_ins_pagedown(m);
+                    super::movement::reovim_ins_pagedown();
                 } else {
-                    super::movement::reovim_ins_down(false, m);
+                    super::movement::reovim_ins_down(false);
                 }
             }
             K_S_DOWN | K_PAGEDOWN | K_KPAGEDOWN => {
-                if (*cp).popup_visible() {
-                    super::controller::reovim_insert_do_complete(s, c);
+                if crate::input::complete::host::popup_visible() {
+                    super::controller::reovim_insert_do_complete(s);
                 } else {
-                    super::movement::reovim_ins_pagedown(m);
+                    super::movement::reovim_ins_pagedown();
                 }
             }
             K_S_TAB | 9 => {
                 if key == K_S_TAB {
                     (*s).character = 9;
                 }
-                if complete::tail::reovim_ctrl_x_mode_path_patterns(cp) {
-                    super::controller::reovim_insert_do_complete(s, c);
+                if complete::tail::reovim_ctrl_x_mode_path_patterns() {
+                    super::controller::reovim_insert_do_complete(s);
                 } else {
                     (*s).inserted_space = 0;
                     if super::spacing::reovim_ins_tab(core::ptr::null()) {
@@ -614,11 +511,8 @@ pub unsafe extern "C" fn reovim_insert_handle_key(
                 if key == K_KENTER {
                     (*s).character = 13;
                 }
-                if crate::storage::buffer::reovim_buffer_type(
-                    super::buffer(e).cast(),
-                    2,
-                    (*((&raw const crate::storage::change::retired::reovim_storage_change_host).cast::<crate::storage::change::ChangeHost>())).buffer().cast(),
-                ) && (*s).character == 13
+                if crate::storage::buffer::reovim_buffer_type(super::buffer().cast(), 2)
+                    && (*s).character == 13
                 {
                     let command = if (*(*crate::input::buffer::buffer_hf::current_window())
                         .cast::<u8>()
@@ -635,24 +529,16 @@ pub unsafe extern "C" fn reovim_insert_handle_key(
                     *super::retired::cmdwin_result() = 13;
                     return 0;
                 } else if *crate::input::buffer::buffer_hf::modifiers() & 2 == 0
-                    && crate::storage::buffer::reovim_buffer_type(
-                        super::buffer(e).cast(),
-                        4,
-                        (*((&raw const crate::storage::change::retired::reovim_storage_change_host).cast::<crate::storage::change::ChangeHost>())).buffer().cast(),
-                    )
+                    && crate::storage::buffer::reovim_buffer_type(super::buffer().cast(), 4)
                 {
                     crate::value::expression::evaluator::prompt::reovim_prompt_submit(
                         (&raw const crate::value::expression::evaluator::retired::hosts::reovim_prompt_host).cast(),
                     );
-                    if !crate::storage::buffer::reovim_buffer_type(
-                        super::buffer(e).cast(),
-                        4,
-                        (*((&raw const crate::storage::change::retired::reovim_storage_change_host).cast::<crate::storage::change::ChangeHost>())).buffer().cast(),
-                    ) {
+                    if !crate::storage::buffer::reovim_buffer_type(super::buffer().cast(), 4) {
                         return 0;
                     }
                 } else {
-                    if !super::lifecycle::reovim_ins_eol((*s).character, l) {
+                    if !super::lifecycle::reovim_ins_eol((*s).character) {
                         return 0;
                     }
                     crate::input::edit::lifecycle::auto_format(false, false);
@@ -660,57 +546,57 @@ pub unsafe extern "C" fn reovim_insert_handle_key(
                 }
             }
             11 => {
-                if complete::tail::reovim_ctrl_x_mode_dictionary(cp) {
-                    if complete::reovim_check_compl_option(true, cp) {
-                        super::controller::reovim_insert_do_complete(s, c);
+                if complete::tail::reovim_ctrl_x_mode_dictionary() {
+                    if complete::reovim_check_compl_option(true) {
+                        super::controller::reovim_insert_do_complete(s);
                     }
                 } else {
-                    (*s).character = super::text::reovim_ins_digraph(t);
+                    (*s).character = super::text::reovim_ins_digraph();
                     if (*s).character != 0 {
                         normal(s);
                     }
                 }
             }
-            24 => complete::reovim_ins_ctrl_x(cp),
+            24 => complete::reovim_ins_ctrl_x(),
             29 => {
-                if complete::tail::reovim_ctrl_x_mode_tags(cp) {
-                    super::controller::reovim_insert_do_complete(s, c);
+                if complete::tail::reovim_ctrl_x_mode_tags() {
+                    super::controller::reovim_insert_do_complete(s);
                 } else {
                     normal(s);
                 }
             }
             6 => {
-                if complete::tail::reovim_ctrl_x_mode_files(cp) {
-                    super::controller::reovim_insert_do_complete(s, c);
+                if complete::tail::reovim_ctrl_x_mode_files() {
+                    super::controller::reovim_insert_do_complete(s);
                 } else {
                     normal(s);
                 }
             }
             115 | 19 => {
-                if complete::tail::reovim_ctrl_x_mode_spell(cp) {
-                    super::controller::reovim_insert_do_complete(s, c);
+                if complete::tail::reovim_ctrl_x_mode_spell() {
+                    super::controller::reovim_insert_do_complete(s);
                 } else {
                     normal(s);
                 }
             }
             12 | 16 | 14 => {
-                if (raw == 12 && !complete::tail::reovim_ctrl_x_mode_whole_line(cp))
-                    || (**super::buffer(e).add(COMPLETION_OPTION).cast::<*mut u8>() == 0
-                        && (complete::tail::reovim_ctrl_x_mode_normal(cp)
-                            || complete::tail::reovim_ctrl_x_mode_whole_line(cp))
-                        && !complete::reovim_compl_status_local(cp))
+                if (raw == 12 && !complete::tail::reovim_ctrl_x_mode_whole_line())
+                    || (**super::buffer().add(COMPLETION_OPTION).cast::<*mut u8>() == 0
+                        && (complete::tail::reovim_ctrl_x_mode_normal()
+                            || complete::tail::reovim_ctrl_x_mode_whole_line())
+                        && !complete::reovim_compl_status_local())
                 {
                     normal(s);
                 } else {
-                    super::controller::reovim_insert_do_complete(s, c);
+                    super::controller::reovim_insert_do_complete(s);
                 }
             }
             25 | 5 => {
-                (*s).character = super::text::reovim_ins_ctrl_ey(raw, t);
+                (*s).character = super::text::reovim_ins_ctrl_ey(raw);
             }
             _ => normal(s),
         }
-        super::controller::reovim_insert_handle_key_post(s, c);
+        super::controller::reovim_insert_handle_key_post(s);
         crate::key_trace::record_edit(trace_t0);
         1
     }

@@ -1,8 +1,5 @@
 //! Source files, buffer ranges and strings under a nestable script context.
-use super::{
-    ScriptContext, exestack, reovim_estack_pop, reovim_estack_push, script_items,
-    search::native_paths,
-};
+use super::{ScriptContext, exestack, reovim_estack_pop, reovim_estack_push, script_items};
 use crate::{
     allocation::{xfree, xstrdup},
     environment::expand::expand_env_save,
@@ -169,7 +166,8 @@ unsafe fn buffer_is_lua() -> bool {
             h.fname,
         );
         (!ft.is_null() && CStr::from_ptr(ft.cast()) == c"lua")
-            || (!name.is_null() && native_paths().path_with_extension(name, c"lua".as_ptr().cast()))
+            || (!name.is_null()
+                && crate::paths::native::path_with_extension(name, c"lua".as_ptr().cast()))
     }
 }
 
@@ -206,7 +204,7 @@ unsafe fn source_vim(cookie: *mut Cookie) -> *mut u8 {
 
 unsafe fn alternate_rc(name: *mut u8) -> bool {
     unsafe {
-        let tail = native_paths().tail(name);
+        let tail = crate::paths::native::tail(name);
         if matches!(*tail, b'.' | b'_')
             && (strcasecmp(tail.add(1), c"nvimrc".as_ptr().cast()) == 0
                 || strcasecmp(tail.add(1), c"exrc".as_ptr().cast()) == 0)
@@ -249,7 +247,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_source_ext(
             if expanded.is_null() {
                 return 0;
             }
-            let name = native_paths().fix_name(expanded);
+            let name = crate::paths::native::fix_name(expanded);
             free(expanded);
             if !name.is_null() && reovim_os_isdir(name) {
                 (h.message)(0, fname);
@@ -330,8 +328,10 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_source_ext(
             item = script(sid);
         } else if text.is_null() {
             item = super::scripts::reovim_new_script_item(name, &mut sid);
-            field::<bool>(item, h.lua)
-                .write(native_paths().path_with_extension(name, c"lua".as_ptr().cast()));
+            field::<bool>(item, h.lua).write(crate::paths::native::path_with_extension(
+                name,
+                c"lua".as_ptr().cast(),
+            ));
             // The script now owns the original name. SourcePost needs a private copy.
             name = duplicate(script_name(item));
             if !ret_sid.is_null() {

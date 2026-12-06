@@ -4,17 +4,15 @@ pub use crate::value::expr_types::Event;
 use crate::viml_vec::{self as viml, Vector};
 use core::mem::MaybeUninit;
 type Stack = Vector<ConversionValue, 8>;
-struct Walker<'a, const FORMAT: i32> {
-    evaluator: *const EvaluatorHost,
+struct Walker<const FORMAT: i32> {
     specials: bool,
     types: *const *const List,
-    values: &'a ValueHost,
     output: *mut c_void,
     label: *const u8,
     stack: *mut Stack,
     copy_id: i32,
 }
-impl<const FORMAT: i32> Walker<'_, FORMAT> {
+impl<const FORMAT: i32> Walker<FORMAT> {
     unsafe fn event(&self, event: Event) -> bool {
         unsafe { self.output_event(&event) }
     }
@@ -238,11 +236,11 @@ impl<const FORMAT: i32> Walker<'_, FORMAT> {
             if !self.specials || (*dict).table.used != 2 {
                 return None;
             }
-            let ty = reovim_tv_dict_find(self.values, dict, c"_TYPE".as_ptr().cast(), 5);
+            let ty = reovim_tv_dict_find(dict, c"_TYPE".as_ptr().cast(), 5);
             if ty.is_null() || (*ty).value.kind != LIST {
                 return None;
             }
-            let data = reovim_tv_dict_find(self.values, dict, c"_VAL".as_ptr().cast(), 4);
+            let data = reovim_tv_dict_find(dict, c"_VAL".as_ptr().cast(), 4);
             if data.is_null() {
                 return None;
             }
@@ -318,12 +316,7 @@ impl<const FORMAT: i32> Walker<'_, FORMAT> {
                     };
                     let mut length = 0;
                     let mut buffer = ptr::null_mut();
-                    if !reovim_encode_vim_list_to_buf(
-                        self.evaluator,
-                        list,
-                        &mut length,
-                        &mut buffer,
-                    ) {
+                    if !reovim_encode_vim_list_to_buf(list, &mut length, &mut buffer) {
                         return None;
                     }
                     let mut event = Event::new(if kind == 4 { 7 } else { 8 }, value);
@@ -413,7 +406,7 @@ impl<const FORMAT: i32> Walker<'_, FORMAT> {
                     } else if partial.is_null() {
                         ptr::null_mut()
                     } else {
-                        reovim_partial_name(self.evaluator, partial)
+                        reovim_partial_name(partial)
                     };
                     let mut event = Event::new(10, value);
                     event.bytes = name;
@@ -497,7 +490,8 @@ impl<const FORMAT: i32> Walker<'_, FORMAT> {
                             return false;
                         }
                         let mut slot = data.slot;
-                        while (*slot).key.is_null() || (*slot).key == self.values.removed() {
+                        while (*slot).key.is_null() || (*slot).key == crate::value::host::removed()
+                        {
                             slot = slot.add(1);
                         }
                         let item = dict_slot_item(slot);
@@ -638,7 +632,6 @@ impl<const FORMAT: i32> Walker<'_, FORMAT> {
     }
 }
 pub(super) unsafe fn encode_walk(
-    evaluator: *const EvaluatorHost,
     specials: bool,
     types: *const *const List,
     format: i32,
@@ -648,16 +641,15 @@ pub(super) unsafe fn encode_walk(
 ) -> i32 {
     unsafe {
         match format {
-            0 => walk::<0>(evaluator, specials, types, output, root, label),
-            1 => walk::<1>(evaluator, specials, types, output, root, label),
-            2 => walk::<2>(evaluator, specials, types, output, root, label),
-            3 => walk::<3>(evaluator, specials, types, output, root, label),
+            0 => walk::<0>(specials, types, output, root, label),
+            1 => walk::<1>(specials, types, output, root, label),
+            2 => walk::<2>(specials, types, output, root, label),
+            3 => walk::<3>(specials, types, output, root, label),
             _ => unreachable!(),
         }
     }
 }
 unsafe fn walk<const FORMAT: i32>(
-    evaluator: *const EvaluatorHost,
     specials: bool,
     types: *const *const List,
     output: *mut c_void,
@@ -665,20 +657,16 @@ unsafe fn walk<const FORMAT: i32>(
     label: *const u8,
 ) -> i32 {
     unsafe {
-        let values = &crate::value::typval_retired::reovim_value_host;
-        let _array = &*values.array();
         let mut storage = MaybeUninit::<Stack>::uninit();
         let stack = storage.as_mut_ptr();
         viml::initialize(stack);
         let walker = Walker::<FORMAT> {
-            evaluator,
             specials,
             types,
-            values,
             output,
             label,
             stack,
-            copy_id: reovim_get_copyID(evaluator),
+            copy_id: reovim_get_copyID(),
         };
         let result = walker.walk(root);
         viml::destroy(stack);
@@ -686,19 +674,15 @@ unsafe fn walk<const FORMAT: i32>(
     }
 }
 
-impl<const FORMAT: i32> Walker<'_, FORMAT> {
-    fn frame(&self) -> EvaluatorFrame<'_> {
-        unsafe {
-            EvaluatorFrame {
-                host: &*self.evaluator,
-                expression: ExpressionFrame {
-                    host: &*(*self.evaluator).expression(),
-                    variables: [
-                        std::cell::Cell::new(ptr::null_mut()),
-                        std::cell::Cell::new(ptr::null_mut()),
-                    ],
-                },
-            }
+impl<const FORMAT: i32> Walker<FORMAT> {
+    fn frame(&self) -> EvaluatorFrame {
+        EvaluatorFrame {
+            expression: ExpressionFrame {
+                variables: [
+                    std::cell::Cell::new(ptr::null_mut()),
+                    std::cell::Cell::new(ptr::null_mut()),
+                ],
+            },
         }
     }
     unsafe fn write(&self, bytes: &[u8]) {
@@ -1117,7 +1101,7 @@ impl<const FORMAT: i32> Walker<'_, FORMAT> {
 }
 
 pub(super) unsafe fn encode(
-    e: &EvaluatorFrame<'_>,
+    _e: &EvaluatorFrame,
     output: *mut c_void,
     root: *mut Value,
     label: *const u8,
@@ -1125,7 +1109,6 @@ pub(super) unsafe fn encode(
 ) -> i32 {
     unsafe {
         encode_walk(
-            e.host,
             format >= 2,
             (&raw const retired::eval_msgpack_type_lists).cast(),
             format,
@@ -1137,14 +1120,9 @@ pub(super) unsafe fn encode(
 }
 
 /// API Object output uses ordinary dictionaries and consumes funcrefs atomically.
-pub unsafe fn encode_api_objects(
-    evaluator: *const EvaluatorHost,
-    output: *mut c_void,
-    root: *mut Value,
-) -> i32 {
+pub unsafe fn encode_api_objects(output: *mut c_void, root: *mut Value) -> i32 {
     unsafe {
         walk::<4>(
-            evaluator,
             false,
             ptr::null(),
             output,

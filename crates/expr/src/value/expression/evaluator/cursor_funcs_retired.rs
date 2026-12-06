@@ -14,9 +14,7 @@ pub unsafe extern "C" fn reovim_cursor_set_mark(
     unsafe { setmark_pos(name, position, number, ptr::null_mut()) }
 }
 
-pub static reovim_cursor_builtin_host: CursorHost = CursorHost(0);
-
-funcs_retired::builtin_wrappers!(&raw const reovim_cursor_builtin_host;
+funcs_retired::builtin_wrappers!(@nohost;
     f_byte2line => super::reovim_f_byte2line,
     f_charcol => super::reovim_f_charcol,
     f_col => super::reovim_f_col,

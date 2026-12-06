@@ -19,7 +19,6 @@ unsafe fn arg_field<T: Copy>(argument: *const c_void, index: usize) -> T {
 /// preserve its borrowed filename lifetime and filesystem/event reentry rules.
 pub unsafe extern "C-unwind" fn reovim_ex_mkrc(argument: *mut c_void) {
     unsafe {
-        let allocation = &raw const super::retired::reovim_allocation_host;
         let view_dir = (&raw const crate::startup::globals_retired::p_vdir).cast::<*const u8>();
         let view_flags = (&raw const crate::startup::globals_retired::vop_flags).cast::<u32>();
         let global_directory =
@@ -95,7 +94,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_mkrc(argument: *mut c_void) {
             if !failed && view_session {
                 if reovim_put_line(file,c"let s:so_save = &g:so | let s:siso_save = &g:siso | setg so=0 siso=0 | setl so=-1 siso=-1".as_ptr().cast())==0 {failed=true;}
                 if command() == session {
-                    let directory = reovim_xmalloc(super::path::MAXPATHL, allocation).cast::<u8>();
+                    let directory = reovim_xmalloc(super::path::MAXPATHL).cast::<u8>();
                     if super::retired::os_dirname(directory, super::path::MAXPATHL) == 0
                         || super::retired::reovim_write_chdir(directory) != 0
                     {
@@ -123,7 +122,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_mkrc(argument: *mut c_void) {
                         }
                         super::retired::reovim_write_shorten();
                     }
-                    (*allocation).free(directory.cast());
+                    reovim_base::allocation::ops::free(directory.cast());
                 } else {
                     failed |= reovim_put_view(
                         file,
@@ -163,7 +162,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_mkrc(argument: *mut c_void) {
             if failed {
                 super::retired::reovim_write_error(1);
             } else if command() == session {
-                let full = reovim_xmalloc(super::path::MAXPATHL, allocation).cast::<u8>();
+                let full = reovim_xmalloc(super::path::MAXPATHL).cast::<u8>();
                 if super::retired::reovim_session_full_name(
                     filename,
                     full,
@@ -173,10 +172,10 @@ pub unsafe extern "C-unwind" fn reovim_ex_mkrc(argument: *mut c_void) {
                 {
                     super::retired::reovim_write_set_session(full);
                 }
-                (*allocation).free(full.cast());
+                reovim_base::allocation::ops::free(full.cast());
             }
         }
-        (*allocation).free(owned.cast());
+        reovim_base::allocation::ops::free(owned.cast());
         super::retired::reovim_write_post(*current_buffer);
     }
 }

@@ -6,7 +6,6 @@ use crate::{
     autocmd::{context, dispatch},
     fold,
     garray::string_len,
-    message,
     regex::{self, MultiMatch},
     search::patterns::state,
     storage::memline,
@@ -88,46 +87,40 @@ unsafe fn initialize(m: *mut MultiMatch, s: *mut u8) {
         (*m).prog = ptr::null_mut();
         let mut pattern = s;
         if pattern.is_null() || *pattern == 0 {
-            pattern = state::reovim_search_last_used_pattern(
-                &raw const retired::reovim_search_state_host,
-            );
+            pattern = state::reovim_search_last_used_pattern();
             if pattern.is_null() {
                 vgr_error(0, ptr::null());
                 return;
             }
         }
-        (*m).prog =
-            regex::reovim_vim_regcomp(pattern, FLAGS[5], &raw const regex::reovim_regex_host);
+        (*m).prog = regex::reovim_vim_regcomp(pattern, FLAGS[5]);
         (*m).ic = *retired::p_ic_ptr();
         (*m).maxcol = 0;
     }
 }
 unsafe fn display(name: *mut u8) {
     unsafe {
-        let msg = &raw const retired::reovim_message_core_host;
-        message::reovim_msg_start(msg);
-        let p = message::reovim_msg_strtrunc(name, 1, msg);
-        message::reovim_msg_outtrans(if p.is_null() { name } else { p }, 0, false, msg);
+        crate::message::reovim_msg_start();
+        let p = crate::message::reovim_msg_strtrunc(name, 1);
+        crate::message::reovim_msg_outtrans(if p.is_null() { name } else { p }, 0, false);
         if !p.is_null() {
             crate::allocation::xfree(p.cast());
         }
-        message::reovim_msg_clr_eos(msg);
-        *(*msg).did_out() = false;
-        *(*msg).nowait() = true;
-        *(*msg).column() = 0;
+        crate::message::reovim_msg_clr_eos();
+        *crate::message::host::did_out() = false;
+        *crate::message::host::nowait() = true;
+        *crate::message::host::column() = 0;
         crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
     }
 }
 unsafe fn load(name: *mut u8, start: *mut u8, now: *mut u8) -> *mut c_void {
     unsafe {
-        let au = &raw const retired::reovim_autocmd_dispatch_host;
-        let saved =
-            dispatch::reovim_autocmd_disable_event(c",Filetype".as_ptr().cast_mut().cast(), au);
+        let saved = dispatch::reovim_autocmd_disable_event(c",Filetype".as_ptr().cast_mut().cast());
         let modelines = *retired::p_mls_ptr();
         *retired::p_mls_ptr() = 0;
         let b = dummy::load(name, start, now);
         *retired::p_mls_ptr() = modelines;
-        dispatch::reovim_autocmd_restore_event(saved, au);
+        dispatch::reovim_autocmd_restore_event(saved);
         b
     }
 }
@@ -138,7 +131,7 @@ unsafe fn valid(win: *mut c_void, s: *mut Stack, id: u32, title: *mut u8) -> boo
                 vgr_error(4, ptr::null());
                 return false;
             }
-            super::reovim_qf_new_list(s, title, &raw const retired::reovim_quickfix_host);
+            super::reovim_qf_new_list(s, title);
             return true;
         }
         super::reovim_qf_restore(s, id) != 0
@@ -156,8 +149,6 @@ unsafe fn matches(
     flags: i32,
 ) -> bool {
     unsafe {
-        let w = retired::window_host();
-        let ml = retired::memline_host() as *const _;
         let pat_len = string_len(pattern).min(1024);
         let mut found = false;
         let total_lines = *field::<i32>(b, crate::value::window::BUF_LINES);
@@ -176,7 +167,6 @@ unsafe fn matches(
                     1,
                     total_lines,
                     sp,
-                    ml,
                     retired::got_int_ptr().cast_const(),
                     Some(crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck),
                 ) {
@@ -189,19 +179,17 @@ unsafe fn matches(
                             let mut col = 0i32;
                             while regex::reovim_vim_regexec_multi(
                                 m,
-                                *w.current_win(),
+                                *crate::value::window::host::current_win(),
                                 b,
                                 line,
                                 col,
                                 ptr::null_mut(),
                                 ptr::null_mut(),
-                                &raw const regex::reovim_regex_host,
                             ) > 0
                             {
                                 let text = memline::reovim_ml_get_buf(
                                     b,
                                     (*m).start[0].line.wrapping_add(line),
-                                    ml,
                                 );
                                 let start = (*m).start[0];
                                 let end = (*m).end[0];
@@ -241,7 +229,7 @@ unsafe fn matches(
                                 }
                                 let end = (*m).end[0].col;
                                 col = end.wrapping_add(i32::from(col == end));
-                                if col > memline::reovim_ml_get_length(b, line, ml) {
+                                if col > memline::reovim_ml_get_length(b, line) {
                                     break;
                                 }
                             }
@@ -261,17 +249,15 @@ unsafe fn matches(
             if flags & FLAGS[0] == 0 {
                 while regex::reovim_vim_regexec_multi(
                     m,
-                    *w.current_win(),
+                    *crate::value::window::host::current_win(),
                     b,
                     line,
                     col,
                     ptr::null_mut(),
                     ptr::null_mut(),
-                    &raw const regex::reovim_regex_host,
                 ) > 0
                 {
-                    let text =
-                        memline::reovim_ml_get_buf(b, (*m).start[0].line.wrapping_add(line), ml);
+                    let text = memline::reovim_ml_get_buf(b, (*m).start[0].line.wrapping_add(line));
                     let start = (*m).start[0];
                     let end = (*m).end[0];
                     if flow::reovim_qf_add_entry(
@@ -310,13 +296,13 @@ unsafe fn matches(
                     }
                     let end = (*m).end[0].col;
                     col = end.wrapping_add(i32::from(col == end));
-                    if col > memline::reovim_ml_get_length(b, line, ml) {
+                    if col > memline::reovim_ml_get_length(b, line) {
                         break;
                     }
                 }
             } else {
-                let text = memline::reovim_ml_get_buf(b, line, ml);
-                let len = memline::reovim_ml_get_length(b, line, ml);
+                let text = memline::reovim_ml_get_buf(b, line);
+                let len = memline::reovim_ml_get_length(b, line);
                 let mut score = 0;
                 let mut positions = [0u32; 1024];
                 while crate::upcalls_l4_display::reovim_upcall_l4d_fuzzy_match(
@@ -383,13 +369,12 @@ unsafe fn jump_match(
     dir: *mut u8,
 ) {
     unsafe {
-        let w = retired::window_host();
-        let before = *w.current_buf();
+        let before = *crate::value::window::host::current_buf();
         jump::reovim_qf_jump(s, 0, 0, force);
-        if before != *w.current_buf() {
+        if before != *crate::value::window::host::current_buf() {
             *redraw = false;
         }
-        if *w.current_buf() == first && !dir.is_null() {
+        if *crate::value::window::host::current_buf() == first && !dir.is_null() {
             let mut e: Exarg = mem::zeroed();
             e.arg = dir;
             e.cmdidx = dummy::IDS[1];
@@ -400,7 +385,6 @@ unsafe fn jump_match(
 unsafe fn arguments(e: *mut Exarg, a: *mut Arguments) -> i32 {
     unsafe {
         ptr::write_bytes(a, 0, 1);
-        let _v = &retired::reovim_value_host;
         let title = command::reovim_qf_command_title(*(*e).cmdlinep);
         let n = string_len(title) + 1;
         (*a).title = crate::allocation::xmalloc(n).cast();
@@ -446,7 +430,6 @@ unsafe fn files(
     target: *mut *mut u8,
 ) -> i32 {
     unsafe {
-        let w = retired::window_host();
         let mut id = (*super::reovim_qf_current_list(s)).id;
         let mut duplicate = false;
         let start = crate::allocation::xmalloc(4096usize).cast();
@@ -464,7 +447,7 @@ unsafe fn files(
                 seconds = now_time;
                 display(fname);
             }
-            let mut b = window::reovim_buflist_findname_exp(*(*a).names.add(i as usize), w);
+            let mut b = window::reovim_buflist_findname_exp(*(*a).names.add(i as usize));
             let using_dummy = b.is_null()
                 || (*field::<*mut c_void>(b, crate::value::window::BUFFER_MEMFILE)).is_null();
             if using_dummy {
@@ -527,18 +510,16 @@ unsafe fn files(
                             ptr::copy_nonoverlapping(now, *target, n);
                         }
                         let mut saved = mem::MaybeUninit::<AutoCommandSave>::uninit();
-                        let ctx = &raw const retired::reovim_autocmd_context_host;
-                        context::reovim_autocmd_prepare(saved.as_mut_ptr(), b, ctx);
+                        context::reovim_autocmd_prepare(saved.as_mut_ptr(), b);
                         dispatch::reovim_autocmd_apply(
                             FLAGS[6],
                             *field(b, crate::value::window::BUFFER_FILETYPE),
                             *field(b, render::BUFFER_NAME),
                             true,
                             b,
-                            &raw const retired::reovim_autocmd_dispatch_host,
                         );
-                        window::reovim_do_modelines(FLAGS[4], w);
-                        context::reovim_autocmd_restore(saved.as_mut_ptr(), ctx);
+                        window::reovim_do_modelines(FLAGS[4]);
+                        context::reovim_autocmd_restore(saved.as_mut_ptr());
                     }
                 }
             }
@@ -550,21 +531,18 @@ unsafe fn files(
 }
 unsafe fn execute(e: *mut Exarg) {
     unsafe {
-        let w = retired::window_host();
-        let owner = &retired::reovim_quickfix_host;
-        if !window::reovim_check_can_set_curbuf_forceit((*e).forceit, w) {
+        if !window::reovim_check_can_set_curbuf_forceit((*e).forceit) {
             return;
         }
         let name = name((*e).cmdidx);
         let event = |post: bool| {
-            let b = *w.current_buf();
+            let b = *crate::value::window::host::current_buf();
             dispatch::reovim_autocmd_apply(
                 intake::EVENTS[usize::from(post)],
                 name,
                 *field(b, render::BUFFER_NAME),
                 true,
                 b,
-                &raw const retired::reovim_autocmd_dispatch_host,
             )
         };
         if !name.is_null() && event(false) && crate::upcalls_l4_eval::reovim_upcall_l4e_aborting() {
@@ -578,15 +556,15 @@ unsafe fn execute(e: *mut Exarg) {
             if ![IDS[2], IDS[3], IDS[6], IDS[7]].contains(&(*e).cmdidx)
                 || super::reovim_qf_stack_empty(s)
             {
-                super::reovim_qf_new_list(s, a.title, owner);
+                super::reovim_qf_new_list(s, a.title);
             }
-            super::reovim_qf_increment_busy(owner);
+            super::reovim_qf_increment_busy();
             let mut redraw = false;
             let mut first = ptr::null_mut();
             let status = files(win, s, &mut a, &mut redraw, &mut first, &mut target);
             crate::paths::retired::entry_free_wild(a.count, a.names);
             if status == 0 {
-                super::reovim_qf_decrement_busy(owner);
+                super::reovim_qf_decrement_busy();
             } else {
                 let list = super::reovim_qf_current_list(s);
                 (*list).none_valid = false;
@@ -609,21 +587,15 @@ unsafe fn execute(e: *mut Exarg) {
                         vgr_error(6, a.pattern);
                     }
                 }
-                super::reovim_qf_decrement_busy(owner);
+                super::reovim_qf_decrement_busy();
                 if valid && redraw {
-                    fold::reovim_fold_update_all(
-                        *w.current_win(),
-                        &raw const crate::fold::retired::reovim_fold_mutation_host,
-                    );
+                    fold::reovim_fold_update_all(*crate::value::window::host::current_win());
                 }
             }
         }
         crate::allocation::xfree(a.title.cast());
         crate::allocation::xfree(target.cast());
-        regex::boundaries::reovim_regex_free_program(
-            a.matched.prog,
-            &raw const retired::reovim_regex_boundary_host,
-        );
+        regex::boundaries::reovim_regex_free_program(a.matched.prog);
     }
 }
 macro_rules! export{($name:ident,$inner:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{

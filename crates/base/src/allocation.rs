@@ -72,13 +72,12 @@ pub struct Arena {
     pub position: usize,
     pub size: usize,
 }
-#[repr(C)]
-pub struct AllocationHost(pub u8);
-
 #[cfg(not(test))]
-impl AllocationHost {
+pub mod ops {
+    use super::Block;
+    use core::ffi::c_void;
     #[inline(always)]
-    pub unsafe fn malloc(&self, n: usize) -> *mut c_void {
+    pub unsafe fn malloc(n: usize) -> *mut c_void {
         // SAFETY: Forwards to the configured editor allocator.
         unsafe {
             #[cfg(feature = "alloc-hooks")]
@@ -93,7 +92,7 @@ impl AllocationHost {
     }
 
     #[inline(always)]
-    pub unsafe fn calloc(&self, n: usize, size: usize) -> *mut c_void {
+    pub unsafe fn calloc(n: usize, size: usize) -> *mut c_void {
         // SAFETY: Forwards to the configured editor allocator.
         unsafe {
             #[cfg(feature = "alloc-hooks")]
@@ -108,7 +107,7 @@ impl AllocationHost {
     }
 
     #[inline(always)]
-    pub unsafe fn realloc(&self, p: *mut c_void, n: usize) -> *mut c_void {
+    pub unsafe fn realloc(p: *mut c_void, n: usize) -> *mut c_void {
         // SAFETY: Forwards to the configured editor allocator.
         unsafe {
             #[cfg(feature = "alloc-hooks")]
@@ -123,7 +122,7 @@ impl AllocationHost {
     }
 
     #[inline(always)]
-    pub unsafe fn free(&self, p: *mut c_void) {
+    pub unsafe fn free(p: *mut c_void) {
         // SAFETY: Forwards to the configured editor allocator.
         unsafe {
             #[cfg(feature = "alloc-hooks")]
@@ -138,53 +137,53 @@ impl AllocationHost {
     }
 
     #[inline(always)]
-    pub unsafe fn release_scrollback(&self, force: bool) {
+    pub unsafe fn release_scrollback(force: bool) {
         // SAFETY: Caller invokes OOM recovery on the main editor thread.
         unsafe { crate::upcalls::clear_sb_text(force) }
     }
 
     #[inline(always)]
-    pub unsafe fn release_memfiles(&self) -> bool {
+    pub unsafe fn release_memfiles() -> bool {
         // SAFETY: Caller invokes OOM recovery on the main editor thread.
         unsafe { crate::upcalls::mf_release_all() }
     }
 
     #[inline(always)]
-    pub unsafe fn exit(&self, msg: *const u8) -> ! {
+    pub unsafe fn exit(msg: *const u8) -> ! {
         // SAFETY: `msg` is a valid NUL-terminated static error message.
         unsafe { crate::upcalls::preserve_exit(msg.cast()) }
     }
 
     #[inline(always)]
-    pub unsafe fn report(&self, size: usize) {
+    pub unsafe fn report(size: usize) {
         // SAFETY: Caller invokes OOM reporting on the main editor thread.
         unsafe { crate::foundations::memory_retired::reovim_allocation_report(size) }
     }
 
     #[inline(always)]
-    pub fn out_of_memory(&self) -> *const u8 {
+    pub fn out_of_memory() -> *const u8 {
         (&raw const crate::startup::globals_retired::e_outofmem).cast::<u8>()
     }
 
     #[inline(always)]
-    pub fn too_large(&self) -> *const u8 {
+    pub fn too_large() -> *const u8 {
         c"Nvim: Data too large to fit into virtual memory space\n"
             .as_ptr()
             .cast()
     }
 
     #[inline(always)]
-    pub fn try_enter_free(&self) -> bool {
+    pub fn try_enter_free() -> bool {
         crate::foundations::memory_retired::try_enter_free()
     }
 
     #[inline(always)]
-    pub fn leave_free(&self) {
+    pub fn leave_free() {
         crate::foundations::memory_retired::leave_free()
     }
 
     #[inline(always)]
-    pub unsafe fn mark_outofmem_reported(&self) -> bool {
+    pub unsafe fn mark_outofmem_reported() -> bool {
         // SAFETY: main-thread Neovim OOM reporting globals (`did_outofmem_msg`, `emsg_silent`).
         unsafe {
             let reported =
@@ -199,17 +198,17 @@ impl AllocationHost {
     }
 
     #[inline(always)]
-    pub fn pop_reuse_block(&self) -> Option<*mut Block> {
+    pub fn pop_reuse_block() -> Option<*mut Block> {
         crate::foundations::memory_retired::pop_reuse_block()
     }
 
     #[inline(always)]
-    pub fn push_reuse_block(&self, block: *mut Block) -> bool {
+    pub fn push_reuse_block(block: *mut Block) -> bool {
         crate::foundations::memory_retired::push_reuse_block(block)
     }
 
     #[inline(always)]
-    pub unsafe fn inc_allocated(&self) {
+    pub unsafe fn inc_allocated() {
         // SAFETY: main-thread Neovim global `arena_alloc_count`.
         unsafe {
             *(&raw mut crate::startup::globals_retired::arena_alloc_count).cast::<usize>() += 1;
@@ -221,9 +220,10 @@ impl AllocationHost {
 static TEST_FREE_CALLS: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
 
 #[cfg(test)]
-mod test_impl {
-    use super::{AllocationHost, Block, ReusePool, TEST_FREE_CALLS};
-    use crate::ffi::libc_ext::{calloc, free, malloc, realloc};
+pub mod ops {
+    use super::{Block, ReusePool, TEST_FREE_CALLS};
+    use core::cell::Cell;
+    use crate::ffi::libc_ext;
     use core::{
         ffi::c_void,
         ptr,
@@ -254,69 +254,88 @@ mod test_impl {
     static TEST_STATE: TestAllocState = TestAllocState::new();
     pub(super) static MOCK_STATE: TestAllocState = TestAllocState::new();
 
-    pub(super) static TEST_HOST: AllocationHost = AllocationHost(0);
+    std::thread_local! {
+        static MOCK_MODE: Cell<bool> = const { Cell::new(false) };
+    }
 
-    impl AllocationHost {
-        #[inline(always)]
-        fn state(&self) -> &'static TestAllocState {
-            if self.0 == 1 {
-                &MOCK_STATE
-            } else {
-                &TEST_STATE
-            }
+    pub(super) struct MockGuard;
+    impl MockGuard {
+        pub(super) fn enter() -> Self {
+            MOCK_MODE.with(|m| m.set(true));
+            Self
         }
+    }
+    impl Drop for MockGuard {
+        fn drop(&mut self) {
+            MOCK_MODE.with(|m| m.set(false));
+        }
+    }
+
+    #[inline(always)]
+    fn is_mock() -> bool {
+        MOCK_MODE.with(|m| m.get())
+    }
+
+    #[inline(always)]
+    fn state() -> &'static TestAllocState {
+        if is_mock() {
+            &MOCK_STATE
+        } else {
+            &TEST_STATE
+        }
+    }
         #[inline(always)]
-        pub(crate) unsafe fn malloc(&self, n: usize) -> *mut c_void {
-            if self.0 == 1 {
+        pub(crate) unsafe fn malloc(n: usize) -> *mut c_void {
+            if is_mock() {
                 ptr::null_mut()
             } else {
                 // SAFETY: Test host forwards to `libc_ext::malloc`.
-                unsafe { malloc(n) }
+                unsafe { libc_ext::malloc(n) }
             }
         }
 
         #[inline(always)]
-        pub(crate) unsafe fn calloc(&self, n: usize, size: usize) -> *mut c_void {
-            if self.0 == 1 {
+        pub(crate) unsafe fn calloc(n: usize, size: usize) -> *mut c_void {
+            if is_mock() {
                 ptr::null_mut()
             } else {
                 // SAFETY: Test host forwards to `libc_ext::calloc`.
-                unsafe { calloc(n, size) }
+                unsafe { libc_ext::calloc(n, size) }
             }
         }
 
         #[inline(always)]
-        pub(crate) unsafe fn realloc(&self, p: *mut c_void, n: usize) -> *mut c_void {
-            if self.0 == 1 {
+        pub(crate) unsafe fn realloc(p: *mut c_void, n: usize) -> *mut c_void {
+            if is_mock() {
                 ptr::null_mut()
             } else {
                 // SAFETY: Test host forwards to `libc_ext::realloc`.
-                unsafe { realloc(p, n) }
+                unsafe { libc_ext::realloc(p, n) }
             }
         }
 
         #[inline(always)]
-        pub(crate) unsafe fn free(&self, p: *mut c_void) {
-            if self.0 == 1 {
+        pub(crate) unsafe fn free(p: *mut c_void) {
+            if is_mock() {
                 // SAFETY: Mock host frees test-allocated `Block`.
                 unsafe { super::tests::mock_free_block(p) };
             } else {
                 TEST_FREE_CALLS.fetch_add(1, Ordering::SeqCst);
                 // SAFETY: Test host forwards to `libc_ext::free`.
-                unsafe { free(p) };
+                unsafe { libc_ext::free(p) };
             }
         }
 
         #[inline(always)]
-        pub(crate) unsafe fn release_scrollback(&self, force: bool) {
-            if self.0 == 1 {
+        pub(crate) unsafe fn release_scrollback(force: bool) {
+            if is_mock() {
                 super::tests::mock_release_scrollback(force);
             }
         }
 
         #[inline(always)]
-        pub(crate) unsafe fn release_memfiles(&self) -> bool {
-            if self.0 == 1 {
+        pub(crate) unsafe fn release_memfiles() -> bool {
+            if is_mock() {
                 super::tests::mock_release_memfiles()
             } else {
                 false
@@ -324,39 +343,39 @@ mod test_impl {
         }
 
         #[inline(always)]
-        pub(crate) unsafe fn exit(&self, _msg: *const u8) -> ! {
-            if self.0 == 1 {
+        pub(crate) unsafe fn exit(_msg: *const u8) -> ! {
+            if is_mock() {
                 panic!("unexpected oom exit");
             }
             std::process::abort();
         }
 
         #[inline(always)]
-        pub(crate) unsafe fn report(&self, _size: usize) {}
+        pub(crate) unsafe fn report(_size: usize) {}
 
         #[inline(always)]
-        pub(crate) fn out_of_memory(&self) -> *const u8 {
+        pub(crate) fn out_of_memory() -> *const u8 {
             c"out of memory".as_ptr().cast()
         }
 
         #[inline(always)]
-        pub(crate) fn too_large(&self) -> *const u8 {
+        pub(crate) fn too_large() -> *const u8 {
             c"too large".as_ptr().cast()
         }
 
         #[inline(always)]
-        pub(crate) fn try_enter_free(&self) -> bool {
-            !self.state().trying.swap(true, Ordering::AcqRel)
+        pub(crate) fn try_enter_free() -> bool {
+            !state().trying.swap(true, Ordering::AcqRel)
         }
 
         #[inline(always)]
-        pub(crate) fn leave_free(&self) {
-            self.state().trying.store(false, Ordering::Release);
+        pub(crate) fn leave_free() {
+            state().trying.store(false, Ordering::Release);
         }
 
         #[inline(always)]
-        pub(crate) unsafe fn mark_outofmem_reported(&self) -> bool {
-            let state = self.state();
+        pub(crate) unsafe fn mark_outofmem_reported() -> bool {
+            let state = state();
             if state.reported.swap(true, Ordering::AcqRel) {
                 return false;
             }
@@ -365,8 +384,8 @@ mod test_impl {
         }
 
         #[inline(always)]
-        pub(crate) fn pop_reuse_block(&self) -> Option<*mut Block> {
-            self.state()
+        pub(crate) fn pop_reuse_block() -> Option<*mut Block> {
+            state()
                 .reuse
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
@@ -374,163 +393,143 @@ mod test_impl {
         }
 
         #[inline(always)]
-        pub(crate) fn push_reuse_block(&self, block: *mut Block) -> bool {
-            self.state()
+        pub(crate) fn push_reuse_block(block: *mut Block) -> bool {
+            state()
                 .reuse
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .push(block)
         }
 
-        #[inline(always)]
-        pub(crate) unsafe fn inc_allocated(&self) {
-            self.state().allocated.fetch_add(1, Ordering::Relaxed);
-        }
-    }
-}
-
-#[inline]
-pub fn host() -> *const AllocationHost {
-    #[cfg(not(test))]
-    {
-        &raw const crate::foundations::memory_retired::reovim_allocation_host
-    }
-    #[cfg(test)]
-    {
-        &raw const test_impl::TEST_HOST
+    #[inline(always)]
+    pub(crate) unsafe fn inc_allocated() {
+        state().allocated.fetch_add(1, Ordering::Relaxed);
     }
 }
 
 #[inline]
 pub unsafe fn xmalloc(size: usize) -> *mut c_void {
     // SAFETY: Caller upholds editor allocator contract.
-    unsafe { reovim_xmalloc(size, host()) }
+    unsafe { reovim_xmalloc(size) }
 }
 
 #[inline]
 pub unsafe fn xcalloc(count: usize, size: usize) -> *mut c_void {
     // SAFETY: Caller upholds editor allocator contract.
-    unsafe { reovim_xcalloc(count, size, host()) }
+    unsafe { reovim_xcalloc(count, size) }
 }
 
 #[inline]
 pub unsafe fn xrealloc(ptr: *mut c_void, size: usize) -> *mut c_void {
     // SAFETY: Caller upholds editor allocator contract.
-    unsafe { reovim_xrealloc(ptr, size, host()) }
+    unsafe { reovim_xrealloc(ptr, size) }
 }
 
 #[inline]
 pub unsafe fn xfree(ptr: *mut c_void) {
     if !ptr.is_null() {
         // SAFETY: Caller transfers ownership of a live editor allocation.
-        unsafe { reovim_xfree(ptr, host()) };
+        unsafe { reovim_xfree(ptr) };
     }
 }
 
 #[inline]
 pub unsafe fn xstrdup(s: *const u8) -> *mut u8 {
     // SAFETY: Caller supplies a valid NUL-terminated C string.
-    unsafe { reovim_xstrdup(s, host()) }
+    unsafe { reovim_xstrdup(s) }
 }
 
 #[inline]
 pub unsafe fn xmemdup(data: *const c_void, len: usize) -> *mut c_void {
     // SAFETY: Caller guarantees `data` is readable for `len` bytes.
-    unsafe { reovim_xmemdup(data, len, host()) }
+    unsafe { reovim_xmemdup(data, len) }
 }
 
 #[inline]
 pub unsafe fn xmemdupz(data: *const c_void, len: usize) -> *mut u8 {
     // SAFETY: Caller guarantees `data` is readable for `len` bytes.
-    unsafe { reovim_xmemdupz(data, len, host()).cast() }
+    unsafe { reovim_xmemdupz(data, len).cast() }
 }
 
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe fn reovim_arena_free_reuse_blks(host: *const AllocationHost) {
+pub unsafe fn reovim_arena_free_reuse_blks() {
     // SAFETY: caller upholds `host` validity; lock is released before calling `h.free`.
     unsafe {
-        let h = &*host;
-        while let Some(block) = h.pop_reuse_block() {
-            h.free(block.cast());
+        while let Some(block) = ops::pop_reuse_block() {
+            ops::free(block.cast());
         }
     }
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe fn reovim_try_to_free_memory(host: *const AllocationHost) {
+pub unsafe fn reovim_try_to_free_memory() {
     // SAFETY: caller upholds `host` validity.
     unsafe {
-        let h = &*host;
-        if !h.try_enter_free() {
+        if !ops::try_enter_free() {
             return;
         }
-        h.release_scrollback(true);
-        h.release_memfiles();
-        reovim_arena_free_reuse_blks(h);
-        h.leave_free();
+        ops::release_scrollback(true);
+        ops::release_memfiles();
+        reovim_arena_free_reuse_blks();
+        ops::leave_free();
     }
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe fn reovim_do_outofmem_msg(size: usize, host: *const AllocationHost) {
+pub unsafe fn reovim_do_outofmem_msg(size: usize) {
     // SAFETY: caller upholds `host` validity.
     unsafe {
-        let h = &*host;
-        if !h.mark_outofmem_reported() {
+        if !ops::mark_outofmem_reported() {
             return;
         }
-        h.report(size);
+        ops::report(size);
     }
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe fn reovim_try_malloc(size: usize, host: *const AllocationHost) -> *mut c_void {
+pub unsafe fn reovim_try_malloc(size: usize) -> *mut c_void {
     // SAFETY: Caller supplies a live `AllocationHost` and upholds allocator contract.
     unsafe {
-        let h = &*host;
         let allocated = size.max(1);
-        let mut result = h.malloc(allocated);
+        let mut result = ops::malloc(allocated);
         if result.is_null() {
-            reovim_try_to_free_memory(h);
-            result = h.malloc(allocated);
+            reovim_try_to_free_memory();
+            result = ops::malloc(allocated);
         }
         result
     }
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe fn reovim_verbose_try_malloc(size: usize, host: *const AllocationHost) -> *mut c_void {
+pub unsafe fn reovim_verbose_try_malloc(size: usize) -> *mut c_void {
     // SAFETY: Caller supplies a live `AllocationHost` and upholds allocator contract.
     unsafe {
-        let h = &*host;
-        let result = reovim_try_malloc(size, h);
+        let result = reovim_try_malloc(size);
         if result.is_null() {
-            reovim_do_outofmem_msg(size, h);
+            reovim_do_outofmem_msg(size);
         }
         result
     }
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe fn reovim_xmalloc(size: usize, host: *const AllocationHost) -> *mut c_void {
+pub unsafe fn reovim_xmalloc(size: usize) -> *mut c_void {
     // SAFETY: Caller supplies a live `AllocationHost` and upholds allocator contract.
     unsafe {
-        let h = &*host;
-        let result = reovim_try_malloc(size, h);
+        let result = reovim_try_malloc(size);
         if result.is_null() {
-            h.exit(h.out_of_memory());
+            ops::exit(ops::out_of_memory());
         }
         result
     }
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe fn reovim_xfree(allocation: *mut c_void, host: *const AllocationHost) {
+pub unsafe fn reovim_xfree(allocation: *mut c_void) {
     // SAFETY: Caller transfers ownership of `allocation` allocated by `host`.
     unsafe {
-        let h = &*host;
-        h.free(allocation);
+        ops::free(allocation);
     }
 }
 /// # Safety
@@ -538,22 +537,20 @@ pub unsafe fn reovim_xfree(allocation: *mut c_void, host: *const AllocationHost)
 pub unsafe fn reovim_xcalloc(
     count: usize,
     size: usize,
-    host: *const AllocationHost,
 ) -> *mut c_void {
     // SAFETY: Caller supplies a live `AllocationHost` and upholds allocator contract.
     unsafe {
-        let h = &*host;
         let (count, size) = if count != 0 && size != 0 {
             (count, size)
         } else {
             (1, 1)
         };
-        let mut result = h.calloc(count, size);
+        let mut result = ops::calloc(count, size);
         if result.is_null() {
-            reovim_try_to_free_memory(h);
-            result = h.calloc(count, size);
+            reovim_try_to_free_memory();
+            result = ops::calloc(count, size);
             if result.is_null() {
-                h.exit(h.out_of_memory());
+                ops::exit(ops::out_of_memory());
             }
         }
         result
@@ -564,18 +561,16 @@ pub unsafe fn reovim_xcalloc(
 pub unsafe fn reovim_xrealloc(
     allocation: *mut c_void,
     size: usize,
-    host: *const AllocationHost,
 ) -> *mut c_void {
     // SAFETY: Caller transfers ownership of `allocation` and supplies a live `AllocationHost`.
     unsafe {
-        let h = &*host;
         let size = size.max(1);
-        let mut result = h.realloc(allocation, size);
+        let mut result = ops::realloc(allocation, size);
         if result.is_null() {
-            reovim_try_to_free_memory(h);
-            result = h.realloc(allocation, size);
+            reovim_try_to_free_memory();
+            result = ops::realloc(allocation, size);
             if result.is_null() {
-                h.exit(h.out_of_memory());
+                ops::exit(ops::out_of_memory());
             }
         }
         result
@@ -583,15 +578,14 @@ pub unsafe fn reovim_xrealloc(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe fn reovim_xmallocz(size: usize, host: *const AllocationHost) -> *mut c_void {
+pub unsafe fn reovim_xmallocz(size: usize) -> *mut c_void {
     // SAFETY: Caller supplies a live `AllocationHost`; `result` has `size + 1` writable bytes.
     unsafe {
-        let h = &*host;
         let total = size.wrapping_add(1);
         if total < size {
-            h.exit(h.too_large());
+            ops::exit(ops::too_large());
         }
-        let result = reovim_xmalloc(total, h);
+        let result = reovim_xmalloc(total);
         *result.cast::<u8>().add(size) = 0;
         result
     }
@@ -601,12 +595,10 @@ pub unsafe fn reovim_xmallocz(size: usize, host: *const AllocationHost) -> *mut 
 pub unsafe fn reovim_xmemdupz(
     source: *const c_void,
     length: usize,
-    host: *const AllocationHost,
 ) -> *mut c_void {
     // SAFETY: Caller guarantees `source` is readable for `length` bytes and `host` is live.
     unsafe {
-        let h = &*host;
-        let result = reovim_xmallocz(length, h);
+        let result = reovim_xmallocz(length);
         if length != 0 {
             ptr::copy_nonoverlapping(source.cast::<u8>(), result.cast::<u8>(), length);
         }
@@ -619,12 +611,9 @@ pub unsafe fn reovim_xmemcpyz(
     destination: *mut c_void,
     source: *const c_void,
     length: usize,
-    host: *const AllocationHost,
 ) -> *mut c_void {
     // SAFETY: Caller guarantees non-overlapping `source[..length]` and writable `destination[..=length]`.
     unsafe {
-        let h = &*host;
-        let _ = h;
         if length != 0 {
             ptr::copy_nonoverlapping(source.cast::<u8>(), destination.cast::<u8>(), length);
         }
@@ -637,12 +626,9 @@ pub unsafe fn reovim_xmemcpyz(
 pub unsafe fn reovim_xstrnlen(
     text: *const u8,
     maximum: usize,
-    host: *const AllocationHost,
 ) -> usize {
     // SAFETY: Caller guarantees `text` is readable up to NUL or `maximum` bytes.
     unsafe {
-        let h = &*host;
-        let _ = h;
         let mut length = 0;
         while length < maximum && *text.add(length) != 0 {
             length += 1;
@@ -655,12 +641,9 @@ pub unsafe fn reovim_xstrnlen(
 pub unsafe fn reovim_xstpcpy(
     destination: *mut u8,
     source: *const u8,
-    host: *const AllocationHost,
 ) -> *mut u8 {
     // SAFETY: Caller guarantees NUL-terminated `source` and non-overlapping writable `destination`.
     unsafe {
-        let h = &*host;
-        let _ = h;
         let length = CStr::from_ptr(source.cast()).count_bytes();
         ptr::copy_nonoverlapping(source, destination, length + 1);
         destination.add(length)
@@ -668,23 +651,21 @@ pub unsafe fn reovim_xstpcpy(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe fn reovim_xstrdup(text: *const u8, host: *const AllocationHost) -> *mut u8 {
+pub unsafe fn reovim_xstrdup(text: *const u8) -> *mut u8 {
     // SAFETY: Caller guarantees NUL-terminated `text` and live `host`.
     unsafe {
-        let h = &*host;
-        reovim_xmemdupz(text.cast(), CStr::from_ptr(text.cast()).count_bytes(), h).cast()
+        reovim_xmemdupz(text.cast(), CStr::from_ptr(text.cast()).count_bytes()).cast()
     }
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe fn reovim_xstrdupnul(text: *const u8, host: *const AllocationHost) -> *mut u8 {
+pub unsafe fn reovim_xstrdupnul(text: *const u8) -> *mut u8 {
     // SAFETY: Caller guarantees `text` is null or NUL-terminated and `host` is live.
     unsafe {
-        let h = &*host;
         if text.is_null() {
-            reovim_xmallocz(0, h).cast()
+            reovim_xmallocz(0).cast()
         } else {
-            reovim_xstrdup(text, h)
+            reovim_xstrdup(text)
         }
     }
 }
@@ -694,7 +675,6 @@ pub unsafe fn reovim_xmemrchr(
     source: *const c_void,
     character: u8,
     length: usize,
-    _host: *const AllocationHost,
 ) -> *mut c_void {
     if length == 0 {
         return ptr::null_mut();
@@ -713,12 +693,10 @@ pub unsafe fn reovim_xmemrchr(
 pub unsafe fn reovim_xstrndup(
     text: *const u8,
     length: usize,
-    host: *const AllocationHost,
 ) -> *mut u8 {
     // SAFETY: Caller guarantees `text` is readable up to NUL or `length` bytes and `host` is live.
     unsafe {
-        let h = &*host;
-        reovim_xmemdupz(text.cast(), reovim_xstrnlen(text, length, h), h).cast()
+        reovim_xmemdupz(text.cast(), reovim_xstrnlen(text, length)).cast()
     }
 }
 /// # Safety
@@ -726,12 +704,10 @@ pub unsafe fn reovim_xstrndup(
 pub unsafe fn reovim_xmemdup(
     source: *const c_void,
     length: usize,
-    host: *const AllocationHost,
 ) -> *mut c_void {
     // SAFETY: Caller guarantees `source` is readable for `length` bytes and `host` is live.
     unsafe {
-        let h = &*host;
-        let result = reovim_xmalloc(length, h);
+        let result = reovim_xmalloc(length);
         if length != 0 {
             ptr::copy_nonoverlapping(source.cast::<u8>(), result.cast::<u8>(), length);
         }
@@ -740,11 +716,9 @@ pub unsafe fn reovim_xmemdup(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe fn reovim_strequal(a: *const u8, b: *const u8, host: *const AllocationHost) -> bool {
+pub unsafe fn reovim_strequal(a: *const u8, b: *const u8) -> bool {
     // SAFETY: Caller guarantees `a` and `b` are null or NUL-terminated C strings.
     unsafe {
-        let h = &*host;
-        let _ = h;
         if a.is_null() || b.is_null() {
             return a == b;
         }
@@ -770,12 +744,9 @@ pub unsafe fn reovim_strnequal(
     a: *const u8,
     b: *const u8,
     maximum: usize,
-    host: *const AllocationHost,
 ) -> bool {
     // SAFETY: Caller guarantees `a` and `b` are null or readable up to NUL / `maximum` bytes.
     unsafe {
-        let h = &*host;
-        let _ = h;
         if a.is_null() || b.is_null() {
             return a == b;
         }
@@ -796,18 +767,16 @@ pub unsafe fn reovim_strnequal(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe fn reovim_time_to_bytes(time: i64, output: *mut u8, _host: *const AllocationHost) {
+pub unsafe fn reovim_time_to_bytes(time: i64, output: *mut u8) {
     // SAFETY: Caller guarantees `output` is writable for 8 bytes.
     let dst = unsafe { core::slice::from_raw_parts_mut(output, 8) };
     dst.copy_from_slice(&(time as u64).to_be_bytes());
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe fn reovim_arena_finish(arena: *mut Arena, host: *const AllocationHost) -> *mut Block {
+pub unsafe fn reovim_arena_finish(arena: *mut Arena) -> *mut Block {
     // SAFETY: Caller supplies a valid writable `Arena`.
     unsafe {
-        let h = &*host;
-        let _ = h;
         let result = (*arena).block.cast();
         arena.write(Arena {
             block: ptr::null_mut(),
@@ -819,31 +788,29 @@ pub unsafe fn reovim_arena_finish(arena: *mut Arena, host: *const AllocationHost
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe fn reovim_alloc_block(host: *const AllocationHost) -> *mut c_void {
+pub unsafe fn reovim_alloc_block() -> *mut c_void {
     // SAFETY: caller upholds `host` validity.
     unsafe {
-        let h = &*host;
-        if let Some(result) = h.pop_reuse_block() {
+        if let Some(result) = ops::pop_reuse_block() {
             result.cast()
         } else {
-            h.inc_allocated();
-            reovim_xmalloc(4096, h)
+            ops::inc_allocated();
+            reovim_xmalloc(4096)
         }
     }
 }
-/// Pure alignment calculation; retains the `AllocationHost` parameter for internal callers.
-pub fn reovim_arena_align_offset(offset: u64, _host: *const AllocationHost) -> usize {
+/// Pure alignment calculation.
+pub fn reovim_arena_align_offset(offset: u64) -> usize {
     let alignment = core::mem::size_of::<*mut c_void>().max(core::mem::size_of::<f64>()) as u64;
     offset.wrapping_add(alignment - 1) as usize & !(alignment as usize - 1)
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe fn reovim_arena_alloc_block(arena: *mut Arena, host: *const AllocationHost) {
+pub unsafe fn reovim_arena_alloc_block(arena: *mut Arena) {
     // SAFETY: Caller supplies a valid writable `Arena` and live `AllocationHost`.
     unsafe {
-        let h = &*host;
         let previous = (*arena).block.cast::<Block>();
-        (*arena).block = reovim_alloc_block(h).cast();
+        (*arena).block = reovim_alloc_block().cast();
         // A fresh block starts aligned at offset zero; reserve its fixed header directly.
         (*arena).position = core::mem::size_of::<Block>();
         (*arena).size = 4096;
@@ -856,16 +823,15 @@ pub unsafe fn reovim_arena_alloc(
     arena: *mut Arena,
     size: usize,
     align: bool,
-    host: *const AllocationHost,
 ) -> *mut c_void {
     // SAFETY: Caller supplies null or a valid `Arena` and a live `AllocationHost`.
     unsafe {
         if arena.is_null() {
-            return arena_malloc(size, host);
+            return arena_malloc(size);
         }
         if !(*arena).block.is_null() {
             let position = if align {
-                reovim_arena_align_offset((*arena).position as u64, host)
+                reovim_arena_align_offset((*arena).position as u64)
             } else {
                 (*arena).position
             };
@@ -875,15 +841,15 @@ pub unsafe fn reovim_arena_alloc(
                 return result.cast();
             }
         }
-        arena_alloc_slow(arena, size, align, host)
+        arena_alloc_slow(arena, size, align)
     }
 }
 
 // Keep malloc recovery code out of the small normal arena path.
 #[inline(never)]
-unsafe fn arena_malloc(size: usize, host: *const AllocationHost) -> *mut c_void {
+unsafe fn arena_malloc(size: usize) -> *mut c_void {
     // SAFETY: Caller supplies a live `AllocationHost`.
-    unsafe { reovim_xmalloc(size, &*host) }
+    unsafe { reovim_xmalloc(size) }
 }
 
 #[cold]
@@ -892,37 +858,35 @@ unsafe fn arena_alloc_slow(
     arena: *mut Arena,
     size: usize,
     align: bool,
-    host: *const AllocationHost,
 ) -> *mut c_void {
     // SAFETY: Caller supplies a valid non-null `Arena` and live `AllocationHost`.
     unsafe {
-        let h = &*host;
         if (*arena).block.is_null() {
-            reovim_arena_alloc_block(arena, h);
+            reovim_arena_alloc_block(arena);
         }
         let mut position = if align {
-            reovim_arena_align_offset((*arena).position as u64, h)
+            reovim_arena_align_offset((*arena).position as u64)
         } else {
             (*arena).position
         };
         if position.wrapping_add(size) > (*arena).size {
             if size > (4096 - core::mem::size_of::<Block>()) >> 1 {
-                h.inc_allocated();
+                ops::inc_allocated();
                 let header = if align {
-                    reovim_arena_align_offset(core::mem::size_of::<Block>() as u64, h)
+                    reovim_arena_align_offset(core::mem::size_of::<Block>() as u64)
                 } else {
                     core::mem::size_of::<Block>()
                 };
-                let allocation = reovim_xmalloc(size.wrapping_add(header), h).cast::<u8>();
+                let allocation = reovim_xmalloc(size.wrapping_add(header)).cast::<u8>();
                 let current = (*arena).block.cast::<Block>();
                 let block = allocation.cast::<Block>();
                 (*block).previous = (*current).previous;
                 (*current).previous = block;
                 return allocation.add(header).cast();
             } else {
-                reovim_arena_alloc_block(arena, h);
+                reovim_arena_alloc_block(arena);
                 position = if align {
-                    reovim_arena_align_offset((*arena).position as u64, h)
+                    reovim_arena_align_offset((*arena).position as u64)
                 } else {
                     (*arena).position
                 };
@@ -935,30 +899,28 @@ unsafe fn arena_alloc_slow(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe fn reovim_free_block(block: *mut c_void, host: *const AllocationHost) {
+pub unsafe fn reovim_free_block(block: *mut c_void) {
     // SAFETY: caller transfers exclusive ownership of `block`.
     unsafe {
-        let h = &*host;
-        if !h.push_reuse_block(block.cast::<Block>()) {
-            h.free(block);
+        if !ops::push_reuse_block(block.cast::<Block>()) {
+            ops::free(block);
         }
     }
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe fn reovim_arena_mem_free(memory: *mut Block, host: *const AllocationHost) {
+pub unsafe fn reovim_arena_mem_free(memory: *mut Block) {
     // SAFETY: Caller transfers ownership of the `Block` linked list allocated by `host`.
     unsafe {
-        let h = &*host;
         let mut block = memory;
         if !block.is_null() {
             let first = block;
             block = (*block).previous;
-            reovim_free_block(first.cast(), h);
+            reovim_free_block(first.cast());
         }
         while !block.is_null() {
             let next = (*block).previous;
-            h.free(block.cast());
+            ops::free(block.cast());
             block = next;
         }
     }
@@ -968,12 +930,10 @@ pub unsafe fn reovim_arena_mem_free(memory: *mut Block, host: *const AllocationH
 pub unsafe fn reovim_arena_allocz(
     arena: *mut Arena,
     size: usize,
-    host: *const AllocationHost,
 ) -> *mut u8 {
     // SAFETY: Caller supplies null or a valid `Arena` and live `host`; allocation has `size + 1` bytes.
     unsafe {
-        let h = &*host;
-        let result = reovim_arena_alloc(arena, size.wrapping_add(1), false, h).cast::<u8>();
+        let result = reovim_arena_alloc(arena, size.wrapping_add(1), false).cast::<u8>();
         *result.add(size) = 0;
         result
     }
@@ -984,12 +944,10 @@ pub unsafe fn reovim_arena_memdupz(
     arena: *mut Arena,
     text: *const u8,
     size: usize,
-    host: *const AllocationHost,
 ) -> *mut u8 {
     // SAFETY: Caller guarantees `text` is readable for `size` bytes and `arena`/`host` are valid.
     unsafe {
-        let h = &*host;
-        let result = reovim_arena_allocz(arena, size, h);
+        let result = reovim_arena_allocz(arena, size);
         ptr::copy_nonoverlapping(text, result, size);
         result
     }
@@ -999,12 +957,10 @@ pub unsafe fn reovim_arena_memdupz(
 pub unsafe fn reovim_arena_strdup(
     arena: *mut Arena,
     text: *const u8,
-    host: *const AllocationHost,
 ) -> *mut u8 {
     // SAFETY: Caller guarantees NUL-terminated `text` and valid `arena`/`host`.
     unsafe {
-        let h = &*host;
-        reovim_arena_memdupz(arena, text, CStr::from_ptr(text.cast()).count_bytes(), h)
+        reovim_arena_memdupz(arena, text, CStr::from_ptr(text.cast()).count_bytes())
     }
 }
 pub type Get = unsafe extern "C" fn(*mut c_void) -> *mut c_void;
@@ -1019,12 +975,9 @@ pub unsafe fn reovim_mergesort_list(
     get_previous: Get,
     set_previous: Set,
     compare: Compare,
-    host: *const AllocationHost,
 ) -> *mut c_void {
     // SAFETY: Caller guarantees a well-formed doubly-linked list and valid link/compare callbacks.
     unsafe {
-        let h = &*host;
-        let _ = h;
         if head.is_null() || get_next(head).is_null() {
             return head;
         }
@@ -1126,17 +1079,15 @@ pub unsafe fn reovim_mergesort_list(
 pub unsafe fn reovim_xstrnsave(
     text: *const u8,
     length: usize,
-    host: *const AllocationHost,
 ) -> *mut u8 {
     // SAFETY: Caller guarantees `text` is readable up to NUL or `length` bytes and `host` is live.
     unsafe {
-        let h = &*host;
-        let result = reovim_xmallocz(length, h).cast::<u8>();
+        let result = reovim_xmallocz(length).cast::<u8>();
         if length > 16 {
             // Copy and pad together instead of scanning the whole prefix before copying it.
             strncpy(result, text, length);
         } else {
-            let copied = reovim_xstrnlen(text, length, h);
+            let copied = reovim_xstrnlen(text, length);
             ptr::copy_nonoverlapping(text, result, copied);
             result.add(copied).write_bytes(0, length - copied);
         }
@@ -1188,34 +1139,35 @@ mod tests {
                 previous: ptr::null_mut(),
             }));
             let b2 = Box::into_raw(Box::new(Block { previous: b1 }));
-            test_impl::MOCK_STATE.trying.store(true, Ordering::SeqCst);
-            test_impl::MOCK_STATE
+            ops::MOCK_STATE.trying.store(true, Ordering::SeqCst);
+            ops::MOCK_STATE
                 .reported
                 .store(false, Ordering::SeqCst);
-            test_impl::MOCK_STATE.silent.store(0, Ordering::SeqCst);
+            ops::MOCK_STATE.silent.store(0, Ordering::SeqCst);
             {
-                let mut pool = test_impl::MOCK_STATE.reuse.lock().unwrap();
+                let mut pool = ops::MOCK_STATE.reuse.lock().unwrap();
                 pool.clear();
                 assert!(pool.push(b1));
                 assert!(pool.push(b2));
             }
-            test_impl::MOCK_STATE.allocated.store(2, Ordering::SeqCst);
-            let host = AllocationHost(1);
+            ops::MOCK_STATE.allocated.store(2, Ordering::SeqCst);
+            let _mock = ops::MockGuard::enter();
 
-            reovim_try_to_free_memory(&raw const host);
+            reovim_try_to_free_memory();
             assert!(OOM_EVENTS.lock().unwrap().is_empty());
-            assert!(test_impl::MOCK_STATE.trying.load(Ordering::SeqCst));
-            assert_eq!(test_impl::MOCK_STATE.reuse.lock().unwrap().count(), 2);
+            assert!(ops::MOCK_STATE.trying.load(Ordering::SeqCst));
+            assert_eq!(ops::MOCK_STATE.reuse.lock().unwrap().count(), 2);
 
-            test_impl::MOCK_STATE.trying.store(false, Ordering::SeqCst);
-            reovim_try_to_free_memory(&raw const host);
+            ops::MOCK_STATE.trying.store(false, Ordering::SeqCst);
+            reovim_try_to_free_memory();
             assert_eq!(
                 *OOM_EVENTS.lock().unwrap(),
                 vec!["scrollback", "memfiles", "free", "free"]
             );
-            assert!(!test_impl::MOCK_STATE.trying.load(Ordering::SeqCst));
-            assert_eq!(test_impl::MOCK_STATE.reuse.lock().unwrap().count(), 0);
-            assert!(test_impl::MOCK_STATE.reuse.lock().unwrap().is_empty());
+            assert!(!ops::MOCK_STATE.trying.load(Ordering::SeqCst));
+            assert_eq!(ops::MOCK_STATE.reuse.lock().unwrap().count(), 0);
+            assert!(ops::MOCK_STATE.reuse.lock().unwrap().is_empty());
+            drop(_mock);
 
             let empty = crate::allocation::xmemdupz(b"".as_ptr().cast(), 0);
             assert!(!empty.is_null());

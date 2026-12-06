@@ -1,7 +1,6 @@
 //! Write request accounting and WBuffer reference lifetime share the Stream owner.
 use super::{
     loop_state::{read, write},
-    runtime::runtime_hf,
     stream, stream_host,
 };
 use crate::allocation::{reovim_xfree, reovim_xmalloc};
@@ -28,11 +27,11 @@ pub(crate) mod wstream_hf {
 
     #[inline(always)]
     pub fn stream() -> *const stream_host::Host {
-        &raw const super::super::libuv_proc::retired::reovim_stream_host
+        &0u8 as *const u8
     }
 }
 unsafe fn native_host() -> &'static Host {
-    &super::libuv_proc::retired::reovim_wstream_host
+    &0
 }
 unsafe fn init(s: *mut c_void, maxmem: usize, _h: &Host) {
     unsafe {
@@ -73,7 +72,7 @@ unsafe fn new_buffer(
     _h: &Host,
 ) -> *mut Buffer {
     unsafe {
-        let p = reovim_xmalloc(mem::size_of::<Buffer>(), runtime_hf::allocation()).cast::<Buffer>();
+        let p = reovim_xmalloc(mem::size_of::<Buffer>()).cast::<Buffer>();
         p.write(Buffer {
             size,
             refcount,
@@ -90,7 +89,7 @@ unsafe fn release(buffer: *mut Buffer, _h: &Host) {
             if let Some(cb) = (*buffer).callback {
                 cb((*buffer).data);
             }
-            reovim_xfree(buffer.cast(), runtime_hf::allocation());
+            reovim_xfree(buffer.cast());
         }
     }
 }
@@ -101,13 +100,9 @@ unsafe fn write_buffer(s: *mut c_void, buffer: *mut Buffer, h: &Host) -> i32 {
 /// queuing a write. Standard `wstream_write` must keep the async `uv_write` path because
 /// callers such as `os_shell::process` register `wstream_set_write_cb(write_done)` right
 /// after `wstream_write` to close child stdin on completion.
-pub unsafe fn reovim_event_wstream_wstream_write_try(
-    s: *mut c_void,
-    buffer: *mut Buffer,
-    h: *const Host,
-) -> i32 {
+pub unsafe fn reovim_event_wstream_wstream_write_try(s: *mut c_void, buffer: *mut Buffer) -> i32 {
     // SAFETY: Caller provides initialized stream, buffer, and host matching `wstream_write`.
-    unsafe { write_buffer_inner(s, buffer, true, &*h) }
+    unsafe { write_buffer_inner(s, buffer, true, &0) }
 }
 unsafe fn write_buffer_inner(
     s: *mut c_void,
@@ -167,7 +162,7 @@ unsafe fn write_buffer_inner(
             stream_host::CURMEM,
             read::<usize>(s, stream_host::CURMEM).wrapping_add((*buffer).size),
         );
-        let request = reovim_xmalloc(REQUEST_SIZE, runtime_hf::allocation());
+        let request = reovim_xmalloc(REQUEST_SIZE);
         write(request, REQUEST_STREAM, s);
         write(request, REQUEST_BUFFER, buffer);
         let uvreq = request.byte_add(REQUEST_UV);
@@ -180,7 +175,7 @@ unsafe fn write_buffer_inner(
             legacy::stream_write_complete,
         );
         if error != 0 {
-            reovim_xfree(request, runtime_hf::allocation());
+            reovim_xfree(request);
             release(buffer, h);
             return error;
         }
@@ -216,7 +211,7 @@ unsafe fn callback(req: *mut c_void, status: i32, h: &Host) {
         {
             stream::close_handle(s, sh);
         }
-        reovim_xfree(request, runtime_hf::allocation());
+        reovim_xfree(request);
     }
 }
 pub(crate) unsafe fn handle_stream_write_complete(req: *mut c_void, status: i32) {
@@ -226,8 +221,8 @@ pub(crate) unsafe fn handle_stream_write_complete(req: *mut c_void, status: i32)
 }
 macro_rules! export {
     (entry $c_name:literal, $entry:ident, $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        pub unsafe fn $helper($($arg: $ty,)* h: *const Host) -> $ret {
-            unsafe { $kernel($($arg,)* &*h) }
+        pub unsafe fn $helper($($arg: $ty),*) -> $ret {
+            unsafe { $kernel($($arg,)* &0) }
         }
         /// # Safety
         /// Retains Neovim's C write stream entry point contract.

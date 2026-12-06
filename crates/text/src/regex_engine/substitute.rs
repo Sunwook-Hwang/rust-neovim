@@ -1,6 +1,6 @@
 //! Replacement parsing, nested evaluation state, and capture copying.
 use super::*;
-unsafe fn transformed(h: &RegexHost, c: i32, once: &mut i32, all: i32) -> i32 {
+unsafe fn transformed(c: i32, once: &mut i32, all: i32) -> i32 {
     unsafe {
         let mode = if *once != 0 {
             let mode = *once;
@@ -10,13 +10,13 @@ unsafe fn transformed(h: &RegexHost, c: i32, once: &mut i32, all: i32) -> i32 {
             all
         };
         match mode {
-            1 => h.case_upper(c),
-            2 => h.case_lower(c),
+            1 => super::case_upper(c),
+            2 => super::case_lower(c),
             _ => c,
         }
     }
 }
-unsafe fn room(_h: &RegexHost, copy: bool, offset: usize, needed: usize, capacity: i32) -> bool {
+unsafe fn room(copy: bool, offset: usize, needed: usize, capacity: i32) -> bool {
     unsafe {
         if copy && offset as i64 + needed as i64 > i64::from(capacity) {
             super::reovim_regex_sub_error(2);
@@ -27,7 +27,6 @@ unsafe fn room(_h: &RegexHost, copy: bool, offset: usize, needed: usize, capacit
     }
 }
 unsafe fn vim_regsub_both_inner<const BULK: bool>(
-    h: &RegexHost,
     source: *mut u8,
     expr: *mut c_void,
     dest: *mut u8,
@@ -40,61 +39,61 @@ unsafe fn vim_regsub_both_inner<const BULK: bool>(
             super::reovim_regex_sub_error(0);
             return 0;
         }
-        if prog_magic_wrong(h) != 0 {
+        if prog_magic_wrong() != 0 {
             return 0;
         }
-        if *h.sub_nesting() == 4 {
+        if *super::sub_nesting() == 4 {
             super::reovim_regex_sub_error(1);
             return 0;
         }
-        let nested = *h.sub_nesting() as usize;
+        let nested = *super::sub_nesting() as usize;
         let mut src = source;
         let mut out = 0usize;
         if !expr.is_null() || *source == b'\\' && *source.add(1) == b'=' {
-            let slot = h.eval_result().add(nested);
+            let slot = super::eval_result().add(nested);
             if copy {
                 if !(*slot).is_null() {
                     let len = garray::string_len(*slot);
                     if len < capacity as usize {
                         ptr::copy_nonoverlapping(*slot, dest, len + 1);
                         out += len;
-                        h.free((*slot).cast());
+                        super::free((*slot).cast());
                         *slot = ptr::null_mut();
                     }
                 }
             } else {
-                let previous = *h.can_submatch();
+                let previous = *super::can_submatch();
                 let mut saved = core::mem::MaybeUninit::<SubMatch>::uninit();
-                h.free((*slot).cast());
+                super::free((*slot).cast());
                 *slot = ptr::null_mut();
                 if previous {
-                    ptr::copy_nonoverlapping(h.rsm(), saved.as_mut_ptr(), 1);
+                    ptr::copy_nonoverlapping(super::rsm(), saved.as_mut_ptr(), 1);
                 }
-                *h.can_submatch() = true;
-                (*h.rsm()).single = (*h.rex()).single;
-                (*h.rsm()).multi = (*h.rex()).multi;
-                (*h.rsm()).first = (*h.rex()).first;
-                (*h.rsm()).maxline = (*h.rex()).maxline;
-                (*h.rsm()).linebreak = i32::from((*h.rex()).linebreak);
-                *h.sub_nesting() += 1;
+                *super::can_submatch() = true;
+                (*super::rsm()).single = (*super::rex()).single;
+                (*super::rsm()).multi = (*super::rex()).multi;
+                (*super::rsm()).first = (*super::rex()).first;
+                (*super::rsm()).maxline = (*super::rex()).maxline;
+                (*super::rsm()).linebreak = i32::from((*super::rex()).linebreak);
+                *super::sub_nesting() += 1;
                 if !expr.is_null() {
                     *slot = crate::upcalls::reovim_upcall_l3_regex_sub_eval_expr(
                         expr,
-                        (*h.rsm()).single,
+                        (*super::rsm()).single,
                     );
                 } else {
                     *slot = super::reovim_regex_sub_evaluate(source.add(2));
                 }
-                *h.sub_nesting() -= 1;
+                *super::sub_nesting() -= 1;
                 if !(*slot).is_null() {
                     let mut p = *slot;
                     let mut slash = false;
                     while *p != 0 {
-                        if *p == b'\n' && (*h.rsm()).linebreak == 0 {
+                        if *p == b'\n' && (*super::rsm()).linebreak == 0 {
                             *p = b'\r';
                         } else if *p == b'\\' && *p.add(1) != 0 {
                             p = p.add(1);
-                            if *p == b'\n' && (*h.rsm()).linebreak == 0 {
+                            if *p == b'\n' && (*super::rsm()).linebreak == 0 {
                                 *p = b'\r';
                             }
                             slash = true;
@@ -103,14 +102,14 @@ unsafe fn vim_regsub_both_inner<const BULK: bool>(
                     }
                     if slash && flags & 4 != 0 {
                         let text = super::reovim_regex_escape_backslash(*slot);
-                        h.free((*slot).cast());
+                        super::free((*slot).cast());
                         *slot = text;
                     }
                     out += garray::string_len(*slot);
                 }
-                *h.can_submatch() = previous;
+                *super::can_submatch() = previous;
                 if previous {
-                    ptr::copy_nonoverlapping(saved.as_ptr(), h.rsm(), 1);
+                    ptr::copy_nonoverlapping(saved.as_ptr(), super::rsm(), 1);
                 }
             }
         } else {
@@ -140,7 +139,7 @@ unsafe fn vim_regsub_both_inner<const BULK: bool>(
                     }
                     let len = src.offset_from(start) as usize;
                     if len != 0 {
-                        if !room(h, copy, out, len, capacity) {
+                        if !room(copy, out, len, capacity) {
                             return 0;
                         }
                         if copy {
@@ -181,7 +180,7 @@ unsafe fn vim_regsub_both_inner<const BULK: bool>(
                 }
                 if no < 0 {
                     if c == 0x80 && *src != 0 && *src.add(1) != 0 {
-                        if !room(h, copy, out, 3, capacity) {
+                        if !room(copy, out, 3, capacity) {
                             return 0;
                         }
                         if copy {
@@ -213,7 +212,7 @@ unsafe fn vim_regsub_both_inner<const BULK: bool>(
                             }
                             _ => {
                                 if flags & 4 != 0 {
-                                    if !room(h, copy, out, 1, capacity) {
+                                    if !room(copy, out, 1, capacity) {
                                         return 0;
                                     }
                                     if copy {
@@ -228,10 +227,10 @@ unsafe fn vim_regsub_both_inner<const BULK: bool>(
                     } else {
                         c = utf8::reovim_utf_ptr2char(src.sub(1));
                     }
-                    let code = transformed(h, c, &mut once, all);
-                    let total = cluster(h, src.sub(1));
+                    let code = transformed(c, &mut once, all);
+                    let total = cluster(src.sub(1));
                     let charlen = char_bytes(code);
-                    if !room(h, copy, out, charlen, capacity) {
+                    if !room(copy, out, charlen, capacity) {
                         return 0;
                     }
                     if copy {
@@ -240,7 +239,7 @@ unsafe fn vim_regsub_both_inner<const BULK: bool>(
                     out += charlen - 1;
                     let len = utf8::reovim_utf_ptr2len(src.sub(1)) as usize;
                     if len < total {
-                        if !room(h, copy, out, total - len, capacity) {
+                        if !room(copy, out, total - len, capacity) {
                             return 0;
                         }
                         if copy {
@@ -255,21 +254,21 @@ unsafe fn vim_regsub_both_inner<const BULK: bool>(
                     let mut line_number = 0;
                     let mut remaining = 0;
                     let mut s;
-                    if (*h.rex()).single.is_null() {
-                        let m = (*h.rex()).multi;
+                    if (*super::rex()).single.is_null() {
+                        let m = (*super::rex()).multi;
                         line_number = (*m).start[n].line;
                         if line_number < 0 || (*m).end[n].line < 0 {
                             s = ptr::null_mut();
                         } else {
-                            s = line(h, line_number).add((*m).start[n].col as usize);
+                            s = line(line_number).add((*m).start[n].col as usize);
                             remaining = if (*m).end[n].line == line_number {
                                 (*m).end[n].col - (*m).start[n].col
                             } else {
-                                line_len(h, line_number) - (*m).start[n].col
+                                line_len(line_number) - (*m).start[n].col
                             };
                         }
                     } else {
-                        let m = (*h.rex()).single;
+                        let m = (*super::rex()).single;
                         s = (*m).start[n];
                         if (*m).end[n].is_null() {
                             s = ptr::null_mut();
@@ -280,12 +279,12 @@ unsafe fn vim_regsub_both_inner<const BULK: bool>(
                     if !s.is_null() {
                         loop {
                             if remaining == 0 {
-                                if (*h.rex()).single.is_null() {
-                                    let m = (*h.rex()).multi;
+                                if (*super::rex()).single.is_null() {
+                                    let m = (*super::rex()).multi;
                                     if (*m).end[n].line == line_number {
                                         break;
                                     }
-                                    if !room(h, copy, out, 1, capacity) {
+                                    if !room(copy, out, 1, capacity) {
                                         return 0;
                                     }
                                     if copy {
@@ -293,11 +292,11 @@ unsafe fn vim_regsub_both_inner<const BULK: bool>(
                                     }
                                     out += 1;
                                     line_number += 1;
-                                    s = line(h, line_number);
+                                    s = line(line_number);
                                     remaining = if (*m).end[n].line == line_number {
                                         (*m).end[n].col
                                     } else {
-                                        line_len(h, line_number)
+                                        line_len(line_number)
                                     };
                                 } else {
                                     break;
@@ -319,7 +318,7 @@ unsafe fn vim_regsub_both_inner<const BULK: bool>(
                                         })
                                         .unwrap_or(bytes.len());
                                     if len != 0 {
-                                        if !room(h, copy, out, len, capacity) {
+                                        if !room(copy, out, len, capacity) {
                                             return 0;
                                         }
                                         if copy {
@@ -332,7 +331,7 @@ unsafe fn vim_regsub_both_inner<const BULK: bool>(
                                     }
                                 }
                                 if flags & 4 != 0 && matches!(*s, b'\r' | b'\\') {
-                                    if !room(h, copy, out, 2, capacity) {
+                                    if !room(copy, out, 2, capacity) {
                                         return 0;
                                     }
                                     if copy {
@@ -341,17 +340,13 @@ unsafe fn vim_regsub_both_inner<const BULK: bool>(
                                     }
                                     out += 2;
                                 } else {
-                                    let code = transformed(
-                                        h,
-                                        utf8::reovim_utf_ptr2char(s),
-                                        &mut once,
-                                        all,
-                                    );
+                                    let code =
+                                        transformed(utf8::reovim_utf_ptr2char(s), &mut once, all);
                                     let len = utf8::reovim_utf_ptr2len(s) - 1;
                                     s = s.add(len as usize);
                                     remaining -= len;
                                     let charlen = char_bytes(code);
-                                    if !room(h, copy, out, charlen, capacity) {
+                                    if !room(copy, out, charlen, capacity) {
                                         return 0;
                                     }
                                     if copy {
@@ -375,7 +370,6 @@ unsafe fn vim_regsub_both_inner<const BULK: bool>(
     }
 }
 unsafe fn vim_regsub_both(
-    h: &RegexHost,
     source: *mut u8,
     expr: *mut c_void,
     dest: *mut u8,
@@ -393,15 +387,14 @@ unsafe fn vim_regsub_both(
                 .windows(2)
                 .any(|pair| pair[0] == b'\\' && b"uUlLeE".contains(&pair[1]));
         if bulk {
-            vim_regsub_both_inner::<true>(h, source, expr, dest, capacity, flags)
+            vim_regsub_both_inner::<true>(source, expr, dest, capacity, flags)
         } else {
-            vim_regsub_both_inner::<false>(h, source, expr, dest, capacity, flags)
+            vim_regsub_both_inner::<false>(source, expr, dest, capacity, flags)
         }
     }
 }
 
 unsafe fn vim_regsub(
-    h: &RegexHost,
     m: *mut Match,
     source: *mut u8,
     expr: *mut c_void,
@@ -410,27 +403,26 @@ unsafe fn vim_regsub(
     flags: i32,
 ) -> i32 {
     unsafe {
-        let busy = *h.rex_in_use();
+        let busy = *super::rex_in_use();
         let mut saved = core::mem::MaybeUninit::<Rex>::uninit();
         if busy {
-            ptr::copy_nonoverlapping(h.rex(), saved.as_mut_ptr(), 1);
+            ptr::copy_nonoverlapping(super::rex(), saved.as_mut_ptr(), 1);
         }
-        *h.rex_in_use() = true;
-        (*h.rex()).single = m;
-        (*h.rex()).multi = ptr::null_mut();
-        (*h.rex()).maxline = 0;
-        (*h.rex()).buf = *h.current_buf();
-        (*h.rex()).linebreak = true;
-        let result = vim_regsub_both(h, source, expr, dest, len, flags);
-        *h.rex_in_use() = busy;
+        *super::rex_in_use() = true;
+        (*super::rex()).single = m;
+        (*super::rex()).multi = ptr::null_mut();
+        (*super::rex()).maxline = 0;
+        (*super::rex()).buf = *super::current_buf();
+        (*super::rex()).linebreak = true;
+        let result = vim_regsub_both(source, expr, dest, len, flags);
+        *super::rex_in_use() = busy;
         if busy {
-            ptr::copy_nonoverlapping(saved.as_ptr(), h.rex(), 1);
+            ptr::copy_nonoverlapping(saved.as_ptr(), super::rex(), 1);
         }
         result
     }
 }
 unsafe fn vim_regsub_multi(
-    h: &RegexHost,
     m: *mut MultiMatch,
     line: i32,
     source: *mut u8,
@@ -439,27 +431,27 @@ unsafe fn vim_regsub_multi(
     flags: i32,
 ) -> i32 {
     unsafe {
-        let busy = *h.rex_in_use();
+        let busy = *super::rex_in_use();
         let mut saved = core::mem::MaybeUninit::<Rex>::uninit();
         if busy {
-            ptr::copy_nonoverlapping(h.rex(), saved.as_mut_ptr(), 1);
+            ptr::copy_nonoverlapping(super::rex(), saved.as_mut_ptr(), 1);
         }
-        *h.rex_in_use() = true;
-        (*h.rex()).single = ptr::null_mut();
-        (*h.rex()).multi = m;
-        (*h.rex()).buf = *h.current_buf();
-        (*h.rex()).first = line;
-        (*h.rex()).maxline = ptr::read(
-            (*h.current_buf())
+        *super::rex_in_use() = true;
+        (*super::rex()).single = ptr::null_mut();
+        (*super::rex()).multi = m;
+        (*super::rex()).buf = *super::current_buf();
+        (*super::rex()).first = line;
+        (*super::rex()).maxline = ptr::read(
+            (*super::current_buf())
                 .cast::<u8>()
-                .add(h.buffer_line_count())
+                .add(super::buffer_line_count())
                 .cast::<i32>(),
         ) - line;
-        (*h.rex()).linebreak = false;
-        let result = vim_regsub_both(h, source, ptr::null_mut(), dest, len, flags);
-        *h.rex_in_use() = busy;
+        (*super::rex()).linebreak = false;
+        let result = vim_regsub_both(source, ptr::null_mut(), dest, len, flags);
+        *super::rex_in_use() = busy;
         if busy {
-            ptr::copy_nonoverlapping(saved.as_ptr(), h.rex(), 1);
+            ptr::copy_nonoverlapping(saved.as_ptr(), super::rex(), 1);
         }
         result
     }
@@ -469,8 +461,8 @@ macro_rules! export {
         /// # Safety
         /// Replacement, destination and borrowed host state follow the pinned C contract.
         #[allow(clippy::too_many_arguments, dead_code)]
-        pub unsafe extern "C" fn $symbol($($arg:$ty,)*host:*const RegexHost) -> $ret {
-            unsafe { $kernel(&*host,$($arg),*) }
+        pub unsafe extern "C" fn $symbol($($arg:$ty),*) -> $ret {
+            unsafe { $kernel($($arg),*) }
         }
     };
 }

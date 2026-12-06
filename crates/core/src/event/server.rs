@@ -16,23 +16,7 @@ const WATCHER_SIZE: usize = 576;
 pub(crate) const WINDOWS: bool = cfg!(windows);
 pub type Host = u8;
 pub(crate) mod server_hf {
-    use super::socket_host;
-    use crate::{
-        allocation::AllocationHost,
-        garray::{ArrayHost, GArray},
-    };
-    #[inline(always)]
-    pub(crate) fn allocation() -> *const AllocationHost {
-        &raw const crate::foundations::memory_retired::reovim_allocation_host
-    }
-    #[inline(always)]
-    pub(crate) fn array() -> *const ArrayHost {
-        &raw const crate::foundations::garray_retired::reovim_array_host
-    }
-    #[inline(always)]
-    pub(crate) fn socket() -> *const socket_host::Host {
-        &raw const crate::event::libuv_proc::retired::reovim_socket_host
-    }
+    use crate::garray::GArray;
     #[inline(always)]
     pub(crate) fn watchers() -> *mut GArray {
         &raw mut crate::event::libuv_proc::retired::REOVIM_SERVER_WATCHERS
@@ -51,7 +35,7 @@ pub(crate) mod server_hf {
     }
 }
 unsafe fn native_host() -> &'static Host {
-    &super::libuv_proc::retired::reovim_server_host
+    &0
 }
 unsafe fn text<'a>(p: *const u8) -> &'a [u8] {
     unsafe { CStr::from_ptr(p.cast()).to_bytes() }
@@ -76,7 +60,7 @@ unsafe fn set_primary(g: *mut GArray, h: &Host) {
 }
 unsafe fn free(w: *mut c_void, _data: *mut c_void, _h: &Host) {
     unsafe {
-        reovim_xfree(w, server_hf::allocation());
+        reovim_xfree(w);
     }
 }
 unsafe extern "C" fn free_native(w: *mut c_void, data: *mut c_void) {
@@ -86,11 +70,7 @@ unsafe extern "C" fn free_native(w: *mut c_void, data: *mut c_void) {
 }
 unsafe fn close(w: *mut *mut c_void, _h: &Host) {
     unsafe {
-        socket::reovim_event_socket_socket_watcher_close(
-            *w,
-            Some(free_native),
-            server_hf::socket(),
-        );
+        socket::reovim_event_socket_socket_watcher_close(*w, Some(free_native));
     }
 }
 unsafe fn teardown(h: &Host) {
@@ -103,7 +83,7 @@ unsafe fn teardown(h: &Host) {
                 i += 1;
             }
         }
-        reovim_ga_clear(server_hf::array(), g);
+        reovim_ga_clear(g);
     }
 }
 // snprintf-style truncation counts all bytes while storing at most capacity-1.
@@ -160,12 +140,12 @@ unsafe fn new_address(name: *const u8, _h: &Host) -> *mut u8 {
         *server_hf::count() = count.wrapping_add(1);
         decimal(&mut out, &mut used, count as u64);
         if !WINDOWS {
-            reovim_xfree(dir.cast(), server_hf::allocation());
+            reovim_xfree(dir.cast());
         }
         if used >= out.len() {
             super::libuv_proc::retired::reovim_server_log(4, out.as_ptr(), 0);
         }
-        reovim_xstrdup(out.as_ptr(), server_hf::allocation())
+        reovim_xstrdup(out.as_ptr())
     }
 }
 unsafe fn owns(endpoint: *const u8, h: &Host) -> bool {
@@ -177,13 +157,13 @@ unsafe fn owns(endpoint: *const u8, h: &Host) -> bool {
             let addr =
                 crate::paths::retired::entry_fix_fname(address(item(server_hf::watchers(), i), h));
             found = equal(path, addr);
-            reovim_xfree(addr.cast(), server_hf::allocation());
+            reovim_xfree(addr.cast());
             if found {
                 break;
             }
             i += 1;
         }
-        reovim_xfree(path.cast(), server_hf::allocation());
+        reovim_xfree(path.cast());
         found
     }
 }
@@ -215,16 +195,15 @@ unsafe fn start(endpoint: *const u8, h: &Host) -> i32 {
         } else {
             ptr::null_mut()
         };
-        let w = reovim_xmalloc(WATCHER_SIZE, server_hf::allocation());
+        let w = reovim_xmalloc(WATCHER_SIZE);
         let mut result = socket::reovim_event_socket_socket_watcher_init(
             socket_host::socket_hf::main_loop(),
             w,
             if is_name { generated } else { endpoint },
-            server_hf::socket(),
         );
-        reovim_xfree(generated.cast(), server_hf::allocation());
+        reovim_xfree(generated.cast());
         if result < 0 {
-            reovim_xfree(w, server_hf::allocation());
+            reovim_xfree(w);
             return result;
         }
         let mut i = 0;
@@ -244,31 +223,18 @@ unsafe fn start(endpoint: *const u8, h: &Host) -> i32 {
                             .read(),
                     );
                 }
-                socket::reovim_event_socket_socket_watcher_close(
-                    w,
-                    Some(free_native),
-                    server_hf::socket(),
-                );
+                socket::reovim_event_socket_socket_watcher_close(w, Some(free_native));
                 return 2;
             }
             i += 1;
         }
-        result = socket::reovim_event_socket_socket_watcher_start(
-            w,
-            32,
-            connection_native,
-            server_hf::socket(),
-        );
+        result = socket::reovim_event_socket_socket_watcher_start(w, 32, connection_native);
         if result < 0 {
             super::libuv_proc::retired::reovim_server_log(2, address(w, h), result);
-            socket::reovim_event_socket_socket_watcher_close(
-                w,
-                Some(free_native),
-                server_hf::socket(),
-            );
+            socket::reovim_event_socket_socket_watcher_close(w, Some(free_native));
             return result;
         }
-        reovim_ga_grow(server_hf::array(), server_hf::watchers(), 1);
+        reovim_ga_grow(server_hf::watchers(), 1);
         (*server_hf::watchers())
             .data
             .cast::<*mut c_void>()
@@ -284,7 +250,6 @@ unsafe fn start(endpoint: *const u8, h: &Host) -> i32 {
 unsafe fn init(mut endpoint: *const u8, h: &Host) -> bool {
     unsafe {
         reovim_ga_init(
-            server_hf::array(),
             server_hf::watchers(),
             mem::size_of::<*mut c_void>() as i32,
             1,
@@ -314,7 +279,7 @@ unsafe fn init(mut endpoint: *const u8, h: &Host) -> bool {
             os_unsetenv(env);
         }
         if owned {
-            reovim_xfree(endpoint.cast_mut().cast(), server_hf::allocation());
+            reovim_xfree(endpoint.cast_mut().cast());
         }
         ok
     }
@@ -335,7 +300,7 @@ unsafe fn stop(endpoint: *const u8, keep: bool, h: &Host) -> bool {
             return false;
         }
         let w = item(g, i);
-        socket::reovim_event_socket_socket_watcher_close(w, Some(free_native), server_hf::socket());
+        socket::reovim_event_socket_socket_watcher_close(w, Some(free_native));
         if i != (*g).len - 1 {
             let last = item(g, (*g).len - 1);
             (*g).data.cast::<*mut c_void>().add(i as usize).write(last);
@@ -361,15 +326,13 @@ unsafe fn list(size: *mut usize, h: &Host) -> *mut *mut u8 {
         let addrs = reovim_xcalloc(
             (*server_hf::watchers()).len as usize,
             mem::size_of::<*mut u8>(),
-            server_hf::allocation(),
         )
         .cast::<*mut u8>();
         let mut i = 0;
         while i < (*server_hf::watchers()).len {
-            addrs.add(i as usize).write(reovim_xstrdup(
-                address(item(server_hf::watchers(), i), h),
-                server_hf::allocation(),
-            ));
+            addrs
+                .add(i as usize)
+                .write(reovim_xstrdup(address(item(server_hf::watchers(), i), h)));
             i += 1;
         }
         addrs
@@ -377,8 +340,8 @@ unsafe fn list(size: *mut usize, h: &Host) -> *mut *mut u8 {
 }
 macro_rules! export {
     (entry $c_name:literal, $entry:ident, $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        pub unsafe fn $helper($($arg: $ty,)* h: *const Host) -> $ret {
-            unsafe { $kernel($($arg,)* &*h) }
+        pub unsafe fn $helper($($arg: $ty),*) -> $ret {
+            unsafe { $kernel($($arg,)* &0) }
         }
         /// # Safety
         /// Retains Neovim's C RPC server entry point contract.
@@ -392,7 +355,7 @@ export!(entry "server_init", entry_server_init, reovim_server_init, init, (endpo
 export!(entry "server_teardown", entry_server_teardown, reovim_server_teardown, teardown, () -> ());
 
 pub(crate) unsafe fn teardown_native() {
-    unsafe { reovim_server_teardown(native_host()) }
+    unsafe { reovim_server_teardown() }
 }
 export!(entry "server_address_new", entry_server_address_new, reovim_server_address_new, new_address, (name: *const u8) -> *mut u8);
 export!(entry "server_owns_pipe_address", entry_server_owns_pipe_address, reovim_server_owns_pipe_address, owns, (endpoint: *const u8) -> bool);
@@ -401,5 +364,5 @@ export!(entry "server_stop", entry_server_stop, reovim_server_stop, stop, (endpo
 export!(entry "server_address_list", entry_server_address_list, reovim_server_address_list, list, (size: *mut usize) -> *mut *mut u8);
 
 pub(crate) unsafe fn server_init(endpoint: *const u8) -> bool {
-    unsafe { reovim_server_init(endpoint, crate::host_tables::server()) }
+    unsafe { reovim_server_init(endpoint) }
 }

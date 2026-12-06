@@ -86,27 +86,25 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l4d_f_diff_hlID(a: *mut Value, r: 
 }
 
 // L4 display (`fuzzy`) upcall exports.
-e!(reovim_upcall_l4d_fuzzy_match, (text: *mut u8, pattern: *const u8, sequence: B, score: *mut N, matches: *mut u32, maximum_matches: N) -> B, crate::fuzzy::reovim_fuzzy_match(text, pattern, sequence, score, matches, maximum_matches, &raw const crate::fuzzy::retired::reovim_fuzzy_host));
-e!(reovim_upcall_l4d_fuzzy_match_str, (text: *mut u8, pattern: *const u8) -> N, crate::fuzzy::reovim_fuzzy_match_str(text, pattern, &raw const crate::fuzzy::retired::reovim_fuzzy_host));
-e!(reovim_upcall_l4d_fuzzy_match_str_with_pos, (text: *mut u8, pattern: *const u8) -> *mut crate::garray::GArray, crate::fuzzy::reovim_fuzzy_match_str_with_pos(text, pattern, &raw const crate::fuzzy::retired::reovim_fuzzy_host));
-e!(reovim_upcall_l4d_fuzzy_match_str_in_line, (text: *mut *mut u8, pattern: *mut u8, length: *mut N, position: *mut crate::value::mbyte::Position, score: *mut N) -> B, crate::fuzzy::reovim_fuzzy_match_str_in_line(text, pattern, length, position, score, &raw const crate::fuzzy::retired::reovim_fuzzy_host));
-e!(reovim_upcall_l4d_fuzzy_search_for_match, (buffer: V, position: *mut crate::value::mbyte::Position, pattern: *mut u8, direction: N, start: *mut crate::value::mbyte::Position, length: *mut N, text: *mut *mut u8, score: *mut N) -> B, crate::fuzzy::reovim_search_for_fuzzy_match(buffer, position, pattern, direction, start, length, text, score, &raw const crate::fuzzy::retired::reovim_fuzzy_host));
-e!(reovim_upcall_l4d_fuzzy_fuzzymatches_to_strmatches, (fuzzy: V, matches: *mut *mut *mut u8, count: N, functions: B), crate::fuzzy::reovim_fuzzymatches_to_strmatches(fuzzy.cast(), matches, count, functions, &raw const crate::fuzzy::retired::reovim_fuzzy_host));
+e!(reovim_upcall_l4d_fuzzy_match, (text: *mut u8, pattern: *const u8, sequence: B, score: *mut N, matches: *mut u32, maximum_matches: N) -> B, crate::fuzzy::reovim_fuzzy_match(text, pattern, sequence, score, matches, maximum_matches));
+e!(reovim_upcall_l4d_fuzzy_match_str, (text: *mut u8, pattern: *const u8) -> N, crate::fuzzy::reovim_fuzzy_match_str(text, pattern));
+e!(reovim_upcall_l4d_fuzzy_match_str_with_pos, (text: *mut u8, pattern: *const u8) -> *mut crate::garray::GArray, crate::fuzzy::reovim_fuzzy_match_str_with_pos(text, pattern));
+e!(reovim_upcall_l4d_fuzzy_match_str_in_line, (text: *mut *mut u8, pattern: *mut u8, length: *mut N, position: *mut crate::value::mbyte::Position, score: *mut N) -> B, crate::fuzzy::reovim_fuzzy_match_str_in_line(text, pattern, length, position, score));
+e!(reovim_upcall_l4d_fuzzy_search_for_match, (buffer: V, position: *mut crate::value::mbyte::Position, pattern: *mut u8, direction: N, start: *mut crate::value::mbyte::Position, length: *mut N, text: *mut *mut u8, score: *mut N) -> B, crate::fuzzy::reovim_search_for_fuzzy_match(buffer, position, pattern, direction, start, length, text, score));
+e!(reovim_upcall_l4d_fuzzy_fuzzymatches_to_strmatches, (fuzzy: V, matches: *mut *mut *mut u8, count: N, functions: B), crate::fuzzy::reovim_fuzzymatches_to_strmatches(fuzzy.cast(), matches, count, functions));
 e!(
     reovim_upcall_l4d_fuzzy_dump_stats,
     (),
     crate::fuzzy::dump_fuzzy_stats()
 );
 // Moved L2 highlight_group upcall exports.
-e!(reovim_upcall_l2_init_highlight, (both: B, reset: B), crate::highlight_group::reovim_init_highlight(both, reset, &raw const crate::highlight_group::retired::reovim_highlight_group_host));
+e!(reovim_upcall_l2_init_highlight, (both: B, reset: B), crate::highlight_group::reovim_init_highlight(both, reset));
 e!(
     reovim_upcall_l2_highlight_changed,
     (),
-    crate::highlight_group::reovim_highlight_changed(
-        &raw const crate::highlight_group::retired::reovim_highlight_group_host
-    )
+    crate::highlight_group::reovim_highlight_changed()
 );
-e!(reovim_upcall_l2_syn_check_group, (name: *const u8, len: usize) -> N, crate::highlight_group::reovim_syn_check_group(name, len, &raw const crate::highlight_group::retired::reovim_highlight_group_host));
+e!(reovim_upcall_l2_syn_check_group, (name: *const u8, len: usize) -> N, crate::highlight_group::reovim_syn_check_group(name, len));
 e!(reovim_upcall_l2_group_syn_id2attr, (id: N) -> N, crate::highlight_group::boundary::reovim_group_syn_id2attr(id));
 e!(reovim_upcall_l2_get_highlight_name, (xp: V, idx: N) -> *mut u8, crate::highlight_group::retired::get_highlight_name(xp, idx));
 
@@ -148,15 +146,13 @@ e!(reovim_upcall_l4d_hg_exists, (name: *const u8) -> N, crate::highlight_group::
 e!(reovim_upcall_l4d_hg_has_attr, (id: N, flag: N, modec: N) -> *const u8, crate::highlight_group::retired::highlight_has_attr(id, flag, modec));
 
 // Moved L2 highlight::core upcall exports.
-e!(reovim_upcall_l2_hl_combine_attr, (low: N, high: N) -> N, crate::highlight_core::hl_combine_attr(low, high, &crate::highlight_core::retired::reovim_highlight_core_host));
+e!(reovim_upcall_l2_hl_combine_attr, (low: N, high: N) -> N, crate::highlight_core::hl_combine_attr(low, high));
 e!(
     reovim_upcall_l2_hl_invalidate_blends,
     (),
-    crate::highlight_core::abi::reovim_hlcore_hl_invalidate_blends(
-        &raw const crate::highlight_core::retired::reovim_highlight_core_host
-    )
+    crate::highlight_core::abi::reovim_hlcore_hl_invalidate_blends()
 );
-e!(reovim_upcall_l2_ns_hl_def, (ns_id: N, hl_id: N, attrs: crate::highlight::HlAttrs, link_id: N, dict: V), crate::highlight_core::abi::reovim_hlcore_ns_hl_def(ns_id, hl_id, attrs, link_id, dict.cast(), &raw const crate::highlight_core::retired::reovim_highlight_core_host));
+e!(reovim_upcall_l2_ns_hl_def, (ns_id: N, hl_id: N, attrs: crate::highlight::HlAttrs, link_id: N, dict: V), crate::highlight_core::abi::reovim_hlcore_ns_hl_def(ns_id, hl_id, attrs, link_id, dict.cast()));
 e!(
     reovim_upcall_l2_dump_hl_inspect_stats,
     (),
@@ -165,12 +161,10 @@ e!(
 
 // L4 display (`highlight_core`) upcall exports.
 e!(reovim_upcall_l4d_hl_check_ns, (), {
-    let _ = crate::highlight_core::abi::reovim_hlcore_hl_check_ns(
-        &raw const crate::highlight_core::retired::reovim_highlight_core_host,
-    );
+    let _ = crate::highlight_core::abi::reovim_hlcore_hl_check_ns();
 });
-e!(reovim_upcall_l4d_hl_combine_attr, (low: N, high: N) -> N, crate::highlight_core::abi::reovim_hlcore_hl_combine_attr(low, high, &raw const crate::highlight_core::retired::reovim_highlight_core_host));
-e!(reovim_upcall_l4d_hl_add_url, (attr: N, url: *const u8) -> N, crate::highlight_core::abi::reovim_hlcore_hl_add_url(attr, url, &raw const crate::highlight_core::retired::reovim_highlight_core_host));
+e!(reovim_upcall_l4d_hl_combine_attr, (low: N, high: N) -> N, crate::highlight_core::abi::reovim_hlcore_hl_combine_attr(low, high));
+e!(reovim_upcall_l4d_hl_add_url, (attr: N, url: *const u8) -> N, crate::highlight_core::abi::reovim_hlcore_hl_add_url(attr, url));
 e!(
     reovim_upcall_l4d_hl_init,
     (),

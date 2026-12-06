@@ -20,8 +20,8 @@ use crate::upcalls::{
     reovim_upcall_l3_tempname as tempname, reovim_upcall_l3_vim_fgets as vim_fgets,
 };
 use core::{ffi::CStr, ffi::c_void, ptr};
+use reovim_base::allocation;
 use reovim_base::{
-    allocation,
     garray::GArray,
     libc_ext::{fclose, fputc, fseek, ftell, fwrite, strncmp},
 };

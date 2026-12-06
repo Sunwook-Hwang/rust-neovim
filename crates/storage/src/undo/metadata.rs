@@ -4,19 +4,13 @@ use core::mem::MaybeUninit;
 use reovim_base::sha256;
 /// # Safety
 /// Buffer and output digest are live; host describes pinned Native storage.
-pub unsafe extern "C-unwind" fn reovim_undo_hash(
-    b: *mut c_void,
-    hash: *mut u8,
-    host: *const UndoHost,
-) {
+pub unsafe extern "C-unwind" fn reovim_undo_hash(b: *mut c_void, hash: *mut u8) {
     unsafe {
-        let h = &*host;
-        let m = &*h.memline();
         let mut ctx = MaybeUninit::<sha256::Context>::uninit();
         sha256::reovim_sha256_start(ctx.as_mut_ptr());
         let mut n = 1;
-        while n <= (*state(b, h)).count {
-            let p = memline::reovim_ml_get_buf(b, n, m);
+        while n <= (*state(b)).count {
+            let p = memline::reovim_ml_get_buf(b, n);
             sha256::reovim_sha256_update(ctx.as_mut_ptr(), p, string_len(p) + 1);
             n += 1;
         }
@@ -30,16 +24,15 @@ pub unsafe fn file_name(filename: *const u8, reading: bool) -> *mut u8 {
         if filename.is_null() {
             return ptr::null_mut();
         }
-        let a = retired::reovim_storage_undo_host.allocation();
         // Native's path limit is platform-dependent; allocation avoids assuming MAXPATHL.
         let cap = 4096usize;
-        let resolved = allocation::reovim_xmalloc(cap, a).cast::<u8>();
+        let resolved = allocation::reovim_xmalloc(cap).cast::<u8>();
         let name = if retired::reovim_undo_native_resolve(filename, resolved) == 1 {
             resolved.cast_const()
         } else {
             filename
         };
-        let directory = allocation::reovim_xmalloc(cap + 1, a).cast::<u8>();
+        let directory = allocation::reovim_xmalloc(cap + 1).cast::<u8>();
         let mut parts = *super::retired::global_ptr::<*mut u8>(5);
         let mut munged: *mut u8 = ptr::null_mut();
         let mut result = ptr::null_mut();
@@ -47,7 +40,7 @@ pub unsafe fn file_name(filename: *const u8, reading: bool) -> *mut u8 {
             let len = retired::copy_option_part(&mut parts, directory, cap, c",".as_ptr().cast());
             if len == 1 && *directory == b'.' {
                 let size = string_len(name);
-                result = allocation::reovim_xmalloc(size + 6, a).cast::<u8>();
+                result = allocation::reovim_xmalloc(size + 6).cast::<u8>();
                 ptr::copy_nonoverlapping(name, result, size + 1);
                 let tail = crate::upcalls::reovim_upcall_l2_pat_tail(result);
                 let tail_len = string_len(tail);
@@ -70,7 +63,7 @@ pub unsafe fn file_name(filename: *const u8, reading: bool) -> *mut u8 {
                 }
                 if exists {
                     if munged.is_null() {
-                        munged = allocation::reovim_xstrdup(name, a);
+                        munged = allocation::reovim_xstrdup(name);
                         let mut p = munged;
                         while *p != 0 {
                             if crate::upcalls::reovim_upcall_l2_undo_vim_ispathsep(i32::from(*p)) {
@@ -89,12 +82,12 @@ pub unsafe fn file_name(filename: *const u8, reading: bool) -> *mut u8 {
             {
                 break;
             }
-            allocation::reovim_xfree(result.cast(), a);
+            allocation::reovim_xfree(result.cast());
             result = ptr::null_mut();
         }
-        allocation::reovim_xfree(munged.cast(), a);
-        allocation::reovim_xfree(directory.cast(), a);
-        allocation::reovim_xfree(resolved.cast(), a);
+        allocation::reovim_xfree(munged.cast());
+        allocation::reovim_xfree(directory.cast());
+        allocation::reovim_xfree(resolved.cast());
         result
     }
 }
@@ -110,7 +103,7 @@ pub unsafe fn has_undofile(filename: *const u8) -> bool {
         if path.is_null() {
             false
         } else {
-            allocation::reovim_xfree(path.cast(), retired::reovim_storage_undo_host.allocation());
+            allocation::reovim_xfree(path.cast());
             true
         }
     }

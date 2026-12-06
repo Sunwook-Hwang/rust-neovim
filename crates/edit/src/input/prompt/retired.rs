@@ -3,7 +3,7 @@
 //! now live here. Every pointer names the same object or function as the original C
 //! initializer (checked by `tests/input_retired_input_verify.py`).
 #![allow(non_upper_case_globals, dead_code)]
-use super::{PromptHost, reovim_ask_yesno, reovim_get_keystroke, reovim_prompt_for_input};
+use super::{reovim_ask_yesno, reovim_get_keystroke, reovim_prompt_for_input};
 use core::ffi::c_void;
 
 /// The `static` `reovim_input_translation` of the retired file. `_()` does not translate
@@ -21,17 +21,12 @@ unsafe impl Sync for NativeCallback {}
 pub static reovim_input_native_callbacks: [NativeCallback; 1] =
     [NativeCallback(reovim_input_native_translation as *const ())];
 
-// SAFETY: the table is immutable; its pointers name process-lifetime objects.
-unsafe impl Sync for PromptHost {}
-
-pub static reovim_prompt_input_host: PromptHost = PromptHost(0);
-
 /// `ask_yesno()` of the retired file.
 ///
 /// # Safety
 /// `str` is a NUL-terminated prompt; native global state and prompt services are live.
 pub unsafe extern "C" fn ask_yesno(str: *const u8) -> i32 {
-    unsafe { reovim_ask_yesno(str, &raw const reovim_prompt_input_host) }
+    unsafe { reovim_ask_yesno(str) }
 }
 
 /// `get_keystroke()` of the retired file.
@@ -39,7 +34,7 @@ pub unsafe extern "C" fn ask_yesno(str: *const u8) -> i32 {
 /// # Safety
 /// `events` is null or a live `MultiQueue`; native global state is live.
 pub unsafe extern "C" fn get_keystroke(events: *mut c_void) -> i32 {
-    unsafe { reovim_get_keystroke(events, &raw const reovim_prompt_input_host) }
+    unsafe { reovim_get_keystroke(events) }
 }
 
 /// `prompt_for_input()` of the retired file.
@@ -52,13 +47,5 @@ pub unsafe extern "C" fn prompt_for_input(
     one_key: bool,
     mouse_used: *mut bool,
 ) -> i32 {
-    unsafe {
-        reovim_prompt_for_input(
-            prompt,
-            hl_id,
-            one_key,
-            mouse_used,
-            &raw const reovim_prompt_input_host,
-        )
-    }
+    unsafe { reovim_prompt_for_input(prompt, hl_id, one_key, mouse_used) }
 }

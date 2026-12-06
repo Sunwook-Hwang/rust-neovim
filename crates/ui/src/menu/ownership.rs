@@ -84,15 +84,14 @@ pub(crate) unsafe fn reovim_menu_text(
     accelerator: *mut *mut u8,
 ) -> *mut u8 {
     unsafe {
-        let allocation = &raw const retired::reovim_allocation_host;
         let tab = crate::text_unicode::reovim_text_strchr(input, b'\t' as i32);
         let text = if !tab.is_null() {
             if !accelerator.is_null() {
-                *accelerator = reovim_xstrdup(tab.add(1), allocation);
+                *accelerator = reovim_xstrdup(tab.add(1));
             }
-            reovim_xmemdupz(input.cast(), tab.offset_from(input) as usize, allocation).cast::<u8>()
+            reovim_xmemdupz(input.cast(), tab.offset_from(input) as usize).cast::<u8>()
         } else {
-            reovim_xstrdup(input, allocation)
+            reovim_xstrdup(input)
         };
         let mut p = text;
         loop {
@@ -119,11 +118,7 @@ pub(crate) unsafe fn reovim_popup_mode_name(name: *const u8, index: i32) -> *mut
             .cast::<*const u8>()
             .offset(index as isize);
         let mode_length = bytes(mode).len();
-        let output = reovim_xmallocz(
-            length + mode_length,
-            &raw const retired::reovim_allocation_host,
-        )
-        .cast::<u8>();
+        let output = reovim_xmallocz(length + mode_length).cast::<u8>();
         ptr::copy_nonoverlapping(name, output, length);
         output.add(length).write_bytes(0, mode_length);
         ptr::copy(output.add(5), output.add(5 + mode_length), length - 4);
@@ -152,11 +147,11 @@ pub(crate) unsafe fn reovim_menutrans_lookup(name: *mut u8, length: i32) -> *mut
         for i in 0..(*array).len {
             let item = entries.offset(i as isize);
             if strcasecmp(displayed, (*item).without_ampersand) == 0 {
-                retired::reovim_allocation_host.free(displayed.cast());
+                reovim_base::allocation::ops::free(displayed.cast());
                 return (*item).to;
             }
         }
-        retired::reovim_allocation_host.free(displayed.cast());
+        reovim_base::allocation::ops::free(displayed.cast());
         ptr::null_mut()
     }
 }
@@ -173,7 +168,7 @@ pub(crate) unsafe fn reovim_free_menu_string(menu: *mut Menu, index: i32) {
             }
         }
         if count == 1 {
-            retired::reovim_allocation_host.free(target.cast());
+            reovim_base::allocation::ops::free(target.cast());
         }
         (*menu).strings[index] = ptr::null_mut();
     }
@@ -184,7 +179,6 @@ pub(crate) unsafe fn reovim_free_menu(link: *mut *mut Menu) {
     unsafe {
         let menu = *link;
         *link = (*menu).next;
-        let allocation = &raw const retired::reovim_allocation_host;
         for text in [
             (*menu).name,
             (*menu).displayed,
@@ -192,11 +186,11 @@ pub(crate) unsafe fn reovim_free_menu(link: *mut *mut Menu) {
             (*menu).english_displayed,
             (*menu).accelerator,
         ] {
-            (*allocation).free(text.cast());
+            reovim_base::allocation::ops::free(text.cast());
         }
         for i in 0..8 {
             reovim_free_menu_string(menu, i);
         }
-        (*allocation).free(menu.cast());
+        reovim_base::allocation::ops::free(menu.cast());
     }
 }

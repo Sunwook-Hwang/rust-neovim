@@ -2,7 +2,6 @@
 use crate::{
     allocation::{self, xfree, xmemdupz},
     decoration::ApiString,
-    decoration_provider::reovim_message_core_host,
     event::{
         multiqueue::{self, Event, Queue},
         proc_host, runtime, stream_host,
@@ -27,13 +26,12 @@ unsafe fn utfc_ptr2len_len(p: *const u8, size: i32) -> i32 {
         if *p < 0x80 && (size == 1 || *p.add(1) < 0x80) {
             return 1;
         }
-        let h = &reovim_message_core_host;
         crate::grapheme::reovim_cluster_len(
             p,
             size,
             true,
-            h.breaks(),
-            *h.arabic() != 0 && *h.bidi() == 0,
+            crate::message::host::breaks(),
+            *crate::message::host::arabic() != 0 && *crate::message::host::bidi() == 0,
         )
     }
 }
@@ -75,13 +73,12 @@ pub(super) unsafe extern "C" fn reovim_out_data_decide_throttle(size: usize) -> 
         let mut pulse = *b"   \0";
         let tick = VISIT % 4;
         pulse[..tick].fill(b'.');
-        let h = &reovim_message_core_host;
         if VISIT == 1 {
-            message::reovim_msg_puts(c"...\n".as_ptr().cast(), h);
+            message::reovim_msg_puts(c"...\n".as_ptr().cast());
         }
-        message::reovim_msg_putchar(13, h);
-        message::reovim_msg_puts(pulse.as_ptr(), h);
-        message::reovim_msg_putchar(13, h);
+        message::reovim_msg_putchar(13);
+        message::reovim_msg_puts(pulse.as_ptr());
+        message::reovim_msg_putchar(13);
         crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
         true
     }
@@ -109,13 +106,12 @@ pub(super) unsafe extern "C" fn reovim_out_data_ring(data: *const u8, size: usiz
 }
 unsafe extern "C" fn reovim_out_data_event(argv: *mut *mut c_void) {
     unsafe {
-        let h = &reovim_message_core_host;
         let text = *argv;
         let size = (*argv.add(1)).addr();
         let err = (*argv.add(2)).addr() as i32 == STDERR_FILENO;
         let kind = if err { c"shell_err" } else { c"shell_out" };
-        message::reovim_msg_ext_set_kind(kind.as_ptr().cast(), h);
-        message::reovim_msg_ext_set_append(true, h);
+        message::reovim_msg_ext_set_kind(kind.as_ptr().cast());
+        message::reovim_msg_ext_set_append(true);
         let mut clear = true;
         message::reovim_msg_multiline(
             ApiString {
@@ -126,7 +122,6 @@ unsafe extern "C" fn reovim_out_data_event(argv: *mut *mut c_void) {
             false,
             false,
             &mut clear,
-            h,
         );
         xfree(text);
         crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
@@ -169,7 +164,6 @@ unsafe extern "C" fn reovim_out_data_append_to_screen(
                     handler: Some(reovim_out_data_event),
                     argv: args,
                 },
-                allocation::host(),
             );
         } else {
             reovim_out_data_event(args.as_mut_ptr());

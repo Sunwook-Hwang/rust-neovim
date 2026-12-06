@@ -1,7 +1,7 @@
 //! Add packages to runtimepath, then source plugins and filetype detectors in editor order.
 use super::{
     cache::reovim_update_runtime_search_path_thread,
-    search::{native_paths, path_limit, reovim_do_in_path, reovim_gen_expand_wildcards_and_cb},
+    search::{path_limit, reovim_do_in_path, reovim_gen_expand_wildcards_and_cb},
     source::{
         AFTER, ALL, Callback, reovim_source_callback_vim_lua, reovim_source_in_path_vim_lua,
         reovim_source_runtime_vim_lua,
@@ -22,7 +22,6 @@ const NO_AFTER: i32 = 64;
 static ADD_ONLY: u8 = 1;
 static LOAD_ONLY: u8 = 2;
 static BOTH: u8 = 3;
-use crate::options::retired::REOVIM_OPTION_HOST;
 
 fn token(item: &'static u8) -> *mut c_void {
     ptr::from_ref(item).cast_mut().cast()
@@ -50,7 +49,7 @@ unsafe fn source_files(dir: &CStr, suffix: &[u8]) {
 }
 unsafe extern "C" fn reovim_load_pack_plugin(opt: bool, fname: *mut u8) -> i32 {
     unsafe {
-        let absolute = native_paths().fix_name(fname);
+        let absolute = crate::paths::native::fix_name(fname);
         let dir = CStr::from_ptr(absolute.cast());
         source_files(dir, b"/plugin/**/*");
         let mut expr = *b"g:did_load_filetypes\0";
@@ -88,9 +87,8 @@ unsafe extern "C" fn reovim_add_pack_plugins(
                         buf.as_mut_ptr(),
                         buf.len(),
                         c",".as_ptr().cast_mut().cast(),
-                        &raw const REOVIM_OPTION_HOST.0,
                     );
-                    if native_paths().fnamecmp(buf.as_ptr(), file) == 0 {
+                    if crate::paths::native::fnamecmp(buf.as_ptr(), file) == 0 {
                         present = true;
                         break;
                     }
@@ -136,9 +134,9 @@ pub(super) unsafe extern "C" fn reovim_pack_has_entries(mut pattern: *mut u8) ->
     unsafe {
         let mut num = 0;
         let mut files = ptr::null_mut();
-        let paths = native_paths();
-        if paths.gen_expand_wildcards(1, &mut pattern, &mut num, &mut files, 1) == 1 {
-            paths.free_wild(num, files);
+        if crate::paths::native::gen_expand_wildcards(1, &mut pattern, &mut num, &mut files, 1) == 1
+        {
+            crate::paths::native::free_wild(num, files);
         }
         num > 0
     }

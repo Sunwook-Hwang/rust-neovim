@@ -1107,7 +1107,7 @@ pub unsafe extern "C-unwind" fn reovim_ts_parser_parse(state: *mut State) -> i32
             }
             NUMBER => {
                 let number = lua_tointeger(state, 3) as i32;
-                let buffer = crate::api::helpers::reovim_api_helpers_host.find_buffer(number);
+                let buffer = crate::api::helpers::find_buffer(number);
                 if buffer.is_null() {
                     let mut message = [0u8; 256];
                     snprintf(

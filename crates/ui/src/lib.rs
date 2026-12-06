@@ -25,18 +25,6 @@ pub(crate) use reovim_state::{
 
 pub mod host_tables {
     pub use reovim_edit::host_tables::*;
-
-    pub fn api_helpers() -> *const crate::api::helpers::Host {
-        &raw const crate::api::helpers::reovim_api_helpers_host
-    }
-
-    pub fn ui() -> *const crate::ui::UiHost {
-        (&raw const crate::ui::retired::reovim_ui_host).cast()
-    }
-
-    pub unsafe fn syntax() -> *const crate::syntax::SyntaxHost {
-        &raw const crate::syntax::reovim_syntax_host
-    }
 }
 
 pub mod api;
@@ -110,8 +98,8 @@ pub mod upcall_exports {
 
     #[unsafe(export_name = "reovim_upcall_l6u_cl_free_all_mem")]
     pub unsafe extern "C-unwind" fn reovim_upcall_l6u_cl_free_all_mem() {
-        // SAFETY: Static host is a singleton.
-        unsafe { uc::reovim_ui_client_free_all_mem(&raw const ucr::reovim_ui_client_host) }
+        // SAFETY: Caller obeys L6 ui_client ABI contract.
+        unsafe { uc::reovim_ui_client_free_all_mem() }
     }
     #[unsafe(export_name = "reovim_upcall_l6u_cl_ascii_runs_negotiated")]
     pub unsafe extern "C-unwind" fn reovim_upcall_l6u_cl_ascii_runs_negotiated() -> bool {

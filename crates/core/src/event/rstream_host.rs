@@ -22,9 +22,9 @@ pub mod rstream_hf {
 
     #[inline(always)]
     pub fn stream() -> *const stream_host::Host {
-        &raw const super::super::libuv_proc::retired::reovim_stream_host
+        &0u8 as *const u8
     }
 }
 pub unsafe fn native_host() -> &'static Host {
-    &super::libuv_proc::retired::reovim_rstream_host
+    &0
 }

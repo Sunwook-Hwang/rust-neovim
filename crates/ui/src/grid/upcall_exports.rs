@@ -9,7 +9,6 @@ use crate::terminal as term;
 use crate::value::Dict;
 use crate::value::abi_types::{ClickDefinition, GridView, ScreenGrid, TerminalOptions};
 use core::ffi::c_void;
-use stl::retired::reovim_status_host as SH;
 macro_rules! upcall_export {
     ($name:ident, ($($arg:ident : $ty:ty),* $(,)?) -> $ret:ty, $body:expr) => {
         #[unsafe(export_name = stringify!($name))]
@@ -67,19 +66,19 @@ upcall_export!(reovim_upcall_l6g_ui_comp_put_grid, (grid: *mut ScreenGrid, row: 
 upcall_export!(reovim_upcall_l6g_ui_comp_layers_adjust, (index: usize, raise: bool), comp::reovim_ui_comp_layers_adjust(index, raise));
 upcall_export!(reovim_upcall_l6g_ui_comp_mouse_focus, (row: i32, col: i32) -> *mut ScreenGrid, comp::reovim_ui_comp_mouse_focus(row, col));
 upcall_export!(reovim_upcall_l6g_ui_comp_get_grid_at_coord, (row: i32, col: i32) -> *mut ScreenGrid, comp::retired::entry_ui_comp_get_grid_at_coord(row, col));
-upcall_export!(reovim_upcall_l6g_stl_string_width, (text: *const u8) -> i32, stl::string_width(text, &SH));
-upcall_export!(reovim_upcall_l6g_stl_connected, (win: *mut c_void) -> bool, stl::reovim_stl_connected(win, &raw const SH));
-upcall_export!(reovim_upcall_l6g_stl_fillchar_status, (group: *mut i32, win: *mut c_void) -> u32, stl::reovim_fillchar_status(group, win, &raw const SH));
-upcall_export!(reovim_upcall_l6g_stl_win_redr_status, (win: *mut c_void), stl::reovim_win_redr_status(win, &raw const SH));
+upcall_export!(reovim_upcall_l6g_stl_string_width, (text: *const u8) -> i32, stl::string_width(text));
+upcall_export!(reovim_upcall_l6g_stl_connected, (win: *mut c_void) -> bool, stl::reovim_stl_connected(win));
+upcall_export!(reovim_upcall_l6g_stl_fillchar_status, (group: *mut i32, win: *mut c_void) -> u32, stl::reovim_fillchar_status(group, win));
+upcall_export!(reovim_upcall_l6g_stl_win_redr_status, (win: *mut c_void), stl::reovim_win_redr_status(win));
 upcall_export!(
     reovim_upcall_l6g_stl_draw_tabline,
     (),
-    stl::reovim_draw_tabline(&raw const SH)
+    stl::reovim_draw_tabline()
 );
 upcall_export!(reovim_upcall_l6g_stl_get_trans_bufname, (buf: *mut c_void), stl::retired::get_trans_bufname(buf));
-upcall_export!(reovim_upcall_l6g_stl_clear_click_defs, (definitions: *mut ClickDefinition, size: usize), stl::reovim_stl_clear_click_defs(definitions, size, &raw const SH));
+upcall_export!(reovim_upcall_l6g_stl_clear_click_defs, (definitions: *mut ClickDefinition, size: usize), stl::reovim_stl_clear_click_defs(definitions, size));
 upcall_export!(reovim_upcall_l6g_stl_global_attribute, (group: i32) -> i32, stl::retired::reovim_status_global_attribute(group));
-upcall_export!(reovim_upcall_l6g_stl_build_stl_str_hl, (win: *mut c_void, out: *mut u8, capacity: usize, format: *mut u8, option: i32, scope: i32, fill: u32, maximum: i32, highlights: *mut c_void, highlight_length: *mut usize, clicks: *mut c_void, statuscolumn: *mut c_void) -> i32, stl::reovim_build_stl_str_hl(win, out, capacity, format, option, scope, fill, maximum, highlights.cast(), highlight_length, clicks.cast(), statuscolumn.cast(), &raw const SH));
+upcall_export!(reovim_upcall_l6g_stl_build_stl_str_hl, (win: *mut c_void, out: *mut u8, capacity: usize, format: *mut u8, option: i32, scope: i32, fill: u32, maximum: i32, highlights: *mut c_void, highlight_length: *mut usize, clicks: *mut c_void, statuscolumn: *mut c_void) -> i32, stl::reovim_build_stl_str_hl(win, out, capacity, format, option, scope, fill, maximum, highlights.cast(), highlight_length, clicks.cast(), statuscolumn.cast()));
 upcall_export!(reovim_upcall_l6g_pum_visible, () -> bool, pum::reovim_pum_visible());
 upcall_export!(reovim_upcall_l6g_pum_drawn, () -> bool, pum::reovim_pum_drawn());
 upcall_export!(reovim_upcall_l6g_pum_get_height, () -> i32, pum::reovim_pum_get_height());

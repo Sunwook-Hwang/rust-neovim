@@ -1,7 +1,6 @@
 //! Layer composition borrows native grids and keeps their event order.
 use crate::decoration::ApiString;
 use crate::ui::RemoteUi;
-use crate::value::window::WindowHost;
 use core::{ffi::c_void, ptr};
 pub(crate) mod retired;
 pub use crate::value::abi_types::ScreenGrid as Grid;
@@ -14,10 +13,6 @@ pub struct Layers {
 pub struct Compositor;
 
 impl Compositor {
-    #[inline(always)]
-    pub(crate) fn windows(&self) -> *const WindowHost {
-        &raw const crate::value::window::reovim_window_host
-    }
     #[inline(always)]
     pub(crate) fn layers(&self) -> *mut Layers {
         &raw mut retired::layers
@@ -101,14 +96,6 @@ impl Compositor {
     #[inline(always)]
     pub(crate) fn debug_recompose(&self) -> *const i32 {
         &raw const retired::dbghl_recompose
-    }
-    #[inline(always)]
-    pub(crate) fn ui(&self) -> *const crate::ui::UiHost {
-        &raw const crate::ui::retired::reovim_ui_host
-    }
-    #[inline(always)]
-    pub(crate) fn groups(&self) -> *const crate::highlight_group::GroupHost {
-        &raw const crate::highlight_group::retired::reovim_highlight_group_host
     }
 }
 unsafe fn layer(h: &Compositor, i: usize) -> *mut Grid {
@@ -263,14 +250,12 @@ unsafe fn compose_line(h: &Compositor, row: i64, start: i64, end: i64, mut flags
                         *bg_attrs.add(i),
                         *(*h.attrs()).add(i),
                         &mut thru,
-                        &*(*h.groups()).core(),
                     );
                     if width == 2 {
                         *(*h.attrs()).add(i + 1) = crate::highlight::core::hl_blend_attrs(
                             *bg_attrs.add(i + 1),
                             *(*h.attrs()).add(i + 1),
                             &mut thru,
-                            &*(*h.groups()).core(),
                         );
                     }
                     if thru {
@@ -410,8 +395,8 @@ macro_rules! internal {
 internal!(reovim_ui_comp_detach, (ui: *mut RemoteUi) -> (), h, {
     *h.composed_uis() -= 1;
     if *h.composed_uis() == 0 {
-        crate::allocation::reovim_xfree((*h.chars()).cast(), (*(*h.ui()).messages()).allocation()); *h.chars() = ptr::null_mut();
-        crate::allocation::reovim_xfree((*h.attrs()).cast(), (*(*h.ui()).messages()).allocation()); *h.attrs() = ptr::null_mut();
+        crate::allocation::reovim_xfree((*h.chars()).cast()); *h.chars() = ptr::null_mut();
+        crate::allocation::reovim_xfree((*h.attrs()).cast()); *h.attrs() = ptr::null_mut();
         *h.buffer_size() = 0;
     }
     (*ui).composed = false;
@@ -452,8 +437,7 @@ internal!(reovim_ui_comp_put_grid, (grid: *mut Grid, row: i32, col: i32, height:
         debug_assert!((0..(*h.layers()).size).all(|i| layer(h, i) != grid));
         let mut index = (*h.layers()).size;
         while index > 0 && (*layer(h, index - 1)).zindex > (*grid).zindex { index -= 1; }
-        let w = &*h.windows();
-        let win = *w.current_win();
+        let win = *crate::value::window::host::current_win();
         if !win.is_null() && layer(h, index - 1) == win.cast::<u8>().add(crate::value::window::WIN_GRID).cast::<Grid>() && (*layer(h, index - 1)).zindex == (*grid).zindex && !on_top { index -= 1; }
         retired::reovim_compositor_reserve((*h.layers()).size + 1);
         (*h.layers()).size += 1;
@@ -502,9 +486,8 @@ internal!(reovim_ui_comp_mouse_focus, (row: i32, col: i32) -> *mut Grid, h, {
         let grid = layer(h, i);
         if (*grid).mouse_enabled && contains(grid, row, col, (*grid).comp_row, (*grid).comp_col) { return grid; }
     }
-    if crate::ui::reovim_ui_has(6, h.ui()) {
-        let w = &*h.windows();
-        let mut win = *w.first_win();
+    if crate::ui::reovim_ui_has(6) {
+        let mut win = *crate::value::window::host::first_win();
         while !win.is_null() {
             let grid = win.cast::<u8>().add(crate::value::window::WIN_GRID).cast::<Grid>();
             if (*grid).mouse_enabled && contains(grid, row, col, load(win, crate::value::window::WIN_ROW), load(win, crate::value::window::WIN_COL)) { return grid; }
@@ -518,8 +501,7 @@ internal!(reovim_ui_comp_get_grid_at_coord, (row: i32, col: i32) -> *mut Grid, h
         let grid = layer(h, i);
         if contains(grid, row, col, (*grid).comp_row, (*grid).comp_col) { return grid; }
     }
-    let w = &*h.windows();
-    let mut win = *w.first_win();
+    let mut win = *crate::value::window::host::first_win();
     while !win.is_null() {
         let grid = win.cast::<u8>().add(crate::value::window::WIN_GRID).cast::<Grid>();
         if contains(grid, row, col, (*grid).comp_row, (*grid).comp_col) && !load::<bool>(win, crate::value::window::WIN_HIDE) { return grid; }
@@ -601,9 +583,9 @@ internal!(reovim_ui_comp_grid_resize, (handle: i64, width: i64, height: i64) -> 
         retired::ui_composed_call_grid_resize(1, width, height); retired::reovim_compositor_resized(width as i32, height as i32);
         let size = width as usize;
         if *h.buffer_size() != size {
-            crate::allocation::reovim_xfree((*h.chars()).cast(), (*(*h.ui()).messages()).allocation()); crate::allocation::reovim_xfree((*h.attrs()).cast(), (*(*h.ui()).messages()).allocation());
-            *h.chars() = crate::allocation::reovim_xmalloc(size.wrapping_mul(core::mem::size_of::<u32>()), (*(*h.ui()).messages()).allocation()).cast();
-            *h.attrs() = crate::allocation::reovim_xmalloc(size.wrapping_mul(core::mem::size_of::<i32>()), (*(*h.ui()).messages()).allocation()).cast();
+            crate::allocation::reovim_xfree((*h.chars()).cast()); crate::allocation::reovim_xfree((*h.attrs()).cast());
+            *h.chars() = crate::allocation::reovim_xmalloc(size.wrapping_mul(core::mem::size_of::<u32>())).cast();
+            *h.attrs() = crate::allocation::reovim_xmalloc(size.wrapping_mul(core::mem::size_of::<i32>())).cast();
             *h.buffer_size() = size;
         }
     }
@@ -653,12 +635,12 @@ pub unsafe extern "C" fn reovim_render_layout_grid(out: *mut usize, capacity: us
 export!(reovim_ui_comp_init, () -> (), h, {
  let size=(*h.layers()).size;retired::reovim_compositor_reserve(size+1);*(*h.layers()).items.add(size)=h.default_grid();(*h.layers()).size=size+1;*h.current()=h.default_grid();
 });
-export!(reovim_ui_comp_free_all_mem, () -> (), h, { crate::allocation::reovim_xfree((*h.layers()).items.cast(), (*(*h.ui()).messages()).allocation());crate::allocation::reovim_xfree((*h.chars()).cast(), (*(*h.ui()).messages()).allocation());crate::allocation::reovim_xfree((*h.attrs()).cast(), (*(*h.ui()).messages()).allocation()); });
+export!(reovim_ui_comp_free_all_mem, () -> (), h, { crate::allocation::reovim_xfree((*h.layers()).items.cast());crate::allocation::reovim_xfree((*h.chars()).cast());crate::allocation::reovim_xfree((*h.attrs()).cast()); });
 export!(reovim_ui_comp_attach, (ui:*mut RemoteUi) -> (), h, { *h.composed_uis()+=1;(*ui).composed=true; });
 export!(reovim_ui_comp_should_draw, () -> bool, h, { should_draw(h) });
 /// # Safety
 /// Hosts reference live compositor and group storage.
-pub unsafe extern "C" fn reovim_ui_comp_syn_init(groups: *const crate::highlight_group::GroupHost) {
+pub unsafe extern "C" fn reovim_ui_comp_syn_init() {
     unsafe {
         let h = &Compositor;
         for (name, dest) in [
@@ -670,16 +652,11 @@ pub unsafe extern "C" fn reovim_ui_comp_syn_init(groups: *const crate::highlight
             *dest.cast_mut() = crate::highlight_group::reovim_syn_check_group(
                 name.as_ptr().cast(),
                 name.to_bytes().len(),
-                groups,
             );
         }
     }
 }
 
 pub(crate) unsafe fn ui_comp_syn_init() {
-    unsafe {
-        reovim_ui_comp_syn_init(
-            &raw const crate::highlight_group::retired::reovim_highlight_group_host,
-        )
-    }
+    unsafe { reovim_ui_comp_syn_init() }
 }

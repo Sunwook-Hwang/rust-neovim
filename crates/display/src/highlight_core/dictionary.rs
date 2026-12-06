@@ -46,7 +46,7 @@ const FLAGS: [i32; 19] = [
     1, 2, 4, 8, 16, 24, 32, 40, 64, 128, 256, 512, 0x8000, 0x10000, 0x20000, 0x1000, 0x800, 0x400,
     0x2000,
 ];
-unsafe fn has(d: *const KeyHighlight, index: usize, _h: &super::Host) -> bool {
+unsafe fn has(d: *const KeyHighlight, index: usize) -> bool {
     unsafe { (*d).present & super::retired::MASKS[index] != 0 }
 }
 /// # Safety
@@ -56,7 +56,6 @@ pub unsafe fn object_to_color(
     key: *const u8,
     rgb: bool,
     error: *mut ApiError,
-    _h: &super::Host,
 ) -> i32 {
     unsafe {
         match value.kind {
@@ -106,7 +105,6 @@ pub unsafe fn dict2hlattrs(
     link: *mut i32,
     base: *const HlAttrs,
     error: *mut ApiError,
-    h: &super::Host,
 ) -> HlAttrs {
     unsafe {
         let empty = empty_attrs();
@@ -146,7 +144,7 @@ pub unsafe fn dict2hlattrs(
             (*d).default,
         ];
         for i in 0..19 {
-            if (!rgb && matches!(i, 15 | 16)) || !has(d, i, h) {
+            if (!rgb && matches!(i, 15 | 16)) || !has(d, i) {
                 continue;
             }
             let flag = FLAGS[i];
@@ -160,35 +158,35 @@ pub unsafe fn dict2hlattrs(
         for (short, long, target) in [(19, 20, &mut fg), (21, 22, &mut bg), (23, 24, &mut sp)] {
             let (value, key) = match short {
                 19 => {
-                    if has(d, short, h) {
+                    if has(d, short) {
                         ((*d).fg, c"fg")
                     } else {
                         ((*d).foreground, c"foreground")
                     }
                 }
                 21 => {
-                    if has(d, short, h) {
+                    if has(d, short) {
                         ((*d).bg, c"bg")
                     } else {
                         ((*d).background, c"background")
                     }
                 }
                 _ => {
-                    if has(d, short, h) {
+                    if has(d, short) {
                         ((*d).sp, c"sp")
                     } else {
                         ((*d).special, c"special")
                     }
                 }
             };
-            if has(d, short, h) || has(d, long, h) {
-                *target = object_to_color(value, key.as_ptr().cast(), rgb || short == 23, error, h);
+            if has(d, short) || has(d, long) {
+                *target = object_to_color(value, key.as_ptr().cast(), rgb || short == 23, error);
             }
             if (*error).kind != -1 {
                 return empty;
             }
         }
-        if has(d, 25, h) {
+        if has(d, 25) {
             if !(0..=100).contains(&(*d).blend) {
                 crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_hl_dictionary_error(
                     error,
@@ -200,13 +198,9 @@ pub unsafe fn dict2hlattrs(
             }
             blend = (*d).blend as i32;
         }
-        if has(d, 26, h) || has(d, 27, h) {
+        if has(d, 26) || has(d, 27) {
             if link.is_null() {
-                let key = if has(d, 27, h) {
-                    c"link_global"
-                } else {
-                    c"link"
-                };
+                let key = if has(d, 27) { c"link_global" } else { c"link" };
                 crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_hl_dictionary_error(
                     error,
                     3,
@@ -215,7 +209,7 @@ pub unsafe fn dict2hlattrs(
                 );
                 return empty;
             }
-            if has(d, 27, h) {
+            if has(d, 27) {
                 *link = (*d).link_global as i32;
                 mask |= 0x4000;
             } else {
@@ -225,7 +219,7 @@ pub unsafe fn dict2hlattrs(
                 return empty;
             }
         }
-        let provided = has(d, 28, h);
+        let provided = has(d, 28);
         if provided {
             let mut t: KeyTerm = mem::zeroed();
             if !super::retired::reovim_hl_cterm_definition(&mut t, (*d).cterm, error) {
@@ -260,14 +254,14 @@ pub unsafe fn dict2hlattrs(
                 }
             }
         }
-        if has(d, 29, h) {
-            termfg = object_to_color((*d).ctermfg, c"ctermfg".as_ptr().cast(), false, error, h);
+        if has(d, 29) {
+            termfg = object_to_color((*d).ctermfg, c"ctermfg".as_ptr().cast(), false, error);
             if (*error).kind != -1 {
                 return empty;
             }
         }
-        if has(d, 30, h) {
-            termbg = object_to_color((*d).ctermbg, c"ctermbg".as_ptr().cast(), false, error, h);
+        if has(d, 30) {
+            termbg = object_to_color((*d).ctermbg, c"ctermbg".as_ptr().cast(), false, error);
             if (*error).kind != -1 {
                 return empty;
             }
@@ -317,7 +311,6 @@ pub unsafe fn hlattrs2dict(
     value: HlAttrs,
     rgb: bool,
     short: bool,
-    _h: &super::Host,
 ) {
     unsafe { write_hlattrs_dict(dict, attrs, value, rgb, short) }
 }

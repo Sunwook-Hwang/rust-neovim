@@ -1,5 +1,5 @@
 //! Vimscript script listings and script-local variable/function inspection.
-use super::{reovim_value_host, script_items, scripts};
+use super::{script_items, scripts};
 use crate::{
     allocation::xfree,
     message,
@@ -30,12 +30,7 @@ pub(super) struct Info {
     pub(super) expand: unsafe extern "C" fn(*const u8),
     pub(super) error: unsafe extern "C-unwind" fn(*const u8),
 }
-use crate::{
-    decoration_provider::reovim_message_core_host,
-    foundations::hashtab_retired::HASH_REMOVED as hash_removed,
-    regex::{reovim_regex_boundary_host, reovim_regex_host},
-    value::typval_retired::reovim_value_control_host,
-};
+use crate::foundations::hashtab_retired::HASH_REMOVED as hash_removed;
 
 pub(super) unsafe extern "C-unwind" fn reovim_ex_scriptnames(e: *mut Exarg) {
     unsafe {
@@ -55,8 +50,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_ex_scriptnames(e: *mut Exarg) {
             reovim_do_exedit(e, ptr::null_mut());
             return;
         }
-        let messages = &raw const reovim_message_core_host;
-        message::reovim_msg_ext_set_kind(c"list_cmd".as_ptr().cast(), messages);
+        message::reovim_msg_ext_set_kind(c"list_cmd".as_ptr().cast());
         let mut id = 1;
         while id <= script_items.len
             && !*(&raw mut crate::startup::globals_retired::got_int).cast::<bool>()
@@ -73,11 +67,11 @@ pub(super) unsafe extern "C-unwind" fn reovim_ex_scriptnames(e: *mut Exarg) {
                         message::FormatArg::Str(h.file),
                     ],
                 );
-                if !message::reovim_message_filtered(h.io, messages) {
+                if !message::reovim_message_filtered(h.io) {
                     if *(&raw mut crate::startup::globals_retired::msg_col).cast::<i32>() > 0 {
-                        message::reovim_msg_putchar(10, messages);
+                        message::reovim_msg_putchar(10);
                     }
-                    message::reovim_msg_outtrans(h.io, 0, false, messages);
+                    message::reovim_msg_outtrans(h.io, 0, false);
                     line_breakcheck();
                 }
             }
@@ -89,10 +83,9 @@ pub(super) unsafe extern "C-unwind" fn reovim_ex_scriptnames(e: *mut Exarg) {
 unsafe extern "C" fn reovim_get_script_local_funcs(id: i32) -> *mut List {
     unsafe {
         let table = crate::upcalls_l4_eval::reovim_upcall_l4e_x_func_tbl_get();
-        let v = &raw const reovim_value_host;
         let mut left = (*table).used;
         let mut item = (*table).array;
-        let list = value::reovim_tv_list_alloc(v, left as isize);
+        let list = value::reovim_tv_list_alloc(left as isize);
         while left > 0 {
             let key = (*item).key;
             if !key.is_null() && !ptr::eq(key, &raw const hash_removed) {
@@ -102,7 +95,6 @@ unsafe extern "C" fn reovim_get_script_local_funcs(id: i32) -> *mut List {
                 if load::<ScriptContext>(f, layout.function_context).id == id {
                     let expanded = load::<*const u8>(f, layout.expanded);
                     value::reovim_tv_list_append_string(
-                        v,
                         list,
                         if expanded.is_null() { key } else { expanded },
                         -1,
@@ -117,10 +109,9 @@ unsafe extern "C" fn reovim_get_script_local_funcs(id: i32) -> *mut List {
 
 pub(super) unsafe extern "C-unwind" fn reovim_f_getscriptinfo(args: *const Value, ret: *mut Value) {
     unsafe {
-        let v = &raw const reovim_value_host;
         let h = super::retired::script_info_host();
-        let list = value::reovim_tv_list_alloc_ret(v, ret, script_items.len as isize);
-        if reovim_value_check_optional_dict(&raw const reovim_value_control_host, args, 0) == 0 {
+        let list = value::reovim_tv_list_alloc_ret(ret, script_items.len as isize);
+        if reovim_value_check_optional_dict(args, 0) == 0 {
             return;
         }
         let mut id = -1i64;
@@ -129,29 +120,27 @@ pub(super) unsafe extern "C-unwind" fn reovim_f_getscriptinfo(args: *const Value
         matches.ic = *(&raw mut crate::startup::globals_retired::p_ic).cast::<i32>() != 0;
         if (*args).kind == 5 {
             let dict = (*args).data.dict;
-            let sid = value::reovim_tv_dict_find(v, dict, c"sid".as_ptr().cast(), 3);
+            let sid = value::reovim_tv_dict_find(dict, c"sid".as_ptr().cast(), 3);
             let mut buffer = [0u8; 65];
             if sid.is_null() {
                 pat = value::reovim_tv_dict_get_string(
-                    v,
                     dict,
                     c"name".as_ptr().cast(),
                     true,
                     buffer.as_mut_ptr(),
                 );
                 if !pat.is_null() {
-                    matches.prog = reovim_vim_regcomp(pat, 3, &raw const reovim_regex_host);
+                    matches.prog = reovim_vim_regcomp(pat, 3);
                 }
             } else {
                 let mut error = false;
                 let val = &raw const (*sid).value;
-                id = value::reovim_tv_get_number_chk(v, val, &mut error);
+                id = value::reovim_tv_get_number_chk(val, &mut error);
                 if error {
                     return;
                 }
                 if id <= 0 {
                     (h.error)(value::reovim_tv_get_string_buf_chk(
-                        v,
                         val,
                         buffer.as_mut_ptr(),
                     ));
@@ -165,35 +154,25 @@ pub(super) unsafe extern "C-unwind" fn reovim_f_getscriptinfo(args: *const Value
             let n = i as i32;
             i += 1;
             let path = scripts::name(n);
-            if path.is_null()
-                || (filter
-                    && !reovim_regex_exec(
-                        &mut matches,
-                        path,
-                        0,
-                        &raw const reovim_regex_boundary_host,
-                    ))
-            {
+            if path.is_null() || (filter && !reovim_regex_exec(&mut matches, path, 0)) {
                 continue;
             }
-            let d = value::reovim_tv_dict_alloc(v);
-            value::reovim_tv_list_append_dict(v, list, d);
-            value::reovim_tv_dict_add_str_len(v, d, c"name".as_ptr().cast(), 4, path, -1);
-            value::reovim_tv_dict_add_nr(v, d, c"sid".as_ptr().cast(), 3, n.into());
-            value::reovim_tv_dict_add_nr(v, d, c"version".as_ptr().cast(), 7, 1);
-            value::reovim_tv_dict_add_bool(v, d, c"autoload".as_ptr().cast(), 8, 0);
+            let d = value::reovim_tv_dict_alloc();
+            value::reovim_tv_list_append_dict(list, d);
+            value::reovim_tv_dict_add_str_len(d, c"name".as_ptr().cast(), 4, path, -1);
+            value::reovim_tv_dict_add_nr(d, c"sid".as_ptr().cast(), 3, n.into());
+            value::reovim_tv_dict_add_nr(d, c"version".as_ptr().cast(), 7, 1);
+            value::reovim_tv_dict_add_bool(d, c"autoload".as_ptr().cast(), 8, 0);
             if id > 0 {
                 let vars = load::<*mut c_void>(scripts::script(n), h.variables);
                 let copied = value::reovim_tv_dict_copy(
-                    v,
                     ptr::null(),
                     field::<Dict>(vars, h.dict),
                     true,
                     crate::upcalls_l4_eval::reovim_upcall_l4e_x_get_copy_id(),
                 );
-                value::reovim_tv_dict_add_dict(v, d, c"variables".as_ptr().cast(), 9, copied);
+                value::reovim_tv_dict_add_dict(d, c"variables".as_ptr().cast(), 9, copied);
                 value::reovim_tv_dict_add_list(
-                    v,
                     d,
                     c"functions".as_ptr().cast(),
                     9,
@@ -201,7 +180,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_f_getscriptinfo(args: *const Value
                 );
             }
         }
-        reovim_regex_free_program(matches.prog, &raw const reovim_regex_boundary_host);
+        reovim_regex_free_program(matches.prog);
         xfree(pat.cast());
     }
 }

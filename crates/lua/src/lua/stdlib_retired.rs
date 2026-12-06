@@ -22,9 +22,6 @@ pub(super) use crate::ex_eval::retired::c_aborting as aborting;
 pub(super) use crate::startup::globals_retired::{
     buffer_handles, cmdmod, curbuf, g_min_log_level, window_handles,
 };
-pub(super) use crate::value::expression::evaluator::retired::hosts::reovim_expression_host;
-pub(super) use crate::value::mbyte::retired::reovim_mbyte_host;
-pub(super) use crate::value::window::eval_retired::REOVIM_WINDOW_HOST as reovim_window_host;
 
 pub(super) unsafe extern "C-unwind" fn get_globvar_dict() -> *mut Dict {
     unsafe { crate::value::expression::evaluator::vars::get_globvar_dict() }
@@ -118,8 +115,6 @@ pub(super) const REGCOMP_FLAGS: i32 = 8 | 1 | 4 | 16;
 #[repr(C, align(16))]
 struct TryStorage([u8; 512]);
 
-pub(super) const HOST: *const StdlibHost = &raw const reovim_lua_stdlib_host;
-
 // `static` C callbacks of the retired file, ported one to one. The callbacks that only
 // forwarded to one function of the same signature (`STRICMP`, which is `strcasecmp` here,
 // `apply_cmdmod`, `undo_cmdmod`, `win_execute_before`/`after`, `aucmd_prepbuf`/`restbuf`)
@@ -163,7 +158,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_lua_std_push_vformat(
 macro_rules! lua_function {
     ($port:ident, $target:ident) => {
         pub(super) unsafe extern "C-unwind" fn $port(state: *mut State) -> i32 {
-            unsafe { $target(state, HOST) }
+            unsafe { $target(state) }
         }
     };
 }
@@ -186,7 +181,7 @@ macro_rules! entry {
         /// Retains the original `lua/stdlib.c` entry point contract.
         #[unsafe(export_name = $name)]
         pub unsafe extern "C-unwind" fn $port(state: *mut State) -> i32 {
-            unsafe { $target(state, HOST) }
+            unsafe { $target(state) }
         }
     };
 }
@@ -208,7 +203,7 @@ entry!("nlua_getvar", entry_nlua_getvar, reovim_lua_std_getvar);
 /// Retains the original `lua/stdlib.c` entry point contract.
 #[allow(dead_code)]
 pub unsafe extern "C-unwind" fn entry_nlua_state_add_stdlib(state: *mut State, is_thread: bool) {
-    unsafe { reovim_lua_std_add_stdlib(state, is_thread, HOST) }
+    unsafe { reovim_lua_std_add_stdlib(state, is_thread) }
 }
 
 /// `void nlua_push_errstr(lua_State *L, const char *fmt, ...)`: like `luaL_error`, but
@@ -221,7 +216,7 @@ pub unsafe extern "C" fn entry_nlua_push_errstr(
     format: *const u8,
     mut args: ...
 ) {
-    unsafe { reovim_lua_std_push_error_va(state, format, (&raw mut args).cast(), HOST) }
+    unsafe { reovim_lua_std_push_error_va(state, format, (&raw mut args).cast()) }
 }
 
 /// `static struct luaL_Reg regex_meta[]`.
@@ -253,10 +248,6 @@ pub static reovim_lua_stdlib_regex_meta: [Reg; 5] = [
         function: None,
     },
 ];
-
-unsafe impl Sync for StdlibHost {}
-
-pub static reovim_lua_stdlib_host: StdlibHost = StdlibHost(0);
 
 #[allow(dead_code)]
 #[repr(transparent)]

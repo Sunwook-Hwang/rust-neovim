@@ -12,15 +12,9 @@ use crate::upcalls::{
 use core::{ffi::c_void, mem, ptr};
 use reovim_base::{
     allocation,
-    hashtab::{self, HashHost, HashTable},
-    hashtab_retired::{HASH_REMOVED as hash_removed, REOVIM_HASH_HOST},
-    memory_retired::reovim_allocation_host,
+    hashtab::{self, HashTable},
+    hashtab_retired::HASH_REMOVED as hash_removed,
 };
-
-#[inline]
-fn hash_host() -> &'static HashHost {
-    &REOVIM_HASH_HOST
-}
 
 #[allow(non_upper_case_globals)]
 pub static mut compress_start: i32 = 30000;
@@ -87,12 +81,8 @@ pub unsafe fn room(spin: *mut c_void, len: usize, align: bool) -> *mut u8 {
             (*bl).used = (((*bl).used as usize + word - 1) & !(word - 1)) as i32;
         }
         if bl.is_null() || (*bl).used as usize + len > SBLOCKSIZE {
-            bl = allocation::reovim_xcalloc(
-                1,
-                mem::offset_of!(Block, data) + SBLOCKSIZE + 1,
-                &raw const reovim_allocation_host,
-            )
-            .cast();
+            bl =
+                allocation::reovim_xcalloc(1, mem::offset_of!(Block, data) + SBLOCKSIZE + 1).cast();
             (*bl).next = *head;
             *head = bl;
             (*bl).used = 0;
@@ -215,7 +205,7 @@ unsafe fn compress_node(
                         (*head).next = child;
                     }
                 } else {
-                    hashtab::reovim_hash_add_item_full(ht, hi, key, hash, hash_host() as *const _);
+                    hashtab::reovim_hash_add_item_full(ht, hi, key, hash);
                 }
             }
             np = (*np).sibling;
@@ -263,7 +253,7 @@ pub unsafe fn compress(spin: *mut c_void, root: *mut Node, name: *const u8) {
             };
             reovim_spell_wordtree_compressed(spin, name, n, tot, i64::from(perc));
         }
-        hashtab::reovim_hash_clear(ht.as_mut_ptr(), hash_host() as *const _);
+        hashtab::reovim_hash_clear(ht.as_mut_ptr());
     }
 }
 pub unsafe fn add_word(
@@ -472,7 +462,7 @@ export!(reovim_spell_tree_free_blocks(bl: *mut Block) -> () {
     let mut bl = bl;
     while !bl.is_null() {
         let next = (*bl).next;
-        allocation::reovim_xfree(bl.cast(), &raw const reovim_allocation_host);
+        allocation::reovim_xfree(bl.cast());
         bl = next;
     }
 });

@@ -4,7 +4,7 @@
 //! function (checked by `tests/display_retired_cursor_verify.py`).
 #![allow(non_upper_case_globals)]
 use super::shape::{
-    Entry, Host, reovim_cursor_get_mode_idx, reovim_cursor_is_block_during_visual,
+    Entry, reovim_cursor_get_mode_idx, reovim_cursor_is_block_during_visual,
     reovim_cursor_mode_str2int, reovim_cursor_mode_uses_syn_id, reovim_mode_style_array,
     reovim_parse_shape_opt,
 };
@@ -77,21 +77,16 @@ pub(super) unsafe extern "C" fn unknown_mode(mode: *const u8) {
 }
 
 /// `reovim_cursor_shape_host` of the retired `cursor_shape.c`.
-#[unsafe(no_mangle)]
-pub static reovim_cursor_shape_host: Host = Host(0);
-
-const HOST: *const Host = &raw const reovim_cursor_shape_host;
-
 macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
  /// # Safety
  /// Retains the C entry point of the retired `cursor_shape.c`; same contract as the C function.
  #[unsafe(export_name = $c)] pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
 }}
-entry!("mode_style_array",entry_mode_style_array,(arena:*mut c_void)->ApiArray,reovim_mode_style_array(arena,HOST));
-entry!("parse_shape_opt",entry_parse_shape_opt,(what:i32)->*const u8,reovim_parse_shape_opt(what,HOST));
+entry!("mode_style_array",entry_mode_style_array,(arena:*mut c_void)->ApiArray,reovim_mode_style_array(arena));
+entry!("parse_shape_opt",entry_parse_shape_opt,(what:i32)->*const u8,reovim_parse_shape_opt(what));
 entry!("cursor_is_block_during_visual",entry_cursor_is_block_during_visual,(exclusive:bool)->bool,
-    reovim_cursor_is_block_during_visual(exclusive,HOST));
-entry!("cursor_mode_str2int",entry_cursor_mode_str2int,(mode:*const u8)->i32,reovim_cursor_mode_str2int(mode,HOST));
+    reovim_cursor_is_block_during_visual(exclusive));
+entry!("cursor_mode_str2int",entry_cursor_mode_str2int,(mode:*const u8)->i32,reovim_cursor_mode_str2int(mode));
 entry!("cursor_mode_uses_syn_id",entry_cursor_mode_uses_syn_id,(syn_id:i32)->bool,
-    reovim_cursor_mode_uses_syn_id(syn_id,HOST));
-entry!("cursor_get_mode_idx",entry_cursor_get_mode_idx,()->i32,reovim_cursor_get_mode_idx(HOST));
+    reovim_cursor_mode_uses_syn_id(syn_id));
+entry!("cursor_get_mode_idx",entry_cursor_get_mode_idx,()->i32,reovim_cursor_get_mode_idx());

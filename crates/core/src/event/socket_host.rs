@@ -22,7 +22,7 @@ pub(crate) mod socket_hf {
     use core::ffi::c_void;
     #[inline(always)]
     pub(crate) fn base() -> *const stream_host::Host {
-        &raw const crate::event::libuv_proc::retired::reovim_stream_host
+        &0u8 as *const u8
     }
     #[inline(always)]
     pub(crate) fn main_loop() -> *mut c_void {
@@ -30,5 +30,5 @@ pub(crate) mod socket_hf {
     }
 }
 pub unsafe fn native_host() -> &'static Host {
-    &super::libuv_proc::retired::reovim_socket_host
+    &0
 }

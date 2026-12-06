@@ -27,9 +27,7 @@ use core::{ffi::c_void, mem, ptr};
 use reovim_base::{
     allocation::{self, xfree, xmalloc},
     garray::{self, GArray},
-    garray_retired::reovim_array_host,
     libc_ext::{strcmp, strncmp},
-    memory_retired::reovim_allocation_host,
     text,
     text_unicode::{self, reovim_utf8proc_decompose_casefold as utf8proc_decompose_char},
 };
@@ -266,7 +264,7 @@ unsafe fn part(input: *mut *mut u8, out: *mut u8, capacity: usize) -> usize {
 unsafe fn append(array: *mut GArray, lang: *mut Slang, region: i32, explicit: bool) {
     // SAFETY: caller guarantees `array` is a valid `GArray` of `Language`.
     unsafe {
-        garray::reovim_ga_grow(&raw const reovim_array_host, array, 1);
+        garray::reovim_ga_grow(array, 1);
         let p = (*array).data.cast::<Language>().add((*array).len as usize);
         (*array).len += 1;
         (*p).lp_slang = lang;
@@ -287,17 +285,9 @@ unsafe fn parse(w: *mut c_void) -> *mut u8 {
         }
         reovim_spell_language_recursive = true;
         let mut array: GArray = mem::zeroed();
-        garray::reovim_ga_init(
-            &raw const reovim_array_host,
-            &mut array,
-            mem::size_of::<Language>() as i32,
-            2,
-        );
+        garray::reovim_ga_init(&mut array, mem::size_of::<Language>() as i32, 2);
         dictionary::reovim_spell_dictionary_midword_clear(w);
-        let copy = allocation::reovim_xstrdup(
-            *field(syntax(w), OFF_B_P_SPL),
-            &raw const reovim_allocation_host,
-        );
+        let copy = allocation::reovim_xstrdup(*field(syntax(w), OFF_B_P_SPL));
         *field::<i32>(syntax(w), OFF_B_CJK) = 0;
         let mut names = [0u8; 255];
         let name = names.as_mut_ptr();
@@ -486,7 +476,7 @@ unsafe fn parse(w: *mut c_void) -> *mut u8 {
                 }
             }
             let target = field::<GArray>(syntax(w), OFF_B_LANGP);
-            garray::reovim_ga_clear(&raw const reovim_array_host, target);
+            garray::reovim_ga_clear(target);
             // Native transfers ownership while retaining a local metadata view.
             ptr::copy_nonoverlapping(&array, field::<GArray>(syntax(w), OFF_B_LANGP), 1);
             let mut i = 0;

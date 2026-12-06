@@ -32,11 +32,7 @@ const SHADA_READ_FLAGS: i32 = 5;
 const NO_ERROR: i32 = -1;
 const EXCEPTION_ERROR: i32 = 0;
 
-use crate::foundations::memory_retired::reovim_allocation_host;
 use crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd as do_cmdline_cmd;
-use crate::value::expression::evaluator::userfunc::retired::reovim_user_function_host;
-use crate::value::expression::evaluator::vars::retired::reovim_evaluator_host;
-use crate::value::typval_retired::reovim_value_host;
 
 use crate::options::option_retired::c_get_option_value as get_option_value;
 use crate::options::option_retired::c_optval_free as optval_free;
@@ -108,9 +104,8 @@ unsafe fn free(ctx: *mut Context) {
 }
 unsafe fn save_functions(ctx: *mut Context, script_only: bool) {
     unsafe {
-        let allocator = &raw const reovim_allocation_host;
         (*ctx).funcs = empty_array();
-        let table = userfunc::reovim_user_func_tbl_get(&raw const reovim_user_function_host);
+        let table = userfunc::reovim_user_func_tbl_get();
         let mut todo = (*table).used;
         let mut slot = (*table).array;
         let mut error = ApiError {
@@ -119,13 +114,13 @@ unsafe fn save_functions(ctx: *mut Context, script_only: bool) {
         };
         while todo > 0 {
             let key = (*slot).key;
-            if !key.is_null() && key != reovim_value_host.removed() {
+            if !key.is_null() && key != crate::value::host::removed() {
                 todo -= 1;
                 let length = garray::string_len(key);
                 let lambda = length >= 8 && core::slice::from_raw_parts(key, 8) == b"<lambda>";
                 let script = *key == 128;
                 if !lambda && (!script_only || script) {
-                    let cmd = allocation::reovim_xmalloc(length + 7, allocator).cast::<u8>();
+                    let cmd = allocation::reovim_xmalloc(length + 7).cast::<u8>();
                     ptr::copy_nonoverlapping(b"func! ".as_ptr(), cmd, 6);
                     ptr::copy_nonoverlapping(key, cmd.add(6), length + 1);
                     let text = ctx_execute(
@@ -135,7 +130,7 @@ unsafe fn save_functions(ctx: *mut Context, script_only: bool) {
                         },
                         &mut error,
                     );
-                    reovim_allocation_host.free(cmd.cast());
+                    crate::allocation::xfree(cmd.cast());
                     if error.kind == NO_ERROR {
                         let array = ptr::addr_of_mut!((*ctx).funcs);
                         if (*array).size == (*array).capacity {
@@ -147,7 +142,6 @@ unsafe fn save_functions(ctx: *mut Context, script_only: bool) {
                             (*array).items = allocation::reovim_xrealloc(
                                 (*array).items.cast(),
                                 capacity * core::mem::size_of::<ApiObject>(),
-                                allocator,
                             )
                             .cast();
                             (*array).capacity = capacity;
@@ -195,7 +189,6 @@ unsafe fn array_string(array: ApiArray, error: *mut ApiError) -> ApiString {
         );
         if value.kind != 4
             || !parser::reovim_encode_vim_list_to_buf(
-                &raw const reovim_evaluator_host,
                 value.data.list,
                 &mut output.size,
                 &mut output.data,
@@ -334,7 +327,6 @@ pub unsafe extern "C" fn ctx_to_dict(ctx: *mut Context, arena: *mut Arena) -> Ap
             arena,
             5 * core::mem::size_of::<ApiPair>(),
             true,
-            &raw const reovim_allocation_host,
         )
         .cast::<ApiPair>();
         let fields = [

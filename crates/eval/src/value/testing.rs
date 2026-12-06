@@ -13,7 +13,7 @@ unsafe fn fail(
         reovim_testing_prepare(array.as_mut_ptr());
         reovim_testing_fill(array.as_mut_ptr(), args, message, expected, actual, kind);
         retired::assert_error(array.as_mut_ptr());
-        garray::reovim_ga_clear((&raw const retired::reovim_array_host), array.as_mut_ptr());
+        garray::reovim_ga_clear(array.as_mut_ptr());
         1
     }
 }
@@ -21,13 +21,7 @@ unsafe fn fail(
 /// Assertion arguments and the shared Native value host are live on this thread.
 pub(super) unsafe fn reovim_testing_equal(args: *mut Value, kind: i32) -> i32 {
     unsafe {
-        if reovim_tv_equal(
-            (&raw const retired::reovim_value_host),
-            args,
-            args.add(1),
-            false,
-        ) != (kind == 0)
-        {
+        if reovim_tv_equal(args, args.add(1), false) != (kind == 0) {
             fail(args.add(2), ptr::null(), args, args.add(1), kind)
         } else {
             0
@@ -40,24 +34,12 @@ pub(super) unsafe fn reovim_testing_match(args: *mut Value, kind: i32) -> i32 {
     unsafe {
         let mut first = [0; 65];
         let mut second = [0; 65];
-        let pattern = reovim_tv_get_string_buf_chk(
-            (&raw const retired::reovim_value_host),
-            args,
-            first.as_mut_ptr(),
-        );
-        let text = reovim_tv_get_string_buf_chk(
-            (&raw const retired::reovim_value_host),
-            args.add(1),
-            second.as_mut_ptr(),
-        );
+        let pattern = reovim_tv_get_string_buf_chk(args, first.as_mut_ptr());
+        let text = reovim_tv_get_string_buf_chk(args.add(1), second.as_mut_ptr());
         if !pattern.is_null()
             && !text.is_null()
-            && expression::evaluator::reovim_pattern_match(
-                (&raw const retired::reovim_evaluator_host),
-                pattern,
-                text,
-                false,
-            ) != i32::from(kind == 2)
+            && expression::evaluator::reovim_pattern_match(pattern, text, false)
+                != i32::from(kind == 2)
         {
             fail(args.add(2), ptr::null(), args, args.add(1), kind)
         } else {
@@ -71,12 +53,7 @@ pub(super) unsafe fn reovim_testing_bool(args: *mut Value, truth: bool) -> i32 {
     unsafe {
         let mut error = false;
         if ((*args).kind != NUMBER
-            || (reovim_tv_get_number_chk(
-                (&raw const retired::reovim_value_host),
-                args,
-                &mut error,
-            ) == 0)
-                == truth
+            || (reovim_tv_get_number_chk(args, &mut error) == 0) == truth
             || error)
             && ((*args).kind != BOOL || (*args).data.small != i32::from(truth))
         {
@@ -97,11 +74,7 @@ pub(super) unsafe fn reovim_testing_bool(args: *mut Value, truth: bool) -> i32 {
 pub(super) unsafe fn reovim_testing_beeps(args: *mut Value, no_beep: bool) -> i32 {
     unsafe {
         let mut number = [0; 65];
-        let command = reovim_tv_get_string_buf_chk(
-            (&raw const retired::reovim_value_host),
-            args,
-            number.as_mut_ptr(),
-        );
+        let command = reovim_tv_get_string_buf_chk(args, number.as_mut_ptr());
         let mut result = 0;
         (*retired::called_vim_beep()) = false;
         (*retired::suppress_errthrow()) = true;
@@ -115,7 +88,6 @@ pub(super) unsafe fn reovim_testing_beeps(args: *mut Value, no_beep: bool) -> i3
             let mut array = core::mem::MaybeUninit::<GArray>::uninit();
             reovim_testing_prepare(array.as_mut_ptr());
             garray::reovim_ga_concat(
-                (&raw const retired::reovim_array_host),
                 array.as_mut_ptr(),
                 if no_beep {
                     c"command did beep: "
@@ -125,13 +97,9 @@ pub(super) unsafe fn reovim_testing_beeps(args: *mut Value, no_beep: bool) -> i3
                 .as_ptr()
                 .cast(),
             );
-            garray::reovim_ga_concat(
-                (&raw const retired::reovim_array_host),
-                array.as_mut_ptr(),
-                command,
-            );
+            garray::reovim_ga_concat(array.as_mut_ptr(), command);
             retired::assert_error(array.as_mut_ptr());
-            garray::reovim_ga_clear((&raw const retired::reovim_array_host), array.as_mut_ptr());
+            garray::reovim_ga_clear(array.as_mut_ptr());
             result = 1;
         }
         (*retired::suppress_errthrow()) = false;
@@ -149,10 +117,10 @@ pub(super) unsafe fn reovim_testing_append(
     unsafe {
         if (*args.add(1)).kind != UNKNOWN && (*args.add(2)).kind != UNKNOWN {
             let text = retired::reovim_testing_echo(args.add(2));
-            garray::reovim_ga_concat((&raw const retired::reovim_array_host), array, text);
+            garray::reovim_ga_concat(array, text);
             crate::allocation::xfree(text.cast());
         } else {
-            garray::reovim_ga_concat((&raw const retired::reovim_array_host), array, command);
+            garray::reovim_ga_concat(array, command);
         }
     }
 }
@@ -164,9 +132,9 @@ pub(super) unsafe fn reovim_testing_inrange(args: *mut Value) -> i32 {
         let mut error = false;
         let outside;
         if (*args).kind == FLOAT || (*args.add(1)).kind == FLOAT || (*args.add(2)).kind == FLOAT {
-            let lower = reovim_tv_get_float((&raw const retired::reovim_value_host), args);
-            let upper = reovim_tv_get_float((&raw const retired::reovim_value_host), args.add(1));
-            let actual = reovim_tv_get_float((&raw const retired::reovim_value_host), args.add(2));
+            let lower = reovim_tv_get_float(args);
+            let upper = reovim_tv_get_float(args.add(1));
+            let actual = reovim_tv_get_float(args.add(2));
             outside = actual < lower || actual > upper;
             if outside {
                 retired::reovim_testing_float_range(
@@ -177,18 +145,9 @@ pub(super) unsafe fn reovim_testing_inrange(args: *mut Value) -> i32 {
                 );
             }
         } else {
-            let lower =
-                reovim_tv_get_number_chk((&raw const retired::reovim_value_host), args, &mut error);
-            let upper = reovim_tv_get_number_chk(
-                (&raw const retired::reovim_value_host),
-                args.add(1),
-                &mut error,
-            );
-            let actual = reovim_tv_get_number_chk(
-                (&raw const retired::reovim_value_host),
-                args.add(2),
-                &mut error,
-            );
+            let lower = reovim_tv_get_number_chk(args, &mut error);
+            let upper = reovim_tv_get_number_chk(args.add(1), &mut error);
+            let actual = reovim_tv_get_number_chk(args.add(2), &mut error);
             if error {
                 return 0;
             }
@@ -263,13 +222,9 @@ builtin!(reovim_testing_assert_report, (h, args, ret), {
     reovim_testing_prepare(array.as_mut_ptr());
     let mut buffer = [0; 65];
     let text = crate::value::typval_retired::reovim_value_string(args, buffer.as_mut_ptr(), false);
-    garray::reovim_ga_concat(
-        (&raw const retired::reovim_array_host),
-        array.as_mut_ptr(),
-        text,
-    );
+    garray::reovim_ga_concat(array.as_mut_ptr(), text);
     retired::assert_error(array.as_mut_ptr());
-    garray::reovim_ga_clear((&raw const retired::reovim_array_host), array.as_mut_ptr());
+    garray::reovim_ga_clear(array.as_mut_ptr());
     (*ret).data.number = 1;
 });
 builtin!(reovim_testing_garbagecollect, (h, _args, _ret), {
@@ -281,11 +236,7 @@ builtin!(reovim_testing_garbagecollect, (h, _args, _ret), {
 });
 builtin!(reovim_testing_write_list_log, (h, args, _ret), {
     let mut buffer = [0; 65];
-    let text = reovim_tv_get_string_buf_chk(
-        (&raw const retired::reovim_value_host),
-        args,
-        buffer.as_mut_ptr(),
-    );
+    let text = reovim_tv_get_string_buf_chk(args, buffer.as_mut_ptr());
     if text.is_null() {
         return;
     }
@@ -293,7 +244,7 @@ builtin!(reovim_testing_write_list_log, (h, args, _ret), {
 
 unsafe fn concat(array: *mut GArray, text: *const u8) {
     unsafe {
-        garray::reovim_ga_concat((&raw const retired::reovim_array_host), array, text);
+        garray::reovim_ga_concat(array, text);
     }
 }
 /// # Safety
@@ -301,7 +252,7 @@ unsafe fn concat(array: *mut GArray, text: *const u8) {
 pub(super) unsafe fn reovim_testing_prepare(array: *mut GArray) {
     unsafe {
         let source = retired::reovim_testing_source();
-        garray::reovim_ga_init((&raw const retired::reovim_array_host), array, 1, 100);
+        garray::reovim_ga_init(array, 1, 100);
         if !source.is_null() {
             concat(array, source);
             if retired::reovim_testing_line() > 0 {
@@ -315,12 +266,7 @@ pub(super) unsafe fn reovim_testing_prepare(array: *mut GArray) {
                 buffer.len(),
                 retired::reovim_testing_line() as i64,
             );
-            garray::reovim_ga_concat_len(
-                (&raw const retired::reovim_array_host),
-                array,
-                buffer.as_ptr(),
-                length,
-            );
+            garray::reovim_ga_concat_len(array, buffer.as_ptr(), length);
         }
         if !source.is_null() || retired::reovim_testing_line() > 0 {
             concat(array, c": ".as_ptr().cast());
@@ -336,12 +282,7 @@ pub(super) unsafe fn reovim_testing_escape(array: *mut GArray, text: *const u8, 
             let mut buffer = [0u8; 65];
             ptr::copy(text, buffer.as_mut_ptr(), length as usize);
             buffer[length as usize] = 0;
-            garray::reovim_ga_concat_len(
-                (&raw const retired::reovim_array_host),
-                array,
-                buffer.as_ptr(),
-                length as usize,
-            );
+            garray::reovim_ga_concat_len(array, buffer.as_ptr(), length as usize);
             return;
         }
         let escaped = match *text {
@@ -364,14 +305,9 @@ pub(super) unsafe fn reovim_testing_escape(array: *mut GArray, text: *const u8, 
                 HEX[(*text >> 4) as usize],
                 HEX[(*text & 15) as usize],
             ];
-            garray::reovim_ga_concat_len(
-                (&raw const retired::reovim_array_host),
-                array,
-                buffer.as_ptr(),
-                4,
-            );
+            garray::reovim_ga_concat_len(array, buffer.as_ptr(), 4);
         } else {
-            garray::reovim_ga_append((&raw const retired::reovim_array_host), array, *text);
+            garray::reovim_ga_append(array, *text);
         }
     }
 }
@@ -402,12 +338,7 @@ pub(super) unsafe fn reovim_testing_shorten(array: *mut GArray, mut text: *const
                     buffer.len(),
                     repeats,
                 );
-                garray::reovim_ga_concat_len(
-                    (&raw const retired::reovim_array_host),
-                    array,
-                    buffer.as_ptr(),
-                    size,
-                );
+                garray::reovim_ga_concat_len(array, buffer.as_ptr(), size);
                 concat(array, c" times]".as_ptr().cast());
                 text = next;
             } else {
@@ -459,42 +390,25 @@ pub(super) unsafe fn reovim_testing_fill(
                 let left = (*expected).data.dict;
                 let right = (*actual).data.dict;
                 copied = true;
-                (*expected).data.dict = reovim_tv_dict_alloc(&raw const retired::reovim_value_host);
-                (*actual).data.dict = reovim_tv_dict_alloc(&raw const retired::reovim_value_host);
+                (*expected).data.dict = reovim_tv_dict_alloc();
+                (*actual).data.dict = reovim_tv_dict_alloc();
                 let mut todo = (*left).table.used as i32;
                 let mut item = (*left).table.array;
                 while todo > 0 {
                     let key = (*item).key;
-                    if !key.is_null() && key != retired::reovim_value_host.removed() {
-                        let other = reovim_tv_dict_find(
-                            (&raw const retired::reovim_value_host),
-                            right,
-                            key,
-                            -1,
-                        );
+                    if !key.is_null() && key != crate::value::host::removed() {
+                        let other = reovim_tv_dict_find(right, key, -1);
                         let value = key
                             .sub(core::mem::offset_of!(DictItem, key))
                             .cast_mut()
                             .cast::<Value>();
                         if other.is_null()
-                            || !reovim_tv_equal(
-                                (&raw const retired::reovim_value_host),
-                                value,
-                                ptr::addr_of_mut!((*other).value),
-                                false,
-                            )
+                            || !reovim_tv_equal(value, ptr::addr_of_mut!((*other).value), false)
                         {
                             let length = core::ffi::CStr::from_ptr(key.cast()).to_bytes().len();
-                            reovim_tv_dict_add_tv(
-                                (&raw const retired::reovim_value_host),
-                                (*expected).data.dict,
-                                key,
-                                length,
-                                value,
-                            );
+                            reovim_tv_dict_add_tv((*expected).data.dict, key, length, value);
                             if !other.is_null() {
                                 reovim_tv_dict_add_tv(
-                                    (&raw const retired::reovim_value_host),
                                     (*actual).data.dict,
                                     key,
                                     length,
@@ -512,26 +426,13 @@ pub(super) unsafe fn reovim_testing_fill(
                 let mut item = (*right).table.array;
                 while todo > 0 {
                     let key = (*item).key;
-                    if !key.is_null() && key != retired::reovim_value_host.removed() {
-                        if reovim_tv_dict_find(
-                            (&raw const retired::reovim_value_host),
-                            left,
-                            key,
-                            -1,
-                        )
-                        .is_null()
-                        {
+                    if !key.is_null() && key != crate::value::host::removed() {
+                        if reovim_tv_dict_find(left, key, -1).is_null() {
                             let length = core::ffi::CStr::from_ptr(key.cast()).to_bytes().len();
                             let value = key
                                 .sub(core::mem::offset_of!(DictItem, key))
                                 .cast::<Value>();
-                            reovim_tv_dict_add_tv(
-                                (&raw const retired::reovim_value_host),
-                                (*actual).data.dict,
-                                key,
-                                length,
-                                value,
-                            );
+                            reovim_tv_dict_add_tv((*actual).data.dict, key, length, value);
                         }
                         todo -= 1;
                     }
@@ -568,17 +469,12 @@ pub(super) unsafe fn reovim_testing_fill(
                 let mut buffer = [0u8; 100];
                 let length =
                     retired::reovim_testing_omitted(buffer.as_mut_ptr(), buffer.len(), omitted);
-                garray::reovim_ga_concat_len(
-                    (&raw const retired::reovim_array_host),
-                    array,
-                    buffer.as_ptr(),
-                    length,
-                );
+                garray::reovim_ga_concat_len(array, buffer.as_ptr(), length);
             }
         }
         if copied {
-            clear_value(&retired::reovim_value_host, expected);
-            clear_value(&retired::reovim_value_host, actual);
+            clear_value(expected);
+            clear_value(actual);
         }
     }
 }
@@ -590,16 +486,8 @@ pub(super) unsafe fn reovim_testing_equalfile(args: *mut Value) -> i32 {
     unsafe {
         let mut first = [0; 65];
         let mut second = [0; 65];
-        let name1 = reovim_tv_get_string_buf_chk(
-            (&raw const retired::reovim_value_host),
-            args,
-            first.as_mut_ptr(),
-        );
-        let name2 = reovim_tv_get_string_buf_chk(
-            (&raw const retired::reovim_value_host),
-            args.add(1),
-            second.as_mut_ptr(),
-        );
+        let name1 = reovim_tv_get_string_buf_chk(args, first.as_mut_ptr());
+        let name2 = reovim_tv_get_string_buf_chk(args.add(1), second.as_mut_ptr());
         if name1.is_null() || name2.is_null() {
             return 0;
         }
@@ -689,7 +577,6 @@ pub(super) unsafe fn reovim_testing_equalfile(args: *mut Value) -> i32 {
                 concat(array, c": ".as_ptr().cast());
             }
             garray::reovim_ga_concat_len(
-                (&raw const retired::reovim_array_host),
                 array,
                 (&raw mut (*retired::IObuff())).cast::<u8>(),
                 length,
@@ -698,27 +585,17 @@ pub(super) unsafe fn reovim_testing_equalfile(args: *mut Value) -> i32 {
                 line1[index] = 0;
                 line2[index] = 0;
                 concat(array, c" after \"".as_ptr().cast());
-                garray::reovim_ga_concat_len(
-                    (&raw const retired::reovim_array_host),
-                    array,
-                    line1.as_ptr(),
-                    index,
-                );
+                garray::reovim_ga_concat_len(array, line1.as_ptr(), index);
                 if core::ffi::CStr::from_ptr(line1.as_ptr().cast())
                     != core::ffi::CStr::from_ptr(line2.as_ptr().cast())
                 {
                     concat(array, c"\" vs \"".as_ptr().cast());
-                    garray::reovim_ga_concat_len(
-                        (&raw const retired::reovim_array_host),
-                        array,
-                        line2.as_ptr(),
-                        index,
-                    );
+                    garray::reovim_ga_concat_len(array, line2.as_ptr(), index);
                 }
                 concat(array, c"\"".as_ptr().cast());
             }
             retired::assert_error(array);
-            garray::reovim_ga_clear((&raw const retired::reovim_array_host), array);
+            garray::reovim_ga_clear(array);
             return 1;
         }
         0
@@ -729,18 +606,14 @@ builtin!(reovim_testing_assert_equalfile, (h, args, ret), {
 });
 builtin!(reovim_testing_assert_exception, (h, args, ret), {
     let mut buffer = [0; 65];
-    let error = reovim_tv_get_string_buf_chk(
-        (&raw const retired::reovim_value_host),
-        args,
-        buffer.as_mut_ptr(),
-    );
+    let error = reovim_tv_get_string_buf_chk(args, buffer.as_mut_ptr());
     if *retired::reovim_testing_exception_string() == 0 {
         let mut array = core::mem::MaybeUninit::<GArray>::uninit();
         let array = array.as_mut_ptr();
         reovim_testing_prepare(array);
         concat(array, c"v:exception is not set".as_ptr().cast());
         retired::assert_error(array);
-        garray::reovim_ga_clear((&raw const retired::reovim_array_host), array);
+        garray::reovim_ga_clear(array);
         (*ret).data.number = 1;
     } else if !error.is_null() {
         let exception = retired::reovim_testing_exception_string();
@@ -761,7 +634,7 @@ builtin!(reovim_testing_assert_exception, (h, args, ret), {
                 5,
             );
             retired::assert_error(array);
-            garray::reovim_ga_clear((&raw const retired::reovim_array_host), array);
+            garray::reovim_ga_clear(array);
             (*ret).data.number = 1;
         }
     }
@@ -812,14 +685,10 @@ pub(super) unsafe fn reovim_testing_assert_fails(args: *mut Value, result: *mut 
                 let mut array = core::mem::MaybeUninit::<GArray>::uninit();
                 let a = array.as_mut_ptr();
                 reovim_testing_prepare(a);
-                garray::reovim_ga_concat(
-                    (&raw const retired::reovim_array_host),
-                    a,
-                    c"command did not fail: ".as_ptr().cast(),
-                );
+                garray::reovim_ga_concat(a, c"command did not fail: ".as_ptr().cast());
                 reovim_testing_append(a, args, command);
                 retired::assert_error(a);
-                garray::reovim_ga_clear((&raw const retired::reovim_array_host), a);
+                garray::reovim_ga_clear(a);
                 (*result).data.number = 1;
             } else if (*args.add(1)).kind != UNKNOWN {
                 let mut buffer = [0u8; 65];
@@ -833,11 +702,7 @@ pub(super) unsafe fn reovim_testing_assert_fails(args: *mut Value, result: *mut 
                     *retired::emsg_assert_fails_msg()
                 };
                 if (*args.add(1)).kind == STRING {
-                    expected = reovim_tv_get_string_buf_chk(
-                        (&raw const retired::reovim_value_host),
-                        args.add(1),
-                        buffer.as_mut_ptr(),
-                    );
+                    expected = reovim_tv_get_string_buf_chk(args.add(1), buffer.as_mut_ptr());
                     found = !contains_text(actual, expected);
                 } else if (*args.add(1)).kind == LIST {
                     let list = (*args.add(1)).data.list;
@@ -846,45 +711,27 @@ pub(super) unsafe fn reovim_testing_assert_fails(args: *mut Value, result: *mut 
                         break 'check;
                     }
                     expected = reovim_tv_get_string_buf_chk(
-                        (&raw const retired::reovim_value_host),
                         ptr::addr_of!((*(*list).first).value),
                         buffer.as_mut_ptr(),
                     );
                     if expected.is_null() {
                         break 'check;
                     }
-                    if expression::evaluator::reovim_pattern_match(
-                        (&raw const retired::reovim_evaluator_host),
-                        expected,
-                        actual,
-                        false,
-                    ) == 0
-                    {
+                    if expression::evaluator::reovim_pattern_match(expected, actual, false) == 0 {
                         found = true;
                         expected_string = expected;
                     } else if (*list).len == 2 {
                         let source = retired::reovim_testing_errmsg();
-                        allocated = duplicate(
-                            &retired::reovim_value_host,
-                            source,
-                            garray::string_len(source),
-                        );
+                        allocated = duplicate(source, garray::string_len(source));
                         actual = allocated;
                         let last = reovim_tv_get_string_buf_chk(
-                            (&raw const retired::reovim_value_host),
                             ptr::addr_of!((*(*list).last).value),
                             buffer.as_mut_ptr(),
                         );
                         if last.is_null() {
                             break 'check;
                         }
-                        if expression::evaluator::reovim_pattern_match(
-                            (&raw const retired::reovim_evaluator_host),
-                            last,
-                            actual,
-                            false,
-                        ) == 0
-                        {
+                        if expression::evaluator::reovim_pattern_match(last, actual, false) == 0 {
                             found = true;
                             expected_string = last;
                         }
@@ -912,7 +759,6 @@ pub(super) unsafe fn reovim_testing_assert_fails(args: *mut Value, result: *mut 
                         let pattern = (*args.add(4)).data.string;
                         if !pattern.is_null()
                             && expression::evaluator::reovim_pattern_match(
-                                (&raw const retired::reovim_evaluator_host),
                                 pattern,
                                 *retired::emsg_assert_fails_context(),
                                 false,
@@ -948,14 +794,10 @@ pub(super) unsafe fn reovim_testing_assert_fails(args: *mut Value, result: *mut 
                         &mut actual_value,
                         4,
                     );
-                    garray::reovim_ga_concat(
-                        (&raw const retired::reovim_array_host),
-                        a,
-                        c": ".as_ptr().cast(),
-                    );
+                    garray::reovim_ga_concat(a, c": ".as_ptr().cast());
                     reovim_testing_append(a, args, command);
                     retired::assert_error(a);
-                    garray::reovim_ga_clear((&raw const retired::reovim_array_host), a);
+                    garray::reovim_ga_clear(a);
                     (*result).data.number = 1;
                 }
             }

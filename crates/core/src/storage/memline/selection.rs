@@ -23,12 +23,9 @@ pub unsafe fn select_swap(
     found_directory: *mut bool,
 ) -> *mut u8 {
     unsafe {
-        let l = &native::REOVIM_STORAGE_LIFECYCLE_HOST.0;
-        let m = &*l.lines();
-        let a = (*m.memfile()).allocation();
         let buffer_name = *field::<*mut u8>(buffer, native::BUF_FNAME);
         let directory_len = string_len(*parts) + 1;
-        let directory = allocation::reovim_xmalloc(directory_len, a).cast::<u8>();
+        let directory = allocation::reovim_xmalloc(directory_len).cast::<u8>();
         native::copy_option_part(parts, directory, directory_len, c",".as_ptr().cast());
         let mut name = discovery::reovim_storage_make_swap(buffer_name, directory);
         loop {
@@ -37,7 +34,7 @@ pub unsafe fn select_swap(
             }
             let length = string_len(name);
             if length == 0 {
-                allocation::reovim_xfree(name.cast(), a);
+                allocation::reovim_xfree(name.cast());
                 name = ptr::null_mut();
                 break;
             }
@@ -65,11 +62,7 @@ pub unsafe fn select_swap(
                     ) == mem::size_of::<ZeroBlock>() as isize
                     {
                         let z = block.as_ptr();
-                        native::PROC_RUNNING = lifecycle::reovim_storage_process_running(
-                            z,
-                            name,
-                            &raw const native::REOVIM_STORAGE_LIFECYCLE_HOST.0,
-                        );
+                        native::PROC_RUNNING = lifecycle::reovim_storage_process_running(z, name);
                         let full = *field::<*mut u8>(buffer, lifecycle::B_FFNAME);
                         let compare = if (*z).filename[898] & SAME_DIRECTORY_FLAG != 0 {
                             super::native::path_fnamecmp(
@@ -91,14 +84,13 @@ pub unsafe fn select_swap(
                                 full,
                                 name_buffer,
                                 reovim_ml_bytes_to_long((*z).inode.as_ptr()),
-                                &raw const native::REOVIM_STORAGE_LIFECYCLE_HOST.0,
                             );
                         }
                     }
                     native::close(fd);
                 }
                 if !differ
-                    && *field::<i32>(*m.current(), lifecycle::B_FLAGS) & RECOVERED_FLAG == 0
+                    && *field::<i32>(*super::current(), lifecycle::B_FLAGS) & RECOVERED_FLAG == 0
                     && !CStr::from_ptr(
                         (*(&raw const crate::startup::globals_retired::p_shm).cast::<*mut u8>())
                             .cast(),
@@ -110,10 +102,8 @@ pub unsafe fn select_swap(
                     if crate::filesystem::reovim_os_path_exists(*field::<*mut u8>(
                         buffer,
                         native::BUF_FNAME,
-                    )) && lifecycle::reovim_storage_swap_unchanged(
-                        name,
-                        &raw const native::REOVIM_STORAGE_LIFECYCLE_HOST.0,
-                    ) {
+                    )) && lifecycle::reovim_storage_swap_unchanged(name)
+                    {
                         choice = 4;
                         if *(&raw const crate::startup::globals_retired::p_verbose).cast::<i64>()
                             > 0
@@ -138,11 +128,11 @@ pub unsafe fn select_swap(
                     }
                     native::PROC_RUNNING = 0;
                     if choice == 0 {
-                        *l.no_wait() += 1;
+                        *lifecycle::no_wait() += 1;
                         let mut message = Vector::<u8> {
                             size: 0,
                             capacity: native::IOSIZE,
-                            items: allocation::reovim_xmalloc(native::IOSIZE, a).cast(),
+                            items: allocation::reovim_xmalloc(native::IOSIZE).cast(),
                         };
                         let display = native::home_name(name);
                         report::attention(buffer, name, display, ptr::addr_of_mut!(message).cast());
@@ -161,9 +151,9 @@ pub unsafe fn select_swap(
                         } else {
                             native::swap_multiline(ptr::addr_of_mut!(message).cast());
                         }
-                        *l.no_wait() -= 1;
-                        allocation::reovim_xfree(message.items.cast(), a);
-                        allocation::reovim_xfree(display.cast(), a);
+                        *lifecycle::no_wait() -= 1;
+                        allocation::reovim_xfree(message.items.cast());
+                        allocation::reovim_xfree(display.cast());
                     }
                     match choice {
                         1 => *field::<i32>(buffer, lifecycle::B_P_RO) = 1,
@@ -186,8 +176,8 @@ pub unsafe fn select_swap(
                         }
                         0 => {
                             native::selection_message(1);
-                            if *l.silent() == 0 {
-                                *l.need_wait() = true;
+                            if *lifecycle::silent() == 0 {
+                                *lifecycle::need_wait() = true;
                             }
                         }
                         _ => {}
@@ -200,7 +190,7 @@ pub unsafe fn select_swap(
             if *name.add(length - 1) == b'a' {
                 if *name.add(length - 2) == b'a' {
                     native::selection_message(2);
-                    allocation::reovim_xfree(name.cast(), a);
+                    allocation::reovim_xfree(name.cast());
                     name = ptr::null_mut();
                     break;
                 }
@@ -214,7 +204,7 @@ pub unsafe fn select_swap(
         } else if !*found_directory && **parts == 0 {
             native::make_directory(directory);
         }
-        allocation::reovim_xfree(directory.cast(), a);
+        allocation::reovim_xfree(directory.cast());
         name
     }
 }

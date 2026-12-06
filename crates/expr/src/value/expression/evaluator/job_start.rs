@@ -16,11 +16,8 @@ const HOST_NAME_SIZE: usize = NAME_SIZE;
 const IO: *mut u8 = (&raw mut IObuff).cast();
 const HOST_IO_SIZE: usize = IO_SIZE;
 use crate::ffi::libc_ext::snprintf;
-unsafe fn values() -> *const ValueHost {
-    &raw const crate::value::typval_retired::reovim_value_host
-}
 unsafe fn option(dict: *const Dict, key: *const u8) -> i64 {
-    unsafe { crate::value::reovim_tv_dict_get_number_def(values(), dict, key, 0) }
+    unsafe { crate::value::reovim_tv_dict_get_number_def(dict, key, 0) }
 }
 unsafe fn live_terminal(channel: *mut u8) -> bool {
     unsafe {
@@ -32,10 +29,9 @@ unsafe fn live_terminal(channel: *mut u8) -> bool {
 /// Native channel services take argv/environment/callback ownership and can reenter buffer state.
 pub unsafe extern "C" fn reovim_job_start(args: *mut Value, result: *mut Value) {
     unsafe {
-        let v = values();
         (*result).kind = NUMBER;
         (*result).data.number = 0;
-        if vars::retired::reovim_evaluator_host.secure() {
+        if crate::value::expression::evaluator::eval_host::secure() {
             return;
         }
         let mut command = ptr::null();
@@ -90,8 +86,7 @@ pub unsafe extern "C" fn reovim_job_start(args: *mut Value, result: *mut Value) 
                     job_start_funcs_retired::reovim_job_diagnostic(1, input, 0);
                 }
             }
-            let terminal =
-                crate::value::reovim_tv_dict_find(v, options, c"term".as_ptr().cast(), 4);
+            let terminal = crate::value::reovim_tv_dict_find(options, c"term".as_ptr().cast(), 4);
             let invalid = if !terminal.is_null() && (*terminal).value.kind != BOOL {
                 Some(c"'term' must be Boolean")
             } else if pty && rpc {
@@ -120,7 +115,7 @@ pub unsafe extern "C" fn reovim_job_start(args: *mut Value, result: *mut Value) 
                     return;
                 }
             }
-            environment = crate::value::reovim_tv_dict_find(v, options, c"env".as_ptr().cast(), 3);
+            environment = crate::value::reovim_tv_dict_find(options, c"env".as_ptr().cast(), 3);
             if !environment.is_null() && (*environment).value.kind != DICT {
                 job_start_funcs_retired::reovim_job_diagnostic(0, c"env".as_ptr().cast(), 0);
                 funcs_retired::native::shell_free_argv(argv);

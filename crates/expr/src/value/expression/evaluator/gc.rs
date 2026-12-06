@@ -35,12 +35,6 @@ macro_rules! marking {
   pub unsafe extern "C" fn $symbol(_host:*const GcHost,$($arg:$ty),*)->$ret{unsafe{$name($($arg),*)}}
  };
 }
-unsafe fn values() -> &'static ValueHost {
-    &crate::value::typval_retired::reovim_value_host
-}
-pub(super) fn user_host() -> *const userfunc::UserFunctionHost {
-    (&raw const hosts::reovim_user_function_host).cast()
-}
 unsafe fn callback(
     cb: *mut Callback,
     id: i32,
@@ -67,10 +61,10 @@ unsafe fn callback(
 }
 marking!(set_ref_in_ht,reovim_gc_hash,(table:*mut HashTable,id:i32,list:*mut *mut ListStack)->bool,{
  unsafe{
-  let v=values();let mut hash=ptr::null_mut::<HashStack>();let mut table=table;let mut abort=false;
+  let mut hash=ptr::null_mut::<HashStack>();let mut table=table;let mut abort=false;
   loop{
    if !abort{let mut todo=(*table).used;let mut slot=(*table).array;
-    while todo>0{if !(*slot).key.is_null() && (*slot).key!=v.removed(){todo-=1;abort=abort || set_ref_in_item(ptr::addr_of_mut!((*crate::value::dict_slot_item(slot)).value),id,&mut hash,list);}slot=slot.add(1);}
+    while todo>0{if !(*slot).key.is_null() && (*slot).key!=crate::value::host::removed(){todo-=1;abort=abort || set_ref_in_item(ptr::addr_of_mut!((*crate::value::dict_slot_item(slot)).value),id,&mut hash,list);}slot=slot.add(1);}
    }
    if hash.is_null(){break;}table=(*hash).table;let old=hash;hash=(*hash).previous;crate::allocation::xfree(old.cast());
   }abort
@@ -78,7 +72,7 @@ marking!(set_ref_in_ht,reovim_gc_hash,(table:*mut HashTable,id:i32,list:*mut *mu
 });
 marking!(set_ref_in_list_items,reovim_gc_list,(list:*mut List,id:i32,hash:*mut *mut HashStack)->bool,{
  unsafe{
-  let _v=values();let mut stack=ptr::null_mut::<ListStack>();let mut list=list;let mut abort=false;
+  let mut stack=ptr::null_mut::<ListStack>();let mut list=list;let mut abort=false;
   loop{let mut item=if list.is_null(){ptr::null_mut()}else{(*list).first};while !item.is_null(){if abort{break;}abort=set_ref_in_item(ptr::addr_of_mut!((*item).value),id,hash,&mut stack);item=(*item).next;}
    if stack.is_null(){break;}list=(*stack).list;let old=stack;stack=(*stack).previous;crate::allocation::xfree(old.cast());
   }abort
@@ -104,7 +98,7 @@ marking!(set_ref_in_item_list,reovim_gc_item_list,(value:*mut List,id:i32,hash:*
 marking!(set_ref_in_item_partial,reovim_gc_partial,(partial:*mut Partial,id:i32,hash:*mut *mut HashStack,list:*mut *mut ListStack)->bool,{
  unsafe{
   if partial.is_null() || (*partial).copy_id==id{return false;}(*partial).copy_id=id;
-  let mut abort=userfunc::reovim_user_set_ref_in_func(user_host(),(*partial).name,(*partial).func.cast(),id);
+  let mut abort=userfunc::reovim_user_set_ref_in_func((*partial).name,(*partial).func.cast(),id);
   if !(*partial).dict.is_null(){let mut tv=Value{kind:DICT,lock:0,data:Payload{dict:(*partial).dict}};abort=abort || set_ref_in_item(&mut tv,id,hash,list);}
   for i in 0..(*partial).argc{abort=abort || set_ref_in_item((*partial).argv.add(i as usize),id,hash,list);}abort
  }
@@ -113,7 +107,7 @@ marking!(set_ref_in_item,reovim_gc_item,(tv:*mut Value,id:i32,hash:*mut *mut Has
  unsafe{match (*tv).kind{
   DICT=>set_ref_in_item_dict((*tv).data.dict,id,hash,list),
   LIST=>set_ref_in_item_list((*tv).data.list,id,hash,list),
-  FUNC=>userfunc::reovim_user_set_ref_in_func(user_host(),(*tv).data.string,ptr::null_mut(),id),
+  FUNC=>userfunc::reovim_user_set_ref_in_func((*tv).data.string,ptr::null_mut(),id),
   PARTIAL=>set_ref_in_item_partial((*tv).data.pointer.cast(),id,hash,list),
   _=>false,
  }}
@@ -121,19 +115,19 @@ marking!(set_ref_in_item,reovim_gc_item,(tv:*mut Value,id:i32,hash:*mut *mut Has
 
 marking!(free_unref_items,reovim_gc_free_unref,(id:i32)->i32,{
  unsafe{
-  let v=values();let mut freed=false;
+  let mut freed=false;
   // This native global is mutable; ValueHost exposes read access to ordinary
   // free kernels while this collector alone owns the two-pass transition.
-  *v.in_free().cast_mut()=true;
-  let mut dict=*v.gc_dict();
-  while !dict.is_null(){if (*dict).copy_id & !1 != id & !1{crate::value::reovim_tv_dict_free_contents(v,dict);freed=true;}dict=(*dict).used_next;}
-  let mut list=*v.gc_list();
-  while !list.is_null(){if (*list).copy_id & !1 != id & !1 && (*list).watch.is_null(){crate::value::reovim_tv_list_free_contents(v,list);freed=true;}list=(*list).used_next;}
-  let mut dict=*v.gc_dict();
-  while !dict.is_null(){let next=(*dict).used_next;if (*dict).copy_id & !1 != id & !1{crate::value::reovim_tv_dict_free_dict(v,dict);}dict=next;}
-  let mut list=*v.gc_list();
-  while !list.is_null(){let next=(*list).used_next;if (*list).copy_id & !1 != id & !1 && (*list).watch.is_null(){crate::value::reovim_tv_list_free_list(v,list);}list=next;}
-  *v.in_free().cast_mut()=false;i32::from(freed)
+  *crate::value::host::in_free().cast_mut()=true;
+  let mut dict=*crate::value::host::gc_dict();
+  while !dict.is_null(){if (*dict).copy_id & !1 != id & !1{crate::value::reovim_tv_dict_free_contents(dict);freed=true;}dict=(*dict).used_next;}
+  let mut list=*crate::value::host::gc_list();
+  while !list.is_null(){if (*list).copy_id & !1 != id & !1 && (*list).watch.is_null(){crate::value::reovim_tv_list_free_contents(list);freed=true;}list=(*list).used_next;}
+  let mut dict=*crate::value::host::gc_dict();
+  while !dict.is_null(){let next=(*dict).used_next;if (*dict).copy_id & !1 != id & !1{crate::value::reovim_tv_dict_free_dict(dict);}dict=next;}
+  let mut list=*crate::value::host::gc_list();
+  while !list.is_null(){let next=(*list).used_next;if (*list).copy_id & !1 != id & !1 && (*list).watch.is_null(){crate::value::reovim_tv_list_free_list(list);}list=next;}
+  *crate::value::host::in_free().cast_mut()=false;i32::from(freed)
  }
 });
 
@@ -152,7 +146,7 @@ marking!(garbage_collect_scriptvars,reovim_gc_scripts,(id:i32)->bool,{
 pub unsafe fn collect(testing: bool) -> bool {
     unsafe {
         reovim_gc_collect(
-            crate::value::expression::evaluator::vars::retired::reovim_evaluator_host.gc(),
+            crate::value::expression::evaluator::eval_host::gc(),
             testing,
         )
     }
@@ -160,18 +154,17 @@ pub unsafe fn collect(testing: bool) -> bool {
 
 marking!(garbage_collect,reovim_gc_collect,(testing:bool)->bool,{
  unsafe{
-  let ev = crate::host_tables::evaluator();
   if !testing{*hosts::want_garbage_collect_ptr()=false;*hosts::may_garbage_collect_ptr()=false;*hosts::garbage_collect_at_exit_ptr()=false;}
   let stack=(&raw mut hosts::exestack).cast::<GArray>();
   if (*stack).maxlen-(*stack).len>500{
    let growth=((*stack).len/2).max((*stack).growsize);
    if (*stack).len+growth<(*stack).maxlen{
     let bytes=(*stack).itemsize as usize*((*stack).len+growth) as usize;
-    let resized=(*values().array()).realloc((*stack).data.cast(),bytes);
+    let resized=reovim_base::array_host::realloc((*stack).data.cast(),bytes);
     (*stack).maxlen=(*stack).len+growth;(*stack).data=resized.cast();
    }
   }
-  let id=super::retired::get_copyID();let mut abort=userfunc::reovim_user_set_ref_in_previous_funccal(user_host(),id);
+  let id=super::retired::get_copyID();let mut abort=userfunc::reovim_user_set_ref_in_previous_funccal(id);
   abort=abort || garbage_collect_scriptvars(id);
   let mut buffer=hosts::firstbuf().cast::<u8>();
   while !buffer.is_null(){
@@ -196,27 +189,27 @@ marking!(garbage_collect,reovim_gc_collect,(testing:bool)->bool,{
   let mut cursor=ptr::null();loop{cursor=hosts::reovim_gc_mark_next(cursor);if cursor.is_null(){break;}}
   let mut tab=hosts::first_tabpage().cast::<u8>();while !tab.is_null(){abort=abort || set_ref_in_item(tab.add(TAB_OFFSETS[2]).cast(),id,ptr::null_mut(),ptr::null_mut());tab=pointer_at(tab,TAB_OFFSETS[0]);}
   abort=abort || garbage_collect_globvars(id)!=0;
-  abort=abort || userfunc::reovim_user_set_ref_in_call_stack(user_host(),id);
-  abort=abort || userfunc::reovim_user_set_ref_in_functions(user_host(),id);
+  abort=abort || userfunc::reovim_user_set_ref_in_call_stack(id);
+  abort=abort || userfunc::reovim_user_set_ref_in_functions(id);
   let channels = (&raw mut hosts::channels).cast::<crate::maps::Map>();
   let mut i=0;while i<(*channels).set.hash.keys{
    let channel=*(*channels).values.cast::<*mut u8>().add(i as usize);
-   let _=reovim_set_ref_in_callback_reader(ev,channel.add(CHANNEL_OFFSETS[0]).cast(),id,ptr::null_mut(),ptr::null_mut());
-   let _=reovim_set_ref_in_callback_reader(ev,channel.add(CHANNEL_OFFSETS[1]).cast(),id,ptr::null_mut(),ptr::null_mut());
+   let _=reovim_set_ref_in_callback_reader(channel.add(CHANNEL_OFFSETS[0]).cast(),id,ptr::null_mut(),ptr::null_mut());
+   let _=reovim_set_ref_in_callback_reader(channel.add(CHANNEL_OFFSETS[1]).cast(),id,ptr::null_mut(),ptr::null_mut());
    let _=callback(channel.add(CHANNEL_OFFSETS[2]).cast(),id,ptr::null_mut(),ptr::null_mut());i+=1;
   }
   let timers = (&raw mut hosts::timers).cast::<crate::maps::Map>();
   let mut i=0;while i<(*timers).set.hash.keys{let timer=*(*timers).values.cast::<*mut u8>().add(i as usize);let _=callback(timer.add(TIMER_OFFSET).cast(),id,ptr::null_mut(),ptr::null_mut());i+=1;}
-  abort=abort || userfunc::reovim_user_set_ref_in_func_args(user_host(),id);
+  abort=abort || userfunc::reovim_user_set_ref_in_func_args(id);
   abort=abort || garbage_collect_vimvars(id);
   abort=abort || crate::upcalls_features::reovim_upcall_feat_qf_set_ref_in_quickfix(id);
-  if !abort{let freed=free_unref_items(id)!=0;userfunc::reovim_user_free_unref_funccal(user_host(),id,i32::from(testing)) || freed}
+  if !abort{let freed=free_unref_items(id)!=0;userfunc::reovim_user_free_unref_funccal(id,i32::from(testing)) || freed}
   else{if hosts::p_verbose()>0{hosts::reovim_gc_aborted();}false}
  }
 });
 
 marking!(f_garbagecollect,reovim_f_garbagecollect,(args:*mut Value,ret:*mut Value)->(),{
- unsafe{let _=ret;*hosts::want_garbage_collect_ptr()=true;if (*args).kind!=UNKNOWN && crate::value::reovim_tv_get_number_chk(values(),args,ptr::null_mut())==1{*hosts::garbage_collect_at_exit_ptr()=true;}}
+ unsafe{let _=ret;*hosts::want_garbage_collect_ptr()=true;if (*args).kind!=UNKNOWN && crate::value::reovim_tv_get_number_chk(args,ptr::null_mut())==1{*hosts::garbage_collect_at_exit_ptr()=true;}}
 });
 
 pub mod direct {

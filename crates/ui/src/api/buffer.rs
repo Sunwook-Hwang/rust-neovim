@@ -2,15 +2,8 @@
 #![allow(clippy::too_many_arguments)]
 use super::helpers;
 use crate::autocmd::retired::{aucmd_prepbuf, aucmd_restbuf};
-use crate::command::ex_cmds_retired::reovim_write_host;
 use crate::ffi::libc_ext::strchr;
-use crate::input::mapping::retired::reovim_mapping_host;
-use crate::storage::change::retired::reovim_storage_view_host;
-use crate::storage::memline::native::REOVIM_MEMLINE_HOST as reovim_memline_host;
-use crate::storage::undo::retired::reovim_storage_undo_host;
-use crate::value::marks::retired::reovim_mark_host;
 use crate::value::operators::retired::get_region_bytecount;
-use crate::value::window::eval_retired::REOVIM_WINDOW_HOST as reovim_window_host;
 use crate::{
     allocation::{self, Arena},
     command::write_commands,
@@ -26,7 +19,7 @@ use crate::{
     value::{
         self,
         mbyte::Position,
-        window::{self, WindowHost},
+        window::{self},
     },
 };
 use core::{
@@ -68,24 +61,17 @@ unsafe fn field<T>(p: *mut c_void, o: usize) -> *mut T {
     unsafe { p.byte_add(o).cast() }
 }
 unsafe fn find(id: i32, e: *mut Error) -> *mut c_void {
-    unsafe {
-        helpers::reovim_api_find_buffer_by_handle(
-            &raw const crate::api::helpers::reovim_api_helpers_host,
-            id,
-            e,
-        )
-    }
+    unsafe { helpers::reovim_api_find_buffer_by_handle(id, e) }
 }
 unsafe fn error(e: *mut Error, text: &[u8]) {
-    unsafe { helpers::set_error(&crate::api::helpers::reovim_api_helpers_host, e, 0, text) }
+    unsafe { helpers::set_error(e, 0, text) }
 }
 unsafe fn invalid(e: *mut Error, text: &[u8]) {
-    unsafe { helpers::set_error(&crate::api::helpers::reovim_api_helpers_host, e, 1, text) }
+    unsafe { helpers::set_error(e, 1, text) }
 }
 unsafe fn range(e: *mut Error, name: &CStr) {
     unsafe {
         helpers::reovim_api_api_err_invalid(
-            &raw const crate::api::helpers::reovim_api_helpers_host,
             e,
             name.as_ptr().cast(),
             c"out of range".as_ptr().cast(),
@@ -103,12 +89,7 @@ unsafe fn ensure_loaded(id: i32, e: *mut Error) -> *mut c_void {
         if b.is_null() {
             return b;
         }
-        if !loaded(b)
-            && !window::reovim_buf_ensure_loaded(
-                b,
-                (&raw const reovim_window_host).cast::<WindowHost>(),
-            )
-        {
+        if !loaded(b) && !window::reovim_buf_ensure_loaded(b) {
             error(e, b"Failed to load buffer");
             return ptr::null_mut();
         }
@@ -164,17 +145,15 @@ unsafe fn attach(c: u64, id: i32, send: bool, opts: *mut AttachOptions, e: *mut 
             cb.preview = (*opts).preview;
         }
         let b = find(id, e);
-        let host = &raw const updates::reovim_storage_update_host;
         let attached = !b.is_null()
             && updates::reovim_update_register(
                 b,
                 if local { LUA_BUF_ATTACH_CHANNEL } else { c },
                 cb,
                 send,
-                host,
             );
         if !attached && local {
-            updates::reovim_update_free_callback(cb, host);
+            updates::reovim_update_free_callback(cb);
         }
         attached
     }
@@ -185,7 +164,7 @@ unsafe fn detach(c: u64, id: i32, e: *mut Error) -> bool {
         if b.is_null() {
             return false;
         }
-        updates::reovim_update_unregister(b, c, &raw const updates::reovim_storage_update_host);
+        updates::reovim_update_unregister(b, c);
         true
     }
 }
@@ -194,11 +173,7 @@ unsafe fn init_lines(state: *mut c_void, a: *mut Array, size: usize, arena: *mut
         if !state.is_null() {
             lua_createtable(state, size as i32, 0);
         } else {
-            *a = helpers::reovim_api_arena_array(
-                &raw const crate::api::helpers::reovim_api_helpers_host,
-                arena,
-                size,
-            );
+            *a = helpers::reovim_api_arena_array(arena, size);
         }
     }
 }
@@ -227,12 +202,7 @@ unsafe fn push_replaced_line(state: *mut c_void, s: *const u8, len: usize, first
             *p.add(len) = 0;
             p
         } else {
-            let p = allocation::reovim_xmemdupz(
-                s.cast(),
-                len,
-                crate::api::helpers::helpers_hf::allocation(),
-            )
-            .cast::<u8>();
+            let p = allocation::reovim_xmemdupz(s.cast(), len).cast::<u8>();
             let prefix = helpers::bytes(p).len();
             *p.add(first) = 0;
             crate::text::reovim_text_memsub(p.add(first + 1), b'\n' as _, 0, prefix - first - 1);
@@ -240,7 +210,7 @@ unsafe fn push_replaced_line(state: *mut c_void, s: *const u8, len: usize, first
         };
         lua_pushlstring(state, tmp, len);
         if len > 4096 {
-            allocation::reovim_xfree(tmp.cast(), crate::api::helpers::helpers_hf::allocation());
+            allocation::reovim_xfree(tmp.cast());
         }
     }
 }
@@ -281,7 +251,6 @@ unsafe fn push_line(
             let mut text = helpers::empty_string();
             if len > 0 {
                 text = helpers::reovim_api_arena_string(
-                    &raw const crate::api::helpers::reovim_api_helpers_host,
                     arena,
                     String {
                         data: s.cast_mut(),
@@ -335,9 +304,8 @@ unsafe fn collect(
     arena: *mut Arena,
 ) {
     unsafe {
-        let ml = (&raw const reovim_memline_host).cast::<crate::storage::memline::Host>();
         if crate::storage::large_file::is_active(b) {
-            memline::reovim_ml_flush(b, false, ml);
+            memline::reovim_ml_flush(b, false);
             if crate::storage::large_file::for_each_line_range(b, start, n, |i, s, len| {
                 push_line(state, a, s.cast_mut(), len, idx + i as i32, replace, arena);
             }) {
@@ -346,8 +314,8 @@ unsafe fn collect(
         }
         for i in 0..n {
             let line = start + i as i32;
-            let s = memline::reovim_ml_get_buf(b, line, ml);
-            let len = memline::reovim_ml_get_length(b, line, ml) as usize;
+            let s = memline::reovim_ml_get_buf(b, line);
+            let len = memline::reovim_ml_get_length(b, line) as usize;
             push_line(state, a, s, len, idx + i as i32, replace, arena);
         }
     }
@@ -367,20 +335,8 @@ pub unsafe fn lines_range(
             return None;
         }
         let mut oob = false;
-        let start = helpers::reovim_api_normalize_index(
-            &raw const crate::api::helpers::reovim_api_helpers_host,
-            b,
-            start,
-            true,
-            &mut oob,
-        );
-        let end = helpers::reovim_api_normalize_index(
-            &raw const crate::api::helpers::reovim_api_helpers_host,
-            b,
-            end,
-            true,
-            &mut oob,
-        );
+        let start = helpers::reovim_api_normalize_index(b, start, true, &mut oob);
+        let end = helpers::reovim_api_normalize_index(b, end, true, &mut oob);
         if strict && oob {
             invalid(e, b"Index out of bounds");
             return None;
@@ -431,20 +387,8 @@ unsafe fn get_text(
             return out;
         }
         let mut oob = false;
-        let sr = helpers::reovim_api_normalize_index(
-            &raw const crate::api::helpers::reovim_api_helpers_host,
-            b,
-            sr,
-            false,
-            &mut oob,
-        );
-        let er = helpers::reovim_api_normalize_index(
-            &raw const crate::api::helpers::reovim_api_helpers_host,
-            b,
-            er,
-            false,
-            &mut oob,
-        );
+        let sr = helpers::reovim_api_normalize_index(b, sr, false, &mut oob);
+        let er = helpers::reovim_api_normalize_index(b, er, false, &mut oob);
         if oob {
             invalid(e, b"Index out of bounds");
             return out;
@@ -457,14 +401,7 @@ unsafe fn get_text(
         let replace = c != (1u64 << 63);
         init_lines(state, &mut out, size, arena);
         if sr == er {
-            let line = helpers::reovim_api_buf_get_text(
-                &raw const crate::api::helpers::reovim_api_helpers_host,
-                b,
-                sr,
-                sc,
-                ec,
-                e,
-            );
+            let line = helpers::reovim_api_buf_get_text(b, sr, sc, ec, e);
             if (*e).kind != -1 {
                 return helpers::empty_array();
             }
@@ -472,7 +409,6 @@ unsafe fn get_text(
             return out;
         }
         let first = helpers::reovim_api_buf_get_text(
-            &raw const crate::api::helpers::reovim_api_helpers_host,
             b,
             sr,
             sc,
@@ -495,14 +431,7 @@ unsafe fn get_text(
                 arena,
             );
         }
-        let last = helpers::reovim_api_buf_get_text(
-            &raw const crate::api::helpers::reovim_api_helpers_host,
-            b,
-            er,
-            0,
-            ec,
-            e,
-        );
+        let last = helpers::reovim_api_buf_get_text(b, er, 0, ec, e);
         if (*e).kind != -1 {
             return helpers::empty_array();
         }
@@ -520,22 +449,19 @@ unsafe fn get_text(
 }
 unsafe fn fix_cursor(win: *mut c_void, lo: i32, hi: i32, extra: i32) {
     unsafe {
-        let w = &*(&raw const reovim_window_host).cast::<WindowHost>();
-        let viewport = (&raw const crate::cursor::viewport::retired::reovim_viewport_host);
-        let cur = crate::cursor::hosts::cursor();
-        let p = field::<Position>(win, w.win_cursor());
+        let p = field::<Position>(win, crate::value::window::host::win_cursor());
         if (*p).line >= lo {
             if (*p).line >= hi {
                 (*p).line += extra;
             } else if extra < 0 {
-                cursor::reovim_check_cursor_lnum(win, cur);
+                cursor::reovim_check_cursor_lnum(win);
             }
-            cursor::reovim_check_cursor_col(win, cur);
-            cursor::viewport::reovim_changed_cline_bef_curs(win, viewport);
+            cursor::reovim_check_cursor_col(win);
+            cursor::viewport::reovim_changed_cline_bef_curs(win);
             *field::<i32>(win, crate::value::window::WIN_VALID) &= !64i32;
-            cursor::viewport::scroll::reovim_update_topline(win, crate::cursor::hosts::scroll());
+            cursor::viewport::scroll::reovim_update_topline(win);
         } else {
-            cursor::viewport::reovim_invalidate_botline_win(win, viewport);
+            cursor::viewport::reovim_invalidate_botline_win(win);
         }
     }
 }
@@ -573,11 +499,7 @@ unsafe fn fix_position(
         let end = sr + new_rows - 1;
         if (*p).line > end {
             (*p).line = end;
-            let len = memline::reovim_ml_get_length(
-                b,
-                end,
-                (&raw const reovim_memline_host).cast::<crate::storage::memline::Host>(),
-            );
+            let len = memline::reovim_ml_get_length(b, end);
             if (*p).col < len {
                 (*p).col = len;
             }
@@ -600,10 +522,7 @@ unsafe fn fix_columns(
     new_cols: i32,
 ) {
     unsafe {
-        let w = &*(&raw const reovim_window_host).cast::<WindowHost>();
-        let viewport = (&raw const crate::cursor::viewport::retired::reovim_viewport_host);
-        let cur = crate::cursor::hosts::cursor();
-        let mode = if win == *w.current_win()
+        let mode = if win == *crate::value::window::host::current_win()
             && *(&raw const crate::startup::globals_retired::State).cast::<i32>() & 16i32 != 0
         {
             0
@@ -612,7 +531,7 @@ unsafe fn fix_columns(
         };
         fix_position(
             read(win, crate::value::window::WIN_BUFFER),
-            field(win, w.win_cursor()),
+            field(win, crate::value::window::host::win_cursor()),
             sr,
             sc,
             er,
@@ -621,20 +540,14 @@ unsafe fn fix_columns(
             new_cols,
             mode,
         );
-        cursor::reovim_check_cursor_col(win, cur);
-        cursor::viewport::reovim_changed_cline_bef_curs(win, viewport);
-        cursor::viewport::reovim_invalidate_botline_win(win, viewport);
+        cursor::reovim_check_cursor_col(win);
+        cursor::viewport::reovim_changed_cline_bef_curs(win);
+        cursor::viewport::reovim_invalidate_botline_win(win);
     }
 }
 unsafe fn copy_line(arena: *mut Arena, text: String) -> *mut u8 {
     unsafe {
-        let p = allocation::reovim_arena_memdupz(
-            arena,
-            text.data.cast(),
-            text.size,
-            crate::api::helpers::helpers_hf::allocation(),
-        )
-        .cast::<u8>();
+        let p = allocation::reovim_arena_memdupz(arena, text.data.cast(), text.size).cast::<u8>();
         crate::text::reovim_text_memsub(p, 0, b'\n' as _, text.size);
         p
     }
@@ -652,13 +565,7 @@ unsafe fn mutate_after_undo<const COUNT_BYTES: bool>(
         let to_delete = old_len.saturating_sub(new_len);
         let mut extra = 0i32;
         for _ in 0..to_delete {
-            if memline::reovim_ml_delete_buffer(
-                b,
-                start as i32,
-                false,
-                (&raw const reovim_memline_host).cast::<crate::storage::memline::Host>(),
-            ) == 0
-            {
+            if memline::reovim_ml_delete_buffer(b, start as i32, false) == 0 {
                 error(e, b"Failed to delete line");
                 return None;
             }
@@ -673,15 +580,7 @@ unsafe fn mutate_after_undo<const COUNT_BYTES: bool>(
                 return None;
             }
             let line = *lines.add(i);
-            if memline::reovim_ml_replace_buf(
-                b,
-                n as i32,
-                line,
-                false,
-                true,
-                (&raw const reovim_memline_host).cast::<crate::storage::memline::Host>(),
-            ) == 0
-            {
+            if memline::reovim_ml_replace_buf(b, n as i32, line, false, true) == 0 {
                 error(e, b"Failed to replace line");
                 return None;
             }
@@ -696,15 +595,7 @@ unsafe fn mutate_after_undo<const COUNT_BYTES: bool>(
                 return None;
             }
             let line = *lines.add(i);
-            if memline::reovim_ml_append_buffer(
-                b,
-                n as i32,
-                line,
-                0,
-                false,
-                (&raw const reovim_memline_host).cast::<crate::storage::memline::Host>(),
-            ) == 0
-            {
+            if memline::reovim_ml_append_buffer(b, n as i32, line, 0, false) == 0 {
                 error(e, b"Failed to insert line");
                 return None;
             }
@@ -732,20 +623,8 @@ unsafe fn set_lines(
             return;
         }
         let mut oob = false;
-        let start = helpers::reovim_api_normalize_index(
-            &raw const crate::api::helpers::reovim_api_helpers_host,
-            b,
-            start,
-            true,
-            &mut oob,
-        );
-        let end = helpers::reovim_api_normalize_index(
-            &raw const crate::api::helpers::reovim_api_helpers_host,
-            b,
-            end,
-            true,
-            &mut oob,
-        );
+        let start = helpers::reovim_api_normalize_index(b, start, true, &mut oob);
+        let end = helpers::reovim_api_normalize_index(b, end, true, &mut oob);
         if strict && oob {
             invalid(e, b"Index out of bounds");
             return;
@@ -755,7 +634,6 @@ unsafe fn set_lines(
             return;
         }
         if !helpers::reovim_api_check_string_array(
-            &raw const crate::api::helpers::reovim_api_helpers_host,
             replacement,
             c"replacement string".as_ptr().cast(),
             c != (1u64 << 63),
@@ -767,32 +645,18 @@ unsafe fn set_lines(
         let lines = if n == 0 {
             ptr::null_mut()
         } else {
-            allocation::reovim_arena_alloc(
-                arena,
-                n * mem::size_of::<*mut u8>(),
-                true,
-                crate::api::helpers::helpers_hf::allocation(),
-            )
-            .cast::<*mut u8>()
+            allocation::reovim_arena_alloc(arena, n * mem::size_of::<*mut u8>(), true)
+                .cast::<*mut u8>()
         };
         for i in 0..n {
             *lines.add(i) = copy_line(arena, (*replacement.items.add(i)).data.string);
         }
         let mut saved = mem::zeroed();
-        helpers::reovim_api_try_enter(
-            &raw const crate::api::helpers::reovim_api_helpers_host,
-            &mut saved,
-        );
+        helpers::reovim_api_try_enter(&mut saved);
         // get_region_bytecount follows modifiable and undo checks in the Native flow.
         if read::<i32>(b, crate::value::window::BUFFER_MODIFIABLE) == 0 {
             error(e, b"Buffer is not 'modifiable'");
-        } else if undo::reovim_undo_save(
-            b,
-            start as i32 - 1,
-            end as i32,
-            (&raw const reovim_storage_undo_host).cast::<crate::storage::undo::UndoHost>(),
-        ) == 0
-        {
+        } else if undo::reovim_undo_save(b, start as i32 - 1, end as i32) == 0 {
             error(e, b"Failed to save undo information");
         } else {
             let deleted = get_region_bytecount(b, start as i32, end as i32, 0, 0);
@@ -810,19 +674,17 @@ unsafe fn set_lines(
                     true,
                     1i32,
                     0i32,
-                    (&raw const reovim_mark_host).cast::<crate::value::marks::MarkHost>(),
                 );
-                let w = &*(&raw const reovim_window_host).cast::<WindowHost>();
                 let visual = (&raw mut crate::startup::globals_retired::VIsual)
                     .cast::<crate::value::mbyte::Position>();
                 if *(&raw const crate::startup::globals_retired::VIsual_active).cast::<bool>()
-                    && b == *w.current_buf()
+                    && b == *crate::value::window::host::current_buf()
                     && (*visual).line >= start as i32
                 {
                     if (*visual).line >= end as i32 {
                         (*visual).line += extra;
                     }
-                    cursor::reovim_check_visual_pos(crate::cursor::hosts::cursor());
+                    cursor::reovim_check_visual_pos();
                 }
                 extmark::extmark_splice(
                     b,
@@ -836,21 +698,12 @@ unsafe fn set_lines(
                     inserted,
                     1i32,
                 );
-                change::views::reovim_change_lines(
-                    b,
-                    start as i32,
-                    0,
-                    end as i32,
-                    extra,
-                    true,
-                    (&raw const reovim_storage_view_host)
-                        .cast::<crate::storage::change::views::ViewHost>(),
-                );
-                let mut tab = *w.first_tab();
+                change::views::reovim_change_lines(b, start as i32, 0, end as i32, extra, true);
+                let mut tab = *crate::value::window::host::first_tab();
                 while !tab.is_null() {
                     // The active tab's window list lives in firstwin, not tp_firstwin.
-                    let mut win = if tab == *w.current_tab() {
-                        *w.first_win()
+                    let mut win = if tab == *crate::value::window::host::current_tab() {
+                        *crate::value::window::host::first_win()
                     } else {
                         read::<*mut c_void>(tab, crate::value::window::TAB_FIRST)
                     };
@@ -864,11 +717,7 @@ unsafe fn set_lines(
                 }
             }
         }
-        helpers::reovim_api_try_leave(
-            &raw const crate::api::helpers::reovim_api_helpers_host,
-            &saved,
-            e,
-        );
+        helpers::reovim_api_try_leave(&saved, e);
     }
 }
 unsafe fn set_text(
@@ -904,61 +753,27 @@ unsafe fn set_text(
             return;
         }
         let mut oob = false;
-        let sr = helpers::reovim_api_normalize_index(
-            &raw const crate::api::helpers::reovim_api_helpers_host,
-            b,
-            sr,
-            false,
-            &mut oob,
-        );
+        let sr = helpers::reovim_api_normalize_index(b, sr, false, &mut oob);
         if oob {
             range(e, c"start_row");
             return;
         }
-        let er = helpers::reovim_api_normalize_index(
-            &raw const crate::api::helpers::reovim_api_helpers_host,
-            b,
-            er,
-            false,
-            &mut oob,
-        );
+        let er = helpers::reovim_api_normalize_index(b, er, false, &mut oob);
         if oob {
             range(e, c"end_row");
             return;
         }
         // Another line lookup can release its cache: copy before the next lookup.
-        let text = memline::reovim_ml_get_buf(
-            b,
-            sr as i32,
-            (&raw const reovim_memline_host).cast::<crate::storage::memline::Host>(),
-        );
-        let slen = memline::reovim_ml_get_length(
-            b,
-            sr as i32,
-            (&raw const reovim_memline_host).cast::<crate::storage::memline::Host>(),
-        );
+        let text = memline::reovim_ml_get_buf(b, sr as i32);
+        let slen = memline::reovim_ml_get_length(b, sr as i32);
         let sc = if sc < 0 { slen as i64 + sc + 1 } else { sc };
         if sc < 0 || sc > slen as i64 {
             range(e, c"start_col");
             return;
         }
-        let start = allocation::reovim_arena_memdupz(
-            arena,
-            text.cast(),
-            sc as usize,
-            crate::api::helpers::helpers_hf::allocation(),
-        )
-        .cast::<u8>();
-        let text = memline::reovim_ml_get_buf(
-            b,
-            er as i32,
-            (&raw const reovim_memline_host).cast::<crate::storage::memline::Host>(),
-        );
-        let elen = memline::reovim_ml_get_length(
-            b,
-            er as i32,
-            (&raw const reovim_memline_host).cast::<crate::storage::memline::Host>(),
-        );
+        let start = allocation::reovim_arena_memdupz(arena, text.cast(), sc as usize).cast::<u8>();
+        let text = memline::reovim_ml_get_buf(b, er as i32);
+        let elen = memline::reovim_ml_get_length(b, er as i32);
         let ec = if ec < 0 { elen as i64 + ec + 1 } else { ec };
         if ec < 0 || ec > elen as i64 {
             range(e, c"end_col");
@@ -968,7 +783,6 @@ unsafe fn set_text(
             arena,
             text.add(ec as usize).cast(),
             (elen as i64 - ec) as usize,
-            crate::api::helpers::helpers_hf::allocation(),
         )
         .cast::<u8>();
         if sr > er || (sr == er && sc > ec) {
@@ -976,7 +790,6 @@ unsafe fn set_text(
             return;
         }
         if !helpers::reovim_api_check_string_array(
-            &raw const crate::api::helpers::reovim_api_helpers_host,
             replacement,
             c"replacement string".as_ptr().cast(),
             c != (1u64 << 63),
@@ -991,12 +804,7 @@ unsafe fn set_text(
         } else {
             old_byte += (slen as i64 - sc) as isize;
             for i in 1..er - sr {
-                old_byte += memline::reovim_ml_get_length(
-                    b,
-                    (sr + i) as i32,
-                    (&raw const reovim_memline_host).cast::<crate::storage::memline::Host>(),
-                ) as isize
-                    + 1;
+                old_byte += memline::reovim_ml_get_length(b, (sr + i) as i32) as isize + 1;
             }
             old_byte += ec as isize + 1;
         }
@@ -1004,11 +812,7 @@ unsafe fn set_text(
         let last_item = (*replacement.items.add(n - 1)).data.string;
         let tail = (elen as i64 - ec) as usize;
         let firstlen = sc as usize + first_item.size + if n == 1 { tail } else { 0 };
-        let first = allocation::reovim_arena_allocz(
-            arena,
-            firstlen,
-            crate::api::helpers::helpers_hf::allocation(),
-        );
+        let first = allocation::reovim_arena_allocz(arena, firstlen);
         if sc > 0 {
             ptr::copy_nonoverlapping(start, first, sc as usize);
         }
@@ -1026,11 +830,7 @@ unsafe fn set_text(
                 ptr::copy_nonoverlapping(end, first.add(sc as usize + first_item.size), tail);
             }
         } else {
-            last = allocation::reovim_arena_allocz(
-                arena,
-                last_item.size + tail,
-                crate::api::helpers::helpers_hf::allocation(),
-            );
+            last = allocation::reovim_arena_allocz(arena, last_item.size + tail);
             if last_item.size > 0 {
                 ptr::copy_nonoverlapping(last_item.data, last, last_item.size);
             }
@@ -1043,13 +843,8 @@ unsafe fn set_text(
                 ptr::copy_nonoverlapping(end, last.add(last_item.size), tail);
             }
         }
-        let lines = allocation::reovim_arena_alloc(
-            arena,
-            n * mem::size_of::<*mut u8>(),
-            true,
-            crate::api::helpers::helpers_hf::allocation(),
-        )
-        .cast::<*mut u8>();
+        let lines = allocation::reovim_arena_alloc(arena, n * mem::size_of::<*mut u8>(), true)
+            .cast::<*mut u8>();
         *lines = first;
         let mut new_byte = first_item.size as isize;
         for i in 1..n - 1 {
@@ -1062,23 +857,13 @@ unsafe fn set_text(
             new_byte += last_item.size as isize + 1;
         }
         let mut saved = mem::zeroed();
-        helpers::reovim_api_try_enter(
-            &raw const crate::api::helpers::reovim_api_helpers_host,
-            &mut saved,
-        );
+        helpers::reovim_api_try_enter(&mut saved);
         if read::<i32>(b, crate::value::window::BUFFER_MODIFIABLE) == 0 {
             error(e, b"Buffer is not 'modifiable'");
-        } else if undo::reovim_undo_save(
-            b,
-            sr as i32 - 1,
-            er as i32 + 1,
-            (&raw const reovim_storage_undo_host).cast::<crate::storage::undo::UndoHost>(),
-        ) == 0
-        {
+        } else if undo::reovim_undo_save(b, sr as i32 - 1, er as i32 + 1) == 0 {
             error(e, b"Failed to save undo information");
         } else if let Some((extra, _)) = mutate_after_undo::<false>(b, sr, er + 1, lines, n, e) {
             let extent = (ec - if er == sr { sc } else { 0 }) as i32;
-            let w = &*(&raw const reovim_window_host).cast::<WindowHost>();
             value::marks::reovim_mark_adjust_buf(
                 b,
                 sr as i32,
@@ -1088,10 +873,9 @@ unsafe fn set_text(
                 true,
                 1i32,
                 0i32,
-                (&raw const reovim_mark_host).cast::<crate::value::marks::MarkHost>(),
             );
             if *(&raw const crate::startup::globals_retired::VIsual_active).cast::<bool>()
-                && b == *w.current_buf()
+                && b == *crate::value::window::host::current_buf()
                 && *(&raw const crate::startup::globals_retired::VIsual_mode).cast::<i32>() != 22
             {
                 fix_position(
@@ -1106,7 +890,7 @@ unsafe fn set_text(
                     last_item.size as i32,
                     1,
                 );
-                cursor::reovim_check_visual_pos(crate::cursor::hosts::cursor());
+                cursor::reovim_check_visual_pos();
             }
             extmark::extmark_splice(
                 b,
@@ -1120,27 +904,18 @@ unsafe fn set_text(
                 new_byte,
                 1i32,
             );
-            change::views::reovim_change_lines(
-                b,
-                sr as i32,
-                sc as i32,
-                er as i32 + 1,
-                extra,
-                true,
-                (&raw const reovim_storage_view_host)
-                    .cast::<crate::storage::change::views::ViewHost>(),
-            );
-            let mut tab = *w.first_tab();
+            change::views::reovim_change_lines(b, sr as i32, sc as i32, er as i32 + 1, extra, true);
+            let mut tab = *crate::value::window::host::first_tab();
             while !tab.is_null() {
                 // The active tab's window list lives in firstwin, not tp_firstwin.
-                let mut win = if tab == *w.current_tab() {
-                    *w.first_win()
+                let mut win = if tab == *crate::value::window::host::current_tab() {
+                    *crate::value::window::host::first_win()
                 } else {
                     read::<*mut c_void>(tab, crate::value::window::TAB_FIRST)
                 };
                 while !win.is_null() {
                     if read::<*mut c_void>(win, crate::value::window::WIN_BUFFER) == b {
-                        let pos = read::<Position>(win, w.win_cursor());
+                        let pos = read::<Position>(win, crate::value::window::host::win_cursor());
                         if pos.line >= sr as i32 && pos.line <= er as i32 {
                             fix_columns(
                                 win,
@@ -1160,11 +935,7 @@ unsafe fn set_text(
                 tab = read(tab, crate::value::window::TAB_NEXT);
             }
         }
-        helpers::reovim_api_try_leave(
-            &raw const crate::api::helpers::reovim_api_helpers_host,
-            &saved,
-            e,
-        );
+        helpers::reovim_api_try_leave(&saved, e);
     }
 }
 unsafe fn offset(id: i32, index: i64, e: *mut Error) -> i64 {
@@ -1180,13 +951,7 @@ unsafe fn offset(id: i32, index: i64, e: *mut Error) -> i64 {
             invalid(e, b"Index out of bounds");
             return 0;
         }
-        memline::reovim_ml_find_offset(
-            b,
-            index as i32 + 1,
-            ptr::null_mut(),
-            true,
-            (&raw const reovim_memline_host).cast::<crate::storage::memline::Host>(),
-        ) as i64
+        memline::reovim_ml_find_offset(b, index as i32 + 1, ptr::null_mut(), true) as i64
     }
 }
 /// Non-erroring buffer variable lookup (zero allocations on miss).
@@ -1217,7 +982,6 @@ unsafe fn get_var(id: i32, name: String, arena: *mut Arena, e: *mut Error) -> Ob
             return helpers::nil();
         }
         helpers::reovim_api_dict_get_value(
-            &raw const crate::api::helpers::reovim_api_helpers_host,
             read(b, crate::value::window::BUFFER_VARS),
             name,
             arena,
@@ -1230,7 +994,6 @@ unsafe fn set_var(id: i32, name: String, value: Object, e: *mut Error) {
         let b = find(id, e);
         if !b.is_null() {
             helpers::reovim_api_dict_set_var(
-                &raw const crate::api::helpers::reovim_api_helpers_host,
                 read(b, crate::value::window::BUFFER_VARS),
                 name,
                 value,
@@ -1247,7 +1010,6 @@ unsafe fn del_var(id: i32, name: String, e: *mut Error) {
         let b = find(id, e);
         if !b.is_null() {
             helpers::reovim_api_dict_set_var(
-                &raw const crate::api::helpers::reovim_api_helpers_host,
                 read(b, crate::value::window::BUFFER_VARS),
                 name,
                 helpers::nil(),
@@ -1271,12 +1033,7 @@ unsafe fn get_keymap(id: i32, mode: String, arena: *mut Arena, e: *mut Error) ->
         if b.is_null() {
             return helpers::empty_array();
         }
-        mapping::reovim_keymap_array(
-            mode,
-            b,
-            arena.cast(),
-            (&raw const reovim_mapping_host).cast::<mapping::MappingHost>(),
-        )
+        mapping::reovim_keymap_array(mode, b, arena.cast())
     }
 }
 unsafe fn set_keymap(
@@ -1288,19 +1045,7 @@ unsafe fn set_keymap(
     opts: *mut mapping::KeymapOptions,
     e: *mut Error,
 ) {
-    unsafe {
-        mapping::reovim_modify_keymap(
-            c,
-            id,
-            false,
-            mode,
-            lhs,
-            rhs,
-            opts,
-            e,
-            (&raw const reovim_mapping_host).cast::<mapping::MappingHost>(),
-        )
-    }
+    unsafe { mapping::reovim_modify_keymap(c, id, false, mode, lhs, rhs, opts, e) }
 }
 unsafe fn del_keymap(c: u64, id: i32, mode: String, lhs: String, e: *mut Error) {
     unsafe {
@@ -1316,7 +1061,6 @@ unsafe fn del_keymap(c: u64, id: i32, mode: String, lhs: String, e: *mut Error) 
             },
             ptr::null_mut(),
             e,
-            (&raw const reovim_mapping_host).cast::<mapping::MappingHost>(),
         )
     }
 }
@@ -1337,30 +1081,21 @@ unsafe fn set_name(id: i32, name: String, e: *mut Error, scratch: *mut c_void) {
             return;
         }
         let mut saved = mem::zeroed();
-        helpers::reovim_api_try_enter(
-            &raw const crate::api::helpers::reovim_api_helpers_host,
-            &mut saved,
-        );
-        let w = &*(&raw const reovim_window_host).cast::<WindowHost>();
-        let is_current = b == *w.current_buf();
-        let acd = *w.acd();
+        helpers::reovim_api_try_enter(&mut saved);
+        let is_current = b == *crate::value::window::host::current_buf();
+        let acd = *crate::value::window::host::acd();
         if !is_current {
-            *w.redrawing_disabled() += 1;
-            *w.acd().cast_mut() = 0;
+            *crate::value::window::host::redrawing_disabled() += 1;
+            *crate::value::window::host::acd().cast_mut() = 0;
         }
         aucmd_prepbuf(scratch.cast(), b);
-        let ret =
-            write_commands::reovim_write_rename(name.data, (&raw const reovim_write_host).cast());
+        let ret = write_commands::reovim_write_rename(name.data);
         aucmd_restbuf(scratch.cast());
         if !is_current {
-            *w.redrawing_disabled() -= 1;
-            *w.acd().cast_mut() = acd;
+            *crate::value::window::host::redrawing_disabled() -= 1;
+            *crate::value::window::host::acd().cast_mut() = acd;
         }
-        helpers::reovim_api_try_leave(
-            &raw const crate::api::helpers::reovim_api_helpers_host,
-            &saved,
-            e,
-        );
+        helpers::reovim_api_try_leave(&saved, e);
         if (*e).kind != -1 {
             return;
         }
@@ -1376,10 +1111,7 @@ unsafe fn is_loaded(id: i32) -> bool {
             message: ptr::null_mut(),
         };
         let b = find(id, &mut stub);
-        helpers::reovim_api_api_clear_error(
-            &raw const crate::api::helpers::reovim_api_helpers_host,
-            &mut stub,
-        );
+        helpers::reovim_api_api_clear_error(&mut stub);
         !b.is_null() && loaded(b)
     }
 }
@@ -1390,10 +1122,7 @@ unsafe fn is_valid(id: i32) -> bool {
             message: ptr::null_mut(),
         };
         let b = find(id, &mut stub);
-        helpers::reovim_api_api_clear_error(
-            &raw const crate::api::helpers::reovim_api_helpers_host,
-            &mut stub,
-        );
+        helpers::reovim_api_api_clear_error(&mut stub);
         !b.is_null()
     }
 }
@@ -1413,7 +1142,6 @@ unsafe fn delete(id: i32, opts: *const DeleteOptions, e: *mut Error) {
             } else {
                 0
             },
-            (&raw const reovim_window_host).cast::<WindowHost>(),
         );
         if result == 0 {
             error(e, b"Failed to unload buffer.");
@@ -1424,7 +1152,6 @@ unsafe fn mark_name(name: String, e: *mut Error) -> bool {
     unsafe {
         if name.size != 1 {
             helpers::reovim_api_api_err_invalid(
-                &raw const crate::api::helpers::reovim_api_helpers_host,
                 e,
                 c"mark name (must be a single char)".as_ptr().cast(),
                 name.data,
@@ -1440,15 +1167,13 @@ unsafe fn find_mark(b: *mut c_void, name: String, e: *mut Error) -> *mut value::
     unsafe {
         let mark = value::marks::reovim_mark_get(
             b,
-            *(*(&raw const reovim_window_host).cast::<WindowHost>()).current_win(),
+            *crate::value::window::host::current_win(),
             ptr::null_mut(),
             2i32,
             *name.data as i32,
-            (&raw const reovim_mark_host).cast::<crate::value::marks::MarkHost>(),
         );
         if mark.is_null() {
             helpers::reovim_api_api_err_invalid(
-                &raw const crate::api::helpers::reovim_api_helpers_host,
                 e,
                 c"mark name".as_ptr().cast(),
                 name.data,
@@ -1472,14 +1197,7 @@ unsafe fn del_mark(id: i32, name: String, e: *mut Error) -> bool {
         if (*m).position.line != 0
             && (*m).number == read::<i32>(b, crate::value::window::BUF_NUMBER)
         {
-            helpers::reovim_api_set_mark(
-                &raw const crate::api::helpers::reovim_api_helpers_host,
-                b,
-                name,
-                0,
-                0,
-                e,
-            )
+            helpers::reovim_api_set_mark(b, name, 0, 0, e)
         } else {
             false
         }
@@ -1498,14 +1216,7 @@ unsafe fn set_mark(
         if b.is_null() || !mark_name(name, e) {
             return false;
         }
-        helpers::reovim_api_set_mark(
-            &raw const crate::api::helpers::reovim_api_helpers_host,
-            b,
-            name,
-            line,
-            col,
-            e,
-        )
+        helpers::reovim_api_set_mark(b, name, line, col, e)
     }
 }
 fn integer(n: i64) -> Object {
@@ -1529,11 +1240,7 @@ unsafe fn get_mark(id: i32, name: String, arena: *mut Arena, e: *mut Error) -> A
         } else {
             (0, 0)
         };
-        let mut out = helpers::reovim_api_arena_array(
-            &raw const crate::api::helpers::reovim_api_helpers_host,
-            arena,
-            2,
-        );
+        let mut out = helpers::reovim_api_arena_array(arena, 2);
         out.items.write(integer(line as i64));
         out.items.add(1).write(integer(col as i64));
         out.size = 2;
@@ -1547,10 +1254,7 @@ unsafe fn call(id: i32, fun: i32, e: *mut Error, scratch: *mut c_void) -> Object
             return helpers::nil();
         }
         let mut saved = mem::zeroed();
-        helpers::reovim_api_try_enter(
-            &raw const crate::api::helpers::reovim_api_helpers_host,
-            &mut saved,
-        );
+        helpers::reovim_api_try_enter(&mut saved);
         aucmd_prepbuf(scratch.cast(), b);
         let out = executor::reovim_lua_call_ref(
             fun,
@@ -1558,15 +1262,10 @@ unsafe fn call(id: i32, fun: i32, e: *mut Error, scratch: *mut c_void) -> Object
             helpers::empty_array(),
             2,
             ptr::null_mut(),
-            e,
-            crate::host_tables::lua_runtime().cast(),
+            e.cast(),
         );
         aucmd_restbuf(scratch.cast());
-        helpers::reovim_api_try_leave(
-            &raw const crate::api::helpers::reovim_api_helpers_host,
-            &saved,
-            e,
-        );
+        helpers::reovim_api_try_leave(&saved, e);
         out
     }
 }
@@ -1588,11 +1287,7 @@ unsafe fn stats(id: i32, arena: *mut Arena, e: *mut Error) -> Dict {
         if b.is_null() {
             return helpers::empty_dict();
         }
-        let mut out = helpers::reovim_api_arena_dict(
-            &raw const crate::api::helpers::reovim_api_helpers_host,
-            arena,
-            7,
-        );
+        let mut out = helpers::reovim_api_arena_dict(arena, 7);
         put(
             &mut out,
             c"flush_count",
@@ -1830,11 +1525,7 @@ pub fn buf_call<T>(
                 // SAFETY: `scratch` and `saved` were initialized before constructing this guard.
                 unsafe {
                     aucmd_restbuf((&raw mut self.scratch).cast());
-                    helpers::reovim_api_try_leave(
-                        &raw const crate::api::helpers::reovim_api_helpers_host,
-                        &self.saved,
-                        &mut ignore_err,
-                    );
+                    helpers::reovim_api_try_leave(&self.saved, &mut ignore_err);
                     if ignore_err.kind != -1 {
                         helpers::api_clear_error(&mut ignore_err);
                     }
@@ -1861,10 +1552,7 @@ pub fn buf_call<T>(
     };
     // SAFETY: `saved` and `scratch` are exclusively owned on stack; `b` is a live buffer.
     unsafe {
-        helpers::reovim_api_try_enter(
-            &raw const crate::api::helpers::reovim_api_helpers_host,
-            &mut guard.saved,
-        );
+        helpers::reovim_api_try_enter(&mut guard.saved);
         aucmd_prepbuf((&raw mut guard.scratch).cast(), b);
     }
 
@@ -1874,11 +1562,7 @@ pub fn buf_call<T>(
     // SAFETY: Mirrors `call()` restoration order (`aucmd_restbuf` then `reovim_api_try_leave`).
     unsafe {
         aucmd_restbuf((&raw mut guard.scratch).cast());
-        helpers::reovim_api_try_leave(
-            &raw const crate::api::helpers::reovim_api_helpers_host,
-            &guard.saved,
-            &mut err,
-        );
+        helpers::reovim_api_try_leave(&guard.saved, &mut err);
     }
 
     match result {

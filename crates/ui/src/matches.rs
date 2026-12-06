@@ -2,12 +2,11 @@
 //! Native owns list nodes, regexp programs and window/buffer state.
 #![allow(clippy::too_many_arguments)]
 use crate::{
-    allocation::{self, AllocationHost},
-    highlight::core::Host as HighlightHost,
-    highlight_group::{self, GroupHost, boundary},
-    regex::{self, MultiMatch, Prog, RegexHost},
+    allocation::{self},
+    highlight_group::{self, boundary},
+    regex::{self, MultiMatch, Prog},
     storage::memline,
-    value::{self, List, ValueHost},
+    value::{self, List},
 };
 use core::{ffi::c_void, mem, ptr};
 pub mod abi;
@@ -56,30 +55,6 @@ pub struct Item {
     pub search: Search,
     pub group: i32,
     pub conceal: i32,
-}
-#[inline(always)]
-pub(crate) fn allocation_host() -> *const AllocationHost {
-    (&raw const retired::reovim_allocation_host).cast()
-}
-#[inline(always)]
-pub(crate) fn regex_host() -> *const RegexHost {
-    (&raw const retired::reovim_regex_host).cast()
-}
-#[inline(always)]
-pub(crate) fn groups_host() -> *const GroupHost {
-    (&raw const retired::reovim_highlight_group_host).cast()
-}
-#[inline(always)]
-pub(crate) fn highlight_host() -> *const HighlightHost {
-    (&raw const retired::reovim_highlight_core_host).cast()
-}
-#[inline(always)]
-pub(crate) fn memline_host() -> *const memline::Host {
-    (&raw const retired::reovim_memline_host).cast()
-}
-#[inline(always)]
-pub(crate) fn values_host() -> *const ValueHost {
-    (&raw const retired::reovim_value_host).cast()
 }
 #[inline(always)]
 pub(crate) fn current_window() -> *mut *mut c_void {
@@ -141,10 +116,6 @@ pub(crate) fn error_texts() -> *const *const u8 {
     (&raw const retired::reovim_match_error_texts).cast()
 }
 #[inline(always)]
-pub(crate) fn windows_host() -> *const value::window::WindowHost {
-    (&raw const retired::reovim_window_host).cast()
-}
-#[inline(always)]
 pub(crate) fn conceal_scratch() -> *mut u8 {
     (&raw mut retired::conceal_scratch).cast()
 }
@@ -159,20 +130,17 @@ unsafe fn head(w: *mut c_void) -> *mut Item {
     unsafe { *field(w, 0) }
 }
 unsafe fn line(w: *mut c_void, n: i32) -> *mut u8 {
-    unsafe { memline::reovim_ml_get_buf(*field(w, 2), n, memline_host()) }
+    unsafe { memline::reovim_ml_get_buf(*field(w, 2), n) }
 }
 unsafe fn length(p: *const u8) -> i32 {
     unsafe {
-        {
-            let regex = &*regex_host();
-            crate::grapheme::reovim_cluster_len(
-                p,
-                0,
-                false,
-                regex.grapheme_break(),
-                *regex.arabic_shape() != 0 && *regex.terminal_bidi() == 0,
-            )
-        }
+        crate::grapheme::reovim_cluster_len(
+            p,
+            0,
+            false,
+            crate::regex::grapheme_break(),
+            *crate::regex::arabic_shape() != 0 && *crate::regex::terminal_bidi() == 0,
+        )
     }
 }
 unsafe fn has_search_flag(mut text: *const u8) -> bool {
@@ -189,11 +157,10 @@ unsafe fn has_search_flag(mut text: *const u8) -> bool {
 unsafe fn window_attr(w: *mut c_void, n: i32) -> i32 {
     unsafe {
         let attrs = *field::<*mut i32>(w, 5);
-        let hl = &*highlight_host();
-        *(if !attrs.is_null() && *hl.ns_fast() < 0 {
+        *(if !attrs.is_null() && *crate::highlight::core::ns_fast() < 0 {
             attrs
         } else {
-            *hl.active_attributes()
+            *crate::highlight::core::active_attributes()
         })
         .add(n as usize)
     }
@@ -244,7 +211,7 @@ pub unsafe fn match_delete(w: *mut c_void, id: i32, report: bool) -> i32 {
             (*previous).next = (*item).next
         }
         free_program((*item).regexp.prog);
-        allocation::reovim_xfree((*item).pattern.cast(), allocation_host());
+        allocation::reovim_xfree((*item).pattern.cast());
         let mut redraw = UPD_SOME_VALID;
         if (*item).top != 0 {
             crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_win_range_later(
@@ -254,8 +221,8 @@ pub unsafe fn match_delete(w: *mut c_void, id: i32, report: bool) -> i32 {
             );
             redraw = UPD_VALID
         }
-        allocation::reovim_xfree((*item).positions.cast(), allocation_host());
-        allocation::reovim_xfree(item.cast(), allocation_host());
+        allocation::reovim_xfree((*item).positions.cast());
+        allocation::reovim_xfree(item.cast());
         crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(w, redraw);
         0
     }
@@ -268,9 +235,9 @@ pub unsafe fn clear_matches(w: *mut c_void) {
             let item = head(w);
             let next = (*item).next;
             free_program((*item).regexp.prog);
-            allocation::reovim_xfree((*item).pattern.cast(), allocation_host());
-            allocation::reovim_xfree((*item).positions.cast(), allocation_host());
-            allocation::reovim_xfree(item.cast(), allocation_host());
+            allocation::reovim_xfree((*item).pattern.cast());
+            allocation::reovim_xfree((*item).positions.cast());
+            allocation::reovim_xfree(item.cast());
             *field::<*mut Item>(w, 0) = next;
         }
         crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(w, UPD_SOME_VALID)
@@ -402,8 +369,7 @@ pub unsafe fn next_search_hl(
                     && (*s).regexp.end[0].col <= (*s).regexp.start[0].col)
             {
                 let start = (*s).regexp.start[0].col;
-                let p = memline::reovim_ml_get_buf((*s).buffer, n, memline_host())
-                    .offset(start as isize);
+                let p = memline::reovim_ml_get_buf((*s).buffer, n).offset(start as isize);
                 if *p == 0 {
                     (*s).line = 0;
                     break;
@@ -444,7 +410,6 @@ pub unsafe fn next_search_hl(
                     col,
                     ptr::addr_of_mut!((*s).deadline),
                     &mut timeout,
-                    regex_host(),
                 );
                 if copy {
                     (*item).regexp.prog = (*item).search.regexp.prog
@@ -826,37 +791,28 @@ pub unsafe fn match_add(
                 *field(w, 1) = id.wrapping_add(100)
             }
         }
-        let group = highlight_group::reovim_syn_check_group(
-            name,
-            crate::garray::string_len(name),
-            groups_host(),
-        );
+        let group = highlight_group::reovim_syn_check_group(name, crate::garray::string_len(name));
         if group == 0 {
             return -1;
         }
         let program = if pattern.is_null() {
             ptr::null_mut()
         } else {
-            regex::reovim_vim_regcomp(pattern, 1, regex_host())
+            regex::reovim_vim_regcomp(pattern, 1)
         };
         if !pattern.is_null() && program.is_null() {
             report_match_error(2, 0, pattern);
             return -1;
         }
-        let item =
-            allocation::reovim_xcalloc(1, mem::size_of::<Item>(), allocation_host()).cast::<Item>();
+        let item = allocation::reovim_xcalloc(1, mem::size_of::<Item>()).cast::<Item>();
         let count = if positions.is_null() {
             0
         } else {
             (*positions).len
         };
         if count > 0 {
-            (*item).positions = allocation::reovim_xcalloc(
-                count as usize,
-                mem::size_of::<Position>(),
-                allocation_host(),
-            )
-            .cast();
+            (*item).positions =
+                allocation::reovim_xcalloc(count as usize, mem::size_of::<Position>()).cast();
             (*item).count = count
         }
         (*item).id = id;
@@ -864,7 +820,7 @@ pub unsafe fn match_add(
         (*item).pattern = if pattern.is_null() {
             ptr::null_mut()
         } else {
-            allocation::reovim_xstrdup(pattern, allocation_host())
+            allocation::reovim_xstrdup(pattern)
         };
         (*item).group = group;
         (*item).regexp.prog = program;
@@ -897,11 +853,8 @@ pub unsafe fn match_add(
                         failed = true;
                         break;
                     }
-                    n = value::reovim_tv_get_number_chk(
-                        values_host(),
-                        ptr::addr_of!((*entry).value),
-                        &mut error,
-                    ) as i32;
+                    n = value::reovim_tv_get_number_chk(ptr::addr_of!((*entry).value), &mut error)
+                        as i32;
                     if error {
                         failed = true;
                         break;
@@ -915,7 +868,6 @@ pub unsafe fn match_add(
                     entry = (*entry).next;
                     if !entry.is_null() {
                         col = value::reovim_tv_get_number_chk(
-                            values_host(),
                             ptr::addr_of!((*entry).value),
                             &mut error,
                         ) as i32;
@@ -931,7 +883,6 @@ pub unsafe fn match_add(
                         entry = (*entry).next;
                         if !entry.is_null() {
                             len = value::reovim_tv_get_number_chk(
-                                values_host(),
                                 ptr::addr_of!((*entry).value),
                                 &mut error,
                             ) as i32;
@@ -984,9 +935,9 @@ pub unsafe fn match_add(
         }
         if failed {
             free_program(program);
-            allocation::reovim_xfree((*item).pattern.cast(), allocation_host());
-            allocation::reovim_xfree((*item).positions.cast(), allocation_host());
-            allocation::reovim_xfree(item.cast(), allocation_host());
+            allocation::reovim_xfree((*item).pattern.cast());
+            allocation::reovim_xfree((*item).positions.cast());
+            allocation::reovim_xfree(item.cast());
             return -1;
         }
         let mut current = head(w);
@@ -1008,19 +959,17 @@ pub unsafe fn match_add(
 
 unsafe fn report_match_error(code: i32, value: i64, text: *const u8) {
     unsafe {
-        let messages = &*(&raw const crate::message::retired::reovim_message_core_host)
-            .cast::<crate::message::Host>();
         let format = *error_texts().add(code as usize);
         if matches!(code, 7..=9 | 15) {
             let text = format;
-            crate::message::reovim_emsg(text, messages);
+            crate::message::reovim_emsg(text);
         } else if matches!(code, 2 | 12) {
             let text = if code == 12 {
                 c"matchaddpos()".as_ptr().cast()
             } else {
                 text
             };
-            crate::message::typed_error(format, text, false, messages);
+            crate::message::typed_error(format, text, false);
         } else {
             let number = if matches!(code, 3 | 4 | 10 | 11 | 13 | 14) {
                 value as i32 as i64
@@ -1035,7 +984,6 @@ unsafe fn report_match_error(code: i32, value: i64, text: *const u8) {
                     data: crate::value::Payload { number },
                 },
                 false,
-                messages,
             );
         }
     }

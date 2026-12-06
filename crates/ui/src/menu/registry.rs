@@ -35,14 +35,13 @@ pub(crate) unsafe fn reovim_add_menu_path(
     mapping: *const u8,
 ) -> i32 {
     unsafe {
-        let allocation = &raw const retired::reovim_allocation_host;
         let mut modes = (*argument).modes;
         let mut menu = ptr::null_mut::<Menu>();
         let mut parent = ptr::null_mut::<Menu>();
         let mut displayed = ptr::null_mut::<u8>();
         let mut priority = 0;
         let mut old_modes = 0;
-        let path_copy = reovim_xstrdup(path, allocation);
+        let path_copy = reovim_xstrdup(path);
         let root = (&raw mut crate::startup::globals_retired::root_menu).cast::<*mut Menu>();
         let mut link = root;
         let mut name = path_copy;
@@ -106,17 +105,17 @@ pub(crate) unsafe fn reovim_add_menu_path(
                     failed = true;
                     break;
                 }
-                menu = reovim_xcalloc(1, size_of::<Menu>(), allocation).cast();
+                menu = reovim_xcalloc(1, size_of::<Menu>()).cast();
                 (*menu).modes = modes;
                 (*menu).enabled = 127;
-                (*menu).name = reovim_xstrdup(name, allocation);
+                (*menu).name = reovim_xstrdup(name);
                 (*menu).displayed = reovim_menu_text(
                     name,
                     ptr::addr_of_mut!((*menu).mnemonic),
                     ptr::addr_of_mut!((*menu).accelerator),
                 );
                 if !english.is_null() {
-                    (*menu).english = reovim_xstrdup(english, allocation);
+                    (*menu).english = reovim_xstrdup(english);
                     (*menu).english_displayed =
                         reovim_menu_text(english, ptr::null_mut(), ptr::null_mut());
                 }
@@ -133,15 +132,15 @@ pub(crate) unsafe fn reovim_add_menu_path(
             link = ptr::addr_of_mut!((*menu).children);
             parent = menu;
             name = next_name;
-            (*allocation).free(displayed.cast());
+            reovim_base::allocation::ops::free(displayed.cast());
             displayed = ptr::null_mut();
             if *priorities.add(priority + 1) != -1 {
                 priority += 1;
             }
         }
-        (*allocation).free(path_copy.cast());
+        reovim_base::allocation::ops::free(path_copy.cast());
         if failed {
-            (*allocation).free(displayed.cast());
+            reovim_base::allocation::ops::free(displayed.cast());
             while !parent.is_null() && (*parent).children.is_null() {
                 link = if (*parent).parent.is_null() {
                     root
@@ -174,7 +173,7 @@ pub(crate) unsafe fn reovim_add_menu_path(
             let shared = if mapping.is_null() {
                 ptr::null_mut()
             } else {
-                reovim_xmemdupz(mapping.cast(), length, allocation).cast::<u8>()
+                reovim_xmemdupz(mapping.cast(), length).cast::<u8>()
             };
             for bit in 0..8 {
                 if modes & (1 << bit) != 0 {
@@ -189,7 +188,7 @@ pub(crate) unsafe fn reovim_add_menu_path(
                         (0, 0)
                     };
                     if first != 0 {
-                        let output = reovim_xmalloc(length + 5, allocation).cast::<u8>();
+                        let output = reovim_xmalloc(length + 5).cast::<u8>();
                         (*menu).strings[bit] = output;
                         *output = first;
                         let prefix = if second == 0 {
@@ -226,7 +225,6 @@ pub(crate) unsafe fn reovim_ex_menu(
     line2: i32,
 ) {
     unsafe {
-        let allocation = &raw const retired::reovim_allocation_host;
         let mut remap = 0;
         let mut unmenu = false;
         let modes = super::reovim_get_menu_cmd_modes(command, force, &mut remap, &mut unmenu);
@@ -332,7 +330,7 @@ pub(crate) unsafe fn reovim_ex_menu(
                     if modes & (1 << bit) != 0 {
                         let popup = reovim_popup_mode_name(path, bit);
                         reovim_menu_enable_recurse(*root, popup, 127, enable);
-                        (*allocation).free(popup.cast());
+                        reovim_base::allocation::ops::free(popup.cast());
                     }
                 }
             }
@@ -349,7 +347,7 @@ pub(crate) unsafe fn reovim_ex_menu(
                     if modes & (1 << bit) != 0 {
                         let popup = reovim_popup_mode_name(path, bit);
                         reovim_remove_menu(root, popup, 127, true);
-                        (*allocation).free(popup.cast());
+                        reovim_base::allocation::ops::free(popup.cast());
                     }
                 }
             }
@@ -370,7 +368,6 @@ pub(crate) unsafe fn reovim_ex_menu(
                     2,
                     ptr::null_mut(),
                     *(&raw const crate::startup::globals_retired::p_cpo).cast::<*const u8>(),
-                    &raw const retired::reovim_key_host,
                 );
             }
             let mut argument = MaybeUninit::<Menu>::uninit();
@@ -389,11 +386,11 @@ pub(crate) unsafe fn reovim_ex_menu(
                         let popup = reovim_popup_mode_name(path, bit);
                         ptr::addr_of_mut!((*menu).modes).write(modes);
                         reovim_add_menu_path(popup, menu, priorities.as_ptr(), mapping);
-                        (*allocation).free(popup.cast());
+                        reovim_base::allocation::ops::free(popup.cast());
                     }
                 }
             }
-            (*allocation).free(buffer.cast());
+            reovim_base::allocation::ops::free(buffer.cast());
         }
         retired::ui_call_update_menu();
     }

@@ -10,7 +10,7 @@
 )]
 
 use super::{
-    EXT_COUNT, EventCallback, MAX_UI_COUNT, RemoteUi, UiHost, reovim_do_autocmd_uienter_all,
+    EXT_COUNT, EventCallback, MAX_UI_COUNT, RemoteUi, reovim_do_autocmd_uienter_all,
     reovim_ui_active, reovim_ui_add_cb, reovim_ui_busy_start, reovim_ui_busy_stop,
     reovim_ui_call_event, reovim_ui_can_attach_more, reovim_ui_check_cursor_grid,
     reovim_ui_current_col, reovim_ui_current_row, reovim_ui_cursor_goto, reovim_ui_cursor_shape,
@@ -22,7 +22,6 @@ use super::{
 use crate::decoration::{ApiArray, ApiData, ApiObject, ApiString};
 use crate::highlight::HlAttrs;
 use crate::maps::{Map, MapHash, Set};
-use crate::message::Host as MessageHost;
 use core::{ffi::c_void, ptr};
 
 /// `SHAPE_IDX_N` (`cursor_shape.h`), `DEFAULT_GRID_HANDLE` (`grid.h`).
@@ -34,14 +33,9 @@ const LOGLVL_ERR: i32 = 4;
 
 // `reovim_message_core_host` is private to `message.rs`; `decoration_provider` holds the one
 // declaration the crate reaches it through, and only its address is taken here.
-use crate::decoration_provider::reovim_message_core_host;
 
 /// The address of `message.rs`'s private `reovim_message_core_host`, for the kernels in scope
 /// that call `message.rs` kernels directly instead of through their C entry points.
-pub const fn message_core_host() -> *const MessageHost {
-    &raw const reovim_message_core_host
-}
-
 /// The `message.c` entry points (`msg_wrap!` in the private `message::retired`) with their exact
 /// C signatures: each calls the same `message.rs` kernel with the same host, so callers reach
 /// the kernel directly instead of through an `extern` declaration of the exported symbol.
@@ -234,78 +228,75 @@ pub(super) unsafe fn reovim_ui_enqueue_refresh(
 
 // SAFETY: the table is immutable; its pointers name process-lifetime objects and callbacks.
 
-#[unsafe(no_mangle)]
-pub static reovim_ui_host: UiHost = UiHost(0);
-
 // 36 public C entry points retired from `ui.c`.
 pub unsafe extern "C" fn ui_rgb_attached() -> bool {
-    unsafe { reovim_ui_rgb_attached(&raw const reovim_ui_host) }
+    unsafe { reovim_ui_rgb_attached() }
 }
 pub unsafe extern "C" fn ui_gui_attached() -> bool {
-    unsafe { reovim_ui_gui_attached(&raw const reovim_ui_host) }
+    unsafe { reovim_ui_gui_attached() }
 }
 pub unsafe extern "C" fn ui_override() -> bool {
-    unsafe { reovim_ui_override(&raw const reovim_ui_host) }
+    unsafe { reovim_ui_override() }
 }
 pub unsafe extern "C" fn ui_active() -> usize {
-    unsafe { reovim_ui_active(&raw const reovim_ui_host) }
+    unsafe { reovim_ui_active() }
 }
 pub unsafe extern "C" fn ui_refresh() {
-    unsafe { reovim_ui_refresh(&raw const reovim_ui_host) }
+    unsafe { reovim_ui_refresh() }
 }
 pub unsafe extern "C" fn ui_default_colors_set() {
-    unsafe { reovim_ui_default_colors_set(&raw const reovim_ui_host) }
+    unsafe { reovim_ui_default_colors_set() }
 }
 pub unsafe extern "C" fn ui_busy_start() {
-    unsafe { reovim_ui_busy_start(&raw const reovim_ui_host) }
+    unsafe { reovim_ui_busy_start() }
 }
 pub unsafe extern "C" fn ui_busy_stop() {
-    unsafe { reovim_ui_busy_stop(&raw const reovim_ui_host) }
+    unsafe { reovim_ui_busy_stop() }
 }
 pub unsafe extern "C" fn vim_beep(val: u32) {
-    unsafe { reovim_vim_beep(val, &raw const reovim_ui_host) }
+    unsafe { reovim_vim_beep(val) }
 }
 pub unsafe extern "C" fn do_autocmd_uienter_all() {
-    unsafe { reovim_do_autocmd_uienter_all(&raw const reovim_ui_host) }
+    unsafe { reovim_do_autocmd_uienter_all() }
 }
 pub unsafe extern "C" fn ui_can_attach_more() -> bool {
-    unsafe { reovim_ui_can_attach_more(&raw const reovim_ui_host) }
+    unsafe { reovim_ui_can_attach_more() }
 }
 pub unsafe extern "C" fn ui_cursor_goto(new_row: i32, new_col: i32) {
-    unsafe { reovim_ui_cursor_goto(new_row, new_col, &raw const reovim_ui_host) }
+    unsafe { reovim_ui_cursor_goto(new_row, new_col) }
 }
 pub unsafe extern "C" fn ui_grid_cursor_goto(grid_handle: i32, new_row: i32, new_col: i32) {
-    unsafe { reovim_ui_grid_cursor_goto(grid_handle, new_row, new_col, &raw const reovim_ui_host) }
+    unsafe { reovim_ui_grid_cursor_goto(grid_handle, new_row, new_col) }
 }
 pub unsafe extern "C" fn ui_check_cursor_grid(grid_handle: i32) {
-    unsafe { reovim_ui_check_cursor_grid(grid_handle, &raw const reovim_ui_host) }
+    unsafe { reovim_ui_check_cursor_grid(grid_handle) }
 }
 pub unsafe extern "C" fn ui_mode_info_set() {
-    unsafe { reovim_ui_mode_info_set(&raw const reovim_ui_host) }
+    unsafe { reovim_ui_mode_info_set() }
 }
 pub unsafe extern "C" fn ui_current_row() -> i32 {
-    unsafe { reovim_ui_current_row(&raw const reovim_ui_host) }
+    unsafe { reovim_ui_current_row() }
 }
 pub unsafe extern "C" fn ui_current_col() -> i32 {
-    unsafe { reovim_ui_current_col(&raw const reovim_ui_host) }
+    unsafe { reovim_ui_current_col() }
 }
 pub unsafe extern "C" fn ui_flush() {
-    unsafe { reovim_ui_flush(&raw const reovim_ui_host) }
+    unsafe { reovim_ui_flush() }
 }
 pub unsafe extern "C" fn ui_cursor_shape() {
-    unsafe { reovim_ui_cursor_shape(&raw const reovim_ui_host) }
+    unsafe { reovim_ui_cursor_shape() }
 }
 pub unsafe extern "C" fn ui_has(ext: i32) -> bool {
-    unsafe { reovim_ui_has(ext, &raw const reovim_ui_host) }
+    unsafe { reovim_ui_has(ext) }
 }
 pub unsafe extern "C" fn ui_call_event(name: *mut u8, args: ApiArray) {
-    unsafe { reovim_ui_call_event(name, args, &raw const reovim_ui_host) }
+    unsafe { reovim_ui_call_event(name, args) }
 }
 pub unsafe extern "C" fn ui_add_cb(ns_id: u32, cb: i32, ext_widgets: *const bool) {
-    unsafe { reovim_ui_add_cb(ns_id, cb, ext_widgets, &raw const reovim_ui_host) }
+    unsafe { reovim_ui_add_cb(ns_id, cb, ext_widgets) }
 }
 pub unsafe extern "C" fn ui_remove_cb(ns_id: u32, checkerr: bool) {
-    unsafe { reovim_ui_remove_cb(ns_id, checkerr, &raw const reovim_ui_host) }
+    unsafe { reovim_ui_remove_cb(ns_id, checkerr) }
 }
 
 // 74 generated `ui_call_*` / `ui_composed_call_*` dispatchers from `ui_events_call.generated.h`.
@@ -322,7 +313,7 @@ pub unsafe extern "C" fn ui_call_mode_info_set(enabled: bool, cursor_styles: Api
             i += 1;
         }
         if any_call {
-            reovim_ui_log(c"mode_info_set".as_ptr().cast(), &raw const reovim_ui_host);
+            reovim_ui_log(c"mode_info_set".as_ptr().cast());
         }
     }
 }
@@ -340,7 +331,7 @@ pub unsafe extern "C" fn ui_call_update_menu() {
             i += 1;
         }
         if any_call {
-            reovim_ui_log(c"update_menu".as_ptr().cast(), &raw const reovim_ui_host);
+            reovim_ui_log(c"update_menu".as_ptr().cast());
         }
     }
 }
@@ -358,7 +349,7 @@ pub unsafe extern "C" fn ui_call_busy_start() {
             i += 1;
         }
         if any_call {
-            reovim_ui_log(c"busy_start".as_ptr().cast(), &raw const reovim_ui_host);
+            reovim_ui_log(c"busy_start".as_ptr().cast());
         }
     }
 }
@@ -376,7 +367,7 @@ pub unsafe extern "C" fn ui_call_busy_stop() {
             i += 1;
         }
         if any_call {
-            reovim_ui_log(c"busy_stop".as_ptr().cast(), &raw const reovim_ui_host);
+            reovim_ui_log(c"busy_stop".as_ptr().cast());
         }
     }
 }
@@ -394,7 +385,7 @@ pub unsafe extern "C" fn ui_call_mouse_on() {
             i += 1;
         }
         if any_call {
-            reovim_ui_log(c"mouse_on".as_ptr().cast(), &raw const reovim_ui_host);
+            reovim_ui_log(c"mouse_on".as_ptr().cast());
         }
     }
 }
@@ -412,7 +403,7 @@ pub unsafe extern "C" fn ui_call_mouse_off() {
             i += 1;
         }
         if any_call {
-            reovim_ui_log(c"mouse_off".as_ptr().cast(), &raw const reovim_ui_host);
+            reovim_ui_log(c"mouse_off".as_ptr().cast());
         }
     }
 }
@@ -430,7 +421,7 @@ pub unsafe extern "C" fn ui_call_mode_change(mode: ApiString, mode_idx: i64) {
             i += 1;
         }
         if any_call {
-            reovim_ui_log(c"mode_change".as_ptr().cast(), &raw const reovim_ui_host);
+            reovim_ui_log(c"mode_change".as_ptr().cast());
         }
     }
 }
@@ -448,7 +439,7 @@ pub unsafe extern "C" fn ui_call_bell() {
             i += 1;
         }
         if any_call {
-            reovim_ui_log(c"bell".as_ptr().cast(), &raw const reovim_ui_host);
+            reovim_ui_log(c"bell".as_ptr().cast());
         }
     }
 }
@@ -466,7 +457,7 @@ pub unsafe extern "C" fn ui_call_visual_bell() {
             i += 1;
         }
         if any_call {
-            reovim_ui_log(c"visual_bell".as_ptr().cast(), &raw const reovim_ui_host);
+            reovim_ui_log(c"visual_bell".as_ptr().cast());
         }
     }
 }
@@ -484,7 +475,7 @@ pub unsafe extern "C" fn ui_call_flush() {
             i += 1;
         }
         if any_call {
-            reovim_ui_log(c"flush".as_ptr().cast(), &raw const reovim_ui_host);
+            reovim_ui_log(c"flush".as_ptr().cast());
         }
     }
 }
@@ -527,7 +518,7 @@ pub unsafe extern "C" fn ui_call_suspend() {
             i += 1;
         }
         if any_call {
-            reovim_ui_log(c"suspend".as_ptr().cast(), &raw const reovim_ui_host);
+            reovim_ui_log(c"suspend".as_ptr().cast());
         }
     }
 }
@@ -545,7 +536,7 @@ pub unsafe extern "C" fn ui_call_set_title(title: ApiString) {
             i += 1;
         }
         if any_call {
-            reovim_ui_log(c"set_title".as_ptr().cast(), &raw const reovim_ui_host);
+            reovim_ui_log(c"set_title".as_ptr().cast());
         }
     }
 }
@@ -563,7 +554,7 @@ pub unsafe extern "C" fn ui_call_set_icon(icon: ApiString) {
             i += 1;
         }
         if any_call {
-            reovim_ui_log(c"set_icon".as_ptr().cast(), &raw const reovim_ui_host);
+            reovim_ui_log(c"set_icon".as_ptr().cast());
         }
     }
 }
@@ -581,7 +572,7 @@ pub unsafe extern "C" fn ui_call_screenshot(path: ApiString) {
             i += 1;
         }
         if any_call {
-            reovim_ui_log(c"screenshot".as_ptr().cast(), &raw const reovim_ui_host);
+            reovim_ui_log(c"screenshot".as_ptr().cast());
         }
     }
 }
@@ -599,7 +590,7 @@ pub unsafe extern "C" fn ui_call_option_set(name: ApiString, value: ApiObject) {
             i += 1;
         }
         if any_call {
-            reovim_ui_log(c"option_set".as_ptr().cast(), &raw const reovim_ui_host);
+            reovim_ui_log(c"option_set".as_ptr().cast());
         }
     }
 }
@@ -617,7 +608,7 @@ pub unsafe extern "C" fn ui_call_chdir(path: ApiString) {
             i += 1;
         }
         if any_call {
-            reovim_ui_log(c"chdir".as_ptr().cast(), &raw const reovim_ui_host);
+            reovim_ui_log(c"chdir".as_ptr().cast());
         }
     }
 }
@@ -635,7 +626,7 @@ pub unsafe extern "C" fn ui_call_stop() {
             i += 1;
         }
         if any_call {
-            reovim_ui_log(c"stop".as_ptr().cast(), &raw const reovim_ui_host);
+            reovim_ui_log(c"stop".as_ptr().cast());
         }
     }
 }
@@ -659,10 +650,7 @@ pub unsafe extern "C" fn ui_call_default_colors_set(
             i += 1;
         }
         if any_call {
-            reovim_ui_log(
-                c"default_colors_set".as_ptr().cast(),
-                &raw const reovim_ui_host,
-            );
+            reovim_ui_log(c"default_colors_set".as_ptr().cast());
         }
     }
 }
@@ -696,7 +684,7 @@ pub unsafe extern "C" fn ui_call_hl_attr_define(
             i += 1;
         }
         if any_call {
-            reovim_ui_log(c"hl_attr_define".as_ptr().cast(), &raw const reovim_ui_host);
+            reovim_ui_log(c"hl_attr_define".as_ptr().cast());
         }
     }
 }
@@ -714,7 +702,7 @@ pub unsafe extern "C" fn ui_call_hl_group_set(name: ApiString, id: i64) {
             i += 1;
         }
         if any_call {
-            reovim_ui_log(c"hl_group_set".as_ptr().cast(), &raw const reovim_ui_host);
+            reovim_ui_log(c"hl_group_set".as_ptr().cast());
         }
     }
 }
@@ -733,7 +721,7 @@ pub unsafe extern "C" fn ui_call_grid_resize(grid: i64, width: i64, height: i64)
             i += 1;
         }
         if any_call {
-            reovim_ui_log(c"grid_resize".as_ptr().cast(), &raw const reovim_ui_host);
+            reovim_ui_log(c"grid_resize".as_ptr().cast());
         }
     }
 }
@@ -751,7 +739,7 @@ pub unsafe extern "C" fn ui_composed_call_grid_resize(grid: i64, width: i64, hei
             i += 1;
         }
         if any_call {
-            reovim_ui_log(c"grid_resize".as_ptr().cast(), &raw const reovim_ui_host);
+            reovim_ui_log(c"grid_resize".as_ptr().cast());
         }
     }
 }
@@ -769,7 +757,7 @@ pub unsafe extern "C" fn ui_call_grid_clear(grid: i64) {
             i += 1;
         }
         if any_call {
-            reovim_ui_log(c"grid_clear".as_ptr().cast(), &raw const reovim_ui_host);
+            reovim_ui_log(c"grid_clear".as_ptr().cast());
         }
     }
 }
@@ -788,10 +776,7 @@ pub unsafe extern "C" fn ui_call_grid_cursor_goto(grid: i64, row: i64, col: i64)
             i += 1;
         }
         if any_call {
-            reovim_ui_log(
-                c"grid_cursor_goto".as_ptr().cast(),
-                &raw const reovim_ui_host,
-            );
+            reovim_ui_log(c"grid_cursor_goto".as_ptr().cast());
         }
     }
 }
@@ -809,10 +794,7 @@ pub unsafe extern "C" fn ui_composed_call_grid_cursor_goto(grid: i64, row: i64, 
             i += 1;
         }
         if any_call {
-            reovim_ui_log(
-                c"grid_cursor_goto".as_ptr().cast(),
-                &raw const reovim_ui_host,
-            );
+            reovim_ui_log(c"grid_cursor_goto".as_ptr().cast());
         }
     }
 }
@@ -839,7 +821,7 @@ pub unsafe extern "C" fn ui_call_grid_scroll(
             i += 1;
         }
         if any_call {
-            reovim_ui_log(c"grid_scroll".as_ptr().cast(), &raw const reovim_ui_host);
+            reovim_ui_log(c"grid_scroll".as_ptr().cast());
         }
     }
 }
@@ -865,7 +847,7 @@ pub unsafe extern "C" fn ui_composed_call_grid_scroll(
             i += 1;
         }
         if any_call {
-            reovim_ui_log(c"grid_scroll".as_ptr().cast(), &raw const reovim_ui_host);
+            reovim_ui_log(c"grid_scroll".as_ptr().cast());
         }
     }
 }
@@ -930,7 +912,7 @@ pub unsafe extern "C" fn ui_call_raw_line(
             i += 1;
         }
         if any_call {
-            reovim_ui_log(c"raw_line".as_ptr().cast(), &raw const reovim_ui_host);
+            reovim_ui_log(c"raw_line".as_ptr().cast());
         }
     }
 }
@@ -969,7 +951,7 @@ pub unsafe extern "C" fn ui_composed_call_raw_line(
             i += 1;
         }
         if any_call {
-            reovim_ui_log(c"raw_line".as_ptr().cast(), &raw const reovim_ui_host);
+            reovim_ui_log(c"raw_line".as_ptr().cast());
         }
     }
 }
@@ -1217,7 +1199,7 @@ pub unsafe extern "C" fn ui_call_msg_set_pos(
             i += 1;
         }
         if any_call {
-            reovim_ui_log(c"msg_set_pos".as_ptr().cast(), &raw const reovim_ui_host);
+            reovim_ui_log(c"msg_set_pos".as_ptr().cast());
         }
     }
 }
@@ -1254,7 +1236,7 @@ pub unsafe extern "C" fn ui_call_win_viewport(
             i += 1;
         }
         if any_call {
-            reovim_ui_log(c"win_viewport".as_ptr().cast(), &raw const reovim_ui_host);
+            reovim_ui_log(c"win_viewport".as_ptr().cast());
         }
     }
 }
@@ -1279,10 +1261,7 @@ pub unsafe extern "C" fn ui_call_win_viewport_margins(
             i += 1;
         }
         if any_call {
-            reovim_ui_log(
-                c"win_viewport_margins".as_ptr().cast(),
-                &raw const reovim_ui_host,
-            );
+            reovim_ui_log(c"win_viewport_margins".as_ptr().cast());
         }
     }
 }
@@ -1875,7 +1854,7 @@ pub unsafe extern "C" fn ui_call_error_exit(status: i64) {
             i += 1;
         }
         if any_call {
-            reovim_ui_log(c"error_exit".as_ptr().cast(), &raw const reovim_ui_host);
+            reovim_ui_log(c"error_exit".as_ptr().cast());
         }
     }
 }

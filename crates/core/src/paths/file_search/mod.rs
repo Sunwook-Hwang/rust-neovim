@@ -45,9 +45,7 @@ pub(crate) unsafe fn free_findfile() {
 
 use crate::autocmd::apply_autocmds;
 use crate::ffi::libc_ext::isalpha;
-use crate::foundations::memory_retired::reovim_allocation_host;
 use crate::grapheme::utf8proc_grapheme_break_stateful;
-use crate::options::retired::REOVIM_OPTION_HOST as reovim_option_host;
 use crate::paths::retired::{
     entry_expand_wildcards as expand_wildcards, entry_path_fnamecmp as path_fnamecmp,
     entry_path_fnamencmp as path_fnamencmp, entry_pathcmp as pathcmp,
@@ -60,8 +58,6 @@ unsafe extern "C" fn get_cursor_line_ptr_c() -> *mut u8 {
 }
 use crate::upcalls_l4_eval::reovim_upcall_l4e_e_eval_to_string_safe as eval_to_string_safe;
 use crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str as set_vim_var_string;
-use crate::value::mbyte::retired::reovim_mbyte_host;
-use crate::value::typval_retired::reovim_value_host;
 
 unsafe extern "C-unwind" fn fs_eval_to_string_safe(
     arg: *mut u8,
@@ -111,8 +107,7 @@ unsafe extern "C" fn fs_fileid(path: *const u8, id: *mut FileId) -> bool {
 
 unsafe extern "C" fn fs_buffer_name() -> *mut u8 {
     unsafe {
-        let win = &crate::value::window::reovim_window_host;
-        *(*win.current_buf())
+        *(*crate::value::window::host::current_buf())
             .cast::<u8>()
             .add(crate::value::window::BUFFER_FULL_NAME)
             .cast::<*mut u8>()
@@ -121,30 +116,21 @@ unsafe extern "C" fn fs_buffer_name() -> *mut u8 {
 
 unsafe extern "C" fn fs_column() -> i32 {
     unsafe {
-        let win = &crate::value::window::reovim_window_host;
-        (*(*win.current_win())
+        (*(*crate::value::window::host::current_win())
             .cast::<u8>()
-            .add(win.win_cursor())
+            .add(crate::value::window::host::win_cursor())
             .cast::<crate::value::mbyte::Position>())
         .col
     }
 }
 
 unsafe extern "C" fn fs_expr() -> *mut u8 {
-    unsafe {
-        *crate::options::option_variable(
-            &(*crate::host_tables::option()),
-            K_OPT_INCLUDEEXPR,
-            OPT_LOCAL,
-        )
-        .cast::<*mut u8>()
-    }
+    unsafe { *crate::options::option_variable(K_OPT_INCLUDEEXPR, OPT_LOCAL).cast::<*mut u8>() }
 }
 
 unsafe extern "C" fn fs_expr_script() -> crate::value::abi_types::ScriptContext {
     unsafe {
-        let win = &crate::value::window::reovim_window_host;
-        *(*win.current_buf())
+        *(*crate::value::window::host::current_buf())
             .cast::<u8>()
             .add(crate::options::BUFFER_SCRIPT_CONTEXTS)
             .cast::<crate::value::abi_types::ScriptContext>()
@@ -154,8 +140,11 @@ unsafe extern "C" fn fs_expr_script() -> crate::value::abi_types::ScriptContext 
 
 unsafe extern "C" fn fs_insecure() -> bool {
     unsafe {
-        let win = &crate::value::window::reovim_window_host;
-        was_set_insecurely(*win.current_win(), K_OPT_INCLUDEEXPR, OPT_LOCAL) != 0
+        was_set_insecurely(
+            *crate::value::window::host::current_win(),
+            K_OPT_INCLUDEEXPR,
+            OPT_LOCAL,
+        ) != 0
     }
 }
 
@@ -182,33 +171,22 @@ unsafe extern "C-unwind" fn fs_name_error(name: *const u8) {
 
 unsafe extern "C-unwind" fn fs_apply_cd(event: i32, pattern: *mut u8, directory: *mut u8) {
     unsafe {
-        let win = &crate::value::window::reovim_window_host;
         apply_autocmds(
             event,
             pattern.cast(),
             directory.cast(),
             false,
-            *win.current_buf(),
+            *crate::value::window::host::current_buf(),
         );
     }
 }
 
 unsafe extern "C" fn fs_local_path() -> *mut u8 {
-    unsafe {
-        *crate::options::option_variable(&(*crate::host_tables::option()), K_OPT_PATH, OPT_LOCAL)
-            .cast::<*mut u8>()
-    }
+    unsafe { *crate::options::option_variable(K_OPT_PATH, OPT_LOCAL).cast::<*mut u8>() }
 }
 
 unsafe extern "C" fn fs_suffixes() -> *mut u8 {
-    unsafe {
-        *crate::options::option_variable(
-            &(*crate::host_tables::option()),
-            K_OPT_SUFFIXESADD,
-            OPT_LOCAL,
-        )
-        .cast::<*mut u8>()
-    }
+    unsafe { *crate::options::option_variable(K_OPT_SUFFIXESADD, OPT_LOCAL).cast::<*mut u8>() }
 }
 
 unsafe extern "C-unwind" fn fs_find_error(message: *const u8, name: *const u8) {
@@ -233,8 +211,7 @@ pub(crate) unsafe extern "C-unwind" fn fs_init_error(invalid_depth: bool) {
 }
 
 static STATE_HOST: StateCfg = StateCfg {
-    alloc: &raw const reovim_allocation_host,
-    mbyte: (&raw const reovim_mbyte_host).cast(),
+    mbyte: core::ptr::null(),
     scratch: &raw mut FF_EXPAND_BUFFER,
     maxpath: MAXPATHL,
     ignore_case: (&raw const crate::startup::globals_retired::p_fic).cast::<i32>(),
@@ -266,7 +243,6 @@ static CURSOR_HOST: cursor::CursorCfg<crate::value::abi_types::ScriptContext> = 
 
 static CD_HOST: cd::CdCfg = cd::CdCfg {
     state: &raw const STATE_HOST,
-    values: &raw const reovim_value_host,
     namebuf: ((&raw mut crate::startup::globals_retired::NameBuff).cast::<[u8; MAXPATHL]>()).cast(),
     namecap: MAXPATHL,
     alpha: isalpha,
@@ -291,7 +267,7 @@ static CD_HOST: cd::CdCfg = cd::CdCfg {
 
 static FIND_HOST: find::FindCfg = find::FindCfg {
     state: &raw const STATE_HOST,
-    options: (&raw const reovim_option_host).cast(),
+    options: core::ptr::null(),
     namebuf: ((&raw mut crate::startup::globals_retired::NameBuff).cast::<[u8; MAXPATHL]>()).cast(),
     alpha: isalpha,
     path: (&raw const crate::startup::globals_retired::p_path).cast::<*mut u8>(),
@@ -317,7 +293,7 @@ static FIND_HOST: find::FindCfg = find::FindCfg {
 };
 
 static WALK_HOST: iterate::WalkCfg = iterate::WalkCfg {
-    options: (&raw const reovim_option_host).cast(),
+    options: core::ptr::null(),
     interrupted: (&raw const crate::startup::globals_retired::got_int).cast::<bool>(),
     breakcheck: fs_breakcheck,
     expand: expand_wildcards,

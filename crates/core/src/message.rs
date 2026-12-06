@@ -41,7 +41,6 @@ pub struct SourceFrame {
     pub info: *mut c_void,
 }
 use crate::ffi::libc_ext::snprintf;
-use retired::reovim_message_core_host;
 #[repr(C)]
 pub struct MessageData {
     pub source: ApiString,
@@ -50,94 +49,91 @@ pub struct MessageData {
     pub status: ApiString,
     pub data: crate::script::api_object::ApiDict,
 }
-#[repr(C)]
-pub struct Host(pub u8);
-unsafe fn free_highlighted(message: Highlighted, h: &Host) {
+unsafe fn free_highlighted(message: Highlighted) {
     unsafe {
         for i in 0..message.size {
-            (*h.allocation()).free((*message.items.add(i)).text.data.cast());
+            reovim_base::allocation::ops::free((*message.items.add(i)).text.data.cast());
         }
-        (*h.allocation()).free(message.items.cast());
+        reovim_base::allocation::ops::free(message.items.cast());
     }
 }
-unsafe fn free_history(entry: *mut History, h: &Host) {
+unsafe fn free_history(entry: *mut History) {
     unsafe {
         if (*entry).next.is_null() {
-            *h.last() = (*entry).previous;
+            *host::last() = (*entry).previous;
         } else {
             (*(*entry).next).previous = (*entry).previous;
         }
         if (*entry).previous.is_null() {
-            *h.first() = (*entry).next;
+            *host::first() = (*entry).next;
         } else {
             (*(*entry).previous).next = (*entry).next;
         }
-        if entry == *h.temporary() {
-            *h.temporary() = (*entry).next;
+        if entry == *host::temporary() {
+            *host::temporary() = (*entry).next;
         }
-        free_highlighted((*entry).message, h);
-        (*h.allocation()).free((*entry).kind.cast());
-        (*h.allocation()).free(entry.cast());
+        free_highlighted((*entry).message);
+        reovim_base::allocation::ops::free((*entry).kind.cast());
+        reovim_base::allocation::ops::free(entry.cast());
     }
 }
-unsafe fn clear_history(keep: i32, h: &Host) {
+unsafe fn clear_history(keep: i32) {
     unsafe {
-        while *h.length() > keep || (keep == 0 && !(*h.first()).is_null()) {
-            *h.length() -= i32::from(!(**h.first()).temporary);
-            free_history(*h.first(), h);
+        while *host::length() > keep || (keep == 0 && !(*host::first()).is_null()) {
+            *host::length() -= i32::from(!(**host::first()).temporary);
+            free_history(*host::first());
         }
     }
 }
-unsafe fn clear_temporary(h: &Host) {
+unsafe fn clear_temporary() {
     unsafe {
-        while !(*h.temporary()).is_null() {
-            let next = (**h.temporary()).next;
-            if (**h.temporary()).temporary {
-                free_history(*h.temporary(), h);
+        while !(*host::temporary()).is_null() {
+            let next = (**host::temporary()).next;
+            if (**host::temporary()).temporary {
+                free_history(*host::temporary());
             }
-            *h.temporary() = next;
+            *host::temporary() = next;
         }
     }
 }
-unsafe fn add_highlighted(message: Highlighted, temporary: bool, h: &Host) {
+unsafe fn add_highlighted(message: Highlighted, temporary: bool) {
     unsafe {
-        if *h.clear_temporary() {
-            clear_temporary(h);
-            *h.clear_temporary() = false;
+        if *host::clear_temporary() {
+            clear_temporary();
+            *host::clear_temporary() = false;
         }
-        if *h.history_off() || *h.silent() != 0 {
-            free_highlighted(message, h);
+        if *host::history_off() || *host::silent() != 0 {
+            free_highlighted(message);
             return;
         }
-        let entry = (*h.allocation())
-            .malloc(core::mem::size_of::<History>())
-            .cast::<History>();
+        let entry =
+            reovim_base::allocation::ops::malloc(core::mem::size_of::<History>()).cast::<History>();
         (*entry).message = message;
         (*entry).temporary = temporary;
-        (*entry).kind = if (*h.kind()).is_null() {
+        (*entry).kind = if (*host::kind()).is_null() {
             ptr::null_mut()
         } else {
-            crate::allocation::reovim_xstrdup(*h.kind(), h.allocation())
+            crate::allocation::reovim_xstrdup(*host::kind())
         };
-        (*entry).previous = *h.last();
+        (*entry).previous = *host::last();
         (*entry).next = ptr::null_mut();
-        (*entry).append = *h.append();
-        if (*h.first()).is_null() {
-            *h.first() = entry;
+        (*entry).append = *host::append();
+        if (*host::first()).is_null() {
+            *host::first() = entry;
         }
-        if !(*h.last()).is_null() {
-            (**h.last()).next = entry;
+        if !(*host::last()).is_null() {
+            (**host::last()).next = entry;
         }
-        if (*h.temporary()).is_null() {
-            *h.temporary() = entry;
+        if (*host::temporary()).is_null() {
+            *host::temporary() = entry;
         }
-        *h.length() += i32::from(!temporary);
-        *h.last() = entry;
-        *h.history_added() = true;
-        clear_history(*h.maximum(), h);
+        *host::length() += i32::from(!temporary);
+        *host::last() = entry;
+        *host::history_added() = true;
+        clear_history(*host::maximum());
     }
 }
-unsafe fn add_history(mut text: *const u8, len: i32, highlight: i32, h: &Host) {
+unsafe fn add_history(mut text: *const u8, len: i32, highlight: i32) {
     unsafe {
         let mut size = if len < 0 {
             crate::garray::string_len(text)
@@ -154,10 +150,12 @@ unsafe fn add_history(mut text: *const u8, len: i32, highlight: i32, h: &Host) {
         if size == 0 {
             return;
         }
-        let data = crate::allocation::reovim_xmemdupz(text.cast(), size, h.allocation()).cast();
-        let items = (*h.allocation())
-            .realloc(ptr::null_mut(), 8 * core::mem::size_of::<Chunk>())
-            .cast::<Chunk>();
+        let data = crate::allocation::reovim_xmemdupz(text.cast(), size).cast();
+        let items = reovim_base::allocation::ops::realloc(
+            ptr::null_mut(),
+            8 * core::mem::size_of::<Chunk>(),
+        )
+        .cast::<Chunk>();
         items.write(Chunk {
             text: ApiString { data, size },
             highlight,
@@ -169,7 +167,6 @@ unsafe fn add_history(mut text: *const u8, len: i32, highlight: i32, h: &Host) {
                 items,
             },
             false,
-            h,
         );
     }
 }
@@ -181,55 +178,55 @@ unsafe fn line_start(mut chunk: *mut Scroll) -> *mut Scroll {
         chunk
     }
 }
-unsafe fn end_line(h: &Host) {
+unsafe fn end_line() {
     unsafe {
-        if !(*h.scroll_last()).is_null() {
-            (**h.scroll_last()).eol = 1;
+        if !(*host::scroll_last()).is_null() {
+            (**host::scroll_last()).eol = 1;
         }
     }
 }
-unsafe fn clear_scroll(all: bool, h: &Host) {
+unsafe fn clear_scroll(all: bool) {
     unsafe {
         let last = if all {
-            h.scroll_last()
+            host::scroll_last()
         } else {
-            if (*h.scroll_last()).is_null() {
+            if (*host::scroll_last()).is_null() {
                 return;
             }
-            ptr::addr_of_mut!((*line_start(*h.scroll_last())).previous)
+            ptr::addr_of_mut!((*line_start(*host::scroll_last())).previous)
         };
         while !(*last).is_null() {
             let previous = (**last).previous;
-            (*h.allocation()).free((*last).cast());
+            reovim_base::allocation::ops::free((*last).cast());
             *last = previous;
         }
     }
 }
-unsafe fn restart_scroll(h: &Host) {
+unsafe fn restart_scroll() {
     unsafe {
-        *h.scroll_clear() = 2;
-        if (*h.scroll_last()).is_null() || (**h.scroll_last()).eol != 0 {
+        *host::scroll_clear() = 2;
+        if (*host::scroll_last()).is_null() || (**host::scroll_last()).eol != 0 {
             return;
         }
-        let mut chunk = line_start(*h.scroll_last());
-        *h.scroll_last() = (*chunk).previous;
-        if !(*h.scroll_last()).is_null() {
-            (**h.scroll_last()).next = ptr::null_mut();
+        let mut chunk = line_start(*host::scroll_last());
+        *host::scroll_last() = (*chunk).previous;
+        if !(*host::scroll_last()).is_null() {
+            (**host::scroll_last()).next = ptr::null_mut();
         }
         while !chunk.is_null() {
             let next = (*chunk).next;
-            (*h.allocation()).free(chunk.cast());
+            reovim_base::allocation::ops::free(chunk.cast());
             chunk = next;
         }
     }
 }
-unsafe fn start_scroll(h: &Host) {
+unsafe fn start_scroll() {
     unsafe {
-        if *h.scroll_clear() == 2 {
-            restart_scroll(h);
+        if *host::scroll_clear() == 2 {
+            restart_scroll();
         } else {
-            end_line(h);
-            *h.scroll_clear() = 2;
+            end_line();
+            *host::scroll_clear() = 2;
         }
     }
 }
@@ -239,67 +236,72 @@ unsafe fn store_scroll(
     highlight: i32,
     column: *mut i32,
     finish: i32,
-    h: &Host,
 ) {
     unsafe {
-        if *h.scroll_clear() == 1 || *h.scroll_clear() == 3 {
-            clear_scroll(*h.scroll_clear() == 1, h);
-            end_line(h);
-            if *h.scroll_clear() == 3 && end > *start && **start == b'\n' {
+        if *host::scroll_clear() == 1 || *host::scroll_clear() == 3 {
+            clear_scroll(*host::scroll_clear() == 1);
+            end_line();
+            if *host::scroll_clear() == 3 && end > *start && **start == b'\n' {
                 *start = (*start).add(1);
             }
-            *h.scroll_clear() = 0;
+            *host::scroll_clear() = 0;
         }
         if end > *start {
             let size = end.offset_from(*start) as usize;
-            let chunk = (*h.allocation())
-                .malloc(core::mem::offset_of!(Scroll, text) + size + 1)
-                .cast::<Scroll>();
+            let chunk = reovim_base::allocation::ops::malloc(
+                core::mem::offset_of!(Scroll, text) + size + 1,
+            )
+            .cast::<Scroll>();
             (*chunk).eol = finish as i8;
             (*chunk).column = *column;
             (*chunk).highlight = highlight;
             let data = ptr::addr_of_mut!((*chunk).text).cast::<u8>();
             ptr::copy_nonoverlapping(*start, data, size);
             *data.add(size) = 0;
-            (*chunk).previous = *h.scroll_last();
-            if !(*h.scroll_last()).is_null() {
-                (**h.scroll_last()).next = chunk;
+            (*chunk).previous = *host::scroll_last();
+            if !(*host::scroll_last()).is_null() {
+                (**host::scroll_last()).next = chunk;
             }
-            *h.scroll_last() = chunk;
+            *host::scroll_last() = chunk;
             (*chunk).next = ptr::null_mut();
-        } else if finish != 0 && !(*h.scroll_last()).is_null() {
-            (**h.scroll_last()).eol = 1;
+        } else if finish != 0 && !(*host::scroll_last()).is_null() {
+            (**host::scroll_last()).eol = 1;
         }
         *start = end;
         *column = 0;
     }
 }
 macro_rules! export {
- ($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$h:ident,$body:block)=>{
+ ($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:block)=>{
  /// # Safety
  /// Native message storage and allocator lifetimes obey the original message contract.
- pub unsafe extern "C-unwind" fn $name($($arg:$ty,)*host:*const Host)->$ret {unsafe {let $h=&*host;$body}}
+ pub unsafe extern "C-unwind" fn $name($($arg:$ty),*)->$ret {unsafe {$body}}
  };
 }
-export!(reovim_hl_msg_free,(message:Highlighted)->(),h,{free_highlighted(message,h)});
-export!(reovim_msg_hist_add,(text:*const u8,len:i32,highlight:i32)->(),h,{add_history(text,len,highlight,h)});
-export!(reovim_msg_hist_add_multihl,(message:Highlighted,temporary:bool,data:*mut c_void)->(),h,{let _=data;add_highlighted(message,temporary,h)});
-export!(reovim_msg_hist_free_msg,(entry:*mut History)->(),h,{free_history(entry,h)});
-export!(reovim_msg_hist_clear,(keep:i32)->(),h,{clear_history(keep,h)});
-export!(reovim_msg_hist_clear_temp,()->(),h,{clear_temporary(h)});
-export!(reovim_store_sb_text,(start:*mut *const u8,end:*const u8,highlight:i32,column:*mut i32,finish:i32)->(),h,{store_scroll(start,end,highlight,column,finish,h)});
-export!(reovim_may_clear_sb_text,()->(),h,{flush_external(h);*h.scroll_clear()=1;*h.clear_temporary()=true;});
-export!(reovim_sb_text_start_cmdline,()->(),h,{start_scroll(h)});
-export!(reovim_sb_text_restart_cmdline,()->(),h,{restart_scroll(h)});
-export!(reovim_sb_text_end_cmdline,()->(),h,{*h.scroll_clear()=3;});
-export!(reovim_clear_sb_text,(all:bool)->(),h,{clear_scroll(all,h)});
-export!(reovim_msg_sb_start,(chunk:*mut Scroll)->*mut Scroll,h,{let _=h;line_start(chunk)});
-export!(reovim_msg_sb_eol,()->(),h,{end_line(h)});
+export!(reovim_hl_msg_free,(message:Highlighted)->(), {free_highlighted(message)});
+export!(reovim_msg_hist_add,(text:*const u8,len:i32,highlight:i32)->(), {add_history(text,len,highlight)});
+export!(reovim_msg_hist_add_multihl,(message:Highlighted,temporary:bool,data:*mut c_void)->(), {let _=data;add_highlighted(message,temporary)});
+export!(reovim_msg_hist_free_msg,(entry:*mut History)->(), {free_history(entry)});
+export!(reovim_msg_hist_clear,(keep:i32)->(), {clear_history(keep)});
+export!(reovim_msg_hist_clear_temp,()->(), {clear_temporary()});
+export!(reovim_store_sb_text,(start:*mut *const u8,end:*const u8,highlight:i32,column:*mut i32,finish:i32)->(), {store_scroll(start,end,highlight,column,finish)});
+export!(reovim_may_clear_sb_text,()->(), {flush_external();*host::scroll_clear()=1;*host::clear_temporary()=true;});
+export!(reovim_sb_text_start_cmdline,()->(), {start_scroll()});
+export!(reovim_sb_text_restart_cmdline,()->(), {restart_scroll()});
+export!(reovim_sb_text_end_cmdline,()->(), {*host::scroll_clear()=3;});
+export!(reovim_clear_sb_text,(all:bool)->(), {clear_scroll(all)});
+export!(reovim_msg_sb_start,(chunk:*mut Scroll)->*mut Scroll, {line_start(chunk)});
+export!(reovim_msg_sb_eol,()->(), {end_line()});
 
-unsafe fn special_text(cursor: *mut *const u8, spaces: bool, less: bool, h: &Host) -> *const u8 {
+unsafe fn special_text(cursor: *mut *const u8, spaces: bool, less: bool) -> *const u8 {
     unsafe {
-        let unescaped =
-            crate::text_unicode::reovim_text_mb_unescape(cursor, h.unescape_buffer(), 128, 254, 88);
+        let unescaped = crate::text_unicode::reovim_text_mb_unescape(
+            cursor,
+            host::unescape_buffer(),
+            128,
+            254,
+            88,
+        );
         if !unescaped.is_null() {
             return unescaped;
         }
@@ -331,7 +333,7 @@ unsafe fn special_text(cursor: *mut *const u8, spaces: bool, less: bool, h: &Hos
             *cursor = text;
             let decoded = crate::text_unicode::reovim_text_mb_unescape(
                 cursor,
-                h.unescape_buffer(),
+                host::unescape_buffer(),
                 128,
                 254,
                 88,
@@ -345,14 +347,14 @@ unsafe fn special_text(cursor: *mut *const u8, spaces: bool, less: bool, h: &Hos
             *cursor = text.add(usize::from(*text != 0));
         }
         if special || code < 32 || (spaces && code == 32) || (less && code == 60) {
-            return crate::keycodes::reovim_get_special_key_name(code, modifiers, h.keys());
+            return crate::keycodes::reovim_get_special_key_name(code, modifiers);
         }
-        *h.special_buffer() = code as u8;
-        *h.special_buffer().add(1) = 0;
-        h.special_buffer()
+        *host::special_buffer() = code as u8;
+        *host::special_buffer().add(1) = 0;
+        host::special_buffer()
     }
 }
-unsafe fn special_save(text: *const u8, spaces: bool, less: bool, h: &Host) -> *mut u8 {
+unsafe fn special_save(text: *const u8, spaces: bool, less: bool) -> *mut u8 {
     unsafe {
         let mut array = crate::garray::GArray {
             len: 0,
@@ -363,10 +365,10 @@ unsafe fn special_save(text: *const u8, spaces: bool, less: bool, h: &Host) -> *
         };
         let mut cursor = text;
         while *cursor != 0 {
-            let part = special_text(&mut cursor, spaces, less, h);
-            crate::garray::reovim_ga_concat(h.arrays(), &mut array, part);
+            let part = special_text(&mut cursor, spaces, less);
+            crate::garray::reovim_ga_concat(&mut array, part);
         }
-        crate::garray::reovim_ga_append(h.arrays(), &mut array, 0);
+        crate::garray::reovim_ga_append(&mut array, 0);
         array.data
     }
 }
@@ -380,7 +382,6 @@ unsafe fn special_arena(
     spaces: bool,
     less: bool,
     arena: *mut crate::allocation::Arena,
-    h: &Host,
 ) -> *mut u8 {
     // SAFETY: Caller guarantees `text` is a valid NUL-terminated byte string and `arena` is valid.
     unsafe {
@@ -396,7 +397,7 @@ unsafe fn special_arena(
         }
         if plain {
             let len = scan.offset_from(text) as usize;
-            return crate::allocation::reovim_arena_memdupz(arena, text, len, h.allocation());
+            return crate::allocation::reovim_arena_memdupz(arena, text, len);
         }
 
         // Single-pass stack buffer for typical key sequences (avoids calling `special_text` twice).
@@ -415,7 +416,7 @@ unsafe fn special_arena(
                 pos += 1;
                 cursor = cursor.add(1);
             } else {
-                let part = special_text(&mut cursor, spaces, less, h);
+                let part = special_text(&mut cursor, spaces, less);
                 let size = crate::garray::string_len(part);
                 if pos + size > stack_buf.len() {
                     overflow = true;
@@ -426,12 +427,7 @@ unsafe fn special_arena(
             }
         }
         if !overflow {
-            return crate::allocation::reovim_arena_memdupz(
-                arena,
-                stack_buf.as_ptr(),
-                pos,
-                h.allocation(),
-            );
+            return crate::allocation::reovim_arena_memdupz(arena, stack_buf.as_ptr(), pos);
         }
 
         // Slow fallback for outputs > 256 bytes.
@@ -442,12 +438,10 @@ unsafe fn special_arena(
                 length += 1;
                 cursor = cursor.add(1);
             } else {
-                length += crate::garray::string_len(special_text(&mut cursor, spaces, less, h));
+                length += crate::garray::string_len(special_text(&mut cursor, spaces, less));
             }
         }
-        let output =
-            crate::allocation::reovim_arena_alloc(arena, length + 1, false, h.allocation())
-                .cast::<u8>();
+        let output = crate::allocation::reovim_arena_alloc(arena, length + 1, false).cast::<u8>();
         let mut position = 0;
         cursor = text;
         while *cursor != 0 {
@@ -457,7 +451,7 @@ unsafe fn special_arena(
                 position += 1;
                 cursor = cursor.add(1);
             } else {
-                let part = special_text(&mut cursor, spaces, less, h);
+                let part = special_text(&mut cursor, spaces, less);
                 let size = crate::garray::string_len(part);
                 ptr::copy_nonoverlapping(part, output.add(position), size);
                 position += size;
@@ -467,10 +461,10 @@ unsafe fn special_arena(
         output
     }
 }
-unsafe fn special_buffer(mut text: *const u8, mut output: *mut u8, mut length: usize, h: &Host) {
+unsafe fn special_buffer(mut text: *const u8, mut output: *mut u8, mut length: usize) {
     unsafe {
         while *text != 0 {
-            let part = special_text(&mut text, false, false, h);
+            let part = special_text(&mut text, false, false);
             let size = crate::garray::string_len(part);
             if length <= size {
                 break;
@@ -482,76 +476,76 @@ unsafe fn special_buffer(mut text: *const u8, mut output: *mut u8, mut length: u
         *output = 0;
     }
 }
-export!(reovim_str2special,(cursor:*mut *const u8,spaces:bool,less:bool)->*const u8,h,{special_text(cursor,spaces,less,h)});
-export!(reovim_str2special_save,(text:*const u8,spaces:bool,less:bool)->*mut u8,h,{special_save(text,spaces,less,h)});
-export!(reovim_str2special_arena,(text:*const u8,spaces:bool,less:bool,arena:*mut crate::allocation::Arena)->*mut u8,h,{special_arena(text,spaces,less,arena,h)});
-export!(reovim_str2specialbuf,(text:*const u8,output:*mut u8,length:usize)->(),h,{special_buffer(text,output,length,h)});
+export!(reovim_str2special,(cursor:*mut *const u8,spaces:bool,less:bool)->*const u8, {special_text(cursor,spaces,less)});
+export!(reovim_str2special_save,(text:*const u8,spaces:bool,less:bool)->*mut u8, {special_save(text,spaces,less)});
+export!(reovim_str2special_arena,(text:*const u8,spaces:bool,less:bool,arena:*mut crate::allocation::Arena)->*mut u8, {special_arena(text,spaces,less,arena)});
+export!(reovim_str2specialbuf,(text:*const u8,output:*mut u8,length:usize)->(), {special_buffer(text,output,length)});
 
-unsafe fn set_kind(kind: *const u8, h: &Host) {
+unsafe fn set_kind(kind: *const u8) {
     unsafe {
-        flush_external(h);
-        *h.kind() = kind;
-        if !*h.append() {
-            *h.redirection_column() = 0;
+        flush_external();
+        *host::kind() = kind;
+        if !*host::append() {
+            *host::redirection_column() = 0;
         }
     }
 }
-unsafe fn verbose_enter(h: &Host) {
+unsafe fn verbose_enter() {
     unsafe {
-        if **h.verbose_file() != 0 {
-            *h.silent() += 1;
+        if **host::verbose_file() != 0 {
+            *host::silent() += 1;
         }
-        if !*h.skip_verbose() {
-            if *h.kind() != *h.verbose_kind() {
-                *h.previous_verbose_kind() = *h.kind();
+        if !*host::skip_verbose() {
+            if *host::kind() != *host::verbose_kind() {
+                *host::previous_verbose_kind() = *host::kind();
             }
-            set_kind(c"verbose".as_ptr().cast(), h);
+            set_kind(c"verbose".as_ptr().cast());
         }
-        *h.skip_verbose() = false;
+        *host::skip_verbose() = false;
     }
 }
-unsafe fn verbose_leave(h: &Host) {
+unsafe fn verbose_leave() {
     unsafe {
-        if **h.verbose_file() != 0 {
-            *h.silent() -= 1;
-            if *h.silent() < 0 {
-                *h.silent() = 0;
+        if **host::verbose_file() != 0 {
+            *host::silent() -= 1;
+            if *host::silent() < 0 {
+                *host::silent() = 0;
             }
         }
-        if !(*h.previous_verbose_kind()).is_null() {
-            set_kind(*h.previous_verbose_kind(), h);
-            *h.previous_verbose_kind() = ptr::null();
+        if !(*host::previous_verbose_kind()).is_null() {
+            set_kind(*host::previous_verbose_kind());
+            *host::previous_verbose_kind() = ptr::null();
         }
     }
 }
-export!(reovim_msg_ext_set_kind,(kind:*const u8)->(),h,{set_kind(kind,h)});
-export!(reovim_msg_ext_set_append,(append:bool)->(),h,{flush_external(h);*h.append()=append;});
-export!(reovim_msg_ext_set_trigger,(trigger:*const u8)->(),h,{flush_external(h);*h.trigger()=trigger;});
-export!(reovim_verbose_enter,()->(),h,{verbose_enter(h)});
-export!(reovim_verbose_leave,()->(),h,{verbose_leave(h)});
-export!(reovim_verbose_enter_scroll,()->(),h,{verbose_enter(h);if **h.verbose_file()==0 {*h.scroll()=1;}});
-export!(reovim_verbose_leave_scroll,()->(),h,{verbose_leave(h);if **h.verbose_file()==0 {*h.command_row()= *h.message_row();}});
+export!(reovim_msg_ext_set_kind,(kind:*const u8)->(), {set_kind(kind)});
+export!(reovim_msg_ext_set_append,(append:bool)->(), {flush_external();*host::append()=append;});
+export!(reovim_msg_ext_set_trigger,(trigger:*const u8)->(), {flush_external();*host::trigger()=trigger;});
+export!(reovim_verbose_enter,()->(), {verbose_enter()});
+export!(reovim_verbose_leave,()->(), {verbose_leave()});
+export!(reovim_verbose_enter_scroll,()->(), {verbose_enter();if **host::verbose_file()==0 {*host::scroll()=1;}});
+export!(reovim_verbose_leave_scroll,()->(), {verbose_leave();if **host::verbose_file()==0 {*host::command_row()= *host::message_row();}});
 
-unsafe fn puts(text: *const u8, highlight: i32, history: bool, h: &Host) {
+unsafe fn puts(text: *const u8, highlight: i32, history: bool) {
     unsafe {
-        deliver(text, -1, highlight, history, h);
+        deliver(text, -1, highlight, history);
     }
 }
-unsafe fn cluster(text: *const u8, size: i32, bounded: bool, h: &Host) -> i32 {
+unsafe fn cluster(text: *const u8, size: i32, bounded: bool) -> i32 {
     unsafe {
         crate::grapheme::reovim_cluster_len(
             text,
             size,
             bounded,
-            h.breaks(),
-            *h.arabic() != 0 && *h.bidi() == 0,
+            host::breaks(),
+            *host::arabic() != 0 && *host::bidi() == 0,
         )
     }
 }
-pub unsafe fn translated(code: i32, byte: bool, h: &Host) -> *mut u8 {
+pub unsafe fn translated(code: i32, byte: bool) -> *mut u8 {
     unsafe {
         let buf = crate::upcalls_l4_eval::reovim_upcall_l4e_t_transchar_buf();
-        let uhex = *h.display_flags() & h.uhex_mask() != 0;
+        let uhex = *host::display_flags() & host::uhex_mask() != 0;
         if byte && code >= 128 {
             crate::text::reovim_text_nonprint(buf, code, false, uhex);
             buf
@@ -567,103 +561,99 @@ pub unsafe fn translated(code: i32, byte: bool, h: &Host) -> *mut u8 {
         }
     }
 }
-unsafe fn unicode_cells(text: *const u8, h: &Host) -> i32 {
+unsafe fn unicode_cells(text: *const u8) -> i32 {
     unsafe {
-        let o = &*h.options();
         let widths = crate::value::mbyte::retired::reovim_width_options();
-        crate::unicode::reovim_unicode_ptr2cells(text, &widths, o.unicode_property())
+        crate::unicode::reovim_unicode_ptr2cells(
+            text,
+            &widths,
+            crate::options::host::unicode_property(),
+        )
     }
 }
-unsafe fn string_cells(text: *const u8, h: &Host) -> i32 {
+unsafe fn string_cells(text: *const u8) -> i32 {
     unsafe {
-        let o = &*h.options();
         let widths = crate::value::mbyte::retired::reovim_width_options();
         crate::unicode::reovim_string_cells(
             text,
             usize::MAX,
             false,
             &widths,
-            o.unicode_property(),
-            h.breaks(),
-            *h.arabic() != 0 && *h.bidi() == 0,
+            crate::options::host::unicode_property(),
+            host::breaks(),
+            *host::arabic() != 0 && *host::bidi() == 0,
         ) as i32
     }
 }
-unsafe fn outtrans_len(
-    text: *const u8,
-    mut length: i32,
-    highlight: i32,
-    history: bool,
-    h: &Host,
-) -> i32 {
+unsafe fn outtrans_len(text: *const u8, mut length: i32, highlight: i32, history: bool) -> i32 {
     unsafe {
         let mut result = 0;
         let mut cursor = text;
         let mut plain = text;
-        let saved = *h.interrupt();
-        *h.interrupt() = false;
+        let saved = *host::interrupt();
+        *host::interrupt() = false;
         if history {
-            add_history(cursor, length, highlight, h);
+            add_history(cursor, length, highlight);
         }
-        if *h.silent() == 0
+        if *host::silent() == 0
             && length > 0
-            && *h.message_row() >= *h.command_row()
-            && *h.column() == 0
+            && *host::message_row() >= *host::command_row()
+            && *host::column() == 0
         {
-            *h.clear_command() = false;
-            *h.mode_displayed() = false;
+            *host::clear_command() = false;
+            *host::mode_displayed() = false;
         }
         loop {
             length -= 1;
-            if length < 0 || *h.interrupt() {
+            if length < 0 || *host::interrupt() {
                 break;
             }
-            let size = cluster(cursor, length + 1, true, h);
+            let size = cluster(cursor, length + 1, true);
             if size > 1 {
                 let code = crate::utf8::reovim_utf_ptr2char(cursor);
                 if crate::unicode::reovim_isprint(
                     code,
                     crate::upcalls_l4_eval::reovim_upcall_l4e_t_chartab(),
                 ) {
-                    result += unicode_cells(cursor, h);
+                    result += unicode_cells(cursor);
                 } else {
                     if cursor > plain {
-                        deliver(plain, cursor.offset_from(plain), highlight, history, h);
+                        deliver(plain, cursor.offset_from(plain), highlight, history);
                     }
                     plain = cursor.add(size as usize);
                     puts(
-                        translated(code, false, h),
+                        translated(code, false),
                         if highlight == 0 {
-                            h.highlights()[0]
+                            host::highlights()[0]
                         } else {
                             highlight
                         },
                         false,
-                        h,
                     );
-                    let o = &*h.options();
                     let widths = crate::value::mbyte::retired::reovim_width_options();
-                    result +=
-                        crate::unicode::reovim_utf_char2cells(code, &widths, o.unicode_property());
+                    result += crate::unicode::reovim_utf_char2cells(
+                        code,
+                        &widths,
+                        crate::options::host::unicode_property(),
+                    );
                 }
                 length -= size - 1;
                 cursor = cursor.add(size as usize);
             } else {
-                let part = translated(i32::from(*cursor), true, h);
+                let part = translated(i32::from(*cursor), true);
                 if *part.add(1) != 0 {
                     if cursor > plain {
-                        deliver(plain, cursor.offset_from(plain), highlight, history, h);
+                        deliver(plain, cursor.offset_from(plain), highlight, history);
                     }
                     plain = cursor.add(1);
                     puts(
                         part,
                         if highlight == 0 {
-                            h.highlights()[0]
+                            host::highlights()[0]
                         } else {
                             highlight
                         },
                         false,
-                        h,
                     );
                     result += crate::garray::string_len(part) as i32;
                 } else {
@@ -672,14 +662,14 @@ unsafe fn outtrans_len(
                 cursor = cursor.add(1);
             }
         }
-        if (cursor > plain || plain == text) && !*h.interrupt() {
-            deliver(plain, cursor.offset_from(plain), highlight, history, h);
+        if (cursor > plain || plain == text) && !*host::interrupt() {
+            deliver(plain, cursor.offset_from(plain), highlight, history);
         }
-        *h.interrupt() |= saved;
+        *host::interrupt() |= saved;
         result
     }
 }
-unsafe fn put_character(code: i32, highlight: i32, h: &Host) {
+unsafe fn put_character(code: i32, highlight: i32) {
     unsafe {
         let mut buffer = [0u8; 7];
         if code < 0 {
@@ -691,10 +681,10 @@ unsafe fn put_character(code: i32, highlight: i32, h: &Host) {
             let n = crate::unicode::reovim_utf_char2bytes(code, buffer.as_mut_ptr());
             buffer[n as usize] = 0;
         }
-        puts(buffer.as_ptr(), highlight, false, h);
+        puts(buffer.as_ptr(), highlight, false);
     }
 }
-unsafe fn out_number(number: i32, h: &Host) {
+unsafe fn out_number(number: i32) {
     unsafe {
         let mut buffer = [0u8; 20];
         let mut index = 19;
@@ -711,10 +701,10 @@ unsafe fn out_number(number: i32, h: &Host) {
             index -= 1;
             buffer[index] = b'-';
         }
-        puts(buffer.as_ptr().add(index), 0, false, h);
+        puts(buffer.as_ptr().add(index), 0, false);
     }
 }
-unsafe fn out_special(text: *const u8, spaces: bool, maximum: i32, h: &Host) -> i32 {
+unsafe fn out_special(text: *const u8, spaces: bool, maximum: i32) -> i32 {
     unsafe {
         if text.is_null() {
             return 0;
@@ -726,60 +716,53 @@ unsafe fn out_special(text: *const u8, spaces: bool, maximum: i32, h: &Host) -> 
                 cursor = cursor.add(1);
                 c"<Space>".as_ptr().cast()
             } else {
-                special_text(&mut cursor, spaces, false, h)
+                special_text(&mut cursor, spaces, false)
             };
             if *part != 0 && *part.add(1) == 0 {
-                part = translated(i32::from(*part), true, h);
+                part = translated(i32::from(*part), true);
             }
-            let cells = string_cells(part, h);
+            let cells = string_cells(part);
             if maximum > 0 && result + cells >= maximum {
                 break;
             }
             puts(
                 part,
-                if cells > 1 && cluster(part, i32::MAX, false, h) <= 1 {
-                    h.highlights()[0]
+                if cells > 1 && cluster(part, i32::MAX, false) <= 1 {
+                    host::highlights()[0]
                 } else {
                     0
                 },
                 false,
-                h,
             );
             result += cells;
         }
         result
     }
 }
-unsafe fn out_long(text: *const u8, highlight: i32, h: &Host) {
+unsafe fn out_long(text: *const u8, highlight: i32) {
     unsafe {
         let length = crate::garray::string_len(text) as i32;
         let mut shown = length;
-        let room = *h.columns() - *h.column();
-        if !*h.ui_ext().add(4) && length > room && room >= 20 {
+        let room = *host::columns() - *host::column();
+        if !*host::ui_ext().add(4) && length > room && room >= 20 {
             shown = (room - 3) / 2;
-            outtrans_len(text, shown, highlight, false, h);
-            puts(c"...".as_ptr().cast(), h.highlights()[0], false, h);
+            outtrans_len(text, shown, highlight, false);
+            puts(c"...".as_ptr().cast(), host::highlights()[0], false);
         }
-        outtrans_len(
-            text.add((length - shown) as usize),
-            shown,
-            highlight,
-            false,
-            h,
-        );
+        outtrans_len(text.add((length - shown) as usize), shown, highlight, false);
     }
 }
-export!(reovim_msg_puts,(text:*const u8)->(),h,{puts(text,0,false,h)});
-export!(reovim_msg_puts_hl,(text:*const u8,highlight:i32,history:bool)->(),h,{puts(text,highlight,history,h)});
-export!(reovim_msg_puts_title,(text:*const u8)->(),h,{puts(text.add(usize::from(*h.ui_ext().add(4) && *text==b'\n')),h.highlights()[1],false,h)});
-export!(reovim_msg_putchar,(code:i32)->(),h,{put_character(code,0,h)});
-export!(reovim_msg_putchar_hl,(code:i32,highlight:i32)->(),h,{put_character(code,highlight,h)});
-export!(reovim_msg_outnum,(number:i32)->(),h,{out_number(number,h)});
-export!(reovim_msg_outtrans,(text:*const u8,highlight:i32,history:bool)->i32,h,{outtrans_len(text,crate::garray::string_len(text) as i32,highlight,history,h)});
-export!(reovim_msg_outtrans_len,(text:*const u8,length:i32,highlight:i32,history:bool)->i32,h,{outtrans_len(text,length,highlight,history,h)});
-export!(reovim_msg_outtrans_one,(text:*const u8,highlight:i32,history:bool)->*const u8,h,{let n=cluster(text,i32::MAX,false,h);if n>1 {outtrans_len(text,n,highlight,history,h);text.add(n as usize)}else {puts(translated(i32::from(*text),true,h),highlight,history,h);text.add(1)}});
-export!(reovim_msg_outtrans_special,(text:*const u8,spaces:bool,maximum:i32)->i32,h,{out_special(text,spaces,maximum,h)});
-export!(reovim_msg_outtrans_long,(text:*const u8,highlight:i32)->(),h,{out_long(text,highlight,h)});
+export!(reovim_msg_puts,(text:*const u8)->(), {puts(text,0,false)});
+export!(reovim_msg_puts_hl,(text:*const u8,highlight:i32,history:bool)->(), {puts(text,highlight,history)});
+export!(reovim_msg_puts_title,(text:*const u8)->(), {puts(text.add(usize::from(*host::ui_ext().add(4) && *text==b'\n')),host::highlights()[1],false)});
+export!(reovim_msg_putchar,(code:i32)->(), {put_character(code,0)});
+export!(reovim_msg_putchar_hl,(code:i32,highlight:i32)->(), {put_character(code,highlight)});
+export!(reovim_msg_outnum,(number:i32)->(), {out_number(number)});
+export!(reovim_msg_outtrans,(text:*const u8,highlight:i32,history:bool)->i32, {outtrans_len(text,crate::garray::string_len(text) as i32,highlight,history)});
+export!(reovim_msg_outtrans_len,(text:*const u8,length:i32,highlight:i32,history:bool)->i32, {outtrans_len(text,length,highlight,history)});
+export!(reovim_msg_outtrans_one,(text:*const u8,highlight:i32,history:bool)->*const u8, {let n=cluster(text,i32::MAX,false);if n>1 {outtrans_len(text,n,highlight,history);text.add(n as usize)}else {puts(translated(i32::from(*text),true),highlight,history);text.add(1)}});
+export!(reovim_msg_outtrans_special,(text:*const u8,spaces:bool,maximum:i32)->i32, {out_special(text,spaces,maximum)});
+export!(reovim_msg_outtrans_long,(text:*const u8,highlight:i32)->(), {out_long(text,highlight)});
 
 unsafe fn empty_array() -> crate::script::api_object::ApiArray {
     crate::script::api_object::ApiArray {
@@ -791,7 +774,6 @@ unsafe fn empty_array() -> crate::script::api_object::ApiArray {
 unsafe fn array_push(
     array: *mut crate::script::api_object::ApiArray,
     value: crate::script::api_object::ApiObject,
-    h: &Host,
 ) {
     unsafe {
         if (*array).size == (*array).capacity {
@@ -800,13 +782,11 @@ unsafe fn array_push(
             } else {
                 (*array).capacity * 2
             };
-            (*array).items = (*h.allocation())
-                .realloc(
-                    (*array).items.cast(),
-                    (*array).capacity
-                        * core::mem::size_of::<crate::script::api_object::ApiObject>(),
-                )
-                .cast();
+            (*array).items = reovim_base::allocation::ops::realloc(
+                (*array).items.cast(),
+                (*array).capacity * core::mem::size_of::<crate::script::api_object::ApiObject>(),
+            )
+            .cast();
         }
         (*array).items.add((*array).size).write(value);
         (*array).size += 1;
@@ -830,31 +810,30 @@ unsafe fn api_string(text: *const u8) -> ApiString {
         }
     }
 }
-unsafe fn init_chunks(h: &Host) -> *mut crate::script::api_object::ApiArray {
+unsafe fn init_chunks() -> *mut crate::script::api_object::ApiArray {
     unsafe {
-        let previous = *h.chunks();
-        *h.chunks() = (*h.allocation())
-            .calloc(
-                1,
-                core::mem::size_of::<crate::script::api_object::ApiArray>(),
-            )
-            .cast();
-        *h.column() = 0;
+        let previous = *host::chunks();
+        *host::chunks() = reovim_base::allocation::ops::calloc(
+            1,
+            core::mem::size_of::<crate::script::api_object::ApiArray>(),
+        )
+        .cast();
+        *host::column() = 0;
         previous
     }
 }
-unsafe fn emit_chunk(h: &Host) {
+unsafe fn emit_chunk() {
     unsafe {
-        if (*h.chunks()).is_null() {
-            init_chunks(h);
+        if (*host::chunks()).is_null() {
+            init_chunks();
         }
-        if *h.last_attribute() == -1 {
+        if *host::last_attribute() == -1 {
             return;
         }
         let mut chunk = empty_array();
-        array_push(&mut chunk, integer(i64::from(*h.last_attribute())), h);
-        *h.last_attribute() = -1;
-        let ga = h.last_chunk();
+        array_push(&mut chunk, integer(i64::from(*host::last_attribute())));
+        *host::last_attribute() = -1;
+        let ga = host::last_chunk();
         let text = ApiString {
             data: (*ga).data,
             size: (*ga).len as usize,
@@ -868,41 +847,39 @@ unsafe fn emit_chunk(h: &Host) {
                 kind: 4,
                 data: crate::script::api_object::ApiData { string: text },
             },
-            h,
         );
-        array_push(&mut chunk, integer(i64::from(*h.last_highlight())), h);
+        array_push(&mut chunk, integer(i64::from(*host::last_highlight())));
         array_push(
-            *h.chunks(),
+            *host::chunks(),
             crate::script::api_object::ApiObject {
                 kind: 5,
                 data: crate::script::api_object::ApiData { array: chunk },
             },
-            h,
         );
     }
 }
-unsafe fn flush_external(h: &Host) {
+unsafe fn flush_external() {
     unsafe {
-        if !*h.ui_ext().add(4) {
-            *h.kind() = ptr::null();
+        if !*host::ui_ext().add(4) {
+            *host::kind() = ptr::null();
             return;
         }
-        if *h.skip_flush() {
+        if *host::skip_flush() {
             return;
         }
-        emit_chunk(h);
-        if (**h.chunks()).size > 0 {
-            let previous = init_chunks(h);
+        emit_chunk();
+        if (**host::chunks()).size > 0 {
+            let previous = init_chunks();
             retired::ui_call_msg_show(
-                api_string(*h.kind()),
+                api_string(*host::kind()),
                 *previous,
-                *h.overwrite(),
-                *h.history_added(),
-                *h.append(),
-                *h.message_id(),
-                api_string(*h.trigger()),
+                *host::overwrite(),
+                *host::history_added(),
+                *host::append(),
+                *host::message_id(),
+                api_string(*host::trigger()),
             );
-            if *h.history_added() {
+            if *host::history_added() {
                 retired::reovim_api_direct_api_free_array(*previous);
             } else {
                 let mut message = Highlighted {
@@ -918,55 +895,54 @@ unsafe fn flush_external(h: &Host) {
                         } else {
                             message.capacity * 2
                         };
-                        message.items = (*h.allocation())
-                            .realloc(
-                                message.items.cast(),
-                                message.capacity * core::mem::size_of::<Chunk>(),
-                            )
-                            .cast();
+                        message.items = reovim_base::allocation::ops::realloc(
+                            message.items.cast(),
+                            message.capacity * core::mem::size_of::<Chunk>(),
+                        )
+                        .cast();
                     }
                     message.items.add(message.size).write(Chunk {
                         text: (*chunk.add(1)).data.string,
                         highlight: (*chunk.add(2)).data.integer as i32,
                     });
                     message.size += 1;
-                    (*h.allocation()).free(chunk.cast());
+                    reovim_base::allocation::ops::free(chunk.cast());
                 }
-                (*h.allocation()).free((*previous).items.cast());
-                add_highlighted(message, true, h);
+                reovim_base::allocation::ops::free((*previous).items.cast());
+                add_highlighted(message, true);
             }
-            (*h.allocation()).free(previous.cast());
-            *h.overwrite() = false;
-            *h.history_added() = false;
-            *h.append() = false;
-            *h.kind() = ptr::null();
-            *h.next_id() += i64::from((*h.message_id()).data.integer == *h.next_id());
-            *h.message_id() = integer(*h.next_id());
+            reovim_base::allocation::ops::free(previous.cast());
+            *host::overwrite() = false;
+            *host::history_added() = false;
+            *host::append() = false;
+            *host::kind() = ptr::null();
+            *host::next_id() += i64::from((*host::message_id()).data.integer == *host::next_id());
+            *host::message_id() = integer(*host::next_id());
         }
     }
 }
-unsafe fn flush_showmode(h: &Host) {
+unsafe fn flush_showmode() {
     unsafe {
-        if *h.ui_ext().add(4) && (*h.last_attribute() != -1 || *h.showmode_clear()) {
-            *h.showmode_clear() = *h.last_attribute() != -1;
-            emit_chunk(h);
-            let previous = init_chunks(h);
+        if *host::ui_ext().add(4) && (*host::last_attribute() != -1 || *host::showmode_clear()) {
+            *host::showmode_clear() = *host::last_attribute() != -1;
+            emit_chunk();
+            let previous = init_chunks();
             retired::ui_call_msg_showmode(*previous);
             retired::reovim_api_direct_api_free_array(*previous);
-            (*h.allocation()).free(previous.cast());
+            reovim_base::allocation::ops::free(previous.cast());
         }
     }
 }
-unsafe fn use_printf(h: &Host) -> bool {
-    unsafe { !*h.embedded() && *h.ui_count() == 0 && !*h.ui_ext().add(4) }
+unsafe fn use_printf() -> bool {
+    unsafe { !*host::embedded() && *host::ui_count() == 0 && !*host::ui_ext().add(4) }
 }
-unsafe fn deliver(text: *const u8, length: isize, highlight: i32, history: bool, h: &Host) {
+unsafe fn deliver(text: *const u8, length: isize, highlight: i32, history: bool) {
     unsafe {
         debug_assert!(length < 0 || !(0..length as usize).any(|i| *text.add(i) == 0));
-        redirect(text, length, h);
-        if *h.silent() != 0 || *text == 0 {
-            if *text == 0 && *h.ui_ext().add(4) {
-                flush_external(h);
+        redirect(text, length);
+        if *host::silent() != 0 || *text == 0 {
+            if *text == 0 && *host::ui_ext().add(4) {
+                flush_external();
                 retired::ui_call_msg_show(
                     api_string(c"empty".as_ptr().cast()),
                     empty_array(),
@@ -979,49 +955,50 @@ unsafe fn deliver(text: *const u8, length: isize, highlight: i32, history: bool,
                         size: 0,
                     },
                 );
-                *h.command_drawn() = false;
+                *host::command_drawn() = false;
             }
             return;
         }
         if history {
-            add_history(text, length as i32, highlight, h);
+            add_history(text, length as i32, highlight);
         }
-        let overflow = !*h.ui_ext().add(4) && *h.scrolled() > i32::from(*h.command_height() == 0);
-        if overflow && !*h.scrolled_ignore() && !(*text == b'\r' && *text.add(1) == 0) {
-            *h.wait_return() = true;
+        let overflow =
+            !*host::ui_ext().add(4) && *host::scrolled() > i32::from(*host::command_height() == 0);
+        if overflow && !*host::scrolled_ignore() && !(*text == b'\r' && *text.add(1) == 0) {
+            *host::wait_return() = true;
         }
-        *h.did_any() = true;
-        if use_printf(h) {
-            let column = *h.column();
-            console(text, length, h);
-            if *h.headless() {
-                *h.column() = column;
+        *host::did_any() = true;
+        if use_printf() {
+            let column = *host::column();
+            console(text, length);
+            if *host::headless() {
+                *host::column() = column;
             }
         }
-        if !use_printf(h) || (*h.headless() && !(*h.default_grid()).chars.is_null()) {
-            display(text, length as i32, highlight, false, h);
+        if !use_printf() || (*host::headless() && !(*host::default_grid()).chars.is_null()) {
+            display(text, length as i32, highlight, false);
         }
-        *h.file_info() = false;
+        *host::file_info() = false;
     }
 }
-export!(reovim_msg_ext_init_chunks,()->*mut crate::script::api_object::ApiArray,h,{init_chunks(h)});
-export!(reovim_msg_ext_emit_chunk,()->(),h,{emit_chunk(h)});
-export!(reovim_msg_ext_ui_flush,()->(),h,{flush_external(h)});
-export!(reovim_msg_ext_flush_showmode,()->(),h,{flush_showmode(h)});
-export!(reovim_msg_puts_len,(text:*const u8,length:isize,highlight:i32,history:bool)->(),h,{deliver(text,length,highlight,history,h)});
-export!(reovim_msg_use_printf,()->i32,h,{i32::from(use_printf(h))});
+export!(reovim_msg_ext_init_chunks,()->*mut crate::script::api_object::ApiArray, {init_chunks()});
+export!(reovim_msg_ext_emit_chunk,()->(), {emit_chunk()});
+export!(reovim_msg_ext_ui_flush,()->(), {flush_external()});
+export!(reovim_msg_ext_flush_showmode,()->(), {flush_showmode()});
+export!(reovim_msg_puts_len,(text:*const u8,length:isize,highlight:i32,history:bool)->(), {deliver(text,length,highlight,history)});
+export!(reovim_msg_use_printf,()->i32, {i32::from(use_printf())});
 
-unsafe fn verbose_open(h: &Host) -> i32 {
+unsafe fn verbose_open() -> i32 {
     unsafe {
-        if (*h.verbose_stream()).is_null() && !*h.verbose_opened() {
-            *h.verbose_opened() = true;
-            *h.verbose_stream() = retired::os_fopen(*h.verbose_file(), c"a".as_ptr().cast());
-            if (*h.verbose_stream()).is_null() {
+        if (*host::verbose_stream()).is_null() && !*host::verbose_opened() {
+            *host::verbose_opened() = true;
+            *host::verbose_stream() =
+                retired::os_fopen(*host::verbose_file(), c"a".as_ptr().cast());
+            if (*host::verbose_stream()).is_null() {
                 typed_error(
                     (&raw const retired::e_notopen).cast(),
-                    *h.verbose_file(),
+                    *host::verbose_file(),
                     false,
-                    h,
                 );
                 return 0;
             }
@@ -1029,65 +1006,60 @@ unsafe fn verbose_open(h: &Host) -> i32 {
         1
     }
 }
-unsafe fn verbose_stop(h: &Host) {
+unsafe fn verbose_stop() {
     unsafe {
-        if !(*h.verbose_stream()).is_null() {
-            retired::fclose(*h.verbose_stream());
-            *h.verbose_stream() = ptr::null_mut();
+        if !(*host::verbose_stream()).is_null() {
+            retired::fclose(*host::verbose_stream());
+            *host::verbose_stream() = ptr::null_mut();
         }
-        *h.verbose_opened() = false;
+        *host::verbose_opened() = false;
     }
 }
-unsafe fn redirecting(h: &Host) -> bool {
+unsafe fn redirecting() -> bool {
     unsafe {
-        !(*h.redirect_file()).is_null()
-            || **h.verbose_file() != 0
-            || *h.redirect_register() != 0
-            || *h.redirect_variable()
-            || !(*h.capture()).is_null()
+        !(*host::redirect_file()).is_null()
+            || **host::verbose_file() != 0
+            || *host::redirect_register() != 0
+            || *host::redirect_variable()
+            || !(*host::capture()).is_null()
     }
 }
-unsafe fn redirect(text: *const u8, maximum: isize, h: &Host) {
+unsafe fn redirect(text: *const u8, maximum: isize) {
     unsafe {
-        if maximum == 0 || *h.redirect_off() {
+        if maximum == 0 || *host::redirect_off() {
             return;
         }
-        if **h.verbose_file() != 0 && (*h.verbose_stream()).is_null() {
-            verbose_open(h);
+        if **host::verbose_file() != 0 && (*host::verbose_stream()).is_null() {
+            verbose_open();
         }
-        if !redirecting(h) {
+        if !redirecting() {
             return;
         }
         let mut cursor = text;
         if *cursor != b'\n' && *cursor != b'\r' {
-            while *h.redirection_column() < *h.column() {
-                if !(*h.capture()).is_null() {
-                    crate::garray::reovim_ga_concat_len(
-                        h.arrays(),
-                        *h.capture(),
-                        c" ".as_ptr().cast(),
-                        1,
-                    );
+            while *host::redirection_column() < *host::column() {
+                if !(*host::capture()).is_null() {
+                    crate::garray::reovim_ga_concat_len(*host::capture(), c" ".as_ptr().cast(), 1);
                 }
-                if *h.redirect_register() != 0 {
+                if *host::redirect_register() != 0 {
                     crate::upcalls_l5_input::reovim_upcall_l5i_reg_write_contents(
-                        *h.redirect_register(),
+                        *host::redirect_register(),
                         c" ".as_ptr().cast(),
                         1,
                         1,
                     );
-                } else if *h.redirect_variable() {
+                } else if *host::redirect_variable() {
                     crate::upcalls_l4_eval::reovim_upcall_l4e_p_var_redir_str(
                         c" ".as_ptr().cast(),
                         -1,
                     );
-                } else if !(*h.redirect_file()).is_null() {
-                    retired::fputs(c" ".as_ptr().cast(), *h.redirect_file());
+                } else if !(*host::redirect_file()).is_null() {
+                    retired::fputs(c" ".as_ptr().cast(), *host::redirect_file());
                 }
-                if !(*h.verbose_stream()).is_null() {
-                    retired::fputs(c" ".as_ptr().cast(), *h.verbose_stream());
+                if !(*host::verbose_stream()).is_null() {
+                    retired::fputs(c" ".as_ptr().cast(), *host::verbose_stream());
                 }
-                *h.redirection_column() += 1;
+                *host::redirection_column() += 1;
             }
         }
         let length = if maximum == -1 {
@@ -1095,49 +1067,49 @@ unsafe fn redirect(text: *const u8, maximum: isize, h: &Host) {
         } else {
             maximum as usize
         };
-        if !(*h.capture()).is_null() {
-            crate::garray::reovim_ga_concat_len(h.arrays(), *h.capture(), text, length);
+        if !(*host::capture()).is_null() {
+            crate::garray::reovim_ga_concat_len(*host::capture(), text, length);
         }
-        if *h.redirect_register() != 0 {
+        if *host::redirect_register() != 0 {
             crate::upcalls_l5_input::reovim_upcall_l5i_reg_write_contents(
-                *h.redirect_register(),
+                *host::redirect_register(),
                 cursor,
                 length as isize,
                 1,
             );
         }
-        if *h.redirect_variable() {
+        if *host::redirect_variable() {
             crate::upcalls_l4_eval::reovim_upcall_l4e_p_var_redir_str(cursor, maximum as i32);
         }
         while *cursor != 0 && (maximum < 0 || (cursor.offset_from(text) as i32 as isize) < maximum)
         {
-            if *h.redirect_register() == 0
-                && !*h.redirect_variable()
-                && (*h.capture()).is_null()
-                && !(*h.redirect_file()).is_null()
+            if *host::redirect_register() == 0
+                && !*host::redirect_variable()
+                && (*host::capture()).is_null()
+                && !(*host::redirect_file()).is_null()
             {
-                retired::fputc((*cursor as i8) as i32, *h.redirect_file());
+                retired::fputc((*cursor as i8) as i32, *host::redirect_file());
             }
-            if !(*h.verbose_stream()).is_null() {
-                retired::fputc((*cursor as i8) as i32, *h.verbose_stream());
+            if !(*host::verbose_stream()).is_null() {
+                retired::fputc((*cursor as i8) as i32, *host::verbose_stream());
             }
             if *cursor == b'\r' || *cursor == b'\n' {
-                *h.redirection_column() = 0;
+                *host::redirection_column() = 0;
             } else if *cursor == b'\t' {
-                *h.redirection_column() += 8 - *h.redirection_column() % 8;
+                *host::redirection_column() += 8 - *host::redirection_column() % 8;
             } else {
-                *h.redirection_column() += 1;
+                *host::redirection_column() += 1;
             }
             cursor = cursor.add(1);
         }
-        if *h.silent() != 0 {
-            *h.column() = *h.redirection_column();
+        if *host::silent() != 0 {
+            *host::column() = *host::redirection_column();
         }
     }
 }
-unsafe fn console(text: *const u8, maximum: isize, h: &Host) {
+unsafe fn console(text: *const u8, maximum: isize) {
     unsafe {
-        if (*h.print_callback()).kind != 0 {
+        if (*host::print_callback()).kind != 0 {
             let mut argument = crate::value::Value {
                 kind: 2,
                 lock: 0,
@@ -1151,23 +1123,25 @@ unsafe fn console(text: *const u8, maximum: isize, h: &Host) {
                 data: crate::value::Payload { number: 0 },
             };
             crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_call(
-                h.print_callback(),
+                host::print_callback(),
                 1,
                 &mut argument,
                 &mut result,
             );
-            let cleared =
-                crate::value::control::reovim_value_clear_full(h.value_control(), &mut result);
+            let cleared = crate::value::control::reovim_value_clear_full(&mut result);
             debug_assert_eq!(cleared, 1);
             return;
         }
         let mut cursor = text;
         while (maximum < 0 || cursor.offset_from(text) < maximum) && *cursor != 0 {
             let length = crate::utf8::byte_length(cursor, usize::MAX);
-            if !(*h.silent_mode() && *h.verbose_level() == 0) {
+            if !(*host::silent_mode() && *host::verbose_level() == 0) {
                 let mut buffer = [0u8; 7];
                 let offset = usize::from(
-                    *cursor == b'\n' && !*h.information() && !*h.silent_mode() && !*h.headless(),
+                    *cursor == b'\n'
+                        && !*host::information()
+                        && !*host::silent_mode()
+                        && !*host::headless(),
                 );
                 if offset != 0 {
                     buffer[0] = b'\r';
@@ -1176,41 +1150,44 @@ unsafe fn console(text: *const u8, maximum: isize, h: &Host) {
                 buffer[offset + length] = 0;
                 retired::fputs(
                     buffer.as_ptr(),
-                    if *h.information() {
-                        *h.standard_out()
+                    if *host::information() {
+                        *host::standard_out()
                     } else {
-                        *h.standard_error()
+                        *host::standard_error()
                     },
                 );
             }
             let code = crate::utf8::reovim_utf_ptr2char(cursor);
-            let o = &*h.options();
             let width = crate::value::mbyte::retired::reovim_width_options();
-            let cells = crate::unicode::reovim_utf_char2cells(code, &width, o.unicode_property());
+            let cells = crate::unicode::reovim_utf_char2cells(
+                code,
+                &width,
+                crate::options::host::unicode_property(),
+            );
             if *cursor == b'\r' || *cursor == b'\n' {
-                *h.column() = 0;
-                *h.did_out() = false;
+                *host::column() = 0;
+                *host::did_out() = false;
             } else {
-                *h.column() += cells;
-                *h.did_out() = true;
+                *host::column() += cells;
+                *host::did_out() = true;
             }
             cursor = cursor.add(length);
         }
     }
 }
-export!(reovim_verbose_open,()->i32,h,{verbose_open(h)});
-export!(reovim_verbose_stop,()->(),h,{verbose_stop(h)});
-export!(reovim_redirecting,()->i32,h,{i32::from(redirecting(h))});
-export!(reovim_redir_write,(text:*const u8,maximum:isize)->(),h,{redirect(text,maximum,h)});
-export!(reovim_msg_puts_printf,(text:*const u8,maximum:isize)->(),h,{console(text,maximum,h)});
+export!(reovim_verbose_open,()->i32, {verbose_open()});
+export!(reovim_verbose_stop,()->(), {verbose_stop()});
+export!(reovim_redirecting,()->i32, {i32::from(redirecting())});
+export!(reovim_redir_write,(text:*const u8,maximum:isize)->(), {redirect(text,maximum)});
+export!(reovim_msg_puts_printf,(text:*const u8,maximum:isize)->(), {console(text,maximum)});
 
-unsafe fn grid_highlight(h: &Host) -> i32 {
-    unsafe { *(*h.default_hl()).add(retired::HLF_MSG as usize) }
+unsafe fn grid_highlight() -> i32 {
+    unsafe { *(*host::default_hl()).add(retired::HLF_MSG as usize) }
 }
-unsafe fn position_event(row: i32, scrolled: bool, h: &Host) {
+unsafe fn position_event(row: i32, scrolled: bool) {
     unsafe {
-        let g = h.message_grid();
-        let window = *(*h.windows()).current_win();
+        let g = host::message_grid();
+        let window = *crate::value::window::host::current_win();
         let separator = window
             .cast::<u8>()
             .add(retired::OFF_WIN_MSGSEP)
@@ -1233,49 +1210,52 @@ unsafe fn position_event(row: i32, scrolled: bool, h: &Host) {
         (*g).pending_comp_index_update = false;
     }
 }
-unsafe fn set_position(row: i32, scrolled: bool, h: &Host) {
+unsafe fn set_position(row: i32, scrolled: bool) {
     unsafe {
-        let g = h.message_grid();
+        let g = host::message_grid();
         if !(*g).throttled {
-            position_event(row, scrolled, h);
-            *h.position_flushed() = row;
+            position_event(row, scrolled);
+            *host::position_flushed() = row;
         }
-        *h.position() = row;
+        *host::position() = row;
         if !(*g).chars.is_null() {
-            (*h.view()).row = -row;
+            (*host::view()).row = -row;
         }
     }
 }
-unsafe fn use_grid(h: &Host) -> bool {
-    unsafe { !(*h.default_grid()).chars.is_null() && !*h.ui_ext().add(4) }
+unsafe fn use_grid() -> bool {
+    unsafe { !(*host::default_grid()).chars.is_null() && !*host::ui_ext().add(4) }
 }
-unsafe fn validate_grid(h: &Host) {
+unsafe fn validate_grid() {
     unsafe {
-        let g = h.message_grid();
+        let g = host::message_grid();
         crate::upcalls_l6_grid::reovim_upcall_l6g_grid_assign_handle(g);
-        let allocate = use_grid(h);
-        let maximum = *h.rows() - *h.command_height() as i32;
-        if allocate && ((*g).rows != *h.rows() || (*g).cols != *h.columns() || (*g).chars.is_null())
+        let allocate = use_grid();
+        let maximum = *host::rows() - *host::command_height() as i32;
+        if allocate
+            && ((*g).rows != *host::rows() || (*g).cols != *host::columns() || (*g).chars.is_null())
         {
             crate::upcalls_l6_grid::reovim_upcall_l6g_grid_alloc(
                 g,
-                *h.rows(),
-                *h.columns(),
+                *host::rows(),
+                *host::columns(),
                 false,
                 true,
             );
             (*g).zindex = retired::K_ZINDEX_MESSAGES;
-            (*h.allocation()).free((*g).dirty_col.cast());
-            (*g).dirty_col = (*h.allocation())
-                .calloc(*h.rows() as usize, core::mem::size_of::<i32>())
-                .cast();
-            let position = if *h.state() & retired::MODE_ASKMORE != 0 {
+            reovim_base::allocation::ops::free((*g).dirty_col.cast());
+            (*g).dirty_col = reovim_base::allocation::ops::calloc(
+                *host::rows() as usize,
+                core::mem::size_of::<i32>(),
+            )
+            .cast();
+            let position = if *host::state() & retired::MODE_ASKMORE != 0 {
                 0
             } else {
-                (maximum - *h.scrolled()).max(0)
+                (maximum - *host::scrolled()).max(0)
             };
             (*g).throttled = false;
-            set_position(position, *h.scrolled() != 0, h);
+            set_position(position, *host::scrolled() != 0);
             crate::upcalls_l6_grid::reovim_upcall_l6g_ui_comp_put_grid(
                 g,
                 position,
@@ -1290,57 +1270,60 @@ unsafe fn validate_grid(h: &Host) {
                 i64::from((*g).cols),
                 i64::from((*g).rows),
             );
-            *h.scrolled_flushed() = *h.scrolled();
+            *host::scrolled_flushed() = *host::scrolled();
             (*g).mouse_enabled = false;
-            (*h.view()).target = g;
+            (*host::view()).target = g;
         } else if !allocate && !(*g).chars.is_null() {
             crate::upcalls_l6_grid::reovim_upcall_l6g_ui_comp_remove_grid(g);
             crate::upcalls_l6_grid::reovim_upcall_l6g_grid_free(g);
-            (*h.allocation()).free((*g).dirty_col.cast());
+            reovim_base::allocation::ops::free((*g).dirty_col.cast());
             (*g).dirty_col = ptr::null_mut();
             retired::ui_call_grid_destroy(i64::from((*g).handle));
             (*g).throttled = false;
-            (*h.view()).row = 0;
-            (*h.view()).target = h.default_grid().cast_mut();
-            *h.redraw_command() = true;
-        } else if !(*g).chars.is_null() && *h.scrolled() == 0 && *h.position() != maximum {
-            let diff = *h.position() - maximum;
-            set_position(maximum, false, h);
+            (*host::view()).row = 0;
+            (*host::view()).target = host::default_grid().cast_mut();
+            *host::redraw_command() = true;
+        } else if !(*g).chars.is_null() && *host::scrolled() == 0 && *host::position() != maximum {
+            let diff = *host::position() - maximum;
+            set_position(maximum, false);
             if diff > 0 {
                 crate::upcalls_l6_grid::reovim_upcall_l6g_grid_clear(
-                    h.view(),
-                    *h.rows() - diff,
-                    *h.rows(),
+                    host::view(),
+                    *host::rows() - diff,
+                    *host::rows(),
                     0,
-                    *h.columns(),
-                    grid_highlight(h),
+                    *host::columns(),
+                    grid_highlight(),
                 );
             }
         }
-        if !(*g).chars.is_null() && *h.scrolled() == 0 && *h.command_row() < *h.position() {
-            *h.command_row() = *h.position();
+        if !(*g).chars.is_null()
+            && *host::scrolled() == 0
+            && *host::command_row() < *host::position()
+        {
+            *host::command_row() = *host::position();
         }
     }
 }
-unsafe fn scroll_size(h: &Host) -> i32 {
+unsafe fn scroll_size() -> i32 {
     unsafe {
-        *h.scrolled()
-            + *h.command_height() as i32
-            + i32::from(*h.command_height() > 0 || *h.scrolled() > 1)
+        *host::scrolled()
+            + *host::command_height() as i32
+            + i32::from(*host::command_height() > 0 || *host::scrolled() > 1)
     }
 }
-unsafe fn throttle(h: &Host) -> bool {
-    unsafe { use_grid(h) && *h.redraw_flags() & retired::K_OPT_RDB_FLAG_NOTHROTTLE == 0 }
+unsafe fn throttle() -> bool {
+    unsafe { use_grid() && *host::redraw_flags() & retired::K_OPT_RDB_FLAG_NOTHROTTLE == 0 }
 }
-unsafe fn scroll_up(may_throttle: bool, zero: bool, h: &Host) {
+unsafe fn scroll_up(may_throttle: bool, zero: bool) {
     unsafe {
-        let g = h.message_grid();
-        if may_throttle && throttle(h) {
+        let g = host::message_grid();
+        if may_throttle && throttle() {
             (*g).throttled = true;
         }
-        *h.did_scroll() = true;
-        if *h.position() > 0 {
-            set_position(*h.position() - 1, !zero, h);
+        *host::did_scroll() = true;
+        if *host::position() > 0 {
+            set_position(*host::position() - 1, !zero);
             if zero && !(*g).chars.is_null() {
                 crate::upcalls_l6_grid::reovim_upcall_l6g_grid_clear_line(
                     g,
@@ -1366,41 +1349,41 @@ unsafe fn scroll_up(may_throttle: bool, zero: bool, h: &Host) {
             *(*g).dirty_col.add(((*g).rows - 1) as usize) = 0;
         }
         crate::upcalls_l6_grid::reovim_upcall_l6g_grid_clear(
-            h.view(),
-            *h.rows() - 1,
-            *h.rows(),
+            host::view(),
+            *host::rows() - 1,
+            *host::rows(),
             0,
-            *h.columns(),
-            grid_highlight(h),
+            *host::columns(),
+            grid_highlight(),
         );
     }
 }
-unsafe fn scroll_flush(h: &Host) {
+unsafe fn scroll_flush() {
     unsafe {
-        let g = h.message_grid();
+        let g = host::message_grid();
         if (*g).throttled {
             (*g).throttled = false;
-            let position_delta = *h.position_flushed() - *h.position();
+            let position_delta = *host::position_flushed() - *host::position();
             debug_assert!(position_delta >= 0);
-            let delta = (*h.scrolled() - *h.scrolled_flushed()).min((*g).rows);
+            let delta = (*host::scrolled() - *host::scrolled_flushed()).min((*g).rows);
             if position_delta > 0 {
-                position_event(*h.position(), true, h);
+                position_event(*host::position(), true);
             }
-            let scroll = delta - position_delta - *h.scroll_discount();
+            let scroll = delta - position_delta - *host::scroll_discount();
             debug_assert!(scroll >= 0);
-            if scroll > 0 && *h.position() == 0 {
+            if scroll > 0 && *host::position() == 0 {
                 crate::upcalls_l6_ui::reovim_upcall_l6u_c_grid_scroll(
                     i64::from((*g).handle),
                     0,
-                    i64::from(*h.rows()),
+                    i64::from(*host::rows()),
                     0,
-                    i64::from(*h.columns()),
+                    i64::from(*host::columns()),
                     i64::from(scroll),
                     0,
                 );
             }
-            for i in (*h.rows() - delta.max(1)).max(0)..*h.rows() {
-                let row = i - *h.position();
+            for i in (*host::rows() - delta.max(1)).max(0)..*host::rows() {
+                let row = i - *host::position();
                 debug_assert!(row >= 0);
                 crate::upcalls_l6_ui::reovim_upcall_l6u_line(
                     g.cast(),
@@ -1409,28 +1392,28 @@ unsafe fn scroll_flush(h: &Host) {
                     0,
                     *(*g).dirty_col.add(row as usize),
                     (*g).cols,
-                    grid_highlight(h),
+                    grid_highlight(),
                     false,
                 );
                 *(*g).dirty_col.add(row as usize) = 0;
             }
         }
-        *h.scrolled_flushed() = *h.scrolled();
-        *h.scroll_discount() = 0;
-        *h.position_flushed() = *h.position();
+        *host::scrolled_flushed() = *host::scrolled();
+        *host::scroll_discount() = 0;
+        *host::position_flushed() = *host::position();
     }
 }
-unsafe fn reset_scroll(h: &Host) {
+unsafe fn reset_scroll() {
     unsafe {
-        if *h.ui_ext().add(4) {
+        if *host::ui_ext().add(4) {
             return;
         }
-        let g = h.message_grid();
+        let g = host::message_grid();
         (*g).throttled = false;
-        set_position(*h.rows() - *h.command_height() as i32, false, h);
-        *h.clear_command() = true;
+        set_position(*host::rows() - *host::command_height() as i32, false);
+        *host::clear_command() = true;
         if !(*g).chars.is_null() {
-            for i in 0..scroll_size(h).min((*g).rows) {
+            for i in 0..scroll_size().min((*g).rows) {
                 crate::upcalls_l6_grid::reovim_upcall_l6g_grid_clear_line(
                     g,
                     *(*g).line_offset.add(i as usize),
@@ -1439,79 +1422,81 @@ unsafe fn reset_scroll(h: &Host) {
                 );
             }
         }
-        *h.scrolled() = 0;
-        *h.scrolled_flushed() = 0;
-        *h.scroll_discount() = 0;
+        *host::scrolled() = 0;
+        *host::scrolled_flushed() = 0;
+        *host::scroll_discount() = 0;
     }
 }
-export!(reovim_ui_ext_msg_set_pos,(row:i32,scrolled:bool)->(),h,{position_event(row,scrolled,h)});
-export!(reovim_msg_grid_set_pos,(row:i32,scrolled:bool)->(),h,{set_position(row,scrolled,h)});
-export!(reovim_msg_use_grid,()->bool,h,{use_grid(h)});
-export!(reovim_msg_grid_validate,()->(),h,{validate_grid(h)});
-export!(reovim_msg_line_flush,()->(),h,{line_flush(h)});
-export!(reovim_msg_cursor_goto,(row:i32,col:i32)->(),h,{cursor_goto(row,col,h)});
-export!(reovim_msg_scrollsize,()->i32,h,{scroll_size(h)});
-export!(reovim_msg_do_throttle,()->bool,h,{throttle(h)});
-export!(reovim_msg_scroll_up,(may_throttle:bool,zero:bool)->(),h,{scroll_up(may_throttle,zero,h)});
-export!(reovim_msg_scroll_flush,()->(),h,{scroll_flush(h)});
-export!(reovim_msg_reset_scroll,()->(),h,{reset_scroll(h)});
-export!(reovim_msg_ui_refresh,()->(),h,{let g=h.message_grid();if *h.ui_ext().add(6) && !(*g).chars.is_null() {crate::upcalls_l6_ui::reovim_upcall_l6u_c_grid_resize(i64::from((*g).handle),i64::from((*g).cols),i64::from((*g).rows));position_event(*h.position(),*h.scrolled()!=0,h);}});
-export!(reovim_msg_ui_flush,()->(),h,{let g=h.message_grid();if *h.ui_ext().add(6) && !(*g).chars.is_null() && (*g).pending_comp_index_update {position_event(*h.position(),*h.scrolled()!=0,h);}});
+export!(reovim_ui_ext_msg_set_pos,(row:i32,scrolled:bool)->(), {position_event(row,scrolled)});
+export!(reovim_msg_grid_set_pos,(row:i32,scrolled:bool)->(), {set_position(row,scrolled)});
+export!(reovim_msg_use_grid,()->bool, {use_grid()});
+export!(reovim_msg_grid_validate,()->(), {validate_grid()});
+export!(reovim_msg_line_flush,()->(), {line_flush()});
+export!(reovim_msg_cursor_goto,(row:i32,col:i32)->(), {cursor_goto(row,col)});
+export!(reovim_msg_scrollsize,()->i32, {scroll_size()});
+export!(reovim_msg_do_throttle,()->bool, {throttle()});
+export!(reovim_msg_scroll_up,(may_throttle:bool,zero:bool)->(), {scroll_up(may_throttle,zero)});
+export!(reovim_msg_scroll_flush,()->(), {scroll_flush()});
+export!(reovim_msg_reset_scroll,()->(), {reset_scroll()});
+export!(reovim_msg_ui_refresh,()->(), {let g=host::message_grid();if *host::ui_ext().add(6) && !(*g).chars.is_null() {crate::upcalls_l6_ui::reovim_upcall_l6u_c_grid_resize(i64::from((*g).handle),i64::from((*g).cols),i64::from((*g).rows));position_event(*host::position(),*host::scrolled()!=0);}});
+export!(reovim_msg_ui_flush,()->(), {let g=host::message_grid();if *host::ui_ext().add(6) && !(*g).chars.is_null() && (*g).pending_comp_index_update {position_event(*host::position(),*host::scrolled()!=0);}});
 
-unsafe fn line_flush(h: &Host) {
+unsafe fn line_flush() {
     unsafe {
-        if *h.command_rightleft() {
-            crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_mirror((*h.message_grid()).cols);
+        if *host::command_rightleft() {
+            crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_mirror(
+                (*host::message_grid()).cols,
+            );
         }
         crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_flush_if_valid_row();
     }
 }
-unsafe fn cursor_goto(row: i32, col: i32, h: &Host) {
+unsafe fn cursor_goto(row: i32, col: i32) {
     unsafe {
         let mut row = row;
-        let mut col = if *h.command_rightleft() {
-            *h.columns() - 1 - col
+        let mut col = if *host::command_rightleft() {
+            *host::columns() - 1 - col
         } else {
             col
         };
         let grid =
-            crate::upcalls_l6_grid::reovim_upcall_l6g_grid_adjust(h.view(), &mut row, &mut col);
+            crate::upcalls_l6_grid::reovim_upcall_l6g_grid_adjust(host::view(), &mut row, &mut col);
         crate::upcalls_l6_ui::reovim_upcall_l6u_grid_cursor_goto((*grid).handle, row, col);
     }
 }
-unsafe fn check(h: &Host) {
+unsafe fn check() {
     unsafe {
-        if !*h.ui_ext().add(4)
-            && *h.message_row() == *h.rows() - 1
-            && *h.column() >= *h.ruler_column()
+        if !*host::ui_ext().add(4)
+            && *host::message_row() == *host::rows() - 1
+            && *host::column() >= *host::ruler_column()
         {
-            *h.wait_return() = true;
-            *h.redraw_command() = true;
+            *host::wait_return() = true;
+            *host::redraw_command() = true;
         }
     }
 }
-unsafe fn display(text: *const u8, mut maximum: i32, highlight: i32, recurse: bool, h: &Host) {
+unsafe fn display(text: *const u8, mut maximum: i32, highlight: i32, recurse: bool) {
     unsafe {
         let mut cursor = text;
         let mut saved_text = text;
-        let mut saved_column = *h.column();
+        let mut saved_column = *host::column();
         let attr = if highlight != 0 {
             crate::upcalls_l2::reovim_upcall_l2_group_syn_id2attr(highlight)
         } else {
             0
         };
-        *h.did_wait() = false;
-        if *h.ui_ext().add(4) {
-            if attr != *h.last_attribute() {
-                emit_chunk(h);
-                *h.last_attribute() = attr;
-                *h.last_highlight() = highlight;
+        *host::did_wait() = false;
+        if *host::ui_ext().add(4) {
+            if attr != *host::last_attribute() {
+                emit_chunk();
+                *host::last_attribute() = attr;
+                *host::last_highlight() = highlight;
             }
             let mut len = 0;
             while (maximum < 0 || len < maximum as usize) && *text.add(len) != 0 {
                 len += 1;
             }
-            crate::garray::concat(h.arrays(), h.last_chunk(), text, len);
+            crate::garray::concat(host::last_chunk(), text, len);
             let mut last = None;
             for i in 0..len {
                 if *text.add(i) == b'\n' {
@@ -1522,67 +1507,66 @@ unsafe fn display(text: *const u8, mut maximum: i32, highlight: i32, recurse: bo
                 maximum -= i as i32;
             }
             let tail = last.map_or(text, |i| text.add(i + 1));
-            let o = &*h.options();
             let width = crate::value::mbyte::retired::reovim_width_options();
             let col = crate::unicode::reovim_string_cells(
                 tail,
                 maximum as usize,
                 maximum >= 0,
                 &width,
-                o.unicode_property(),
-                h.breaks(),
-                *h.arabic() != 0 && *h.bidi() == 0,
+                crate::options::host::unicode_property(),
+                host::breaks(),
+                *host::arabic() != 0 && *host::bidi() == 0,
             ) as i32;
-            *h.column() = if last.is_some() { 0 } else { *h.column() } + col;
+            *host::column() = if last.is_some() { 0 } else { *host::column() } + col;
             return;
         }
         let print_attr =
-            crate::upcalls_l2::reovim_upcall_l2_hl_combine_attr(grid_highlight(h), attr);
-        validate_grid(h);
-        *h.command_drawn() = *h.redrawing_command();
+            crate::upcalls_l2::reovim_upcall_l2_hl_combine_attr(grid_highlight(), attr);
+        validate_grid();
+        *host::command_drawn() = *host::redrawing_command();
         let mut pending = -1;
         loop {
-            if *h.column() >= *h.columns() {
-                if *h.more() != 0 && !recurse {
-                    store_scroll(&mut saved_text, cursor, highlight, &mut saved_column, 1, h);
+            if *host::column() >= *host::columns() {
+                if *host::more() != 0 && !recurse {
+                    store_scroll(&mut saved_text, cursor, highlight, &mut saved_column, 1);
                 }
-                if *h.no_more() && *h.lines_left() == 0 {
+                if *host::no_more() && *host::lines_left() == 0 {
                     break;
                 }
-                *h.column() = 0;
-                *h.message_row() += 1;
-                *h.did_out() = false;
+                *host::column() = 0;
+                *host::message_row() += 1;
+                *host::did_out() = false;
             }
-            if *h.message_row() >= *h.rows() {
-                *h.message_row() = *h.rows() - 1;
-                if *h.no_more() && *h.lines_left() == 0 {
+            if *host::message_row() >= *host::rows() {
+                *host::message_row() = *host::rows() - 1;
+                if *host::no_more() && *host::lines_left() == 0 {
                     break;
                 }
                 if !recurse {
                     if pending >= 0 {
-                        line_flush(h);
+                        line_flush();
                         pending = -1;
                     }
-                    scroll_up(true, false, h);
-                    increment_scrolled(h);
-                    *h.wait_return() = true;
-                    *h.redraw_command() = true;
-                    if *h.command_row() > 0 && !*h.exmode() {
-                        *h.command_row() -= 1;
+                    scroll_up(true, false);
+                    increment_scrolled();
+                    *host::wait_return() = true;
+                    *host::redraw_command() = true;
+                    if *host::command_row() > 0 && !*host::exmode() {
+                        *host::command_row() -= 1;
                     }
-                    if *h.lines_left() > 0 {
-                        *h.lines_left() -= 1;
+                    if *host::lines_left() > 0 {
+                        *host::lines_left() -= 1;
                     }
-                    if *h.more() != 0
-                        && *h.lines_left() == 0
-                        && *h.state() != retired::MODE_HITRETURN
-                        && !*h.no_more()
-                        && !*h.exmode()
+                    if *host::more() != 0
+                        && *host::lines_left() == 0
+                        && *host::state() != retired::MODE_HITRETURN
+                        && !*host::no_more()
+                        && !*host::exmode()
                     {
-                        if more_prompt(0, h) {
-                            cursor = *h.confirm_buttons();
+                        if more_prompt(0) {
+                            cursor = *host::confirm_buttons();
                         }
-                        if *h.quit_more() {
+                        if *host::quit_more() {
                             return;
                         }
                     }
@@ -1594,21 +1578,23 @@ unsafe fn display(text: *const u8, mut maximum: i32, highlight: i32, recurse: bo
             {
                 break;
             }
-            if *h.message_row() != pending && (*cursor >= 0x20 || *cursor == b'\t') {
+            if *host::message_row() != pending && (*cursor >= 0x20 || *cursor == b'\t') {
                 if pending >= 0 {
-                    line_flush(h);
+                    line_flush();
                 }
                 crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_start(
-                    h.view(),
-                    *h.message_row(),
+                    host::view(),
+                    *host::message_row(),
                 );
-                pending = *h.message_row();
+                pending = *host::message_row();
             }
             if *cursor >= 0x20 {
-                let o = &*h.options();
                 let width = crate::value::mbyte::retired::reovim_width_options();
-                let mut cells =
-                    crate::unicode::reovim_unicode_ptr2cells(cursor, &width, o.unicode_property());
+                let mut cells = crate::unicode::reovim_unicode_ptr2cells(
+                    cursor,
+                    &width,
+                    crate::options::host::unicode_property(),
+                );
                 let len = cluster(
                     cursor,
                     if maximum >= 0 {
@@ -1617,12 +1603,11 @@ unsafe fn display(text: *const u8, mut maximum: i32, highlight: i32, recurse: bo
                         0
                     },
                     maximum >= 0,
-                    h,
                 );
-                if cells > 1 && *h.column() == *h.columns() - 1 {
-                    let attr = *(*h.default_hl()).add(retired::HLF_AT as usize);
+                if cells > 1 && *host::column() == *host::columns() - 1 {
+                    let attr = *(*host::default_hl()).add(retired::HLF_AT as usize);
                     crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_puts(
-                        *h.column(),
+                        *host::column(),
                         c">".as_ptr().cast(),
                         1,
                         attr,
@@ -1630,144 +1615,136 @@ unsafe fn display(text: *const u8, mut maximum: i32, highlight: i32, recurse: bo
                     cells = 1;
                 } else {
                     crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_puts(
-                        *h.column(),
+                        *host::column(),
                         cursor,
                         len,
                         print_attr,
                     );
                     cursor = cursor.add(len as usize);
                 }
-                *h.did_out() = true;
-                *h.column() += cells;
+                *host::did_out() = true;
+                *host::column() += cells;
             } else {
                 let code = *cursor;
                 cursor = cursor.add(1);
                 match code {
                     b'\n' => {
-                        *h.did_out() = false;
-                        *h.column() = 0;
-                        *h.message_row() += 1;
-                        if *h.more() != 0 && !recurse {
-                            store_scroll(
-                                &mut saved_text,
-                                cursor,
-                                highlight,
-                                &mut saved_column,
-                                1,
-                                h,
-                            );
+                        *host::did_out() = false;
+                        *host::column() = 0;
+                        *host::message_row() += 1;
+                        if *host::more() != 0 && !recurse {
+                            store_scroll(&mut saved_text, cursor, highlight, &mut saved_column, 1);
                         }
                     }
-                    b'\r' => *h.column() = 0,
+                    b'\r' => *host::column() = 0,
                     8 => {
-                        if *h.column() != 0 {
-                            *h.column() -= 1;
+                        if *host::column() != 0 {
+                            *host::column() -= 1;
                         }
                     }
                     b'\t' => loop {
                         crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_puts(
-                            *h.column(),
+                            *host::column(),
                             c" ".as_ptr().cast(),
                             1,
                             print_attr,
                         );
-                        *h.column() += 1;
-                        if *h.column() == *h.columns() || *h.column() & 7 == 0 {
+                        *host::column() += 1;
+                        if *host::column() == *host::columns() || *host::column() & 7 == 0 {
                             break;
                         }
                     },
-                    7 => crate::upcalls_l6_ui::reovim_upcall_l6u_vim_beep(h.shell_bell()),
+                    7 => crate::upcalls_l6_ui::reovim_upcall_l6u_vim_beep(host::shell_bell()),
                     _ => {}
                 }
             }
         }
         if pending >= 0 {
-            line_flush(h);
+            line_flush();
         }
-        cursor_goto(*h.message_row(), *h.column(), h);
-        if *h.more() != 0 && !recurse {
-            store_scroll(&mut saved_text, cursor, highlight, &mut saved_column, 0, h);
+        cursor_goto(*host::message_row(), *host::column());
+        if *host::more() != 0 && !recurse {
+            store_scroll(&mut saved_text, cursor, highlight, &mut saved_column, 0);
         }
-        check(h);
+        check();
     }
 }
-export!(reovim_msg_puts_display,(text:*const u8,maximum:i32,highlight:i32,recurse:i32)->(),h,{display(text,maximum,highlight,recurse!=0,h)});
-export!(reovim_msg_check,()->(),h,{check(h)});
+export!(reovim_msg_puts_display,(text:*const u8,maximum:i32,highlight:i32,recurse:i32)->(), {display(text,maximum,highlight,recurse!=0)});
+export!(reovim_msg_check,()->(), {check()});
 
-unsafe fn clear_eos(h: &Host) {
+unsafe fn clear_eos() {
     unsafe {
-        if *h.ui_ext().add(4) {
+        if *host::ui_ext().add(4) {
             return;
         }
-        let start = if *h.command_rightleft() {
+        let start = if *host::command_rightleft() {
             0
         } else {
-            *h.column()
+            *host::column()
         };
-        let end = if *h.command_rightleft() {
-            *h.columns() - *h.column()
+        let end = if *host::command_rightleft() {
+            *host::columns() - *host::column()
         } else {
-            *h.columns()
+            *host::columns()
         };
-        if !(*h.message_grid()).chars.is_null() && *h.message_row() < *h.position() {
-            validate_grid(h);
-            if *h.message_row() < *h.position() {
-                *h.message_row() = *h.position();
+        if !(*host::message_grid()).chars.is_null() && *host::message_row() < *host::position() {
+            validate_grid();
+            if *host::message_row() < *host::position() {
+                *host::message_row() = *host::position();
             }
         }
         crate::upcalls_l6_grid::reovim_upcall_l6g_grid_clear(
-            h.view(),
-            *h.message_row(),
-            *h.message_row() + 1,
+            host::view(),
+            *host::message_row(),
+            *host::message_row() + 1,
             start,
             end,
-            grid_highlight(h),
+            grid_highlight(),
         );
         crate::upcalls_l6_grid::reovim_upcall_l6g_grid_clear(
-            h.view(),
-            *h.message_row() + 1,
-            *h.rows(),
+            host::view(),
+            *host::message_row() + 1,
+            *host::rows(),
             0,
-            *h.columns(),
-            grid_highlight(h),
+            *host::columns(),
+            grid_highlight(),
         );
-        *h.redraw_command() = true;
-        if *h.message_row() < *h.rows() - 1 || *h.column() == 0 {
-            *h.clear_command() = false;
-            *h.mode_displayed() = false;
-            *h.command_drawn() = false;
+        *host::redraw_command() = true;
+        if *host::message_row() < *host::rows() - 1 || *host::column() == 0 {
+            *host::clear_command() = false;
+            *host::mode_displayed() = false;
+            *host::command_drawn() = false;
         }
     }
 }
-unsafe fn keep_message(text: *const u8, highlight: i32, h: &Host) {
+unsafe fn keep_message(text: *const u8, highlight: i32) {
     unsafe {
-        if *h.ui_ext().add(4) {
+        if *host::ui_ext().add(4) {
             return;
         }
-        (*h.allocation()).free((*h.kept()).cast());
-        *h.kept() = if !text.is_null() && *h.silent() == 0 {
+        reovim_base::allocation::ops::free((*host::kept()).cast());
+        *host::kept() = if !text.is_null() && *host::silent() == 0 {
             let len = crate::garray::string_len(text) + 1;
-            let copy = (*h.allocation()).malloc(len).cast::<u8>();
+            let copy = reovim_base::allocation::ops::malloc(len).cast::<u8>();
             ptr::copy_nonoverlapping(text, copy, len);
             copy
         } else {
             ptr::null_mut()
         };
-        *h.kept_more() = false;
-        *h.kept_highlight() = highlight;
+        *host::kept_more() = false;
+        *host::kept_highlight() = highlight;
     }
 }
-unsafe fn display_scroll_line(row: i32, mut chunk: *mut Scroll, h: &Host) -> *mut Scroll {
+unsafe fn display_scroll_line(row: i32, mut chunk: *mut Scroll) -> *mut Scroll {
     unsafe {
         loop {
-            *h.message_row() = row;
-            *h.column() = (*chunk).column;
+            *host::message_row() = row;
+            *host::column() = (*chunk).column;
             display(
                 ptr::addr_of!((*chunk).text).cast(),
                 -1,
                 (*chunk).highlight,
                 true,
-                h,
             );
             if (*chunk).eol != 0 || (*chunk).next.is_null() {
                 break;
@@ -1777,20 +1754,20 @@ unsafe fn display_scroll_line(row: i32, mut chunk: *mut Scroll, h: &Host) -> *mu
         (*chunk).next
     }
 }
-export!(reovim_msg_clr_eos_force,()->(),h,{clear_eos(h)});
-export!(reovim_msg_clr_eos,()->(),h,{if *h.silent()==0 {clear_eos(h);}});
-export!(reovim_msg_clr_cmdline,()->(),h,{*h.message_row()= *h.command_row();*h.column()=0;clear_eos(h);});
-export!(reovim_msg_starthere,()->(),h,{*h.lines_left()= *h.command_row();*h.did_any()=false;});
-export!(reovim_msg_advance,(column:i32)->(),h,{if *h.silent()!=0 {*h.column()=column;}else{let target=column.min(*h.columns()-1);loop {if *h.column()>=target {break;}put_character(32,0,h);}}});
-export!(reovim_set_keep_msg,(text:*const u8,highlight:i32)->(),h,{keep_message(text,highlight,h)});
-export!(reovim_msg_id_exists,(id:i64)->bool,h,{id>0 && id<*h.next_id()});
-export!(reovim_disp_sb_line,(row:i32,chunk:*mut Scroll)->*mut Scroll,h,{display_scroll_line(row,chunk,h)});
+export!(reovim_msg_clr_eos_force,()->(), {clear_eos()});
+export!(reovim_msg_clr_eos,()->(), {if *host::silent()==0 {clear_eos();}});
+export!(reovim_msg_clr_cmdline,()->(), {*host::message_row()= *host::command_row();*host::column()=0;clear_eos();});
+export!(reovim_msg_starthere,()->(), {*host::lines_left()= *host::command_row();*host::did_any()=false;});
+export!(reovim_msg_advance,(column:i32)->(), {if *host::silent()!=0 {*host::column()=column;}else{let target=column.min(*host::columns()-1);loop {if *host::column()>=target {break;}put_character(32,0);}}});
+export!(reovim_set_keep_msg,(text:*const u8,highlight:i32)->(), {keep_message(text,highlight)});
+export!(reovim_msg_id_exists,(id:i64)->bool, {id>0 && id<*host::next_id()});
+export!(reovim_disp_sb_line,(row:i32,chunk:*mut Scroll)->*mut Scroll, {display_scroll_line(row,chunk)});
 
-unsafe fn more_message(full: bool, h: &Host) {
+unsafe fn more_message(full: bool) {
     unsafe {
-        let attr = *(*h.default_hl()).add(retired::HLF_M as usize);
-        let attr = crate::upcalls_l2::reovim_upcall_l2_hl_combine_attr(grid_highlight(h), attr);
-        crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_start(h.view(), *h.rows() - 1);
+        let attr = *(*host::default_hl()).add(retired::HLF_M as usize);
+        let attr = crate::upcalls_l2::reovim_upcall_l2_hl_combine_attr(grid_highlight(), attr);
+        crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_start(host::view(), *host::rows() - 1);
         let mut len = crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_puts(
             0,
             c"-- More --".as_ptr().cast(),
@@ -1811,42 +1788,45 @@ unsafe fn more_message(full: bool, h: &Host) {
         crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_flush();
     }
 }
-unsafe fn pager_clear(start: i32, end: i32, h: &Host) {
+unsafe fn pager_clear(start: i32, end: i32) {
     unsafe {
         crate::upcalls_l6_grid::reovim_upcall_l6g_grid_clear(
-            h.view(),
+            host::view(),
             start,
             end,
             0,
-            *h.columns(),
-            grid_highlight(h),
+            *host::columns(),
+            grid_highlight(),
         );
     }
 }
-unsafe fn more_prompt(typed: i32, h: &Host) -> bool {
+unsafe fn more_prompt(typed: i32) -> bool {
     unsafe {
-        let old_state = *h.state();
-        let no_input = *h.headless() && !*h.embedded() && *h.ui_count() == 0;
-        if no_input || *h.pager_entered() || (*h.state() == retired::MODE_HITRETURN && typed == 0) {
+        let old_state = *host::state();
+        let no_input = *host::headless() && !*host::embedded() && *host::ui_count() == 0;
+        if no_input
+            || *host::pager_entered()
+            || (*host::state() == retired::MODE_HITRETURN && typed == 0)
+        {
             return false;
         }
-        *h.pager_entered() = true;
+        *host::pager_entered() = true;
         let mut used = typed;
         let mut result = false;
         let mut redraw = false;
         let mut last = ptr::null_mut::<Scroll>();
         if typed == i32::from(b'G') {
-            last = line_start(*h.scroll_last());
+            last = line_start(*host::scroll_last());
             let mut i = 0;
-            while i < *h.rows() - 2 && !last.is_null() && !(*last).previous.is_null() {
+            while i < *host::rows() - 2 && !last.is_null() && !(*last).previous.is_null() {
                 last = line_start((*last).previous);
                 i += 1;
             }
         }
-        *h.state() = retired::MODE_ASKMORE;
-        h.set_mouse();
+        *host::state() = retired::MODE_ASKMORE;
+        host::set_mouse();
         if typed == 0 {
-            more_message(false, h);
+            more_message(false);
         }
         loop {
             let code = if used != 0 {
@@ -1854,7 +1834,9 @@ unsafe fn more_prompt(typed: i32, h: &Host) -> bool {
                 used = 0;
                 c
             } else {
-                crate::upcalls_l5_input::reovim_upcall_l5i_prompt_get_keystroke(*h.resize_events())
+                crate::upcalls_l5_input::reovim_upcall_l5i_prompt_get_keystroke(
+                    *host::resize_events(),
+                )
             };
             let mut scroll;
             if code == 8
@@ -1870,61 +1852,62 @@ unsafe fn more_prompt(typed: i32, h: &Host) -> bool {
             {
                 scroll = 1;
             } else if code == i32::from(b'u') {
-                scroll = -(*h.rows() / 2);
+                scroll = -(*host::rows() / 2);
             } else if code == i32::from(b'd') {
-                scroll = *h.rows() / 2;
+                scroll = *host::rows() / 2;
             } else if code == i32::from(b'b') || code == 2 || code == retired::PAGER_KEYS[3] {
-                scroll = -(*h.rows() - 1);
+                scroll = -(*host::rows() - 1);
             } else if code == 32
                 || code == i32::from(b'f')
                 || code == 6
                 || code == retired::PAGER_KEYS[4]
                 || code == retired::PAGER_KEYS[5]
             {
-                scroll = *h.rows() - 1;
+                scroll = *host::rows() - 1;
             } else if code == i32::from(b'g') {
                 scroll = -999999;
             } else if code == i32::from(b'G') {
                 scroll = 999999;
-                *h.lines_left() = 999999;
+                *host::lines_left() = 999999;
             } else if code == i32::from(b':') || code == i32::from(b'q') || code == 3 || code == 27
             {
                 scroll = 0;
-                if code == i32::from(b':') && *h.confirm_used() == 0 {
+                if code == i32::from(b':') && *host::confirm_used() == 0 {
                     crate::upcalls_l5_input::reovim_upcall_l5i_buf_typeahead_noflush(i32::from(
                         b':',
                     ));
-                    *h.command_row() = *h.rows() - 1;
-                    *h.skip_redraw() = true;
-                    *h.wait_return() = false;
+                    *host::command_row() = *host::rows() - 1;
+                    *host::skip_redraw() = true;
+                    *host::wait_return() = false;
                 }
-                if *h.confirm_used() != 0 {
+                if *host::confirm_used() != 0 {
                     result = true;
                 } else {
-                    *h.interrupt() = true;
-                    *h.quit_more() = true;
+                    *host::interrupt() = true;
+                    *host::quit_more() = true;
                 }
-                *h.lines_left() = *h.rows() - 1;
+                *host::lines_left() = *host::rows() - 1;
             } else if code == retired::PAGER_KEYS[6] {
-                retired::multiqueue_process_events(*h.resize_events());
+                retired::multiqueue_process_events(*host::resize_events());
                 redraw = true;
                 scroll = 0;
             } else {
-                more_message(true, h);
+                more_message(true);
                 continue;
             }
             debug_assert!(scroll == 0 || !redraw);
             if scroll != 0 || redraw {
                 if scroll < 0 || redraw {
                     let mut chunk = if last.is_null() {
-                        line_start(*h.scroll_last())
+                        line_start(*host::scroll_last())
                     } else if !(*last).previous.is_null() {
                         line_start((*last).previous)
                     } else {
                         ptr::null_mut()
                     };
                     let mut i = 0;
-                    while i < *h.rows() - 2 && !chunk.is_null() && !(*chunk).previous.is_null() {
+                    while i < *host::rows() - 2 && !chunk.is_null() && !(*chunk).previous.is_null()
+                    {
                         chunk = line_start((*chunk).previous);
                         i += 1;
                     }
@@ -1936,7 +1919,7 @@ unsafe fn more_prompt(typed: i32, h: &Host) -> bool {
                             }
                             chunk = line_start((*chunk).previous);
                             last = if last.is_null() {
-                                line_start(*h.scroll_last())
+                                line_start(*host::scroll_last())
                             } else {
                                 line_start((*last).previous)
                             };
@@ -1944,21 +1927,21 @@ unsafe fn more_prompt(typed: i32, h: &Host) -> bool {
                         }
                         if scroll == -1 && !redraw {
                             crate::upcalls_l6_grid::reovim_upcall_l6g_grid_ins_lines(
-                                h.message_grid(),
+                                host::message_grid(),
                                 0,
                                 1,
-                                *h.rows(),
+                                *host::rows(),
                                 0,
-                                *h.columns(),
+                                *host::columns(),
                             );
-                            pager_clear(0, 1, h);
-                            display_scroll_line(0, chunk, h);
+                            pager_clear(0, 1);
+                            display_scroll_line(0, chunk);
                         } else {
-                            pager_clear(0, *h.rows(), h);
+                            pager_clear(0, *host::rows());
                             let mut row = 0;
-                            while !chunk.is_null() && row < *h.rows() - 1 {
-                                chunk = display_scroll_line(row, chunk, h);
-                                *h.scrolled() += 1;
+                            while !chunk.is_null() && row < *host::rows() - 1 {
+                                chunk = display_scroll_line(row, chunk);
+                                *host::scrolled() += 1;
                                 row += 1;
                             }
                             redraw = false;
@@ -1966,115 +1949,115 @@ unsafe fn more_prompt(typed: i32, h: &Host) -> bool {
                         scroll = 0;
                     }
                 } else {
-                    if *h.command_row() >= *h.rows() && !*h.ui_ext().add(4) {
-                        scroll_up(true, false, h);
-                        *h.scrolled() += 1;
+                    if *host::command_row() >= *host::rows() && !*host::ui_ext().add(4) {
+                        scroll_up(true, false);
+                        *host::scrolled() += 1;
                     }
                     while scroll > 0 && !last.is_null() {
-                        if throttle(h) && !(*h.message_grid()).throttled {
-                            *h.scrolled_flushed() -= 1;
-                            *h.scroll_discount() += 1;
+                        if throttle() && !(*host::message_grid()).throttled {
+                            *host::scrolled_flushed() -= 1;
+                            *host::scroll_discount() += 1;
                         }
-                        scroll_up(true, false, h);
-                        increment_scrolled(h);
-                        pager_clear(*h.rows() - 2, *h.rows() - 1, h);
-                        last = display_scroll_line(*h.rows() - 2, last, h);
+                        scroll_up(true, false);
+                        increment_scrolled();
+                        pager_clear(*host::rows() - 2, *host::rows() - 1);
+                        last = display_scroll_line(*host::rows() - 2, last);
                         scroll -= 1;
                     }
                 }
                 if scroll <= 0 {
-                    pager_clear(*h.rows() - 1, *h.rows(), h);
-                    more_message(false, h);
+                    pager_clear(*host::rows() - 1, *host::rows());
+                    more_message(false);
                     continue;
                 }
-                *h.lines_left() = scroll;
+                *host::lines_left() = scroll;
             }
             break;
         }
-        pager_clear(*h.rows() - 1, *h.rows(), h);
-        *h.redraw_command() = true;
-        *h.clear_command() = false;
-        *h.mode_displayed() = false;
-        *h.state() = old_state;
-        h.set_mouse();
-        if *h.quit_more() {
-            *h.message_row() = *h.rows() - 1;
-            *h.column() = 0;
+        pager_clear(*host::rows() - 1, *host::rows());
+        *host::redraw_command() = true;
+        *host::clear_command() = false;
+        *host::mode_displayed() = false;
+        *host::state() = old_state;
+        host::set_mouse();
+        if *host::quit_more() {
+            *host::message_row() = *host::rows() - 1;
+            *host::column() = 0;
         }
-        *h.pager_entered() = false;
+        *host::pager_entered() = false;
         result
     }
 }
-export!(reovim_do_more_prompt,(typed:i32)->bool,h,{more_prompt(typed,h)});
-export!(reovim_msg_moremsg,(full:bool)->(),h,{more_message(full,h)});
+export!(reovim_do_more_prompt,(typed:i32)->bool, {more_prompt(typed)});
+export!(reovim_msg_moremsg,(full:bool)->(), {more_message(full)});
 
-unsafe fn start(h: &Host) {
+unsafe fn start() {
     unsafe {
         let mut returned = false;
-        *h.message_row() = (*h.message_row()).max(*h.command_row());
-        if *h.silent() == 0 {
-            (*h.allocation()).free((*h.kept()).cast());
-            *h.kept() = ptr::null_mut();
-            *h.file_info() = false;
+        *host::message_row() = (*host::message_row()).max(*host::command_row());
+        if *host::silent() == 0 {
+            reovim_base::allocation::ops::free((*host::kept()).cast());
+            *host::kept() = ptr::null_mut();
+            *host::file_info() = false;
         }
         if *(&raw const crate::startup::globals_retired::need_highlight_changed).cast::<bool>() {
             crate::upcalls_l2::reovim_upcall_l2_highlight_changed();
         }
-        if *h.need_clear() || (*h.command_height() == 0 && *h.redrawing_command()) {
-            *h.need_clear() = false;
-            if *h.silent() == 0 {
-                clear_eos(h);
+        if *host::need_clear() || (*host::command_height() == 0 && *host::redrawing_command()) {
+            *host::need_clear() = false;
+            if *host::silent() == 0 {
+                clear_eos();
             }
         }
-        if *h.command_height() == 0 && !*h.ui_ext().add(4) && *h.scrolled() == 0 {
-            validate_grid(h);
-            scroll_up(false, true, h);
-            *h.scrolled() += 1;
-            *h.command_row() = *h.rows() - 1;
+        if *host::command_height() == 0 && !*host::ui_ext().add(4) && *host::scrolled() == 0 {
+            validate_grid();
+            scroll_up(false, true);
+            *host::scrolled() += 1;
+            *host::command_row() = *host::rows() - 1;
         }
-        if *h.scroll() == 0 && *h.full_screen() {
-            *h.message_row() = *h.command_row();
-            *h.column() = 0;
-        } else if (*h.did_out() || *h.command_height() == 0) && !*h.ui_ext().add(4) {
-            if *h.command_height() == 0 && !*h.did_out() && use_printf(h) {
-                display(c"\n".as_ptr().cast(), 1, 0, false, h);
+        if *host::scroll() == 0 && *host::full_screen() {
+            *host::message_row() = *host::command_row();
+            *host::column() = 0;
+        } else if (*host::did_out() || *host::command_height() == 0) && !*host::ui_ext().add(4) {
+            if *host::command_height() == 0 && !*host::did_out() && use_printf() {
+                display(c"\n".as_ptr().cast(), 1, 0, false);
             } else {
-                put_character(10, 0, h);
+                put_character(10, 0);
             }
             returned = true;
-            *h.command_row() = *h.message_row();
+            *host::command_row() = *host::message_row();
         }
-        if !*h.did_any() || *h.lines_left() < 0 {
-            *h.lines_left() = *h.command_row();
-            *h.did_any() = false;
+        if !*host::did_any() || *host::lines_left() < 0 {
+            *host::lines_left() = *host::command_row();
+            *host::did_any() = false;
         }
-        if *h.silent() == 0 {
-            *h.did_out() = false;
+        if *host::silent() == 0 {
+            *host::did_out() = false;
         }
-        if *h.ui_ext().add(4) {
-            flush_external(h);
+        if *host::ui_ext().add(4) {
+            flush_external();
         }
         if !returned {
-            redirect(c"\n".as_ptr().cast(), 1, h);
+            redirect(c"\n".as_ptr().cast(), 1);
         }
     }
 }
-unsafe fn end(h: &Host) -> bool {
+unsafe fn end() -> bool {
     unsafe {
-        if !*h.exiting() && *h.wait_return() && *h.state() & h.command_mode() == 0 {
-            wait_return(0, h);
+        if !*host::exiting() && *host::wait_return() && *host::state() & host::command_mode() == 0 {
+            wait_return(0);
             return false;
         }
-        flush_external(h);
+        flush_external();
         true
     }
 }
-unsafe fn delay(mut milliseconds: u64, ignore: bool, h: &Host) {
+unsafe fn delay(mut milliseconds: u64, ignore: bool) {
     unsafe {
-        if *h.ui_ext().add(4) {
+        if *host::ui_ext().add(4) {
             return;
         }
-        if *h.testing() {
+        if *host::testing() {
             milliseconds = 100;
         }
         retired::reovim_message_delay_log(milliseconds);
@@ -2082,31 +2065,30 @@ unsafe fn delay(mut milliseconds: u64, ignore: bool, h: &Host) {
         retired::os_delay(milliseconds, ignore);
     }
 }
-export!(reovim_msg_start,()->(),h,{start(h)});
-export!(reovim_msg_end,()->bool,h,{end(h)});
-export!(reovim_msg_end_prompt,()->(),h,{*h.wait_return()=false;*h.error_displayed()=false;*h.command_row()= *h.message_row();*h.column()=0;if *h.silent()==0 {clear_eos(h);}*h.lines_left()= -1;});
-export!(reovim_messaging,()->bool,h,{!(*(&raw const crate::startup::globals_retired::p_lz).cast::<i32>()!=0 && crate::upcalls_l5_input::reovim_upcall_l5i_buf_char_avail() && !*(&raw const crate::startup::globals_retired::KeyTyped).cast::<bool>()) && (*h.command_height()>0 || *h.ui_ext().add(4))});
-export!(reovim_msg_delay,(milliseconds:u64,ignore:bool)->(),h,{delay(milliseconds,ignore,h)});
-export!(reovim_msg_check_for_delay,(scroll:bool)->(),h,{if (*h.error_displayed() || (scroll && *h.scroll()!=0)) && !*h.did_wait() && *h.error_silent()==0 && !*h.assert_fails() && !*h.ui_ext().add(4) {delay(1006,true,h);*h.error_displayed()=false;if scroll {*h.scroll()=0;}}});
+export!(reovim_msg_start,()->(), {start()});
+export!(reovim_msg_end,()->bool, {end()});
+export!(reovim_msg_end_prompt,()->(), {*host::wait_return()=false;*host::error_displayed()=false;*host::command_row()= *host::message_row();*host::column()=0;if *host::silent()==0 {clear_eos();}*host::lines_left()= -1;});
+export!(reovim_messaging,()->bool, {!(*(&raw const crate::startup::globals_retired::p_lz).cast::<i32>()!=0 && crate::upcalls_l5_input::reovim_upcall_l5i_buf_char_avail() && !*(&raw const crate::startup::globals_retired::KeyTyped).cast::<bool>()) && (*host::command_height()>0 || *host::ui_ext().add(4))});
+export!(reovim_msg_delay,(milliseconds:u64,ignore:bool)->(), {delay(milliseconds,ignore)});
+export!(reovim_msg_check_for_delay,(scroll:bool)->(), {if (*host::error_displayed() || (scroll && *host::scroll()!=0)) && !*host::did_wait() && *host::error_silent()==0 && !*host::assert_fails() && !*host::ui_ext().add(4) {delay(1006,true);*host::error_displayed()=false;if scroll {*host::scroll()=0;}}});
 
-unsafe fn screen_size(text: *const u8, h: &Host) -> i32 {
+unsafe fn screen_size(text: *const u8) -> i32 {
     unsafe {
-        let o = &*h.options();
         let width = crate::value::mbyte::retired::reovim_width_options();
         crate::text::reovim_text_screen_size(
             text,
             i32::MAX,
             &width,
-            o.unicode_property(),
-            h.breaks(),
-            *h.arabic() != 0 && *h.bidi() == 0,
+            crate::options::host::unicode_property(),
+            host::breaks(),
+            *host::arabic() != 0 && *host::bidi() == 0,
         )
     }
 }
-unsafe fn pointer_cells(text: *const u8, h: &Host) -> i32 {
+unsafe fn pointer_cells(text: *const u8) -> i32 {
     unsafe {
         if *text >= 128 {
-            unicode_cells(text, h)
+            unicode_cells(text)
         } else {
             i32::from(
                 *crate::upcalls_l4_eval::reovim_upcall_l4e_t_chartab().add(*text as usize) & 7,
@@ -2114,7 +2096,7 @@ unsafe fn pointer_cells(text: *const u8, h: &Host) -> i32 {
         }
     }
 }
-unsafe fn truncate(text: *const u8, output: *mut u8, room_in: i32, capacity: i32, h: &Host) {
+unsafe fn truncate(text: *const u8, output: *mut u8, room_in: i32, capacity: i32) {
     unsafe {
         let mut room = room_in - 3;
         let mut length = 0;
@@ -2134,7 +2116,7 @@ unsafe fn truncate(text: *const u8, output: *mut u8, room_in: i32, capacity: i32
                 *output.add(end as usize) = 0;
                 return;
             }
-            let cells = pointer_cells(text.add(end as usize), h);
+            let cells = pointer_cells(text.add(end as usize));
             if length + cells > half {
                 break;
             }
@@ -2144,7 +2126,7 @@ unsafe fn truncate(text: *const u8, output: *mut u8, room_in: i32, capacity: i32
             let mut n = if (32..127).contains(&*current) && *current.add(1) < 128 {
                 1
             } else {
-                cluster(current, 0, false, h)
+                cluster(current, 0, false)
             };
             loop {
                 n -= 1;
@@ -2162,13 +2144,10 @@ unsafe fn truncate(text: *const u8, output: *mut u8, room_in: i32, capacity: i32
         half = crate::garray::string_len(text) as i32;
         let mut tail = half;
         loop {
-            half =
-                half - crate::value::mbyte::reovim_utf_head_off(
-                    text,
-                    text.offset((half - 1) as isize),
-                    h.mbyte(),
-                ) - 1;
-            let cells = pointer_cells(text.add(half as usize), h);
+            half = half
+                - crate::value::mbyte::reovim_utf_head_off(text, text.offset((half - 1) as isize))
+                - 1;
+            let cells = pointer_cells(text.add(half as usize));
             if length + cells > room || half == 0 {
                 break;
             }
@@ -2209,52 +2188,56 @@ unsafe fn truncate(text: *const u8, output: *mut u8, room_in: i32, capacity: i32
         }
     }
 }
-unsafe fn string_truncate(text: *const u8, force: bool, h: &Host) -> *mut u8 {
+unsafe fn string_truncate(text: *const u8, force: bool) -> *mut u8 {
     unsafe {
-        if (*h.scroll() == 0
-            && !*h.wait_return()
-            && crate::options::reovim_shortmess(retired::TRUNCATE_FLAGS[0], h.options())
-            && !*h.exmode()
-            && *h.silent() == 0
-            && !*h.ui_ext().add(4))
+        if (*host::scroll() == 0
+            && !*host::wait_return()
+            && crate::options::reovim_shortmess(retired::TRUNCATE_FLAGS[0])
+            && !*host::exmode()
+            && *host::silent() == 0
+            && !*host::ui_ext().add(4))
             || force
         {
-            let mut len = screen_size(text, h);
-            let room = if *h.scrolled() != 0 {
-                (*h.rows() - *h.message_row()) * *h.columns() - 1
+            let mut len = screen_size(text);
+            let room = if *host::scrolled() != 0 {
+                (*host::rows() - *host::message_row()) * *host::columns() - 1
             } else {
-                (*h.rows() - *h.message_row() - 1) * *h.columns() + *h.ruler_column() - 1
+                (*host::rows() - *host::message_row() - 1) * *host::columns()
+                    + *host::ruler_column()
+                    - 1
             };
             if len > room && room > 0 {
                 len = (room + 2) * 18;
-                let buffer = (*h.allocation()).malloc(len as usize).cast::<u8>();
-                truncate(text, buffer, room, len, h);
+                let buffer = reovim_base::allocation::ops::malloc(len as usize).cast::<u8>();
+                truncate(text, buffer, room, len);
                 return buffer;
             }
         }
         ptr::null_mut()
     }
 }
-unsafe fn may_truncate(force: bool, mut text: *mut u8, h: &Host) -> *mut u8 {
+unsafe fn may_truncate(force: bool, mut text: *mut u8) -> *mut u8 {
     unsafe {
-        if *h.ui_ext().add(4) {
+        if *host::ui_ext().add(4) {
             return text;
         }
-        let room = (*h.rows() - *h.command_row() - 1) * *h.columns() + *h.ruler_column() - 1;
+        let room = (*host::rows() - *host::command_row() - 1) * *host::columns()
+            + *host::ruler_column()
+            - 1;
         if room > 0
             && (force
-                || (crate::options::reovim_shortmess(retired::TRUNCATE_FLAGS[1], h.options())
-                    && !*h.exmode()))
+                || (crate::options::reovim_shortmess(retired::TRUNCATE_FLAGS[1])
+                    && !*host::exmode()))
             && crate::garray::string_len(text) as i32 - room > 0
         {
-            let mut size = screen_size(text, h);
+            let mut size = screen_size(text);
             if size <= room {
                 return text;
             }
             let mut n = 0;
             while size >= room {
-                size -= unicode_cells(text.add(n), h);
-                n += cluster(text.add(n), 0, false, h) as usize;
+                size -= unicode_cells(text.add(n));
+                n += cluster(text.add(n), 0, false) as usize;
             }
             n -= 1;
             text = text.add(n);
@@ -2269,33 +2252,26 @@ unsafe fn multiline(
     interrupt: bool,
     history: bool,
     clear: *mut bool,
-    h: &Host,
 ) {
     unsafe {
         let mut cursor = text.data.cast_const();
         let mut chunk = cursor;
         while cursor.offset_from(text.data) < text.size as isize {
-            if interrupt && *h.interrupt() {
+            if interrupt && *host::interrupt() {
                 return;
             }
             if matches!(*cursor, b'\n' | b'\t' | b'\r' | 7) {
-                outtrans_len(
-                    chunk,
-                    cursor.offset_from(chunk) as i32,
-                    highlight,
-                    history,
-                    h,
-                );
+                outtrans_len(chunk, cursor.offset_from(chunk) as i32, highlight, history);
                 if *cursor != b'\t' && *clear {
-                    if *h.silent() == 0 {
-                        clear_eos(h);
+                    if *host::silent() == 0 {
+                        clear_eos();
                     }
                     *clear = false;
                 }
                 if *cursor == 7 {
-                    crate::upcalls_l6_ui::reovim_upcall_l6u_vim_beep(h.shell_bell());
+                    crate::upcalls_l6_ui::reovim_upcall_l6u_vim_beep(host::shell_bell());
                 } else {
-                    put_character(i32::from(*cursor), highlight, h);
+                    put_character(i32::from(*cursor), highlight);
                 }
                 chunk = cursor.add(1);
             }
@@ -2307,48 +2283,41 @@ unsafe fn multiline(
                 (text.size as isize - chunk.offset_from(text.data)) as i32,
                 highlight,
                 history,
-                h,
             );
         }
     }
 }
-unsafe fn message(
-    mut text: *const u8,
-    highlight: i32,
-    keep: bool,
-    multiple: bool,
-    h: &Host,
-) -> bool {
+unsafe fn message(mut text: *const u8, highlight: i32, keep: bool, multiple: bool) -> bool {
     unsafe {
         if keep && multiple {
             std::process::abort();
         }
-        if !*h.error_displayed() && filtered(text, h) {
+        if !*host::error_displayed() && filtered(text) {
             return true;
         }
         if highlight == 0 {
             crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(retired::VV_STATUSMSG, text, -1);
         }
-        if *h.message_entered() >= 3 {
+        if *host::message_entered() >= 3 {
             return true;
         }
-        *h.message_entered() += 1;
-        if *h.multihl() == 0 {
-            let changed = text != (*h.kept()).cast_const()
+        *host::message_entered() += 1;
+        if *host::multihl() == 0 {
+            let changed = text != (*host::kept()).cast_const()
                 || (*text != b'<'
-                    && !(*h.last()).is_null()
+                    && !(*host::last()).is_null()
                     && core::ffi::CStr::from_ptr(text.cast())
                         != core::ffi::CStr::from_ptr(
-                            (*(*(*h.last())).message.items).text.data.cast(),
+                            (*(*(*host::last())).message.items).text.data.cast(),
                         ));
             if changed {
-                add_history(text, -1, highlight, h);
+                add_history(text, -1, highlight);
             }
         }
-        if *h.multihl() == 0 {
-            start(h);
+        if *host::multihl() == 0 {
+            start();
         }
-        let buffer = string_truncate(text, false, h);
+        let buffer = string_truncate(text, false);
         if !buffer.is_null() {
             text = buffer;
         }
@@ -2363,7 +2332,6 @@ unsafe fn message(
                 false,
                 false,
                 &mut clear,
-                h,
             );
         } else {
             outtrans_len(
@@ -2371,73 +2339,72 @@ unsafe fn message(
                 crate::garray::string_len(text) as i32,
                 highlight,
                 false,
-                h,
             );
         }
-        if clear && *h.silent() == 0 {
-            clear_eos(h);
+        if clear && *host::silent() == 0 {
+            clear_eos();
         }
-        let result = if *h.multihl() == 0 { end(h) } else { true };
+        let result = if *host::multihl() == 0 { end() } else { true };
         if keep
             && result
-            && screen_size(text, h)
-                < (*h.rows() - *h.command_row() - 1) * *h.columns() + *h.ruler_column()
+            && screen_size(text)
+                < (*host::rows() - *host::command_row() - 1) * *host::columns()
+                    + *host::ruler_column()
         {
-            keep_message(text, 0, h);
+            keep_message(text, 0);
         }
-        *h.file_info() = false;
-        (*h.allocation()).free(buffer.cast());
-        *h.message_entered() -= 1;
+        *host::file_info() = false;
+        reovim_base::allocation::ops::free(buffer.cast());
+        *host::message_entered() -= 1;
         result
     }
 }
-export!(reovim_trunc_string,(text:*const u8,output:*mut u8,room:i32,capacity:i32)->(),h,{truncate(text,output,room,capacity,h)});
-export!(reovim_msg_strtrunc,(text:*const u8,force:i32)->*mut u8,h,{string_truncate(text,force!=0,h)});
-export!(reovim_msg_may_trunc,(force:bool,text:*mut u8)->*mut u8,h,{may_truncate(force,text,h)});
-export!(reovim_msg_multiline,(text:ApiString,highlight:i32,interrupt:bool,history:bool,clear:*mut bool)->(),h,{multiline(text,highlight,interrupt,history,clear,h)});
-export!(reovim_msg_keep,(text:*const u8,highlight:i32,keep:bool,multiple:bool)->bool,h,{message(text,highlight,keep,multiple,h)});
-export!(reovim_msg,(text:*const u8,highlight:i32)->bool,h,{message(text,highlight,false,false,h)});
-export!(reovim_verb_msg,(text:*const u8)->i32,h,{verbose_enter(h);let result=message(text,0,false,false,h);verbose_leave(h);i32::from(result)});
-export!(reovim_msg_trunc,(text:*mut u8,force:bool,highlight:i32)->*mut u8,h,{add_history(text,-1,highlight,h);let text=may_truncate(force,text,h);*h.history_off()=true;let ok=message(text,highlight,false,false,h);*h.history_off()=false;if ok{text}else{ptr::null_mut()}});
+export!(reovim_trunc_string,(text:*const u8,output:*mut u8,room:i32,capacity:i32)->(), {truncate(text,output,room,capacity)});
+export!(reovim_msg_strtrunc,(text:*const u8,force:i32)->*mut u8, {string_truncate(text,force!=0)});
+export!(reovim_msg_may_trunc,(force:bool,text:*mut u8)->*mut u8, {may_truncate(force,text)});
+export!(reovim_msg_multiline,(text:ApiString,highlight:i32,interrupt:bool,history:bool,clear:*mut bool)->(), {multiline(text,highlight,interrupt,history,clear)});
+export!(reovim_msg_keep,(text:*const u8,highlight:i32,keep:bool,multiple:bool)->bool, {message(text,highlight,keep,multiple)});
+export!(reovim_msg,(text:*const u8,highlight:i32)->bool, {message(text,highlight,false,false)});
+export!(reovim_verb_msg,(text:*const u8)->i32, {verbose_enter();let result=message(text,0,false,false);verbose_leave();i32::from(result)});
+export!(reovim_msg_trunc,(text:*mut u8,force:bool,highlight:i32)->*mut u8, {add_history(text,-1,highlight);let text=may_truncate(force,text);*host::history_off()=true;let ok=message(text,highlight,false,false);*host::history_off()=false;if ok{text}else{ptr::null_mut()}});
 
-unsafe fn reset_source(h: &Host) {
+unsafe fn reset_source() {
     unsafe {
-        (*h.allocation()).free((*h.last_source()).cast());
-        *h.last_source() = ptr::null_mut();
-        *h.last_source_line() = 0;
+        reovim_base::allocation::ops::free((*host::last_source()).cast());
+        *host::last_source() = ptr::null_mut();
+        *host::last_source_line() = 0;
     }
 }
-unsafe fn hit_return(newline: bool, h: &Host) {
+unsafe fn hit_return(newline: bool) {
     unsafe {
-        let saved = *h.more();
+        let saved = *host::more();
         if !newline {
-            *h.more() = 0;
+            *host::more() = 0;
         }
-        if *h.did_out() {
-            put_character(10, 0, h);
+        if *host::did_out() {
+            put_character(10, 0);
         }
-        *h.more() = 0;
-        if *h.interrupt() {
-            puts(c"Interrupt: ".as_ptr().cast(), 0, false, h);
+        *host::more() = 0;
+        if *host::interrupt() {
+            puts(c"Interrupt: ".as_ptr().cast(), 0, false);
         }
         puts(
             c"Press ENTER or type command to continue".as_ptr().cast(),
             retired::HLF_R,
             false,
-            h,
         );
-        if !use_printf(h) && *h.silent() == 0 {
-            clear_eos(h);
+        if !use_printf() && *host::silent() == 0 {
+            clear_eos();
         }
-        *h.more() = saved;
+        *host::more() = saved;
     }
 }
-unsafe fn wait_return(redraw: i32, h: &Host) {
+unsafe fn wait_return(redraw: i32) {
     unsafe {
         if redraw == 1 {
             crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(retired::REDRAW_KINDS[1]);
         }
-        if *h.ui_ext().add(4) {
+        if *host::ui_ext().add(4) {
             crate::upcalls_l5_input::reovim_upcall_l5i_prompt_for_input(
                 c"Press any key to continue".as_ptr().cast_mut().cast(),
                 retired::HLF_M,
@@ -2446,49 +2413,49 @@ unsafe fn wait_return(redraw: i32, h: &Host) {
             );
             return;
         }
-        if *h.silent() != 0 || (*h.headless() && *h.ui_count() == 0) {
+        if *host::silent() != 0 || (*host::headless() && *host::ui_count() == 0) {
             return;
         }
         if *(&raw mut crate::startup::globals_retired::vgetc_busy).cast::<i32>() > 0 {
             return;
         }
-        *h.wait_return() = true;
+        *host::wait_return() = true;
         if *(&raw mut crate::startup::globals_retired::no_wait_return).cast::<i32>() != 0 {
-            if !*h.exmode() {
-                *h.command_row() = *h.message_row();
+            if !*host::exmode() {
+                *host::command_row() = *host::message_row();
             }
             return;
         }
-        *h.redirect_off() = true;
-        let old_state = *h.state();
+        *host::redirect_off() = true;
+        let old_state = *host::state();
         let mut code;
-        if *h.quit_more() {
+        if *host::quit_more() {
             code = 13;
-            *h.quit_more() = false;
-            *h.interrupt() = false;
-        } else if *h.exmode() {
-            puts(c" ".as_ptr().cast(), 0, false, h);
+            *host::quit_more() = false;
+            *host::interrupt() = false;
+        } else if *host::exmode() {
+            puts(c" ".as_ptr().cast(), 0, false);
             code = 13;
-            *h.interrupt() = false;
+            *host::interrupt() = false;
         } else if !crate::upcalls_l5_input::reovim_upcall_l5i_buf_stuff_empty() {
             code = 13;
         } else {
-            *h.state() = retired::MODE_HITRETURN;
-            h.set_mouse();
-            *h.command_row() = *h.message_row();
-            if *h.need_timestamps() {
+            *host::state() = retired::MODE_HITRETURN;
+            host::set_mouse();
+            *host::command_row() = *host::message_row();
+            if *host::need_timestamps() {
                 crate::upcalls_l2::reovim_upcall_l2_check_timestamps(0);
             }
-            if *h.command_height() == 0 && !*h.ui_ext().add(4) && *h.scrolled() == 0 {
-                validate_grid(h);
-                scroll_up(false, true, h);
-                *h.scrolled() += 1;
-                *h.command_row() = *h.rows() - 1;
+            if *host::command_height() == 0 && !*host::ui_ext().add(4) && *host::scrolled() == 0 {
+                validate_grid();
+                scroll_up(false, true);
+                *host::scrolled() += 1;
+                *host::command_row() = *host::rows() - 1;
             }
-            if *h.message_flags() & retired::K_OPT_MOPT_FLAG_HIT_ENTER != 0 {
-                hit_return(true, h);
+            if *host::message_flags() & retired::K_OPT_MOPT_FLAG_HIT_ENTER != 0 {
+                hit_return(true);
                 loop {
-                    let interrupted = *h.interrupt();
+                    let interrupted = *host::interrupt();
                     *(&raw mut crate::startup::globals_retired::no_mapping).cast::<i32>() += 1;
                     *(&raw mut crate::startup::globals_retired::allow_keys).cast::<i32>() += 1;
                     let saved_recording =
@@ -2500,8 +2467,8 @@ unsafe fn wait_return(redraw: i32, h: &Host) {
                         .cast::<*mut c_void>()
                         .cast_mut() = ptr::null_mut();
                     code = crate::upcalls_l5_input::reovim_upcall_l5i_buf_safe_vgetc();
-                    if interrupted && *h.global_busy() == 0 {
-                        *h.interrupt() = false;
+                    if interrupted && *host::global_busy() == 0 {
+                        *host::interrupt() = false;
                     }
                     *(&raw mut crate::startup::globals_retired::no_mapping).cast::<i32>() -= 1;
                     *(&raw mut crate::startup::globals_retired::allow_keys).cast::<i32>() -= 1;
@@ -2510,352 +2477,354 @@ unsafe fn wait_return(redraw: i32, h: &Host) {
                     *(&raw const crate::startup::globals_retired::scriptout)
                         .cast::<*mut c_void>()
                         .cast_mut() = saved_output;
-                    if *h.more() != 0 {
+                    if *host::more() != 0 {
                         if matches!(code, 98 | 2 | 107 | 117 | 103)
                             || code == retired::PAGER_KEYS[1]
                             || code == retired::PAGER_KEYS[3]
                         {
-                            if *h.scrolled() > *h.rows() {
-                                more_prompt(code, h);
+                            if *host::scrolled() > *host::rows() {
+                                more_prompt(code);
                             } else {
-                                *h.did_out() = false;
-                                code = h.ignored_keys()[0];
-                                *h.column() = 0;
+                                *host::did_out() = false;
+                                code = host::ignored_keys()[0];
+                                *host::column() = 0;
                             }
-                            if *h.quit_more() {
+                            if *host::quit_more() {
                                 code = 13;
-                                *h.quit_more() = false;
-                                *h.interrupt() = false;
-                            } else if code != h.ignored_keys()[0] {
-                                code = h.ignored_keys()[0];
-                                hit_return(false, h);
+                                *host::quit_more() = false;
+                                *host::interrupt() = false;
+                            } else if code != host::ignored_keys()[0] {
+                                code = host::ignored_keys()[0];
+                                hit_return(false);
                             }
-                        } else if *h.scrolled() > *h.rows() - 2
+                        } else if *host::scrolled() > *host::rows() - 2
                             && (matches!(code, 106 | 100 | 102 | 6)
                                 || code == retired::PAGER_KEYS[2]
                                 || code == retired::PAGER_KEYS[4])
                         {
-                            code = h.ignored_keys()[0];
+                            code = host::ignored_keys()[0];
                         }
                     }
-                    if !((interrupted && code == 3) || h.ignored_keys().contains(&code)) {
+                    if !((interrupted && code == 3) || host::ignored_keys().contains(&code)) {
                         break;
                     }
                 }
                 crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck();
                 if retired::CLICK_KEYS.contains(&code) {
-                    h.mouse_position();
+                    host::mouse_position();
                 } else if !matches!(code, 13 | 10 | 32 | 3 | 113) {
                     crate::upcalls_l5_input::reovim_upcall_l5i_buf_ins_char_typebuf(
                         *(&raw mut crate::startup::globals_retired::vgetc_char).cast::<i32>(),
                         *(&raw mut crate::startup::globals_retired::vgetc_mod_mask).cast::<i32>(),
                         true,
                     );
-                    *h.do_redraw() = true;
+                    *host::do_redraw() = true;
                 }
             } else {
                 code = 13;
                 crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_sleep(
-                    i64::from(*h.message_wait()),
+                    i64::from(*host::message_wait()),
                     true,
                 );
             }
         }
-        *h.redirect_off() = false;
+        *host::redirect_off() = false;
         if matches!(code, 58 | 63 | 47) {
-            if !*h.exmode() {
-                *h.command_row() = *h.message_row();
+            if !*host::exmode() {
+                *host::command_row() = *host::message_row();
             }
-            *h.skip_redraw() = true;
-            *h.do_redraw() = false;
+            *host::skip_redraw() = true;
+            *host::do_redraw() = false;
         }
-        let temporary_state = *h.state();
-        *h.state() = old_state;
-        h.set_mouse();
-        check(h);
-        *h.wait_return() = false;
-        *h.did_wait() = true;
-        *h.error_displayed() = false;
-        *h.lines_left() = -1;
-        reset_source(h);
-        if !(*h.kept()).is_null()
-            && screen_size(*h.kept(), h)
-                >= (*h.rows() - *h.command_row() - 1) * *h.columns() + *h.ruler_column()
+        let temporary_state = *host::state();
+        *host::state() = old_state;
+        host::set_mouse();
+        check();
+        *host::wait_return() = false;
+        *host::did_wait() = true;
+        *host::error_displayed() = false;
+        *host::lines_left() = -1;
+        reset_source();
+        if !(*host::kept()).is_null()
+            && screen_size(*host::kept())
+                >= (*host::rows() - *host::command_row() - 1) * *host::columns()
+                    + *host::ruler_column()
         {
-            (*h.allocation()).free((*h.kept()).cast());
-            *h.kept() = ptr::null_mut();
+            reovim_base::allocation::ops::free((*host::kept()).cast());
+            *host::kept() = ptr::null_mut();
         }
         if temporary_state == retired::MODE_SETWSIZE {
             crate::upcalls_l6_ui::reovim_upcall_l6u_refresh();
-        } else if !*h.skip_redraw() && (redraw == 1 || (*h.scrolled() != 0 && redraw != -1)) {
+        } else if !*host::skip_redraw() && (redraw == 1 || (*host::scrolled() != 0 && redraw != -1))
+        {
             crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(
-                *(*h.windows()).current_win(),
+                *crate::value::window::host::current_win(),
                 retired::REDRAW_KINDS[0],
             );
         }
     }
 }
-export!(reovim_reset_last_sourcing,()->(),h,{reset_source(h)});
-export!(reovim_hit_return_msg,(newline:bool)->(),h,{hit_return(newline,h)});
-export!(reovim_wait_return,(redraw:i32)->(),h,{wait_return(redraw,h)});
+export!(reovim_reset_last_sourcing,()->(), {reset_source()});
+export!(reovim_hit_return_msg,(newline:bool)->(), {hit_return(newline)});
+export!(reovim_wait_return,(redraw:i32)->(), {wait_return(redraw)});
 
-unsafe fn source_frame(h: &Host) -> *const SourceFrame {
+unsafe fn source_frame() -> *const SourceFrame {
     unsafe {
-        let stack = &*h.source_stack();
+        let stack = &*host::source_stack();
         stack
             .data
             .cast::<SourceFrame>()
             .add((stack.len - 1) as usize)
     }
 }
-unsafe fn other_source(h: &Host) -> bool {
+unsafe fn other_source() -> bool {
     unsafe {
-        let stack = &*h.source_stack();
+        let stack = &*host::source_stack();
         if !stack.data.is_null() && stack.len > 0 {
-            let name = (*source_frame(h)).name;
+            let name = (*source_frame()).name;
             if !name.is_null() {
-                return (*h.last_source()).is_null()
+                return (*host::last_source()).is_null()
                     || core::ffi::CStr::from_ptr(name.cast())
-                        != core::ffi::CStr::from_ptr((*h.last_source()).cast());
+                        != core::ffi::CStr::from_ptr((*host::last_source()).cast());
             }
         }
         false
     }
 }
-unsafe fn error_source(h: &Host) -> *mut u8 {
+unsafe fn error_source() -> *mut u8 {
     unsafe {
-        let stack = &*h.source_stack();
+        let stack = &*host::source_stack();
         if !stack.data.is_null()
             && stack.len > 0
-            && !(*source_frame(h)).name.is_null()
-            && other_source(h)
+            && !(*source_frame()).name.is_null()
+            && other_source()
         {
             let owned = retired::estack_sfile(0);
             let name = if owned.is_null() {
-                (*source_frame(h)).name
+                (*source_frame()).name
             } else {
                 owned
             };
             let format = c"Error in %s:".as_ptr().cast();
             let capacity = crate::garray::string_len(name) + crate::garray::string_len(format) + 1;
-            let buffer = (*h.allocation()).malloc(capacity).cast::<u8>();
+            let buffer = reovim_base::allocation::ops::malloc(capacity).cast::<u8>();
             snprintf(buffer, capacity, format, name);
-            (*h.allocation()).free(owned.cast());
+            reovim_base::allocation::ops::free(owned.cast());
             return buffer;
         }
         ptr::null_mut()
     }
 }
-unsafe fn error_line(h: &Host) -> *mut u8 {
+unsafe fn error_line() -> *mut u8 {
     unsafe {
-        if !(*source_frame(h)).name.is_null()
-            && (other_source(h) || (*source_frame(h)).line != *h.last_source_line())
-            && (*source_frame(h)).line != 0
+        if !(*source_frame()).name.is_null()
+            && (other_source() || (*source_frame()).line != *host::last_source_line())
+            && (*source_frame()).line != 0
         {
             let format = c"line %4d:".as_ptr().cast();
             let capacity = 20 + crate::garray::string_len(format);
-            let buffer = (*h.allocation()).malloc(capacity).cast::<u8>();
-            snprintf(buffer, capacity, format, (*source_frame(h)).line);
+            let buffer = reovim_base::allocation::ops::malloc(capacity).cast::<u8>();
+            snprintf(buffer, capacity, format, (*source_frame()).line);
             return buffer;
         }
         ptr::null_mut()
     }
 }
-unsafe fn source(highlight: i32, h: &Host) {
+unsafe fn source(highlight: i32) {
     unsafe {
-        if *h.source_recursive() {
+        if *host::source_recursive() {
             return;
         }
-        *h.source_recursive() = true;
+        *host::source_recursive() = true;
         *(&raw mut crate::startup::globals_retired::no_wait_return).cast::<i32>() += 1;
-        let text = error_source(h);
+        let text = error_source();
         if !text.is_null() {
-            *h.scroll() = 1;
-            message(text, highlight, false, false, h);
-            (*h.allocation()).free(text.cast());
+            *host::scroll() = 1;
+            message(text, highlight, false, false);
+            reovim_base::allocation::ops::free(text.cast());
         }
-        let text = error_line(h);
+        let text = error_line();
         if !text.is_null() {
-            message(text, retired::HLF_N, false, false, h);
-            (*h.allocation()).free(text.cast());
-            *h.last_source_line() = (*source_frame(h)).line;
+            message(text, retired::HLF_N, false, false);
+            reovim_base::allocation::ops::free(text.cast());
+            *host::last_source_line() = (*source_frame()).line;
         }
-        if (*source_frame(h)).name.is_null() || other_source(h) {
-            (*h.allocation()).free((*h.last_source()).cast());
-            *h.last_source() = ptr::null_mut();
-            let name = (*source_frame(h)).name;
+        if (*source_frame()).name.is_null() || other_source() {
+            reovim_base::allocation::ops::free((*host::last_source()).cast());
+            *host::last_source() = ptr::null_mut();
+            let name = (*source_frame()).name;
             if !name.is_null() {
-                *h.last_source() = crate::allocation::reovim_xstrdup(name, h.allocation());
-                if !redirecting(h) {
-                    put_character(10, highlight, h);
+                *host::last_source() = crate::allocation::reovim_xstrdup(name);
+                if !redirecting() {
+                    put_character(10, highlight);
                 }
             }
         }
         *(&raw mut crate::startup::globals_retired::no_wait_return).cast::<i32>() -= 1;
-        *h.source_recursive() = false;
+        *host::source_recursive() = false;
     }
 }
-export!(reovim_other_sourcing_name,()->bool,h,{other_source(h)});
-export!(reovim_get_emsg_source,()->*mut u8,h,{error_source(h)});
-export!(reovim_get_emsg_lnum,()->*mut u8,h,{error_line(h)});
-export!(reovim_msg_source,(highlight:i32)->(),h,{source(highlight,h)});
+export!(reovim_other_sourcing_name,()->bool, {other_source()});
+export!(reovim_get_emsg_source,()->*mut u8, {error_source()});
+export!(reovim_get_emsg_lnum,()->*mut u8, {error_line()});
+export!(reovim_msg_source,(highlight:i32)->(), {source(highlight)});
 
-unsafe fn error_not_now(h: &Host) -> bool {
+unsafe fn error_not_now() -> bool {
     unsafe {
-        let debug = *h.debug_option();
-        (*h.error_off() > 0
+        let debug = *host::debug_option();
+        (*host::error_off() > 0
             && crate::text_unicode::entry_vim_strchr(debug, 109).is_null()
             && crate::text_unicode::entry_vim_strchr(debug, 116).is_null())
-            || *h.error_skip() > 0
+            || *host::error_skip() > 0
     }
 }
-unsafe fn error(
-    text: *const u8,
-    kind: *const u8,
-    highlight: i32,
-    multiple: bool,
-    h: &Host,
-) -> bool {
+unsafe fn error(text: *const u8, kind: *const u8, highlight: i32, multiple: bool) -> bool {
     unsafe {
-        if error_not_now(h) {
+        if error_not_now() {
             return true;
         }
-        *h.called_error() += 1;
-        let severe = *h.severe_error();
-        *h.severe_error() = false;
-        if *h.error_off() == 0
-            || !crate::text_unicode::entry_vim_strchr(*h.debug_option(), 116).is_null()
+        *host::called_error() += 1;
+        let severe = *host::severe_error();
+        *host::severe_error() = false;
+        if *host::error_off() == 0
+            || !crate::text_unicode::entry_vim_strchr(*host::debug_option(), 116).is_null()
         {
             let mut ignore = false;
             if crate::upcalls_l4_eval::reovim_upcall_l4e_cause_errthrow(
                 text,
                 multiple,
-                *h.multihl() > 1,
+                *host::multihl() > 1,
                 severe,
                 &raw mut ignore,
             ) {
                 if !ignore {
-                    *h.did_error() += 1;
+                    *host::did_error() += 1;
                 }
                 return true;
             }
-            if *h.assert_fails() && (*h.assert_message()).is_null() {
-                *h.assert_message() = crate::allocation::reovim_xstrdup(text, h.allocation());
-                *h.assert_line() = i64::from((*source_frame(h)).line);
-                (*h.allocation()).free((*h.assert_context()).cast());
-                let name = (*source_frame(h)).name;
-                *h.assert_context() = crate::allocation::reovim_xstrdup(
-                    if name.is_null() {
-                        c"".as_ptr().cast()
-                    } else {
-                        name
-                    },
-                    h.allocation(),
-                );
+            if *host::assert_fails() && (*host::assert_message()).is_null() {
+                *host::assert_message() = crate::allocation::reovim_xstrdup(text);
+                *host::assert_line() = i64::from((*source_frame()).line);
+                reovim_base::allocation::ops::free((*host::assert_context()).cast());
+                let name = (*source_frame()).name;
+                *host::assert_context() = crate::allocation::reovim_xstrdup(if name.is_null() {
+                    c"".as_ptr().cast()
+                } else {
+                    name
+                });
             }
             crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(retired::VV_ERRMSG, text, -1);
-            if *h.error_silent() != 0 {
-                if !*h.error_no_redirect() {
-                    start(h);
-                    let p = error_source(h);
+            if *host::error_silent() != 0 {
+                if !*host::error_no_redirect() {
+                    start();
+                    let p = error_source();
                     if !p.is_null() {
                         let len = crate::garray::string_len(p);
                         *p.add(len) = 10;
-                        redirect(p, (len + 1) as isize, h);
-                        (*h.allocation()).free(p.cast());
+                        redirect(p, (len + 1) as isize);
+                        reovim_base::allocation::ops::free(p.cast());
                     }
-                    let p = error_line(h);
+                    let p = error_line();
                     if !p.is_null() {
                         let len = crate::garray::string_len(p);
                         *p.add(len) = 10;
-                        redirect(p, (len + 1) as isize, h);
-                        (*h.allocation()).free(p.cast());
+                        redirect(p, (len + 1) as isize);
+                        reovim_base::allocation::ops::free(p.cast());
                     }
-                    redirect(text, crate::garray::string_len(text) as isize, h);
+                    redirect(text, crate::garray::string_len(text) as isize);
                 }
                 retired::reovim_message_error_log(
                     true,
                     text,
-                    (*source_frame(h)).name,
-                    (*source_frame(h)).line,
+                    (*source_frame()).name,
+                    (*source_frame()).line,
                 );
                 return true;
             }
             retired::reovim_message_error_log(
                 false,
                 text,
-                (*source_frame(h)).name,
-                (*source_frame(h)).line,
+                (*source_frame()).name,
+                (*source_frame()).line,
             );
-            *h.exit_value() = 1;
-            *h.silent() = 0;
-            *h.command_silent() = false;
-            if *h.global_busy() != 0 {
-                *h.global_busy() += 1;
+            *host::exit_value() = 1;
+            *host::silent() = 0;
+            *host::command_silent() = false;
+            if *host::global_busy() != 0 {
+                *host::global_busy() += 1;
             }
-            if *h.error_bell() != 0 {
+            if *host::error_bell() != 0 {
                 crate::upcalls_l5_input::reovim_upcall_l5i_buf_beep_flush();
             } else {
                 crate::upcalls_l5_input::reovim_upcall_l5i_buf_flush_buffers(
                     retired::FLUSH_MINIMAL,
                 );
             }
-            *h.did_error() += 1;
+            *host::did_error() += 1;
         }
-        *h.error_displayed() = true;
-        if *h.scrolled() != 0 {
-            *h.wait_return() = true;
+        *host::error_displayed() = true;
+        if *host::scrolled() != 0 {
+            *host::wait_return() = true;
         }
-        set_kind(kind, h);
-        *h.scroll() = 1;
-        let saved = *h.skip_flush();
-        *h.skip_flush() = true;
-        source(highlight, h);
-        *h.nowait() = false;
-        let result = message(text, highlight, false, multiple, h);
-        *h.skip_flush() = saved;
+        set_kind(kind);
+        *host::scroll() = 1;
+        let saved = *host::skip_flush();
+        *host::skip_flush() = true;
+        source(highlight);
+        *host::nowait() = false;
+        let result = message(text, highlight, false, multiple);
+        *host::skip_flush() = saved;
         result
     }
 }
-unsafe fn internal_message(text: *const u8, h: &Host) {
+unsafe fn internal_message(text: *const u8) {
     unsafe {
-        if error_not_now(h) {
+        if error_not_now() {
             return;
         }
-        error(text, c"emsg".as_ptr().cast(), h.error_highlight(), false, h);
+        error(
+            text,
+            c"emsg".as_ptr().cast(),
+            host::error_highlight(),
+            false,
+        );
         if retired::ABORT_INTERNAL {
             crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(retired::VV_ERRMSG, text, -1);
-            put_character(10, 0, h);
+            put_character(10, 0);
             crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
             std::process::abort();
         }
     }
 }
-export!(reovim_emsg_not_now,()->i32,h,{i32::from(error_not_now(h))});
-export!(reovim_emsg_multiline,(text:*const u8,kind:*const u8,highlight:i32,multiple:bool)->bool,h,{error(text,kind,highlight,multiple,h)});
-export!(reovim_emsg,(text:*const u8)->bool,h,{error(text,c"emsg".as_ptr().cast(),h.error_highlight(),false,h)});
-export!(reovim_iemsg,(text:*const u8)->(),h,{internal_message(text,h)});
-export!(reovim_msg_semsg_event,(args:*mut *mut c_void)->(),h,{let text=(*args).cast::<u8>();error(text,c"emsg".as_ptr().cast(),h.error_highlight(),false,h);(*h.allocation()).free(text.cast());});
-export!(reovim_msg_semsg_multiline_event,(args:*mut *mut c_void)->(),h,{let text=(*args).cast::<u8>();error(text,c"emsg".as_ptr().cast(),h.error_highlight(),true,h);(*h.allocation()).free(text.cast());});
+export!(reovim_emsg_not_now,()->i32, {i32::from(error_not_now())});
+export!(reovim_emsg_multiline,(text:*const u8,kind:*const u8,highlight:i32,multiple:bool)->bool, {error(text,kind,highlight,multiple)});
+export!(reovim_emsg,(text:*const u8)->bool, {error(text,c"emsg".as_ptr().cast(),host::error_highlight(),false)});
+export!(reovim_iemsg,(text:*const u8)->(), {internal_message(text)});
+export!(reovim_msg_semsg_event,(args:*mut *mut c_void)->(), {let text=(*args).cast::<u8>();error(text,c"emsg".as_ptr().cast(),host::error_highlight(),false);reovim_base::allocation::ops::free(text.cast());});
+export!(reovim_msg_semsg_multiline_event,(args:*mut *mut c_void)->(), {let text=(*args).cast::<u8>();error(text,c"emsg".as_ptr().cast(),host::error_highlight(),true);reovim_base::allocation::ops::free(text.cast());});
 
-unsafe fn filtered(text: *const u8, h: &Host) -> bool {
+unsafe fn filtered(text: *const u8) -> bool {
     unsafe {
-        if (*h.filter_match()).prog.is_null() {
+        if (*host::filter_match()).prog.is_null() {
             return false;
         }
         let matched = crate::upcalls_l3::reovim_upcall_l3_vim_regexec_string(
-            h.filter_match(),
+            host::filter_match(),
             text,
             0,
             false,
         );
-        if *h.filter_force() { matched } else { !matched }
+        if *host::filter_force() {
+            matched
+        } else {
+            !matched
+        }
     }
 }
-unsafe fn increment_scrolled(h: &Host) {
+unsafe fn increment_scrolled() {
     unsafe {
         if *crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_str(retired::VV_SCROLLSTART) == 0 {
-            let mut text = (*source_frame(h)).name;
+            let mut text = (*source_frame()).name;
             let mut owned = ptr::null_mut::<u8>();
             let length;
             if text.is_null() {
@@ -2863,7 +2832,7 @@ unsafe fn increment_scrolled(h: &Host) {
                 length = crate::garray::string_len(text);
             } else {
                 let capacity = crate::garray::string_len(text) + 40;
-                owned = (*h.allocation()).malloc(capacity).cast();
+                owned = reovim_base::allocation::ops::malloc(capacity).cast();
                 let format = c"%s line %lld".as_ptr().cast();
                 let mut args = [
                     crate::value::Value {
@@ -2875,7 +2844,7 @@ unsafe fn increment_scrolled(h: &Host) {
                         kind: 1,
                         lock: 0,
                         data: crate::value::Payload {
-                            number: i64::from((*source_frame(h)).line),
+                            number: i64::from((*source_frame()).line),
                         },
                     },
                     crate::value::Value {
@@ -2904,16 +2873,16 @@ unsafe fn increment_scrolled(h: &Host) {
                 text,
                 length as isize,
             );
-            (*h.allocation()).free(owned.cast());
+            reovim_base::allocation::ops::free(owned.cast());
         }
-        *h.scrolled() += 1;
+        *host::scrolled() += 1;
         crate::upcalls_l6_screen::reovim_upcall_l6s_set_must_redraw(retired::REDRAW_KINDS[0]);
     }
 }
-export!(reovim_message_filtered,(text:*const u8)->bool,h,{filtered(text,h)});
-export!(reovim_inc_msg_scrolled,()->(),h,{increment_scrolled(h)});
+export!(reovim_message_filtered,(text:*const u8)->bool, {filtered(text)});
+export!(reovim_inc_msg_scrolled,()->(), {increment_scrolled()});
 
-unsafe fn copied_string(text: ApiString, h: &Host) -> ApiString {
+unsafe fn copied_string(text: ApiString) -> ApiString {
     unsafe {
         if text.data.is_null() {
             return ApiString {
@@ -2921,7 +2890,7 @@ unsafe fn copied_string(text: ApiString, h: &Host) -> ApiString {
                 size: 0,
             };
         }
-        let data = (*h.allocation()).malloc(text.size + 1).cast::<u8>();
+        let data = reovim_base::allocation::ops::malloc(text.size + 1).cast::<u8>();
         ptr::copy_nonoverlapping(text.data, data, text.size);
         *data.add(text.size) = 0;
         ApiString {
@@ -2930,7 +2899,7 @@ unsafe fn copied_string(text: ApiString, h: &Host) -> ApiString {
         }
     }
 }
-unsafe fn highlighted_push(message: *mut Highlighted, chunk: Chunk, h: &Host) {
+unsafe fn highlighted_push(message: *mut Highlighted, chunk: Chunk) {
     unsafe {
         if (*message).size == (*message).capacity {
             (*message).capacity = if (*message).capacity == 0 {
@@ -2938,12 +2907,11 @@ unsafe fn highlighted_push(message: *mut Highlighted, chunk: Chunk, h: &Host) {
             } else {
                 (*message).capacity * 2
             };
-            (*message).items = (*h.allocation())
-                .realloc(
-                    (*message).items.cast(),
-                    (*message).capacity * core::mem::size_of::<Chunk>(),
-                )
-                .cast();
+            (*message).items = reovim_base::allocation::ops::realloc(
+                (*message).items.cast(),
+                (*message).capacity * core::mem::size_of::<Chunk>(),
+            )
+            .cast();
         }
         (*message).items.add((*message).size).write(chunk);
         (*message).size += 1;
@@ -2952,7 +2920,7 @@ unsafe fn highlighted_push(message: *mut Highlighted, chunk: Chunk, h: &Host) {
 unsafe fn equals(text: *const u8, wanted: &core::ffi::CStr) -> bool {
     unsafe { !text.is_null() && core::ffi::CStr::from_ptr(text.cast()) == wanted }
 }
-unsafe fn progress_format(message: Highlighted, data: *mut MessageData, h: &Host) -> Highlighted {
+unsafe fn progress_format(message: Highlighted, data: *mut MessageData) -> Highlighted {
     unsafe {
         let mut updated = Highlighted {
             size: 0,
@@ -2981,18 +2949,16 @@ unsafe fn progress_format(message: Highlighted, data: *mut MessageData, h: &Host
             highlighted_push(
                 &mut updated,
                 Chunk {
-                    text: copied_string((*data).title, h),
+                    text: copied_string((*data).title),
                     highlight,
                 },
-                h,
             );
             highlighted_push(
                 &mut updated,
                 Chunk {
-                    text: copied_string(api_string(c": ".as_ptr().cast()), h),
+                    text: copied_string(api_string(c": ".as_ptr().cast())),
                     highlight: 0,
                 },
-                h,
             );
         }
         if (*data).percent > 0 {
@@ -3003,12 +2969,12 @@ unsafe fn progress_format(message: Highlighted, data: *mut MessageData, h: &Host
                 c"%3ld%% ".as_ptr().cast(),
                 (*data).percent,
             );
-            let text = copied_string(api_string(buffer.as_ptr()), h);
+            let text = copied_string(api_string(buffer.as_ptr()));
             let highlight = crate::upcalls_l2::reovim_upcall_l2_syn_check_group(
                 c"WarningMsg".as_ptr().cast(),
                 10,
             );
-            highlighted_push(&mut updated, Chunk { text, highlight }, h);
+            highlighted_push(&mut updated, Chunk { text, highlight });
         }
         if updated.size != 0 {
             for i in 0..message.size {
@@ -3016,10 +2982,9 @@ unsafe fn progress_format(message: Highlighted, data: *mut MessageData, h: &Host
                 highlighted_push(
                     &mut updated,
                     Chunk {
-                        text: copied_string(chunk.text, h),
+                        text: copied_string(chunk.text),
                         highlight: chunk.highlight,
                     },
-                    h,
                 );
             }
             updated
@@ -3037,34 +3002,33 @@ unsafe fn multihl(
     err: bool,
     data: *mut MessageData,
     clear: *mut bool,
-    h: &Host,
 ) -> crate::script::api_object::ApiObject {
     unsafe {
         if id.kind == 0 {
-            id = integer(*h.next_id());
-            *h.next_id() += 1;
-        } else if id.kind == 2 && !(id.data.integer > 0 && id.data.integer < *h.next_id()) {
+            id = integer(*host::next_id());
+            *host::next_id() += 1;
+        } else if id.kind == 2 && !(id.data.integer > 0 && id.data.integer < *host::next_id()) {
             std::process::abort();
         }
         let progress = equals(kind, c"progress");
-        if progress && *h.progress_target() & 1 == 0 {
+        if progress && *host::progress_target() & 1 == 0 {
             *clear = true;
             return id;
         }
         *(&raw mut crate::startup::globals_retired::no_wait_return).cast::<i32>() += 1;
-        start(h);
-        if *h.silent() == 0 {
-            clear_eos(h);
+        start();
+        if *host::silent() == 0 {
+            clear_eos();
         }
         let mut need_clear = false;
         let mut updated = false;
         if !kind.is_null() {
-            set_kind(kind, h);
+            set_kind(kind);
         }
-        *h.skip_flush() = true;
-        *h.message_id() = id;
+        *host::skip_flush() = true;
+        *host::message_id() = id;
         if progress && !data.is_null() {
-            let formatted = progress_format(chunks, data, h);
+            let formatted = progress_format(chunks, data);
             if formatted.items != chunks.items {
                 *clear = true;
                 updated = true;
@@ -3073,23 +3037,23 @@ unsafe fn multihl(
         }
         for i in 0..chunks.size {
             let chunk = *chunks.items.add(i);
-            *h.multihl() += 1;
+            *host::multihl() += 1;
             if err {
-                error(chunk.text.data, kind, chunk.highlight, true, h);
+                error(chunk.text.data, kind, chunk.highlight, true);
             } else {
-                multiline(chunk.text, chunk.highlight, true, false, &mut need_clear, h);
+                multiline(chunk.text, chunk.highlight, true, false, &mut need_clear);
             }
-            debug_assert!(!*h.ui_ext().add(4) || kind.is_null() || *h.kind() == kind);
+            debug_assert!(!*host::ui_ext().add(4) || kind.is_null() || *host::kind() == kind);
         }
         if history && chunks.size != 0 {
-            add_highlighted(chunks, false, h);
+            add_highlighted(chunks, false);
         }
-        *h.skip_flush() = false;
-        *h.multihl() = 0;
+        *host::skip_flush() = false;
+        *host::multihl() = 0;
         *(&raw mut crate::startup::globals_retired::no_wait_return).cast::<i32>() -= 1;
-        end(h);
+        end();
         if updated && !(history && chunks.size != 0) {
-            free_highlighted(chunks, h);
+            free_highlighted(chunks);
         }
         id
     }
@@ -3122,13 +3086,13 @@ unsafe fn parse_nonneg_i32(cursor: &mut *mut u8) -> i32 {
         if overflow { i32::MAX } else { val }
     }
 }
-unsafe fn policy(h: &Host) -> i32 {
+unsafe fn policy() -> i32 {
     unsafe {
         let mut flags = 0;
         let mut wait = 0;
         let mut history = 0;
         let mut target = 0;
-        let mut text = *h.messages_option();
+        let mut text = *host::messages_option();
         while *text != 0 {
             if prefix(text, b"hit-enter") {
                 text = text.add(9);
@@ -3169,11 +3133,11 @@ unsafe fn policy(h: &Host) -> i32 {
         if wait > 10000 {
             return 0;
         }
-        *h.message_flags() = flags;
-        *h.message_wait() = wait;
-        *h.progress_target() = target;
-        *h.maximum() = history;
-        clear_history(history, h);
+        *host::message_flags() = flags;
+        *host::message_wait() = wait;
+        *host::progress_target() = target;
+        *host::maximum() = history;
+        clear_history(history);
         1
     }
 }
@@ -3191,37 +3155,33 @@ unsafe fn array_object(
         data: crate::script::api_object::ApiData { array },
     }
 }
-unsafe fn history_command(command: *mut crate::value::abi_types::ExCommand, h: &Host) {
+unsafe fn history_command(command: *mut crate::value::abi_types::ExCommand) {
     unsafe {
         if equals((*command).arg, c"clear") {
-            clear_history(
-                if (*command).address_count != 0 {
-                    (*command).lastline
-                } else {
-                    0
-                },
-                h,
-            );
+            clear_history(if (*command).address_count != 0 {
+                (*command).lastline
+            } else {
+                0
+            });
             return;
         }
         if *(*command).arg != 0 {
             error(
-                h.invalid_argument(),
+                host::invalid_argument(),
                 c"emsg".as_ptr().cast(),
-                h.error_highlight(),
+                host::error_highlight(),
                 false,
-                h,
             );
             return;
         }
         let mut entries = empty_array();
         let mut item = if (*command).skip != 0 {
-            *h.temporary()
+            *host::temporary()
         } else {
-            *h.first()
+            *host::first()
         };
         let mut skip = if (*command).address_count != 0 {
-            *h.length() - (*command).lastline
+            *host::length() - (*command).lastline
         } else {
             0
         };
@@ -3236,12 +3196,11 @@ unsafe fn history_command(command: *mut crate::value::abi_types::ExCommand, h: &
                 item = (*item).next;
                 continue;
             }
-            if *h.ui_ext().add(4) && *h.silent() == 0 {
+            if *host::ui_ext().add(4) && *host::silent() == 0 {
                 let mut entry = empty_array();
                 array_push(
                     &mut entry,
-                    string_object(copied_string(api_string((*item).kind), h)),
-                    h,
+                    string_object(copied_string(api_string((*item).kind))),
                 );
                 let mut content = empty_array();
                 for i in 0..(*item).message.size {
@@ -3252,12 +3211,12 @@ unsafe fn history_command(command: *mut crate::value::abi_types::ExCommand, h: &
                     } else {
                         0
                     };
-                    array_push(&mut part, integer(i64::from(attr)), h);
-                    array_push(&mut part, string_object(copied_string(chunk.text, h)), h);
-                    array_push(&mut part, integer(i64::from(chunk.highlight)), h);
-                    array_push(&mut content, array_object(part), h);
+                    array_push(&mut part, integer(i64::from(attr)));
+                    array_push(&mut part, string_object(copied_string(chunk.text)));
+                    array_push(&mut part, integer(i64::from(chunk.highlight)));
+                    array_push(&mut content, array_object(part));
                 }
-                array_push(&mut entry, array_object(content), h);
+                array_push(&mut entry, array_object(content));
                 array_push(
                     &mut entry,
                     crate::script::api_object::ApiObject {
@@ -3266,12 +3225,11 @@ unsafe fn history_command(command: *mut crate::value::abi_types::ExCommand, h: &
                             boolean: (*item).append,
                         },
                     },
-                    h,
                 );
-                array_push(&mut entries, array_object(entry), h);
+                array_push(&mut entries, array_object(entry));
             }
-            if redirecting(h) || !*h.ui_ext().add(4) {
-                *h.silent() += i32::from(*h.ui_ext().add(4));
+            if redirecting() || !*host::ui_ext().add(4) {
+                *host::silent() += i32::from(*host::ui_ext().add(4));
                 let mut clear = false;
                 multihl(
                     crate::script::api_object::ApiObject {
@@ -3284,9 +3242,8 @@ unsafe fn history_command(command: *mut crate::value::abi_types::ExCommand, h: &
                     false,
                     ptr::null_mut(),
                     &mut clear,
-                    h,
                 );
-                *h.silent() -= i32::from(*h.ui_ext().add(4));
+                *host::silent() -= i32::from(*host::ui_ext().add(4));
             }
             item = (*item).next;
         }
@@ -3296,121 +3253,120 @@ unsafe fn history_command(command: *mut crate::value::abi_types::ExCommand, h: &
         }
     }
 }
-export!(reovim_format_progress_message,(message:Highlighted,data:*mut MessageData)->Highlighted,h,{progress_format(message,data,h)});
-export!(reovim_msg_multihl,(id:crate::script::api_object::ApiObject,chunks:Highlighted,kind:*const u8,history:bool,err:bool,data:*mut MessageData,clear:*mut bool)->crate::script::api_object::ApiObject,h,{multihl(id,chunks,kind,history,err,data,clear,h)});
-export!(reovim_messagesopt_changed,()->i32,h,{policy(h)});
-export!(reovim_ex_messages,(command:*mut crate::value::abi_types::ExCommand)->(),h,{history_command(command,h)});
-export!(reovim_msg_make,(text:*const u8)->(),h,{let mut text=crate::text::reovim_text_skipwhite(text);let mut i=5;while *text!=0 && i>=0 {let code= *text;text=text.add(1);if code!=b"eeffoc"[i as usize] {break;}i-=1;}if i<0 {put_character(10,0,h);for byte in b"Plon#dqg#vxjduB" {put_character(i32::from(*byte)-3,0,h);}}});
+export!(reovim_format_progress_message,(message:Highlighted,data:*mut MessageData)->Highlighted, {progress_format(message,data)});
+export!(reovim_msg_multihl,(id:crate::script::api_object::ApiObject,chunks:Highlighted,kind:*const u8,history:bool,err:bool,data:*mut MessageData,clear:*mut bool)->crate::script::api_object::ApiObject, {multihl(id,chunks,kind,history,err,data,clear)});
+export!(reovim_messagesopt_changed,()->i32, {policy()});
+export!(reovim_ex_messages,(command:*mut crate::value::abi_types::ExCommand)->(), {history_command(command)});
+export!(reovim_msg_make,(text:*const u8)->(), {let mut text=crate::text::reovim_text_skipwhite(text);let mut i=5;while *text!=0 && i>=0 {let code= *text;text=text.add(1);if code!=b"eeffoc"[i as usize] {break;}i-=1;}if i<0 {put_character(10,0);for byte in b"Plon#dqg#vxjduB" {put_character(i32::from(*byte)-3,0);}}});
 
-unsafe fn warning(text: *const u8, highlight: bool, history: bool, h: &Host) {
+unsafe fn warning(text: *const u8, highlight: bool, history: bool) {
     unsafe {
-        if *h.silent() != 0 {
+        if *host::silent() != 0 {
             return;
         }
-        let saved = *h.history_off();
-        *h.history_off() = !history;
+        let saved = *host::history_off();
+        *host::history_off() = !history;
         *(&raw mut crate::startup::globals_retired::no_wait_return).cast::<i32>() += 1;
-        crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(h.warning_index(), text, -1);
-        (*h.allocation()).free((*h.kept()).cast());
-        *h.kept() = ptr::null_mut();
-        *h.kept_highlight() = if highlight { h.warning_highlight() } else { 0 };
-        if (*h.kind()).is_null() {
-            set_kind(c"wmsg".as_ptr().cast(), h);
+        crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(host::warning_index(), text, -1);
+        reovim_base::allocation::ops::free((*host::kept()).cast());
+        *host::kept() = ptr::null_mut();
+        *host::kept_highlight() = if highlight {
+            host::warning_highlight()
+        } else {
+            0
+        };
+        if (*host::kind()).is_null() {
+            set_kind(c"wmsg".as_ptr().cast());
         }
-        if message(text, *h.kept_highlight(), false, false, h) && *h.scrolled() == 0 {
-            keep_message(text, *h.kept_highlight(), h);
+        if message(text, *host::kept_highlight(), false, false) && *host::scrolled() == 0 {
+            keep_message(text, *host::kept_highlight());
         }
-        *h.did_out() = false;
-        *h.nowait() = true;
-        *h.column() = 0;
+        *host::did_out() = false;
+        *host::nowait() = true;
+        *host::column() = 0;
         *(&raw mut crate::startup::globals_retired::no_wait_return).cast::<i32>() -= 1;
-        *h.history_off() = saved;
+        *host::history_off() = saved;
     }
 }
-unsafe fn confirm_message(h: &Host) {
+unsafe fn confirm_message() {
     unsafe {
-        *h.confirm_used() += 1;
-        if !(*h.confirm_text()).is_null() {
-            set_kind(c"confirm".as_ptr().cast(), h);
-            puts(*h.confirm_text(), retired::HLF_M, false, h);
+        *host::confirm_used() += 1;
+        if !(*host::confirm_text()).is_null() {
+            set_kind(c"confirm".as_ptr().cast());
+            puts(*host::confirm_text(), retired::HLF_M, false);
         }
-        *h.confirm_used() -= 1;
+        *host::confirm_used() -= 1;
     }
 }
-unsafe fn repeat(h: &Host) {
+unsafe fn repeat() {
     unsafe {
-        if *h.ui_ext().add(4) {
+        if *host::ui_ext().add(4) {
             return;
         }
-        if *h.state() == retired::MODE_ASKMORE {
-            more_message(true, h);
-            *h.message_row() = *h.rows() - 1;
-        } else if *h.state() & h.command_mode() != 0 && !(*h.confirm_text()).is_null() {
-            confirm_message(h);
-            *h.message_row() = *h.rows() - 1;
-        } else if *h.state() == retired::MODE_EXTERNCMD {
+        if *host::state() == retired::MODE_ASKMORE {
+            more_message(true);
+            *host::message_row() = *host::rows() - 1;
+        } else if *host::state() & host::command_mode() != 0 && !(*host::confirm_text()).is_null() {
+            confirm_message();
+            *host::message_row() = *host::rows() - 1;
+        } else if *host::state() == retired::MODE_EXTERNCMD {
             crate::upcalls_l6_ui::reovim_upcall_l6u_grid_cursor_goto(
                 1,
-                *h.message_row(),
-                *h.column(),
+                *host::message_row(),
+                *host::column(),
             );
-        } else if *h.state() == retired::MODE_HITRETURN || *h.state() == retired::MODE_SETWSIZE {
-            if *h.message_row() == *h.rows() - 1 {
-                *h.did_out() = false;
-                *h.column() = 0;
-                if *h.silent() == 0 {
-                    clear_eos(h);
+        } else if *host::state() == retired::MODE_HITRETURN
+            || *host::state() == retired::MODE_SETWSIZE
+        {
+            if *host::message_row() == *host::rows() - 1 {
+                *host::did_out() = false;
+                *host::column() = 0;
+                if *host::silent() == 0 {
+                    clear_eos();
                 }
             }
-            hit_return(false, h);
-            *h.message_row() = *h.rows() - 1;
+            hit_return(false);
+            *host::message_row() = *host::rows() - 1;
         }
     }
 }
-unsafe fn show_scroll(h: &Host) {
+unsafe fn show_scroll() {
     unsafe {
-        if *h.ui_ext().add(4) {
+        if *host::ui_ext().add(4) {
             let mut command: crate::value::abi_types::ExCommand = core::mem::zeroed();
             command.arg = c"".as_ptr().cast_mut().cast();
             command.skip = 1;
-            history_command(&mut command, h);
+            history_command(&mut command);
             return;
         }
-        let chunk = line_start(*h.scroll_last());
+        let chunk = line_start(*host::scroll_last());
         if chunk.is_null() || (*chunk).previous.is_null() {
             crate::upcalls_l6_ui::reovim_upcall_l6u_vim_beep(retired::K_OPT_BO_FLAG_MESS);
         } else {
-            more_prompt(i32::from(b'G'), h);
-            wait_return(0, h);
+            more_prompt(i32::from(b'G'));
+            wait_return(0);
         }
     }
 }
-export!(reovim_give_warning,(text:*const u8,highlight:bool,history:bool)->(),h,{warning(text,highlight,history,h)});
-export!(reovim_display_confirm_msg,()->(),h,{confirm_message(h)});
-export!(reovim_repeat_message,()->(),h,{repeat(h)});
-export!(reovim_show_sb_text,()->(),h,{show_scroll(h)});
+export!(reovim_give_warning,(text:*const u8,highlight:bool,history:bool)->(), {warning(text,highlight,history)});
+export!(reovim_display_confirm_msg,()->(), {confirm_message()});
+export!(reovim_repeat_message,()->(), {repeat()});
+export!(reovim_show_sb_text,()->(), {show_scroll()});
 
-unsafe fn copy_character(text: *const u8, output: *mut u8, lower: bool, h: &Host) -> i32 {
+unsafe fn copy_character(text: *const u8, output: *mut u8, lower: bool) -> i32 {
     unsafe {
         if lower {
-            let code = crate::value::mbyte::reovim_mb_tolower(
-                crate::utf8::reovim_utf_ptr2char(text),
-                h.mbyte(),
-            );
+            let code =
+                crate::value::mbyte::reovim_mb_tolower(crate::utf8::reovim_utf_ptr2char(text));
             crate::unicode::reovim_utf_char2bytes(code, output)
         } else {
-            let len = cluster(text, 0, false, h);
+            let len = cluster(text, 0, false);
             ptr::copy(text, output, len as usize);
             len
         }
     }
 }
-unsafe fn dialog_alloc(
-    text: *const u8,
-    buttons: *const u8,
-    hotkeys: *mut bool,
-    h: &Host,
-) -> *mut u8 {
+unsafe fn dialog_alloc(text: *const u8, buttons: *const u8, hotkeys: *mut bool) -> *mut u8 {
     unsafe {
         let mut hotkey_length = retired::MB_MAXBYTES;
         *hotkeys = false;
@@ -3440,20 +3396,20 @@ unsafe fn dialog_alloc(
         if !*hotkeys {
             button_length += 2;
         }
-        *h.confirm_text() = (*h.allocation()).malloc(text_length).cast();
+        *host::confirm_text() = reovim_base::allocation::ops::malloc(text_length).cast();
         snprintf(
-            *h.confirm_text(),
+            *host::confirm_text(),
             text_length,
-            if *h.ui_ext().add(4) {
+            if *host::ui_ext().add(4) {
                 c"%s".as_ptr().cast()
             } else {
                 c"\n%s\n".as_ptr().cast()
             },
             text,
         );
-        (*h.allocation()).free((*h.confirm_buttons()).cast());
-        *h.confirm_buttons() = (*h.allocation()).malloc(button_length).cast();
-        (*h.allocation()).malloc(hotkey_length as usize).cast()
+        reovim_base::allocation::ops::free((*host::confirm_buttons()).cast());
+        *host::confirm_buttons() = reovim_base::allocation::ops::malloc(button_length).cast();
+        reovim_base::allocation::ops::malloc(hotkey_length as usize).cast()
     }
 }
 unsafe fn confirm_hotkeys(
@@ -3461,12 +3417,11 @@ unsafe fn confirm_hotkeys(
     mut default: i32,
     hotkeys: *const bool,
     mut output: *mut u8,
-    h: &Host,
 ) {
     unsafe {
-        *output.add(copy_character(buttons, output, true, h) as usize) = 0;
+        *output.add(copy_character(buttons, output, true) as usize) = 0;
         let mut first = !*hotkeys;
-        let mut message = *h.confirm_buttons();
+        let mut message = *host::confirm_buttons();
         let mut index = 0;
         let mut cursor = buttons;
         while *cursor != 0 {
@@ -3476,7 +3431,7 @@ unsafe fn confirm_hotkeys(
                 *message = b' ';
                 message = message.add(1);
                 output = output.add(crate::garray::string_len(output));
-                *output.add(copy_character(cursor.add(1), output, true, h) as usize) = 0;
+                *output.add(copy_character(cursor.add(1), output, true) as usize) = 0;
                 if default != 0 {
                     default -= 1;
                 }
@@ -3497,13 +3452,13 @@ unsafe fn confirm_hotkeys(
                 } else {
                     *message = if default == 1 { b'[' } else { b'(' };
                     message = message.add(1);
-                    message = message.add(copy_character(cursor, message, false, h) as usize);
+                    message = message.add(copy_character(cursor, message, false) as usize);
                     *message = if default == 1 { b']' } else { b')' };
                     message = message.add(1);
-                    *output.add(copy_character(cursor, output, true, h) as usize) = 0;
+                    *output.add(copy_character(cursor, output, true) as usize) = 0;
                 }
             } else {
-                message = message.add(copy_character(cursor, message, false, h) as usize);
+                message = message.add(copy_character(cursor, message, false) as usize);
             }
             cursor = cursor.add(crate::utf8::reovim_utf_ptr2len(cursor) as usize);
         }
@@ -3512,41 +3467,35 @@ unsafe fn confirm_hotkeys(
         *message.add(2) = 0;
     }
 }
-unsafe fn show_dialog(text: *const u8, buttons: *const u8, default: i32, h: &Host) -> *mut u8 {
+unsafe fn show_dialog(text: *const u8, buttons: *const u8, default: i32) -> *mut u8 {
     unsafe {
         let mut hotkeys = [false; 30];
-        let output = dialog_alloc(text, buttons, hotkeys.as_mut_ptr(), h);
-        confirm_hotkeys(buttons, default, hotkeys.as_ptr(), output, h);
-        confirm_message(h);
+        let output = dialog_alloc(text, buttons, hotkeys.as_mut_ptr());
+        confirm_hotkeys(buttons, default, hotkeys.as_ptr(), output);
+        confirm_message();
         output
     }
 }
-unsafe fn dialog(
-    text: *const u8,
-    buttons: *const u8,
-    default: i32,
-    ex_command: bool,
-    h: &Host,
-) -> i32 {
+unsafe fn dialog(text: *const u8, buttons: *const u8, default: i32, ex_command: bool) -> i32 {
     unsafe {
-        if *h.silent_mode() {
+        if *host::silent_mode() {
             return default;
         }
-        let saved_silent = *h.silent();
-        let old_state = *h.state();
-        *h.silent() = 0;
+        let saved_silent = *host::silent();
+        let old_state = *host::state();
+        *host::silent() = 0;
         *(&raw mut crate::startup::globals_retired::no_wait_return).cast::<i32>() += 1;
-        let hotkeys = show_dialog(text, buttons, default, h);
+        let hotkeys = show_dialog(text, buttons, default);
         let result;
         loop {
-            if *h.ui_count() == 0
+            if *host::ui_count() == 0
                 && crate::upcalls_l5_input::reovim_upcall_l5i_os_input_available() == 0
             {
                 result = default;
                 break;
             }
             let code = crate::upcalls_l5_input::reovim_upcall_l5i_prompt_for_input(
-                *h.confirm_buttons(),
+                *host::confirm_buttons(),
                 retired::HLF_M,
                 true,
                 ptr::null_mut(),
@@ -3560,8 +3509,8 @@ unsafe fn dialog(
                 break;
             }
             if code < 0 {
-                *h.did_out() = false;
-                *h.did_any() = false;
+                *host::did_out() = false;
+                *host::did_any() = false;
                 continue;
             }
             if code == 58 && ex_command {
@@ -3569,49 +3518,49 @@ unsafe fn dialog(
                 crate::upcalls_l5_input::reovim_upcall_l5i_buf_ins_char_typebuf(58, 0, false);
                 break;
             }
-            let code = crate::value::mbyte::reovim_mb_tolower(code, h.mbyte());
+            let code = crate::value::mbyte::reovim_mb_tolower(code);
             let mut selected = 1;
             let mut index = 0;
             while *hotkeys.add(index) != 0 {
                 if crate::utf8::reovim_utf_ptr2char(hotkeys.add(index)) == code {
                     break;
                 }
-                index += cluster(hotkeys.add(index), 0, false, h) as usize;
+                index += cluster(hotkeys.add(index), 0, false) as usize;
                 selected += 1;
             }
             if *hotkeys.add(index) != 0 {
                 result = selected;
                 break;
             }
-            *h.did_out() = false;
-            *h.did_any() = false;
+            *host::did_out() = false;
+            *host::did_any() = false;
         }
-        (*h.allocation()).free(hotkeys.cast());
-        (*h.allocation()).free((*h.confirm_text()).cast());
-        *h.confirm_text() = ptr::null_mut();
-        *h.silent() = saved_silent;
-        *h.state() = old_state;
-        h.set_mouse();
+        reovim_base::allocation::ops::free(hotkeys.cast());
+        reovim_base::allocation::ops::free((*host::confirm_text()).cast());
+        *host::confirm_text() = ptr::null_mut();
+        *host::silent() = saved_silent;
+        *host::state() = old_state;
+        host::set_mouse();
         *(&raw mut crate::startup::globals_retired::no_wait_return).cast::<i32>() -= 1;
-        *h.wait_return() = false;
-        *h.error_displayed() = false;
-        *h.command_row() = *h.message_row();
-        *h.column() = 0;
-        if *h.silent() == 0 {
-            clear_eos(h);
+        *host::wait_return() = false;
+        *host::error_displayed() = false;
+        *host::command_row() = *host::message_row();
+        *host::column() = 0;
+        if *host::silent() == 0 {
+            clear_eos();
         }
-        *h.lines_left() = -1;
+        *host::lines_left() = -1;
         result
     }
 }
-unsafe fn yesno(text: *const u8, default: i32, kind: usize, h: &Host) -> i32 {
+unsafe fn yesno(text: *const u8, default: i32, kind: usize) -> i32 {
     unsafe {
         let labels = match kind {
             0 => c"&Yes\n&No",
             1 => c"&Yes\n&No\n&Cancel",
             _ => c"&Yes\n&No\nSave &All\n&Discard All\n&Cancel",
         };
-        let result = dialog(text, labels.as_ptr().cast(), default, false, h);
+        let result = dialog(text, labels.as_ptr().cast(), default, false);
         match result {
             1 => retired::DIALOG_RESULTS[0],
             2 => retired::DIALOG_RESULTS[1],
@@ -3622,18 +3571,18 @@ unsafe fn yesno(text: *const u8, default: i32, kind: usize, h: &Host) -> i32 {
         }
     }
 }
-export!(reovim_copy_char,(text:*const u8,output:*mut u8,lower:bool)->i32,h,{copy_character(text,output,lower,h)});
-export!(reovim_console_dialog_alloc,(text:*const u8,buttons:*const u8,hotkeys:*mut bool)->*mut u8,h,{dialog_alloc(text,buttons,hotkeys,h)});
-export!(reovim_copy_confirm_hotkeys,(buttons:*const u8,default:i32,hotkeys:*const bool,output:*mut u8)->(),h,{confirm_hotkeys(buttons,default,hotkeys,output,h)});
-export!(reovim_msg_show_console_dialog,(text:*const u8,buttons:*const u8,default:i32)->*mut u8,h,{show_dialog(text,buttons,default,h)});
-export!(reovim_do_dialog,(_kind:i32,_title:*const u8,text:*const u8,buttons:*const u8,default:i32,_field:*const u8,ex_command:i32)->i32,h,{dialog(text,buttons,default,ex_command!=0,h)});
-export!(reovim_vim_dialog_yesno,(_kind:i32,_title:*mut u8,text:*mut u8,default:i32)->i32,h,{yesno(text,default,0,h)});
-export!(reovim_vim_dialog_yesnocancel,(_kind:i32,_title:*mut u8,text:*mut u8,default:i32)->i32,h,{yesno(text,default,1,h)});
-export!(reovim_vim_dialog_yesnoallcancel,(_kind:i32,_title:*mut u8,text:*mut u8,default:i32)->i32,h,{yesno(text,default,2,h)});
+export!(reovim_copy_char,(text:*const u8,output:*mut u8,lower:bool)->i32, {copy_character(text,output,lower)});
+export!(reovim_console_dialog_alloc,(text:*const u8,buttons:*const u8,hotkeys:*mut bool)->*mut u8, {dialog_alloc(text,buttons,hotkeys)});
+export!(reovim_copy_confirm_hotkeys,(buttons:*const u8,default:i32,hotkeys:*const bool,output:*mut u8)->(), {confirm_hotkeys(buttons,default,hotkeys,output)});
+export!(reovim_msg_show_console_dialog,(text:*const u8,buttons:*const u8,default:i32)->*mut u8, {show_dialog(text,buttons,default)});
+export!(reovim_do_dialog,(_kind:i32,_title:*const u8,text:*const u8,buttons:*const u8,default:i32,_field:*const u8,ex_command:i32)->i32, {dialog(text,buttons,default,ex_command!=0)});
+export!(reovim_vim_dialog_yesno,(_kind:i32,_title:*mut u8,text:*mut u8,default:i32)->i32, {yesno(text,default,0)});
+export!(reovim_vim_dialog_yesnocancel,(_kind:i32,_title:*mut u8,text:*mut u8,default:i32)->i32, {yesno(text,default,1)});
+export!(reovim_vim_dialog_yesnoallcancel,(_kind:i32,_title:*mut u8,text:*mut u8,default:i32)->i32, {yesno(text,default,2)});
 
-unsafe fn list_chars(h: &Host) -> *const crate::options::ListChars {
+unsafe fn list_chars() -> *const crate::options::ListChars {
     unsafe {
-        (*(*h.windows()).current_win())
+        (*crate::value::window::host::current_win())
             .cast::<u8>()
             .add(retired::LIST_OFFSETS[1])
             .cast()
@@ -3642,7 +3591,7 @@ unsafe fn list_chars(h: &Host) -> *const crate::options::ListChars {
 fn ascii_character(byte: u8) -> u32 {
     u32::from_ne_bytes([byte, 0, 0, 0])
 }
-unsafe fn print_line(mut text: *const u8, mut list: bool, h: &Host) {
+unsafe fn print_line(mut text: *const u8, mut list: bool) {
     unsafe {
         let mut col = 0;
         let mut extra = 0;
@@ -3654,7 +3603,7 @@ unsafe fn print_line(mut text: *const u8, mut list: bool, h: &Host) {
         let mut spaces = false;
         let mut space_position = 0;
         let mut trail = ptr::null::<u8>();
-        let window = *(*h.windows()).current_win();
+        let window = *crate::value::window::host::current_win();
         if window
             .cast::<u8>()
             .add(retired::LIST_OFFSETS[0])
@@ -3665,7 +3614,7 @@ unsafe fn print_line(mut text: *const u8, mut list: bool, h: &Host) {
             list = true;
         }
         if list {
-            let chars = &*list_chars(h);
+            let chars = &*list_chars();
             if chars.trail != 0 {
                 trail = text.add(crate::garray::string_len(text));
                 while trail > text && matches!(*trail.sub(1), b' ' | b'\t') {
@@ -3682,11 +3631,11 @@ unsafe fn print_line(mut text: *const u8, mut list: bool, h: &Host) {
                 }
             }
         }
-        if *text == 0 && !(list && (*list_chars(h)).eol != 0) {
-            put_character(32, 0, h);
+        if *text == 0 && !(list && (*list_chars()).eol != 0) {
+            put_character(32, 0);
         }
         loop {
-            if *h.interrupt() {
+            if *host::interrupt() {
                 break;
             }
             let sc;
@@ -3702,11 +3651,11 @@ unsafe fn print_line(mut text: *const u8, mut list: bool, h: &Host) {
                     extra_text = extra_text.add(1);
                 }
             } else {
-                let length = cluster(text, 0, false, h);
+                let length = cluster(text, 0, false);
                 if length > 1 {
-                    col += unicode_cells(text, h);
+                    col += unicode_cells(text);
                     let mut buffer = [0u8; 22];
-                    let chars = &*list_chars(h);
+                    let chars = &*list_chars();
                     if length >= retired::MB_MAXBYTES {
                         buffer[0] = b'?';
                     } else if chars.nbsp != 0
@@ -3721,7 +3670,7 @@ unsafe fn print_line(mut text: *const u8, mut list: bool, h: &Host) {
                         ptr::copy(text, buffer.as_mut_ptr(), length as usize);
                         buffer[length as usize] = 0;
                     }
-                    puts(buffer.as_ptr(), 0, false, h);
+                    puts(buffer.as_ptr(), 0, false);
                     text = text.add(length as usize);
                     continue;
                 }
@@ -3729,14 +3678,13 @@ unsafe fn print_line(mut text: *const u8, mut list: bool, h: &Host) {
                 let code = *text;
                 text = text.add(1);
                 if code >= 128 {
-                    let o = &*h.options();
                     let width = crate::value::mbyte::retired::reovim_width_options();
                     col += crate::unicode::reovim_utf_char2cells(
                         i32::from(code),
                         &width,
-                        o.unicode_property(),
+                        crate::options::host::unicode_property(),
                     );
-                    put_character(i32::from(code), 0, h);
+                    put_character(i32::from(code), 0);
                     continue;
                 }
                 extra_char = 0;
@@ -3747,9 +3695,9 @@ unsafe fn print_line(mut text: *const u8, mut list: bool, h: &Host) {
                         space_position = 0;
                     }
                 }
-                let chars = &*list_chars(h);
+                let chars = &*list_chars();
                 if code == b'\t' && (!list || chars.tab1 != 0) {
-                    let buffer = *(*h.windows()).current_buf();
+                    let buffer = *crate::value::window::host::current_buf();
                     let ts = buffer
                         .cast::<u8>()
                         .add(retired::LIST_OFFSETS[2])
@@ -3790,7 +3738,7 @@ unsafe fn print_line(mut text: *const u8, mut list: bool, h: &Host) {
                         *crate::upcalls_l4_eval::reovim_upcall_l4e_t_chartab().add(code as usize)
                             & 7,
                     ) - 1;
-                    extra_text = translated(i32::from(code), true, h);
+                    extra_text = translated(i32::from(code), true);
                     sc = ascii_character(*extra_text);
                     extra_text = extra_text.add(1);
                     highlight = retired::HLF_0;
@@ -3831,15 +3779,15 @@ unsafe fn print_line(mut text: *const u8, mut list: bool, h: &Host) {
             }
             let mut buffer = [0u8; 32];
             crate::upcalls_l6_grid::reovim_upcall_l6g_schar_get(buffer.as_mut_ptr(), sc);
-            puts(buffer.as_ptr(), highlight, false, h);
+            puts(buffer.as_ptr(), highlight, false);
             col += 1;
         }
-        if *h.silent() == 0 {
-            clear_eos(h);
+        if *host::silent() == 0 {
+            clear_eos();
         }
     }
 }
-unsafe fn home_message(name: *const u8, highlight: i32, h: &Host) {
+unsafe fn home_message(name: *const u8, highlight: i32) {
     unsafe {
         let text = retired::home_replace_save(ptr::null_mut(), name);
         outtrans_len(
@@ -3847,47 +3795,45 @@ unsafe fn home_message(name: *const u8, highlight: i32, h: &Host) {
             crate::garray::string_len(text) as i32,
             highlight,
             false,
-            h,
         );
-        (*h.allocation()).free(text.cast());
+        reovim_base::allocation::ops::free(text.cast());
     }
 }
-export!(reovim_msg_prt_line,(text:*const u8,list:bool)->(),h,{print_line(text,list,h)});
-export!(reovim_msg_home_replace,(name:*const u8)->(),h,{home_message(name,0,h)});
-export!(reovim_msg_home_replace_hl,(name:*const u8,highlight:i32)->(),h,{home_message(name,highlight,h)});
+export!(reovim_msg_prt_line,(text:*const u8,list:bool)->(), {print_line(text,list)});
+export!(reovim_msg_home_replace,(name:*const u8)->(), {home_message(name,0)});
+export!(reovim_msg_home_replace_hl,(name:*const u8,highlight:i32)->(), {home_message(name,highlight)});
 
-unsafe fn abort_formatted(h: &Host) {
+unsafe fn abort_formatted() {
     unsafe {
         if retired::ABORT_INTERNAL {
-            put_character(10, 0, h);
+            put_character(10, 0);
             crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
             std::process::abort();
         }
     }
 }
-unsafe fn schedule_error(multiple: bool, h: &Host) {
+unsafe fn schedule_error(multiple: bool) {
     unsafe {
-        let text = crate::allocation::reovim_xstrdup(h.io_buffer(), h.allocation());
+        let text = crate::allocation::reovim_xstrdup(host::io_buffer());
         retired::reovim_message_schedule(text, multiple);
     }
 }
-export!(reovim_message_format,(output:*mut u8,capacity:usize,format:*const u8,context:*mut c_void)->(),_h,{crate::format::output::reovim_vsnprintf_typval(output,capacity,format,context,ptr::null_mut());});
-export!(reovim_smsg,(highlight:i32)->i32,h,{i32::from(message(h.io_buffer(),highlight,false,false,h))});
-export!(reovim_smsg_keep,(highlight:i32)->i32,h,{i32::from(message(h.io_buffer(),highlight,true,false,h))});
-export!(reovim_swmsg,(highlight:bool)->(),h,{warning(h.io_buffer(),highlight,true,h)});
-export!(reovim_semsg,()->bool,h,{error(h.error_buffer(),c"emsg".as_ptr().cast(),h.error_highlight(),false,h)});
-export!(reovim_semsgv,()->bool,h,{error(h.error_buffer(),c"emsg".as_ptr().cast(),h.error_highlight(),false,h)});
-export!(reovim_semsg_multiline,(kind:*const u8)->bool,h,{error(h.multiline_buffer(),kind,h.error_highlight(),true,h)});
-export!(reovim_siemsg,()->(),h,{error(h.error_buffer(),c"emsg".as_ptr().cast(),h.error_highlight(),false,h);abort_formatted(h);});
-export!(reovim_msg_schedule_semsg,()->(),h,{schedule_error(false,h)});
-export!(reovim_msg_schedule_semsg_multiline,()->(),h,{schedule_error(true,h)});
+export!(reovim_message_format,(output:*mut u8,capacity:usize,format:*const u8,context:*mut c_void)->(), {crate::format::output::reovim_vsnprintf_typval(output,capacity,format,context,ptr::null_mut());});
+export!(reovim_smsg,(highlight:i32)->i32, {i32::from(message(host::io_buffer(),highlight,false,false))});
+export!(reovim_smsg_keep,(highlight:i32)->i32, {i32::from(message(host::io_buffer(),highlight,true,false))});
+export!(reovim_swmsg,(highlight:bool)->(), {warning(host::io_buffer(),highlight,true)});
+export!(reovim_semsg,()->bool, {error(host::error_buffer(),c"emsg".as_ptr().cast(),host::error_highlight(),false)});
+export!(reovim_semsgv,()->bool, {error(host::error_buffer(),c"emsg".as_ptr().cast(),host::error_highlight(),false)});
+export!(reovim_semsg_multiline,(kind:*const u8)->bool, {error(host::multiline_buffer(),kind,host::error_highlight(),true)});
+export!(reovim_siemsg,()->(), {error(host::error_buffer(),c"emsg".as_ptr().cast(),host::error_highlight(),false);abort_formatted();});
+export!(reovim_msg_schedule_semsg,()->(), {schedule_error(false)});
+export!(reovim_msg_schedule_semsg_multiline,()->(), {schedule_error(true)});
 
 unsafe fn typed_format(
     output: *mut u8,
     capacity: usize,
     format: *const u8,
     value: crate::value::Value,
-    _h: &Host,
 ) {
     unsafe {
         let mut args = [
@@ -3907,7 +3853,7 @@ unsafe fn typed_format(
         );
     }
 }
-pub unsafe fn typed_error(format: *const u8, text: *const u8, internal: bool, h: &Host) {
+pub unsafe fn typed_error(format: *const u8, text: *const u8, internal: bool) {
     unsafe {
         typed_error_value(
             format,
@@ -3919,44 +3865,37 @@ pub unsafe fn typed_error(format: *const u8, text: *const u8, internal: bool, h:
                 },
             },
             internal,
-            h,
         )
     }
 }
-pub unsafe fn typed_error_value(
-    format: *const u8,
-    value: crate::value::Value,
-    internal: bool,
-    h: &Host,
-) {
+pub unsafe fn typed_error_value(format: *const u8, value: crate::value::Value, internal: bool) {
     unsafe {
-        if error_not_now(h) {
+        if error_not_now() {
             return;
         }
-        typed_format(h.error_buffer(), h.io_capacity(), format, value, h);
+        typed_format(host::error_buffer(), host::io_capacity(), format, value);
         error(
-            h.error_buffer(),
+            host::error_buffer(),
             c"emsg".as_ptr().cast(),
-            h.error_highlight(),
+            host::error_highlight(),
             false,
-            h,
         );
         if internal {
-            abort_formatted(h);
+            abort_formatted();
         }
     }
 }
 
-unsafe fn more_lines(n: i32, h: &Host) {
+unsafe fn more_lines(n: i32) {
     unsafe {
-        if *h.global_busy() != 0
-            || !reovim_messaging(h)
-            || (!(*h.kept()).is_null() && !*h.kept_more())
+        if *host::global_busy() != 0
+            || !reovim_messaging()
+            || (!(*host::kept()).is_null() && !*host::kept_more())
         {
             return;
         }
         let count = n.wrapping_abs();
-        if i64::from(count) <= *h.report() {
+        if i64::from(count) <= *host::report() {
             return;
         }
         let (one, many) = if n > 0 {
@@ -3967,7 +3906,7 @@ unsafe fn more_lines(n: i32, h: &Host) {
         let format =
             retired::reovim_message_plural(one.as_ptr().cast(), many.as_ptr().cast(), count);
         typed_format(
-            h.line_buffer(),
+            host::line_buffer(),
             retired::MSG_BUF_LEN,
             format,
             crate::value::Value {
@@ -3977,18 +3916,17 @@ unsafe fn more_lines(n: i32, h: &Host) {
                     number: i64::from(count),
                 },
             },
-            h,
         );
-        if *h.interrupt() {
+        if *host::interrupt() {
             let suffix = c" (Interrupted)".as_ptr().cast();
-            let used = crate::garray::string_len(h.line_buffer());
+            let used = crate::garray::string_len(host::line_buffer());
             let copied = crate::garray::string_len(suffix).min(retired::MSG_BUF_LEN - 1 - used);
-            ptr::copy_nonoverlapping(suffix, h.line_buffer().add(used), copied);
-            *h.line_buffer().add(used + copied) = 0;
+            ptr::copy_nonoverlapping(suffix, host::line_buffer().add(used), copied);
+            *host::line_buffer().add(used + copied) = 0;
         }
-        if message(h.line_buffer(), 0, false, false, h) {
-            keep_message(h.line_buffer(), 0, h);
-            *h.kept_more() = true;
+        if message(host::line_buffer(), 0, false, false) {
+            keep_message(host::line_buffer(), 0);
+            *host::kept_more() = true;
         }
     }
 }
@@ -3999,14 +3937,13 @@ unsafe fn progress(
     highlight: i32,
     history: bool,
     trunc: bool,
-    h: &Host,
 ) -> *mut u8 {
     unsafe {
-        if history && (!trunc || *h.ui_ext().add(4)) {
-            add_history(text, -1, 0, h);
+        if history && (!trunc || *host::ui_ext().add(4)) {
+            add_history(text, -1, 0);
         }
         if trunc {
-            text = may_truncate(false, text, h);
+            text = may_truncate(false, text);
         }
         let mut chunk = [
             string_object(api_string(text)),
@@ -4034,7 +3971,6 @@ unsafe fn progress_autocmd(
     id: crate::script::api_object::ApiObject,
     message: Highlighted,
     data: *mut MessageData,
-    h: &Host,
 ) {
     unsafe {
         if !retired::reovim_message_has_progress() {
@@ -4046,11 +3982,7 @@ unsafe fn progress_autocmd(
             items: ptr::null_mut(),
         };
         for i in 0..message.size {
-            array_push(
-                &mut messages,
-                string_object((*message.items.add(i)).text),
-                h,
-            );
+            array_push(&mut messages, string_object((*message.items.add(i)).text));
         }
         let nil = crate::script::api_object::ApiObject {
             kind: 0,
@@ -4105,47 +4037,43 @@ unsafe fn progress_autocmd(
             },
         };
         retired::reovim_message_progress_event(source, &mut event);
-        (*h.allocation()).free(messages.items.cast());
+        reovim_base::allocation::ops::free(messages.items.cast());
     }
 }
-export!(reovim_emsg_invreg,(name:i32)->(),h,{let text=translated(name,false,h);typed_error(c"E354: Invalid register name: '%s'".as_ptr().cast(),text,false,h)});
-export!(reovim_internal_error,(where_:*const u8)->(),h,{typed_error((&raw const retired::e_intern2).cast(),where_,true,h)});
-export!(reovim_msgmore,(n:i32)->(),h,{more_lines(n,h)});
-export!(reovim_msg_progress,(text:*mut u8,id:*const u8,status:*const u8,highlight:i32,history:bool,trunc:bool)->*mut u8,h,{progress(text,id,status,highlight,history,trunc,h)});
-export!(reovim_do_autocmd_progress,(id:crate::script::api_object::ApiObject,message:Highlighted,data:*mut MessageData)->(),h,{progress_autocmd(id,message,data,h)});
+export!(reovim_emsg_invreg,(name:i32)->(), {let text=translated(name,false);typed_error(c"E354: Invalid register name: '%s'".as_ptr().cast(),text,false)});
+export!(reovim_internal_error,(where_:*const u8)->(), {typed_error((&raw const retired::e_intern2).cast(),where_,true)});
+export!(reovim_msgmore,(n:i32)->(), {more_lines(n)});
+export!(reovim_msg_progress,(text:*mut u8,id:*const u8,status:*const u8,highlight:i32,history:bool,trunc:bool)->*mut u8, {progress(text,id,status,highlight,history,trunc)});
+export!(reovim_do_autocmd_progress,(id:crate::script::api_object::ApiObject,message:Highlighted,data:*mut MessageData)->(), {progress_autocmd(id,message,data)});
 
-pub unsafe fn schedule_typed(
-    format: *const u8,
-    args: *mut crate::value::Value,
-    multiple: bool,
-    h: &Host,
-) {
+pub unsafe fn schedule_typed(format: *const u8, args: *mut crate::value::Value, multiple: bool) {
     unsafe {
         crate::format::output::reovim_vsnprintf_typval(
-            h.io_buffer(),
-            h.io_capacity(),
+            host::io_buffer(),
+            host::io_capacity(),
             format,
             ptr::null_mut(),
             args,
         );
-        schedule_error(multiple, h);
+        schedule_error(multiple);
     }
 }
 
 // The fixed "%s" scheduling bridge only copies bytes into IOSIZE before queueing.
 // Preserve its truncation and owned queue payload without invoking a formatter.
-pub unsafe fn schedule_text(text: *const u8, multiple: bool, h: &Host) {
+pub unsafe fn schedule_text(text: *const u8, multiple: bool) {
     unsafe {
-        let length = crate::garray::string_len(text).min(h.io_capacity() - 1);
-        ptr::copy(text, h.io_buffer(), length);
-        *h.io_buffer().add(length) = 0;
-        schedule_error(multiple, h);
+        let length = crate::garray::string_len(text).min(host::io_capacity() - 1);
+        ptr::copy(text, host::io_buffer(), length);
+        *host::io_buffer().add(length) = 0;
+        schedule_error(multiple);
     }
 }
 
-impl Host {
+pub mod host {
+    pub use super::retired::host_fns::*;
     #[inline]
-    pub(crate) unsafe fn mouse_position(&self) {
+    pub(crate) unsafe fn mouse_position() {
         unsafe {
             let _ = crate::upcalls_l5_cursor::reovim_upcall_l5c_jump_to_mouse(
                 8,
@@ -4181,7 +4109,6 @@ unsafe fn format_values(
     capacity: usize,
     format: *const u8,
     args: &[FormatArg],
-    _h: &Host,
 ) -> i32 {
     debug_assert!(args.len() < 8);
     let mut values = [crate::value::Value {
@@ -4327,7 +4254,7 @@ pub unsafe fn format_to_buf(
     format: *const u8,
     args: &[FormatArg],
 ) -> i32 {
-    unsafe { format_values(dst, capacity, format, args, &reovim_message_core_host) }
+    unsafe { format_values(dst, capacity, format, args) }
 }
 
 pub unsafe fn format_to_buf_safelen(
@@ -4339,7 +4266,7 @@ pub unsafe fn format_to_buf_safelen(
     if capacity == 0 {
         return 0;
     }
-    let printed = unsafe { format_values(dst, capacity, format, args, &reovim_message_core_host) };
+    let printed = unsafe { format_values(dst, capacity, format, args) };
     if printed < 0 {
         unsafe { *dst = 0 };
         0
@@ -4349,148 +4276,144 @@ pub unsafe fn format_to_buf_safelen(
 }
 
 pub unsafe fn emsg(text: *const u8) -> bool {
-    unsafe { reovim_emsg(text, &raw const reovim_message_core_host) }
+    unsafe { reovim_emsg(text) }
 }
 
 pub unsafe fn msg_putchar(code: i32) {
-    unsafe { reovim_msg_putchar(code, &raw const reovim_message_core_host) }
+    unsafe { reovim_msg_putchar(code) }
 }
 
 pub unsafe fn semsg_bytes(text: &[u8]) -> bool {
     unsafe {
-        let h = &reovim_message_core_host;
-        if error_not_now(h) {
+        if error_not_now() {
             return true;
         }
-        let dst = core::slice::from_raw_parts_mut(h.error_buffer(), h.io_capacity());
+        let dst = core::slice::from_raw_parts_mut(host::error_buffer(), host::io_capacity());
         copy_fixed_message(dst, text);
         error(
-            h.error_buffer(),
+            host::error_buffer(),
             c"emsg".as_ptr().cast(),
-            h.error_highlight(),
+            host::error_highlight(),
             false,
-            h,
         )
     }
 }
 
 pub unsafe fn siemsg_bytes(text: &[u8]) {
     unsafe {
-        let h = &reovim_message_core_host;
-        if error_not_now(h) {
+        if error_not_now() {
             return;
         }
-        let dst = core::slice::from_raw_parts_mut(h.error_buffer(), h.io_capacity());
+        let dst = core::slice::from_raw_parts_mut(host::error_buffer(), host::io_capacity());
         copy_fixed_message(dst, text);
         error(
-            h.error_buffer(),
+            host::error_buffer(),
             c"emsg".as_ptr().cast(),
-            h.error_highlight(),
+            host::error_highlight(),
             false,
-            h,
         );
-        abort_formatted(h);
+        abort_formatted();
     }
 }
 
 pub unsafe fn smsg_bytes(highlight: i32, text: &[u8]) -> i32 {
     unsafe {
-        let h = &reovim_message_core_host;
-        let dst = core::slice::from_raw_parts_mut(h.io_buffer(), h.io_capacity());
+        let dst = core::slice::from_raw_parts_mut(host::io_buffer(), host::io_capacity());
         copy_fixed_message(dst, text);
-        i32::from(message(h.io_buffer(), highlight, false, false, h))
+        i32::from(message(host::io_buffer(), highlight, false, false))
     }
 }
 
 pub(crate) unsafe fn smsg_keep_bytes(highlight: i32, text: &[u8]) -> i32 {
     unsafe {
-        let h = &reovim_message_core_host;
-        let dst = core::slice::from_raw_parts_mut(h.io_buffer(), h.io_capacity());
+        let dst = core::slice::from_raw_parts_mut(host::io_buffer(), host::io_capacity());
         copy_fixed_message(dst, text);
-        i32::from(message(h.io_buffer(), highlight, true, false, h))
+        i32::from(message(host::io_buffer(), highlight, true, false))
     }
 }
 
 pub unsafe fn semsg_fmt(format: *const u8, args: &[FormatArg]) -> bool {
     unsafe {
-        let h = &reovim_message_core_host;
-        if error_not_now(h) {
+        if error_not_now() {
             return true;
         }
-        format_values(h.error_buffer(), h.io_capacity(), format, args, h);
+        format_values(host::error_buffer(), host::io_capacity(), format, args);
         error(
-            h.error_buffer(),
+            host::error_buffer(),
             c"emsg".as_ptr().cast(),
-            h.error_highlight(),
+            host::error_highlight(),
             false,
-            h,
         )
     }
 }
 
 pub unsafe fn smsg_fmt(highlight: i32, format: *const u8, args: &[FormatArg]) -> i32 {
     unsafe {
-        let h = &reovim_message_core_host;
-        format_values(h.io_buffer(), h.io_capacity(), format, args, h);
-        i32::from(message(h.io_buffer(), highlight, false, false, h))
+        format_values(host::io_buffer(), host::io_capacity(), format, args);
+        i32::from(message(host::io_buffer(), highlight, false, false))
     }
 }
 
 pub unsafe fn semsg_multiline_bytes(kind: *const u8, text: &[u8]) -> bool {
     unsafe {
-        let h = &reovim_message_core_host;
-        if error_not_now(h) {
+        if error_not_now() {
             return true;
         }
-        let dst = core::slice::from_raw_parts_mut(h.multiline_buffer(), h.multiline_capacity());
+        let dst =
+            core::slice::from_raw_parts_mut(host::multiline_buffer(), host::multiline_capacity());
         copy_fixed_message(dst, text);
-        error(h.multiline_buffer(), kind, h.error_highlight(), true, h)
+        error(
+            host::multiline_buffer(),
+            kind,
+            host::error_highlight(),
+            true,
+        )
     }
 }
 
 pub unsafe fn semsg_multiline_fmt(kind: *const u8, format: *const u8, args: &[FormatArg]) -> bool {
     unsafe {
-        let h = &reovim_message_core_host;
-        if error_not_now(h) {
+        if error_not_now() {
             return true;
         }
         format_values(
-            h.multiline_buffer(),
-            h.multiline_capacity(),
+            host::multiline_buffer(),
+            host::multiline_capacity(),
             format,
             args,
-            h,
         );
-        error(h.multiline_buffer(), kind, h.error_highlight(), true, h)
+        error(
+            host::multiline_buffer(),
+            kind,
+            host::error_highlight(),
+            true,
+        )
     }
 }
 
 #[allow(dead_code)]
 pub(crate) unsafe fn swmsg_bytes(highlight: bool, text: &[u8]) {
     unsafe {
-        let h = &reovim_message_core_host;
-        let dst = core::slice::from_raw_parts_mut(h.io_buffer(), h.io_capacity());
+        let dst = core::slice::from_raw_parts_mut(host::io_buffer(), host::io_capacity());
         copy_fixed_message(dst, text);
-        warning(h.io_buffer(), highlight, true, h);
+        warning(host::io_buffer(), highlight, true);
     }
 }
 
 pub(crate) unsafe fn msg_schedule_semsg_bytes(text: &[u8]) {
     unsafe {
-        let h = &reovim_message_core_host;
-        let dst = core::slice::from_raw_parts_mut(h.io_buffer(), h.io_capacity());
+        let dst = core::slice::from_raw_parts_mut(host::io_buffer(), host::io_capacity());
         copy_fixed_message(dst, text);
-        schedule_error(false, h);
+        schedule_error(false);
     }
 }
 
 #[allow(dead_code)]
 pub(crate) unsafe fn msg_schedule_semsg_multiline_bytes(text: &[u8]) {
     unsafe {
-        let h = &reovim_message_core_host;
-        let dst = core::slice::from_raw_parts_mut(h.io_buffer(), h.io_capacity());
+        let dst = core::slice::from_raw_parts_mut(host::io_buffer(), host::io_capacity());
         copy_fixed_message(dst, text);
-        schedule_error(true, h);
+        schedule_error(true);
     }
 }
 
@@ -4600,24 +4523,23 @@ mod tests {
     fn test_message_history_add_cap_temp_and_silent() {
         let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         unsafe {
-            let host = Host(0);
-            clear_history(0, &host);
+            clear_history(0);
             let saved = (
-                *host.maximum(),
-                *host.clear_temporary(),
-                *host.history_off(),
-                *host.silent(),
-                *host.kind(),
-                *host.append(),
-                *host.history_added(),
+                *host::maximum(),
+                *host::clear_temporary(),
+                *host::history_off(),
+                *host::silent(),
+                *host::kind(),
+                *host::append(),
+                *host::history_added(),
             );
-            *host.maximum() = 3;
-            *host.clear_temporary() = true;
-            *host.history_off() = false;
-            *host.silent() = 0;
-            *host.kind() = c"test".as_ptr().cast();
-            *host.append() = false;
-            *host.history_added() = false;
+            *host::maximum() = 3;
+            *host::clear_temporary() = true;
+            *host::history_off() = false;
+            *host::silent() = 0;
+            *host::kind() = c"test".as_ptr().cast();
+            *host::append() = false;
+            *host::history_added() = false;
 
             // Empty and newline-only entries are ignored; leading/trailing '\n' stripped.
             for text in [
@@ -4628,12 +4550,12 @@ mod tests {
                 c"line\nother",
                 c"last",
             ] {
-                add_history(text.as_ptr().cast(), -1, 1, &host);
+                add_history(text.as_ptr().cast(), -1, 1);
             }
             // Maximum is 3: "alpha" was evicted, leaving 3 entries.
-            assert_eq!(*host.length(), 3);
+            assert_eq!(*host::length(), 3);
             let mut collected = Vec::new();
-            let mut cur = *host.first();
+            let mut cur = *host::first();
             while !cur.is_null() {
                 if !(*cur).next.is_null() {
                     assert_eq!((*(*cur).next).previous, cur);
@@ -4646,25 +4568,22 @@ mod tests {
             assert_eq!(collected, vec!["한글🙂", "line\nother", "last"]);
 
             // Silent and history_off suppress recording.
-            *host.silent() = 1;
-            add_history(c"suppressed".as_ptr().cast(), -1, 0, &host);
-            assert_eq!(*host.length(), 3);
-            *host.silent() = 0;
-            *host.history_off() = true;
-            add_history(c"off".as_ptr().cast(), -1, 0, &host);
-            assert_eq!(*host.length(), 3);
-            *host.history_off() = false;
+            *host::silent() = 1;
+            add_history(c"suppressed".as_ptr().cast(), -1, 0);
+            assert_eq!(*host::length(), 3);
+            *host::silent() = 0;
+            *host::history_off() = true;
+            add_history(c"off".as_ptr().cast(), -1, 0);
+            assert_eq!(*host::length(), 3);
+            *host::history_off() = false;
 
             // Temporary entries are cleared by clear_temporary while permanent remain.
-            let data = crate::allocation::reovim_xmemdupz(
-                c"temporary".as_ptr().cast(),
-                9,
-                host.allocation(),
+            let data = crate::allocation::reovim_xmemdupz(c"temporary".as_ptr().cast(), 9).cast();
+            let items = reovim_base::allocation::ops::realloc(
+                ptr::null_mut(),
+                core::mem::size_of::<Chunk>(),
             )
-            .cast();
-            let items = (*host.allocation())
-                .realloc(ptr::null_mut(), core::mem::size_of::<Chunk>())
-                .cast::<Chunk>();
+            .cast::<Chunk>();
             items.write(Chunk {
                 text: ApiString { data, size: 9 },
                 highlight: 2,
@@ -4676,24 +4595,23 @@ mod tests {
                     items,
                 },
                 true,
-                &host,
             );
-            assert_eq!(*host.length(), 3);
-            clear_temporary(&host);
-            assert_eq!(*host.length(), 3);
-            clear_history(0, &host);
-            assert_eq!(*host.length(), 0);
-            assert!((*host.first()).is_null());
-            assert!((*host.last()).is_null());
+            assert_eq!(*host::length(), 3);
+            clear_temporary();
+            assert_eq!(*host::length(), 3);
+            clear_history(0);
+            assert_eq!(*host::length(), 0);
+            assert!((*host::first()).is_null());
+            assert!((*host::last()).is_null());
 
             (
-                *host.maximum(),
-                *host.clear_temporary(),
-                *host.history_off(),
-                *host.silent(),
-                *host.kind(),
-                *host.append(),
-                *host.history_added(),
+                *host::maximum(),
+                *host::clear_temporary(),
+                *host::history_off(),
+                *host::silent(),
+                *host::kind(),
+                *host::append(),
+                *host::history_added(),
             ) = saved;
         }
     }
@@ -4702,22 +4620,14 @@ mod tests {
     fn test_message_scrollback_store_cmdline_and_clear() {
         let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         unsafe {
-            let host = Host(0);
-            clear_scroll(true, &host);
-            let saved_clear = *host.scroll_clear();
-            *host.scroll_clear() = 0;
+            clear_scroll(true);
+            let saved_clear = *host::scroll_clear();
+            *host::scroll_clear() = 0;
 
             let text = b"first\n\xed\x95\x9c\xea\xb8\x80\xf0\x9f\x99\x82\nlast";
             let mut start = text.as_ptr();
             let mut col = 7;
-            store_scroll(
-                &raw mut start,
-                text.as_ptr().add(6),
-                2,
-                &raw mut col,
-                1,
-                &host,
-            );
+            store_scroll(&raw mut start, text.as_ptr().add(6), 2, &raw mut col, 1);
             assert_eq!(col, 0);
             col = 3;
             store_scroll(
@@ -4726,16 +4636,15 @@ mod tests {
                 4,
                 &raw mut col,
                 0,
-                &host,
             );
-            assert!(!(*host.scroll_last()).is_null());
-            assert_eq!((**host.scroll_last()).eol, 0);
-            assert_eq!((**host.scroll_last()).highlight, 4);
+            assert!(!(*host::scroll_last()).is_null());
+            assert_eq!((**host::scroll_last()).eol, 0);
+            assert_eq!((**host::scroll_last()).highlight, 4);
 
             // start_scroll marks previous line complete and sets scroll_clear = 2.
-            start_scroll(&host);
-            assert_eq!(*host.scroll_clear(), 2);
-            assert_eq!((**host.scroll_last()).eol, 1);
+            start_scroll();
+            assert_eq!(*host::scroll_clear(), 2);
+            assert_eq!((**host::scroll_last()).eol, 1);
 
             // Unfinished cmdline chunk gets discarded on restart_scroll.
             let draft = b"draft";
@@ -4747,13 +4656,12 @@ mod tests {
                 5,
                 &raw mut col,
                 0,
-                &host,
             );
-            restart_scroll(&host);
-            assert_eq!((**host.scroll_last()).highlight, 4);
+            restart_scroll();
+            assert_eq!((**host::scroll_last()).highlight, 4);
 
             // scroll_clear == 3 (sb_text_end_cmdline) strips leading '\n' on next store.
-            *host.scroll_clear() = 3;
+            *host::scroll_clear() = 3;
             let next = b"\nnew";
             let mut nstart = next.as_ptr();
             col = 8;
@@ -4763,16 +4671,15 @@ mod tests {
                 3,
                 &raw mut col,
                 1,
-                &host,
             );
-            assert_eq!(*host.scroll_clear(), 0);
+            assert_eq!(*host::scroll_clear(), 0);
             let stored =
-                core::ffi::CStr::from_ptr(ptr::addr_of!((**host.scroll_last()).text).cast());
+                core::ffi::CStr::from_ptr(ptr::addr_of!((**host::scroll_last()).text).cast());
             assert_eq!(stored.to_bytes(), b"new");
 
-            clear_scroll(true, &host);
-            assert!((*host.scroll_last()).is_null());
-            *host.scroll_clear() = saved_clear;
+            clear_scroll(true);
+            assert!((*host::scroll_last()).is_null());
+            *host::scroll_clear() = saved_clear;
         }
     }
 
@@ -4780,14 +4687,13 @@ mod tests {
     fn test_message_policy_messagesopt_changed() {
         let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         unsafe {
-            let host = Host(0);
-            clear_history(0, &host);
+            clear_history(0);
             let saved = (
-                *host.maximum(),
-                *host.message_flags(),
-                *host.message_wait(),
-                *host.progress_target(),
-                *host.messages_option(),
+                *host::maximum(),
+                *host::message_flags(),
+                *host::message_wait(),
+                *host::progress_target(),
+                *host::messages_option(),
             );
 
             // Invalid options from tests/message_contract.py must return 0 and preserve state.
@@ -4805,21 +4711,21 @@ mod tests {
                 c"progress:x",
                 c"history:1,",
             ] {
-                *host.maximum() = 41;
-                *host.message_flags() = 19;
-                *host.message_wait() = 67;
-                *host.progress_target() = 5;
+                *host::maximum() = 41;
+                *host::message_flags() = 19;
+                *host::message_wait() = 67;
+                *host::progress_target() = 5;
                 ptr::write(
-                    host.messages_option().cast_mut(),
+                    host::messages_option().cast_mut(),
                     invalid.as_ptr().cast_mut().cast(),
                 );
-                assert_eq!(policy(&host), 0, "expected invalid: {invalid:?}");
+                assert_eq!(policy(), 0, "expected invalid: {invalid:?}");
                 assert_eq!(
                     (
-                        *host.maximum(),
-                        *host.message_flags(),
-                        *host.message_wait(),
-                        *host.progress_target()
+                        *host::maximum(),
+                        *host::message_flags(),
+                        *host::message_wait(),
+                        *host::progress_target()
                     ),
                     (41, 19, 67, 5)
                 );
@@ -4827,48 +4733,48 @@ mod tests {
 
             // Empty comma-separated segments are skipped by Neovim's parser.
             ptr::write(
-                host.messages_option().cast_mut(),
+                host::messages_option().cast_mut(),
                 c"history:1,,hit-enter".as_ptr().cast_mut().cast(),
             );
-            assert_eq!(policy(&host), 1);
-            assert_eq!(*host.maximum(), 1);
+            assert_eq!(policy(), 1);
+            assert_eq!(*host::maximum(), 1);
             assert_eq!(
-                *host.message_flags(),
+                *host::message_flags(),
                 retired::POLICY_FLAGS[0] | retired::POLICY_FLAGS[2]
             );
 
             // Valid options update all policy fields.
             ptr::write(
-                host.messages_option().cast_mut(),
+                host::messages_option().cast_mut(),
                 c"hit-enter,history:3,progress:c".as_ptr().cast_mut().cast(),
             );
-            assert_eq!(policy(&host), 1);
-            assert_eq!(*host.maximum(), 3);
-            assert_eq!(*host.message_wait(), 0);
-            assert_eq!(*host.progress_target(), 1);
+            assert_eq!(policy(), 1);
+            assert_eq!(*host::maximum(), 3);
+            assert_eq!(*host::message_wait(), 0);
+            assert_eq!(*host::progress_target(), 1);
             assert_eq!(
-                *host.message_flags(),
+                *host::message_flags(),
                 retired::POLICY_FLAGS[0] | retired::POLICY_FLAGS[2] | retired::POLICY_FLAGS[3]
             );
 
             ptr::write(
-                host.messages_option().cast_mut(),
+                host::messages_option().cast_mut(),
                 c"wait:100,history:50".as_ptr().cast_mut().cast(),
             );
-            assert_eq!(policy(&host), 1);
-            assert_eq!(*host.maximum(), 50);
-            assert_eq!(*host.message_wait(), 100);
-            assert_eq!(*host.progress_target(), 0);
+            assert_eq!(policy(), 1);
+            assert_eq!(*host::maximum(), 50);
+            assert_eq!(*host::message_wait(), 100);
+            assert_eq!(*host::progress_target(), 0);
             assert_eq!(
-                *host.message_flags(),
+                *host::message_flags(),
                 retired::POLICY_FLAGS[1] | retired::POLICY_FLAGS[2]
             );
 
-            *host.maximum() = saved.0;
-            *host.message_flags() = saved.1;
-            *host.message_wait() = saved.2;
-            *host.progress_target() = saved.3;
-            ptr::write(host.messages_option().cast_mut(), saved.4);
+            *host::maximum() = saved.0;
+            *host::message_flags() = saved.1;
+            *host::message_wait() = saved.2;
+            *host::progress_target() = saved.3;
+            ptr::write(host::messages_option().cast_mut(), saved.4);
         }
     }
 
@@ -4876,13 +4782,12 @@ mod tests {
     fn test_message_dialog_alloc_hotkeys_and_text() {
         let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         unsafe {
-            let host = Host(0);
-            let saved_text = *host.confirm_text();
-            let saved_buttons = *host.confirm_buttons();
-            let saved_ext = *host.ui_ext().add(4);
-            *host.confirm_text() = ptr::null_mut();
-            *host.confirm_buttons() = ptr::null_mut();
-            *host.ui_ext().add(4) = false;
+            let saved_text = *host::confirm_text();
+            let saved_buttons = *host::confirm_buttons();
+            let saved_ext = *host::ui_ext().add(4);
+            *host::confirm_text() = ptr::null_mut();
+            *host::confirm_buttons() = ptr::null_mut();
+            *host::ui_ext().add(4) = false;
 
             let cases: [(&core::ffi::CStr, &[bool]); 6] = [
                 (c"Yes\nNo", &[false, false]),
@@ -4898,43 +4803,41 @@ mod tests {
                     c"message".as_ptr().cast(),
                     buttons.as_ptr().cast(),
                     has_hotkey.as_mut_ptr(),
-                    &host,
                 );
                 assert!(!hotkeys_buf.is_null());
-                assert!(!(*host.confirm_buttons()).is_null());
-                let text_out = core::ffi::CStr::from_ptr((*host.confirm_text()).cast())
+                assert!(!(*host::confirm_buttons()).is_null());
+                let text_out = core::ffi::CStr::from_ptr((*host::confirm_text()).cast())
                     .to_str()
                     .unwrap();
                 assert_eq!(text_out, "\nmessage\n");
                 assert_eq!(&has_hotkey[..expected_flags.len()], expected_flags);
 
-                (*host.allocation()).free(hotkeys_buf.cast());
-                (*host.allocation()).free((*host.confirm_text()).cast());
-                (*host.allocation()).free((*host.confirm_buttons()).cast());
-                *host.confirm_text() = ptr::null_mut();
-                *host.confirm_buttons() = ptr::null_mut();
+                reovim_base::allocation::ops::free(hotkeys_buf.cast());
+                reovim_base::allocation::ops::free((*host::confirm_text()).cast());
+                reovim_base::allocation::ops::free((*host::confirm_buttons()).cast());
+                *host::confirm_text() = ptr::null_mut();
+                *host::confirm_buttons() = ptr::null_mut();
             }
 
             // With ext_messages enabled (ui.extensions[4] == true), no surrounding newlines.
-            *host.ui_ext().add(4) = true;
+            *host::ui_ext().add(4) = true;
             let mut has_hotkey = [false; 30];
             let hotkeys_buf = dialog_alloc(
                 c"한글🙂\nother".as_ptr().cast(),
                 c"&Yes\n&No".as_ptr().cast(),
                 has_hotkey.as_mut_ptr(),
-                &host,
             );
-            let text_out = core::ffi::CStr::from_ptr((*host.confirm_text()).cast())
+            let text_out = core::ffi::CStr::from_ptr((*host::confirm_text()).cast())
                 .to_str()
                 .unwrap();
             assert_eq!(text_out, "한글🙂\nother");
-            (*host.allocation()).free(hotkeys_buf.cast());
-            (*host.allocation()).free((*host.confirm_text()).cast());
-            (*host.allocation()).free((*host.confirm_buttons()).cast());
+            reovim_base::allocation::ops::free(hotkeys_buf.cast());
+            reovim_base::allocation::ops::free((*host::confirm_text()).cast());
+            reovim_base::allocation::ops::free((*host::confirm_buttons()).cast());
 
-            *host.confirm_text() = saved_text;
-            *host.confirm_buttons() = saved_buttons;
-            *host.ui_ext().add(4) = saved_ext;
+            *host::confirm_text() = saved_text;
+            *host::confirm_buttons() = saved_buttons;
+            *host::ui_ext().add(4) = saved_ext;
         }
     }
 
@@ -4942,7 +4845,6 @@ mod tests {
     fn test_message_trunc_string_ascii_multibyte_and_alias() {
         let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         unsafe {
-            let host = Host(0);
             let chartab_ptr = crate::upcalls_l4_eval::reovim_upcall_l4e_t_chartab().cast_mut();
             let mut saved_chartab = [0u8; 256];
             ptr::copy_nonoverlapping(chartab_ptr, saved_chartab.as_mut_ptr(), 256);
@@ -4950,20 +4852,20 @@ mod tests {
                 *chartab_ptr.add(i) = 1;
             }
             *chartab_ptr.add(b'\t' as usize) = 2;
-            let saved_arabic = *host.arabic();
-            let saved_bidi = *host.bidi();
-            let saved_display_flags = *host.display_flags();
-            *host.arabic().cast_mut() = 0;
-            *host.bidi().cast_mut() = 0;
-            *host.display_flags().cast_mut() = 0;
+            let saved_arabic = *host::arabic();
+            let saved_bidi = *host::bidi();
+            let saved_display_flags = *host::display_flags();
+            *host::arabic().cast_mut() = 0;
+            *host::bidi().cast_mut() = 0;
+            *host::display_flags().cast_mut() = 0;
 
             // Empty string
             let mut out = [0x5Au8; 64];
-            truncate(c"".as_ptr().cast(), out.as_mut_ptr(), 10, 64, &host);
+            truncate(c"".as_ptr().cast(), out.as_mut_ptr(), 10, 64);
             assert_eq!(out[0], 0);
 
             // Short string fits without ellipsis
-            truncate(c"abcdef".as_ptr().cast(), out.as_mut_ptr(), 20, 64, &host);
+            truncate(c"abcdef".as_ptr().cast(), out.as_mut_ptr(), 20, 64);
             assert_eq!(
                 core::ffi::CStr::from_ptr(out.as_ptr().cast()).to_bytes(),
                 b"abcdef"
@@ -4971,7 +4873,7 @@ mod tests {
 
             // Long ASCII truncated with middle "..."
             let long = c"012345678901234567890123456789";
-            truncate(long.as_ptr().cast(), out.as_mut_ptr(), 11, 64, &host);
+            truncate(long.as_ptr().cast(), out.as_mut_ptr(), 11, 64);
             assert_eq!(
                 core::ffi::CStr::from_ptr(out.as_ptr().cast()).to_bytes(),
                 b"0123...6789"
@@ -4981,7 +4883,7 @@ mod tests {
             let mut aliased = [0u8; 64];
             aliased[..long.to_bytes_with_nul().len()].copy_from_slice(long.to_bytes_with_nul());
             let ptr_in = aliased.as_ptr();
-            truncate(ptr_in, aliased.as_mut_ptr(), 11, 64, &host);
+            truncate(ptr_in, aliased.as_mut_ptr(), 11, 64);
             assert_eq!(
                 core::ffi::CStr::from_ptr(aliased.as_ptr().cast()).to_bytes(),
                 b"0123...6789"
@@ -4989,13 +4891,13 @@ mod tests {
 
             // Small capacity never overflows and always NUL-terminates
             let mut tiny = [0x5Au8; 4];
-            truncate(long.as_ptr().cast(), tiny.as_mut_ptr(), 11, 4, &host);
+            truncate(long.as_ptr().cast(), tiny.as_mut_ptr(), 11, 4);
             assert_eq!(tiny[3], 0);
 
             ptr::copy_nonoverlapping(saved_chartab.as_ptr(), chartab_ptr, 256);
-            *host.arabic().cast_mut() = saved_arabic;
-            *host.bidi().cast_mut() = saved_bidi;
-            *host.display_flags().cast_mut() = saved_display_flags;
+            *host::arabic().cast_mut() = saved_arabic;
+            *host::bidi().cast_mut() = saved_bidi;
+            *host::display_flags().cast_mut() = saved_display_flags;
         }
     }
 }

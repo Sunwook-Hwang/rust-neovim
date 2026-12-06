@@ -6,17 +6,11 @@ use crate::profile_retired::{
     startuptime_buf, xfree, xmalloc,
 };
 
-#[repr(transparent)]
-pub struct StartupHost(u8);
 use crate::ffi::libc_ext::{fclose, fopen, fprintf, setvbuf};
 use crate::runtime_rs::uv::error::UvError;
 /// # Safety
 /// Relative/start outputs and Native global previous timer are live and writable.
-pub unsafe extern "C" fn reovim_startup_push(
-    relative: *mut u64,
-    start: *mut u64,
-    _host: *const StartupHost,
-) {
+pub unsafe extern "C" fn reovim_startup_push(relative: *mut u64, start: *mut u64) {
     unsafe {
         let now = os_hrtime();
         *relative = now.wrapping_sub(g_prev_time);
@@ -44,11 +38,7 @@ pub unsafe extern "C" fn reovim_startup_difference(then: u64, now: u64, file: *m
 }
 /// # Safety
 /// Message and optional start timer are readable Native storage.
-pub unsafe extern "C" fn reovim_startup_message(
-    message: *const u8,
-    start: *const u64,
-    _host: *const StartupHost,
-) {
+pub unsafe extern "C" fn reovim_startup_message(message: *const u8, start: *const u64) {
     unsafe {
         if (*(&raw mut crate::startup::globals_retired::time_fd).cast::<*mut core::ffi::c_void>())
             .is_null()
@@ -93,7 +83,7 @@ pub unsafe extern "C" fn reovim_startup_message(
 }
 /// # Safety
 /// Native startup stream, timer pointers and message follow the report contract.
-pub unsafe extern "C" fn reovim_startup_start(message: *const u8, host: *const StartupHost) {
+pub unsafe extern "C" fn reovim_startup_start(message: *const u8) {
     unsafe {
         if (*(&raw mut crate::startup::globals_retired::time_fd).cast::<*mut core::ffi::c_void>())
             .is_null()
@@ -119,16 +109,12 @@ pub unsafe extern "C" fn reovim_startup_start(message: *const u8, host: *const S
                 .as_ptr()
                 .cast(),
         );
-        reovim_startup_message(message, core::ptr::null(), host);
+        reovim_startup_message(message, core::ptr::null());
     }
 }
 /// # Safety
 /// Path/process are borrowed C strings and the Native allocation services are valid.
-pub unsafe extern "C" fn reovim_startup_init(
-    path: *const u8,
-    process: *const u8,
-    _host: *const StartupHost,
-) {
+pub unsafe extern "C" fn reovim_startup_init(path: *const u8, process: *const u8) {
     unsafe {
         *(&raw mut crate::startup::globals_retired::time_fd).cast::<*mut core::ffi::c_void>() =
             fopen(path, c"a".as_ptr().cast());
@@ -177,7 +163,7 @@ pub unsafe extern "C" fn reovim_startup_init(
 }
 /// # Safety
 /// Stream and buffered allocation are the ones installed by Native startup_init.
-pub unsafe extern "C" fn reovim_startup_finish(host: *const StartupHost) {
+pub unsafe extern "C" fn reovim_startup_finish() {
     unsafe {
         if (*(&raw mut crate::startup::globals_retired::time_fd).cast::<*mut core::ffi::c_void>())
             .is_null()
@@ -185,11 +171,7 @@ pub unsafe extern "C" fn reovim_startup_finish(host: *const StartupHost) {
             return;
         }
         debug_assert!(!startuptime_buf.is_null());
-        reovim_startup_message(
-            c"--- NVIM STARTED ---\n".as_ptr().cast(),
-            core::ptr::null(),
-            host,
-        );
+        reovim_startup_message(c"--- NVIM STARTED ---\n".as_ptr().cast(), core::ptr::null());
         fclose(
             *(&raw mut crate::startup::globals_retired::time_fd).cast::<*mut core::ffi::c_void>(),
         );
@@ -201,11 +183,5 @@ pub unsafe extern "C" fn reovim_startup_finish(host: *const StartupHost) {
 }
 
 pub unsafe fn time_push(relative: *mut u64, start: *mut u64) {
-    unsafe {
-        reovim_startup_push(
-            relative,
-            start,
-            (&raw const crate::profile_retired::reovim_startup_host).cast(),
-        )
-    }
+    unsafe { reovim_startup_push(relative, start) }
 }

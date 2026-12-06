@@ -21,14 +21,12 @@ unsafe fn sync_reference(p: *mut c_void) {
         if s.is_null() {
             return;
         }
-        let windows = retired::window_host();
-        let mut w = *windows.first_win();
+        let mut w = *crate::value::window::host::first_win();
         while !w.is_null() {
             if *field::<*mut Stack>(w, crate::quickfix::OFF_WIN_LL_REF) == s
                 && crate::storage::buffer::reovim_buffer_type(
                     *field(w, crate::value::window::WIN_BUFFER),
                     2,
-                    retired::storage_buffer_host(),
                 )
             {
                 *field::<i64>(w, WINDOW_HISTORY) = *field(p, WINDOW_HISTORY);
@@ -40,18 +38,17 @@ unsafe fn sync_reference(p: *mut c_void) {
 }
 unsafe fn find_buffer(s: *mut Stack) -> *mut c_void {
     unsafe {
-        let windows = retired::window_host();
         if (*s).buffer != 0 {
-            let b = window::reovim_buflist_findnr((*s).buffer, windows);
+            let b = window::reovim_buflist_findnr((*s).buffer);
             if !b.is_null() {
                 return b;
             }
             (*s).buffer = 0
         }
-        let mut tab = *windows.first_tab();
+        let mut tab = *crate::value::window::host::first_tab();
         while !tab.is_null() {
-            let mut w = if tab == *windows.current_tab() {
-                *windows.first_win()
+            let mut w = if tab == *crate::value::window::host::current_tab() {
+                *crate::value::window::host::first_win()
             } else {
                 *field(tab, crate::value::window::TAB_FIRST)
             };
@@ -68,8 +65,7 @@ unsafe fn find_buffer(s: *mut Stack) -> *mut c_void {
 }
 unsafe fn current(w: *mut c_void) -> i32 {
     unsafe {
-        let owner = &retired::reovim_quickfix_host;
-        let mut s = *owner.global();
+        let mut s = *super::global();
         assert!(!s.is_null());
         if properties::ll_window(w) {
             s = *field(w, crate::quickfix::OFF_WIN_LL_REF)
@@ -79,11 +75,9 @@ unsafe fn current(w: *mut c_void) -> i32 {
 }
 unsafe fn valid(w: *mut c_void, id: u32) -> bool {
     unsafe {
-        let owner = &retired::reovim_quickfix_host;
-        let mut s = *owner.global();
+        let mut s = *super::global();
         if !w.is_null() {
-            let windows = retired::window_host();
-            if !window::reovim_tabpage_win_valid(*windows.current_tab(), w, windows) {
+            if !window::reovim_tabpage_win_valid(*crate::value::window::host::current_tab(), w) {
                 return false;
             }
             s = *field(
@@ -110,8 +104,7 @@ unsafe fn adjust(
     after: i32,
 ) -> bool {
     unsafe {
-        let o = &retired::reovim_quickfix_host;
-        let mut s = *o.global();
+        let mut s = *super::global();
         assert!(!s.is_null());
         let flag = if w.is_null() { 1 } else { 2 };
         if *field::<i32>(b, BUFFER_ENTRY) & flag == 0 {
@@ -173,6 +166,6 @@ pub unsafe extern "C" fn reovim_qf_resize_location(w: *mut c_void, n: i32) {
             sync_reference(w)
         }
         let s = lifecycle::reovim_qf_location(w);
-        super::reovim_qf_resize(s, n, &raw const retired::reovim_quickfix_host);
+        super::reovim_qf_resize(s, n);
     }
 }

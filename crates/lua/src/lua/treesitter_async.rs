@@ -341,7 +341,7 @@ unsafe extern "C-unwind" fn ts_parse_async_start(state: *mut State) -> i32 {
             if data.is_null() { ptr::null() } else { *data }
         };
         let bufnr = lua_tointeger(state, 3) as i32;
-        let buffer = crate::api::helpers::reovim_api_helpers_host.find_buffer(bufnr);
+        let buffer = crate::api::helpers::find_buffer(bufnr);
         if buffer.is_null() {
             lua_pushnil(state);
             return 1;
@@ -369,7 +369,7 @@ unsafe extern "C-unwind" fn ts_parse_async_start(state: *mut State) -> i32 {
             let no_eol = *buffer.byte_add(BUF_NO_EOL_LNUM).cast::<i32>();
             let omit_last_eol =
                 count > 0 && !line_has_eol(count, count, binary, fixed, eol, no_eol);
-            crate::storage::memline::reovim_ml_flush(buffer, false, crate::host_tables::memline());
+            crate::storage::memline::reovim_ml_flush(buffer, false);
             if count > 0
                 && let Some(snap) = crate::storage::large_file::search_snapshot(buffer, 1, count)
             {

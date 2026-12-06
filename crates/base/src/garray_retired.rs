@@ -9,8 +9,6 @@ use crate::garray::{
     reovim_ga_init, reovim_ga_remove_duplicate_strings, reovim_ga_set_growsize,
 };
 
-pub use crate::array_host::reovim_array_host;
-
 // C entry points of the retired file; each calls the Rust kernel with the table above.
 macro_rules! entry {
     ($($name:ident => $kernel:ident($($arg:ident: $ty:ty),*) -> $ret:ty;)*) => {$(
@@ -18,7 +16,7 @@ macro_rules! entry {
         /// `gap` (and any string argument) satisfies the C `garray_T` contract.
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
-            unsafe { $kernel(&raw const reovim_array_host, $($arg),*) }
+            unsafe { $kernel($($arg),*) }
         }
     )*};
 }

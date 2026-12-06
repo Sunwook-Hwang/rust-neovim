@@ -12,8 +12,6 @@ pub(super) unsafe fn reovim_text_gettext(message: *const u8) -> *const u8 {
     unsafe { crate::text::strings_retired::reovim_text_gettext(message).cast_const() }
 }
 
-pub(super) use crate::keycodes::retired::reovim_key_host;
-
 pub(super) use crate::ffi::libc_ext::stderr;
 
 /// `static void reovim_viml_check(bool condition) { assert(condition); }`: the Release

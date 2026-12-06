@@ -91,9 +91,8 @@ unsafe fn buffer(s: *mut State) -> i32 {
         if (*s).number > (*s).last {
             return 2;
         }
-        let ml = retired::memline_host() as *const _;
-        let p = memline::reovim_ml_get_buf((*s).buffer, (*s).number, ml);
-        let n = memline::reovim_ml_get_length((*s).buffer, (*s).number, ml) as usize;
+        let p = memline::reovim_ml_get_buf((*s).buffer, (*s).number);
+        let n = memline::reovim_ml_get_length((*s).buffer, (*s).number) as usize;
         (*s).number = (*s).number.wrapping_add(1);
         select(s, n);
         let length = (*s).length;
@@ -198,7 +197,6 @@ unsafe fn file(s: *mut State) -> i32 {
                 (*s).line,
                 &raw mut (*s).length,
                 ptr::null_mut(),
-                &raw const retired::reovim_mbyte_host,
             );
             if !p.is_null() {
                 if (*s).length < retired::IOSIZE {
@@ -257,7 +255,6 @@ unsafe fn setup(
                 true,
                 *(&raw const crate::startup::globals_retired::p_enc).cast::<*mut u8>(),
                 true,
-                &raw const retired::reovim_mbyte_host,
             );
         }
         if !path.is_null() {
@@ -306,7 +303,6 @@ unsafe fn cleanup(s: *mut State) {
                 true,
                 ptr::null_mut(),
                 true,
-                &raw const retired::reovim_mbyte_host,
             );
         }
     }

@@ -11,7 +11,6 @@ use crate::upcalls_l5_edit::{
 };
 use crate::{
     allocation::xmalloc,
-    garray::array_host,
     maps::{self, Map, Set},
     os_time::reovim_os_time as os_time,
     storage::buffer::{bt_quickfix, bt_terminal},
@@ -114,7 +113,6 @@ pub(super) unsafe extern "C" fn reovim_shada_find_buffer(
             (&raw const empty).cast(),
             &raw mut allocated,
             &raw mut created,
-            array_host(),
         )
         .cast::<Native>();
         if created {
@@ -178,7 +176,7 @@ pub(super) unsafe extern "C" fn reovim_shada_ignore_buf(buf: Native, set: *mut S
             || read::<i32>(buf, h.listed) == 0 && read::<bool>(buf, h.initialized)
             || bt_quickfix(buf)
             || bt_terminal(buf)
-            || maps::reovim_set_has(set, (&raw const buf).cast(), PTR, POINTER_KEY, array_host())
+            || maps::reovim_set_has(set, (&raw const buf).cast(), PTR, POINTER_KEY)
     }
 }
 pub(super) unsafe extern "C" fn reovim_shada_get_buflist(set: *mut Set) -> Entry {
@@ -336,7 +334,6 @@ pub(super) unsafe extern "C" fn reovim_shada_find_removable_bufs(set: *mut Set, 
                     PTR,
                     POINTER_KEY,
                     ptr::null_mut(),
-                    array_host(),
                 );
             }
             buf = read(buf, retired::snapshots().next);

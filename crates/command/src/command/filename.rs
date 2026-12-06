@@ -4,7 +4,7 @@ use super::{
     ranges::Exarg, substitution::reovim_vimgrep_pattern,
 };
 use crate::{
-    allocation::{AllocationHost, reovim_xfree, reovim_xmalloc, reovim_xmemdupz, reovim_xstrdup},
+    allocation::{reovim_xfree, reovim_xmalloc, reovim_xmemdupz, reovim_xstrdup},
     garray::string_len,
     message::{FormatArg, emsg, semsg_fmt},
     options::strings::free_string_option,
@@ -107,16 +107,13 @@ unsafe fn slot<T>(p: *mut c_void, i: usize) -> *mut T {
     unsafe { p.cast::<u8>().add(*native::offsets().add(i)).cast() }
 }
 unsafe fn buf() -> *mut c_void {
-    unsafe { *(*native::range()).buffer() }
-}
-unsafe fn allocation() -> *const AllocationHost {
-    unsafe { (*(*(*native::range()).lookup()).arguments()).allocation() }
+    unsafe { *super::ranges::buffer() }
 }
 unsafe fn free(p: *mut u8) {
-    unsafe { reovim_xfree(p.cast(), allocation()) }
+    unsafe { reovim_xfree(p.cast()) }
 }
 unsafe fn duplicate(p: *const u8) -> *mut u8 {
-    unsafe { reovim_xstrdup(p, allocation()) }
+    unsafe { reovim_xstrdup(p) }
 }
 unsafe fn prefix(p: *const u8, s: &[u8]) -> bool {
     unsafe { s.iter().enumerate().all(|(i, v)| *p.add(i) == *v) }
@@ -198,7 +195,7 @@ pub unsafe extern "C-unwind" fn reovim_expand_argopt(
             return 1;
         }
         if *slot::<usize>(xp, 2) == 2 && prefix(pattern, b"ff") {
-            *matches = reovim_xmalloc(mem::size_of::<*mut u8>(), allocation()).cast();
+            *matches = reovim_xmalloc(mem::size_of::<*mut u8>()).cast();
             *count = 1;
             **matches = duplicate(c"fileformat=".as_ptr().cast());
             return 1;
@@ -262,7 +259,7 @@ pub unsafe extern "C" fn reovim_replace_cmdline(
         } else {
             string_len((*e).nextcmd)
         };
-        let new = reovim_xmalloc(offset + tail + len + 3 + next, allocation()).cast::<u8>();
+        let new = reovim_xmalloc(offset + tail + len + 3 + next).cast::<u8>();
         ptr::copy_nonoverlapping(*cmdline, new, offset);
         ptr::copy_nonoverlapping(replacement, new.add(offset), len);
         ptr::copy_nonoverlapping(src.add(source_len), new.add(offset + len), tail + 1);
@@ -316,16 +313,11 @@ pub unsafe extern "C-unwind" fn reovim_replace_makeprg(
                 local
             };
             arg = crate::text::reovim_text_skipwhite(arg);
-            let mut new = reovim_strrep(
-                (*native::range()).text(),
-                program,
-                c"$*".as_ptr().cast(),
-                arg,
-            );
+            let mut new = reovim_strrep(program, c"$*".as_ptr().cast(), arg);
             if new.is_null() {
                 let n = string_len(program);
                 let m = string_len(arg);
-                new = reovim_xmalloc(n + m + 2, allocation()).cast();
+                new = reovim_xmalloc(n + m + 2).cast();
                 ptr::copy_nonoverlapping(program, new, n);
                 *new.add(n) = b' ';
                 ptr::copy_nonoverlapping(arg, new.add(n + 1), m + 1);
@@ -411,7 +403,7 @@ pub unsafe extern "C-unwind" fn reovim_eval_filename(
                         if *p == b'<' {
                             p = p.add(1);
                         }
-                        let n = reovim_getdigits_int((*native::range()).text(), &mut p, false, 0);
+                        let n = reovim_getdigits_int(&mut p, false, 0);
                         if p == src.add(2) && *src.add(1) == b'-' {
                             p = p.sub(1);
                         }
@@ -422,7 +414,6 @@ pub unsafe extern "C-unwind" fn reovim_eval_filename(
                                 return ptr::null_mut();
                             }
                             result = reovim_tv_list_find_str(
-                                native::values(),
                                 super::ex_docmd_retired::reovim_filename_oldfiles(),
                                 n - 1,
                             )
@@ -588,7 +579,7 @@ pub unsafe extern "C-unwind" fn reovim_eval_filename(
             }
             result = ptr::null_mut();
         } else {
-            result = reovim_xmemdupz(result.cast(), length, allocation()).cast();
+            result = reovim_xmemdupz(result.cast(), length).cast();
         }
         free(owned);
         result
@@ -628,7 +619,7 @@ pub unsafe extern "C-unwind" fn reovim_expand_sfile(arg: *mut u8) -> *mut u8 {
                 continue;
             }
             let n = string_len(result) - used + string_len(replacement) + 1;
-            let new = reovim_xmalloc(n, allocation()).cast::<u8>();
+            let new = reovim_xmalloc(n).cast::<u8>();
             let offset = p.offset_from(result) as usize;
             ptr::copy_nonoverlapping(result, new, offset);
             let len = string_len(replacement);
@@ -872,7 +863,6 @@ pub unsafe extern "C-unwind" fn reovim_call_findfunc(pattern: *mut u8, complete:
             let result = result.as_mut_ptr();
             if (*result).kind == 4 {
                 list = reovim_tv_list_copy(
-                    native::values(),
                     ptr::null(),
                     (*result).data.list,
                     false,
@@ -902,10 +892,10 @@ pub unsafe extern "C-unwind" fn reovim_expand_findfunc(
         }
         let len = list_len(list);
         if len == 0 {
-            reovim_tv_list_free(native::values(), list);
+            reovim_tv_list_free(list);
             return 0;
         }
-        *files = reovim_xmalloc(mem::size_of::<*mut u8>() * len as usize, allocation()).cast();
+        *files = reovim_xmalloc(mem::size_of::<*mut u8>() * len as usize).cast();
         let mut index = 0;
         let mut item = (*list).first;
         while !item.is_null() {
@@ -916,7 +906,7 @@ pub unsafe extern "C-unwind" fn reovim_expand_findfunc(
             item = (*item).next;
         }
         *count = index as i32;
-        reovim_tv_list_free(native::values(), list);
+        reovim_tv_list_free(list);
         1
     }
 }
@@ -944,13 +934,13 @@ pub unsafe extern "C-unwind" fn reovim_findfunc_file(
                 &[FormatArg::Str(arg)],
             );
         } else {
-            let item = reovim_tv_list_find(native::values(), list, count - 1);
+            let item = reovim_tv_list_find(list, count - 1);
             if !item.is_null() && (*item).value.kind == 2 {
                 result = duplicate((*item).value.data.string);
             }
         }
         if !list.is_null() {
-            reovim_tv_list_free(native::values(), list);
+            reovim_tv_list_free(list);
         }
         *arg.add(len) = old;
         result

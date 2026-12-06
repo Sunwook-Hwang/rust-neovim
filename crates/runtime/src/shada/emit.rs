@@ -15,7 +15,6 @@ use crate::{
     decoration::{ApiData, ApiDict, ApiObject, ApiPair},
     environment::identity::os_get_pid,
     event::packer::Buffer as Packer,
-    garray::array_host,
     maps::{self, Set},
     os_time::reovim_os_time as os_time,
     value::{
@@ -210,7 +209,6 @@ unsafe fn write_variables(w: &mut WriterState, out: &mut Packer, limit: usize) -
                         size_of::<Native>(),
                         2,
                         ptr::null_mut(),
-                        array_host(),
                     );
                 }
             } else {
@@ -249,7 +247,6 @@ unsafe fn capture_globals(w: &mut WriterState, removable: *mut Set, part: *mut u
                         (&raw const b).cast(),
                         size_of::<Native>(),
                         (size_of::<Native>() == 8) as u32,
-                        array_host(),
                     )
                 {
                     ptr::null_mut()
@@ -541,10 +538,10 @@ pub(super) unsafe extern "C" fn reovim_shada_write(
             xfree(key);
             xfree(val);
         }
-        maps::reovim_map_destroy(&raw mut w.files, array_host());
-        maps::reovim_set_destroy(&raw mut removable, array_host());
+        maps::reovim_map_destroy(&raw mut w.files);
+        maps::reovim_set_destroy(&raw mut removable);
         (out.flush)(&mut out);
-        maps::reovim_set_destroy(&raw mut w.variables, array_host());
+        maps::reovim_set_destroy(&raw mut w.variables);
         xfree(state.cast());
         result
     }

@@ -14,11 +14,7 @@ pub(super) const WINDOW_INDEX: usize = 10296;
 pub(super) const WINDOW_CURSOR: usize = 136;
 unsafe fn invalid() {
     unsafe {
-        let message = &raw const super::retired::reovim_message_core_host;
-        crate::message::reovim_emsg(
-            c"E987: Invalid return value from tagfunc".as_ptr().cast(),
-            message,
-        );
+        crate::message::reovim_emsg(c"E987: Invalid return value from tagfunc".as_ptr().cast());
     }
 }
 #[inline]
@@ -73,8 +69,6 @@ pub(crate) unsafe fn reovim_tag_function(
     filename: *mut u8,
 ) -> i32 {
     unsafe {
-        let vh = &raw const super::retired::reovim_value_host;
-        let v = &super::retired::reovim_value_host;
         let win = (*super::retired::curwin_ptr()).cast::<u8>();
         let len = *win.add(WINDOW_LENGTH).cast::<i32>();
         let mut tag = ptr::null_mut();
@@ -96,23 +90,15 @@ pub(crate) unsafe fn reovim_tag_function(
         (*argv).kind = 2;
         (*argv).data.string = pat;
         (*argv.add(1)).kind = 2;
-        let dict = value::reovim_tv_dict_alloc_lock(vh, 2);
+        let dict = value::reovim_tv_dict_alloc_lock(2);
         if flags & 64 == 0 && !tag.is_null() {
             let data = *tag.add(STACK_USER).cast::<*mut u8>();
             if !data.is_null() {
-                value::reovim_tv_dict_add_str_len(
-                    vh,
-                    dict,
-                    c"user_data".as_ptr().cast(),
-                    9,
-                    data,
-                    -1,
-                );
+                value::reovim_tv_dict_add_str_len(dict, c"user_data".as_ptr().cast(), 9, data, -1);
             }
         }
         if !filename.is_null() {
             value::reovim_tv_dict_add_str_len(
-                vh,
                 dict,
                 c"buf_ffname".as_ptr().cast(),
                 10,
@@ -162,11 +148,11 @@ pub(crate) unsafe fn reovim_tag_function(
             return 0;
         }
         if (*ret).kind == 8 && (*ret).data.small == 0 {
-            value::clear_value(v, ret);
+            value::clear_value(ret);
             return 2;
         }
         if (*ret).kind != 4 || (*ret).data.list.is_null() {
-            value::clear_value(v, ret);
+            value::clear_value(ret);
             invalid();
             return 0;
         }
@@ -184,7 +170,7 @@ pub(crate) unsafe fn reovim_tag_function(
             let mut size = 2;
             let mut fields = [ptr::null_mut::<u8>(); 4];
             let mut extra = false;
-            value::each_dict(v, d, |_, di| {
+            value::each_dict(d, |_, di| {
                 let tv = ptr::addr_of_mut!((*di).value);
                 if (*tv).kind != 2 || (*tv).data.string.is_null() {
                     return true;
@@ -236,7 +222,7 @@ pub(crate) unsafe fn reovim_tag_function(
                         *out = b'\t';
                         out = copy_string(out.add(1), fields[3]);
                     }
-                    value::each_dict(v, d, |_, di| {
+                    value::each_dict(d, |_, di| {
                         let tv = ptr::addr_of_mut!((*di).value);
                         if (*tv).kind != 2 || (*tv).data.string.is_null() {
                             return true;
@@ -253,13 +239,13 @@ pub(crate) unsafe fn reovim_tag_function(
                     });
                 }
             }
-            crate::garray::reovim_ga_grow(v.array(), ga, 1);
+            crate::garray::reovim_ga_grow(ga, 1);
             *(*ga).data.cast::<*mut u8>().add((*ga).len as usize) = record;
             (*ga).len += 1;
             total += 1;
             item = (*item).next;
         }
-        value::clear_value(v, ret);
+        value::clear_value(ret);
         *count = total;
         result
     }

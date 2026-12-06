@@ -13,17 +13,16 @@ macro_rules! export {
         }
     };
 }
-use crate::cursor::retired::reovim_cursor_host;
 // The production `gchar`, `inc_cursor` and `dec_cursor` callbacks are C relays to
 // these Rust owners. Word motions run them per character, so they call them directly.
 unsafe fn gchar_cursor() -> i32 {
-    unsafe { crate::cursor::reovim_gchar_cursor(&raw const reovim_cursor_host) }
+    unsafe { crate::cursor::reovim_gchar_cursor() }
 }
 unsafe fn inc_cursor() -> i32 {
-    unsafe { crate::cursor::reovim_inc_cursor(&raw const reovim_cursor_host) }
+    unsafe { crate::cursor::reovim_inc_cursor() }
 }
 unsafe fn dec_cursor() -> i32 {
-    unsafe { crate::cursor::reovim_dec_cursor(&raw const reovim_cursor_host) }
+    unsafe { crate::cursor::reovim_dec_cursor() }
 }
 #[allow(dead_code)]
 unsafe fn field<T>(p: *mut c_void, offset: usize) -> *mut T {

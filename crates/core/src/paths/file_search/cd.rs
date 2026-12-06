@@ -5,8 +5,7 @@ use crate::paths::{Alpha, reovim_path_tail_sep, wildcard::reovim_path_adjust_sla
 use crate::text::{length, reovim_text_strlcpy};
 use crate::value::abi_types::SavedEvent;
 use crate::value::{
-    ValueHost, reovim_tv_dict_add_bool, reovim_tv_dict_add_str_len,
-    reovim_tv_dict_set_keys_readonly,
+    reovim_tv_dict_add_bool, reovim_tv_dict_add_str_len, reovim_tv_dict_set_keys_readonly,
 };
 use core::{
     ffi::c_char,
@@ -18,7 +17,6 @@ use core::{
 #[repr(C)]
 pub(super) struct CdCfg {
     pub(super) state: *const StateCfg,
-    pub(super) values: *const ValueHost,
     pub(super) namebuf: *mut u8,
     pub(super) namecap: usize,
     pub(super) alpha: Alpha,
@@ -72,30 +70,15 @@ pub(super) unsafe fn reovim_file_search_cd_event(
             reovim_path_adjust_slashes(dir, *h.normal, *h.opposite);
         }
         let key = if pre { c"directory" } else { c"cwd" };
-        reovim_tv_dict_add_str_len(
-            h.values,
-            dict,
-            key.as_ptr().cast(),
-            key.count_bytes(),
-            dir,
-            -1,
-        );
-        reovim_tv_dict_add_str_len(
-            h.values,
-            dict,
-            c"scope".as_ptr().cast(),
-            5,
-            scope.as_ptr().cast(),
-            -1,
-        );
+        reovim_tv_dict_add_str_len(dict, key.as_ptr().cast(), key.count_bytes(), dir, -1);
+        reovim_tv_dict_add_str_len(dict, c"scope".as_ptr().cast(), 5, scope.as_ptr().cast(), -1);
         reovim_tv_dict_add_bool(
-            h.values,
             dict,
             c"changed_window".as_ptr().cast(),
             14,
             i32::from(cause == 1),
         );
-        reovim_tv_dict_set_keys_readonly(h.values, dict);
+        reovim_tv_dict_set_keys_readonly(dict);
         let matcher = match cause {
             0 | 1 => scope,
             2 => c"auto",
@@ -150,13 +133,13 @@ pub(super) unsafe fn reovim_file_search_cd(name: *mut u8, h: &CdCfg) -> i32 {
             &mut searched,
             &mut ctx,
         );
-        reovim_xfree(searched.cast(), state.alloc);
+        reovim_xfree(searched.cast());
         reovim_file_search_cleanup(ctx, state);
         if dir.is_null() {
             return -1;
         }
         let result = (h.cd)(dir);
-        reovim_xfree(dir.cast(), state.alloc);
+        reovim_xfree(dir.cast());
         result
     }
 }

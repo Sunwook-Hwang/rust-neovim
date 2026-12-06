@@ -9,7 +9,6 @@ use super::{
     options::reovim_diff_internal,
     reovim_diff_clear,
 };
-pub(super) use crate::autocmd::retired::reovim_autocmd_dispatch_host;
 use crate::fileio::retired::c_buf_check_timestamp as buf_check_timestamp;
 use crate::{
     allocation::xfree,
@@ -37,14 +36,14 @@ impl Update {
     unsafe fn first(&self) -> *mut *mut Block {
         unsafe {
             let tabs = &*(*self.files).tabs;
-            field(*tabs.windows().current_tab(), tabs.first)
+            field(*crate::value::window::host::current_tab(), tabs.first)
         }
     }
 
     unsafe fn buffers(&self) -> Buffers {
         unsafe {
             let tabs = &*(*self.files).tabs;
-            load(*tabs.windows().current_tab(), tabs.buffers)
+            load(*crate::value::window::host::current_tab(), tabs.buffers)
         }
     }
 
@@ -124,7 +123,7 @@ unsafe fn diff_try_update(io: &mut Io, src: usize, force: bool, h: &Update) {
         if force {
             for slot in src..SLOTS {
                 let buf = h.buffers()[slot];
-                if reovim_buf_valid(buf, tabs.windows()) {
+                if reovim_buf_valid(buf) {
                     buf_check_timestamp(buf);
                 }
             }
@@ -188,10 +187,9 @@ pub(super) unsafe extern "C" fn reovim_ex_diffupdate(force: bool) {
         }
         let files = &*h.files;
         let tabs = &*files.tabs;
-        let windows = tabs.windows();
         let had_diffs = !(*h.first()).is_null();
         reovim_diff_clear(h.first());
-        *field::<i32>(*windows.current_tab(), tabs.invalid) = 0;
+        *field::<i32>(*crate::value::window::host::current_tab(), tabs.invalid) = 0;
 
         let buffers = h.buffers();
         let mut active = super::active_slots(&buffers);
@@ -204,7 +202,7 @@ pub(super) unsafe extern "C" fn reovim_ex_diffupdate(force: bool) {
                 xfree(name.cast());
             }
             (*field::<Position>(
-                *windows.current_win(),
+                *crate::value::window::host::current_win(),
                 crate::value::abi_types::W_VALID_CURSOR,
             ))
             .line = 0;
@@ -216,8 +214,7 @@ pub(super) unsafe extern "C" fn reovim_ex_diffupdate(force: bool) {
                 ptr::null_mut(),
                 ptr::null_mut(),
                 false,
-                *windows.current_buf(),
-                &raw const reovim_autocmd_dispatch_host,
+                *crate::value::window::host::current_buf(),
             );
         }
     }

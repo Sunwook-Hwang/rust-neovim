@@ -42,7 +42,6 @@ unsafe fn queue(q: *mut Queue, handler: unsafe extern "C" fn(*mut Terminal), arg
                 handler: Some(handler),
                 argv,
             },
-            crate::allocation::host(),
         );
     }
 }
@@ -137,7 +136,7 @@ unsafe extern "C" fn reovim_terminal_emit_termrequest(argv: *mut Terminal) {
         let seq = args[1].cast::<u8>();
         let len = args[2] as usize;
         let pending = args[3].cast::<Builder>();
-        let buf = reovim_api_helpers_host.find_buffer(args[0] as isize as i32);
+        let buf = crate::api::helpers::find_buffer(args[0] as isize as i32);
         let term = if buf.is_null() {
             ptr::null_mut()
         } else {
@@ -452,7 +451,7 @@ pub(super) unsafe extern "C" fn reovim_term_settermprop(
             }
             3 => write(term, h.alt, value != 0),
             4 => {
-                let buf = reovim_api_helpers_host.find_buffer(reovim_terminal_buf(term));
+                let buf = crate::api::helpers::find_buffer(reovim_terminal_buf(term));
                 if first && last {
                     reovim_terminal_buf_set_term_title(buf, p, len);
                     return 1;

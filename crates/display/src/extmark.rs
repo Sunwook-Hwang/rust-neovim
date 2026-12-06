@@ -17,24 +17,12 @@ pub use reovim_state::extmark::{Move, NAMESPACE, SavePos, Splice, UndoData, Undo
 /// `sizeof(((buf_T *)0)->b_signcols.count) / sizeof(int)`
 const SIGN_COUNT_LEN: usize = 9;
 #[inline(always)]
-fn memline_host() -> *const memline::Host {
-    &raw const crate::storage::memline::native::REOVIM_MEMLINE_HOST.0
-}
-#[inline(always)]
-fn undo_host() -> *const undo::UndoHost {
-    &raw const crate::storage::undo::retired::reovim_storage_undo_host
-}
-#[inline(always)]
 fn current_buf() -> *mut *mut c_void {
     (&raw mut crate::decoration_provider::curbuf).cast()
 }
 #[inline(always)]
 fn splice_pending() -> *const i32 {
     (&raw const crate::decoration_provider::curbuf_splice_pending).cast()
-}
-#[inline(always)]
-fn updates_host() -> *const crate::storage::updates::UpdateHost {
-    &raw const crate::storage::updates::reovim_storage_update_host
 }
 const NO_UNDO: u16 = 1 << 4;
 const INVALIDATE: u16 = 1 << 5;
@@ -76,12 +64,9 @@ unsafe fn push<T>(v: *mut NativeVec<T>, value: T) {
             } else {
                 (*v).capacity * 2
             };
-            (*v).items = allocation::reovim_xrealloc(
-                (*v).items.cast(),
-                (*v).capacity * mem::size_of::<T>(),
-                crate::allocation::host(),
-            )
-            .cast();
+            (*v).items =
+                allocation::reovim_xrealloc((*v).items.cast(), (*v).capacity * mem::size_of::<T>())
+                    .cast();
         }
         (*v).items.add((*v).size).write(value);
         (*v).size += 1;
@@ -89,7 +74,7 @@ unsafe fn push<T>(v: *mut NativeVec<T>, value: T) {
 }
 unsafe fn undo_vector(b: *mut c_void) -> *mut NativeVec<UndoObject> {
     unsafe {
-        let header = undo::reovim_undo_force_header(b, undo_host());
+        let header = undo::reovim_undo_force_header(b);
         if header.is_null() {
             ptr::null_mut()
         } else {
@@ -130,7 +115,6 @@ pub unsafe fn extmark_set(
             ptr::addr_of!(initial).cast(),
             ptr::null_mut(),
             ptr::null_mut(),
-            marktree::array_host(),
         )
         .cast::<u32>();
         let mut id = if idp.is_null() { 0 } else { *idp };
@@ -337,7 +321,7 @@ pub unsafe fn extmark_clear(
             }
             if can_bulk_clear {
                 marktree::marktree_clear(tree(b));
-                maps::reovim_map_destroy(map, marktree::array_host());
+                maps::reovim_map_destroy(map);
                 ptr::write_bytes(map, 0, 1);
                 if saw_any {
                     crate::decoration_lifecycle::reovim_decor_state_invalidate(b);
@@ -364,7 +348,7 @@ pub unsafe fn extmark_clear(
         }
         if cleared_all {
             if all {
-                maps::reovim_map_destroy(map, marktree::array_host());
+                maps::reovim_map_destroy(map);
                 ptr::write_bytes(map, 0, 1);
             } else {
                 let mut ns = ns;
@@ -377,7 +361,6 @@ pub unsafe fn extmark_clear(
                     4,
                     ptr::addr_of_mut!(removed).cast(),
                     ptr::null_mut(),
-                    marktree::array_host(),
                 );
             }
         }
@@ -515,7 +498,7 @@ pub unsafe fn extmark_free_all(b: *mut c_void) {
             SIGN_COUNT_LEN,
         );
         let map = namespaces(b);
-        maps::reovim_map_destroy(map, marktree::array_host());
+        maps::reovim_map_destroy(map);
         ptr::write_bytes(map, 0, 1);
     }
 }
@@ -694,8 +677,7 @@ pub unsafe fn extmark_adjust(
         if *splice_pending() != 0 {
             return;
         }
-        let start = memline::reovim_ml_find_offset(b, line1, ptr::null_mut(), true, memline_host())
-            as isize;
+        let start = memline::reovim_ml_find_offset(b, line1, ptr::null_mut(), true) as isize;
         let (old_row, old_byte, new_row) = if amount == i32::MAX {
             let old = line2 - line1 + 1;
             (
@@ -708,13 +690,7 @@ pub unsafe fn extmark_adjust(
             (0, 0, amount)
         };
         let new_byte = if new_row > 0 {
-            memline::reovim_ml_find_offset(
-                b,
-                line1 + new_row,
-                ptr::null_mut(),
-                true,
-                memline_host(),
-            ) as isize
+            memline::reovim_ml_find_offset(b, line1 + new_row, ptr::null_mut(), true) as isize
                 - start
         } else {
             0
@@ -750,8 +726,7 @@ pub unsafe fn extmark_splice(
 ) {
     // SAFETY: b is a live loaded buffer per the caller contract, so memline offset lookup and the splice fields it reads are valid.
     unsafe {
-        let mut offset =
-            memline::reovim_ml_find_offset(b, row + 1, ptr::null_mut(), true, memline_host());
+        let mut offset = memline::reovim_ml_find_offset(b, row + 1, ptr::null_mut(), true);
         if offset < 0 && (*lines(b)).chunks.is_null() {
             offset = 0;
         }
@@ -789,17 +764,7 @@ pub unsafe fn extmark_splice_impl(
     unsafe {
         *field::<usize>(b, crate::storage::memline::DELETED_BYTES2) = 0;
         crate::storage::updates::reovim_update_splice(
-            b,
-            row,
-            col,
-            byte,
-            old_row,
-            old_col,
-            old_byte,
-            new_row,
-            new_col,
-            new_byte,
-            updates_host(),
+            b, row, col, byte, old_row, old_col, old_byte, new_row, new_col, new_byte,
         );
         let t = tree(b);
         let has_marks = !t.is_null() && (*t).key_count != 0;
@@ -935,7 +900,6 @@ pub unsafe fn extmark_move_region(
             0,
             0,
             0,
-            updates_host(),
         );
         let row1 = row.min(new_row);
         let row2 = row.max(new_row) + extent_row;
@@ -953,7 +917,6 @@ pub unsafe fn extmark_move_region(
             extent_row,
             extent_col,
             extent_byte,
-            updates_host(),
         );
         if op == 1 {
             let uv = undo_vector(b);

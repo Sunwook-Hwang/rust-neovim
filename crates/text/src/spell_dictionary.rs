@@ -19,21 +19,13 @@ use crate::{
     },
 };
 use core::{ffi::c_void, mem, ptr};
+use reovim_base::allocation;
 use reovim_base::{
-    allocation,
     garray::{self, GArray},
     grapheme::{self, utf8proc_grapheme_break_stateful},
     hash::reovim_hash_hash,
-    hashtab::{self, HashHost},
-    hashtab_retired::REOVIM_HASH_HOST,
-    memory_retired::reovim_allocation_host,
-    render, text, text_unicode, unicode,
+    hashtab, render, text, text_unicode, unicode,
 };
-
-#[inline]
-fn hash_host() -> &'static HashHost {
-    &REOVIM_HASH_HOST
-}
 
 const BUF_SIZE: usize = 12752;
 
@@ -80,14 +72,9 @@ unsafe fn free_slot<T>(p: *mut *mut T) {
 }
 unsafe fn alloc(lang: *mut u8) -> *mut Slang {
     unsafe {
-        let p = allocation::reovim_xcalloc(
-            1,
-            mem::size_of::<Slang>(),
-            &raw const reovim_allocation_host,
-        )
-        .cast::<Slang>();
+        let p = allocation::reovim_xcalloc(1, mem::size_of::<Slang>()).cast::<Slang>();
         if !lang.is_null() {
-            (*p).sl_name = allocation::reovim_xstrdup(lang, &raw const reovim_allocation_host);
+            (*p).sl_name = allocation::reovim_xstrdup(lang);
         }
         garray::ga_init(&mut (*p).sl_rep, mem::size_of::<FromTo>() as i32, 10);
         garray::ga_init(&mut (*p).sl_repsal, mem::size_of::<FromTo>() as i32, 10);
@@ -180,9 +167,9 @@ unsafe fn clear(p: *mut Slang) {
         free_slot(&mut (*p).sl_syllable);
         garray::ga_clear(&mut (*p).sl_syl_items);
         garray::ga_clear_strings(&mut (*p).sl_comppat);
-        hashtab::reovim_hash_clear_all(&mut (*p).sl_wordcount, 2, hash_host() as *const _);
+        hashtab::reovim_hash_clear_all(&mut (*p).sl_wordcount, 2);
         hashtab::reovim_hash_init(&mut (*p).sl_wordcount);
-        hashtab::reovim_hash_clear_all(&mut (*p).sl_map_hash, 0, hash_host() as *const _);
+        hashtab::reovim_hash_clear_all(&mut (*p).sl_map_hash, 0);
         clear_suggestion(p);
         (*p).sl_compmax = 254;
         (*p).sl_compminlen = 0;
@@ -213,27 +200,12 @@ unsafe fn count_word(p: *mut Slang, word: *mut u8, len: i32, count: u8) {
         let hash = reovim_hash_hash(key);
         let size = text::length(key);
         let table = &mut (*p).sl_wordcount;
-        let item = hashtab::reovim_hash_lookup_host(
-            table.array,
-            table.mask,
-            key,
-            size,
-            hash,
-            hash_host() as *const _,
-        );
-        if (*item).key.is_null() || (*item).key == hash_host().removed() {
-            let record =
-                allocation::reovim_xmalloc(2 + size + 1, &raw const reovim_allocation_host)
-                    .cast::<u8>();
+        let item = hashtab::reovim_hash_lookup_host(table.array, table.mask, key, size, hash);
+        if (*item).key.is_null() || (*item).key == hashtab::removed() {
+            let record = allocation::reovim_xmalloc(2 + size + 1).cast::<u8>();
             ptr::copy_nonoverlapping(key, record.add(2), size + 1);
             *record.cast::<u16>() = count.into();
-            hashtab::reovim_hash_add_item_full(
-                table,
-                item,
-                record.add(2),
-                hash,
-                hash_host() as *const _,
-            );
+            hashtab::reovim_hash_add_item_full(table, item, record.add(2), hash);
         } else {
             let c = (*item).key.sub(2).cast_mut().cast::<u16>();
             *c = (*c).wrapping_add(count.into());
@@ -342,19 +314,10 @@ unsafe fn midword(p: *mut Slang, w: *mut c_void) {
             } else {
                 let slot = field::<*mut u8>(syntax, OFF_B_SPELL_ISMW_MB);
                 if (*slot).is_null() {
-                    *slot = allocation::reovim_xmemdupz(
-                        s.cast(),
-                        len,
-                        &raw const reovim_allocation_host,
-                    )
-                    .cast();
+                    *slot = allocation::reovim_xmemdupz(s.cast(), len).cast();
                 } else {
                     let n = text::length(*slot);
-                    let new = allocation::reovim_xstrnsave(
-                        *slot,
-                        n + len,
-                        &raw const reovim_allocation_host,
-                    );
+                    let new = allocation::reovim_xstrnsave(*slot, n + len);
                     allocation::xfree((*slot).cast());
                     *slot = new;
                     ptr::copy_nonoverlapping(s, new.add(n), len);
@@ -494,7 +457,7 @@ unsafe fn prefix(
 }
 unsafe fn open_buffer() -> *mut c_void {
     unsafe {
-        let b = allocation::reovim_xcalloc(1, BUF_SIZE, &raw const reovim_allocation_host);
+        let b = allocation::reovim_xcalloc(1, BUF_SIZE);
         *field::<bool>(b, OFF_B_SPELL) = true;
         *field::<i32>(b, OFF_B_P_SWF) = 1;
         if storage_open(b) == 0 {

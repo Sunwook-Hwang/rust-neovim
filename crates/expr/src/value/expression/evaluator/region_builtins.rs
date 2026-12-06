@@ -1,25 +1,15 @@
 //! Region validation and extraction preserve Native buffer/virtual-selection state.
 #[allow(unused_imports)]
 use self::region_builtins_funcs_retired::*;
-use super::super::text::TextHost;
 use super::*;
 use crate::value::abi_types::{BlockDefinition, OperatorArguments};
-use crate::value::{
-    builtin::BuiltinHost,
-    mbyte::{self, MbyteHost},
-};
+use crate::value::mbyte::{self};
 type Pos = mbyte::Position;
-const BUILTINS: *const BuiltinHost = &raw const reovim_builtin_host;
-const TEXT: *const TextHost = &raw const reovim_text_host;
-const MBYTE: *const MbyteHost = &raw const reovim_mbyte_host;
 const BUFFER: *mut *mut u8 = (&raw mut curbuf).cast();
 const WINDOW: *const *mut u8 = (&raw const curwin).cast();
 const VIRTUAL_MODE: *mut i32 = (&raw mut virtual_op).cast();
 const SELECTION: *const *const u8 = (&raw const p_sel).cast();
 const OFFSETS: [usize; 3] = [16, 8, 8];
-unsafe fn values() -> *const ValueHost {
-    &raw const crate::value::typval_retired::reovim_value_host
-}
 fn zero() -> Pos {
     Pos {
         line: 0,
@@ -47,39 +37,18 @@ pub unsafe extern "C" fn reovim_region_positions(
     operator: *mut OperatorArguments,
 ) -> i32 {
     unsafe {
-        let v = values();
-        crate::value::reovim_tv_list_alloc_ret(v, result, -3);
-        if super::super::reovim_tv_check_for_list_arg(
-            vars::retired::reovim_evaluator_host.expression(),
-            args,
-            0,
-        ) == 0
-            || super::super::reovim_tv_check_for_list_arg(
-                vars::retired::reovim_evaluator_host.expression(),
-                args,
-                1,
-            ) == 0
+        crate::value::reovim_tv_list_alloc_ret(result, -3);
+        if super::super::reovim_tv_check_for_list_arg(args, 0) == 0
+            || super::super::reovim_tv_check_for_list_arg(args, 1) == 0
             || ((*args.add(2)).kind != UNKNOWN
-                && super::super::reovim_tv_check_for_dict_arg(
-                    vars::retired::reovim_evaluator_host.expression(),
-                    args,
-                    2,
-                ) == 0)
+                && super::super::reovim_tv_check_for_dict_arg(args, 2) == 0)
         {
             return 0;
         }
         let mut number1 = -1;
         let mut number2 = -1;
-        if reovim_list2fpos(
-            (&raw const vars::retired::reovim_evaluator_host),
-            args,
-            first.cast(),
-            &mut number1,
-            ptr::null_mut(),
-            false,
-        ) != 1
+        if reovim_list2fpos(args, first.cast(), &mut number1, ptr::null_mut(), false) != 1
             || reovim_list2fpos(
-                (&raw const vars::retired::reovim_evaluator_host),
                 args.add(1),
                 last.cast(),
                 &mut number2,
@@ -95,7 +64,6 @@ pub unsafe extern "C" fn reovim_region_positions(
         if (*args.add(2)).kind == DICT {
             let dict = (*args.add(2)).data.dict;
             exclusive = crate::value::reovim_tv_dict_get_bool(
-                v,
                 dict,
                 c"exclusive".as_ptr().cast(),
                 i32::from(**SELECTION == b'e'),
@@ -116,7 +84,7 @@ pub unsafe extern "C" fn reovim_region_positions(
         } else if *selection_type == 22 {
             let mut tail = selection_type.add(1).cast_mut();
             if *tail != 0 {
-                width = super::super::text::reovim_getdigits_int(TEXT, &mut tail, false, 0);
+                width = super::super::text::reovim_getdigits_int(&mut tail, false, 0);
                 if width <= 0 || *tail != 0 {
                     region_builtins_funcs_retired::reovim_region_diagnostic(3, 0, selection_type);
                     return 0;
@@ -240,7 +208,7 @@ pub unsafe extern "C" fn reovim_region_strings(args: *mut Value, result: *mut Va
             let data = if kind != 2 && (kind == 1 || (first.line < line && line < last.line)) {
                 let text = funcs_retired::native::ml_get(line);
                 let length = funcs_retired::native::ml_get_len(line) as usize;
-                duplicate(&*values(), text, length)
+                duplicate(text, length)
             } else {
                 let mut block = core::mem::MaybeUninit::<BlockDefinition>::uninit();
                 if kind == 2 {
@@ -259,15 +227,10 @@ pub unsafe extern "C" fn reovim_region_strings(args: *mut Value, result: *mut Va
                         inclusive,
                     );
                 }
-                crate::value::builtin::reovim_builtin_block_string(BUILTINS, block.as_ptr().cast())
-                    .data
+                crate::value::builtin::reovim_builtin_block_string(block.as_ptr().cast()).data
             };
             region_builtins_funcs_retired::reovim_region_assert(!data.is_null());
-            crate::value::reovim_tv_list_append_allocated_string(
-                values(),
-                (*result).data.list,
-                data,
-            );
+            crate::value::reovim_tv_list_append_allocated_string((*result).data.list, data);
             line = line.wrapping_add(1);
         }
         *BUFFER = saved;
@@ -309,7 +272,6 @@ pub unsafe extern "C" fn reovim_region_ranges(args: *mut Value, result: *mut Val
         }
         let allow_eol = (*args.add(2)).kind == DICT
             && crate::value::reovim_tv_dict_get_bool(
-                values(),
                 (*args.add(2)).data.dict,
                 c"eol".as_ptr().cast(),
                 0,
@@ -346,8 +308,8 @@ pub unsafe extern "C" fn reovim_region_ranges(args: *mut Value, result: *mut Val
                 }
                 if *block_word(block, 5) != 0 {
                     if kind == 2 {
-                        left.col = (mbyte::reovim_mb_prevptr(line, (*block).text, MBYTE)
-                            .offset_from(line) as i32)
+                        left.col = (mbyte::reovim_mb_prevptr(line, (*block).text).offset_from(line)
+                            as i32)
                             .wrapping_add(1);
                         left.extra = (*block_word(block, 9)).wrapping_sub(
                             (*block_word(block, 1)).wrapping_sub((*operator.as_ptr()).start_column),
@@ -363,8 +325,8 @@ pub unsafe extern "C" fn reovim_region_ranges(args: *mut Value, result: *mut Val
                         .wrapping_sub(*block_word(block, 1));
                     *block_word(block, 5) = 1;
                 } else if (*block).start_spaces > 0 {
-                    left.col = (mbyte::reovim_mb_prevptr(line, (*block).text, MBYTE)
-                        .offset_from(line) as i32)
+                    left.col = (mbyte::reovim_mb_prevptr(line, (*block).text).offset_from(line)
+                        as i32)
                         .wrapping_add(1);
                     left.extra = (*block_word(block, 9)).wrapping_sub((*block).start_spaces);
                 } else {
@@ -401,7 +363,7 @@ pub unsafe extern "C" fn reovim_region_ranges(args: *mut Value, result: *mut Val
             }
             left.line = line_number;
             right.line = line_number;
-            crate::value::builtin::reovim_builtin_region_range(BUILTINS, result, left, right);
+            crate::value::builtin::reovim_builtin_region_range(result, left, right);
             line_number = line_number.wrapping_add(1);
         }
         *BUFFER = saved;

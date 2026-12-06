@@ -5,7 +5,7 @@ use super::{
 };
 use crate::drawline::{
     ATTENTION_HIGHLIGHT, BUFFER_TABSTOP, BUFFER_VARIABLE_TABSTOPS, LineVars, WIN_RIGHTLEFT,
-    cursor_host, grid_host, screen_host, windows_host,
+    grid_host, screen_host,
 };
 use core::{ffi::c_void, ptr};
 
@@ -41,11 +41,9 @@ pub(super) unsafe fn kernel_special(
     state: &mut State,
 ) {
     unsafe {
-        let windows = &*windows_host();
-        let _cursor = &*cursor_host();
         let grid = &*grid_host();
         let screen = &*screen_host();
-        let chartab = crate::value::expression::text::retired::reovim_text_host.chartab();
+        let chartab = crate::value::expression::text::chartab();
         if crate::unicode::reovim_isprint(state.code, chartab) {
             return;
         }
@@ -64,7 +62,7 @@ pub(super) unsafe fn kernel_special(
                 middle = tab_cell(w, 3);
                 last = tab_cell(w, 4);
             }
-            let showbreak = crate::options::reovim_get_showbreak_value(w, grid.options());
+            let showbreak = crate::options::reovim_get_showbreak_value(w);
             if *showbreak != 0
                 && line.virtual_column == line.showbreak_column
                 && *field::<i32>(w, crate::value::window::WIN_WRAP) != 0
@@ -74,7 +72,7 @@ pub(super) unsafe fn kernel_special(
                     0,
                     false,
                     crate::grapheme::utf8proc_grapheme_break_stateful,
-                    crate::value::mbyte::MbyteHost::arabic_shaping(),
+                    crate::value::mbyte::arabic_shaping(),
                 );
             }
             let buffer = *field::<*mut c_void>(w, crate::value::window::WIN_BUFFER);
@@ -173,8 +171,11 @@ pub(super) unsafe fn kernel_special(
                     && line.column < width
                     && !(no_invert
                         && line.line
-                            == (*field::<crate::value::mbyte::Position>(w, windows.win_cursor()))
-                                .line
+                            == (*field::<crate::value::mbyte::Position>(
+                                w,
+                                crate::value::window::host::win_cursor(),
+                            ))
+                            .line
                         && line.virtual_column == *field::<i32>(w, crate::cursor::WIN_VIRTCOL))))
             && state.eol_pending
             && eol != 0
@@ -206,7 +207,6 @@ pub(super) unsafe fn kernel_special(
             state.code = crate::grid::controller::schar_get_first_codepoint(state.cell, grid);
         } else if state.cell != 0 {
             let buffer = *field::<*mut c_void>(w, crate::value::window::WIN_BUFFER);
-            let text_host = &crate::value::expression::text::retired::reovim_text_host;
             let decoded = if state.code < 0 {
                 state.code.wrapping_neg() & 255
             } else {
@@ -214,14 +214,10 @@ pub(super) unsafe fn kernel_special(
             };
             let translated = crate::text::reovim_text_translate(
                 state.code,
-                text_host.translate_buf(),
+                crate::value::expression::text::translate_buf(),
                 chartab,
-                *text_host.initialized(),
-                decoded == 13
-                    && crate::options::reovim_get_fileformat(
-                        buffer,
-                        (*screen.messages()).options(),
-                    ) == MAC_FORMAT,
+                *crate::value::expression::text::initialized(),
+                decoded == 13 && crate::options::reovim_get_fileformat(buffer) == MAC_FORMAT,
                 *screen.display_flags() & UHEX_FLAG != 0,
             );
             let n = crate::text::length(translated).min(line.extra.len() - 1);

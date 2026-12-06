@@ -1030,7 +1030,6 @@ pub unsafe fn reovim_save_upper(
     text: *const u8,
     length: usize,
     bounded: bool,
-    host: *const crate::allocation::AllocationHost,
 ) -> *mut u8 {
     unsafe {
         let size = if bounded {
@@ -1038,7 +1037,7 @@ pub unsafe fn reovim_save_upper(
         } else {
             std::ffi::CStr::from_ptr(text.cast()).count_bytes()
         };
-        let result = crate::allocation::reovim_xmalloc(size.wrapping_add(1), host).cast();
+        let result = crate::allocation::reovim_xmalloc(size.wrapping_add(1)).cast();
         reovim_text_upper(result, text, size, bounded);
         if !bounded {
             *result.add(size) = 0;

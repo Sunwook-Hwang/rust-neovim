@@ -29,9 +29,6 @@ const KEEP: i32 = 0x400;
 const SEARCH_START: i32 = 0x100;
 const SEARCH_END: i32 = 0x40;
 const SEARCH_COLUMN: i32 = 0x1000;
-unsafe fn values() -> *const ValueHost {
-    &raw const crate::value::typval_retired::reovim_value_host
-}
 unsafe fn cursor() -> *mut Position {
     unsafe { (*WINDOW).add(CURSOR).cast() }
 }
@@ -106,8 +103,7 @@ unsafe fn fast_search_pair_ascii(
     unsafe {
         let mut returned = 0i32;
         let mut nesting = 1i32;
-        let eval_skip = !skip_is_trivially_false(skip)
-            && reovim_eval_expr_valid_arg((&raw const vars::retired::reovim_evaluator_host), skip);
+        let eval_skip = !skip_is_trivially_false(skip) && reovim_eval_expr_valid_arg(skip);
         let saved_cursor = *cursor();
         let total_lines = retired::hosts::reovim_system_lines(*BUFFER);
         let mut scanned_bytes = 0usize;
@@ -146,11 +142,7 @@ unsafe fn fast_search_pair_ascii(
                                 let old = *cursor();
                                 *cursor() = pos;
                                 let mut error = false;
-                                let skipped = reovim_eval_expr_to_bool(
-                                    (&raw const vars::retired::reovim_evaluator_host),
-                                    skip,
-                                    &mut error,
-                                );
+                                let skipped = reovim_eval_expr_to_bool(skip, &mut error);
                                 *cursor() = old;
                                 if error {
                                     *cursor() = saved_cursor;
@@ -225,11 +217,7 @@ unsafe fn fast_search_pair_ascii(
                                 let old = *cursor();
                                 *cursor() = pos;
                                 let mut error = false;
-                                let skipped = reovim_eval_expr_to_bool(
-                                    (&raw const vars::retired::reovim_evaluator_host),
-                                    skip,
-                                    &mut error,
-                                );
+                                let skipped = reovim_eval_expr_to_bool(skip, &mut error);
                                 *cursor() = old;
                                 if error {
                                     *cursor() = saved_cursor;
@@ -313,25 +301,16 @@ pub unsafe extern "C" fn reovim_search_common(
             let mut limit = 0;
             let mut use_skip = false;
             if (*args.add(1)).kind != UNKNOWN && (*args.add(2)).kind != UNKNOWN {
-                stop =
-                    crate::value::reovim_tv_get_number_chk(values(), args.add(2), ptr::null_mut())
-                        as i32;
+                stop = crate::value::reovim_tv_get_number_chk(args.add(2), ptr::null_mut()) as i32;
                 if stop < 0 {
                     break 'search;
                 }
                 if (*args.add(3)).kind != UNKNOWN {
-                    limit = crate::value::reovim_tv_get_number_chk(
-                        values(),
-                        args.add(3),
-                        ptr::null_mut(),
-                    );
+                    limit = crate::value::reovim_tv_get_number_chk(args.add(3), ptr::null_mut());
                     if limit < 0 {
                         break 'search;
                     }
-                    use_skip = reovim_eval_expr_valid_arg(
-                        (&raw const vars::retired::reovim_evaluator_host),
-                        args.add(4),
-                    );
+                    use_skip = reovim_eval_expr_valid_arg(args.add(4));
                 }
             }
             let mut time =
@@ -377,11 +356,7 @@ pub unsafe extern "C" fn reovim_search_common(
                 let old = *cursor();
                 *cursor() = position;
                 let mut error = false;
-                let skip = reovim_eval_expr_to_bool(
-                    (&raw const vars::retired::reovim_evaluator_host),
-                    args.add(4),
-                    &mut error,
-                );
+                let skip = reovim_eval_expr_to_bool(args.add(4), &mut error);
                 *cursor() = old;
                 if error {
                     subpattern = 0;
@@ -433,7 +408,6 @@ pub unsafe extern "C" fn reovim_search_pair(
     limit: i64,
 ) -> i32 {
     unsafe {
-        let _v = values();
         let mut returned = 0i32;
         let mut nesting = 1i32;
         let mut options = KEEP;
@@ -498,8 +472,7 @@ pub unsafe extern "C" fn reovim_search_pair(
         if flags & START != 0 {
             options |= SEARCH_START;
         }
-        let use_skip = !skip.is_null()
-            && reovim_eval_expr_valid_arg((&raw const vars::retired::reovim_evaluator_host), skip);
+        let use_skip = !skip.is_null() && reovim_eval_expr_valid_arg(skip);
         let saved_cursor = *cursor();
         let mut position = saved_cursor;
         let mut first = zero();
@@ -547,11 +520,7 @@ pub unsafe extern "C" fn reovim_search_pair(
                 let old = *cursor();
                 *cursor() = position;
                 let mut error = false;
-                let skipped = reovim_eval_expr_to_bool(
-                    (&raw const vars::retired::reovim_evaluator_host),
-                    skip,
-                    &mut error,
-                );
+                let skipped = reovim_eval_expr_to_bool(skip, &mut error);
                 *cursor() = old;
                 if error {
                     *cursor() = saved_cursor;
@@ -620,16 +589,10 @@ pub unsafe extern "C" fn reovim_search_pair_common(
             let mut middle_buffer = [0u8; 65];
             let mut end_buffer = [0u8; 65];
             let start = funcs_retired::native::tv_get_string_chk(args);
-            let middle = crate::value::reovim_tv_get_string_buf_chk(
-                values(),
-                args.add(1),
-                middle_buffer.as_mut_ptr(),
-            );
-            let end = crate::value::reovim_tv_get_string_buf_chk(
-                values(),
-                args.add(2),
-                end_buffer.as_mut_ptr(),
-            );
+            let middle =
+                crate::value::reovim_tv_get_string_buf_chk(args.add(1), middle_buffer.as_mut_ptr());
+            let end =
+                crate::value::reovim_tv_get_string_buf_chk(args.add(2), end_buffer.as_mut_ptr());
             if start.is_null() || middle.is_null() || end.is_null() {
                 break 'pair;
             }
@@ -652,21 +615,15 @@ pub unsafe extern "C" fn reovim_search_pair_common(
             if (*args.add(3)).kind != UNKNOWN && (*args.add(4)).kind != UNKNOWN {
                 skip = args.add(4);
                 if (*args.add(5)).kind != UNKNOWN {
-                    stop = crate::value::reovim_tv_get_number_chk(
-                        values(),
-                        args.add(5),
-                        ptr::null_mut(),
-                    ) as i32;
+                    stop =
+                        crate::value::reovim_tv_get_number_chk(args.add(5), ptr::null_mut()) as i32;
                     if stop < 0 {
                         crate::value::expression::evaluator::rpc_builtins::rpc_builtins_funcs_retired::reovim_rpc_invalid(funcs_retired::native::tv_get_string(args.add(5)));
                         break 'pair;
                     }
                     if (*args.add(6)).kind != UNKNOWN {
-                        limit = crate::value::reovim_tv_get_number_chk(
-                            values(),
-                            args.add(6),
-                            ptr::null_mut(),
-                        );
+                        limit =
+                            crate::value::reovim_tv_get_number_chk(args.add(6), ptr::null_mut());
                         if limit < 0 {
                             crate::value::expression::evaluator::rpc_builtins::rpc_builtins_funcs_retired::reovim_rpc_invalid(funcs_retired::native::tv_get_string(args.add(6)));
                             break 'pair;
@@ -697,14 +654,13 @@ pub unsafe extern "C" fn reovim_f_searchpos(args: *mut Value, result: *mut Value
         let mut matched = zero();
         let mut flags = 0;
         let n = reovim_search_common(args, &mut matched, &mut flags);
-        let v = values();
-        crate::value::reovim_tv_list_alloc_ret(v, result, 2 + isize::from(flags & SUBPAT != 0));
+        crate::value::reovim_tv_list_alloc_ret(result, 2 + isize::from(flags & SUBPAT != 0));
         let line = if n > 0 { matched.line } else { 0 };
         let col = if n > 0 { matched.column } else { 0 };
-        crate::value::reovim_tv_list_append_number(v, (*result).data.list, i64::from(line));
-        crate::value::reovim_tv_list_append_number(v, (*result).data.list, i64::from(col));
+        crate::value::reovim_tv_list_append_number((*result).data.list, i64::from(line));
+        crate::value::reovim_tv_list_append_number((*result).data.list, i64::from(col));
         if flags & SUBPAT != 0 {
-            crate::value::reovim_tv_list_append_number(v, (*result).data.list, i64::from(n));
+            crate::value::reovim_tv_list_append_number((*result).data.list, i64::from(n));
         }
     }
 }
@@ -719,14 +675,13 @@ pub unsafe extern "C" fn reovim_f_searchpair(args: *mut Value, result: *mut Valu
 /// Return list is allocated before the paired search, preserving callback-visible order.
 pub unsafe extern "C" fn reovim_f_searchpairpos(args: *mut Value, result: *mut Value) {
     unsafe {
-        let v = values();
         let mut matched = zero();
-        crate::value::reovim_tv_list_alloc_ret(v, result, 2);
+        crate::value::reovim_tv_list_alloc_ret(result, 2);
         let success = reovim_search_pair_common(args, &mut matched) > 0;
         let line = if success { matched.line } else { 0 };
         let col = if success { matched.column } else { 0 };
-        crate::value::reovim_tv_list_append_number(v, (*result).data.list, i64::from(line));
-        crate::value::reovim_tv_list_append_number(v, (*result).data.list, i64::from(col));
+        crate::value::reovim_tv_list_append_number((*result).data.list, i64::from(line));
+        crate::value::reovim_tv_list_append_number((*result).data.list, i64::from(col));
     }
 }
 

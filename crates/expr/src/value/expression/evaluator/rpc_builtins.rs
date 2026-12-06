@@ -3,7 +3,7 @@
 use self::rpc_builtins_funcs_retired::*;
 use super::*;
 use crate::{
-    allocation::{self, AllocationHost, Arena},
+    allocation::{self, Arena},
     decoration::{ApiArray, ApiError, ApiObject},
 };
 #[repr(C)]
@@ -14,16 +14,15 @@ pub struct Handler {
     fast: bool,
     return_allocated: bool,
 }
-const ALLOCATION: *const AllocationHost = &raw const reovim_allocation_host;
 const INTERNAL_ID: u64 = VIML_INTERNAL_CALL;
-unsafe fn values() -> *const ValueHost {
-    &raw const crate::value::typval_retired::reovim_value_host
-}
 unsafe fn string(value: *const Value, buffer: *mut u8) -> *const u8 {
     unsafe {
-        let v = values();
-        let text = crate::value::reovim_tv_get_string_buf_chk(v, value, buffer);
-        if text.is_null() { (*v).empty() } else { text }
+        let text = crate::value::reovim_tv_get_string_buf_chk(value, buffer);
+        if text.is_null() {
+            crate::value::host::empty()
+        } else {
+            text
+        }
     }
 }
 unsafe fn convert_arguments(
@@ -52,8 +51,8 @@ unsafe fn convert_arguments(
 }
 unsafe fn finish(arena: *mut Arena) {
     unsafe {
-        let memory = allocation::reovim_arena_finish(arena, ALLOCATION);
-        allocation::reovim_arena_mem_free(memory, ALLOCATION);
+        let memory = allocation::reovim_arena_finish(arena);
+        allocation::reovim_arena_mem_free(memory);
     }
 }
 /// # Safety
@@ -64,7 +63,7 @@ pub unsafe extern "C" fn reovim_rpc_api(
     handler: *const Handler,
 ) {
     unsafe {
-        if vars::retired::reovim_evaluator_host.secure() {
+        if crate::value::expression::evaluator::eval_host::secure() {
             return;
         }
         let handler = *handler;
@@ -114,7 +113,7 @@ pub unsafe extern "C" fn reovim_rpc_notify(args: *mut Value, result: *mut Value)
     unsafe {
         (*result).kind = NUMBER;
         (*result).data.number = 0;
-        if vars::retired::reovim_evaluator_host.secure() {
+        if crate::value::expression::evaluator::eval_host::secure() {
             return;
         }
         if (*args).kind != NUMBER || (*args).data.number < 0 {
@@ -156,7 +155,7 @@ pub unsafe extern "C" fn reovim_rpc_request(args: *mut Value, result: *mut Value
         (*result).kind = NUMBER;
         (*result).data.number = 0;
         let nesting = *super::retired::hosts::provider_call_nesting_ptr();
-        if vars::retired::reovim_evaluator_host.secure() {
+        if crate::value::expression::evaluator::eval_host::secure() {
             return;
         }
         if (*args).kind != NUMBER || (*args).data.number <= 0 {
@@ -184,8 +183,6 @@ pub unsafe extern "C" fn reovim_rpc_request(args: *mut Value, result: *mut Value
         let mut full = false;
         let mut buffer_number = 0;
         let mut entry = core::mem::MaybeUninit::<userfunc::SavedCall>::uninit();
-        let user = (&raw const super::retired::hosts::reovim_user_function_host)
-            .cast::<userfunc::UserFunctionHost>();
         let scope =
             (&raw mut super::retired::hosts::provider_caller_scope).cast::<provider::CallerScope>();
         let current_script =
@@ -197,9 +194,9 @@ pub unsafe extern "C" fn reovim_rpc_request(args: *mut Value, result: *mut Value
             pattern = *super::retired::hosts::autocmd_match_ptr();
             full = *super::retired::hosts::autocmd_fname_full_ptr();
             buffer_number = *super::retired::hosts::autocmd_bufnr_ptr();
-            userfunc::reovim_user_save_funccal(user, entry.as_mut_ptr());
+            userfunc::reovim_user_save_funccal(entry.as_mut_ptr());
             *current_script = (*scope).script;
-            garray::reovim_ga_grow((*values()).array(), stack, 1);
+            garray::reovim_ga_grow(stack, 1);
             *(*stack)
                 .data
                 .cast::<provider::StackEntry>()
@@ -209,7 +206,7 @@ pub unsafe extern "C" fn reovim_rpc_request(args: *mut Value, result: *mut Value
             *super::retired::hosts::autocmd_match_ptr() = (*scope).pattern;
             *super::retired::hosts::autocmd_fname_full_ptr() = (*scope).full;
             *super::retired::hosts::autocmd_bufnr_ptr() = (*scope).buffer;
-            userfunc::reovim_user_set_current_funccal(user, (*scope).call.cast());
+            userfunc::reovim_user_set_current_funccal((*scope).call.cast());
         }
         let mut error = ApiError {
             kind: -1,
@@ -229,7 +226,7 @@ pub unsafe extern "C" fn reovim_rpc_request(args: *mut Value, result: *mut Value
             *super::retired::hosts::autocmd_match_ptr() = pattern;
             *super::retired::hosts::autocmd_fname_full_ptr() = full;
             *super::retired::hosts::autocmd_bufnr_ptr() = buffer_number;
-            userfunc::reovim_user_restore_funccal(user);
+            userfunc::reovim_user_restore_funccal();
         }
         if error.kind != -1 {
             let channel_ptr = funcs_retired::native::reovim_channel_find_native(channel);
@@ -242,7 +239,7 @@ pub unsafe extern "C" fn reovim_rpc_request(args: *mut Value, result: *mut Value
         } else {
             funcs_retired::native::reovim_api_object_to_vim_native(object, result, &mut error);
         }
-        allocation::reovim_arena_mem_free(memory, ALLOCATION);
+        allocation::reovim_arena_mem_free(memory);
         funcs_retired::native::reovim_api_api_clear_error_native(&mut error);
     }
 }
@@ -251,7 +248,6 @@ pub unsafe extern "C" fn reovim_rpc_request(args: *mut Value, result: *mut Value
 /// Native address strings transfer to the return list; peer results are arena-owned.
 pub unsafe extern "C" fn reovim_rpc_serverlist(args: *mut Value, result: *mut Value) {
     unsafe {
-        let v = values();
         let mut count = 0;
         let addresses = funcs_retired::native::server_address_list(&mut count);
         let mut arena = Arena {
@@ -263,13 +259,12 @@ pub unsafe extern "C" fn reovim_rpc_serverlist(args: *mut Value, result: *mut Va
             &mut arena,
             count.wrapping_mul(core::mem::size_of::<ApiObject>()),
             true,
-            ALLOCATION,
         )
         .cast::<ApiObject>();
-        let list = crate::value::reovim_tv_list_alloc_ret(v, result, count as isize);
+        let list = crate::value::reovim_tv_list_alloc_ret(result, count as isize);
         for i in 0..count {
             let address = *addresses.add(i);
-            crate::value::reovim_tv_list_append_allocated_string(v, list, address);
+            crate::value::reovim_tv_list_append_allocated_string(list, address);
             ptr::write(
                 items.add(i),
                 ApiObject {
@@ -284,12 +279,8 @@ pub unsafe extern "C" fn reovim_rpc_serverlist(args: *mut Value, result: *mut Va
             );
         }
         if (*args).kind == DICT
-            && crate::value::reovim_tv_dict_get_bool(
-                v,
-                (*args).data.dict,
-                c"peer".as_ptr().cast(),
-                0,
-            ) != 0
+            && crate::value::reovim_tv_dict_get_bool((*args).data.dict, c"peer".as_ptr().cast(), 0)
+                != 0
         {
             let mut arg = ApiObject {
                 kind: 5,
@@ -318,7 +309,6 @@ pub unsafe extern "C" fn reovim_rpc_serverlist(args: *mut Value, result: *mut Va
                 let array = object.data.array;
                 for i in 0..array.size {
                     crate::value::reovim_tv_list_append_string(
-                        v,
                         list,
                         (*array.items.add(i)).data.string.data,
                         -1,
@@ -336,7 +326,7 @@ pub unsafe extern "C" fn reovim_rpc_serverlist(args: *mut Value, result: *mut Va
 pub unsafe extern "C" fn reovim_rpc_windowsversion(result: *mut Value, version: *const u8) {
     unsafe {
         (*result).kind = STRING;
-        (*result).data.string = duplicate(&*values(), version, garray::string_len(version));
+        (*result).data.string = duplicate(version, garray::string_len(version));
     }
 }
 

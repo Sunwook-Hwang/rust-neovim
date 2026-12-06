@@ -38,14 +38,10 @@ unsafe fn set_stops(ctx: *mut Context, mut walker: *mut u8, flags: u32) {
             walker = walker.add(1);
         }
         let mut n = 0;
-        (*ctx).stops = reovim_xmalloc(size_of::<ApiString>(), state.alloc).cast();
+        (*ctx).stops = reovim_xmalloc(size_of::<ApiString>()).cast();
         loop {
-            (*ctx).stops = reovim_xrealloc(
-                (*ctx).stops.cast(),
-                (n + 2) * size_of::<ApiString>(),
-                state.alloc,
-            )
-            .cast();
+            (*ctx).stops =
+                reovim_xrealloc((*ctx).stops.cast(), (n + 2) * size_of::<ApiString>()).cast();
             let end = reovim_text_strchr(walker, i32::from(b';'));
             let len = if end.is_null() {
                 length(walker)
@@ -141,7 +137,7 @@ unsafe fn prepare(
         let sep = PATHSEPSTR.as_ptr();
         if (*scratch).data.is_null() {
             (*scratch).size = 0;
-            (*scratch).data = reovim_xmalloc(cap, state.alloc).cast();
+            (*scratch).data = reovim_xmalloc(cap).cast();
         }
         if *path == b'.'
             && (*path.add(1) == 0 || separator((*path.add(1)).into(), flags, false))
@@ -225,10 +221,10 @@ unsafe fn prepare(
             let wild = (*ctx).wild;
             if !wild.data.is_null() {
                 let prefix = fixed.size - n;
-                let out = reovim_xmalloc(prefix + wild.size + 1, state.alloc).cast::<u8>();
+                let out = reovim_xmalloc(prefix + wild.size + 1).cast::<u8>();
                 ptr::copy_nonoverlapping(fixed.data.add(n), out, prefix);
                 ptr::copy_nonoverlapping(wild.data, out.add(prefix), wild.size + 1);
-                reovim_xfree(wild.data.cast(), state.alloc);
+                reovim_xfree(wild.data.cast());
                 (*ctx).wild = ApiString {
                     data: out,
                     size: prefix + wild.size,
@@ -266,7 +262,7 @@ pub unsafe fn reovim_file_search_init(
     unsafe {
         let state = state_host();
         if ctx.is_null() {
-            ctx = reovim_xcalloc(1, size_of::<Context>(), state.alloc).cast();
+            ctx = reovim_xcalloc(1, size_of::<Context>()).cast();
         }
         (*ctx).what = what;
         (*ctx).tag = tag;

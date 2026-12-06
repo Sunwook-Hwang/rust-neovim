@@ -80,15 +80,14 @@ impl Drop for WinlineByteScratch {
 unsafe fn completion(w: *mut c_void, n: i32, current: bool) -> bool {
     unsafe {
         *(*screen_host()).state() & 0x10 != 0
-            && crate::input::complete::tail::reovim_ins_compl_win_active(w, complete_host())
-            && (current
-                || crate::input::complete::reovim_ins_compl_lnum_in_range(n, complete_host()))
+            && crate::input::complete::tail::reovim_ins_compl_win_active(w)
+            && (current || crate::input::complete::reovim_ins_compl_lnum_in_range(n))
     }
 }
 unsafe fn reload(w: *mut c_void, n: i32, offset: i32) -> (*mut u8, *mut u8) {
     unsafe {
         let buffer = *field::<*mut c_void>(w, crate::value::window::WIN_BUFFER);
-        let text = crate::storage::memline::reovim_ml_get_buf(buffer, n, memline_host());
+        let text = crate::storage::memline::reovim_ml_get_buf(buffer, n);
         (text, text.offset(offset as isize))
     }
 }
@@ -110,12 +109,15 @@ pub(crate) unsafe fn reovim_win_line(
     check_size: *mut c_void,
 ) -> i32 {
     unsafe {
-        let windows = &*windows_host();
         let screen = &*screen_host();
         let width = *field::<i32>(w, crate::value::window::WIN_VIEW_WIDTH);
         let height = *field::<i32>(w, crate::value::window::WIN_VIEW_HEIGHT);
-        let current = w == *windows.current_win()
-            && n == (*field::<Position>(*windows.current_win(), windows.win_cursor())).line;
+        let current = w == *crate::value::window::host::current_win()
+            && n == (*field::<Position>(
+                *crate::value::window::host::current_win(),
+                crate::value::window::host::win_cursor(),
+            ))
+            .line;
         let folded = info.level != 0 && info.lines > 0;
         let foldtext = folded && **field::<*const u8>(w, crate::screen::WINDOW_FOLD_TEXT) != 0;
         let wrapped = *field::<i32>(w, crate::value::window::WIN_WRAP) != 0 && !folded;
@@ -147,8 +149,7 @@ pub(crate) unsafe fn reovim_win_line(
             prepare::reovim_winline_prepare(w, line, foldtext, &mut preparation);
             reovim_winline_visual(w, line, current, foldtext, &mut visual);
         }
-        let background =
-            crate::highlight::core::abi::reovim_hlcore_win_bg_attr(w, highlight_host());
+        let background = crate::highlight::core::abi::reovim_hlcore_win_bg_attr(w);
         let mut changes: DiffLine = mem::zeroed();
         let mut diff = DiffState {
             index: -1,
@@ -546,7 +547,6 @@ pub(crate) unsafe fn reovim_win_line(
                             let attr = crate::input::complete::reovim_ins_compl_col_range_attr(
                                 n,
                                 position.offset_from(text) as i32,
-                                complete_host(),
                             );
                             if attr > 0 {
                                 area.search = combine(area.search, attr);
@@ -910,11 +910,8 @@ pub(crate) unsafe fn reovim_win_line(
             }
         }
         crate::decoration::reovim_clear_virttext(&mut fold_virtual);
-        crate::allocation::reovim_xfree(
-            virtual_lines.items.cast(),
-            (*screen.messages()).allocation(),
-        );
-        crate::allocation::reovim_xfree(fold_owned.cast(), (*screen.messages()).allocation());
+        crate::allocation::reovim_xfree(virtual_lines.items.cast());
+        crate::allocation::reovim_xfree(fold_owned.cast());
         (*line).row
     }
 }

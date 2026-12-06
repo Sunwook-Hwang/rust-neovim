@@ -18,7 +18,7 @@ unsafe extern "C-unwind" {
         separators: *mut u8,
     ) -> usize;
     pub fn reovim_upcall_opt_dump_set_option_copy_stats();
-    pub fn reovim_upcall_opt_free_option(h: *const c_void, value: *mut u8);
+    pub fn reovim_upcall_opt_free_option(value: *mut u8);
     pub fn reovim_upcall_opt_lc_reovim_check_blending(window: *mut c_void);
     pub fn reovim_upcall_opt_lc_reovim_get_bkc_flags(buffer: *mut c_void) -> u32;
     pub fn reovim_upcall_opt_lc_reovim_get_sidescrolloff_value(window: *mut c_void) -> i64;
@@ -85,115 +85,65 @@ unsafe extern "C-unwind" {
         index: i32,
         flags: i32,
     ) -> i32;
-    pub fn reovim_upcall_opt_option_variable(
-        h: *const c_void,
-        index: i32,
-        flags: i32,
-    ) -> *mut c_void;
+    pub fn reovim_upcall_opt_option_variable(index: i32, flags: i32) -> *mut c_void;
     pub fn reovim_upcall_opt_reovim_ExpandOldSetting(
         count: *mut i32,
         atches: *mut *mut *mut u8,
-        host: *const c_void,
     ) -> i32;
     pub fn reovim_upcall_opt_reovim_ExpandSettingSubtract(
         context: *mut c_void,
         regex: *mut c_void,
         count: *mut i32,
         atches: *mut *mut *mut u8,
-        host: *const c_void,
     ) -> i32;
     pub fn reovim_upcall_opt_reovim_ExpandStringSetting(
         context: *mut c_void,
         regex: *mut c_void,
         count: *mut i32,
         atches: *mut *mut *mut u8,
-        host: *const c_void,
     ) -> i32;
-    pub fn reovim_upcall_opt_reovim_buf_copy_options(
-        buffer: *mut c_void,
-        flags: i32,
-        host: *const c_void,
-    );
-    pub fn reovim_upcall_opt_reovim_can_bs(kind: i32, host: *const c_void) -> bool;
-    pub fn reovim_upcall_opt_reovim_check_buf_options(buffer: *mut c_void, host: *const c_void);
-    pub fn reovim_upcall_opt_reovim_check_chars_options(host: *const c_void) -> *const u8;
-    pub fn reovim_upcall_opt_reovim_check_stl_option(
-        value: *const u8,
-        host: *const c_void,
-    ) -> *const u8;
-    pub fn reovim_upcall_opt_reovim_clear_string_option(value: *mut *mut u8, host: *const c_void);
-    pub fn reovim_upcall_opt_reovim_clear_winopt(options: *mut c_void, host: *const c_void);
+    pub fn reovim_upcall_opt_reovim_buf_copy_options(buffer: *mut c_void, flags: i32);
+    pub fn reovim_upcall_opt_reovim_can_bs(kind: i32) -> bool;
+    pub fn reovim_upcall_opt_reovim_check_buf_options(buffer: *mut c_void);
+    pub fn reovim_upcall_opt_reovim_check_chars_options() -> *const u8;
+    pub fn reovim_upcall_opt_reovim_check_stl_option(value: *const u8) -> *const u8;
+    pub fn reovim_upcall_opt_reovim_clear_string_option(value: *mut *mut u8);
+    pub fn reovim_upcall_opt_reovim_clear_winopt(options: *mut c_void);
     pub fn reovim_upcall_opt_reovim_copy_option_part(
         option: *mut *mut u8,
         buffer: *mut u8,
         capacity: usize,
         separators: *mut u8,
-        host: *const c_void,
     ) -> usize;
-    pub fn reovim_upcall_opt_reovim_copy_winopt(
-        from: *mut c_void,
-        o: *mut c_void,
-        host: *const c_void,
-    );
-    pub fn reovim_upcall_opt_reovim_default_fileformat(host: *const c_void) -> i32;
-    pub fn reovim_upcall_opt_reovim_did_set_cedit(
-        _arguments: *mut OptionSet,
-        host: *const c_void,
-    ) -> *const u8;
-    pub fn reovim_upcall_opt_reovim_do_set(
-        argument: *mut u8,
-        flags: i32,
-        host: *const c_void,
-    ) -> i32;
+    pub fn reovim_upcall_opt_reovim_copy_winopt(from: *mut c_void, o: *mut c_void);
+    pub fn reovim_upcall_opt_reovim_default_fileformat() -> i32;
+    pub fn reovim_upcall_opt_reovim_did_set_cedit(_arguments: *mut OptionSet) -> *const u8;
+    pub fn reovim_upcall_opt_reovim_do_set(argument: *mut u8, flags: i32) -> i32;
     pub fn reovim_upcall_opt_reovim_find_option_end(
         argument: *const u8,
         index: *mut i32,
-        host: *const c_void,
     ) -> *const u8;
     pub fn reovim_upcall_opt_reovim_get_all_vimoptions(
         arena: *mut c_void,
-        host: *const c_void,
     ) -> crate::script::api_object::ApiDict;
-    pub fn reovim_upcall_opt_reovim_get_fileformat(
-        buffer: *const c_void,
-        host: *const c_void,
-    ) -> i32;
+    pub fn reovim_upcall_opt_reovim_get_fileformat(buffer: *const c_void) -> i32;
     pub fn reovim_upcall_opt_reovim_get_fileformat_force(
         buffer: *const c_void,
         command: *const c_void,
-        host: *const c_void,
     ) -> i32;
-    pub fn reovim_upcall_opt_reovim_get_findfunc(host: *const c_void) -> *mut u8;
-    pub fn reovim_upcall_opt_reovim_get_option_default(
-        index: i32,
-        flags: i32,
-        host: *const c_void,
-    ) -> OptionValue;
-    pub fn reovim_upcall_opt_reovim_get_option_value(
-        index: i32,
-        flags: i32,
-        host: *const c_void,
-    ) -> OptionValue;
+    pub fn reovim_upcall_opt_reovim_get_findfunc() -> *mut u8;
+    pub fn reovim_upcall_opt_reovim_get_option_default(index: i32, flags: i32) -> OptionValue;
+    pub fn reovim_upcall_opt_reovim_get_option_value(index: i32, flags: i32) -> OptionValue;
     pub fn reovim_upcall_opt_reovim_get_option_value_for(
         index: i32,
         flags: i32,
         scope: i32,
         from: *mut c_void,
         error: *mut crate::script::api_object::ApiError,
-        host: *const c_void,
     ) -> OptionValue;
-    pub fn reovim_upcall_opt_reovim_get_scrolloff_value(
-        window: *mut c_void,
-        host: *const c_void,
-    ) -> i64;
-    pub fn reovim_upcall_opt_reovim_get_showbreak_value(
-        window: *mut c_void,
-        host: *const c_void,
-    ) -> *mut u8;
-    pub fn reovim_upcall_opt_reovim_get_tty_option(
-        name: *const u8,
-        host: *const c_void,
-    ) -> OptionValue;
+    pub fn reovim_upcall_opt_reovim_get_scrolloff_value(window: *mut c_void) -> i64;
+    pub fn reovim_upcall_opt_reovim_get_showbreak_value(window: *mut c_void) -> *mut u8;
+    pub fn reovim_upcall_opt_reovim_get_tty_option(name: *const u8) -> OptionValue;
     pub fn reovim_upcall_opt_reovim_get_vimoption(
         name: OptionString,
         flags: i32,
@@ -201,52 +151,37 @@ unsafe extern "C-unwind" {
         window: *mut c_void,
         arena: *mut c_void,
         error: *mut crate::script::api_object::ApiError,
-        host: *const c_void,
     ) -> crate::script::api_object::ApiDict;
     pub fn reovim_upcall_opt_reovim_get_winbuf_options(
         buffer_options: i32,
-        host: *const c_void,
     ) -> *mut crate::value::Dict;
-    pub fn reovim_upcall_opt_reovim_magic_isset(host: *const c_void) -> bool;
-    pub fn reovim_upcall_opt_reovim_makefoldset(stream: *mut c_void, host: *const c_void) -> i32;
+    pub fn reovim_upcall_opt_reovim_magic_isset() -> bool;
+    pub fn reovim_upcall_opt_reovim_makefoldset(stream: *mut c_void) -> i32;
     pub fn reovim_upcall_opt_reovim_makeset(
         stream: *mut c_void,
         flags: i32,
         local_only: i32,
-        host: *const c_void,
     ) -> i32;
     pub fn reovim_upcall_opt_reovim_object_as_optval(
         value: crate::script::api_object::ApiObject,
         error: *mut bool,
-        host: *const c_void,
     ) -> OptionValue;
-    pub fn reovim_upcall_opt_reovim_option_has_scope(
-        index: i32,
-        scope: i32,
-        host: *const c_void,
-    ) -> bool;
+    pub fn reovim_upcall_opt_reovim_option_has_scope(index: i32, scope: i32) -> bool;
     pub fn reovim_upcall_opt_reovim_option_set_callback_func(
         value: *mut u8,
         callback: *mut crate::value::Callback,
-        host: *const c_void,
     ) -> i32;
     pub fn reovim_upcall_opt_reovim_optval_as_object(
         value: OptionValue,
-        host: *const c_void,
     ) -> crate::script::api_object::ApiObject;
-    pub fn reovim_upcall_opt_reovim_optval_free(value: OptionValue, host: *const c_void);
-    pub fn reovim_upcall_opt_reovim_parse_winhl_opt(
-        value: *const u8,
-        window: *mut c_void,
-        host: *const c_void,
-    ) -> bool;
-    pub fn reovim_upcall_opt_reovim_set_fileformat(style: i32, flags: i32, host: *const c_void);
+    pub fn reovim_upcall_opt_reovim_optval_free(value: OptionValue);
+    pub fn reovim_upcall_opt_reovim_parse_winhl_opt(value: *const u8, window: *mut c_void) -> bool;
+    pub fn reovim_upcall_opt_reovim_set_fileformat(style: i32, flags: i32);
     pub fn reovim_upcall_opt_reovim_set_option_direct(
         index: i32,
         value: OptionValue,
         flags: i32,
         script_id: i32,
-        host: *const c_void,
     );
     pub fn reovim_upcall_opt_reovim_set_option_direct_for(
         index: i32,
@@ -255,13 +190,11 @@ unsafe extern "C-unwind" {
         script_id: i32,
         scope: i32,
         from: *mut c_void,
-        host: *const c_void,
     );
     pub fn reovim_upcall_opt_reovim_set_option_value(
         index: i32,
         value: OptionValue,
         flags: i32,
-        host: *const c_void,
     ) -> *const u8;
     pub fn reovim_upcall_opt_reovim_set_option_value_for(
         name: *const u8,
@@ -271,48 +204,28 @@ unsafe extern "C-unwind" {
         scope: i32,
         from: *mut c_void,
         error: *mut crate::script::api_object::ApiError,
-        host: *const c_void,
     );
     pub fn reovim_upcall_opt_reovim_set_option_value_give_err(
         index: i32,
         value: OptionValue,
         flags: i32,
-        host: *const c_void,
     );
     pub fn reovim_upcall_opt_reovim_set_option_value_handle_tty(
         name: *const u8,
         index: i32,
         value: OptionValue,
         flags: i32,
-        host: *const c_void,
     ) -> *const u8;
-    pub fn reovim_upcall_opt_reovim_set_options_bin(
-        old: i32,
-        new: i32,
-        flags: i32,
-        host: *const c_void,
-    );
-    pub fn reovim_upcall_opt_reovim_set_tty_option(
-        name: *const u8,
-        value: *mut u8,
-        host: *const c_void,
-    ) -> bool;
-    pub fn reovim_upcall_opt_reovim_shortmess(character: i32, host: *const c_void) -> bool;
-    pub fn reovim_upcall_opt_reovim_skip_to_option_part(
-        value: *const u8,
-        host: *const c_void,
-    ) -> *mut u8;
-    pub fn reovim_upcall_opt_reovim_ui_refresh_options(host: *const c_void);
-    pub fn reovim_upcall_opt_reovim_valid_name(
-        value: *const u8,
-        allowed: *const u8,
-        host: *const c_void,
-    ) -> bool;
+    pub fn reovim_upcall_opt_reovim_set_options_bin(old: i32, new: i32, flags: i32);
+    pub fn reovim_upcall_opt_reovim_set_tty_option(name: *const u8, value: *mut u8) -> bool;
+    pub fn reovim_upcall_opt_reovim_shortmess(character: i32) -> bool;
+    pub fn reovim_upcall_opt_reovim_skip_to_option_part(value: *const u8) -> *mut u8;
+    pub fn reovim_upcall_opt_reovim_ui_refresh_options();
+    pub fn reovim_upcall_opt_reovim_valid_name(value: *const u8, allowed: *const u8) -> bool;
     pub fn reovim_upcall_opt_reovim_was_set_insecurely(
         window: *mut c_void,
         index: i32,
         flags: i32,
-        host: *const c_void,
     ) -> i32;
     pub fn reovim_upcall_opt_ret_aborting() -> bool;
     pub fn reovim_upcall_opt_ret_backslash_halve_save(a0: *const u8) -> *mut u8;

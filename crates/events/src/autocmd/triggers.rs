@@ -8,7 +8,6 @@ use core::{ffi::c_void, mem::MaybeUninit, ptr};
 unsafe fn apply(event: i32, buf: *mut c_void) {
     unsafe {
         dispatch::apply(
-            &*crate::autocmd::engine::DISPATCH,
             event,
             ptr::null_mut(),
             ptr::null_mut(),
@@ -39,7 +38,7 @@ export!(reovim_autocmd_suspend_resume,(suspend:bool)->(),{
         *PENDING=1;
     } else if !suspend && *PENDING==1 {
         *PENDING = -1;
-        multiqueue::reovim_multiqueue_put_event(*crate::autocmd::commands::PARENT,Event{handler:Some(super::retired::vimresume_event),argv:[ptr::null_mut();10]},crate::autocmd::engine::ALLOCATION);
+        multiqueue::reovim_multiqueue_put_event(*crate::autocmd::commands::PARENT,Event{handler:Some(super::retired::vimresume_event),argv:[ptr::null_mut();10]});
     }
 });
 export!(reovim_autocmd_ui,(chanid:u64,attached:bool)->(),{
@@ -48,9 +47,9 @@ export!(reovim_autocmd_ui,(chanid:u64,attached:bool)->(),{
     let mut saved=MaybeUninit::<SavedEvent>::uninit();
     let dict:*mut crate::value::Dict=super::retired::get_v_event(saved.as_mut_ptr().cast()).cast();
     debug_assert!(chanid<i64::MAX as u64);
-    let values=(&raw const crate::value::typval_retired::reovim_value_host);
-    value::reovim_tv_dict_add_nr(values,dict,c"chan".as_ptr().cast(),4,chanid as i64);
-    value::reovim_tv_dict_set_keys_readonly(values,dict);
+
+    value::reovim_tv_dict_add_nr(dict,c"chan".as_ptr().cast(),4,chanid as i64);
+    value::reovim_tv_dict_set_keys_readonly(dict);
     apply(EVENTS[if attached{2}else{3}],current());
     super::retired::restore_v_event(dict.cast(),saved.as_mut_ptr().cast());
     *UI_RECURSIVE=false;
@@ -71,7 +70,7 @@ export!(reovim_autocmd_filetype,(buf:*mut c_void,force:bool)->bool,{
     *SECURE=0;
     *FILETYPE_RECURSIVE+=1;
     *field::<bool>(buf,crate::autocmd::engine::BUFFER[1])=true;
-    let ret=dispatch::apply(&*crate::autocmd::engine::DISPATCH,EVENTS[6],*field::<*mut u8>(buf,crate::autocmd::engine::BUFFER[8]),*field::<*mut u8>(buf,FILENAME),force || *FILETYPE_RECURSIVE==1,buf,ptr::null_mut());
+    let ret=dispatch::apply(EVENTS[6],*field::<*mut u8>(buf,crate::autocmd::engine::BUFFER[8]),*field::<*mut u8>(buf,FILENAME),force || *FILETYPE_RECURSIVE==1,buf,ptr::null_mut());
     *FILETYPE_RECURSIVE-=1;
     *SECURE=saved;
     ret

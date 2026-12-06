@@ -88,11 +88,10 @@ unsafe fn source_matching(
         for i in 0..count {
             let name = *files.add(i as usize);
             let matches = if let Some(ext) = ext {
-                super::search::native_paths().path_with_extension(name, ext.as_ptr().cast())
+                crate::paths::native::path_with_extension(name, ext.as_ptr().cast())
             } else {
-                !super::search::native_paths().path_with_extension(name, c"vim".as_ptr().cast())
-                    && !super::search::native_paths()
-                        .path_with_extension(name, c"lua".as_ptr().cast())
+                !crate::paths::native::path_with_extension(name, c"vim".as_ptr().cast())
+                    && !crate::paths::native::path_with_extension(name, c"lua".as_ptr().cast())
             };
             if matches {
                 super::commands::reovim_do_source(name, false, 0, cookie.cast());

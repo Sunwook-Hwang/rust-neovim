@@ -27,66 +27,66 @@ const SIMPLE: i32 = 2;
 const SPSTART: i32 = 4;
 const HASNL: i32 = 8;
 const HASLOOKBH: i32 = 16;
-unsafe fn error(h: &RegexHost, kind: i32, magic: bool, c: i32) -> *mut u8 {
+unsafe fn error(kind: i32, magic: bool, c: i32) -> *mut u8 {
     unsafe {
         super::reovim_regex_bt_error(kind, magic, c);
-        *h.rc_did_emsg() = true;
+        *super::rc_did_emsg() = true;
         ptr::null_mut()
     }
 }
-unsafe fn message(h: &RegexHost, text: *const u8) -> *mut u8 {
+unsafe fn message(text: *const u8) -> *mut u8 {
     unsafe {
-        h.message(text);
-        *h.rc_did_emsg() = true;
+        super::message(text);
+        *super::rc_did_emsg() = true;
         ptr::null_mut()
     }
 }
-unsafe fn regpiece(h: &RegexHost, flagp: *mut i32) -> *mut u8 {
+unsafe fn regpiece(flagp: *mut i32) -> *mut u8 {
     unsafe {
         let mut flags = 0;
-        let ret = regatom(h, &mut flags);
+        let ret = regatom(&mut flags);
         if ret.is_null() {
             return ptr::null_mut();
         }
-        let op = peekchr(h);
-        if re_multi_type(h, op) == 0 {
+        let op = peekchr();
+        if re_multi_type(op) == 0 {
             *flagp = flags;
             return ret;
         }
         *flagp = SPSTART | (flags & (HASNL | HASLOOKBH));
-        skipchr(h);
+        skipchr();
         match op + 256 {
             42 => {
                 if flags & SIMPLE != 0 {
-                    reginsert(h, STAR, ret);
+                    reginsert(STAR, ret);
                 } else {
-                    reginsert(h, BRANCH, ret);
-                    regoptail(h, ret, regnode(h, BACK));
-                    regoptail(h, ret, ret);
-                    regtail(h, ret, regnode(h, BRANCH));
-                    regtail(h, ret, regnode(h, NOTHING));
+                    reginsert(BRANCH, ret);
+                    regoptail(ret, regnode(BACK));
+                    regoptail(ret, ret);
+                    regtail(ret, regnode(BRANCH));
+                    regtail(ret, regnode(NOTHING));
                 }
             }
             43 => {
                 if flags & SIMPLE != 0 {
-                    reginsert(h, PLUS, ret);
+                    reginsert(PLUS, ret);
                 } else {
-                    let next = regnode(h, BRANCH);
-                    regtail(h, ret, next);
-                    regtail(h, regnode(h, BACK), ret);
-                    regtail(h, next, regnode(h, BRANCH));
-                    regtail(h, ret, regnode(h, NOTHING));
+                    let next = regnode(BRANCH);
+                    regtail(ret, next);
+                    regtail(regnode(BACK), ret);
+                    regtail(next, regnode(BRANCH));
+                    regtail(ret, regnode(NOTHING));
                 }
                 *flagp = HASWIDTH | (flags & (HASNL | HASLOOKBH));
             }
             64 => {
                 let mut look = END;
-                let mut nr = getdecchrs(h);
-                match no_Magic(h, getchr(h)) {
+                let mut nr = getdecchrs();
+                match no_Magic(getchr()) {
                     61 => look = MATCH,
                     33 => look = NOMATCH,
                     62 => look = SUBPAT,
-                    60 => match no_Magic(h, getchr(h)) {
+                    60 => match no_Magic(getchr()) {
                         61 => look = BEHIND,
                         33 => look = NOBEHIND,
                         _ => {}
@@ -94,47 +94,47 @@ unsafe fn regpiece(h: &RegexHost, flagp: *mut i32) -> *mut u8 {
                     _ => {}
                 }
                 if look == END {
-                    return error(h, 0, *h.reg_magic() == 4, 0);
+                    return error(0, *super::reg_magic() == 4, 0);
                 }
                 if matches!(look, BEHIND | NOBEHIND) {
-                    regtail(h, ret, regnode(h, BHPOS));
+                    regtail(ret, regnode(BHPOS));
                     *flagp |= HASLOOKBH;
                 }
-                regtail(h, ret, regnode(h, END));
+                regtail(ret, regnode(END));
                 if matches!(look, BEHIND | NOBEHIND) {
                     if nr < 0 {
                         nr = 0;
                     }
-                    reginsert_nr(h, look, i64::from(nr as u32), ret);
+                    reginsert_nr(look, i64::from(nr as u32), ret);
                 } else {
-                    reginsert(h, look, ret);
+                    reginsert(look, ret);
                 }
             }
             63 | 61 => {
-                reginsert(h, BRANCH, ret);
-                regtail(h, ret, regnode(h, BRANCH));
-                let next = regnode(h, NOTHING);
-                regtail(h, ret, next);
-                regoptail(h, ret, next);
+                reginsert(BRANCH, ret);
+                regtail(ret, regnode(BRANCH));
+                let next = regnode(NOTHING);
+                regtail(ret, next);
+                regoptail(ret, next);
             }
             123 => {
                 let mut min = 0;
                 let mut max = 0;
-                if read_limits(h, &mut min, &mut max) == 0 {
+                if read_limits(&mut min, &mut max) == 0 {
                     return ptr::null_mut();
                 }
                 if flags & SIMPLE != 0 {
-                    reginsert(h, BRACE_SIMPLE, ret);
-                    reginsert_limits(h, BRACE_LIMITS, i64::from(min), i64::from(max), ret);
+                    reginsert(BRACE_SIMPLE, ret);
+                    reginsert_limits(BRACE_LIMITS, i64::from(min), i64::from(max), ret);
                 } else {
-                    if *h.num_complex_braces() >= 10 {
-                        return error(h, 1, *h.reg_magic() == 4, 0);
+                    if *super::num_complex_braces() >= 10 {
+                        return error(1, *super::reg_magic() == 4, 0);
                     }
-                    reginsert(h, BRACE_COMPLEX + *h.num_complex_braces(), ret);
-                    regoptail(h, ret, regnode(h, BACK));
-                    regoptail(h, ret, ret);
-                    reginsert_limits(h, BRACE_LIMITS, i64::from(min), i64::from(max), ret);
-                    *h.num_complex_braces() += 1;
+                    reginsert(BRACE_COMPLEX + *super::num_complex_braces(), ret);
+                    regoptail(ret, regnode(BACK));
+                    regoptail(ret, ret);
+                    reginsert_limits(BRACE_LIMITS, i64::from(min), i64::from(max), ret);
+                    *super::num_complex_braces() += 1;
                 }
                 if min > 0 && max > 0 {
                     *flagp = HASWIDTH | (flags & (HASNL | HASLOOKBH));
@@ -142,56 +142,56 @@ unsafe fn regpiece(h: &RegexHost, flagp: *mut i32) -> *mut u8 {
             }
             _ => {}
         }
-        if re_multi_type(h, peekchr(h)) != 0 {
-            if peekchr(h) == 42 - 256 {
-                return error(h, 2, *h.reg_magic() >= 3, 0);
+        if re_multi_type(peekchr()) != 0 {
+            if peekchr() == 42 - 256 {
+                return error(2, *super::reg_magic() >= 3, 0);
             }
-            return error(h, 3, *h.reg_magic() == 4, no_Magic(h, peekchr(h)));
+            return error(3, *super::reg_magic() == 4, no_Magic(peekchr()));
         }
         ret
     }
 }
-unsafe fn regconcat(h: &RegexHost, flagp: *mut i32) -> *mut u8 {
+unsafe fn regconcat(flagp: *mut i32) -> *mut u8 {
     unsafe {
         let mut first: *mut u8 = ptr::null_mut();
         let mut chain: *mut u8 = ptr::null_mut();
         *flagp = 0;
         loop {
-            match peekchr(h) {
+            match peekchr() {
                 0 | -132 | -218 | -215 => break,
                 -166 => {
-                    *h.regflags() |= 8;
-                    skipchr_keepstart(h);
+                    *super::regflags() |= 8;
+                    skipchr_keepstart();
                 }
                 -157 => {
-                    *h.regflags() |= 1;
-                    skipchr_keepstart(h);
+                    *super::regflags() |= 1;
+                    skipchr_keepstart();
                 }
                 -189 => {
-                    *h.regflags() |= 2;
-                    skipchr_keepstart(h);
+                    *super::regflags() |= 2;
+                    skipchr_keepstart();
                 }
                 -138 | -147 | -179 | -170 => {
-                    *h.reg_magic() = match *h.curchr() {
+                    *super::reg_magic() = match *super::curchr() {
                         -138 => 4,
                         -147 => 3,
                         -179 => 2,
                         _ => 1,
                     };
-                    skipchr_keepstart(h);
-                    *h.curchr() = -1;
+                    skipchr_keepstart();
+                    *super::curchr() = -1;
                 }
                 _ => {
                     let mut flags = 0;
-                    let latest = regpiece(h, &mut flags);
-                    if latest.is_null() || *h.reg_toolong() != 0 {
+                    let latest = regpiece(&mut flags);
+                    if latest.is_null() || *super::reg_toolong() != 0 {
                         return ptr::null_mut();
                     }
                     *flagp |= flags & (HASWIDTH | HASNL | HASLOOKBH);
                     if chain.is_null() {
                         *flagp |= flags & SPSTART;
                     } else {
-                        regtail(h, chain, latest);
+                        regtail(chain, latest);
                     }
                     chain = latest;
                     if first.is_null() {
@@ -201,72 +201,72 @@ unsafe fn regconcat(h: &RegexHost, flagp: *mut i32) -> *mut u8 {
             }
         }
         if first.is_null() {
-            first = regnode(h, NOTHING);
+            first = regnode(NOTHING);
         }
         first
     }
 }
-unsafe fn regbranch(h: &RegexHost, flagp: *mut i32) -> *mut u8 {
+unsafe fn regbranch(flagp: *mut i32) -> *mut u8 {
     unsafe {
         *flagp = HASNL;
-        let ret = regnode(h, BRANCH);
+        let ret = regnode(BRANCH);
         let mut chain: *mut u8 = ptr::null_mut();
         loop {
             let mut flags = 0;
-            let latest = regconcat(h, &mut flags);
+            let latest = regconcat(&mut flags);
             if latest.is_null() {
                 return ptr::null_mut();
             }
             *flagp |= flags & (HASWIDTH | SPSTART | HASLOOKBH);
             *flagp &= !HASNL | (flags & HASNL);
             if !chain.is_null() {
-                regtail(h, chain, latest);
+                regtail(chain, latest);
             }
-            if peekchr(h) != 38 - 256 {
+            if peekchr() != 38 - 256 {
                 break;
             }
-            skipchr(h);
-            regtail(h, latest, regnode(h, END));
-            if *h.reg_toolong() != 0 {
+            skipchr();
+            regtail(latest, regnode(END));
+            if *super::reg_toolong() != 0 {
                 break;
             }
-            reginsert(h, MATCH, latest);
+            reginsert(MATCH, latest);
             chain = latest;
         }
         ret
     }
 }
-unsafe fn reg(h: &RegexHost, paren: i32, flagp: *mut i32) -> *mut u8 {
+unsafe fn reg(paren: i32, flagp: *mut i32) -> *mut u8 {
     unsafe {
         *flagp = HASWIDTH;
         let mut number = 0;
         let mut ret;
         if paren == 2 {
-            if *h.regnzpar() >= 10 {
-                return message(h, c"E50: Too many \\z(".as_ptr().cast());
+            if *super::regnzpar() >= 10 {
+                return message(c"E50: Too many \\z(".as_ptr().cast());
             }
-            number = *h.regnzpar();
-            *h.regnzpar() += 1;
-            ret = regnode(h, ZOPEN + number);
+            number = *super::regnzpar();
+            *super::regnzpar() += 1;
+            ret = regnode(ZOPEN + number);
         } else if paren == 1 {
-            if *h.regnpar() >= 10 {
-                return error(h, 4, *h.reg_magic() == 4, 0);
+            if *super::regnpar() >= 10 {
+                return error(4, *super::reg_magic() == 4, 0);
             }
-            number = *h.regnpar();
-            *h.regnpar() += 1;
-            ret = regnode(h, MOPEN + number);
+            number = *super::regnpar();
+            *super::regnpar() += 1;
+            ret = regnode(MOPEN + number);
         } else if paren == 3 {
-            ret = regnode(h, NOPEN);
+            ret = regnode(NOPEN);
         } else {
             ret = ptr::null_mut();
         }
         let mut flags = 0;
-        let mut branch = regbranch(h, &mut flags);
+        let mut branch = regbranch(&mut flags);
         if branch.is_null() {
             return ptr::null_mut();
         }
         if !ret.is_null() {
-            regtail(h, ret, branch);
+            regtail(ret, branch);
         } else {
             ret = branch;
         }
@@ -274,48 +274,45 @@ unsafe fn reg(h: &RegexHost, paren: i32, flagp: *mut i32) -> *mut u8 {
             *flagp &= !HASWIDTH;
         }
         *flagp |= flags & (SPSTART | HASNL | HASLOOKBH);
-        while peekchr(h) == 124 - 256 {
-            skipchr(h);
-            branch = regbranch(h, &mut flags);
-            if branch.is_null() || *h.reg_toolong() != 0 {
+        while peekchr() == 124 - 256 {
+            skipchr();
+            branch = regbranch(&mut flags);
+            if branch.is_null() || *super::reg_toolong() != 0 {
                 return ptr::null_mut();
             }
-            regtail(h, ret, branch);
+            regtail(ret, branch);
             if flags & HASWIDTH == 0 {
                 *flagp &= !HASWIDTH;
             }
             *flagp |= flags & (SPSTART | HASNL | HASLOOKBH);
         }
-        let end = regnode(
-            h,
-            match paren {
-                2 => ZCLOSE + number,
-                1 => MCLOSE + number,
-                3 => NCLOSE,
-                _ => END,
-            },
-        );
-        regtail(h, ret, end);
+        let end = regnode(match paren {
+            2 => ZCLOSE + number,
+            1 => MCLOSE + number,
+            3 => NCLOSE,
+            _ => END,
+        });
+        regtail(ret, end);
         branch = ret;
         while !branch.is_null() {
-            regoptail(h, branch, end);
-            branch = regnext(h, branch);
+            regoptail(branch, end);
+            branch = regnext(branch);
         }
-        if paren != 0 && getchr(h) != 41 - 256 {
+        if paren != 0 && getchr() != 41 - 256 {
             return match paren {
-                2 => message(h, c"E52: Unmatched \\z(".as_ptr().cast()),
-                3 => error(h, 5, *h.reg_magic() == 4, 0),
-                _ => error(h, 6, *h.reg_magic() == 4, 0),
+                2 => message(c"E52: Unmatched \\z(".as_ptr().cast()),
+                3 => error(5, *super::reg_magic() == 4, 0),
+                _ => error(6, *super::reg_magic() == 4, 0),
             };
-        } else if paren == 0 && peekchr(h) != 0 {
-            return if *h.curchr() == 41 - 256 {
-                error(h, 7, *h.reg_magic() == 4, 0)
+        } else if paren == 0 && peekchr() != 0 {
+            return if *super::curchr() == 41 - 256 {
+                error(7, *super::reg_magic() == 4, 0)
             } else {
-                message(h, c"E488: Trailing characters".as_ptr().cast())
+                message(c"E488: Trailing characters".as_ptr().cast())
             };
         }
         if paren == 1 {
-            *h.had_endbrace().add(number as usize) = 1;
+            *super::had_endbrace().add(number as usize) = 1;
         }
         ret
     }
@@ -325,8 +322,8 @@ macro_rules! export {
         /// # Safety
         /// Parser fields and bytecode allocation follow the pinned editor contract.
         #[allow(dead_code)]
-        pub unsafe extern "C" fn $symbol($($arg:$ty,)*host:*const RegexHost) -> $ret {
-            unsafe { $kernel(&*host,$($arg),*) }
+        pub unsafe extern "C" fn $symbol($($arg:$ty),*) -> $ret {
+            unsafe { $kernel($($arg),*) }
         }
     };
 }
@@ -348,30 +345,29 @@ pub(super) struct BtProg {
     zgroups: u8,
     program: [u8; 0],
 }
-pub(super) unsafe fn bt_regcomp(h: &RegexHost, expr: *mut u8, flags: i32) -> *mut Prog {
+pub(super) unsafe fn bt_regcomp(expr: *mut u8, flags: i32) -> *mut Prog {
     unsafe {
         if expr.is_null() {
-            return error(h, 8, false, 0).cast();
+            return error(8, false, 0).cast();
         }
-        init_class_tab(h);
-        regcomp_start(h, expr, flags);
-        *h.regcode() = ptr::without_provenance_mut(usize::MAX);
-        regc(h, 0o234);
+        init_class_tab();
+        regcomp_start(expr, flags);
+        *super::regcode() = ptr::without_provenance_mut(usize::MAX);
+        regc(0o234);
         let mut compiled = 0;
-        if reg(h, 0, &mut compiled).is_null() {
+        if reg(0, &mut compiled).is_null() {
             return ptr::null_mut();
         }
-        let prog = h
-            .alloc(h.bt_program_offset() + *h.regsize() as usize)
-            .cast::<BtProg>();
+        let prog =
+            super::alloc(super::bt_program_offset() + *super::regsize() as usize).cast::<BtProg>();
         (*prog).in_use = false;
-        regcomp_start(h, expr, flags);
-        *h.regcode() = prog.cast::<u8>().add(h.bt_program_offset());
-        regc(h, 0o234);
-        if reg(h, 0, &mut compiled).is_null() || *h.reg_toolong() != 0 {
-            h.free(prog.cast());
-            if *h.reg_toolong() != 0 {
-                message(h, c"E339: Pattern too long".as_ptr().cast());
+        regcomp_start(expr, flags);
+        *super::regcode() = prog.cast::<u8>().add(super::bt_program_offset());
+        regc(0o234);
+        if reg(0, &mut compiled).is_null() || *super::reg_toolong() != 0 {
+            super::free(prog.cast());
+            if *super::reg_toolong() != 0 {
+                message(c"E339: Pattern too long".as_ptr().cast());
             }
             return ptr::null_mut();
         }
@@ -379,25 +375,25 @@ pub(super) unsafe fn bt_regcomp(h: &RegexHost, expr: *mut u8, flags: i32) -> *mu
         (*prog).anchored = 0;
         (*prog).must = ptr::null_mut();
         (*prog).length = 0;
-        (*prog).flags = *h.regflags();
+        (*prog).flags = *super::regflags();
         if compiled & HASNL != 0 {
             (*prog).flags |= 4;
         }
         if compiled & HASLOOKBH != 0 {
             (*prog).flags |= 16;
         }
-        (*prog).zgroups = *h.re_has_z() as u8;
-        let mut scan = prog.cast::<u8>().add(h.bt_program_offset() + 1);
-        if *regnext(h, scan) == END as u8 {
+        (*prog).zgroups = *super::re_has_z() as u8;
+        let mut scan = prog.cast::<u8>().add(super::bt_program_offset() + 1);
+        if *regnext(scan) == END as u8 {
             scan = scan.add(3);
             if matches!(*scan, 1 | 201) {
                 (*prog).anchored += 1;
-                scan = regnext(h, scan);
+                scan = regnext(scan);
             }
             if *scan == 5 {
                 (*prog).start = utf8::reovim_utf_ptr2char(scan.add(3));
             } else if matches!(*scan, 15 | 16 | 6 | 80 | 150 | 90 | 151) {
-                let next = regnext(h, scan);
+                let next = regnext(scan);
                 if *next == 5 {
                     (*prog).start = utf8::reovim_utf_ptr2char(next.add(3));
                 }
@@ -413,39 +409,32 @@ pub(super) unsafe fn bt_regcomp(h: &RegexHost, expr: *mut u8, flags: i32) -> *mu
                             len = scanlen;
                         }
                     }
-                    scan = regnext(h, scan);
+                    scan = regnext(scan);
                 }
                 (*prog).must = longest;
                 (*prog).length = len as i32;
             }
         }
-        (*prog).engine = h.bt_engine();
+        (*prog).engine = super::bt_engine();
         prog.cast()
     }
 }
 export!(reovim_bt_regcomp,bt_regcomp,(expr:*mut u8,flags:i32) -> *mut Prog);
 
-unsafe fn regtry(
-    h: &RegexHost,
-    prog: *mut BtProg,
-    col: i32,
-    tm: *mut u64,
-    timed_out: *mut i32,
-) -> i32 {
+unsafe fn regtry(prog: *mut BtProg, col: i32, tm: *mut u64, timed_out: *mut i32) -> i32 {
     unsafe {
-        let r = h.rex();
+        let r = super::rex();
         (*r).input = (*r).line.offset(col as isize);
         (*r).clear = 1;
         (*r).clear_z = i32::from((*prog).zgroups == 1);
         if !execution::regmatch(
-            h,
-            prog.cast::<u8>().add(h.bt_program_offset() + 1),
+            prog.cast::<u8>().add(super::bt_program_offset() + 1),
             tm,
             timed_out,
         ) {
             return 0;
         }
-        cleanup_subexpr(h);
+        cleanup_subexpr();
         if (*r).single.is_null() {
             if (*(*r).startpos).line < 0 {
                 *(*r).startpos = Pos { line: 0, col };
@@ -466,34 +455,34 @@ unsafe fn regtry(
                 *(*r).endp = (*r).input;
             }
         }
-        unref_extmatch(h, *h.ext_out());
-        *h.ext_out() = ptr::null_mut();
+        unref_extmatch(*super::ext_out());
+        *super::ext_out() = ptr::null_mut();
         if (*prog).zgroups == 1 {
-            cleanup_zsubexpr(h);
-            *h.ext_out() = make_extmatch(h);
+            cleanup_zsubexpr();
+            *super::ext_out() = make_extmatch();
             for i in 0..10 {
                 let (start, len) = if (*r).single.is_null() {
-                    let a = *h.reg_startzpos().add(i);
-                    let b = *h.reg_endzpos().add(i);
+                    let a = *super::reg_startzpos().add(i);
+                    let b = *super::reg_endzpos().add(i);
                     if a.line < 0 || b.line != a.line || b.col < a.col {
                         continue;
                     }
                     (
-                        line(h, a.line).offset(a.col as isize),
+                        line(a.line).offset(a.col as isize),
                         (b.col - a.col) as usize,
                     )
                 } else {
-                    let a = *h.reg_startzp().add(i);
-                    let b = *h.reg_endzp().add(i);
+                    let a = *super::reg_startzp().add(i);
+                    let b = *super::reg_endzp().add(i);
                     if a.is_null() || b.is_null() {
                         continue;
                     }
                     (a, b.offset_from(a) as usize)
                 };
-                let out = h.alloc(len + 1).cast::<u8>();
+                let out = super::alloc(len + 1).cast::<u8>();
                 ptr::copy_nonoverlapping(start, out, len);
                 *out.add(len) = 0;
-                (**h.ext_out()).matches[i] = out;
+                (**super::ext_out()).matches[i] = out;
             }
         }
         1 + (*r).line_number
@@ -504,25 +493,25 @@ export!(reovim_regtry,regtry,(prog:*mut BtProg,col:i32,tm:*mut u64,timed_out:*mu
 // C breakcheck services may update the interrupt flag through the host pointer.
 #[allow(clippy::while_immutable_condition)]
 pub(super) unsafe fn bt_regexec_both(
-    h: &RegexHost,
     mut text: *mut u8,
     mut col: i32,
     tm: *mut u64,
     timed_out: *mut i32,
 ) -> i32 {
     unsafe {
-        let array_host = &raw const reovim_array_host;
-        for (array, size, initial) in [(h.regstack(), 1, 2048), (h.backpos(), h.backpos_size(), 64)]
-        {
+        for (array, size, initial) in [
+            (super::regstack(), 1, 2048),
+            (super::backpos(), super::backpos_size(), 64),
+        ] {
             if (*array).data.is_null() {
-                garray::reovim_ga_init(array_host, array, size, initial);
-                garray::grow(array_host, array, initial);
-                garray::reovim_ga_set_growsize(array_host, array, initial * 8);
+                garray::reovim_ga_init(array, size, initial);
+                garray::grow(array, initial);
+                garray::reovim_ga_set_growsize(array, initial * 8);
             }
         }
-        let r = h.rex();
+        let r = super::rex();
         let prog = if (*r).single.is_null() {
-            text = line(h, 0);
+            text = line(0);
             (*r).startpos = ptr::addr_of_mut!((*(*r).multi).start).cast();
             (*r).endpos = ptr::addr_of_mut!((*(*r).multi).end).cast();
             (*(*r).multi).prog.cast::<BtProg>()
@@ -537,7 +526,7 @@ pub(super) unsafe fn bt_regexec_both(
                 super::reovim_regex_bt_error(8, false, 0);
                 break 'execute;
             }
-            if prog_magic_wrong(h) != 0 || ((*r).maxcol > 0 && col >= (*r).maxcol) {
+            if prog_magic_wrong() != 0 || ((*r).maxcol > 0 && col >= (*r).maxcol) {
                 break 'execute;
             }
             if (*prog).flags & 1 != 0 {
@@ -553,38 +542,40 @@ pub(super) unsafe fn bt_regexec_both(
                 let mut s = text.offset(col as isize);
                 loop {
                     s = if (*r).ic {
-                        cstrchr(h, s, c)
+                        cstrchr(s, c)
                     } else {
-                        find_char(h, s, c)
+                        find_char(s, c)
                     };
                     if s.is_null() {
                         break 'execute;
                     }
-                    if cstrncmp(h, s, (*prog).must, ptr::addr_of_mut!((*prog).length)) == 0 {
+                    if cstrncmp(s, (*prog).must, ptr::addr_of_mut!((*prog).length)) == 0 {
                         break;
                     }
-                    s = s.add(cluster(h, s));
+                    s = s.add(cluster(s));
                 }
             }
             (*r).line = text;
             (*r).line_number = 0;
-            *h.reg_toolong() = 0;
+            *super::reg_toolong() = 0;
             if (*prog).anchored != 0 {
                 let c = utf8::reovim_utf_ptr2char(text.offset(col as isize));
                 let start = (*prog).start;
                 if start == 0
                     || start == c
                     || ((*r).ic
-                        && (h.fold(start) == h.fold(c)
-                            || (c < 255 && start < 255 && h.case_lower(start) == h.case_lower(c))))
+                        && (super::fold(start) == super::fold(c)
+                            || (c < 255
+                                && start < 255
+                                && super::case_lower(start) == super::case_lower(c))))
                 {
-                    result = regtry(h, prog, col, tm, timed_out);
+                    result = regtry(prog, col, tm, timed_out);
                 }
             } else {
                 let mut time_count = 0;
-                while !*h.got_int() {
+                while !*super::got_int() {
                     if (*prog).start != 0 {
-                        let s = cstrchr(h, (*r).line.offset(col as isize), (*prog).start);
+                        let s = cstrchr((*r).line.offset(col as isize), (*prog).start);
                         if s.is_null() {
                             result = 0;
                             break;
@@ -595,18 +586,18 @@ pub(super) unsafe fn bt_regexec_both(
                         result = 0;
                         break;
                     }
-                    result = regtry(h, prog, col, tm, timed_out);
+                    result = regtry(prog, col, tm, timed_out);
                     if result > 0 {
                         break;
                     }
                     if (*r).line_number != 0 {
                         (*r).line_number = 0;
-                        (*r).line = line(h, 0);
+                        (*r).line = line(0);
                     }
                     if *(*r).line.offset(col as isize) == 0 {
                         break;
                     }
-                    col += cluster(h, (*r).line.offset(col as isize)) as i32;
+                    col += cluster((*r).line.offset(col as isize)) as i32;
                     if !tm.is_null() {
                         time_count += 1;
                         if time_count == 20 {
@@ -622,13 +613,13 @@ pub(super) unsafe fn bt_regexec_both(
                 }
             }
         }
-        if *h.reg_tofreelen() > 400 {
-            h.free((*h.reg_tofree()).cast());
-            *h.reg_tofree() = ptr::null_mut();
+        if *super::reg_tofreelen() > 400 {
+            super::free((*super::reg_tofree()).cast());
+            *super::reg_tofree() = ptr::null_mut();
         }
-        for (array, initial) in [(h.regstack(), 2048), (h.backpos(), 64)] {
+        for (array, initial) in [(super::regstack(), 2048), (super::backpos(), 64)] {
             if (*array).maxlen > initial {
-                garray::clear(array_host, array);
+                garray::clear(array);
             }
         }
         if result > 0 {
@@ -653,9 +644,9 @@ pub(super) unsafe fn bt_regexec_both(
 }
 export!(reovim_bt_regexec_both,bt_regexec_both,(text:*mut u8,col:i32,tm:*mut u64,timed_out:*mut i32)->i32);
 
-unsafe fn repeat_any<const BULK: bool>(h: &RegexHost, maxcount: i64, with_newline: bool) -> i32 {
+unsafe fn repeat_any<const BULK: bool>(maxcount: i64, with_newline: bool) -> i32 {
     unsafe {
-        let r = h.rex();
+        let r = super::rex();
         let mut scan = (*r).input;
         let mut end: *mut u8 = ptr::null_mut();
         let mut count = 0i64;
@@ -681,7 +672,7 @@ unsafe fn repeat_any<const BULK: bool>(h: &RegexHost, maxcount: i64, with_newlin
                     }
                 }
                 count += 1;
-                scan = scan.add(cluster(h, scan));
+                scan = scan.add(cluster(scan));
             }
             if !(*r).single.is_null()
                 || !with_newline
@@ -692,10 +683,10 @@ unsafe fn repeat_any<const BULK: bool>(h: &RegexHost, maxcount: i64, with_newlin
                 break;
             }
             count += 1;
-            reg_nextline(h);
+            reg_nextline();
             scan = (*r).input;
             end = ptr::null_mut();
-            if *h.got_int() {
+            if *super::got_int() {
                 break;
             }
         }
@@ -705,14 +696,13 @@ unsafe fn repeat_any<const BULK: bool>(h: &RegexHost, maxcount: i64, with_newlin
 }
 
 unsafe fn repeat_set<const BITSET: bool>(
-    h: &RegexHost,
     operand: *mut u8,
     maxcount: i64,
     with_newline: bool,
     positive: bool,
 ) -> i32 {
     unsafe {
-        let r = h.rex();
+        let r = super::rex();
         let mut scan = (*r).input;
         let mut count = 0i64;
         let mut ascii_set: Option<[u64; 2]> = None;
@@ -736,15 +726,15 @@ unsafe fn repeat_set<const BITSET: bool>(
                 {
                     break;
                 }
-                reg_nextline(h);
+                reg_nextline();
                 scan = (*r).input;
-                if *h.got_int() {
+                if *super::got_int() {
                     break;
                 }
             } else if (*r).linebreak && *scan == 10 && with_newline {
                 scan = scan.add(1);
             } else {
-                let len = cluster(h, scan);
+                let len = cluster(scan);
                 let c = if len > 1 {
                     utf8::reovim_utf_ptr2char(scan)
                 } else {
@@ -754,10 +744,10 @@ unsafe fn repeat_set<const BITSET: bool>(
                     if let Some(bits) = ascii_set {
                         (0..128).contains(&c) && bits[(c / 64) as usize] & (1u64 << (c % 64)) != 0
                     } else {
-                        !cstrchr(h, operand, c).is_null()
+                        !cstrchr(operand, c).is_null()
                     }
                 } else {
-                    !cstrchr(h, operand, c).is_null()
+                    !cstrchr(operand, c).is_null()
                 };
                 if included != positive {
                     break;
@@ -771,9 +761,9 @@ unsafe fn repeat_set<const BITSET: bool>(
     }
 }
 
-unsafe fn regrepeat(h: &RegexHost, program: *mut u8, maxcount: i64) -> i32 {
+unsafe fn regrepeat(program: *mut u8, maxcount: i64) -> i32 {
     unsafe {
-        let r = h.rex();
+        let r = super::rex();
         let mut scan = (*r).input;
         let operand = program.add(3);
         let raw = i32::from(*program);
@@ -783,9 +773,9 @@ unsafe fn regrepeat(h: &RegexHost, program: *mut u8, maxcount: i64) -> i32 {
         match op {
             20 => {
                 return if *scan != 0 && *scan < 128 && *scan.add(1) < 128 {
-                    repeat_any::<true>(h, maxcount, with_newline)
+                    repeat_any::<true>(maxcount, with_newline)
                 } else {
-                    repeat_any::<false>(h, maxcount, with_newline)
+                    repeat_any::<false>(maxcount, with_newline)
                 };
             }
             23..=30 => {
@@ -796,15 +786,15 @@ unsafe fn regrepeat(h: &RegexHost, program: *mut u8, maxcount: i64) -> i32 {
                     } else {
                         let c = utf8::reovim_utf_ptr2char(scan);
                         let property = match op {
-                            23 | 24 => h.is_ident(c),
-                            25 | 26 => h.word_text(scan, (*r).buf),
+                            23 | 24 => super::is_ident(c),
+                            25 | 26 => super::word_text(scan, (*r).buf),
                             27 | 28 => super::reovim_regex_is_file(c),
-                            _ => h.is_print(c),
+                            _ => super::is_print(c),
                         };
                         property && (include_digit || !(*scan).is_ascii_digit())
                     };
                     if accepted {
-                        scan = scan.add(cluster(h, scan));
+                        scan = scan.add(cluster(scan));
                     } else if *scan == 0 {
                         if !(*r).single.is_null()
                             || !with_newline
@@ -813,9 +803,9 @@ unsafe fn regrepeat(h: &RegexHost, program: *mut u8, maxcount: i64) -> i32 {
                         {
                             break;
                         }
-                        reg_nextline(h);
+                        reg_nextline();
                         scan = (*r).input;
-                        if *h.got_int() {
+                        if *super::got_int() {
                             break;
                         }
                     } else if (*r).linebreak && *scan == 10 && with_newline {
@@ -838,19 +828,20 @@ unsafe fn regrepeat(h: &RegexHost, program: *mut u8, maxcount: i64) -> i32 {
                         {
                             break;
                         }
-                        reg_nextline(h);
+                        reg_nextline();
                         scan = (*r).input;
-                        if *h.got_int() {
+                        if *super::got_int() {
                             break;
                         }
                     } else {
-                        let len = cluster(h, scan);
+                        let len = cluster(scan);
                         if len > 1 {
                             if expected != 0 {
                                 break;
                             }
                             scan = scan.add(len);
-                        } else if i32::from(*h.class_tab().add(*scan as usize)) & mask == expected
+                        } else if i32::from(*super::class_tab().add(*scan as usize)) & mask
+                            == expected
                             || ((*r).linebreak && *scan == 10 && with_newline)
                         {
                             scan = scan.add(1);
@@ -863,24 +854,25 @@ unsafe fn regrepeat(h: &RegexHost, program: *mut u8, maxcount: i64) -> i32 {
             }
             5 => {
                 let c = i32::from(*operand);
-                let upper = if (*r).ic { h.case_upper(c) } else { c };
-                let lower = if (*r).ic { h.case_lower(c) } else { c };
+                let upper = if (*r).ic { super::case_upper(c) } else { c };
+                let lower = if (*r).ic { super::case_lower(c) } else { c };
                 while count < maxcount && (i32::from(*scan) == upper || i32::from(*scan) == lower) {
                     count += 1;
                     scan = scan.add(1);
                 }
             }
             200 => {
-                let len = cluster(h, operand);
+                let len = cluster(operand);
                 if len > 1 {
                     let folded = if (*r).ic {
-                        h.fold(utf8::reovim_utf_ptr2char(operand))
+                        super::fold(utf8::reovim_utf_ptr2char(operand))
                     } else {
                         0
                     };
-                    while count < maxcount && cluster(h, scan) >= len {
+                    while count < maxcount && cluster(scan) >= len {
                         let equal = (0..len).all(|i| *operand.add(i) == *scan.add(i));
-                        if !equal && (!(*r).ic || h.fold(utf8::reovim_utf_ptr2char(scan)) != folded)
+                        if !equal
+                            && (!(*r).ic || super::fold(utf8::reovim_utf_ptr2char(scan)) != folded)
                         {
                             break;
                         }
@@ -891,9 +883,9 @@ unsafe fn regrepeat(h: &RegexHost, program: *mut u8, maxcount: i64) -> i32 {
             }
             21 | 22 => {
                 return if !(*r).ic && maxcount > 8 {
-                    repeat_set::<true>(h, operand, maxcount, with_newline, op == 21)
+                    repeat_set::<true>(operand, maxcount, with_newline, op == 21)
                 } else {
-                    repeat_set::<false>(h, operand, maxcount, with_newline, op == 21)
+                    repeat_set::<false>(operand, maxcount, with_newline, op == 21)
                 };
             }
             18 => {
@@ -906,18 +898,18 @@ unsafe fn regrepeat(h: &RegexHost, program: *mut u8, maxcount: i64) -> i32 {
                 {
                     count += 1;
                     if (*r).linebreak {
-                        (*r).input = (*r).input.add(cluster(h, (*r).input));
+                        (*r).input = (*r).input.add(cluster((*r).input));
                     } else {
-                        reg_nextline(h);
+                        reg_nextline();
                     }
                     scan = (*r).input;
-                    if *h.got_int() {
+                    if *super::got_int() {
                         break;
                     }
                 }
             }
             _ => {
-                h.internal_message(c"E44: Corrupted regexp program".as_ptr().cast());
+                super::internal_message(c"E44: Corrupted regexp program".as_ptr().cast());
             }
         }
         (*r).input = scan;
@@ -926,9 +918,9 @@ unsafe fn regrepeat(h: &RegexHost, program: *mut u8, maxcount: i64) -> i32 {
 }
 export!(reovim_regrepeat,regrepeat,(program:*mut u8,maxcount:i64)->i32);
 
-unsafe fn atom_error(h: &RegexHost, text: *const u8, magic: bool) -> *mut u8 {
+unsafe fn atom_error(text: *const u8, magic: bool) -> *mut u8 {
     unsafe {
-        h.message_arg(
+        super::message_arg(
             text,
             if magic {
                 c"".as_ptr().cast()
@@ -936,54 +928,48 @@ unsafe fn atom_error(h: &RegexHost, text: *const u8, magic: bool) -> *mut u8 {
                 c"\\".as_ptr().cast()
             },
         );
-        *h.rc_did_emsg() = true;
+        *super::rc_did_emsg() = true;
         ptr::null_mut()
     }
 }
-unsafe fn one_error(h: &RegexHost) -> *mut u8 {
+unsafe fn one_error() -> *mut u8 {
     unsafe {
         atom_error(
-            h,
             c"E369: Invalid item in %s%%[]".as_ptr().cast(),
-            *h.reg_magic() == 4,
+            *super::reg_magic() == 4,
         )
     }
 }
-unsafe fn literal_atom(
-    h: &RegexHost,
-    flags: *mut i32,
-    mut c: i32,
-    force_multibyte: bool,
-) -> *mut u8 {
+unsafe fn literal_atom(flags: *mut i32, mut c: i32, force_multibyte: bool) -> *mut u8 {
     unsafe {
-        if force_multibyte || use_multibytecode(h, c) {
-            let ret = regnode(h, 200);
-            regmbc(h, c);
+        if force_multibyte || use_multibytecode(c) {
+            let ret = regnode(200);
+            regmbc(c);
             *flags |= HASWIDTH | SIMPLE;
             return ret;
         }
-        let ret = regnode(h, 5);
+        let ret = regnode(5);
         let mut len = 0;
         while c != 0
-            && (len == 0 || (re_multi_type(h, peekchr(h)) == 0 && *h.one_exactly() == 0 && c >= 0))
+            && (len == 0 || (re_multi_type(peekchr()) == 0 && *super::one_exactly() == 0 && c >= 0))
         {
-            c = no_Magic(h, c);
-            regmbc(h, c);
+            c = no_Magic(c);
+            regmbc(c);
             let mut state = 0;
             loop {
-                let p = *h.regparse();
+                let p = *super::regparse();
                 let bytes = utf8::reovim_utf_ptr2len(p) as usize;
-                if !compose(h, p, p.add(bytes), &mut state) {
+                if !compose(p, p.add(bytes), &mut state) {
                     break;
                 }
-                regmbc(h, utf8::reovim_utf_ptr2char(p));
-                skipchr(h);
+                regmbc(utf8::reovim_utf_ptr2char(p));
+                skipchr();
             }
-            c = getchr(h);
+            c = getchr();
             len += 1;
         }
-        ungetchr(h);
-        regc(h, 0);
+        ungetchr();
+        regc(0);
         *flags |= HASWIDTH;
         if len == 1 {
             *flags |= SIMPLE;
@@ -991,73 +977,70 @@ unsafe fn literal_atom(
         ret
     }
 }
-unsafe fn collection_atom(h: &RegexHost, flags: *mut i32, c: i32, extra: i32) -> *mut u8 {
+unsafe fn collection_atom(flags: *mut i32, c: i32, extra: i32) -> *mut u8 {
     unsafe {
-        let close = skip_anyof(h, *h.regparse());
+        let close = skip_anyof(*super::regparse());
         if *close != 93 {
-            if *h.reg_strict() != 0 {
+            if *super::reg_strict() != 0 {
                 return atom_error(
-                    h,
                     c"E769: Missing ] after %s[".as_ptr().cast(),
-                    *h.reg_magic() > 2,
+                    *super::reg_magic() > 2,
                 );
             }
-            return literal_atom(h, flags, c, false);
+            return literal_atom(flags, c, false);
         }
         let mut start = -1;
-        let ret = if **h.regparse() == 94 {
-            *h.regparse() = (*h.regparse()).add(1);
-            regnode(h, 22 + extra)
+        let ret = if **super::regparse() == 94 {
+            *super::regparse() = (*super::regparse()).add(1);
+            regnode(22 + extra)
         } else {
-            regnode(h, 21 + extra)
+            regnode(21 + extra)
         };
-        if matches!(**h.regparse(), 93 | 45) {
-            start = i32::from(**h.regparse());
-            regc(h, start);
-            *h.regparse() = (*h.regparse()).add(1);
+        if matches!(**super::regparse(), 93 | 45) {
+            start = i32::from(**super::regparse());
+            regc(start);
+            *super::regparse() = (*super::regparse()).add(1);
         }
-        while **h.regparse() != 0 && **h.regparse() != 93 {
-            let p = *h.regparse();
+        while **super::regparse() != 0 && **super::regparse() != 93 {
+            let p = *super::regparse();
             match *p {
                 45 => {
-                    *h.regparse() = p.add(1);
-                    let p = *h.regparse();
+                    *super::regparse() = p.add(1);
+                    let p = *super::regparse();
                     if matches!(*p, 93 | 0) || start == -1 || (*p == 92 && *p.add(1) == 110) {
-                        regc(h, 45);
+                        regc(45);
                         start = 45;
                     } else {
                         let mut end = if *p == 91 {
-                            get_coll_element(h, h.regparse())
+                            get_coll_element(super::regparse())
                         } else {
                             0
                         };
                         if end == 0 {
-                            let p = *h.regparse();
+                            let p = *super::regparse();
                             end = utf8::reovim_utf_ptr2char(p);
-                            *h.regparse() = p.add(utf8::reovim_utf_ptr2len(p) as usize);
+                            *super::regparse() = p.add(utf8::reovim_utf_ptr2len(p) as usize);
                         }
-                        if end == 92 && *h.reg_cpo_lit() == 0 {
-                            end = coll_get_char(h);
+                        if end == 92 && *super::reg_cpo_lit() == 0 {
+                            end = coll_get_char();
                         }
                         if start > end {
                             return message(
-                                h,
                                 c"E944: Reverse range in character class".as_ptr().cast(),
                             );
                         }
                         let multibyte = char_bytes(start) > 1 || char_bytes(end) > 1;
                         if multibyte && end > start + 256 {
                             return message(
-                                h,
                                 c"E945: Range too large in character class".as_ptr().cast(),
                             );
                         }
                         start += 1;
                         while start <= end {
                             if multibyte {
-                                regmbc(h, start);
+                                regmbc(start);
                             } else {
-                                regc(h, start);
+                                regc(start);
                             }
                             start += 1;
                         }
@@ -1065,72 +1048,71 @@ unsafe fn collection_atom(h: &RegexHost, flags: *mut i32, c: i32, extra: i32) ->
                     }
                 }
                 92 if b"]^-n\\".contains(&*p.add(1))
-                    || (*h.reg_cpo_lit() == 0 && b"nrtebdoxuU".contains(&*p.add(1))) =>
+                    || (*super::reg_cpo_lit() == 0 && b"nrtebdoxuU".contains(&*p.add(1))) =>
                 {
-                    *h.regparse() = p.add(1);
-                    match **h.regparse() {
+                    *super::regparse() = p.add(1);
+                    match **super::regparse() {
                         110 => {
                             if ret as usize != usize::MAX && *ret == 21 {
                                 *ret = 51;
                                 *flags |= HASNL;
                             }
-                            *h.regparse() = (*h.regparse()).add(1);
+                            *super::regparse() = (*super::regparse()).add(1);
                             start = -1;
                         }
                         100 | 111 | 120 | 117 | 85 => {
-                            start = coll_get_char(h);
+                            start = coll_get_char();
                             if start == i32::MAX {
                                 return message(
-                                    h,
                                     c"E1541: Value too large, max Unicode codepoint is U+10FFFF"
                                         .as_ptr()
                                         .cast(),
                                 );
                             }
                             if start == 0 {
-                                regc(h, 10);
+                                regc(10);
                             } else {
-                                regmbc(h, start);
+                                regmbc(start);
                             }
                         }
                         _ => {
-                            start = backslash_trans(h, i32::from(**h.regparse()));
-                            *h.regparse() = (*h.regparse()).add(1);
-                            regc(h, start);
+                            start = backslash_trans(i32::from(**super::regparse()));
+                            *super::regparse() = (*super::regparse()).add(1);
+                            regc(start);
                         }
                     }
                 }
                 91 => {
-                    let class = get_char_class(h, h.regparse());
+                    let class = get_char_class(super::regparse());
                     start = -1;
                     match class {
                         99 => {
-                            let equivalent = get_equi_class(h, h.regparse());
+                            let equivalent = get_equi_class(super::regparse());
                             if equivalent != 0 {
-                                reg_equi_class(h, equivalent);
+                                reg_equi_class(equivalent);
                             } else {
-                                let element = get_coll_element(h, h.regparse());
+                                let element = get_coll_element(super::regparse());
                                 if element != 0 {
-                                    regmbc(h, element);
+                                    regmbc(element);
                                 } else {
-                                    start = i32::from(**h.regparse());
-                                    *h.regparse() = (*h.regparse()).add(1);
-                                    regc(h, start);
+                                    start = i32::from(**super::regparse());
+                                    *super::regparse() = (*super::regparse()).add(1);
+                                    regc(start);
                                 }
                             }
                         }
                         2 => {
-                            regc(h, 32);
-                            regc(h, 9);
+                            regc(32);
+                            regc(9);
                         }
                         9 => {
                             for c in 9..=13 {
-                                regc(h, c);
+                                regc(c);
                             }
-                            regc(h, 32);
+                            regc(32);
                         }
                         12..=15 => {
-                            regc(h, [9, 13, 8, 27][(class - 12) as usize]);
+                            regc([9, 13, 8, 27][(class - 12) as usize]);
                         }
                         _ => {
                             let last = if matches!(class, 0 | 1 | 3 | 4 | 5 | 8) {
@@ -1146,18 +1128,18 @@ unsafe fn collection_atom(h: &RegexHost, flags: *mut i32, c: i32, extra: i32) ->
                                     3 => byte.is_ascii_control(),
                                     4 => byte.is_ascii_digit(),
                                     5 => byte.is_ascii_graphic(),
-                                    6 => h.is_lower(cu) && cu != 170 && cu != 186,
-                                    7 => h.is_print(cu),
+                                    6 => super::is_lower(cu) && cu != 170 && cu != 186,
+                                    7 => super::is_print(cu),
                                     8 => byte.is_ascii_punctuation(),
-                                    10 => h.is_upper(cu),
+                                    10 => super::is_upper(cu),
                                     11 => byte.is_ascii_hexdigit(),
-                                    16 => h.is_ident(cu),
-                                    17 => h.is_word(cu),
+                                    16 => super::is_ident(cu),
+                                    17 => super::is_word(cu),
                                     18 => super::reovim_regex_is_file(cu),
                                     _ => false,
                                 };
                                 if matches {
-                                    regmbc(h, cu);
+                                    regmbc(cu);
                                 }
                             }
                         }
@@ -1165,137 +1147,135 @@ unsafe fn collection_atom(h: &RegexHost, flags: *mut i32, c: i32, extra: i32) ->
                 }
                 _ => {
                     start = utf8::reovim_utf_ptr2char(p);
-                    let len = cluster(h, p);
+                    let len = cluster(p);
                     if char_bytes(start) != len {
                         start = -1;
                     }
                     for _ in 0..len {
-                        regc(h, i32::from(**h.regparse()));
-                        *h.regparse() = (*h.regparse()).add(1);
+                        regc(i32::from(**super::regparse()));
+                        *super::regparse() = (*super::regparse()).add(1);
                     }
                 }
             }
         }
-        regc(h, 0);
-        *h.prevchr_len() = 1;
-        if **h.regparse() != 93 {
-            return message(h, c"E76: Too many [".as_ptr().cast());
+        regc(0);
+        *super::prevchr_len() = 1;
+        if **super::regparse() != 93 {
+            return message(c"E76: Too many [".as_ptr().cast());
         }
-        skipchr(h);
+        skipchr();
         *flags |= HASWIDTH | SIMPLE;
         ret
     }
 }
-unsafe fn regatom(h: &RegexHost, flagp: *mut i32) -> *mut u8 {
+unsafe fn regatom(flagp: *mut i32) -> *mut u8 {
     unsafe {
         *flagp = 0;
-        let saved_start = *h.prev_at_start();
-        let mut c = getchr(h);
+        let saved_start = *super::prev_at_start();
+        let mut c = getchr();
         let mut extra = 0;
         let underscore = c == 95 - 256;
         if underscore {
-            c = no_Magic(h, getchr(h));
+            c = no_Magic(getchr());
             if c == 94 {
-                return regnode(h, 1);
+                return regnode(1);
             }
             if c == 36 {
-                *h.had_eol() = 1;
-                return regnode(h, 2);
+                *super::had_eol() = 1;
+                return regnode(2);
             }
             extra = 30;
             *flagp |= HASNL;
             if c == 91 {
-                return collection_atom(h, flagp, c, extra);
+                return collection_atom(flagp, c, extra);
             }
         }
         let classchars = b".iIkKfFpPsSdDxXoOwWhHaAlLuU";
-        if underscore || (c < 0 && classchars.contains(&(no_Magic(h, c) as u8))) {
-            let code = no_Magic(h, c);
+        if underscore || (c < 0 && classchars.contains(&(no_Magic(c) as u8))) {
+            let code = no_Magic(c);
             let Some(index) = classchars.iter().position(|&v| i32::from(v) == code) else {
-                return message(h, c"E63: Invalid use of \\_".as_ptr().cast());
+                return message(c"E63: Invalid use of \\_".as_ptr().cast());
             };
-            if c == 46 - 256 && h.iscomposing(peekchr(h)) {
-                let chr = getchr(h);
-                return literal_atom(h, flagp, chr, true);
+            if c == 46 - 256 && super::iscomposing(peekchr()) {
+                let chr = getchr();
+                return literal_atom(flagp, chr, true);
             }
             let op = [
                 20, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42,
                 43, 44, 45, 46, 47, 48,
             ][index];
             *flagp |= HASWIDTH | SIMPLE;
-            return regnode(h, op + extra);
+            return regnode(op + extra);
         }
         match c {
-            -162 => regnode(h, 1),
+            -162 => regnode(1),
             -220 => {
-                *h.had_eol() = 1;
-                regnode(h, 2)
+                *super::had_eol() = 1;
+                regnode(2)
             }
-            -196 => regnode(h, 15),
-            -194 => regnode(h, 16),
+            -196 => regnode(15),
+            -194 => regnode(16),
             -146 => {
-                if *h.reg_string() != 0 {
-                    let ret = regnode(h, 5);
-                    regc(h, 10);
-                    regc(h, 0);
+                if *super::reg_string() != 0 {
+                    let ret = regnode(5);
+                    regc(10);
+                    regc(0);
                     *flagp |= HASWIDTH | SIMPLE;
                     ret
                 } else {
                     *flagp |= HASWIDTH | HASNL;
-                    regnode(h, 18)
+                    regnode(18)
                 }
             }
             -216 => {
-                if *h.one_exactly() != 0 {
-                    return one_error(h);
+                if *super::one_exactly() != 0 {
+                    return one_error();
                 }
                 let mut flags = 0;
-                let ret = reg(h, 1, &mut flags);
+                let ret = reg(1, &mut flags);
                 if !ret.is_null() {
                     *flagp |= flags & (HASWIDTH | SPSTART | HASNL | HASLOOKBH);
                 }
                 ret
             }
             0 | -132 | -218 | -215 => {
-                if *h.one_exactly() != 0 {
-                    return one_error(h);
+                if *super::one_exactly() != 0 {
+                    return one_error();
                 }
-                h.internal_message(c"E473: Internal error in regexp".as_ptr().cast());
-                *h.rc_did_emsg() = true;
+                super::internal_message(c"E473: Internal error in regexp".as_ptr().cast());
+                *super::rc_did_emsg() = true;
                 ptr::null_mut()
             }
             -195 | -193 | -213 | -192 | -133 | -214 => {
-                let c = no_Magic(h, c);
+                let c = no_Magic(c);
                 error(
-                    h,
                     12,
                     if c == 42 {
-                        *h.reg_magic() >= 3
+                        *super::reg_magic() >= 3
                     } else {
-                        *h.reg_magic() == 4
+                        *super::reg_magic() == 4
                     },
                     c,
                 )
             }
             -130 => {
-                *h.uses_prev_sub() = true;
-                let mut p = *h.previous_sub();
+                *super::uses_prev_sub() = true;
+                let mut p = *super::previous_sub();
                 if p.is_null() {
                     return message(
-                        h,
                         c"E33: No previous substitute regular expression"
                             .as_ptr()
                             .cast(),
                     );
                 }
-                let ret = regnode(h, 5);
+                let ret = regnode(5);
                 let mut len = 0;
                 while *p != 0 {
-                    regc(h, i32::from(*p));
+                    regc(i32::from(*p));
                     p = p.add(1);
                     len += 1;
                 }
-                regc(h, 0);
+                regc(0);
                 if len > 0 {
                     *flagp |= HASWIDTH;
                     if len == 1 {
@@ -1306,141 +1286,136 @@ unsafe fn regatom(h: &RegexHost, flagp: *mut i32) -> *mut u8 {
             }
             -207..=-199 => {
                 let number = c - (48 - 256);
-                if seen_endbrace(h, number) == 0 {
+                if seen_endbrace(number) == 0 {
                     return ptr::null_mut();
                 }
-                regnode(h, 100 + number)
+                regnode(100 + number)
             }
             -134 => {
-                c = no_Magic(h, getchr(h));
+                c = no_Magic(getchr());
                 match c {
                     40 => {
-                        if *h.extmatch_flags() & 1 == 0 {
-                            return message(h, c"E66: \\z( not allowed here".as_ptr().cast());
+                        if *super::extmatch_flags() & 1 == 0 {
+                            return message(c"E66: \\z( not allowed here".as_ptr().cast());
                         }
-                        if *h.one_exactly() != 0 {
-                            return one_error(h);
+                        if *super::one_exactly() != 0 {
+                            return one_error();
                         }
                         let mut flags = 0;
-                        let ret = reg(h, 2, &mut flags);
+                        let ret = reg(2, &mut flags);
                         if ret.is_null() {
                             return ret;
                         }
                         *flagp |= flags & (HASWIDTH | SPSTART | HASNL | HASLOOKBH);
-                        *h.re_has_z() = 1;
+                        *super::re_has_z() = 1;
                         ret
                     }
                     49..=57 => {
-                        if *h.extmatch_flags() & 2 == 0 {
-                            return message(
-                                h,
-                                c"E67: \\z1 - \\z9 not allowed here".as_ptr().cast(),
-                            );
+                        if *super::extmatch_flags() & 2 == 0 {
+                            return message(c"E67: \\z1 - \\z9 not allowed here".as_ptr().cast());
                         }
-                        *h.re_has_z() = 2;
-                        regnode(h, 130 + c - 48)
+                        *super::re_has_z() = 2;
+                        regnode(130 + c - 48)
                     }
                     115 | 101 => {
-                        let ret = regnode(h, if c == 115 { MOPEN } else { MCLOSE });
+                        let ret = regnode(if c == 115 { MOPEN } else { MCLOSE });
                         let name = if c == 115 { c"\\zs" } else { c"\\ze" };
-                        if !re_mult_next(h, name.as_ptr().cast_mut().cast()) {
+                        if !re_mult_next(name.as_ptr().cast_mut().cast()) {
                             return ptr::null_mut();
                         }
                         ret
                     }
-                    _ => message(h, c"E68: Invalid character after \\z".as_ptr().cast()),
+                    _ => message(c"E68: Invalid character after \\z".as_ptr().cast()),
                 }
             }
-            -219 => percent_atom(h, flagp, saved_start),
-            -165 => collection_atom(h, flagp, c, extra),
-            _ => literal_atom(h, flagp, c, false),
+            -219 => percent_atom(flagp, saved_start),
+            -165 => collection_atom(flagp, c, extra),
+            _ => literal_atom(flagp, c, false),
         }
     }
 }
-unsafe fn percent_atom(h: &RegexHost, flagp: *mut i32, saved_start: i32) -> *mut u8 {
+unsafe fn percent_atom(flagp: *mut i32, saved_start: i32) -> *mut u8 {
     unsafe {
-        let mut c = no_Magic(h, getchr(h));
+        let mut c = no_Magic(getchr());
         match c {
             40 => {
-                if *h.one_exactly() != 0 {
-                    return one_error(h);
+                if *super::one_exactly() != 0 {
+                    return one_error();
                 }
                 let mut flags = 0;
-                let ret = reg(h, 3, &mut flags);
+                let ret = reg(3, &mut flags);
                 if !ret.is_null() {
                     *flagp |= flags & (HASWIDTH | SPSTART | HASNL | HASLOOKBH);
                 }
                 ret
             }
-            94 => regnode(h, 201),
-            36 => regnode(h, 202),
+            94 => regnode(201),
+            36 => regnode(202),
             35 => {
-                let p = *h.regparse();
+                let p = *super::regparse();
                 if *p == 61 && (48..=50).contains(&*p.add(1)) {
                     super::reovim_regex_bt_error(10, false, i32::from(*p.add(1)));
                     return ptr::null_mut();
                 }
-                regnode(h, 203)
+                regnode(203)
             }
-            86 => regnode(h, 208),
-            67 => regnode(h, 209),
+            86 => regnode(208),
+            67 => regnode(209),
             91 => {
-                if *h.one_exactly() != 0 {
-                    return one_error(h);
+                if *super::one_exactly() != 0 {
+                    return one_error();
                 }
                 let mut ret = ptr::null_mut::<u8>();
                 let mut last = ptr::null_mut();
                 loop {
-                    c = getchr(h);
+                    c = getchr();
                     if c == 93 {
                         break;
                     }
                     if c == 0 {
                         return atom_error(
-                            h,
                             c"E69: Missing ] after %s%%[".as_ptr().cast(),
-                            *h.reg_magic() == 4,
+                            *super::reg_magic() == 4,
                         );
                     }
-                    let branch = regnode(h, BRANCH);
+                    let branch = regnode(BRANCH);
                     if ret.is_null() {
                         ret = branch;
                     } else {
-                        regtail(h, last, branch);
-                        if *h.reg_toolong() != 0 {
+                        regtail(last, branch);
+                        if *super::reg_toolong() != 0 {
                             return ptr::null_mut();
                         }
                     }
-                    ungetchr(h);
-                    *h.one_exactly() = 1;
-                    last = regatom(h, flagp);
-                    *h.one_exactly() = 0;
+                    ungetchr();
+                    *super::one_exactly() = 1;
+                    last = regatom(flagp);
+                    *super::one_exactly() = 0;
                     if last.is_null() {
                         return last;
                     }
                 }
                 if ret.is_null() {
                     return atom_error(
-                        h,
                         c"E70: Empty %s%%[]".as_ptr().cast(),
-                        *h.reg_magic() == 4,
+                        *super::reg_magic() == 4,
                     );
                 }
-                let final_branch = regnode(h, BRANCH);
-                let nothing = regnode(h, NOTHING);
+                let final_branch = regnode(BRANCH);
+                let nothing = regnode(NOTHING);
                 if ret as usize != usize::MAX {
-                    regtail(h, last, nothing);
-                    regtail(h, final_branch, nothing);
+                    regtail(last, nothing);
+                    regtail(final_branch, nothing);
                     let mut branch = ret;
                     while branch != last {
                         if *branch == BRANCH as u8 {
-                            regtail(h, branch, final_branch);
-                            if *h.reg_toolong() != 0 {
+                            regtail(branch, final_branch);
+                            if *super::reg_toolong() != 0 {
                                 return ptr::null_mut();
                             }
                             branch = branch.add(3);
                         } else {
-                            branch = regnext(h, branch);
+                            branch = regnext(branch);
                         }
                     }
                 }
@@ -1449,27 +1424,26 @@ unsafe fn percent_atom(h: &RegexHost, flagp: *mut i32, saved_start: i32) -> *mut
             }
             100 | 111 | 120 | 117 | 85 => {
                 let value = match c {
-                    100 => getdecchrs(h),
-                    111 => getoctchrs(h),
-                    120 => gethexchrs(h, 2),
-                    117 => gethexchrs(h, 4),
-                    _ => gethexchrs(h, 8),
+                    100 => getdecchrs(),
+                    111 => getoctchrs(),
+                    120 => gethexchrs(2),
+                    117 => gethexchrs(4),
+                    _ => gethexchrs(8),
                 };
                 if value < 0 || value > i64::from(i32::MAX) {
                     return atom_error(
-                        h,
                         c"E678: Invalid character after %s%%[dxouU]".as_ptr().cast(),
-                        *h.reg_magic() == 4,
+                        *super::reg_magic() == 4,
                     );
                 }
                 let value = value as i32;
-                let ret = regnode(h, if use_multibytecode(h, value) { 200 } else { 5 });
+                let ret = regnode(if use_multibytecode(value) { 200 } else { 5 });
                 if value == 0 {
-                    regc(h, 10);
+                    regc(10);
                 } else {
-                    regmbc(h, value);
+                    regmbc(value);
                 }
-                regc(h, 0);
+                regc(0);
                 *flagp |= HASWIDTH;
                 ret
             }
@@ -1477,34 +1451,34 @@ unsafe fn percent_atom(h: &RegexHost, flagp: *mut i32, saved_start: i32) -> *mut
                 if (48..=57).contains(&c) || matches!(c, 60 | 62 | 39 | 46) {
                     let cmp = c;
                     if matches!(cmp, 60 | 62) {
-                        c = getchr(h);
+                        c = getchr();
                     }
-                    let current = no_Magic(h, c) == 46;
+                    let current = no_Magic(c) == 46;
                     if current {
-                        c = getchr(h);
+                        c = getchr();
                     }
                     let mut number = 0u32;
                     let mut digit = false;
                     while (48..=57).contains(&c) {
                         digit = true;
                         number = number.wrapping_mul(10).wrapping_add((c - 48) as u32);
-                        c = getchr(h);
+                        c = getchr();
                     }
-                    if no_Magic(h, c) == 39 && number == 0 {
-                        c = getchr(h);
-                        let ret = regnode(h, 207);
-                        regc(h, c);
-                        regc(h, cmp);
+                    if no_Magic(c) == 39 && number == 0 {
+                        c = getchr();
+                        let ret = regnode(207);
+                        regc(c);
+                        regc(cmp);
                         return ret;
                     }
                     if matches!(c, 108 | 99 | 118) && (current || digit) {
                         if current && number != 0 {
-                            return error(h, 11, false, no_Magic(h, c));
+                            return error(11, false, no_Magic(c));
                         }
-                        let w = *h.current_win();
+                        let w = *super::current_win();
                         let cursor = w
                             .cast::<u8>()
-                            .add(h.window_cursor())
+                            .add(super::window_cursor())
                             .cast::<super::Position>();
                         let opcode = match c {
                             108 => {
@@ -1512,7 +1486,7 @@ unsafe fn percent_atom(h: &RegexHost, flagp: *mut i32, saved_start: i32) -> *mut
                                     number = (*cursor).line as u32;
                                 }
                                 if saved_start != 0 {
-                                    *h.at_start() = 1;
+                                    *super::at_start() = 1;
                                 }
                                 204
                             }
@@ -1537,20 +1511,19 @@ unsafe fn percent_atom(h: &RegexHost, flagp: *mut i32, saved_start: i32) -> *mut
                                 206
                             }
                         };
-                        let ret = regnode(h, opcode);
+                        let ret = regnode(opcode);
                         if ret as usize == usize::MAX {
-                            *h.regsize() += 5;
+                            *super::regsize() += 5;
                         } else {
-                            *h.regcode() = re_put_uint32(h, *h.regcode(), number);
-                            regc(h, cmp);
+                            *super::regcode() = re_put_uint32(*super::regcode(), number);
+                            regc(cmp);
                         }
                         return ret;
                     }
                 }
                 atom_error(
-                    h,
                     c"E71: Invalid character after %s%%".as_ptr().cast(),
-                    *h.reg_magic() == 4,
+                    *super::reg_magic() == 4,
                 )
             }
         }

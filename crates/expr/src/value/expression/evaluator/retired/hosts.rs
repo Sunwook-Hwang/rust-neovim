@@ -45,8 +45,6 @@ pub use crate::message::retired::msg::{
 pub(crate) use crate::options::option_retired::c_is_option_hidden as is_option_hidden;
 
 pub(crate) use crate::runtime::retired::exestack;
-pub(crate) use crate::value::expression::evaluator::buffer_builtins::buffer_builtins_funcs_retired::reovim_buffer_builtin_host;
-pub(crate) use crate::value::expression::evaluator::userfunc::retired::reovim_user_function_host;
 pub(crate) use globals::{VIsual, channels, current_sctx, provider_caller_scope};
 
 #[inline]
@@ -414,23 +412,6 @@ pub unsafe fn expression_partial_name(p: *const c_void) -> *const u8 {
     unsafe { super::partial_name(p.cast_mut()).cast() }
 }
 
-#[repr(C)]
-pub struct ExpressionTable {
-    value: P,
-    arabic: P,
-    termbidi: P,
-    did_emsg: P,
-    called_emsg: P,
-}
-#[unsafe(no_mangle)]
-pub static reovim_expression_host: Shared<ExpressionTable> = Shared(ExpressionTable {
-    value: &raw const crate::value::typval_retired::reovim_value_host as P,
-    arabic: &raw const globals::p_arshape as P,
-    termbidi: &raw const globals::p_tbidi as P,
-    did_emsg: &raw const globals::did_emsg as P,
-    called_emsg: &raw const globals::called_emsg as P,
-});
-
 // --- reovim_parser_host / reovim_continuation_host --------------------------------------
 pub(crate) unsafe extern "C" fn reovim_parser_window_context(
     window: *const c_void,
@@ -458,8 +439,7 @@ pub static reovim_parser_host: u8 = 0;
 pub static reovim_continuation_host: Shared<[P; 3]> = Shared([
     &raw const reovim_parser_host as P,
     &raw const crate::value::expression::evaluator::vars::retired::reovim_variable_host as P,
-    &raw const crate::value::expression::evaluator::parser::encoding::retired::reovim_codec_host
-        as P,
+    core::ptr::null(),
 ]);
 
 // --- reovim_lvalue_host -----------------------------------------------------------------

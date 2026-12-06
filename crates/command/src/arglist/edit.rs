@@ -14,10 +14,7 @@ unsafe extern "C" fn reovim_arglist_one(mut source: *mut u8, _h: &Host) -> *mut 
         let mut dest = source;
         let mut backtick = false;
         while *source != 0 {
-            if reovim_rem_backslash(
-                (&raw const crate::value::expression::text::retired::reovim_text_host),
-                source,
-            ) {
+            if reovim_rem_backslash(source) {
                 *dest = *source;
                 dest = dest.add(1);
                 source = source.add(1);
@@ -46,9 +43,9 @@ unsafe extern "C" fn reovim_arglist_parse(
     h: &Host,
 ) {
     unsafe {
-        reovim_ga_init(h.arrays, gap, size_of::<*mut u8>() as i32, 20);
+        reovim_ga_init(gap, size_of::<*mut u8>() as i32, 20);
         while *text != 0 {
-            *reovim_ga_append_via_ptr(h.arrays, gap, size_of::<*mut u8>()).cast::<*mut u8>() = text;
+            *reovim_ga_append_via_ptr(gap, size_of::<*mut u8>()).cast::<*mut u8>() = text;
             if !escaped {
                 break;
             }
@@ -72,53 +69,43 @@ pub(super) unsafe fn reovim_arglist_expand(
         reovim_arglist_parse(g.as_mut_ptr(), text, true, h);
         let mut g = g.assume_init();
         let flags = FILE | NOTFOUND | 0x400;
-        let paths = &*h.paths;
         let ok = if wildignore {
-            paths.expand_wildcards(g.len, g.data.cast(), count, files, flags)
+            crate::paths::native::expand_wildcards(g.len, g.data.cast(), count, files, flags)
         } else {
-            paths.gen_expand_wildcards(g.len, g.data.cast(), count, files, flags)
+            crate::paths::native::gen_expand_wildcards(g.len, g.data.cast(), count, files, flags)
         };
-        clear(h.arrays, &mut g);
+        clear(&mut g);
         ok
     }
 }
 
 unsafe extern "C-unwind" fn reovim_arglist_delete_patterns(gap: *mut GArray, h: &Host) {
     unsafe {
-        let w = &*h.windows;
-        let options = &*h.options;
         let mut m: Match = core::mem::zeroed();
-        m.ic = *w.file_ignore_case() != 0;
+        m.ic = *crate::value::window::host::file_ignore_case() != 0;
         let mut i = 0;
         while i < (*gap).len && !h.interrupted.read_volatile() {
             let name = *(*gap).data.cast::<*mut u8>().add(i as usize);
-            let pat = (*h.pattern).translate(name, ptr::null(), ptr::null_mut(), 0);
+            let pat = crate::fileio::patterns::translate(name, ptr::null(), ptr::null_mut(), 0);
             if pat.is_null() {
                 break;
             }
-            m.prog = reovim_vim_regcomp(
-                pat,
-                i32::from(reovim_magic_isset(options)),
-                &raw const crate::regex::reovim_regex_host,
-            );
+            m.prog = reovim_vim_regcomp(pat, i32::from(reovim_magic_isset()));
             if m.prog.is_null() {
-                reovim_xfree(pat.cast(), h.allocation);
+                reovim_xfree(pat.cast());
                 break;
             }
             let mut found = false;
             let mut j = 0;
             while j < (*current_list(h)).entries.len {
                 let item = super::reovim_arglist_name(entry(current_list(h), j), h);
-                if reovim_vim_regexec_string(
-                    &mut m,
-                    item,
-                    0,
-                    false,
-                    &raw const crate::regex::reovim_regex_host,
-                ) {
+                if reovim_vim_regexec_string(&mut m, item, 0, false) {
                     found = true;
                     delete_range(j, j + 1, h);
-                    let index = field::<i32>(*w.current_win(), crate::value::window::WIN_ARG_INDEX);
+                    let index = field::<i32>(
+                        *crate::value::window::host::current_win(),
+                        crate::value::window::WIN_ARG_INDEX,
+                    );
                     if *index > j {
                         *index -= 1;
                     }
@@ -126,14 +113,14 @@ unsafe extern "C-unwind" fn reovim_arglist_delete_patterns(gap: *mut GArray, h: 
                     j += 1;
                 }
             }
-            options.completion_free_regex(m.prog);
-            reovim_xfree(pat.cast(), h.allocation);
+            crate::options::host::completion_free_regex(m.prog);
+            reovim_xfree(pat.cast());
             if !found {
                 (h.no_match)(name);
             }
             i += 1;
         }
-        clear(h.arrays, gap);
+        clear(gap);
     }
 }
 
@@ -154,11 +141,18 @@ pub(super) unsafe extern "C-unwind" fn reovim_arglist_edit(
         }
         let mut escaped = true;
         if action == ADD && *text == 0 {
-            let w = &*h.windows;
-            if load::<*mut u8>(*w.current_buf(), crate::value::window::BUFFER_FULL_NAME).is_null() {
+            if load::<*mut u8>(
+                *crate::value::window::host::current_buf(),
+                crate::value::window::BUFFER_FULL_NAME,
+            )
+            .is_null()
+            {
                 return 0;
             }
-            text = load(*w.current_buf(), crate::value::window::BUF_FNAME);
+            text = load(
+                *crate::value::window::host::current_buf(),
+                crate::value::window::BUF_FNAME,
+            );
             escaped = false;
         }
         let mut g = MaybeUninit::uninit();
@@ -169,21 +163,21 @@ pub(super) unsafe extern "C-unwind" fn reovim_arglist_edit(
         } else {
             let mut count = 0;
             let mut files = ptr::null_mut();
-            let ok = (*h.paths).expand_wildcards(
+            let ok = crate::paths::native::expand_wildcards(
                 g.len,
                 g.data.cast(),
                 &mut count,
                 &mut files,
                 1 | FILE | NOTFOUND | 8,
             );
-            clear(h.arrays, &mut g);
+            clear(&mut g);
             if ok == 0 || count == 0 {
                 (h.no_match)(ptr::null());
                 return 0;
             }
             if action == ADD {
                 super::reovim_arglist_add_list(count, files, after, will_edit, h);
-                reovim_xfree(files.cast(), h.allocation);
+                reovim_xfree(files.cast());
             } else {
                 debug_assert_eq!(action, SET);
                 super::reovim_arglist_set(

@@ -3,22 +3,18 @@ use super::{Stack, properties, retired, setters};
 use crate::value::{Callback, Dict, List as Values, Value};
 use core::{ffi::c_void, ptr};
 const WINDOW_HISTORY: usize = 1000;
-unsafe fn owner() -> &'static super::Host {
-    &retired::reovim_quickfix_host
-}
 unsafe fn field<T>(p: *mut c_void, n: usize) -> *mut T {
     unsafe { p.cast::<u8>().add(n).cast() }
 }
 unsafe fn location(w: *mut c_void) -> *mut Stack {
     unsafe {
-        let o = owner();
         if properties::ll_window(w) {
             return *field(w, crate::quickfix::OFF_WIN_LL_REF);
         }
-        super::reovim_qf_free_location(field(w, crate::quickfix::OFF_WIN_LL_REF), o);
+        super::reovim_qf_free_location(field(w, crate::quickfix::OFF_WIN_LL_REF));
         let slot = field::<*mut Stack>(w, crate::quickfix::OFF_WIN_LL);
         if (*slot).is_null() {
-            *slot = super::reovim_qf_alloc_stack(1, *field::<i64>(w, WINDOW_HISTORY) as i32, o)
+            *slot = super::reovim_qf_alloc_stack(1, *field::<i64>(w, WINDOW_HISTORY) as i32)
         }
         *slot
     }
@@ -31,11 +27,10 @@ unsafe fn set_location(w: *mut c_void, s: *mut Stack) {
 }
 unsafe fn free(mut w: *mut c_void, s: *mut Stack) {
     unsafe {
-        let o = owner();
         let qfwin = properties::reovim_qf_find_window(s);
         if !qfwin.is_null() {
             if (*s).current < (*s).count {
-                super::reovim_qf_free_list((*s).lists.add((*s).current as usize), o)
+                super::reovim_qf_free_list((*s).lists.add((*s).current as usize))
             }
             super::buffer::reovim_qf_buffer_update_native(s, ptr::null_mut());
         }
@@ -45,17 +40,17 @@ unsafe fn free(mut w: *mut c_void, s: *mut Stack) {
                 w = normal
             }
         }
-        super::reovim_qf_free_all(w, o);
+        super::reovim_qf_free_all(w);
         if w.is_null() {
             (*s).current = 0;
             (*s).count = 0
         } else if !qfwin.is_null() {
-            let new = super::reovim_qf_alloc_stack(1, *field::<i64>(w, WINDOW_HISTORY) as i32, o);
+            let new = super::reovim_qf_alloc_stack(1, *field::<i64>(w, WINDOW_HISTORY) as i32);
             (*new).buffer = *field::<i32>(
                 *field(qfwin, crate::value::window::WIN_BUFFER),
                 crate::value::window::BUF_NUMBER,
             );
-            super::reovim_qf_free_location(field(qfwin, crate::quickfix::OFF_WIN_LL_REF), o);
+            super::reovim_qf_free_location(field(qfwin, crate::quickfix::OFF_WIN_LL_REF));
             *field(qfwin, crate::quickfix::OFF_WIN_LL_REF) = new;
             if w != qfwin {
                 set_location(w, new)
@@ -72,7 +67,7 @@ unsafe fn set_errors(
 ) -> i32 {
     unsafe {
         let s = if w.is_null() {
-            *owner().global()
+            *super::global()
         } else {
             location(w)
         };
@@ -89,7 +84,7 @@ unsafe fn set_errors(
             );
             return 0;
         }
-        super::reovim_qf_increment_busy(owner());
+        super::reovim_qf_increment_busy();
         let result = if !what.is_null() {
             setters::reovim_qf_set_properties(s, what, action, title)
         } else {
@@ -99,7 +94,7 @@ unsafe fn set_errors(
             }
             result
         };
-        super::reovim_qf_decrement_busy(owner());
+        super::reovim_qf_decrement_busy();
         result
     }
 }
@@ -160,8 +155,7 @@ unsafe fn mark_context(s: *mut Stack, id: i32) -> bool {
 }
 unsafe fn mark(id: i32) -> bool {
     unsafe {
-        let o = owner();
-        let s = *o.global();
+        let s = *super::global();
         assert!(!s.is_null());
         if mark_context(s, id)
             || mark_users(s, id)
@@ -169,11 +163,10 @@ unsafe fn mark(id: i32) -> bool {
         {
             return true;
         }
-        let windows = retired::window_host();
-        let mut tab = *windows.first_tab();
+        let mut tab = *crate::value::window::host::first_tab();
         while !tab.is_null() {
-            let mut w = if tab == *windows.current_tab() {
-                *windows.first_win()
+            let mut w = if tab == *crate::value::window::host::current_tab() {
+                *crate::value::window::host::first_win()
             } else {
                 *field(tab, crate::value::window::TAB_FIRST)
             };

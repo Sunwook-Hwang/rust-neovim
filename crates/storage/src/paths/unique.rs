@@ -2,8 +2,7 @@
 use super::compare::reovim_path_fnamencmp;
 use super::directory::reovim_path_directory_end;
 use super::retired::{
-    MAXPATHL, PATHSEP_STR, isalpha, os_dirname, path_breakcheck, reovim_allocation_host,
-    reovim_array_host, reovim_file_pattern_host, utf8proc_grapheme_break_stateful,
+    MAXPATHL, PATHSEP_STR, isalpha, os_dirname, path_breakcheck, utf8proc_grapheme_break_stateful,
 };
 use super::search::{
     reovim_path_cutoff, reovim_path_expand_option, reovim_path_previous_separator,
@@ -29,29 +28,27 @@ pub unsafe extern "C-unwind" fn reovim_path_uniquefy(
     cmp: Compare,
 ) {
     unsafe {
-        let alloc = &raw const reovim_allocation_host;
-        let arrays = &raw const reovim_array_host;
         let names = (*gap).data.cast::<*mut u8>();
-        reovim_ga_remove_duplicate_strings(arrays, gap);
+        reovim_ga_remove_duplicate_strings(gap);
         let mut dirs = MaybeUninit::<GArray>::uninit();
-        reovim_ga_init(arrays, dirs.as_mut_ptr(), size_of::<*mut u8>() as i32, 1);
+        reovim_ga_init(dirs.as_mut_ptr(), size_of::<*mut u8>() as i32, 1);
         let mut dirs = dirs.assume_init();
         let pattern_len = length(pattern);
-        let prefixed = reovim_xmalloc(pattern_len + 2, alloc).cast::<u8>();
+        let prefixed = reovim_xmalloc(pattern_len + 2).cast::<u8>();
         *prefixed = b'*';
         ptr::copy_nonoverlapping(pattern, prefixed.add(1), pattern_len + 1);
         let regex_pattern =
-            reovim_file_pattern_host.translate(prefixed, ptr::null(), ptr::null_mut(), 0);
-        reovim_xfree(prefixed.cast(), alloc);
+            crate::fileio_patterns::translate(prefixed, ptr::null(), ptr::null_mut(), 0);
+        reovim_xfree(prefixed.cast());
         if regex_pattern.is_null() {
             return;
         }
         let prog = crate::upcalls::reovim_upcall_l2_pat_regcomp(regex_pattern, 3);
-        reovim_xfree(regex_pattern.cast(), alloc);
+        reovim_xfree(regex_pattern.cast());
         if prog.is_null() {
             return;
         }
-        let cwd = reovim_xmalloc(MAXPATHL, alloc).cast::<u8>();
+        let cwd = reovim_xmalloc(MAXPATHL).cast::<u8>();
         os_dirname(cwd, MAXPATHL);
         reovim_path_expand_option(
             cwd,
@@ -61,10 +58,9 @@ pub unsafe extern "C-unwind" fn reovim_path_uniquefy(
             platform,
             isalpha,
             core::ptr::null(),
-            arrays,
         );
         let count = (*gap).len as usize;
-        let current = reovim_xcalloc(count, size_of::<*mut u8>(), alloc).cast::<*mut u8>();
+        let current = reovim_xcalloc(count, size_of::<*mut u8>()).cast::<*mut u8>();
         let mut sort = false;
         for i in 0..count {
             if ((&raw const crate::startup::globals_retired::got_int).cast::<bool>())
@@ -82,7 +78,7 @@ pub unsafe extern "C-unwind" fn reovim_path_uniquefy(
                 && dir_len < MAXPATHL
                 && *cwd.add(dir_len) == 0
             {
-                *current.add(i) = reovim_xmemdupz(path.cast(), size, alloc).cast();
+                *current.add(i) = reovim_xmemdupz(path.cast(), size).cast();
             }
             let cutoff = reovim_path_cutoff(
                 path,
@@ -151,24 +147,24 @@ pub unsafe extern "C-unwind" fn reovim_path_uniquefy(
                 ptr::copy_nonoverlapping(short, *names.add(i), size + 1);
                 continue;
             }
-            let relative = reovim_xmalloc(size + 3, alloc).cast::<u8>();
+            let relative = reovim_xmalloc(size + 3).cast::<u8>();
             *relative = b'.';
             *relative.add(1) = *PATHSEP_STR;
             ptr::copy_nonoverlapping(short, relative.add(2), size + 1);
-            reovim_xfree((*names.add(i)).cast(), alloc);
+            reovim_xfree((*names.add(i)).cast());
             *names.add(i) = relative;
             sort = true;
             path_breakcheck();
         }
-        reovim_xfree(cwd.cast(), alloc);
+        reovim_xfree(cwd.cast());
         for i in 0..count {
-            reovim_xfree((*current.add(i)).cast(), alloc);
+            reovim_xfree((*current.add(i)).cast());
         }
-        reovim_xfree(current.cast(), alloc);
-        reovim_ga_clear_strings(arrays, &mut dirs);
+        reovim_xfree(current.cast());
+        reovim_ga_clear_strings(&mut dirs);
         crate::upcalls::reovim_upcall_l2_pat_regfree(prog);
         if sort {
-            reovim_ga_remove_duplicate_strings(arrays, gap);
+            reovim_ga_remove_duplicate_strings(gap);
         }
     }
 }

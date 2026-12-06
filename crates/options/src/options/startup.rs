@@ -1,7 +1,7 @@
 //! Startup and teardown controllers preserve Native service and ownership order.
 use super::*;
 use crate::typed_refs::{BufferRef, buf};
-option_safe!(reovim_set_init_1,(clean:bool) -> (),h,{
+option_safe!(reovim_set_init_1,(clean:bool) -> (),{
     super::option_retired::langmap_init();
     lifecycle::reovim_own_hidden_defaults();
     initial::reovim_set_init_default_shell();
@@ -22,43 +22,42 @@ option_safe!(reovim_set_init_1,(clean:bool) -> (),h,{
         lifecycle::reovim_set_string_default(*indices.add(4),runtime,true);
         lifecycle::reovim_set_string_default(*indices.add(5),runtime,false);
     }
-    reovim_set_options_default(0,h);
-    let w=&*h.windows();
-    let cur_buf = BufferRef::from_raw_unchecked(*w.current_buf());
+    reovim_set_options_default(0);
+    let cur_buf = BufferRef::from_raw_unchecked(*crate::value::window::host::current_buf());
     cur_buf.write(buf::INITIALIZED, true);
     for index in 0..3 {*cur_buf.raw_field::<i32>(*buffer_sentinels.add(index)) = -1;}
     cur_buf.write(buf::UNDOLEVELS, -123456);
-    reovim_check_buf_options(*w.current_buf(),h);
-    lifecycle::reovim_check_win_options(*w.current_win());
-    reovim_check_options(h);
-    crate::value::window::reovim_last_status(false,h.windows());
-    reovim_didset_options(h);
+    reovim_check_buf_options(*crate::value::window::host::current_buf());
+    lifecycle::reovim_check_win_options(*crate::value::window::host::current_win());
+    reovim_check_options();
+    crate::value::window::reovim_last_status(false);
+    reovim_didset_options();
     crate::upcalls_l3::reovim_upcall_l3_spell_table_init();
     initial::reovim_set_init_expand_env();
     if crate::environment::access::reovim_os_env_exists(c"NVIM_NOTTYFAST".as_ptr().cast(),false) {
-        reovim_set_option_value_give_err(*indices.add(6),OptionValue{kind:0,data:OptionData{boolean:0}},0,h);
+        reovim_set_option_value_give_err(*indices.add(6),OptionValue{kind:0,data:OptionData{boolean:0}},0);
     }
-    crate::upcalls_l2_storage::reovim_upcall_l2s_change_save_format(*w.current_buf());
+    crate::upcalls_l2_storage::reovim_upcall_l2s_change_save_format(*crate::value::window::host::current_buf());
     if crate::environment::access::reovim_os_env_exists(c"MLTERM".as_ptr().cast(),false) {
-        reovim_set_option_value_give_err(*indices.add(7),OptionValue{kind:0,data:OptionData{boolean:1}},0,h);
+        reovim_set_option_value_give_err(*indices.add(7),OptionValue{kind:0,data:OptionData{boolean:1}},0);
     }
-    reovim_didset_options2(h);
+    reovim_didset_options2();
     crate::environment::locale::lang_init();
     initial::reovim_set_init_fenc_default();
     // init_gettext_codeset: a `NULL` host entry (HAVE_WORKING_LIBINTL is unset).
     initial::reovim_set_helplang_default(crate::environment::locale::get_mess_lang());
 });
-option_safe!(reovim_set_init_2,(headless:bool) -> (),h,{
+option_safe!(reovim_set_init_2,(headless:bool) -> (),{
     let _=headless;
     // ILOG("startup runtimepath/packpath value: %s", p_rtp): empty without NVIM_LOG_DEBUG.
-    if !lifecycle::reovim_option_was_set(super::SCROLL_INDEX) {reovim_set_option_default(super::SCROLL_INDEX,2,h);}
+    if !lifecycle::reovim_option_was_set(super::SCROLL_INDEX) {reovim_set_option_default(super::SCROLL_INDEX,2);}
     crate::upcalls_l6_screen::reovim_upcall_l6s_comp_col();
     let index=super::option_retired::STARTUP_INDICES[8];
     let window_value = (&raw mut crate::startup::globals_retired::p_window).cast::<i64>();
-    if !lifecycle::reovim_option_was_set(index) {*window_value= *(*h.windows()).rows() as i64-1;}
-    lifecycle::reovim_change_option_default(index,OptionValue{kind:1,data:OptionData{number: *(*h.windows()).rows() as i64-1}});
+    if !lifecycle::reovim_option_was_set(index) {*window_value= *crate::value::window::host::rows() as i64-1;}
+    lifecycle::reovim_change_option_default(index,OptionValue{kind:1,data:OptionData{number: *crate::value::window::host::rows() as i64-1}});
 });
-option_safe!(reovim_set_init_3, () -> (), h, {
+option_safe!(reovim_set_init_3, () -> (), {
     crate::upcalls_l5_cursor::reovim_upcall_l5c_parse_shape_opt(2);
     let redir = super::option_retired::STARTUP_INDICES[10];
     let pipe = super::option_retired::STARTUP_INDICES[9];
@@ -67,7 +66,7 @@ option_safe!(reovim_set_init_3, () -> (), h, {
     let mut length = 0;
     let shell_ptr = *(&raw mut crate::startup::globals_retired::p_sh).cast::<*mut u8>();
     let tail = crate::paths::retired::entry_invocation_path_tail(shell_ptr, &mut length);
-    let shell = duplicate_option_text(h, core::slice::from_raw_parts(tail, length));
+    let shell = duplicate_option_text(core::slice::from_raw_parts(tail, length));
     let csh = crate::paths::retired::entry_path_fnamecmp(shell, c"csh".as_ptr().cast()) == 0
         || crate::paths::retired::entry_path_fnamecmp(shell, c"tcsh".as_ptr().cast()) == 0;
     let known = !csh
@@ -100,35 +99,34 @@ option_safe!(reovim_set_init_3, () -> (), h, {
                         },
                     },
                 };
-                reovim_set_option_direct(index, value, 0, crate::options::NO_SCRIPT_ID, h);
-                lifecycle::reovim_change_option_default(index, reovim_optval_copy(value, h));
+                reovim_set_option_direct(index, value, 0, crate::options::NO_SCRIPT_ID);
+                lifecycle::reovim_change_option_default(index, reovim_optval_copy(value));
             }
         }
     }
     crate::allocation::xfree(shell.cast());
-    if (*h.windows()).buffer_empty(*(*h.windows()).current_buf())
+    if crate::value::window::host::buffer_empty(*crate::value::window::host::current_buf())
         && lifecycle::reovim_option_was_set(super::FILEFORMATS_INDEX)
     {
         reovim_set_fileformat(reovim_default_fileformat(), 2);
     }
     lifecycle::reovim_set_title_defaults();
 });
-option_safe!(reovim_free_all_options, () -> (), h, {
+option_safe!(reovim_free_all_options, () -> (), {
     for index in 0..super::OPTION_COUNT as i32 {
         let hidden = lifecycle::reovim_is_option_hidden(index);
-        if if reovim_option_is_global_only(index, h) || hidden {
+        if if reovim_option_is_global_only(index) || hidden {
             !hidden
         } else {
-            !reovim_option_is_window_local(index, h)
+            !reovim_option_is_window_local(index)
         } {
             let variable =
                 load::<*mut c_void>(lifecycle::reovim_get_option(index), super::OPTION_VAR);
-            reovim_optval_free(reovim_optval_from_varp(index, variable, h), h);
+            reovim_optval_free(reovim_optval_from_varp(index, variable));
         }
         if lifecycle::default_is_owned(index) {
             reovim_optval_free(
                 load(lifecycle::reovim_get_option(index), super::OPTION_DEFAULT),
-                h,
             );
         }
     }

@@ -35,10 +35,7 @@ pub struct WinExtmark {
 
 // Placeholder symbol kept for `statusline/retired.rs` (`StatusHost.lines`).
 #[unsafe(no_mangle)]
-pub static reovim_line_host: super::LineDeps = super::LineDeps {
-    cursor: (&raw const crate::cursor::retired::reovim_cursor_host).cast(),
-    indent: (&raw const crate::value::indent::retired::reovim_indent_edit_host).cast(),
-};
+pub static reovim_line_host: super::LineDeps = super::LineDeps {};
 
 // File-scope state of the retired file.
 /// `static char *extra_buf = NULL;`

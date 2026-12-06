@@ -70,7 +70,7 @@ pub(super) unsafe fn duplicate_with_size(text: *const u8) -> (*mut u8, usize) {
             return (ptr::null_mut(), 0);
         }
         let size = string_len(text) + 1;
-        let p = (*crate::autocmd::registry::ARRAYS).alloc(size).cast::<u8>();
+        let p = reovim_base::array_host::alloc(size).cast::<u8>();
         ptr::copy_nonoverlapping(text, p, size);
         (p, size)
     }
@@ -167,9 +167,7 @@ unsafe fn match_pattern(pat: *mut Pattern, fname: *mut u8, short: *mut u8, tail:
 pub(super) unsafe fn pack_names<const N: usize>(names: [*mut u8; N]) -> (*mut u8, [*mut u8; N]) {
     unsafe {
         let lens = names.map(|n| if n.is_null() { 0 } else { string_len(n) + 1 });
-        let base = (*crate::autocmd::registry::ARRAYS)
-            .alloc(lens.iter().sum::<usize>().max(1))
-            .cast::<u8>();
+        let base = reovim_base::array_host::alloc(lens.iter().sum::<usize>().max(1)).cast::<u8>();
         let mut out = [ptr::null_mut(); N];
         let mut at = base;
         for i in 0..N {
@@ -232,7 +230,7 @@ pub(super) unsafe fn next(apc: *mut ActiveCommand) {
                         c"%s Autocommands for \"%s\"".as_ptr().cast(),
                     );
                     let size = string_len(format) + name.size + (*pat).len as usize + 1;
-                    let text = (*crate::autocmd::registry::ARRAYS).alloc(size).cast::<u8>();
+                    let text = reovim_base::array_host::alloc(size).cast::<u8>();
                     snprintf(text, size, format, name.data, (*pat).pattern);
                     NAME_BUILDS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
                     (*pat).name = text;
@@ -389,7 +387,7 @@ unsafe fn getnext(apc: *mut ActiveCommand) -> *mut u8 {
             super::retired::reovim_autocmd_execution_verbose(3, ptr::null());
             let text = registry::reovim_autocmd_handler_string(ac, ptr::null());
             super::retired::reovim_autocmd_execution_verbose(4, text);
-            (*crate::autocmd::registry::ARRAYS).free(text.cast());
+            reovim_base::array_host::free(text.cast());
             super::retired::reovim_autocmd_execution_verbose(5, ptr::null());
         }
         *NESTED = (*ac).nested;
@@ -408,7 +406,7 @@ unsafe fn getnext(apc: *mut ActiveCommand) -> *mut u8 {
                 (*(*commands).items.add((*apc).index)).pattern = copy.pattern;
             }
             oneshot |= remove;
-            let empty = (*crate::autocmd::registry::ARRAYS).alloc(1).cast::<u8>();
+            let empty = reovim_base::array_host::alloc(1).cast::<u8>();
             *empty = 0;
             empty
         };
@@ -455,7 +453,7 @@ unsafe fn has(event: i32, short: *mut u8, buf: *mut c_void) -> bool {
             }
             i += 1;
         }
-        (*crate::autocmd::registry::ARRAYS).free(fname.cast());
+        reovim_base::array_host::free(fname.cast());
         #[cfg(windows)]
         ((*registry::ARRAYS).free)(short.cast());
         result

@@ -77,8 +77,6 @@ pub mod dispatch {
     use super::ue;
     use core::ffi::c_void;
 
-    pub type DispatchHost = u8;
-
     pub unsafe fn is_blocked() -> bool {
         // SAFETY: Main thread autocmd block counter.
         unsafe { ue::reovim_upcall_ev_ac_is_autocmd_blocked() }
@@ -92,7 +90,6 @@ pub mod dispatch {
         fname_io: *mut u8,
         force: bool,
         buf: *mut c_void,
-        _host: *const DispatchHost,
     ) -> bool {
         // SAFETY: Caller obeys Neovim `apply_autocmds` C ABI.
         unsafe { ue::reovim_upcall_ev_ac_apply_autocmds(event, fname, fname_io, force, buf) }
@@ -105,7 +102,6 @@ pub mod dispatch {
         force: bool,
         buf: *mut c_void,
         eap: *mut c_void,
-        _host: *const DispatchHost,
     ) -> bool {
         // SAFETY: Caller obeys Neovim `apply_autocmds_exarg` C ABI.
         unsafe {
@@ -120,7 +116,6 @@ pub mod dispatch {
         force: bool,
         buf: *mut c_void,
         retval: *mut i32,
-        _host: *const DispatchHost,
     ) -> bool {
         // SAFETY: Caller obeys Neovim `apply_autocmds_retval` C ABI.
         unsafe {
@@ -134,41 +129,37 @@ pub mod dispatch {
         arg_start: *mut u8,
         do_msg: bool,
         did_something: *mut bool,
-        _host: *const DispatchHost,
     ) -> i32 {
         // SAFETY: Caller obeys Neovim `do_doautocmd` C ABI.
         unsafe { ue::reovim_upcall_ev_ac_do_doautocmd(arg_start, do_msg, did_something) }
     }
 
-    pub unsafe fn reovim_autocmd_disable_event(
-        what: *mut u8,
-        _host: *const DispatchHost,
-    ) -> *mut u8 {
+    pub unsafe fn reovim_autocmd_disable_event(what: *mut u8) -> *mut u8 {
         // SAFETY: Caller obeys Neovim `au_event_disable` C ABI.
         unsafe { ue::reovim_upcall_ev_ac_au_event_disable(what) }
     }
 
-    pub unsafe fn reovim_autocmd_restore_event(old_ei: *mut u8, _host: *const DispatchHost) {
+    pub unsafe fn reovim_autocmd_restore_event(old_ei: *mut u8) {
         // SAFETY: Caller obeys Neovim `au_event_restore` C ABI.
         unsafe { ue::reovim_upcall_ev_ac_au_event_restore(old_ei) }
     }
 
-    pub unsafe fn reovim_autocmd_has_event(event: i32, _host: *const DispatchHost) -> bool {
+    pub unsafe fn reovim_autocmd_has_event(event: i32) -> bool {
         // SAFETY: Caller passes valid autocmd event id.
         unsafe { ue::reovim_upcall_ev_ac_has_event(event) }
     }
 
-    pub unsafe fn reovim_autocmd_trigger_cursorhold(_host: *const DispatchHost) -> bool {
+    pub unsafe fn reovim_autocmd_trigger_cursorhold() -> bool {
         // SAFETY: Main thread CursorHold autocmd dispatch.
         unsafe { ue::reovim_upcall_ev_ac_trigger_cursorhold() }
     }
 
-    pub unsafe fn reovim_autocmd_block(_host: *const DispatchHost) {
+    pub unsafe fn reovim_autocmd_block() {
         // SAFETY: Main thread autocmd block counter.
         unsafe { ue::reovim_upcall_ev_ac_block_autocmds() }
     }
 
-    pub unsafe fn reovim_autocmd_unblock(_host: *const DispatchHost) {
+    pub unsafe fn reovim_autocmd_unblock() {
         // SAFETY: Main thread autocmd block counter.
         unsafe { ue::reovim_upcall_ev_ac_unblock_autocmds() }
     }
@@ -188,23 +179,17 @@ pub mod context {
     use crate::value::abi_types::AutoCommandSave;
     use core::ffi::c_void;
 
-    pub type ContextHost = u8;
-
-    pub unsafe fn reovim_autocmd_prepare(
-        aco: *mut AutoCommandSave,
-        buf: *mut c_void,
-        _host: *const ContextHost,
-    ) {
+    pub unsafe fn reovim_autocmd_prepare(aco: *mut AutoCommandSave, buf: *mut c_void) {
         // SAFETY: Caller passes valid `aco_save_T*` and `buf_T*`.
         unsafe { ue::reovim_upcall_ev_ac_aucmd_prepbuf(aco, buf) }
     }
 
-    pub unsafe fn reovim_autocmd_restore(aco: *mut AutoCommandSave, _host: *const ContextHost) {
+    pub unsafe fn reovim_autocmd_restore(aco: *mut AutoCommandSave) {
         // SAFETY: Caller passes valid `aco_save_T*`.
         unsafe { ue::reovim_upcall_ev_ac_aucmd_restbuf(aco) }
     }
 
-    pub unsafe fn reovim_autocmd_is_window(win: *mut c_void, _host: *const ContextHost) -> bool {
+    pub unsafe fn reovim_autocmd_is_window(win: *mut c_void) -> bool {
         // SAFETY: Caller passes valid `win_T*` or null.
         unsafe { ue::reovim_upcall_ev_ac_is_aucmd_win(win) }
     }
@@ -217,7 +202,6 @@ pub mod context {
         buf: *mut c_void,
         eap: *mut c_void,
         data: *mut crate::script::api_object::ApiObject,
-        _host: *const ContextHost,
     ) {
         // SAFETY: Caller obeys Neovim `aucmd_defer` C ABI.
         unsafe {
@@ -368,9 +352,4 @@ pub mod retired {
         // SAFETY: Caller obeys Neovim `OptionGetter` C ABI.
         unsafe { super::ue::reovim_upcall_ev_ac_expand_get_event_name(xp, idx) }
     }
-
-    pub static CONTEXT_TOKEN: super::context::ContextHost = 0;
-    pub static DISPATCH_TOKEN: super::dispatch::DispatchHost = 0;
-    pub use CONTEXT_TOKEN as reovim_autocmd_context_host;
-    pub use DISPATCH_TOKEN as reovim_autocmd_dispatch_host;
 }

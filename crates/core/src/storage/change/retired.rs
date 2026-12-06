@@ -2,37 +2,31 @@
 //! change host tables and the `static` callbacks those tables named now live here.
 //! Every scalar is the value of the original C initializer and every pointer names
 //! the same object or function (checked by `tests/storage_retired_change_verify.py`).
-use super::{
-    ChangeHost, leader, notify, open,
-    views::{self, ViewHost},
-};
+use super::{leader, notify, open, views};
 pub(super) use crate::options::option_retired::c_get_ve_flags as get_ve_flags;
 use core::{ffi::c_void, mem, ptr};
 
 pub(super) use crate::upcalls_l5_edit::reovim_upcall_l5e_i_get_lisp_indent as get_lisp_indent;
-
-const MSG: *const crate::message::Host =
-    &raw const crate::decoration_provider::reovim_message_core_host;
 pub unsafe fn msg_start() {
-    unsafe { crate::message::reovim_msg_start(MSG) }
+    unsafe { crate::message::reovim_msg_start() }
 }
 pub(super) unsafe fn msg_clr_eos() {
-    unsafe { crate::message::reovim_msg_clr_eos(MSG) }
+    unsafe { crate::message::reovim_msg_clr_eos() }
 }
 pub(super) unsafe fn msg_delay(ms: u64, ignore_input: bool) {
-    unsafe { crate::message::reovim_msg_delay(ms, ignore_input, MSG) }
+    unsafe { crate::message::reovim_msg_delay(ms, ignore_input) }
 }
 pub(super) unsafe fn wait_return(redraw: i32) {
-    unsafe { crate::message::reovim_wait_return(redraw, MSG) }
+    unsafe { crate::message::reovim_wait_return(redraw) }
 }
 pub(super) unsafe fn msg_source(highlight: i32) {
-    unsafe { crate::message::reovim_msg_source(highlight, MSG) }
+    unsafe { crate::message::reovim_msg_source(highlight) }
 }
 pub unsafe fn msg_ext_set_kind(kind: *const u8) {
-    unsafe { crate::message::reovim_msg_ext_set_kind(kind, MSG) }
+    unsafe { crate::message::reovim_msg_ext_set_kind(kind) }
 }
 pub unsafe fn msg_puts_hl(text: *const u8, highlight: i32, history: bool) {
-    unsafe { crate::message::reovim_msg_puts_hl(text, highlight, history, MSG) }
+    unsafe { crate::message::reovim_msg_puts_hl(text, highlight, history) }
 }
 
 pub(super) use crate::startup::globals_retired::curbuf;
@@ -132,21 +126,6 @@ pub(super) unsafe extern "C-unwind" fn open_lisp_indent() {
     unsafe { fixthisline(lisp_indent_cb) }
 }
 
-/// `reovim_storage_change_host` of the retired `change.c`.
-#[allow(non_upper_case_globals)]
-pub static reovim_storage_change_host: ChangeHost = ChangeHost(0);
-
-/// `reovim_storage_view_host` of the retired `change.c`.
-#[allow(non_upper_case_globals)]
-pub static reovim_storage_view_host: ViewHost = ViewHost(0);
-
-/// `reovim_storage_open_host` of the retired `change.c`.
-#[allow(non_upper_case_globals)]
-pub static reovim_storage_open_host: u8 = 0;
-
-pub(super) const CHANGE: *const ChangeHost = &raw const reovim_storage_change_host;
-pub(super) const VIEW: *const ViewHost = &raw const reovim_storage_view_host;
-
 // C entry points of the retired `change.c`, calling the Rust kernels directly.
 macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)$(->$ret:ty)?,$body:expr)=>{
  /// # Safety
@@ -155,34 +134,34 @@ macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)$(->$ret:ty)
 }}
 entry!("change_warning",change_warning,(buf:*mut c_void,col:i32),notify::reovim_change_warning(buf,col));
 entry!("changed",changed,(buf:*mut c_void),notify::reovim_change_modified(buf));
-entry!("changed_internal",changed_internal,(buf:*mut c_void),super::reovim_change_internal(buf,CHANGE));
-entry!("changed_lines_invalidate_buf",changed_lines_invalidate_buf,(buf:*mut c_void,lnum:i32,col:i32,lnume:i32,xtra:i32),views::reovim_change_invalidate_buffer(buf,lnum,col,lnume,xtra,VIEW));
-entry!("changed_bytes",changed_bytes,(lnum:i32,col:i32),views::reovim_change_bytes(lnum,col,VIEW));
-entry!("inserted_bytes",inserted_bytes,(lnum:i32,start_col:i32,old_col:i32,new_col:i32),super::reovim_change_inserted(lnum,start_col,old_col,new_col,CHANGE));
-entry!("appended_lines_buf",appended_lines_buf,(buf:*mut c_void,lnum:i32,count:i32),super::reovim_change_appended(buf,lnum,count,CHANGE));
-entry!("appended_lines",appended_lines,(lnum:i32,count:i32),super::reovim_change_appended(*(&raw const curbuf).cast::<*mut c_void>(),lnum,count,CHANGE));
-entry!("appended_lines_mark",appended_lines_mark,(lnum:i32,count:i32),super::reovim_change_line_marks(lnum,count,false,CHANGE));
-entry!("deleted_lines_buf",deleted_lines_buf,(buf:*mut c_void,lnum:i32,count:i32),super::reovim_change_deleted(buf,lnum,count,CHANGE));
-entry!("deleted_lines",deleted_lines,(lnum:i32,count:i32),super::reovim_change_deleted(*(&raw const curbuf).cast::<*mut c_void>(),lnum,count,CHANGE));
-entry!("deleted_lines_mark",deleted_lines_mark,(lnum:i32,count:i32),super::reovim_change_line_marks(lnum,count,true,CHANGE));
-entry!("changed_lines_redraw_buf",changed_lines_redraw_buf,(buf:*mut c_void,lnum:i32,lnume:i32,xtra:i32),views::reovim_change_redraw_range(buf,lnum,lnume,xtra,VIEW));
-entry!("changed_lines",changed_lines,(buf:*mut c_void,lnum:i32,col:i32,lnume:i32,xtra:i32,do_buf_event:bool),views::reovim_change_lines(buf,lnum,col,lnume,xtra,do_buf_event,VIEW));
-entry!("unchanged",unchanged,(buf:*mut c_void,ff:bool,always_inc_changedtick:bool),super::reovim_change_unchanged(buf,ff,always_inc_changedtick,CHANGE));
-entry!("save_file_ff",save_file_ff,(buf:*mut c_void),super::reovim_change_save_format(buf,CHANGE));
-entry!("file_ff_differs",file_ff_differs,(buf:*mut c_void,ignore_empty:bool)->bool,super::reovim_change_format_differs(buf,ignore_empty,CHANGE));
-entry!("ins_bytes",ins_bytes,(p:*mut u8),super::reovim_change_insert_string_bytes(p,CHANGE));
-entry!("ins_bytes_len",ins_bytes_len,(p:*mut u8,len:usize),super::reovim_change_insert_bytes(p,len,CHANGE));
-entry!("ins_char",ins_char,(c:i32),super::reovim_change_insert_character(c,CHANGE));
-entry!("ins_char_bytes",ins_char_bytes,(buf:*mut u8,charlen:usize),super::reovim_change_insert_character_bytes(buf,charlen,CHANGE));
-entry!("ins_str",ins_str,(s:*mut u8,slen:usize),super::reovim_change_insert_string(s,slen,CHANGE));
-entry!("del_char",del_char,(fixpos:bool)->i32,super::reovim_change_delete_character(fixpos,CHANGE));
-entry!("del_chars",del_chars,(count:i32,fixpos:i32)->i32,super::reovim_change_delete_characters(count,fixpos,CHANGE));
-entry!("del_bytes",del_bytes,(count:i32,fixpos_arg:bool,use_delcombine:bool)->i32,super::reovim_change_delete_bytes(count,fixpos_arg,use_delcombine,CHANGE));
+entry!("changed_internal",changed_internal,(buf:*mut c_void),super::reovim_change_internal(buf));
+entry!("changed_lines_invalidate_buf",changed_lines_invalidate_buf,(buf:*mut c_void,lnum:i32,col:i32,lnume:i32,xtra:i32),views::reovim_change_invalidate_buffer(buf,lnum,col,lnume,xtra));
+entry!("changed_bytes",changed_bytes,(lnum:i32,col:i32),views::reovim_change_bytes(lnum,col));
+entry!("inserted_bytes",inserted_bytes,(lnum:i32,start_col:i32,old_col:i32,new_col:i32),super::reovim_change_inserted(lnum,start_col,old_col,new_col));
+entry!("appended_lines_buf",appended_lines_buf,(buf:*mut c_void,lnum:i32,count:i32),super::reovim_change_appended(buf,lnum,count));
+entry!("appended_lines",appended_lines,(lnum:i32,count:i32),super::reovim_change_appended(*(&raw const curbuf).cast::<*mut c_void>(),lnum,count));
+entry!("appended_lines_mark",appended_lines_mark,(lnum:i32,count:i32),super::reovim_change_line_marks(lnum,count,false));
+entry!("deleted_lines_buf",deleted_lines_buf,(buf:*mut c_void,lnum:i32,count:i32),super::reovim_change_deleted(buf,lnum,count));
+entry!("deleted_lines",deleted_lines,(lnum:i32,count:i32),super::reovim_change_deleted(*(&raw const curbuf).cast::<*mut c_void>(),lnum,count));
+entry!("deleted_lines_mark",deleted_lines_mark,(lnum:i32,count:i32),super::reovim_change_line_marks(lnum,count,true));
+entry!("changed_lines_redraw_buf",changed_lines_redraw_buf,(buf:*mut c_void,lnum:i32,lnume:i32,xtra:i32),views::reovim_change_redraw_range(buf,lnum,lnume,xtra));
+entry!("changed_lines",changed_lines,(buf:*mut c_void,lnum:i32,col:i32,lnume:i32,xtra:i32,do_buf_event:bool),views::reovim_change_lines(buf,lnum,col,lnume,xtra,do_buf_event));
+entry!("unchanged",unchanged,(buf:*mut c_void,ff:bool,always_inc_changedtick:bool),super::reovim_change_unchanged(buf,ff,always_inc_changedtick));
+entry!("save_file_ff",save_file_ff,(buf:*mut c_void),super::reovim_change_save_format(buf));
+entry!("file_ff_differs",file_ff_differs,(buf:*mut c_void,ignore_empty:bool)->bool,super::reovim_change_format_differs(buf,ignore_empty));
+entry!("ins_bytes",ins_bytes,(p:*mut u8),super::reovim_change_insert_string_bytes(p));
+entry!("ins_bytes_len",ins_bytes_len,(p:*mut u8,len:usize),super::reovim_change_insert_bytes(p,len));
+entry!("ins_char",ins_char,(c:i32),super::reovim_change_insert_character(c));
+entry!("ins_char_bytes",ins_char_bytes,(buf:*mut u8,charlen:usize),super::reovim_change_insert_character_bytes(buf,charlen));
+entry!("ins_str",ins_str,(s:*mut u8,slen:usize),super::reovim_change_insert_string(s,slen));
+entry!("del_char",del_char,(fixpos:bool)->i32,super::reovim_change_delete_character(fixpos));
+entry!("del_chars",del_chars,(count:i32,fixpos:i32)->i32,super::reovim_change_delete_characters(count,fixpos));
+entry!("del_bytes",del_bytes,(count:i32,fixpos_arg:bool,use_delcombine:bool)->i32,super::reovim_change_delete_bytes(count,fixpos_arg,use_delcombine));
 entry!("open_line",open_line,(dir:i32,flags:i32,second_line_indent:i32,did_do_comment:*mut bool)->bool,open::reovim_change_open_line(dir,flags,second_line_indent,did_do_comment));
-entry!("truncate_line",truncate_line,(fixpos:i32),super::reovim_change_truncate(fixpos,CHANGE));
-entry!("del_lines",del_lines,(nlines:i32,undo:bool),super::reovim_change_delete_lines(nlines,undo,CHANGE));
-entry!("get_leader_len",get_leader_len,(line:*mut u8,flags:*mut *mut u8,backward:bool,include_space:bool)->i32,leader::reovim_change_leader_length(line,flags,backward,include_space,CHANGE));
-entry!("get_last_leader_offset",get_last_leader_offset,(line:*mut u8,flags:*mut *mut u8)->i32,leader::reovim_change_last_leader(line,flags,CHANGE));
+entry!("truncate_line",truncate_line,(fixpos:i32),super::reovim_change_truncate(fixpos));
+entry!("del_lines",del_lines,(nlines:i32,undo:bool),super::reovim_change_delete_lines(nlines,undo));
+entry!("get_leader_len",get_leader_len,(line:*mut u8,flags:*mut *mut u8,backward:bool,include_space:bool)->i32,leader::reovim_change_leader_length(line,flags,backward,include_space));
+entry!("get_last_leader_offset",get_last_leader_offset,(line:*mut u8,flags:*mut *mut u8)->i32,leader::reovim_change_last_leader(line,flags));
 
 mod l2_upcall_exports {
     use super::*;
@@ -243,30 +222,21 @@ mod l2_upcall_exports {
     #[unsafe(export_name = "reovim_upcall_l2_chg_storage_set_flags")]
     pub unsafe extern "C-unwind" fn reovim_upcall_l2_chg_storage_set_flags(buf: *mut c_void) {
         unsafe {
-            crate::storage::memline::lifecycle::reovim_storage_set_flags(
-                buf,
-                (&raw const crate::storage::memline::native::REOVIM_STORAGE_LIFECYCLE_HOST).cast(),
-            );
+            crate::storage::memline::lifecycle::reovim_storage_set_flags(buf);
         }
     }
 
     #[unsafe(export_name = "reovim_upcall_l2_chg_storage_open_file")]
     pub unsafe extern "C-unwind" fn reovim_upcall_l2_chg_storage_open_file(buf: *mut c_void) {
         unsafe {
-            crate::storage::memline::lifecycle::reovim_storage_open_file(
-                buf,
-                (&raw const crate::storage::memline::native::REOVIM_STORAGE_LIFECYCLE_HOST).cast(),
-            );
+            crate::storage::memline::lifecycle::reovim_storage_open_file(buf);
         }
     }
 
     #[unsafe(export_name = "reovim_upcall_l2_chg_buffer_increment_tick")]
     pub unsafe extern "C-unwind" fn reovim_upcall_l2_chg_buffer_increment_tick(buf: *mut c_void) {
         unsafe {
-            crate::storage::buffer::reovim_buffer_increment_tick(
-                buf,
-                &raw const crate::storage::buffer_retired::reovim_storage_buffer_host,
-            );
+            crate::storage::buffer::reovim_buffer_increment_tick(buf);
         }
     }
 
@@ -278,13 +248,7 @@ mod l2_upcall_exports {
         removed: i64,
     ) {
         unsafe {
-            crate::storage::updates::reovim_update_changes(
-                buf,
-                lnum,
-                added,
-                removed,
-                &raw const crate::storage::updates::reovim_storage_update_host,
-            );
+            crate::storage::updates::reovim_update_changes(buf, lnum, added, removed);
         }
     }
 

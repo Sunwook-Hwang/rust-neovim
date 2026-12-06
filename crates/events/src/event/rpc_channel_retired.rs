@@ -4,14 +4,14 @@
 #![allow(non_upper_case_globals, non_snake_case)]
 
 use super::{
-    Host, reovim_rpc_channel_get_client_info, reovim_rpc_channel_rpc_client_info,
+    reovim_rpc_channel_get_client_info, reovim_rpc_channel_rpc_client_info,
     reovim_rpc_channel_rpc_close, reovim_rpc_channel_rpc_free, reovim_rpc_channel_rpc_init,
     reovim_rpc_channel_rpc_send_call, reovim_rpc_channel_rpc_send_event,
     reovim_rpc_channel_rpc_set_client_info, reovim_rpc_channel_rpc_start,
     reovim_rpc_channel_rpc_write_raw, reovim_rpc_channel_serialize_response,
 };
 use crate::{
-    allocation::{AllocationHost, Block},
+    allocation::Block,
     event::{multiqueue as q, unpacker, wstream},
     script::api_object::{
         ApiArray as Array, ApiDict as Dict, ApiError as Error, ApiObject as Object,
@@ -19,10 +19,6 @@ use crate::{
 };
 use core::{ffi::c_void, ptr};
 
-use crate::event::libuv_proc::retired::{
-    reovim_event_runtime_host, reovim_rstream_host, reovim_wstream_host,
-};
-use crate::foundations::memory_retired::reovim_allocation_host;
 use crate::runtime_rs::uv::error::UvError;
 use crate::startup::globals_retired::{main_loop, resize_events};
 use crate::upcalls_l5_input::reovim_upcall_l5i_os_input_blocking as input_blocking;
@@ -85,199 +81,166 @@ unsafe extern "C" fn reovim_rpc_paste_error(message: *const u8) {
     }
 }
 
-pub static reovim_rpc_channel_host: Host = Host(0);
-
-impl Host {
-    #[inline(always)]
-    pub fn wstream(&self) -> *const wstream::Host {
-        &raw const reovim_wstream_host
-    }
-    #[inline(always)]
-    pub fn main_loop(&self) -> *mut c_void {
-        (&raw mut main_loop).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn allocation(&self) -> *const AllocationHost {
-        &raw const reovim_allocation_host
-    }
-    #[inline(always)]
-    pub(crate) fn packer(&self) -> *const crate::event::packer::Host {
-        &raw const super::super::packer_retired::reovim_packer_host
-    }
-    #[inline(always)]
-    pub(crate) fn unpacker(&self) -> *const crate::event::unpacker::Host {
-        &raw const super::super::unpacker_retired::reovim_unpacker_host
-    }
-    #[inline(always)]
-    pub(crate) fn rstream(&self) -> *const crate::event::rstream_host::Host {
-        &raw const reovim_rstream_host
-    }
-    #[inline(always)]
-    pub(crate) fn events(&self) -> *mut *mut q::Queue {
-        (&raw mut main_loop).wrapping_byte_add(LOOP_EVENTS).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn fast_events(&self) -> *mut *mut q::Queue {
-        (&raw mut main_loop)
-            .wrapping_byte_add(LOOP_FAST_EVENTS)
-            .cast()
-    }
-    #[inline(always)]
-    pub(crate) fn before_blocking(&self) -> *mut *mut q::Queue {
-        (&raw mut crate::startup::globals_retired::ch_before_blocking_events)
-            .cast::<*mut q::Queue>()
-    }
-    #[inline(always)]
-    pub(crate) fn resize_events(&self) -> *mut *mut q::Queue {
-        (&raw mut resize_events).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn id(&self) -> usize {
-        CHANNEL_ID
-    }
-    #[inline(always)]
-    pub(crate) fn rpc(&self) -> usize {
-        CHANNEL_RPC
-    }
-    #[inline(always)]
-    pub(crate) fn is_rpc(&self) -> usize {
-        CHANNEL_IS_RPC
-    }
-    #[inline(always)]
-    pub(crate) fn streamtype(&self) -> usize {
-        CHANNEL_STREAMTYPE
-    }
-    #[inline(always)]
-    pub(crate) fn detach(&self) -> usize {
-        CHANNEL_DETACH
-    }
-    #[inline(always)]
-    pub(crate) fn channel_events(&self) -> usize {
-        CHANNEL_EVENTS
-    }
-    #[inline(always)]
-    pub(crate) fn proc_in(&self) -> usize {
-        CHANNEL_PROC_IN
-    }
-    #[inline(always)]
-    pub(crate) fn proc_out(&self) -> usize {
-        CHANNEL_PROC_OUT
-    }
-    #[inline(always)]
-    pub(crate) fn socket(&self) -> usize {
-        CHANNEL_SOCKET
-    }
-    #[inline(always)]
-    pub(crate) fn stdio_in(&self) -> usize {
-        CHANNEL_STDIO_IN
-    }
-    #[inline(always)]
-    pub(crate) fn stdio_out(&self) -> usize {
-        CHANNEL_STDIO_OUT
-    }
-    #[inline(always)]
-    pub(crate) fn incomplete(&self) -> usize {
-        REMOTE_UI_INCOMPLETE
-    }
-    #[inline(always)]
-    pub(crate) fn ui_attached(&self) -> *const bool {
-        (&raw const crate::startup::globals_retired::ui_client_attached).cast::<bool>()
-    }
-    #[inline(always)]
-    pub(crate) fn ui_channel(&self) -> *const u64 {
-        (&raw const crate::startup::globals_retired::ui_client_channel_id).cast::<u64>()
-    }
-    #[inline(always)]
-    pub(crate) fn ui_error_exit(&self) -> *const i32 {
-        (&raw const crate::startup::globals_retired::ui_client_error_exit).cast::<i32>()
-    }
-    #[inline(always)]
-    pub(crate) fn get_mode(&self) -> Option<crate::event::unpacker::Dispatch> {
-        // SAFETY: Returns the generated `handle_nvim_get_mode` RPC wrapper; no state is touched.
-        unsafe { crate::upcalls_l6_api::reovim_upcall_l6a_handle_nvim_get_mode() }
-    }
-    #[inline(always)]
-    pub(crate) fn resize(&self) -> Option<crate::event::unpacker::Dispatch> {
-        // SAFETY: Returns the generated `handle_nvim_ui_try_resize` RPC wrapper; no state is touched.
-        unsafe { crate::upcalls_l6_api::reovim_upcall_l6a_handle_nvim_ui_try_resize() }
-    }
-    #[inline(always)]
-    pub(crate) fn paste(&self) -> Option<crate::event::unpacker::Dispatch> {
-        // SAFETY: Returns the generated `handle_nvim_paste` RPC wrapper; no state is touched.
-        unsafe { crate::upcalls_l6_api::reovim_upcall_l6a_handle_nvim_paste() }
-    }
-    #[inline(always)]
-    pub(crate) fn runtime(&self) -> *const crate::event::runtime::Host {
-        &raw const reovim_event_runtime_host
-    }
-    #[inline(always)]
-    pub(crate) unsafe fn blocking(&self) -> bool {
-        unsafe { input_blocking() }
-    }
-    #[inline(always)]
-    pub(crate) unsafe fn error(&self, a0: *mut Error, a1: i32, a2: *const u8) {
-        unsafe {
-            crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_rpc_error(
-                a0.cast(),
-                a1,
-                a2,
-            )
-        }
-    }
-    #[inline(always)]
-    pub(crate) unsafe fn raw_line(&self, a0: *mut crate::event::unpacker::GridEvent) {
-        unsafe { ui_client_event_raw_line(a0.cast()) }
-    }
-    #[inline(always)]
-    pub(crate) unsafe fn flush_ui(&self, a0: *mut c_void) {
-        unsafe {
-            crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_remote_ui_flush_pending_data(
-                a0.cast(),
-            )
-        }
-    }
-    #[inline(always)]
-    pub(crate) unsafe fn disconnect_ui(&self, a0: u64, a1: *mut Error, a2: bool) {
-        unsafe {
-            crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_remote_ui_disconnect(
-                a0,
-                a1.cast(),
-                a2,
-            )
-        }
-    }
-    #[inline(always)]
-    pub(crate) unsafe fn restart_ui(&self) {
-        unsafe { ui_client_attach_to_restarted_server() }
-    }
-    #[inline(always)]
-    pub(crate) unsafe fn log(&self, a0: i32, a1: *const u8, a2: u64, a3: u32, a4: *const u8) {
-        unsafe { reovim_rpc_log(a0, a1, a2, a3, a4) }
-    }
-    #[inline(always)]
-    pub(crate) unsafe fn log_read(&self, a0: u64, a1: usize, a2: *mut c_void) {
-        unsafe { reovim_rpc_log_read(a0, a1, a2) }
-    }
-    #[inline(always)]
-    pub(crate) unsafe fn log_error(&self, a0: i32, a1: *const u8) {
-        unsafe { reovim_rpc_log_error(a0, a1) }
-    }
-    #[inline(always)]
-    pub(crate) unsafe fn paste_error(&self, a0: *const u8) {
-        unsafe { reovim_rpc_paste_error(a0) }
-    }
-    #[inline(always)]
-    pub(crate) unsafe fn strerror(&self, a0: i32) -> *const u8 {
-        UvError(a0).message_ptr()
-    }
-    #[inline(always)]
-    pub(crate) fn epipe(&self) -> i32 {
-        UV_EPIPE
+#[inline(always)]
+pub fn main_loop_ptr() -> *mut c_void {
+    (&raw mut main_loop).cast()
+}
+#[inline(always)]
+pub(crate) fn events() -> *mut *mut q::Queue {
+    (&raw mut main_loop).wrapping_byte_add(LOOP_EVENTS).cast()
+}
+#[inline(always)]
+pub(crate) fn fast_events() -> *mut *mut q::Queue {
+    (&raw mut main_loop)
+        .wrapping_byte_add(LOOP_FAST_EVENTS)
+        .cast()
+}
+#[inline(always)]
+pub(crate) fn before_blocking() -> *mut *mut q::Queue {
+    (&raw mut crate::startup::globals_retired::ch_before_blocking_events).cast::<*mut q::Queue>()
+}
+#[inline(always)]
+pub(crate) fn resize_events_ptr() -> *mut *mut q::Queue {
+    (&raw mut resize_events).cast()
+}
+#[inline(always)]
+pub(crate) fn id() -> usize {
+    CHANNEL_ID
+}
+#[inline(always)]
+pub(crate) fn rpc() -> usize {
+    CHANNEL_RPC
+}
+#[inline(always)]
+pub(crate) fn is_rpc() -> usize {
+    CHANNEL_IS_RPC
+}
+#[inline(always)]
+pub(crate) fn streamtype() -> usize {
+    CHANNEL_STREAMTYPE
+}
+#[inline(always)]
+pub(crate) fn detach() -> usize {
+    CHANNEL_DETACH
+}
+#[inline(always)]
+pub(crate) fn channel_events() -> usize {
+    CHANNEL_EVENTS
+}
+#[inline(always)]
+pub(crate) fn proc_in() -> usize {
+    CHANNEL_PROC_IN
+}
+#[inline(always)]
+pub(crate) fn proc_out() -> usize {
+    CHANNEL_PROC_OUT
+}
+#[inline(always)]
+pub(crate) fn socket() -> usize {
+    CHANNEL_SOCKET
+}
+#[inline(always)]
+pub(crate) fn stdio_in() -> usize {
+    CHANNEL_STDIO_IN
+}
+#[inline(always)]
+pub(crate) fn stdio_out() -> usize {
+    CHANNEL_STDIO_OUT
+}
+#[inline(always)]
+pub(crate) fn incomplete() -> usize {
+    REMOTE_UI_INCOMPLETE
+}
+#[inline(always)]
+pub(crate) fn ui_attached() -> *const bool {
+    (&raw const crate::startup::globals_retired::ui_client_attached).cast::<bool>()
+}
+#[inline(always)]
+pub(crate) fn ui_channel() -> *const u64 {
+    (&raw const crate::startup::globals_retired::ui_client_channel_id).cast::<u64>()
+}
+#[inline(always)]
+pub(crate) fn ui_error_exit() -> *const i32 {
+    (&raw const crate::startup::globals_retired::ui_client_error_exit).cast::<i32>()
+}
+#[inline(always)]
+pub(crate) fn get_mode() -> Option<crate::event::unpacker::Dispatch> {
+    // SAFETY: Returns the generated `handle_nvim_get_mode` RPC wrapper; no state is touched.
+    unsafe { crate::upcalls_l6_api::reovim_upcall_l6a_handle_nvim_get_mode() }
+}
+#[inline(always)]
+pub(crate) fn resize() -> Option<crate::event::unpacker::Dispatch> {
+    // SAFETY: Returns the generated `handle_nvim_ui_try_resize` RPC wrapper; no state is touched.
+    unsafe { crate::upcalls_l6_api::reovim_upcall_l6a_handle_nvim_ui_try_resize() }
+}
+#[inline(always)]
+pub(crate) fn paste() -> Option<crate::event::unpacker::Dispatch> {
+    // SAFETY: Returns the generated `handle_nvim_paste` RPC wrapper; no state is touched.
+    unsafe { crate::upcalls_l6_api::reovim_upcall_l6a_handle_nvim_paste() }
+}
+#[inline(always)]
+pub(crate) unsafe fn blocking() -> bool {
+    unsafe { input_blocking() }
+}
+#[inline(always)]
+pub(crate) unsafe fn error(a0: *mut Error, a1: i32, a2: *const u8) {
+    unsafe {
+        crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_rpc_error(
+            a0.cast(),
+            a1,
+            a2,
+        )
     }
 }
-
-fn host() -> *const Host {
-    &raw const reovim_rpc_channel_host
+#[inline(always)]
+pub(crate) unsafe fn raw_line(a0: *mut crate::event::unpacker::GridEvent) {
+    unsafe { ui_client_event_raw_line(a0.cast()) }
+}
+#[inline(always)]
+pub(crate) unsafe fn flush_ui(a0: *mut c_void) {
+    unsafe {
+        crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_remote_ui_flush_pending_data(
+            a0.cast(),
+        )
+    }
+}
+#[inline(always)]
+pub(crate) unsafe fn disconnect_ui(a0: u64, a1: *mut Error, a2: bool) {
+    unsafe {
+        crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_remote_ui_disconnect(
+            a0,
+            a1.cast(),
+            a2,
+        )
+    }
+}
+#[inline(always)]
+pub(crate) unsafe fn restart_ui() {
+    unsafe { ui_client_attach_to_restarted_server() }
+}
+#[inline(always)]
+pub(crate) unsafe fn log(a0: i32, a1: *const u8, a2: u64, a3: u32, a4: *const u8) {
+    unsafe { reovim_rpc_log(a0, a1, a2, a3, a4) }
+}
+#[inline(always)]
+pub(crate) unsafe fn log_read(a0: u64, a1: usize, a2: *mut c_void) {
+    unsafe { reovim_rpc_log_read(a0, a1, a2) }
+}
+#[inline(always)]
+pub(crate) unsafe fn log_error(a0: i32, a1: *const u8) {
+    unsafe { reovim_rpc_log_error(a0, a1) }
+}
+#[inline(always)]
+pub(crate) unsafe fn paste_error(a0: *const u8) {
+    unsafe { reovim_rpc_paste_error(a0) }
+}
+#[inline(always)]
+pub(crate) unsafe fn strerror(a0: i32) -> *const u8 {
+    UvError(a0).message_ptr()
+}
+#[inline(always)]
+pub(crate) fn epipe() -> i32 {
+    UV_EPIPE
 }
 
 // All 11 C function entry points of the retired `msgpack_rpc/channel.c`.
@@ -287,7 +250,7 @@ fn host() -> *const Host {
 /// # Safety
 /// Called during editor initialization on the main thread.
 pub unsafe extern "C" fn rpc_init() {
-    unsafe { reovim_rpc_channel_rpc_init(host()) }
+    unsafe { reovim_rpc_channel_rpc_init() }
 }
 
 /// `void rpc_start(Channel *channel)`
@@ -295,7 +258,7 @@ pub unsafe extern "C" fn rpc_init() {
 /// # Safety
 /// `channel` is a live `Channel` pointer.
 pub unsafe extern "C" fn rpc_start(channel: *mut c_void) {
-    unsafe { reovim_rpc_channel_rpc_start(channel, host()) }
+    unsafe { reovim_rpc_channel_rpc_start(channel) }
 }
 
 /// `bool rpc_send_event(uint64_t id, const char *name, Array args)`
@@ -303,7 +266,7 @@ pub unsafe extern "C" fn rpc_start(channel: *mut c_void) {
 /// # Safety
 /// `name` is a NUL-terminated string and `args` follows the C API `Array` contract.
 pub unsafe extern "C" fn rpc_send_event(id: u64, name: *const u8, args: Array) -> bool {
-    unsafe { reovim_rpc_channel_rpc_send_event(id, name, args, host()) }
+    unsafe { reovim_rpc_channel_rpc_send_event(id, name, args) }
 }
 
 /// `Object rpc_send_call(uint64_t id, const char *method_name, Array args, ArenaMem *result_mem, Error *err)`
@@ -318,7 +281,7 @@ pub unsafe extern "C" fn rpc_send_call(
     result_mem: *mut *mut Block,
     err: *mut Error,
 ) -> Object {
-    unsafe { reovim_rpc_channel_rpc_send_call(id, method_name, args, result_mem, err, host()) }
+    unsafe { reovim_rpc_channel_rpc_send_call(id, method_name, args, result_mem, err) }
 }
 
 /// `bool rpc_write_raw(uint64_t id, WBuffer *buffer)`
@@ -326,7 +289,7 @@ pub unsafe extern "C" fn rpc_send_call(
 /// # Safety
 /// `buffer` is an owned `WBuffer` transferred to the channel.
 pub unsafe extern "C" fn rpc_write_raw(id: u64, buffer: *mut wstream::Buffer) -> bool {
-    unsafe { reovim_rpc_channel_rpc_write_raw(id, buffer, host()) }
+    unsafe { reovim_rpc_channel_rpc_write_raw(id, buffer) }
 }
 
 /// `void rpc_close(Channel *channel)`
@@ -334,7 +297,7 @@ pub unsafe extern "C" fn rpc_write_raw(id: u64, buffer: *mut wstream::Buffer) ->
 /// # Safety
 /// `channel` is a live `Channel` pointer.
 pub unsafe extern "C" fn rpc_close(channel: *mut c_void) {
-    unsafe { reovim_rpc_channel_rpc_close(channel, host()) }
+    unsafe { reovim_rpc_channel_rpc_close(channel) }
 }
 
 /// `void rpc_free(Channel *channel)`
@@ -342,7 +305,7 @@ pub unsafe extern "C" fn rpc_close(channel: *mut c_void) {
 /// # Safety
 /// `channel` is a live `Channel` pointer being torn down.
 pub unsafe extern "C" fn rpc_free(channel: *mut c_void) {
-    unsafe { reovim_rpc_channel_rpc_free(channel, host()) }
+    unsafe { reovim_rpc_channel_rpc_free(channel) }
 }
 
 /// `void serialize_response(Channel *channel, MsgpackRpcRequestHandler handler, MessageType type, uint32_t response_id, Error *err, Object *arg)`
@@ -357,9 +320,7 @@ pub unsafe extern "C" fn serialize_response(
     err: *mut Error,
     arg: *mut Object,
 ) {
-    unsafe {
-        reovim_rpc_channel_serialize_response(channel, handler, kind, response_id, err, arg, host())
-    }
+    unsafe { reovim_rpc_channel_serialize_response(channel, handler, kind, response_id, err, arg) }
 }
 
 /// `void rpc_set_client_info(uint64_t id, Dict info)`
@@ -367,7 +328,7 @@ pub unsafe extern "C" fn serialize_response(
 /// # Safety
 /// `info` ownership transfers to the channel.
 pub unsafe extern "C" fn rpc_set_client_info(id: u64, info: Dict) {
-    unsafe { reovim_rpc_channel_rpc_set_client_info(id, info, host()) }
+    unsafe { reovim_rpc_channel_rpc_set_client_info(id, info) }
 }
 
 /// `Dict rpc_client_info(Channel *chan)`
@@ -375,7 +336,7 @@ pub unsafe extern "C" fn rpc_set_client_info(id: u64, info: Dict) {
 /// # Safety
 /// `chan` is a live `Channel` pointer.
 pub unsafe extern "C" fn rpc_client_info(chan: *mut c_void) -> Dict {
-    unsafe { reovim_rpc_channel_rpc_client_info(chan, host()) }
+    unsafe { reovim_rpc_channel_rpc_client_info(chan) }
 }
 
 /// `const char *get_client_info(Channel *chan, const char *key)`
@@ -383,7 +344,7 @@ pub unsafe extern "C" fn rpc_client_info(chan: *mut c_void) -> Dict {
 /// # Safety
 /// `chan` is a live `Channel` pointer and `key` is NUL-terminated.
 pub unsafe extern "C" fn get_client_info(chan: *mut c_void, key: *const u8) -> *const u8 {
-    unsafe { reovim_rpc_channel_get_client_info(chan, key, host()) }
+    unsafe { reovim_rpc_channel_get_client_info(chan, key) }
 }
 
 #[cfg(feature = "exitfree")]
@@ -392,5 +353,5 @@ pub unsafe extern "C" fn get_client_info(chan: *mut c_void, key: *const u8) -> *
 /// # Safety
 /// Called during `EXITFREE` shutdown.
 pub unsafe extern "C" fn rpc_free_all_mem() {
-    unsafe { super::reovim_rpc_channel_rpc_free_all_mem(host()) }
+    unsafe { super::reovim_rpc_channel_rpc_free_all_mem() }
 }

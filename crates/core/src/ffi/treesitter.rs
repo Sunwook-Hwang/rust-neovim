@@ -343,11 +343,7 @@ pub unsafe fn reovim_ts_input_chunk(
             position.column as usize,
             count,
             |number| {
-                let (text, length) = crate::storage::memline::ml_get_with_length(
-                    buffer,
-                    number,
-                    crate::host_tables::memline(),
-                );
+                let (text, length) = crate::storage::memline::ml_get_with_length(buffer, number);
                 (text.cast_const(), length.max(0) as usize)
             },
             |number| line_has_eol(number, count, binary, fixed, eol, no_eol),

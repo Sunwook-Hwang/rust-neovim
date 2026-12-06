@@ -181,16 +181,7 @@ mod upcall_exports {
     ) -> u64 {
         // SAFETY: Caller obeys Neovim `channel_connect` C ABI.
         unsafe {
-            ch::reovim_channel_channel_connect(
-                tcp,
-                address,
-                rpc_mode,
-                out,
-                timeout,
-                error,
-                req,
-                ch::native_host(),
-            )
+            ch::reovim_channel_channel_connect(tcp, address, rpc_mode, out, timeout, error, req)
         }
     }
 

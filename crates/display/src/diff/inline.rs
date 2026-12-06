@@ -1,7 +1,7 @@
 //! Find the byte ranges of changes on an editor line.
 use super::{
     Block, Buffers, SLOTS, active_slots,
-    compare::{copy_line, reovim_diff_equal_char, reovim_mbyte_host},
+    compare::{copy_line, reovim_diff_equal_char},
     reovim_diff_check_sanity,
     retired::diff_tabs,
     status::{Change, DiffLine},
@@ -16,14 +16,7 @@ use crate::{
 use core::{ffi::c_void, ptr};
 
 unsafe fn head(text: *const u8, offset: i32) -> i32 {
-    unsafe {
-        offset
-            - reovim_utf_head_off(
-                text,
-                text.add(offset as usize),
-                &raw const reovim_mbyte_host,
-            )
-    }
+    unsafe { offset - reovim_utf_head_off(text, text.add(offset as usize)) }
 }
 fn space(byte: u8) -> bool {
     matches!(byte, b' ' | b'\t')
@@ -92,14 +85,13 @@ unsafe fn diff_find_change_simple(
 ) -> bool {
     unsafe {
         let tabs = diff_tabs();
-        let w = tabs.windows();
         let flags = *tabs.flags;
         let text = if flags & 0x2000 == 0 {
             copy_line(load(win, crate::value::window::WIN_BUFFER), line)
         } else {
             ptr::null_mut()
         };
-        let buffers = &*field::<Buffers>(*w.current_tab(), tabs.buffers);
+        let buffers = &*field::<Buffers>(*crate::value::window::host::current_tab(), tabs.buffers);
         let offset = line - block.line[slot];
         let mut added = true;
         for i in active_slots(buffers).filter(|&i| i != slot && offset < block.count[i]) {
@@ -107,11 +99,7 @@ unsafe fn diff_find_change_simple(
             if text.is_null() {
                 break;
             }
-            let peer = reovim_ml_get_buf(
-                buffers[i],
-                block.line[i] + offset,
-                &raw const crate::storage::memline::native::REOVIM_MEMLINE_HOST.0,
-            );
+            let peer = reovim_ml_get_buf(buffers[i], block.line[i] + offset);
             compare_ends(text, peer, flags, first, last);
         }
         xfree(text.cast());
@@ -127,8 +115,7 @@ pub(super) unsafe extern "C" fn reovim_diff_find_change(
 ) -> bool {
     unsafe {
         let tabs = diff_tabs();
-        let w = tabs.windows();
-        let buffers = &*field::<Buffers>(*w.current_tab(), tabs.buffers);
+        let buffers = &*field::<Buffers>(*crate::value::window::host::current_tab(), tabs.buffers);
         let Some(slot) = super::buffer_slot(buffers, load(win, crate::value::window::WIN_BUFFER))
         else {
             return false;
@@ -185,7 +172,10 @@ pub(super) unsafe extern "C" fn reovim_diff_find_change(
             slot: slot as i32,
             offset: off,
         });
-        let buffers = &*field::<[*mut c_void; SLOTS]>(*w.current_tab(), tabs.buffers);
+        let buffers = &*field::<[*mut c_void; SLOTS]>(
+            *crate::value::window::host::current_tab(),
+            tabs.buffers,
+        );
         count == 1
             && at == array.len
             && active_slots(buffers).all(|i| {

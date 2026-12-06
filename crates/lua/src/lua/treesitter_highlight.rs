@@ -1881,7 +1881,7 @@ unsafe extern "C-unwind" fn ts_match_injections(s: *mut State) -> i32 {
             return 1;
         }
         let buf = lua_tointeger(s, 1) as i32;
-        let buf_ptr = crate::api::helpers::reovim_api_helpers_host.find_buffer(buf);
+        let buf_ptr = crate::api::helpers::find_buffer(buf);
         if buf_ptr.is_null() {
             lua_pushboolean(s, 0);
             return 1;

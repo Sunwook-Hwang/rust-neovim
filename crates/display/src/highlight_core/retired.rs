@@ -5,7 +5,7 @@
 //! (checked by `tests/render_retired_highlight_verify.py`).
 #![allow(non_upper_case_globals)]
 use super::{
-    ApiArray, ApiDict, ApiError, ApiObject, ApiString, Arena, HlAttrs, Host, Map, Set,
+    ApiArray, ApiDict, ApiError, ApiObject, ApiString, Arena, HlAttrs, Map, Set,
     dictionary::{self, KeyHighlight, KeyTerm},
     namespace,
 };
@@ -103,58 +103,54 @@ pub(super) unsafe extern "C" fn hl_remote_define(
     }
 }
 // SAFETY: the tables are immutable; their pointers name process-lifetime data and code.
-#[unsafe(no_mangle)]
-pub static reovim_highlight_core_host: Host = Host(0);
-
 // C entry points of the retired file.
-const H: &Host = &reovim_highlight_core_host;
 macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
  /// # Safety
  /// Retains the C entry point of the retired `highlight.c`; same contract as the C function.
  #[unsafe(export_name = $c)] pub unsafe extern "C-unwind" fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
 }}
-entry!("highlight_init",entry_highlight_init,()->(),super::highlight_init(H));
-entry!("highlight_use_hlstate",entry_highlight_use_hlstate,()->bool,super::highlight_use_hlstate(H));
-entry!("ui_send_all_hls",entry_ui_send_all_hls,(ui:*mut c_void)->(),super::ui_send_all_hls(ui,H));
+entry!("highlight_init",entry_highlight_init,()->(),super::highlight_init());
+entry!("highlight_use_hlstate",entry_highlight_use_hlstate,()->bool,super::highlight_use_hlstate());
+entry!("ui_send_all_hls",entry_ui_send_all_hls,(ui:*mut c_void)->(),super::ui_send_all_hls(ui));
 entry!("hl_get_syn_attr",entry_hl_get_syn_attr,(ns_id:i32,idx:i32,at_en:HlAttrs)->i32,
-    super::hl_get_syn_attr(ns_id,idx,at_en,H));
+    super::hl_get_syn_attr(ns_id,idx,at_en));
 entry!("ns_hl_def",entry_ns_hl_def,(ns_id:i32,hl_id:i32,attrs:HlAttrs,link_id:i32,
-    dict:*mut KeyHighlight)->(),namespace::ns_hl_def(ns_id,hl_id,attrs,link_id,dict,H));
+    dict:*mut KeyHighlight)->(),namespace::ns_hl_def(ns_id,hl_id,attrs,link_id,dict));
 entry!("ns_get_hl",entry_ns_get_hl,(ns_hl:*mut i32,hl_id:i32,link:bool,nodefault:bool)->i32,
-    namespace::ns_get_hl(ns_hl,hl_id,link,nodefault,H));
-entry!("hl_check_ns",entry_hl_check_ns,()->bool,namespace::hl_check_ns(H));
+    namespace::ns_get_hl(ns_hl,hl_id,link,nodefault));
+entry!("hl_check_ns",entry_hl_check_ns,()->bool,namespace::hl_check_ns());
 entry!("win_check_ns_hl",entry_win_check_ns_hl,(wp:*mut c_void)->bool,
-    namespace::win_check_ns_hl(wp,H));
+    namespace::win_check_ns_hl(wp));
 entry!("hl_ns_get_attrs",entry_hl_ns_get_attrs,(ns_id:i32,hl_id:i32,optional:*mut bool,
-    attrs:*mut HlAttrs)->bool,namespace::hl_ns_get_attrs(ns_id,hl_id,optional,attrs,H));
+    attrs:*mut HlAttrs)->bool,namespace::hl_ns_get_attrs(ns_id,hl_id,optional,attrs));
 entry!("hl_get_ui_attr",entry_hl_get_ui_attr,(ns_id:i32,idx:i32,final_id:i32,optional:bool)->i32,
-    super::hl_get_ui_attr(ns_id,idx,final_id,optional,H));
+    super::hl_get_ui_attr(ns_id,idx,final_id,optional));
 entry!("hl_apply_winblend",entry_hl_apply_winblend,(winbl:i32,attr:i32)->i32,
-    super::hl_apply_winblend(winbl,attr,H));
+    super::hl_apply_winblend(winbl,attr));
 entry!("update_window_hl",entry_update_window_hl,(wp:*mut c_void,invalid:bool)->(),
-    namespace::update_window_hl(wp,invalid,H));
-entry!("update_ns_hl",entry_update_ns_hl,(ns_id:i32)->(),namespace::update_ns_hl(ns_id,H));
-entry!("win_bg_attr",entry_win_bg_attr,(wp:*mut c_void)->i32,namespace::win_bg_attr(wp,H));
-entry!("hl_get_underline",entry_hl_get_underline,()->i32,super::hl_get_underline(H));
-entry!("hl_add_url",entry_hl_add_url,(attr:i32,url:*const u8)->i32,super::hl_add_url(attr,url,H));
-entry!("hl_get_url",entry_hl_get_url,(index:u32)->*const u8,super::hl_get_url(index,H));
+    namespace::update_window_hl(wp,invalid));
+entry!("update_ns_hl",entry_update_ns_hl,(ns_id:i32)->(),namespace::update_ns_hl(ns_id));
+entry!("win_bg_attr",entry_win_bg_attr,(wp:*mut c_void)->i32,namespace::win_bg_attr(wp));
+entry!("hl_get_underline",entry_hl_get_underline,()->i32,super::hl_get_underline());
+entry!("hl_add_url",entry_hl_add_url,(attr:i32,url:*const u8)->i32,super::hl_add_url(attr,url));
+entry!("hl_get_url",entry_hl_get_url,(index:u32)->*const u8,super::hl_get_url(index));
 entry!("hl_get_term_attr",entry_hl_get_term_attr,(aep:*mut HlAttrs)->i32,
-    super::hl_get_term_attr(aep,H));
-entry!("clear_hl_tables",entry_clear_hl_tables,(reinit:bool)->(),super::clear_hl_tables(reinit,H));
-entry!("hl_invalidate_blends",entry_hl_invalidate_blends,()->(),super::hl_invalidate_blends(H));
+    super::hl_get_term_attr(aep));
+entry!("clear_hl_tables",entry_clear_hl_tables,(reinit:bool)->(),super::clear_hl_tables(reinit));
+entry!("hl_invalidate_blends",entry_hl_invalidate_blends,()->(),super::hl_invalidate_blends());
 entry!("hl_combine_attr",entry_hl_combine_attr,(char_attr:i32,prim_attr:i32)->i32,
-    super::hl_combine_attr(char_attr,prim_attr,H));
+    super::hl_combine_attr(char_attr,prim_attr));
 entry!("hl_blend_attrs",entry_hl_blend_attrs,(back_attr:i32,front_attr:i32,through:*mut bool)->i32,
-    super::hl_blend_attrs(back_attr,front_attr,through,H));
-entry!("syn_attr2entry",entry_syn_attr2entry,(attr:i32)->HlAttrs,super::syn_attr2entry(attr,H));
+    super::hl_blend_attrs(back_attr,front_attr,through));
+entry!("syn_attr2entry",entry_syn_attr2entry,(attr:i32)->HlAttrs,super::syn_attr2entry(attr));
 entry!("hl_get_attr_by_id",entry_hl_get_attr_by_id,(attr_id:i64,rgb:bool,arena:*mut Arena,
-    err:*mut ApiError)->ApiDict,super::hl_get_attr_by_id(attr_id,rgb,arena,err,H));
+    err:*mut ApiError)->ApiDict,super::hl_get_attr_by_id(attr_id,rgb,arena,err));
 entry!("hlattrs2dict",entry_hlattrs2dict,(hl:*mut ApiDict,hl_attrs:*mut ApiDict,ae:HlAttrs,
-    use_rgb:bool,short_keys:bool)->(),dictionary::hlattrs2dict(hl,hl_attrs,ae,use_rgb,short_keys,H));
+    use_rgb:bool,short_keys:bool)->(),dictionary::hlattrs2dict(hl,hl_attrs,ae,use_rgb,short_keys));
 entry!("dict2hlattrs",entry_dict2hlattrs,(dict:*mut KeyHighlight,use_rgb:bool,link_id:*mut i32,
     base:*mut HlAttrs,err:*mut ApiError)->HlAttrs,
-    dictionary::dict2hlattrs(dict,use_rgb,link_id,base,err,H));
+    dictionary::dict2hlattrs(dict,use_rgb,link_id,base,err));
 entry!("object_to_color",entry_object_to_color,(val:ApiObject,key:*mut u8,rgb:bool,
-    err:*mut ApiError)->i32,dictionary::object_to_color(val,key,rgb,err,H));
+    err:*mut ApiError)->i32,dictionary::object_to_color(val,key,rgb,err));
 entry!("hl_inspect",entry_hl_inspect,(attr:i32,arena:*mut Arena)->ApiArray,
-    super::hl_inspect(attr,arena,H));
+    super::hl_inspect(attr,arena));

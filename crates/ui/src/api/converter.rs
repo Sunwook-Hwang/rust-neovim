@@ -1,6 +1,6 @@
 #![allow(unused_variables, clippy::only_used_in_recursion)]
 //! Object conversion extends the existing Rust iterative typval walker.
-use super::helpers::{self, Host};
+use super::helpers;
 use crate::decoration::{
     ApiArray as Array, ApiData, ApiError as Error, ApiObject as Object, ApiString as String,
 };
@@ -21,14 +21,13 @@ pub struct Encoded {
 }
 struct Context {
     encoded: *mut Encoded,
-    host: *const Host,
     inline: *mut Object,
 }
-unsafe fn push(h: &Host, e: *mut Encoded, inline: *mut Object, o: Object) {
+unsafe fn push(e: *mut Encoded, inline: *mut Object, o: Object) {
     unsafe {
         let a = ptr::addr_of_mut!((*e).stack);
         if (*a).size == (*a).capacity {
-            grow(h, a, inline);
+            grow(a, inline);
         }
         (*a).items.add((*a).size).write(o);
         (*a).size += 1;
@@ -37,7 +36,7 @@ unsafe fn push(h: &Host, e: *mut Encoded, inline: *mut Object, o: Object) {
 // Object-stack growth is rare with the private inline storage.
 #[cold]
 #[inline(never)]
-unsafe fn grow(h: &Host, a: *mut Array, inline: *mut Object) {
+unsafe fn grow(a: *mut Array, inline: *mut Object) {
     unsafe {
         let capacity = if (*a).capacity == 0 {
             2
@@ -45,20 +44,14 @@ unsafe fn grow(h: &Host, a: *mut Array, inline: *mut Object) {
             (*a).capacity * 2
         };
         if (*a).items == inline {
-            let p = allocation::reovim_xmalloc(
-                capacity * mem::size_of::<Object>(),
-                crate::api::helpers::helpers_hf::allocation(),
-            )
-            .cast::<Object>();
+            let p =
+                allocation::reovim_xmalloc(capacity * mem::size_of::<Object>()).cast::<Object>();
             ptr::copy_nonoverlapping((*a).items, p, (*a).size);
             (*a).items = p;
         } else {
-            (*a).items = allocation::reovim_xrealloc(
-                (*a).items.cast(),
-                capacity * mem::size_of::<Object>(),
-                crate::api::helpers::helpers_hf::allocation(),
-            )
-            .cast();
+            (*a).items =
+                allocation::reovim_xrealloc((*a).items.cast(), capacity * mem::size_of::<Object>())
+                    .cast();
         }
         (*a).capacity = capacity;
     }
@@ -76,7 +69,7 @@ unsafe fn last(e: *mut Encoded) -> *mut Object {
         (*e).stack.items.add((*e).stack.size - 1)
     }
 }
-unsafe fn cbuf(h: &Host, e: *mut Encoded, p: *const u8, n: usize) -> Object {
+unsafe fn cbuf(e: *mut Encoded, p: *const u8, n: usize) -> Object {
     unsafe {
         Object {
             kind: 4,
@@ -92,7 +85,6 @@ unsafe fn cbuf(h: &Host, e: *mut Encoded, p: *const u8, n: usize) -> Object {
                     }
                 } else {
                     helpers::arena_string(
-                        h,
                         (*e).arena,
                         String {
                             data: p.cast_mut(),
@@ -104,16 +96,15 @@ unsafe fn cbuf(h: &Host, e: *mut Encoded, p: *const u8, n: usize) -> Object {
         }
     }
 }
-unsafe fn list_start_inline(h: &Host, e: *mut Encoded, n: usize, inline: *mut Object) {
+unsafe fn list_start_inline(e: *mut Encoded, n: usize, inline: *mut Object) {
     unsafe {
         push(
-            h,
             e,
             inline,
             Object {
                 kind: 5,
                 data: ApiData {
-                    array: helpers::arena_array(h, (*e).arena, n),
+                    array: helpers::arena_array((*e).arena, n),
                 },
             },
         );
@@ -137,16 +128,15 @@ unsafe fn list_end(e: *mut Encoded) {
         debug_assert_eq!((*parent).data.array.size, (*parent).data.array.capacity);
     }
 }
-unsafe fn dict_start_inline(h: &Host, e: *mut Encoded, n: usize, inline: *mut Object) {
+unsafe fn dict_start_inline(e: *mut Encoded, n: usize, inline: *mut Object) {
     unsafe {
         push(
-            h,
             e,
             inline,
             Object {
                 kind: 6,
                 data: ApiData {
-                    dict: helpers::arena_dict(h, (*e).arena, n),
+                    dict: helpers::arena_dict((*e).arena, n),
                 },
             },
         );
@@ -218,7 +208,7 @@ pub(crate) unsafe fn output_numeric(context: *mut c_void, kind: i32, number: i64
                 data: ApiData { integer: number },
             }
         };
-        push(&*(*ctx).host, (*ctx).encoded, (*ctx).inline, object);
+        push((*ctx).encoded, (*ctx).inline, object);
         true
     }
 }
@@ -226,23 +216,20 @@ pub(crate) unsafe fn output_numeric(context: *mut c_void, kind: i32, number: i64
 pub(crate) unsafe fn output_text(context: *mut c_void, bytes: *const u8, length: usize) -> bool {
     unsafe {
         let ctx = context.cast::<Context>();
-        let h = &*(*ctx).host;
-        let object = cbuf(h, (*ctx).encoded, bytes, length);
-        push(h, (*ctx).encoded, (*ctx).inline, object);
+        let object = cbuf((*ctx).encoded, bytes, length);
+        push((*ctx).encoded, (*ctx).inline, object);
         true
     }
 }
 pub(crate) unsafe fn output(context: *mut c_void, event: &encoding::Event) -> bool {
     unsafe {
         let ctx = context.cast::<Context>();
-        let h = &*(*ctx).host;
         let e = (*ctx).encoded;
         let inline = (*ctx).inline;
         match event.kind {
             0 => {}
-            1 | 8 | 23 => push(h, e, inline, helpers::nil()),
+            1 | 8 | 23 => push(e, inline, helpers::nil()),
             2 => push(
-                h,
                 e,
                 inline,
                 Object {
@@ -253,7 +240,6 @@ pub(crate) unsafe fn output(context: *mut c_void, event: &encoding::Event) -> bo
                 },
             ),
             3 | 4 => push(
-                h,
                 e,
                 inline,
                 Object {
@@ -264,7 +250,6 @@ pub(crate) unsafe fn output(context: *mut c_void, event: &encoding::Event) -> bo
                 },
             ),
             5 => push(
-                h,
                 e,
                 inline,
                 Object {
@@ -275,8 +260,8 @@ pub(crate) unsafe fn output(context: *mut c_void, event: &encoding::Event) -> bo
                 },
             ),
             6 | 7 => {
-                let o = cbuf(h, e, event.bytes, event.length);
-                push(h, e, inline, o);
+                let o = cbuf(e, event.bytes, event.length);
+                push(e, inline, o);
             }
             9 => {
                 let blob = event.container.cast::<value::Blob>();
@@ -285,36 +270,28 @@ pub(crate) unsafe fn output(context: *mut c_void, event: &encoding::Event) -> bo
                 } else {
                     (*blob).array.data
                 };
-                let o = cbuf(h, e, p, event.length);
-                push(h, e, inline, o);
+                let o = cbuf(e, p, event.length);
+                push(e, inline, o);
             }
             10 => {
                 let function = if event.bytes.is_null() {
                     ptr::null_mut()
                 } else {
-                    userfunc::reovim_user_find_func(
-                        crate::api::helpers::helpers_hf::user(),
-                        event.bytes,
-                    )
+                    userfunc::reovim_user_find_func(event.bytes)
                 };
                 if !function.is_null() && (*function).flags & 0x800 != 0 {
                     push(
-                        h,
                         e,
                         inline,
                         Object {
                             kind: 7,
                             data: ApiData {
-                                lua_ref: crate::upcalls::reovim_lua_copy_ref(
-                                    (*function).lua_ref,
-                                    crate::api::helpers::helpers_hf::lua(),
-                                ),
+                                lua_ref: crate::upcalls::reovim_lua_copy_ref((*function).lua_ref),
                             },
                         },
                     );
                 } else if let Some((engine, id)) = function.as_ref().and_then(|f| f.script_ref()) {
                     push(
-                        h,
                         e,
                         inline,
                         crate::script::api_object::script_ref_object(
@@ -323,11 +300,10 @@ pub(crate) unsafe fn output(context: *mut c_void, event: &encoding::Event) -> bo
                         ),
                     );
                 } else {
-                    push(h, e, inline, helpers::nil());
+                    push(e, inline, helpers::nil());
                 }
             }
             14 => push(
-                h,
                 e,
                 inline,
                 Object {
@@ -337,11 +313,10 @@ pub(crate) unsafe fn output(context: *mut c_void, event: &encoding::Event) -> bo
                     },
                 },
             ),
-            15 => list_start_inline(h, e, event.length, inline),
+            15 => list_start_inline(e, event.length, inline),
             16 => list_between(e),
             17 => list_end(e),
             18 => push(
-                h,
                 e,
                 inline,
                 Object {
@@ -351,7 +326,7 @@ pub(crate) unsafe fn output(context: *mut c_void, event: &encoding::Event) -> bo
                     },
                 },
             ),
-            19 => dict_start_inline(h, e, event.length, inline),
+            19 => dict_start_inline(e, event.length, inline),
             20 => dict_between(e),
             21 => after_key(e),
             22 => dict_end(e),
@@ -391,7 +366,7 @@ unsafe fn primitive_object(tv: *const Value) -> Option<Object> {
 pub(crate) unsafe fn direct_leaf(tv: *const Value) -> bool {
     unsafe { matches!((*tv).kind, 2 | 10) || primitive_object(tv).is_some() }
 }
-unsafe fn leaf_object(h: &Host, tv: *const Value, arena: *mut Arena, reuse: bool) -> Object {
+unsafe fn leaf_object(tv: *const Value, arena: *mut Arena, reuse: bool) -> Object {
     unsafe {
         if let Some(o) = primitive_object(tv) {
             return o;
@@ -428,7 +403,6 @@ unsafe fn leaf_object(h: &Host, tv: *const Value, arena: *mut Arena, reuse: bool
                     }
                 } else {
                     helpers::arena_string(
-                        h,
                         arena,
                         String {
                             data: p.cast_mut(),
@@ -443,17 +417,16 @@ unsafe fn leaf_object(h: &Host, tv: *const Value, arena: *mut Arena, reuse: bool
 pub(crate) unsafe fn output_leaf(context: *mut c_void, tv: *const Value) {
     unsafe {
         let ctx = &*context.cast::<Context>();
-        let h = &*ctx.host;
         let e = ctx.encoded;
-        let o = leaf_object(h, tv, (*e).arena, (*e).reuse);
-        push(h, e, ctx.inline, o);
+        let o = leaf_object(tv, (*e).arena, (*e).reuse);
+        push(e, ctx.inline, o);
     }
 }
 pub(crate) unsafe fn output_list_leaf(context: *mut c_void, tv: *const Value) {
     unsafe {
         let ctx = &*context.cast::<Context>();
         let e = ctx.encoded;
-        let o = leaf_object(&*ctx.host, tv, (*e).arena, (*e).reuse);
+        let o = leaf_object(tv, (*e).arena, (*e).reuse);
         let parent = last(e);
         debug_assert_eq!((*parent).kind, 5);
         let a = ptr::addr_of_mut!((*parent).data.array);
@@ -462,20 +435,18 @@ pub(crate) unsafe fn output_list_leaf(context: *mut c_void, tv: *const Value) {
         (*a).size += 1;
     }
 }
-pub unsafe fn vim_to_object(h: &Host, tv: *mut Value, arena: *mut Arena, reuse: bool) -> Object {
+pub unsafe fn vim_to_object(tv: *mut Value, arena: *mut Arena, reuse: bool) -> Object {
     unsafe {
         if direct_leaf(tv) {
-            crate::value::expression::evaluator::reovim_get_copyID(
-                crate::api::helpers::helpers_hf::evaluator(),
-            );
-            return leaf_object(h, tv, arena, reuse);
+            crate::value::expression::evaluator::reovim_get_copyID();
+            return leaf_object(tv, arena, reuse);
         }
-        container_to_object(h, tv, arena, reuse)
+        container_to_object(tv, arena, reuse)
     }
 }
 // Do not charge the private container stack frame to primitive return values.
 #[inline(never)]
-unsafe fn container_to_object(h: &Host, tv: *mut Value, arena: *mut Arena, reuse: bool) -> Object {
+unsafe fn container_to_object(tv: *mut Value, arena: *mut Arena, reuse: bool) -> Object {
     unsafe {
         let mut edata = mem::MaybeUninit::<Encoded>::uninit();
         let e = edata.as_mut_ptr();
@@ -489,35 +460,18 @@ unsafe fn container_to_object(h: &Host, tv: *mut Value, arena: *mut Arena, reuse
         });
         ptr::addr_of_mut!((*e).arena).write(arena);
         ptr::addr_of_mut!((*e).reuse).write(reuse);
-        let mut context = Context {
-            encoded: e,
-            host: h,
-            inline,
-        };
-        let result = encoding::encode_api_objects(
-            crate::api::helpers::helpers_hf::evaluator(),
-            ptr::addr_of_mut!(context).cast(),
-            tv,
-        );
+        let mut context = Context { encoded: e, inline };
+        let result = encoding::encode_api_objects(ptr::addr_of_mut!(context).cast(), tv);
         assert_eq!(result, 1);
         assert_eq!((*e).stack.size, 1);
         let o = *(*e).stack.items;
         if (*e).stack.items != inline {
-            allocation::reovim_xfree(
-                (*e).stack.items.cast(),
-                crate::api::helpers::helpers_hf::allocation(),
-            );
+            allocation::reovim_xfree((*e).stack.items.cast());
         }
         o
     }
 }
-pub unsafe fn object_to_vim(
-    h: &Host,
-    obj: *mut Object,
-    tv: *mut Value,
-    take: bool,
-    _err: *mut Error,
-) {
+pub unsafe fn object_to_vim(obj: *mut Object, tv: *mut Value, take: bool, _err: *mut Error) {
     unsafe {
         (*tv).kind = 0;
         (*tv).lock = 0;
@@ -546,28 +500,15 @@ pub unsafe fn object_to_vim(
             }
             4 => {
                 let s = (*obj).data.string;
-                *tv = value::decode::reovim_decode_string(
-                    crate::api::helpers::helpers_hf::decode(),
-                    s.data,
-                    s.size,
-                    false,
-                    false,
-                );
+                *tv = value::decode::reovim_decode_string(s.data, s.size, false, false);
             }
             5 => {
                 let a = (*obj).data.array;
-                let list = value::reovim_tv_list_alloc(
-                    crate::api::helpers::helpers_hf::values(),
-                    a.size as isize,
-                );
+                let list = value::reovim_tv_list_alloc(a.size as isize);
                 for i in 0..a.size {
                     let mut item = mem::MaybeUninit::<Value>::uninit();
-                    object_to_vim(h, a.items.add(i), item.as_mut_ptr(), take, _err);
-                    value::reovim_tv_list_append_owned_tv(
-                        crate::api::helpers::helpers_hf::values(),
-                        list,
-                        item.assume_init(),
-                    );
+                    object_to_vim(a.items.add(i), item.as_mut_ptr(), take, _err);
+                    value::reovim_tv_list_append_owned_tv(list, item.assume_init());
                 }
                 (*list).refs += 1;
                 (*tv).kind = 4;
@@ -575,27 +516,21 @@ pub unsafe fn object_to_vim(
             }
             6 => {
                 let d = (*obj).data.dict;
-                let dict = value::reovim_tv_dict_alloc(crate::api::helpers::helpers_hf::values());
+                let dict = value::reovim_tv_dict_alloc();
                 for i in 0..d.size {
                     let p = d.items.add(i);
                     let key = (*p).key;
                     let item = value::reovim_tv_dict_item_alloc_len(
-                        crate::api::helpers::helpers_hf::values(),
                         key.data,
                         helpers::bytes(key.data).len(),
                     );
                     object_to_vim(
-                        h,
                         ptr::addr_of_mut!((*p).value),
                         ptr::addr_of_mut!((*item).value),
                         take,
                         _err,
                     );
-                    value::reovim_tv_dict_add(
-                        crate::api::helpers::helpers_hf::values(),
-                        dict,
-                        item,
-                    );
+                    value::reovim_tv_dict_add(dict, item);
                 }
                 (*dict).refs += 1;
                 (*tv).kind = 5;
@@ -607,21 +542,12 @@ pub unsafe fn object_to_vim(
                     (*obj).data.lua_ref = -2;
                     reference
                 } else {
-                    crate::upcalls::reovim_lua_copy_ref(
-                        (*obj).data.lua_ref,
-                        crate::api::helpers::helpers_hf::lua(),
-                    )
+                    crate::upcalls::reovim_lua_copy_ref((*obj).data.lua_ref)
                 };
-                let name = userfunc::reovim_user_register_luafunc(
-                    crate::api::helpers::helpers_hf::user(),
-                    reference,
-                );
+                let name = userfunc::reovim_user_register_luafunc(reference);
                 (*tv).kind = 3;
                 (*tv).data = Payload {
-                    string: allocation::reovim_xstrdup(
-                        name,
-                        crate::api::helpers::helpers_hf::allocation(),
-                    ),
+                    string: allocation::reovim_xstrdup(name),
                 };
             }
             crate::script::api_object::SCRIPT_REF => {
@@ -633,17 +559,10 @@ pub unsafe fn object_to_vim(
                     } else {
                         crate::script::copy_ref(engine, id)
                     };
-                    let name = userfunc::register_script_ref(
-                        &*crate::api::helpers::helpers_hf::user(),
-                        engine,
-                        reference,
-                    );
+                    let name = userfunc::register_script_ref(engine, reference);
                     (*tv).kind = 3;
                     (*tv).data = Payload {
-                        string: allocation::reovim_xstrdup(
-                            name,
-                            crate::api::helpers::helpers_hf::allocation(),
-                        ),
+                        string: allocation::reovim_xstrdup(name),
                     };
                 }
             }
@@ -672,10 +591,9 @@ pub unsafe fn script_arg_with_strings(
     // SAFETY: no arena and no reuse means the converter returns an owned API
     // value. from_api copies the data and roots before it is freed.
     unsafe {
-        let host = &helpers::reovim_api_helpers_host;
-        let object = vim_to_object(host, tv, ptr::null_mut(), false);
+        let object = vim_to_object(tv, ptr::null_mut(), false);
         let argument = crate::script::api_object::from_api_with_strings(&object, decode);
-        helpers::free_object(host, object);
+        helpers::free_object(object);
         argument
     }
 }
@@ -698,13 +616,7 @@ pub unsafe fn script_result_with_strings(
     let mut object = arena.object_with_strings(result, encode);
     // SAFETY: borrowed API values keep their refs until conversion finishes.
     unsafe {
-        object_to_vim(
-            &helpers::reovim_api_helpers_host,
-            &mut object,
-            tv,
-            false,
-            ptr::null_mut(),
-        );
+        object_to_vim(&mut object, tv, false, ptr::null_mut());
     }
 }
 
@@ -739,19 +651,14 @@ pub(crate) unsafe fn call_script_ref(
 macro_rules! export{($name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
  /// # Safety
  /// Host and arguments obey Native converter layouts and ownership.
- pub unsafe extern "C" fn $name(h:*const Host,$($arg:$ty),*)->$ret{unsafe{$kernel(&*h,$($arg),*)}}
+ pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret{unsafe{$kernel($($arg),*)}}
 }}
 export!(reovim_api_vim_to_object,vim_to_object,(tv:*mut Value,arena:*mut Arena,reuse:bool)->Object);
 export!(reovim_api_object_to_vim_take_luaref,object_to_vim,(o:*mut Object,tv:*mut Value,take:bool,err:*mut Error)->());
 /// # Safety
 /// Input Object remains borrowed; tv is writable and uninitialized.
-pub unsafe extern "C" fn reovim_api_object_to_vim(
-    h: *const Host,
-    mut o: Object,
-    tv: *mut Value,
-    err: *mut Error,
-) {
-    unsafe { object_to_vim(&*h, &mut o, tv, false, err) }
+pub unsafe extern "C" fn reovim_api_object_to_vim(mut o: Object, tv: *mut Value, err: *mut Error) {
+    unsafe { object_to_vim(&mut o, tv, false, err) }
 }
 
 /// # Safety
@@ -761,7 +668,7 @@ pub unsafe extern "C" fn reovim_api_vim_to_object_native(
     arena: *mut Arena,
     reuse: bool,
 ) -> Object {
-    unsafe { vim_to_object(&helpers::reovim_api_helpers_host, tv, arena, reuse) }
+    unsafe { vim_to_object(tv, arena, reuse) }
 }
 
 /// # Safety
@@ -772,7 +679,7 @@ pub unsafe extern "C" fn reovim_api_object_to_vim_take_luaref_native(
     take: bool,
     err: *mut Error,
 ) {
-    unsafe { object_to_vim(&helpers::reovim_api_helpers_host, o, tv, take, err) }
+    unsafe { object_to_vim(o, tv, take, err) }
 }
 
 /// # Safety
@@ -782,7 +689,7 @@ pub unsafe extern "C" fn reovim_api_object_to_vim_native(
     tv: *mut Value,
     err: *mut Error,
 ) {
-    unsafe { object_to_vim(&helpers::reovim_api_helpers_host, &mut o, tv, false, err) }
+    unsafe { object_to_vim(&mut o, tv, false, err) }
 }
 
 // `api/private/converter.c` is not compiled under REOVIM_RUST_CORE.
@@ -793,13 +700,13 @@ pub unsafe extern "C" fn entry_vim_to_object(
     arena: *mut Arena,
     reuse: bool,
 ) -> Object {
-    unsafe { vim_to_object(&helpers::reovim_api_helpers_host, tv, arena, reuse) }
+    unsafe { vim_to_object(tv, arena, reuse) }
 }
 
 /// # Safety
 /// Retains Neovim's `object_to_vim` C entry point contract.
 pub unsafe extern "C" fn entry_object_to_vim(mut o: Object, tv: *mut Value, err: *mut Error) {
-    unsafe { object_to_vim(&helpers::reovim_api_helpers_host, &mut o, tv, false, err) }
+    unsafe { object_to_vim(&mut o, tv, false, err) }
 }
 
 /// # Safety
@@ -810,7 +717,7 @@ pub unsafe extern "C" fn entry_object_to_vim_take_luaref(
     take: bool,
     err: *mut Error,
 ) {
-    unsafe { object_to_vim(&helpers::reovim_api_helpers_host, o, tv, take, err) }
+    unsafe { object_to_vim(o, tv, take, err) }
 }
 
 pub(crate) mod direct {
@@ -821,8 +728,6 @@ pub(crate) mod direct {
         arena: *mut Arena,
         reuse_strdata: bool,
     ) -> Object {
-        unsafe {
-            reovim_api_vim_to_object(crate::host_tables::api_helpers(), tv, arena, reuse_strdata)
-        }
+        unsafe { reovim_api_vim_to_object(tv, arena, reuse_strdata) }
     }
 }

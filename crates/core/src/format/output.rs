@@ -748,13 +748,7 @@ pub(crate) unsafe fn arena_push_bytes(
 ) -> crate::decoration::ApiString {
     unsafe {
         let len = bytes.len();
-        let buffer = crate::allocation::reovim_arena_alloc(
-            arena,
-            len + 1,
-            false,
-            strings_retired::format_allocation_host(),
-        )
-        .cast::<u8>();
+        let buffer = crate::allocation::reovim_arena_alloc(arena, len + 1, false).cast::<u8>();
         if len > 0 {
             ptr::copy_nonoverlapping(bytes.as_ptr(), buffer, len);
         }

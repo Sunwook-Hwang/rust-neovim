@@ -24,7 +24,7 @@ pub(super) unsafe fn adjust_slashes(path: *mut u8) {
         if *path == b'`' && len > 2 && *path.add(len - 1) == b'`' {
             return;
         }
-        let normal = crate::paths::native_paths().separator_byte();
+        let normal = crate::paths::native::separator_byte();
         let opposite = if normal == b'/' { b'\\' } else { b'/' };
         let mut p = path;
         while *p != 0 {
@@ -38,9 +38,8 @@ pub(super) unsafe fn adjust_slashes(path: *mut u8) {
 #[inline]
 unsafe fn duplicate(text: *const u8) -> *mut u8 {
     unsafe {
-        let r = &super::retired::reovim_regex_host;
         let size = crate::text::length(text) + 1;
-        let result = r.alloc(size).cast();
+        let result = crate::regex::alloc(size).cast();
         ptr::copy_nonoverlapping(text, result, size);
         result
     }
@@ -52,7 +51,6 @@ pub(super) unsafe fn expand(
     frame: *mut c_void,
 ) -> *mut u8 {
     unsafe {
-        let r = &super::retired::reovim_regex_host;
         let mut expanded = ptr::null_mut();
         if expand
             && crate::paths::reovim_path_wild(filename, PATH_FLAGS, 0)
@@ -84,7 +82,7 @@ pub(super) unsafe fn expand(
         {
             let tail = crate::paths::path_tail(tag_file);
             if tail != tag_file {
-                result = r.alloc(MAX_PATH).cast::<u8>();
+                result = crate::regex::alloc(MAX_PATH).cast::<u8>();
                 let offset = tail.offset_from(tag_file) as usize;
                 ptr::copy_nonoverlapping(tag_file, result, offset);
                 crate::text::reovim_text_strlcpy(result.add(offset), filename, MAX_PATH - offset);
@@ -95,7 +93,7 @@ pub(super) unsafe fn expand(
         } else {
             result = duplicate(filename);
         }
-        r.free(expanded.cast());
+        crate::regex::free(expanded.cast());
         result
     }
 }
@@ -114,7 +112,7 @@ pub(crate) unsafe fn reovim_tag_current_file(
         *end = 0;
         let fullname = expand(filename, tag_file, true, frame);
         let result = super::retired::path_full_compare(fullname, buffer_file, true, true) & 1;
-        super::retired::reovim_regex_host.free(fullname.cast());
+        crate::regex::free(fullname.cast());
         *end = saved;
         result
     }
@@ -130,18 +128,15 @@ pub(crate) unsafe fn reovim_tag_full_filename(tag: *mut Pointers, frame: *mut c_
 }
 pub(crate) unsafe fn reovim_tag_free_match() {
     unsafe {
-        super::retired::reovim_regex_host.free(super::retired::tagmatchname.cast());
+        crate::regex::free(super::retired::tagmatchname.cast());
         super::retired::tagmatchname = ptr::null_mut();
     }
 }
 pub(crate) unsafe fn reovim_tag_free_name(name: *mut NameState) {
     unsafe {
-        super::retired::reovim_regex_host.free((*name).tags.cast());
+        crate::regex::free((*name).tags.cast());
         super::retired::vim_findfile_cleanup((*name).context);
         (*name).context = ptr::null_mut();
-        crate::garray::reovim_ga_clear_strings(
-            &raw const crate::foundations::garray_retired::reovim_array_host,
-            &raw mut super::retired::tag_fnames,
-        );
+        crate::garray::reovim_ga_clear_strings(&raw mut super::retired::tag_fnames);
     }
 }

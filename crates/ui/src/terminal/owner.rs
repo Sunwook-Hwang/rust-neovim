@@ -106,7 +106,7 @@ pub(super) unsafe extern "C" fn reovim_terminal_alloc(
         write(
             term,
             h.pending,
-            q::reovim_multiqueue_new(None, ptr::null_mut(), crate::allocation::host()),
+            q::reovim_multiqueue_new(None, ptr::null_mut()),
         );
         if read::<i32>(buf, h.buf_flags) & h.empty == 0 {
             let lines = read::<i32>(buf, h.buf_lines);
@@ -235,7 +235,7 @@ pub(super) unsafe extern "C" fn reovim_terminal_destroy(slot: *mut Terminal) {
         let term = *slot;
         let h = retired::owner();
         let t = retired::transport();
-        let buf = reovim_api_helpers_host.find_buffer(reovim_terminal_buf(term));
+        let buf = crate::api::helpers::find_buffer(reovim_terminal_buf(term));
         if !buf.is_null() {
             write(term, t.buf_handle, 0i32);
             write(buf, t.buf_term, ptr::null_mut::<c_void>());
@@ -245,23 +245,11 @@ pub(super) unsafe extern "C" fn reovim_terminal_destroy(slot: *mut Terminal) {
         }
         let mut key = term;
         let size = mem::size_of::<Terminal>();
-        if maps::reovim_set_has(
-            h.dirty,
-            (&raw const key).cast(),
-            size,
-            h.kind,
-            crate::garray::array_host(),
-        ) {
+        if maps::reovim_set_has(h.dirty, (&raw const key).cast(), size, h.kind) {
             block_autocmds();
             refresh::reovim_terminal_refresh_terminal(term);
             unblock_autocmds();
-            maps::reovim_mh_delete(
-                h.dirty,
-                (&raw mut key).cast(),
-                size,
-                h.kind,
-                crate::garray::array_host(),
-            );
+            maps::reovim_mh_delete(h.dirty, (&raw mut key).cast(), size, h.kind);
         }
         let rows: *mut Terminal = read(term, h.sb);
         let count: usize = read(term, h.current_rows);
@@ -277,7 +265,7 @@ pub(super) unsafe extern "C" fn reovim_terminal_destroy(slot: *mut Terminal) {
             xfree((*term.byte_add(off).cast::<Builder>()).items.cast());
         }
         emulator::free(term);
-        q::reovim_multiqueue_free(read(term, h.pending), crate::allocation::host());
+        q::reovim_multiqueue_free(read(term, h.pending));
         xfree(term);
         *slot = ptr::null_mut();
     }
@@ -299,7 +287,7 @@ pub(super) unsafe extern "C" fn reovim_terminal_close(
         if read::<bool>(term, h.destroy) {
             return;
         }
-        let buf = reovim_api_helpers_host.find_buffer(reovim_terminal_buf(term));
+        let buf = crate::api::helpers::find_buffer(reovim_terminal_buf(term));
         let only_destroy = !reovim_terminal_running(term);
         if !only_destroy {
             if !*EXITING {

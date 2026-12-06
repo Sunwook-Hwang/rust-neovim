@@ -1,11 +1,10 @@
 //! Compare buffer lines and trim common edges from a diff block.
 use super::{Block, Buffers, DiffTabs, active_slots, reovim_diff_check_sanity};
-pub(super) use crate::value::mbyte::retired::reovim_mbyte_host;
 use crate::{
     allocation::{xfree, xstrdup},
     grapheme::reovim_cluster_len,
     options::field,
-    storage::memline::{native::REOVIM_MEMLINE_HOST, reovim_ml_get_buf},
+    storage::memline::reovim_ml_get_buf,
     text::reovim_text_skipwhite,
     text_unicode::{reovim_text_fold, reovim_text_utf_compare},
     utf8::reovim_utf_ptr2char,
@@ -35,7 +34,7 @@ pub(crate) unsafe fn cluster(p: *const u8) -> i32 {
             0,
             false,
             utf8proc_grapheme_break_stateful,
-            crate::value::mbyte::MbyteHost::arabic_shaping(),
+            crate::value::mbyte::arabic_shaping(),
         )
     }
 }
@@ -111,22 +110,10 @@ unsafe extern "C" fn reovim_diff_cmp(mut a: *const u8, mut b: *const u8, flags: 
 }
 
 pub(super) unsafe fn copy_line(buffer: *mut c_void, line: i32) -> *mut u8 {
-    unsafe {
-        xstrdup(reovim_ml_get_buf(
-            buffer,
-            line,
-            &raw const REOVIM_MEMLINE_HOST.0,
-        ))
-    }
+    unsafe { xstrdup(reovim_ml_get_buf(buffer, line)) }
 }
 unsafe fn matches_line(text: *const u8, buffer: *mut c_void, line: i32, flags: i32) -> bool {
-    unsafe {
-        reovim_diff_cmp(
-            text,
-            reovim_ml_get_buf(buffer, line, &raw const REOVIM_MEMLINE_HOST.0),
-            flags,
-        ) == 0
-    }
+    unsafe { reovim_diff_cmp(text, reovim_ml_get_buf(buffer, line), flags) == 0 }
 }
 
 pub(super) unsafe extern "C" fn reovim_diff_equal_entry(
@@ -136,8 +123,7 @@ pub(super) unsafe extern "C" fn reovim_diff_equal_entry(
     tabs: &DiffTabs,
 ) -> bool {
     unsafe {
-        let windows = tabs.windows();
-        let buffers = &*field::<Buffers>(*windows.current_tab(), tabs.buffers);
+        let buffers = &*field::<Buffers>(*crate::value::window::host::current_tab(), tabs.buffers);
         if block.count[a] != block.count[b]
             || !reovim_diff_check_sanity(block, buffers, crate::value::window::BUF_LINES)
         {

@@ -6,12 +6,9 @@ pub use reovim_text::regex_engine::*;
 
 /// # Safety
 /// Typed wrapper forwarding to `reovim_text::regex_engine::reovim_reg_submatch_list_raw`.
-pub unsafe extern "C" fn reovim_reg_submatch_list(
-    no: i32,
-    host: *const RegexHost,
-) -> *mut crate::value::List {
+pub unsafe extern "C" fn reovim_reg_submatch_list(no: i32) -> *mut crate::value::List {
     // SAFETY: `reovim_reg_submatch_list_raw` returns a `List` allocated via `tv_list_alloc`.
-    unsafe { reovim_text::regex_engine::reovim_reg_submatch_list_raw(no, host).cast() }
+    unsafe { reovim_text::regex_engine::reovim_reg_submatch_list_raw(no).cast() }
 }
 
 /// # Safety
@@ -30,7 +27,6 @@ pub unsafe extern "C" fn reovim_vim_regsub(
     dest: *mut u8,
     destlen: i32,
     flags: i32,
-    host: *const RegexHost,
 ) -> i32 {
     // SAFETY: `expr` is forwarded opaquely to `reovim_upcall_l3_regex_sub_eval_expr`.
     unsafe {
@@ -41,7 +37,6 @@ pub unsafe extern "C" fn reovim_vim_regsub(
             dest,
             destlen,
             flags,
-            host,
         )
     }
 }

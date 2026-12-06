@@ -37,7 +37,7 @@ unsafe fn push(name: *mut u8, slot: *mut *mut Directory, file: bool) -> *mut u8 
             node = (**slot).next;
             (**slot).name = ptr::null_mut();
             while !node.is_null() {
-                let path = crate::paths::native_paths().concat_fnames((*node).name, name);
+                let path = crate::paths::native::concat_fnames((*node).name, name);
                 if crate::filesystem::reovim_os_isdir(path) {
                     free((**slot).name);
                     (**slot).name = path;
@@ -90,7 +90,7 @@ unsafe fn guess(list: *mut List, name: *mut u8) -> *mut u8 {
         let mut full = ptr::null_mut();
         while !node.is_null() {
             free(full);
-            full = crate::paths::native_paths().concat_fnames((*node).name, name);
+            full = crate::paths::native::concat_fnames((*node).name, name);
             if crate::filesystem::reovim_os_path_exists(full) {
                 break;
             }
@@ -132,12 +132,12 @@ unsafe fn fnum(list: *mut List, mut directory: *mut u8, name: *mut u8) -> i32 {
         let mut allocated = ptr::null_mut();
         let text = if !directory.is_null() && !crate::paths::reovim_path_abs_name(name, PATH_FLAGS)
         {
-            allocated = crate::paths::native_paths().concat_fnames(directory, name);
+            allocated = crate::paths::native::concat_fnames(directory, name);
             if !crate::filesystem::reovim_os_path_exists(allocated) {
                 free(allocated);
                 directory = guess(list, name);
                 allocated = if !directory.is_null() {
-                    crate::paths::native_paths().concat_fnames(directory, name)
+                    crate::paths::native::concat_fnames(directory, name)
                 } else {
                     duplicate(name)
                 };
@@ -146,24 +146,23 @@ unsafe fn fnum(list: *mut List, mut directory: *mut u8, name: *mut u8) -> i32 {
         } else {
             name
         };
-        let windows = retired::window_host() as *const _;
         let cache_ref = (&raw mut retired::qf_last_bufref).cast::<buffer::Reference>();
         let b;
         if !retired::qf_last_bufname.is_null()
             && equal(text, retired::qf_last_bufname)
-            && window::reovim_bufref_valid(cache_ref.cast(), windows)
+            && window::reovim_bufref_valid(cache_ref.cast())
         {
             b = (*cache_ref).buffer;
             free(allocated);
         } else {
             free(retired::qf_last_bufname);
-            b = window::reovim_buflist_new(text, ptr::null_mut(), 0, 16, windows);
+            b = window::reovim_buflist_new(text, ptr::null_mut(), 0, 16);
             retired::qf_last_bufname = if text == allocated {
                 text
             } else {
                 duplicate(text)
             };
-            buffer::reovim_buffer_reference(cache_ref.cast(), b, retired::storage_buffer_host());
+            buffer::reovim_buffer_reference(cache_ref.cast(), b);
         }
         if b.is_null() {
             return 0;
@@ -375,21 +374,20 @@ unsafe fn add(
     valid: i8,
 ) -> i32 {
     unsafe {
-        let windows = retired::window_host() as *const _;
         let e = crate::allocation::xmalloc(core::mem::size_of::<Entry>()).cast::<Entry>();
         let b;
         if number != 0 {
-            b = window::reovim_buflist_findnr(number, windows);
+            b = window::reovim_buflist_findnr(number);
             (*e).buffer = number;
             if !b.is_null() {
                 *b.add(BUFFER_ENTRY).cast::<i32>() |= if (*list).kind == 0 { 1 } else { 2 };
             }
         } else {
             (*e).buffer = fnum(list, dir, name);
-            b = window::reovim_buflist_findnr((*e).buffer, windows);
+            b = window::reovim_buflist_findnr((*e).buffer);
         }
         let full = if !name.is_null() {
-            crate::paths::native_paths().fix_name(name)
+            crate::paths::native::fix_name(name)
         } else {
             ptr::null_mut()
         };
@@ -400,7 +398,7 @@ unsafe fn add(
                 .cast::<*mut u8>();
             if !bname.is_null()
                 && !full.is_null()
-                && crate::paths::native_paths().fnamecmp(full, bname) != 0
+                && crate::paths::native::fnamecmp(full, bname) != 0
             {
                 let p = super::try_shorten_fname(full);
                 if !p.is_null() {
@@ -418,11 +416,7 @@ unsafe fn add(
         if user.is_null() || (*user).kind == 0 {
             (*e).user.kind = 0;
         } else {
-            value::reovim_tv_copy(
-                &raw const retired::reovim_value_host,
-                user,
-                &raw mut (*e).user,
-            );
+            value::reovim_tv_copy(user, &raw mut (*e).user);
             (*list).has_user = true;
         }
         (*e).pattern = if pattern.is_null() || *pattern == 0 {

@@ -1,5 +1,5 @@
 // Buffer identities and window history use borrowed native storage.
-unsafe fn buf_valid(_h: &WindowHost, buffer: *mut c_void) -> bool {
+unsafe fn buf_valid(buffer: *mut c_void) -> bool {
     unsafe {
         if buffer.is_null() {
             return false;
@@ -15,40 +15,40 @@ unsafe fn buf_valid(_h: &WindowHost, buffer: *mut c_void) -> bool {
     }
 }
 export!(reovim_buf_valid,buf_valid,(buffer:*mut c_void)->bool);
-unsafe fn bufref_valid(h: &WindowHost, reference: *mut BufferRef) -> bool {
+unsafe fn bufref_valid(reference: *mut BufferRef) -> bool {
     unsafe {
         (*reference).free_count == *crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_free_count()
-            || (buf_valid(h, (*reference).buffer)
+            || (buf_valid((*reference).buffer)
                 && (*reference).number == load::<i32>((*reference).buffer, crate::value::window::BUF_NUMBER))
     }
 }
 export!(reovim_bufref_valid,bufref_valid,(reference:*mut BufferRef)->bool);
-unsafe fn curbuf_reusable(h: &WindowHost) -> bool {
+unsafe fn curbuf_reusable() -> bool {
     unsafe {
-        let buffer = *h.current_buf();
+        let buffer = *super::host::current_buf();
         !buffer.is_null()
             && load::<*mut c_void>(buffer, crate::value::window::BUFFER_FULL_NAME).is_null()
             && load::<i32>(buffer, crate::value::window::BUF_WINDOWS) <= 1
             && load::<*mut c_void>(buffer, crate::value::window::BUF_TERMINAL).is_null()
-            && (load::<*mut c_void>(buffer, crate::value::window::BUFFER_MEMFILE).is_null() || h.buffer_empty(buffer))
-            && !h.buffer_type(buffer, false)
+            && (load::<*mut c_void>(buffer, crate::value::window::BUFFER_MEMFILE).is_null() || super::host::buffer_empty(buffer))
+            && !super::host::buffer_type(buffer, false)
             && !crate::value::window::eval_retired::reovim_window_buffer_changed(buffer)
     }
 }
 export!(reovim_curbuf_reusable,curbuf_reusable,()->bool);
-unsafe fn buflist_findnr(h: &WindowHost, number: i32) -> *mut c_void {
+unsafe fn buflist_findnr(number: i32) -> *mut c_void {
     unsafe {
         eval_retired::reovim_buffer_lookup(if number == 0 {
-            load(*h.current_win(), super::WIN_ALT_FNUM)
+            load(*super::host::current_win(), super::WIN_ALT_FNUM)
         } else {
             number
         })
     }
 }
 export!(reovim_buflist_findnr,buflist_findnr,(number:i32)->*mut c_void);
-unsafe fn buflist_nr2name(h: &WindowHost, number: i32, full: i32, help: i32) -> *mut u8 {
+unsafe fn buflist_nr2name(number: i32, full: i32, help: i32) -> *mut u8 {
     unsafe {
-        let buffer = buflist_findnr(h, number);
+        let buffer = buflist_findnr(number);
         if buffer.is_null() {
             return ptr::null_mut();
         }
@@ -66,16 +66,14 @@ unsafe fn buflist_nr2name(h: &WindowHost, number: i32, full: i32, help: i32) -> 
     }
 }
 export!(reovim_buflist_nr2name,buflist_nr2name,(number:i32,full:i32,help:i32)->*mut u8);
-unsafe fn wininfo_other_tab_diff(h: &WindowHost, info: *mut c_void) -> bool {
+unsafe fn wininfo_other_tab_diff(info: *mut c_void) -> bool {
     unsafe {
         load::<i32>(info, super::INFO_DIFF) != 0
-            && !tabpage_win_valid(h, *h.current_tab(), load(info, super::INFO_WINDOW))
+            && !tabpage_win_valid(*super::host::current_tab(), load(info, super::INFO_WINDOW))
     }
 }
 export!(reovim_wininfo_other_tab_diff,wininfo_other_tab_diff,(info:*mut c_void)->bool);
-unsafe fn find_wininfo(
-    h: &WindowHost,
-    buffer: *mut c_void,
+unsafe fn find_wininfo(buffer: *mut c_void,
     options: bool,
     skip_diff: bool,
 ) -> *mut c_void {
@@ -91,8 +89,8 @@ unsafe fn find_wininfo(
             count,
         );
         for &info in infos {
-            if load::<*mut c_void>(info, super::INFO_WINDOW) == *h.current_win()
-                && (!skip_diff || !wininfo_other_tab_diff(h, info))
+            if load::<*mut c_void>(info, super::INFO_WINDOW) == *super::host::current_win()
+                && (!skip_diff || !wininfo_other_tab_diff(info))
                 && (!options || load::<bool>(info, super::INFO_OPTSET))
             {
                 return info;
@@ -101,7 +99,7 @@ unsafe fn find_wininfo(
         if skip_diff {
             for &info in infos {
                 let window = load::<*mut c_void>(info, super::INFO_WINDOW);
-                if !wininfo_other_tab_diff(h, info)
+                if !wininfo_other_tab_diff(info)
                     && (!options
                         || load::<bool>(info, super::INFO_OPTSET)
                         || (!window.is_null()
@@ -117,37 +115,37 @@ unsafe fn find_wininfo(
     }
 }
 export!(reovim_find_wininfo,find_wininfo,(buffer:*mut c_void,options:bool,skip_diff:bool)->*mut c_void);
-unsafe fn buflist_findfmark(h: &WindowHost, buffer: *mut c_void) -> *mut c_void {
+unsafe fn buflist_findfmark(buffer: *mut c_void) -> *mut c_void {
     unsafe {
-        let info = find_wininfo(h, buffer, false, false);
+        let info = find_wininfo(buffer, false, false);
         if info.is_null() {
-            h.default_fmark()
+            super::host::default_fmark()
         } else {
             field(info, super::INFO_MARK)
         }
     }
 }
 export!(reovim_buflist_findfmark,buflist_findfmark,(buffer:*mut c_void)->*mut c_void);
-unsafe fn buflist_name_nr(h: &WindowHost, number: i32, name: *mut *mut u8, line: *mut i32) -> i32 {
+unsafe fn buflist_name_nr(number: i32, name: *mut *mut u8, line: *mut i32) -> i32 {
     unsafe {
-        let buffer = buflist_findnr(h, number);
+        let buffer = buflist_findnr(number);
         if buffer.is_null() || load::<*mut u8>(buffer, crate::value::window::BUF_FNAME).is_null() {
             return 0;
         }
         *name = load(buffer, crate::value::window::BUF_FNAME);
-        let mark = buflist_findfmark(h, buffer);
+        let mark = buflist_findfmark(buffer);
         *line = load::<crate::value::mbyte::Position>(mark, crate::value::window::FMARK_POSITION).line;
         1
     }
 }
 export!(reovim_buflist_name_nr,buflist_name_nr,(number:i32,name:*mut *mut u8,line:*mut i32)->i32);
-unsafe fn getaltfname(h: &WindowHost, message: bool) -> *mut u8 {
+unsafe fn getaltfname(message: bool) -> *mut u8 {
     unsafe {
         let mut filename = ptr::null_mut();
         let mut line = 0;
-        if buflist_name_nr(h, 0, &mut filename, &mut line) == 0 {
+        if buflist_name_nr(0, &mut filename, &mut line) == 0 {
             if message {
-                h.window_command_error(0, 0);
+                super::host::window_command_error(0, 0);
             }
             ptr::null_mut()
         } else {
@@ -156,29 +154,29 @@ unsafe fn getaltfname(h: &WindowHost, message: bool) -> *mut u8 {
     }
 }
 export!(reovim_getaltfname,getaltfname,(message:bool)->*mut u8);
-unsafe fn buflist_getfpos(h: &WindowHost) {
+unsafe fn buflist_getfpos() {
     unsafe {
-        let mark = buflist_findfmark(h, *h.current_buf());
+        let mark = buflist_findfmark(*super::host::current_buf());
         let position = load::<crate::value::mbyte::Position>(mark, crate::value::window::FMARK_POSITION);
-        (*field::<crate::value::mbyte::Position>(*h.current_win(), h.win_cursor())).line =
+        (*field::<crate::value::mbyte::Position>(*super::host::current_win(), super::host::win_cursor())).line =
             position.line;
-        crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor_lnum(*h.current_win());
-        if *h.start_of_line() != 0 {
-            (*field::<crate::value::mbyte::Position>(*h.current_win(), h.win_cursor())).col = 0;
+        crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor_lnum(*super::host::current_win());
+        if *super::host::start_of_line() != 0 {
+            (*field::<crate::value::mbyte::Position>(*super::host::current_win(), super::host::win_cursor())).col = 0;
         } else {
-            (*field::<crate::value::mbyte::Position>(*h.current_win(), h.win_cursor())).col =
+            (*field::<crate::value::mbyte::Position>(*super::host::current_win(), super::host::win_cursor())).col =
                 position.col;
-            h.check_cursor_col(*h.current_win());
-            (*field::<crate::value::mbyte::Position>(*h.current_win(), h.win_cursor())).extra = 0;
-            *field::<i32>(*h.current_win(), crate::value::window::WIN_SET_CURSWANT) = 1;
+            super::host::check_cursor_col(*super::host::current_win());
+            (*field::<crate::value::mbyte::Position>(*super::host::current_win(), super::host::win_cursor())).extra = 0;
+            *field::<i32>(*super::host::current_win(), crate::value::window::WIN_SET_CURSWANT) = 1;
         }
         if *super::JUMP_OPTIONS & super::JUMP_VIEW != 0 {
-            h.restore_mark_view(mark);
+            super::host::restore_mark_view(mark);
         }
     }
 }
 export!(reovim_buflist_getfpos,buflist_getfpos,()->());
-unsafe fn buf_hide(_h: &WindowHost, buffer: *mut c_void) -> bool {
+unsafe fn buf_hide(buffer: *mut c_void) -> bool {
     unsafe {
         match *load::<*mut u8>(buffer, crate::value::window::BUFFER_HIDDEN) {
             b'u' | b'w' | b'd' => false,
@@ -188,7 +186,7 @@ unsafe fn buf_hide(_h: &WindowHost, buffer: *mut c_void) -> bool {
     }
 }
 export!(reovim_buf_hide,buf_hide,(buffer:*mut c_void)->bool);
-unsafe fn calc_percentage(_h: &WindowHost, part: i64, whole: i64) -> i32 {
+unsafe fn calc_percentage(part: i64, whole: i64) -> i32 {
     (if part > 1_000_000 {
         part / (whole / 100)
     } else {
@@ -196,27 +194,25 @@ unsafe fn calc_percentage(_h: &WindowHost, part: i64, whole: i64) -> i32 {
     }) as i32
 }
 export!(reovim_calc_percentage,calc_percentage,(part:i64,whole:i64)->i32);
-unsafe fn buf_get_fname(h: &WindowHost, buffer: *mut c_void) -> *const u8 {
+unsafe fn buf_get_fname(buffer: *mut c_void) -> *const u8 {
     unsafe {
         let name = load::<*mut u8>(buffer, crate::value::window::BUF_FNAME);
-        if name.is_null() { h.no_name() } else { name }
+        if name.is_null() { super::host::no_name() } else { name }
     }
 }
 export!(reovim_buf_get_fname,buf_get_fname,(buffer:*mut c_void)->*const u8);
-unsafe fn clear_wininfo(h: &WindowHost, buffer: *mut c_void) {
+unsafe fn clear_wininfo(buffer: *mut c_void) {
     unsafe {
         let count = load::<usize>(buffer, crate::value::window::BUFFER_INFOS_SIZE);
         let items = load::<*mut *mut c_void>(buffer, crate::value::window::BUFFER_INFOS_ITEMS);
         for index in 0..count {
-            free_wininfo(h, *items.add(index), buffer);
+            free_wininfo(*items.add(index), buffer);
         }
         *field::<usize>(buffer, crate::value::window::BUFFER_INFOS_SIZE) = 0;
     }
 }
 export!(reovim_clear_wininfo,clear_wininfo,(buffer:*mut c_void)->());
-unsafe fn buflist_setfpos(
-    h: &WindowHost,
-    buffer: *mut c_void,
+unsafe fn buflist_setfpos(buffer: *mut c_void,
     window: *mut c_void,
     mut line: i32,
     col: i32,
@@ -232,8 +228,8 @@ unsafe fn buflist_setfpos(
             ptr::copy(items.add(index + 1), items.add(index), count - index - 1);
             *field::<usize>(buffer, crate::value::window::BUFFER_INFOS_SIZE) = count - 1;
             if copy_options && load::<bool>(info, super::INFO_OPTSET) {
-                h.clear_options(field::<u8>(info, super::INFO_OPTIONS).cast());
-                h.delete_folds(buffer, field::<u8>(info, super::INFO_FOLDS).cast());
+                super::host::clear_options(field::<u8>(info, super::INFO_OPTIONS).cast());
+                super::host::delete_folds(buffer, field::<u8>(info, super::INFO_FOLDS).cast());
             }
             info
         } else {
@@ -259,12 +255,12 @@ unsafe fn buflist_setfpos(
         if !window.is_null() {
             *field::<i32>(info, super::INFO_CHANGE) = load(window, super::WIN_CHANGELIST_INDEX);
             if copy_options {
-                h.copy_options_raw(
+                super::host::copy_options_raw(
                     field::<u8>(window, crate::value::window::WIN_ONEBUF_OPTIONS).cast(),
                     field::<u8>(info, super::INFO_OPTIONS).cast(),
                 );
                 *field::<bool>(info, super::INFO_MANUAL) = load(window, super::WINDOW_MANUAL);
-                h.clone_folds(
+                super::host::clone_folds(
                     field::<u8>(window, super::WINDOW_FOLDS).cast(),
                     field::<u8>(info, super::INFO_FOLDS).cast(),
                 );
@@ -279,13 +275,13 @@ unsafe fn buflist_setfpos(
     }
 }
 export!(reovim_buflist_setfpos,buflist_setfpos,(buffer:*mut c_void,window:*mut c_void,line:i32,col:i32,copy_options:bool)->());
-unsafe fn get_winopts(h: &WindowHost, buffer: *mut c_void) {
+unsafe fn get_winopts(buffer: *mut c_void) {
     unsafe {
-        let window = *h.current_win();
+        let window = *super::host::current_win();
         let options = field::<u8>(window, crate::value::window::WIN_ONEBUF_OPTIONS).cast();
-        h.clear_options(options);
-        h.clear_folds(window);
-        let info = find_wininfo(h, buffer, true, true);
+        super::host::clear_options(options);
+        super::host::clear_folds(window);
+        let info = find_wininfo(buffer, true, true);
         let other = if info.is_null() {
             ptr::null_mut()
         } else {
@@ -318,12 +314,12 @@ unsafe fn get_winopts(h: &WindowHost, buffer: *mut c_void) {
             None
         };
         if let Some((source, manual, folds)) = source {
-            h.copy_options_raw(source, options);
+            super::host::copy_options_raw(source, options);
             *field::<bool>(window, super::WINDOW_MANUAL) = manual;
             *field::<bool>(window, super::WINDOW_FOLDINVALID) = true;
-            h.clone_folds(folds, field::<u8>(window, super::WINDOW_FOLDS).cast());
+            super::host::clone_folds(folds, field::<u8>(window, super::WINDOW_FOLDS).cast());
         } else {
-            h.copy_options_raw(field::<u8>(window, super::WIN_ALLBUF_OPTIONS).cast(), options);
+            super::host::copy_options_raw(field::<u8>(window, super::WIN_ALLBUF_OPTIONS).cast(), options);
         }
         if !info.is_null() {
             *field::<i32>(window, super::WIN_CHANGELIST_INDEX) = load(info, super::INFO_CHANGE);
@@ -331,7 +327,7 @@ unsafe fn get_winopts(h: &WindowHost, buffer: *mut c_void) {
         if load::<i32>(field::<u8>(window, crate::value::window::WIN_CONFIG).cast(), super::CONFIG_STYLE) == super::MINIMAL_STYLE
         {
             crate::value::window::eval_retired::reovim_buffer_didset_options(window, false);
-            win_set_minimal_style(h, window);
+            win_set_minimal_style(window);
         }
         if *super::FOLDLEVEL_START >= 0 {
             *field::<i64>(window, crate::value::window::WINDOW_FOLDLEVEL) = *super::FOLDLEVEL_START;
@@ -340,7 +336,7 @@ unsafe fn get_winopts(h: &WindowHost, buffer: *mut c_void) {
     }
 }
 export!(reovim_get_winopts,get_winopts,(buffer:*mut c_void)->());
-pub unsafe fn bt_nofilename(_h: &WindowHost, buffer: *mut c_void) -> bool {
+pub unsafe fn bt_nofilename(buffer: *mut c_void) -> bool {
     unsafe {
         if buffer.is_null() {
             return false;
@@ -353,7 +349,7 @@ pub unsafe fn bt_nofilename(_h: &WindowHost, buffer: *mut c_void) -> bool {
     }
 }
 export!(reovim_bt_nofilename,bt_nofilename,(buffer:*mut c_void)->bool);
-unsafe fn bt_nofileread(_h: &WindowHost, buffer: *mut c_void) -> bool {
+unsafe fn bt_nofileread(buffer: *mut c_void) -> bool {
     unsafe {
         if buffer.is_null() {
             return false;
@@ -363,7 +359,7 @@ unsafe fn bt_nofileread(_h: &WindowHost, buffer: *mut c_void) -> bool {
     }
 }
 export!(reovim_bt_nofileread,bt_nofileread,(buffer:*mut c_void)->bool);
-unsafe fn bt_dontwrite(_h: &WindowHost, buffer: *mut c_void) -> bool {
+unsafe fn bt_dontwrite(buffer: *mut c_void) -> bool {
     unsafe {
         !buffer.is_null()
             && (matches!(*load::<*const u8>(buffer, super::BUFFER_BUFTYPE), b'n' | b'p')
@@ -371,10 +367,10 @@ unsafe fn bt_dontwrite(_h: &WindowHost, buffer: *mut c_void) -> bool {
     }
 }
 export!(reovim_bt_dontwrite,bt_dontwrite,(buffer:*mut c_void)->bool);
-unsafe fn bt_dontwrite_msg(h: &WindowHost, buffer: *mut c_void) -> bool {
+unsafe fn bt_dontwrite_msg(buffer: *mut c_void) -> bool {
     unsafe {
-        if bt_dontwrite(h, buffer) {
-            h.buffer_write_error();
+        if bt_dontwrite(buffer) {
+            super::host::buffer_write_error();
             true
         } else {
             false
@@ -382,21 +378,21 @@ unsafe fn bt_dontwrite_msg(h: &WindowHost, buffer: *mut c_void) -> bool {
     }
 }
 export!(reovim_bt_dontwrite_msg,bt_dontwrite_msg,(buffer:*mut c_void)->bool);
-unsafe fn buf_spname(h: &WindowHost, buffer: *mut c_void) -> *mut u8 {
+unsafe fn buf_spname(buffer: *mut c_void) -> *mut u8 {
     unsafe {
         let kind = load::<*const u8>(buffer, super::BUFFER_BUFTYPE);
         if *kind == b'q' {
-            return h.buffer_label(i32::from(
+            return super::host::buffer_label(i32::from(
                 load::<i32>(buffer, crate::value::window::BUF_NUMBER)
                     != crate::upcalls_l3::reovim_upcall_l3_qf_stack_get_bufnr(),
             ));
         }
         let name = load::<*mut u8>(buffer, crate::value::window::BUF_FNAME);
-        if bt_nofilename(h, buffer) {
+        if bt_nofilename(buffer) {
             if !name.is_null() {
                 return name;
             }
-            return h.buffer_label(if buffer == *h.cmdwin_buffer() {
+            return super::host::buffer_label(if buffer == *super::host::cmdwin_buffer() {
                 2
             } else if *kind == b'p' {
                 3
@@ -405,21 +401,21 @@ unsafe fn buf_spname(h: &WindowHost, buffer: *mut c_void) -> *mut u8 {
             });
         }
         if name.is_null() {
-            buf_get_fname(h, buffer).cast_mut()
+            buf_get_fname(buffer).cast_mut()
         } else {
             ptr::null_mut()
         }
     }
 }
 export!(reovim_buf_spname,buf_spname,(buffer:*mut c_void)->*mut u8);
-unsafe fn set_buflisted(h: &WindowHost, on: i32) {
+unsafe fn set_buflisted(on: i32) {
     unsafe {
-        let buffer = *h.current_buf();
+        let buffer = *super::host::current_buf();
         if on == load::<i32>(buffer, crate::value::window::BUF_LISTED) {
             return;
         }
         *field::<i32>(buffer, crate::value::window::BUF_LISTED) = on;
-        h.autocmd(if on != 0 {
+        super::host::autocmd(if on != 0 {
             super::EVENT_BUFADD
         } else {
             super::EVENT_BUFDELETE
@@ -427,7 +423,7 @@ unsafe fn set_buflisted(h: &WindowHost, on: i32) {
     }
 }
 export!(reovim_set_buflisted,set_buflisted,(on:i32)->());
-unsafe fn value_change(h: &WindowHost, text: *mut u8, last: *mut *mut u8) -> bool {
+unsafe fn value_change(text: *mut u8, last: *mut *mut u8) -> bool {
     unsafe {
         let old = *last;
         if text.is_null() != old.is_null()
@@ -438,7 +434,7 @@ unsafe fn value_change(h: &WindowHost, text: *mut u8, last: *mut *mut u8) -> boo
             crate::allocation::xfree(old.cast());
             if text.is_null() {
                 *last = ptr::null_mut();
-                h.reset_title();
+                super::host::reset_title();
             } else {
                 let bytes = CStr::from_ptr(text.cast()).to_bytes_with_nul();
                 let copy = crate::allocation::xmalloc(bytes.len()).cast::<u8>();
@@ -457,11 +453,11 @@ struct BufferFileId {
     inode: u64,
     device: u64,
 }
-unsafe fn buf_set_file_id(h: &WindowHost, buffer: *mut c_void) {
+unsafe fn buf_set_file_id(buffer: *mut c_void) {
     unsafe {
         let name = load::<*mut u8>(buffer, crate::value::window::BUF_FNAME);
         let mut id = core::mem::MaybeUninit::<BufferFileId>::uninit();
-        let valid = !name.is_null() && h.file_id(name, id.as_mut_ptr().cast());
+        let valid = !name.is_null() && super::host::file_id(name, id.as_mut_ptr().cast());
         *field::<bool>(buffer, super::BUFFER_FILE_ID_VALID) = valid;
         if valid {
             *field::<BufferFileId>(buffer, super::BUFFER_FILE_ID) = id.assume_init();
@@ -469,16 +465,14 @@ unsafe fn buf_set_file_id(h: &WindowHost, buffer: *mut c_void) {
     }
 }
 export!(reovim_buf_set_file_id,buf_set_file_id,(buffer:*mut c_void)->());
-unsafe fn buf_same_file_id(_h: &WindowHost, buffer: *mut c_void, id: *mut c_void) -> bool {
+unsafe fn buf_same_file_id(buffer: *mut c_void, id: *mut c_void) -> bool {
     unsafe {
         load::<bool>(buffer, super::BUFFER_FILE_ID_VALID)
             && load::<BufferFileId>(buffer, super::BUFFER_FILE_ID) == *id.cast::<BufferFileId>()
     }
 }
 export!(reovim_buf_same_file_id,buf_same_file_id,(buffer:*mut c_void,id:*mut c_void)->bool);
-unsafe fn otherfile_buf(
-    h: &WindowHost,
-    buffer: *mut c_void,
+unsafe fn otherfile_buf(buffer: *mut c_void,
     filename: *mut u8,
     mut id: *mut c_void,
     mut valid: bool,
@@ -488,20 +482,20 @@ unsafe fn otherfile_buf(
         if filename.is_null() || *filename == 0 || full.is_null() {
             return true;
         }
-        if h.compare_filename(filename, full) == 0 {
+        if super::host::compare_filename(filename, full) == 0 {
             return false;
         }
         let mut local = core::mem::MaybeUninit::<BufferFileId>::uninit();
         if id.is_null() {
             id = local.as_mut_ptr().cast();
-            valid = h.file_id(filename, id);
+            valid = super::host::file_id(filename, id);
         }
         if !valid {
             return true;
         }
-        if buf_same_file_id(h, buffer, id) {
-            buf_set_file_id(h, buffer);
-            if buf_same_file_id(h, buffer, id) {
+        if buf_same_file_id(buffer, id) {
+            buf_set_file_id(buffer);
+            if buf_same_file_id(buffer, id) {
                 return false;
             }
         }
@@ -509,9 +503,7 @@ unsafe fn otherfile_buf(
     }
 }
 export!(reovim_otherfile_buf,otherfile_buf,(buffer:*mut c_void,filename:*mut u8,id:*mut c_void,valid:bool)->bool);
-unsafe fn buflist_findname_file_id(
-    h: &WindowHost,
-    filename: *mut u8,
+unsafe fn buflist_findname_file_id(filename: *mut u8,
     id: *mut c_void,
     valid: bool,
 ) -> *mut c_void {
@@ -519,7 +511,7 @@ unsafe fn buflist_findname_file_id(
         let mut buffer = *super::LAST_BUFFER;
         while !buffer.is_null() {
             if load::<i32>(buffer, crate::value::window::BUFFER_FLAGS) & crate::value::window::DUMMY_BUFFER_FLAG == 0
-                && !otherfile_buf(h, buffer, filename, id, valid)
+                && !otherfile_buf(buffer, filename, id, valid)
             {
                 return buffer;
             }
@@ -529,27 +521,27 @@ unsafe fn buflist_findname_file_id(
     }
 }
 export!(reovim_buflist_findname_file_id,buflist_findname_file_id,(filename:*mut u8,id:*mut c_void,valid:bool)->*mut c_void);
-unsafe fn buflist_findname(h: &WindowHost, filename: *mut u8) -> *mut c_void {
+unsafe fn buflist_findname(filename: *mut u8) -> *mut c_void {
     unsafe {
         let mut id = core::mem::MaybeUninit::<BufferFileId>::uninit();
-        let valid = h.file_id(filename, id.as_mut_ptr().cast());
-        buflist_findname_file_id(h, filename, id.as_mut_ptr().cast(), valid)
+        let valid = super::host::file_id(filename, id.as_mut_ptr().cast());
+        buflist_findname_file_id(filename, id.as_mut_ptr().cast(), valid)
     }
 }
 export!(reovim_buflist_findname,buflist_findname,(filename:*mut u8)->*mut c_void);
-unsafe fn buflist_findname_exp(h: &WindowHost, filename: *mut u8) -> *mut c_void {
+unsafe fn buflist_findname_exp(filename: *mut u8) -> *mut c_void {
     unsafe {
-        let full = h.full_name(filename);
+        let full = super::host::full_name(filename);
         if full.is_null() {
             return ptr::null_mut();
         }
-        let buffer = buflist_findname(h, full);
+        let buffer = buflist_findname(full);
         crate::allocation::xfree(full.cast());
         buffer
     }
 }
 export!(reovim_buflist_findname_exp,buflist_findname_exp,(filename:*mut u8)->*mut c_void);
-unsafe fn buf_time_compare(_h: &WindowHost, first: *const c_void, second: *const c_void) -> i32 {
+unsafe fn buf_time_compare(first: *const c_void, second: *const c_void) -> i32 {
     unsafe {
         let first = load::<i64>(*first.cast::<*mut c_void>(), crate::value::window::BUFFER_LAST_USED);
         let second = load::<i64>(*second.cast::<*mut c_void>(), crate::value::window::BUFFER_LAST_USED);
@@ -561,14 +553,14 @@ unsafe fn buf_time_compare(_h: &WindowHost, first: *const c_void, second: *const
     }
 }
 export!(reovim_buf_time_compare,buf_time_compare,(first:*const c_void,second:*const c_void)->i32);
-unsafe fn buflist_slash_adjust(h: &WindowHost) {
+unsafe fn buflist_slash_adjust() {
     unsafe {
-        let mut buffer = *h.first_buffer();
+        let mut buffer = *super::host::first_buffer();
         while !buffer.is_null() {
             for offset in [crate::value::window::BUFFER_FULL_NAME, crate::value::window::BUF_SFNAME] {
                 let name = load::<*mut u8>(buffer, offset);
                 if !name.is_null() {
-                    h.slash_adjust(name);
+                    super::host::slash_adjust(name);
                 }
             }
             buffer = load(buffer, crate::value::window::BUFFER_NEXT);
@@ -576,11 +568,11 @@ unsafe fn buflist_slash_adjust(h: &WindowHost) {
     }
 }
 export!(reovim_buflist_slash_adjust,buflist_slash_adjust,()->());
-unsafe fn can_unload_buffer(h: &WindowHost, buffer: *mut c_void) -> bool {
+unsafe fn can_unload_buffer(buffer: *mut c_void) -> bool {
     unsafe {
         let mut can_unload = load::<i32>(buffer, crate::value::window::BUFFER_LOCKED) == 0;
         if can_unload && *super::UPDATING_SCREEN {
-            let mut window = *h.first_win();
+            let mut window = *super::host::first_win();
             while !window.is_null() {
                 if load::<*mut c_void>(window, crate::value::window::WIN_BUFFER) == buffer {
                     can_unload = false;
@@ -597,13 +589,13 @@ unsafe fn can_unload_buffer(h: &WindowHost, buffer: *mut c_void) -> bool {
             if name.is_null() {
                 name = load(buffer, crate::value::window::BUFFER_FULL_NAME);
             }
-            h.buffer_in_use_error(name);
+            super::host::buffer_in_use_error(name);
         }
         can_unload
     }
 }
 export!(reovim_can_unload_buffer,can_unload_buffer,(buffer:*mut c_void)->bool);
-unsafe fn buf_close_terminal(_h: &WindowHost, buffer: *mut c_void) {
+unsafe fn buf_close_terminal(buffer: *mut c_void) {
     unsafe {
         debug_assert!(!load::<*mut c_void>(buffer, crate::value::window::BUF_TERMINAL).is_null());
         *field::<i32>(buffer, crate::value::window::BUFFER_LOCKED) += 1;
@@ -612,10 +604,10 @@ unsafe fn buf_close_terminal(_h: &WindowHost, buffer: *mut c_void) {
     }
 }
 export!(reovim_buf_close_terminal,buf_close_terminal,(buffer:*mut c_void)->());
-unsafe fn buf_clear_file(h: &WindowHost, buffer: *mut c_void) {
+unsafe fn buf_clear_file(buffer: *mut c_void) {
     unsafe {
         *field::<i32>(buffer, crate::value::window::BUF_LINES) = 1;
-        h.unchanged_buffer(buffer);
+        super::host::unchanged_buffer(buffer);
         for offset in [
             crate::value::window::BUFFER_EOF,
             crate::value::window::BUFFER_START_EOF,
@@ -632,25 +624,25 @@ unsafe fn buf_clear_file(h: &WindowHost, buffer: *mut c_void) {
     }
 }
 export!(reovim_buf_clear_file,buf_clear_file,(buffer:*mut c_void)->());
-unsafe fn buf_clear(h: &WindowHost) {
+unsafe fn buf_clear() {
     unsafe {
-        let count = load::<i32>(*h.current_buf(), crate::value::window::BUF_LINES);
-        h.free_extmarks(*h.current_buf());
-        while load::<i32>(*h.current_buf(), crate::value::window::BUFFER_MLFLAGS) & crate::value::window::EMPTY_ML_FLAG == 0 {
-            h.delete_first_line();
+        let count = load::<i32>(*super::host::current_buf(), crate::value::window::BUF_LINES);
+        super::host::free_extmarks(*super::host::current_buf());
+        while load::<i32>(*super::host::current_buf(), crate::value::window::BUFFER_MLFLAGS) & crate::value::window::EMPTY_ML_FLAG == 0 {
+            super::host::delete_first_line();
         }
-        h.deleted_lines(count);
+        super::host::deleted_lines(count);
     }
 }
 export!(reovim_buf_clear,buf_clear,()->());
-unsafe fn trigger_undo_ftplugin(h: &WindowHost, buffer: *mut c_void, window: *mut c_void) {
+unsafe fn trigger_undo_ftplugin(buffer: *mut c_void, window: *mut c_void) {
     unsafe {
         let was_locked = load::<bool>(window, crate::value::window::WIN_LOCKED);
         *retired::reovim_window_split_lock() += 1;
         *retired::reovim_window_close_lock() += 1;
         *field::<i32>(buffer, crate::value::window::BUFFER_LOCKED) += 1;
         *field::<bool>(window, crate::value::window::WIN_LOCKED) = true;
-        h.command(
+        super::host::command(
             c"if exists('b:undo_ftplugin') | exe b:undo_ftplugin | endif"
                 .as_ptr()
                 .cast(),
@@ -662,7 +654,7 @@ unsafe fn trigger_undo_ftplugin(h: &WindowHost, buffer: *mut c_void, window: *mu
     }
 }
 export!(reovim_trigger_undo_ftplugin,trigger_undo_ftplugin,(buffer:*mut c_void,window:*mut c_void)->());
-unsafe fn buf_ensure_loaded(h: &WindowHost, buffer: *mut c_void) -> bool {
+unsafe fn buf_ensure_loaded(buffer: *mut c_void) -> bool {
     unsafe {
         if !load::<*mut c_void>(buffer, crate::value::window::BUFFER_MEMFILE).is_null() {
             return true;
@@ -670,16 +662,16 @@ unsafe fn buf_ensure_loaded(h: &WindowHost, buffer: *mut c_void) -> bool {
         let mut context = core::mem::MaybeUninit::<[usize; 16]>::uninit();
         let context = context.as_mut_ptr().cast();
         crate::value::window::eval_retired::reovim_buffer_prep_buffer(context, buffer);
-        let status = open_buffer(h, false, ptr::null_mut(), 0);
+        let status = open_buffer(false, ptr::null_mut(), 0);
         crate::value::window::eval_retired::reovim_buffer_restore_buffer(context);
         status != 0
     }
 }
 export!(reovim_buf_ensure_loaded,buf_ensure_loaded,(buffer:*mut c_void)->bool);
-unsafe fn do_autochdir(h: &WindowHost) {
+unsafe fn do_autochdir() {
     unsafe {
         if *super::AUTO_CHDIR_OPTION != 0 && *super::STARTING == 0 {
-            let name = load::<*mut u8>(*h.current_buf(), crate::value::window::BUFFER_FULL_NAME);
+            let name = load::<*mut u8>(*super::host::current_buf(), crate::value::window::BUFFER_FULL_NAME);
             if !name.is_null() && eval_retired::reovim_buffer_chdir_file(name) == 1 {
                 *super::LAST_CHDIR_REASON = c"autochdir".as_ptr().cast_mut().cast();
                 eval_retired::reovim_window_shorten_names();
@@ -688,29 +680,25 @@ unsafe fn do_autochdir(h: &WindowHost) {
     }
 }
 export!(reovim_do_autochdir,do_autochdir,()->());
-unsafe fn buf_name_changed(h: &WindowHost, buffer: *mut c_void) {
+unsafe fn buf_name_changed(buffer: *mut c_void) {
     unsafe {
         if !load::<*mut c_void>(buffer, crate::value::window::BUFFER_MEMFILE).is_null() {
-            h.memline_setname(buffer);
+            super::host::memline_setname(buffer);
         }
-        if load::<*mut c_void>(*h.current_win(), crate::value::window::WIN_BUFFER) == buffer {
-            eval_retired::reovim_buffer_check_arg_index(*h.current_win());
+        if load::<*mut c_void>(*super::host::current_win(), crate::value::window::WIN_BUFFER) == buffer {
+            eval_retired::reovim_buffer_check_arg_index(*super::host::current_win());
         }
-        maketitle(h);
-        h.status_redraw_all();
-        h.check_mark_names(buffer);
-        h.memline_timestamp(buffer);
+        maketitle();
+        super::host::status_redraw_all();
+        super::host::check_mark_names(buffer);
+        super::host::memline_timestamp(buffer);
     }
 }
 export!(reovim_buf_name_changed,buf_name_changed,(buffer:*mut c_void)->());
-unsafe fn fname_expand(
-    h: &WindowHost,
-    _buffer: *mut c_void,
+unsafe fn fname_expand(_buffer: *mut c_void,
     full: *mut *mut u8,
     short: *mut *mut u8,
 ) {
-    #[cfg(not(target_os = "windows"))]
-    let _ = h;
     unsafe {
         if (*full).is_null() {
             return;
@@ -731,9 +719,9 @@ unsafe fn fname_expand(
     }
 }
 export!(reovim_fname_expand,fname_expand,(buffer:*mut c_void,full:*mut *mut u8,short:*mut *mut u8)->());
-unsafe fn buf_set_name(h: &WindowHost, number: i32, name: *mut u8) {
+unsafe fn buf_set_name(number: i32, name: *mut u8) {
     unsafe {
-        let buffer = buflist_findnr(h, number);
+        let buffer = buflist_findnr(number);
         if buffer.is_null() {
             return;
         }
@@ -748,9 +736,7 @@ unsafe fn buf_set_name(h: &WindowHost, number: i32, name: *mut u8) {
         ptr::copy_nonoverlapping(bytes.as_ptr(), copy, bytes.len());
         *field::<*mut u8>(buffer, crate::value::window::BUFFER_FULL_NAME) = copy;
         *field::<*mut u8>(buffer, crate::value::window::BUF_SFNAME) = ptr::null_mut();
-        fname_expand(
-            h,
-            buffer,
+        fname_expand(buffer,
             field(buffer, crate::value::window::BUFFER_FULL_NAME),
             field(buffer, crate::value::window::BUF_SFNAME),
         );
@@ -758,24 +744,24 @@ unsafe fn buf_set_name(h: &WindowHost, number: i32, name: *mut u8) {
     }
 }
 export!(reovim_buf_set_name,buf_set_name,(number:i32,name:*mut u8)->());
-unsafe fn buf_open_scratch(h: &WindowHost, number: i32, name: *mut u8) -> i32 {
+unsafe fn buf_open_scratch(number: i32, name: *mut u8) -> i32 {
     unsafe {
-        if h.edit_scratch(number) == 0 {
+        if super::host::edit_scratch(number) == 0 {
             return 0;
         }
         if !name.is_null() {
-            h.autocmd(super::EVENT_FILEPRE);
-            setfname(h, *h.current_buf(), name, ptr::null_mut(), true);
-            h.autocmd(super::EVENT_FILEPOST);
+            super::host::autocmd(super::EVENT_FILEPRE);
+            setfname(*super::host::current_buf(), name, ptr::null_mut(), true);
+            super::host::autocmd(super::EVENT_FILEPOST);
         }
-        h.scratch_options();
-        *field::<i32>(*h.current_win(), crate::value::window::WIN_SCROLLBIND) = 0;
-        *field::<i32>(*h.current_win(), crate::value::window::WIN_CURSORBIND) = 0;
+        super::host::scratch_options();
+        *field::<i32>(*super::host::current_win(), crate::value::window::WIN_SCROLLBIND) = 0;
+        *field::<i32>(*super::host::current_win(), crate::value::window::WIN_CURSORBIND) = 0;
         1
     }
 }
 export!(reovim_buf_open_scratch,buf_open_scratch,(number:i32,name:*mut u8)->i32);
-unsafe fn buf_set_changedtick(_h: &WindowHost, buffer: *mut c_void, tick: i64) {
+unsafe fn buf_set_changedtick(buffer: *mut c_void, tick: i64) {
     unsafe {
         let value = field::<Value>(buffer, crate::value::window::BUFFER_TICK_VALUE);
         let mut old = *value;
@@ -795,9 +781,7 @@ unsafe fn buf_set_changedtick(_h: &WindowHost, buffer: *mut c_void, tick: i64) {
     }
 }
 export!(reovim_buf_set_changedtick,buf_set_changedtick,(buffer:*mut c_void,tick:i64)->());
-unsafe fn read_buffer_into(
-    _h: &WindowHost,
-    buffer: *mut c_void,
+unsafe fn read_buffer_into(buffer: *mut c_void,
     start: i32,
     end: i32,
     builder: *mut c_void,
@@ -837,110 +821,110 @@ unsafe fn read_buffer_into(
 }
 export!(reovim_read_buffer_into,read_buffer_into,(buffer:*mut c_void,start:i32,end:i32,builder:*mut c_void)->());
 
-unsafe fn clear_buffer_string(h: &WindowHost, buffer: *mut c_void, offset: usize) {
+unsafe fn clear_buffer_string(buffer: *mut c_void, offset: usize) {
     unsafe {
         let slot = field::<*mut u8>(buffer, offset);
-        h.free_string_option(*slot);
-        *slot = h.empty_option();
+        super::host::free_string_option(*slot);
+        *slot = super::host::empty_option();
     }
 }
-unsafe fn free_buf_options(h: &WindowHost, buffer: *mut c_void, free_file: bool) {
+unsafe fn free_buf_options(buffer: *mut c_void, free_file: bool) {
     unsafe {
         if free_file {
-            clear_buffer_string(h, buffer, super::CLEANUP_B_P_FENC);
-            clear_buffer_string(h, buffer, super::CLEANUP_B_P_FF);
-            clear_buffer_string(h, buffer, super::CLEANUP_B_P_BH);
-            clear_buffer_string(h, buffer, crate::value::window::CLEANUP_B_P_BT);
+            clear_buffer_string(buffer, super::CLEANUP_B_P_FENC);
+            clear_buffer_string(buffer, super::CLEANUP_B_P_FF);
+            clear_buffer_string(buffer, super::CLEANUP_B_P_BH);
+            clear_buffer_string(buffer, crate::value::window::CLEANUP_B_P_BT);
         }
-        clear_buffer_string(h, buffer, super::CLEANUP_B_P_DEF);
-        clear_buffer_string(h, buffer, super::CLEANUP_B_P_INC);
-        clear_buffer_string(h, buffer, super::CLEANUP_B_P_INEX);
-        clear_buffer_string(h, buffer, super::CLEANUP_B_P_INDE);
-        clear_buffer_string(h, buffer, super::CLEANUP_B_P_INDK);
-        clear_buffer_string(h, buffer, super::CLEANUP_B_P_FP);
-        clear_buffer_string(h, buffer, super::CLEANUP_B_P_FEX);
-        clear_buffer_string(h, buffer, super::CLEANUP_B_P_KP);
-        clear_buffer_string(h, buffer, super::CLEANUP_B_P_MPS);
-        clear_buffer_string(h, buffer, super::CLEANUP_B_P_FO);
-        clear_buffer_string(h, buffer, super::CLEANUP_B_P_FLP);
-        clear_buffer_string(h, buffer, super::CLEANUP_B_P_ISK);
-        clear_buffer_string(h, buffer, super::CLEANUP_B_P_VSTS);
+        clear_buffer_string(buffer, super::CLEANUP_B_P_DEF);
+        clear_buffer_string(buffer, super::CLEANUP_B_P_INC);
+        clear_buffer_string(buffer, super::CLEANUP_B_P_INEX);
+        clear_buffer_string(buffer, super::CLEANUP_B_P_INDE);
+        clear_buffer_string(buffer, super::CLEANUP_B_P_INDK);
+        clear_buffer_string(buffer, super::CLEANUP_B_P_FP);
+        clear_buffer_string(buffer, super::CLEANUP_B_P_FEX);
+        clear_buffer_string(buffer, super::CLEANUP_B_P_KP);
+        clear_buffer_string(buffer, super::CLEANUP_B_P_MPS);
+        clear_buffer_string(buffer, super::CLEANUP_B_P_FO);
+        clear_buffer_string(buffer, super::CLEANUP_B_P_FLP);
+        clear_buffer_string(buffer, super::CLEANUP_B_P_ISK);
+        clear_buffer_string(buffer, super::CLEANUP_B_P_VSTS);
         let slot = field::<*mut c_void>(buffer, super::CLEANUP_B_P_VSTS_NOPASTE);
         crate::allocation::xfree(*slot);
         *slot = ptr::null_mut();
         let slot = field::<*mut c_void>(buffer, super::CLEANUP_B_P_VSTS_ARRAY);
         crate::allocation::xfree(*slot);
         *slot = ptr::null_mut();
-        clear_buffer_string(h, buffer, super::CLEANUP_B_P_VTS);
+        clear_buffer_string(buffer, super::CLEANUP_B_P_VTS);
         let slot = field::<*mut c_void>(buffer, super::CLEANUP_B_P_VTS_ARRAY);
         crate::allocation::xfree(*slot);
         *slot = ptr::null_mut();
-        clear_buffer_string(h, buffer, super::CLEANUP_B_P_KEYMAP);
-        h.clear_keymap(field::<u8>(buffer, super::CLEANUP_B_KMAP_GA).cast());
-        crate::garray::reovim_ga_clear((*h.values()).array(), field(buffer, super::CLEANUP_B_KMAP_GA));
-        clear_buffer_string(h, buffer, super::CLEANUP_B_P_COM);
-        clear_buffer_string(h, buffer, super::CLEANUP_B_P_CMS);
-        clear_buffer_string(h, buffer, super::CLEANUP_B_P_NF);
-        clear_buffer_string(h, buffer, super::CLEANUP_B_P_SYN);
-        clear_buffer_string(h, buffer, super::CLEANUP_B_S_B_SYN_ISK);
-        clear_buffer_string(h, buffer, super::CLEANUP_B_S_B_P_SPC);
-        clear_buffer_string(h, buffer, super::CLEANUP_B_S_B_P_SPF);
-        h.free_regex(load(buffer, super::CLEANUP_B_S_B_CAP_PROG));
+        clear_buffer_string(buffer, super::CLEANUP_B_P_KEYMAP);
+        super::host::clear_keymap(field::<u8>(buffer, super::CLEANUP_B_KMAP_GA).cast());
+        crate::garray::reovim_ga_clear(field(buffer, super::CLEANUP_B_KMAP_GA));
+        clear_buffer_string(buffer, super::CLEANUP_B_P_COM);
+        clear_buffer_string(buffer, super::CLEANUP_B_P_CMS);
+        clear_buffer_string(buffer, super::CLEANUP_B_P_NF);
+        clear_buffer_string(buffer, super::CLEANUP_B_P_SYN);
+        clear_buffer_string(buffer, super::CLEANUP_B_S_B_SYN_ISK);
+        clear_buffer_string(buffer, super::CLEANUP_B_S_B_P_SPC);
+        clear_buffer_string(buffer, super::CLEANUP_B_S_B_P_SPF);
+        super::host::free_regex(load(buffer, super::CLEANUP_B_S_B_CAP_PROG));
         *field::<*mut c_void>(buffer, super::CLEANUP_B_S_B_CAP_PROG) = ptr::null_mut();
-        clear_buffer_string(h, buffer, super::CLEANUP_B_S_B_P_SPL);
-        clear_buffer_string(h, buffer, super::CLEANUP_B_S_B_P_SPO);
-        clear_buffer_string(h, buffer, crate::value::window::CLEANUP_B_P_SUA);
-        clear_buffer_string(h, buffer, super::CLEANUP_B_P_FT);
-        clear_buffer_string(h, buffer, super::CLEANUP_B_P_CINK);
-        clear_buffer_string(h, buffer, super::CLEANUP_B_P_CINO);
-        clear_buffer_string(h, buffer, super::CLEANUP_B_P_LOP);
-        clear_buffer_string(h, buffer, super::CLEANUP_B_P_CINSD);
-        clear_buffer_string(h, buffer, super::CLEANUP_B_P_CINW);
-        clear_buffer_string(h, buffer, super::CLEANUP_B_P_COT);
-        clear_buffer_string(h, buffer, super::CLEANUP_B_P_CPT);
-        clear_buffer_string(h, buffer, super::CLEANUP_B_P_CFU);
-        h.free_callback(field::<u8>(buffer, super::CLEANUP_B_CFU_CB).cast());
-        clear_buffer_string(h, buffer, super::CLEANUP_B_P_OFU);
-        h.free_callback(field::<u8>(buffer, super::CLEANUP_B_OFU_CB).cast());
-        clear_buffer_string(h, buffer, super::CLEANUP_B_P_TSRFU);
-        h.free_callback(field::<u8>(buffer, super::CLEANUP_B_TSRFU_CB).cast());
-        h.clear_complete_callbacks(
+        clear_buffer_string(buffer, super::CLEANUP_B_S_B_P_SPL);
+        clear_buffer_string(buffer, super::CLEANUP_B_S_B_P_SPO);
+        clear_buffer_string(buffer, crate::value::window::CLEANUP_B_P_SUA);
+        clear_buffer_string(buffer, super::CLEANUP_B_P_FT);
+        clear_buffer_string(buffer, super::CLEANUP_B_P_CINK);
+        clear_buffer_string(buffer, super::CLEANUP_B_P_CINO);
+        clear_buffer_string(buffer, super::CLEANUP_B_P_LOP);
+        clear_buffer_string(buffer, super::CLEANUP_B_P_CINSD);
+        clear_buffer_string(buffer, super::CLEANUP_B_P_CINW);
+        clear_buffer_string(buffer, super::CLEANUP_B_P_COT);
+        clear_buffer_string(buffer, super::CLEANUP_B_P_CPT);
+        clear_buffer_string(buffer, super::CLEANUP_B_P_CFU);
+        super::host::free_callback(field::<u8>(buffer, super::CLEANUP_B_CFU_CB).cast());
+        clear_buffer_string(buffer, super::CLEANUP_B_P_OFU);
+        super::host::free_callback(field::<u8>(buffer, super::CLEANUP_B_OFU_CB).cast());
+        clear_buffer_string(buffer, super::CLEANUP_B_P_TSRFU);
+        super::host::free_callback(field::<u8>(buffer, super::CLEANUP_B_TSRFU_CB).cast());
+        super::host::clear_complete_callbacks(
             field::<u8>(buffer, super::CLEANUP_B_P_CPT_CB).cast(),
             load(buffer, super::CLEANUP_B_P_CPT_COUNT),
         );
         *field::<i32>(buffer, super::CLEANUP_B_P_CPT_COUNT) = 0;
-        clear_buffer_string(h, buffer, super::CLEANUP_B_P_GEFM);
-        clear_buffer_string(h, buffer, super::CLEANUP_B_P_GP);
-        clear_buffer_string(h, buffer, super::CLEANUP_B_P_MP);
-        clear_buffer_string(h, buffer, super::CLEANUP_B_P_EFM);
-        clear_buffer_string(h, buffer, super::CLEANUP_B_P_EP);
-        clear_buffer_string(h, buffer, super::CLEANUP_B_P_PATH);
-        clear_buffer_string(h, buffer, super::CLEANUP_B_P_TAGS);
-        clear_buffer_string(h, buffer, super::CLEANUP_B_P_TC);
-        clear_buffer_string(h, buffer, super::CLEANUP_B_P_TFU);
-        h.free_callback(field::<u8>(buffer, super::CLEANUP_B_TFU_CB).cast());
-        clear_buffer_string(h, buffer, super::CLEANUP_B_P_FFU);
-        h.free_callback(field::<u8>(buffer, super::CLEANUP_B_FFU_CB).cast());
-        clear_buffer_string(h, buffer, super::CLEANUP_B_P_DICT);
-        clear_buffer_string(h, buffer, super::CLEANUP_B_P_DIA);
-        clear_buffer_string(h, buffer, super::CLEANUP_B_P_TSR);
-        clear_buffer_string(h, buffer, super::CLEANUP_B_P_QE);
+        clear_buffer_string(buffer, super::CLEANUP_B_P_GEFM);
+        clear_buffer_string(buffer, super::CLEANUP_B_P_GP);
+        clear_buffer_string(buffer, super::CLEANUP_B_P_MP);
+        clear_buffer_string(buffer, super::CLEANUP_B_P_EFM);
+        clear_buffer_string(buffer, super::CLEANUP_B_P_EP);
+        clear_buffer_string(buffer, super::CLEANUP_B_P_PATH);
+        clear_buffer_string(buffer, super::CLEANUP_B_P_TAGS);
+        clear_buffer_string(buffer, super::CLEANUP_B_P_TC);
+        clear_buffer_string(buffer, super::CLEANUP_B_P_TFU);
+        super::host::free_callback(field::<u8>(buffer, super::CLEANUP_B_TFU_CB).cast());
+        clear_buffer_string(buffer, super::CLEANUP_B_P_FFU);
+        super::host::free_callback(field::<u8>(buffer, super::CLEANUP_B_FFU_CB).cast());
+        clear_buffer_string(buffer, super::CLEANUP_B_P_DICT);
+        clear_buffer_string(buffer, super::CLEANUP_B_P_DIA);
+        clear_buffer_string(buffer, super::CLEANUP_B_P_TSR);
+        clear_buffer_string(buffer, super::CLEANUP_B_P_QE);
         *field::<i32>(buffer, super::CLEANUP_B_P_AC) = -1;
         *field::<i32>(buffer, crate::value::window::CLEANUP_B_P_AR) = -1;
         *field::<i32>(buffer, super::CLEANUP_B_P_FS) = -1;
         *field::<i64>(buffer, super::CLEANUP_B_P_UL) = super::NO_LOCAL_UNDO;
-        clear_buffer_string(h, buffer, super::CLEANUP_B_P_LW);
-        clear_buffer_string(h, buffer, super::CLEANUP_B_P_BKC);
-        clear_buffer_string(h, buffer, super::CLEANUP_B_P_MENC);
+        clear_buffer_string(buffer, super::CLEANUP_B_P_LW);
+        clear_buffer_string(buffer, super::CLEANUP_B_P_BKC);
+        clear_buffer_string(buffer, super::CLEANUP_B_P_MENC);
     }
 }
 export!(reovim_free_buf_options,free_buf_options,(buffer:*mut c_void,free_file:bool)->());
-unsafe fn free_buffer_stuff(h: &WindowHost, buffer: *mut c_void, flags: i32) {
+unsafe fn free_buffer_stuff(buffer: *mut c_void, flags: i32) {
     unsafe {
         if flags & 1 != 0 {
-            clear_wininfo(h, buffer);
-            free_buf_options(h, buffer, true);
-            crate::garray::reovim_ga_clear((*h.values()).array(), field(buffer, super::BUFFER_LANGUAGES));
+            clear_wininfo(buffer);
+            free_buf_options(buffer, true);
+            crate::garray::reovim_ga_clear(field(buffer, super::BUFFER_LANGUAGES));
         }
         let dictionary = load::<*mut Dict>(buffer, crate::value::window::BUFFER_VARS);
         let table = ptr::addr_of_mut!((*dictionary).table);
@@ -948,60 +932,60 @@ unsafe fn free_buffer_stuff(h: &WindowHost, buffer: *mut c_void, flags: i32) {
             (*table).array,
             (*table).mask,
             c"changedtick".as_ptr().cast(),
-            (*h.values()).removed(),
+            crate::value::host::removed(),
         );
         debug_assert!(!tick.is_null());
         crate::foundations::hashtab_retired::entry_hash_remove(table, tick);
-        h.vars_clear(table);
+        super::host::vars_clear(table);
         crate::hashtab::reovim_hash_init(table);
         if flags & 2 != 0 {
-            h.init_changedtick(buffer);
+            super::host::init_changedtick(buffer);
         }
-        h.clear_user_commands(field::<u8>(buffer, super::BUFFER_USER_COMMANDS).cast());
-        h.free_extmarks(buffer);
-        h.clear_buffer_mappings(buffer, false);
-        h.clear_buffer_mappings(buffer, true);
+        super::host::clear_user_commands(field::<u8>(buffer, super::BUFFER_USER_COMMANDS).cast());
+        super::host::free_extmarks(buffer);
+        super::host::clear_buffer_mappings(buffer, false);
+        super::host::clear_buffer_mappings(buffer, true);
         let encoding = field::<*mut c_void>(buffer, crate::value::window::BUFFER_START_ENCODING);
         crate::allocation::xfree(*encoding);
         *encoding = ptr::null_mut();
-        h.free_buffer_callbacks(buffer);
+        super::host::free_buffer_callbacks(buffer);
     }
 }
 export!(reovim_free_buffer_stuff,free_buffer_stuff,(buffer:*mut c_void,flags:i32)->());
-unsafe fn wipe_buffer(h: &WindowHost, buffer: *mut c_void, autocommands: bool) {
+unsafe fn wipe_buffer(buffer: *mut c_void, autocommands: bool) {
     unsafe {
         if !autocommands {
             crate::value::window::eval_retired::reovim_window_block(true);
         }
-        close_buffer(h, ptr::null_mut(), buffer, super::WIPE_ACTION, false, true);
+        close_buffer(ptr::null_mut(), buffer, super::WIPE_ACTION, false, true);
         if !autocommands {
             crate::value::window::eval_retired::reovim_window_block(false);
         }
     }
 }
 export!(reovim_wipe_buffer,wipe_buffer,(buffer:*mut c_void,autocommands:bool)->());
-unsafe fn no_write_message_buf(h: &WindowHost, buffer: *mut c_void) {
+unsafe fn no_write_message_buf(buffer: *mut c_void) {
     unsafe {
         let running = !load::<*mut c_void>(buffer, crate::value::window::BUF_TERMINAL).is_null()
-            && h.job_running(load::<i64>(buffer, super::BUFFER_CHANNEL) as u64);
-        h.modified_buffer_error(running, load(buffer, crate::value::window::BUF_NUMBER));
+            && super::host::job_running(load::<i64>(buffer, super::BUFFER_CHANNEL) as u64);
+        super::host::modified_buffer_error(running, load(buffer, crate::value::window::BUF_NUMBER));
     }
 }
 export!(reovim_no_write_message_buf,no_write_message_buf,(buffer:*mut c_void)->());
-unsafe fn read_buffer(h: &WindowHost, stdin: bool, args: *mut c_void, flags: i32) -> i32 {
+unsafe fn read_buffer(stdin: bool, args: *mut c_void, flags: i32) -> i32 {
     unsafe {
-        let silent = h.fileinfo_silent();
-        let mut count = load::<i32>(*h.current_buf(), crate::value::window::BUF_LINES);
+        let silent = super::host::fileinfo_silent();
+        let mut count = load::<i32>(*super::host::current_buf(), crate::value::window::BUF_LINES);
         let mut status = eval_retired::reovim_buffer_read_file(
             if stdin {
                 ptr::null_mut()
             } else {
-                load(*h.current_buf(), crate::value::window::BUFFER_FULL_NAME)
+                load(*super::host::current_buf(), crate::value::window::BUFFER_FULL_NAME)
             },
             if stdin {
                 ptr::null_mut()
             } else {
-                load(*h.current_buf(), crate::value::window::BUF_FNAME)
+                load(*super::host::current_buf(), crate::value::window::BUF_FNAME)
             },
             count,
             args,
@@ -1014,23 +998,23 @@ unsafe fn read_buffer(h: &WindowHost, stdin: bool, args: *mut c_void, flags: i32
                 if count < 0 {
                     break;
                 }
-                h.delete_buffer_line(1);
+                super::host::delete_buffer_line(1);
             }
         } else {
-            while load::<i32>(*h.current_buf(), crate::value::window::BUF_LINES) > count {
-                h.delete_buffer_line(count);
+            while load::<i32>(*super::host::current_buf(), crate::value::window::BUF_LINES) > count {
+                super::host::delete_buffer_line(count);
             }
         }
-        let position = field::<crate::value::mbyte::Position>(*h.current_win(), h.win_cursor());
+        let position = field::<crate::value::mbyte::Position>(*super::host::current_win(), super::host::win_cursor());
         (*position).line = 1;
         (*position).col = 0;
         if stdin {
-            if !*h.readonly_mode() && !h.buffer_empty(*h.current_buf()) {
-                h.mark_buffer_changed(*h.current_buf());
+            if !*super::host::readonly_mode() && !super::host::buffer_empty(*super::host::current_buf()) {
+                super::host::mark_buffer_changed(*super::host::current_buf());
             } else if status != 0 {
-                h.unchanged_buffer_full(*h.current_buf(), false, true);
+                super::host::unchanged_buffer_full(*super::host::current_buf(), false, true);
             }
-            h.stdin_post(&mut status);
+            super::host::stdin_post(&mut status);
         }
         status
     }
@@ -1038,32 +1022,32 @@ unsafe fn read_buffer(h: &WindowHost, stdin: bool, args: *mut c_void, flags: i32
 export!(reovim_read_buffer,read_buffer,(stdin:bool,args:*mut c_void,flags:i32)->i32);
 static MODELINE_ENTERED: core::sync::atomic::AtomicBool =
     core::sync::atomic::AtomicBool::new(false);
-unsafe fn do_modelines(h: &WindowHost, flags: i32) {
+unsafe fn do_modelines(flags: i32) {
     unsafe {
         let mut limit = *super::MODELINE_LINES as i32;
-        if load::<i32>(*h.current_buf(), super::BUFFER_MODELINE) == 0 || limit == 0 {
+        if load::<i32>(*super::host::current_buf(), super::BUFFER_MODELINE) == 0 || limit == 0 {
             return;
         }
         if MODELINE_ENTERED.swap(true, core::sync::atomic::Ordering::Relaxed) {
             return;
         }
         let mut line = 1;
-        while load::<i32>(*h.current_buf(), super::BUFFER_MODELINE) != 0
-            && line <= load::<i32>(*h.current_buf(), crate::value::window::BUF_LINES)
+        while load::<i32>(*super::host::current_buf(), super::BUFFER_MODELINE) != 0
+            && line <= load::<i32>(*super::host::current_buf(), crate::value::window::BUF_LINES)
             && line <= limit
         {
-            if chk_modeline(h, line, flags) == 0 {
+            if chk_modeline(line, flags) == 0 {
                 limit = 0;
             }
             line += 1;
         }
-        line = load(*h.current_buf(), crate::value::window::BUF_LINES);
-        while load::<i32>(*h.current_buf(), super::BUFFER_MODELINE) != 0
+        line = load(*super::host::current_buf(), crate::value::window::BUF_LINES);
+        while load::<i32>(*super::host::current_buf(), super::BUFFER_MODELINE) != 0
             && line > 0
             && line > limit
-            && line > load::<i32>(*h.current_buf(), crate::value::window::BUF_LINES) - limit
+            && line > load::<i32>(*super::host::current_buf(), crate::value::window::BUF_LINES) - limit
         {
-            if chk_modeline(h, line, flags) == 0 {
+            if chk_modeline(line, flags) == 0 {
                 limit = 0;
             }
             line -= 1;
@@ -1072,10 +1056,10 @@ unsafe fn do_modelines(h: &WindowHost, flags: i32) {
     }
 }
 export!(reovim_do_modelines,do_modelines,(flags:i32)->());
-unsafe fn chk_modeline(h: &WindowHost, line_number: i32, flags: i32) -> i32 {
+unsafe fn chk_modeline(line_number: i32, flags: i32) -> i32 {
     unsafe {
-        let line = eval_retired::reovim_buffer_get_line(*h.current_buf(), line_number);
-        let line_len = eval_retired::reovim_buffer_get_line_len(*h.current_buf(), line_number) as usize;
+        let line = eval_retired::reovim_buffer_get_line(*super::host::current_buf(), line_number);
+        let line_len = eval_retired::reovim_buffer_get_line_len(*super::host::current_buf(), line_number) as usize;
         let text = CStr::from_ptr(line.cast()).to_bytes();
         let mut previous = None;
         let mut marker = None;
@@ -1102,7 +1086,7 @@ unsafe fn chk_modeline(h: &WindowHost, line_number: i32, flags: i32) -> i32 {
                     ) {
                         continue;
                     }
-                    let minimum = i64::from(h.vim_version());
+                    let minimum = i64::from(super::host::vim_version());
                     let colon = *cursor == b':';
                     let uppercase_set = if byte == b'V' && colon {
                         let mut after = cursor.add(1);
@@ -1142,7 +1126,7 @@ unsafe fn chk_modeline(h: &WindowHost, line_number: i32, flags: i32) -> i32 {
         ptr::copy_nonoverlapping(line.add(start), copy, length);
         *copy.add(length) = 0;
         // No memline reference survives option callbacks; only this owned copy does.
-        let depth = h.modeline_push(line_number);
+        let depth = super::host::modeline_push(line_number);
         let mut end = copy.add(length);
         let mut cursor = copy;
         let mut status = 1;
@@ -1185,7 +1169,7 @@ unsafe fn chk_modeline(h: &WindowHost, line_number: i32, flags: i32) -> i32 {
                 *field::<i32>(super::MODELINE_CONTEXT.cast(), super::CONTEXT_SEQUENCE) = 0;
                 *field::<i32>(super::MODELINE_CONTEXT.cast(), super::CONTEXT_LINE) = line_number;
                 *super::MODELINE_SECURE = 1;
-                status = h.modeline_do_set(cursor, super::MODELINE_SET_FLAGS | flags);
+                status = super::host::modeline_do_set(cursor, super::MODELINE_SET_FLAGS | flags);
                 *super::MODELINE_SECURE = secure;
                 *super::MODELINE_CONTEXT = context;
                 if status == 0 {
@@ -1198,15 +1182,13 @@ unsafe fn chk_modeline(h: &WindowHost, line_number: i32, flags: i32) -> i32 {
                 boundary.add(1)
             };
         }
-        h.modeline_pop(depth);
+        super::host::modeline_pop(depth);
         crate::allocation::xfree(copy.cast());
         status
     }
 }
 export!(reovim_chk_modeline,chk_modeline,(line_number:i32,flags:i32)->i32);
-unsafe fn col_print(
-    _h: &WindowHost,
-    buffer: *mut u8,
+unsafe fn col_print(buffer: *mut u8,
     capacity: usize,
     col: i32,
     virtual_col: i32,
@@ -1244,7 +1226,7 @@ unsafe fn col_print(
     length as i32
 }
 export!(reovim_col_print,col_print,(buffer:*mut u8,capacity:usize,col:i32,virtual_col:i32)->i32);
-unsafe fn get_rel_pos(h: &WindowHost, window: *mut c_void, buffer: *mut u8, capacity: i32) -> i32 {
+unsafe fn get_rel_pos(window: *mut c_void, buffer: *mut u8, capacity: i32) -> i32 {
     unsafe {
         if capacity < 3 {
             return 0;
@@ -1253,7 +1235,7 @@ unsafe fn get_rel_pos(h: &WindowHost, window: *mut c_void, buffer: *mut u8, capa
         let fill = load::<i32>(window, crate::value::window::WIN_TOPFILL);
         let mut above = top
             .wrapping_sub(1)
-            .wrapping_add(h.get_window_fill(window, top).wrapping_sub(fill));
+            .wrapping_add(super::host::get_window_fill(window, top).wrapping_sub(fill));
         if top == 1 && fill >= 1 {
             above = 0;
         }
@@ -1267,16 +1249,14 @@ unsafe fn get_rel_pos(h: &WindowHost, window: *mut c_void, buffer: *mut u8, capa
         } else {
             (
                 3,
-                calc_percentage(h, i64::from(above), i64::from(above.wrapping_add(below))),
+                calc_percentage(i64::from(above), i64::from(above.wrapping_add(below))),
             )
         };
-        h.format_relative_position(buffer, capacity as usize, kind, percentage)
+        super::host::format_relative_position(buffer, capacity as usize, kind, percentage)
     }
 }
 export!(reovim_get_rel_pos,get_rel_pos,(window:*mut c_void,buffer:*mut u8,capacity:i32)->i32);
-unsafe fn fname_match(
-    h: &WindowHost,
-    regex: *mut c_void,
+unsafe fn fname_match(regex: *mut c_void,
     name: *mut u8,
     ignore_case: bool,
 ) -> *mut u8 {
@@ -1284,13 +1264,13 @@ unsafe fn fname_match(
         if name.is_null() || load::<*mut c_void>(regex, super::MATCH_PROGRAM).is_null() {
             return ptr::null_mut();
         }
-        *field::<bool>(regex, super::MATCH_IGNORE_CASE) = *h.file_ignore_case() != 0 || ignore_case;
-        if h.regex_execute(regex, name) {
+        *field::<bool>(regex, super::MATCH_IGNORE_CASE) = *super::host::file_ignore_case() != 0 || ignore_case;
+        if super::host::regex_execute(regex, name) {
             return name;
         }
         if !load::<*mut c_void>(regex, super::MATCH_PROGRAM).is_null() {
             let home = eval_retired::reovim_buffer_replace_home(ptr::null_mut(), name);
-            let matches = h.regex_execute(regex, home);
+            let matches = super::host::regex_execute(regex, home);
             crate::allocation::xfree(home.cast());
             if matches {
                 return name;
@@ -1300,24 +1280,20 @@ unsafe fn fname_match(
     }
 }
 export!(reovim_fname_match,fname_match,(regex:*mut c_void,name:*mut u8,ignore_case:bool)->*mut u8);
-unsafe fn buflist_match(
-    h: &WindowHost,
-    regex: *mut c_void,
+unsafe fn buflist_match(regex: *mut c_void,
     buffer: *mut c_void,
     ignore_case: bool,
 ) -> *mut u8 {
     unsafe {
-        let mut name = fname_match(h, regex, load(buffer, crate::value::window::BUF_SFNAME), ignore_case);
+        let mut name = fname_match(regex, load(buffer, crate::value::window::BUF_SFNAME), ignore_case);
         if name.is_null() && !load::<*mut c_void>(regex, super::MATCH_PROGRAM).is_null() {
-            name = fname_match(h, regex, load(buffer, crate::value::window::BUFFER_FULL_NAME), ignore_case);
+            name = fname_match(regex, load(buffer, crate::value::window::BUFFER_FULL_NAME), ignore_case);
         }
         name
     }
 }
 export!(reovim_buflist_match,buflist_match,(regex:*mut c_void,buffer:*mut c_void,ignore_case:bool)->*mut u8);
-unsafe fn buflist_findpat(
-    h: &WindowHost,
-    pattern: *const u8,
+unsafe fn buflist_findpat(pattern: *const u8,
     pattern_end: *const u8,
     unlisted: bool,
     diffmode: bool,
@@ -1327,12 +1303,12 @@ unsafe fn buflist_findpat(
         let mut found = -1;
         if pattern_end == pattern.add(1) && matches!(*pattern, b'%' | b'#') {
             found = if *pattern == b'%' {
-                load(*h.current_buf(), crate::value::window::BUF_NUMBER)
+                load(*super::host::current_buf(), crate::value::window::BUF_NUMBER)
             } else {
-                load(*h.current_win(), super::WIN_ALT_FNUM)
+                load(*super::host::current_win(), super::WIN_ALT_FNUM)
             };
-            let buffer = buflist_findnr(h, found);
-            if diffmode && (buffer.is_null() || !h.buffer_diffmode(buffer)) {
+            let buffer = buflist_findnr(found);
+            if diffmode && (buffer.is_null() || !super::host::buffer_diffmode(buffer)) {
                 found = -1;
             }
         } else {
@@ -1356,7 +1332,7 @@ unsafe fn buflist_findpat(
                     };
                     let mut storage = core::mem::MaybeUninit::<[usize; 64]>::uninit();
                     let regex = storage.as_mut_ptr().cast::<c_void>();
-                    *field::<*mut c_void>(regex, super::MATCH_PROGRAM) = h.regex_compile(begin);
+                    *field::<*mut c_void>(regex, super::MATCH_PROGRAM) = super::host::regex_compile(begin);
                     let mut buffer = *super::LAST_BUFFER;
                     while !buffer.is_null() {
                         if load::<*mut c_void>(regex, super::MATCH_PROGRAM).is_null() {
@@ -1364,12 +1340,12 @@ unsafe fn buflist_findpat(
                             return -1;
                         }
                         if load::<i32>(buffer, crate::value::window::BUF_LISTED) == listed
-                            && (!diffmode || h.buffer_diffmode(buffer))
-                            && !buflist_match(h, regex, buffer, false).is_null()
+                            && (!diffmode || super::host::buffer_diffmode(buffer))
+                            && !buflist_match(regex, buffer, false).is_null()
                         {
                             let mut visible = !current_tab_only;
                             if current_tab_only {
-                                let mut window = *h.first_win();
+                                let mut window = *super::host::first_win();
                                 while !window.is_null() {
                                     if load::<*mut c_void>(window, crate::value::window::WIN_BUFFER) == buffer {
                                         visible = true;
@@ -1388,7 +1364,7 @@ unsafe fn buflist_findpat(
                         }
                         buffer = load(buffer, super::BUFFER_PREV);
                     }
-                    h.free_regex(load(regex, super::MATCH_PROGRAM));
+                    super::host::free_regex(load(regex, super::MATCH_PROGRAM));
                     if found >= 0 {
                         break;
                     }
@@ -1401,55 +1377,51 @@ unsafe fn buflist_findpat(
             crate::allocation::xfree(converted.cast());
         }
         if found < 0 {
-            h.pattern_error(found, pattern);
+            super::host::pattern_error(found, pattern);
         }
         found
     }
 }
 export!(reovim_buflist_findpat,buflist_findpat,(pattern:*const u8,pattern_end:*const u8,unlisted:bool,diffmode:bool,current_tab_only:bool)->i32);
-unsafe fn buflist_getfile(
-    h: &WindowHost,
-    number: i32,
+unsafe fn buflist_getfile(number: i32,
     mut line: i32,
     options: i32,
     force: i32,
 ) -> i32 {
     unsafe {
-        let buffer = buflist_findnr(h, number);
+        let buffer = buflist_findnr(number);
         if buffer.is_null() {
-            h.window_command_error(
+            super::host::window_command_error(
                 i32::from(options & super::GETFILE_ALT == 0 || number != 0),
                 number,
             );
             return 0;
         }
-        if buffer == *h.current_buf() {
+        if buffer == *super::host::current_buf() {
             return 1;
         }
-        if h.text_or_buffer_locked() {
+        if super::host::text_or_buffer_locked() {
             return 0;
         }
         let mut mark = ptr::null_mut();
         let mut col = 0;
         let restore_view = line == 0;
         if restore_view {
-            mark = buflist_findfmark(h, buffer);
+            mark = buflist_findfmark(buffer);
             let position = load::<crate::value::mbyte::Position>(mark, crate::value::window::FMARK_POSITION);
             line = position.line;
             col = position.col;
         }
         if options & super::GETFILE_SWITCH != 0
-            && swbuf_goto_win_with_buf(h, buffer).is_null()
-            && *h.switchbuf_flags() & (super::SWITCHBUF_SPLIT | crate::value::window::SWITCHBUF_VSPLIT | crate::value::window::SWITCHBUF_NEWTAB)
+            && swbuf_goto_win_with_buf(buffer).is_null()
+            && *super::host::switchbuf_flags() & (super::SWITCHBUF_SPLIT | crate::value::window::SWITCHBUF_VSPLIT | crate::value::window::SWITCHBUF_NEWTAB)
                 != 0
-            && !h.buffer_empty(*h.current_buf())
+            && !super::host::buffer_empty(*super::host::current_buf())
         {
-            if *h.switchbuf_flags() & crate::value::window::SWITCHBUF_NEWTAB != 0 {
-                h.new_tab_command();
-            } else if win_split(
-                h,
-                0,
-                if *h.switchbuf_flags() & crate::value::window::SWITCHBUF_VSPLIT != 0 {
+            if *super::host::switchbuf_flags() & crate::value::window::SWITCHBUF_NEWTAB != 0 {
+                super::host::new_tab_command();
+            } else if win_split(0,
+                if *super::host::switchbuf_flags() & crate::value::window::SWITCHBUF_VSPLIT != 0 {
                     crate::value::window::SPLIT_VERTICAL
                 } else {
                     0
@@ -1458,38 +1430,38 @@ unsafe fn buflist_getfile(
             {
                 return 0;
             }
-            *field::<i32>(*h.current_win(), crate::value::window::WIN_SCROLLBIND) = 0;
-            *field::<i32>(*h.current_win(), crate::value::window::WIN_CURSORBIND) = 0;
+            *field::<i32>(*super::host::current_win(), crate::value::window::WIN_SCROLLBIND) = 0;
+            *field::<i32>(*super::host::current_win(), crate::value::window::WIN_CURSORBIND) = 0;
         }
-        *h.redrawing_disabled() += 1;
-        let success = h.get_file(
+        *super::host::redrawing_disabled() += 1;
+        let success = super::host::get_file(
             load(buffer, crate::value::window::BUF_NUMBER),
             options & super::GETFILE_SETMARK,
             line,
             force,
         ) <= 0;
-        *h.redrawing_disabled() -= 1;
+        *super::host::redrawing_disabled() -= 1;
         if !success {
             return 0;
         }
-        if *h.start_of_line() == 0 && col != 0 {
-            (*field::<crate::value::mbyte::Position>(*h.current_win(), h.win_cursor())).col = col;
-            h.check_cursor_col(*h.current_win());
-            (*field::<crate::value::mbyte::Position>(*h.current_win(), h.win_cursor())).extra = 0;
-            *field::<i32>(*h.current_win(), crate::value::window::WIN_SET_CURSWANT) = 1;
+        if *super::host::start_of_line() == 0 && col != 0 {
+            (*field::<crate::value::mbyte::Position>(*super::host::current_win(), super::host::win_cursor())).col = col;
+            super::host::check_cursor_col(*super::host::current_win());
+            (*field::<crate::value::mbyte::Position>(*super::host::current_win(), super::host::win_cursor())).extra = 0;
+            *field::<i32>(*super::host::current_win(), crate::value::window::WIN_SET_CURSWANT) = 1;
         }
         if *super::JUMP_OPTIONS & super::JUMP_VIEW != 0 && restore_view {
-            h.restore_mark_view(mark);
+            super::host::restore_mark_view(mark);
         }
         1
     }
 }
 export!(reovim_buflist_getfile,buflist_getfile,(number:i32,line:i32,options:i32,force:i32)->i32);
-unsafe fn buf_freeall(h: &WindowHost, buffer: *mut c_void, flags: i32) {
+unsafe fn buf_freeall(buffer: *mut c_void, flags: i32) {
     unsafe {
-        let was_current = buffer == *h.current_buf();
-        let old_window = *h.current_win();
-        let old_tab = *h.current_tab();
+        let was_current = buffer == *super::host::current_buf();
+        let old_window = *super::host::current_win();
+        let old_tab = *super::host::current_tab();
         let was_window =
             !old_window.is_null() && load::<*mut c_void>(old_window, crate::value::window::WIN_BUFFER) == buffer;
         *field::<i32>(buffer, crate::value::window::BUFFER_LOCKED) += 1;
@@ -1500,53 +1472,53 @@ unsafe fn buf_freeall(h: &WindowHost, buffer: *mut c_void, flags: i32) {
             free_count: *crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_free_count(),
         };
         if !load::<*mut c_void>(buffer, crate::value::window::BUF_TERMINAL).is_null() {
-            buf_close_terminal(h, buffer);
+            buf_close_terminal(buffer);
         }
-        h.notify_buffer_unload(buffer);
+        super::host::notify_buffer_unload(buffer);
         if !load::<*mut c_void>(buffer, crate::value::window::BUFFER_MEMFILE).is_null()
             && crate::value::window::eval_retired::reovim_buffer_apply_event(super::EVENT_BUFUNLOAD, load(buffer, crate::value::window::BUF_FNAME), buffer)
-            && !bufref_valid(h, &mut reference)
+            && !bufref_valid(&mut reference)
         {
             return;
         }
         if flags & 1 != 0
             && load::<i32>(buffer, crate::value::window::BUF_LISTED) != 0
             && crate::value::window::eval_retired::reovim_buffer_apply_event(super::EVENT_BUFDELETE, load(buffer, crate::value::window::BUF_FNAME), buffer)
-            && !bufref_valid(h, &mut reference)
+            && !bufref_valid(&mut reference)
         {
             return;
         }
         if flags & 2 != 0
             && crate::value::window::eval_retired::reovim_buffer_apply_event(super::EVENT_BUFWIPEOUT, load(buffer, crate::value::window::BUF_FNAME), buffer)
-            && !bufref_valid(h, &mut reference)
+            && !bufref_valid(&mut reference)
         {
             return;
         }
         *field::<i32>(buffer, crate::value::window::BUFFER_LOCKED) -= 1;
         *field::<i32>(buffer, super::BUFFER_SPLIT_LOCK) -= 1;
-        if was_window && *h.current_win() != old_window && win_valid_any_tab(h, old_window) {
+        if was_window && *super::host::current_win() != old_window && win_valid_any_tab(old_window) {
             crate::value::window::eval_retired::reovim_window_block(true);
-            goto_tabpage_win(h, old_tab, old_window);
+            goto_tabpage_win(old_tab, old_window);
             crate::value::window::eval_retired::reovim_window_block(false);
         }
-        if flags & 8 == 0 && h.script_aborting() {
+        if flags & 8 == 0 && super::host::script_aborting() {
             return;
         }
-        if buffer == *h.current_buf() && !was_current {
+        if buffer == *super::host::current_buf() && !was_current {
             return;
         }
-        h.delete_buffer_diff(buffer);
-        if !(*h.current_win()).is_null()
-            && load::<*mut c_void>(*h.current_win(), crate::value::window::WIN_BUFFER) == buffer
+        super::host::delete_buffer_diff(buffer);
+        if !(*super::host::current_win()).is_null()
+            && load::<*mut c_void>(*super::host::current_win(), crate::value::window::WIN_BUFFER) == buffer
         {
-            h.reset_syntax(*h.current_win());
+            super::host::reset_syntax(*super::host::current_win());
         }
-        let mut tab = *h.first_tab();
+        let mut tab = *super::host::first_tab();
         while !tab.is_null() {
-            let mut window = first(h, tab);
+            let mut window = first(tab);
             while !window.is_null() {
                 if load::<*mut c_void>(window, crate::value::window::WIN_BUFFER) == buffer {
-                    h.clear_folds(window);
+                    super::host::clear_folds(window);
                 }
                 window = load(window, crate::value::window::WIN_NEXT);
             }
@@ -1554,36 +1526,36 @@ unsafe fn buf_freeall(h: &WindowHost, buffer: *mut c_void, flags: i32) {
         }
         if !load::<*mut c_void>(buffer, crate::value::window::BUF_TERMINAL).is_null() {
             crate::value::window::eval_retired::reovim_window_block(true);
-            buf_close_terminal(h, buffer);
+            buf_close_terminal(buffer);
             crate::value::window::eval_retired::reovim_window_block(false);
         }
         let count = load::<i32>(buffer, crate::value::window::BUF_LINES);
-        h.close_memline(buffer);
+        super::host::close_memline(buffer);
         *field::<i32>(buffer, crate::value::window::BUF_LINES) = 0;
-        if bt_nofilename(h, buffer) && !*super::EXITING {
-            h.adjust_cleared_marks(buffer, count);
+        if bt_nofilename(buffer) && !*super::EXITING {
+            super::host::adjust_cleared_marks(buffer, count);
         }
         if flags & 4 == 0 {
-            h.clear_buffer_undo(buffer);
+            super::host::clear_buffer_undo(buffer);
         }
-        h.clear_buffer_syntax(buffer);
+        super::host::clear_buffer_syntax(buffer);
         *field::<i32>(buffer, crate::value::window::BUFFER_FLAGS) &= !super::READ_ERROR_FLAG;
     }
 }
 export!(reovim_buf_freeall,buf_freeall,(buffer:*mut c_void,flags:i32)->());
-unsafe fn free_buffer(h: &WindowHost, buffer: *mut c_void) {
+unsafe fn free_buffer(buffer: *mut c_void) {
     unsafe {
         eval_retired::reovim_buffer_unregister(load(buffer, crate::value::window::BUF_NUMBER));
         let epoch = crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_free_count();
         *epoch = (*epoch).wrapping_add(1);
-        free_buffer_stuff(h, buffer, 1);
+        free_buffer_stuff(buffer, 1);
         let dictionary = load::<*mut Dict>(buffer, crate::value::window::BUFFER_VARS);
         if (*dictionary).refs > super::DICT_KEEP_THRESHOLD {
             let copy =
-                reovim_tv_dict_item_copy(h.values(), field::<DictItem>(buffer, crate::value::window::BUFFER_TICK_VALUE));
-            reovim_tv_dict_add(h.values(), dictionary, copy);
+                reovim_tv_dict_item_copy(field::<DictItem>(buffer, crate::value::window::BUFFER_TICK_VALUE));
+            reovim_tv_dict_add(dictionary, copy);
         }
-        h.unref_var_dict(dictionary);
+        super::host::unref_var_dict(dictionary);
         eval_retired::reovim_buffer_remove_local_autocommands(buffer);
         for offset in [
             crate::value::window::BUFFER_ADDITIONAL,
@@ -1596,7 +1568,7 @@ unsafe fn free_buffer(h: &WindowHost, buffer: *mut c_void) {
         *field::<usize>(buffer, crate::value::window::BUFFER_INFOS_SIZE) = 0;
         *field::<usize>(buffer, super::BUFFER_INFOS_CAPACITY) = 0;
         for offset in [super::BUFFER_PROMPT_CALLBACK, super::BUFFER_PROMPT_INTERRUPT] {
-            h.free_callback(field::<u8>(buffer, offset).cast());
+            super::host::free_callback(field::<u8>(buffer, offset).cast());
         }
         for offset in [
             crate::value::window::BUFFER_LAST_CURSOR,
@@ -1604,7 +1576,7 @@ unsafe fn free_buffer(h: &WindowHost, buffer: *mut c_void) {
             super::BUFFER_LAST_CHANGE,
             super::BUFFER_PROMPT_START,
         ] {
-            h.clear_buffer_mark(field::<u8>(buffer, offset).cast());
+            super::host::clear_buffer_mark(field::<u8>(buffer, offset).cast());
         }
         for (offset, count) in [
             (super::BUFFER_NAMED_MARKS, super::NAMED_MARKS_COUNT),
@@ -1618,7 +1590,7 @@ unsafe fn free_buffer(h: &WindowHost, buffer: *mut c_void) {
                 crate::allocation::xfree(load(mark, super::FMARK_ADDITIONAL));
             }
         }
-        if *h.autocmd_busy() {
+        if *super::host::autocmd_busy() {
             ptr::write_bytes(
                 field::<u8>(buffer, super::BUFFER_NAMED_MARKS),
                 0,
@@ -1633,18 +1605,18 @@ unsafe fn free_buffer(h: &WindowHost, buffer: *mut c_void) {
             *super::PENDING_FREE_BUFFER = buffer;
         } else {
             crate::allocation::xfree(buffer);
-            if *h.current_buf() == buffer {
-                *h.current_buf() = ptr::null_mut();
+            if *super::host::current_buf() == buffer {
+                *super::host::current_buf() = ptr::null_mut();
             }
         }
     }
 }
 export!(reovim_free_buffer,free_buffer,(buffer:*mut c_void)->());
-unsafe fn empty_curbuf(h: &WindowHost, close_others: bool, force: i32, action: i32) -> i32 {
+unsafe fn empty_curbuf(close_others: bool, force: i32, action: i32) -> i32 {
     unsafe {
-        let buffer = *h.current_buf();
+        let buffer = *super::host::current_buf();
         if action == super::UNLOAD_BUFFER {
-            h.empty_buffer_error();
+            super::host::empty_buffer_error();
             return 0;
         }
         let mut reference = BufferRef {
@@ -1654,56 +1626,54 @@ unsafe fn empty_curbuf(h: &WindowHost, close_others: bool, force: i32, action: i
         };
         if close_others {
             let mut keep_current = true;
-            if load::<bool>(*h.current_win(), crate::value::window::WIN_FLOATING) {
+            if load::<bool>(*super::host::current_win(), crate::value::window::WIN_FLOATING) {
                 keep_current = false;
-                let mut window = *h.first_win();
+                let mut window = *super::host::first_win();
                 while !load::<bool>(window, crate::value::window::WIN_FLOATING) {
-                    if load::<*mut c_void>(window, crate::value::window::WIN_BUFFER) != *h.current_buf() {
+                    if load::<*mut c_void>(window, crate::value::window::WIN_BUFFER) != *super::host::current_buf() {
                         keep_current = true;
                         break;
                     }
                     window = load(window, crate::value::window::WIN_NEXT);
                 }
             }
-            close_windows(h, buffer, keep_current);
+            close_windows(buffer, keep_current);
         }
-        h.set_jumpmark();
-        let status = h.empty_edit(force, *h.current_win());
-        if buffer != *h.current_buf()
-            && bufref_valid(h, &mut reference)
+        super::host::set_jumpmark();
+        let status = super::host::empty_edit(force, *super::host::current_win());
+        if buffer != *super::host::current_buf()
+            && bufref_valid(&mut reference)
             && load::<i32>(buffer, crate::value::window::BUF_WINDOWS) == 0
         {
-            close_buffer(h, ptr::null_mut(), buffer, action, false, false);
+            close_buffer(ptr::null_mut(), buffer, action, false, false);
         }
         if !close_others {
-            *h.need_fileinfo() = false;
+            *super::host::need_fileinfo() = false;
         }
         status
     }
 }
 export!(reovim_empty_curbuf,empty_curbuf,(close_others:bool,force:i32,action:i32)->i32);
-unsafe fn setaltfname(h: &WindowHost, full: *mut u8, short: *mut u8, line: i32) -> *mut c_void {
+unsafe fn setaltfname(full: *mut u8, short: *mut u8, line: i32) -> *mut c_void {
     unsafe {
-        let buffer = buflist_new(h, full, short, line, 0);
+        let buffer = buflist_new(full, short, line, 0);
         if !buffer.is_null() && *super::COMMAND_FLAGS & super::KEEP_ALT_FLAG == 0 {
-            *field::<i32>(*h.current_win(), super::WIN_ALT_FNUM) = load(buffer, crate::value::window::BUF_NUMBER);
+            *field::<i32>(*super::host::current_win(), super::WIN_ALT_FNUM) = load(buffer, crate::value::window::BUF_NUMBER);
         }
         buffer
     }
 }
 export!(reovim_setaltfname,setaltfname,(full:*mut u8,short:*mut u8,line:i32)->*mut c_void);
-unsafe fn append_arg_number(
-    h: &WindowHost,
-    window: *mut c_void,
+unsafe fn append_arg_number(window: *mut c_void,
     buffer: *mut u8,
     capacity: usize,
 ) -> i32 {
     unsafe {
-        let count = load::<i32>(load(*h.current_win(), crate::value::window::WIN_ALIST), super::ARGUMENT_COUNT);
+        let count = load::<i32>(load(*super::host::current_win(), crate::value::window::WIN_ALIST), super::ARGUMENT_COUNT);
         if count <= 1 {
             return 0;
         }
-        h.format_arguments(
+        super::host::format_arguments(
             buffer,
             capacity,
             load::<i32>(window, super::ARGUMENT_INVALID) != 0,
@@ -1713,9 +1683,7 @@ unsafe fn append_arg_number(
     }
 }
 export!(reovim_append_arg_number,append_arg_number,(window:*mut c_void,buffer:*mut u8,capacity:usize)->i32);
-unsafe fn setfname(
-    h: &WindowHost,
-    buffer: *mut c_void,
+unsafe fn setfname(buffer: *mut c_void,
     mut full: *mut u8,
     mut short: *mut u8,
     message: bool,
@@ -1733,21 +1701,21 @@ unsafe fn setfname(
             crate::allocation::xfree(previous_full.cast());
             *field::<*mut u8>(buffer, crate::value::window::BUFFER_FULL_NAME) = ptr::null_mut();
         } else {
-            fname_expand(h, buffer, &mut full, &mut short);
+            fname_expand(buffer, &mut full, &mut short);
             if full.is_null() {
                 return 0;
             }
-            valid = h.file_id(full, id.as_mut_ptr().cast());
+            valid = super::host::file_id(full, id.as_mut_ptr().cast());
             let other = if load::<i32>(buffer, crate::value::window::BUFFER_FLAGS) & crate::value::window::DUMMY_BUFFER_FLAG == 0 {
-                buflist_findname_file_id(h, full, id.as_mut_ptr().cast(), valid)
+                buflist_findname_file_id(full, id.as_mut_ptr().cast(), valid)
             } else {
                 ptr::null_mut()
             };
             if !other.is_null() && other != buffer {
                 let mut in_use = false;
-                let mut tab = *h.first_tab();
+                let mut tab = *super::host::first_tab();
                 while !tab.is_null() {
-                    let mut window = first(h, tab);
+                    let mut window = first(tab);
                     while !window.is_null() {
                         if load::<*mut c_void>(window, crate::value::window::WIN_BUFFER) == other {
                             in_use = true;
@@ -1758,12 +1726,12 @@ unsafe fn setfname(
                 }
                 if !load::<*mut c_void>(other, crate::value::window::BUFFER_MEMFILE).is_null() || in_use {
                     if message {
-                        h.duplicate_buffer_name_error();
+                        super::host::duplicate_buffer_name_error();
                     }
                     crate::allocation::xfree(full.cast());
                     return 0;
                 }
-                close_buffer(h, ptr::null_mut(), other, super::WIPE_ACTION, false, false);
+                close_buffer(ptr::null_mut(), other, super::WIPE_ACTION, false, false);
             }
             let bytes = CStr::from_ptr(short.cast()).to_bytes_with_nul();
             let copied = crate::allocation::xmalloc(bytes.len()).cast::<u8>();
@@ -1783,110 +1751,108 @@ unsafe fn setfname(
         if valid {
             *field::<BufferFileId>(buffer, super::BUFFER_FILE_ID) = id.assume_init();
         }
-        buf_name_changed(h, buffer);
+        buf_name_changed(buffer);
         1
     }
 }
 export!(reovim_setfname,setfname,(buffer:*mut c_void,full:*mut u8,short:*mut u8,message:bool)->i32);
-unsafe fn enter_buffer(h: &WindowHost, buffer: *mut c_void) {
+unsafe fn enter_buffer(buffer: *mut c_void) {
     unsafe {
-        if *h.visual_active() && eval_retired::reovim_buffer_may_end_visual() {
+        if *super::host::visual_active() && eval_retired::reovim_buffer_may_end_visual() {
             crate::value::window::eval_retired::end_visual_mode();
         }
-        *field::<*mut c_void>(*h.current_win(), crate::value::window::WIN_BUFFER) = buffer;
-        *h.current_buf() = buffer;
-        *field::<i32>(*h.current_buf(), crate::value::window::BUF_WINDOWS) += 1;
-        h.copy_buffer_options(buffer);
+        *field::<*mut c_void>(*super::host::current_win(), crate::value::window::WIN_BUFFER) = buffer;
+        *super::host::current_buf() = buffer;
+        *field::<i32>(*super::host::current_buf(), crate::value::window::BUF_WINDOWS) += 1;
+        super::host::copy_buffer_options(buffer);
         if !load::<bool>(buffer, crate::value::window::BUFFER_HELP) {
-            get_winopts(h, buffer);
+            get_winopts(buffer);
         } else {
-            h.clear_folds(*h.current_win());
+            super::host::clear_folds(*super::host::current_win());
         }
-        h.update_all_folds(*h.current_win());
-        if load::<i32>(*h.current_win(), crate::value::window::WIN_DIFF) != 0 {
-            h.add_buffer_diff(*h.current_buf());
+        super::host::update_all_folds(*super::host::current_win());
+        if load::<i32>(*super::host::current_win(), crate::value::window::WIN_DIFF) != 0 {
+            super::host::add_buffer_diff(*super::host::current_buf());
         }
-        *field::<*mut c_void>(*h.current_win(), super::WIN_SYNTAX) =
-            field::<u8>(*h.current_buf(), super::BUF_SYNTAX).cast();
-        *field::<crate::value::mbyte::Position>(*h.current_win(), h.win_cursor()) =
+        *field::<*mut c_void>(*super::host::current_win(), super::WIN_SYNTAX) =
+            field::<u8>(*super::host::current_buf(), super::BUF_SYNTAX).cast();
+        *field::<crate::value::mbyte::Position>(*super::host::current_win(), super::host::win_cursor()) =
             crate::value::mbyte::Position {
                 line: 1,
                 col: 0,
                 extra: 0,
             };
-        *field::<i32>(*h.current_win(), crate::value::window::WIN_SET_CURSWANT) = 1;
-        *field::<u8>(*h.current_win(), super::WINDOW_TOPLINE_WAS_SET) = 0;
-        *field::<i32>(*h.current_win(), crate::value::window::WIN_VALID) = 0;
-        if load::<*mut c_void>(*h.current_buf(), crate::value::window::BUFFER_MEMFILE).is_null() {
-            if *load::<*mut u8>(*h.current_buf(), crate::value::window::BUFFER_FILETYPE) == 0 {
-                *field::<bool>(*h.current_buf(), super::BUFFER_DID_FILETYPE) = false;
+        *field::<i32>(*super::host::current_win(), crate::value::window::WIN_SET_CURSWANT) = 1;
+        *field::<u8>(*super::host::current_win(), super::WINDOW_TOPLINE_WAS_SET) = 0;
+        *field::<i32>(*super::host::current_win(), crate::value::window::WIN_VALID) = 0;
+        if load::<*mut c_void>(*super::host::current_buf(), crate::value::window::BUFFER_MEMFILE).is_null() {
+            if *load::<*mut u8>(*super::host::current_buf(), crate::value::window::BUFFER_FILETYPE) == 0 {
+                *field::<bool>(*super::host::current_buf(), super::BUFFER_DID_FILETYPE) = false;
             }
-            open_buffer(h, false, ptr::null_mut(), 0);
+            open_buffer(false, ptr::null_mut(), 0);
         } else {
-            if *h.message_silent() == 0 && !h.fileinfo_silent() {
-                *h.need_fileinfo() = true;
+            if *super::host::message_silent() == 0 && !super::host::fileinfo_silent() {
+                *super::host::need_fileinfo() = true;
             }
-            eval_retired::reovim_buffer_check_timestamp(*h.current_buf());
-            *field::<i32>(*h.current_win(), crate::value::window::WIN_TOPLINE) = 1;
-            *field::<i32>(*h.current_win(), crate::value::window::WIN_TOPFILL) = 0;
-            h.autocmd(super::EVENT_BUFENTER);
-            h.autocmd(super::EVENT_BUFWINENTER);
+            eval_retired::reovim_buffer_check_timestamp(*super::host::current_buf());
+            *field::<i32>(*super::host::current_win(), crate::value::window::WIN_TOPLINE) = 1;
+            *field::<i32>(*super::host::current_win(), crate::value::window::WIN_TOPFILL) = 0;
+            super::host::autocmd(super::EVENT_BUFENTER);
+            super::host::autocmd(super::EVENT_BUFWINENTER);
         }
-        if (*field::<crate::value::mbyte::Position>(*h.current_win(), h.win_cursor())).line == 1
-            && h.in_indent(0)
+        if (*field::<crate::value::mbyte::Position>(*super::host::current_win(), super::host::win_cursor())).line == 1
+            && super::host::in_indent(0)
         {
-            buflist_getfpos(h);
+            buflist_getfpos();
         }
-        eval_retired::reovim_buffer_check_arg_index(*h.current_win());
-        maketitle(h);
-        if load::<i32>(*h.current_win(), crate::value::window::WIN_TOPLINE) == 1
-            && load::<u8>(*h.current_win(), super::WINDOW_TOPLINE_WAS_SET) == 0
+        eval_retired::reovim_buffer_check_arg_index(*super::host::current_win());
+        maketitle();
+        if load::<i32>(*super::host::current_win(), crate::value::window::WIN_TOPLINE) == 1
+            && load::<u8>(*super::host::current_win(), super::WINDOW_TOPLINE_WAS_SET) == 0
         {
-            h.scroll_halfway(*h.current_win());
+            super::host::scroll_halfway(*super::host::current_win());
         }
-        do_autochdir(h);
-        if load::<i16>(*h.current_buf(), super::BUFFER_KEYMAP_STATE) & super::KEYMAP_INIT_FLAG != 0 {
+        do_autochdir();
+        if load::<i16>(*super::host::current_buf(), super::BUFFER_KEYMAP_STATE) & super::KEYMAP_INIT_FLAG != 0 {
             eval_retired::reovim_buffer_keymap_init();
         }
-        if !load::<bool>(*h.current_buf(), crate::value::window::BUFFER_HELP)
-            && load::<i32>(*h.current_win(), super::WIN_SPELL) != 0
-            && *load::<*mut u8>(load(*h.current_win(), super::WIN_SYNTAX), super::SYNTAX_SPELL_LANGUAGE) != 0
+        if !load::<bool>(*super::host::current_buf(), crate::value::window::BUFFER_HELP)
+            && load::<i32>(*super::host::current_win(), super::WIN_SPELL) != 0
+            && *load::<*mut u8>(load(*super::host::current_win(), super::WIN_SYNTAX), super::SYNTAX_SPELL_LANGUAGE) != 0
         {
-            eval_retired::reovim_buffer_parse_spell_language(*h.current_win());
+            eval_retired::reovim_buffer_parse_spell_language(*super::host::current_win());
         }
-        *field::<i64>(*h.current_buf(), crate::value::window::BUFFER_LAST_USED) = crate::value::window::eval_retired::reovim_buffer_current_time();
-        let terminal = load::<*mut c_void>(*h.current_buf(), crate::value::window::BUF_TERMINAL);
+        *field::<i64>(*super::host::current_buf(), crate::value::window::BUFFER_LAST_USED) = crate::value::window::eval_retired::reovim_buffer_current_time();
+        let terminal = load::<*mut c_void>(*super::host::current_buf(), crate::value::window::BUF_TERMINAL);
         if !terminal.is_null() {
             crate::value::window::eval_retired::reovim_window_terminal_size(terminal);
         }
-        h.redraw(*h.current_win());
+        super::host::redraw(*super::host::current_win());
     }
 }
 export!(reovim_enter_buffer,enter_buffer,(buffer:*mut c_void)->());
-unsafe fn set_curbuf(h: &WindowHost, buffer: *mut c_void, action: i32, update_jumplist: bool) {
+unsafe fn set_curbuf(buffer: *mut c_void, action: i32, update_jumplist: bool) {
     unsafe {
         let unload = action == super::UNLOAD_BUFFER
             || action == super::DELETE_BUFFER_ACTION
             || action == super::WIPE_ACTION;
-        let old_width = load::<i64>(*h.current_buf(), super::BUF_TEXTWIDTH);
+        let old_width = load::<i64>(*super::host::current_buf(), super::BUF_TEXTWIDTH);
         let last_id = *retired::reovim_window_last_win_id();
         if update_jumplist {
-            h.set_jumpmark();
+            super::host::set_jumpmark();
         }
         if *super::COMMAND_FLAGS & super::KEEP_ALT_FLAG == 0 {
-            *field::<i32>(*h.current_win(), super::WIN_ALT_FNUM) = load(*h.current_buf(), crate::value::window::BUF_NUMBER);
+            *field::<i32>(*super::host::current_win(), super::WIN_ALT_FNUM) = load(*super::host::current_buf(), crate::value::window::BUF_NUMBER);
         }
-        let cursor = load::<crate::value::mbyte::Position>(*h.current_win(), h.win_cursor());
-        buflist_setfpos(
-            h,
-            *h.current_buf(),
-            *h.current_win(),
+        let cursor = load::<crate::value::mbyte::Position>(*super::host::current_win(), super::host::win_cursor());
+        buflist_setfpos(*super::host::current_buf(),
+            *super::host::current_win(),
             cursor.line,
             cursor.col,
             true,
         );
-        *h.visual_reselect() = 0;
-        let previous = *h.current_buf();
+        *super::host::visual_reselect() = 0;
+        let previous = *super::host::current_buf();
         let mut previous_ref = BufferRef {
             buffer: previous,
             number: load(previous, crate::value::window::BUF_NUMBER),
@@ -1898,44 +1864,42 @@ unsafe fn set_curbuf(h: &WindowHost, buffer: *mut c_void, action: i32, update_ju
             free_count: *crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_free_count(),
         };
         let previous_windows = load::<i32>(previous, crate::value::window::BUF_WINDOWS);
-        if !crate::value::window::eval_retired::reovim_buffer_apply_event(super::EVENT_BUFLEAVE, ptr::null_mut(), *h.current_buf())
-            || (bufref_valid(h, &mut previous_ref)
-                && bufref_valid(h, &mut new_ref)
-                && !h.script_aborting())
+        if !crate::value::window::eval_retired::reovim_buffer_apply_event(super::EVENT_BUFLEAVE, ptr::null_mut(), *super::host::current_buf())
+            || (bufref_valid(&mut previous_ref)
+                && bufref_valid(&mut new_ref)
+                && !super::host::script_aborting())
         {
-            if previous == load::<*mut c_void>(*h.current_win(), crate::value::window::WIN_BUFFER) {
-                h.reset_syntax(*h.current_win());
+            if previous == load::<*mut c_void>(*super::host::current_win(), crate::value::window::WIN_BUFFER) {
+                super::host::reset_syntax(*super::host::current_win());
             }
             if unload
                 || (previous_windows <= 1
                     && last_id != *retired::reovim_window_last_win_id()
                     && action == super::GOTO_BUFFER_ACTION
-                    && !buf_hide(h, previous))
+                    && !buf_hide(previous))
             {
-                close_windows(h, previous, false);
+                close_windows(previous, false);
             }
-            if bufref_valid(h, &mut previous_ref) && !h.script_aborting() {
-                let previous_window = *h.current_win();
-                if previous == *h.current_buf()
+            if bufref_valid(&mut previous_ref) && !super::host::script_aborting() {
+                let previous_window = *super::host::current_win();
+                if previous == *super::host::current_buf()
                     && (*super::STATE & super::INSERT_MODE == 0
-                        || load::<i32>(*h.current_buf(), crate::value::window::BUF_WINDOWS) <= 1)
+                        || load::<i32>(*super::host::current_buf(), crate::value::window::BUF_WINDOWS) <= 1)
                 {
-                    h.sync_undo();
+                    super::host::sync_undo();
                 }
                 let close_action = if unload {
                     action
                 } else if action == super::GOTO_BUFFER_ACTION
-                    && !buf_hide(h, previous)
+                    && !buf_hide(previous)
                     && !crate::value::window::eval_retired::reovim_window_buffer_changed(previous)
                 {
                     super::UNLOAD_BUFFER
                 } else {
                     0
                 };
-                close_buffer(
-                    h,
-                    if previous == load::<*mut c_void>(*h.current_win(), crate::value::window::WIN_BUFFER) {
-                        *h.current_win()
+                close_buffer(if previous == load::<*mut c_void>(*super::host::current_win(), crate::value::window::WIN_BUFFER) {
+                        *super::host::current_win()
                     } else {
                         ptr::null_mut()
                     },
@@ -1944,26 +1908,26 @@ unsafe fn set_curbuf(h: &WindowHost, buffer: *mut c_void, action: i32, update_ju
                     false,
                     false,
                 );
-                if *h.current_win() != previous_window
-                    && tabpage_win_valid(h, *h.current_tab(), previous_window)
+                if *super::host::current_win() != previous_window
+                    && tabpage_win_valid(*super::host::current_tab(), previous_window)
                 {
-                    *h.current_win() = previous_window;
+                    *super::host::current_win() = previous_window;
                 }
             }
         }
-        let valid = buf_valid(h, buffer);
-        if (valid && buffer != *h.current_buf() && !h.script_aborting())
-            || load::<*mut c_void>(*h.current_win(), crate::value::window::WIN_BUFFER).is_null()
+        let valid = buf_valid(buffer);
+        if (valid && buffer != *super::host::current_buf() && !super::host::script_aborting())
+            || load::<*mut c_void>(*super::host::current_win(), crate::value::window::WIN_BUFFER).is_null()
         {
-            if !(*h.current_buf()).is_null() && previous != *h.current_buf() {
-                *field::<i32>(*h.current_buf(), crate::value::window::BUF_WINDOWS) -= 1;
+            if !(*super::host::current_buf()).is_null() && previous != *super::host::current_buf() {
+                *field::<i32>(*super::host::current_buf(), crate::value::window::BUF_WINDOWS) -= 1;
             }
-            enter_buffer(h, if valid { buffer } else { *super::LAST_BUFFER });
-            if old_width != load::<i64>(*h.current_buf(), super::BUF_TEXTWIDTH) {
-                check_colorcolumn(h, ptr::null(), *h.current_win());
+            enter_buffer(if valid { buffer } else { *super::LAST_BUFFER });
+            if old_width != load::<i64>(*super::host::current_buf(), super::BUF_TEXTWIDTH) {
+                check_colorcolumn(ptr::null(), *super::host::current_win());
             }
         }
-        if bufref_valid(h, &mut previous_ref) {
+        if bufref_valid(&mut previous_ref) {
             let terminal = load::<*mut c_void>(previous, crate::value::window::BUF_TERMINAL);
             if !terminal.is_null() {
                 crate::value::window::eval_retired::reovim_window_terminal_size(terminal);
@@ -1972,31 +1936,27 @@ unsafe fn set_curbuf(h: &WindowHost, buffer: *mut c_void, action: i32, update_ju
     }
 }
 export!(reovim_set_curbuf,set_curbuf,(buffer:*mut c_void,action:i32,update_jumplist:bool)->());
-unsafe fn handle_swap_exists(h: &WindowHost, old_buffer: *mut BufferRef) {
+unsafe fn handle_swap_exists(old_buffer: *mut BufferRef) {
     unsafe {
-        let old_width = load::<i64>(*h.current_buf(), super::BUF_TEXTWIDTH);
+        let old_width = load::<i64>(*super::host::current_buf(), super::BUF_TEXTWIDTH);
         let mut cleanup = core::mem::MaybeUninit::<[usize; 16]>::uninit();
         let cleanup = cleanup.as_mut_ptr().cast();
-        if *h.swap_action() == crate::value::window::SWAP_QUIT {
-            h.cleanup_enter(cleanup);
-            *h.swap_action() = super::SWAP_NONE;
+        if *super::host::swap_action() == crate::value::window::SWAP_QUIT {
+            super::host::cleanup_enter(cleanup);
+            *super::host::swap_action() = super::SWAP_NONE;
             *super::SWAP_DID_QUIT = true;
-            close_buffer(
-                h,
-                *h.current_win(),
-                *h.current_buf(),
+            close_buffer(*super::host::current_win(),
+                *super::host::current_buf(),
                 super::UNLOAD_BUFFER,
                 false,
                 false,
             );
             let buffer = if old_buffer.is_null()
-                || !bufref_valid(h, old_buffer)
-                || (*old_buffer).buffer == *h.current_buf()
+                || !bufref_valid(old_buffer)
+                || (*old_buffer).buffer == *super::host::current_buf()
             {
                 crate::value::window::eval_retired::reovim_window_block(true);
-                let buffer = buflist_new(
-                    h,
-                    ptr::null_mut(),
+                let buffer = buflist_new(ptr::null_mut(),
                     ptr::null_mut(),
                     1,
                     super::CURRENT_LISTED_FLAGS,
@@ -2007,37 +1967,37 @@ unsafe fn handle_swap_exists(h: &WindowHost, old_buffer: *mut BufferRef) {
                 (*old_buffer).buffer
             };
             if !buffer.is_null() {
-                enter_buffer(h, buffer);
-                if old_width != load::<i64>(*h.current_buf(), super::BUF_TEXTWIDTH) {
-                    check_colorcolumn(h, ptr::null(), *h.current_win());
+                enter_buffer(buffer);
+                if old_width != load::<i64>(*super::host::current_buf(), super::BUF_TEXTWIDTH) {
+                    check_colorcolumn(ptr::null(), *super::host::current_win());
                 }
             }
-            h.cleanup_leave(cleanup);
-        } else if *h.swap_action() == super::SWAP_RECOVER {
-            h.cleanup_enter(cleanup);
-            *h.message_scroll() = 1;
+            super::host::cleanup_leave(cleanup);
+        } else if *super::host::swap_action() == super::SWAP_RECOVER {
+            super::host::cleanup_enter(cleanup);
+            *super::host::message_scroll() = 1;
             eval_retired::reovim_buffer_recover();
             crate::value::window::eval_retired::msg_puts(c"\n".as_ptr().cast());
-            *h.cmdline_row() = *h.message_row();
-            do_modelines(h, 0);
-            h.cleanup_leave(cleanup);
+            *super::host::cmdline_row() = *super::host::message_row();
+            do_modelines(0);
+            super::host::cleanup_leave(cleanup);
         }
-        *h.swap_action() = super::SWAP_NONE;
+        *super::host::swap_action() = super::SWAP_NONE;
     }
 }
 export!(reovim_handle_swap_exists,handle_swap_exists,(old_buffer:*mut BufferRef)->());
-unsafe fn goto_buffer(h: &WindowHost, args: *mut c_void, start: i32, direction: i32, count: i32) {
+unsafe fn goto_buffer(args: *mut c_void, start: i32, direction: i32, count: i32) {
     unsafe {
-        let previous_action = *h.swap_action();
+        let previous_action = *super::host::swap_action();
         let command = load::<i32>(args, super::EX_COMMAND_ID);
         let skip_help = core::slice::from_raw_parts(super::SKIP_HELP_COMMANDS, 6).contains(&command);
         let mut reference = BufferRef {
-            buffer: *h.current_buf(),
-            number: load(*h.current_buf(), crate::value::window::BUF_NUMBER),
+            buffer: *super::host::current_buf(),
+            number: load(*super::host::current_buf(), crate::value::window::BUF_NUMBER),
             free_count: *crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_free_count(),
         };
-        if *h.swap_action() == super::SWAP_NONE {
-            *h.swap_action() = super::SWAP_DIALOG;
+        if *super::host::swap_action() == super::SWAP_NONE {
+            *super::host::swap_action() = super::SWAP_DIALOG;
         }
         let split = *load::<*mut u8>(args, super::EX_COMMAND_NAME) == b's';
         let flags = if load::<i32>(args, super::EX_COMMAND_FORCE) != 0 {
@@ -2045,9 +2005,7 @@ unsafe fn goto_buffer(h: &WindowHost, args: *mut c_void, start: i32, direction: 
         } else {
             0
         } | if skip_help { super::SKIP_HELP_FLAG } else { 0 };
-        do_buffer_ext(
-            h,
-            if split {
+        do_buffer_ext(if split {
                 super::SPLIT_BUFFER_ACTION
             } else {
                 super::GOTO_BUFFER_ACTION
@@ -2057,24 +2015,24 @@ unsafe fn goto_buffer(h: &WindowHost, args: *mut c_void, start: i32, direction: 
             count,
             flags,
         );
-        if *h.swap_action() == crate::value::window::SWAP_QUIT && *load::<*mut u8>(args, super::EX_COMMAND_NAME) == b's' {
+        if *super::host::swap_action() == crate::value::window::SWAP_QUIT && *load::<*mut u8>(args, super::EX_COMMAND_NAME) == b's' {
             let mut cleanup = core::mem::MaybeUninit::<[usize; 16]>::uninit();
             let cleanup = cleanup.as_mut_ptr().cast();
-            h.cleanup_enter(cleanup);
-            win_close(h, *h.current_win(), true, false);
-            *h.swap_action() = previous_action;
+            super::host::cleanup_enter(cleanup);
+            win_close(*super::host::current_win(), true, false);
+            *super::host::swap_action() = previous_action;
             *super::SWAP_DID_QUIT = true;
-            h.cleanup_leave(cleanup);
+            super::host::cleanup_leave(cleanup);
         } else {
-            handle_swap_exists(h, &mut reference);
+            handle_swap_exists(&mut reference);
         }
     }
 }
 export!(reovim_goto_buffer,goto_buffer,(args:*mut c_void,start:i32,direction:i32,count:i32)->());
 // Constructor forwarding is support code and does not increase the migration count.
-unsafe fn buflist_add(h: &WindowHost, filename: *mut u8, flags: i32) -> i32 {
+unsafe fn buflist_add(filename: *mut u8, flags: i32) -> i32 {
     unsafe {
-        let buffer = buflist_new(h, filename, ptr::null_mut(), 0, flags);
+        let buffer = buflist_new(filename, ptr::null_mut(), 0, flags);
         if buffer.is_null() {
             0
         } else {
@@ -2083,11 +2041,9 @@ unsafe fn buflist_add(h: &WindowHost, filename: *mut u8, flags: i32) -> i32 {
     }
 }
 export!(reovim_buflist_add,buflist_add,(filename:*mut u8,flags:i32)->i32);
-unsafe fn buf_contents_changed(h: &WindowHost, buffer: *mut c_void) -> bool {
+unsafe fn buf_contents_changed(buffer: *mut c_void) -> bool {
     unsafe {
-        let new_buffer = buflist_new(
-            h,
-            ptr::null_mut(),
+        let new_buffer = buflist_new(ptr::null_mut(),
             ptr::null_mut(),
             1,
             crate::value::window::DUMMY_CREATION_FLAGS,
@@ -2103,19 +2059,19 @@ unsafe fn buf_contents_changed(h: &WindowHost, buffer: *mut c_void) -> bool {
         crate::value::window::eval_retired::reovim_buffer_prep_buffer(context, new_buffer);
         crate::value::window::eval_retired::reovim_window_block(true);
         let mut different = true;
-        if eval_retired::reovim_buffer_open_memline(*h.current_buf()) == 1
-            && h.read_comparison_file(
+        if eval_retired::reovim_buffer_open_memline(*super::host::current_buf()) == 1
+            && super::host::read_comparison_file(
                 load(buffer, crate::value::window::BUFFER_FULL_NAME),
                 load(buffer, crate::value::window::BUF_FNAME),
                 args,
             ) == 1
-            && load::<i32>(buffer, crate::value::window::BUF_LINES) == load::<i32>(*h.current_buf(), crate::value::window::BUF_LINES)
+            && load::<i32>(buffer, crate::value::window::BUF_LINES) == load::<i32>(*super::host::current_buf(), crate::value::window::BUF_LINES)
         {
             different = false;
             let mut line = 1;
-            while line <= load::<i32>(*h.current_buf(), crate::value::window::BUF_LINES) {
+            while line <= load::<i32>(*super::host::current_buf(), crate::value::window::BUF_LINES) {
                 let original = eval_retired::reovim_buffer_get_line(buffer, line);
-                let current = eval_retired::reovim_buffer_get_line(*h.current_buf(), line);
+                let current = eval_retired::reovim_buffer_get_line(*super::host::current_buf(), line);
                 // Both native pointers are obtained before creating borrowed views.
                 if CStr::from_ptr(original.cast()).to_bytes()
                     != CStr::from_ptr(current.cast()).to_bytes()
@@ -2128,8 +2084,8 @@ unsafe fn buf_contents_changed(h: &WindowHost, buffer: *mut c_void) -> bool {
         }
         crate::allocation::xfree(load(args, super::EX_COMMAND_NAME));
         crate::value::window::eval_retired::reovim_buffer_restore_buffer(context);
-        if *h.current_buf() != new_buffer {
-            wipe_buffer(h, new_buffer, false);
+        if *super::host::current_buf() != new_buffer {
+            wipe_buffer(new_buffer, false);
         }
         crate::value::window::eval_retired::reovim_window_block(false);
         different
@@ -2139,9 +2095,7 @@ export!(reovim_buf_contents_changed,buf_contents_changed,(buffer:*mut c_void)->b
 
 // The native polling callback can set the interruption flag.
 #[allow(clippy::while_immutable_condition)]
-unsafe fn do_bufdel(
-    h: &WindowHost,
-    command: i32,
+unsafe fn do_bufdel(command: i32,
     mut argument: *mut u8,
     address_count: i32,
     first_number: i32,
@@ -2151,9 +2105,7 @@ unsafe fn do_bufdel(
     unsafe {
         let flags = if force != 0 { crate::value::window::FORCE_BUFFER_FLAG } else { 0 };
         if address_count == 0 {
-            do_buffer_ext(
-                h,
-                command,
+            do_buffer_ext(command,
                 super::BUFFER_CURRENT_START,
                 super::BUFFER_FORWARD,
                 0,
@@ -2163,7 +2115,7 @@ unsafe fn do_bufdel(
         }
         let mut number = if address_count == 2 {
             if *argument != 0 {
-                return h.buffer_trailing_error(argument);
+                return super::host::buffer_trailing_error(argument);
             }
             first_number
         } else {
@@ -2171,13 +2123,11 @@ unsafe fn do_bufdel(
         };
         let mut current_last = 0;
         let mut deleted = 0;
-        while !*h.buffer_interrupt() {
+        while !*super::host::buffer_interrupt() {
             // Deleting the current buffer first could load the next one only to delete it again.
-            if number == load::<i32>(*h.current_buf(), crate::value::window::BUF_NUMBER) {
+            if number == load::<i32>(*super::host::current_buf(), crate::value::window::BUF_NUMBER) {
                 current_last = number;
-            } else if do_buffer_ext(
-                h,
-                command,
+            } else if do_buffer_ext(command,
                 super::BUFFER_FIRST_START,
                 super::BUFFER_FORWARD,
                 number,
@@ -2201,7 +2151,7 @@ unsafe fn do_bufdel(
                 if !(*argument).is_ascii_digit() {
                     let end = crate::text::reovim_text_skip_escaped(argument);
                     number =
-                        buflist_findpat(h, argument, end, command == super::WIPE_ACTION, false, false);
+                        buflist_findpat(argument, end, command == super::WIPE_ACTION, false, false);
                     if number < 0 {
                         break;
                     }
@@ -2213,13 +2163,11 @@ unsafe fn do_bufdel(
                     );
                 }
             }
-            h.buffer_poll();
+            super::host::buffer_poll();
         }
-        if !*h.buffer_interrupt()
+        if !*super::host::buffer_interrupt()
             && current_last != 0
-            && do_buffer_ext(
-                h,
-                command,
+            && do_buffer_ext(command,
                 super::BUFFER_FIRST_START,
                 super::BUFFER_FORWARD,
                 current_last,
@@ -2229,11 +2177,11 @@ unsafe fn do_bufdel(
             deleted += 1;
         }
         if deleted == 0 {
-            h.buffer_delete_error(command);
+            super::host::buffer_delete_error(command);
             super::IO_BUFFER
         } else {
             if i64::from(deleted) >= *super::BUFFER_REPORT {
-                h.buffer_delete_report(command, deleted);
+                super::host::buffer_delete_report(command, deleted);
             }
             ptr::null_mut()
         }
@@ -2241,148 +2189,148 @@ unsafe fn do_bufdel(
 }
 export!(reovim_do_bufdel,do_bufdel,(command:i32,argument:*mut u8,address_count:i32,first_number:i32,last_number:i32,force:i32)->*mut u8);
 
-unsafe fn open_buffer(h: &WindowHost, stdin: bool, args: *mut c_void, mut flags: i32) -> i32 {
+unsafe fn open_buffer(stdin: bool, args: *mut c_void, mut flags: i32) -> i32 {
     unsafe {
         let mut status = 1;
-        let old_width = load::<i64>(*h.current_buf(), super::BUF_TEXTWIDTH);
-        let silent = h.fileinfo_silent();
-        if *h.readonly_mode()
-            && !load::<*mut u8>(*h.current_buf(), crate::value::window::BUFFER_FULL_NAME).is_null()
-            && load::<i32>(*h.current_buf(), crate::value::window::BUFFER_FLAGS) & super::BUFFER_NEVERLOADED_FLAG != 0
+        let old_width = load::<i64>(*super::host::current_buf(), super::BUF_TEXTWIDTH);
+        let silent = super::host::fileinfo_silent();
+        if *super::host::readonly_mode()
+            && !load::<*mut u8>(*super::host::current_buf(), crate::value::window::BUFFER_FULL_NAME).is_null()
+            && load::<i32>(*super::host::current_buf(), crate::value::window::BUFFER_FLAGS) & super::BUFFER_NEVERLOADED_FLAG != 0
         {
-            *field::<i32>(*h.current_buf(), crate::value::window::BUFFER_READONLY) = 1;
+            *field::<i32>(*super::host::current_buf(), crate::value::window::BUFFER_READONLY) = 1;
         }
-        if eval_retired::reovim_buffer_open_memline(*h.current_buf()) == 0 {
-            close_buffer(h, ptr::null_mut(), *h.current_buf(), 0, false, false);
-            *h.current_buf() = ptr::null_mut();
-            let mut buffer = *h.first_buffer();
+        if eval_retired::reovim_buffer_open_memline(*super::host::current_buf()) == 0 {
+            close_buffer(ptr::null_mut(), *super::host::current_buf(), 0, false, false);
+            *super::host::current_buf() = ptr::null_mut();
+            let mut buffer = *super::host::first_buffer();
             while !buffer.is_null() {
                 if !load::<*mut c_void>(buffer, crate::value::window::BUFFER_MEMFILE).is_null() {
-                    *h.current_buf() = buffer;
+                    *super::host::current_buf() = buffer;
                     break;
                 }
                 buffer = load(buffer, crate::value::window::BUFFER_NEXT);
             }
-            if (*h.current_buf()).is_null() {
+            if (*super::host::current_buf()).is_null() {
                 eval_retired::reovim_buffer_allocation_error(true);
             }
             eval_retired::reovim_buffer_allocation_error(false);
-            enter_buffer(h, *h.current_buf());
-            if old_width != load::<i64>(*h.current_buf(), super::BUF_TEXTWIDTH) {
-                check_colorcolumn(h, ptr::null_mut(), *h.current_win());
+            enter_buffer(*super::host::current_buf());
+            if old_width != load::<i64>(*super::host::current_buf(), super::BUF_TEXTWIDTH) {
+                check_colorcolumn(ptr::null_mut(), *super::host::current_win());
             }
             return 0;
         }
-        let memfile = load::<*mut c_void>(*h.current_buf(), crate::value::window::BUFFER_MEMFILE);
+        let memfile = load::<*mut c_void>(*super::host::current_buf(), crate::value::window::BUFFER_MEMFILE);
         if !memfile.is_null() {
             *field::<i32>(memfile, super::MEMFILE_DIRTY) = crate::value::window::MEMFILE_DIRTY_NOSYNC;
         }
         let mut reference = BufferRef {
-            buffer: *h.current_buf(),
-            number: load(*h.current_buf(), crate::value::window::BUF_NUMBER),
+            buffer: *super::host::current_buf(),
+            number: load(*super::host::current_buf(), crate::value::window::BUF_NUMBER),
             free_count: *crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_free_count(),
         };
-        *field::<bool>(*h.current_buf(), crate::value::window::BUFFER_MODIFIED_SET) = false;
-        *field::<i32>(*h.current_win(), crate::value::window::WIN_VALID) = 0;
-        if bt_nofileread(h, *h.current_buf()) {
+        *field::<bool>(*super::host::current_buf(), crate::value::window::BUFFER_MODIFIED_SET) = false;
+        *field::<i32>(*super::host::current_win(), crate::value::window::WIN_VALID) = 0;
+        if bt_nofileread(*super::host::current_buf()) {
             flags |= crate::value::window::BUFFER_READ_NOFILE;
         }
         let mut fifo = false;
-        if !load::<*mut u8>(*h.current_buf(), crate::value::window::BUFFER_FULL_NAME).is_null() {
+        if !load::<*mut u8>(*super::host::current_buf(), crate::value::window::BUFFER_FULL_NAME).is_null() {
             #[cfg(unix)]
-            let saved_binary = load::<i32>(*h.current_buf(), crate::value::window::BUFFER_BINARY);
+            let saved_binary = load::<i32>(*super::host::current_buf(), crate::value::window::BUFFER_BINARY);
             #[cfg(unix)]
             {
-                fifo = h.buffer_is_fifo(load(*h.current_buf(), crate::value::window::BUFFER_FULL_NAME));
+                fifo = super::host::buffer_is_fifo(load(*super::host::current_buf(), crate::value::window::BUFFER_FULL_NAME));
                 if fifo {
-                    *field::<i32>(*h.current_buf(), crate::value::window::BUFFER_BINARY) = 1;
+                    *field::<i32>(*super::host::current_buf(), crate::value::window::BUFFER_BINARY) = 1;
                 }
             }
-            status = h.read_open_file(
-                load(*h.current_buf(), crate::value::window::BUFFER_FULL_NAME),
-                load(*h.current_buf(), crate::value::window::BUF_FNAME),
+            status = super::host::read_open_file(
+                load(*super::host::current_buf(), crate::value::window::BUFFER_FULL_NAME),
+                load(*super::host::current_buf(), crate::value::window::BUF_FNAME),
                 args,
                 flags | super::BUFFER_READ_NEW | if fifo { super::BUFFER_READ_FIFO } else { 0 },
                 silent,
             );
             #[cfg(unix)]
             if fifo {
-                *field::<i32>(*h.current_buf(), crate::value::window::BUFFER_BINARY) = saved_binary;
+                *field::<i32>(*super::host::current_buf(), crate::value::window::BUFFER_BINARY) = saved_binary;
                 if status == 1 {
-                    status = read_buffer(h, false, args, flags);
+                    status = read_buffer(false, args, flags);
                 }
             }
-            if load::<bool>(*h.current_buf(), crate::value::window::BUFFER_HELP) {
+            if load::<bool>(*super::host::current_buf(), crate::value::window::BUFFER_HELP) {
                 eval_retired::get_local_additions();
             }
         } else if stdin {
-            let saved_binary = load::<i32>(*h.current_buf(), crate::value::window::BUFFER_BINARY);
-            *field::<i32>(*h.current_buf(), crate::value::window::BUFFER_BINARY) = 1;
-            status = h.read_open_file(
+            let saved_binary = load::<i32>(*super::host::current_buf(), crate::value::window::BUFFER_BINARY);
+            *field::<i32>(*super::host::current_buf(), crate::value::window::BUFFER_BINARY) = 1;
+            status = super::host::read_open_file(
                 ptr::null_mut(),
                 ptr::null_mut(),
                 ptr::null_mut(),
                 flags | (super::BUFFER_READ_NEW + super::BUFFER_READ_STDIN),
                 silent,
             );
-            *field::<i32>(*h.current_buf(), crate::value::window::BUFFER_BINARY) = saved_binary;
+            *field::<i32>(*super::host::current_buf(), crate::value::window::BUFFER_BINARY) = saved_binary;
             if status == 1 {
-                status = read_buffer(h, true, args, flags);
+                status = read_buffer(true, args, flags);
             }
         }
-        let memfile = load::<*mut c_void>(*h.current_buf(), crate::value::window::BUFFER_MEMFILE);
+        let memfile = load::<*mut c_void>(*super::host::current_buf(), crate::value::window::BUFFER_MEMFILE);
         if !memfile.is_null() && load::<i32>(memfile, super::MEMFILE_DIRTY) == crate::value::window::MEMFILE_DIRTY_NOSYNC {
             *field::<i32>(memfile, super::MEMFILE_DIRTY) = crate::value::window::MEMFILE_DIRTY_YES;
         }
-        if load::<i32>(*h.current_buf(), crate::value::window::BUFFER_FLAGS) & super::BUFFER_NEVERLOADED_FLAG != 0 {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_t_buf_init_chartab(*h.current_buf(),
+        if load::<i32>(*super::host::current_buf(), crate::value::window::BUFFER_FLAGS) & super::BUFFER_NEVERLOADED_FLAG != 0 {
+            crate::upcalls_l4_eval::reovim_upcall_l4e_t_buf_init_chartab(*super::host::current_buf(),
                 false,
             );
-            h.buffer_parse_cino(*h.current_buf());
+            super::host::buffer_parse_cino(*super::host::current_buf());
         }
-        if (*h.buffer_interrupt()
-            && core::ffi::CStr::from_ptr((*h.buffer_cpoptions()).cast())
+        if (*super::host::buffer_interrupt()
+            && core::ffi::CStr::from_ptr((*super::host::buffer_cpoptions()).cast())
                 .to_bytes()
                 .contains(&b'i'))
-            || load::<bool>(*h.current_buf(), crate::value::window::BUFFER_MODIFIED_SET)
-            || (h.script_aborting()
-                && core::ffi::CStr::from_ptr((*h.buffer_cpoptions()).cast())
+            || load::<bool>(*super::host::current_buf(), crate::value::window::BUFFER_MODIFIED_SET)
+            || (super::host::script_aborting()
+                && core::ffi::CStr::from_ptr((*super::host::buffer_cpoptions()).cast())
                     .to_bytes()
                     .contains(&b'i'))
         {
-            h.mark_buffer_changed(*h.current_buf());
+            super::host::mark_buffer_changed(*super::host::current_buf());
         } else if status != 0 && !stdin && !fifo {
-            h.unchanged_buffer_full(*h.current_buf(), false, true);
+            super::host::unchanged_buffer_full(*super::host::current_buf(), false, true);
         }
-        h.buffer_save_ff(*h.current_buf());
-        let tick = (*field::<Value>(*h.current_buf(), crate::value::window::BUFFER_TICK_VALUE))
+        super::host::buffer_save_ff(*super::host::current_buf());
+        let tick = (*field::<Value>(*super::host::current_buf(), crate::value::window::BUFFER_TICK_VALUE))
             .data
             .number;
-        *field::<i64>(*h.current_buf(), crate::value::window::BUFFER_LAST_TICK) = tick;
-        *field::<i64>(*h.current_buf(), crate::value::window::BUFFER_LAST_INSERT_TICK) = tick;
-        *field::<i64>(*h.current_buf(), super::BUFFER_LAST_POPUP_TICK) = tick;
-        if h.script_aborting() {
-            *field::<i32>(*h.current_buf(), crate::value::window::BUFFER_FLAGS) |= super::READ_ERROR_FLAG;
+        *field::<i64>(*super::host::current_buf(), crate::value::window::BUFFER_LAST_TICK) = tick;
+        *field::<i64>(*super::host::current_buf(), crate::value::window::BUFFER_LAST_INSERT_TICK) = tick;
+        *field::<i64>(*super::host::current_buf(), super::BUFFER_LAST_POPUP_TICK) = tick;
+        if super::host::script_aborting() {
+            *field::<i32>(*super::host::current_buf(), crate::value::window::BUFFER_FLAGS) |= super::READ_ERROR_FLAG;
         }
-        h.update_all_folds(*h.current_win());
-        if load::<i32>(*h.current_win(), crate::value::window::WIN_VALID) & super::BUFFER_VALID_TOPLINE == 0 {
-            *field::<i32>(*h.current_win(), crate::value::window::WIN_TOPLINE) = 1;
-            *field::<i32>(*h.current_win(), crate::value::window::WIN_TOPFILL) = 0;
+        super::host::update_all_folds(*super::host::current_win());
+        if load::<i32>(*super::host::current_win(), crate::value::window::WIN_VALID) & super::BUFFER_VALID_TOPLINE == 0 {
+            *field::<i32>(*super::host::current_win(), crate::value::window::WIN_TOPLINE) = 1;
+            *field::<i32>(*super::host::current_win(), crate::value::window::WIN_TOPFILL) = 0;
         }
-        h.buffer_event_retval(super::EVENT_BUFENTER, *h.current_buf(), &mut status);
+        super::host::buffer_event_retval(super::EVENT_BUFENTER, *super::host::current_buf(), &mut status);
         if status == 0 {
             return status;
         }
-        if bufref_valid(h, &mut reference)
+        if bufref_valid(&mut reference)
             && !load::<*mut c_void>(reference.buffer, crate::value::window::BUFFER_MEMFILE).is_null()
         {
             let mut context = core::mem::MaybeUninit::<[usize; 16]>::uninit();
             crate::value::window::eval_retired::reovim_buffer_prep_buffer(context.as_mut_ptr().cast(), reference.buffer);
-            do_modelines(h, 0);
-            *field::<i32>(*h.current_buf(), crate::value::window::BUFFER_FLAGS) &=
+            do_modelines(0);
+            *field::<i32>(*super::host::current_buf(), crate::value::window::BUFFER_FLAGS) &=
                 !(crate::value::window::BUFFER_CHECK_READONLY_FLAG | super::BUFFER_NEVERLOADED_FLAG);
             if flags & super::BUFFER_READ_NOWINENTER == 0 {
-                h.buffer_event_retval(super::EVENT_BUFWINENTER, *h.current_buf(), &mut status);
+                super::host::buffer_event_retval(super::EVENT_BUFWINENTER, *super::host::current_buf(), &mut status);
             }
             crate::value::window::eval_retired::reovim_buffer_restore_buffer(context.as_mut_ptr().cast());
         }
@@ -2391,29 +2339,25 @@ unsafe fn open_buffer(h: &WindowHost, stdin: bool, args: *mut c_void, mut flags:
 }
 export!(reovim_open_buffer,open_buffer,(stdin:bool,args:*mut c_void,flags:i32)->i32);
 
-unsafe fn buflist_new(
-    h: &WindowHost,
-    mut full: *mut u8,
+unsafe fn buflist_new(mut full: *mut u8,
     mut short: *mut u8,
     line: i32,
     flags: i32,
 ) -> *mut c_void {
     unsafe {
-        fname_expand(h, *h.current_buf(), &mut full, &mut short);
+        fname_expand(*super::host::current_buf(), &mut full, &mut short);
         let mut id = core::mem::MaybeUninit::<BufferFileId>::uninit();
-        let valid = !short.is_null() && h.file_id(short, id.as_mut_ptr().cast());
+        let valid = !short.is_null() && super::host::file_id(short, id.as_mut_ptr().cast());
         if !full.is_null() && flags & (crate::value::window::DUMMY_BUFFER_CREATION_FLAG | super::NEW_BUFFER_FLAG) == 0 {
-            let buffer = buflist_findname_file_id(h, full, id.as_mut_ptr().cast(), valid);
+            let buffer = buflist_findname_file_id(full, id.as_mut_ptr().cast(), valid);
             if !buffer.is_null() {
                 crate::allocation::xfree(full.cast());
                 if line != 0 {
-                    buflist_setfpos(
-                        h,
-                        buffer,
+                    buflist_setfpos(buffer,
                         if flags & super::NO_WINDOW_CREATION_FLAG != 0 {
                             ptr::null_mut()
                         } else {
-                            *h.current_win()
+                            *super::host::current_win()
                         },
                         line,
                         0,
@@ -2421,7 +2365,7 @@ unsafe fn buflist_new(
                     );
                 }
                 if flags & super::NO_OPTIONS_CREATION_FLAG == 0 {
-                    h.copy_buffer_options_flags(buffer, 0);
+                    super::host::copy_buffer_options_flags(buffer, 0);
                 }
                 if flags & super::LISTED_BUFFER_CREATION_FLAG != 0
                     && load::<i32>(buffer, crate::value::window::BUF_LISTED) == 0
@@ -2434,7 +2378,7 @@ unsafe fn buflist_new(
                     };
                     if flags & crate::value::window::DUMMY_BUFFER_CREATION_FLAG == 0
                         && crate::value::window::eval_retired::reovim_buffer_apply_event(super::EVENT_BUFADD, ptr::null_mut(), buffer)
-                        && !bufref_valid(h, &mut reference)
+                        && !bufref_valid(&mut reference)
                     {
                         return ptr::null_mut();
                     }
@@ -2443,32 +2387,32 @@ unsafe fn buflist_new(
             }
         }
         let mut buffer = ptr::null_mut();
-        if flags & super::CURRENT_BUFFER_CREATION_FLAG != 0 && curbuf_reusable(h) {
-            buffer = *h.current_buf();
+        if flags & super::CURRENT_BUFFER_CREATION_FLAG != 0 && curbuf_reusable() {
+            buffer = *super::host::current_buf();
             let mut reference = BufferRef {
                 buffer,
                 number: load(buffer, crate::value::window::BUF_NUMBER),
                 free_count: *crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_free_count(),
             };
-            trigger_undo_ftplugin(h, buffer, *h.current_win());
-            buf_freeall(h, buffer, 3);
-            if h.script_aborting() {
+            trigger_undo_ftplugin(buffer, *super::host::current_win());
+            buf_freeall(buffer, 3);
+            if super::host::script_aborting() {
                 crate::allocation::xfree(full.cast());
                 return ptr::null_mut();
             }
-            if !bufref_valid(h, &mut reference) {
+            if !bufref_valid(&mut reference) {
                 buffer = ptr::null_mut();
             }
         }
-        if buffer != *h.current_buf() || (*h.current_buf()).is_null() {
+        if buffer != *super::host::current_buf() || (*super::host::current_buf()).is_null() {
             buffer = crate::allocation::xcalloc(1, super::BUFFER_OBJECT_SIZE);
-            let variables = reovim_tv_dict_alloc(h.values());
+            let variables = reovim_tv_dict_alloc();
             *field::<*mut Dict>(buffer, crate::value::window::BUFFER_VARS) = variables;
-            h.init_vars(
+            super::host::init_vars(
                 variables,
                 field::<u8>(buffer, super::BUFFER_SCOPE_VARIABLE).cast(),
             );
-            h.init_changedtick(buffer);
+            super::host::init_changedtick(buffer);
         }
         if !full.is_null() {
             *field::<*mut u8>(buffer, crate::value::window::BUFFER_FULL_NAME) = full;
@@ -2477,20 +2421,20 @@ unsafe fn buflist_new(
             ptr::copy_nonoverlapping(bytes.as_ptr(), copied, bytes.len());
             *field::<*mut u8>(buffer, crate::value::window::BUF_SFNAME) = copied;
         }
-        clear_wininfo(h, buffer);
+        clear_wininfo(buffer);
         let info = crate::allocation::xcalloc(1, super::INFO_SIZE);
         eval_retired::reovim_buffer_history_push(buffer);
         *load::<*mut *mut c_void>(buffer, crate::value::window::BUFFER_INFOS_ITEMS) = info;
-        if buffer == *h.current_buf() {
-            free_buffer_stuff(h, buffer, 2);
+        if buffer == *super::host::current_buf() {
+            free_buffer_stuff(buffer, 2);
             *field::<bool>(buffer, crate::value::window::BUFFER_OPTIONS_INITIALIZED) = false;
-            h.copy_buffer_options_flags(buffer, super::COPY_OPTIONS_ENTER_FLAG);
-            *field::<i16>(*h.current_buf(), super::BUFFER_KEYMAP_STATE) |= super::KEYMAP_INIT_FLAG;
+            super::host::copy_buffer_options_flags(buffer, super::COPY_OPTIONS_ENTER_FLAG);
+            *field::<i16>(*super::host::current_buf(), super::BUFFER_KEYMAP_STATE) |= super::KEYMAP_INIT_FLAG;
         } else {
             *field::<*mut c_void>(buffer, crate::value::window::BUFFER_NEXT) = ptr::null_mut();
-            if (*h.first_buffer()).is_null() {
+            if (*super::host::first_buffer()).is_null() {
                 *field::<*mut c_void>(buffer, super::BUFFER_PREV) = ptr::null_mut();
-                *h.first_buffer() = buffer;
+                *super::host::first_buffer() = buffer;
             } else {
                 *field::<*mut c_void>(*super::LAST_BUFFER, crate::value::window::BUFFER_NEXT) = buffer;
                 *field::<*mut c_void>(buffer, super::BUFFER_PREV) = *super::LAST_BUFFER;
@@ -2502,20 +2446,20 @@ unsafe fn buflist_new(
             *next = number.wrapping_add(1);
             crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_register(buffer, number);
             if *next < 0 {
-                h.buffer_number_overflow();
+                super::host::buffer_number_overflow();
                 *next = 1;
             }
-            h.copy_buffer_options_flags(buffer, super::COPY_OPTIONS_ALWAYS_FLAG);
+            super::host::copy_buffer_options_flags(buffer, super::COPY_OPTIONS_ALWAYS_FLAG);
         }
         let mark = field::<u8>(info, super::INFO_MARK);
-        ptr::copy_nonoverlapping(h.default_fmark().cast::<u8>(), mark, super::FMARK_SIZE);
+        ptr::copy_nonoverlapping(super::host::default_fmark().cast::<u8>(), mark, super::FMARK_SIZE);
         *field::<crate::value::mbyte::Position>(mark.cast(), crate::value::window::FMARK_POSITION) =
             crate::value::mbyte::Position {
                 line,
                 col: 0,
                 extra: 0,
             };
-        *field::<*mut c_void>(info, super::INFO_WINDOW) = *h.current_win();
+        *field::<*mut c_void>(info, super::INFO_WINDOW) = *super::host::current_win();
         crate::hashtab::reovim_hash_init(field(buffer, super::BUFFER_KEYWORDS));
         crate::hashtab::reovim_hash_init(field(buffer, super::BUFFER_KEYWORDS_IGNORE_CASE));
         *field::<*mut u8>(buffer, crate::value::window::BUF_FNAME) = load(buffer, crate::value::window::BUF_SFNAME);
@@ -2529,9 +2473,9 @@ unsafe fn buflist_new(
         if flags & crate::value::window::DUMMY_BUFFER_CREATION_FLAG != 0 {
             *field::<i32>(buffer, crate::value::window::BUFFER_FLAGS) |= crate::value::window::DUMMY_BUFFER_FLAG;
         }
-        buf_clear_file(h, buffer);
-        h.clear_all_buffer_marks(buffer);
-        h.check_mark_names(buffer);
+        buf_clear_file(buffer);
+        super::host::clear_all_buffer_marks(buffer);
+        super::host::check_mark_names(buffer);
         *field::<i32>(buffer, crate::value::window::BUF_LISTED) = i32::from(flags & super::LISTED_BUFFER_CREATION_FLAG != 0);
         for (items, size, capacity) in [
             (
@@ -2557,17 +2501,17 @@ unsafe fn buflist_new(
                 free_count: *crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_free_count(),
             };
             if crate::value::window::eval_retired::reovim_buffer_apply_event(super::EVENT_BUFNEW, ptr::null_mut(), buffer)
-                && !bufref_valid(h, &mut reference)
+                && !bufref_valid(&mut reference)
             {
                 return ptr::null_mut();
             }
             if flags & super::LISTED_BUFFER_CREATION_FLAG != 0
                 && crate::value::window::eval_retired::reovim_buffer_apply_event(super::EVENT_BUFADD, ptr::null_mut(), buffer)
-                && !bufref_valid(h, &mut reference)
+                && !bufref_valid(&mut reference)
             {
                 return ptr::null_mut();
             }
-            if h.script_aborting() {
+            if super::host::script_aborting() {
                 return ptr::null_mut();
             }
         }
@@ -2575,7 +2519,7 @@ unsafe fn buflist_new(
         (*field::<Callback>(buffer, super::BUFFER_PROMPT_INTERRUPT)).kind = super::CALLBACK_NONE_KIND;
         *field::<*mut u8>(buffer, super::BUFFER_PROMPT_TEXT) = ptr::null_mut();
         let mark = field::<u8>(buffer, super::BUFFER_PROMPT_START);
-        ptr::copy_nonoverlapping(h.default_fmark().cast::<u8>(), mark, super::FMARK_SIZE);
+        ptr::copy_nonoverlapping(super::host::default_fmark().cast::<u8>(), mark, super::FMARK_SIZE);
         *field::<crate::value::mbyte::Position>(mark.cast(), crate::value::window::FMARK_POSITION) =
             crate::value::mbyte::Position {
                 line: 0,
@@ -2588,9 +2532,7 @@ unsafe fn buflist_new(
 }
 export!(reovim_buflist_new,buflist_new,(full:*mut u8,short:*mut u8,line:i32,flags:i32)->*mut c_void);
 
-unsafe fn close_buffer(
-    h: &WindowHost,
-    window: *mut c_void,
+unsafe fn close_buffer(window: *mut c_void,
     buffer: *mut c_void,
     action: i32,
     abort_if_last: bool,
@@ -2600,10 +2542,10 @@ unsafe fn close_buffer(
         let mut unload = action != 0;
         let mut delete = action == super::DELETE_BUFFER_ACTION || action == super::WIPE_ACTION;
         let mut wipe = action == super::WIPE_ACTION;
-        let was_current_window = !(*h.current_win()).is_null()
-            && load::<*mut c_void>(*h.current_win(), crate::value::window::WIN_BUFFER) == buffer;
-        let original_window = *h.current_win();
-        let original_tab = *h.current_tab();
+        let was_current_window = !(*super::host::current_win()).is_null()
+            && load::<*mut c_void>(*super::host::current_win(), crate::value::window::WIN_BUFFER) == buffer;
+        let original_window = *super::host::current_win();
+        let original_tab = *super::host::current_tab();
         crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_check_current();
         if load::<*mut c_void>(buffer, crate::value::window::BUF_TERMINAL).is_null() {
             match *load::<*mut u8>(buffer, crate::value::window::BUFFER_HIDDEN) {
@@ -2626,17 +2568,15 @@ unsafe fn close_buffer(
             delete = true;
             wipe = true;
         }
-        if (delete || wipe) && !can_unload_buffer(h, buffer) {
+        if (delete || wipe) && !can_unload_buffer(buffer) {
             return false;
         }
-        if !window.is_null() && win_valid_any_tab(h, window) {
+        if !window.is_null() && win_valid_any_tab(window) {
             if load::<i32>(buffer, crate::value::window::BUF_WINDOWS) == 1 {
-                h.buffer_set_last_cursor(window);
+                super::host::buffer_set_last_cursor(window);
             }
-            let cursor = load::<crate::value::mbyte::Position>(window, h.win_cursor());
-            buflist_setfpos(
-                h,
-                buffer,
+            let cursor = load::<crate::value::mbyte::Position>(window, super::host::win_cursor());
+            buflist_setfpos(buffer,
                 window,
                 if cursor.line == 1 { 0 } else { cursor.line },
                 cursor.col,
@@ -2652,43 +2592,43 @@ unsafe fn close_buffer(
             *field::<i32>(buffer, crate::value::window::BUFFER_LOCKED) += 1;
             *field::<i32>(buffer, super::BUFFER_SPLIT_LOCK) += 1;
             if crate::value::window::eval_retired::reovim_buffer_apply_event(super::EVENT_BUFWINLEAVE, load(buffer, crate::value::window::BUF_FNAME), buffer)
-                && !bufref_valid(h, &mut reference)
+                && !bufref_valid(&mut reference)
             {
-                h.buffer_autocommand_abort();
+                super::host::buffer_autocommand_abort();
                 return false;
             }
             *field::<i32>(buffer, crate::value::window::BUFFER_LOCKED) -= 1;
             *field::<i32>(buffer, super::BUFFER_SPLIT_LOCK) -= 1;
-            if abort_if_last && !window.is_null() && one_window(h, window, ptr::null_mut()) {
-                h.buffer_autocommand_abort();
+            if abort_if_last && !window.is_null() && one_window(window, ptr::null_mut()) {
+                super::host::buffer_autocommand_abort();
                 return false;
             }
             if !unload {
                 *field::<i32>(buffer, crate::value::window::BUFFER_LOCKED) += 1;
                 *field::<i32>(buffer, super::BUFFER_SPLIT_LOCK) += 1;
                 if crate::value::window::eval_retired::reovim_buffer_apply_event(super::EVENT_BUFHIDDEN, load(buffer, crate::value::window::BUF_FNAME), buffer)
-                    && !bufref_valid(h, &mut reference)
+                    && !bufref_valid(&mut reference)
                 {
-                    h.buffer_autocommand_abort();
+                    super::host::buffer_autocommand_abort();
                     return false;
                 }
                 *field::<i32>(buffer, crate::value::window::BUFFER_LOCKED) -= 1;
                 *field::<i32>(buffer, super::BUFFER_SPLIT_LOCK) -= 1;
-                if abort_if_last && !window.is_null() && one_window(h, window, ptr::null_mut()) {
-                    h.buffer_autocommand_abort();
+                if abort_if_last && !window.is_null() && one_window(window, ptr::null_mut()) {
+                    super::host::buffer_autocommand_abort();
                     return false;
                 }
             }
-            if !ignore_abort && h.script_aborting() {
+            if !ignore_abort && super::host::script_aborting() {
                 return false;
             }
         }
         if was_current_window
-            && *h.current_win() != original_window
-            && win_valid_any_tab(h, original_window)
+            && *super::host::current_win() != original_window
+            && win_valid_any_tab(original_window)
         {
             crate::value::window::eval_retired::reovim_window_block(true);
-            goto_tabpage_win(h, original_tab, original_window);
+            goto_tabpage_win(original_tab, original_window);
             crate::value::window::eval_retired::reovim_window_block(false);
         }
         let original_windows = load::<i32>(buffer, crate::value::window::BUF_WINDOWS);
@@ -2696,7 +2636,7 @@ unsafe fn close_buffer(
             *field::<i32>(buffer, crate::value::window::BUF_WINDOWS) -= 1;
         }
         if eval_retired::diffopt_hiddenoff() && !unload && load::<i32>(buffer, crate::value::window::BUF_WINDOWS) == 0 {
-            h.delete_buffer_diff(buffer);
+            super::host::delete_buffer_diff(buffer);
         }
         if load::<i32>(buffer, crate::value::window::BUF_WINDOWS) > 0 || !unload {
             return true;
@@ -2704,24 +2644,22 @@ unsafe fn close_buffer(
         if load::<*mut u8>(buffer, crate::value::window::BUFFER_FULL_NAME).is_null() {
             delete = true;
         }
-        let was_current_buffer = buffer == *h.current_buf();
-        if was_current_buffer && *h.visual_active() && eval_retired::reovim_buffer_may_end_visual() {
+        let was_current_buffer = buffer == *super::host::current_buf();
+        if was_current_buffer && *super::host::visual_active() && eval_retired::reovim_buffer_may_end_visual() {
             crate::value::window::eval_retired::end_visual_mode();
         }
         *field::<i32>(buffer, crate::value::window::BUF_WINDOWS) = original_windows;
-        buf_freeall(
-            h,
-            buffer,
+        buf_freeall(buffer,
             i32::from(delete) + 2 * i32::from(wipe) + 8 * i32::from(ignore_abort),
         );
-        if !bufref_valid(h, &mut reference) || (!ignore_abort && h.script_aborting()) {
+        if !bufref_valid(&mut reference) || (!ignore_abort && super::host::script_aborting()) {
             return false;
         }
-        if buffer == *h.current_buf() && !was_current_buffer {
+        if buffer == *super::host::current_buf() && !was_current_buffer {
             return false;
         }
         let clear_window_buffer = !window.is_null()
-            && win_valid_any_tab(h, window)
+            && win_valid_any_tab(window)
             && load::<*mut c_void>(window, crate::value::window::WIN_BUFFER) == buffer;
         if original_windows > 0 && load::<i32>(buffer, crate::value::window::BUF_WINDOWS) > 0 {
             *field::<i32>(buffer, crate::value::window::BUF_WINDOWS) -= 1;
@@ -2735,9 +2673,9 @@ unsafe fn close_buffer(
             if clear_window_buffer {
                 *field::<*mut c_void>(window, crate::value::window::WIN_BUFFER) = ptr::null_mut();
             }
-            let mut tab = *h.first_tab();
+            let mut tab = *super::host::first_tab();
             while !tab.is_null() {
-                let mut other_window = first(h, tab);
+                let mut other_window = first(tab);
                 while !other_window.is_null() {
                     crate::upcalls_l5_edit::reovim_upcall_l5e_m_forget_file(other_window,
                         load(buffer, crate::value::window::BUF_NUMBER));
@@ -2756,7 +2694,7 @@ unsafe fn close_buffer(
             let previous = load::<*mut c_void>(buffer, super::BUFFER_PREV);
             let next = load::<*mut c_void>(buffer, crate::value::window::BUFFER_NEXT);
             if previous.is_null() {
-                *h.first_buffer() = next;
+                *super::host::first_buffer() = next;
             } else {
                 *field::<*mut c_void>(previous, crate::value::window::BUFFER_NEXT) = next;
             }
@@ -2765,15 +2703,15 @@ unsafe fn close_buffer(
             } else {
                 *field::<*mut c_void>(next, super::BUFFER_PREV) = previous;
             }
-            free_buffer(h, buffer);
+            free_buffer(buffer);
         } else {
             if delete {
-                free_buffer_stuff(h, buffer, 3);
+                free_buffer_stuff(buffer, 3);
                 *field::<i32>(buffer, crate::value::window::BUFFER_FLAGS) =
                     crate::value::window::BUFFER_CHECK_READONLY_FLAG | super::BUFFER_NEVERLOADED_FLAG;
                 *field::<bool>(buffer, crate::value::window::BUFFER_OPTIONS_INITIALIZED) = false;
             }
-            buf_clear_file(h, buffer);
+            buf_clear_file(buffer);
             if clear_window_buffer {
                 *field::<*mut c_void>(window, crate::value::window::WIN_BUFFER) = ptr::null_mut();
             }
@@ -2786,9 +2724,9 @@ unsafe fn close_buffer(
 }
 export!(reovim_close_buffer,close_buffer,(window:*mut c_void,buffer:*mut c_void,action:i32,abort_if_last:bool,ignore_abort:bool)->bool);
 
-unsafe fn maketitle(h: &WindowHost) {
+unsafe fn maketitle() {
     unsafe {
-        if !h.title_redrawing() {
+        if !super::host::title_redrawing() {
             *super::NEED_TITLE = true;
             return;
         }
@@ -2807,21 +2745,21 @@ unsafe fn maketitle(h: &WindowHost) {
         let mut title = ptr::null_mut();
         if *super::TITLE_ENABLED != 0 {
             let width = if *super::TITLE_LENGTH > 0 {
-                ((*super::TITLE_LENGTH * i64::from(*h.columns()) / 100) as i32).max(10)
+                ((*super::TITLE_LENGTH * i64::from(*super::host::columns()) / 100) as i32).max(10)
             } else {
                 0
             };
             let format = *super::TITLE_FORMAT;
             if *format != 0 {
                 if *super::STATUSLINE_SYNTAX & super::STATUSLINE_IN_TITLE != 0 {
-                    h.build_title(*h.current_win(), output, 1025, format, false, width);
+                    super::host::build_title(*super::host::current_win(), output, 1025, format, false, width);
                     title = output;
                 } else {
                     title = format;
                 }
             } else {
-                h.build_title(
-                    *h.current_win(),
+                super::host::build_title(
+                    *super::host::current_win(),
                     output,
                     1025,
                     c"%t%( %M%)%( (%{expand('%:p:~:h')})%)%a - Nvim"
@@ -2834,21 +2772,21 @@ unsafe fn maketitle(h: &WindowHost) {
                 title = output;
             }
         }
-        let mut must_set = value_change(h, title, previous_title);
+        let mut must_set = value_change(title, previous_title);
         let mut icon = ptr::null_mut();
         if *super::ICON_ENABLED != 0 {
             icon = output;
             let format = *super::ICON_FORMAT;
             if *format != 0 {
                 if *super::STATUSLINE_SYNTAX & super::STATUSLINE_IN_ICON != 0 {
-                    h.build_title(*h.current_win(), output, 1025, format, true, 0);
+                    super::host::build_title(*super::host::current_win(), output, 1025, format, true, 0);
                 } else {
                     icon = format;
                 }
             } else {
-                let mut name = buf_spname(h, *h.current_buf());
+                let mut name = buf_spname(*super::host::current_buf());
                 if name.is_null() {
-                    name = h.title_path_tail(load(*h.current_buf(), crate::value::window::BUFFER_FULL_NAME));
+                    name = super::host::title_path_tail(load(*super::host::current_buf(), crate::value::window::BUFFER_FULL_NAME));
                 }
                 let length = CStr::from_ptr(name.cast()).to_bytes().len();
                 if length > 100 {
@@ -2866,19 +2804,19 @@ unsafe fn maketitle(h: &WindowHost) {
                 crate::upcalls_l4_eval::reovim_upcall_l4e_t_trans_characters(output, 1025);
             }
         }
-        must_set |= value_change(h, icon, previous_icon);
+        must_set |= value_change(icon, previous_icon);
         if must_set {
-            h.reset_title();
+            super::host::reset_title();
         }
     }
 }
 export!(reovim_maketitle,maketitle,()->());
 
-unsafe fn ex_buffer_all(h: &WindowHost, args: *mut c_void) {
+unsafe fn ex_buffer_all(args: *mut c_void) {
     unsafe {
         let mut split_status = 1;
         let mut open_windows = 0;
-        let had_tab = *h.tab_modifier();
+        let had_tab = *super::host::tab_modifier();
         let count = if load::<i32>(args, super::EX_ADDRESS_COUNT) == 0 {
             9999
         } else {
@@ -2887,16 +2825,16 @@ unsafe fn ex_buffer_all(h: &WindowHost, args: *mut c_void) {
         let command = load::<i32>(args, super::EX_COMMAND_ID);
         let all = command != super::UNHIDE_COMMAND && command != super::SPLIT_UNHIDE_COMMAND;
         crate::value::window::eval_retired::reset_VIsual_and_resel();
-        h.set_jumpmark();
+        super::host::set_jumpmark();
         if had_tab > 0 {
-            goto_tabpage_tp(h, *h.first_tab(), true, true);
+            goto_tabpage_tp(*super::host::first_tab(), true, true);
         }
         loop {
-            let mut next_tab = load::<*mut c_void>(*h.current_tab(), crate::value::window::TAB_NEXT);
-            let mut window = if load::<bool>(*h.last_win(), crate::value::window::WIN_FLOATING) {
-                *h.last_win()
+            let mut next_tab = load::<*mut c_void>(*super::host::current_tab(), crate::value::window::TAB_NEXT);
+            let mut window = if load::<bool>(*super::host::last_win(), crate::value::window::WIN_FLOATING) {
+                *super::host::last_win()
             } else {
-                *h.first_win()
+                *super::host::first_win()
             };
             while !window.is_null() {
                 let mut next_window = if load::<bool>(window, crate::value::window::WIN_FLOATING) {
@@ -2904,7 +2842,7 @@ unsafe fn ex_buffer_all(h: &WindowHost, args: *mut c_void) {
                     if load::<bool>(previous, crate::value::window::WIN_FLOATING) {
                         previous
                     } else {
-                        *h.first_win()
+                        *super::host::first_win()
                     }
                 } else {
                     let next = load::<*mut c_void>(window, crate::value::window::WIN_NEXT);
@@ -2915,36 +2853,36 @@ unsafe fn ex_buffer_all(h: &WindowHost, args: *mut c_void) {
                     }
                 };
                 let buffer = load::<*mut c_void>(window, crate::value::window::WIN_BUFFER);
-                let incomplete = if *h.split_modifiers() & crate::value::window::SPLIT_VERTICAL != 0 {
+                let incomplete = if *super::host::split_modifiers() & crate::value::window::SPLIT_VERTICAL != 0 {
                     i64::from(
                         load::<i32>(window, crate::value::window::WIN_HEIGHT)
                             + load::<i32>(window, crate::value::window::WIN_HSEP)
                             + load::<i32>(window, crate::value::window::WIN_STATUS_HEIGHT),
-                    ) < i64::from(*h.rows())
-                        - *h.command_height()
-                        - i64::from(tabline_height(h))
-                        - i64::from(global_stl_height(h))
+                    ) < i64::from(*super::host::rows())
+                        - *super::host::command_height()
+                        - i64::from(tabline_height())
+                        - i64::from(global_stl_height())
                 } else {
-                    load::<i32>(window, crate::value::window::WIN_WIDTH) != *h.columns()
+                    load::<i32>(window, crate::value::window::WIN_WIDTH) != *super::host::columns()
                 };
                 if (load::<i32>(buffer, crate::value::window::BUF_WINDOWS) > 1
                     || load::<bool>(window, crate::value::window::WIN_FLOATING)
                     || incomplete
-                    || (had_tab > 0 && window != *h.first_win()))
-                    && *h.first_win() != *h.last_win()
+                    || (had_tab > 0 && window != *super::host::first_win()))
+                    && *super::host::first_win() != *super::host::last_win()
                     && !load::<bool>(window, crate::value::window::WIN_LOCKED)
                     && load::<i32>(buffer, crate::value::window::BUFFER_LOCKED) <= 0
                     && !crate::value::window::eval_retired::reovim_window_aucmd(window)
                 {
-                    if win_close(h, window, false, false) == 0 {
+                    if win_close(window, false, false) == 0 {
                         break;
                     }
-                    next_window = if load::<bool>(*h.last_win(), crate::value::window::WIN_FLOATING) {
-                        *h.last_win()
+                    next_window = if load::<bool>(*super::host::last_win(), crate::value::window::WIN_FLOATING) {
+                        *super::host::last_win()
                     } else {
-                        *h.first_win()
+                        *super::host::first_win()
                     };
-                    next_tab = *h.first_tab();
+                    next_tab = *super::host::first_tab();
                     open_windows = 0;
                 } else {
                     open_windows += 1;
@@ -2954,16 +2892,14 @@ unsafe fn ex_buffer_all(h: &WindowHost, args: *mut c_void) {
             if had_tab == 0 || next_tab.is_null() {
                 break;
             }
-            goto_tabpage_tp(h, next_tab, true, true);
+            goto_tabpage_tp(next_tab, true, true);
         }
-        *h.buffer_no_enter() += 1;
-        win_enter_ext(
-            h,
-            lastwin_nofloating(h, ptr::null_mut()),
+        *super::host::buffer_no_enter() += 1;
+        win_enter_ext(lastwin_nofloating(ptr::null_mut()),
             crate::value::window::ENTER_AUTOCMD | crate::value::window::LEAVE_AUTOCMD,
         );
-        *h.buffer_no_leave() += 1;
-        let mut buffer = *h.first_buffer();
+        *super::host::buffer_no_leave() += 1;
+        let mut buffer = *super::host::first_buffer();
         while !buffer.is_null() && open_windows < count {
             if (!all && load::<*mut c_void>(buffer, crate::value::window::BUFFER_MEMFILE).is_null())
                 || load::<i32>(buffer, crate::value::window::BUF_LISTED) == 0
@@ -2973,12 +2909,12 @@ unsafe fn ex_buffer_all(h: &WindowHost, args: *mut c_void) {
             }
             let window = if had_tab != 0 {
                 if load::<i32>(buffer, crate::value::window::BUF_WINDOWS) > 0 {
-                    *h.last_win()
+                    *super::host::last_win()
                 } else {
                     ptr::null_mut()
                 }
             } else {
-                let mut window = *h.first_win();
+                let mut window = *super::host::first_win();
                 while !window.is_null() {
                     if !load::<bool>(window, crate::value::window::WIN_FLOATING)
                         && load::<*mut c_void>(window, crate::value::window::WIN_BUFFER) == buffer
@@ -2988,7 +2924,7 @@ unsafe fn ex_buffer_all(h: &WindowHost, args: *mut c_void) {
                     window = load(window, crate::value::window::WIN_NEXT);
                 }
                 if !window.is_null() {
-                    win_move_after(h, window, *h.current_win());
+                    win_move_after(window, *super::host::current_win());
                 }
                 window
             };
@@ -2998,67 +2934,65 @@ unsafe fn ex_buffer_all(h: &WindowHost, args: *mut c_void) {
                     number: load(buffer, crate::value::window::BUF_NUMBER),
                     free_count: *crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_free_count(),
                 };
-                let saved_equal = *h.equal_always() != 0;
-                *h.equal_always().cast_mut() = 1;
-                split_status = win_split(h, 0, super::SPLIT_ROOM | super::SPLIT_BELOW_FLAG);
+                let saved_equal = *super::host::equal_always() != 0;
+                *super::host::equal_always().cast_mut() = 1;
+                split_status = win_split(0, super::SPLIT_ROOM | super::SPLIT_BELOW_FLAG);
                 open_windows += 1;
-                *h.equal_always().cast_mut() = i32::from(saved_equal);
+                *super::host::equal_always().cast_mut() = i32::from(saved_equal);
                 if split_status == 0 {
                     buffer = load(buffer, crate::value::window::BUFFER_NEXT);
                     continue;
                 }
-                *h.swap_action() = super::SWAP_DIALOG;
-                set_curbuf(
-                    h,
-                    buffer,
+                *super::host::swap_action() = super::SWAP_DIALOG;
+                set_curbuf(buffer,
                     super::GOTO_BUFFER_ACTION,
                     *super::JUMP_OPTIONS & super::JUMP_CLEAN_FLAG == 0,
                 );
-                if !bufref_valid(h, &mut reference) {
-                    *h.swap_action() = super::SWAP_NONE;
+                if !bufref_valid(&mut reference) {
+                    *super::host::swap_action() = super::SWAP_NONE;
                     break;
                 }
-                if *h.swap_action() == crate::value::window::SWAP_QUIT {
+                if *super::host::swap_action() == crate::value::window::SWAP_QUIT {
                     let mut cleanup = core::mem::MaybeUninit::<[usize; 16]>::uninit();
-                    h.cleanup_enter(cleanup.as_mut_ptr().cast());
-                    win_close(h, *h.current_win(), true, false);
+                    super::host::cleanup_enter(cleanup.as_mut_ptr().cast());
+                    win_close(*super::host::current_win(), true, false);
                     open_windows -= 1;
-                    *h.swap_action() = super::SWAP_NONE;
+                    *super::host::swap_action() = super::SWAP_NONE;
                     *super::SWAP_DID_QUIT = true;
-                    h.cleanup_leave(cleanup.as_mut_ptr().cast());
+                    super::host::cleanup_leave(cleanup.as_mut_ptr().cast());
                 } else {
-                    handle_swap_exists(h, ptr::null_mut());
+                    handle_swap_exists(ptr::null_mut());
                 }
             }
-            h.buffer_poll();
-            if *h.buffer_interrupt() {
-                h.buffer_read_key();
+            super::host::buffer_poll();
+            if *super::host::buffer_interrupt() {
+                super::host::buffer_read_key();
                 break;
             }
-            if h.script_aborting() {
+            if super::host::script_aborting() {
                 break;
             }
-            if had_tab > 0 && i64::from(tabpage_index(h, ptr::null_mut())) <= *h.tab_max() {
-                *h.tab_modifier() = 9999;
+            if had_tab > 0 && i64::from(tabpage_index(ptr::null_mut())) <= *super::host::tab_max() {
+                *super::host::tab_modifier() = 9999;
             }
             buffer = load(buffer, crate::value::window::BUFFER_NEXT);
         }
-        *h.buffer_no_enter() -= 1;
-        win_enter_ext(h, *h.first_win(), crate::value::window::ENTER_AUTOCMD | crate::value::window::LEAVE_AUTOCMD);
-        *h.buffer_no_leave() -= 1;
-        let mut window = *h.last_win();
+        *super::host::buffer_no_enter() -= 1;
+        win_enter_ext(*super::host::first_win(), crate::value::window::ENTER_AUTOCMD | crate::value::window::LEAVE_AUTOCMD);
+        *super::host::buffer_no_leave() -= 1;
+        let mut window = *super::host::last_win();
         while open_windows > count {
             let buffer = load::<*mut c_void>(window, crate::value::window::WIN_BUFFER);
-            let close = (buf_hide(h, buffer)
+            let close = (buf_hide(buffer)
                 || !crate::value::window::eval_retired::reovim_window_buffer_changed(buffer)
                 || eval_retired::reovim_buffer_autowrite(buffer) == 1)
                 && !crate::value::window::eval_retired::reovim_window_aucmd(window);
-            if !tabpage_win_valid(h, *h.current_tab(), window) {
-                window = *h.last_win();
+            if !tabpage_win_valid(*super::host::current_tab(), window) {
+                window = *super::host::last_win();
             } else if close {
-                win_close(h, window, !buf_hide(h, load(window, crate::value::window::WIN_BUFFER)), false);
+                win_close(window, !buf_hide(load(window, crate::value::window::WIN_BUFFER)), false);
                 open_windows -= 1;
-                window = *h.last_win();
+                window = *super::host::last_win();
             } else {
                 window = load(window, crate::value::window::WIN_PREV);
                 if window.is_null() {
@@ -3081,19 +3015,19 @@ unsafe fn fileinfo_append(output: *mut u8, capacity: usize, bytes: &[u8]) -> usi
         length
     }
 }
-unsafe fn fileinfo(h: &WindowHost, full: i32, short_help: i32, dont_truncate: bool) {
+unsafe fn fileinfo(full: i32, short_help: i32, dont_truncate: bool) {
     unsafe {
         let output = crate::allocation::xmalloc(1025).cast::<u8>();
         let mut length = 0;
         if full > 1 {
             length += fileinfo_append(output, 1025, b"buf ");
-            let number = WindowDecimal::new(i64::from(load::<i32>(*h.current_buf(), crate::value::window::BUF_NUMBER)));
+            let number = WindowDecimal::new(i64::from(load::<i32>(*super::host::current_buf(), crate::value::window::BUF_NUMBER)));
             length += fileinfo_append(output.add(length), 1025 - length, number.digits());
             length += fileinfo_append(output.add(length), 1025 - length, b": ");
         }
         *output.add(length) = b'"';
         length += 1;
-        let name = buf_spname(h, *h.current_buf());
+        let name = buf_spname(*super::host::current_buf());
         if !name.is_null() {
             length += fileinfo_append(
                 output.add(length),
@@ -3101,14 +3035,14 @@ unsafe fn fileinfo(h: &WindowHost, full: i32, short_help: i32, dont_truncate: bo
                 CStr::from_ptr(name.cast()).to_bytes(),
             );
         } else {
-            let name = if full == 0 && !load::<*mut u8>(*h.current_buf(), crate::value::window::BUF_FNAME).is_null() {
-                load(*h.current_buf(), crate::value::window::BUF_FNAME)
+            let name = if full == 0 && !load::<*mut u8>(*super::host::current_buf(), crate::value::window::BUF_FNAME).is_null() {
+                load(*super::host::current_buf(), crate::value::window::BUF_FNAME)
             } else {
-                load(*h.current_buf(), crate::value::window::BUFFER_FULL_NAME)
+                load(*super::host::current_buf(), crate::value::window::BUFFER_FULL_NAME)
             };
-            h.buffer_home_replace(
+            super::host::buffer_home_replace(
                 if short_help != 0 {
-                    *h.current_buf()
+                    *super::host::current_buf()
                 } else {
                     ptr::null_mut()
                 },
@@ -3118,10 +3052,10 @@ unsafe fn fileinfo(h: &WindowHost, full: i32, short_help: i32, dont_truncate: bo
             );
             length += CStr::from_ptr(output.add(length).cast()).to_bytes().len();
         }
-        let dont_write = bt_dontwrite(h, *h.current_buf());
+        let dont_write = bt_dontwrite(*super::host::current_buf());
         length += fileinfo_append(output.add(length), 1025 - length, b"\"");
-        let modified = if crate::value::window::eval_retired::reovim_window_buffer_changed(*h.current_buf()) {
-            if h.shortmessage_modified() {
+        let modified = if crate::value::window::eval_retired::reovim_window_buffer_changed(*super::host::current_buf()) {
+            if super::host::shortmessage_modified() {
                 c" [+]".as_ptr().cast()
             } else {
                 crate::value::typval_retired::reovim_value_translate(c" [Modified]".as_ptr().cast())
@@ -3139,7 +3073,7 @@ unsafe fn fileinfo(h: &WindowHost, full: i32, short_help: i32, dont_truncate: bo
             (crate::value::window::BUFFER_NEW_FLAG, c"[New]"),
             (super::READ_ERROR_FLAG, c"[Read errors]"),
         ] {
-            if load::<i32>(*h.current_buf(), crate::value::window::BUFFER_FLAGS) & flag != 0
+            if load::<i32>(*super::host::current_buf(), crate::value::window::BUFFER_FLAGS) & flag != 0
                 && (flag == super::READ_ERROR_FLAG || !dont_write)
             {
                 let text = crate::value::typval_retired::reovim_value_translate(text.as_ptr().cast());
@@ -3150,9 +3084,9 @@ unsafe fn fileinfo(h: &WindowHost, full: i32, short_help: i32, dont_truncate: bo
                 );
             }
         }
-        if load::<i32>(*h.current_buf(), crate::value::window::BUFFER_READONLY) != 0 {
+        if load::<i32>(*super::host::current_buf(), crate::value::window::BUFFER_READONLY) != 0 {
             let text = crate::value::typval_retired::reovim_value_translate(
-                if h.shortmessage_readonly() {
+                if super::host::shortmessage_readonly() {
                     c"[RO]"
                 } else {
                     c"[readonly]"
@@ -3166,13 +3100,13 @@ unsafe fn fileinfo(h: &WindowHost, full: i32, short_help: i32, dont_truncate: bo
                 CStr::from_ptr(text.cast()).to_bytes(),
             );
         }
-        if crate::value::window::eval_retired::reovim_window_buffer_changed(*h.current_buf())
-            || load::<i32>(*h.current_buf(), crate::value::window::BUFFER_FLAGS) & super::BUFFER_WRITE_MASK != 0
-            || load::<i32>(*h.current_buf(), crate::value::window::BUFFER_READONLY) != 0
+        if crate::value::window::eval_retired::reovim_window_buffer_changed(*super::host::current_buf())
+            || load::<i32>(*super::host::current_buf(), crate::value::window::BUFFER_FLAGS) & super::BUFFER_WRITE_MASK != 0
+            || load::<i32>(*super::host::current_buf(), crate::value::window::BUFFER_READONLY) != 0
         {
             length += fileinfo_append(output.add(length), 1025 - length, b" ");
         }
-        if load::<i32>(*h.current_buf(), crate::value::window::BUFFER_MLFLAGS) & crate::value::window::EMPTY_ML_FLAG != 0 {
+        if load::<i32>(*super::host::current_buf(), crate::value::window::BUFFER_MLFLAGS) & crate::value::window::EMPTY_ML_FLAG != 0 {
             let text = crate::value::typval_retired::reovim_value_translate(c"--No lines in buffer--".as_ptr().cast());
             length += fileinfo_append(
                 output.add(length),
@@ -3180,40 +3114,38 @@ unsafe fn fileinfo(h: &WindowHost, full: i32, short_help: i32, dont_truncate: bo
                 CStr::from_ptr(text.cast()).to_bytes(),
             );
         } else {
-            let cursor = load::<crate::value::mbyte::Position>(*h.current_win(), h.win_cursor());
-            let count = load::<i32>(*h.current_buf(), crate::value::window::BUF_LINES);
-            let ruler = *h.ruler() != 0;
-            length += h.fileinfo_lines(
+            let cursor = load::<crate::value::mbyte::Position>(*super::host::current_win(), super::host::win_cursor());
+            let count = load::<i32>(*super::host::current_buf(), crate::value::window::BUF_LINES);
+            let ruler = *super::host::ruler() != 0;
+            length += super::host::fileinfo_lines(
                 output.add(length),
                 1025 - length,
                 i64::from(cursor.line),
                 i64::from(count),
-                calc_percentage(h, cursor.line as i64, count as i64),
+                calc_percentage(cursor.line as i64, count as i64),
                 ruler,
             );
             if !ruler {
-                h.validate_virtual_column(*h.current_win());
-                let cursor = load::<crate::value::mbyte::Position>(*h.current_win(), h.win_cursor());
-                length += col_print(
-                    h,
-                    output.add(length),
+                super::host::validate_virtual_column(*super::host::current_win());
+                let cursor = load::<crate::value::mbyte::Position>(*super::host::current_win(), super::host::win_cursor());
+                length += col_print(output.add(length),
                     1025 - length,
                     cursor.col + 1,
-                    load::<i32>(*h.current_win(), crate::value::window::WINDOW_VIRTUAL_COLUMN) + 1,
+                    load::<i32>(*super::host::current_win(), crate::value::window::WINDOW_VIRTUAL_COLUMN) + 1,
                 ) as usize;
             }
         }
-        append_arg_number(h, *h.current_win(), output.add(length), 1025 - length);
+        append_arg_number(*super::host::current_win(), output.add(length), 1025 - length);
         if dont_truncate {
             eval_retired::msg_start();
-            let saved_scroll = *h.message_scroll();
-            *h.message_scroll() = 1;
-            h.fileinfo_message(output);
-            *h.message_scroll() = saved_scroll;
+            let saved_scroll = *super::host::message_scroll();
+            *super::host::message_scroll() = 1;
+            super::host::fileinfo_message(output);
+            *super::host::message_scroll() = saved_scroll;
         } else {
-            let message = h.fileinfo_truncate(output);
-            if *h.restart_edit() != 0 || (*h.msg_scrolled() != 0 && !*h.message_wait_return()) {
-                h.fileinfo_keep_message(message);
+            let message = super::host::fileinfo_truncate(output);
+            if *super::host::restart_edit() != 0 || (*super::host::msg_scrolled() != 0 && !*super::host::message_wait_return()) {
+                super::host::fileinfo_keep_message(message);
             }
         }
         crate::allocation::xfree(output.cast());
@@ -3221,24 +3153,24 @@ unsafe fn fileinfo(h: &WindowHost, full: i32, short_help: i32, dont_truncate: bo
 }
 export!(reovim_fileinfo,fileinfo,(full:i32,short_help:i32,dont_truncate:bool)->());
 
-unsafe fn buflist_list(h: &WindowHost, args: *mut c_void) {
+unsafe fn buflist_list(args: *mut c_void) {
     unsafe {
-        h.list_message_kind();
+        super::host::list_message_kind();
         let time_order = CStr::from_ptr(load::<*mut u8>(args, super::EX_ARGUMENT).cast())
             .to_bytes()
             .contains(&b't');
         let mut sorted = Vec::<*mut c_void>::new();
-        let mut buffer = *h.first_buffer();
+        let mut buffer = *super::host::first_buffer();
         if time_order {
             while !buffer.is_null() {
                 sorted.push(buffer);
                 buffer = load(buffer, crate::value::window::BUFFER_NEXT);
             }
-            h.sort_buffer_list(sorted.as_mut_ptr(), sorted.len());
+            super::host::sort_buffer_list(sorted.as_mut_ptr(), sorted.len());
             buffer = sorted.first().copied().unwrap_or(ptr::null_mut());
         }
         let mut index = 0;
-        while !buffer.is_null() && !*h.buffer_interrupt() {
+        while !buffer.is_null() && !*super::host::buffer_interrupt() {
             // Read command options anew each iteration; polling may change editor state.
             let argument = CStr::from_ptr(load::<*mut u8>(args, super::EX_ARGUMENT).cast()).to_bytes();
             let has = |byte| argument.contains(&byte);
@@ -3260,13 +3192,13 @@ unsafe fn buflist_list(h: &WindowHost, args: *mut c_void) {
                 || (has(b'-') && load::<i32>(buffer, crate::value::window::BUFFER_MODIFIABLE) != 0)
                 || (has(b'=') && load::<i32>(buffer, crate::value::window::BUFFER_READONLY) == 0)
                 || (has(b'x') && flags & super::READ_ERROR_FLAG == 0)
-                || (has(b'%') && buffer != *h.current_buf())
+                || (has(b'%') && buffer != *super::host::current_buf())
                 || (has(b'#')
-                    && (buffer == *h.current_buf()
-                        || load::<i32>(*h.current_win(), super::WIN_ALT_FNUM)
+                    && (buffer == *super::host::current_buf()
+                        || load::<i32>(*super::host::current_win(), super::WIN_ALT_FNUM)
                             != load::<i32>(buffer, crate::value::window::BUF_NUMBER)));
             if !skip {
-                let name = buf_spname(h, buffer);
+                let name = buf_spname(buffer);
                 if !name.is_null() {
                     fileinfo_append(
                         super::LIST_NAME_BUFFER,
@@ -3274,14 +3206,14 @@ unsafe fn buflist_list(h: &WindowHost, args: *mut c_void) {
                         CStr::from_ptr(name.cast()).to_bytes(),
                     );
                 } else {
-                    h.buffer_home_replace(
+                    super::host::buffer_home_replace(
                         buffer,
                         load(buffer, crate::value::window::BUF_FNAME),
                         super::LIST_NAME_BUFFER,
                         super::LIST_NAME_CAPACITY,
                     );
                 }
-                if !h.list_message_filtered(super::LIST_NAME_BUFFER) {
+                if !super::host::list_message_filtered(super::LIST_NAME_BUFFER) {
                     let changed = if load::<i32>(buffer, crate::value::window::BUFFER_FLAGS) & super::READ_ERROR_FLAG != 0 {
                         b'x'
                     } else if crate::value::window::eval_retired::reovim_window_buffer_changed(buffer) {
@@ -3304,13 +3236,13 @@ unsafe fn buflist_list(h: &WindowHost, args: *mut c_void) {
                             b'F'
                         };
                     }
-                    if !eval_retired::reovim_buffer_messages_ui() || *h.message_column() > 0 {
-                        h.list_message_newline();
+                    if !eval_retired::reovim_buffer_messages_ui() || *super::host::message_column() > 0 {
+                        super::host::list_message_newline();
                     }
                     let number = load::<i32>(buffer, crate::value::window::BUF_NUMBER);
-                    let selected = if buffer == *h.current_buf() {
+                    let selected = if buffer == *super::host::current_buf() {
                         b'%'
-                    } else if load::<i32>(*h.current_win(), super::WIN_ALT_FNUM) == number {
+                    } else if load::<i32>(*super::host::current_win(), super::WIN_ALT_FNUM) == number {
                         b'#'
                     } else {
                         b' '
@@ -3322,7 +3254,7 @@ unsafe fn buflist_list(h: &WindowHost, args: *mut c_void) {
                     } else {
                         b'a'
                     };
-                    let mut length = h.list_format_entry(
+                    let mut length = super::host::list_format_entry(
                         super::IO_BUFFER,
                         1005,
                         number,
@@ -3338,7 +3270,7 @@ unsafe fn buflist_list(h: &WindowHost, args: *mut c_void) {
                         super::LIST_NAME_BUFFER,
                     )
                     .min(1005);
-                    let mut spaces = 40 - h.list_text_width(super::IO_BUFFER);
+                    let mut spaces = 40 - super::host::list_text_width(super::IO_BUFFER);
                     loop {
                         *super::IO_BUFFER.add(length) = b' ';
                         length += 1;
@@ -3352,23 +3284,23 @@ unsafe fn buflist_list(h: &WindowHost, args: *mut c_void) {
                     if CStr::from_ptr(argument.cast()).to_bytes().contains(&b't') && used != 0 {
                         eval_retired::reovim_buffer_list_format_time(super::IO_BUFFER.add(length), 1025 - length, used);
                     } else {
-                        let line = if buffer == *h.current_buf() {
-                            load::<crate::value::mbyte::Position>(*h.current_win(), h.win_cursor()).line
+                        let line = if buffer == *super::host::current_buf() {
+                            load::<crate::value::mbyte::Position>(*super::host::current_win(), super::host::win_cursor()).line
                         } else {
                             (*field::<crate::value::mbyte::Position>(
-                                buflist_findfmark(h, buffer),
+                                buflist_findfmark(buffer),
                                 crate::value::window::FMARK_POSITION,
                             ))
                             .line
                         };
-                        h.list_format_line(
+                        super::host::list_format_line(
                             super::IO_BUFFER.add(length),
                             1025 - length,
                             i64::from(line),
                         );
                     }
-                    h.list_message_output(super::IO_BUFFER);
-                    h.list_poll();
+                    super::host::list_message_output(super::IO_BUFFER);
+                    super::host::list_poll();
                 }
             }
             if time_order {
@@ -3382,9 +3314,7 @@ unsafe fn buflist_list(h: &WindowHost, args: *mut c_void) {
 }
 export!(reovim_buflist_list,buflist_list,(args:*mut c_void)->());
 
-unsafe fn do_buffer_ext(
-    h: &WindowHost,
-    action: i32,
+unsafe fn do_buffer_ext(action: i32,
     start: i32,
     direction: i32,
     mut count: i32,
@@ -3396,11 +3326,11 @@ unsafe fn do_buffer_ext(
             || action == super::DELETE_BUFFER_ACTION
             || action == super::WIPE_ACTION;
         let mut buffer = if start == super::BUFFER_FIRST_START {
-            *h.first_buffer()
+            *super::host::first_buffer()
         } else if start == super::BUFFER_LAST_START {
             *super::LAST_BUFFER
         } else {
-            *h.current_buf()
+            *super::host::current_buf()
         };
         let mut fallback: *mut c_void;
         if start == super::BUFFER_MODIFIED_START {
@@ -3409,15 +3339,15 @@ unsafe fn do_buffer_ext(
                 loop {
                     buffer = load(buffer, crate::value::window::BUFFER_NEXT);
                     if buffer.is_null() {
-                        buffer = *h.first_buffer();
+                        buffer = *super::host::first_buffer();
                     }
-                    if buffer == *h.current_buf() || crate::value::window::eval_retired::reovim_window_buffer_changed(buffer) {
+                    if buffer == *super::host::current_buf() || crate::value::window::eval_retired::reovim_window_buffer_changed(buffer) {
                         break;
                     }
                 }
             }
             if !crate::value::window::eval_retired::reovim_window_buffer_changed(buffer) {
-                h.switch_buffer_error(0, 0, ptr::null_mut());
+                super::host::switch_buffer_error(0, 0, ptr::null_mut());
                 return 0;
             }
         } else if start == super::BUFFER_FIRST_START && count != 0 {
@@ -3442,7 +3372,7 @@ unsafe fn do_buffer_ext(
                 if direction == super::BUFFER_FORWARD {
                     buffer = load(buffer, crate::value::window::BUFFER_NEXT);
                     if buffer.is_null() {
-                        buffer = *h.first_buffer();
+                        buffer = *super::host::first_buffer();
                     }
                 } else {
                     buffer = load(buffer, super::BUFFER_PREV);
@@ -3463,7 +3393,7 @@ unsafe fn do_buffer_ext(
                     previous = ptr::null_mut();
                 }
                 if previous == buffer {
-                    h.switch_buffer_error(1, 0, ptr::null_mut());
+                    super::host::switch_buffer_error(1, 0, ptr::null_mut());
                     return 0;
                 }
             }
@@ -3471,10 +3401,10 @@ unsafe fn do_buffer_ext(
         if buffer.is_null() {
             if start == super::BUFFER_FIRST_START {
                 if !unload {
-                    h.switch_buffer_error(2, count, ptr::null_mut());
+                    super::host::switch_buffer_error(2, count, ptr::null_mut());
                 }
             } else {
-                h.switch_buffer_error(
+                super::host::switch_buffer_error(
                     if direction == super::BUFFER_FORWARD { 3 } else { 4 },
                     0,
                     ptr::null_mut(),
@@ -3484,19 +3414,19 @@ unsafe fn do_buffer_ext(
         }
         let force = flags & crate::value::window::FORCE_BUFFER_FLAG != 0;
         if action == super::GOTO_BUFFER_ACTION
-            && buffer != *h.current_buf()
-            && !check_can_set_curbuf_forceit(h, i32::from(force))
+            && buffer != *super::host::current_buf()
+            && !check_can_set_curbuf_forceit(i32::from(force))
         {
             return 0;
         }
         if (action == super::GOTO_BUFFER_ACTION || action == super::SPLIT_BUFFER_ACTION)
             && load::<i32>(buffer, crate::value::window::BUFFER_FLAGS) & crate::value::window::DUMMY_BUFFER_FLAG != 0
         {
-            h.switch_buffer_error(2, count, ptr::null_mut());
+            super::host::switch_buffer_error(2, count, ptr::null_mut());
             return 0;
         }
         if unload {
-            if !can_unload_buffer(h, buffer) {
+            if !can_unload_buffer(buffer) {
                 return 0;
             }
             let mut reference = BufferRef {
@@ -3514,64 +3444,64 @@ unsafe fn do_buffer_ext(
                 if (*super::CONFIRM != 0 || *super::COMMAND_FLAGS & super::CONFIRM_FLAG != 0)
                     && *super::WRITE_ENABLED != 0
                 {
-                    h.dialog_changed(buffer);
-                    if !bufref_valid(h, &mut reference) || crate::value::window::eval_retired::reovim_window_buffer_changed(buffer) {
+                    super::host::dialog_changed(buffer);
+                    if !bufref_valid(&mut reference) || crate::value::window::eval_retired::reovim_window_buffer_changed(buffer) {
                         return 0;
                     }
                 } else {
-                    h.switch_buffer_error(5, 0, buffer);
+                    super::host::switch_buffer_error(5, 0, buffer);
                     return 0;
                 }
             }
             let terminal = load::<*mut c_void>(buffer, crate::value::window::BUF_TERMINAL);
             if !force && !terminal.is_null() && crate::value::window::eval_retired::reovim_buffer_terminal_running(terminal) {
                 if *super::CONFIRM != 0 || *super::COMMAND_FLAGS & super::CONFIRM_FLAG != 0 {
-                    if !h.close_terminal_dialog(buffer) {
+                    if !super::host::close_terminal_dialog(buffer) {
                         return 0;
                     }
                 } else {
-                    h.switch_buffer_error(6, 0, buffer);
+                    super::host::switch_buffer_error(6, 0, buffer);
                     return 0;
                 }
             }
             let number = load::<i32>(buffer, crate::value::window::BUF_NUMBER);
-            if buffer == *h.current_buf() && *h.visual_active() {
+            if buffer == *super::host::current_buf() && *super::host::visual_active() {
                 crate::value::window::eval_retired::end_visual_mode();
             }
-            let mut listed = *h.first_buffer();
+            let mut listed = *super::host::first_buffer();
             while !listed.is_null() {
                 if load::<i32>(listed, crate::value::window::BUF_LISTED) != 0 && listed != buffer {
                     break;
                 }
                 listed = load(listed, crate::value::window::BUFFER_NEXT);
             }
-            if listed.is_null() && buffer == *h.current_buf() {
-                return empty_curbuf(h, true, flags & crate::value::window::FORCE_BUFFER_FLAG, action);
+            if listed.is_null() && buffer == *super::host::current_buf() {
+                return empty_curbuf(true, flags & crate::value::window::FORCE_BUFFER_FLAG, action);
             }
-            while buffer == *h.current_buf()
-                && !load::<bool>(*h.current_win(), crate::value::window::WIN_LOCKED)
+            while buffer == *super::host::current_buf()
+                && !load::<bool>(*super::host::current_win(), crate::value::window::WIN_LOCKED)
                 && load::<i32>(
-                    load::<*mut c_void>(*h.current_win(), crate::value::window::WIN_BUFFER),
+                    load::<*mut c_void>(*super::host::current_win(), crate::value::window::WIN_BUFFER),
                     crate::value::window::BUFFER_LOCKED,
                 ) <= 0
-                && (crate::value::window::eval_retired::reovim_window_aucmd(*h.last_win())
-                    || !(one_window(h, *h.current_win(), ptr::null_mut())
-                        && load::<*mut c_void>(*h.first_tab(), crate::value::window::TAB_NEXT).is_null()))
+                && (crate::value::window::eval_retired::reovim_window_aucmd(*super::host::last_win())
+                    || !(one_window(*super::host::current_win(), ptr::null_mut())
+                        && load::<*mut c_void>(*super::host::first_tab(), crate::value::window::TAB_NEXT).is_null()))
             {
-                if win_close(h, *h.current_win(), false, false) == 0 {
+                if win_close(*super::host::current_win(), false, false) == 0 {
                     break;
                 }
             }
-            if buffer != *h.current_buf() {
+            if buffer != *super::host::current_buf() {
                 if *super::JUMP_OPTIONS & super::JUMP_CLEAN_FLAG != 0 {
-                    crate::upcalls_l5_edit::reovim_upcall_l5e_m_jumplist_forget_file(*h.current_win(), number);
+                    crate::upcalls_l5_edit::reovim_upcall_l5e_m_jumplist_forget_file(*super::host::current_win(), number);
                 }
-                close_windows(h, buffer, false);
-                if buffer != *h.current_buf()
-                    && bufref_valid(h, &mut reference)
+                close_windows(buffer, false);
+                if buffer != *super::host::current_buf()
+                    && bufref_valid(&mut reference)
                     && load::<i32>(buffer, crate::value::window::BUF_WINDOWS) <= 0
                 {
-                    close_buffer(h, ptr::null_mut(), buffer, action, false, false);
+                    close_buffer(ptr::null_mut(), buffer, action, false, false);
                 }
                 return 1;
             }
@@ -3579,38 +3509,38 @@ unsafe fn do_buffer_ext(
             fallback = ptr::null_mut();
             let preferred = super::AUTOCOMMAND_NEW_BUFFER.cast::<BufferRef>();
             if !(*preferred).buffer.is_null()
-                && bufref_valid(h, preferred)
+                && bufref_valid(preferred)
                 && load::<i32>((*preferred).buffer, super::BUFFER_SPLIT_LOCK) == 0
             {
                 buffer = (*preferred).buffer;
-            } else if load::<i32>(*h.current_win(), crate::value::window::WIN_JUMPLIST_LEN) > 0 {
+            } else if load::<i32>(*super::host::current_win(), crate::value::window::WIN_JUMPLIST_LEN) > 0 {
                 if *super::JUMP_OPTIONS & super::JUMP_CLEAN_FLAG != 0 {
-                    crate::upcalls_l5_edit::reovim_upcall_l5e_m_jumplist_forget_file(*h.current_win(), number);
+                    crate::upcalls_l5_edit::reovim_upcall_l5e_m_jumplist_forget_file(*super::host::current_win(), number);
                 }
-                if load::<i32>(*h.current_win(), crate::value::window::WIN_JUMPLIST_LEN) > 0 {
-                    let mut index = load::<i32>(*h.current_win(), crate::value::window::WIN_JUMPLIST_IDX);
+                if load::<i32>(*super::host::current_win(), crate::value::window::WIN_JUMPLIST_LEN) > 0 {
+                    let mut index = load::<i32>(*super::host::current_win(), crate::value::window::WIN_JUMPLIST_IDX);
                     if *super::JUMP_OPTIONS & super::JUMP_CLEAN_FLAG != 0 {
-                        if index == load::<i32>(*h.current_win(), crate::value::window::WIN_JUMPLIST_LEN) {
-                            index = load::<i32>(*h.current_win(), crate::value::window::WIN_JUMPLIST_LEN) - 1;
-                            *field::<i32>(*h.current_win(), crate::value::window::WIN_JUMPLIST_IDX) = index;
+                        if index == load::<i32>(*super::host::current_win(), crate::value::window::WIN_JUMPLIST_LEN) {
+                            index = load::<i32>(*super::host::current_win(), crate::value::window::WIN_JUMPLIST_LEN) - 1;
+                            *field::<i32>(*super::host::current_win(), crate::value::window::WIN_JUMPLIST_IDX) = index;
                         }
                     } else {
                         index -= 1;
                         if index < 0 {
-                            index = load::<i32>(*h.current_win(), crate::value::window::WIN_JUMPLIST_LEN) - 1;
+                            index = load::<i32>(*super::host::current_win(), crate::value::window::WIN_JUMPLIST_LEN) - 1;
                         }
                     }
                     let initial_index = index;
                     while *super::JUMP_OPTIONS & super::JUMP_CLEAN_FLAG != 0
-                        || index != load::<i32>(*h.current_win(), crate::value::window::WIN_JUMPLIST_IDX)
+                        || index != load::<i32>(*super::host::current_win(), crate::value::window::WIN_JUMPLIST_IDX)
                     {
-                        let jump = field::<u8>(*h.current_win(), crate::value::window::WIN_JUMPLIST)
+                        let jump = field::<u8>(*super::host::current_win(), crate::value::window::WIN_JUMPLIST)
                             .add(index as usize * super::EXTENDED_MARK_SIZE);
-                        buffer = buflist_findnr(h, load(jump.cast(), super::EXTENDED_MARK_NUMBER));
+                        buffer = buflist_findnr(load(jump.cast(), super::EXTENDED_MARK_NUMBER));
                         if !buffer.is_null() {
-                            if buffer == *h.current_buf()
+                            if buffer == *super::host::current_buf()
                                 || load::<i32>(buffer, crate::value::window::BUF_LISTED) == 0
-                                || h.buffer_type(buffer, false)
+                                || super::host::buffer_type(buffer, false)
                                 || load::<i32>(buffer, super::BUFFER_SPLIT_LOCK) != 0
                             {
                                 buffer = ptr::null_mut();
@@ -3623,20 +3553,20 @@ unsafe fn do_buffer_ext(
                         }
                         if !buffer.is_null() {
                             if *super::JUMP_OPTIONS & super::JUMP_CLEAN_FLAG != 0 {
-                                *field::<i32>(*h.current_win(), crate::value::window::WIN_JUMPLIST_IDX) = index;
+                                *field::<i32>(*super::host::current_win(), crate::value::window::WIN_JUMPLIST_IDX) = index;
                                 update_jumplist = false;
                             }
                             break;
                         }
                         if index == 0
-                            && load::<i32>(*h.current_win(), crate::value::window::WIN_JUMPLIST_IDX)
-                                == load::<i32>(*h.current_win(), crate::value::window::WIN_JUMPLIST_LEN)
+                            && load::<i32>(*super::host::current_win(), crate::value::window::WIN_JUMPLIST_IDX)
+                                == load::<i32>(*super::host::current_win(), crate::value::window::WIN_JUMPLIST_LEN)
                         {
                             break;
                         }
                         index -= 1;
                         if index < 0 {
-                            index = load::<i32>(*h.current_win(), crate::value::window::WIN_JUMPLIST_LEN) - 1;
+                            index = load::<i32>(*super::host::current_win(), crate::value::window::WIN_JUMPLIST_LEN) - 1;
                         }
                         if index == initial_index {
                             break;
@@ -3646,20 +3576,20 @@ unsafe fn do_buffer_ext(
             }
             if buffer.is_null() {
                 let mut forward = true;
-                buffer = load(*h.current_buf(), crate::value::window::BUFFER_NEXT);
+                buffer = load(*super::host::current_buf(), crate::value::window::BUFFER_NEXT);
                 loop {
                     if buffer.is_null() {
                         if !forward {
                             break;
                         }
-                        buffer = load(*h.current_buf(), super::BUFFER_PREV);
+                        buffer = load(*super::host::current_buf(), super::BUFFER_PREV);
                         forward = false;
                         continue;
                     }
                     if load::<bool>(buffer, crate::value::window::BUFFER_HELP)
-                        == load::<bool>(*h.current_buf(), crate::value::window::BUFFER_HELP)
+                        == load::<bool>(*super::host::current_buf(), crate::value::window::BUFFER_HELP)
                         && load::<i32>(buffer, crate::value::window::BUF_LISTED) != 0
-                        && !h.buffer_type(buffer, false)
+                        && !super::host::buffer_type(buffer, false)
                         && load::<i32>(buffer, super::BUFFER_SPLIT_LOCK) == 0
                     {
                         if !load::<*mut c_void>(buffer, crate::value::window::BUFFER_MEMFILE).is_null() {
@@ -3683,11 +3613,11 @@ unsafe fn do_buffer_ext(
                 buffer = fallback;
             }
             if buffer.is_null() {
-                let mut candidate = *h.first_buffer();
+                let mut candidate = *super::host::first_buffer();
                 while !candidate.is_null() {
                     if load::<i32>(candidate, crate::value::window::BUF_LISTED) != 0
-                        && candidate != *h.current_buf()
-                        && !h.buffer_type(candidate, false)
+                        && candidate != *super::host::current_buf()
+                        && !super::host::buffer_type(candidate, false)
                         && load::<i32>(candidate, super::BUFFER_SPLIT_LOCK) == 0
                     {
                         buffer = candidate;
@@ -3697,13 +3627,13 @@ unsafe fn do_buffer_ext(
                 }
             }
             if buffer.is_null() {
-                buffer = load(*h.current_buf(), crate::value::window::BUFFER_NEXT);
+                buffer = load(*super::host::current_buf(), crate::value::window::BUFFER_NEXT);
                 if buffer.is_null() {
-                    buffer = load(*h.current_buf(), super::BUFFER_PREV);
+                    buffer = load(*super::host::current_buf(), super::BUFFER_PREV);
                 }
-                if h.buffer_type(buffer, false)
+                if super::host::buffer_type(buffer, false)
                     || (!buffer.is_null()
-                        && buffer != *h.current_buf()
+                        && buffer != *super::host::current_buf()
                         && load::<i32>(buffer, super::BUFFER_SPLIT_LOCK) != 0)
                 {
                     buffer = ptr::null_mut();
@@ -3711,22 +3641,22 @@ unsafe fn do_buffer_ext(
             }
         }
         if buffer.is_null() {
-            return empty_curbuf(h, false, flags & crate::value::window::FORCE_BUFFER_FLAG, action);
+            return empty_curbuf(false, flags & crate::value::window::FORCE_BUFFER_FLAG, action);
         }
-        if action == super::SPLIT_BUFFER_ACTION && !swbuf_goto_win_with_buf(h, buffer).is_null() {
+        if action == super::SPLIT_BUFFER_ACTION && !swbuf_goto_win_with_buf(buffer).is_null() {
             return 1;
         }
-        if buffer != *h.current_buf() && load::<i32>(buffer, super::BUFFER_SPLIT_LOCK) != 0 {
-            h.switch_buffer_error(7, 0, ptr::null_mut());
+        if buffer != *super::host::current_buf() && load::<i32>(buffer, super::BUFFER_SPLIT_LOCK) != 0 {
+            super::host::switch_buffer_error(7, 0, ptr::null_mut());
             return 0;
         }
-        if action == super::SPLIT_BUFFER_ACTION && win_split(h, 0, 0) == 0 {
+        if action == super::SPLIT_BUFFER_ACTION && win_split(0, 0) == 0 {
             return 0;
         }
-        if buffer == *h.current_buf() {
+        if buffer == *super::host::current_buf() {
             return 1;
         }
-        if action == super::GOTO_BUFFER_ACTION && !h.can_abandon(*h.current_buf(), force) {
+        if action == super::GOTO_BUFFER_ACTION && !super::host::can_abandon(*super::host::current_buf(), force) {
             if (*super::CONFIRM != 0 || *super::COMMAND_FLAGS & super::CONFIRM_FLAG != 0) && *super::WRITE_ENABLED != 0
             {
                 let mut reference = BufferRef {
@@ -3734,22 +3664,22 @@ unsafe fn do_buffer_ext(
                     number: load(buffer, crate::value::window::BUF_NUMBER),
                     free_count: *crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_free_count(),
                 };
-                h.dialog_changed(*h.current_buf());
-                if !bufref_valid(h, &mut reference) {
+                super::host::dialog_changed(*super::host::current_buf());
+                if !bufref_valid(&mut reference) {
                     return 0;
                 }
             }
-            if crate::value::window::eval_retired::reovim_window_buffer_changed(*h.current_buf()) {
-                no_write_message_buf(h, *h.current_buf());
+            if crate::value::window::eval_retired::reovim_window_buffer_changed(*super::host::current_buf()) {
+                no_write_message_buf(*super::host::current_buf());
                 return 0;
             }
         }
-        set_curbuf(h, buffer, action, update_jumplist);
+        set_curbuf(buffer, action, update_jumplist);
         if action == super::SPLIT_BUFFER_ACTION {
-            *field::<i32>(*h.current_win(), crate::value::window::WIN_SCROLLBIND) = 0;
-            *field::<i32>(*h.current_win(), crate::value::window::WIN_CURSORBIND) = 0;
+            *field::<i32>(*super::host::current_win(), crate::value::window::WIN_SCROLLBIND) = 0;
+            *field::<i32>(*super::host::current_win(), crate::value::window::WIN_CURSORBIND) = 0;
         }
-        i32::from(!h.script_aborting())
+        i32::from(!super::host::script_aborting())
     }
 }
 export!(reovim_do_buffer_ext,do_buffer_ext,(action:i32,start:i32,direction:i32,count:i32,flags:i32)->i32);
@@ -3766,9 +3696,7 @@ struct FuzzyBufferCompletion {
     score: i32,
 }
 #[allow(non_snake_case)]
-unsafe fn ExpandBufnames(
-    h: &WindowHost,
-    pattern: *mut u8,
+unsafe fn ExpandBufnames(pattern: *mut u8,
     count_out: *mut i32,
     files: *mut *mut *mut u8,
     options: i32,
@@ -3776,10 +3704,10 @@ unsafe fn ExpandBufnames(
     unsafe {
         *count_out = 0;
         *files = ptr::null_mut();
-        if options & super::COMPLETION_DIFF_FILTER != 0 && load::<i32>(*h.current_win(), crate::value::window::WIN_DIFF) == 0 {
+        if options & super::COMPLETION_DIFF_FILTER != 0 && load::<i32>(*super::host::current_win(), crate::value::window::WIN_DIFF) == 0 {
             return 0;
         }
-        let fuzzy = h.completion_fuzzy(pattern);
+        let fuzzy = super::host::completion_fuzzy(pattern);
         let mut owned_pattern = false;
         let mut converted = ptr::null_mut();
         let mut storage = core::mem::MaybeUninit::<[usize; 64]>::uninit();
@@ -3796,18 +3724,18 @@ unsafe fn ExpandBufnames(
             } else {
                 pattern
             };
-            *field::<*mut c_void>(regex, super::MATCH_PROGRAM) = h.regex_compile(converted);
+            *field::<*mut c_void>(regex, super::MATCH_PROGRAM) = super::host::regex_compile(converted);
         }
         let mut completions = ptr::null_mut::<BufferCompletion>();
         let mut fuzzy_completions = ptr::null_mut::<FuzzyBufferCompletion>();
         let mut count = 0;
         for round in 1..=2 {
             count = 0;
-            let mut buffer = *h.first_buffer();
+            let mut buffer = *super::host::first_buffer();
             while !buffer.is_null() {
                 if load::<i32>(buffer, crate::value::window::BUF_LISTED) == 0
                     || (options & super::COMPLETION_DIFF_FILTER != 0
-                        && (buffer == *h.current_buf() || !h.buffer_diffmode(buffer)))
+                        && (buffer == *super::host::current_buf() || !super::host::buffer_diffmode(buffer)))
                 {
                     buffer = load(buffer, crate::value::window::BUFFER_NEXT);
                     continue;
@@ -3821,16 +3749,16 @@ unsafe fn ExpandBufnames(
                         }
                         return 0;
                     }
-                    name = buflist_match(h, regex, buffer, *super::COMPLETION_IGNORE_CASE != 0);
+                    name = buflist_match(regex, buffer, *super::COMPLETION_IGNORE_CASE != 0);
                 } else {
                     name = ptr::null_mut();
-                    score = h.completion_fuzzy_match(load(buffer, crate::value::window::BUF_SFNAME), pattern);
+                    score = super::host::completion_fuzzy_match(load(buffer, crate::value::window::BUF_SFNAME), pattern);
                     if score != super::COMPLETION_FUZZY_NONE {
                         name = load(buffer, crate::value::window::BUF_SFNAME);
                     }
                     if name.is_null() {
                         score =
-                            h.completion_fuzzy_match(load(buffer, crate::value::window::BUFFER_FULL_NAME), pattern);
+                            super::host::completion_fuzzy_match(load(buffer, crate::value::window::BUFFER_FULL_NAME), pattern);
                         if score != super::COMPLETION_FUZZY_NONE {
                             name = load(buffer, crate::value::window::BUFFER_FULL_NAME);
                         }
@@ -3896,15 +3824,15 @@ unsafe fn ExpandBufnames(
             }
         }
         if !fuzzy {
-            h.free_regex(load(regex, super::MATCH_PROGRAM));
+            super::host::free_regex(load(regex, super::MATCH_PROGRAM));
             if owned_pattern {
                 crate::allocation::xfree(converted.cast());
             }
             if !completions.is_null() {
                 if count > 1 {
-                    h.sort_buffer_completions(completions.cast(), count as usize);
+                    super::host::sort_buffer_completions(completions.cast(), count as usize);
                 }
-                if (*completions).buffer == *h.current_buf() {
+                if (*completions).buffer == *super::host::current_buf() {
                     for index in 1..count as usize {
                         *(*files).add(index - 1) = (*completions.add(index)).name;
                     }
@@ -3917,7 +3845,7 @@ unsafe fn ExpandBufnames(
                 crate::allocation::xfree(completions.cast());
             }
         } else {
-            h.completion_fuzzy_strings(fuzzy_completions.cast(), files, count);
+            super::host::completion_fuzzy_strings(fuzzy_completions.cast(), files, count);
         }
         *count_out = count;
         i32::from(count != 0)

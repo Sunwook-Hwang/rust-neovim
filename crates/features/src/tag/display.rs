@@ -11,7 +11,7 @@ pub unsafe fn translate(text: *const u8) -> *const u8 {
 }
 unsafe fn format(mode: i32, index: i32, match_nr: i32, name: *const u8, line: i32, marker: i32) {
     unsafe {
-        let cap = super::retired::reovim_message_core_host.io_capacity();
+        let cap = crate::message::host::io_capacity();
         let io = super::retired::iobuff_ptr();
         let arg = if name.is_null() {
             c"[NULL]".as_ptr().cast()
@@ -43,16 +43,12 @@ pub(crate) unsafe fn reovim_tag_show_stack() {
         let entries = w.add(super::function::WINDOW_STACK).cast::<Entry>();
         let index = *w.add(super::function::WINDOW_INDEX).cast::<i32>();
         let len = *w.add(super::function::WINDOW_LENGTH).cast::<i32>();
-        let message = &raw const super::retired::reovim_message_core_host;
         let io = super::retired::iobuff_ptr();
-        crate::message::reovim_msg_puts_title(
-            translate(
-                c"\n  # TO tag         FROM line  in file/text"
-                    .as_ptr()
-                    .cast(),
-            ),
-            message,
-        );
+        crate::message::reovim_msg_puts_title(translate(
+            c"\n  # TO tag         FROM line  in file/text"
+                .as_ptr()
+                .cast(),
+        ));
         for i in 0..len {
             let e = entries.add(i as usize);
             if !(*e).name.is_null() {
@@ -61,7 +57,7 @@ pub(crate) unsafe fn reovim_tag_show_stack() {
                 if name.is_null() {
                     continue;
                 }
-                crate::message::reovim_msg_putchar(10, message);
+                crate::message::reovim_msg_putchar(10);
                 format(
                     0,
                     i + 1,
@@ -70,7 +66,7 @@ pub(crate) unsafe fn reovim_tag_show_stack() {
                     (*e).mark.position.line,
                     if i == index { 62 } else { 32 },
                 );
-                crate::message::reovim_msg_outtrans(io, 0, false, message);
+                crate::message::reovim_msg_outtrans(io, 0, false);
                 let number = *(*super::retired::curbuf_ptr())
                     .cast::<u8>()
                     .add(BUFFER_NUMBER)
@@ -79,13 +75,12 @@ pub(crate) unsafe fn reovim_tag_show_stack() {
                     name,
                     if (*e).mark.number == number { 5 } else { 0 },
                     false,
-                    message,
                 );
                 crate::allocation::xfree(name.cast());
             }
         }
         if index == len {
-            crate::message::reovim_msg_puts(c"\n>".as_ptr().cast(), message);
+            crate::message::reovim_msg_puts(c"\n>".as_ptr().cast());
         }
     }
 }
@@ -100,8 +95,6 @@ pub(crate) unsafe fn reovim_tag_print_matches(
     frame: *mut c_void,
 ) {
     unsafe {
-        let m = &super::retired::reovim_message_core_host;
-        let message = &raw const super::retired::reovim_message_core_host;
         let io = super::retired::iobuff_ptr();
         let w = (*super::retired::curwin_ptr()).cast::<u8>();
         let entries = w.add(super::function::WINDOW_STACK).cast::<Entry>();
@@ -110,30 +103,24 @@ pub(crate) unsafe fn reovim_tag_print_matches(
         let t = t.as_mut_ptr();
         super::parse_match(*matches, t);
         let mut taglen = ((*t).name_end.offset_from((*t).name).wrapping_add(2) as i32).max(18);
-        if taglen > (*m.columns()).wrapping_sub(25) {
+        if taglen > (*crate::message::host::columns()).wrapping_sub(25) {
             taglen = i32::MAX;
         }
-        if *m.column() == 0 {
-            *m.did_out() = false;
+        if *crate::message::host::column() == 0 {
+            *crate::message::host::did_out() = false;
         }
-        crate::message::reovim_msg_ext_set_kind(c"confirm".as_ptr().cast(), message);
-        crate::message::reovim_msg_start(message);
+        crate::message::reovim_msg_ext_set_kind(c"confirm".as_ptr().cast());
+        crate::message::reovim_msg_start();
         crate::message::reovim_msg_puts_hl(
             translate(c"  # pri kind tag".as_ptr().cast()),
             23,
             false,
-            message,
         );
-        crate::message::reovim_msg_clr_eos(message);
+        crate::message::reovim_msg_clr_eos();
         super::results::reovim_tag_length_advance(taglen);
-        crate::message::reovim_msg_puts_hl(
-            translate(c"file\n".as_ptr().cast()),
-            23,
-            false,
-            message,
-        );
+        crate::message::reovim_msg_puts_hl(translate(c"file\n".as_ptr().cast()), 23, false);
         let mut i = 0;
-        while i < count && !*m.interrupt() {
+        while i < count && !*crate::message::host::interrupt() {
             let record = *matches.add(i as usize);
             super::parse_match(record, t);
             let selected = !new_tag
@@ -144,38 +131,36 @@ pub(crate) unsafe fn reovim_tag_print_matches(
                 .as_ptr()
                 .cast();
             format(1, i + 1, 0, priority, 0, if selected { 62 } else { 32 });
-            crate::message::reovim_msg_puts(io, message);
+            crate::message::reovim_msg_puts(io);
             if !(*t).kind.is_null() {
                 crate::message::reovim_msg_outtrans_len(
                     (*t).kind,
                     (*t).kind_end.offset_from((*t).kind) as i32,
                     0,
                     false,
-                    message,
                 );
             }
-            crate::message::reovim_msg_advance(13, message);
+            crate::message::reovim_msg_advance(13);
             crate::message::reovim_msg_outtrans_len(
                 (*t).name,
                 (*t).name_end.offset_from((*t).name) as i32,
                 23,
                 false,
-                message,
             );
-            crate::message::reovim_msg_putchar(32, message);
+            crate::message::reovim_msg_putchar(32);
             super::results::reovim_tag_length_advance(taglen);
             let full = super::files::reovim_tag_full_filename(t, frame);
             if !full.is_null() {
-                crate::message::reovim_msg_outtrans(full, 5, false, message);
-                super::retired::reovim_regex_host.free(full.cast());
+                crate::message::reovim_msg_outtrans(full, 5, false);
+                crate::regex::free(full.cast());
             }
-            if *m.column() > 0 {
-                crate::message::reovim_msg_putchar(10, message);
+            if *crate::message::host::column() > 0 {
+                crate::message::reovim_msg_putchar(10);
             }
-            if *m.interrupt() {
+            if *crate::message::host::interrupt() {
                 break;
             }
-            crate::message::reovim_msg_advance(15, message);
+            crate::message::reovim_msg_advance(15);
             let mut end = (*t).command_end;
             if !end.is_null() {
                 let mut p = end.add(3);
@@ -198,22 +183,18 @@ pub(crate) unsafe fn reovim_tag_print_matches(
                     }
                     let mut hl = 11;
                     while !matches!(*p, 0 | b'\r' | b'\n') {
-                        if (*m.column()).wrapping_add(cells(p)) >= *m.columns() {
-                            crate::message::reovim_msg_putchar(10, message);
-                            if *m.interrupt() {
+                        if (*crate::message::host::column()).wrapping_add(cells(p))
+                            >= *crate::message::host::columns()
+                        {
+                            crate::message::reovim_msg_putchar(10);
+                            if *crate::message::host::interrupt() {
                                 break;
                             }
-                            crate::message::reovim_msg_advance(15, message);
+                            crate::message::reovim_msg_advance(15);
                         }
-                        p = crate::message::reovim_msg_outtrans_one(p, hl, false, message)
-                            .cast_mut();
+                        p = crate::message::reovim_msg_outtrans_one(p, hl, false).cast_mut();
                         if *p == b'\t' {
-                            crate::message::reovim_msg_puts_hl(
-                                c" ".as_ptr().cast(),
-                                hl,
-                                false,
-                                message,
-                            );
+                            crate::message::reovim_msg_puts_hl(c" ".as_ptr().cast(), hl, false);
                             break;
                         }
                         if *p == b':' {
@@ -221,12 +202,12 @@ pub(crate) unsafe fn reovim_tag_print_matches(
                         }
                     }
                 }
-                if *m.column() > 15 {
-                    crate::message::reovim_msg_putchar(10, message);
-                    if *m.interrupt() {
+                if *crate::message::host::column() > 15 {
+                    crate::message::reovim_msg_putchar(10);
+                    if *crate::message::host::interrupt() {
                         break;
                     }
-                    crate::message::reovim_msg_advance(15, message);
+                    crate::message::reovim_msg_advance(15);
                 }
             } else {
                 end = (*t).command;
@@ -246,21 +227,23 @@ pub(crate) unsafe fn reovim_tag_print_matches(
             }
             while p != end {
                 let width = if *p == b'\t' { 1 } else { cells(p) };
-                if (*m.column()).wrapping_add(width) > *m.columns() {
-                    crate::message::reovim_msg_putchar(10, message);
+                if (*crate::message::host::column()).wrapping_add(width)
+                    > *crate::message::host::columns()
+                {
+                    crate::message::reovim_msg_putchar(10);
                 }
-                if *m.interrupt() {
+                if *crate::message::host::interrupt() {
                     break;
                 }
-                crate::message::reovim_msg_advance(15, message);
+                crate::message::reovim_msg_advance(15);
                 if *p == b'\\' && (*p.add(1) == *(*t).command || *p.add(1) == b'\\') {
                     p = p.add(1);
                 }
                 if *p == b'\t' {
-                    crate::message::reovim_msg_putchar(32, message);
+                    crate::message::reovim_msg_putchar(32);
                     p = p.add(1);
                 } else {
-                    p = crate::message::reovim_msg_outtrans_one(p, 0, false, message).cast_mut();
+                    p = crate::message::reovim_msg_outtrans_one(p, 0, false).cast_mut();
                 }
                 if p == end.wrapping_sub(2) && *p == b'$' && *p.add(1) == *(*t).command {
                     break;
@@ -269,14 +252,16 @@ pub(crate) unsafe fn reovim_tag_print_matches(
                     break;
                 }
             }
-            if *m.column() != 0 && (!*m.ui_ext().add(4) || i < count - 1) {
-                crate::message::reovim_msg_putchar(10, message);
+            if *crate::message::host::column() != 0
+                && (!*crate::message::host::ui_ext().add(4) || i < count - 1)
+            {
+                crate::message::reovim_msg_putchar(10);
             }
             crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck();
             i += 1;
         }
-        if *m.interrupt() {
-            *m.interrupt() = false;
+        if *crate::message::host::interrupt() {
+            *crate::message::host::interrupt() = false;
         }
     }
 }
@@ -289,12 +274,10 @@ pub(crate) unsafe fn reovim_tag_location_list(
     frame: *mut c_void,
 ) -> i32 {
     unsafe {
-        let r = &super::retired::reovim_regex_host;
-        let v = &raw const crate::value::typval_retired::reovim_value_host;
         let mut name = [0u8; 129];
-        let fname = r.alloc(super::files::MAX_PATH + 1).cast::<u8>();
-        let cmd = r.alloc((COMMAND_SIZE + 1) as usize).cast::<u8>();
-        let list = value::reovim_tv_list_alloc(v, 0);
+        let fname = crate::regex::alloc(super::files::MAX_PATH + 1).cast::<u8>();
+        let cmd = crate::regex::alloc((COMMAND_SIZE + 1) as usize).cast::<u8>();
+        let list = value::reovim_tv_list_alloc(0);
         let mut t = MaybeUninit::<Pointers>::uninit();
         let t = t.as_mut_ptr();
         for i in 0..count {
@@ -307,7 +290,7 @@ pub(crate) unsafe fn reovim_tag_location_list(
                 continue;
             }
             crate::text::reovim_text_strlcpy(fname, full, super::files::MAX_PATH);
-            r.free(full.cast());
+            crate::regex::free(full.cast());
             let mut line = 0;
             if (*(*t).command).is_ascii_digit() {
                 line = atoi((*t).command.cast());
@@ -360,13 +343,13 @@ pub(crate) unsafe fn reovim_tag_location_list(
                 }
                 *cmd.add(len) = 0;
             }
-            let d = value::reovim_tv_dict_alloc(v);
-            value::reovim_tv_list_append_dict(v, list, d);
-            value::reovim_tv_dict_add_str_len(v, d, c"text".as_ptr().cast(), 4, name.as_ptr(), -1);
-            value::reovim_tv_dict_add_str_len(v, d, c"filename".as_ptr().cast(), 8, fname, -1);
-            value::reovim_tv_dict_add_nr(v, d, c"lnum".as_ptr().cast(), 4, i64::from(line));
+            let d = value::reovim_tv_dict_alloc();
+            value::reovim_tv_list_append_dict(list, d);
+            value::reovim_tv_dict_add_str_len(d, c"text".as_ptr().cast(), 4, name.as_ptr(), -1);
+            value::reovim_tv_dict_add_str_len(d, c"filename".as_ptr().cast(), 8, fname, -1);
+            value::reovim_tv_dict_add_nr(d, c"lnum".as_ptr().cast(), 4, i64::from(line));
             if line == 0 {
-                value::reovim_tv_dict_add_str_len(v, d, c"pattern".as_ptr().cast(), 7, cmd, -1);
+                value::reovim_tv_dict_add_str_len(d, c"pattern".as_ptr().cast(), 7, cmd, -1);
             }
         }
         format(2, 0, 0, tag, 0, 0);
@@ -377,9 +360,9 @@ pub(crate) unsafe fn reovim_tag_location_list(
             super::retired::iobuff_ptr(),
             ptr::null_mut(),
         );
-        value::reovim_tv_list_free(v, list);
-        r.free(fname.cast());
-        r.free(cmd.cast());
+        value::reovim_tv_list_free(list);
+        crate::regex::free(fname.cast());
+        crate::regex::free(cmd.cast());
         1
     }
 }

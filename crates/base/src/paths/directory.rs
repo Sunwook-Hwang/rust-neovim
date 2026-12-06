@@ -1,6 +1,6 @@
 //! Directory components and construction of editor-owned pathnames.
 use super::{Alpha, reovim_path_after_separator, reovim_path_tail_sep, separator};
-use crate::allocation::{AllocationHost, reovim_xmalloc, reovim_xrealloc};
+use crate::allocation::{reovim_xmalloc, reovim_xrealloc};
 use crate::grapheme::{Break, reovim_cluster_len};
 use crate::text::length;
 use std::ffi::c_char;
@@ -34,11 +34,10 @@ pub unsafe fn reovim_path_concat(
     sep: bool,
     flags: u32,
     pathsep: c_char,
-    host: *const AllocationHost,
 ) -> *mut u8 {
     unsafe {
         let (len1, len2) = (length(first), length(second));
-        let dest = reovim_xmalloc(len1 + len2 + 3, host).cast();
+        let dest = reovim_xmalloc(len1 + len2 + 3).cast();
         ptr::copy_nonoverlapping(first, dest, len1 + 1);
         do_concat_fnames(dest, len1, second, len2, sep, flags, pathsep as u8)
     }
@@ -53,11 +52,10 @@ pub unsafe fn reovim_path_concat_realloc(
     sep: bool,
     flags: u32,
     pathsep: c_char,
-    host: *const AllocationHost,
 ) -> *mut u8 {
     unsafe {
         let (len1, len2) = (length(first), length(second));
-        let dest = reovim_xrealloc(first.cast(), len1 + len2 + 3, host).cast();
+        let dest = reovim_xrealloc(first.cast(), len1 + len2 + 3).cast();
         do_concat_fnames(dest, len1, second, len2, sep, flags, pathsep as u8)
     }
 }

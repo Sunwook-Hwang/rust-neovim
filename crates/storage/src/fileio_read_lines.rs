@@ -4,7 +4,6 @@ use crate::upcalls::{
     reovim_upcall_l2_fileio_ml_append_current as reovim_ml_append_current,
     reovim_upcall_l2_fileio_set_fileformat as reovim_set_fileformat,
 };
-use core::ffi::c_void;
 use core::slice;
 use reovim_base::libc_ext::memchr;
 use reovim_base::sha256::{Context, reovim_sha256_update};
@@ -23,13 +22,7 @@ pub struct Formats {
     pub mac: i32,
 }
 impl Formats {
-    pub unsafe fn detect(
-        &mut self,
-        data: *const u8,
-        size: usize,
-        set: bool,
-        h: *const c_void,
-    ) -> i32 {
+    pub unsafe fn detect(&mut self, data: *const u8, size: usize, set: bool) -> i32 {
         unsafe {
             let bytes = slice::from_raw_parts(data, size);
             let mut format = UNKNOWN;
@@ -70,18 +63,18 @@ impl Formats {
                         }
                     }
                 } else if format == UNKNOWN && self.mac == 1 {
-                    format = reovim_default_fileformat(h);
+                    format = reovim_default_fileformat();
                 }
             }
             if format == UNKNOWN {
                 format = if self.mac != 0 {
                     MAC
                 } else {
-                    reovim_default_fileformat(h)
+                    reovim_default_fileformat()
                 };
             }
             if set {
-                reovim_set_fileformat(format, 2, h);
+                reovim_set_fileformat(format, 2);
             }
             format
         }
@@ -116,7 +109,7 @@ pub enum ScanResult {
     Retry = 2,
 }
 impl LineBlock {
-    unsafe fn append(&mut self, input: &LineInput, h: *const c_void) -> ScanResult {
+    unsafe fn append(&mut self, input: &LineInput) -> ScanResult {
         unsafe {
             if self.skip != 0 {
                 self.skip -= 1;
@@ -133,15 +126,14 @@ impl LineBlock {
                     {
                         self.format = UNIX;
                         if input.set_options {
-                            reovim_set_fileformat(UNIX, 2, h);
+                            reovim_set_fileformat(UNIX, 2);
                         }
                         return ScanResult::Retry;
                     }
                     self.format_error = DOS;
                 }
             }
-            if reovim_ml_append_current(self.line, self.start, len, i32::from(input.new_file), h)
-                == 0
+            if reovim_ml_append_current(self.line, self.start, len, i32::from(input.new_file)) == 0
             {
                 return ScanResult::Stop;
             }
@@ -158,7 +150,7 @@ impl LineBlock {
         }
     }
 
-    pub unsafe fn scan(&mut self, input: &LineInput, h: *const c_void) -> ScanResult {
+    pub unsafe fn scan(&mut self, input: &LineInput) -> ScanResult {
         unsafe {
             if self.format == MAC {
                 while self.size > 0 {
@@ -167,7 +159,7 @@ impl LineBlock {
                         0 => *self.cursor = b'\n',
                         b'\n' => *self.cursor = b'\r',
                         b'\r' => {
-                            let result = self.append(input, h);
+                            let result = self.append(input);
                             if !matches!(result, ScanResult::Continue) {
                                 return result;
                             }
@@ -202,7 +194,7 @@ impl LineBlock {
                     if nl.is_null() {
                         break;
                     }
-                    let result = self.append(input, h);
+                    let result = self.append(input);
                     if !matches!(result, ScanResult::Continue) {
                         if matches!(result, ScanResult::Stop) {
                             self.size = -1;

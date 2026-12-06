@@ -21,14 +21,11 @@ macro_rules! system {
   pub unsafe extern "C" fn $symbol(_host:*const SystemHost,$($arg:$ty),*)->$ret{unsafe{$name($($arg),*)}}
  };
 }
-unsafe fn values() -> &'static ValueHost {
-    &crate::value::typval_retired::reovim_value_host
-}
 unsafe fn string(tv: *const Value, buf: *mut u8, checked: bool) -> *const u8 {
     unsafe {
-        let text = crate::value::reovim_tv_get_string_buf_chk(values(), tv, buf);
+        let text = crate::value::reovim_tv_get_string_buf_chk(tv, buf);
         if !checked && text.is_null() {
-            values().empty()
+            crate::value::host::empty()
         } else {
             text
         }
@@ -87,9 +84,8 @@ system!(tv_to_argv,reovim_system_argv,(tv:*mut Value,command:*mut *const u8,exec
 });
 system!(get_system_output_as_rettv,reovim_system_output,(args:*mut Value,ret:*mut Value,retlist:bool)->(),{
  unsafe{
-  let ev = crate::host_tables::evaluator();
   let profiling=hosts::do_profiling()==PROFILE_YES;(*ret).kind=STRING;(*ret).data.string=ptr::null_mut();
-  if (*ev).secure(){return;}
+  if crate::value::expression::evaluator::eval_host::secure(){return;}
   let mut len=0;let input=save_tv_as_string(args.add(1),&mut len,false,false);if len<0{assert!(input.is_null());return;}
   let mut executable=true;let argv=tv_to_argv(args,ptr::null_mut(),&mut executable);
   if argv.is_null(){if !executable{hosts::reovim_system_shell_error(-1);}crate::allocation::xfree(input.cast());return;}
@@ -97,8 +93,8 @@ system!(get_system_output_as_rettv,reovim_system_output,(args:*mut Value,ret:*mu
   let mut wait=core::mem::MaybeUninit::<u64>::uninit();if profiling{crate::profile_retired::prof_child_enter(wait.as_mut_ptr());}
   let mut read=0;let mut result=ptr::null_mut();let status=hosts::os_system(argv,input,len as usize,&mut result,&mut read);
   if profiling{crate::profile_retired::prof_child_exit(wait.as_mut_ptr());}crate::allocation::xfree(input.cast());hosts::reovim_system_shell_error(i64::from(status));
-  if result.is_null(){if retlist{crate::value::reovim_tv_list_alloc_ret(values(),ret,0);}else{(*ret).data.string=duplicate(c"".as_ptr().cast(),0);}return;}
-  if retlist{let keep=if (*args.add(1)).kind!=UNKNOWN && (*args.add(2)).kind!=UNKNOWN{crate::value::reovim_tv_get_number_chk(values(),args.add(2),ptr::null_mut()) as i32}else{0};let list=crate::value::expression::reovim_string_to_list((*ev).expression(),result,read,keep!=0);(*ret).data.list=list;if !list.is_null(){(*list).refs+=1;}(*ret).kind=LIST;crate::allocation::xfree(result.cast());}
+  if result.is_null(){if retlist{crate::value::reovim_tv_list_alloc_ret(ret,0);}else{(*ret).data.string=duplicate(c"".as_ptr().cast(),0);}return;}
+  if retlist{let keep=if (*args.add(1)).kind!=UNKNOWN && (*args.add(2)).kind!=UNKNOWN{crate::value::reovim_tv_get_number_chk(args.add(2),ptr::null_mut()) as i32}else{0};let list=crate::value::expression::reovim_string_to_list(result,read,keep!=0);(*ret).data.list=list;if !list.is_null(){(*list).refs+=1;}(*ret).kind=LIST;crate::allocation::xfree(result.cast());}
   else{crate::text::reovim_text_memsub(result,0,1,read);if CRNL{let mut out=result;let mut text=result;while *text!=0{if *text==b'\r' && *text.add(1)==b'\n'{text=text.add(1);}*out= *text;out=out.add(1);text=text.add(1);}*out=0;}(*ret).data.string=result;}
  }
 });
@@ -107,20 +103,18 @@ system!(f_systemlist,reovim_f_systemlist,(args:*mut Value,ret:*mut Value)->(),{u
 
 system!(common_job_callbacks,reovim_system_job_callbacks,(options:*mut Dict,stdout:*mut CallbackReader,stderr:*mut CallbackReader,exit:*mut Callback)->bool,{
  unsafe{
-  let ev = crate::host_tables::evaluator();
-  let v=values();
-  if crate::value::reovim_tv_dict_get_callback(v,options,c"on_stdout".as_ptr().cast(),9,ptr::addr_of_mut!((*stdout).callback)) && crate::value::reovim_tv_dict_get_callback(v,options,c"on_stderr".as_ptr().cast(),9,ptr::addr_of_mut!((*stderr).callback)) && crate::value::reovim_tv_dict_get_callback(v,options,c"on_exit".as_ptr().cast(),7,exit){
-   (*stdout).buffered=crate::value::reovim_tv_dict_get_number_def(v,options,c"stdout_buffered".as_ptr().cast(),0)!=0;(*stderr).buffered=crate::value::reovim_tv_dict_get_number_def(v,options,c"stderr_buffered".as_ptr().cast(),0)!=0;
+  if crate::value::reovim_tv_dict_get_callback(options,c"on_stdout".as_ptr().cast(),9,ptr::addr_of_mut!((*stdout).callback)) && crate::value::reovim_tv_dict_get_callback(options,c"on_stderr".as_ptr().cast(),9,ptr::addr_of_mut!((*stderr).callback)) && crate::value::reovim_tv_dict_get_callback(options,c"on_exit".as_ptr().cast(),7,exit){
+   (*stdout).buffered=crate::value::reovim_tv_dict_get_number_def(options,c"stdout_buffered".as_ptr().cast(),0)!=0;(*stderr).buffered=crate::value::reovim_tv_dict_get_number_def(options,c"stderr_buffered".as_ptr().cast(),0)!=0;
    if (*stdout).buffered && (*stdout).callback.kind==0{(*stdout).dict=options;}
 if (*stderr).buffered && (*stderr).callback.kind==0{(*stderr).dict=options;}(*options).refs+=1;true
-  }else{hosts::reovim_channel_reader_free_native(stdout);hosts::reovim_channel_reader_free_native(stderr);crate::value::expression::reovim_callback_free((*ev).expression(),exit);false}
+  }else{hosts::reovim_channel_reader_free_native(stdout);hosts::reovim_channel_reader_free_native(stderr);crate::value::expression::reovim_callback_free(exit);false}
  }
 });
 
 system!(find_job,reovim_system_find_job,(id:u64,show:bool)->*mut u8,{
  unsafe{
   let channels = (&raw mut hosts::channels).cast::<crate::maps::Map>();
-  let empty=ptr::null_mut::<u8>();let slot=crate::maps::reovim_map_get(channels,ptr::addr_of!(id).cast(),8,1,core::mem::size_of::<*mut u8>(),ptr::addr_of!(empty).cast(),values().array());let channel=*slot.cast::<*mut u8>();
+  let empty=ptr::null_mut::<u8>();let slot=crate::maps::reovim_map_get(channels,ptr::addr_of!(id).cast(),8,1,core::mem::size_of::<*mut u8>(),ptr::addr_of!(empty).cast());let channel=*slot.cast::<*mut u8>();
   if channel.is_null() || *channel.add(CHANNEL_TYPE).cast::<i32>()!=PROCESS_TYPE || hosts::proc_is_stopped(channel.add(CHANNEL_PROCESS).cast()){
    if show{hosts::reovim_system_diagnostic(if !channel.is_null() && *channel.add(CHANNEL_TYPE).cast::<i32>()!=PROCESS_TYPE{3}else{4},ptr::null());}ptr::null_mut()
   }else{channel}

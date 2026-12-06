@@ -21,26 +21,22 @@ macro_rules! iteration {
   pub unsafe extern "C" fn $symbol(_host:*const IterationHost,$($arg:$ty),*)->$ret {unsafe{$name($($arg),*)}}
  };
 }
-unsafe fn values() -> &'static ValueHost {
-    &crate::value::typval_retired::reovim_value_host
-}
 iteration!(eval_for_line,reovim_iteration_eval,(arg:*const u8,error:*mut bool,command:*mut c_void,context:*mut EvalArg)->*mut c_void,{
  unsafe {
-  let ev = crate::host_tables::evaluator();
-  let v=values();let fi=crate::allocation::xcalloc(1,core::mem::size_of::<ForInfo>()).cast::<ForInfo>();*error=true;
+  let fi=crate::allocation::xcalloc(1,core::mem::size_of::<ForInfo>()).cast::<ForInfo>();*error=true;
   let skip=(*context).flags&1==0;
-  let expr=reovim_skip_var_list(ev,arg,ptr::addr_of_mut!((*fi).count),ptr::addr_of_mut!((*fi).semicolon),false);
+  let expr=reovim_skip_var_list(arg,ptr::addr_of_mut!((*fi).count),ptr::addr_of_mut!((*fi).semicolon),false);
   if expr.is_null(){return fi.cast();}
   let expr=crate::text::reovim_text_skipwhite(expr);
   if *expr!=b'i' || *expr.add(1)!=b'n' || !matches!(*expr.add(2),0|b' '|b'\t'){super::retired::hosts::reovim_iteration_diagnostic(0);return fi.cast();}
   if skip{*super::retired::hosts::emsg_skip_ptr()+=1;}
   let expr=crate::text::reovim_text_skipwhite(expr.add(2));let mut tv=core::mem::MaybeUninit::<Value>::uninit();let tv=tv.as_mut_ptr();
-  if reovim_eval0(ev,expr,tv,command,context)==1{
+  if reovim_eval0(expr,tv,command,context)==1{
    *error=false;
    if !skip{
     match (*tv).kind{
-     LIST=>{let list=(*tv).data.list;if list.is_null(){crate::value::typval_retired::entry_tv_clear(tv);}else{(*fi).list=list;crate::value::reovim_tv_list_watch_add(v,list,ptr::addr_of_mut!((*fi).watch));(*fi).watch.item=(*list).first;}}
-     BLOB=>{if !(*tv).data.blob.is_null(){let mut copy=core::mem::MaybeUninit::<Value>::uninit();crate::value::reovim_tv_blob_copy(v,(*tv).data.blob,copy.as_mut_ptr());(*fi).blob=(*copy.as_ptr()).data.blob;}crate::value::typval_retired::entry_tv_clear(tv);}
+     LIST=>{let list=(*tv).data.list;if list.is_null(){crate::value::typval_retired::entry_tv_clear(tv);}else{(*fi).list=list;crate::value::reovim_tv_list_watch_add(list,ptr::addr_of_mut!((*fi).watch));(*fi).watch.item=(*list).first;}}
+     BLOB=>{if !(*tv).data.blob.is_null(){let mut copy=core::mem::MaybeUninit::<Value>::uninit();crate::value::reovim_tv_blob_copy((*tv).data.blob,copy.as_mut_ptr());(*fi).blob=(*copy.as_ptr()).data.blob;}crate::value::typval_retired::entry_tv_clear(tv);}
      STRING=>{(*fi).string=(*tv).data.string;(*tv).data.string=ptr::null_mut();if (*fi).string.is_null(){(*fi).string=crate::allocation::xmalloc(1).cast();*(*fi).string=0;}}
      _=>{super::retired::hosts::reovim_iteration_diagnostic(1);crate::value::typval_retired::entry_tv_clear(tv);}
     }
@@ -51,8 +47,7 @@ iteration!(eval_for_line,reovim_iteration_eval,(arg:*const u8,error:*mut bool,co
 });
 iteration!(next_for_item,reovim_iteration_next,(state:*mut c_void,arg:*mut u8)->bool,{
  unsafe {
-  let fi=state.cast::<ForInfo>();let _v=values();
-  if !(*fi).blob.is_null(){
+  let fi=state.cast::<ForInfo>();if !(*fi).blob.is_null(){
    if (*fi).blob_index>=(*(*fi).blob).array.len{return false;}
    let mut tv=Value{kind:NUMBER,lock:2,data:Payload{number:i64::from(*(*(*fi).blob).array.data.cast::<u8>().add((*fi).blob_index as usize))}};
    (*fi).blob_index+=1;
@@ -73,9 +68,10 @@ iteration!(next_for_item,reovim_iteration_next,(state:*mut c_void,arg:*mut u8)->
 });
 iteration!(free_for_info,reovim_iteration_free,(state:*mut c_void)->(),{
  unsafe{
-  let fi=state.cast::<ForInfo>();if fi.is_null(){return;}let v=values();
-  if !(*fi).list.is_null(){crate::value::reovim_tv_list_watch_remove(v,(*fi).list,ptr::addr_of_mut!((*fi).watch));crate::value::reovim_tv_list_unref(v,(*fi).list);}
-  else if !(*fi).blob.is_null(){crate::value::reovim_tv_blob_unref(v,(*fi).blob);}
+  let fi=state.cast::<ForInfo>();
+  if fi.is_null(){return;}
+  if !(*fi).list.is_null(){crate::value::reovim_tv_list_watch_remove((*fi).list,ptr::addr_of_mut!((*fi).watch));crate::value::reovim_tv_list_unref((*fi).list);}
+  else if !(*fi).blob.is_null(){crate::value::reovim_tv_blob_unref((*fi).blob);}
   else{crate::allocation::xfree((*fi).string.cast());}crate::allocation::xfree(fi.cast());
  }
 });

@@ -70,7 +70,6 @@ pub mod native {
     pub(crate) use crate::ffi::libc_ext::{mktime, strftime, strtoul, time};
     #[cfg(windows)]
     pub(crate) use crate::ffi::win32::{CloseHandle, DebugBreakProcess, OpenProcess};
-    pub(crate) use crate::foundations::memory_retired::reovim_allocation_host;
     pub(crate) use crate::upcalls_l4_display::reovim_upcall_l4d_hg_color as highlight_color;
     pub(crate) use crate::upcalls_l4_display::reovim_upcall_l4d_hg_exists as highlight_exists;
     pub(crate) use crate::upcalls_l4_display::reovim_upcall_l4d_hg_get_name_ext as get_highlight_name_ext;
@@ -109,7 +108,6 @@ pub mod native {
     pub(crate) use crate::search::patterns::retired::entry_last_csearch as last_csearch;
     pub(crate) use crate::search::patterns::retired::entry_last_csearch_forward as last_csearch_forward;
     pub(crate) use crate::search::patterns::retired::entry_last_csearch_until as last_csearch_until;
-    pub(crate) use crate::search::patterns::retired::reovim_search_host;
     pub(crate) use crate::spell::incoming::reovim_spell_soundfold_direct;
     pub(crate) use crate::spell::retired::entry_spell_suggest_list as spell_suggest_list;
     pub(crate) use crate::startup::globals_retired::IObuff;
@@ -205,7 +203,6 @@ pub mod native {
     pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_menu_get_cmd_modes as get_menu_cmd_modes;
     pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_rgb_attached as ui_rgb_attached;
     use crate::value::abi_types::{BlockDefinition, OperatorArguments};
-    pub(crate) use crate::value::builtin::builtin_funcs_retired::reovim_builtin_host;
     pub(crate) use crate::value::context::ctx_size;
     pub(crate) use crate::value::context::kCtxAll;
     pub(crate) use crate::value::expression::evaluator::retired::hosts::reovim_gc_host;
@@ -215,18 +212,12 @@ pub mod native {
     pub use crate::value::expression::evaluator::retired::hosts::reovim_provider_host;
     pub(crate) use crate::value::expression::evaluator::retired::hosts::reovim_system_host;
     pub(crate) use crate::value::expression::evaluator::retired::hosts::reovim_timer_host;
-    pub(crate) use crate::value::expression::evaluator::userfunc::retired::reovim_user_function_host;
     pub(crate) use crate::value::expression::evaluator::vars::retired::entry_get_vim_var_str as get_vim_var_str;
-    pub(crate) use crate::value::expression::evaluator::vars::retired::reovim_evaluator_host;
-    pub(crate) use crate::value::expression::text::retired::reovim_text_host;
     pub(crate) use crate::value::mbyte::retired::mb_adjust_cursor;
-    pub(crate) use crate::value::mbyte::retired::reovim_mbyte_host;
     pub(crate) use crate::value::mbyte::retired::utfc_ptr2len;
     pub(crate) use crate::value::typval_retired::entry_tv_dict_get_string as tv_dict_get_string;
     pub(crate) use crate::value::typval_retired::entry_tv_get_string as tv_get_string;
     pub(crate) use crate::value::typval_retired::entry_tv_get_string_chk as tv_get_string_chk;
-    pub(crate) use crate::value::typval_retired::reovim_value_control_host;
-    pub(crate) use crate::value::typval_retired::reovim_value_host;
     use context_builtins::Context;
     use remaining_builtins::TagCursor;
     use search_builtins::Arguments;
@@ -552,12 +543,10 @@ pub mod native {
     ) {
         unsafe { crate::event::watchers::time_watcher_close(watcher, Some(cb)) }
     }
-    pub(crate) use crate::decoration_provider::reovim_message_core_host;
     pub(crate) use crate::message::retired::msg::{
         do_dialog, msg_clr_eos, msg_ext_set_kind, msg_puts, msg_scroll_flush, msg_start,
         str2special_save, verb_msg,
     };
-    pub use crate::options::retired::REOVIM_OPTION_HOST as reovim_option_host;
     #[cfg(unix)]
     pub(crate) use crate::os_pty::pty_proc_resize;
     #[cfg(windows)]
@@ -744,6 +733,18 @@ macro_rules! builtin_wrappers {
         }
     )*};
 }
+
+macro_rules! builtin_wrappers_no_host {
+    ($($c_name:ident => $reovim:path),+ $(,)?) => {
+        $(
+            /// # Safety
+            /// Builtin contract: `args` and `ret` are valid typval arrays.
+            pub unsafe extern "C" fn $c_name(args: *mut Value, ret: *mut Value, _: Data) {
+                unsafe { $reovim(args, ret) }
+            }
+        )+
+    };
+}
 pub(crate) use builtin_wrappers;
 
 /// `semsg_multiline(kind, format, ...)`, formatting through the Rust message formatter.
@@ -753,17 +754,16 @@ pub(crate) unsafe fn semsg_multiline(
     args: &[crate::message::FormatArg],
 ) -> bool {
     unsafe {
-        let h = &raw const reovim_message_core_host;
-        if crate::message::reovim_emsg_not_now(h) != 0 {
+        if crate::message::reovim_emsg_not_now() != 0 {
             return true;
         }
         crate::message::format_to_buf(
-            (*h).multiline_buffer(),
-            (*h).multiline_capacity(),
+            crate::message::host::multiline_buffer(),
+            crate::message::host::multiline_capacity(),
             format.as_ptr().cast(),
             args,
         );
-        crate::message::reovim_semsg_multiline(kind.as_ptr().cast(), h)
+        crate::message::reovim_semsg_multiline(kind.as_ptr().cast())
     }
 }
 
@@ -774,7 +774,7 @@ pub(crate) unsafe extern "C" fn get_list_line(
     indent: i32,
     concat: bool,
 ) -> *mut u8 {
-    unsafe { reovim_get_list_line(&raw const reovim_evaluator_host, c, cookie, indent, concat) }
+    unsafe { reovim_get_list_line(c, cookie, indent, concat) }
 }
 
 // Exported entry points (funcs.c's non-static functions).
@@ -798,7 +798,7 @@ pub unsafe extern "C" fn find_internal_func(name: *const u8) -> *const Def {
 /// # Safety
 /// As the C function: `fdef` is an entry of the builtin table.
 pub unsafe extern "C" fn check_internal_func(fdef: *const Def, argcount: i32) -> i32 {
-    unsafe { reovim_check_internal_func(&raw const reovim_evaluator_host, fdef.cast(), argcount) }
+    unsafe { reovim_check_internal_func(fdef.cast(), argcount) }
 }
 
 /// # Safety
@@ -809,15 +809,7 @@ pub unsafe extern "C-unwind" fn call_internal_func(
     argvars: *mut Value,
     rettv: *mut Value,
 ) -> i32 {
-    unsafe {
-        reovim_call_internal_func(
-            &raw const reovim_evaluator_host,
-            fname,
-            argcount,
-            argvars,
-            rettv,
-        )
-    }
+    unsafe { reovim_call_internal_func(fname, argcount, argvars, rettv) }
 }
 
 /// # Safety
@@ -829,22 +821,13 @@ pub unsafe extern "C-unwind" fn call_internal_method(
     rettv: *mut Value,
     basetv: *mut Value,
 ) -> i32 {
-    unsafe {
-        reovim_call_internal_method(
-            &raw const reovim_evaluator_host,
-            fname,
-            argcount,
-            argvars,
-            rettv,
-            basetv,
-        )
-    }
+    unsafe { reovim_call_internal_method(fname, argcount, argvars, rettv, basetv) }
 }
 
 /// # Safety
 /// As the C function: `xp` is the live completion context.
 pub unsafe extern "C" fn get_expr_name(xp: *mut c_void, idx: i32) -> *mut u8 {
-    unsafe { reovim_get_expr_name(&raw const reovim_evaluator_host, xp, idx) }
+    unsafe { reovim_get_expr_name(xp, idx) }
 }
 
 /// `float_op_wrapper()`: the table entry of every `float_func` builtin.
@@ -852,14 +835,7 @@ pub unsafe extern "C" fn get_expr_name(xp: *mut c_void, idx: i32) -> *mut u8 {
 /// # Safety
 /// `fptr.float_func` is the entry's math function.
 pub unsafe extern "C" fn float_op_wrapper(args: *mut Value, ret: *mut Value, fptr: Data) {
-    unsafe {
-        crate::value::expression::reovim_float_op_wrapper(
-            &raw const reovim_expression_host,
-            args,
-            ret,
-            fptr.float_func,
-        )
-    }
+    unsafe { crate::value::expression::reovim_float_op_wrapper(args, ret, fptr.float_func) }
 }
 
 /// `"setcharsearch()"` function.
@@ -867,10 +843,10 @@ pub unsafe extern "C" fn float_op_wrapper(args: *mut Value, ret: *mut Value, fpt
 /// # Safety
 /// As every builtin.
 pub unsafe extern "C" fn f_setcharsearch(args: *mut Value, _: *mut Value, _: Data) {
-    unsafe { crate::search::patterns::reovim_f_setcharsearch(args, &raw const reovim_search_host) }
+    unsafe { crate::search::patterns::reovim_f_setcharsearch(args) }
 }
 
-builtin_wrappers!(&raw const reovim_evaluator_host;
+builtin_wrappers_no_host!(
     f_call => reovim_f_call,
     f_char2nr => reovim_f_char2nr,
     f_copy => builtins::reovim_f_copy,
@@ -907,7 +883,7 @@ builtin_wrappers!(&raw const reovim_evaluator_host;
     f_substitute => reovim_f_substitute,
 );
 
-builtin_wrappers!(&raw const reovim_expression_host;
+builtin_wrappers_no_host!(
     f_abs => crate::value::expression::reovim_f_abs,
     f_and => crate::value::expression::reovim_f_and,
     f_atan2 => crate::value::expression::reovim_f_atan2,

@@ -74,7 +74,6 @@ struct Rect {
     left: i32,
     right: i32,
 }
-use crate::ui_client::retired::reovim_ui_client_host;
 unsafe fn regions(tui: Tui) -> *mut Vector<Rect> {
     unsafe {
         tui.byte_add(super::super::retired::grid_events_host().invalid_regions)
@@ -202,7 +201,7 @@ pub(in crate::tui) unsafe extern "C" fn reovim_tui_set_size(tui: Tui, width: i32
         );
         write(tui, r.width, width);
         write(tui, r.height, height);
-        reovim_ui_client_set_size(width, height, &raw const reovim_ui_client_host);
+        reovim_ui_client_set_size(width, height);
     }
 }
 pub(in crate::tui) unsafe extern "C" fn reovim_tui_grid_scroll(
@@ -499,9 +498,8 @@ pub(crate) unsafe extern "C" fn reovim_tui_raw_line(
 pub(in crate::tui) unsafe extern "C" fn reovim_tui_flush(tui: Tui) {
     unsafe {
         let h = super::super::retired::grid_events_host();
-        let ev = runtime::native_host();
         let loop_ = read(tui, h.loop_);
-        let n = loop_state::reovim_event_loop_loop_size(loop_, ev);
+        let n = loop_state::reovim_event_loop_loop_size(loop_);
         if n > 1_000_000 {
             crate::logging::log_fmt(
                 3,
@@ -511,7 +509,7 @@ pub(in crate::tui) unsafe extern "C" fn reovim_tui_flush(tui: Tui) {
                 true,
                 format_args!("TUI event-queue flooded (thread_events={n}); purging"),
             );
-            loop_state::reovim_event_loop_loop_purge(loop_, ev);
+            loop_state::reovim_event_loop_loop_purge(loop_);
             output::reovim_tui_busy_stop(tui);
         }
         flush_invalid_regions(tui);

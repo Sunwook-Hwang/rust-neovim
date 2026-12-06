@@ -51,7 +51,6 @@ unsafe fn initialize(
     encoding: *mut u8,
 ) -> i32 {
     unsafe {
-        let owner = &raw const retired::reovim_quickfix_host;
         let mut state: State = core::mem::zeroed();
         let mut fields: Fields = core::mem::zeroed();
         let mut old = ptr::null_mut();
@@ -64,7 +63,7 @@ unsafe fn initialize(
             let list;
             let adding;
             if new || index == (*stack).count {
-                super::reovim_qf_new_list(stack, title, owner);
+                super::reovim_qf_new_list(stack, title);
                 index = (*stack).current;
                 list = super::reovim_qf_get_list(stack, index);
                 adding = false;
@@ -132,7 +131,7 @@ unsafe fn initialize(
                 }
             }
             if failed && !adding {
-                super::reovim_qf_free_list(list, owner);
+                super::reovim_qf_free_list(list);
                 (*stack).count = (*stack).count.wrapping_sub(1);
                 if (*stack).current > 0 {
                     (*stack).current -= 1;
@@ -188,8 +187,6 @@ unsafe fn copy_entries(from: *const List, to: *mut List) -> i32 {
 }
 unsafe fn copy_list(from: *mut List, to: *mut List) -> i32 {
     unsafe {
-        let owner = &retired::reovim_quickfix_host;
-        let _values = &*owner.values();
         (*to).kind = (*from).kind;
         (*to).none_valid = (*from).none_valid;
         (*to).has_user = (*from).has_user;
@@ -205,7 +202,7 @@ unsafe fn copy_list(from: *mut List, to: *mut List) -> i32 {
         };
         if !(*from).context.is_null() {
             (*to).context = crate::allocation::xcalloc(1, core::mem::size_of::<Value>()).cast();
-            value::reovim_tv_copy(owner.values(), (*from).context, (*to).context);
+            value::reovim_tv_copy((*from).context, (*to).context);
         } else {
             (*to).context = ptr::null_mut();
         }
@@ -217,8 +214,8 @@ unsafe fn copy_list(from: *mut List, to: *mut List) -> i32 {
             return 0;
         }
         (*to).index = (*from).index;
-        *owner.last_id() = (*owner.last_id()).wrapping_add(1);
-        (*to).id = *owner.last_id();
+        *super::last_id() = (*super::last_id()).wrapping_add(1);
+        (*to).id = *super::last_id();
         (*to).changed = 0;
         if (*to).none_valid {
             (*to).current = (*to).first;
@@ -233,9 +230,7 @@ unsafe fn window_stack(w: *mut c_void) -> *mut Stack {
             .add(crate::value::window::WIN_BUFFER)
             .cast::<*mut c_void>();
         let reference = *w.add(crate::quickfix::OFF_WIN_LL_REF).cast::<*mut Stack>();
-        if crate::storage::buffer::reovim_buffer_type(buffer, 2, retired::storage_buffer_host())
-            && !reference.is_null()
-        {
+        if crate::storage::buffer::reovim_buffer_type(buffer, 2) && !reference.is_null() {
             reference
         } else {
             *w.add(crate::quickfix::OFF_WIN_LL).cast::<*mut Stack>()
@@ -248,10 +243,9 @@ unsafe fn copy_stack(from: *mut c_void, to: *mut c_void) {
         if source.is_null() {
             return;
         }
-        let owner = &retired::reovim_quickfix_host;
         let slot = to.add(crate::quickfix::OFF_WIN_LL).cast::<*mut Stack>();
         let from_history = *from.add(WINDOW_HISTORY).cast::<i64>();
-        *slot = super::reovim_qf_alloc_stack(1, from_history as i32, owner);
+        *slot = super::reovim_qf_alloc_stack(1, from_history as i32);
         *to.add(WINDOW_HISTORY).cast::<i64>() = (**slot).capacity as i64;
         (**slot).count = (*source).count;
         let mut index = 0;
@@ -262,7 +256,7 @@ unsafe fn copy_stack(from: *mut c_void, to: *mut c_void) {
                 super::reovim_qf_get_list(*slot, index),
             ) == 0
             {
-                super::reovim_qf_free_all(to, owner);
+                super::reovim_qf_free_all(to);
                 return;
             }
             index += 1;

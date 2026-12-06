@@ -9,38 +9,25 @@ pub(crate) mod ffi {
     pub(crate) use reovim_base::libc_ext;
 }
 pub(crate) mod foundations {
-    pub(crate) mod garray_retired {
-        pub(crate) use reovim_base::array_host::reovim_array_host;
-    }
     #[allow(unused_imports)]
     pub(crate) use reovim_base::layout;
-    pub(crate) use reovim_base::memory_retired;
 }
 pub(crate) mod startup {
     pub(crate) use reovim_base::globals_retired;
 }
 pub(crate) mod garray {
-    pub(crate) use reovim_base::array_host::{ArrayHost, GArray};
+    pub(crate) use reovim_base::array_host::GArray;
+    pub(crate) use reovim_base::garray::ga_free;
 
     #[inline(always)]
-    pub(crate) unsafe fn reovim_ga_init(
-        _host: *const ArrayHost,
-        gap: *mut GArray,
-        itemsize: i32,
-        growsize: i32,
-    ) {
-        // SAFETY: caller upholds `ga_init` C contract; `reovim_array_host` is the sole host.
+    pub(crate) unsafe fn reovim_ga_init(gap: *mut GArray, itemsize: i32, growsize: i32) {
+        // SAFETY: caller upholds `ga_init` C contract.
         unsafe { crate::upcalls::ga_init(gap, itemsize, growsize) }
     }
 
     #[inline(always)]
-    pub(crate) unsafe fn reovim_ga_concat_len(
-        _host: *const ArrayHost,
-        gap: *mut GArray,
-        s: *const u8,
-        len: usize,
-    ) {
-        // SAFETY: caller upholds `ga_concat_len` C contract; `reovim_array_host` is the sole host.
+    pub(crate) unsafe fn reovim_ga_concat_len(gap: *mut GArray, s: *const u8, len: usize) {
+        // SAFETY: caller upholds `ga_concat_len` C contract.
         unsafe { crate::upcalls::ga_concat_len(gap, s, len) }
     }
 }

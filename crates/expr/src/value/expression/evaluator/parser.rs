@@ -1,5 +1,6 @@
 //! Recursive expression dispatch and literal/subscript parsing stay in Rust.
 use super::*;
+use super::vars::retired::var_host_fns as var_host;
 pub use crate::value::abi_types::SavedEvent;
 pub use crate::value::expr_types::{
     ConversionArguments, ConversionDict, ConversionList, ConversionPartial, ConversionPayload,
@@ -13,40 +14,37 @@ pub struct SavedCall {
 pub type ParserHost = u8;
 const RECURSION_LIMIT: i32 = if cfg!(target_env = "msvc") { 300 } else { 1000 };
 const INVALID_OPTION: i32 = -1;
-unsafe fn dict_key_error(_e: &EvaluatorFrame<'_>, len: isize, key: *const u8) {
+unsafe fn dict_key_error(_e: &EvaluatorFrame, len: isize, key: *const u8) {
     unsafe {
         if len > 0 {
             crate::message::semsg_fmt(
                 crate::value::typval_retired::reovim_value_translate(
                     c"E716: Key not present in Dictionary: \"%.*s\""
                         .as_ptr()
-                        .cast(),
-                ),
+                        .cast()),
                 &[
                     crate::message::FormatArg::Unsigned(len as u64),
                     crate::message::FormatArg::Str(key),
-                ],
-            );
+                ]);
         } else {
             (crate::value::typval_retired::reovim_value_string_error)(
                 c"E716: Key not present in Dictionary: \"%s\""
                     .as_ptr()
                     .cast(),
-                key,
-            );
+                key);
         }
     }
 }
 macro_rules! parser {
     ($name:ident, ($e:ident $(, $arg:ident: $ty:ty)*) -> $ret:ty, $body:block) => {
         #[allow(clippy::too_many_arguments, unused_variables)]
-        pub(super) unsafe fn $name($e: &EvaluatorFrame<'_>, $($arg: $ty),*) -> $ret $body
+        pub(super) unsafe fn $name($e: &EvaluatorFrame, $($arg: $ty),*) -> $ret $body
     };
 }
 #[inline]
-unsafe fn is_lua_partial(e: &EvaluatorFrame<'_>, value: *const Value) -> bool {
+unsafe fn is_lua_partial(e: &EvaluatorFrame, value: *const Value) -> bool {
     // SAFETY: the partial identity is read only after its tagged union member is active.
-    unsafe { (*value).kind == PARTIAL && e.is_lua_partial((*value).data.pointer.cast()) }
+    unsafe { (*value).kind == PARTIAL && eval_host::is_lua_partial((*value).data.pointer.cast()) }
 }
 parser!(eval7, (e, arg: *mut *mut u8, ret: *mut Value, context: *mut EvalArg, want_string: bool) -> i32, {
     unsafe {
@@ -76,7 +74,7 @@ parser!(eval7, (e, arg: *mut *mut u8, ret: *mut Value, context: *mut EvalArg, wa
             b'[' => eval_list(e, arg, ret, context),
             b'#' => eval_lit_dict(e, arg, ret, context),
             b'{' => {
-                let r = userfunc::reovim_user_get_lambda_tv(gc::user_host(), arg, ret, context);
+                let r = userfunc::reovim_user_get_lambda_tv(arg, ret, context);
                 if r == 2 {
                     eval_dict(e, arg, ret, context, false)
                 } else {
@@ -109,7 +107,7 @@ parser!(eval7, (e, arg: *mut *mut u8, ret: *mut Value, context: *mut EvalArg, wa
                     *arg = (*arg).add(1);
                 } else if r == 1 {
                     (crate::value::typval_retired::reovim_value_message)(c"E110: Missing ')'".as_ptr().cast());
-                    clear_value(e.values(), ret);
+                    clear_value(ret);
                     r = 0;
                 }
                 r
@@ -137,12 +135,12 @@ parser!(eval7, (e, arg: *mut *mut u8, ret: *mut Value, context: *mut EvalArg, wa
                 } else if evaluate {
                     eval_variable(e, name, len, ret, ptr::null_mut(), true, false)
                 } else {
-                    vars::reovim_vars_check(name, len as usize, lifecycle::var_runtime_host());
+                    vars::reovim_vars_check(name, len as usize);
                     if (*ret).kind == UNKNOWN {
                         let bytes = std::ffi::CStr::from_ptr(name.cast()).to_bytes();
                         let mut partial = ptr::null_mut();
                         if bytes.starts_with(b"v:lua.") {
-                            partial = e.lua_partial();
+                            partial = eval_host::lua_partial();
                         }
                         if !partial.is_null() {
                             (*ret).kind = PARTIAL;
@@ -170,14 +168,14 @@ parser!(eval_func, (e, arg: *mut *mut u8, context: *mut EvalArg, name: *mut u8, 
     unsafe {
         let evaluate = flags & 1 != 0;
         if !evaluate {
-            vars::reovim_vars_check(name, len as usize, lifecycle::var_runtime_host());
+            vars::reovim_vars_check(name, len as usize);
         }
         let mut len = len;
         let mut partial = ptr::null_mut();
         let mut found = false;
         let name = deref_func_name(e, name, &mut len, &mut partial, !evaluate, &mut found);
-        let owned = duplicate(e.values(), name, len as usize);
-        let line = e.cursor_line();
+        let owned = duplicate(name, len as usize);
+        let line = eval_host::cursor_line();
         let mut call = FuncExec {
             firstline: line,
             lastline: line,
@@ -190,12 +188,12 @@ parser!(eval_func, (e, arg: *mut *mut u8, context: *mut EvalArg, name: *mut u8, 
         let mut result = get_func_tv(e, owned, len, ret, arg, context, &mut call);
         crate::allocation::xfree(owned.cast());
         if (*ret).kind == UNKNOWN && !evaluate && **arg == b'(' {
-            (*ret).data.string = e.values().empty().cast_mut();
+            (*ret).data.string = crate::value::host::empty().cast_mut();
             (*ret).kind = FUNC;
         }
         if evaluate && crate::value::expression::evaluator::vars::retired::reovim_evaluator_aborting() {
             if result == 1 {
-                clear_value(e.values(), ret);
+                clear_value(ret);
             }
             result = 0;
         }
@@ -208,7 +206,7 @@ parser!(eval_lambda, (e, arg: *mut *mut u8, ret: *mut Value, context: *mut EvalA
         *arg = (*arg).add(2);
         let mut base = ptr::read(ret);
         (*ret).kind = UNKNOWN;
-        let mut result = userfunc::reovim_user_get_lambda_tv(gc::user_host(), arg, ret, context);
+        let mut result = userfunc::reovim_user_get_lambda_tv(arg, ret, context);
         if result != 1 {
             return 0;
         } else if **arg != b'(' {
@@ -217,16 +215,14 @@ parser!(eval_lambda, (e, arg: *mut *mut u8, ret: *mut Value, context: *mut EvalA
                     (crate::value::typval_retired::reovim_value_message)(
                         c"E274: No white space allowed before parenthesis"
                             .as_ptr()
-                            .cast(),
-                    );
+                            .cast());
                 } else {
                     (crate::value::typval_retired::reovim_value_string_error)(
                         c"E107: Missing parentheses: %s".as_ptr().cast(),
-                        c"lambda".as_ptr().cast(),
-                    );
+                        c"lambda".as_ptr().cast());
                 }
             }
-            clear_value(e.values(), ret);
+            clear_value(ret);
             result = 0;
         } else {
             result = call_func_rettv(
@@ -237,11 +233,10 @@ parser!(eval_lambda, (e, arg: *mut *mut u8, ret: *mut Value, context: *mut EvalA
                 evaluate,
                 ptr::null_mut(),
                 &mut base,
-                ptr::null(),
-            );
+                ptr::null());
         }
         if evaluate {
-            clear_value(e.values(), &mut base);
+            clear_value(&mut base);
         }
         result
     }
@@ -276,9 +271,7 @@ parser!(eval_string, (e, arg: *mut *mut u8, ret: *mut Value, evaluate: bool, int
                         source_end.offset_from(p) as usize,
                         &mut modifiers,
                         flags,
-                        ptr::null_mut(),
-                        (*lifecycle::message_host()).keys(),
-                    ) != 0
+                        ptr::null_mut()) != 0
                     {
                         p = cursor.cast_mut().sub(1);
                     }
@@ -290,7 +283,7 @@ parser!(eval_string, (e, arg: *mut *mut u8, ret: *mut Value, evaluate: bool, int
                 let prior = *p;
                 p = p.add(1);
                 if prior == b'}' && *p != b'}' {
-                    (crate::value::typval_retired::reovim_value_string_error)(e.stray_curly(), source);
+                    (crate::value::typval_retired::reovim_value_string_error)(eval_host::stray_curly(), source);
                     return 0;
                 }
                 extra = extra.wrapping_sub(1);
@@ -376,9 +369,7 @@ parser!(eval_string, (e, arg: *mut *mut u8, ret: *mut Value, evaluate: bool, int
                             d,
                             flags,
                             false,
-                            ptr::null_mut(),
-                            (*lifecycle::message_host()).keys(),
-                        );
+                            ptr::null_mut());
                         p = cursor.cast_mut();
                         if n != 0 {
                             d = d.add(n as usize);
@@ -386,8 +377,7 @@ parser!(eval_string, (e, arg: *mut *mut u8, ret: *mut Value, evaluate: bool, int
                                 crate::value::expression::evaluator::retired::hosts::internal_error(
                                     c"eval_string() used more space than allocated"
                                         .as_ptr()
-                                        .cast(),
-                                );
+                                        .cast());
                             }
                         } else {
                             let n = cluster(&e.expression, p);
@@ -433,7 +423,7 @@ parser!(find_option_var_end, (e, arg: *mut *const u8, index: *mut i32, flags: *m
             *flags = if *p == b'g' { 1 } else { 2 };
             p = p.add(2);
         }
-        let end = crate::options::reovim_find_option_end(p, index, lifecycle::option_host());
+        let end = crate::options::reovim_find_option_end(p, index);
         if !end.is_null() {
             *arg = p;
         }
@@ -468,12 +458,10 @@ parser!(eval_option, (e, arg: *mut *const u8, ret: *mut Value, evaluate: bool) -
         } else if !ret.is_null() {
             let value = if tty {
                 core::mem::transmute::<crate::options::OptionValue, OptionValue>(
-                    crate::options::reovim_get_tty_option(*arg, lifecycle::option_host()),
-                )
+                    crate::options::reovim_get_tty_option(*arg))
             } else {
                 core::mem::transmute::<crate::options::OptionValue, OptionValue>(
-                    crate::options::reovim_get_option_value(index, flags, lifecycle::option_host()),
-                )
+                    crate::options::reovim_get_option_value(index, flags))
             };
             debug_assert!(value.kind != -1);
             ptr::write(ret, optval_as_tv(e, value, true));
@@ -515,7 +503,7 @@ parser!(eval_index, (e, arg: *mut *mut u8, ret: *mut Value, context: *mut EvalAr
             } else if eval1(e, arg, &mut first, context) == 0 {
                 return 0;
             } else if evaluate && !tv_check_str(&e.expression, &first) {
-                clear_value(e.values(), &mut first);
+                clear_value(&mut first);
                 return 0;
             }
             if **arg == b':' {
@@ -525,14 +513,14 @@ parser!(eval_index, (e, arg: *mut *mut u8, ret: *mut Value, context: *mut EvalAr
                     empty2 = true;
                 } else if eval1(e, arg, &mut second, context) == 0 {
                     if !empty1 {
-                        clear_value(e.values(), &mut first);
+                        clear_value(&mut first);
                     }
                     return 0;
                 } else if evaluate && !tv_check_str(&e.expression, &second) {
                     if !empty1 {
-                        clear_value(e.values(), &mut first);
+                        clear_value(&mut first);
                     }
-                    clear_value(e.values(), &mut second);
+                    clear_value(&mut second);
                     return 0;
                 }
             }
@@ -540,9 +528,9 @@ parser!(eval_index, (e, arg: *mut *mut u8, ret: *mut Value, context: *mut EvalAr
                 if verbose {
                     (crate::value::typval_retired::reovim_value_message)(c"E111: Missing ']'".as_ptr().cast());
                 }
-                clear_value(e.values(), &mut first);
+                clear_value(&mut first);
                 if range {
-                    clear_value(e.values(), &mut second);
+                    clear_value(&mut second);
                 }
                 return 0;
             }
@@ -558,13 +546,12 @@ parser!(eval_index, (e, arg: *mut *mut u8, ret: *mut Value, context: *mut EvalAr
                 false,
                 key,
                 keylen,
-                verbose,
-            );
+                verbose);
             if !empty1 {
-                clear_value(e.values(), &mut first);
+                clear_value(&mut first);
             }
             if range {
-                clear_value(e.values(), &mut second);
+                clear_value(&mut second);
             }
             result
         } else {
@@ -576,7 +563,7 @@ parser!(eval_index_inner, (e, ret: *mut Value, range: bool, first: *mut Value, s
     unsafe {
         let mut key = key;
         let mut n1 = if !first.is_null() && (*ret).kind != DICT {
-            value_number(e.values(), first, ptr::null_mut())
+            value_number(first, ptr::null_mut())
         } else {
             0
         };
@@ -591,7 +578,7 @@ parser!(eval_index_inner, (e, ret: *mut Value, range: bool, first: *mut Value, s
             n2 = if second.is_null() {
                 i64::MAX
             } else {
-                value_number(e.values(), second, ptr::null_mut())
+                value_number(second, ptr::null_mut())
             };
         }
         match (*ret).kind {
@@ -618,22 +605,20 @@ parser!(eval_index_inner, (e, ret: *mut Value, range: bool, first: *mut Value, s
                         ptr::null_mut()
                     } else {
                         duplicate(
-                            e.values(),
                             s.add(n1 as usize),
-                            n2 as usize - n1 as usize + 1,
-                        )
+                            n2 as usize - n1 as usize + 1)
                     }
                 } else if n1 >= i64::from(len) || n1 < 0 {
                     ptr::null_mut()
                 } else {
-                    duplicate(e.values(), s.add(n1 as usize), 1)
+                    duplicate(s.add(n1 as usize), 1)
                 };
-                clear_value(e.values(), ret);
+                clear_value(ret);
                 (*ret).kind = STRING;
                 (*ret).data.string = out;
             }
             BLOB => {
-                blob_slice_index(e.values(), (*ret).data.blob, range, n1, n2, exclusive, ret);
+                blob_slice_index((*ret).data.blob, range, n1, n2, exclusive, ret);
             }
             LIST => {
                 if first.is_null() {
@@ -643,15 +628,13 @@ parser!(eval_index_inner, (e, ret: *mut Value, range: bool, first: *mut Value, s
                     n2 = i64::MAX;
                 }
                 if list_slice_index(
-                    e.values(),
                     (*ret).data.list,
                     range,
                     n1,
                     n2,
                     exclusive,
                     ret,
-                    verbose,
-                ) == 0
+                    verbose) == 0
                 {
                     return 0;
                 }
@@ -659,12 +642,12 @@ parser!(eval_index_inner, (e, ret: *mut Value, range: bool, first: *mut Value, s
             DICT => {
                 let mut buf = [0u8; 65];
                 if key.is_null() {
-                    key = value_string(e.values(), first, buf.as_mut_ptr());
+                    key = value_string(first, buf.as_mut_ptr());
                     if key.is_null() {
                         return 0;
                     }
                 }
-                let item = dict_find(e.values(), (*ret).data.dict, key, keylen);
+                let item = dict_find((*ret).data.dict, key, keylen);
                 if item.is_null() && verbose {
                     dict_key_error(e, keylen, key);
                 }
@@ -672,8 +655,8 @@ parser!(eval_index_inner, (e, ret: *mut Value, range: bool, first: *mut Value, s
                     return 0;
                 }
                 let mut tmp = core::mem::MaybeUninit::uninit();
-                value_copy(e.values(), ptr::addr_of!((*item).value), tmp.as_mut_ptr());
-                clear_value(e.values(), ret);
+                value_copy(ptr::addr_of!((*item).value), tmp.as_mut_ptr());
+                clear_value(ret);
                 ptr::copy_nonoverlapping(tmp.as_ptr(), ret, 1);
             }
             _ => {}
@@ -689,17 +672,17 @@ parser!(handle_subscript, (e, arg: *mut *const u8, ret: *mut Value, context: *mu
         let mut lua_name = ptr::null();
         if is_lua_partial(e, ret) {
             if !evaluate {
-                clear_value(e.values(), ret);
+                clear_value(ret);
             }
             if **arg != b'.' {
-                clear_value(e.values(), ret);
+                clear_value(ret);
                 result = 0;
             } else {
                 *arg = (*arg).add(1);
                 lua_name = *arg;
                 let len = check_luafunc_name(e, *arg, true);
                 if len == 0 {
-                    clear_value(e.values(), ret);
+                    clear_value(ret);
                     result = 0;
                 }
                 *arg = (*arg).add(len as usize);
@@ -721,15 +704,14 @@ parser!(handle_subscript, (e, arg: *mut *const u8, ret: *mut Value, context: *mu
                     evaluate,
                     dict,
                     ptr::null_mut(),
-                    lua_name,
-                );
+                    lua_name);
                 if crate::value::expression::evaluator::vars::retired::reovim_evaluator_aborting() {
                     if result == 1 {
-                        clear_value(e.values(), ret);
+                        clear_value(ret);
                     }
                     result = 0;
                 }
-                dict_unref(e.values(), dict);
+                dict_unref(dict);
                 dict = ptr::null_mut();
             } else if **arg == b'-' {
                 result = if *(*arg).add(2) == b'{' {
@@ -738,7 +720,7 @@ parser!(handle_subscript, (e, arg: *mut *const u8, ret: *mut Value, context: *mu
                     eval_method(e, arg.cast(), ret, context, verbose)
                 };
             } else {
-                dict_unref(e.values(), dict);
+                dict_unref(dict);
                 dict = if (*ret).kind == DICT {
                     (*ret).data.dict
                 } else {
@@ -748,7 +730,7 @@ parser!(handle_subscript, (e, arg: *mut *const u8, ret: *mut Value, context: *mu
                     (*dict).refs += 1;
                 }
                 if eval_index(e, arg.cast(), ret, context, verbose) == 0 {
-                    clear_value(e.values(), ret);
+                    clear_value(ret);
                     result = 0;
                 }
             }
@@ -756,7 +738,7 @@ parser!(handle_subscript, (e, arg: *mut *const u8, ret: *mut Value, context: *mu
         if !dict.is_null() && matches!((*ret).kind, FUNC | PARTIAL) {
             set_selfdict(e, ret, dict);
         }
-        dict_unref(e.values(), dict);
+        dict_unref(dict);
         result
     }
 });
@@ -769,7 +751,7 @@ parser!(set_selfdict, (e, ret: *mut Value, dict: *mut Dict) -> (), {
                 return;
             }
         }
-        userfunc::reovim_user_make_partial(gc::user_host(), dict, ret);
+        userfunc::reovim_user_make_partial(dict, ret);
     }
 });
 parser!(var_item_copy, (e, conversion: *const c_void, source: *const Value, target: *mut Value, deep: bool, copy_id: i32) -> i32, {
@@ -779,32 +761,29 @@ parser!(var_item_copy, (e, conversion: *const c_void, source: *const Value, targ
             (crate::value::typval_retired::reovim_value_message)(
                 c"E698: Variable nested too deep for making a copy"
                     .as_ptr()
-                    .cast(),
-            );
+                    .cast());
             return 0;
         }
         super::retired::hosts::parser_copy_recurse_set(cur_copy + 1);
         let mut result = 1;
         match (*source).kind {
             NUMBER | FLOAT | FUNC | PARTIAL | BOOL | SPECIAL => {
-                value_copy(e.values(), source, target)
+                value_copy(source, target)
             }
             STRING => {
                 if conversion.is_null()
                     || (*conversion.cast::<crate::value::mbyte::Conversion>()).kind == 0
                     || (*source).data.string.is_null()
                 {
-                    value_copy(e.values(), source, target);
+                    value_copy(source, target);
                 } else {
                     (*target).kind = STRING;
                     (*target).lock = 0;
-                    let mut s = crate::value::mbyte::reovim_string_convert_ext(conversion.cast(), (*source).data.string, ptr::null_mut(), ptr::null_mut(), lifecycle::mbyte_host());
+                    let mut s = crate::value::mbyte::reovim_string_convert_ext(conversion.cast(), (*source).data.string, ptr::null_mut(), ptr::null_mut());
                     if s.is_null() {
                         s = duplicate(
-                            e.values(),
                             (*source).data.string,
-                            garray::string_len((*source).data.string),
-                        );
+                            garray::string_len((*source).data.string));
                     }
                     (*target).data.string = s;
                 }
@@ -822,14 +801,14 @@ parser!(var_item_copy, (e, conversion: *const c_void, source: *const Value, targ
                     }
                     copy
                 } else {
-                    list_copy(e.values(), conversion, list, deep, copy_id)
+                    list_copy(conversion, list, deep, copy_id)
                 };
                 (*target).data.list = out;
                 if out.is_null() && !list.is_null() {
                     result = 0;
                 }
             }
-            BLOB => blob_copy(e.values(), (*source).data.blob, target),
+            BLOB => blob_copy((*source).data.blob, target),
             DICT => {
                 (*target).kind = DICT;
                 (*target).lock = 0;
@@ -841,7 +820,7 @@ parser!(var_item_copy, (e, conversion: *const c_void, source: *const Value, targ
                     (*copy).refs += 1;
                     copy
                 } else {
-                    dict_copy(e.values(), conversion, dict, deep, copy_id)
+                    dict_copy(conversion, dict, deep, copy_id)
                 };
                 (*target).data.dict = out;
                 if out.is_null() && !dict.is_null() {
@@ -854,8 +833,7 @@ parser!(var_item_copy, (e, conversion: *const c_void, source: *const Value, targ
             }
         }
         super::retired::hosts::parser_copy_recurse_set(
-            super::retired::hosts::parser_copy_recurse_get() - 1,
-        );
+            super::retired::hosts::parser_copy_recurse_get() - 1);
         result
     }
 });
@@ -920,7 +898,7 @@ parser!(var_flavour, (e, source: *const u8) -> i32, {
 parser!(get_v_event, (e, saved: *mut SavedEvent) -> *mut Dict, {
     unsafe {
         let _ = e;
-        let vr = lifecycle::var_runtime_host(); let event = vars::reovim_vars_get_dict(*(*vr).init_indices().add(4), vr);
+        let event = vars::reovim_vars_get_dict(*super::vars::retired::var_runtime_host::init_indices().add(4));
         let table = ptr::addr_of_mut!((*event).table);
         (*saved).saved = (*table).used > 0;
         if (*saved).saved {
@@ -932,7 +910,7 @@ parser!(get_v_event, (e, saved: *mut SavedEvent) -> *mut Dict, {
 });
 parser!(restore_v_event, (e, event: *mut Dict, saved: *mut SavedEvent) -> (), {
     unsafe {
-        dict_free_contents(e.values(), event);
+        dict_free_contents(event);
         let table = ptr::addr_of_mut!((*event).table);
         if (*saved).saved {
             ptr::copy_nonoverlapping(ptr::addr_of!((*saved).table), table, 1);
@@ -949,8 +927,7 @@ parser!(eval_expr_ext, (e, source: *mut u8, command: *mut c_void, simple: bool) 
             e,
             &mut context,
             command,
-            !command.is_null() && e.command_skip(command),
-        );
+            !command.is_null() && eval_host::command_skip(command));
         let mut result = 2;
         if simple {
             result = eval0_simple_funccal(e, source, tv, command, &mut context);
@@ -976,8 +953,8 @@ parser!(call_func_retstr, (e, name: *const u8, argc: i32, args: *mut Value) -> *
         }
         let mut buf = [0u8; 65];
         let s = string_value(e, ret.as_ptr(), &mut buf);
-        let out = duplicate(e.values(), s, garray::string_len(s));
-        clear_value(e.values(), ret.as_mut_ptr());
+        let out = duplicate(s, garray::string_len(s));
+        clear_value(ret.as_mut_ptr());
         out.cast()
     }
 });
@@ -988,7 +965,7 @@ parser!(call_func_retlist, (e, name: *const u8, argc: i32, args: *mut Value) -> 
             return ptr::null_mut();
         }
         if (*ret.as_ptr()).kind != LIST {
-            clear_value(e.values(), ret.as_mut_ptr());
+            clear_value(ret.as_mut_ptr());
             return ptr::null_mut();
         }
         (*ret.as_ptr()).data.list.cast()
@@ -996,11 +973,11 @@ parser!(call_func_retlist, (e, name: *const u8, argc: i32, args: *mut Value) -> 
 });
 parser!(buf_byteidx_to_charidx, (e, buffer: *mut c_void, line: i32, byte: i32) -> i32, {
     unsafe {
-        if buffer.is_null() || !e.buffer_loaded(buffer) {
+        if buffer.is_null() || !eval_host::buffer_loaded(buffer) {
             return -1;
         }
         let line = line.min(*buffer.byte_add(crate::value::window::BUF_LINES).cast::<i32>());
-        let s = crate::storage::memline::reovim_ml_get_buf(buffer, line, lifecycle::memline_host());
+        let s = crate::storage::memline::reovim_ml_get_buf(buffer, line);
         if *s == 0 {
             return 0;
         }
@@ -1019,11 +996,11 @@ parser!(buf_byteidx_to_charidx, (e, buffer: *mut c_void, line: i32, byte: i32) -
 parser!(buf_charidx_to_byteidx, (e, buffer: *mut c_void, line: i32, character: i32) -> i32, {
     unsafe {
         let mut character = character;
-        if buffer.is_null() || !e.buffer_loaded(buffer) {
+        if buffer.is_null() || !eval_host::buffer_loaded(buffer) {
             return -1;
         }
         let line = line.min(*buffer.byte_add(crate::value::window::BUF_LINES).cast::<i32>());
-        let s = crate::storage::memline::reovim_ml_get_buf(buffer, line, lifecycle::memline_host());
+        let s = crate::storage::memline::reovim_ml_get_buf(buffer, line);
         let mut p = s;
         while *p != 0 {
             character = character.wrapping_sub(1);
@@ -1039,14 +1016,14 @@ parser!(typval_tostring, (e, tv: *mut Value, quotes: bool) -> *mut u8, {
     unsafe {
         if tv.is_null() {
             let s = c"(does not exist)".as_ptr().cast();
-            duplicate(e.values(), s, 16)
+            duplicate(s, 16)
         } else if !quotes && (*tv).kind == STRING {
             let s = if (*tv).data.string.is_null() {
-                e.values().empty()
+                crate::value::host::empty()
             } else {
                 (*tv).data.string
             };
-            duplicate(e.values(), s, garray::string_len(s))
+            duplicate(s, garray::string_len(s))
         } else {
             encode_tv2string(e, tv, ptr::null_mut())
         }
@@ -1056,32 +1033,25 @@ parser!(var_set_global, (e, name: *const u8, value: Value) -> (), {
     unsafe {
         let mut value = value;
         let mut saved = core::mem::MaybeUninit::<SavedCall>::uninit();
-        userfunc::reovim_user_save_funccal(gc::user_host(), saved.as_mut_ptr().cast());
-        e.set_var(name, garray::string_len(name), &mut value, false);
-        userfunc::reovim_user_restore_funccal(gc::user_host());
+        userfunc::reovim_user_save_funccal(saved.as_mut_ptr().cast());
+        eval_host::set_var(name, garray::string_len(name), &mut value, false);
+        userfunc::reovim_user_restore_funccal();
     }
 });
-#[repr(C)]
-pub struct VariableHost(pub u8);
-static VARIABLES: VariableHost = VariableHost(0);
 #[inline]
-fn variables<'a>(_e: &'a EvaluatorFrame<'_>) -> &'a VariableHost {
-    &VARIABLES
-}
-#[inline]
-unsafe fn string_value(e: &EvaluatorFrame<'_>, tv: *const Value, buf: &mut [u8; 65]) -> *const u8 {
+unsafe fn string_value(e: &EvaluatorFrame, tv: *const Value, buf: &mut [u8; 65]) -> *const u8 {
     unsafe {
-        let s = value_string(e.values(), tv, buf.as_mut_ptr());
-        if s.is_null() { e.values().empty() } else { s }
+        let s = value_string(tv, buf.as_mut_ptr());
+        if s.is_null() { crate::value::host::empty() } else { s }
     }
 }
 #[inline]
-unsafe fn append(e: &EvaluatorFrame<'_>, array: *mut GArray, source: *const u8, len: usize) {
+unsafe fn append(e: &EvaluatorFrame, array: *mut GArray, source: *const u8, len: usize) {
     unsafe {
         if len == 0 {
             return;
         }
-        garray::grow(e.values().array(), array, len as i32);
+        garray::grow(array, len as i32);
         ptr::copy(source, (*array).data.add((*array).len as usize), len);
         (*array).len += len as i32;
     }
@@ -1144,8 +1114,8 @@ parser!(eval_all_expr_in_str, (e, source: *mut u8) -> *mut u8, {
             if escaped {
                 p = p.add(1);
             } else if *p == b'}' {
-                (crate::value::typval_retired::reovim_value_string_error)(e.stray_curly(), source);
-                garray::clear(e.values().array(), &mut array);
+                (crate::value::typval_retired::reovim_value_string_error)(eval_host::stray_curly(), source);
+                garray::clear(&mut array);
                 return ptr::null_mut();
             }
             append(e, &mut array, start, p.offset_from(start) as usize);
@@ -1158,7 +1128,7 @@ parser!(eval_all_expr_in_str, (e, source: *mut u8) -> *mut u8, {
             }
             p = eval_one_expr_in_str(e, p, &mut array, true);
             if p.is_null() {
-                garray::clear(e.values().array(), &mut array);
+                garray::clear(&mut array);
                 return ptr::null_mut();
             }
         }
@@ -1182,31 +1152,29 @@ parser!(ex_let_env, (e, source: *mut u8, tv: *const Value, constant: bool, endch
         if !operation.is_null() && b"+-*/%".contains(&*operation) {
             (crate::value::typval_retired::reovim_value_string_error)(
                 c"E734: Wrong variable type for %s=".as_ptr().cast(),
-                operation,
-            );
+                operation);
             return ptr::null_mut();
         }
         if !endchars.is_null()
             && crate::text::reovim_text_find_nul(
                 endchars,
-                *whitespace(arg.cast_mut()) as std::ffi::c_char,
-            )
+                *whitespace(arg.cast_mut()) as std::ffi::c_char)
             .is_null()
         {
             (crate::value::typval_retired::reovim_value_message)(c"E18: Unexpected characters in :let".as_ptr().cast());
             return ptr::null_mut();
         }
-        if e.secure() {
+        if eval_host::secure() {
             return ptr::null_mut();
         }
         let end = name.add(len as usize).cast_mut();
         let saved = *end;
         *end = 0;
         let mut buf = [0u8; 65];
-        let mut s = value_string(e.values(), tv, buf.as_mut_ptr());
+        let mut s = value_string(tv, buf.as_mut_ptr());
         let mut owned: Vec<u8> = Vec::new();
         if !s.is_null() && !operation.is_null() && *operation == b'.' {
-            let previous = e.getenv(name);
+            let previous = eval_host::getenv(name);
             if !previous.is_null() {
                 let prev_bytes = core::ffi::CStr::from_ptr(previous.cast()).to_bytes();
                 let s_bytes = core::ffi::CStr::from_ptr(s.cast()).to_bytes();
@@ -1238,15 +1206,13 @@ parser!(ex_let_register, (e, source: *mut u8, tv: *const Value, constant: bool, 
         if !operation.is_null() && b"+-*/%".contains(&*operation) {
             (crate::value::typval_retired::reovim_value_string_error)(
                 c"E734: Wrong variable type for %s=".as_ptr().cast(),
-                operation,
-            );
+                operation);
             return ptr::null_mut();
         }
         if !endchars.is_null()
             && crate::text::reovim_text_find_nul(
                 endchars,
-                *whitespace(arg.add(1)) as std::ffi::c_char,
-            )
+                *whitespace(arg.add(1)) as std::ffi::c_char)
             .is_null()
         {
             (crate::value::typval_retired::reovim_value_message)(c"E18: Unexpected characters in :let".as_ptr().cast());
@@ -1258,7 +1224,7 @@ parser!(ex_let_register, (e, source: *mut u8, tv: *const Value, constant: bool, 
             i32::from(*arg as i8)
         };
         let mut buf = [0u8; 65];
-        let mut s = value_string(e.values(), tv, buf.as_mut_ptr());
+        let mut s = value_string(tv, buf.as_mut_ptr());
         let mut owned: Vec<u8> = Vec::new();
         if !s.is_null() && !operation.is_null() && *operation == b'.' {
             let previous = crate::upcalls_l5_input::reovim_upcall_l5i_reg_get_contents(register, 2).cast::<u8>();
@@ -1294,8 +1260,7 @@ parser!(do_unlet_var, (e, value: *mut LValue, name_end: *mut u8, command: *mut c
                     e,
                     (*value).name,
                     (*value).len,
-                    (*command.cast::<userfunc::ExCommand>()).force != 0,
-                )
+                    (*command.cast::<userfunc::ExCommand>()).force != 0)
             };
             *name_end = saved;
             return result;
@@ -1305,15 +1270,13 @@ parser!(do_unlet_var, (e, value: *mut LValue, name_end: *mut u8, command: *mut c
                 &e.expression,
                 (*(*value).list).lock,
                 (*value).name,
-                (*value).len,
-            ))
+                (*value).len))
             || (!(*value).dict.is_null()
                 && value_check_lock(
                     &e.expression,
                     (*(*value).dict).lock,
                     (*value).name,
-                    (*value).len,
-                ))
+                    (*value).len))
         {
             return 0;
         }
@@ -1324,10 +1287,9 @@ parser!(do_unlet_var, (e, value: *mut LValue, name_end: *mut u8, command: *mut c
                 (*value).item,
                 (*value).first,
                 !(*value).empty_end,
-                (*value).last,
-            );
+                (*value).last);
         } else if !(*value).list.is_null() {
-            list_item_remove(e.values(), (*value).list, (*value).item);
+            list_item_remove((*value).list, (*value).item);
         } else {
             let dict = (*value).dict;
             debug_assert!(!dict.is_null());
@@ -1336,14 +1298,14 @@ parser!(do_unlet_var, (e, value: *mut LValue, name_end: *mut u8, command: *mut c
             let mut old = core::mem::MaybeUninit::uninit();
             let mut key = ptr::null_mut();
             if watched {
-                value_copy(e.values(), ptr::addr_of!((*item).value), old.as_mut_ptr());
+                value_copy(ptr::addr_of!((*item).value), old.as_mut_ptr());
                 let source = ptr::addr_of!((*item).key).cast::<u8>();
-                key = duplicate(e.values(), source, garray::string_len(source));
+                key = duplicate(source, garray::string_len(source));
             }
-            dict_item_remove(e.values(), dict, item);
+            dict_item_remove(dict, item);
             if watched {
                 tv_dict_watcher_notify(&e.expression, dict, key, ptr::null_mut(), old.as_mut_ptr());
-                clear_value(e.values(), old.as_mut_ptr());
+                clear_value(old.as_mut_ptr());
                 crate::allocation::xfree(key.cast());
             }
         }
@@ -1356,12 +1318,12 @@ parser!(do_unlet, (e, name: *const u8, len: usize, force: bool) -> i32, {
         let mut dict = ptr::null_mut();
         let mut table = find_var_ht_dict(e, name, len, &mut varname, &mut dict);
         if !table.is_null() && *varname != 0 {
-            let mut d = userfunc::reovim_user_get_current_funccal_dict(gc::user_host(), table);
+            let mut d = userfunc::reovim_user_get_current_funccal_dict(table);
             if d.is_null() {
-                d = if table == ptr::addr_of_mut!((*e.global_dict()).table) {
-                    e.global_dict()
-                } else if table == e.compat_table() {
-                    e.vim_dict()
+                d = if table == ptr::addr_of_mut!((*eval_host::global_dict()).table) {
+                    eval_host::global_dict()
+                } else if table == eval_host::compat_table() {
+                    eval_host::vim_dict()
                 } else {
                     let item =
                         find_var_in_ht(e, table, i32::from(*name as i8), c"".as_ptr().cast(), 0, 0);
@@ -1376,12 +1338,11 @@ parser!(do_unlet, (e, name: *const u8, len: usize, force: bool) -> i32, {
                 (*table).array,
                 (*table).mask,
                 varname,
-                e.values().removed(),
-            );
-            if (*slot).key.is_null() || (*slot).key == e.values().removed() {
-                slot = userfunc::reovim_user_find_hi_in_scoped_ht(gc::user_host(), name, &mut table);
+                crate::value::host::removed());
+            if (*slot).key.is_null() || (*slot).key == crate::value::host::removed() {
+                slot = userfunc::reovim_user_find_hi_in_scoped_ht(name, &mut table);
             }
-            if !slot.is_null() && !(*slot).key.is_null() && (*slot).key != e.values().removed() {
+            if !slot.is_null() && !(*slot).key.is_null() && (*slot).key != crate::value::host::removed() {
                 let item = dict_slot_item(slot);
                 if var_check_fixed(e, i32::from((*item).flags), name, usize::MAX)
                     || var_check_ro(e, i32::from((*item).flags), name, usize::MAX)
@@ -1395,18 +1356,17 @@ parser!(do_unlet, (e, name: *const u8, len: usize, force: bool) -> i32, {
                 let watched = watched(dict);
                 let mut old = core::mem::MaybeUninit::uninit();
                 if watched {
-                    value_copy(e.values(), ptr::addr_of!((*item).value), old.as_mut_ptr());
+                    value_copy(ptr::addr_of!((*item).value), old.as_mut_ptr());
                 }
-                vars::reovim_vars_delete(table, slot, lifecycle::var_runtime_host());
+                vars::reovim_vars_delete(table, slot);
                 if watched {
                     tv_dict_watcher_notify(
                         &e.expression,
                         dict,
                         varname,
                         ptr::null_mut(),
-                        old.as_mut_ptr(),
-                    );
-                    clear_value(e.values(), old.as_mut_ptr());
+                        old.as_mut_ptr());
+                    clear_value(old.as_mut_ptr());
                 }
                 return 1;
             }
@@ -1421,8 +1381,8 @@ parser!(do_unlet, (e, name: *const u8, len: usize, force: bool) -> i32, {
 });
 parser!(set_reg_var, (e, register: i32) -> (), {
     unsafe {
-        let index = *variables(e).indices();
-        let item = e.variable_slot(index);
+        let index = *var_host::indices();
+        let item = eval_host::variable_slot(index);
         let value = ptr::addr_of_mut!((*item).value);
         let name = [
             if register == 0 || register == 32 {
@@ -1439,7 +1399,7 @@ parser!(set_reg_var, (e, register: i32) -> (), {
 });
 parser!(v_exception, (e, old: *mut u8) -> *mut u8, {
     unsafe {
-        let item = e.variable_slot(*variables(e).indices().add(1));
+        let item = eval_host::variable_slot(*var_host::indices().add(1));
         if old.is_null() {
             (*item).value.data.string
         } else {
@@ -1450,7 +1410,7 @@ parser!(v_exception, (e, old: *mut u8) -> *mut u8, {
 });
 parser!(v_throwpoint, (e, old: *mut u8) -> *mut u8, {
     unsafe {
-        let item = e.variable_slot(*variables(e).indices().add(2));
+        let item = eval_host::variable_slot(*var_host::indices().add(2));
         if old.is_null() {
             (*item).value.data.string
         } else {
@@ -1461,14 +1421,14 @@ parser!(v_throwpoint, (e, old: *mut u8) -> *mut u8, {
 });
 parser!(set_vcount, (e, count: i64, count1: i64, previous: bool) -> (), {
     unsafe {
-        let ids = variables(e).indices();
-        let current = e.variable_slot(*ids.add(4));
+        let ids = var_host::indices();
+        let current = eval_host::variable_slot(*ids.add(4));
         if previous {
-            let prev = e.variable_slot(*ids.add(3));
+            let prev = eval_host::variable_slot(*ids.add(3));
             (*prev).value.data.number = (*current).value.data.number;
         }
         (*current).value.data.number = count;
-        let second = e.variable_slot(*ids.add(5));
+        let second = eval_host::variable_slot(*ids.add(5));
         (*second).value.data.number = count1;
     }
 });
@@ -1485,9 +1445,9 @@ parser!(var_exists, (e, source: *const u8) -> bool, {
                 eval_variable(e, name, len, tv.as_mut_ptr(), ptr::null_mut(), false, true) == 1;
             if result {
                 result =
-                    handle_subscript(e, &mut arg, tv.as_mut_ptr(), e.evaluate_context(), false) == 1;
+                    handle_subscript(e, &mut arg, tv.as_mut_ptr(), eval_host::evaluate_context(), false) == 1;
                 if result {
-                    clear_value(e.values(), tv.as_mut_ptr());
+                    clear_value(tv.as_mut_ptr());
                 }
             }
         }
@@ -1504,29 +1464,27 @@ parser!(var_redir_start, (e, name: *mut u8, append_value: bool) -> i32, {
             (crate::value::typval_retired::reovim_value_message)(c"E474: Invalid argument".as_ptr().cast());
             return 0;
         }
-        let h = variables(e);
-        *h.redir_name() = duplicate(e.values(), name, garray::string_len(name));
-        *h.redir_value() = crate::allocation::xcalloc(1, size_of::<LValue>()).cast();
+        *var_host::redir_name() = duplicate(name, garray::string_len(name));
+        *var_host::redir_value() = crate::allocation::xcalloc(1, size_of::<LValue>()).cast();
         ptr::write(
-            h.redir_array(),
+            var_host::redir_array(),
             GArray {
                 len: 0,
                 maxlen: 0,
                 itemsize: 1,
                 growsize: 500,
                 data: ptr::null_mut(),
-            },
-        );
-        *h.redir_end() = lvalue::reovim_lvalue_get((*lifecycle::var_runtime_host()).lvalue(), *h.redir_name(), ptr::null_mut(), *h.redir_value(), false, false, 0, 2);
-        let end = *h.redir_end();
-        if end.is_null() || (**h.redir_value()).name.is_null() || *end != 0 {
-            lvalue::reovim_lvalue_clear((*lifecycle::var_runtime_host()).lvalue(), *h.redir_value());
+            });
+        *var_host::redir_end() = lvalue::reovim_lvalue_get(super::vars::retired::var_runtime_host::lvalue(), *var_host::redir_name(), ptr::null_mut(), *var_host::redir_value(), false, false, 0, 2);
+        let end = *var_host::redir_end();
+        if end.is_null() || (**var_host::redir_value()).name.is_null() || *end != 0 {
+            lvalue::reovim_lvalue_clear(super::vars::retired::var_runtime_host::lvalue(), *var_host::redir_value());
             if !end.is_null() && *end != 0 {
-                (crate::value::typval_retired::reovim_value_string_error)(e.trailing_arg(), end);
+                (crate::value::typval_retired::reovim_value_string_error)(eval_host::trailing_arg(), end);
             } else {
                 (crate::value::typval_retired::reovim_value_string_error)(c"E475: Invalid argument: %s".as_ptr().cast(), name);
             }
-            *h.redir_end() = ptr::null_mut();
+            *var_host::redir_end() = ptr::null_mut();
             var_redir_stop(e);
             return 0;
         }
@@ -1536,12 +1494,12 @@ parser!(var_redir_start, (e, name: *mut u8, append_value: bool) -> i32, {
             kind: STRING,
             lock: 0,
             data: Payload {
-                string: e.values().empty().cast_mut(),
+                string: crate::value::host::empty().cast_mut(),
             },
         };
         lvalue::reovim_lvalue_set(
-            (*lifecycle::var_runtime_host()).lvalue(),
-            *h.redir_value(),
+            super::vars::retired::var_runtime_host::lvalue(),
+            *var_host::redir_value(),
             end,
             &mut tv,
             true,
@@ -1550,11 +1508,10 @@ parser!(var_redir_start, (e, name: *mut u8, append_value: bool) -> i32, {
                 c".".as_ptr().cast()
             } else {
                 c"=".as_ptr().cast()
-            },
-        );
-        lvalue::reovim_lvalue_clear((*lifecycle::var_runtime_host()).lvalue(), *h.redir_value());
+            });
+        lvalue::reovim_lvalue_clear(super::vars::retired::var_runtime_host::lvalue(), *var_host::redir_value());
         if *e.expression.called_emsg() > before {
-            *h.redir_end() = ptr::null_mut();
+            *var_host::redir_end() = ptr::null_mut();
             var_redir_stop(e);
             return 0;
         }
@@ -1563,8 +1520,7 @@ parser!(var_redir_start, (e, name: *mut u8, append_value: bool) -> i32, {
 });
 parser!(var_redir_str, (e, source: *const u8, length: i32) -> (), {
     unsafe {
-        let h = variables(e);
-        if (*h.redir_value()).is_null() {
+        if (*var_host::redir_value()).is_null() {
             return;
         }
         let len = if length == -1 {
@@ -1572,56 +1528,53 @@ parser!(var_redir_str, (e, source: *const u8, length: i32) -> (), {
         } else {
             length as usize
         };
-        append(e, h.redir_array(), source, len);
+        append(e, var_host::redir_array(), source, len);
     }
 });
 parser!(var_redir_stop, (e) -> (), {
     unsafe {
-        let h = variables(e);
-        if !(*h.redir_value()).is_null() {
-            if !(*h.redir_end()).is_null() {
-                append(e, h.redir_array(), c"".as_ptr().cast(), 1);
+        if !(*var_host::redir_value()).is_null() {
+            if !(*var_host::redir_end()).is_null() {
+                append(e, var_host::redir_array(), c"".as_ptr().cast(), 1);
                 let mut tv = Value {
                     kind: STRING,
                     lock: 0,
                     data: Payload {
-                        string: (*h.redir_array()).data,
+                        string: (*var_host::redir_array()).data,
                     },
                 };
-                *h.redir_end() = lvalue::reovim_lvalue_get((*lifecycle::var_runtime_host()).lvalue(), *h.redir_name(), ptr::null_mut(), *h.redir_value(), false, false, 0, 2);
-                if !(*h.redir_end()).is_null() && !(**h.redir_value()).name.is_null() {
+                *var_host::redir_end() = lvalue::reovim_lvalue_get(super::vars::retired::var_runtime_host::lvalue(), *var_host::redir_name(), ptr::null_mut(), *var_host::redir_value(), false, false, 0, 2);
+                if !(*var_host::redir_end()).is_null() && !(**var_host::redir_value()).name.is_null() {
                     lvalue::reovim_lvalue_set(
-                        (*lifecycle::var_runtime_host()).lvalue(),
-                        *h.redir_value(),
-                        *h.redir_end(),
+                        super::vars::retired::var_runtime_host::lvalue(),
+                        *var_host::redir_value(),
+                        *var_host::redir_end(),
                         &mut tv,
                         false,
                         false,
-                        c".".as_ptr().cast(),
-                    );
+                        c".".as_ptr().cast());
                 }
-                lvalue::reovim_lvalue_clear((*lifecycle::var_runtime_host()).lvalue(), *h.redir_value());
+                lvalue::reovim_lvalue_clear(super::vars::retired::var_runtime_host::lvalue(), *var_host::redir_value());
             }
-            crate::allocation::xfree((*h.redir_array()).data.cast());
-            (*h.redir_array()).data = ptr::null_mut();
-            crate::allocation::xfree((*h.redir_value()).cast());
-            *h.redir_value() = ptr::null_mut();
+            crate::allocation::xfree((*var_host::redir_array()).data.cast());
+            (*var_host::redir_array()).data = ptr::null_mut();
+            crate::allocation::xfree((*var_host::redir_value()).cast());
+            *var_host::redir_value() = ptr::null_mut();
         }
-        crate::allocation::xfree((*h.redir_name()).cast());
-        *h.redir_name() = ptr::null_mut();
+        crate::allocation::xfree((*var_host::redir_name()).cast());
+        *var_host::redir_name() = ptr::null_mut();
     }
 });
 parser!(cat_prefix_varname, (e, prefix: i32, name: *const u8) -> *mut u8, {
     unsafe {
-        let h = variables(e);
         let n = garray::string_len(name);
         let len = n + 3;
-        if len > *h.prefix_capacity() {
-            crate::allocation::xfree((*h.prefix_buffer()).cast());
-            *h.prefix_capacity() = len + 10;
-            *h.prefix_buffer() = crate::allocation::xmalloc(len + 10).cast();
+        if len > *var_host::prefix_capacity() {
+            crate::allocation::xfree((*var_host::prefix_buffer()).cast());
+            *var_host::prefix_capacity() = len + 10;
+            *var_host::prefix_buffer() = crate::allocation::xmalloc(len + 10).cast();
         }
-        let out = *h.prefix_buffer();
+        let out = *var_host::prefix_buffer();
         *out = prefix as u8;
         *out.add(1) = b':';
         ptr::copy_nonoverlapping(name, out.add(2), n + 1);
@@ -1712,7 +1665,7 @@ parser!(fname_trans_sid, (e, name: *const u8, buffer: *mut u8, owned: *mut *mut 
             return name.cast_mut();
         }
         let suffix = &name_bytes[prefix as usize..];
-        let (sid_buf, used, err) = format_sid_prefix_bytes(name_bytes, *e.script_id());
+        let (sid_buf, used, err) = format_sid_prefix_bytes(name_bytes, *eval_host::script_id());
         if let Some(code) = err {
             *error = code;
         }
@@ -1747,7 +1700,7 @@ parser!(get_func_arity, (e, name: *const u8, required: *mut i32, optional: *mut 
             let mut error = 5;
             let translated = fname_trans_sid(e, name, buffer.as_mut_ptr(), &mut owned, &mut error);
             let function = if error == 5 {
-                e.find_function(translated)
+                eval_host::find_function(translated)
             } else {
                 ptr::null_mut()
             };
@@ -1777,8 +1730,7 @@ parser!(deref_func_name, (e, name: *const u8, length: *mut i32, partial: *mut *m
             name,
             *length as usize,
             ptr::null_mut(),
-            i32::from(no_autoload),
-        );
+            i32::from(no_autoload));
         if item.is_null() {
             return name.cast_mut();
         }
@@ -1791,7 +1743,7 @@ parser!(deref_func_name, (e, name: *const u8, length: *mut i32, partial: *mut *m
                 let name = (*tv).data.string;
                 if name.is_null() {
                     *length = 0;
-                    e.values().empty().cast_mut()
+                    crate::value::host::empty().cast_mut()
                 } else {
                     *length = garray::string_len(name) as i32;
                     name
@@ -1801,7 +1753,7 @@ parser!(deref_func_name, (e, name: *const u8, length: *mut i32, partial: *mut *m
                 let p = (*tv).data.pointer.cast::<Partial>();
                 if p.is_null() {
                     *length = 0;
-                    return e.values().empty().cast_mut();
+                    return crate::value::host::empty().cast_mut();
                 }
                 if !partial.is_null() {
                     *partial = p;
@@ -1834,15 +1786,13 @@ parser!(func_call, (e, name: *mut u8, args: *const Value, partial: *mut Partial,
                 break;
             }
             value_copy(
-                e.values(),
                 ptr::addr_of!((*item).value),
-                argv.as_mut_ptr().add(argc as usize),
-            );
+                argv.as_mut_ptr().add(argc as usize));
             argc += 1;
             item = (*item).next;
         }
         if valid {
-            let line = e.cursor_line();
+            let line = eval_host::cursor_line();
             let mut call = FuncExec {
                 firstline: line,
                 lastline: line,
@@ -1850,11 +1800,11 @@ parser!(func_call, (e, name: *mut u8, args: *const Value, partial: *mut Partial,
                 selfdict: dict,
                 ..FuncExec::evaluated()
             };
-            result = e.call_func(name, -1, ret, argc, argv.as_mut_ptr(), &mut call);
+            result = eval_host::call_func(name, -1, ret, argc, argv.as_mut_ptr(), &mut call);
         }
         while argc > 0 {
             argc -= 1;
-            clear_value(e.values(), argv.as_mut_ptr().add(argc as usize));
+            clear_value(argv.as_mut_ptr().add(argc as usize));
         }
         result
     }
@@ -1904,8 +1854,7 @@ parser!(get_func_tv, (e, name: *const u8, length: i32, ret: *mut Value, arg: *mu
                 (*partial).argc
             },
             argv.as_mut_ptr(),
-            &mut argc,
-        );
+            &mut argc);
         debug_assert!(matches!(result, 0 | 1));
         if result == 1 {
             let mut saved = 0;
@@ -1920,11 +1869,10 @@ parser!(get_func_tv, (e, name: *const u8, length: i32, ret: *mut Value, arg: *mu
                             itemsize: size_of::<*mut Value>() as i32,
                             growsize: 50,
                             data: ptr::null_mut(),
-                        },
-                    );
+                        });
                 }
                 for i in 0..argc {
-                    garray::grow(e.values().array(), array, 1);
+                    garray::grow(array, 1);
                     *(*array)
                         .data
                         .cast::<*mut Value>()
@@ -1933,21 +1881,20 @@ parser!(get_func_tv, (e, name: *const u8, length: i32, ret: *mut Value, arg: *mu
                     saved += 1;
                 }
             }
-            result = e.call_func(name, length, ret, argc, argv.as_mut_ptr(), call);
+            result = eval_host::call_func(name, length, ret, argc, argv.as_mut_ptr(), call);
             (*super::userfunc::retired::function_arguments()).len -= saved;
         } else if !crate::value::expression::evaluator::vars::retired::reovim_evaluator_aborting() && evaluate {
-            e.function_error(
+            eval_host::function_error(
                 if argc == 20 {
                     c"E740: Too many arguments for function %s".as_ptr().cast()
                 } else {
                     c"E116: Invalid arguments for function %s".as_ptr().cast()
                 },
-                name,
-            );
+                name);
         }
         while argc > 0 {
             argc -= 1;
-            clear_value(e.values(), argv.as_mut_ptr().add(argc as usize));
+            clear_value(argv.as_mut_ptr().add(argc as usize));
         }
         *arg = whitespace(p);
         result
@@ -1996,17 +1943,17 @@ parser!(encode_list_write, (e, data:*mut c_void, source:*const u8, len:usize)->(
             let out = if n == 0 {
                 ptr::null_mut()
             } else {
-                let out = duplicate(e.values(), source.add(start), n);
+                let out = duplicate(source.add(start), n);
                 if has_nul {
                     crate::text::reovim_text_memsub(out, 0, b'\n' as _, n);
                 }
                 out
             };
-            list_append_allocated(e.values(), list, out);
+            list_append_allocated(list, out);
             offset += 1;
         }
         if offset == len {
-            list_append_allocated(e.values(), list, ptr::null_mut());
+            list_append_allocated(list, ptr::null_mut());
         }
     }
 });
@@ -2033,8 +1980,7 @@ unsafe fn encode_read_single(
     state: *mut ListReader,
     output: *mut u8,
     capacity: usize,
-    read: *mut usize,
-) -> i32 {
+    read: *mut usize) -> i32 {
     unsafe {
         let mut used = 0usize;
         while used < capacity {
@@ -2155,10 +2101,9 @@ parser!(encode_vim_list_to_buf, (e, list:*const List, len_out:*mut usize, buffer
 });
 #[inline]
 unsafe fn encode_result<const KIND: i32>(
-    e: &EvaluatorFrame<'_>,
+    e: &EvaluatorFrame,
     tv: *mut Value,
-    len: *mut usize,
-) -> *mut u8 {
+    len: *mut usize) -> *mut u8 {
     unsafe {
         let mut array = GArray {
             len: 0,
@@ -2183,11 +2128,10 @@ unsafe fn encode_result<const KIND: i32>(
                 ptr::addr_of_mut!(array).cast(),
                 tv,
                 label.as_ptr().cast(),
-                KIND,
-            );
+                KIND);
             if KIND == 2 {
                 if result == 0 {
-                    garray::clear(e.values().array(), &mut array);
+                    garray::clear(&mut array);
                 }
             } else {
                 debug_assert_eq!(result, 1);
@@ -2224,14 +2168,14 @@ parser!(encode_check_json_key, (e, tv:*const Value)->bool, {
         if (*dict).table.used != 2 {
             return false;
         }
-        let tag = dict_find(e.values(), dict, c"_TYPE".as_ptr().cast(), 5);
+        let tag = dict_find(dict, c"_TYPE".as_ptr().cast(), 5);
         if tag.is_null()
             || (*tag).value.kind != LIST
             || (*tag).value.data.list.cast_const() != encoding::retired::reovim_codec_msgpack_string()
         {
             return false;
         }
-        let value = dict_find(e.values(), dict, c"_VAL".as_ptr().cast(), 4);
+        let value = dict_find(dict, c"_VAL".as_ptr().cast(), 4);
         if value.is_null() || (*value).value.kind != LIST {
             return false;
         }
@@ -2259,7 +2203,7 @@ fn format_json_unicode_escape(c: i32) -> [u8; 6] {
 }
 
 #[inline]
-unsafe fn json_hex(e: &EvaluatorFrame<'_>, array: *mut GArray, c: i32) {
+unsafe fn json_hex(e: &EvaluatorFrame, array: *mut GArray, c: i32) {
     let bytes = format_json_unicode_escape(c);
     // SAFETY: `bytes` is a 6-byte stack array live for the duration of `append`.
     unsafe { append(e, array, bytes.as_ptr(), bytes.len()) };
@@ -2308,7 +2252,7 @@ parser!(convert_to_json_string, (e, array:*mut GArray, source:*const u8, len:usi
             }
         }
         append(e, array, c"\"".as_ptr().cast(), 1);
-        garray::grow(e.values().array(), array, size as i32);
+        garray::grow(array, size as i32);
         i = 0;
         let mut span_start = 0;
         while i < len {
@@ -2408,7 +2352,7 @@ parser!(conv_error, (e, message:*const u8, stack:*const c_void, object:*const u8
                     } else if list.item.is_null() {
                         list_len(list.list) - 1
                     } else {
-                        list_idx(e.values(), list.list, (*list.item).prev)
+                        list_idx(list.list, (*list.item).prev)
                     };
                     let item = if list.item.is_null() {
                         (*list.list).last
@@ -2447,16 +2391,15 @@ parser!(conv_error, (e, message:*const u8, stack:*const c_void, object:*const u8
             }
         }
         append(e, &mut array, c"".as_ptr().cast(), 1);
-        e.two_string_error(
+        eval_host::two_string_error(
             message,
             crate::value::typval_retired::reovim_value_translate(object),
             if size == 0 {
                 crate::value::typval_retired::reovim_value_translate(c"itself".as_ptr().cast())
             } else {
                 array.data
-            },
-        );
-        garray::clear(e.values().array(), &mut array);
+            });
+        garray::clear(&mut array);
         0
     }
 });
@@ -2464,17 +2407,17 @@ pub use crate::value::abi_types::ScriptContext;
 parser!(eval_to_string_safe, (e, source:*mut u8, sandbox:bool, simple:bool)->*mut u8, {
     unsafe {
         let mut saved = core::mem::MaybeUninit::<SavedCall>::uninit();
-        userfunc::reovim_user_save_funccal(gc::user_host(), saved.as_mut_ptr().cast());
+        userfunc::reovim_user_save_funccal(saved.as_mut_ptr().cast());
         if sandbox {
-            *e.sandbox().cast_mut() += 1;
+            *eval_host::sandbox().cast_mut() += 1;
         }
-        *e.textlock() += 1;
+        *eval_host::textlock() += 1;
         let result = eval_to_string_eap(e, source, false, ptr::null_mut(), simple);
         if sandbox {
-            *e.sandbox().cast_mut() -= 1;
+            *eval_host::sandbox().cast_mut() -= 1;
         }
-        *e.textlock() -= 1;
-        userfunc::reovim_user_restore_funccal(gc::user_host());
+        *eval_host::textlock() -= 1;
+        userfunc::reovim_user_restore_funccal();
         result
     }
 });
@@ -2484,14 +2427,14 @@ parser!(eval_foldexpr, (e, window:*const c_void, prefix:*mut i32)->i32, {
     unsafe {
         let script_context = (&raw mut super::retired::hosts::current_sctx).cast::<ScriptContext>();
         let saved = ptr::read(script_context);
-        let sandbox = crate::options::reovim_was_set_insecurely(window.cast_mut(), K_OPT_FOLDEXPR, 2, lifecycle::option_host()) != 0;
+        let sandbox = crate::options::reovim_was_set_insecurely(window.cast_mut(), K_OPT_FOLDEXPR, 2) != 0;
         let source = whitespace(super::retired::hosts::reovim_parser_window_expression(window, false));
         ptr::write(script_context, super::retired::hosts::reovim_parser_window_context(window));
-        *e.emsg_off() += 1;
+        *eval_host::emsg_off() += 1;
         if sandbox {
-            *e.sandbox().cast_mut() += 1;
+            *eval_host::sandbox().cast_mut() += 1;
         }
-        *e.textlock() += 1;
+        *eval_host::textlock() += 1;
         *prefix = 0;
         let mut tv = core::mem::MaybeUninit::<Value>::uninit();
         let result;
@@ -2500,8 +2443,7 @@ parser!(eval_foldexpr, (e, window:*const c_void, prefix:*mut i32)->i32, {
             source,
             tv.as_mut_ptr(),
             ptr::null_mut(),
-            e.evaluate_context(),
-        ) == 0
+            eval_host::evaluate_context()) == 0
         {
             result = 0;
         } else {
@@ -2518,66 +2460,63 @@ parser!(eval_foldexpr, (e, window:*const c_void, prefix:*mut i32)->i32, {
                 }
                 _ => 0,
             };
-            clear_value(e.values(), tv.as_mut_ptr());
+            clear_value(tv.as_mut_ptr());
         }
-        *e.emsg_off() -= 1;
+        *eval_host::emsg_off() -= 1;
         if sandbox {
-            *e.sandbox().cast_mut() -= 1;
+            *eval_host::sandbox().cast_mut() -= 1;
         }
-        *e.textlock() -= 1;
-        clear_evalarg(e, e.evaluate_context(), ptr::null_mut());
+        *eval_host::textlock() -= 1;
+        clear_evalarg(e, eval_host::evaluate_context(), ptr::null_mut());
         ptr::write(script_context, saved);
         result as i32
     }
 });
 parser!(eval_foldtext, (e, window:*const c_void, output:*mut c_void)->(), {
     unsafe {
-        let sandbox = crate::options::reovim_was_set_insecurely(window.cast_mut(), K_OPT_FOLDTEXT, 2, lifecycle::option_host()) != 0;
+        let sandbox = crate::options::reovim_was_set_insecurely(window.cast_mut(), K_OPT_FOLDTEXT, 2) != 0;
         let source = super::retired::hosts::reovim_parser_window_expression(window, true);
         let mut saved = core::mem::MaybeUninit::<SavedCall>::uninit();
-        userfunc::reovim_user_save_funccal(gc::user_host(), saved.as_mut_ptr().cast());
+        userfunc::reovim_user_save_funccal(saved.as_mut_ptr().cast());
         if sandbox {
-            *e.sandbox().cast_mut() += 1;
+            *eval_host::sandbox().cast_mut() += 1;
         }
-        *e.textlock() += 1;
+        *eval_host::textlock() += 1;
         let mut tv = core::mem::MaybeUninit::<Value>::uninit();
         if eval0_simple_funccal(
             e,
             source,
             tv.as_mut_ptr(),
             ptr::null_mut(),
-            e.evaluate_context(),
-        ) == 0
+            eval_host::evaluate_context()) == 0
         {
             super::retired::hosts::reovim_parser_empty_object(output);
         } else {
             if (*tv.as_ptr()).kind == LIST {
                 crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_parser_list_object(
                     tv.as_mut_ptr().cast(),
-                    output,
-                );
+                    output);
             } else {
                 let mut buf = [0u8; 65];
                 crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_parser_string_object(
                     string_value(e, tv.as_ptr(), &mut buf).cast(),
-                    output,
-                );
+                    output);
             }
-            clear_value(e.values(), tv.as_mut_ptr());
+            clear_value(tv.as_mut_ptr());
         }
-        clear_evalarg(e, e.evaluate_context(), ptr::null_mut());
+        clear_evalarg(e, eval_host::evaluate_context(), ptr::null_mut());
         if sandbox {
-            *e.sandbox().cast_mut() -= 1;
+            *eval_host::sandbox().cast_mut() -= 1;
         }
-        *e.textlock() -= 1;
-        userfunc::reovim_user_restore_funccal(gc::user_host());
+        *eval_host::textlock() -= 1;
+        userfunc::reovim_user_restore_funccal();
     }
 });
 use crate::ffi::libc_ext::{atol, strchr};
 parser!(do_string_sub, (e, source:*mut u8, length:usize, pattern:*mut u8, replacement:*mut u8, expression:*mut Value, flags:*const u8, result_len:*mut usize)->*mut u8, {
     unsafe {
-        let saved = *e.cpoptions();
-        *e.cpoptions() = e.empty_option();
+        let saved = *eval_host::cpoptions();
+        *eval_host::cpoptions() = eval_host::empty_option();
         let mut array = GArray {
             len: 0,
             maxlen: 0,
@@ -2586,14 +2525,14 @@ parser!(do_string_sub, (e, source:*mut u8, length:usize, pattern:*mut u8, replac
             data: ptr::null_mut(),
         };
         let mut reg: RegMatch = core::mem::zeroed();
-        reg.ignorecase = *e.ignorecase() != 0;
-        reg.program = e.regex_compile(pattern, 3);
+        reg.ignorecase = *eval_host::ignorecase() != 0;
+        reg.program = eval_host::regex_compile(pattern, 3);
         if !reg.program.is_null() {
             let mut tail = source;
             let end = source.add(length);
             let all = *flags == b'g';
             let mut zero = ptr::null_mut();
-            while e.regex_exec(&mut reg, source, tail.offset_from(source) as i32) {
+            while eval_host::regex_exec(&mut reg, source, tail.offset_from(source) as i32) {
                 if reg.start[0] == reg.end[0] {
                     if zero == reg.start[0] {
                         let n = cluster(&e.expression, tail);
@@ -2605,14 +2544,14 @@ parser!(do_string_sub, (e, source:*mut u8, length:usize, pattern:*mut u8, replac
                     zero = reg.start[0];
                 }
                 let sublen =
-                    crate::regex::reovim_vim_regsub(ptr::addr_of_mut!(reg).cast(), replacement, expression, tail, 0, 2, lifecycle::regex_host());
+                    crate::regex::reovim_vim_regsub(ptr::addr_of_mut!(reg).cast(), replacement, expression, tail, 0, 2);
                 if sublen <= 0 {
-                    garray::clear(e.values().array(), &mut array);
+                    garray::clear(&mut array);
                     break;
                 }
                 let space =
                     end.offset_from(tail) + sublen as isize - reg.end[0].offset_from(reg.start[0]);
-                garray::grow(e.values().array(), &mut array, space as i32);
+                garray::grow(&mut array, space as i32);
                 let prefix = reg.start[0].offset_from(tail) as i32;
                 ptr::copy(tail, array.data.add(array.len as usize), prefix as usize);
                 crate::regex::reovim_vim_regsub(
@@ -2621,9 +2560,7 @@ parser!(do_string_sub, (e, source:*mut u8, length:usize, pattern:*mut u8, replac
                     expression,
                     array.data.add((array.len + prefix) as usize),
                     sublen,
-                    3,
-                    lifecycle::regex_host(),
-                );
+                    3);
                 array.len += prefix + sublen - 1;
                 tail = reg.end[0];
                 if *tail == 0 || !all {
@@ -2634,11 +2571,10 @@ parser!(do_string_sub, (e, source:*mut u8, length:usize, pattern:*mut u8, replac
                 ptr::copy(
                     tail,
                     array.data.add(array.len as usize),
-                    garray::string_len(tail) + 1,
-                );
+                    garray::string_len(tail) + 1);
                 array.len += end.offset_from(tail) as i32;
             }
-            e.regex_free(reg.program);
+            eval_host::regex_free(reg.program);
         }
         let (copy, len) = if array.data.is_null() {
             (source, length)
@@ -2650,11 +2586,11 @@ parser!(do_string_sub, (e, source:*mut u8, length:usize, pattern:*mut u8, replac
         let prefix = garray::string_len(copy).min(len);
         ptr::copy_nonoverlapping(copy, out, prefix);
         ptr::write_bytes(out.add(prefix), 0, len + 1 - prefix);
-        garray::clear(e.values().array(), &mut array);
-        if *e.cpoptions() == e.empty_option() {
-            *e.cpoptions() = saved;
+        garray::clear(&mut array);
+        if *eval_host::cpoptions() == eval_host::empty_option() {
+            *eval_host::cpoptions() = saved;
         } else {
-            if **e.cpoptions() == 0 {
+            if **eval_host::cpoptions() == 0 {
                 let opt_val: crate::options::OptionValue = core::mem::transmute(OptionValue {
                     kind: 2,
                     data: OptionData {
@@ -2667,9 +2603,7 @@ parser!(do_string_sub, (e, source:*mut u8, length:usize, pattern:*mut u8, replac
                 crate::options::reovim_set_option_value_give_err(
                     crate::options::lookup::reovim_find_option(c"cpoptions".as_ptr().cast()),
                     opt_val,
-                    0,
-                    lifecycle::option_host(),
-                );
+                    0);
             }
             crate::options::strings::reovim_free_string_option(saved);
         }
@@ -2685,10 +2619,10 @@ macro_rules! parser_export {
         /// # Safety
         /// C-owned storage and arguments obey the original function's contract.
         #[allow(clippy::too_many_arguments)]
-        pub unsafe extern "C-unwind" fn $export(host: *const EvaluatorHost, $($arg:$ty),*) -> $ret {
+        pub unsafe extern "C-unwind" fn $export($($arg:$ty),*) -> $ret {
             // SAFETY: tables are immutable; callbacks retain no Rust references to mutable C state.
             unsafe {
-                let frame=EvaluatorFrame {host:&*host,expression:ExpressionFrame{host:&*(*host).expression(),variables:[std::cell::Cell::new(ptr::null_mut()),std::cell::Cell::new(ptr::null_mut())]}};
+                let frame=EvaluatorFrame { expression: ExpressionFrame { variables: [std::cell::Cell::new(ptr::null_mut()), std::cell::Cell::new(ptr::null_mut())] } };
                 $name(&frame,$($arg),*)
             }
         }
@@ -2770,55 +2704,50 @@ parser!(eval_method,(e,arg:*mut *mut u8,ret:*mut Value,context:*mut EvalArg,verb
    lua=name.add(6);*arg=crate::text::reovim_text_skipwhite(skip_luafunc_name(e,lua).cast_mut());(*arg).offset_from(lua) as i32
   }else{let n=get_name_len(e,arg.cast(),&mut alias,evaluate,true);if !alias.is_null(){name=alias;}n};
   let mut len=len;let mut owned=ptr::null_mut();let mut result=1;
-  if len<=0{if verbose{if lua.is_null(){(crate::value::typval_retired::reovim_value_message)(c"E260: Missing name after ->".as_ptr().cast());}else{(crate::value::typval_retired::reovim_value_string_error)(e.invexpr(),name);}}result=0;}
+  if len<=0{if verbose{if lua.is_null(){(crate::value::typval_retired::reovim_value_message)(c"E260: Missing name after ->".as_ptr().cast());}else{(crate::value::typval_retired::reovim_value_string_error)(eval_host::invexpr(),name);}}result=0;}
   else{
    *arg=crate::text::reovim_text_skipwhite(*arg);let mut paren=*arg;while *paren!=0 && *paren!=b'('{paren=paren.add(1);}
    if **arg!=b'(' && lua.is_null() && alias.is_null() && *paren==b'('{
     *arg=name;*paren=0;let mut reference=Value{kind:UNKNOWN,lock:0,data:Payload{number:0}};
     if eval7(e,arg,&mut reference,context,false)==0{*arg=name.add(len as usize);result=0;}
-    else if *crate::text::reovim_text_skipwhite(*arg)!=0{if verbose{(crate::value::typval_retired::reovim_value_string_error)(e.trailing_arg(),*arg);}result=0;}
+    else if *crate::text::reovim_text_skipwhite(*arg)!=0{if verbose{(crate::value::typval_retired::reovim_value_string_error)(eval_host::trailing_arg(),*arg);}result=0;}
     else if reference.kind==FUNC && !reference.data.string.is_null(){name=reference.data.string;reference.data.string=ptr::null_mut();owned=name;len=garray::string_len(name) as i32;}
     else if reference.kind==PARTIAL && !reference.data.pointer.is_null(){
      let partial=reference.data.pointer.cast::<Partial>();
      if (*partial).argc>0 || !(*partial).dict.is_null(){if verbose{(crate::value::typval_retired::reovim_value_message)(c"E1265: Cannot use a partial here".as_ptr().cast());}result=0;}
-     else{let source=crate::value::expression::evaluator::retired::hosts::expression_partial_name(partial.cast());name=duplicate(e.values(),source,garray::string_len(source));owned=name;if name.is_null(){result=0;name= *arg;}else{len=garray::string_len(name) as i32;}}
+     else{let source=crate::value::expression::evaluator::retired::hosts::expression_partial_name(partial.cast());name=duplicate(source,garray::string_len(source));owned=name;if name.is_null(){result=0;name= *arg;}else{len=garray::string_len(name) as i32;}}
     }else{if verbose{(crate::value::typval_retired::reovim_value_string_error)(c"E1085: Not a callable type: %s".as_ptr().cast(),name);}result=0;}
-    clear_value(e.values(),&mut reference);*paren=b'(';
+    clear_value(&mut reference);*paren=b'(';
    }
    if result==1{
     if **arg!=b'('{if verbose{(crate::value::typval_retired::reovim_value_string_error)(c"E107: Missing parentheses: %s".as_ptr().cast(),name);}result=0;}
     else if matches!(*(*arg).sub(1),b' '|b'\t'){if verbose{(crate::value::typval_retired::reovim_value_message)(c"E274: No white space allowed before parenthesis".as_ptr().cast());}result=0;}
     else if !lua.is_null(){if evaluate{
-        let partial=e.lua_partial();(*ret).kind=PARTIAL;(*ret).data.pointer=partial.cast();(*partial).refs+=1;}result=call_func_rettv(e,arg,context,ret,evaluate,ptr::null_mut(),&mut base,lua);}
+        let partial=eval_host::lua_partial();(*ret).kind=PARTIAL;(*ret).data.pointer=partial.cast();(*partial).refs+=1;}result=call_func_rettv(e,arg,context,ret,evaluate,ptr::null_mut(),&mut base,lua);}
     else{result=eval_func(e,arg,context,name,len,ret,i32::from(evaluate),&mut base);}
    }
   }
-  if evaluate{clear_value(e.values(),&mut base);}crate::allocation::xfree(owned.cast());if !alias.is_null(){crate::allocation::xfree(alias.cast());}result
+  if evaluate{clear_value(&mut base);}crate::allocation::xfree(owned.cast());if !alias.is_null(){crate::allocation::xfree(alias.cast());}result
  }
 });
 parser_export!(eval_method,reovim_eval_method,(arg:*mut *mut u8,ret:*mut Value,context:*mut EvalArg,verbose:bool)->i32);
 
 parser!(f_slice,(e,args:*mut Value,ret:*mut Value)->(),{
- unsafe{if check_can_index(e,args,true,false)!=1{return;}value_copy(e.values(),args,ret);let second=if (*args.add(2)).kind==UNKNOWN{ptr::null_mut()}else{args.add(2)};eval_index_inner(e,ret,true,args.add(1),second,true,ptr::null(),0,false);}
+ unsafe{if check_can_index(e,args,true,false)!=1{return;}value_copy(args,ret);let second=if (*args.add(2)).kind==UNKNOWN{ptr::null_mut()}else{args.add(2)};eval_index_inner(e,ret,true,args.add(1),second,true,ptr::null(),0,false);}
 });
 parser_export!(f_slice,reovim_f_slice,(args:*mut Value,ret:*mut Value)->());
 
 /// # Safety
 /// Native blob and input slice remain live for this append operation.
 pub unsafe extern "C" fn reovim_encode_blob_write(
-    _host: *const EvaluatorHost,
     data: *mut c_void,
     buffer: *const u8,
-    length: usize,
-) -> i32 {
+    length: usize) -> i32 {
     unsafe {
-        let value = &crate::value::typval_retired::reovim_value_host;
         crate::garray::reovim_ga_concat_len(
-            value.array(),
             ptr::addr_of_mut!((*data.cast::<Blob>()).array),
             buffer,
-            length,
-        );
+            length);
         length as i32
     }
 }
@@ -2826,11 +2755,10 @@ pub unsafe extern "C" fn reovim_encode_blob_write(
 pub mod encoding;
 
 pub(super) unsafe fn encode_messagepack(
-    e: &EvaluatorFrame<'_>,
+    e: &EvaluatorFrame,
     packer: *mut PackerBuffer,
     value: *mut Value,
-    label: *const u8,
-) -> i32 {
+    label: *const u8) -> i32 {
     unsafe { encoding::encode(e, packer.cast(), value, label, 3) }
 }
 
@@ -2841,23 +2769,23 @@ pub mod direct {
     };
 
     pub unsafe fn get_v_event(saved: *mut SavedEvent) -> *mut Dict {
-        unsafe { reovim_get_v_event(crate::host_tables::evaluator(), saved) }
+        unsafe { reovim_get_v_event(saved) }
     }
 
     pub unsafe fn restore_v_event(event: *mut Dict, saved: *mut SavedEvent) {
-        unsafe { reovim_restore_v_event(crate::host_tables::evaluator(), event, saved) }
+        unsafe { reovim_restore_v_event(event, saved) }
     }
 
     pub unsafe fn set_reg_var(register: i32) {
-        unsafe { reovim_set_reg_var(crate::host_tables::evaluator(), register) }
+        unsafe { reovim_set_reg_var(register) }
     }
 
     pub unsafe fn var_flavour(source: *const u8) -> i32 {
-        unsafe { reovim_var_flavour(crate::host_tables::evaluator(), source) }
+        unsafe { reovim_var_flavour(source) }
     }
 
     pub unsafe fn var_set_global(name: *const u8, value: Value) {
-        unsafe { reovim_var_set_global(crate::host_tables::evaluator(), name, value) }
+        unsafe { reovim_var_set_global(name, value) }
     }
 }
 

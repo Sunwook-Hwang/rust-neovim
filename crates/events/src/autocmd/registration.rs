@@ -89,7 +89,7 @@ pub(super) unsafe fn intern_or_compile_regex(
         ptr::null_mut()
     };
     // SAFETY: `ARRAYS` is initialised before any autocmd registration; `regex` is null or owned here and freed once.
-    unsafe { (*crate::autocmd::registry::ARRAYS).free(regex.cast()) };
+    unsafe { reovim_base::array_host::free(regex.cast()) };
     if regex.is_null() || prog.is_null() {
         return None;
     }
@@ -186,9 +186,7 @@ pub struct ActiveCommand {
 }
 unsafe fn duplicate(text: *const u8, length: usize) -> *mut u8 {
     unsafe {
-        let p = (*crate::autocmd::registry::ARRAYS)
-            .alloc(length + 1)
-            .cast::<u8>();
+        let p = reovim_base::array_host::alloc(length + 1).cast::<u8>();
         ptr::copy_nonoverlapping(text, p, length);
         *p.add(length) = 0;
         p
@@ -281,9 +279,7 @@ unsafe fn register(
                 super::retired::reovim_autocmd_invalid_buffer(number);
                 return 0;
             }
-            pat = (*crate::autocmd::registry::ARRAYS)
-                .alloc(size_of::<Pattern>())
-                .cast();
+            pat = reovim_base::array_host::alloc(size_of::<Pattern>()).cast();
             (*pat).name = ptr::null_mut();
             if local {
                 (*pat).buffer = number;
@@ -301,7 +297,7 @@ unsafe fn register(
                     (*pat).regex = prog;
                     (*pat).allow_dirs = allow_dirs;
                 } else {
-                    (*crate::autocmd::registry::ARRAYS).free(pat.cast());
+                    reovim_base::array_host::free(pat.cast());
                     return 0;
                 }
             }
@@ -349,9 +345,11 @@ unsafe fn register(
             } else {
                 (*commands).capacity * 2
             };
-            (*commands).items = (*crate::autocmd::registry::ARRAYS)
-                .realloc((*commands).items.cast(), capacity * size_of::<Command>())
-                .cast();
+            (*commands).items = reovim_base::array_host::realloc(
+                (*commands).items.cast(),
+                capacity * size_of::<Command>(),
+            )
+            .cast();
             (*commands).capacity = capacity;
         }
         let ac = (*commands).items.add((*commands).size);

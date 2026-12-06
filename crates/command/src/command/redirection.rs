@@ -91,10 +91,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_redir(e: *mut Exarg) {
                     return;
                 }
                 *file() = reovim_cmd_open_output(name, (*e).forceit, mode);
-                crate::allocation::reovim_xfree(
-                    name.cast(),
-                    &raw const crate::foundations::memory_retired::reovim_allocation_host,
-                );
+                crate::allocation::reovim_xfree(name.cast());
             } else if *arg == b'@' {
                 reovim_cmd_close_redirection();
                 arg = arg.add(1);

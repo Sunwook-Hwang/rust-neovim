@@ -3,16 +3,11 @@
 //! static callbacks now live here.
 #![allow(non_upper_case_globals, non_snake_case, dead_code)]
 use super::*;
-use crate::hashtab::HashHost;
 use crate::startup::globals_retired;
 use crate::value::expression::evaluator::EvalArg;
 use crate::value::expression::evaluator::FuncExec;
 use crate::value::expression::evaluator::parser::ScriptContext;
 
-#[inline]
-const fn reovim_hash_host() -> *const HashHost {
-    (&raw const crate::foundations::hashtab_retired::REOVIM_HASH_HOST).cast()
-}
 #[inline]
 const fn reovim_gc_host() -> *const gc::GcHost {
     (&raw const crate::value::expression::evaluator::retired::hosts::reovim_gc_host).cast()
@@ -29,8 +24,7 @@ use crate::value::expression::evaluator::debugger::retired::entry_has_profiling 
 /// `get_sourced_lnum()`: the getter keeps the C ABI of the command line reader.
 pub(super) unsafe fn get_sourced_lnum(
     fgetline: Option<unsafe extern "C" fn(i32, *mut c_void, i32, bool) -> *mut u8>,
-    cookie: *mut c_void,
-) -> i32 {
+    cookie: *mut c_void) -> i32 {
     // SAFETY: "C" and "C-unwind" function pointers share one call ABI.
     unsafe {
         crate::runtime::retired::c_get_sourced_lnum(
@@ -38,8 +32,7 @@ pub(super) unsafe fn get_sourced_lnum(
                 Option<unsafe extern "C" fn(i32, *mut c_void, i32, bool) -> *mut u8>,
                 Option<crate::upcalls_l4_eval::Getter>,
             >(fgetline),
-            cookie,
-        )
+            cookie)
     }
 }
 pub(super) use crate::message::retired::msg::trunc_string;
@@ -136,8 +129,7 @@ pub(super) unsafe extern "C" fn reovim_userfunc_undefined(name: *mut u8) -> bool
             name,
             name,
             true,
-            ptr::null_mut(),
-        )
+            ptr::null_mut())
     }
 }
 
@@ -181,8 +173,7 @@ pub unsafe extern "C-unwind" fn reovim_userfunc_get_func_line_unwind(
     c: i32,
     cookie: *mut c_void,
     indent: i32,
-    do_concat: bool,
-) -> *mut u8 {
+    do_concat: bool) -> *mut u8 {
     unsafe { entry_get_func_line(c, cookie, indent, do_concat) }
 }
 
@@ -192,16 +183,14 @@ pub(super) unsafe extern "C" fn reovim_userfunc_run_lines(fc: *mut Call) {
             ptr::null_mut(),
             Some(reovim_userfunc_get_func_line_unwind),
             fc.cast(),
-            DOCMD_FUNC_FLAGS,
-        );
+            DOCMD_FUNC_FLAGS);
     }
 }
 
 pub(super) unsafe extern "C" fn reovim_userfunc_print_message(
     code: i32,
     text: *const u8,
-    number: i64,
-) {
+    number: i64) {
     unsafe {
         let name = reovim_userfunc_source_name();
         use crate::message::{FormatArg, smsg_fmt};
@@ -216,22 +205,19 @@ pub(super) unsafe extern "C" fn reovim_userfunc_print_message(
                 smsg_fmt(
                     0,
                     c"%s returning #%lld".as_ptr().cast(),
-                    &[FormatArg::Str(name), FormatArg::Signed(number)],
-                );
+                    &[FormatArg::Str(name), FormatArg::Signed(number)]);
             }
             3 => {
                 smsg_fmt(
                     0,
                     c"%s returning %s".as_ptr().cast(),
-                    &[FormatArg::Str(name), FormatArg::Str(text)],
-                );
+                    &[FormatArg::Str(name), FormatArg::Str(text)]);
             }
             4 => {
                 smsg_fmt(
                     0,
                     c"continuing in %s".as_ptr().cast(),
-                    &[FormatArg::Str(name)],
-                );
+                    &[FormatArg::Str(name)]);
             }
             _ => {}
         }
@@ -266,7 +252,7 @@ pub(super) unsafe extern "C" fn restoreRedobuff(save_redo: *mut SavedRedo) {
 }
 
 pub(crate) unsafe extern "C" fn reovim_userfunc_lua_context(current: *mut ScriptContext) {
-    unsafe { crate::upcalls::reovim_lua_set_sctx(current, crate::host_tables::lua_runtime()) }
+    unsafe { crate::upcalls::reovim_lua_set_sctx(current) }
 }
 
 pub(super) unsafe extern "C" fn aborted_in_try() -> bool {
@@ -274,7 +260,7 @@ pub(super) unsafe extern "C" fn aborted_in_try() -> bool {
 }
 
 pub(super) unsafe extern "C" fn api_free_luaref(ref_id: i32) {
-    unsafe { crate::upcalls::reovim_lua_free_ref(ref_id, crate::host_tables::lua_runtime()) }
+    unsafe { crate::upcalls::reovim_lua_free_ref(ref_id) }
 }
 
 pub(super) unsafe extern "C" fn exception_state_save(state: *mut ExceptionState) {
@@ -293,16 +279,13 @@ pub(super) unsafe extern "C-unwind" fn typval_exec_lua_callable(
     lua_ref: i32,
     argc: i32,
     argv: *mut Value,
-    rettv: *mut Value,
-) -> i32 {
+    rettv: *mut Value) -> i32 {
     unsafe {
         crate::upcalls::reovim_lua_typval_callable(
             lua_ref,
             argc,
             argv,
-            rettv,
-            crate::host_tables::lua_runtime(),
-        )
+            rettv)
     }
 }
 
@@ -311,17 +294,14 @@ pub(super) unsafe extern "C-unwind" fn nlua_typval_call(
     len: usize,
     args: *mut Value,
     argcount: i32,
-    ret_tv: *mut Value,
-) {
+    ret_tv: *mut Value) {
     unsafe {
         crate::upcalls::reovim_lua_typval_call(
             str_arg,
             len,
             args,
             argcount,
-            ret_tv,
-            crate::host_tables::lua_runtime(),
-        )
+            ret_tv)
     }
 }
 
@@ -345,164 +325,147 @@ pub(crate) fn function_arguments() -> *mut GArray {
 
 unsafe impl Sync for RetiredUserTable {}
 unsafe impl Sync for UserRuntime {}
-unsafe impl Sync for DefinitionHost {}
-
 #[unsafe(export_name = "reovim_user_host")]
 pub static reovim_user_host: RetiredUserTable = RetiredUserTable {
     arguments: &raw mut funcargs,
 };
 
-static reovim_user_definition_host: DefinitionHost = DefinitionHost(0);
+pub mod def_host_fns {
+    use super::*;
 
-impl DefinitionHost {
     #[inline(always)]
-    pub(super) fn command_row(&self) -> *mut i32 {
+    pub fn command_row() -> *mut i32 {
         (&raw mut globals_retired::cmdline_row).cast()
     }
     #[inline(always)]
-    pub(super) fn message_row(&self) -> *const i32 {
+    pub fn message_row() -> *const i32 {
         (&raw const globals_retired::msg_row).cast()
     }
     #[inline(always)]
-    pub(super) fn number(&self) -> *mut i32 {
+    pub fn number() -> *mut i32 {
         REOVIM_USERFUNC_NUMBER.with(core::cell::UnsafeCell::get)
     }
+
 }
 
-#[unsafe(no_mangle)]
-pub static reovim_user_function_host: UserFunctionHost = UserFunctionHost(0);
 
-impl UserFunctionHost {
+pub mod user_host {
+    use super::*;
+
     #[inline(always)]
-    pub(super) fn values(&self) -> *const ValueHost {
-        &raw const crate::value::typval_retired::reovim_value_host
-    }
-    #[inline(always)]
-    pub(super) fn hash(&self) -> *const crate::hashtab::HashHost {
-        reovim_hash_host()
-    }
-    #[inline(always)]
-    pub(super) fn table(&self) -> *mut HashTable {
+    pub fn table() -> *mut HashTable {
         FUNC_HASHTAB.with(core::cell::UnsafeCell::get)
     }
     #[inline(always)]
-    pub(super) fn current(&self) -> *mut *mut Call {
+    pub fn current() -> *mut *mut Call {
         &raw mut current_funccal
     }
     #[inline(always)]
-    pub(super) fn previous(&self) -> *mut *mut Call {
+    pub fn previous() -> *mut *mut Call {
         PREVIOUS_FUNCCAL.with(core::cell::UnsafeCell::get)
     }
     #[inline(always)]
-    pub(super) fn stack(&self) -> *mut *mut SavedCall {
+    pub fn stack() -> *mut *mut SavedCall {
         &raw mut funccal_stack
     }
     #[inline(always)]
-    pub(super) fn made_copy(&self) -> *mut i32 {
+    pub fn made_copy() -> *mut i32 {
         REOVIM_FUNCCAL_MADE_COPY.with(core::cell::UnsafeCell::get)
     }
     #[inline(always)]
-    pub(super) fn want_gc(&self) -> *mut bool {
+    pub fn want_gc() -> *mut bool {
         (&raw mut globals_retired::want_garbage_collect).cast()
     }
     #[inline(always)]
-    pub(super) fn backtrace(&self) -> *mut i32 {
+    pub fn backtrace() -> *mut i32 {
         (&raw mut globals_retired::debug_backtrace_level).cast()
     }
     #[inline(always)]
-    pub(super) fn did_emsg(&self) -> *const i32 {
+    pub fn did_emsg() -> *const i32 {
         (&raw const globals_retired::did_emsg).cast()
     }
     #[inline(always)]
-    pub(super) fn evaluator(&self) -> *const EvaluatorHost {
-        &raw const super::super::vars::retired::reovim_evaluator_host
+    pub fn funcargs() -> *mut GArray {
+        &raw mut super::funcargs
     }
     #[inline(always)]
-    pub(super) fn funcargs(&self) -> *mut GArray {
-        &raw mut funcargs
-    }
-    #[inline(always)]
-    pub(super) fn gc(&self) -> *const gc::GcHost {
+    pub fn gc() -> *const gc::GcHost {
         reovim_gc_host()
     }
     #[inline(always)]
-    pub(super) fn lambda_counter(&self) -> *mut i32 {
+    pub fn lambda_counter() -> *mut i32 {
         REOVIM_LAMBDA_COUNTER.with(core::cell::UnsafeCell::get)
     }
     #[inline(always)]
-    pub(super) fn lambda_buffer(&self) -> *mut u8 {
+    pub fn lambda_buffer() -> *mut u8 {
         LAMBDA_NAME.with(core::cell::UnsafeCell::get).cast()
     }
     #[inline(always)]
-    pub(super) fn script_context(&self) -> *const parser::ScriptContext {
+    pub fn script_context() -> *const parser::ScriptContext {
         (&raw const globals_retired::current_sctx).cast()
     }
     #[inline(always)]
-    pub(super) fn modified_error(&self) -> *const u8 {
+    pub fn modified_error() -> *const u8 {
         c"E454: Function list was modified".as_ptr().cast()
     }
     #[inline(always)]
-    pub(super) fn debug_tick(&self) -> *const i32 {
+    pub fn debug_tick() -> *const i32 {
         (&raw const globals_retired::debug_tick).cast()
     }
     #[inline(always)]
-    pub(crate) fn profiling(&self) -> *const i32 {
+    pub(crate) fn profiling() -> *const i32 {
         (&raw const globals_retired::do_profiling).cast()
     }
     #[inline(always)]
-    pub(super) fn script_id(&self) -> *const i32 {
+    pub fn script_id() -> *const i32 {
         (&raw const globals_retired::current_sctx).cast()
     }
     #[inline(always)]
-    pub(super) fn io_buffer(&self) -> *mut u8 {
+    pub fn io_buffer() -> *mut u8 {
         (&raw mut globals_retired::IObuff).cast()
     }
     #[inline(always)]
-    pub(super) fn thrown(&self) -> *const bool {
+    pub fn thrown() -> *const bool {
         (&raw const globals_retired::did_throw).cast()
     }
     #[inline(always)]
-    pub(super) fn severe(&self) -> *mut bool {
+    pub fn severe() -> *mut bool {
         (&raw mut globals_retired::emsg_severe).cast()
     }
     #[inline(always)]
-    pub(super) fn key_typed(&self) -> *const bool {
+    pub fn key_typed() -> *const bool {
         (&raw const globals_retired::KeyTyped).cast()
     }
     #[inline(always)]
-    pub(super) fn wait_return(&self) -> *mut bool {
+    pub fn wait_return() -> *mut bool {
         (&raw mut globals_retired::need_wait_return).cast()
     }
     #[inline(always)]
-    pub(super) fn message_scroll(&self) -> *mut i32 {
+    pub fn message_scroll() -> *mut i32 {
         (&raw mut globals_retired::msg_scroll).cast()
     }
     #[inline(always)]
-    pub(super) fn lines_left(&self) -> *mut i32 {
+    pub fn lines_left() -> *mut i32 {
         (&raw mut globals_retired::lines_left).cast()
     }
     #[inline(always)]
-    pub(super) fn rows(&self) -> *const i32 {
+    pub fn rows() -> *const i32 {
         (&raw const globals_retired::Rows).cast()
     }
     #[inline(always)]
-    pub(super) fn verbose(&self) -> *const i64 {
+    pub fn verbose() -> *const i64 {
         (&raw const globals_retired::p_verbose).cast()
     }
     #[inline(always)]
-    pub(super) fn script_count(&self) -> *const i32 {
+    pub fn script_count() -> *const i32 {
         (&raw const script_items).cast()
     }
     #[inline(always)]
-    pub(super) fn local_usage(&self) -> *mut *mut bool {
-        super::super::retired::eval_lavars_used_ptr()
+    pub fn local_usage() -> *mut *mut bool {
+        super::super::super::retired::eval_lavars_used_ptr()
     }
     #[inline(always)]
-    pub(super) fn text(&self) -> *const crate::value::expression::text::TextHost {
-        &raw const crate::value::expression::text::retired::reovim_text_host
-    }
-    #[inline(always)]
-    pub(super) fn runtime(&self) -> *const UserRuntime {
+    pub fn runtime() -> *const UserRuntime {
         USER_RUNTIME_TLS.with(|cell| {
             let rt = cell.get();
             // SAFETY: wire `depth` lazily to the current thread's `REOVIM_USERFUNC_DEPTH`.
@@ -515,18 +478,16 @@ impl UserFunctionHost {
         })
     }
     #[inline(always)]
-    pub(super) fn definition(&self) -> *const DefinitionHost {
-        &raw const reovim_user_definition_host
-    }
-    #[inline(always)]
-    pub(super) fn completion(&self) -> *mut CompletionCursor {
+    pub fn completion() -> *mut CompletionCursor {
         REOVIM_USER_COMPLETION.with(core::cell::UnsafeCell::get)
     }
     #[inline(always)]
-    pub(super) fn lvalue(&self) -> *const lvalue::LValueHost {
+    pub fn lvalue() -> *const lvalue::LValueHost {
         reovim_lvalue_host()
     }
+
 }
+
 
 macro_rules! uf_entry {
     ($c:literal, $name:ident, $target:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
@@ -535,7 +496,7 @@ macro_rules! uf_entry {
         #[allow(clippy::too_many_arguments)]
         #[unsafe(export_name = $c)]
         pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
-            unsafe { super::$target(&raw const reovim_user_function_host $(, $arg)*) }
+            unsafe { super::$target($( $arg),*) }
         }
     };
     (internal $c:literal, $name:ident, $target:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
@@ -543,7 +504,7 @@ macro_rules! uf_entry {
         /// Internal Rust entry point of the retired `eval/userfunc.c`.
         #[allow(clippy::too_many_arguments)]
         pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
-            unsafe { super::$target(&raw const reovim_user_function_host $(, $arg)*) }
+            unsafe { super::$target($( $arg),*) }
         }
     };
 }
@@ -555,7 +516,7 @@ macro_rules! ev_entry {
         #[allow(clippy::too_many_arguments)]
         #[unsafe(export_name = $c)]
         pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
-            unsafe { $target(&raw const super::super::vars::retired::reovim_evaluator_host $(, $arg)*) }
+            unsafe { $target($( $arg),*) }
         }
     };
     (internal $c:literal, $name:ident, $target:path, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
@@ -563,7 +524,7 @@ macro_rules! ev_entry {
         /// Internal Rust entry point of the retired `eval/userfunc.c`.
         #[allow(clippy::too_many_arguments)]
         pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
-            unsafe { $target(&raw const super::super::vars::retired::reovim_evaluator_host $(, $arg)*) }
+            unsafe { $target($( $arg),*) }
         }
     };
 }

@@ -10,16 +10,14 @@ mod strings_retired_prep;
 pub unsafe fn vim_strsize(s: *const u8) -> i32 {
     // SAFETY: caller guarantees `s` is NUL-terminated and host/option statics are initialized.
     unsafe {
-        let m = &*crate::os_shell::message_host();
-        let o = &*m.options();
         let width = crate::value::mbyte::retired::reovim_width_options();
         reovim_text_screen_size(
             s,
             i32::MAX,
             &width,
-            o.unicode_property(),
-            m.breaks(),
-            *m.arabic() != 0 && *m.bidi() == 0,
+            crate::options::host::unicode_property(),
+            crate::message::host::breaks(),
+            *crate::message::host::arabic() != 0 && *crate::message::host::bidi() == 0,
         )
     }
 }

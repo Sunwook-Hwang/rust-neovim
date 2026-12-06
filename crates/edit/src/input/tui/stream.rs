@@ -4,7 +4,6 @@ pub(crate) mod replies;
 pub use controller::{tinput_destroy, tinput_start, tinput_stop};
 
 use crate::decoration::{ApiArray, ApiData, ApiObject, ApiString};
-use crate::event::rpc_channel::retired::reovim_rpc_channel_host;
 use crate::event::{
     loop_state::{read, write},
     rpc_channel,
@@ -87,7 +86,6 @@ pub unsafe fn send(name: &CStr, args: &mut [ApiObject]) {
             *(&raw const crate::startup::globals_retired::ui_client_channel_id).cast::<u64>(),
             name.as_ptr().cast(),
             array,
-            &raw const reovim_rpc_channel_host,
         );
     }
 }

@@ -338,12 +338,9 @@ pub mod upcall_exports {
         self as co, boundary as cob, ex_getln_retired as cog, retired as cor, user as cou,
         user_context::usercmd_retired as couc,
     };
-    use crate::options::{OptionGetter, OptionHost};
+    use crate::options::OptionGetter;
     use crate::value::abi_types::EvalFuncData;
     use crate::value::{Callback, Value};
-
-    const OPT: *const OptionHost = (&raw const crate::options::retired::REOVIM_OPTION_HOST).cast();
-    const BND: *const cob::BoundaryHost = &raw const cog::reovim_command_boundary_host;
 
     macro_rules! cmp_e {
         ($n:ident, ($($a:ident: $t:ty),*) $(-> $r:ty)?, $body:expr) => {
@@ -358,18 +355,18 @@ pub mod upcall_exports {
 
     // Moved directly from upcall_exports_l4.rs (zero double-hop):
     cmp_e!(reovim_upcall_l4e_ends_excmd, (a: i32) -> i32, cou::reovim_ends_excmd(a));
-    cmp_e!(reovim_upcall_l4e_compl_use_pum, (a: bool) -> bool, cob::reovim_cmdline_compl_use_pum(a, BND));
-    cmp_e!(reovim_upcall_l4e_cmdline_last_prompt_id, () -> u32, cob::reovim_get_cmdline_last_prompt_id(BND));
-    cmp_e!(reovim_upcall_l4e_expand_init, (a: *mut c_void), cob::reovim_ExpandInit(a, BND));
-    cmp_e!(reovim_upcall_l4e_init_incsearch, (a: *mut c_void), cob::reovim_init_incsearch_state(a, BND));
-    cmp_e!(reovim_upcall_l4e_ui_ext_cmdline_hide, (a: bool), cob::reovim_ui_ext_cmdline_hide(a, BND));
-    cmp_e!(reovim_upcall_l4e_check_opt_wim, () -> i32, co::reovim_check_opt_wim(OPT));
-    cmp_e!(reovim_upcall_l4e_expand_generic, (a: *const u8, b: *mut c_void, c: *mut c_void, d: *mut *mut *mut u8, e: *mut i32, f: OptionGetter, g: bool), co::reovim_ExpandGeneric(a, b, c.cast(), d, e, f, g, OPT));
-    cmp_e!(reovim_upcall_l4e_set_ctx_wildcard, (a: *mut c_void, b: *const u8, c: bool, d: *mut c_void, e: *mut i32), co::reovim_set_context_for_wildcard_arg(a, b, c, d, e, OPT));
-    cmp_e!(reovim_upcall_l4e_gotocmdline, (a: bool), co::reovim_gotocmdline(a, OPT));
+    cmp_e!(reovim_upcall_l4e_compl_use_pum, (a: bool) -> bool, cob::reovim_cmdline_compl_use_pum(a));
+    cmp_e!(reovim_upcall_l4e_cmdline_last_prompt_id, () -> u32, cob::reovim_get_cmdline_last_prompt_id());
+    cmp_e!(reovim_upcall_l4e_expand_init, (a: *mut c_void), cob::reovim_ExpandInit(a));
+    cmp_e!(reovim_upcall_l4e_init_incsearch, (a: *mut c_void), cob::reovim_init_incsearch_state(a));
+    cmp_e!(reovim_upcall_l4e_ui_ext_cmdline_hide, (a: bool), cob::reovim_ui_ext_cmdline_hide(a));
+    cmp_e!(reovim_upcall_l4e_check_opt_wim, () -> i32, co::reovim_check_opt_wim());
+    cmp_e!(reovim_upcall_l4e_expand_generic, (a: *const u8, b: *mut c_void, c: *mut c_void, d: *mut *mut *mut u8, e: *mut i32, f: OptionGetter, g: bool), co::reovim_ExpandGeneric(a, b, c.cast(), d, e, f, g));
+    cmp_e!(reovim_upcall_l4e_set_ctx_wildcard, (a: *mut c_void, b: *const u8, c: bool, d: *mut c_void, e: *mut i32), co::reovim_set_context_for_wildcard_arg(a, b, c, d, e));
+    cmp_e!(reovim_upcall_l4e_gotocmdline, (a: bool), co::reovim_gotocmdline(a));
     cmp_e!(reovim_upcall_l4e_cmdline_edit_key, () -> *mut i32, cog::c_reovim_cmdline_edit_key());
     cmp_e!(reovim_upcall_l4e_globpath, (a: *mut u8, b: *mut u8, c: *mut crate::garray::GArray, d: i32, e: bool), cor::globpath(a, b, c, d, e));
-    cmp_e!(reovim_upcall_l4e_get_list_range, (a: *mut *mut u8, b: *mut i32, c: *mut i32) -> i32, co::reovim_get_list_range(a, b, c, OPT));
+    cmp_e!(reovim_upcall_l4e_get_list_range, (a: *mut *mut u8, b: *mut i32, c: *mut i32) -> i32, co::reovim_get_list_range(a, b, c));
     cmp_e!(reovim_upcall_l4e_cmdline_init, (), cob::cmdline_init());
     cmp_e!(reovim_upcall_l4e_ex_comclear, (a: *mut c_void), couc::ex_comclear(a));
     cmp_e!(reovim_upcall_l4e_text_locked, () -> bool, cog::c_text_locked());
@@ -378,24 +375,24 @@ pub mod upcall_exports {
         (),
         cog::c_text_locked_msg()
     );
-    cmp_e!(reovim_upcall_l4e_expand_one, (a: *mut c_void, b: *mut u8, c: *mut u8, d: i32, e: i32) -> *mut u8, co::reovim_ExpandOne(a, b, c, d, e, OPT));
-    cmp_e!(reovim_upcall_l4e_expand_cleanup, (a: *mut c_void), co::reovim_ExpandCleanup(a, OPT));
-    cmp_e!(reovim_upcall_l4e_is_in_cmdwin, () -> bool, cob::reovim_is_in_cmdwin(BND));
-    cmp_e!(reovim_upcall_l4e_text_or_buf_locked, () -> bool, co::reovim_text_or_buf_locked(OPT));
+    cmp_e!(reovim_upcall_l4e_expand_one, (a: *mut c_void, b: *mut u8, c: *mut u8, d: i32, e: i32) -> *mut u8, co::reovim_ExpandOne(a, b, c, d, e));
+    cmp_e!(reovim_upcall_l4e_expand_cleanup, (a: *mut c_void), co::reovim_ExpandCleanup(a));
+    cmp_e!(reovim_upcall_l4e_is_in_cmdwin, () -> bool, cob::reovim_is_in_cmdwin());
+    cmp_e!(reovim_upcall_l4e_text_or_buf_locked, () -> bool, co::reovim_text_or_buf_locked());
     cmp_e!(
         reovim_upcall_l4e_compute_cmdrow,
         (),
-        co::reovim_compute_cmdrow(OPT)
+        co::reovim_compute_cmdrow()
     );
-    cmp_e!(reovim_upcall_l4e_curbuf_locked, () -> bool, co::reovim_curbuf_locked(OPT));
-    cmp_e!(reovim_upcall_l4e_cmdline_fuzzy_complete, (a: *const u8) -> bool, co::reovim_cmdline_fuzzy_complete(a, OPT));
+    cmp_e!(reovim_upcall_l4e_curbuf_locked, () -> bool, co::reovim_curbuf_locked());
+    cmp_e!(reovim_upcall_l4e_cmdline_fuzzy_complete, (a: *const u8) -> bool, co::reovim_cmdline_fuzzy_complete(a));
     cmp_e!(reovim_upcall_l4e_uc_clear, (a: *mut c_void), couc::uc_clear(a.cast()));
 
     // Facade shims:
-    cmp_e!(reovim_upcall_feat_cmp_escape_text, (text: *const u8, chars: *const u8) -> *mut u8, co::escape_text(&*OPT, text, chars));
-    cmp_e!(reovim_upcall_feat_cmp_cmdline_fuzzy_complete, (text: *const u8) -> bool, co::reovim_cmdline_fuzzy_complete(text, OPT));
-    cmp_e!(reovim_upcall_feat_cmp_vim_strsave_fnameescape, (filename: *const u8, kind: i32) -> *mut u8, co::reovim_vim_strsave_fnameescape(filename, kind, OPT));
-    cmp_e!(reovim_upcall_feat_cmp_tilde_replace, (pattern: *const u8, count: i32, files: *mut *mut u8), co::reovim_tilde_replace(pattern, count, files, OPT));
+    cmp_e!(reovim_upcall_feat_cmp_escape_text, (text: *const u8, chars: *const u8) -> *mut u8, co::escape_text(text, chars));
+    cmp_e!(reovim_upcall_feat_cmp_cmdline_fuzzy_complete, (text: *const u8) -> bool, co::reovim_cmdline_fuzzy_complete(text));
+    cmp_e!(reovim_upcall_feat_cmp_vim_strsave_fnameescape, (filename: *const u8, kind: i32) -> *mut u8, co::reovim_vim_strsave_fnameescape(filename, kind));
+    cmp_e!(reovim_upcall_feat_cmp_tilde_replace, (pattern: *const u8, count: i32, files: *mut *mut u8), co::reovim_tilde_replace(pattern, count, files));
     cmp_e!(reovim_upcall_feat_cmp_text_locked, () -> bool, cog::c_text_locked());
     cmp_e!(reovim_upcall_feat_cmp_curbuf_locked, () -> bool, cog::c_curbuf_locked());
     cmp_e!(reovim_upcall_feat_cmp_allbuf_locked, () -> bool, cog::c_allbuf_locked());
@@ -409,41 +406,37 @@ pub mod upcall_exports {
     cmp_e!(
         reovim_upcall_feat_cmp_compute_cmdrow,
         (),
-        co::reovim_compute_cmdrow(OPT)
+        co::reovim_compute_cmdrow()
     );
     cmp_e!(reovim_upcall_feat_cmp_gotocmdline, (clear: bool), cog::c_gotocmdline(clear));
-    cmp_e!(
-        reovim_upcall_feat_cmp_redrawcmd,
-        (),
-        co::reovim_redrawcmd(OPT)
-    );
+    cmp_e!(reovim_upcall_feat_cmp_redrawcmd, (), co::reovim_redrawcmd());
     cmp_e!(
         reovim_upcall_feat_cmp_redrawcmdline,
         (),
-        co::reovim_redrawcmdline(OPT)
+        co::reovim_redrawcmdline()
     );
     cmp_e!(
         reovim_upcall_feat_cmp_cmdline_ui_flush,
         (),
-        co::reovim_cmdline_ui_flush(OPT)
+        co::reovim_cmdline_ui_flush()
     );
     cmp_e!(
         reovim_upcall_feat_cmp_cmdline_screen_cleared,
         (),
-        co::reovim_cmdline_screen_cleared(OPT)
+        co::reovim_cmdline_screen_cleared()
     );
-    cmp_e!(reovim_upcall_feat_cmp_cmdline_paste_str, (text: *const u8, literally: bool), co::reovim_cmdline_paste_str(text, literally, OPT));
-    cmp_e!(reovim_upcall_feat_cmp_cmdline_pum_display, (changed: bool), co::reovim_cmdline_pum_display(changed, OPT));
-    cmp_e!(reovim_upcall_feat_cmp_cmdline_pum_active, () -> bool, co::reovim_cmdline_pum_active(OPT));
-    cmp_e!(reovim_upcall_feat_cmp_set_cmd_context, (xp: *mut c_void, text: *mut u8, length: i32, column: i32, use_line: i32), co::reovim_set_cmd_context(xp, text, length, column, use_line, OPT));
-    cmp_e!(reovim_upcall_feat_cmp_expand_cmdline, (xp: *mut c_void, text: *const u8, column: i32, count: *mut i32, matches: *mut *mut *mut u8) -> i32, co::reovim_expand_cmdline(xp, text, column, count, matches, OPT));
-    cmp_e!(reovim_upcall_feat_cmp_addstar, (filename: *mut u8, length: usize, current: i32) -> *mut u8, co::reovim_addstar(filename, length, current, OPT));
-    cmp_e!(reovim_upcall_feat_cmp_get_list_range, (text: *mut *mut u8, first: *mut i32, last: *mut i32) -> i32, co::reovim_get_list_range(text, first, last, OPT));
-    cmp_e!(reovim_upcall_feat_cmp_putcmdline, (character: i8, shift: bool), co::reovim_putcmdline(character, shift, OPT));
+    cmp_e!(reovim_upcall_feat_cmp_cmdline_paste_str, (text: *const u8, literally: bool), co::reovim_cmdline_paste_str(text, literally));
+    cmp_e!(reovim_upcall_feat_cmp_cmdline_pum_display, (changed: bool), co::reovim_cmdline_pum_display(changed));
+    cmp_e!(reovim_upcall_feat_cmp_cmdline_pum_active, () -> bool, co::reovim_cmdline_pum_active());
+    cmp_e!(reovim_upcall_feat_cmp_set_cmd_context, (xp: *mut c_void, text: *mut u8, length: i32, column: i32, use_line: i32), co::reovim_set_cmd_context(xp, text, length, column, use_line));
+    cmp_e!(reovim_upcall_feat_cmp_expand_cmdline, (xp: *mut c_void, text: *const u8, column: i32, count: *mut i32, matches: *mut *mut *mut u8) -> i32, co::reovim_expand_cmdline(xp, text, column, count, matches));
+    cmp_e!(reovim_upcall_feat_cmp_addstar, (filename: *mut u8, length: usize, current: i32) -> *mut u8, co::reovim_addstar(filename, length, current));
+    cmp_e!(reovim_upcall_feat_cmp_get_list_range, (text: *mut *mut u8, first: *mut i32, last: *mut i32) -> i32, co::reovim_get_list_range(text, first, last));
+    cmp_e!(reovim_upcall_feat_cmp_putcmdline, (character: i8, shift: bool), co::reovim_putcmdline(character, shift));
     cmp_e!(
         reovim_upcall_feat_cmp_unputcmdline,
         (),
-        co::reovim_unputcmdline(OPT)
+        co::reovim_unputcmdline()
     );
     cmp_e!(reovim_upcall_feat_cmp_script_get, (command: *mut c_void, length: *mut usize) -> *mut u8, cog::c_script_get(command, length));
     cmp_e!(reovim_upcall_feat_cmp_getcmdline, (firstc: i32, count: i32, indent: i32, do_concat: bool) -> *mut u8, cog::c_getcmdline(firstc, count, indent, do_concat));
@@ -458,12 +451,12 @@ pub mod upcall_exports {
         (),
         cog::c_ui_ext_cmdline_block_leave()
     );
-    cmp_e!(reovim_upcall_feat_cmp_cmdline_overstrike, () -> bool, cob::reovim_cmdline_overstrike(BND));
-    cmp_e!(reovim_upcall_feat_cmp_cmdline_at_end, () -> bool, cob::reovim_cmdline_at_end(BND));
-    cmp_e!(reovim_upcall_feat_cmp_get_cmdline_firstc, () -> i32, cob::reovim_get_cmdline_firstc(BND));
-    cmp_e!(reovim_upcall_feat_cmp_get_cmdline_info, () -> *mut c_void, cob::reovim_get_cmdline_info(BND));
-    cmp_e!(reovim_upcall_feat_cmp_cmdline_compl_pattern, () -> *mut u8, cob::reovim_cmdline_compl_pattern(BND));
-    cmp_e!(reovim_upcall_feat_cmp_cmdline_compl_is_fuzzy, () -> bool, cob::reovim_cmdline_compl_is_fuzzy(BND));
+    cmp_e!(reovim_upcall_feat_cmp_cmdline_overstrike, () -> bool, cob::reovim_cmdline_overstrike());
+    cmp_e!(reovim_upcall_feat_cmp_cmdline_at_end, () -> bool, cob::reovim_cmdline_at_end());
+    cmp_e!(reovim_upcall_feat_cmp_get_cmdline_firstc, () -> i32, cob::reovim_get_cmdline_firstc());
+    cmp_e!(reovim_upcall_feat_cmp_get_cmdline_info, () -> *mut c_void, cob::reovim_get_cmdline_info());
+    cmp_e!(reovim_upcall_feat_cmp_cmdline_compl_pattern, () -> *mut u8, cob::reovim_cmdline_compl_pattern());
+    cmp_e!(reovim_upcall_feat_cmp_cmdline_compl_is_fuzzy, () -> bool, cob::reovim_cmdline_compl_is_fuzzy());
     cmp_e!(reovim_upcall_feat_cmp_ends_excmd, (c: i32) -> i32, cou::reovim_ends_excmd(c));
     cmp_e!(reovim_upcall_feat_cmp_expand_init, (xp: *mut c_void), cor::ExpandInit(xp));
     cmp_e!(reovim_upcall_feat_cmp_expand_one, (xp: *mut c_void, str: *mut u8, orig: *mut u8, options: i32, mode: i32) -> *mut u8, cor::ExpandOne(xp, str, orig, options, mode));
@@ -510,114 +503,74 @@ pub mod upcall_exports {
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_fold_method_expr(
     w: *mut core::ffi::c_void,
 ) -> bool {
-    unsafe {
-        crate::fold::reovim_fold_method_expr(w, &raw const crate::fold::retired::reovim_fold_host)
-    }
+    unsafe { crate::fold::reovim_fold_method_expr(w) }
 }
 #[unsafe(export_name = "reovim_upcall_l2_fold_method_indent")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_fold_method_indent(
     w: *mut core::ffi::c_void,
 ) -> bool {
-    unsafe {
-        crate::fold::reovim_fold_method_indent(w, &raw const crate::fold::retired::reovim_fold_host)
-    }
+    unsafe { crate::fold::reovim_fold_method_indent(w) }
 }
 #[unsafe(export_name = "reovim_upcall_l2_fold_method_marker")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_fold_method_marker(
     w: *mut core::ffi::c_void,
 ) -> bool {
-    unsafe {
-        crate::fold::reovim_fold_method_marker(w, &raw const crate::fold::retired::reovim_fold_host)
-    }
+    unsafe { crate::fold::reovim_fold_method_marker(w) }
 }
 #[unsafe(export_name = "reovim_upcall_l2_fold_method_diff")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_fold_method_diff(
     w: *mut core::ffi::c_void,
 ) -> bool {
-    unsafe {
-        crate::fold::reovim_fold_method_diff(w, &raw const crate::fold::retired::reovim_fold_host)
-    }
+    unsafe { crate::fold::reovim_fold_method_diff(w) }
 }
 #[unsafe(export_name = "reovim_upcall_l2_fold_method_syntax")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_fold_method_syntax(
     w: *mut core::ffi::c_void,
 ) -> bool {
-    unsafe {
-        crate::fold::reovim_fold_method_syntax(w, &raw const crate::fold::retired::reovim_fold_host)
-    }
+    unsafe { crate::fold::reovim_fold_method_syntax(w) }
 }
 #[unsafe(export_name = "reovim_upcall_l2_fold_update_all")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_fold_update_all(w: *mut core::ffi::c_void) {
-    unsafe {
-        crate::fold::reovim_fold_update_all(
-            w,
-            &raw const crate::fold::retired::reovim_fold_mutation_host,
-        )
-    }
+    unsafe { crate::fold::reovim_fold_update_all(w) }
 }
 #[unsafe(export_name = "reovim_upcall_l2_fold_new_level")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_fold_new_level() {
-    unsafe {
-        crate::fold::reovim_fold_new_level(&raw const crate::fold::retired::reovim_fold_query_host)
-    }
+    unsafe { crate::fold::reovim_fold_new_level() }
 }
 #[unsafe(export_name = "reovim_upcall_l2_fold_deepest_window")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_fold_deepest_window(
     w: *mut core::ffi::c_void,
 ) -> i32 {
-    unsafe {
-        crate::fold::reovim_fold_deepest_window(
-            w,
-            crate::fold::retired::reovim_fold_query_host.control(),
-        )
-    }
+    unsafe { crate::fold::reovim_fold_deepest_window(w) }
 }
 #[unsafe(export_name = "reovim_upcall_l2_fold_delete_tree")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_fold_delete_tree(
     b: *mut core::ffi::c_void,
     folds: *mut crate::garray::GArray,
 ) {
-    unsafe {
-        crate::fold::reovim_fold_delete_tree(
-            b,
-            folds,
-            &raw const crate::fold::retired::reovim_fold_host,
-        )
-    }
+    unsafe { crate::fold::reovim_fold_delete_tree(b, folds) }
 }
 #[unsafe(export_name = "reovim_upcall_l2_fold_copy_state")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_fold_copy_state(
     old: *mut core::ffi::c_void,
     new: *mut core::ffi::c_void,
 ) {
-    unsafe {
-        crate::fold::reovim_fold_copy_state(
-            old,
-            new,
-            &raw const crate::fold::retired::reovim_fold_host,
-        )
-    }
+    unsafe { crate::fold::reovim_fold_copy_state(old, new) }
 }
 #[unsafe(export_name = "reovim_upcall_l2_fold_init")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_fold_init(w: *mut core::ffi::c_void) {
-    unsafe { crate::fold::reovim_fold_init(w, &raw const crate::fold::retired::reovim_fold_host) }
+    unsafe { crate::fold::reovim_fold_init(w) }
 }
 #[unsafe(export_name = "reovim_upcall_l2_fold_clear")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_fold_clear(w: *mut core::ffi::c_void) {
-    unsafe { crate::fold::reovim_fold_clear(w, &raw const crate::fold::retired::reovim_fold_host) }
+    unsafe { crate::fold::reovim_fold_clear(w) }
 }
 #[unsafe(export_name = "reovim_upcall_l2_fold_clone")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_fold_clone(
     source: *mut crate::garray::GArray,
     target: *mut crate::garray::GArray,
 ) {
-    unsafe {
-        crate::fold::reovim_fold_clone(
-            source,
-            target,
-            &raw const crate::fold::retired::reovim_fold_host,
-        )
-    }
+    unsafe { crate::fold::reovim_fold_clone(source, target) }
 }
 #[unsafe(export_name = "reovim_upcall_l2_has_folding")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_has_folding(
@@ -681,12 +634,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_feat_fold_open_cursor() {
 pub unsafe extern "C-unwind" fn reovim_upcall_feat_fold_method_manual(
     win: *mut core::ffi::c_void,
 ) -> bool {
-    unsafe {
-        crate::fold::reovim_fold_method_manual(
-            win,
-            &raw const crate::fold::retired::reovim_fold_host,
-        )
-    }
+    unsafe { crate::fold::reovim_fold_method_manual(win) }
 }
 
 #[unsafe(export_name = "reovim_upcall_l4e_aborting")]
@@ -706,33 +654,16 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l4e_cause_errthrow(
     suppress: *mut bool,
 ) -> bool {
     unsafe {
-        crate::ex_eval::pending::reovim_cause_errthrow(
-            mesg,
-            multiline,
-            severe,
-            ignore,
-            suppress,
-            &raw const crate::ex_eval::retired::reovim_ex_pending_host,
-        )
+        crate::ex_eval::pending::reovim_cause_errthrow(mesg, multiline, severe, ignore, suppress)
     }
 }
 #[unsafe(export_name = "reovim_upcall_l4e_enter_cleanup")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l4e_enter_cleanup(csp: *mut core::ffi::c_void) {
-    unsafe {
-        crate::ex_eval::cleanup::reovim_enter_cleanup(
-            csp.cast(),
-            &raw const crate::ex_eval::retired::reovim_ex_cleanup_host,
-        )
-    }
+    unsafe { crate::ex_eval::cleanup::reovim_enter_cleanup(csp.cast()) }
 }
 #[unsafe(export_name = "reovim_upcall_l4e_leave_cleanup")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l4e_leave_cleanup(csp: *mut core::ffi::c_void) {
-    unsafe {
-        crate::ex_eval::cleanup::reovim_leave_cleanup(
-            csp.cast(),
-            &raw const crate::ex_eval::retired::reovim_ex_cleanup_host,
-        )
-    }
+    unsafe { crate::ex_eval::cleanup::reovim_leave_cleanup(csp.cast()) }
 }
 #[unsafe(export_name = "reovim_upcall_feat_ex_aborting")]
 pub unsafe extern "C-unwind" fn reovim_upcall_feat_ex_aborting() -> bool {
@@ -781,12 +712,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_feat_ex_cleanup_conditionals(
     inclusive: i32,
 ) -> i32 {
     unsafe {
-        crate::ex_eval::cleanup::reovim_cleanup_conditionals(
-            stack.cast(),
-            searched,
-            inclusive,
-            &raw const crate::ex_eval::retired::reovim_ex_cleanup_host,
-        )
+        crate::ex_eval::cleanup::reovim_cleanup_conditionals(stack.cast(), searched, inclusive)
     }
 }
 #[unsafe(export_name = "reovim_upcall_feat_ex_cstack_index")]
@@ -801,15 +727,10 @@ pub unsafe extern "C-unwind" fn reovim_upcall_feat_ex_finish_cstack(
 ) -> bool {
     unsafe {
         let stack = stack.cast::<crate::ex_eval::cleanup::ConditionalStack>();
-        let host = &crate::ex_eval::retired::reovim_ex_cleanup_host;
-        let index = crate::ex_eval::cleanup::reovim_cleanup_conditionals(stack, 0, 1, host);
+        let index = crate::ex_eval::cleanup::reovim_cleanup_conditionals(stack, 0, 1);
         if index >= 0 {
             (*stack).pending[index as usize] = 32;
-            crate::ex_eval::pending::reovim_report_make_pending(
-                32,
-                core::ptr::null_mut(),
-                host.pending(),
-            );
+            crate::ex_eval::pending::reovim_report_make_pending(32, core::ptr::null_mut());
             true
         } else {
             false
@@ -875,13 +796,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_feat_prof_startup_message(
     mesg: *const u8,
     start: *const core::ffi::c_void,
 ) {
-    unsafe {
-        crate::profile::reovim_startup_message(
-            mesg,
-            start.cast(),
-            (&raw const crate::profile_retired::reovim_startup_host).cast(),
-        )
-    }
+    unsafe { crate::profile::reovim_startup_message(mesg, start.cast()) }
 }
 #[unsafe(export_name = "reovim_upcall_feat_prof_reset")]
 pub unsafe extern "C-unwind" fn reovim_upcall_feat_prof_reset() {

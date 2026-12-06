@@ -5,11 +5,11 @@ pub mod retired;
 pub mod metadata {
     use super::{
         B_U_CURHEAD, B_U_NEWHEAD, B_U_OLDHEAD, B_U_SAVE_NR_CUR, B_U_SAVE_NR_LAST, B_U_SYNCED,
-        Header, UndoHost, retired,
+        Header, retired,
     };
     use crate::{
         allocation,
-        value::{self, Dict, List, Value, ValueHost},
+        value::{self, Dict, List, Value},
     };
     use core::{ffi::c_void, ptr};
     pub use reovim_storage::undo::metadata::{file_name, has_undofile, reovim_undo_hash};
@@ -19,24 +19,22 @@ pub mod metadata {
         unsafe { b.cast::<u8>().add(o).cast() }
     }
     #[inline]
-    unsafe fn current(h: &UndoHost) -> *mut c_void {
-        unsafe { *(*h.memline()).current() }
+    unsafe fn current() -> *mut c_void {
+        unsafe { *crate::storage::memline::current() }
     }
 
     unsafe fn number(d: *mut Dict, key: &[u8], n: i64) {
         unsafe {
-            let vh: *const ValueHost = (&raw const retired::reovim_value_host).cast();
-            value::reovim_tv_dict_add_nr(vh, d, key.as_ptr(), key.len(), n);
+            value::reovim_tv_dict_add_nr(d, key.as_ptr(), key.len(), n);
         }
     }
     /// # Safety
     /// Header tree and buffer are live for Native allocation callbacks.
     unsafe fn eval_tree(b: *mut c_void, mut header: *const Header) -> *mut List {
         unsafe {
-            let vh: *const ValueHost = (&raw const retired::reovim_value_host).cast();
-            let list = value::reovim_tv_list_alloc(vh, -3);
+            let list = value::reovim_tv_list_alloc(-3);
             while !header.is_null() {
-                let d = value::reovim_tv_dict_alloc(vh);
+                let d = value::reovim_tv_dict_alloc();
                 number(d, b"seq", i64::from((*header).sequence));
                 number(d, b"time", (*header).time);
                 if header == (*field::<*mut Header>(b, B_U_NEWHEAD)).cast_const() {
@@ -50,9 +48,9 @@ pub mod metadata {
                 }
                 if !(*header).alternate.pointer.is_null() {
                     let alt = eval_tree(b, (*header).alternate.pointer);
-                    value::reovim_tv_dict_add_list(vh, d, b"alt".as_ptr(), 3, alt);
+                    value::reovim_tv_dict_add_list(d, b"alt".as_ptr(), 3, alt);
                 }
-                value::reovim_tv_list_append_dict(vh, list, d);
+                value::reovim_tv_list_append_dict(list, d);
                 header = (*header).previous.pointer;
             }
             list
@@ -71,10 +69,7 @@ pub mod metadata {
                 if !full.is_null() {
                     (*result).data.string = file_name(full, false);
                 }
-                allocation::reovim_xfree(
-                    full.cast(),
-                    retired::reovim_storage_undo_host.allocation(),
-                );
+                allocation::reovim_xfree(full.cast());
             }
         }
     }
@@ -82,11 +77,9 @@ pub mod metadata {
     /// Values follow the evaluator contract and host describes live buffers.
     pub unsafe fn tree_result(args: *mut Value, result: *mut Value) {
         unsafe {
-            let u = &retired::reovim_storage_undo_host;
-            let vh: *const ValueHost = (&raw const retired::reovim_value_host).cast();
-            value::reovim_tv_dict_alloc_ret(vh, result);
+            value::reovim_tv_dict_alloc_ret(result);
             let b = if (*args).kind == 0 {
-                current(u)
+                current()
             } else {
                 retired::get_buf_arg(args)
             };
@@ -113,7 +106,7 @@ pub mod metadata {
             number(d, b"time_cur", *field::<i64>(b, retired::B_U_TIME_CUR));
             number(d, b"save_cur", i64::from(*field::<i32>(b, B_U_SAVE_NR_CUR)));
             let tree = eval_tree(b, *field::<*mut Header>(b, B_U_OLDHEAD));
-            value::reovim_tv_dict_add_list(vh, d, b"entries".as_ptr(), 7, tree);
+            value::reovim_tv_dict_add_list(d, b"entries".as_ptr(), 7, tree);
         }
     }
 }

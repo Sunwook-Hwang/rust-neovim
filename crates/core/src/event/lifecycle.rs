@@ -1,5 +1,5 @@
 //! Startup and shutdown ordering for the editor's main event loop.
-use super::{channel, loop_state, multiqueue, proc, proc_host, runtime, server, stream};
+use super::{channel, loop_state, multiqueue, proc, runtime, server, stream};
 use crate::{
     autocmd::commands as autocmd_commands,
     environment::reovim_env_init,
@@ -42,17 +42,13 @@ pub unsafe extern "C" fn reovim_event_init(
     resize_events: *mut *mut c_void,
 ) {
     unsafe {
-        let host = runtime::native_host();
-        loop_state::reovim_event_loop_loop_init(main_loop, ptr::null_mut(), host);
+        let _host = runtime::native_host();
+        loop_state::reovim_event_loop_loop_init(main_loop, ptr::null_mut());
         reovim_env_init();
-        *resize_events = multiqueue::reovim_multiqueue_new_child(
-            (*events).cast(),
-            runtime::runtime_hf::allocation(),
-        )
-        .cast();
+        *resize_events = multiqueue::reovim_multiqueue_new_child((*events).cast()).cast();
         autocmd_commands::init();
         reovim_signal_init();
-        channel::reovim_channel_channel_init(channel::native_host());
+        channel::reovim_channel_channel_init();
         reovim_terminal_init();
         crate::upcalls_l6_ui::reovim_upcall_l6u_init();
     }
@@ -85,26 +81,23 @@ pub unsafe extern "C" fn reovim_event_teardown(
     unsafe {
         if events.is_null() {
             crate::upcalls_l5_input::reovim_upcall_l5i_os_stop();
-            multiqueue::drain_item_freelist(runtime::runtime_hf::allocation());
+            multiqueue::drain_item_freelist();
             return true;
         }
-        let host = runtime::native_host();
-        multiqueue::reovim_multiqueue_process_events(
-            events.cast(),
-            runtime::runtime_hf::allocation(),
-        );
-        loop_state::reovim_event_loop_loop_poll_events(main_loop, 0, host);
+        let _host = runtime::native_host();
+        multiqueue::reovim_multiqueue_process_events(events.cast());
+        loop_state::reovim_event_loop_loop_poll_events(main_loop, 0);
         crate::upcalls_l5_input::reovim_upcall_l5i_os_stop();
         server::teardown_native();
-        channel::reovim_channel_channel_teardown(channel::native_host());
-        proc::reovim_event_proc_proc_teardown(main_loop, proc_host::native_host());
+        channel::reovim_channel_channel_teardown();
+        proc::reovim_event_proc_proc_teardown(main_loop);
         crate::runtime_rs::uv::discard_scheduled();
         crate::runtime_rs::uv::teardown_processes(main_loop);
         timer_teardown();
         reovim_signal_teardown();
         reovim_terminal_teardown();
-        let closed = loop_state::reovim_event_loop_loop_close(main_loop, true, host);
-        multiqueue::drain_item_freelist(runtime::runtime_hf::allocation());
+        let closed = loop_state::reovim_event_loop_loop_close(main_loop, true);
+        multiqueue::drain_item_freelist();
         closed
     }
 }

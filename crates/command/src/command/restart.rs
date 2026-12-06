@@ -108,8 +108,6 @@ unsafe fn error() -> ApiError {
 /// Native RPC/Lua callbacks own their returned arenas and may reenter. Only active Object union fields are read; argv ownership transfers to job_start.
 pub unsafe extern "C-unwind" fn reovim_ex_restart(e: *mut Exarg) {
     unsafe {
-        let alloc =
-            (*(*(*super::ex_docmd_retired::ui_native::range()).lookup()).arguments()).allocation();
         let mut err = error();
         if (*e).forceit == 0 {
             let mut args = [
@@ -153,8 +151,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_restart(e: *mut Exarg) {
         let executable = super::ex_docmd_retired::reovim_command_restart_executable();
         let list = super::ex_docmd_retired::reovim_command_restart_argv();
         let argc = (*list).len;
-        let argv = reovim_xcalloc(argc as usize + 3, core::mem::size_of::<*mut u8>(), alloc)
-            .cast::<*mut u8>();
+        let argv =
+            reovim_xcalloc(argc as usize + 3, core::mem::size_of::<*mut u8>()).cast::<*mut u8>();
         let mut count = 0;
         let mut listen = ptr::null();
         let mut item = (*list).first;
@@ -211,13 +209,13 @@ pub unsafe extern "C-unwind" fn reovim_ex_restart(e: *mut Exarg) {
                 }
             }
             if kind != 5 {
-                *argv.add(count) = reovim_xstrdup(arg, alloc);
+                *argv.add(count) = reovim_xstrdup(arg);
                 count += 1;
                 if count == 1 {
-                    *argv.add(count) = reovim_xstrdup(c"--embed".as_ptr().cast(), alloc);
+                    *argv.add(count) = reovim_xstrdup(c"--embed".as_ptr().cast());
                     count += 1;
                     if no_ui {
-                        *argv.add(count) = reovim_xstrdup(c"--headless".as_ptr().cast(), alloc);
+                        *argv.add(count) = reovim_xstrdup(c"--headless".as_ptr().cast());
                         count += 1;
                     }
                 }
@@ -231,7 +229,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_restart(e: *mut Exarg) {
                 let result =
                     super::ex_docmd_retired::reovim_command_restart_canonical(&mut lua_error);
                 if lua_error.kind == -1 && result.kind == id(0) && result.data.string.size > 0 {
-                    listen_alloc = reovim_xstrdup(result.data.string.data, alloc);
+                    listen_alloc = reovim_xstrdup(result.data.string.data);
                     listen = listen_alloc;
                 }
                 let free_object: unsafe extern "C" fn(ApiObject) = core::mem::transmute(
@@ -341,12 +339,9 @@ pub unsafe extern "C-unwind" fn reovim_ex_restart(e: *mut Exarg) {
                     restart_error(2, ptr::null());
                     break 'handoff;
                 }
-                let address = reovim_xmemdupz(
-                    result.data.string.data.cast(),
-                    result.data.string.size,
-                    alloc,
-                )
-                .cast::<u8>();
+                let address =
+                    reovim_xmemdupz(result.data.string.data.cast(), result.data.string.size)
+                        .cast::<u8>();
                 super::ex_docmd_retired::arena_mem_free(arena);
                 arena = ptr::null_mut();
                 if cfg!(windows) && !listen.is_null() {
@@ -387,7 +382,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_restart(e: *mut Exarg) {
                 }
                 super::ex_docmd_retired::ui_call_restart(string(address));
                 ui_flush();
-                reovim_xfree(address.cast(), alloc);
+                reovim_xfree(address.cast());
                 set_vim_var_string(id(6), reason, -1);
                 let mut quit_copy = ptr::null_mut();
                 if (*super::ex_docmd_retired::ui_native::modifiers().cast::<NativeModifiers>())
@@ -396,7 +391,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_restart(e: *mut Exarg) {
                     != 0
                 {
                     let len = string_len(quit);
-                    quit_copy = crate::allocation::reovim_xmalloc(len + 9, alloc).cast::<u8>();
+                    quit_copy = crate::allocation::reovim_xmalloc(len + 9).cast::<u8>();
                     ptr::copy_nonoverlapping(b"confirm ".as_ptr(), quit_copy, 8);
                     ptr::copy_nonoverlapping(quit, quit_copy.add(8), len + 1);
                     quit = quit_copy;
@@ -408,7 +403,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_restart(e: *mut Exarg) {
                 } else if !*super::ex_docmd_retired::ui_native::exiting() {
                     restart_error(0, quit);
                 }
-                reovim_xfree(quit_copy.cast(), alloc);
+                reovim_xfree(quit_copy.cast());
             }
             set_vim_var_string(id(6), ptr::null(), -1);
             if err.kind != -1 {
@@ -442,7 +437,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_restart(e: *mut Exarg) {
             restart_error(4, listen);
         }
         if cfg!(windows) {
-            reovim_xfree(listen_alloc.cast(), alloc);
+            reovim_xfree(listen_alloc.cast());
         }
     }
 }

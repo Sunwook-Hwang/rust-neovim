@@ -5,8 +5,7 @@ use super::{
 };
 use crate::environment::{reovim_expand_env, reovim_os_env_exists, reovim_os_get_username};
 use crate::{
-    allocation::{AllocationHost, reovim_verbose_try_malloc, reovim_xfree, reovim_xmemdupz},
-    paths::NativePathHost,
+    allocation::{reovim_verbose_try_malloc, reovim_xfree, reovim_xmemdupz},
     text::length,
 };
 use core::{ffi::CStr, ptr};
@@ -16,21 +15,9 @@ use crate::fileio::retired::{
     MAXPATHL, TEMP_CANDIDATES, TEMP_FILE_PATH_MAXLEN, VIM_TEMPDIR, temp_log as log, temp_mask,
     vim_tempdir_dp,
 };
-use crate::foundations::memory_retired::reovim_allocation_host;
-use crate::paths::retired::reovim_native_path_host;
 
 static mut DISAPPEARED: i32 = 0;
 static mut COUNT: u64 = 0;
-
-#[inline]
-fn allocation() -> *const AllocationHost {
-    &raw const reovim_allocation_host
-}
-
-#[inline]
-fn paths() -> &'static NativePathHost {
-    &reovim_native_path_host
-}
 
 #[cfg(unix)]
 unsafe fn open_dir() {
@@ -50,21 +37,20 @@ unsafe fn open_dir() {}
 
 unsafe fn set(name: *const u8) -> bool {
     unsafe {
-        let tmp = reovim_verbose_try_malloc(MAXPATHL + 2, allocation()).cast::<u8>();
+        let tmp = reovim_verbose_try_malloc(MAXPATHL + 2).cast::<u8>();
         if tmp.is_null() {
             return false;
         }
-        let paths = paths();
-        paths.full_into(name, tmp, MAXPATHL);
+        crate::paths::native::full_into(name, tmp, MAXPATHL);
         let mut n = length(tmp);
-        if !paths.after_separator(tmp, tmp.add(n)) {
-            *tmp.add(n) = paths.native_separator();
+        if !crate::paths::native::after_separator(tmp, tmp.add(n)) {
+            *tmp.add(n) = crate::paths::native::native_separator();
             n += 1;
             *tmp.add(n) = 0;
         }
-        VIM_TEMPDIR = reovim_xmemdupz(tmp.cast(), n, allocation()).cast();
+        VIM_TEMPDIR = reovim_xmemdupz(tmp.cast(), n).cast();
         open_dir();
-        reovim_xfree(tmp.cast(), allocation());
+        reovim_xfree(tmp.cast());
         true
     }
 }
@@ -79,15 +65,14 @@ unsafe fn make() {
             }
         }
         let user = CStr::from_ptr(username.as_ptr().cast()).to_bytes();
-        let paths = paths();
         let capacity = TEMP_FILE_PATH_MAXLEN;
         let mask = temp_mask(0o077);
         let mut tmp = vec![0u8; capacity];
         let mut path = vec![0u8; capacity];
         let data = tmp.as_mut_ptr();
         let append_sep = |n: &mut usize| {
-            if !paths.after_separator(data, data.add(*n)) {
-                *data.add(*n) = paths.native_separator();
+            if !crate::paths::native::after_separator(data, data.add(*n)) {
+                *data.add(*n) = crate::paths::native::native_separator();
                 *n += 1;
                 *data.add(*n) = 0;
             }
@@ -161,7 +146,7 @@ pub unsafe fn get() -> *mut u8 {
                     ptr::null(),
                     DISAPPEARED,
                 );
-                reovim_xfree(VIM_TEMPDIR.cast(), allocation());
+                reovim_xfree(VIM_TEMPDIR.cast());
                 VIM_TEMPDIR = ptr::null_mut();
             }
             make();
@@ -183,6 +168,6 @@ pub unsafe fn tempname() -> *mut u8 {
         let counter = COUNT;
         COUNT = counter.wrapping_add(1);
         write!(name, "{counter}").unwrap();
-        reovim_xmemdupz(name.as_ptr().cast(), name.len(), allocation()).cast()
+        reovim_xmemdupz(name.as_ptr().cast(), name.len()).cast()
     }
 }

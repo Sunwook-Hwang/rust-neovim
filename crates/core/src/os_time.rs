@@ -1,5 +1,5 @@
 //! Editor clocks, event-aware delays, and calendar conversions.
-use crate::event::{loop_state::reovim_event_loop_loop_poll_events, runtime};
+use crate::event::loop_state::reovim_event_loop_loop_poll_events;
 use crate::runtime_rs::uv::os;
 use crate::text::{reovim_text_strlcat, reovim_text_strlcpy};
 #[cfg(unix)]
@@ -100,7 +100,7 @@ pub unsafe extern "C" fn reovim_os_delay(ms: u64, ignore_input: bool) {
             if interrupted {
                 break;
             }
-            reovim_event_loop_loop_poll_events(event_loop, remaining, runtime::native_host());
+            reovim_event_loop_loop_poll_events(event_loop, remaining);
             if remaining == 0 {
                 break;
             }

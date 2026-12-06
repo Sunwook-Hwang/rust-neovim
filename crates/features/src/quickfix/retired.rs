@@ -3,28 +3,34 @@
 #![allow(non_upper_case_globals, non_snake_case)]
 
 use super::{
-    Delete, Host, Stack, command, control, display, help, intake, jump, lifecycle, make,
-    navigation, open, parser::Format, vimgrep, window_state,
+    Delete, Stack, command, control, display, help, intake, jump, lifecycle, make, navigation,
+    open, parser::Format, vimgrep, window_state,
 };
+pub(super) use crate::fileio::retired::c_shorten_buf_fname as shorten_buf_fname;
+pub(super) use crate::filesystem::descriptors::os_open_stdin_fd;
+pub(super) use crate::storage::undo::retired::entry_u_clearallandblockfree as u_clearallandblockfree;
+pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_alist_exp as get_arglist_exp;
+pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_v_internal_str as set_internal_string_var;
+pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_write_secure as check_secure;
+pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_coladvance as coladvance;
 use crate::upcalls_l5_edit::reovim_upcall_l5e_op_get_region_bytecount as operators_get_region_bytecount;
+pub(super) use crate::upcalls_l6_screen::{
+    reovim_upcall_l6s_redraw_buf_later as redraw_buf_later,
+    reovim_upcall_l6s_redraw_curbuf_later as redraw_curbuf_later,
+};
+pub(super) use crate::value::typval_retired::entry_tv_get_string_chk as tv_get_string_chk;
+pub(super) use crate::value::window::retired::check_lnums;
 use crate::{
     filesystem::reovim_os_fileinfo_link,
     garray::GArray,
     message::reovim_internal_error,
-    options::OptionHost,
     startup::globals_retired,
-    storage::{
-        buffer,
-        buffer_retired::reovim_storage_buffer_host as storage_buffer_host_raw,
-        memline::{self, native::REOVIM_MEMLINE_HOST},
-    },
+    storage::buffer,
     upcalls_l4_display::reovim_upcall_l4d_em_splice as extmark_splice,
     value::abi_types::Exarg,
     value::{
-        Callback, Dict, List as Values, Value,
-        abi_types::EvalFuncData,
+        Callback, Dict, List as Values, Value, abi_types::EvalFuncData,
         typval_retired::reovim_dictionary_number_buffer as dict_num_buf,
-        window::{WindowHost, eval_retired::REOVIM_WINDOW_HOST},
     },
 };
 use core::{
@@ -33,32 +39,9 @@ use core::{
     ptr,
 };
 
-pub(super) use crate::autocmd::retired::{
-    reovim_autocmd_context_host, reovim_autocmd_dispatch_host,
-};
-pub(super) use crate::decoration_provider::reovim_message_core_host;
-pub(super) use crate::fileio::retired::c_shorten_buf_fname as shorten_buf_fname;
-pub(super) use crate::filesystem::descriptors::os_open_stdin_fd;
-pub(super) use crate::regex::reovim_regex_boundary_host;
-pub(super) use crate::search::patterns::retired::{reovim_search_host, reovim_search_state_host};
-pub(super) use crate::storage::undo::retired::entry_u_clearallandblockfree as u_clearallandblockfree;
-pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_alist_exp as get_arglist_exp;
-pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_v_internal_str as set_internal_string_var;
-pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_write_secure as check_secure;
-pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_coladvance as coladvance;
-pub(super) use crate::upcalls_l6_screen::{
-    reovim_upcall_l6s_redraw_buf_later as redraw_buf_later,
-    reovim_upcall_l6s_redraw_curbuf_later as redraw_curbuf_later,
-};
-pub(super) use crate::value::mbyte::retired::reovim_mbyte_host;
-pub(super) use crate::value::typval_retired::{
-    entry_tv_get_string_chk as tv_get_string_chk, reovim_value_host,
-};
-pub(super) use crate::value::window::retired::check_lnums;
-
 #[inline]
 pub unsafe fn internal_error(where_: *const u8) {
-    unsafe { reovim_internal_error(where_, &raw const reovim_message_core_host) }
+    unsafe { reovim_internal_error(where_) }
 }
 #[inline]
 pub(super) unsafe fn get_region_bytecount(
@@ -69,23 +52,6 @@ pub(super) unsafe fn get_region_bytecount(
     end_col: i32,
 ) -> isize {
     unsafe { operators_get_region_bytecount(buf, start_row, end_row, start_col, end_col) as isize }
-}
-
-#[inline]
-pub(super) fn storage_buffer_host() -> *const buffer::Host {
-    (&raw const storage_buffer_host_raw).cast()
-}
-#[inline]
-pub(super) fn option_host() -> &'static OptionHost {
-    &crate::options::retired::REOVIM_OPTION_HOST.0
-}
-#[inline]
-pub(super) fn memline_host() -> &'static memline::Host {
-    &REOVIM_MEMLINE_HOST.0
-}
-#[inline]
-pub(super) fn window_host() -> &'static WindowHost {
-    &REOVIM_WINDOW_HOST
 }
 
 macro_rules! global_ptr {
@@ -200,7 +166,6 @@ pub(super) unsafe fn reovim_qf_buffer_filetype() {
                 },
             },
             OPT_LOCAL,
-            option_host() as *const _,
         )
     }
 }
@@ -253,11 +218,6 @@ pub(super) unsafe fn reovim_qf_make_exists(name: *const u8) -> bool {
     let mut info = MaybeUninit::<crate::filesystem::Stat>::uninit();
     unsafe { reovim_os_fileinfo_link(name, info.as_mut_ptr()) }
 }
-
-// SAFETY: `reovim_quickfix_host` is immutable and its pointers name process-lifetime objects.
-unsafe impl Sync for Host {}
-
-pub static reovim_quickfix_host: Host = Host(0);
 
 // All 40 non-static C entry points of the retired `quickfix.c`.
 
@@ -463,7 +423,7 @@ pub unsafe extern "C" fn qf_current_entry(wp: *mut c_void) -> i32 {
 /// # Safety
 /// `wp` is a live window or null.
 pub unsafe extern "C" fn qf_free_all(wp: *mut c_void) {
-    unsafe { super::reovim_qf_free_all(wp, &raw const reovim_quickfix_host) }
+    unsafe { super::reovim_qf_free_all(wp) }
 }
 
 /// `size_t qf_get_cur_idx(exarg_T *eap)`
@@ -527,10 +487,7 @@ pub unsafe extern "C" fn qf_init(
 /// Runs once during editor startup.
 pub unsafe extern "C" fn qf_init_stack() {
     unsafe {
-        super::reovim_qf_init_stack(
-            *(&raw const globals_retired::p_chi).cast::<i64>() as i32,
-            &raw const reovim_quickfix_host,
-        )
+        super::reovim_qf_init_stack(*(&raw const globals_retired::p_chi).cast::<i64>() as i32)
     }
 }
 
@@ -570,7 +527,7 @@ pub unsafe extern "C" fn qf_mark_adjust(
 /// # Safety
 /// Runs on the editor thread after `qf_init_stack`.
 pub unsafe extern "C" fn qf_resize_stack(n: i32) {
-    unsafe { super::reovim_qf_resize_global(n, &raw const reovim_quickfix_host) }
+    unsafe { super::reovim_qf_resize_global(n) }
 }
 
 /// `int qf_stack_get_bufnr(void)`
@@ -578,7 +535,7 @@ pub unsafe extern "C" fn qf_resize_stack(n: i32) {
 /// # Safety
 /// Runs on the editor thread after `qf_init_stack`.
 pub unsafe extern "C" fn qf_stack_get_bufnr() -> i32 {
-    unsafe { super::reovim_qf_stack_buffer(&raw const reovim_quickfix_host) }
+    unsafe { super::reovim_qf_stack_buffer() }
 }
 
 /// `void qf_view_result(bool split)`

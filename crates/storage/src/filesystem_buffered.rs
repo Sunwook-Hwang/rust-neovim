@@ -5,7 +5,6 @@ use crate::filesystem_descriptors::{
     reovim_fs_io, reovim_os_close, reovim_os_open, reovim_os_open_stdin_fd, reovim_os_read,
     reovim_os_write,
 };
-use crate::memfile::reovim_memfile_host;
 use crate::upcalls::{
     reovim_upcall_l2_fs_os_file_mkdir as os_file_mkdir,
     reovim_upcall_l2_fs_stdin_fd as stdin_fd_val,
@@ -129,9 +128,8 @@ unsafe extern "C" fn reovim_file_open(
 ) -> i32 {
     unsafe {
         let io = &reovim_fs_io;
-        let mf = &reovim_memfile_host;
-        let o_excl = mf.flags()[1];
-        let o_nofollow = mf.flags()[4];
+        let o_excl = crate::memfile::flags()[1];
+        let o_nofollow = crate::memfile::flags()[4];
         let has_nofollow = o_nofollow != 0;
         let modes = [
             io.read_only,
@@ -177,9 +175,7 @@ unsafe extern "C" fn reovim_file_open_fd(file: *mut Descriptor, fd: i32, flags: 
         let writing = flags & WRITING != 0;
         let nonblocking = flags & NONBLOCK != 0;
         debug_assert!(!writing || !nonblocking);
-        let buffer =
-            reovim_alloc_block(&raw const reovim_base::memory_retired::reovim_allocation_host)
-                .cast();
+        let buffer = reovim_alloc_block().cast();
         file.write(Descriptor {
             fd,
             buffer,
@@ -279,10 +275,7 @@ unsafe extern "C" fn reovim_file_close(file: &mut Descriptor, sync: bool, errno:
             reovim_file_flush(file, errno)
         };
         let closed = reovim_os_close(file.fd);
-        reovim_free_block(
-            file.buffer.cast(),
-            &raw const reovim_base::memory_retired::reovim_allocation_host,
-        );
+        reovim_free_block(file.buffer.cast());
         if closed != 0 { closed } else { flushed }
     }
 }

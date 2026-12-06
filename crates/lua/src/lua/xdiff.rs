@@ -272,7 +272,6 @@ pub unsafe extern "C-unwind" fn reovim_xdiff_options(
     error: *mut ApiError,
 ) -> i32 {
     unsafe {
-        let c = &crate::lua::converter::converter_retired::reovim_lua_converter_host;
         let mut options: Options = core::mem::zeroed();
         let mut option_error = ptr::null_mut();
         reovim_lua_pop_keydict(
@@ -282,7 +281,6 @@ pub unsafe extern "C-unwind" fn reovim_xdiff_options(
             &mut option_error,
             ptr::null_mut(),
             error,
-            c,
         );
         let has = |index: u32| options.set & (1u64 << index) != 0;
         let mut mode = 0;

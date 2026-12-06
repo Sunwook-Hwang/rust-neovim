@@ -92,10 +92,6 @@ impl GridCtl {
         (&raw mut crate::startup::globals_retired::default_grid).cast()
     }
     #[inline(always)]
-    pub(crate) fn allocation(&self) -> *const crate::allocation::AllocationHost {
-        &raw const crate::foundations::memory_retired::reovim_allocation_host
-    }
-    #[inline(always)]
     pub(crate) fn arabic(&self) -> *const i32 {
         (&raw const crate::startup::globals_retired::p_arshape).cast()
     }
@@ -104,21 +100,8 @@ impl GridCtl {
         (&raw const crate::startup::globals_retired::p_tbidi).cast()
     }
     #[inline(always)]
-    pub fn options(&self) -> *const crate::options::OptionHost {
-        (&raw const crate::value::expression::evaluator::funcs_retired::native::reovim_option_host)
-            .cast()
-    }
-    #[inline(always)]
     pub(crate) fn last_handle(&self) -> *mut i32 {
         &raw mut crate::grid::retired::reovim_grid_last_handle
-    }
-    #[inline(always)]
-    pub(crate) fn highlight(&self) -> *const crate::highlight::core::Host {
-        &raw const crate::highlight::core::retired::reovim_highlight_core_host
-    }
-    #[inline(always)]
-    pub(crate) fn windows(&self) -> *const crate::value::window::WindowHost {
-        &raw const crate::value::window::reovim_window_host
     }
     #[inline(always)]
     pub(crate) fn resizing(&self) -> *const bool {
@@ -131,10 +114,6 @@ impl GridCtl {
     #[inline(always)]
     pub(crate) fn default_hl(&self) -> *mut *mut i32 {
         (&raw mut crate::startup::globals_retired::hl_attr_active).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn ui(&self) -> *const crate::ui::UiHost {
-        &raw const crate::ui::retired::reovim_ui_host
     }
 }
 use crate::ffi::libc_ext::abort;
@@ -273,11 +252,11 @@ pub(crate) unsafe fn schar_from_char(mut c: i32, h: &GridCtl) -> u32 {
         schar_from_buf(b.as_ptr(), len as usize, h)
     }
 }
-unsafe fn schar_cache_clear(h: &GridCtl) {
+unsafe fn schar_cache_clear(_h: &GridCtl) {
     unsafe {
         crate::decoration::reovim_decor_check_invalid_glyphs();
         super::retired::reovim_grid_glyph_clear();
-        if !crate::options::reovim_check_chars_options(h.options()).is_null() {
+        if !crate::options::reovim_check_chars_options().is_null() {
             abort();
         }
     }
@@ -411,7 +390,7 @@ unsafe fn grid_line_clear_end(start: i32, end: i32, bg: i32, clear: i32, h: &Gri
 }
 unsafe fn grid_line_cursor_goto(col: i32, h: &GridCtl) {
     unsafe {
-        crate::ui::reovim_ui_grid_cursor_goto((**h.grid()).handle, *h.row(), col, h.ui());
+        crate::ui::reovim_ui_grid_cursor_goto((**h.grid()).handle, *h.row(), col);
     }
 }
 pub(crate) unsafe fn linebuf_mirror(
@@ -625,13 +604,13 @@ unsafe fn grid_del_lines(
     }
 }
 #[inline(always)]
-unsafe fn combine(a: i32, b: i32, h: &GridCtl) -> i32 {
+unsafe fn combine(a: i32, b: i32) -> i32 {
     if a == 0 {
         b
     } else if b == 0 {
         a
     } else {
-        unsafe { crate::highlight::core::hl_combine_attr(a, b, &*h.highlight()) }
+        unsafe { crate::highlight::core::hl_combine_attr(a, b) }
     }
 }
 #[allow(clippy::too_many_arguments)]
@@ -674,7 +653,6 @@ unsafe fn grid_put_linebuf(
             line_do_arabic_shape((*h.chars()).offset(col as isize), end - col, h);
         }
         if bg != 0 {
-            let hl = &*h.highlight();
             let mut last_attr = 0i32;
             let mut last_combined = bg;
             let mut prev_attr = 0i32;
@@ -692,7 +670,7 @@ unsafe fn grid_put_linebuf(
                 } else if attr == prev_attr {
                     prev_combined
                 } else {
-                    let cached = crate::highlight::core::cached_combination(bg, attr, hl);
+                    let cached = crate::highlight::core::cached_combination(bg, attr);
                     if cached > 0 {
                         prev_attr = last_attr;
                         prev_combined = last_combined;
@@ -700,7 +678,7 @@ unsafe fn grid_put_linebuf(
                         last_combined = cached;
                         cached
                     } else {
-                        let computed = combine(bg, attr, h);
+                        let computed = combine(bg, attr);
                         // A miss can allocate or reenter; reset older row cache entry defensively.
                         prev_attr = 0;
                         prev_combined = bg;
@@ -760,7 +738,7 @@ unsafe fn grid_put_linebuf(
                 *(*g).vcols.add(off + c as usize) = last_vcol;
             }
         }
-        clear_attr = combine(bg, clear_attr, h);
+        clear_attr = combine(bg, clear_attr);
         for c in clear_start..clear {
             let i = off + c as usize;
             if *(*g).chars.add(i) != ascii(b' ')
@@ -794,7 +772,6 @@ unsafe fn grid_put_linebuf(
                     coloff + clear_end,
                     clear_attr,
                     flags & SLF_WRAP != 0,
-                    h.ui(),
                 );
             }
             clear_end = end_dirty;
@@ -817,7 +794,6 @@ unsafe fn grid_put_linebuf(
                     coloff + clear_end,
                     clear_attr,
                     flags & SLF_WRAP != 0,
-                    h.ui(),
                 );
             } else if !(*g).dirty_col.is_null() {
                 let p = (*g).dirty_col.offset(row as isize);
@@ -892,10 +868,13 @@ pub(crate) unsafe fn schar_cells(sc: u32, h: &GridCtl) -> i32 {
         if schar_get_ascii(sc) != 0 || sc == 0 {
             return 1;
         }
-        let o = &*h.options();
         let w = crate::value::mbyte::retired::reovim_width_options();
         glyph_with(sc, h, |p| {
-            crate::unicode::reovim_unicode_ptr2cells(p, &w, o.unicode_property())
+            crate::unicode::reovim_unicode_ptr2cells(
+                p,
+                &w,
+                crate::options::host::unicode_property(),
+            )
         })
     }
 }
@@ -977,10 +956,13 @@ unsafe fn grid_line_puts(mut col: i32, text: *const u8, len: i32, attr: i32, h: 
                 },
                 |p, n| schar_from_buf(p, n, h),
             );
-            let o = &*h.options();
             let w = crate::value::mbyte::retired::reovim_width_options();
-            let mut cells =
-                crate::unicode::reovim_unicode_ptr2cells_len(p, blen, &w, o.unicode_property());
+            let mut cells = crate::unicode::reovim_unicode_ptr2cells_len(
+                p,
+                blen,
+                &w,
+                crate::options::host::unicode_property(),
+            );
             if cells > 2 || glyph == 0 {
                 cells = 1;
                 glyph = schar_from_char(0xfffd, h);
@@ -1046,14 +1028,7 @@ unsafe fn line_do_arabic_shape(buf: *mut u32, cols: i32, h: &GridCtl) {
             );
             if c0 & 0xff00 == 0x0600 {
                 let mut new1 = c1;
-                let new0 = crate::regex::reovim_arabic_shape(
-                    c0,
-                    &mut new1,
-                    next,
-                    next1,
-                    previous,
-                    &raw const crate::regex::REOVIM_ARABIC_HOST,
-                );
+                let new0 = crate::regex::reovim_arabic_shape(c0, &mut new1, next, next1, previous);
                 if new0 != c0 || new1 != c1 {
                     let mut old = [0; 32];
                     schar_get(old.as_mut_ptr(), *buf.offset(i as isize), h);
@@ -1101,7 +1076,7 @@ unsafe fn win_grid_alloc(w: *mut c_void, h: &GridCtl) {
         let rows = *field::<i32>(w, o[2]);
         let cols = *field::<i32>(w, o[3]);
         let floating = *field::<bool>(w, crate::value::window::WIN_FLOATING);
-        let want = crate::ui::reovim_ui_has(6, h.ui()) || floating;
+        let want = crate::ui::reovim_ui_has(6) || floating;
         let has = !(*g).chars.is_null();
         let height = *field::<i32>(w, crate::value::window::WIN_VIEW_HEIGHT);
         if height > *field::<i32>(w, o[4]) {
@@ -1142,14 +1117,13 @@ unsafe fn win_grid_alloc(w: *mut c_void, h: &GridCtl) {
                 (*g).cols as i64,
                 (*g).rows as i64,
             );
-            crate::ui::reovim_ui_check_cursor_grid((*g).handle, h.ui());
+            crate::ui::reovim_ui_check_cursor_grid((*g).handle);
         }
     }
 }
-pub(crate) unsafe fn get_win_by_grid_handle(handle: i32, h: &GridCtl) -> *mut c_void {
+pub(crate) unsafe fn get_win_by_grid_handle(handle: i32, _h: &GridCtl) -> *mut c_void {
     unsafe {
-        let wh = &*h.windows();
-        let mut w = *wh.first_win();
+        let mut w = *crate::value::window::host::first_win();
         while !w.is_null() {
             if (*field::<Grid>(w, WIN_OFFSETS[1])).handle == handle {
                 return w;
@@ -1182,14 +1156,13 @@ unsafe fn get_bordertext_col(total: i32, width: i32, align: i32, _h: &GridCtl) -
 }
 unsafe fn string_cells(p: *const u8, h: &GridCtl) -> i32 {
     unsafe {
-        let o = &*h.options();
         let w = crate::value::mbyte::retired::reovim_width_options();
         crate::unicode::reovim_string_cells(
             p,
             0,
             false,
             &w,
-            o.unicode_property(),
+            crate::options::host::unicode_property(),
             crate::grapheme::utf8proc_grapheme_break_stateful,
             *h.arabic() != 0 && *h.bidi() == 0,
         ) as i32
@@ -1207,11 +1180,7 @@ unsafe fn grid_draw_bordertext(
     unsafe {
         let default = *hl.offset(BORDER_HL[if bt == 0 { 0 } else { 1 }] as isize);
         if overflow > 0 {
-            let attr = crate::highlight::core::abi::reovim_hlcore_hl_apply_winblend(
-                winbl,
-                default,
-                h.highlight(),
-            );
+            let attr = crate::highlight::core::abi::reovim_hlcore_hl_apply_winblend(winbl, default);
             grid_line_puts(1, c"<".as_ptr().cast(), -1, attr, h);
             col += 1;
             overflow += 1;
@@ -1232,19 +1201,17 @@ unsafe fn grid_draw_bordertext(
                     overflow -= cells;
                     continue;
                 }
-                let o = &*h.options();
                 while *text != 0 && overflow > 0 {
                     let w = crate::value::mbyte::retired::reovim_width_options();
-                    overflow -=
-                        crate::unicode::reovim_unicode_ptr2cells(text, &w, o.unicode_property());
+                    overflow -= crate::unicode::reovim_unicode_ptr2cells(
+                        text,
+                        &w,
+                        crate::options::host::unicode_property(),
+                    );
                     text = text.add(cluster(text, 0, false, h) as usize);
                 }
             }
-            attr = crate::highlight::core::abi::reovim_hlcore_hl_apply_winblend(
-                winbl,
-                attr,
-                h.highlight(),
-            );
+            attr = crate::highlight::core::abi::reovim_hlcore_hl_apply_winblend(winbl, attr);
             col += grid_line_puts(col, text, -1, attr, h);
         }
     }
@@ -1335,14 +1302,14 @@ unsafe fn grid_draw_border(
     }
 }
 
-unsafe fn malloc(h: &GridCtl, n: usize) -> *mut c_void {
-    unsafe { crate::allocation::reovim_xmalloc(n, h.allocation()) }
+unsafe fn malloc(_h: &GridCtl, n: usize) -> *mut c_void {
+    unsafe { crate::allocation::reovim_xmalloc(n) }
 }
-unsafe fn free(h: &GridCtl, p: *mut c_void) {
-    unsafe { crate::allocation::reovim_xfree(p, h.allocation()) }
+unsafe fn free(_h: &GridCtl, p: *mut c_void) {
+    unsafe { crate::allocation::reovim_xfree(p) }
 }
-unsafe fn calloc(h: &GridCtl, n: usize, size: usize) -> *mut c_void {
-    unsafe { crate::allocation::reovim_xcalloc(n, size, h.allocation()) }
+unsafe fn calloc(_h: &GridCtl, n: usize, size: usize) -> *mut c_void {
+    unsafe { crate::allocation::reovim_xcalloc(n, size) }
 }
 
 /// Borrowed API text uses the same glyph owner and composing policy as Native screen characters.

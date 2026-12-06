@@ -2,7 +2,6 @@
 use crate::script::api_object::{ApiArray, ApiObject, ApiString, HlAttrs};
 use crate::ui as u;
 use crate::ui::retired as ur;
-use crate::ui::retired::reovim_ui_host as UH;
 use crate::value::abi_types::ScreenGrid;
 use core::ffi::c_void;
 type S = ApiString;
@@ -45,11 +44,11 @@ e!(reovim_upcall_l6u_cursor_shape, (), u::ui_cursor_shape());
 e!(
     reovim_upcall_l6u_cursor_shape_no_check_conceal,
     (),
-    u::reovim_ui_cursor_shape_no_check_conceal(&raw const UH)
+    u::reovim_ui_cursor_shape_no_check_conceal()
 );
 e!(reovim_upcall_l6u_cursor_goto, (row: N, col: N), ur::ui_cursor_goto(row, col));
-e!(reovim_upcall_l6u_grid_cursor_goto, (grid: N, row: N, col: N), u::reovim_ui_grid_cursor_goto(grid, row, col, &raw const UH));
-e!(reovim_upcall_l6u_check_cursor_grid, (grid: N), u::reovim_ui_check_cursor_grid(grid, &raw const UH));
+e!(reovim_upcall_l6u_grid_cursor_goto, (grid: N, row: N, col: N), u::reovim_ui_grid_cursor_goto(grid, row, col));
+e!(reovim_upcall_l6u_check_cursor_grid, (grid: N), u::reovim_ui_check_cursor_grid(grid));
 e!(reovim_upcall_l6u_current_row, () -> N, ur::ui_current_row());
 e!(reovim_upcall_l6u_current_col, () -> N, ur::ui_current_col());
 e!(reovim_upcall_l6u_busy_start, (), u::ui_busy_start());
@@ -57,31 +56,27 @@ e!(reovim_upcall_l6u_busy_stop, (), u::ui_busy_stop());
 e!(
     reovim_upcall_l6u_mode_info_set,
     (),
-    u::reovim_ui_mode_info_set(&raw const UH)
+    u::reovim_ui_mode_info_set()
 );
 e!(
     reovim_upcall_l6u_check_mouse,
     (),
-    u::reovim_ui_check_mouse(&raw const UH)
+    u::reovim_ui_check_mouse()
 );
-e!(reovim_upcall_l6u_mouse_has, (mode: N) -> B, u::reovim_ui_mouse_has(mode, &raw const UH));
+e!(reovim_upcall_l6u_mouse_has, (mode: N) -> B, u::reovim_ui_mouse_has(mode));
 e!(
     reovim_upcall_l6u_default_colors_set,
     (),
-    u::reovim_ui_default_colors_set(&raw const UH)
+    u::reovim_ui_default_colors_set()
 );
-e!(
-    reovim_upcall_l6u_refresh,
-    (),
-    u::reovim_ui_refresh(&raw const UH)
-);
+e!(reovim_upcall_l6u_refresh, (), u::reovim_ui_refresh());
 e!(reovim_upcall_l6u_rgb_attached, () -> B, ur::ui_rgb_attached());
 e!(reovim_upcall_l6u_gui_attached, () -> B, ur::ui_gui_attached());
 e!(reovim_upcall_l6u_active, () -> usize, ur::ui_active());
 e!(reovim_upcall_l6u_vim_beep, (val: u32), ur::vim_beep(val));
 e!(reovim_upcall_l6u_any_ui_has_hlstate, () -> B, ur::any_ui_has_hlstate());
 e!(reovim_upcall_l6u_remote_ui_has_hlstate, (ui: CV) -> B, (*ui.cast::<u::RemoteUi>()).extensions[7]);
-e!(reovim_upcall_l6u_line, (g: G, r: N, inv: B, s: N, e: N, cl: N, attr: N, wrap: B), u::reovim_ui_line(g.cast(), r, inv, s, e, cl, attr, wrap, &raw const UH));
+e!(reovim_upcall_l6u_line, (g: G, r: N, inv: B, s: N, e: N, cl: N, attr: N, wrap: B), u::reovim_ui_line(g.cast(), r, inv, s, e, cl, attr, wrap));
 e!(reovim_upcall_l6u_c_chdir, (p: S), ur::ui_call_chdir(p));
 e!(reovim_upcall_l6u_c_cmdline_block_append, (l: A), ur::ui_call_cmdline_block_append(l));
 e!(reovim_upcall_l6u_c_cmdline_block_show, (l: A), ur::ui_call_cmdline_block_show(l));
@@ -125,7 +120,7 @@ e!(reovim_upcall_l6u_c_win_viewport_margins, (g: I, w: N, t: I, b: I, l: I, r: I
 e!(
     reovim_upcall_l6u_free_all_mem,
     (),
-    u::reovim_ui_free_all_mem(&raw const UH)
+    u::reovim_ui_free_all_mem()
 );
 
 /// # Safety
@@ -151,12 +146,12 @@ syn_upcall!(reovim_upcall_l3_syn_get_foldlevel, (window: *mut c_void, line: i32)
 syn_upcall!(
     reovim_upcall_l3_reset_expand_highlight,
     (),
-    crate::syntax::reovim_reset_expand_highlight(&raw const crate::syntax::reovim_syntax_host)
+    crate::syntax::reovim_reset_expand_highlight()
 );
-syn_upcall!(reovim_upcall_l3_reset_synblock, (window: *mut c_void), crate::syntax::reovim_reset_synblock(window, &raw const crate::syntax::reovim_syntax_host));
-syn_upcall!(reovim_upcall_l3_syntax_clear, (block: *mut c_void), crate::syntax::reovim_syntax_clear(block.cast(), &raw const crate::syntax::reovim_syntax_host));
-syn_upcall!(reovim_upcall_l6u_syn_set_context_echohl, (xp: *mut c_void, arg: *const u8), crate::syntax::reovim_set_context_in_echohl_cmd(xp, arg, &raw const crate::syntax::reovim_syntax_host));
-syn_upcall!(reovim_upcall_l6u_syn_set_context_syntax, (xp: *mut c_void, arg: *const u8), crate::syntax::reovim_set_context_in_syntax_cmd(xp, arg, &raw const crate::syntax::reovim_syntax_host));
+syn_upcall!(reovim_upcall_l3_reset_synblock, (window: *mut c_void), crate::syntax::reovim_reset_synblock(window));
+syn_upcall!(reovim_upcall_l3_syntax_clear, (block: *mut c_void), crate::syntax::reovim_syntax_clear(block.cast()));
+syn_upcall!(reovim_upcall_l6u_syn_set_context_echohl, (xp: *mut c_void, arg: *const u8), crate::syntax::reovim_set_context_in_echohl_cmd(xp, arg));
+syn_upcall!(reovim_upcall_l6u_syn_set_context_syntax, (xp: *mut c_void, arg: *const u8), crate::syntax::reovim_set_context_in_syntax_cmd(xp, arg));
 syn_upcall!(reovim_upcall_l6u_syn_get_info, (a0: *mut i32) -> i32, crate::syntax::entry_get_syntax_info(a0));
 syn_upcall!(reovim_upcall_l6u_syn_get_id, (w: *mut c_void, lnum: i32, col: i32, trans: i32, spellp: *mut bool, keep_state: i32) -> i32, crate::syntax::entry_syn_get_id(w, lnum, col, trans, spellp, keep_state));
 syn_upcall!(reovim_upcall_l6u_syn_get_stack_item, (a0: i32) -> i32, crate::syntax::entry_syn_get_stack_item(a0));
@@ -182,15 +177,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_syn_can_spell(
     // SAFETY: caller guarantees `w` is a live window pointer.
     unsafe {
         let mut can = false;
-        crate::syntax::reovim_syn_get_id(
-            w,
-            lnum,
-            col,
-            0,
-            &mut can,
-            0,
-            &raw const crate::syntax::reovim_syntax_host,
-        );
+        crate::syntax::reovim_syn_get_id(w, lnum, col, 0, &mut can, 0);
         can
     }
 }
@@ -200,7 +187,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_syn_can_spell(
 #[unsafe(export_name = "reovim_upcall_l3_syntax_present")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_syntax_present(w: *mut c_void) -> bool {
     // SAFETY: caller guarantees `w` is a live window pointer.
-    unsafe { crate::syntax::reovim_syntax_present(w, &raw const crate::syntax::reovim_syntax_host) }
+    unsafe { crate::syntax::reovim_syntax_present(w) }
 }
 
 /// # Safety
@@ -211,13 +198,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_sign_set_context_in_sign_cmd(
     arg: *mut u8,
 ) {
     // SAFETY: caller guarantees `xp` and `arg` are valid pointers.
-    unsafe {
-        crate::signs::abi::reovim_sign_set_context_in_sign_cmd(
-            xp,
-            arg,
-            &raw const crate::signs::retired::reovim_sign_host,
-        )
-    }
+    unsafe { crate::signs::abi::reovim_sign_set_context_in_sign_cmd(xp, arg) }
 }
 
 /// # Safety
@@ -244,11 +225,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_get_buffer_signs(
 pub unsafe extern "C-unwind" fn reovim_upcall_l6u_sign_describe_text(buf: *mut u8, text: *mut u32) {
     // SAFETY: caller guarantees `buf` and `text` are valid pointers.
     unsafe {
-        let _ = crate::signs::abi::reovim_sign_describe_sign_text(
-            buf,
-            text,
-            &raw const crate::signs::retired::reovim_sign_host,
-        );
+        let _ = crate::signs::abi::reovim_sign_describe_sign_text(buf, text);
     }
 }
 

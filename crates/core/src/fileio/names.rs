@@ -43,28 +43,25 @@ pub(crate) unsafe extern "C" fn reovim_fileio_forward_slash(mut name: *mut u8) {
 
 pub(super) unsafe extern "C-unwind" fn shorten(buf: *mut c_void, dir: *mut u8, force: i32) {
     unsafe {
-        let w = retired::windows();
-        let paths = retired::paths();
-        let alloc = retired::allocation();
         let name = field::<*mut u8>(buf, crate::value::window::BUF_FNAME);
         let short = field::<*mut u8>(buf, crate::value::window::BUF_SFNAME);
         if (*name).is_null()
-            || bt_nofilename(w, buf)
+            || bt_nofilename(buf)
             || reovim_path_with_url(*name) != 0
-            || (force == 0 && !(*short).is_null() && !paths.is_absolute(*short))
+            || (force == 0 && !(*short).is_null() && !crate::paths::native::is_absolute(*short))
         {
             return;
         }
         let full = *field::<*mut u8>(buf, crate::value::window::BUFFER_FULL_NAME);
         if *short != full {
-            reovim_xfree((*short).cast(), alloc);
+            reovim_xfree((*short).cast());
             *short = ptr::null_mut();
         }
-        let suffix = paths.shorten(full, dir);
+        let suffix = crate::paths::native::shorten(full, dir);
         if suffix.is_null() {
             *name = full;
         } else {
-            *short = reovim_xstrdup(suffix, alloc);
+            *short = reovim_xstrdup(suffix);
             *name = *short;
         }
     }
@@ -72,19 +69,18 @@ pub(super) unsafe extern "C-unwind" fn shorten(buf: *mut c_void, dir: *mut u8, f
 
 pub(super) unsafe extern "C-unwind" fn shorten_all(force: i32, dir: *mut u8) {
     unsafe {
-        let w = retired::windows();
-        retired::paths().cwd(dir, retired::MAXPATHL);
-        let mut buf = *w.first_buffer();
+        crate::paths::native::cwd(dir, retired::MAXPATHL);
+        let mut buf = *crate::value::window::host::first_buffer();
         while !buf.is_null() {
             shorten(buf, dir, force);
-            reovim_mf_fullname(
-                *field::<*mut MemFile>(buf, crate::value::window::BUFFER_MEMFILE),
-                retired::memfile(),
-            );
+            reovim_mf_fullname(*field::<*mut MemFile>(
+                buf,
+                crate::value::window::BUFFER_MEMFILE,
+            ));
             buf = *field::<*mut c_void>(buf, crate::value::window::BUFFER_NEXT);
         }
         reovim_upcall_l6s_status_redraw_all();
-        *w.redraw_tabline() = true;
+        *crate::value::window::host::redraw_tabline() = true;
     }
 }
 
@@ -95,36 +91,34 @@ pub(super) unsafe extern "C" fn modname(
 ) -> *mut u8 {
     unsafe {
         let extlen = length(extension);
-        let paths = retired::paths();
-        let alloc = retired::allocation();
         let buf;
         if name.is_null() || *name == 0 {
-            buf = reovim_xmalloc(retired::MAXPATHL + extlen + 3, alloc).cast::<u8>();
-            if paths.cwd(buf, retired::MAXPATHL) == 0 || *buf == 0 {
-                reovim_xfree(buf.cast(), alloc);
+            buf = reovim_xmalloc(retired::MAXPATHL + extlen + 3).cast::<u8>();
+            if crate::paths::native::cwd(buf, retired::MAXPATHL) == 0 || *buf == 0 {
+                reovim_xfree(buf.cast());
                 return ptr::null_mut();
             }
-            paths.add_pathsep(buf);
+            crate::paths::native::add_pathsep(buf);
             prepend = false;
         } else {
             let n = length(name);
-            buf = reovim_xmalloc(n + extlen + 3, alloc).cast::<u8>();
+            buf = reovim_xmalloc(n + extlen + 3).cast::<u8>();
             ptr::copy_nonoverlapping(name, buf, n + 1);
         }
         let n = length(buf);
         let mut base = buf.add(n);
         while base > buf {
-            if paths.is_separator(*base) {
+            if crate::paths::native::is_separator(*base) {
                 base = base.add(1);
                 break;
             }
-            base = base.sub(reovim_utf_head_off(buf, base.sub(1), retired::mbyte()) as usize + 1);
+            base = base.sub(reovim_utf_head_off(buf, base.sub(1)) as usize + 1);
         }
         let base_len = (n - base.offset_from(buf) as usize).min(retired::BASENAMELEN);
         let end = base.add(base_len);
         ptr::copy_nonoverlapping(extension, end, extlen + 1);
         if prepend {
-            let tail = paths.tail(buf);
+            let tail = crate::paths::native::tail(buf);
             if *tail != b'.' {
                 ptr::copy(tail, tail.add(1), length(tail) + 1);
                 *tail = b'.';

@@ -1,9 +1,5 @@
 //! Temporary window and deferred-event controllers preserve handle and borrowed-buffer lifetimes.
-use super::{
-    dispatch,
-    engine::{self, EngineHost},
-    execution, field,
-};
+use super::{dispatch, engine, execution, field};
 use crate::{
     event::multiqueue::{self, Event},
     hashtab,
@@ -43,7 +39,6 @@ pub struct Deferred {
 }
 /// Address token: the only former field, `set_reference`, is the direct `set_bufref` call
 /// now; the type stays because entry points still pass `&reovim_autocmd_context_host`.
-pub type ContextHost = u8;
 unsafe fn is_window(win: *mut c_void) -> bool {
     unsafe {
         let mut i = 0;
@@ -86,9 +81,8 @@ pub(crate) unsafe fn autocmd_window_needed(buf: *mut c_void) -> bool {
         index == (*WINDOWS).size || (*(*WINDOWS).items.add(index)).window.is_null()
     }
 }
-unsafe fn prepare(_h: &ContextHost, save: *mut AutoCommandSave, buf: *mut c_void) {
+unsafe fn prepare(save: *mut AutoCommandSave, buf: *mut c_void) {
     unsafe {
-        let arrays = crate::autocmd::registry::ARRAYS;
         let current = crate::autocmd::registration::WINDOW.cast_mut();
         let current_buffer = super::CURRENT_BUFFER.cast_mut();
         let same = buf == *current_buffer;
@@ -111,9 +105,11 @@ unsafe fn prepare(_h: &ContextHost, save: *mut AutoCommandSave, buf: *mut c_void
                     } else {
                         (*WINDOWS).capacity * 2
                     };
-                    (*WINDOWS).items = (*arrays)
-                        .realloc((*WINDOWS).items.cast(), cap * size_of::<WindowSlot>())
-                        .cast();
+                    (*WINDOWS).items = reovim_base::array_host::realloc(
+                        (*WINDOWS).items.cast(),
+                        cap * size_of::<WindowSlot>(),
+                    )
+                    .cast();
                     (*WINDOWS).capacity = cap;
                 }
                 (*WINDOWS).items.add(index).write(WindowSlot {
@@ -148,13 +144,13 @@ unsafe fn prepare(_h: &ContextHost, save: *mut AutoCommandSave, buf: *mut c_void
             *field::<i32>(buf, engine::BUFFER[4]) += 1;
             super::retired::win_init_empty(temporary);
             let directory = field::<*mut u8>(temporary, WINDOW[2]);
-            (*arrays).free((*directory).cast());
+            reovim_base::array_host::free((*directory).cast());
             *directory = ptr::null_mut();
             (*save).tab_dir = *field::<*mut u8>(*crate::autocmd::registration::TAB, TAB_DIR);
             *field::<*mut u8>(*crate::autocmd::registration::TAB, TAB_DIR) = ptr::null_mut();
             (*save).global_dir = *GLOBAL_DIR;
             *GLOBAL_DIR = ptr::null_mut();
-            dispatch::reovim_autocmd_block(crate::autocmd::engine::DISPATCH);
+            dispatch::reovim_autocmd_block();
             if append {
                 super::retired::win_append(*LAST_WINDOW, temporary, ptr::null_mut());
                 let key = *field::<i32>(temporary, WINDOW[0]);
@@ -168,7 +164,6 @@ unsafe fn prepare(_h: &ContextHost, save: *mut AutoCommandSave, buf: *mut c_void
                     ptr::addr_of!(initial).cast(),
                     ptr::null_mut(),
                     ptr::null_mut(),
-                    arrays,
                 )
                 .cast::<*mut c_void>() = temporary;
                 super::retired::reovim_autocmd_configure_window(temporary);
@@ -179,7 +174,7 @@ unsafe fn prepare(_h: &ContextHost, save: *mut AutoCommandSave, buf: *mut c_void
             super::retired::win_enter(temporary, false);
             *crate::autocmd::engine::REDRAW_DISABLED -= 1;
             *AUTO_DIR = acd;
-            dispatch::reovim_autocmd_unblock(crate::autocmd::engine::DISPATCH);
+            dispatch::reovim_autocmd_unblock();
             *current = temporary;
         }
         *current_buffer = buf;
@@ -196,12 +191,11 @@ unsafe fn prepare(_h: &ContextHost, save: *mut AutoCommandSave, buf: *mut c_void
 }
 unsafe fn restore(save: *mut AutoCommandSave) {
     unsafe {
-        let arrays = crate::autocmd::registry::ARRAYS;
         let current = crate::autocmd::registration::WINDOW.cast_mut();
         let buffer = super::CURRENT_BUFFER.cast_mut();
         if (*save).window_index >= 0 {
             let temporary = (*(*WINDOWS).items.add((*save).window_index as usize)).window;
-            dispatch::reovim_autocmd_block(crate::autocmd::engine::DISPATCH);
+            dispatch::reovim_autocmd_block();
             if *current != temporary {
                 let mut tab = *crate::autocmd::registration::FIRST_TAB;
                 'found: while !tab.is_null() {
@@ -235,7 +229,6 @@ unsafe fn restore(save: *mut AutoCommandSave) {
                 size_of::<*mut c_void>(),
                 ptr::addr_of_mut!(old).cast(),
                 ptr::null_mut(),
-                arrays,
             );
             let grid = (*current).cast::<u8>().add(WINDOW[3]).cast::<c_void>();
             if !(*field::<*mut c_void>(grid, WINDOW[4])).is_null() {
@@ -250,7 +243,7 @@ unsafe fn restore(save: *mut AutoCommandSave) {
             if super::retired::valid_tabpage_win(*crate::autocmd::registration::TAB) == 0 {
                 super::retired::close_tabpage(*crate::autocmd::registration::TAB);
             }
-            dispatch::reovim_autocmd_unblock(crate::autocmd::engine::DISPATCH);
+            dispatch::reovim_autocmd_unblock();
             let saved = super::retired::win_find_by_handle((*save).window_handle);
             *current = if saved.is_null() {
                 *crate::autocmd::engine::FIRST_WINDOW
@@ -271,9 +264,9 @@ unsafe fn restore(save: *mut AutoCommandSave) {
                 super::retired::win_fix_current_dir();
             }
             let dir = field::<*mut u8>(*crate::autocmd::registration::TAB, TAB_DIR);
-            (*arrays).free((*dir).cast());
+            reovim_base::array_host::free((*dir).cast());
             *dir = (*save).tab_dir;
-            (*arrays).free((*GLOBAL_DIR).cast());
+            reovim_base::array_host::free((*GLOBAL_DIR).cast());
             *GLOBAL_DIR = (*save).global_dir;
             *VISUAL = (*save).visual;
             super::retired::check_cursor(*current);
@@ -313,7 +306,7 @@ unsafe fn restore(save: *mut AutoCommandSave) {
         }
     }
 }
-unsafe fn all(h: &ContextHost, eap: *mut c_void) {
+unsafe fn all(eap: *mut c_void) {
     unsafe {
         let mut arg = *field::<*mut u8>(eap, ARGUMENT);
         let modelines = super::reovim_autocmd_nomodeline(&mut arg, ptr::null());
@@ -324,17 +317,12 @@ unsafe fn all(h: &ContextHost, eap: *mut c_void) {
         let mut reference = MaybeUninit::<BufferReference>::uninit();
         while !buf.is_null() {
             if !(*field::<*mut c_void>(buf, BUFFER[2])).is_null() && buf != *super::CURRENT_BUFFER {
-                prepare(h, save.as_mut_ptr(), buf);
+                prepare(save.as_mut_ptr(), buf);
                 crate::upcalls_l2_storage::reovim_upcall_l2s_set_bufref(
                     reference.as_mut_ptr().cast(),
                     buf,
                 );
-                result = dispatch::reovim_autocmd_do(
-                    arg,
-                    false,
-                    &mut did,
-                    crate::autocmd::engine::DISPATCH,
-                );
+                result = dispatch::reovim_autocmd_do(arg, false, &mut did);
                 if modelines && did {
                     super::retired::do_modelines(
                         if is_window(*crate::autocmd::registration::WINDOW) {
@@ -353,7 +341,7 @@ unsafe fn all(h: &ContextHost, eap: *mut c_void) {
             buf = *field::<*mut c_void>(buf, engine::BUFFER[9]);
         }
         if result != 0 {
-            dispatch::reovim_autocmd_do(arg, false, &mut did, crate::autocmd::engine::DISPATCH);
+            dispatch::reovim_autocmd_do(arg, false, &mut did);
             if modelines && did {
                 super::retired::do_modelines(0);
             }
@@ -371,14 +359,12 @@ unsafe fn defer(
     data: *mut ApiObject,
 ) {
     unsafe {
-        let ev = (*crate::autocmd::registry::ARRAYS)
-            .alloc(size_of::<Deferred>())
-            .cast::<Deferred>();
+        let ev = reovim_base::array_host::alloc(size_of::<Deferred>()).cast::<Deferred>();
         let (filename, filename_size) = execution::duplicate_with_size(fname);
         let io_copy = if !fname.is_null() && fname == io {
             // The first owned copy already contains the same terminated bytes.
             let size = filename_size;
-            let copied = (*crate::autocmd::registry::ARRAYS).alloc(size).cast::<u8>();
+            let copied = reovim_base::array_host::alloc(size).cast::<u8>();
             ptr::copy_nonoverlapping(filename, copied, size);
             copied
         } else {
@@ -394,9 +380,7 @@ unsafe fn defer(
             data: ptr::null_mut(),
         });
         if !data.is_null() {
-            let copied = (*crate::autocmd::registry::ARRAYS)
-                .alloc(size_of::<ApiObject>())
-                .cast::<ApiObject>();
+            let copied = reovim_base::array_host::alloc(size_of::<ApiObject>()).cast::<ApiObject>();
             copied.write(if matches!((*data).kind, 0..=3) {
                 *data
             } else {
@@ -412,14 +396,12 @@ unsafe fn defer(
                 handler: Some(super::retired::deferred_event),
                 argv,
             },
-            crate::autocmd::engine::ALLOCATION,
         );
     }
 }
-unsafe fn deferred(h: &ContextHost, argv: *mut *mut c_void) {
+unsafe fn deferred(argv: *mut *mut c_void) {
     unsafe {
         let ev = (*argv).cast::<Deferred>();
-        let values = (&raw const crate::value::typval_retired::reovim_value_host);
         let mut error = ApiError {
             kind: 0,
             message: ptr::null_mut(),
@@ -441,22 +423,15 @@ unsafe fn deferred(h: &ContextHost, argv: *mut *mut c_void) {
                         i += 1;
                         continue;
                     }
-                    value::reovim_tv_dict_add_tv(
-                        values,
-                        event,
-                        item.key.data,
-                        item.key.size,
-                        tv.as_ptr(),
-                    );
+                    value::reovim_tv_dict_add_tv(event, item.key.data, item.key.size, tv.as_ptr());
                     super::retired::tv_clear(tv.as_mut_ptr());
                     i += 1;
                 }
             }
-            value::reovim_tv_dict_set_keys_readonly(values, event);
+            value::reovim_tv_dict_set_keys_readonly(event);
             let mut save = MaybeUninit::<AutoCommandSave>::uninit();
-            prepare(h, save.as_mut_ptr(), buf);
+            prepare(save.as_mut_ptr(), buf);
             engine::apply(
-                &*ENGINE,
                 (*ev).event,
                 (*ev).filename,
                 (*ev).io,
@@ -469,26 +444,26 @@ unsafe fn deferred(h: &ContextHost, argv: *mut *mut c_void) {
             restore(save.as_mut_ptr());
             super::retired::restore_v_event(event.cast(), saved_event.as_mut_ptr().cast());
         }
-        (*crate::autocmd::registry::ARRAYS).free((*ev).filename.cast());
-        (*crate::autocmd::registry::ARRAYS).free((*ev).io.cast());
+        reovim_base::array_host::free((*ev).filename.cast());
+        reovim_base::array_host::free((*ev).io.cast());
         if !(*ev).data.is_null() {
             super::retired::api_free_object(*(*ev).data);
-            (*crate::autocmd::registry::ARRAYS).free((*ev).data.cast());
+            reovim_base::array_host::free((*ev).data.cast());
         }
-        (*crate::autocmd::registry::ARRAYS).free(ev.cast());
+        reovim_base::array_host::free(ev.cast());
     }
 }
 macro_rules! export{($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$h:ident,$body:block)=>{
  /// # Safety
  /// Host/editor pointers and saved frames follow Native window/buffer/deferred lifetimes.
- #[allow(clippy::too_many_arguments)]#[unsafe(no_mangle)]pub unsafe extern "C-unwind" fn $name($($arg:$ty,)*host:*const ContextHost)->$ret{unsafe{#[allow(unused_variables)] let $h=&*host;$body}}
+ #[allow(clippy::too_many_arguments)]#[unsafe(no_mangle)]pub unsafe extern "C-unwind" fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
 };}
 export!(reovim_autocmd_is_window,(win:*mut c_void)->bool,h,{is_window(win)});
-export!(reovim_autocmd_prepare,(save:*mut AutoCommandSave,buf:*mut c_void)->(),h,{prepare(h,save,buf)});
+export!(reovim_autocmd_prepare,(save:*mut AutoCommandSave,buf:*mut c_void)->(),h,{prepare(save,buf)});
 export!(reovim_autocmd_restore,(save:*mut AutoCommandSave)->(),h,{restore(save)});
-export!(reovim_autocmd_all_buffers,(eap:*mut c_void)->(),h,{all(h,eap)});
+export!(reovim_autocmd_all_buffers,(eap:*mut c_void)->(),h,{all(eap)});
 export!(reovim_autocmd_defer,(event:i32,fname:*mut u8,io:*mut u8,group:i32,buf:*mut c_void,eap:*mut c_void,data:*mut ApiObject)->(),h,{defer(event,fname,io,group,buf,eap,data)});
-export!(reovim_autocmd_deferred,(argv:*mut *mut c_void)->(),h,{deferred(h,argv)});
+export!(reovim_autocmd_deferred,(argv:*mut *mut c_void)->(),h,{deferred(argv)});
 crate::foundations::layout!(
     reovim_autocmd_saved_context_layout,
     AutoCommandSave {
@@ -528,22 +503,19 @@ crate::foundations::layout!(
 );
 
 pub unsafe fn aucmd_prepbuf(save: *mut AutoCommandSave, buf: *mut c_void) {
-    unsafe { reovim_autocmd_prepare(save, buf, crate::host_tables::autocmd_context()) }
+    unsafe { reovim_autocmd_prepare(save, buf) }
 }
 
 pub unsafe fn aucmd_restbuf(save: *mut AutoCommandSave) {
-    unsafe { reovim_autocmd_restore(save, crate::host_tables::autocmd_context()) }
+    unsafe { reovim_autocmd_restore(save) }
 }
 
 pub unsafe fn is_aucmd_win(win: *mut c_void) -> bool {
-    unsafe { reovim_autocmd_is_window(win, crate::host_tables::autocmd_context()) }
+    unsafe { reovim_autocmd_is_window(win) }
 }
 
 // Compile-time values that replaced `ContextHost` fields (batch 21 h2). Each doc comment is the
 // C initializer expression of the removed field in the retired `autocmd.c`.
-/// `&reovim_autocmd_engine_host`
-pub(crate) const ENGINE: *const EngineHost =
-    &raw const crate::autocmd::retired::reovim_autocmd_engine_host;
 /// `&aucmd_win_vec`
 pub(crate) const WINDOWS: *mut Windows =
     (&raw mut crate::startup::globals_retired::aucmd_win_vec).cast();

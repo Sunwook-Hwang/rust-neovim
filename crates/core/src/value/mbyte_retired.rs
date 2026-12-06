@@ -54,14 +54,9 @@ use crate::message::retired::msg::msg;
 use crate::storage::memline::native::ml_get_buf;
 use crate::upcalls_l5_input::reovim_upcall_l5i_buf_beep_flush as beep_flush;
 use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later as redraw_all_later;
-use crate::value::typval_retired::reovim_value_host;
 /// `check_chars_options()` against the option host.
 unsafe fn check_chars_options() -> *const u8 {
-    unsafe {
-        crate::options::reovim_check_chars_options(
-            &raw const crate::options::retired::REOVIM_OPTION_HOST.0,
-        )
-    }
+    unsafe { crate::options::reovim_check_chars_options() }
 }
 use crate::environment::access::reovim_os_getenv_noalloc as os_getenv_noalloc;
 pub use crate::options::option_retired::c_get_ve_flags as get_ve_flags;
@@ -170,7 +165,6 @@ const IDX_MACROMAN: i32 = 57;
 // C globals, and function pointers that are accessed on the Neovim main thread.
 unsafe impl Sync for Encoding {}
 unsafe impl Sync for Alias {}
-unsafe impl Sync for MbyteHost {}
 
 #[unsafe(no_mangle)]
 pub static utf8len_tab: [u8; 256] = [
@@ -525,113 +519,106 @@ unsafe extern "C" fn reovim_mbyte_width_error(kind: i32, value: i64) {
     }
 }
 
-#[unsafe(no_mangle)]
-pub static reovim_mbyte_host: MbyteHost = MbyteHost(0);
-
-impl MbyteHost {
+pub mod mbyte_hf {
+    use super::*;
     #[inline(always)]
-    pub(crate) fn values(&self) -> *const ValueHost {
-        &raw const reovim_value_host
-    }
-    #[inline(always)]
-    pub(crate) fn encodings(&self) -> *const Encoding {
+    pub fn encodings() -> *const Encoding {
         ENC_CANON_TABLE.as_ptr()
     }
     #[inline(always)]
-    pub(crate) fn encodings_len(&self) -> usize {
+    pub fn encodings_len() -> usize {
         ENC_CANON_TABLE.len()
     }
     #[inline(always)]
-    pub(crate) fn aliases(&self) -> *const Alias {
+    pub fn aliases() -> *const Alias {
         ENC_ALIAS_TABLE.as_ptr()
     }
     #[inline(always)]
-    pub(crate) fn default_encoding(&self) -> *const *const u8 {
+    pub fn default_encoding() -> *const *const u8 {
         (&raw const crate::startup::globals_retired::fenc_default).cast::<*const u8>()
     }
     #[inline(always)]
-    pub(crate) unsafe fn ascii_upper(&self, a0: i32) -> i32 {
+    pub unsafe fn ascii_upper(a0: i32) -> i32 {
         unsafe { reovim_mbyte_ascii_upper(a0) }
     }
     #[inline(always)]
-    pub(crate) unsafe fn ascii_lower(&self, a0: i32) -> i32 {
+    pub unsafe fn ascii_lower(a0: i32) -> i32 {
         unsafe { reovim_mbyte_ascii_lower(a0) }
     }
     #[inline(always)]
-    pub(crate) unsafe fn wide_upper(&self, a0: i32) -> i32 {
+    pub unsafe fn wide_upper(a0: i32) -> i32 {
         unsafe { reovim_mbyte_wide_upper(a0) }
     }
     #[inline(always)]
-    pub(crate) unsafe fn wide_lower(&self, a0: i32) -> i32 {
+    pub unsafe fn wide_lower(a0: i32) -> i32 {
         unsafe { reovim_mbyte_wide_lower(a0) }
     }
     #[inline(always)]
-    pub(crate) unsafe fn unicode_upper(&self, a0: i32) -> i32 {
+    pub unsafe fn unicode_upper(a0: i32) -> i32 {
         crate::utf8proc::toupper(a0)
     }
     #[inline(always)]
-    pub(crate) unsafe fn unicode_lower(&self, a0: i32) -> i32 {
+    pub unsafe fn unicode_lower(a0: i32) -> i32 {
         crate::utf8proc::tolower(a0)
     }
     #[inline(always)]
-    pub(crate) unsafe fn store(&self, a0: *const u8, a1: usize) -> u32 {
+    pub unsafe fn store(a0: *const u8, a1: usize) -> u32 {
         unsafe { schar_from_buf(a0, a1) }
     }
     #[inline(always)]
-    pub(crate) unsafe fn locale_codeset(&self) -> *const u8 {
+    pub unsafe fn locale_codeset() -> *const u8 {
         unsafe { reovim_mbyte_codeset() }
     }
     #[inline(always)]
-    pub(crate) unsafe fn locale_setting(&self) -> *const u8 {
+    pub unsafe fn locale_setting() -> *const u8 {
         unsafe { reovim_mbyte_locale() }
     }
     #[inline(always)]
-    pub(crate) unsafe fn getenv(&self, a0: *const u8) -> *const u8 {
+    pub unsafe fn getenv(a0: *const u8) -> *const u8 {
         unsafe { reovim_mbyte_getenv(a0) }
     }
     #[inline(always)]
-    pub(crate) fn current_win(&self) -> *const *mut c_void {
+    pub fn current_win() -> *const *mut c_void {
         ((&raw const crate::startup::globals_retired::curwin).cast::<*mut u8>()).cast()
     }
     #[inline(always)]
-    pub(crate) fn window_cursor(&self) -> usize {
+    pub fn window_cursor() -> usize {
         WIN_W_CURSOR
     }
     #[inline(always)]
-    pub(crate) fn window_buffer(&self) -> usize {
+    pub fn window_buffer() -> usize {
         WIN_W_BUFFER
     }
     #[inline(always)]
-    pub(crate) unsafe fn get_line(&self, a0: *mut c_void, a1: i32) -> *mut u8 {
+    pub unsafe fn get_line(a0: *mut c_void, a1: i32) -> *mut u8 {
         unsafe { reovim_mbyte_line(a0, a1) }
     }
     #[inline(always)]
-    pub(crate) unsafe fn show(&self, a0: *const u8) {
+    pub unsafe fn show(a0: *const u8) {
         unsafe { reovim_mbyte_show(a0) }
     }
     #[inline(always)]
-    pub(crate) unsafe fn print(&self, a0: i32) -> bool {
+    pub unsafe fn print(a0: i32) -> bool {
         unsafe { reovim_mbyte_print(a0) }
     }
     #[inline(always)]
-    pub(crate) unsafe fn cells(&self, a0: *const u8) -> i32 {
+    pub unsafe fn cells(a0: *const u8) -> i32 {
         unsafe { ptr2cells(a0) }
     }
     #[inline(always)]
-    pub(crate) fn iconv_status(&self) -> *mut i32 {
+    pub fn iconv_status() -> *mut i32 {
         &raw mut REOVIM_ICONV_STATUS
     }
     #[inline(always)]
-    pub(crate) unsafe fn iconv_open(&self, a0: *const u8, a1: *const u8) -> *mut c_void {
+    pub unsafe fn iconv_open(a0: *const u8, a1: *const u8) -> *mut c_void {
         unsafe { reovim_mbyte_iconv_open(a0, a1) }
     }
     #[inline(always)]
-    pub(crate) unsafe fn iconv_close(&self, a0: *mut c_void) -> i32 {
+    pub unsafe fn iconv_close(a0: *mut c_void) -> i32 {
         unsafe { reovim_mbyte_iconv_close(a0) }
     }
     #[inline(always)]
-    pub(crate) unsafe fn iconv(
-        &self,
+    pub unsafe fn iconv(
         a0: *mut c_void,
         a1: *mut *const u8,
         a2: *mut usize,
@@ -641,57 +628,57 @@ impl MbyteHost {
         unsafe { reovim_mbyte_iconv(a0, a1, a2, a3, a4) }
     }
     #[inline(always)]
-    pub(crate) unsafe fn get_errno(&self) -> i32 {
+    pub unsafe fn get_errno() -> i32 {
         unsafe { reovim_mbyte_errno() }
     }
     #[inline(always)]
-    pub(crate) fn errnos(&self) -> *const i32 {
+    pub fn errnos() -> *const i32 {
         REOVIM_ICONV_ERRNOS.as_ptr()
     }
     #[inline(always)]
-    pub(crate) unsafe fn char_cells(&self, a0: i32) -> i32 {
+    pub unsafe fn char_cells(a0: i32) -> i32 {
         unsafe { utf_char2cells(a0) }
     }
     #[inline(always)]
-    pub(crate) fn buffer_encoding(&self) -> usize {
+    pub fn buffer_encoding() -> usize {
         BUF_B_P_FENC
     }
     #[inline(always)]
-    pub(crate) fn buffer_lines(&self) -> usize {
+    pub fn buffer_lines() -> usize {
         BUF_B_ML_LINE_COUNT
     }
     #[inline(always)]
-    pub(crate) unsafe fn beep(&self) {
+    pub unsafe fn beep() {
         unsafe { beep_flush() }
     }
     #[inline(always)]
-    pub(crate) unsafe fn locale_alnum(&self, a0: i32) -> bool {
+    pub unsafe fn locale_alnum(a0: i32) -> bool {
         unsafe { reovim_mbyte_alnum(a0) }
     }
     #[inline(always)]
-    pub(crate) fn widths(&self) -> *mut *mut unicode::CellInterval {
+    pub fn widths() -> *mut *mut unicode::CellInterval {
         &raw mut CW_TABLE
     }
     #[inline(always)]
-    pub(crate) fn widths_len(&self) -> *mut usize {
+    pub fn widths_len() -> *mut usize {
         &raw mut CW_TABLE_SIZE
     }
     #[inline(always)]
-    pub(crate) unsafe fn width_error(&self, a0: i32, a1: i64) {
+    pub unsafe fn width_error(a0: i32, a1: i64) {
         unsafe { reovim_mbyte_width_error(a0, a1) }
     }
     #[inline(always)]
-    pub(crate) unsafe fn check_options(&self) -> *const u8 {
+    pub unsafe fn check_options() -> *const u8 {
         unsafe { check_chars_options() }
     }
     #[inline(always)]
-    pub(crate) unsafe fn redraw(&self) {
+    pub unsafe fn redraw() {
         unsafe { reovim_mbyte_redraw() }
     }
 }
 
 pub unsafe extern "C" fn enc_canon_props(name: *const u8) -> i32 {
-    unsafe { reovim_enc_canon_props(name, &raw const reovim_mbyte_host) }
+    unsafe { reovim_enc_canon_props(name) }
 }
 
 pub unsafe extern "C" fn bomb_size() -> i32 {
@@ -1045,23 +1032,23 @@ pub unsafe extern "C" fn utf_fold(a: i32) -> i32 {
 }
 
 pub unsafe extern "C" fn mb_toupper(a: i32) -> i32 {
-    unsafe { reovim_mb_toupper(a, &raw const reovim_mbyte_host) }
+    unsafe { reovim_mb_toupper(a) }
 }
 
 pub unsafe extern "C" fn mb_islower(a: i32) -> bool {
-    unsafe { reovim_mb_islower(a, &raw const reovim_mbyte_host) }
+    unsafe { reovim_mb_islower(a) }
 }
 
 pub unsafe extern "C" fn mb_tolower(a: i32) -> i32 {
-    unsafe { reovim_mb_tolower(a, &raw const reovim_mbyte_host) }
+    unsafe { reovim_mb_tolower(a) }
 }
 
 pub unsafe extern "C" fn mb_isupper(a: i32) -> bool {
-    unsafe { reovim_mb_isupper(a, &raw const reovim_mbyte_host) }
+    unsafe { reovim_mb_isupper(a) }
 }
 
 pub unsafe extern "C" fn mb_isalpha(a: i32) -> bool {
-    unsafe { reovim_mb_isalpha(a, &raw const reovim_mbyte_host) }
+    unsafe { reovim_mb_isalpha(a) }
 }
 
 pub unsafe extern "C" fn utf_strnicmp(s1: *const u8, s2: *const u8, n1: usize, n2: usize) -> i32 {
@@ -1125,12 +1112,12 @@ pub unsafe extern "C" fn mb_stricmp(s1: *const u8, s2: *const u8) -> i32 {
 
 pub unsafe extern "C" fn show_utf8() {
     unsafe {
-        reovim_show_utf8(&raw const reovim_mbyte_host);
+        reovim_show_utf8();
     }
 }
 
 pub unsafe extern "C" fn utf_head_off(base_in: *const u8, p_in: *const u8) -> i32 {
-    unsafe { reovim_utf_head_off(base_in, p_in, &raw const reovim_mbyte_host) }
+    unsafe { reovim_utf_head_off(base_in, p_in) }
 }
 
 pub unsafe extern "C" fn utfc_next_impl(cur: StrCharInfo) -> StrCharInfo {
@@ -1160,7 +1147,7 @@ pub unsafe extern "C" fn mb_copy_char(fp: *mut *const u8, tp: *mut *mut u8) {
 }
 
 pub unsafe extern "C" fn mb_off_next(base: *const u8, p: *const u8) -> i32 {
-    unsafe { reovim_mb_off_next(base, p, &raw const reovim_mbyte_host) }
+    unsafe { reovim_mb_off_next(base, p) }
 }
 
 pub unsafe extern "C" fn utf_cp_bounds_len(
@@ -1177,7 +1164,7 @@ pub unsafe extern "C" fn utf_cp_bounds(base: *const u8, p_in: *const u8) -> Char
 
 pub unsafe extern "C" fn utf_find_illegal() {
     unsafe {
-        reovim_utf_find_illegal(&raw const reovim_mbyte_host);
+        reovim_utf_find_illegal();
     }
 }
 
@@ -1199,12 +1186,12 @@ pub unsafe extern "C" fn mb_adjust_cursor() {
 
 pub unsafe extern "C" fn mb_check_adjust_col(win_: *mut c_void) {
     unsafe {
-        reovim_mb_check_adjust_col(win_, &raw const reovim_mbyte_host);
+        reovim_mb_check_adjust_col(win_);
     }
 }
 
 pub unsafe extern "C" fn mb_prevptr(line: *mut u8, p: *mut u8) -> *mut u8 {
-    unsafe { reovim_mb_prevptr(line, p, &raw const reovim_mbyte_host) }
+    unsafe { reovim_mb_prevptr(line, p) }
 }
 
 pub unsafe extern "C" fn mb_charlen(str_: *const u8) -> i32 {
@@ -1248,30 +1235,25 @@ pub unsafe extern "C" fn enc_skip(p: *mut u8) -> *mut u8 {
 }
 
 pub unsafe extern "C" fn enc_canonize(enc: *mut u8) -> *mut u8 {
-    unsafe { reovim_enc_canonize(enc, &raw const reovim_mbyte_host) }
+    unsafe { reovim_enc_canonize(enc) }
 }
 
 pub unsafe extern "C" fn enc_locale() -> *mut u8 {
-    unsafe { reovim_enc_locale(&raw const reovim_mbyte_host) }
+    unsafe { reovim_enc_locale() }
 }
 
 pub unsafe extern "C" fn my_iconv_open(to: *mut u8, from: *mut u8) -> *mut c_void {
-    unsafe { reovim_my_iconv_open(to, from, &raw const reovim_mbyte_host) }
+    unsafe { reovim_my_iconv_open(to, from) }
 }
 
 pub unsafe extern "C" fn f_iconv(argvars: *mut Value, rettv: *mut Value, fptr: Data) {
     unsafe {
-        reovim_f_iconv(
-            argvars,
-            rettv,
-            fptr.null.cast_mut(),
-            &raw const reovim_mbyte_host,
-        );
+        reovim_f_iconv(argvars, rettv, fptr.null.cast_mut());
     }
 }
 
 pub unsafe extern "C" fn convert_setup(vcp: *mut Conversion, from: *mut u8, to: *mut u8) -> i32 {
-    unsafe { reovim_convert_setup_ext(vcp, from, true, to, true, &raw const reovim_mbyte_host) }
+    unsafe { reovim_convert_setup_ext(vcp, from, true, to, true) }
 }
 
 pub unsafe extern "C" fn convert_setup_ext(
@@ -1281,16 +1263,7 @@ pub unsafe extern "C" fn convert_setup_ext(
     to: *mut u8,
     to_unicode_is_utf8: bool,
 ) -> i32 {
-    unsafe {
-        reovim_convert_setup_ext(
-            vcp,
-            from,
-            from_unicode_is_utf8,
-            to,
-            to_unicode_is_utf8,
-            &raw const reovim_mbyte_host,
-        )
-    }
+    unsafe { reovim_convert_setup_ext(vcp, from, from_unicode_is_utf8, to, to_unicode_is_utf8) }
 }
 
 pub unsafe extern "C" fn string_convert(
@@ -1298,15 +1271,7 @@ pub unsafe extern "C" fn string_convert(
     ptr: *mut u8,
     lenp: *mut usize,
 ) -> *mut u8 {
-    unsafe {
-        reovim_string_convert_ext(
-            vcp,
-            ptr,
-            lenp,
-            ptr::null_mut(),
-            &raw const reovim_mbyte_host,
-        )
-    }
+    unsafe { reovim_string_convert_ext(vcp, ptr, lenp, ptr::null_mut()) }
 }
 
 pub unsafe extern "C" fn string_convert_ext(
@@ -1315,7 +1280,7 @@ pub unsafe extern "C" fn string_convert_ext(
     lenp: *mut usize,
     unconvlenp: *mut usize,
 ) -> *mut u8 {
-    unsafe { reovim_string_convert_ext(vcp, ptr, lenp, unconvlenp, &raw const reovim_mbyte_host) }
+    unsafe { reovim_string_convert_ext(vcp, ptr, lenp, unconvlenp) }
 }
 
 pub unsafe extern "C" fn reovim_width_options() -> WidthOptions {
@@ -1333,23 +1298,13 @@ pub unsafe extern "C" fn reovim_width_options() -> WidthOptions {
 
 pub unsafe extern "C" fn f_setcellwidths(argvars: *mut Value, rettv: *mut Value, fptr: Data) {
     unsafe {
-        reovim_f_setcellwidths(
-            argvars,
-            rettv,
-            fptr.null.cast_mut(),
-            &raw const reovim_mbyte_host,
-        );
+        reovim_f_setcellwidths(argvars, rettv, fptr.null.cast_mut());
     }
 }
 
 pub unsafe extern "C" fn f_getcellwidths(argvars: *mut Value, rettv: *mut Value, fptr: Data) {
     unsafe {
-        reovim_f_getcellwidths(
-            argvars,
-            rettv,
-            fptr.null.cast_mut(),
-            &raw const reovim_mbyte_host,
-        );
+        reovim_f_getcellwidths(argvars, rettv, fptr.null.cast_mut());
     }
 }
 
@@ -1368,7 +1323,7 @@ pub unsafe extern "C" fn f_charclass(argvars: *mut Value, rettv: *mut Value, _fp
 }
 
 pub unsafe extern "C" fn get_encoding_name(_xp: *mut c_void, idx: i32) -> *mut u8 {
-    unsafe { reovim_get_encoding_name(idx, &raw const reovim_mbyte_host) }
+    unsafe { reovim_get_encoding_name(idx) }
 }
 
 pub unsafe extern "C" fn mb_strcmp_ic(ic: bool, s1: *const u8, s2: *const u8) -> i32 {

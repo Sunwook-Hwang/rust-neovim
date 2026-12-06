@@ -7,9 +7,7 @@ const ALL: i32 = -3;
 const DELETED: i32 = -4;
 unsafe fn duplicate(text: *const u8, length: usize) -> *mut u8 {
     unsafe {
-        let p = (*crate::autocmd::registry::ARRAYS)
-            .alloc(length + 1)
-            .cast::<u8>();
+        let p = reovim_base::array_host::alloc(length + 1).cast::<u8>();
         ptr::copy_nonoverlapping(text, p, length);
         *p.add(length) = 0;
         p
@@ -36,7 +34,6 @@ unsafe fn find_key(key: ApiString) -> i32 {
             3,
             size_of::<i32>(),
             ptr::addr_of!(initial).cast(),
-            crate::autocmd::registry::ARRAYS,
         )
         .cast::<i32>();
         if value == DELETED || value > 0 {
@@ -66,9 +63,8 @@ unsafe fn map_delete(id: i32, name: *const u8) {
                 size_of::<i32>(),
                 ptr::addr_of_mut!(value).cast(),
                 ptr::addr_of_mut!(original).cast(),
-                crate::autocmd::registry::ARRAYS,
             );
-            (*crate::autocmd::registry::ARRAYS).free(original.data.cast());
+            reovim_base::array_host::free(original.data.cast());
         }
         if id > 0 {
             let mut key = id;
@@ -84,9 +80,8 @@ unsafe fn map_delete(id: i32, name: *const u8) {
                 size_of::<ApiString>(),
                 ptr::addr_of_mut!(value).cast(),
                 ptr::null_mut(),
-                crate::autocmd::registry::ARRAYS,
             );
-            (*crate::autocmd::registry::ARRAYS).free(value.data.cast());
+            reovim_base::array_host::free(value.data.cast());
         }
     }
 }
@@ -124,7 +119,6 @@ pub(super) unsafe fn name(mut group: i32) -> *mut u8 {
             0,
             size_of::<ApiString>(),
             ptr::addr_of!(initial).cast(),
-            crate::autocmd::registry::ARRAYS,
         )
         .cast::<ApiString>();
         if value.data.is_null() {
@@ -146,7 +140,6 @@ unsafe fn put_name(key: ApiString, value: i32) {
             ptr::addr_of!(initial).cast(),
             ptr::null_mut(),
             ptr::null_mut(),
-            crate::autocmd::registry::ARRAYS,
         )
         .cast::<i32>()
         .write(value);
@@ -190,7 +183,6 @@ pub(super) unsafe fn add(text: *const u8) -> i32 {
             ptr::addr_of!(initial).cast(),
             ptr::null_mut(),
             ptr::null_mut(),
-            crate::autocmd::registry::ARRAYS,
         )
         .cast::<ApiString>()
         .write(value);
@@ -248,7 +240,7 @@ pub(super) unsafe fn argument_group(input: *mut *mut u8) -> i32 {
             }
             *input = p;
         }
-        (*crate::autocmd::registry::ARRAYS).free(copy.cast());
+        reovim_base::array_host::free(copy.cast());
         if group == ERROR { ALL } else { group }
     }
 }
@@ -297,7 +289,7 @@ unsafe fn exists(input: *const u8) -> bool {
             event_name = copy;
         } else {
             if pattern.is_null() {
-                (*crate::autocmd::registry::ARRAYS).free(copy.cast());
+                reovim_base::array_host::free(copy.cast());
                 return true;
             }
             event_name = pattern;
@@ -334,7 +326,7 @@ unsafe fn exists(input: *const u8) -> bool {
                 }
             }
         }
-        (*crate::autocmd::registry::ARRAYS).free(copy.cast());
+        reovim_base::array_host::free(copy.cast());
         result
     }
 }

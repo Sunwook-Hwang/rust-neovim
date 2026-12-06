@@ -2,7 +2,7 @@
 use super::ex_cmds_retired::substitution_native as native;
 pub use crate::value::abi_types::Replacement;
 use crate::{
-    allocation::{AllocationHost, reovim_xcalloc, reovim_xfree, reovim_xmalloc, reovim_xrealloc},
+    allocation::{reovim_xcalloc, reovim_xfree, reovim_xmalloc, reovim_xrealloc},
     garray::string_len,
     text::{reovim_text_skiptowhite, reovim_text_strlcat, reovim_text_strlcpy},
 };
@@ -77,9 +77,6 @@ unsafe fn format_redir_pair(out: *mut u8, size: usize, opt: *const u8, name: *co
         *out.add(written) = 0;
     }
 }
-unsafe fn allocation() -> *const AllocationHost {
-    unsafe { (*(*(*native::range()).lookup()).arguments()).allocation() }
-}
 unsafe fn id(i: usize) -> i32 {
     unsafe { *native::ids().add(i) }
 }
@@ -97,9 +94,9 @@ pub(crate) unsafe extern "C" fn reovim_sub_get(output: *mut Replacement) {
 /// Transferred string is allocated; unchanged additional_data is retained without freeing.
 pub(crate) unsafe extern "C" fn reovim_sub_set(sub: Replacement) {
     unsafe {
-        reovim_xfree((*native::replacement()).sub.cast(), allocation());
+        reovim_xfree((*native::replacement()).sub.cast());
         if sub.additional_data != (*native::replacement()).additional_data {
-            reovim_xfree((*native::replacement()).additional_data, allocation());
+            reovim_xfree((*native::replacement()).additional_data);
         }
         *native::replacement() = sub;
     }
@@ -126,7 +123,7 @@ pub(crate) unsafe extern "C" fn reovim_sub_grow(
     unsafe {
         if (*start).is_null() {
             *capacity = needed + 50;
-            *start = reovim_xcalloc(1, *capacity as usize, allocation()).cast();
+            *start = reovim_xcalloc(1, *capacity as usize).cast();
             **start = 0;
             *start
         } else {
@@ -136,7 +133,7 @@ pub(crate) unsafe extern "C" fn reovim_sub_grow(
                 let previous = *capacity as usize;
                 *capacity = needed + 50;
                 let added = *capacity as usize - previous;
-                *start = reovim_xrealloc((*start).cast(), *capacity as usize, allocation()).cast();
+                *start = reovim_xrealloc((*start).cast(), *capacity as usize).cast();
                 ptr::write_bytes((*start).add(previous), 0, added);
             }
             (*start).add(len)
@@ -254,7 +251,6 @@ pub(crate) unsafe extern "C" fn reovim_vimgrep_pattern(
                 ptr::null_mut(),
                 ptr::null_mut(),
                 ptr::null_mut(),
-                &raw const crate::regex::reovim_regex_host,
             );
             if i32::from(*p as i8) != c {
                 return ptr::null_mut();
@@ -341,7 +337,7 @@ pub(crate) unsafe fn append_redir(buf: *mut u8, len: usize, opt: *const u8, name
 #[allow(dead_code)]
 pub(crate) unsafe extern "C" fn reovim_filter_free_previous() {
     unsafe {
-        reovim_xfree((*native::previous()).cast(), allocation());
+        reovim_xfree((*native::previous()).cast());
     }
 }
 /// # Safety
@@ -399,7 +395,7 @@ pub(crate) unsafe extern "C" fn reovim_filter_command(
         if !output.is_null() {
             len += string_len(output) + string_len(*native::shell_redir()) + 2;
         }
-        let buf = reovim_xmalloc(len, allocation()).cast::<u8>();
+        let buf = reovim_xmalloc(len).cast::<u8>();
         if pwsh {
             if !input.is_null() {
                 reovim_text_strlcpy(buf, c"& { Get-Content ".as_ptr().cast(), len - 1);

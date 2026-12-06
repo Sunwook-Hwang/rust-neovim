@@ -22,8 +22,8 @@ use crate::upcalls::{
 };
 use core::sync::atomic::{AtomicBool, Ordering};
 use core::{ffi::CStr, ffi::c_void, mem, ptr};
+use reovim_base::allocation;
 use reovim_base::{
-    allocation,
     garray::{self, GArray},
     hashtab,
     libc_ext::fclose,

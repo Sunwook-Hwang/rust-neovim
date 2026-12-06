@@ -795,7 +795,6 @@ pub unsafe fn pivot_left(tree: *mut Tree, _parent_pos: Pos, parent: *mut Node, i
     }
 }
 use crate::ffi::libc_ext::abort;
-pub(super) use crate::foundations::garray_retired::reovim_array_host;
 /// # Safety
 /// Iterator selects a live key in this tree; forward deletion repairs its stack.
 pub unsafe fn marktree_del_itr(tree: *mut Tree, itr: *mut Iter, reverse: bool) -> u64 {
@@ -849,7 +848,6 @@ pub unsafe fn marktree_del_itr(tree: *mut Tree, itr: *mut Iter, reverse: bool) -
             mem::size_of::<*mut Node>(),
             ptr::addr_of_mut!(removed_node).cast(),
             ptr::null_mut(),
-            array_host(),
         );
         if adjustment == -1 {
             let mut level = (*itr).level - 1;
@@ -1041,7 +1039,6 @@ pub unsafe fn check_damage(_tree: *mut Tree, damage: *mut Map, from: *const Iter
             ptr::addr_of!(initial).cast(),
             ptr::null_mut(),
             ptr::null_mut(),
-            array_host(),
         )
         .cast::<DamagePair>();
         let slot = if key.flags & END != 0 {
@@ -1322,7 +1319,7 @@ pub unsafe fn marktree_splice(
                 }
             }
         }
-        maps::reovim_map_destroy(&mut damage, array_host());
+        maps::reovim_map_destroy(&mut damage);
         moved
     }
 }
@@ -1452,12 +1449,8 @@ pub unsafe fn marktree_move_region(
             relative(start, &mut key.pos);
             if count == capacity {
                 capacity = if capacity != 0 { capacity << 1 } else { 2 };
-                saved = allocation::reovim_xrealloc(
-                    saved.cast(),
-                    capacity * mem::size_of::<Key>(),
-                    allocation_host(),
-                )
-                .cast();
+                saved = allocation::reovim_xrealloc(saved.cast(), capacity * mem::size_of::<Key>())
+                    .cast();
             }
             *saved.add(count) = key;
             count += 1;
@@ -1477,6 +1470,6 @@ pub unsafe fn marktree_move_region(
                 marktree_restore_pair(tree, key);
             }
         }
-        (*array_host()).free(saved.cast());
+        crate::garray::ga_free(saved.cast());
     }
 }

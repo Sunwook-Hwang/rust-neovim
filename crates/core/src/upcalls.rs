@@ -9,8 +9,6 @@ use crate::allocation::Arena;
 use crate::ffi::luajit::State;
 use crate::garray::GArray;
 use crate::script::api_object::{ApiArray, ApiError, ApiObject, ApiString};
-pub use crate::script::lua_abi::RuntimeHost;
-use crate::script::lua_abi::reovim_lua_runtime_host;
 use crate::value::Value;
 use crate::value::abi_types::ExCommand;
 use crate::value::abi_types::ScriptContext;
@@ -20,31 +18,24 @@ use core::ffi::c_void;
 #[allow(clashing_extern_declarations, dead_code)]
 unsafe extern "C-unwind" {
     // L7 reovim-lua (`lua/executor.rs` via `runtime!` macro + `lua/executor_retired.rs`)
-    pub fn reovim_lua_get_global(host: *const RuntimeHost) -> *mut State;
-    pub fn reovim_lua_free_ref(ref_: i32, host: *const RuntimeHost);
-    pub fn reovim_lua_copy_ref(original: i32, host: *const RuntimeHost) -> i32;
-    pub fn reovim_lua_is_table(value: *const Value, host: *const RuntimeHost) -> bool;
-    pub fn reovim_lua_table_callable(value: *const Value, host: *const RuntimeHost) -> *mut u8;
-    pub fn reovim_lua_typval_eval(
-        text: ApiString,
-        arg: *mut Value,
-        result: *mut Value,
-        host: *const RuntimeHost,
-    );
+    pub fn reovim_lua_get_global() -> *mut State;
+    pub fn reovim_lua_free_ref(ref_: i32);
+    pub fn reovim_lua_copy_ref(original: i32) -> i32;
+    pub fn reovim_lua_is_table(value: *const Value) -> bool;
+    pub fn reovim_lua_table_callable(value: *const Value) -> *mut u8;
+    pub fn reovim_lua_typval_eval(text: ApiString, arg: *mut Value, result: *mut Value);
     pub fn reovim_lua_typval_call(
         text: *const u8,
         length: usize,
         args: *mut Value,
         count: i32,
         result: *mut Value,
-        host: *const RuntimeHost,
     );
     pub fn reovim_lua_typval_callable(
         ref_: i32,
         count: i32,
         args: *mut Value,
         result: *mut Value,
-        host: *const RuntimeHost,
     ) -> i32;
     pub fn reovim_lua_call_ref_ctx(
         fast: bool,
@@ -54,7 +45,6 @@ unsafe extern "C-unwind" {
         mode: i32,
         arena: *mut Arena,
         error: *mut ApiError,
-        host: *const RuntimeHost,
     ) -> ApiObject;
     pub fn reovim_lua_call_ref(
         ref_: i32,
@@ -63,33 +53,15 @@ unsafe extern "C-unwind" {
         mode: i32,
         arena: *mut Arena,
         error: *mut ApiError,
-        host: *const RuntimeHost,
     ) -> ApiObject;
-    pub fn reovim_lua_user_expand(
-        expansion: *mut c_void,
-        result: *mut Value,
-        host: *const RuntimeHost,
-    );
-    pub fn reovim_lua_expand_pat(expansion: *mut c_void, host: *const RuntimeHost);
-    pub fn reovim_lua_expand_get_matches(
-        count: *mut i32,
-        results: *mut *mut *mut u8,
-        host: *const RuntimeHost,
-    ) -> i32;
-    pub fn reovim_lua_execute_on_key(key: i32, typed: *mut u8, host: *const RuntimeHost) -> bool;
-    pub fn reovim_lua_set_sctx(current: *mut ScriptContext, host: *const RuntimeHost);
-    pub fn reovim_lua_func_exists(name: *const u8, host: *const RuntimeHost) -> bool;
-    pub fn reovim_lua_funcref_str(
-        reference: i32,
-        arena: *mut Arena,
-        host: *const RuntimeHost,
-    ) -> *mut u8;
-    pub fn reovim_lua_do_ucmd(
-        user: *mut c_void,
-        command: *mut ExCommand,
-        preview: bool,
-        host: *const RuntimeHost,
-    ) -> i32;
+    pub fn reovim_lua_user_expand(expansion: *mut c_void, result: *mut Value);
+    pub fn reovim_lua_expand_pat(expansion: *mut c_void);
+    pub fn reovim_lua_expand_get_matches(count: *mut i32, results: *mut *mut *mut u8) -> i32;
+    pub fn reovim_lua_execute_on_key(key: i32, typed: *mut u8) -> bool;
+    pub fn reovim_lua_set_sctx(current: *mut ScriptContext);
+    pub fn reovim_lua_func_exists(name: *const u8) -> bool;
+    pub fn reovim_lua_funcref_str(reference: i32, arena: *mut Arena) -> *mut u8;
+    pub fn reovim_lua_do_ucmd(user: *mut c_void, command: *mut ExCommand, preview: bool) -> i32;
     pub fn api_free_luaref(ref_: i32);
     pub fn nlua_exec(
         text: ApiString,
@@ -102,25 +74,15 @@ unsafe extern "C-unwind" {
     pub fn nlua_is_deferred_safe() -> bool;
     pub fn nlua_set_sctx(current: *mut ScriptContext);
     pub fn nlua_funcref_str(ref_: i32, arena: *mut Arena) -> *mut u8;
-    pub fn reovim_lua_exec_file(path: *const u8, host: *const RuntimeHost) -> bool;
-    pub fn reovim_lua_exec_ga(array: *mut GArray, name: *const u8, host: *const RuntimeHost);
-    pub fn reovim_lua_init(args: *mut *mut u8, count: i32, arg0: i32, host: *const RuntimeHost);
-    pub fn reovim_lua_init_defaults(host: *const RuntimeHost);
-    pub fn reovim_lua_pcall(
-        state: *mut State,
-        nargs: i32,
-        nresults: i32,
-        host: *const RuntimeHost,
-    ) -> i32;
-    pub fn reovim_lua_run_script(
-        args: *mut *mut u8,
-        count: i32,
-        arg0: i32,
-        host: *const RuntimeHost,
-    ) -> !;
-    pub fn reovim_lua_ref_count(host: *const RuntimeHost) -> i32;
-    pub fn reovim_lua_deferred_safe(host: *const RuntimeHost) -> bool;
-    pub fn reovim_lua_ref_is_function(ref_: i32, host: *const RuntimeHost) -> bool;
+    pub fn reovim_lua_exec_file(path: *const u8) -> bool;
+    pub fn reovim_lua_exec_ga(array: *mut GArray, name: *const u8);
+    pub fn reovim_lua_init(args: *mut *mut u8, count: i32, arg0: i32);
+    pub fn reovim_lua_init_defaults();
+    pub fn reovim_lua_pcall(state: *mut State, nargs: i32, nresults: i32) -> i32;
+    pub fn reovim_lua_run_script(args: *mut *mut u8, count: i32, arg0: i32) -> !;
+    pub fn reovim_lua_ref_count() -> i32;
+    pub fn reovim_lua_deferred_safe() -> bool;
+    pub fn reovim_lua_ref_is_function(ref_: i32) -> bool;
     pub fn reovim_lua_exec(
         text: ApiString,
         name: *const u8,
@@ -128,20 +90,10 @@ unsafe extern "C-unwind" {
         mode: i32,
         arena: *mut Arena,
         error: *mut ApiError,
-        host: *const RuntimeHost,
     ) -> ApiObject;
-    pub fn reovim_lua_ex_lua(
-        command: *mut crate::value::abi_types::ExCommand,
-        host: *const RuntimeHost,
-    );
-    pub fn reovim_lua_ex_luado(
-        command: *mut crate::value::abi_types::ExCommand,
-        host: *const RuntimeHost,
-    );
-    pub fn reovim_lua_ex_luafile(
-        command: *mut crate::value::abi_types::ExCommand,
-        host: *const RuntimeHost,
-    );
+    pub fn reovim_lua_ex_lua(command: *mut crate::value::abi_types::ExCommand);
+    pub fn reovim_lua_ex_luado(command: *mut crate::value::abi_types::ExCommand);
+    pub fn reovim_lua_ex_luafile(command: *mut crate::value::abi_types::ExCommand);
     #[link_name = "ex_trust"]
     pub fn reovim_lua_ex_trust(command: *mut crate::value::abi_types::ExCommand);
 }
@@ -151,7 +103,7 @@ unsafe extern "C-unwind" {
 #[inline(always)]
 pub unsafe extern "C-unwind" fn ex_lua(command: *mut crate::value::abi_types::ExCommand) {
     // SAFETY: `reovim_lua_runtime_host` is a static marker valid for the program lifetime.
-    unsafe { reovim_lua_ex_lua(command, &raw const reovim_lua_runtime_host) }
+    unsafe { reovim_lua_ex_lua(command) }
 }
 
 /// # Safety
@@ -167,7 +119,7 @@ pub unsafe extern "C-unwind" fn ex_trust(command: *mut crate::value::abi_types::
 #[inline(always)]
 pub unsafe extern "C-unwind" fn ex_luado(command: *mut crate::value::abi_types::ExCommand) {
     // SAFETY: `reovim_lua_runtime_host` is a static marker valid for the program lifetime.
-    unsafe { reovim_lua_ex_luado(command, &raw const reovim_lua_runtime_host) }
+    unsafe { reovim_lua_ex_luado(command) }
 }
 
 /// # Safety
@@ -175,7 +127,7 @@ pub unsafe extern "C-unwind" fn ex_luado(command: *mut crate::value::abi_types::
 #[inline(always)]
 pub unsafe extern "C-unwind" fn ex_luafile(command: *mut crate::value::abi_types::ExCommand) {
     // SAFETY: `reovim_lua_runtime_host` is a static marker valid for the program lifetime.
-    unsafe { reovim_lua_ex_luafile(command, &raw const reovim_lua_runtime_host) }
+    unsafe { reovim_lua_ex_luafile(command) }
 }
 
 /// # Safety
@@ -183,7 +135,7 @@ pub unsafe extern "C-unwind" fn ex_luafile(command: *mut crate::value::abi_types
 #[inline(always)]
 pub unsafe fn nlua_exec_file(path: *const u8) -> bool {
     // SAFETY: `reovim_lua_runtime_host` is a static marker valid for the program lifetime.
-    unsafe { reovim_lua_exec_file(path, &raw const reovim_lua_runtime_host) }
+    unsafe { reovim_lua_exec_file(path) }
 }
 
 /// # Safety
@@ -191,7 +143,7 @@ pub unsafe fn nlua_exec_file(path: *const u8) -> bool {
 #[inline(always)]
 pub unsafe fn nlua_exec_ga(array: *mut GArray, name: *const u8) {
     // SAFETY: `reovim_lua_runtime_host` is a static marker valid for the program lifetime.
-    unsafe { reovim_lua_exec_ga(array, name, &raw const reovim_lua_runtime_host) }
+    unsafe { reovim_lua_exec_ga(array, name) }
 }
 
 /// # Safety
@@ -199,7 +151,7 @@ pub unsafe fn nlua_exec_ga(array: *mut GArray, name: *const u8) {
 #[inline(always)]
 pub unsafe fn nlua_init(args: *mut *mut u8, count: i32, arg0: i32) {
     // SAFETY: `reovim_lua_runtime_host` is a static marker valid for the program lifetime.
-    unsafe { reovim_lua_init(args, count, arg0, &raw const reovim_lua_runtime_host) }
+    unsafe { reovim_lua_init(args, count, arg0) }
 }
 
 /// # Safety
@@ -207,7 +159,7 @@ pub unsafe fn nlua_init(args: *mut *mut u8, count: i32, arg0: i32) {
 #[inline(always)]
 pub unsafe fn nlua_init_defaults() {
     // SAFETY: `reovim_lua_runtime_host` is a static marker valid for the program lifetime.
-    unsafe { reovim_lua_init_defaults(&raw const reovim_lua_runtime_host) }
+    unsafe { reovim_lua_init_defaults() }
 }
 
 /// # Safety
@@ -215,7 +167,7 @@ pub unsafe fn nlua_init_defaults() {
 #[inline(always)]
 pub unsafe fn nlua_pcall(state: *mut State, nargs: i32, nresults: i32) -> i32 {
     // SAFETY: `reovim_lua_runtime_host` is a static marker valid for the program lifetime.
-    unsafe { reovim_lua_pcall(state, nargs, nresults, &raw const reovim_lua_runtime_host) }
+    unsafe { reovim_lua_pcall(state, nargs, nresults) }
 }
 
 /// # Safety
@@ -223,7 +175,7 @@ pub unsafe fn nlua_pcall(state: *mut State, nargs: i32, nresults: i32) -> i32 {
 #[inline(always)]
 pub unsafe fn nlua_run_script(args: *mut *mut u8, count: i32, arg0: i32) -> ! {
     // SAFETY: `reovim_lua_runtime_host` is a static marker valid for the program lifetime.
-    unsafe { reovim_lua_run_script(args, count, arg0, &raw const reovim_lua_runtime_host) }
+    unsafe { reovim_lua_run_script(args, count, arg0) }
 }
 
 /// # Safety
@@ -231,7 +183,7 @@ pub unsafe fn nlua_run_script(args: *mut *mut u8, count: i32, arg0: i32) -> ! {
 #[inline(always)]
 pub unsafe fn api_new_luaref(original: i32) -> i32 {
     // SAFETY: `reovim_lua_runtime_host` is a static marker valid for the program lifetime.
-    unsafe { reovim_lua_copy_ref(original, &raw const reovim_lua_runtime_host) }
+    unsafe { reovim_lua_copy_ref(original) }
 }
 
 /// # Safety
@@ -246,17 +198,7 @@ pub unsafe fn nlua_call_ref(
     error: *mut ApiError,
 ) -> ApiObject {
     // SAFETY: `reovim_lua_runtime_host` is a static marker valid for the program lifetime.
-    unsafe {
-        reovim_lua_call_ref(
-            ref_,
-            name,
-            args,
-            mode,
-            arena,
-            error,
-            &raw const reovim_lua_runtime_host,
-        )
-    }
+    unsafe { reovim_lua_call_ref(ref_, name, args, mode, arena, error) }
 }
 
 #[cfg(test)]
@@ -276,42 +218,42 @@ mod test_stubs {
         };
     }
     stub! {
-        reovim_lua_get_global(host: *const RuntimeHost) -> *mut State;
-        reovim_lua_free_ref(ref_: i32, host: *const RuntimeHost);
-        reovim_lua_copy_ref(original: i32, host: *const RuntimeHost) -> i32;
-        reovim_lua_is_table(value: *const Value, host: *const RuntimeHost) -> bool;
-        reovim_lua_table_callable(value: *const Value, host: *const RuntimeHost) -> *mut u8;
-        reovim_lua_typval_eval(text: ApiString, arg: *mut Value, result: *mut Value, host: *const RuntimeHost);
-        reovim_lua_typval_call(text: *const u8, length: usize, args: *mut Value, count: i32, result: *mut Value, host: *const RuntimeHost);
-        reovim_lua_typval_callable(ref_: i32, count: i32, args: *mut Value, result: *mut Value, host: *const RuntimeHost) -> i32;
-        reovim_lua_call_ref_ctx(fast: bool, ref_: i32, name: *const u8, args: ApiArray, mode: i32, arena: *mut Arena, error: *mut ApiError, host: *const RuntimeHost) -> ApiObject;
-        reovim_lua_call_ref(ref_: i32, name: *const u8, args: ApiArray, mode: i32, arena: *mut Arena, error: *mut ApiError, host: *const RuntimeHost) -> ApiObject;
-        reovim_lua_user_expand(expansion: *mut c_void, result: *mut Value, host: *const RuntimeHost);
-        reovim_lua_expand_pat(expansion: *mut c_void, host: *const RuntimeHost);
-        reovim_lua_expand_get_matches(count: *mut i32, results: *mut *mut *mut u8, host: *const RuntimeHost) -> i32;
-        reovim_lua_execute_on_key(key: i32, typed: *mut u8, host: *const RuntimeHost) -> bool;
-        reovim_lua_set_sctx(current: *mut ScriptContext, host: *const RuntimeHost);
-        reovim_lua_func_exists(name: *const u8, host: *const RuntimeHost) -> bool;
-        reovim_lua_funcref_str(reference: i32, arena: *mut Arena, host: *const RuntimeHost) -> *mut u8;
-        reovim_lua_do_ucmd(user: *mut c_void, command: *mut ExCommand, preview: bool, host: *const RuntimeHost) -> i32;
+        reovim_lua_get_global() -> *mut State;
+        reovim_lua_free_ref(ref_: i32);
+        reovim_lua_copy_ref(original: i32) -> i32;
+        reovim_lua_is_table(value: *const Value) -> bool;
+        reovim_lua_table_callable(value: *const Value) -> *mut u8;
+        reovim_lua_typval_eval(text: ApiString, arg: *mut Value, result: *mut Value);
+        reovim_lua_typval_call(text: *const u8, length: usize, args: *mut Value, count: i32, result: *mut Value);
+        reovim_lua_typval_callable(ref_: i32, count: i32, args: *mut Value, result: *mut Value) -> i32;
+        reovim_lua_call_ref_ctx(fast: bool, ref_: i32, name: *const u8, args: ApiArray, mode: i32, arena: *mut Arena, error: *mut ApiError) -> ApiObject;
+        reovim_lua_call_ref(ref_: i32, name: *const u8, args: ApiArray, mode: i32, arena: *mut Arena, error: *mut ApiError) -> ApiObject;
+        reovim_lua_user_expand(expansion: *mut c_void, result: *mut Value);
+        reovim_lua_expand_pat(expansion: *mut c_void);
+        reovim_lua_expand_get_matches(count: *mut i32, results: *mut *mut *mut u8) -> i32;
+        reovim_lua_execute_on_key(key: i32, typed: *mut u8) -> bool;
+        reovim_lua_set_sctx(current: *mut ScriptContext);
+        reovim_lua_func_exists(name: *const u8) -> bool;
+        reovim_lua_funcref_str(reference: i32, arena: *mut Arena) -> *mut u8;
+        reovim_lua_do_ucmd(user: *mut c_void, command: *mut ExCommand, preview: bool) -> i32;
         api_free_luaref(ref_: i32);
         nlua_exec(text: ApiString, chunkname: *const u8, args: ApiArray, mode: i32, arena: *mut Arena, error: *mut ApiError) -> ApiObject;
         nlua_is_deferred_safe() -> bool;
         nlua_set_sctx(current: *mut ScriptContext);
         nlua_funcref_str(ref_: i32, arena: *mut Arena) -> *mut u8;
-        reovim_lua_exec_file(path: *const u8, host: *const RuntimeHost) -> bool;
-        reovim_lua_exec_ga(array: *mut GArray, name: *const u8, host: *const RuntimeHost);
-        reovim_lua_init(args: *mut *mut u8, count: i32, arg0: i32, host: *const RuntimeHost);
-        reovim_lua_init_defaults(host: *const RuntimeHost);
-        reovim_lua_pcall(state: *mut State, nargs: i32, nresults: i32, host: *const RuntimeHost) -> i32;
-        reovim_lua_run_script(args: *mut *mut u8, count: i32, arg0: i32, host: *const RuntimeHost) -> !;
-        reovim_lua_ref_count(host: *const RuntimeHost) -> i32;
-        reovim_lua_deferred_safe(host: *const RuntimeHost) -> bool;
-        reovim_lua_ref_is_function(ref_: i32, host: *const RuntimeHost) -> bool;
-        reovim_lua_exec(text: ApiString, name: *const u8, args: ApiArray, mode: i32, arena: *mut Arena, error: *mut ApiError, host: *const RuntimeHost) -> ApiObject;
-        reovim_lua_ex_lua(command: *mut ExCommand, host: *const RuntimeHost);
-        reovim_lua_ex_luado(command: *mut ExCommand, host: *const RuntimeHost);
-        reovim_lua_ex_luafile(command: *mut ExCommand, host: *const RuntimeHost);
+        reovim_lua_exec_file(path: *const u8) -> bool;
+        reovim_lua_exec_ga(array: *mut GArray, name: *const u8);
+        reovim_lua_init(args: *mut *mut u8, count: i32, arg0: i32);
+        reovim_lua_init_defaults();
+        reovim_lua_pcall(state: *mut State, nargs: i32, nresults: i32) -> i32;
+        reovim_lua_run_script(args: *mut *mut u8, count: i32, arg0: i32) -> !;
+        reovim_lua_ref_count() -> i32;
+        reovim_lua_deferred_safe() -> bool;
+        reovim_lua_ref_is_function(ref_: i32) -> bool;
+        reovim_lua_exec(text: ApiString, name: *const u8, args: ApiArray, mode: i32, arena: *mut Arena, error: *mut ApiError) -> ApiObject;
+        reovim_lua_ex_lua(command: *mut ExCommand);
+        reovim_lua_ex_luado(command: *mut ExCommand);
+        reovim_lua_ex_luafile(command: *mut ExCommand);
         reovim_lua_ex_trust(command: *mut ExCommand);
     }
 }

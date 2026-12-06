@@ -51,15 +51,15 @@ e!(reovim_upcall_l5e_m_setmark_pos, (a: N, b: *mut Position, c: N, d: *mut MarkV
 e!(reovim_upcall_l5e_m_set_last_cursor, (a: V), m::direct::set_last_cursor(a));
 e!(reovim_upcall_l5e_m_free_fmark, (a: Mark), m::direct::free_fmark(a));
 e!(reovim_upcall_l5e_m_free_xfmark, (a: ExtendedMark), m::direct::free_xfmark(a));
-e!(reovim_upcall_l5e_m_clear_fmark, (a: *mut Mark, b: u64), m::reovim_clear_fmark(a, b, &raw const mr::reovim_mark_host));
-e!(reovim_upcall_l5e_m_clrallmarks, (a: V, b: u64), m::reovim_clrallmarks(a, b, &raw const mr::reovim_mark_host));
-e!(reovim_upcall_l5e_m_copy_jumplist, (a: V, b: V), m::reovim_copy_jumplist(a, b, &raw const mr::reovim_mark_host));
-e!(reovim_upcall_l5e_m_free_jumplist, (a: V), m::reovim_free_jumplist(a, &raw const mr::reovim_mark_host));
+e!(reovim_upcall_l5e_m_clear_fmark, (a: *mut Mark, b: u64), m::reovim_clear_fmark(a, b));
+e!(reovim_upcall_l5e_m_clrallmarks, (a: V, b: u64), m::reovim_clrallmarks(a, b));
+e!(reovim_upcall_l5e_m_copy_jumplist, (a: V, b: V), m::reovim_copy_jumplist(a, b));
+e!(reovim_upcall_l5e_m_free_jumplist, (a: V), m::reovim_free_jumplist(a));
 e!(reovim_upcall_l5e_m_cleanup_jumplist, (a: V, b: B), m::direct::cleanup_jumplist(a, b));
-e!(reovim_upcall_l5e_m_fmarks_check_names, (a: V), m::reovim_fmarks_check_names(a, &raw const mr::reovim_mark_host));
+e!(reovim_upcall_l5e_m_fmarks_check_names, (a: V), m::reovim_fmarks_check_names(a));
 e!(reovim_upcall_l5e_m_view_restore, (a: *mut Mark), mr::entry_mark_view_restore(a));
 e!(reovim_upcall_l5e_m_view_make, (a: CV, b: Position) -> MarkView, mr::entry_mark_view_make(a, b));
-e!(reovim_upcall_l5e_m_fm_getname, (a: *mut Mark, b: N) -> *mut u8, m::reovim_fm_getname(a, b, &raw const mr::reovim_mark_host));
+e!(reovim_upcall_l5e_m_fm_getname, (a: *mut Mark, b: N) -> *mut u8, m::reovim_fm_getname(a, b));
 e!(reovim_upcall_l5e_m_mb_adjustpos, (a: V, b: *mut Position), mr::entry_mark_mb_adjustpos(a, b));
 e!(reovim_upcall_l5e_m_forget_file, (a: V, b: N), mr::entry_mark_forget_file(a, b));
 e!(reovim_upcall_l5e_m_jumplist_forget_file, (a: V, b: N), mr::entry_mark_jumplist_forget_file(a, b));
@@ -69,7 +69,7 @@ e!(reovim_upcall_l5e_m_jumplist_iter, (a: CV, b: V, c: *mut ExtendedMark) -> CV,
 e!(reovim_upcall_l5e_m_set_global, (a: i8, b: ExtendedMark, c: B) -> B, m::direct::mark_set_global(a, b, c));
 e!(reovim_upcall_l5e_m_set_local, (a: i8, b: V, c: Mark, d: B) -> B, m::direct::mark_set_local(a, b, c, d));
 e!(reovim_upcall_l5e_i_set_indent, (a: N, b: N) -> B, ir::entry_set_indent(a, b));
-e!(reovim_upcall_l5e_i_copy_indent, (a: N, b: *mut u8) -> B, ind::reovim_copy_indent(a, b, (&raw const ir::reovim_indent_edit_host).cast()));
+e!(reovim_upcall_l5e_i_copy_indent, (a: N, b: *mut u8) -> B, ind::reovim_copy_indent(a, b));
 e!(reovim_upcall_l5e_i_get_indent, () -> N, io::get_indent());
 e!(reovim_upcall_l5e_i_get_indent_lnum, (a: N) -> N, io::get_indent_lnum(a));
 e!(reovim_upcall_l5e_i_get_indent_buf, (a: V, b: N) -> N, ir::entry_get_indent_buf(a, b));
@@ -89,9 +89,9 @@ e!(
     (),
     crate::value::cindent::dump_cinkeys_stats()
 );
-e!(reovim_upcall_l5e_i_briopt_check, (a: *mut u8, b: V) -> B, ind::reovim_briopt_check(a, b, (&raw const ir::reovim_indent_edit_host).cast()));
-e!(reovim_upcall_l5e_i_size_ts, (a: U, b: I, c: *mut N) -> N, ind::reovim_indent_size_ts(a, b, c, (&raw const ir::reovim_indent_edit_host).cast()));
-e!(reovim_upcall_l5e_i_inindent, (a: N) -> B, ind::reovim_inindent(a, &raw const ir::reovim_indent_edit_host));
+e!(reovim_upcall_l5e_i_briopt_check, (a: *mut u8, b: V) -> B, ind::reovim_briopt_check(a, b));
+e!(reovim_upcall_l5e_i_size_ts, (a: U, b: I, c: *mut N) -> N, ind::reovim_indent_size_ts(a, b, c));
+e!(reovim_upcall_l5e_i_inindent, (a: N) -> B, ind::reovim_inindent(a));
 e!(reovim_upcall_l5e_i_native_message, (a: U), ir::native_message(a));
 e!(reovim_upcall_l5e_i_native_message_arg, (a: U, b: U), ir::native_message_arg(a, b));
 e!(reovim_upcall_l5e_i_native_tabstop, () -> N, ir::native_tabstop());
@@ -114,7 +114,7 @@ e!(reovim_upcall_l5e_op_get_region_bytecount, (a: V, b: N, c: N, d: N, e: N) -> 
 e!(
     reovim_upcall_l5e_op_free_operatorfunc,
     (),
-    op::reovim_free_operatorfunc_option(&raw const opr::reovim_ops_host)
+    op::reovim_free_operatorfunc_option()
 );
 e!(reovim_upcall_l5e_op_reset_lbr, () -> B, opr::reset_lbr());
 e!(reovim_upcall_l5e_op_restore_lbr, (a: B), opr::restore_lbr(a));

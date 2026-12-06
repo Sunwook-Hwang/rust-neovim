@@ -213,13 +213,13 @@ pub unsafe fn reovim_hash_find_len(
 
 /// Tombstone of the native dictionary table. Allocation goes straight to
 /// `crate::allocation`; the build has no `HT_DEBUG` counters.
-#[repr(C)]
-#[derive(Copy, Clone)]
-pub struct HashHost(pub u8);
+pub fn removed() -> *const u8 {
+    host::removed()
+}
 
-impl HashHost {
+mod host {
     #[inline(always)]
-    pub fn removed(&self) -> *const u8 {
+    pub(super) fn removed() -> *const u8 {
         &raw const crate::foundations::hashtab_retired::HASH_REMOVED
     }
 }
@@ -239,7 +239,7 @@ unsafe fn duplicate(key: *const u8) {
 
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe fn reovim_hash_clear(table: *mut HashTable, _host: *const HashHost) {
+pub unsafe fn reovim_hash_clear(table: *mut HashTable) {
     unsafe {
         if (*table).array != core::ptr::addr_of_mut!((*table).smallarray).cast() {
             crate::allocation::xfree((*table).array.cast());
@@ -248,27 +248,25 @@ pub unsafe fn reovim_hash_clear(table: *mut HashTable, _host: *const HashHost) {
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe fn reovim_hash_clear_all(table: *mut HashTable, offset: u32, host: *const HashHost) {
+pub unsafe fn reovim_hash_clear_all(table: *mut HashTable, offset: u32) {
     unsafe {
-        let h = &*host;
         let mut remaining = (*table).used;
         let mut item = (*table).array;
         while remaining != 0 {
             let key = (*item).key;
-            if !key.is_null() && key != h.removed() {
+            if !key.is_null() && key != host::removed() {
                 crate::allocation::xfree(key.sub(offset as usize).cast_mut().cast());
                 remaining -= 1;
             }
             item = item.add(1);
         }
-        reovim_hash_clear(table, h);
+        reovim_hash_clear(table);
     }
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe fn reovim_hash_may_resize(table: *mut HashTable, minimum: usize, host: *const HashHost) {
+pub unsafe fn reovim_hash_may_resize(table: *mut HashTable, minimum: usize) {
     unsafe {
-        let h = &*host;
         if (*table).locked > 0 {
             return;
         }
@@ -319,7 +317,7 @@ pub unsafe fn reovim_hash_may_resize(table: *mut HashTable, minimum: usize, host
         let mut remaining = (*table).used;
         let mut item = old;
         while remaining != 0 {
-            if !(*item).key.is_null() && (*item).key != h.removed() {
+            if !(*item).key.is_null() && (*item).key != host::removed() {
                 let mut index = (*item).hash & mask;
                 let mut destination = new.add(index);
                 if !(*destination).key.is_null() {
@@ -354,12 +352,10 @@ pub unsafe fn reovim_hash_add_item_full(
     item: *mut HashItem,
     key: *const u8,
     hash: usize,
-    host: *const HashHost,
 ) {
     unsafe {
-        let h = &*host;
         reovim_hash_add_item(table, item, key, hash);
-        reovim_hash_may_resize(table, 0, h);
+        reovim_hash_may_resize(table, 0);
     }
 }
 /// # Safety
@@ -367,29 +363,25 @@ pub unsafe fn reovim_hash_add_item_full(
 pub unsafe fn reovim_hash_remove_full(
     table: *mut HashTable,
     item: *mut HashItem,
-    host: *const HashHost,
 ) {
     unsafe {
-        let h = &*host;
-        reovim_hash_remove(table, item, h.removed());
-        reovim_hash_may_resize(table, 0, h);
+        reovim_hash_remove(table, item, host::removed());
+        reovim_hash_may_resize(table, 0);
     }
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe fn reovim_hash_unlock_full(table: *mut HashTable, host: *const HashHost) {
+pub unsafe fn reovim_hash_unlock_full(table: *mut HashTable) {
     unsafe {
-        let h = &*host;
         reovim_hash_unlock(table);
-        reovim_hash_may_resize(table, 0, h);
+        reovim_hash_may_resize(table, 0);
     }
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe fn reovim_hash_add(table: *mut HashTable, key: *mut u8, host: *const HashHost) -> i32 {
+pub unsafe fn reovim_hash_add(table: *mut HashTable, key: *mut u8) -> i32 {
     // SAFETY: `table` and `host` are valid; `key` is a NUL-terminated string.
     unsafe {
-        let h = &*host;
         let bytes = core::ffi::CStr::from_ptr(key.cast()).to_bytes();
         let hash = key_hash_bytes(bytes);
         let item = reovim_hash_lookup(
@@ -398,13 +390,13 @@ pub unsafe fn reovim_hash_add(table: *mut HashTable, key: *mut u8, host: *const 
             key,
             bytes.len(),
             hash,
-            h.removed(),
+            host::removed(),
         );
-        if !(*item).key.is_null() && (*item).key != h.removed() {
+        if !(*item).key.is_null() && (*item).key != host::removed() {
             duplicate(key);
             return 0;
         }
-        reovim_hash_add_item_full(table, item, key, hash, h);
+        reovim_hash_add_item_full(table, item, key, hash);
         1
     }
 }
@@ -417,16 +409,16 @@ pub unsafe fn reovim_hash_lookup_host(
     key: *const u8,
     len: usize,
     hash: usize,
-    host: *const HashHost,
 ) -> *mut HashItem {
     // SAFETY: `host` provides the tombstone address and caller upholds `reovim_hash_lookup`.
-    unsafe { reovim_hash_lookup(array, mask, key, len, hash, (*host).removed()) }
+    unsafe { reovim_hash_lookup(array, mask, key, len, hash, host::removed()) }
 }
 
 pub unsafe fn debug_results() {}
 
 #[cfg(test)]
 mod inline_compare_tests {
+    
     use super::*;
 
     /// Lookups match libc `strncmp(item, key, len) == 0 && item[len] == NUL` for keys that differ

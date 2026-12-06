@@ -11,41 +11,32 @@ pub struct StringBuilder {
     capacity: usize,
     items: *mut u8,
 }
-#[repr(C)]
-pub struct TextHost(pub u8);
-impl TextHost {
+pub use host::*;
+pub mod host {
+    use super::*;
+
     #[inline(always)]
-    fn expression(&self) -> *const ExpressionHost {
-        &raw const crate::value::expression::reovim_expression_host
-    }
-    #[inline(always)]
-    pub fn chartab(&self) -> *mut u8 {
+    pub fn chartab() -> *mut u8 {
         (&raw mut retired::G_CHARTAB).cast()
     }
     #[inline(always)]
-    pub fn initialized(&self) -> *mut bool {
+    pub fn initialized() -> *mut bool {
         retired::chartab_initialized_ptr()
     }
     #[inline(always)]
-    pub fn translate_buf(&self) -> *mut u8 {
+    pub fn translate_buf() -> *mut u8 {
         retired::transchar_charbuf_ptr()
     }
-}
-struct TextFrame<'a> {
-    host: &'a TextHost,
-    expression: ExpressionFrame<'a>,
-}
-impl std::ops::Deref for TextFrame<'_> {
-    type Target = TextHost;
-    fn deref(&self) -> &TextHost {
-        self.host
-    }
-}
-impl TextFrame<'_> {
     #[inline]
-    unsafe fn values(&self) -> &ValueHost {
-        unsafe { values(&self.expression) }
+    pub(crate) unsafe fn display_width(a0: i32, a1: *const u8) -> i32 {
+        unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_linetabsize_col(a0, a1.cast_mut()) }
     }
+}
+
+struct TextFrame {
+    expression: ExpressionFrame,
+}
+impl TextFrame {
     #[inline(always)]
     unsafe fn translation_step(&self, p: *const u8) -> (usize, i32) {
         // The caller supplies a nonempty terminated string. Reuse the first
@@ -89,7 +80,7 @@ impl TextFrame<'_> {
 macro_rules! text {
     ($name:ident, ($e:ident $(, $arg:ident: $ty:ty)*) -> $ret:ty, $body:block) => {
         #[allow(clippy::too_many_arguments, unused_variables)]
-        unsafe fn $name($e: &TextFrame<'_>, $($arg: $ty),*) -> $ret $body
+        unsafe fn $name($e: &TextFrame, $($arg: $ty),*) -> $ret $body
     };
 }
 
@@ -141,7 +132,7 @@ text!(tv_nr, (e, args: *mut Value, index: *mut i32) -> i64, {
         }
         *index += 1;
         let mut error = false;
-        let n = value_number(e.values(), tv, &mut error);
+        let n = value_number( tv, &mut error);
         if error { 0 } else { n }
     }
 });
@@ -259,7 +250,7 @@ text!(strrep, (e, source: *const u8, needle: *const u8, replacement: *const u8) 
         let m = garray::string_len(replacement);
         if n == 1 && m == 1 {
             let len = garray::string_len(source);
-            let out = duplicate(e.values(), source, len);
+            let out = duplicate( source, len);
             let offset = first.offset_from(source) as usize;
             *out.add(offset) = *replacement;
             crate::text::reovim_text_memsub(out.add(offset + 1), *needle as _, *replacement as _, len - offset - 1);
@@ -300,7 +291,7 @@ text!(byteidx_common, (e, args: *mut Value, ret: *mut Value, count_combining: bo
     unsafe {
         (*ret).data.number = -1;
         let s = retired::tv_get_string_chk(args);
-        let mut idx = value_number(e.values(), args.add(1), ptr::null_mut());
+        let mut idx = value_number( args.add(1), ptr::null_mut());
         if s.is_null() || idx < 0 {
             return;
         }
@@ -375,7 +366,7 @@ text!(f_charidx, (e, args: *mut Value, ret: *mut Value) -> (), {
             return;
         }
         let s = retired::tv_get_string_chk(args);
-        let mut idx = value_number(e.values(), args.add(1), ptr::null_mut());
+        let mut idx = value_number( args.add(1), ptr::null_mut());
         if s.is_null() || idx < 0 {
             return;
         }
@@ -441,7 +432,7 @@ text!(f_str2nr, (e, args: *mut Value, ret: *mut Value) -> (), {
         let mut base = 10;
         let mut flags = 0;
         if (*args.add(1)).kind != UNKNOWN {
-            base = value_number(e.values(), args.add(1), ptr::null_mut()) as i32;
+            base = value_number( args.add(1), ptr::null_mut()) as i32;
             if !matches!(base, 2 | 8 | 10 | 16) {
                 (crate::value::typval_retired::reovim_value_message)(c"E474: Invalid argument".as_ptr().cast());
                 return;
@@ -523,7 +514,7 @@ text!(f_strgetchar, (e, args: *mut Value, ret: *mut Value) -> (), {
             return;
         }
         let mut error = false;
-        let mut idx = value_number(e.values(), args.add(1), &mut error);
+        let mut idx = value_number( args.add(1), &mut error);
         if error {
             return;
         }
@@ -553,14 +544,14 @@ text!(f_stridx, (e, args: *mut Value, ret: *mut Value) -> (), {
         (*ret).data.number = -1;
         let needle = retired::tv_get_string_chk(args.add(1));
         let mut buf = [0u8; 65];
-        let s = value_string(e.values(), args, buf.as_mut_ptr());
+        let s = value_string( args, buf.as_mut_ptr());
         if s.is_null() || needle.is_null() {
             return;
         }
         let mut p = s;
         if (*args.add(2)).kind != UNKNOWN {
             let mut error = false;
-            let start = value_number(e.values(), args.add(2), &mut error);
+            let start = value_number( args.add(2), &mut error);
             if error {
                 return;
             }
@@ -580,7 +571,7 @@ text!(f_stridx, (e, args: *mut Value, ret: *mut Value) -> (), {
 });
 #[inline]
 unsafe fn ascii_leading_count<const UTF16: bool, const COMBINING: bool>(
-    e: &TextFrame<'_>,
+    e: &TextFrame,
     p: *const u8,
 ) -> Option<i64> {
     unsafe {
@@ -704,18 +695,18 @@ text!(f_strdisplaywidth, (e, args: *mut Value, ret: *mut Value) -> (), {
     unsafe {
         let s = retired::tv_get_string(args);
         let col = if (*args.add(1)).kind != UNKNOWN {
-            value_number(e.values(), args.add(1), ptr::null_mut()) as i32
+            value_number( args.add(1), ptr::null_mut()) as i32
         } else {
             0
         };
-        (*ret).data.number = i64::from(e.display_width(col, s).wrapping_sub(col));
+        (*ret).data.number = i64::from(host::display_width(col, s).wrapping_sub(col));
     }
 });
 // Typed, bounded slices need only their prefix. Coercion/negative/omitted
 // and combining-option paths keep the original controller below.
 #[inline]
 unsafe fn bounded_explicit_slice(
-    e: &TextFrame<'_>,
+    e: &TextFrame,
     args: *mut Value,
     ret: *mut Value,
     s: *const u8,
@@ -758,7 +749,7 @@ unsafe fn bounded_explicit_slice(
             (s.add(begin), available - begin)
         };
         (*ret).kind = STRING;
-        (*ret).data.string = duplicate(e.values(), begin, bytes);
+        (*ret).data.string = duplicate( begin, bytes);
         true
     }
 }
@@ -772,7 +763,7 @@ text!(f_strcharpart, (e, args: *mut Value, ret: *mut Value) -> (), {
         let mut byte = 0i32;
         let mut skip = 0;
         let mut error = false;
-        let mut chars = value_number(e.values(), args.add(1), &mut error);
+        let mut chars = value_number( args.add(1), &mut error);
         if !error {
             if (*args.add(2)).kind != UNKNOWN && (*args.add(3)).kind != UNKNOWN {
                 skip = retired::tv_get_bool_chk(args.add(3), &mut error);
@@ -798,7 +789,7 @@ text!(f_strcharpart, (e, args: *mut Value, ret: *mut Value) -> (), {
         }
         let mut len = 0i32;
         if (*args.add(2)).kind != UNKNOWN {
-            let mut chars = value_number(e.values(), args.add(2), ptr::null_mut()) as i32;
+            let mut chars = value_number( args.add(2), ptr::null_mut()) as i32;
             while chars > 0 && byte + len < slen as i32 {
                 let off = byte + len;
                 len += if off < 0 {
@@ -819,7 +810,7 @@ text!(f_strcharpart, (e, args: *mut Value, ret: *mut Value) -> (), {
         }
         len = len.max(0).min(slen as i32 - byte);
         (*ret).kind = STRING;
-        (*ret).data.string = duplicate(e.values(), s.add(byte as usize), len as usize);
+        (*ret).data.string = duplicate( s.add(byte as usize), len as usize);
     }
 });
 text!(f_strpart, (e, args: *mut Value, ret: *mut Value) -> (), {
@@ -830,11 +821,11 @@ text!(f_strpart, (e, args: *mut Value, ret: *mut Value) -> (), {
         }
         let slen = garray::string_len(s) as i64;
         let mut error = false;
-        let mut n = value_number(e.values(), args.add(1), &mut error);
+        let mut n = value_number( args.add(1), &mut error);
         let mut len = if error {
             0
         } else if (*args.add(2)).kind != UNKNOWN {
-            value_number(e.values(), args.add(2), ptr::null_mut())
+            value_number( args.add(2), ptr::null_mut())
         } else {
             slen.wrapping_sub(n)
         };
@@ -854,14 +845,14 @@ text!(f_strpart, (e, args: *mut Value, ret: *mut Value) -> (), {
             len = off - n;
         }
         (*ret).kind = STRING;
-        (*ret).data.string = duplicate(e.values(), s.add(n as usize), len as usize);
+        (*ret).data.string = duplicate( s.add(n as usize), len as usize);
     }
 });
 text!(f_strridx, (e, args: *mut Value, ret: *mut Value) -> (), {
     unsafe {
         let needle = retired::tv_get_string_chk(args.add(1));
         let mut buf = [0u8; 65];
-        let s = value_string(e.values(), args, buf.as_mut_ptr());
+        let s = value_string( args, buf.as_mut_ptr());
         (*ret).data.number = -1;
         if needle.is_null() || s.is_null() {
             return;
@@ -880,7 +871,7 @@ text!(f_strridx, (e, args: *mut Value, ret: *mut Value) -> (), {
             return;
         }
         let end = if explicit_end {
-            value_number(e.values(), args.add(2), ptr::null_mut())
+            value_number( args.add(2), ptr::null_mut())
         } else {
             garray::string_len(s) as i64
         };
@@ -934,7 +925,7 @@ text!(f_strridx, (e, args: *mut Value, ret: *mut Value) -> (), {
 });
 #[inline(never)]
 unsafe fn utf16_index_ascii<const INVALID_BYTES: bool>(
-    _e: &TextFrame<'_>,
+    _e: &TextFrame,
     mut p: *const u8,
     s: *const u8,
     mut idx: i64,
@@ -989,7 +980,7 @@ text!(f_utf16idx, (e, args: *mut Value, ret: *mut Value) -> (), {
             return;
         }
         let s = retired::tv_get_string_chk(args);
-        let mut idx = value_number(e.values(), args.add(1), ptr::null_mut());
+        let mut idx = value_number( args.add(1), ptr::null_mut());
         if s.is_null() || idx < 0 {
             return;
         }
@@ -1047,8 +1038,8 @@ text!(f_tr, (e, args: *mut Value, ret: *mut Value) -> (), {
         let mut source = retired::tv_get_string(args);
         let mut one = [0u8; 65];
         let mut two = [0u8; 65];
-        let from = value_string(e.values(), args.add(1), one.as_mut_ptr());
-        let to = value_string(e.values(), args.add(2), two.as_mut_ptr());
+        let from = value_string( args.add(1), one.as_mut_ptr());
+        let to = value_string( args.add(2), two.as_mut_ptr());
         (*ret).kind = STRING;
         (*ret).data.string = ptr::null_mut();
         if from.is_null() || to.is_null() {
@@ -1126,15 +1117,15 @@ text!(f_tr, (e, args: *mut Value, ret: *mut Value) -> (), {
             }
             if error {
                 (crate::value::typval_retired::reovim_value_string_error)(c"E475: Invalid argument: %s".as_ptr().cast(), from);
-                garray::clear(e.values().array(), &mut array);
+                garray::clear(&mut array);
                 return;
             }
-            garray::grow(e.values().array(), &mut array, copy_len as i32);
+            garray::grow(&mut array, copy_len as i32);
             ptr::copy(copy, array.data.add(array.len as usize), copy_len);
             array.len += copy_len as i32;
             source = source.add(n);
         }
-        garray::grow(e.values().array(), &mut array, 1);
+        garray::grow(&mut array, 1);
         *array.data.add(array.len as usize) = 0;
         array.len += 1;
         (*ret).data.string = array.data;
@@ -1144,7 +1135,7 @@ text!(f_trim, (e, args: *mut Value, ret: *mut Value) -> (), {
     unsafe {
         let mut one = [0u8; 65];
         let mut two = [0u8; 65];
-        let mut head = value_string(e.values(), args, one.as_mut_ptr());
+        let mut head = value_string( args, one.as_mut_ptr());
         (*ret).kind = STRING;
         (*ret).data.string = ptr::null_mut();
         if head.is_null() {
@@ -1156,13 +1147,13 @@ text!(f_trim, (e, args: *mut Value, ret: *mut Value) -> (), {
         let mut mask = ptr::null();
         let mut dir = 0;
         if (*args.add(1)).kind == STRING {
-            mask = value_string(e.values(), args.add(1), two.as_mut_ptr());
+            mask = value_string( args.add(1), two.as_mut_ptr());
             if *mask == 0 {
                 mask = ptr::null();
             }
             if (*args.add(2)).kind != UNKNOWN {
                 let mut error = false;
-                dir = value_number(e.values(), args.add(2), &mut error) as i32;
+                dir = value_number( args.add(2), &mut error) as i32;
                 if error {
                     return;
                 }
@@ -1216,7 +1207,7 @@ text!(f_trim, (e, args: *mut Value, ret: *mut Value) -> (), {
                 tail = prev;
             }
         }
-        (*ret).data.string = duplicate(e.values(), head, tail.offset_from(head) as usize);
+        (*ret).data.string = duplicate( head, tail.offset_from(head) as usize);
     }
 });
 text!(vim_strsave_shellescape, (e, source: *const u8, special: bool, newline: bool) -> *mut u8, {
@@ -1315,7 +1306,7 @@ text!(buf_init_chartab, (e, buffer: *mut c_void, global: bool) -> i32, {
             crate::unicode::bump_chartab_generation();
             let unprint = if retired::text_uhex() { 4 } else { 2 };
             for c in 0..256 {
-                *e.chartab().add(c) = if (32..=126).contains(&c) {
+                *host::chartab().add(c) = if (32..=126).contains(&c) {
                     17
                 } else if c >= 160 {
                     81
@@ -1339,7 +1330,7 @@ text!(buf_init_chartab, (e, buffer: *mut c_void, global: bool) -> i32, {
                 return 0;
             }
         }
-        *e.initialized() = true;
+        *host::initialized() = true;
         1
     }
 });
@@ -1406,7 +1397,7 @@ text!(parse_isopt, (e, option: *const u8, buffer: *mut c_void, check_only: bool)
             let keyword = if option_kind == 3 { retired::text_buffer_table(buffer) } else { ptr::null_mut() };
             while c <= end {
                 if !alpha || retired::mb_islower(c) || retired::mb_isupper(c) {
-                    let slot = e.chartab().add(c as usize);
+                    let slot = host::chartab().add(c as usize);
                     if option_kind == 0 {
                         if exclude {
                             *slot &= !32;
@@ -1498,7 +1489,7 @@ text!(transstr_len, (e, source: *const u8, untab: bool) -> usize, {
                 p = p.add(1);
             } else {
                 // byte2cells returns zero for a standalone non-ASCII byte.
-                let cells = if *p >= 128 { 0 } else { *e.chartab().add(*p as usize) & 7 };
+                let cells = if *p >= 128 { 0 } else { *host::chartab().add(*p as usize) & 7 };
                 len += if cells > 0 { usize::from(cells) } else { 4 };
                 p = p.add(1);
             }
@@ -1543,13 +1534,13 @@ text!(transstr_buf, (e, source: *const u8, limit: isize, buffer: *mut u8, capaci
                 let byte = *p;
                 p = p.add(1);
                 let translated = if byte >= 128 {
-                    retired::entry_transchar_nonprint(ptr::null(), e.translate_buf(), i32::from(byte));
-                    e.translate_buf()
+                    retired::entry_transchar_nonprint(ptr::null(), host::translate_buf(), i32::from(byte));
+                    host::translate_buf()
                 } else {
-                    if *e.initialized() && *e.chartab().add(byte as usize) & 16 != 0 {
+                    if *host::initialized() && *host::chartab().add(byte as usize) & 16 != 0 {
                         // Preserve transchar_buf's shared buffer and printable output.
-                        *e.translate_buf() = byte;
-                        *e.translate_buf().add(1) = 0;
+                        *host::translate_buf() = byte;
+                        *host::translate_buf().add(1) = 0;
                         *buffer.add(used) = byte;
                         used += 1;
                         continue;
@@ -1619,7 +1610,7 @@ text!(str_foldcase, (e, source: *const u8, original_len: i32, buffer: *mut u8, c
         let allocated = buffer.is_null();
         let mut out = buffer;
         if allocated {
-            garray::grow(e.values().array(), &mut array, len + 1);
+            garray::grow(&mut array, len + 1);
             out = array.data;
             array.len = len;
         } else if len >= capacity {
@@ -1639,7 +1630,7 @@ text!(str_foldcase, (e, source: *const u8, original_len: i32, buffer: *mut u8, c
                 if old != new {
                     if new > old {
                         if allocated {
-                            garray::grow(e.values().array(), &mut array, new - old + 1);
+                            garray::grow(&mut array, new - old + 1);
                             out = array.data;
                         } else if len + new - old >= capacity {
                             lower = c;
@@ -1667,8 +1658,8 @@ text!(str_foldcase, (e, source: *const u8, original_len: i32, buffer: *mut u8, c
 text!(transchar_byte_buf, (e, buffer: *const c_void, c: i32) -> *mut u8, {
     unsafe {
         if c >= 128 {
-            retired::entry_transchar_nonprint(buffer, e.translate_buf(), c);
-            e.translate_buf()
+            retired::entry_transchar_nonprint(buffer, host::translate_buf(), c);
+            host::translate_buf()
         } else {
             retired::entry_transchar_buf(buffer, c)
         }
@@ -1681,7 +1672,7 @@ text!(char2cells, (e, c: i32) -> i32, {
         } else if c >= 128 {
             retired::utf_char2cells(c)
         } else {
-            i32::from(*e.chartab().add((c & 255) as usize) & 7)
+            i32::from(*host::chartab().add((c & 255) as usize) & 7)
         }
     }
 });
@@ -1690,7 +1681,7 @@ text!(ptr2cells, (e, p: *const u8) -> i32, {
         if *p >= 128 {
             retired::utf_ptr2cells(p)
         } else {
-            i32::from(*e.chartab().add(*p as usize) & 7)
+            i32::from(*host::chartab().add(*p as usize) & 7)
         }
     }
 });
@@ -1707,7 +1698,7 @@ text!(vim_iswordp_buf, (e, p: *const u8, buffer: *mut c_void) -> bool, {
 text!(vim_isfilec_or_wc, (e, c: i32) -> bool, {
     unsafe {
         let b = [c as u8, 0];
-        crate::text::reovim_text_chartab(c, e.chartab(), 64, true) || c == 93 || retired::path_has_wildcard(b.as_ptr())
+        crate::text::reovim_text_chartab(c, host::chartab(), 64, true) || c == 93 || retired::path_has_wildcard(b.as_ptr())
     }
 });
 /// Pure Safe Rust signed base-10 integer parser matching `strtoimax(..., 10)` overflow
@@ -1818,7 +1809,7 @@ text!(rem_backslash, (e, p: *const u8) -> bool, {
                 || (*p.add(1) < 128
                     && (*p.add(1) == b' '
                         || (!matches!(*p.add(1), b'*' | b'?')
-                            && !crate::text::reovim_text_chartab(i32::from(*p.add(1)), e.chartab(), 64, true)))))
+                            && !crate::text::reovim_text_chartab(i32::from(*p.add(1)), host::chartab(), 64, true)))))
     }
 });
 
@@ -1826,10 +1817,11 @@ macro_rules! text_export {
     ($name:ident, $export:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
         /// # Safety
         /// Arguments obey the original C buffer, value and allocator contracts.
-        pub unsafe extern "C" fn $export(host: *const TextHost, $($arg: $ty),*) -> $ret {
+        pub unsafe extern "C" fn $export($($arg: $ty),*) -> $ret {
             // SAFETY: immutable service tables outlive the call; mutable storage stays raw.
             unsafe {
-                let frame=TextFrame { host: &*host, expression: ExpressionFrame { host: &*(*host).expression(), variables: [std::cell::Cell::new(ptr::null_mut()),std::cell::Cell::new(ptr::null_mut())] } };
+                let frame=TextFrame {
+            expression: ExpressionFrame { variables: [std::cell::Cell::new(ptr::null_mut()),std::cell::Cell::new(ptr::null_mut())] } };
                 $name(&frame,$($arg),*)
             }
         }
@@ -1865,10 +1857,11 @@ macro_rules! text_internal {
     ($name:ident, $export:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
         /// # Safety
         /// Arguments obey the original C buffer, value and allocator contracts.
-        pub unsafe extern "C" fn $export(host: *const TextHost, $($arg: $ty),*) -> $ret {
+        pub unsafe extern "C" fn $export($($arg: $ty),*) -> $ret {
             // SAFETY: immutable service tables outlive the call; mutable storage stays raw.
             unsafe {
-                let frame=TextFrame { host: &*host, expression: ExpressionFrame { host: &*(*host).expression(), variables: [std::cell::Cell::new(ptr::null_mut()),std::cell::Cell::new(ptr::null_mut())] } };
+                let frame=TextFrame {
+            expression: ExpressionFrame { variables: [std::cell::Cell::new(ptr::null_mut()),std::cell::Cell::new(ptr::null_mut())] } };
                 $name(&frame,$($arg),*)
             }
         }
@@ -1894,7 +1887,7 @@ text_internal!(getdigits_int32, reovim_getdigits_int32, (cursor: *mut *mut u8, s
 text_internal!(rem_backslash, reovim_rem_backslash, (p: *const u8) -> bool);
 
 unsafe fn format_unsigned(
-    e: &TextFrame<'_>,
+    e: &TextFrame,
     start: *const u8,
     cursor: *mut *const u8,
     value: *mut u32,
@@ -1965,8 +1958,8 @@ if strict {debug_assert!(valid);}else if !valid {return default;}
 });
 text_internal!(getdigits_long,reovim_getdigits_long,(cursor:*mut *mut u8,strict:bool,default:core::ffi::c_long)->core::ffi::c_long);
 text!(f_str2list,(e,args:*mut Value,ret:*mut Value)->(),{
-    unsafe {let values=e.values();let list=super::super::reovim_tv_list_alloc_ret(values,ret,-1);let mut p=retired::tv_get_string(args);
-        while *p!=0 {super::super::reovim_tv_list_append_number(values,list,code(p) as i64);p=p.add(char_len(p) as usize);}
+    unsafe {let list=super::super::reovim_tv_list_alloc_ret(ret,-1);let mut p=retired::tv_get_string(args);
+        while *p!=0 {super::super::reovim_tv_list_append_number(list,code(p) as i64);p=p.add(char_len(p) as usize);}
     }
 });
 text!(f_strlen,(e,args:*mut Value,ret:*mut Value)->(),{
@@ -1995,12 +1988,8 @@ text_export!(f_toupper,reovim_f_toupper,(args:*mut Value,ret:*mut Value)->());
 text_export!(f_charclass,reovim_f_charclass,(args:*mut Value,ret:*mut Value,table:*const u64,property:crate::unicode::Property)->());
 text_export!(f_strwidth,reovim_f_strwidth,(args:*mut Value,ret:*mut Value,options:*const crate::unicode::WidthOptions,property:crate::unicode::Property,breaks:crate::grapheme::Break,arabic:bool)->());
 
-impl TextHost {
-    #[inline]
-    pub(crate) unsafe fn display_width(&self, a0: i32, a1: *const u8) -> i32 {
-        unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_linetabsize_col(a0, a1.cast_mut()) }
-    }
-}
+
+
 
 #[cfg(test)]
 mod text_safe_tests {

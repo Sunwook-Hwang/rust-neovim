@@ -10,7 +10,6 @@ const MARK_NUMBER: usize = 12;
 
 unsafe fn characters(buffer: *mut u8, line: i32) -> i32 {
     unsafe {
-        let _e = &*(*crate::host_tables::evaluator()).expression();
         crate::text_unicode::reovim_text_clusters(
             crate::storage::memline::native::ml_get_buf(buffer.cast(), line),
             0,
@@ -32,8 +31,6 @@ pub unsafe extern "C" fn reovim_var2fpos(
     window: *mut u8,
 ) -> *mut Position {
     unsafe {
-        let ev = crate::host_tables::evaluator();
-        let v = &crate::value::typval_retired::reovim_value_host;
         let pos = hosts::position_result_ptr().cast::<Position>();
         let buffer = *window.add(OFFSETS[0]).cast::<*mut u8>();
         if (*tv).kind == LIST {
@@ -42,11 +39,11 @@ pub unsafe extern "C" fn reovim_var2fpos(
                 return ptr::null_mut();
             }
             let mut error = false;
-            (*pos).line = crate::value::reovim_tv_list_find_nr(v, list, 0, &mut error) as i32;
+            (*pos).line = crate::value::reovim_tv_list_find_nr(list, 0, &mut error) as i32;
             if error || (*pos).line <= 0 || (*pos).line > *buffer.add(OFFSETS[4]).cast::<i32>() {
                 return ptr::null_mut();
             }
-            (*pos).column = crate::value::reovim_tv_list_find_nr(v, list, 1, &mut error) as i32;
+            (*pos).column = crate::value::reovim_tv_list_find_nr(list, 1, &mut error) as i32;
             if error {
                 return ptr::null_mut();
             }
@@ -55,7 +52,7 @@ pub unsafe extern "C" fn reovim_var2fpos(
             } else {
                 crate::storage::memline::native::ml_get_buf_len(buffer.cast(), (*pos).line)
             };
-            let item = crate::value::reovim_tv_list_find(v, list, 1);
+            let item = crate::value::reovim_tv_list_find(list, 1);
             if !item.is_null()
                 && (*item).value.kind == STRING
                 && !(*item).value.data.string.is_null()
@@ -67,14 +64,14 @@ pub unsafe extern "C" fn reovim_var2fpos(
                 return ptr::null_mut();
             }
             (*pos).column -= 1;
-            (*pos).added = crate::value::reovim_tv_list_find_nr(v, list, 2, &mut error) as i32;
+            (*pos).added = crate::value::reovim_tv_list_find_nr(list, 2, &mut error) as i32;
             if error {
                 (*pos).added = 0;
             }
             return pos;
         }
         let mut buf = [0u8; 65];
-        let name = crate::value::reovim_tv_get_string_buf_chk(v, tv, buf.as_mut_ptr());
+        let name = crate::value::reovim_tv_get_string_buf_chk(tv, buf.as_mut_ptr());
         if name.is_null() {
             return ptr::null_mut();
         }
@@ -106,7 +103,6 @@ pub unsafe extern "C" fn reovim_var2fpos(
         if (*pos).line != 0 {
             if charcol {
                 (*pos).column = parser::reovim_buf_byteidx_to_charidx(
-                    ev,
                     buffer.cast(),
                     (*pos).line,
                     (*pos).column,

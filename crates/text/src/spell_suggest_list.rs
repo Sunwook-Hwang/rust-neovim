@@ -10,21 +10,15 @@ use crate::upcalls::{
     reovim_upcall_l3_curwin_ptr as curwin_ptr, reovim_upcall_l3_utf_head_off as utf_head_off,
 };
 use reovim_base::{
-    allocation,
     garray::{self, GArray},
     hash::reovim_hash_hash,
-    hashtab::{self, HashHost, HashTable},
-    hashtab_retired::REOVIM_HASH_HOST,
+    hashtab::{self, HashTable},
     utf8,
 };
 
-#[inline]
-fn hash_host() -> &'static HashHost {
-    &REOVIM_HASH_HOST
-}
-
 const HLF_COUNT: i32 = 82;
 use core::{ffi::CStr, mem, ptr};
+use reovim_base::allocation;
 
 const MAXWLEN: usize = 254;
 const SCORE_INS: i32 = 96;
@@ -434,24 +428,17 @@ pub unsafe fn check(su: *mut SugInfo, gap: *mut GArray) {
 /// Add a word to the table of banned words.
 pub unsafe fn add_banned(su: *mut SugInfo, word: *const u8) {
     unsafe {
-        let hashes = hash_host() as *const _;
         let hash = reovim_hash_hash(word);
         let word_len = strlen(word);
         let table = ptr::addr_of_mut!((*su).banned);
-        let hi = hashtab::reovim_hash_lookup_host(
-            (*table).array,
-            (*table).mask,
-            word,
-            word_len,
-            hash,
-            hashes,
-        );
-        if !(*hi).key.is_null() && (*hi).key != hash_host().removed() {
+        let hi =
+            hashtab::reovim_hash_lookup_host((*table).array, (*table).mask, word, word_len, hash);
+        if !(*hi).key.is_null() && (*hi).key != hashtab::removed() {
             // already present
             return;
         }
         let s = allocation::xmemdupz(word.cast(), word_len);
-        hashtab::reovim_hash_add_item_full(table, hi, s, hash, hashes);
+        hashtab::reovim_hash_add_item_full(table, hi, s, hash);
     }
 }
 /// Free the info put in `su` by the search.
@@ -466,7 +453,7 @@ pub unsafe fn find_cleanup(su: *mut SugInfo) {
             garray::ga_clear(gap);
         }
         // Free the banned words.
-        hashtab::reovim_hash_clear_all(ptr::addr_of_mut!((*su).banned), 0, hash_host() as *const _);
+        hashtab::reovim_hash_clear_all(ptr::addr_of_mut!((*su).banned), 0);
     }
 }
 /// For the 'spellsuggest' "double" method: add sound-alike scores for the suggestions

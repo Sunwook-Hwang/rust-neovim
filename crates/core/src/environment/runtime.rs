@@ -1,10 +1,9 @@
 //! Discovery of the runtime installation and executable search paths.
 use super::access::{reovim_os_getenv, reovim_os_getenv_noalloc, reovim_os_setenv, striequal};
 use crate::allocation::{xfree, xmalloc, xmemdupz, xstrdup};
-use crate::decoration_provider::reovim_message_core_host;
 use crate::filesystem::{reovim_os_isdir as os_isdir, reovim_os_path_exists as os_path_exists};
 use crate::message::reovim_internal_error;
-use crate::paths::{after_pathsep, native_paths, path_tail, path_tail_with_sep};
+use crate::paths::{after_pathsep, path_tail, path_tail_with_sep};
 use crate::text::{length, reovim_text_strlcpy};
 use core::{ffi::CStr, ptr};
 
@@ -22,7 +21,7 @@ unsafe fn reovim_vim_runtime_dir(dir: *const u8) -> *mut u8 {
         if dir.is_null() || *dir == 0 {
             return ptr::null_mut();
         }
-        let path = native_paths().concat_fnames(dir, RUNTIME_DIRNAME.as_ptr().cast());
+        let path = crate::paths::native::concat_fnames(dir, RUNTIME_DIRNAME.as_ptr().cast());
         if os_isdir(path) {
             return path;
         }
@@ -36,7 +35,7 @@ unsafe fn reovim_remove_tail(path: *mut u8, end: *mut u8, dir: *const u8) -> *mu
         let len = length(dir);
         if end.offset_from_unsigned(path) > len {
             let start = end.sub(len + 1);
-            if native_paths().fnamencmp(start, dir, len) == 0
+            if crate::paths::native::fnamencmp(start, dir, len) == 0
                 && (start == path || after_pathsep(path, start))
             {
                 return start;
@@ -63,13 +62,13 @@ unsafe fn is_complete_runtime_dir(dir: *const u8) -> bool {
         if !os_isdir(dir) {
             return false;
         }
-        let syntax = native_paths().concat_fnames(dir, c"syntax/syntax.vim".as_ptr().cast());
+        let syntax = crate::paths::native::concat_fnames(dir, c"syntax/syntax.vim".as_ptr().cast());
         let has_syntax = os_path_exists(syntax);
         xfree(syntax.cast());
         if !has_syntax {
             return false;
         }
-        let lua_dir = native_paths().concat_fnames(dir, c"lua".as_ptr().cast());
+        let lua_dir = crate::paths::native::concat_fnames(dir, c"lua".as_ptr().cast());
         let has_lua = os_isdir(lua_dir);
         xfree(lua_dir.cast());
         has_lua
@@ -86,7 +85,7 @@ unsafe fn installed_path(runtime: bool) -> *mut u8 {
         } else {
             exe = vec![0; MAXPATHL];
             reovim_vim_get_prefix_from_exepath(exe.as_mut_ptr());
-            if native_paths().append(
+            if crate::paths::native::append(
                 exe.as_mut_ptr(),
                 c"share/nvim/runtime/".as_ptr().cast(),
                 MAXPATHL,
@@ -208,11 +207,8 @@ pub unsafe extern "C" fn os_setenv_append_path(name: *const u8) -> bool {
         let scratch = (&raw mut crate::startup::globals_retired::os_buf).cast::<u8>();
         let size = MAXPATHL;
         let sep = ENV_SEPCHAR;
-        if !native_paths().is_absolute(name) {
-            reovim_internal_error(
-                c"os_setenv_append_path()".as_ptr().cast(),
-                &raw const reovim_message_core_host,
-            );
+        if !crate::paths::native::is_absolute(name) {
+            reovim_internal_error(c"os_setenv_append_path()".as_ptr().cast());
             return false;
         }
         let dirlen = path_tail_with_sep(name.cast_mut()).offset_from_unsigned(name);

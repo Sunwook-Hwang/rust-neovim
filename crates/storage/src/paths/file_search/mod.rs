@@ -1,6 +1,5 @@
 //! L2 `reovim-storage::paths::file_search`: context, state, init, iterate, find, and cursor search.
 pub use super::identity::FileId;
-pub use reovim_base::allocation::AllocationHost;
 pub use reovim_base::api_string::ApiString;
 pub use reovim_base::grapheme::Break;
 pub use reovim_base::libc_ext::{isalpha, strtol};
@@ -64,7 +63,6 @@ pub struct Context {
 
 #[repr(C)]
 pub struct StateCfg {
-    pub alloc: *const AllocationHost,
     pub mbyte: *const core::ffi::c_void,
     pub scratch: *mut ApiString,
     pub maxpath: usize,

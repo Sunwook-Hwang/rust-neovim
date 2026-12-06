@@ -1,7 +1,5 @@
 //! Apply a patch to a temporary copy, then open the result as a diff.
-use super::{
-    retired::diff_tabs, retired::diff_update_host, update::reovim_autocmd_dispatch_host, windows,
-};
+use super::{retired::diff_tabs, retired::diff_update_host, windows};
 use crate::fileio::retired::c_shorten_fnames as shorten_fnames;
 #[cfg(unix)]
 use crate::filesystem::{
@@ -90,9 +88,9 @@ unsafe fn apply(e: *mut Exarg, orig: *const u8, new: *mut u8) {
                 b"\0",
             ]
             .concat();
-            dispatch::reovim_autocmd_block(&raw const reovim_autocmd_dispatch_host);
+            dispatch::reovim_autocmd_block();
             call_shell(command.as_mut_ptr(), 1, ptr::null_mut());
-            dispatch::reovim_autocmd_unblock(&raw const reovim_autocmd_dispatch_host);
+            dispatch::reovim_autocmd_unblock();
         }
         #[cfg(unix)]
         {
@@ -113,14 +111,13 @@ unsafe fn apply(e: *mut Exarg, orig: *const u8, new: *mut u8) {
 
 pub(super) unsafe fn reovim_ex_diffpatch(e: *mut Exarg) {
     unsafe {
-        let w = diff_tabs().windows();
-        let old = *w.current_win();
+        let old = *crate::value::window::host::current_win();
         let orig = TempFile(vim_tempname());
         let new = TempFile(vim_tempname());
         if orig.0.is_null() || new.0.is_null() {
             return;
         }
-        let buf = *w.current_buf();
+        let buf = *crate::value::window::host::current_buf();
         if window::reovim_buf_write(
             buf,
             orig.0,
@@ -132,7 +129,6 @@ pub(super) unsafe fn reovim_ex_diffpatch(e: *mut Exarg) {
             false,
             false,
             true,
-            w,
         ) == 0
         {
             return;
@@ -142,7 +138,10 @@ pub(super) unsafe fn reovim_ex_diffpatch(e: *mut Exarg) {
             error(6);
             return;
         }
-        let fname = load::<*const u8>(*w.current_buf(), crate::value::window::BUF_FNAME);
+        let fname = load::<*const u8>(
+            *crate::value::window::host::current_buf(),
+            crate::value::window::BUF_FNAME,
+        );
         let name = (!fname.is_null()).then(|| [bytes(fname), b".new\0"].concat());
         if windows::open_patch(e, old, new.0)
             && let Some(mut name) = name

@@ -3,7 +3,7 @@
 //! here. Every scalar host field is the value of the original C initializer on the build
 //! target (checked by `tests/evalrpc_retired_deprecated_buffer_verify.py`).
 #![allow(non_upper_case_globals)]
-use super::{BufferHost, ChangeContext};
+use super::ChangeContext;
 use crate::value::abi_types::EvalFuncData as Data;
 use crate::value::{List, Value};
 use core::{ffi::c_void, mem::MaybeUninit, ptr};
@@ -290,18 +290,14 @@ pub static reovim_buffer_native_callbacks: [NativeCallback; 35] = [
     NativeCallback(native_clear_undo as *const ()),
 ];
 
-#[unsafe(no_mangle)]
-pub static reovim_buffer_host: BufferHost = 0;
-
 // C entry points of the retired file.
-const HOST: *const BufferHost = &raw const reovim_buffer_host;
 macro_rules! builtin {
     ($c:literal, $name:ident, $kernel:ident) => {
         /// # Safety
         /// Retains the C builtin of the retired `eval/buffer.c`; same contract.
         #[unsafe(export_name = $c)]
         pub unsafe extern "C" fn $name(args: *mut Value, ret: *mut Value, data: *mut c_void) {
-            unsafe { super::$kernel(&*HOST, args, ret, data) }
+            unsafe { super::$kernel(args, ret, data) }
         }
     };
 }
@@ -348,24 +344,16 @@ builtin!(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn f_deletebufline(args: *mut Value, ret: *mut Value, data: Data) {
     let mut context = MaybeUninit::<ChangeContext>::uninit();
-    unsafe {
-        super::f_deletebufline(
-            &*HOST,
-            args,
-            ret,
-            data.null.cast_mut(),
-            context.as_mut_ptr().cast(),
-        )
-    }
+    unsafe { super::f_deletebufline(args, ret, data.null.cast_mut(), context.as_mut_ptr().cast()) }
 }
 /// # Safety
 /// Retains `find_buffer()`; same contract as the C function.
 pub unsafe extern "C" fn entry_find_buffer(avar: *mut Value) -> *mut c_void {
-    unsafe { super::find_buffer(&*HOST, avar) }
+    unsafe { super::find_buffer(avar) }
 }
 /// # Safety
 /// Retains `restore_buffer()`; same contract as the C function.
 #[allow(dead_code)]
 pub unsafe extern "C" fn entry_restore_buffer(save: *mut c_void) {
-    unsafe { super::restore_buffer(&*HOST, save) }
+    unsafe { super::restore_buffer(save) }
 }

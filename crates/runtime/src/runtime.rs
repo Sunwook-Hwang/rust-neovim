@@ -21,7 +21,6 @@ pub use scripts::reovim_free_scriptnames;
 pub mod retired;
 mod search;
 mod source;
-use crate::value::typval_retired::reovim_value_host;
 use crate::{
     allocation::{xmemdupz, xstrdup},
     garray::ga_grow,
@@ -213,12 +212,10 @@ unsafe extern "C" fn reovim_stacktrace_push_item(
     file: *const u8,
 ) {
     unsafe {
-        let v = &raw const reovim_value_host;
-        let d = value::reovim_tv_dict_alloc_lock(v, 2);
+        let d = value::reovim_tv_dict_alloc_lock(2);
         if !function.is_null() {
             let h = retired::stack_fields();
             value::reovim_tv_dict_add_func(
-                v,
                 d,
                 c"funcref".as_ptr().cast(),
                 7,
@@ -227,22 +224,22 @@ unsafe extern "C" fn reovim_stacktrace_push_item(
             );
         }
         if !event.is_null() {
-            value::reovim_tv_dict_add_str_len(v, d, c"event".as_ptr().cast(), 5, event, -1);
+            value::reovim_tv_dict_add_str_len(d, c"event".as_ptr().cast(), 5, event, -1);
         }
-        value::reovim_tv_dict_add_nr(v, d, c"lnum".as_ptr().cast(), 4, i64::from(line));
-        value::reovim_tv_dict_add_str_len(v, d, c"filepath".as_ptr().cast(), 8, file, -1);
+        value::reovim_tv_dict_add_nr(d, c"lnum".as_ptr().cast(), 4, i64::from(line));
+        value::reovim_tv_dict_add_str_len(d, c"filepath".as_ptr().cast(), 8, file, -1);
         let tv = Value {
             kind: 5,
             lock: 1,
             data: Payload { dict: d },
         };
-        value::reovim_tv_list_append_tv(v, list, &tv);
+        value::reovim_tv_list_append_tv(list, &tv);
     }
 }
 
 unsafe extern "C" fn reovim_stacktrace_create() -> *mut List {
     unsafe {
-        let list = value::reovim_tv_list_alloc(&raw const reovim_value_host, exestack.len as isize);
+        let list = value::reovim_tv_list_alloc(exestack.len as isize);
         let mut idx = 0;
         while idx < exestack.len {
             let entry = *exestack.data.cast::<StackEntry>().add(idx as usize);

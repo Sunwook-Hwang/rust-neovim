@@ -1,6 +1,6 @@
 //! Line movement, Ex insertion and character display controllers.
 use super::{
-    ex_cmds_retired::{append_indent, reovim_printing_host},
+    ex_cmds_retired::append_indent,
     lines::Getter,
     operations::cursor,
     ranges::{Exarg, lines, read},
@@ -27,27 +27,22 @@ unsafe fn field<T>(p: *mut c_void, i: usize) -> *mut T {
     unsafe { p.cast::<u8>().add(OFFSETS[i]).cast() }
 }
 
-unsafe fn allocation() -> *const crate::allocation::AllocationHost {
-    unsafe { (*(*(*reovim_printing_host.range()).lookup()).arguments()).allocation() }
-}
-
 unsafe fn move_folds(first: i32, last: i32, dest: i32) {
     unsafe {
-        let r = &*reovim_printing_host.range();
-        let mut tab = *r.first_tab();
+        let mut tab = *super::ranges::first_tab();
         while !tab.is_null() {
-            let mut win = if tab == *r.tab() {
-                *r.first_window()
+            let mut win = if tab == *super::ranges::tab() {
+                *super::ranges::first_window()
             } else {
                 *field::<*mut c_void>(tab, 0)
             };
             while !win.is_null() {
-                if *field::<*mut c_void>(win, 1) == *r.buffer() {
+                if *field::<*mut c_void>(win, 1) == *super::ranges::buffer() {
                     foldMoveRange(win, field::<c_void>(win, 2), first, last, dest);
                 }
-                win = read(win, 5, r);
+                win = read(win, 5);
             }
-            tab = read(tab, 10, r);
+            tab = read(tab, 10);
         }
     }
 }
@@ -56,11 +51,6 @@ unsafe fn move_folds(first: i32, last: i32, dest: i32) {
 /// Validated ranges and Native undo/line/mark callbacks preserve the buffer lifetime and event ordering.
 pub(crate) unsafe extern "C-unwind" fn reovim_do_move(first: i32, last: i32, mut dest: i32) -> i32 {
     unsafe {
-        let p = &reovim_printing_host;
-        let r = &*p.range();
-        let alloc = allocation();
-        let ml = crate::host_tables::memline();
-        let change = crate::host_tables::storage_change();
         if dest >= first && dest < last {
             crate::message::emsg(
                 c"E134: Cannot move a range of lines into itself"
@@ -70,7 +60,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_move(first: i32, last: i32, mut
             return 0;
         }
         if dest == first - 1 || dest == last {
-            (*cursor(&*p.operations())).line = if dest >= first {
+            (*cursor()).line = if dest >= first {
                 dest
             } else {
                 dest + (last - first) + 1
@@ -78,53 +68,44 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_move(first: i32, last: i32, mut
             return 1;
         }
         let start = crate::storage::memline::reovim_ml_find_offset(
-            *r.buffer(),
+            *super::ranges::buffer(),
             first,
             ptr::null_mut(),
             true,
-            ml,
         ) as isize;
         let end = crate::storage::memline::reovim_ml_find_offset(
-            *r.buffer(),
+            *super::ranges::buffer(),
             last + 1,
             ptr::null_mut(),
             true,
-            ml,
         ) as isize;
         let extent = end - start;
         let target = crate::storage::memline::reovim_ml_find_offset(
-            *r.buffer(),
+            *super::ranges::buffer(),
             dest + 1,
             ptr::null_mut(),
             true,
-            ml,
         ) as isize;
         let count = last - first + 1;
-        if crate::storage::undo::reovim_undo_save_current(dest, dest + 1, (*change).undo()) == 0 {
+        if crate::storage::undo::reovim_undo_save_current(dest, dest + 1) == 0 {
             return 0;
         }
         let mut extra = 0;
         for line in first..=last {
-            let text = crate::storage::memline::reovim_ml_get(line + extra, ml);
-            let len = crate::storage::memline::reovim_ml_length(line + extra, ml);
-            let copied = reovim_xstrnsave(text, len as usize, alloc);
-            crate::storage::memline::reovim_ml_append_current(
-                dest + line - first,
-                copied,
-                0,
-                0,
-                ml,
-            );
-            reovim_xfree(copied.cast(), alloc);
+            let text = crate::storage::memline::reovim_ml_get(line + extra);
+            let len = crate::storage::memline::reovim_ml_length(line + extra);
+            let copied = reovim_xstrnsave(text, len as usize);
+            crate::storage::memline::reovim_ml_append_current(dest + line - first, copied, 0, 0);
+            reovim_xfree(copied.cast());
             if dest < first {
                 extra += 1;
             }
         }
-        let mut last_line = lines(r);
+        let mut last_line = lines();
         mark_adjust_nofold(first, last, last_line - last, 0, IDS[0]);
         (*(&raw mut crate::startup::globals_retired::disable_fold_update).cast::<i32>()) += 1;
         crate::storage::change::views::changed_lines(
-            *r.buffer(),
+            *super::ranges::buffer(),
             last_line - count + 1,
             0,
             last_line + 1,
@@ -137,23 +118,23 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_move(first: i32, last: i32, mut
         if dest >= last {
             mark_adjust_nofold(last + 1, dest, -count, 0, IDS[0]);
             move_folds(first, last, dest);
-            if *p.modifier_flags() & IDS[2] == 0 {
-                (*field::<Position>(*r.buffer(), 3)).line = dest - count + 1;
-                (*field::<Position>(*r.buffer(), 4)).line = dest;
+            if *super::ex_cmds_retired::printing_native::modifier_flags() & IDS[2] == 0 {
+                (*field::<Position>(*super::ranges::buffer(), 3)).line = dest - count + 1;
+                (*field::<Position>(*super::ranges::buffer(), 4)).line = dest;
             }
             line_offset = -count;
             byte_offset = -extent;
         } else {
             mark_adjust_nofold(dest + 1, first - 1, count, 0, IDS[0]);
             move_folds(dest + 1, first - 1, last);
-            if *p.modifier_flags() & IDS[2] == 0 {
-                (*field::<Position>(*r.buffer(), 3)).line = dest + 1;
-                (*field::<Position>(*r.buffer(), 4)).line = dest + count;
+            if *super::ex_cmds_retired::printing_native::modifier_flags() & IDS[2] == 0 {
+                (*field::<Position>(*super::ranges::buffer(), 3)).line = dest + 1;
+                (*field::<Position>(*super::ranges::buffer(), 4)).line = dest + count;
             }
         }
-        if *p.modifier_flags() & IDS[2] == 0 {
-            (*field::<Position>(*r.buffer(), 3)).col = 0;
-            (*field::<Position>(*r.buffer(), 4)).col = 0;
+        if *super::ex_cmds_retired::printing_native::modifier_flags() & IDS[2] == 0 {
+            (*field::<Position>(*super::ranges::buffer(), 3)).col = 0;
+            (*field::<Position>(*super::ranges::buffer(), 4)).col = 0;
         }
         mark_adjust_nofold(
             last_line - count + 1,
@@ -164,7 +145,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_move(first: i32, last: i32, mut
         );
         (*(&raw mut crate::startup::globals_retired::disable_fold_update).cast::<i32>()) += 1;
         crate::storage::change::views::changed_lines(
-            *r.buffer(),
+            *super::ranges::buffer(),
             last_line - count + 1,
             0,
             last_line + 1,
@@ -173,23 +154,21 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_move(first: i32, last: i32, mut
         );
         (*(&raw mut crate::startup::globals_retired::disable_fold_update).cast::<i32>()) -= 1;
         crate::storage::updates::buf_updates_send_changes(
-            *r.buffer(),
+            *super::ranges::buffer(),
             dest + 1,
             i64::from(count),
             0,
         );
-        if crate::storage::undo::reovim_undo_save_current(
-            first + extra - 1,
-            last + extra + 1,
-            (*change).undo(),
-        ) == 0
+        if crate::storage::undo::reovim_undo_save_current(first + extra - 1, last + extra + 1) == 0
         {
             return 0;
         }
         for _ in first..=last {
-            crate::storage::memline::reovim_ml_delete_current(first + extra, IDS[3], ml);
+            crate::storage::memline::reovim_ml_delete_current(first + extra, IDS[3]);
         }
-        if *p.busy() == 0 && i64::from(count) > *p.report() {
+        if *super::ex_cmds_retired::printing_native::busy() == 0
+            && i64::from(count) > *super::ex_cmds_retired::printing_native::report()
+        {
             let fmt = if count == 1 {
                 c"%lld line moved"
             } else {
@@ -202,7 +181,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_move(first: i32, last: i32, mut
             );
         }
         crate::upcalls_l4_display::reovim_upcall_l4d_em_move_region(
-            *r.buffer(),
+            *super::ranges::buffer(),
             first - 1,
             0,
             start,
@@ -214,19 +193,26 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_move(first: i32, last: i32, mut
             target + byte_offset,
             IDS[1],
         );
-        (*cursor(&*p.operations())).line = if dest >= first {
+        (*cursor()).line = if dest >= first {
             dest
         } else {
             dest + (last - first) + 1
         };
         if first < dest {
             dest += count + 1;
-            last_line = lines(r);
+            last_line = lines();
             dest = dest.min(last_line + 1);
-            crate::storage::change::views::changed_lines(*r.buffer(), first, 0, dest, 0, false);
+            crate::storage::change::views::changed_lines(
+                *super::ranges::buffer(),
+                first,
+                0,
+                dest,
+                0,
+                false,
+            );
         } else {
             crate::storage::change::views::changed_lines(
-                *r.buffer(),
+                *super::ranges::buffer(),
                 dest + 1,
                 0,
                 first + count,
@@ -235,7 +221,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_move(first: i32, last: i32, mut
             );
         }
         crate::storage::updates::buf_updates_send_changes(
-            *r.buffer(),
+            *super::ranges::buffer(),
             first + extra,
             0,
             i64::from(count),
@@ -248,18 +234,15 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_move(first: i32, last: i32, mut
 /// Getter owns each returned line; the Ex stack and buffer remain live while the callback may replace current state.
 pub(crate) unsafe extern "C-unwind" fn reovim_ex_append(e: *mut Exarg) {
     unsafe {
-        let p = &reovim_printing_host;
-        let r = &*p.range();
-        let alloc = allocation();
         let mut undo = false;
         let mut line = (*e).line2;
         let mut indent = 0;
-        let mut empty = *field::<i32>(*r.buffer(), 5) & IDS[4] != 0;
+        let mut empty = *field::<i32>(*super::ranges::buffer(), 5) & IDS[4] != 0;
         if (*e).forceit != 0 {
-            let ai = field::<i32>(*r.buffer(), 6);
+            let ai = field::<i32>(*super::ranges::buffer(), 6);
             *ai = i32::from(*ai == 0);
         }
-        if (*e).cmdidx != IDS[5] && *field::<i32>(*r.buffer(), 6) != 0 && line > 0 {
+        if (*e).cmdidx != IDS[5] && *field::<i32>(*super::ranges::buffer(), 6) != 0 && line > 0 {
             append_indent = get_indent_lnum(line);
         }
         if (*e).cmdidx != IDS[6] {
@@ -269,13 +252,13 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_append(e: *mut Exarg) {
             line = 0;
         }
         *normal_native::state() = IDS[7];
-        if *field::<i64>(*r.buffer(), 7) == i64::from(IDS[8]) {
+        if *field::<i64>(*super::ranges::buffer(), 7) == i64::from(IDS[8]) {
             *normal_native::state() |= IDS[9];
         }
         loop {
             *normal_native::scroll() = 1;
             (*(&raw mut crate::startup::globals_retired::need_wait_return).cast::<bool>()) = false;
-            if *field::<i32>(*r.buffer(), 6) != 0 {
+            if *field::<i32>(*super::ranges::buffer(), 6) != 0 {
                 if append_indent >= 0 {
                     indent = append_indent;
                     append_indent = -1;
@@ -284,7 +267,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_append(e: *mut Exarg) {
                 }
             }
             let text = if *(*e).arg == b'|' {
-                let text = reovim_xstrdup((*e).arg.add(1), alloc);
+                let text = reovim_xstrdup((*e).arg.add(1));
                 *(*e).arg = 0;
                 text
             } else if (*e).ea_getline.is_null() {
@@ -295,12 +278,9 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_append(e: *mut Exarg) {
                 while !matches!(*end, 0 | b'\n') {
                     end = end.add(1);
                 }
-                let text = reovim_xmemdupz(
-                    (*e).nextcmd.cast(),
-                    end.offset_from((*e).nextcmd) as usize,
-                    alloc,
-                )
-                .cast::<u8>();
+                let text =
+                    reovim_xmemdupz((*e).nextcmd.cast(), end.offset_from((*e).nextcmd) as usize)
+                        .cast::<u8>();
                 (*e).nextcmd = if *end != 0 {
                     end.add(1)
                 } else {
@@ -329,7 +309,8 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_append(e: *mut Exarg) {
                 *normal_native::state() = saved;
                 text
             };
-            (*(&raw mut crate::startup::globals_retired::lines_left).cast::<i32>()) = *p.rows() - 1;
+            (*(&raw mut crate::startup::globals_retired::lines_left).cast::<i32>()) =
+                *super::ex_cmds_retired::printing_native::rows() - 1;
             if text.is_null() {
                 break;
             }
@@ -343,49 +324,46 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_append(e: *mut Exarg) {
                 }
                 position = position.add(1);
             }
-            let ml = crate::host_tables::memline();
-            let change = crate::host_tables::storage_change();
             if (*position == b'.' && *position.add(1) == 0)
                 || (!undo
                     && crate::storage::undo::reovim_undo_save_current(
                         line,
                         line + 1 + i32::from(empty),
-                        (*change).undo(),
                     ) == 0)
             {
-                reovim_xfree(text.cast(), alloc);
+                reovim_xfree(text.cast());
                 break;
             }
             if *position == 0 {
                 *text = 0;
             }
             undo = true;
-            crate::storage::memline::reovim_ml_append_current(line, text, 0, 0, ml);
+            crate::storage::memline::reovim_ml_append_current(line, text, 0, 0);
             if empty {
-                crate::storage::change::reovim_change_appended(*r.buffer(), line, 1, change);
+                crate::storage::change::reovim_change_appended(*super::ranges::buffer(), line, 1);
             } else {
-                crate::storage::change::reovim_change_line_marks(line, 1, false, change);
+                crate::storage::change::reovim_change_line_marks(line, 1, false);
             }
-            reovim_xfree(text.cast(), alloc);
+            reovim_xfree(text.cast());
             line += 1;
             if empty {
-                crate::storage::memline::reovim_ml_delete_current(2, 0, ml);
+                crate::storage::memline::reovim_ml_delete_current(2, 0);
                 empty = false;
             }
         }
         *normal_native::state() = IDS[11];
         super::ex_docmd_retired::ui_cursor_shape();
         if (*e).forceit != 0 {
-            let ai = field::<i32>(*r.buffer(), 6);
+            let ai = field::<i32>(*super::ranges::buffer(), 6);
             *ai = i32::from(*ai == 0);
         }
-        if *p.modifier_flags() & IDS[2] == 0 {
-            let start = field::<Position>(*r.buffer(), 3);
-            let end = field::<Position>(*r.buffer(), 4);
-            (*start).line = if (*e).line2 < lines(r) {
+        if *super::ex_cmds_retired::printing_native::modifier_flags() & IDS[2] == 0 {
+            let start = field::<Position>(*super::ranges::buffer(), 3);
+            let end = field::<Position>(*super::ranges::buffer(), 4);
+            (*start).line = if (*e).line2 < lines() {
                 (*e).line2 + 1
             } else {
-                lines(r)
+                lines()
             };
             if (*e).cmdidx != IDS[6] {
                 (*start).line -= 1;
@@ -398,11 +376,11 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_append(e: *mut Exarg) {
             (*start).col = 0;
             (*end).col = 0;
         }
-        (*cursor(&*p.operations())).line = line;
-        check_cursor_lnum(*r.window());
+        (*cursor()).line = line;
+        check_cursor_lnum(*super::ranges::window());
         crate::command::ex_docmd_retired::beginline(IDS[12]);
         (*(&raw mut crate::startup::globals_retired::need_wait_return).cast::<bool>()) = false;
-        *(*p.operations()).no_reprint() = true;
+        *super::operations::no_reprint() = true;
     }
 }
 
@@ -410,26 +388,23 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_append(e: *mut Exarg) {
 /// Cursor data is readable through its cluster; Native display/format callbacks preserve message buffer ownership.
 pub(crate) unsafe extern "C-unwind" fn reovim_do_ascii() {
     unsafe {
-        let p = &reovim_printing_host;
-        let r = &*p.range();
         let io = (&raw mut crate::startup::globals_retired::IObuff).cast::<u8>();
-        let msg_host = (&raw const crate::message::retired::reovim_message_core_host).cast();
         let data = get_cursor_pos_ptr();
         let len = crate::os_shell::utfc_ptr2len(data) as usize;
         if len == 0 {
-            crate::message::reovim_msg(c"NUL".as_ptr().cast(), 0, msg_host);
+            crate::message::reovim_msg(c"NUL".as_ptr().cast(), 0);
             return;
         }
         let mut clear = true;
-        crate::message::reovim_msg_sb_eol(msg_host);
-        crate::message::reovim_msg_start(msg_host);
+        crate::message::reovim_msg_sb_eol();
+        crate::message::reovim_msg_start();
         let mut character = reovim_utf_ptr2char(data);
         let mut offset = 0;
         if character < 0x80 {
             if character == 10 {
                 character = 0;
             }
-            let value = if character == 13 && get_fileformat(*r.buffer()) == IDS[13] {
+            let value = if character == 13 && get_fileformat(*super::ranges::buffer()) == IDS[13] {
                 10
             } else {
                 character
@@ -437,14 +412,14 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_ascii() {
             let mut extra = [0u8; 20];
             if vim_isprintc(character) && !(32..=126).contains(&character) {
                 let mut nonprint = [0u8; 7];
-                transchar_nonprint(*r.buffer(), nonprint.as_mut_ptr(), character);
+                transchar_nonprint(*super::ranges::buffer(), nonprint.as_mut_ptr(), character);
                 let len = string_len(nonprint.as_ptr());
                 ptr::copy_nonoverlapping(b"  <".as_ptr(), extra.as_mut_ptr(), 3);
                 ptr::copy_nonoverlapping(nonprint.as_ptr(), extra.as_mut_ptr().add(3), len);
                 extra[3 + len] = b'>';
             }
             let digraph = get_digraph_for_char(value);
-            let trans = crate::message::translated(character, false, &*msg_host);
+            let trans = crate::message::translated(character, false);
             let trans_bytes = core::slice::from_raw_parts(trans, string_len(trans));
             let extra_bytes =
                 core::slice::from_raw_parts(extra.as_ptr(), string_len(extra.as_ptr()));
@@ -472,7 +447,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_ascii() {
                 data: io,
                 size: written,
             };
-            crate::message::reovim_msg_multiline(borrowed, 0, true, false, &mut clear, msg_host);
+            crate::message::reovim_msg_multiline(borrowed, 0, true, false, &mut clear);
             offset += reovim_utf_ptr2len(data) as usize;
         }
         while offset < len {
@@ -526,12 +501,12 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_ascii() {
                 data: io,
                 size: used + tail_len,
             };
-            crate::message::reovim_msg_multiline(borrowed, 0, true, false, &mut clear, msg_host);
+            crate::message::reovim_msg_multiline(borrowed, 0, true, false, &mut clear);
             offset += reovim_utf_ptr2len(data.add(offset)) as usize;
         }
         if clear {
-            crate::message::reovim_msg_clr_eos(msg_host);
+            crate::message::reovim_msg_clr_eos();
         }
-        crate::message::reovim_msg_end(msg_host);
+        crate::message::reovim_msg_end();
     }
 }

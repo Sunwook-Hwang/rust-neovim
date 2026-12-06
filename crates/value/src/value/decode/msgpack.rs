@@ -102,16 +102,15 @@ unsafe fn mpack_parse(
         )
     }
 }
-unsafe fn allocate_zero_end(_h: &DecodeHost, size: usize) -> *mut u8 {
+unsafe fn allocate_zero_end(size: usize) -> *mut u8 {
     unsafe {
         let bytes = crate::allocation::xmalloc(size + 1).cast::<u8>();
         *bytes.add(size) = 0;
         bytes
     }
 }
-unsafe fn enter(h: &DecodeHost, node: *mut Node, root: *mut Value) {
+unsafe fn enter(node: *mut Node, root: *mut Value) {
     unsafe {
-        let v = value_host();
         let candidate = node.sub(1);
         let parent = if (*candidate).position == usize::MAX {
             ptr::null_mut()
@@ -125,7 +124,6 @@ unsafe fn enter(h: &DecodeHost, node: *mut Node, root: *mut Value) {
             match (*parent).token.kind {
                 7 => {
                     result = reovim_tv_list_append_owned_tv(
-                        v,
                         (*parent).data[1].pointer.cast(),
                         Value {
                             kind: UNKNOWN,
@@ -164,7 +162,7 @@ unsafe fn enter(h: &DecodeHost, node: *mut Node, root: *mut Value) {
                     },
                 }
             }
-            3 => json::reovim_decode_positive(h, result, mpack_unpack_uint(token)),
+            3 => json::reovim_decode_positive(result, mpack_unpack_uint(token)),
             4 => {
                 *result = Value {
                     kind: NUMBER,
@@ -183,7 +181,7 @@ unsafe fn enter(h: &DecodeHost, node: *mut Node, root: *mut Value) {
                     },
                 }
             }
-            9..=11 => (*node).data[1].pointer = allocate_zero_end(h, token.length as usize).cast(),
+            9..=11 => (*node).data[1].pointer = allocate_zero_end(token.length as usize).cast(),
             6 => {
                 let bytes = (*parent).data[1]
                     .pointer
@@ -192,7 +190,7 @@ unsafe fn enter(h: &DecodeHost, node: *mut Node, root: *mut Value) {
                 ptr::copy_nonoverlapping(token.data.chunk, bytes, token.length as usize);
             }
             7 => {
-                let list = reovim_tv_list_alloc(v, token.length as isize);
+                let list = reovim_tv_list_alloc(token.length as isize);
                 (*list).refs += 1;
                 *result = Value {
                     kind: LIST,
@@ -203,16 +201,15 @@ unsafe fn enter(h: &DecodeHost, node: *mut Node, root: *mut Value) {
             }
             8 => {
                 (*node).data[1].pointer =
-                    allocate_zero_end(h, token.length as usize * 2 * core::mem::size_of::<Value>())
+                    allocate_zero_end(token.length as usize * 2 * core::mem::size_of::<Value>())
                         .cast()
             }
             _ => {}
         }
     }
 }
-unsafe fn free_error(_h: &DecodeHost, parser: *mut Parser) {
+unsafe fn free_error(parser: *mut Parser) {
     unsafe {
-        let _v = value_host();
         for i in 0..(*parser).size as usize {
             let node = ptr::addr_of_mut!((*parser).items).cast::<Node>().add(i);
             if matches!((*node).token.kind, 8..=11) {
@@ -222,15 +219,13 @@ unsafe fn free_error(_h: &DecodeHost, parser: *mut Parser) {
         }
     }
 }
-unsafe fn exit(h: &DecodeHost, node: *mut Node) {
+unsafe fn exit(node: *mut Node) {
     unsafe {
-        let v = value_host();
         let result = (*node).data[0].pointer.cast::<Value>();
         let token = (*node).token;
         match token.kind {
             9 | 10 => {
                 *result = reovim_decode_string(
-                    h,
                     (*node).data[1].pointer.cast(),
                     token.length as usize,
                     false,
@@ -239,13 +234,12 @@ unsafe fn exit(h: &DecodeHost, node: *mut Node) {
                 (*node).data[1].pointer = ptr::null_mut();
             }
             11 => {
-                let list = reovim_tv_list_alloc(v, 2);
+                let list = reovim_tv_list_alloc(2);
                 (*list).refs += 1;
-                reovim_tv_list_append_number(v, list, i64::from(token.data.extension));
-                let bytes = reovim_tv_list_alloc(v, -3);
-                reovim_tv_list_append_list(v, list, bytes);
+                reovim_tv_list_append_number(list, i64::from(token.data.extension));
+                let bytes = reovim_tv_list_alloc(-3);
+                reovim_tv_list_append_list(list, bytes);
                 reovim_decode_special(
-                    h,
                     result,
                     MP_EXT,
                     Value {
@@ -277,7 +271,7 @@ unsafe fn exit(h: &DecodeHost, node: *mut Node) {
                     }
                 }
                 if !generic {
-                    let dict = reovim_tv_dict_alloc(v);
+                    let dict = reovim_tv_dict_alloc();
                     (*dict).refs += 1;
                     *result = Value {
                         kind: DICT,
@@ -288,15 +282,15 @@ unsafe fn exit(h: &DecodeHost, node: *mut Node) {
                         let key = (*items.add(i * 2)).data.string;
                         // Native xmallocz left item flags uninitialized. The regular item allocator
                         // initializes DI_FLAGS_ALLOC, preventing Rust from reading undefined flags.
-                        let item = reovim_tv_dict_item_alloc_len(v, key, garray::string_len(key));
+                        let item = reovim_tv_dict_item_alloc_len(key, garray::string_len(key));
                         (*item).value.kind = UNKNOWN;
-                        if reovim_tv_dict_add(v, dict, item) == 0 {
+                        if reovim_tv_dict_add(dict, item) == 0 {
                             let table = ptr::addr_of_mut!((*dict).table);
                             let mut remaining = (*table).used;
                             let mut slot = (*table).array;
                             while remaining != 0 {
                                 let key = (*slot).key;
-                                if !key.is_null() && key != v.removed() {
+                                if !key.is_null() && key != crate::value::host::removed() {
                                     remaining -= 1;
                                     let entry = key
                                         .byte_sub(offset_of!(DictItem, key))
@@ -321,12 +315,12 @@ unsafe fn exit(h: &DecodeHost, node: *mut Node) {
                     }
                 }
                 if generic {
-                    let list = reovim_decode_map(h, result, count as isize);
+                    let list = reovim_decode_map(result, count as isize);
                     for i in 0..count {
-                        let pair = reovim_tv_list_alloc(v, 2);
-                        reovim_tv_list_append_list(v, list, pair);
-                        reovim_tv_list_append_owned_tv(v, pair, *items.add(i * 2));
-                        reovim_tv_list_append_owned_tv(v, pair, *items.add(i * 2 + 1));
+                        let pair = reovim_tv_list_alloc(2);
+                        reovim_tv_list_append_list(list, pair);
+                        reovim_tv_list_append_owned_tv(pair, *items.add(i * 2));
+                        reovim_tv_list_append_owned_tv(pair, *items.add(i * 2 + 1));
                     }
                 }
                 crate::allocation::xfree((*node).data[1].pointer);
@@ -336,92 +330,59 @@ unsafe fn exit(h: &DecodeHost, node: *mut Node) {
         }
     }
 }
-#[repr(C)]
-struct Call {
-    host: *const DecodeHost,
-    root: *mut Value,
-}
 unsafe extern "C" fn enter_callback(parser: *mut Parser, node: *mut Node) {
     unsafe {
-        let call = (*parser).data.pointer.cast::<Call>();
-        enter(&*(*call).host, node, (*call).root);
+        enter(node, (*parser).data.pointer.cast());
     }
 }
-unsafe extern "C" fn exit_callback(parser: *mut Parser, node: *mut Node) {
+unsafe extern "C" fn exit_callback(_parser: *mut Parser, node: *mut Node) {
     unsafe {
-        let call = (*parser).data.pointer.cast::<Call>();
-        exit(&*(*call).host, node);
+        exit(node);
     }
 }
-unsafe fn parse(
-    h: &DecodeHost,
-    parser: *mut Parser,
-    data: *mut *const u8,
-    size: *mut usize,
-) -> i32 {
-    unsafe {
-        let saved = (*parser).data;
-        let mut call = Call {
-            host: h,
-            root: saved.pointer.cast(),
-        };
-        (*parser).data.pointer = ptr::addr_of_mut!(call).cast();
-        let status = mpack_parse(parser, data, size, enter_callback, exit_callback);
-        (*parser).data = saved;
-        status
-    }
+unsafe fn parse(parser: *mut Parser, data: *mut *const u8, size: *mut usize) -> i32 {
+    unsafe { mpack_parse(parser, data, size, enter_callback, exit_callback) }
 }
 /// # Safety
 /// Node has the Native sentinel parent and writable token data slots.
-pub unsafe extern "C" fn reovim_mpack_enter(
-    host: *const DecodeHost,
-    parser: *mut Parser,
-    node: *mut Node,
-) {
-    unsafe { enter(&*host, node, (*parser).data.pointer.cast()) }
+pub unsafe extern "C" fn reovim_mpack_enter(parser: *mut Parser, node: *mut Node) {
+    unsafe { enter(node, (*parser).data.pointer.cast()) }
 }
 /// # Safety
 /// Completed node owns its temporary arrays and bytes.
-pub unsafe extern "C" fn reovim_mpack_exit(
-    host: *const DecodeHost,
-    _parser: *mut Parser,
-    node: *mut Node,
-) {
-    unsafe { exit(&*host, node) }
+pub unsafe extern "C" fn reovim_mpack_exit(_parser: *mut Parser, node: *mut Node) {
+    unsafe { exit(node) }
 }
 /// # Safety
 /// Active Native parser nodes contain initialized temporary-storage pointers.
-pub unsafe extern "C" fn reovim_mpack_error_free(host: *const DecodeHost, parser: *mut Parser) {
-    unsafe { free_error(&*host, parser) }
+pub unsafe extern "C" fn reovim_mpack_error_free(parser: *mut Parser) {
+    unsafe { free_error(parser) }
 }
 /// # Safety
 /// Native parser retains input cursor and root typval storage across partial calls.
 pub unsafe extern "C" fn reovim_mpack_parse(
-    host: *const DecodeHost,
     parser: *mut Parser,
     data: *mut *const u8,
     size: *mut usize,
 ) -> i32 {
-    unsafe { parse(&*host, parser, data, size) }
+    unsafe { parse(parser, data, size) }
 }
 /// # Safety
 /// Cursor, remaining byte count and result follow unpack_typval's Native contract.
 pub unsafe extern "C" fn reovim_mpack_unpack(
-    host: *const DecodeHost,
     data: *mut *const u8,
     size: *mut usize,
     result: *mut Value,
 ) -> i32 {
     unsafe {
-        let h = &*host;
         (*result).kind = UNKNOWN;
         let mut storage = MaybeUninit::<Parser>::uninit();
         let parser = storage.as_mut_ptr();
         mpack_parser_init(parser, 0);
         (*parser).data.pointer = result.cast();
-        let status = parse(h, parser, data, size);
+        let status = parse(parser, data, size);
         if status != 0 {
-            free_error(h, parser);
+            free_error(parser);
             crate::value::typval_retired::entry_tv_clear(result);
         }
         status
@@ -467,5 +428,5 @@ crate::foundations::layout!(
 );
 
 pub unsafe fn unpack_typval(data: *mut *const u8, size: *mut usize, result: *mut Value) -> i32 {
-    unsafe { reovim_mpack_unpack(crate::host_tables::decode(), data, size, result) }
+    unsafe { reovim_mpack_unpack(data, size, result) }
 }

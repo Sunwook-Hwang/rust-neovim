@@ -1,6 +1,6 @@
 //! Undo summaries and leaf listing share Native localized output services.
 use super::{retired, *};
-use reovim_base::garray::{self, ArrayHost, GArray};
+use reovim_base::garray::{self, GArray};
 /// # Safety
 /// Output has capacity bytes, capacity is nonzero; Native time/localization providers are live.
 pub unsafe fn format_time(out: *mut u8, capacity: usize, stamp: i64) {
@@ -26,8 +26,6 @@ pub unsafe fn format_time(out: *mut u8, capacity: usize, stamp: i64) {
 /// Undo counters/current tree and window links satisfy the Native completion contract.
 pub unsafe fn undo_end(mut did_undo: bool, absolute: bool, quiet: bool) {
     unsafe {
-        let u = &retired::reovim_storage_undo_host;
-        let w = &*u.window();
         if *super::retired::global_ptr::<u32>(11) & retired::FDO_FLAG_UNDO != 0
             && *super::retired::global_ptr::<bool>(8)
         {
@@ -36,7 +34,7 @@ pub unsafe fn undo_end(mut did_undo: bool, absolute: bool, quiet: bool) {
         if quiet || *super::retired::global_ptr::<i32>(10) != 0 || !retired::messaging() {
             return;
         }
-        if (*state(current(u), u)).flags & 1 != 0 {
+        if (*state(current())).flags & 1 != 0 {
             retired::add_u_newcount(-1);
         }
         let newcount = retired::get_u_newcount();
@@ -52,7 +50,7 @@ pub unsafe fn undo_end(mut did_undo: bool, absolute: bool, quiet: bool) {
             }
         };
         retired::set_u_oldcount(oldcount);
-        let cur = *field::<*mut Header>(current(u), B_U_CURHEAD);
+        let cur = *field::<*mut Header>(current(), B_U_CURHEAD);
         let header = if !cur.is_null() {
             if absolute && !(*cur).next.pointer.is_null() {
                 did_undo = false;
@@ -63,23 +61,23 @@ pub unsafe fn undo_end(mut did_undo: bool, absolute: bool, quiet: bool) {
                 (*cur).next.pointer
             }
         } else {
-            *field::<*mut Header>(current(u), B_U_NEWHEAD)
+            *field::<*mut Header>(current(), B_U_NEWHEAD)
         };
         let mut text = [0u8; 80];
         if !header.is_null() {
             format_time(text.as_mut_ptr(), text.len(), (*header).time);
         }
-        let mut win = *w.first_win();
+        let mut win = *super::window::first_win();
         while !win.is_null() {
-            if *field::<*mut c_void>(win, super::window::WIN_BUFFER) == current(u)
+            if *field::<*mut c_void>(win, super::window::WIN_BUFFER) == current()
                 && *field::<i64>(win, super::window::WIN_CONCEAL) > 0
             {
                 crate::upcalls::reovim_upcall_l6s_redraw_later(win, super::window::UPDATE_INVALID);
             }
             win = *field(win, super::window::WIN_NEXT);
         }
-        if *w.visual_active() {
-            retired::check_pos(current(u), w.visual());
+        if *super::window::visual_active() {
+            retired::check_pos(current(), super::window::visual());
         }
         retired::reovim_undo_native_summary(
             kind,
@@ -98,17 +96,15 @@ pub unsafe fn undo_end(mut did_undo: bool, absolute: bool, quiet: bool) {
 /// Undo tree is well formed; IO buffer and array allocator remain live during list rendering.
 pub unsafe fn undo_list() {
     unsafe {
-        let u = &retired::reovim_storage_undo_host;
-        let array: *const ArrayHost = reovim_base::garray::array_host();
         let io_buffer: *mut u8 = super::retired::global_ptr::<u8>(9);
         let io_capacity = retired::IOSIZE;
         let mut changes = 1;
         let mark = retired::next_lastmark();
         let no_mark = retired::next_lastmark();
         let mut storage = core::mem::MaybeUninit::<GArray>::uninit();
-        garray::reovim_ga_init(array, storage.as_mut_ptr(), size_of::<*mut u8>() as i32, 20);
+        garray::reovim_ga_init(storage.as_mut_ptr(), size_of::<*mut u8>() as i32, 20);
         let mut storage = storage.assume_init();
-        let mut header = *field::<*mut Header>(current(u), B_U_OLDHEAD);
+        let mut header = *field::<*mut Header>(current(), B_U_OLDHEAD);
         while !header.is_null() {
             if (*header).previous.pointer.is_null()
                 && (*header).walk != mark
@@ -138,9 +134,9 @@ pub unsafe fn undo_list() {
                         (*header).save_number,
                     );
                 }
-                garray::reovim_ga_grow(array, &raw mut storage, 1);
+                garray::reovim_ga_grow(&raw mut storage, 1);
                 *storage.data.cast::<*mut u8>().add(storage.len as usize) =
-                    allocation::reovim_xstrdup(io_buffer, u.allocation());
+                    allocation::reovim_xstrdup(io_buffer);
                 storage.len += 1;
             }
             (*header).walk = mark;
@@ -169,20 +165,20 @@ pub unsafe fn undo_list() {
         if storage.len == 0 {
             retired::reovim_undo_native_list_message(false);
         } else {
-            (*array).sort(storage.data.cast(), storage.len);
+            reovim_base::array_host::sort(storage.data.cast(), storage.len);
             retired::msg_start();
             retired::reovim_undo_native_list_message(true);
             let mut i = 0;
-            while i < storage.len && !*(*(*u.memline()).memfile()).interrupt() {
+            while i < storage.len && !*crate::memfile::interrupt() {
                 retired::msg_putchar(10);
-                if *(*(*u.memline()).memfile()).interrupt() {
+                if *crate::memfile::interrupt() {
                     break;
                 }
                 retired::msg_puts(*storage.data.cast::<*mut u8>().add(i as usize));
                 i += 1;
             }
             retired::msg_end();
-            garray::reovim_ga_clear_strings(array, &raw mut storage);
+            garray::reovim_ga_clear_strings(&raw mut storage);
         }
     }
 }

@@ -12,7 +12,6 @@ use crate::{
     },
     decoration::ApiString,
     event::{loop_state as lp, multiqueue as q, runtime, watchers},
-    garray::array_host,
     grid::tui::{ugrid_free, ugrid_init},
     highlight::HlAttrs,
     input::tui::stream::{tinput_destroy, tinput_start, tinput_stop},
@@ -63,16 +62,10 @@ pub(super) struct Life {
     pub(super) stop: i32,
     pub(super) start: unsafe extern "C" fn(Tui),
 }
+use crate::event::stream::entry_stream_set_blocking as stream_set_blocking;
 #[cfg(unix)]
 use crate::ffi::libc_ext::kill;
 use crate::input::tui::stream::controller::tinput_init;
-use crate::{
-    event::{
-        rpc_channel::retired::reovim_rpc_channel_host,
-        stream::entry_stream_set_blocking as stream_set_blocking,
-    },
-    ui_client::retired::reovim_ui_client_host,
-};
 pub(crate) unsafe extern "C" fn reovim_tui_start(
     tui_p: *mut Tui,
     width: *mut i32,
@@ -82,15 +75,14 @@ pub(crate) unsafe extern "C" fn reovim_tui_start(
 ) {
     unsafe {
         let h = super::retired::life_host();
-        let uv = runtime::native_host();
         let tui = xcalloc(1, h.size);
-        let loop_ = reovim_rpc_channel_host.main_loop();
+        let loop_ = (&raw mut crate::startup::globals_retired::main_loop).cast();
         write(tui, h.is_starting, true);
         write(tui, h.loop_, loop_);
         write(tui, h.url, -1i32);
         let sig = tui.byte_add(h.winch_handle);
-        watchers::reovim_event_signal_signal_watcher_init(loop_, sig, tui, uv);
-        watchers::reovim_event_signal_signal_watcher_start(sig, winch_cb, h.winch, uv);
+        watchers::reovim_event_signal_signal_watcher_init(loop_, sig, tui);
+        watchers::reovim_event_signal_signal_watcher_start(sig, winch_cb, h.winch);
         let attrs = tui.byte_add(h.attrs).cast::<Vector<HlAttrs>>();
         (*attrs).capacity = 8;
         (*attrs).size = 1;
@@ -111,7 +103,7 @@ pub(crate) unsafe extern "C" fn reovim_tui_start(
         legacy::set_handle_data(timer, tui);
         legacy::start_timer(timer, legacy::tui_startup_timeout, 100, 0);
         *tui_p = tui;
-        lp::reovim_event_loop_loop_poll_events(loop_, 1, uv);
+        lp::reovim_event_loop_loop_poll_events(loop_, 1);
         *width = read(tui, h.width);
         *height = read(tui, h.height);
         *term = read(tui, h.term);
@@ -132,7 +124,7 @@ unsafe extern "C" fn reovim_tui_terminal_start(tui: Tui) {
         if read::<Tui>(tui, h.input_loop).is_null() {
             tinput_init(
                 input,
-                reovim_rpc_channel_host.main_loop(),
+                (&raw mut crate::startup::globals_retired::main_loop).cast(),
                 tui.byte_add(h.ti),
             );
         }
@@ -197,7 +189,6 @@ unsafe extern "C" fn reovim_tui_terminfo_disable(tui: Tui) {
 unsafe extern "C" fn reovim_tui_terminfo_stop(tui: Tui) {
     unsafe {
         let h = super::retired::life_host();
-        let a = allocation::host();
         let exit_status =
             &mut *(&raw mut crate::startup::globals_retired::ui_client_exit_status).cast::<i32>();
         let error_exit =
@@ -217,10 +208,9 @@ unsafe extern "C" fn reovim_tui_terminfo_stop(tui: Tui) {
         if legacy::close_loop(loop_) != 0 {
             std::process::abort();
         }
-        reovim_arena_mem_free(
-            reovim_arena_finish(tui.byte_add(h.ti_arena).cast::<Arena>(), a),
-            a,
-        );
+        reovim_arena_mem_free(reovim_arena_finish(
+            tui.byte_add(h.ti_arena).cast::<Arena>(),
+        ));
         ptr::write_bytes(tui.byte_add(h.ti).cast::<u8>(), 0, h.ti_size);
         write(tui, h.term, ptr::null_mut::<u8>());
     }
@@ -239,7 +229,6 @@ unsafe extern "C" fn reovim_tui_stop_cb(tui: Tui) {
 pub(crate) unsafe extern "C" fn reovim_tui_stop(tui: Tui) {
     unsafe {
         let h = super::retired::life_host();
-        let uv = runtime::native_host();
         if legacy::handle_is_closing(tui.byte_add(h.output_handle)) != 0 {
             crate::logging::log_cstr(
                 4,
@@ -263,12 +252,10 @@ pub(crate) unsafe extern "C" fn reovim_tui_stop(tui: Tui) {
         let mut before = crate::os_time::reovim_os_hrtime();
         while !read::<bool>(tui, h.stopped) && !read::<bool>(tui, h.did_eof) {
             let events = read::<*mut q::Queue>(loop_, runtime::LOOP_EVENTS);
-            if !events.is_null()
-                && !q::reovim_multiqueue_empty(events, runtime::runtime_hf::allocation())
-            {
-                q::reovim_multiqueue_process_events(events, runtime::runtime_hf::allocation());
+            if !events.is_null() && !q::reovim_multiqueue_empty(events) {
+                q::reovim_multiqueue_process_events(events);
             } else {
-                lp::reovim_event_loop_loop_poll_events(loop_, remaining, uv);
+                lp::reovim_event_loop_loop_poll_events(loop_, remaining);
             }
             let now = crate::os_time::reovim_os_hrtime();
             remaining -= ((now - before) / 1_000_000) as i64;
@@ -292,15 +279,15 @@ pub(crate) unsafe extern "C" fn reovim_tui_stop(tui: Tui) {
         stream_set_blocking(read(tui, h.in_fd), true);
         tinput_destroy(tui.byte_add(h.input));
         let sig = tui.byte_add(h.winch_handle);
-        watchers::reovim_event_signal_signal_watcher_stop(sig, uv);
-        watchers::reovim_event_signal_signal_watcher_close(sig, None, uv);
+        watchers::reovim_event_signal_signal_watcher_stop(sig);
+        watchers::reovim_event_signal_signal_watcher_close(sig, None);
         legacy::close_handle(tui.byte_add(h.startup_delay_timer), None);
     }
 }
 pub(super) unsafe extern "C" fn reovim_tui_suspend(tui: Tui) {
     unsafe {
         if super::retired::life_host().stop != 0 {
-            reovim_ui_client_detach(&raw const reovim_ui_client_host);
+            reovim_ui_client_detach();
             write(
                 tui,
                 super::retired::life_host().mouse_enabled_save,
@@ -333,7 +320,6 @@ unsafe extern "C" fn reovim_tui_suspend_cb(tui: Tui) {
             read(tui, h.height),
             read(tui, h.term),
             read(tui, h.rgb),
-            &raw const reovim_ui_client_host,
         );
     }
 }
@@ -350,7 +336,7 @@ pub(crate) unsafe extern "C" fn reovim_tui_free_all_mem(tui: Tui) {
         for i in 0..(*urls).hash.keys as usize {
             xfree(*(*urls).keys.cast::<*mut c_void>().add(i));
         }
-        reovim_set_destroy(urls, array_host());
+        reovim_set_destroy(urls);
         for offset in [h.attrs, h.urlbuf] {
             xfree((*tui.byte_add(offset).cast::<Vector<u8>>()).items.cast());
         }

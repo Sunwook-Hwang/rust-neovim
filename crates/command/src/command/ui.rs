@@ -210,7 +210,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_tabs() {
         } else {
             ptr::null_mut()
         };
-        let mut tab = *(*native::range()).first_tab();
+        let mut tab = *super::ranges::first_tab();
         while !tab.is_null() {
             if *native::interrupted() {
                 break;
@@ -230,8 +230,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_tabs() {
                 false,
             );
             os_breakcheck();
-            let mut w = if tab == *(*native::range()).tab() {
-                *(*native::range()).first_window()
+            let mut w = if tab == *super::ranges::tab() {
+                *super::ranges::first_window()
             } else {
                 *slot::<*mut c_void>(tab, 2)
             };
@@ -240,11 +240,11 @@ pub unsafe extern "C-unwind" fn reovim_ex_tabs() {
                     break;
                 }
                 if !*slot::<bool>(w, 3) || *slot::<bool>(w, 4) {
-                    w = read(w, 5, &*native::range());
+                    w = read(w, 5);
                     continue;
                 }
                 msg_putchar(10);
-                msg_putchar(i32::from(if w == *(*native::range()).window() {
+                msg_putchar(i32::from(if w == *super::ranges::window() {
                     b'>'
                 } else if w == last {
                     b'#'
@@ -282,9 +282,9 @@ pub unsafe extern "C-unwind" fn reovim_ex_tabs() {
                     false,
                 );
                 os_breakcheck();
-                w = read(w, 5, &*native::range());
+                w = read(w, 5);
             }
-            tab = read(tab, 10, &*native::range());
+            tab = read(tab, 10);
         }
     }
 }

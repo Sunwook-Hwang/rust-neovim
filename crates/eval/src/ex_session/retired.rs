@@ -5,9 +5,6 @@
 use super::{path::reovim_ex_loadview, reovim_put_eol, reovim_put_line, write::reovim_ex_mkrc};
 use crate::value::Dict;
 use core::{ffi::c_void, ptr};
-
-pub(super) use crate::foundations::memory_retired::reovim_allocation_host;
-pub(super) use crate::value::typval_retired::reovim_value_host;
 #[inline]
 pub(super) unsafe fn home_replace_save(buf: *mut c_void, src: *const u8) -> *mut u8 {
     unsafe { crate::environment::home::home_replace_save_c(buf.cast_const().cast(), src) }
@@ -69,14 +66,13 @@ pub(super) unsafe fn apply_autocmds(
 pub(super) use crate::ffi::libc_ext::fclose;
 use crate::fileio::retired::c_shorten_fnames as shorten_fnames;
 use crate::fold::retired::entry_put_folds as put_folds;
-pub(super) use crate::options::retired::REOVIM_OPTION_HOST;
 use crate::paths::retired::entry_vim_full_name as vim_FullName;
 use crate::upcalls_l5_input::reovim_upcall_l5i_map_makemap as makemap;
 use crate::value::expression::evaluator::vars::retired::entry_set_vim_var_string as set_vim_var_string;
 
 pub(super) use crate::profile_retired::hash_removed;
 pub(super) unsafe fn add_pathsep(p: *mut u8) -> bool {
-    unsafe { crate::paths::native_paths().add_pathsep(p) }
+    unsafe { crate::paths::native::add_pathsep(p) }
 }
 
 /// `DOSO_NONE`
@@ -171,18 +167,11 @@ pub(super) unsafe extern "C-unwind" fn reovim_view_options(
     flags: i32,
     local: bool,
 ) -> i32 {
-    unsafe {
-        crate::options::reovim_makeset(
-            file,
-            flags,
-            i32::from(local),
-            &raw const REOVIM_OPTION_HOST.0,
-        )
-    }
+    unsafe { crate::options::reovim_makeset(file, flags, i32::from(local)) }
 }
 
 pub(super) unsafe extern "C-unwind" fn reovim_view_fold_options(file: *mut c_void) -> i32 {
-    unsafe { crate::options::reovim_makefoldset(file, &raw const REOVIM_OPTION_HOST.0) }
+    unsafe { crate::options::reovim_makefoldset(file) }
 }
 
 pub(super) unsafe extern "C-unwind" fn reovim_view_folds(

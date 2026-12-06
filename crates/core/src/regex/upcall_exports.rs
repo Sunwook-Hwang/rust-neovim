@@ -30,7 +30,7 @@ macro_rules! upcall_export {
 upcall_export!(
     reovim_upcall_l3_vim_regcomp,
     (expr: *const u8, flags: i32) -> *mut Prog,
-    super::reovim_vim_regcomp(expr, flags, &raw const super::reovim_regex_host)
+    super::reovim_vim_regcomp(expr, flags)
 );
 upcall_export!(
     reovim_upcall_l3_vim_regfree,
@@ -40,22 +40,22 @@ upcall_export!(
 upcall_export!(
     reovim_upcall_l3_vim_regexec_string,
     (m: *mut Match, line: *const u8, col: i32, nl: bool) -> bool,
-    super::reovim_vim_regexec_string(m, line, col, nl, &raw const super::reovim_regex_host)
+    super::reovim_vim_regexec_string(m, line, col, nl)
 );
 upcall_export!(
     reovim_upcall_l3_regex_exec,
     (matched: *mut Match, line: *const u8, col: i32) -> bool,
-    super::boundaries::reovim_regex_exec(matched, line, col, &raw const super::reovim_regex_boundary_host)
+    super::boundaries::reovim_regex_exec(matched, line, col)
 );
 upcall_export!(
     reovim_upcall_l3_regex_free_program,
     (prog: *mut Prog),
-    super::boundaries::reovim_regex_free_program(prog, &raw const super::reovim_regex_boundary_host)
+    super::boundaries::reovim_regex_free_program(prog)
 );
 upcall_export!(
     reovim_upcall_l3_tabstop_set,
     (var: *mut u8, array: *mut *mut i32) -> bool,
-    super::reovim_tabstop_set(var, array, (&raw const REGEX_INDENT_HOST).cast())
+    super::reovim_tabstop_set(var, array)
 );
 
 // --- search::patterns ---
@@ -86,8 +86,7 @@ upcall_export!(
     reovim_upcall_l3_find_pattern_in_path,
     (pattern: *mut u8, direction: i32, len: usize, whole: bool, skip_comments: bool, kind: i32, count: i32, action: i32, start_line: i32, end_line: i32, force: bool, silent: bool),
     crate::search::patterns::path::reovim_find_pattern_in_path(
-        pattern, direction, len, whole, skip_comments, kind, count, action, start_line, end_line, force, silent,
-        &raw const crate::search::patterns::retired::reovim_search_path_host,
+        pattern, direction, len, whole, skip_comments, kind, count, action, start_line, end_line, force, silent
     )
 );
 
@@ -159,4 +158,3 @@ pub(crate) unsafe extern "C-unwind" fn reovim_upcall_l3_dump_exit_stats() {
     super::dump_nfa_prefilter_stats();
     unsafe { crate::upcalls_l4_display::reovim_upcall_l4d_fuzzy_dump_stats() };
 }
-static REGEX_INDENT_HOST: u8 = 0;

@@ -3,7 +3,6 @@ use super::{
     messages as file_messages,
     read_lines::DOS,
     read_stream::{Input, Output},
-    retired::reovim_message_core_host,
 };
 use crate::{
     message::{reovim_msg_putchar, reovim_msg_trunc, reovim_set_keep_msg},
@@ -25,11 +24,9 @@ pub(super) unsafe fn report(
     translate: unsafe extern "C" fn(i32) -> *const u8,
 ) {
     unsafe {
-        let messages = &reovim_message_core_host;
-        let windows = &*(*messages.options()).windows();
-        let current = *windows.current_buf();
-        let buffer = messages.io_buffer();
-        let capacity = messages.io_capacity();
+        let current = *crate::value::window::host::current_buf();
+        let buffer = crate::message::host::io_buffer();
+        let capacity = crate::message::host::io_capacity();
         file_messages::quoted(buffer, capacity, current, short);
         let mut tagged = false;
         let mut append = |tag| {
@@ -40,7 +37,7 @@ pub(super) unsafe fn report(
             append(kind + 9);
         }
         if load::<i32>(current, crate::value::window::BUFFER_READONLY) != 0 {
-            append(if reovim_shortmess(i32::from(b'r'), messages.options()) {
+            append(if reovim_shortmess(i32::from(b'r')) {
                 13
             } else {
                 14
@@ -83,22 +80,24 @@ pub(super) unsafe fn report(
         tagged |= file_messages::format(out.format);
         file_messages::count(i32::from(tagged), line_count, out.bytes);
 
-        (*messages.allocation()).free(messages.kept().replace(ptr::null_mut()).cast());
-        *messages.scrolled_ignore() = true;
+        reovim_base::allocation::ops::free(
+            crate::message::host::kept().replace(ptr::null_mut()).cast(),
+        );
+        *crate::message::host::scrolled_ignore() = true;
         let internal = source.stdin() || source.buffer();
         let mut shown = ptr::null_mut();
         if !internal {
-            if *messages.column() > 0 {
-                reovim_msg_putchar(i32::from(b'\r'), messages);
+            if *crate::message::host::column() > 0 {
+                reovim_msg_putchar(i32::from(b'\r'));
             }
-            shown = reovim_msg_trunc(buffer, false, 0, messages);
+            shown = reovim_msg_trunc(buffer, false, 0);
         }
         if internal
-            || *windows.restart_edit() != 0
-            || (*messages.scrolled() != 0 && !*messages.wait_return())
+            || *crate::value::window::host::restart_edit() != 0
+            || (*crate::message::host::scrolled() != 0 && !*crate::message::host::wait_return())
         {
-            reovim_set_keep_msg(shown, 0, messages);
+            reovim_set_keep_msg(shown, 0);
         }
-        *messages.scrolled_ignore() = false;
+        *crate::message::host::scrolled_ignore() = false;
     }
 }

@@ -8,11 +8,10 @@
 //! against the original C definitions.
 #![allow(non_upper_case_globals, non_snake_case, dead_code)]
 use super::boundary::{
-    BoundaryHost, reovim_ExpandInit, reovim_clear_cmdline_orig, reovim_cmdline_compl_is_fuzzy,
+    reovim_ExpandInit, reovim_clear_cmdline_orig, reovim_cmdline_compl_is_fuzzy,
     reovim_cmdline_compl_pattern, reovim_cmdline_pum_cleanup, reovim_get_mapclear_arg,
     reovim_get_messages_arg, reovim_get_retab_arg,
 };
-use super::ex_getln_retired::reovim_command_boundary_host;
 use super::user_context::usercmd_retired::{
     get_user_cmd_addr_type, get_user_cmd_complete, get_user_cmd_flags, get_user_cmd_nargs,
     get_user_commands,
@@ -42,7 +41,7 @@ pub(crate) unsafe extern "C" fn get_menu_names(xp: *mut c_void, idx: i32) -> *mu
     // SAFETY: forwarded to `reovim_ui::menu::retired::get_menu_names` via L6 UI upcall.
     unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_menu_get_names(xp, idx) }
 }
-use crate::options::{OptionGetter, OptionHost};
+use crate::options::OptionGetter;
 use crate::regex::Match;
 use crate::startup::globals_retired;
 use crate::value::abi_types::EvalFuncData as Data;
@@ -109,13 +108,6 @@ struct PumWant {
     finish: bool,
 }
 
-fn option_host() -> *const OptionHost {
-    (&raw const crate::options::retired::REOVIM_OPTION_HOST).cast()
-}
-fn boundary_host() -> *const BoundaryHost {
-    &raw const reovim_command_boundary_host
-}
-
 // File-scope state of the retired file.
 
 /// `static bool cmd_showtail;`, `static bool may_expand_pattern = false;`
@@ -163,28 +155,28 @@ static RUNTIME: Runtime = Runtime(CompletionRuntime {
 // `static` getters of the retired file, which forwarded to the Rust ports with the host
 // table of the C wrapper.
 unsafe extern "C" fn get_filetypecmd_arg(xp: *mut c_void, idx: i32) -> *mut u8 {
-    unsafe { reovim_get_filetypecmd_arg(xp, idx, option_host()) }
+    unsafe { reovim_get_filetypecmd_arg(xp, idx) }
 }
 unsafe extern "C" fn get_breakadd_arg(xp: *mut c_void, idx: i32) -> *mut u8 {
-    unsafe { reovim_get_breakadd_arg(xp, idx, option_host()) }
+    unsafe { reovim_get_breakadd_arg(xp, idx) }
 }
 unsafe extern "C" fn get_scriptnames_arg(xp: *mut c_void, idx: i32) -> *mut u8 {
-    unsafe { reovim_get_scriptnames_arg(xp, idx, option_host()) }
+    unsafe { reovim_get_scriptnames_arg(xp, idx) }
 }
 unsafe extern "C" fn get_retab_arg(xp: *mut c_void, idx: i32) -> *mut u8 {
-    unsafe { reovim_get_retab_arg(xp, idx, boundary_host()) }
+    unsafe { reovim_get_retab_arg(xp, idx) }
 }
 unsafe extern "C" fn get_messages_arg(xp: *mut c_void, idx: i32) -> *mut u8 {
-    unsafe { reovim_get_messages_arg(xp, idx, boundary_host()) }
+    unsafe { reovim_get_messages_arg(xp, idx) }
 }
 unsafe extern "C" fn get_mapclear_arg(xp: *mut c_void, idx: i32) -> *mut u8 {
-    unsafe { reovim_get_mapclear_arg(xp, idx, boundary_host()) }
+    unsafe { reovim_get_mapclear_arg(xp, idx) }
 }
 unsafe extern "C" fn get_healthcheck_names(xp: *mut c_void, idx: i32) -> *mut u8 {
-    unsafe { reovim_get_healthcheck_names(xp, idx, option_host()) }
+    unsafe { reovim_get_healthcheck_names(xp, idx) }
 }
 unsafe extern "C" fn get_lsp_arg(xp: *mut c_void, idx: i32) -> *mut u8 {
-    unsafe { reovim_get_lsp_arg(xp, idx, option_host()) }
+    unsafe { reovim_get_lsp_arg(xp, idx) }
 }
 
 /// `EXPAND_*` (cmdexpand_defs.h) of the generic-completion table.
@@ -318,42 +310,42 @@ pub unsafe extern "C" fn reovim_completion_original_slot() -> *mut *mut u8 {
 /// The arguments of every entry point below obey the C contract of the function of the
 /// same name in cmdexpand.c.
 pub unsafe extern "C" fn cmdline_fuzzy_complete(fuzzystr: *const u8) -> bool {
-    unsafe { reovim_cmdline_fuzzy_complete(fuzzystr, option_host()) }
+    unsafe { reovim_cmdline_fuzzy_complete(fuzzystr) }
 }
 /// # Safety
 /// See `cmdline_fuzzy_complete`.
 pub unsafe extern "C" fn nextwild(xp: *mut c_void, kind: i32, options: i32, escape: bool) -> i32 {
-    unsafe { reovim_nextwild(xp, kind, options, escape, option_host()) }
+    unsafe { reovim_nextwild(xp, kind, options, escape) }
 }
 /// # Safety
 /// See `cmdline_fuzzy_complete`.
 pub unsafe extern "C" fn cmdline_pum_display(changed_array: bool) {
-    unsafe { reovim_cmdline_pum_display(changed_array, option_host()) }
+    unsafe { reovim_cmdline_pum_display(changed_array) }
 }
 /// # Safety
 /// See `cmdline_fuzzy_complete`.
 pub unsafe extern "C" fn cmdline_pum_active() -> bool {
-    unsafe { reovim_cmdline_pum_active(option_host()) }
+    unsafe { reovim_cmdline_pum_active() }
 }
 /// # Safety
 /// See `cmdline_fuzzy_complete`.
 pub unsafe extern "C" fn cmdline_pum_remove(defer_redraw: bool) {
-    unsafe { reovim_cmdline_pum_remove(defer_redraw, option_host()) }
+    unsafe { reovim_cmdline_pum_remove(defer_redraw) }
 }
 /// # Safety
 /// See `cmdline_fuzzy_complete`.
 pub unsafe extern "C" fn cmdline_pum_cleanup(cclp: *mut c_void) {
-    unsafe { reovim_cmdline_pum_cleanup(cclp, boundary_host()) }
+    unsafe { reovim_cmdline_pum_cleanup(cclp) }
 }
 /// # Safety
 /// See `cmdline_fuzzy_complete`.
 pub unsafe extern "C" fn cmdline_compl_pattern() -> *mut u8 {
-    unsafe { reovim_cmdline_compl_pattern(boundary_host()) }
+    unsafe { reovim_cmdline_compl_pattern() }
 }
 /// # Safety
 /// See `cmdline_fuzzy_complete`.
 pub unsafe extern "C" fn cmdline_compl_is_fuzzy() -> bool {
-    unsafe { reovim_cmdline_compl_is_fuzzy(boundary_host()) }
+    unsafe { reovim_cmdline_compl_is_fuzzy() }
 }
 /// # Safety
 /// See `cmdline_fuzzy_complete`.
@@ -364,22 +356,22 @@ pub unsafe extern "C" fn ExpandOne(
     options: i32,
     mode: i32,
 ) -> *mut u8 {
-    unsafe { reovim_ExpandOne(xp, str, orig, options, mode, option_host()) }
+    unsafe { reovim_ExpandOne(xp, str, orig, options, mode) }
 }
 /// # Safety
 /// See `cmdline_fuzzy_complete`.
 pub unsafe extern "C" fn ExpandInit(xp: *mut c_void) {
-    unsafe { reovim_ExpandInit(xp, boundary_host()) }
+    unsafe { reovim_ExpandInit(xp) }
 }
 /// # Safety
 /// See `cmdline_fuzzy_complete`.
 pub unsafe extern "C" fn ExpandCleanup(xp: *mut c_void) {
-    unsafe { reovim_ExpandCleanup(xp, option_host()) }
+    unsafe { reovim_ExpandCleanup(xp) }
 }
 /// # Safety
 /// See `cmdline_fuzzy_complete`.
 pub unsafe extern "C" fn clear_cmdline_orig() {
-    unsafe { reovim_clear_cmdline_orig(boundary_host()) }
+    unsafe { reovim_clear_cmdline_orig() }
 }
 /// # Safety
 /// See `cmdline_fuzzy_complete`.
@@ -389,17 +381,17 @@ pub unsafe extern "C" fn showmatches(
     display_list: bool,
     noselect: bool,
 ) -> i32 {
-    unsafe { reovim_showmatches(xp, display_wildmenu, display_list, noselect, option_host()) }
+    unsafe { reovim_showmatches(xp, display_wildmenu, display_list, noselect) }
 }
 /// # Safety
 /// See `cmdline_fuzzy_complete`.
 pub unsafe extern "C" fn addstar(fname: *mut u8, len: usize, context: i32) -> *mut u8 {
-    unsafe { reovim_addstar(fname, len, context, option_host()) }
+    unsafe { reovim_addstar(fname, len, context) }
 }
 /// # Safety
 /// See `cmdline_fuzzy_complete`.
 pub unsafe extern "C" fn set_expand_context(xp: *mut c_void) {
-    unsafe { reovim_set_expand_context(xp, option_host()) }
+    unsafe { reovim_set_expand_context(xp) }
 }
 /// # Safety
 /// See `cmdline_fuzzy_complete`.
@@ -410,7 +402,7 @@ pub unsafe extern "C" fn set_cmd_context(
     col: i32,
     use_ccline: i32,
 ) {
-    unsafe { reovim_set_cmd_context(xp, str, len, col, use_ccline, option_host()) }
+    unsafe { reovim_set_cmd_context(xp, str, len, col, use_ccline) }
 }
 /// # Safety
 /// See `cmdline_fuzzy_complete`.
@@ -421,7 +413,7 @@ pub unsafe extern "C" fn expand_cmdline(
     matchcount: *mut i32,
     matches: *mut *mut *mut u8,
 ) -> i32 {
-    unsafe { reovim_expand_cmdline(xp, str, col, matchcount, matches, option_host()) }
+    unsafe { reovim_expand_cmdline(xp, str, col, matchcount, matches) }
 }
 /// # Safety
 /// See `cmdline_fuzzy_complete`.
@@ -434,18 +426,7 @@ pub unsafe extern "C" fn ExpandGeneric(
     func: OptionGetter,
     escaped: bool,
 ) {
-    unsafe {
-        reovim_ExpandGeneric(
-            pat,
-            xp,
-            regmatch,
-            matches,
-            num_matches,
-            func,
-            escaped,
-            option_host(),
-        )
-    }
+    unsafe { reovim_ExpandGeneric(pat, xp, regmatch, matches, num_matches, func, escaped) }
 }
 /// # Safety
 /// See `cmdline_fuzzy_complete`.
@@ -456,7 +437,7 @@ pub unsafe extern "C" fn globpath(
     expand_options: i32,
     dirs: bool,
 ) {
-    unsafe { reovim_globpath(path, file, ga, expand_options, dirs, option_host()) }
+    unsafe { reovim_globpath(path, file, ga, expand_options, dirs) }
 }
 /// # Safety
 /// See `cmdline_fuzzy_complete`.
@@ -466,35 +447,35 @@ pub unsafe extern "C" fn wildmenu_translate_key(
     xp: *mut c_void,
     did_wild_list: bool,
 ) -> i32 {
-    unsafe { reovim_wildmenu_translate_key(cclp, key, xp, did_wild_list, option_host()) }
+    unsafe { reovim_wildmenu_translate_key(cclp, key, xp, did_wild_list) }
 }
 /// # Safety
 /// See `cmdline_fuzzy_complete`.
 pub unsafe extern "C" fn wildmenu_process_key(cclp: *mut c_void, key: i32, xp: *mut c_void) -> i32 {
-    unsafe { reovim_wildmenu_process_key(cclp, key, xp, option_host()) }
+    unsafe { reovim_wildmenu_process_key(cclp, key, xp) }
 }
 /// # Safety
 /// See `cmdline_fuzzy_complete`.
 pub unsafe extern "C" fn wildmenu_cleanup(cclp: *mut c_void) {
-    unsafe { reovim_wildmenu_cleanup(cclp, option_host()) }
+    unsafe { reovim_wildmenu_cleanup(cclp) }
 }
 /// # Safety
 /// See `cmdline_fuzzy_complete`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn f_getcompletion(argvars: *mut Value, rettv: *mut Value, fptr: Data) {
-    unsafe { reovim_f_getcompletion(argvars, rettv, fptr.null.cast_mut(), option_host()) }
+    unsafe { reovim_f_getcompletion(argvars, rettv, fptr.null.cast_mut()) }
 }
 /// # Safety
 /// See `cmdline_fuzzy_complete`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn f_getcompletiontype(argvars: *mut Value, rettv: *mut Value, fptr: Data) {
-    unsafe { reovim_f_getcompletiontype(argvars, rettv, fptr.null.cast_mut(), option_host()) }
+    unsafe { reovim_f_getcompletiontype(argvars, rettv, fptr.null.cast_mut()) }
 }
 /// # Safety
 /// See `cmdline_fuzzy_complete`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn f_cmdcomplete_info(argvars: *mut Value, rettv: *mut Value, fptr: Data) {
-    unsafe { reovim_f_cmdcomplete_info(argvars, rettv, fptr.null.cast_mut(), option_host()) }
+    unsafe { reovim_f_cmdcomplete_info(argvars, rettv, fptr.null.cast_mut()) }
 }
 
 /// Retired `tests/completion_prefix_bench.c`: the production `:filetype` and `:breakadd`
@@ -601,8 +582,6 @@ mod context_tests {
             "한글🙂é".as_bytes(),
             b"unknown",
         ];
-        let host = crate::options::inert_option_host();
-        let host = &raw const host;
         let mut checks = 0;
         for mode in 0..2 {
             for (seed_index, seed) in seeds.iter().enumerate() {
@@ -619,9 +598,9 @@ mod context_tests {
                     let argument = input.as_ptr();
                     let ret = unsafe {
                         if mode == 0 {
-                            reovim_set_context_in_filetype_cmd(xp, argument, host)
+                            reovim_set_context_in_filetype_cmd(xp, argument)
                         } else {
-                            reovim_set_context_in_breakadd_cmd(xp, argument, CMD_BREAKADD, host)
+                            reovim_set_context_in_breakadd_cmd(xp, argument, CMD_BREAKADD)
                         }
                     };
                     assert!(ret.is_null());

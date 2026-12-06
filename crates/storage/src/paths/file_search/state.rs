@@ -8,22 +8,22 @@ use reovim_base::allocation::{reovim_xfree, reovim_xmalloc, reovim_xmemdupz};
 use reovim_base::grapheme::reovim_cluster_len;
 use reovim_base::utf8::reovim_utf_ptr2char;
 
-pub unsafe fn copy_string(mut p: *const u8, mut size: usize, h: &StateCfg) -> ApiString {
+pub unsafe fn copy_string(mut p: *const u8, mut size: usize, _h: &StateCfg) -> ApiString {
     unsafe {
         if p.is_null() {
             p = c"".as_ptr().cast();
             size = 0;
         }
         ApiString {
-            data: reovim_xmemdupz(p.cast(), size, h.alloc).cast(),
+            data: reovim_xmemdupz(p.cast(), size).cast(),
             size,
         }
     }
 }
 
-unsafe extern "C" fn reovim_file_search_clear_string(s: *mut ApiString, h: &StateCfg) {
+unsafe extern "C" fn reovim_file_search_clear_string(s: *mut ApiString, _h: &StateCfg) {
     unsafe {
-        reovim_xfree((*s).data.cast(), h.alloc);
+        reovim_xfree((*s).data.cast());
         *s = ApiString {
             data: ptr::null_mut(),
             size: 0,
@@ -41,7 +41,7 @@ pub unsafe extern "C" fn reovim_file_search_stack_new(
     h: &StateCfg,
 ) -> *mut Stack {
     unsafe {
-        let p = reovim_xmalloc(size_of::<Stack>(), h.alloc).cast::<Stack>();
+        let p = reovim_xmalloc(size_of::<Stack>()).cast::<Stack>();
         p.write(Stack {
             prev: ptr::null_mut(),
             fixed: copy_string(fixed, fixed_len, h),
@@ -78,8 +78,8 @@ pub unsafe extern "C" fn reovim_file_search_stack_free(stack: *mut Stack, h: &St
         if !stack.is_null() {
             reovim_file_search_clear_string(&raw mut (*stack).fixed, h);
             reovim_file_search_clear_string(&raw mut (*stack).wild, h);
-            reovim_path_free_wild((*stack).count, (*stack).names, h.alloc);
-            reovim_xfree(stack.cast(), h.alloc);
+            reovim_path_free_wild((*stack).count, (*stack).names);
+            reovim_xfree(stack.cast());
         }
     }
 }
@@ -95,10 +95,10 @@ pub unsafe extern "C" fn reovim_file_search_clear(ctx: *mut Context, h: &StateCf
         if !(*ctx).stops.is_null() {
             let mut p = (*ctx).stops;
             while !(*p).data.is_null() {
-                reovim_xfree((*p).data.cast(), h.alloc);
+                reovim_xfree((*p).data.cast());
                 p = p.add(1);
             }
-            reovim_xfree((*ctx).stops.cast(), h.alloc);
+            reovim_xfree((*ctx).stops.cast());
             (*ctx).stops = ptr::null_mut();
         }
         for s in [
@@ -117,7 +117,7 @@ pub unsafe extern "C" fn reovim_file_search_cleanup(ctx: *mut Context, h: &State
         if !ctx.is_null() {
             reovim_file_search_free_visited(ctx, h);
             reovim_file_search_clear(ctx, h);
-            reovim_xfree(ctx.cast(), h.alloc);
+            reovim_xfree(ctx.cast());
         }
     }
 }
@@ -135,18 +135,18 @@ unsafe extern "C" fn reovim_file_search_free_lists(head: *mut *mut List, h: &Sta
             let list = *head;
             let next = (*list).next;
             reovim_file_search_free_entries((*list).visited, h);
-            reovim_xfree((*list).name.cast(), h.alloc);
-            reovim_xfree(list.cast(), h.alloc);
+            reovim_xfree((*list).name.cast());
+            reovim_xfree(list.cast());
             *head = next;
         }
     }
 }
-unsafe extern "C" fn reovim_file_search_free_entries(mut entry: *mut Visited, h: &StateCfg) {
+unsafe extern "C" fn reovim_file_search_free_entries(mut entry: *mut Visited, _h: &StateCfg) {
     unsafe {
         while !entry.is_null() {
             let next = (*entry).next;
-            reovim_xfree((*entry).wild.cast(), h.alloc);
-            reovim_xfree(entry.cast(), h.alloc);
+            reovim_xfree((*entry).wild.cast());
+            reovim_xfree(entry.cast());
             entry = next;
         }
     }
@@ -171,10 +171,10 @@ pub unsafe extern "C" fn reovim_file_search_get_list(
         if let Some(trace) = h.trace_list {
             trace(false, name);
         }
-        let p = reovim_xmalloc(size_of::<List>(), h.alloc).cast::<List>();
+        let p = reovim_xmalloc(size_of::<List>()).cast::<List>();
         p.write(List {
             next: *head,
-            name: reovim_xmemdupz(name.cast(), len, h.alloc).cast(),
+            name: reovim_xmemdupz(name.cast(), len).cast(),
             visited: ptr::null_mut(),
         });
         *head = p;
@@ -253,8 +253,7 @@ pub unsafe extern "C" fn reovim_file_search_visit(
             }
             p = (*p).next;
         }
-        let p = reovim_xmalloc(offset_of!(Visited, name) + (*scratch).size + 1, h.alloc)
-            .cast::<Visited>();
+        let p = reovim_xmalloc(offset_of!(Visited, name) + (*scratch).size + 1).cast::<Visited>();
         (*p).valid = !url;
         (&raw mut (*p).id).write(id);
         ptr::copy_nonoverlapping(
@@ -265,7 +264,7 @@ pub unsafe extern "C" fn reovim_file_search_visit(
         (*p).wild = if wild.is_null() {
             ptr::null_mut()
         } else {
-            reovim_xmemdupz(wild.cast(), wild_len, h.alloc).cast()
+            reovim_xmemdupz(wild.cast(), wild_len).cast()
         };
         (*p).next = *head;
         *head = p;

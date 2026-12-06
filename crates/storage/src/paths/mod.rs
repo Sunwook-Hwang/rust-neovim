@@ -17,7 +17,6 @@ pub(crate) mod retired {
     use super::compare;
     use super::identity::FileId;
     use super::*;
-    use crate::fileio_patterns::PatternHost;
     use crate::upcalls::{
         reovim_upcall_l2_ml_curbuf_ptr, reovim_upcall_l2_path_link_id,
         reovim_upcall_l2_path_os_closedir, reovim_upcall_l2_path_os_fileid,
@@ -25,15 +24,11 @@ pub(crate) mod retired {
         reovim_upcall_l4e_e_eval_to_string, reovim_upcall_l5i_os_breakcheck,
     };
     use core::ffi::c_void;
-    pub(super) use reovim_base::array_host::reovim_array_host;
     pub(super) use reovim_base::grapheme::utf8proc_grapheme_break_stateful;
     #[cfg(windows)]
     pub(super) use reovim_base::libc_ext::_getdrive;
     pub(super) use reovim_base::libc_ext::isalpha;
-    pub(super) use reovim_base::memory_retired::reovim_allocation_host;
     pub(super) use reovim_base::text_unicode::reovim_utf8proc_decompose_casefold as utf8proc_decompose_char;
-
-    pub(super) const reovim_file_pattern_host: PatternHost = PatternHost(0);
 
     #[cfg(not(unix))]
     #[repr(C, align(8))]

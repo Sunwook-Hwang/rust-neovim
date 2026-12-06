@@ -11,10 +11,10 @@
 )]
 
 use super::{
-    dispatch::{Host, reovim_api_msgpack_rpc_get_handler_for},
+    dispatch::reovim_api_msgpack_rpc_get_handler_for,
     helpers::{
-        Hash, Host as HelpersHost, Key, entry_api_dict_to_keydict as api_dict_to_keydict,
-        entry_api_set_error as api_set_error, reovim_api_helpers_host,
+        Hash, Key, entry_api_dict_to_keydict as api_dict_to_keydict,
+        entry_api_set_error as api_set_error,
     },
 };
 use crate::{
@@ -146,12 +146,5 @@ pub unsafe extern "C" fn msgpack_rpc_get_handler_for(
     name_len: usize,
     error: *mut ApiError,
 ) -> Handler {
-    unsafe {
-        reovim_api_msgpack_rpc_get_handler_for(
-            &raw const reovim_api_dispatch_host,
-            name,
-            name_len,
-            error,
-        )
-    }
+    unsafe { reovim_api_msgpack_rpc_get_handler_for(name, name_len, error) }
 }

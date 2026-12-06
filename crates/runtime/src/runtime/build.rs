@@ -1,7 +1,7 @@
 //! Build the ordered runtime search path, inserting packages before explicit after directories.
 use super::{
     cache::{Item, SearchPath},
-    search::{native_paths, path_limit, reovim_path_is_after},
+    search::{path_limit, reovim_path_is_after},
 };
 use crate::{
     allocation::{xmalloc, xstrdup},
@@ -9,8 +9,6 @@ use crate::{
 };
 use core::{ffi::CStr, ptr, slice};
 use std::collections::{HashMap, HashSet};
-
-use crate::options::retired::REOVIM_OPTION_HOST;
 
 struct Builder {
     seen: HashSet<Vec<u8>>,
@@ -44,14 +42,20 @@ impl Builder {
             let mut num = 0;
             let mut files = ptr::null_mut();
             let mut pattern = dir.as_ptr().cast_mut().cast();
-            let paths = native_paths();
             // Expand directories without running the editor break check while rebuilding the cache.
-            if paths.gen_expand_wildcards(1, &mut pattern, &mut num, &mut files, 0x40001) == 1 {
+            if crate::paths::native::gen_expand_wildcards(
+                1,
+                &mut pattern,
+                &mut num,
+                &mut files,
+                0x40001,
+            ) == 1
+            {
                 for i in 0..num {
                     let value = CStr::from_ptr((*files.add(i as usize)).cast());
                     self.push_path(value, after, position);
                 }
-                paths.free_wild(num, files);
+                crate::paths::native::free_wild(num, files);
             }
         }
     }
@@ -103,7 +107,6 @@ unsafe fn next_option(cursor: &mut *mut u8, buf: &mut [u8]) -> usize {
             buf.as_mut_ptr(),
             buf.len(),
             c",".as_ptr().cast_mut().cast(),
-            &raw const REOVIM_OPTION_HOST.0,
         )
     }
 }

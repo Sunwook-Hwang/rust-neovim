@@ -2,7 +2,6 @@
 use crate::{
     allocation::xrealloc,
     decoration::NativeVec,
-    decoration_provider::reovim_message_core_host,
     event::stream,
     format::output::reovim_vsnprintf_typval,
     message::reovim_msg_schedule_semsg,
@@ -40,9 +39,7 @@ pub(super) unsafe extern "C" fn reovim_system_data_cb(
 }
 pub(super) unsafe extern "C" fn reovim_read_input(out: *mut NativeVec<u8>) {
     unsafe {
-        let win = &*(&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST)
-            .cast::<window::WindowHost>();
-        let buf = *win.current_buf();
+        let buf = *crate::value::window::host::current_buf();
         window::reovim_read_buffer_into(
             buf,
             buf.byte_add(crate::storage::undo::retired::B_OP_START)
@@ -52,15 +49,14 @@ pub(super) unsafe extern "C" fn reovim_read_input(out: *mut NativeVec<u8>) {
                 .cast::<i32>()
                 .read(),
             out.cast(),
-            win,
         );
     }
 }
 unsafe fn cursor() -> *mut i32 {
     unsafe {
-        let win = &*(&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST)
-            .cast::<window::WindowHost>();
-        (*win.current_win()).byte_add(win.win_cursor()).cast()
+        (*crate::value::window::host::current_win())
+            .byte_add(crate::value::window::host::win_cursor())
+            .cast()
     }
 }
 unsafe fn append(data: *mut u8, len: i32) {
@@ -68,13 +64,7 @@ unsafe fn append(data: *mut u8, len: i32) {
         let lnum = cursor();
         let before = *lnum;
         *lnum = before + 1;
-        memline::reovim_ml_append_current(
-            before,
-            data,
-            len,
-            0,
-            &raw const crate::storage::memline::native::REOVIM_MEMLINE_HOST.0,
-        );
+        memline::reovim_ml_append_current(before, data, len, 0);
     }
 }
 pub(super) unsafe extern "C" fn reovim_write_output(
@@ -86,9 +76,7 @@ pub(super) unsafe extern "C" fn reovim_write_output(
         if data.is_null() {
             return 0;
         }
-        let win = &*(&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST)
-            .cast::<window::WindowHost>();
-        let current = win.current_buf();
+        let current = crate::value::window::host::current_buf();
         let mut start = 0;
         let mut at = 0;
         while at < size {
@@ -140,7 +128,6 @@ pub(super) unsafe extern "C" fn reovim_shell_write_cb(
 ) {
     unsafe {
         if status != 0 {
-            let msg = &reovim_message_core_host;
             let mut args = [
                 Value {
                     kind: 2,
@@ -156,17 +143,14 @@ pub(super) unsafe extern "C" fn reovim_shell_write_cb(
                 },
             ];
             reovim_vsnprintf_typval(
-                msg.io_buffer(),
-                msg.io_capacity(),
+                crate::message::host::io_buffer(),
+                crate::message::host::io_capacity(),
                 error,
                 ptr::null_mut(),
                 args.as_mut_ptr(),
             );
-            reovim_msg_schedule_semsg(msg);
+            reovim_msg_schedule_semsg();
         }
-        stream::reovim_event_stream_stream_may_close(
-            stream,
-            &raw const crate::event::libuv_proc::retired::reovim_stream_host,
-        );
+        stream::reovim_event_stream_stream_may_close(stream);
     }
 }

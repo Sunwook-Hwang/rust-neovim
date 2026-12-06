@@ -1,7 +1,7 @@
 //! Resolve the directory part on the filesystem and preserve the filename part.
 #[cfg(any(target_os = "macos", windows))]
 use super::retired::entry_path_fix_case;
-use super::retired::{MAXPATHL, PATHSEP_STR, os_dirname, os_realpath, reovim_allocation_host};
+use super::retired::{MAXPATHL, PATHSEP_STR, os_dirname, os_realpath};
 use super::{BACKSLASH, UNIX, WINDOWS, absolute, reovim_path_append, with_url};
 use core::{ptr, slice};
 use reovim_base::allocation::{reovim_xfree, reovim_xmalloc, reovim_xmemdupz, reovim_xstrdup};
@@ -16,7 +16,6 @@ pub unsafe extern "C" fn reovim_path_full_directory(
     flags: u32,
 ) -> i32 {
     unsafe {
-        let alloc = &raw const reovim_allocation_host;
         if cap == 0 {
             return 0;
         }
@@ -26,11 +25,11 @@ pub unsafe extern "C" fn reovim_path_full_directory(
             }
             // On ENOBUFS os_dirname formats an error using libuv's updated
             // length. Keep its diagnostic within the caller's actual buffer.
-            let scratch = reovim_xmalloc(MAXPATHL, alloc).cast::<u8>();
+            let scratch = reovim_xmalloc(MAXPATHL).cast::<u8>();
             *scratch = 0;
             let ok = os_dirname(scratch, cap);
             reovim_text_strlcpy(buf, scratch, cap);
-            reovim_xfree(scratch.cast(), alloc);
+            reovim_xfree(scratch.cast());
             return ok;
         }
         if !os_realpath(directory, buf, cap).is_null() {
@@ -40,12 +39,12 @@ pub unsafe extern "C" fn reovim_path_full_directory(
             return 0;
         }
 
-        let cwd = reovim_xmalloc(MAXPATHL, alloc).cast();
+        let cwd = reovim_xmalloc(MAXPATHL).cast();
         let ok = os_dirname(cwd, MAXPATHL);
         if ok != 0 {
             reovim_text_strlcpy(buf, cwd, cap);
         }
-        reovim_xfree(cwd.cast(), alloc);
+        reovim_xfree(cwd.cast());
         if ok == 0 {
             return 0;
         }
@@ -80,7 +79,6 @@ unsafe fn path_to_absolute(
     flags: u32,
 ) -> i32 {
     unsafe {
-        let alloc = &raw const reovim_allocation_host;
         let windows = flags & WINDOWS != 0;
         let implicit_drive = windows && matches!(bytes.first(), Some(b'/' | b'\\'));
         let mut suffix = name;
@@ -89,9 +87,9 @@ unsafe fn path_to_absolute(
             let ok = if prefix == 0 {
                 reovim_path_full_directory(c"".as_ptr().cast(), buf, cap, flags)
             } else {
-                let directory = reovim_xmemdupz(name.cast(), prefix, alloc);
+                let directory = reovim_xmemdupz(name.cast(), prefix);
                 let ok = reovim_path_full_directory(directory.cast(), buf, cap, flags);
-                reovim_xfree(directory, alloc);
+                reovim_xfree(directory);
                 ok
             };
             if ok == 0 {
@@ -140,23 +138,22 @@ pub unsafe extern "C" fn reovim_path_save_full_name(
     flags: u32,
 ) -> *mut u8 {
     unsafe {
-        let alloc = &raw const reovim_allocation_host;
         if name.is_null() {
             return ptr::null_mut();
         }
-        let buf = reovim_xmalloc(MAXPATHL, alloc).cast();
+        let buf = reovim_xmalloc(MAXPATHL).cast();
         if reovim_path_full_name(name, buf, MAXPATHL, force, flags) != 0 {
             return buf;
         }
-        reovim_xfree(buf.cast(), alloc);
-        reovim_xstrdup(name, alloc)
+        reovim_xfree(buf.cast());
+        reovim_xstrdup(name)
     }
 }
 
 pub unsafe extern "C" fn reovim_path_save_absolute(name: *const u8, flags: u32) -> *mut u8 {
     unsafe {
         if absolute(name, flags) {
-            reovim_xstrdup(name, &raw const reovim_allocation_host)
+            reovim_xstrdup(name)
         } else {
             reovim_path_save_full_name(name, true, flags)
         }
@@ -177,7 +174,7 @@ pub unsafe extern "C" fn reovim_path_fix_name(name: *const u8, flags: u32) -> *m
         {
             return reovim_path_save_full_name(name, false, flags);
         }
-        let owned = reovim_xstrdup(name, &raw const reovim_allocation_host);
+        let owned = reovim_xstrdup(name);
         #[cfg(any(target_os = "macos", windows))]
         entry_path_fix_case(owned);
         owned

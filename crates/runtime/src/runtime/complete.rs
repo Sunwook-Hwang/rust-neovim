@@ -1,7 +1,5 @@
 //! Completion of runtime, colorscheme, compiler, filetype and optional package names.
-use super::search::native_paths;
 use super::source::{NO_RTP, OPT, START};
-use crate::options::retired::REOVIM_OPTION_HOST;
 use crate::{
     allocation::{xfree, xstrdup},
     completion::reovim_globpath,
@@ -198,14 +196,7 @@ unsafe fn collect(
 ) {
     unsafe {
         let mut pat = [prefix, base, suffix, b"\0"].concat();
-        reovim_globpath(
-            path,
-            pat.as_mut_ptr(),
-            output,
-            flags,
-            dirs,
-            &raw const REOVIM_OPTION_HOST.0,
-        );
+        reovim_globpath(path, pat.as_mut_ptr(), output, flags, dirs);
     }
 }
 unsafe fn finish(output: GArray, count: *mut i32, files: *mut *mut *mut u8) -> i32 {
@@ -275,8 +266,10 @@ unsafe fn runtime_matches(
             }
             names = names.add(1);
         }
-        let paths = native_paths();
-        let sep_count = pattern.iter().filter(|&&b| paths.is_separator(b)).count();
+        let sep_count = pattern
+            .iter()
+            .filter(|&&b| crate::paths::native::is_separator(b))
+            .count();
         let mut write = 0usize;
         for i in 0..output.len as usize {
             let p = *output.data.cast::<*mut u8>().add(i);
@@ -295,7 +288,7 @@ unsafe fn runtime_matches(
             // The original walks back to the start, then advances one byte.
             let start = (1..len)
                 .rev()
-                .filter(|&at| paths.is_separator(name[at]))
+                .filter(|&at| crate::paths::native::is_separator(name[at]))
                 .nth(skip)
                 .unwrap_or(0)
                 + 1;
@@ -373,7 +366,7 @@ pub(super) unsafe extern "C" fn reovim_expand_packadd_dir(
         }
         for i in 0..output.len as usize {
             let name = *output.data.cast::<*mut u8>().add(i);
-            let tail = native_paths().tail(name);
+            let tail = crate::paths::native::tail(name);
             let n = CStr::from_ptr(tail.cast()).to_bytes_with_nul().len();
             ptr::copy(tail, name, n);
         }

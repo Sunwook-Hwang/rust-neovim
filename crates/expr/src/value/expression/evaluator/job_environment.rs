@@ -6,19 +6,13 @@ const IGNORED: *const *const u8 = (&raw const pty_ignored_env_vars).cast();
 const REQUIRED: *const *const u8 = (&raw const required_env_vars).cast();
 const TRUECOLOR: *const i32 = (&raw const p_tgc).cast();
 const MICROSOFT: bool = cfg!(windows);
-unsafe fn replace(
-    v: *const ValueHost,
-    dict: *mut Dict,
-    key: *const u8,
-    len: usize,
-    text: *const u8,
-) {
+unsafe fn replace(dict: *mut Dict, key: *const u8, len: usize, text: *const u8) {
     unsafe {
-        let item = crate::value::reovim_tv_dict_find(v, dict, key, len as isize);
+        let item = crate::value::reovim_tv_dict_find(dict, key, len as isize);
         if !item.is_null() {
-            crate::value::reovim_tv_dict_item_remove(v, dict, item);
+            crate::value::reovim_tv_dict_item_remove(dict, item);
         }
-        crate::value::reovim_tv_dict_add_str_len(v, dict, key, len, text, -1);
+        crate::value::reovim_tv_dict_add_str_len(dict, key, len, text, -1);
     }
 }
 /// # Safety
@@ -31,8 +25,8 @@ pub unsafe extern "C" fn reovim_job_environment(
     term: *const u8,
 ) -> *mut Dict {
     unsafe {
-        let v = (&raw const crate::value::typval_retired::reovim_value_host);
-        let env = crate::value::reovim_tv_dict_alloc(v);
+        let _v = ();
+        let env = crate::value::reovim_tv_dict_alloc();
         if !clear {
             let mut temporary = Value {
                 kind: UNKNOWN,
@@ -40,25 +34,19 @@ pub unsafe extern "C" fn reovim_job_environment(
                 data: Payload { number: 0 },
             };
             environment::reovim_f_environ(ptr::null_mut(), &mut temporary);
-            crate::value::reovim_tv_dict_extend(
-                v,
-                env,
-                temporary.data.dict,
-                c"force".as_ptr().cast(),
-            );
-            crate::value::reovim_tv_dict_free(v, temporary.data.dict);
+            crate::value::reovim_tv_dict_extend(env, temporary.data.dict, c"force".as_ptr().cast());
+            crate::value::reovim_tv_dict_free(temporary.data.dict);
             if pty {
                 let mut keys = IGNORED;
                 while !(*keys).is_null() {
-                    let item = crate::value::reovim_tv_dict_find(v, env, *keys, -1);
+                    let item = crate::value::reovim_tv_dict_find(env, *keys, -1);
                     if !item.is_null() {
-                        crate::value::reovim_tv_dict_item_remove(v, env, item);
+                        crate::value::reovim_tv_dict_item_remove(env, item);
                     }
                     keys = keys.add(1);
                 }
                 if *TRUECOLOR != 0 {
                     crate::value::reovim_tv_dict_add_str_len(
-                        v,
                         env,
                         c"COLORTERM".as_ptr().cast(),
                         9,
@@ -69,31 +57,30 @@ pub unsafe extern "C" fn reovim_job_environment(
             }
         }
         if pty {
-            replace(v, env, c"TERM".as_ptr().cast(), 4, term);
+            replace(env, c"TERM".as_ptr().cast(), 4, term);
         }
         if address {
             let name = job_environment_funcs_retired::reovim_job_server();
             if *name != 0 {
-                replace(v, env, c"NVIM".as_ptr().cast(), 4, name);
+                replace(env, c"NVIM".as_ptr().cast(), 4, name);
             }
         }
         if !custom.is_null() {
             if MICROSOFT {
-                crate::value::each_dict(&*v, (*custom).value.data.dict, |_, item| {
+                crate::value::each_dict((*custom).value.data.dict, |_, item| {
                     let key = crate::value::expression::evaluator::environment::environment_funcs_retired::reovim_environment_uppercase(crate::value::dict_key(item));
                     let len = crate::garray::string_len(key);
-                    let old = crate::value::reovim_tv_dict_find(v, env, key, len as isize);
+                    let old = crate::value::reovim_tv_dict_find(env, key, len as isize);
                     if !old.is_null() {
-                        crate::value::reovim_tv_dict_item_remove(v, env, old);
+                        crate::value::reovim_tv_dict_item_remove(env, old);
                     }
                     let text = funcs_retired::native::tv_get_string(ptr::addr_of!((*item).value));
-                    crate::value::reovim_tv_dict_add_str_len(v, env, key, len, text, -1);
+                    crate::value::reovim_tv_dict_add_str_len(env, key, len, text, -1);
                     crate::allocation::xfree(key.cast());
                     true
                 });
             } else {
                 crate::value::reovim_tv_dict_extend(
-                    v,
                     env,
                     (*custom).value.data.dict,
                     c"force".as_ptr().cast(),
@@ -105,10 +92,10 @@ pub unsafe extern "C" fn reovim_job_environment(
             while !(*keys).is_null() {
                 let key = *keys;
                 let len = crate::garray::string_len(key);
-                if crate::value::reovim_tv_dict_find(v, env, key, len as isize).is_null() {
+                if crate::value::reovim_tv_dict_find(env, key, len as isize).is_null() {
                     let text = funcs_retired::native::os_getenv(key);
                     if !text.is_null() {
-                        crate::value::reovim_tv_dict_add_allocated_str(v, env, key, len, text);
+                        crate::value::reovim_tv_dict_add_allocated_str(env, key, len, text);
                     }
                 }
                 keys = keys.add(1);

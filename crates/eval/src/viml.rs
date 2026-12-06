@@ -75,7 +75,6 @@ pub unsafe extern "C" fn reovim_viml_reader_line(reader: *mut Reader, output: *m
                 line.data.cast_mut(),
                 &mut converted.size,
                 ptr::null_mut(),
-                &raw const crate::value::mbyte::retired::reovim_mbyte_host,
             );
             if line.allocated {
                 crate::allocation::xfree(line.data.cast_mut().cast());

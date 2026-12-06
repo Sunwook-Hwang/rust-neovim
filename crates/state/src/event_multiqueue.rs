@@ -1,7 +1,7 @@
 //! Intrusive parent/child event queues, synchronized by the caller.
 //! Counters retain the Native convention (including child registration).
 use core::{cell::RefCell, ffi::c_void, mem, ptr};
-use reovim_base::allocation::{AllocationHost, reovim_xfree, reovim_xmalloc};
+use reovim_base::allocation::{reovim_xfree, reovim_xmalloc};
 
 const ITEM_FREELIST_CAP: usize = 64;
 
@@ -33,7 +33,7 @@ impl ItemFreelist {
         true
     }
 
-    fn drain_with(&self, h: *const AllocationHost) {
+    fn drain_with(&self) {
         let Ok(mut items) = self.items.try_borrow_mut() else {
             return;
         };
@@ -42,14 +42,14 @@ impl ItemFreelist {
             // `reovim_xmalloc(size_of::<Item>(), ...)` and unlinked from all queues before
             // being pushed here; `drain(..)` ensures each pointer is freed at most once,
             // and `h` is a valid allocation host provided by teardown or `Drop`.
-            unsafe { reovim_xfree(item.cast(), h) };
+            unsafe { reovim_xfree(item.cast()) };
         }
     }
 }
 
 impl Drop for ItemFreelist {
     fn drop(&mut self) {
-        self.drain_with(&raw const reovim_allocation_host);
+        self.drain_with();
     }
 }
 
@@ -58,29 +58,29 @@ std::thread_local! {
 }
 
 #[inline]
-unsafe fn alloc_item(h: *const AllocationHost) -> *mut Item {
+unsafe fn alloc_item() -> *mut Item {
     if let Ok(Some(item)) = ITEM_FREELIST.try_with(ItemFreelist::pop) {
         return item;
     }
     // SAFETY: Caller passes a valid `AllocationHost` pointer; `reovim_xmalloc` returns
     // an aligned allocation of `size_of::<Item>()` bytes (or aborts on OOM).
-    unsafe { reovim_xmalloc(mem::size_of::<Item>(), h).cast::<Item>() }
+    unsafe { reovim_xmalloc(mem::size_of::<Item>()).cast::<Item>() }
 }
 
 #[inline]
-unsafe fn free_item(item: *mut Item, h: *const AllocationHost) {
+unsafe fn free_item(item: *mut Item) {
     if let Ok(true) = ITEM_FREELIST.try_with(|fl| fl.push(item)) {
         return;
     }
     // SAFETY: `item` was allocated via `alloc_item` (`reovim_xmalloc`), has already been
     // unlinked from all queues, and is not cached on the freelist; `h` is a valid host.
-    unsafe { reovim_xfree(item.cast(), h) }
+    unsafe { reovim_xfree(item.cast()) }
 }
 
 /// Release all cached `Item` nodes on the current thread's freelist.
 /// Called during `reovim_event_teardown` (and automatically on thread exit via `Drop`).
-pub fn drain_item_freelist(h: *const AllocationHost) {
-    let _ = ITEM_FREELIST.try_with(|fl| fl.drain_with(h));
+pub fn drain_item_freelist() {
+    let _ = ITEM_FREELIST.try_with(|fl| fl.drain_with());
 }
 
 #[repr(C)]
@@ -124,7 +124,6 @@ pub struct Multicast {
     event: Event,
     fired: bool,
     refcount: i32,
-    allocation: *const AllocationHost,
 }
 pub const NIL: Event = Event {
     handler: None,
@@ -194,28 +193,27 @@ unsafe fn init_queue(
 unsafe fn new(
     on_put: Option<unsafe extern "C" fn(*mut Queue, *mut c_void)>,
     data: *mut c_void,
-    h: *const AllocationHost,
 ) -> *mut Queue {
     // SAFETY: `h` is a valid allocation host; initializes a new root `Queue`.
     unsafe {
-        let q = reovim_xmalloc(mem::size_of::<Queue>(), h).cast::<Queue>();
+        let q = reovim_xmalloc(mem::size_of::<Queue>()).cast::<Queue>();
         init_queue(q, ptr::null_mut(), on_put, data);
         q
     }
 }
 
-unsafe fn child(parent: *mut Queue, h: *const AllocationHost) -> *mut Queue {
+unsafe fn child(parent: *mut Queue) -> *mut Queue {
     // SAFETY: `parent` is a live root `Queue` and `h` is a valid allocation host.
     unsafe {
         assert!((*parent).parent.is_null());
         (*parent).size = (*parent).size.wrapping_add(1);
-        let q = reovim_xmalloc(mem::size_of::<Queue>(), h).cast::<Queue>();
+        let q = reovim_xmalloc(mem::size_of::<Queue>()).cast::<Queue>();
         init_queue(q, parent, None, ptr::null_mut());
         q
     }
 }
 
-unsafe fn free(q: *mut Queue, h: *const AllocationHost) {
+unsafe fn free(q: *mut Queue) {
     assert!(!q.is_null());
     // SAFETY: `q` is a live `Queue` exclusively owned for teardown under `h`.
     unsafe {
@@ -227,23 +225,23 @@ unsafe fn free(q: *mut Queue, h: *const AllocationHost) {
             if !(*q).parent.is_null() {
                 let parent = (*item).data.item.parent_item;
                 unlink(ptr::addr_of_mut!((*parent).node));
-                free_item(parent, h);
+                free_item(parent);
             }
             unlink(node);
-            free_item(item, h);
+            free_item(item);
             node = next;
         }
-        reovim_xfree(q.cast(), h);
+        reovim_xfree(q.cast());
     }
 }
 
-unsafe fn empty(q: *mut Queue, _: *const AllocationHost) -> bool {
+unsafe fn empty(q: *mut Queue) -> bool {
     assert!(!q.is_null());
     // SAFETY: Caller supplies a live `Queue`.
     unsafe { (&*q).is_empty() }
 }
 
-unsafe fn get(q: *mut Queue, h: *const AllocationHost) -> Event {
+unsafe fn get(q: *mut Queue) -> Event {
     assert!(!q.is_null());
     // SAFETY: Caller supplies a live `Queue` and valid `AllocationHost`.
     unsafe {
@@ -260,28 +258,28 @@ unsafe fn get(q: *mut Queue, h: *const AllocationHost) -> Event {
             let child = node_data((*linked).headtail.next);
             let ev = (*child).data.item.event;
             unlink(ptr::addr_of_mut!((*child).node));
-            free_item(child, h);
+            free_item(child);
             ev
         } else {
             let parent = (*item).data.item.parent_item;
             if !parent.is_null() {
                 unlink(ptr::addr_of_mut!((*parent).node));
-                free_item(parent, h);
+                free_item(parent);
                 (*item).data.item.parent_item = ptr::null_mut();
             }
             (*item).data.item.event
         };
         (*q).size = (*q).size.wrapping_sub(1);
-        free_item(item, h);
+        free_item(item);
         event
     }
 }
 
-unsafe fn put(q: *mut Queue, event: Event, h: *const AllocationHost) {
+unsafe fn put(q: *mut Queue, event: Event) {
     assert!(!q.is_null());
     // SAFETY: Caller supplies a live `Queue` and valid `AllocationHost`.
     unsafe {
-        let item = alloc_item(h);
+        let item = alloc_item();
         ptr::addr_of_mut!((*item).link).write(false);
         ptr::addr_of_mut!((*item).data).write(Data {
             item: ItemData {
@@ -295,7 +293,7 @@ unsafe fn put(q: *mut Queue, event: Event, h: *const AllocationHost) {
         );
         let parent = (*q).parent;
         if !parent.is_null() {
-            let link = alloc_item(h);
+            let link = alloc_item();
             ptr::addr_of_mut!((*item).data.item.parent_item).write(link);
             ptr::addr_of_mut!((*link).link).write(true);
             ptr::addr_of_mut!((*link).data).write(Data { queue: q });
@@ -313,7 +311,7 @@ unsafe fn put(q: *mut Queue, event: Event, h: *const AllocationHost) {
     }
 }
 
-unsafe fn move_events(destination: *mut Queue, source: *mut Queue, h: *const AllocationHost) {
+unsafe fn move_events(destination: *mut Queue, source: *mut Queue) {
     // SAFETY: Caller supplies live `destination`/`source` queues and valid `AllocationHost`.
     unsafe {
         if (&*source).is_empty() {
@@ -346,7 +344,7 @@ unsafe fn move_events(destination: *mut Queue, source: *mut Queue, h: *const All
                 return;
             }
         }
-        move_linked_events(destination, source, h);
+        move_linked_events(destination, source);
     }
 }
 
@@ -355,7 +353,6 @@ unsafe fn move_events(destination: *mut Queue, source: *mut Queue, h: *const All
 unsafe fn move_linked_events(
     destination: *mut Queue,
     source: *mut Queue,
-    h: *const AllocationHost,
 ) {
     // SAFETY: Caller supplies live `destination`/`source` queues and valid `AllocationHost`.
     unsafe {
@@ -384,12 +381,12 @@ unsafe fn move_linked_events(
             let parent = (*destination).parent;
             if parent.is_null() {
                 if !link.is_null() {
-                    free_item(link, h);
+                    free_item(link);
                     link = ptr::null_mut();
                 }
             } else {
                 if link.is_null() {
-                    link = alloc_item(h);
+                    link = alloc_item();
                     ptr::addr_of_mut!((*link).link).write(true);
                 }
                 ptr::addr_of_mut!((*link).data).write(Data { queue: destination });
@@ -412,12 +409,12 @@ unsafe fn move_linked_events(
     }
 }
 
-unsafe fn process(q: *mut Queue, h: *const AllocationHost) {
+unsafe fn process(q: *mut Queue) {
     assert!(!q.is_null());
     // SAFETY: Caller supplies a live `Queue` and valid `AllocationHost`.
     unsafe {
         while !(&*q).is_empty() {
-            let mut event = get(q, h);
+            let mut event = get(q);
             if let Some(callback) = event.handler {
                 callback(event.argv.as_mut_ptr());
             }
@@ -425,23 +422,23 @@ unsafe fn process(q: *mut Queue, h: *const AllocationHost) {
     }
 }
 
-unsafe fn purge(q: *mut Queue, h: *const AllocationHost) {
+unsafe fn purge(q: *mut Queue) {
     assert!(!q.is_null());
     // SAFETY: Caller supplies a live `Queue` and valid `AllocationHost`.
     unsafe {
         while !(&*q).is_empty() {
-            let _ = get(q, h);
+            let _ = get(q);
         }
     }
 }
 
-unsafe fn replace_parent(q: *mut Queue, parent: *mut Queue, _: *const AllocationHost) {
+unsafe fn replace_parent(q: *mut Queue, parent: *mut Queue) {
     // SAFETY: Caller supplies a live `Queue`.
     let q = unsafe { &mut *q };
     q.set_parent(parent);
 }
 
-unsafe fn size(q: *mut Queue, _: *const AllocationHost) -> usize {
+unsafe fn size(q: *mut Queue) -> usize {
     // SAFETY: Caller supplies a live `Queue`.
     unsafe { (&*q).len() }
 }
@@ -459,21 +456,19 @@ unsafe extern "C" fn oneshot(argv: *mut *mut c_void) {
         }
         (*data).refcount = (*data).refcount.wrapping_sub(1);
         if (*data).refcount == 0 {
-            let h = (*data).allocation;
-            reovim_xfree(data.cast(), h);
+            reovim_xfree(data.cast());
         }
     }
 }
 
-unsafe fn create_oneshot(event: Event, count: i32, h: *const AllocationHost) -> Event {
+unsafe fn create_oneshot(event: Event, count: i32) -> Event {
     // SAFETY: `h` is a valid allocation host that outlives all `count` queued invocations.
     let data = unsafe {
-        let data = reovim_xmalloc(mem::size_of::<Multicast>(), h).cast::<Multicast>();
+        let data = reovim_xmalloc(mem::size_of::<Multicast>()).cast::<Multicast>();
         data.write(Multicast {
             event,
             fired: false,
             refcount: count,
-            allocation: h,
         });
         data
     };
@@ -488,9 +483,9 @@ macro_rules! export {
         /// # Safety
         /// Queue/list storage and the allocation host are valid and externally synchronized.
         /// Callbacks obey Native lifetime contracts; the host outlives queued one-shot events.
-        pub unsafe fn $name($($arg:$ty,)*allocation:*const AllocationHost)->$ret {
+        pub unsafe fn $name($($arg:$ty),*)->$ret {
             // SAFETY: Caller upholds the multiqueue pointer/synchronization contract.
-            unsafe {$kernel($($arg,)*allocation)}
+            unsafe {$kernel($($arg),*)}
         }
     }
 }
@@ -506,8 +501,6 @@ export!(reovim_multiqueue_empty,empty,(q:*mut Queue)->bool);
 export!(reovim_multiqueue_size,size,(q:*mut Queue)->usize);
 export!(reovim_event_create_oneshot,create_oneshot,(event:Event,count:i32)->Event);
 
-use reovim_base::memory_retired::reovim_allocation_host;
-
 macro_rules! c_entry {
     ($c_name:literal, $entry:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
         /// # Safety
@@ -515,7 +508,7 @@ macro_rules! c_entry {
         #[unsafe(export_name = $c_name)]
         pub unsafe extern "C" fn $entry($($arg: $ty),*) -> $ret {
             // SAFETY: Caller upholds Neovim's `event/multiqueue.c` C entry contract.
-            unsafe { $kernel($($arg,)* &raw const reovim_allocation_host) }
+            unsafe { $kernel($($arg,)* ) }
         }
     };
 }
@@ -547,8 +540,7 @@ reovim_base::layout!(
     Multicast {
         event,
         fired,
-        refcount,
-        allocation
+        refcount
     }
 );
 

@@ -12,12 +12,7 @@ pub(super) use reovim_state::upcalls_l4_display::reovim_upcall_l4d_hg_syn_check_
 
 // C functions and globals the table and the callbacks name.
 pub(super) unsafe fn internal_error(name: *const u8) {
-    unsafe {
-        crate::message::reovim_internal_error(
-            name,
-            &raw const crate::decoration_provider::reovim_message_core_host,
-        )
-    }
+    unsafe { crate::message::reovim_internal_error(name) }
 }
 use crate::text::strings_retired::reovim_text_gettext;
 
@@ -65,8 +60,6 @@ pub(super) unsafe extern "C-unwind" fn reovim_lua_stack_error(size: i32) {
     }
 }
 
-pub static reovim_lua_converter_host: ConverterHost = 0;
-
 #[repr(transparent)]
 pub struct Address(*const ());
 unsafe impl Sync for Address {}
@@ -86,8 +79,6 @@ pub static reovim_lua_converter_native_constants: [usize; 2] = [
     core::mem::offset_of!(RefState, empty_dict_ref),
 ];
 
-const HOST: *const ConverterHost = &raw const reovim_lua_converter_host;
-
 // Exported C entry points of the retired file.
 macro_rules! entry {
     ($name:literal, $port:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $target:path) => {
@@ -95,7 +86,7 @@ macro_rules! entry {
         /// Retains the original `lua/converter.c` entry point contract.
         #[unsafe(export_name = $name)]
         pub unsafe extern "C-unwind" fn $port(state: *mut State, $($arg: $ty),*) -> $ret {
-            unsafe { $target(state, $($arg,)* HOST) }
+            unsafe { $target(state, $($arg),*) }
         }
     };
 }

@@ -36,23 +36,18 @@ unsafe fn split_stopdir(mut src: *mut u8) -> *mut u8 {
 }
 unsafe fn found(count: i32, names: *mut *mut u8, all: bool) -> bool {
     unsafe {
-        let r = &super::retired::reovim_regex_host;
         let array = &raw mut super::retired::tag_fnames;
         let mut i = 0;
         while i < count {
             let src = *names.add(i as usize);
             let len = crate::text::length(src) + 1;
-            let copy = r.alloc(len).cast::<u8>();
+            let copy = crate::regex::alloc(len).cast::<u8>();
             ptr::copy_nonoverlapping(src, copy, len);
-            if crate::paths::native_paths().backslash_filenames() {
+            if crate::paths::native::backslash_filenames() {
                 super::files::adjust_slashes(copy);
             }
             super::retired::simplify_filename(copy);
-            crate::garray::reovim_ga_grow(
-                &raw const crate::foundations::garray_retired::reovim_array_host,
-                array,
-                1,
-            );
+            crate::garray::reovim_ga_grow(array, 1);
             *(*array).data.cast::<*mut u8>().add((*array).len as usize) = copy;
             (*array).len += 1;
             if !all {
@@ -71,8 +66,6 @@ unsafe fn shift(p: *mut u8) {
 }
 pub(crate) unsafe fn reovim_tag_next_filename(n: *mut NameState, first: i32, buf: *mut u8) -> i32 {
     unsafe {
-        let r = &super::retired::reovim_regex_host;
-        let arrays = &raw const crate::foundations::garray_retired::reovim_array_host;
         let names = &raw mut super::retired::tag_fnames;
         if first != 0 {
             n.write_bytes(0, 1);
@@ -83,8 +76,8 @@ pub(crate) unsafe fn reovim_tag_next_filename(n: *mut NameState, first: i32, buf
             .cast::<bool>()
         {
             if first != 0 {
-                crate::garray::reovim_ga_clear_strings(arrays, names);
-                crate::garray::reovim_ga_init(arrays, names, mem::size_of::<*mut u8>() as i32, 10);
+                crate::garray::reovim_ga_clear_strings(names);
+                crate::garray::reovim_ga_init(names, mem::size_of::<*mut u8>() as i32, 10);
                 crate::upcalls_l4_eval::reovim_upcall_l4e_do_in_runtimepath(
                     c"doc/tags doc/tags-??".as_ptr().cast_mut().cast(),
                     RUNTIME_FLAGS,
@@ -104,7 +97,7 @@ pub(crate) unsafe fn reovim_tag_next_filename(n: *mut NameState, first: i32, buf
                 );
                 let tail = crate::paths::path_tail(buf);
                 ptr::copy_nonoverlapping(c"tags".as_ptr().cast::<u8>(), tail, 5);
-                if crate::paths::native_paths().backslash_filenames() {
+                if crate::paths::native::backslash_filenames() {
                     super::files::adjust_slashes(buf);
                 }
                 super::retired::simplify_filename(buf);
@@ -140,7 +133,7 @@ pub(crate) unsafe fn reovim_tag_next_filename(n: *mut NameState, first: i32, buf
                 *super::retired::p_tags_ptr()
             };
             let len = crate::text::length(src) + 1;
-            (*n).tags = r.alloc(len).cast();
+            (*n).tags = crate::regex::alloc(len).cast();
             ptr::copy_nonoverlapping(src, (*n).tags, len);
             (*n).next = (*n).tags;
         }
@@ -165,7 +158,6 @@ pub(crate) unsafe fn reovim_tag_next_filename(n: *mut NameState, first: i32, buf
                     buf,
                     super::files::MAX_PATH - 1,
                     c" ,".as_ptr().cast_mut().cast(),
-                    super::retired::option_host() as *const _,
                 );
                 let mut stop = split_stopdir(buf);
                 let mut filename = crate::paths::path_tail(buf);
@@ -198,7 +190,7 @@ pub(crate) unsafe fn reovim_tag_next_filename(n: *mut NameState, first: i32, buf
             }
         }
         ptr::copy_nonoverlapping(result, buf, crate::text::length(result) + 1);
-        r.free(result.cast());
+        crate::regex::free(result.cast());
         1
     }
 }

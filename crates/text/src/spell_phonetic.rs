@@ -5,10 +5,7 @@ use crate::{
     upcalls::reovim_upcall_l3_curwin_ptr as curwin_ptr,
 };
 use core::{ffi::c_void, ptr};
-use reovim_base::{
-    allocation, garray::GArray, memory_retired::reovim_allocation_host, text, text_unicode,
-    unicode, utf8,
-};
+use reovim_base::{allocation, garray::GArray, text, text_unicode, unicode, utf8};
 unsafe fn field<T>(p: *mut c_void, n: usize) -> *mut T {
     unsafe { p.cast::<u8>().add(n).cast() }
 }
@@ -351,15 +348,12 @@ unsafe fn eval(word: *const u8) -> *mut u8 {
                 if (*p).sl_sal.len > 0 {
                     let mut sound = [0u8; 254];
                     fold(p, word.cast_mut(), false, sound.as_mut_ptr());
-                    return allocation::reovim_xstrdup(
-                        sound.as_ptr(),
-                        &raw const reovim_allocation_host,
-                    );
+                    return allocation::reovim_xstrdup(sound.as_ptr());
                 }
                 i += 1;
             }
         }
-        allocation::reovim_xstrdup(word, &raw const reovim_allocation_host)
+        allocation::reovim_xstrdup(word)
     }
 }
 macro_rules! export{($name:ident,$inner:ident,($($a:ident:$t:ty),*)->$r:ty)=>{

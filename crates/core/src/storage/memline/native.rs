@@ -6,16 +6,16 @@
 //! numbers with the expression in a comment; `tests/storage_retired_memline_verify.py` checks
 //! every one of them (and the callback constants below) against the C headers.
 use super::{
-    Host, ZeroBlock,
+    ZeroBlock,
     discovery::{
         reovim_storage_find_recovery, reovim_storage_make_swap, reovim_storage_swap_dictionary,
     },
     lifecycle::{
-        FileStat, LifecycleHost, reovim_storage_all, reovim_storage_check_swap,
-        reovim_storage_close, reovim_storage_file_in_directory, reovim_storage_goto_byte,
-        reovim_storage_open, reovim_storage_open_file, reovim_storage_percent_name,
-        reovim_storage_preserve, reovim_storage_set_flags, reovim_storage_set_name,
-        reovim_storage_sync_all, reovim_storage_update_header,
+        FileStat, reovim_storage_all, reovim_storage_check_swap, reovim_storage_close,
+        reovim_storage_file_in_directory, reovim_storage_goto_byte, reovim_storage_open,
+        reovim_storage_open_file, reovim_storage_percent_name, reovim_storage_preserve,
+        reovim_storage_set_flags, reovim_storage_set_name, reovim_storage_sync_all,
+        reovim_storage_update_header,
     },
     recovery::reovim_storage_recover,
     reovim_ml_allocated, reovim_ml_append_buffer, reovim_ml_append_current,
@@ -30,11 +30,10 @@ use super::{
 };
 use crate::upcalls_l5_input::reovim_upcall_l5i_buf_flush_buffers as flush_buffers;
 use crate::{
-    allocation::{AllocationHost, xfree, xrealloc},
+    allocation::{xfree, xrealloc},
     decoration::ApiString,
-    message::{self, Host as MessageHost},
-    storage::{change::ChangeHost, memfile::Host as MemfileHost, undo::UndoHost},
-    value::{Dict, List, ValueHost, mbyte::Position, window::WindowHost},
+    message::{self},
+    value::{Dict, List, mbyte::Position},
 };
 use core::{
     ffi::{c_char, c_void},
@@ -107,7 +106,6 @@ struct OptVal {
 // The declarations use the exact Host field types; other modules declare some of the same C
 // functions with differently spelled pointee types or without the unwind marker.
 use crate::autocmd::apply_autocmds;
-use crate::decoration_provider::reovim_message_core_host;
 use crate::environment::expand::reovim_expand_env as expand_env;
 use crate::environment::home::home_replace_save_c as home_replace_save;
 use crate::environment::users::entry_os_get_uname as os_get_uname;
@@ -138,7 +136,7 @@ use crate::storage::buffer_retired::{buf_spname, setfname};
 use crate::upcalls_l6_ui::reovim_upcall_l6u_has as ui_has;
 
 pub(super) unsafe fn msg_reset_scroll() {
-    unsafe { message::reovim_msg_reset_scroll(MESSAGE) }
+    unsafe { message::reovim_msg_reset_scroll() }
 }
 unsafe fn do_dialog(
     kind: i32,
@@ -149,14 +147,10 @@ unsafe fn do_dialog(
     field: *const u8,
     ex_command: i32,
 ) -> i32 {
-    unsafe {
-        message::reovim_do_dialog(
-            kind, title, text, buttons, default, field, ex_command, MESSAGE,
-        )
-    }
+    unsafe { message::reovim_do_dialog(kind, title, text, buttons, default, field, ex_command) }
 }
 unsafe fn shorten_dir(text: *mut u8) {
-    unsafe { crate::paths::native_paths().shorten_dir(text, 0) }
+    unsafe { crate::paths::native::shorten_dir(text, 0) }
 }
 
 pub(crate) use crate::environment::home::home_replace_c as home_replace;
@@ -185,7 +179,6 @@ pub(super) use crate::paths::retired::{
     entry_path_full_compare as path_full_compare, entry_path_is_absolute as path_is_absolute,
 };
 pub(super) use crate::startup::globals_retired::NameBuff;
-pub(super) use crate::storage::change::retired::reovim_storage_change_host;
 pub(crate) use crate::upcalls_l3::reovim_upcall_l3_spell_delete_wordlist as spell_delete_wordlist;
 pub(super) use crate::upcalls_l4_eval::{
     reovim_upcall_l4e_v_get_str as get_vim_var_str,
@@ -197,7 +190,6 @@ pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_m_setpcmark as setpcmar
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck as line_breakcheck;
 pub(super) use crate::upcalls_l6_ui::reovim_upcall_l6u_flush as ui_flush;
 pub(crate) use crate::value::mbyte::retired::mb_adjust_cursor;
-pub(super) use crate::value::typval_retired::reovim_value_host;
 pub(super) unsafe fn os_ctime_r(
     clock: *const i64,
     out: *mut u8,
@@ -247,42 +239,41 @@ unsafe fn set_option_value_give_err(index: i32, value: OptVal, flags: i32) {
 }
 
 // The C message functions are thin wrappers over these Rust kernels; call them directly.
-const MESSAGE: *const MessageHost = &raw const reovim_message_core_host;
 unsafe fn iemsg(text: *const c_char) {
-    unsafe { message::reovim_iemsg(text.cast(), MESSAGE) }
+    unsafe { message::reovim_iemsg(text.cast()) }
 }
 unsafe fn emsg(text: *const c_char) -> bool {
-    unsafe { message::reovim_emsg(text.cast(), MESSAGE) }
+    unsafe { message::reovim_emsg(text.cast()) }
 }
 unsafe fn msg(text: *const c_char, highlight: i32) -> bool {
-    unsafe { message::reovim_msg(text.cast(), highlight, MESSAGE) }
+    unsafe { message::reovim_msg(text.cast(), highlight) }
 }
 unsafe fn verb_msg(text: *const c_char) -> i32 {
-    unsafe { message::reovim_verb_msg(text.cast(), MESSAGE) }
+    unsafe { message::reovim_verb_msg(text.cast()) }
 }
 unsafe fn set_keep_msg(text: *const c_char, highlight: i32) {
-    unsafe { message::reovim_set_keep_msg(text.cast(), highlight, MESSAGE) }
+    unsafe { message::reovim_set_keep_msg(text.cast(), highlight) }
 }
 unsafe fn msg_ext_set_kind(kind: *const c_char) {
-    unsafe { message::reovim_msg_ext_set_kind(kind.cast(), MESSAGE) }
+    unsafe { message::reovim_msg_ext_set_kind(kind.cast()) }
 }
 unsafe fn msg_putchar(c: i32) {
-    unsafe { message::reovim_msg_putchar(c, MESSAGE) }
+    unsafe { message::reovim_msg_putchar(c) }
 }
 unsafe fn msg_puts(text: *const c_char) {
-    unsafe { message::reovim_msg_puts(text.cast(), MESSAGE) }
+    unsafe { message::reovim_msg_puts(text.cast()) }
 }
 unsafe fn msg_puts_hl(text: *const c_char, highlight: i32, history: bool) {
-    unsafe { message::reovim_msg_puts_hl(text.cast(), highlight, history, MESSAGE) }
+    unsafe { message::reovim_msg_puts_hl(text.cast(), highlight, history) }
 }
 unsafe fn msg_outtrans(text: *const u8, highlight: i32, history: bool) -> i32 {
-    unsafe { message::reovim_msg_outtrans(text, highlight, history, MESSAGE) }
+    unsafe { message::reovim_msg_outtrans(text, highlight, history) }
 }
 unsafe fn msg_outnum(n: i32) {
-    unsafe { message::reovim_msg_outnum(n, MESSAGE) }
+    unsafe { message::reovim_msg_outnum(n) }
 }
 unsafe fn msg_home_replace(name: *const u8) {
-    unsafe { message::reovim_msg_home_replace(name, MESSAGE) }
+    unsafe { message::reovim_msg_home_replace(name) }
 }
 unsafe fn msg_multiline(
     text: ApiString,
@@ -291,13 +282,13 @@ unsafe fn msg_multiline(
     history: bool,
     clear: *mut bool,
 ) {
-    unsafe { message::reovim_msg_multiline(text, highlight, check_int, history, clear, MESSAGE) }
+    unsafe { message::reovim_msg_multiline(text, highlight, check_int, history, clear) }
 }
 unsafe fn msg_start() {
-    unsafe { message::reovim_msg_start(MESSAGE) }
+    unsafe { message::reovim_msg_start() }
 }
 unsafe fn msg_end() -> bool {
-    unsafe { message::reovim_msg_end(MESSAGE) }
+    unsafe { message::reovim_msg_end() }
 }
 
 // File-scope state of the retired memline.c.
@@ -355,8 +346,6 @@ pub(crate) unsafe extern "C-unwind" fn ml_error(kind: i32, buf: *mut c_void, num
 pub(crate) unsafe extern "C-unwind" fn ml_open_buffer() -> i32 {
     unsafe { open_buffer(false, ptr::null_mut(), 0) }
 }
-
-pub static REOVIM_MEMLINE_HOST: SyncWrap<Host> = SyncWrap(Host(0));
 
 pub(crate) unsafe extern "C-unwind" fn find_swap_name(
     buf: *mut c_void,
@@ -423,8 +412,6 @@ pub(crate) unsafe extern "C-unwind" fn storage_error(id: i32, buf: *mut c_void) 
         }
     }
 }
-
-pub static REOVIM_STORAGE_LIFECYCLE_HOST: SyncWrap<LifecycleHost> = SyncWrap(LifecycleHost(0));
 
 pub(super) unsafe extern "C" fn read_link(
     name: *const u8,
@@ -935,11 +922,7 @@ pub(super) unsafe extern "C-unwind" fn recovery_message(
     }
 }
 
-const MEMLINE: *const Host = &raw const REOVIM_MEMLINE_HOST.0;
-const LIFECYCLE: *const LifecycleHost = &raw const REOVIM_STORAGE_LIFECYCLE_HOST.0;
-
-/// Defines the C entry points of the retired memline.c; each calls the Rust kernel with the
-/// Rust-owned Host directly.
+/// Defines the C entry points of the retired memline.c; each calls the Rust kernel directly.
 macro_rules! entry {
     ($($c:literal fn $name:ident($($arg:ident: $ty:ty),*) $(-> $ret:ty)? = $body:expr;)*) => {$(
         /// # Safety
@@ -951,18 +934,18 @@ macro_rules! entry {
     )*};
 }
 entry! {
-    "ml_open" fn ml_open(buf: *mut c_void) -> i32 = reovim_storage_open(buf, LIFECYCLE);
-    "ml_setname" fn ml_setname(buf: *mut c_void) = reovim_storage_set_name(buf, LIFECYCLE);
-    "ml_open_files" fn ml_open_files() = reovim_storage_all(0, false, LIFECYCLE);
-    "ml_open_file" fn ml_open_file(buf: *mut c_void) = reovim_storage_open_file(buf, LIFECYCLE);
+    "ml_open" fn ml_open(buf: *mut c_void) -> i32 = reovim_storage_open(buf);
+    "ml_setname" fn ml_setname(buf: *mut c_void) = reovim_storage_set_name(buf);
+    "ml_open_files" fn ml_open_files() = reovim_storage_all(0, false);
+    "ml_open_file" fn ml_open_file(buf: *mut c_void) = reovim_storage_open_file(buf);
     "check_need_swap" fn check_need_swap(newfile: bool) =
-        reovim_storage_check_swap(newfile, LIFECYCLE);
+        reovim_storage_check_swap(newfile);
     "ml_close" fn ml_close(buf: *mut c_void, del_file: i32) =
-        reovim_storage_close(buf, del_file, LIFECYCLE);
-    "ml_close_all" fn ml_close_all(del_file: bool) = reovim_storage_all(1, del_file, LIFECYCLE);
-    "ml_close_notmod" fn ml_close_notmod() = reovim_storage_all(2, true, LIFECYCLE);
+        reovim_storage_close(buf, del_file);
+    "ml_close_all" fn ml_close_all(del_file: bool) = reovim_storage_all(1, del_file);
+    "ml_close_notmod" fn ml_close_notmod() = reovim_storage_all(2, true);
     "ml_timestamp" fn ml_timestamp(buf: *mut c_void) =
-        reovim_storage_update_header(buf, 0, LIFECYCLE);
+        reovim_storage_update_header(buf, 0);
     "ml_recover" fn ml_recover(checkext: bool) =
         reovim_storage_recover(checkext);
     "recover_names" fn recover_names(
@@ -976,53 +959,53 @@ entry! {
         dir: *mut u8,
         dir_end: *mut u8,
         name: *const u8
-    ) -> *mut u8 = reovim_storage_percent_name(dir, dir_end, name, LIFECYCLE);
+    ) -> *mut u8 = reovim_storage_percent_name(dir, dir_end, name);
     "swapfile_dict" fn swapfile_dict(fname: *const u8, d: *mut Dict) =
         reovim_storage_swap_dictionary(fname, d);
     "ml_sync_all" fn ml_sync_all(check_file: i32, check_char: i32, do_fsync: bool) =
-        reovim_storage_sync_all(check_file, check_char, do_fsync, LIFECYCLE);
+        reovim_storage_sync_all(check_file, check_char, do_fsync);
     "ml_preserve" fn ml_preserve(buf: *mut c_void, message: bool, do_fsync: bool) =
-        reovim_storage_preserve(buf, message, do_fsync, LIFECYCLE);
-    "ml_get" fn ml_get(lnum: i32) -> *mut u8 = reovim_ml_get(lnum, MEMLINE);
+        reovim_storage_preserve(buf, message, do_fsync);
+    "ml_get" fn ml_get(lnum: i32) -> *mut u8 = reovim_ml_get(lnum);
     "ml_get_buf" fn ml_get_buf(buf: *mut c_void, lnum: i32) -> *mut u8 =
-        reovim_ml_get_buf(buf, lnum, MEMLINE);
+        reovim_ml_get_buf(buf, lnum);
     "ml_get_buf_mut" fn ml_get_buf_mut(buf: *mut c_void, lnum: i32) -> *mut u8 =
-        reovim_ml_get_mut(buf, lnum, MEMLINE);
-    "ml_get_pos" fn ml_get_pos(pos: *const Position) -> *mut u8 = reovim_ml_position(pos, MEMLINE);
-    "ml_get_len" fn ml_get_len(lnum: i32) -> i32 = reovim_ml_length(lnum, MEMLINE);
+        reovim_ml_get_mut(buf, lnum);
+    "ml_get_pos" fn ml_get_pos(pos: *const Position) -> *mut u8 = reovim_ml_position(pos);
+    "ml_get_len" fn ml_get_len(lnum: i32) -> i32 = reovim_ml_length(lnum);
     "ml_get_pos_len" fn ml_get_pos_len(pos: *const Position) -> i32 =
-        reovim_ml_position_length(pos, MEMLINE);
+        reovim_ml_position_length(pos);
     "ml_get_buf_len" fn ml_get_buf_len(buf: *mut c_void, lnum: i32) -> i32 =
-        reovim_ml_get_length(buf, lnum, MEMLINE);
-    "gchar_pos" fn gchar_pos(pos: *const Position) -> i32 = reovim_ml_position_char(pos, MEMLINE);
-    "ml_line_alloced" fn ml_line_alloced() -> i32 = reovim_ml_allocated(MEMLINE);
+        reovim_ml_get_length(buf, lnum);
+    "gchar_pos" fn gchar_pos(pos: *const Position) -> i32 = reovim_ml_position_char(pos);
+    "ml_line_alloced" fn ml_line_alloced() -> i32 = reovim_ml_allocated();
     // newfile ? ML_APPEND_NEW : 0
     "ml_append" fn ml_append(lnum: i32, line: *mut u8, len: i32, newfile: bool) -> i32 =
-        reovim_ml_append_current(lnum, line, len, i32::from(newfile), MEMLINE);
+        reovim_ml_append_current(lnum, line, len, i32::from(newfile));
     "ml_append_flags" fn ml_append_flags(lnum: i32, line: *mut u8, len: i32, flags: i32) -> i32 =
-        reovim_ml_append_current(lnum, line, len, flags, MEMLINE);
+        reovim_ml_append_current(lnum, line, len, flags);
     "ml_append_buf" fn ml_append_buf(
         buf: *mut c_void,
         lnum: i32,
         line: *mut u8,
         len: i32,
         newfile: bool
-    ) -> i32 = reovim_ml_append_buffer(buf, lnum, line, len, newfile, MEMLINE);
+    ) -> i32 = reovim_ml_append_buffer(buf, lnum, line, len, newfile);
     "ml_add_deleted_len" fn ml_add_deleted_len(text: *mut u8, len: isize) =
-        reovim_ml_current_deleted(text, len, MEMLINE);
+        reovim_ml_current_deleted(text, len);
     "ml_add_deleted_len_buf" fn ml_add_deleted_len_buf(buf: *mut c_void, text: *mut u8, len: isize) =
-        reovim_ml_deleted_len(buf, text, len, MEMLINE);
+        reovim_ml_deleted_len(buf, text, len);
     "ml_replace" fn ml_replace(lnum: i32, line: *mut u8, copy: bool) -> i32 =
-        reovim_ml_replace_current(lnum, line, copy, MEMLINE);
+        reovim_ml_replace_current(lnum, line, copy);
     "ml_replace_len" fn ml_replace_len(lnum: i32, line: *mut u8, len: usize, copy: bool) -> i32 =
-        reovim_ml_replace_current_len(lnum, line, len, copy, MEMLINE);
+        reovim_ml_replace_current_len(lnum, line, len, copy);
     "ml_replace_buf" fn ml_replace_buf(
         buf: *mut c_void,
         lnum: i32,
         line: *mut u8,
         copy: bool,
         noalloc: bool
-    ) -> i32 = reovim_ml_replace_buf(buf, lnum, line, copy, noalloc, MEMLINE);
+    ) -> i32 = reovim_ml_replace_buf(buf, lnum, line, copy, noalloc);
     "ml_replace_buf_len" fn ml_replace_buf_len(
         buf: *mut c_void,
         lnum: i32,
@@ -1030,20 +1013,20 @@ entry! {
         len: usize,
         copy: bool,
         noalloc: bool
-    ) -> i32 = reovim_ml_replace(buf, lnum, line, len, copy, noalloc, MEMLINE);
+    ) -> i32 = reovim_ml_replace(buf, lnum, line, len, copy, noalloc);
     "ml_delete_buf" fn ml_delete_buf(buf: *mut c_void, lnum: i32, message: bool) -> i32 =
-        reovim_ml_delete_buffer(buf, lnum, message, MEMLINE);
-    "ml_delete" fn ml_delete(lnum: i32) -> i32 = reovim_ml_delete_current(lnum, 0, MEMLINE);
+        reovim_ml_delete_buffer(buf, lnum, message);
+    "ml_delete" fn ml_delete(lnum: i32) -> i32 = reovim_ml_delete_current(lnum, 0);
     "ml_delete_flags" fn ml_delete_flags(lnum: i32, flags: i32) -> i32 =
-        reovim_ml_delete_current(lnum, flags, MEMLINE);
-    "ml_setmarked" fn ml_setmarked(lnum: i32) = reovim_ml_mark(lnum, MEMLINE);
-    "ml_firstmarked" fn ml_firstmarked() -> i32 = reovim_ml_first_marked(MEMLINE);
-    "ml_clearmarked" fn ml_clearmarked() = reovim_ml_clear_marked(MEMLINE);
+        reovim_ml_delete_current(lnum, flags);
+    "ml_setmarked" fn ml_setmarked(lnum: i32) = reovim_ml_mark(lnum);
+    "ml_firstmarked" fn ml_firstmarked() -> i32 = reovim_ml_first_marked();
+    "ml_clearmarked" fn ml_clearmarked() = reovim_ml_clear_marked();
     "ml_flush_deleted_bytes" fn ml_flush_deleted_bytes(
         buf: *mut c_void,
         codepoints: *mut usize,
         codeunits: *mut usize
-    ) -> usize = reovim_ml_flush_deleted(buf, codepoints, codeunits, MEMLINE);
+    ) -> usize = reovim_ml_flush_deleted(buf, codepoints, codeunits);
     "makeswapname" fn makeswapname(
         fname: *mut u8,
         _ffname: *mut u8,
@@ -1051,19 +1034,19 @@ entry! {
         dir_name: *mut u8
     ) -> *mut u8 = reovim_storage_make_swap(fname, dir_name);
     "get_file_in_dir" fn get_file_in_dir(fname: *mut u8, dname: *mut u8) -> *mut u8 =
-        reovim_storage_file_in_directory(fname, dname, LIFECYCLE);
-    "ml_setflags" fn ml_setflags(buf: *mut c_void) = reovim_storage_set_flags(buf, LIFECYCLE);
+        reovim_storage_file_in_directory(fname, dname);
+    "ml_setflags" fn ml_setflags(buf: *mut c_void) = reovim_storage_set_flags(buf);
     "ml_find_line_or_offset" fn ml_find_line_or_offset(
         buf: *mut c_void,
         lnum: i32,
         offp: *mut i32,
         no_ff: bool
-    ) -> i32 = reovim_ml_find_offset(buf, lnum, offp, no_ff, MEMLINE);
-    "goto_byte" fn goto_byte(cnt: i32) = reovim_storage_goto_byte(cnt, LIFECYCLE);
-    "inc" fn inc(lp: *mut Position) -> i32 = reovim_ml_increment(lp, MEMLINE);
-    "incl" fn incl(lp: *mut Position) -> i32 = reovim_ml_increment_skip(lp, MEMLINE);
-    "dec" fn dec(lp: *mut Position) -> i32 = reovim_ml_decrement(lp, MEMLINE);
-    "decl" fn decl(lp: *mut Position) -> i32 = reovim_ml_decrement_skip(lp, MEMLINE);
+    ) -> i32 = reovim_ml_find_offset(buf, lnum, offp, no_ff);
+    "goto_byte" fn goto_byte(cnt: i32) = reovim_storage_goto_byte(cnt);
+    "inc" fn inc(lp: *mut Position) -> i32 = reovim_ml_increment(lp);
+    "incl" fn incl(lp: *mut Position) -> i32 = reovim_ml_increment_skip(lp);
+    "dec" fn dec(lp: *mut Position) -> i32 = reovim_ml_decrement(lp);
+    "decl" fn decl(lp: *mut Position) -> i32 = reovim_ml_decrement_skip(lp);
 }
 /// # Safety
 /// Retains the C `resolve_symlink` contract (HAVE_READLINK only): `buf` has MAXPATHL bytes.
@@ -1095,10 +1078,7 @@ mod tests {
 
 #[cfg(test)]
 mod memline_tests {
-    use crate::{
-        grapheme::reovim_utfc_ptr2len,
-        value::mbyte::{MbyteHost, reovim_utf_head_off},
-    };
+    use crate::{grapheme::reovim_utfc_ptr2len, value::mbyte::reovim_utf_head_off};
 
     unsafe extern "C" fn compose_combining(
         _first: *const u8,
@@ -1107,10 +1087,6 @@ mod memline_tests {
     ) -> bool {
         // Treat U+0301 COMBINING ACUTE ACCENT (0xCC 0x81) as composing.
         unsafe { *second == 0xcc && *second.add(1) == 0x81 }
-    }
-
-    fn mock_mbyte_host(_arabic: &i32, _bidi: &i32) -> MbyteHost {
-        MbyteHost(0)
     }
 
     #[test]
@@ -1131,8 +1107,6 @@ mod memline_tests {
 
     #[test]
     fn direct_utf_head_off_and_utfc_ptr2len_handle_ascii_multibyte_and_invalid() {
-        let (arabic, bidi) = (0i32, 0i32);
-        let host = mock_mbyte_host(&arabic, &bidi);
         // SAFETY: Test passes valid NUL-terminated local byte slices and mock host.
         unsafe {
             // ASCII + NUL
@@ -1142,12 +1116,9 @@ mod memline_tests {
                 reovim_utfc_ptr2len(ascii.as_ptr().add(2), compose_combining),
                 0
             );
+            assert_eq!(reovim_utf_head_off(ascii.as_ptr(), ascii.as_ptr()), 0);
             assert_eq!(
-                reovim_utf_head_off(ascii.as_ptr(), ascii.as_ptr(), &host),
-                0
-            );
-            assert_eq!(
-                reovim_utf_head_off(ascii.as_ptr(), ascii.as_ptr().add(1), &host),
+                reovim_utf_head_off(ascii.as_ptr(), ascii.as_ptr().add(1)),
                 0
             );
 
@@ -1162,20 +1133,17 @@ mod memline_tests {
                 reovim_utfc_ptr2len(multi.as_ptr().add(5), compose_combining),
                 4
             );
+            assert_eq!(reovim_utf_head_off(multi.as_ptr(), multi.as_ptr()), 0);
             assert_eq!(
-                reovim_utf_head_off(multi.as_ptr(), multi.as_ptr(), &host),
-                0
-            );
-            assert_eq!(
-                reovim_utf_head_off(multi.as_ptr(), multi.as_ptr().add(1), &host),
+                reovim_utf_head_off(multi.as_ptr(), multi.as_ptr().add(1)),
                 1
             );
             assert_eq!(
-                reovim_utf_head_off(multi.as_ptr(), multi.as_ptr().add(4), &host),
+                reovim_utf_head_off(multi.as_ptr(), multi.as_ptr().add(4)),
                 2
             );
             assert_eq!(
-                reovim_utf_head_off(multi.as_ptr(), multi.as_ptr().add(8), &host),
+                reovim_utf_head_off(multi.as_ptr(), multi.as_ptr().add(8)),
                 3
             );
 
@@ -1183,11 +1151,11 @@ mod memline_tests {
             let cluster = b"e\xcc\x81x\0";
             assert_eq!(reovim_utfc_ptr2len(cluster.as_ptr(), compose_combining), 3);
             assert_eq!(
-                reovim_utf_head_off(cluster.as_ptr(), cluster.as_ptr().add(1), &host),
+                reovim_utf_head_off(cluster.as_ptr(), cluster.as_ptr().add(1)),
                 1
             );
             assert_eq!(
-                reovim_utf_head_off(cluster.as_ptr(), cluster.as_ptr().add(2), &host),
+                reovim_utf_head_off(cluster.as_ptr(), cluster.as_ptr().add(2)),
                 2
             );
 
@@ -1202,16 +1170,13 @@ mod memline_tests {
                 reovim_utfc_ptr2len(invalid.as_ptr().add(2), compose_combining),
                 1
             );
+            assert_eq!(reovim_utf_head_off(invalid.as_ptr(), invalid.as_ptr()), 0);
             assert_eq!(
-                reovim_utf_head_off(invalid.as_ptr(), invalid.as_ptr(), &host),
+                reovim_utf_head_off(invalid.as_ptr(), invalid.as_ptr().add(1)),
                 0
             );
             assert_eq!(
-                reovim_utf_head_off(invalid.as_ptr(), invalid.as_ptr().add(1), &host),
-                0
-            );
-            assert_eq!(
-                reovim_utf_head_off(invalid.as_ptr(), invalid.as_ptr().add(2), &host),
+                reovim_utf_head_off(invalid.as_ptr(), invalid.as_ptr().add(2)),
                 0
             );
         }

@@ -12,17 +12,11 @@ use core::ffi::{CStr, c_void};
 use reovim_base::{
     grapheme::{self, utf8proc_grapheme_break_stateful},
     hash::reovim_hash_hash,
-    hashtab::{self, HashHost},
-    hashtab_retired::REOVIM_HASH_HOST,
+    hashtab,
     text::case_compare,
     text_unicode::{self, reovim_utf8proc_decompose_casefold as utf8proc_decompose_char},
     unicode, utf8,
 };
-
-#[inline]
-fn hash_host() -> &'static HashHost {
-    &REOVIM_HASH_HOST
-}
 
 const UTF8PROC_CASEFOLD: i32 = 1024;
 
@@ -127,13 +121,11 @@ pub unsafe fn can_be_compound(
 /// Adjust `score` for how often `word` was seen; a split word gets half the bonus.
 pub unsafe fn wordcount_adj(slang: *mut Slang, score: i32, word: *const u8, split: bool) -> i32 {
     unsafe {
-        let hashes = hash_host() as *const _;
         let table = &(*slang).sl_wordcount;
         let wlen = CStr::from_ptr(word.cast()).count_bytes();
         let hash = reovim_hash_hash(word);
-        let hi =
-            hashtab::reovim_hash_lookup_host(table.array, table.mask, word, wlen, hash, hashes);
-        if (*hi).key.is_null() || (*hi).key == hash_host().removed() {
+        let hi = hashtab::reovim_hash_lookup_host(table.array, table.mask, word, wlen, hash);
+        if (*hi).key.is_null() || (*hi).key == hashtab::removed() {
             return score;
         }
         let count = i32::from(*(*hi).key.sub(2).cast::<u16>());
@@ -224,7 +216,6 @@ pub unsafe fn bytes2offset(pp: *mut *mut u8) -> i32 {
 /// Whether `c1` and `c2` are in the same MAP class.
 pub unsafe fn similar_chars(slang: *mut Slang, c1: i32, c2: i32) -> bool {
     unsafe {
-        let hashes = hash_host() as *const _;
         let class = |c: i32| {
             if c >= 256 {
                 let mut buf = [0u8; 7];
@@ -238,9 +229,8 @@ pub unsafe fn similar_chars(slang: *mut Slang, c1: i32, c2: i32) -> bool {
                     buf.as_ptr(),
                     n,
                     hash,
-                    hashes,
                 );
-                if (*hi).key.is_null() || (*hi).key == hash_host().removed() {
+                if (*hi).key.is_null() || (*hi).key == hashtab::removed() {
                     0
                 } else {
                     let klen = CStr::from_ptr((*hi).key.cast()).count_bytes();

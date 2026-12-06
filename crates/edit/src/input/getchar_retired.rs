@@ -4,7 +4,7 @@
 #![allow(non_upper_case_globals, non_snake_case, clippy::missing_safety_doc)]
 
 use super::{
-    Block, Buffer, BufferHost, RecordingState, SavedRedo, SavedTypeahead, TypeBuffer,
+    Block, Buffer, RecordingState, SavedRedo, SavedTypeahead, TypeBuffer,
     reovim_AppendCharToRedobuff, reovim_AppendNumberToRedobuff, reovim_AppendToRedobuff,
     reovim_AppendToRedobuffLit, reovim_AppendToRedobuffSpec, reovim_CancelRedo,
     reovim_ResetRedobuff, reovim_before_blocking, reovim_char_avail,
@@ -22,24 +22,15 @@ use super::{
     reovim_typebuf_maplen, reovim_typebuf_typed, reovim_ungetchars, reovim_vgetc, reovim_vpeekc,
     reovim_vpeekc_any, reovim_vungetc,
 };
-use crate::command::ex_docmd_retired::reovim_ex_display_host;
-use crate::cursor::mouse::retired::reovim_mouse_host;
-use crate::foundations::cmdhist_retired::reovim_input_host;
-use crate::foundations::state_retired::reovim_state_host;
-use crate::keycodes::retired::reovim_key_host;
 use crate::runtime_rs::uv::error::UvError;
-use crate::storage::memline::native::REOVIM_STORAGE_LIFECYCLE_HOST as reovim_storage_lifecycle_host;
 use crate::{
     allocation::{xfree, xmalloc, xrealloc},
-    cursor::mouse::Host as MouseHost,
     decoration::ApiString,
     input::{
         HistoryFunctionData,
-        complete::retired::reovim_complete_host,
-        reader::{MappingReaderHost, ReaderHost, reovim_beep_flush, reovim_using_script},
+        reader::{reovim_beep_flush, reovim_using_script},
     },
     options::OptionString,
-    storage::memline::lifecycle::LifecycleHost as StorageLifecycleHost,
     value::{Value, mbyte::Position},
 };
 use core::{
@@ -206,34 +197,9 @@ pub(super) unsafe extern "C" fn reovim_script_stdin_error(name: *const u8, error
     }
 }
 
-// SAFETY: host tables are immutable and their pointers name process-lifetime objects.
-unsafe impl Sync for BufferHost {}
-
-pub static reovim_input_buffer_host: BufferHost = BufferHost(0);
-
 #[allow(unused_unsafe, dead_code)]
 pub mod buffer_hf {
     use super::*;
-    #[inline(always)]
-    pub(crate) fn mouse() -> *const crate::cursor::mouse::Host {
-        (&raw const reovim_mouse_host).cast::<MouseHost>()
-    }
-    #[inline(always)]
-    pub(crate) fn prompt() -> *const crate::input::prompt::PromptHost {
-        &raw const crate::input::prompt::retired::reovim_prompt_input_host
-    }
-    #[inline(always)]
-    pub(crate) fn input() -> *const crate::input::InputHost {
-        &raw const reovim_input_host
-    }
-    #[inline(always)]
-    pub fn state() -> *const crate::input::state::StateHost {
-        &raw const reovim_state_host
-    }
-    #[inline(always)]
-    pub(crate) fn keys() -> *const crate::keycodes::KeyHost {
-        &raw const reovim_key_host
-    }
     #[inline(always)]
     pub(crate) fn redo() -> *mut Buffer {
         &raw mut redobuff
@@ -452,14 +418,6 @@ pub mod buffer_hf {
         [-13821, -22777, -22776, -25853]
     }
     #[inline(always)]
-    pub(crate) fn reader() -> *const crate::input::reader::ReaderHost {
-        &raw const reovim_reader_host
-    }
-    #[inline(always)]
-    pub(crate) fn completion() -> *const crate::input::complete::CompleteHost {
-        &raw const reovim_complete_host
-    }
-    #[inline(always)]
     pub(crate) fn ignore_script() -> *const bool {
         (&raw const crate::startup::globals_retired::ignore_script).cast::<bool>()
     }
@@ -616,14 +574,6 @@ pub mod buffer_hf {
         [112, 0]
     }
     #[inline(always)]
-    pub(crate) fn storage_lifecycle() -> *const crate::storage::memline::lifecycle::LifecycleHost {
-        (&raw const reovim_storage_lifecycle_host).cast::<StorageLifecycleHost>()
-    }
-    #[inline(always)]
-    pub(crate) fn display_owner() -> *const crate::command::display::DisplayHost {
-        &raw const reovim_ex_display_host
-    }
-    #[inline(always)]
     pub(crate) fn open_error_format() -> *const u8 {
         s(c"E484: Can't open file %s: %s")
     }
@@ -637,123 +587,116 @@ pub mod buffer_hf {
     }
 }
 
-pub static reovim_mapping_reader_host: MappingReaderHost = MappingReaderHost(0);
-
-pub static reovim_reader_host: ReaderHost = ReaderHost(0);
-
-const HOST: *const BufferHost = &raw const reovim_input_buffer_host;
-const MAP_HOST: *const MappingReaderHost = &raw const reovim_mapping_reader_host;
-
 // All 59 non-static C entry points of `getchar.c`.
 
 pub unsafe extern "C" fn get_recorded() -> *mut u8 {
-    unsafe { reovim_get_recorded(HOST) }
+    unsafe { reovim_get_recorded() }
 }
 
 pub unsafe extern "C" fn get_inserted() -> OptionString {
-    unsafe { reovim_get_inserted(HOST) }
+    unsafe { reovim_get_inserted() }
 }
 
 pub unsafe extern "C" fn stuff_empty() -> bool {
-    unsafe { reovim_stuff_empty(HOST) }
+    unsafe { reovim_stuff_empty() }
 }
 
 pub unsafe extern "C" fn readbuf1_empty() -> bool {
-    unsafe { reovim_readbuf1_empty(HOST) }
+    unsafe { reovim_readbuf1_empty() }
 }
 
 pub unsafe extern "C" fn typeahead_noflush(c: i32) {
-    unsafe { reovim_typeahead_noflush(c, HOST) }
+    unsafe { reovim_typeahead_noflush(c) }
 }
 
 pub unsafe extern "C" fn flush_buffers(flush_typeahead: i32) {
-    unsafe { reovim_flush_buffers(flush_typeahead, HOST) }
+    unsafe { reovim_flush_buffers(flush_typeahead) }
 }
 
 pub unsafe extern "C" fn beep_flush() {
-    unsafe { reovim_beep_flush(MAP_HOST) }
+    unsafe { reovim_beep_flush() }
 }
 
 pub unsafe extern "C" fn ResetRedobuff() {
-    unsafe { reovim_ResetRedobuff(HOST) }
+    unsafe { reovim_ResetRedobuff() }
 }
 
 // Exported for plugin `ffi.cdef` callers (mini.nvim).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn CancelRedo() {
-    unsafe { reovim_CancelRedo(HOST) }
+    unsafe { reovim_CancelRedo() }
 }
 
 pub unsafe extern "C" fn saveRedobuff(save_redo: *mut SavedRedo) {
-    unsafe { reovim_saveRedobuff(save_redo, HOST) }
+    unsafe { reovim_saveRedobuff(save_redo) }
 }
 
 pub unsafe extern "C" fn restoreRedobuff(save_redo: *mut SavedRedo) {
-    unsafe { reovim_restoreRedobuff(save_redo, HOST) }
+    unsafe { reovim_restoreRedobuff(save_redo) }
 }
 
 pub unsafe extern "C" fn AppendToRedobuff(text: *const u8) {
-    unsafe { reovim_AppendToRedobuff(text, HOST) }
+    unsafe { reovim_AppendToRedobuff(text) }
 }
 
 pub unsafe extern "C" fn AppendToRedobuffLit(text: *const u8, len: i32) {
-    unsafe { reovim_AppendToRedobuffLit(text, len, HOST) }
+    unsafe { reovim_AppendToRedobuffLit(text, len) }
 }
 
 pub unsafe extern "C" fn AppendToRedobuffSpec(text: *const u8) {
-    unsafe { reovim_AppendToRedobuffSpec(text, HOST) }
+    unsafe { reovim_AppendToRedobuffSpec(text) }
 }
 
 pub unsafe extern "C" fn AppendCharToRedobuff(c: i32) {
-    unsafe { reovim_AppendCharToRedobuff(c, HOST) }
+    unsafe { reovim_AppendCharToRedobuff(c) }
 }
 
 pub unsafe extern "C" fn AppendNumberToRedobuff(n: i32) {
-    unsafe { reovim_AppendNumberToRedobuff(n, HOST) }
+    unsafe { reovim_AppendNumberToRedobuff(n) }
 }
 
 pub unsafe extern "C" fn stuffReadbuff(text: *const u8) {
-    unsafe { reovim_stuffReadbuff(text, HOST) }
+    unsafe { reovim_stuffReadbuff(text) }
 }
 
 pub unsafe extern "C" fn stuffRedoReadbuff(text: *const u8) {
-    unsafe { reovim_stuffRedoReadbuff(text, HOST) }
+    unsafe { reovim_stuffRedoReadbuff(text) }
 }
 
 pub unsafe extern "C" fn stuffReadbuffLen(text: *const u8, len: isize) {
-    unsafe { reovim_stuffReadbuffLen(text, len, HOST) }
+    unsafe { reovim_stuffReadbuffLen(text, len) }
 }
 
 pub unsafe extern "C" fn stuffReadbuffSpec(text: *const u8) {
-    unsafe { reovim_stuffReadbuffSpec(text, HOST) }
+    unsafe { reovim_stuffReadbuffSpec(text) }
 }
 
 pub unsafe extern "C" fn stuffcharReadbuff(c: i32) {
-    unsafe { reovim_stuffcharReadbuff(c, HOST) }
+    unsafe { reovim_stuffcharReadbuff(c) }
 }
 
 pub unsafe extern "C" fn stuffnumReadbuff(n: i32) {
-    unsafe { reovim_stuffnumReadbuff(n, HOST) }
+    unsafe { reovim_stuffnumReadbuff(n) }
 }
 
 pub unsafe extern "C" fn stuffescaped(arg: *const u8, literally: bool) {
-    unsafe { reovim_stuffescaped(arg, literally, HOST) }
+    unsafe { reovim_stuffescaped(arg, literally) }
 }
 
 pub unsafe extern "C" fn start_redo(count: i32, old_redo: bool) -> i32 {
-    unsafe { reovim_start_redo(count, old_redo, HOST) }
+    unsafe { reovim_start_redo(count, old_redo) }
 }
 
 pub unsafe extern "C" fn start_redo_ins() -> i32 {
-    unsafe { reovim_start_redo_ins(HOST) }
+    unsafe { reovim_start_redo_ins() }
 }
 
 pub unsafe extern "C" fn stop_redo_ins() {
-    unsafe { reovim_stop_redo_ins(HOST) }
+    unsafe { reovim_stop_redo_ins() }
 }
 
 pub unsafe extern "C" fn noremap_keys() -> bool {
-    unsafe { reovim_noremap_keys(HOST) }
+    unsafe { reovim_noremap_keys() }
 }
 
 pub unsafe extern "C" fn ins_typebuf(
@@ -763,91 +706,91 @@ pub unsafe extern "C" fn ins_typebuf(
     nottyped: bool,
     silent: bool,
 ) -> i32 {
-    unsafe { reovim_ins_typebuf(str_ptr, noremap, offset, nottyped, silent, HOST) }
+    unsafe { reovim_ins_typebuf(str_ptr, noremap, offset, nottyped, silent) }
 }
 
 pub unsafe extern "C" fn ins_char_typebuf(c: i32, modifiers: i32, on_key_ignore: bool) -> i32 {
-    unsafe { reovim_ins_char_typebuf(c, modifiers, on_key_ignore, HOST) }
+    unsafe { reovim_ins_char_typebuf(c, modifiers, on_key_ignore) }
 }
 
 pub unsafe extern "C" fn typebuf_changed(tb_change_cnt: i32) -> bool {
-    unsafe { reovim_typebuf_changed(tb_change_cnt, HOST) }
+    unsafe { reovim_typebuf_changed(tb_change_cnt) }
 }
 
 pub unsafe extern "C" fn typebuf_typed() -> i32 {
-    unsafe { reovim_typebuf_typed(HOST) }
+    unsafe { reovim_typebuf_typed() }
 }
 
 pub unsafe extern "C" fn typebuf_maplen() -> i32 {
-    unsafe { reovim_typebuf_maplen(HOST) }
+    unsafe { reovim_typebuf_maplen() }
 }
 
 pub unsafe extern "C" fn del_typebuf(len: i32, offset: i32) {
-    unsafe { reovim_del_typebuf(len, offset, HOST) }
+    unsafe { reovim_del_typebuf(len, offset) }
 }
 
 pub unsafe extern "C" fn gotchars_ignore() {
-    unsafe { reovim_gotchars_ignore(HOST) }
+    unsafe { reovim_gotchars_ignore() }
 }
 
 pub unsafe extern "C" fn ungetchars(len: i32) {
-    unsafe { reovim_ungetchars(len, HOST) }
+    unsafe { reovim_ungetchars(len) }
 }
 
 pub unsafe extern "C" fn may_sync_undo() {
-    unsafe { reovim_may_sync_undo(HOST) }
+    unsafe { reovim_may_sync_undo() }
 }
 
 pub unsafe extern "C" fn save_typeahead(tp: *mut SavedTypeahead) {
-    unsafe { reovim_save_typeahead(tp, HOST) }
+    unsafe { reovim_save_typeahead(tp) }
 }
 
 pub unsafe extern "C" fn restore_typeahead(tp: *mut SavedTypeahead) {
-    unsafe { reovim_restore_typeahead(tp, HOST) }
+    unsafe { reovim_restore_typeahead(tp) }
 }
 
 pub unsafe extern "C" fn openscript(name: *mut u8, directly: bool) {
-    unsafe { reovim_openscript(name, directly, HOST) }
+    unsafe { reovim_openscript(name, directly) }
 }
 
 pub unsafe extern "C" fn open_scriptin(scriptin_name: *mut u8) -> bool {
-    unsafe { reovim_open_scriptin(scriptin_name, HOST) }
+    unsafe { reovim_open_scriptin(scriptin_name) }
 }
 
 pub unsafe extern "C" fn using_script() -> i32 {
-    unsafe { reovim_using_script(MAP_HOST) }
+    unsafe { reovim_using_script() }
 }
 
 pub unsafe extern "C" fn before_blocking() {
-    unsafe { reovim_before_blocking(HOST) }
+    unsafe { reovim_before_blocking() }
 }
 
 pub unsafe extern "C" fn merge_modifiers(c_arg: i32, modifiers: *mut i32) -> i32 {
-    unsafe { reovim_merge_modifiers(c_arg, modifiers, HOST) }
+    unsafe { reovim_merge_modifiers(c_arg, modifiers) }
 }
 
 pub unsafe extern "C" fn vgetc() -> i32 {
-    unsafe { reovim_vgetc(HOST) }
+    unsafe { reovim_vgetc() }
 }
 
 pub unsafe extern "C" fn safe_vgetc() -> i32 {
-    unsafe { reovim_safe_vgetc(HOST) }
+    unsafe { reovim_safe_vgetc() }
 }
 
 pub unsafe extern "C" fn plain_vgetc() -> i32 {
-    unsafe { reovim_plain_vgetc(HOST) }
+    unsafe { reovim_plain_vgetc() }
 }
 
 pub unsafe extern "C" fn vpeekc() -> i32 {
-    unsafe { reovim_vpeekc(HOST) }
+    unsafe { reovim_vpeekc() }
 }
 
 pub unsafe extern "C" fn vpeekc_any() -> i32 {
-    unsafe { reovim_vpeekc_any(HOST) }
+    unsafe { reovim_vpeekc_any() }
 }
 
 pub unsafe extern "C" fn char_avail() -> bool {
-    unsafe { reovim_char_avail(HOST) }
+    unsafe { reovim_char_avail() }
 }
 
 #[unsafe(no_mangle)]
@@ -856,7 +799,7 @@ pub unsafe extern "C" fn f_getchar(
     rettv: *mut Value,
     fptr: HistoryFunctionData,
 ) {
-    unsafe { reovim_f_getchar(argvars, rettv, fptr, HOST) }
+    unsafe { reovim_f_getchar(argvars, rettv, fptr) }
 }
 
 #[unsafe(no_mangle)]
@@ -865,7 +808,7 @@ pub unsafe extern "C" fn f_getcharstr(
     rettv: *mut Value,
     fptr: HistoryFunctionData,
 ) {
-    unsafe { reovim_f_getcharstr(argvars, rettv, fptr, HOST) }
+    unsafe { reovim_f_getcharstr(argvars, rettv, fptr) }
 }
 
 #[unsafe(no_mangle)]
@@ -874,19 +817,19 @@ pub unsafe extern "C" fn f_getcharmod(
     rettv: *mut Value,
     fptr: HistoryFunctionData,
 ) {
-    unsafe { reovim_f_getcharmod(argvars, rettv, fptr, HOST) }
+    unsafe { reovim_f_getcharmod(argvars, rettv, fptr) }
 }
 
 pub unsafe extern "C" fn vungetc(c: i32) {
-    unsafe { reovim_vungetc(c, HOST) }
+    unsafe { reovim_vungetc(c) }
 }
 
 pub unsafe extern "C" fn check_end_reg_executing(advance: bool) {
-    unsafe { reovim_check_end_reg_executing(advance, HOST) }
+    unsafe { reovim_check_end_reg_executing(advance) }
 }
 
 pub unsafe extern "C" fn fix_input_buffer(buf: *mut u8, len: i32) -> i32 {
-    unsafe { reovim_fix_input_buffer(buf, len, HOST) }
+    unsafe { reovim_fix_input_buffer(buf, len) }
 }
 
 pub unsafe extern "C" fn getcmdkeycmd(
@@ -895,17 +838,17 @@ pub unsafe extern "C" fn getcmdkeycmd(
     indent: i32,
     do_concat: bool,
 ) -> *mut u8 {
-    unsafe { reovim_getcmdkeycmd(promptc, cookie, indent, do_concat, HOST) }
+    unsafe { reovim_getcmdkeycmd(promptc, cookie, indent, do_concat) }
 }
 
 pub unsafe extern "C" fn map_execute_lua(may_repeat: bool, discard: bool) -> bool {
-    unsafe { reovim_map_execute_lua(may_repeat, discard, HOST) }
+    unsafe { reovim_map_execute_lua(may_repeat, discard) }
 }
 
 pub unsafe extern "C" fn paste_store(channel_id: u64, state: i32, str_val: ApiString, crlf: bool) {
-    unsafe { reovim_paste_store(channel_id, state, str_val, crlf, HOST) }
+    unsafe { reovim_paste_store(channel_id, state, str_val, crlf) }
 }
 
 pub unsafe extern "C" fn paste_repeat(count: i32) {
-    unsafe { reovim_paste_repeat(count, HOST) }
+    unsafe { reovim_paste_repeat(count) }
 }

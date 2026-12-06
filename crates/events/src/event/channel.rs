@@ -86,62 +86,9 @@ pub(crate) const WINDOWS: bool = cfg!(windows);
 pub(crate) const DEBUG: bool = false;
 pub type Host = u8;
 pub mod channel_hf {
-    use super::{
-        super::{
-            libuv_proc, libuv_proc_host, multiqueue as q, proc_host, rpc_channel as rpc,
-            rstream_host, server, socket_host, wstream,
-        },
-        retired,
-    };
-    use crate::{
-        allocation::AllocationHost,
-        foundations::{garray_retired::reovim_array_host, memory_retired::reovim_allocation_host},
-        garray::ArrayHost,
-        maps::Map,
-        startup::globals_retired,
-        value::{Callback, ValueHost},
-    };
+    use super::{super::multiqueue as q, retired};
+    use crate::{maps::Map, startup::globals_retired, value::Callback};
     use core::ffi::c_void;
-    #[inline(always)]
-    pub(crate) fn allocation() -> *const AllocationHost {
-        &raw const reovim_allocation_host
-    }
-    #[inline(always)]
-    pub(crate) fn array() -> *const ArrayHost {
-        &raw const reovim_array_host
-    }
-    #[inline(always)]
-    pub(crate) fn values() -> *const ValueHost {
-        &raw const crate::value::typval_retired::reovim_value_host
-    }
-    #[inline(always)]
-    pub fn rpc() -> *const rpc::Host {
-        &raw const rpc::retired::reovim_rpc_channel_host
-    }
-    #[inline(always)]
-    pub(crate) fn rstream() -> *const rstream_host::Host {
-        &raw const libuv_proc::retired::reovim_rstream_host
-    }
-    #[inline(always)]
-    pub(crate) fn wstream() -> *const wstream::Host {
-        &raw const libuv_proc::retired::reovim_wstream_host
-    }
-    #[inline(always)]
-    pub(crate) fn proc() -> *const proc_host::Host {
-        &raw const libuv_proc::retired::reovim_proc_host
-    }
-    #[inline(always)]
-    pub(crate) fn libuv() -> *const libuv_proc_host::Host {
-        &raw const libuv_proc::retired::reovim_libuv_proc_host
-    }
-    #[inline(always)]
-    pub(crate) fn socket() -> *const socket_host::Host {
-        &raw const libuv_proc::retired::reovim_socket_host
-    }
-    #[inline(always)]
-    pub(crate) fn server() -> *const server::Host {
-        &raw const libuv_proc::retired::reovim_server_host
-    }
     #[inline(always)]
     pub(crate) fn channels() -> *mut Map {
         (&raw mut globals_retired::channels).cast()
@@ -200,7 +147,7 @@ pub mod channel_hf {
     }
 }
 pub unsafe fn native_host() -> &'static Host {
-    &retired::reovim_channel_host
+    &0
 }
 fn arena() -> Arena {
     Arena {
@@ -263,7 +210,6 @@ pub unsafe fn find(id: u64, _h: &Host) -> Channel {
             1,
             mem::size_of::<Channel>(),
             ptr::null_mut(),
-            channel_hf::array(),
         );
         if p.is_null() {
             ptr::null_mut()
@@ -285,7 +231,6 @@ unsafe fn put(ch: Channel, _h: &Host) {
             ptr::addr_of!(empty).cast(),
             ptr::null_mut(),
             ptr::null_mut(),
-            channel_hf::array(),
         );
         p.cast::<Channel>().write(ch);
     }
@@ -302,7 +247,6 @@ unsafe fn remove(id: u64, _h: &Host) {
             mem::size_of::<Channel>(),
             ptr::addr_of_mut!(old).cast(),
             ptr::null_mut(),
-            channel_hf::array(),
         );
     }
 }
@@ -338,12 +282,12 @@ unsafe fn enqueue(
         };
         ev.argv[0] = ch;
         ev.argv[1] = arg;
-        q::reovim_multiqueue_put_event(events, ev, channel_hf::allocation())
+        q::reovim_multiqueue_put_event(events, ev)
     }
 }
 unsafe fn alloc(kind: i32, h: &Host) -> Channel {
     unsafe {
-        let ch = reovim_xcalloc(1, CHANNEL_SIZE, channel_hf::allocation());
+        let ch = reovim_xcalloc(1, CHANNEL_SIZE);
         let id = match kind {
             2 => 1,
             3 => 2,
@@ -358,7 +302,7 @@ unsafe fn alloc(kind: i32, h: &Host) -> Channel {
         write(
             ch,
             EVENTS_OFFSET,
-            q::reovim_multiqueue_new_child(*channel_hf::events(), channel_hf::allocation()),
+            q::reovim_multiqueue_new_child(*channel_hf::events()),
         );
         write(ch, REFS, 1usize);
         write(ch, EXIT_STATUS, -1i32);
@@ -385,13 +329,12 @@ pub(crate) unsafe fn decref(ch: Channel, h: &Host) {
 unsafe fn reader_free(r: *mut Reader, _h: &Host) {
     unsafe {
         crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(ptr::addr_of_mut!((*r).callback));
-        garray::reovim_ga_clear(channel_hf::array(), ptr::addr_of_mut!((*r).buffer));
+        garray::reovim_ga_clear(ptr::addr_of_mut!((*r).buffer));
     }
 }
 unsafe fn reader_start(r: *mut Reader, name: *const u8, _h: &Host) {
     unsafe {
         garray::reovim_ga_init(
-            channel_hf::array(),
             ptr::addr_of_mut!((*r).buffer),
             mem::size_of::<*mut u8>() as i32,
             32,
@@ -402,16 +345,16 @@ unsafe fn reader_start(r: *mut Reader, name: *const u8, _h: &Host) {
 unsafe fn destroy(ch: Channel, h: &Host) {
     unsafe {
         if read::<bool>(ch, IS_RPC) {
-            rpc::reovim_rpc_channel_rpc_free(ch, channel_hf::rpc());
+            rpc::reovim_rpc_channel_rpc_free(ch);
         }
         if read::<i32>(ch, KIND) == 0 {
-            proc::reovim_event_proc_proc_free(ch.byte_add(PROCESS), channel_hf::proc());
+            proc::reovim_event_proc_proc_free(ch.byte_add(PROCESS));
         }
         reader_free(reader(ch, DATA_READER), h);
         reader_free(reader(ch, ERR_READER), h);
         crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(ch.byte_add(EXIT_CALLBACK).cast());
-        q::reovim_multiqueue_free(read(ch, EVENTS_OFFSET), channel_hf::allocation());
-        reovim_xfree(ch, channel_hf::allocation());
+        q::reovim_multiqueue_free(read(ch, EVENTS_OFFSET));
+        reovim_xfree(ch);
     }
 }
 unsafe fn free_event(argv: *mut *mut c_void, h: &Host) {
@@ -452,7 +395,7 @@ pub(crate) unsafe fn close(id: u64, part: i32, error: *mut *const u8, h: &Host) 
         let main = matches!(part, 3 | 4);
         if main {
             if read::<bool>(ch, IS_RPC) {
-                rpc::reovim_rpc_channel_rpc_close(ch, channel_hf::rpc());
+                rpc::reovim_rpc_channel_rpc_close(ch);
             } else if part == 3 {
                 *err = channel_hf::errors()[1];
                 return false;
@@ -461,7 +404,6 @@ pub(crate) unsafe fn close(id: u64, part: i32, error: *mut *const u8, h: &Host) 
             *err = channel_hf::errors()[2];
             return false;
         }
-        let _ph = &*channel_hf::proc();
         let sh = &*super::rstream_host::rstream_hf::stream();
         match read::<i32>(ch, KIND) {
             1 => {
@@ -469,10 +411,7 @@ pub(crate) unsafe fn close(id: u64, part: i32, error: *mut *const u8, h: &Host) 
                     *err = channel_hf::errors()[1];
                     return false;
                 }
-                rstream::reovim_event_rstream_rstream_may_close(
-                    ch.byte_add(SOCKET_OFFSET),
-                    channel_hf::rstream(),
-                );
+                rstream::reovim_event_rstream_rstream_may_close(ch.byte_add(SOCKET_OFFSET));
             }
             0 => {
                 let p = ch.byte_add(PROCESS);
@@ -482,13 +421,11 @@ pub(crate) unsafe fn close(id: u64, part: i32, error: *mut *const u8, h: &Host) 
                 if part == 1 || main {
                     rstream::reovim_event_rstream_rstream_may_close(
                         p.byte_add(crate::event::proc_host::OUT),
-                        channel_hf::rstream(),
                     );
                 }
                 if matches!(part, 2 | 4) {
                     rstream::reovim_event_rstream_rstream_may_close(
                         p.byte_add(crate::event::proc_host::ERR),
-                        channel_hf::rstream(),
                     );
                 }
                 if read::<i32>(p, proc_host::KIND) == crate::event::proc_host::PTY_KIND && part == 4
@@ -498,10 +435,7 @@ pub(crate) unsafe fn close(id: u64, part: i32, error: *mut *const u8, h: &Host) 
             }
             2 => {
                 if part == 0 || main {
-                    rstream::reovim_event_rstream_rstream_may_close(
-                        ch.byte_add(STDIO_IN),
-                        channel_hf::rstream(),
-                    );
+                    rstream::reovim_event_rstream_rstream_may_close(ch.byte_add(STDIO_IN));
                 }
                 if part == 1 || main {
                     stream::may_close(ch.byte_add(STDIO_OUT), sh);
@@ -572,14 +506,14 @@ unsafe fn free_all(h: &Host) {
             );
             i += 1;
         }
-        maps::reovim_map_destroy(channel_hf::channels(), channel_hf::array());
+        maps::reovim_map_destroy(channel_hf::channels());
         crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(channel_hf::print_callback());
     }
 }
 unsafe fn init(h: &Host) {
     unsafe {
         alloc(3, h);
-        rpc::reovim_rpc_channel_rpc_init(channel_hf::rpc());
+        rpc::reovim_rpc_channel_rpc_init();
     }
 }
 unsafe fn create_event(ch: Channel, source: *const u8, h: &Host) {
@@ -598,11 +532,8 @@ unsafe fn create_event(ch: Channel, source: *const u8, h: &Host) {
             assert_eq!(tv.kind, 5);
             let json = retired::reovim_channel_json(&mut tv);
             retired::reovim_channel_log_created(read(ch, ID), source, json);
-            reovim_xfree(json.cast(), channel_hf::allocation());
-            reovim_arena_mem_free(
-                reovim_arena_finish(&mut arena, channel_hf::allocation()),
-                channel_hf::allocation(),
-            );
+            reovim_xfree(json.cast());
+            reovim_arena_mem_free(reovim_arena_finish(&mut arena));
         }
         info_changed(ch, true, h);
     }
@@ -668,20 +599,15 @@ unsafe fn send(
                         let payload = if owned {
                             data.cast()
                         } else {
-                            reovim_xmemdup(data.cast(), len, channel_hf::allocation())
+                            reovim_xmemdup(data.cast(), len)
                         };
                         let buffer = wstream::reovim_event_wstream_wstream_new_buffer(
                             payload,
                             len,
                             1,
                             Some(free_bytes),
-                            channel_hf::wstream(),
                         );
-                        written = if wstream::reovim_event_wstream_wstream_write(
-                            input,
-                            buffer,
-                            channel_hf::wstream(),
-                        ) == 0
+                        written = if wstream::reovim_event_wstream_wstream_write(input, buffer) == 0
                         {
                             len
                         } else {
@@ -693,15 +619,15 @@ unsafe fn send(
             }
         }
         if owned && release {
-            reovim_xfree(data.cast(), channel_hf::allocation());
+            reovim_xfree(data.cast());
         }
         written
     }
 }
 unsafe fn buffer_list(bytes: *const u8, len: usize, _h: &Host) -> *mut List {
     unsafe {
-        let list = value::reovim_tv_list_alloc(channel_hf::values(), LIST_LEN);
-        value::reovim_tv_list_append_string(channel_hf::values(), list, c"".as_ptr().cast(), 0);
+        let list = value::reovim_tv_list_alloc(LIST_LEN);
+        value::reovim_tv_list_append_string(list, c"".as_ptr().cast(), 0);
         if len > 0 {
             crate::upcalls_l4_eval::reovim_upcall_l4e_p_encode_list_write(list.cast(), bytes, len);
         }
@@ -729,12 +655,7 @@ unsafe fn output(
             return retired::os_write(1, bytes, count, false).max(0) as usize;
         }
         if set(r) {
-            garray::reovim_ga_concat_len(
-                channel_hf::array(),
-                ptr::addr_of_mut!((*r).buffer),
-                bytes,
-                count,
-            );
+            garray::reovim_ga_concat_len(ptr::addr_of_mut!((*r).buffer), bytes, count);
             schedule(ch, h);
         }
         count
@@ -808,12 +729,9 @@ unsafe fn reader_callbacks(ch: Channel, r: *mut Reader, h: &Host) {
         if (*r).buffered {
             if (*r).eof {
                 if !(*r).dict.is_null() {
-                    if value::reovim_tv_dict_find(channel_hf::values(), (*r).dict, (*r).kind, -1)
-                        .is_null()
-                    {
+                    if value::reovim_tv_dict_find((*r).dict, (*r).kind, -1).is_null() {
                         let list = buffer_list((*r).buffer.data, (*r).buffer.len as usize, h);
                         value::reovim_tv_dict_add_list(
-                            channel_hf::values(),
                             (*r).dict,
                             (*r).kind,
                             CStr::from_ptr((*r).kind.cast()).count_bytes(),
@@ -887,7 +805,7 @@ unsafe fn callback_call(ch: Channel, r: *mut Reader, h: &Host) {
                 lock: 0,
                 data: Payload { list },
             };
-            garray::reovim_ga_clear(channel_hf::array(), ptr::addr_of_mut!((*r).buffer));
+            garray::reovim_ga_clear(ptr::addr_of_mut!((*r).buffer));
             callback = ptr::addr_of_mut!((*r).callback);
             argv[2].data = Payload {
                 string: (*r).kind.cast_mut(),
@@ -915,7 +833,7 @@ unsafe fn callback_call(ch: Channel, r: *mut Reader, h: &Host) {
         );
         crate::value::typval_retired::entry_tv_clear(&mut ret);
         if !r.is_null() {
-            value::reovim_tv_list_unref(channel_hf::values(), argv[1].data.list);
+            value::reovim_tv_list_unref(argv[1].data.list);
         }
     }
 }
@@ -945,9 +863,9 @@ unsafe fn term_pause(pause: bool, ch: Channel, _h: &Host) {
             return;
         }
         if pause {
-            rstream::reovim_event_rstream_rstream_stop_inner(output, channel_hf::rstream());
+            rstream::reovim_event_rstream_rstream_stop_inner(output);
         } else {
-            rstream::reovim_event_rstream_rstream_start_inner(output, channel_hf::rstream());
+            rstream::reovim_event_rstream_rstream_start_inner(output);
         }
     }
 }
@@ -958,15 +876,9 @@ unsafe fn term_write(bytes: *const u8, len: usize, ch: Channel, _h: &Host) {
             retired::reovim_channel_log(1, 0);
             return;
         }
-        let data = reovim_xmemdup(bytes.cast(), len, channel_hf::allocation());
-        let buf = wstream::reovim_event_wstream_wstream_new_buffer(
-            data,
-            len,
-            1,
-            Some(free_bytes),
-            channel_hf::wstream(),
-        );
-        wstream::reovim_event_wstream_wstream_write(input, buf, channel_hf::wstream());
+        let data = reovim_xmemdup(bytes.cast(), len);
+        let buf = wstream::reovim_event_wstream_wstream_new_buffer(data, len, 1, Some(free_bytes));
+        wstream::reovim_event_wstream_wstream_write(input, buf);
     }
 }
 unsafe fn term_resize(width: u16, height: u16, ch: Channel, _h: &Host) {
@@ -983,7 +895,6 @@ unsafe fn term_delayed(argv: *mut *mut c_void, h: &Host) {
     unsafe {
         let ch = *argv;
         let p = ch.byte_add(PROCESS);
-        let _ph = &*channel_hf::proc();
         if read::<usize>(
             p.byte_add(crate::event::proc_host::INPUT),
             stream_host::PENDING_REQS,
@@ -1010,7 +921,7 @@ unsafe fn term_delayed(argv: *mut *mut c_void, h: &Host) {
 }
 unsafe fn term_close(ch: Channel, h: &Host) {
     unsafe {
-        proc::reovim_event_proc_proc_stop(ch.byte_add(PROCESS), channel_hf::proc());
+        proc::reovim_event_proc_proc_stop(ch.byte_add(PROCESS));
         enqueue(
             read(ch, EVENTS_OFFSET),
             delayed_native,
@@ -1046,14 +957,8 @@ unsafe fn info_event(argv: *mut *mut c_void, h: &Host) {
         let mut tv = value();
         reovim_api_object_to_vim_native(dict(info), &mut tv, ptr::null_mut());
         assert_eq!(tv.kind, 5);
-        value::reovim_tv_dict_add_dict(
-            channel_hf::values(),
-            v,
-            c"info".as_ptr().cast(),
-            4,
-            tv.data.dict,
-        );
-        value::reovim_tv_dict_set_keys_readonly(channel_hf::values(), v);
+        value::reovim_tv_dict_add_dict(v, c"info".as_ptr().cast(), 4, tv.data.dict);
+        value::reovim_tv_dict_set_keys_readonly(v);
         retired::reovim_channel_autocmd(
             event,
             ptr::null(),
@@ -1062,10 +967,7 @@ unsafe fn info_event(argv: *mut *mut c_void, h: &Host) {
             *channel_hf::curbuf(),
         );
         crate::upcalls_l4_eval::reovim_upcall_l4e_p_restore_v_event(v, saved.as_mut_ptr());
-        reovim_arena_mem_free(
-            reovim_arena_finish(&mut arena, channel_hf::allocation()),
-            channel_hf::allocation(),
-        );
+        reovim_arena_mem_free(reovim_arena_finish(&mut arena));
         decref(ch, h);
     }
 }
@@ -1097,13 +999,7 @@ unsafe fn api_array(arena: *mut Arena, size: usize, _h: &Host) -> Array {
         Array {
             size: 0,
             capacity: size,
-            items: reovim_arena_alloc(
-                arena,
-                size * mem::size_of::<Object>(),
-                true,
-                channel_hf::allocation(),
-            )
-            .cast(),
+            items: reovim_arena_alloc(arena, size * mem::size_of::<Object>(), true).cast(),
         }
     }
 }
@@ -1120,13 +1016,7 @@ unsafe fn info(id: u64, arena: *mut Arena, h: &Host) -> ApiDict {
         let mut d = ApiDict {
             size: 0,
             capacity: 9,
-            items: reovim_arena_alloc(
-                arena,
-                9 * mem::size_of::<ApiPair>(),
-                true,
-                channel_hf::allocation(),
-            )
-            .cast(),
+            items: reovim_arena_alloc(arena, 9 * mem::size_of::<ApiPair>(), true).cast(),
         };
         add(&mut d, c"id", number(read::<u64>(ch, ID) as i64));
         let desc = match read::<i32>(ch, KIND) {
@@ -1137,12 +1027,12 @@ unsafe fn info(id: u64, arena: *mut Arena, h: &Host) -> ApiDict {
                     let value = string(name);
                     let copied = if value.data.string.size == 0 {
                         if arena.is_null() {
-                            reovim_xstrdup(c"".as_ptr().cast(), channel_hf::allocation())
+                            reovim_xstrdup(c"".as_ptr().cast())
                         } else {
                             c"".as_ptr().cast_mut().cast()
                         }
                     } else {
-                        reovim_arena_strdup(arena, name, channel_hf::allocation())
+                        reovim_arena_strdup(arena, name)
                     };
                     add(&mut d, c"pty", string(copied));
                 }
@@ -1237,13 +1127,7 @@ unsafe fn info(id: u64, arena: *mut Arena, h: &Host) -> ApiDict {
 unsafe fn all_info(arena: *mut Arena, h: &Host) -> Array {
     unsafe {
         let n = (*channel_hf::channels()).set.hash.size as usize;
-        let ids = reovim_arena_alloc(
-            arena,
-            n * mem::size_of::<i64>(),
-            true,
-            channel_hf::allocation(),
-        )
-        .cast::<i64>();
+        let ids = reovim_arena_alloc(arena, n * mem::size_of::<i64>(), true).cast::<i64>();
         let count = (*channel_hf::channels()).set.hash.keys as usize;
         assert!(count <= n);
         for i in 0..count {
@@ -1301,7 +1185,7 @@ unsafe fn job_start(
                 retired::reovim_channel_error(0, ptr::null(), 0);
                 reovim_shell_free_argv(argv);
                 if !env.is_null() {
-                    value::reovim_tv_dict_free(channel_hf::values(), env);
+                    value::reovim_tv_dict_free(env);
                 }
                 destroy_early(ch, h);
                 *status = 0;
@@ -1315,12 +1199,7 @@ unsafe fn job_start(
                 write(ch, PTY_HEIGHT, height);
             }
         } else {
-            libuv_proc::reovim_event_libuv_proc_init(
-                p,
-                channel_hf::loop_(),
-                ch,
-                channel_hf::libuv(),
-            );
+            libuv_proc::reovim_event_libuv_proc_init(p, channel_hf::loop_(), ch);
         }
         write(p, crate::event::proc_host::ARGV, argv);
         write(p, PROCESS_EXEPATH, exepath);
@@ -1348,7 +1227,7 @@ unsafe fn job_start(
         }
         let path = read::<*const u8>(p, PROCESS_EXEPATH);
         let path = if path.is_null() { *argv } else { path };
-        let cmd = reovim_xstrdup(path, channel_hf::allocation());
+        let cmd = reovim_xstrdup(path);
         let has_out;
         let mut has_err;
         if read::<i32>(p, proc_host::KIND) == crate::event::proc_host::PTY_KIND {
@@ -1372,59 +1251,49 @@ unsafe fn job_start(
             }
         }
         let has_in = stdin == 0;
-        let result =
-            proc::reovim_event_proc_proc_spawn(p, has_in, has_out, has_err, channel_hf::proc());
+        let result = proc::reovim_event_proc_proc_spawn(p, has_in, has_out, has_err);
         if result != 0 {
             retired::reovim_channel_error(1, cmd.cast(), result as i64 as u64);
-            reovim_xfree(cmd.cast(), channel_hf::allocation());
+            reovim_xfree(cmd.cast());
             let env = read::<*mut Dict>(p, PROCESS_ENV);
             if !env.is_null() {
-                value::reovim_tv_dict_free(channel_hf::values(), env);
+                value::reovim_tv_dict_free(env);
             }
             destroy_early(ch, h);
             *status = read::<i32>(p, proc_host::STATUS) as i64;
             return ptr::null_mut();
         }
-        reovim_xfree(cmd.cast(), channel_hf::allocation());
+        reovim_xfree(cmd.cast());
         let env = read::<*mut Dict>(p, PROCESS_ENV);
         if !env.is_null() {
-            value::reovim_tv_dict_free(channel_hf::values(), env);
+            value::reovim_tv_dict_free(env);
         }
         if has_in {
             wstream::reovim_event_wstream_wstream_init(
                 p.byte_add(crate::event::proc_host::INPUT),
                 0,
-                channel_hf::wstream(),
             );
         }
         if has_out {
-            rstream::reovim_event_rstream_rstream_init(
-                p.byte_add(crate::event::proc_host::OUT),
-                channel_hf::rstream(),
-            );
+            rstream::reovim_event_rstream_rstream_init(p.byte_add(crate::event::proc_host::OUT));
         }
         if rpc_mode {
-            rpc::reovim_rpc_channel_rpc_start(ch, channel_hf::rpc());
+            rpc::reovim_rpc_channel_rpc_start(ch);
         } else if has_out {
             reader_start(reader(ch, DATA_READER), c"stdout".as_ptr().cast(), h);
             rstream::reovim_event_rstream_rstream_start(
                 p.byte_add(crate::event::proc_host::OUT),
                 Some(data_native),
                 ch,
-                channel_hf::rstream(),
             );
         }
         if has_err {
             reader_start(reader(ch, ERR_READER), c"stderr".as_ptr().cast(), h);
-            rstream::reovim_event_rstream_rstream_init(
-                p.byte_add(crate::event::proc_host::ERR),
-                channel_hf::rstream(),
-            );
+            rstream::reovim_event_rstream_rstream_init(p.byte_add(crate::event::proc_host::ERR));
             rstream::reovim_event_rstream_rstream_start(
                 p.byte_add(crate::event::proc_host::ERR),
                 Some(stderr_native),
                 ch,
-                channel_hf::rstream(),
             );
         }
         *status = read::<u64>(ch, ID) as i64;
@@ -1444,13 +1313,10 @@ unsafe fn connect(
 ) -> u64 {
     unsafe {
         let ch;
-        if !tcp
-            && rpc_mode
-            && server::reovim_server_owns_pipe_address(address, channel_hf::server())
-        {
+        if !tcp && rpc_mode && server::reovim_server_owns_pipe_address(address) {
             ch = alloc(4, h);
             write(ch, INTERNAL_CB, NO_REF);
-            rpc::reovim_rpc_channel_rpc_start(ch, channel_hf::rpc());
+            rpc::reovim_rpc_channel_rpc_start(ch);
         } else {
             ch = alloc(1, h);
             let socket = ch.byte_add(SOCKET_OFFSET);
@@ -1462,7 +1328,6 @@ unsafe fn connect(
                 timeout,
                 error,
                 req,
-                channel_hf::socket(),
             ) {
                 decref(ch, h);
                 return 0;
@@ -1473,19 +1338,14 @@ unsafe fn connect(
                 Some(close_native as unsafe extern "C" fn(*mut c_void, Channel)),
             );
             write(socket, super::stream_host::INTERNAL_DATA, ch);
-            wstream::reovim_event_wstream_wstream_init(socket, 0, channel_hf::wstream());
-            rstream::reovim_event_rstream_rstream_init(socket, channel_hf::rstream());
+            wstream::reovim_event_wstream_wstream_init(socket, 0);
+            rstream::reovim_event_rstream_rstream_init(socket);
             if rpc_mode {
-                rpc::reovim_rpc_channel_rpc_start(ch, channel_hf::rpc());
+                rpc::reovim_rpc_channel_rpc_start(ch);
             } else {
                 ptr::copy_nonoverlapping(out, reader(ch, DATA_READER), 1);
                 reader_start(reader(ch, DATA_READER), c"data".as_ptr().cast(), h);
-                rstream::reovim_event_rstream_rstream_start(
-                    socket,
-                    Some(data_native),
-                    ch,
-                    channel_hf::rstream(),
-                );
+                rstream::reovim_event_rstream_rstream_start(socket, Some(data_native), ch);
             }
         }
         create_event(ch, address, h);
@@ -1496,11 +1356,7 @@ unsafe fn from_connection(watcher: *mut c_void, h: &Host) {
     unsafe {
         let ch = alloc(1, h);
         let socket = ch.byte_add(SOCKET_OFFSET);
-        let result = socket::reovim_event_socket_socket_watcher_accept(
-            watcher,
-            socket,
-            channel_hf::socket(),
-        );
+        let result = socket::reovim_event_socket_socket_watcher_accept(watcher, socket);
         if result != 0 {
             retired::reovim_channel_log(0, result);
             destroy_early(ch, h);
@@ -1512,9 +1368,9 @@ unsafe fn from_connection(watcher: *mut c_void, h: &Host) {
             Some(close_native as unsafe extern "C" fn(*mut c_void, Channel)),
         );
         write(socket, super::stream_host::INTERNAL_DATA, ch);
-        wstream::reovim_event_wstream_wstream_init(socket, 0, channel_hf::wstream());
-        rstream::reovim_event_rstream_rstream_init(socket, channel_hf::rstream());
-        rpc::reovim_rpc_channel_rpc_start(ch, channel_hf::rpc());
+        wstream::reovim_event_wstream_wstream_init(socket, 0);
+        rstream::reovim_event_rstream_rstream_init(socket);
+        rpc::reovim_rpc_channel_rpc_start(ch);
         create_event(ch, watcher.byte_add(WATCHER_ADDRESS).cast(), h);
     }
 }
@@ -1565,17 +1421,15 @@ unsafe fn from_stdio(rpc_mode: bool, out: *const Reader, error: *mut *const u8, 
             channel_hf::loop_(),
             ch.byte_add(STDIO_IN),
             input,
-            channel_hf::rstream(),
         );
         wstream::reovim_event_wstream_wstream_init_fd(
             channel_hf::loop_(),
             ch.byte_add(STDIO_OUT),
             output,
             0,
-            channel_hf::wstream(),
         );
         if rpc_mode {
-            rpc::reovim_rpc_channel_rpc_start(ch, channel_hf::rpc());
+            rpc::reovim_rpc_channel_rpc_start(ch);
         } else {
             ptr::copy_nonoverlapping(out, reader(ch, DATA_READER), 1);
             reader_start(reader(ch, DATA_READER), c"stdin".as_ptr().cast(), h);
@@ -1583,7 +1437,6 @@ unsafe fn from_stdio(rpc_mode: bool, out: *const Reader, error: *mut *const u8, 
                 ch.byte_add(STDIO_IN),
                 Some(data_native),
                 ch,
-                channel_hf::rstream(),
             );
         }
         read(ch, ID)
@@ -1668,12 +1521,12 @@ unsafe extern "C" fn term_close_native(ch: Channel) {
     }
 }
 unsafe extern "C" fn free_bytes(p: *mut c_void) {
-    unsafe { reovim_xfree(p, channel_hf::allocation()) }
+    unsafe { reovim_xfree(p) }
 }
 macro_rules! export{($name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
  /// # Safety
  /// Native channel/stream/value layouts and deferred callback lifetimes match the host.
- pub unsafe extern "C" fn $name($($arg:$ty,)*h:*const Host)->$ret{unsafe{$kernel($($arg,)*&*h)}}
+ pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret{unsafe{$kernel($($arg,)*&0)}}
 }}
 export!(reovim_channel_channel_teardown,teardown,()->());
 export!(reovim_channel_channel_free_all_mem,free_all,()->());

@@ -111,12 +111,7 @@ pub(crate) unsafe extern "C" fn reovim_os_getenv_buf(
             let (value, retry_status) = retry_read(name, &mut size);
             status = retry_status;
             if status == 0 && size > 0 && *value != 0 && bufsize != 0 {
-                reovim_xmemcpyz(
-                    buf.cast(),
-                    value.cast(),
-                    bufsize.min(size) - 1,
-                    crate::allocation::host(),
-                );
+                reovim_xmemcpyz(buf.cast(), value.cast(), bufsize.min(size) - 1);
             }
             xfree(value.cast());
         }

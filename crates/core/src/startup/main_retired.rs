@@ -188,7 +188,7 @@ use crate::upcalls_l5_input::reovim_upcall_l5i_nm_normal_enter as normal_enter;
 use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later as redraw_all_later;
 
 pub(super) unsafe fn get_global_lstate() -> *mut c_void {
-    unsafe { crate::upcalls::reovim_lua_get_global(crate::host_tables::lua_runtime()).cast() }
+    unsafe { crate::upcalls::reovim_lua_get_global().cast() }
 }
 
 #[inline]

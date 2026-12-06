@@ -7,8 +7,6 @@ use core::{ffi::c_void, mem::offset_of, ptr};
 /// must obey the original dictionary traversal's mutation and lifetime contract.
 pub unsafe extern "C-unwind" fn reovim_store_session_globals(file: *mut c_void) -> i32 {
     unsafe {
-        let values = &raw const super::retired::reovim_value_host;
-        let options = &super::retired::REOVIM_OPTION_HOST.0;
         let removed = &raw const super::retired::hash_removed;
         let dictionary = super::retired::get_globvar_dict();
         let table = ptr::addr_of!((*dictionary).table);
@@ -26,9 +24,8 @@ pub unsafe extern "C-unwind" fn reovim_store_session_globals(file: *mut c_void) 
                     && crate::value::expression::evaluator::parser::classify_variable(key) == 2
                 {
                     let mut number = [0u8; 65];
-                    let text = reovim_tv_get_string_buf_chk(values, value, number.as_mut_ptr());
-                    let escaped =
-                        crate::completion::escape_text(options, text, c"\\\"\n\r".as_ptr().cast());
+                    let text = reovim_tv_get_string_buf_chk(value, number.as_mut_ptr());
+                    let escaped = crate::completion::escape_text(text, c"\\\"\n\r".as_ptr().cast());
                     // Numeric conversion yields only decimal digits and an optional sign.
                     if kind == 2 {
                         let length = crate::garray::string_len(escaped);

@@ -7,300 +7,285 @@ use crate::upcalls::{
 use core::{ffi::c_void, ptr, slice};
 use reovim_base::{
     allocation::{reovim_xfree, reovim_xmalloc, reovim_xstrdup},
-    memory_retired::reovim_allocation_host,
     paths::{BACKSLASH, UNIX, WINDOWS, separator},
     text::{length, reovim_text_chartab},
 };
 
-#[repr(transparent)]
-pub struct PatternHost(pub u8);
-// SAFETY: `PatternHost` is a stateless zero-sized marker descriptor.
-unsafe impl Sync for PatternHost {}
-
-impl PatternHost {
-    pub unsafe extern "C-unwind" fn translate(
-        &self,
-        mut p: *const u8,
-        limit: *const u8,
-        dirs: *mut u8,
-        no_backslash: i32,
-    ) -> *mut u8 {
-        unsafe {
-            if !dirs.is_null() {
-                *dirs = 0;
+pub unsafe fn translate(
+    mut p: *const u8,
+    limit: *const u8,
+    dirs: *mut u8,
+    no_backslash: i32,
+) -> *mut u8 {
+    unsafe {
+        if !dirs.is_null() {
+            *dirs = 0;
+        }
+        let end = if limit.is_null() {
+            p.add(length(p))
+        } else {
+            limit
+        };
+        if p == end {
+            return reovim_xstrdup(c"^$".as_ptr().cast());
+        }
+        let windows = cfg!(windows);
+        let bytes = slice::from_raw_parts(p, end.offset_from(p) as usize);
+        // A final escape can consume one byte beyond a caller-specified prefix.
+        let cap = 4 + bytes
+            .iter()
+            .map(|&b| match b {
+                b'/' | b'\\' if windows => 4,
+                b'*' | b'.' | b',' | b'{' | b'}' | b'~' => 2,
+                _ => 1,
+            })
+            .sum::<usize>();
+        let out = reovim_xmalloc(cap).cast::<u8>();
+        let mut dst = out;
+        let mut append = |s: &[u8]| {
+            ptr::copy_nonoverlapping(s.as_ptr(), dst, s.len());
+            dst = dst.add(s.len());
+        };
+        let mut last = end.sub(1);
+        if *p == b'*' {
+            while *p == b'*' && p < last {
+                p = p.add(1);
             }
-            let alloc = &raw const reovim_allocation_host;
-            let end = if limit.is_null() {
-                p.add(length(p))
-            } else {
-                limit
-            };
-            if p == end {
-                return reovim_xstrdup(c"^$".as_ptr().cast(), alloc);
+        } else {
+            append(b"^");
+        }
+        let dollar = *last != b'*';
+        if !dollar {
+            while last > p && *last == b'*' {
+                last = last.sub(1);
             }
-            let windows = cfg!(windows);
-            let bytes = slice::from_raw_parts(p, end.offset_from(p) as usize);
-            // A final escape can consume one byte beyond a caller-specified prefix.
-            let cap = 4 + bytes
-                .iter()
-                .map(|&b| match b {
-                    b'/' | b'\\' if windows => 4,
-                    b'*' | b'.' | b',' | b'{' | b'}' | b'~' => 2,
-                    _ => 1,
-                })
-                .sum::<usize>();
-            let out = reovim_xmalloc(cap, alloc).cast::<u8>();
-            let mut dst = out;
-            let mut append = |s: &[u8]| {
-                ptr::copy_nonoverlapping(s.as_ptr(), dst, s.len());
-                dst = dst.add(s.len());
-            };
-            let mut last = end.sub(1);
-            if *p == b'*' {
-                while *p == b'*' && p < last {
-                    p = p.add(1);
-                }
-            } else {
-                append(b"^");
-            }
-            let dollar = *last != b'*';
-            if !dollar {
-                while last > p && *last == b'*' {
-                    last = last.sub(1);
-                }
-            }
-            let mut nested = 0i32;
-            while p <= last && *p != 0 && nested >= 0 {
-                let byte = *p;
-                match byte {
-                    b'*' => {
-                        append(b".*");
-                        while *p.add(1) == b'*' {
-                            p = p.add(1);
-                        }
+        }
+        let mut nested = 0i32;
+        while p <= last && *p != 0 && nested >= 0 {
+            let byte = *p;
+            match byte {
+                b'*' => {
+                    append(b".*");
+                    while *p.add(1) == b'*' {
+                        p = p.add(1);
                     }
-                    b'.' | b'~' => append(&[b'\\', byte]),
-                    b'?' => append(b"."),
-                    b'\\' => {
-                        let next = *p.add(1);
-                        if next != 0 {
-                            let is_dir = windows
-                                && no_backslash == 0
-                                && next != b'+'
-                                && (matches!(next, b'*' | b'?')
-                                    || reovim_text_chartab(
+                }
+                b'.' | b'~' => append(&[b'\\', byte]),
+                b'?' => append(b"."),
+                b'\\' => {
+                    let next = *p.add(1);
+                    if next != 0 {
+                        let is_dir = windows
+                            && no_backslash == 0
+                            && next != b'+'
+                            && (matches!(next, b'*' | b'?')
+                                || reovim_text_chartab(
+                                    i32::from(next),
+                                    reovim_upcall_l4e_t_chartab(),
+                                    0x40, /* CT_FNAME_CHAR */
+                                    true,
+                                ));
+                        if is_dir {
+                            append(b"[\\/]");
+                            if !dirs.is_null() {
+                                *dirs = 1;
+                            }
+                        } else {
+                            p = p.add(1);
+                            if (next == b'?' && (!windows || no_backslash != 0))
+                                || matches!(next, b',' | b'%' | b'#' | b' ' | 9..=13 | b'{' | b'}')
+                            {
+                                append(&[next]);
+                            } else if next == b'\\' && *p.add(1) == b'\\' && *p.add(2) == b'{' {
+                                append(b"\\{");
+                                p = p.add(2);
+                            } else {
+                                if !dirs.is_null()
+                                    && separator(
                                         i32::from(next),
-                                        reovim_upcall_l4e_t_chartab(),
-                                        0x40, /* CT_FNAME_CHAR */
-                                        true,
-                                    ));
-                            if is_dir {
-                                append(b"[\\/]");
-                                if !dirs.is_null() {
+                                        if cfg!(windows) {
+                                            BACKSLASH | WINDOWS
+                                        } else {
+                                            UNIX
+                                        },
+                                        false,
+                                    )
+                                    && (!windows || no_backslash == 0 || next != b'\\')
+                                {
                                     *dirs = 1;
                                 }
-                            } else {
-                                p = p.add(1);
-                                if (next == b'?' && (!windows || no_backslash != 0))
-                                    || matches!(
-                                        next,
-                                        b',' | b'%' | b'#' | b' ' | 9..=13 | b'{' | b'}'
-                                    )
-                                {
-                                    append(&[next]);
-                                } else if next == b'\\' && *p.add(1) == b'\\' && *p.add(2) == b'{' {
-                                    append(b"\\{");
-                                    p = p.add(2);
-                                } else {
-                                    if !dirs.is_null()
-                                        && separator(
-                                            i32::from(next),
-                                            if cfg!(windows) {
-                                                BACKSLASH | WINDOWS
-                                            } else {
-                                                UNIX
-                                            },
-                                            false,
-                                        )
-                                        && (!windows || no_backslash == 0 || next != b'\\')
-                                    {
-                                        *dirs = 1;
-                                    }
-                                    append(&[b'\\', next]);
-                                }
+                                append(&[b'\\', next]);
                             }
                         }
                     }
-                    b'/' if windows => {
-                        append(b"[\\/]");
-                        if !dirs.is_null() {
-                            *dirs = 1;
-                        }
-                    }
-                    b'{' => {
-                        append(b"\\(");
-                        nested += 1;
-                    }
-                    b'}' => {
-                        append(b"\\)");
-                        nested -= 1;
-                    }
-                    b',' if nested != 0 => append(b"\\|"),
-                    _ => {
-                        if !dirs.is_null()
-                            && separator(
-                                i32::from(byte),
-                                if cfg!(windows) {
-                                    BACKSLASH | WINDOWS
-                                } else {
-                                    UNIX
-                                },
-                                false,
-                            )
-                        {
-                            *dirs = 1;
-                        }
-                        append(&[byte]);
+                }
+                b'/' if windows => {
+                    append(b"[\\/]");
+                    if !dirs.is_null() {
+                        *dirs = 1;
                     }
                 }
-                p = p.add(1);
-            }
-            if dollar {
-                append(b"$");
-            }
-            append(&[0]);
-            if nested != 0 {
-                reovim_upcall_l2_fileio_emsg(
-                    if nested < 0 {
-                        c"E219: Missing {."
-                    } else {
-                        c"E220: Missing }."
+                b'{' => {
+                    append(b"\\(");
+                    nested += 1;
+                }
+                b'}' => {
+                    append(b"\\)");
+                    nested -= 1;
+                }
+                b',' if nested != 0 => append(b"\\|"),
+                _ => {
+                    if !dirs.is_null()
+                        && separator(
+                            i32::from(byte),
+                            if cfg!(windows) {
+                                BACKSLASH | WINDOWS
+                            } else {
+                                UNIX
+                            },
+                            false,
+                        )
+                    {
+                        *dirs = 1;
                     }
-                    .as_ptr()
-                    .cast(),
-                );
-                reovim_xfree(out.cast(), alloc);
-                return ptr::null_mut();
+                    append(&[byte]);
+                }
             }
-            out
+            p = p.add(1);
         }
-    }
-    pub unsafe extern "C-unwind" fn matches(
-        &self,
-        pat: *mut u8,
-        prog: *mut *mut c_void,
-        full: *mut u8,
-        short: *mut u8,
-        tail: *mut u8,
-        dirs: i32,
-    ) -> bool {
-        // SAFETY: Caller passes valid pattern/prog and NUL-terminated path pointers.
-        unsafe {
-            let p = if prog.is_null() {
-                reovim_upcall_l2_pat_regcomp(pat, 1)
-            } else {
-                *prog
-            };
-            let ok = !p.is_null()
-                && if dirs != 0 {
-                    reovim_upcall_l2_pat_regexec_file(p, full)
-                        || (!short.is_null() && reovim_upcall_l2_pat_regexec_file(p, short))
+        if dollar {
+            append(b"$");
+        }
+        append(&[0]);
+        if nested != 0 {
+            reovim_upcall_l2_fileio_emsg(
+                if nested < 0 {
+                    c"E219: Missing {."
                 } else {
-                    reovim_upcall_l2_pat_regexec_file(p, tail)
-                };
-            if prog.is_null() {
-                reovim_upcall_l2_pat_regfree(p);
-            } else {
-                *prog = p;
-            }
-            ok
+                    c"E220: Missing }."
+                }
+                .as_ptr()
+                .cast(),
+            );
+            reovim_xfree(out.cast());
+            return ptr::null_mut();
         }
+        out
     }
-    pub unsafe extern "C-unwind" fn matches_list(
-        &self,
-        list: *mut u8,
-        short: *mut u8,
-        full: *mut u8,
-        scratch: *mut u8,
-        cap: usize,
-    ) -> bool {
-        unsafe {
-            let tail = reovim_upcall_l2_pat_tail(short);
-            let key = core::ffi::CStr::from_ptr(list.cast()).to_bytes();
-            let compile_opts = reovim_base::globals_retired::regex_compile_options_key();
-            FILEPAT_CACHE.with(|cell| {
-                let mut cache = cell.borrow_mut();
-                let pos = match cache
-                    .iter()
-                    .position(|e| e.key == key && e.compile_opts == compile_opts)
-                {
-                    Some(pos) => pos,
-                    None => {
-                        if cache.len() >= FILEPAT_CACHE_SLOTS {
-                            let old = cache.remove(0);
-                            free_progs(old.progs);
-                        }
-                        cache.push(FilePatList {
-                            key: key.to_vec(),
-                            compile_opts,
-                            progs: Vec::new(),
-                            pending: 0,
-                            failed: false,
-                        });
-                        cache.len() - 1
+}
+pub unsafe fn matches(
+    pat: *mut u8,
+    prog: *mut *mut c_void,
+    full: *mut u8,
+    short: *mut u8,
+    tail: *mut u8,
+    dirs: i32,
+) -> bool {
+    // SAFETY: Caller passes valid pattern/prog and NUL-terminated path pointers.
+    unsafe {
+        let p = if prog.is_null() {
+            reovim_upcall_l2_pat_regcomp(pat, 1)
+        } else {
+            *prog
+        };
+        let ok = !p.is_null()
+            && if dirs != 0 {
+                reovim_upcall_l2_pat_regexec_file(p, full)
+                    || (!short.is_null() && reovim_upcall_l2_pat_regexec_file(p, short))
+            } else {
+                reovim_upcall_l2_pat_regexec_file(p, tail)
+            };
+        if prog.is_null() {
+            reovim_upcall_l2_pat_regfree(p);
+        } else {
+            *prog = p;
+        }
+        ok
+    }
+}
+pub unsafe fn matches_list(
+    list: *mut u8,
+    short: *mut u8,
+    full: *mut u8,
+    scratch: *mut u8,
+    cap: usize,
+) -> bool {
+    unsafe {
+        let tail = reovim_upcall_l2_pat_tail(short);
+        let key = core::ffi::CStr::from_ptr(list.cast()).to_bytes();
+        let compile_opts = reovim_base::globals_retired::regex_compile_options_key();
+        FILEPAT_CACHE.with(|cell| {
+            let mut cache = cell.borrow_mut();
+            let pos = match cache
+                .iter()
+                .position(|e| e.key == key && e.compile_opts == compile_opts)
+            {
+                Some(pos) => pos,
+                None => {
+                    if cache.len() >= FILEPAT_CACHE_SLOTS {
+                        let old = cache.remove(0);
+                        free_progs(old.progs);
+                    }
+                    cache.push(FilePatList {
+                        key: key.to_vec(),
+                        compile_opts,
+                        progs: Vec::new(),
+                        pending: 0,
+                        failed: false,
+                    });
+                    cache.len() - 1
+                }
+            };
+            let entry = &mut cache[pos];
+            for (prog, dirs) in &mut entry.progs {
+                if matches(ptr::null_mut(), prog, full, short, tail, *dirs) {
+                    return true;
+                }
+            }
+            // Parts past the compiled prefix run in order like upstream `match_file_list`:
+            // stop at the first match, and once a part fails, never cache it or anything
+            // after it, so its error is raised again on every call.
+            let mut p = list.add(entry.pending);
+            while *p != 0 {
+                let start = p.offset_from(list) as usize;
+                reovim_upcall_l2_pat_copy_option_part(
+                    &mut p,
+                    scratch,
+                    cap,
+                    c",".as_ptr().cast_mut().cast(),
+                );
+                let mut dirs = 0;
+                let pat = translate(scratch, ptr::null(), &mut dirs, 0);
+                if pat.is_null() {
+                    if !entry.failed {
+                        entry.failed = true;
+                        entry.pending = start;
+                    }
+                    return false;
+                }
+                let dirs = i32::from(dirs);
+                let hit = if entry.failed {
+                    matches(pat, ptr::null_mut(), full, short, tail, dirs)
+                } else {
+                    let prog = reovim_upcall_l2_pat_regcomp(pat, 1);
+                    if prog.is_null() {
+                        entry.failed = true;
+                        entry.pending = start;
+                        false
+                    } else {
+                        entry.progs.push((prog, dirs));
+                        entry.pending = p.offset_from(list) as usize;
+                        let last = entry.progs.last_mut().unwrap();
+                        matches(ptr::null_mut(), &mut last.0, full, short, tail, dirs)
                     }
                 };
-                let entry = &mut cache[pos];
-                for (prog, dirs) in &mut entry.progs {
-                    if self.matches(ptr::null_mut(), prog, full, short, tail, *dirs) {
-                        return true;
-                    }
+                reovim_xfree(pat.cast());
+                if hit {
+                    return true;
                 }
-                // Parts past the compiled prefix run in order like upstream `match_file_list`:
-                // stop at the first match, and once a part fails, never cache it or anything
-                // after it, so its error is raised again on every call.
-                let mut p = list.add(entry.pending);
-                while *p != 0 {
-                    let start = p.offset_from(list) as usize;
-                    reovim_upcall_l2_pat_copy_option_part(
-                        &mut p,
-                        scratch,
-                        cap,
-                        c",".as_ptr().cast_mut().cast(),
-                    );
-                    let mut dirs = 0;
-                    let pat = self.translate(scratch, ptr::null(), &mut dirs, 0);
-                    if pat.is_null() {
-                        if !entry.failed {
-                            entry.failed = true;
-                            entry.pending = start;
-                        }
-                        return false;
-                    }
-                    let dirs = i32::from(dirs);
-                    let hit = if entry.failed {
-                        self.matches(pat, ptr::null_mut(), full, short, tail, dirs)
-                    } else {
-                        let prog = reovim_upcall_l2_pat_regcomp(pat, 1);
-                        if prog.is_null() {
-                            entry.failed = true;
-                            entry.pending = start;
-                            false
-                        } else {
-                            entry.progs.push((prog, dirs));
-                            entry.pending = p.offset_from(list) as usize;
-                            let last = entry.progs.last_mut().unwrap();
-                            self.matches(ptr::null_mut(), &mut last.0, full, short, tail, dirs)
-                        }
-                    };
-                    reovim_xfree(pat.cast(), &raw const reovim_allocation_host);
-                    if hit {
-                        return true;
-                    }
-                }
-                false
-            })
-        }
+            }
+            false
+        })
     }
 }
 

@@ -138,14 +138,13 @@ unsafe fn command(pats: &[*mut u8], style: Style, name: &[u8], flags: i32) -> (V
             let fish = {
                 #[cfg(unix)]
                 {
-                    let msg = &reovim_message_core_host;
                     bytes(crate::paths::reovim_path_invocation(
                         *(&raw const crate::startup::globals_retired::p_sh).cast::<*mut u8>(),
                         ptr::null_mut(),
                         1,
                         ascii_alpha,
-                        msg.breaks(),
-                        *msg.arabic() != 0 && *msg.bidi() == 0,
+                        crate::message::host::breaks(),
+                        *crate::message::host::arabic() != 0 && *crate::message::host::bidi() == 0,
                     ))
                     .starts_with(b"fish")
                 }
@@ -201,9 +200,8 @@ unsafe fn command(pats: &[*mut u8], style: Style, name: &[u8], flags: i32) -> (V
 unsafe fn wild_error(command_failed: bool, flags: i32) {
     unsafe {
         if flags & SILENT == 0 {
-            let h = &reovim_message_core_host;
             if command_failed {
-                message::reovim_msg_putchar(10, h);
+                message::reovim_msg_putchar(10);
                 *(&raw mut crate::startup::globals_retired::cmdline_row).cast::<i32>() =
                     *(&raw const crate::startup::globals_retired::Rows).cast::<i32>() - 1;
             }
@@ -212,9 +210,8 @@ unsafe fn wild_error(command_failed: bool, flags: i32) {
                     (&raw const crate::startup::globals_retired::e_wildexpand).cast(),
                 ),
                 0,
-                h,
             );
-            message::reovim_msg_start(h);
+            message::reovim_msg_start();
         }
     }
 }

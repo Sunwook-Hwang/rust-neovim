@@ -1,5 +1,5 @@
 //! Counted binary values and truncated text lines in editor-owned stdio streams.
-use crate::allocation::{AllocationHost, reovim_time_to_bytes, reovim_xfree, reovim_xmallocz};
+use crate::allocation::{reovim_time_to_bytes, reovim_xfree, reovim_xmallocz};
 use core::{ffi::c_void, ptr};
 
 #[cfg(target_os = "linux")]
@@ -60,17 +60,13 @@ pub unsafe extern "C" fn reovim_fileio_read_number(stream: *mut c_void, width: u
 }
 
 #[allow(dead_code)]
-pub unsafe extern "C" fn reovim_fileio_read_string(
-    stream: *mut c_void,
-    len: usize,
-    allocation: *const AllocationHost,
-) -> *mut u8 {
+pub unsafe extern "C" fn reovim_fileio_read_string(stream: *mut c_void, len: usize) -> *mut u8 {
     unsafe {
-        let buf = reovim_xmallocz(len, allocation).cast::<u8>();
+        let buf = reovim_xmallocz(len).cast::<u8>();
         for i in 0..len {
             let byte = fgetc(stream);
             if byte < 0 {
-                reovim_xfree(buf.cast(), allocation);
+                reovim_xfree(buf.cast());
                 return ptr::null_mut();
             }
             *buf.add(i) = byte as u8;
@@ -95,14 +91,10 @@ pub unsafe extern "C" fn reovim_fileio_put_bytes(
     }
 }
 
-pub unsafe extern "C" fn reovim_fileio_put_time(
-    stream: *mut c_void,
-    time: i64,
-    allocation: *const AllocationHost,
-) -> i32 {
+pub unsafe extern "C" fn reovim_fileio_put_time(stream: *mut c_void, time: i64) -> i32 {
     unsafe {
         let mut bytes = [0u8; 8];
-        reovim_time_to_bytes(time, bytes.as_mut_ptr(), allocation);
+        reovim_time_to_bytes(time, bytes.as_mut_ptr());
         // The pinned API compares the number of one-byte items written to one.
         i32::from(fwrite(bytes.as_ptr().cast(), 1, bytes.len(), stream) == 1)
     }

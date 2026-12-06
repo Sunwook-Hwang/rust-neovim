@@ -8,13 +8,13 @@
 )]
 
 use super::{
-    BlockDef, OpsHost, RedoVisual, reovim_adjust_cursor_eol, reovim_block_prep,
-    reovim_charwise_block_prep, reovim_clear_oparg, reovim_cursor_pos_info,
-    reovim_did_set_operatorfunc, reovim_do_addsub, reovim_do_join, reovim_do_pending_operator,
-    reovim_get_extra_op_char, reovim_get_op_char, reovim_get_op_type, reovim_get_region_bytecount,
-    reovim_op_addsub, reovim_op_change, reovim_op_delete, reovim_op_insert, reovim_op_is_change,
-    reovim_op_on_lines, reovim_op_shift, reovim_op_tilde, reovim_reset_lbr, reovim_restore_lbr,
-    reovim_set_ref_in_opfunc, reovim_shift_line, reovim_skip_comment, reovim_swapchar,
+    BlockDef, RedoVisual, reovim_adjust_cursor_eol, reovim_block_prep, reovim_charwise_block_prep,
+    reovim_clear_oparg, reovim_cursor_pos_info, reovim_did_set_operatorfunc, reovim_do_addsub,
+    reovim_do_join, reovim_do_pending_operator, reovim_get_extra_op_char, reovim_get_op_char,
+    reovim_get_op_type, reovim_get_region_bytecount, reovim_op_addsub, reovim_op_change,
+    reovim_op_delete, reovim_op_insert, reovim_op_is_change, reovim_op_on_lines, reovim_op_shift,
+    reovim_op_tilde, reovim_reset_lbr, reovim_restore_lbr, reovim_set_ref_in_opfunc,
+    reovim_shift_line, reovim_skip_comment, reovim_swapchar,
 };
 use crate::options::OptionSet;
 use crate::value::{Callback, CallbackPayload, mbyte::Position};
@@ -1892,177 +1892,175 @@ unsafe extern "C-unwind" fn reovim_ops_set_indent(size: i32, changed: bool) {
     unsafe { set_indent(size, if changed { SIN_CHANGED } else { 0 }) };
 }
 
-#[unsafe(no_mangle)]
-pub static reovim_ops_host: OpsHost = OpsHost(0);
-
-impl OpsHost {
+#[allow(dead_code)]
+pub(crate) mod ops_hf {
+    use super::*;
     #[inline(always)]
-    pub(super) fn current_buf(&self) -> *mut *mut c_void {
+    pub(crate) fn current_buf() -> *mut *mut c_void {
         (&raw mut crate::startup::globals_retired::curbuf).cast::<*mut c_void>()
     }
     #[inline(always)]
-    pub(super) fn current_win(&self) -> *mut *mut c_void {
+    pub(crate) fn current_win() -> *mut *mut c_void {
         (&raw mut crate::startup::globals_retired::curwin).cast::<*mut c_void>()
     }
     #[inline(always)]
-    pub(super) fn opchars(&self) -> *const u8 {
-        opchars.as_ptr().cast()
+    pub(crate) fn opchars() -> *const u8 {
+        super::opchars.as_ptr().cast()
     }
     #[inline(always)]
-    pub(super) fn opchars_len(&self) -> usize {
-        opchars.len()
+    pub(crate) fn opchars_len() -> usize {
+        super::opchars.len()
     }
     #[inline(always)]
-    pub(super) fn shiftround(&self) -> *const i32 {
+    pub(crate) fn shiftround() -> *const i32 {
         (&raw const crate::startup::globals_retired::p_sr).cast::<i32>()
     }
     #[inline(always)]
-    pub(super) fn report(&self) -> *const i64 {
+    pub(crate) fn report() -> *const i64 {
         (&raw const crate::startup::globals_retired::p_report).cast::<i64>()
     }
     #[inline(always)]
-    pub(super) fn state(&self) -> *mut i32 {
+    pub(crate) fn state() -> *mut i32 {
         (&raw mut crate::startup::globals_retired::State).cast::<i32>()
     }
     #[inline(always)]
-    pub(super) fn revins(&self) -> *mut i32 {
+    pub(crate) fn revins() -> *mut i32 {
         (&raw mut crate::startup::globals_retired::p_ri).cast::<i32>()
     }
     #[inline(always)]
-    pub(super) fn win_cursor(&self) -> usize {
+    pub(crate) fn win_cursor() -> usize {
         WIN_CURSOR
     }
     #[inline(always)]
-    pub(super) fn op_start(&self) -> usize {
+    pub(crate) fn op_start() -> usize {
         OP_START
     }
     #[inline(always)]
-    pub(super) fn op_end(&self) -> usize {
+    pub(crate) fn op_end() -> usize {
         OP_END
     }
     #[inline(always)]
-    pub(super) fn op_motion_type(&self) -> usize {
+    pub(crate) fn op_motion_type() -> usize {
         OP_MOTION_TYPE
     }
     #[inline(always)]
-    pub(super) fn op_line_count(&self) -> usize {
+    pub(crate) fn op_line_count() -> usize {
         OP_LINE_COUNT
     }
     #[inline(always)]
-    pub(super) fn op_type(&self) -> usize {
+    pub(crate) fn op_type() -> usize {
         OP_TYPE
     }
     #[inline(always)]
-    pub(super) fn buf_op_start(&self) -> usize {
+    pub(crate) fn buf_op_start() -> usize {
         BUF_OP_START
     }
     #[inline(always)]
-    pub(super) fn buf_op_end(&self) -> usize {
+    pub(crate) fn buf_op_end() -> usize {
         BUF_OP_END
     }
     #[inline(always)]
-    pub(super) fn buf_sw(&self) -> usize {
+    pub(crate) fn buf_sw() -> usize {
         BUF_P_SW
     }
     #[inline(always)]
-    pub(super) fn buf_ts(&self) -> usize {
+    pub(crate) fn buf_ts() -> usize {
         BUF_P_TS
     }
     #[inline(always)]
-    pub(super) fn buf_vts_array(&self) -> usize {
+    pub(crate) fn buf_vts_array() -> usize {
         BUF_P_VTS_ARRAY
     }
     #[inline(always)]
-    pub(super) unsafe fn internal_error(&self, a0: *const u8) {
-        unsafe { internal_error(a0) }
+    pub(crate) unsafe fn internal_error(a0: *const u8) {
+        unsafe { super::internal_error(a0) }
     }
     #[inline(always)]
-    pub(super) unsafe fn u_save(&self, a0: i32, a1: i32) -> i32 {
-        unsafe { u_save(a0, a1) }
+    pub(crate) unsafe fn u_save(a0: i32, a1: i32) -> i32 {
+        unsafe { super::u_save(a0, a1) }
     }
     #[inline(always)]
-    pub(super) unsafe fn cursor_line(&self) -> *mut u8 {
+    pub(crate) unsafe fn cursor_line() -> *mut u8 {
         unsafe { get_cursor_line_ptr() }
     }
     #[inline(always)]
-    pub(super) unsafe fn preprocs_left(&self) -> bool {
-        unsafe { preprocs_left() }
+    pub(crate) unsafe fn preprocs_left() -> bool {
+        unsafe { super::preprocs_left() }
     }
     #[inline(always)]
-    pub(super) unsafe fn beginline_sol_fix(&self) {
+    pub(crate) unsafe fn beginline_sol_fix() {
         unsafe { reovim_ops_beginline_sol_fix() }
     }
     #[inline(always)]
-    pub(super) unsafe fn fold_open_cursor(&self) {
+    pub(crate) unsafe fn fold_open_cursor() {
         unsafe { foldOpenCursor() }
     }
     #[inline(always)]
-    pub(super) unsafe fn shift_message(&self, a0: i32, a1: bool, a2: i32) {
+    pub(crate) unsafe fn shift_message(a0: i32, a1: bool, a2: i32) {
         unsafe { reovim_ops_shift_message(a0, a1, a2) }
     }
     #[inline(always)]
-    pub(super) unsafe fn lockmarks(&self) -> bool {
+    pub(crate) unsafe fn lockmarks() -> bool {
         unsafe { reovim_ops_lockmarks() }
     }
     #[inline(always)]
-    pub(super) unsafe fn line_len(&self, a0: i32) -> i32 {
+    pub(crate) unsafe fn line_len(a0: i32) -> i32 {
         unsafe { ml_get_len(a0) }
     }
     #[inline(always)]
-    pub(super) unsafe fn changed_lines(&self, a0: i32, a1: i32) {
+    pub(crate) unsafe fn changed_lines(a0: i32, a1: i32) {
         unsafe { reovim_ops_changed_lines(a0, a1) }
     }
     #[inline(always)]
-    pub(super) unsafe fn indent(&self) -> i32 {
+    pub(crate) unsafe fn indent() -> i32 {
         unsafe { get_indent() }
     }
     #[inline(always)]
-    pub(super) fn op_start_vcol(&self) -> usize {
+    pub(crate) fn op_start_vcol() -> usize {
         OP_START_VCOL
     }
     #[inline(always)]
-    pub(super) fn op_end_vcol(&self) -> usize {
+    pub(crate) fn op_end_vcol() -> usize {
         OP_END_VCOL
     }
     #[inline(always)]
-    pub(super) fn buf_et(&self) -> usize {
+    pub(crate) fn buf_et() -> usize {
         BUF_P_ET
     }
     #[inline(always)]
-    pub(super) fn buf_visual_end(&self) -> usize {
+    pub(crate) fn buf_visual_end() -> usize {
         BUF_VISUAL_END
     }
     #[inline(always)]
-    pub(super) unsafe fn sw_value_indent(&self, a0: bool) -> i32 {
+    pub(crate) unsafe fn sw_value_indent(a0: bool) -> i32 {
         unsafe { reovim_ops_sw_value_indent(a0) }
     }
     #[inline(always)]
-    pub(super) unsafe fn block_prep(&self, a0: *mut c_void, a1: *mut BlockDef, a2: i32, a3: bool) {
+    pub(crate) unsafe fn block_prep(a0: *mut c_void, a1: *mut BlockDef, a2: i32, a3: bool) {
         unsafe { reovim_ops_block_prep(a0, a1, a2, a3) }
     }
     #[inline(always)]
-    pub(super) unsafe fn cursor_line_len(&self) -> i32 {
+    pub(crate) unsafe fn cursor_line_len() -> i32 {
         unsafe { get_cursor_line_len() }
     }
     #[inline(always)]
-    pub(super) unsafe fn ptr2len(&self, a0: *const u8) -> i32 {
+    pub(crate) unsafe fn ptr2len(a0: *const u8) -> i32 {
         unsafe { reovim_ops_ptr2len(a0) }
     }
     #[inline(always)]
-    pub(super) unsafe fn white_right(&self, a0: *mut u8, a1: *mut i32, a2: *mut i32) -> *mut u8 {
+    pub(crate) unsafe fn white_right(a0: *mut u8, a1: *mut i32, a2: *mut i32) -> *mut u8 {
         unsafe { reovim_ops_white_right(a0, a1, a2) }
     }
     #[inline(always)]
-    pub(super) unsafe fn white_left(&self, a0: *mut u8, a1: *mut u8, a2: *mut i32) -> *mut u8 {
+    pub(crate) unsafe fn white_left(a0: *mut u8, a1: *mut u8, a2: *mut i32) -> *mut u8 {
         unsafe { reovim_ops_white_left(a0, a1, a2) }
     }
     #[inline(always)]
-    pub(super) unsafe fn verbatim_end(&self, a0: *mut u8, a1: *mut i32, a2: i32) -> *mut u8 {
+    pub(crate) unsafe fn verbatim_end(a0: *mut u8, a1: *mut i32, a2: i32) -> *mut u8 {
         unsafe { reovim_ops_verbatim_end(a0, a1, a2) }
     }
     #[inline(always)]
-    pub(super) unsafe fn tabstop_fromto(
-        &self,
+    pub(crate) unsafe fn tabstop_fromto(
         a0: i32,
         a1: i32,
         a2: i32,
@@ -2070,228 +2068,218 @@ impl OpsHost {
         a4: *mut i32,
         a5: *mut i32,
     ) {
-        unsafe { tabstop_fromto(a0, a1, a2, a3, a4, a5) }
+        unsafe { super::tabstop_fromto(a0, a1, a2, a3, a4, a5) }
     }
     #[inline(always)]
-    pub(super) unsafe fn xmalloc(&self, a0: usize) -> *mut u8 {
+    pub(crate) unsafe fn xmalloc(a0: usize) -> *mut u8 {
         unsafe { reovim_ops_xmalloc(a0) }
     }
     #[inline(always)]
-    pub(super) unsafe fn ml_replace(&self, a0: i32, a1: *mut u8) {
+    pub(crate) unsafe fn ml_replace(a0: i32, a1: *mut u8) {
         unsafe { reovim_ops_ml_replace(a0, a1) }
     }
     #[inline(always)]
-    pub(super) unsafe fn changed_bytes(&self, a0: i32, a1: i32) {
-        unsafe { changed_bytes(a0, a1) }
+    pub(crate) unsafe fn changed_bytes(a0: i32, a1: i32) {
+        unsafe { super::changed_bytes(a0, a1) }
     }
     #[inline(always)]
-    pub(super) unsafe fn splice_cols(&self, a0: i32, a1: i32, a2: i32, a3: i32) {
+    pub(crate) unsafe fn splice_cols(a0: i32, a1: i32, a2: i32, a3: i32) {
         unsafe { reovim_ops_splice_cols(a0, a1, a2, a3) }
     }
     #[inline(always)]
-    pub(super) unsafe fn line(&self, a0: i32) -> *mut u8 {
+    pub(crate) unsafe fn line(a0: i32) -> *mut u8 {
         unsafe { reovim_ops_line(a0) }
     }
     #[inline(always)]
-    pub(super) unsafe fn head_off(&self, a0: *const u8, a1: *const u8) -> i32 {
+    pub(crate) unsafe fn head_off(a0: *const u8, a1: *const u8) -> i32 {
         unsafe { utf_head_off(a0, a1) }
     }
     #[inline(always)]
-    pub(super) fn op_inclusive(&self) -> usize {
+    pub(crate) fn op_inclusive() -> usize {
         OP_INCLUSIVE
     }
     #[inline(always)]
-    pub(super) fn op_is_visual(&self) -> usize {
+    pub(crate) fn op_is_visual() -> usize {
         OP_IS_VISUAL
     }
     #[inline(always)]
-    pub(super) fn buf_line_textlen(&self) -> usize {
+    pub(crate) fn buf_line_textlen() -> usize {
         BUF_ML_LINE_TEXTLEN
     }
     #[inline(always)]
-    pub(super) fn restart_edit(&self) -> *mut i32 {
-        &raw mut (*restart_edit())
+    pub(crate) fn restart_edit() -> *mut i32 {
+        &raw mut (*super::restart_edit())
     }
     #[inline(always)]
-    pub(super) unsafe fn line_mut(&self, a0: i32) -> *mut u8 {
+    pub(crate) unsafe fn line_mut(a0: i32) -> *mut u8 {
         unsafe { reovim_ops_line_mut(a0) }
     }
     #[inline(always)]
-    pub(super) unsafe fn splice_pending(&self) -> bool {
+    pub(crate) unsafe fn splice_pending() -> bool {
         unsafe { reovim_ops_splice_pending() }
     }
     #[inline(always)]
-    pub(super) unsafe fn ins_char(&self, a0: i32) {
-        unsafe { ins_char(a0) }
+    pub(crate) unsafe fn ins_char(a0: i32) {
+        unsafe { super::ins_char(a0) }
     }
     #[inline(always)]
-    pub(super) unsafe fn dec_cursor(&self) -> i32 {
-        unsafe { dec_cursor() }
+    pub(crate) unsafe fn dec_cursor() -> i32 {
+        unsafe { super::dec_cursor() }
     }
     #[inline(always)]
-    pub(super) unsafe fn dec(&self, a0: *mut Position) -> i32 {
-        unsafe { dec(a0) }
+    pub(crate) unsafe fn dec(a0: *mut Position) -> i32 {
+        unsafe { super::dec(a0) }
     }
     #[inline(always)]
-    pub(super) unsafe fn inc(&self, a0: *mut Position) -> i32 {
-        unsafe { inc(a0) }
+    pub(crate) unsafe fn inc(a0: *mut Position) -> i32 {
+        unsafe { super::inc(a0) }
     }
     #[inline(always)]
-    pub(super) unsafe fn pos_len(&self, a0: *mut Position) -> i32 {
+    pub(crate) unsafe fn pos_len(a0: *mut Position) -> i32 {
         unsafe { reovim_ops_pos_len(a0) }
     }
     #[inline(always)]
-    pub(super) unsafe fn pos_ptr(&self, a0: *mut Position) -> *mut u8 {
+    pub(crate) unsafe fn pos_ptr(a0: *mut Position) -> *mut u8 {
         unsafe { reovim_ops_pos_ptr(a0) }
     }
     #[inline(always)]
-    pub(super) unsafe fn changed_lines_col(&self, a0: i32, a1: i32, a2: i32) {
+    pub(crate) unsafe fn changed_lines_col(a0: i32, a1: i32, a2: i32) {
         unsafe { reovim_ops_changed_lines_col(a0, a1, a2) }
     }
     #[inline(always)]
-    pub(super) unsafe fn redraw_inverted(&self) {
+    pub(crate) unsafe fn redraw_inverted() {
         unsafe { reovim_ops_redraw_inverted() }
     }
     #[inline(always)]
-    pub(super) unsafe fn changed_message(&self, a0: i32) {
+    pub(crate) unsafe fn changed_message(a0: i32) {
         unsafe { reovim_ops_changed_message(a0) }
     }
     #[inline(always)]
-    pub(super) unsafe fn gchar_pos(&self, a0: *mut Position) -> i32 {
-        unsafe { gchar_pos(a0) }
+    pub(crate) unsafe fn gchar_pos(a0: *mut Position) -> i32 {
+        unsafe { super::gchar_pos(a0) }
     }
     #[inline(always)]
-    pub(super) unsafe fn islower(&self, a0: i32) -> bool {
+    pub(crate) unsafe fn islower(a0: i32) -> bool {
         unsafe { mb_islower(a0) }
     }
     #[inline(always)]
-    pub(super) unsafe fn isupper(&self, a0: i32) -> bool {
+    pub(crate) unsafe fn isupper(a0: i32) -> bool {
         unsafe { mb_isupper(a0) }
     }
     #[inline(always)]
-    pub(super) unsafe fn toupper(&self, a0: i32) -> i32 {
+    pub(crate) unsafe fn toupper(a0: i32) -> i32 {
         unsafe { mb_toupper(a0) }
     }
     #[inline(always)]
-    pub(super) unsafe fn tolower(&self, a0: i32) -> i32 {
+    pub(crate) unsafe fn tolower(a0: i32) -> i32 {
         unsafe { mb_tolower(a0) }
     }
     #[inline(always)]
-    pub(super) unsafe fn del_bytes(&self, a0: i32) {
+    pub(crate) unsafe fn del_bytes(a0: i32) {
         unsafe { reovim_ops_del_bytes(a0) }
     }
     #[inline(always)]
-    pub(super) unsafe fn char_len(&self, a0: *const u8) -> i32 {
+    pub(crate) unsafe fn char_len(a0: *const u8) -> i32 {
         unsafe { reovim_ops_char_len(a0) }
     }
     #[inline(always)]
-    pub(super) unsafe fn cursor_pos(&self) -> *mut u8 {
+    pub(crate) unsafe fn cursor_pos() -> *mut u8 {
         unsafe { get_cursor_pos_ptr() }
     }
     #[inline(always)]
-    pub(super) unsafe fn ve_state(&self) -> u32 {
+    pub(crate) unsafe fn ve_state() -> u32 {
         unsafe { reovim_ops_ve_state() }
     }
     #[inline(always)]
-    pub(super) unsafe fn gchar_cursor(&self) -> i32 {
-        unsafe { gchar_cursor() }
+    pub(crate) unsafe fn gchar_cursor() -> i32 {
+        unsafe { super::gchar_cursor() }
     }
     #[inline(always)]
-    pub(super) fn op_regname(&self) -> usize {
+    pub(crate) fn op_regname() -> usize {
         OP_REGNAME
     }
     #[inline(always)]
-    pub(super) fn op_end_adjusted(&self) -> usize {
+    pub(crate) fn op_end_adjusted() -> usize {
         OP_END_ADJUSTED
     }
     #[inline(always)]
-    pub(super) fn op_excl_tr_ws(&self) -> usize {
+    pub(crate) fn op_excl_tr_ws() -> usize {
         OP_EXCL_TR_WS
     }
     #[inline(always)]
-    pub(super) fn cap_oap(&self) -> usize {
+    pub(crate) fn cap_oap() -> usize {
         CAP_OAP
     }
     #[inline(always)]
-    pub(super) fn cap_nchar(&self) -> usize {
+    pub(crate) fn cap_nchar() -> usize {
         CAP_NCHAR
     }
     #[inline(always)]
-    pub(super) fn cap_count0(&self) -> usize {
+    pub(crate) fn cap_count0() -> usize {
         CAP_COUNT0
     }
     #[inline(always)]
-    pub(super) fn cap_count1(&self) -> usize {
+    pub(crate) fn cap_count1() -> usize {
         CAP_COUNT1
     }
     #[inline(always)]
-    pub(super) fn cap_arg(&self) -> usize {
+    pub(crate) fn cap_arg() -> usize {
         CAP_ARG
     }
     #[inline(always)]
-    pub(super) fn cap_retval(&self) -> usize {
+    pub(crate) fn cap_retval() -> usize {
         CAP_RETVAL
     }
     #[inline(always)]
-    pub(super) fn redo_visual(&self) -> *mut RedoVisual {
+    pub(crate) fn redo_visual() -> *mut RedoVisual {
         &raw mut reovim_redo_VIsual
     }
     #[inline(always)]
-    pub(super) fn finish_op(&self) -> *const bool {
-        (&raw mut (*finish_op())).cast_const()
+    pub(crate) fn finish_op() -> *const bool {
+        (&raw mut (*super::finish_op())).cast_const()
     }
     #[inline(always)]
-    pub(super) fn visual_select(&self) -> *mut bool {
+    pub(crate) fn visual_select() -> *mut bool {
         (&raw mut crate::startup::globals_retired::VIsual_select).cast::<bool>()
     }
     #[inline(always)]
-    pub(super) fn visual_reselect(&self) -> *mut i32 {
+    pub(crate) fn visual_reselect() -> *mut i32 {
         (&raw mut crate::startup::globals_retired::VIsual_reselect).cast::<i32>()
     }
     #[inline(always)]
-    pub(crate) fn resel_visual_mode(&self) -> *mut i32 {
+    pub(crate) fn resel_visual_mode() -> *mut i32 {
         (&raw mut crate::startup::globals_retired::resel_VIsual_mode).cast::<i32>()
     }
     #[inline(always)]
-    pub(crate) fn resel_visual_vcol(&self) -> *mut i32 {
+    pub(crate) fn resel_visual_vcol() -> *mut i32 {
         (&raw mut crate::startup::globals_retired::resel_VIsual_vcol).cast::<i32>()
     }
     #[inline(always)]
-    pub(crate) fn resel_visual_line_count(&self) -> *mut i32 {
+    pub(crate) fn resel_visual_line_count() -> *mut i32 {
         (&raw mut crate::startup::globals_retired::resel_VIsual_line_count).cast::<i32>()
     }
     #[inline(always)]
-    pub(super) fn key_typed(&self) -> *const bool {
+    pub(crate) fn key_typed() -> *const bool {
         (&raw const crate::startup::globals_retired::KeyTyped).cast::<bool>()
     }
     #[inline(always)]
-    pub(super) fn startofline(&self) -> *const i32 {
+    pub(crate) fn startofline() -> *const i32 {
         (&raw const crate::startup::globals_retired::p_sol).cast::<i32>()
     }
     #[inline(always)]
-    pub(super) fn motion_force(&self) -> *mut i32 {
-        &raw mut (*motion_force())
+    pub(crate) fn motion_force() -> *mut i32 {
+        &raw mut (*super::motion_force())
     }
     #[inline(always)]
-    pub(super) unsafe fn is_lua_key(&self, a0: i32) -> bool {
+    pub(crate) unsafe fn is_lua_key(a0: i32) -> bool {
         unsafe { reovim_ops_is_lua_key(a0) }
     }
     #[inline(always)]
-    pub(super) unsafe fn prep_redo(
-        &self,
-        a0: i32,
-        a1: i32,
-        a2: i32,
-        a3: i32,
-        a4: i32,
-        a5: i32,
-        a6: i32,
-    ) {
-        unsafe { prep_redo(a0, a1, a2, a3, a4, a5, a6) }
+    pub(crate) unsafe fn prep_redo(a0: i32, a1: i32, a2: i32, a3: i32, a4: i32, a5: i32, a6: i32) {
+        unsafe { super::prep_redo(a0, a1, a2, a3, a4, a5, a6) }
     }
     #[inline(always)]
-    pub(super) unsafe fn prep_redo_num2(
-        &self,
+    pub(crate) unsafe fn prep_redo_num2(
         a0: i32,
         a1: i32,
         a2: i32,
@@ -2301,79 +2289,78 @@ impl OpsHost {
         a6: i32,
         a7: i32,
     ) {
-        unsafe { prep_redo_num2(a0, a1, a2, a3, a4, a5, a6, a7) }
+        unsafe { super::prep_redo_num2(a0, a1, a2, a3, a4, a5, a6, a7) }
     }
     #[inline(always)]
-    pub(super) unsafe fn redo_append_cmd(&self, a0: *mut c_void) {
+    pub(crate) unsafe fn redo_append_cmd(a0: *mut c_void) {
         unsafe { reovim_ops_redo_append_cmd(a0) }
     }
     #[inline(always)]
-    pub(super) unsafe fn validated_virtcol(&self) -> i32 {
+    pub(crate) unsafe fn validated_virtcol() -> i32 {
         unsafe { reovim_ops_validated_virtcol() }
     }
     #[inline(always)]
-    pub(super) unsafe fn save_visual_for_gv(&self) {
+    pub(crate) unsafe fn save_visual_for_gv() {
         unsafe { reovim_ops_save_visual_for_gv() }
     }
     #[inline(always)]
-    pub(super) unsafe fn unadjust_for_sel(&self) -> bool {
-        unsafe { unadjust_for_sel() }
+    pub(crate) unsafe fn unadjust_for_sel() -> bool {
+        unsafe { super::unadjust_for_sel() }
     }
     #[inline(always)]
-    pub(super) unsafe fn has_folding2(&self, a0: i32, a1: *mut i32, a2: *mut i32) -> bool {
+    pub(crate) unsafe fn has_folding2(a0: i32, a1: *mut i32, a2: *mut i32) -> bool {
         unsafe { reovim_ops_has_folding2(a0, a1, a2) }
     }
     #[inline(always)]
-    pub(super) unsafe fn invalidate_virtcol(&self) {
+    pub(crate) unsafe fn invalidate_virtcol() {
         unsafe { reovim_ops_invalidate_virtcol() }
     }
     #[inline(always)]
-    pub(super) unsafe fn check_pos_curwin_buf(&self, a0: *mut Position) {
+    pub(crate) unsafe fn check_pos_curwin_buf(a0: *mut Position) {
         unsafe { reovim_ops_check_pos_curwin_buf(a0) }
     }
     #[inline(always)]
-    pub(super) unsafe fn visual_ended(&self) {
+    pub(crate) unsafe fn visual_ended() {
         unsafe { reovim_ops_visual_ended() }
     }
     #[inline(always)]
-    pub(super) unsafe fn beep_cancel_redo(&self) {
+    pub(crate) unsafe fn beep_cancel_redo() {
         unsafe { reovim_ops_beep_cancel_redo() }
     }
     #[inline(always)]
-    pub(super) unsafe fn op_yank(&self, a0: *mut c_void, a1: bool) {
+    pub(crate) unsafe fn op_yank(a0: *mut c_void, a1: bool) {
         unsafe { reovim_ops_op_yank(a0, a1) }
     }
     #[inline(always)]
-    pub(super) unsafe fn record_changedtick_i(&self) {
+    pub(crate) unsafe fn record_changedtick_i() {
         unsafe { reovim_ops_record_changedtick_i() }
     }
     #[inline(always)]
-    pub(super) unsafe fn filter_redo(&self) {
+    pub(crate) unsafe fn filter_redo() {
         unsafe { reovim_ops_filter_redo() }
     }
     #[inline(always)]
-    pub(super) unsafe fn op_reindent_internal(&self, a0: *mut c_void) {
+    pub(crate) unsafe fn op_reindent_internal(a0: *mut c_void) {
         unsafe { reovim_ops_op_reindent_internal(a0) }
     }
     #[inline(always)]
-    pub(super) unsafe fn has_formatexpr(&self) -> bool {
+    pub(crate) unsafe fn has_formatexpr() -> bool {
         unsafe { reovim_ops_has_formatexpr() }
     }
     #[inline(always)]
-    pub(super) unsafe fn op_formatexpr(&self, a0: *mut c_void) {
+    pub(crate) unsafe fn op_formatexpr(a0: *mut c_void) {
         unsafe { reovim_ops_op_formatexpr(a0) }
     }
     #[inline(always)]
-    pub(super) unsafe fn op_format(&self, a0: *mut c_void, a1: bool) {
+    pub(crate) unsafe fn op_format(a0: *mut c_void, a1: bool) {
         unsafe { reovim_ops_op_format(a0, a1) }
     }
     #[inline(always)]
-    pub(super) unsafe fn fold_create(&self, a0: *mut Position, a1: *mut Position) {
+    pub(crate) unsafe fn fold_create(a0: *mut Position, a1: *mut Position) {
         unsafe { reovim_ops_fold_create(a0, a1) }
     }
     #[inline(always)]
-    pub(super) unsafe fn fold_range(
-        &self,
+    pub(crate) unsafe fn fold_range(
         a0: *mut Position,
         a1: *mut Position,
         a2: bool,
@@ -2383,112 +2370,111 @@ impl OpsHost {
         unsafe { reovim_ops_fold_range(a0, a1, a2, a3, a4) }
     }
     #[inline(always)]
-    pub(super) unsafe fn fold_delete(&self, a0: i32, a1: i32, a2: bool, a3: bool) {
+    pub(crate) unsafe fn fold_delete(a0: i32, a1: i32, a2: bool, a3: bool) {
         unsafe { reovim_ops_fold_delete(a0, a1, a2, a3) }
     }
     #[inline(always)]
-    pub(super) unsafe fn clearopbeep(&self, a0: *mut c_void) {
+    pub(crate) unsafe fn clearopbeep(a0: *mut c_void) {
         unsafe { reovim_ops_clearopbeep(a0) }
     }
     #[inline(always)]
-    pub(super) unsafe fn clearop(&self, a0: *mut c_void) {
+    pub(crate) unsafe fn clearop(a0: *mut c_void) {
         unsafe { reovim_ops_clearop(a0) }
     }
     #[inline(always)]
-    pub(super) fn op_motion_force(&self) -> usize {
+    pub(crate) fn op_motion_force() -> usize {
         OP_MOTION_FORCE
     }
     #[inline(always)]
-    pub(super) unsafe fn modifiable(&self) -> bool {
+    pub(crate) unsafe fn modifiable() -> bool {
         unsafe { reovim_ops_modifiable() }
     }
     #[inline(always)]
-    pub(super) unsafe fn emsg_modifiable(&self) {
+    pub(crate) unsafe fn emsg_modifiable() {
         unsafe { reovim_ops_emsg_modifiable() }
     }
     #[inline(always)]
-    pub(super) unsafe fn apply_visual_select_reg(&self, a0: *mut c_void) {
+    pub(crate) unsafe fn apply_visual_select_reg(a0: *mut c_void) {
         unsafe { reovim_ops_apply_visual_select_reg(a0) }
     }
     #[inline(always)]
-    pub(super) unsafe fn inindent(&self, a0: i32) -> bool {
-        unsafe { inindent(a0) }
+    pub(crate) unsafe fn inindent(a0: i32) -> bool {
+        unsafe { super::inindent(a0) }
     }
     #[inline(always)]
-    pub(super) unsafe fn cpo_has(&self, a0: i32) -> bool {
+    pub(crate) unsafe fn cpo_has(a0: i32) -> bool {
         unsafe { reovim_ops_cpo_has(a0) }
     }
     #[inline(always)]
-    pub(super) unsafe fn delete_yank(&self, a0: *mut c_void) -> bool {
+    pub(crate) unsafe fn delete_yank(a0: *mut c_void) -> bool {
         unsafe { reovim_ops_delete_yank(a0) }
     }
     #[inline(always)]
-    pub(super) unsafe fn del_lines_undo(&self, a0: i32) {
+    pub(crate) unsafe fn del_lines_undo(a0: i32) {
         unsafe { reovim_ops_del_lines_undo(a0) }
     }
     #[inline(always)]
-    pub(super) unsafe fn beginline_for_change(&self) {
+    pub(crate) unsafe fn beginline_for_change() {
         unsafe { reovim_ops_beginline_for_change() }
     }
     #[inline(always)]
-    pub(super) unsafe fn truncate_line(&self, a0: bool) {
+    pub(crate) unsafe fn truncate_line(a0: bool) {
         unsafe { reovim_ops_truncate_line(a0) }
     }
     #[inline(always)]
-    pub(super) unsafe fn u_clearline(&self) {
+    pub(crate) unsafe fn u_clearline() {
         unsafe { reovim_ops_u_clearline() }
     }
     #[inline(always)]
-    pub(super) unsafe fn beginline(&self, a0: i32) {
-        unsafe { beginline(a0) }
+    pub(crate) unsafe fn beginline(a0: i32) {
+        unsafe { super::beginline(a0) }
     }
     #[inline(always)]
-    pub(super) unsafe fn display_dollar(&self, a0: i32) {
-        unsafe { display_dollar(a0) }
+    pub(crate) unsafe fn display_dollar(a0: i32) {
+        unsafe { super::display_dollar(a0) }
     }
     #[inline(always)]
-    pub(super) unsafe fn del_bytes_fix(&self, a0: i32, a1: bool, a2: bool) {
+    pub(crate) unsafe fn del_bytes_fix(a0: i32, a1: bool, a2: bool) {
         unsafe { reovim_ops_del_bytes_fix(a0, a1, a2) }
     }
     #[inline(always)]
-    pub(super) unsafe fn msgmore(&self, a0: i32) {
-        unsafe { msgmore(a0) }
+    pub(crate) unsafe fn msgmore(a0: i32) {
+        unsafe { super::msgmore(a0) }
     }
     #[inline(always)]
-    pub(super) fn op_empty(&self) -> usize {
+    pub(crate) fn op_empty() -> usize {
         OP_EMPTY
     }
     #[inline(always)]
-    pub(super) fn buf_op_start_orig(&self) -> usize {
+    pub(crate) fn buf_op_start_orig() -> usize {
         BUF_OP_START_ORIG
     }
     #[inline(always)]
-    pub(super) fn insstart(&self) -> *const Position {
+    pub(crate) fn insstart() -> *const Position {
         (&raw const crate::startup::globals_retired::Insstart).cast::<Position>()
     }
     #[inline(always)]
-    pub(super) unsafe fn char2cells(&self, a0: i32) -> i32 {
+    pub(crate) unsafe fn char2cells(a0: i32) -> i32 {
         unsafe { utf_char2cells(a0) }
     }
     #[inline(always)]
-    pub(super) unsafe fn char2len(&self, a0: i32) -> i32 {
+    pub(crate) unsafe fn char2len(a0: i32) -> i32 {
         utf_char2len(a0)
     }
     #[inline(always)]
-    pub(super) unsafe fn char2bytes(&self, a0: i32, a1: *mut u8) -> i32 {
+    pub(crate) unsafe fn char2bytes(a0: i32, a1: *mut u8) -> i32 {
         unsafe { utf_char2bytes(a0, a1) }
     }
     #[inline(always)]
-    pub(super) unsafe fn ml_append(&self, a0: i32, a1: *mut u8, a2: i32) {
+    pub(crate) unsafe fn ml_append(a0: i32, a1: *mut u8, a2: i32) {
         unsafe { reovim_ops_ml_append(a0, a1, a2) }
     }
     #[inline(always)]
-    pub(super) unsafe fn appended_lines_mark(&self, a0: i32, a1: i32) {
-        unsafe { appended_lines_mark(a0, a1) }
+    pub(crate) unsafe fn appended_lines_mark(a0: i32, a1: i32) {
+        unsafe { super::appended_lines_mark(a0, a1) }
     }
     #[inline(always)]
-    pub(super) unsafe fn extmark_splice(
-        &self,
+    pub(crate) unsafe fn extmark_splice(
         a0: i32,
         a1: i32,
         a2: i32,
@@ -2501,48 +2487,47 @@ impl OpsHost {
         unsafe { reovim_ops_extmark_splice(a0, a1, a2, a3, a4, a5, a6, a7) }
     }
     #[inline(always)]
-    pub(super) unsafe fn getviscol(&self) -> i32 {
-        unsafe { getviscol() }
+    pub(crate) unsafe fn getviscol() -> i32 {
+        unsafe { super::getviscol() }
     }
     #[inline(always)]
-    pub(super) unsafe fn getviscol2(&self, a0: i32, a1: i32) -> i32 {
-        unsafe { getviscol2(a0, a1) }
+    pub(crate) unsafe fn getviscol2(a0: i32, a1: i32) -> i32 {
+        unsafe { super::getviscol2(a0, a1) }
     }
     #[inline(always)]
-    pub(super) unsafe fn coladvance_force(&self, a0: i32) -> i32 {
-        unsafe { coladvance_force(a0) }
+    pub(crate) unsafe fn coladvance_force(a0: i32) -> i32 {
+        unsafe { super::coladvance_force(a0) }
     }
     #[inline(always)]
-    pub(super) unsafe fn update_screen(&self) {
+    pub(crate) unsafe fn update_screen() {
         unsafe { reovim_ops_update_screen() }
     }
     #[inline(always)]
-    pub(super) unsafe fn coladvance_force_ve_all(&self, a0: i32) {
+    pub(crate) unsafe fn coladvance_force_ve_all(a0: i32) {
         unsafe { reovim_ops_coladvance_force_ve_all(a0) }
     }
     #[inline(always)]
-    pub(super) unsafe fn whitecols_curline(&self) -> i32 {
+    pub(crate) unsafe fn whitecols_curline() -> i32 {
         unsafe { reovim_ops_whitecols_curline() }
     }
     #[inline(always)]
-    pub(super) unsafe fn edit_count(&self, a0: i32) {
+    pub(crate) unsafe fn edit_count(a0: i32) {
         unsafe { reovim_ops_edit_count(a0) }
     }
     #[inline(always)]
-    pub(super) fn visual(&self) -> *mut Position {
+    pub(crate) fn visual() -> *mut Position {
         (&raw mut crate::startup::globals_retired::VIsual).cast::<Position>()
     }
     #[inline(always)]
-    pub(super) unsafe fn msg_no_lines(&self) {
+    pub(crate) unsafe fn msg_no_lines() {
         unsafe { reovim_ops_msg_no_lines() }
     }
     #[inline(always)]
-    pub(super) unsafe fn fileformat_dos(&self) -> bool {
+    pub(crate) unsafe fn fileformat_dos() -> bool {
         unsafe { reovim_ops_fileformat_dos() }
     }
     #[inline(always)]
-    pub(super) unsafe fn getvcols_no_showbreak(
-        &self,
+    pub(crate) unsafe fn getvcols_no_showbreak(
         a0: *mut Position,
         a1: *mut Position,
         a2: *mut i32,
@@ -2551,24 +2536,23 @@ impl OpsHost {
         unsafe { reovim_ops_getvcols_no_showbreak(a0, a1, a2, a3) }
     }
     #[inline(always)]
-    pub(super) unsafe fn os_breakcheck(&self) {
-        unsafe { os_breakcheck() }
+    pub(crate) unsafe fn os_breakcheck() {
+        unsafe { super::os_breakcheck() }
     }
     #[inline(always)]
-    pub(super) unsafe fn block_prep_virtual(&self, a0: *mut c_void, a1: *mut BlockDef, a2: i32) {
+    pub(crate) unsafe fn block_prep_virtual(a0: *mut c_void, a1: *mut BlockDef, a2: i32) {
         unsafe { reovim_ops_block_prep_virtual(a0, a1, a2) }
     }
     #[inline(always)]
-    pub(super) unsafe fn buf_no_eol(&self) -> bool {
+    pub(crate) unsafe fn buf_no_eol() -> bool {
         unsafe { reovim_ops_buf_no_eol() }
     }
     #[inline(always)]
-    pub(super) unsafe fn bomb_size(&self) -> i32 {
+    pub(crate) unsafe fn bomb_size() -> i32 {
         unsafe { reovim_ops_bomb_size() }
     }
     #[inline(always)]
-    pub(super) unsafe fn pos_info_message(
-        &self,
+    pub(crate) unsafe fn pos_info_message(
         a0: bool,
         a1: i32,
         a2: *mut Position,
@@ -2580,84 +2564,83 @@ impl OpsHost {
         unsafe { reovim_ops_pos_info_message(a0, a1, a2, a3, a4, a5, a6) }
     }
     #[inline(always)]
-    pub(super) unsafe fn pos_info_dict(&self, a0: *mut c_void, a1: bool, a2: *const i64) {
+    pub(crate) unsafe fn pos_info_dict(a0: *mut c_void, a1: bool, a2: *const i64) {
         unsafe { reovim_ops_pos_info_dict(a0, a1, a2) }
     }
     #[inline(always)]
-    pub(super) fn win_buffer(&self) -> usize {
+    pub(crate) fn win_buffer() -> usize {
         WIN_BUFFER
     }
     #[inline(always)]
-    pub(super) fn joinspaces(&self) -> *const i32 {
+    pub(crate) fn joinspaces() -> *const i32 {
         (&raw const crate::startup::globals_retired::p_js).cast::<i32>()
     }
     #[inline(always)]
-    pub(super) fn splice_pending_count(&self) -> *mut i32 {
+    pub(crate) fn splice_pending_count() -> *mut i32 {
         (&raw mut crate::startup::globals_retired::curbuf_splice_pending).cast::<i32>()
     }
     #[inline(always)]
-    pub(super) unsafe fn has_format_option(&self, a0: i32) -> bool {
-        unsafe { has_format_option(a0) }
+    pub(crate) unsafe fn has_format_option(a0: i32) -> bool {
+        unsafe { super::has_format_option(a0) }
     }
     #[inline(always)]
-    pub(super) unsafe fn ptr2char(&self, a0: *const u8) -> i32 {
+    pub(crate) unsafe fn ptr2char(a0: *const u8) -> i32 {
         unsafe { utf_ptr2char(a0) }
     }
     #[inline(always)]
-    pub(super) unsafe fn eat_space(&self, a0: i32) -> bool {
+    pub(crate) unsafe fn eat_space(a0: i32) -> bool {
         utf_eat_space(a0)
     }
     #[inline(always)]
-    pub(super) unsafe fn join_splice(&self, a0: i32, a1: i32, a2: i32, a3: i32) {
+    pub(crate) unsafe fn join_splice(a0: i32, a1: i32, a2: i32, a3: i32) {
         unsafe { reovim_ops_join_splice(a0, a1, a2, a3) }
     }
     #[inline(always)]
-    pub(super) unsafe fn line_breakcheck(&self) {
-        unsafe { line_breakcheck() }
+    pub(crate) unsafe fn line_breakcheck() {
+        unsafe { super::line_breakcheck() }
     }
     #[inline(always)]
-    pub(super) unsafe fn ml_replace_len(&self, a0: i32, a1: *mut u8, a2: usize) {
+    pub(crate) unsafe fn ml_replace_len(a0: i32, a1: *mut u8, a2: usize) {
         unsafe { reovim_ops_ml_replace_len(a0, a1, a2) }
     }
     #[inline(always)]
-    pub(super) unsafe fn del_lines(&self, a0: i32) {
+    pub(crate) unsafe fn del_lines(a0: i32) {
         unsafe { reovim_ops_del_lines(a0) }
     }
     #[inline(always)]
-    pub(super) unsafe fn clear_deleted_bytes2(&self) {
+    pub(crate) unsafe fn clear_deleted_bytes2() {
         unsafe { reovim_ops_clear_deleted_bytes2() }
     }
     #[inline(always)]
-    pub(super) unsafe fn cpo_joincol(&self) -> bool {
+    pub(crate) unsafe fn cpo_joincol() -> bool {
         unsafe { reovim_ops_cpo_joincol() }
     }
     #[inline(always)]
-    pub(super) unsafe fn check_cursor_col(&self) {
+    pub(crate) unsafe fn check_cursor_col() {
         unsafe { reovim_ops_check_cursor_col() }
     }
     #[inline(always)]
-    pub(super) fn buf_nf(&self) -> usize {
+    pub(crate) fn buf_nf() -> usize {
         BUF_P_NF
     }
     #[inline(always)]
-    pub(super) unsafe fn virtual_active(&self) -> bool {
+    pub(crate) unsafe fn virtual_active() -> bool {
         unsafe { reovim_ops_virtual_active() }
     }
     #[inline(always)]
-    pub(super) unsafe fn beep_flush(&self) {
-        unsafe { beep_flush() }
+    pub(crate) unsafe fn beep_flush() {
+        unsafe { super::beep_flush() }
     }
     #[inline(always)]
-    pub(super) unsafe fn del_char(&self) {
+    pub(crate) unsafe fn del_char() {
         unsafe { reovim_ops_del_char() }
     }
     #[inline(always)]
-    pub(super) unsafe fn visual_curswant_maxcol(&self) -> bool {
+    pub(crate) unsafe fn visual_curswant_maxcol() -> bool {
         unsafe { reovim_ops_visual_curswant_maxcol() }
     }
     #[inline(always)]
-    pub(super) unsafe fn str2nr(
-        &self,
+    pub(crate) unsafe fn str2nr(
         a0: *const u8,
         a1: *mut i32,
         a2: *mut i32,
@@ -2671,92 +2654,91 @@ impl OpsHost {
         unsafe { reovim_ops_str2nr(a0, a1, a2, a3, a4, a5, a6, a7, a8) }
     }
     #[inline(always)]
-    pub(super) unsafe fn alpha_upper(&self, a0: i32) -> i32 {
+    pub(crate) unsafe fn alpha_upper(a0: i32) -> i32 {
         unsafe { reovim_ops_alpha_upper(a0) }
     }
     #[inline(always)]
-    pub(super) unsafe fn ins_str(&self, a0: *mut u8, a1: usize) {
-        unsafe { ins_str(a0, a1) }
+    pub(crate) unsafe fn ins_str(a0: *mut u8, a1: usize) {
+        unsafe { super::ins_str(a0, a1) }
     }
     #[inline(always)]
-    pub(super) unsafe fn set_curswant(&self) {
+    pub(crate) unsafe fn set_curswant() {
         unsafe { reovim_ops_set_curswant() }
     }
     #[inline(always)]
-    pub(super) fn disable_fold_update(&self) -> *mut i32 {
-        &raw mut (*disable_fold_update())
+    pub(crate) fn disable_fold_update() -> *mut i32 {
+        &raw mut (*super::disable_fold_update())
     }
     #[inline(always)]
-    pub(super) fn visual_active(&self) -> *mut bool {
+    pub(crate) fn visual_active() -> *mut bool {
         (&raw mut crate::startup::globals_retired::VIsual_active).cast::<bool>()
     }
     #[inline(always)]
-    pub(super) unsafe fn set_can_si(&self) {
+    pub(crate) unsafe fn set_can_si() {
         unsafe { reovim_ops_set_can_si() }
     }
     #[inline(always)]
-    pub(super) unsafe fn buf_empty(&self) -> bool {
+    pub(crate) unsafe fn buf_empty() -> bool {
         unsafe { reovim_ops_buf_empty() }
     }
     #[inline(always)]
-    pub(super) unsafe fn u_save_cursor(&self) -> i32 {
-        unsafe { u_save_cursor() }
+    pub(crate) unsafe fn u_save_cursor() -> i32 {
+        unsafe { super::u_save_cursor() }
     }
     #[inline(always)]
-    pub(super) unsafe fn op_delete(&self, a0: *mut c_void) -> i32 {
+    pub(crate) unsafe fn op_delete(a0: *mut c_void) -> i32 {
         unsafe { reovim_ops_op_delete(a0) }
     }
     #[inline(always)]
-    pub(super) unsafe fn inc_cursor(&self) -> i32 {
-        unsafe { inc_cursor() }
+    pub(crate) unsafe fn inc_cursor() -> i32 {
+        unsafe { super::inc_cursor() }
     }
     #[inline(always)]
-    pub(super) unsafe fn coladvance_force_viscol(&self) {
+    pub(crate) unsafe fn coladvance_force_viscol() {
         unsafe { reovim_ops_coladvance_force_viscol() }
     }
     #[inline(always)]
-    pub(super) unsafe fn whitecols(&self, a0: *const u8) -> i32 {
+    pub(crate) unsafe fn whitecols(a0: *const u8) -> i32 {
         unsafe { reovim_ops_whitecols(a0) }
     }
     #[inline(always)]
-    pub(super) unsafe fn fix_indent(&self) {
-        unsafe { fix_indent() }
+    pub(crate) unsafe fn fix_indent() {
+        unsafe { super::fix_indent() }
     }
     #[inline(always)]
-    pub(super) unsafe fn edit_insert(&self) -> i32 {
+    pub(crate) unsafe fn edit_insert() -> i32 {
         unsafe { reovim_ops_edit_insert() }
     }
     #[inline(always)]
-    pub(super) unsafe fn got_int(&self) -> bool {
+    pub(crate) unsafe fn got_int() -> bool {
         unsafe { reovim_ops_got_int() }
     }
     #[inline(always)]
-    pub(super) unsafe fn getvpos(&self, a0: *mut Position, a1: i32) {
+    pub(crate) unsafe fn getvpos(a0: *mut Position, a1: i32) {
         unsafe { reovim_ops_getvpos(a0, a1) }
     }
     #[inline(always)]
-    pub(super) unsafe fn check_cursor(&self) {
+    pub(crate) unsafe fn check_cursor() {
         unsafe { reovim_ops_check_cursor() }
     }
     #[inline(always)]
-    pub(super) unsafe fn xfree(&self, a0: *mut c_void) {
-        unsafe { xfree(a0) }
+    pub(crate) unsafe fn xfree(a0: *mut c_void) {
+        unsafe { super::xfree(a0) }
     }
     #[inline(always)]
-    pub(super) unsafe fn auto_format(&self) {
+    pub(crate) unsafe fn auto_format() {
         unsafe { reovim_ops_auto_format() }
     }
     #[inline(always)]
-    pub(super) unsafe fn do_addsub(&self, a0: i32, a1: *mut Position, a2: i32, a3: i32) -> bool {
-        unsafe { do_addsub(a0, a1, a2, a3) }
+    pub(crate) unsafe fn do_addsub(a0: i32, a1: *mut Position, a2: i32, a3: i32) -> bool {
+        unsafe { super::do_addsub(a0, a1, a2, a3) }
     }
     #[inline(always)]
-    pub(super) unsafe fn addsub_message(&self, a0: i64) {
+    pub(crate) unsafe fn addsub_message(a0: i64) {
         unsafe { reovim_ops_addsub_message(a0) }
     }
     #[inline(always)]
-    pub(super) unsafe fn block_scan_start(
-        &self,
+    pub(crate) unsafe fn block_scan_start(
         a0: i32,
         a1: *mut u8,
         a2: i32,
@@ -2767,8 +2749,7 @@ impl OpsHost {
         unsafe { reovim_ops_block_scan_start(a0, a1, a2, a3, a4, a5) }
     }
     #[inline(always)]
-    pub(super) unsafe fn block_scan_end(
-        &self,
+    pub(crate) unsafe fn block_scan_end(
         a0: i32,
         a1: *mut u8,
         a2: *mut u8,
@@ -2780,151 +2761,151 @@ impl OpsHost {
         unsafe { reovim_ops_block_scan_end(a0, a1, a2, a3, a4, a5, a6) }
     }
     #[inline(always)]
-    pub(super) fn operatorfunc(&self) -> *const *const u8 {
+    pub(crate) fn operatorfunc() -> *const *const u8 {
         (&raw const crate::startup::globals_retired::p_opfunc).cast::<*const u8>()
     }
     #[inline(always)]
-    pub(super) unsafe fn emsg_opfunc_empty(&self) {
+    pub(crate) unsafe fn emsg_opfunc_empty() {
         unsafe { reovim_ops_emsg_opfunc_empty() }
     }
     #[inline(always)]
-    pub(super) unsafe fn decl(&self, a0: *mut Position) -> i32 {
-        unsafe { decl(a0) }
+    pub(crate) unsafe fn decl(a0: *mut Position) -> i32 {
+        unsafe { super::decl(a0) }
     }
     #[inline(always)]
-    pub(super) unsafe fn opfunc_call(&self, a0: i32) {
+    pub(crate) unsafe fn opfunc_call(a0: i32) {
         unsafe { reovim_ops_opfunc_call(a0) }
     }
     #[inline(always)]
-    pub(super) fn win_view_width(&self) -> usize {
+    pub(crate) fn win_view_width() -> usize {
         WIN_VIEW_WIDTH
     }
     #[inline(always)]
-    pub(super) fn win_curswant(&self) -> usize {
+    pub(crate) fn win_curswant() -> usize {
         WIN_CURSWANT
     }
     #[inline(always)]
-    pub(super) fn visual_mode(&self) -> *mut i32 {
+    pub(crate) fn visual_mode() -> *mut i32 {
         (&raw mut crate::startup::globals_retired::VIsual_mode).cast::<i32>()
     }
     #[inline(always)]
-    pub(super) fn redo_visual_busy(&self) -> *mut bool {
+    pub(crate) fn redo_visual_busy() -> *mut bool {
         (&raw mut crate::startup::globals_retired::redo_VIsual_busy).cast::<bool>()
     }
     #[inline(always)]
-    pub(super) fn selection(&self) -> *const *const u8 {
+    pub(crate) fn selection() -> *const *const u8 {
         (&raw const crate::startup::globals_retired::p_sel).cast::<*const u8>()
     }
     #[inline(always)]
-    pub(super) unsafe fn mb_adjustpos(&self, a0: *mut Position) {
+    pub(crate) unsafe fn mb_adjustpos(a0: *mut Position) {
         unsafe { reovim_ops_mb_adjustpos(a0) }
     }
     #[inline(always)]
-    pub(super) unsafe fn vvcol(&self, a0: *mut Position, a1: *mut i32, a2: *mut i32) {
+    pub(crate) unsafe fn vvcol(a0: *mut Position, a1: *mut i32, a2: *mut i32) {
         unsafe { reovim_ops_vvcol(a0, a1, a2) }
     }
     #[inline(always)]
-    pub(super) unsafe fn coladvance(&self, a0: i32) {
+    pub(crate) unsafe fn coladvance(a0: i32) {
         unsafe { reovim_ops_coladvance(a0) }
     }
     #[inline(always)]
-    pub(super) fn buf_fp(&self) -> usize {
+    pub(crate) fn buf_fp() -> usize {
         BUF_P_FP
     }
     #[inline(always)]
-    pub(super) fn formatprg(&self) -> *const *const u8 {
+    pub(crate) fn formatprg() -> *const *const u8 {
         (&raw const crate::startup::globals_retired::p_fp).cast::<*const u8>()
     }
     #[inline(always)]
-    pub(super) unsafe fn stuffchar(&self, a0: i32) {
+    pub(crate) unsafe fn stuffchar(a0: i32) {
         unsafe { stuffcharReadbuff(a0) }
     }
     #[inline(always)]
-    pub(super) unsafe fn stuff(&self, a0: *const u8) {
+    pub(crate) unsafe fn stuff(a0: *const u8) {
         unsafe { stuffReadbuff(a0) }
     }
     #[inline(always)]
-    pub(super) unsafe fn stuffnum(&self, a0: i32) {
+    pub(crate) unsafe fn stuffnum(a0: i32) {
         unsafe { reovim_ops_stuffnum(a0) }
     }
     #[inline(always)]
-    pub(super) unsafe fn has_folding(&self, a0: i32, a1: *mut i32) -> bool {
+    pub(crate) unsafe fn has_folding(a0: i32, a1: *mut i32) -> bool {
         unsafe { reovim_ops_has_folding(a0, a1) }
     }
     #[inline(always)]
-    pub(super) unsafe fn equalprg(&self) -> *const u8 {
+    pub(crate) unsafe fn equalprg() -> *const u8 {
         unsafe { reovim_ops_equalprg() }
     }
     #[inline(always)]
-    pub(super) unsafe fn last_leader_offset(&self, a0: *mut u8, a1: *mut *mut u8) -> i32 {
+    pub(crate) unsafe fn last_leader_offset(a0: *mut u8, a1: *mut *mut u8) -> i32 {
         unsafe { get_last_leader_offset(a0, a1) }
     }
     #[inline(always)]
-    pub(super) unsafe fn leader_len(&self, a0: *mut u8, a1: *mut *mut u8, a2: bool) -> i32 {
+    pub(crate) unsafe fn leader_len(a0: *mut u8, a1: *mut *mut u8, a2: bool) -> i32 {
         unsafe { reovim_ops_leader_len(a0, a1, a2) }
     }
     #[inline(always)]
-    pub(super) fn win_lbr(&self) -> usize {
+    pub(crate) fn win_lbr() -> usize {
         WIN_P_LBR
     }
     #[inline(always)]
-    pub(super) fn cap_cmdchar(&self) -> usize {
+    pub(crate) fn cap_cmdchar() -> usize {
         CAP_CMDCHAR
     }
     #[inline(always)]
-    pub(super) fn buf_lines(&self) -> usize {
+    pub(crate) fn buf_lines() -> usize {
         BUF_ML_LINE_COUNT
     }
     #[inline(always)]
-    pub(super) fn op_size(&self) -> usize {
+    pub(crate) fn op_size() -> usize {
         OP_SIZE
     }
     #[inline(always)]
-    pub(super) fn e_invarg(&self) -> *const u8 {
-        &raw const (*e_invarg())
+    pub(crate) fn e_invarg() -> *const u8 {
+        &raw const (*super::e_invarg())
     }
     #[inline(always)]
-    pub(super) fn virtual_op(&self) -> *mut i32 {
-        &raw mut (*virtual_op())
+    pub(crate) fn virtual_op() -> *mut i32 {
+        &raw mut (*super::virtual_op())
     }
     #[inline(always)]
-    pub(super) unsafe fn invalidate_cursor_cols(&self) {
+    pub(crate) unsafe fn invalidate_cursor_cols() {
         unsafe { reovim_ops_invalidate_cursor_cols() }
     }
     #[inline(always)]
-    pub(super) unsafe fn is_command_key(&self, a0: i32) -> bool {
+    pub(crate) unsafe fn is_command_key(a0: i32) -> bool {
         unsafe { reovim_ops_is_command_key(a0) }
     }
     #[inline(always)]
-    pub(super) unsafe fn opfunc_set(&self) -> bool {
+    pub(crate) unsafe fn opfunc_set() -> bool {
         unsafe { reovim_ops_opfunc_set() }
     }
     #[inline(always)]
-    pub(super) unsafe fn opfunc_free(&self) {
+    pub(crate) unsafe fn opfunc_free() {
         unsafe { reovim_ops_opfunc_free() }
     }
     #[inline(always)]
-    pub(super) unsafe fn opfunc_set_ref(&self, a0: i32) -> bool {
+    pub(crate) unsafe fn opfunc_set_ref(a0: i32) -> bool {
         unsafe { reovim_ops_opfunc_set_ref(a0) }
     }
     #[inline(always)]
-    pub(super) unsafe fn buf_line_len(&self, a0: *mut c_void, a1: i32) -> i32 {
+    pub(crate) unsafe fn buf_line_len(a0: *mut c_void, a1: i32) -> i32 {
         unsafe { reovim_ops_buf_line_len(a0, a1) }
     }
     #[inline(always)]
-    pub(super) unsafe fn vcol_range(&self, a0: *mut Position, a1: *mut i32, a2: *mut i32) {
+    pub(crate) unsafe fn vcol_range(a0: *mut Position, a1: *mut i32, a2: *mut i32) {
         unsafe { reovim_ops_vcol_range(a0, a1, a2) }
     }
     #[inline(always)]
-    pub(super) unsafe fn cursor_vcol_width(&self) -> i32 {
+    pub(crate) unsafe fn cursor_vcol_width() -> i32 {
         unsafe { reovim_ops_cursor_vcol_width() }
     }
     #[inline(always)]
-    pub(super) unsafe fn change_indent_set(&self, a0: i32, a1: i32) {
+    pub(crate) unsafe fn change_indent_set(a0: i32, a1: i32) {
         unsafe { reovim_ops_change_indent_set(a0, a1) }
     }
     #[inline(always)]
-    pub(super) unsafe fn set_indent(&self, a0: i32, a1: bool) {
+    pub(crate) unsafe fn set_indent(a0: i32, a1: bool) {
         unsafe { reovim_ops_set_indent(a0, a1) }
     }
 }
@@ -2934,37 +2915,37 @@ impl OpsHost {
 /// # Safety
 /// Arguments satisfy the C `ops.c` contract.
 pub unsafe extern "C-unwind" fn get_op_type(char1: i32, char2: i32) -> i32 {
-    unsafe { reovim_get_op_type(char1, char2, &raw const reovim_ops_host) }
+    unsafe { reovim_get_op_type(char1, char2) }
 }
 
 /// # Safety
 /// Arguments satisfy the C `ops.c` contract.
 pub unsafe extern "C-unwind" fn op_on_lines(op: i32) -> i32 {
-    unsafe { reovim_op_on_lines(op, &raw const reovim_ops_host) }
+    unsafe { reovim_op_on_lines(op) }
 }
 
 /// # Safety
 /// Arguments satisfy the C `ops.c` contract.
 pub unsafe extern "C-unwind" fn op_is_change(op: i32) -> i32 {
-    unsafe { reovim_op_is_change(op, &raw const reovim_ops_host) }
+    unsafe { reovim_op_is_change(op) }
 }
 
 /// # Safety
 /// Arguments satisfy the C `ops.c` contract.
 pub unsafe extern "C-unwind" fn get_op_char(optype: i32) -> i32 {
-    unsafe { reovim_get_op_char(optype, &raw const reovim_ops_host) }
+    unsafe { reovim_get_op_char(optype) }
 }
 
 /// # Safety
 /// Arguments satisfy the C `ops.c` contract.
 pub unsafe extern "C-unwind" fn get_extra_op_char(optype: i32) -> i32 {
-    unsafe { reovim_get_extra_op_char(optype, &raw const reovim_ops_host) }
+    unsafe { reovim_get_extra_op_char(optype) }
 }
 
 /// # Safety
 /// Arguments satisfy the C `ops.c` contract.
 pub unsafe extern "C-unwind" fn op_shift(oap: *mut c_void, curs_top: bool, amount: i32) {
-    unsafe { reovim_op_shift(oap, curs_top, amount, &raw const reovim_ops_host) };
+    unsafe { reovim_op_shift(oap, curs_top, amount) };
 }
 
 /// # Safety
@@ -2975,51 +2956,43 @@ pub unsafe extern "C-unwind" fn shift_line(
     amount: i32,
     call_changed_bytes: i32,
 ) {
-    unsafe {
-        reovim_shift_line(
-            left,
-            round,
-            amount,
-            call_changed_bytes,
-            &raw const reovim_ops_host,
-        )
-    };
+    unsafe { reovim_shift_line(left, round, amount, call_changed_bytes) };
 }
 
 /// # Safety
 /// Arguments satisfy the C `ops.c` contract.
 pub unsafe extern "C-unwind" fn op_delete(oap: *mut c_void) -> i32 {
-    unsafe { reovim_op_delete(oap, &raw const reovim_ops_host) }
+    unsafe { reovim_op_delete(oap) }
 }
 
 /// # Safety
 /// Arguments satisfy the C `ops.c` contract.
 pub unsafe extern "C-unwind" fn op_tilde(oap: *mut c_void) {
-    unsafe { reovim_op_tilde(oap, &raw const reovim_ops_host) };
+    unsafe { reovim_op_tilde(oap) };
 }
 
 /// # Safety
 /// Arguments satisfy the C `ops.c` contract.
 pub unsafe extern "C-unwind" fn swapchar(op_type: i32, pos: *mut Position) -> bool {
-    unsafe { reovim_swapchar(op_type, pos, &raw const reovim_ops_host) }
+    unsafe { reovim_swapchar(op_type, pos) }
 }
 
 /// # Safety
 /// Arguments satisfy the C `ops.c` contract.
 pub unsafe extern "C-unwind" fn op_insert(oap: *mut c_void, count1: i32) {
-    unsafe { reovim_op_insert(oap, count1, &raw const reovim_ops_host) };
+    unsafe { reovim_op_insert(oap, count1) };
 }
 
 /// # Safety
 /// Arguments satisfy the C `ops.c` contract.
 pub unsafe extern "C-unwind" fn op_change(oap: *mut c_void) -> i32 {
-    unsafe { reovim_op_change(oap, &raw const reovim_ops_host) }
+    unsafe { reovim_op_change(oap) }
 }
 
 /// # Safety
 /// Arguments satisfy the C `ops.c` contract.
 pub unsafe extern "C-unwind" fn adjust_cursor_eol() {
-    unsafe { reovim_adjust_cursor_eol(&raw const reovim_ops_host) };
+    unsafe { reovim_adjust_cursor_eol() };
 }
 
 /// # Safety
@@ -3030,15 +3003,7 @@ pub unsafe extern "C-unwind" fn skip_comment(
     include_space: bool,
     is_comment: *mut bool,
 ) -> *mut u8 {
-    unsafe {
-        reovim_skip_comment(
-            line,
-            process,
-            include_space,
-            is_comment,
-            &raw const reovim_ops_host,
-        )
-    }
+    unsafe { reovim_skip_comment(line, process, include_space, is_comment) }
 }
 
 /// # Safety
@@ -3050,28 +3015,19 @@ pub unsafe extern "C-unwind" fn do_join(
     use_formatoptions: bool,
     setmark: bool,
 ) -> i32 {
-    unsafe {
-        reovim_do_join(
-            count,
-            insert_space,
-            save_undo,
-            use_formatoptions,
-            setmark,
-            &raw const reovim_ops_host,
-        )
-    }
+    unsafe { reovim_do_join(count, insert_space, save_undo, use_formatoptions, setmark) }
 }
 
 /// # Safety
 /// Arguments satisfy the C `ops.c` contract.
 pub unsafe extern "C-unwind" fn reset_lbr() -> bool {
-    unsafe { reovim_reset_lbr(&raw const reovim_ops_host) }
+    unsafe { reovim_reset_lbr() }
 }
 
 /// # Safety
 /// Arguments satisfy the C `ops.c` contract.
 pub unsafe extern "C-unwind" fn restore_lbr(lbr_saved: bool) {
-    unsafe { reovim_restore_lbr(lbr_saved, &raw const reovim_ops_host) };
+    unsafe { reovim_restore_lbr(lbr_saved) };
 }
 
 /// # Safety
@@ -3082,7 +3038,7 @@ pub unsafe extern "C-unwind" fn block_prep(
     lnum: i32,
     is_del: bool,
 ) {
-    unsafe { reovim_block_prep(oap, bdp, lnum, is_del, &raw const reovim_ops_host) };
+    unsafe { reovim_block_prep(oap, bdp, lnum, is_del) };
 }
 
 /// # Safety
@@ -3094,15 +3050,13 @@ pub unsafe extern "C-unwind" fn charwise_block_prep(
     lnum: i32,
     inclusive: bool,
 ) {
-    unsafe {
-        reovim_charwise_block_prep(start, end, bdp, lnum, inclusive, &raw const reovim_ops_host)
-    };
+    unsafe { reovim_charwise_block_prep(start, end, bdp, lnum, inclusive) };
 }
 
 /// # Safety
 /// Arguments satisfy the C `ops.c` contract.
 pub unsafe extern "C-unwind" fn op_addsub(oap: *mut c_void, prenum1: i32, g_cmd: bool) {
-    unsafe { reovim_op_addsub(oap, prenum1, g_cmd, &raw const reovim_ops_host) };
+    unsafe { reovim_op_addsub(oap, prenum1, g_cmd) };
 }
 
 /// # Safety
@@ -3113,31 +3067,31 @@ pub unsafe extern "C-unwind" fn do_addsub(
     length: i32,
     prenum1: i32,
 ) -> bool {
-    unsafe { reovim_do_addsub(op_type, pos, length, prenum1, &raw const reovim_ops_host) }
+    unsafe { reovim_do_addsub(op_type, pos, length, prenum1) }
 }
 
 /// # Safety
 /// Arguments satisfy the C `ops.c` contract.
 pub unsafe extern "C-unwind" fn clear_oparg(oap: *mut c_void) {
-    unsafe { reovim_clear_oparg(oap, &raw const reovim_ops_host) };
+    unsafe { reovim_clear_oparg(oap) };
 }
 
 /// # Safety
 /// Arguments satisfy the C `ops.c` contract.
 pub unsafe extern "C-unwind" fn cursor_pos_info(dict: *mut c_void) {
-    unsafe { reovim_cursor_pos_info(dict, &raw const reovim_ops_host) };
+    unsafe { reovim_cursor_pos_info(dict) };
 }
 
 /// # Safety
 /// Arguments satisfy the C `ops.c` contract.
 pub unsafe extern "C" fn did_set_operatorfunc(args: *mut OptionSet) -> *const u8 {
-    unsafe { reovim_did_set_operatorfunc(args.cast(), &raw const reovim_ops_host) }
+    unsafe { reovim_did_set_operatorfunc(args.cast()) }
 }
 
 /// # Safety
 /// Arguments satisfy the C `ops.c` contract.
 pub unsafe extern "C-unwind" fn set_ref_in_opfunc(copy_id: i32) -> bool {
-    unsafe { reovim_set_ref_in_opfunc(copy_id, &raw const reovim_ops_host) }
+    unsafe { reovim_set_ref_in_opfunc(copy_id) }
 }
 
 /// # Safety
@@ -3147,7 +3101,7 @@ pub unsafe extern "C-unwind" fn do_pending_operator(
     old_col: i32,
     gui_yank: bool,
 ) {
-    unsafe { reovim_do_pending_operator(cap, old_col, gui_yank, &raw const reovim_ops_host) };
+    unsafe { reovim_do_pending_operator(cap, old_col, gui_yank) };
 }
 
 /// # Safety
@@ -3159,14 +3113,5 @@ pub unsafe extern "C-unwind" fn get_region_bytecount(
     start_col: i32,
     end_col: i32,
 ) -> i64 {
-    unsafe {
-        reovim_get_region_bytecount(
-            buf,
-            start_lnum,
-            end_lnum,
-            start_col,
-            end_col,
-            &raw const reovim_ops_host,
-        )
-    }
+    unsafe { reovim_get_region_bytecount(buf, start_lnum, end_lnum, start_col, end_col) }
 }

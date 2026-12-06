@@ -14,7 +14,6 @@ pub(crate) mod retired;
 use crate::cursor::shape_retired::shape_table;
 use crate::{
     allocation::xrealloc,
-    api::helpers::reovim_api_helpers_host,
     decoration::ApiString,
     event::{
         loop_state::{read, write},
@@ -50,7 +49,6 @@ pub(super) struct Transport {
     pub(super) bell: u32,
 }
 use crate::input::buffer::retired::getcmdkeycmd;
-use crate::options::retired::REOVIM_OPTION_HOST;
 use crate::startup::globals_retired as globals;
 #[cfg(feature = "exitfree")]
 use crate::startup::shutdown::exitfree::entered_free_all_mem;
@@ -178,7 +176,7 @@ unsafe extern "C" fn reovim_terminal_on_sync_flush(argv: *mut *mut c_void) {
             return;
         }
         let h = retired::transport();
-        let buf = reovim_api_helpers_host.find_buffer(*argv as isize as i32);
+        let buf = crate::api::helpers::find_buffer(*argv as isize as i32);
         if !buf.is_null() {
             let term: Terminal = read(buf, h.buf_term);
             if !term.is_null() {
@@ -228,7 +226,6 @@ pub(crate) unsafe extern "C" fn reovim_terminal_receive(
                     handler: Some(reovim_terminal_on_sync_flush),
                     argv,
                 },
-                crate::allocation::host(),
             );
         }
     }

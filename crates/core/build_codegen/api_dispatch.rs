@@ -447,21 +447,35 @@ pub fn parse_signatures_json(src: &str) -> Vec<Proto> {
             _ => panic!("signatures.json missing/invalid parameters in {name}"),
         };
 
+        let since = get_opt_int(&mut obj, "since");
+        let deprecated_since = get_opt_int(&mut obj, "deprecated_since");
+        let fast = get_bool(&mut obj, "fast");
+        let ret_alloc = get_bool(&mut obj, "ret_alloc");
+        let remote_only = get_bool(&mut obj, "remote_only");
+        let lua_only = get_bool(&mut obj, "lua_only");
+        let textlock_allow_cmdwin = get_bool(&mut obj, "textlock_allow_cmdwin");
+        let textlock = get_bool(&mut obj, "textlock");
+        assert!(
+            obj.is_empty(),
+            "unknown fields in signatures.json entry {name}: {:?}",
+            obj.keys().collect::<Vec<_>>()
+        );
+
         out.push(Proto {
             name,
             return_type,
             parameters,
             is_static: false,
             is_inline: false,
-            since: get_opt_int(&mut obj, "since"),
-            deprecated_since: get_opt_int(&mut obj, "deprecated_since"),
-            fast: get_bool(&mut obj, "fast"),
-            ret_alloc: get_bool(&mut obj, "ret_alloc"),
+            since,
+            deprecated_since,
+            fast,
+            ret_alloc,
             noexport: false,
-            remote_only: get_bool(&mut obj, "remote_only"),
-            lua_only: get_bool(&mut obj, "lua_only"),
-            textlock_allow_cmdwin: get_bool(&mut obj, "textlock_allow_cmdwin"),
-            textlock: get_bool(&mut obj, "textlock"),
+            remote_only,
+            lua_only,
+            textlock_allow_cmdwin,
+            textlock,
             remote_impl: false,
             compositor_impl: false,
             client_impl: false,
@@ -928,12 +942,6 @@ pub fn render_api_dispatch_wrappers_rs_with_resolver(
         code.push_str("],\n");
     }
     code.push_str("];\n");
-    writeln!(
-        code,
-        "#[unsafe(no_mangle)]\n\
-         pub static reovim_api_dispatch_host: Host = 0;"
-    )
-    .unwrap();
 
     let header = render_extern_header_with_resolver(&extern_fns, resolver);
     format!("{header}{code}")

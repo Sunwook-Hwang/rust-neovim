@@ -1,6 +1,5 @@
 //! The main autocommand transaction owns event gates, execution, and ordered restoration.
 use super::{
-    dispatch::DispatchHost,
     execution, field,
     registration::{self, ActiveCommand},
     registry,
@@ -10,9 +9,6 @@ use crate::{
 };
 use core::{ffi::c_void, mem::MaybeUninit, ptr};
 pub type Getter = unsafe extern "C-unwind" fn(i32, *mut c_void, i32, bool) -> *mut u8;
-/// Address token: every former `EngineHost` field is a constant now (`BUFFER`); the type stays
-/// because entry points and C contracts still pass `&reovim_autocmd_engine_host`.
-pub type EngineHost = u8;
 /// `{offsetof(buf_T, b_changed), b_did_filetype, b_keep_filetype, b_au_did_filetype,
 /// b_nwindows, b_ffname, b_sfname, b_p_syn, b_p_ft, b_next}` (the removed `EngineHost.buffer`).
 pub(crate) const BUFFER: [usize; 10] = [208, 7742, 7743, 7744, 136, 160, 168, 10688, 10416, 120];
@@ -32,7 +28,6 @@ fn end(c: u8) -> bool {
 }
 #[allow(clippy::too_many_arguments)]
 pub(super) unsafe fn apply(
-    _h: &EngineHost,
     event: i32,
     mut fname: *mut u8,
     io: *mut u8,
@@ -149,13 +144,13 @@ pub(super) unsafe fn apply(
                     while !(*PENDING_BUFFER).is_null() {
                         let old = *PENDING_BUFFER;
                         let next = *field::<*mut c_void>(old, BUFFER[9]);
-                        (*crate::autocmd::registry::ARRAYS).free(old);
+                        reovim_base::array_host::free(old);
                         *PENDING_BUFFER = next;
                     }
                     while !(*PENDING_WINDOW).is_null() {
                         let old = *PENDING_WINDOW;
                         let next = *field::<*mut c_void>(old, WINDOW[2]);
-                        (*crate::autocmd::registry::ARRAYS).free(old);
+                        reovim_base::array_host::free(old);
                         *PENDING_WINDOW = next;
                     }
                 }
@@ -184,7 +179,7 @@ pub(super) unsafe fn apply(
             // `<afile>` keeps its own copy: expanding it may replace and free it.
             let original_src = *FILENAME;
             if !(*FILENAME).is_null() {
-                *FILENAME = crate::allocation::reovim_xstrnsave(*FILENAME, MAX_PATH, ALLOCATION);
+                *FILENAME = crate::allocation::reovim_xstrnsave(*FILENAME, MAX_PATH);
                 FIRE_COPIES.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
             }
             let mut short_src = ptr::null_mut();
@@ -340,7 +335,7 @@ pub(super) unsafe fn apply(
             execution::release_stack_name(&apc);
             super::retired::reovim_autocmd_stack_check(stack_length);
             super::retired::estack_pop();
-            (*crate::autocmd::registry::ARRAYS).free((*FILENAME).cast());
+            reovim_base::array_host::free((*FILENAME).cast());
             *FILENAME = saved_fname;
             *FILENAME_FULL = saved_full;
             *crate::autocmd::execution::NUMBER.cast_mut() = saved_number;
@@ -351,8 +346,8 @@ pub(super) unsafe fn apply(
                 super::retired::prof_child_exit(wait.as_mut_ptr());
             }
             *KEY_TYPED = key;
-            (*crate::autocmd::registry::ARRAYS).free(pack.cast());
-            (*crate::autocmd::registry::ARRAYS).free(full.cast());
+            reovim_base::array_host::free(pack.cast());
+            reovim_base::array_host::free(full.cast());
             *NESTING -= 1;
             if !*BUSY {
                 super::retired::restore_search_patterns();
@@ -363,13 +358,13 @@ pub(super) unsafe fn apply(
                 while !(*PENDING_BUFFER).is_null() {
                     let old = *PENDING_BUFFER;
                     let next = *field::<*mut c_void>(old, BUFFER[9]);
-                    (*crate::autocmd::registry::ARRAYS).free(old);
+                    reovim_base::array_host::free(old);
                     *PENDING_BUFFER = next;
                 }
                 while !(*PENDING_WINDOW).is_null() {
                     let old = *PENDING_WINDOW;
                     let next = *field::<*mut c_void>(old, WINDOW[2]);
-                    (*crate::autocmd::registry::ARRAYS).free(old);
+                    reovim_base::array_host::free(old);
                     *PENDING_WINDOW = next;
                 }
             }
@@ -402,11 +397,10 @@ pub unsafe extern "C-unwind" fn reovim_autocmd_engine(
     buf: *mut c_void,
     eap: *mut c_void,
     data: *mut ApiObject,
-    host: *const EngineHost,
 ) -> bool {
-    // Caller guarantees `host`, `buf`, `fname`, `io`, `eap`, and `data` for this dispatch.
+    // Caller guarantees `buf`, `fname`, `io`, `eap`, and `data` for this dispatch.
     // SAFETY: the `reovim_autocmd_engine` ABI contract holds for every pointer argument.
-    unsafe { apply(&*host, event, fname, io, force, group, buf, eap, data) }
+    unsafe { apply(event, fname, io, force, group, buf, eap, data) }
 }
 
 /// # Safety
@@ -431,12 +425,7 @@ pub unsafe extern "C" fn reovim_autocmd_engine_saved_layout(
 
 // Compile-time values that replaced `EngineHost` fields (batch 21 h2). Each doc comment is the
 // C initializer expression of the removed field in the retired `autocmd.c`.
-/// `&reovim_autocmd_dispatch_host`
-pub(crate) const DISPATCH: *const DispatchHost =
-    &raw const crate::autocmd::retired::reovim_autocmd_dispatch_host;
 /// `&reovim_allocation_host`
-pub(crate) const ALLOCATION: *const crate::allocation::AllocationHost =
-    &raw const crate::foundations::memory_retired::reovim_allocation_host;
 /// `&reovim_autocmd_nesting`
 pub(crate) const NESTING: *mut i32 = &raw mut crate::autocmd::retired::reovim_autocmd_nesting;
 /// `&reovim_autocmd_shell_busy`

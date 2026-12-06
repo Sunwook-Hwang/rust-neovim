@@ -2,11 +2,11 @@
 use super::directory::reovim_path_add_separator;
 use super::retired::{
     K_SHELL_OPT_SILENT, MAXPATHL, PATHSEP_STR, eval_to_string, get_cmd_output, os_can_exe,
-    os_isdir, os_path_exists, path_link_exists, reovim_allocation_host, reovim_array_host,
+    os_isdir, os_path_exists, path_link_exists,
 };
 use super::with_url;
 use core::{ffi::c_char, ptr};
-use reovim_base::allocation::{AllocationHost, reovim_xfree, reovim_xmalloc, reovim_xmemdupz};
+use reovim_base::allocation::{reovim_xfree, reovim_xmalloc, reovim_xmemdupz};
 use reovim_base::garray::{GArray, grow};
 use reovim_base::text::{length, reovim_text_skipwhite};
 
@@ -67,17 +67,13 @@ pub(super) unsafe fn reovim_path_add_file_known(
             return;
         }
         let size = length(name);
-        let owned = reovim_xmalloc(
-            size + 1 + usize::from(dir),
-            &raw const reovim_allocation_host,
-        )
-        .cast();
+        let owned = reovim_xmalloc(size + 1 + usize::from(dir)).cast();
         ptr::copy_nonoverlapping(name, owned, size + 1);
         let normal = *PATHSEP_STR as c_char;
         if dir && expand & EW_ADDSLASH != 0 {
             reovim_path_add_separator(owned, MAXPATHL, platform, normal);
         }
-        grow(&raw const reovim_array_host, gap, 1);
+        grow(gap, 1);
         *(*gap).data.cast::<*mut u8>().add((*gap).len as usize) = owned;
         (*gap).len += 1;
     }
@@ -105,19 +101,15 @@ pub unsafe extern "C" fn reovim_path_add_file(
     }
 }
 
-pub unsafe extern "C" fn reovim_path_free_wild(
-    count: i32,
-    files: *mut *mut u8,
-    allocation: *const AllocationHost,
-) {
+pub unsafe extern "C" fn reovim_path_free_wild(count: i32, files: *mut *mut u8) {
     unsafe {
         if count <= 0 || files.is_null() {
             return;
         }
         for i in (0..count as usize).rev() {
-            reovim_xfree((*files.add(i)).cast(), allocation);
+            reovim_xfree((*files.add(i)).cast());
         }
-        reovim_xfree(files.cast(), allocation);
+        reovim_xfree(files.cast());
     }
 }
 
@@ -128,8 +120,7 @@ pub unsafe extern "C-unwind" fn reovim_path_expand_backtick(
     platform: u32,
 ) -> i32 {
     unsafe {
-        let alloc = &raw const reovim_allocation_host;
-        let cmd = reovim_xmemdupz(pattern.add(1).cast(), length(pattern) - 2, alloc).cast::<u8>();
+        let cmd = reovim_xmemdupz(pattern.add(1).cast(), length(pattern) - 2).cast::<u8>();
         let output = if *cmd == b'=' {
             eval_to_string(cmd.add(1), true, false)
         } else {
@@ -140,7 +131,7 @@ pub unsafe extern "C-unwind" fn reovim_path_expand_backtick(
             };
             get_cmd_output(cmd, ptr::null_mut(), flags, ptr::null_mut())
         };
-        reovim_xfree(cmd.cast(), alloc);
+        reovim_xfree(cmd.cast());
         if output.is_null() {
             return -1;
         }
@@ -163,7 +154,7 @@ pub unsafe extern "C-unwind" fn reovim_path_expand_backtick(
                 p = p.add(1);
             }
         }
-        reovim_xfree(output.cast(), alloc);
+        reovim_xfree(output.cast());
         count
     }
 }

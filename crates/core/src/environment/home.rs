@@ -5,7 +5,7 @@ use crate::allocation::{xfree, xmalloc, xstrdup};
 use crate::filesystem::operations::{
     reovim_os_dirname as os_dirname, reovim_os_realpath as os_realpath,
 };
-use crate::paths::{is_pathsep, native_paths, path_tail};
+use crate::paths::{is_pathsep, path_tail};
 #[cfg(windows)]
 use crate::text::reovim_text_strlcat;
 use crate::text::{length, reovim_text_skipwhite, reovim_text_strlcpy};
@@ -189,7 +189,7 @@ pub unsafe extern "C" fn reovim_home_replace(
         let limit = capacity.saturating_sub(1);
         while *src != 0 && written < limit {
             for (home, len) in homes {
-                if len == 0 || native_paths().fnamencmp(src, home, len) != 0 {
+                if len == 0 || crate::paths::native::fnamencmp(src, home, len) != 0 {
                     continue;
                 }
                 let end = *src.add(len);

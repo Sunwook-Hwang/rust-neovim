@@ -3,8 +3,7 @@ use super::helpers;
 use crate::decoration::ApiError as Error;
 use crate::event::unpacker::Handler;
 use core::ptr;
-pub type Host = u8;
-unsafe fn lookup(_h: &Host, name: *const u8, n: usize, err: *mut Error) -> Handler {
+unsafe fn lookup(name: *const u8, n: usize, err: *mut Error) -> Handler {
     unsafe {
         let positions = &super::dispatch_retired::REOVIM_API_METHOD_POSITIONS;
         let ranges = &super::dispatch_retired::REOVIM_API_METHOD_RANGES;
@@ -34,7 +33,7 @@ unsafe fn lookup(_h: &Host, name: *const u8, n: usize, err: *mut Error) -> Handl
         let mut message = Vec::with_capacity(b"Invalid method: ".len() + text.len());
         message.extend_from_slice(b"Invalid method: ");
         message.extend_from_slice(text);
-        helpers::set_error(&super::helpers::reovim_api_helpers_host, err, 0, &message);
+        helpers::set_error(err, 0, &message);
         Handler {
             name: ptr::null(),
             function: None,
@@ -46,12 +45,11 @@ unsafe fn lookup(_h: &Host, name: *const u8, n: usize, err: *mut Error) -> Handl
 /// # Safety
 /// Host metadata and name/error pointers follow Native dispatch contracts.
 pub unsafe extern "C" fn reovim_api_msgpack_rpc_get_handler_for(
-    h: *const Host,
     name: *const u8,
     n: usize,
     err: *mut Error,
 ) -> Handler {
-    unsafe { lookup(&*h, name, n, err) }
+    unsafe { lookup(name, n, err) }
 }
 /// # Safety
 /// Same name/error ABI as the public Native dispatcher.
@@ -60,12 +58,5 @@ pub unsafe extern "C" fn reovim_api_dispatch_native(
     n: usize,
     err: *mut Error,
 ) -> Handler {
-    unsafe {
-        lookup(
-            &super::dispatch_retired::reovim_api_dispatch_host,
-            name,
-            n,
-            err,
-        )
-    }
+    unsafe { lookup(name, n, err) }
 }

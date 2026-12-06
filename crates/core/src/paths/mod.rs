@@ -1,11 +1,9 @@
 //! Path byte operations (core primitives in `reovim-base`, path ops in `reovim-storage`) + editor path helpers.
 use core::ptr;
 pub mod file_search;
-mod native;
-pub use native::NativePathHost;
+pub mod native;
 pub use native::{
-    add_pathsep, after_pathsep, full_name_save, is_pathsep, native_paths, path_tail,
-    path_tail_with_sep,
+    add_pathsep, after_pathsep, full_name_save, is_pathsep, path_tail, path_tail_with_sep,
 };
 pub mod retired;
 
@@ -31,24 +29,11 @@ mod tests {
         assert!(!separator(b':' as i32, WINDOWS | BACKSLASH, true));
         assert!(separator(b':' as i32, WINDOWS | BACKSLASH, false));
 
-        let unix_host = NativePathHost::for_test(UNIX, ascii_alpha);
-        let win_host = NativePathHost::for_test(WINDOWS | BACKSLASH, ascii_alpha);
-
-        assert!(!unix_host.is_pathsep(i32::from(b'\\')));
-        assert!(unix_host.is_pathsep(i32::from(b'/')));
-        assert!(win_host.is_pathsep(i32::from(b'\\')));
-        assert!(!win_host.is_pathsep_nocolon(i32::from(b':')));
-        assert!(win_host.is_pathsep(i32::from(b':')));
-
         // SAFETY: all test byte slices are NUL-terminated static/stack buffers.
         unsafe {
             let unix_path = b"a/b/c\0";
             assert_eq!(
                 CStr::from_ptr(tail(unix_path.as_ptr(), UNIX, ascii_alpha).cast()),
-                c"c"
-            );
-            assert_eq!(
-                CStr::from_ptr(unix_host.tail(unix_path.as_ptr()).cast()),
                 c"c"
             );
 
@@ -57,29 +42,30 @@ mod tests {
                 CStr::from_ptr(tail(win_path.as_ptr(), WINDOWS | BACKSLASH, ascii_alpha).cast()),
                 c"file"
             );
-            assert_eq!(
-                CStr::from_ptr(win_host.tail(win_path.as_ptr()).cast()),
-                c"file"
-            );
 
             let root_slashes = b"//\0";
             assert_eq!(
                 CStr::from_ptr(tail(root_slashes.as_ptr(), UNIX, ascii_alpha).cast()),
                 c""
             );
-            assert_eq!(
-                CStr::from_ptr(unix_host.tail(root_slashes.as_ptr()).cast()),
-                c""
-            );
 
             let mut unix_sep_buf = *b"a/b/c\0";
             assert_eq!(
-                CStr::from_ptr(unix_host.tail_with_sep(unix_sep_buf.as_mut_ptr()).cast()),
+                CStr::from_ptr(
+                    reovim_path_tail_sep(unix_sep_buf.as_mut_ptr(), UNIX, ascii_alpha).cast()
+                ),
                 c"/c"
             );
             let mut win_sep_buf = *b"C:\\dir\\file\0";
             assert_eq!(
-                CStr::from_ptr(win_host.tail_with_sep(win_sep_buf.as_mut_ptr()).cast()),
+                CStr::from_ptr(
+                    reovim_path_tail_sep(
+                        win_sep_buf.as_mut_ptr(),
+                        WINDOWS | BACKSLASH,
+                        ascii_alpha
+                    )
+                    .cast()
+                ),
                 c"\\file"
             );
         }

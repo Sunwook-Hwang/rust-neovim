@@ -6,11 +6,7 @@
 //! `tests/autocmd_retired_autocmd_verify.py`).
 #![allow(non_upper_case_globals)]
 use super::{
-    EventName, commands,
-    context::{self, ContextHost},
-    dispatch::{self, DispatchHost},
-    engine::{self, EngineHost},
-    execution, groups,
+    EventName, commands, context, dispatch, engine, execution, groups,
     registration::{self, ActiveCommand},
     registry, triggers,
 };
@@ -577,7 +573,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_autocmd_command_message(
 }
 /// `static void deferred_event(void **argv)`.
 pub(super) unsafe extern "C" fn deferred_event(argv: *mut *mut c_void) {
-    unsafe { context::reovim_autocmd_deferred(argv, &raw const reovim_autocmd_context_host) }
+    unsafe { context::reovim_autocmd_deferred(argv) }
 }
 /// `static void vimresume_event(void **argv)`.
 pub(super) unsafe extern "C" fn vimresume_event(argv: *mut *mut c_void) {
@@ -586,34 +582,19 @@ pub(super) unsafe extern "C" fn vimresume_event(argv: *mut *mut c_void) {
 
 // The host tables of the retired file, field for field in the order of the C initializers.
 
-/// `reovim_autocmd_context_host` of the retired `autocmd.c`.
-#[unsafe(no_mangle)]
-pub static reovim_autocmd_context_host: ContextHost = 0;
-
-/// `reovim_autocmd_engine_host` of the retired `autocmd.c`.
-#[unsafe(no_mangle)]
-pub static reovim_autocmd_engine_host: EngineHost = 0;
-
-/// `reovim_autocmd_dispatch_host` of the retired `autocmd.c`.
-#[unsafe(no_mangle)]
-pub static reovim_autocmd_dispatch_host: DispatchHost = 0;
-
 /// Host argument of the retained entry points whose host table became empty.
 const NO_HOST: *const c_void = ptr::null();
-const CONTEXT: *const ContextHost = &raw const reovim_autocmd_context_host;
-const ENGINE: *const EngineHost = &raw const reovim_autocmd_engine_host;
-const DISPATCH: *const DispatchHost = &raw const reovim_autocmd_dispatch_host;
 
 /// The C entry points of the retired file: each one forwards to its Rust kernel with the
 /// host the C body passed.
 macro_rules! entries {
-    ($($c:ident ($($arg:ident: $ty:ty),*) -> $ret:ty = $kernel:path [$host:ident];)*) => {$(
+    ($($c:ident ($($arg:ident: $ty:ty),*) -> $ret:ty = $kernel:path [$($host:ident)?];)*) => {$(
         /// # Safety
         /// Retains the C entry point contract of the retired `autocmd.c`.
         #[allow(clippy::too_many_arguments)]
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $c($($arg: $ty),*) -> $ret {
-            unsafe { $kernel($($arg,)* $host) }
+            unsafe { $kernel($($arg,)* $($host)?) }
         }
     )*};
 }
@@ -633,14 +614,14 @@ entries! {
     augroup_exists(name: *const u8) -> bool = groups::reovim_autocmd_group_exists[NO_HOST];
     do_augroup(arg: *mut u8, del_group: bool) -> () = commands::reovim_autocmd_group_command[NO_HOST];
     free_all_autocmds() -> () = registry::reovim_autocmd_free_all[NO_HOST];
-    is_aucmd_win(win: *mut c_void) -> bool = context::reovim_autocmd_is_window[CONTEXT];
+    is_aucmd_win(win: *mut c_void) -> bool = context::reovim_autocmd_is_window[];
     event_name2nr(start: *const u8, end: *mut *mut u8) -> i32 = super::reovim_autocmd_event_parse[NO_HOST];
     event_name2nr_str(str: ApiString) -> i32 = super::reovim_autocmd_event_string[NO_HOST];
     event_nr2name(event: i32) -> *const u8 = super::reovim_autocmd_event_name[NO_HOST];
     event_ignored(event: i32, ei: *mut u8) -> bool = super::reovim_autocmd_event_ignored[NO_HOST];
     check_ei(ei: *mut u8) -> i32 = super::reovim_autocmd_check_ignored[NO_HOST];
-    au_event_disable(what: *mut u8) -> *mut u8 = dispatch::reovim_autocmd_disable_event[DISPATCH];
-    au_event_restore(old_ei: *mut u8) -> () = dispatch::reovim_autocmd_restore_event[DISPATCH];
+    au_event_disable(what: *mut u8) -> *mut u8 = dispatch::reovim_autocmd_disable_event[];
+    au_event_restore(old_ei: *mut u8) -> () = dispatch::reovim_autocmd_restore_event[];
     do_autocmd(eap: *mut c_void, arg_in: *mut u8, forceit: i32) -> () =
         commands::reovim_autocmd_command[NO_HOST];
     do_all_autocmd_events(pat: *const u8, once: bool, nested: i32, cmd: *const u8, del: bool, group: i32) -> () =
@@ -653,24 +634,24 @@ entries! {
     aucmd_span_pattern(pat: *const u8, start: *mut *const u8) -> usize =
         super::reovim_autocmd_pattern_span[NO_HOST];
     do_doautocmd(arg_start: *mut u8, do_msg: bool, did_something: *mut bool) -> i32 =
-        dispatch::reovim_autocmd_do[DISPATCH];
-    ex_doautoall(eap: *mut c_void) -> () = context::reovim_autocmd_all_buffers[CONTEXT];
+        dispatch::reovim_autocmd_do[];
+    ex_doautoall(eap: *mut c_void) -> () = context::reovim_autocmd_all_buffers[];
     check_nomodeline(argp: *mut *mut u8) -> bool = super::reovim_autocmd_nomodeline[NO_HOST];
-    aucmd_prepbuf(aco: *mut AutoCommandSave, buf: *mut c_void) -> () = context::reovim_autocmd_prepare[CONTEXT];
-    aucmd_restbuf(aco: *mut AutoCommandSave) -> () = context::reovim_autocmd_restore[CONTEXT];
+    aucmd_prepbuf(aco: *mut AutoCommandSave, buf: *mut c_void) -> () = context::reovim_autocmd_prepare[];
+    aucmd_restbuf(aco: *mut AutoCommandSave) -> () = context::reovim_autocmd_restore[];
     aucmd_defer(event: i32, fname: *mut u8, fname_io: *mut u8, group: i32, buf: *mut c_void, eap: *mut c_void,
-                data: *mut ApiObject) -> () = context::reovim_autocmd_defer[CONTEXT];
+                data: *mut ApiObject) -> () = context::reovim_autocmd_defer[];
     apply_autocmds(event: i32, fname: *mut u8, fname_io: *mut u8, force: bool, buf: *mut c_void) -> bool =
-        dispatch::reovim_autocmd_apply[DISPATCH];
+        dispatch::reovim_autocmd_apply[];
     apply_autocmds_exarg(event: i32, fname: *mut u8, fname_io: *mut u8, force: bool, buf: *mut c_void,
-                         eap: *mut c_void) -> bool = dispatch::reovim_autocmd_apply_exarg[DISPATCH];
+                         eap: *mut c_void) -> bool = dispatch::reovim_autocmd_apply_exarg[];
     apply_autocmds_retval(event: i32, fname: *mut u8, fname_io: *mut u8, force: bool, buf: *mut c_void,
-                          retval: *mut i32) -> bool = dispatch::reovim_autocmd_apply_retval[DISPATCH];
-    has_event(event: i32) -> bool = dispatch::reovim_autocmd_has_event[DISPATCH];
-    trigger_cursorhold() -> bool = dispatch::reovim_autocmd_trigger_cursorhold[DISPATCH];
-    block_autocmds() -> () = dispatch::reovim_autocmd_block[DISPATCH];
-    unblock_autocmds() -> () = dispatch::reovim_autocmd_unblock[DISPATCH];
-    is_autocmd_blocked() -> bool = dispatch::reovim_autocmd_is_blocked[DISPATCH];
+                          retval: *mut i32) -> bool = dispatch::reovim_autocmd_apply_retval[];
+    has_event(event: i32) -> bool = dispatch::reovim_autocmd_has_event[];
+    trigger_cursorhold() -> bool = dispatch::reovim_autocmd_trigger_cursorhold[];
+    block_autocmds() -> () = dispatch::reovim_autocmd_block[];
+    unblock_autocmds() -> () = dispatch::reovim_autocmd_unblock[];
+    is_autocmd_blocked() -> bool = dispatch::reovim_autocmd_is_blocked[];
     has_autocmd(event: i32, sfname: *mut u8, buf: *mut c_void) -> bool =
         execution::reovim_autocmd_has_match[NO_HOST];
     expand_get_augroup_name(xp: *mut c_void, idx: i32) -> *mut u8 = groups::reovim_autocmd_expand_group[NO_HOST];
@@ -711,9 +692,7 @@ pub unsafe extern "C-unwind" fn apply_autocmds_group(
     eap: *mut c_void,
     data: *mut ApiObject,
 ) -> bool {
-    unsafe {
-        engine::reovim_autocmd_engine(event, fname, fname_io, force, group, buf, eap, data, ENGINE)
-    }
+    unsafe { engine::reovim_autocmd_engine(event, fname, fname_io, force, group, buf, eap, data) }
 }
 
 /// `char *getnextac(int c, void *cookie, int indent, bool do_concat)`: the `do_cmdline`

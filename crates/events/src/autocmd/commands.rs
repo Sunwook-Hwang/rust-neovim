@@ -4,7 +4,6 @@ use super::{
     snprintf, strncmp, white,
 };
 use crate::{
-    allocation::AllocationHost,
     event::multiqueue::{self, Queue},
     garray::string_len,
     script::api_object::ApiString,
@@ -101,7 +100,7 @@ unsafe fn show(group: i32, event: i32, mut text: *const u8) {
                 }
                 let handler = registry::reovim_autocmd_handler_string(ac, ptr::null());
                 if !(*ac).desc.is_null() {
-                    let msg = (*crate::autocmd::registry::ARRAYS).alloc(101).cast::<u8>();
+                    let msg = reovim_base::array_host::alloc(101).cast::<u8>();
                     *msg.add(100) = 0;
                     if !(*ac).command.is_null() {
                         snprintf(msg, 100, c"%s [%s]".as_ptr().cast(), handler, (*ac).desc);
@@ -110,13 +109,13 @@ unsafe fn show(group: i32, event: i32, mut text: *const u8) {
                         snprintf(msg, 100, c" [%s]".as_ptr().cast(), (*ac).desc);
                     }
                     super::retired::reovim_autocmd_command_message(8, msg, 0);
-                    (*crate::autocmd::registry::ARRAYS).free(msg.cast());
+                    reovim_base::array_host::free(msg.cast());
                 } else if !(*ac).command.is_null() {
                     super::retired::reovim_autocmd_command_message(8, handler, 0);
                 } else {
                     super::retired::reovim_autocmd_command_message(6, handler, HIGHLIGHTS[2]);
                 }
-                (*crate::autocmd::registry::ARRAYS).free(handler.cast());
+                reovim_base::array_host::free(handler.cast());
                 if *VERBOSE > 0 {
                     super::retired::last_set_msg((*ac).script);
                 }
@@ -299,9 +298,9 @@ unsafe fn command(eap: *mut c_void, mut arg: *mut u8, force: i32) {
             }
         }
         if need_free {
-            (*crate::autocmd::registry::ARRAYS).free(cmd.cast());
+            reovim_base::array_host::free(cmd.cast());
         }
-        (*crate::autocmd::registry::ARRAYS).free(environment.cast());
+        reovim_base::array_host::free(environment.cast());
     }
 }
 unsafe fn context(xp: *mut c_void, mut arg: *mut u8, doautocmd: bool) -> *mut u8 {
@@ -349,12 +348,12 @@ export!(reovim_autocmd_show_all,(group:i32,text:*const u8)->(),||show_all(group,
 export!(reovim_autocmd_group_command,(arg:*mut u8,delete:bool)->(),||group(arg,delete));
 export!(reovim_autocmd_command,(eap:*mut c_void,arg:*mut u8,force:i32)->(),||command(eap,arg,force));
 export!(reovim_autocmd_context,(xp:*mut c_void,arg:*mut u8,doautocmd:bool)->*mut u8,||context(xp,arg,doautocmd));
-export!(reovim_autocmd_queue_init,()->(),||{*DEFERRED=multiqueue::reovim_multiqueue_new_child(*PARENT,ALLOCATION);});
+export!(reovim_autocmd_queue_init,()->(),||{*DEFERRED=multiqueue::reovim_multiqueue_new_child(*PARENT);});
 
 pub(crate) unsafe fn init() {
     unsafe { reovim_autocmd_queue_init(ptr::null()) }
 }
-export!(reovim_autocmd_queue_free,()->(),||{multiqueue::reovim_multiqueue_free(*DEFERRED,ALLOCATION);});
+export!(reovim_autocmd_queue_free,()->(),||{multiqueue::reovim_multiqueue_free(*DEFERRED);});
 
 // Compile-time values that replaced `CommandHost` fields (batch 21 h2). Each doc comment is the
 // C initializer expression of the removed field in the retired `autocmd.c`.
@@ -377,8 +376,6 @@ pub(crate) const CONTEXT: usize = 8;
 /// `offsetof(expand_T, xp_pattern)`
 pub(crate) const PATTERN: usize = 0;
 /// `&reovim_allocation_host`
-pub(crate) const ALLOCATION: *const AllocationHost =
-    &raw const crate::foundations::memory_retired::reovim_allocation_host;
 /// `&main_loop.events`
 pub(crate) const PARENT: *const *mut Queue =
     (&raw const crate::startup::globals_retired::main_loop)

@@ -38,7 +38,6 @@ fn command_in(e: &Exarg, range: core::ops::Range<usize>) -> bool {
 #[inline(never)]
 unsafe fn history_message(s: *mut Stack, index: i32, lead: *const u8) {
     unsafe {
-        let m = &raw const retired::reovim_message_core_host;
         let l = (*s).lists.add(index as usize);
         let mut text = [0u8; 1025];
         snprintf(
@@ -68,11 +67,10 @@ unsafe fn history_message(s: *mut Stack, index: i32, lead: *const u8) {
         message::reovim_trunc_string(
             text.as_ptr(),
             text.as_mut_ptr(),
-            *retired::reovim_message_core_host.columns() - 1,
+            *crate::message::host::columns() - 1,
             1025,
-            m,
         );
-        message::reovim_msg(text.as_ptr(), 0, m);
+        message::reovim_msg(text.as_ptr(), 0);
     }
 }
 unsafe fn history(e: *mut Exarg) {
@@ -93,11 +91,7 @@ unsafe fn history(e: *mut Exarg) {
             return;
         }
         if s.is_null() || (*s).count <= 0 {
-            message::reovim_msg(
-                c"No entries".as_ptr().cast(),
-                0,
-                &raw const retired::reovim_message_core_host,
-            );
+            message::reovim_msg(c"No entries".as_ptr().cast(), 0);
         } else {
             let mut i = 0;
             while i < (*s).count {
@@ -201,9 +195,8 @@ unsafe fn nearby(e: *mut Exarg) {
             navigation_error(2);
             return;
         }
-        let w = retired::window_host();
         let flags = if command_in(&*e, 22..26) { 1 } else { 2 };
-        if *field::<i32>(*w.current_buf(), BUFFER_FLAGS) & flags == 0 {
+        if *field::<i32>(*crate::value::window::host::current_buf(), BUFFER_FLAGS) & flags == 0 {
             navigation_error(0);
             return;
         }
@@ -221,11 +214,17 @@ unsafe fn nearby(e: *mut Exarg) {
         } else {
             -1
         };
-        let mut p = *field::<Position>(*w.current_win(), w.win_cursor());
+        let mut p = *field::<Position>(
+            *crate::value::window::host::current_win(),
+            crate::value::window::host::win_cursor(),
+        );
         p.col += 1;
         let index = adjacent::reovim_qf_adjacent(
             l,
-            *field::<i32>(*w.current_buf(), crate::value::window::BUF_NUMBER),
+            *field::<i32>(
+                *crate::value::window::host::current_buf(),
+                crate::value::window::BUF_NUMBER,
+            ),
             &mut p,
             if (*e).addr_count > 0 { (*e).line2 } else { 0 },
             direction,
@@ -240,12 +239,13 @@ unsafe fn nearby(e: *mut Exarg) {
 }
 unsafe fn view(split: bool) {
     unsafe {
-        let w = retired::window_host();
-        let owner = &retired::reovim_quickfix_host;
-        let mut s = *owner.global();
+        let mut s = *super::global();
         assert!(!s.is_null());
-        if properties::ll_window(*w.current_win()) {
-            s = *field(*w.current_win(), crate::quickfix::OFF_WIN_LL_REF);
+        if properties::ll_window(*crate::value::window::host::current_win()) {
+            s = *field(
+                *crate::value::window::host::current_win(),
+                crate::quickfix::OFF_WIN_LL_REF,
+            );
         }
         if (*current(s)).count <= 0 {
             navigation_error(0);
@@ -255,7 +255,11 @@ unsafe fn view(split: bool) {
             jump::reovim_qf_jump_new(
                 s,
                 0,
-                (*field::<Position>(*w.current_win(), w.win_cursor())).line,
+                (*field::<Position>(
+                    *crate::value::window::host::current_win(),
+                    crate::value::window::host::win_cursor(),
+                ))
+                .line,
                 0,
                 true,
             );
@@ -263,7 +267,7 @@ unsafe fn view(split: bool) {
             return;
         }
         crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd(
-            if properties::ll_window(*w.current_win()) {
+            if properties::ll_window(*crate::value::window::host::current_win()) {
                 c".ll".as_ptr().cast()
             } else {
                 c".cc".as_ptr().cast()

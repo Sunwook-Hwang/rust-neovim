@@ -248,14 +248,10 @@ unsafe fn compile_pattern(base: *const u8, len: i32, info: *mut Format, mut out:
 }
 unsafe fn free_formats(slot: *mut *mut Format) {
     unsafe {
-        let _v = &retired::reovim_value_host;
         while !(*slot).is_null() {
             let f = *slot;
             *slot = (*f).next;
-            crate::regex::boundaries::reovim_regex_free_program(
-                (*f).program,
-                &raw const retired::reovim_regex_boundary_host,
-            );
+            crate::regex::boundaries::reovim_regex_free_program((*f).program);
             crate::allocation::xfree(f.cast());
         }
         retired::fmt_start = ptr::null_mut();
@@ -302,7 +298,6 @@ unsafe fn part_length(mut input: *const u8) -> i32 {
 }
 unsafe fn parse(mut input: *mut u8) -> *mut Format {
     unsafe {
-        let _v = &retired::reovim_value_host;
         let buffer = crate::allocation::xmalloc(buffer_size(input)).cast::<u8>();
         let mut first: *mut Format = ptr::null_mut();
         let mut last: *mut Format = ptr::null_mut();
@@ -319,19 +314,12 @@ unsafe fn parse(mut input: *mut u8) -> *mut Format {
                 free_formats(&mut first);
                 break;
             }
-            (*f).program = crate::regex::reovim_vim_regcomp(
-                buffer,
-                COMPILE_FLAGS,
-                &raw const crate::regex::reovim_regex_host,
-            );
+            (*f).program = crate::regex::reovim_vim_regcomp(buffer, COMPILE_FLAGS);
             if (*f).program.is_null() {
                 free_formats(&mut first);
                 break;
             }
-            input = crate::options::reovim_skip_to_option_part(
-                input.add(len as usize),
-                retired::option_host() as *const _,
-            );
+            input = crate::options::reovim_skip_to_option_part(input.add(len as usize));
         }
         // The empty-pattern error only applies to an initially empty option, not parse failures.
         if last.is_null() {
@@ -343,7 +331,6 @@ unsafe fn parse(mut input: *mut u8) -> *mut Format {
 }
 unsafe fn allocate_fields(f: *mut Fields) {
     unsafe {
-        let _v = &retired::reovim_value_host;
         (*f).filename = crate::allocation::xmalloc(COMMAND_SIZE + 1).cast();
         (*f).module = crate::allocation::xmalloc(COMMAND_SIZE + 1).cast();
         (*f).message_capacity = COMMAND_SIZE + 1;
@@ -353,7 +340,6 @@ unsafe fn allocate_fields(f: *mut Fields) {
 }
 unsafe fn free_fields(f: *mut Fields) {
     unsafe {
-        let _v = &retired::reovim_value_host;
         crate::allocation::xfree((*f).filename.cast());
         crate::allocation::xfree((*f).module.cast());
         crate::allocation::xfree((*f).message.cast());
@@ -431,9 +417,7 @@ unsafe fn field(
             }
             1 => {
                 let n = atol(p) as i32;
-                if crate::value::window::reovim_buflist_findnr(n, retired::option_host().windows())
-                    .is_null()
-                {
+                if crate::value::window::reovim_buflist_findnr(n).is_null() {
                     return 0;
                 }
                 (*f).buffer = n;
@@ -588,12 +572,7 @@ unsafe fn get_fields(
         let m = m.as_mut_ptr();
         (*m).ic = true;
         (*m).prog = (*fmt).program;
-        let matched = crate::regex::boundaries::reovim_regex_exec(
-            m,
-            input,
-            0,
-            &raw const retired::reovim_regex_boundary_host,
-        );
+        let matched = crate::regex::boundaries::reovim_regex_exec(m, input, 0);
         (*fmt).program = (*m).prog;
         if matched {
             extract(input, len, fmt, m, f, multiline, multiscan, out)

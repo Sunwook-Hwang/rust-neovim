@@ -6,55 +6,47 @@ use crate::{
     value::mbyte::Position,
 };
 use core::{ffi::c_void, ptr};
-#[repr(C)]
-pub struct PrintingHost(pub u8);
-unsafe fn id(h: &PrintingHost, i: usize) -> i32 {
-    unsafe { *h.ids().add(i) }
+unsafe fn id(i: usize) -> i32 {
+    unsafe { *super::ex_cmds_retired::printing_native::ids().add(i) }
 }
-unsafe fn field<T: Copy>(p: *mut c_void, i: usize, h: &PrintingHost) -> T {
-    unsafe { *p.cast::<u8>().add(*h.offsets().add(i)).cast::<T>() }
+unsafe fn field<T: Copy>(p: *mut c_void, i: usize) -> T {
+    unsafe {
+        *p.cast::<u8>()
+            .add(*super::ex_cmds_retired::printing_native::offsets().add(i))
+            .cast::<T>()
+    }
 }
-unsafe fn slot<T>(p: *mut c_void, i: usize, h: &PrintingHost) -> *mut T {
-    unsafe { p.cast::<u8>().add(*h.offsets().add(i)).cast() }
+unsafe fn slot<T>(p: *mut c_void, i: usize) -> *mut T {
+    unsafe {
+        p.cast::<u8>()
+            .add(*super::ex_cmds_retired::printing_native::offsets().add(i))
+            .cast()
+    }
 }
-unsafe fn window(h: &PrintingHost) -> *mut c_void {
-    unsafe { *(*h.range()).window() }
+unsafe fn window() -> *mut c_void {
+    unsafe { *super::ranges::window() }
 }
-unsafe fn buffer(h: &PrintingHost) -> *mut c_void {
-    unsafe { *(*h.range()).buffer() }
+unsafe fn buffer() -> *mut c_void {
+    unsafe { *super::ranges::buffer() }
 }
-unsafe fn position(h: &PrintingHost) -> *mut Position {
-    unsafe { cursor(&*h.operations()) }
-}
-unsafe fn allocation(h: &PrintingHost) -> *const crate::allocation::AllocationHost {
-    unsafe { (*(*(*h.range()).lookup()).arguments()).allocation() }
+unsafe fn position() -> *mut Position {
+    unsafe { cursor() }
 }
 /// # Safety
 /// Native print services borrow the current line only for the duration of each callback.
-pub(crate) unsafe extern "C-unwind" fn reovim_print_line_body(
-    line: i32,
-    number: bool,
-    list: bool,
-    host: *const PrintingHost,
-) {
+pub(crate) unsafe extern "C-unwind" fn reovim_print_line_body(line: i32, number: bool, list: bool) {
     unsafe {
-        let h = &*host;
-        let msg_host = (&raw const crate::message::retired::reovim_message_core_host).cast();
         let mut text = [0u8; 30];
-        if field::<i32>(window(h), 0, h) != 0 || number {
+        if field::<i32>(window(), 0) != 0 || number {
             let width =
-                crate::upcalls_l6_screen::reovim_upcall_l6s_number_width(window(h)).max(0) as usize;
+                crate::upcalls_l6_screen::reovim_upcall_l6s_number_width(window()).max(0) as usize;
             let formatted = format!("{line:>width$} ");
             let n = formatted.len().min(text.len() - 1);
             text[..n].copy_from_slice(&formatted.as_bytes()[..n]);
             text[n] = 0;
-            crate::message::reovim_msg_puts_hl(text.as_ptr(), id(h, 7), false, msg_host);
+            crate::message::reovim_msg_puts_hl(text.as_ptr(), id(7), false);
         }
-        crate::message::reovim_msg_prt_line(
-            crate::storage::memline::reovim_ml_get(line, crate::host_tables::memline()),
-            list,
-            msg_host,
-        );
+        crate::message::reovim_msg_prt_line(crate::storage::memline::reovim_ml_get(line), list);
     }
 }
 /// # Safety
@@ -64,43 +56,36 @@ pub(crate) unsafe extern "C-unwind" fn reovim_print_line(
     number: bool,
     list: bool,
     first: bool,
-    host: *const PrintingHost,
 ) {
     unsafe {
-        let h = &*host;
-        let msg_host = (&raw const crate::message::retired::reovim_message_core_host).cast();
-        let saved = *h.silent();
-        if crate::message::reovim_message_filtered(
-            crate::storage::memline::reovim_ml_get(line, crate::host_tables::memline()),
-            msg_host,
-        ) {
+        let saved = *super::ex_cmds_retired::printing_native::silent();
+        if crate::message::reovim_message_filtered(crate::storage::memline::reovim_ml_get(line)) {
             return;
         }
-        *h.silent() = false;
-        *h.info() = true;
-        if (*h.busy() == 0 || *h.need_kind()) && first {
-            crate::message::reovim_msg_start(msg_host);
-            crate::message::reovim_msg_ext_set_kind(c"list_cmd".as_ptr().cast(), msg_host);
-            *h.need_kind() = false;
+        *super::ex_cmds_retired::printing_native::silent() = false;
+        *super::ex_cmds_retired::printing_native::info() = true;
+        if (*super::ex_cmds_retired::printing_native::busy() == 0
+            || *super::ex_cmds_retired::printing_native::need_kind())
+            && first
+        {
+            crate::message::reovim_msg_start();
+            crate::message::reovim_msg_ext_set_kind(c"list_cmd".as_ptr().cast());
+            *super::ex_cmds_retired::printing_native::need_kind() = false;
         } else if !saved {
             crate::message::msg_putchar(i32::from(b'\n'));
         }
-        reovim_print_line_body(line, number, list, host);
+        reovim_print_line_body(line, number, list);
         if saved {
             crate::message::msg_putchar(i32::from(b'\n'));
-            *h.silent() = saved;
+            *super::ex_cmds_retired::printing_native::silent() = saved;
         }
-        *h.info() = false;
+        *super::ex_cmds_retired::printing_native::info() = false;
     }
 }
 /// # Safety
 /// The cursor line is temporarily writable and remains borrowed until width/tab checks return.
-pub(crate) unsafe extern "C-unwind" fn reovim_align_line_length(
-    has_tab: *mut i32,
-    host: *const PrintingHost,
-) -> i32 {
+pub(crate) unsafe extern "C-unwind" fn reovim_align_line_length(has_tab: *mut i32) -> i32 {
     unsafe {
-        let _h = &*host;
         let line = super::ex_cmds_retired::get_cursor_line_ptr();
         if *line == 0 {
             return 0;
@@ -124,20 +109,18 @@ pub(crate) unsafe extern "C-unwind" fn reovim_align_line_length(
 }
 /// # Safety
 /// Substitute counters and messaging services follow Native report and interrupt contracts.
-pub(crate) unsafe extern "C-unwind" fn reovim_sub_message(
-    count_only: bool,
-    host: *const PrintingHost,
-) -> bool {
+pub(crate) unsafe extern "C-unwind" fn reovim_sub_message(count_only: bool) -> bool {
     unsafe {
-        let h = &*host;
-        let msg_host = (&raw const crate::message::retired::reovim_message_core_host).cast();
-        if ((i64::from(*h.substitutions()) > *h.report()
-            && (*h.key_typed() || *h.sub_lines() > 1 || *h.report() < 1))
+        if ((i64::from(*super::ex_cmds_retired::printing_native::substitutions())
+            > *super::ex_cmds_retired::printing_native::report()
+            && (*super::ex_cmds_retired::printing_native::key_typed()
+                || *super::ex_cmds_retired::printing_native::sub_lines() > 1
+                || *super::ex_cmds_retired::printing_native::report() < 1))
             || count_only)
-            && crate::message::reovim_messaging(msg_host)
+            && crate::message::reovim_messaging()
         {
-            let subs = i64::from(*h.substitutions());
-            let lines = i64::from(*h.sub_lines());
+            let subs = i64::from(*super::ex_cmds_retired::printing_native::substitutions());
+            let lines = i64::from(*super::ex_cmds_retired::printing_native::sub_lines());
             let noun = if count_only {
                 if subs == 1 { "match" } else { "matches" }
             } else if subs == 1 {
@@ -146,23 +129,29 @@ pub(crate) unsafe extern "C-unwind" fn reovim_sub_message(
                 "substitutions"
             };
             let line_word = if lines == 1 { "line" } else { "lines" };
-            let prefix = if *h.interrupted() {
+            let prefix = if *super::ex_cmds_retired::printing_native::interrupted() {
                 "(Interrupted) "
             } else {
                 ""
             };
             let formatted = format!("{prefix}{subs} {noun} on {lines} {line_word}");
             let dst = core::slice::from_raw_parts_mut(
-                h.message_buffer(),
+                super::ex_cmds_retired::printing_native::message_buffer(),
                 super::ex_cmds_retired::MSG_BUF_LEN,
             );
             crate::message::copy_fixed_message(dst, formatted.as_bytes());
-            if crate::message::reovim_msg(h.message_buffer(), 0, msg_host) {
-                crate::message::reovim_set_keep_msg(h.message_buffer(), 0, msg_host);
+            if crate::message::reovim_msg(
+                super::ex_cmds_retired::printing_native::message_buffer(),
+                0,
+            ) {
+                crate::message::reovim_set_keep_msg(
+                    super::ex_cmds_retired::printing_native::message_buffer(),
+                    0,
+                );
             }
             return true;
         }
-        if *h.interrupted() {
+        if *super::ex_cmds_retired::printing_native::interrupted() {
             crate::message::emsg((&raw const crate::startup::globals_retired::e_interr).cast());
             return true;
         }
@@ -171,74 +160,65 @@ pub(crate) unsafe extern "C-unwind" fn reovim_sub_message(
 }
 /// # Safety
 /// Exarg and live cursor/buffer fields are refreshed after indent/undo callbacks.
-pub(crate) unsafe extern "C-unwind" fn reovim_ex_align(e: *mut Exarg, host: *const PrintingHost) {
+pub(crate) unsafe extern "C-unwind" fn reovim_ex_align(e: *mut Exarg) {
     unsafe {
-        let h = &*host;
-        if field::<i32>(window(h), 1, h) != 0 {
-            if (*e).cmdidx == id(h, 0) {
-                (*e).cmdidx = id(h, 1);
-            } else if (*e).cmdidx == id(h, 1) {
-                (*e).cmdidx = id(h, 0);
+        if field::<i32>(window(), 1) != 0 {
+            if (*e).cmdidx == id(0) {
+                (*e).cmdidx = id(1);
+            } else if (*e).cmdidx == id(1) {
+                (*e).cmdidx = id(0);
             }
         }
         use crate::ffi::libc_ext::atoi;
         let mut width = atoi((*e).arg);
-        let saved = *position(h);
+        let saved = *position();
         let mut indent = 0;
-        if (*e).cmdidx == id(h, 1) {
+        if (*e).cmdidx == id(1) {
             if width >= 0 {
                 indent = width;
             }
         } else {
             if width <= 0 {
-                width = field::<i64>(buffer(h), 2, h) as i32;
+                width = field::<i64>(buffer(), 2) as i32;
             }
-            if width == 0 && field::<i64>(buffer(h), 3, h) > 0 {
-                width = field::<i32>(window(h), 4, h) - field::<i64>(buffer(h), 3, h) as i32;
+            if width == 0 && field::<i64>(buffer(), 3) > 0 {
+                width = field::<i32>(window(), 4) - field::<i64>(buffer(), 3) as i32;
             }
             if width <= 0 {
                 width = 80;
             }
         }
-        if crate::storage::undo::reovim_undo_save_current(
-            (*e).line1 - 1,
-            (*e).line2 + 1,
-            (*crate::host_tables::storage_change()).undo(),
-        ) == 0
-        {
+        if crate::storage::undo::reovim_undo_save_current((*e).line1 - 1, (*e).line2 + 1) == 0 {
             return;
         }
-        (*position(h)).line = (*e).line1;
-        while (*position(h)).line <= (*e).line2 {
+        (*position()).line = (*e).line1;
+        while (*position()).line <= (*e).line2 {
             let mut new_indent;
-            if (*e).cmdidx == id(h, 1) {
+            if (*e).cmdidx == id(1) {
                 new_indent = indent;
             } else {
                 let mut tab = 0;
-                let len = reovim_align_line_length(
-                    if (*e).cmdidx == id(h, 0) {
-                        &mut tab
-                    } else {
-                        ptr::null_mut()
-                    },
-                    host,
-                ) - super::ex_cmds_retired::get_indent();
+                let len = reovim_align_line_length(if (*e).cmdidx == id(0) {
+                    &mut tab
+                } else {
+                    ptr::null_mut()
+                }) - super::ex_cmds_retired::get_indent();
                 if len <= 0 {
-                    (*position(h)).line += 1;
+                    (*position()).line += 1;
                     continue;
                 }
-                if (*e).cmdidx == id(h, 2) {
+                if (*e).cmdidx == id(2) {
                     new_indent = (width - len) / 2;
                 } else {
                     new_indent = width - len;
                     if tab != 0 {
                         while new_indent > 0 {
                             super::ex_cmds_retired::set_indent(new_indent, 0);
-                            if reovim_align_line_length(ptr::null_mut(), host) <= width {
+                            if reovim_align_line_length(ptr::null_mut()) <= width {
                                 loop {
                                     new_indent += 1;
                                     super::ex_cmds_retired::set_indent(new_indent, 0);
-                                    if reovim_align_line_length(ptr::null_mut(), host) > width {
+                                    if reovim_align_line_length(ptr::null_mut()) > width {
                                         break;
                                     }
                                 }
@@ -251,18 +231,18 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_align(e: *mut Exarg, host: *con
                 }
             }
             super::ex_cmds_retired::set_indent(new_indent.max(0), 0);
-            (*position(h)).line += 1;
+            (*position()).line += 1;
         }
         crate::storage::change::views::changed_lines(
-            buffer(h),
+            buffer(),
             (*e).line1,
             0,
             (*e).line2 + 1,
             0,
             true,
         );
-        *position(h) = saved;
-        crate::command::ex_docmd_retired::beginline(id(h, 6));
+        *position() = saved;
+        crate::command::ex_docmd_retired::beginline(id(6));
     }
 }
 /// # Safety
@@ -271,68 +251,54 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_copy(
     mut first: i32,
     mut last: i32,
     destination: i32,
-    host: *const PrintingHost,
 ) {
     unsafe {
-        let h = &*host;
         let count = last - first + 1;
-        if *h.modifier_flags() & id(h, 5) == 0 {
-            (*slot::<Position>(buffer(h), 5, h)).line = destination + 1;
-            (*slot::<Position>(buffer(h), 6, h)).line = destination + count;
-            (*slot::<Position>(buffer(h), 6, h)).col = 0;
-            (*slot::<Position>(buffer(h), 5, h)).col = 0;
+        if *super::ex_cmds_retired::printing_native::modifier_flags() & id(5) == 0 {
+            (*slot::<Position>(buffer(), 5)).line = destination + 1;
+            (*slot::<Position>(buffer(), 6)).line = destination + count;
+            (*slot::<Position>(buffer(), 6)).col = 0;
+            (*slot::<Position>(buffer(), 5)).col = 0;
         }
-        let change = crate::host_tables::storage_change();
-        if crate::storage::undo::reovim_undo_save_current(
-            destination,
-            destination + 1,
-            (*change).undo(),
-        ) == 0
-        {
+        if crate::storage::undo::reovim_undo_save_current(destination, destination + 1) == 0 {
             return;
         }
-        let ml = crate::host_tables::memline();
-        (*position(h)).line = destination;
+        (*position()).line = destination;
         while first <= last {
-            let line = crate::storage::memline::reovim_ml_get(first, ml);
-            let len = crate::storage::memline::reovim_ml_length(first, ml);
-            let copy = reovim_xstrnsave(line, len as usize, allocation(h));
-            crate::storage::memline::reovim_ml_append_current((*position(h)).line, copy, 0, 0, ml);
-            reovim_xfree(copy.cast(), allocation(h));
+            let line = crate::storage::memline::reovim_ml_get(first);
+            let len = crate::storage::memline::reovim_ml_length(first);
+            let copy = reovim_xstrnsave(line, len as usize);
+            crate::storage::memline::reovim_ml_append_current((*position()).line, copy, 0, 0);
+            reovim_xfree(copy.cast());
             if first == destination {
-                first = (*position(h)).line;
+                first = (*position()).line;
             }
             first += 1;
-            if (*position(h)).line < first {
+            if (*position()).line < first {
                 first += 1;
             }
-            if (*position(h)).line < last {
+            if (*position()).line < last {
                 last += 1;
             }
-            (*position(h)).line += 1;
+            (*position()).line += 1;
         }
-        crate::storage::change::reovim_change_line_marks(destination, count, false, change);
-        if *h.visual_active() {
-            super::ex_cmds_retired::check_pos(buffer(h), h.visual());
+        crate::storage::change::reovim_change_line_marks(destination, count, false);
+        if *super::ex_cmds_retired::printing_native::visual_active() {
+            super::ex_cmds_retired::check_pos(
+                buffer(),
+                super::ex_cmds_retired::printing_native::visual(),
+            );
         }
-        crate::message::reovim_msgmore(
-            count,
-            (&raw const crate::message::retired::reovim_message_core_host).cast(),
-        );
+        crate::message::reovim_msgmore(count);
     }
 }
 /// # Safety
 /// Marked-line iteration and command execution may mutate current buffer/window state.
-pub(crate) unsafe extern "C-unwind" fn reovim_global_execute_one(
-    cmd: *mut u8,
-    line: i32,
-    host: *const PrintingHost,
-) {
+pub(crate) unsafe extern "C-unwind" fn reovim_global_execute_one(cmd: *mut u8, line: i32) {
     unsafe {
-        let h = &*host;
-        (*position(h)).line = line;
-        (*position(h)).col = 0;
-        (*h.services()).command(
+        (*position()).line = line;
+        (*position()).col = 0;
+        super::services::command(
             if *cmd == 0 || *cmd == b'\n' {
                 c"p".as_ptr().cast_mut().cast()
             } else {
@@ -340,107 +306,86 @@ pub(crate) unsafe extern "C-unwind" fn reovim_global_execute_one(
             },
             None,
             ptr::null_mut(),
-            id(h, 11),
+            id(11),
         );
     }
 }
 /// # Safety
 /// Current buffer may change during global commands; line delta is reported only for the original buffer.
-pub(crate) unsafe extern "C-unwind" fn reovim_global_execute(
-    cmd: *mut u8,
-    host: *const PrintingHost,
-) {
+pub(crate) unsafe extern "C-unwind" fn reovim_global_execute(cmd: *mut u8) {
     unsafe {
-        let h = &*host;
-        let original = buffer(h);
+        let original = buffer();
         crate::command::ex_docmd_retired::setpcmark();
-        *h.did_out() = true;
-        *h.substitutions() = 0;
-        *h.sub_lines() = 0;
-        *h.need_kind() = true;
-        *h.need_begin() = 0;
-        *h.busy() = 1;
-        let old_count = super::ranges::lines(&*h.range());
-        let ml = crate::host_tables::memline();
+        *super::ex_cmds_retired::printing_native::did_out() = true;
+        *super::ex_cmds_retired::printing_native::substitutions() = 0;
+        *super::ex_cmds_retired::printing_native::sub_lines() = 0;
+        *super::ex_cmds_retired::printing_native::need_kind() = true;
+        *super::ex_cmds_retired::printing_native::need_begin() = 0;
+        *super::ex_cmds_retired::printing_native::busy() = 1;
+        let old_count = super::ranges::lines();
         loop {
             // Native polling/command callbacks can mutate the shared interrupt flag.
-            if *h.interrupted() {
+            if *super::ex_cmds_retired::printing_native::interrupted() {
                 break;
             }
-            let line = crate::storage::memline::reovim_ml_first_marked(ml);
-            if line == 0 || *h.busy() != 1 {
+            let line = crate::storage::memline::reovim_ml_first_marked();
+            if line == 0 || *super::ex_cmds_retired::printing_native::busy() != 1 {
                 break;
             }
-            reovim_global_execute_one(cmd, line, host);
+            reovim_global_execute_one(cmd, line);
             crate::command::ex_docmd_retired::os_breakcheck();
         }
-        *h.busy() = 0;
-        if *h.need_begin() != 0 {
-            crate::command::ex_docmd_retired::beginline(id(h, 6));
+        *super::ex_cmds_retired::printing_native::busy() = 0;
+        if *super::ex_cmds_retired::printing_native::need_begin() != 0 {
+            crate::command::ex_docmd_retired::beginline(id(6));
         } else {
-            super::ex_cmds_retired::check_cursor(window(h));
+            super::ex_cmds_retired::check_cursor(window());
         }
         super::ex_cmds_retired::changed_line_abv_curs();
-        if *h.message_col() == 0 && *h.scrolled() == 0 {
-            *h.did_out() = false;
+        if *super::ex_cmds_retired::printing_native::message_col() == 0
+            && *super::ex_cmds_retired::printing_native::scrolled() == 0
+        {
+            *super::ex_cmds_retired::printing_native::did_out() = false;
         }
-        if !reovim_sub_message(false, host) && buffer(h) == original {
-            crate::message::reovim_msgmore(
-                super::ranges::lines(&*h.range()) - old_count,
-                (&raw const crate::message::retired::reovim_message_core_host).cast(),
-            );
+        if !reovim_sub_message(false) && buffer() == original {
+            crate::message::reovim_msgmore(super::ranges::lines() - old_count);
         }
     }
 }
 /// # Safety
 /// Preview-window globals and option services retain Native split/entry contracts.
-pub unsafe extern "C-unwind" fn reovim_tag_prepare_preview(
-    undo: bool,
-    host: *const PrintingHost,
-) -> bool {
+pub unsafe extern "C-unwind" fn reovim_tag_prepare_preview(undo: bool) -> bool {
     unsafe {
-        let h = &*host;
-        if field::<i32>(window(h), 7, h) != 0 {
+        if field::<i32>(window(), 7) != 0 {
             return false;
         }
-        let mut w = *(*h.range()).first_window();
+        let mut w = *super::ranges::first_window();
         while !w.is_null() {
-            if field::<i32>(w, 7, h) != 0 {
+            if field::<i32>(w, 7) != 0 {
                 crate::command::ex_docmd_retired::win_enter(w, undo);
                 return false;
             }
-            w = super::ranges::read(w, 5, &*h.range());
+            w = super::ranges::read(w, 5);
         }
-        let size = (*(*h.navigation()).tag_preview()).max(0);
+        let size = (*super::navigation::tag_preview()).max(0);
         if super::help::retired::win_split(size, 0) == 0 {
             return false;
         }
         for index in [7, 8] {
-            *slot::<i32>(window(h), index, h) = 1;
+            *slot::<i32>(window(), index) = 1;
         }
         for index in [9, 10, 11] {
-            *slot::<i32>(window(h), index, h) = 0;
+            *slot::<i32>(window(), index) = 0;
         }
-        super::help::retired::reovim_help_native_set_option(
-            id(h, 8),
-            c"0".as_ptr().cast(),
-            0,
-            id(h, 9),
-        );
+        super::help::retired::reovim_help_native_set_option(id(8), c"0".as_ptr().cast(), 0, id(9));
         true
     }
 }
 /// # Safety
 /// Swap-command allocations and variable setter retain original borrowed lifetime contracts.
-pub(crate) unsafe extern "C-unwind" fn reovim_set_swapcommand(
-    command: *mut u8,
-    line: i32,
-    host: *const PrintingHost,
-) -> bool {
+pub(crate) unsafe extern "C-unwind" fn reovim_set_swapcommand(command: *mut u8, line: i32) -> bool {
     unsafe {
-        let h = &*host;
-        if (command.is_null() && line <= 0)
-            || *super::ex_cmds_retired::get_vim_var_str(id(h, 10)) != 0
+        if (command.is_null() && line <= 0) || *super::ex_cmds_retired::get_vim_var_str(id(10)) != 0
         {
             return false;
         }
@@ -449,7 +394,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_set_swapcommand(
         } else {
             string_len(command) + 3
         };
-        let text = reovim_xmalloc(size, allocation(h)).cast::<u8>();
+        let text = reovim_xmalloc(size).cast::<u8>();
         let dst = core::slice::from_raw_parts_mut(text, size);
         let len = if command.is_null() {
             let formatted = format!("{}G", i64::from(line));
@@ -462,28 +407,22 @@ pub(crate) unsafe extern "C-unwind" fn reovim_set_swapcommand(
             buf.push(b'\r');
             crate::message::copy_fixed_message(dst, &buf)
         };
-        crate::value::expression::evaluator::reovim_set_vim_var_string(
-            crate::host_tables::evaluator(),
-            id(h, 10),
-            text,
-            len as isize,
-        );
-        reovim_xfree(text.cast(), allocation(h));
+        crate::value::expression::evaluator::reovim_set_vim_var_string(id(10), text, len as isize);
+        reovim_xfree(text.cast());
         true
     }
 }
 /// # Safety
 /// Ex ranges satisfy Native line arithmetic constraints; cursor/message state remains live.
-pub(crate) unsafe extern "C-unwind" fn reovim_ex_z(e: *mut Exarg, host: *const PrintingHost) {
+pub(crate) unsafe extern "C-unwind" fn reovim_ex_z(e: *mut Exarg) {
     unsafe {
-        let h = &*host;
         let line = (*e).line2;
         let mut size = if (*e).forceit != 0 {
-            i64::from(*h.rows()) - 1
-        } else if *(*h.range()).first_window() == *(*h.navigation()).last_window() {
-            field::<i64>(window(h), 12, h) * 2
+            i64::from(*super::ex_cmds_retired::printing_native::rows()) - 1
+        } else if *super::ranges::first_window() == *super::navigation::last_window() {
+            field::<i64>(window(), 12) * 2
         } else {
-            i64::from(field::<i32>(window(h), 13, h)) - 3
+            i64::from(field::<i32>(window(), 13)) - 3
         };
         size = size.max(1);
         let kind = (*e).arg;
@@ -501,11 +440,11 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_z(e: *mut Exarg, host: *const P
             }
             use crate::ffi::libc_ext::atol;
             size = atol(p) as i64;
-            let cap = 2 * super::ranges::lines(&*h.range());
+            let cap = 2 * super::ranges::lines();
             if size > i64::from(cap) || size < 0 {
                 size = i64::from(cap);
             }
-            *h.window_height() = i64::from(size as i32);
+            *super::ex_cmds_retired::printing_native::window_height() = i64::from(size as i32);
             if *kind == b'=' {
                 size += 2;
             }
@@ -547,35 +486,34 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_z(e: *mut Exarg, host: *const P
             }
         };
         start = start.max(1);
-        end = end.min(super::ranges::lines(&*h.range()));
-        target = target.max(1).min(super::ranges::lines(&*h.range()));
+        end = end.min(super::ranges::lines());
+        target = target.max(1).min(super::ranges::lines());
         for n in start..=end {
             if separators && n == line {
-                separator(h);
+                separator();
             }
             reovim_print_line(
                 n,
-                (*e).flags & id(h, 3) != 0,
-                (*e).flags & id(h, 4) != 0,
+                (*e).flags & id(3) != 0,
+                (*e).flags & id(4) != 0,
                 n == start,
-                host,
             );
             if separators && n == line {
-                separator(h);
+                separator();
             }
         }
-        if (*position(h)).line != target {
-            (*position(h)).line = target;
-            (*position(h)).col = 0;
+        if (*position()).line != target {
+            (*position()).line = target;
+            (*position()).col = 0;
         }
-        *(*h.operations()).no_reprint() = true;
+        *super::operations::no_reprint() = true;
     }
 }
-unsafe fn separator(h: &PrintingHost) {
+unsafe fn separator() {
     unsafe {
         crate::message::msg_putchar(i32::from(b'\n'));
         let mut j = 1;
-        while j < *h.columns() {
+        while j < *super::ex_cmds_retired::printing_native::columns() {
             crate::message::msg_putchar(i32::from(b'-'));
             j += 1;
         }
@@ -586,14 +524,12 @@ unsafe fn separator(h: &PrintingHost) {
 pub(crate) unsafe extern "C-unwind" fn reovim_sort_string_compare(
     a: *const c_void,
     b: *const c_void,
-    host: *const PrintingHost,
 ) -> i32 {
     unsafe {
-        let h = &*host;
         use crate::ffi::libc_ext::strcoll;
-        if *h.locale_sort() {
+        if *super::ex_cmds_retired::printing_native::locale_sort() {
             strcoll(a.cast(), b.cast())
-        } else if *h.ignore_case_sort() {
+        } else if *super::ex_cmds_retired::printing_native::ignore_case_sort() {
             super::help::retired::strcasecmp(a.cast(), b.cast())
         } else {
             super::help::retired::strcmp(a.cast(), b.cast())
@@ -603,39 +539,28 @@ pub(crate) unsafe extern "C-unwind" fn reovim_sort_string_compare(
 
 /// # Safety
 /// Exarg ranges are validated by Native; deletion callbacks may update live buffer state.
-pub(crate) unsafe extern "C-unwind" fn reovim_ex_change(e: *mut Exarg, host: *const PrintingHost) {
+pub(crate) unsafe extern "C-unwind" fn reovim_ex_change(e: *mut Exarg) {
     unsafe {
-        let h = &*host;
-        let change = crate::host_tables::storage_change();
         if (*e).line2 >= (*e).line1
-            && crate::storage::undo::reovim_undo_save_current(
-                (*e).line1 - 1,
-                (*e).line2 + 1,
-                (*change).undo(),
-            ) == 0
+            && crate::storage::undo::reovim_undo_save_current((*e).line1 - 1, (*e).line2 + 1) == 0
         {
             return;
         }
-        let auto = field::<i32>(buffer(h), 14, h) != 0;
+        let auto = field::<i32>(buffer(), 14) != 0;
         if if (*e).forceit != 0 { !auto } else { auto } {
-            *h.append_indent() = super::ex_cmds_retired::get_indent_lnum((*e).line1);
+            *super::ex_cmds_retired::printing_native::append_indent() =
+                super::ex_cmds_retired::get_indent_lnum((*e).line1);
         }
-        let ml = crate::host_tables::memline();
         let mut line = (*e).line2;
         while line >= (*e).line1 {
-            if field::<i32>(buffer(h), 15, h) & id(h, 15) != 0 {
+            if field::<i32>(buffer(), 15) & id(15) != 0 {
                 break;
             }
-            crate::storage::memline::reovim_ml_delete_current((*e).line1, 0, ml);
+            crate::storage::memline::reovim_ml_delete_current((*e).line1, 0);
             line -= 1;
         }
-        super::ex_cmds_retired::check_cursor_lnum(window(h));
-        crate::storage::change::reovim_change_line_marks(
-            (*e).line1,
-            (*e).line2 - line,
-            true,
-            change,
-        );
+        super::ex_cmds_retired::check_cursor_lnum(window());
+        crate::storage::change::reovim_change_line_marks((*e).line1, (*e).line2 - line, true);
         (*e).line2 = (*e).line1;
         super::ex_cmds_retired::retired_ex_append(e);
     }
@@ -650,10 +575,8 @@ pub(crate) unsafe extern "C-unwind" fn reovim_sub_join_lines(
     cmd: *const u8,
     save: bool,
     keep: bool,
-    host: *const PrintingHost,
 ) -> bool {
     unsafe {
-        let h = &*host;
         if pat.is_null()
             || *pat != b'\\'
             || *pat.add(1) != b'n'
@@ -666,32 +589,31 @@ pub(crate) unsafe extern "C-unwind" fn reovim_sub_join_lines(
         if (*e).skip != 0 {
             return true;
         }
-        (*position(h)).line = (*e).line1;
+        (*position()).line = (*e).line1;
         match *cmd {
-            b'l' => (*e).flags = id(h, 4),
-            b'#' => (*e).flags = id(h, 3),
-            b'p' => (*e).flags = id(h, 14),
+            b'l' => (*e).flags = id(4),
+            b'#' => (*e).flags = id(3),
+            b'p' => (*e).flags = id(14),
             _ => {}
         }
-        let count =
-            (*e).line2 - (*e).line1 + 1 + i32::from((*e).line2 < super::ranges::lines(&*h.range()));
+        let count = (*e).line2 - (*e).line1 + 1 + i32::from((*e).line2 < super::ranges::lines());
         if count > 1 {
             crate::command::ex_docmd_retired::do_join(count as usize, false, true, false, true);
-            *h.substitutions() = count - 1;
-            *h.sub_lines() = 1;
-            reovim_sub_message(false, host);
-            super::operations::reovim_ex_may_print(e, h.operations());
+            *super::ex_cmds_retired::printing_native::substitutions() = count - 1;
+            *super::ex_cmds_retired::printing_native::sub_lines() = 1;
+            reovim_sub_message(false);
+            super::operations::reovim_ex_may_print(e);
         }
         if save {
             if !keep {
                 super::ex_cmds_retired::save_re_pat(
-                    id(h, 12),
+                    id(12),
                     pat,
                     len,
                     i32::from(crate::options::magic_isset()),
                 );
             }
-            super::ex_cmds_retired::add_to_history(id(h, 13), pat, len, true, 0);
+            super::ex_cmds_retired::add_to_history(id(13), pat, len, true, 0);
         }
         true
     }

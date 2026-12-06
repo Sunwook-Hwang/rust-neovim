@@ -21,7 +21,7 @@ pub mod retired;
 pub mod setters;
 pub mod vimgrep;
 pub mod window_state;
-use crate::value::{self, Callback, Value, ValueHost};
+use crate::value::{self, Callback, Value};
 use core::{ffi::c_void, mem::size_of, ptr};
 #[repr(C)]
 pub struct Directory {
@@ -88,46 +88,36 @@ pub struct Delete {
 }
 pub(crate) const OFF_WIN_LL: usize = 10928;
 pub(crate) const OFF_WIN_LL_REF: usize = 10936;
-
-#[repr(transparent)]
-pub struct Host(pub(super) u8);
-impl Host {
-    #[inline(always)]
-    pub(crate) fn values(&self) -> *const ValueHost {
-        &raw const retired::reovim_value_host
-    }
-    #[inline(always)]
-    pub(crate) fn actual(&self) -> *mut Stack {
-        (&raw mut retired::ql_info_actual).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn global(&self) -> *mut *mut Stack {
-        &raw mut retired::ql_info
-    }
-    #[inline(always)]
-    pub(crate) fn last_id(&self) -> *mut u32 {
-        &raw mut retired::last_qf_id
-    }
-    #[inline(always)]
-    pub(crate) fn busy(&self) -> *mut i32 {
-        &raw mut retired::quickfix_busy
-    }
-    #[inline(always)]
-    pub(crate) fn delete_queue(&self) -> *mut *mut Delete {
-        &raw mut retired::qf_delq_head
-    }
-    #[inline(always)]
-    pub(crate) const fn abort_on_internal(&self) -> bool {
-        false
-    }
+#[inline(always)]
+pub(crate) fn actual() -> *mut Stack {
+    (&raw mut retired::ql_info_actual).cast()
+}
+#[inline(always)]
+pub(crate) fn global() -> *mut *mut Stack {
+    &raw mut retired::ql_info
+}
+#[inline(always)]
+pub(crate) fn last_id() -> *mut u32 {
+    &raw mut retired::last_qf_id
+}
+#[inline(always)]
+pub(crate) fn busy() -> *mut i32 {
+    &raw mut retired::quickfix_busy
+}
+#[inline(always)]
+pub(crate) fn delete_queue() -> *mut *mut Delete {
+    &raw mut retired::qf_delq_head
+}
+#[inline(always)]
+pub(crate) const fn abort_on_internal() -> bool {
+    false
 }
 pub(super) unsafe fn try_shorten_fname(path: *mut u8) -> *mut u8 {
     unsafe {
-        let paths = crate::paths::native_paths();
         let mut dir = [0u8; 4096];
         let mut result = path;
-        if paths.cwd(dir.as_mut_ptr(), dir.len()) != 0 {
-            let suffix = paths.shorten(path, dir.as_mut_ptr());
+        if crate::paths::native::cwd(dir.as_mut_ptr(), dir.len()) != 0 {
+            let suffix = crate::paths::native::shorten(path, dir.as_mut_ptr());
             if !suffix.is_null() && *suffix != 0 {
                 result = suffix;
             }
@@ -135,7 +125,7 @@ pub(super) unsafe fn try_shorten_fname(path: *mut u8) -> *mut u8 {
         result
     }
 }
-unsafe fn clear_directory(_h: &Host, slot: *mut *mut Directory) {
+unsafe fn clear_directory(slot: *mut *mut Directory) {
     unsafe {
         while !(*slot).is_null() {
             let d = *slot;
@@ -145,19 +135,18 @@ unsafe fn clear_directory(_h: &Host, slot: *mut *mut Directory) {
         }
     }
 }
-unsafe fn free_items(h: &Host, list: *mut List) {
+unsafe fn free_items(list: *mut List) {
     unsafe {
         let mut stop = false;
         while (*list).count != 0 && !(*list).first.is_null() {
             let e = (*list).first;
             let next = (*e).next;
             if !stop {
-                let v = &*h.values();
                 crate::allocation::xfree((*e).filename.cast());
                 crate::allocation::xfree((*e).module.cast());
                 crate::allocation::xfree((*e).text.cast());
                 crate::allocation::xfree((*e).pattern.cast());
-                value::clear_value(v, &raw mut (*e).user);
+                value::clear_value(&raw mut (*e).user);
                 stop = e == next;
                 crate::allocation::xfree(e.cast());
                 if stop {
@@ -173,21 +162,21 @@ unsafe fn free_items(h: &Host, list: *mut List) {
         (*list).index = 0;
         (*list).last = ptr::null_mut();
         (*list).none_valid = true;
-        clear_directory(h, &raw mut (*list).directories);
+        clear_directory(&raw mut (*list).directories);
         (*list).directory = ptr::null_mut();
-        clear_directory(h, &raw mut (*list).files);
+        clear_directory(&raw mut (*list).files);
         (*list).filename = ptr::null_mut();
         (*list).multiline = false;
         (*list).ignore = false;
         (*list).scan = false;
     }
 }
-unsafe fn free_list(h: &Host, list: *mut List) {
+unsafe fn free_list(list: *mut List) {
     unsafe {
-        free_items(h, list);
+        free_items(list);
         crate::allocation::xfree((*list).title.cast());
         (*list).title = ptr::null_mut();
-        value::reovim_tv_free(h.values(), (*list).context);
+        value::reovim_tv_free((*list).context);
         (*list).context = ptr::null_mut();
         crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(&raw mut (*list).callback);
         (*list).id = 0;
@@ -197,23 +186,23 @@ unsafe fn free_list(h: &Host, list: *mut List) {
 unsafe fn get_list(stack: *mut Stack, index: i32) -> *mut List {
     unsafe { (*stack).lists.add(index as usize) }
 }
-unsafe fn free_stack_items(h: &Host, stack: *mut Stack) {
+unsafe fn free_stack_items(stack: *mut Stack) {
     unsafe {
         let mut i = 0;
         while i < (*stack).count {
-            free_list(h, get_list(stack, i));
+            free_list(get_list(stack, i));
             i += 1;
         }
     }
 }
-unsafe fn free_stack(h: &Host, stack: *mut Stack) {
+unsafe fn free_stack(stack: *mut Stack) {
     unsafe {
-        free_stack_items(h, stack);
+        free_stack_items(stack);
         crate::allocation::xfree((*stack).lists.cast());
         crate::allocation::xfree(stack.cast());
     }
 }
-unsafe fn title(_h: &Host, list: *mut List, text: *const u8) {
+unsafe fn title(list: *mut List, text: *const u8) {
     unsafe {
         crate::allocation::xfree((*list).title.cast());
         (*list).title = ptr::null_mut();
@@ -228,9 +217,9 @@ unsafe fn title(_h: &Host, list: *mut List, text: *const u8) {
         ptr::copy_nonoverlapping(text, p, len);
     }
 }
-unsafe fn pop(h: &Host, stack: *mut Stack, adjust: bool) {
+unsafe fn pop(stack: *mut Stack, adjust: bool) {
     unsafe {
-        free_list(h, (*stack).lists);
+        free_list((*stack).lists);
         ptr::copy(
             (*stack).lists.add(1),
             (*stack).lists,
@@ -247,14 +236,14 @@ unsafe fn pop(h: &Host, stack: *mut Stack, adjust: bool) {
         }
     }
 }
-unsafe fn new_list(h: &Host, stack: *mut Stack, text: *const u8) {
+unsafe fn new_list(stack: *mut Stack, text: *const u8) {
     unsafe {
         while (*stack).count > (*stack).current + 1 {
             (*stack).count -= 1;
-            free_list(h, get_list(stack, (*stack).count));
+            free_list(get_list(stack, (*stack).count));
         }
         if (*stack).count == (*stack).capacity {
-            pop(h, stack, false);
+            pop(stack, false);
             (*stack).current = (*stack).count - 1;
         } else {
             (*stack).current = (*stack).count;
@@ -262,20 +251,20 @@ unsafe fn new_list(h: &Host, stack: *mut Stack, text: *const u8) {
         }
         let list = get_list(stack, (*stack).current);
         ptr::write_bytes(list, 0, 1);
-        title(h, list, text);
+        title(list, text);
         (*list).kind = (*stack).kind;
-        *h.last_id() = (*h.last_id()).wrapping_add(1);
-        (*list).id = *h.last_id();
+        *last_id() = (*last_id()).wrapping_add(1);
+        (*list).id = *last_id();
         (*list).has_user = false;
     }
 }
-unsafe fn alloc_lists(_h: &Host, n: i32) -> *mut List {
+unsafe fn alloc_lists(n: i32) -> *mut List {
     unsafe { crate::allocation::xcalloc(n as usize, size_of::<List>()).cast() }
 }
-unsafe fn alloc_stack(h: &Host, kind: i32, n: i32) -> *mut Stack {
+unsafe fn alloc_stack(kind: i32, n: i32) -> *mut Stack {
     unsafe {
         let stack = if kind == 0 {
-            h.actual()
+            actual()
         } else {
             let p = crate::allocation::xcalloc(1, size_of::<Stack>()).cast::<Stack>();
             (*p).refs += 1;
@@ -283,12 +272,12 @@ unsafe fn alloc_stack(h: &Host, kind: i32, n: i32) -> *mut Stack {
         };
         (*stack).kind = kind;
         (*stack).buffer = 0;
-        (*stack).lists = alloc_lists(h, n);
+        (*stack).lists = alloc_lists(n);
         (*stack).capacity = n;
         stack
     }
 }
-unsafe fn resize(h: &Host, stack: *mut Stack, n: i32) {
+unsafe fn resize(stack: *mut Stack, n: i32) {
     unsafe {
         if n == (*stack).capacity {
             return;
@@ -296,7 +285,7 @@ unsafe fn resize(h: &Host, stack: *mut Stack, n: i32) {
         if n < (*stack).capacity && n < (*stack).count {
             let remove = (*stack).count - n;
             for _ in 0..remove {
-                pop(h, stack, true);
+                pop(stack, true);
             }
         }
         let p = crate::allocation::xrealloc((*stack).lists.cast(), size_of::<List>() * n as usize)
@@ -313,44 +302,44 @@ unsafe fn resize(h: &Host, stack: *mut Stack, n: i32) {
         buffer::reovim_qf_buffer_update_native(stack, ptr::null_mut());
     }
 }
-unsafe fn queue_delete(h: &Host, stack: *mut Stack) {
+unsafe fn queue_delete(stack: *mut Stack) {
     unsafe {
         let p = crate::allocation::xmalloc(size_of::<Delete>()).cast::<Delete>();
         (*p).stack = stack;
-        (*p).next = *h.delete_queue();
-        *h.delete_queue() = p;
+        (*p).next = *delete_queue();
+        *delete_queue() = p;
     }
 }
-unsafe fn free_location(h: &Host, slot: *mut *mut Stack) {
+unsafe fn free_location(slot: *mut *mut Stack) {
     unsafe {
         let stack = *slot;
         if stack.is_null() {
             return;
         }
         *slot = ptr::null_mut();
-        if *h.busy() > 0 {
-            queue_delete(h, stack);
+        if *busy() > 0 {
+            queue_delete(stack);
             return;
         }
         (*stack).refs -= 1;
         if (*stack).refs < 1 {
             dummy::reovim_qf_dummy_wipe_stack_native(stack);
-            free_stack(h, stack);
+            free_stack(stack);
         }
     }
 }
-unsafe fn decrement_busy(h: &Host) {
+unsafe fn decrement_busy() {
     unsafe {
-        *h.busy() -= 1;
-        if *h.busy() == 0 {
-            while !(*h.delete_queue()).is_null() {
-                let p = *h.delete_queue();
-                *h.delete_queue() = (*p).next;
-                free_location(h, &raw mut (*p).stack);
+        *busy() -= 1;
+        if *busy() == 0 {
+            while !(*delete_queue()).is_null() {
+                let p = *delete_queue();
+                *delete_queue() = (*p).next;
+                free_location(&raw mut (*p).stack);
                 crate::allocation::xfree(p.cast());
             }
         }
-        if h.abort_on_internal() && *h.busy() < 0 {
+        if abort_on_internal() && *busy() < 0 {
             crate::message::emsg(c"quickfix_busy has become negative".as_ptr().cast());
             std::process::abort();
         }
@@ -381,23 +370,23 @@ unsafe fn restore(stack: *mut Stack, id: u32) -> i32 {
         1
     }
 }
-unsafe fn free_all(h: &Host, window: *mut c_void) {
+unsafe fn free_all(window: *mut c_void) {
     unsafe {
-        let stack = *h.global();
+        let stack = *global();
         if window.is_null() {
             if !stack.is_null() {
-                free_stack_items(h, stack);
+                free_stack_items(stack);
             }
         } else {
-            free_location(h, window.cast::<u8>().add(OFF_WIN_LL).cast());
-            free_location(h, window.cast::<u8>().add(OFF_WIN_LL_REF).cast());
+            free_location(window.cast::<u8>().add(OFF_WIN_LL).cast());
+            free_location(window.cast::<u8>().add(OFF_WIN_LL_REF).cast());
         }
     }
 }
 macro_rules! export {($name:ident,$inner:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
 /// # Safety
 /// Native quickfix structures and their owned fields obey the original lifetime/refcount contract.
-pub unsafe extern "C" fn $name($($arg:$ty,)*host:*const Host)->$ret{unsafe{$inner(&*host,$($arg),*)}}
+pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret{unsafe{$inner($($arg),*)}}
 };}
 export!(reovim_qf_clear_directory,clear_directory,(slot:*mut *mut Directory)->());
 export!(reovim_qf_free_items,free_items,(list:*mut List)->());
@@ -457,33 +446,29 @@ pub unsafe extern "C" fn reovim_qf_restore(stack: *mut Stack, id: u32) -> i32 {
 }
 /// # Safety
 /// The editor owns the busy counter on its single thread.
-pub unsafe extern "C" fn reovim_qf_increment_busy(host: *const Host) {
-    unsafe { *(*host).busy() += 1 }
+pub unsafe extern "C" fn reovim_qf_increment_busy() {
+    unsafe { *busy() += 1 }
 }
 /// # Safety
 /// Initialization is called once using the validated 'chistory' capacity.
-pub unsafe extern "C" fn reovim_qf_init_stack(n: i32, host: *const Host) {
-    unsafe {
-        let h = &*host;
-        *h.global() = alloc_stack(h, 0, n)
-    }
+pub unsafe extern "C" fn reovim_qf_init_stack(n: i32) {
+    unsafe { *global() = alloc_stack(0, n) }
 }
 /// # Safety
 /// The global quickfix stack has already been initialized.
-pub unsafe extern "C" fn reovim_qf_stack_buffer(host: *const Host) -> i32 {
+pub unsafe extern "C" fn reovim_qf_stack_buffer() -> i32 {
     unsafe {
-        let stack = *(*host).global();
+        let stack = *global();
         assert!(!stack.is_null());
         (*stack).buffer
     }
 }
 /// # Safety
 /// The initialized stack and validated capacity follow the Native resize contract.
-pub unsafe extern "C" fn reovim_qf_resize_global(n: i32, host: *const Host) {
+pub unsafe extern "C" fn reovim_qf_resize_global(n: i32) {
     unsafe {
-        let h = &*host;
-        let stack = *h.global();
+        let stack = *global();
         assert!(!stack.is_null());
-        resize(h, stack, n)
+        resize(stack, n)
     }
 }

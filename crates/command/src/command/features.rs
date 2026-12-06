@@ -15,15 +15,10 @@ unsafe fn id(i: usize) -> i32 {
     unsafe { *native::ids().add(i) }
 }
 unsafe fn window() -> *mut c_void {
-    unsafe { *(*(*native::settings()).range()).window() }
+    unsafe { *super::ranges::window() }
 }
 unsafe fn name(e: *mut Exarg) -> *mut u8 {
-    unsafe {
-        (*(*(*(*native::settings()).range()).lookup())
-            .commands()
-            .add((*e).cmdidx as usize))
-        .name
-    }
+    unsafe { (*super::lookup::commands().add((*e).cmdidx as usize)).name }
 }
 /// # Safety
 /// Exarg and secure/autocmd state preserve Native dispatch/reentry contracts.
@@ -163,7 +158,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_tag(e: *mut Exarg) {
 pub unsafe extern "C-unwind" fn reovim_ex_stag(e: *mut Exarg) {
     unsafe {
         *native::postponed() = -1;
-        *native::postponed_flags() = *(*native::navigation()).split();
+        *native::postponed_flags() = *super::navigation::split();
         *native::postponed_tab() = *native::split_tab();
         reovim_ex_tag_command(e, name(e).add(1));
         *native::postponed_flags() = 0;
@@ -174,7 +169,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_stag(e: *mut Exarg) {
 /// Preview height and tag command services retain Native state ordering.
 pub unsafe extern "C-unwind" fn reovim_ex_ptag(e: *mut Exarg) {
     unsafe {
-        *(*native::navigation()).tag_preview() = *(*native::navigation()).preview_height() as i32;
+        *super::navigation::tag_preview() = *super::navigation::preview_height() as i32;
         reovim_ex_tag_command(e, name(e).add(1));
     }
 }
@@ -198,12 +193,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_findpat(e: *mut Exarg) {
         };
         let mut count = 1;
         if (*(*e).arg).is_ascii_digit() {
-            count = reovim_getdigits_int(
-                (*(*native::settings()).range()).text(),
-                &raw mut (*e).arg,
-                false,
-                0,
-            );
+            count = reovim_getdigits_int(&raw mut (*e).arg, false, 0);
             (*e).arg = reovim_text_skipwhite((*e).arg);
         }
         if *(*e).arg == b'/' {
@@ -221,7 +211,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_findpat(e: *mut Exarg) {
                     (*e).errmsg = super::services::reovim_ex_errmsg(
                         c"E488: Trailing characters: %s".as_ptr().cast(),
                         p,
-                        crate::host_tables::ex_service(),
                     );
                 } else {
                     (*e).nextcmd = reovim_cmd_check_nextcmd(p);
@@ -250,9 +239,9 @@ pub unsafe extern "C-unwind" fn reovim_ex_findpat(e: *mut Exarg) {
 /// Preview state is cleared after Native pattern search services.
 pub unsafe extern "C-unwind" fn reovim_ex_psearch(e: *mut Exarg) {
     unsafe {
-        *(*native::navigation()).tag_preview() = *(*native::navigation()).preview_height() as i32;
+        *super::navigation::tag_preview() = *super::navigation::preview_height() as i32;
         reovim_ex_findpat(e);
-        *(*native::navigation()).tag_preview() = 0;
+        *super::navigation::tag_preview() = 0;
     }
 }
 /// # Safety

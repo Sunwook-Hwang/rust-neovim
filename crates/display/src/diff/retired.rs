@@ -14,10 +14,10 @@ use super::{
 };
 use crate::value::abi_types::EvalFuncData as Data;
 use crate::{
-    options::{OptionHost, field, option_variable},
+    options::{field, option_variable},
     storage::memfile,
+    value::Value,
     value::abi_types::Exarg,
-    value::{Value, window::WindowHost},
 };
 use core::{ffi::c_void, mem::size_of};
 use std::sync::OnceLock;
@@ -208,10 +208,8 @@ pub(crate) unsafe fn diff_tabs() -> &'static DiffTabs {
 
 unsafe fn diff_files() -> &'static Files {
     FILES.get_or_init(|| unsafe {
-        let expr =
-            option_variable(&*crate::host_tables::option(), K_OPT_DIFFEXPR, OPT_GLOBAL).cast();
-        let redirect =
-            option_variable(&*crate::host_tables::option(), K_OPT_SHELLREDIR, OPT_GLOBAL).cast();
+        let expr = option_variable(K_OPT_DIFFEXPR, OPT_GLOBAL).cast();
+        let redirect = option_variable(K_OPT_SHELLREDIR, OPT_GLOBAL).cast();
         Files {
             tabs: diff_tabs(),
             format: crate::options::BUFFER_FORMAT,
@@ -228,17 +226,9 @@ unsafe fn diff_files() -> &'static Files {
 
 unsafe fn diff_anchors() -> &'static Anchors {
     ANCHORS.get_or_init(|| unsafe {
-        let curbuf = *(*(&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST)
-            .cast::<WindowHost>())
-        .current_buf() as usize;
-        let dia_ptr =
-            option_variable(&*crate::host_tables::option(), K_OPT_DIFFANCHORS, OPT_LOCAL) as usize;
-        let global = option_variable(
-            &*crate::host_tables::option(),
-            K_OPT_DIFFANCHORS,
-            OPT_GLOBAL,
-        )
-        .cast();
+        let curbuf = *crate::value::window::host::current_buf() as usize;
+        let dia_ptr = option_variable(K_OPT_DIFFANCHORS, OPT_LOCAL) as usize;
+        let global = option_variable(K_OPT_DIFFANCHORS, OPT_GLOBAL).cast();
         Anchors {
             tabs: diff_tabs(),
             local: dia_ptr - curbuf,
@@ -263,8 +253,6 @@ pub(super) unsafe fn diff_update_host() -> &'static Update {
 
 pub(super) unsafe fn diff_window_host() -> &'static SavedOptions {
     WINDOW.get_or_init(|| unsafe {
-        let _w = &*(&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST)
-            .cast::<WindowHost>();
         let ptr_sz = size_of::<*mut c_void>();
         let int_sz = size_of::<i32>();
         let opt_int_sz = size_of::<i64>();
@@ -364,8 +352,7 @@ pub unsafe extern "C" fn diffanchors_changed(buflocal: bool) -> i32 {
 
 pub unsafe extern "C" fn diffopt_changed() -> i32 {
     unsafe {
-        let dip = *option_variable(&*crate::host_tables::option(), K_OPT_DIFFOPT, OPT_GLOBAL)
-            .cast::<*const u8>();
+        let dip = *option_variable(K_OPT_DIFFOPT, OPT_GLOBAL).cast::<*const u8>();
         i32::from(options::reovim_diffopt_changed(
             dip,
             diff_tabs(),
@@ -395,8 +382,7 @@ pub extern "C" fn diffopt_filler() -> bool {
 
 pub unsafe extern "C" fn diff_internal() -> i32 {
     unsafe {
-        let dex = *option_variable(&*crate::host_tables::option(), K_OPT_DIFFEXPR, OPT_GLOBAL)
-            .cast::<*const u8>();
+        let dex = *option_variable(K_OPT_DIFFEXPR, OPT_GLOBAL).cast::<*const u8>();
         i32::from(options::reovim_diff_internal(DIFF_FLAGS, dex))
     }
 }

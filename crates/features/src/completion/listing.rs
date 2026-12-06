@@ -186,8 +186,7 @@ pub(crate) unsafe fn reovim_uc_list(name: *mut u8, name_length: usize) {
                 } else if lua_reference != retired::LUA_NOREF {
                     let reference = retired::nlua_funcref_str(lua_reference, ptr::null_mut());
                     retired::msg_puts_hl(reference, retired::HLF_8, false);
-                    crate::foundations::memory_retired::reovim_allocation_host
-                        .free(reference.cast());
+                    reovim_base::allocation::ops::free(reference.cast());
                 }
                 if (native_reference != 0 || lua_reference != retired::LUA_NOREF)
                     && *(*cmd).replacement != 0

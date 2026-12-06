@@ -6,7 +6,7 @@ use super::retired::{
 };
 use super::retired::{
     MAXPATHL, os_isdir, os_path_exists, path_breakcheck, path_link_exists, path_sort,
-    reovim_allocation_host, reovim_file_pattern_host, utf8proc_grapheme_break_stateful,
+    utf8proc_grapheme_break_stateful,
 };
 use super::wildcard::reovim_path_add_file_known;
 use super::{UNIX, WINDOWS, reovim_path_wild, separator};
@@ -202,7 +202,6 @@ impl Expansion {
 
     unsafe fn do_path_expand(&self, path: *const u8, offset: usize, did_star: bool) -> usize {
         unsafe {
-            let alloc = &raw const reovim_allocation_host;
             let before = (*self.gap).len;
             if STAR_DEPTH.load(Relaxed) > 0 && self.flags & NOBREAK == 0 {
                 path_breakcheck();
@@ -212,7 +211,7 @@ impl Expansion {
             }
 
             let cap = length(path) + MAXPATHL;
-            let buf: *mut u8 = reovim_xmalloc(cap, alloc).cast();
+            let buf: *mut u8 = reovim_xmalloc(cap).cast();
             let (start, end, tail) = self.component(path, offset, buf);
             let component = buf.add(start);
             let size = end - start;
@@ -242,9 +241,9 @@ impl Expansion {
                 ptr::null_mut()
             } else {
                 let pat =
-                    reovim_file_pattern_host.translate(component, buf.add(end), ptr::null_mut(), 0);
+                    crate::fileio_patterns::translate(component, buf.add(end), ptr::null_mut(), 0);
                 if pat.is_null() {
-                    reovim_xfree(buf.cast(), alloc);
+                    reovim_xfree(buf.cast());
                     return 0;
                 }
                 let silent = i32::from(self.flags & (NOERROR | NOTWILD) != 0);
@@ -254,9 +253,9 @@ impl Expansion {
                     1 | if self.flags & NOBREAK != 0 { 16 } else { 0 },
                 );
                 (*crate::upcalls::reovim_upcall_l2_path_emsg_silent_ptr()) -= silent;
-                reovim_xfree(pat.cast(), alloc);
+                reovim_xfree(pat.cast());
                 if p.is_null() && self.flags & NOTWILD == 0 {
-                    reovim_xfree(buf.cast(), alloc);
+                    reovim_xfree(buf.cast());
                     return 0;
                 }
                 p
@@ -295,7 +294,7 @@ impl Expansion {
                         m
                     } else {
                         if prog.is_null() && !lazy_prog_failed {
-                            let pat = reovim_file_pattern_host.translate(
+                            let pat = crate::fileio_patterns::translate(
                                 simple_buf.as_ptr(),
                                 simple_buf.as_ptr().add(size),
                                 ptr::null_mut(),
@@ -311,7 +310,7 @@ impl Expansion {
                                 );
                                 (*crate::upcalls::reovim_upcall_l2_path_emsg_silent_ptr()) -=
                                     silent;
-                                reovim_xfree(pat.cast(), alloc);
+                                reovim_xfree(pat.cast());
                             }
                             if prog.is_null() {
                                 lazy_prog_failed = true;
@@ -419,7 +418,7 @@ impl Expansion {
             }
             #[cfg(not(unix))]
             if os_file_is_readable(dirpath) {
-                let dir = reovim_xmalloc(core::mem::size_of::<DirectoryStorage>(), alloc);
+                let dir = reovim_xmalloc(core::mem::size_of::<DirectoryStorage>());
                 if os_scandir(dir, dirpath) {
                     scandir_next_with_dots(ptr::null_mut());
                     while !((&raw const crate::startup::globals_retired::got_int).cast::<bool>())
@@ -434,9 +433,9 @@ impl Expansion {
                     }
                     os_closedir(dir);
                 }
-                reovim_xfree(dir, alloc);
+                reovim_xfree(dir);
             }
-            reovim_xfree(buf.cast(), alloc);
+            reovim_xfree(buf.cast());
             if !prog.is_null() {
                 crate::upcalls::reovim_upcall_l2_pat_regfree(prog);
             }

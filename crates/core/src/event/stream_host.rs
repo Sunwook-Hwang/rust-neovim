@@ -25,9 +25,9 @@ pub(crate) mod stream_hf {
 
     #[inline(always)]
     pub(crate) fn runtime() -> *const runtime::Host {
-        &raw const super::super::libuv_proc::retired::reovim_event_runtime_host
+        &0u8 as *const u8
     }
 }
 pub unsafe fn native_host() -> &'static Host {
-    &super::libuv_proc::retired::reovim_stream_host
+    &0
 }

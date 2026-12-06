@@ -16,7 +16,6 @@ pub(crate) unsafe fn reovim_tag_option_local(buffer: *mut core::ffi::c_void) {
 }
 pub(crate) unsafe fn reovim_tag_option_set(args: *mut OptionSet) -> *const u8 {
     unsafe {
-        let options = super::retired::option_host() as *const _;
         let buffer = (*args).buffer;
         let result;
         if (*args).flags & 2 != 0 {
@@ -26,20 +25,18 @@ pub(crate) unsafe fn reovim_tag_option_set(args: *mut OptionSet) -> *const u8 {
                     .cast::<u8>()
                     .add(super::function::BUFFER_CALLBACK)
                     .cast(),
-                options,
             );
         } else {
             result = crate::options::reovim_option_set_callback_func(
                 (*args).new.string.data,
                 &raw mut super::retired::tfu_cb,
-                options,
             );
             if result == 1 && (*args).flags & 1 == 0 {
                 reovim_tag_option_local(buffer);
             }
         }
         if result == 0 {
-            (*options).invalid_argument()
+            crate::options::host::invalid_argument()
         } else {
             ptr::null()
         }
@@ -64,11 +61,7 @@ pub(crate) unsafe fn reovim_tag_option_reference(id: i32) -> bool {
 #[allow(dead_code)]
 pub(crate) unsafe fn reovim_tag_free_all() {
     unsafe {
-        let _r = &super::retired::reovim_regex_host;
-        crate::garray::reovim_ga_clear_strings(
-            &raw const crate::foundations::garray_retired::reovim_array_host,
-            &raw mut super::retired::tag_fnames,
-        );
+        crate::garray::reovim_ga_clear_strings(&raw mut super::retired::tag_fnames);
         if !(*super::retired::curwin_ptr()).is_null() {
             super::controller::free_cache();
         }

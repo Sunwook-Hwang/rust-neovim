@@ -1,7 +1,7 @@
 //! Filesystem changes, recursive directory creation, enumeration and canonicalization.
 use super::reovim_os_isdir;
 use crate::allocation::{xfree, xmalloc, xmemdupz};
-use crate::paths::{full_name_save, is_pathsep, native_paths, path_tail_with_sep};
+use crate::paths::{full_name_save, is_pathsep, path_tail_with_sep};
 use crate::runtime_rs::uv::{error::UvError, fs, os};
 use crate::text::{length, reovim_text_strlcpy};
 use core::{
@@ -97,7 +97,7 @@ pub(crate) unsafe fn reovim_os_mkdir_recurse(
     unsafe {
         let len = length(path);
         let dir: *mut u8 = xmemdupz(path.cast(), len).cast();
-        let head = native_paths().past_head(dir);
+        let head = crate::paths::native::past_head(dir);
         let saved = *head;
         let end = dir.add(len);
         let mut cursor = end;
@@ -151,7 +151,7 @@ unsafe fn reovim_os_file_mkdir(
     mkdir_error: *const u8,
 ) -> i32 {
     unsafe {
-        if native_paths().directory_exists(path) {
+        if crate::paths::native::directory_exists(path) {
             return 0;
         }
         let tail = path_tail_with_sep(path);

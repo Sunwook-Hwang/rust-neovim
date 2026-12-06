@@ -23,7 +23,6 @@ use core::{ffi::c_void, mem, ptr};
 use reovim_base::{
     allocation::{self, xmalloc},
     garray::GArray,
-    memory_retired::reovim_allocation_host,
     text,
 };
 
@@ -47,11 +46,6 @@ struct Position {
     col: i32,
     extra: i32,
 }
-
-#[repr(transparent)]
-pub struct NavigationHost(pub u8);
-// SAFETY: `NavigationHost` is an immutable marker struct with no interior mutability.
-unsafe impl Sync for NavigationHost {}
 
 unsafe fn field<T>(p: *mut c_void, off: usize) -> *mut T {
     // SAFETY: caller supplies a valid struct pointer and known field byte offset.
@@ -136,7 +130,7 @@ unsafe fn needs_cap(w: *mut c_void, n: i32, col: i32) -> bool {
             }
             *cap_slot = prog;
         }
-        allocation::reovim_xfree(copy.cast(), &raw const reovim_allocation_host);
+        allocation::reovim_xfree(copy.cast());
         result
     }
 }
@@ -172,10 +166,9 @@ unsafe fn move_to(
                 let mut input = line(w, n);
                 let mut length = ml_get_length(buffer(w), n) as usize;
                 if capacity < length + 256 {
-                    allocation::reovim_xfree(data.cast(), &raw const reovim_allocation_host);
+                    allocation::reovim_xfree(data.cast());
                     capacity = length + 256;
-                    data = allocation::reovim_xmalloc(capacity, &raw const reovim_allocation_host)
-                        .cast();
+                    data = allocation::reovim_xmalloc(capacity).cast();
                 }
                 if n == 1 {
                     capcol = 0;
@@ -312,7 +305,7 @@ unsafe fn move_to(
             0
         };
         decor_state_pop(saved);
-        allocation::reovim_xfree(data.cast(), &raw const reovim_allocation_host);
+        allocation::reovim_xfree(data.cast());
         result
     }
 }
@@ -366,7 +359,7 @@ unsafe fn expand(_n: i32, pattern: *mut u8, matches: *mut *mut *mut u8) -> i32 {
 macro_rules! export{($name:ident,$inner:ident,($($a:ident:$t:ty),*)->$r:ty)=>{
 /// # Safety
 /// Native supplies live editor state and preserves original callback and buffer contracts.
-pub unsafe extern "C-unwind" fn $name($($a:$t,)*_host:*const NavigationHost)->$r{unsafe{$inner($($a),*)}}
+pub unsafe extern "C-unwind" fn $name($($a:$t),*)->$r{unsafe{$inner($($a),*)}}
 };}
 export!(reovim_spell_navigation_decor,decor_column,(w:*mut c_void,n:i32,d:*mut i32,c:i32)->i32);
 export!(reovim_spell_navigation_syntax,can_syntax,(w:*mut c_void,n:i32,c:i32)->bool);

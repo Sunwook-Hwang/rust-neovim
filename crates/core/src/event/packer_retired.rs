@@ -4,7 +4,7 @@
 //! original C initializer and every pointer names the same object or function (checked
 //! by `tests/evalrpc_retired_msgpack_verify.py`).
 use super::packer::{
-    Buffer, Host, reovim_rpc_mpack_bin, reovim_rpc_mpack_check_buffer, reovim_rpc_mpack_ext,
+    Buffer, reovim_rpc_mpack_bin, reovim_rpc_mpack_check_buffer, reovim_rpc_mpack_ext,
     reovim_rpc_mpack_float8, reovim_rpc_mpack_handle, reovim_rpc_mpack_integer,
     reovim_rpc_mpack_object, reovim_rpc_mpack_object_array, reovim_rpc_mpack_object_inner,
     reovim_rpc_mpack_raw, reovim_rpc_mpack_str, reovim_rpc_mpack_uint64,
@@ -30,7 +30,7 @@ pub(super) unsafe fn api_free_luaref(reference: i32) {
         return;
     }
     unsafe {
-        crate::upcalls::reovim_lua_free_ref(reference, crate::host_tables::lua_runtime());
+        crate::upcalls::reovim_lua_free_ref(reference);
     }
 }
 
@@ -39,89 +39,81 @@ pub(super) const LUA_NOREF: i32 = -2;
 /// `EXT_OBJECT_TYPE_SHIFT` = `kObjectTypeBuffer`.
 pub(super) const EXT_OBJECT_TYPE_SHIFT: i32 = 8;
 
-/// `reovim_packer_host` of the retired `packer.c` (retired zero-state token).
-#[allow(non_upper_case_globals)]
-pub static reovim_packer_host: Host = 0;
-
-fn host() -> *const Host {
-    &raw const reovim_packer_host
-}
-
 /// # Safety
 /// `packer` is a live `PackerBuffer` (original C contract).
 #[unsafe(export_name = "mpack_check_buffer")]
 pub unsafe extern "C" fn mpack_check_buffer(buffer: *mut Buffer) {
-    unsafe { reovim_rpc_mpack_check_buffer(buffer, host()) }
+    unsafe { reovim_rpc_mpack_check_buffer(buffer) }
 }
 
 /// # Safety
 /// `*ptr` has room for 9 bytes.
 #[unsafe(export_name = "mpack_uint64")]
 pub unsafe extern "C" fn mpack_uint64(out: *mut *mut u8, value: u64) {
-    unsafe { reovim_rpc_mpack_uint64(out, value, host()) }
+    unsafe { reovim_rpc_mpack_uint64(out, value) }
 }
 
 /// # Safety
 /// `*ptr` has room for 9 bytes.
 #[unsafe(export_name = "mpack_integer")]
 pub unsafe extern "C" fn mpack_integer(out: *mut *mut u8, value: i64) {
-    unsafe { reovim_rpc_mpack_integer(out, value, host()) }
+    unsafe { reovim_rpc_mpack_integer(out, value) }
 }
 
 /// # Safety
 /// `*ptr` has room for 9 bytes.
 #[unsafe(export_name = "mpack_float8")]
 pub unsafe extern "C" fn mpack_float8(out: *mut *mut u8, value: f64) {
-    unsafe { reovim_rpc_mpack_float8(out, value, host()) }
+    unsafe { reovim_rpc_mpack_float8(out, value) }
 }
 
 /// # Safety
 /// `value` is readable, `buffer` is a live `PackerBuffer`.
 #[unsafe(export_name = "mpack_str")]
 pub unsafe extern "C" fn mpack_str(value: String, buffer: *mut Buffer) {
-    unsafe { reovim_rpc_mpack_str(value, buffer, host()) }
+    unsafe { reovim_rpc_mpack_str(value, buffer) }
 }
 
 /// # Safety
 /// `value` is readable, `buffer` is a live `PackerBuffer`.
 #[unsafe(export_name = "mpack_bin")]
 pub unsafe extern "C" fn mpack_bin(value: String, buffer: *mut Buffer) {
-    unsafe { reovim_rpc_mpack_bin(value, buffer, host()) }
+    unsafe { reovim_rpc_mpack_bin(value, buffer) }
 }
 
 /// # Safety
 /// `data[..len]` is readable, `buffer` is a live `PackerBuffer`.
 #[unsafe(export_name = "mpack_raw")]
 pub unsafe extern "C" fn mpack_raw(data: *const u8, len: usize, buffer: *mut Buffer) {
-    unsafe { reovim_rpc_mpack_raw(data, len, buffer, host()) }
+    unsafe { reovim_rpc_mpack_raw(data, len, buffer) }
 }
 
 /// # Safety
 /// `data[..len]` is readable, `buffer` is a live `PackerBuffer`.
 #[unsafe(export_name = "mpack_ext")]
 pub unsafe extern "C" fn mpack_ext(data: *mut u8, len: usize, kind: i8, buffer: *mut Buffer) {
-    unsafe { reovim_rpc_mpack_ext(data, len, kind, buffer, host()) }
+    unsafe { reovim_rpc_mpack_ext(data, len, kind, buffer) }
 }
 
 /// # Safety
 /// `buffer` is a live `PackerBuffer`.
 #[unsafe(export_name = "mpack_handle")]
 pub unsafe extern "C" fn mpack_handle(kind: i32, value: i32, buffer: *mut Buffer) {
-    unsafe { reovim_rpc_mpack_handle(kind, value, buffer, host()) }
+    unsafe { reovim_rpc_mpack_handle(kind, value, buffer) }
 }
 
 /// # Safety
 /// `value` is a valid `Object`, `buffer` is a live `PackerBuffer`.
 #[unsafe(export_name = "mpack_object")]
 pub unsafe extern "C" fn mpack_object(value: *mut Object, buffer: *mut Buffer) {
-    unsafe { reovim_rpc_mpack_object(value, buffer, host()) }
+    unsafe { reovim_rpc_mpack_object(value, buffer) }
 }
 
 /// # Safety
 /// `value` holds valid `Object`s, `buffer` is a live `PackerBuffer`.
 #[unsafe(export_name = "mpack_object_array")]
 pub unsafe extern "C" fn mpack_object_array(value: Array, buffer: *mut Buffer) {
-    unsafe { reovim_rpc_mpack_object_array(value, buffer, host()) }
+    unsafe { reovim_rpc_mpack_object_array(value, buffer) }
 }
 
 /// # Safety
@@ -133,19 +125,19 @@ pub unsafe extern "C" fn mpack_object_inner(
     index: usize,
     buffer: *mut Buffer,
 ) {
-    unsafe { reovim_rpc_mpack_object_inner(current, container, index, buffer, host()) }
+    unsafe { reovim_rpc_mpack_object_inner(current, container, index, buffer) }
 }
 
 /// # Safety
 /// The returned buffer is released through `packer_take_string`.
 #[unsafe(export_name = "packer_string_buffer")]
 pub unsafe extern "C" fn packer_string_buffer() -> Buffer {
-    unsafe { reovim_rpc_packer_string_buffer(host()) }
+    unsafe { reovim_rpc_packer_string_buffer() }
 }
 
 /// # Safety
 /// `buffer` comes from `packer_string_buffer`.
 #[unsafe(export_name = "packer_take_string")]
 pub unsafe extern "C" fn packer_take_string(buffer: *mut Buffer) -> String {
-    unsafe { reovim_rpc_packer_take_string(buffer, host()) }
+    unsafe { reovim_rpc_packer_take_string(buffer) }
 }

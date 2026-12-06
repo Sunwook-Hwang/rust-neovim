@@ -105,7 +105,7 @@ unsafe fn lua_version() -> CString {
     // `lua_settop(top)`, and the string is copied before that pop. Raw gets run no
     // metamethods, so a user `__index` on `_G` or `jit` cannot raise through this frame.
     unsafe {
-        let state = crate::upcalls::reovim_lua_get_global(crate::host_tables::lua_runtime());
+        let state = crate::upcalls::reovim_lua_get_global();
         if state.is_null() {
             return CString::default();
         }

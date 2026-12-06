@@ -28,7 +28,6 @@ use crate::{
     value::abi_types::Exarg,
     value::{
         List, Value,
-        window::reovim_window_host,
         {abi_types::ScriptContext, expr_types::StackEntry},
     },
 };
@@ -272,7 +271,7 @@ unsafe extern "C" fn runtime_path_message(
 unsafe extern "C-unwind" fn source_range_is_lua(eap: *const c_void) -> bool {
     unsafe {
         let e = &*eap.cast::<Exarg>();
-        let curbuf = *reovim_window_host.current_buf();
+        let curbuf = *crate::value::window::host::current_buf();
         let handle = *curbuf
             .byte_add(crate::value::window::BUF_NUMBER)
             .cast::<i32>();

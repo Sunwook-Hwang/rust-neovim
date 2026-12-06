@@ -23,7 +23,7 @@ pub struct NativeVec<T> {
     items: *mut T,
 }
 impl<T: Copy> NativeVec<T> {
-    unsafe fn push(&mut self, _h: &DecodeHost, item: T) {
+    unsafe fn push(&mut self, item: T) {
         unsafe {
             if self.size == self.capacity {
                 self.capacity = if self.capacity == 0 {
@@ -60,7 +60,6 @@ unsafe fn dictionary_len(dict: *const Dict) -> usize {
 }
 #[allow(clippy::too_many_arguments)]
 unsafe fn pop_value(
-    h: &DecodeHost,
     mut object: JsonValue,
     stack: *mut NativeVec<JsonValue>,
     containers: *mut NativeVec<Container>,
@@ -70,9 +69,8 @@ unsafe fn pop_value(
     colon: *mut bool,
 ) -> i32 {
     unsafe {
-        let v = value_host();
         if (*containers).size == 0 {
-            (*stack).push(h, object);
+            (*stack).push(object);
             return 1;
         }
         let mut container = (*containers).last();
@@ -95,7 +93,7 @@ unsafe fn pop_value(
                 return 0;
             }
             assert!(container.special.is_null());
-            reovim_tv_list_append_owned_tv(v, list, object.value);
+            reovim_tv_list_append_owned_tv(list, object.value);
         } else if container.index == (*stack).size.wrapping_sub(2) {
             if !object.colon {
                 (crate::value::typval_retired::reovim_value_string_error)(
@@ -111,17 +109,17 @@ unsafe fn pop_value(
             if container.special.is_null() {
                 assert!(!key.special && !key.value.data.string.is_null());
                 let text = key.value.data.string;
-                let item = reovim_tv_dict_item_alloc_len(v, text, garray::string_len(text));
+                let item = reovim_tv_dict_item_alloc_len(text, garray::string_len(text));
                 crate::value::typval_retired::entry_tv_clear(&mut key.value);
-                if reovim_tv_dict_add(v, container.value.data.dict, item) == 0 {
+                if reovim_tv_dict_add(container.value.data.dict, item) == 0 {
                     std::process::abort();
                 }
                 (*item).value = object.value;
             } else {
-                let pair = reovim_tv_list_alloc(v, 2);
-                reovim_tv_list_append_list(v, container.special, pair);
-                reovim_tv_list_append_owned_tv(v, pair, key.value);
-                reovim_tv_list_append_owned_tv(v, pair, object.value);
+                let pair = reovim_tv_list_alloc(2);
+                reovim_tv_list_append_list(container.special, pair);
+                reovim_tv_list_append_owned_tv(pair, key.value);
+                reovim_tv_list_append_owned_tv(pair, object.value);
             }
         } else {
             if !object.special && object.value.kind != STRING {
@@ -148,7 +146,6 @@ unsafe fn pop_value(
                 && (object.special
                     || object.value.data.string.is_null()
                     || !reovim_tv_dict_find(
-                        v,
                         container.value.data.dict,
                         object.value.data.string,
                         -1,
@@ -168,7 +165,7 @@ unsafe fn pop_value(
                 *next = true;
                 return 1;
             }
-            (*stack).push(h, object);
+            (*stack).push(object);
         }
         1
     }
@@ -176,7 +173,6 @@ unsafe fn pop_value(
 /// # Safety
 /// Native stacks and output cursor satisfy the decoder's container ownership contract.
 pub unsafe extern "C" fn reovim_json_pop(
-    host: *const DecodeHost,
     object: JsonValue,
     stack: *mut NativeVec<JsonValue>,
     containers: *mut NativeVec<Container>,
@@ -185,22 +181,12 @@ pub unsafe extern "C" fn reovim_json_pop(
     comma: *mut bool,
     colon: *mut bool,
 ) -> i32 {
-    unsafe {
-        pop_value(
-            &*host, object, stack, containers, cursor, next, comma, colon,
-        )
-    }
+    unsafe { pop_value(object, stack, containers, cursor, next, comma, colon) }
 }
 /// # Safety
 /// Output is writable and the msgpack type table remains alive.
-pub unsafe extern "C" fn reovim_decode_positive(
-    host: *const DecodeHost,
-    output: *mut Value,
-    number: u64,
-) {
+pub unsafe extern "C" fn reovim_decode_positive(output: *mut Value, number: u64) {
     unsafe {
-        let h = &*host;
-        let v = value_host();
         if number <= i64::MAX as u64 {
             *output = Value {
                 kind: NUMBER,
@@ -210,10 +196,9 @@ pub unsafe extern "C" fn reovim_decode_positive(
                 },
             };
         } else {
-            let list = reovim_tv_list_alloc(v, 4);
+            let list = reovim_tv_list_alloc(4);
             (*list).refs += 1;
             reovim_decode_special(
-                h,
                 output,
                 MP_INTEGER,
                 Value {
@@ -228,20 +213,19 @@ pub unsafe extern "C" fn reovim_decode_positive(
                 (number >> 31) & 0x7fffffff,
                 number & 0x7fffffff,
             ] {
-                reovim_tv_list_append_number(v, list, piece as i64);
+                reovim_tv_list_append_number(list, piece as i64);
             }
         }
     }
 }
 crate::foundations::layout!(reovim_json_layout,JsonValue{special,comma,colon,value},Container{index,special,start,value},NativeVec<JsonValue>{size,capacity,items},NativeVec<Container>{size,capacity,items});
-unsafe fn error_slice(_h: &DecodeHost, format: *const u8, start: *const u8, end: *const u8) {
+unsafe fn error_slice(format: *const u8, start: *const u8, end: *const u8) {
     unsafe {
         retired::reovim_json_sized_error(format, end.offset_from(start) as i32, start);
     }
 }
 #[allow(clippy::too_many_arguments)]
 unsafe fn parse_number(
-    h: &DecodeHost,
     buffer: *const u8,
     length: usize,
     cursor: *mut *const u8,
@@ -270,7 +254,6 @@ unsafe fn parse_number(
                 }
                 if p != integers.add(1) && *integers == b'0' {
                     error_slice(
-                        h,
                         c"E474: Leading zeroes are not allowed: %.*s"
                             .as_ptr()
                             .cast(),
@@ -313,7 +296,7 @@ unsafe fn parse_number(
                 None
             };
             if let Some(error) = error {
-                error_slice(h, error.as_ptr().cast(), start, end);
+                error_slice(error.as_ptr().cast(), start, end);
                 status = 0;
                 break 'parse;
             }
@@ -362,7 +345,6 @@ unsafe fn parse_number(
                 }
             }
             status = pop_value(
-                h,
                 JsonValue {
                     special: false,
                     comma: *comma,
@@ -387,7 +369,6 @@ unsafe fn parse_number(
 /// # Safety
 /// Buffer bounds and Native parser stacks follow the JSON number contract.
 pub unsafe extern "C" fn reovim_json_number(
-    host: *const DecodeHost,
     buffer: *const u8,
     length: usize,
     cursor: *mut *const u8,
@@ -399,7 +380,7 @@ pub unsafe extern "C" fn reovim_json_number(
 ) -> i32 {
     unsafe {
         parse_number(
-            &*host, buffer, length, cursor, stack, containers, next, comma, colon,
+            buffer, length, cursor, stack, containers, next, comma, colon,
         )
     }
 }
@@ -441,7 +422,6 @@ fn plain_ascii_span(bytes: &[u8]) -> usize {
 
 #[allow(clippy::too_many_arguments)]
 unsafe fn parse_string(
-    h: &DecodeHost,
     buffer: *const u8,
     length: usize,
     cursor: *mut *const u8,
@@ -465,7 +445,6 @@ unsafe fn parse_string(
                     p = p.add(1);
                     if p == end {
                         error_slice(
-                            h,
                             c"E474: Unfinished escape sequence: %.*s".as_ptr().cast(),
                             buffer,
                             end,
@@ -477,7 +456,6 @@ unsafe fn parse_string(
                         b'u' => {
                             if end.offset_from(p) <= 4 {
                                 error_slice(
-                                    h,
                                     c"E474: Unfinished unicode escape sequence: %.*s"
                                         .as_ptr()
                                         .cast(),
@@ -489,7 +467,6 @@ unsafe fn parse_string(
                             }
                             if !(1..=4).all(|i| (*p.add(i)).is_ascii_hexdigit()) {
                                 error_slice(
-                                    h,
                                     c"E474: Expected four hex digits after \\u: %.*s"
                                         .as_ptr()
                                         .cast(),
@@ -508,7 +485,6 @@ unsafe fn parse_string(
                         }
                         _ => {
                             error_slice(
-                                h,
                                 c"E474: Unknown escape sequence: %.*s".as_ptr().cast(),
                                 p.sub(1),
                                 end,
@@ -521,7 +497,6 @@ unsafe fn parse_string(
                     let byte = *p;
                     if byte < 0x20 {
                         error_slice(
-                            h,
                             c"E474: ASCII control characters cannot be present inside string: %.*s"
                                 .as_ptr()
                                 .cast(),
@@ -551,7 +526,6 @@ unsafe fn parse_string(
                         && !(ch == 0xc3 && p.add(1) < end && *p.add(1) == 0x83)
                     {
                         error_slice(
-                            h,
                             c"E474: Only UTF-8 strings allowed: %.*s".as_ptr().cast(),
                             p,
                             end,
@@ -559,7 +533,7 @@ unsafe fn parse_string(
                         status = 0;
                         break 'parse;
                     } else if ch > 0x10ffff {
-                        error_slice(h,c"E474: Only UTF-8 code points up to U+10FFFF are allowed to appear unescaped: %.*s".as_ptr().cast(),p,end);
+                        error_slice(c"E474: Only UTF-8 code points up to U+10FFFF are allowed to appear unescaped: %.*s".as_ptr().cast(),p,end);
                         status = 0;
                         break 'parse;
                     }
@@ -570,7 +544,6 @@ unsafe fn parse_string(
             }
             if p >= end || *p != b'"' {
                 error_slice(
-                    h,
                     c"E474: Expected string end: %.*s".as_ptr().cast(),
                     buffer,
                     end,
@@ -654,10 +627,8 @@ unsafe fn parse_string(
                 flush_surrogate(&mut pending, &mut output);
             }
             *output = 0;
-            let value =
-                reovim_decode_string(h, text, output.offset_from(text) as usize, false, true);
+            let value = reovim_decode_string(text, output.offset_from(text) as usize, false, true);
             status = pop_value(
-                h,
                 JsonValue {
                     special: value.kind != STRING,
                     comma: *comma,
@@ -679,7 +650,6 @@ unsafe fn parse_string(
 /// # Safety
 /// Bounds, terminated backing storage and parser stacks obey the Native JSON string contract.
 pub unsafe extern "C" fn reovim_json_string(
-    host: *const DecodeHost,
     buffer: *const u8,
     length: usize,
     cursor: *mut *const u8,
@@ -691,7 +661,7 @@ pub unsafe extern "C" fn reovim_json_string(
 ) -> i32 {
     unsafe {
         parse_string(
-            &*host, buffer, length, cursor, stack, containers, next, comma, colon,
+            buffer, length, cursor, stack, containers, next, comma, colon,
         )
     }
 }
@@ -711,9 +681,8 @@ unsafe fn skip_json_whitespace(mut p: *const u8, end: *const u8) -> *const u8 {
         p
     }
 }
-unsafe fn decode_json(h: &DecodeHost, buffer: *const u8, length: usize, result: *mut Value) -> i32 {
+unsafe fn decode_json(buffer: *const u8, length: usize, result: *mut Value) -> i32 {
     unsafe {
-        let v = value_host();
         let end = buffer.add(length);
         let mut p = skip_json_whitespace(buffer, end);
         if p == end {
@@ -744,7 +713,6 @@ unsafe fn decode_json(h: &DecodeHost, buffer: *const u8, length: usize, result: 
                     b'}' | b']' => {
                         if containers.size == 0 {
                             error_slice(
-                                h,
                                 c"E474: No container to close: %.*s".as_ptr().cast(),
                                 p,
                                 end,
@@ -767,7 +735,7 @@ unsafe fn decode_json(h: &DecodeHost, buffer: *const u8, length: usize, result: 
                             None
                         };
                         if let Some(error) = error {
-                            error_slice(h, error.as_ptr().cast(), p, end);
+                            error_slice(error.as_ptr().cast(), p, end);
                             status = 0;
                             break 'decode;
                         }
@@ -778,7 +746,6 @@ unsafe fn decode_json(h: &DecodeHost, buffer: *const u8, length: usize, result: 
                         }
                         let value = stack.pop();
                         if pop_value(
-                            h,
                             value,
                             &mut stack,
                             &mut containers,
@@ -796,7 +763,6 @@ unsafe fn decode_json(h: &DecodeHost, buffer: *const u8, length: usize, result: 
                     b',' => {
                         if containers.size == 0 {
                             error_slice(
-                                h,
                                 c"E474: Comma not inside container: %.*s".as_ptr().cast(),
                                 p,
                                 end,
@@ -826,7 +792,7 @@ unsafe fn decode_json(h: &DecodeHost, buffer: *const u8, length: usize, result: 
                             None
                         };
                         if let Some(error) = error {
-                            error_slice(h, error.as_ptr().cast(), p, end);
+                            error_slice(error.as_ptr().cast(), p, end);
                             status = 0;
                             break 'decode;
                         }
@@ -837,7 +803,6 @@ unsafe fn decode_json(h: &DecodeHost, buffer: *const u8, length: usize, result: 
                     b':' => {
                         if containers.size == 0 {
                             error_slice(
-                                h,
                                 c"E474: Colon not inside container: %.*s".as_ptr().cast(),
                                 p,
                                 end,
@@ -858,7 +823,7 @@ unsafe fn decode_json(h: &DecodeHost, buffer: *const u8, length: usize, result: 
                             None
                         };
                         if let Some(error) = error {
-                            error_slice(h, error.as_ptr().cast(), p, end);
+                            error_slice(error.as_ptr().cast(), p, end);
                             status = 0;
                             break 'decode;
                         }
@@ -880,7 +845,7 @@ unsafe fn decode_json(h: &DecodeHost, buffer: *const u8, length: usize, result: 
                         if end.offset_from(p) < literal.len() as isize
                             || core::slice::from_raw_parts(p, literal.len()) != literal
                         {
-                            error_slice(h, error.as_ptr().cast(), p, end);
+                            error_slice(error.as_ptr().cast(), p, end);
                             status = 0;
                             break 'decode;
                         }
@@ -891,7 +856,6 @@ unsafe fn decode_json(h: &DecodeHost, buffer: *const u8, length: usize, result: 
                             data: Payload { small },
                         };
                         if pop_value(
-                            h,
                             JsonValue {
                                 special: false,
                                 comma,
@@ -915,7 +879,6 @@ unsafe fn decode_json(h: &DecodeHost, buffer: *const u8, length: usize, result: 
                     }
                     b'"' => {
                         if parse_string(
-                            h,
                             buffer,
                             length,
                             &mut p,
@@ -935,7 +898,6 @@ unsafe fn decode_json(h: &DecodeHost, buffer: *const u8, length: usize, result: 
                     }
                     b'-' | b'0'..=b'9' => {
                         if parse_number(
-                            h,
                             buffer,
                             length,
                             &mut p,
@@ -954,31 +916,25 @@ unsafe fn decode_json(h: &DecodeHost, buffer: *const u8, length: usize, result: 
                         }
                     }
                     b'[' => {
-                        let list = reovim_tv_list_alloc(v, -3);
+                        let list = reovim_tv_list_alloc(-3);
                         (*list).refs += 1;
                         let value = Value {
                             kind: LIST,
                             lock: 0,
                             data: Payload { list },
                         };
-                        containers.push(
-                            h,
-                            Container {
-                                index: stack.size,
-                                special: ptr::null_mut(),
-                                start: p,
-                                value,
-                            },
-                        );
-                        stack.push(
-                            h,
-                            JsonValue {
-                                special: false,
-                                comma,
-                                colon,
-                                value,
-                            },
-                        );
+                        containers.push(Container {
+                            index: stack.size,
+                            special: ptr::null_mut(),
+                            start: p,
+                            value,
+                        });
+                        stack.push(JsonValue {
+                            special: false,
+                            comma,
+                            colon,
+                            value,
+                        });
                     }
                     b'{' => {
                         let mut value = Value {
@@ -989,9 +945,9 @@ unsafe fn decode_json(h: &DecodeHost, buffer: *const u8, length: usize, result: 
                         let special;
                         if next {
                             next = false;
-                            special = reovim_decode_map(h, &mut value, -3);
+                            special = reovim_decode_map(&mut value, -3);
                         } else {
-                            let dict = reovim_tv_dict_alloc(v);
+                            let dict = reovim_tv_dict_alloc();
                             (*dict).refs += 1;
                             value = Value {
                                 kind: DICT,
@@ -1000,27 +956,21 @@ unsafe fn decode_json(h: &DecodeHost, buffer: *const u8, length: usize, result: 
                             };
                             special = ptr::null_mut();
                         }
-                        containers.push(
-                            h,
-                            Container {
-                                index: stack.size,
-                                special,
-                                start: p,
-                                value,
-                            },
-                        );
-                        stack.push(
-                            h,
-                            JsonValue {
-                                special: false,
-                                comma,
-                                colon,
-                                value,
-                            },
-                        );
+                        containers.push(Container {
+                            index: stack.size,
+                            special,
+                            start: p,
+                            value,
+                        });
+                        stack.push(JsonValue {
+                            special: false,
+                            comma,
+                            colon,
+                            value,
+                        });
                     }
                     _ => {
-                        error_slice(h, c"E474: Unidentified byte: %.*s".as_ptr().cast(), p, end);
+                        error_slice(c"E474: Unidentified byte: %.*s".as_ptr().cast(), p, end);
                         status = 0;
                         break 'decode;
                     }
@@ -1034,12 +984,7 @@ unsafe fn decode_json(h: &DecodeHost, buffer: *const u8, length: usize, result: 
             }
             p = skip_json_whitespace(p, end);
             if p < end {
-                error_slice(
-                    h,
-                    c"E474: Trailing characters: %.*s".as_ptr().cast(),
-                    p,
-                    end,
-                );
+                error_slice(c"E474: Trailing characters: %.*s".as_ptr().cast(), p, end);
                 status = 0;
                 break 'decode;
             }
@@ -1049,7 +994,6 @@ unsafe fn decode_json(h: &DecodeHost, buffer: *const u8, length: usize, result: 
                 break 'decode;
             }
             error_slice(
-                h,
                 c"E474: Unexpected end of input: %.*s".as_ptr().cast(),
                 buffer,
                 end,
@@ -1070,12 +1014,11 @@ unsafe fn decode_json(h: &DecodeHost, buffer: *const u8, length: usize, result: 
 /// # Safety
 /// Backing bytes follow Native JSON decoder bounds and termination rules; output is writable.
 pub unsafe extern "C" fn reovim_json_decode(
-    host: *const DecodeHost,
     buffer: *const u8,
     length: usize,
     result: *mut Value,
 ) -> i32 {
-    unsafe { decode_json(&*host, buffer, length, result) }
+    unsafe { decode_json(buffer, length, result) }
 }
 
 #[path = "json/retired.rs"]

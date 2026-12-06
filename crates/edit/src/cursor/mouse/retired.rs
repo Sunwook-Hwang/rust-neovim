@@ -5,7 +5,7 @@
 //! C initializer and every pointer names the same object or function (checked by
 //! `tests/display_retired_mouse_verify.py`).
 #![allow(non_upper_case_globals)]
-use super::{Host, click, control, jump};
+use super::{click, control, jump};
 pub(super) use crate::value::normal_mode::retired::{
     entry_may_start_select as may_start_select, entry_nv_scroll_line as nv_scroll_line,
 };
@@ -75,20 +75,6 @@ pub static reovim_mouse_native_callbacks: [NativeCallback; 2] = [
     NativeCallback(reovim_mouse_fold as *const ()),
 ];
 
-#[unsafe(no_mangle)]
-pub static reovim_mouse_host: Host = Host(0);
-
-pub static reovim_mouse_jump_host: jump::Host = jump::Host(0);
-
-pub static reovim_mouse_control_host: control::Host = control::Host(0);
-
-pub static reovim_mouse_click_host: click::Host = click::Host(0);
-
-const MOUSE: *const Host = &raw const reovim_mouse_host;
-const JUMP: *const jump::Host = &raw const reovim_mouse_jump_host;
-const CONTROL: *const control::Host = &raw const reovim_mouse_control_host;
-const CLICK: *const click::Host = &raw const reovim_mouse_click_host;
-
 // C entry points of the retired file.
 macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
  /// # Safety
@@ -97,24 +83,24 @@ macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$b
 }}
 type Window = *mut c_void;
 entry!("do_mouse",entry_do_mouse,(oap:*mut OperatorArguments,c:i32,dir:i32,count:i32,fixindent:bool)->bool,
-    click::reovim_do_mouse(oap,c,dir,count,fixindent,CLICK));
-entry!("ins_mouse",entry_ins_mouse,(c:i32)->(),click::reovim_ins_mouse(c,CLICK));
-entry!("do_mousescroll",entry_do_mousescroll,(cap:*mut control::Command)->(),control::reovim_do_mousescroll(cap,CONTROL));
-entry!("ins_mousescroll",entry_ins_mousescroll,(dir:i32)->(),control::reovim_ins_mousescroll(dir,CONTROL));
-entry!("is_mouse_key",entry_is_mouse_key,(c:i32)->bool,super::reovim_is_mouse_key(c,MOUSE));
-entry!("reset_dragwin",entry_reset_dragwin,()->(),super::reovim_reset_dragwin(MOUSE));
+    click::reovim_do_mouse(oap,c,dir,count,fixindent));
+entry!("ins_mouse",entry_ins_mouse,(c:i32)->(),click::reovim_ins_mouse(c));
+entry!("do_mousescroll",entry_do_mousescroll,(cap:*mut control::Command)->(),control::reovim_do_mousescroll(cap));
+entry!("ins_mousescroll",entry_ins_mousescroll,(dir:i32)->(),control::reovim_ins_mousescroll(dir));
+entry!("is_mouse_key",entry_is_mouse_key,(c:i32)->bool,super::reovim_is_mouse_key(c));
+entry!("reset_dragwin",entry_reset_dragwin,()->(),super::reovim_reset_dragwin());
 entry!("jump_to_mouse",entry_jump_to_mouse,(flags:i32,inclusive:*mut bool,which_button:i32)->i32,
-    jump::reovim_jump_to_mouse(flags,inclusive,which_button,JUMP));
-entry!("nv_mousescroll",entry_nv_mousescroll,(cap:*mut control::Command)->(),control::reovim_nv_mousescroll(cap,CONTROL));
-entry!("nv_mouse",entry_nv_mouse,(cap:*mut control::Command)->(),click::reovim_nv_mouse(cap,CLICK));
+    jump::reovim_jump_to_mouse(flags,inclusive,which_button));
+entry!("nv_mousescroll",entry_nv_mousescroll,(cap:*mut control::Command)->(),control::reovim_nv_mousescroll(cap));
+entry!("nv_mouse",entry_nv_mouse,(cap:*mut control::Command)->(),click::reovim_nv_mouse(cap));
 entry!("mouse_comp_pos",entry_mouse_comp_pos,(w:Window,row:*mut i32,col:*mut i32,lnum:*mut i32)->bool,
-    super::reovim_mouse_comp_pos(w,row,col,lnum,MOUSE));
+    super::reovim_mouse_comp_pos(w,row,col,lnum));
 entry!("mouse_find_win_inner",entry_mouse_find_win_inner,(grid:*mut i32,row:*mut i32,col:*mut i32)->Window,
-    super::reovim_mouse_find_win_inner(grid,row,col,MOUSE));
+    super::reovim_mouse_find_win_inner(grid,row,col));
 entry!("mouse_find_win_outer",entry_mouse_find_win_outer,(grid:*mut i32,row:*mut i32,col:*mut i32)->Window,
-    super::reovim_mouse_find_win_outer(grid,row,col,MOUSE));
+    super::reovim_mouse_find_win_outer(grid,row,col));
 entry!("vcol2col",entry_vcol2col,(w:Window,lnum:i32,vcol:i32,coladd:*mut i32)->i32,
-    super::reovim_vcol2col(w,lnum,vcol,coladd,MOUSE));
-entry!("setmouse",entry_setmouse,()->(),super::reovim_setmouse(MOUSE));
+    super::reovim_vcol2col(w,lnum,vcol,coladd));
+entry!("setmouse",entry_setmouse,()->(),super::reovim_setmouse());
 entry!("f_getmousepos",entry_f_getmousepos,(args:*mut Value,ret:*mut Value,data:*mut c_void)->(),
-    super::reovim_f_getmousepos(args,ret,data,MOUSE));
+    super::reovim_f_getmousepos(args,ret,data));

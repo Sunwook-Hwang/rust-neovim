@@ -3,9 +3,9 @@ use super::{helpers, vim};
 use crate::{
     allocation::{self, Arena},
     decoration::{ApiDict as Dict, ApiError as Error, ApiObject as Object, ApiString as String},
-    options::{self, OptionData, OptionHost, OptionString, OptionValue},
+    options::{self, OptionData, OptionString, OptionValue},
     storage::{buffer, memline},
-    value::window::{self, WindowHost},
+    value::window::{self},
 };
 use core::{
     ffi::{CStr, c_void},
@@ -29,18 +29,8 @@ const OPTION_BITS: [u64; 4] = [
     super::keydict_masks::option::BIT_BUF,
     super::keydict_masks::option::BIT_FILETYPE,
 ];
-
-unsafe fn api() -> &'static vim::Host {
-    &vim::reovim_api_vim_host
-}
-unsafe fn windows() -> &'static WindowHost {
-    unsafe { &*vim::vim_hf::windows() }
-}
-unsafe fn options() -> *const OptionHost {
-    unsafe { (*vim::vim_hf::grids()).options() }
-}
 unsafe fn fail(e: *mut Error, kind: i32, text: &[u8]) {
-    unsafe { helpers::set_error(&*vim::vim_hf::helpers(), e, kind, text) }
+    unsafe { helpers::set_error(e, kind, text) }
 }
 unsafe fn field<T>(p: *mut c_void, o: usize) -> *mut T {
     unsafe { p.byte_add(o).cast() }
@@ -70,7 +60,6 @@ unsafe fn validate(
                 b"global" => 1,
                 _ => {
                     helpers::expected(
-                        &*vim::vim_hf::helpers(),
                         e,
                         c"scope".as_ptr().cast(),
                         c"'local' or 'global'".as_ptr().cast(),
@@ -86,7 +75,7 @@ unsafe fn validate(
         }
         if has(o, 1) {
             *scope = 1;
-            *from = helpers::reovim_api_find_window_by_handle(vim::vim_hf::helpers(), o.win, e);
+            *from = helpers::reovim_api_find_window_by_handle(o.win, e);
             if (*e).kind != -1 {
                 return 0;
             }
@@ -98,7 +87,7 @@ unsafe fn validate(
             }
             *flags = 2;
             *scope = 2;
-            *from = helpers::reovim_api_find_buffer_by_handle(vim::vim_hf::helpers(), o.buf, e);
+            *from = helpers::reovim_api_find_buffer_by_handle(o.buf, e);
             if (*e).kind != -1 {
                 return 0;
             }
@@ -119,8 +108,7 @@ unsafe fn validate(
             text.extend_from_slice(name_bytes);
             text.push(b'\'');
             fail(e, 1, &text);
-        } else if (*scope == 1 || *scope == 2)
-            && !options::reovim_option_has_scope(*index, *scope, options())
+        } else if (*scope == 1 || *scope == 2) && !options::reovim_option_has_scope(*index, *scope)
         {
             let mut text = Vec::with_capacity(54 + name_bytes.len());
             text.extend_from_slice(if *scope == 2 {
@@ -128,12 +116,12 @@ unsafe fn validate(
             } else {
                 b"'win' cannot be passed for "
             });
-            if options::reovim_option_has_scope(*index, 0, options()) {
+            if options::reovim_option_has_scope(*index, 0) {
                 text.extend_from_slice(b"global ");
             }
-            if options::reovim_option_has_scope(*index, 2, options()) {
+            if options::reovim_option_has_scope(*index, 2) {
                 text.extend_from_slice(b"buffer-local ");
-            } else if options::reovim_option_has_scope(*index, 1, options()) {
+            } else if options::reovim_option_has_scope(*index, 1) {
                 text.extend_from_slice(b"window-local ");
             }
             text.extend_from_slice(b"option '");
@@ -155,26 +143,22 @@ unsafe fn ft_buffer(
         if ft.is_null() {
             return ptr::null_mut();
         }
-        let _a = api();
-        let buffers = (&raw const crate::storage::buffer_retired::reovim_storage_buffer_host)
-            .cast::<buffer::Host>();
         let b = window::reovim_buflist_new(
             ptr::null_mut(),
             ptr::null_mut(),
             1,
             crate::value::window::DUMMY_BUFFER_CREATION_FLAG,
-            vim::vim_hf::windows(),
         );
         if b.is_null() {
             fail(e, 0, b"Could not create internal buffer");
             return b;
         }
-        if memline::lifecycle::reovim_storage_open(b, vim::vim_hf::storage()) == 0 {
+        if memline::lifecycle::reovim_storage_open(b) == 0 {
             fail(e, 0, b"Could not load internal buffer");
             return b;
         }
         let mut reference = mem::zeroed::<buffer::Reference>();
-        buffer::reovim_buffer_reference(&mut reference, b, buffers);
+        buffer::reovim_buffer_reference(&mut reference, b);
         crate::value::window::eval_retired::reovim_buffer_prep_buffer(aco, b);
         *used = true;
         for (index, text) in [
@@ -190,13 +174,7 @@ unsafe fn ft_buffer(
                     },
                 },
             };
-            options::reovim_set_option_direct(
-                index,
-                value,
-                2,
-                crate::options::NO_SCRIPT_ID,
-                options(),
-            );
+            options::reovim_set_option_direct(index, value, 2, crate::options::NO_SCRIPT_ID);
         }
         debug_assert!(
             *field::<i32>(
@@ -207,18 +185,15 @@ unsafe fn ft_buffer(
         *field::<i32>(b, super::vim::SWAP_FILE) = 0;
         *field::<i32>(b, super::vim::MODELINE) = 0;
         *field::<*mut u8>(b, crate::value::window::BUFFER_FILETYPE) =
-            allocation::reovim_xstrdup(ft, (*buffers).allocation());
+            allocation::reovim_xstrdup(ft);
         if !crate::value::window::eval_retired::reovim_window_has_event(EVENT_FILETYPE) {
             return b;
         }
         let mut saved = mem::zeroed();
-        helpers::reovim_api_try_enter(vim::vim_hf::helpers(), &mut saved);
+        helpers::reovim_api_try_enter(&mut saved);
         let did = do_filetype_autocmd(b, true);
-        helpers::reovim_api_try_leave(vim::vim_hf::helpers(), &saved, e);
-        if !window::reovim_bufref_valid(
-            (&mut reference as *mut buffer::Reference).cast(),
-            vim::vim_hf::windows(),
-        ) {
+        helpers::reovim_api_try_leave(&saved, e);
+        if !window::reovim_bufref_valid((&mut reference as *mut buffer::Reference).cast()) {
             if (*e).kind == -1 {
                 fail(e, 0, b"Internal buffer was deleted");
             }
@@ -232,29 +207,17 @@ unsafe fn ft_buffer(
 }
 unsafe fn wipe(b: *mut c_void) {
     unsafe {
-        let w = windows();
-        let _a = api();
         crate::value::window::eval_retired::reovim_window_block(true);
         let mut reference = mem::zeroed::<buffer::Reference>();
-        buffer::reovim_buffer_reference(
-            &mut reference,
-            b,
-            (&raw const crate::storage::buffer_retired::reovim_storage_buffer_host)
-                .cast::<buffer::Host>(),
-        );
-        window::reovim_close_windows(b, false, vim::vim_hf::windows());
-        if window::reovim_bufref_valid(
-            (&mut reference as *mut buffer::Reference).cast(),
-            vim::vim_hf::windows(),
-        ) && b != *w.current_buf()
+        buffer::reovim_buffer_reference(&mut reference, b);
+        window::reovim_close_windows(b, false);
+        if window::reovim_bufref_valid((&mut reference as *mut buffer::Reference).cast())
+            && b != *crate::value::window::host::current_buf()
             && *field::<i32>(b, crate::value::window::BUF_WINDOWS) == 0
         {
-            window::reovim_wipe_buffer(b, false, vim::vim_hf::windows());
+            window::reovim_wipe_buffer(b, false);
         }
-        if window::reovim_bufref_valid(
-            (&mut reference as *mut buffer::Reference).cast(),
-            vim::vim_hf::windows(),
-        ) {
+        if window::reovim_bufref_valid((&mut reference as *mut buffer::Reference).cast()) {
             *field::<i32>(b, crate::value::window::BUFFER_FLAGS) &=
                 !crate::value::window::DUMMY_BUFFER_FLAG;
         }
@@ -286,7 +249,7 @@ unsafe fn get(name: String, o: *const Options, e: *mut Error, aco: *mut c_void) 
             debug_assert!(from.is_null());
             from = b;
         }
-        let value = options::reovim_get_option_value_for(index, flags, scope, from, e, options());
+        let value = options::reovim_get_option_value_for(index, flags, scope, from, e);
         if !b.is_null() {
             if used {
                 crate::value::window::eval_retired::reovim_buffer_restore_buffer(aco);
@@ -294,20 +257,13 @@ unsafe fn get(name: String, o: *const Options, e: *mut Error, aco: *mut c_void) 
             wipe(b);
         }
         if (*e).kind == -1 && value.kind == -1 {
-            helpers::reovim_api_api_err_invalid(
-                vim::vim_hf::helpers(),
-                e,
-                c"option".as_ptr().cast(),
-                name.data,
-                0,
-                true,
-            );
+            helpers::reovim_api_api_err_invalid(e, c"option".as_ptr().cast(), name.data, 0, true);
         }
         if (*e).kind != -1 {
-            options::reovim_optval_free(value, options());
+            options::reovim_optval_free(value);
             helpers::nil()
         } else {
-            options::reovim_optval_as_object(value, options())
+            options::reovim_optval_as_object(value)
         }
     }
 }
@@ -327,15 +283,14 @@ unsafe fn set(id: u64, name: String, value: Object, o: *const Options, e: *mut E
         {
             return;
         }
-        if scope == 1 && flags == 0 && options::reovim_option_has_scope(index, 0, options()) {
+        if scope == 1 && flags == 0 && options::reovim_option_has_scope(index, 0) {
             flags = 2;
         }
         let mut invalid = false;
         let original_kind = value.kind;
-        let value = options::reovim_object_as_optval(value, &mut invalid, options());
+        let value = options::reovim_object_as_optval(value, &mut invalid);
         if invalid {
             helpers::expected(
-                &*vim::vim_hf::helpers(),
                 e,
                 c"value".as_ptr().cast(),
                 c"valid option type".as_ptr().cast(),
@@ -343,22 +298,13 @@ unsafe fn set(id: u64, name: String, value: Object, o: *const Options, e: *mut E
             );
             return;
         }
-        let saved = helpers::reovim_api_api_set_sctx(vim::vim_hf::helpers(), id);
-        options::reovim_set_option_value_for(
-            name.data,
-            index,
-            value,
-            flags,
-            scope,
-            to,
-            e,
-            options(),
-        );
+        let saved = helpers::reovim_api_api_set_sctx(id);
+        options::reovim_set_option_value_for(name.data, index, value, flags, scope, to, e);
         *crate::api::helpers::helpers_hf::script() = saved;
     }
 }
 unsafe fn all(a: *mut Arena, _e: *mut Error) -> Dict {
-    unsafe { options::reovim_get_all_vimoptions(a.cast(), options()) }
+    unsafe { options::reovim_get_all_vimoptions(a.cast()) }
 }
 unsafe fn info(name: String, o: *const Options, a: *mut Arena, e: *mut Error) -> Dict {
     unsafe {
@@ -376,9 +322,16 @@ unsafe fn info(name: String, o: *const Options, a: *mut Arena, e: *mut Error) ->
         {
             return mem::zeroed();
         }
-        let w = windows();
-        let b = if scope == 2 { from } else { *w.current_buf() };
-        let win = if scope == 1 { from } else { *w.current_win() };
+        let b = if scope == 2 {
+            from
+        } else {
+            *crate::value::window::host::current_buf()
+        };
+        let win = if scope == 1 {
+            from
+        } else {
+            *crate::value::window::host::current_win()
+        };
         options::reovim_get_vimoption(
             OptionString {
                 data: name.data,
@@ -389,7 +342,6 @@ unsafe fn info(name: String, o: *const Options, a: *mut Arena, e: *mut Error) ->
             win,
             a.cast(),
             e,
-            options(),
         )
     }
 }

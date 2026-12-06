@@ -78,7 +78,7 @@ unsafe fn detach_shared(value: *mut Value, copy_id: i32) -> bool {
         detached
     }
 }
-unsafe fn one(h: &ControlHost, stack: *mut Stack, value: *mut Value, copy_id: i32) -> bool {
+unsafe fn one(stack: *mut Stack, value: *mut Value, copy_id: i32) -> bool {
     unsafe {
         // UNKNOWN is an error inside containers; only top-level clear accepts it.
         if (*value).kind != UNKNOWN && clear_scalar(value) {
@@ -87,7 +87,6 @@ unsafe fn one(h: &ControlHost, stack: *mut Stack, value: *mut Value, copy_id: i3
         if detach_shared(value, copy_id) {
             return true;
         }
-        let _v = &*h.values();
         match (*value).kind {
             STRING => {
                 crate::allocation::xfree((*value).data.string.cast());
@@ -95,7 +94,7 @@ unsafe fn one(h: &ControlHost, stack: *mut Stack, value: *mut Value, copy_id: i3
                 (*value).lock = 0;
             }
             BLOB => {
-                reovim_tv_blob_unref(h.values(), (*value).data.blob);
+                reovim_tv_blob_unref((*value).data.blob);
                 (*value).data.blob = ptr::null_mut();
                 (*value).lock = 0;
             }
@@ -110,11 +109,11 @@ unsafe fn one(h: &ControlHost, stack: *mut Stack, value: *mut Value, copy_id: i3
                 } else {
                     (*value).data.string
                 };
-                if reovim_value_clear_func_start(h, value, name) == 1 {
+                if reovim_value_clear_func_start(value, name) == 1 {
                     return true;
                 }
                 if (*value).kind == FUNC {
-                    reovim_value_clear_func_end(h, value, copy_id);
+                    reovim_value_clear_func_end(value, copy_id);
                 } else {
                     push(
                         stack,
@@ -132,7 +131,7 @@ unsafe fn one(h: &ControlHost, stack: *mut Stack, value: *mut Value, copy_id: i3
             LIST => {
                 let list = (*value).data.list;
                 if list_len(list) == 0 {
-                    reovim_tv_list_unref(h.values(), list);
+                    reovim_tv_list_unref(list);
                     (*value).data.list = ptr::null_mut();
                     (*value).lock = 0;
                 } else if (*list).copy_id != copy_id {
@@ -158,7 +157,7 @@ unsafe fn one(h: &ControlHost, stack: *mut Stack, value: *mut Value, copy_id: i3
             DICT => {
                 let location = ptr::addr_of_mut!((*value).data.dict);
                 if dict_len(*location) == 0 {
-                    reovim_value_clear_empty_dict(h, value, location);
+                    reovim_value_clear_empty_dict(value, location);
                 } else if (**location).copy_id != copy_id {
                     dict_frame(stack, value, location, copy_id);
                 }
@@ -179,15 +178,11 @@ unsafe fn one(h: &ControlHost, stack: *mut Stack, value: *mut Value, copy_id: i3
 /// # Safety
 /// Value owns its Native references, and host callbacks/allocator remain live
 /// throughout release. Container graph may contain shared or cyclic references.
-pub unsafe extern "C" fn reovim_value_clear_full(
-    host: *const ControlHost,
-    value: *mut Value,
-) -> i32 {
+pub unsafe extern "C" fn reovim_value_clear_full(value: *mut Value) -> i32 {
     unsafe {
         if clear_scalar(value) {
             return 1;
         }
-        let h = &*host;
         let copy_id = crate::upcalls_l4_eval::reovim_upcall_l4e_x_get_copy_id();
         if detach_shared(value, copy_id) {
             return 1;
@@ -197,22 +192,22 @@ pub unsafe extern "C" fn reovim_value_clear_full(
             // A stored name is a pure borrow. A function-name callback may
             // reenter, so that case retains the complete dispatch below.
             if !partial.is_null() && (*partial).refs > 1 && !(*partial).name.is_null() {
-                return reovim_value_clear_func_start(h, value, (*partial).name);
+                return reovim_value_clear_func_start(value, (*partial).name);
             }
         }
         // A function name has no child frames. Keep copy-ID and callbacks in
         // Native order, including the end dispatch after possible reentry.
         if (*value).kind == FUNC {
             let name = (*value).data.string;
-            if reovim_value_clear_func_start(h, value, name) != 1 {
-                reovim_value_clear_func_end(h, value, copy_id);
+            if reovim_value_clear_func_start(value, name) != 1 {
+                reovim_value_clear_func_end(value, copy_id);
             }
             return 1;
         }
         let mut storage = MaybeUninit::<Stack>::uninit();
         let stack = storage.as_mut_ptr();
         viml::initialize(stack);
-        let mut ok = one(h, stack, value, copy_id);
+        let mut ok = one(stack, value, copy_id);
         while ok && (*stack).size != 0 {
             let frame = (*stack).items.add((*stack).size - 1);
             let leaf = match (*frame).kind {
@@ -221,11 +216,11 @@ pub unsafe extern "C" fn reovim_value_clear_full(
                     if data.todo == 0 {
                         (*stack).size -= 1;
                         (*data.dict).copy_id = (*frame).copy_id;
-                        reovim_value_clear_dict_end(h, (*frame).value, data.location, ptr::null());
+                        reovim_value_clear_dict_end((*frame).value, data.location, ptr::null());
                         continue;
                     }
                     let mut slot = data.slot;
-                    while (*slot).key.is_null() || (*slot).key == (*h.values()).removed() {
+                    while (*slot).key.is_null() || (*slot).key == crate::value::host::removed() {
                         slot = slot.add(1);
                     }
                     let item = dict_slot_item(slot);
@@ -238,7 +233,7 @@ pub unsafe extern "C" fn reovim_value_clear_full(
                     if data.item.is_null() {
                         (*stack).size -= 1;
                         (*data.list).copy_id = (*frame).copy_id;
-                        reovim_value_clear_list_end(h, (*frame).value);
+                        reovim_value_clear_list_end((*frame).value);
                         continue;
                     }
                     (*frame).data.list.item = (*data.item).next;
@@ -274,7 +269,7 @@ pub unsafe extern "C" fn reovim_value_clear_full(
                                 let location = ptr::addr_of_mut!((*data.partial).dict);
                                 if !(*location).is_null() {
                                     if dict_len(*location) == 0 {
-                                        reovim_value_clear_empty_dict(h, ptr::null_mut(), location);
+                                        reovim_value_clear_empty_dict(ptr::null_mut(), location);
                                     } else if (**location).copy_id != copy_id {
                                         dict_frame(stack, ptr::null_mut(), location, copy_id);
                                     }
@@ -282,7 +277,7 @@ pub unsafe extern "C" fn reovim_value_clear_full(
                             }
                         }
                         2 => {
-                            reovim_value_clear_func_end(h, (*frame).value, copy_id);
+                            reovim_value_clear_func_end((*frame).value, copy_id);
                             (*stack).size -= 1;
                         }
                         _ => unreachable!(),
@@ -302,7 +297,7 @@ pub unsafe extern "C" fn reovim_value_clear_full(
                 _ => unreachable!(),
             };
             // Never retain a frame reference across allocator/callback execution.
-            ok = one(h, stack, leaf, copy_id);
+            ok = one(stack, leaf, copy_id);
         }
         viml::destroy(stack);
         i32::from(ok)
@@ -310,6 +305,6 @@ pub unsafe extern "C" fn reovim_value_clear_full(
 }
 
 pub unsafe fn tv_clear(value: *mut Value) {
-    let result = unsafe { reovim_value_clear_full(crate::host_tables::value_control(), value) };
+    let result = unsafe { reovim_value_clear_full(value) };
     debug_assert_eq!(result, 1);
 }

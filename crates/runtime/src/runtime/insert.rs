@@ -2,9 +2,8 @@
 use super::{
     cache::{Item, SearchPath},
     pack::reovim_pack_has_entries,
-    search::{native_paths, path_limit, runtime_option},
+    search::{path_limit, runtime_option},
 };
-use crate::options::retired::REOVIM_OPTION_HOST;
 use crate::{
     allocation::{reovim_try_malloc, xfree, xrealloc, xstrdup},
     filesystem::reovim_os_isdir,
@@ -21,20 +20,19 @@ unsafe fn free(p: *mut u8) {
 }
 unsafe fn roots(fname: *mut u8) -> *mut u8 {
     unsafe {
-        let paths = native_paths();
-        let mut cursor = paths.past_head(fname);
+        let mut cursor = crate::paths::native::past_head(fname);
         let mut separators = [cursor; 4];
         while *cursor != 0 {
-            if paths.is_separator_no_colon(*cursor) {
+            if crate::paths::native::is_separator_no_colon(*cursor) {
                 separators.rotate_left(1);
                 separators[3] = cursor;
             }
-            cursor = cursor.add(paths.character_len(cursor));
+            cursor = cursor.add(crate::paths::native::character_len(cursor));
         }
         let end = separators[0].add(1);
         let saved = *end;
         *end = 0;
-        let dir = paths.fix_name(fname);
+        let dir = crate::paths::native::fix_name(fname);
         *end = saved;
         dir
     }
@@ -44,17 +42,15 @@ fn after_component(buf: &[u8]) -> bool {
     let Some(index) = buf.windows(5).position(|s| s == b"after") else {
         return false;
     };
-    let paths = native_paths();
     index > 0
-        && paths.is_separator(buf[index - 1])
+        && crate::paths::native::is_separator(buf[index - 1])
         && match buf.get(index + 5) {
             None | Some(b',') => true,
-            Some(&b) => paths.is_separator(b),
+            Some(&b) => crate::paths::native::is_separator(b),
         }
 }
 unsafe fn positions(root: &CStr) -> Option<(usize, Option<usize>)> {
     unsafe {
-        let paths = native_paths();
         let mut scratch = vec![0; path_limit()];
         let start = *(&raw const crate::startup::globals_retired::p_rtp).cast::<*mut u8>();
         let mut cursor = start;
@@ -66,18 +62,19 @@ unsafe fn positions(root: &CStr) -> Option<(usize, Option<usize>)> {
                 scratch.as_mut_ptr(),
                 scratch.len(),
                 c",".as_ptr().cast_mut().cast(),
-                &raw const REOVIM_OPTION_HOST.0,
             );
             if after_component(&scratch[..n]) {
                 return Some((insertion.unwrap_or(current), Some(current)));
             }
             if insertion.is_none() {
-                paths.add_pathsep(scratch.as_mut_ptr());
-                let full = paths.fix_name(scratch.as_ptr());
+                crate::paths::native::add_pathsep(scratch.as_mut_ptr());
+                let full = crate::paths::native::fix_name(scratch.as_ptr());
                 if full.is_null() {
                     return None;
                 }
-                if paths.fnamencmp(full, root.as_ptr().cast(), root.count_bytes()) == 0 {
+                if crate::paths::native::fnamencmp(full, root.as_ptr().cast(), root.count_bytes())
+                    == 0
+                {
                     insertion = Some(cursor.offset_from(start) as usize);
                 }
                 free(full);
@@ -149,7 +146,7 @@ pub(super) unsafe extern "C" fn reovim_add_pack_dir_to_rtp(fname: *mut u8, is_pa
         let Some((keep, after_insert)) = insertion else {
             return 0;
         };
-        let afterdir = native_paths().concat_fnames(fname, c"after".as_ptr().cast());
+        let afterdir = crate::paths::native::concat_fnames(fname, c"after".as_ptr().cast());
         let has_after = if is_pack {
             reovim_pack_has_entries(afterdir)
         } else {
@@ -164,7 +161,7 @@ pub(super) unsafe extern "C" fn reovim_add_pack_dir_to_rtp(fname: *mut u8, is_pa
         let addlen = file.len() + 1;
         let afterlen = if has_after { ad.len() + 1 } else { 0 };
         let new_len = old.len() + addlen + afterlen;
-        let new = reovim_try_malloc(new_len + 1, crate::allocation::host()).cast::<u8>();
+        let new = reovim_try_malloc(new_len + 1).cast::<u8>();
         if new.is_null() {
             free(afterdir);
             return 0;
@@ -210,12 +207,7 @@ pub(super) unsafe extern "C" fn reovim_add_pack_dir_to_rtp(fname: *mut u8, is_pa
                 },
             },
         };
-        reovim_set_option_value_give_err(
-            runtime_option(),
-            value,
-            0,
-            &raw const REOVIM_OPTION_HOST.0,
-        );
+        reovim_set_option_value_give_err(runtime_option(), value, 0);
         if valid && !is_pack && (*state.reference).is_null() {
             *state.valid = true;
             *state.thread_valid = false;

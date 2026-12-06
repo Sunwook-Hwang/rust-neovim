@@ -3,9 +3,8 @@
 pub const BUFFER_LINES: usize = 8;
 pub(crate) const BUFFER_HANDLE: usize = 0;
 use crate::runtime::retired::c_script_is_lua as script_is_lua;
-use crate::script::lua_abi::reovim_lua_runtime_host;
 use crate::{
-    allocation::{self, AllocationHost, Arena},
+    allocation::{self, Arena},
     decoration::{
         ApiArray as Array, ApiData, ApiDict as Dict, ApiError as Error, ApiObject as Object,
         ApiPair as Pair, ApiString as String,
@@ -14,11 +13,8 @@ use crate::{
     garray::GArray,
     maps::{self, Map},
     value::{
-        self, Dict as VimDict, DictItem, Payload, Value, ValueHost,
-        decode::DecodeHost,
-        expression::evaluator::{
-            self, EvaluatorHost, parser::ScriptContext, userfunc::UserFunctionHost,
-        },
+        self, Dict as VimDict, DictItem, Payload, Value,
+        expression::evaluator::{self, parser::ScriptContext},
     },
 };
 use core::{
@@ -73,56 +69,9 @@ const EXCEPT_VALUE: usize = 8;
 const SID_LUA: i32 = -8;
 const SID_API_CLIENT: i32 = -9;
 
-#[repr(C)]
-pub struct Host(pub u8);
 #[allow(unused)]
 pub mod helpers_hf {
     use super::*;
-    #[inline(always)]
-    pub fn allocation() -> *const AllocationHost {
-        &raw const crate::foundations::memory_retired::reovim_allocation_host
-    }
-    #[inline(always)]
-    pub(crate) fn values() -> *const ValueHost {
-        &raw const crate::value::typval_retired::reovim_value_host
-    }
-    #[inline(always)]
-    pub(crate) fn evaluator() -> *const EvaluatorHost {
-        &raw const crate::value::expression::evaluator::vars::retired::reovim_evaluator_host
-    }
-    #[inline(always)]
-    pub fn decode() -> *const DecodeHost {
-        &raw const crate::value::decode::json::retired::reovim_decode_host
-    }
-    #[inline(always)]
-    pub(crate) fn user() -> *const UserFunctionHost {
-        &raw const crate::value::expression::evaluator::userfunc::retired::reovim_user_function_host
-    }
-    #[inline(always)]
-    pub(crate) fn unpacker() -> *const unpacker::Host {
-        &raw const crate::event::unpacker_retired::reovim_unpacker_host
-    }
-    #[inline(always)]
-    pub fn storage() -> *const crate::storage::memline::Host {
-        (&raw const crate::storage::memline::native::REOVIM_MEMLINE_HOST)
-            .cast::<crate::storage::memline::Host>()
-    }
-    #[inline(always)]
-    pub(crate) fn lua() -> *const crate::script::lua_abi::RuntimeHost {
-        &raw const reovim_lua_runtime_host
-    }
-    #[inline(always)]
-    pub(crate) fn groups() -> *const crate::highlight_group::GroupHost {
-        &raw const crate::highlight_group::retired::reovim_highlight_group_host
-    }
-    #[inline(always)]
-    pub(crate) fn exceptions() -> *const crate::ex_eval::lifecycle::LifecycleHost {
-        &raw const crate::ex_eval::retired::reovim_ex_lifecycle_host
-    }
-    #[inline(always)]
-    pub(crate) fn marks() -> *const crate::value::marks::MarkHost {
-        &raw const crate::value::marks::retired::reovim_mark_host
-    }
     #[inline(always)]
     pub(crate) fn current_buffer() -> *mut *mut c_void {
         (&raw mut crate::startup::globals_retired::curbuf).cast::<*mut c_void>()
@@ -256,16 +205,14 @@ unsafe fn bounded<'a>(p: *const u8, n: usize) -> &'a [u8] {
         &all[..size]
     }
 }
-pub(crate) unsafe fn set_error(h: &Host, err: *mut Error, kind: i32, message: &[u8]) {
+pub(crate) unsafe fn set_error(err: *mut Error, kind: i32, message: &[u8]) {
     unsafe {
         assert_ne!(kind, -1);
         if err.is_null() {
             std::process::abort();
         }
         let n = message.len().min(1024 * 1024 - 1);
-        (*err).message =
-            allocation::reovim_xmemdupz(message.as_ptr().cast(), n, helpers_hf::allocation())
-                .cast();
+        (*err).message = allocation::reovim_xmemdupz(message.as_ptr().cast(), n).cast();
         (*err).kind = kind;
     }
 }
@@ -283,7 +230,6 @@ fn append_quoted(out: &mut Vec<u8>, name: &[u8]) {
     }
 }
 pub(crate) unsafe fn invalid(
-    h: &Host,
     err: *mut Error,
     name: *const u8,
     text: *const u8,
@@ -320,11 +266,10 @@ pub(crate) unsafe fn invalid(
                 out.push(b'\'');
             }
         }
-        set_error(h, err, 1, &out);
+        set_error(err, 1, &out);
     }
 }
 pub(crate) unsafe fn expected(
-    h: &Host,
     err: *mut Error,
     name: *const u8,
     want: *const u8,
@@ -352,19 +297,19 @@ pub(crate) unsafe fn expected(
             out.extend_from_slice(b", got ");
             out.extend_from_slice(got);
         }
-        set_error(h, err, 1, &out);
+        set_error(err, 1, &out);
     }
 }
-unsafe fn required(h: &Host, err: *mut Error, name: *const u8) {
+unsafe fn required(err: *mut Error, name: *const u8) {
     unsafe {
         let name = bytes(name);
         let mut out = Vec::with_capacity(10 + quoted_len(name));
         out.extend_from_slice(b"Required: ");
         append_quoted(&mut out, name);
-        set_error(h, err, 1, &out);
+        set_error(err, 1, &out);
     }
 }
-unsafe fn conflict(h: &Host, err: *mut Error, name: *const u8, other: *const u8) {
+unsafe fn conflict(err: *mut Error, name: *const u8, other: *const u8) {
     unsafe {
         let name = bytes(name);
         let other = bytes(other);
@@ -373,7 +318,7 @@ unsafe fn conflict(h: &Host, err: *mut Error, name: *const u8, other: *const u8)
         out.extend_from_slice(name);
         out.extend_from_slice(b"' not allowed with ");
         append_quoted(&mut out, other);
-        set_error(h, err, 1, &out);
+        set_error(err, 1, &out);
     }
 }
 pub(crate) fn typename(kind: i32) -> *const u8 {
@@ -394,13 +339,7 @@ pub(crate) fn typename(kind: i32) -> *const u8 {
     .as_ptr()
     .cast()
 }
-unsafe fn check_strings(
-    h: &Host,
-    arr: Array,
-    name: *const u8,
-    no_newline: bool,
-    err: *mut Error,
-) -> bool {
+unsafe fn check_strings(arr: Array, name: *const u8, no_newline: bool, err: *mut Error) -> bool {
     unsafe {
         for i in 0..arr.size {
             let item = *arr.items.add(i);
@@ -414,13 +353,7 @@ unsafe fn check_strings(
                 let n = label.len().min(IOSIZE - 1);
                 ptr::copy_nonoverlapping(label.as_ptr(), helpers_hf::scratch(), n);
                 *helpers_hf::scratch().add(n) = 0;
-                expected(
-                    h,
-                    err,
-                    helpers_hf::scratch(),
-                    typename(4),
-                    typename(item.kind),
-                );
+                expected(err, helpers_hf::scratch(), typename(4), typename(item.kind));
                 return false;
             }
             let s = item.data.string;
@@ -438,49 +371,37 @@ unsafe fn check_strings(
                 out.push(b'\'');
                 out.extend_from_slice(name_bytes);
                 out.extend_from_slice(b"' item contains newlines");
-                set_error(h, err, 1, &out);
+                set_error(err, 1, &out);
                 return false;
             }
         }
         true
     }
 }
-pub unsafe fn arena_array(h: &Host, arena: *mut Arena, n: usize) -> Array {
+pub unsafe fn arena_array(arena: *mut Arena, n: usize) -> Array {
     unsafe {
         Array {
             size: 0,
             capacity: n,
-            items: allocation::reovim_arena_alloc(
-                arena,
-                n * mem::size_of::<Object>(),
-                true,
-                helpers_hf::allocation(),
-            )
-            .cast(),
+            items: allocation::reovim_arena_alloc(arena, n * mem::size_of::<Object>(), true).cast(),
         }
     }
 }
-pub unsafe fn arena_dict(h: &Host, arena: *mut Arena, n: usize) -> Dict {
+pub unsafe fn arena_dict(arena: *mut Arena, n: usize) -> Dict {
     unsafe {
         Dict {
             size: 0,
             capacity: n,
-            items: allocation::reovim_arena_alloc(
-                arena,
-                n * mem::size_of::<Pair>(),
-                true,
-                helpers_hf::allocation(),
-            )
-            .cast(),
+            items: allocation::reovim_arena_alloc(arena, n * mem::size_of::<Pair>(), true).cast(),
         }
     }
 }
-pub(crate) unsafe fn arena_string(h: &Host, arena: *mut Arena, s: String) -> String {
+pub(crate) unsafe fn arena_string(arena: *mut Arena, s: String) -> String {
     unsafe {
         if s.size == 0 {
             String {
                 data: if arena.is_null() {
-                    allocation::reovim_xstrdup(c"".as_ptr().cast(), helpers_hf::allocation())
+                    allocation::reovim_xstrdup(c"".as_ptr().cast())
                 } else {
                     c"".as_ptr().cast_mut().cast()
                 },
@@ -488,66 +409,54 @@ pub(crate) unsafe fn arena_string(h: &Host, arena: *mut Arena, s: String) -> Str
             }
         } else {
             String {
-                data: allocation::reovim_arena_memdupz(
-                    arena,
-                    s.data.cast(),
-                    s.size,
-                    helpers_hf::allocation(),
-                )
-                .cast(),
+                data: allocation::reovim_arena_memdupz(arena, s.data.cast(), s.size).cast(),
                 size: s.size,
             }
         }
     }
 }
-pub(crate) unsafe fn copy_string(h: &Host, s: String, arena: *mut Arena) -> String {
+pub(crate) unsafe fn copy_string(s: String, arena: *mut Arena) -> String {
     unsafe {
         if s.data.is_null() {
             empty_string()
         } else {
             String {
-                data: allocation::reovim_arena_memdupz(
-                    arena,
-                    s.data.cast(),
-                    s.size,
-                    helpers_hf::allocation(),
-                )
-                .cast(),
+                data: allocation::reovim_arena_memdupz(arena, s.data.cast(), s.size).cast(),
                 size: s.size,
             }
         }
     }
 }
-unsafe fn cbuf(h: &Host, p: *const u8, n: usize) -> String {
+unsafe fn cbuf(p: *const u8, n: usize) -> String {
     unsafe {
         String {
-            data: allocation::reovim_xmemdupz(p.cast(), n, helpers_hf::allocation()).cast(),
+            data: allocation::reovim_xmemdupz(p.cast(), n).cast(),
             size: n,
         }
     }
 }
-unsafe fn cchar(h: &Host, c: u8) -> String {
+unsafe fn cchar(c: u8) -> String {
     unsafe {
         let p = [c, 0];
-        let mut s = cbuf(h, p.as_ptr(), 1);
+        let mut s = cbuf(p.as_ptr(), 1);
         s.size = usize::from(c != 0);
         s
     }
 }
-unsafe fn cstr(h: &Host, p: *const u8) -> String {
+unsafe fn cstr(p: *const u8) -> String {
     unsafe {
         if p.is_null() {
             empty_string()
         } else {
-            cbuf(h, p, bytes(p).len())
+            cbuf(p, bytes(p).len())
         }
     }
 }
-unsafe fn string_cstr(h: &Host, s: String) -> *mut u8 {
-    unsafe { allocation::reovim_xstrndup(s.data, s.size, helpers_hf::allocation()) }
+unsafe fn string_cstr(s: String) -> *mut u8 {
+    unsafe { allocation::reovim_xstrndup(s.data, s.size) }
 }
-unsafe fn cstrn(h: &Host, p: *const u8, n: usize) -> String {
-    unsafe { cbuf(h, p, bounded(p, n).len()) }
+unsafe fn cstrn(p: *const u8, n: usize) -> String {
+    unsafe { cbuf(p, bounded(p, n).len()) }
 }
 unsafe fn borrowed_n(p: *mut u8, n: usize) -> String {
     unsafe {
@@ -569,20 +478,20 @@ unsafe fn ga_take(g: *mut GArray) -> String {
         s
     }
 }
-unsafe fn take_builder(h: &Host, arena: *mut Arena, b: *mut Builder) -> Array {
+unsafe fn take_builder(arena: *mut Arena, b: *mut Builder) -> Array {
     unsafe {
-        let mut result = arena_array(h, arena, (*b).array.size);
+        let mut result = arena_array(arena, (*b).array.size);
         result.size = (*b).array.size;
         if result.size > 0 {
             ptr::copy_nonoverlapping((*b).array.items, result.items, result.size);
         }
         if (*b).array.items != ptr::addr_of_mut!((*b).initial).cast() {
-            allocation::reovim_xfree((*b).array.items.cast(), helpers_hf::allocation());
+            allocation::reovim_xfree((*b).array.items.cast());
         }
         result
     }
 }
-unsafe fn lines(h: &Host, s: String, crlf: bool, arena: *mut Arena) -> Array {
+unsafe fn lines(s: String, crlf: bool, arena: *mut Arena) -> Array {
     unsafe {
         let mut inline = [(0usize, 0usize); 16];
         let mut overflow = Vec::new();
@@ -627,13 +536,12 @@ unsafe fn lines(h: &Host, s: String, crlf: bool, arena: *mut Arena) -> Array {
         } else {
             overflow.as_slice()
         };
-        let mut out = arena_array(h, arena, spans.len());
+        let mut out = arena_array(arena, spans.len());
         for &(start, n) in spans {
             let text = if start == s.size {
                 empty_string()
             } else {
                 arena_string(
-                    h,
                     arena,
                     String {
                         data: s.data.add(start),
@@ -651,7 +559,7 @@ unsafe fn lines(h: &Host, s: String, crlf: bool, arena: *mut Arena) -> Array {
         out
     }
 }
-unsafe fn normalize(_h: &Host, buf: *mut c_void, mut index: i64, end: bool, oob: *mut bool) -> i64 {
+unsafe fn normalize(buf: *mut c_void, mut index: i64, end: bool, oob: *mut bool) -> i64 {
     unsafe {
         let count = buf.byte_add(B_ML_LINE_COUNT).cast::<i32>().read() as i64;
         assert!(count > 0);
@@ -670,7 +578,6 @@ unsafe fn normalize(_h: &Host, buf: *mut c_void, mut index: i64, end: bool, oob:
     }
 }
 unsafe fn text(
-    h: &Host,
     buf: *mut c_void,
     lnum: i64,
     mut start: i64,
@@ -679,13 +586,11 @@ unsafe fn text(
 ) -> String {
     unsafe {
         if lnum >= helpers_hf::max_line() {
-            set_error(h, err, 1, b"Invalid 'line index': out of range");
+            set_error(err, 1, b"Invalid 'line index': out of range");
             return empty_string();
         }
-        let p = crate::storage::memline::reovim_ml_get_buf(buf, lnum as i32, helpers_hf::storage());
-        let n =
-            crate::storage::memline::reovim_ml_get_length(buf, lnum as i32, helpers_hf::storage())
-                as i64;
+        let p = crate::storage::memline::reovim_ml_get_buf(buf, lnum as i32);
+        let n = crate::storage::memline::reovim_ml_get_length(buf, lnum as i32) as i64;
         if start < 0 {
             start = n + start + 1;
         }
@@ -695,12 +600,7 @@ unsafe fn text(
         start = start.clamp(0, n);
         end = end.clamp(0, n);
         if start > end {
-            set_error(
-                h,
-                err,
-                1,
-                b"start_col must be less than or equal to end_col",
-            );
+            set_error(err, 1, b"start_col must be less than or equal to end_col");
             return empty_string();
         }
         String {
@@ -709,13 +609,13 @@ unsafe fn text(
         }
     }
 }
-pub(crate) unsafe fn free_object(h: &Host, o: Object) {
+pub(crate) unsafe fn free_object(o: Object) {
     unsafe {
         match o.kind {
-            4 => allocation::reovim_xfree(o.data.string.data.cast(), helpers_hf::allocation()),
-            5 => free_array(h, o.data.array),
-            6 => free_dict(h, o.data.dict),
-            7 => crate::upcalls::reovim_lua_free_ref(o.data.lua_ref, helpers_hf::lua()),
+            4 => allocation::reovim_xfree(o.data.string.data.cast()),
+            5 => free_array(o.data.array),
+            6 => free_dict(o.data.dict),
+            7 => crate::upcalls::reovim_lua_free_ref(o.data.lua_ref),
             crate::script::api_object::SCRIPT_REF => {
                 if let Some((engine, id)) = crate::script::api_object::script_ref_parts(&o) {
                     crate::script::free_ref(engine, id);
@@ -726,58 +626,58 @@ pub(crate) unsafe fn free_object(h: &Host, o: Object) {
         }
     }
 }
-unsafe fn free_array(h: &Host, a: Array) {
+unsafe fn free_array(a: Array) {
     unsafe {
         for i in 0..a.size {
-            free_object(h, *a.items.add(i));
+            free_object(*a.items.add(i));
         }
-        allocation::reovim_xfree(a.items.cast(), helpers_hf::allocation());
+        allocation::reovim_xfree(a.items.cast());
     }
 }
-unsafe fn free_dict(h: &Host, d: Dict) {
+unsafe fn free_dict(d: Dict) {
     unsafe {
         for i in 0..d.size {
             let p = *d.items.add(i);
-            allocation::reovim_xfree(p.key.data.cast(), helpers_hf::allocation());
-            free_object(h, p.value);
+            allocation::reovim_xfree(p.key.data.cast());
+            free_object(p.value);
         }
-        allocation::reovim_xfree(d.items.cast(), helpers_hf::allocation());
+        allocation::reovim_xfree(d.items.cast());
     }
 }
-unsafe fn clear_error(h: &Host, e: *mut Error) {
+unsafe fn clear_error(e: *mut Error) {
     unsafe {
         if (*e).kind != -1 {
-            allocation::reovim_xfree((*e).message.cast(), helpers_hf::allocation());
+            allocation::reovim_xfree((*e).message.cast());
             (*e).message = ptr::null_mut();
             (*e).kind = -1;
         }
     }
 }
-pub(crate) unsafe fn copy_object(h: &Host, o: Object, arena: *mut Arena) -> Object {
+pub(crate) unsafe fn copy_object(o: Object, arena: *mut Arena) -> Object {
     unsafe {
         match o.kind {
             4 => Object {
                 kind: 4,
                 data: ApiData {
-                    string: copy_string(h, o.data.string, arena),
+                    string: copy_string(o.data.string, arena),
                 },
             },
             5 => Object {
                 kind: 5,
                 data: ApiData {
-                    array: copy_array(h, o.data.array, arena),
+                    array: copy_array(o.data.array, arena),
                 },
             },
             6 => Object {
                 kind: 6,
                 data: ApiData {
-                    dict: copy_dict(h, o.data.dict, arena),
+                    dict: copy_dict(o.data.dict, arena),
                 },
             },
             7 => Object {
                 kind: 7,
                 data: ApiData {
-                    lua_ref: crate::upcalls::reovim_lua_copy_ref(o.data.lua_ref, helpers_hf::lua()),
+                    lua_ref: crate::upcalls::reovim_lua_copy_ref(o.data.lua_ref),
                 },
             },
             crate::script::api_object::SCRIPT_REF => {
@@ -794,83 +694,77 @@ pub(crate) unsafe fn copy_object(h: &Host, o: Object, arena: *mut Arena) -> Obje
         }
     }
 }
-unsafe fn copy_array(h: &Host, a: Array, arena: *mut Arena) -> Array {
+unsafe fn copy_array(a: Array, arena: *mut Arena) -> Array {
     unsafe {
-        let mut result = arena_array(h, arena, a.size);
+        let mut result = arena_array(arena, a.size);
         for i in 0..a.size {
             result
                 .items
                 .add(i)
-                .write(copy_object(h, *a.items.add(i), arena));
+                .write(copy_object(*a.items.add(i), arena));
             result.size += 1;
         }
         result
     }
 }
-unsafe fn copy_dict(h: &Host, d: Dict, arena: *mut Arena) -> Dict {
+unsafe fn copy_dict(d: Dict, arena: *mut Arena) -> Dict {
     unsafe {
-        let mut result = arena_dict(h, arena, d.size);
+        let mut result = arena_dict(arena, d.size);
         for i in 0..d.size {
             let p = *d.items.add(i);
-            let key = copy_string(h, p.key, arena);
+            let key = copy_string(p.key, arena);
             result.items.add(i).write(Pair {
                 key: borrowed(key.data),
-                value: copy_object(h, p.value, arena),
+                value: copy_object(p.value, arena),
             });
             result.size += 1;
         }
         result
     }
 }
-unsafe fn luarefs_object(h: &Host, o: Object) {
+unsafe fn luarefs_object(o: Object) {
     unsafe {
         match o.kind {
-            7 => crate::upcalls::reovim_lua_free_ref(o.data.lua_ref, helpers_hf::lua()),
+            7 => crate::upcalls::reovim_lua_free_ref(o.data.lua_ref),
             crate::script::api_object::SCRIPT_REF => {
                 if let Some((engine, id)) = crate::script::api_object::script_ref_parts(&o) {
                     crate::script::free_ref(engine, id);
                 }
             }
-            5 => luarefs_array(h, o.data.array),
-            6 => luarefs_dict(h, o.data.dict),
+            5 => luarefs_array(o.data.array),
+            6 => luarefs_dict(o.data.dict),
             _ => {}
         }
     }
 }
-unsafe fn luarefs_array(h: &Host, a: Array) {
+unsafe fn luarefs_array(a: Array) {
     unsafe {
         for i in 0..a.size {
-            luarefs_object(h, *a.items.add(i));
+            luarefs_object(*a.items.add(i));
         }
     }
 }
-unsafe fn luarefs_dict(h: &Host, d: Dict) {
+unsafe fn luarefs_dict(d: Dict) {
     unsafe {
         for i in 0..d.size {
-            luarefs_object(h, (*d.items.add(i)).value);
+            luarefs_object((*d.items.add(i)).value);
         }
     }
 }
-unsafe fn bool_object(
-    h: &Host,
-    o: Object,
-    what: *const u8,
-    nil_value: bool,
-    err: *mut Error,
-) -> bool {
+unsafe fn bool_object(o: Object, what: *const u8, nil_value: bool, err: *mut Error) -> bool {
     unsafe {
         match o.kind {
             1 => o.data.boolean,
             2 => o.data.integer != 0,
             0 => nil_value,
             _ => {
-                expected(h, err, what, c"boolean".as_ptr().cast(), ptr::null());
+                expected(err, what, c"boolean".as_ptr().cast(), ptr::null());
                 false
             }
         }
     }
 }
-unsafe fn hl_id(h: &Host, o: Object, what: *const u8, err: *mut Error) -> i32 {
+unsafe fn hl_id(o: Object, what: *const u8, err: *mut Error) -> i32 {
     unsafe {
         match o.kind {
             4 => {
@@ -878,11 +772,7 @@ unsafe fn hl_id(h: &Host, o: Object, what: *const u8, err: *mut Error) -> i32 {
                 if s.size == 0 {
                     0
                 } else {
-                    crate::highlight_group::reovim_syn_check_group(
-                        s.data,
-                        s.size,
-                        helpers_hf::groups(),
-                    )
+                    crate::highlight_group::reovim_syn_check_group(s.data, s.size)
                 }
             }
             2 => {
@@ -896,13 +786,13 @@ unsafe fn hl_id(h: &Host, o: Object, what: *const u8, err: *mut Error) -> i32 {
                 }
             }
             _ => {
-                invalid(h, err, c"hl_group".as_ptr().cast(), what, 0, true);
+                invalid(err, c"hl_group".as_ptr().cast(), what, 0, true);
                 0
             }
         }
     }
 }
-unsafe fn key_error(h: &Host, err: *mut Error, key: String, lua_only: bool) {
+unsafe fn key_error(err: *mut Error, key: String, lua_only: bool) {
     unsafe {
         let mut out = b"Invalid key: '".to_vec();
         out.extend_from_slice(bounded(key.data, key.size));
@@ -911,17 +801,17 @@ unsafe fn key_error(h: &Host, err: *mut Error, key: String, lua_only: bool) {
         } else {
             b"'"
         });
-        set_error(h, err, 1, &out);
+        set_error(err, 1, &out);
     }
 }
-unsafe fn dict_to_key(h: &Host, ret: *mut c_void, hash: Hash, d: Dict, err: *mut Error) -> bool {
+unsafe fn dict_to_key(ret: *mut c_void, hash: Hash, d: Dict, err: *mut Error) -> bool {
     unsafe {
         for i in 0..d.size {
             let pair = d.items.add(i);
             let key = (*pair).key;
             let field = hash(key.data, key.size);
             if field.is_null() {
-                key_error(h, err, key, false);
+                key_error(err, key, false);
                 return false;
             }
             let f = &*field;
@@ -937,7 +827,7 @@ unsafe fn dict_to_key(h: &Host, ret: *mut c_void, hash: Hash, d: Dict, err: *mut
                         let id = if v.kind == 0 {
                             0
                         } else {
-                            hl_id(h, v, key.data, err)
+                            hl_id(v, key.data, err)
                         };
                         if (*err).kind != -1 {
                             return false;
@@ -945,7 +835,7 @@ unsafe fn dict_to_key(h: &Host, ret: *mut c_void, hash: Hash, d: Dict, err: *mut
                         mem.cast::<i64>().write(id as i64);
                     } else {
                         if v.kind != 2 {
-                            expected(h, err, f.name, typename(2), typename(v.kind));
+                            expected(err, f.name, typename(2), typename(v.kind));
                             return false;
                         }
                         mem.cast::<i64>().write(v.data.integer);
@@ -956,14 +846,14 @@ unsafe fn dict_to_key(h: &Host, ret: *mut c_void, hash: Hash, d: Dict, err: *mut
                         mem.cast::<f64>().write(v.data.integer as f64);
                     } else {
                         if v.kind != 3 {
-                            expected(h, err, f.name, typename(3), typename(v.kind));
+                            expected(err, f.name, typename(3), typename(v.kind));
                             return false;
                         }
                         mem.cast::<f64>().write(v.data.floating);
                     }
                 }
                 1 => {
-                    let b = bool_object(h, v, f.name, false, err);
+                    let b = bool_object(v, f.name, false, err);
                     mem.cast::<bool>().write(b);
                     if (*err).kind != -1 {
                         return false;
@@ -971,14 +861,14 @@ unsafe fn dict_to_key(h: &Host, ret: *mut c_void, hash: Hash, d: Dict, err: *mut
                 }
                 4 => {
                     if v.kind != 4 {
-                        expected(h, err, f.name, typename(4), typename(v.kind));
+                        expected(err, f.name, typename(4), typename(v.kind));
                         return false;
                     }
                     mem.cast::<String>().write(v.data.string);
                 }
                 5 => {
                     if v.kind != 5 {
-                        expected(h, err, f.name, typename(5), typename(v.kind));
+                        expected(err, f.name, typename(5), typename(v.kind));
                         return false;
                     }
                     mem.cast::<Array>().write(v.data.array);
@@ -989,19 +879,19 @@ unsafe fn dict_to_key(h: &Host, ret: *mut c_void, hash: Hash, d: Dict, err: *mut
                     } else if v.kind == 6 {
                         mem.cast::<Dict>().write(v.data.dict);
                     } else {
-                        expected(h, err, f.name, typename(6), typename(v.kind));
+                        expected(err, f.name, typename(6), typename(v.kind));
                         return false;
                     }
                 }
                 8..=10 => {
                     if v.kind != 2 && v.kind != f.kind {
-                        expected(h, err, f.name, typename(f.kind), typename(v.kind));
+                        expected(err, f.name, typename(f.kind), typename(v.kind));
                         return false;
                     }
                     mem.cast::<i32>().write(v.data.integer as i32);
                 }
                 7 => {
-                    key_error(h, err, key, true);
+                    key_error(err, key, true);
                     return false;
                 }
                 _ => std::process::abort(),
@@ -1010,15 +900,9 @@ unsafe fn dict_to_key(h: &Host, ret: *mut c_void, hash: Hash, d: Dict, err: *mut
         true
     }
 }
-unsafe fn key_to_dict(
-    h: &Host,
-    v: *mut c_void,
-    table: *const Key,
-    max: usize,
-    arena: *mut Arena,
-) -> Dict {
+unsafe fn key_to_dict(v: *mut c_void, table: *const Key, max: usize, arena: *mut Arena) -> Dict {
     unsafe {
-        let mut out = arena_dict(h, arena, max);
+        let mut out = arena_dict(arena, max);
         let mut i = 0;
         while !(*table.add(i)).name.is_null() {
             let f = &*table.add(i);
@@ -1083,7 +967,7 @@ unsafe fn key_to_dict(
         out
     }
 }
-unsafe fn luarefs_key(h: &Host, v: *mut c_void, table: *const Key) {
+unsafe fn luarefs_key(v: *mut c_void, table: *const Key) {
     unsafe {
         let mut i = 0;
         while !(*table.add(i)).name.is_null() {
@@ -1091,15 +975,15 @@ unsafe fn luarefs_key(h: &Host, v: *mut c_void, table: *const Key) {
             i += 1;
             let p = v.byte_add(f.offset);
             match f.kind {
-                0 => luarefs_object(h, p.cast::<Object>().read()),
-                7 => crate::upcalls::reovim_lua_free_ref(p.cast::<i32>().read(), helpers_hf::lua()),
-                6 => luarefs_dict(h, p.cast::<Dict>().read()),
+                0 => luarefs_object(p.cast::<Object>().read()),
+                7 => crate::upcalls::reovim_lua_free_ref(p.cast::<i32>().read()),
+                6 => luarefs_dict(p.cast::<Dict>().read()),
                 _ => {}
             }
         }
     }
 }
-unsafe fn try_enter(h: &Host, s: *mut TryState) {
+unsafe fn try_enter(s: *mut TryState) {
     unsafe {
         ptr::write(
             s,
@@ -1122,7 +1006,7 @@ unsafe fn try_enter(h: &Host, s: *mut TryState) {
         *helpers_hf::try_level() += 1;
     }
 }
-unsafe fn try_leave(h: &Host, s: *const TryState, err: *mut Error) {
+unsafe fn try_leave(s: *const TryState, err: *mut Error) {
     unsafe {
         assert!(*helpers_hf::try_level() > 0);
         *helpers_hf::try_level() -= 1;
@@ -1130,11 +1014,9 @@ unsafe fn try_leave(h: &Host, s: *const TryState, err: *mut Error) {
         *helpers_hf::force_abort() = false;
         if *helpers_hf::interrupted() {
             if *helpers_hf::throwing() {
-                crate::ex_eval::lifecycle::reovim_discard_current_exception(
-                    helpers_hf::exceptions(),
-                );
+                crate::ex_eval::lifecycle::reovim_discard_current_exception();
             }
-            set_error(h, err, 0, b"Keyboard interrupt");
+            set_error(err, 0, b"Keyboard interrupt");
             *helpers_hf::interrupted() = false;
         } else if !(*helpers_hf::messages()).is_null() && !(*(*helpers_hf::messages())).is_null() {
             let mut release = false;
@@ -1143,12 +1025,11 @@ unsafe fn try_leave(h: &Host, s: *const TryState, err: *mut Error) {
                 1,
                 ptr::null(),
                 &mut release,
-                helpers_hf::exceptions(),
             );
-            set_error(h, err, 0, bytes(p));
-            crate::ex_eval::reovim_free_global_msglist((*helpers_hf::exceptions()).primitive());
+            set_error(err, 0, bytes(p));
+            crate::ex_eval::reovim_free_global_msglist();
             if release {
-                allocation::reovim_xfree(p.cast(), helpers_hf::allocation());
+                allocation::reovim_xfree(p.cast());
             }
         } else if *helpers_hf::throwing() || *helpers_hf::rethrow() {
             let exception = *helpers_hf::exception();
@@ -1168,8 +1049,8 @@ unsafe fn try_leave(h: &Host, s: *const TryState, err: *mut Error) {
                 out.extend_from_slice(b": ");
             }
             out.extend_from_slice(bytes(value));
-            set_error(h, err, 0, &out);
-            crate::ex_eval::lifecycle::reovim_discard_current_exception(helpers_hf::exceptions());
+            set_error(err, 0, &out);
+            crate::ex_eval::lifecycle::reovim_discard_current_exception();
         }
         *helpers_hf::messages() = (*s).messages;
         *helpers_hf::exception() = (*s).exception;
@@ -1179,16 +1060,14 @@ unsafe fn try_leave(h: &Host, s: *const TryState, err: *mut Error) {
         *helpers_hf::emsg() = (*s).emsg;
     }
 }
-impl Host {
-    pub unsafe fn find_buffer(&self, handle: i32) -> *mut c_void {
-        unsafe { maps::pmap_get_int(helpers_hf::buffer_handles(), handle) }
-    }
-    pub(crate) unsafe fn find_window(&self, handle: i32) -> *mut c_void {
-        unsafe { maps::pmap_get_int(helpers_hf::window_handles(), handle) }
-    }
+pub unsafe fn find_buffer(handle: i32) -> *mut c_void {
+    unsafe { maps::pmap_get_int(helpers_hf::buffer_handles(), handle) }
+}
+pub(crate) unsafe fn find_window(handle: i32) -> *mut c_void {
+    unsafe { maps::pmap_get_int(helpers_hf::window_handles(), handle) }
 }
 
-unsafe fn handle(h: &Host, id: i32, kind: i32, err: *mut Error) -> *mut c_void {
+unsafe fn handle(id: i32, kind: i32, err: *mut Error) -> *mut c_void {
     unsafe {
         let (current, handles, name) = match kind {
             0 => (
@@ -1212,7 +1091,7 @@ unsafe fn handle(h: &Host, id: i32, kind: i32, err: *mut Error) -> *mut c_void {
         }
         let p = maps::pmap_get_int(handles, id);
         if p.is_null() {
-            invalid(h, err, name.as_ptr().cast(), ptr::null(), id as i64, false);
+            invalid(err, name.as_ptr().cast(), ptr::null(), id as i64, false);
         }
         p
     }
@@ -1227,12 +1106,11 @@ pub unsafe fn try_dict_get_value(
     arena: *mut Arena,
 ) -> Option<Object> {
     unsafe {
-        let item = value::reovim_tv_dict_find(helpers_hf::values(), d, key.data, key.size as isize);
+        let item = value::reovim_tv_dict_find(d, key.data, key.size as isize);
         if item.is_null() {
             return None;
         }
         Some(super::converter::vim_to_object(
-            &reovim_api_helpers_host,
             ptr::addr_of_mut!((*item).value),
             arena,
             true,
@@ -1240,33 +1118,21 @@ pub unsafe fn try_dict_get_value(
     }
 }
 
-unsafe fn dict_get(
-    h: &Host,
-    d: *mut VimDict,
-    key: String,
-    arena: *mut Arena,
-    err: *mut Error,
-) -> Object {
+unsafe fn dict_get(d: *mut VimDict, key: String, arena: *mut Arena, err: *mut Error) -> Object {
     unsafe {
-        let item = value::reovim_tv_dict_find(helpers_hf::values(), d, key.data, key.size as isize);
+        let item = value::reovim_tv_dict_find(d, key.data, key.size as isize);
         if item.is_null() {
             let mut out = b"Key not found: ".to_vec();
             out.extend_from_slice(bytes(key.data));
-            set_error(h, err, 1, &out);
+            set_error(err, 1, &out);
             return nil();
         }
-        super::converter::vim_to_object(h, ptr::addr_of_mut!((*item).value), arena, true)
+        super::converter::vim_to_object(ptr::addr_of_mut!((*item).value), arena, true)
     }
 }
-unsafe fn writable(
-    h: &Host,
-    d: *mut VimDict,
-    key: String,
-    del: bool,
-    err: *mut Error,
-) -> *mut DictItem {
+unsafe fn writable(d: *mut VimDict, key: String, del: bool, err: *mut Error) -> *mut DictItem {
     unsafe {
-        let item = value::reovim_tv_dict_find(helpers_hf::values(), d, key.data, key.size as isize);
+        let item = value::reovim_tv_dict_find(d, key.data, key.size as isize);
         let mut prefix = None;
         if !item.is_null() {
             let flags = (*item).flags;
@@ -1280,21 +1146,20 @@ unsafe fn writable(
             if let Some(prefix) = prefix {
                 let mut out = prefix.to_vec();
                 out.extend_from_slice(bytes(key.data));
-                set_error(h, err, 0, &out);
+                set_error(err, 0, &out);
             }
         } else if (*d).lock != 0 {
-            set_error(h, err, 0, b"Dict is locked");
+            set_error(err, 0, b"Dict is locked");
         } else if key.size == 0 {
-            set_error(h, err, 1, b"Key name is empty");
+            set_error(err, 1, b"Key name is empty");
         } else if key.size > i32::MAX as usize {
-            set_error(h, err, 1, b"Key name is too long");
+            set_error(err, 1, b"Key name is too long");
         }
         item
     }
 }
 #[allow(clippy::too_many_arguments)] // Original dictionary mutation ABI.
 unsafe fn dict_set(
-    h: &Host,
     d: *mut VimDict,
     key: String,
     o: Object,
@@ -1305,7 +1170,7 @@ unsafe fn dict_set(
 ) -> Object {
     unsafe {
         let mut ret = nil();
-        let mut item = writable(h, d, key, del, err);
+        let mut item = writable(d, key, del, err);
         if (*err).kind != -1 {
             return ret;
         }
@@ -1314,7 +1179,7 @@ unsafe fn dict_set(
             if item.is_null() {
                 let mut out = b"Key not found: ".to_vec();
                 out.extend_from_slice(bytes(key.data));
-                set_error(h, err, 1, &out);
+                set_error(err, 1, &out);
             } else {
                 if watched {
                     crate::value::expression::entry_tv_dict_watcher_notify(
@@ -1326,13 +1191,12 @@ unsafe fn dict_set(
                 }
                 if retval {
                     ret = super::converter::vim_to_object(
-                        h,
                         ptr::addr_of_mut!((*item).value),
                         arena,
                         false,
                     );
                 }
-                value::reovim_tv_dict_item_remove(helpers_hf::values(), d, item);
+                value::reovim_tv_dict_item_remove(d, item);
             }
         } else {
             let mut o = o;
@@ -1341,29 +1205,26 @@ unsafe fn dict_set(
                 lock: 0,
                 data: Payload { number: 0 },
             };
-            super::converter::object_to_vim(h, &mut o, &mut tv, false, err);
+            super::converter::object_to_vim(&mut o, &mut tv, false, err);
             let mut old = Value {
                 kind: 0,
                 lock: 0,
                 data: Payload { number: 0 },
             };
             if item.is_null() {
-                item =
-                    value::reovim_tv_dict_item_alloc_len(helpers_hf::values(), key.data, key.size);
-                value::reovim_tv_dict_add(helpers_hf::values(), d, item);
+                item = value::reovim_tv_dict_item_alloc_len(key.data, key.size);
+                value::reovim_tv_dict_add(d, item);
             } else {
                 if retval {
                     ret = super::converter::vim_to_object(
-                        h,
                         ptr::addr_of_mut!((*item).value),
                         arena,
                         false,
                     );
                 }
                 let mut type_error = false;
-                if d == (*helpers_hf::evaluator()).vim_dict()
+                if d == crate::value::expression::evaluator::eval_host::vim_dict()
                     && !evaluator::reovim_before_set_vvar(
-                        helpers_hf::evaluator(),
                         key.data,
                         item,
                         &mut tv,
@@ -1377,20 +1238,16 @@ unsafe fn dict_set(
                         let mut out = b"Setting v:".to_vec();
                         out.extend_from_slice(bytes(key.data));
                         out.extend_from_slice(b" to value with wrong type");
-                        set_error(h, err, 1, &out);
+                        set_error(err, 1, &out);
                     }
                     return ret;
                 }
                 if watched {
-                    value::reovim_tv_copy(
-                        helpers_hf::values(),
-                        ptr::addr_of!((*item).value),
-                        &mut old,
-                    );
+                    value::reovim_tv_copy(ptr::addr_of!((*item).value), &mut old);
                 }
                 crate::value::typval_retired::entry_tv_clear(ptr::addr_of_mut!((*item).value));
             }
-            value::reovim_tv_copy(helpers_hf::values(), &tv, ptr::addr_of_mut!((*item).value));
+            value::reovim_tv_copy(&tv, ptr::addr_of_mut!((*item).value));
             if watched {
                 crate::value::expression::entry_tv_dict_watcher_notify(
                     d, key.data, &mut tv, &mut old,
@@ -1402,7 +1259,7 @@ unsafe fn dict_set(
         ret
     }
 }
-unsafe fn metadata(h: &Host) -> Object {
+unsafe fn metadata() -> Object {
     unsafe {
         if (*helpers_hf::metadata()).kind == 0 {
             let mut arena = Arena {
@@ -1419,29 +1276,27 @@ unsafe fn metadata(h: &Host) -> Object {
                 PACKED_API_METADATA.len(),
                 &mut arena,
                 &mut err,
-                helpers_hf::unpacker(),
             );
             if err.kind != -1 || (*helpers_hf::metadata()).kind != 6 {
                 std::process::abort();
             }
-            *helpers_hf::metadata_memory() =
-                allocation::reovim_arena_finish(&mut arena, helpers_hf::allocation()).cast();
+            *helpers_hf::metadata_memory() = allocation::reovim_arena_finish(&mut arena).cast();
         }
         *helpers_hf::metadata()
     }
 }
-unsafe fn free_message(h: &Host, m: &mut Message) {
+unsafe fn free_message(m: &mut Message) {
     unsafe {
         for i in 0..m.size {
-            allocation::reovim_xfree((*m.items.add(i)).text.data.cast(), helpers_hf::allocation());
+            allocation::reovim_xfree((*m.items.add(i)).text.data.cast());
         }
-        allocation::reovim_xfree(m.items.cast(), helpers_hf::allocation());
+        allocation::reovim_xfree(m.items.cast());
         m.size = 0;
         m.capacity = 0;
         m.items = ptr::null_mut();
     }
 }
-unsafe fn parse_message(h: &Host, chunks: Array, is_err: bool, err: *mut Error) -> Message {
+unsafe fn parse_message(chunks: Array, is_err: bool, err: *mut Error) -> Message {
     unsafe {
         let mut out = Message {
             size: 0,
@@ -1452,29 +1307,23 @@ unsafe fn parse_message(h: &Host, chunks: Array, is_err: bool, err: *mut Error) 
             let item = *chunks.items.add(i);
             if item.kind != 5 {
                 expected(
-                    h,
                     err,
                     c"chunk".as_ptr().cast(),
                     typename(5),
                     typename(item.kind),
                 );
-                free_message(h, &mut out);
+                free_message(&mut out);
                 return out;
             }
             let a = item.data.array;
             if a.size == 0 || a.size > 2 || (*a.items).kind != 4 {
-                set_error(
-                    h,
-                    err,
-                    1,
-                    b"Invalid chunk: expected Array with 1 or 2 Strings",
-                );
-                free_message(h, &mut out);
+                set_error(err, 1, b"Invalid chunk: expected Array with 1 or 2 Strings");
+                free_message(&mut out);
                 return out;
             }
-            let text = copy_string(h, (*a.items).data.string, ptr::null_mut());
+            let text = copy_string((*a.items).data.string, ptr::null_mut());
             let highlight = if a.size == 2 {
-                hl_id(h, *a.items.add(1), c"text highlight".as_ptr().cast(), err)
+                hl_id(*a.items.add(1), c"text highlight".as_ptr().cast(), err)
             } else if is_err {
                 HLF_E
             } else {
@@ -1489,7 +1338,6 @@ unsafe fn parse_message(h: &Host, chunks: Array, is_err: bool, err: *mut Error) 
                 out.items = allocation::reovim_xrealloc(
                     out.items.cast(),
                     out.capacity * mem::size_of::<Chunk>(),
-                    helpers_hf::allocation(),
                 )
                 .cast();
             }
@@ -1500,7 +1348,6 @@ unsafe fn parse_message(h: &Host, chunks: Array, is_err: bool, err: *mut Error) 
     }
 }
 unsafe fn mark(
-    h: &Host,
     mut buf: *mut c_void,
     name: String,
     line: i64,
@@ -1517,7 +1364,6 @@ unsafe fn mark(
         } else {
             if col > helpers_hf::max_column() {
                 invalid(
-                    h,
                     err,
                     c"column".as_ptr().cast(),
                     c"out of range".as_ptr().cast(),
@@ -1529,7 +1375,6 @@ unsafe fn mark(
             let lines = buf.byte_add(B_ML_LINE_COUNT).cast::<i32>().read() as i64;
             if line < 1 || line > lines {
                 invalid(
-                    h,
                     err,
                     c"line".as_ptr().cast(),
                     c"out of range".as_ptr().cast(),
@@ -1550,7 +1395,6 @@ unsafe fn mark(
             &mut position,
             buf.byte_add(B_HANDLE).cast::<i32>().read(),
             ptr::null_mut(),
-            helpers_hf::marks(),
         ) != 0;
         if !ok {
             let mut out = if deleting {
@@ -1559,12 +1403,12 @@ unsafe fn mark(
                 b"Failed to set named mark: ".to_vec()
             };
             out.push(*name.data);
-            set_error(h, err, 0, &out);
+            set_error(err, 0, &out);
         }
         ok
     }
 }
-unsafe fn stl(h: &Host, win: *mut c_void, bar: bool, id: i32) -> *const u8 {
+unsafe fn stl(win: *mut c_void, bar: bool, id: i32) -> *const u8 {
     unsafe {
         if win.is_null() {
             c"TabLineFill".as_ptr().cast()
@@ -1583,7 +1427,7 @@ unsafe fn stl(h: &Host, win: *mut c_void, bar: bool, id: i32) -> *const u8 {
         }
     }
 }
-unsafe fn sctx(h: &Host, id: u64) -> ScriptContext {
+unsafe fn sctx(id: u64) -> ScriptContext {
     unsafe {
         let old = *helpers_hf::script();
         if id != helpers_hf::internal_vim() {
@@ -1600,19 +1444,13 @@ unsafe fn sctx(h: &Host, id: u64) -> ScriptContext {
         old
     }
 }
-unsafe fn set_formatted_error(
-    h: &Host,
-    err: *mut Error,
-    kind: i32,
-    fmt: *const u8,
-    args: VaList<'_>,
-) {
+unsafe fn set_formatted_error(err: *mut Error, kind: i32, fmt: *const u8, args: VaList<'_>) {
     unsafe {
         assert_ne!(kind, -1);
         let n = vsnprintf(ptr::null_mut(), 0, fmt, args.clone());
         assert!(n >= 0);
         let size = (n as usize + 1).min(1024 * 1024);
-        (*err).message = allocation::reovim_xmalloc(size, helpers_hf::allocation()).cast();
+        (*err).message = allocation::reovim_xmalloc(size).cast();
         vsnprintf((*err).message, size, fmt, args);
         (*err).kind = kind;
     }
@@ -1623,22 +1461,22 @@ macro_rules! export {
         /// Host and arguments follow the original Native API's layout and ownership contract.
         #[allow(clippy::too_many_arguments)]
         #[unsafe(no_mangle)]
-        pub unsafe extern "C" fn $name(h: *const Host, $($arg: $ty),*) -> $ret {
-            unsafe { $kernel(&*h, $($arg),*) }
+        pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
+            unsafe { $kernel($($arg),*) }
         }
     };
     (entry $c_name:literal, $entry:ident, $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
         /// # Safety
         /// Host and arguments follow the original Native API's layout and ownership contract.
         #[allow(clippy::too_many_arguments)]
-        pub(crate) unsafe fn $helper(h: *const Host, $($arg: $ty),*) -> $ret {
-            unsafe { $kernel(&*h, $($arg),*) }
+        pub(crate) unsafe fn $helper($($arg: $ty),*) -> $ret {
+            unsafe { $kernel($($arg),*) }
         }
         /// # Safety
         /// Retains Neovim's C validation entry point contract.
         #[allow(clippy::too_many_arguments)]
         pub unsafe extern "C" fn $entry($($arg: $ty),*) -> $ret {
-            unsafe { $kernel(&reovim_api_helpers_host, $($arg),*) }
+            unsafe { $kernel($($arg),*) }
         }
     };
 }
@@ -1648,23 +1486,23 @@ macro_rules! export_c {
         /// Host and arguments follow the original Native API's layout and ownership contract.
         #[allow(clippy::too_many_arguments)]
         #[unsafe(no_mangle)]
-        pub unsafe extern "C" fn $name(h: *const Host, $($arg: $ty),*) -> $ret {
-            unsafe { $kernel(&*h, $($arg),*) }
+        pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
+            unsafe { $kernel($($arg),*) }
         }
     };
     (entry $c_name:literal, $entry:ident, $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
         /// # Safety
         /// Host and arguments follow the original Native API's layout and ownership contract.
         #[allow(clippy::too_many_arguments)]
-        pub(crate) unsafe fn $helper(h: *const Host, $($arg: $ty),*) -> $ret {
-            unsafe { $kernel(&*h, $($arg),*) }
+        pub(crate) unsafe fn $helper($($arg: $ty),*) -> $ret {
+            unsafe { $kernel($($arg),*) }
         }
         /// # Safety
         /// Retains Neovim's C validation entry point contract.
         #[allow(clippy::too_many_arguments)]
         #[unsafe(export_name = $c_name)]
         pub unsafe extern "C" fn $entry($($arg: $ty),*) -> $ret {
-            unsafe { $kernel(&reovim_api_helpers_host, $($arg),*) }
+            unsafe { $kernel($($arg),*) }
         }
     };
 }
@@ -1721,8 +1559,8 @@ macro_rules! handles {
     ($name:ident,$kind:expr) => {
         /// # Safety
         /// Host/current handle/error pointers follow the original Native API.
-        pub unsafe extern "C" fn $name(h: *const Host, id: i32, e: *mut Error) -> *mut c_void {
-            unsafe { handle(&*h, id, $kind, e) }
+        pub unsafe extern "C" fn $name(id: i32, e: *mut Error) -> *mut c_void {
+            unsafe { handle(id, $kind, e) }
         }
     };
 }
@@ -1731,9 +1569,9 @@ handles!(reovim_api_find_window_by_handle, 1);
 handles!(reovim_api_find_tab_by_handle, 2);
 /// # Safety
 /// String owns a canonical Native heap allocation or NULL.
-pub unsafe extern "C" fn reovim_api_api_free_string(h: *const Host, s: String) {
+pub unsafe extern "C" fn reovim_api_api_free_string(s: String) {
     unsafe {
-        allocation::reovim_xfree(s.data.cast(), helpers_hf::allocation());
+        allocation::reovim_xfree(s.data.cast());
     }
 }
 
@@ -1744,49 +1582,49 @@ pub unsafe extern "C" fn reovim_api_string_to_array_native(
     crlf: bool,
     arena: *mut Arena,
 ) -> Array {
-    unsafe { lines(&reovim_api_helpers_host, s, crlf, arena) }
+    unsafe { lines(s, crlf, arena) }
 }
 
 /// # Safety
 /// Arguments obey the original Native API layout and ownership.
 pub unsafe extern "C" fn reovim_api_api_free_object_native(o: Object) {
-    unsafe { free_object(&reovim_api_helpers_host, o) }
+    unsafe { free_object(o) }
 }
 
 /// # Safety
 /// Arguments obey the original Native API layout and ownership.
 pub unsafe extern "C" fn reovim_api_api_free_dict_native(d: Dict) {
-    unsafe { free_dict(&reovim_api_helpers_host, d) }
+    unsafe { free_dict(d) }
 }
 
 /// # Safety
 /// Arguments obey the original Native API layout and ownership.
 pub unsafe extern "C" fn reovim_api_api_clear_error_native(err: *mut Error) {
-    unsafe { clear_error(&reovim_api_helpers_host, err) }
+    unsafe { clear_error(err) }
 }
 
 /// # Safety
 /// Arguments obey the original Native API layout and ownership.
 pub unsafe extern "C" fn reovim_api_api_metadata_native() -> Object {
-    unsafe { metadata(&reovim_api_helpers_host) }
+    unsafe { metadata() }
 }
 
 /// # Safety
 /// Arguments obey the original Native API layout and ownership.
 pub unsafe extern "C" fn reovim_api_copy_array_native(a: Array, arena: *mut Arena) -> Array {
-    unsafe { copy_array(&reovim_api_helpers_host, a, arena) }
+    unsafe { copy_array(a, arena) }
 }
 
 /// # Safety
 /// Arguments obey the original Native API layout and ownership.
 pub unsafe extern "C" fn reovim_api_copy_dict_native(d: Dict, arena: *mut Arena) -> Dict {
-    unsafe { copy_dict(&reovim_api_helpers_host, d, arena) }
+    unsafe { copy_dict(d, arena) }
 }
 
 /// # Safety
 /// Arguments obey the original Native API layout and ownership.
 pub unsafe extern "C" fn reovim_api_copy_object_native(o: Object, arena: *mut Arena) -> Object {
-    unsafe { copy_object(&reovim_api_helpers_host, o, arena) }
+    unsafe { copy_object(o, arena) }
 }
 
 // `api/private/helpers.c` is not compiled under REOVIM_RUST_CORE: its Host table, metadata
@@ -1799,19 +1637,17 @@ static mut API_METADATA: Object = Object {
 };
 static mut API_METADATA_MEMORY: *mut c_void = ptr::null_mut();
 use crate::ffi::libc_ext::vsnprintf;
-#[allow(non_upper_case_globals)]
-pub static reovim_api_helpers_host: Host = Host(0);
 macro_rules! entry{($symbol:literal,$name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
  /// # Safety
  /// Retains Neovim's `api/private/helpers.c` C entry point contract.
  #[allow(clippy::too_many_arguments)]
- pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret{unsafe{$kernel(&reovim_api_helpers_host,$($arg),*)}}
+ pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret{unsafe{$kernel($($arg),*)}}
 }}
 macro_rules! entry_export{($symbol:literal,$name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
  /// # Safety
  /// Retains Neovim's `api/private/helpers.c` C entry point contract.
  #[allow(clippy::too_many_arguments)]
- #[unsafe(export_name=$symbol)]pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret{unsafe{$kernel(&reovim_api_helpers_host,$($arg),*)}}
+ #[unsafe(export_name=$symbol)]pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret{unsafe{$kernel($($arg),*)}}
 }}
 entry!("try_enter",entry_try_enter,try_enter,(s:*mut TryState)->());
 entry!("try_leave",entry_try_leave,try_leave,(s:*const TryState,err:*mut Error)->());
@@ -1856,19 +1692,19 @@ entry!("api_set_sctx",entry_api_set_sctx,sctx,(id:u64)->ScriptContext);
 /// plugin `ffi.cdef` callers.
 #[unsafe(export_name = "find_buffer_by_handle")]
 pub unsafe extern "C" fn entry_find_buffer_by_handle(id: i32, e: *mut Error) -> *mut c_void {
-    unsafe { handle(&reovim_api_helpers_host, id, 0, e) }
+    unsafe { handle(id, 0, e) }
 }
 /// # Safety
 /// Retains Neovim's `find_window_by_handle` C entry point contract; exported under the C name for
 /// plugin `ffi.cdef` callers (nvim-ufo, statuscol.nvim, snacks.nvim, nvim-bqf).
 #[unsafe(export_name = "find_window_by_handle")]
 pub unsafe extern "C" fn entry_find_window_by_handle(id: i32, e: *mut Error) -> *mut c_void {
-    unsafe { handle(&reovim_api_helpers_host, id, 1, e) }
+    unsafe { handle(id, 1, e) }
 }
 /// # Safety
 /// Retains Neovim's `find_tab_by_handle` C entry point contract.
 pub unsafe extern "C" fn entry_find_tab_by_handle(id: i32, e: *mut Error) -> *mut c_void {
-    unsafe { handle(&reovim_api_helpers_host, id, 2, e) }
+    unsafe { handle(id, 2, e) }
 }
 /// # Safety
 /// Retains Neovim's `cstrn_as_string` C entry point contract.
@@ -1888,7 +1724,7 @@ pub unsafe extern "C" fn entry_ga_take_string(g: *mut GArray) -> String {
 /// # Safety
 /// Retains Neovim's `api_free_string` C entry point contract.
 pub unsafe extern "C" fn entry_api_free_string(s: String) {
-    unsafe { allocation::reovim_xfree(s.data.cast(), helpers_hf::allocation()) }
+    unsafe { allocation::reovim_xfree(s.data.cast()) }
 }
 /// # Safety
 /// Retains Neovim's `api_typename` C entry point contract.
@@ -1911,23 +1747,23 @@ pub unsafe extern "C" fn entry_api_set_error(
     format: *const u8,
     args: ...
 ) {
-    unsafe { set_formatted_error(&reovim_api_helpers_host, err, kind, format, args) }
+    unsafe { set_formatted_error(err, kind, format, args) }
 }
 
 pub unsafe fn api_clear_error(err: *mut Error) {
-    unsafe { reovim_api_api_clear_error(crate::host_tables::api_helpers(), err) }
+    unsafe { reovim_api_api_clear_error(err) }
 }
 
 pub unsafe fn api_free_dict(d: Dict) {
-    unsafe { free_dict(&reovim_api_helpers_host, d) }
+    unsafe { free_dict(d) }
 }
 
 pub unsafe fn api_free_object(o: Object) {
-    unsafe { reovim_api_api_free_object(crate::host_tables::api_helpers(), o) }
+    unsafe { reovim_api_api_free_object(o) }
 }
 
 pub unsafe fn api_free_string(s: String) {
-    unsafe { reovim_api_api_free_string(crate::host_tables::api_helpers(), s) }
+    unsafe { reovim_api_api_free_string(s) }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1940,24 +1776,13 @@ pub(crate) unsafe fn dict_set_var(
     arena: *mut Arena,
     err: *mut Error,
 ) -> Object {
-    unsafe {
-        reovim_api_dict_set_var(
-            crate::host_tables::api_helpers(),
-            d,
-            key,
-            value,
-            del,
-            retval,
-            arena,
-            err,
-        )
-    }
+    unsafe { reovim_api_dict_set_var(d, key, value, del, retval, arena, err) }
 }
 
 pub(crate) mod direct {
     use super::{Arena, String, reovim_api_copy_string};
 
     pub(crate) unsafe fn copy_string(s: String, arena: *mut Arena) -> String {
-        unsafe { reovim_api_copy_string(crate::host_tables::api_helpers(), s, arena) }
+        unsafe { reovim_api_copy_string(s, arena) }
     }
 }

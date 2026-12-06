@@ -17,22 +17,16 @@ use crate::{
     },
 };
 use core::{ffi::c_void, mem, ptr};
+use reovim_base::allocation;
 use reovim_base::{
-    allocation,
     garray::{self, GArray},
     grapheme::utf8proc_grapheme_break_stateful,
     hash::reovim_hash_hash,
-    hashtab::{self, HashHost},
-    hashtab_retired::REOVIM_HASH_HOST,
+    hashtab,
     libc_ext::{fclose, ferror, fread, strerror, strstr},
-    memory_retired::reovim_allocation_host,
     text, text_unicode, unicode,
 };
 
-#[inline]
-fn hash_host() -> &'static HashHost {
-    &REOVIM_HASH_HOST
-}
 const TRUNC: i32 = -1;
 const FORM: i32 = -2;
 const OTHER: i32 = -3;
@@ -128,16 +122,16 @@ unsafe fn read_string(r: &mut Reader, len: usize) -> *mut u8 {
     // SAFETY: `xmallocz` returns `len + 1` writable bytes (it aborts on failure); `b` holds
     // exactly `len` bytes of the file buffer.
     unsafe {
-        let buf = allocation::reovim_xmallocz(len, &raw const reovim_allocation_host).cast::<u8>();
+        let buf = allocation::reovim_xmallocz(len).cast::<u8>();
         ptr::copy_nonoverlapping(b.as_ptr(), buf, len);
         buf
     }
 }
 unsafe fn alloc(n: usize) -> *mut u8 {
-    unsafe { allocation::reovim_xmalloc(n, &raw const reovim_allocation_host).cast() }
+    unsafe { allocation::reovim_xmalloc(n).cast() }
 }
 unsafe fn free<T>(p: *mut T) {
-    unsafe { allocation::reovim_xfree(p.cast(), &raw const reovim_allocation_host) }
+    unsafe { allocation::reovim_xfree(p.cast()) }
 }
 unsafe fn cluster(p: &mut *const u8) -> i32 {
     unsafe {
@@ -287,12 +281,8 @@ unsafe fn prefcond(r: &mut Reader, p: *mut Slang) -> i32 {
         if n <= 0 {
             return FORM;
         }
-        (*p).sl_prefprog = allocation::reovim_xcalloc(
-            n as usize,
-            mem::size_of::<*mut Prog>(),
-            &raw const reovim_allocation_host,
-        )
-        .cast();
+        (*p).sl_prefprog =
+            allocation::reovim_xcalloc(n as usize, mem::size_of::<*mut Prog>()).cast();
         (*p).sl_prefixcnt = n;
         for i in 0..n {
             let z = r.byte();
@@ -779,16 +769,9 @@ unsafe fn map(p: *mut Slang, input: *const u8) {
                     b,
                     text::length(b),
                     hash,
-                    hash_host() as *const _,
                 );
-                if (*item).key.is_null() || (*item).key == hash_host().removed() {
-                    hashtab::reovim_hash_add_item_full(
-                        table,
-                        item,
-                        b,
-                        hash,
-                        hash_host() as *const _,
-                    );
+                if (*item).key.is_null() || (*item).key == hashtab::removed() {
+                    hashtab::reovim_hash_add_item_full(table, item, b, hash);
                 } else {
                     emsg(c"E783: Duplicate char in MAP entry".as_ptr().cast());
                     free(b);
@@ -929,18 +912,12 @@ pub unsafe fn tree(
         if n <= 0 {
             return 0;
         }
-        let b = allocation::reovim_xcalloc(1, n as usize, &raw const reovim_allocation_host)
-            .cast::<u8>();
+        let b = allocation::reovim_xcalloc(1, n as usize).cast::<u8>();
         *byts = b;
         if !len_out.is_null() {
             *len_out = n;
         }
-        let a = allocation::reovim_xcalloc(
-            n as usize,
-            mem::size_of::<i32>(),
-            &raw const reovim_allocation_host,
-        )
-        .cast::<i32>();
+        let a = allocation::reovim_xcalloc(n as usize, mem::size_of::<i32>()).cast::<i32>();
         *idxs = a;
         let end = node(r, b, a, n, prefix, conditions);
         if end < 0 {
@@ -1133,7 +1110,7 @@ unsafe fn load(name: *mut u8, lang: *mut u8, old: *mut Slang, silent: bool) -> *
             }
             p = if old.is_null() {
                 let q = dictionary::reovim_spell_dictionary_alloc(lang);
-                (*q).sl_fname = allocation::reovim_xstrdup(name, &raw const reovim_allocation_host);
+                (*q).sl_fname = allocation::reovim_xstrdup(name);
                 (*q).sl_add = !strstr(path_tail(name), c".add.spl".as_ptr().cast()).is_null();
                 q
             } else {

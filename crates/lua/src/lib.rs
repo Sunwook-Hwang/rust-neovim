@@ -7,12 +7,11 @@ pub(crate) use reovim_edit::{cursor, foundations, input, value};
 pub(crate) use reovim_features::fold;
 pub(crate) use reovim_features::profile_retired;
 pub(crate) use reovim_state::{
-    allocation, autocmd, codec, completion, decoration, decoration_provider, environment, event,
-    ffi, filesystem, format, garray, hashtab, keycodes, linematch, logging, maps, message,
-    os_shell, os_time, paths, regex, runtime, runtime_rs, script, spell, startup, storage, text,
-    text_unicode,
+    allocation, autocmd, codec, completion, decoration, environment, event, ffi, filesystem,
+    format, garray, hashtab, keycodes, linematch, logging, maps, message, os_shell, os_time, paths,
+    regex, runtime, runtime_rs, script, spell, startup, storage, text, text_unicode,
 };
-pub(crate) use reovim_ui::{api, host_tables, screen, ui};
+pub(crate) use reovim_ui::{api, screen, ui};
 
 pub mod mpack {
     pub(crate) use reovim_state::mpack::*;

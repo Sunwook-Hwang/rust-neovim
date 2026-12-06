@@ -4,7 +4,6 @@ use crate::{
     event::stream,
     hashtab::debug_results as hash_debug_results,
     message::reovim_wait_return,
-    os_shell::message_host,
     os_signal::reovim_signal_reject_deadly as signal_reject_deadly,
     upcalls_l2::reovim_upcall_l2_shada_write_file as shada_write_file,
     upcalls_l2_storage::{
@@ -40,7 +39,7 @@ use crate::ffi::libc_ext::exit;
 use crate::upcalls_l4_eval::reovim_upcall_l4e_profile_dump as profile_dump;
 
 unsafe fn wait_return(redraw: i32) {
-    unsafe { reovim_wait_return(redraw, message_host()) }
+    unsafe { reovim_wait_return(redraw) }
 }
 
 pub unsafe fn getout(exitval: i32) -> ! {

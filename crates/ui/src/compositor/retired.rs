@@ -133,7 +133,7 @@ entry!("ui_comp_init",entry_ui_comp_init,()->(),reovim_ui_comp_init());
 // `#ifdef EXITFREE` in C; exported unconditionally (unused unless the C side defines EXITFREE).
 entry!("ui_comp_free_all_mem",entry_ui_comp_free_all_mem,()->(),reovim_ui_comp_free_all_mem());
 entry!("ui_comp_syn_init",entry_ui_comp_syn_init,()->(),
-    reovim_ui_comp_syn_init(&raw const crate::highlight_group::retired::reovim_highlight_group_host));
+    reovim_ui_comp_syn_init());
 entry!("ui_comp_attach",entry_ui_comp_attach,(ui:*mut RemoteUi)->(),reovim_ui_comp_attach(ui));
 entry!("ui_comp_detach",entry_ui_comp_detach,(ui:*mut RemoteUi)->(),reovim_ui_comp_detach(ui));
 entry!("ui_comp_should_draw",entry_ui_comp_should_draw,()->bool,reovim_ui_comp_should_draw());

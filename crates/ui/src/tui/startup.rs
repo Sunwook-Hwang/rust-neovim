@@ -64,7 +64,6 @@ pub(super) struct Startup {
     pub(super) intr: i32,
 }
 use crate::ffi::libc_ext::strtol;
-use crate::input::os::retired::reovim_os_input_host;
 struct Env(*mut u8);
 impl Env {
     fn get(name: &CStr) -> Self {
@@ -134,7 +133,7 @@ pub(super) unsafe extern "C" fn reovim_tui_terminfo_start(tui: Tui) {
             write(tui, o, ptr::null::<u8>());
         }
         write(tui, h.out_fd, h.stdout_fd);
-        let tty = reovim_os_isatty(h.stdout_fd, &raw const reovim_os_input_host);
+        let tty = reovim_os_isatty(h.stdout_fd);
         write(tui, h.out_isatty, tty);
         write(tui, h.tui_data, tui);
         let arena = tui.byte_add(h.ti_arena).cast::<Arena>();
@@ -161,11 +160,7 @@ pub(super) unsafe extern "C" fn reovim_tui_terminfo_start(tui: Tui) {
         let found = !term.0.is_null() && entries::terminfo_from_database(ent, term.0.cast(), arena);
         write(tui, h.terminfo_found_in_db, found);
         if found {
-            write(
-                tui,
-                h.term,
-                reovim_arena_strdup(arena, term.0, crate::allocation::host()),
-            );
+            write(tui, h.term, reovim_arena_strdup(arena, term.0));
         } else {
             let mut name = ptr::null();
             let builtin = entries::terminfo_from_builtin(term.0.cast(), &mut name);

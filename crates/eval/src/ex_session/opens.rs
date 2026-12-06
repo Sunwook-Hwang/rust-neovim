@@ -50,7 +50,7 @@ unsafe fn edit_candidate(window: *const c_void) -> bool {
 pub unsafe extern "C-unwind" fn reovim_makeopens(file: *mut c_void, directory: *const u8) -> i32 {
     unsafe {
         let ssop_ptr = super::retired::ssop_flags_ptr();
-        let alloc_free = |p: *mut c_void| super::retired::reovim_allocation_host.free(p);
+        let alloc_free = |p: *mut c_void| reovim_base::allocation::ops::free(p);
         let first_buffer =
             (&raw const crate::startup::globals_retired::firstbuf).cast::<*const c_void>();
         let first_tab =

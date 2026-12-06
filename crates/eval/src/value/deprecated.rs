@@ -1,7 +1,7 @@
 //! Deprecated builtins retain Native process primitives and Rust value ownership.
 use super::*;
 mod retired;
-unsafe fn duplicate(_v: &ValueHost, text: *const u8) -> *mut u8 {
+unsafe fn duplicate(text: *const u8) -> *mut u8 {
     unsafe {
         let len = garray::string_len(text);
         let out = crate::allocation::xmalloc(len + 1).cast::<u8>();
@@ -24,8 +24,6 @@ builtin!(rpcstart, (args, ret, _data), {
     if retired::check_secure() {
         return;
     }
-    let values = retired::values();
-    let v = &*values;
     if (*args).kind != STRING || !matches!((*args.add(1)).kind, LIST | UNKNOWN) {
         (crate::value::typval_retired::reovim_value_message)(retired::invalid_argument());
         return;
@@ -55,19 +53,20 @@ builtin!(rpcstart, (args, ret, _data), {
     }
     let argv =
         crate::allocation::xmalloc((count as usize + 2) * size_of::<*mut u8>()).cast::<*mut u8>();
-    *argv = duplicate(v, program);
+    *argv = duplicate(program);
     let mut index = 1;
     // Empty Native string values use the shared unchecked getter buffer.
     let mut buffer = [0u8; 65];
     if count > 0 {
         let mut item = (*list).first;
         while !item.is_null() {
-            let text = reovim_tv_get_string_buf_chk(
-                values,
-                ptr::addr_of!((*item).value),
-                buffer.as_mut_ptr(),
-            );
-            *argv.add(index) = duplicate(v, if text.is_null() { v.empty() } else { text });
+            let text =
+                reovim_tv_get_string_buf_chk(ptr::addr_of!((*item).value), buffer.as_mut_ptr());
+            *argv.add(index) = duplicate(if text.is_null() {
+                crate::value::host::empty()
+            } else {
+                text
+            });
             index += 1;
             item = (*item).next;
         }
@@ -84,7 +83,6 @@ builtin!(rpcstop, (args, ret, data), {
     if retired::check_secure() {
         return;
     }
-    let _values = retired::values();
     if (*args).kind != NUMBER {
         (crate::value::typval_retired::reovim_value_message)(retired::invalid_argument());
         return;
@@ -104,26 +102,19 @@ builtin!(termopen, (args, ret, data), {
     if retired::check_secure() {
         return;
     }
-    let values = retired::values();
     let must_free = (*args.add(1)).kind == UNKNOWN;
     if must_free {
         (*args.add(1)).kind = DICT;
-        (*args.add(1)).data.dict = reovim_tv_dict_alloc(values);
+        (*args.add(1)).data.dict = reovim_tv_dict_alloc();
     }
     if (*args.add(1)).kind != DICT {
         retired::native_expected_dict();
         return;
     }
-    reovim_tv_dict_add_bool(
-        values,
-        (*args.add(1)).data.dict,
-        c"term".as_ptr().cast(),
-        4,
-        1,
-    );
+    reovim_tv_dict_add_bool((*args.add(1)).data.dict, c"term".as_ptr().cast(), 4, 1);
     retired::native_jobstart(args, ret, data);
     if must_free {
-        reovim_tv_dict_free(values, (*args.add(1)).data.dict);
+        reovim_tv_dict_free((*args.add(1)).data.dict);
     }
 });
 builtin!(last_buffer_nr, (_args, ret, _data), {

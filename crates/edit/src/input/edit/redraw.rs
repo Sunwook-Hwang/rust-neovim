@@ -4,54 +4,30 @@ use crate::value::expression::evaluator::AutoCommandSave;
 use core::{ffi::c_void, mem::MaybeUninit, ptr};
 /// Every former `RedrawHost` field is a constant or a direct reference now; the type stays as an
 /// address token because exports and other hosts still pass `&RedrawHost` pointers.
-pub type RedrawHost = u8;
 /// `offsetof(buf_T,b_changed_invalid)`.
 pub(crate) const INVALID: usize = 212;
 pub(crate) const TICKS: [usize; 2] = [256, 264];
 pub(crate) const EVENTS: [i32; 4] = [41, 125, 126, 8];
 #[inline]
 pub(crate) unsafe fn prepare(save: *mut AutoCommandSave, buf: *mut c_void) {
-    unsafe {
-        crate::autocmd::context::reovim_autocmd_prepare(
-            save.cast(),
-            buf,
-            crate::host_tables::autocmd_context(),
-        )
-    }
+    unsafe { crate::autocmd::context::reovim_autocmd_prepare(save.cast(), buf) }
 }
 #[inline]
 pub(crate) unsafe fn restore(save: *mut AutoCommandSave) {
-    unsafe {
-        crate::autocmd::context::reovim_autocmd_restore(
-            save.cast(),
-            crate::host_tables::autocmd_context(),
-        )
-    }
+    unsafe { crate::autocmd::context::reovim_autocmd_restore(save.cast()) }
 }
 #[inline]
 pub(crate) unsafe fn scrolled_resized() {
-    unsafe {
-        let m = super::messages(&crate::input::edit::retired::reovim_edit_host);
-        crate::value::window::reovim_may_trigger_win_scrolled_resized(
-            (&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST)
-                .cast::<crate::value::window::WindowHost>(),
-        )
-    }
+    unsafe { crate::value::window::reovim_may_trigger_win_scrolled_resized() }
 }
 
 #[inline]
 pub(crate) unsafe fn syntax(window: *mut c_void) -> bool {
-    unsafe {
-        let m = super::messages(&crate::input::edit::retired::reovim_edit_host);
-        crate::upcalls_l6_ui::reovim_upcall_l6u_syn_present(window)
-    }
+    unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_syn_present(window) }
 }
 #[inline]
 pub(crate) unsafe fn screen() -> i32 {
-    unsafe {
-        let m = super::messages(&crate::input::edit::retired::reovim_edit_host);
-        crate::upcalls_l6_screen::reovim_upcall_l6s_update_screen()
-    }
+    unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_update_screen() }
 }
 #[inline]
 pub(crate) unsafe fn clear_popup() {
@@ -59,32 +35,21 @@ pub(crate) unsafe fn clear_popup() {
 }
 #[inline]
 pub(crate) unsafe fn cursor_info(force: bool) {
-    unsafe {
-        let m = super::messages(&crate::input::edit::retired::reovim_edit_host);
-        crate::upcalls_l6_screen::reovim_upcall_l6s_show_cursor_info_later(force)
-    }
+    unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_show_cursor_info_later(force) }
 }
 #[inline]
 pub(crate) unsafe fn status() {
-    unsafe {
-        let m = super::messages(&crate::input::edit::retired::reovim_edit_host);
-        crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_statuslines()
-    }
+    unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_statuslines() }
 }
 
 /// # Safety
 /// Native insert buffers, event state and current-window services obey redraw reentry contracts.
-pub unsafe extern "C" fn reovim_ins_redraw(ready: bool, _host: *const RedrawHost) {
+pub unsafe extern "C" fn reovim_ins_redraw(ready: bool) {
     unsafe {
-        let c = &crate::input::edit::retired::reovim_insert_controller_host;
-        let e = &crate::input::edit::retired::reovim_edit_host;
-        let b = &*crate::input::edit::edit_hf::buffers();
-        let complete = &*(&raw const crate::input::complete::retired::reovim_complete_host)
-            .cast::<crate::input::complete::CompleteHost>();
-        if crate::input::buffer::reovim_char_avail(b) {
+        if crate::input::buffer::reovim_char_avail() {
             return;
         }
-        let position = *cursor(e);
+        let position = *cursor();
         let last = *(&raw mut crate::startup::globals_retired::last_cursormoved)
             .cast::<crate::value::mbyte::Position>();
         if ready
@@ -95,7 +60,7 @@ pub unsafe extern "C" fn reovim_ins_redraw(ready: bool, _host: *const RedrawHost
                 || last.line != position.line
                 || last.col != position.col
                 || last.extra != position.extra)
-            && !complete.popup_visible()
+            && !crate::input::complete::host::popup_visible()
         {
             if syntax(*crate::input::buffer::buffer_hf::current_window())
                 && *((&raw const crate::startup::globals_retired::must_redraw).cast::<i32>()) != 0
@@ -103,50 +68,45 @@ pub unsafe extern "C" fn reovim_ins_redraw(ready: bool, _host: *const RedrawHost
                 screen();
             }
             cursor_want();
-            super::controller::reovim_ins_apply_autocmds(EVENTS[0], c);
+            super::controller::reovim_ins_apply_autocmds(EVENTS[0]);
             *(&raw mut crate::startup::globals_retired::last_cursormoved_win)
                 .cast::<*mut core::ffi::c_void>() =
                 *crate::input::buffer::buffer_hf::current_window();
             *(&raw mut crate::startup::globals_retired::last_cursormoved)
-                .cast::<crate::value::mbyte::Position>() = *cursor(e);
+                .cast::<crate::value::mbyte::Position>() = *cursor();
         }
         for index in 0..2 {
             if ready
                 && crate::input::edit::text::has_event(EVENTS[index + 1])
-                && *buffer(e).add(TICKS[index]).cast::<i64>()
-                    != *buffer(e)
+                && *buffer().add(TICKS[index]).cast::<i64>()
+                    != *buffer()
                         .add(crate::input::edit::controller::CHANGED_TICK_OFFSET)
                         .cast::<i64>()
-                && complete.popup_visible() == (index == 1)
+                && crate::input::complete::host::popup_visible() == (index == 1)
             {
-                let tick = *buffer(e)
+                let tick = *buffer()
                     .add(crate::input::edit::controller::CHANGED_TICK_OFFSET)
                     .cast::<i64>();
                 let mut saved = MaybeUninit::<AutoCommandSave>::uninit();
-                prepare(saved.as_mut_ptr(), buffer(e).cast());
+                prepare(saved.as_mut_ptr(), buffer().cast());
                 crate::input::edit::controller::autocommands(
                     EVENTS[index + 1],
                     ptr::null_mut(),
                     ptr::null_mut(),
                     false,
-                    buffer(e).cast(),
+                    buffer().cast(),
                 );
                 restore(saved.as_mut_ptr());
-                *buffer(e).add(TICKS[index]).cast::<i64>() = *buffer(e)
+                *buffer().add(TICKS[index]).cast::<i64>() = *buffer()
                     .add(crate::input::edit::controller::CHANGED_TICK_OFFSET)
                     .cast::<i64>();
                 if tick
-                    != *buffer(e)
+                    != *buffer()
                         .add(crate::input::edit::controller::CHANGED_TICK_OFFSET)
                         .cast::<i64>()
                 {
-                    let line = (*cursor(e)).line;
-                    crate::storage::undo::reovim_undo_save_current(
-                        line,
-                        line + 1,
-                        (&raw const crate::storage::undo::retired::reovim_storage_undo_host)
-                            .cast::<crate::storage::undo::UndoHost>(),
-                    );
+                    let line = (*cursor()).line;
+                    crate::storage::undo::reovim_undo_save_current(line, line + 1);
                 }
             }
         }
@@ -155,26 +115,22 @@ pub unsafe extern "C" fn reovim_ins_redraw(ready: bool, _host: *const RedrawHost
         }
         if ready
             && crate::input::edit::text::has_event(EVENTS[3])
-            && *buffer(e).add(INVALID).cast::<bool>()
-            && !complete.popup_visible()
+            && *buffer().add(INVALID).cast::<bool>()
+            && !crate::input::complete::host::popup_visible()
         {
             crate::input::edit::controller::autocommands(
                 EVENTS[3],
                 ptr::null_mut(),
                 ptr::null_mut(),
                 false,
-                buffer(e).cast(),
+                buffer().cast(),
             );
-            *buffer(e).add(INVALID).cast::<bool>() = false;
+            *buffer().add(INVALID).cast::<bool>() = false;
         }
         crate::input::state::reovim_may_trigger_safestate(
             ready
-                && !crate::input::complete::tail::reovim_ins_compl_active(
-                    (&raw const crate::input::complete::retired::reovim_complete_host)
-                        .cast::<crate::input::complete::CompleteHost>(),
-                )
-                && !complete.popup_visible(),
-            crate::input::buffer::buffer_hf::state(),
+                && !crate::input::complete::tail::reovim_ins_compl_active()
+                && !crate::input::complete::host::popup_visible(),
         );
         clear_popup();
         cursor_info(false);
@@ -208,9 +164,5 @@ pub unsafe extern "C" fn reovim_ins_redraw(ready: bool, _host: *const RedrawHost
 
 #[inline]
 pub(crate) unsafe fn cursor_want() {
-    unsafe {
-        let e = &crate::input::edit::retired::reovim_edit_host;
-        let v = super::viewport(e);
-        crate::cursor::viewport::reovim_update_curswant(v)
-    }
+    unsafe { crate::cursor::viewport::reovim_update_curswant() }
 }

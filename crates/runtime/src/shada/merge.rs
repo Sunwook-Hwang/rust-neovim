@@ -3,7 +3,6 @@ use super::{history::*, pack::*, parse::reovim_shada_read_next_item, snapshots::
 use crate::{
     allocation::{xcalloc, xrealloc},
     event::packer::Buffer as Packer,
-    garray::array_host,
     maps::{self, Map, Set},
     upcalls_l5_edit::reovim_upcall_l5e_m_get as mark_get,
     upcalls_l5_input::reovim_upcall_l5i_reg_op_get,
@@ -81,7 +80,6 @@ pub(super) unsafe fn file_marks(files: *mut Map, name: *mut u8) -> (*mut *mut u8
             (&raw const empty).cast(),
             &raw mut key,
             &raw mut new,
-            array_host(),
         )
         .cast::<*mut FileMarks>();
         if new {
@@ -293,7 +291,6 @@ pub(super) unsafe extern "C" fn reovim_shada_read_when_writing(
                         (&raw const key).cast(),
                         size_of::<Native>(),
                         2,
-                        array_host(),
                     ) {
                         result = reovim_shada_pack_entry(out, &raw const e, 0);
                     }

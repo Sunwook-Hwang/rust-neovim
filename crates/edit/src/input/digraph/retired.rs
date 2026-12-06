@@ -5,13 +5,8 @@
 //! (checked by `tests/misc2_retired_digraph_verify.py`).
 #![allow(non_upper_case_globals)]
 use super::{Digraph, Header};
-pub(super) use crate::foundations::cmdhist_retired::reovim_input_host;
-pub(super) use crate::foundations::garray_retired::reovim_array_host;
-pub(crate) use crate::input::buffer::retired::reovim_input_buffer_host;
-pub(crate) use crate::input::mapping::retired::reovim_mapping_host;
 pub(super) use crate::runtime::retired::c_source_runtime as source_runtime;
 pub(super) use crate::value::normal_mode::retired::entry_add_to_showcmd as add_to_showcmd;
-pub(super) use crate::value::typval_retired::reovim_value_host;
 use crate::{command::ranges::Exarg, garray::GArray, input::HistoryFunctionData, value::Value};
 use core::{ffi::c_void, ptr};
 

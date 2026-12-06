@@ -8,7 +8,6 @@ const _: () = {
 #[cfg(feature = "exitfree")]
 use crate::allocation::reovim_arena_free_reuse_blks;
 #[cfg(feature = "exitfree")]
-use crate::foundations::memory_retired::reovim_allocation_host;
 #[cfg(feature = "exitfree")]
 use crate::maps::Map;
 #[cfg(feature = "exitfree")]
@@ -45,8 +44,7 @@ use crate::{
         retired::{autocmd_free_all_mem, free_all_autocmds},
     },
     compositor::retired::entry_ui_comp_free_all_mem as ui_comp_free_all_mem,
-    decoration_provider::reovim_message_core_host,
-    drawline::retired::drawline_free_all_mem,
+    decoration_provider::drawline::retired::drawline_free_all_mem,
     environment::{home::free_homedir, users::entry_free_users as free_users},
     event::{channel::retired::channel_free_all_mem, rpc_channel::retired::rpc_free_all_mem},
     grid::retired::entry_grid_free_all_mem as grid_free_all_mem,
@@ -105,25 +103,25 @@ use crate::{
 #[cfg(feature = "exitfree")]
 #[inline]
 unsafe fn clear_sb_text(all: bool) {
-    unsafe { reovim_clear_sb_text(all, &raw const reovim_message_core_host) }
+    unsafe { reovim_clear_sb_text(all) }
 }
 
 #[cfg(feature = "exitfree")]
 #[inline]
 unsafe fn msg_hist_clear(keep: i32) {
-    unsafe { reovim_msg_hist_clear(keep, &raw const reovim_message_core_host) }
+    unsafe { reovim_msg_hist_clear(keep) }
 }
 
 #[cfg(feature = "exitfree")]
 #[inline]
 unsafe fn reset_last_sourcing() {
-    unsafe { reovim_reset_last_sourcing(&raw const reovim_message_core_host) }
+    unsafe { reovim_reset_last_sourcing() }
 }
 
 #[cfg(feature = "exitfree")]
 #[inline]
 unsafe fn set_keep_msg(s: *const u8, hl_id: i32) {
-    unsafe { reovim_set_keep_msg(s, hl_id, &raw const reovim_message_core_host) }
+    unsafe { reovim_set_keep_msg(s, hl_id) }
 }
 
 #[cfg(feature = "exitfree")]
@@ -233,7 +231,7 @@ pub(crate) unsafe fn reovim_free_all_mem() {
         free_quickfix();
         close_all_scripts();
         if !(*(&raw mut crate::startup::globals_retired::curwin).cast::<*mut c_void>()).is_null() {
-            crate::value::window::reovim_win_free_all(&raw const REOVIM_WINDOW_HOST);
+            crate::value::window::reovim_win_free_all();
         }
         free_all_options();
         *(&raw mut crate::startup::globals_retired::p_acd).cast::<i32>() = 0;
@@ -262,7 +260,6 @@ pub(crate) unsafe fn reovim_free_all_mem() {
         {
             crate::value::window::reovim_free_tabpage(
                 *(&raw mut crate::startup::globals_retired::first_tabpage).cast::<*mut c_void>(),
-                &raw const REOVIM_WINDOW_HOST,
             );
             *(&raw mut crate::startup::globals_retired::first_tabpage).cast::<*mut c_void>() =
                 ptr::null_mut();

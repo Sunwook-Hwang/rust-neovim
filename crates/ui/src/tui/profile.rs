@@ -86,7 +86,6 @@ unsafe fn remove_linux_suffix(tui: Tui, id: i32, suffix: &[u8]) {
                 tui.byte_add(super::retired::profile_host().ti_arena).cast(),
                 source,
                 normal.len(),
-                crate::allocation::host(),
             );
         }
     }

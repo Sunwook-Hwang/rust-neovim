@@ -25,8 +25,7 @@ unsafe fn error(code: i32) {
         } else {
             c"E714: List required".as_ptr().cast()
         };
-        let m = &raw const super::retired::reovim_message_core_host;
-        crate::message::reovim_emsg(msg, m);
+        crate::message::reovim_emsg(msg);
     }
 }
 // Immutable literal hashes avoid recomputation; table and values stay live.
@@ -60,7 +59,6 @@ unsafe fn index(w: *mut c_void) -> *mut i32 {
 }
 pub(crate) unsafe fn reovim_tag_stack_free(item: *mut Entry) {
     unsafe {
-        let _v = &super::retired::reovim_value_host;
         crate::allocation::xfree((*item).name.cast());
         (*item).name = ptr::null_mut();
         crate::allocation::xfree((*item).user.cast());
@@ -120,30 +118,20 @@ unsafe fn push(
 }
 unsafe fn details(e: *mut Entry, out: *mut Dict) {
     unsafe {
-        let v = &raw const super::retired::reovim_value_host;
-        value::reovim_tv_dict_add_str_len(v, out, c"tagname".as_ptr().cast(), 7, (*e).name, -1);
+        value::reovim_tv_dict_add_str_len(out, c"tagname".as_ptr().cast(), 7, (*e).name, -1);
         value::reovim_tv_dict_add_nr(
-            v,
             out,
             c"matchnr".as_ptr().cast(),
             7,
             i64::from((*e).current.wrapping_add(1)),
         );
-        value::reovim_tv_dict_add_nr(v, out, c"bufnr".as_ptr().cast(), 5, i64::from((*e).number));
+        value::reovim_tv_dict_add_nr(out, c"bufnr".as_ptr().cast(), 5, i64::from((*e).number));
         if !(*e).user.is_null() {
-            value::reovim_tv_dict_add_str_len(
-                v,
-                out,
-                c"user_data".as_ptr().cast(),
-                9,
-                (*e).user,
-                -1,
-            );
+            value::reovim_tv_dict_add_str_len(out, c"user_data".as_ptr().cast(), 9, (*e).user, -1);
         }
-        let list = value::reovim_tv_list_alloc(v, 4);
-        value::reovim_tv_dict_add_list(v, out, c"from".as_ptr().cast(), 4, list);
+        let list = value::reovim_tv_list_alloc(4);
+        value::reovim_tv_dict_add_list(out, c"from".as_ptr().cast(), 4, list);
         value::reovim_tv_list_append_number(
-            v,
             list,
             i64::from(if (*e).mark.number != -1 {
                 (*e).mark.number
@@ -151,9 +139,8 @@ unsafe fn details(e: *mut Entry, out: *mut Dict) {
                 0
             }),
         );
-        value::reovim_tv_list_append_number(v, list, i64::from((*e).mark.position.line));
+        value::reovim_tv_list_append_number(list, i64::from((*e).mark.position.line));
         value::reovim_tv_list_append_number(
-            v,
             list,
             i64::from(if (*e).mark.position.col == i32::MAX {
                 i32::MAX
@@ -161,26 +148,24 @@ unsafe fn details(e: *mut Entry, out: *mut Dict) {
                 (*e).mark.position.col.wrapping_add(1)
             }),
         );
-        value::reovim_tv_list_append_number(v, list, i64::from((*e).mark.position.extra));
+        value::reovim_tv_list_append_number(list, i64::from((*e).mark.position.extra));
     }
 }
 pub(crate) unsafe fn reovim_tag_stack_get(w: *mut c_void, out: *mut Dict) {
     unsafe {
-        let v = &raw const super::retired::reovim_value_host;
-        value::reovim_tv_dict_add_nr(v, out, c"length".as_ptr().cast(), 6, i64::from(*length(w)));
+        value::reovim_tv_dict_add_nr(out, c"length".as_ptr().cast(), 6, i64::from(*length(w)));
         value::reovim_tv_dict_add_nr(
-            v,
             out,
             c"curidx".as_ptr().cast(),
             6,
             i64::from((*index(w)).wrapping_add(1)),
         );
-        let list = value::reovim_tv_list_alloc(v, 2);
-        value::reovim_tv_dict_add_list(v, out, c"items".as_ptr().cast(), 5, list);
+        let list = value::reovim_tv_list_alloc(2);
+        value::reovim_tv_dict_add_list(out, c"items".as_ptr().cast(), 5, list);
         let mut i = 0;
         while i < *length(w) {
-            let d = value::reovim_tv_dict_alloc(v);
-            value::reovim_tv_list_append_dict(v, list, d);
+            let d = value::reovim_tv_dict_alloc();
+            value::reovim_tv_list_append_dict(list, d);
             details(entries(w).add(i as usize), d);
             i += 1;
         }
@@ -188,7 +173,6 @@ pub(crate) unsafe fn reovim_tag_stack_get(w: *mut c_void, out: *mut Dict) {
 }
 unsafe fn add_list(w: *mut c_void, list: *mut List) {
     unsafe {
-        let v = &raw const super::retired::reovim_value_host;
         let num_buf = super::retired::dict_number_buffer_ptr();
         let mut item = if list.is_null() {
             ptr::null_mut()
@@ -199,7 +183,7 @@ unsafe fn add_list(w: *mut c_void, list: *mut List) {
             let tv = ptr::addr_of_mut!((*item).value);
             if (*tv).kind == 5 && !(*tv).data.dict.is_null() {
                 let d = (*tv).data.dict;
-                let from = value::dict_find_known(v, d, c"from".as_ptr().cast(), 4, FROM_HASH);
+                let from = value::dict_find_known(d, c"from".as_ptr().cast(), 4, FROM_HASH);
                 if !from.is_null() {
                     let mut pos = MaybeUninit::<Position>::uninit();
                     let mut file = MaybeUninit::<i32>::uninit();
@@ -212,7 +196,6 @@ unsafe fn add_list(w: *mut c_void, list: *mut List) {
                     ) == 1
                     {
                         let name = value::dict_owned_string_known(
-                            v,
                             d,
                             c"tagname".as_ptr().cast(),
                             7,
@@ -225,14 +208,12 @@ unsafe fn add_list(w: *mut c_void, list: *mut List) {
                                 pos.col -= 1;
                             }
                             let number = value::dict_number_known(
-                                v,
                                 d,
                                 c"bufnr".as_ptr().cast(),
                                 5,
                                 BUFNR_HASH,
                             ) as i32;
                             let current = (value::dict_number_known(
-                                v,
                                 d,
                                 c"matchnr".as_ptr().cast(),
                                 7,
@@ -240,7 +221,6 @@ unsafe fn add_list(w: *mut c_void, list: *mut List) {
                             ) as i32)
                                 .wrapping_sub(1);
                             let user = value::dict_owned_string_known(
-                                v,
                                 d,
                                 c"user_data".as_ptr().cast(),
                                 9,
@@ -268,9 +248,8 @@ pub(crate) unsafe fn reovim_tag_stack_set(w: *mut c_void, d: *const Dict, action
             error(0);
             return 0;
         }
-        let v = &raw const super::retired::reovim_value_host;
         let mut list = ptr::null_mut();
-        let di = value::dict_find_known(v, d, c"items".as_ptr().cast(), 5, ITEMS_HASH);
+        let di = value::dict_find_known(d, c"items".as_ptr().cast(), 5, ITEMS_HASH);
         if !di.is_null() {
             if (*di).value.kind != 4 {
                 error(1);
@@ -278,10 +257,10 @@ pub(crate) unsafe fn reovim_tag_stack_set(w: *mut c_void, d: *const Dict, action
             }
             list = (*di).value.data.list;
         }
-        let di = value::dict_find_known(v, d, c"curidx".as_ptr().cast(), 6, CURIDX_HASH);
+        let di = value::dict_find_known(d, c"curidx".as_ptr().cast(), 6, CURIDX_HASH);
         if !di.is_null() {
             let mut error = false;
-            let idx = (value::reovim_tv_get_number_chk(v, ptr::addr_of!((*di).value), &mut error)
+            let idx = (value::reovim_tv_get_number_chk(ptr::addr_of!((*di).value), &mut error)
                 as i32)
                 .wrapping_sub(1);
             set_index(w, idx);

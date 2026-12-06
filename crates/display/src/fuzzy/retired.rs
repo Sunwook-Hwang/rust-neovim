@@ -3,7 +3,7 @@
 //! field is the value of the original C initializer and every pointer names the same
 //! object or function (checked by `tests/misc_retired_fuzzy_verify.py`).
 #![allow(non_upper_case_globals)]
-use super::{FuzzyHost, Item, StringMatch};
+use super::{Item, StringMatch};
 use crate::{
     garray::GArray,
     startup::globals_retired,
@@ -18,13 +18,13 @@ use crate::ffi::libc_ext::qsort;
 // `static` comparators of the retired file: thin wrappers around the Rust kernels, handed
 // to `qsort` by the sort callbacks below exactly as the C callbacks did.
 unsafe extern "C" fn fuzzy_match_item_compare(s1: *const c_void, s2: *const c_void) -> i32 {
-    unsafe { super::reovim_fuzzy_match_item_compare(s1, s2, &raw const reovim_fuzzy_host) }
+    unsafe { super::reovim_fuzzy_match_item_compare(s1, s2) }
 }
 unsafe extern "C" fn fuzzy_match_str_compare(s1: *const c_void, s2: *const c_void) -> i32 {
-    unsafe { super::reovim_fuzzy_match_str_compare(s1, s2, &raw const reovim_fuzzy_host) }
+    unsafe { super::reovim_fuzzy_match_str_compare(s1, s2) }
 }
 unsafe extern "C" fn fuzzy_match_func_compare(s1: *const c_void, s2: *const c_void) -> i32 {
-    unsafe { super::reovim_fuzzy_match_func_compare(s1, s2, &raw const reovim_fuzzy_host) }
+    unsafe { super::reovim_fuzzy_match_func_compare(s1, s2) }
 }
 
 // `static` C callbacks of the retired file, ported one to one. `_()` does not translate in
@@ -97,19 +97,14 @@ pub static reovim_fuzzy_native_callbacks: [NativeCallback; 3] = [
     NativeCallback(reovim_fuzzy_native_sort_strings as *const ()),
 ];
 
-// SAFETY: the table is immutable; its pointers name process-lifetime objects.
-unsafe impl Sync for FuzzyHost {}
-
-pub static reovim_fuzzy_host: FuzzyHost = FuzzyHost(0);
-
-// C entry points of the retired file; each calls the Rust kernel with the table above.
+// C entry points of the retired file; each calls the Rust kernel.
 macro_rules! entry {
     ($($name:ident => $kernel:ident($($arg:ident: $ty:ty),*) -> $ret:ty;)*) => {$(
         /// # Safety
         /// Borrowed editor objects, options, and arguments satisfy the pinned C contract.
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
-            unsafe { super::$kernel($($arg,)* &raw const reovim_fuzzy_host) }
+            unsafe { super::$kernel($($arg),*) }
         }
     )*};
 }

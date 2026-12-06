@@ -116,16 +116,16 @@ pub unsafe fn reovim_file_search_name<S: Copy>(
             }
             while !name.is_null() && count > 1 {
                 count -= 1;
-                reovim_xfree(name.cast(), state.alloc);
+                reovim_xfree(name.cast());
                 name = (h.find)(p, size, flags, 0, related, &mut searched, &mut ctx);
             }
-            reovim_xfree(searched.cast(), state.alloc);
+            reovim_xfree(searched.cast());
             reovim_file_search_cleanup(ctx, state);
             name
         } else {
-            reovim_xstrnsave(p, size, state.alloc)
+            reovim_xstrnsave(p, size)
         };
-        reovim_xfree(owned.cast(), state.alloc);
+        reovim_xfree(owned.cast());
         result
     }
 }

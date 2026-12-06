@@ -8,7 +8,6 @@ use core::ffi::{c_long, c_void};
 
 pub(super) use crate::command::ex_docmd_retired::do_cmdline_cmd;
 pub(super) use crate::filesystem::descriptors::reovim_os_fopen as os_fopen;
-pub(super) use crate::foundations::garray_retired::reovim_array_host;
 pub(super) use crate::message::emsg;
 pub(super) use crate::runtime::retired::{c_estack_sfile as estack_sfile, exestack};
 pub(super) use crate::value::expression::evaluator::parser::encoding::retired::{
@@ -18,7 +17,7 @@ pub(super) use crate::value::expression::evaluator::retired::garbage_collect;
 pub(super) use crate::value::expression::evaluator::vars::retired::{
     entry_assert_error as assert_error, entry_get_vim_var_nr as get_vim_var_nr,
     entry_get_vim_var_str as get_vim_var_str, entry_get_vim_var_tv as get_vim_var_tv,
-    entry_set_vim_var_string as set_vim_var_string, reovim_evaluator_host,
+    entry_set_vim_var_string as set_vim_var_string,
 };
 pub(super) use crate::value::expression::{
     entry_tv_check_for_float_or_nr_arg as tv_check_for_float_or_nr_arg,
@@ -28,7 +27,7 @@ pub(super) use crate::value::typval_retired::{
     entry_tv_check_for_opt_number_arg as tv_check_for_opt_number_arg,
     entry_tv_check_for_opt_string_arg as tv_check_for_opt_string_arg,
     entry_tv_check_for_opt_string_or_list_arg as tv_check_for_opt_string_or_list_arg,
-    entry_tv_get_string_chk as tv_get_string_chk, reovim_value_host,
+    entry_tv_get_string_chk as tv_get_string_chk,
 };
 
 #[inline]

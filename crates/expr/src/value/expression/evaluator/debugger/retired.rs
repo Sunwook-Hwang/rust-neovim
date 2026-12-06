@@ -23,8 +23,6 @@ use crate::runtime::retired::{c_estack_sfile as estack_sfile, exestack};
 use crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline as do_cmdline;
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd as do_cmdline_cmd;
 use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later as redraw_all_later;
-pub(super) use crate::value::expression::evaluator::vars::retired::reovim_evaluator_host;
-pub(super) use crate::value::expression::text::retired::reovim_text_host;
 
 #[inline]
 pub(super) unsafe fn vim_regcomp(expr: *const u8, flags: i32) -> *mut u8 {

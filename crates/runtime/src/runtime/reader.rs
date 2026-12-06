@@ -27,7 +27,6 @@ use crate::upcalls_l4_eval::{
     reovim_upcall_l4e_x_dbg_breakpoint as dbg_breakpoint,
     reovim_upcall_l4e_x_dbg_find_breakpoint as dbg_find_breakpoint,
 };
-use crate::value::mbyte::retired::reovim_mbyte_host;
 
 fn byte_array(growsize: i32) -> GArray {
     GArray {
@@ -227,13 +226,8 @@ pub(crate) unsafe extern "C-unwind" fn reovim_getsourceline(
         }
         let conversion = field::<Conversion>(cookie, reader.conversion);
         if !line.is_null() && (*conversion).kind != 0 {
-            let converted = reovim_string_convert_ext(
-                conversion,
-                line,
-                ptr::null_mut(),
-                ptr::null_mut(),
-                &raw const reovim_mbyte_host,
-            );
+            let converted =
+                reovim_string_convert_ext(conversion, line, ptr::null_mut(), ptr::null_mut());
             if !converted.is_null() {
                 ga_free(line.cast());
                 line = converted;

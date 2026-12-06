@@ -1,9 +1,6 @@
 //! Retired `src/nvim/strings.c` symbols, backed directly by `crate::text`, `crate::format`,
 //! `crate::value::expression::text`, and `crate::allocation`.
-
-use crate::allocation::AllocationHost;
-use crate::value::mbyte::MbyteHost;
-use crate::value::{Value, ValueHost};
+use crate::value::Value;
 use core::ffi::{c_char, c_void};
 
 /// # Safety
@@ -13,34 +10,19 @@ pub unsafe extern "C" fn reovim_text_gettext(message: *const u8) -> *mut u8 {
 }
 
 use crate::ffi::libc_ext::snprintf;
-use crate::foundations::memory_retired::reovim_allocation_host;
 use crate::grapheme::utf8proc_grapheme_break_stateful;
 use crate::startup::globals_retired::{p_arshape, p_tbidi};
 unsafe extern "C" fn rem_backslash_c(s: *const u8) -> bool {
     // SAFETY: C callback adapter for L4 rem_backslash upcall.
     unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_t_rem_backslash(s) }
 }
-use crate::value::mbyte::retired::{reovim_mbyte_host, utf_ptr2cells};
-use crate::value::typval_retired::reovim_value_host;
+use crate::value::mbyte::retired::utf_ptr2cells;
 
 unsafe extern "C" fn alloc_u8(size: usize) -> *mut u8 {
     unsafe { crate::allocation::xmalloc(size).cast() }
 }
 
 #[allow(dead_code)]
-pub(crate) fn format_value_host() -> *const ValueHost {
-    &raw const reovim_value_host
-}
-
-#[allow(dead_code)]
-pub(crate) fn format_mbyte_host() -> *const MbyteHost {
-    &raw const reovim_mbyte_host
-}
-
-pub(crate) fn format_allocation_host() -> *const AllocationHost {
-    &raw const reovim_allocation_host
-}
-
 pub(crate) unsafe fn format_cells(p: *const u8) -> i32 {
     unsafe { utf_ptr2cells(p) }
 }
@@ -76,7 +58,7 @@ pub(crate) unsafe fn format_error(kind: i32, arg: i32, fmt: *const u8) {
 /// # Safety
 /// `string` has at least `len` readable bytes or is NUL-terminated.
 pub unsafe extern "C" fn xstrnsave(string: *const u8, len: usize) -> *mut u8 {
-    unsafe { crate::allocation::reovim_xstrnsave(string, len, &raw const reovim_allocation_host) }
+    unsafe { crate::allocation::reovim_xstrnsave(string, len) }
 }
 
 /// # Safety

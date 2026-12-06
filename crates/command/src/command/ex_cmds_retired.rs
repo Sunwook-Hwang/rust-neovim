@@ -5,32 +5,25 @@
 
 use crate::command::{
     buffer_commands::{
-        BufferCommandHost, BufferReference, reovim_cmd_autowrite, reovim_cmd_autowrite_all,
-        reovim_cmd_can_abandon, reovim_cmd_changed_any, reovim_cmd_check_changed,
-        reovim_cmd_check_filename, reovim_cmd_close_terminal, reovim_cmd_dialog_changed,
-        reovim_cmd_write_all, reovim_ex_checktime, reovim_ex_compiler, reovim_ex_drop,
-        reovim_ex_listdo, reovim_script_host_execute, reovim_script_host_file,
-        reovim_script_host_range,
+        BufferReference, reovim_cmd_autowrite, reovim_cmd_autowrite_all, reovim_cmd_can_abandon,
+        reovim_cmd_changed_any, reovim_cmd_check_changed, reovim_cmd_check_filename,
+        reovim_cmd_close_terminal, reovim_cmd_dialog_changed, reovim_cmd_write_all,
+        reovim_ex_checktime, reovim_ex_compiler, reovim_ex_drop, reovim_ex_listdo,
+        reovim_script_host_execute, reovim_script_host_file, reovim_script_host_range,
     },
     dispatch::NativeModifiers,
-    display::DisplayHost,
     file_edit::reovim_do_ecmd,
     global::{
         reovim_ex_global, reovim_ex_oldfiles, reovim_ex_substitute_entry,
         reovim_ex_substitute_preview_entry,
     },
-    help::HelpHost,
     line_editing::{reovim_do_ascii, reovim_do_move, reovim_ex_append},
-    navigation::NavigationHost,
-    operations::OperationHost,
     printing::{
-        PrintingHost, reovim_ex_align, reovim_ex_change, reovim_ex_copy, reovim_ex_z,
-        reovim_global_execute, reovim_print_line, reovim_print_line_body, reovim_set_swapcommand,
-        reovim_sub_message, reovim_tag_prepare_preview,
+        reovim_ex_align, reovim_ex_change, reovim_ex_copy, reovim_ex_z, reovim_global_execute,
+        reovim_print_line, reovim_print_line_body, reovim_set_swapcommand, reovim_sub_message,
+        reovim_tag_prepare_preview,
     },
-    ranges::{Exarg, RangeHost},
-    services::ServiceHost,
-    settings::SettingHost,
+    ranges::Exarg,
     shell_controller::{reovim_do_bang, reovim_do_shell},
     sorting::{reovim_ex_sort, reovim_ex_uniq},
     substitution::{
@@ -38,8 +31,8 @@ use crate::command::{
         reovim_sub_set, reovim_vimgrep_pattern,
     },
     write_commands::{
-        WriteHost, reovim_ex_file, reovim_ex_update, reovim_ex_wnext, reovim_ex_write,
-        reovim_write_deleted, reovim_write_getfile, reovim_write_rename, reovim_write_secure,
+        reovim_ex_file, reovim_ex_update, reovim_ex_wnext, reovim_ex_write, reovim_write_deleted,
+        reovim_write_getfile, reovim_write_rename, reovim_write_secure,
     },
     write_controller::{reovim_check_overwrite, reovim_do_wqall, reovim_do_write},
 };
@@ -68,13 +61,6 @@ fn s(text: &CStr) -> *const u8 {
 }
 
 pub(super) use crate::command::ex_docmd_retired::dialog_msg;
-pub(super) use crate::command::ex_docmd_retired::reovim_ex_display_host;
-use crate::command::ex_docmd_retired::reovim_ex_navigation_host;
-pub(super) use crate::command::ex_docmd_retired::reovim_ex_operation_host;
-pub(super) use crate::command::ex_docmd_retired::reovim_ex_range_host;
-use crate::command::ex_docmd_retired::reovim_ex_service_host;
-use crate::command::ex_docmd_retired::reovim_ex_setting_host;
-use crate::command::help::retired::reovim_help_host;
 use crate::filesystem::operations::os_file_mkdir;
 use crate::fold::retired::entry_foldMoveRange as dn_foldMoveRange;
 use crate::fold::retired::entry_foldUpdate as dn_foldUpdate;
@@ -285,7 +271,6 @@ pub(crate) use crate::filesystem::operations::reovim_os_remove as os_remove;
 pub(super) use crate::options::option_retired::c_buf_copy_options as buf_copy_options;
 pub(super) use crate::options::option_retired::c_get_fileformat as get_fileformat;
 pub(super) use crate::options::option_retired::c_shortmess as shortmess;
-pub(super) use crate::regex::reovim_regex_host;
 pub(super) use crate::storage::buffer_retired::buflist_findname;
 pub(super) use crate::storage::buffer_retired::fileinfo;
 pub(super) use crate::storage::buffer_retired::fname_expand;
@@ -559,7 +544,7 @@ pub(super) static reovim_buffer_command_ids: [i32; 23] = [
 // ============================================================================
 
 pub(super) unsafe extern "C-unwind" fn delbuf_msg(name: *mut u8) {
-    unsafe { reovim_write_deleted(name, &raw const reovim_write_host) }
+    unsafe { reovim_write_deleted(name) }
 }
 
 pub(super) unsafe extern "C" fn reovim_file_edit_case(text: *mut u8) {
@@ -610,15 +595,10 @@ pub(super) unsafe extern "C" fn reovim_buffer_full_name(
 // ============================================================================
 
 // SAFETY: these host tables are immutable and their pointers name process-lifetime objects.
-unsafe impl Sync for PrintingHost {}
-unsafe impl Sync for WriteHost {}
 
 /// Former `SubstitutionHost` fields, read directly from the Native globals they named.
 pub(crate) mod substitution_native {
     use super::*;
-    pub(crate) fn range() -> *const RangeHost {
-        &raw const reovim_ex_range_host
-    }
     pub(crate) fn replacement() -> *mut Replacement {
         &raw mut old_sub
     }
@@ -646,167 +626,138 @@ pub(super) unsafe extern "C" fn reovim_linetabsize_str(s: *mut u8) -> i32 {
     unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_linetabsize_col(0, s) }
 }
 
-pub static reovim_printing_host: PrintingHost = PrintingHost(0);
+pub(crate) mod printing_native {
+    use super::*;
 
-impl PrintingHost {
     #[inline(always)]
-    pub(crate) fn range(&self) -> *const RangeHost {
-        &raw const reovim_ex_range_host
-    }
-    #[inline(always)]
-    pub(crate) fn operations(&self) -> *const OperationHost {
-        &raw const reovim_ex_operation_host
-    }
-    #[inline(always)]
-    pub(crate) fn navigation(&self) -> *const NavigationHost {
-        &raw const reovim_ex_navigation_host
-    }
-    #[inline(always)]
-    pub(crate) fn services(&self) -> *const ServiceHost {
-        &raw const reovim_ex_service_host
-    }
-    #[inline(always)]
-    pub(crate) fn offsets(&self) -> *const usize {
+    pub(crate) fn offsets() -> *const usize {
         (&raw const reovim_printing_offsets).cast()
     }
     #[inline(always)]
-    pub(crate) fn ids(&self) -> *const i32 {
+    pub(crate) fn ids() -> *const i32 {
         (&raw const reovim_printing_ids).cast()
     }
     #[inline(always)]
-    pub(crate) fn silent(&self) -> *mut bool {
+    pub(crate) fn silent() -> *mut bool {
         (&raw mut crate::startup::globals_retired::silent_mode).cast::<bool>()
     }
     #[inline(always)]
-    pub(crate) fn info(&self) -> *mut bool {
+    pub(crate) fn info() -> *mut bool {
         (&raw mut crate::startup::globals_retired::info_message).cast::<bool>()
     }
     #[inline(always)]
-    pub(crate) fn busy(&self) -> *mut i32 {
+    pub(crate) fn busy() -> *mut i32 {
         (&raw mut crate::startup::globals_retired::global_busy).cast::<i32>()
     }
     #[inline(always)]
-    pub(crate) fn need_kind(&self) -> *mut bool {
+    pub(crate) fn need_kind() -> *mut bool {
         &raw mut global_need_msg_kind
     }
     #[inline(always)]
-    pub(crate) fn need_begin(&self) -> *mut i32 {
+    pub(crate) fn need_begin() -> *mut i32 {
         &raw mut global_need_beginline
     }
     #[inline(always)]
-    pub(crate) fn did_out(&self) -> *mut bool {
+    pub(crate) fn did_out() -> *mut bool {
         (&raw mut crate::startup::globals_retired::msg_didout).cast::<bool>()
     }
     #[inline(always)]
-    pub(crate) fn message_col(&self) -> *const i32 {
+    pub(crate) fn message_col() -> *const i32 {
         (&raw const crate::startup::globals_retired::msg_col).cast::<i32>()
     }
     #[inline(always)]
-    pub(crate) fn scrolled(&self) -> *const i32 {
+    pub(crate) fn scrolled() -> *const i32 {
         (&raw const crate::startup::globals_retired::msg_scrolled).cast::<i32>()
     }
     #[inline(always)]
-    pub(crate) fn report(&self) -> *const i64 {
+    pub(crate) fn report() -> *const i64 {
         (&raw const crate::startup::globals_retired::p_report).cast::<i64>()
     }
     #[inline(always)]
-    pub(crate) fn key_typed(&self) -> *const bool {
+    pub(crate) fn key_typed() -> *const bool {
         (&raw const crate::startup::globals_retired::KeyTyped).cast::<bool>()
     }
     #[inline(always)]
-    pub(crate) fn interrupted(&self) -> *const bool {
+    pub(crate) fn interrupted() -> *const bool {
         (&raw const crate::startup::globals_retired::got_int).cast::<bool>()
     }
     #[inline(always)]
-    pub(crate) fn substitutions(&self) -> *mut i32 {
+    pub(crate) fn substitutions() -> *mut i32 {
         (&raw mut crate::startup::globals_retired::sub_nsubs).cast::<i32>()
     }
     #[inline(always)]
-    pub(crate) fn sub_lines(&self) -> *mut i32 {
+    pub(crate) fn sub_lines() -> *mut i32 {
         (&raw mut crate::startup::globals_retired::sub_nlines).cast::<i32>()
     }
     #[inline(always)]
-    pub(crate) fn message_buffer(&self) -> *mut u8 {
+    pub(crate) fn message_buffer() -> *mut u8 {
         (&raw mut crate::startup::globals_retired::msg_buf).cast::<u8>()
     }
     #[inline(always)]
-    pub(crate) fn rows(&self) -> *const i32 {
+    pub(crate) fn rows() -> *const i32 {
         (&raw const crate::startup::globals_retired::Rows).cast::<i32>()
     }
     #[inline(always)]
-    pub(crate) fn columns(&self) -> *const i32 {
+    pub(crate) fn columns() -> *const i32 {
         (&raw const crate::startup::globals_retired::Columns).cast::<i32>()
     }
     #[inline(always)]
-    pub(crate) fn window_height(&self) -> *mut i64 {
+    pub(crate) fn window_height() -> *mut i64 {
         (&raw mut crate::startup::globals_retired::p_window).cast::<i64>()
     }
     #[inline(always)]
-    pub(crate) fn modifier_flags(&self) -> *const i32 {
+    pub(crate) fn modifier_flags() -> *const i32 {
         ((&raw const crate::startup::globals_retired::cmdmod).cast::<NativeModifiers>())
             .wrapping_byte_add(CMOD_FLAGS)
             .cast()
     }
     #[inline(always)]
-    pub(crate) fn visual_active(&self) -> *const bool {
+    pub(crate) fn visual_active() -> *const bool {
         (&raw const crate::startup::globals_retired::VIsual_active).cast::<bool>()
     }
     #[inline(always)]
-    pub(crate) fn visual(&self) -> *mut Position {
+    pub(crate) fn visual() -> *mut Position {
         (&raw mut crate::startup::globals_retired::VIsual).cast::<Position>()
     }
     #[inline(always)]
-    pub(crate) fn locale_sort(&self) -> *const bool {
+    pub(crate) fn locale_sort() -> *const bool {
         &raw const sort_lc
     }
     #[inline(always)]
-    pub(crate) fn ignore_case_sort(&self) -> *const bool {
+    pub(crate) fn ignore_case_sort() -> *const bool {
         &raw const sort_ic
     }
     #[inline(always)]
-    pub(crate) fn append_indent(&self) -> *mut i32 {
-        &raw mut append_indent
+    pub(crate) fn append_indent() -> *mut i32 {
+        &raw mut super::append_indent
     }
 }
 
-#[unsafe(no_mangle)]
-pub static reovim_write_host: WriteHost = WriteHost(0);
+pub(crate) mod write_native {
+    use super::*;
 
-impl WriteHost {
     #[inline(always)]
-    pub(crate) fn range(&self) -> *const RangeHost {
-        &raw const reovim_ex_range_host
-    }
-    #[inline(always)]
-    pub(crate) fn buffers(&self) -> *const BufferCommandHost {
-        &raw const reovim_buffer_command_host
-    }
-    #[inline(always)]
-    pub(crate) fn operations(&self) -> *const OperationHost {
-        &raw const reovim_ex_operation_host
-    }
-    #[inline(always)]
-    pub(crate) fn offsets(&self) -> *const usize {
+    pub(crate) fn offsets() -> *const usize {
         (&raw const reovim_write_offsets).cast()
     }
     #[inline(always)]
-    pub(crate) fn ids(&self) -> *const i32 {
+    pub(crate) fn ids() -> *const i32 {
         (&raw const reovim_write_ids).cast()
     }
     #[inline(always)]
-    pub(crate) fn secure(&self) -> *mut i32 {
+    pub(crate) fn secure() -> *mut i32 {
         (&raw mut crate::startup::globals_retired::secure).cast::<i32>()
     }
     #[inline(always)]
-    pub(crate) fn sandbox(&self) -> *const i32 {
+    pub(crate) fn sandbox() -> *const i32 {
         (&raw const crate::startup::globals_retired::sandbox).cast::<i32>()
     }
     #[inline(always)]
-    pub(crate) fn new_buffer(&self) -> *mut BufferReference {
+    pub(crate) fn new_buffer() -> *mut BufferReference {
         (&raw mut crate::startup::globals_retired::au_new_curbuf).cast::<BufferReference>()
     }
     #[inline(always)]
-    pub(crate) fn redraw_tabline(&self) -> *mut bool {
+    pub(crate) fn redraw_tabline() -> *mut bool {
         (&raw mut crate::startup::globals_retired::redraw_tabline).cast::<bool>()
     }
 }
@@ -814,12 +765,7 @@ impl WriteHost {
 /// Former `WriteControllerHost` fields, read directly from the Native globals they named.
 pub(crate) mod write_controller_native {
     use super::*;
-    pub(crate) fn write() -> *const WriteHost {
-        &raw const reovim_write_host
-    }
-    pub(crate) fn display() -> *const DisplayHost {
-        &raw const reovim_ex_display_host
-    }
+
     pub(crate) fn offsets() -> *const usize {
         (&raw const reovim_write_controller_offsets).cast()
     }
@@ -844,9 +790,6 @@ pub(crate) mod write_controller_native {
 /// Former `ShellControllerHost` fields, read directly from the Native globals they named.
 pub(crate) mod shell_native {
     use super::*;
-    pub(crate) fn printing() -> *const PrintingHost {
-        &raw const reovim_printing_host
-    }
     pub(crate) fn modifiers() -> *mut NativeModifiers {
         (&raw mut crate::startup::globals_retired::cmdmod).cast::<NativeModifiers>()
     }
@@ -947,9 +890,6 @@ pub(crate) mod file_edit_native {
     }
 }
 
-#[unsafe(no_mangle)]
-pub static reovim_buffer_command_host: BufferCommandHost = BufferCommandHost(0);
-
 // ============================================================================
 // Exported C entry points from `ex_cmds.c` (37 functions).
 // ============================================================================
@@ -965,7 +905,7 @@ pub unsafe extern "C-unwind" fn retired_do_ascii(_eap: *mut Exarg) {
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_align")]
 pub unsafe extern "C-unwind" fn retired_ex_align(eap: *mut Exarg) {
-    unsafe { reovim_ex_align(eap, &raw const reovim_printing_host) }
+    unsafe { reovim_ex_align(eap) }
 }
 
 /// # Safety
@@ -991,7 +931,7 @@ pub unsafe extern "C-unwind" fn retired_do_move(line1: i32, line2: i32, dest: i3
 /// # Safety
 /// Called on the editor thread with valid line numbers for the current buffer.
 pub unsafe extern "C-unwind" fn retired_ex_copy(line1: i32, line2: i32, n: i32) {
-    unsafe { reovim_ex_copy(line1, line2, n, &raw const reovim_printing_host) }
+    unsafe { reovim_ex_copy(line1, line2, n) }
 }
 
 /// # Safety
@@ -1041,7 +981,7 @@ pub unsafe extern "C-unwind" fn retired_print_line_no_prefix(
     use_number: bool,
     list: bool,
 ) {
-    unsafe { reovim_print_line_body(lnum, use_number, list, &raw const reovim_printing_host) }
+    unsafe { reovim_print_line_body(lnum, use_number, list) }
 }
 
 /// # Safety
@@ -1052,42 +992,34 @@ pub unsafe extern "C-unwind" fn retired_print_line(
     list: bool,
     first: bool,
 ) {
-    unsafe {
-        reovim_print_line(
-            lnum,
-            use_number,
-            list,
-            first,
-            &raw const reovim_printing_host,
-        )
-    }
+    unsafe { reovim_print_line(lnum, use_number, list, first) }
 }
 
 /// # Safety
 /// `new_fname` is null or NUL-terminated.
 pub unsafe extern "C-unwind" fn retired_rename_buffer(new_fname: *mut u8) -> i32 {
-    unsafe { reovim_write_rename(new_fname, &raw const reovim_write_host) }
+    unsafe { reovim_write_rename(new_fname) }
 }
 
 /// # Safety
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_file")]
 pub unsafe extern "C-unwind" fn retired_ex_file(eap: *mut Exarg) {
-    unsafe { reovim_ex_file(eap, &raw const reovim_write_host) }
+    unsafe { reovim_ex_file(eap) }
 }
 
 /// # Safety
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_update")]
 pub unsafe extern "C-unwind" fn retired_ex_update(eap: *mut Exarg) {
-    unsafe { reovim_ex_update(eap, &raw const reovim_write_host) }
+    unsafe { reovim_ex_update(eap) }
 }
 
 /// # Safety
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_write")]
 pub unsafe extern "C-unwind" fn retired_ex_write(eap: *mut Exarg) {
-    unsafe { reovim_ex_write(eap, &raw const reovim_write_host) }
+    unsafe { reovim_ex_write(eap) }
 }
 
 /// # Safety
@@ -1112,7 +1044,7 @@ pub unsafe extern "C-unwind" fn retired_check_overwrite(
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_wnext")]
 pub unsafe extern "C-unwind" fn retired_ex_wnext(eap: *mut Exarg) {
-    unsafe { reovim_ex_wnext(eap, &raw const reovim_write_host) }
+    unsafe { reovim_ex_wnext(eap) }
 }
 
 /// # Safety
@@ -1132,23 +1064,13 @@ pub unsafe extern "C-unwind" fn retired_getfile(
     lnum: i32,
     forceit: bool,
 ) -> i32 {
-    unsafe {
-        reovim_write_getfile(
-            fnum,
-            ffname_arg,
-            sfname_arg,
-            setpm,
-            lnum,
-            forceit,
-            &raw const reovim_write_host,
-        )
-    }
+    unsafe { reovim_write_getfile(fnum, ffname_arg, sfname_arg, setpm, lnum, forceit) }
 }
 
 /// # Safety
 /// `command` is null or NUL-terminated.
 pub unsafe extern "C" fn retired_set_swapcommand(command: *mut u8, newlnum: i32) -> bool {
-    unsafe { reovim_set_swapcommand(command, newlnum, &raw const reovim_printing_host) }
+    unsafe { reovim_set_swapcommand(command, newlnum) }
 }
 
 /// # Safety
@@ -1176,20 +1098,20 @@ pub unsafe extern "C-unwind" fn retired_ex_append(eap: *mut Exarg) {
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_change")]
 pub unsafe extern "C-unwind" fn retired_ex_change(eap: *mut Exarg) {
-    unsafe { reovim_ex_change(eap, &raw const reovim_printing_host) }
+    unsafe { reovim_ex_change(eap) }
 }
 
 /// # Safety
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_z")]
 pub unsafe extern "C-unwind" fn retired_ex_z(eap: *mut Exarg) {
-    unsafe { reovim_ex_z(eap, &raw const reovim_printing_host) }
+    unsafe { reovim_ex_z(eap) }
 }
 
 /// # Safety
 /// Called on the editor thread.
 pub unsafe extern "C-unwind" fn retired_check_secure() -> bool {
-    unsafe { reovim_write_secure(&raw const reovim_write_host) }
+    unsafe { reovim_write_secure() }
 }
 
 /// # Safety
@@ -1207,7 +1129,7 @@ pub unsafe extern "C" fn retired_sub_set_replacement(sub: Replacement) {
 /// # Safety
 /// Called on the editor thread.
 pub unsafe extern "C-unwind" fn retired_do_sub_msg(count_only: bool) -> bool {
-    unsafe { reovim_sub_message(count_only, &raw const reovim_printing_host) }
+    unsafe { reovim_sub_message(count_only) }
 }
 
 /// # Safety
@@ -1220,13 +1142,13 @@ pub unsafe extern "C-unwind" fn retired_ex_global(eap: *mut Exarg) {
 /// # Safety
 /// `cmd` is a NUL-terminated command string.
 pub unsafe extern "C-unwind" fn retired_global_exe(cmd: *mut u8) {
-    unsafe { reovim_global_execute(cmd, &raw const reovim_printing_host) }
+    unsafe { reovim_global_execute(cmd) }
 }
 
 /// # Safety
 /// Called on the editor thread.
 pub unsafe extern "C-unwind" fn retired_prepare_tagpreview(undo_sync: bool) -> bool {
-    unsafe { reovim_tag_prepare_preview(undo_sync, &raw const reovim_printing_host) }
+    unsafe { reovim_tag_prepare_preview(undo_sync) }
 }
 
 /// # Safety
@@ -1272,143 +1194,143 @@ pub unsafe extern "C-unwind" fn retired_ex_oldfiles(eap: *mut Exarg) {
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_ruby")]
 pub unsafe extern "C-unwind" fn retired_ex_ruby(eap: *mut Exarg) {
-    unsafe { reovim_script_host_execute(s(c"ruby"), eap, &raw const reovim_buffer_command_host) }
+    unsafe { reovim_script_host_execute(s(c"ruby"), eap) }
 }
 
 /// # Safety
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_rubyfile")]
 pub unsafe extern "C-unwind" fn retired_ex_rubyfile(eap: *mut Exarg) {
-    unsafe { reovim_script_host_file(s(c"ruby"), eap, &raw const reovim_buffer_command_host) }
+    unsafe { reovim_script_host_file(s(c"ruby"), eap) }
 }
 
 /// # Safety
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_rubydo")]
 pub unsafe extern "C-unwind" fn retired_ex_rubydo(eap: *mut Exarg) {
-    unsafe { reovim_script_host_range(s(c"ruby"), eap, &raw const reovim_buffer_command_host) }
+    unsafe { reovim_script_host_range(s(c"ruby"), eap) }
 }
 
 /// # Safety
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_python3")]
 pub unsafe extern "C-unwind" fn retired_ex_python3(eap: *mut Exarg) {
-    unsafe { reovim_script_host_execute(s(c"python3"), eap, &raw const reovim_buffer_command_host) }
+    unsafe { reovim_script_host_execute(s(c"python3"), eap) }
 }
 
 /// # Safety
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_py3file")]
 pub unsafe extern "C-unwind" fn retired_ex_py3file(eap: *mut Exarg) {
-    unsafe { reovim_script_host_file(s(c"python3"), eap, &raw const reovim_buffer_command_host) }
+    unsafe { reovim_script_host_file(s(c"python3"), eap) }
 }
 
 /// # Safety
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_pydo3")]
 pub unsafe extern "C-unwind" fn retired_ex_pydo3(eap: *mut Exarg) {
-    unsafe { reovim_script_host_range(s(c"python3"), eap, &raw const reovim_buffer_command_host) }
+    unsafe { reovim_script_host_range(s(c"python3"), eap) }
 }
 
 /// # Safety
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_perl")]
 pub unsafe extern "C-unwind" fn retired_ex_perl(eap: *mut Exarg) {
-    unsafe { reovim_script_host_execute(s(c"perl"), eap, &raw const reovim_buffer_command_host) }
+    unsafe { reovim_script_host_execute(s(c"perl"), eap) }
 }
 
 /// # Safety
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_perlfile")]
 pub unsafe extern "C-unwind" fn retired_ex_perlfile(eap: *mut Exarg) {
-    unsafe { reovim_script_host_file(s(c"perl"), eap, &raw const reovim_buffer_command_host) }
+    unsafe { reovim_script_host_file(s(c"perl"), eap) }
 }
 
 /// # Safety
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_perldo")]
 pub unsafe extern "C-unwind" fn retired_ex_perldo(eap: *mut Exarg) {
-    unsafe { reovim_script_host_range(s(c"perl"), eap, &raw const reovim_buffer_command_host) }
+    unsafe { reovim_script_host_range(s(c"perl"), eap) }
 }
 
 /// # Safety
 /// `buf` is a live Neovim buffer.
 pub unsafe extern "C-unwind" fn retired_autowrite(buf: *mut c_void, forceit: bool) -> i32 {
-    unsafe { reovim_cmd_autowrite(buf, forceit, &raw const reovim_buffer_command_host) }
+    unsafe { reovim_cmd_autowrite(buf, forceit) }
 }
 
 /// # Safety
 /// Called on the editor thread.
 pub unsafe extern "C-unwind" fn retired_autowrite_all() {
-    unsafe { reovim_cmd_autowrite_all(&raw const reovim_buffer_command_host) }
+    unsafe { reovim_cmd_autowrite_all() }
 }
 
 /// # Safety
 /// `buf` is a live Neovim buffer.
 pub unsafe extern "C-unwind" fn retired_check_changed(buf: *mut c_void, flags: i32) -> bool {
-    unsafe { reovim_cmd_check_changed(buf, flags, &raw const reovim_buffer_command_host) }
+    unsafe { reovim_cmd_check_changed(buf, flags) }
 }
 
 /// # Safety
 /// `buf` is a live Neovim buffer.
 pub unsafe extern "C-unwind" fn retired_dialog_changed(buf: *mut c_void, checkall: bool) {
-    unsafe { reovim_cmd_dialog_changed(buf, checkall, &raw const reovim_buffer_command_host) }
+    unsafe { reovim_cmd_dialog_changed(buf, checkall) }
 }
 
 /// # Safety
 /// `buf` is a live Neovim terminal buffer.
 pub unsafe extern "C-unwind" fn retired_dialog_close_terminal(buf: *mut c_void) -> bool {
-    unsafe { reovim_cmd_close_terminal(buf, &raw const reovim_buffer_command_host) }
+    unsafe { reovim_cmd_close_terminal(buf) }
 }
 
 /// # Safety
 /// `buf` is a live Neovim buffer.
 pub unsafe extern "C-unwind" fn retired_can_abandon(buf: *mut c_void, forceit: bool) -> bool {
-    unsafe { reovim_cmd_can_abandon(buf, forceit, &raw const reovim_buffer_command_host) }
+    unsafe { reovim_cmd_can_abandon(buf, forceit) }
 }
 
 /// # Safety
 /// Called on the editor thread.
 pub unsafe extern "C-unwind" fn retired_check_changed_any(hidden: bool, unload: bool) -> bool {
-    unsafe { reovim_cmd_changed_any(hidden, unload, &raw const reovim_buffer_command_host) }
+    unsafe { reovim_cmd_changed_any(hidden, unload) }
 }
 
 /// # Safety
 /// Called on the editor thread.
 pub unsafe extern "C-unwind" fn retired_check_fname() -> i32 {
-    unsafe { reovim_cmd_check_filename(&raw const reovim_buffer_command_host) }
+    unsafe { reovim_cmd_check_filename() }
 }
 
 /// # Safety
 /// `buf` is a live Neovim buffer.
 pub unsafe extern "C-unwind" fn retired_buf_write_all(buf: *mut c_void, forceit: bool) -> i32 {
-    unsafe { reovim_cmd_write_all(buf, forceit, &raw const reovim_buffer_command_host) }
+    unsafe { reovim_cmd_write_all(buf, forceit) }
 }
 
 /// # Safety
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_listdo")]
 pub unsafe extern "C-unwind" fn retired_ex_listdo(eap: *mut Exarg) {
-    unsafe { reovim_ex_listdo(eap, &raw const reovim_buffer_command_host) }
+    unsafe { reovim_ex_listdo(eap) }
 }
 
 /// # Safety
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_compiler")]
 pub unsafe extern "C-unwind" fn retired_ex_compiler(eap: *mut Exarg) {
-    unsafe { reovim_ex_compiler(eap, &raw const reovim_buffer_command_host) }
+    unsafe { reovim_ex_compiler(eap) }
 }
 
 /// # Safety
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_checktime")]
 pub unsafe extern "C-unwind" fn retired_ex_checktime(eap: *mut Exarg) {
-    unsafe { reovim_ex_checktime(eap, &raw const reovim_buffer_command_host) }
+    unsafe { reovim_ex_checktime(eap) }
 }
 
 /// # Safety
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_drop")]
 pub unsafe extern "C-unwind" fn retired_ex_drop(eap: *mut Exarg) {
-    unsafe { reovim_ex_drop(eap, &raw const reovim_buffer_command_host) }
+    unsafe { reovim_ex_drop(eap) }
 }

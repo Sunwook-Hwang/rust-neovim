@@ -63,7 +63,7 @@ unsafe fn nlua_is_deferred_safe() -> bool {
 #[inline(always)]
 unsafe fn api_free_luaref(reference: i32) {
     // SAFETY: Main-thread Lua runtime host is initialized for the lifetime of the editor.
-    unsafe { super::executor::reovim_lua_free_ref(reference, crate::host_tables::lua_runtime()) }
+    unsafe { super::executor::reovim_lua_free_ref(reference) }
 }
 
 #[inline(always)]
@@ -75,21 +75,13 @@ unsafe fn api_luarefs_free_keydict(value: *mut c_void, table: *mut Key) {
 #[inline(always)]
 unsafe fn arena_finish(arena: *mut Arena) -> *mut c_void {
     // SAFETY: `arena` is a valid stack-owned `Arena` for this API call.
-    unsafe {
-        crate::allocation::reovim_arena_finish(arena, crate::api::helpers::helpers_hf::allocation())
-            .cast()
-    }
+    unsafe { crate::allocation::reovim_arena_finish(arena).cast() }
 }
 
 #[inline(always)]
 unsafe fn arena_mem_free(mem: *mut c_void) {
     // SAFETY: `mem` is a block chain returned by `arena_finish`.
-    unsafe {
-        crate::allocation::reovim_arena_mem_free(
-            mem.cast(),
-            crate::api::helpers::helpers_hf::allocation(),
-        )
-    }
+    unsafe { crate::allocation::reovim_arena_mem_free(mem.cast()) }
 }
 
 #[inline(always)]
@@ -541,11 +533,8 @@ unsafe extern "C-unwind" fn nlua_api_nvim_get_mode(lstate: *mut State) -> i32 {
             return nlua_api_error_cold(lstate, &mut err, core::ptr::null());
         }
         let mut text = [0u8; 8];
-        reovim_edit::input::state::reovim_get_mode(
-            text.as_mut_ptr(),
-            reovim_edit::input::hosts::state(),
-        );
-        let blocking = reovim_edit::input::os::reovim_input_blocking(core::ptr::null());
+        reovim_edit::input::state::reovim_get_mode(text.as_mut_ptr());
+        let blocking = reovim_edit::input::os::reovim_input_blocking();
         lua_createtable(lstate, 0, 2);
         lua_pushlstring(lstate, b"mode".as_ptr(), 4);
         lua_pushstring(lstate, text.as_ptr());
@@ -567,11 +556,9 @@ unsafe extern "C-unwind" fn nlua_api_nvim_list_bufs(lstate: *mut State) -> i32 {
         if !nlua_api_prologue(lstate, 0, c"nvim_list_bufs".as_ptr().cast(), 1, &mut err) {
             return nlua_api_error_cold(lstate, &mut err, core::ptr::null());
         }
-        let w = &*(&raw const reovim_state::value::window::eval_retired::REOVIM_WINDOW_HOST)
-            .cast::<crate::value::window::WindowHost>();
         lua_createtable(lstate, 8, 0);
         let mut idx: i32 = 1;
-        let mut b = *w.first_buffer();
+        let mut b = *crate::value::window::host::first_buffer();
         while !b.is_null() {
             let handle = *b.cast::<i32>();
             lua_pushnumber(lstate, f64::from(handle));
@@ -1345,11 +1332,8 @@ unsafe extern "C-unwind" fn nlua_api_nvim_buf_get_commands(lstate: *mut State) -
                     // `handle == -1` with `builtin == true` falls through to `entry_nvim_buf_get_commands`
                     // so it raises the exact upstream `builtin=true not implemented` error.
                 } else {
-                    let buf = crate::api::helpers::reovim_api_find_buffer_by_handle(
-                        &raw const crate::api::helpers::reovim_api_helpers_host,
-                        handle,
-                        &mut err,
-                    );
+                    let buf =
+                        crate::api::helpers::reovim_api_find_buffer_by_handle(handle, &mut err);
                     if buf.is_null() {
                         return nlua_api_error_cold(lstate, &mut err, core::ptr::null());
                     }

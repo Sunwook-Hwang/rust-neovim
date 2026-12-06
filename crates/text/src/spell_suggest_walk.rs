@@ -20,16 +20,9 @@ use reovim_base::{
     garray::GArray,
     grapheme::{self, utf8proc_grapheme_break_stateful},
     hash::reovim_hash_hash,
-    hashtab::{self, HashHost},
-    hashtab_retired::REOVIM_HASH_HOST,
-    text_unicode, unicode, utf8,
+    hashtab, text_unicode, unicode, utf8,
 };
 use std::time::{Duration, Instant};
-
-#[inline]
-fn hash_host() -> &'static HashHost {
-    &REOVIM_HASH_HOST
-}
 
 #[allow(non_upper_case_globals)]
 pub static mut spell_suggest_timeout: i32 = 5000;
@@ -274,7 +267,6 @@ unsafe fn trie_walk(
         };
         // True if a word appears in the list of banned words.
         let table = ptr::addr_of_mut!((*su).banned);
-        let hashes = hash_host() as *const _;
         let was_banned = |word: *const u8| -> bool {
             let hi = hashtab::reovim_hash_lookup_host(
                 (*table).array,
@@ -282,9 +274,8 @@ unsafe fn trie_walk(
                 word,
                 strlen(word),
                 reovim_hash_hash(word),
-                hashes,
             );
-            !(*hi).key.is_null() && (*hi).key != hash_host().removed()
+            !(*hi).key.is_null() && (*hi).key != hashtab::removed()
         };
 
         let mut tword_buf = [0u8; MAXWLEN]; // good word collected so far

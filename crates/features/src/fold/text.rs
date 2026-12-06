@@ -18,14 +18,8 @@ unsafe fn white(p: *mut u8) -> *mut u8 {
 fn iswhite(c: u8) -> bool {
     c == b' ' || c == b'\t'
 }
-unsafe fn query() -> &'static QueryHost {
-    &retired::reovim_fold_query_host
-}
-unsafe fn tree() -> &'static Host {
-    unsafe { &*(*query().control()).tree() }
-}
 unsafe fn window() -> *mut c_void {
-    unsafe { *(*query().control()).current() }
+    unsafe { *super::host::current() }
 }
 unsafe fn line(lnum: i32) -> *mut u8 {
     unsafe {
@@ -37,7 +31,7 @@ unsafe fn line(lnum: i32) -> *mut u8 {
 }
 unsafe fn free(p: *mut u8) {
     unsafe {
-        (*tree().arrays()).free(p.cast());
+        reovim_base::array_host::free(p.cast());
     }
 }
 unsafe fn cleanup(base: *mut u8) {
@@ -164,7 +158,7 @@ pub(super) unsafe fn get_text(
             );
             retired::reovim_fold_native_set_number(retired::VV_FOLDLEVEL, level as i64);
             if !(*state).error {
-                let current = (*query().control()).current().cast_mut();
+                let current = super::host::current().cast_mut();
                 let saved_window = *current;
                 let saved_context = *(&raw const crate::startup::globals_retired::current_sctx)
                     .cast::<crate::value::abi_types::ScriptContext>();
@@ -310,7 +304,7 @@ pub(super) unsafe fn builtin(result: *mut Value) {
             let fmt = retired::reovim_fold_native_text_plural(true, count);
             let text_length = garray::string_len(s);
             let size = garray::string_len(fmt) + garray::string_len(dashes) + 20 + text_length;
-            let r = (*tree().arrays()).alloc(size).cast::<u8>();
+            let r = reovim_base::array_host::alloc(size).cast::<u8>();
             snprintf(r, size, fmt, dashes, count);
             let prefix = garray::string_len(r);
             ptr::copy_nonoverlapping(s, r.add(prefix), text_length + 1);
@@ -329,7 +323,7 @@ pub(super) unsafe fn builtin_result(args: *mut Value, result: *mut Value) {
         }
         (*state).entered = true;
         let n = crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_get_lnum(args).max(0);
-        let info = reovim_fold_info(window(), n, query());
+        let info = reovim_fold_info(window(), n);
         if info.lines > 0 {
             let mut buf = [0u8; 51];
             let mut vt = NativeVec {
@@ -347,7 +341,7 @@ pub(super) unsafe fn builtin_result(args: *mut Value, result: *mut Value) {
             );
             if text == buf.as_mut_ptr() {
                 let size = garray::string_len(text) + 1;
-                let allocated = (*tree().arrays()).alloc(size).cast::<u8>();
+                let allocated = reovim_base::array_host::alloc(size).cast::<u8>();
                 ptr::copy_nonoverlapping(text, allocated, size);
                 text = allocated;
             }

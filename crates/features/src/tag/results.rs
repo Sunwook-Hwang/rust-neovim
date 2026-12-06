@@ -2,23 +2,25 @@
 use super::Pointers;
 use crate::ffi::libc_ext::snprintf;
 use crate::ffi::libc_ext::strncmp;
-use crate::{
-    message::Host,
-    value::{self, Dict, List},
-};
+use crate::value::{self, Dict, List};
 use core::{ffi::c_void, mem::MaybeUninit, ptr};
-unsafe fn duplicate(m: *const Host, field: *const u8) {
+unsafe fn duplicate(field: *const u8) {
     unsafe {
-        crate::message::reovim_verbose_enter(m);
+        crate::message::reovim_verbose_enter();
         let fmt = c"Duplicate field name: %s".as_ptr().cast();
         let arg = if field.is_null() {
             c"[NULL]".as_ptr().cast()
         } else {
             field
         };
-        snprintf((*m).io_buffer(), (*m).io_capacity(), fmt, arg);
-        crate::message::reovim_smsg(0, m);
-        crate::message::reovim_verbose_leave(m);
+        snprintf(
+            crate::message::host::io_buffer(),
+            crate::message::host::io_capacity(),
+            fmt,
+            arg,
+        );
+        crate::message::reovim_smsg(0);
+        crate::message::reovim_verbose_leave();
     }
 }
 #[inline]
@@ -33,9 +35,8 @@ pub(crate) unsafe fn reovim_tag_expand(
     frame: *mut c_void,
 ) -> i32 {
     unsafe {
-        let r = &super::retired::reovim_regex_host;
         let mut size = 100;
-        let mut buffer = r.alloc(size).cast::<u8>();
+        let mut buffer = crate::regex::alloc(size).cast::<u8>();
         let slash = *pat == b'/';
         let flags = 4 | 32 | 256 | if names { 2 } else { 0 } | if slash { 0 } else { 8 };
         let filename = *(*super::retired::curbuf_ptr())
@@ -81,21 +82,19 @@ pub(crate) unsafe fn reovim_tag_expand(
                 i += 1;
             }
         }
-        r.free(buffer.cast());
+        crate::regex::free(buffer.cast());
         result
     }
 }
 unsafe fn field(d: *mut Dict, key: *const u8, start: *const u8, mut end: *const u8) -> i32 {
     unsafe {
-        let r = &super::retired::reovim_regex_host;
-        let v = &raw const crate::value::typval_retired::reovim_value_host;
-        if !value::reovim_tv_dict_find(v, d, key, -1).is_null() {
+        if !value::reovim_tv_dict_find(d, key, -1).is_null() {
             if *super::retired::p_verbose_ptr() > 0 {
-                duplicate(&raw const super::retired::reovim_message_core_host, key);
+                duplicate(key);
             }
             return 0;
         }
-        let buffer = r.alloc(super::files::MAX_PATH).cast::<u8>();
+        let buffer = crate::regex::alloc(super::files::MAX_PATH).cast::<u8>();
         let mut len = 0;
         if !start.is_null() {
             if end.is_null() {
@@ -110,8 +109,8 @@ unsafe fn field(d: *mut Dict, key: *const u8, start: *const u8, mut end: *const 
         }
         *buffer.add(len) = 0;
         let result =
-            value::reovim_tv_dict_add_str_len(v, d, key, crate::text::length(key), buffer, -1);
-        r.free(buffer.cast());
+            value::reovim_tv_dict_add_str_len(d, key, crate::text::length(key), buffer, -1);
+        crate::regex::free(buffer.cast());
         result
     }
 }
@@ -122,8 +121,6 @@ pub(crate) unsafe fn reovim_tag_get_results(
     frame: *mut c_void,
 ) -> i32 {
     unsafe {
-        let r = &super::retired::reovim_regex_host;
-        let v = &raw const crate::value::typval_retired::reovim_value_host;
         let mut count = MaybeUninit::<i32>::uninit();
         let mut matches = MaybeUninit::<*mut *mut u8>::uninit();
         let mut result = super::search::reovim_tag_find(
@@ -145,16 +142,16 @@ pub(crate) unsafe fn reovim_tag_get_results(
         for i in 0..count {
             let record = *matches.add(i as usize);
             if super::parse_match(record, t) == 0 {
-                r.free(record.cast());
+                crate::regex::free(record.cast());
                 continue;
             }
             let static_tag = super::static_tag(t);
             if prefix((*t).name, c"!_TAG_".as_ptr().cast(), 6) {
-                r.free(record.cast());
+                crate::regex::free(record.cast());
                 continue;
             }
-            let d = value::reovim_tv_dict_alloc(v);
-            value::reovim_tv_list_append_dict(v, list, d);
+            let d = value::reovim_tv_dict_alloc();
+            value::reovim_tv_list_append_dict(list, d);
             let full = super::files::reovim_tag_full_filename(t, frame);
             if field(d, c"name".as_ptr().cast(), (*t).name, (*t).name_end) == 0
                 || field(d, c"filename".as_ptr().cast(), full, ptr::null()) == 0
@@ -170,7 +167,6 @@ pub(crate) unsafe fn reovim_tag_get_results(
                     },
                 ) == 0
                 || value::reovim_tv_dict_add_nr(
-                    v,
                     d,
                     c"static".as_ptr().cast(),
                     6,
@@ -179,7 +175,7 @@ pub(crate) unsafe fn reovim_tag_get_results(
             {
                 result = 0;
             }
-            r.free(full.cast());
+            crate::regex::free(full.cast());
             if !(*t).command_end.is_null() {
                 let mut p = (*t).command_end.add(3);
                 while !matches!(*p, 0 | b'\n' | b'\r') {
@@ -219,20 +215,19 @@ pub(crate) unsafe fn reovim_tag_get_results(
                     p = p.add(crate::utf8::reovim_utf_ptr2len(p) as usize);
                 }
             }
-            r.free(record.cast());
+            crate::regex::free(record.cast());
         }
-        r.free(matches.cast());
+        crate::regex::free(matches.cast());
         result
     }
 }
 pub(crate) unsafe fn reovim_tag_length_advance(length: i32) {
     unsafe {
-        let message = &raw const super::retired::reovim_message_core_host;
         if length == i32::MAX {
-            crate::message::reovim_msg_putchar(i32::from(b'\n'), message);
-            crate::message::reovim_msg_advance(24, message);
+            crate::message::reovim_msg_putchar(i32::from(b'\n'));
+            crate::message::reovim_msg_advance(24);
         } else {
-            crate::message::reovim_msg_advance(length.wrapping_add(13), message);
+            crate::message::reovim_msg_advance(length.wrapping_add(13));
         }
     }
 }

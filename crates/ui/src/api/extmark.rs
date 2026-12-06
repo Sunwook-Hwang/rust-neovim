@@ -10,7 +10,6 @@ use crate::{
     decoration_lifecycle, extmark as marks,
     maps::{self, Map, Set},
     marktree::{self, Pair},
-    value::window::WindowHost,
 };
 use core::{
     ffi::{CStr, c_void},
@@ -85,8 +84,6 @@ pub struct ProviderOptions {
     pub refs: [i32; 9],
 }
 use crate::startup::globals_retired::{namespace_ids, namespace_localscope};
-use crate::value::expression::text::retired::reovim_text_host;
-use crate::value::window::eval_retired::REOVIM_WINDOW_HOST as reovim_window_host;
 const ONE_HL_NAME: usize = 1;
 const MANY_LIMIT: usize = 0;
 const MANY_HL_NAME: usize = 2;
@@ -168,62 +165,30 @@ unsafe fn validate_namespace(ns: i64, err: *mut Error) -> bool {
         if valid(ns as u32) {
             true
         } else {
-            helpers::invalid(
-                &crate::api::helpers::reovim_api_helpers_host,
-                err,
-                c"ns_id".as_ptr().cast(),
-                ptr::null(),
-                ns,
-                false,
-            );
+            helpers::invalid(err, c"ns_id".as_ptr().cast(), ptr::null(), ns, false);
             false
         }
     }
 }
 unsafe fn has(set: *mut Set, key: u32) -> bool {
-    unsafe {
-        maps::reovim_set_has(
-            set,
-            ptr::addr_of!(key).cast(),
-            4,
-            0,
-            crate::garray::array_host(),
-        )
-    }
+    unsafe { maps::reovim_set_has(set, ptr::addr_of!(key).cast(), 4, 0) }
 }
 unsafe fn insert(set: *mut Set, key: u32) {
     unsafe {
-        maps::reovim_set_put(
-            set,
-            ptr::addr_of!(key).cast(),
-            4,
-            0,
-            ptr::null_mut(),
-            crate::garray::array_host(),
-        );
+        maps::reovim_set_put(set, ptr::addr_of!(key).cast(), 4, 0, ptr::null_mut());
     }
 }
 unsafe fn delete(set: *mut Set, mut key: u32) {
     unsafe {
-        maps::reovim_mh_delete(
-            set,
-            ptr::addr_of_mut!(key).cast(),
-            4,
-            0,
-            crate::garray::array_host(),
-        );
+        maps::reovim_mh_delete(set, ptr::addr_of_mut!(key).cast(), 4, 0);
     }
 }
 unsafe fn push<T>(v: &mut NativeVec<T>, item: T) {
     unsafe {
         if v.size == v.capacity {
             v.capacity = if v.capacity == 0 { 2 } else { v.capacity * 2 };
-            v.items = allocation::reovim_xrealloc(
-                v.items.cast(),
-                v.capacity * mem::size_of::<T>(),
-                crate::api::helpers::helpers_hf::allocation(),
-            )
-            .cast();
+            v.items = allocation::reovim_xrealloc(v.items.cast(), v.capacity * mem::size_of::<T>())
+                .cast();
         }
         v.items.add(v.size).write(item);
         v.size += 1;
@@ -241,19 +206,10 @@ unsafe fn free_all() {
                 .keys
                 .cast::<String>()
                 .add(i);
-            allocation::reovim_xfree(
-                name.data.cast(),
-                crate::api::helpers::helpers_hf::allocation(),
-            );
+            allocation::reovim_xfree(name.data.cast());
         }
-        maps::reovim_map_destroy(
-            (&raw mut namespace_ids).cast::<crate::maps::Map>(),
-            crate::garray::array_host(),
-        );
-        maps::reovim_set_destroy(
-            (&raw mut namespace_localscope).cast::<crate::maps::Set>(),
-            crate::garray::array_host(),
-        );
+        maps::reovim_map_destroy((&raw mut namespace_ids).cast::<crate::maps::Map>());
+        maps::reovim_set_destroy((&raw mut namespace_localscope).cast::<crate::maps::Set>());
     }
 }
 unsafe fn create_namespace(name: String) -> i64 {
@@ -265,7 +221,6 @@ unsafe fn create_namespace(name: String) -> i64 {
             3,
             4,
             ptr::null_mut(),
-            crate::garray::array_host(),
         );
         if !found.is_null() && *found.cast::<i32>() > 0 {
             return *found.cast::<i32>() as i64;
@@ -274,11 +229,7 @@ unsafe fn create_namespace(name: String) -> i64 {
         *(&raw mut crate::startup::globals_retired::next_namespace_id).cast::<i32>() =
             id.wrapping_add(1);
         if name.size > 0 {
-            let key = helpers::copy_string(
-                &crate::api::helpers::reovim_api_helpers_host,
-                name,
-                ptr::null_mut(),
-            );
+            let key = helpers::copy_string(name, ptr::null_mut());
             maps::reovim_map_put_ref(
                 (&raw mut namespace_ids).cast::<crate::maps::Map>(),
                 ptr::addr_of!(key).cast(),
@@ -288,7 +239,6 @@ unsafe fn create_namespace(name: String) -> i64 {
                 ptr::addr_of!(id).cast(),
                 ptr::null_mut(),
                 ptr::null_mut(),
-                crate::garray::array_host(),
             );
         }
         id as i64
@@ -300,8 +250,7 @@ unsafe fn namespaces(arena: *mut Arena) -> Dict {
             .set
             .hash
             .keys as usize;
-        let mut out =
-            helpers::arena_dict(&crate::api::helpers::reovim_api_helpers_host, arena, count);
+        let mut out = helpers::arena_dict(arena, count);
         for i in 0..count {
             let name = *(*(&raw mut namespace_ids).cast::<crate::maps::Map>())
                 .set
@@ -343,22 +292,14 @@ unsafe fn describe(ns: i32, unknown: *const u8) -> *const u8 {
 }
 unsafe fn virtual_to_array(vt: NativeVec<VirtChunk>, hl_name: bool, arena: *mut Arena) -> Array {
     unsafe {
-        let mut out = helpers::arena_array(
-            &crate::api::helpers::reovim_api_helpers_host,
-            arena,
-            vt.size,
-        );
+        let mut out = helpers::arena_array(arena, vt.size);
         let mut i = 0;
         while i < vt.size {
             let mut j = i;
             while j < vt.size && (*vt.items.add(j)).text.is_null() {
                 j += 1;
             }
-            let mut groups = helpers::arena_array(
-                &crate::api::helpers::reovim_api_helpers_host,
-                arena,
-                if i < j { j - i + 1 } else { 0 },
-            );
+            let mut groups = helpers::arena_array(arena, if i < j { j - i + 1 } else { 0 });
             while i < j {
                 let id = (*vt.items.add(i)).highlight;
                 if id >= 0 {
@@ -370,8 +311,7 @@ unsafe fn virtual_to_array(vt: NativeVec<VirtChunk>, hl_name: bool, arena: *mut 
                 i += 1;
             }
             let chunk = *vt.items.add(i);
-            let mut value =
-                helpers::arena_array(&crate::api::helpers::reovim_api_helpers_host, arena, 2);
+            let mut value = helpers::arena_array(arena, 2);
             add(
                 &mut value,
                 Object {
@@ -410,18 +350,14 @@ unsafe fn mark_to_array(
 ) -> Array {
     unsafe {
         let start = mark.start;
-        let mut out = helpers::arena_array(&crate::api::helpers::reovim_api_helpers_host, arena, 4);
+        let mut out = helpers::arena_array(arena, 4);
         if id {
             add(&mut out, integer(start.id as i64));
         }
         add(&mut out, integer(start.pos.row as i64));
         add(&mut out, integer(start.pos.col as i64));
         if details {
-            let mut dict = helpers::arena_dict(
-                &crate::api::helpers::reovim_api_helpers_host,
-                arena,
-                36usize,
-            );
+            let mut dict = helpers::arena_dict(arena, 36usize);
             put(&mut dict, c"ns_id", integer(start.namespace as i64));
             put(
                 &mut dict,
@@ -467,11 +403,7 @@ unsafe fn get_one(
     err: *mut Error,
 ) -> Array {
     unsafe {
-        let b = helpers::reovim_api_find_buffer_by_handle(
-            &raw const crate::api::helpers::reovim_api_helpers_host,
-            buf,
-            err,
-        );
+        let b = helpers::reovim_api_find_buffer_by_handle(buf, err);
         if b.is_null() || !validate_namespace(ns, err) {
             return helpers::empty_array();
         }
@@ -493,7 +425,6 @@ unsafe fn get_index(
     err: *mut Error,
 ) -> bool {
     unsafe {
-        let a = &crate::api::helpers::reovim_api_helpers_host;
         match obj.kind {
             2 => {
                 let id = obj.data.integer;
@@ -508,13 +439,12 @@ unsafe fn get_index(
                     return true;
                 }
                 if id < 0 {
-                    helpers::invalid(a, err, c"mark id".as_ptr().cast(), ptr::null(), id, false);
+                    helpers::invalid(err, c"mark id".as_ptr().cast(), ptr::null(), id, false);
                     return false;
                 }
                 let m = marks::extmark_from_id(b, ns as u32, id as u32);
                 if m.start.pos.row < 0 {
                     helpers::invalid(
-                        a,
                         err,
                         c"mark id (not found)".as_ptr().cast(),
                         ptr::null(),
@@ -531,7 +461,6 @@ unsafe fn get_index(
                 let p = obj.data.array;
                 if p.size != 2 || (*p.items).kind != 2 || (*p.items.add(1)).kind != 2 {
                     helpers::expected(
-                        a,
                         err,
                         c"mark position".as_ptr().cast(),
                         c"2 Integer items".as_ptr().cast(),
@@ -555,7 +484,6 @@ unsafe fn get_index(
             }
             _ => {
                 helpers::expected(
-                    a,
                     err,
                     c"mark position".as_ptr().cast(),
                     c"mark id Integer or 2-item Array".as_ptr().cast(),
@@ -577,11 +505,7 @@ unsafe fn get_many(
 ) -> Array {
     unsafe {
         let empty = helpers::empty_array();
-        let b = helpers::reovim_api_find_buffer_by_handle(
-            &raw const crate::api::helpers::reovim_api_helpers_host,
-            buf,
-            err,
-        );
+        let b = helpers::reovim_api_find_buffer_by_handle(buf, err);
         if b.is_null() || (ns != -1 && !validate_namespace(ns, err)) {
             return empty;
         }
@@ -597,7 +521,6 @@ unsafe fn get_many(
                 b"highlight" => 32,
                 _ => {
                     helpers::expected(
-                        &crate::api::helpers::reovim_api_helpers_host,
                         err,
                         c"type".as_ptr().cast(),
                         c"sign, virt_text, virt_lines or highlight".as_ptr().cast(),
@@ -647,11 +570,7 @@ unsafe fn get_many(
             opts.overlap,
             backwards,
         );
-        let mut out = helpers::arena_array(
-            &crate::api::helpers::reovim_api_helpers_host,
-            arena,
-            marks.size.min(rv_limit),
-        );
+        let mut out = helpers::arena_array(arena, marks.size.min(rv_limit));
         if reverse && !backwards {
             let mut i = (marks.size as i32).wrapping_sub(1);
             while i >= 0 && out.size < rv_limit {
@@ -681,20 +600,13 @@ unsafe fn get_many(
                 );
             }
         }
-        allocation::reovim_xfree(
-            marks.items.cast(),
-            crate::api::helpers::helpers_hf::allocation(),
-        );
+        allocation::reovim_xfree(marks.items.cast());
         out
     }
 }
 unsafe fn del(buf: i32, ns: i64, id: i64, err: *mut Error) -> bool {
     unsafe {
-        let b = helpers::reovim_api_find_buffer_by_handle(
-            &raw const crate::api::helpers::reovim_api_helpers_host,
-            buf,
-            err,
-        );
+        let b = helpers::reovim_api_find_buffer_by_handle(buf, err);
         if b.is_null() || !validate_namespace(ns, err) {
             return false;
         }
@@ -703,18 +615,12 @@ unsafe fn del(buf: i32, ns: i64, id: i64, err: *mut Error) -> bool {
 }
 unsafe fn clear(buf: i32, ns: i64, start: i64, mut end: i64, err: *mut Error) {
     unsafe {
-        let b = helpers::reovim_api_find_buffer_by_handle(
-            &raw const crate::api::helpers::reovim_api_helpers_host,
-            buf,
-            err,
-        );
+        let b = helpers::reovim_api_find_buffer_by_handle(buf, err);
         if b.is_null() {
             return;
         }
-        let a = &crate::api::helpers::reovim_api_helpers_host;
         if start < 0 || start >= crate::api::helpers::helpers_hf::max_line() {
             helpers::invalid(
-                a,
                 err,
                 c"line number".as_ptr().cast(),
                 c"out of range".as_ptr().cast(),
@@ -782,7 +688,6 @@ unsafe fn parse_text(chunks: Array, err: *mut Error, width: *mut i32) -> NativeV
                     out.items = allocation::reovim_xrealloc(
                         out.items.cast(),
                         out.capacity * mem::size_of::<VirtChunk>(),
-                        crate::api::helpers::helpers_hf::allocation(),
                     )
                     .cast();
                 }
@@ -793,7 +698,6 @@ unsafe fn parse_text(chunks: Array, err: *mut Error, width: *mut i32) -> NativeV
                 let obj = *chunks.items.add(i);
                 if obj.kind != 5 {
                     helpers::expected(
-                        &crate::api::helpers::reovim_api_helpers_host,
                         err,
                         c"chunk".as_ptr().cast(),
                         helpers::typename(5),
@@ -804,7 +708,6 @@ unsafe fn parse_text(chunks: Array, err: *mut Error, width: *mut i32) -> NativeV
                 let chunk = obj.data.array;
                 if chunk.size == 0 || chunk.size > 2 || (*chunk.items).kind != 4 {
                     helpers::set_error(
-                        &crate::api::helpers::reovim_api_helpers_host,
                         err,
                         1,
                         b"Invalid chunk: expected Array with 1 or 2 Strings",
@@ -819,7 +722,6 @@ unsafe fn parse_text(chunks: Array, err: *mut Error, width: *mut i32) -> NativeV
                         let a = obj.data.array;
                         for j in 0..a.size {
                             id = helpers::reovim_api_object_to_hl_id(
-                                &raw const crate::api::helpers::reovim_api_helpers_host,
                                 *a.items.add(j),
                                 c"virt_text highlight".as_ptr().cast(),
                                 err,
@@ -836,7 +738,6 @@ unsafe fn parse_text(chunks: Array, err: *mut Error, width: *mut i32) -> NativeV
                         }
                     } else {
                         id = helpers::reovim_api_object_to_hl_id(
-                            &raw const crate::api::helpers::reovim_api_helpers_host,
                             obj,
                             c"virt_text highlight".as_ptr().cast(),
                             err,
@@ -847,8 +748,6 @@ unsafe fn parse_text(chunks: Array, err: *mut Error, width: *mut i32) -> NativeV
                     }
                 }
                 let text = crate::value::expression::text::reovim_transstr(
-                    (&raw const reovim_text_host)
-                        .cast::<crate::value::expression::text::TextHost>(),
                     if s.size > 0 {
                         s.data
                     } else {
@@ -874,11 +773,7 @@ unsafe fn parse_text(chunks: Array, err: *mut Error, width: *mut i32) -> NativeV
 }
 unsafe fn debug(buf: i32, keys: bool, dot: bool, err: *mut Error) -> String {
     unsafe {
-        let b = helpers::reovim_api_find_buffer_by_handle(
-            &raw const crate::api::helpers::reovim_api_helpers_host,
-            buf,
-            err,
-        );
+        let b = helpers::reovim_api_find_buffer_by_handle(buf, err);
         if b.is_null() {
             return helpers::empty_string();
         }
@@ -888,11 +783,10 @@ unsafe fn debug(buf: i32, keys: bool, dot: bool, err: *mut Error) -> String {
 }
 unsafe fn each_window(mut visit: impl FnMut(*mut c_void)) {
     unsafe {
-        let wh = &*(&raw const reovim_window_host).cast::<WindowHost>();
-        let mut tab = *wh.first_tab();
+        let mut tab = *crate::value::window::host::first_tab();
         while !tab.is_null() {
-            let mut win = if tab == *wh.current_tab() {
-                *wh.first_win()
+            let mut win = if tab == *crate::value::window::host::current_tab() {
+                *crate::value::window::host::first_win()
             } else {
                 *field::<*mut c_void>(tab, crate::value::window::TAB_FIRST)
             };
@@ -908,24 +802,12 @@ unsafe fn buffer_has_namespace(win: *mut c_void, ns: u32) -> bool {
     unsafe {
         let buf = *field::<*mut c_void>(win, crate::value::window::WIN_BUFFER);
         let map = field::<Map>(buf, crate::extmark::NAMESPACE);
-        !maps::reovim_map_ref(
-            map,
-            ptr::addr_of!(ns).cast(),
-            4,
-            0,
-            4,
-            ptr::null_mut(),
-            crate::garray::array_host(),
-        )
-        .is_null()
+        !maps::reovim_map_ref(map, ptr::addr_of!(ns).cast(), 4, 0, 4, ptr::null_mut()).is_null()
     }
 }
 unsafe fn changed_window(win: *mut c_void) {
     unsafe {
-        crate::cursor::viewport::reovim_changed_window_setting(
-            win,
-            (&raw const crate::cursor::viewport::retired::reovim_viewport_host),
-        );
+        crate::cursor::viewport::reovim_changed_window_setting(win);
     }
 }
 unsafe fn ns_set(ns: i64, opts: *const NamespaceOptions, err: *mut Error) {
@@ -941,13 +823,9 @@ unsafe fn ns_set(ns: i64, opts: *const NamespaceOptions, err: *mut Error) {
             let mut windows: Set = mem::zeroed();
             for i in 0..opts.wins.size {
                 let id = (*opts.wins.items.add(i)).data.integer as i32;
-                let win = helpers::reovim_api_find_window_by_handle(
-                    &raw const crate::api::helpers::reovim_api_helpers_host,
-                    id,
-                    err,
-                );
+                let win = helpers::reovim_api_find_window_by_handle(id, err);
                 if win.is_null() {
-                    maps::reovim_set_destroy(&mut windows, crate::garray::array_host());
+                    maps::reovim_set_destroy(&mut windows);
                     return;
                 }
                 maps::reovim_set_put(
@@ -956,7 +834,6 @@ unsafe fn ns_set(ns: i64, opts: *const NamespaceOptions, err: *mut Error) {
                     mem::size_of::<*mut c_void>(),
                     1,
                     ptr::null_mut(),
-                    crate::garray::array_host(),
                 );
             }
             each_window(|win| {
@@ -965,7 +842,6 @@ unsafe fn ns_set(ns: i64, opts: *const NamespaceOptions, err: *mut Error) {
                     ptr::addr_of!(win).cast(),
                     mem::size_of::<*mut c_void>(),
                     1,
-                    crate::garray::array_host(),
                 );
                 let set = field::<Set>(win, 48usize);
                 let present = has(set, ns);
@@ -982,7 +858,7 @@ unsafe fn ns_set(ns: i64, opts: *const NamespaceOptions, err: *mut Error) {
                     }
                 }
             });
-            maps::reovim_set_destroy(&mut windows, crate::garray::array_host());
+            maps::reovim_set_destroy(&mut windows);
         }
         let present = has(
             (&raw mut namespace_localscope).cast::<crate::maps::Set>(),
@@ -1031,8 +907,7 @@ unsafe fn ns_get(ns: i64, arena: *mut Arena, err: *mut Error) -> NamespaceOption
                 count += 1;
             }
         });
-        let mut wins =
-            helpers::arena_array(&crate::api::helpers::reovim_api_helpers_host, arena, count);
+        let mut wins = helpers::arena_array(arena, count);
         each_window(|win| {
             if has(field::<Set>(win, 48usize), ns as u32) {
                 add(
@@ -1059,7 +934,6 @@ export!(reovim_api_parse_virt_text,parse_text,(chunks:Array,err:*mut Error,width
 unsafe fn range(err: *mut Error, name: &CStr) -> bool {
     unsafe {
         helpers::invalid(
-            &crate::api::helpers::reovim_api_helpers_host,
             err,
             name.as_ptr().cast(),
             c"out of range".as_ptr().cast(),
@@ -1101,7 +975,6 @@ unsafe fn set_mark(
     err: *mut Error,
 ) -> i64 {
     unsafe {
-        let a = &crate::api::helpers::reovim_api_helpers_host;
         let mut hl = inline_highlight();
         let mut sign = sign_highlight();
         let mut vt: decoration::VirtText = mem::zeroed();
@@ -1112,11 +985,7 @@ unsafe fn set_mark(
         let mut has_hl = false;
         let mut multiple = false;
         let result = (|| -> Result<u32, ()> {
-            let b = helpers::reovim_api_find_buffer_by_handle(
-                &raw const crate::api::helpers::reovim_api_helpers_host,
-                buf,
-                err,
-            );
+            let b = helpers::reovim_api_find_buffer_by_handle(buf, err);
             if b.is_null() || !validate_namespace(ns, err) {
                 return Err(());
             }
@@ -1126,7 +995,6 @@ unsafe fn set_mark(
             if has(SET_ID) {
                 if o.id <= 0 {
                     helpers::expected(
-                        a,
                         err,
                         c"id".as_ptr().cast(),
                         c"positive Integer".as_ptr().cast(),
@@ -1140,7 +1008,7 @@ unsafe fn set_mark(
             let mut alias = false;
             if has(SET_END_LINE) {
                 if has(SET_END_ROW) {
-                    helpers::set_error(a, err, 1, b"cannot use both 'end_row' and 'end_line'");
+                    helpers::set_error(err, 1, b"cannot use both 'end_row' and 'end_line'");
                     return Err(());
                 }
                 o.end_row = o.end_line;
@@ -1174,7 +1042,6 @@ unsafe fn set_mark(
                     let arr = o.hl_group.data.array;
                     if arr.size > 0 {
                         hl.highlight = helpers::reovim_api_object_to_hl_id(
-                            &raw const crate::api::helpers::reovim_api_helpers_host,
                             *arr.items,
                             c"hl_group item".as_ptr().cast(),
                             err,
@@ -1185,7 +1052,6 @@ unsafe fn set_mark(
                     }
                     for i in 1..arr.size {
                         let id = helpers::reovim_api_object_to_hl_id(
-                            &raw const crate::api::helpers::reovim_api_helpers_host,
                             *arr.items.add(i),
                             c"hl_group item".as_ptr().cast(),
                             err,
@@ -1199,7 +1065,6 @@ unsafe fn set_mark(
                     }
                 } else {
                     hl.highlight = helpers::reovim_api_object_to_hl_id(
-                        &raw const crate::api::helpers::reovim_api_helpers_host,
                         o.hl_group,
                         c"hl_group".as_ptr().cast(),
                         err,
@@ -1234,12 +1099,10 @@ unsafe fn set_mark(
                     if hl.conceal_char == 0
                         || !crate::unicode::reovim_isprint(
                             ch,
-                            (*(&raw const reovim_text_host)
-                                .cast::<crate::value::expression::text::TextHost>())
-                            .chartab(),
+                            crate::value::expression::text::chartab(),
                         )
                     {
-                        helpers::set_error(a, err, 1, b"conceal char has to be printable");
+                        helpers::set_error(err, 1, b"conceal char has to be printable");
                         return Err(());
                     }
                 }
@@ -1248,7 +1111,7 @@ unsafe fn set_mark(
                 hl.flags |= 128;
                 has_hl = true;
                 if o.conceal_lines.size > 0 && *o.conceal_lines.data != 0 {
-                    helpers::set_error(a, err, 1, b"conceal_lines has to be an empty string");
+                    helpers::set_error(err, 1, b"conceal_lines has to be an empty string");
                     return Err(());
                 }
             }
@@ -1267,7 +1130,6 @@ unsafe fn set_mark(
                     b"right_align" => 4,
                     _ => {
                         helpers::invalid(
-                            a,
                             err,
                             c"virt_text_pos".as_ptr().cast(),
                             o.virt_text_pos.data,
@@ -1298,7 +1160,6 @@ unsafe fn set_mark(
                     b"blend" => {
                         if vt.position == 2 {
                             helpers::set_error(
-                                a,
                                 err,
                                 1,
                                 b"cannot use 'blend' hl_mode with inline virtual text",
@@ -1308,14 +1169,7 @@ unsafe fn set_mark(
                         3
                     }
                     _ => {
-                        helpers::invalid(
-                            a,
-                            err,
-                            c"hl_mode".as_ptr().cast(),
-                            o.hl_mode.data,
-                            0,
-                            true,
-                        );
+                        helpers::invalid(err, c"hl_mode".as_ptr().cast(), o.hl_mode.data, 0, true);
                         return Err(());
                     }
                 };
@@ -1327,7 +1181,6 @@ unsafe fn set_mark(
                     b"trunc" => {}
                     _ => {
                         helpers::invalid(
-                            a,
                             err,
                             c"virt_lines_overflow".as_ptr().cast(),
                             o.virt_lines_overflow.data,
@@ -1344,7 +1197,6 @@ unsafe fn set_mark(
                     let obj = *lines.items.add(i);
                     if obj.kind != 5 {
                         helpers::expected(
-                            a,
                             err,
                             c"virt_text_line".as_ptr().cast(),
                             helpers::typename(5),
@@ -1382,11 +1234,9 @@ unsafe fn set_mark(
                     ptr::null_mut(),
                     sign.text.as_mut_ptr(),
                     o.sign_text.data,
-                    &raw const crate::signs::retired::reovim_sign_host,
                 ) == 0
                 {
                     helpers::invalid(
-                        a,
                         err,
                         c"sign_text".as_ptr().cast(),
                         c"".as_ptr().cast(),
@@ -1400,7 +1250,6 @@ unsafe fn set_mark(
             let right = !has(SET_RIGHT_GRAVITY) || o.right_gravity;
             if line2 == -1 && col2 == -1 && has(SET_END_RIGHT_GRAVITY) {
                 helpers::set_error(
-                    a,
                     err,
                     1,
                     b"cannot set end_right_gravity without end_row or end_col",
@@ -1413,10 +1262,7 @@ unsafe fn set_mark(
                 has_hl = true;
             }
             if has(SET_URL) {
-                url = helpers::reovim_api_string_to_cstr(
-                    &raw const crate::api::helpers::reovim_api_helpers_host,
-                    o.url,
-                );
+                url = helpers::reovim_api_string_to_cstr(o.url);
                 has_hl = true;
             }
             if o.ui_watched {
@@ -1440,11 +1286,7 @@ unsafe fn set_mark(
                 len = if o.ephemeral {
                     crate::api::helpers::helpers_hf::max_column() as i32
                 } else {
-                    crate::storage::memline::reovim_ml_get_length(
-                        b,
-                        line as i32 + 1,
-                        crate::api::helpers::helpers_hf::storage(),
-                    )
+                    crate::storage::memline::reovim_ml_get_length(b, line as i32 + 1)
                 };
             }
             if col == -1 {
@@ -1464,11 +1306,7 @@ unsafe fn set_mark(
                     len = if o.ephemeral {
                         crate::api::helpers::helpers_hf::max_column() as i32
                     } else {
-                        crate::storage::memline::reovim_ml_get_length(
-                            b,
-                            line2 + 1,
-                            crate::api::helpers::helpers_hf::storage(),
-                        )
+                        crate::storage::memline::reovim_ml_get_length(b, line2 + 1)
                     };
                 } else if line2 as i64 == count {
                     len = 0;
@@ -1525,7 +1363,6 @@ unsafe fn set_mark(
             } else {
                 if o.ephemeral {
                     helpers::set_error(
-                        a,
                         err,
                         0,
                         b"cannot set emphemeral mark outside of a decoration provider",
@@ -1562,7 +1399,6 @@ unsafe fn set_mark(
                     let arr = o.hl_group.data.array;
                     for i in (1..arr.size).rev() {
                         let id = helpers::reovim_api_object_to_hl_id(
-                            &raw const crate::api::helpers::reovim_api_helpers_host,
                             *arr.items.add(i),
                             c"hl_group item".as_ptr().cast(),
                             err,
@@ -1640,10 +1476,7 @@ unsafe fn set_mark(
                 decoration::reovim_clear_virttext(&mut vt.data.text);
                 decoration::reovim_clear_virtlines(&mut vl.data.lines);
                 if !url.is_null() {
-                    allocation::reovim_xfree(
-                        url.cast(),
-                        crate::api::helpers::helpers_hf::allocation(),
-                    );
+                    allocation::reovim_xfree(url.cast());
                 }
                 0
             }
@@ -1658,14 +1491,13 @@ unsafe fn text_width(p: *const u8) -> usize {
             return 0;
         }
         let g = &crate::grid::controller::GridCtl;
-        let o = &*g.options();
         let widths = crate::value::mbyte::retired::reovim_width_options();
         crate::unicode::reovim_string_cells(
             p,
             0,
             false,
             &widths,
-            o.unicode_property(),
+            crate::options::host::unicode_property(),
             crate::grapheme::utf8proc_grapheme_break_stateful,
             *g.arabic() != 0 && *g.bidi() == 0,
         )
@@ -1786,11 +1618,7 @@ pub unsafe fn set_diag_location_extmarks(
             kind: -1,
             message: ptr::null_mut(),
         };
-        let b = helpers::reovim_api_find_buffer_by_handle(
-            &raw const crate::api::helpers::reovim_api_helpers_host,
-            buf,
-            &mut err,
-        );
+        let b = helpers::reovim_api_find_buffer_by_handle(buf, &mut err);
         if b.is_null() || !validate_namespace(ns, &mut err) {
             if err.kind != -1 {
                 helpers::api_clear_error(&mut err);
@@ -1802,19 +1630,18 @@ pub unsafe fn set_diag_location_extmarks(
             return false;
         }
         let last_row = count - 1;
-        let storage = crate::api::helpers::helpers_hf::storage();
         // Pass 1: resolve and validate all coordinates before mutating the marktree or ID counter.
         let mut resolved = Vec::with_capacity(items.len());
         for &(lnum, col_in, end_lnum_in, end_col_in) in items {
             let row = lnum.clamp(0, last_row);
-            let row_len = crate::storage::memline::reovim_ml_get_length(b, row + 1, storage);
+            let row_len = crate::storage::memline::reovim_ml_get_length(b, row + 1);
             let col = col_in.min(row_len - 1).max(0);
 
             let mut end_row = end_lnum_in.unwrap_or(row).clamp(0, last_row);
             let end_row_len = if end_row == row {
                 row_len
             } else {
-                crate::storage::memline::reovim_ml_get_length(b, end_row + 1, storage)
+                crate::storage::memline::reovim_ml_get_length(b, end_row + 1)
             };
             let mut end_col = end_col_in.unwrap_or(col).min(end_row_len).max(0);
 
@@ -1827,7 +1654,7 @@ pub unsafe fn set_diag_location_extmarks(
                 if end_row < 0 {
                     return false;
                 }
-                end_col = crate::storage::memline::reovim_ml_get_length(b, end_row + 1, storage);
+                end_col = crate::storage::memline::reovim_ml_get_length(b, end_row + 1);
             }
 
             if end_row < row || (end_row == row && end_col < col) {
@@ -1988,11 +1815,7 @@ pub unsafe fn resolve_diag_location_extmarks(
             kind: -1,
             message: ptr::null_mut(),
         };
-        let b = helpers::reovim_api_find_buffer_by_handle(
-            &raw const crate::api::helpers::reovim_api_helpers_host,
-            buf,
-            &mut err,
-        );
+        let b = helpers::reovim_api_find_buffer_by_handle(buf, &mut err);
         if b.is_null() || !validate_namespace(location_ns, &mut err) {
             if err.kind != -1 {
                 helpers::api_clear_error(&mut err);
@@ -2043,11 +1866,7 @@ pub unsafe fn buf_loaded_line_count(buf: i32) -> Option<i32> {
             kind: -1,
             message: ptr::null_mut(),
         };
-        let b = helpers::reovim_api_find_buffer_by_handle(
-            &raw const crate::api::helpers::reovim_api_helpers_host,
-            buf,
-            &mut err,
-        );
+        let b = helpers::reovim_api_find_buffer_by_handle(buf, &mut err);
         if err.kind != -1 {
             helpers::api_clear_error(&mut err);
             return None;
@@ -2082,11 +1901,7 @@ pub unsafe fn resolve_lsp_ranges(
             kind: -1,
             message: ptr::null_mut(),
         };
-        let b = helpers::reovim_api_find_buffer_by_handle(
-            &raw const crate::api::helpers::reovim_api_helpers_host,
-            buf,
-            &mut err,
-        );
+        let b = helpers::reovim_api_find_buffer_by_handle(buf, &mut err);
         if err.kind != -1 {
             helpers::api_clear_error(&mut err);
             return false;
@@ -2099,7 +1914,6 @@ pub unsafe fn resolve_lsp_ranges(
             return false;
         }
         let count = *field::<i32>(b, crate::api::helpers::BUFFER_LINES);
-        let storage = crate::api::helpers::helpers_hf::storage();
         out_cols.clear();
         out_cols.reserve(ranges.len());
 
@@ -2107,11 +1921,11 @@ pub unsafe fn resolve_lsp_ranges(
             if lnum < 0 || lnum >= count {
                 &[]
             } else {
-                let len = crate::storage::memline::reovim_ml_get_length(b, lnum + 1, storage);
+                let len = crate::storage::memline::reovim_ml_get_length(b, lnum + 1);
                 if len <= 0 {
                     &[]
                 } else {
-                    let ptr = crate::storage::memline::reovim_ml_get_buf(b, lnum + 1, storage);
+                    let ptr = crate::storage::memline::reovim_ml_get_buf(b, lnum + 1);
                     if ptr.is_null() {
                         &[]
                     } else {
@@ -2148,12 +1962,7 @@ unsafe fn resolve_hl_group_name(name: &str, err: &mut Error) -> Option<i32> {
                 },
             },
         };
-        let id = helpers::reovim_api_object_to_hl_id(
-            &raw const crate::api::helpers::reovim_api_helpers_host,
-            obj,
-            c"hl_group".as_ptr().cast(),
-            err,
-        );
+        let id = helpers::reovim_api_object_to_hl_id(obj, c"hl_group".as_ptr().cast(), err);
         if err.kind != -1 {
             helpers::api_clear_error(err);
             return None;
@@ -2190,11 +1999,7 @@ pub unsafe fn apply_semantic_tokens_batch(
             kind: -1,
             message: ptr::null_mut(),
         };
-        let b = helpers::reovim_api_find_buffer_by_handle(
-            &raw const crate::api::helpers::reovim_api_helpers_host,
-            buf,
-            &mut err,
-        );
+        let b = helpers::reovim_api_find_buffer_by_handle(buf, &mut err);
         if b.is_null() || !validate_namespace(ns, &mut err) {
             if err.kind != -1 {
                 helpers::api_clear_error(&mut err);
@@ -2209,7 +2014,6 @@ pub unsafe fn apply_semantic_tokens_batch(
         if count <= 0 {
             return false;
         }
-        let storage = crate::api::helpers::helpers_hf::storage();
         let num_types = token_types.len();
         let num_mods = token_modifiers.len();
 
@@ -2256,11 +2060,11 @@ pub unsafe fn apply_semantic_tokens_batch(
                 if lnum < 0 || lnum >= count {
                     &[]
                 } else {
-                    let len = crate::storage::memline::reovim_ml_get_length(b, lnum + 1, storage);
+                    let len = crate::storage::memline::reovim_ml_get_length(b, lnum + 1);
                     if len <= 0 {
                         &[]
                     } else {
-                        let ptr = crate::storage::memline::reovim_ml_get_buf(b, lnum + 1, storage);
+                        let ptr = crate::storage::memline::reovim_ml_get_buf(b, lnum + 1);
                         if ptr.is_null() {
                             &[]
                         } else {
@@ -2301,7 +2105,7 @@ pub unsafe fn apply_semantic_tokens_batch(
             }
             let row = line.min(count);
             let row_len = if row < count {
-                crate::storage::memline::reovim_ml_get_length(b, row + 1, storage)
+                crate::storage::memline::reovim_ml_get_length(b, row + 1)
             } else {
                 0
             };
@@ -2311,7 +2115,7 @@ pub unsafe fn apply_semantic_tokens_batch(
                 if erow == row {
                     row_len
                 } else {
-                    crate::storage::memline::reovim_ml_get_length(b, erow + 1, storage)
+                    crate::storage::memline::reovim_ml_get_length(b, erow + 1)
                 }
             } else {
                 0
@@ -2433,11 +2237,7 @@ pub unsafe fn ephemeral_decor_context(buf: i32, ns: i64) -> Option<(*mut c_void,
             kind: -1,
             message: ptr::null_mut(),
         };
-        let b = helpers::reovim_api_find_buffer_by_handle(
-            &raw const crate::api::helpers::reovim_api_helpers_host,
-            buf,
-            &mut err,
-        );
+        let b = helpers::reovim_api_find_buffer_by_handle(buf, &mut err);
         if b.is_null() || !validate_namespace(ns, &mut err) {
             if err.kind != -1 {
                 helpers::api_clear_error(&mut err);
@@ -2564,11 +2364,7 @@ pub unsafe fn clear_diag_ns_range(buf: i32, ns: i64, start_row: i32, end_row: i3
             kind: -1,
             message: ptr::null_mut(),
         };
-        let b = helpers::reovim_api_find_buffer_by_handle(
-            &raw const crate::api::helpers::reovim_api_helpers_host,
-            buf,
-            &mut err,
-        );
+        let b = helpers::reovim_api_find_buffer_by_handle(buf, &mut err);
         if b.is_null() || !validate_namespace(ns, &mut err) {
             if err.kind != -1 {
                 helpers::api_clear_error(&mut err);
@@ -2613,11 +2409,7 @@ pub unsafe fn apply_diag_show_batch(
             kind: -1,
             message: ptr::null_mut(),
         };
-        let b = helpers::reovim_api_find_buffer_by_handle(
-            &raw const crate::api::helpers::reovim_api_helpers_host,
-            buf,
-            &mut err,
-        );
+        let b = helpers::reovim_api_find_buffer_by_handle(buf, &mut err);
         if b.is_null() {
             if err.kind != -1 {
                 helpers::api_clear_error(&mut err);
@@ -2645,7 +2437,6 @@ pub unsafe fn apply_diag_show_batch(
             return false;
         }
         let last_row = count - 1;
-        let storage = crate::api::helpers::helpers_hf::storage();
 
         // Pre-initialize per-severity DecorSignHighlight templates once for the batch.
         let mut sign_templates: [Option<crate::decoration::SignHighlight>; 5] =
@@ -2667,7 +2458,6 @@ pub unsafe fn apply_diag_show_batch(
                         ptr::null_mut(),
                         sh.text.as_mut_ptr(),
                         txt.as_ptr().cast_mut(),
-                        &raw const crate::signs::retired::reovim_sign_host,
                     ) == 0
                     {
                         return false;
@@ -2699,9 +2489,8 @@ pub unsafe fn apply_diag_show_batch(
                 if lnum != end_lnum {
                     return false;
                 }
-                let line_ptr =
-                    crate::storage::memline::reovim_ml_get_impl(b, lnum + 1, false, storage);
-                let line_len = crate::storage::memline::reovim_ml_get_length(b, lnum + 1, storage);
+                let line_ptr = crate::storage::memline::reovim_ml_get_impl(b, lnum + 1, false);
+                let line_len = crate::storage::memline::reovim_ml_get_length(b, lnum + 1);
                 if line_ptr.is_null() || line_len <= 0 {
                     return false;
                 }
@@ -2736,7 +2525,7 @@ pub unsafe fn apply_diag_show_batch(
             if let Some(uc) = ul
                 && (uc.sev_mask & bit) != 0
             {
-                let line_len = crate::storage::memline::reovim_ml_get_length(b, lnum + 1, storage);
+                let line_len = crate::storage::memline::reovim_ml_get_length(b, lnum + 1);
                 let start_col = item.col.max(0).min(line_len - 1);
                 let end_col = item.end_col.max(0);
                 let prio = uc.priorities[sev_idx];

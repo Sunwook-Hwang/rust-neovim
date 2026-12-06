@@ -9,12 +9,11 @@
 )]
 
 use super::{
-    Host, TerminalOptions, reovim_channel_callback_reader_free,
-    reovim_channel_callback_reader_start, reovim_channel_channel_all_info,
-    reovim_channel_channel_alloc, reovim_channel_channel_close, reovim_channel_channel_connect,
-    reovim_channel_channel_create_event, reovim_channel_channel_decref,
-    reovim_channel_channel_from_connection, reovim_channel_channel_from_stdio,
-    reovim_channel_channel_incref, reovim_channel_channel_info,
+    TerminalOptions, reovim_channel_callback_reader_free, reovim_channel_callback_reader_start,
+    reovim_channel_channel_all_info, reovim_channel_channel_alloc, reovim_channel_channel_close,
+    reovim_channel_channel_connect, reovim_channel_channel_create_event,
+    reovim_channel_channel_decref, reovim_channel_channel_from_connection,
+    reovim_channel_channel_from_stdio, reovim_channel_channel_incref, reovim_channel_channel_info,
     reovim_channel_channel_info_changed, reovim_channel_channel_init,
     reovim_channel_channel_job_running, reovim_channel_channel_job_start,
     reovim_channel_channel_reader_callbacks, reovim_channel_channel_send,
@@ -184,58 +183,52 @@ pub(super) use crate::filesystem::descriptors::os_write;
 pub(super) use crate::upcalls_l6_ui::reovim_upcall_l6u_cl_attach_to_restarted_server as ui_client_attach_to_restarted_server;
 
 pub(super) unsafe extern "C" fn api_free_luaref(luaref: i32) {
-    unsafe { crate::upcalls::reovim_lua_free_ref(luaref, crate::host_tables::lua_runtime()) }
-}
-
-pub static reovim_channel_host: Host = 0;
-
-fn host() -> *const Host {
-    &raw const reovim_channel_host
+    unsafe { crate::upcalls::reovim_lua_free_ref(luaref) }
 }
 
 // All 23 non-static C entry points of the retired `channel.c`.
 
 pub unsafe extern "C" fn channel_teardown() {
-    unsafe { reovim_channel_channel_teardown(host()) }
+    unsafe { reovim_channel_channel_teardown() }
 }
 
 #[cfg(feature = "exitfree")]
 pub unsafe extern "C" fn channel_free_all_mem() {
-    unsafe { super::reovim_channel_channel_free_all_mem(host()) }
+    unsafe { super::reovim_channel_channel_free_all_mem() }
 }
 
 // Exported for plugin `ffi.cdef` callers (fzf-lua).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn channel_close(id: u64, part: i32, error: *mut *const u8) -> bool {
-    unsafe { reovim_channel_channel_close(id, part, error, host()) }
+    unsafe { reovim_channel_channel_close(id, part, error) }
 }
 
 pub unsafe extern "C" fn channel_init() {
-    unsafe { reovim_channel_channel_init(host()) }
+    unsafe { reovim_channel_channel_init() }
 }
 
 pub unsafe extern "C" fn channel_alloc(kind: i32) -> *mut c_void {
-    unsafe { reovim_channel_channel_alloc(kind, host()) }
+    unsafe { reovim_channel_channel_alloc(kind) }
 }
 
 pub unsafe extern "C" fn channel_create_event(chan: *mut c_void, ext_source: *const u8) {
-    unsafe { reovim_channel_channel_create_event(chan, ext_source, host()) }
+    unsafe { reovim_channel_channel_create_event(chan, ext_source) }
 }
 
 pub unsafe extern "C" fn channel_incref(chan: *mut c_void) {
-    unsafe { reovim_channel_channel_incref(chan, host()) }
+    unsafe { reovim_channel_channel_incref(chan) }
 }
 
 pub unsafe extern "C" fn channel_decref(chan: *mut c_void) {
-    unsafe { reovim_channel_channel_decref(chan, host()) }
+    unsafe { reovim_channel_channel_decref(chan) }
 }
 
 pub unsafe extern "C" fn callback_reader_free(reader: *mut Reader) {
-    unsafe { reovim_channel_callback_reader_free(reader, host()) }
+    unsafe { reovim_channel_callback_reader_free(reader) }
 }
 
 pub unsafe extern "C" fn callback_reader_start(reader: *mut Reader, kind: *const u8) {
-    unsafe { reovim_channel_callback_reader_start(reader, kind, host()) }
+    unsafe { reovim_channel_callback_reader_start(reader, kind) }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -273,7 +266,6 @@ pub unsafe extern "C" fn channel_job_start(
             pty_height,
             env,
             status_out,
-            host(),
         )
     }
 }
@@ -297,13 +289,12 @@ pub unsafe extern "C" fn channel_connect(
             timeout,
             error,
             request.as_mut_ptr().cast(),
-            host(),
         )
     }
 }
 
 pub unsafe extern "C" fn channel_from_connection(watcher: *mut c_void) {
-    unsafe { reovim_channel_channel_from_connection(watcher, host()) }
+    unsafe { reovim_channel_channel_from_connection(watcher) }
 }
 
 pub unsafe extern "C" fn channel_from_stdio(
@@ -311,7 +302,7 @@ pub unsafe extern "C" fn channel_from_stdio(
     on_output: Reader,
     error: *mut *const u8,
 ) -> u64 {
-    unsafe { reovim_channel_channel_from_stdio(rpc, &raw const on_output, error, host()) }
+    unsafe { reovim_channel_channel_from_stdio(rpc, &raw const on_output, error) }
 }
 
 pub unsafe extern "C" fn channel_send(
@@ -321,7 +312,7 @@ pub unsafe extern "C" fn channel_send(
     data_owned: bool,
     error: *mut *const u8,
 ) -> usize {
-    unsafe { reovim_channel_channel_send(id, data, len, data_owned, error, host()) }
+    unsafe { reovim_channel_channel_send(id, data, len, data_owned, error) }
 }
 
 pub unsafe extern "C" fn on_channel_data(
@@ -331,7 +322,7 @@ pub unsafe extern "C" fn on_channel_data(
     data: *mut c_void,
     eof: bool,
 ) -> usize {
-    unsafe { reovim_channel_on_channel_data(stream, buf, count, data, eof, host()) }
+    unsafe { reovim_channel_on_channel_data(stream, buf, count, data, eof) }
 }
 
 pub unsafe extern "C" fn on_job_stderr(
@@ -341,29 +332,29 @@ pub unsafe extern "C" fn on_job_stderr(
     data: *mut c_void,
     eof: bool,
 ) -> usize {
-    unsafe { reovim_channel_on_job_stderr(stream, buf, count, data, eof, host()) }
+    unsafe { reovim_channel_on_job_stderr(stream, buf, count, data, eof) }
 }
 
 pub unsafe extern "C" fn channel_reader_callbacks(chan: *mut c_void, reader: *mut Reader) {
-    unsafe { reovim_channel_channel_reader_callbacks(chan, reader, host()) }
+    unsafe { reovim_channel_channel_reader_callbacks(chan, reader) }
 }
 
 pub unsafe extern "C" fn channel_terminal_alloc(buf: *mut c_void, chan: *mut c_void) {
-    unsafe { reovim_channel_channel_terminal_alloc(buf, chan, host()) }
+    unsafe { reovim_channel_channel_terminal_alloc(buf, chan) }
 }
 
 pub unsafe extern "C" fn channel_info_changed(chan: *mut c_void, new_chan: bool) {
-    unsafe { reovim_channel_channel_info_changed(chan, new_chan, host()) }
+    unsafe { reovim_channel_channel_info_changed(chan, new_chan) }
 }
 
 pub unsafe extern "C" fn channel_job_running(id: u64) -> bool {
-    unsafe { reovim_channel_channel_job_running(id, host()) }
+    unsafe { reovim_channel_channel_job_running(id) }
 }
 
 pub unsafe extern "C" fn channel_info(id: u64, arena: *mut Arena) -> ApiDict {
-    unsafe { reovim_channel_channel_info(id, arena, host()) }
+    unsafe { reovim_channel_channel_info(id, arena) }
 }
 
 pub unsafe extern "C" fn channel_all_info(arena: *mut Arena) -> Array {
-    unsafe { reovim_channel_channel_all_info(arena, host()) }
+    unsafe { reovim_channel_channel_all_info(arena) }
 }

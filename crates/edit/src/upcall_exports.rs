@@ -59,12 +59,12 @@ e!(
 e!(
     reovim_upcall_l5e_m_get_global_marks,
     (a: V),
-    m::reovim_get_global_marks(a.cast(), &raw const mr::reovim_mark_host)
+    m::reovim_get_global_marks(a.cast())
 );
 e!(
     reovim_upcall_l5e_m_get_buf_local_marks,
     (a: V, b: V),
-    m::reovim_get_buf_local_marks(a, b.cast(), &raw const mr::reovim_mark_host)
+    m::reovim_get_buf_local_marks(a, b.cast())
 );
 
 // Callbacks named by the tables `reovim-state` generates (`options_table.rs`, `eval_funcs.rs`).

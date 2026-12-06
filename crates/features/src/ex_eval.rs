@@ -18,73 +18,77 @@ pub struct ExceptionState {
     pub try_level: i32,
     pub errors: i32,
 }
-#[repr(C)]
-pub struct ExceptionHost(pub u8);
 macro_rules! export {
-    ($name:ident,($($argument:ident:$typ:ty),*)->$ret:ty,$h:ident,$body:block)=> {
+    ($name:ident,($($argument:ident:$typ:ty),*)->$ret:ty,$body:block)=> {
         /// # Safety
         /// Arguments, Native slots and services follow the original Ex contract.
-        pub unsafe extern "C-unwind" fn $name($($argument:$typ,)*host:*const ExceptionHost)->$ret {
-            unsafe {let $h=&*host;$body}
+        pub unsafe extern "C-unwind" fn $name($($argument:$typ),*)->$ret {
+            #[allow(unused_imports)]
+            use self::retired::exc;
+            unsafe { $body }
         }
     };
 }
-export!(reovim_aborting,()->bool,h,{(*h.errors()!=0 && *h.force_abort()) || *h.interrupted() || *h.thrown()});
-export!(reovim_update_force_abort,()->(),h,{if *h.cause_abort() {*h.force_abort()=true;}});
-export!(reovim_should_abort,(result:i32)->bool,h,{(result==0 && *h.try_level()!=0 && *h.silent()==0) || reovim_aborting(h)});
-export!(reovim_aborted_in_try,()->bool,h,{*h.force_abort()});
-export!(reovim_discard_pending_return,(value:*mut Value)->(),h,{reovim_tv_free(h.values(),value);});
-export!(reovim_free_msglist,(messages:*mut Message)->(),h,{
+export!(reovim_aborting,()->bool,{(*exc::errors()!=0 && *exc::force_abort()) || *exc::interrupted() || *exc::thrown()});
+export!(reovim_update_force_abort,()->(),{if *exc::cause_abort() {*exc::force_abort()=true;}});
+export!(reovim_should_abort,(result:i32)->bool,{(result==0 && *exc::try_level()!=0 && *exc::silent()==0) || reovim_aborting()});
+export!(reovim_aborted_in_try,()->bool,{*exc::force_abort()});
+export!(reovim_discard_pending_return,(value:*mut Value)->(),{reovim_tv_free(value);});
+export!(reovim_free_msglist,(messages:*mut Message)->(),{
     let mut messages = messages;
     while !messages.is_null() {
         let next=(*messages).next;
-        (*h.allocation()).free((*messages).message.cast());
-        (*h.allocation()).free((*messages).source.cast());
-        (*h.allocation()).free(messages.cast());
+        reovim_base::allocation::ops::free((*messages).message.cast());
+        reovim_base::allocation::ops::free((*messages).source.cast());
+        reovim_base::allocation::ops::free(messages.cast());
         messages=next;
     }
 });
-export!(reovim_free_global_msglist,()->(),h,{
-    reovim_free_msglist(**h.messages(),h);
-    **h.messages()=ptr::null_mut();
+export!(reovim_free_global_msglist,()->(),{
+    reovim_free_msglist(**exc::messages());
+    **exc::messages()=ptr::null_mut();
 });
-export!(reovim_exception_state_save,(state:*mut ExceptionState)->(),h,{
-    (*state).current= *h.current();
-    (*state).thrown= *h.thrown();
-    (*state).rethrow= *h.rethrow();
-    (*state).try_level= *h.try_level();
-    (*state).errors= *h.errors();
+export!(reovim_exception_state_save,(state:*mut ExceptionState)->(),{
+    (*state).current= *exc::current();
+    (*state).thrown= *exc::thrown();
+    (*state).rethrow= *exc::rethrow();
+    (*state).try_level= *exc::try_level();
+    (*state).errors= *exc::errors();
 });
-export!(reovim_exception_state_restore,(state:*const ExceptionState)->(),h,{
-    if *h.thrown() {(h.handle_throw())();}
-    *h.current()=(*state).current;
-    *h.thrown()=(*state).thrown;
-    *h.rethrow()=(*state).rethrow;
-    *h.try_level()=(*state).try_level;
-    *h.errors()=(*state).errors;
+export!(reovim_exception_state_restore,(state:*const ExceptionState)->(),{
+    if *exc::thrown() {(exc::handle_throw())();}
+    *exc::current()=(*state).current;
+    *exc::thrown()=(*state).thrown;
+    *exc::rethrow()=(*state).rethrow;
+    *exc::try_level()=(*state).try_level;
+    *exc::errors()=(*state).errors;
 });
-export!(reovim_exception_state_clear,()->(),h,{
-    *h.current()=ptr::null_mut();*h.thrown()=false;*h.rethrow()=false;*h.try_level()=0;*h.errors()=0;
+export!(reovim_exception_state_clear,()->(),{
+    *exc::current()=ptr::null_mut();*exc::thrown()=false;*exc::rethrow()=false;*exc::try_level()=0;*exc::errors()=0;
 });
-unsafe fn stack_field<T>(stack: *mut c_void, index: usize, h: &ExceptionHost) -> *mut T {
-    unsafe { stack.cast::<u8>().add(*h.stack_offsets().add(index)).cast() }
+unsafe fn stack_field<T>(stack: *mut c_void, index: usize) -> *mut T {
+    unsafe {
+        stack
+            .cast::<u8>()
+            .add(*retired::exc::stack_offsets().add(index))
+            .cast()
+    }
 }
-export!(reovim_rewind_conditionals,(stack:*mut c_void,index:i32,kind:i32,level:*mut i32)->(),h,{
-    while *stack_field::<i32>(stack,0,h)>index {
-        let position=*stack_field::<i32>(stack,0,h) as usize;
-        if *stack_field::<i32>(stack,1,h).add(position)&kind!=0 {*level-=1;}
-        if *stack_field::<i32>(stack,1,h).add(*stack_field::<i32>(stack,0,h) as usize)&16!=0 {
-            (h.free_for())(*stack_field::<*mut c_void>(stack,2,h).add(*stack_field::<i32>(stack,0,h) as usize));
+export!(reovim_rewind_conditionals,(stack:*mut c_void,index:i32,kind:i32,level:*mut i32)->(),{
+    while *stack_field::<i32>(stack,0)>index {
+        let position=*stack_field::<i32>(stack,0) as usize;
+        if *stack_field::<i32>(stack,1).add(position)&kind!=0 {*level-=1;}
+        if *stack_field::<i32>(stack,1).add(*stack_field::<i32>(stack,0) as usize)&16!=0 {
+            (exc::free_for())(*stack_field::<*mut c_void>(stack,2).add(*stack_field::<i32>(stack,0) as usize));
         }
-        *stack_field::<i32>(stack,0,h)-=1;
+        *stack_field::<i32>(stack,0)-=1;
     }
 });
-export!(reovim_get_end_emsg,(stack:*mut c_void)->*const u8,h,{
-    let flags=*stack_field::<i32>(stack,1,h).add(*stack_field::<i32>(stack,0,h) as usize);
-    (h.end_error())(if flags&8!=0 {0}else if flags&16!=0 {1}else {2})
+export!(reovim_get_end_emsg,(stack:*mut c_void)->*const u8,{
+    let flags=*stack_field::<i32>(stack,1).add(*stack_field::<i32>(stack,0) as usize);
+    (exc::end_error())(if flags&8!=0 {0}else if flags&16!=0 {1}else {2})
 });
-export!(reovim_has_loop_cmd,(text:*const u8)->bool,h,{
-    let _ = h;
+export!(reovim_has_loop_cmd,(text:*const u8)->bool,{
     let mut text = text;
     loop {
         while matches!(*text,b' '|b'\t'|b':') {text=text.add(1);}
@@ -181,5 +185,5 @@ pub mod try_commands;
 pub mod retired;
 
 pub unsafe fn aborting() -> bool {
-    unsafe { reovim_aborting(&raw const self::retired::reovim_ex_exception_host) }
+    unsafe { reovim_aborting() }
 }

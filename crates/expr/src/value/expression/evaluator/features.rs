@@ -29,11 +29,13 @@ pub unsafe extern "C" fn reovim_has_wsl() -> bool {
 /// Native feature data, values and provider services follow the has() builtin contract.
 pub unsafe extern "C" fn reovim_f_has(args: *mut Value, ret: *mut Value) {
     unsafe {
-        let _e = &*vars::retired::reovim_evaluator_host.expression();
-        let v = &crate::value::typval_retired::reovim_value_host;
         let mut buf = [0u8; 65];
-        let p = crate::value::reovim_tv_get_string_buf_chk(v, args, buf.as_mut_ptr());
-        let name = if p.is_null() { v.empty() } else { p };
+        let p = crate::value::reovim_tv_get_string_buf_chk(args, buf.as_mut_ptr());
+        let name = if p.is_null() {
+            crate::value::host::empty()
+        } else {
+            p
+        };
         let mut known = true;
         let mut found = false;
         if features_funcs_retired::reovim_feature_prefix(name, c"patch".as_ptr().cast(), 5) == 0 {
@@ -93,7 +95,7 @@ pub unsafe extern "C" fn reovim_f_has(args: *mut Value, ret: *mut Value) {
         }
         if !known {
             let shell = ptr::addr_of_mut!(
-                (*vars::retired::reovim_evaluator_host.variable_slot(SHELL_ERROR)).value
+                (*crate::value::expression::evaluator::eval_host::variable_slot(SHELL_ERROR)).value
             );
             // Native get_vim_var_nr reads the union during Lua bootstrap, before
             // all builtin variable type tags have been initialized.

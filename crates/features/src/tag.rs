@@ -33,8 +33,7 @@ unsafe fn cluster_len(p: *const u8) -> i32 {
         if *p < 0x80 && *p.add(1) < 0x80 {
             return 1;
         }
-        let r = &retired::reovim_regex_host;
-        let arabic = *r.arabic_shape() != 0 && *r.terminal_bidi() == 0;
+        let arabic = *crate::regex::arabic_shape() != 0 && *crate::regex::terminal_bidi() == 0;
         crate::grapheme::cluster_from_length_with::<false>(
             p,
             usize::MAX,
@@ -44,7 +43,7 @@ unsafe fn cluster_len(p: *const u8) -> i32 {
                     first,
                     second,
                     state,
-                    r.grapheme_break(),
+                    crate::regex::grapheme_break(),
                     arabic,
                 )
             },
@@ -113,7 +112,6 @@ unsafe fn extra(position: *mut *mut u8) -> i32 {
                     ptr::null_mut(),
                     ptr::null_mut(),
                     ptr::null_mut(),
-                    &raw const retired::reovim_regex_host,
                 );
                 p = if *p != first {
                     ptr::null_mut()
@@ -259,8 +257,7 @@ unsafe fn prepare(p: *mut Pattern, has_regex: bool) {
                 (*p).head_len = 0;
                 while *(*p).head.offset((*p).head_len as isize) != 0 {
                     // Keep the original repeated magic query: it is a Native option accessor.
-                    let magic =
-                        crate::options::reovim_magic_isset(retired::option_host() as *const _);
+                    let magic = crate::options::reovim_magic_isset();
                     let byte = *(*p).head.offset((*p).head_len as isize);
                     if matches!(byte, b'\\' | b'$')
                         || magic && matches!(byte, b'.' | b'[' | b'~' | b'*')
@@ -277,10 +274,7 @@ unsafe fn prepare(p: *mut Pattern, has_regex: bool) {
         (*p).matched.prog = if has_regex {
             crate::regex::reovim_vim_regcomp(
                 (*p).pattern,
-                i32::from(crate::options::reovim_magic_isset(
-                    retired::option_host() as *const _
-                )),
-                &raw const retired::reovim_regex_host,
+                i32::from(crate::options::reovim_magic_isset()),
             )
         } else {
             ptr::null_mut()

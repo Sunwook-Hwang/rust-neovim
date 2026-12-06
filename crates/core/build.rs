@@ -582,9 +582,7 @@ fn api_dispatch_wrappers(
 #[unsafe(no_mangle)]\n\
 pub static method_handlers: SyncHandlers<0> = SyncHandlers([]);\n\
 pub(super) static REOVIM_API_METHOD_POSITIONS: [u8; 1] = [0];\n\
-pub(super) static REOVIM_API_METHOD_RANGES: [[[u16; 2]; 128]; 1] = [[[0; 2]; 128]; 1];\n\
-#[unsafe(no_mangle)]\n\
-pub static reovim_api_dispatch_host: Host = 0;\n";
+pub(super) static REOVIM_API_METHOD_RANGES: [[[u16; 2]; 128]; 1] = [[[0; 2]; 128]; 1];\n";
         fs::write(out_dir.join("api_dispatch_wrappers.rs"), stub)
             .expect("write api_dispatch_wrappers.rs");
         return;
@@ -821,12 +819,6 @@ pub static reovim_api_dispatch_host: Host = 0;\n";
         code.push_str("],\n");
     }
     code.push_str("];\n");
-    writeln!(
-        code,
-        "#[unsafe(no_mangle)]\n\
-         pub static reovim_api_dispatch_host: Host = 0;"
-    )
-    .unwrap();
 
     // Emit extern declarations for all called API functions
     let mut header =

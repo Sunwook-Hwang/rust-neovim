@@ -12,10 +12,12 @@ use super::{
     search::reovim_tag_find,
     stack::{Entry, reovim_tag_stack_free, reovim_tag_stack_get, reovim_tag_stack_set},
 };
+pub(super) use crate::paths::retired::{
+    entry_path_full_compare as path_full_compare, entry_simplify_filename as simplify_filename,
+};
 use crate::{
     garray::GArray,
-    hashtab::HashHost,
-    options::{OptionHost, OptionSet},
+    options::OptionSet,
     paths::file_search,
     startup::globals_retired,
     value::{
@@ -23,7 +25,6 @@ use crate::{
         abi_types::{Mark, MarkView as View},
         mbyte::Position,
         typval_retired::reovim_dictionary_number_buffer as dict_num_buf,
-        window::{WindowHost, eval_retired::REOVIM_WINDOW_HOST},
     },
 };
 use core::{
@@ -31,20 +32,6 @@ use core::{
     mem::{MaybeUninit, size_of},
     ptr,
 };
-
-pub(super) use crate::decoration_provider::reovim_message_core_host;
-pub(super) use crate::paths::retired::{
-    entry_path_full_compare as path_full_compare, entry_simplify_filename as simplify_filename,
-};
-pub(super) use crate::regex::{reovim_regex_boundary_host, reovim_regex_host};
-pub(super) use crate::search::patterns::retired::reovim_search_host;
-pub(super) use crate::value::mbyte::retired::reovim_mbyte_host;
-pub(super) use crate::value::typval_retired::reovim_value_host;
-pub(super) use crate::value::window::retired::reovim_window_control_host;
-
-use crate::options::retired::REOVIM_OPTION_HOST;
-
-use crate::foundations::hashtab_retired::REOVIM_HASH_HOST;
 
 #[inline]
 pub(super) unsafe fn vim_findfile_cleanup(ctx: *mut c_void) {
@@ -83,19 +70,6 @@ pub(super) unsafe fn vim_findfile_init(
         )
         .cast()
     }
-}
-
-#[inline]
-pub(super) fn option_host() -> &'static OptionHost {
-    &REOVIM_OPTION_HOST.0
-}
-#[inline]
-pub(super) fn hash_host() -> &'static HashHost {
-    &REOVIM_HASH_HOST
-}
-#[inline]
-pub(super) fn window_host() -> &'static WindowHost {
-    &REOVIM_WINDOW_HOST
 }
 
 macro_rules! global_ptr {

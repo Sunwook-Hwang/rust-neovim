@@ -19,14 +19,12 @@ pub unsafe fn expand_env_save_opt(source: *mut u8, one: bool) -> *mut u8 {
     unsafe { crate::environment::expand::expand_env_save_opt_c(source.cast_const().cast(), one) }
 }
 use crate::message::emsg;
-use crate::upcalls_l4_eval::reovim_upcall_l4e_x_set_vim_var_nr as set_vim_var_nr;
-
-pub use crate::foundations::garray_retired::reovim_array_host;
 use crate::profile::report::{reovim_profile_command, reovim_profile_dump};
 use crate::runtime::retired::exestack;
 pub(crate) use crate::runtime::retired::{c_get_scriptname as get_scriptname, script_items};
 pub(crate) use crate::text::strings_retired::reovim_text_gettext;
 pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_x_ex_breakadd as ex_breakadd;
+use crate::upcalls_l4_eval::reovim_upcall_l4e_x_set_vim_var_nr as set_vim_var_nr;
 pub use crate::upcalls_l4_eval::{
     reovim_upcall_l4e_x_func_tbl_get as func_tbl_get,
     reovim_upcall_l4e_x_get_current_funccal as get_current_funccal,
@@ -121,12 +119,6 @@ pub(crate) unsafe extern "C" fn reovim_profile_error(message: *const u8) {
     }
 }
 
-#[unsafe(no_mangle)]
-pub static reovim_profile_host: u8 = 0;
-
-#[unsafe(no_mangle)]
-pub static reovim_startup_host: u8 = 0;
-
 #[allow(dead_code)]
 #[repr(transparent)]
 pub struct Address(*const ());
@@ -168,13 +160,6 @@ pub static reovim_profile_native_constants: [usize; 11] = [
     size_of::<ScriptContext>(),
     50,
 ];
-
-fn profile() -> *const owner::ProfileHost {
-    (&raw const reovim_profile_host).cast()
-}
-fn startup() -> *const startup::StartupHost {
-    (&raw const reovim_startup_host).cast()
-}
 
 // Exported C entry points of the retired file.
 macro_rules! entry {
@@ -222,39 +207,39 @@ entry!("prof_input_start", prof_input_start, () -> (),
 entry!("prof_input_end", prof_input_end, () -> (),
     owner::reovim_profile_input_end(&raw mut reovim_profile_input_wait_time,
         &raw mut reovim_profile_wait_time, os_hrtime));
-entry!("prof_def_func", prof_def_func, () -> bool, owner::reovim_profile_script_force(profile()));
+entry!("prof_def_func", prof_def_func, () -> bool, owner::reovim_profile_script_force());
 entry!("func_do_profile", func_do_profile, (fp: *mut c_void) -> (),
-    owner::reovim_profile_function_init(fp.cast(), profile()));
+    owner::reovim_profile_function_init(fp.cast()));
 entry!("prof_child_enter", prof_child_enter, (tm: *mut u64) -> (),
-    owner::reovim_profile_child_enter(tm, profile()));
+    owner::reovim_profile_child_enter(tm));
 entry!("prof_child_exit", prof_child_exit, (tm: *mut u64) -> (),
-    owner::reovim_profile_child_exit(tm, profile()));
+    owner::reovim_profile_child_exit(tm));
 entry!("func_line_start", func_line_start, (cookie: *mut c_void) -> (),
-    owner::reovim_profile_function_line_start(cookie, profile()));
+    owner::reovim_profile_function_line_start(cookie));
 entry!("func_line_exec", func_line_exec, (cookie: *mut c_void) -> (),
     owner::reovim_profile_function_line_exec(cookie));
 entry!("func_line_end", func_line_end, (cookie: *mut c_void) -> (),
-    owner::reovim_profile_function_line_end(cookie, profile()));
+    owner::reovim_profile_function_line_end(cookie));
 entry!("profile_init", profile_init, (si: *mut c_void) -> (),
-    owner::reovim_profile_script_init(si, profile()));
+    owner::reovim_profile_script_init(si));
 entry!("script_prof_save", script_prof_save, (tm: *mut u64) -> (),
-    owner::reovim_profile_script_save(tm, profile()));
+    owner::reovim_profile_script_save(tm));
 entry!("script_prof_restore", script_prof_restore, (tm: *const u64) -> (),
-    owner::reovim_profile_script_restore(tm, profile()));
+    owner::reovim_profile_script_restore(tm));
 entry!("profile_dump", profile_dump, () -> (), reovim_profile_dump());
 entry!("script_line_start", script_line_start, () -> (),
-    owner::reovim_profile_script_line_start(profile()));
+    owner::reovim_profile_script_line_start());
 entry!("script_line_exec", script_line_exec, () -> (),
-    owner::reovim_profile_script_line_exec(profile()));
+    owner::reovim_profile_script_line_exec());
 entry!("script_line_end", script_line_end, () -> (),
-    owner::reovim_profile_script_line_end(profile()));
+    owner::reovim_profile_script_line_end());
 entry!("time_push", time_push, (rel: *mut u64, start: *mut u64) -> (),
-    startup::reovim_startup_push(rel, start, startup()));
+    startup::reovim_startup_push(rel, start));
 entry!("time_pop", time_pop, (tp: u64) -> (), startup::reovim_startup_pop(tp, &raw mut g_prev_time));
 entry!("time_start", time_start, (message: *const u8) -> (),
-    startup::reovim_startup_start(message, startup()));
+    startup::reovim_startup_start(message));
 entry!("time_msg", time_msg, (mesg: *const u8, start: *const u64) -> (),
-    startup::reovim_startup_message(mesg, start, startup()));
+    startup::reovim_startup_message(mesg, start));
 entry!("time_init", time_init, (fname: *const u8, proc_name: *const u8) -> (),
-    startup::reovim_startup_init(fname, proc_name, startup()));
-entry!("time_finish", time_finish, () -> (), startup::reovim_startup_finish(startup()));
+    startup::reovim_startup_init(fname, proc_name));
+entry!("time_finish", time_finish, () -> (), startup::reovim_startup_finish());

@@ -46,10 +46,8 @@ pub unsafe extern "C-unwind" fn nvim_ui_term_event(
         if CStr::from_ptr(event.data.cast()).to_bytes() != b"termresponse" {
             return;
         }
-        let helpers = &helpers::reovim_api_helpers_host;
         if value.kind != 4 {
             helpers::expected(
-                helpers,
                 error,
                 c"termresponse".as_ptr().cast(),
                 helpers::reovim_api_api_typename(4),
@@ -59,7 +57,6 @@ pub unsafe extern "C-unwind" fn nvim_ui_term_event(
         }
         let response = value.data.string;
         crate::value::expression::evaluator::reovim_set_vim_var_string(
-            crate::api::helpers::helpers_hf::evaluator(),
             VV_TERMRESPONSE,
             response.data,
             response.size as isize,

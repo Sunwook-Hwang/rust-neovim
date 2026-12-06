@@ -68,8 +68,7 @@ pub(super) unsafe extern "C" fn reovim_diff_write(
                 *tabs.flags & 4 != 0,
             ));
         }
-        let w = tabs.windows();
-        if frames_locked(w) {
+        if frames_locked() {
             return 0;
         }
         if end < 0 {
@@ -98,7 +97,6 @@ pub(super) unsafe extern "C" fn reovim_diff_write(
             false,
             false,
             true,
-            w,
         );
         *h.modifiers = i32::from(had_modifiers);
         reovim_free_string_option(*format);

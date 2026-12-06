@@ -8,13 +8,7 @@ const IDENT: i32 = 1;
 const STRING: i32 = 2;
 const EVAL: i32 = 4;
 
-unsafe fn find_is_eval_item(
-    _: &NormalHost,
-    p: *const u8,
-    col: *mut i32,
-    nesting: *mut i32,
-    dir: i32,
-) -> bool {
+unsafe fn find_is_eval_item(p: *const u8, col: *mut i32, nesting: *mut i32, dir: i32) -> bool {
     unsafe {
         let (open, close) = if dir < 0 { (b']', b'[') } else { (b'[', b']') };
         if *p == open {
@@ -43,7 +37,6 @@ unsafe fn find_is_eval_item(
 export!(reovim_find_is_eval_item,find_is_eval_item,(p:*const u8,col:*mut i32,nesting:*mut i32,dir:i32) -> bool);
 
 unsafe fn find_ident_at_pos(
-    h: &NormalHost,
     win: *mut c_void,
     lnum: i32,
     start: i32,
@@ -52,12 +45,10 @@ unsafe fn find_ident_at_pos(
     flags: i32,
 ) -> usize {
     unsafe {
-        let messages = &*h.messages();
         let buffer = load(win, crate::value::window::WIN_BUFFER);
-        let line =
-            crate::storage::memline::reovim_ml_get_buf(buffer, lnum, crate::host_tables::memline());
+        let line = crate::storage::memline::reovim_ml_get_buf(buffer, lnum);
         // 'iskeyword' always comes from the current buffer, even for another window.
-        let chartab = field::<u64>(*h.current_buf(), 5592_usize);
+        let chartab = field::<u64>(*crate::value::normal_mode::host::current_buf(), 5592_usize);
         let class = |p| {
             crate::unicode::reovim_mb_class(
                 p,
@@ -93,16 +84,12 @@ unsafe fn find_ident_at_pos(
             };
             while col > 0 && kind != 0 {
                 let mut prev = col - 1;
-                prev -= crate::value::mbyte::reovim_utf_head_off(
-                    line,
-                    line.add(prev as usize),
-                    messages.mbyte(),
-                );
+                prev -= crate::value::mbyte::reovim_utf_head_off(line, line.add(prev as usize));
                 let p = line.add(prev as usize);
                 let previous_kind = class(p);
                 if kind != previous_kind
                     && (pass == 0 || previous_kind == 0 || flags & IDENT != 0)
-                    && (!eval || prev == 0 || !find_is_eval_item(h, p, &mut prev, &mut nesting, -1))
+                    && (!eval || prev == 0 || !find_is_eval_item(p, &mut prev, &mut nesting, -1))
                 {
                     break;
                 }
@@ -142,9 +129,7 @@ unsafe fn find_ident_at_pos(
                 current != 0
             };
             if !(matches
-                || eval
-                    && col <= cursor_offset
-                    && find_is_eval_item(h, p, &mut col, &mut nesting, 1))
+                || eval && col <= cursor_offset && find_is_eval_item(p, &mut col, &mut nesting, 1))
             {
                 break;
             }
@@ -156,17 +141,15 @@ unsafe fn find_ident_at_pos(
 export!(reovim_find_ident_at_pos,find_ident_at_pos,(win:*mut c_void,lnum:i32,start:i32,text:*mut *mut u8,textcol:*mut i32,flags:i32) -> usize);
 
 pub(super) unsafe fn find_ident_under_cursor(
-    h: &NormalHost,
     text: *mut *mut u8,
     flags: i32,
     offset: *mut i32,
 ) -> usize {
     unsafe {
         let mut col = 0;
-        let current = *cursor(h);
+        let current = *cursor();
         let len = find_ident_at_pos(
-            h,
-            *h.current_win(),
+            *crate::value::normal_mode::host::current_win(),
             current.line,
             current.col,
             text,
@@ -178,14 +161,14 @@ pub(super) unsafe fn find_ident_under_cursor(
             flags,
         );
         if !offset.is_null() {
-            *offset = (*cursor(h)).col - col;
+            *offset = (*cursor()).col - col;
         }
         len
     }
 }
 export!(reovim_find_ident_under_cursor,find_ident_under_cursor,(text:*mut *mut u8,flags:i32,offset:*mut i32) -> usize);
 
-unsafe fn is_ident(_: &NormalHost, line: *const u8, offset: i32) -> bool {
+unsafe fn is_ident(line: *const u8, offset: i32) -> bool {
     unsafe {
         let mut comment = false;
         let mut quote = 0;
@@ -218,20 +201,19 @@ unsafe fn is_ident(_: &NormalHost, line: *const u8, offset: i32) -> bool {
 }
 export!(reovim_is_ident,is_ident,(line:*const u8,offset:i32) -> bool);
 
-unsafe fn do_nv_ident(h: &NormalHost, first: i32, second: i32) {
+unsafe fn do_nv_ident(first: i32, second: i32) {
     unsafe {
         let mut operator: OperatorArguments = core::mem::zeroed();
         let mut cmd: Command = core::mem::zeroed();
         cmd.operator = &mut operator;
         cmd.character = first;
         cmd.next = second;
-        nv_ident(h, &mut cmd);
+        nv_ident(&mut cmd);
     }
 }
 export!(reovim_do_nv_ident,do_nv_ident,(first:i32,second:i32) -> ());
 
 unsafe fn find_decl(
-    h: &NormalHost,
     word: *mut u8,
     len: usize,
     local: bool,
@@ -239,7 +221,6 @@ unsafe fn find_decl(
     mut flags: i32,
 ) -> bool {
     unsafe {
-        let search = &crate::search::patterns::retired::reovim_search_host;
         // Preserve the spelling before moving the cursor, which can replace the cached line.
         let word_chars = crate::value::normal_mode::retired::vim_iswordp(word);
         let mut pattern = Vec::with_capacity(len + 7);
@@ -253,20 +234,22 @@ unsafe fn find_decl(
             pattern.extend_from_slice(br"\>");
         }
         pattern.push(0);
-        let origin = *cursor(h);
+        let origin = *cursor();
         let wrap = (&raw mut (*crate::value::textobject_retired::p_ws())).replace(0);
-        let smart = search.smartcase().cast_mut().replace(0);
+        let smart = crate::search::patterns::retired::smartcase()
+            .cast_mut()
+            .replace(0);
         let mut inclusive = false;
         let paragraph_line;
         if !local
             || !textobject::reovim_findpar(&mut inclusive, BACKWARD, 1, i32::from(b'{'), false)
         {
             crate::value::normal_mode::retired::setpcmark();
-            (*cursor(h)).line = 1;
+            (*cursor()).line = 1;
             paragraph_line = 1;
         } else {
-            paragraph_line = (*cursor(h)).line;
-            while (*cursor(h)).line > 1 {
+            paragraph_line = (*cursor()).line;
+            while (*cursor()).line > 1 {
                 let mut p =
                     (crate::value::normal_mode::retired::get_cursor_line_ptr)().cast::<u8>();
                 while matches!(*p, b' ' | b'\t') {
@@ -275,16 +258,16 @@ unsafe fn find_decl(
                 if *p == 0 {
                     break;
                 }
-                (*cursor(h)).line -= 1;
+                (*cursor()).line -= 1;
             }
         }
-        (*cursor(h)).col = 0;
+        (*cursor()).col = 0;
         let mut candidate = None;
         let found = loop {
             let matched = crate::search::patterns::reovim_searchit(
-                *h.current_win(),
-                *h.current_buf(),
-                cursor(h),
+                *crate::value::normal_mode::host::current_win(),
+                *crate::value::normal_mode::host::current_buf(),
+                cursor(),
                 ptr::null_mut(),
                 FORWARD,
                 pattern.as_mut_ptr(),
@@ -293,96 +276,85 @@ unsafe fn find_decl(
                 flags,
                 2,
                 ptr::null_mut(),
-                search,
             ) != 0
-                && (*cursor(h)).line < origin.line;
+                && (*cursor()).line < origin.line;
             if !matched {
                 if let Some(pos) = candidate {
-                    *cursor(h) = pos;
+                    *cursor() = pos;
                     break true;
                 }
                 break false;
             }
             if this_block {
-                let travel = i64::from(origin.line - (*cursor(h)).line + 1);
+                let travel = i64::from(origin.line - (*cursor()).line + 1);
                 let end = crate::search::patterns::reovim_findmatchlimit(
                     ptr::null_mut(),
                     i32::from(b'}'),
                     2,
                     travel,
-                    search,
                 );
                 if !end.is_null() && (*end).line < origin.line {
-                    *cursor(h) = *end;
+                    *cursor() = *end;
                     continue;
                 }
             }
             if crate::value::normal_mode::retired::callbacks::comment_leader(
                 (crate::value::normal_mode::retired::get_cursor_line_ptr)().cast(),
             ) {
-                (*cursor(h)).line += 1;
-                (*cursor(h)).col = 0;
+                (*cursor()).line += 1;
+                (*cursor()).col = 0;
                 continue;
             }
             let valid = is_ident(
-                h,
                 (crate::value::normal_mode::retired::get_cursor_line_ptr)().cast(),
-                (*cursor(h)).col,
+                (*cursor()).col,
             );
             if !valid && let Some(pos) = candidate {
-                *cursor(h) = pos;
+                *cursor() = pos;
                 break true;
             }
             if valid && !local {
                 break true;
             }
-            if valid && (*cursor(h)).line >= paragraph_line {
+            if valid && (*cursor()).line >= paragraph_line {
                 if let Some(pos) = candidate {
-                    *cursor(h) = pos;
+                    *cursor() = pos;
                 }
                 break true;
             }
-            candidate = valid.then(|| *cursor(h));
+            candidate = valid.then(|| *cursor());
             flags &= !0x100; // SEARCH_START
         };
         if found {
-            set_curswant_later(h, true);
+            set_curswant_later(true);
             crate::value::normal_mode::retired::reset_search_dir();
         } else {
-            *cursor(h) = origin;
+            *cursor() = origin;
         }
         (*crate::value::textobject_retired::p_ws()) = wrap;
-        *search.smartcase().cast_mut() = smart;
+        *crate::search::patterns::retired::smartcase().cast_mut() = smart;
         found
     }
 }
 export!(reovim_find_decl,find_decl,(word:*mut u8,len:usize,local:bool,this_block:bool,flags:i32)->bool);
 
-pub(super) unsafe fn nv_gd(h: &NormalHost, oa: *mut OperatorArguments, next: i32, this_block: i32) {
+pub(super) unsafe fn nv_gd(oa: *mut OperatorArguments, next: i32, this_block: i32) {
     unsafe {
         let mut word = ptr::null_mut();
-        let len = find_ident_under_cursor(h, &mut word, IDENT, ptr::null_mut());
-        if len == 0
-            || !find_decl(
-                h,
-                word,
-                len,
-                next == i32::from(b'd'),
-                this_block != 0,
-                0x100,
-            )
-        {
-            clearopbeep(h, oa.cast());
+        let len = find_ident_under_cursor(&mut word, IDENT, ptr::null_mut());
+        if len == 0 || !find_decl(word, len, next == i32::from(b'd'), this_block != 0, 0x100) {
+            clearopbeep(oa.cast());
             return;
         }
-        if crate::value::normal_mode::retired::callbacks::fdo_has(*h.fdo_ids().add(1))
-            && crate::value::normal_mode::retired::callbacks::key_typed()
+        if crate::value::normal_mode::retired::callbacks::fdo_has(
+            *crate::value::normal_mode::host::fdo_ids().add(1),
+        ) && crate::value::normal_mode::retired::callbacks::key_typed()
             && (*oa).operation == OP_NOP
         {
             crate::value::normal_mode::retired::foldOpenCursor();
         }
         if crate::value::normal_mode::retired::callbacks::show_search_count() {
-            *h.clear_cmdline() = true;
+            *crate::value::normal_mode::host::clear_cmdline() = true;
         }
     }
 }
@@ -391,7 +363,6 @@ export!(reovim_nv_gd,nv_gd,(oa:*mut OperatorArguments,next:i32,this_block:i32)->
 // Build the keyword command while the selected text and 'keywordprg' are owned by
 // the caller. Opening a terminal tab can run autocommands that replace either.
 unsafe fn keyword_prefix(
-    _h: &NormalHost,
     count: i32,
     program: &[u8],
     help: bool,
@@ -440,7 +411,6 @@ unsafe fn keyword_prefix(
 
 #[allow(clippy::too_many_arguments)]
 unsafe fn nv_k_getcmd(
-    h: &NormalHost,
     cap: *mut Command,
     kp: *const u8,
     help: bool,
@@ -455,10 +425,10 @@ unsafe fn nv_k_getcmd(
         let program = core::ffi::CStr::from_ptr(kp.cast()).to_bytes().to_vec();
         let bytes = core::slice::from_raw_parts(*word, n).to_vec();
         let mut prefix = Vec::new();
-        let Some(skip) = keyword_prefix(h, (*cap).count, &program, help, ex, &bytes, &mut prefix)
+        let Some(skip) = keyword_prefix((*cap).count, &program, help, ex, &bytes, &mut prefix)
         else {
             *word = (*word).wrapping_add(n);
-            crate::allocation::reovim_xfree(buf.cast(), (*h.messages()).allocation());
+            crate::allocation::reovim_xfree(buf.cast());
             return 0;
         };
         // nv_ident reserves twice the selected byte count plus the program and numeric prefix.
@@ -472,7 +442,7 @@ unsafe fn nv_k_getcmd(
 }
 export!(reovim_nv_K_getcmd,nv_k_getcmd,(cap:*mut Command,kp:*const u8,help:bool,ex:bool,word:*mut *mut u8,n:usize,buf:*mut u8,size:usize,used:*mut usize)->usize);
 
-pub(super) unsafe fn nv_ident(h: &NormalHost, cap: *mut Command) {
+pub(super) unsafe fn nv_ident(cap: *mut Command) {
     unsafe {
         use core::ffi::CStr;
         let g = (*cap).character == i32::from(b'g');
@@ -484,10 +454,12 @@ pub(super) unsafe fn nv_ident(h: &NormalHost, cap: *mut Command) {
         let mut p = ptr::null_mut();
         let mut len = 0;
         if keyword || matches!(key, 93 | 29) {
-            if *h.visual_active() && !visual_commands::get_visual_text(h, cap, &mut p, &mut len) {
+            if *crate::value::normal_mode::host::visual_active()
+                && !visual_commands::get_visual_text(cap, &mut p, &mut len)
+            {
                 return;
             }
-            if checkclearopq(h, (*cap).operator.cast()) {
+            if checkclearopq((*cap).operator.cast()) {
                 return;
             }
         }
@@ -495,22 +467,26 @@ pub(super) unsafe fn nv_ident(h: &NormalHost, cap: *mut Command) {
         if !selected {
             let mut offset = 0;
             len = find_ident_under_cursor(
-                h,
                 &mut p,
                 if searching { IDENT | STRING } else { IDENT },
                 &mut offset,
             );
             if len == 0 {
-                clearop(h, (*cap).operator.cast());
+                clearop((*cap).operator.cast());
                 return;
             }
         }
-        let m = &*h.messages();
-        let search = &crate::search::patterns::retired::reovim_search_host;
-        let local: *const u8 = load(*h.current_buf(), 10536_usize);
-        let kp = CStr::from_ptr(if *local == 0 { *h.keywordprg() } else { local }.cast())
-            .to_bytes()
-            .to_vec();
+        let local: *const u8 = load(*crate::value::normal_mode::host::current_buf(), 10536_usize);
+        let kp = CStr::from_ptr(
+            if *local == 0 {
+                *crate::value::normal_mode::host::keywordprg()
+            } else {
+                local
+            }
+            .cast(),
+        )
+        .to_bytes()
+        .to_vec();
         let bang = kp == b":help!";
         let help = matches!(kp.as_slice(), b"" | b":he" | b":help" | b":help!");
         let ex = kp.starts_with(b":");
@@ -529,15 +505,15 @@ pub(super) unsafe fn nv_ident(h: &NormalHost, cap: *mut Command) {
         let mut skip = 0;
         if searching {
             crate::value::normal_mode::retired::setpcmark();
-            (*cursor(h)).col = p
+            (*cursor()).col = p
                 .offset_from((crate::value::normal_mode::retired::get_cursor_line_ptr)().cast())
                 as i32;
             if !g && crate::value::normal_mode::retired::vim_iswordp(p) {
                 command.extend_from_slice(br"\<");
             }
-            *search.no_smartcase() = true;
+            *crate::search::patterns::retired::no_smartcase() = true;
         } else if keyword {
-            let Some(offset) = keyword_prefix(h, (*cap).count, &kp, help, ex, &bytes, &mut command)
+            let Some(offset) = keyword_prefix((*cap).count, &kp, help, ex, &bytes, &mut command)
             else {
                 return;
             };
@@ -547,7 +523,10 @@ pub(super) unsafe fn nv_ident(h: &NormalHost, cap: *mut Command) {
             skip = offset;
         } else if key == i32::from(b']') {
             command.extend_from_slice(b"tselect ");
-        } else if load::<bool>(*h.current_buf(), crate::value::window::BUFFER_HELP) {
+        } else if load::<bool>(
+            *crate::value::normal_mode::host::current_buf(),
+            crate::value::window::BUFFER_HELP,
+        ) {
             command.extend_from_slice(b"help! ");
         } else if g {
             command.extend_from_slice(b"tjump ");
@@ -562,20 +541,19 @@ pub(super) unsafe fn nv_ident(h: &NormalHost, cap: *mut Command) {
             let mut argument = bytes[skip..].to_vec();
             argument.push(0);
             let escaped = if ex {
-                crate::completion::reovim_vim_strsave_fnameescape(argument.as_ptr(), 0, m.options())
+                crate::completion::reovim_vim_strsave_fnameescape(argument.as_ptr(), 0)
             } else {
                 crate::value::expression::text::reovim_vim_strsave_shellescape(
-                    (&raw const crate::value::expression::text::retired::reovim_text_host),
                     argument.as_ptr(),
                     true,
                     true,
                 )
             };
             command.extend_from_slice(CStr::from_ptr(escaped.cast()).to_bytes());
-            crate::allocation::reovim_xfree(escaped.cast(), m.allocation());
+            crate::allocation::reovim_xfree(escaped.cast());
         } else {
             let escapes: &[u8] = if searching {
-                match (forward, search.magic_set()) {
+                match (forward, crate::search::patterns::magic_set()) {
                     (true, true) => br"/.*~[^$\",
                     (true, false) => br"/^$\",
                     (false, true) => br"/?.*~[^$\",
@@ -584,7 +562,7 @@ pub(super) unsafe fn nv_ident(h: &NormalHost, cap: *mut Command) {
             } else if keyword {
                 b"\\|\"\n*?["
             } else if CStr::from_ptr(load(
-                *h.current_buf(),
+                *crate::value::normal_mode::host::current_buf(),
                 crate::value::window::BUFFER_FILETYPE,
             ))
             .to_bytes()
@@ -618,9 +596,7 @@ pub(super) unsafe fn nv_ident(h: &NormalHost, cap: *mut Command) {
                 let end = p.add(len);
                 let last = if end > base {
                     let prev = end.sub(1);
-                    prev.sub(
-                        crate::value::mbyte::reovim_utf_head_off(base, prev, m.mbyte()) as usize,
-                    )
+                    prev.sub(crate::value::mbyte::reovim_utf_head_off(base, prev) as usize)
                 } else {
                     end
                 };
@@ -630,10 +606,9 @@ pub(super) unsafe fn nv_ident(h: &NormalHost, cap: *mut Command) {
             }
             let n = command.len();
             command.push(0);
-            crate::input::reovim_init_history(crate::input::buffer::buffer_hf::input());
-            search.history(command.as_mut_ptr(), n);
+            crate::input::reovim_init_history();
+            crate::search::patterns::history(command.as_mut_ptr(), n);
             normal_search(
-                h,
                 cap.cast(),
                 i32::from(if forward { b'/' } else { b'?' }),
                 command.as_mut_ptr().cast(),
@@ -643,11 +618,11 @@ pub(super) unsafe fn nv_ident(h: &NormalHost, cap: *mut Command) {
             );
         } else {
             command.push(0);
-            *h.tag_at_cursor() = true;
+            *crate::value::normal_mode::host::tag_at_cursor() = true;
             crate::value::normal_mode::retired::do_cmdline_cmd(command.as_ptr());
-            *h.tag_at_cursor() = false;
+            *crate::value::normal_mode::host::tag_at_cursor() = false;
             if keyword && !ex && !help {
-                *h.restart_edit() = i32::from(b'i');
+                *crate::value::normal_mode::host::restart_edit() = i32::from(b'i');
                 crate::value::normal_mode::retired::callbacks::keyword_terminal_map();
             }
         }

@@ -1,7 +1,7 @@
 //! Direct C entry points, private `Terminal` layout, and host structs for retired `terminal.c`.
 #![allow(dead_code)]
 use super::{
-    MAIN_LOOP, REOVIM_OPTION_HOST, Terminal, Transport,
+    MAIN_LOOP, Terminal, Transport,
     cells::{self, Cells},
     emulator::Emulator,
     keys::Mouse,
@@ -14,10 +14,8 @@ use super::{
 use crate::{
     event::{multiqueue::Queue, runtime as event_runtime},
     format::output::Builder,
-    garray::array_host,
     maps::{self, Set},
     options::option_variable,
-    value::window::reovim_window_host,
 };
 use core::{
     ffi::c_void,
@@ -172,7 +170,6 @@ unsafe extern "C" fn set_put_ptr(
             size_of::<Terminal>(),
             POINTER_KIND,
             slot.cast(),
-            array_host(),
         )
     }
 }
@@ -262,8 +259,8 @@ pub(super) fn mouse() -> &'static Mouse {
 
 pub(super) fn cells() -> &'static Cells {
     CELLS.get_or_init(|| unsafe {
-        let cur = *reovim_window_host.current_buf();
-        let scbk_ptr = option_variable(&REOVIM_OPTION_HOST.0, K_OPT_SCROLLBACK, OPT_LOCAL);
+        let cur = *crate::value::window::host::current_buf();
+        let scbk_ptr = option_variable(K_OPT_SCROLLBACK, OPT_LOCAL);
         let opt = (scbk_ptr as usize).wrapping_sub(cur as usize);
         Cells {
             rows: offset_of!(TermData, sb_buffer),
@@ -345,7 +342,7 @@ pub(super) fn refresh_host() -> &'static Refresh {
             view_width: crate::value::window::WIN_VIEW_WIDTH,
             leftcol: crate::value::window::WIN_LEFTCOL,
             topline: crate::value::window::WIN_TOPLINE,
-            cursor: reovim_window_host.win_cursor(),
+            cursor: crate::value::window::host::win_cursor(),
             win_rl: crate::options::RIGHTLEFT_WINDOW,
             timer: timer_ptr,
             timer_events: timer_ptr.byte_add(event_runtime::TIME_EVENTS).cast(),
@@ -391,7 +388,7 @@ pub(super) fn owner() -> &'static Owner {
             win_buf: crate::value::window::WIN_BUFFER,
             win_next: crate::value::window::WIN_NEXT,
             status: crate::value::window::WIN_REDR_STATUS,
-            cursor: reovim_window_host.win_cursor(),
+            cursor: crate::value::window::host::win_cursor(),
             scb: crate::value::window::WIN_SCROLLBIND,
             crb: crate::value::window::WIN_CURSORBIND,
             shape: (&raw mut shape_table)

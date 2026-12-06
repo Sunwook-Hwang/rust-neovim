@@ -155,8 +155,7 @@ pub(crate) unsafe fn reovim_find_menu(
 ) -> *mut Menu {
     unsafe {
         debug_assert!(*path != 0);
-        let allocation = &raw const retired::reovim_allocation_host;
-        let saved = reovim_xstrdup(path, allocation);
+        let saved = reovim_xstrdup(path);
         let mut name = saved;
         'path: while *name != 0 {
             let next = reovim_menu_name_skip(name);
@@ -185,7 +184,7 @@ pub(crate) unsafe fn reovim_find_menu(
             debug_assert!(*name != 0);
             menu = (*menu).children;
         }
-        (*allocation).free(saved.cast());
+        reovim_base::allocation::ops::free(saved.cast());
         menu
     }
 }
@@ -193,8 +192,7 @@ pub(crate) unsafe fn reovim_find_menu(
 /// Path and Native tree follow menu_getbyname's leaf-only lookup contract.
 pub(crate) unsafe fn reovim_menu_getbyname(path: *const u8) -> *mut Menu {
     unsafe {
-        let allocation = &raw const retired::reovim_allocation_host;
-        let saved = reovim_xstrdup(path, allocation);
+        let saved = reovim_xstrdup(path);
         let mut menu = *(&raw const crate::startup::globals_retired::root_menu).cast::<*mut Menu>();
         let mut name = saved;
         let mut gave_error = false;
@@ -220,7 +218,7 @@ pub(crate) unsafe fn reovim_menu_getbyname(path: *const u8) -> *mut Menu {
             menu = (*menu).children;
             name = next;
         }
-        (*allocation).free(saved.cast());
+        reovim_base::allocation::ops::free(saved.cast());
         if menu.is_null() && !gave_error {
             retired::reovim_menu_native_tree_error(4, path);
         }
@@ -231,9 +229,8 @@ pub(crate) unsafe fn reovim_menu_getbyname(path: *const u8) -> *mut Menu {
 /// Path and Native tree follow menu_find's submenu-only lookup contract.
 pub unsafe fn reovim_menu_find(path: *const u8) -> *mut Menu {
     unsafe {
-        let allocation = &raw const retired::reovim_allocation_host;
         let mut menu = *(&raw const crate::startup::globals_retired::root_menu).cast::<*mut Menu>();
-        let saved = reovim_xstrdup(path, allocation);
+        let saved = reovim_xstrdup(path);
         let mut name = saved;
         let mut path_error = false;
         'path: while *name != 0 {
@@ -265,7 +262,7 @@ pub unsafe fn reovim_menu_find(path: *const u8) -> *mut Menu {
         if menu.is_null() && !path_error {
             retired::reovim_menu_native_tree_error(6, ptr::null());
         }
-        (*allocation).free(saved.cast());
+        reovim_base::allocation::ops::free(saved.cast());
         menu
     }
 }

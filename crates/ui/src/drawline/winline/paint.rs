@@ -6,7 +6,7 @@ use super::{
 use crate::{
     drawline::{
         ATTENTION_HIGHLIGHT, LIST_PRECEDES, LineVars, MARGIN_HIGHLIGHT, decoration_state,
-        grid_host, highlight_host, retired, screen_host, windows_host,
+        grid_host, retired, screen_host,
     },
     value::mbyte::Position,
 };
@@ -63,7 +63,6 @@ pub(super) unsafe fn kernel_paint(
     low_cache: &mut LowCombineCache,
 ) {
     unsafe {
-        let windows = &*windows_host();
         let grid = &*grid_host();
         if line.filler_todo <= 0 && line.column == width - 1 && !foldtext {
             let ext =
@@ -94,7 +93,7 @@ pub(super) unsafe fn kernel_paint(
         crate::drawline::advance_color(line, column);
         out.saved_column_attribute = -1;
         if !in_visual && search == 0 && area == 0 && line.filler_todo <= 0 {
-            let cursor = *field::<Position>(w, windows.win_cursor());
+            let cursor = *field::<Position>(w, crate::value::window::host::win_cursor());
             let highlight = if *field::<i32>(w, crate::value::window::WIN_CURSORCOLUMN) != 0
                 && column == *field::<i32>(w, crate::cursor::WIN_VIRTCOL)
                 && line.line != cursor.line
@@ -114,12 +113,9 @@ pub(super) unsafe fn kernel_paint(
             let orig_low = line.low_priority_attribute;
             let orig_high = line.character_attribute;
             if orig_low != 0 {
-                let groups = &crate::highlight_group::retired::reovim_highlight_group_host;
-                let cur_normal_bg = *groups.normal_bg();
-                let cur_normal_cterm_bg = *groups.normal_cterm_bg();
-                let cur_rgb = crate::ui::reovim_ui_rgb_attached(
-                    &raw const crate::ui::retired::reovim_ui_host,
-                );
+                let cur_normal_bg = *crate::highlight_group::normal_bg();
+                let cur_normal_cterm_bg = *crate::highlight_group::normal_cterm_bg();
+                let cur_rgb = crate::ui::reovim_ui_rgb_attached();
                 let cur_epoch = crate::highlight::core::hl_table_epoch();
                 if orig_low == low_cache.low
                     && orig_high == low_cache.high
@@ -132,12 +128,11 @@ pub(super) unsafe fn kernel_paint(
                 } else {
                     let mut low = orig_low;
                     let mut high = orig_high;
-                    let hl = &*highlight_host();
-                    let line_attr = crate::highlight::core::syn_attr2entry(low, hl);
+                    let line_attr = crate::highlight::core::syn_attr2entry(low);
                     if line_attr.rgb_bg_color >= 0 || line_attr.cterm_bg_color > 0 {
-                        let char_attr = crate::highlight::core::syn_attr2entry(high, hl);
+                        let char_attr = crate::highlight::core::syn_attr2entry(high);
                         let (normal_bg, normal_cterm_bg) = if background != 0 {
-                            let normal = crate::highlight::core::syn_attr2entry(background, hl);
+                            let normal = crate::highlight::core::syn_attr2entry(background);
                             (normal.rgb_bg_color, normal.cterm_bg_color as i32)
                         } else {
                             (cur_normal_bg, cur_normal_cterm_bg)

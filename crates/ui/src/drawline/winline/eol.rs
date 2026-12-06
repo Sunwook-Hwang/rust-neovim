@@ -5,10 +5,7 @@ use super::{
 };
 use crate::{
     decoration::{NativeVec, VirtChunk},
-    drawline::{
-        LineVars, MARGIN_HIGHLIGHT, column_offset, decoration_state, retired, screen_host,
-        windows_host,
-    },
+    drawline::{LineVars, MARGIN_HIGHLIGHT, column_offset, decoration_state, retired, screen_host},
     value::mbyte::Position,
 };
 use core::{ffi::c_void, ptr};
@@ -28,7 +25,6 @@ pub(super) unsafe fn reovim_winline_eol_highlight(
     offset: *mut i32,
 ) {
     unsafe {
-        let windows = &*windows_host();
         let previous = crate::matches::get_prevcol_hl_flag(w, screen_search(), column - 1);
         if eol_pending
             && ((area != 0
@@ -39,8 +35,11 @@ pub(super) unsafe fn reovim_winline_eol_highlight(
                             .cast::<crate::value::mbyte::Position>())
                         .line
                     || (*line).line
-                        == (*field::<Position>(*windows.current_win(), windows.win_cursor()))
-                            .line))
+                        == (*field::<Position>(
+                            *crate::value::window::host::current_win(),
+                            crate::value::window::host::win_cursor(),
+                        ))
+                        .line))
                 || previous)
         {
             if (*line).column >= width {
@@ -95,7 +94,6 @@ pub(super) unsafe fn reovim_winline_eol_finish(
     has_fold: bool,
 ) {
     unsafe {
-        let windows = &*windows_host();
         (*line).virtual_column = (*line)
             .virtual_column
             .max(start_column + (*line).column - column_offset(w));
@@ -121,7 +119,7 @@ pub(super) unsafe fn reovim_winline_eol_finish(
         let terminal =
             !(*field::<*mut c_void>(window_buffer, crate::value::window::BUF_TERMINAL)).is_null();
         let virtual_cursor = *field::<i32>(w, crate::cursor::WIN_VIRTCOL);
-        let cursor = field::<Position>(w, windows.win_cursor());
+        let cursor = field::<Position>(w, crate::value::window::host::win_cursor());
         let highlight_cursor = *field::<i32>(w, crate::value::window::WIN_CURSORCOLUMN) != 0;
         if (highlight_cursor
             && virtual_cursor >= (*line).virtual_column - (*line).conceal_offset - eol_offset
@@ -202,7 +200,7 @@ pub(super) unsafe fn reovim_winline_eol_finish(
         );
         (*line).row += 1;
         if in_current {
-            let current = *windows.current_win();
+            let current = *crate::value::window::host::current_win();
             *field::<i32>(current, CURRENT_LINE_OFFSETS[0]) = start_row;
             *field::<i32>(current, CURRENT_LINE_OFFSETS[1]) = (*line).row - start_row;
             *field::<bool>(current, CURRENT_LINE_OFFSETS[2]) = has_fold;

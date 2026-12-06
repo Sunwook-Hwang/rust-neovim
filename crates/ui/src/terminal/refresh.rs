@@ -14,7 +14,6 @@ use crate::{
         multiqueue as q,
         watchers::{time_watcher_close, time_watcher_init, time_watcher_start, time_watcher_stop},
     },
-    garray::array_host,
     maps::{Set, reovim_set_destroy},
     screen::redraw_buf_line_later,
     ui::{ui_busy_start, ui_busy_stop, ui_mode_info_set},
@@ -134,17 +133,16 @@ pub(crate) unsafe extern "C" fn reovim_terminal_init() {
     unsafe {
         let h = retired::refresh_host();
         time_watcher_init(h.main_loop, h.timer, ptr::null_mut());
-        *h.timer_events =
-            q::reovim_multiqueue_new_child(*retired::transport().events, crate::allocation::host());
+        *h.timer_events = q::reovim_multiqueue_new_child(*retired::transport().events);
     }
 }
 pub(crate) unsafe extern "C" fn reovim_terminal_teardown() {
     unsafe {
         let h = retired::refresh_host();
         time_watcher_stop(h.timer);
-        q::reovim_multiqueue_free(*h.timer_events, crate::allocation::host());
+        q::reovim_multiqueue_free(*h.timer_events);
         time_watcher_close(h.timer, None);
-        reovim_set_destroy(h.dirty, array_host());
+        reovim_set_destroy(h.dirty);
         h.dirty.write(core::mem::zeroed());
     }
 }
@@ -202,10 +200,7 @@ pub(super) unsafe fn reovim_term_movecursor(term: Terminal, row: i32, col: i32) 
 }
 pub(super) unsafe extern "C" fn reovim_terminal_check_refresh() {
     unsafe {
-        q::reovim_multiqueue_process_events(
-            *retired::refresh_host().timer_events,
-            crate::allocation::host(),
-        );
+        q::reovim_multiqueue_process_events(*retired::refresh_host().timer_events);
     }
 }
 unsafe extern "C" fn reovim_terminal_refresh_timer_cb(_timer: Terminal, _data: Terminal) {
@@ -239,14 +234,14 @@ unsafe extern "C" fn reovim_terminal_refresh_timer_cb(_timer: Terminal, _data: T
             LAST_DAMAGE_REFRESH_MS.store(next_ms, Ordering::Relaxed);
             LEADING_EDGE_BURST_COUNT.store(next_count, Ordering::Relaxed);
         }
-        reovim_set_destroy(&raw mut dirty, array_host());
+        reovim_set_destroy(&raw mut dirty);
         unblock_autocmds();
     }
 }
 unsafe extern "C" fn reovim_terminal_state_change_event(argv: *mut Terminal) {
     unsafe {
         let h = retired::refresh_host();
-        let buf = reovim_api_helpers_host.find_buffer(*argv as isize as i32);
+        let buf = crate::api::helpers::find_buffer(*argv as isize as i32);
         if !buf.is_null() && !read::<Terminal>(buf, retired::transport().buf_term).is_null() {
             redraw_buf_line_later(buf, read(buf, h.buf_lines), false);
         }
@@ -263,7 +258,6 @@ pub(crate) unsafe extern "C" fn reovim_terminal_set_state(term: Terminal, suspen
                     handler: Some(reovim_terminal_state_change_event),
                     argv,
                 },
-                crate::allocation::host(),
             );
         }
         write(term, retired::transport().suspended, suspended);
@@ -412,7 +406,7 @@ pub(super) unsafe extern "C" fn reovim_terminal_refresh_terminal(term: Terminal)
     unsafe {
         let h = retired::refresh_host();
         let t = retired::transport();
-        let buf = reovim_api_helpers_host.find_buffer(reovim_terminal_buf(term));
+        let buf = crate::api::helpers::find_buffer(reovim_terminal_buf(term));
         if buf.is_null() {
             return;
         }
@@ -434,11 +428,7 @@ pub(super) unsafe extern "C" fn reovim_terminal_refresh_terminal(term: Terminal)
                 }
             });
         }
-        q::reovim_multiqueue_move_events(
-            *t.events,
-            read(term, h.events),
-            crate::allocation::host(),
-        );
+        q::reovim_multiqueue_move_events(*t.events, read(term, h.events));
     }
 }
 pub(super) unsafe extern "C" fn reovim_terminal_refresh_cursor(term: Terminal, visible: *mut bool) {

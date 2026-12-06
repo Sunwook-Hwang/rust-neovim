@@ -1,5 +1,5 @@
 //! Retired `path.c`: under REOVIM_RUST_CORE the C file no longer compiles.
-//! Its C entry points and `reovim_native_path_host` live here.
+//! Its C entry points live here.
 #![allow(non_upper_case_globals)]
 use super::*;
 use crate::garray::GArray;
@@ -11,7 +11,6 @@ use crate::environment::access::reovim_os_getenv as os_getenv;
 pub(super) use crate::ffi::libc_ext::isalpha;
 pub(super) use crate::filesystem::operations::reovim_os_dirname as os_dirname;
 pub(super) use crate::filesystem::reovim_os_isdir as os_isdir;
-pub(super) use crate::foundations::memory_retired::reovim_allocation_host;
 pub(super) use crate::grapheme::utf8proc_grapheme_break_stateful;
 
 pub(super) const MAXPATHL: usize = 4096;
@@ -36,11 +35,6 @@ const PATHSEP_CHAR: core::ffi::c_char = b'\\' as core::ffi::c_char;
 const ENV_SEPCHAR: core::ffi::c_char = b':' as core::ffi::c_char;
 #[cfg(windows)]
 const ENV_SEPCHAR: core::ffi::c_char = b';' as core::ffi::c_char;
-
-// SAFETY: this host table holds only immutable platform metadata.
-unsafe impl Sync for NativePathHost {}
-
-pub static reovim_native_path_host: NativePathHost = NativePathHost::new();
 
 macro_rules! entry {
     ($c:literal, $name:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $body:expr) => {
@@ -136,12 +130,12 @@ entry!("path_fnamencmp", entry_path_fnamencmp,
     compare::reovim_path_fnamencmp(f1, f2, len, PLATFORM));
 entry!("concat_fnames", entry_concat_fnames,
     (f1: *const u8, f2: *const u8, sep: bool) -> *mut u8,
-    directory::reovim_path_concat(f1, f2, sep, PLATFORM, PATHSEP_CHAR, &raw const reovim_allocation_host));
+    directory::reovim_path_concat(f1, f2, sep, PLATFORM, PATHSEP_CHAR));
 entry!("concat_fnames_realloc", entry_concat_fnames_realloc,
     (f1: *mut u8, f2: *const u8, sep: bool) -> *mut u8,
-    directory::reovim_path_concat_realloc(f1, f2, sep, PLATFORM, PATHSEP_CHAR, &raw const reovim_allocation_host));
+    directory::reovim_path_concat_realloc(f1, f2, sep, PLATFORM, PATHSEP_CHAR));
 entry!("add_pathsep", entry_add_pathsep, (p: *mut u8) -> bool,
-    reovim_native_path_host.add_pathsep(p));
+    native::add_pathsep(p));
 entry!("FullName_save", entry_full_name_save, (fname: *const u8, force: bool) -> *mut u8,
     resolve::reovim_path_save_full_name(fname, force, PLATFORM));
 entry!("save_abs_path", entry_save_abs_path, (name: *const u8) -> *mut u8,
@@ -159,9 +153,9 @@ directory::reovim_path_directory_end(
 ));
 entry_unwind!("gen_expand_wildcards", entry_gen_expand_wildcards,
     (num_pat: i32, pat: *mut *mut u8, num_file: *mut i32, file: *mut *mut *mut u8, flags: i32) -> i32,
-    reovim_native_path_host.gen_expand_wildcards(num_pat, pat, num_file, file, flags));
+    native::gen_expand_wildcards(num_pat, pat, num_file, file, flags));
 entry!("FreeWild", entry_free_wild, (count: i32, files: *mut *mut u8) -> (),
-    reovim_native_path_host.free_wild(count, files));
+    native::free_wild(count, files));
 entry!("addfile", entry_addfile, (gap: *mut GArray, f: *mut u8, flags: i32) -> (),
     wildcard::reovim_path_add_file(gap, f, flags, PLATFORM));
 entry!("simplify_filename", entry_simplify_filename, (filename: *mut u8) -> usize,
@@ -175,7 +169,7 @@ entry!("path_with_url", entry_path_with_url, (fname: *const u8) -> i32,
     reovim_path_with_url(fname));
 entry!("path_with_extension", entry_path_with_extension,
     (path: *const u8, extension: *const u8) -> bool,
-    reovim_native_path_host.path_with_extension(path, extension));
+    native::path_with_extension(path, extension));
 entry!("vim_isAbsName", entry_vim_is_abs_name, (name: *const u8) -> bool,
     reovim_path_abs_name(name, PLATFORM));
 entry!("vim_FullName", entry_vim_full_name,

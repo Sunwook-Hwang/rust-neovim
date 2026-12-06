@@ -8,7 +8,6 @@ use super::*;
 /// Argument, callbacks and registration storage obey the original ex_command contract.
 pub unsafe extern "C-unwind" fn reovim_ex_command(argument: *mut u8, force: bool) {
     unsafe {
-        let alloc = &crate::foundations::memory_retired::reovim_allocation_host;
         let mut flags = 0;
         let mut default = -1;
         let mut local = 0;
@@ -31,7 +30,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_command(argument: *mut u8, force: bool
                 &mut address,
             ) == 0
             {
-                alloc.free(completion_argument.cast());
+                reovim_base::allocation::ops::free(completion_argument.cast());
                 return;
             }
             p = skipwhite(end).cast_mut();
@@ -40,7 +39,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_command(argument: *mut u8, force: bool
         let end = reovim_uc_validate_name(name);
         if end.is_null() {
             retired::reovim_usercmd_native_definition_error(0);
-            alloc.free(completion_argument.cast());
+            reovim_base::allocation::ops::free(completion_argument.cast());
             return;
         }
         let length = end.offset_from(name) as usize;
@@ -72,6 +71,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_command(argument: *mut u8, force: bool
             );
             return;
         }
-        alloc.free(completion_argument.cast());
+        reovim_base::allocation::ops::free(completion_argument.cast());
     }
 }

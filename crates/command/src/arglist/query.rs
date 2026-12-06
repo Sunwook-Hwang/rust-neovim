@@ -14,7 +14,7 @@ unsafe fn selected_list(window: *mut Value, h: &Host) -> *mut ArgList {
             0 => current_list(h),
             1 if (*window).data.number == -1 => h.global,
             _ => {
-                let win = reovim_find_win_by_nr_or_id(window, h.windows);
+                let win = reovim_find_win_by_nr_or_id(window);
                 if win.is_null() {
                     ptr::null_mut()
                 } else {
@@ -36,11 +36,10 @@ pub(super) unsafe fn reovim_arglist_argc(args: *mut Value, result: *mut Value, h
     }
 }
 
-pub(super) unsafe fn reovim_arglist_argidx(result: *mut Value, h: &Host) {
+pub(super) unsafe fn reovim_arglist_argidx(result: *mut Value, _h: &Host) {
     unsafe {
-        let w = &*h.windows;
         (*result).data.number = i64::from(load::<i32>(
-            *w.current_win(),
+            *crate::value::window::host::current_win(),
             crate::value::window::WIN_ARG_INDEX,
         ));
     }
@@ -49,7 +48,7 @@ pub(super) unsafe fn reovim_arglist_argidx(result: *mut Value, h: &Host) {
 pub(super) unsafe fn reovim_arglist_id(args: *mut Value, result: *mut Value, h: &Host) {
     unsafe {
         (*result).data.number = -1;
-        let win = reovim_find_tabwin(args, args.add(1), h.windows);
+        let win = reovim_find_tabwin(args, args.add(1));
         if !win.is_null() {
             (*result).data.number = i64::from((*list_of(win, h)).id);
         }
@@ -63,12 +62,10 @@ unsafe extern "C" fn reovim_arglist_as_list(
     h: &Host,
 ) {
     unsafe {
-        let v = (*h.windows).values();
-        let list = reovim_tv_list_alloc_ret(v, result, count as isize);
+        let list = reovim_tv_list_alloc_ret(result, count as isize);
         if !items.is_null() {
             for i in 0..count {
                 reovim_tv_list_append_string(
-                    v,
                     list,
                     reovim_arglist_name(items.add(i as usize), h),
                     -1,
@@ -93,10 +90,10 @@ pub(super) unsafe fn reovim_arglist_argv(args: *mut Value, result: *mut Value, h
         };
         (*result).kind = 2;
         (*result).data.string = ptr::null_mut();
-        let index = reovim_tv_get_number_chk((*h.windows).values(), args, ptr::null_mut()) as i32;
+        let index = reovim_tv_get_number_chk(args, ptr::null_mut()) as i32;
         if !items.is_null() && (0..count).contains(&index) {
             let name = reovim_arglist_name(items.add(index as usize), h);
-            (*result).data.string = reovim_xstrdup(name, h.allocation);
+            (*result).data.string = reovim_xstrdup(name);
         } else if index == -1 {
             reovim_arglist_as_list(items, count, result, h);
         }
@@ -140,7 +137,7 @@ pub(super) unsafe fn reovim_arglist_all(h: &Host) -> *mut u8 {
                 *out.add(len) = 0;
                 return out;
             }
-            out = reovim_xmalloc(len + 1, h.allocation).cast();
+            out = reovim_xmalloc(len + 1).cast();
         }
     }
 }

@@ -9,8 +9,7 @@
 //! extern statics.
 #![allow(dead_code, non_upper_case_globals)]
 use super::{
-    EditHost, arrow, controller, dispatch, escape, lifecycle, machine, motion, movement, redraw,
-    text, ui,
+    arrow, controller, dispatch, escape, lifecycle, machine, motion, movement, redraw, text, ui,
 };
 use crate::{decoration::ApiString, host_tables, value::mbyte::Position};
 use core::{ffi::c_void, ptr};
@@ -61,16 +60,14 @@ const B_META_INLINE: usize = 12504 + 8;
 /// mark_view_make(curwin, curwin->w_cursor))`.
 pub(super) unsafe extern "C" fn reovim_insert_exit_mark() {
     unsafe {
-        let h = (&raw const crate::value::marks::retired::reovim_mark_host);
-        let m = &*h;
-        let window = *m.current_win();
+        let window = *crate::value::marks::host::current_win();
         let cursor = *window.cast::<u8>().add(136_usize).cast::<Position>();
-        let view = crate::value::marks::reovim_mark_view_make(window, cursor, h);
-        let buffer = (*m.current_buf()).cast::<u8>();
+        let view = crate::value::marks::reovim_mark_view_make(window, cursor);
+        let buffer = (*crate::value::marks::host::current_buf()).cast::<u8>();
         let mark = buffer
             .add(B_LAST_INSERT)
             .cast::<crate::value::marks::Mark>();
-        crate::value::marks::reovim_free_fmark(ptr::read(mark), h);
+        crate::value::marks::reovim_free_fmark(ptr::read(mark));
         let cursor = *window.cast::<u8>().add(136_usize).cast::<Position>();
         ptr::write(
             mark,
@@ -87,7 +84,7 @@ pub(super) unsafe extern "C" fn reovim_insert_exit_mark() {
 /// `buf_meta_total(curbuf, kMTMetaInline) > 0`.
 pub(super) unsafe extern "C" fn reovim_insert_inline_text() -> bool {
     unsafe {
-        *(*crate::value::marks::retired::reovim_mark_host.current_buf())
+        *(*crate::value::marks::host::current_buf())
             .cast::<u8>()
             .add(B_META_INLINE)
             .cast::<u32>()
@@ -122,16 +119,16 @@ pub(super) unsafe fn arrow_used() -> *mut bool {
     crate::input::buffer::buffer_hf::arrow_used().cast_mut()
 }
 pub(super) unsafe fn no_abbr() -> *const bool {
-    unsafe { (*host_tables::option()).cmdline_no_abbreviation() }
+    crate::options::host::cmdline_no_abbreviation()
 }
 pub(super) unsafe fn km_startsel() -> *const bool {
-    unsafe { (*host_tables::option()).keymodel_start() }
+    crate::options::host::keymodel_start()
 }
 pub(super) unsafe fn ins_at_eol() -> *mut bool {
-    unsafe { (*crate::input::hosts::normal_mode()).ins_at_eol() }
+    crate::value::normal_mode::host::ins_at_eol()
 }
 pub(super) unsafe fn p_sol() -> *const i32 {
-    unsafe { (*host_tables::window()).start_of_line() }
+    crate::value::window::host::start_of_line()
 }
 pub(super) unsafe fn did_cursorhold() -> *mut bool {
     crate::input::os::os_hf::hold_triggered()
@@ -143,55 +140,26 @@ pub(super) unsafe fn reg_recording() -> *const i32 {
     crate::input::buffer::buffer_hf::recording_register()
 }
 pub(super) unsafe fn p_ch() -> *const i64 {
-    unsafe { (*host_tables::window()).command_height() }
-}
-pub(super) unsafe fn mapping_reader() -> *const crate::input::reader::MappingReaderHost {
-    crate::input::reader::rh_hf::mapping()
+    crate::value::window::host::command_height()
 }
 pub(super) unsafe fn force_restart_edit() -> *mut bool {
     crate::command::ex_docmd_retired::normal_native::force_restart()
 }
-pub(super) unsafe fn quit_host() -> *const crate::command::lifecycle::LifecycleHost {
-    crate::command::ex_docmd_retired::normal_native::lifecycle()
-}
 pub(super) unsafe fn p_ari() -> *const i32 {
-    unsafe { (*host_tables::option()).cmdline_allow_reverse() }
+    crate::options::host::cmdline_allow_reverse()
 }
 pub(super) unsafe fn cmdwin_type() -> *const i32 {
-    unsafe { (*host_tables::window()).cmdwin_type() }
+    crate::value::window::host::cmdwin_type()
 }
 pub(super) unsafe fn cmdwin_result() -> *mut i32 {
-    unsafe { (*host_tables::window()).cmdwin_result() }
+    crate::value::window::host::cmdwin_result()
 }
 pub(super) unsafe fn edit_submode_extra() -> *mut *mut u8 {
-    crate::input::complete::retired::reovim_complete_host.extra_submode()
+    crate::input::complete::host::extra_submode()
 }
 pub(super) unsafe fn p_sta() -> *const i32 {
-    unsafe { (*crate::input::hosts::normal_mode()).smarttab() }
+    crate::value::normal_mode::host::smarttab()
 }
-
-pub static reovim_edit_host: EditHost = 0;
-pub static reovim_insert_arrow_host: arrow::ArrowHost = 0;
-pub static reovim_insert_lifecycle_host: lifecycle::LifecycleHost = 0;
-pub static reovim_insert_movement_host: movement::MovementHost = 0;
-pub static reovim_insert_motion_host: motion::MotionHost = 0;
-pub static reovim_insert_controller_host: controller::ControllerHost = 0;
-pub static reovim_insert_text_host: text::InsertTextHost = 0;
-pub static reovim_insert_ui_host: ui::InsertUiHost = 0;
-pub static reovim_insert_escape_host: escape::EscapeHost = 0;
-pub static reovim_insert_redraw_host: redraw::RedrawHost = 0;
-pub static reovim_insert_entry_host: machine::EntryHost = 0;
-pub static reovim_insert_dispatch_host: dispatch::DispatchHost = 0;
-
-const EDIT: *const EditHost = &raw const reovim_edit_host;
-const ARROW: *const arrow::ArrowHost = &raw const reovim_insert_arrow_host;
-const LIFECYCLE: *const lifecycle::LifecycleHost = &raw const reovim_insert_lifecycle_host;
-const MOTION: *const motion::MotionHost = &raw const reovim_insert_motion_host;
-const CONTROLLER: *const controller::ControllerHost = &raw const reovim_insert_controller_host;
-const TEXT: *const text::InsertTextHost = &raw const reovim_insert_text_host;
-const UI: *const ui::InsertUiHost = &raw const reovim_insert_ui_host;
-const REDRAW: *const redraw::RedrawHost = &raw const reovim_insert_redraw_host;
-const ENTRY: *const machine::EntryHost = &raw const reovim_insert_entry_host;
 
 // C entry points of the retired file.
 macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
@@ -199,40 +167,40 @@ macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$b
  /// Retains the C entry point of the retired `edit.c`; same contract as the C function.
  #[unsafe(export_name = $c)] pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
 }}
-entry!("edit",entry_edit,(cmdchar:i32,startln:bool,count:i32)->bool,machine::reovim_edit(cmdchar,startln,count,ENTRY));
-entry!("ins_need_undo_get",entry_ins_need_undo_get,()->bool,super::reovim_ins_need_undo_get(EDIT));
-entry!("ins_redraw",entry_ins_redraw,(ready:bool)->(),redraw::reovim_ins_redraw(ready,REDRAW));
-entry!("edit_putchar",entry_edit_putchar,(c:i32,highlight:bool)->(),ui::reovim_edit_putchar(c,highlight,UI));
-entry!("buf_prompt_text",entry_buf_prompt_text,(buf:*const c_void)->*mut u8,super::reovim_buf_prompt_text(buf,EDIT));
-entry!("prompt_text",entry_prompt_text,()->*mut u8,super::reovim_prompt_text(EDIT));
-entry!("prompt_curpos_editable",entry_prompt_curpos_editable,()->bool,super::reovim_prompt_curpos_editable(EDIT));
-entry!("edit_unputchar",entry_edit_unputchar,()->(),ui::reovim_edit_unputchar(UI));
-entry!("display_dollar",entry_display_dollar,(col:i32)->(),ui::reovim_display_dollar(col,UI));
-entry!("undisplay_dollar",entry_undisplay_dollar,()->(),ui::reovim_undisplay_dollar(UI));
-entry!("truncate_spaces",entry_truncate_spaces,(line:*mut u8,len:usize)->(),super::reovim_truncate_spaces(line,len,EDIT));
-entry!("backspace_until_column",entry_backspace_until_column,(col:i32)->(),lifecycle::reovim_backspace_until_column(col,LIFECYCLE));
-entry!("get_literal",entry_get_literal,(no_simplify:bool)->i32,super::reovim_get_literal(no_simplify,EDIT));
-entry!("insertchar",entry_insertchar,(c:i32,flags:i32,second_indent:i32)->(),text::reovim_insertchar(c,flags,second_indent,TEXT));
-entry!("start_arrow",entry_start_arrow,(end_insert_pos:*mut Position)->(),arrow::reovim_start_arrow(end_insert_pos,ARROW));
-entry!("stop_arrow",entry_stop_arrow,()->i32,arrow::reovim_stop_arrow(ARROW));
-entry!("set_last_insert",entry_set_last_insert,(c:i32)->(),super::reovim_set_last_insert(c,EDIT));
-entry!("free_last_insert",entry_free_last_insert,()->(),super::reovim_free_last_insert(EDIT));
-entry!("beginline",entry_beginline,(flags:i32)->(),motion::reovim_beginline(flags,MOTION));
-entry!("oneright",entry_oneright,()->i32,motion::reovim_oneright(MOTION));
-entry!("oneleft",entry_oneleft,()->i32,motion::reovim_oneleft(MOTION));
-entry!("cursor_up_inner",entry_cursor_up_inner,(wp:*mut c_void,n:i32,skip_conceal:bool)->(),motion::reovim_cursor_up_inner(wp,n,skip_conceal,MOTION));
-entry!("cursor_up",entry_cursor_up,(n:i32,upd_topline:bool)->i32,motion::reovim_cursor_up(n,upd_topline,MOTION));
-entry!("cursor_down_inner",entry_cursor_down_inner,(wp:*mut c_void,n:i32,skip_conceal:bool)->(),motion::reovim_cursor_down_inner(wp,n,skip_conceal,MOTION));
-entry!("cursor_down",entry_cursor_down,(n:i32,upd_topline:bool)->i32,motion::reovim_cursor_down(n,upd_topline,MOTION));
-entry!("stuff_inserted",entry_stuff_inserted,(c:i32,count:i32,no_esc:i32)->i32,text::reovim_stuff_inserted(c,count,no_esc,TEXT));
-entry!("get_last_insert",entry_get_last_insert,()->ApiString,super::reovim_get_last_insert(EDIT));
-entry!("get_last_insert_save",entry_get_last_insert_save,()->*mut u8,super::reovim_get_last_insert_save(EDIT));
-entry!("replace_push",entry_replace_push,(str:*mut u8,len:usize)->(),super::reovim_replace_push(str,len,EDIT));
-entry!("replace_push_nul",entry_replace_push_nul,()->(),super::reovim_replace_push_nul(EDIT));
-entry!("replace_join",entry_replace_join,(off:i32)->(),super::reovim_replace_join(off,EDIT));
-entry!("ins_eol",entry_ins_eol,(c:i32)->bool,lifecycle::reovim_ins_eol(c,LIFECYCLE));
-entry!("ins_copychar",entry_ins_copychar,(lnum:i32)->i32,text::reovim_ins_copychar(lnum,TEXT));
-entry!("get_nolist_virtcol",entry_get_nolist_virtcol,()->i32,ui::reovim_get_nolist_virtcol(UI));
-entry!("get_can_cindent",entry_get_can_cindent,()->bool,super::reovim_get_can_cindent(EDIT));
-entry!("set_can_cindent",entry_set_can_cindent,(val:bool)->(),super::reovim_set_can_cindent(val,EDIT));
-entry!("ins_apply_autocmds",entry_ins_apply_autocmds,(event:i32)->i32,controller::reovim_ins_apply_autocmds(event,CONTROLLER));
+entry!("edit",entry_edit,(cmdchar:i32,startln:bool,count:i32)->bool,machine::reovim_edit(cmdchar,startln,count));
+entry!("ins_need_undo_get",entry_ins_need_undo_get,()->bool,super::reovim_ins_need_undo_get());
+entry!("ins_redraw",entry_ins_redraw,(ready:bool)->(),redraw::reovim_ins_redraw(ready));
+entry!("edit_putchar",entry_edit_putchar,(c:i32,highlight:bool)->(),ui::reovim_edit_putchar(c,highlight));
+entry!("buf_prompt_text",entry_buf_prompt_text,(buf:*const c_void)->*mut u8,super::reovim_buf_prompt_text(buf));
+entry!("prompt_text",entry_prompt_text,()->*mut u8,super::reovim_prompt_text());
+entry!("prompt_curpos_editable",entry_prompt_curpos_editable,()->bool,super::reovim_prompt_curpos_editable());
+entry!("edit_unputchar",entry_edit_unputchar,()->(),ui::reovim_edit_unputchar());
+entry!("display_dollar",entry_display_dollar,(col:i32)->(),ui::reovim_display_dollar(col));
+entry!("undisplay_dollar",entry_undisplay_dollar,()->(),ui::reovim_undisplay_dollar());
+entry!("truncate_spaces",entry_truncate_spaces,(line:*mut u8,len:usize)->(),super::reovim_truncate_spaces(line,len));
+entry!("backspace_until_column",entry_backspace_until_column,(col:i32)->(),lifecycle::reovim_backspace_until_column(col));
+entry!("get_literal",entry_get_literal,(no_simplify:bool)->i32,super::reovim_get_literal(no_simplify));
+entry!("insertchar",entry_insertchar,(c:i32,flags:i32,second_indent:i32)->(),text::reovim_insertchar(c,flags,second_indent));
+entry!("start_arrow",entry_start_arrow,(end_insert_pos:*mut Position)->(),arrow::reovim_start_arrow(end_insert_pos));
+entry!("stop_arrow",entry_stop_arrow,()->i32,arrow::reovim_stop_arrow());
+entry!("set_last_insert",entry_set_last_insert,(c:i32)->(),super::reovim_set_last_insert(c));
+entry!("free_last_insert",entry_free_last_insert,()->(),super::reovim_free_last_insert());
+entry!("beginline",entry_beginline,(flags:i32)->(),motion::reovim_beginline(flags));
+entry!("oneright",entry_oneright,()->i32,motion::reovim_oneright());
+entry!("oneleft",entry_oneleft,()->i32,motion::reovim_oneleft());
+entry!("cursor_up_inner",entry_cursor_up_inner,(wp:*mut c_void,n:i32,skip_conceal:bool)->(),motion::reovim_cursor_up_inner(wp,n,skip_conceal));
+entry!("cursor_up",entry_cursor_up,(n:i32,upd_topline:bool)->i32,motion::reovim_cursor_up(n,upd_topline));
+entry!("cursor_down_inner",entry_cursor_down_inner,(wp:*mut c_void,n:i32,skip_conceal:bool)->(),motion::reovim_cursor_down_inner(wp,n,skip_conceal));
+entry!("cursor_down",entry_cursor_down,(n:i32,upd_topline:bool)->i32,motion::reovim_cursor_down(n,upd_topline));
+entry!("stuff_inserted",entry_stuff_inserted,(c:i32,count:i32,no_esc:i32)->i32,text::reovim_stuff_inserted(c,count,no_esc));
+entry!("get_last_insert",entry_get_last_insert,()->ApiString,super::reovim_get_last_insert());
+entry!("get_last_insert_save",entry_get_last_insert_save,()->*mut u8,super::reovim_get_last_insert_save());
+entry!("replace_push",entry_replace_push,(str:*mut u8,len:usize)->(),super::reovim_replace_push(str,len));
+entry!("replace_push_nul",entry_replace_push_nul,()->(),super::reovim_replace_push_nul());
+entry!("replace_join",entry_replace_join,(off:i32)->(),super::reovim_replace_join(off));
+entry!("ins_eol",entry_ins_eol,(c:i32)->bool,lifecycle::reovim_ins_eol(c));
+entry!("ins_copychar",entry_ins_copychar,(lnum:i32)->i32,text::reovim_ins_copychar(lnum));
+entry!("get_nolist_virtcol",entry_get_nolist_virtcol,()->i32,ui::reovim_get_nolist_virtcol());
+entry!("get_can_cindent",entry_get_can_cindent,()->bool,super::reovim_get_can_cindent());
+entry!("set_can_cindent",entry_set_can_cindent,(val:bool)->(),super::reovim_set_can_cindent(val));
+entry!("ins_apply_autocmds",entry_ins_apply_autocmds,(event:i32)->i32,controller::reovim_ins_apply_autocmds(event));

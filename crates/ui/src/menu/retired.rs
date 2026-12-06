@@ -16,7 +16,6 @@ use super::ownership::Menu;
 use super::registry::reovim_ex_menu;
 use super::translation::ex_menutranslate_impl;
 use super::tree::reovim_menu_find;
-pub(super) use crate::foundations::garray_retired::reovim_array_host;
 use crate::garray::GArray;
 use crate::startup::globals_retired;
 use crate::upcalls_l6_grid::reovim_upcall_l6g_pum_show_popupmenu as dn_pum_show_popupmenu;
@@ -39,45 +38,39 @@ pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_exec_normal_cmd as 
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_restore_current_state as restore_current_state;
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_save_current_state as save_current_state;
 
-const MSG: *const crate::message::Host =
-    &raw const crate::decoration_provider::reovim_message_core_host;
 pub(super) unsafe fn msg_puts(text: *const u8) {
-    unsafe { crate::message::reovim_msg_puts(text, MSG) }
+    unsafe { crate::message::reovim_msg_puts(text) }
 }
 pub(super) unsafe fn msg_outnum(n: i32) {
-    unsafe { crate::message::reovim_msg_outnum(n, MSG) }
+    unsafe { crate::message::reovim_msg_outnum(n) }
 }
 pub(super) unsafe fn msg_puts_title(text: *const u8) {
-    unsafe { crate::message::reovim_msg_puts_title(text, MSG) }
+    unsafe { crate::message::reovim_msg_puts_title(text) }
 }
 pub unsafe fn msg_outtrans(text: *const u8, hl_id: i32, hist: bool) -> i32 {
-    unsafe { crate::message::reovim_msg_outtrans(text, hl_id, hist, MSG) }
+    unsafe { crate::message::reovim_msg_outtrans(text, hl_id, hist) }
 }
 pub(super) unsafe fn msg_puts_hl(text: *const u8, hl_id: i32, hist: bool) {
-    unsafe { crate::message::reovim_msg_puts_hl(text, hl_id, hist, MSG) }
+    unsafe { crate::message::reovim_msg_puts_hl(text, hl_id, hist) }
 }
 pub(super) unsafe fn msg_outtrans_special(text: *const u8, from: bool, maxlen: i32) -> i32 {
-    unsafe { crate::message::reovim_msg_outtrans_special(text, from, maxlen, MSG) }
+    unsafe { crate::message::reovim_msg_outtrans_special(text, from, maxlen) }
 }
 pub(super) unsafe fn str2special_save(
     text: *const u8,
     replace_spaces: bool,
     replace_lt: bool,
 ) -> *mut u8 {
-    unsafe { crate::message::reovim_str2special_save(text, replace_spaces, replace_lt, MSG) }
+    unsafe { crate::message::reovim_str2special_save(text, replace_spaces, replace_lt) }
 }
 pub(super) use crate::autocmd::retired::apply_autocmds;
-pub(super) use crate::foundations::memory_retired::reovim_allocation_host;
-pub(super) use crate::keycodes::retired::reovim_key_host;
 pub(super) use crate::message::{emsg, msg_putchar};
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_x_del_menutrans_vars as del_menutrans_vars;
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_buf_ins_typebuf as ins_typebuf;
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_st_get_real_state as get_real_state;
 pub(super) use crate::upcalls_l6_ui::reovim_upcall_l6u_c_update_menu as ui_call_update_menu;
 pub(super) use crate::value::mbyte::retired::utfc_ptr2len;
-pub(super) use crate::value::typval_retired::{
-    entry_tv_get_string_chk as tv_get_string_chk, reovim_value_host,
-};
+pub(super) use crate::value::typval_retired::entry_tv_get_string_chk as tv_get_string_chk;
 
 /// `HLF_D` and `HLF_8` (highlight_defs.h).
 const HLF_D: i32 = 5;

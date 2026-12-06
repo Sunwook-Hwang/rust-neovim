@@ -9,7 +9,7 @@
 )]
 
 use super::{
-    MouseClicks, OsHost, reovim_cursorhold_event, reovim_fast_breakcheck, reovim_input_available,
+    MouseClicks, reovim_cursorhold_event, reovim_fast_breakcheck, reovim_input_available,
     reovim_input_blocking, reovim_input_enqueue_raw, reovim_input_read_cb, reovim_input_start,
     reovim_line_breakcheck, reovim_os_breakcheck, reovim_os_char_avail, reovim_os_isatty,
 };
@@ -92,20 +92,11 @@ unsafe extern "C" fn input_read_cb(
     data: *mut c_void,
     at_eof: bool,
 ) -> usize {
-    unsafe {
-        reovim_input_read_cb(
-            stream,
-            buf,
-            c,
-            data,
-            at_eof,
-            &raw const reovim_os_input_host,
-        )
-    }
+    unsafe { reovim_input_read_cb(stream, buf, c, data, at_eof) }
 }
 
 unsafe extern "C" fn cursorhold_event(argv: *mut *mut c_void) {
-    unsafe { reovim_cursorhold_event(argv, &raw const reovim_os_input_host) }
+    unsafe { reovim_cursorhold_event(argv) }
 }
 
 pub(super) unsafe fn reovim_os_stream_start(stream: *mut c_void) {
@@ -114,7 +105,6 @@ pub(super) unsafe fn reovim_os_stream_start(stream: *mut c_void) {
             stream,
             Some(input_read_cb),
             ptr::null_mut(),
-            &raw const crate::input::edit::reovim_rstream_host,
         )
     }
 }
@@ -128,7 +118,6 @@ pub(super) unsafe fn reovim_os_queue_hold() {
                 handler: Some(cursorhold_event),
                 argv: [ptr::null_mut(); 10],
             },
-            crate::allocation::host(),
         );
     }
 }
@@ -137,40 +126,38 @@ pub(super) unsafe fn reovim_os_is_terminal(descriptor: i32) -> bool {
     legacy::guess_handle(descriptor) == UV_TTY
 }
 
-pub static reovim_os_input_host: OsHost = 0;
-
 pub unsafe extern "C" fn input_start() {
-    unsafe { reovim_input_start(&raw const reovim_os_input_host) }
+    unsafe { reovim_input_start() }
 }
 
 pub unsafe extern "C" fn os_char_avail() -> bool {
-    unsafe { reovim_os_char_avail(&raw const reovim_os_input_host) }
+    unsafe { reovim_os_char_avail() }
 }
 
 pub unsafe extern "C" fn os_breakcheck() {
-    unsafe { reovim_os_breakcheck(&raw const reovim_os_input_host) }
+    unsafe { reovim_os_breakcheck() }
 }
 
 pub unsafe extern "C" fn line_breakcheck() {
-    unsafe { reovim_line_breakcheck(&raw const reovim_os_input_host) }
+    unsafe { reovim_line_breakcheck() }
 }
 
 pub unsafe extern "C" fn fast_breakcheck() {
-    unsafe { reovim_fast_breakcheck(&raw const reovim_os_input_host) }
+    unsafe { reovim_fast_breakcheck() }
 }
 
 pub unsafe extern "C" fn os_isatty(fd: i32) -> bool {
-    unsafe { reovim_os_isatty(fd, &raw const reovim_os_input_host) }
+    unsafe { reovim_os_isatty(fd) }
 }
 
 pub unsafe extern "C" fn input_available() -> usize {
-    unsafe { reovim_input_available(&raw const reovim_os_input_host) }
+    unsafe { reovim_input_available() }
 }
 
 pub unsafe extern "C" fn input_enqueue_raw(data: *const u8, size: usize) {
-    unsafe { reovim_input_enqueue_raw(data, size, &raw const reovim_os_input_host) }
+    unsafe { reovim_input_enqueue_raw(data, size) }
 }
 
 pub unsafe extern "C" fn input_blocking() -> bool {
-    unsafe { reovim_input_blocking(&raw const reovim_os_input_host) }
+    unsafe { reovim_input_blocking() }
 }

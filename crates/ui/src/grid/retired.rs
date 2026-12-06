@@ -56,14 +56,7 @@ pub(super) unsafe extern "C" fn reovim_grid_glyph_insert(buf: *const u8, len: us
         data: buf.cast_mut(),
         size: len,
     };
-    unsafe {
-        crate::maps::reovim_mh_put_glyph(
-            &raw mut glyph_cache,
-            key,
-            &mut status,
-            &raw const crate::profile_retired::reovim_array_host,
-        )
-    }
+    unsafe { crate::maps::reovim_mh_put_glyph(&raw mut glyph_cache, key, &mut status) }
 }
 pub(super) unsafe extern "C" fn reovim_grid_glyph_at(idx: u32) -> *const u8 {
     unsafe {
@@ -75,20 +68,10 @@ pub(super) unsafe extern "C" fn reovim_grid_glyph_count() -> usize {
     unsafe { glyph_cache.hash.keys as usize }
 }
 pub(super) unsafe extern "C" fn reovim_grid_glyph_destroy() {
-    unsafe {
-        crate::maps::reovim_set_destroy(
-            &raw mut glyph_cache,
-            &raw const crate::profile_retired::reovim_array_host,
-        )
-    }
+    unsafe { crate::maps::reovim_set_destroy(&raw mut glyph_cache) }
 }
 pub(super) unsafe extern "C" fn reovim_grid_glyph_clear() {
-    unsafe {
-        crate::maps::reovim_mh_clear(
-            &raw mut glyph_cache.hash,
-            &raw const crate::profile_retired::reovim_array_host,
-        )
-    }
+    unsafe { crate::maps::reovim_mh_clear(&raw mut glyph_cache.hash) }
 }
 
 // C entry points of the retired file.

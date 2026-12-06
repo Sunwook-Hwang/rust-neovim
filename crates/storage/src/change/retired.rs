@@ -1,11 +1,8 @@
 //! L2 upcall bridge for `reovim_storage::change`.
 #![allow(non_upper_case_globals, non_snake_case, dead_code)]
-use super::{ChangeHost, common, views};
+use super::{common, views};
 use crate::upcalls::*;
 use core::{ffi::c_void, mem};
-
-pub(super) static reovim_storage_change_host: ChangeHost = ChangeHost(0);
-pub(super) static reovim_storage_update_host: u8 = 0;
 
 pub(super) use crate::upcalls::{
     reovim_upcall_l2_chg_extmark_adjust as extmark_adjust,

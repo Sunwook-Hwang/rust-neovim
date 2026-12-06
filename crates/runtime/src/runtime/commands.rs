@@ -25,10 +25,7 @@ pub(super) struct Commands {
     pub(super) error: unsafe extern "C-unwind" fn(i32, *const u8),
 }
 
-use crate::{
-    ffi::libc_ext::snprintf, storage::memline::native::REOVIM_MEMLINE_HOST,
-    value::mbyte::retired::reovim_mbyte_host,
-};
+use crate::ffi::libc_ext::snprintf;
 
 pub(super) unsafe extern "C-unwind" fn reovim_do_source(
     name: *mut u8,
@@ -195,7 +192,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_do_source_buffer_init(
         let arr = lines::buffer_lines(cookie);
         ga_init(arr, size_of::<*mut u8>() as i32, 100);
         for n in (*e).line1..=(*e).line2 {
-            let line = reovim_ml_get(n, &raw const REOVIM_MEMLINE_HOST.0);
+            let line = reovim_ml_get(n);
             let slot = ga_append_via_ptr(arr, size_of::<*mut u8>()).cast::<*mut u8>();
             slot.write(xstrdup(line));
         }
@@ -213,19 +210,12 @@ pub(super) unsafe extern "C-unwind" fn reovim_ex_scriptencoding(e: *mut Exarg) {
         }
         let arg = (*e).arg;
         let name = if *arg != 0 {
-            reovim_enc_canonize(arg, &raw const reovim_mbyte_host)
+            reovim_enc_canonize(arg)
         } else {
             arg
         };
         let conv = field::<Conversion>(lines::cookie(e), h.conversion);
-        reovim_convert_setup_ext(
-            conv,
-            name,
-            true,
-            *h.encoding,
-            true,
-            &raw const reovim_mbyte_host,
-        );
+        reovim_convert_setup_ext(conv, name, true, *h.encoding, true);
         if arg != name {
             xfree(name.cast());
         }

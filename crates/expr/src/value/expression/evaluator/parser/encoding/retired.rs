@@ -10,7 +10,6 @@ use super::*;
 
 use crate::startup::globals_retired::IObuff;
 pub(crate) use crate::value::expression::evaluator::vars::retired::eval_msgpack_type_lists;
-use crate::value::expression::evaluator::vars::retired::reovim_evaluator_host;
 
 /// `IOSIZE` (`1024 + 1`).
 const IOSIZE: usize = 1025;
@@ -46,7 +45,6 @@ unsafe fn walk(
 ) -> i32 {
     unsafe {
         encode_walk(
-            &raw const reovim_evaluator_host,
             specials,
             (&raw const eval_msgpack_type_lists).cast(),
             format,
@@ -149,12 +147,6 @@ pub static reovim_codec_native_callbacks: RetiredCodecCallbacks = RetiredCodecCa
     path: reovim_codec_path,
 };
 
-pub static reovim_codec_host: CodecHost = 0;
-
-fn evaluator() -> *const EvaluatorHost {
-    &raw const reovim_evaluator_host
-}
-
 /// # Safety
 /// `encode_blob_write()` contract: `data` is a live blob, `buffer` readable for `length`.
 pub unsafe extern "C" fn retired_encode_blob_write(
@@ -162,7 +154,7 @@ pub unsafe extern "C" fn retired_encode_blob_write(
     buffer: *const u8,
     length: usize,
 ) -> i32 {
-    unsafe { reovim_encode_blob_write(evaluator(), data, buffer, length) }
+    unsafe { reovim_encode_blob_write(data, buffer, length) }
 }
 /// # Safety
 /// `encode_list_write()` contract: `data` is a live list, `buffer` readable for `length`.
@@ -171,7 +163,7 @@ pub unsafe extern "C" fn retired_encode_list_write(
     buffer: *const u8,
     length: usize,
 ) {
-    unsafe { reovim_encode_list_write(evaluator(), data, buffer, length) }
+    unsafe { reovim_encode_list_write(data, buffer, length) }
 }
 /// # Safety
 /// `encode_vim_list_to_buf()` contract.
@@ -180,7 +172,7 @@ pub unsafe extern "C" fn retired_encode_vim_list_to_buf(
     length: *mut usize,
     buffer: *mut *mut u8,
 ) -> bool {
-    unsafe { reovim_encode_vim_list_to_buf(evaluator(), list, length, buffer) }
+    unsafe { reovim_encode_vim_list_to_buf(list, length, buffer) }
 }
 /// # Safety
 /// `encode_read_from_list()` contract.
@@ -190,32 +182,32 @@ pub unsafe extern "C" fn retired_encode_read_from_list(
     capacity: usize,
     read: *mut usize,
 ) -> i32 {
-    unsafe { reovim_encode_read_from_list(evaluator(), state, buffer, capacity, read) }
+    unsafe { reovim_encode_read_from_list(state, buffer, capacity, read) }
 }
 /// # Safety
 /// `encode_check_json_key()` contract: `tv` is a live value.
 pub unsafe extern "C" fn retired_encode_check_json_key(tv: *const Value) -> bool {
-    unsafe { reovim_encode_check_json_key(evaluator(), tv) }
+    unsafe { reovim_encode_check_json_key(tv) }
 }
 /// # Safety
 /// `encode_tv2string()` contract.
 pub unsafe extern "C" fn retired_encode_tv2string(tv: *mut Value, length: *mut usize) -> *mut u8 {
-    unsafe { reovim_encode_tv2string(evaluator(), tv, length) }
+    unsafe { reovim_encode_tv2string(tv, length) }
 }
 /// # Safety
 /// `encode_tv2echo()` contract.
 pub unsafe extern "C" fn retired_encode_tv2echo(tv: *mut Value, length: *mut usize) -> *mut u8 {
-    unsafe { reovim_encode_tv2echo(evaluator(), tv, length) }
+    unsafe { reovim_encode_tv2echo(tv, length) }
 }
 /// # Safety
 /// `encode_tv2json()` contract.
 pub unsafe extern "C" fn retired_encode_tv2json(tv: *mut Value, length: *mut usize) -> *mut u8 {
-    unsafe { reovim_encode_tv2json(evaluator(), tv, length) }
+    unsafe { reovim_encode_tv2json(tv, length) }
 }
 /// # Safety
 /// `encode_init_lrstate()` contract: `list` is a live list.
 pub unsafe extern "C" fn retired_encode_init_lrstate(list: *const List) -> ListReader {
-    unsafe { reovim_encode_init_lrstate(evaluator(), list) }
+    unsafe { reovim_encode_init_lrstate(list) }
 }
 /// # Safety
 /// `encode_vim_to_echo()` contract: `array` is a live growable array.

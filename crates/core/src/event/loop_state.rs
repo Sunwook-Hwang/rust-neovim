@@ -1,7 +1,7 @@
 //! Loop scheduling and shutdown own their queue transitions in Rust.
 use super::{
     multiqueue as q,
-    runtime::{self, Host, native_host, runtime_hf},
+    runtime::{self, Host, native_host},
 };
 use crate::runtime_rs::uv::{legacy, os};
 use crate::{
@@ -46,17 +46,17 @@ unsafe fn init(loop_: *mut c_void, _data: *mut c_void, _h: &Host) {
         write(loop_, runtime::CHILDREN_SIZE, 0usize);
         write(loop_, runtime::CHILDREN_CAPACITY, 0usize);
         write(loop_, runtime::CHILDREN_ITEMS, ptr::null_mut::<c_void>());
-        let events = q::reovim_multiqueue_new(Some(on_put_cb), loop_, runtime_hf::allocation());
+        let events = q::reovim_multiqueue_new(Some(on_put_cb), loop_);
         write(loop_, runtime::LOOP_EVENTS, events);
         write(
             loop_,
             runtime::LOOP_FAST_EVENTS,
-            q::reovim_multiqueue_new_child(events, runtime_hf::allocation()),
+            q::reovim_multiqueue_new_child(events),
         );
         write(
             loop_,
             runtime::LOOP_THREAD_EVENTS,
-            q::reovim_multiqueue_new(None, ptr::null_mut(), runtime_hf::allocation()),
+            q::reovim_multiqueue_new(None, ptr::null_mut()),
         );
         os::mutex_init(loop_.byte_add(runtime::MUTEX));
         legacy::init_wakeup(
@@ -72,7 +72,7 @@ unsafe fn init(loop_: *mut c_void, _data: *mut c_void, _h: &Host) {
         ] {
             legacy::init_timer(uv, loop_.byte_add(offset));
         }
-        let timeout = reovim_xmalloc(mem::size_of::<bool>(), runtime_hf::allocation());
+        let timeout = reovim_xmalloc(mem::size_of::<bool>());
         legacy::set_handle_data(loop_.byte_add(runtime::POLL_TIMER), timeout);
         crate::runtime_rs::uv::attach_if_main(loop_);
     }
@@ -142,10 +142,7 @@ unsafe fn poll_uv(loop_: *mut c_void, ms: i64, _h: &Host) -> bool {
 unsafe fn poll(loop_: *mut c_void, ms: i64, h: &Host) -> bool {
     unsafe {
         let expired = poll_uv(loop_, ms, h);
-        q::reovim_multiqueue_process_events(
-            queue(loop_, runtime::LOOP_FAST_EVENTS),
-            runtime_hf::allocation(),
-        );
+        q::reovim_multiqueue_process_events(queue(loop_, runtime::LOOP_FAST_EVENTS));
         expired
     }
 }
@@ -153,11 +150,7 @@ unsafe fn schedule_fast(loop_: *mut c_void, event: q::Event, _h: &Host) {
     unsafe {
         let mutex = loop_.byte_add(runtime::MUTEX);
         os::mutex_lock(mutex);
-        q::reovim_multiqueue_put_event(
-            queue(loop_, runtime::LOOP_THREAD_EVENTS),
-            event,
-            runtime_hf::allocation(),
-        );
+        q::reovim_multiqueue_put_event(queue(loop_, runtime::LOOP_THREAD_EVENTS), event);
         legacy::wake_loop(loop_.byte_add(runtime::ASYNC_HANDLE));
         WAKE_PENDING.store(true, Ordering::Release);
         os::mutex_unlock(mutex);
@@ -165,8 +158,7 @@ unsafe fn schedule_fast(loop_: *mut c_void, event: q::Event, _h: &Host) {
 }
 unsafe fn schedule_deferred(loop_: *mut c_void, event: q::Event, h: &Host) {
     unsafe {
-        let eventp =
-            reovim_xmalloc(mem::size_of::<q::Event>(), runtime_hf::allocation()).cast::<q::Event>();
+        let eventp = reovim_xmalloc(mem::size_of::<q::Event>()).cast::<q::Event>();
         eventp.write(event);
         let mut argv = [ptr::null_mut(); 10];
         argv[0] = loop_;
@@ -185,12 +177,8 @@ unsafe fn deferred(argv: *mut *mut c_void, _h: &Host) {
     unsafe {
         let loop_ = *argv;
         let eventp = (*argv.add(1)).cast::<q::Event>();
-        q::reovim_multiqueue_put_event(
-            queue(loop_, runtime::LOOP_EVENTS),
-            eventp.read(),
-            runtime_hf::allocation(),
-        );
-        reovim_xfree(eventp.cast(), runtime_hf::allocation());
+        q::reovim_multiqueue_put_event(queue(loop_, runtime::LOOP_EVENTS), eventp.read());
+        reovim_xfree(eventp.cast());
     }
 }
 unsafe fn on_put(_queue: *mut q::Queue, data: *mut c_void, _h: &Host) {
@@ -254,12 +242,9 @@ unsafe fn close(loop_: *mut c_void, wait: bool, _h: &Host) -> bool {
             runtime::LOOP_THREAD_EVENTS,
             runtime::LOOP_EVENTS,
         ] {
-            q::reovim_multiqueue_free(queue(loop_, offset), runtime_hf::allocation());
+            q::reovim_multiqueue_free(queue(loop_, offset));
         }
-        reovim_xfree(
-            read(loop_, runtime::CHILDREN_ITEMS),
-            runtime_hf::allocation(),
-        );
+        reovim_xfree(read(loop_, runtime::CHILDREN_ITEMS));
         result
     }
 }
@@ -268,7 +253,7 @@ unsafe fn purge(loop_: *mut c_void, _h: &Host) {
         let mutex = loop_.byte_add(runtime::MUTEX);
         os::mutex_lock(mutex);
         for offset in [runtime::LOOP_THREAD_EVENTS, runtime::LOOP_FAST_EVENTS] {
-            q::reovim_multiqueue_purge_events(queue(loop_, offset), runtime_hf::allocation());
+            q::reovim_multiqueue_purge_events(queue(loop_, offset));
         }
         os::mutex_unlock(mutex);
     }
@@ -277,10 +262,7 @@ unsafe fn size(loop_: *mut c_void, _h: &Host) -> usize {
     unsafe {
         let mutex = loop_.byte_add(runtime::MUTEX);
         os::mutex_lock(mutex);
-        let result = q::reovim_multiqueue_size(
-            queue(loop_, runtime::LOOP_THREAD_EVENTS),
-            runtime_hf::allocation(),
-        );
+        let result = q::reovim_multiqueue_size(queue(loop_, runtime::LOOP_THREAD_EVENTS));
         os::mutex_unlock(mutex);
         result
     }
@@ -293,7 +275,6 @@ unsafe fn async_callback(handle: *mut c_void, _h: &Host) {
         q::reovim_multiqueue_move_events(
             queue(loop_, runtime::LOOP_FAST_EVENTS),
             queue(loop_, runtime::LOOP_THREAD_EVENTS),
-            runtime_hf::allocation(),
         );
         os::mutex_unlock(mutex);
     }
@@ -305,13 +286,13 @@ unsafe fn timer_callback(handle: *mut c_void, _h: &Host) {
 }
 unsafe fn timer_close(handle: *mut c_void, _h: &Host) {
     unsafe {
-        reovim_xfree(legacy::handle_data(handle), runtime_hf::allocation());
+        reovim_xfree(legacy::handle_data(handle));
     }
 }
 macro_rules! export {
     (entry $c_name:literal, $entry:ident, $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        pub unsafe fn $helper($($arg: $ty,)* host: *const Host) -> $ret {
-            unsafe { $kernel($($arg,)* &*host) }
+        pub unsafe fn $helper($($arg: $ty),*) -> $ret {
+            unsafe { $kernel($($arg,)* &0) }
         }
         /// # Safety
         /// Retains Neovim's C event loop entry point contract.

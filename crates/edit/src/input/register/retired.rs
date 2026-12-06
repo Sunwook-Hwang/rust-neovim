@@ -5,11 +5,7 @@
 //! here. Every scalar host field is the value of the original C initializer and every pointer
 //! names the same object or function (checked by `tests/input_retired_register_verify.py`).
 #![allow(non_upper_case_globals)]
-use super::{
-    RegisterHost, YankRegister,
-    controller::{self, ControllerHost},
-    put::{self, PutHost},
-};
+use super::{YankRegister, controller, put};
 use crate::{decoration::ApiString, input::buffer::OperatorArguments};
 use core::{
     ffi::{c_char, c_void},
@@ -97,16 +93,6 @@ pub(super) unsafe extern "C" fn reovim_register_plural(
 // SAFETY: the tables are immutable after initialization; the pointers they hold refer to
 // process-lifetime C/Rust objects that Neovim only touches from the main thread.
 
-pub static reovim_register_host: RegisterHost = RegisterHost(0);
-
-pub static reovim_register_controller_host: ControllerHost = 0;
-
-pub static reovim_register_put_host: PutHost = 0;
-
-const HOST: *const RegisterHost = &raw const reovim_register_host;
-const CONTROLLER: *const ControllerHost = &raw const reovim_register_controller_host;
-const PUT: *const PutHost = &raw const reovim_register_put_host;
-
 // C entry points of the retired file.
 macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
  /// # Safety
@@ -114,76 +100,76 @@ macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$b
  #[unsafe(export_name = $c)] pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
 }}
 type Register = *mut YankRegister;
-entry!("get_unname_register",entry_get_unname_register,()->i32,super::reovim_get_unname_register(HOST));
-entry!("get_y_register",entry_get_y_register,(reg:i32)->Register,super::reovim_get_y_register(reg,HOST));
-entry!("get_y_previous",entry_get_y_previous,()->Register,super::reovim_get_y_previous(HOST));
-entry!("get_expr_register",entry_get_expr_register,()->i32,super::reovim_get_expr_register(HOST));
-entry!("set_expr_line",entry_set_expr_line,(new_line:*mut u8)->(),super::reovim_set_expr_line(new_line,HOST));
-entry!("get_expr_line",entry_get_expr_line,()->*mut u8,super::reovim_get_expr_line(HOST));
-entry!("get_expr_line_src",entry_get_expr_line_src,()->*mut u8,super::reovim_get_expr_line_src(HOST));
+entry!("get_unname_register",entry_get_unname_register,()->i32,super::reovim_get_unname_register());
+entry!("get_y_register",entry_get_y_register,(reg:i32)->Register,super::reovim_get_y_register(reg));
+entry!("get_y_previous",entry_get_y_previous,()->Register,super::reovim_get_y_previous());
+entry!("get_expr_register",entry_get_expr_register,()->i32,super::reovim_get_expr_register());
+entry!("set_expr_line",entry_set_expr_line,(new_line:*mut u8)->(),super::reovim_set_expr_line(new_line));
+entry!("get_expr_line",entry_get_expr_line,()->*mut u8,super::reovim_get_expr_line());
+entry!("get_expr_line_src",entry_get_expr_line_src,()->*mut u8,super::reovim_get_expr_line_src());
 entry!("valid_yank_reg",entry_valid_yank_reg,(regname:i32,writing:bool)->bool,
-    super::reovim_valid_yank_reg(regname,writing,HOST));
+    super::reovim_valid_yank_reg(regname,writing));
 entry!("get_default_register_name",entry_get_default_register_name,()->i32,
-    super::reovim_get_default_register_name(HOST));
+    super::reovim_get_default_register_name());
 entry!("op_reg_iter",entry_op_reg_iter,
     (iter:*const c_void,regs:*const YankRegister,name:*mut u8,reg:Register,is_unnamed:*mut bool)->*const c_void,
-    super::reovim_op_reg_iter(iter,regs,name,reg,is_unnamed,HOST));
+    super::reovim_op_reg_iter(iter,regs,name,reg,is_unnamed));
 entry!("op_global_reg_iter",entry_op_global_reg_iter,
     (iter:*const c_void,name:*mut u8,reg:Register,is_unnamed:*mut bool)->*const c_void,
-    super::reovim_op_global_reg_iter(iter,name,reg,is_unnamed,HOST));
-entry!("op_reg_amount",entry_op_reg_amount,()->usize,super::reovim_op_reg_amount(HOST));
+    super::reovim_op_global_reg_iter(iter,name,reg,is_unnamed));
+entry!("op_reg_amount",entry_op_reg_amount,()->usize,super::reovim_op_reg_amount());
 entry!("op_reg_set",entry_op_reg_set,(name:c_char,reg:YankRegister,is_unnamed:bool)->bool,
-    super::reovim_op_reg_set(name as i8,reg,is_unnamed,HOST));
-entry!("op_reg_get",entry_op_reg_get,(name:c_char)->*const YankRegister,super::reovim_op_reg_get(name as i8,HOST));
+    super::reovim_op_reg_set(name as i8,reg,is_unnamed));
+entry!("op_reg_get",entry_op_reg_get,(name:c_char)->*const YankRegister,super::reovim_op_reg_get(name as i8));
 entry!("op_reg_set_previous",entry_op_reg_set_previous,(name:c_char)->bool,
-    super::reovim_op_reg_set_previous(name as i8,HOST));
+    super::reovim_op_reg_set_previous(name as i8));
 entry!("update_yankreg_width",entry_update_yankreg_width,(reg:Register)->(),
-    super::reovim_update_yankreg_width(reg,HOST));
+    super::reovim_update_yankreg_width(reg));
 entry!("get_yank_register",entry_get_yank_register,(regname:i32,mode:i32)->Register,
-    super::reovim_get_yank_register(regname,mode,HOST));
+    super::reovim_get_yank_register(regname,mode));
 entry!("yank_register_mline",entry_yank_register_mline,(regname:i32,reg:*mut Register)->bool,
-    super::reovim_yank_register_mline(regname,reg,HOST));
-entry!("copy_register",entry_copy_register,(name:i32)->Register,super::reovim_copy_register(name,HOST));
-entry!("do_record",entry_do_record,(c:i32)->i32,super::reovim_do_record(c,HOST));
+    super::reovim_yank_register_mline(regname,reg));
+entry!("copy_register",entry_copy_register,(name:i32)->Register,super::reovim_copy_register(name));
+entry!("do_record",entry_do_record,(c:i32)->i32,super::reovim_do_record(c));
 entry!("do_execreg",entry_do_execreg,(regname:i32,colon:i32,addcr:i32,silent:i32)->i32,
-    super::reovim_do_execreg(regname,colon,addcr,silent,HOST));
+    super::reovim_do_execreg(regname,colon,addcr,silent));
 entry!("insert_reg",entry_insert_reg,(regname:i32,reg:Register,literally_arg:bool)->i32,
-    super::reovim_insert_reg(regname,reg,literally_arg,HOST));
+    super::reovim_insert_reg(regname,reg,literally_arg));
 entry!("get_spec_reg",entry_get_spec_reg,(regname:i32,argp:*mut *mut u8,allocated:*mut bool,errmsg:bool)->bool,
-    super::reovim_get_spec_reg(regname,argp,allocated,errmsg,HOST));
+    super::reovim_get_spec_reg(regname,argp,allocated,errmsg));
 entry!("cmdline_paste_reg",entry_cmdline_paste_reg,(regname:i32,literally_arg:bool,remcr:bool)->bool,
-    super::reovim_cmdline_paste_reg(regname,literally_arg,remcr,HOST));
+    super::reovim_cmdline_paste_reg(regname,literally_arg,remcr));
 entry!("shift_delete_registers",entry_shift_delete_registers,(y_append:bool)->(),
-    super::reovim_shift_delete_registers(y_append,HOST));
-entry!("clear_registers",entry_clear_registers,()->(),super::reovim_clear_registers(HOST));
-entry!("free_register",entry_free_register,(reg:Register)->(),super::reovim_free_register(reg,HOST));
+    super::reovim_shift_delete_registers(y_append));
+entry!("clear_registers",entry_clear_registers,()->(),super::reovim_clear_registers());
+entry!("free_register",entry_free_register,(reg:Register)->(),super::reovim_free_register(reg));
 entry!("op_yank_reg",entry_op_yank_reg,(oap:*mut OperatorArguments,message:bool,reg:Register,append:bool)->(),
-    controller::reovim_op_yank_reg(oap,message,reg,append,CONTROLLER));
+    controller::reovim_op_yank_reg(oap,message,reg,append));
 entry!("format_reg_type",entry_format_reg_type,(reg_type:i32,reg_width:i32,buf:*mut u8,buf_len:usize)->(),
     controller::reovim_format_reg_type(reg_type,reg_width,buf,buf_len));
 entry!("do_autocmd_textyankpost",entry_do_autocmd_textyankpost,(oap:*mut OperatorArguments,reg:Register)->(),
-    controller::reovim_do_autocmd_textyankpost(oap,reg,CONTROLLER));
-entry!("op_yank",entry_op_yank,(oap:*mut c_void,message:bool)->bool,super::reovim_op_yank(oap,message,HOST));
+    controller::reovim_do_autocmd_textyankpost(oap,reg));
+entry!("op_yank",entry_op_yank,(oap:*mut c_void,message:bool)->bool,super::reovim_op_yank(oap,message));
 entry!("do_put",entry_do_put,(regname:i32,reg:Register,dir:i32,count:i32,flags:i32)->(),
-    put::reovim_do_put(regname,reg,dir,count,flags,PUT));
-entry!("ex_display",entry_ex_display,(eap:*mut c_void)->(),controller::reovim_ex_display(eap,CONTROLLER));
+    put::reovim_do_put(regname,reg,dir,count,flags));
+entry!("ex_display",entry_ex_display,(eap:*mut c_void)->(),controller::reovim_ex_display(eap));
 entry!("get_reg_type",entry_get_reg_type,(regname:i32,reg_width:*mut i32)->i32,
-    super::reovim_get_reg_type(regname,reg_width,HOST));
+    super::reovim_get_reg_type(regname,reg_width));
 entry!("get_reg_contents",entry_get_reg_contents,(regname:i32,flags:i32)->*mut c_void,
-    super::reovim_get_reg_contents(regname,flags,HOST));
+    super::reovim_get_reg_contents(regname,flags));
 entry!("write_reg_contents",entry_write_reg_contents,(name:i32,str:*const u8,len:isize,must_append:i32)->(),
-    super::reovim_write_reg_contents(name,str,len,must_append,HOST));
+    super::reovim_write_reg_contents(name,str,len,must_append));
 entry!("write_reg_contents_lst",entry_write_reg_contents_lst,
     (name:i32,strings:*mut *mut u8,must_append:bool,yank_type:i32,block_len:i32)->(),
-    super::reovim_write_reg_contents_lst(name,strings,must_append,yank_type,block_len,HOST));
+    super::reovim_write_reg_contents_lst(name,strings,must_append,yank_type,block_len));
 entry!("write_reg_contents_ex",entry_write_reg_contents_ex,
     (name:i32,str:*const u8,len:isize,must_append:bool,yank_type:i32,block_len:i32)->(),
-    super::reovim_write_reg_contents_ex(name,str,len,must_append,yank_type,block_len,HOST));
+    super::reovim_write_reg_contents_ex(name,str,len,must_append,yank_type,block_len));
 entry!("prepare_yankreg_from_object",entry_prepare_yankreg_from_object,
     (reg:Register,regtype:ApiString,lines:usize)->bool,
-    super::reovim_prepare_yankreg_from_object(reg,regtype,lines,HOST));
+    super::reovim_prepare_yankreg_from_object(reg,regtype,lines));
 entry!("finish_yankreg_from_object",entry_finish_yankreg_from_object,(reg:Register,clipboard_adjust:bool)->(),
-    super::reovim_finish_yankreg_from_object(reg,clipboard_adjust,HOST));
+    super::reovim_finish_yankreg_from_object(reg,clipboard_adjust));
 
 #[cfg(test)]
 mod tests {

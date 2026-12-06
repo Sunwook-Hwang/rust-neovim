@@ -50,9 +50,6 @@ fn dict(d: Dict) -> Object {
         data: ApiData { dict: d },
     }
 }
-fn helper() -> &'static helpers::Host {
-    &helpers::reovim_api_helpers_host
-}
 unsafe fn cstr(p: *const u8) -> String {
     unsafe {
         String {
@@ -83,10 +80,10 @@ unsafe fn add(a: &mut Array, value: Object) {
     }
 }
 unsafe fn begin(state: *mut helpers::TryState) {
-    unsafe { helpers::reovim_api_try_enter((&raw const helpers::reovim_api_helpers_host), state) }
+    unsafe { helpers::reovim_api_try_enter(state) }
 }
 unsafe fn end(s: &helpers::TryState, e: *mut Error) {
-    unsafe { helpers::reovim_api_try_leave((&raw const helpers::reovim_api_helpers_host), s, e) }
+    unsafe { helpers::reovim_api_try_leave(s, e) }
 }
 unsafe fn clear(v: *mut Value) {
     unsafe { crate::value::typval_retired::entry_tv_clear(v) }
@@ -161,13 +158,12 @@ unsafe fn exec_impl(id: u64, src: String, o: *const ExecOptions, e: *mut Error) 
                     *crate::api::helpers::helpers_hf::script() = self.context;
                     end(&*self.state, self.err);
                     if self.output {
-                        garray::reovim_ga_clear(crate::garray::array_host(), self.local);
+                        garray::reovim_ga_clear(self.local);
                     }
                 }
             }
         }
-        let context =
-            helpers::reovim_api_api_set_sctx((&raw const helpers::reovim_api_helpers_host), id);
+        let context = helpers::reovim_api_api_set_sctx(id);
         let mut cleanup = ExecCleanup {
             output,
             capture,
@@ -203,7 +199,7 @@ unsafe fn exec_impl(id: u64, src: String, o: *const ExecOptions, e: *mut Error) 
             }
         } else {
             if output {
-                garray::reovim_ga_clear(crate::garray::array_host(), &mut local);
+                garray::reovim_ga_clear(&mut local);
             }
             String {
                 data: ptr::null_mut(),
@@ -221,15 +217,11 @@ unsafe fn exec(id: u64, src: String, o: *const ExecOptions, e: *mut Error) -> Di
             items: ptr::null_mut(),
         };
         if (*e).kind == -1 && (*o).output {
-            d.items = allocation::reovim_xmalloc(
-                mem::size_of::<Pair>(),
-                crate::api::helpers::helpers_hf::allocation(),
-            )
-            .cast();
+            d.items = allocation::reovim_xmalloc(mem::size_of::<Pair>()).cast();
             d.capacity = 1;
             // This result is heap-owned and api_free_dict frees its keys too.
             // AST arena dictionaries below deliberately use borrowed static keys.
-            let key = helpers::arena_string(helper(), ptr::null_mut(), borrowed(c"output"));
+            let key = helpers::arena_string(ptr::null_mut(), borrowed(c"output"));
             d.items.write(Pair {
                 key,
                 value: string(text),
@@ -243,10 +235,7 @@ unsafe fn command(cmd: String, e: *mut Error) {
     unsafe {
         let mut s = mem::zeroed();
         begin(&mut s);
-        crate::command::services::reovim_do_cmdline_cmd(
-            cmd.data,
-            (&raw const reovim_ex_service_host),
-        );
+        crate::command::services::reovim_do_cmdline_cmd(cmd.data);
         end(&s, e)
     }
 }
@@ -269,14 +258,12 @@ unsafe fn eval(expr: String, a: *mut Arena, e: *mut Error) -> Object {
         let mut s = mem::zeroed();
         begin(&mut s);
         let ok = evaluator::reovim_eval0(
-            crate::api::helpers::helpers_hf::evaluator(),
             expr.data,
             &mut value,
             ptr::null_mut(),
             (&raw mut crate::startup::globals_retired::EVALARG_EVALUATE).cast::<EvalArg>(),
         );
         evaluator::reovim_clear_evalarg(
-            crate::api::helpers::helpers_hf::evaluator(),
             (&raw mut crate::startup::globals_retired::EVALARG_EVALUATE).cast::<EvalArg>(),
             ptr::null_mut(),
         );
@@ -291,10 +278,10 @@ unsafe fn eval(expr: String, a: *mut Arena, e: *mut Error) -> Object {
             };
             let mut message = [0u8; EVAL_ERROR_BUF_LEN];
             let message_len = format_eval_error(text, &mut message);
-            helpers::set_error(helper(), e, 0, &message[..message_len]);
+            helpers::set_error(e, 0, &message[..message_len]);
             NIL
         } else {
-            converter::vim_to_object(helper(), &mut value, a, false)
+            converter::vim_to_object(&mut value, a, false)
         };
         clear(&mut value);
         EVAL_DEPTH -= 1;
@@ -328,7 +315,6 @@ pub unsafe fn call_function_typvals(
         let mut s = mem::zeroed();
         begin(&mut s);
         evaluator::userfunc::reovim_user_call_func(
-            crate::api::helpers::helpers_hf::user(),
             name.data,
             name.size as i32,
             out,
@@ -350,17 +336,12 @@ unsafe fn call(
 ) -> Object {
     unsafe {
         if args.size > 20usize {
-            helpers::set_error(helper(), e, 1, b"Function called with too many arguments");
+            helpers::set_error(e, 1, b"Function called with too many arguments");
             return NIL;
         }
         let mut values: [Value; 21] = mem::zeroed();
         for (i, v) in values.iter_mut().enumerate().take(args.size) {
-            converter::reovim_api_object_to_vim(
-                (&raw const helpers::reovim_api_helpers_host),
-                *args.items.add(i),
-                v,
-                e,
-            );
+            converter::reovim_api_object_to_vim(*args.items.add(i), v, e);
         }
         let mut value: Value = mem::zeroed();
         call_function_typvals(
@@ -372,7 +353,7 @@ unsafe fn call(
             e,
         );
         let result = if (*e).kind == -1 {
-            converter::vim_to_object(helper(), &mut value, a, false)
+            converter::vim_to_object(&mut value, a, false)
         } else {
             NIL
         };
@@ -401,14 +382,12 @@ unsafe fn call_dict(
                 let mut s = mem::zeroed();
                 begin(&mut s);
                 let ok = evaluator::reovim_eval0(
-                    crate::api::helpers::helpers_hf::evaluator(),
                     input.data.string.data,
                     &mut value,
                     ptr::null_mut(),
                     (&raw mut crate::startup::globals_retired::EVALARG_EVALUATE).cast::<EvalArg>(),
                 );
                 evaluator::reovim_clear_evalarg(
-                    crate::api::helpers::helpers_hf::evaluator(),
                     (&raw mut crate::startup::globals_retired::EVALARG_EVALUATE).cast::<EvalArg>(),
                     ptr::null_mut(),
                 );
@@ -418,15 +397,9 @@ unsafe fn call_dict(
                 }
                 assert!(ok != 0);
             }
-            6 => converter::reovim_api_object_to_vim(
-                (&raw const helpers::reovim_api_helpers_host),
-                input,
-                &mut value,
-                e,
-            ),
+            6 => converter::reovim_api_object_to_vim(input, &mut value, e),
             _ => {
                 helpers::expected(
-                    helper(),
                     e,
                     c"dict argument".as_ptr().cast(),
                     c"String or Dict".as_ptr().cast(),
@@ -438,36 +411,31 @@ unsafe fn call_dict(
         let result = 'result: {
             let selfdict = value.data.dict;
             if value.kind != 5 || selfdict.is_null() {
-                helpers::set_error(helper(), e, 1, b"dict not found");
+                helpers::set_error(e, 1, b"dict not found");
                 break 'result NIL;
             }
             if !name.data.is_null() && name.size > 0 && input.kind != 6 {
-                let item = value::reovim_tv_dict_find(
-                    crate::api::helpers::helpers_hf::values(),
-                    selfdict,
-                    name.data,
-                    name.size as isize,
-                );
+                let item = value::reovim_tv_dict_find(selfdict, name.data, name.size as isize);
                 if item.is_null() {
                     let mut text = b"Not found: ".to_vec();
                     text.extend_from_slice(CStr::from_ptr(name.data.cast()).to_bytes());
-                    helpers::set_error(helper(), e, 1, &text);
+                    helpers::set_error(e, 1, &text);
                     break 'result NIL;
                 }
                 if (*item).value.kind == 9 {
-                    helpers::set_error(helper(), e, 1, b"partial function not supported");
+                    helpers::set_error(e, 1, b"partial function not supported");
                     break 'result NIL;
                 }
                 if (*item).value.kind != 3 {
                     let mut text = b"Not a function: ".to_vec();
                     text.extend_from_slice(CStr::from_ptr(name.data.cast()).to_bytes());
-                    helpers::set_error(helper(), e, 1, &text);
+                    helpers::set_error(e, 1, &text);
                     break 'result NIL;
                 }
                 name = cstr((*item).value.data.string);
             }
             if name.data.is_null() || name.size < 1 {
-                helpers::set_error(helper(), e, 1, b"Invalid function name: (empty)");
+                helpers::set_error(e, 1, b"Invalid function name: (empty)");
                 break 'result NIL;
             }
             call(name, args, selfdict, a, e)
@@ -486,7 +454,6 @@ struct Convert {
 unsafe fn copied(a: *mut Arena, p: *const u8, n: usize) -> Object {
     unsafe {
         string(helpers::arena_string(
-            helper(),
             a,
             String {
                 data: p.cast_mut(),
@@ -525,7 +492,7 @@ unsafe fn parse(
                     text.extend_from_slice(b"' (");
                     text.extend_from_slice((flag as i8 as u32).to_string().as_bytes());
                     text.push(b')');
-                    helpers::set_error(helper(), e, 1, &text);
+                    helpers::set_error(e, 1, &text);
                     return empty;
                 }
             }
@@ -558,7 +525,6 @@ unsafe fn parse(
         );
         let mut tree = ast::reovim_viml_parse(state.as_mut_ptr(), bits);
         let mut ret = helpers::arena_dict(
-            helper(),
             a,
             2 + usize::from(!tree.error.message.is_null()) + usize::from(highlight),
         );
@@ -569,7 +535,7 @@ unsafe fn parse(
             integer(if pos.line == 1 { expr.size } else { pos.column } as i64),
         );
         if !tree.error.message.is_null() {
-            let mut d = helpers::arena_dict(helper(), a, 2);
+            let mut d = helpers::arena_dict(a, 2);
             let text = cstr(tree.error.message);
             put(&mut d, c"message", copied(a, text.data, text.size));
             put(
@@ -580,10 +546,10 @@ unsafe fn parse(
             put(&mut ret, c"error", dict(d));
         }
         if highlight {
-            let mut output = helpers::arena_array(helper(), a, (*colors.as_ptr()).size);
+            let mut output = helpers::arena_array(a, (*colors.as_ptr()).size);
             for i in 0..(*colors.as_ptr()).size {
                 let v = *(*colors.as_ptr()).items.add(i);
-                let mut row = helpers::arena_array(helper(), a, 4);
+                let mut row = helpers::arena_array(a, 4);
                 add(&mut row, integer(v.start.line as i64));
                 add(&mut row, integer(v.start.column as i64));
                 add(&mut row, integer(v.end as i64));
@@ -621,12 +587,12 @@ unsafe fn parse(
                     + usize::from(kind == 4)
                     + 3 * usize::from(kind == 21)
                     + usize::from(matches!(kind, 24 | 25 | 26 | 27 | 38));
-                cur.output.write(dict(helpers::arena_dict(helper(), a, n)));
+                cur.output.write(dict(helpers::arena_dict(a, n)));
             }
             let d = &mut (*cur.output).data.dict;
             if !(*node).children.is_null() {
                 let count = 1 + usize::from(!(*(*node).children).next.is_null());
-                let mut children = helpers::arena_array(helper(), a, count);
+                let mut children = helpers::arena_array(a, count);
                 for _ in 0..count {
                     add(&mut children, NIL);
                 }
@@ -657,7 +623,7 @@ unsafe fn parse(
                             .add(kind as usize),
                     )),
                 );
-                let mut start = helpers::arena_array(helper(), a, 2);
+                let mut start = helpers::arena_array(a, 2);
                 add(&mut start, integer((*node).start.line as i64));
                 add(&mut start, integer((*node).start.column as i64));
                 put(d, c"start", array(start));
@@ -666,10 +632,7 @@ unsafe fn parse(
                     26 | 27 => {
                         let s = (*node).data.string;
                         put(d, c"svalue", copied(a, s.value, s.size));
-                        allocation::reovim_xfree(
-                            s.value.cast(),
-                            crate::api::helpers::helpers_hf::allocation(),
-                        );
+                        allocation::reovim_xfree(s.value.cast());
                     }
                     36 => {
                         let v = (*node).data.option;
@@ -756,10 +719,7 @@ unsafe fn parse(
                     _ => {}
                 }
                 assert!(d.size == d.capacity);
-                allocation::reovim_xfree(
-                    node.cast(),
-                    crate::api::helpers::helpers_hf::allocation(),
-                );
+                allocation::reovim_xfree(node.cast());
                 *cur.node = ptr::null_mut();
             }
         }
@@ -786,7 +746,6 @@ export!(reovim_api_vimscript_call_dict,call_dict,(input:Object,name:String,args:
 export!(reovim_api_vimscript_parse,parse,(expr:String,flags:String,highlight:bool,a:*mut Arena,e:*mut Error)->Dict);
 
 // The api/vimscript.c host table now lives here; api/deprecated.c takes its address only.
-use crate::command::ex_docmd_retired::reovim_ex_service_host;
 use crate::viml::expressions::retired::{
     ccs_tab, east_node_type_tab, eltkn_cmp_type_tab, expr_asgn_type_tab,
 };
@@ -800,10 +759,8 @@ unsafe extern "C-unwind" fn source_text(source: *mut u8, name: *mut u8) {
 unsafe extern "C" fn cursor_line() -> i32 {
     // curwin->w_cursor.lnum (pos_T starts with lnum).
     unsafe {
-        let w = &*(&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST)
-            .cast::<value::window::WindowHost>();
-        (*w.current_win())
-            .byte_add(w.win_cursor())
+        (*crate::value::window::host::current_win())
+            .byte_add(crate::value::window::host::win_cursor())
             .cast::<i32>()
             .read()
     }

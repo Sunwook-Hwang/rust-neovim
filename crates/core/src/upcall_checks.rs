@@ -10,7 +10,6 @@ use reovim_state::allocation::Arena;
 use reovim_state::ffi::luajit::State;
 use reovim_state::garray::GArray;
 use reovim_state::script::api_object::{ApiArray, ApiError, ApiObject, ApiString};
-use reovim_state::script::lua_abi::RuntimeHost;
 use reovim_state::upcalls;
 use reovim_state::value::Value;
 use reovim_state::value::abi_types::ExCommand;
@@ -28,42 +27,42 @@ macro_rules! check_upcall {
 check_upcall!(
     reovim_lua_get_global,
     executor::reovim_lua_get_global,
-    unsafe extern "C-unwind" fn(*const RuntimeHost) -> *mut State
+    unsafe extern "C-unwind" fn() -> *mut State
 );
 check_upcall!(
     reovim_lua_free_ref,
     executor::reovim_lua_free_ref,
-    unsafe extern "C-unwind" fn(i32, *const RuntimeHost)
+    unsafe extern "C-unwind" fn(i32)
 );
 check_upcall!(
     reovim_lua_copy_ref,
     executor::reovim_lua_copy_ref,
-    unsafe extern "C-unwind" fn(i32, *const RuntimeHost) -> i32
+    unsafe extern "C-unwind" fn(i32) -> i32
 );
 check_upcall!(
     reovim_lua_is_table,
     executor::reovim_lua_is_table,
-    unsafe extern "C-unwind" fn(*const Value, *const RuntimeHost) -> bool
+    unsafe extern "C-unwind" fn(*const Value) -> bool
 );
 check_upcall!(
     reovim_lua_table_callable,
     executor::reovim_lua_table_callable,
-    unsafe extern "C-unwind" fn(*const Value, *const RuntimeHost) -> *mut u8
+    unsafe extern "C-unwind" fn(*const Value) -> *mut u8
 );
 check_upcall!(
     reovim_lua_typval_eval,
     executor::reovim_lua_typval_eval,
-    unsafe extern "C-unwind" fn(ApiString, *mut Value, *mut Value, *const RuntimeHost)
+    unsafe extern "C-unwind" fn(ApiString, *mut Value, *mut Value)
 );
 check_upcall!(
     reovim_lua_typval_call,
     executor::reovim_lua_typval_call,
-    unsafe extern "C-unwind" fn(*const u8, usize, *mut Value, i32, *mut Value, *const RuntimeHost)
+    unsafe extern "C-unwind" fn(*const u8, usize, *mut Value, i32, *mut Value)
 );
 check_upcall!(
     reovim_lua_typval_callable,
     executor::reovim_lua_typval_callable,
-    unsafe extern "C-unwind" fn(i32, i32, *mut Value, *mut Value, *const RuntimeHost) -> i32
+    unsafe extern "C-unwind" fn(i32, i32, *mut Value, *mut Value) -> i32
 );
 check_upcall!(
     reovim_lua_call_ref_ctx,
@@ -76,7 +75,6 @@ check_upcall!(
         i32,
         *mut Arena,
         *mut ApiError,
-        *const RuntimeHost,
     ) -> ApiObject
 );
 check_upcall!(
@@ -89,48 +87,47 @@ check_upcall!(
         i32,
         *mut Arena,
         *mut ApiError,
-        *const RuntimeHost,
     ) -> ApiObject
 );
 check_upcall!(
     reovim_lua_user_expand,
     executor::reovim_lua_user_expand,
-    unsafe extern "C-unwind" fn(*mut c_void, *mut Value, *const RuntimeHost)
+    unsafe extern "C-unwind" fn(*mut c_void, *mut Value)
 );
 check_upcall!(
     reovim_lua_expand_pat,
     executor::reovim_lua_expand_pat,
-    unsafe extern "C-unwind" fn(*mut c_void, *const RuntimeHost)
+    unsafe extern "C-unwind" fn(*mut c_void)
 );
 check_upcall!(
     reovim_lua_expand_get_matches,
     executor::reovim_lua_expand_get_matches,
-    unsafe extern "C-unwind" fn(*mut i32, *mut *mut *mut u8, *const RuntimeHost) -> i32
+    unsafe extern "C-unwind" fn(*mut i32, *mut *mut *mut u8) -> i32
 );
 check_upcall!(
     reovim_lua_execute_on_key,
     executor::reovim_lua_execute_on_key,
-    unsafe extern "C-unwind" fn(i32, *mut u8, *const RuntimeHost) -> bool
+    unsafe extern "C-unwind" fn(i32, *mut u8) -> bool
 );
 check_upcall!(
     reovim_lua_set_sctx,
     executor::reovim_lua_set_sctx,
-    unsafe extern "C-unwind" fn(*mut ScriptContext, *const RuntimeHost)
+    unsafe extern "C-unwind" fn(*mut ScriptContext)
 );
 check_upcall!(
     reovim_lua_func_exists,
     executor::reovim_lua_func_exists,
-    unsafe extern "C-unwind" fn(*const u8, *const RuntimeHost) -> bool
+    unsafe extern "C-unwind" fn(*const u8) -> bool
 );
 check_upcall!(
     reovim_lua_funcref_str,
     executor::reovim_lua_funcref_str,
-    unsafe extern "C-unwind" fn(i32, *mut Arena, *const RuntimeHost) -> *mut u8
+    unsafe extern "C-unwind" fn(i32, *mut Arena) -> *mut u8
 );
 check_upcall!(
     reovim_lua_do_ucmd,
     executor::reovim_lua_do_ucmd,
-    unsafe extern "C-unwind" fn(*mut c_void, *mut ExCommand, bool, *const RuntimeHost) -> i32
+    unsafe extern "C-unwind" fn(*mut c_void, *mut ExCommand, bool) -> i32
 );
 check_upcall!(
     api_free_luaref,
@@ -172,47 +169,47 @@ check_upcall!(
 check_upcall!(
     reovim_lua_exec_file,
     executor::reovim_lua_exec_file,
-    unsafe extern "C-unwind" fn(*const u8, *const RuntimeHost) -> bool
+    unsafe extern "C-unwind" fn(*const u8) -> bool
 );
 check_upcall!(
     reovim_lua_exec_ga,
     executor::reovim_lua_exec_ga,
-    unsafe extern "C-unwind" fn(*mut GArray, *const u8, *const RuntimeHost)
+    unsafe extern "C-unwind" fn(*mut GArray, *const u8)
 );
 check_upcall!(
     reovim_lua_init,
     executor::reovim_lua_init,
-    unsafe extern "C-unwind" fn(*mut *mut u8, i32, i32, *const RuntimeHost)
+    unsafe extern "C-unwind" fn(*mut *mut u8, i32, i32)
 );
 check_upcall!(
     reovim_lua_init_defaults,
     executor::reovim_lua_init_defaults,
-    unsafe extern "C-unwind" fn(*const RuntimeHost)
+    unsafe extern "C-unwind" fn()
 );
 check_upcall!(
     reovim_lua_pcall,
     executor::reovim_lua_pcall,
-    unsafe extern "C-unwind" fn(*mut State, i32, i32, *const RuntimeHost) -> i32
+    unsafe extern "C-unwind" fn(*mut State, i32, i32) -> i32
 );
 check_upcall!(
     reovim_lua_run_script,
     executor::reovim_lua_run_script,
-    unsafe extern "C-unwind" fn(*mut *mut u8, i32, i32, *const RuntimeHost) -> !
+    unsafe extern "C-unwind" fn(*mut *mut u8, i32, i32) -> !
 );
 check_upcall!(
     reovim_lua_ref_count,
     executor::reovim_lua_ref_count,
-    unsafe extern "C-unwind" fn(*const RuntimeHost) -> i32
+    unsafe extern "C-unwind" fn() -> i32
 );
 check_upcall!(
     reovim_lua_deferred_safe,
     executor::reovim_lua_deferred_safe,
-    unsafe extern "C-unwind" fn(*const RuntimeHost) -> bool
+    unsafe extern "C-unwind" fn() -> bool
 );
 check_upcall!(
     reovim_lua_ref_is_function,
     executor::reovim_lua_ref_is_function,
-    unsafe extern "C-unwind" fn(i32, *const RuntimeHost) -> bool
+    unsafe extern "C-unwind" fn(i32) -> bool
 );
 check_upcall!(
     reovim_lua_exec,
@@ -224,32 +221,22 @@ check_upcall!(
         i32,
         *mut Arena,
         *mut ApiError,
-        *const RuntimeHost,
     ) -> ApiObject
 );
 check_upcall!(
     reovim_lua_ex_lua,
     executor::reovim_lua_ex_lua,
-    unsafe extern "C-unwind" fn(
-        *mut crate::value::expression::evaluator::userfunc::ExCommand,
-        *const RuntimeHost,
-    )
+    unsafe extern "C-unwind" fn(*mut crate::value::expression::evaluator::userfunc::ExCommand)
 );
 check_upcall!(
     reovim_lua_ex_luado,
     executor::reovim_lua_ex_luado,
-    unsafe extern "C-unwind" fn(
-        *mut crate::value::expression::evaluator::userfunc::ExCommand,
-        *const RuntimeHost,
-    )
+    unsafe extern "C-unwind" fn(*mut crate::value::expression::evaluator::userfunc::ExCommand)
 );
 check_upcall!(
     reovim_lua_ex_luafile,
     executor::reovim_lua_ex_luafile,
-    unsafe extern "C-unwind" fn(
-        *mut crate::value::expression::evaluator::userfunc::ExCommand,
-        *const RuntimeHost,
-    )
+    unsafe extern "C-unwind" fn(*mut crate::value::expression::evaluator::userfunc::ExCommand)
 );
 check_upcall!(
     reovim_lua_ex_trust,
@@ -396,20 +383,19 @@ const _: () = {
         reovim_storage::upcalls::reovim_upcall_l2_diff_ml_get_length;
     let _: unsafe extern "C-unwind" fn(*mut c_void, i32) -> i32 =
         crate::upcall_exports_l2::reovim_upcall_l2_diff_ml_get_length;
-    let _: unsafe extern "C-unwind" fn(*const c_void) -> i32 =
+    let _: unsafe extern "C-unwind" fn() -> i32 =
         reovim_storage::upcalls::reovim_upcall_l2_fileio_default_fileformat;
-    let _: unsafe extern "C-unwind" fn(*const c_void) -> i32 =
+    let _: unsafe extern "C-unwind" fn() -> i32 =
         crate::upcall_exports_l2::reovim_upcall_l2_fileio_default_fileformat;
-    let _: unsafe extern "C-unwind" fn(i32, i32, *const c_void) =
+    let _: unsafe extern "C-unwind" fn(i32, i32) =
         reovim_storage::upcalls::reovim_upcall_l2_fileio_set_fileformat;
-    let _: unsafe extern "C-unwind" fn(i32, i32, *const c_void) =
+    let _: unsafe extern "C-unwind" fn(i32, i32) =
         crate::upcall_exports_l2::reovim_upcall_l2_fileio_set_fileformat;
-    let _: unsafe extern "C-unwind" fn(i32, *mut u8, i32, i32, *const c_void) -> i32 =
+    let _: unsafe extern "C-unwind" fn(i32, *mut u8, i32, i32) -> i32 =
         reovim_storage::upcalls::reovim_upcall_l2_fileio_ml_append_current;
-    let _: unsafe extern "C-unwind" fn(i32, *mut u8, i32, i32, *const c_void) -> i32 =
+    let _: unsafe extern "C-unwind" fn(i32, *mut u8, i32, i32) -> i32 =
         crate::upcall_exports_l2::reovim_upcall_l2_fileio_ml_append_current;
     let _: unsafe extern "C-unwind" fn(
-        *const c_void,
         *mut c_void,
         *mut *const u8,
         *mut usize,
@@ -418,7 +404,6 @@ const _: () = {
         *mut bool,
     ) -> usize = reovim_storage::upcalls::reovim_upcall_l2_fileio_iconv_step;
     let _: unsafe extern "C-unwind" fn(
-        *const c_void,
         *mut c_void,
         *mut *const u8,
         *mut usize,
@@ -426,13 +411,13 @@ const _: () = {
         *mut usize,
         *mut bool,
     ) -> usize = crate::upcall_exports_l2::reovim_upcall_l2_fileio_iconv_step;
-    let _: unsafe extern "C-unwind" fn(*const c_void, *const u8, *const u8) -> i32 =
+    let _: unsafe extern "C-unwind" fn(*const u8, *const u8) -> i32 =
         reovim_storage::upcalls::reovim_upcall_l2_fileio_utf_head_off;
-    let _: unsafe extern "C-unwind" fn(*const c_void, *const u8, *const u8) -> i32 =
+    let _: unsafe extern "C-unwind" fn(*const u8, *const u8) -> i32 =
         crate::upcall_exports_l2::reovim_upcall_l2_fileio_utf_head_off;
-    let _: unsafe extern "C-unwind" fn(*const c_void, *mut i32, *mut bool) =
+    let _: unsafe extern "C-unwind" fn(*mut i32, *mut bool) =
         reovim_storage::upcalls::reovim_upcall_l2_fileio_decode_context;
-    let _: unsafe extern "C-unwind" fn(*const c_void, *mut i32, *mut bool) =
+    let _: unsafe extern "C-unwind" fn(*mut i32, *mut bool) =
         crate::upcall_exports_l2::reovim_upcall_l2_fileio_decode_context;
     let _: unsafe extern "C-unwind" fn(*mut u8, i32) -> i32 =
         reovim_storage::upcalls::reovim_upcall_l2_fs_os_file_mkdir;
@@ -554,10 +539,6 @@ const _: () = {
         reovim_storage::upcalls::reovim_upcall_l2_fileio_iconv_close;
     let _: unsafe extern "C-unwind" fn(*mut c_void) =
         crate::upcall_exports_l2::reovim_upcall_l2_fileio_iconv_close;
-    let _: unsafe extern "C-unwind" fn() -> *const c_void =
-        reovim_storage::upcalls::reovim_upcall_l2_fileio_read_host_ptr;
-    let _: unsafe extern "C-unwind" fn() -> *const c_void =
-        crate::upcall_exports_l2::reovim_upcall_l2_fileio_read_host_ptr;
     let _: unsafe extern "C-unwind" fn(*mut u8, *mut u8, *mut i32) -> *mut u8 =
         reovim_storage::upcalls::reovim_upcall_l2_fileio_convert;
     let _: unsafe extern "C-unwind" fn(*mut u8, *mut u8, *mut i32) -> *mut u8 =

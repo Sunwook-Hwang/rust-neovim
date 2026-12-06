@@ -5,9 +5,9 @@ use super::{
 };
 use crate::ffi::libc_ext::snprintf;
 use core::{ffi::c_void, mem, ptr};
-unsafe fn format_error(m: *const crate::message::Host, kind: i32, filename: *mut u8) {
+unsafe fn format_error(kind: i32, filename: *mut u8) {
     unsafe {
-        if crate::message::reovim_emsg_not_now(m) != 0 {
+        if crate::message::reovim_emsg_not_now() != 0 {
             return;
         }
         let raw = if kind == 0 {
@@ -21,21 +21,26 @@ unsafe fn format_error(m: *const crate::message::Host, kind: i32, filename: *mut
         } else {
             filename.cast_const()
         };
-        snprintf((*m).error_buffer(), (*m).io_capacity(), fmt, arg);
-        crate::message::reovim_semsg(m);
+        snprintf(
+            crate::message::host::error_buffer(),
+            crate::message::host::io_capacity(),
+            fmt,
+            arg,
+        );
+        crate::message::reovim_semsg();
     }
 }
-unsafe fn position_error(m: *const crate::message::Host, offset: i64) {
+unsafe fn position_error(offset: i64) {
     unsafe {
-        if crate::message::reovim_emsg_not_now(m) != 0 {
+        if crate::message::reovim_emsg_not_now() != 0 {
             return;
         }
         #[cfg(all(unix, target_pointer_width = "64", not(target_os = "macos")))]
         {
             let fmt = c"Before byte %ld".as_ptr().cast();
             snprintf(
-                (*m).error_buffer(),
-                (*m).io_capacity(),
+                crate::message::host::error_buffer(),
+                crate::message::host::io_capacity(),
                 fmt,
                 offset as core::ffi::c_long,
             );
@@ -44,27 +49,32 @@ unsafe fn position_error(m: *const crate::message::Host, offset: i64) {
         {
             let fmt = c"Before byte %lld".as_ptr().cast();
             snprintf(
-                (*m).error_buffer(),
-                (*m).io_capacity(),
+                crate::message::host::error_buffer(),
+                crate::message::host::io_capacity(),
                 fmt,
                 offset as core::ffi::c_longlong,
             );
         }
-        crate::message::reovim_semsg(m);
+        crate::message::reovim_semsg();
     }
 }
-unsafe fn searching(m: *const crate::message::Host, filename: *mut u8) {
+unsafe fn searching(filename: *mut u8) {
     unsafe {
-        crate::message::reovim_verbose_enter(m);
+        crate::message::reovim_verbose_enter();
         let fmt = c"Searching tags file %s".as_ptr().cast();
         let arg = if filename.is_null() {
             c"[NULL]".as_ptr().cast()
         } else {
             filename.cast_const()
         };
-        snprintf((*m).io_buffer(), (*m).io_capacity(), fmt, arg);
-        crate::message::reovim_smsg(0, m);
-        crate::message::reovim_verbose_leave(m);
+        snprintf(
+            crate::message::host::io_buffer(),
+            crate::message::host::io_capacity(),
+            fmt,
+            arg,
+        );
+        crate::message::reovim_smsg(0);
+        crate::message::reovim_verbose_leave();
     }
 }
 unsafe fn add(
@@ -76,8 +86,6 @@ unsafe fn add(
     frame: *mut c_void,
 ) {
     unsafe {
-        let r = &super::retired::reovim_regex_host;
-        let hash_host = super::retired::hash_host() as *const _;
         let current = super::files::reovim_tag_current_file(
             (*t).filename,
             (*t).filename_end,
@@ -104,7 +112,7 @@ unsafe fn add(
             *(*t).name_end = 0;
             let len = (*t).name_end.offset_from((*t).name) as usize;
             let size = len + 15;
-            record = r.alloc(size).cast::<u8>();
+            record = crate::regex::alloc(size).cast::<u8>();
             ptr::copy_nonoverlapping((*t).name, record, len + 1);
             *record.add(len) = b'@';
             let lang = ptr::addr_of!((*s).language).cast::<u8>();
@@ -133,7 +141,7 @@ unsafe fn add(
                 let size = end.offset_from(command);
                 if size > 2 {
                     let len = (size - 2) as usize;
-                    record = r.alloc(len + 2).cast();
+                    record = crate::regex::alloc(len + 2).cast();
                     ptr::copy_nonoverlapping(command.add(2), record, len);
                     *record.add(len) = 0;
                 } else {
@@ -142,7 +150,7 @@ unsafe fn add(
                 (*s).search_pattern = false;
             } else {
                 let len = (*t).name_end.offset_from((*t).name) as usize;
-                record = r.alloc(len + 2).cast();
+                record = crate::regex::alloc(len + 2).cast();
                 ptr::copy_nonoverlapping((*t).name, record, len);
                 *record.add(len) = 0;
                 if *super::retired::state_ptr() & 16 != 0 {
@@ -153,10 +161,10 @@ unsafe fn add(
             let prefix = crate::text::length((*s).filename);
             let line_len = crate::text::length((*s).line);
             let len = prefix + line_len + 3;
-            record = r.alloc(len + 2).cast::<u8>();
+            record = crate::regex::alloc(len + 2).cast::<u8>();
             *record = (bucket + 1) as u8;
             ptr::copy_nonoverlapping((*s).filename, record.add(1), prefix + 1);
-            if crate::paths::native_paths().backslash_filenames() {
+            if crate::paths::native::backslash_filenames() {
                 super::files::adjust_slashes(record.add(1));
             }
             *record.add(prefix + 1) = 2;
@@ -173,29 +181,22 @@ unsafe fn add(
                 record,
                 key_len,
                 *hash,
-                hash_host,
             );
-            if (*item).key.is_null() || (*item).key == (*hash_host).removed() {
-                crate::hashtab::reovim_hash_add_item_full(table, item, record, *hash, hash_host);
+            if (*item).key.is_null() || (*item).key == crate::hashtab::removed() {
+                crate::hashtab::reovim_hash_add_item_full(table, item, record, *hash);
                 let array = ptr::addr_of_mut!((*s).arrays[bucket]);
-                crate::garray::reovim_ga_grow(
-                    &raw const crate::foundations::garray_retired::reovim_array_host,
-                    array,
-                    1,
-                );
+                crate::garray::reovim_ga_grow(array, 1);
                 *(*array).data.cast::<*mut u8>().add((*array).len as usize) = record;
                 (*array).len += 1;
                 (*s).count += 1;
             } else {
-                r.free(record.cast());
+                crate::regex::free(record.cast());
             }
         }
     }
 }
 unsafe fn all(s: *mut State, a: *mut MatchArgs, buffer_file: *mut u8, frame: *mut c_void) {
     unsafe {
-        let r = &super::retired::reovim_regex_host;
-        let message = &raw const super::retired::reovim_message_core_host;
         let mut tag = mem::MaybeUninit::<Pointers>::uninit();
         let mut info: SearchInfo = mem::zeroed();
         let mut hash = 0;
@@ -241,8 +242,8 @@ unsafe fn all(s: *mut State, a: *mut MatchArgs, buffer_file: *mut u8, frame: *mu
             }
             if *(*s).line.offset(((*s).line_size - 2) as isize) != 0 {
                 (*s).line_size *= 2;
-                r.free((*s).line.cast());
-                (*s).line = r.alloc((*s).line_size as usize).cast();
+                crate::regex::free((*s).line.cast());
+                (*s).line = crate::regex::alloc((*s).line_size as usize).cast();
                 if (*s).state == 4 || (*s).state == 1 {
                     *super::retired::vim_ignored_ptr() =
                         super::stream::seek_file((*s).file, info.current, 0);
@@ -259,9 +260,9 @@ unsafe fn all(s: *mut State, a: *mut MatchArgs, buffer_file: *mut u8, frame: *mu
                 break;
             }
             if result == 2 {
-                format_error(message, 0, (*s).filename);
+                format_error(0, (*s).filename);
                 let offset = super::stream::tell_file((*s).file);
-                position_error(message, offset);
+                position_error(offset);
                 (*s).stop = true;
                 return;
             }
@@ -278,7 +279,6 @@ pub(crate) unsafe fn reovim_tag_in_file(
     frame: *mut c_void,
 ) {
     unsafe {
-        let message = &raw const super::retired::reovim_message_core_host;
         let mut args = mem::MaybeUninit::<MatchArgs>::uninit();
         (*s).conversion.kind = 0;
         (*s).sorted = 0;
@@ -297,7 +297,7 @@ pub(crate) unsafe fn reovim_tag_in_file(
             return;
         }
         if *super::retired::p_verbose_ptr() >= 5 {
-            searching(message, (*s).filename);
+            searching((*s).filename);
         }
         (*s).opened = true;
         (*s).state = 0;
@@ -313,11 +313,10 @@ pub(crate) unsafe fn reovim_tag_in_file(
                 true,
                 ptr::null_mut(),
                 true,
-                &raw const super::retired::reovim_mbyte_host,
             );
         }
         if (*args.as_ptr()).sort_error {
-            format_error(message, 1, (*s).filename);
+            format_error(1, (*s).filename);
         }
         if (*s).count >= (*s).minimum {
             (*s).stop = true;

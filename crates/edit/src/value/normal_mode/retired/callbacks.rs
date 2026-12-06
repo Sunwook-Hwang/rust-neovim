@@ -4,7 +4,7 @@
 //! inline. Struct offsets the bodies need are listed by `reovim_normal_native_layout`
 //! and checked against `offsetof` by `tests/normal_retired_normal_verify.py`.
 #![allow(non_upper_case_globals)]
-use super::super::{NormalHost, Pos};
+use super::super::Pos;
 // The C declarations live in the parent module.
 use super::*;
 use crate::decoration::{ApiArray, ApiData, ApiObject, ApiString};
@@ -133,11 +133,6 @@ unsafe fn at<T>(p: *mut c_void, offset: usize) -> *mut T {
 
 fn text(s: &[u8]) -> *const c_char {
     s.as_ptr().cast()
-}
-
-/// The normal-mode host table these callbacks belong to.
-fn host() -> &'static NormalHost {
-    &super::reovim_normal_mode_host
 }
 
 // `win_hl_attr()` from highlight.h.
@@ -460,7 +455,6 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn join(
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn prompt_before_start() -> bool {
     unsafe {
-        let _h = host();
         bt_prompt(curbuf())
             && (*at::<Pos>(curwin(), 136_usize)).line < (*at::<Pos>(curbuf(), 11224_usize)).line
     }
@@ -577,13 +571,11 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn exit_hint() {
                     .as_ptr()
                     .cast(),
                 0,
-                (&raw const crate::message::retired::reovim_message_core_host).cast(),
             );
         } else {
             crate::message::reovim_msg(
                 c"Type  :qa  and press <Enter> to exit Nvim".as_ptr().cast(),
                 0,
-                (&raw const crate::message::retired::reovim_message_core_host).cast(),
             );
         }
     }
@@ -636,7 +628,6 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn topline() {
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn end_visual_save() {
     unsafe {
-        let _h = host();
         setmouse();
         // Don't leave the cursor past the end of the line
         *(&raw mut globals::mouse_dragging).cast::<i32>() = 0;
@@ -755,10 +746,9 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn comment_leader(
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn show_search_count() -> bool {
     unsafe {
-        crate::message::reovim_messaging(
-            (&raw const crate::message::retired::reovim_message_core_host).cast(),
-        ) && *(&raw const globals::msg_silent).cast::<i32>() == 0
-            && !crate::options::reovim_shortmess(SHM_SEARCHCOUNT, crate::host_tables::option())
+        crate::message::reovim_messaging()
+            && *(&raw const globals::msg_silent).cast::<i32>() == 0
+            && !crate::options::reovim_shortmess(SHM_SEARCHCOUNT)
     }
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn keyword_terminal_map() {

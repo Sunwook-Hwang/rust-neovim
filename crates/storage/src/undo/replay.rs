@@ -4,13 +4,11 @@ use super::{retired, *};
 /// Current buffer is loaded; apply/warning callbacks may change current buffer and undo links.
 pub unsafe fn undo_do(count: i32, quiet: bool, event: bool) {
     unsafe {
-        let u = &retired::reovim_storage_undo_host;
-        let s = &*u.save();
-        if !reovim_undo_allowed(current(u), u) {
+        if !reovim_undo_allowed(current()) {
             return;
         }
         retired::set_u_newcount(0);
-        retired::set_u_oldcount(if (*state(current(u), u)).flags & 1 != 0 {
+        retired::set_u_oldcount(if (*state(current())).flags & 1 != 0 {
             -1
         } else {
             0
@@ -19,13 +17,13 @@ pub unsafe fn undo_do(count: i32, quiet: bool, event: bool) {
         let mut left = count;
         while left != 0 {
             left = left.wrapping_sub(1);
-            super::retired::change_warning(current(u), 0);
-            let b = current(u);
-            if s.undo_undoes() {
+            super::retired::change_warning(current(), 0);
+            let b = current();
+            if retired::get_undo_undoes() {
                 let current_header = *field::<*mut Header>(b, B_U_CURHEAD);
                 if current_header.is_null() {
                     *field::<*mut Header>(b, B_U_CURHEAD) = *field::<*mut Header>(b, B_U_NEWHEAD);
-                } else if reovim_undo_level(b, u) > 0 {
+                } else if reovim_undo_level(b) > 0 {
                     *field::<*mut Header>(b, B_U_CURHEAD) = (*current_header).next.pointer;
                 }
                 if *field::<i32>(b, B_U_NUMHEAD) == 0
@@ -41,7 +39,7 @@ pub unsafe fn undo_do(count: i32, quiet: bool, event: bool) {
                 }
                 super::apply::undo_apply(true, event);
             } else {
-                if (*field::<*mut Header>(b, B_U_CURHEAD)).is_null() || reovim_undo_level(b, u) <= 0
+                if (*field::<*mut Header>(b, B_U_CURHEAD)).is_null() || reovim_undo_level(b) <= 0
                 {
                     crate::upcalls::reovim_upcall_l5i_buf_beep_flush();
                     if left == count - 1 {
@@ -51,7 +49,7 @@ pub unsafe fn undo_do(count: i32, quiet: bool, event: bool) {
                     break;
                 }
                 super::apply::undo_apply(false, event);
-                let b = current(u);
+                let b = current();
                 let header = *field::<*mut Header>(b, B_U_CURHEAD);
                 if (*header).previous.pointer.is_null() {
                     *field::<*mut Header>(b, B_U_NEWHEAD) = header;
@@ -59,17 +57,15 @@ pub unsafe fn undo_do(count: i32, quiet: bool, event: bool) {
                 *field::<*mut Header>(b, B_U_CURHEAD) = (*header).previous.pointer;
             }
         }
-        super::report::undo_end(s.undo_undoes(), false, quiet);
+        super::report::undo_end(retired::get_undo_undoes(), false, quiet);
     }
 }
 /// # Safety
 /// Count is a valid undo/redo request; live cpoptions string controls vi undo toggling.
 pub unsafe fn undo_command(mut count: i32, redo: bool) {
     unsafe {
-        let u = &retired::reovim_storage_undo_host;
-        let s = &*u.save();
-        if !redo && !*field::<bool>(current(u), B_U_SYNCED) {
-            reovim_undo_sync(true, u);
+        if !redo && !*field::<bool>(current(), B_U_SYNCED) {
+            reovim_undo_sync(true);
             count = 1;
         }
         let vi = CStr::from_ptr((*super::retired::global_ptr::<*mut u8>(7)).cast())
@@ -77,10 +73,10 @@ pub unsafe fn undo_command(mut count: i32, redo: bool) {
             .contains(&b'u');
         if redo {
             if !vi {
-                s.set_undo_undoes(false);
+                retired::set_undo_undoes(false);
             }
         } else {
-            s.set_undo_undoes(if vi { !s.undo_undoes() } else { true });
+            retired::set_undo_undoes(if vi { !retired::get_undo_undoes() } else { true });
         }
         undo_do(count, false, true);
     }
@@ -89,15 +85,13 @@ pub unsafe fn undo_command(mut count: i32, redo: bool) {
 /// Current undo tree obeys ownership links; forgotten branch is freed with Native allocation.
 pub unsafe fn undo_forget(mut count: i32, event: bool) -> bool {
     unsafe {
-        let u = &retired::reovim_storage_undo_host;
-        let s = &*u.save();
-        if !*field::<bool>(current(u), B_U_SYNCED) {
-            reovim_undo_sync(true, u);
+        if !*field::<bool>(current(), B_U_SYNCED) {
+            reovim_undo_sync(true);
             count = 1;
         }
-        s.set_undo_undoes(true);
+        retired::set_undo_undoes(true);
         undo_do(count, true, event);
-        let b = current(u);
+        let b = current();
         let forget = *field::<*mut Header>(b, B_U_CURHEAD);
         if forget.is_null() {
             return false;
@@ -126,7 +120,7 @@ pub unsafe fn undo_forget(mut count: i32, event: bool) -> bool {
         if *field::<i32>(b, save::B_U_SEQ_LAST) == (*forget).sequence {
             *field::<i32>(b, save::B_U_SEQ_LAST) -= 1;
         }
-        reovim_undo_free_branch(b, forget, ptr::null_mut(), u);
+        reovim_undo_free_branch(b, forget, ptr::null_mut());
         true
     }
 }
@@ -134,8 +128,7 @@ pub unsafe fn undo_forget(mut count: i32, event: bool) -> bool {
 /// Current buffer has initialized undo state; Native error reporting is allowed.
 pub unsafe fn undo_join() {
     unsafe {
-        let u = &retired::reovim_storage_undo_host;
-        let b = current(u);
+        let b = current();
         if (*field::<*mut Header>(b, B_U_NEWHEAD)).is_null() {
             return;
         }
@@ -143,7 +136,7 @@ pub unsafe fn undo_join() {
             retired::reovim_undo_native_replay_message(2);
             return;
         }
-        if !*field::<bool>(b, B_U_SYNCED) || reovim_undo_level(b, u) < 0 {
+        if !*field::<bool>(b, B_U_SYNCED) || reovim_undo_level(b) < 0 {
             return;
         }
         *field::<bool>(b, B_U_SYNCED) = false;

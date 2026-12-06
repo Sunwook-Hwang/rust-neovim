@@ -6,7 +6,6 @@ use crate::startup::globals_retired as globals;
 
 use crate::ffi::libc_ext::snprintf;
 
-use crate::cursor::retired::reovim_cursor_host;
 use crate::message::retired::msg::msg;
 use crate::message::retired::msg::msg_outtrans;
 
@@ -157,88 +156,6 @@ pub(super) unsafe extern "C" fn reovim_mark_shorten(s: *mut u8, d: *const u8) ->
     unsafe { crate::paths::retired::entry_path_shorten_fname(s, d.cast_mut()) }
 }
 
-#[unsafe(no_mangle)]
-pub static reovim_mark_host: MarkHost = MarkHost(0);
-
-impl MarkHost {
-    #[inline(always)]
-    pub(super) fn values(&self) -> *const ValueHost {
-        &raw const crate::value::typval_retired::reovim_value_host
-    }
-    #[inline(always)]
-    pub(crate) fn mbyte(&self) -> *const crate::value::mbyte::MbyteHost {
-        &raw const crate::value::mbyte::retired::reovim_mbyte_host
-    }
-    #[inline(always)]
-    pub(crate) fn cursor(&self) -> *const crate::cursor::CursorHost {
-        &raw const reovim_cursor_host
-    }
-    #[inline(always)]
-    pub(crate) fn current_buf(&self) -> *mut *mut c_void {
-        (&raw mut globals::curbuf).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn current_win(&self) -> *mut *mut c_void {
-        (&raw mut globals::curwin).cast()
-    }
-    #[inline(always)]
-    pub(super) fn current_tab(&self) -> *mut *mut c_void {
-        (&raw mut globals::curtab).cast()
-    }
-    #[inline(always)]
-    pub(super) fn global_marks(&self) -> *mut ExtendedMark {
-        (&raw mut globals::namedfm).cast()
-    }
-    #[inline(always)]
-    pub(super) fn scratch_mark(&self) -> *mut Mark {
-        &raw mut reovim_position_mark
-    }
-    #[inline(always)]
-    pub(super) fn move_copy(&self) -> *mut Mark {
-        &raw mut reovim_move_mark
-    }
-    #[inline(always)]
-    pub(super) fn global_busy(&self) -> *const i32 {
-        (&raw const globals::global_busy).cast()
-    }
-    #[inline(always)]
-    pub(super) fn listcmd_busy(&self) -> *mut bool {
-        (&raw mut globals::listcmd_busy).cast()
-    }
-    #[inline(always)]
-    pub(super) fn command_flags(&self) -> *const i32 {
-        (&raw const globals::cmdmod).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn jump_flags(&self) -> *const u32 {
-        (&raw const globals::jop_flags).cast()
-    }
-    #[inline(always)]
-    pub(super) fn first_win(&self) -> *mut *mut c_void {
-        (&raw mut globals::firstwin).cast()
-    }
-    #[inline(always)]
-    pub(super) fn first_tab(&self) -> *const *mut c_void {
-        (&raw const globals::first_tabpage).cast()
-    }
-    #[inline(always)]
-    pub(super) fn saved_cursor(&self) -> *mut Position {
-        (&raw mut globals::saved_cursor).cast()
-    }
-    #[inline(always)]
-    pub(super) fn columns(&self) -> *const i32 {
-        (&raw const globals::Columns).cast()
-    }
-    #[inline(always)]
-    pub(super) fn name_buffer(&self) -> *mut u8 {
-        (&raw mut globals::NameBuff).cast()
-    }
-    #[inline(always)]
-    pub(super) fn did_title(&self) -> *mut bool {
-        &raw mut reovim_mark_did_title
-    }
-}
-
 macro_rules! c_entry {
     ($c:literal, $name:ident, $target:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
         /// # Safety
@@ -246,7 +163,7 @@ macro_rules! c_entry {
         #[allow(clippy::too_many_arguments)]
         #[unsafe(export_name = $c)]
         pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
-            unsafe { super::$target($($arg,)* &raw const reovim_mark_host) }
+            unsafe { super::$target($($arg),*) }
         }
     };
 }
@@ -293,7 +210,7 @@ c_entry!("mark_col_adjust", entry_mark_col_adjust, reovim_mark_col_adjust, (lnum
 /// Same contract as `mark_col_adjust`: the current buffer and windows are live.
 pub(crate) unsafe fn mark_join_adjust(first: i32, shifts: &[(i32, i32)]) {
     // SAFETY: `reovim_mark_host` is the static host table; the caller upholds the mark contract.
-    unsafe { super::mark_join_adjust(&reovim_mark_host, first, shifts) }
+    unsafe { super::mark_join_adjust(first, shifts) }
 }
 c_entry!("cleanup_jumplist", entry_cleanup_jumplist, reovim_cleanup_jumplist, (wp: *mut c_void, loadfiles: bool) -> ());
 c_entry!("copy_jumplist", entry_copy_jumplist, reovim_copy_jumplist, (from: *mut c_void, to: *mut c_void) -> ());
@@ -309,3 +226,71 @@ c_entry!("mark_mb_adjustpos", entry_mark_mb_adjustpos, reovim_mark_mb_adjustpos,
 c_entry!("get_buf_local_marks", entry_get_buf_local_marks, reovim_get_buf_local_marks, (buf: *mut c_void, l: *mut List) -> ());
 c_entry!("get_raw_global_mark", entry_get_raw_global_mark, reovim_get_raw_global_mark, (name: c_char) -> ExtendedMark);
 c_entry!("get_global_marks", entry_get_global_marks, reovim_get_global_marks, (l: *mut List) -> ());
+
+pub mod host_retired {
+    use super::*;
+    #[inline(always)]
+    pub fn current_buf() -> *mut *mut c_void {
+        (&raw mut globals::curbuf).cast()
+    }
+    #[inline(always)]
+    pub fn current_win() -> *mut *mut c_void {
+        (&raw mut globals::curwin).cast()
+    }
+    #[inline(always)]
+    pub fn current_tab() -> *mut *mut c_void {
+        (&raw mut globals::curtab).cast()
+    }
+    #[inline(always)]
+    pub fn global_marks() -> *mut ExtendedMark {
+        (&raw mut globals::namedfm).cast()
+    }
+    #[inline(always)]
+    pub fn scratch_mark() -> *mut Mark {
+        &raw mut reovim_position_mark
+    }
+    #[inline(always)]
+    pub fn move_copy() -> *mut Mark {
+        &raw mut reovim_move_mark
+    }
+    #[inline(always)]
+    pub fn global_busy() -> *const i32 {
+        (&raw const globals::global_busy).cast()
+    }
+    #[inline(always)]
+    pub fn listcmd_busy() -> *mut bool {
+        (&raw mut globals::listcmd_busy).cast()
+    }
+    #[inline(always)]
+    pub fn command_flags() -> *const i32 {
+        (&raw const globals::cmdmod).cast()
+    }
+    #[inline(always)]
+    pub fn jump_flags() -> *const u32 {
+        (&raw const globals::jop_flags).cast()
+    }
+    #[inline(always)]
+    pub fn first_win() -> *mut *mut c_void {
+        (&raw mut globals::firstwin).cast()
+    }
+    #[inline(always)]
+    pub fn first_tab() -> *const *mut c_void {
+        (&raw const globals::first_tabpage).cast()
+    }
+    #[inline(always)]
+    pub fn saved_cursor() -> *mut Position {
+        (&raw mut globals::saved_cursor).cast()
+    }
+    #[inline(always)]
+    pub fn columns() -> *const i32 {
+        (&raw const globals::Columns).cast()
+    }
+    #[inline(always)]
+    pub fn name_buffer() -> *mut u8 {
+        (&raw mut globals::NameBuff).cast()
+    }
+    #[inline(always)]
+    pub fn did_title() -> *mut bool {
+        &raw mut reovim_mark_did_title
+    }
+}

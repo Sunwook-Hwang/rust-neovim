@@ -26,20 +26,14 @@ use crate::upcalls::{
     reovim_upcall_l3_vim_fgets as vim_fgets,
 };
 use core::{ffi::c_void, mem, ptr};
+use reovim_base::allocation;
 use reovim_base::{
-    allocation,
     hash::reovim_hash_hash,
-    hashtab::{self, HashHost, HashTable},
-    hashtab_retired::{HASH_REMOVED as hash_removed, REOVIM_HASH_HOST},
+    hashtab::{self, HashTable},
+    hashtab_retired::HASH_REMOVED as hash_removed,
     libc_ext::fclose,
-    memory_retired::reovim_allocation_host,
     text_unicode, utf8,
 };
-
-#[inline]
-fn hash_host() -> &'static HashHost {
-    &REOVIM_HASH_HOST
-}
 
 const OK: i32 = 1;
 const FAIL: i32 = 0;
@@ -712,7 +706,7 @@ pub unsafe fn read_dic(spin: *mut c_void, fname: *const u8, affile: *mut AffFile
                 &raw const hash_removed,
             );
             if affix::empty(hi) {
-                hashtab::reovim_hash_add_item_full(ht, hi, dw, hash, hash_host() as *const _);
+                hashtab::reovim_hash_add_item_full(ht, hi, dw, hash);
             } else {
                 if *p_verbose_ptr() > 0 {
                     message(M_DUPLICATE, fname, lnum, dw, 0);
@@ -787,13 +781,13 @@ pub unsafe fn read_dic(spin: *mut c_void, fname: *const u8, affile: *mut AffFile
         if ascii && non_ascii > 0 {
             message(M_NON_ASCII_TOTAL, fname, 0, ptr::null(), non_ascii);
         }
-        hashtab::reovim_hash_clear(ht, hash_host() as *const _);
+        hashtab::reovim_hash_clear(ht);
         fclose(fd);
         retval
     }
 }
 unsafe fn allocation_free(p: *mut u8) {
-    unsafe { allocation::reovim_xfree(p.cast(), &raw const reovim_allocation_host) }
+    unsafe { allocation::reovim_xfree(p.cast()) }
 }
 unsafe fn starts(s: *const u8, prefix: &[u8]) -> bool {
     unsafe { prefix.iter().enumerate().all(|(i, c)| *s.add(i) == *c) }

@@ -202,11 +202,7 @@ unsafe fn refine_words(
                     let pos = a.byte + a.len;
                     let gap = b.byte - pos;
                     if (1..=5).contains(&gap) {
-                        let line = reovim_ml_get_buf(
-                            buffers[slot],
-                            start_line + a.line,
-                            &raw const crate::storage::memline::native::REOVIM_MEMLINE_HOST.0,
-                        );
+                        let line = reovim_ml_get_buf(buffers[slot], start_line + a.line);
                         let text = line.add(pos as usize);
                         let only_separators = *text != 0
                             && (0..gap as usize)
@@ -270,9 +266,8 @@ fn mmfile(bytes: &mut [u8]) -> Option<File> {
 pub(super) unsafe fn diff_find_change_inline_diff(block: *mut Block) {
     unsafe {
         let tabs = diff_tabs();
-        let w = tabs.windows();
         let flags = *tabs.flags;
-        let mut buffers = load::<Buffers>(*w.current_tab(), tabs.buffers);
+        let mut buffers = load::<Buffers>(*crate::value::window::host::current_tab(), tabs.buffers);
         let update = diff_update_host();
         let algorithm = *(*update.files).algorithm | 1 << 23;
         let mut maps: Maps = core::array::from_fn(|_| Vec::new());
@@ -300,11 +295,7 @@ pub(super) unsafe fn diff_find_change_inline_diff(block: *mut Block) {
             let bytes = if i == slot { &mut original } else { &mut peer };
             bytes.clear();
             for off in 0..(*block).count[i] {
-                let line = reovim_ml_get_buf(
-                    buf,
-                    (*block).line[i] + off,
-                    &raw const crate::storage::memline::native::REOVIM_MEMLINE_HOST.0,
-                );
+                let line = reovim_ml_get_buf(buf, (*block).line[i] + off);
                 tokenize(line, off, table, flags, bytes, map);
             }
             if i != slot {

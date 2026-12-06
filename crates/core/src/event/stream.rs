@@ -138,8 +138,8 @@ pub unsafe extern "C" fn entry_stream_set_blocking(fd: i32, blocking: bool) -> i
 
 macro_rules! export {
     (entry $c_name:literal, $entry:ident, $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*)) => {
-        pub unsafe fn $helper($($arg: $ty,)* h: *const Host) {
-            unsafe { $kernel($($arg,)* &*h) }
+        pub unsafe fn $helper($($arg: $ty),*) {
+            unsafe { $kernel($($arg,)* &0) }
         }
         /// # Safety
         /// Retains Neovim's C stream entry point contract.

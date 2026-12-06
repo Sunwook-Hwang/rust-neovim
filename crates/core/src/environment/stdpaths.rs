@@ -4,7 +4,6 @@ use super::{access, expand};
 use crate::allocation::xstrdup;
 use crate::allocation::{xfree, xmemdupz, xrealloc};
 use crate::filesystem::tempdir;
-use crate::paths::native_paths;
 use crate::text::{length, reovim_text_memsub, reovim_text_strlcpy};
 use core::{ffi::CStr, ptr, slice};
 
@@ -78,12 +77,11 @@ use crate::autocmd::retired::p_ssl;
 
 unsafe fn concat_fnames_realloc(first: *mut u8, second: *const u8) -> *mut u8 {
     unsafe {
-        let paths = native_paths();
         let (len1, len2) = (length(first), length(second));
         let dest: *mut u8 = xrealloc(first.cast(), len1 + len2 + 3).cast();
         let mut end = dest.add(len1);
-        if len1 != 0 && !paths.after_separator(dest, end) {
-            *end = paths.separator_byte();
+        if len1 != 0 && !crate::paths::native::after_separator(dest, end) {
+            *end = crate::paths::native::separator_byte();
             end = end.add(1);
         }
         ptr::copy(second, end, len2 + 1);
@@ -144,7 +142,7 @@ unsafe extern "C" fn reovim_appname_is_valid() -> bool {
     unsafe {
         let name = reovim_get_appname(false);
         let bytes = CStr::from_ptr(name.cast()).to_bytes();
-        !native_paths().is_absolute(name)
+        !crate::paths::native::is_absolute(name)
             && !matches!(bytes, b"/" | b"\\" | b"." | b"..")
             && !bytes.windows(3).any(|s| {
                 matches!(s, b"/.." | b"../") || cfg!(windows) && matches!(s, b"\\.." | b"..\\")
@@ -165,7 +163,7 @@ unsafe extern "C" fn reovim_xdg_remove_duplicate(list: *mut u8, sep: *const u8) 
         for path in bytes.split_inclusive(|&b| b == 0).filter(|p| p.len() > 1) {
             if !paths
                 .iter()
-                .any(|p| native_paths().fnamecmp(p.as_ptr(), path.as_ptr()) == 0)
+                .any(|p| crate::paths::native::fnamecmp(p.as_ptr(), path.as_ptr()) == 0)
             {
                 paths.push(path);
             }

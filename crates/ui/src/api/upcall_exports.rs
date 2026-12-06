@@ -85,11 +85,11 @@ upcall_export!(reovim_upcall_l6a_entry_api_clear_error, (err: *mut Error), super
 upcall_export!(reovim_upcall_l6a_entry_api_free_object, (o: Object), super::helpers::entry_api_free_object(o));
 upcall_export!(reovim_upcall_l6a_entry_copy_object, (o: Object, arena: *mut Arena) -> Object, super::helpers::entry_copy_object(o, arena));
 upcall_export!(reovim_upcall_l6a_copy_string, (s: String, arena: *mut Arena) -> String, super::helpers::direct::copy_string(s, arena));
-upcall_export!(reovim_upcall_l6a_arena_array, (arena: *mut Arena, n: usize) -> Array, super::helpers::arena_array(&super::helpers::reovim_api_helpers_host, arena, n));
-upcall_export!(reovim_upcall_l6a_arena_dict, (arena: *mut Arena, n: usize) -> Dict, super::helpers::arena_dict(&super::helpers::reovim_api_helpers_host, arena, n));
-upcall_export!(reovim_upcall_l6a_arena_string, (arena: *mut Arena, s: String) -> String, super::helpers::arena_string(&super::helpers::reovim_api_helpers_host, arena, s));
-upcall_export!(reovim_upcall_l6a_reovim_api_arena_dict, (arena: *mut Arena, n: usize) -> Dict, super::helpers::reovim_api_arena_dict(&super::helpers::reovim_api_helpers_host, arena, n));
-upcall_export!(reovim_upcall_l6a_reovim_api_find_buffer_by_handle, (id: i32, e: *mut Error) -> *mut c_void, super::helpers::reovim_api_find_buffer_by_handle(&super::helpers::reovim_api_helpers_host, id, e));
+upcall_export!(reovim_upcall_l6a_arena_array, (arena: *mut Arena, n: usize) -> Array, super::helpers::arena_array(arena, n));
+upcall_export!(reovim_upcall_l6a_arena_dict, (arena: *mut Arena, n: usize) -> Dict, super::helpers::arena_dict(arena, n));
+upcall_export!(reovim_upcall_l6a_arena_string, (arena: *mut Arena, s: String) -> String, super::helpers::arena_string(arena, s));
+upcall_export!(reovim_upcall_l6a_reovim_api_arena_dict, (arena: *mut Arena, n: usize) -> Dict, super::helpers::reovim_api_arena_dict(arena, n));
+upcall_export!(reovim_upcall_l6a_reovim_api_find_buffer_by_handle, (id: i32, e: *mut Error) -> *mut c_void, super::helpers::reovim_api_find_buffer_by_handle(id, e));
 upcall_export!(reovim_upcall_l6a_api_set_error_str, (err: *mut Error, kind: i32, text: *const u8), super::helpers::entry_api_set_error(err, kind, c"%s".as_ptr().cast(), text));
 upcall_export!(reovim_upcall_l6a_reovim_api_direct_api_clear_error, (value: *mut Error), super::incoming::reovim_api_direct_api_clear_error(value));
 upcall_export!(reovim_upcall_l6a_reovim_api_direct_api_free_array, (value: Array), super::incoming::reovim_api_direct_api_free_array(value));

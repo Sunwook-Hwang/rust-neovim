@@ -124,8 +124,7 @@ pub(super) unsafe fn reovim_diffopt_changed(
     };
     unsafe {
         if *tabs.flags != values.flags || *algorithm != values.algorithm {
-            let w = tabs.windows();
-            let mut tab = *w.first_tab();
+            let mut tab = *crate::value::window::host::first_tab();
             while !tab.is_null() {
                 *field::<i32>(tab, tabs.invalid) = 1;
                 tab = load(tab, crate::value::window::TAB_NEXT);

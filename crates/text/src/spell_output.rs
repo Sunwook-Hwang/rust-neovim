@@ -32,13 +32,11 @@ use crate::{
     },
 };
 use core::{ffi::c_void, ptr};
+use reovim_base::allocation;
 use reovim_base::{
-    allocation,
     garray::GArray,
-    hashtab::{self, HashHost},
-    hashtab_retired::REOVIM_HASH_HOST,
+    hashtab,
     libc_ext::{strcmp, strncmp},
-    memory_retired::reovim_allocation_host,
     render, text,
     text_unicode::{self, reovim_utf8proc_decompose_casefold as utf8proc_decompose_char},
 };
@@ -49,10 +47,6 @@ const UPD_NOT_VALID: i32 = 40;
 const UTF8PROC_CASEFOLD: i32 = 1024;
 const OFF_W_CURSOR: usize = 136;
 
-#[inline]
-fn hash_host() -> &'static HashHost {
-    &REOVIM_HASH_HOST
-}
 const KEEP: i32 = 1;
 const COUNT: i32 = 2;
 const ICASE: i32 = 4;
@@ -171,10 +165,10 @@ unsafe fn word(
                     table.array,
                     table.mask,
                     untagged,
-                    hash_host().removed(),
+                    hashtab::removed(),
                 );
                 let key = (*item).key;
-                if !key.is_null() && key != hash_host().removed() {
+                if !key.is_null() && key != hashtab::removed() {
                     let count = *key.sub(2).cast::<u16>();
                     let mut digits = [0u8; 6];
                     let mut at = 5;
@@ -533,8 +527,7 @@ unsafe fn replace() {
         let fromlen = text::length(from);
         let tolen = text::length(to);
         let difference = tolen as i64 - fromlen as i64;
-        let pattern =
-            allocation::reovim_xmalloc(fromlen + 7, &raw const reovim_allocation_host).cast::<u8>();
+        let pattern = allocation::reovim_xmalloc(fromlen + 7).cast::<u8>();
         language::join(
             pattern,
             fromlen + 7,
@@ -559,8 +552,7 @@ unsafe fn replace() {
             {
                 let size =
                     (i64::from(ml_get_length(buffer(), (*cursor()).line)) + difference) as usize;
-                let new = allocation::reovim_xmalloc(size + 1, &raw const reovim_allocation_host)
-                    .cast::<u8>();
+                let new = allocation::reovim_xmalloc(size + 1).cast::<u8>();
                 let col = (*cursor()).col as usize;
                 ptr::copy_nonoverlapping(old, new, col);
                 ptr::copy_nonoverlapping(repl_to, new.add(col), tolen + 1);
@@ -587,7 +579,7 @@ unsafe fn replace() {
         }
         *p_ws_ptr() = i32::from(wrap);
         *cursor() = saved;
-        allocation::reovim_xfree(pattern.cast(), &raw const reovim_allocation_host);
+        allocation::reovim_xfree(pattern.cast());
         if *sub_nsubs_ptr() == 0 {
             semsg_str(c"E753: Not found: %s".as_ptr().cast(), repl_from);
         } else {

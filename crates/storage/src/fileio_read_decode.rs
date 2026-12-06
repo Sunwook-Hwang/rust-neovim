@@ -42,7 +42,6 @@ unsafe fn read_linenr(before: i32, start: *const u8, end: *const u8, current: i3
 }
 
 struct Decoder {
-    read_host: *const c_void,
     lines_before: i32,
     current_line_count: i32,
     retry: bool,
@@ -64,7 +63,6 @@ impl Decoder {
             loop {
                 let mut incomplete = false;
                 let result = reovim_upcall_l2_fileio_iconv_step(
-                    self.read_host,
                     fd,
                     &mut input,
                     &mut left,
@@ -195,11 +193,8 @@ impl Decoder {
                     if *base.add(end) < 0x80 {
                         u32::from(*base.add(end))
                     } else {
-                        let head = reovim_upcall_l2_fileio_utf_head_off(
-                            self.read_host,
-                            base,
-                            base.add(end),
-                        ) as usize;
+                        let head =
+                            reovim_upcall_l2_fileio_utf_head_off(base, base.add(end)) as usize;
                         end -= head;
                         invalid = head == 0;
                         reovim_utf_ptr2char(base.add(end)) as u32
@@ -300,14 +295,12 @@ pub unsafe fn decode(
     bad: i32,
     filesize: i64,
     linecnt: i32,
-    read_host: *const c_void,
 ) -> bool {
     unsafe {
         let mut current_line_count = 0i32;
         let mut is_binary = false;
-        reovim_upcall_l2_fileio_decode_context(read_host, &mut current_line_count, &mut is_binary);
+        reovim_upcall_l2_fileio_decode_context(&mut current_line_count, &mut is_binary);
         let reader = Decoder {
-            read_host,
             lines_before: linecnt,
             current_line_count,
             retry: can_retry,

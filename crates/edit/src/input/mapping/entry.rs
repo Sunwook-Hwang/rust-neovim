@@ -3,22 +3,14 @@ use super::*;
 #[inline]
 unsafe fn show_secure_command(command: *const u8) {
     unsafe {
-        let m = crate::input::input_hf::messages();
-        crate::message::reovim_msg_outtrans(command, 0, false, m);
-        crate::message::reovim_msg_putchar(b'\n' as i32, m);
+        crate::message::reovim_msg_outtrans(command, 0, false);
+        crate::message::reovim_msg_putchar(b'\n' as i32);
     }
 }
 /// # Safety
 /// Strings and mapping state remain live through keycode expansion and table insertion.
-pub unsafe extern "C" fn reovim_mapping_add(
-    lhs: *mut u8,
-    rhs: *mut u8,
-    mode: i32,
-    buffer: bool,
-    host: *const MappingHost,
-) {
+pub unsafe extern "C" fn reovim_mapping_add(lhs: *mut u8, rhs: *mut u8, mode: i32, buffer: bool) {
     unsafe {
-        let h = &*host;
         let mut args: MapArguments = core::mem::zeroed();
         args.lua_reference = -2;
         reovim_set_maparg_lhs_rhs(
@@ -27,14 +19,13 @@ pub unsafe extern "C" fn reovim_mapping_add(
             rhs,
             CStr::from_ptr(rhs.cast()).to_bytes().len(),
             -2,
-            *h.compatibility(),
+            *super::host::compatibility(),
             &mut args,
-            h,
         );
         args.buffer = buffer;
-        reovim_buf_do_map(2, &mut args, mode, false, *h.current_buffer(), h);
-        (*h.input()).free(args.rhs.cast());
-        (*h.input()).free(args.original_rhs.cast());
+        reovim_buf_do_map(2, &mut args, mode, false, *super::host::current_buffer());
+        crate::input::free(args.rhs.cast());
+        crate::input::free(args.original_rhs.cast());
     }
 }
 /// # Safety
@@ -44,27 +35,28 @@ pub unsafe extern "C" fn reovim_mapping_clear(
     argument: *mut u8,
     force: i32,
     abbreviation: i32,
-    host: *const MappingHost,
 ) {
     unsafe {
-        let h = &*host;
         let local = CStr::from_ptr(argument.cast()).to_bytes() == b"<buffer>";
         if !local && *argument != 0 {
-            (crate::value::typval_retired::reovim_value_message)(h.invalid_argument());
+            (crate::value::typval_retired::reovim_value_message)(super::host::invalid_argument());
             return;
         }
-        let mode = reovim_get_map_mode(&mut command, force, h);
-        reovim_map_clear_mode(*h.current_buffer(), mode, local, abbreviation != 0, h);
+        let mode = reovim_get_map_mode(&mut command, force);
+        reovim_map_clear_mode(
+            *super::host::current_buffer(),
+            mode,
+            local,
+            abbreviation != 0,
+        );
     }
 }
 /// # Safety
 /// Ex command fields and secure state are initialized and Native UI callbacks remain live.
 pub unsafe extern "C" fn reovim_mapping_ex(command: *mut c_void, kind: i32, _host: *const c_void) {
     unsafe {
-        let h = &*(&raw const crate::input::mapping::retired::reovim_mapping_host)
-            .cast::<crate::input::mapping::MappingHost>();
         if kind == 0 {
-            reovim_do_exmap(command, 1, h);
+            reovim_do_exmap(command, 1);
             return;
         }
         if kind == 1 || kind == 3 {
@@ -87,7 +79,7 @@ pub unsafe extern "C" fn reovim_mapping_ex(command: *mut c_void, kind: i32, _hos
                         != 0,
                 )
             };
-            reovim_mapping_clear(text, argument, force, i32::from(kind == 1), h);
+            reovim_mapping_clear(text, argument, force, i32::from(kind == 1));
             return;
         }
         if kind == 2 && *(&raw mut crate::startup::globals_retired::secure).cast::<i32>() != 0 {
@@ -98,6 +90,6 @@ pub unsafe extern "C" fn reovim_mapping_ex(command: *mut c_void, kind: i32, _hos
                 .cast::<*const u8>();
             show_secure_command(text);
         }
-        reovim_do_exmap(command, 0, h);
+        reovim_do_exmap(command, 0);
     }
 }

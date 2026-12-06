@@ -1,7 +1,7 @@
 //! Socket controller and callbacks own retries, queues and close waiting.
 use super::{
     loop_state::{self, read, write},
-    multiqueue as q, runtime,
+    multiqueue as q,
     socket_host::{self, Host, native_host},
     stream, stream_host,
 };
@@ -42,14 +42,13 @@ unsafe fn host_end(address: *mut u8, _h: &Host) -> *mut u8 {
 }
 unsafe fn until(ms: i64, _h: &Host, mut done: impl FnMut() -> bool) {
     unsafe {
-        let r = stream_host::stream_hf::runtime();
+        let _r = stream_host::stream_hf::runtime();
         let mut remaining = ms;
         let mut before = if ms > 0 { reovim_os_hrtime() } else { 0 };
         while !done() {
             loop_state::reovim_event_loop_loop_poll_events(
                 socket_host::socket_hf::main_loop(),
                 remaining,
-                r,
             );
             if remaining == 0 {
                 break;
@@ -261,7 +260,6 @@ unsafe fn connection(handle: *mut c_void, status: i32, h: &Host) {
                     handler: Some(event_native),
                     argv,
                 },
-                runtime::runtime_hf::allocation(),
             );
         }
     }
@@ -317,7 +315,7 @@ unsafe fn connect(
         let mut addr = ptr::null_mut();
         let mut success = false;
         if tcp {
-            addr = reovim_xstrdup(address, runtime::runtime_hf::allocation());
+            addr = reovim_xstrdup(address);
             let bytes = CStr::from_ptr(addr.cast()).to_bytes();
             let end = bytes.iter().rposition(|&b| b == b':');
             if let Some(index) = end {
@@ -383,7 +381,7 @@ unsafe fn connect(
         }
         write(s, stream_host::INTERNAL_CLOSE_CB, None::<Close>);
         write(s, stream_host::INTERNAL_DATA, ptr::null_mut::<c_void>());
-        reovim_xfree(addr.cast(), runtime::runtime_hf::allocation());
+        reovim_xfree(addr.cast());
         legacy::free_addresses(info);
         success
     }
@@ -478,19 +476,19 @@ macro_rules! export {
         /// # Safety
         /// Native layout/scratch and callback payloads remain live until completion and close.
         #[unsafe(no_mangle)]
-        pub unsafe extern "C" fn $name($($arg: $ty,)* h: *const Host) -> $ret {
-            unsafe { $kernel($($arg,)* &*h) }
+        pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
+            unsafe { $kernel($($arg,)* &0) }
         }
     };
     (helper $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
         #[allow(clippy::too_many_arguments)]
-        pub unsafe fn $helper($($arg: $ty,)* h: *const Host) -> $ret {
-            unsafe { $kernel($($arg,)* &*h) }
+        pub unsafe fn $helper($($arg: $ty),*) -> $ret {
+            unsafe { $kernel($($arg,)* &0) }
         }
     };
     (entry $c_name:literal, $entry:ident, $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        pub unsafe fn $helper($($arg: $ty,)* h: *const Host) -> $ret {
-            unsafe { $kernel($($arg,)* &*h) }
+        pub unsafe fn $helper($($arg: $ty),*) -> $ret {
+            unsafe { $kernel($($arg,)* &0) }
         }
         /// # Safety
         /// Retains Neovim's C socket entry point contract.
@@ -510,7 +508,5 @@ export!(shim reovim_event_socket_connection_cb, connection, (handle: *mut c_void
 export!(helper reovim_event_socket_connect, connect, (loop_: *mut c_void, s: *mut c_void, tcp: bool, address: *const u8, timeout: i32, error: *mut *const u8, req: *mut c_void) -> bool);
 
 pub(crate) unsafe fn socket_address_tcp_host_end(address: *mut u8) -> *mut u8 {
-    unsafe {
-        reovim_event_socket_socket_address_tcp_host_end(address, crate::host_tables::socket())
-    }
+    unsafe { reovim_event_socket_socket_address_tcp_host_end(address) }
 }

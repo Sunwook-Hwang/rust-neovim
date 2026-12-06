@@ -8,7 +8,7 @@ use crate::upcalls::{
     reovim_upcall_l3_spell_sugtable_append as reovim_spell_sugtable_append,
 };
 use core::{ffi::c_void, ptr};
-use reovim_base::{allocation, garray, garray::GArray, memory_retired::reovim_allocation_host};
+use reovim_base::{allocation, garray, garray::GArray};
 
 const MAXWLEN: usize = 254;
 const OK: i32 = 1;
@@ -180,7 +180,7 @@ pub unsafe fn make_table(spin: *mut c_void) -> i32 {
         } else {
             OK
         };
-        allocation::reovim_xfree(ga.data.cast(), &raw const reovim_allocation_host);
+        allocation::reovim_xfree(ga.data.cast());
         res
     }
 }

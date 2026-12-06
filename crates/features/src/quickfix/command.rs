@@ -38,9 +38,6 @@ unsafe fn command_error(code: i32, p: *const u8) {
         }
     }
 }
-unsafe fn owner() -> &'static super::Host {
-    &retired::reovim_quickfix_host
-}
 unsafe fn current_list(s: *mut Stack) -> *mut List {
     unsafe { (*s).lists.add((*s).current as usize) }
 }
@@ -49,11 +46,10 @@ unsafe fn field<T>(p: *mut c_void, offset: usize) -> *mut T {
 }
 unsafe fn stack(e: *const Exarg, print: bool) -> *mut Stack {
     unsafe {
-        let o = owner();
-        let mut s = *o.global();
+        let mut s = *super::global();
         assert!(!s.is_null());
         if crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_is_loclist((*e).cmdidx) {
-            let w = *retired::window_host().current_win();
+            let w = *crate::value::window::host::current_win();
             s = *field(
                 w,
                 if properties::ll_window(w) {
@@ -74,11 +70,10 @@ unsafe fn stack(e: *const Exarg, print: bool) -> *mut Stack {
 }
 unsafe fn allocate(e: *const Exarg, w: *mut *mut c_void) -> *mut Stack {
     unsafe {
-        let mut s = *owner().global();
+        let mut s = *super::global();
         if crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_is_loclist((*e).cmdidx) {
-            let wh = retired::window_host();
-            s = lifecycle::reovim_qf_location(*wh.current_win());
-            *w = *wh.current_win();
+            s = lifecycle::reovim_qf_location(*crate::value::window::host::current_win());
+            *w = *crate::value::window::host::current_win();
         }
         s
     }
@@ -166,14 +161,13 @@ unsafe fn valid_index(e: *const Exarg) -> i32 {
 }
 unsafe fn get(quick: bool, w: *mut c_void, what: *const Value, ret: *mut Value) {
     unsafe {
-        let v = &retired::reovim_value_host;
         if (*what).kind == 0 {
-            let list = value::reovim_tv_list_alloc_ret(v, ret, -3);
+            let list = value::reovim_tv_list_alloc_ret(ret, -3);
             if quick || !w.is_null() {
                 properties::reovim_qf_export_errors(ptr::null_mut(), w, -1, 0, list);
             }
         } else {
-            value::reovim_tv_dict_alloc_ret(v, ret);
+            value::reovim_tv_dict_alloc_ret(ret);
             if quick || !w.is_null() {
                 if (*what).kind == 5 {
                     let d = (*what).data.dict;
@@ -252,7 +246,7 @@ unsafe fn set(w: *mut c_void, args: *mut Value, ret: *mut Value) {
 }
 unsafe fn get_location(args: *mut Value, ret: *mut Value) {
     unsafe {
-        let w = window::reovim_find_win_by_nr_or_id(args, retired::window_host() as *const _);
+        let w = window::reovim_find_win_by_nr_or_id(args);
         get(false, w, args.add(1), ret);
     }
 }
@@ -262,7 +256,7 @@ unsafe fn get_quick(args: *mut Value, ret: *mut Value) {
 unsafe fn set_location(args: *mut Value, ret: *mut Value) {
     unsafe {
         (*ret).data.number = -1;
-        let w = window::reovim_find_win_by_nr_or_id(args, retired::window_host() as *const _);
+        let w = window::reovim_find_win_by_nr_or_id(args);
         if !w.is_null() {
             set(w, args.add(1), ret);
         }
@@ -273,11 +267,10 @@ unsafe fn set_quick(args: *mut Value, ret: *mut Value) {
 }
 unsafe fn busy() {
     unsafe {
-        let o = owner();
-        if *o.busy() != 0 {
-            let n = i64::from(*o.busy());
+        if *super::busy() != 0 {
+            let n = i64::from(*super::busy());
             crate::message::semsg_bytes(format!("quickfix_busy not zero on exit: {n}").as_bytes());
-            if o.abort_on_internal() {
+            if super::abort_on_internal() {
                 std::process::abort();
             }
         }
@@ -288,7 +281,6 @@ unsafe fn option(_args: *mut c_void) -> *const u8 {
         if crate::options::reovim_option_set_callback_func(
             *retired::p_qftf_ptr(),
             (&raw mut retired::qftf_cb).cast(),
-            retired::option_host() as *const _,
         ) == 0
         {
             c"E474: Invalid argument".as_ptr().cast()
@@ -308,7 +300,7 @@ unsafe fn initialize(
 ) -> i32 {
     unsafe {
         let s = if w.is_null() {
-            *owner().global()
+            *super::global()
         } else {
             lifecycle::reovim_qf_location(w)
         };
@@ -317,7 +309,7 @@ unsafe fn initialize(
             s,
             (*s).current,
             file,
-            *retired::window_host().current_buf(),
+            *crate::value::window::host::current_buf(),
             ptr::null_mut(),
             format,
             new != 0,
@@ -352,14 +344,15 @@ unsafe fn bottom(e: *mut Exarg) {
         }
         let w = properties::reovim_qf_find_window(s);
         if !w.is_null() {
-            let wh = retired::window_host();
             let b = *field::<*mut c_void>(w, crate::value::window::WIN_BUFFER);
             let n = (*field::<crate::storage::memline::Lines>(
                 b,
                 crate::storage::memline::LINES_OFFSET,
             ))
             .count;
-            if (*field::<value::mbyte::Position>(w, wh.win_cursor())).line != n {
+            if (*field::<value::mbyte::Position>(w, crate::value::window::host::win_cursor())).line
+                != n
+            {
                 buffer::reovim_qf_buffer_goto(w, n);
             }
         }
@@ -373,7 +366,7 @@ unsafe fn close(e: *mut Exarg) {
         }
         let w = properties::reovim_qf_find_window(s);
         if !w.is_null() {
-            window::reovim_win_close(w, false, false, retired::window_host() as *const _);
+            window::reovim_win_close(w, false, false);
         }
     }
 }

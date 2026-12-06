@@ -11,7 +11,6 @@ pub(super) unsafe fn matches_buffer(
     h: &Host,
 ) -> bool {
     unsafe {
-        let _w = &*h.windows;
         let item = entry(list, index);
         if load::<i32>(buf, crate::value::window::BUF_NUMBER) == (*item).number {
             return true;
@@ -62,11 +61,10 @@ pub(super) unsafe fn reovim_arglist_check_index(win: *mut c_void, h: &Host) {
 
 pub(super) unsafe extern "C" fn reovim_arglist_check_indices(h: &Host) {
     unsafe {
-        let w = &*h.windows;
-        let mut tp = *w.first_tab();
+        let mut tp = *crate::value::window::host::first_tab();
         while !tp.is_null() {
-            let mut win: *mut c_void = if tp == *w.current_tab() {
-                *w.first_win()
+            let mut win: *mut c_void = if tp == *crate::value::window::host::current_tab() {
+                *crate::value::window::host::first_win()
             } else {
                 load(tp, crate::value::window::TAB_FIRST)
             };
@@ -85,7 +83,7 @@ pub(super) unsafe fn delete_range(first: i32, end: i32, h: &Host) {
     unsafe {
         let list = current_list(h);
         for i in first..end {
-            reovim_xfree((*entry(list, i)).name.cast(), h.allocation);
+            reovim_xfree((*entry(list, i)).name.cast());
         }
         ptr::copy(
             entry(list, end),
@@ -98,18 +96,21 @@ pub(super) unsafe fn delete_range(first: i32, end: i32, h: &Host) {
 
 pub(super) unsafe fn reovim_arglist_dedupe(h: &Host) {
     unsafe {
-        let w = &*h.windows;
         let mut i = 0;
         while i < (*current_list(h)).entries.len {
-            let first = (*h.paths).full_name((*entry(current_list(h), i)).name, false);
+            let first = crate::paths::native::full_name((*entry(current_list(h), i)).name, false);
             let mut j = i + 1;
             while j < (*current_list(h)).entries.len {
-                let second = (*h.paths).full_name((*entry(current_list(h), j)).name, false);
-                let duplicate = (*h.paths).fnamecmp(first, second) == 0;
-                reovim_xfree(second.cast(), h.allocation);
+                let second =
+                    crate::paths::native::full_name((*entry(current_list(h), j)).name, false);
+                let duplicate = crate::paths::native::fnamecmp(first, second) == 0;
+                reovim_xfree(second.cast());
                 if duplicate {
                     delete_range(j, j + 1, h);
-                    let index = field::<i32>(*w.current_win(), crate::value::window::WIN_ARG_INDEX);
+                    let index = field::<i32>(
+                        *crate::value::window::host::current_win(),
+                        crate::value::window::WIN_ARG_INDEX,
+                    );
                     if *index == j {
                         *index = i;
                     } else if *index > j {
@@ -119,7 +120,7 @@ pub(super) unsafe fn reovim_arglist_dedupe(h: &Host) {
                     j += 1;
                 }
             }
-            reovim_xfree(first.cast(), h.allocation);
+            reovim_xfree(first.cast());
             i += 1;
         }
     }

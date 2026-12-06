@@ -5,8 +5,6 @@ use crate::{
     input::{buffer as input_buffer, register},
     value::{Payload, Value},
 };
-#[repr(transparent)]
-pub struct Host(pub u8);
 fn less(a: Position, b: Position) -> bool {
     (a.line, a.col, a.extra) < (b.line, b.col, b.extra)
 }
@@ -59,31 +57,25 @@ unsafe fn click(defs: *mut crate::value::abi_types::ClickDefinition, col: i32, b
             data: Payload { number: 0 },
         };
         crate::value::expression::evaluator::reovim_call_vim_function(
-            &raw const crate::value::expression::evaluator::vars::retired::reovim_evaluator_host,
             (*def).function,
             4,
             args.as_mut_ptr(),
             &mut ret,
         );
-        crate::value::control::reovim_value_clear_full(
-            &raw const crate::value::typval_retired::reovim_value_control_host,
-            &mut ret,
-        );
+        crate::value::control::reovim_value_clear_full(&mut ret);
         super::retired::got_click = false;
     }
 }
 unsafe fn popup(button: i32, area: i32, mut pos: Position) -> i32 {
     unsafe {
-        let v = viewport();
-        let wh = &*crate::host_tables::window();
         let mut flags = 0;
         if core::ffi::CStr::from_ptr((*mouse_model()).cast()) == c"popup_setpos" {
-            if *wh.visual_active() {
+            if *crate::value::window::host::visual_active() {
                 if area != 1 {
                     flags = 0x10;
                 } else {
-                    let current = *position(v, *wh.current_win());
-                    let visual = *wh.visual();
+                    let current = *position(*crate::value::window::host::current_win());
+                    let visual = *crate::value::window::host::visual();
                     let mode = *crate::input::state::state_hf::visual_mode();
                     if mode == i32::from(b'V') {
                         if (current.line <= visual.line
@@ -101,20 +93,18 @@ unsafe fn popup(button: i32, area: i32, mut pos: Position) -> i32 {
                     } else if mode == 22 {
                         let (mut left, mut right) = (0, 0);
                         plines::reovim_getvcols(
-                            *wh.current_win(),
-                            position(v, *wh.current_win()),
-                            wh.visual(),
+                            *crate::value::window::host::current_win(),
+                            position(*crate::value::window::host::current_win()),
+                            crate::value::window::host::visual(),
                             &mut left,
                             &mut right,
-                            crate::cursor::hosts::plines(),
                         );
                         plines::reovim_getvcol(
-                            *wh.current_win(),
+                            *crate::value::window::host::current_win(),
                             &mut pos,
                             ptr::null_mut(),
                             ptr::addr_of_mut!(pos.col),
                             ptr::null_mut(),
-                            crate::cursor::hosts::plines(),
                         );
                         if pos.col < left || pos.col > right {
                             flags = 0x10;
@@ -126,14 +116,13 @@ unsafe fn popup(button: i32, area: i32, mut pos: Position) -> i32 {
             }
         }
         if flags != 0 {
-            flags = jump::reovim_jump_to_mouse(
-                flags,
-                ptr::null_mut(),
-                button,
-                &raw const super::retired::reovim_mouse_jump_host,
-            );
+            flags = jump::reovim_jump_to_mouse(flags, ptr::null_mut(), button);
             crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later(
-                if *wh.visual_active() { 20 } else { 10 },
+                if *crate::value::window::host::visual_active() {
+                    20
+                } else {
+                    10
+                },
             );
             crate::upcalls_l6_screen::reovim_upcall_l6s_update_screen();
             crate::upcalls_l6_screen::reovim_upcall_l6s_setcursor();
@@ -141,7 +130,7 @@ unsafe fn popup(button: i32, area: i32, mut pos: Position) -> i32 {
         }
         crate::upcalls_l6_ui::reovim_upcall_l6u_menu_show_popupmenu(
             *(&raw const crate::startup::globals_retired::State).cast::<i32>(),
-            *wh.visual_active(),
+            *crate::value::window::host::visual_active(),
             *crate::input::buffer::buffer_hf::visual_select(),
             *(&raw const crate::startup::globals_retired::finish_op).cast::<bool>(),
         );
@@ -150,20 +139,13 @@ unsafe fn popup(button: i32, area: i32, mut pos: Position) -> i32 {
     }
 }
 unsafe fn character(p: *const Position) -> i32 {
-    unsafe {
-        let _v = viewport();
-        crate::storage::memline::reovim_ml_position_char(p, crate::host_tables::memline())
-    }
+    unsafe { crate::storage::memline::reovim_ml_position_char(p) }
 }
 unsafe fn word_character(c: i32) -> bool {
     unsafe {
-        let _v = viewport();
         crate::unicode::reovim_isword(
             c,
-            field::<u64>(
-                *(*crate::host_tables::window()).current_buf(),
-                BUFFER_CHARTAB,
-            ),
+            field::<u64>(*crate::value::window::host::current_buf(), BUFFER_CHARTAB),
             crate::value::mbyte::retired::reovim_unicode_property,
         )
     }
@@ -176,22 +158,14 @@ pub unsafe extern "C" fn reovim_do_mouse(
     mut dir: i32,
     count: i32,
     fixindent: bool,
-    _host: *const Host,
 ) -> bool {
     unsafe {
-        let v = viewport();
-        let wh = &*crate::host_tables::window();
-        let registers = &crate::input::register::retired::reovim_register_host;
-        let b = &*crate::input::register::reg_hf::buffers();
         let state = (&raw const crate::startup::globals_retired::State).cast::<i32>();
         let modifiers = (&raw mut crate::startup::globals_retired::mod_mask).cast::<i32>();
         let tab_clicks = (&raw const crate::startup::globals_retired::tab_page_click_defs)
             .cast::<*mut crate::value::abi_types::ClickDefinition>();
         let provider =
             &raw const crate::value::expression::evaluator::funcs_retired::native::reovim_provider_host;
-        let search = &raw const crate::search::patterns::retired::reovim_search_host;
-        let buffer_types = (&raw const crate::storage::buffer_retired::reovim_storage_buffer_host)
-            .cast::<crate::storage::buffer::Host>();
         let got_click = &raw mut super::retired::got_click;
         let in_tab_line = &raw mut super::retired::reovim_click_in_tab_line;
         let original_cursor = &raw mut super::retired::reovim_click_original_cursor;
@@ -204,9 +178,6 @@ pub unsafe extern "C" fn reovim_do_mouse(
         let showmode = (&raw const crate::startup::globals_retired::p_smd).cast::<i32>();
         let redraw_commandline =
             (&raw mut crate::startup::globals_retired::redraw_cmdline).cast::<bool>();
-        let control_host = &raw const super::retired::reovim_mouse_control_host;
-        let jump_host = &raw const super::retired::reovim_mouse_jump_host;
-        let mouse_host = &raw const super::retired::reovim_mouse_host;
         let (mut button, mut is_click, mut is_drag);
         loop {
             is_click = false;
@@ -215,18 +186,17 @@ pub unsafe extern "C" fn reovim_do_mouse(
                 (c.wrapping_neg() as u32 >> 8 & 255) as i32,
                 &mut is_click,
                 &mut is_drag,
-                crate::input::buffer::buffer_hf::keys(),
             );
             if is_drag
                 && *crate::input::buffer::buffer_hf::key_stuffed() == 0
-                && input_buffer::reovim_vpeekc(b) != 0
+                && input_buffer::reovim_vpeekc() != 0
             {
                 let (g, r, col) = (*mouse_grid(), *mouse_row(), *mouse_col());
-                let next = input_buffer::reovim_safe_vgetc(b);
+                let next = input_buffer::reovim_safe_vgetc();
                 if c == next {
                     continue;
                 }
-                input_buffer::reovim_vungetc(next, b);
+                input_buffer::reovim_vungetc(next);
                 *mouse_grid() = g;
                 *mouse_row() = r;
                 *mouse_col() = col;
@@ -252,12 +222,12 @@ pub unsafe extern "C" fn reovim_do_mouse(
         }
         if is_click && *modifiers & 4 != 0 && button == 2 {
             if *state & 0x10 != 0 {
-                input_buffer::reovim_stuffcharReadbuff(15, b);
+                input_buffer::reovim_stuffcharReadbuff(15);
             }
             if count > 1 {
-                input_buffer::reovim_stuffnumReadbuff(count, b);
+                input_buffer::reovim_stuffnumReadbuff(count);
             }
-            input_buffer::reovim_stuffcharReadbuff(20, b);
+            input_buffer::reovim_stuffcharReadbuff(20);
             *got_click = false;
             return false;
         }
@@ -282,15 +252,14 @@ pub unsafe extern "C" fn reovim_do_mouse(
                     super::retired::clearopbeep(oap.cast());
                     return false;
                 }
-                if *wh.visual_active() {
+                if *crate::value::window::host::visual_active() {
                     if *crate::input::buffer::buffer_hf::visual_select() {
-                        input_buffer::reovim_stuffcharReadbuff(7, b);
-                        input_buffer::reovim_stuffReadbuff(c"\"+p".as_ptr().cast(), b);
+                        input_buffer::reovim_stuffcharReadbuff(7);
+                        input_buffer::reovim_stuffReadbuff(c"\"+p".as_ptr().cast());
                     } else {
-                        input_buffer::reovim_stuffcharReadbuff(121, b);
+                        input_buffer::reovim_stuffcharReadbuff(121);
                         input_buffer::reovim_stuffcharReadbuff(
                             super::retired::reovim_mouse_keys[6],
-                            b,
                         );
                     }
                     return false;
@@ -300,7 +269,7 @@ pub unsafe extern "C" fn reovim_do_mouse(
             }
             if *state & 0x10 != 0 {
                 if regname == 46 {
-                    register::reovim_insert_reg(regname, ptr::null_mut(), true, registers);
+                    register::reovim_insert_reg(regname, ptr::null_mut(), true);
                 } else {
                     if regname == 0
                         && crate::value::expression::evaluator::provider::reovim_provider_has(
@@ -313,46 +282,43 @@ pub unsafe extern "C" fn reovim_do_mouse(
                     }
                     let mut reg = ptr::null_mut();
                     if *state & 0x100 != 0
-                        && !register::reovim_yank_register_mline(regname, &mut reg, registers)
+                        && !register::reovim_yank_register_mline(regname, &mut reg)
                     {
-                        register::reovim_insert_reg(regname, reg, true, registers);
+                        register::reovim_insert_reg(regname, reg, true);
                     } else {
-                        register::put::reovim_do_put(
-                            regname,
-                            reg,
-                            -1,
-                            1,
-                            i32::from(fixindent) | 2,
-                            crate::input::register::reg_hf::put_host(),
-                        );
-                        input_buffer::reovim_AppendCharToRedobuff(18, b);
-                        input_buffer::reovim_AppendCharToRedobuff(
-                            if fixindent { 16 } else { 15 },
-                            b,
-                        );
-                        input_buffer::reovim_AppendCharToRedobuff(
-                            if regname == 0 { 34 } else { regname },
-                            b,
-                        );
+                        register::put::reovim_do_put(regname, reg, -1, 1, i32::from(fixindent) | 2);
+                        input_buffer::reovim_AppendCharToRedobuff(18);
+                        input_buffer::reovim_AppendCharToRedobuff(if fixindent { 16 } else { 15 });
+                        input_buffer::reovim_AppendCharToRedobuff(if regname == 0 {
+                            34
+                        } else {
+                            regname
+                        });
                     }
                 }
                 return false;
             }
         }
         let mut flags = if is_click { 0 } else { 1 | 4 };
-        let old = *wh.current_win();
+        let old = *crate::value::window::host::current_win();
         if !(*tab_clicks).is_null() {
             if *mouse_grid() <= 1
                 && *mouse_row() == 0
-                && load::<i32>(*wh.first_win(), crate::value::window::WIN_ROW) > 0
+                && load::<i32>(
+                    *crate::value::window::host::first_win(),
+                    crate::value::window::WIN_ROW,
+                ) > 0
             {
                 if is_drag {
                     if *in_tab_line {
-                        control::reovim_move_tab_to_mouse(control_host);
+                        control::reovim_move_tab_to_mouse();
                     }
                     return false;
                 }
-                if is_click && *wh.cmdwin_type() == 0 && *mouse_col() < *wh.columns() {
+                if is_click
+                    && *crate::value::window::host::cmdwin_type() == 0
+                    && *mouse_col() < *crate::value::window::host::columns()
+                {
                     let def = (*tab_clicks).add(*mouse_col() as usize);
                     let tab = (*def).tab;
                     *in_tab_line = true;
@@ -362,31 +328,30 @@ pub unsafe extern "C" fn reovim_do_mouse(
                             if button != 1 {
                                 if *modifiers & 0x60 == 0x20 {
                                     crate::value::window::eval_retired::end_visual_mode();
-                                    crate::command::navigation::reovim_ex_new_tab(
-                                        &raw const crate::command::ex_docmd_retired::reovim_ex_navigation_host,
-                                    );
-                                    crate::value::window::reovim_tabpage_move(
-                                        if tab == 0 { 9999 } else { tab - 1 },
-                                        wh,
-                                    );
+                                    crate::command::navigation::reovim_ex_new_tab();
+                                    crate::value::window::reovim_tabpage_move(if tab == 0 {
+                                        9999
+                                    } else {
+                                        tab - 1
+                                    });
                                 } else {
-                                    crate::value::window::reovim_goto_tabpage(tab, wh);
-                                    if *wh.current_win() != old {
+                                    crate::value::window::reovim_goto_tabpage(tab);
+                                    if *crate::value::window::host::current_win() != old {
                                         crate::value::window::eval_retired::end_visual_mode();
                                     }
                                 }
                             } else {
-                                control::reovim_mouse_tab_close(tab, control_host);
+                                control::reovim_mouse_tab_close(tab);
                             }
                         }
-                        2 => control::reovim_mouse_tab_close(tab, control_host),
+                        2 => control::reovim_mouse_tab_close(tab),
                         3 => click(*tab_clicks, *mouse_col(), button),
                         _ => {}
                     }
                 }
                 return true;
             } else if is_drag && *in_tab_line {
-                control::reovim_move_tab_to_mouse(control_host);
+                control::reovim_move_tab_to_mouse();
                 return false;
             }
         }
@@ -419,20 +384,20 @@ pub unsafe extern "C" fn reovim_do_mouse(
         if *state & (1 | 0x10) != 0 && *modifiers & 6 == 0 {
             if button == 0 && mouse_visual {
                 if is_click {
-                    if *wh.visual_active() {
+                    if *crate::value::window::host::visual_active() {
                         flags |= 0x10;
                     }
                 } else {
                     flags |= 2;
                 }
             } else if button == 2 && mouse_visual {
-                if is_click && *wh.visual_active() {
-                    let p = *position(v, *wh.current_win());
-                    if less(p, *wh.visual()) {
+                if is_click && *crate::value::window::host::visual_active() {
+                    let p = *position(*crate::value::window::host::current_win());
+                    if less(p, *crate::value::window::host::visual()) {
                         start = p;
-                        end = *wh.visual();
+                        end = *crate::value::window::host::visual();
                     } else {
-                        start = *wh.visual();
+                        start = *crate::value::window::host::visual();
                         end = p;
                     }
                 }
@@ -448,9 +413,9 @@ pub unsafe extern "C" fn reovim_do_mouse(
         if !is_click && !is_drag {
             flags |= 0x20;
         }
-        let old_active = *wh.visual_active();
-        let saved = *position(v, *wh.current_win());
-        if !*wh.visual_active() || mouse_visual {
+        let old_active = *crate::value::window::host::visual_active();
+        let saved = *position(*crate::value::window::host::current_win());
+        if !*crate::value::window::host::visual_active() || mouse_visual {
             flags = jump::reovim_jump_to_mouse(
                 flags,
                 if oap.is_null() {
@@ -459,14 +424,13 @@ pub unsafe extern "C" fn reovim_do_mouse(
                     ptr::addr_of_mut!((*oap).inclusive)
                 },
                 button,
-                jump_host,
             );
         }
         let moved = flags & 0x100 != 0;
         let winbar = flags & 0x800 != 0;
         let statuscol = flags & 0x1000 != 0;
         let status = flags & 2 != 0;
-        let global = status && crate::value::window::reovim_global_stl_height(wh) > 0;
+        let global = status && crate::value::window::reovim_global_stl_height() > 0;
         let separator = flags & 4 != 0;
         if (winbar || status || statuscol) && is_click {
             let (mut g, mut r, mut col) = (*mouse_grid(), *mouse_row(), *mouse_col());
@@ -485,7 +449,10 @@ pub unsafe extern "C" fn reovim_do_mouse(
                 },
             );
             if global {
-                defs = load(*wh.current_win(), crate::value::window::WIN_STATUS_CLICK);
+                defs = load(
+                    *crate::value::window::host::current_win(),
+                    crate::value::window::WIN_STATUS_CLICK,
+                );
                 col = *mouse_col();
             }
             if statuscol && load::<i32>(w, crate::value::abi_types::WIN_RIGHTLEFT) != 0 {
@@ -496,7 +463,11 @@ pub unsafe extern "C" fn reovim_do_mouse(
                 || (status
                     && col
                         >= load::<usize>(
-                            if global { *wh.current_win() } else { w },
+                            if global {
+                                *crate::value::window::host::current_win()
+                            } else {
+                                w
+                            },
                             crate::value::window::WIN_STATUS_CLICK_SIZE,
                         ) as i32)
             {
@@ -525,30 +496,30 @@ pub unsafe extern "C" fn reovim_do_mouse(
         } else if winbar || statuscol {
             return false;
         }
-        if *wh.current_win() != old && !oap.is_null() && (*oap).operation != 0 {
+        if *crate::value::window::host::current_win() != old
+            && !oap.is_null()
+            && (*oap).operation != 0
+        {
             super::retired::clearop(oap.cast());
         }
         if *modifiers == 0 && !is_drag && flags & (0x200 | 0x400) != 0 && button == 0 {
-            super::retired::reovim_mouse_fold(*position(v, *wh.current_win()), flags & 0x400 != 0);
-            if *wh.current_win() == old {
-                *position(v, *wh.current_win()) = saved;
+            super::retired::reovim_mouse_fold(
+                *position(*crate::value::window::host::current_win()),
+                flags & 0x400 != 0,
+            );
+            if *crate::value::window::host::current_win() == old {
+                *position(*crate::value::window::host::current_win()) = saved;
             }
         }
-        if *wh.visual_active()
+        if *crate::value::window::host::visual_active()
             && is_drag
-            && crate::options::reovim_get_scrolloff_value(
-                *wh.current_win(),
-                crate::host_tables::option(),
-            ) != 0
+            && crate::options::reovim_get_scrolloff_value(*crate::value::window::host::current_win())
+                != 0
         {
             *dragging = if *mouse_row() == 0 { 2 } else { 1 };
         }
         if is_drag && *mouse_row() < 0 && !status {
-            super::super::viewport::scroll::reovim_scroll_redraw(
-                0,
-                1,
-                crate::cursor::hosts::scroll(),
-            );
+            super::super::viewport::scroll::reovim_scroll_redraw(0, 1);
             *mouse_row() = 0;
         }
         let mode = crate::input::state::state_hf::visual_mode().cast_mut();
@@ -560,31 +531,35 @@ pub unsafe extern "C" fn reovim_do_mouse(
             if *mode == 22 {
                 let (mut left, mut right) = (0, 0);
                 plines::reovim_getvcols(
-                    *wh.current_win(),
+                    *crate::value::window::host::current_win(),
                     &mut start,
                     &mut end,
                     &mut left,
                     &mut right,
-                    crate::cursor::hosts::plines(),
                 );
-                end.col = if load::<i32>(*wh.current_win(), crate::value::window::WIN_CURSWANT)
-                    > (left + right) / 2
+                end.col = if load::<i32>(
+                    *crate::value::window::host::current_win(),
+                    crate::value::window::WIN_CURSWANT,
+                ) > (left + right) / 2
                 {
                     left
                 } else {
                     right
                 };
-                if (*position(v, *wh.current_win())).line >= (start.line + end.line) / 2 {
+                if (*position(*crate::value::window::host::current_win())).line
+                    >= (start.line + end.line) / 2
+                {
                     end.line = start.line;
                 }
-                start = *position(v, *wh.current_win());
-                *position(v, *wh.current_win()) = end;
-                jump::advance(v, *wh.current_win(), end.col);
-                *wh.visual() = *position(v, *wh.current_win());
-                *position(v, *wh.current_win()) = start;
+                start = *position(*crate::value::window::host::current_win());
+                *position(*crate::value::window::host::current_win()) = end;
+                jump::advance(*crate::value::window::host::current_win(), end.col);
+                *crate::value::window::host::visual() =
+                    *position(*crate::value::window::host::current_win());
+                *position(*crate::value::window::host::current_win()) = start;
             } else {
-                let p = *position(v, *wh.current_win());
-                *wh.visual() = if less(p, start) {
+                let p = *position(*crate::value::window::host::current_win());
+                *crate::value::window::host::visual() = if less(p, start) {
                     end
                 } else if less(end, p) {
                     start
@@ -605,8 +580,8 @@ pub unsafe extern "C" fn reovim_do_mouse(
                     }
                 };
             }
-        } else if *state & 0x10 != 0 && *wh.visual_active() {
-            input_buffer::reovim_stuffcharReadbuff(15, b);
+        } else if *state & 0x10 != 0 && *crate::value::window::host::visual_active() {
+            input_buffer::reovim_stuffcharReadbuff(15);
         }
         if button == 1 {
             if regname == 0
@@ -619,7 +594,7 @@ pub unsafe extern "C" fn reovim_do_mouse(
                 regname = 42;
             }
             let mut reg = ptr::null_mut();
-            if register::reovim_yank_register_mline(regname, &mut reg, registers) {
+            if register::reovim_yank_register_mline(regname, &mut reg) {
                 if *past_bottom {
                     dir = 1;
                 }
@@ -633,21 +608,22 @@ pub unsafe extern "C" fn reovim_do_mouse(
             };
             super::retired::prep_redo(regname, count, 0, c1, 0, c2, 0);
             if *crate::input::buffer::buffer_hf::restart_edit() != 0 {
-                *paste_start = *position(v, *wh.current_win());
+                *paste_start = *position(*crate::value::window::host::current_win());
             }
-            register::put::reovim_do_put(
-                regname,
-                reg,
-                dir,
-                count,
-                i32::from(fixindent) | 2,
-                crate::input::register::reg_hf::put_host(),
-            );
+            register::put::reovim_do_put(regname, reg, dir, count, i32::from(fixindent) | 2);
         } else if (*modifiers & 4 != 0 || *modifiers & 0x60 == 0x20)
-            && crate::storage::buffer::reovim_buffer_type(*wh.current_buf(), 2, buffer_types)
+            && crate::storage::buffer::reovim_buffer_type(
+                *crate::value::window::host::current_buf(),
+                2,
+            )
         {
             crate::command::ex_docmd_retired::do_cmdline_cmd(
-                if load::<*mut c_void>(*wh.current_win(), crate::value::window::WIN_LLIST).is_null() {
+                if load::<*mut c_void>(
+                    *crate::value::window::host::current_win(),
+                    crate::value::window::WIN_LLIST,
+                )
+                .is_null()
+                {
                     c".cc"
                 } else {
                     c".ll"
@@ -657,33 +633,37 @@ pub unsafe extern "C" fn reovim_do_mouse(
             );
             *got_click = false;
         } else if *modifiers & 4 != 0
-            || (load::<bool>(*wh.current_buf(), crate::value::window::BUFFER_HELP)
-                && *modifiers & 0x60 == 0x20)
+            || (load::<bool>(
+                *crate::value::window::host::current_buf(),
+                crate::value::window::BUFFER_HELP,
+            ) && *modifiers & 0x60 == 0x20)
         {
             if *state & 0x10 != 0 {
-                input_buffer::reovim_stuffcharReadbuff(15, b);
+                input_buffer::reovim_stuffcharReadbuff(15);
             }
-            input_buffer::reovim_stuffcharReadbuff(29, b);
+            input_buffer::reovim_stuffcharReadbuff(29);
             *got_click = false;
         } else if *modifiers & 2 != 0 {
             if *state & 0x10 != 0
-                || (*wh.visual_active() && *crate::input::buffer::buffer_hf::visual_select())
+                || (*crate::value::window::host::visual_active()
+                    && *crate::input::buffer::buffer_hf::visual_select())
             {
-                input_buffer::reovim_stuffcharReadbuff(15, b);
+                input_buffer::reovim_stuffcharReadbuff(15);
             }
-            input_buffer::reovim_stuffcharReadbuff(if button == 0 { 42 } else { 35 }, b);
+            input_buffer::reovim_stuffcharReadbuff(if button == 0 { 42 } else { 35 });
         } else if status || separator {
         } else if *modifiers & 0x60 != 0 && *state & (1 | 0x10) != 0 && mouse_visual {
-            if is_click || !*wh.visual_active() {
-                if *wh.visual_active() {
-                    *original_cursor = *wh.visual();
+            if is_click || !*crate::value::window::host::visual_active() {
+                if *crate::value::window::host::visual_active() {
+                    *original_cursor = *crate::value::window::host::visual();
                 } else {
-                    *wh.visual() = *position(v, *wh.current_win());
-                    *original_cursor = *wh.visual();
-                    *wh.visual_active() = true;
-                    *wh.visual_reselect() = 1;
+                    *crate::value::window::host::visual() =
+                        *position(*crate::value::window::host::current_win());
+                    *original_cursor = *crate::value::window::host::visual();
+                    *crate::value::window::host::visual_active() = true;
+                    *crate::value::window::host::visual_reselect() = 1;
                     super::retired::may_start_select(111);
-                    super::reovim_setmouse(mouse_host);
+                    super::reovim_setmouse();
                 }
                 match *modifiers & 0x60 {
                     0x20 => *mode = if *modifiers & 8 != 0 { 22 } else { 118 },
@@ -695,12 +675,9 @@ pub unsafe extern "C" fn reovim_do_mouse(
             if *modifiers & 0x60 == 0x20 {
                 let mut matched = ptr::null_mut();
                 if is_click {
-                    end = *position(v, *wh.current_win());
+                    end = *position(*crate::value::window::host::current_win());
                     while matches!(character(&end), 9 | 32) {
-                        crate::storage::memline::reovim_ml_increment(
-                            &mut end,
-                            crate::host_tables::memline(),
-                        );
+                        crate::storage::memline::reovim_ml_increment(&mut end);
                     }
                     if !oap.is_null() {
                         (*oap).motion = 0;
@@ -708,67 +685,75 @@ pub unsafe extern "C" fn reovim_do_mouse(
                     if !oap.is_null()
                         && *mode == 118
                         && !word_character(character(&end))
-                        && equal(*position(v, *wh.current_win()), *wh.visual())
+                        && equal(
+                            *position(*crate::value::window::host::current_win()),
+                            *crate::value::window::host::visual(),
+                        )
                     {
-                        matched = crate::search::patterns::reovim_findmatchlimit(
-                            oap.cast(),
-                            0,
-                            0,
-                            0,
-                            search,
-                        );
+                        matched =
+                            crate::search::patterns::reovim_findmatchlimit(oap.cast(), 0, 0, 0);
                     }
                     if !matched.is_null() {
-                        *position(v, *wh.current_win()) = *matched;
+                        *position(*crate::value::window::host::current_win()) = *matched;
                         if (*oap).motion == 1 {
                             *mode = 86;
                         } else if **(&raw const crate::startup::globals_retired::p_sel)
                             .cast::<*mut u8>()
                             == b'e'
                         {
-                            if less(*position(v, *wh.current_win()), *wh.visual()) {
-                                (*wh.visual()).col += 1;
+                            if less(
+                                *position(*crate::value::window::host::current_win()),
+                                *crate::value::window::host::visual(),
+                            ) {
+                                (*crate::value::window::host::visual()).col += 1;
                             } else {
-                                (*position(v, *wh.current_win())).col += 1;
+                                (*position(*crate::value::window::host::current_win())).col += 1;
                             }
                         }
                     }
                 }
                 if matched.is_null() && (is_click || is_drag) {
-                    if less(*position(v, *wh.current_win()), *original_cursor) {
-                        super::word_start(position(v, *wh.current_win()));
-                        super::word_end(wh.visual());
+                    if less(
+                        *position(*crate::value::window::host::current_win()),
+                        *original_cursor,
+                    ) {
+                        super::word_start(position(*crate::value::window::host::current_win()));
+                        super::word_end(crate::value::window::host::visual());
                     } else {
-                        super::word_start(wh.visual());
-                        let p = crate::storage::memline::reovim_ml_position(
-                            position(v, *wh.current_win()),
-                            crate::host_tables::memline(),
-                        );
+                        super::word_start(crate::value::window::host::visual());
+                        let p = crate::storage::memline::reovim_ml_position(position(
+                            *crate::value::window::host::current_win(),
+                        ));
                         if **(&raw const crate::startup::globals_retired::p_sel).cast::<*mut u8>()
                             == b'e'
                             && *p != 0
                         {
-                            (*position(v, *wh.current_win())).col +=
+                            (*position(*crate::value::window::host::current_win())).col +=
                                 crate::grapheme::reovim_utfc_ptr2len(
                                     p,
                                     crate::value::mbyte::retired::utf_composinglike,
                                 );
                         }
-                        super::word_end(position(v, *wh.current_win()));
+                        super::word_end(position(*crate::value::window::host::current_win()));
                     }
                 }
-                *field::<i32>(*wh.current_win(), crate::value::window::WIN_SET_CURSWANT) = 1;
+                *field::<i32>(
+                    *crate::value::window::host::current_win(),
+                    crate::value::window::WIN_SET_CURSWANT,
+                ) = 1;
             }
             if is_click {
                 crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later(20);
             }
-        } else if *wh.visual_active() && !old_active {
+        } else if *crate::value::window::host::visual_active() && !old_active {
             *mode = if *modifiers & 8 != 0 { 22 } else { 118 };
         }
-        if (!*wh.visual_active() && old_active && *wh.mode_displayed())
-            || (*wh.visual_active()
+        if (!*crate::value::window::host::visual_active()
+            && old_active
+            && *crate::value::window::host::mode_displayed())
+            || (*crate::value::window::host::visual_active()
                 && *showmode != 0
-                && *wh.message_silent() == 0
+                && *crate::value::window::host::message_silent() == 0
                 && (!old_active || *mode != old_mode))
         {
             *redraw_commandline = true;
@@ -782,23 +767,17 @@ pub unsafe extern "C" fn reovim_call_click_def_func(
     defs: *mut crate::value::abi_types::ClickDefinition,
     col: i32,
     button: i32,
-    _h: *const Host,
 ) {
     unsafe { click(defs, col, button) }
 }
 /// # Safety
 /// Position and menu/editor state obey the original synchronous popup contract.
-pub unsafe extern "C" fn reovim_do_popup(
-    button: i32,
-    area: i32,
-    pos: Position,
-    _h: *const Host,
-) -> i32 {
+pub unsafe extern "C" fn reovim_do_popup(button: i32, area: i32, pos: Position) -> i32 {
     unsafe { popup(button, area, pos) }
 }
 /// # Safety
 /// Command/operator arguments retain their Native invocation lifetime.
-pub unsafe extern "C" fn reovim_nv_mouse(cap: *mut control::Command, h: *const Host) {
+pub unsafe extern "C" fn reovim_nv_mouse(cap: *mut control::Command) {
     unsafe {
         reovim_do_mouse(
             (*cap).operator,
@@ -806,54 +785,47 @@ pub unsafe extern "C" fn reovim_nv_mouse(cap: *mut control::Command, h: *const H
             -1,
             (*cap).count_one,
             false,
-            h,
         );
     }
 }
 /// # Safety
 /// Insert mode observes window validity and reacquires current state after click/arrow callbacks.
-pub unsafe extern "C" fn reovim_ins_mouse(c: i32, host: *const Host) {
+pub unsafe extern "C" fn reovim_ins_mouse(c: i32) {
     unsafe {
-        let v = viewport();
-        let wh = &*crate::host_tables::window();
-        let arrow = &raw const crate::input::edit::retired::reovim_insert_arrow_host;
-        let window_control = &raw const crate::value::window::retired::reovim_window_control_host;
-        let buffer_types = (&raw const crate::storage::buffer_retired::reovim_storage_buffer_host)
-            .cast::<crate::storage::buffer::Host>();
-        let old = *wh.current_win();
-        crate::input::edit::ui::reovim_undisplay_dollar(
-            &raw const crate::input::edit::retired::reovim_insert_ui_host,
-        );
-        let mut pos = *position(v, *wh.current_win());
-        if reovim_do_mouse(ptr::null_mut(), c, -1, 1, false, host) {
-            let new = *wh.current_win();
-            if *wh.current_win() != old
-                && crate::value::window::control::reovim_win_valid(old, window_control)
+        let old = *crate::value::window::host::current_win();
+        crate::input::edit::ui::reovim_undisplay_dollar();
+        let mut pos = *position(*crate::value::window::host::current_win());
+        if reovim_do_mouse(ptr::null_mut(), c, -1, 1, false) {
+            let new = *crate::value::window::host::current_win();
+            if *crate::value::window::host::current_win() != old
+                && crate::value::window::control::reovim_win_valid(old)
             {
-                *wh.current_win() = old;
-                *wh.current_buf() = buffer(v, old);
-                if crate::storage::buffer::reovim_buffer_type(*wh.current_buf(), 4, buffer_types) {
-                    *field::<i32>(*wh.current_buf(), crate::value::window::BUF_PROMPT_INSERT) = 65;
+                *crate::value::window::host::current_win() = old;
+                *crate::value::window::host::current_buf() = buffer(old);
+                if crate::storage::buffer::reovim_buffer_type(
+                    *crate::value::window::host::current_buf(),
+                    4,
+                ) {
+                    *field::<i32>(
+                        *crate::value::window::host::current_buf(),
+                        crate::value::window::BUF_PROMPT_INSERT,
+                    ) = 65;
                 }
             }
             crate::input::edit::arrow::reovim_start_arrow(
-                if *wh.current_win() == old {
+                if *crate::value::window::host::current_win() == old {
                     &mut pos
                 } else {
                     ptr::null_mut()
                 },
-                arrow,
             );
-            if *wh.current_win() != new
-                && crate::value::window::control::reovim_win_valid(new, window_control)
+            if *crate::value::window::host::current_win() != new
+                && crate::value::window::control::reovim_win_valid(new)
             {
-                *wh.current_win() = new;
-                *wh.current_buf() = buffer(v, new);
+                *crate::value::window::host::current_win() = new;
+                *crate::value::window::host::current_buf() = buffer(new);
             }
-            crate::input::edit::reovim_set_can_cindent(
-                true,
-                &raw const crate::input::edit::retired::reovim_edit_host,
-            );
+            crate::input::edit::reovim_set_can_cindent(true);
         }
         crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_statuslines();
     }

@@ -40,9 +40,7 @@ const OPT_VAL_STRING: i32 = 2;
 const OPT_SHORTMESS: i32 = 267;
 const SID_NONE: i32 = -6;
 
-use super::ex_cmds_retired::{
-    buf_ensure_loaded, reovim_ex_operation_host, reovim_ex_range_host, set_option_direct,
-};
+use super::ex_cmds_retired::{buf_ensure_loaded, set_option_direct};
 unsafe fn set_shortmess(text: *const u8) {
     unsafe {
         set_option_direct(
@@ -90,26 +88,21 @@ pub(crate) unsafe extern "C-unwind" fn reovim_show_sub(
     preview_number: i32,
 ) -> i32 {
     unsafe {
-        let r = &reovim_ex_range_host;
-        let ops = &reovim_ex_operation_host;
-        let alloc = (*(*r.lookup()).arguments()).allocation();
-        let saved = reovim_xstrdup(
-            *(&raw const crate::startup::globals_retired::p_shm).cast::<*mut u8>(),
-            alloc,
-        );
-        let original = *r.buffer();
+        let saved =
+            reovim_xstrdup(*(&raw const crate::startup::globals_retired::p_shm).cast::<*mut u8>());
+        let original = *super::ranges::buffer();
         let results = &(*preview_lines).results;
         set_shortmess(c"F".as_ptr().cast());
         for i in 0..results.size {
             let result = *results.items.add(i);
             if result.start.row >= old.line {
-                let position = cursor(ops);
+                let position = cursor();
                 (*position).line = result.start.row;
                 (*position).col = result.start.col;
                 break;
             }
         }
-        crate::upcalls_l5_cursor::reovim_upcall_l5c_update_topline(*r.window());
+        crate::upcalls_l5_cursor::reovim_upcall_l5c_update_topline(*super::ranges::window());
         let preview = **(&raw const crate::startup::globals_retired::p_icm).cast::<*mut u8>()
             == b's'
             && ((*e).line1 != old.line || (*e).line2 != old.line);
@@ -161,18 +154,15 @@ pub(crate) unsafe extern "C-unwind" fn reovim_show_sub(
                     if next == result.end.row {
                         end.row = preview_line + 1;
                     }
-                    let line = if next == read::<i32>(original, 4, r) + 1 {
+                    let line = if next == read::<i32>(original, 4) + 1 {
                         c"".as_ptr().cast()
                     } else {
-                        let ml = crate::host_tables::memline();
-                        let line = crate::storage::memline::reovim_ml_get_buf(original, next, ml);
-                        line_size =
-                            crate::storage::memline::reovim_ml_get_length(original, next, ml)
-                                + column_width
-                                + 1;
+                        let line = crate::storage::memline::reovim_ml_get_buf(original, next);
+                        line_size = crate::storage::memline::reovim_ml_get_length(original, next)
+                            + column_width
+                            + 1;
                         if line_size > capacity {
-                            text = reovim_xrealloc(text.cast(), line_size as usize, alloc)
-                                .cast::<u8>();
+                            text = reovim_xrealloc(text.cast(), line_size as usize).cast::<u8>();
                             capacity = line_size;
                         }
                         line
@@ -211,9 +201,9 @@ pub(crate) unsafe extern "C-unwind" fn reovim_show_sub(
                 0,
             );
         }
-        reovim_xfree(text.cast(), alloc);
+        reovim_xfree(text.cast());
         set_shortmess(saved);
-        reovim_xfree(saved.cast(), alloc);
+        reovim_xfree(saved.cast());
         if preview { 2 } else { 1 }
     }
 }

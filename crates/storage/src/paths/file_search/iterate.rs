@@ -105,8 +105,8 @@ unsafe fn children(
             }
         }
         if reovim_path_with_url(paths[0]) != 0 {
-            (*stack).names = reovim_xmalloc(core::mem::size_of::<*mut u8>(), state.alloc).cast();
-            *(*stack).names = reovim_xmemdupz(paths[0].cast(), file.size, state.alloc).cast();
+            (*stack).names = reovim_xmalloc(core::mem::size_of::<*mut u8>()).cast();
+            *(*stack).names = reovim_xmemdupz(paths[0].cast(), file.size).cast();
             (*stack).count = 1;
         } else {
             (h.expand)(
@@ -326,7 +326,7 @@ pub unsafe fn reovim_file_search_next(ctx: *mut Context, flags: u32, h: &WalkCfg
             );
         }
         let mut file = ApiString {
-            data: reovim_xmalloc(state.maxpath, state.alloc).cast(),
+            data: reovim_xmalloc(state.maxpath).cast(),
             size: 0,
         };
         let mut end = (*ctx).start.size;
@@ -389,7 +389,7 @@ pub unsafe fn reovim_file_search_next(ctx: *mut Context, flags: u32, h: &WalkCfg
             );
             reovim_file_search_push(ctx, stack);
         }
-        reovim_xfree(file.data.cast(), state.alloc);
+        reovim_xfree(file.data.cast());
         ptr::null_mut()
     }
 }

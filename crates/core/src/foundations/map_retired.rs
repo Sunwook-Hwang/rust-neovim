@@ -7,7 +7,6 @@
 //! entry points are generated here with the exact symbol names and by-value ABI.
 use crate::{
     decoration::ApiString,
-    garray::array_host,
     highlight::core::{ColorItem, ColorKey, Entry as HlEntry},
     maps::{self, Map, MapHash, Set},
 };
@@ -80,7 +79,7 @@ macro_rules! values {
             pub unsafe extern "C" fn map_ref(map: *mut Map, key: $K, key_alloc: *mut *mut $K) -> *mut V {
                 unsafe {
                     maps::reovim_map_ref(map, (&raw const key).cast(), size_of::<$K>(), $kind,
-                                         size_of::<V>(), key_alloc.cast(), array_host()).cast()
+                                         size_of::<V>(), key_alloc.cast()).cast()
                 }
             }
 
@@ -92,7 +91,7 @@ macro_rules! values {
                 unsafe {
                     maps::reovim_map_put_ref(map, (&raw const key).cast(), size_of::<$K>(), $kind,
                                              size_of::<V>(), (&INIT as *const V).cast(),
-                                             key_alloc.cast(), new_item, array_host()).cast()
+                                             key_alloc.cast(), new_item).cast()
                 }
             }
 
@@ -103,8 +102,7 @@ macro_rules! values {
                 let mut value = INIT;
                 unsafe {
                     maps::reovim_map_del(map, (&raw mut key).cast(), size_of::<$K>(), $kind,
-                                         size_of::<V>(), (&raw mut value).cast(), key_alloc.cast(),
-                                         array_host());
+                                         size_of::<V>(), (&raw mut value).cast(), key_alloc.cast());
                 }
                 value
             }
@@ -125,7 +123,7 @@ macro_rules! keys {
             pub unsafe extern "C" fn find_bucket(set: *mut Set, key: $K, put: bool) -> u32 {
                 unsafe {
                     maps::reovim_mh_find_bucket(set, (&raw const key).cast(), size_of::<$K>(),
-                                                $kind, put, array_host())
+                                                $kind, put)
                 }
             }
 
@@ -141,8 +139,7 @@ macro_rules! keys {
                                                        (&raw mut bits).cast::<u8>(), 4);
                         return maps::reovim_mh_get_u32(set, bits);
                     }
-                    maps::reovim_mh_get(set, (&raw const key).cast(), size_of::<$K>(), $kind,
-                                        array_host())
+                    maps::reovim_mh_get(set, (&raw const key).cast(), size_of::<$K>(), $kind)
                 }
             }
 
@@ -150,7 +147,7 @@ macro_rules! keys {
             /// Retains Neovim's typed `mh_rehash_*` C entry point contract.
             #[unsafe(export_name = concat!("mh_rehash_", $name))]
             pub unsafe extern "C" fn rehash(set: *mut Set) {
-                unsafe { maps::reovim_mh_rehash(set, size_of::<$K>(), $kind, array_host()) }
+                unsafe { maps::reovim_mh_rehash(set, size_of::<$K>(), $kind) }
             }
 
             /// # Safety
@@ -159,7 +156,7 @@ macro_rules! keys {
             pub unsafe extern "C" fn put(set: *mut Set, key: $K, status: *mut i32) -> u32 {
                 unsafe {
                     maps::reovim_mh_put(set, (&raw const key).cast(), size_of::<$K>(), $kind,
-                                        status, array_host())
+                                        status)
                 }
             }
 
@@ -168,7 +165,7 @@ macro_rules! keys {
             #[unsafe(export_name = concat!("mh_delete_", $name))]
             pub unsafe extern "C" fn delete(set: *mut Set, key: *mut $K) -> u32 {
                 unsafe {
-                    maps::reovim_mh_delete(set, key.cast(), size_of::<$K>(), $kind, array_host())
+                    maps::reovim_mh_delete(set, key.cast(), size_of::<$K>(), $kind)
                 }
             }
 
@@ -216,19 +213,19 @@ keys!(color_key "ColorKey" ColorKey, 4, u32_get = false;
 /// Retains Neovim's `mh_realloc` C entry point contract.
 #[allow(dead_code)]
 pub unsafe extern "C" fn entry_mh_realloc(hash: *mut MapHash, minimum: u32) {
-    unsafe { maps::reovim_mh_realloc(hash, minimum, array_host()) }
+    unsafe { maps::reovim_mh_realloc(hash, minimum) }
 }
 
 /// # Safety
 /// Retains Neovim's `mh_clear` C entry point contract.
 #[allow(dead_code)]
 pub unsafe extern "C" fn entry_mh_clear(hash: *mut MapHash) {
-    unsafe { maps::reovim_mh_clear(hash, array_host()) }
+    unsafe { maps::reovim_mh_clear(hash) }
 }
 
 /// # Safety
 /// Retains Neovim's `pmap_del2` C entry point contract.
 #[allow(dead_code)]
 pub unsafe extern "C" fn entry_pmap_del2(map: *mut Map, key: *const c_char) {
-    unsafe { maps::reovim_pmap_del2(map, key.cast(), array_host()) }
+    unsafe { maps::reovim_pmap_del2(map, key.cast()) }
 }

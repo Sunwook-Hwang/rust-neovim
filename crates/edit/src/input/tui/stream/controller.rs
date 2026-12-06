@@ -23,12 +23,7 @@ pub unsafe extern "C" fn tinput_init(input: Input, loop_: Input, ti: Input) {
         write(input, h.in_fd, stdin_fd);
         write(input, h.timeout, timeout);
         write(input, h.timeoutlen, timeoutlen);
-        rs::reovim_event_rstream_rstream_init_fd(
-            loop_,
-            input.byte_add(h.stream),
-            stdin_fd,
-            rstream_host::native_host(),
-        );
+        rs::reovim_event_rstream_rstream_init_fd(loop_, input.byte_add(h.stream), stdin_fd);
         let mut tk = Box::new(TermKey::new_abstract(
             ti,
             FLAG_UTF8 | FLAG_NOSTART | FLAG_KEEPC0,
@@ -53,10 +48,7 @@ pub unsafe extern "C" fn tinput_destroy(input: Input) {
         let h = tinput_layout();
         legacy::close_handle(input.byte_add(h.timer), None);
         legacy::close_handle(input.byte_add(h.bg_timer), None);
-        rs::reovim_event_rstream_rstream_may_close(
-            input.byte_add(h.stream),
-            rstream_host::native_host(),
-        );
+        rs::reovim_event_rstream_rstream_may_close(input.byte_add(h.stream));
         let tk: *mut TermKey = read(input, h.tk);
         if !tk.is_null() {
             drop(Box::from_raw(tk));
@@ -72,7 +64,6 @@ pub unsafe extern "C" fn tinput_start(input: Input) {
             input.byte_add(tinput_layout().stream),
             Some(read_cb),
             input,
-            rstream_host::native_host(),
         );
     }
 }
@@ -80,10 +71,7 @@ pub unsafe extern "C" fn tinput_start(input: Input) {
 pub unsafe extern "C" fn tinput_stop(input: Input) {
     unsafe {
         let h = tinput_layout();
-        rs::reovim_event_rstream_rstream_stop(
-            input.byte_add(h.stream),
-            rstream_host::native_host(),
-        );
+        rs::reovim_event_rstream_rstream_stop(input.byte_add(h.stream));
         legacy::stop_timer(input.byte_add(h.timer));
         legacy::stop_timer(input.byte_add(h.bg_timer));
     }
@@ -177,11 +165,10 @@ pub(crate) unsafe fn handle_tui_input_timeout(timer: Input) {
     unsafe {
         let input: Input = legacy::handle_data(timer);
         let stream = input.byte_add(tinput_layout().stream);
-        let host = rstream_host::native_host();
-        let size = rs::reovim_event_rstream_rstream_available(stream, host);
+        let size = rs::reovim_event_rstream_rstream_available(stream);
         if size != 0 {
             let used = reovim_tinput_raw(input, true, read(stream, rstream_host::READ_POS), size);
-            rs::reovim_event_rstream_rstream_consume(stream, used, host);
+            rs::reovim_event_rstream_rstream_consume(stream, used);
         }
         getkeys(input, true);
         reovim_tinput_flush(input);
@@ -205,7 +192,6 @@ unsafe extern "C" fn read_cb(
                     handler: Some(done_event),
                     argv: [ptr::null_mut(); 10],
                 },
-                runtime::native_host(),
             );
         } else if consumed < count {
             let h = tinput_layout();

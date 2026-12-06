@@ -67,12 +67,10 @@ pub(crate) unsafe fn reovim_set_context_in_menu_cmd(
             }
             let mut menu =
                 *(&raw const crate::startup::globals_retired::root_menu).cast::<*mut Menu>();
-            let allocation = &raw const retired::reovim_allocation_host;
             let path = if after_dot != argument {
                 reovim_xmemdupz(
                     argument.cast(),
                     after_dot.offset_from(argument) as usize - 1,
-                    allocation,
                 )
                 .cast::<u8>()
             } else {
@@ -92,7 +90,7 @@ pub(crate) unsafe fn reovim_set_context_in_menu_cmd(
                         if (*p != 0 && (*menu).children.is_null())
                             || (*menu).modes & retired::expand_modes == 0
                         {
-                            (*allocation).free(path.cast());
+                            reovim_base::allocation::ops::free(path.cast());
                             return ptr::null_mut();
                         }
                         break;
@@ -100,13 +98,13 @@ pub(crate) unsafe fn reovim_set_context_in_menu_cmd(
                     menu = (*menu).next;
                 }
                 if menu.is_null() {
-                    (*allocation).free(path.cast());
+                    reovim_base::allocation::ops::free(path.cast());
                     return ptr::null_mut();
                 }
                 name = p;
                 menu = (*menu).children;
             }
-            (*allocation).free(path.cast());
+            reovim_base::allocation::ops::free(path.cast());
             *context = if names {
                 retired::EXPAND_MENUNAMES
             } else {

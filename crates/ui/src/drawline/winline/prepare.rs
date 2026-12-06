@@ -1,7 +1,6 @@
 //! Syntax-error preparation and initial color-column selection.
 use super::{
     SYNTAX_ERROR, SYNTAX_SLOW, WINDOW_COLOR_COLUMNS, WINDOW_LINEBREAK, WINDOW_SYNTAX, field,
-    syntax_host,
 };
 use crate::drawline::LineVars;
 use crate::startup::globals_retired as globals;
@@ -25,7 +24,7 @@ pub(super) unsafe fn reovim_winline_prepare(
 ) {
     unsafe {
         (*out).extra = *field::<i32>(w, WINDOW_LINEBREAK) != 0;
-        if crate::syntax::reovim_syntax_present(w, syntax_host()) {
+        if crate::syntax::reovim_syntax_present(w) {
             let block = *field::<*mut c_void>(w, WINDOW_SYNTAX);
             if !*field::<bool>(block, SYNTAX_ERROR)
                 && !*field::<bool>(block, SYNTAX_SLOW)
@@ -33,7 +32,7 @@ pub(super) unsafe fn reovim_winline_prepare(
             {
                 let saved = *(&raw const globals::did_emsg).cast::<i32>();
                 *(&raw mut globals::did_emsg).cast::<i32>() = 0;
-                crate::syntax::reovim_syntax_start(w, (*line).line, syntax_host());
+                crate::syntax::reovim_syntax_start(w, (*line).line);
                 let block = *field::<*mut c_void>(w, WINDOW_SYNTAX);
                 if *(&raw const globals::did_emsg).cast::<i32>() != 0 {
                     *field::<bool>(block, SYNTAX_ERROR) = true;

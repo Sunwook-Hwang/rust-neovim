@@ -25,7 +25,6 @@ pub(super) struct Cache {
     pub(super) reference: *mut *mut i32,
     pub(super) mutex: *mut c_void,
 }
-use crate::decoration_provider::reovim_message_core_host;
 use crate::runtime_rs::uv::os;
 pub(super) unsafe extern "C" fn reovim_runtime_init() {
     unsafe {
@@ -93,11 +92,11 @@ pub fn rtp_generation() -> u64 {
 pub unsafe extern "C" fn reovim_runtime_search_path_validate() {
     unsafe {
         let c = super::retired::cache_host();
-        if !executor::reovim_lua_deferred_safe(crate::host_tables::lua_runtime()) || *c.valid {
+        if !executor::reovim_lua_deferred_safe() || *c.valid {
             return;
         }
         if (*c.reference).is_null() {
-            message::reovim_msg_ext_ui_flush(&raw const reovim_message_core_host);
+            message::reovim_msg_ext_ui_flush();
             reovim_runtime_search_path_free(*c.main);
         }
         *c.main = super::build::reovim_runtime_search_path_build();

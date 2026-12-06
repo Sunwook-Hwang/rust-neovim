@@ -2,7 +2,7 @@
 //! (`did_show_ext_ruler`, busy flags, ruler column, reusable Vec-backed item builder),
 //! and the `reovim_status_host` table.
 #![allow(non_upper_case_globals)]
-use super::{ClickDefinition, ClickRecord, HighlightRecord, StatusColumn, StatusHost, StatusItem};
+use super::{ClickDefinition, ClickRecord, HighlightRecord, StatusColumn, StatusItem};
 use crate::{decoration::ApiArray, startup::globals_retired};
 use core::{cell::Cell, ffi::c_void, ptr};
 
@@ -249,11 +249,6 @@ pub(super) unsafe extern "C" fn reovim_status_translate_message(text: *const u8)
     text.cast_mut()
 }
 
-/// `reovim_status_host` of the retired `statusline.c`.
-pub static reovim_status_host: StatusHost = StatusHost(0);
-
-const HOST: *const StatusHost = &raw const reovim_status_host;
-
 // C entry points of the retired `statusline.c`, calling the Rust controllers directly.
 macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)$(->$ret:ty)?,$body:expr)=>{
  /// # Safety
@@ -263,35 +258,35 @@ macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)$(->$ret:ty)
   unsafe{$body}
  }
 }}
-entry!("win_redr_status",win_redr_status,(wp:*mut c_void),super::reovim_win_redr_status(wp,HOST));
-entry!("get_trans_bufname",get_trans_bufname,(buf:*mut c_void),super::reovim_get_trans_bufname(buf,HOST));
-entry!("stl_connected",stl_connected,(wp:*mut c_void)->bool,super::reovim_stl_connected(wp,HOST));
+entry!("win_redr_status",win_redr_status,(wp:*mut c_void),super::reovim_win_redr_status(wp));
+entry!("get_trans_bufname",get_trans_bufname,(buf:*mut c_void),super::reovim_get_trans_bufname(buf));
+entry!("stl_connected",stl_connected,(wp:*mut c_void)->bool,super::reovim_stl_connected(wp));
 entry!("stl_clear_click_defs",stl_clear_click_defs,(click_defs:*mut ClickDefinition,click_defs_size:usize),
-    super::reovim_stl_clear_click_defs(click_defs,click_defs_size,HOST));
+    super::reovim_stl_clear_click_defs(click_defs,click_defs_size));
 entry!("stl_alloc_click_defs",stl_alloc_click_defs,(cdp:*mut ClickDefinition,width:i32,size:*mut usize)->*mut ClickDefinition,
-    super::reovim_stl_alloc_click_defs(cdp,width,size,HOST));
+    super::reovim_stl_alloc_click_defs(cdp,width,size));
 entry!("stl_fill_click_defs",stl_fill_click_defs,(click_defs:*mut ClickDefinition,click_recs:*mut ClickRecord,buf:*const u8,width:i32,tabline:bool),
-    super::reovim_stl_fill_click_defs(click_defs,click_recs,buf,width,tabline,HOST));
-entry!("win_redr_winbar",win_redr_winbar,(wp:*mut c_void),super::reovim_win_redr_winbar(wp,HOST));
+    super::reovim_stl_fill_click_defs(click_defs,click_recs,buf,width,tabline));
+entry!("win_redr_winbar",win_redr_winbar,(wp:*mut c_void),super::reovim_win_redr_winbar(wp));
 entry!(
     "redraw_ruler",
     redraw_ruler,
     (),
-    super::reovim_redraw_ruler(HOST)
+    super::reovim_redraw_ruler()
 );
-entry!("fillchar_status",fillchar_status,(group:*mut i32,wp:*mut c_void)->u32,super::reovim_fillchar_status(group,wp,HOST));
-entry!("redraw_custom_statusline",redraw_custom_statusline,(wp:*mut c_void),super::reovim_redraw_custom_statusline(wp,HOST));
+entry!("fillchar_status",fillchar_status,(group:*mut i32,wp:*mut c_void)->u32,super::reovim_fillchar_status(group,wp));
+entry!("redraw_custom_statusline",redraw_custom_statusline,(wp:*mut c_void),super::reovim_redraw_custom_statusline(wp));
 entry!(
     "draw_tabline",
     draw_tabline,
     (),
-    super::reovim_draw_tabline(HOST)
+    super::reovim_draw_tabline()
 );
 entry!("build_statuscol_str",build_statuscol_str,(wp:*mut c_void,lnum:i32,relnum:i32,buf:*mut u8,stcp:*mut StatusColumn)->i32,
-    super::reovim_build_statuscol_str(wp,lnum,relnum,buf,stcp,HOST));
+    super::reovim_build_statuscol_str(wp,lnum,relnum,buf,stcp));
 // `int build_stl_str_hl(win_T *wp, char *out, size_t outlen, char *fmt, OptIndex opt_idx,
 //   int opt_scope, schar_T fillchar, int maxwidth, stl_hlrec_t **hltab, size_t *hltab_len,
 //   StlClickRecord **tabtab, statuscol_T *stcp)`
 entry!("build_stl_str_hl",build_stl_str_hl,(wp:*mut c_void,out:*mut u8,outlen:usize,fmt:*mut u8,opt_idx:i32,opt_scope:i32,
     fillchar:u32,maxwidth:i32,hltab:*mut *mut HighlightRecord,hltab_len:*mut usize,tabtab:*mut *mut ClickRecord,stcp:*mut StatusColumn)->i32,
-    super::reovim_build_stl_str_hl(wp,out,outlen,fmt,opt_idx,opt_scope,fillchar,maxwidth,hltab,hltab_len,tabtab,stcp,HOST));
+    super::reovim_build_stl_str_hl(wp,out,outlen,fmt,opt_idx,opt_scope,fillchar,maxwidth,hltab,hltab_len,tabtab,stcp));

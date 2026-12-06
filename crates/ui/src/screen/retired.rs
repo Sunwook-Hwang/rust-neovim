@@ -201,7 +201,7 @@ entry!(win_update_cursorline => reovim_win_update_cursorline,
 /// `void check_screensize(void)`:
 /// `reovim_check_screensize(min_rows_for_all_tabpages, MIN_COLUMNS, &reovim_screen_host)`.
 /// The callback is `min_rows_for_all_tabpages()` of `window.c` evaluated in Rust:
-/// `reovim_min_rows_for_all_tabpages(&reovim_window_host)`, reached through the host.
+/// `reovim_min_rows_for_all_tabpages()`, reached through the host.
 ///
 /// # Safety
 /// Retains the C entry point of the retired `drawscreen.c`; Native editor state is live.
@@ -211,7 +211,7 @@ pub unsafe extern "C" fn check_screensize() {
 
 /// `min_rows_for_all_tabpages()` without the C trampoline.
 unsafe extern "C" fn min_rows() -> i32 {
-    unsafe { crate::value::window::reovim_min_rows_for_all_tabpages(Screen.windows()) }
+    unsafe { crate::value::window::reovim_min_rows_for_all_tabpages() }
 }
 
 /// `bool redrawing(void)`: `reovim_redrawing(&p_lz, &do_redraw, &reovim_screen_host)`.

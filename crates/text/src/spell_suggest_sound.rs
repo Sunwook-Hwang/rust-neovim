@@ -10,21 +10,15 @@ use crate::upcalls::{
     reovim_upcall_l3_internal_error as internal_error, reovim_upcall_l3_ml_get_buf as ml_get_buf,
 };
 use reovim_base::{
-    allocation,
     hash::reovim_hash_hash,
-    hashtab::{self, HashHost, HashItem},
-    hashtab_retired::REOVIM_HASH_HOST,
+    hashtab::{self, HashItem},
     utf8,
 };
-
-#[inline]
-fn hash_host() -> &'static HashHost {
-    &REOVIM_HASH_HOST
-}
 
 #[allow(non_upper_case_globals)]
 pub static mut sps_flags: i32 = 1; // SPS_BEST
 use core::{ffi::CStr, ptr};
+use reovim_base::allocation;
 
 const MAXWLEN: usize = 254;
 const WF_REGION: i32 = 0x01;
@@ -92,7 +86,6 @@ pub unsafe fn try_soundalike(su: *mut SugInfo) {
 /// Finish up after calling `try_soundalike`.
 pub unsafe fn finish() {
     unsafe {
-        let hashes = hash_host() as *const _;
         let langs = suggest_list::win_langs();
         for lpi in 0..(*langs).len {
             let slang = (*(*langs).data.cast::<LangP>().add(lpi as usize)).slang;
@@ -102,14 +95,14 @@ pub unsafe fn finish() {
                 let mut todo = (*table).used as i32;
                 let mut hi = (*table).array;
                 while todo > 0 {
-                    if !(*hi).key.is_null() && (*hi).key != hash_host().removed() {
+                    if !(*hi).key.is_null() && (*hi).key != hashtab::removed() {
                         allocation::xfree((*hi).key.cast_mut().sub(SFT_WORD).cast());
                         todo -= 1;
                     }
                     hi = hi.add(1);
                 }
                 // Clear the hashtable, it may also be used by another region.
-                hashtab::reovim_hash_clear(table, hashes);
+                hashtab::reovim_hash_clear(table);
                 hashtab::reovim_hash_init(table);
             }
         }
@@ -284,7 +277,6 @@ pub unsafe fn find_keepcap_word(slang: *const Slang, fword: *const u8, kword: *m
 /// and add them as suggestions.
 pub unsafe fn add_sound_suggest(su: *mut SugInfo, goodword: *mut u8, score: i32, lp: *mut LangP) {
     unsafe {
-        let hashes = hash_host() as *const _;
         let slang = (*lp).slang;
         let mut theword = [0u8; MAXWLEN];
 
@@ -297,13 +289,12 @@ pub unsafe fn add_sound_suggest(su: *mut SugInfo, goodword: *mut u8, score: i32,
             goodword,
             goodword_len,
             hash,
-            hashes,
         );
-        if (*hi).key.is_null() || (*hi).key == hash_host().removed() {
+        if (*hi).key.is_null() || (*hi).key == hashtab::removed() {
             let sft = allocation::xmalloc(SFT_WORD + goodword_len + 1).cast::<u8>();
             sft.cast::<i16>().write(score as i16);
             ptr::copy_nonoverlapping(goodword, sft.add(SFT_WORD), goodword_len + 1);
-            hashtab::reovim_hash_add_item_full(table, hi, sft.add(SFT_WORD), hash, hashes);
+            hashtab::reovim_hash_add_item_full(table, hi, sft.add(SFT_WORD), hash);
         } else {
             let stored: *mut i16 = (*hi).key.cast_mut().sub(SFT_WORD).cast();
             if score >= i32::from(*stored) {

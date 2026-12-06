@@ -262,13 +262,13 @@ pub(crate) fn teardown(main_loop: *mut c_void) {
         }
     }
     // SAFETY: `reovim_event_teardown` runs on the main editor thread with the live event host.
-    let host = unsafe { crate::event::runtime::native_host() };
+    let _host = unsafe { crate::event::runtime::native_host() };
     let poll_until_reaped = |budget: std::time::Duration| -> Vec<(ProcessId, bool)> {
         let start = std::time::Instant::now();
         loop {
             // SAFETY: `main_loop` is the live editor loop during `reovim_event_teardown`.
             unsafe {
-                crate::event::loop_state::reovim_event_loop_loop_poll_events(main_loop, 10, host);
+                crate::event::loop_state::reovim_event_loop_loop_poll_events(main_loop, 10);
             }
             let remaining = live_to_reap();
             if remaining.is_empty() || start.elapsed() >= budget {
