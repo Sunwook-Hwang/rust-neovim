@@ -136,9 +136,8 @@ static MESSAGE_MULTILINE_BUFFER: SyncCell<[u8; 8192]> = SyncCell::new([0; 8192])
 
 use crate::autocmd::dispatch::direct::has_event;
 use crate::autocmd::retired::apply_autocmds_group;
-use crate::environment::home::home_replace_save_c;
 use crate::event::loop_state::entry_loop_schedule_deferred;
-use crate::event::multiqueue::{Event, entry_multiqueue_process_events};
+use crate::event::multiqueue::Event;
 pub(super) use crate::ffi::libc_ext::{fclose, fputs};
 pub(super) use crate::filesystem::descriptors::reovim_os_fopen as os_fopen;
 #[cfg(not(test))]
@@ -199,15 +198,9 @@ fn delay_log_suffix(testing: bool) -> &'static str {
     }
 }
 
-pub(super) unsafe fn multiqueue_process_events(queue: *mut c_void) {
-    // SAFETY: Caller passes a valid `MultiQueue*` pointer on the main thread.
-    unsafe { entry_multiqueue_process_events(queue.cast()) }
-}
+pub(super) use crate::event::multiqueue::entry_multiqueue_process_events as multiqueue_process_events;
 
-pub(super) unsafe fn home_replace_save(buf: *mut c_void, src: *const u8) -> *mut u8 {
-    // SAFETY: Caller passes a valid (or NULL) `buf_T*` and NUL-terminated path C string.
-    unsafe { home_replace_save_c(buf.cast(), src) }
-}
+pub(super) use crate::environment::home::home_replace_save_c as home_replace_save;
 
 unsafe extern "C" fn msg_semsg_event_handler(argv: *mut *mut c_void) {
     // SAFETY: Deferred loop event handler passes valid `argv` containing the scheduled message pointer.

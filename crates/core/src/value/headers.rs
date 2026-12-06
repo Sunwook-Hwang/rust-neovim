@@ -140,15 +140,11 @@ pub unsafe extern "C" fn reovim_header_dict_watched(dict: *const Dict) -> bool {
 /// # Safety
 /// Inputs follow the original typval accessor contract: non-null pointers
 /// address live Native records, and mutation targets are exclusively owned.
-pub unsafe extern "C" fn reovim_header_blob_result(value: *mut Value, blob: *mut Blob) {
-    unsafe {
-        blob_set_ret(value, blob);
-    }
-}
+pub use crate::value::blob_len as reovim_header_blob_length;
 /// # Safety
 /// Inputs follow the original typval accessor contract: non-null pointers
 /// address live Native records, and mutation targets are exclusively owned.
-pub use crate::value::blob_len as reovim_header_blob_length;
+pub use crate::value::blob_set_ret as reovim_header_blob_result;
 /// # Safety
 /// Inputs follow the original typval accessor contract: non-null pointers
 /// address live Native records, and mutation targets are exclusively owned.

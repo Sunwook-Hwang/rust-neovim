@@ -260,11 +260,7 @@ pub(super) static cmdmods: SyncModifiers<24> = SyncModifiers([
         count: 0,
     },
 ]);
-#[inline]
-pub(crate) unsafe extern "C" fn qf_get_cur_idx(eap: *mut Exarg) -> usize {
-    // SAFETY: Caller passes valid `exarg_T*`.
-    unsafe { crate::upcalls_features::reovim_upcall_feat_qf_get_cur_idx(eap.cast()) }
-}
+pub(crate) use crate::upcalls_features::reovim_upcall_feat_qf_get_cur_idx as qf_get_cur_idx;
 pub(super) use crate::upcalls_features::reovim_upcall_feat_qf_get_cur_valid_idx as qf_get_cur_valid_idx;
 pub(super) use crate::upcalls_features::reovim_upcall_feat_qf_get_size as qf_get_size;
 pub(crate) use crate::upcalls_features::reovim_upcall_feat_qf_get_valid_size as qf_get_valid_size;
@@ -377,16 +373,13 @@ unsafe extern "C" fn home_replace(
         crate::environment::home::home_replace_c(buf.cast_const().cast(), src, dst, dstlen, one)
     }
 }
-#[inline]
-pub(crate) unsafe extern "C" fn vim_regfree(prog: *mut Prog) {
-    unsafe { crate::regex::entry_vim_regfree(prog.cast()) }
-}
 pub(crate) use crate::arglist::retired::check_arg_idx;
 pub(super) use crate::autocmd::context::is_aucmd_win;
 pub(crate) use crate::completion::ex_getln_retired::c_cmdpreview_get_bufnr as cmdpreview_get_bufnr;
 pub(crate) use crate::completion::ex_getln_retired::c_cmdpreview_get_ns as cmdpreview_get_ns;
 use crate::completion::ex_getln_retired::c_get_text_locked_msg as get_text_locked_msg;
 pub(super) use crate::paths::file_search::vim_findfile_cleanup;
+pub(crate) use crate::regex::entry_vim_regfree as vim_regfree;
 pub(crate) use crate::storage::buffer_retired::buflist_findpat;
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_buf_stuff_readbuff as stuffReadbuff;
 use crate::upcalls_l6_ui::reovim_upcall_l6u_has as ui_has;
@@ -415,26 +408,10 @@ use crate::runtime::retired::exestack;
 pub(super) use crate::text::strings_retired::vim_strsave_escaped;
 
 pub(super) use crate::autocmd::retired::check_nomodeline;
-use crate::os_shell::reovim_text_gettext;
-pub(crate) use crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor as check_cursor;
-pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_m_setpcmark as setpcmark;
-pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_edit_beginline as beginline;
-pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_nm_set_cursor_for_append as set_cursor_for_append_to_line;
-pub(super) use crate::upcalls_l6_screen::reovim_upcall_l6s_clearmode as clearmode;
-pub(super) use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later as redraw_curbuf_later;
-pub(super) use crate::upcalls_l6_screen::reovim_upcall_l6s_status_redraw_curbuf as status_redraw_curbuf;
-#[inline]
-pub(crate) unsafe extern "C" fn hasFolding(
-    win: *mut c_void,
-    lnum: i32,
-    firstp: *mut i32,
-    lastp: *mut i32,
-) -> bool {
-    unsafe { crate::fold::retired::entry_hasFolding(win.cast(), lnum, firstp, lastp) }
-}
 pub(super) use crate::event::channel::reovim_channel_find_native;
 pub(super) use crate::event::proc::entry_proc_stop as proc_stop;
 pub(super) use crate::filesystem::operations::reovim_os_mkdir as os_mkdir;
+pub(crate) use crate::fold::retired::entry_hasFolding as hasFolding;
 pub(super) use crate::foundations::memory_retired::arena_mem_free;
 pub(super) use crate::message::reovim_msg_make as msg_make;
 pub(super) use crate::message::reovim_msg_outtrans as msg_outtrans;
@@ -445,6 +422,7 @@ pub(super) use crate::message::reovim_verbose_enter_scroll as verbose_enter_scro
 pub(super) use crate::message::reovim_verbose_leave_scroll as verbose_leave_scroll;
 use crate::options::option_retired::c_option_set_callback_func as option_set_callback_func;
 use crate::options::retired::get_fileformat_name;
+use crate::os_shell::reovim_text_gettext;
 pub(super) use crate::profile_retired::func_line_end;
 pub(super) use crate::profile_retired::func_line_exec;
 pub(super) use crate::profile_retired::func_line_start;
@@ -457,8 +435,15 @@ pub(crate) use crate::storage::memline::native::goto_byte;
 pub(super) use crate::storage::memline::native::ml_clearmarked;
 pub(super) use crate::storage::memline::native::ml_delete;
 pub(super) use crate::storage::memline::native::ml_setmarked;
+pub(crate) use crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor as check_cursor;
 pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_m_check as mark_check;
+pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_m_setpcmark as setpcmark;
+pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_edit_beginline as beginline;
+pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_nm_set_cursor_for_append as set_cursor_for_append_to_line;
+pub(super) use crate::upcalls_l6_screen::reovim_upcall_l6s_clearmode as clearmode;
+pub(super) use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later as redraw_curbuf_later;
 pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_setcursor_mayforce as setcursor_mayforce;
+pub(super) use crate::upcalls_l6_screen::reovim_upcall_l6s_status_redraw_curbuf as status_redraw_curbuf;
 use crate::value::expression::entry_callback_free as callback_free;
 use crate::value::expression::evaluator::retired::set_ref_in_callback;
 pub(super) use crate::value::expression::evaluator::userfunc::retired::entry_current_func_returned as current_func_returned;

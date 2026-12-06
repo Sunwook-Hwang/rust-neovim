@@ -15,12 +15,8 @@ pub mod wildcard;
 #[allow(non_upper_case_globals)]
 pub(crate) mod retired {
     use super::compare;
-    use super::identity::FileId;
     use super::*;
-    use crate::upcalls::{
-        reovim_upcall_l2_ml_curbuf_ptr, reovim_upcall_l2_path_link_id,
-        reovim_upcall_l2_path_os_fileid, reovim_upcall_l4e_e_eval_to_string,
-    };
+    use crate::upcalls::{reovim_upcall_l2_ml_curbuf_ptr, reovim_upcall_l4e_e_eval_to_string};
     pub(super) use reovim_base::grapheme::utf8proc_grapheme_break_stateful;
     #[cfg(windows)]
     pub(super) use reovim_base::libc_ext::_getdrive;
@@ -65,17 +61,9 @@ pub(crate) mod retired {
     pub(super) use crate::upcalls::reovim_upcall_l4e_globpath as globpath;
     pub(super) use crate::upcalls::reovim_upcall_l5i_os_breakcheck as path_breakcheck;
 
-    #[inline]
-    pub(super) unsafe extern "C" fn os_fileid(path: *const u8, id: *mut FileId) -> bool {
-        // SAFETY: Caller passes valid path and `FileId` out pointer.
-        unsafe { reovim_upcall_l2_path_os_fileid(path, id.cast()) }
-    }
+    pub(super) use crate::upcalls::reovim_upcall_l2_path_os_fileid as os_fileid;
 
-    #[inline]
-    pub(super) unsafe extern "C" fn path_link_id(name: *const u8, id: *mut FileId) -> bool {
-        // SAFETY: Caller passes valid path and `FileId` out pointer.
-        unsafe { reovim_upcall_l2_path_link_id(name, id.cast()) }
-    }
+    pub(super) use crate::upcalls::reovim_upcall_l2_path_link_id as path_link_id;
 
     #[inline]
     pub(super) unsafe fn eval_to_string(arg: *mut u8, convert: bool, use_sandbox: bool) -> *mut u8 {

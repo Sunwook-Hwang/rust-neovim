@@ -234,7 +234,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_global(e: *mut Exarg) {
             }
             crate::storage::memline::reovim_ml_clear_marked();
         }
-        vim_regfree(ptr::addr_of!((*regex.as_ptr()).prog).read());
+        vim_regfree(ptr::addr_of!((*regex.as_ptr()).prog).read().cast());
     }
 }
 

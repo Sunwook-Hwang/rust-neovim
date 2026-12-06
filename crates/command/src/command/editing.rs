@@ -178,9 +178,9 @@ pub unsafe extern "C-unwind" fn reovim_ex_window_close(
                 && *super::buffer_commands::write() != 0
             {
                 let mut reference = mem::MaybeUninit::<BufferReference>::uninit();
-                super::ex_cmds_retired::set_bufref(reference.as_mut_ptr(), buffer);
+                super::ex_cmds_retired::set_bufref(reference.as_mut_ptr().cast(), buffer);
                 reovim_cmd_dialog_changed(buffer, false);
-                if super::ex_cmds_retired::bufref_valid(reference.as_mut_ptr())
+                if super::ex_cmds_retired::bufref_valid(reference.as_mut_ptr().cast())
                     && super::ex_cmds_retired::bufIsChanged(buffer)
                 {
                     return;

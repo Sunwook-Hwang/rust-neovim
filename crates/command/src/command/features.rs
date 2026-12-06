@@ -94,8 +94,12 @@ pub unsafe extern "C-unwind" fn reovim_ex_folddo(e: *mut Exarg) {
     unsafe {
         let mut line = (*e).line1;
         while line <= (*e).line2 {
-            if super::ex_docmd_retired::hasFolding(window(), line, ptr::null_mut(), ptr::null_mut())
-                == ((*e).cmdidx == id(2))
+            if super::ex_docmd_retired::hasFolding(
+                window().cast(),
+                line,
+                ptr::null_mut(),
+                ptr::null_mut(),
+            ) == ((*e).cmdidx == id(2))
             {
                 super::ex_docmd_retired::ml_setmarked(line);
             }

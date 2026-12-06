@@ -868,7 +868,7 @@ unsafe fn regex_find(pat: &[u8], prog: &CachedRegex, text: *const u8, ic: bool) 
             let regp = reg.as_mut_ptr();
             (*regp).program = program;
             (*regp).ignorecase = ic;
-            if super::eval_host::regex_exec(regp, text, 0) {
+            if super::eval_host::regex_exec(regp.cast(), text, 0) {
                 found = Some((*regp).start[0].offset_from(text) as i64);
             }
             program = (*regp).program;

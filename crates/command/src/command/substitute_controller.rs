@@ -1486,7 +1486,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
         if (*FLAGS.get()).do_ask && hasAnyFolding(*super::ranges::window()) != 0 {
             changed_window_setting(*super::ranges::window());
         }
-        vim_regfree((*m).prog);
+        vim_regfree((*m).prog.cast());
         reovim_xfree(sub.cast());
         (*FLAGS.get()).do_all = saved_all;
         (*FLAGS.get()).do_ask = saved_ask;

@@ -51,51 +51,27 @@ use core::{
 use reovim_base::SyncCell;
 
 // Message and Lua executor entry points, called directly with their Rust hosts.
-pub(in crate::completion) use crate::message::{
-    reovim_message_filtered as message_filtered, reovim_msg_outtrans as msg_outtrans,
-    reovim_msg_outtrans_special as msg_outtrans_special, reovim_msg_puts_title as msg_puts_title,
-};
-use crate::upcalls as lua;
-pub(in crate::completion) use lua::{
-    reovim_lua_copy_ref as api_new_luaref, reovim_lua_free_ref as api_free_luaref,
-    reovim_lua_set_sctx as nlua_set_sctx,
-};
-pub(in crate::completion) unsafe fn nlua_funcref_str(
-    reference: i32,
-    arena: *mut c_void,
-) -> *mut u8 {
-    // SAFETY: Caller passes a valid Lua ref and arena pointer.
-    unsafe { lua::reovim_lua_funcref_str(reference, arena.cast()) }
-}
-pub(in crate::completion) unsafe fn nlua_do_ucmd(
-    cmd: *mut Command,
-    eap: *mut c_void,
-    preview: bool,
-) -> i32 {
-    // SAFETY: Caller passes valid command and Exarg pointers.
-    unsafe { lua::reovim_lua_do_ucmd(cmd.cast(), eap.cast(), preview) }
-}
 pub(in crate::completion) use crate::ffi::libc_ext::{snprintf, strncasecmp};
 pub(in crate::completion) use crate::grapheme::utf8proc_grapheme_break_stateful;
 pub(in crate::completion) use crate::message::retired::msg::{
     msg, msg_ext_set_kind, msg_puts, msg_puts_hl,
 };
+pub(in crate::completion) use crate::message::{
+    reovim_message_filtered as message_filtered, reovim_msg_outtrans as msg_outtrans,
+    reovim_msg_outtrans_special as msg_outtrans_special, reovim_msg_puts_title as msg_puts_title,
+};
 pub(in crate::completion) use crate::options::retired::last_set_msg;
 pub(in crate::completion) use crate::runtime::retired::exestack;
+use crate::upcalls as lua;
 pub(in crate::completion) use crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline as do_cmdline;
+pub(in crate::completion) use lua::reovim_lua_do_ucmd as nlua_do_ucmd;
+pub(in crate::completion) use lua::reovim_lua_funcref_str as nlua_funcref_str;
+pub(in crate::completion) use lua::{
+    reovim_lua_copy_ref as api_new_luaref, reovim_lua_free_ref as api_free_luaref,
+    reovim_lua_set_sctx as nlua_set_sctx,
+};
 
-pub(in crate::completion) unsafe fn reovim_api_indirect_reovim_metadata_dictionary(
-    arena: *mut c_void,
-    size: usize,
-) -> ApiDict {
-    // SAFETY: Caller passes a valid arena pointer for metadata allocation.
-    unsafe {
-        crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_metadata_dictionary(
-            arena.cast(),
-            size,
-        )
-    }
-}
+pub(in crate::completion) use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_metadata_dictionary as reovim_api_indirect_reovim_metadata_dictionary;
 
 pub(in crate::completion) unsafe fn reovim_api_indirect_reovim_metadata_string(
     arena: *mut c_void,

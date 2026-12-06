@@ -87,11 +87,7 @@ pub unsafe extern "C" fn reovim_group_syn_id2name(id: i32) -> *mut u8 {
 }
 /// # Safety
 /// Command list and Native command execution services remain live through callbacks.
-pub unsafe extern "C" fn reovim_group_syn_init_cmdline_highlight(reset: bool, init: bool) {
-    unsafe {
-        apply_init_cmdline(reset, init);
-    }
-}
+pub use super::apply_init_cmdline as reovim_group_syn_init_cmdline_highlight;
 /// # Safety
 /// Name is Native NUL-terminated text and namespace callbacks obey Native lifetimes.
 pub unsafe extern "C" fn reovim_group_syn_name2attr(name: *const u8) -> i32 {

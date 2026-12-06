@@ -115,10 +115,11 @@ pub unsafe extern "C" fn reovim_region_positions(
             }
             if (*position).col == i32::MAX {
                 (*position).col =
-                    funcs_retired::native::ml_get_buf_len(buffer, (*position).line).wrapping_add(1);
+                    funcs_retired::native::ml_get_buf_len(buffer.cast(), (*position).line)
+                        .wrapping_add(1);
             } else if (*position).col < 1
                 || (*position).col
-                    > funcs_retired::native::ml_get_buf_len(buffer, (*position).line)
+                    > funcs_retired::native::ml_get_buf_len(buffer.cast(), (*position).line)
                         .wrapping_add(1)
             {
                 region_builtins_funcs_retired::reovim_region_diagnostic(

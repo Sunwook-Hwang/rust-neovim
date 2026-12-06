@@ -1983,7 +1983,7 @@ unsafe fn more_prompt(typed: i32) -> bool {
                 }
                 *host::lines_left() = *host::rows() - 1;
             } else if code == retired::PAGER_KEYS[6] {
-                retired::multiqueue_process_events(*host::resize_events());
+                retired::multiqueue_process_events((*host::resize_events()).cast());
                 redraw = true;
                 scroll = 0;
             } else {

@@ -248,6 +248,9 @@ pub mod native {
             )
         }
     }
+    pub(crate) use crate::event::multiqueue::entry_multiqueue_free as multiqueue_free;
+    pub(crate) use crate::storage::memline::native::ml_get_buf_len;
+    pub(crate) use crate::storage::memline::native::ml_open;
     pub(crate) use crate::upcalls_features::{
         reovim_upcall_feat_tag_get_tagfname as get_tagfname,
         reovim_upcall_feat_tag_get_tagstack as get_tagstack,
@@ -256,12 +259,6 @@ pub mod native {
     };
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_expand_filename as expand_filename;
     pub(crate) use crate::upcalls_l5_cursor::reovim_upcall_l5c_getvvcol as getvvcol;
-    #[inline]
-    pub(crate) unsafe fn ml_get_buf_len(buf: *mut u8, lnum: i32) -> i32 {
-        unsafe { crate::storage::memline::native::ml_get_buf_len(buf.cast(), lnum) }
-    }
-    pub(crate) use crate::event::multiqueue::entry_multiqueue_free as multiqueue_free;
-    pub(crate) use crate::storage::memline::native::ml_open;
     #[inline]
     pub(crate) unsafe fn multiqueue_new(
         on_put: unsafe extern "C" fn(*mut c_void, *mut c_void),
@@ -368,12 +365,27 @@ pub mod native {
     pub(crate) unsafe extern "C" fn loop_on_put(q: *mut c_void, data: *mut c_void) {
         unsafe { crate::event::loop_state::entry_loop_on_put(q.cast(), data) }
     }
+    pub(crate) use crate::environment::access::reovim_os_getenv as os_getenv;
+    pub(crate) use crate::environment::home::home_replace_c as home_replace;
+    pub(crate) use crate::environment::identity::os_get_hostname;
+    pub(crate) use crate::environment::identity::reovim_os_get_pid as os_get_pid;
+    pub(crate) use crate::environment::reovim_os_copy_fullenv as os_copy_fullenv;
+    pub(crate) use crate::environment::reovim_os_free_fullenv as os_free_fullenv;
+    pub(crate) use crate::environment::reovim_os_get_fullenv_size as os_get_fullenv_size;
     pub(crate) use crate::environment::stdpaths::entry_get_appname as get_appname;
     pub(crate) use crate::environment::stdpaths::entry_get_xdg_home as get_xdg_home;
+    pub(crate) use crate::environment::stdpaths::entry_stdpaths_get_xdg_var as stdpaths_get_xdg_var;
     pub(crate) use crate::event::loop_state::entry_loop_poll_events as loop_poll_events;
     pub(crate) use crate::event::proc::entry_proc_stop as proc_stop;
     pub(crate) use crate::event::proc::entry_proc_wait as proc_wait;
     pub(crate) use crate::event::server::entry_server_address_list as server_address_list;
+    pub(crate) use crate::filesystem::operations::reovim_os_setperm as os_setperm;
+    pub(crate) use crate::filesystem::reovim_os_isdir as os_isdir;
+    pub(crate) use crate::options::option_retired::c_set_option_value_give_err as set_option_value_give_err;
+    pub(crate) use crate::os_libcall::entry_os_libcall as os_libcall;
+    pub(crate) use crate::os_shell::argv::entry_shell_free_argv as shell_free_argv;
+    pub(crate) use crate::os_time::entry_os_localtime_r as os_localtime_r;
+    pub(crate) use crate::os_time::entry_os_strptime as os_strptime;
     pub(crate) use crate::profile_retired::profile_msg;
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_has_nvim_version as has_nvim_version;
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_has_vim_patch as has_vim_patch;
@@ -391,29 +403,6 @@ pub mod native {
     pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_syn_get_sub_char as syn_get_sub_char;
     pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_syn_present as syntax_present;
     pub(crate) use crate::value::buffer::retired::entry_find_buffer as find_buffer;
-    pub(crate) unsafe extern "C" fn home_replace(
-        a0: *const u8,
-        a1: *const u8,
-        a2: *mut u8,
-        a3: usize,
-        a4: bool,
-    ) -> usize {
-        unsafe { crate::environment::home::home_replace_c(a0.cast(), a1, a2, a3, a4) }
-    }
-    pub(crate) use crate::environment::access::reovim_os_getenv as os_getenv;
-    pub(crate) use crate::environment::identity::os_get_hostname;
-    pub(crate) use crate::environment::identity::reovim_os_get_pid as os_get_pid;
-    pub(crate) use crate::environment::reovim_os_copy_fullenv as os_copy_fullenv;
-    pub(crate) use crate::environment::reovim_os_free_fullenv as os_free_fullenv;
-    pub(crate) use crate::environment::reovim_os_get_fullenv_size as os_get_fullenv_size;
-    pub(crate) use crate::environment::stdpaths::entry_stdpaths_get_xdg_var as stdpaths_get_xdg_var;
-    pub(crate) use crate::filesystem::operations::reovim_os_setperm as os_setperm;
-    pub(crate) use crate::filesystem::reovim_os_isdir as os_isdir;
-    pub(crate) use crate::options::option_retired::c_set_option_value_give_err as set_option_value_give_err;
-    pub(crate) use crate::os_libcall::entry_os_libcall as os_libcall;
-    pub(crate) use crate::os_shell::argv::entry_shell_free_argv as shell_free_argv;
-    pub(crate) use crate::os_time::entry_os_localtime_r as os_localtime_r;
-    pub(crate) use crate::os_time::entry_os_strptime as os_strptime;
     pub(crate) unsafe extern "C" fn vim_env_iter(
         a0: i8,
         a1: *const u8,

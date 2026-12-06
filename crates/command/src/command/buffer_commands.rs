@@ -213,8 +213,8 @@ unsafe fn current() -> *mut c_void {
 use super::ranges::cur_window as window;
 unsafe fn reference(b: *mut c_void) -> BufferReference {
     unsafe {
-        let mut r = mem::zeroed();
-        super::ex_cmds_retired::set_bufref(&mut r, b);
+        let mut r: BufferReference = mem::zeroed();
+        super::ex_cmds_retired::set_bufref((&mut r as *mut BufferReference).cast(), b);
         r
     }
 }
@@ -238,7 +238,9 @@ pub(crate) unsafe extern "C-unwind" fn reovim_cmd_autowrite(b: *mut c_void, forc
         }
         let mut r = reference(b);
         let result = reovim_cmd_write_all(b, force);
-        if super::ex_cmds_retired::bufref_valid(&mut r) && super::ex_cmds_retired::bufIsChanged(b) {
+        if super::ex_cmds_retired::bufref_valid((&mut r as *mut BufferReference).cast())
+            && super::ex_cmds_retired::bufIsChanged(b)
+        {
             0
         } else {
             result
@@ -260,7 +262,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_cmd_autowrite_all() {
             {
                 let mut r = reference(b);
                 reovim_cmd_write_all(b, false);
-                if !super::ex_cmds_retired::bufref_valid(&mut r) {
+                if !super::ex_cmds_retired::bufref_valid((&mut r as *mut BufferReference).cast()) {
                     b = *super::ranges::first_buffer();
                 }
             }
@@ -295,11 +297,11 @@ pub(crate) unsafe extern "C-unwind" fn reovim_cmd_check_changed(
                         p = next(p);
                     }
                 }
-                if !super::ex_cmds_retired::bufref_valid(&mut r) {
+                if !super::ex_cmds_retired::bufref_valid((&mut r as *mut BufferReference).cast()) {
                     return false;
                 }
                 reovim_cmd_dialog_changed(b, count > 1);
-                if !super::ex_cmds_retired::bufref_valid(&mut r) {
+                if !super::ex_cmds_retired::bufref_valid((&mut r as *mut BufferReference).cast()) {
                     return false;
                 }
                 return super::ex_cmds_retired::bufIsChanged(b);
@@ -374,7 +376,9 @@ pub(crate) unsafe extern "C-unwind" fn reovim_cmd_dialog_changed(b: *mut c_void,
                         {
                             reovim_cmd_write_all(p, false);
                         }
-                        if !super::ex_cmds_retired::bufref_valid(&mut r) {
+                        if !super::ex_cmds_retired::bufref_valid(
+                            (&mut r as *mut BufferReference).cast(),
+                        ) {
                             p = *super::ranges::first_buffer();
                         }
                     }
@@ -555,7 +559,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_cmd_changed_any(hidden: bool, unlo
             {
                 let mut r = reference(b);
                 if reovim_cmd_check_changed(b, (if *autowrite_all() != 0 { 1 } else { 0 }) | 2 | 8)
-                    && super::ex_cmds_retired::bufref_valid(&mut r)
+                    && super::ex_cmds_retired::bufref_valid((&mut r as *mut BufferReference).cast())
                 {
                     found = b;
                     break;
@@ -605,7 +609,9 @@ pub(crate) unsafe extern "C-unwind" fn reovim_cmd_changed_any(hidden: bool, unlo
                     if super::read_at::<*mut c_void>(w, offsets(), 7) == found {
                         let mut r = reference(found);
                         crate::value::window::reovim_goto_tabpage_win(t, w);
-                        live = super::ex_cmds_retired::bufref_valid(&mut r);
+                        live = super::ex_cmds_retired::bufref_valid(
+                            (&mut r as *mut BufferReference).cast(),
+                        );
                         break 'tabs;
                     }
                     w = super::ranges::read(w, 5);
@@ -1025,9 +1031,9 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_listdo(e: *mut Exarg) {
                     if i as usize >= qf_size || i >= (*e).line2 {
                         break;
                     }
-                    let index = crate::command::ex_docmd_retired::qf_get_cur_idx(e);
+                    let index = crate::command::ex_docmd_retired::qf_get_cur_idx(e.cast());
                     super::ex_cmds_retired::ex_cnext(e.cast());
-                    if crate::command::ex_docmd_retired::qf_get_cur_idx(e) == index {
+                    if crate::command::ex_docmd_retired::qf_get_cur_idx(e.cast()) == index {
                         break;
                     }
                 }

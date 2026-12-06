@@ -29,19 +29,8 @@ use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later as redraw_all_l
 pub(super) unsafe fn vim_regcomp(expr: *const u8, flags: i32) -> *mut u8 {
     unsafe { crate::regex::entry_vim_regcomp(expr, flags).cast() }
 }
-#[inline]
-pub(super) unsafe fn vim_regexec_prog(
-    prog: *mut *mut u8,
-    ignore_case: bool,
-    line: *const u8,
-    col: i32,
-) -> bool {
-    unsafe { crate::regex::entry_vim_regexec_prog(prog.cast(), ignore_case, line, col) }
-}
-#[inline]
-pub(super) unsafe fn vim_regfree(prog: *mut u8) {
-    unsafe { crate::regex::entry_vim_regfree(prog.cast()) }
-}
+pub(super) use crate::regex::entry_vim_regexec_prog as vim_regexec_prog;
+pub(super) use crate::regex::entry_vim_regfree as vim_regfree;
 
 #[inline]
 pub(super) fn debug_backtrace_level() -> *mut i32 {
@@ -426,7 +415,7 @@ pub unsafe extern "C" fn reovim_debugger_native_cursor_line() -> i32 {
 pub unsafe extern "C" fn reovim_debugger_native_pattern(name: *const u8) -> *mut u8 {
     unsafe { file_pat_to_reg_pat(name, ptr::null(), ptr::null_mut(), 0) }
 }
-/// `reovim_debug_home`: `home_replace(NULL, name, NameBuff, MAXPATHL, true)`.
+/// `reovim_debug_home`: `home_replace(NULL.cast(), name, NameBuff, MAXPATHL, true)`.
 pub unsafe extern "C" fn reovim_debugger_native_home(name: *const u8) {
     unsafe {
         home_replace(

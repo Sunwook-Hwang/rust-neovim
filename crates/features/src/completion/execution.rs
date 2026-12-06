@@ -81,7 +81,7 @@ pub unsafe extern "C-unwind" fn reovim_do_ucmd(eap: *mut c_void, preview: bool) 
             .offset(load::<i32>(eap, retired::EA_USERIDX) as isize);
         if preview {
             assert!((*cmd).preview_reference > 0);
-            return retired::nlua_do_ucmd(cmd.cast(), eap, true);
+            return retired::nlua_do_ucmd(cmd.cast(), eap.cast(), true);
         }
         if (*cmd).native_reference != 0 {
             let id = (*cmd).native_reference;
@@ -92,7 +92,7 @@ pub unsafe extern "C-unwind" fn reovim_do_ucmd(eap: *mut c_void, preview: bool) 
             return 0;
         }
         if (*cmd).lua_reference > 0 {
-            retired::nlua_do_ucmd(cmd.cast(), eap, false);
+            retired::nlua_do_ucmd(cmd.cast(), eap.cast(), false);
             return 0;
         }
         let mut split_length = 0;

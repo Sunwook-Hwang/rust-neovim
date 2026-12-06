@@ -498,7 +498,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_sort(e: *mut Exarg) {
         reovim_xfree(records.cast());
         reovim_xfree((*SORTBUF1.get()).cast());
         reovim_xfree((*SORTBUF2.get()).cast());
-        vim_regfree(pattern(regexp));
+        vim_regfree(pattern(regexp).cast());
         if *super::ex_cmds_retired::printing_native::interrupted() {
             sort_error(3, ptr::null());
         }
@@ -695,7 +695,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_uniq(e: *mut Exarg) {
             crate::command::ex_docmd_retired::beginline(IDS[7]);
         }
         reovim_xfree((*SORTBUF1.get()).cast());
-        vim_regfree(pattern(regexp));
+        vim_regfree(pattern(regexp).cast());
         if *super::ex_cmds_retired::printing_native::interrupted() {
             sort_error(3, ptr::null());
         }

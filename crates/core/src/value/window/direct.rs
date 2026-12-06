@@ -1112,14 +1112,8 @@ pub mod host_fns {
     pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_m_set_last_cursor as buffer_set_last_cursor;
 
     // --- Diff ---
+    pub(crate) use crate::upcalls_l2::reovim_upcall_l2_diff_buf_add as add_buffer_diff;
     pub(crate) use crate::upcalls_l2::reovim_upcall_l2_diff_mode_buf as buffer_diffmode;
-    #[inline]
-    pub(crate) unsafe fn add_buffer_diff(buffer: *mut c_void) {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-        unsafe {
-            crate::upcalls_l2::reovim_upcall_l2_diff_buf_add(buffer);
-        }
-    }
 
     // --- Fold ---
     pub(crate) use crate::upcalls_l2::reovim_upcall_l2_fold_clear as clear_folds;
@@ -1230,23 +1224,11 @@ pub mod host_fns {
             )
         }
     }
-    #[inline]
-    pub(crate) unsafe fn show_command_key(key: i32) {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-        unsafe {
-            crate::upcalls_l5_input::reovim_upcall_l5i_nm_add_to_showcmd(key);
-        }
-    }
     pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_buf_plain_vgetc as read_key;
-    pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_st_get_real_state as real_state;
-    #[inline]
-    pub(crate) unsafe fn buffer_read_key() {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-        unsafe {
-            crate::upcalls_l5_input::reovim_upcall_l5i_buf_vgetc();
-        }
-    }
+    pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_buf_vgetc as buffer_read_key;
+    pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_nm_add_to_showcmd as show_command_key;
     pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck as list_poll;
+    pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_st_get_real_state as real_state;
     #[inline]
     pub(crate) unsafe fn cursor_down(w: *mut c_void, n: i32) {
         // SAFETY: link-time L5 input upcall; caller satisfies editor invariants.
@@ -1324,13 +1306,7 @@ pub mod host_fns {
             );
         }
     }
-    #[inline]
-    pub(crate) unsafe fn command(cmd: *const u8) {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-        unsafe {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd(cmd);
-        }
-    }
+    pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd as command;
     #[inline]
     pub(crate) unsafe fn buffer_trailing_error(argument: *mut u8) -> *mut u8 {
         // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
@@ -1545,19 +1521,8 @@ pub mod host_fns {
         // SAFETY: caller upholds window pointer and line index preconditions of `decor_conceal_line`.
         unsafe { crate::upcalls_l2::reovim_upcall_l2_decor_conceal_line(w, line, false) }
     }
-    #[inline]
-    pub(crate) unsafe fn vars_clear(ht: *mut HashTable) {
-        unsafe {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_v_clear(ht);
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn unref_var_dict(dict: *mut Dict) {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-        unsafe {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_v_unref_dict(dict);
-        }
-    }
+    pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_v_clear as vars_clear;
+    pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_v_unref_dict as unref_var_dict;
     #[inline]
     pub(crate) unsafe fn destroy_grid(handle: i32) {
         // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
@@ -1597,13 +1562,7 @@ pub mod host_fns {
             crate::upcalls_l4_eval::reovim_upcall_l4e_ex_close_tab(1);
         }
     }
-    #[inline]
-    pub(crate) unsafe fn clear_virttext(p: *mut c_void) {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-        unsafe {
-            crate::upcalls_l2::reovim_upcall_l2_clear_virttext(p);
-        }
-    }
+    pub(crate) use crate::upcalls_l2::reovim_upcall_l2_clear_virttext as clear_virttext;
     #[inline]
     pub(crate) unsafe fn assign_grid(g: *mut c_void) {
         // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
@@ -1618,13 +1577,7 @@ pub mod host_fns {
             crate::upcalls_l4_eval::reovim_upcall_l4e_e_init_var_dict(d, v.cast(), 1);
         }
     }
-    #[inline]
-    pub(crate) unsafe fn clear_matches(p: *mut c_void) {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-        unsafe {
-            crate::upcalls_l3::reovim_upcall_l3_match_clear_matches(p);
-        }
-    }
+    pub(crate) use crate::upcalls_l3::reovim_upcall_l3_match_clear_matches as clear_matches;
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_aborting as script_aborting;
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_can_abandon as can_abandon;
     #[inline]
@@ -1649,13 +1602,7 @@ pub mod host_fns {
             crate::upcalls_l6_ui::reovim_upcall_l6u_c_win_close(grid.into());
         }
     }
-    #[inline]
-    pub(crate) unsafe fn alloc_window_grid(w: *mut c_void) {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-        unsafe {
-            crate::upcalls_l6_grid::reovim_upcall_l6g_win_grid_alloc(w);
-        }
-    }
+    pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_win_grid_alloc as alloc_window_grid;
     pub use crate::upcalls_l6_screen::reovim_upcall_l6s_status_redraw_all as status_redraw_all;
     #[inline]
     pub(crate) unsafe fn edit_filename(name: *const u8) -> i32 {
@@ -1724,14 +1671,8 @@ pub mod host_fns {
             crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(cb.cast());
         }
     }
-    #[inline]
-    pub(crate) unsafe fn clear_complete_callbacks(cb: *mut c_void, count: i32) {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-        unsafe {
-            crate::upcalls_l5_input::reovim_upcall_l5i_compl_clear_cpt(cb, count);
-        }
-    }
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_uc_clear as clear_user_commands;
+    pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_compl_clear_cpt as clear_complete_callbacks;
     #[inline]
     pub(crate) unsafe fn clear_buffer_mappings(buffer: *mut c_void, abbrev: bool) {
         // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
@@ -1739,13 +1680,7 @@ pub mod host_fns {
             crate::upcalls_l5_input::reovim_upcall_l5i_map_clear_mode(buffer, 0xff, true, abbrev);
         }
     }
-    #[inline]
-    pub(crate) unsafe fn new_tab_command() {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-        unsafe {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_ex_new_tab();
-        }
-    }
+    pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_ex_new_tab as new_tab_command;
     #[inline]
     pub(crate) unsafe fn get_file(number: i32, mark: i32, line: i32, force: i32) -> i32 {
         // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.

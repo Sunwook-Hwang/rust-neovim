@@ -534,11 +534,7 @@ pub(crate) unsafe fn close_notmod() {
     unsafe { reovim_storage_all(2, true) }
 }
 
-pub(crate) unsafe fn sync_all(check_file: i32, check_char: i32, fsync: bool) {
-    unsafe {
-        reovim_storage_sync_all(check_file, check_char, fsync);
-    }
-}
+pub(crate) use reovim_storage_sync_all as sync_all;
 
 /// # Safety
 /// Native buffers, file metadata and polling callbacks remain live throughout the ordered traversal.

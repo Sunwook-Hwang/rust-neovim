@@ -84,11 +84,14 @@ pub unsafe fn reovim_commands_array(buffer: *mut c_void, arena: *mut c_void) -> 
                 .field(reovim_state::typed_refs::buf::USER_COMMANDS)
                 .cast()
         };
-        let mut result =
-            retired::reovim_api_indirect_reovim_metadata_dictionary(arena, (*array).len as usize);
+        let mut result = retired::reovim_api_indirect_reovim_metadata_dictionary(
+            arena.cast(),
+            (*array).len as usize,
+        );
         for index in 0..(*array).len {
             let cmd = (*array).data.cast::<Command>().offset(index as isize);
-            let mut item = retired::reovim_api_indirect_reovim_metadata_dictionary(arena, 16);
+            let mut item =
+                retired::reovim_api_indirect_reovim_metadata_dictionary(arena.cast(), 16);
             put(
                 &mut item,
                 c"name".as_ptr().cast(),

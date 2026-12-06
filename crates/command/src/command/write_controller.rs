@@ -452,13 +452,13 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_wqall(e: *mut Exarg) {
                 errors += 1;
             } else {
                 let mut reference = mem::MaybeUninit::<BufferReference>::uninit();
-                super::ex_cmds_retired::set_bufref(reference.as_mut_ptr(), buffer);
+                super::ex_cmds_retired::set_bufref(reference.as_mut_ptr().cast(), buffer);
                 if reovim_write_mkdir(e, *super::slot_at(buffer, native::offsets(), 2)) == 0
                     || reovim_cmd_write_all(buffer, (*e).forceit != 0) == 0
                 {
                     errors += 1;
                 }
-                if !super::ex_cmds_retired::bufref_valid(reference.as_mut_ptr()) {
+                if !super::ex_cmds_retired::bufref_valid(reference.as_mut_ptr().cast()) {
                     buffer = *super::ranges::first_buffer();
                 }
             }

@@ -156,7 +156,9 @@ use crate::filesystem::{
     reovim_os_fileinfo_inode as os_fileinfo_inode, reovim_os_fileinfo_size as os_fileinfo_size,
 };
 use crate::options::option_retired::c_get_fileformat as get_fileformat;
+use crate::options::option_retired::c_set_fileformat as dn_set_fileformat;
 pub(crate) use crate::os_proc::os_proc_running;
+pub(super) use crate::os_time::entry_os_ctime_r as os_ctime_r;
 pub(crate) use crate::os_time::entry_os_time as os_time;
 pub(crate) use crate::paths::retired::{
     entry_concat_fnames as concat_fnames, entry_fix_fname as fix_fname,
@@ -169,6 +171,7 @@ pub(super) use crate::paths::retired::{
     entry_path_full_compare as path_full_compare, entry_path_is_absolute as path_is_absolute,
 };
 pub(super) use crate::startup::globals_retired::NameBuff;
+use crate::storage::buffer_retired::open_buffer;
 pub(crate) use crate::upcalls_l3::reovim_upcall_l3_spell_delete_wordlist as spell_delete_wordlist;
 pub(super) use crate::upcalls_l4_eval::{
     reovim_upcall_l4e_v_get_str as get_vim_var_str,
@@ -178,20 +181,9 @@ pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor as check
 pub(crate) use crate::upcalls_l5_cursor::reovim_upcall_l5c_coladvance as coladvance;
 pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_m_setpcmark as setpcmark;
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck as line_breakcheck;
+use crate::upcalls_l6_grid::reovim_upcall_l6g_stl_get_trans_bufname as dn_get_trans_bufname;
 pub(super) use crate::upcalls_l6_ui::reovim_upcall_l6u_flush as ui_flush;
 pub(crate) use crate::value::mbyte::retired::mb_adjust_cursor;
-pub(super) unsafe fn os_ctime_r(
-    clock: *const i64,
-    out: *mut u8,
-    len: usize,
-    newline: bool,
-) -> *mut u8 {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe { crate::os_time::entry_os_ctime_r(clock.cast(), out, len, newline) }
-}
-use crate::options::option_retired::c_set_fileformat as dn_set_fileformat;
-use crate::storage::buffer_retired::open_buffer;
-use crate::upcalls_l6_grid::reovim_upcall_l6g_stl_get_trans_bufname as dn_get_trans_bufname;
 // passb-adapter:get_trans_bufname
 #[inline]
 unsafe fn get_trans_bufname(buf: *mut c_void) {
@@ -254,10 +246,7 @@ unsafe fn set_keep_msg(text: *const c_char, highlight: i32) {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe { message::reovim_set_keep_msg(text.cast(), highlight) }
 }
-unsafe fn msg_ext_set_kind(kind: *const c_char) {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe { message::reovim_msg_ext_set_kind(kind.cast()) }
-}
+use message::reovim_msg_ext_set_kind as msg_ext_set_kind;
 use message::{
     reovim_msg_end as msg_end, reovim_msg_home_replace as msg_home_replace,
     reovim_msg_multiline as msg_multiline, reovim_msg_outnum as msg_outnum,
@@ -428,7 +417,7 @@ pub(super) unsafe extern "C-unwind" fn swap_event(name: *const u8) {
 pub(super) unsafe extern "C-unwind" fn recovery_start() {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
-        msg_ext_set_kind(c"list_cmd".as_ptr());
+        msg_ext_set_kind(c"list_cmd".as_ptr().cast());
         msg(c"Swap files found:".as_ptr(), 0);
         msg_putchar(i32::from(b'\n'));
     }
@@ -670,7 +659,7 @@ pub(super) unsafe extern "C-unwind" fn swap_multiline(out: *mut c_void) {
     unsafe {
         let msg = out.cast::<StringBuilder>();
         let mut clear = false;
-        msg_ext_set_kind(c"wmsg".as_ptr());
+        msg_ext_set_kind(c"wmsg".as_ptr().cast());
         msg_multiline(
             ApiString {
                 data: (*msg).items,
@@ -698,7 +687,7 @@ pub(super) unsafe extern "C-unwind" fn recovery_choose() -> i32 {
 }
 pub(super) unsafe extern "C" fn recovery_kind(kind: i32) {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe { msg_ext_set_kind(if kind == 0 { c"emsg" } else { c"wmsg" }.as_ptr()) }
+    unsafe { msg_ext_set_kind(if kind == 0 { c"emsg" } else { c"wmsg" }.as_ptr().cast()) }
 }
 pub(super) use crate::storage::buffer_retired::buf_spname as recovery_special;
 pub(super) unsafe extern "C-unwind" fn recovery_name(buffer: *mut c_void, name: *const u8) -> i32 {

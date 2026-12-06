@@ -28,7 +28,7 @@ pub unsafe fn swap_info(name: *mut u8, msg: *mut c_void) -> i64 {
             append(
                 msg,
                 3,
-                native::os_ctime_r(&time, date.as_mut_ptr(), 100, true),
+                native::os_ctime_r((&time as *const i64).cast(), date.as_mut_ptr(), 100, true),
             );
         }
         let fd = native::os_open(name, 0i32, 0);
@@ -115,7 +115,7 @@ pub unsafe fn attention(buffer: *mut c_void, name: *mut u8, display: *mut u8, ms
             append(
                 msg,
                 3,
-                native::os_ctime_r(&time, date.as_mut_ptr(), 50, true),
+                native::os_ctime_r((&time as *const i64).cast(), date.as_mut_ptr(), 50, true),
             );
             if swap_time != 0 && time > swap_time {
                 append(msg, 26, ptr::null());

@@ -133,24 +133,18 @@ pub(super) unsafe fn terminal_running(buf: *const c_void) -> bool {
     unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_running(buf.cast_mut().cast()) }
 }
 pub(super) use crate::command::help::retired::prepare_help_buffer;
+pub(super) use crate::storage::buffer_retired::bt_dontwrite;
 pub(super) use crate::storage::buffer_retired::buf_clear_file;
+pub(super) use crate::storage::buffer_retired::buf_hide;
+pub(super) use crate::storage::buffer_retired::buflist_findnr;
+pub(super) use crate::storage::buffer_retired::bufref_valid;
 pub(super) use crate::storage::buffer_retired::get_winopts;
+pub(super) use crate::storage::buffer_retired::set_bufref;
 pub(super) use crate::upcalls_l4_display::reovim_upcall_l4d_diff_buf_add as diff_buf_add;
 pub(super) use crate::upcalls_l4_display::reovim_upcall_l4d_diff_invalidate as diff_invalidate;
 pub(super) use crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_check_size as terminal_check_size;
 pub(super) use crate::value::window::retired::check_lnums;
 pub(super) use crate::value::window::retired::curwin_init;
-#[inline]
-pub(super) unsafe fn set_bufref(bufref: *mut BufferReference, buf: *mut c_void) {
-    unsafe { crate::storage::buffer_retired::set_bufref(bufref.cast(), buf) }
-}
-#[inline]
-pub(super) unsafe fn bufref_valid(bufref: *mut BufferReference) -> bool {
-    unsafe { crate::storage::buffer_retired::bufref_valid(bufref.cast()) }
-}
-pub(super) use crate::storage::buffer_retired::bt_dontwrite;
-pub(super) use crate::storage::buffer_retired::buf_hide;
-pub(super) use crate::storage::buffer_retired::buflist_findnr;
 #[inline]
 pub(super) unsafe fn buf_spname(buf: *mut c_void) -> *const u8 {
     unsafe {
@@ -160,12 +154,9 @@ pub(super) unsafe fn buf_spname(buf: *mut c_void) -> *const u8 {
     }
 }
 pub(super) use crate::arglist::retired::editing_arg_idx;
-#[inline]
-pub(super) unsafe fn vim_regfree(prog: *mut crate::regex::Prog) {
-    unsafe { crate::regex::entry_vim_regfree(prog.cast()) }
-}
 pub(super) use crate::completion::ex_getln_retired::c_gotocmdline as gotocmdline;
 pub(super) use crate::regex::entry_re_multiline as re_multiline;
+pub(super) use crate::regex::entry_vim_regfree as vim_regfree;
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_os_fast_breakcheck as fast_breakcheck;
 pub(super) use crate::value::mbyte::retired::utf_iscomposing_first;
 

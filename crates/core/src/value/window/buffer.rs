@@ -2204,8 +2204,8 @@ unsafe fn buf_contents_changed(buffer: *mut c_void) -> bool {
             return true;
         }
         let mut args = core::mem::MaybeUninit::<[usize; 128]>::uninit();
-        let args = args.as_mut_ptr().cast();
-        eval_retired::reovim_buffer_prepare_read_arguments(args, buffer);
+        let args: *mut c_void = args.as_mut_ptr().cast();
+        eval_retired::reovim_buffer_prepare_read_arguments(args.cast(), buffer);
         let mut context = core::mem::MaybeUninit::<[usize; 16]>::uninit();
         let context = context.as_mut_ptr().cast();
         crate::value::window::eval_retired::reovim_buffer_prep_buffer(context, new_buffer);

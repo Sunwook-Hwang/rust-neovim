@@ -295,7 +295,12 @@ pub(crate) unsafe fn reovim_debug_find(
             {
                 let interrupted = *retired::got_int();
                 (*retired::got_int()) = false;
-                if retired::vim_regexec_prog(ptr::addr_of_mut!((*entry).program), false, name, 0) {
+                if retired::vim_regexec_prog(
+                    ptr::addr_of_mut!((*entry).program).cast(),
+                    false,
+                    name,
+                    0,
+                ) {
                     line = (*entry).line;
                     if !force.is_null() {
                         *force = (*entry).force != 0;
@@ -577,7 +582,7 @@ pub(crate) unsafe fn reovim_debug_delete(command: *mut ExCommand) {
             if (*entry).kind == 3 && !(*entry).value.is_null() {
                 crate::value::reovim_tv_free((*entry).value);
             }
-            retired::vim_regfree((*entry).program);
+            retired::vim_regfree((*entry).program.cast());
             (*array).len -= 1;
             if remove < (*array).len {
                 ptr::copy(entry.add(1), entry, ((*array).len - remove) as usize);

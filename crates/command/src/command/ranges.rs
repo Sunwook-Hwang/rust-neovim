@@ -288,7 +288,7 @@ pub unsafe extern "C" fn reovim_cmd_default_range(e: *mut Exarg) -> i32 {
             LOADED | BUFFERS => number(*self::buffer()),
             TABS => reovim_cmd_current_tab(*self::tab()),
             RELATIVE | UNSIGNED => 1,
-            QUICKFIX => super::ex_docmd_retired::qf_get_cur_idx(e) as i32,
+            QUICKFIX => super::ex_docmd_retired::qf_get_cur_idx(e.cast()) as i32,
             VALID => super::ex_docmd_retired::qf_get_cur_valid_idx(e.cast()),
             _ => 0,
         }

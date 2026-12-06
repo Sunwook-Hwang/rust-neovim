@@ -16,7 +16,7 @@ pub unsafe extern "C" fn reovim_job_autocmd(event: i32, buf: *mut u8) {
         apply_autocmds(event, ptr::null_mut(), ptr::null_mut(), false, buf.cast());
     }
 }
-/// `home_replace(NULL, name, dest, size, true)`.
+/// `home_replace(NULL.cast(), name, dest, size, true)`.
 pub unsafe extern "C" fn reovim_job_home(name: *const u8, dest: *mut u8, size: usize) -> usize {
     unsafe { home_replace(ptr::null(), name, dest, size, true) }
 }

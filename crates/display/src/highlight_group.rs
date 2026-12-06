@@ -646,7 +646,7 @@ pub unsafe extern "C" fn reovim_set_gui_color(
         *color != old_color || *color_index != old_index
     }
 }
-unsafe fn set_attr(index: i32) {
+pub unsafe extern "C" fn set_attr(index: i32) {
     unsafe {
         let g = group(index);
         let attrs = crate::highlight::HlAttrs {
@@ -680,11 +680,7 @@ unsafe fn set_attr(index: i32) {
 }
 /// # Safety
 /// Index names a live native highlight group.
-pub unsafe extern "C" fn reovim_set_hl_attr(index: i32) {
-    unsafe {
-        set_attr(index);
-    }
-}
+pub use set_attr as reovim_set_hl_attr;
 fn has_highlight_attr(attr: i32, flag: i32) -> bool {
     if flag & 0x38 != 0 {
         attr & 0x38 == flag
@@ -1262,7 +1258,7 @@ unsafe fn apply_init_def(entry: &init_tables::InitDef, force: bool, init: bool) 
     }
 }
 
-pub(crate) unsafe fn apply_init_cmdline(reset: bool, init: bool) {
+pub unsafe extern "C-unwind" fn apply_init_cmdline(reset: bool, init: bool) {
     unsafe {
         apply_init_def(&init_tables::INIT_CMDLINE_INTERNAL_ERROR, reset, init);
         for link in &init_tables::INIT_CMDLINE_LINKS {
@@ -1404,7 +1400,7 @@ pub unsafe extern "C" fn reovim_highlight_changed() {
         crate::decoration::reovim_decor_provider_invalidate_hl();
     }
 }
-unsafe fn list_highlight() {
+pub unsafe extern "C-unwind" fn list_highlight() {
     unsafe {
         for i in (0..10).rev() {
             boundary::reovim_group_highlight_list_two(i, host::display_highlight());
@@ -1416,11 +1412,7 @@ unsafe fn list_highlight() {
 }
 /// # Safety
 /// Host references native message services and highlight state.
-pub unsafe extern "C" fn reovim_highlight_list() {
-    unsafe {
-        list_highlight();
-    }
-}
+pub use list_highlight as reovim_highlight_list;
 #[derive(Debug, PartialEq, Eq)]
 struct HighlightCmdContext {
     pattern_offset: usize,
@@ -1961,7 +1953,7 @@ pub unsafe extern "C" fn reovim_ns_get_hl_defs(
 fn ends_command(c: u8) -> bool {
     matches!(c, 0 | b'|' | b'"' | b'\n')
 }
-unsafe fn restore_terminal_colors() {
+pub unsafe extern "C" fn restore_terminal_colors() {
     unsafe {
         *host::normal_fg_mut() = -1;
         *host::normal_bg_mut() = -1;
@@ -1970,7 +1962,7 @@ unsafe fn restore_terminal_colors() {
         *host::normal_cterm_bg() = 0;
     }
 }
-unsafe fn highlight_command(mut line: *const u8, force: bool, init: bool) {
+pub unsafe extern "C-unwind" fn highlight_command(mut line: *const u8, force: bool, init: bool) {
     unsafe {
         if !init && ends_command(*line) {
             crate::message::reovim_msg_ext_set_kind(c"list_cmd".as_ptr().cast());
@@ -2354,19 +2346,11 @@ unsafe fn highlight_command(mut line: *const u8, force: bool, init: bool) {
 }
 /// # Safety
 /// Command is a terminated native highlight command; callbacks follow native reentrancy rules.
-pub unsafe extern "C" fn reovim_do_highlight(line: *const u8, force: bool, init: bool) {
-    unsafe {
-        highlight_command(line, force, init);
-    }
-}
+pub use highlight_command as reovim_do_highlight;
 // Support initializer is deliberately excluded from the original-function count.
 /// # Safety
 /// Host references writable native normal-color state.
-pub unsafe extern "C" fn reovim_restore_cterm_colors() {
-    unsafe {
-        restore_terminal_colors();
-    }
-}
+pub use restore_terminal_colors as reovim_restore_cterm_colors;
 
 /// Native C layout comparison for borrowed render storage.
 /// # Safety

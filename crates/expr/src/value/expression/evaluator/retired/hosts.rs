@@ -767,12 +767,8 @@ pub static reovim_expression_completion_host: u8 = 0;
 pub(crate) unsafe extern "C" fn reovim_message_empty() {
     unsafe { msg_puts_len(c"".as_ptr().cast(), 0, 0, false) }
 }
-pub(crate) unsafe extern "C" fn reovim_message_end() {
-    unsafe {
-        msg_end();
-    }
-}
 pub(crate) use crate::upcalls_l6_ui::ui_has_messages as reovim_message_has_messages;
+pub(crate) use msg_end as reovim_message_end;
 pub(crate) unsafe extern "C" fn reovim_message_error(text: *const u8) -> bool {
     unsafe { emsg_multiline(text, c"echoerr".as_ptr().cast(), HLF_E, true) }
 }

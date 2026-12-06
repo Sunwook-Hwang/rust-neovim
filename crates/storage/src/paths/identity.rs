@@ -16,10 +16,10 @@ pub struct FileId {
     inode: u64,
     device: u64,
 }
-type Stat = unsafe extern "C" fn(*const u8, *mut FileId) -> bool;
+type Stat = unsafe extern "C-unwind" fn(*const u8, *mut c_void) -> bool;
 unsafe fn identity(name: *const u8, stat: Stat) -> Option<FileId> {
     let mut id = FileId::default();
-    unsafe { stat(name, &mut id) }.then_some(id)
+    unsafe { stat(name, (&mut id as *mut FileId).cast()) }.then_some(id)
 }
 unsafe fn prefix_identity(name: *mut u8, end: usize, stat: Stat) -> Option<FileId> {
     unsafe {

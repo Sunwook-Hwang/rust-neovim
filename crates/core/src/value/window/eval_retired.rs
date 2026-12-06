@@ -341,7 +341,7 @@ pub(crate) unsafe extern "C" fn reovim_window_clear_command_area() {
             grid = msg_grid_adj.get().cast();
         }
         grid_clear(
-            grid,
+            grid.cast(),
             *super::host::cmdline_row(),
             *super::host::rows(),
             0,
@@ -564,7 +564,7 @@ pub(crate) unsafe extern "C" fn reovim_buffer_read_file(
             lines,
             0,
             MAXLNUM,
-            args,
+            args.cast(),
             flags | READ_BUFFER,
             silent,
         )
@@ -607,24 +607,9 @@ pub(crate) unsafe extern "C" fn reovim_buffer_may_end_visual() -> bool {
     #[cfg(not(feature = "exitfree"))]
     true
 }
-pub(crate) unsafe extern "C" fn reovim_buffer_check_timestamp(buffer: *mut c_void) {
-    // SAFETY: Caller passes a live `buf_T*`.
-    unsafe {
-        buf_check_timestamp(buffer);
-    }
-}
-pub(crate) unsafe extern "C" fn reovim_buffer_keymap_init() {
-    // SAFETY: Initializes buffer keymap state on the main thread.
-    unsafe {
-        keymap_init();
-    }
-}
-pub(crate) unsafe extern "C" fn reovim_buffer_parse_spell_language(window: *mut c_void) {
-    // SAFETY: Caller passes a live `win_T*`.
-    unsafe {
-        parse_spelllang(window);
-    }
-}
+pub(crate) use buf_check_timestamp as reovim_buffer_check_timestamp;
+pub(crate) use keymap_init as reovim_buffer_keymap_init;
+pub(crate) use parse_spelllang as reovim_buffer_parse_spell_language;
 pub unsafe extern "C" fn reovim_buffer_current_time() -> i64 {
     // SAFETY: `time(NULL)` has no memory preconditions.
     unsafe { time(ptr::null_mut()) }
@@ -674,12 +659,7 @@ pub(crate) unsafe extern "C" fn reovim_write_busy_message(buffer: *mut c_void, n
     unsafe { filemess(buffer, name, c"".as_ptr().cast_mut().cast()) }
 }
 pub(crate) use crate::upcalls_l2::reovim_upcall_l2_need_conversion as reovim_write_need_conversion;
-pub(crate) unsafe extern "C" fn reovim_write_iconv_close(descriptor: *mut c_void) {
-    // SAFETY: Caller passes a valid `iconv_t` descriptor.
-    unsafe {
-        iconv_close(descriptor);
-    }
-}
+pub(crate) use iconv_close as reovim_write_iconv_close;
 pub(crate) unsafe extern "C" fn reovim_write_quoted_name(
     size: usize,
     buffer: *mut c_void,
@@ -1087,56 +1067,29 @@ pub(crate) use crate::upcalls_l6_api::{
     reovim_upcall_l6a_reovim_api_indirect_reovim_window_switch_error as reovim_api_indirect_reovim_window_switch_error,
     reovim_upcall_l6a_reovim_api_indirect_reovim_window_try_leave as reovim_api_indirect_reovim_window_try_leave,
 };
-unsafe extern "C" fn grid_clear(a0: *mut c_void, a1: i32, a2: i32, a3: i32, a4: i32, a5: i32) {
-    // SAFETY: Caller passes a live `ScreenGrid*` and valid clear bounds.
-    unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_grid_clear(a0.cast(), a1, a2, a3, a4, a5) }
-}
+use crate::upcalls_l6_grid::reovim_upcall_l6g_grid_clear as grid_clear;
 pub unsafe extern "C" fn aucmd_prepbuf(a0: *mut c_void, a1: *mut c_void) {
-    // SAFETY: Caller passes valid `aco_save_T*` and `buf_T*` pointers.
     unsafe { crate::autocmd::retired::aucmd_prepbuf(a0.cast(), a1) }
 }
 pub unsafe extern "C" fn aucmd_restbuf(a0: *mut c_void) {
-    // SAFETY: Caller passes a valid `aco_save_T*` prepared by `aucmd_prepbuf`.
     unsafe { crate::autocmd::retired::aucmd_restbuf(a0.cast()) }
 }
 pub unsafe extern "C" fn terminal_running(a0: *const c_void) -> bool {
     // SAFETY: Caller passes a valid (or NULL) `Terminal*`.
     unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_running(a0.cast_mut().cast()) }
 }
-pub unsafe extern "C" fn set_bufref(a0: *mut c_void, a1: *mut c_void) {
-    // SAFETY: Caller passes a writable `bufref_T*` and valid (or NULL) `buf_T*`.
-    unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_set_bufref(a0.cast(), a1) }
-}
+pub use crate::upcalls_l2_storage::reovim_upcall_l2s_set_bufref as set_bufref;
 pub unsafe extern "C" fn home_replace_save(a0: *mut c_void, a1: *const u8) -> *mut u8 {
     // SAFETY: Caller passes a valid (or NULL) `buf_T*` and NUL-terminated path C string.
     unsafe { crate::environment::home::home_replace_save_c(a0.cast_const().cast(), a1) }
 }
-unsafe extern "C" fn terminal_close(a0: *mut *mut c_void, a1: i32) {
-    // SAFETY: Caller passes a valid pointer to a `Terminal*` slot.
-    unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_close(a0.cast(), a1) }
-}
+use crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_close as terminal_close;
 unsafe extern "C" fn vim_chdirfile(a0: *mut u8, a1: i32) -> i32 {
     // SAFETY: Caller passes a valid NUL-terminated path C string.
     unsafe { crate::paths::file_search::vim_chdirfile(a0.cast_const().cast(), a1) }
 }
-#[allow(clippy::too_many_arguments)]
-unsafe extern "C" fn readfile(
-    a0: *mut u8,
-    a1: *mut u8,
-    a2: i32,
-    a3: i32,
-    a4: i32,
-    a5: *mut c_void,
-    a6: i32,
-    a7: bool,
-) -> i32 {
-    // SAFETY: caller upholds `readfile` FFI pointer and flag preconditions.
-    unsafe { crate::upcalls_l2::reovim_upcall_l2_readfile(a0, a1, a2, a3, a4, a5.cast(), a6, a7) }
-}
-pub unsafe extern "C" fn prep_exarg(a0: *mut c_void, a1: *const c_void) {
-    // SAFETY: Caller passes valid `exarg_T*` and `buf_T*` pointers.
-    unsafe { crate::upcalls_l2::reovim_upcall_l2_prep_exarg(a0.cast(), a1) }
-}
+pub use crate::upcalls_l2::reovim_upcall_l2_prep_exarg as prep_exarg;
+use crate::upcalls_l2::reovim_upcall_l2_readfile as readfile;
 unsafe extern "C" fn reovim_text_gettext(a0: *const u8) -> *const u8 {
     // SAFETY: Caller passes a valid NUL-terminated message C string.
     unsafe {

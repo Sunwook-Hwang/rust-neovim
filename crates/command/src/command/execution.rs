@@ -280,13 +280,13 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
                 && e.addr_type == 0
             {
                 crate::command::ex_docmd_retired::hasFolding(
-                    *super::ranges::window(),
+                    *super::ranges::window().cast(),
                     e.line1,
                     &mut e.line1,
                     ptr::null_mut(),
                 );
                 crate::command::ex_docmd_retired::hasFolding(
-                    *super::ranges::window(),
+                    *super::ranges::window().cast(),
                     e.line2,
                     ptr::null_mut(),
                     &mut e.line2,

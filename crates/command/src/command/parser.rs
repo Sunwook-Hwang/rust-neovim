@@ -585,7 +585,7 @@ unsafe fn current_address(e: *mut Exarg, domain: i32) -> i32 {
             2 => read::<i32>(*super::ranges::window(), 7) + 1,
             3 | 4 => read(*super::ranges::buffer(), 3),
             5 => reovim_cmd_current_tab(*super::ranges::tab()),
-            8 => crate::command::ex_docmd_retired::qf_get_cur_idx(e) as i32,
+            8 => crate::command::ex_docmd_retired::qf_get_cur_idx(e.cast()) as i32,
             7 => super::ex_docmd_retired::qf_get_cur_valid_idx(e.cast()),
             6 => 1,
             _ => 0,
@@ -851,7 +851,7 @@ pub unsafe extern "C-unwind" fn reovim_get_address(
                 } else {
                     if domain == 0 && matches!(sign, b'-' | b'+') && address_count >= 2 {
                         crate::command::ex_docmd_retired::hasFolding(
-                            *super::ranges::window(),
+                            *super::ranges::window().cast(),
                             line,
                             ptr::null_mut(),
                             &mut line,

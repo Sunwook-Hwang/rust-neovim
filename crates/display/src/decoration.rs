@@ -1813,7 +1813,7 @@ pub unsafe extern "C" fn reovim_decor_redraw_reset(
         load::<usize>(tree(h, buffer), TREE_KEYS) != 0
     }
 }
-unsafe fn pack_state(state: *mut DecorState) {
+pub unsafe extern "C" fn pack_state(state: *mut DecorState) {
     unsafe {
         let mut count = (*state).indices.size as i32;
         let current = (*state).current_end;
@@ -1837,11 +1837,7 @@ unsafe fn pack_state(state: *mut DecorState) {
 }
 /// # Safety
 /// State references a native decoration range index vector.
-pub unsafe extern "C" fn reovim_decor_state_pack(state: *mut DecorState) {
-    unsafe {
-        pack_state(state);
-    }
-}
+pub use pack_state as reovim_decor_state_pack;
 unsafe fn redraw_start(
     h: &Decorations,
     window: *mut c_void,
@@ -1939,7 +1935,7 @@ pub unsafe extern "C" fn reovim_decor_has_more_decorations(
         mark.position.row >= 0 && mark.position.row <= row
     }
 }
-unsafe fn init_draw_col(win_col: i32, hidden: bool, range: *mut DecorRange) {
+pub unsafe extern "C" fn init_draw_col(win_col: i32, hidden: bool, range: *mut DecorRange) {
     unsafe {
         let vt = if (*range).kind == 2 {
             (*range).data.virtual_text
@@ -1962,15 +1958,7 @@ unsafe fn init_draw_col(win_col: i32, hidden: bool, range: *mut DecorRange) {
 }
 /// # Safety
 /// Range references live native decoration data.
-pub unsafe extern "C" fn reovim_decor_init_draw_col(
-    win_col: i32,
-    hidden: bool,
-    range: *mut DecorRange,
-) {
-    unsafe {
-        init_draw_col(win_col, hidden, range);
-    }
-}
+pub use init_draw_col as reovim_decor_init_draw_col;
 /// # Safety
 /// State references live native range indices and slots.
 pub unsafe extern "C" fn reovim_decor_recheck_draw_col(

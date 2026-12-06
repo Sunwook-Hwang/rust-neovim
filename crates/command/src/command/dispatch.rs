@@ -100,7 +100,9 @@ pub unsafe extern "C" fn reovim_undo_cmdmod(mods: *mut NativeModifiers) {
         }
         reovim_xfree((*mods).filter_pattern.cast());
         super::ex_docmd_retired::vim_regfree(
-            ptr::addr_of!((*(*mods).filter_match.as_ptr()).prog).read(),
+            ptr::addr_of!((*(*mods).filter_match.as_ptr()).prog)
+                .read()
+                .cast(),
         );
         if (*mods).saved_silent > 0 {
             if *native::errors() == 0 || *native::silent() > (*mods).saved_silent - 1 {
@@ -283,13 +285,13 @@ pub unsafe extern "C-unwind" fn reovim_execute_cmd(
                 && (*e).addr_type == id(25)
             {
                 super::ex_docmd_retired::hasFolding(
-                    *super::ranges::window(),
+                    *super::ranges::window().cast(),
                     (*e).line1,
                     ptr::addr_of_mut!((*e).line1),
                     ptr::null_mut(),
                 );
                 super::ex_docmd_retired::hasFolding(
-                    *super::ranges::window(),
+                    *super::ranges::window().cast(),
                     (*e).line2,
                     ptr::null_mut(),
                     ptr::addr_of_mut!((*e).line2),
