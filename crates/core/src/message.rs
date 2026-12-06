@@ -50,6 +50,7 @@ pub struct MessageData {
     pub data: crate::script::api_object::ApiDict,
 }
 unsafe fn free_highlighted(message: Highlighted) {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         for i in 0..message.size {
             reovim_base::allocation::ops::free((*message.items.add(i)).text.data.cast());
@@ -58,6 +59,7 @@ unsafe fn free_highlighted(message: Highlighted) {
     }
 }
 unsafe fn free_history(entry: *mut History) {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         if (*entry).next.is_null() {
             *host::last() = (*entry).previous;
@@ -78,6 +80,7 @@ unsafe fn free_history(entry: *mut History) {
     }
 }
 unsafe fn clear_history(keep: i32) {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         while *host::length() > keep || (keep == 0 && !(*host::first()).is_null()) {
             *host::length() -= i32::from(!(**host::first()).temporary);
@@ -86,6 +89,7 @@ unsafe fn clear_history(keep: i32) {
     }
 }
 unsafe fn clear_temporary() {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         while !(*host::temporary()).is_null() {
             let next = (**host::temporary()).next;
@@ -97,6 +101,7 @@ unsafe fn clear_temporary() {
     }
 }
 unsafe fn add_highlighted(message: Highlighted, temporary: bool) {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         if *host::clear_temporary() {
             clear_temporary();
@@ -133,31 +138,46 @@ unsafe fn add_highlighted(message: Highlighted, temporary: bool) {
         clear_history(*host::maximum());
     }
 }
-unsafe fn add_history(mut text: *const u8, len: i32, highlight: i32) {
+#[inline]
+fn trim_history_newlines(mut bytes: &[u8]) -> &[u8] {
+    while let Some(rest) = bytes.strip_prefix(b"\n") {
+        bytes = rest;
+    }
+    while let Some(rest) = bytes.strip_suffix(b"\n") {
+        bytes = rest;
+    }
+    bytes
+}
+
+#[inline]
+fn scroll_advance_leading_newline(scroll_clear: i32, bytes: &[u8]) -> usize {
+    usize::from(scroll_clear == 3 && bytes.first() == Some(&b'\n'))
+}
+
+unsafe fn add_history(text: *const u8, len: i32, highlight: i32) {
+    // SAFETY: Caller passes a valid byte buffer of length `len` (or NUL-terminated when `len < 0`).
     unsafe {
-        let mut size = if len < 0 {
+        let size = if len < 0 {
             crate::garray::string_len(text)
         } else {
             len as usize
         };
-        while size > 0 && *text == b'\n' {
-            size -= 1;
-            text = text.add(1);
-        }
-        while size > 0 && *text.add(size - 1) == b'\n' {
-            size -= 1;
-        }
-        if size == 0 {
+        let trimmed = trim_history_newlines(core::slice::from_raw_parts(text, size));
+        if trimmed.is_empty() {
             return;
         }
-        let data = crate::allocation::reovim_xmemdupz(text.cast(), size).cast();
+        let data =
+            crate::allocation::reovim_xmemdupz(trimmed.as_ptr().cast(), trimmed.len()).cast();
         let items = reovim_base::allocation::ops::realloc(
             ptr::null_mut(),
             8 * core::mem::size_of::<Chunk>(),
         )
         .cast::<Chunk>();
         items.write(Chunk {
-            text: ApiString { data, size },
+            text: ApiString {
+                data,
+                size: trimmed.len(),
+            },
             highlight,
         });
         add_highlighted(
@@ -171,6 +191,7 @@ unsafe fn add_history(mut text: *const u8, len: i32, highlight: i32) {
     }
 }
 unsafe fn line_start(mut chunk: *mut Scroll) -> *mut Scroll {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         while !chunk.is_null() && !(*chunk).previous.is_null() && (*(*chunk).previous).eol == 0 {
             chunk = (*chunk).previous;
@@ -179,6 +200,7 @@ unsafe fn line_start(mut chunk: *mut Scroll) -> *mut Scroll {
     }
 }
 unsafe fn end_line() {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         if !(*host::scroll_last()).is_null() {
             (**host::scroll_last()).eol = 1;
@@ -186,6 +208,7 @@ unsafe fn end_line() {
     }
 }
 unsafe fn clear_scroll(all: bool) {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         let last = if all {
             host::scroll_last()
@@ -203,6 +226,7 @@ unsafe fn clear_scroll(all: bool) {
     }
 }
 unsafe fn restart_scroll() {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         *host::scroll_clear() = 2;
         if (*host::scroll_last()).is_null() || (**host::scroll_last()).eol != 0 {
@@ -221,6 +245,7 @@ unsafe fn restart_scroll() {
     }
 }
 unsafe fn start_scroll() {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         if *host::scroll_clear() == 2 {
             restart_scroll();
@@ -237,12 +262,18 @@ unsafe fn store_scroll(
     column: *mut i32,
     finish: i32,
 ) {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         if *host::scroll_clear() == 1 || *host::scroll_clear() == 3 {
-            clear_scroll(*host::scroll_clear() == 1);
+            let clear_mode = *host::scroll_clear();
+            clear_scroll(clear_mode == 1);
             end_line();
-            if *host::scroll_clear() == 3 && end > *start && **start == b'\n' {
-                *start = (*start).add(1);
+            if end > *start {
+                let pending = core::slice::from_raw_parts(*start, end.offset_from(*start) as usize);
+                let skip = scroll_advance_leading_newline(clear_mode, pending);
+                if skip > 0 {
+                    *start = (*start).add(skip);
+                }
             }
             *host::scroll_clear() = 0;
         }
@@ -275,6 +306,7 @@ macro_rules! export {
  ($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:block)=>{
  /// # Safety
  /// Native message storage and allocator lifetimes obey the original message contract.
+ // SAFETY: Caller upholds the C-unwind ABI and message subsystem invariants.
  pub unsafe extern "C-unwind" fn $name($($arg:$ty),*)->$ret {unsafe {$body}}
  };
 }
@@ -293,7 +325,44 @@ export!(reovim_clear_sb_text,(all:bool)->(), {clear_scroll(all)});
 export!(reovim_msg_sb_start,(chunk:*mut Scroll)->*mut Scroll, {line_start(chunk)});
 export!(reovim_msg_sb_eol,()->(), {end_line()});
 
+/// Decodes a leading `K_SPECIAL` / `KS_MODIFIER` sequence from a NUL-free byte slice.
+/// Returns `(code, modifiers, offset, is_special)` where `offset` is the byte offset of
+/// the final consumed byte before the trailing advance in `special_text`.
+fn decode_special_prefix(bytes: &[u8]) -> (i32, i32, usize, bool) {
+    let mut offset = 0usize;
+    let mut code = bytes.first().copied().map_or(0, i32::from);
+    let mut modifiers = 0i32;
+    let mut special = false;
+    if code == 128 && bytes.len() >= 3 {
+        if bytes[1] == 252 {
+            modifiers = i32::from(bytes[2]);
+            offset = 3;
+            code = bytes.get(offset).copied().map_or(0, i32::from);
+        }
+        if code == 128 && offset + 2 < bytes.len() {
+            let a = i32::from(bytes[offset + 1]);
+            let b = i32::from(bytes[offset + 2]);
+            code = if a == 254 {
+                128
+            } else if a == 255 {
+                -(255 + (88 << 8))
+            } else {
+                -(a + (b << 8))
+            };
+            offset += 2;
+        }
+        special = code < 0 || modifiers != 0;
+    }
+    (code, modifiers, offset, special)
+}
+
+#[inline]
+fn needs_special_key_name(code: i32, special: bool, spaces: bool, less: bool) -> bool {
+    special || code < 32 || (spaces && code == 32) || (less && code == 60)
+}
+
 unsafe fn special_text(cursor: *mut *const u8, spaces: bool, less: bool) -> *const u8 {
+    // SAFETY: Caller passes a valid pointer to a NUL-terminated C-string cursor.
     unsafe {
         let unescaped = crate::text_unicode::reovim_text_mb_unescape(
             cursor,
@@ -306,29 +375,13 @@ unsafe fn special_text(cursor: *mut *const u8, spaces: bool, less: bool) -> *con
             return unescaped;
         }
         let mut text = *cursor;
-        let mut code = i32::from(*text);
-        let mut modifiers = 0;
-        let mut special = false;
-        if code == 128 && *text.add(1) != 0 && *text.add(2) != 0 {
-            if *text.add(1) == 252 {
-                modifiers = i32::from(*text.add(2));
-                text = text.add(3);
-                code = i32::from(*text);
-            }
-            if code == 128 && *text.add(1) != 0 && *text.add(2) != 0 {
-                let a = i32::from(*text.add(1));
-                let b = i32::from(*text.add(2));
-                code = if a == 254 {
-                    128
-                } else if a == 255 {
-                    -(255 + (88 << 8))
-                } else {
-                    -(a + (b << 8))
-                };
-                text = text.add(2);
-            }
-            special = code < 0 || modifiers != 0;
+        let mut prefix_len = 0usize;
+        while prefix_len < 6 && *text.add(prefix_len) != 0 {
+            prefix_len += 1;
         }
+        let (mut code, modifiers, offset, special) =
+            decode_special_prefix(core::slice::from_raw_parts(text, prefix_len));
+        text = text.add(offset);
         if code >= 0 && crate::utf8::lead_length(code as u8) > 1 {
             *cursor = text;
             let decoded = crate::text_unicode::reovim_text_mb_unescape(
@@ -346,7 +399,7 @@ unsafe fn special_text(cursor: *mut *const u8, spaces: bool, less: bool) -> *con
         } else {
             *cursor = text.add(usize::from(*text != 0));
         }
-        if special || code < 32 || (spaces && code == 32) || (less && code == 60) {
+        if needs_special_key_name(code, special, spaces, less) {
             return crate::keycodes::reovim_get_special_key_name(code, modifiers);
         }
         *host::special_buffer() = code as u8;
@@ -355,6 +408,7 @@ unsafe fn special_text(cursor: *mut *const u8, spaces: bool, less: bool) -> *con
     }
 }
 unsafe fn special_save(text: *const u8, spaces: bool, less: bool) -> *mut u8 {
+    // SAFETY: Caller passes a valid NUL-terminated C string.
     unsafe {
         let mut array = crate::garray::GArray {
             len: 0,
@@ -377,6 +431,13 @@ fn is_plain_special_ascii(b: u8, spaces: bool, less: bool) -> bool {
     (32..128).contains(&b) && !(spaces && b == b' ') && !(less && b == b'<')
 }
 
+#[inline]
+fn is_plain_special_ascii_slice(bytes: &[u8], spaces: bool, less: bool) -> bool {
+    bytes
+        .iter()
+        .all(|&b| is_plain_special_ascii(b, spaces, less))
+}
+
 unsafe fn special_arena(
     text: *const u8,
     spaces: bool,
@@ -386,18 +447,9 @@ unsafe fn special_arena(
     // SAFETY: Caller guarantees `text` is a valid NUL-terminated byte string and `arena` is valid.
     unsafe {
         // Fast path: plain ASCII without any special-escaped bytes -> single memcpy into arena.
-        let mut scan = text;
-        let mut plain = true;
-        while *scan != 0 {
-            if !is_plain_special_ascii(*scan, spaces, less) {
-                plain = false;
-                break;
-            }
-            scan = scan.add(1);
-        }
-        if plain {
-            let len = scan.offset_from(text) as usize;
-            return crate::allocation::reovim_arena_memdupz(arena, text, len);
+        let bytes = core::ffi::CStr::from_ptr(text.cast()).to_bytes();
+        if is_plain_special_ascii_slice(bytes, spaces, less) {
+            return crate::allocation::reovim_arena_memdupz(arena, bytes.as_ptr(), bytes.len());
         }
 
         // Single-pass stack buffer for typical key sequences (avoids calling `special_text` twice).
@@ -462,6 +514,7 @@ unsafe fn special_arena(
     }
 }
 unsafe fn special_buffer(mut text: *const u8, mut output: *mut u8, mut length: usize) {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         while *text != 0 {
             let part = special_text(&mut text, false, false);
@@ -482,6 +535,7 @@ export!(reovim_str2special_arena,(text:*const u8,spaces:bool,less:bool,arena:*mu
 export!(reovim_str2specialbuf,(text:*const u8,output:*mut u8,length:usize)->(), {special_buffer(text,output,length)});
 
 unsafe fn set_kind(kind: *const u8) {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         flush_external();
         *host::kind() = kind;
@@ -491,6 +545,7 @@ unsafe fn set_kind(kind: *const u8) {
     }
 }
 unsafe fn verbose_enter() {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         if **host::verbose_file() != 0 {
             *host::silent() += 1;
@@ -505,6 +560,7 @@ unsafe fn verbose_enter() {
     }
 }
 unsafe fn verbose_leave() {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         if **host::verbose_file() != 0 {
             *host::silent() -= 1;
@@ -527,11 +583,13 @@ export!(reovim_verbose_enter_scroll,()->(), {verbose_enter();if **host::verbose_
 export!(reovim_verbose_leave_scroll,()->(), {verbose_leave();if **host::verbose_file()==0 {*host::command_row()= *host::message_row();}});
 
 unsafe fn puts(text: *const u8, highlight: i32, history: bool) {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         deliver(text, -1, highlight, history);
     }
 }
 unsafe fn cluster(text: *const u8, size: i32, bounded: bool) -> i32 {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         crate::grapheme::reovim_cluster_len(
             text,
@@ -543,6 +601,7 @@ unsafe fn cluster(text: *const u8, size: i32, bounded: bool) -> i32 {
     }
 }
 pub unsafe fn translated(code: i32, byte: bool) -> *mut u8 {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         let buf = crate::upcalls_l4_eval::reovim_upcall_l4e_t_transchar_buf();
         let uhex = *host::display_flags() & host::uhex_mask() != 0;
@@ -562,6 +621,7 @@ pub unsafe fn translated(code: i32, byte: bool) -> *mut u8 {
     }
 }
 unsafe fn unicode_cells(text: *const u8) -> i32 {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         let widths = crate::value::mbyte::retired::reovim_width_options();
         crate::unicode::reovim_unicode_ptr2cells(
@@ -572,6 +632,7 @@ unsafe fn unicode_cells(text: *const u8) -> i32 {
     }
 }
 unsafe fn string_cells(text: *const u8) -> i32 {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         let widths = crate::value::mbyte::retired::reovim_width_options();
         crate::unicode::reovim_string_cells(
@@ -586,6 +647,7 @@ unsafe fn string_cells(text: *const u8) -> i32 {
     }
 }
 unsafe fn outtrans_len(text: *const u8, mut length: i32, highlight: i32, history: bool) -> i32 {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         let mut result = 0;
         let mut cursor = text;
@@ -670,6 +732,7 @@ unsafe fn outtrans_len(text: *const u8, mut length: i32, highlight: i32, history
     }
 }
 unsafe fn put_character(code: i32, highlight: i32) {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         let mut buffer = [0u8; 7];
         if code < 0 {
@@ -685,6 +748,7 @@ unsafe fn put_character(code: i32, highlight: i32) {
     }
 }
 unsafe fn out_number(number: i32) {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         let mut buffer = [0u8; 20];
         let mut index = 19;
@@ -705,6 +769,7 @@ unsafe fn out_number(number: i32) {
     }
 }
 unsafe fn out_special(text: *const u8, spaces: bool, maximum: i32) -> i32 {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         if text.is_null() {
             return 0;
@@ -740,6 +805,7 @@ unsafe fn out_special(text: *const u8, spaces: bool, maximum: i32) -> i32 {
     }
 }
 unsafe fn out_long(text: *const u8, highlight: i32) {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         let length = crate::garray::string_len(text) as i32;
         let mut shown = length;
@@ -775,6 +841,7 @@ unsafe fn array_push(
     array: *mut crate::script::api_object::ApiArray,
     value: crate::script::api_object::ApiObject,
 ) {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         if (*array).size == (*array).capacity {
             (*array).capacity = if (*array).capacity == 0 {
@@ -799,6 +866,7 @@ unsafe fn integer(value: i64) -> crate::script::api_object::ApiObject {
     }
 }
 unsafe fn api_string(text: *const u8) -> ApiString {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         ApiString {
             data: text.cast_mut(),
@@ -811,6 +879,7 @@ unsafe fn api_string(text: *const u8) -> ApiString {
     }
 }
 unsafe fn init_chunks() -> *mut crate::script::api_object::ApiArray {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         let previous = *host::chunks();
         *host::chunks() = reovim_base::allocation::ops::calloc(
@@ -823,6 +892,7 @@ unsafe fn init_chunks() -> *mut crate::script::api_object::ApiArray {
     }
 }
 unsafe fn emit_chunk() {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         if (*host::chunks()).is_null() {
             init_chunks();
@@ -859,6 +929,7 @@ unsafe fn emit_chunk() {
     }
 }
 unsafe fn flush_external() {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         if !*host::ui_ext().add(4) {
             *host::kind() = ptr::null();
@@ -922,6 +993,7 @@ unsafe fn flush_external() {
     }
 }
 unsafe fn flush_showmode() {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         if *host::ui_ext().add(4) && (*host::last_attribute() != -1 || *host::showmode_clear()) {
             *host::showmode_clear() = *host::last_attribute() != -1;
@@ -934,6 +1006,7 @@ unsafe fn flush_showmode() {
     }
 }
 unsafe fn use_printf() -> bool {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe { !*host::embedded() && *host::ui_count() == 0 && !*host::ui_ext().add(4) }
 }
 unsafe fn deliver(text: *const u8, length: isize, highlight: i32, history: bool) {
@@ -989,6 +1062,7 @@ export!(reovim_msg_puts_len,(text:*const u8,length:isize,highlight:i32,history:b
 export!(reovim_msg_use_printf,()->i32, {i32::from(use_printf())});
 
 unsafe fn verbose_open() -> i32 {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         if (*host::verbose_stream()).is_null() && !*host::verbose_opened() {
             *host::verbose_opened() = true;
@@ -1007,6 +1081,7 @@ unsafe fn verbose_open() -> i32 {
     }
 }
 unsafe fn verbose_stop() {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         if !(*host::verbose_stream()).is_null() {
             retired::fclose(*host::verbose_stream());
@@ -1016,6 +1091,7 @@ unsafe fn verbose_stop() {
     }
 }
 unsafe fn redirecting() -> bool {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         !(*host::redirect_file()).is_null()
             || **host::verbose_file() != 0
@@ -1025,6 +1101,7 @@ unsafe fn redirecting() -> bool {
     }
 }
 unsafe fn redirect(text: *const u8, maximum: isize) {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         if maximum == 0 || *host::redirect_off() {
             return;
@@ -1108,6 +1185,7 @@ unsafe fn redirect(text: *const u8, maximum: isize) {
     }
 }
 unsafe fn console(text: *const u8, maximum: isize) {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         if (*host::print_callback()).kind != 0 {
             let mut argument = crate::value::Value {
@@ -1182,6 +1260,7 @@ export!(reovim_redir_write,(text:*const u8,maximum:isize)->(), {redirect(text,ma
 export!(reovim_msg_puts_printf,(text:*const u8,maximum:isize)->(), {console(text,maximum)});
 
 unsafe fn grid_highlight() -> i32 {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe { *(*host::default_hl()).add(retired::HLF_MSG as usize) }
 }
 unsafe fn position_event(row: i32, scrolled: bool) {
@@ -1211,6 +1290,7 @@ unsafe fn position_event(row: i32, scrolled: bool) {
     }
 }
 unsafe fn set_position(row: i32, scrolled: bool) {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         let g = host::message_grid();
         if !(*g).throttled {
@@ -1224,6 +1304,7 @@ unsafe fn set_position(row: i32, scrolled: bool) {
     }
 }
 unsafe fn use_grid() -> bool {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe { !(*host::default_grid()).chars.is_null() && !*host::ui_ext().add(4) }
 }
 unsafe fn validate_grid() {
@@ -1306,6 +1387,7 @@ unsafe fn validate_grid() {
     }
 }
 unsafe fn scroll_size() -> i32 {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         *host::scrolled()
             + *host::command_height() as i32
@@ -1313,6 +1395,7 @@ unsafe fn scroll_size() -> i32 {
     }
 }
 unsafe fn throttle() -> bool {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe { use_grid() && *host::redraw_flags() & retired::K_OPT_RDB_FLAG_NOTHROTTLE == 0 }
 }
 unsafe fn scroll_up(may_throttle: bool, zero: bool) {
@@ -1359,6 +1442,7 @@ unsafe fn scroll_up(may_throttle: bool, zero: bool) {
     }
 }
 unsafe fn scroll_flush() {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         let g = host::message_grid();
         if (*g).throttled {
@@ -1404,6 +1488,7 @@ unsafe fn scroll_flush() {
     }
 }
 unsafe fn reset_scroll() {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         if *host::ui_ext().add(4) {
             return;
@@ -1442,6 +1527,7 @@ export!(reovim_msg_ui_refresh,()->(), {let g=host::message_grid();if *host::ui_e
 export!(reovim_msg_ui_flush,()->(), {let g=host::message_grid();if *host::ui_ext().add(6) && !(*g).chars.is_null() && (*g).pending_comp_index_update {position_event(*host::position(),*host::scrolled()!=0);}});
 
 unsafe fn line_flush() {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         if *host::command_rightleft() {
             crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_mirror(
@@ -1452,6 +1538,7 @@ unsafe fn line_flush() {
     }
 }
 unsafe fn cursor_goto(row: i32, col: i32) {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         let mut row = row;
         let mut col = if *host::command_rightleft() {
@@ -1465,6 +1552,7 @@ unsafe fn cursor_goto(row: i32, col: i32) {
     }
 }
 unsafe fn check() {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         if !*host::ui_ext().add(4)
             && *host::message_row() == *host::rows() - 1
@@ -1476,6 +1564,7 @@ unsafe fn check() {
     }
 }
 unsafe fn display(text: *const u8, mut maximum: i32, highlight: i32, recurse: bool) {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         let mut cursor = text;
         let mut saved_text = text;
@@ -1673,6 +1762,7 @@ export!(reovim_msg_puts_display,(text:*const u8,maximum:i32,highlight:i32,recurs
 export!(reovim_msg_check,()->(), {check()});
 
 unsafe fn clear_eos() {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         if *host::ui_ext().add(4) {
             return;
@@ -1718,6 +1808,7 @@ unsafe fn clear_eos() {
     }
 }
 unsafe fn keep_message(text: *const u8, highlight: i32) {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         if *host::ui_ext().add(4) {
             return;
@@ -1736,6 +1827,7 @@ unsafe fn keep_message(text: *const u8, highlight: i32) {
     }
 }
 unsafe fn display_scroll_line(row: i32, mut chunk: *mut Scroll) -> *mut Scroll {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         loop {
             *host::message_row() = row;
@@ -1764,6 +1856,7 @@ export!(reovim_msg_id_exists,(id:i64)->bool, {id>0 && id<*host::next_id()});
 export!(reovim_disp_sb_line,(row:i32,chunk:*mut Scroll)->*mut Scroll, {display_scroll_line(row,chunk)});
 
 unsafe fn more_message(full: bool) {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         let attr = *(*host::default_hl()).add(retired::HLF_M as usize);
         let attr = crate::upcalls_l2::reovim_upcall_l2_hl_combine_attr(grid_highlight(), attr);
@@ -1789,6 +1882,7 @@ unsafe fn more_message(full: bool) {
     }
 }
 unsafe fn pager_clear(start: i32, end: i32) {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         crate::upcalls_l6_grid::reovim_upcall_l6g_grid_clear(
             host::view(),
@@ -1801,6 +1895,7 @@ unsafe fn pager_clear(start: i32, end: i32) {
     }
 }
 unsafe fn more_prompt(typed: i32) -> bool {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         let old_state = *host::state();
         let no_input = *host::headless() && !*host::embedded() && *host::ui_count() == 0;
@@ -1992,6 +2087,7 @@ export!(reovim_do_more_prompt,(typed:i32)->bool, {more_prompt(typed)});
 export!(reovim_msg_moremsg,(full:bool)->(), {more_message(full)});
 
 unsafe fn start() {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         let mut returned = false;
         *host::message_row() = (*host::message_row()).max(*host::command_row());
@@ -2047,6 +2143,7 @@ unsafe fn start() {
     }
 }
 unsafe fn end() -> bool {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         if !*host::exiting() && *host::wait_return() && *host::state() & host::command_mode() == 0 {
             wait_return(0);
@@ -2057,6 +2154,7 @@ unsafe fn end() -> bool {
     }
 }
 unsafe fn delay(mut milliseconds: u64, ignore: bool) {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         if *host::ui_ext().add(4) {
             return;
@@ -2077,6 +2175,7 @@ export!(reovim_msg_delay,(milliseconds:u64,ignore:bool)->(), {delay(milliseconds
 export!(reovim_msg_check_for_delay,(scroll:bool)->(), {if (*host::error_displayed() || (scroll && *host::scroll()!=0)) && !*host::did_wait() && *host::error_silent()==0 && !*host::assert_fails() && !*host::ui_ext().add(4) {delay(1006,true);*host::error_displayed()=false;if scroll {*host::scroll()=0;}}});
 
 unsafe fn screen_size(text: *const u8) -> i32 {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         let width = crate::value::mbyte::retired::reovim_width_options();
         crate::text::reovim_text_screen_size(
@@ -2090,6 +2189,7 @@ unsafe fn screen_size(text: *const u8) -> i32 {
     }
 }
 unsafe fn pointer_cells(text: *const u8) -> i32 {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         if *text >= 128 {
             unicode_cells(text)
@@ -2101,6 +2201,7 @@ unsafe fn pointer_cells(text: *const u8) -> i32 {
     }
 }
 unsafe fn truncate(text: *const u8, output: *mut u8, room_in: i32, capacity: i32) {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         let mut room = room_in - 3;
         let mut length = 0;
@@ -2193,6 +2294,7 @@ unsafe fn truncate(text: *const u8, output: *mut u8, room_in: i32, capacity: i32
     }
 }
 unsafe fn string_truncate(text: *const u8, force: bool) -> *mut u8 {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         if (*host::scroll() == 0
             && !*host::wait_return()
@@ -2221,6 +2323,7 @@ unsafe fn string_truncate(text: *const u8, force: bool) -> *mut u8 {
     }
 }
 unsafe fn may_truncate(force: bool, mut text: *mut u8) -> *mut u8 {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         if *host::ui_ext().add(4) {
             return text;
@@ -2257,6 +2360,7 @@ unsafe fn multiline(
     history: bool,
     clear: *mut bool,
 ) {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         let mut cursor = text.data.cast_const();
         let mut chunk = cursor;
@@ -2292,6 +2396,7 @@ unsafe fn multiline(
     }
 }
 unsafe fn message(mut text: *const u8, highlight: i32, keep: bool, multiple: bool) -> bool {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         if keep && multiple {
             std::process::abort();
@@ -2373,6 +2478,7 @@ export!(reovim_verb_msg,(text:*const u8)->i32, {verbose_enter();let result=messa
 export!(reovim_msg_trunc,(text:*mut u8,force:bool,highlight:i32)->*mut u8, {add_history(text,-1,highlight);let text=may_truncate(force,text);*host::history_off()=true;let ok=message(text,highlight,false,false);*host::history_off()=false;if ok{text}else{ptr::null_mut()}});
 
 unsafe fn reset_source() {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         reovim_base::allocation::ops::free((*host::last_source()).cast());
         *host::last_source() = ptr::null_mut();
@@ -2380,6 +2486,7 @@ unsafe fn reset_source() {
     }
 }
 unsafe fn hit_return(newline: bool) {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         let saved = *host::more();
         if !newline {
@@ -2404,6 +2511,7 @@ unsafe fn hit_return(newline: bool) {
     }
 }
 unsafe fn wait_return(redraw: i32) {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         if redraw == 1 {
             crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(retired::REDRAW_KINDS[1]);
@@ -2603,6 +2711,7 @@ export!(reovim_hit_return_msg,(newline:bool)->(), {hit_return(newline)});
 export!(reovim_wait_return,(redraw:i32)->(), {wait_return(redraw)});
 
 unsafe fn source_frame() -> *const SourceFrame {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         let stack = &*host::source_stack();
         stack
@@ -2612,6 +2721,7 @@ unsafe fn source_frame() -> *const SourceFrame {
     }
 }
 unsafe fn other_source() -> bool {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         let stack = &*host::source_stack();
         if !stack.data.is_null() && stack.len > 0 {
@@ -2626,6 +2736,7 @@ unsafe fn other_source() -> bool {
     }
 }
 unsafe fn error_source() -> *mut u8 {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         let stack = &*host::source_stack();
         if !stack.data.is_null()
@@ -2650,6 +2761,7 @@ unsafe fn error_source() -> *mut u8 {
     }
 }
 unsafe fn error_line() -> *mut u8 {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         if !(*source_frame()).name.is_null()
             && (other_source() || (*source_frame()).line != *host::last_source_line())
@@ -2665,6 +2777,7 @@ unsafe fn error_line() -> *mut u8 {
     }
 }
 unsafe fn source(highlight: i32) {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         if *host::source_recursive() {
             return;
@@ -2708,6 +2821,7 @@ export!(reovim_get_emsg_lnum,()->*mut u8, {error_line()});
 export!(reovim_msg_source,(highlight:i32)->(), {source(highlight)});
 
 unsafe fn error_not_now() -> bool {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         let debug = *host::debug_option();
         (*host::error_off() > 0
@@ -2717,6 +2831,7 @@ unsafe fn error_not_now() -> bool {
     }
 }
 unsafe fn error(text: *const u8, kind: *const u8, highlight: i32, multiple: bool) -> bool {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         if error_not_now() {
             return true;
@@ -2816,6 +2931,7 @@ unsafe fn error(text: *const u8, kind: *const u8, highlight: i32, multiple: bool
     }
 }
 unsafe fn internal_message(text: *const u8) {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         if error_not_now() {
             return;
@@ -2842,6 +2958,7 @@ export!(reovim_msg_semsg_event,(args:*mut *mut c_void)->(), {let text=(*args).ca
 export!(reovim_msg_semsg_multiline_event,(args:*mut *mut c_void)->(), {let text=(*args).cast::<u8>();error(text,c"emsg".as_ptr().cast(),host::error_highlight(),true);reovim_base::allocation::ops::free(text.cast());});
 
 unsafe fn filtered(text: *const u8) -> bool {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         if (*host::filter_match()).prog.is_null() {
             return false;
@@ -2860,6 +2977,7 @@ unsafe fn filtered(text: *const u8) -> bool {
     }
 }
 unsafe fn increment_scrolled() {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         if *crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_str(retired::VV_SCROLLSTART) == 0 {
             let mut text = (*source_frame()).name;
@@ -2921,6 +3039,7 @@ export!(reovim_message_filtered,(text:*const u8)->bool, {filtered(text)});
 export!(reovim_inc_msg_scrolled,()->(), {increment_scrolled()});
 
 unsafe fn copied_string(text: ApiString) -> ApiString {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         if text.data.is_null() {
             return ApiString {
@@ -2938,6 +3057,7 @@ unsafe fn copied_string(text: ApiString) -> ApiString {
     }
 }
 unsafe fn highlighted_push(message: *mut Highlighted, chunk: Chunk) {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         if (*message).size == (*message).capacity {
             (*message).capacity = if (*message).capacity == 0 {
@@ -2956,6 +3076,7 @@ unsafe fn highlighted_push(message: *mut Highlighted, chunk: Chunk) {
     }
 }
 unsafe fn equals(text: *const u8, wanted: &core::ffi::CStr) -> bool {
+    // SAFETY: Caller guarantees pointer is a valid NUL-terminated C string.
     unsafe { !text.is_null() && core::ffi::CStr::from_ptr(text.cast()) == wanted }
 }
 unsafe fn progress_format(message: Highlighted, data: *mut MessageData) -> Highlighted {
@@ -3041,6 +3162,7 @@ unsafe fn multihl(
     data: *mut MessageData,
     clear: *mut bool,
 ) -> crate::script::api_object::ApiObject {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         if id.kind == 0 {
             id = integer(*host::next_id());
@@ -3101,6 +3223,7 @@ unsafe fn multihl(
     }
 }
 unsafe fn prefix(text: *const u8, wanted: &[u8]) -> bool {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         for (i, byte) in wanted.iter().enumerate() {
             if *text.add(i) != *byte {
@@ -3111,6 +3234,7 @@ unsafe fn prefix(text: *const u8, wanted: &[u8]) -> bool {
     }
 }
 unsafe fn parse_nonneg_i32(cursor: &mut *mut u8) -> i32 {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         let mut p = *cursor;
         let mut val: i32 = 0;
@@ -3129,6 +3253,7 @@ unsafe fn parse_nonneg_i32(cursor: &mut *mut u8) -> i32 {
     }
 }
 unsafe fn policy() -> i32 {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         let mut flags = 0;
         let mut wait = 0;
@@ -3198,6 +3323,7 @@ unsafe fn array_object(
     }
 }
 unsafe fn history_command(command: *mut crate::value::abi_types::ExCommand) {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         if equals((*command).arg, c"clear") {
             clear_history(if (*command).address_count != 0 {
@@ -3302,6 +3428,7 @@ export!(reovim_ex_messages,(command:*mut crate::value::abi_types::ExCommand)->()
 export!(reovim_msg_make,(text:*const u8)->(), {let mut text=crate::text::reovim_text_skipwhite(text);let mut i=5;while *text!=0 && i>=0 {let code= *text;text=text.add(1);if code!=b"eeffoc"[i as usize] {break;}i-=1;}if i<0 {put_character(10,0);for byte in b"Plon#dqg#vxjduB" {put_character(i32::from(*byte)-3,0);}}});
 
 unsafe fn warning(text: *const u8, highlight: bool, history: bool) {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         if *host::silent() != 0 {
             return;
@@ -3335,6 +3462,7 @@ unsafe fn warning(text: *const u8, highlight: bool, history: bool) {
     }
 }
 unsafe fn confirm_message() {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         *host::confirm_used() += 1;
         if !(*host::confirm_text()).is_null() {
@@ -3345,6 +3473,7 @@ unsafe fn confirm_message() {
     }
 }
 unsafe fn repeat() {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         if *host::ui_ext().add(4) {
             return;
@@ -3377,6 +3506,7 @@ unsafe fn repeat() {
     }
 }
 unsafe fn show_scroll() {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         if *host::ui_ext().add(4) {
             let mut command: crate::value::abi_types::ExCommand = core::mem::zeroed();
@@ -3400,6 +3530,7 @@ export!(reovim_repeat_message,()->(), {repeat()});
 export!(reovim_show_sb_text,()->(), {show_scroll()});
 
 unsafe fn copy_character(text: *const u8, output: *mut u8, lower: bool) -> i32 {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         if lower {
             let code =
@@ -3413,6 +3544,7 @@ unsafe fn copy_character(text: *const u8, output: *mut u8, lower: bool) -> i32 {
     }
 }
 unsafe fn dialog_alloc(text: *const u8, buttons: *const u8, hotkeys: *mut bool) -> *mut u8 {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         let mut hotkey_length = retired::MB_MAXBYTES;
         *hotkeys = false;
@@ -3464,6 +3596,7 @@ unsafe fn confirm_hotkeys(
     hotkeys: *const bool,
     mut output: *mut u8,
 ) {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         *output.add(copy_character(buttons, output, true) as usize) = 0;
         let mut first = !*hotkeys;
@@ -3514,6 +3647,7 @@ unsafe fn confirm_hotkeys(
     }
 }
 unsafe fn show_dialog(text: *const u8, buttons: *const u8, default: i32) -> *mut u8 {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         let mut hotkeys = [false; 30];
         let output = dialog_alloc(text, buttons, hotkeys.as_mut_ptr());
@@ -3523,6 +3657,7 @@ unsafe fn show_dialog(text: *const u8, buttons: *const u8, default: i32) -> *mut
     }
 }
 unsafe fn dialog(text: *const u8, buttons: *const u8, default: i32, ex_command: bool) -> i32 {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         if *host::silent_mode() {
             return default;
@@ -3604,6 +3739,7 @@ unsafe fn dialog(text: *const u8, buttons: *const u8, default: i32, ex_command: 
     }
 }
 unsafe fn yesno(text: *const u8, default: i32, kind: usize) -> i32 {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         let labels = match kind {
             0 => c"&Yes\n&No",
@@ -3631,6 +3767,7 @@ export!(reovim_vim_dialog_yesnocancel,(_kind:i32,_title:*mut u8,text:*mut u8,def
 export!(reovim_vim_dialog_yesnoallcancel,(_kind:i32,_title:*mut u8,text:*mut u8,default:i32)->i32, {yesno(text,default,2)});
 
 unsafe fn list_chars() -> *const crate::options::ListChars {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         (*crate::value::window::host::current_win())
             .cast::<u8>()
@@ -3642,6 +3779,7 @@ fn ascii_character(byte: u8) -> u32 {
     u32::from_ne_bytes([byte, 0, 0, 0])
 }
 unsafe fn print_line(mut text: *const u8, mut list: bool) {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         let mut col = 0;
         let mut extra = 0;
@@ -3838,6 +3976,7 @@ unsafe fn print_line(mut text: *const u8, mut list: bool) {
     }
 }
 unsafe fn home_message(name: *const u8, highlight: i32) {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         let text = retired::home_replace_save(ptr::null_mut(), name);
         outtrans_len(
@@ -3854,6 +3993,7 @@ export!(reovim_msg_home_replace,(name:*const u8)->(), {home_message(name,0)});
 export!(reovim_msg_home_replace_hl,(name:*const u8,highlight:i32)->(), {home_message(name,highlight)});
 
 unsafe fn abort_formatted() {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         if retired::ABORT_INTERNAL {
             put_character(10, 0);
@@ -3863,6 +4003,7 @@ unsafe fn abort_formatted() {
     }
 }
 unsafe fn schedule_error(multiple: bool) {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         let text = crate::allocation::reovim_xstrdup(host::io_buffer());
         retired::reovim_message_schedule(text, multiple);
@@ -3885,6 +4026,7 @@ unsafe fn typed_format(
     format: *const u8,
     value: crate::value::Value,
 ) {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         let mut args = [
             value,
@@ -3904,6 +4046,7 @@ unsafe fn typed_format(
     }
 }
 pub unsafe fn typed_error(format: *const u8, text: *const u8, internal: bool) {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         typed_error_value(
             format,
@@ -3919,6 +4062,7 @@ pub unsafe fn typed_error(format: *const u8, text: *const u8, internal: bool) {
     }
 }
 pub unsafe fn typed_error_value(format: *const u8, value: crate::value::Value, internal: bool) {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         if error_not_now() {
             return;
@@ -3937,6 +4081,7 @@ pub unsafe fn typed_error_value(format: *const u8, value: crate::value::Value, i
 }
 
 unsafe fn more_lines(n: i32) {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         if *host::global_busy() != 0
             || !reovim_messaging()
@@ -3988,6 +4133,7 @@ unsafe fn progress(
     history: bool,
     trunc: bool,
 ) -> *mut u8 {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         if history && (!trunc || *host::ui_ext().add(4)) {
             add_history(text, -1, 0);
@@ -4022,6 +4168,7 @@ unsafe fn progress_autocmd(
     message: Highlighted,
     data: *mut MessageData,
 ) {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         if !retired::reovim_message_has_progress() {
             return;
@@ -4097,6 +4244,7 @@ export!(reovim_msg_progress,(text:*mut u8,id:*const u8,status:*const u8,highligh
 export!(reovim_do_autocmd_progress,(id:crate::script::api_object::ApiObject,message:Highlighted,data:*mut MessageData)->(), {progress_autocmd(id,message,data)});
 
 pub unsafe fn schedule_typed(format: *const u8, args: *mut crate::value::Value, multiple: bool) {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         crate::format::output::reovim_vsnprintf_typval(
             host::io_buffer(),
@@ -4112,6 +4260,7 @@ pub unsafe fn schedule_typed(format: *const u8, args: *mut crate::value::Value, 
 // The fixed "%s" scheduling bridge only copies bytes into IOSIZE before queueing.
 // Preserve its truncation and owned queue payload without invoking a formatter.
 pub unsafe fn schedule_text(text: *const u8, multiple: bool) {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         let length = crate::garray::string_len(text).min(host::io_capacity() - 1);
         ptr::copy(text, host::io_buffer(), length);
@@ -4124,6 +4273,7 @@ pub mod host {
     pub use super::retired::host_fns::*;
     #[inline]
     pub(crate) unsafe fn mouse_position() {
+        // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
         unsafe {
             let _ = crate::upcalls_l5_cursor::reovim_upcall_l5c_jump_to_mouse(
                 8,
@@ -4203,6 +4353,7 @@ unsafe fn format_values(
     for index in null_string_star_precisions(format_bytes, args) {
         values[index].data = crate::value::Payload { number: 6 };
     }
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         crate::format::output::reovim_vsnprintf_typval(
             dst,
@@ -4281,6 +4432,7 @@ pub unsafe fn copy_bytes_to_buf(dst: *mut u8, capacity: usize, text: &[u8]) -> u
     if capacity == 0 || dst.is_null() {
         return 0;
     }
+    // SAFETY: Caller guarantees pointer is non-null and valid for the given capacity.
     let slice = unsafe { core::slice::from_raw_parts_mut(dst, capacity) };
     copy_fixed_message(slice, text)
 }
@@ -4289,11 +4441,13 @@ pub unsafe fn append_bytes_to_buf(dst: *mut u8, capacity: usize, text: &[u8]) ->
     if capacity == 0 || dst.is_null() {
         return 0;
     }
+    // SAFETY: Caller guarantees pointer is a valid NUL-terminated C string.
     let len = unsafe { core::ffi::CStr::from_ptr(dst.cast()).count_bytes() };
     let remaining = capacity.saturating_sub(len);
     if remaining == 0 {
         return 0;
     }
+    // SAFETY: Caller guarantees pointer is non-null and valid for the given capacity.
     let slice = unsafe { core::slice::from_raw_parts_mut(dst.add(len), remaining) };
     copy_fixed_message(slice, text)
 }
@@ -4304,6 +4458,7 @@ pub unsafe fn format_to_buf(
     format: *const u8,
     args: &[FormatArg],
 ) -> i32 {
+    // SAFETY: Caller guarantees destination buffer capacity and format arguments are valid.
     unsafe { format_values(dst, capacity, format, args) }
 }
 
@@ -4326,15 +4481,11 @@ pub unsafe fn format_to_buf_safelen(
     }
 }
 
-pub unsafe fn emsg(text: *const u8) -> bool {
-    unsafe { reovim_emsg(text) }
-}
-
-pub unsafe fn msg_putchar(code: i32) {
-    unsafe { reovim_msg_putchar(code) }
-}
+pub use reovim_emsg as emsg;
+pub use reovim_msg_putchar as msg_putchar;
 
 pub unsafe fn semsg_bytes(text: &[u8]) -> bool {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         if error_not_now() {
             return true;
@@ -4351,6 +4502,7 @@ pub unsafe fn semsg_bytes(text: &[u8]) -> bool {
 }
 
 pub unsafe fn siemsg_bytes(text: &[u8]) {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         if error_not_now() {
             return;
@@ -4368,6 +4520,7 @@ pub unsafe fn siemsg_bytes(text: &[u8]) {
 }
 
 pub unsafe fn smsg_bytes(highlight: i32, text: &[u8]) -> i32 {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         let dst = core::slice::from_raw_parts_mut(host::io_buffer(), host::io_capacity());
         copy_fixed_message(dst, text);
@@ -4376,6 +4529,7 @@ pub unsafe fn smsg_bytes(highlight: i32, text: &[u8]) -> i32 {
 }
 
 pub(crate) unsafe fn smsg_keep_bytes(highlight: i32, text: &[u8]) -> i32 {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         let dst = core::slice::from_raw_parts_mut(host::io_buffer(), host::io_capacity());
         copy_fixed_message(dst, text);
@@ -4384,6 +4538,7 @@ pub(crate) unsafe fn smsg_keep_bytes(highlight: i32, text: &[u8]) -> i32 {
 }
 
 pub unsafe fn semsg_fmt(format: *const u8, args: &[FormatArg]) -> bool {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         if error_not_now() {
             return true;
@@ -4399,6 +4554,7 @@ pub unsafe fn semsg_fmt(format: *const u8, args: &[FormatArg]) -> bool {
 }
 
 pub unsafe fn smsg_fmt(highlight: i32, format: *const u8, args: &[FormatArg]) -> i32 {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         format_values(host::io_buffer(), host::io_capacity(), format, args);
         i32::from(message(host::io_buffer(), highlight, false, false))
@@ -4406,6 +4562,7 @@ pub unsafe fn smsg_fmt(highlight: i32, format: *const u8, args: &[FormatArg]) ->
 }
 
 pub unsafe fn semsg_multiline_bytes(kind: *const u8, text: &[u8]) -> bool {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         if error_not_now() {
             return true;
@@ -4423,6 +4580,7 @@ pub unsafe fn semsg_multiline_bytes(kind: *const u8, text: &[u8]) -> bool {
 }
 
 pub unsafe fn semsg_multiline_fmt(kind: *const u8, format: *const u8, args: &[FormatArg]) -> bool {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         if error_not_now() {
             return true;
@@ -4444,6 +4602,7 @@ pub unsafe fn semsg_multiline_fmt(kind: *const u8, format: *const u8, args: &[Fo
 
 #[allow(dead_code)]
 pub(crate) unsafe fn swmsg_bytes(highlight: bool, text: &[u8]) {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         let dst = core::slice::from_raw_parts_mut(host::io_buffer(), host::io_capacity());
         copy_fixed_message(dst, text);
@@ -4452,6 +4611,7 @@ pub(crate) unsafe fn swmsg_bytes(highlight: bool, text: &[u8]) {
 }
 
 pub(crate) unsafe fn msg_schedule_semsg_bytes(text: &[u8]) {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         let dst = core::slice::from_raw_parts_mut(host::io_buffer(), host::io_capacity());
         copy_fixed_message(dst, text);
@@ -4461,6 +4621,7 @@ pub(crate) unsafe fn msg_schedule_semsg_bytes(text: &[u8]) {
 
 #[allow(dead_code)]
 pub(crate) unsafe fn msg_schedule_semsg_multiline_bytes(text: &[u8]) {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         let dst = core::slice::from_raw_parts_mut(host::io_buffer(), host::io_capacity());
         copy_fixed_message(dst, text);
@@ -4519,6 +4680,69 @@ mod tests {
     use super::*;
 
     #[test]
+    fn test_trim_history_newlines_and_scroll_advance() {
+        assert_eq!(trim_history_newlines(b""), b"");
+        assert_eq!(trim_history_newlines(b"\n\n\n"), b"");
+        assert_eq!(
+            trim_history_newlines(b"\n\nhello\nworld\n\n"),
+            b"hello\nworld"
+        );
+        assert_eq!(trim_history_newlines(b"plain"), b"plain");
+
+        assert_eq!(scroll_advance_leading_newline(3, b"\nrest"), 1);
+        assert_eq!(scroll_advance_leading_newline(3, b"rest"), 0);
+        assert_eq!(scroll_advance_leading_newline(3, b""), 0);
+        assert_eq!(scroll_advance_leading_newline(1, b"\nrest"), 0);
+    }
+
+    #[test]
+    fn test_decode_special_prefix_and_plain_ascii_slice() {
+        assert_eq!(decode_special_prefix(b""), (0, 0, 0, false));
+        assert_eq!(
+            decode_special_prefix(b"abc"),
+            (i32::from(b'a'), 0, 0, false)
+        );
+        assert_eq!(decode_special_prefix(&[128, 5]), (128, 0, 0, false));
+        assert_eq!(decode_special_prefix(&[128, 254, 88]), (128, 0, 2, false));
+        assert_eq!(
+            decode_special_prefix(&[128, 255, 88]),
+            (-(255 + (88 << 8)), 0, 2, true)
+        );
+        assert_eq!(decode_special_prefix(&[128, 252, 8]), (0, 8, 3, true));
+        assert_eq!(
+            decode_special_prefix(&[128, 252, 8, 128, 107, 117]),
+            (-(107 + (117 << 8)), 8, 5, true)
+        );
+
+        assert!(!needs_special_key_name(
+            i32::from(b'a'),
+            false,
+            false,
+            false
+        ));
+        assert!(needs_special_key_name(i32::from(b' '), false, true, false));
+        assert!(!needs_special_key_name(
+            i32::from(b' '),
+            false,
+            false,
+            false
+        ));
+        assert!(needs_special_key_name(i32::from(b'<'), false, false, true));
+        assert!(needs_special_key_name(27, false, false, false));
+        assert!(needs_special_key_name(i32::from(b'a'), true, false, false));
+
+        assert!(is_plain_special_ascii_slice(b"hello world", false, false));
+        assert!(!is_plain_special_ascii_slice(b"hello world", true, false));
+        assert!(!is_plain_special_ascii_slice(b"<CR>", false, true));
+        assert!(!is_plain_special_ascii_slice(b"a\nb", false, false));
+        assert!(!is_plain_special_ascii_slice(
+            &[128, 107, 117],
+            false,
+            false
+        ));
+    }
+
+    #[test]
     fn test_message_percent_literal_not_interpreted_as_format() {
         let mut buf = [0xAAu8; 32];
         let written = copy_fixed_message(&mut buf, b"100% %s %n");
@@ -4539,14 +4763,17 @@ mod tests {
     #[test]
     fn test_copy_and_append_bytes_to_buf() {
         let mut buf = [0xAAu8; 16];
+        // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
         let n = unsafe { copy_bytes_to_buf(buf.as_mut_ptr(), buf.len(), b"hello") };
         assert_eq!(n, 5);
         assert_eq!(&buf[..6], b"hello\0");
 
+        // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
         let added = unsafe { append_bytes_to_buf(buf.as_mut_ptr(), buf.len(), b" world!") };
         assert_eq!(added, 7);
         assert_eq!(&buf[..13], b"hello world!\0");
 
+        // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
         let clipped = unsafe { append_bytes_to_buf(buf.as_mut_ptr(), buf.len(), b"12345") };
         assert_eq!(clipped, 3);
         assert_eq!(&buf[..16], b"hello world!123\0");
@@ -4573,6 +4800,7 @@ mod tests {
     #[test]
     fn test_message_history_add_cap_temp_and_silent() {
         let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
         unsafe {
             clear_history(0);
             let saved = (
@@ -4670,6 +4898,7 @@ mod tests {
     #[test]
     fn test_message_scrollback_store_cmdline_and_clear() {
         let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
         unsafe {
             clear_scroll(true);
             let saved_clear = *host::scroll_clear();
@@ -4737,6 +4966,7 @@ mod tests {
     #[test]
     fn test_message_policy_messagesopt_changed() {
         let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
         unsafe {
             clear_history(0);
             let saved = (
@@ -4832,6 +5062,7 @@ mod tests {
     #[test]
     fn test_message_dialog_alloc_hotkeys_and_text() {
         let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
         unsafe {
             let saved_text = *host::confirm_text();
             let saved_buttons = *host::confirm_buttons();
@@ -4895,6 +5126,7 @@ mod tests {
     #[test]
     fn test_message_trunc_string_ascii_multibyte_and_alias() {
         let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
         unsafe {
             let chartab_ptr = crate::upcalls_l4_eval::reovim_upcall_l4e_t_chartab().cast_mut();
             let mut saved_chartab = [0u8; 256];

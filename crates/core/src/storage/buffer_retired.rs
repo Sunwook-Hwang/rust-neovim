@@ -9,15 +9,11 @@
 //! `tests/storage_retired_buffer_verify.py` checks the table and the helpers against the
 //! original C definitions.
 #![allow(non_upper_case_globals, non_snake_case)]
-use super::buffer::{
-    Reference, reovim_buffer_alt_position, reovim_buffer_current_no_write, reovim_buffer_dispatch,
-    reovim_buffer_empty, reovim_buffer_find_line, reovim_buffer_highest_number,
-    reovim_buffer_increment_tick, reovim_buffer_no_write, reovim_buffer_otherfile,
-    reovim_buffer_reference, reovim_buffer_reset_title, reovim_buffer_type,
-};
-use crate::value::window::{BufferRef, frame};
+use super::buffer::{reovim_buffer_highest_number, reovim_buffer_no_write, reovim_buffer_type};
+use crate::value::window::frame;
 use core::{ffi::c_void, ptr};
 use reovim_base::SyncCell;
+use reovim_base::typed_refs::BufferRef as TypedBufferRef;
 
 use crate::decoration::ApiString;
 use crate::upcalls_l6_ui::{
@@ -25,15 +21,35 @@ use crate::upcalls_l6_ui::{
     reovim_upcall_l6u_c_set_title as ui_call_set_title,
 };
 
+#[inline]
+fn bytes_as_api_string(bytes: &[u8]) -> ApiString {
+    ApiString {
+        data: bytes.as_ptr().cast_mut(),
+        size: bytes.len(),
+    }
+}
+
 /// `cstr_as_string()`
 unsafe fn cstr_as_string(text: *const u8) -> ApiString {
-    ApiString {
-        data: text.cast_mut(),
-        size: if text.is_null() {
-            0
-        } else {
-            unsafe { core::ffi::CStr::from_ptr(text.cast()).count_bytes() }
-        },
+    if text.is_null() {
+        return ApiString {
+            data: ptr::null_mut(),
+            size: 0,
+        };
+    }
+    // SAFETY: Caller guarantees non-null `text` is a valid NUL-terminated C string.
+    let bytes = unsafe { core::ffi::CStr::from_ptr(text.cast()).to_bytes() };
+    bytes_as_api_string(bytes)
+}
+
+#[inline]
+fn no_write_error_text(kind: i32) -> Option<&'static core::ffi::CStr> {
+    match kind {
+        0 => Some(c"E948: Job still running (add ! to end the job)"),
+        1 => Some(c"E37: No write since last change (add ! to override)"),
+        2 => Some(c"E948: Job still running"),
+        3 => Some(c"E37: No write since last change"),
+        _ => None,
     }
 }
 
@@ -54,6 +70,8 @@ static lasticon: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
 /// # Safety
 /// `buffer` is a live `buf_T`.
 pub unsafe extern "C" fn reovim_buffer_register(buffer: *mut c_void, number: i32) {
+    let raw = TypedBufferRef::from_raw(buffer).map_or(ptr::null_mut(), TypedBufferRef::as_ptr);
+    // SAFETY: `buffer_handles` is the main-thread global int->ptr map; `slot` points to a valid `*mut c_void` entry.
     unsafe {
         let empty: *mut c_void = ptr::null_mut();
         let slot = crate::maps::reovim_map_put_ref(
@@ -68,7 +86,7 @@ pub unsafe extern "C" fn reovim_buffer_register(buffer: *mut c_void, number: i32
             ptr::null_mut(),
             ptr::null_mut(),
         );
-        *slot.cast::<*mut c_void>() = buffer;
+        *slot.cast::<*mut c_void>() = raw;
     }
 }
 pub extern "C" fn reovim_buffer_free_count() -> *mut i32 {
@@ -92,21 +110,20 @@ pub extern "C" fn reovim_buffer_last_title_value(icon: bool) -> *mut *mut u8 {
 
 /// `ui_call_set_icon(cstr_as_string(text))`
 pub(super) unsafe extern "C" fn storage_icon(text: *const u8) {
+    // SAFETY: Caller passes a valid NUL-terminated C string (or NULL) on the main thread.
     unsafe { ui_call_set_icon(cstr_as_string(text)) }
 }
 /// `ui_call_set_title(cstr_as_string(text))`
 pub(super) unsafe extern "C" fn storage_title(text: *const u8) {
+    // SAFETY: Caller passes a valid NUL-terminated C string (or NULL) on the main thread.
     unsafe { ui_call_set_title(cstr_as_string(text)) }
 }
 /// `reovim_storage_no_write_error`: `emsg(_(e_...))` for the four `kind`s.
 pub(super) unsafe extern "C-unwind" fn storage_no_write_error(kind: i32) {
-    let text: &core::ffi::CStr = match kind {
-        0 => c"E948: Job still running (add ! to end the job)",
-        1 => c"E37: No write since last change (add ! to override)",
-        2 => c"E948: Job still running",
-        3 => c"E37: No write since last change",
-        _ => return,
+    let Some(text) = no_write_error_text(kind) else {
+        return;
     };
+    // SAFETY: `text` is a static NUL-terminated error message string.
     unsafe {
         crate::message::emsg(text.as_ptr().cast());
     }
@@ -125,62 +142,21 @@ pub extern "C" fn get_highest_fnum() -> i32 {
     // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { reovim_buffer_highest_number() }
 }
-/// # Safety
-/// Pinned C contract of `set_bufref`.
-pub unsafe extern "C" fn set_bufref(reference: *mut Reference, buffer: *mut c_void) {
-    unsafe { reovim_buffer_reference(reference, buffer) }
-}
-/// # Safety
-/// Pinned C contract of `do_buffer`.
-#[allow(dead_code)]
-pub unsafe extern "C" fn do_buffer(
-    action: i32,
-    start: i32,
-    direction: i32,
-    count: i32,
-    force: i32,
-) -> i32 {
-    unsafe { reovim_buffer_dispatch(action, start, direction, count, force) }
-}
-/// # Safety
-/// Pinned C contract of `no_write_message`.
-pub unsafe extern "C-unwind" fn no_write_message() {
-    unsafe { reovim_buffer_current_no_write() }
-}
+#[cfg(feature = "exitfree")]
+pub use super::buffer::reovim_buffer_free_titles as free_titles;
+pub use super::buffer::{
+    reovim_buffer_alt_position as buflist_altfpos,
+    reovim_buffer_current_no_write as no_write_message, reovim_buffer_dispatch as do_buffer,
+    reovim_buffer_empty as buf_is_empty, reovim_buffer_find_line as buflist_findlnum,
+    reovim_buffer_increment_tick as buf_inc_changedtick, reovim_buffer_otherfile as otherfile,
+    reovim_buffer_reference as set_bufref, reovim_buffer_reset_title as resettitle,
+};
+
 /// # Safety
 /// Pinned C contract of `no_write_message_nobang`.
-#[allow(dead_code)]
 pub unsafe extern "C-unwind" fn no_write_message_nobang(buffer: *mut c_void) {
+    // SAFETY: Caller passes a valid `buf_T*` (or NULL, handled by `reovim_buffer_no_write`).
     unsafe { reovim_buffer_no_write(buffer, false) }
-}
-/// # Safety
-/// Pinned C contract of `buflist_findlnum`.
-pub unsafe extern "C" fn buflist_findlnum(buffer: *mut c_void) -> i32 {
-    unsafe { reovim_buffer_find_line(buffer) }
-}
-/// # Safety
-/// Pinned C contract of `buflist_altfpos`.
-pub unsafe extern "C" fn buflist_altfpos(win: *mut c_void) {
-    unsafe { reovim_buffer_alt_position(win) }
-}
-/// # Safety
-/// Pinned C contract of `otherfile`.
-pub unsafe extern "C" fn otherfile(name: *mut u8) -> bool {
-    unsafe { reovim_buffer_otherfile(name) }
-}
-/// # Safety
-/// Pinned C contract of `resettitle`.
-#[allow(dead_code)]
-pub unsafe extern "C" fn resettitle() {
-    unsafe { reovim_buffer_reset_title() }
-}
-/// `#if defined(EXITFREE)` in C.
-///
-/// # Safety
-/// Pinned C contract of `free_titles`.
-#[cfg(feature = "exitfree")]
-pub unsafe extern "C" fn free_titles() {
-    unsafe { super::buffer::reovim_buffer_free_titles() }
 }
 macro_rules! buffer_type {
     ($($name:ident = $kind:literal,)*) => {$(
@@ -188,6 +164,7 @@ macro_rules! buffer_type {
         /// `buffer` is NULL or a live `buf_T`.
         #[unsafe(export_name = stringify!($name))]
         pub unsafe extern "C" fn $name(buffer: *mut c_void) -> bool {
+            // SAFETY: Caller passes NULL or a live `buf_T*`; `$kind` is a valid buffer type discriminant.
             unsafe { reovim_buffer_type(buffer, $kind) }
         }
     )*};
@@ -200,258 +177,78 @@ buffer_type! {
     bt_prompt = 4,
     bt_nofile = 5,
 }
-/// # Safety
-/// Pinned C contract of `buf_is_empty`.
-#[allow(dead_code)]
-pub unsafe extern "C-unwind" fn buf_is_empty(buffer: *mut c_void) -> bool {
-    unsafe { reovim_buffer_empty(buffer) }
-}
-/// # Safety
-/// Pinned C contract of `buf_inc_changedtick`.
-#[allow(dead_code)]
-pub unsafe extern "C" fn buf_inc_changedtick(buffer: *mut c_void) {
-    unsafe { reovim_buffer_increment_tick(buffer) }
-}
-/// # Safety
-/// Pinned C contract of `buf_ensure_loaded`.
-pub unsafe extern "C" fn buf_ensure_loaded(buffer: *mut c_void) -> bool {
-    unsafe { frame::reovim_buf_ensure_loaded(buffer) }
-}
-/// # Safety
-/// Pinned C contract of `open_buffer`.
-pub unsafe extern "C" fn open_buffer(stdin: bool, args: *mut c_void, flags: i32) -> i32 {
-    unsafe { frame::reovim_open_buffer(stdin, args, flags) }
-}
-/// # Safety
-/// Pinned C contract of `bufref_valid`.
-pub unsafe extern "C" fn bufref_valid(reference: *mut BufferRef) -> bool {
-    unsafe { frame::reovim_bufref_valid(reference) }
-}
-/// # Safety
-/// Pinned C contract of `buf_valid`.
-pub unsafe extern "C" fn buf_valid(buffer: *mut c_void) -> bool {
-    unsafe { frame::reovim_buf_valid(buffer) }
-}
-/// # Safety
-/// Pinned C contract of `buf_close_terminal`.
-pub unsafe extern "C" fn buf_close_terminal(buffer: *mut c_void) {
-    unsafe { frame::reovim_buf_close_terminal(buffer) }
-}
-/// # Safety
-/// Pinned C contract of `close_buffer`.
-pub unsafe extern "C" fn close_buffer(
-    window: *mut c_void,
-    buffer: *mut c_void,
-    action: i32,
-    abort_if_last: bool,
-    ignore_abort: bool,
-) -> bool {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { frame::reovim_close_buffer(window, buffer, action, abort_if_last, ignore_abort) }
-}
-/// # Safety
-/// Pinned C contract of `buf_clear_file`.
-pub unsafe extern "C" fn buf_clear_file(buffer: *mut c_void) {
-    unsafe { frame::reovim_buf_clear_file(buffer) }
-}
-/// # Safety
-/// Pinned C contract of `buf_freeall`.
-pub unsafe extern "C" fn buf_freeall(buffer: *mut c_void, flags: i32) {
-    unsafe { frame::reovim_buf_freeall(buffer, flags) }
-}
-/// # Safety
-/// Pinned C contract of `goto_buffer`.
-pub unsafe extern "C" fn goto_buffer(args: *mut c_void, start: i32, direction: i32, count: i32) {
-    unsafe { frame::reovim_goto_buffer(args, start, direction, count) }
-}
-/// # Safety
-/// Pinned C contract of `do_bufdel`.
-pub unsafe extern "C" fn do_bufdel(
-    command: i32,
-    argument: *mut u8,
-    address_count: i32,
-    first_number: i32,
-    last_number: i32,
-    force: i32,
-) -> *mut u8 {
-    unsafe {
-        frame::reovim_do_bufdel(
-            command,
-            argument,
-            address_count,
-            first_number,
-            last_number,
-            force,
-        )
-    }
-}
-/// # Safety
-/// Pinned C contract of `do_autochdir`.
-pub unsafe extern "C" fn do_autochdir() {
-    unsafe { frame::reovim_do_autochdir() }
-}
-/// # Safety
-/// Pinned C contract of `no_write_message_buf`.
-pub unsafe extern "C" fn no_write_message_buf(buffer: *mut c_void) {
-    unsafe { frame::reovim_no_write_message_buf(buffer) }
-}
-/// # Safety
-/// Pinned C contract of `buflist_new`.
-pub unsafe extern "C" fn buflist_new(
-    full: *mut u8,
-    short: *mut u8,
-    line: i32,
-    flags: i32,
-) -> *mut c_void {
-    unsafe { frame::reovim_buflist_new(full, short, line, flags) }
-}
-/// # Safety
-/// Pinned C contract of `buflist_getfile`.
-pub unsafe extern "C" fn buflist_getfile(number: i32, line: i32, options: i32, force: i32) -> i32 {
-    unsafe { frame::reovim_buflist_getfile(number, line, options, force) }
-}
-/// # Safety
-/// Pinned C contract of `buflist_findname_exp`.
-pub unsafe extern "C" fn buflist_findname_exp(filename: *mut u8) -> *mut c_void {
-    unsafe { frame::reovim_buflist_findname_exp(filename) }
-}
-/// # Safety
-/// Pinned C contract of `buflist_findname`.
-pub unsafe extern "C" fn buflist_findname(filename: *mut u8) -> *mut c_void {
-    unsafe { frame::reovim_buflist_findname(filename) }
-}
-/// # Safety
-/// Pinned C contract of `buflist_findpat`.
-pub unsafe extern "C" fn buflist_findpat(
-    pattern: *const u8,
-    pattern_end: *const u8,
-    unlisted: bool,
-    diffmode: bool,
-    current_tab_only: bool,
-) -> i32 {
-    unsafe {
-        frame::reovim_buflist_findpat(pattern, pattern_end, unlisted, diffmode, current_tab_only)
-    }
-}
-/// # Safety
-/// Pinned C contract of `buflist_findnr`.
-pub unsafe extern "C" fn buflist_findnr(number: i32) -> *mut c_void {
-    unsafe { frame::reovim_buflist_findnr(number) }
-}
-/// # Safety
-/// Pinned C contract of `get_winopts`.
-pub unsafe extern "C" fn get_winopts(buffer: *mut c_void) {
-    unsafe { frame::reovim_get_winopts(buffer) }
-}
-/// # Safety
-/// Pinned C contract of `buflist_findfmark`.
-pub unsafe extern "C" fn buflist_findfmark(buffer: *mut c_void) -> *mut c_void {
-    unsafe { frame::reovim_buflist_findfmark(buffer) }
-}
+#[cfg(windows)]
+pub use frame::reovim_buflist_slash_adjust as buflist_slash_adjust;
+pub use frame::{
+    reovim_bt_dontwrite as bt_dontwrite, reovim_bt_dontwrite_msg as bt_dontwrite_msg,
+    reovim_bt_nofilename as bt_nofilename, reovim_buf_clear_file as buf_clear_file,
+    reovim_buf_close_terminal as buf_close_terminal, reovim_buf_ensure_loaded as buf_ensure_loaded,
+    reovim_buf_freeall as buf_freeall, reovim_buf_hide as buf_hide,
+    reovim_buf_name_changed as buf_name_changed, reovim_buf_open_scratch as buf_open_scratch,
+    reovim_buf_spname as buf_spname, reovim_buf_valid as buf_valid,
+    reovim_buflist_add as buflist_add, reovim_buflist_findfmark as buflist_findfmark,
+    reovim_buflist_findname as buflist_findname,
+    reovim_buflist_findname_exp as buflist_findname_exp, reovim_buflist_findnr as buflist_findnr,
+    reovim_buflist_findpat as buflist_findpat, reovim_buflist_getfile as buflist_getfile,
+    reovim_buflist_new as buflist_new, reovim_bufref_valid as bufref_valid,
+    reovim_close_buffer as close_buffer, reovim_col_print as col_print,
+    reovim_do_autochdir as do_autochdir, reovim_do_bufdel as do_bufdel,
+    reovim_do_modelines as do_modelines, reovim_fileinfo as fileinfo,
+    reovim_fname_expand as fname_expand, reovim_get_winopts as get_winopts,
+    reovim_goto_buffer as goto_buffer, reovim_maketitle as maketitle,
+    reovim_no_write_message_buf as no_write_message_buf, reovim_open_buffer as open_buffer,
+    reovim_setaltfname as setaltfname, reovim_setfname as setfname,
+};
+
+/// Ex command handler discovered by `build_codegen/ex_cmds.rs`.
+///
 /// # Safety
 /// Pinned C contract of `buflist_list`.
 pub unsafe extern "C" fn buflist_list(args: *mut c_void) {
+    // SAFETY: Caller passes a valid `exarg_T*` on the main thread.
     unsafe { frame::reovim_buflist_list(args) }
 }
-/// # Safety
-/// Pinned C contract of `setfname`.
-pub unsafe extern "C" fn setfname(
-    buffer: *mut c_void,
-    full: *mut u8,
-    short: *mut u8,
-    message: bool,
-) -> i32 {
-    unsafe { frame::reovim_setfname(buffer, full, short, message) }
-}
-/// # Safety
-/// Pinned C contract of `buf_name_changed`.
-pub unsafe extern "C" fn buf_name_changed(buffer: *mut c_void) {
-    unsafe { frame::reovim_buf_name_changed(buffer) }
-}
-/// # Safety
-/// Pinned C contract of `setaltfname`.
-pub unsafe extern "C" fn setaltfname(full: *mut u8, short: *mut u8, line: i32) -> *mut c_void {
-    unsafe { frame::reovim_setaltfname(full, short, line) }
-}
-/// # Safety
-/// Pinned C contract of `buflist_add`.
-pub unsafe extern "C" fn buflist_add(filename: *mut u8, flags: i32) -> i32 {
-    unsafe { frame::reovim_buflist_add(filename, flags) }
-}
-/// `#if defined(BACKSLASH_IN_FILENAME)` (MSWIN) in C.
-#[cfg(windows)]
-/// # Safety
-/// Pinned C contract of `buflist_slash_adjust`.
-pub unsafe extern "C" fn buflist_slash_adjust() {
-    unsafe { frame::reovim_buflist_slash_adjust() }
-}
-/// # Safety
-/// Pinned C contract of `fileinfo`.
-pub unsafe extern "C" fn fileinfo(full: i32, short_help: i32, dont_truncate: bool) {
-    unsafe { frame::reovim_fileinfo(full, short_help, dont_truncate) }
-}
-/// # Safety
-/// Pinned C contract of `col_print`.
-pub unsafe extern "C" fn col_print(
-    buffer: *mut u8,
-    capacity: usize,
-    col: i32,
-    virtual_col: i32,
-) -> i32 {
-    unsafe { frame::reovim_col_print(buffer, capacity, col, virtual_col) }
-}
-/// # Safety
-/// Pinned C contract of `maketitle`.
-pub unsafe extern "C" fn maketitle() {
-    unsafe { frame::reovim_maketitle() }
-}
-/// # Safety
-/// Pinned C contract of `fname_expand`.
-pub unsafe extern "C" fn fname_expand(
-    buffer: *mut c_void,
-    full: *mut *mut u8,
-    short: *mut *mut u8,
-) {
-    unsafe { frame::reovim_fname_expand(buffer, full, short) }
-}
+
+/// Ex command handler discovered by `build_codegen/ex_cmds.rs`.
+///
 /// # Safety
 /// Pinned C contract of `ex_buffer_all`.
 pub unsafe extern "C" fn ex_buffer_all(args: *mut c_void) {
+    // SAFETY: Caller passes a valid `exarg_T*` on the main thread.
     unsafe { frame::reovim_ex_buffer_all(args) }
 }
-/// # Safety
-/// Pinned C contract of `do_modelines`.
-pub unsafe extern "C" fn do_modelines(flags: i32) {
-    unsafe { frame::reovim_do_modelines(flags) }
-}
-/// # Safety
-/// Pinned C contract of `bt_nofilename`.
-pub unsafe extern "C" fn bt_nofilename(buffer: *mut c_void) -> bool {
-    unsafe { frame::reovim_bt_nofilename(buffer) }
-}
-/// # Safety
-/// Pinned C contract of `bt_dontwrite`.
-pub unsafe extern "C" fn bt_dontwrite(buffer: *mut c_void) -> bool {
-    unsafe { frame::reovim_bt_dontwrite(buffer) }
-}
-/// # Safety
-/// Pinned C contract of `bt_dontwrite_msg`.
-pub unsafe extern "C" fn bt_dontwrite_msg(buffer: *mut c_void) -> bool {
-    unsafe { frame::reovim_bt_dontwrite_msg(buffer) }
-}
-/// # Safety
-/// Pinned C contract of `buf_hide`.
-pub unsafe extern "C" fn buf_hide(buffer: *mut c_void) -> bool {
-    unsafe { frame::reovim_buf_hide(buffer) }
-}
-/// # Safety
-/// Pinned C contract of `buf_spname`.
-pub unsafe extern "C" fn buf_spname(buffer: *mut c_void) -> *mut u8 {
-    unsafe { frame::reovim_buf_spname(buffer) }
-}
-/// # Safety
-/// Pinned C contract of `buf_open_scratch`.
-#[allow(dead_code)]
-pub unsafe extern "C" fn buf_open_scratch(number: i32, name: *mut u8) -> i32 {
-    unsafe { frame::reovim_buf_open_scratch(number, name) }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bytes_as_api_string_preserves_slice_ptr_and_len() {
+        let empty = bytes_as_api_string(b"");
+        assert_eq!(empty.size, 0);
+
+        let title = b"rvim - notes.md";
+        let api = bytes_as_api_string(title);
+        assert_eq!(api.size, title.len());
+        assert_eq!(api.data, title.as_ptr().cast_mut());
+    }
+
+    #[test]
+    fn no_write_error_text_covers_all_four_kinds_and_rejects_unknown() {
+        assert_eq!(
+            no_write_error_text(0),
+            Some(c"E948: Job still running (add ! to end the job)")
+        );
+        assert_eq!(
+            no_write_error_text(1),
+            Some(c"E37: No write since last change (add ! to override)")
+        );
+        assert_eq!(no_write_error_text(2), Some(c"E948: Job still running"));
+        assert_eq!(
+            no_write_error_text(3),
+            Some(c"E37: No write since last change")
+        );
+        assert_eq!(no_write_error_text(-1), None);
+        assert_eq!(no_write_error_text(4), None);
+    }
 }
