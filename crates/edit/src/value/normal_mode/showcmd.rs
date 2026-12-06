@@ -1,7 +1,38 @@
 //! Normal-mode command display, including Visual selection sizes.
 use super::*;
-use crate::ffi::libc_ext::snprintf;
 use crate::garray::string_len;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum VisualShowcmd {
+    Block { lines: i32, cols: i64 },
+    Lines(i32),
+    Chars { chars: i32, bytes: i32 },
+}
+
+fn format_visual_showcmd_into(out: &mut [u8], spec: VisualShowcmd) -> usize {
+    if out.is_empty() {
+        return 0;
+    }
+    let mut tmp = [0u8; CAPACITY];
+    let n = match spec {
+        VisualShowcmd::Block { lines, cols } => {
+            crate::message::format_into_stack_buf(&mut tmp, format_args!("{lines}x{cols}"))
+        }
+        VisualShowcmd::Lines(lines) => {
+            crate::message::format_into_stack_buf(&mut tmp, format_args!("{lines}"))
+        }
+        VisualShowcmd::Chars { chars, bytes } if chars == bytes => {
+            crate::message::format_into_stack_buf(&mut tmp, format_args!("{chars}"))
+        }
+        VisualShowcmd::Chars { chars, bytes } => {
+            crate::message::format_into_stack_buf(&mut tmp, format_args!("{chars}-{bytes}"))
+        }
+    };
+    let take = n.min(out.len() - 1);
+    out[..take].copy_from_slice(&tmp[..take]);
+    out[take] = 0;
+    take
+}
 
 const COLS: usize = 10;
 const CAPACITY: usize = 41;
@@ -109,8 +140,9 @@ unsafe fn selection_size() {
             &mut bottom,
         );
         let lines = bottom - top + 1;
-        let out = crate::value::normal_mode::host::showcmd();
-        if *crate::value::normal_mode::host::visual_mode() == CTRL_V {
+        let out =
+            core::slice::from_raw_parts_mut(crate::value::normal_mode::host::showcmd(), CAPACITY);
+        let spec = if *crate::value::normal_mode::host::visual_mode() == CTRL_V {
             let saved = crate::value::normal_mode::host::showbreak()
                 .replace(crate::value::normal_mode::host::empty_option());
             let local =
@@ -125,17 +157,14 @@ unsafe fn selection_size() {
             );
             *crate::value::normal_mode::host::showbreak() = saved;
             *field::<*mut u8>(*crate::value::normal_mode::host::current_win(), 1064_usize) = local;
-            snprintf(
-                out,
-                CAPACITY,
-                c"%dx%lld".as_ptr().cast(),
+            VisualShowcmd::Block {
                 lines,
-                i64::from(right) - i64::from(left) + 1,
-            );
+                cols: i64::from(right) - i64::from(left) + 1,
+            }
         } else if *crate::value::normal_mode::host::visual_mode() == i32::from(b'V')
             || (*crate::value::normal_mode::host::visual()).line != (*cursor()).line
         {
-            snprintf(out, CAPACITY, c"%d".as_ptr().cast(), lines);
+            VisualShowcmd::Lines(lines)
         } else {
             let (first, last) = if cursor_last {
                 (crate::value::normal_mode::host::visual(), cursor())
@@ -155,12 +184,9 @@ unsafe fn selection_size() {
                 bytes += len;
                 p = p.add(len as usize);
             }
-            if chars == bytes {
-                snprintf(out, CAPACITY, c"%d".as_ptr().cast(), chars);
-            } else {
-                snprintf(out, CAPACITY, c"%d-%d".as_ptr().cast(), chars, bytes);
-            }
-        }
+            VisualShowcmd::Chars { chars, bytes }
+        };
+        let _ = format_visual_showcmd_into(out, spec);
         *crate::value::normal_mode::host::showcmd().add(limit()) = 0;
     }
 }
@@ -293,3 +319,39 @@ unsafe fn pop_showcmd() {
     }
 }
 export!(reovim_pop_showcmd,pop_showcmd,() -> ());
+
+#[cfg(test)]
+mod showcmd_safe_tests {
+    use super::{VisualShowcmd, format_visual_showcmd_into};
+
+    #[test]
+    fn formats_block_line_and_char_visual_showcmd() {
+        let mut buf = [0xAAu8; 41];
+        let n = format_visual_showcmd_into(&mut buf, VisualShowcmd::Block { lines: 3, cols: 12 });
+        assert_eq!(&buf[..n], b"3x12");
+        assert_eq!(buf[n], 0);
+
+        let n = format_visual_showcmd_into(&mut buf, VisualShowcmd::Lines(42));
+        assert_eq!(&buf[..n], b"42");
+        assert_eq!(buf[n], 0);
+
+        let n = format_visual_showcmd_into(&mut buf, VisualShowcmd::Chars { chars: 5, bytes: 5 });
+        assert_eq!(&buf[..n], b"5");
+        assert_eq!(buf[n], 0);
+
+        let n = format_visual_showcmd_into(&mut buf, VisualShowcmd::Chars { chars: 3, bytes: 9 });
+        assert_eq!(&buf[..n], b"3-9");
+        assert_eq!(buf[n], 0);
+
+        let mut tiny = [0xAAu8; 4];
+        let n = format_visual_showcmd_into(
+            &mut tiny,
+            VisualShowcmd::Block {
+                lines: 12,
+                cols: 34,
+            },
+        );
+        assert_eq!(n, 3);
+        assert_eq!(&tiny[..4], b"12x\0");
+    }
+}

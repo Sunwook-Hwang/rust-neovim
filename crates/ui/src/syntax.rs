@@ -3185,17 +3185,61 @@ unsafe extern "C" fn reovim_syntax_runtime(name: *mut u8) -> i32 {
     }
 }
 use crate::highlight_group::reovim_syn_check_group as reovim_syntax_check_group;
+/// Pure Safe Rust formatter for `"E890: Trailing char after ']': <kw>]<tail>\0"`.
+/// Preserves arbitrary raw bytes without lossy UTF-8 conversion.
+fn format_keyword_trailing_error_into(out: &mut [u8], kw: &[u8], tail: &[u8]) -> usize {
+    const PREFIX: &[u8] = b"E890: Trailing char after ']': ";
+    if out.is_empty() {
+        return 0;
+    }
+    let limit = out.len() - 1;
+    let mut pos = 0usize;
+    for chunk in [PREFIX, kw, b"]", tail] {
+        let take = chunk.len().min(limit.saturating_sub(pos));
+        out[pos..pos + take].copy_from_slice(&chunk[..take]);
+        pos += take;
+    }
+    out[pos] = 0;
+    pos
+}
+
 unsafe extern "C" fn reovim_syntax_keyword_trailing_error(kw: *const u8, tail: *const u8) {
-    // SAFETY: `reovim_syntax_keyword_trailing_error` upholds native syntax pointer, GArray, and host lifetime invariants.
+    // SAFETY: `error_buffer()` has `io_capacity()` writable bytes; `kw` and `tail` are valid C strings.
     unsafe {
-        snprintf(
+        let out = core::slice::from_raw_parts_mut(
             crate::message::host::error_buffer(),
             crate::message::host::io_capacity(),
-            c"E890: Trailing char after ']': %s]%s".as_ptr().cast(),
-            kw,
-            tail,
         );
+        let kw_bytes = if kw.is_null() {
+            &[][..]
+        } else {
+            core::ffi::CStr::from_ptr(kw.cast()).to_bytes()
+        };
+        let tail_bytes = if tail.is_null() {
+            &[][..]
+        } else {
+            core::ffi::CStr::from_ptr(tail.cast()).to_bytes()
+        };
+        let _ = format_keyword_trailing_error_into(out, kw_bytes, tail_bytes);
         crate::message::reovim_semsg();
+    }
+}
+
+#[cfg(test)]
+mod syntax_safe_tests {
+    use super::format_keyword_trailing_error_into;
+
+    #[test]
+    fn formats_e890_preserving_raw_non_utf8_bytes_and_truncating_safely() {
+        let mut buf = [0xAAu8; 64];
+        let n = format_keyword_trailing_error_into(&mut buf, b"foo\xff", b"bar");
+        assert_eq!(&buf[..n], b"E890: Trailing char after ']': foo\xff]bar");
+        assert_eq!(buf[n], 0);
+
+        let mut tiny = [0xAAu8; 10];
+        let n2 = format_keyword_trailing_error_into(&mut tiny, b"kw", b"tail");
+        assert_eq!(n2, 9);
+        assert_eq!(&tiny[..10], b"E890: Tra\0");
     }
 }
 

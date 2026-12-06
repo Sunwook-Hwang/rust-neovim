@@ -1170,7 +1170,23 @@ pub unsafe extern "C" fn get_nth_sign_group_name(index: i32) -> *mut u8 {
         }
     }
 }
-use crate::ffi::libc_ext::snprintf;
+/// Pure Safe Rust formatter for `:sign jump` buffer switch (`"e +<line> <raw-name>\0"`).
+/// Preserves arbitrary non-UTF-8 raw filename bytes without lossy conversion.
+fn format_sign_jump_edit_cmd_into(out: &mut [u8], line: i64, name: &[u8]) -> usize {
+    if out.is_empty() {
+        return 0;
+    }
+    let limit = out.len() - 1;
+    let mut prefix = [0u8; 32];
+    let p_len = crate::message::format_into_stack_buf(&mut prefix, format_args!("e +{line} "));
+    let copy_prefix = p_len.min(limit);
+    out[..copy_prefix].copy_from_slice(&prefix[..copy_prefix]);
+    let copy_name = name.len().min(limit.saturating_sub(copy_prefix));
+    out[copy_prefix..copy_prefix + copy_name].copy_from_slice(&name[..copy_name]);
+    let total = copy_prefix + copy_name;
+    out[total] = 0;
+    total
+}
 /// # Safety
 /// Arguments retain the corresponding Native sign controller contract.
 pub unsafe extern "C" fn sign_jump(id: i32, group: *const u8, buffer: *mut c_void) -> i32 {
@@ -1195,9 +1211,12 @@ pub unsafe extern "C" fn sign_jump(id: i32, group: *const u8, buffer: *mut c_voi
                 report_sign_error(6, ptr::null());
                 return -1;
             }
-            let len = garray::string_len(name) + 24;
+            let name_len = garray::string_len(name);
+            let len = name_len + 24;
             let cmd = allocation::reovim_xmallocz(len).cast::<u8>();
-            snprintf(cmd, len, c"e +%lld %s".as_ptr().cast(), line as i64, name);
+            let out = core::slice::from_raw_parts_mut(cmd, len);
+            let name_bytes = core::slice::from_raw_parts(name, name_len);
+            let _ = format_sign_jump_edit_cmd_into(out, i64::from(line), name_bytes);
             crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd(cmd);
             reovim_base::allocation::ops::free(cmd.cast());
         }
@@ -1418,5 +1437,23 @@ mod tests {
         assert_eq!(compare_sign_rows(5, 5), None);
         assert_eq!(compare_sign_rows(10, 5), Some(1));
         assert_eq!(compare_sign_rows(2, 5), Some(-1));
+    }
+}
+
+#[cfg(test)]
+mod signs_safe_tests {
+    use super::format_sign_jump_edit_cmd_into;
+
+    #[test]
+    fn formats_sign_jump_cmd_preserving_raw_non_utf8_filename() {
+        let mut buf = [0xAAu8; 64];
+        let n = format_sign_jump_edit_cmd_into(&mut buf, 42, b"/tmp/a\xff\xfe.rs");
+        assert_eq!(&buf[..n], b"e +42 /tmp/a\xff\xfe.rs");
+        assert_eq!(buf[n], 0);
+
+        let mut tiny = [0xAAu8; 8];
+        let n2 = format_sign_jump_edit_cmd_into(&mut tiny, 99, b"longname.txt");
+        assert_eq!(n2, 7);
+        assert_eq!(&tiny[..8], b"e +99 l\0");
     }
 }

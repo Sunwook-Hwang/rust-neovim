@@ -5,8 +5,6 @@ use super::*;
 use crate::startup::globals_retired as globals;
 use reovim_base::SyncCell;
 
-use crate::ffi::libc_ext::snprintf;
-
 use crate::message::retired::msg::msg;
 use crate::message::retired::msg::msg_outtrans;
 
@@ -52,44 +50,93 @@ pub(crate) fn reovim_mark_error(n: i32) -> *const u8 {
     ERRORS[n as usize]
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MarkRowKind {
+    Mark,
+    Jump,
+    Change,
+}
+
+impl MarkRowKind {
+    const fn from_raw(kind: i32) -> Self {
+        match kind {
+            0 => Self::Mark,
+            1 => Self::Jump,
+            _ => Self::Change,
+        }
+    }
+}
+
+/// Pure Safe Rust formatter for `:marks`, `:jumps`, and `:changes` rows.
+fn format_mark_row_into(
+    out: &mut [u8],
+    kind: MarkRowKind,
+    indicator: u8,
+    distance: i32,
+    line: i32,
+    col: i32,
+) -> usize {
+    if out.is_empty() {
+        return 0;
+    }
+    let limit = out.len() - 1;
+    let mut pos = 0usize;
+    let mut push_byte = |b: u8| {
+        if pos < limit {
+            out[pos] = b;
+            pos += 1;
+        }
+    };
+    let mut num_buf = [0u8; 64];
+    let n = match kind {
+        MarkRowKind::Mark => {
+            push_byte(b' ');
+            push_byte(indicator);
+            crate::message::format_into_stack_buf(
+                &mut num_buf,
+                format_args!(" {line:>6} {col:>4} "),
+            )
+        }
+        MarkRowKind::Jump => {
+            push_byte(indicator);
+            crate::message::format_into_stack_buf(
+                &mut num_buf,
+                format_args!(" {distance:>2} {line:>5} {col:>4} "),
+            )
+        }
+        MarkRowKind::Change => {
+            push_byte(indicator);
+            crate::message::format_into_stack_buf(
+                &mut num_buf,
+                format_args!(" {distance:>3} {line:>5} {col:>4} "),
+            )
+        }
+    };
+    let copy_len = n.min(limit.saturating_sub(pos));
+    out[pos..pos + copy_len].copy_from_slice(&num_buf[..copy_len]);
+    pos += copy_len;
+    out[pos] = 0;
+    pos
+}
+
 pub(crate) unsafe extern "C" fn reovim_mark_row(
     kind: i32,
     indicator: i32,
     distance: i32,
     p: *mut Position,
 ) {
+    // SAFETY: `IObuff` has `IOSIZE` writable bytes and `p` is a valid `Position` pointer.
     unsafe {
         let buf = globals::IObuff.get().cast::<u8>();
-        if kind == 0 {
-            snprintf(
-                buf,
-                IOSIZE,
-                c" %c %6d %4d ".as_ptr().cast(),
-                indicator,
-                (*p).line,
-                (*p).col,
-            );
-        } else if kind == 1 {
-            snprintf(
-                buf,
-                IOSIZE,
-                c"%c %2d %5d %4d ".as_ptr().cast(),
-                indicator,
-                distance,
-                (*p).line,
-                (*p).col,
-            );
-        } else {
-            snprintf(
-                buf,
-                IOSIZE,
-                c"%c %3d %5d %4d ".as_ptr().cast(),
-                indicator,
-                distance,
-                (*p).line,
-                (*p).col,
-            );
-        }
+        let out = core::slice::from_raw_parts_mut(buf, IOSIZE);
+        let _ = format_mark_row_into(
+            out,
+            MarkRowKind::from_raw(kind),
+            indicator as u8,
+            distance,
+            (*p).line,
+            (*p).col,
+        );
         msg_outtrans(buf, 0, false);
     }
 }
@@ -265,7 +312,7 @@ pub mod host_retired {
 
 #[cfg(test)]
 mod marks_retired_safe_tests {
-    use super::reovim_mark_error;
+    use super::{MarkRowKind, format_mark_row_into, reovim_mark_error};
 
     #[test]
     fn mark_error_returns_non_null_distinct_messages() {
@@ -276,5 +323,26 @@ mod marks_retired_safe_tests {
         assert_ne!(e0, e1);
         assert_ne!(e1, e2);
         assert_ne!(e0, e2);
+    }
+
+    #[test]
+    fn format_mark_row_matches_c_field_widths() {
+        let mut buf = [0xAAu8; 64];
+        let n = format_mark_row_into(&mut buf, MarkRowKind::from_raw(0), b'a', 0, 12, 3);
+        assert_eq!(&buf[..n], b" a     12    3 ");
+        assert_eq!(buf[n], 0);
+
+        let n = format_mark_row_into(&mut buf, MarkRowKind::from_raw(1), b'>', 2, 100, 7);
+        assert_eq!(&buf[..n], b">  2   100    7 ");
+        assert_eq!(buf[n], 0);
+
+        let n = format_mark_row_into(&mut buf, MarkRowKind::from_raw(2), b' ', 12, 99999, 1234);
+        assert_eq!(&buf[..n], b"   12 99999 1234 ");
+        assert_eq!(buf[n], 0);
+
+        let mut tiny = [0xAAu8; 5];
+        let n = format_mark_row_into(&mut tiny, MarkRowKind::Mark, b'a', 0, 1, 2);
+        assert_eq!(n, 4);
+        assert_eq!(&tiny[..5], b" a  \0");
     }
 }

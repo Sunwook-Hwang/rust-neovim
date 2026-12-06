@@ -20,7 +20,6 @@ const IOSIZE: usize = 1024 + 1;
 // HIST_COUNT
 const HIST_COUNT: usize = 5;
 
-use crate::ffi::libc_ext::snprintf;
 use crate::startup::globals_retired::{
     Columns, IObuff, cmdmod, e_trailing_arg, e_val_too_large, got_int, maptick, p_hi,
 };
@@ -46,16 +45,54 @@ static history_names: SyncCell<[*mut u8; 6]> = SyncCell::new([
     ptr::null_mut(),
 ]);
 
-/// `reovim_input_history_row`: `snprintf(IObuff, IOSIZE, "%c%6d  ", marker, number)`.
+/// Pure Safe Rust formatter for `reovim_input_history_row` (`"%c%6d  "`).
+fn format_history_row_into(out: &mut [u8], marker: u8, number: i32) -> usize {
+    if out.is_empty() {
+        return 0;
+    }
+    let mut pos = 0usize;
+    let limit = out.len() - 1;
+    if pos < limit {
+        out[pos] = marker;
+        pos += 1;
+    }
+    let mut num_buf = [0u8; 32];
+    let n = crate::message::format_into_stack_buf(&mut num_buf, format_args!("{number:>6}  "));
+    let copy_len = n.min(limit.saturating_sub(pos));
+    out[pos..pos + copy_len].copy_from_slice(&num_buf[..copy_len]);
+    pos += copy_len;
+    out[pos] = 0;
+    pos
+}
+
+/// `reovim_input_history_row`: zero-alloc Safe Rust equivalent of `snprintf(IObuff, IOSIZE, "%c%6d  ", marker, number)`.
 pub unsafe extern "C" fn reovim_input_native_history_row(marker: i32, number: i32) -> i32 {
+    // SAFETY: `IObuff` has `IOSIZE` writable bytes on the main editor thread.
     unsafe {
-        snprintf(
-            IObuff.get().cast(),
-            IOSIZE,
-            c"%c%6d  ".as_ptr().cast(),
-            marker,
-            number,
-        )
+        let out = core::slice::from_raw_parts_mut(IObuff.get().cast::<u8>(), IOSIZE);
+        format_history_row_into(out, marker as u8, number) as i32
+    }
+}
+
+#[cfg(test)]
+mod cmdhist_retired_safe_tests {
+    use super::format_history_row_into;
+
+    #[test]
+    fn formats_history_row_matching_c_field_width() {
+        let mut buf = [0xAAu8; 32];
+        let n = format_history_row_into(&mut buf, b'>', 42);
+        assert_eq!(&buf[..n], b">    42  ");
+        assert_eq!(buf[n], 0);
+
+        let n2 = format_history_row_into(&mut buf, b' ', 1_234_567);
+        assert_eq!(&buf[..n2], b" 1234567  ");
+        assert_eq!(buf[n2], 0);
+
+        let mut tiny = [0xAAu8; 5];
+        let n3 = format_history_row_into(&mut tiny, b'>', 7);
+        assert_eq!(n3, 4);
+        assert_eq!(&tiny[..5], b">   \0");
     }
 }
 
