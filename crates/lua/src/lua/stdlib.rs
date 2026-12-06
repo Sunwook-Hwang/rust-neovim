@@ -308,30 +308,55 @@ stdlib!(reovim_lua_std_byteindex,(state:*mut State)->i32,{
     }
     1
 });
-/// Pure Safe Rust ASCII case-insensitive byte-slice comparison (including embedded NUL bytes)
-/// matching Neovim's `vim.stricmp` contract (`-1` / `0` / `1`).
-pub fn vim_stricmp_bytes(left: &[u8], right: &[u8]) -> i32 {
-    for (&a, &b) in left.iter().zip(right.iter()) {
-        match a.to_ascii_lowercase().cmp(&b.to_ascii_lowercase()) {
-            core::cmp::Ordering::Less => return -1,
-            core::cmp::Ordering::Greater => return 1,
-            core::cmp::Ordering::Equal => {}
-        }
-    }
-    match left.len().cmp(&right.len()) {
-        core::cmp::Ordering::Less => -1,
-        core::cmp::Ordering::Equal => 0,
-        core::cmp::Ordering::Greater => 1,
+/// Step outcome after `strcasecmp` returns 0 on the current NUL-terminated segment of `vim.stricmp`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StricmpNulStep {
+    Done(i32),
+    Advance { left_skip: usize, right_skip: usize },
+}
+
+/// Pure Safe Rust embedded-NUL tiebreak/advance logic for `vim.stricmp`.
+pub fn stricmp_nul_step(nul_left: Option<usize>, nul_right: Option<usize>) -> StricmpNulStep {
+    match (nul_left, nul_right) {
+        (Some(a), Some(b)) => StricmpNulStep::Advance {
+            left_skip: a + 1,
+            right_skip: b + 1,
+        },
+        (Some(_), None) => StricmpNulStep::Done(1),
+        (None, Some(_)) => StricmpNulStep::Done(-1),
+        (None, None) => StricmpNulStep::Done(0),
     }
 }
 
 stdlib!(reovim_lua_std_stricmp,(state:*mut State)->i32,{
     let (mut left_len, mut right_len) = (0, 0);
-    let left = luaL_checklstring(state, 1, &mut left_len);
-    let right = luaL_checklstring(state, 2, &mut right_len);
-    let left_bytes = core::slice::from_raw_parts(left, left_len);
-    let right_bytes = core::slice::from_raw_parts(right, right_len);
-    let result = vim_stricmp_bytes(left_bytes, right_bytes);
+    let mut left = luaL_checklstring(state, 1, &mut left_len);
+    let mut right = luaL_checklstring(state, 2, &mut right_len);
+    let result = loop {
+        let nul_left = core::slice::from_raw_parts(left, left_len)
+            .iter()
+            .position(|&b| b == 0);
+        let nul_right = core::slice::from_raw_parts(right, right_len)
+            .iter()
+            .position(|&b| b == 0);
+        // Must use locale-dependent libc strcasecmp (Neovim STRICMP), not ASCII-only folding.
+        let compared = crate::ffi::libc_ext::strcasecmp(left, right);
+        if compared != 0 {
+            break compared.signum();
+        }
+        match stricmp_nul_step(nul_left, nul_right) {
+            StricmpNulStep::Done(res) => break res,
+            StricmpNulStep::Advance {
+                left_skip,
+                right_skip,
+            } => {
+                left_len -= left_skip;
+                right_len -= right_skip;
+                left = left.add(left_skip);
+                right = right.add(right_skip);
+            }
+        }
+    };
     pop(state, 2);
     lua_pushnumber(state, f64::from(result));
     1
@@ -870,19 +895,22 @@ stdlib!(reovim_lua_std_push_error_va,(state:*mut State,format:*const u8,args:*mu
 #[cfg(test)]
 mod stdlib_safe_tests {
     use super::{
-        RegexLineRange, RegexLineRangeError, validate_regex_line_range, vim_stricmp_bytes,
+        RegexLineRange, RegexLineRangeError, StricmpNulStep, stricmp_nul_step,
+        validate_regex_line_range,
     };
 
     #[test]
-    fn vim_stricmp_bytes_handles_case_length_and_embedded_nuls() {
-        assert_eq!(vim_stricmp_bytes(b"Hello", b"hELLO"), 0);
-        assert_eq!(vim_stricmp_bytes(b"abc", b"ABD"), -1);
-        assert_eq!(vim_stricmp_bytes(b"ABD", b"abc"), 1);
-        assert_eq!(vim_stricmp_bytes(b"a\0b", b"A\0B"), 0);
-        assert_eq!(vim_stricmp_bytes(b"a\0b", b"a\0c"), -1);
-        assert_eq!(vim_stricmp_bytes(b"a\0", b"a"), 1);
-        assert_eq!(vim_stricmp_bytes(b"a", b"a\0"), -1);
-        assert_eq!(vim_stricmp_bytes(b"a\0", b"ab"), -1);
+    fn stricmp_nul_step_and_regex_line_range() {
+        assert_eq!(stricmp_nul_step(None, None), StricmpNulStep::Done(0));
+        assert_eq!(stricmp_nul_step(Some(1), None), StricmpNulStep::Done(1));
+        assert_eq!(stricmp_nul_step(None, Some(1)), StricmpNulStep::Done(-1));
+        assert_eq!(
+            stricmp_nul_step(Some(2), Some(3)),
+            StricmpNulStep::Advance {
+                left_skip: 3,
+                right_skip: 4,
+            }
+        );
 
         assert_eq!(
             validate_regex_line_range(10, 2, Some(8)),
