@@ -119,56 +119,8 @@ pub(super) static reovim_cindent_match_pos: SyncCell<Position> = SyncCell::new(N
 
 // Static C callbacks of the retired file, ported. `reovim_cindent_native_callbacks`
 // lists them so the retirement test can compare the host fields against them.
-pub(super) unsafe fn findmatch_back(what: i32, maxtravel: i64) -> *mut Position {
-    unsafe { findmatchlimit(ptr::null_mut(), what, FM_BACKWARD, maxtravel) }
-}
-pub(super) unsafe fn option_part(
-    option: *mut *mut u8,
-    buf: *mut u8,
-    maxlen: usize,
-    sep: *const u8,
-) -> usize {
-    unsafe { copy_option_part(option, buf, maxlen, sep.cast_mut()) }
-}
-pub(super) unsafe fn vcol(fp: *mut Position) -> i32 {
-    let mut col = 0;
-    unsafe {
-        getvcol(
-            *curwin(),
-            fp,
-            &raw mut col,
-            ptr::null_mut(),
-            ptr::null_mut(),
-        )
-    };
-    col
-}
-pub(super) unsafe fn getdigits(pp: *mut *mut u8) -> i32 {
-    unsafe { getdigits_int(pp, true, 0) }
-}
-pub(super) unsafe fn prevptr(line: *const u8, p: *const u8) -> *const u8 {
-    unsafe { mb_prevptr(line.cast_mut(), p.cast_mut()) }
-}
 pub(crate) unsafe extern "C" fn get_c_indent_c() -> i32 {
     unsafe { get_c_indent() }
-}
-pub(super) unsafe fn fixthisline_(expr: bool) {
-    unsafe {
-        fixthisline(if expr {
-            get_expr_indent
-        } else {
-            get_c_indent_c
-        })
-    }
-}
-pub(super) unsafe fn tv_lnum(argvars: *mut c_void) -> i32 {
-    unsafe { tv_get_lnum(argvars.cast()) }
-}
-pub(super) unsafe fn findmatchlimit_(what: i32, flags: i32, maxtravel: i64) -> *mut Position {
-    unsafe { findmatchlimit(ptr::null_mut(), what, flags, maxtravel) }
-}
-pub(super) unsafe fn findmatch_any(maxtravel: i64) -> *mut Position {
-    unsafe { findmatchlimit(ptr::null_mut(), 0, 0, maxtravel) }
 }
 
 // Entry points `indent_c.c` exported, re-exported directly without redundant wrappers.

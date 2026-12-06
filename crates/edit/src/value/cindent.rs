@@ -131,7 +131,12 @@ unsafe fn find_start_comment(ind_maxcomment: i32) -> *mut Position {
         let mut cur_maxcomment = i64::from(ind_maxcomment);
 
         loop {
-            pos = retired::findmatch_back(i32::from(b'*'), cur_maxcomment);
+            pos = retired::findmatchlimit(
+                ptr::null_mut(),
+                i32::from(b'*'),
+                retired::FM_BACKWARD,
+                cur_maxcomment,
+            );
             if pos.is_null() {
                 break;
             }
@@ -196,7 +201,12 @@ unsafe fn find_start_rawstring(ind_maxcomment: i32) -> *mut Position {
         let mut cur_maxcomment = ind_maxcomment;
 
         loop {
-            pos = retired::findmatch_back(i32::from(b'R'), i64::from(cur_maxcomment));
+            pos = retired::findmatchlimit(
+                ptr::null_mut(),
+                i32::from(b'R'),
+                retired::FM_BACKWARD,
+                i64::from(cur_maxcomment),
+            );
             if pos.is_null() {
                 break;
             }
@@ -338,11 +348,11 @@ unsafe fn cin_is_cinword(line: *const u8) -> bool {
         let line_bytes = skipwhite_bytes(cstr_bytes(line));
 
         while *cinw != 0 {
-            let len = retired::option_part(
+            let len = retired::copy_option_part(
                 &raw mut cinw,
                 cinw_buf.as_mut_ptr(),
                 cinw_len,
-                c",".as_ptr().cast(),
+                c",".as_ptr().cast_mut().cast(),
             );
             if cin_is_cinword_match(line_bytes, &cinw_buf[..len], |b| {
                 retired::vim_iswordc(i32::from(b))
@@ -799,11 +809,11 @@ unsafe fn cin_isscopedecl(p: *const u8) -> bool {
         let mut found = false;
 
         while *cinsd != 0 {
-            let len = retired::option_part(
+            let len = retired::copy_option_part(
                 &raw mut cinsd,
                 cinsd_buf.as_mut_ptr(),
                 cinsd_len,
-                c",".as_ptr().cast(),
+                c",".as_ptr().cast_mut().cast(),
             );
             if cin_isscopedecl_match(s, &cinsd_buf[..len], hash_comment) {
                 found = true;
@@ -943,7 +953,17 @@ unsafe fn get_indent_nolabel(lnum: i32) -> i32 {
             col: p.offset_from(l) as i32,
             extra: 0,
         };
-        retired::vcol(&raw mut fp)
+        {
+            let mut col = 0;
+            retired::getvcol(
+                *retired::curwin(),
+                &raw mut fp,
+                &raw mut col,
+                ptr::null_mut(),
+                ptr::null_mut(),
+            );
+            col
+        }
     }
 }
 
@@ -1056,7 +1076,17 @@ unsafe fn cin_first_id_amount() -> i32 {
             col: col as i32,
             extra: 0,
         };
-        retired::vcol(&raw mut fp)
+        {
+            let mut col = 0;
+            retired::getvcol(
+                *retired::curwin(),
+                &raw mut fp,
+                &raw mut col,
+                ptr::null_mut(),
+                ptr::null_mut(),
+            );
+            col
+        }
     }
 }
 
@@ -1111,7 +1141,17 @@ unsafe fn cin_get_equal_amount(lnum: i32) -> i32 {
             col: col as i32,
             extra: 0,
         };
-        retired::vcol(&raw mut fp)
+        {
+            let mut col = 0;
+            retired::getvcol(
+                *retired::curwin(),
+                &raw mut fp,
+                &raw mut col,
+                ptr::null_mut(),
+                ptr::null_mut(),
+            );
+            col
+        }
     }
 }
 
@@ -1416,10 +1456,15 @@ unsafe fn cin_iswhileofdo(p: *const u8, lnum: i32) -> i32 {
                 p = p.add(1);
                 (*cursor()).col += 1;
             }
-            let trypos = retired::findmatch_any(i64::from(
-                reovim_state::typed_refs::BufferRef::from_raw_unchecked(*retired::curbuf())
-                    .read(reovim_state::typed_refs::buf::IND_MAXPAREN),
-            ));
+            let trypos = retired::findmatchlimit(
+                ptr::null_mut(),
+                0,
+                0,
+                i64::from(
+                    reovim_state::typed_refs::BufferRef::from_raw_unchecked(*retired::curbuf())
+                        .read(reovim_state::typed_refs::buf::IND_MAXPAREN),
+                ),
+            );
             if !trypos.is_null() && *cin_skipcomment(retired::ml_get_pos(trypos).add(1)) == b';' {
                 retval = 1;
             }
@@ -1749,7 +1794,17 @@ unsafe fn get_baseclass_amount(col: i32) -> i32 {
             }
         } else {
             (*cursor()).col = col;
-            amount = retired::vcol(cursor());
+            amount = {
+                let mut col = 0;
+                retired::getvcol(
+                    *retired::curwin(),
+                    cursor(),
+                    &raw mut col,
+                    ptr::null_mut(),
+                    ptr::null_mut(),
+                );
+                col
+            };
         }
         if amount < base {
             amount = base;
@@ -1879,7 +1934,7 @@ unsafe fn find_start_brace() -> *mut Position {
         let cursor_save = *cursor();
         let mut trypos;
         loop {
-            trypos = retired::findmatchlimit_(i32::from(b'{'), FM_BLOCKSTOP, 0);
+            trypos = retired::findmatchlimit(ptr::null_mut(), i32::from(b'{'), FM_BLOCKSTOP, 0);
             if trypos.is_null() {
                 break;
             }
@@ -1915,7 +1970,12 @@ unsafe fn find_match_char(c: i8, ind_maxparen: i32) -> *mut Position {
         let mut ind_maxp_wk = ind_maxparen;
         let mut trypos;
         loop {
-            trypos = retired::findmatchlimit_(i32::from(c as u8), 0, i64::from(ind_maxp_wk));
+            trypos = retired::findmatchlimit(
+                ptr::null_mut(),
+                i32::from(c as u8),
+                0,
+                i64::from(ind_maxp_wk),
+            );
             if !trypos.is_null() {
                 // check if the ( is in a // comment
                 if cin_skip2pos(trypos) > (*trypos).col {
@@ -2095,7 +2155,7 @@ unsafe fn parse_cino(buf: *mut c_void) {
                 p = p.add(1);
             }
             let digits_start = p; // remember where the digits start
-            let mut n = i64::from(retired::getdigits(&raw mut p));
+            let mut n = i64::from(retired::getdigits_int(&raw mut p, true, 0));
             let mut divider = 0i32;
             if *p == b'.' {
                 // ".5s" means a fraction.
@@ -2362,7 +2422,17 @@ unsafe fn get_c_indent() -> i32 {
                     }
                     if !trypos.is_null() {
                         // find how indented the line beginning the comment is
-                        amount = retired::vcol(trypos);
+                        amount = {
+                            let mut col = 0;
+                            retired::getvcol(
+                                *retired::curwin(),
+                                trypos,
+                                &raw mut col,
+                                ptr::null_mut(),
+                                ptr::null_mut(),
+                            );
+                            col
+                        };
                         break 'theend;
                     }
                 }
@@ -2380,7 +2450,17 @@ unsafe fn get_c_indent() -> i32 {
                     let mut done = false;
 
                     // find how indented the line beginning the comment is
-                    amount = retired::vcol(comment_pos);
+                    amount = {
+                        let mut col = 0;
+                        retired::getvcol(
+                            *retired::curwin(),
+                            comment_pos,
+                            &raw mut col,
+                            ptr::null_mut(),
+                            ptr::null_mut(),
+                        );
+                        col
+                    };
                     let mut p = reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
                         .read(reovim_state::typed_refs::buf::COMMENTS);
                     while *p != 0 {
@@ -2396,7 +2476,7 @@ unsafe fn get_c_indent() -> i32 {
                                 align = *p;
                                 p = p.add(1);
                             } else if (*p).is_ascii_digit() || *p == b'-' {
-                                off = retired::getdigits(&raw mut p);
+                                off = retired::getdigits_int(&raw mut p, true, 0);
                             } else {
                                 p = p.add(1);
                             }
@@ -2405,11 +2485,11 @@ unsafe fn get_c_indent() -> i32 {
                         if *p == b':' {
                             p = p.add(1);
                         }
-                        let lead_end_len = retired::option_part(
+                        let lead_end_len = retired::copy_option_part(
                             &raw mut p,
                             lead_end.as_mut_ptr(),
                             COM_MAX_LEN,
-                            c",".as_ptr().cast(),
+                            c",".as_ptr().cast_mut().cast(),
                         );
                         if what == b's' {
                             lead_start = lead_end;
@@ -2511,7 +2591,17 @@ unsafe fn get_c_indent() -> i32 {
                                     (*comment_pos).col = skipwhite(look).offset_from(start) as i32;
                                 }
                             }
-                            amount = retired::vcol(comment_pos);
+                            amount = {
+                                let mut col = 0;
+                                retired::getvcol(
+                                    *retired::curwin(),
+                                    comment_pos,
+                                    &raw mut col,
+                                    ptr::null_mut(),
+                                    ptr::null_mut(),
+                                );
+                                col
+                            };
                             if ind(retired::B_IND_IN_COMMENT2) != 0 || *look == 0 {
                                 amount += ind(retired::B_IND_IN_COMMENT);
                             }
@@ -2652,7 +2742,8 @@ unsafe fn get_c_indent() -> i32 {
                                 let line = cl();
                                 let look_col = look.offset_from(line) as i32;
                                 (*cur).col = look_col + 1;
-                                trypos = retired::findmatchlimit_(
+                                trypos = retired::findmatchlimit(
+                                    ptr::null_mut(),
                                     i32::from(b')'),
                                     0,
                                     i64::from(maxparen()),
@@ -2720,7 +2811,17 @@ unsafe fn get_c_indent() -> i32 {
                                 // Find how indented the paren is, or the character after it
                                 // if we did the above "if".
                                 if our_paren_pos.col > 0 {
-                                    col = retired::vcol(&raw mut our_paren_pos);
+                                    col = {
+                                        let mut col = 0;
+                                        retired::getvcol(
+                                            *retired::curwin(),
+                                            &raw mut our_paren_pos,
+                                            &raw mut col,
+                                            ptr::null_mut(),
+                                            ptr::null_mut(),
+                                        );
+                                        col
+                                    };
                                     if cur_amount > col {
                                         cur_amount = col;
                                     }
@@ -2804,7 +2905,17 @@ unsafe fn get_c_indent() -> i32 {
                         // a whole and then add the "imaginary indent" to that.
                         look = skipwhite(start);
                         if *look == b'{' {
-                            amount = retired::vcol(trypos);
+                            amount = {
+                                let mut col = 0;
+                                retired::getvcol(
+                                    *retired::curwin(),
+                                    trypos,
+                                    &raw mut col,
+                                    ptr::null_mut(),
+                                    ptr::null_mut(),
+                                );
+                                col
+                            };
                             if *start == b'{' {
                                 start_brace = BRACE_IN_COL0;
                             } else {
@@ -4535,7 +4646,7 @@ unsafe fn in_cinkeys(keytyped: i32, when: i32, line_is_empty: bool) -> bool {
                                 let line: *const u8 = retired::get_cursor_line_ptr();
                                 let mut s = line.offset((*cur).col as isize);
                                 while s > line {
-                                    let n = retired::prevptr(line, s);
+                                    let n = retired::mb_prevptr((line).cast_mut(), (s).cast_mut());
                                     if !retired::vim_iswordp(n) {
                                         break;
                                     }
@@ -4633,11 +4744,16 @@ mod cinkeys_tests {
 /// Do C or expression indenting on the current line.
 unsafe fn do_c_expr_indent() {
     unsafe {
-        retired::fixthisline_(
-            *reovim_state::typed_refs::BufferRef::from_raw_unchecked(*retired::curbuf())
+        retired::fixthisline(
+            if *reovim_state::typed_refs::BufferRef::from_raw_unchecked(*retired::curbuf())
                 .read(reovim_state::typed_refs::buf::INDENTEXPR)
                 .cast_const()
-                != 0,
+                != 0
+            {
+                retired::get_expr_indent
+            } else {
+                retired::get_c_indent_c
+            },
         )
     }
 }
@@ -4648,7 +4764,7 @@ unsafe fn f_cindent(argvars: *mut c_void, rettv: *mut c_void, _fptr: *mut c_void
     unsafe {
         let cur = cursor();
         let pos = *cur;
-        let lnum = retired::tv_lnum(argvars);
+        let lnum = retired::tv_get_lnum((argvars).cast());
         let number = if lnum >= 1 && lnum <= line_count() {
             (*cur).line = lnum;
             let n = get_c_indent();
