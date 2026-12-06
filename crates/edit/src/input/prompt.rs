@@ -1,7 +1,45 @@
 //! Prompt and immediate-keystroke controllers compose Rust input and command-line kernels.
 use super::{buffer, os};
 use crate::allocation::{self};
-use crate::ffi::libc_ext::{atoi, snprintf};
+use crate::ffi::libc_ext::atoi;
+
+/// Pure Safe Rust formatter for a single-`%s` C format template (preserving `translate()` i18n
+/// templates, `%%` escapes, and arbitrary non-UTF-8 raw bytes).
+fn format_single_str_template_into(out: &mut [u8], template: &[u8], arg: &[u8]) -> usize {
+    if out.is_empty() {
+        return 0;
+    }
+    let limit = out.len() - 1;
+    let mut pos = 0usize;
+    let mut i = 0usize;
+    let mut substituted = false;
+    while i < template.len() && pos < limit {
+        if template[i] == b'%' && i + 1 < template.len() {
+            match template[i + 1] {
+                b'%' => {
+                    out[pos] = b'%';
+                    pos += 1;
+                    i += 2;
+                    continue;
+                }
+                b's' if !substituted => {
+                    substituted = true;
+                    let take = arg.len().min(limit - pos);
+                    out[pos..pos + take].copy_from_slice(&arg[..take]);
+                    pos += take;
+                    i += 2;
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        out[pos] = template[i];
+        pos += 1;
+        i += 1;
+    }
+    out[pos] = 0;
+    pos
+}
 use core::{ffi::c_void, ptr};
 pub(crate) mod retired;
 
@@ -55,12 +93,21 @@ pub unsafe extern "C" fn reovim_ask_yesno(question: *const u8) -> i32 {
         let saved = *mode;
         *prompt_hf::no_wait() += 1;
         let format = prompt_hf::translate(c"%s (y/n)?".as_ptr().cast());
-        snprintf(
+        let io_buf = core::slice::from_raw_parts_mut(
             crate::input::input_hf::io_buffer(),
             crate::input::IO_CAPACITY,
-            format,
-            question,
         );
+        let tmpl = if format.is_null() {
+            b"%s (y/n)?"
+        } else {
+            core::ffi::CStr::from_ptr(format.cast()).to_bytes()
+        };
+        let q = if question.is_null() {
+            &[][..]
+        } else {
+            core::ffi::CStr::from_ptr(question.cast()).to_bytes()
+        };
+        let _ = format_single_str_template_into(io_buf, tmpl, q);
         let prompt = allocation::reovim_xstrdup(crate::input::input_hf::io_buffer());
         let mut answer = 32;
         while !matches!(answer, 121 | 110) {
@@ -225,5 +272,27 @@ pub unsafe extern "C" fn reovim_prompt_for_input(
             allocation::reovim_xfree(saved.cast());
         }
         result
+    }
+}
+
+#[cfg(test)]
+mod prompt_safe_tests {
+    use super::format_single_str_template_into;
+
+    #[test]
+    fn formats_translated_yesno_template_preserving_raw_bytes_and_truncating() {
+        let mut buf = [0xAAu8; 64];
+        let n = format_single_str_template_into(&mut buf, b"%s (y/n)?", b"Save \xff.txt");
+        assert_eq!(&buf[..n], b"Save \xff.txt (y/n)?");
+        assert_eq!(buf[n], 0);
+
+        let n2 = format_single_str_template_into(&mut buf, b"100%% %s?", b"ok");
+        assert_eq!(&buf[..n2], b"100% ok?");
+        assert_eq!(buf[n2], 0);
+
+        let mut tiny = [0xAAu8; 6];
+        let n3 = format_single_str_template_into(&mut tiny, b"%s (y/n)?", b"abcdef");
+        assert_eq!(n3, 5);
+        assert_eq!(&tiny[..6], b"abcde\0");
     }
 }

@@ -543,9 +543,16 @@ pub(crate) mod syn_hf {
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_v_internal_str as set_var;
     #[inline]
     pub(crate) unsafe fn format_source(p: *mut u8, size: usize, name: *const u8) {
-        // SAFETY: `format_source` upholds native syntax pointer, GArray, and host lifetime invariants.
+        // SAFETY: `p` has `size` writable bytes; `syntax_fname()` and `name` are valid C strings.
         unsafe {
-            snprintf(p, size, syntax_fname(), name);
+            let out = core::slice::from_raw_parts_mut(p, size);
+            let tmpl = core::ffi::CStr::from_ptr(syntax_fname().cast()).to_bytes();
+            let arg = if name.is_null() {
+                &[][..]
+            } else {
+                core::ffi::CStr::from_ptr(name.cast()).to_bytes()
+            };
+            let _ = super::format_single_str_template_into(out, tmpl, arg);
         }
     }
     #[inline]
@@ -3002,7 +3009,44 @@ unsafe fn syn_compare_stub(a: *const c_void, b: *const c_void) -> i32 {
     }
 }
 export!(reovim_syn_compare_stub,syn_compare_stub,(a:*const c_void,b:*const c_void)->i32);
-use crate::ffi::libc_ext::{qsort, snprintf, strcmp};
+use crate::ffi::libc_ext::{qsort, strcmp};
+
+/// Pure Safe Rust formatter for a single-`%s` C format template (preserving raw non-UTF-8 bytes).
+fn format_single_str_template_into(out: &mut [u8], template: &[u8], arg: &[u8]) -> usize {
+    if out.is_empty() {
+        return 0;
+    }
+    let limit = out.len() - 1;
+    let mut pos = 0usize;
+    let mut i = 0usize;
+    let mut substituted = false;
+    while i < template.len() && pos < limit {
+        if template[i] == b'%' && i + 1 < template.len() {
+            match template[i + 1] {
+                b'%' => {
+                    out[pos] = b'%';
+                    pos += 1;
+                    i += 2;
+                    continue;
+                }
+                b's' if !substituted => {
+                    substituted = true;
+                    let take = arg.len().min(limit - pos);
+                    out[pos..pos + take].copy_from_slice(&arg[..take]);
+                    pos += take;
+                    i += 2;
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        out[pos] = template[i];
+        pos += 1;
+        i += 1;
+    }
+    out[pos] = 0;
+    pos
+}
 use crate::grapheme::utf8proc_grapheme_break_stateful;
 use crate::text_unicode::reovim_utf8proc_decompose_casefold as utf8proc_decompose_char;
 

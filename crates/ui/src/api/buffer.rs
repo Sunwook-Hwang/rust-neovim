@@ -2,7 +2,27 @@
 #![allow(clippy::too_many_arguments)]
 use super::helpers;
 use crate::autocmd::retired::{aucmd_prepbuf, aucmd_restbuf};
-use crate::ffi::libc_ext::strchr;
+/// Pure Safe Rust equivalent of `strchr(s, '\n')` bounded by `bytes.len()`:
+/// returns the index of the first `b'\n'` before any `0` byte, or `bytes.len()` if none.
+fn first_newline_before_nul(bytes: &[u8]) -> usize {
+    bytes
+        .iter()
+        .position(|&b| matches!(b, 0 | b'\n'))
+        .filter(|&i| bytes[i] == b'\n')
+        .unwrap_or(bytes.len())
+}
+
+/// Pure Safe Rust replacement of `b'\n'` with `0` up to the first pre-existing `0` byte.
+fn replace_newlines_before_nul(bytes: &mut [u8]) {
+    for byte in bytes {
+        if *byte == 0 {
+            break;
+        }
+        if *byte == b'\n' {
+            *byte = 0;
+        }
+    }
+}
 use crate::value::operators::retired::get_region_bytecount;
 use crate::{
     allocation::{self, Arena},
@@ -202,19 +222,8 @@ unsafe fn push_line(
         if !state.is_null() {
             let first = if s.is_null() || !replace || len == 0 {
                 len
-            } else if len <= 32 {
-                core::slice::from_raw_parts(s, len)
-                    .iter()
-                    .position(|&byte| matches!(byte, 0 | b'\n'))
-                    .filter(|&i| *s.add(i) == b'\n')
-                    .unwrap_or(len)
             } else {
-                let newline = strchr(s, i32::from(b'\n'));
-                if newline.is_null() {
-                    len
-                } else {
-                    newline.offset_from(s) as usize
-                }
+                first_newline_before_nul(core::slice::from_raw_parts(s, len))
             };
             if first < len {
                 push_replaced_line(state, s, len, first);
@@ -233,31 +242,7 @@ unsafe fn push_line(
                     },
                 );
                 if replace {
-                    if len < 16 {
-                        // Preserve the original first-NUL boundary while translating
-                        // short lines in one pass instead of scanning and calling out.
-                        for byte in core::slice::from_raw_parts_mut(text.data, len) {
-                            if *byte == 0 {
-                                break;
-                            }
-                            if *byte == b'\n' {
-                                *byte = 0;
-                            }
-                        }
-                    } else {
-                        let first = strchr(text.data, i32::from(b'\n'));
-                        if !first.is_null() {
-                            // Both searches stop at the original first NUL.
-                            if strchr(first.add(1), i32::from(b'\n')).is_null() {
-                                *first = 0;
-                            } else {
-                                let prefix = helpers::bytes(text.data).len();
-                                for byte in core::slice::from_raw_parts_mut(text.data, prefix) {
-                                    *byte = if *byte == b'\n' { 0 } else { *byte };
-                                }
-                            }
-                        }
-                    }
+                    replace_newlines_before_nul(core::slice::from_raw_parts_mut(text.data, len));
                 }
             }
             (*a).items.add((*a).size).write(Object {
@@ -1609,4 +1594,24 @@ pub fn buf_call_fn(
     fun: &crate::script::ScriptFn,
 ) -> Result<crate::script::Object, std::string::String> {
     buf_call(buf, || fun.call(&[]).map_err(|e| e.message))
+}
+
+#[cfg(test)]
+mod buffer_newline_safe_tests {
+    use super::{first_newline_before_nul, replace_newlines_before_nul};
+
+    #[test]
+    fn first_newline_before_nul_stops_at_nul_and_handles_raw_bytes() {
+        assert_eq!(first_newline_before_nul(b"abc\ndef"), 3);
+        assert_eq!(first_newline_before_nul(b"abc\0\ndef"), 8);
+        assert_eq!(first_newline_before_nul(b"\xff\xfe\n"), 2);
+        assert_eq!(first_newline_before_nul(b"no-newline"), 10);
+    }
+
+    #[test]
+    fn replace_newlines_before_nul_stops_at_existing_nul() {
+        let mut buf = *b"a\nb\nc\0d\ne";
+        replace_newlines_before_nul(&mut buf);
+        assert_eq!(&buf, b"a\0b\0c\0d\ne");
+    }
 }
