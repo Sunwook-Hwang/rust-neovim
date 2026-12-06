@@ -186,8 +186,7 @@ pub(super) unsafe fn reovim_diff_win_options(win: *mut c_void, add_buffer: bool)
         release(*column);
         let diff_foldcolumn =
             *(&raw const crate::startup::globals_retired::diff_foldcolumn).cast::<i32>();
-        debug_assert!((0..=9).contains(&diff_foldcolumn));
-        *column = copy_text([b'0' + diff_foldcolumn as u8, 0].as_ptr());
+        *column = copy_text(format_diff_foldcolumn(diff_foldcolumn).as_ptr());
         *field::<i32>(win, crate::fold::host::enabled()) = 1;
         *reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
             .field(reovim_state::typed_refs::win::FOLDLEVEL) = 0;
@@ -208,6 +207,19 @@ pub(super) unsafe fn reovim_diff_win_options(win: *mut c_void, add_buffer: bool)
         }
         reovim_upcall_l6s_redraw_later(win, 40);
     }
+}
+
+/// Matches Neovim's `vim_snprintf(buf, 2, "%d", diff_foldcolumn)`:
+/// emits the leading byte of the decimal representation of `value` followed by NUL.
+fn format_diff_foldcolumn(value: i32) -> [u8; 2] {
+    if value < 0 {
+        return [b'-', 0];
+    }
+    let mut n = value as u32;
+    while n >= 10 {
+        n /= 10;
+    }
+    [b'0' + n as u8, 0]
 }
 
 pub(super) unsafe fn reovim_ex_diffthis() {
