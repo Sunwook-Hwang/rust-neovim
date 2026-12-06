@@ -4,11 +4,7 @@
 #![allow(non_upper_case_globals)]
 use super::{ClickDefinition, ClickRecord, HighlightRecord, StatusColumn, StatusHost, StatusItem};
 use crate::{decoration::ApiArray, startup::globals_retired};
-use core::{
-    cell::{Cell, UnsafeCell},
-    ffi::c_void,
-    ptr,
-};
+use core::{cell::Cell, ffi::c_void, ptr};
 
 /// Reusable `Vec`-backed storage for statusline/tabline/statuscolumn formatting,
 /// replacing the five raw `xmalloc`/`xrealloc` buffers of `ReovimBuilderState`.
@@ -112,7 +108,46 @@ thread_local! {
     static CUSTOM_STATUS_BUSY: Cell<bool> = const { Cell::new(false) };
     static RENDER_BUSY: Cell<bool> = const { Cell::new(false) };
     static RULER_COLUMN: Cell<i32> = const { Cell::new(-1) };
-    static BUILDER: UnsafeCell<StatusBuilder> = const { UnsafeCell::new(StatusBuilder::new()) };
+    static BUILDER_SLOT: Cell<Option<Box<StatusBuilder>>> = const { Cell::new(None) };
+    static ACTIVE_BUILDER: Cell<*mut StatusBuilder> = const { Cell::new(ptr::null_mut()) };
+}
+
+/// Re-entrancy-safe RAII guard over the thread-local `StatusBuilder`.
+/// Nested `nvim_eval_statusline()` calls inside `%{...}` / `%!...` receive a fresh
+/// `Box<StatusBuilder>`, eliminating `&mut` aliasing UB while keeping returned
+/// `highlights`/`clicks` pointers valid in `BUILDER_SLOT` after drop.
+pub(super) struct StatusBuilderGuard {
+    builder: Option<Box<StatusBuilder>>,
+    prev_active: *mut StatusBuilder,
+}
+
+impl StatusBuilderGuard {
+    pub(super) fn take() -> Self {
+        let mut builder = BUILDER_SLOT
+            .with(Cell::take)
+            .unwrap_or_else(|| Box::new(StatusBuilder::new()));
+        builder.ensure_initialized();
+        let ptr: *mut StatusBuilder = &mut *builder;
+        let prev_active = ACTIVE_BUILDER.with(|active| active.replace(ptr));
+        Self {
+            builder: Some(builder),
+            prev_active,
+        }
+    }
+
+    #[inline(always)]
+    pub(super) fn as_ptr(&mut self) -> *mut StatusBuilder {
+        &mut **self.builder.as_mut().expect("status builder guard active")
+    }
+}
+
+impl Drop for StatusBuilderGuard {
+    fn drop(&mut self) {
+        ACTIVE_BUILDER.with(|active| active.set(self.prev_active));
+        if let Some(builder) = self.builder.take() {
+            BUILDER_SLOT.with(|slot| slot.set(Some(builder)));
+        }
+    }
 }
 
 pub(super) fn did_show_ext_ruler() -> bool {
@@ -152,7 +187,7 @@ pub(super) fn set_ruler_column(v: i32) {
     RULER_COLUMN.with(|c| c.set(v));
 }
 pub(super) fn builder_ptr() -> *mut StatusBuilder {
-    BUILDER.with(UnsafeCell::get)
+    ACTIVE_BUILDER.with(Cell::get)
 }
 
 /// `STL_ALL`: every 'statusline' item flag, in the order of the C compound literal.

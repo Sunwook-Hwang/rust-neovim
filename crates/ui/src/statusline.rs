@@ -611,9 +611,13 @@ impl StatuscolFormatGuard {
     }
 }
 
+const MAX_RETAINED_STATUSCOL_FORMAT_CAP: usize = 8192;
+
 impl Drop for StatuscolFormatGuard {
     fn drop(&mut self) {
-        if let Some(buf) = self.0.take() {
+        if let Some(buf) = self.0.take()
+            && buf.capacity() <= MAX_RETAINED_STATUSCOL_FORMAT_CAP
+        {
             STATUSCOL_FORMAT_SCRATCH.with(|slot| {
                 let existing = slot.take();
                 slot.set(Some(existing.unwrap_or(buf)));
@@ -2521,14 +2525,14 @@ export!(reovim_build_stl_str_hl, (win: *mut c_void, out: *mut u8, capacity: usiz
     highlight_length: *mut usize, clicks: *mut *mut ClickRecord, statuscolumn: *mut StatusColumn) -> i32, h, {
     let w = &*h.windows();
     let screen = &*h.screen();
-    let state = h.builder();
+    let mut builder_guard = retired::StatusBuilderGuard::take();
+    let state = builder_guard.as_ptr();
     let mut temporary = [0u8; 70];
     let mut used_format = format;
     let saved_forbidden = *h.redraw_forbidden();
     let saved_typed_key = *h.typed_key();
     let saved_errors = *h.message_error_count();
     if *screen.updating_screen() { *h.redraw_forbidden() = true; }
-    (*state).ensure_initialized();
     let sandbox = option != INVALID_OPTION && (crate::options::reovim_was_set_insecurely(win, option, scope, (*h.messages()).options()) != 0);
     if *format == b'%' && *format.add(1) == b'!' {
         set_window_id(load::<i32>(win, crate::value::window::WIN_HANDLE) as i64, h);
@@ -2920,10 +2924,17 @@ mod layout_tests {
 
     #[test]
     fn status_builder_grows_vec_storage_without_xmalloc() {
-        let ptr = retired::builder_ptr();
-        // SAFETY: Single-threaded test owns this thread's TLS `StatusBuilder`.
-        let builder = unsafe { &mut *ptr };
-        builder.ensure_initialized();
+        let mut outer = retired::StatusBuilderGuard::take();
+        let outer_ptr = outer.as_ptr();
+        {
+            let mut inner = retired::StatusBuilderGuard::take();
+            let inner_ptr = inner.as_ptr();
+            assert_ne!(outer_ptr, inner_ptr);
+            assert_eq!(retired::builder_ptr(), inner_ptr);
+        }
+        assert_eq!(retired::builder_ptr(), outer_ptr);
+        // SAFETY: `outer` exclusively owns its `StatusBuilder` for the duration of this guard.
+        let builder = unsafe { &mut *outer_ptr };
         let initial_cap = builder.capacity;
         assert!(initial_cap >= 20);
         builder.grow();
@@ -2931,5 +2942,19 @@ mod layout_tests {
         assert!(!builder.items_ptr().is_null());
         assert!(!builder.highlights_ptr().is_null());
         assert!(!builder.clicks_ptr().is_null());
+    }
+
+    #[test]
+    fn statuscol_format_guard_drops_oversized_buffer() {
+        let mut guard = StatuscolFormatGuard::take();
+        guard
+            .get_mut()
+            .reserve(MAX_RETAINED_STATUSCOL_FORMAT_CAP + 1024);
+        let big_cap = guard.get_mut().capacity();
+        assert!(big_cap > MAX_RETAINED_STATUSCOL_FORMAT_CAP);
+        drop(guard);
+
+        let mut next = StatuscolFormatGuard::take();
+        assert!(next.get_mut().capacity() <= MAX_RETAINED_STATUSCOL_FORMAT_CAP);
     }
 }
