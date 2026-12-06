@@ -16,22 +16,15 @@ pub(super) struct Device {
     pub(super) default_columns: i32,
     pub(super) debug: bool,
 }
-use crate::ffi::libc_ext::sscanf;
 unsafe fn dimension(name: &CStr) -> Option<i32> {
-    unsafe {
-        let text = crate::environment::reovim_os_getenv_noalloc(name.as_ptr().cast());
-        if text.is_null() {
-            return None;
-        }
-        let (mut value, mut consumed) = (0i32, 0i32);
-        let found = sscanf(
-            text,
-            c"%d%n".as_ptr().cast(),
-            &mut value as *mut i32,
-            &mut consumed as *mut i32,
-        );
-        (found == 1 && consumed != 0).then_some(value)
+    // SAFETY: `name` is a valid CStr and `reovim_os_getenv_noalloc` returns null or a NUL-terminated C string.
+    let text = unsafe { crate::environment::reovim_os_getenv_noalloc(name.as_ptr().cast()) };
+    if text.is_null() {
+        return None;
     }
+    // SAFETY: `text` is non-null and NUL-terminated from `reovim_os_getenv_noalloc`.
+    let bytes = unsafe { CStr::from_ptr(text.cast()).to_bytes() };
+    crate::api::command::parse_c_decimal_opt(bytes)
 }
 pub(super) unsafe extern "C" fn reovim_tui_guess_size(tui: Tui) {
     unsafe {

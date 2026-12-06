@@ -1,7 +1,56 @@
 //! Prompt and immediate-keystroke controllers compose Rust input and command-line kernels.
 use super::{buffer, os};
 use crate::allocation::{self};
-use crate::ffi::libc_ext::atoi;
+
+/// Pure Safe Rust equivalent of C `atoi` (leading ASCII whitespace, optional sign, base-10 digits).
+fn parse_c_atoi(bytes: &[u8]) -> i32 {
+    let mut i = 0;
+    while i < bytes.len() && matches!(bytes[i], b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c) {
+        i += 1;
+    }
+    let negative = if i < bytes.len() && bytes[i] == b'-' {
+        i += 1;
+        true
+    } else {
+        if i < bytes.len() && bytes[i] == b'+' {
+            i += 1;
+        }
+        false
+    };
+    let digit_start = i;
+    let limit: u64 = if negative {
+        (i64::MAX as u64) + 1
+    } else {
+        i64::MAX as u64
+    };
+    let mut acc: u64 = 0;
+    let mut overflow = false;
+    while i < bytes.len() && bytes[i].is_ascii_digit() {
+        let d = (bytes[i] - b'0') as u64;
+        if !overflow {
+            match acc.checked_mul(10).and_then(|v| v.checked_add(d)) {
+                Some(v) if v <= limit => acc = v,
+                _ => overflow = true,
+            }
+        }
+        i += 1;
+    }
+    if i == digit_start {
+        return 0;
+    }
+    let value = if overflow {
+        if negative { i64::MIN } else { i64::MAX }
+    } else if negative {
+        if acc == (i64::MAX as u64) + 1 {
+            i64::MIN
+        } else {
+            -(acc as i64)
+        }
+    } else {
+        acc as i64
+    };
+    value as i32
+}
 
 /// Pure Safe Rust formatter for a single-`%s` C format template (preserving `translate()` i18n
 /// templates, `%%` escapes, and arbitrary non-UTF-8 raw bytes).
@@ -263,7 +312,7 @@ pub unsafe extern "C" fn reovim_prompt_for_input(
             result = if one_key {
                 *response.cast::<i8>() as i32
             } else {
-                atoi(response)
+                parse_c_atoi(core::ffi::CStr::from_ptr(response.cast()).to_bytes())
             };
             allocation::reovim_xfree(response.cast());
         }
@@ -277,7 +326,17 @@ pub unsafe extern "C" fn reovim_prompt_for_input(
 
 #[cfg(test)]
 mod prompt_safe_tests {
-    use super::format_single_str_template_into;
+    use super::{format_single_str_template_into, parse_c_atoi};
+
+    #[test]
+    fn parse_c_atoi_matches_c_semantics() {
+        assert_eq!(parse_c_atoi(b"0"), 0);
+        assert_eq!(parse_c_atoi(b"  42px"), 42);
+        assert_eq!(parse_c_atoi(b"\t-17"), -17);
+        assert_eq!(parse_c_atoi(b"+9"), 9);
+        assert_eq!(parse_c_atoi(b"   "), 0);
+        assert_eq!(parse_c_atoi(b"abc"), 0);
+    }
 
     #[test]
     fn formats_translated_yesno_template_preserving_raw_bytes_and_truncating() {

@@ -973,7 +973,65 @@ pub struct FilterOptions {
     pub pattern: String,
     pub force: bool,
 }
-use crate::ffi::libc_ext::strtol;
+/// Pure Safe Rust equivalent of C `strtol(s, &endptr, 10)` on LP64.
+/// Returns `(value, consumed_bytes)` where `consumed_bytes == 0` when no digits were parsed.
+pub(crate) fn parse_c_strtol_base10(bytes: &[u8]) -> (i64, usize) {
+    let mut i = 0;
+    while i < bytes.len() && matches!(bytes[i], b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c) {
+        i += 1;
+    }
+    let negative = if i < bytes.len() && bytes[i] == b'-' {
+        i += 1;
+        true
+    } else {
+        if i < bytes.len() && bytes[i] == b'+' {
+            i += 1;
+        }
+        false
+    };
+    let digit_start = i;
+    let limit: u64 = if negative {
+        (i64::MAX as u64) + 1
+    } else {
+        i64::MAX as u64
+    };
+    let mut acc: u64 = 0;
+    let mut overflow = false;
+    while i < bytes.len() && bytes[i].is_ascii_digit() {
+        let d = (bytes[i] - b'0') as u64;
+        if !overflow {
+            match acc.checked_mul(10).and_then(|v| v.checked_add(d)) {
+                Some(v) if v <= limit => acc = v,
+                _ => overflow = true,
+            }
+        }
+        i += 1;
+    }
+    if i == digit_start {
+        return (0, 0);
+    }
+    let value = if overflow {
+        if negative { i64::MIN } else { i64::MAX }
+    } else if negative {
+        if acc == (i64::MAX as u64) + 1 {
+            i64::MIN
+        } else {
+            -(acc as i64)
+        }
+    } else {
+        acc as i64
+    };
+    (value, i)
+}
+
+pub(crate) fn parse_c_atoi(bytes: &[u8]) -> i32 {
+    parse_c_strtol_base10(bytes).0 as i32
+}
+
+pub(crate) fn parse_c_decimal_opt(bytes: &[u8]) -> Option<i32> {
+    let (value, consumed) = parse_c_strtol_base10(bytes);
+    (consumed != 0).then_some(value as i32)
+}
 unsafe fn reject_modifier(e: *mut Error, valid: bool, kind: &[u8], name: *const u8) -> bool {
     unsafe {
         if valid {
@@ -1091,11 +1149,14 @@ unsafe fn execute(
                         count = first.data.integer;
                     } else if first.kind == 4 {
                         let s = first.data.string;
-                        let mut end = ptr::null_mut();
-                        let n = strtol(s.data, &mut end, 10);
-                        if *end == 0 && s.size > 0 {
-                            numeric = true;
-                            count = n;
+                        if s.size > 0 && !s.data.is_null() {
+                            let raw = core::slice::from_raw_parts(s.data, s.size);
+                            let cstr_len = raw.iter().position(|&b| b == 0).unwrap_or(raw.len());
+                            let (n, consumed) = parse_c_strtol_base10(&raw[..cstr_len]);
+                            if consumed == cstr_len {
+                                numeric = true;
+                                count = n;
+                            }
                         }
                     }
                     if numeric && count >= 0 {
@@ -1575,5 +1636,36 @@ mod tests {
                 value.to_string().as_bytes()
             );
         }
+    }
+
+    #[test]
+    fn parse_c_strtol_and_atoi_parity() {
+        assert_eq!(super::parse_c_strtol_base10(b"42"), (42, 2));
+        assert_eq!(super::parse_c_strtol_base10(b"  -123abc"), (-123, 6));
+        assert_eq!(super::parse_c_strtol_base10(b"\t+007"), (7, 5));
+        assert_eq!(super::parse_c_strtol_base10(b"   "), (0, 0));
+        assert_eq!(super::parse_c_strtol_base10(b"+"), (0, 0));
+        assert_eq!(super::parse_c_strtol_base10(b"-"), (0, 0));
+        assert_eq!(super::parse_c_strtol_base10(b""), (0, 0));
+        assert_eq!(
+            super::parse_c_strtol_base10(b"9223372036854775807"),
+            (i64::MAX, 19)
+        );
+        assert_eq!(
+            super::parse_c_strtol_base10(b"-9223372036854775808"),
+            (i64::MIN, 20)
+        );
+        assert_eq!(
+            super::parse_c_strtol_base10(b"99999999999999999999999x"),
+            (i64::MAX, 23)
+        );
+        assert_eq!(
+            super::parse_c_strtol_base10(b"-99999999999999999999999"),
+            (i64::MIN, 24)
+        );
+        assert_eq!(super::parse_c_atoi(b" 100 "), 100);
+        assert_eq!(super::parse_c_atoi(b"abc"), 0);
+        assert_eq!(super::parse_c_decimal_opt(b" 80x"), Some(80));
+        assert_eq!(super::parse_c_decimal_opt(b"   "), None);
     }
 }

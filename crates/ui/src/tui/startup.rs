@@ -63,7 +63,6 @@ pub(super) struct Startup {
     pub(super) stdout_fd: i32,
     pub(super) intr: i32,
 }
-use crate::ffi::libc_ext::strtol;
 struct Env(*mut u8);
 impl Env {
     fn get(name: &CStr) -> Self {
@@ -80,7 +79,7 @@ impl Env {
         if self.0.is_null() {
             fallback
         } else {
-            unsafe { strtol(self.0, ptr::null_mut(), 10) as i32 }
+            crate::api::command::parse_c_atoi(self.bytes())
         }
     }
 }

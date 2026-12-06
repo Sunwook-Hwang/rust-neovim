@@ -1,6 +1,6 @@
 //! Ex sign parsing/completion and list traversals retain the original mutation order.
 use super::*;
-use crate::ffi::libc_ext::atoi;
+use crate::api::command::parse_c_atoi;
 use crate::{
     text::{reovim_text_skiptowhite as end_word, reovim_text_skipwhite as white},
     value::abi_types::Exarg,
@@ -169,7 +169,7 @@ pub unsafe extern "C" fn sign_define_cmd(name: *const u8, mut line: *mut u8) {
             if let Some(i) = keys.iter().position(|s| starts(arg, s)) {
                 attrs[i] = arg.add(keys[i].len());
             } else if starts(arg, b"priority=") {
-                priority = atoi(arg.add(9));
+                priority = parse_c_atoi(CStr::from_ptr(arg.add(9).cast()).to_bytes());
             } else {
                 report_sign_error(9, arg);
                 return;
@@ -293,7 +293,7 @@ pub unsafe extern "C" fn parse_sign_cmd_args(
         while *arg != 0 {
             if starts(arg, b"line=") {
                 arg = arg.add(5);
-                *line = atoi(arg);
+                *line = parse_c_atoi(CStr::from_ptr(arg.cast()).to_bytes());
                 arg = end_word(arg);
                 has_line = true;
             } else if *arg == b'*' && cmd == 4 {
@@ -325,7 +325,7 @@ pub unsafe extern "C" fn parse_sign_cmd_args(
                 }
             } else if starts(arg, b"priority=") {
                 arg = arg.add(9);
-                *priority = atoi(arg);
+                *priority = parse_c_atoi(CStr::from_ptr(arg.cast()).to_bytes());
                 arg = end_word(arg);
             } else if starts(arg, b"file=") {
                 arg = arg.add(5);
