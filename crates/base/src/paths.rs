@@ -4,7 +4,7 @@ pub mod directory;
 use crate::grapheme::{Break, decoded_cluster};
 use crate::render::decode_bounded;
 use crate::text::length;
-use crate::text_unicode::{equals, starts};
+use crate::text_unicode::starts;
 use std::ptr;
 pub type Alpha = unsafe extern "C" fn(i32) -> i32;
 pub type Compare = unsafe extern "C" fn(*const u8, *const u8, usize) -> i32;
@@ -25,7 +25,183 @@ pub extern "C" fn reovim_path_list_separator(c: i32, flags: u32) -> bool {
     c == if flags & UNIX != 0 { 58 } else { 59 }
 }
 #[inline]
-unsafe fn head(p: *const u8, flags: u32, alpha: Alpha) -> bool {
+unsafe fn c_bytes<'a>(p: *const u8) -> &'a [u8] {
+    // SAFETY: caller guarantees `p` is a readable NUL-terminated byte string.
+    unsafe { core::slice::from_raw_parts(p, length(p)) }
+}
+
+#[inline]
+fn past_head_offset(bytes: &[u8], flags: u32, mut is_alpha: impl FnMut(u8) -> bool) -> usize {
+    let mut i = 0;
+    if flags & WINDOWS != 0 && bytes.len() >= 2 && is_alpha(bytes[0]) && bytes[1] == b':' {
+        i = 2;
+    }
+    while i < bytes.len() && separator(i32::from(bytes[i]), flags, false) {
+        i += 1;
+    }
+    i
+}
+
+#[inline]
+fn tail_offset(bytes: &[u8], head_end: usize, flags: u32) -> usize {
+    let rest = &bytes[head_end..];
+    if flags & UNIX != 0 {
+        return match rest.iter().rposition(|&b| b == b'/') {
+            Some(pos) => head_end + pos + 1,
+            None => head_end,
+        };
+    }
+    let mut last = head_end;
+    for (idx, &b) in rest.iter().enumerate() {
+        if separator(i32::from(b), flags, true) {
+            last = head_end + idx + 1;
+        }
+    }
+    last
+}
+
+#[inline]
+fn next_offset(bytes: &[u8], flags: u32) -> usize {
+    if flags & UNIX != 0 {
+        return match bytes.iter().position(|&b| b == b'/') {
+            Some(pos) => pos + 1,
+            None => bytes.len(),
+        };
+    }
+    match bytes
+        .iter()
+        .position(|&b| separator(i32::from(b), flags, false))
+    {
+        Some(pos) => pos + 1,
+        None => bytes.len(),
+    }
+}
+
+#[inline]
+fn drive_bytes(bytes: &[u8]) -> bool {
+    bytes.len() >= 2
+        && bytes[0].is_ascii_alphabetic()
+        && matches!(bytes[1], b':' | b'|')
+        && (bytes.len() == 2 || matches!(bytes[2], b'/' | b'\\' | b'?' | b'#'))
+}
+
+#[inline]
+fn url_bytes(bytes: &[u8]) -> i32 {
+    if bytes.starts_with(b":/") {
+        1
+    } else if bytes.starts_with(b":\\\\") {
+        2
+    } else {
+        0
+    }
+}
+
+#[inline]
+fn with_url_bytes(bytes: &[u8]) -> i32 {
+    if bytes.len() < 2 || !bytes[0].is_ascii_alphabetic() || bytes[1] == b':' {
+        return 0;
+    }
+    let mut i = 1;
+    while i < bytes.len()
+        && (bytes[i].is_ascii_alphanumeric() || matches!(bytes[i], b'+' | b'-' | b'.'))
+    {
+        i += 1;
+    }
+    if matches!(bytes[i - 1], b'+' | b'-' | b'.') {
+        0
+    } else {
+        url_bytes(&bytes[i..])
+    }
+}
+
+#[inline]
+fn wild_bytes(bytes: &[u8], flags: u32, mode: i32) -> bool {
+    let mut i = 0;
+    while i < bytes.len() {
+        let c = bytes[i];
+        if c == b'\\' && i + 1 < bytes.len() && (mode == 2 || flags & UNIX != 0) {
+            i += 2;
+            continue;
+        }
+        let matches = if mode == 2 {
+            c == b'$'
+        } else if mode == 1 {
+            matches!(c, b'*' | b'?' | b'[') || (flags & UNIX != 0 && c == b'{')
+        } else {
+            matches!(c, b'*' | b'?' | b'[' | b'`' | b'$')
+                || (flags & UNIX != 0 && matches!(c, b'{' | b'\''))
+                || (c == b'~' && i + 1 < bytes.len())
+        };
+        if matches {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+#[inline]
+fn special_wild_bytes(bytes: &[u8], chars: &[u8], notfound: bool) -> bool {
+    let mut i = 0;
+    let mut check_braces = notfound;
+    while i < bytes.len() && !matches!(bytes[i], b'\r' | b'\n') {
+        let c = bytes[i];
+        if c == b'\\' && i + 1 < bytes.len() && !matches!(bytes[i + 1], b'\r' | b'\n') {
+            i += 2;
+            continue;
+        }
+        if chars.contains(&c) {
+            if c != b'{' {
+                return true;
+            }
+            if check_braces {
+                if bytes[i..].contains(&b'}') {
+                    return true;
+                }
+                check_braces = false;
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
+#[inline]
+fn append_bytes(buf: &mut [u8], mut used: usize, extra: &[u8], flags: u32, pathsep: &[u8]) -> i32 {
+    if extra.is_empty() || extra == b"." {
+        return 1;
+    }
+    if used > 0 && !separator(i32::from(buf[used - 1] as std::ffi::c_char), flags, true) {
+        if used + pathsep.len() + 1 > buf.len() {
+            return 0;
+        }
+        buf[used..used + pathsep.len()].copy_from_slice(pathsep);
+        used += pathsep.len();
+        buf[used] = 0;
+    }
+    if used + extra.len() + 1 > buf.len() {
+        return 0;
+    }
+    buf[used..used + extra.len()].copy_from_slice(extra);
+    buf[used + extra.len()] = 0;
+    1
+}
+
+#[inline]
+pub unsafe fn tail(p: *const u8, flags: u32, alpha: Alpha) -> *const u8 {
+    if p.is_null() {
+        return c"".as_ptr().cast();
+    }
+    // SAFETY: `p` is non-null and NUL-terminated; `alpha` obeys the host predicate contract.
+    unsafe {
+        let bytes = c_bytes(p);
+        let head_end = past_head_offset(bytes, flags, |b| alpha(i32::from(b)) != 0);
+        p.add(tail_offset(bytes, head_end, flags))
+    }
+}
+/// # Safety
+/// p is readable through NUL; alpha is the host's unsigned-byte isalpha predicate.
+pub unsafe extern "C" fn reovim_path_head(p: *const u8, flags: u32, alpha: Alpha) -> bool {
     // SAFETY: the second byte is read only after a non-NUL alphabetic first byte.
     unsafe {
         if flags & WINDOWS != 0 {
@@ -35,70 +211,15 @@ unsafe fn head(p: *const u8, flags: u32, alpha: Alpha) -> bool {
         }
     }
 }
-#[inline]
-unsafe fn past_head(mut p: *const u8, flags: u32, alpha: Alpha) -> *const u8 {
-    // SAFETY: head and separator probes stay within the terminated input.
-    unsafe {
-        if flags & WINDOWS != 0 && head(p, flags, alpha) {
-            p = p.add(2);
-        }
-        while separator(i32::from(*p), flags, false) {
-            p = p.add(1);
-        }
-        p
-    }
-}
-#[inline]
-pub unsafe fn tail(p: *const u8, flags: u32, alpha: Alpha) -> *const u8 {
-    // SAFETY: ASCII separators never belong to the middle of a cluster.
-    unsafe {
-        if p.is_null() {
-            return c"".as_ptr().cast();
-        }
-        let mut p = past_head(p, flags, alpha);
-        if flags & UNIX != 0 {
-            let first = crate::text_unicode::reovim_text_strchr(p, i32::from(b'/'));
-            if first.is_null() {
-                return p;
-            }
-            let mut remaining = length(first);
-            let mut end = first.add(remaining);
-            while remaining >= 8 {
-                let word =
-                    end.sub(8).cast::<u64>().read_unaligned() ^ u64::from_ne_bytes([b'/'; 8]);
-                // Subtracting one from each byte exposes a zero byte in its high bit.
-                if word.wrapping_sub(0x0101_0101_0101_0101) & !word & 0x8080_8080_8080_8080 != 0 {
-                    break;
-                }
-                remaining -= 8;
-                end = end.sub(8);
-            }
-            while *end.sub(1) != b'/' {
-                end = end.sub(1);
-            }
-            return end;
-        }
-        let mut last = p;
-        while *p != 0 {
-            if separator(i32::from(*p), flags, true) {
-                last = p.add(1);
-            }
-            p = p.add(1);
-        }
-        last
-    }
-}
-/// # Safety
-/// p is readable through NUL; alpha is the host's unsigned-byte isalpha predicate.
-pub unsafe extern "C" fn reovim_path_head(p: *const u8, flags: u32, alpha: Alpha) -> bool {
-    // SAFETY: caller supplies the original terminated pathname.
-    unsafe { head(p, flags, alpha) }
-}
 /// # Safety
 /// p is terminated; alpha has the same contract as reovim_path_head.
 pub unsafe extern "C" fn reovim_path_past_head(p: *const u8, flags: u32, alpha: Alpha) -> *mut u8 {
-    // SAFETY: the result aliases the original pathname.
-    unsafe { past_head(p, flags, alpha).cast_mut() }
+    // SAFETY: `p` is NUL-terminated; returned pointer aliases `p`.
+    unsafe {
+        let bytes = c_bytes(p);
+        p.add(past_head_offset(bytes, flags, |b| alpha(i32::from(b)) != 0))
+            .cast_mut()
+    }
 }
 /// # Safety
 /// p is null or terminated; alpha has the same host predicate contract.
@@ -109,14 +230,15 @@ pub unsafe extern "C" fn reovim_path_tail(p: *const u8, flags: u32, alpha: Alpha
 /// # Safety
 /// p is terminated and nonnull; alpha has the same predicate contract.
 pub unsafe extern "C" fn reovim_path_tail_sep(p: *mut u8, flags: u32, alpha: Alpha) -> *mut u8 {
-    // SAFETY: backward separator reads cannot cross the pathname head.
+    // SAFETY: `p` is non-null and NUL-terminated; backward scan stays in `head_end..=tail_pos`.
     unsafe {
-        let start = past_head(p, flags, alpha);
-        let mut last = tail(p, flags, alpha);
-        while last > start && separator(i32::from(*last.sub(1)), flags, false) {
-            last = last.sub(1);
+        let bytes = c_bytes(p);
+        let head_end = past_head_offset(bytes, flags, |b| alpha(i32::from(b)) != 0);
+        let mut last = tail_offset(bytes, head_end, flags);
+        while last > head_end && separator(i32::from(bytes[last - 1]), flags, false) {
+            last -= 1;
         }
-        last.cast_mut()
+        p.add(last)
     }
 }
 /// # Safety
@@ -131,65 +253,52 @@ pub unsafe extern "C" fn reovim_path_invocation(
 ) -> *const u8 {
     // SAFETY: scans stop at NUL or ASCII space.
     unsafe {
-        let mut p = past_head(p, flags, alpha);
-        let mut last = p;
-        while *p != 0 && *p != b' ' {
-            if separator(i32::from(*p), flags, true) {
+        let bytes = c_bytes(p);
+        let mut idx = past_head_offset(bytes, flags, |b| alpha(i32::from(b)) != 0);
+        let mut last = idx;
+        while idx < bytes.len() && bytes[idx] != b' ' {
+            if separator(i32::from(bytes[idx]), flags, true) {
                 // The original invocation tail follows the entire separator cluster.
-                let n = decoded_cluster::<false>(p, usize::MAX, (1, i32::from(*p)), breaks, arabic);
-                p = p.add(n);
-                last = p;
+                let n = decoded_cluster::<false>(
+                    p.add(idx),
+                    usize::MAX,
+                    (1, i32::from(bytes[idx])),
+                    breaks,
+                    arabic,
+                );
+                idx += n;
+                last = idx;
             } else {
-                p = p.add(1);
+                idx += 1;
             }
         }
         if !len.is_null() {
-            *len = p.offset_from(last) as usize;
+            *len = idx - last;
         }
-        last
+        p.add(last)
     }
 }
 /// # Safety
 /// p is a terminated pathname.
 pub unsafe extern "C" fn reovim_path_next(p: *const u8, flags: u32) -> *const u8 {
-    // SAFETY: ASCII separators cannot be swallowed by cluster traversal.
+    // SAFETY: `p` is NUL-terminated; ASCII separators cannot be swallowed by cluster traversal.
     unsafe {
-        if flags & UNIX != 0 {
-            let slash = crate::text_unicode::reovim_text_strchr(p, i32::from(b'/'));
-            return if slash.is_null() {
-                p.add(length(p))
-            } else {
-                slash.add(1)
-            };
-        }
-        let mut p = p;
-        while *p != 0 && !separator(i32::from(*p), flags, false) {
-            p = p.add(1);
-        }
-        if *p != 0 {
-            p = p.add(1);
-        }
-        p
-    }
-}
-#[inline]
-unsafe fn drive(p: *const u8, len: usize) -> bool {
-    // SAFETY: all fixed-position probes are checked against len.
-    unsafe {
-        len >= 2
-            && (*p).is_ascii_alphabetic()
-            && matches!(*p.add(1), b':' | b'|')
-            && (len == 2 || matches!(*p.add(2), b'/' | b'\\' | b'?' | b'#'))
+        let bytes = c_bytes(p);
+        p.add(next_offset(bytes, flags))
     }
 }
 /// # Safety
 /// p has len readable bytes.
 pub unsafe extern "C" fn reovim_path_drive(p: *const u8, len: usize) -> bool {
-    // SAFETY: drive performs bounded probes.
-    unsafe { drive(p, len) }
+    if len < 2 {
+        return false;
+    }
+    // SAFETY: caller guarantees `p` has `len` readable bytes.
+    drive_bytes(unsafe { core::slice::from_raw_parts(p, len) })
 }
-#[inline]
-unsafe fn url(p: *const u8) -> i32 {
+/// # Safety
+/// p is terminated through the URL prefix probe.
+pub unsafe extern "C" fn reovim_path_url(p: *const u8) -> i32 {
     // SAFETY: short-circuit probes stop at earlier NUL/mismatch.
     unsafe {
         if starts(p, b":/") {
@@ -201,35 +310,16 @@ unsafe fn url(p: *const u8) -> i32 {
         }
     }
 }
-/// # Safety
-/// p is terminated through the URL prefix probe.
-pub unsafe extern "C" fn reovim_path_url(p: *const u8) -> i32 {
-    // SAFETY: caller supplies the prefix boundary.
-    unsafe { url(p) }
-}
 #[inline]
 pub unsafe fn with_url(p: *const u8) -> i32 {
-    // SAFETY: every scan/probe stops at the pathname NUL.
-    unsafe {
-        if !(*p).is_ascii_alphabetic() || *p.add(1) == b':' {
-            return 0;
-        }
-        let mut q = p.add(1);
-        while (*q).is_ascii_alphanumeric() || matches!(*q, b'+' | b'-' | b'.') {
-            q = q.add(1);
-        }
-        if matches!(*q.sub(1), b'+' | b'-' | b'.') {
-            0
-        } else {
-            url(q)
-        }
-    }
+    // SAFETY: caller guarantees `p` is a NUL-terminated pathname.
+    with_url_bytes(unsafe { c_bytes(p) })
 }
 /// # Safety
 /// p is a terminated pathname.
 pub unsafe extern "C" fn reovim_path_with_url(p: *const u8) -> i32 {
-    // SAFETY: with_url uses terminated scans.
-    unsafe { with_url(p) }
+    // SAFETY: caller guarantees `p` is a NUL-terminated pathname.
+    with_url_bytes(unsafe { c_bytes(p) })
 }
 #[inline]
 pub unsafe fn absolute(p: *const u8, flags: u32) -> bool {
@@ -256,36 +346,13 @@ pub unsafe extern "C" fn reovim_path_absolute(p: *const u8, flags: u32) -> bool 
 /// p is a terminated pathname.
 pub unsafe extern "C" fn reovim_path_abs_name(p: *const u8, flags: u32) -> bool {
     // SAFETY: both predicates stop at the pathname NUL.
-    unsafe { with_url(p) != 0 || absolute(p, flags) }
+    unsafe { with_url_bytes(c_bytes(p)) != 0 || absolute(p, flags) }
 }
 /// # Safety
 /// p is a terminated pathname. mode selects full wildcard, expansion or environment scan.
 pub unsafe extern "C" fn reovim_path_wild(p: *const u8, flags: u32, mode: i32) -> bool {
-    // SAFETY: escaped-byte probes require a non-NUL following byte.
-    unsafe {
-        let mut p = p;
-        while *p != 0 {
-            let c = *p;
-            if c == b'\\' && *p.add(1) != 0 && (mode == 2 || flags & UNIX != 0) {
-                p = p.add(2);
-                continue;
-            }
-            let matches = if mode == 2 {
-                c == b'$'
-            } else if mode == 1 {
-                matches!(c, b'*' | b'?' | b'[') || (flags & UNIX != 0 && c == b'{')
-            } else {
-                matches!(c, b'*' | b'?' | b'[' | b'`' | b'$')
-                    || (flags & UNIX != 0 && matches!(c, b'{' | b'\''))
-                    || (c == b'~' && *p.add(1) != 0)
-            };
-            if matches {
-                return true;
-            }
-            p = p.add(1);
-        }
-        false
-    }
+    // SAFETY: caller guarantees `p` is a NUL-terminated pathname.
+    wild_bytes(unsafe { c_bytes(p) }, flags, mode)
 }
 /// # Safety
 /// p and special are terminated byte strings; notfound is the original EW_NOTFOUND flag.
@@ -294,31 +361,9 @@ pub unsafe extern "C" fn reovim_path_special_wild(
     special: *const u8,
     notfound: bool,
 ) -> bool {
-    // SAFETY: all scans are terminated and CR/LF terminate the shell wildcard scan.
-    unsafe {
-        let chars = std::slice::from_raw_parts(special, length(special));
-        let mut p = p;
-        let mut check_braces = notfound;
-        while *p != 0 && !matches!(*p, b'\r' | b'\n') {
-            if *p == b'\\' && !matches!(*p.add(1), 0 | b'\r' | b'\n') {
-                p = p.add(2);
-                continue;
-            }
-            if chars.contains(&*p) {
-                if *p != b'{' {
-                    return true;
-                }
-                if check_braces {
-                    if !crate::text_unicode::reovim_text_strchr(p, i32::from(b'}')).is_null() {
-                        return true;
-                    }
-                    check_braces = false;
-                }
-            }
-            p = p.add(1);
-        }
-        false
-    }
+    // SAFETY: caller guarantees `p` and `special` are NUL-terminated byte strings.
+    let (bytes, chars) = unsafe { (c_bytes(p), c_bytes(special)) };
+    special_wild_bytes(bytes, chars, notfound)
 }
 /// # Safety
 /// base..p lies in one pathname allocation, and p is readable.
@@ -386,34 +431,21 @@ pub unsafe extern "C" fn reovim_path_append(
     flags: u32,
     pathsep: *const u8,
 ) -> i32 {
-    // SAFETY: capacity is checked before both writes; failure may leave an added separator.
-    unsafe {
-        if *extra == 0 || equals(extra, b".") {
+    // SAFETY: `path` has `max` writable bytes with a NUL; `extra` and `pathsep` are disjoint NUL-terminated strings.
+    let (buf, used, extra_bytes, sep_bytes) = unsafe {
+        let extra_bytes = c_bytes(extra);
+        if extra_bytes.is_empty() || extra_bytes == b"." {
             return 1;
         }
-        let mut used = length(path);
-        let len = length(extra);
-        if used > 0
-            && !separator(
-                i32::from(*path.add(used - 1) as std::ffi::c_char),
-                flags,
-                true,
-            )
-        {
-            let sep_len = length(pathsep);
-            if used + sep_len + 1 > max {
-                return 0;
-            }
-            ptr::copy_nonoverlapping(pathsep, path.add(used), sep_len);
-            used += sep_len;
-            *path.add(used) = 0;
-        }
-        if used + len + 1 > max {
-            return 0;
-        }
-        ptr::copy_nonoverlapping(extra, path.add(used), len + 1);
-        1
-    }
+        let used = length(path);
+        (
+            core::slice::from_raw_parts_mut(path, max),
+            used,
+            extra_bytes,
+            c_bytes(pathsep),
+        )
+    };
+    append_bytes(buf, used, extra_bytes, flags, sep_bytes)
 }
 /// # Safety
 /// full is null or terminated, dir is terminated; compare is path_fnamencmp and
@@ -425,6 +457,7 @@ pub unsafe extern "C" fn reovim_path_shorten(
     alpha: Alpha,
     compare: Compare,
 ) -> *mut u8 {
+    // SAFETY: delegates to `shorten` with the caller's FFI compare callback.
     unsafe { shorten(full, dir, flags, alpha, |a, b, n| compare(a, b, n)) }
 }
 
@@ -435,29 +468,32 @@ pub unsafe fn shorten(
     alpha: Alpha,
     compare: impl FnOnce(*const u8, *const u8, usize) -> i32,
 ) -> *mut u8 {
+    if full.is_null() {
+        return ptr::null_mut();
+    }
     // SAFETY: comparison validates the prefix before reading its following separator.
     unsafe {
-        if full.is_null() {
-            return ptr::null_mut();
-        }
-        let n = length(dir);
+        let dir_bytes = c_bytes(dir);
+        let n = dir_bytes.len();
         if compare(dir, full, n) != 0 {
             return ptr::null_mut();
         }
-        if n == reovim_path_head_length(flags) as usize && head(dir, flags, alpha) {
+        if n == reovim_path_head_length(flags) as usize && reovim_path_head(dir, flags, alpha) {
             return full.add(n);
         }
-        let mut p = full.add(n);
-        if !separator(i32::from(*p as std::ffi::c_char), flags, false) {
+        let full_bytes = c_bytes(full);
+        if n >= full_bytes.len()
+            || !separator(i32::from(full_bytes[n] as std::ffi::c_char), flags, false)
+        {
             return ptr::null_mut();
         }
-        loop {
-            p = p.add(1);
-            if !separator(i32::from(*p as std::ffi::c_char), flags, true) {
-                break;
-            }
+        let mut idx = n + 1;
+        while idx < full_bytes.len()
+            && separator(i32::from(full_bytes[idx] as std::ffi::c_char), flags, true)
+        {
+            idx += 1;
         }
-        p
+        full.add(idx)
     }
 }
 

@@ -3,25 +3,6 @@ use crate::utf8::byte_length;
 use std::ffi::c_int;
 type Compose = unsafe extern "C" fn(*const u8, *const u8, *mut i32) -> bool;
 
-#[inline]
-unsafe fn cluster_length<const BOUNDED: bool>(
-    p: *const u8,
-    size: usize,
-    compose: Compose,
-) -> c_int {
-    // SAFETY: exported entry points guarantee a bounded or terminated string.
-    unsafe {
-        if size == 0 || *p == 0 {
-            return 0;
-        }
-        let first = *p;
-        if first < 0x80 && (size == 1 || *p.add(1) < 0x80) {
-            return 1;
-        }
-        cluster_from_length::<BOUNDED>(p, size, byte_length(p, size), compose)
-    }
-}
-
 // Reuse the first decoding pass when the caller also needs the character.
 #[inline]
 pub unsafe fn cluster_from_length<const BOUNDED: bool>(
@@ -30,6 +11,7 @@ pub unsafe fn cluster_from_length<const BOUNDED: bool>(
     len: usize,
     compose: Compose,
 ) -> c_int {
+    // SAFETY: caller supplies the same byte length and bounds as `cluster_from_length_with`.
     unsafe {
         cluster_from_length_with::<BOUNDED>(p, size, len, |first, second, state| {
             compose(first, second, state)
@@ -45,7 +27,7 @@ pub unsafe fn cluster_from_length_with<const BOUNDED: bool>(
     mut len: usize,
     mut compose: impl FnMut(*const u8, *const u8, *mut i32) -> bool,
 ) -> c_int {
-    // SAFETY: caller supplies the same byte length and bounds as cluster_length.
+    // SAFETY: caller supplies the same byte length and bounds as `reovim_utfc_ptr2len*`.
     unsafe {
         let first = *p;
         if first == 0 {
@@ -91,7 +73,16 @@ pub unsafe fn cluster_from_length_with<const BOUNDED: bool>(
 /// retain the state pointer. Legacy 5/6-byte encodings are intentionally kept.
 pub unsafe extern "C" fn reovim_utfc_ptr2len(p: *const u8, compose: Compose) -> c_int {
     // SAFETY: the caller provides a terminated string and valid callback.
-    unsafe { cluster_length::<false>(p, usize::MAX, compose) }
+    unsafe {
+        let first = *p;
+        if first == 0 {
+            return 0;
+        }
+        if first < 0x80 && *p.add(1) < 0x80 {
+            return 1;
+        }
+        cluster_from_length::<false>(p, usize::MAX, byte_length(p, usize::MAX), compose)
+    }
 }
 
 /// Return the first cluster's byte length within `size`, or zero for size <= 0.
@@ -108,8 +99,18 @@ pub unsafe extern "C" fn reovim_utfc_ptr2len_len(
     if size <= 0 {
         return 0;
     }
+    let size = size as usize;
     // SAFETY: the caller supplies a bounded/terminated string and callback.
-    unsafe { cluster_length::<true>(p, size as usize, compose) }
+    unsafe {
+        let first = *p;
+        if first == 0 {
+            return 0;
+        }
+        if first < 0x80 && (size == 1 || *p.add(1) < 0x80) {
+            return 1;
+        }
+        cluster_from_length::<true>(p, size, byte_length(p, size), compose)
+    }
 }
 
 /// utf8proc's stateful break predicate. The state pointer may be null.

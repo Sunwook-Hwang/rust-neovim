@@ -66,30 +66,36 @@ pub extern "C" fn reovim_text_charlen(c: i32) -> i32 {
     charlen(c) as i32
 }
 
+#[inline]
+fn valid_utf8_bytes(bytes: &[u8]) -> bool {
+    let mut i = 0;
+    while i < bytes.len() {
+        let lead = bytes[i];
+        let n = lead_length(lead);
+        if (lead >= 128 && n == 1) || bytes.len() - i < n {
+            return false;
+        }
+        if bytes[i + 1..i + n].iter().any(|&b| b & 0xc0 != 0x80) {
+            return false;
+        }
+        i += n;
+    }
+    true
+}
+
 /// # Safety
 /// p is terminated when end is null; otherwise p..end is a readable byte region.
 pub unsafe extern "C" fn reovim_text_valid(p: *const u8, end: *const u8) -> bool {
-    // SAFETY: continuation reads stop on invalid bytes/NUL or the provided bound.
-    unsafe {
-        let mut p = p;
-        while if end.is_null() { *p != 0 } else { p < end } {
-            let lead = *p;
-            let n = lead_length(lead);
-            if lead >= 128 && n == 1 {
-                return false;
-            }
-            if !end.is_null() && end.offset_from(p) < n as isize {
-                return false;
-            }
-            for i in 1..n {
-                if *p.add(i) & 0xc0 != 0x80 {
-                    return false;
-                }
-            }
-            p = p.add(n);
-        }
-        true
-    }
+    // SAFETY: caller guarantees `p` is NUL-terminated when `end` is null, else `p..end` is readable.
+    let bytes = unsafe {
+        let len = if end.is_null() {
+            crate::text::length(p)
+        } else {
+            end.offset_from(p).max(0) as usize
+        };
+        core::slice::from_raw_parts(p, len)
+    };
+    valid_utf8_bytes(bytes)
 }
 
 #[inline]
@@ -154,7 +160,7 @@ pub unsafe extern "C" fn reovim_text_clusters(
                 crate::text::length(p)
             };
             // A following combining character may attach to the last ASCII base.
-            offset = ascii_run(p, len) - 1;
+            offset = ascii_run_bytes(core::slice::from_raw_parts(p, len)) - 1;
             count = offset as i32;
         }
         while *p.add(offset) != 0 && (!bounded || (offset as isize) < limit as isize) {
@@ -185,22 +191,24 @@ unsafe fn unit_info(p: *const u8, remaining: usize) -> (usize, usize) {
 }
 
 #[inline]
-pub unsafe fn ascii_run(p: *const u8, len: usize) -> usize {
-    // SAFETY: the caller supplies len readable bytes. Zero is an ASCII byte.
-    // Unaligned word reads stay inside that region, including page boundaries.
-    unsafe {
-        let mut n = 0;
-        while len - n >= 8 {
-            if ptr::read_unaligned(p.add(n).cast::<u64>()) & 0x8080_8080_8080_8080 != 0 {
-                break;
-            }
-            n += 8;
+pub fn ascii_run_bytes(bytes: &[u8]) -> usize {
+    let mut n = 0;
+    for chunk in bytes.as_chunks::<8>().0 {
+        if u64::from_ne_bytes(*chunk) & 0x8080_8080_8080_8080 != 0 {
+            break;
         }
-        while n < len && *p.add(n) < 128 {
-            n += 1;
-        }
-        n
+        n += 8;
     }
+    while n < bytes.len() && bytes[n] < 128 {
+        n += 1;
+    }
+    n
+}
+
+#[inline]
+pub unsafe fn ascii_run(p: *const u8, len: usize) -> usize {
+    // SAFETY: caller supplies `len` readable bytes.
+    ascii_run_bytes(unsafe { core::slice::from_raw_parts(p, len) })
 }
 
 /// # Safety
@@ -305,6 +313,39 @@ pub struct CharBounds {
     pub begin_off: i8,
     pub end_off: i8,
 }
+#[inline]
+fn cp_bounds_bytes(bytes: &[u8], offset: usize, size: usize) -> CharBounds {
+    let invalid = CharBounds {
+        begin_off: 0,
+        end_off: 1,
+    };
+    if bytes[offset] < 128 {
+        return invalid;
+    }
+    let max_back = offset.min(5);
+    let mut back = 0usize;
+    while bytes[offset - back] & 0xc0 == 0x80 {
+        if back == max_back {
+            return invalid;
+        }
+        back += 1;
+    }
+    let end = lead_length(bytes[offset - back]) as isize - back as isize;
+    if end <= 0 || end > size as isize {
+        return invalid;
+    }
+    if bytes[offset + 1..offset + end as usize]
+        .iter()
+        .any(|&b| b & 0xc0 != 0x80)
+    {
+        return invalid;
+    }
+    CharBounds {
+        begin_off: back as i8,
+        end_off: end as i8,
+    }
+}
+
 /// # Safety
 /// base..p+size is readable, base<=p, size>0, and offsets fit C's int contract.
 pub unsafe extern "C" fn reovim_text_cp_bounds(
@@ -312,37 +353,15 @@ pub unsafe extern "C" fn reovim_text_cp_bounds(
     p: *const u8,
     size: i32,
 ) -> CharBounds {
-    // SAFETY: reverse and continuation reads remain inside the host's bounds.
-    unsafe {
-        let invalid = || CharBounds {
-            begin_off: 0,
-            end_off: 1,
-        };
-        if *p < 128 {
-            return invalid();
-        }
-        let max = -(p.offset_from(base) as i32).min(5);
-        let mut first = 0isize;
-        while *p.offset(first) & 0xc0 == 0x80 {
-            if first == max as isize {
-                return invalid();
-            }
-            first -= 1;
-        }
-        let end = lead_length(*p.offset(first)) as isize + first;
-        if end <= 0 || end > size as isize {
-            return invalid();
-        }
-        for i in 1..end {
-            if *p.offset(i) & 0xc0 != 0x80 {
-                return invalid();
-            }
-        }
-        CharBounds {
-            begin_off: -first as i8,
-            end_off: end as i8,
-        }
-    }
+    // SAFETY: caller guarantees `base..p+size` is readable with `base <= p` and `size > 0`.
+    let (bytes, offset) = unsafe {
+        let offset = p.offset_from(base) as usize;
+        (
+            core::slice::from_raw_parts(base, offset + size as usize),
+            offset,
+        )
+    };
+    cp_bounds_bytes(bytes, offset, size as usize)
 }
 
 /// # Safety
@@ -372,6 +391,22 @@ pub unsafe extern "C" fn reovim_text_copy_char(
         *tp = tp.read().add(len);
     }
 }
+#[inline]
+fn remove_bom_bytes(bytes: &mut [u8]) -> usize {
+    let mut src = 0;
+    let mut dst = 0;
+    while src < bytes.len() {
+        if bytes[src..].starts_with(&[0xef, 0xbb, 0xbf]) {
+            src += 3;
+        } else {
+            bytes[dst] = bytes[src];
+            dst += 1;
+            src += 1;
+        }
+    }
+    dst
+}
+
 /// # Safety
 /// p is a writable terminated string.
 pub unsafe extern "C" fn reovim_text_remove_bom(p: *mut u8) {
@@ -381,37 +416,37 @@ pub unsafe extern "C" fn reovim_text_remove_bom(p: *mut u8) {
         if first.is_null() {
             return;
         }
-        let (mut src, mut dst) = (first, first);
-        while *src != 0 {
-            if *src == 0xef && *src.add(1) == 0xbb && *src.add(2) == 0xbf {
-                src = src.add(3);
-            } else {
-                *dst = *src;
-                dst = dst.add(1);
-                src = src.add(1);
-            }
-        }
-        *dst = 0;
+        let len = crate::text::length(first);
+        let new_len = remove_bom_bytes(core::slice::from_raw_parts_mut(first, len));
+        *first.add(new_len) = 0;
     }
 }
+
+#[inline]
+fn bom_size_bytes(encoding: &[u8], bom: bool, binary: bool) -> i32 {
+    if !bom || binary {
+        return 0;
+    }
+    if encoding.is_empty() || encoding == b"utf-8" {
+        3
+    } else if encoding.starts_with(b"ucs-2") || encoding.starts_with(b"utf-16") {
+        2
+    } else if encoding.starts_with(b"ucs-4") {
+        4
+    } else {
+        0
+    }
+}
+
 /// # Safety
 /// encoding is a readable terminated string.
 pub unsafe extern "C" fn reovim_text_bom_size(encoding: *const u8, bom: bool, binary: bool) -> i32 {
-    // SAFETY: only terminated prefix checks are performed.
-    unsafe {
-        if !bom || binary {
-            return 0;
-        }
-        if *encoding == 0 || equals(encoding, b"utf-8") {
-            3
-        } else if starts(encoding, b"ucs-2") || starts(encoding, b"utf-16") {
-            2
-        } else if starts(encoding, b"ucs-4") {
-            4
-        } else {
-            0
-        }
+    if !bom || binary {
+        return 0;
     }
+    // SAFETY: caller guarantees `encoding` is a readable NUL-terminated string.
+    let bytes = unsafe { core::slice::from_raw_parts(encoding, crate::text::length(encoding)) };
+    bom_size_bytes(bytes, bom, binary)
 }
 #[inline]
 pub unsafe fn starts(p: *const u8, prefix: &[u8]) -> bool {
@@ -725,14 +760,31 @@ pub unsafe extern "C" fn reovim_text_escape_keys(
         out
     }
 }
+#[inline]
+fn unescape_keys_bytes(bytes: &mut [u8], special: u8, ks: u8, filler: u8) -> usize {
+    let mut src = 0;
+    let mut dst = 0;
+    while src < bytes.len() {
+        if bytes[src..].starts_with(&[special, ks, filler]) {
+            bytes[dst] = special;
+            src += 3;
+        } else {
+            bytes[dst] = bytes[src];
+            src += 1;
+        }
+        dst += 1;
+    }
+    dst
+}
+
 /// # Safety
 /// p is a writable terminated string with the original mapping escape encoding.
 pub unsafe extern "C" fn reovim_text_unescape_keys(p: *mut u8, special: i32, ks: i32, filler: i32) {
-    // SAFETY: compaction writes within the input buffer; triple probes stop on mismatch.
+    if !(1..=255).contains(&special) {
+        return;
+    }
+    // SAFETY: compaction writes within the input buffer; `first` is NUL-terminated.
     unsafe {
-        if !(1..=255).contains(&special) {
-            return;
-        }
         let first = if i32::from(*p) == special {
             p
         } else {
@@ -741,21 +793,14 @@ pub unsafe extern "C" fn reovim_text_unescape_keys(p: *mut u8, special: i32, ks:
         if first.is_null() {
             return;
         }
-        let (mut src, mut dst) = (first, first);
-        while *src != 0 {
-            if i32::from(*src) == special
-                && i32::from(*src.add(1)) == ks
-                && i32::from(*src.add(2)) == filler
-            {
-                *dst = special as u8;
-                src = src.add(3);
-            } else {
-                *dst = *src;
-                src = src.add(1);
-            }
-            dst = dst.add(1);
-        }
-        *dst = 0;
+        let len = crate::text::length(first);
+        let new_len = unescape_keys_bytes(
+            core::slice::from_raw_parts_mut(first, len),
+            special as u8,
+            ks as u8,
+            filler as u8,
+        );
+        *first.add(new_len) = 0;
     }
 }
 /// # Safety
@@ -794,8 +839,8 @@ pub unsafe extern "C" fn reovim_text_reverse_clusters(
 }
 /// # Safety
 /// p is terminated; the return pointer is null or aliases p.
-#[inline(always)]
-pub unsafe fn reovim_text_strchr(p: *const u8, c: i32) -> *mut u8 {
+#[unsafe(export_name = "vim_strchr")]
+pub unsafe extern "C" fn entry_vim_strchr(p: *const u8, c: i32) -> *mut u8 {
     // SAFETY: encoded needle is at most six bytes; candidate comparisons stop at NUL.
     unsafe {
         if c <= 0 {
@@ -809,6 +854,48 @@ pub unsafe fn reovim_text_strchr(p: *const u8, c: i32) -> *mut u8 {
         strstr(p, needle.as_ptr())
     }
 }
+pub use entry_vim_strchr as reovim_text_strchr;
+#[inline]
+fn unquote_needed(bytes: &[u8]) -> (usize, usize) {
+    let prefix = bytes.iter().position(|&b| b == b'"').unwrap_or(bytes.len());
+    let mut needed = prefix;
+    let (mut i, mut quoted) = (prefix, false);
+    while i < bytes.len() {
+        let c = bytes[i];
+        if c == b'"' {
+            quoted = !quoted;
+        } else {
+            needed += 1;
+            if c == b'\\' && quoted && i + 1 < bytes.len() && matches!(bytes[i + 1], b'\\' | b'"') {
+                i += 1;
+            }
+        }
+        i += 1;
+    }
+    (prefix, needed)
+}
+
+#[inline]
+fn unquote_into(bytes: &[u8], prefix: usize, out: &mut [u8]) {
+    out[..prefix].copy_from_slice(&bytes[..prefix]);
+    let mut dst = prefix;
+    let (mut i, mut quoted) = (prefix, false);
+    while i < bytes.len() {
+        let c = bytes[i];
+        if c == b'"' {
+            quoted = !quoted;
+        } else {
+            if c == b'\\' && quoted && i + 1 < bytes.len() && matches!(bytes[i + 1], b'\\' | b'"') {
+                i += 1;
+            }
+            out[dst] = bytes[i];
+            dst += 1;
+        }
+        i += 1;
+    }
+    out[dst] = 0;
+}
+
 /// # Safety
 /// p has n readable bytes, including any embedded NUL; allocator returns host-owned output.
 #[unsafe(no_mangle)]
@@ -817,49 +904,44 @@ pub unsafe extern "C" fn reovim_text_unquote(
     n: usize,
     alloc: crate::text::Alloc,
 ) -> *mut u8 {
-    // SAFETY: both passes use the exact byte bound and count/copy identical quote rules.
+    // SAFETY: `p` has `n` readable bytes; `alloc` returns `needed + 1` writable bytes.
     unsafe {
         if n == 0 {
             let out = alloc(1);
             *out = 0;
             return out;
         }
-        let first = crate::text::reovim_text_memscan(p, b'"' as _, n);
-        let prefix = first.cast_const().offset_from(p) as usize;
-        let mut needed = prefix;
-        let (mut i, mut quoted) = (prefix, false);
-        while i < n {
-            let c = *p.add(i);
-            if c == b'"' {
-                quoted = !quoted;
-            } else {
-                needed += 1;
-                if c == b'\\' && quoted && i + 1 < n && matches!(*p.add(i + 1), b'\\' | b'"') {
-                    i += 1;
-                }
-            }
-            i += 1;
-        }
+        let bytes = core::slice::from_raw_parts(p, n);
+        let (prefix, needed) = unquote_needed(bytes);
         let out = alloc(needed + 1);
-        ptr::copy_nonoverlapping(p, out, prefix);
-        let mut dst = out.add(prefix);
-        let (mut i, mut quoted) = (prefix, false);
-        while i < n {
-            let c = *p.add(i);
-            if c == b'"' {
-                quoted = !quoted;
-            } else {
-                if c == b'\\' && quoted && i + 1 < n && matches!(*p.add(i + 1), b'\\' | b'"') {
-                    i += 1;
-                }
-                *dst = *p.add(i);
-                dst = dst.add(1);
-            }
-            i += 1;
-        }
-        *dst = 0;
+        unquote_into(
+            bytes,
+            prefix,
+            core::slice::from_raw_parts_mut(out, needed + 1),
+        );
         out
     }
+}
+
+#[inline]
+fn escape_mask_bytes(esc: &[u8]) -> [u64; 4] {
+    let mut mask = [0u64; 4];
+    for i in 0..esc.len() {
+        // vim_strchr searches the UTF-8 encoding of the byte's codepoint.
+        // Invalid high bytes in esc_chars therefore do not select themselves.
+        let b = esc[i];
+        let c = if b < 128 {
+            Some(b)
+        } else if matches!(b, 0xc2 | 0xc3) && i + 1 < esc.len() && esc[i + 1] & 0xc0 == 0x80 {
+            Some(((b & 3) << 6) | (esc[i + 1] & 63))
+        } else {
+            None
+        };
+        if let Some(c) = c {
+            mask[usize::from(c) >> 6] |= 1u64 << (c & 63);
+        }
+    }
+    mask
 }
 /// # Safety
 /// p/esc are terminated; callbacks obey the pinned filename/Unicode/allocator contracts.
@@ -877,23 +959,7 @@ pub unsafe extern "C" fn reovim_text_escape(
     // SAFETY: the mask covers every possible byte and both passes count/copy identical clusters.
     unsafe {
         // Each loop consults a stack bitset instead of rescanning esc_chars.
-        let mut mask = [0u64; 4];
-        let mut e = esc;
-        while *e != 0 {
-            // vim_strchr searches the UTF-8 encoding of the byte's codepoint.
-            // Invalid high bytes in esc_chars therefore do not select themselves.
-            let c = if *e < 128 {
-                Some(*e)
-            } else if matches!(*e, 0xc2 | 0xc3) && *e.add(1) & 0xc0 == 0x80 {
-                Some(((*e & 3) << 6) | (*e.add(1) & 63))
-            } else {
-                None
-            };
-            if let Some(c) = c {
-                mask[usize::from(c) >> 6] |= 1u64 << (c & 63);
-            }
-            e = e.add(1);
-        }
+        let mask = escape_mask_bytes(core::slice::from_raw_parts(esc, crate::text::length(esc)));
         if !bsl && mask == [0; 4] {
             let size = crate::text::length(p) + 1;
             let result = alloc(size);
@@ -974,14 +1040,6 @@ pub unsafe extern "C" fn reovim_text_escape(
 
 /// # Safety
 /// Retains the corresponding C entry point's pointer, capacity and overlap contract.
-#[unsafe(export_name = "vim_strchr")]
-pub unsafe extern "C" fn entry_vim_strchr(p: *const u8, c: i32) -> *mut u8 {
-    // SAFETY: the host supplies the original C inputs.
-    unsafe { reovim_text_strchr(p, c) }
-}
-
-/// # Safety
-/// Retains the corresponding C entry point's pointer, capacity and overlap contract.
 pub unsafe extern "C" fn entry_has_non_ascii(p: *const u8) -> bool {
     // SAFETY: the host supplies the original C inputs.
     unsafe { crate::text::reovim_text_nonascii(p, usize::MAX, true) }
@@ -994,19 +1052,8 @@ pub unsafe extern "C" fn entry_has_non_ascii_len(p: *const u8, n: usize) -> bool
     unsafe { crate::text::reovim_text_nonascii(p, n, false) }
 }
 
-/// # Safety
-/// Retains the corresponding C entry point's pointer, capacity and overlap contract.
-pub unsafe extern "C" fn entry_vim_strnicmp_asc(a: *const u8, b: *const u8, n: usize) -> i32 {
-    // SAFETY: the host supplies the original C inputs.
-    unsafe { crate::text::reovim_text_ascii_compare(a, b, n) }
-}
-
-/// # Safety
-/// Retains the corresponding C entry point's pointer, capacity and overlap contract.
-pub unsafe extern "C" fn entry_del_trailing_spaces(p: *mut u8) {
-    // SAFETY: the host supplies the original C inputs.
-    unsafe { crate::text::reovim_text_trim_end(p) }
-}
+pub use crate::text::reovim_text_ascii_compare as entry_vim_strnicmp_asc;
+pub use crate::text::reovim_text_trim_end as entry_del_trailing_spaces;
 
 /// # Safety
 /// Retains the corresponding C entry point's pointer, capacity and overlap contract.
