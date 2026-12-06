@@ -15,6 +15,66 @@ pub struct WidthOptions {
     pub ambiguous: bool,
     pub emoji: bool,
 }
+
+/// Bitmask for `display=uhex` in Neovim's global `dy_flags`.
+pub const DY_FLAG_UHEX: u32 = 0x4;
+
+static CHARTAB_GENERATION: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+static CELLWIDTHS_GENERATION: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+/// Records a mutation to the global `g_chartab` table (`init_chartab`).
+#[inline]
+pub fn bump_chartab_generation() {
+    CHARTAB_GENERATION.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+}
+
+/// Returns the current generation of the global `g_chartab` table.
+#[inline]
+pub fn chartab_generation() -> u64 {
+    CHARTAB_GENERATION.load(core::sync::atomic::Ordering::Relaxed)
+}
+
+/// Records a mutation to the global `setcellwidths()` interval table.
+#[inline]
+pub fn bump_cellwidths_generation() {
+    CELLWIDTHS_GENERATION.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+}
+
+/// Returns the current generation of the global `setcellwidths()` interval table.
+#[inline]
+pub fn cellwidths_generation() -> u64 {
+    CELLWIDTHS_GENERATION.load(core::sync::atomic::Ordering::Relaxed)
+}
+
+/// Single authoritative cache invalidation key for every display-width / cell-width cache.
+///
+/// Captures all global options and table generations that affect character display width.
+/// Raw table pointer addresses (`g_chartab`, `cw_value`) are intentionally excluded because
+/// in-place mutations and allocator reuse preserve addresses while changing cell widths.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DisplayWidthKey {
+    pub emoji: bool,
+    pub ambiguous: bool,
+    pub arabic_shaping: bool,
+    pub uhex: bool,
+    pub chartab_gen: u64,
+    pub cellwidths_gen: u64,
+}
+
+impl DisplayWidthKey {
+    /// Builds the current display-width cache key from live `WidthOptions` and global flags.
+    #[inline]
+    pub fn from_options(wopts: &WidthOptions, arabic_shaping: bool, uhex: bool) -> Self {
+        Self {
+            emoji: wopts.emoji,
+            ambiguous: wopts.ambiguous,
+            arabic_shaping,
+            uhex,
+            chartab_gen: chartab_generation(),
+            cellwidths_gen: cellwidths_generation(),
+        }
+    }
+}
 const CLASSES: &[(u32, u32, i32)] = &[
     (0x037e, 0x037e, 1),
     (0x0387, 0x0387, 1),

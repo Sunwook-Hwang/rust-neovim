@@ -162,20 +162,10 @@ pub fn dump_pum_width_stats() {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct WidthOptsKey {
-    chartab: usize,
-    intervals: usize,
-    count: usize,
-    ambiguous: bool,
-    emoji: bool,
-    arabic: bool,
-}
-
 struct PumSizeCache {
     last_array: usize,
     last_size: i32,
-    opts: Option<WidthOptsKey>,
+    opts: Option<crate::unicode::DisplayWidthKey>,
     base_width: i32,
     kind_width: i32,
     extra_width: i32,
@@ -281,14 +271,10 @@ unsafe fn compute_size_cached(changed: bool) {
         let widths = crate::value::mbyte::retired::reovim_width_options();
         let grid = &*grid_host();
         let arabic = *grid.arabic() != 0 && *grid.bidi() == 0;
-        let opts_key = WidthOptsKey {
-            chartab: widths.chartab as usize,
-            intervals: widths.intervals as usize,
-            count: widths.count,
-            ambiguous: widths.ambiguous,
-            emoji: widths.emoji,
-            arabic,
-        };
+        let uhex = (*(&raw const crate::startup::globals_retired::dy_flags).cast::<u32>()
+            & crate::unicode::DY_FLAG_UHEX)
+            != 0;
+        let opts_key = crate::unicode::DisplayWidthKey::from_options(&widths, arabic, uhex);
         let array_addr = (*state).array as usize;
         let size = (*state).size;
 

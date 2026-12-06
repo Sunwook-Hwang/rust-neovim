@@ -440,7 +440,7 @@ struct BreakindentKey {
     vartabstop: *mut i32,
     listopt: i32,
     no_tabstop: bool,
-    display_uhex: bool,
+    display_width: crate::unicode::DisplayWidthKey,
 }
 
 #[derive(Default)]
@@ -465,6 +465,15 @@ unsafe fn get_breakindent_win(h: &IndentEditHost, w: *mut c_void, line: *mut u8)
         let column = load::<i32>(w, retired::W_BRIOPT_VCOL);
         let listopt = load::<i32>(w, retired::W_BRIOPT_LIST);
         let flp = retired::native_edit_flp(b);
+        let wopts = crate::value::mbyte::retired::reovim_width_options();
+        let uhex = (*(&raw const crate::startup::globals_retired::dy_flags).cast::<u32>()
+            & crate::unicode::DY_FLAG_UHEX)
+            != 0;
+        let display_width = crate::unicode::DisplayWidthKey::from_options(
+            &wopts,
+            crate::value::mbyte::MbyteHost::arabic_shaping(),
+            uhex,
+        );
         let key = BreakindentKey {
             buffer_number: load(b, retired::B_FNUM),
             changedtick: retired::native_edit_tick(b),
@@ -473,9 +482,7 @@ unsafe fn get_breakindent_win(h: &IndentEditHost, w: *mut c_void, line: *mut u8)
             listopt,
             no_tabstop: load::<i32>(w, retired::W_P_LIST) != 0
                 && load::<u32>(w, retired::W_LCS_TAB) == 0,
-            display_uhex: *(&raw const crate::startup::globals_retired::dy_flags).cast::<u32>()
-                & 0x4
-                != 0,
+            display_width,
         };
         let (indent, list) = BRI_CACHE.with(|slot| {
             let mut cache = slot.borrow_mut();

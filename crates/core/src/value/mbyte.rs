@@ -48,11 +48,9 @@ pub struct Conversion {
     fd: *mut c_void,
     fail: bool,
 }
-static CELLWIDTHS_GENERATION: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
-
 #[inline]
 pub fn cellwidths_generation() -> u64 {
-    CELLWIDTHS_GENERATION.load(core::sync::atomic::Ordering::Relaxed)
+    crate::unicode::cellwidths_generation()
 }
 
 #[repr(C)]
@@ -985,7 +983,7 @@ unsafe fn f_setcellwidths(h: &MbyteHost, args: *mut Value, _ret: *mut Value, _da
             return;
         }
         crate::allocation::xfree(old.cast());
-        CELLWIDTHS_GENERATION.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        crate::unicode::bump_cellwidths_generation();
         h.changed_windows();
         h.redraw();
     }

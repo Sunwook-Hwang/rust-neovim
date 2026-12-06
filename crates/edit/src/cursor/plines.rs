@@ -624,11 +624,7 @@ struct VcolCacheKey {
     wrap: bool,
     width1: i32,
     width2: i32,
-    emoji: bool,
-    ambiwidth: bool,
-    arabic_shaping: bool,
-    chartab_gen: u64,
-    cellwidths_gen: u64,
+    display_width: crate::unicode::DisplayWidthKey,
 }
 
 struct VcolCache {
@@ -670,6 +666,14 @@ unsafe fn vcol_cache_key(
             (0, 0)
         };
         let wopts = width_options();
+        let uhex = (*(&raw const crate::startup::globals_retired::dy_flags).cast::<u32>()
+            & crate::unicode::DY_FLAG_UHEX)
+            != 0;
+        let display_width = crate::unicode::DisplayWidthKey::from_options(
+            &wopts,
+            crate::value::mbyte::MbyteHost::arabic_shaping(),
+            uhex,
+        );
         Some(VcolCacheKey {
             win: load(w, crate::value::window::WIN_HANDLE),
             buf: load(b, crate::value::window::BUF_NUMBER),
@@ -684,11 +688,7 @@ unsafe fn vcol_cache_key(
             wrap,
             width1,
             width2,
-            emoji: wopts.emoji,
-            ambiwidth: wopts.ambiguous,
-            arabic_shaping: crate::value::mbyte::MbyteHost::arabic_shaping(),
-            chartab_gen: crate::value::expression::text::chartab_generation(),
-            cellwidths_gen: crate::value::mbyte::cellwidths_generation(),
+            display_width,
         })
     }
 }
