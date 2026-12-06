@@ -1348,6 +1348,71 @@ pub fn ends_excmd_byte(byte: i32) -> bool {
     matches!(byte, 0 | 10 | 34 | 124)
 }
 
+/// Splits the next whitespace-delimited user-command argument from `arg` starting at `start`,
+/// unescaping `\\`, `\ `, and `\t` into `output`. Returns `(next_start, bytes_written, done)`.
+pub fn split_user_cmd_arg(arg: &[u8], start: usize, output: &mut [u8]) -> (usize, usize, bool) {
+    let length = arg.len();
+    if length == 0 {
+        return (start, 0, true);
+    }
+    let mut pos = start;
+    while pos < length && matches!(arg[pos], b' ' | b'\t') {
+        pos += 1;
+    }
+    let mut written = 0;
+    while pos + 1 < length {
+        if arg[pos] == b'\\' && matches!(arg[pos + 1], b'\\' | b' ' | b'\t') {
+            pos += 1;
+        }
+        output[written] = arg[pos];
+        written += 1;
+        if matches!(arg.get(pos + 1), Some(b' ' | b'\t')) {
+            return (pos + 1, written, false);
+        }
+        pos += 1;
+    }
+    if pos < length && !matches!(arg[pos], b' ' | b'\t') {
+        output[written] = arg[pos];
+        written += 1;
+    }
+    (start, written, true)
+}
+
+/// Validates a user-command name prefix in `input`, returning its byte length if followed
+/// by whitespace or an Ex command terminator.
+pub fn validate_user_cmd_name(input: &[u8]) -> Option<usize> {
+    let mut i = 0;
+    if input.first().is_some_and(u8::is_ascii_alphabetic) {
+        while input.get(i).is_some_and(u8::is_ascii_alphanumeric) {
+            i += 1;
+        }
+    }
+    let next = input.get(i).copied().unwrap_or(0);
+    if !ends_excmd_byte(i32::from(next)) && !matches!(next, b' ' | b'\t') {
+        None
+    } else {
+        Some(i)
+    }
+}
+
+/// Computes an upper bound on the number of whitespace-separated arguments in `text`.
+pub fn uc_nargs_upper_bound_bytes(text: &[u8]) -> usize {
+    if text.is_empty() {
+        return 0;
+    }
+    if text.len() == 1 {
+        return usize::from(!matches!(text[0], b' ' | b'\t'));
+    }
+    let mut previous = true;
+    let mut count = 0usize;
+    for &byte in text {
+        let white = matches!(byte, b' ' | b'\t');
+        count += usize::from(previous && !white);
+        previous = white;
+    }
+    count
+}
+
 /// Pure Safe Rust predicate for Neovim menu separator names (starts and ends with `'-'`).
 #[inline]
 pub fn menu_is_separator_bytes(name: &[u8]) -> bool {
@@ -1480,5 +1545,19 @@ mod striequal_tests {
         assert!(ends_excmd_byte(i32::from(b'"')));
         assert!(ends_excmd_byte(i32::from(b'|')));
         assert!(!ends_excmd_byte(i32::from(b'a')));
+
+        let mut ubuf = [0u8; 16];
+        let (next, w, done) = split_user_cmd_arg(b"a\\ b c", 0, &mut ubuf);
+        assert_eq!((next, w, done), (4, 3, false));
+        assert_eq!(&ubuf[..w], b"a b");
+        let (_, w2, done2) = split_user_cmd_arg(b"a\\ b c", next, &mut ubuf);
+        assert_eq!((w2, done2), (1, true));
+        assert_eq!(&ubuf[..w2], b"c");
+
+        assert_eq!(validate_user_cmd_name(b"MyCmd1 foo"), Some(6));
+        assert_eq!(validate_user_cmd_name(b"MyCmd|bar"), Some(5));
+        assert_eq!(validate_user_cmd_name(b"My_Cmd"), None);
+        assert_eq!(uc_nargs_upper_bound_bytes(b"  one\ttwo  three "), 3);
+        assert_eq!(uc_nargs_upper_bound_bytes(b""), 0);
     }
 }

@@ -58,11 +58,52 @@ pub mod user {
     pub extern "C" fn reovim_ends_excmd(c: i32) -> i32 {
         i32::from(reovim_base::text::ends_excmd_byte(c))
     }
-    pub use crate::upcalls_features::{
-        reovim_upcall_feat_cmp_uc_nargs_upper_bound as reovim_uc_nargs_upper_bound,
-        reovim_upcall_feat_cmp_uc_split_args_iter as reovim_uc_split_args_iter,
-        reovim_upcall_feat_cmp_uc_validate_name as reovim_uc_validate_name,
-    };
+    /// # Safety
+    /// `arg` points to `length` readable bytes.
+    pub unsafe extern "C" fn reovim_uc_nargs_upper_bound(arg: *const u8, length: usize) -> usize {
+        if length == 0 {
+            return 0;
+        }
+        // SAFETY: Caller guarantees `arg` points to `length` readable bytes.
+        let text = unsafe { core::slice::from_raw_parts(arg, length) };
+        reovim_base::text::uc_nargs_upper_bound_bytes(text)
+    }
+    /// # Safety
+    /// `arg` and `output` are valid for `length` bytes; `end` and `output_length` are writable.
+    pub unsafe extern "C" fn reovim_uc_split_args_iter(
+        arg: *const u8,
+        length: usize,
+        end: *mut usize,
+        output: *mut u8,
+        output_length: *mut usize,
+    ) -> bool {
+        if length == 0 {
+            return true;
+        }
+        // SAFETY: Caller guarantees valid slices and writable out-pointers.
+        unsafe {
+            let input = core::slice::from_raw_parts(arg, length);
+            let out = core::slice::from_raw_parts_mut(output, length);
+            let (next_end, written, done) = reovim_base::text::split_user_cmd_arg(input, *end, out);
+            if !done {
+                *end = next_end;
+            }
+            *output_length = written;
+            done
+        }
+    }
+    /// # Safety
+    /// `name` points to readable NUL-terminated storage.
+    pub unsafe extern "C" fn reovim_uc_validate_name(name: *mut u8) -> *mut u8 {
+        // SAFETY: Caller guarantees `name` is a valid NUL-terminated C string.
+        unsafe {
+            let input = core::ffi::CStr::from_ptr(name.cast()).to_bytes();
+            match reovim_base::text::validate_user_cmd_name(input) {
+                Some(len) => name.add(len),
+                None => core::ptr::null_mut(),
+            }
+        }
+    }
 }
 
 pub mod attributes {
@@ -196,6 +237,7 @@ pub mod user_context {
         ];
         pub const ATTRIBUTE_CONTEXTS: [i32; 7] = [11, 0, 10, 9, 3, 2, 57];
 
+        pub use super::super::user::reovim_uc_split_args_iter as uc_split_args_iter;
         pub use crate::upcalls_features::{
             reovim_upcall_feat_cmp_add_win_cmd_modifiers as add_win_cmd_modifiers,
             reovim_upcall_feat_cmp_cmdcomplete_str_to_type as cmdcomplete_str_to_type,
@@ -206,7 +248,6 @@ pub mod user_context {
             reovim_upcall_feat_cmp_set_context_in_user_cmd as set_context_in_user_cmd,
             reovim_upcall_feat_cmp_set_context_in_user_cmdarg as set_context_in_user_cmdarg,
             reovim_upcall_feat_cmp_uc_mods as uc_mods,
-            reovim_upcall_feat_cmp_uc_split_args_iter as uc_split_args_iter,
             reovim_upcall_feat_cmp_ucmds_ptr as ucmds_ptr,
         };
     }

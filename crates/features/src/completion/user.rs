@@ -1,120 +1,13 @@
 //! User-command names, bounded argument iteration and completion metadata.
 use super::user_context::usercmd_retired as retired;
 use super::*;
-fn split_user_cmd_arg(arg: &[u8], start: usize, output: &mut [u8]) -> (usize, usize, bool) {
-    let length = arg.len();
-    if length == 0 {
-        return (start, 0, true);
-    }
-    let mut pos = start;
-    while pos < length && matches!(arg[pos], b' ' | b'\t') {
-        pos += 1;
-    }
-    let mut written = 0;
-    while pos + 1 < length {
-        if arg[pos] == b'\\' && matches!(arg[pos + 1], b'\\' | b' ' | b'\t') {
-            pos += 1;
-        }
-        output[written] = arg[pos];
-        written += 1;
-        if matches!(arg.get(pos + 1), Some(b' ' | b'\t')) {
-            return (pos + 1, written, false);
-        }
-        pos += 1;
-    }
-    if pos < length && !matches!(arg[pos], b' ' | b'\t') {
-        output[written] = arg[pos];
-        written += 1;
-    }
-    (start, written, true)
-}
-
-fn validate_user_cmd_name(input: &[u8]) -> Option<usize> {
-    let mut i = 0;
-    if input.first().is_some_and(u8::is_ascii_alphabetic) {
-        while input.get(i).is_some_and(u8::is_ascii_alphanumeric) {
-            i += 1;
-        }
-    }
-    let next = input.get(i).copied().unwrap_or(0);
-    if reovim_ends_excmd(i32::from(next)) == 0 && !matches!(next, b' ' | b'\t') {
-        None
-    } else {
-        Some(i)
-    }
-}
-
-/// # Safety
-/// `arg` has the original Native readable string storage, including its trailing NUL.
-/// The output buffer can hold `length` bytes; end/output-length pointers are writable.
-pub unsafe extern "C" fn reovim_uc_split_args_iter(
-    arg: *const u8,
-    length: usize,
-    end: *mut usize,
-    output: *mut u8,
-    output_length: *mut usize,
-) -> bool {
-    if length == 0 {
-        return true;
-    }
-    // SAFETY: Caller guarantees `arg` is readable for `length` bytes, `output` is writable
-    // for `length` bytes, and `end`/`output_length` are valid writable pointers.
-    unsafe {
-        let input = core::slice::from_raw_parts(arg, length);
-        let out = core::slice::from_raw_parts_mut(output, length);
-        let (next_end, written, done) = split_user_cmd_arg(input, *end, out);
-        if !done {
-            *end = next_end;
-        }
-        *output_length = written;
-        done
-    }
-}
-/// # Safety
-/// `arg` points to `length` readable bytes; a terminator is not needed.
-pub unsafe extern "C" fn reovim_uc_nargs_upper_bound(arg: *const u8, length: usize) -> usize {
-    if length == 0 {
-        return 0;
-    }
-    let text = unsafe { core::slice::from_raw_parts(arg, length) };
-    if length == 1 {
-        return usize::from(!matches!(text[0], b' ' | b'\t'));
-    }
-    let prefix = if length >= 64 && !text[..8].iter().any(|&b| matches!(b, b' ' | b'\t')) {
-        // A tab after the first space cannot end the first word.
-        unsafe {
-            let space = crate::text::reovim_text_memscan(arg, b' ' as _, length);
-            let end =
-                crate::text::reovim_text_memscan(arg, b'\t' as _, space.offset_from(arg) as usize);
-            end.offset_from(arg) as usize
-        }
-    } else {
-        0
-    };
-    let mut previous = true;
-    let mut count = usize::from(prefix != 0);
-    for &byte in &text[prefix..] {
-        let white = matches!(byte, b' ' | b'\t');
-        count += usize::from(previous && !white);
-        previous = white;
-    }
-    count
-}
-pub extern "C" fn reovim_ends_excmd(byte: i32) -> i32 {
-    i32::from(reovim_base::text::ends_excmd_byte(byte))
-}
-/// # Safety
-/// `name` points to readable Native NUL-terminated name storage.
-pub unsafe extern "C" fn reovim_uc_validate_name(name: *mut u8) -> *mut u8 {
-    // SAFETY: `name` points to a valid NUL-terminated C string.
-    unsafe {
-        let input = core::ffi::CStr::from_ptr(name.cast()).to_bytes();
-        match validate_user_cmd_name(input) {
-            Some(len) => name.add(len),
-            None => ptr::null_mut(),
-        }
-    }
-}
+pub use reovim_base::text::{
+    split_user_cmd_arg, uc_nargs_upper_bound_bytes, validate_user_cmd_name,
+};
+pub use reovim_state::completion_facade::user::{
+    reovim_ends_excmd, reovim_uc_nargs_upper_bound, reovim_uc_split_args_iter,
+    reovim_uc_validate_name,
+};
 fn choice(names: &[&core::ffi::CStr], index: i32) -> *mut u8 {
     names
         .get(index as usize)

@@ -352,14 +352,6 @@ unsafe extern "C-unwind" {
     #[cfg(not(test))]
     pub fn reovim_upcall_feat_cmp_uc_mods(buf: *mut u8, cmod: *const c_void, quote: bool) -> usize;
     #[cfg(not(test))]
-    pub fn reovim_upcall_feat_cmp_uc_split_args_iter(
-        arg: *const u8,
-        arglen: usize,
-        end: *mut usize,
-        buf: *mut u8,
-        len: *mut usize,
-    ) -> bool;
-    #[cfg(not(test))]
     pub fn reovim_upcall_feat_cmp_f_getcmdcomplpat(
         a: *mut crate::value::Value,
         r: *mut crate::value::Value,
@@ -462,10 +454,6 @@ unsafe extern "C-unwind" {
         native_reference: i32,
         force: bool,
     ) -> i32;
-    #[cfg(not(test))]
-    pub fn reovim_upcall_feat_cmp_uc_nargs_upper_bound(arg: *const u8, arglen: usize) -> usize;
-    #[cfg(not(test))]
-    pub fn reovim_upcall_feat_cmp_uc_validate_name(name: *mut u8) -> *mut u8;
     #[cfg(not(test))]
     pub fn reovim_upcall_feat_cmp_parse_addr_type_arg(
         value: *mut u8,
@@ -900,7 +888,6 @@ mod test_stubs {
         reovim_upcall_feat_cmp_set_context_in_user_cmd(*mut c_void, *const u8) -> *const u8;
         reovim_upcall_feat_cmp_set_context_in_user_cmdarg(*const u8, *const u8, u32, i32, *mut c_void, bool) -> *const u8;
         reovim_upcall_feat_cmp_uc_mods(*mut u8, *const c_void, bool) -> usize;
-        reovim_upcall_feat_cmp_uc_split_args_iter(*const u8, usize, *mut usize, *mut u8, *mut usize) -> bool;
         reovim_upcall_feat_cmp_f_getcmdcomplpat(*mut crate::value::Value, *mut crate::value::Value, crate::value::abi_types::EvalFuncData);
         reovim_upcall_feat_cmp_f_getcmdcompltype(*mut crate::value::Value, *mut crate::value::Value, crate::value::abi_types::EvalFuncData);
         reovim_upcall_feat_cmp_f_getcmdline(*mut crate::value::Value, *mut crate::value::Value, crate::value::abi_types::EvalFuncData);
@@ -919,8 +906,6 @@ mod test_stubs {
         reovim_upcall_feat_cmp_get_user_command_name(i32, i32) -> *mut u8;
         reovim_upcall_feat_cmp_free_ucmd(*mut c_void);
         reovim_upcall_feat_cmp_uc_add_command(*const u8, usize, *const u8, u32, i64, i32, i32, *mut u8, i32, i32, i32, i32, i32, bool) -> i32;
-        reovim_upcall_feat_cmp_uc_nargs_upper_bound(*const u8, usize) -> usize;
-        reovim_upcall_feat_cmp_uc_validate_name(*mut u8) -> *mut u8;
         reovim_upcall_feat_cmp_parse_addr_type_arg(*mut u8, i32, *mut i32) -> i32;
         reovim_upcall_feat_cmp_commands_array(*mut c_void, *mut c_void) -> crate::script::api_object::ApiDict;
         reovim_upcall_feat_cmp_ucmds_ptr() -> *mut crate::garray::GArray;

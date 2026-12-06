@@ -480,7 +480,6 @@ pub mod upcall_exports {
     cmp_e!(reovim_upcall_feat_cmp_set_context_in_user_cmd, (xp: *mut c_void, arg: *const u8) -> *const u8, couc::set_context_in_user_cmd(xp, arg));
     cmp_e!(reovim_upcall_feat_cmp_set_context_in_user_cmdarg, (cmd: *const u8, arg: *const u8, argt: u32, context: i32, xp: *mut c_void, forceit: bool) -> *const u8, couc::set_context_in_user_cmdarg(cmd, arg, argt, context, xp, forceit));
     cmp_e!(reovim_upcall_feat_cmp_uc_mods, (buf: *mut u8, cmod: *const c_void, quote: bool) -> usize, couc::uc_mods(buf, cmod, quote));
-    cmp_e!(reovim_upcall_feat_cmp_uc_split_args_iter, (arg: *const u8, arglen: usize, end: *mut usize, buf: *mut u8, len: *mut usize) -> bool, couc::uc_split_args_iter(arg, arglen, end, buf, len));
 
     // Table entry shims for eval_funcs.rs & options_table.rs:
     cmp_e!(reovim_upcall_feat_cmp_f_getcmdcomplpat, (a: *mut Value, r: *mut Value, d: EvalFuncData), cog::f_getcmdcomplpat(a, r, d));
@@ -501,8 +500,6 @@ pub mod upcall_exports {
     cmp_e!(reovim_upcall_feat_cmp_get_user_command_name, (index: i32, kind: i32) -> *mut u8, crate::completion::registry::reovim_get_user_command_name(index, kind));
     cmp_e!(reovim_upcall_feat_cmp_free_ucmd, (command: *mut c_void), crate::completion::registry::reovim_free_ucmd(command.cast()));
     cmp_e!(reovim_upcall_feat_cmp_uc_add_command, (name: *const u8, name_length: usize, replacement: *const u8, flags: u32, default: i64, local_flags: i32, completion: i32, completion_argument: *mut u8, completion_reference: i32, preview_reference: i32, address: i32, lua_reference: i32, native_reference: i32, force: bool) -> i32, crate::completion::registry::reovim_uc_add_command(name, name_length, replacement, flags, default, local_flags, completion, completion_argument, completion_reference, preview_reference, address, lua_reference, native_reference, force));
-    cmp_e!(reovim_upcall_feat_cmp_uc_nargs_upper_bound, (arg: *const u8, arglen: usize) -> usize, couc::uc_nargs_upper_bound(arg, arglen));
-    cmp_e!(reovim_upcall_feat_cmp_uc_validate_name, (name: *mut u8) -> *mut u8, cou::reovim_uc_validate_name(name));
     cmp_e!(reovim_upcall_feat_cmp_parse_addr_type_arg, (value: *mut u8, length: i32, address: *mut i32) -> i32, crate::completion::attributes::reovim_parse_addr_type_arg(value, length, address));
     cmp_e!(reovim_upcall_feat_cmp_commands_array, (buffer: *mut c_void, arena: *mut c_void) -> crate::script::api_object::ApiDict, crate::completion::metadata::reovim_commands_array(buffer, arena));
     cmp_e!(reovim_upcall_feat_cmp_ucmds_ptr, () -> *mut crate::garray::GArray, couc::ucmds.get());

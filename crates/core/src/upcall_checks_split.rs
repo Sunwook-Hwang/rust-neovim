@@ -358,21 +358,6 @@ check_upcall_same!(
     reovim_features::upcall_exports::reovim_upcall_feat_cmp_uc_mods
 );
 check_upcall_same!(
-    reovim_upcall_feat_cmp_uc_nargs_upper_bound,
-    reovim_state::upcalls_features::reovim_upcall_feat_cmp_uc_nargs_upper_bound,
-    reovim_features::upcall_exports::reovim_upcall_feat_cmp_uc_nargs_upper_bound
-);
-check_upcall_same!(
-    reovim_upcall_feat_cmp_uc_split_args_iter,
-    reovim_state::upcalls_features::reovim_upcall_feat_cmp_uc_split_args_iter,
-    reovim_features::upcall_exports::reovim_upcall_feat_cmp_uc_split_args_iter
-);
-check_upcall_same!(
-    reovim_upcall_feat_cmp_uc_validate_name,
-    reovim_state::upcalls_features::reovim_upcall_feat_cmp_uc_validate_name,
-    reovim_features::upcall_exports::reovim_upcall_feat_cmp_uc_validate_name
-);
-check_upcall_same!(
     reovim_upcall_feat_cmp_ucmds_ptr,
     reovim_state::upcalls_features::reovim_upcall_feat_cmp_ucmds_ptr,
     reovim_features::upcall_exports::reovim_upcall_feat_cmp_ucmds_ptr
