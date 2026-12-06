@@ -20,13 +20,9 @@ macro_rules! export {
     };
 }
 #[allow(dead_code)]
-unsafe fn field<T>(p: *mut c_void, offset: usize) -> *mut T {
-    unsafe { p.cast::<u8>().add(offset).cast() }
-}
+use crate::cursor::field;
 #[allow(dead_code)]
-unsafe fn load<T: Copy>(p: *mut c_void, offset: usize) -> T {
-    unsafe { ptr::read(field(p, offset)) }
-}
+use crate::cursor::load;
 mod brackets;
 mod ex_commands;
 pub(crate) mod ident;

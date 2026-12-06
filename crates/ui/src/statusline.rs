@@ -492,14 +492,8 @@ unsafe fn format_number(
     clamp_formatted_len(printed, capacity)
 }
 
-unsafe fn load<T: Copy>(p: *mut c_void, offset: usize) -> T {
-    // SAFETY: Caller guarantees `p` points to a live struct with a valid `T` field at `offset`.
-    unsafe { p.cast::<u8>().add(offset).cast::<T>().read() }
-}
-unsafe fn field<T>(p: *mut c_void, offset: usize) -> *mut T {
-    // SAFETY: Caller guarantees `p` points to a live struct with a `T` field at `offset`.
-    unsafe { p.cast::<u8>().add(offset).cast() }
-}
+use crate::screen::field;
+use crate::screen::load;
 macro_rules! export {
     ($name:ident, ($($arg:ident : $ty:ty),*) -> $ret:ty, $body:block) => {
         /// # Safety

@@ -304,10 +304,7 @@ const fn s(text: &CStr) -> *const u8 {
     text.as_ptr().cast()
 }
 
-#[inline]
-unsafe fn field<T>(p: *mut c_void, offset: usize) -> *mut T {
-    unsafe { p.cast::<u8>().add(offset).cast() }
-}
+use crate::cursor::field;
 
 #[inline]
 fn ascii_iswhite(c: i32) -> bool {

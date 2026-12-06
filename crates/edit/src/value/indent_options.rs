@@ -3,9 +3,7 @@ use super::indent::retired;
 use crate::value::mbyte::Position;
 use core::ffi::{CStr, c_void};
 
-unsafe fn load<T: Copy>(p: *mut c_void, offset: usize) -> T {
-    unsafe { core::ptr::read(p.cast::<u8>().add(offset).cast()) }
-}
+use crate::cursor::load;
 
 /// Effective shiftwidth at a column: 'shiftwidth', or the tabstop there when it is zero.
 pub(crate) unsafe fn get_sw_value_col(b: *mut c_void, col: i32, left: bool) -> i32 {

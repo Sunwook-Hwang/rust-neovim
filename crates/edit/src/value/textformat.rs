@@ -33,12 +33,8 @@ macro_rules! export {
         }
     };
 }
-unsafe fn field<T>(p: *mut c_void, offset: usize) -> *mut T {
-    unsafe { p.cast::<u8>().add(offset).cast() }
-}
-unsafe fn load<T: Copy>(p: *mut c_void, offset: usize) -> T {
-    unsafe { ptr::read(field(p, offset)) }
-}
+use crate::cursor::field;
+use crate::cursor::load;
 /// The current window's cursor; re-read after every callback that may switch windows.
 unsafe fn cursor() -> *mut Position {
     unsafe { field(*retired::curwin(), retired::W_CURSOR) }

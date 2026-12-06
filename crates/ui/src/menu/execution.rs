@@ -10,9 +10,7 @@ pub struct Position {
     pub column: i32,
     pub added: i32,
 }
-unsafe fn load<T: Copy>(object: *const c_void, offset: usize) -> T {
-    unsafe { object.cast::<u8>().add(offset).cast::<T>().read() }
-}
+use crate::screen::load;
 unsafe fn store<T>(object: *mut c_void, offset: usize, value: T) {
     unsafe { object.cast::<u8>().add(offset).cast::<T>().write(value) }
 }

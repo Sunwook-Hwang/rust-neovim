@@ -59,9 +59,7 @@ pub(crate) mod ui_hf {
         unsafe { crate::cursor::shape::reovim_mode_style_array(a0.cast()) }
     }
 }
-unsafe fn field<T>(p: *mut c_void, offset: usize) -> *mut T {
-    unsafe { p.cast::<u8>().add(offset).cast() }
-}
+use crate::screen::field;
 unsafe fn client(index: usize) -> *mut RemoteUi {
     unsafe { *ui_hf::clients().add(index) }
 }

@@ -57,9 +57,7 @@ unsafe fn lua_rawseti(state: *mut c_void, index: i32, key: i32) {
 unsafe fn read<T: Copy>(p: *mut c_void, o: usize) -> T {
     unsafe { p.byte_add(o).cast::<T>().read() }
 }
-unsafe fn field<T>(p: *mut c_void, o: usize) -> *mut T {
-    unsafe { p.byte_add(o).cast() }
-}
+use crate::screen::field;
 unsafe fn find(id: i32, e: *mut Error) -> *mut c_void {
     unsafe { helpers::reovim_api_find_buffer_by_handle(id, e) }
 }

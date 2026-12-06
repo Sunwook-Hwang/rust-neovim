@@ -105,9 +105,7 @@ pub(crate) fn decoration_state() -> *mut crate::decoration::DecorState {
 pub(crate) use crate::cursor::viewport::reovim_win_col_off as column_offset;
 use crate::cursor::viewport::reovim_win_col_off2 as column_offset2;
 
-unsafe fn load<T: Copy>(p: *mut c_void, offset: usize) -> T {
-    unsafe { p.cast::<u8>().add(offset).cast::<T>().read() }
-}
+use crate::screen::load;
 unsafe fn window_attribute(w: *mut c_void, kind: i32) -> i32 {
     unsafe {
         let local = load::<*mut i32>(w, crate::highlight::core::window_offsets()[2]);

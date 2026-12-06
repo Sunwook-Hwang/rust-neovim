@@ -82,9 +82,7 @@ const LOCAL_OPTION: i32 = 2;
 const REDRAW_SOME_VALID: i32 = 35;
 const BORDER_SHADOW: usize = 65;
 const BORDER_ATTRIBUTES: usize = 356;
-unsafe fn load<T: Copy>(w: *mut c_void, offset: usize) -> T {
-    unsafe { w.cast::<u8>().add(offset).cast::<T>().read() }
-}
+use crate::screen::load;
 unsafe fn string_width_with_options(text: *const u8, widths: &crate::unicode::WidthOptions) -> i32 {
     unsafe {
         let grid = &*grid_host();

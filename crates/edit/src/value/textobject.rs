@@ -15,17 +15,13 @@ macro_rules! export {
 }
 // The production `gchar`, `inc_cursor` and `dec_cursor` callbacks are C relays to
 // these Rust owners. Word motions run them per character, so they call them directly.
+#[allow(dead_code)]
+use crate::cursor::field;
+#[allow(dead_code)]
+use crate::cursor::load;
 use crate::cursor::reovim_dec_cursor as dec_cursor;
 use crate::cursor::reovim_gchar_cursor as gchar_cursor;
 use crate::cursor::reovim_inc_cursor as inc_cursor;
-#[allow(dead_code)]
-unsafe fn field<T>(p: *mut c_void, offset: usize) -> *mut T {
-    unsafe { p.cast::<u8>().add(offset).cast() }
-}
-#[allow(dead_code)]
-unsafe fn load<T: Copy>(p: *mut c_void, offset: usize) -> T {
-    unsafe { ptr::read(field(p, offset)) }
-}
 
 const FORWARD: i32 = 1;
 const BACKWARD: i32 = -1;

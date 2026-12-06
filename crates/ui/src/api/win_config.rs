@@ -72,9 +72,7 @@ const CMDLINE: usize = 23;
 unsafe fn read<T: Copy>(p: *mut c_void, o: usize) -> T {
     unsafe { p.byte_add(o).cast::<T>().read() }
 }
-unsafe fn field<T>(p: *mut c_void, o: usize) -> *mut T {
-    unsafe { p.byte_add(o).cast() }
-}
+use crate::screen::field;
 fn has(o: &Options, key: usize) -> bool {
     o.present & KEY_BITS[key] != 0
 }

@@ -34,9 +34,7 @@ pub struct TabOptions {
     pub present: u64,
     pub after: i64,
 }
-unsafe fn field<T>(p: *mut c_void, o: usize) -> *mut T {
-    unsafe { p.byte_add(o).cast() }
-}
+use crate::screen::field;
 unsafe fn read<T: Copy>(p: *mut c_void, o: usize) -> T {
     unsafe { field::<T>(p, o).read() }
 }

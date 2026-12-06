@@ -111,9 +111,7 @@ const SET_SPELL: usize = 29;
 const SET_UNDO_RESTORE: usize = 31;
 const SET_URL: usize = 32;
 const SET__SUBPRIORITY: usize = 34;
-unsafe fn field<T>(p: *mut c_void, n: usize) -> *mut T {
-    unsafe { p.byte_add(n).cast() }
-}
+use crate::screen::field;
 fn integer(v: i64) -> Object {
     Object {
         kind: 2,

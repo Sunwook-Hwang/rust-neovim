@@ -1210,9 +1210,7 @@ unsafe fn line_do_arabic_shape(buf: *mut u32, cols: i32, h: &GridCtl) {
         }
     }
 }
-unsafe fn field<T>(p: *mut c_void, off: usize) -> *mut T {
-    unsafe { p.cast::<u8>().add(off).cast() }
-}
+use crate::screen::field;
 unsafe fn win_grid_alloc(w: *mut c_void, h: &GridCtl) {
     // SAFETY: `w` is a valid non-null `win_T` pointer with live grid/view fields.
     unsafe {

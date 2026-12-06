@@ -688,14 +688,8 @@ unsafe fn include_none_ptr() -> *mut i32 {
         syn_hf::include_none()
     }
 }
-unsafe fn field<T>(p: *mut c_void, offset: usize) -> *mut T {
-    // SAFETY: `field` upholds native syntax pointer, GArray, and host lifetime invariants.
-    unsafe { p.cast::<u8>().add(offset).cast() }
-}
-unsafe fn load<T: Copy>(p: *mut c_void, offset: usize) -> T {
-    // SAFETY: `load` upholds native syntax pointer, GArray, and host lifetime invariants.
-    unsafe { *field(p, offset) }
-}
+use crate::screen::field;
+use crate::screen::load;
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct SpSyn {

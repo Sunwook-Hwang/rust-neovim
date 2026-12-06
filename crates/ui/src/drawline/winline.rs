@@ -198,10 +198,7 @@ pub struct Visual {
     pub area: bool,
     pub attr: i32,
 }
-pub(super) unsafe fn field<T>(w: *mut c_void, off: usize) -> *mut T {
-    // SAFETY: Caller guarantees `w` is a live native struct with a valid `T` field at `off`.
-    unsafe { w.cast::<u8>().add(off).cast() }
-}
+pub(super) use crate::screen::field;
 pub(super) unsafe fn attribute(w: *mut c_void, index: i32) -> i32 {
     // SAFETY: Caller passes a valid non-null `win_T` pointer and `index` within highlight bounds.
     unsafe {

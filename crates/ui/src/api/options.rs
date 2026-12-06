@@ -32,9 +32,7 @@ const OPTION_BITS: [u64; 4] = [
 unsafe fn fail(e: *mut Error, kind: i32, text: &[u8]) {
     unsafe { helpers::set_error(e, kind, text) }
 }
-unsafe fn field<T>(p: *mut c_void, o: usize) -> *mut T {
-    unsafe { p.byte_add(o).cast() }
-}
+use crate::screen::field;
 unsafe fn bytes<'a>(p: *const u8) -> &'a [u8] {
     unsafe { CStr::from_ptr(p.cast()).to_bytes() }
 }

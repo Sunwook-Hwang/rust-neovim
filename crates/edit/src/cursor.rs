@@ -69,10 +69,12 @@ macro_rules! export {
         }
     };
 }
-unsafe fn field<T>(p: *mut c_void, offset: usize) -> *mut T {
-    unsafe { p.cast::<u8>().add(offset).cast() }
+pub(crate) unsafe fn field<T>(p: *const c_void, offset: usize) -> *mut T {
+    // SAFETY: Caller supplies a valid struct pointer and known field byte offset.
+    unsafe { p.cast::<u8>().add(offset).cast_mut().cast() }
 }
-unsafe fn load<T: Copy>(p: *mut c_void, offset: usize) -> T {
+pub(crate) unsafe fn load<T: Copy>(p: *const c_void, offset: usize) -> T {
+    // SAFETY: Caller supplies a valid struct pointer and known aligned field byte offset.
     unsafe { ptr::read(field(p, offset)) }
 }
 unsafe fn cursor(w: *mut c_void) -> *mut Position {
