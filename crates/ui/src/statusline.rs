@@ -261,7 +261,7 @@ pub(crate) mod status_hf {
 // deliberately writes no trailing NUL, unlike schar_get.
 unsafe fn write_cell(mut output: *mut u8, cell: u32) -> usize {
     // SAFETY: Caller provides writable output space for one screen cell's UTF-8 bytes.
-    unsafe { crate::grid::controller::schar_get_adv(&mut output, cell, &*grid_host()) }
+    unsafe { crate::grid::controller::schar_get_adv(&mut output, cell) }
 }
 unsafe fn adjust_grid(view: *mut c_void, row: *mut i32, column: *mut i32) -> *mut c_void {
     // SAFETY: Caller passes valid grid view and writable row/column pointers.

@@ -1101,7 +1101,7 @@ unsafe fn position_at_mouse(minimum_width: i32) {
             crate::cursor::mouse::reovim_mouse_find_win_outer(&mut grid, &mut row, &mut col);
         }
         if grid > 1 {
-            let window = crate::grid::controller::get_win_by_grid_handle(grid, &*grid_host());
+            let window = crate::grid::controller::get_win_by_grid_handle(grid);
             if !window.is_null() {
                 let win = reovim_state::typed_refs::WindowRef::from_raw_unchecked(window);
                 let wr = win.read(reovim_state::typed_refs::win::ROW);

@@ -40,7 +40,6 @@ pub(super) unsafe fn kernel_special(
     state: &mut State,
 ) {
     unsafe {
-        let grid = &*grid_host();
         let screen = &*screen_host();
         let chartab = crate::value::expression::text::chartab();
         if crate::unicode::reovim_isprint(state.code, chartab) {
@@ -108,19 +107,18 @@ pub(super) unsafe fn kernel_special(
                     tab_length += line.extra_count - tab_length;
                 }
                 if tab_length > 0 {
-                    let middle_length = crate::grid::controller::schar_len(middle, grid);
+                    let middle_length = crate::grid::controller::schar_len(middle);
                     let mut length = (tab_length as usize).wrapping_mul(middle_length);
                     if last != 0 {
                         length = length.wrapping_add(
-                            crate::grid::controller::schar_len(last, grid)
-                                .wrapping_sub(middle_length),
+                            crate::grid::controller::schar_len(last).wrapping_sub(middle_length),
                         );
                     }
                     if line.extra_count > 0 {
                         length = length.wrapping_add((line.extra_count - tab_length) as usize);
                     }
                     state.cell = first;
-                    state.code = crate::grid::controller::schar_get_first_codepoint(first, grid);
+                    state.code = crate::grid::controller::schar_get_first_codepoint(first);
                     let mut p = super::super::reovim_get_extra_buf(length + 1);
                     ptr::write_bytes(p, b' ', length);
                     *p.add(length) = 0;
@@ -136,7 +134,7 @@ pub(super) unsafe fn kernel_special(
                         } else {
                             middle
                         };
-                        let n = crate::grid::controller::schar_get_adv(&mut p, cell, grid);
+                        let n = crate::grid::controller::schar_get_adv(&mut p, cell);
                         line.extra_count += n as i32 - i32::from(saved_extra > 0);
                         index += 1;
                     }
@@ -183,7 +181,7 @@ pub(super) unsafe fn kernel_special(
                 line.extra_cell = super::super::ascii_cell(b' ');
                 state.cell = super::super::ascii_cell(b' ');
             }
-            state.code = crate::grid::controller::schar_get_first_codepoint(state.cell, grid);
+            state.code = crate::grid::controller::schar_get_first_codepoint(state.cell);
         } else if state.cell == 0
             && (*reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
                 .field(reovim_state::typed_refs::win::LIST)
@@ -231,7 +229,7 @@ pub(super) unsafe fn kernel_special(
             state.position = state.position.wrapping_sub(1);
             line.extra_attribute = attribute(w, ATTENTION_HIGHLIGHT);
             line.attribute_count = 1;
-            state.code = crate::grid::controller::schar_get_first_codepoint(state.cell, grid);
+            state.code = crate::grid::controller::schar_get_first_codepoint(state.cell);
         } else if state.cell != 0 {
             let buffer = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
                 .field(reovim_state::typed_refs::win::BUFFER);
@@ -298,7 +296,7 @@ pub(super) unsafe fn kernel_special(
             && line.column < width
         {
             state.code = 32;
-            state.cell = crate::grid::controller::schar_from_char(32, grid);
+            state.cell = crate::grid::controller::schar_from_char(32);
             state.position = state.position.wrapping_sub(1);
         }
     }

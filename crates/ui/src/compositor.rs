@@ -748,7 +748,7 @@ internal!(reovim_ui_comp_msg_set_pos, (_grid: i64, row: i64, scrolled: bool, sep
     (*h.message_grid()).pending_comp_index_update = true; (*h.message_grid()).comp_row = row as i32;
     if scrolled && row > 0 {
         *h.separator_row() = row as i32 - 1;
-        if !separator.data.is_null() { *h.separator_char() = crate::grid::controller::schar_from_buf(separator.data, separator.size, &crate::grid::controller::GridCtl); }
+        if !separator.data.is_null() { *h.separator_char() = crate::grid::controller::schar_from_buf(separator.data, separator.size); }
     } else { *h.separator_row() = -1; }
     if row > *h.message_row() as i64 && should_draw(h) {
         compose_area(h, (*h.message_row() - 1).max(0) as i64, row, 0, (*h.default_grid()).cols as i64);

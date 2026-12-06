@@ -54,7 +54,7 @@ upcall_export!(reovim_upcall_l6g_grid_getchar, (grid: *mut ScreenGrid, row: i32,
 upcall_export!(reovim_upcall_l6g_grid_adjust, (v: *mut GridView, row: *mut i32, col: *mut i32) -> *mut ScreenGrid, super::controller::grid_adjust(v, row, col));
 upcall_export!(reovim_upcall_l6g_grid_assign_handle, (grid: *mut ScreenGrid), abi::reovim_grid_grid_assign_handle(grid));
 upcall_export!(reovim_upcall_l6g_win_grid_alloc, (wp: *mut c_void), abi::reovim_grid_win_grid_alloc(wp));
-upcall_export!(reovim_upcall_l6g_get_win_by_grid_handle, (handle: i32) -> *mut c_void, super::controller::get_win_by_grid_handle(handle, &super::controller::GridCtl));
+upcall_export!(reovim_upcall_l6g_get_win_by_grid_handle, (handle: i32) -> *mut c_void, super::controller::get_win_by_grid_handle(handle));
 upcall_export!(reovim_upcall_l6g_schar_from_char, (c: i32) -> u32, abi::reovim_grid_schar_from_char(c));
 upcall_export!(reovim_upcall_l6g_schar_from_str, (s: *const u8) -> u32, abi::reovim_grid_schar_from_str(s));
 upcall_export!(reovim_upcall_l6g_schar_from_buf, (buf: *const u8, len: usize) -> u32, abi::reovim_grid_schar_from_buf(buf, len));

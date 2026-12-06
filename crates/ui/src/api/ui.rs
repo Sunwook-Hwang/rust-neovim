@@ -646,7 +646,7 @@ impl LineEncoder {
                     array(buf, size);
                     let size_byte = *buf;
                     *buf = (*buf).add(1);
-                    let len = grid::schar_get_adv(buf, cell, &grid::GridCtl);
+                    let len = grid::schar_get_adv(buf, cell);
                     *size_byte = 0xa0 | len as u8;
                     if size >= 2 {
                         uint(buf, attr as u32);

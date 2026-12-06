@@ -77,7 +77,6 @@ pub(super) unsafe fn kernel_check(
     state: &mut State,
 ) {
     unsafe {
-        let grid = &*grid_host();
         let block = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
             .field(reovim_state::typed_refs::win::SYNTAX);
         let mut can_spell = *field::<u32>(block, SYNTAX_OPTIONS) & NO_PLAIN_SPELL == 0;
@@ -335,7 +334,7 @@ pub(super) unsafe fn kernel_check(
             line.attribute_count = 1;
             line.extra_attribute = attribute(w, WHITESPACE_ATTRIBUTE);
             state.saved_attribute = line.character_attribute;
-            state.code = crate::grid::controller::schar_get_first_codepoint(state.cell, grid);
+            state.code = crate::grid::controller::schar_get_first_codepoint(state.cell);
         }
         if state.code == 32
             && state.length == 1
@@ -358,7 +357,7 @@ pub(super) unsafe fn kernel_check(
             line.attribute_count = 1;
             line.extra_attribute = attribute(w, WHITESPACE_ATTRIBUTE);
             state.saved_attribute = line.character_attribute;
-            state.code = crate::grid::controller::schar_get_first_codepoint(state.cell, grid);
+            state.code = crate::grid::controller::schar_get_first_codepoint(state.cell);
         }
     }
 }

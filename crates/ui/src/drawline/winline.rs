@@ -1233,7 +1233,7 @@ unsafe fn cluster(p: *const u8, length: *mut i32, first: *mut i32) -> u32 {
                     arabic,
                 )
             },
-            |p, len| crate::grid::controller::schar_from_buf(p, len, &*grid_host()),
+            |p, len| crate::grid::controller::schar_from_buf(p, len),
         )
     }
 }
@@ -1255,7 +1255,7 @@ pub(super) unsafe fn kernel_extra(
             } else {
                 line.extra_cell
             };
-            out.code = crate::grid::controller::schar_get_first_codepoint(out.cell, &*grid_host());
+            out.code = crate::grid::controller::schar_get_first_codepoint(out.cell);
             line.extra_count -= 1;
         } else {
             debug_assert!(!line.extra_pointer.is_null());
@@ -1263,9 +1263,7 @@ pub(super) unsafe fn kernel_extra(
             if out.length > line.extra_count || out.length == 0 {
                 out.length = 1;
             }
-            if line.column >= width - 1
-                && crate::grid::controller::schar_cells(out.cell, &*grid_host()) == 2
-            {
+            if line.column >= width - 1 && crate::grid::controller::schar_cells(out.cell) == 2 {
                 out.code = b'>' as i32;
                 out.length = 1;
                 out.cell = super::ascii_cell(b'>');
@@ -1618,7 +1616,7 @@ pub(super) unsafe fn kernel_character(
             let mut extra = line.extra.as_ptr();
             out.code = crate::text_unicode::reovim_text_char_adv(&mut extra);
             line.extra_pointer = extra.cast_mut();
-            out.cell = crate::grid::controller::schar_from_char(out.code, &*grid_host());
+            out.cell = crate::grid::controller::schar_from_char(out.code);
             line.extra_count = crate::text::length(line.extra_pointer) as i32;
             line.extra_cell = 0;
             line.final_cell = 0;
@@ -1630,9 +1628,7 @@ pub(super) unsafe fn kernel_character(
         } else if out.length == 0 {
             out.length = 1;
         }
-        if line.column >= width - 1
-            && crate::grid::controller::schar_cells(out.cell, &*grid_host()) == 2
-        {
+        if line.column >= width - 1 && crate::grid::controller::schar_cells(out.cell) == 2 {
             out.cell = super::ascii_cell(b'>');
             out.code = b'>' as i32;
             out.length = 1;
@@ -1722,11 +1718,11 @@ pub(super) unsafe fn kernel_conceal(
                     || level == 1)
                 && level != 3
             {
-                if crate::grid::controller::schar_cells(out.cell, &*grid_host()) > 1 {
+                if crate::grid::controller::schar_cells(out.cell) > 1 {
                     line.extra_count += 1;
                 }
                 out.cell = if match_kind != 0 && match_character != 0 {
-                    crate::grid::controller::schar_from_char(match_character, &*grid_host())
+                    crate::grid::controller::schar_from_char(match_character)
                 } else if decoration_kind != 0 && (*decoration_state()).conceal_char != 0 {
                     if (*decoration_state()).conceal_attr != 0 {
                         line.character_attribute = (*decoration_state()).conceal_attr;
@@ -1735,15 +1731,13 @@ pub(super) unsafe fn kernel_conceal(
                 } else if syntax && crate::syntax::reovim_syn_get_sub_char() != 0 {
                     crate::grid::controller::schar_from_char(
                         crate::syntax::reovim_syn_get_sub_char(),
-                        &*grid_host(),
                     )
                 } else if *field::<u32>(w, LIST_CONCEAL) != 0 {
                     *field::<u32>(w, LIST_CONCEAL)
                 } else {
                     super::ascii_cell(b' ')
                 };
-                out.code =
-                    crate::grid::controller::schar_get_first_codepoint(out.cell, &*grid_host());
+                out.code = crate::grid::controller::schar_get_first_codepoint(out.cell);
                 out.previous_syntax = syntax_sequence;
                 if line.extra_count > 0 {
                     line.conceal_offset += line.extra_count;

@@ -182,7 +182,7 @@ unsafe fn cluster(p: *const u8, length: *mut i32, store: bool) -> u32 {
             },
             |p, n| {
                 if store {
-                    crate::grid::controller::schar_from_buf(p, n, grid)
+                    crate::grid::controller::schar_from_buf(p, n)
                 } else {
                     0
                 }
@@ -1446,7 +1446,6 @@ pub(crate) unsafe fn reovim_wlv_put_linebuf(
                 &mut clear_width,
                 reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
                     .read(reovim_state::typed_refs::win::VIEW_WIDTH),
-                &*grid_host(),
             );
             flags |= 1;
         }

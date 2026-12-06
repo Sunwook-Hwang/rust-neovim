@@ -63,7 +63,6 @@ pub(super) unsafe fn kernel_paint(
     low_cache: &mut LowCombineCache,
 ) {
     unsafe {
-        let grid = &*grid_host();
         if line.filler_todo <= 0 && line.column == width - 1 && !foldtext {
             let ext =
                 crate::drawline::reovim_get_lcs_ext(w, WINDOW_WRAP_FLAGS, LIST_EXT, INSECURE_WRAP);
@@ -85,7 +84,7 @@ pub(super) unsafe fn kernel_paint(
                 {
                     out.cell = ext;
                     line.character_attribute = attribute(w, ATTENTION_HIGHLIGHT);
-                    out.code = crate::grid::controller::schar_get_first_codepoint(ext, grid);
+                    out.code = crate::grid::controller::schar_get_first_codepoint(ext);
                 }
             }
         }
@@ -176,7 +175,7 @@ pub(super) unsafe fn kernel_paint(
                 line.character_attribute
             };
             *retired::linebuf_vcol().add(offset) = line.virtual_column;
-            if crate::grid::controller::schar_cells(out.cell, grid) > 1 {
+            if crate::grid::controller::schar_cells(out.cell) > 1 {
                 line.offset += 1;
                 line.column += 1;
                 *retired::linebuf_char().add(offset + 1) = 0;
@@ -194,7 +193,7 @@ pub(super) unsafe fn kernel_paint(
             > 0
             && concealing
         {
-            let wide = crate::grid::controller::schar_cells(out.cell, grid) > 1;
+            let wide = crate::grid::controller::schar_cells(out.cell) > 1;
             line.skip_cells -= 1;
             line.conceal_offset += 1;
             if wide {
@@ -299,7 +298,6 @@ pub(super) unsafe fn kernel_prefix(
     out: &mut Prefix,
 ) {
     unsafe {
-        let grid = &*grid_host();
         let cursor_column = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
             .field(reovim_state::typed_refs::win::VIRTUAL_COLUMN);
         if !out.cursor_done
@@ -356,7 +354,7 @@ pub(super) unsafe fn kernel_prefix(
             && out.cell != 0
         {
             out.precedes = 0;
-            if crate::grid::controller::schar_cells(out.cell, grid) > 1 {
+            if crate::grid::controller::schar_cells(out.cell) > 1 {
                 line.extra_cell = super::super::ascii_cell(b'<');
                 line.final_cell = 0;
                 if line.extra_count > 0 {
@@ -371,7 +369,7 @@ pub(super) unsafe fn kernel_prefix(
                 line.extra_attribute = attribute(w, ATTENTION_HIGHLIGHT);
             }
             out.cell = *field::<u32>(w, LIST_PRECEDES);
-            out.code = crate::grid::controller::schar_get_first_codepoint(out.cell, grid);
+            out.code = crate::grid::controller::schar_get_first_codepoint(out.cell);
             out.saved_third = line.character_attribute;
             line.character_attribute = attribute(w, ATTENTION_HIGHLIGHT);
             out.third_count = 1;

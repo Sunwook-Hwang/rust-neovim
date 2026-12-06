@@ -1161,9 +1161,6 @@ unsafe fn try_leave(s: *const TryState, err: *mut Error) {
 pub unsafe fn find_buffer(handle: i32) -> *mut c_void {
     unsafe { maps::pmap_get_int(helpers_hf::buffer_handles(), handle) }
 }
-pub(crate) unsafe fn find_window(handle: i32) -> *mut c_void {
-    unsafe { maps::pmap_get_int(helpers_hf::window_handles(), handle) }
-}
 
 unsafe fn handle(id: i32, kind: i32, err: *mut Error) -> *mut c_void {
     unsafe {
