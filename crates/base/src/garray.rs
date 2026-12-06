@@ -251,7 +251,7 @@ pub use crate::array_host::string_len;
 /// # Safety
 /// valid array metadata, positive item size and representable C allocation sizes.
 #[inline]
-pub unsafe extern "C" fn reovim_ga_grow(host: *const ArrayHost, gap: *mut GArray, mut n: i32) {
+pub unsafe fn reovim_ga_grow(host: *const ArrayHost, gap: *mut GArray, mut n: i32) {
     // SAFETY: gap is live, exclusively mutable and its buffer follows C's growth contract.
     unsafe {
         if (*gap).maxlen - (*gap).len >= n {
@@ -277,7 +277,7 @@ pub use reovim_ga_grow as grow;
 /// # Safety
 /// host and gap are live; gap owns its allocation.
 #[inline]
-pub unsafe extern "C" fn reovim_ga_clear(host: *const ArrayHost, gap: *mut GArray) {
+pub unsafe fn reovim_ga_clear(host: *const ArrayHost, gap: *mut GArray) {
     // SAFETY: free accepts NULL; itemsize/growsize are intentionally retained.
     unsafe {
         (*host).ga_free((*gap).data.cast());
@@ -290,7 +290,7 @@ pub use reovim_ga_clear as clear;
 
 /// # Safety
 /// gap contains len independently owned string pointers.
-pub unsafe extern "C" fn reovim_ga_clear_strings(host: *const ArrayHost, gap: *mut GArray) {
+pub unsafe fn reovim_ga_clear_strings(host: *const ArrayHost, gap: *mut GArray) {
     // SAFETY: only the active pointer slots are visited; frees preserve C ownership.
     unsafe {
         if !(*gap).data.is_null() && (*gap).len > 0 {
@@ -306,11 +306,7 @@ pub unsafe extern "C" fn reovim_ga_clear_strings(host: *const ArrayHost, gap: *m
 /// # Safety
 /// host and gap are valid and exclusively accessible.
 #[inline]
-pub unsafe extern "C" fn reovim_ga_set_growsize(
-    host: *const ArrayHost,
-    gap: *mut GArray,
-    growsize: i32,
-) {
+pub unsafe fn reovim_ga_set_growsize(host: *const ArrayHost, gap: *mut GArray, growsize: i32) {
     // SAFETY: exclusive gap; warning is the original host logging facility.
     unsafe {
         if growsize < 1 {
@@ -321,7 +317,7 @@ pub unsafe extern "C" fn reovim_ga_set_growsize(
 }
 /// # Safety
 /// host/gap are live; gap is not an allocated array requiring destruction.
-pub unsafe extern "C" fn reovim_ga_init(
+pub unsafe fn reovim_ga_init(
     host: *const ArrayHost,
     gap: *mut GArray,
     itemsize: i32,
@@ -338,10 +334,7 @@ pub unsafe extern "C" fn reovim_ga_init(
 }
 /// # Safety
 /// gap contains independently owned terminated file names; host comparison is transitive.
-pub unsafe extern "C" fn reovim_ga_remove_duplicate_strings(
-    host: *const ArrayHost,
-    gap: *mut GArray,
-) {
+pub unsafe fn reovim_ga_remove_duplicate_strings(host: *const ArrayHost, gap: *mut GArray) {
     // SAFETY: sorting and compaction only touch active pointer slots.
     unsafe {
         let len = (*gap).len;
@@ -365,7 +358,7 @@ pub unsafe extern "C" fn reovim_ga_remove_duplicate_strings(
 }
 /// # Safety
 /// gap contains live terminated strings; sep is terminated, host allocation never returns NULL.
-pub unsafe extern "C" fn reovim_ga_concat_strings(
+pub unsafe fn reovim_ga_concat_strings(
     host: *const ArrayHost,
     gap: *const GArray,
     sep: *const u8,
@@ -410,7 +403,7 @@ pub unsafe extern "C" fn reovim_ga_concat_strings(
 /// # Safety
 /// s is readable for len bytes and disjoint; all lengths fit C's int metadata.
 #[inline]
-pub unsafe extern "C" fn reovim_ga_concat_len(
+pub unsafe fn reovim_ga_concat_len(
     host: *const ArrayHost,
     gap: *mut GArray,
     s: *const u8,
@@ -430,7 +423,7 @@ pub use reovim_ga_concat_len as concat;
 
 /// # Safety
 /// host/gap are live; s is NULL or a terminated, disjoint string.
-pub unsafe extern "C" fn reovim_ga_concat(host: *const ArrayHost, gap: *mut GArray, s: *const u8) {
+pub unsafe fn reovim_ga_concat(host: *const ArrayHost, gap: *mut GArray, s: *const u8) {
     // SAFETY: NULL is the original no-op; non-NULL input is terminated.
     unsafe {
         if !s.is_null() {
@@ -440,7 +433,7 @@ pub unsafe extern "C" fn reovim_ga_concat(host: *const ArrayHost, gap: *mut GArr
 }
 /// # Safety
 /// host/gap are valid; gap has byte elements and representable growth sizes.
-pub unsafe extern "C" fn reovim_ga_append(host: *const ArrayHost, gap: *mut GArray, c: u8) {
+pub unsafe fn reovim_ga_append(host: *const ArrayHost, gap: *mut GArray, c: u8) {
     // SAFETY: growth reserves exactly the next byte before writing.
     unsafe {
         grow(host, gap, 1);
@@ -450,7 +443,7 @@ pub unsafe extern "C" fn reovim_ga_append(host: *const ArrayHost, gap: *mut GArr
 }
 /// # Safety
 /// host/gap are valid; item_size matches allocated slot capacity and lengths fit C.
-pub unsafe extern "C" fn reovim_ga_append_via_ptr(
+pub unsafe fn reovim_ga_append_via_ptr(
     host: *const ArrayHost,
     gap: *mut GArray,
     item_size: usize,

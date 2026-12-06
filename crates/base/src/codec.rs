@@ -16,7 +16,7 @@ const DECODE: [u8; 256] = decode_table();
 
 /// # Safety
 /// Source is readable for `length` bytes. Host allocation sizes follow native limits.
-pub unsafe extern "C" fn reovim_base64_encode(source: *const u8, length: usize) -> *mut u8 {
+pub unsafe fn reovim_base64_encode(source: *const u8, length: usize) -> *mut u8 {
     unsafe {
         debug_assert!(!source.is_null());
         let output_length = length.div_ceil(3) * 4;
@@ -73,7 +73,7 @@ pub unsafe extern "C" fn reovim_base64_encode(source: *const u8, length: usize) 
 /// # Safety
 /// Source is readable for `length` bytes, output length is writable, and native
 /// allocation/index sizes are representable. Returned storage remains native-owned.
-pub unsafe extern "C" fn reovim_base64_decode(
+pub unsafe fn reovim_base64_decode(
     source: *const u8,
     length: usize,
     output_length: *mut usize,

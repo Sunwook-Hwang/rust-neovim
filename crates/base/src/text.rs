@@ -143,7 +143,7 @@ fn skip_escaped_offset(bytes: &[u8]) -> usize {
 /// # Safety
 /// Pointers retain the corresponding pinned C function's readable/writable
 /// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
-pub unsafe extern "C" fn reovim_text_skip_escaped(p: *const u8) -> *mut u8 {
+pub unsafe fn reovim_text_skip_escaped(p: *const u8) -> *mut u8 {
     // SAFETY: caller supplies a readable NUL-terminated byte string.
     unsafe {
         let bytes = core::slice::from_raw_parts(p, length(p));
@@ -153,7 +153,7 @@ pub unsafe extern "C" fn reovim_text_skip_escaped(p: *const u8) -> *mut u8 {
 /// # Safety
 /// Pointers retain the corresponding pinned C function's readable/writable
 /// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
-pub unsafe extern "C" fn reovim_text_blank(p: *const u8) -> bool {
+pub unsafe fn reovim_text_blank(p: *const u8) -> bool {
     // SAFETY: caller supplies the original C memory and callback contracts.
     unsafe { matches!(*scan::<0, false, false>(p, usize::MAX), 0 | b'\r' | b'\n') }
 }
@@ -167,13 +167,13 @@ fn hex(c: i32) -> i32 {
         c.wrapping_sub(48)
     }
 }
-pub extern "C" fn reovim_text_hex(c: i32) -> i32 {
+pub fn reovim_text_hex(c: i32) -> i32 {
     hex(c)
 }
 /// # Safety
 /// Pointers retain the corresponding pinned C function's readable/writable
 /// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
-pub unsafe extern "C" fn reovim_text_hexbyte(p: *const u8) -> i32 {
+pub unsafe fn reovim_text_hexbyte(p: *const u8) -> i32 {
     // SAFETY: caller supplies the original C memory and callback contracts.
     unsafe {
         if !(*p).is_ascii_hexdigit() || !(*p.add(1)).is_ascii_hexdigit() {
@@ -193,7 +193,7 @@ pub fn reovim_text_nibble(n: u32) -> u32 {
 /// # Safety
 /// Pointers retain the corresponding pinned C function's readable/writable
 /// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
-pub unsafe extern "C" fn reovim_text_reverse(p: *mut u8, end: *mut u8) {
+pub unsafe fn reovim_text_reverse(p: *mut u8, end: *mut u8) {
     // SAFETY: caller supplies the original C memory and callback contracts.
     unsafe {
         let len = if end.is_null() {
@@ -209,7 +209,7 @@ pub unsafe extern "C" fn reovim_text_reverse(p: *mut u8, end: *mut u8) {
 /// # Safety
 /// Pointers retain the corresponding pinned C function's readable/writable
 /// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
-pub unsafe extern "C" fn reovim_text_halve(p: *mut u8, remove: RemoveSlash) {
+pub unsafe fn reovim_text_halve(p: *mut u8, remove: RemoveSlash) {
     unsafe { halve_with(p, |text| remove(text)) }
 }
 pub unsafe fn halve_with(p: *mut u8, mut remove: impl FnMut(*const u8) -> bool) {
@@ -235,11 +235,7 @@ pub unsafe fn halve_with(p: *mut u8, mut remove: impl FnMut(*const u8) -> bool) 
 /// # Safety
 /// Pointers retain the corresponding pinned C function's readable/writable
 /// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
-pub unsafe extern "C" fn reovim_text_halve_save(
-    p: *const u8,
-    remove: RemoveSlash,
-    alloc: Alloc,
-) -> *mut u8 {
+pub unsafe fn reovim_text_halve_save(p: *const u8, remove: RemoveSlash, alloc: Alloc) -> *mut u8 {
     // SAFETY: caller supplies the original C memory and callback contracts.
     unsafe {
         let len = length(p);
@@ -271,12 +267,7 @@ pub unsafe extern "C" fn reovim_text_halve_save(
 /// # Safety
 /// Pointers retain the corresponding pinned C function's readable/writable
 /// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
-pub unsafe extern "C" fn reovim_text_chartab(
-    c: i32,
-    table: *const u8,
-    mask: u32,
-    multi: bool,
-) -> bool {
+pub unsafe fn reovim_text_chartab(c: i32, table: *const u8, mask: u32, multi: bool) -> bool {
     // SAFETY: caller supplies the original C memory and callback contracts.
     unsafe {
         if c >= 256 {
@@ -289,7 +280,7 @@ pub unsafe extern "C" fn reovim_text_chartab(
 /// # Safety
 /// Pointers retain the corresponding pinned C function's readable/writable
 /// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
-pub unsafe extern "C" fn reovim_text_fname(c: i32, table: *const u8) -> bool {
+pub unsafe fn reovim_text_fname(c: i32, table: *const u8) -> bool {
     // SAFETY: caller supplies the original C memory and callback contracts.
     unsafe {
         matches!(c, 44 | 32 | 64 | 58)
@@ -317,7 +308,7 @@ fn hexchar_bytes(out: &mut [u8], c: i32) -> usize {
 /// # Safety
 /// Pointers retain the corresponding pinned C function's readable/writable
 /// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
-pub unsafe extern "C" fn reovim_text_hexchar(out: *mut u8, c: i32) -> usize {
+pub unsafe fn reovim_text_hexchar(out: *mut u8, c: i32) -> usize {
     let cap = if c > 0xffff {
         9
     } else if c > 255 {
@@ -399,7 +390,7 @@ pub unsafe fn reovim_text_nonascii(p: *const u8, n: usize, terminated: bool) -> 
 /// Pointers retain the corresponding pinned C function's readable/writable
 /// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
 #[inline(always)]
-pub unsafe extern "C" fn reovim_text_ascii_compare(a: *const u8, b: *const u8, n: usize) -> i32 {
+pub unsafe fn reovim_text_ascii_compare(a: *const u8, b: *const u8, n: usize) -> i32 {
     // SAFETY: caller supplies the original C memory and callback contracts.
     unsafe {
         for i in 0..n {
@@ -692,7 +683,7 @@ fn nonprint_bytes(out: &mut [u8], mut c: i32, mac: bool, uhex: bool) {
 }
 /// # Safety
 /// out has at least five writable bytes; c is a C byte/nonprintable code.
-pub unsafe extern "C" fn reovim_text_nonprint(out: *mut u8, c: i32, mac: bool, uhex: bool) {
+pub unsafe fn reovim_text_nonprint(out: *mut u8, c: i32, mac: bool, uhex: bool) {
     // SAFETY: caller supplies at least 5 writable bytes at `out`.
     nonprint_bytes(
         unsafe { core::slice::from_raw_parts_mut(out, 5) },
@@ -704,7 +695,7 @@ pub unsafe extern "C" fn reovim_text_nonprint(out: *mut u8, c: i32, mac: bool, u
 /// # Safety
 /// out has eleven writable bytes; table has 256 readable bytes. Output retains
 /// the C static-buffer lifetime. Flags are the original option snapshots.
-pub unsafe extern "C" fn reovim_text_translate(
+pub unsafe fn reovim_text_translate(
     c: i32,
     out: *mut u8,
     table: *const u8,
@@ -742,7 +733,7 @@ pub unsafe extern "C" fn reovim_text_translate(
 /// # Safety
 /// p is terminated through any cluster starting before limit. Options' tables
 /// and Unicode callbacks obey the original width/cluster contracts.
-pub unsafe extern "C" fn reovim_text_screen_size(
+pub unsafe fn reovim_text_screen_size(
     p: *const u8,
     limit: i32,
     o: *const crate::unicode::WidthOptions,
@@ -902,7 +893,8 @@ fn str2nr_bytes(bytes: &[u8], what: i32, strict: bool) -> Option<(i32, usize, u6
 /// # Safety
 /// p satisfies vim_str2nr's terminated/prefix lookahead contract. Optional output
 /// pointers are writable; outputs/overflow retain their original write ordering.
-pub unsafe extern "C" fn reovim_text_str2nr(
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn reovim_text_str2nr(
     p: *const u8,
     prep: *mut i32,
     len: *mut i32,
@@ -996,7 +988,7 @@ pub unsafe extern "C" fn entry_xctz(x: u64) -> i32 {
 
 /// # Safety
 /// A nonnegative byte below 128 addresses the native character table.
-pub unsafe extern "C" fn reovim_text_byte_cells(byte: i32, table: *const u8) -> i32 {
+pub unsafe fn reovim_text_byte_cells(byte: i32, table: *const u8) -> i32 {
     unsafe {
         if byte >= 128 {
             0
@@ -1007,22 +999,18 @@ pub unsafe extern "C" fn reovim_text_byte_cells(byte: i32, table: *const u8) -> 
 }
 /// # Safety
 /// Text is readable through its first nonblank byte or NUL.
-pub unsafe extern "C" fn reovim_text_white_columns(text: *const u8) -> isize {
+pub unsafe fn reovim_text_white_columns(text: *const u8) -> isize {
     unsafe { reovim_text_skipwhite(text).offset_from(text) }
 }
 /// # Safety
 /// Text is NUL terminated.
-pub unsafe extern "C" fn reovim_text_to_newline(text: *const u8) -> *mut u8 {
+pub unsafe fn reovim_text_to_newline(text: *const u8) -> *mut u8 {
     unsafe { reovim_text_find_nul(text, b'\n' as _) }
 }
 
 /// # Safety
 /// Strings are terminated or readable through maximum bytes, whichever comes first.
-pub unsafe extern "C" fn reovim_vim_strnicmp(
-    left: *const u8,
-    right: *const u8,
-    maximum: usize,
-) -> i32 {
+pub unsafe fn reovim_vim_strnicmp(left: *const u8, right: *const u8, maximum: usize) -> i32 {
     unsafe {
         for i in 0..maximum {
             let difference = tolower(*left.add(i) as i32) - tolower(*right.add(i) as i32);
@@ -1038,7 +1026,7 @@ pub unsafe extern "C" fn reovim_vim_strnicmp(
 }
 /// # Safety
 /// The source is terminated and the native allocator satisfies ownership.
-pub unsafe extern "C" fn reovim_save_upper(
+pub unsafe fn reovim_save_upper(
     text: *const u8,
     length: usize,
     bounded: bool,
@@ -1068,7 +1056,7 @@ pub unsafe extern "C" fn reovim_sort_compare(
 }
 /// # Safety
 /// Array has count initialized, writable string slots and owns their allocation.
-pub unsafe extern "C" fn reovim_sort_strings(strings: *mut *mut u8, count: i32) {
+pub unsafe fn reovim_sort_strings(strings: *mut *mut u8, count: i32) {
     unsafe {
         qsort(
             strings.cast(),
@@ -1087,7 +1075,7 @@ pub struct KeyValue {
 }
 /// # Safety
 /// Comparator records and their nullable strings satisfy native lifetime rules.
-pub unsafe extern "C" fn reovim_cmp_keyvalue(
+pub unsafe fn reovim_cmp_keyvalue(
     left: *const core::ffi::c_void,
     right: *const core::ffi::c_void,
     compare: unsafe extern "C" fn(*const u8, *const u8, usize) -> i32,
@@ -1100,7 +1088,7 @@ pub unsafe extern "C" fn reovim_cmp_keyvalue(
 }
 /// # Safety
 /// Non-NULL inputs are terminated, and the callback retains native locale semantics.
-pub unsafe extern "C" fn reovim_striequal(
+pub unsafe fn reovim_striequal(
     left: *const u8,
     right: *const u8,
     compare: unsafe extern "C" fn(*const u8, *const u8, usize) -> i32,

@@ -447,7 +447,7 @@ pub unsafe fn xmemdupz(data: *const c_void, len: usize) -> *mut u8 {
 
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe extern "C" fn reovim_arena_free_reuse_blks(host: *const AllocationHost) {
+pub unsafe fn reovim_arena_free_reuse_blks(host: *const AllocationHost) {
     // SAFETY: caller upholds `host` validity; lock is released before calling `h.free`.
     unsafe {
         let h = &*host;
@@ -485,10 +485,7 @@ pub unsafe fn reovim_do_outofmem_msg(size: usize, host: *const AllocationHost) {
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe extern "C" fn reovim_try_malloc(
-    size: usize,
-    host: *const AllocationHost,
-) -> *mut c_void {
+pub unsafe fn reovim_try_malloc(size: usize, host: *const AllocationHost) -> *mut c_void {
     // SAFETY: Caller supplies a live `AllocationHost` and upholds allocator contract.
     unsafe {
         let h = &*host;
@@ -503,10 +500,7 @@ pub unsafe extern "C" fn reovim_try_malloc(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe extern "C" fn reovim_verbose_try_malloc(
-    size: usize,
-    host: *const AllocationHost,
-) -> *mut c_void {
+pub unsafe fn reovim_verbose_try_malloc(size: usize, host: *const AllocationHost) -> *mut c_void {
     // SAFETY: Caller supplies a live `AllocationHost` and upholds allocator contract.
     unsafe {
         let h = &*host;
@@ -519,7 +513,7 @@ pub unsafe extern "C" fn reovim_verbose_try_malloc(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe extern "C" fn reovim_xmalloc(size: usize, host: *const AllocationHost) -> *mut c_void {
+pub unsafe fn reovim_xmalloc(size: usize, host: *const AllocationHost) -> *mut c_void {
     // SAFETY: Caller supplies a live `AllocationHost` and upholds allocator contract.
     unsafe {
         let h = &*host;
@@ -532,7 +526,7 @@ pub unsafe extern "C" fn reovim_xmalloc(size: usize, host: *const AllocationHost
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe extern "C" fn reovim_xfree(allocation: *mut c_void, host: *const AllocationHost) {
+pub unsafe fn reovim_xfree(allocation: *mut c_void, host: *const AllocationHost) {
     // SAFETY: Caller transfers ownership of `allocation` allocated by `host`.
     unsafe {
         let h = &*host;
@@ -541,7 +535,7 @@ pub unsafe extern "C" fn reovim_xfree(allocation: *mut c_void, host: *const Allo
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe extern "C" fn reovim_xcalloc(
+pub unsafe fn reovim_xcalloc(
     count: usize,
     size: usize,
     host: *const AllocationHost,
@@ -567,7 +561,7 @@ pub unsafe extern "C" fn reovim_xcalloc(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe extern "C" fn reovim_xrealloc(
+pub unsafe fn reovim_xrealloc(
     allocation: *mut c_void,
     size: usize,
     host: *const AllocationHost,
@@ -589,7 +583,7 @@ pub unsafe extern "C" fn reovim_xrealloc(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe extern "C" fn reovim_xmallocz(size: usize, host: *const AllocationHost) -> *mut c_void {
+pub unsafe fn reovim_xmallocz(size: usize, host: *const AllocationHost) -> *mut c_void {
     // SAFETY: Caller supplies a live `AllocationHost`; `result` has `size + 1` writable bytes.
     unsafe {
         let h = &*host;
@@ -604,7 +598,7 @@ pub unsafe extern "C" fn reovim_xmallocz(size: usize, host: *const AllocationHos
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe extern "C" fn reovim_xmemdupz(
+pub unsafe fn reovim_xmemdupz(
     source: *const c_void,
     length: usize,
     host: *const AllocationHost,
@@ -621,7 +615,7 @@ pub unsafe extern "C" fn reovim_xmemdupz(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe extern "C" fn reovim_xmemcpyz(
+pub unsafe fn reovim_xmemcpyz(
     destination: *mut c_void,
     source: *const c_void,
     length: usize,
@@ -674,7 +668,7 @@ pub unsafe fn reovim_xstpcpy(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe extern "C" fn reovim_xstrdup(text: *const u8, host: *const AllocationHost) -> *mut u8 {
+pub unsafe fn reovim_xstrdup(text: *const u8, host: *const AllocationHost) -> *mut u8 {
     // SAFETY: Caller guarantees NUL-terminated `text` and live `host`.
     unsafe {
         let h = &*host;
@@ -716,7 +710,7 @@ pub unsafe fn reovim_xmemrchr(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe extern "C" fn reovim_xstrndup(
+pub unsafe fn reovim_xstrndup(
     text: *const u8,
     length: usize,
     host: *const AllocationHost,
@@ -729,7 +723,7 @@ pub unsafe extern "C" fn reovim_xstrndup(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe extern "C" fn reovim_xmemdup(
+pub unsafe fn reovim_xmemdup(
     source: *const c_void,
     length: usize,
     host: *const AllocationHost,
@@ -802,21 +796,14 @@ pub unsafe fn reovim_strnequal(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe extern "C" fn reovim_time_to_bytes(
-    time: i64,
-    output: *mut u8,
-    _host: *const AllocationHost,
-) {
+pub unsafe fn reovim_time_to_bytes(time: i64, output: *mut u8, _host: *const AllocationHost) {
     // SAFETY: Caller guarantees `output` is writable for 8 bytes.
     let dst = unsafe { core::slice::from_raw_parts_mut(output, 8) };
     dst.copy_from_slice(&(time as u64).to_be_bytes());
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe extern "C" fn reovim_arena_finish(
-    arena: *mut Arena,
-    host: *const AllocationHost,
-) -> *mut Block {
+pub unsafe fn reovim_arena_finish(arena: *mut Arena, host: *const AllocationHost) -> *mut Block {
     // SAFETY: Caller supplies a valid writable `Arena`.
     unsafe {
         let h = &*host;
@@ -832,7 +819,7 @@ pub unsafe extern "C" fn reovim_arena_finish(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe extern "C" fn reovim_alloc_block(host: *const AllocationHost) -> *mut c_void {
+pub unsafe fn reovim_alloc_block(host: *const AllocationHost) -> *mut c_void {
     // SAFETY: caller upholds `host` validity.
     unsafe {
         let h = &*host;
@@ -865,7 +852,7 @@ pub unsafe fn reovim_arena_alloc_block(arena: *mut Arena, host: *const Allocatio
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe extern "C" fn reovim_arena_alloc(
+pub unsafe fn reovim_arena_alloc(
     arena: *mut Arena,
     size: usize,
     align: bool,
@@ -948,7 +935,7 @@ unsafe fn arena_alloc_slow(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe extern "C" fn reovim_free_block(block: *mut c_void, host: *const AllocationHost) {
+pub unsafe fn reovim_free_block(block: *mut c_void, host: *const AllocationHost) {
     // SAFETY: caller transfers exclusive ownership of `block`.
     unsafe {
         let h = &*host;
@@ -959,7 +946,7 @@ pub unsafe extern "C" fn reovim_free_block(block: *mut c_void, host: *const Allo
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe extern "C" fn reovim_arena_mem_free(memory: *mut Block, host: *const AllocationHost) {
+pub unsafe fn reovim_arena_mem_free(memory: *mut Block, host: *const AllocationHost) {
     // SAFETY: Caller transfers ownership of the `Block` linked list allocated by `host`.
     unsafe {
         let h = &*host;
@@ -978,7 +965,7 @@ pub unsafe extern "C" fn reovim_arena_mem_free(memory: *mut Block, host: *const 
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe extern "C" fn reovim_arena_allocz(
+pub unsafe fn reovim_arena_allocz(
     arena: *mut Arena,
     size: usize,
     host: *const AllocationHost,
@@ -993,7 +980,7 @@ pub unsafe extern "C" fn reovim_arena_allocz(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe extern "C" fn reovim_arena_memdupz(
+pub unsafe fn reovim_arena_memdupz(
     arena: *mut Arena,
     text: *const u8,
     size: usize,
@@ -1009,7 +996,7 @@ pub unsafe extern "C" fn reovim_arena_memdupz(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe extern "C" fn reovim_arena_strdup(
+pub unsafe fn reovim_arena_strdup(
     arena: *mut Arena,
     text: *const u8,
     host: *const AllocationHost,
@@ -1025,7 +1012,7 @@ pub type Set = unsafe extern "C" fn(*mut c_void, *mut c_void);
 pub type Compare = unsafe extern "C" fn(*mut c_void, *mut c_void) -> i32;
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe extern "C" fn reovim_mergesort_list(
+pub unsafe fn reovim_mergesort_list(
     head: *mut c_void,
     get_next: Get,
     set_next: Set,
@@ -1136,7 +1123,7 @@ pub unsafe extern "C" fn reovim_mergesort_list(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe extern "C" fn reovim_xstrnsave(
+pub unsafe fn reovim_xstrnsave(
     text: *const u8,
     length: usize,
     host: *const AllocationHost,

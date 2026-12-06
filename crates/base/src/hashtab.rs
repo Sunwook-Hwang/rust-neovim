@@ -26,7 +26,7 @@ pub struct HashTable {
 /// # Safety
 /// `table` must point to writable, aligned storage for one C `hashtab_T`.
 /// Any previously owned allocations must have been released by the caller.
-pub unsafe extern "C" fn reovim_hash_init(table: *mut HashTable) {
+pub unsafe fn reovim_hash_init(table: *mut HashTable) {
     // SAFETY: the caller provides writable storage; zero is valid for all fields.
     unsafe {
         table.write_bytes(0, 1);
@@ -78,7 +78,7 @@ pub unsafe fn reovim_hash_remove(table: *mut HashTable, item: *mut HashItem, rem
 ///
 /// # Safety
 /// `table` must point to a writable, initialized C hash table.
-pub unsafe extern "C" fn reovim_hash_lock(table: *mut HashTable) {
+pub unsafe fn reovim_hash_lock(table: *mut HashTable) {
     // SAFETY: the caller guarantees writable initialized storage.
     unsafe { (*table).locked = (*table).locked.wrapping_add(1) }
 }
@@ -101,7 +101,7 @@ pub unsafe fn reovim_hash_unlock(table: *mut HashTable) {
 /// must be the table's non-NULL tombstone address. `key` and `len` must obey
 /// Neovim's `hash_lookup` string contract; `hash` must be its precomputed hash.
 /// The returned pointer is valid only until the C-owned table changes.
-pub unsafe extern "C" fn reovim_hash_lookup(
+pub unsafe fn reovim_hash_lookup(
     array: *mut HashItem,
     mask: usize,
     key: *const u8,
@@ -178,7 +178,7 @@ fn key_hash_bytes(bytes: &[u8]) -> usize {
 /// # Safety
 /// The table arguments must satisfy `reovim_hash_lookup`'s contract, and `key`
 /// must point to a readable NUL-terminated string.
-pub unsafe extern "C" fn reovim_hash_find(
+pub unsafe fn reovim_hash_find(
     array: *mut HashItem,
     mask: usize,
     key: *const u8,
@@ -197,7 +197,7 @@ pub unsafe extern "C" fn reovim_hash_find(
 /// # Safety
 /// All arguments must satisfy `reovim_hash_lookup`'s contract and `key` must
 /// point to at least `len` readable bytes (no terminator is required).
-pub unsafe extern "C" fn reovim_hash_find_len(
+pub unsafe fn reovim_hash_find_len(
     array: *mut HashItem,
     mask: usize,
     key: *const u8,
@@ -239,7 +239,7 @@ unsafe fn duplicate(key: *const u8) {
 
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe extern "C" fn reovim_hash_clear(table: *mut HashTable, _host: *const HashHost) {
+pub unsafe fn reovim_hash_clear(table: *mut HashTable, _host: *const HashHost) {
     unsafe {
         if (*table).array != core::ptr::addr_of_mut!((*table).smallarray).cast() {
             crate::allocation::xfree((*table).array.cast());
@@ -248,11 +248,7 @@ pub unsafe extern "C" fn reovim_hash_clear(table: *mut HashTable, _host: *const 
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe extern "C" fn reovim_hash_clear_all(
-    table: *mut HashTable,
-    offset: u32,
-    host: *const HashHost,
-) {
+pub unsafe fn reovim_hash_clear_all(table: *mut HashTable, offset: u32, host: *const HashHost) {
     unsafe {
         let h = &*host;
         let mut remaining = (*table).used;
@@ -353,7 +349,7 @@ pub unsafe fn reovim_hash_may_resize(table: *mut HashTable, minimum: usize, host
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe extern "C" fn reovim_hash_add_item_full(
+pub unsafe fn reovim_hash_add_item_full(
     table: *mut HashTable,
     item: *mut HashItem,
     key: *const u8,
@@ -368,7 +364,7 @@ pub unsafe extern "C" fn reovim_hash_add_item_full(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe extern "C" fn reovim_hash_remove_full(
+pub unsafe fn reovim_hash_remove_full(
     table: *mut HashTable,
     item: *mut HashItem,
     host: *const HashHost,
@@ -381,7 +377,7 @@ pub unsafe extern "C" fn reovim_hash_remove_full(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe extern "C" fn reovim_hash_unlock_full(table: *mut HashTable, host: *const HashHost) {
+pub unsafe fn reovim_hash_unlock_full(table: *mut HashTable, host: *const HashHost) {
     unsafe {
         let h = &*host;
         reovim_hash_unlock(table);
@@ -390,11 +386,7 @@ pub unsafe extern "C" fn reovim_hash_unlock_full(table: *mut HashTable, host: *c
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe extern "C" fn reovim_hash_add(
-    table: *mut HashTable,
-    key: *mut u8,
-    host: *const HashHost,
-) -> i32 {
+pub unsafe fn reovim_hash_add(table: *mut HashTable, key: *mut u8, host: *const HashHost) -> i32 {
     // SAFETY: `table` and `host` are valid; `key` is a NUL-terminated string.
     unsafe {
         let h = &*host;
@@ -419,7 +411,7 @@ pub unsafe extern "C" fn reovim_hash_add(
 
 /// # Safety
 /// Native table storage and key bytes are valid.
-pub unsafe extern "C" fn reovim_hash_lookup_host(
+pub unsafe fn reovim_hash_lookup_host(
     array: *mut HashItem,
     mask: usize,
     key: *const u8,

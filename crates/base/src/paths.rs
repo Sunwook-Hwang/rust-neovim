@@ -18,10 +18,10 @@ pub fn separator(c: i32, flags: u32, no_colon: bool) -> bool {
             && ((c == 58 && (!no_colon || flags & BACKSLASH == 0))
                 || (c == 92 && flags & BACKSLASH != 0)))
 }
-pub extern "C" fn reovim_path_separator(c: i32, flags: u32, no_colon: bool) -> bool {
+pub fn reovim_path_separator(c: i32, flags: u32, no_colon: bool) -> bool {
     separator(c, flags, no_colon)
 }
-pub extern "C" fn reovim_path_list_separator(c: i32, flags: u32) -> bool {
+pub fn reovim_path_list_separator(c: i32, flags: u32) -> bool {
     c == if flags & UNIX != 0 { 58 } else { 59 }
 }
 #[inline]
@@ -201,7 +201,7 @@ pub unsafe fn tail(p: *const u8, flags: u32, alpha: Alpha) -> *const u8 {
 }
 /// # Safety
 /// p is readable through NUL; alpha is the host's unsigned-byte isalpha predicate.
-pub unsafe extern "C" fn reovim_path_head(p: *const u8, flags: u32, alpha: Alpha) -> bool {
+pub unsafe fn reovim_path_head(p: *const u8, flags: u32, alpha: Alpha) -> bool {
     // SAFETY: the second byte is read only after a non-NUL alphabetic first byte.
     unsafe {
         if flags & WINDOWS != 0 {
@@ -213,7 +213,7 @@ pub unsafe extern "C" fn reovim_path_head(p: *const u8, flags: u32, alpha: Alpha
 }
 /// # Safety
 /// p is terminated; alpha has the same contract as reovim_path_head.
-pub unsafe extern "C" fn reovim_path_past_head(p: *const u8, flags: u32, alpha: Alpha) -> *mut u8 {
+pub unsafe fn reovim_path_past_head(p: *const u8, flags: u32, alpha: Alpha) -> *mut u8 {
     // SAFETY: `p` is NUL-terminated; returned pointer aliases `p`.
     unsafe {
         let bytes = c_bytes(p);
@@ -223,13 +223,13 @@ pub unsafe extern "C" fn reovim_path_past_head(p: *const u8, flags: u32, alpha: 
 }
 /// # Safety
 /// p is null or terminated; alpha has the same host predicate contract.
-pub unsafe extern "C" fn reovim_path_tail(p: *const u8, flags: u32, alpha: Alpha) -> *mut u8 {
+pub unsafe fn reovim_path_tail(p: *const u8, flags: u32, alpha: Alpha) -> *mut u8 {
     // SAFETY: the result aliases the pathname or a static empty string.
     unsafe { tail(p, flags, alpha).cast_mut() }
 }
 /// # Safety
 /// p is terminated and nonnull; alpha has the same predicate contract.
-pub unsafe extern "C" fn reovim_path_tail_sep(p: *mut u8, flags: u32, alpha: Alpha) -> *mut u8 {
+pub unsafe fn reovim_path_tail_sep(p: *mut u8, flags: u32, alpha: Alpha) -> *mut u8 {
     // SAFETY: `p` is non-null and NUL-terminated; backward scan stays in `head_end..=tail_pos`.
     unsafe {
         let bytes = c_bytes(p);
@@ -243,7 +243,7 @@ pub unsafe extern "C" fn reovim_path_tail_sep(p: *mut u8, flags: u32, alpha: Alp
 }
 /// # Safety
 /// p is terminated; len is null or writable and disjoint from p.
-pub unsafe extern "C" fn reovim_path_invocation(
+pub unsafe fn reovim_path_invocation(
     p: *const u8,
     len: *mut usize,
     flags: u32,
@@ -280,7 +280,7 @@ pub unsafe extern "C" fn reovim_path_invocation(
 }
 /// # Safety
 /// p is a terminated pathname.
-pub unsafe extern "C" fn reovim_path_next(p: *const u8, flags: u32) -> *const u8 {
+pub unsafe fn reovim_path_next(p: *const u8, flags: u32) -> *const u8 {
     // SAFETY: `p` is NUL-terminated; ASCII separators cannot be swallowed by cluster traversal.
     unsafe {
         let bytes = c_bytes(p);
@@ -289,7 +289,7 @@ pub unsafe extern "C" fn reovim_path_next(p: *const u8, flags: u32) -> *const u8
 }
 /// # Safety
 /// p has len readable bytes.
-pub unsafe extern "C" fn reovim_path_drive(p: *const u8, len: usize) -> bool {
+pub unsafe fn reovim_path_drive(p: *const u8, len: usize) -> bool {
     if len < 2 {
         return false;
     }
@@ -298,7 +298,7 @@ pub unsafe extern "C" fn reovim_path_drive(p: *const u8, len: usize) -> bool {
 }
 /// # Safety
 /// p is terminated through the URL prefix probe.
-pub unsafe extern "C" fn reovim_path_url(p: *const u8) -> i32 {
+pub unsafe fn reovim_path_url(p: *const u8) -> i32 {
     // SAFETY: short-circuit probes stop at earlier NUL/mismatch.
     unsafe {
         if starts(p, b":/") {
@@ -334,34 +334,26 @@ pub unsafe fn absolute(p: *const u8, flags: u32) -> bool {
 pub use absolute as reovim_path_absolute;
 /// # Safety
 /// p is a terminated pathname.
-pub unsafe extern "C" fn reovim_path_abs_name(p: *const u8, flags: u32) -> bool {
+pub unsafe fn reovim_path_abs_name(p: *const u8, flags: u32) -> bool {
     // SAFETY: both predicates stop at the pathname NUL.
     unsafe { with_url_bytes(c_bytes(p)) != 0 || absolute(p, flags) }
 }
 /// # Safety
 /// p is a terminated pathname. mode selects full wildcard, expansion or environment scan.
-pub unsafe extern "C" fn reovim_path_wild(p: *const u8, flags: u32, mode: i32) -> bool {
+pub unsafe fn reovim_path_wild(p: *const u8, flags: u32, mode: i32) -> bool {
     // SAFETY: caller guarantees `p` is a NUL-terminated pathname.
     wild_bytes(unsafe { c_bytes(p) }, flags, mode)
 }
 /// # Safety
 /// p and special are terminated byte strings; notfound is the original EW_NOTFOUND flag.
-pub unsafe extern "C" fn reovim_path_special_wild(
-    p: *const u8,
-    special: *const u8,
-    notfound: bool,
-) -> bool {
+pub unsafe fn reovim_path_special_wild(p: *const u8, special: *const u8, notfound: bool) -> bool {
     // SAFETY: caller guarantees `p` and `special` are NUL-terminated byte strings.
     let (bytes, chars) = unsafe { (c_bytes(p), c_bytes(special)) };
     special_wild_bytes(bytes, chars, notfound)
 }
 /// # Safety
 /// base..p lies in one pathname allocation, and p is readable.
-pub unsafe extern "C" fn reovim_path_after_separator(
-    base: *const u8,
-    p: *const u8,
-    flags: u32,
-) -> i32 {
+pub unsafe fn reovim_path_after_separator(base: *const u8, p: *const u8, flags: u32) -> i32 {
     // SAFETY: ASCII path separators always have utf_head_off == 0.
     unsafe {
         i32::from(p > base && separator(i32::from(*p.sub(1) as std::ffi::c_char), flags, false))
@@ -369,7 +361,7 @@ pub unsafe extern "C" fn reovim_path_after_separator(
 }
 /// # Safety
 /// p is writable and terminated; trim>=1. Unicode callback accepts C's cluster codes.
-pub unsafe extern "C" fn reovim_path_shorten_dir(
+pub unsafe fn reovim_path_shorten_dir(
     p: *mut u8,
     trim: i32,
     flags: u32,
@@ -414,7 +406,7 @@ pub unsafe extern "C" fn reovim_path_shorten_dir(
 /// # Safety
 /// path has capacity max and a NUL; extra and pathsep are terminated and do not
 /// overlap path, matching the original xstrlcpy contract.
-pub unsafe extern "C" fn reovim_path_append(
+pub unsafe fn reovim_path_append(
     path: *mut u8,
     extra: *const u8,
     max: usize,
@@ -440,7 +432,7 @@ pub unsafe extern "C" fn reovim_path_append(
 /// # Safety
 /// full is null or terminated, dir is terminated; compare is path_fnamencmp and
 /// does not mutate inputs. Returned pointer aliases full.
-pub unsafe extern "C" fn reovim_path_shorten(
+pub unsafe fn reovim_path_shorten(
     full: *mut u8,
     dir: *mut u8,
     flags: u32,
@@ -487,6 +479,6 @@ pub unsafe fn shorten(
     }
 }
 
-pub extern "C" fn reovim_path_head_length(flags: u32) -> i32 {
+pub fn reovim_path_head_length(flags: u32) -> i32 {
     if flags & WINDOWS != 0 { 3 } else { 1 }
 }
