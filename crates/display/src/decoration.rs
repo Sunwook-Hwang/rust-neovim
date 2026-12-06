@@ -24,6 +24,28 @@ pub struct Provider {
     pub hl_cached: bool,
     pub error_count: u8,
 }
+impl Provider {
+    /// Records a callback error; returns `true` if a diagnostic should be reported.
+    /// Automatically disables the provider once `error_count` reaches 3.
+    #[inline]
+    pub fn record_error(&mut self) -> bool {
+        if self.error_count < 3 {
+            self.error_count += 1;
+            if self.error_count >= 3 {
+                self.state = DISABLED;
+            }
+            true
+        } else {
+            false
+        }
+    }
+
+    #[inline]
+    pub fn clear_errors(&mut self) {
+        self.error_count = 0;
+    }
+}
+
 #[repr(C)]
 pub struct ProviderVec {
     pub size: usize,
@@ -160,7 +182,7 @@ unsafe fn invoke(
         // Lua can grow the provider vector; retain an index across the callback.
         let p = provider(h, index);
         if error.kind == -1 {
-            (*p).error_count = 0;
+            (*p).clear_errors();
             if !result.is_null() {
                 debug_assert_eq!(ret.kind, 5);
                 *result = ret.data.array;
@@ -173,12 +195,8 @@ unsafe fn invoke(
                 return true;
             }
         }
-        if error.kind != -1 && (*p).error_count < 3 {
+        if error.kind != -1 && (*p).record_error() {
             crate::decoration_diagnostic::report((*p).namespace, name, error.message);
-            (*p).error_count += 1;
-            if (*p).error_count >= 3 {
-                (*p).state = DISABLED;
-            }
         }
         clear_api_error(&mut error);
         crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_api_free_object(ret);
@@ -986,6 +1004,29 @@ pub unsafe extern "C" fn reovim_decor_check_to_be_deleted() {
         *h.state_window() = ptr::null_mut();
     }
 }
+/// Pure Safe Rust stepper over virtual-text chunks, accumulating highlight attributes.
+fn next_virt_text_chunk_slice(
+    chunks: &[VirtChunk],
+    position: &mut usize,
+    attr: &mut i32,
+    combine: impl Fn(i32, i32) -> i32,
+) -> Option<*mut u8> {
+    while *position < chunks.len() {
+        let chunk = chunks[*position];
+        if chunk.highlight >= 0 {
+            *attr = (*attr).max(0);
+            if chunk.highlight > 0 {
+                *attr = combine(*attr, chunk.highlight);
+            }
+        }
+        *position += 1;
+        if !chunk.text.is_null() {
+            return Some(chunk.text);
+        }
+    }
+    None
+}
+
 /// # Safety
 /// Text vector and output pointers remain readable/writable during this call.
 pub unsafe extern "C" fn reovim_next_virt_text_chunk(
@@ -994,51 +1035,81 @@ pub unsafe extern "C" fn reovim_next_virt_text_chunk(
     attr: *mut i32,
 ) -> *mut u8 {
     unsafe {
-        let _h = &Decorations;
-        let mut result: *mut u8 = ptr::null_mut();
-        while result.is_null() && *position < text.size {
-            let chunk = *text.items.add(*position);
-            result = chunk.text;
-            if chunk.highlight >= 0 {
-                *attr = (*attr).max(0);
-                if chunk.highlight > 0 {
-                    *attr = crate::upcalls_l4_display::reovim_upcall_l4d_hl_combine_attr(
-                        *attr,
-                        crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_id2attr(
-                            chunk.highlight,
-                        ),
-                    );
-                }
-            }
-            *position += 1;
-        }
-        result
+        let chunks = if text.size == 0 || text.items.is_null() {
+            &[]
+        } else {
+            core::slice::from_raw_parts(text.items, text.size)
+        };
+        next_virt_text_chunk_slice(chunks, &mut *position, &mut *attr, |cur, hl| {
+            crate::upcalls_l4_display::reovim_upcall_l4d_hl_combine_attr(
+                cur,
+                crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_id2attr(hl),
+            )
+        })
+        .unwrap_or(ptr::null_mut())
     }
 }
+
+/// Pure Safe Rust sign glyph width derived from `SignHighlight::flags`.
+#[inline]
+fn sign_glyph_width(flags: u16) -> usize {
+    if flags & 1 != 0 {
+        2
+    } else if flags & 64 != 0 {
+        1
+    } else {
+        0
+    }
+}
+
+/// Pure Safe Rust sanitization of high/multi-codepoint sign glyphs.
+fn sanitize_sign_glyphs(
+    items: &mut [SignHighlight],
+    is_high: impl Fn(u32) -> bool,
+    flatten: impl Fn(u32) -> u32,
+) {
+    for item in items {
+        let width = sign_glyph_width(item.flags);
+        for glyph in &mut item.text[..width] {
+            if is_high(*glyph) {
+                *glyph = flatten(*glyph);
+            }
+        }
+    }
+}
+
 /// # Safety
 /// Host points to live native glyph and sign storage.
 pub unsafe extern "C" fn reovim_decor_check_invalid_glyphs() {
     unsafe {
-        let h = &Decorations;
-        for i in 0..(*h.items()).size {
-            let item = (*h.items()).items.add(i);
-            let width = if (*item).flags & 1 != 0 {
-                2
-            } else if (*item).flags & 64 != 0 {
-                1
-            } else {
-                0
-            };
-            for j in 0..width {
-                let glyph = (*item).text[j];
-                if crate::upcalls_l6_grid::reovim_upcall_l6g_schar_high(glyph) {
-                    (*item).text[j] = crate::upcalls_l6_grid::reovim_upcall_l6g_schar_from_char(
-                        crate::upcalls_l6_grid::reovim_upcall_l6g_schar_get_first_codepoint(glyph),
-                    );
-                }
-            }
+        let vec = &*Decorations.items();
+        if vec.size == 0 || vec.items.is_null() {
+            return;
         }
+        let items = core::slice::from_raw_parts_mut(vec.items, vec.size);
+        sanitize_sign_glyphs(
+            items,
+            |g| crate::upcalls_l6_grid::reovim_upcall_l6g_schar_high(g),
+            |g| {
+                crate::upcalls_l6_grid::reovim_upcall_l6g_schar_from_char(
+                    crate::upcalls_l6_grid::reovim_upcall_l6g_schar_get_first_codepoint(g),
+                )
+            },
+        );
     }
+}
+
+/// Pure Safe Rust accumulation of decoration type flags across a sign chain.
+fn sign_chain_type_flags(items: &[SignHighlight], mut index: u32) -> u16 {
+    let mut flags = 0u16;
+    while index != INVALID_DECOR {
+        let Some(sh) = items.get(index as usize) else {
+            break;
+        };
+        flags |= if sh.flags & 1 != 0 { 2 } else { 32 };
+        index = sh.next;
+    }
+    flags
 }
 #[inline]
 fn decor_type_flags_inline(highlight: &InlineHighlight) -> u16 {
@@ -1061,11 +1132,10 @@ pub unsafe extern "C" fn reovim_decor_type_flags(decor: InlineDecoration) -> u16
             flags |= if (*vt).flags & 1 != 0 { 16 } else { 8 };
             vt = (*vt).next;
         }
-        let mut index = ext.sign_index;
-        while index != INVALID_DECOR {
-            let sh = sign(h, index);
-            flags |= if (*sh).flags & 1 != 0 { 2 } else { 32 };
-            index = (*sh).next;
+        let vec = &*h.items();
+        if vec.size != 0 && !vec.items.is_null() {
+            let items = core::slice::from_raw_parts(vec.items, vec.size);
+            flags |= sign_chain_type_flags(items, ext.sign_index);
         }
         flags
     }
@@ -1522,6 +1592,36 @@ unsafe fn position_kind(range: *const DecorRange) -> i32 {
         }
     }
 }
+/// Pure Safe Rust binary search for inserting a `(row, col)` decoration range
+/// into `indices[future_begin..]` ordered by `(start_row, start_col)`.
+fn find_range_insert_pos(
+    indices: &[i32],
+    future_begin: usize,
+    row: i32,
+    col: i32,
+    get_start: impl Fn(i32) -> (i32, i32),
+) -> usize {
+    let count = indices.len();
+    let mut begin = future_begin.min(count);
+    if begin < count && get_start(indices[count - 1]) < (row, col) {
+        return count;
+    }
+    let mut end = count;
+    while begin < end {
+        let mid = begin + ((end - begin) >> 1);
+        let (other_row, other_col) = get_start(indices[mid]);
+        if other_row < row || (other_row == row && other_col <= col) {
+            begin = mid + 1;
+            if other_row == row && other_col == col {
+                break;
+            }
+        } else {
+            end = mid;
+        }
+    }
+    begin
+}
+
 unsafe fn insert_range(_h: &Decorations, state: *mut DecorState, range: *mut DecorRange) {
     unsafe {
         (*range).ordering = (*state).new_ordering;
@@ -1538,32 +1638,25 @@ unsafe fn insert_range(_h: &Decorations, state: *mut DecorState, range: *mut Dec
         }
         let row = (*range).start_row;
         let col = (*range).start_col;
-        let count = (*state).indices.size as i32;
-        let indices = (*state).indices.items;
-        let mut begin = (*state).future_begin;
-        if begin < count {
-            let last = slot_range(state, *indices.add((count - 1) as usize));
-            if ((*last).start_row, (*last).start_col) < (row, col) {
-                begin = count;
-            }
-        }
-        let mut end = count;
-        while begin < end {
-            let mid = begin + ((end - begin) >> 1);
-            let other = slot_range(state, *indices.add(mid as usize));
-            if (*other).start_row < row || ((*other).start_row == row && (*other).start_col <= col)
-            {
-                begin = mid + 1;
-                if (*other).start_row == row && (*other).start_col == col {
-                    break;
-                }
-            } else {
-                end = mid;
-            }
-        }
+        let count = (*state).indices.size;
+        let indices_slice = if count == 0 || (*state).indices.items.is_null() {
+            &[]
+        } else {
+            core::slice::from_raw_parts((*state).indices.items, count)
+        };
+        let begin = find_range_insert_pos(
+            indices_slice,
+            (*state).future_begin.max(0) as usize,
+            row,
+            col,
+            |slot_idx| {
+                let other = slot_range(state, slot_idx);
+                ((*other).start_row, (*other).start_col)
+            },
+        );
         crate::decoration_retired::reserve_index(state);
-        let item = (*state).indices.items.add(begin as usize);
-        ptr::copy(item, item.add(1), (count - begin) as usize);
+        let item = (*state).indices.items.add(begin);
+        ptr::copy(item, item.add(1), count - begin);
         *item = index;
     }
 }
@@ -1813,26 +1906,37 @@ pub unsafe extern "C" fn reovim_decor_redraw_reset(
         load::<usize>(tree(h, buffer), TREE_KEYS) != 0
     }
 }
+/// Pure Safe Rust compaction of `indices[future_begin..]` down to `current_end`.
+/// Returns `(new_count, new_future_begin)`.
+fn pack_range_indices(
+    indices: &mut [i32],
+    current_end: usize,
+    future_begin: usize,
+) -> (usize, usize) {
+    let count = indices.len();
+    if future_begin == count {
+        (current_end, current_end)
+    } else if future_begin != current_end {
+        indices.copy_within(future_begin..count, current_end);
+        (current_end + (count - future_begin), current_end)
+    } else {
+        (count, future_begin)
+    }
+}
+
 pub unsafe extern "C" fn pack_state(state: *mut DecorState) {
     unsafe {
-        let mut count = (*state).indices.size as i32;
-        let current = (*state).current_end;
-        let mut future = (*state).future_begin;
-        if future == count {
-            future = current;
-            count = current;
-        } else if future != current {
-            let indices = (*state).indices.items;
-            ptr::copy(
-                indices.add(future as usize),
-                indices.add(current as usize),
-                (count - future) as usize,
-            );
-            count = current + (count - future);
-            future = current;
-        }
-        (*state).indices.size = count as usize;
-        (*state).future_begin = future;
+        let count = (*state).indices.size;
+        let current = (*state).current_end as usize;
+        let future = (*state).future_begin as usize;
+        let (new_count, new_future) = if count == 0 || (*state).indices.items.is_null() {
+            pack_range_indices(&mut [], current, future)
+        } else {
+            let slice = core::slice::from_raw_parts_mut((*state).indices.items, count);
+            pack_range_indices(slice, current, future)
+        };
+        (*state).indices.size = new_count;
+        (*state).future_begin = new_future as i32;
     }
 }
 /// # Safety
@@ -1935,25 +2039,25 @@ pub unsafe extern "C" fn reovim_decor_has_more_decorations(
         mark.position.row >= 0 && mark.position.row <= row
     }
 }
+/// Pure Safe Rust draw-column calculation for virtual-text and watched ranges.
+#[inline]
+fn compute_draw_col(win_col: i32, pos: i32, vt_hide: bool, hidden: bool) -> i32 {
+    if win_col < 0 && pos != 2 {
+        win_col
+    } else if pos == 3 {
+        if vt_hide && hidden { i32::MIN } else { win_col }
+    } else {
+        -1
+    }
+}
+
 pub unsafe extern "C" fn init_draw_col(win_col: i32, hidden: bool, range: *mut DecorRange) {
     unsafe {
-        let vt = if (*range).kind == 2 {
-            (*range).data.virtual_text
-        } else {
-            ptr::null_mut()
-        };
+        let vt_hide = (*range).kind == 2
+            && !(*range).data.virtual_text.is_null()
+            && (*(*range).data.virtual_text).flags & 2 != 0;
         let pos = position_kind(range);
-        (*range).draw_col = if win_col < 0 && pos != 2 {
-            win_col
-        } else if pos == 3 {
-            if !vt.is_null() && (*vt).flags & 2 != 0 && hidden {
-                i32::MIN
-            } else {
-                win_col
-            }
-        } else {
-            -1
-        };
+        (*range).draw_col = compute_draw_col(win_col, pos, vt_hide, hidden);
     }
 }
 /// # Safety
@@ -3349,5 +3453,105 @@ mod layout_tests {
         assert_eq!(redraw_virt_target_line(5, 0), (false, 6));
         assert_eq!(redraw_virt_target_line(5, 1), (true, 7)); // virt_lines below
         assert_eq!(redraw_virt_target_line(5, 1 | 4), (true, 6)); // virt_lines above
+    }
+
+    #[test]
+    fn provider_error_state_machine_disables_after_three_errors() {
+        let mut p = Provider {
+            namespace: 1,
+            state: ACTIVE,
+            skip_row: 0,
+            skip_col: 0,
+            start: LUA_NOREF,
+            buffer: LUA_NOREF,
+            window: LUA_NOREF,
+            line: LUA_NOREF,
+            range: LUA_NOREF,
+            end: LUA_NOREF,
+            highlight: LUA_NOREF,
+            spell: LUA_NOREF,
+            conceal: LUA_NOREF,
+            hl_valid: 0,
+            hl_cached: false,
+            error_count: 0,
+        };
+        assert!(p.record_error());
+        assert_eq!(p.error_count, 1);
+        assert_eq!(p.state, ACTIVE);
+        assert!(p.record_error());
+        assert_eq!(p.error_count, 2);
+        assert_eq!(p.state, ACTIVE);
+        assert!(p.record_error());
+        assert_eq!(p.error_count, 3);
+        assert_eq!(p.state, DISABLED);
+        assert!(!p.record_error());
+        p.clear_errors();
+        assert_eq!(p.error_count, 0);
+    }
+
+    #[test]
+    fn find_range_insert_pos_orders_ranges_with_future_begin() {
+        let starts = [(1, 0), (2, 4), (2, 10), (5, 0)];
+        let indices = [0, 1, 2, 3];
+        assert_eq!(
+            find_range_insert_pos(&indices, 1, 6, 0, |i| starts[i as usize]),
+            4
+        );
+        assert_eq!(
+            find_range_insert_pos(&indices, 1, 2, 7, |i| starts[i as usize]),
+            2
+        );
+        assert_eq!(
+            find_range_insert_pos(&indices, 1, 2, 4, |i| starts[i as usize]),
+            2
+        );
+        assert_eq!(
+            find_range_insert_pos(&indices, 1, 0, 0, |i| starts[i as usize]),
+            1
+        );
+    }
+
+    #[test]
+    fn pack_range_indices_compacts_future_tail_to_current_end() {
+        let mut idx = [10, 20, 30, 40, 50];
+        assert_eq!(pack_range_indices(&mut idx, 1, 3), (3, 1));
+        assert_eq!(&idx[..3], &[10, 40, 50]);
+
+        let mut idx2 = [1, 2, 3];
+        assert_eq!(pack_range_indices(&mut idx2, 1, 3), (1, 1));
+    }
+
+    #[test]
+    fn compute_draw_col_handles_positions_and_hidden_flag() {
+        assert_eq!(compute_draw_col(-2, 0, false, false), -2);
+        assert_eq!(compute_draw_col(-2, 2, false, false), -1);
+        assert_eq!(compute_draw_col(5, 3, true, true), i32::MIN);
+        assert_eq!(compute_draw_col(5, 3, true, false), 5);
+        assert_eq!(compute_draw_col(5, 3, false, true), 5);
+        assert_eq!(compute_draw_col(5, 1, false, false), -1);
+    }
+
+    #[test]
+    fn sign_glyph_width_and_sanitize_flattens_high_glyphs() {
+        assert_eq!(sign_glyph_width(0), 0);
+        assert_eq!(sign_glyph_width(64), 1);
+        assert_eq!(sign_glyph_width(1), 2);
+        let mut items = [SignHighlight {
+            flags: 1,
+            priority: 10,
+            highlight: 0,
+            number_highlight: 0,
+            line_highlight: 0,
+            cursorline_highlight: 0,
+            next: INVALID_DECOR,
+            text: [0x100, 0x200],
+            sign_name: ptr::null_mut(),
+            sign_add_id: 0,
+            url: ptr::null_mut(),
+        }];
+        sanitize_sign_glyphs(&mut items, |g| g >= 0x100, |g| g & 0xff);
+        assert_eq!(items[0].text, [0, 0]);
+        assert_eq!(sign_chain_type_flags(&items, 0), 2);
+        assert_eq!(sign_chain_type_flags(&items, INVALID_DECOR), 0);
     }
 }
