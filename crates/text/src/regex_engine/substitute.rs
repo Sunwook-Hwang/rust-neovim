@@ -1,18 +1,59 @@
 //! Replacement parsing, nested evaluation state, and capture copying.
 use super::*;
-unsafe fn transformed(c: i32, once: &mut i32, all: i32) -> i32 {
-    unsafe {
-        let mode = if *once != 0 {
-            let mode = *once;
-            *once = 0;
-            mode
+/// Case transformation requested by `\u` / `\l` / `\U` / `\L` in regex replacement strings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CaseTransform {
+    None,
+    Upper,
+    Lower,
+}
+
+/// Pure Safe Rust state transition for one-shot (`once`) vs sticky (`all`) case transforms.
+pub fn next_case_transform(once: &mut i32, all: i32) -> CaseTransform {
+    let mode = if *once != 0 {
+        let mode = *once;
+        *once = 0;
+        mode
+    } else {
+        all
+    };
+    match mode {
+        1 => CaseTransform::Upper,
+        2 => CaseTransform::Lower,
+        _ => CaseTransform::None,
+    }
+}
+
+/// Pure Safe Rust normalization of evaluated `\=` replacement bytes: converts `\n` to `\r`
+/// when `preserve_linebreak` is false and reports whether any escaped backslash pair was seen.
+pub fn normalize_eval_sub_bytes(bytes: &mut [u8], preserve_linebreak: bool) -> bool {
+    let mut i = 0usize;
+    let mut slash = false;
+    while i < bytes.len() {
+        if bytes[i] == b'\n' && !preserve_linebreak {
+            bytes[i] = b'\r';
+            i += 1;
+        } else if bytes[i] == b'\\' && i + 1 < bytes.len() {
+            i += 1;
+            if bytes[i] == b'\n' && !preserve_linebreak {
+                bytes[i] = b'\r';
+            }
+            slash = true;
+            i += 1;
         } else {
-            all
-        };
-        match mode {
-            1 => super::case_upper(c),
-            2 => super::case_lower(c),
-            _ => c,
+            i += 1;
+        }
+    }
+    slash
+}
+
+unsafe fn transformed(c: i32, once: &mut i32, all: i32) -> i32 {
+    // SAFETY: `case_upper` / `case_lower` operate on valid Unicode scalar/Vim char codes.
+    unsafe {
+        match next_case_transform(once, all) {
+            CaseTransform::Upper => super::case_upper(c),
+            CaseTransform::Lower => super::case_lower(c),
+            CaseTransform::None => c,
         }
     }
 }
@@ -87,20 +128,9 @@ unsafe fn vim_regsub_both_inner<const BULK: bool>(
                 }
                 *super::sub_nesting() -= 1;
                 if !(*slot).is_null() {
-                    let mut p = *slot;
-                    let mut slash = false;
-                    while *p != 0 {
-                        if *p == b'\n' && (*super::rsm()).linebreak == 0 {
-                            *p = b'\r';
-                        } else if *p == b'\\' && *p.add(1) != 0 {
-                            p = p.add(1);
-                            if *p == b'\n' && (*super::rsm()).linebreak == 0 {
-                                *p = b'\r';
-                            }
-                            slash = true;
-                        }
-                        p = p.add(utf8::reovim_utf_ptr2len(p) as usize);
-                    }
+                    let len = garray::string_len(*slot);
+                    let slice = core::slice::from_raw_parts_mut(*slot, len);
+                    let slash = normalize_eval_sub_bytes(slice, (*super::rsm()).linebreak != 0);
                     if slash && flags & 4 != 0 {
                         let text = super::reovim_regex_escape_backslash(*slot);
                         super::free((*slot).cast());
@@ -470,3 +500,25 @@ macro_rules! export {
 }
 export!(reovim_vim_regsub,vim_regsub,(m:*mut Match,source:*mut u8,expr:*mut c_void,dest:*mut u8,len:i32,flags:i32) -> i32);
 export!(reovim_vim_regsub_multi,vim_regsub_multi,(m:*mut MultiMatch,line:i32,source:*mut u8,dest:*mut u8,len:i32,flags:i32) -> i32);
+
+#[cfg(test)]
+mod substitute_safe_tests {
+    use super::{CaseTransform, next_case_transform, normalize_eval_sub_bytes};
+
+    #[test]
+    fn case_transform_and_eval_sub_normalization() {
+        let mut once = 1;
+        assert_eq!(next_case_transform(&mut once, 2), CaseTransform::Upper);
+        assert_eq!(once, 0);
+        assert_eq!(next_case_transform(&mut once, 2), CaseTransform::Lower);
+        assert_eq!(next_case_transform(&mut once, 0), CaseTransform::None);
+
+        let mut buf = b"a\nb\\\nc\\d".to_vec();
+        assert!(normalize_eval_sub_bytes(&mut buf, false));
+        assert_eq!(&buf, b"a\rb\\\rc\\d");
+
+        let mut plain = b"a\nb".to_vec();
+        assert!(!normalize_eval_sub_bytes(&mut plain, true));
+        assert_eq!(&plain, b"a\nb");
+    }
+}

@@ -6,7 +6,7 @@ pub(crate) use crate::ffi::treesitter::{
 };
 pub use crate::ffi::treesitter::{Logger, Node, Point, QueryMatch, Range};
 use crate::ffi::{
-    libc_ext::{abort, snprintf},
+    libc_ext::abort,
     luajit::{
         lua_concat, lua_error, lua_gc, lua_getfenv, lua_getfield, lua_getmetatable,
         lua_newuserdata, lua_objlen, lua_pcall, lua_pushcclosure, lua_rawequal, lua_setfenv,
@@ -1109,13 +1109,7 @@ pub unsafe extern "C-unwind" fn reovim_ts_parser_parse(state: *mut State) -> i32
                 let number = lua_tointeger(state, 3) as i32;
                 let buffer = crate::api::helpers::find_buffer(number);
                 if buffer.is_null() {
-                    let mut message = [0u8; 256];
-                    snprintf(
-                        message.as_mut_ptr(),
-                        message.len(),
-                        c"invalid buffer handle: %d".as_ptr().cast(),
-                        number,
-                    );
+                    let message = format!("invalid buffer handle: {number}\0");
                     return luaL_argerror(state, 3, message.as_ptr());
                 }
                 let input = Input {
@@ -1250,23 +1244,99 @@ binding!(reovim_ts_push_querycursor, (s), {
     lua_setfenv(s, -2);
     1
 });
-/// # Safety
-/// Query error discriminant comes from the Tree-sitter API.
-pub extern "C" fn reovim_ts_query_error_kind(kind: i32) -> *const u8 {
-    match kind {
-        1 => c"Invalid syntax:\n",
-        2 => c"Invalid node type ",
-        3 => c"Invalid field name ",
-        4 => c"Invalid capture name ",
-        5 => c"Impossible pattern:\n",
-        _ => c"error",
-    }
-    .as_ptr()
-    .cast()
-}
 /// Pure Safe Rust check for Tree-sitter query node identifier bytes (`[A-Za-z0-9_.-]`).
 pub const fn is_ts_node_name_byte(c: u8) -> bool {
     c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'.')
+}
+
+/// Pure Safe Rust Tree-sitter query error kind description.
+pub const fn ts_query_error_kind_str(kind: i32) -> &'static str {
+    match kind {
+        1 => "Invalid syntax:\n",
+        2 => "Invalid node type ",
+        3 => "Invalid field name ",
+        4 => "Invalid capture name ",
+        5 => "Impossible pattern:\n",
+        _ => "error",
+    }
+}
+
+/// Pure Safe Rust formatter for Tree-sitter query error messages (matching `ts_query_error_string`).
+pub fn format_ts_query_error_bytes(source: &[u8], error_offset: i32, kind: i32) -> Vec<u8> {
+    use std::fmt::Write as _;
+
+    let mut line_start = 0usize;
+    let mut row = 0i32;
+    let mut error_line: Option<&[u8]> = None;
+    let target_offset = error_offset.max(0) as usize;
+    while line_start <= source.len() {
+        let rest = &source[line_start..];
+        let newline = rest.iter().position(|&b| b == b'\n');
+        let length = newline.unwrap_or(rest.len());
+        let end = line_start + length;
+        if end > target_offset {
+            error_line = Some(&rest[..length]);
+            break;
+        }
+        line_start = end + 1;
+        row = row.wrapping_add(1);
+        if newline.is_none() {
+            break;
+        }
+    }
+    let column = error_offset.wrapping_sub(line_start as i32);
+    let mut out = Vec::new();
+    let mut header = String::new();
+    let _ = write!(
+        header,
+        "Query error at {}:{}. {}",
+        row.wrapping_add(1),
+        column.wrapping_add(1),
+        ts_query_error_kind_str(kind),
+    );
+    out.extend_from_slice(header.as_bytes());
+    if matches!(kind, 2..=4) && target_offset <= source.len() {
+        let suffix = &source[target_offset..];
+        let anonymous =
+            kind == 2 && target_offset > 0 && source.get(target_offset - 1) == Some(&b'"');
+        let mut length = 0usize;
+        if anonymous {
+            let mut backslashes = 0i32;
+            while let Some(&c) = suffix.get(length) {
+                if c == b'"' && backslashes % 2 == 0 {
+                    break;
+                }
+                if c == b'\\' {
+                    backslashes = backslashes.wrapping_add(1);
+                } else {
+                    backslashes = 0;
+                }
+                length += 1;
+            }
+        } else {
+            while let Some(&c) = suffix.get(length) {
+                if !is_ts_node_name_byte(c) {
+                    break;
+                }
+                length += 1;
+            }
+        }
+        out.push(b'"');
+        out.extend_from_slice(&suffix[..length]);
+        out.extend_from_slice(b"\":\n");
+    }
+    match error_line {
+        None => out.extend_from_slice(b"Unexpected EOF\n"),
+        Some(line) => {
+            out.extend_from_slice(line);
+            out.push(b'\n');
+            if column > 0 {
+                out.extend(core::iter::repeat_n(b' ', column as usize));
+            }
+            out.extend_from_slice(b"^\n");
+        }
+    }
+    out
 }
 
 /// # Safety
@@ -1275,89 +1345,19 @@ pub unsafe extern "C" fn reovim_ts_query_error_string(
     source: *const u8,
     error_offset: i32,
     kind: i32,
-    mut output: *mut u8,
-    mut capacity: usize,
+    output: *mut u8,
+    capacity: usize,
 ) {
+    // SAFETY: Caller supplies a valid NUL-terminated `source` and writable `output[..capacity]`.
     unsafe {
-        let mut line_start = 0i32;
-        let mut row = 0i32;
-        let mut error_line = ptr::null();
-        let mut line_length = 0i32;
-        loop {
-            let text = source.add(line_start as usize);
-            let bytes = CStr::from_ptr(text.cast()).to_bytes();
-            let newline = bytes.iter().position(|&b| b == b'\n');
-            let length = newline.unwrap_or(bytes.len()) as i32;
-            let end = line_start.wrapping_add(length);
-            if end > error_offset {
-                error_line = text;
-                line_length = length;
-                break;
-            }
-            line_start = end.wrapping_add(1);
-            row = row.wrapping_add(1);
-            if newline.is_none() {
-                break;
-            }
-        }
-        let column = error_offset.wrapping_sub(line_start);
-        snprintf(
-            output,
-            capacity,
-            c"Query error at %d:%d. %s".as_ptr().cast(),
-            row.wrapping_add(1),
-            column.wrapping_add(1),
-            reovim_ts_query_error_kind(kind),
-        );
-        let offset = CStr::from_ptr(output.cast()).to_bytes().len();
-        capacity -= offset;
-        output = output.add(offset);
-        if matches!(kind, 2..=4) {
-            let suffix = source.add(error_offset as usize);
-            let anonymous = kind == 2 && error_offset > 0 && *suffix.sub(1) == b'"';
-            let mut length = 0i32;
-            let mut c = *suffix;
-            if anonymous {
-                let mut backslashes = 0i32;
-                while c != b'"' || backslashes % 2 != 0 {
-                    if c == b'\\' {
-                        backslashes = backslashes.wrapping_add(1);
-                    } else {
-                        backslashes = 0;
-                    }
-                    length += 1;
-                    c = *suffix.add(length as usize);
-                }
-            } else {
-                while is_ts_node_name_byte(c) {
-                    length += 1;
-                    c = *suffix.add(length as usize);
-                }
-            }
-            snprintf(
-                output,
-                capacity,
-                c"\"%.*s\":\n".as_ptr().cast(),
-                length,
-                suffix,
-            );
-            let offset = CStr::from_ptr(output.cast()).to_bytes().len();
-            capacity -= offset;
-            output = output.add(offset);
-        }
-        if error_line.is_null() {
-            snprintf(output, capacity, c"Unexpected EOF\n".as_ptr().cast());
+        if capacity == 0 || output.is_null() {
             return;
         }
-        snprintf(
-            output,
-            capacity,
-            c"%.*s\n%*s^\n".as_ptr().cast(),
-            line_length,
-            error_line,
-            column,
-            c"".as_ptr(),
-        );
+        let source_bytes = CStr::from_ptr(source.cast()).to_bytes();
+        let formatted = format_ts_query_error_bytes(source_bytes, error_offset, kind);
+        let copy_len = formatted.len().min(capacity - 1);
+        ptr::copy_nonoverlapping(formatted.as_ptr(), output, copy_len);
+        *output.add(copy_len) = 0;
     }
 }
 

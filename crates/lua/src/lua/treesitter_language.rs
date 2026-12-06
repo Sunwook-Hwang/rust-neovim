@@ -67,14 +67,12 @@ pub unsafe extern "C-unwind" fn reovim_ts_language_load_object(
                 return ptr::null();
             }
         };
-        let mut symbol_buffer = [0u8; 128];
-        snprintf(
-            symbol_buffer.as_mut_ptr(),
-            symbol_buffer.len(),
-            c"tree_sitter_%s".as_ptr().cast(),
-            symbol,
-        );
-        let address = match library.symbol(CStr::from_ptr(symbol_buffer.as_ptr().cast())) {
+        let symbol_bytes = CStr::from_ptr(symbol.cast()).to_bytes();
+        let mut symbol_buf = Vec::with_capacity(12 + symbol_bytes.len() + 1);
+        symbol_buf.extend_from_slice(b"tree_sitter_");
+        symbol_buf.extend_from_slice(symbol_bytes);
+        symbol_buf.push(0);
+        let address = match library.symbol(CStr::from_bytes_with_nul(&symbol_buf).unwrap()) {
             Ok(address) => address,
             Err(error) => {
                 copy_error(error);
@@ -192,14 +190,12 @@ pub unsafe extern "C-unwind" fn reovim_ts_inspect_language(state: *mut State) ->
             if named {
                 lua_setfield(state, -2, name);
             } else {
-                let mut buffer = [0u8; 256];
-                snprintf(
-                    buffer.as_mut_ptr(),
-                    buffer.len(),
-                    c"\"%s\"".as_ptr().cast(),
-                    name,
-                );
-                lua_setfield(state, -2, buffer.as_ptr());
+                let name_bytes = CStr::from_ptr(name.cast()).to_bytes();
+                let mut quoted = Vec::with_capacity(name_bytes.len() + 3);
+                quoted.push(b'"');
+                quoted.extend_from_slice(name_bytes);
+                quoted.extend_from_slice(b"\"\0");
+                lua_setfield(state, -2, quoted.as_ptr());
             }
         }
         lua_setfield(state, -2, c"symbols".as_ptr().cast());
