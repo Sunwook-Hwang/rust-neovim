@@ -571,12 +571,6 @@ pub(crate) mod host {
         }
     }
 
-    #[inline]
-    pub(crate) unsafe fn deleted_lines(line: i32, count: i32) {
-        // SAFETY: `CompleteHost` FFI call; caller guarantees valid native editor state and pointers.
-        // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-        unsafe { crate::storage::change::reovim_change_line_marks(line, count, true) }
-    }
     pub(crate) use crate::upcalls::reovim_lua_expand_pat as expand_lua_pattern;
     pub(crate) use crate::value::expression::evaluator::userfunc::reovim_user_callback_call_retnr as callback_number;
     #[inline]
@@ -1007,19 +1001,7 @@ pub(crate) mod host {
             crate::storage::memline::reovim_ml_get_length(*current_buffer(), (*position()).line)
         }
     }
-    #[inline]
-    pub(crate) unsafe fn delete_line(line: i32) -> i32 {
-        // SAFETY: `CompleteHost` FFI call; caller guarantees valid native editor state and pointers.
-        unsafe { crate::storage::memline::reovim_ml_delete_current(line, 0) }
-    }
     pub(crate) use crate::options::reovim_can_bs as allow_backspace;
-    #[inline]
-    pub(crate) unsafe fn redraw_valid(window: *mut c_void) {
-        // SAFETY: `CompleteHost` FFI call; caller guarantees valid native editor state and pointers.
-        unsafe {
-            crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(window, redraw_valid_kind())
-        }
-    }
     pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_pum_visible as popup_visible;
     #[inline]
     pub(crate) unsafe fn check_cursor(window: *mut c_void) {
@@ -1031,22 +1013,8 @@ pub(crate) mod host {
     }
     pub(crate) use crate::message::reovim_msg_clr_cmdline as clear_command_line;
     pub(crate) use crate::message::reovim_msg_delay as message_delay;
-    pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_vim_beep as beep;
-    #[inline]
-    pub(crate) unsafe fn can_cindent() -> bool {
-        // SAFETY: `CompleteHost` FFI call; caller guarantees valid native editor state and pointers.
-        unsafe {
-            *crate::input::edit::edit_hf::cindent() && crate::input::edit::controller::indent_on()
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn done_pre_event() {
-        // SAFETY: `CompleteHost` FFI call; caller guarantees valid native editor state and pointers.
-        unsafe {
-            crate::input::edit::controller::reovim_ins_apply_autocmds(completion_events()[2]);
-        }
-    }
     pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_showmode as show_mode;
+    pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_vim_beep as beep;
     pub(crate) use crate::value::indent::reovim_inindent as in_indent;
     #[inline]
     pub(crate) unsafe fn buffer_line(buffer: *mut c_void, line: i32) -> *mut u8 {
@@ -1059,14 +1027,7 @@ pub(crate) mod host {
 
     pub(crate) use crate::cursor::viewport::reovim_changed_cline_bef_curs as changed_line;
     pub(crate) use crate::cursor::viewport::reovim_validate_cursor as validate_cursor;
-    #[inline]
-    pub(crate) unsafe fn cursor_columns(a0: *mut c_void, a1: i32) {
-        // SAFETY: Native completion pointers and offsets are valid for the active editor state.
-        unsafe {
-            let _v = ();
-            crate::cursor::viewport::scroll::reovim_curs_columns(a0, a1)
-        }
-    }
+    pub(crate) use crate::cursor::viewport::scroll::reovim_curs_columns as cursor_columns;
 }
 #[repr(C)]
 pub struct Source {
@@ -2846,8 +2807,8 @@ export!(reovim_ins_compl_delete,(new_leader:bool)->(),{
             remaining.size=(length-(*cursor).col) as usize;remaining.data=crate::allocation::xmalloc(remaining.size+1).cast();ptr::copy_nonoverlapping(host::current_line().add((*cursor).col as usize),remaining.data,remaining.size);*remaining.data.add(remaining.size)=0;
         }
         while (*completion_cursor()).line>*host::completion_line() {
-            let line=(*completion_cursor()).line;if host::delete_line(line)==0 {crate::allocation::xfree(remaining.data.cast());return;}
-            host::deleted_lines(line,1);(*completion_cursor()).line-=1;
+            let line=(*completion_cursor()).line;if crate::storage::memline::reovim_ml_delete_current(line, 0)==0 {crate::allocation::xfree(remaining.data.cast());return;}
+            crate::storage::change::reovim_change_line_marks(line, 1, true);(*completion_cursor()).line-=1;
         }
         (*completion_cursor()).col=host::line_length();
     }
@@ -2906,7 +2867,7 @@ export!(reovim_ins_compl_new_leader,()->(),{
         reovim_ins_compl_delete(true);reovim_ins_compl_insert_bytes((*host::leader()).data.add(completion_length() as usize),-1);
     }
     *host::used_match()=false;
-    if *host::autocomplete_delay()>0 {host::undisplay(true);host::redraw_valid(*crate::input::buffer::buffer_hf::current_window());crate::input::state::update_screen();crate::input::buffer::host::flush_ui();}
+    if *host::autocomplete_delay()>0 {host::undisplay(true);crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(*crate::input::buffer::buffer_hf::current_window(), host::redraw_valid_kind());crate::input::state::update_screen();crate::input::buffer::host::flush_ui();}
     if *host::started() {
         reovim_ins_compl_set_original_text((*host::leader()).data,(*host::leader()).size);
         if reovim_is_cpt_func_refresh_always() {reovim_cpt_compl_refresh();}
@@ -3428,7 +3389,7 @@ export!(reovim_ins_compl_stop,(character:i32,previous_mode:i32,result:bool)->boo
     if !(*host::current()).is_null() || !(*host::leader()).data.is_null() || character==5 {
         let text=if !(*host::current()).is_null() && *host::used_match() && character!=5 {(**host::current()).text.data} else {ptr::null_mut()};reovim_ins_compl_fixRedoBufForLeader(text);
     }
-    let mut cindent=host::can_cindent();
+    let mut cindent=*crate::input::edit::edit_hf::cindent() && crate::input::edit::controller::indent_on();
     if *host::continuation_mode()==3 {if cindent {host::cindent();cindent=false;}}
     else if !*host::autocomplete() || *host::used_match() {
         let column=(*completion_cursor()).col;if column>0 {crate::cursor::reovim_dec_cursor();}
@@ -3453,7 +3414,7 @@ export!(reovim_ins_compl_stop,(character:i32,previous_mode:i32,result:bool)->boo
         }
         tail::reovim_restore_orig_extmarks();result=true;
     }
-    host::auto_format(false,true);*host::mode().cast_mut()=previous_mode;host::done_pre_event();
+    host::auto_format(false,true);*host::mode().cast_mut()=previous_mode;crate::input::edit::controller::reovim_ins_apply_autocmds(host::completion_events()[2]);
     reovim_ins_compl_free();*host::started()=false;*host::matches()=0;if !host::suppress_menu() {host::clear_command_line();}
     *host::mode().cast_mut()=0;*host::enter_selects()=false;if !(*host::submode()).is_null() {*host::submode()=ptr::null_mut();*host::redraw_mode()=true;}
     *host::autocomplete().cast_mut()=false;*host::nonkeyword().cast_mut()=false;*host::best_count()=0;*host::insertion_end()=0;

@@ -54,10 +54,6 @@ pub(crate) mod ui_hf {
     }
 
     pub(crate) use crate::cursor::shape::reovim_cursor_get_mode_idx as mode_idx;
-    #[inline]
-    pub(crate) unsafe fn mode_styles(a0: *mut Arena) -> ApiArray {
-        unsafe { crate::cursor::shape::reovim_mode_style_array(a0.cast()) }
-    }
 }
 use crate::screen::field;
 unsafe fn client(index: usize) -> *mut RemoteUi {
@@ -644,7 +640,13 @@ pub unsafe extern "C" fn reovim_ui_add_cb(namespace: u32, reference: i32, extens
         if (*callback).extensions[4] {
             (*callback).extensions[0] = true;
         }
-        let slot = retired::reovim_ui_callback_put(namespace);
+        let slot = reovim_state::foundations::map_retired::u32_key::v_ptr::map_put_ref(
+            retired::ui_event_cbs.get(),
+            namespace,
+            core::ptr::null_mut(),
+            core::ptr::null_mut(),
+        )
+        .cast::<*mut EventCallback>();
         if !(*slot).is_null() {
             free_callback(*slot);
         }
@@ -906,7 +908,7 @@ pub unsafe extern "C" fn reovim_ui_flush() {
                 position: 0,
                 size: 0,
             };
-            let style = ui_hf::mode_styles(&mut arena);
+            let style = crate::cursor::shape::reovim_mode_style_array((&raw mut arena).cast());
             retired::ui_call_mode_info_set(
                 **crate::startup::globals_retired::p_guicursor
                     .get()
@@ -944,7 +946,7 @@ pub unsafe extern "C" fn reovim_ui_flush() {
                 .add(index as usize))
             .full_name
             .cast_const();
-            retired::reovim_ui_mode_event(string(name), index);
+            retired::ui_call_mode_change(string(name), index as i64);
             *crate::ui::retired::pending_mode_update.get().cast::<bool>() = false;
             *crate::ui::retired::reovim_flush_cursor_obscured
                 .get()

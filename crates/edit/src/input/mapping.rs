@@ -154,12 +154,6 @@ pub(crate) mod host {
     }
     pub(crate) use crate::ex_session::reovim_put_eol as put_end_of_line;
     #[inline]
-    pub(crate) unsafe fn illegal_mode() {
-        unsafe {
-            crate::message::reovim_iemsg(translate(c"E228: makemap: Illegal mode".as_ptr().cast()))
-        }
-    }
-    #[inline]
     pub(crate) unsafe fn missing_mapping(abbreviation: bool) {
         unsafe {
             crate::message::reovim_msg(
@@ -201,18 +195,8 @@ pub(crate) mod host {
             )
         }
     }
-    #[inline]
-    pub(crate) unsafe fn find_function(name: *const u8) -> *mut c_void {
-        unsafe { crate::value::expression::evaluator::userfunc::reovim_user_find_func(name).cast() }
-    }
-    #[inline]
-    pub(crate) unsafe fn illegal_map_mode(mode: *const u8) {
-        unsafe { crate::message::typed_error(illegal_mode_format(), mode, false) }
-    }
+    pub(crate) use crate::input::prompt::prompt_hf::translate;
     pub(crate) use crate::value::expression::evaluator::vars::reovim_vars_set_char as set_character;
-    pub(crate) unsafe fn translate(text: *const u8) -> *const u8 {
-        crate::input::prompt::prompt_hf::translate(text)
-    }
     pub(crate) unsafe fn format(
         output: *mut u8,
         capacity: usize,
@@ -1155,7 +1139,7 @@ export!(reovim_makemap,(file:*mut c_void,buffer:*mut c_void)->i32,h,{
                     69=>prefixes.copy_from_slice(b"nso"),70=>prefixes[..2].copy_from_slice(b"vo"),
                     24=>{if !abbreviation {command=c"map!";}},8=>prefixes[0]=b'c',16=>prefixes[0]=b'i',
                     32=>prefixes[0]=b'l',128=>prefixes[0]=b't',
-                    _=>{host::illegal_mode();return 0;}
+                    _=>{crate::message::reovim_iemsg(host::translate(c"E228: makemap: Illegal mode".as_ptr().cast()));return 0;}
                 }
                 for (round,prefix) in prefixes.iter().enumerate() {
                     if round!=0 && *prefix==0 {break;}
@@ -1480,14 +1464,14 @@ export!(reovim_f_mapset,(arguments:*mut Value,_result:*mut Value,_data:super::Hi
         dictionary=(*arguments.add(2)).data.dict;mode
     };
     let mode=reovim_get_map_mode_string(mode_text,abbreviation!=0);
-    if mode==0 {host::illegal_map_mode(mode_text);return;}
+    if mode==0 {crate::message::typed_error(host::illegal_mode_format(), mode_text, false);return;}
     let lhs=host::dictionary_string(dictionary,c"lhs".as_ptr().cast(),false);
     let raw=host::dictionary_string(dictionary,c"lhsraw".as_ptr().cast(),false);
     let alternate=host::dictionary_string(dictionary,c"lhsrawalt".as_ptr().cast(),false);
     let mut right=host::dictionary_string(dictionary,c"rhs".as_ptr().cast(),false);let mut lua= -2;
     let callback=crate::value::reovim_tv_dict_find(dictionary,c"callback".as_ptr().cast(),8);
     if !callback.is_null() && (*callback).value.kind==3 {
-        let function=host::find_function((*callback).value.data.string);
+        let function=crate::value::expression::evaluator::userfunc::reovim_user_find_func((*callback).value.data.string);
         if !function.is_null() && *function.cast::<u8>().add(FUNCTION_FLAGS).cast::<i32>() & 0x800!=0 {
             lua=host::retain_lua(*function.cast::<u8>().add(FUNCTION_LUA).cast::<i32>());right=c"".as_ptr().cast_mut().cast();
         }

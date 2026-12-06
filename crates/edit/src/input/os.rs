@@ -283,14 +283,6 @@ pub(crate) mod os_hf {
         }
     }
     #[inline(always)]
-    pub(crate) unsafe fn process_events(events: *mut c_void) {
-        unsafe { crate::event::multiqueue::reovim_multiqueue_process_events(events.cast()) }
-    }
-    #[inline(always)]
-    pub(crate) unsafe fn preserve_exit(message: *const u8) -> ! {
-        unsafe { crate::event::lifecycle::leave::reovim_preserve_exit(message.cast()) }
-    }
-    #[inline(always)]
     pub(crate) unsafe fn profile_start() {
         unsafe {
             crate::profile::reovim_profile_input_start(
@@ -407,7 +399,7 @@ export!(reovim_inbuf_poll,(milliseconds:i32,events:*mut c_void)->i32,h,{
     if reovim_os_input_ready(events) {return 1;}
     if milliseconds==0 && !*os_hf::eof() && crate::event::loop_state::can_skip_nowait_poll(os_hf::clock()) {return 0;}
     if *os_hf::profiling()==1 && milliseconds!=0 {os_hf::profile_start();}
-    if (milliseconds== -1 || milliseconds>0) && events!= *crate::input::state::state_hf::events() && !*os_hf::eof() {*os_hf::blocking()=true;os_hf::process_events(*os_hf::blocking_events());}
+    if (milliseconds== -1 || milliseconds>0) && events!= *crate::input::state::state_hf::events() && !*os_hf::eof() {*os_hf::blocking()=true;crate::event::multiqueue::reovim_multiqueue_process_events((*os_hf::blocking_events()).cast());}
     let mut remaining=milliseconds as i64;let mut before=if remaining>0 {os_hf::clock()} else {0};
     while !reovim_os_input_ready(events) && !*os_hf::eof() {
         os_hf::poll(os_hf::loop_state(),remaining);if remaining==0 {break;}else if remaining>0 {let now=os_hf::clock();remaining-=now.wrapping_sub(before).wrapping_div(1_000_000) as i64;before=now;if remaining<=0 {break;}}
@@ -434,7 +426,7 @@ export_c!(reovim_push_event_key,(bytes:*mut u8,maximum:i32)->i32,_h,{
 export!(reovim_read_error_exit,()->!,_h,{
     if *os_hf::silent() {retired::getout(0);}
     // `_()` does not translate in this build (`ENABLE_LIBINTL=OFF`).
-    os_hf::preserve_exit(c"Nvim: Error reading input, exiting...\n".as_ptr().cast())
+    crate::event::lifecycle::leave::reovim_preserve_exit(c"Nvim: Error reading input, exiting...\n".as_ptr().cast())
 });
 unsafe fn try_read(bytes: *mut u8, maximum: i32, change: i32) -> Option<i32> {
     unsafe {

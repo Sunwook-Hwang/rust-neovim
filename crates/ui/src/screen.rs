@@ -688,7 +688,9 @@ pub unsafe extern "C" fn reovim_conceal_check_cursor_line() {
             ) - 1,
             true,
         ) {
-            h.changed_window(*crate::value::window::host::current_win());
+            crate::cursor::viewport::reovim_changed_window_setting(
+                *crate::value::window::host::current_win(),
+            );
         }
         crate::cursor::viewport::scroll::reovim_curs_columns(
             *crate::value::window::host::current_win(),
@@ -1182,7 +1184,7 @@ screen_export!(reovim_unshowmode, (force: bool) -> (), h, {
 });
 screen_export!(reovim_setcursor_mayforce, (win: *mut c_void, force: bool) -> (), h, {
     if force || reovim_redrawing(h.lazyredraw(),h.do_redraw()) {
-        h.validate_cursor(win);
+        crate::cursor::viewport::reovim_validate_cursor(win);
         let mut row = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win).read(reovim_state::typed_refs::win::WROW);
         let mut col = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win).read(reovim_state::typed_refs::win::WCOL);
         if reovim_state::typed_refs::WindowRef::from_raw_unchecked(win).read(reovim_state::typed_refs::win::RIGHTLEFT) != 0 {
@@ -1341,7 +1343,7 @@ screen_export!(reovim_screen_resize, (width: i32, height: i32) -> (), h, {
     reovim_redraw_all_later(50);
     if *h.state() != 0x3000 && *h.state() != 0x5000 { clear_screen(h); }
     if *STARTING != 2 {
-        crate::value::window::reovim_maketitle(); crate::cursor::viewport::reovim_changed_line_abv_curs(); h.invalidate_bottom(*crate::value::window::host::current_win());
+        crate::value::window::reovim_maketitle(); crate::cursor::viewport::reovim_changed_line_abv_curs(); crate::cursor::viewport::reovim_invalidate_botline_win(*crate::value::window::host::current_win());
         if *h.state() == 0x3000 || *h.state() == 0x5000 || *EXMODE || ((*h.state() & 8) != 0 && *field::<bool>(crate::completion::boundary::reovim_get_cmdline_info(), *crate::options::host::cmdline_offsets().add(23))) {
             if (*h.state() & 8) != 0 { reovim_update_screen(); }
             if !(*h.message_grid()).chars.is_null() { crate::message::reovim_msg_grid_validate(); }
@@ -3654,18 +3656,6 @@ impl Screen {
     #[inline]
     pub(crate) unsafe fn set_empty_rows(&self, a0: *mut c_void, a1: i32) {
         unsafe { crate::cursor::viewport::reovim_set_empty_rows(a0, a1) }
-    }
-    #[inline]
-    pub(crate) unsafe fn changed_window(&self, a0: *mut c_void) {
-        unsafe { crate::cursor::viewport::reovim_changed_window_setting(a0) }
-    }
-    #[inline]
-    pub(crate) unsafe fn validate_cursor(&self, a0: *mut c_void) {
-        unsafe { crate::cursor::viewport::reovim_validate_cursor(a0) }
-    }
-    #[inline]
-    pub(crate) unsafe fn invalidate_bottom(&self, a0: *mut c_void) {
-        unsafe { crate::cursor::viewport::reovim_invalidate_botline_win(a0) }
     }
     #[inline]
     pub(crate) unsafe fn update_topline(&self, a0: *mut c_void) {

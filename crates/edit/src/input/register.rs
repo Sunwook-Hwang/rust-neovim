@@ -193,10 +193,6 @@ pub(crate) mod host {
         }
     }
     pub(crate) use crate::message::reovim_emsg_invreg as invalid_register;
-    #[inline]
-    pub(crate) unsafe fn set_search(text: *const u8) {
-        unsafe { crate::search::patterns::reovim_set_last_search_pat(text, 0, 1, true) }
-    }
     pub(crate) use crate::value::window::reovim_buflist_findnr as buffer_number;
     pub(crate) use crate::value::window::reovim_buflist_findpat as buffer_pattern;
     #[inline]
@@ -207,14 +203,6 @@ pub(crate) mod host {
                 number_value(i64::from(number)),
                 false,
             )
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn multiline_error() {
-        unsafe {
-            crate::message::reovim_emsg((crate::input::prompt::prompt_hf::translate)(
-                reg_hf::multiline_error_text(),
-            ));
         }
     }
     #[inline]
@@ -234,15 +222,9 @@ pub(crate) mod host {
             ));
         }
     }
+    pub(crate) use crate::command::ex_cmds_retired::retired_check_fname as check_filename;
     pub(crate) use crate::input::prompt::external_messages as ui_messages;
     pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_showmode as show_mode;
-    #[inline]
-    pub(crate) unsafe fn clear_recording_message() {
-        unsafe {
-            crate::message::reovim_msg(c"".as_ptr().cast(), 0);
-        }
-    }
-    pub(crate) use crate::command::ex_cmds_retired::retired_check_fname as check_filename;
     pub(crate) use crate::value::window::reovim_getaltfname as alternate_filename;
     #[inline]
     pub(crate) unsafe fn cursor_line() -> *mut u8 {
@@ -719,7 +701,7 @@ export!(reovim_str_to_reg,(register:*mut YankRegister,motion:i32,text:*const u8,
 
 export!(reovim_write_reg_contents_ex,(name:i32,text:*const u8,length:isize,append:bool,motion:i32,width:i32)->(),h,{
     let length=if length<0 {CStr::from_ptr(text.cast()).count_bytes()} else {length as usize};
-    if name==47 {host::set_search(text);return;}
+    if name==47 {crate::search::patterns::reovim_set_last_search_pat(text, 0, 1, true);return;}
     if name==35 {
         let buffer=if (*text).is_ascii_digit() {
             let number=parse_ascii_digits_i32(core::slice::from_raw_parts(text,length));let buffer=host::buffer_number(number);
@@ -750,7 +732,7 @@ export!(reovim_write_reg_contents,(name:i32,text:*const u8,length:isize,append:i
 export!(reovim_write_reg_contents_lst,(name:i32,strings:*mut *mut u8,append:bool,motion:i32,width:i32)->(),h,{
     if matches!(name,47|61) {
         let text=if (*strings).is_null() {c"".as_ptr().cast::<u8>()}
-            else {if !(*strings.add(1)).is_null() {host::multiline_error();return;}*strings};
+            else {if !(*strings.add(1)).is_null() {crate::message::reovim_emsg((crate::input::prompt::prompt_hf::translate)(reg_hf::multiline_error_text()));return;}*strings};
         reovim_write_reg_contents_ex(name,text,-1,append,motion,width);return;
     }
     if name==95 {return;}
@@ -942,7 +924,7 @@ export!(reovim_do_record,(character:i32)->i32,h,{
     crate::value::reovim_tv_dict_set_keys_readonly(event);
     host::recording_event(false);reovim_restore_v_event(event,&mut saved);
     *reg_hf::recorded()= *reg_hf::recording();*reg_hf::recording()=0;
-    if *reg_hf::command_height()==0 || host::ui_messages() {host::show_mode();} else {host::clear_recording_message();}
+    if *reg_hf::command_height()==0 || host::ui_messages() {host::show_mode();} else {crate::message::reovim_msg(c"".as_ptr().cast(), 0);}
     if text.is_null() {return 0;}
     let previous= *reg_hf::previous();let result=reovim_stuff_yank(*reg_hf::recording_name(),text);
     *reg_hf::previous()=previous;result

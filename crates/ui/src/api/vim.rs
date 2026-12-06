@@ -2001,7 +2001,7 @@ unsafe fn redraw_status(win: *mut c_void, opts: *mut RedrawOptions, flush: *mut 
             win.byte_add(crate::screen::WIN_NRWIDTH_LINE_COUNT)
                 .cast::<i32>()
                 .write(0);
-            (*vim_hf::screen()).changed_window(win);
+            crate::cursor::viewport::reovim_changed_window_setting(win);
         }
         let view = win
             .byte_add(crate::value::window::WIN_GRIDVIEW)
@@ -2167,7 +2167,9 @@ unsafe fn redraw(opts: *mut RedrawOptions, err: *mut Error) {
             (*opts).flush = true;
         }
         if (*opts).flush && !*vim_hf::command_preview() {
-            s.validate_cursor(*crate::value::window::host::current_win());
+            crate::cursor::viewport::reovim_validate_cursor(
+                *crate::value::window::host::current_win(),
+            );
             s.update_topline(*crate::value::window::host::current_win());
             screen::reovim_update_screen();
         }

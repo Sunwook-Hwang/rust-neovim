@@ -49,12 +49,6 @@ pub(crate) mod host {
         out[len] = 0;
         len
     }
-    #[inline]
-    pub(crate) unsafe fn script_put(character: i32, file: *mut c_void) {
-        unsafe {
-            fputc(character, file);
-        }
-    }
     pub(crate) use crate::environment::expand::reovim_expand_env as expand_environment;
     #[inline]
     pub(crate) unsafe fn open_file(
@@ -64,26 +58,6 @@ pub(crate) mod host {
         mode: i32,
     ) -> i32 {
         unsafe { crate::filesystem::buffered::entry_file_open(fp.cast(), fname, flags, mode) }
-    }
-    #[inline]
-    pub(crate) unsafe fn open_stdin(fp: *mut c_void) -> i32 {
-        unsafe { crate::filesystem::buffered::entry_file_open_stdin(fp.cast()) }
-    }
-    #[inline]
-    pub(crate) unsafe fn close_file(fp: *mut c_void, do_fsync: bool) -> i32 {
-        unsafe { crate::filesystem::buffered::entry_file_close(fp.cast(), do_fsync) }
-    }
-    #[inline]
-    pub(crate) unsafe fn read_file(fp: *mut c_void, buf: *mut u8, size: usize) -> isize {
-        unsafe { crate::filesystem::buffered::entry_file_read(fp.cast(), buf, size) }
-    }
-    #[inline]
-    pub(crate) unsafe fn clear_operator(oap: *mut OperatorArguments) {
-        unsafe { crate::value::operators::reovim_clear_oparg(oap.cast()) }
-    }
-    #[inline]
-    pub(crate) unsafe fn normal_command(oap: *mut OperatorArguments, toplevel: bool) {
-        unsafe { crate::value::normal_mode::state::reovim_normal_cmd(oap.cast(), toplevel) }
     }
     pub(crate) use crate::value::normal_mode::showcmd::reovim_add_to_showcmd as show_character;
     #[inline]
@@ -148,10 +122,6 @@ pub(crate) mod host {
         }
     }
 
-    #[inline]
-    pub(crate) unsafe fn internal_message(text: *const u8) {
-        unsafe { crate::message::reovim_iemsg((crate::input::prompt::prompt_hf::translate)(text)) }
-    }
     pub(crate) use crate::message::reovim_internal_error as internal_error;
     #[inline]
     pub(crate) unsafe fn error(text: *const u8) -> bool {
@@ -322,7 +292,9 @@ unsafe fn append(buffer: *mut Buffer, string: *const u8, length: isize) {
             (*buffer).current = ptr::addr_of_mut!((*buffer).first);
             (*buffer).create_block = true;
         } else if (*buffer).current.is_null() {
-            host::internal_message(c"E222: Add to read buffer".as_ptr().cast());
+            crate::message::reovim_iemsg((crate::input::prompt::prompt_hf::translate)(
+                c"E222: Add to read buffer".as_ptr().cast(),
+            ));
             return;
         } else if (*buffer).index != 0 {
             let first = (*buffer).first.next;
@@ -1136,7 +1108,7 @@ export!(reovim_gotchars_add_byte,(state:*mut RecordingState,byte:u8)->bool,_h,{r
 unsafe fn update_script(character: i32) {
     unsafe {
         if character != 0 && !(*buffer_hf::script_output()).is_null() {
-            host::script_put(character, *buffer_hf::script_output());
+            fputc(character, *buffer_hf::script_output());
         }
         let idle = character == 0;
         let sync = if idle {
@@ -1297,14 +1269,14 @@ unsafe fn script_file() -> *mut c_void {
 }
 export!(reovim_closescript,()->(),h,{
     assert!(*buffer_hf::current_script()>=0);reovim_free_typebuf();*buffer_hf::type_buffer()= *buffer_hf::saved_typebuffers().add(*buffer_hf::current_script() as usize);
-    host::close_file(script_file(),false);*buffer_hf::current_script().cast_mut()-=1;
+    crate::filesystem::buffered::entry_file_close(script_file().cast(),false);*buffer_hf::current_script().cast_mut()-=1;
 });
 export!(reovim_close_all_scripts,()->(),h,{
     while *buffer_hf::current_script()>=0 {reovim_closescript();}
 });
 export!(reovim_open_scriptin,(name:*mut u8)->bool,h,{
     assert_eq!(*buffer_hf::current_script(),-1);*buffer_hf::current_script().cast_mut()+=1;
-    let error=if CStr::from_ptr(name.cast()).to_bytes()==b"-" {host::open_stdin(buffer_hf::script_files())} else {host::open_file(buffer_hf::script_files(),name,READ_ONLY|NONBLOCKING,0)};
+    let error=if CStr::from_ptr(name.cast()).to_bytes()==b"-" {crate::filesystem::buffered::entry_file_open_stdin(buffer_hf::script_files().cast())} else {host::open_file(buffer_hf::script_files(),name,READ_ONLY|NONBLOCKING,0)};
     if error!=0 {retired::reovim_script_stdin_error(name,error);*buffer_hf::current_script().cast_mut()-=1;return false;}
     reovim_save_typebuf();true
 });
@@ -1319,10 +1291,10 @@ export!(reovim_openscript,(name:*mut u8,directly:bool)->(),h,{
         let mut operator=core::mem::MaybeUninit::<OperatorArguments>::uninit();
         let saved_mode= *crate::input::state::state_hf::mode();let saved_restart= *buffer_hf::restart_edit();let saved_operation= *crate::input::state::state_hf::finish_operation();let saved_scroll= *buffer_hf::message_scroll();
         *crate::input::state::state_hf::mode().cast_mut()=1;*buffer_hf::message_scroll()=0;*buffer_hf::restart_edit().cast_mut()=0;
-        host::clear_operator(operator.as_mut_ptr());*crate::input::state::state_hf::finish_operation().cast_mut()=false;
+        crate::value::operators::reovim_clear_oparg(operator.as_mut_ptr().cast());*crate::input::state::state_hf::finish_operation().cast_mut()=false;
         let old_script= *buffer_hf::current_script();
         loop {
-            host::update_topline();host::normal_command(operator.as_mut_ptr(),false);reovim_vpeekc();
+            host::update_topline();crate::value::normal_mode::state::reovim_normal_cmd(operator.as_mut_ptr().cast(),false);reovim_vpeekc();
             if *buffer_hf::current_script()<old_script {break;}
         }
         *crate::input::state::state_hf::mode().cast_mut()=saved_mode;*buffer_hf::message_scroll()=saved_scroll;*buffer_hf::restart_edit().cast_mut()=saved_restart;*crate::input::state::state_hf::finish_operation().cast_mut()=saved_operation;
@@ -1459,7 +1431,7 @@ export!(reovim_inchar,(buffer:*mut u8,maximum:i32,wait:isize)->i32,h,{
     let mut read= -1;
     while *buffer_hf::current_script()>=0 && read<=0 && !*buffer_hf::ignore_script() {
         let mut byte=0u8;
-        if *crate::input::state::state_hf::interrupted() || {read=host::read_file(script_file(),&mut byte,1);read!=1} {
+        if *crate::input::state::state_hf::interrupted() || {read=crate::filesystem::buffered::entry_file_read(script_file().cast(),&mut byte,1);read!=1} {
             reovim_closescript();
             if *crate::input::state::state_hf::interrupted() {escape=true;} else {return -1;}
         } else {*buffer=byte;length=1;}

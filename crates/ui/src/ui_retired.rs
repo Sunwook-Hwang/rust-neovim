@@ -115,11 +115,6 @@ pub(crate) static uilog_seen: SyncCell<usize> = SyncCell::new(0);
 pub(crate) static uilog_last_event: SyncCell<*const u8> = SyncCell::new(ptr::null());
 
 // Static C callbacks of retired `ui.c`.
-pub(super) unsafe fn reovim_ui_callback_put(ns: u32) -> *mut *mut EventCallback {
-    unsafe {
-        map_put_ref_uint32_t_ptr_t(ui_event_cbs.get(), ns, ptr::null_mut(), ptr::null_mut()).cast()
-    }
-}
 pub(super) unsafe fn reovim_ui_callback_get(ns: u32) -> *mut EventCallback {
     unsafe {
         let slot = map_ref_uint32_t_ptr_t(ui_event_cbs.get(), ns, ptr::null_mut());
@@ -137,9 +132,6 @@ pub(super) unsafe fn reovim_ui_callback_delete(ns: u32) {
 }
 pub(super) unsafe fn reovim_ui_cursor_event(grid: i32, row: i32, column: i32) {
     unsafe { ui_call_grid_cursor_goto(grid as i64, row as i64, column as i64) }
-}
-pub(super) unsafe fn reovim_ui_mode_event(mode: ApiString, index: i32) {
-    unsafe { ui_call_mode_change(mode, index as i64) }
 }
 #[allow(clippy::too_many_arguments)]
 pub(super) unsafe fn reovim_ui_raw_line(

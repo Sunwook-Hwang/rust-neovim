@@ -415,13 +415,6 @@ pub(crate) mod syn_hf {
     }
     pub(crate) use crate::value::typval_retired::reovim_value_translate as translate;
     #[inline]
-    pub(crate) unsafe fn list_kind() {
-        // SAFETY: `list_kind` upholds native syntax pointer, GArray, and host lifetime invariants.
-        unsafe {
-            crate::message::reovim_msg_ext_set_kind(c"list_cmd".as_ptr().cast());
-        }
-    }
-    #[inline]
     pub(crate) unsafe fn error(kind: i32, s: *const u8) {
         // SAFETY: `error` upholds native syntax pointer, GArray, and host lifetime invariants.
         unsafe {
@@ -4412,7 +4405,7 @@ unsafe fn syn_cmd_list(args: *mut c_void, syncing: i32) {
         if command_skipped(args) {
             return;
         }
-        syn_hf::list_kind();
+        crate::message::reovim_msg_ext_set_kind(c"list_cmd".as_ptr().cast());
         if !syntax_present(*syn_hf::curwin()) {
             syn_hf::message(1);
             return;

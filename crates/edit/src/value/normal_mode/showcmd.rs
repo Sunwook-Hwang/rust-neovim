@@ -16,9 +16,7 @@ unsafe fn enabled() -> bool {
     }
 }
 
-unsafe fn external() -> bool {
-    unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_has(4_usize as i32) }
-}
+use crate::input::prompt::external_messages as external;
 
 unsafe fn limit() -> usize {
     unsafe { if external() { CAPACITY - 1 } else { COLS } }

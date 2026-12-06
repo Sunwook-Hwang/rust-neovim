@@ -3,13 +3,9 @@ use super::ownership::{Menu, reovim_menu_name_skip};
 use super::retired;
 use super::tree::reovim_find_menu;
 use crate::allocation::reovim_xstrdup;
+use crate::signs::put_text as string;
 use crate::value::{self, Dict, List, Value};
 use core::{ffi::CStr, ptr};
-unsafe fn string(d: *mut Dict, key: &CStr, text: *const u8) {
-    unsafe {
-        value::reovim_tv_dict_add_str_len(d, key.as_ptr().cast(), key.to_bytes().len(), text, -1);
-    }
-}
 unsafe fn number(d: *mut Dict, key: &CStr, number: i64) {
     unsafe {
         value::reovim_tv_dict_add_nr(d, key.as_ptr().cast(), key.to_bytes().len(), number);
