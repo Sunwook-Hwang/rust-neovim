@@ -39,23 +39,33 @@ fn ids() -> *const i32 {
 }
 #[inline(always)]
 fn virtual_op() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::virtual_op).cast::<i32>()
+    crate::startup::globals_retired::virtual_op
+        .get()
+        .cast::<i32>()
 }
 #[inline(always)]
 fn visual_active() -> *mut bool {
-    (&raw mut crate::startup::globals_retired::VIsual_active).cast::<bool>()
+    crate::startup::globals_retired::VIsual_active
+        .get()
+        .cast::<bool>()
 }
 #[inline(always)]
 pub(crate) fn interrupted() -> *mut bool {
-    (&raw mut crate::startup::globals_retired::got_int).cast::<bool>()
+    crate::startup::globals_retired::got_int
+        .get()
+        .cast::<bool>()
 }
 #[inline(always)]
 pub(crate) fn no_reprint() -> *mut bool {
-    (&raw mut crate::startup::globals_retired::ex_no_reprint).cast::<bool>()
+    crate::startup::globals_retired::ex_no_reprint
+        .get()
+        .cast::<bool>()
 }
 #[inline(always)]
 fn magic() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::magic_overruled).cast::<i32>()
+    crate::startup::globals_retired::magic_overruled
+        .get()
+        .cast::<i32>()
 }
 #[inline(always)]
 unsafe fn write(name: *const u8, forceit: bool, buf: *mut c_void, hash: *mut u8) {

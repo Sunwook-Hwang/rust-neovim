@@ -4,9 +4,9 @@ use self::features_funcs_retired::*;
 use super::*;
 const PROVIDER: *const provider::ProviderHost = &raw const reovim_provider_host;
 const UNIX: bool = cfg!(unix);
-const STARTING: *const i32 = (&raw const starting).cast();
-const STDIN_TTY: *const bool = (&raw const stdin_isatty).cast();
-const STDOUT_TTY: *const bool = (&raw const stdout_isatty).cast();
+const STARTING: *const i32 = starting.get().cast_const().cast();
+const STDIN_TTY: *const bool = stdin_isatty.get().cast_const().cast();
+const STDOUT_TTY: *const bool = stdout_isatty.get().cast_const().cast();
 const WINDOW: *const *mut c_void = (&raw const curwin).cast();
 const SHELL_ERROR: i32 = 6;
 

@@ -117,7 +117,7 @@ pub(super) unsafe fn remote_request(
                 fprintf(stderr,c"Cannot attach UI of :terminal child to its parent. (Unset $NVIM to skip this check)\n".as_ptr().cast());
                 host::os_exit(1);
             }
-            *(&raw mut globals_retired::ui_client_channel_id).cast::<u64>() = id;
+            *globals_retired::ui_client_channel_id.get().cast::<u64>() = id;
             return;
         }
         let mut err = ApiError {

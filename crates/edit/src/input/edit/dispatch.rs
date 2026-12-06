@@ -157,7 +157,12 @@ unsafe fn autocomplete(s: *mut InsertState, after_delete: bool) {
 }
 unsafe fn normal(s: *mut InsertState) {
     unsafe {
-        if *(&raw const crate::startup::globals_retired::p_paste).cast::<i32>() == 0 {
+        if *crate::startup::globals_retired::p_paste
+            .get()
+            .cast_const()
+            .cast::<i32>()
+            == 0
+        {
             let text = super::text::reovim_do_insert_char_pre((*s).character);
             if !text.is_null() {
                 if *text != 0 && super::arrow::reovim_stop_arrow() != 0 {
@@ -198,7 +203,8 @@ unsafe fn normal(s: *mut InsertState) {
                 .cast::<i32>()
                 == crate::input::edit::movement::MAX_COLUMN
                 && (*super::cursor()).line
-                    == (*((&raw mut crate::startup::globals_retired::Insstart)
+                    == (*(crate::startup::globals_retired::Insstart
+                        .get()
                         .cast::<crate::value::mbyte::Position>()))
                     .line
             {
@@ -236,21 +242,25 @@ unsafe fn normal(s: *mut InsertState) {
 }
 unsafe fn popup(s: *mut InsertState) {
     unsafe {
-        if (*(&raw mut crate::startup::globals_retired::pum_want)
+        if (*crate::startup::globals_retired::pum_want
+            .get()
             .cast::<crate::value::abi_types::PumWant>())
         .active
         {
             if crate::input::complete::host::popup_visible() {
                 *super::retired::edit_submode_extra() = core::ptr::null_mut();
                 super::controller::reovim_insert_do_complete(s);
-                if (*(&raw const crate::startup::globals_retired::pum_want)
+                if (*crate::startup::globals_retired::pum_want
+                    .get()
+                    .cast_const()
                     .cast::<crate::value::abi_types::PumWant>())
                 .finish
                 {
                     complete::reovim_ins_compl_prep(25);
                 }
             }
-            (*(&raw mut crate::startup::globals_retired::pum_want)
+            (*crate::startup::globals_retired::pum_want
+                .get()
                 .cast::<crate::value::abi_types::PumWant>())
             .active = false;
         }
@@ -390,7 +400,9 @@ pub unsafe extern "C" fn reovim_insert_handle_key(s: *mut InsertState) -> i32 {
                     && *crate::input::buffer::buffer_hf::modifiers() & 2 == 0
                 {
                     buffer::reovim_stuffcharReadbuff(23);
-                    *(&raw mut crate::startup::globals_retired::restart_edit).cast::<i32>() = 65;
+                    *crate::startup::globals_retired::restart_edit
+                        .get()
+                        .cast::<i32>() = 65;
                     (*s).no_move = true;
                     (*s).count = 0;
                     return 0;

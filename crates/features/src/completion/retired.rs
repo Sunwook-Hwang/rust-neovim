@@ -139,13 +139,17 @@ static RUNTIME: Runtime = Runtime(CompletionRuntime {
     column: compl_startcol.get(),
     show_tail: cmd_showtail.get(),
     may_expand: may_expand_pattern.get(),
-    want_active: (&raw const globals_retired::pum_want)
+    want_active: globals_retired::pum_want
+        .get()
+        .cast_const()
         .wrapping_byte_add(core::mem::offset_of!(PumWant, active))
         .cast(),
-    want_item: (&raw const globals_retired::pum_want)
+    want_item: globals_retired::pum_want
+        .get()
+        .cast_const()
         .wrapping_byte_add(core::mem::offset_of!(PumWant, item))
         .cast(),
-    search_first: (&raw mut globals_retired::search_first_line).cast(),
+    search_first: globals_retired::search_first_line.get().cast(),
 });
 
 // `static` getters of the retired file, which forwarded to the Rust ports with the host

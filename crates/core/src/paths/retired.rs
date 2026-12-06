@@ -104,7 +104,7 @@ reovim_path_invocation(
     PLATFORM,
     isalpha,
     utf8proc_grapheme_break_stateful,
-    (*(&raw const crate::startup::globals_retired::p_arshape).cast::<i32>()) != 0 && (*(&raw const crate::startup::globals_retired::p_tbidi).cast::<i32>()) == 0,
+    (*crate::startup::globals_retired::p_arshape.get().cast_const().cast::<i32>()) != 0 && (*crate::startup::globals_retired::p_tbidi.get().cast_const().cast::<i32>()) == 0,
 ));
 entry!("path_next_component", entry_path_next_component, (fname: *const u8) -> *const u8,
     reovim_path_next(fname, PLATFORM));
@@ -127,7 +127,7 @@ reovim_path_shorten_dir(
     PLATFORM,
     isalpha,
     utf8proc_grapheme_break_stateful,
-    (*(&raw const crate::startup::globals_retired::p_arshape).cast::<i32>()) != 0 && (*(&raw const crate::startup::globals_retired::p_tbidi).cast::<i32>()) == 0,
+    (*crate::startup::globals_retired::p_arshape.get().cast_const().cast::<i32>()) != 0 && (*crate::startup::globals_retired::p_tbidi.get().cast_const().cast::<i32>()) == 0,
 ));
 entry!("shorten_dir", entry_shorten_dir, (s: *mut u8) -> (),
 reovim_path_shorten_dir(
@@ -136,7 +136,7 @@ reovim_path_shorten_dir(
     PLATFORM,
     isalpha,
     utf8proc_grapheme_break_stateful,
-    (*(&raw const crate::startup::globals_retired::p_arshape).cast::<i32>()) != 0 && (*(&raw const crate::startup::globals_retired::p_tbidi).cast::<i32>()) == 0,
+    (*crate::startup::globals_retired::p_arshape.get().cast_const().cast::<i32>()) != 0 && (*crate::startup::globals_retired::p_tbidi.get().cast_const().cast::<i32>()) == 0,
 ));
 entry!("dir_of_file_exists", entry_dir_of_file_exists, (fname: *mut u8) -> bool,
     directory::reovim_path_directory_exists(fname, PLATFORM, isalpha, os_isdir));
@@ -166,7 +166,7 @@ directory::reovim_path_directory_end(
     fname,
     PLATFORM,
     utf8proc_grapheme_break_stateful,
-    (*(&raw const crate::startup::globals_retired::p_arshape).cast::<i32>()) != 0 && (*(&raw const crate::startup::globals_retired::p_tbidi).cast::<i32>()) == 0,
+    (*crate::startup::globals_retired::p_arshape.get().cast_const().cast::<i32>()) != 0 && (*crate::startup::globals_retired::p_tbidi.get().cast_const().cast::<i32>()) == 0,
 ));
 entry_unwind!("gen_expand_wildcards", entry_gen_expand_wildcards,
     (num_pat: i32, pat: *mut *mut u8, num_file: *mut i32, file: *mut *mut *mut u8, flags: i32) -> i32,
@@ -250,7 +250,7 @@ expand::reovim_path_guess_executable(
     argv0,
     buf,
     bufsize,
-    ((&raw mut crate::startup::globals_retired::NameBuff).cast::<[u8; 4096]>()).cast(),
+    (crate::startup::globals_retired::NameBuff.get().cast::<[u8; 4096]>()).cast(),
     MAXPATHL,
     ENV_SEPCHAR,
     PLATFORM,

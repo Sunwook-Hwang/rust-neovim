@@ -219,7 +219,9 @@ pub(super) unsafe extern "C-unwind" fn reovim_message_schedule(text: *mut u8, mu
         }),
         argv,
     };
-    unsafe { entry_loop_schedule_deferred((&raw mut main_loop).cast(), event) }
+    // SAFETY: `main_loop` is initialized before message scheduling on the main editor thread;
+    // `event` carries a valid C-allocated message pointer consumed by the deferred handler.
+    unsafe { entry_loop_schedule_deferred(main_loop.get().cast(), event) }
 }
 
 pub(super) unsafe extern "C" fn reovim_message_plural(
@@ -288,7 +290,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_message_error_log(
 pub(super) unsafe extern "C-unwind" fn reovim_message_delay_log(ms: u64) {
     if cfg!(debug_assertions) {
         unsafe {
-            let suffix = if *((&raw const nvim_testing).cast::<bool>()) {
+            let suffix = if *(nvim_testing.get().cast_const().cast::<bool>()) {
                 " (skipped by NVIM_TEST)"
             } else {
                 ""
@@ -333,11 +335,11 @@ pub mod host_fns {
     }
     #[inline(always)]
     pub fn history_off() -> *mut bool {
-        (&raw mut super::msg_hist_off).cast()
+        super::msg_hist_off.get().cast()
     }
     #[inline(always)]
     pub fn silent() -> *mut i32 {
-        (&raw mut super::msg_silent).cast()
+        super::msg_silent.get().cast()
     }
     #[inline(always)]
     pub(crate) fn kind() -> *mut *const u8 {
@@ -392,19 +394,19 @@ pub mod host_fns {
     }
     #[inline(always)]
     pub(crate) fn skip_verbose() -> *mut bool {
-        (&raw mut super::msg_ext_skip_verbose).cast()
+        super::msg_ext_skip_verbose.get().cast()
     }
     #[inline(always)]
     pub fn scroll() -> *mut i32 {
-        (&raw mut super::msg_scroll).cast()
+        super::msg_scroll.get().cast()
     }
     #[inline(always)]
     pub(crate) fn command_row() -> *mut i32 {
-        (&raw mut super::cmdline_row).cast()
+        super::cmdline_row.get().cast()
     }
     #[inline(always)]
     pub(crate) fn message_row() -> *mut i32 {
-        (&raw mut super::msg_row).cast()
+        super::msg_row.get().cast()
     }
     #[inline(always)]
     #[cfg(not(test))]
@@ -421,15 +423,15 @@ pub mod host_fns {
     }
     #[inline(always)]
     pub fn arabic() -> *const i32 {
-        (&raw const super::p_arshape).cast()
+        super::p_arshape.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn bidi() -> *const i32 {
-        (&raw const super::p_tbidi).cast()
+        super::p_tbidi.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn display_flags() -> *const u32 {
-        (&raw const super::dy_flags).cast()
+        super::dy_flags.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn uhex_mask() -> u32 {
@@ -437,11 +439,11 @@ pub mod host_fns {
     }
     #[inline(always)]
     pub fn interrupt() -> *mut bool {
-        (&raw mut super::got_int).cast()
+        super::got_int.get().cast()
     }
     #[inline(always)]
     pub fn column() -> *mut i32 {
-        (&raw mut super::msg_col).cast()
+        super::msg_col.get().cast()
     }
     #[inline(always)]
     pub fn columns() -> *const i32 {
@@ -449,11 +451,11 @@ pub mod host_fns {
     }
     #[inline(always)]
     pub(crate) fn clear_command() -> *mut bool {
-        (&raw mut super::clear_cmdline).cast()
+        super::clear_cmdline.get().cast()
     }
     #[inline(always)]
     pub(crate) fn mode_displayed() -> *mut bool {
-        (&raw mut super::mode_displayed).cast()
+        super::mode_displayed.get().cast()
     }
     #[inline(always)]
     pub fn ui_ext() -> *mut bool {
@@ -487,11 +489,11 @@ pub mod host_fns {
     }
     #[inline(always)]
     pub(crate) fn skip_flush() -> *mut bool {
-        (&raw mut super::msg_ext_skip_flush).cast()
+        super::msg_ext_skip_flush.get().cast()
     }
     #[inline(always)]
     pub(crate) fn overwrite() -> *mut bool {
-        (&raw mut super::msg_ext_overwrite).cast()
+        super::msg_ext_overwrite.get().cast()
     }
     #[inline(always)]
     pub(crate) fn message_id() -> *mut crate::script::api_object::ApiObject {
@@ -507,63 +509,63 @@ pub mod host_fns {
     }
     #[inline(always)]
     pub fn scrolled() -> *mut i32 {
-        (&raw mut super::msg_scrolled).cast()
+        super::msg_scrolled.get().cast()
     }
     #[inline(always)]
     pub fn command_height() -> *const i64 {
-        (&raw const super::p_ch).cast()
+        super::p_ch.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn scrolled_ignore() -> *mut bool {
-        (&raw mut super::msg_scrolled_ign).cast()
+        super::msg_scrolled_ign.get().cast()
     }
     #[inline(always)]
     pub fn wait_return() -> *mut bool {
-        (&raw mut super::need_wait_return).cast()
+        super::need_wait_return.get().cast()
     }
     #[inline(always)]
     pub fn did_any() -> *mut bool {
-        (&raw mut super::msg_didany).cast()
+        super::msg_didany.get().cast()
     }
     #[inline(always)]
     pub(crate) fn embedded() -> *const bool {
-        (&raw const super::embedded_mode).cast()
+        super::embedded_mode.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn headless() -> *const bool {
-        (&raw const super::headless_mode).cast()
+        super::headless_mode.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn default_grid() -> *const crate::value::abi_types::ScreenGrid {
-        (&raw const super::default_grid).cast()
+        super::default_grid.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn command_drawn() -> *mut bool {
-        (&raw mut super::cmdline_was_last_drawn).cast()
+        super::cmdline_was_last_drawn.get().cast()
     }
     #[inline(always)]
     pub fn file_info() -> *mut bool {
-        (&raw mut super::need_fileinfo).cast()
+        super::need_fileinfo.get().cast()
     }
     #[inline(always)]
     pub fn redirect_off() -> *mut bool {
-        (&raw mut super::redir_off).cast()
+        super::redir_off.get().cast()
     }
     #[inline(always)]
     pub(crate) fn redirect_file() -> *const *mut c_void {
-        (&raw const super::redir_fd).cast()
+        super::redir_fd.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn redirect_register() -> *const i32 {
-        (&raw const super::redir_reg).cast()
+        super::redir_reg.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn redirect_variable() -> *const bool {
-        (&raw const super::redir_vname).cast()
+        super::redir_vname.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn capture() -> *const *mut crate::garray::GArray {
-        (&raw const super::capture_ga).cast()
+        super::capture_ga.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn verbose_stream() -> *mut *mut c_void {
@@ -575,19 +577,19 @@ pub mod host_fns {
     }
     #[inline(always)]
     pub(crate) fn print_callback() -> *mut crate::value::Callback {
-        (&raw mut super::on_print).cast()
+        super::on_print.get().cast()
     }
     #[inline(always)]
     pub(crate) fn silent_mode() -> *const bool {
-        (&raw const super::silent_mode).cast()
+        super::silent_mode.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn verbose_level() -> *const i64 {
-        (&raw const super::p_verbose).cast()
+        super::p_verbose.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn information() -> *const bool {
-        (&raw const super::info_message).cast()
+        super::info_message.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn standard_out() -> *const *mut c_void {
@@ -599,27 +601,30 @@ pub mod host_fns {
     }
     #[inline(always)]
     pub fn did_out() -> *mut bool {
-        (&raw mut super::msg_didout).cast()
+        super::msg_didout.get().cast()
     }
     #[inline(always)]
     pub(crate) fn message_grid() -> *mut crate::value::abi_types::ScreenGrid {
-        (&raw mut crate::startup::globals_retired::msg_grid).cast()
+        crate::startup::globals_retired::msg_grid.get().cast()
     }
     #[inline(always)]
     pub(crate) fn default_hl() -> *mut *mut i32 {
-        (&raw mut crate::startup::globals_retired::hl_attr_active).cast()
+        crate::startup::globals_retired::hl_attr_active.get().cast()
     }
     #[inline(always)]
     pub(crate) fn full_screen() -> *const bool {
-        (&raw const crate::startup::globals_retired::full_screen).cast()
+        crate::startup::globals_retired::full_screen
+            .get()
+            .cast_const()
+            .cast()
     }
     #[inline(always)]
     pub fn view() -> *mut crate::value::abi_types::GridView {
-        (&raw mut super::msg_grid_adj).cast()
+        super::msg_grid_adj.get().cast()
     }
     #[inline(always)]
     pub(crate) fn position() -> *mut i32 {
-        (&raw mut super::msg_grid_pos).cast()
+        super::msg_grid_pos.get().cast()
     }
     #[inline(always)]
     pub(crate) fn position_flushed() -> *mut i32 {
@@ -627,11 +632,11 @@ pub mod host_fns {
     }
     #[inline(always)]
     pub(crate) fn scrolled_flushed() -> *mut i32 {
-        (&raw mut super::msg_scrolled_at_flush).cast()
+        super::msg_scrolled_at_flush.get().cast()
     }
     #[inline(always)]
     pub(crate) fn scroll_discount() -> *mut i32 {
-        (&raw mut super::msg_grid_scroll_discount).cast()
+        super::msg_grid_scroll_discount.get().cast()
     }
     #[inline(always)]
     pub fn rows() -> *const i32 {
@@ -643,48 +648,48 @@ pub mod host_fns {
     }
     #[inline(always)]
     pub fn redraw_command() -> *mut bool {
-        (&raw mut super::redraw_cmdline).cast()
+        super::redraw_cmdline.get().cast()
     }
     #[inline(always)]
     pub(crate) fn command_rightleft() -> *const bool {
-        (&raw const super::cmdmsg_rl).cast()
+        super::cmdmsg_rl.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn did_scroll() -> *mut bool {
-        (&raw mut super::msg_did_scroll).cast()
+        super::msg_did_scroll.get().cast()
     }
     #[inline(always)]
     pub(crate) fn redraw_flags() -> *const u32 {
-        (&raw const super::rdb_flags).cast()
+        super::rdb_flags.get().cast_const().cast()
     }
 
     #[inline(always)]
     pub fn did_wait() -> *mut bool {
-        (&raw mut super::did_wait_return).cast()
+        super::did_wait_return.get().cast()
     }
     #[inline(always)]
     pub(crate) fn redrawing_command() -> *const bool {
-        (&raw const super::redrawing_cmdline).cast()
+        super::redrawing_cmdline.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn more() -> *mut i32 {
-        (&raw mut super::p_more).cast()
+        super::p_more.get().cast()
     }
     #[inline(always)]
     pub fn no_more() -> *const bool {
-        (&raw const super::msg_no_more).cast()
+        super::msg_no_more.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn lines_left() -> *mut i32 {
-        (&raw mut super::lines_left).cast()
+        super::lines_left.get().cast()
     }
     #[inline(always)]
     pub(crate) fn exmode() -> *const bool {
-        (&raw const super::exmode_active).cast()
+        super::exmode_active.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn quit_more() -> *mut bool {
-        (&raw mut super::quit_more).cast()
+        super::quit_more.get().cast()
     }
     #[inline(always)]
     pub(crate) fn confirm_buttons() -> *mut *mut u8 {
@@ -692,7 +697,7 @@ pub mod host_fns {
     }
     #[inline(always)]
     pub fn ruler_column() -> *const i32 {
-        (&raw const super::sc_col).cast()
+        super::sc_col.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn shell_bell() -> u32 {
@@ -700,7 +705,7 @@ pub mod host_fns {
     }
     #[inline(always)]
     pub fn kept() -> *mut *mut u8 {
-        (&raw mut super::keep_msg).cast()
+        super::keep_msg.get().cast()
     }
     #[inline(always)]
     pub(crate) fn kept_more() -> *mut bool {
@@ -708,7 +713,7 @@ pub mod host_fns {
     }
     #[inline(always)]
     pub fn kept_highlight() -> *mut i32 {
-        (&raw mut super::keep_msg_hl_id).cast()
+        super::keep_msg_hl_id.get().cast()
     }
     #[inline(always)]
     pub(crate) unsafe fn set_mouse() {
@@ -728,35 +733,35 @@ pub mod host_fns {
     }
     #[inline(always)]
     pub fn skip_redraw() -> *mut bool {
-        (&raw mut super::skip_redraw).cast()
+        super::skip_redraw.get().cast()
     }
     #[inline(always)]
     pub(crate) fn resize_events() -> *const *mut c_void {
-        (&raw const super::resize_events).cast()
+        super::resize_events.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn need_clear() -> *mut bool {
-        (&raw mut super::need_clr_eos).cast()
+        super::need_clr_eos.get().cast()
     }
     #[inline(always)]
     pub(crate) fn exiting() -> *const bool {
-        (&raw const super::exiting).cast()
+        super::exiting.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn error_displayed() -> *mut bool {
-        (&raw mut super::emsg_on_display).cast()
+        super::emsg_on_display.get().cast()
     }
     #[inline(always)]
     pub fn error_silent() -> *const i32 {
-        (&raw const super::emsg_silent).cast()
+        super::emsg_silent.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn assert_fails() -> *const bool {
-        (&raw const super::in_assert_fails).cast()
+        super::in_assert_fails.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn testing() -> *const bool {
-        (&raw const super::nvim_testing).cast()
+        super::nvim_testing.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn command_mode() -> i32 {
@@ -780,11 +785,11 @@ pub mod host_fns {
     }
     #[inline(always)]
     pub fn global_busy() -> *mut i32 {
-        (&raw mut super::global_busy).cast()
+        super::global_busy.get().cast()
     }
     #[inline(always)]
     pub fn need_timestamps() -> *const bool {
-        (&raw const super::need_check_timestamps).cast()
+        super::need_check_timestamps.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn ignored_keys() -> [i32; 12] {
@@ -792,7 +797,7 @@ pub mod host_fns {
     }
     #[inline(always)]
     pub fn do_redraw() -> *mut bool {
-        (&raw mut super::do_redraw).cast()
+        super::do_redraw.get().cast()
     }
     #[inline(always)]
     pub(crate) fn last_source() -> *mut *mut u8 {
@@ -812,59 +817,59 @@ pub mod host_fns {
     }
     #[inline(always)]
     pub(crate) fn error_off() -> *const i32 {
-        (&raw const super::emsg_off).cast()
+        super::emsg_off.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn error_skip() -> *const i32 {
-        (&raw const super::emsg_skip).cast()
+        super::emsg_skip.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn debug_option() -> *const *const u8 {
-        (&raw const super::p_debug).cast()
+        super::p_debug.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn called_error() -> *mut i32 {
-        (&raw mut super::called_emsg).cast()
+        super::called_emsg.get().cast()
     }
     #[inline(always)]
     pub(crate) fn severe_error() -> *mut bool {
-        (&raw mut super::emsg_severe).cast()
+        super::emsg_severe.get().cast()
     }
     #[inline(always)]
     pub fn did_error() -> *mut i32 {
-        (&raw mut super::did_emsg).cast()
+        super::did_emsg.get().cast()
     }
     #[inline(always)]
     pub(crate) fn assert_message() -> *mut *mut u8 {
-        (&raw mut super::emsg_assert_fails_msg).cast()
+        super::emsg_assert_fails_msg.get().cast()
     }
     #[inline(always)]
     pub(crate) fn assert_line() -> *mut i64 {
-        (&raw mut super::emsg_assert_fails_lnum).cast()
+        super::emsg_assert_fails_lnum.get().cast()
     }
     #[inline(always)]
     pub(crate) fn assert_context() -> *mut *mut u8 {
-        (&raw mut super::emsg_assert_fails_context).cast()
+        super::emsg_assert_fails_context.get().cast()
     }
     #[inline(always)]
     pub(crate) fn error_no_redirect() -> *const bool {
-        (&raw const super::emsg_noredir).cast()
+        super::emsg_noredir.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn exit_value() -> *mut i32 {
-        (&raw mut super::ex_exitval).cast()
+        super::ex_exitval.get().cast()
     }
     #[inline(always)]
     pub(crate) fn command_silent() -> *mut bool {
-        (&raw mut super::cmd_silent).cast()
+        super::cmd_silent.get().cast()
     }
     #[inline(always)]
     pub(crate) fn error_bell() -> *const i32 {
-        (&raw const super::p_eb).cast()
+        super::p_eb.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn nowait() -> *mut bool {
-        (&raw mut super::msg_nowait).cast()
+        super::msg_nowait.get().cast()
     }
     #[inline(always)]
     pub(crate) fn error_highlight() -> i32 {
@@ -873,7 +878,8 @@ pub mod host_fns {
     #[inline(always)]
     pub(crate) fn filter_match() -> *mut crate::value::abi_types::Match {
         unsafe {
-            (&raw mut super::cmdmod)
+            super::cmdmod
+                .get()
                 .cast::<u8>()
                 .add(OFF_CMDMOD_FILTER_REGMATCH)
                 .cast()
@@ -882,7 +888,9 @@ pub mod host_fns {
     #[inline(always)]
     pub(crate) fn filter_force() -> *const bool {
         unsafe {
-            (&raw const super::cmdmod)
+            super::cmdmod
+                .get()
+                .cast_const()
                 .cast::<u8>()
                 .add(OFF_CMDMOD_FILTER_FORCE)
                 .cast()
@@ -894,7 +902,7 @@ pub mod host_fns {
     }
     #[inline(always)]
     pub(crate) fn messages_option() -> *const *mut u8 {
-        (&raw const super::p_mopt).cast()
+        super::p_mopt.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn invalid_argument() -> *const u8 {
@@ -914,7 +922,7 @@ pub mod host_fns {
     }
     #[inline(always)]
     pub fn io_buffer() -> *mut u8 {
-        (&raw mut super::IObuff).cast()
+        super::IObuff.get().cast()
     }
     #[inline(always)]
     pub fn io_capacity() -> usize {
@@ -934,11 +942,11 @@ pub mod host_fns {
     }
     #[inline(always)]
     pub(crate) fn line_buffer() -> *mut u8 {
-        (&raw mut super::msg_buf).cast()
+        super::msg_buf.get().cast()
     }
     #[inline(always)]
     pub(crate) fn report() -> *const i64 {
-        (&raw const super::p_report).cast()
+        super::p_report.get().cast_const().cast()
     }
 }
 

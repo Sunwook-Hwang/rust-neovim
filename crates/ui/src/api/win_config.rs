@@ -1238,7 +1238,9 @@ unsafe fn open_window_inner(
             return 0;
         }
         if c.cmdline_offset < i32::MAX {
-            *(&raw mut crate::startup::globals_retired::cmdline_win).cast::<*mut c_void>() = win;
+            *crate::startup::globals_retired::cmdline_win
+                .get()
+                .cast::<*mut c_void>() = win;
         }
         let mut reference = mem::MaybeUninit::<window::BufferRef>::uninit();
         crate::storage::buffer::reovim_buffer_reference(reference.as_mut_ptr().cast(), b);
@@ -1321,13 +1323,19 @@ unsafe fn set_config(id: i32, o: *const Options, e: *mut Error) {
             minimal_style(win)
         }
         if c.cmdline_offset < i32::MAX {
-            *(&raw mut crate::startup::globals_retired::cmdline_win).cast::<*mut c_void>() = win;
+            *crate::startup::globals_retired::cmdline_win
+                .get()
+                .cast::<*mut c_void>() = win;
         } else if win
-            == *(&raw const crate::startup::globals_retired::cmdline_win).cast::<*mut c_void>()
+            == *crate::startup::globals_retired::cmdline_win
+                .get()
+                .cast_const()
+                .cast::<*mut c_void>()
             && c.cmdline_offset == i32::MAX
         {
-            *(&raw mut crate::startup::globals_retired::cmdline_win).cast::<*mut c_void>() =
-                ptr::null_mut();
+            *crate::startup::globals_retired::cmdline_win
+                .get()
+                .cast::<*mut c_void>() = ptr::null_mut();
         }
     }
 }

@@ -82,8 +82,8 @@ pub unsafe extern "C" fn reovim_mapping_ex(command: *mut c_void, kind: i32, _hos
             reovim_mapping_clear(text, argument, force, i32::from(kind == 1));
             return;
         }
-        if kind == 2 && *(&raw mut crate::startup::globals_retired::secure).cast::<i32>() != 0 {
-            *(&raw mut crate::startup::globals_retired::secure).cast::<i32>() = 2;
+        if kind == 2 && *crate::startup::globals_retired::secure.get().cast::<i32>() != 0 {
+            *crate::startup::globals_retired::secure.get().cast::<i32>() = 2;
             let text = *command
                 .cast::<u8>()
                 .add(crate::options::COMPLETION_EX_COMMAND)

@@ -27,7 +27,10 @@ pub(crate) mod server_hf {
     }
     #[inline(always)]
     pub(crate) fn name() -> *const u8 {
-        (&raw const crate::startup::globals_retired::NameBuff).cast()
+        crate::startup::globals_retired::NameBuff
+            .get()
+            .cast_const()
+            .cast()
     }
     #[inline(always)]
     pub(crate) fn test_log() -> *const u8 {

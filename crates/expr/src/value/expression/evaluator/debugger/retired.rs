@@ -45,32 +45,38 @@ pub(super) unsafe fn vim_regfree(prog: *mut u8) {
 
 #[inline]
 pub(super) fn debug_backtrace_level() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::debug_backtrace_level).cast()
+    crate::startup::globals_retired::debug_backtrace_level
+        .get()
+        .cast()
 }
 #[inline]
 pub(super) fn debug_break_level() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::debug_break_level).cast()
+    crate::startup::globals_retired::debug_break_level
+        .get()
+        .cast()
 }
 #[inline]
 pub(super) fn ex_nesting_level() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::ex_nesting_level).cast()
+    crate::startup::globals_retired::ex_nesting_level
+        .get()
+        .cast()
 }
 #[inline]
 pub(super) fn got_int() -> *mut bool {
-    (&raw mut crate::startup::globals_retired::got_int).cast()
+    crate::startup::globals_retired::got_int.get().cast()
 }
 #[inline]
 pub(super) fn emsg_off() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::emsg_off).cast()
+    crate::startup::globals_retired::emsg_off.get().cast()
 }
 #[inline]
 pub(super) fn debug_tick() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::debug_tick).cast()
+    crate::startup::globals_retired::debug_tick.get().cast()
 }
 #[allow(non_snake_case)]
 #[inline]
 pub(super) fn NameBuff() -> *mut [u8; MAXPATHL] {
-    (&raw mut crate::startup::globals_retired::NameBuff).cast()
+    crate::startup::globals_retired::NameBuff.get().cast()
 }
 #[inline]
 fn curbuf() -> *mut *mut u8 {
@@ -82,7 +88,7 @@ fn curwin() -> *mut *mut u8 {
 }
 #[inline]
 pub(super) fn msg_scroll() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::msg_scroll).cast()
+    crate::startup::globals_retired::msg_scroll.get().cast()
 }
 #[allow(non_snake_case)]
 #[inline]
@@ -91,40 +97,42 @@ pub(super) fn State() -> *mut i32 {
 }
 #[inline]
 pub(super) fn did_emsg() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::did_emsg).cast()
+    crate::startup::globals_retired::did_emsg.get().cast()
 }
 #[inline]
 pub(super) fn msg_silent() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::msg_silent).cast()
+    crate::startup::globals_retired::msg_silent.get().cast()
 }
 #[inline]
 pub(super) fn emsg_silent() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::emsg_silent).cast()
+    crate::startup::globals_retired::emsg_silent.get().cast()
 }
 #[allow(non_snake_case)]
 #[inline]
 pub(super) fn RedrawingDisabled() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::RedrawingDisabled).cast()
+    crate::startup::globals_retired::RedrawingDisabled
+        .get()
+        .cast()
 }
 #[inline]
 pub(super) fn no_wait_return() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::no_wait_return).cast()
+    crate::startup::globals_retired::no_wait_return.get().cast()
 }
 #[inline]
 pub(super) fn ex_normal_busy() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::ex_normal_busy).cast()
+    crate::startup::globals_retired::ex_normal_busy.get().cast()
 }
 #[inline]
 pub(super) fn cmdline_row() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::cmdline_row).cast()
+    crate::startup::globals_retired::cmdline_row.get().cast()
 }
 #[inline]
 pub(super) fn msg_row() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::msg_row).cast()
+    crate::startup::globals_retired::msg_row.get().cast()
 }
 #[inline]
 pub(super) fn lines_left() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::lines_left).cast()
+    crate::startup::globals_retired::lines_left.get().cast()
 }
 #[allow(non_snake_case)]
 #[inline]
@@ -133,27 +141,29 @@ pub(super) fn Rows() -> *mut i32 {
 }
 #[inline]
 pub(super) fn cmd_silent() -> *mut bool {
-    (&raw mut crate::startup::globals_retired::cmd_silent).cast()
+    crate::startup::globals_retired::cmd_silent.get().cast()
 }
 #[inline]
 pub(super) fn redir_off() -> *mut bool {
-    (&raw mut crate::startup::globals_retired::redir_off).cast()
+    crate::startup::globals_retired::redir_off.get().cast()
 }
 #[inline]
 pub(super) fn debug_mode() -> *mut bool {
-    (&raw mut crate::startup::globals_retired::debug_mode).cast()
+    crate::startup::globals_retired::debug_mode.get().cast()
 }
 #[inline]
 pub(super) fn debug_did_msg() -> *mut bool {
-    (&raw mut crate::startup::globals_retired::debug_did_msg).cast()
+    crate::startup::globals_retired::debug_did_msg.get().cast()
 }
 #[inline]
 pub(super) fn need_wait_return() -> *mut bool {
-    (&raw mut crate::startup::globals_retired::need_wait_return).cast()
+    crate::startup::globals_retired::need_wait_return
+        .get()
+        .cast()
 }
 #[inline]
 pub(super) fn ignore_script() -> *mut bool {
-    (&raw mut crate::startup::globals_retired::ignore_script).cast()
+    crate::startup::globals_retired::ignore_script.get().cast()
 }
 #[inline]
 fn e_invarg2() -> *const u8 {

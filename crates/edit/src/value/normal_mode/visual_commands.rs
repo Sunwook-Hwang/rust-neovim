@@ -46,10 +46,16 @@ pub(super) unsafe fn nv_visual(cap: *mut Command) {
                 may_start_select(i32::from(b'c'));
             }
             crate::value::normal_mode::retired::setmouse();
-            if *(&raw const crate::startup::globals_retired::p_smd).cast::<i32>() != 0
+            if *crate::startup::globals_retired::p_smd
+                .get()
+                .cast_const()
+                .cast::<i32>()
+                != 0
                 && *crate::message::host::silent() == 0
             {
-                *(&raw mut crate::startup::globals_retired::redraw_cmdline).cast::<bool>() = true;
+                *crate::startup::globals_retired::redraw_cmdline
+                    .get()
+                    .cast::<bool>() = true;
             }
             let count = (*cap).count;
             let lines = *crate::value::operators::retired::ops_hf::resel_visual_line_count();

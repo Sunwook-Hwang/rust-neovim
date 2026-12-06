@@ -134,7 +134,12 @@ pub(super) unsafe extern "C" fn fs_io_error(format: *const u8, error: i32, name:
 }
 
 pub(super) unsafe extern "C" fn fs_global_directory() -> *const u8 {
-    unsafe { *(&raw const crate::startup::globals_retired::globaldir).cast::<*const u8>() }
+    unsafe {
+        *crate::startup::globals_retired::globaldir
+            .get()
+            .cast_const()
+            .cast::<*const u8>()
+    }
 }
 
 pub(super) unsafe extern "C" fn fs_search_path() -> *const u8 {
@@ -158,7 +163,12 @@ pub(super) unsafe extern "C" fn fs_buffer_name() -> *const u8 {
 
 pub(super) unsafe extern "C" fn fs_lua_script() -> bool {
     unsafe {
-        script_is_lua(*(&raw const crate::startup::globals_retired::current_sctx).cast::<i32>())
+        script_is_lua(
+            *crate::startup::globals_retired::current_sctx
+                .get()
+                .cast_const()
+                .cast::<i32>(),
+        )
     }
 }
 

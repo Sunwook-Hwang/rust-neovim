@@ -95,15 +95,24 @@ fn scan_pack_subdir(
 /// metacharacters so callers fall back to `reovim_globpath`.
 unsafe fn fast_empty_rt_dir_matches(flags: i32, mut names: *const *const u8) -> Option<GArray> {
     // SAFETY: Main-thread read of global `p_wig` (`'wildignore'`).
-    let wig = unsafe { *(&raw const crate::startup::globals_retired::p_wig).cast::<*const u8>() };
+    let wig = unsafe {
+        *crate::startup::globals_retired::p_wig
+            .get()
+            .cast_const()
+            .cast::<*const u8>()
+    };
     // SAFETY: `wig` is either null or a NUL-terminated C string.
     if !wig.is_null() && unsafe { *wig } != 0 {
         return None;
     }
     // SAFETY: Main-thread read of global `p_fic` (`'fileignorecase'`).
     // Note: upstream `globpath()` honors `'fileignorecase'`, not `'wildignorecase'`.
-    let ignore_case =
-        unsafe { *(&raw const crate::startup::globals_retired::p_fic).cast::<i32>() } != 0;
+    let ignore_case = unsafe {
+        *crate::startup::globals_retired::p_fic
+            .get()
+            .cast_const()
+            .cast::<i32>()
+    } != 0;
     let mut dir_names = Vec::new();
     // SAFETY: `names` is a NULL-terminated array of NUL-terminated C strings.
     unsafe {
@@ -119,7 +128,10 @@ unsafe fn fast_empty_rt_dir_matches(flags: i32, mut names: *const *const u8) -> 
     let rtp_entries = if flags & NO_RTP == 0 {
         // SAFETY: Main-thread read of global `p_rtp`.
         split_option_paths(unsafe {
-            *(&raw const crate::startup::globals_retired::p_rtp).cast::<*const u8>()
+            *crate::startup::globals_retired::p_rtp
+                .get()
+                .cast_const()
+                .cast::<*const u8>()
         })?
     } else {
         Vec::new()
@@ -127,7 +139,10 @@ unsafe fn fast_empty_rt_dir_matches(flags: i32, mut names: *const *const u8) -> 
     let pp_entries = if flags & (START | OPT) != 0 {
         // SAFETY: Main-thread read of global `p_pp`.
         split_option_paths(unsafe {
-            *(&raw const crate::startup::globals_retired::p_pp).cast::<*const u8>()
+            *crate::startup::globals_retired::p_pp
+                .get()
+                .cast_const()
+                .cast::<*const u8>()
         })?
     } else {
         Vec::new()
@@ -237,7 +252,10 @@ unsafe fn runtime_matches(
                 if flags & NO_RTP == 0 {
                     collect(
                         &mut output,
-                        *(&raw const crate::startup::globals_retired::p_rtp).cast::<*mut u8>(),
+                        *crate::startup::globals_retired::p_rtp
+                            .get()
+                            .cast_const()
+                            .cast::<*mut u8>(),
                         b"",
                         &base,
                         suffix,
@@ -254,7 +272,10 @@ unsafe fn runtime_matches(
                     if flags & flag != 0 {
                         collect(
                             &mut output,
-                            *(&raw const crate::startup::globals_retired::p_pp).cast::<*mut u8>(),
+                            *crate::startup::globals_retired::p_pp
+                                .get()
+                                .cast_const()
+                                .cast::<*mut u8>(),
                             prefix,
                             &base,
                             suffix,
@@ -360,7 +381,10 @@ pub(crate) unsafe fn reovim_expand_packadd_dir(
         for folder in [b"pack/*/opt/".as_slice(), b"opt/"] {
             collect(
                 &mut output,
-                *(&raw const crate::startup::globals_retired::p_pp).cast::<*mut u8>(),
+                *crate::startup::globals_retired::p_pp
+                    .get()
+                    .cast_const()
+                    .cast::<*mut u8>(),
                 folder,
                 prefix,
                 b"*",

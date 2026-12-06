@@ -46,7 +46,9 @@ pub unsafe extern "C" fn reovim_insert_enter(
             .get()
             .cast_const()
             .cast::<i32>()
-            .cast_mut() = *(&raw mut crate::startup::globals_retired::restart_edit).cast::<i32>();
+            .cast_mut() = *crate::startup::globals_retired::restart_edit
+            .get()
+            .cast::<i32>();
         delay(true);
         *crate::input::edit::retired::update_Insstart_orig
             .get()
@@ -72,7 +74,10 @@ pub unsafe extern "C" fn reovim_insert_enter(
                 -1,
             );
             super::controller::reovim_ins_apply_autocmds(ENTER_EVENT);
-            if *(&raw const crate::startup::globals_retired::need_highlight_changed).cast::<bool>()
+            if *crate::startup::globals_retired::need_highlight_changed
+                .get()
+                .cast_const()
+                .cast::<bool>()
             {
                 highlight();
             }
@@ -97,20 +102,25 @@ pub unsafe extern "C" fn reovim_insert_enter(
                 *mode = saved_mode;
             }
         }
-        if (*(&raw mut crate::startup::globals_retired::where_paste_started)
+        if (*crate::startup::globals_retired::where_paste_started
+            .get()
             .cast::<crate::value::mbyte::Position>())
         .line
             != 0
         {
-            *((&raw mut crate::startup::globals_retired::Insstart)
+            *(crate::startup::globals_retired::Insstart
+                .get()
                 .cast::<crate::value::mbyte::Position>()) =
-                *(&raw mut crate::startup::globals_retired::where_paste_started)
+                *crate::startup::globals_retired::where_paste_started
+                    .get()
                     .cast::<crate::value::mbyte::Position>();
         } else {
-            *((&raw mut crate::startup::globals_retired::Insstart)
+            *(crate::startup::globals_retired::Insstart
+                .get()
                 .cast::<crate::value::mbyte::Position>()) = *cursor();
             if (*s).start_line != 0 {
-                (*((&raw mut crate::startup::globals_retired::Insstart)
+                (*(crate::startup::globals_retired::Insstart
+                    .get()
                     .cast::<crate::value::mbyte::Position>()))
                 .col = 0;
             }
@@ -124,11 +134,14 @@ pub unsafe extern "C" fn reovim_insert_enter(
             .cast_const()
             .cast::<i32>()
             .cast_mut() = crate::input::edit::movement::MAX_COLUMN;
-        if !*(&raw mut crate::startup::globals_retired::did_ai).cast::<bool>() {
-            *(&raw mut crate::startup::globals_retired::ai_col).cast::<i32>() = 0;
+        if !*crate::startup::globals_retired::did_ai.get().cast::<bool>() {
+            *crate::startup::globals_retired::ai_col.get().cast::<i32>() = 0;
         }
         if (*s).command_character != 0
-            && *(&raw mut crate::startup::globals_retired::restart_edit).cast::<i32>() == 0
+            && *crate::startup::globals_retired::restart_edit
+                .get()
+                .cast::<i32>()
+                == 0
         {
             buffer::reovim_ResetRedobuff();
             buffer::reovim_AppendNumberToRedobuff((*s).count);
@@ -153,16 +166,21 @@ pub unsafe extern "C" fn reovim_insert_enter(
         } else if matches!((*s).command_character, 86 | 118) {
             *mode = 0x310;
             (*s).replace_state = 0x310;
-            *(&raw mut crate::startup::globals_retired::orig_line_count).cast::<i32>() =
-                *super::buffer()
-                    .add(crate::input::edit::arrow::LINE_COUNT_OFFSET)
-                    .cast::<i32>();
-            *(&raw mut crate::startup::globals_retired::vr_lines_changed).cast::<i32>() = 1;
+            *crate::startup::globals_retired::orig_line_count
+                .get()
+                .cast::<i32>() = *super::buffer()
+                .add(crate::input::edit::arrow::LINE_COUNT_OFFSET)
+                .cast::<i32>();
+            *crate::startup::globals_retired::vr_lines_changed
+                .get()
+                .cast::<i32>() = 1;
         } else {
             *mode = 16;
         }
         super::super::state::reovim_may_trigger_modechanged();
-        *(&raw const crate::startup::globals_retired::stop_insert_mode)
+        *crate::startup::globals_retired::stop_insert_mode
+            .get()
+            .cast_const()
             .cast::<bool>()
             .cast_mut() = false;
         if crate::input::edit::lifecycle::cursor_character() == 9
@@ -187,7 +205,7 @@ pub unsafe extern "C" fn reovim_insert_enter(
             .cast_const()
             .cast::<bool>())
         .cast_mut() =
-            *mode == 16 && *(&raw mut crate::startup::globals_retired::p_ri).cast::<i32>() != 0;
+            *mode == 16 && *crate::startup::globals_retired::p_ri.get().cast::<i32>() != 0;
         if *(crate::input::edit::retired::revins_on
             .get()
             .cast_const()
@@ -206,15 +224,20 @@ pub unsafe extern "C" fn reovim_insert_enter(
             .cast_const()
             .cast::<i32>()
             .cast_mut() = -1;
-        if *(&raw mut crate::startup::globals_retired::restart_edit).cast::<i32>() != 0
+        if *crate::startup::globals_retired::restart_edit
+            .get()
+            .cast::<i32>()
+            != 0
             && buffer::reovim_stuff_empty()
         {
-            *super::retired::arrow_used() =
-                (*(&raw mut crate::startup::globals_retired::where_paste_started)
-                    .cast::<crate::value::mbyte::Position>())
-                .line
-                    == 0;
-            *(&raw mut crate::startup::globals_retired::restart_edit).cast::<i32>() = 0;
+            *super::retired::arrow_used() = (*crate::startup::globals_retired::where_paste_started
+                .get()
+                .cast::<crate::value::mbyte::Position>())
+            .line
+                == 0;
+            *crate::startup::globals_retired::restart_edit
+                .get()
+                .cast::<i32>() = 0;
             crate::input::edit::ui::validate_virtual(
                 *crate::input::buffer::buffer_hf::current_window(),
             );
@@ -249,9 +272,12 @@ pub unsafe extern "C" fn reovim_insert_enter(
         } else {
             *super::retired::arrow_used() = false;
         }
-        *(&raw mut crate::startup::globals_retired::need_start_insertmode).cast::<bool>() = false;
+        *crate::startup::globals_retired::need_start_insertmode
+            .get()
+            .cast::<bool>() = false;
         *crate::input::edit::edit_hf::need_undo().cast_mut() = true;
-        (*(&raw mut crate::startup::globals_retired::where_paste_started)
+        (*crate::startup::globals_retired::where_paste_started
+            .get()
             .cast::<crate::value::mbyte::Position>())
         .line = 0;
         *crate::input::edit::edit_hf::cindent() = true;
@@ -264,8 +290,16 @@ pub unsafe extern "C" fn reovim_insert_enter(
             crate::input::edit::arrow::open_fold();
         }
         (*s).index = 0;
-        if *((&raw const crate::startup::globals_retired::p_smd).cast::<i32>()) != 0
-            && *(&raw const crate::startup::globals_retired::msg_silent).cast::<i32>() == 0
+        if *(crate::startup::globals_retired::p_smd
+            .get()
+            .cast_const()
+            .cast::<i32>())
+            != 0
+            && *crate::startup::globals_retired::msg_silent
+                .get()
+                .cast_const()
+                .cast::<i32>()
+                == 0
         {
             (*s).index = crate::input::edit::controller::show_mode();
         }
@@ -289,7 +323,9 @@ pub unsafe extern "C" fn reovim_insert_enter(
         if !inserted.data.is_null() {
             crate::allocation::reovim_xfree(inserted.data.cast());
         }
-        *(&raw mut crate::startup::globals_retired::old_indent).cast::<i32>() = 0;
+        *crate::startup::globals_retired::old_indent
+            .get()
+            .cast::<i32>() = 0;
         loop {
             crate::input::state::reovim_state_enter(core::ptr::addr_of_mut!((*s).state));
             if super::escape::reovim_ins_esc(

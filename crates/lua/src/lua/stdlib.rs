@@ -63,11 +63,11 @@ fn get_window() -> unsafe extern "C-unwind" fn(i32) -> *mut c_void {
 }
 #[inline(always)]
 fn command_modifiers() -> *mut c_void {
-    (&raw mut retired::cmdmod).cast()
+    retired::cmdmod.get().cast()
 }
 #[inline(always)]
 fn minimum_log_level() -> *mut i32 {
-    (&raw mut retired::g_min_log_level).cast()
+    retired::g_min_log_level.get().cast()
 }
 #[inline(always)]
 fn modifier_flags() -> [i32; 11] {

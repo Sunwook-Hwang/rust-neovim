@@ -142,7 +142,10 @@ unsafe fn shell_xescape_xquote(cmd: *const u8) -> *mut u8 {
 pub unsafe fn reovim_shell_build_argv(cmd: *const u8, extra: *const u8) -> *mut *mut u8 {
     // SAFETY: `p_sh`/`p_shcf` are live editor option C strings; `cmd`/`extra` are null or NUL-terminated.
     unsafe {
-        let p_sh = *(&raw const crate::startup::globals_retired::p_sh).cast::<*mut u8>();
+        let p_sh = *crate::startup::globals_retired::p_sh
+            .get()
+            .cast_const()
+            .cast::<*mut u8>();
         let p_shcf = *crate::startup::globals_retired::p_shcf
             .get()
             .cast::<*mut u8>();

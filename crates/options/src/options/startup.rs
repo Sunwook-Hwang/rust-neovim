@@ -53,7 +53,7 @@ option_safe!(reovim_set_init_2,(headless:bool) -> (),{
     if !lifecycle::reovim_option_was_set(super::SCROLL_INDEX) {reovim_set_option_default(super::SCROLL_INDEX,2);}
     crate::upcalls_l6_screen::reovim_upcall_l6s_comp_col();
     let index=super::option_retired::STARTUP_INDICES[8];
-    let window_value = (&raw mut crate::startup::globals_retired::p_window).cast::<i64>();
+    let window_value = crate::startup::globals_retired::p_window.get().cast::<i64>();
     if !lifecycle::reovim_option_was_set(index) {*window_value= *crate::value::window::host::rows() as i64-1;}
     lifecycle::reovim_change_option_default(index,OptionValue{kind:1,data:OptionData{number: *crate::value::window::host::rows() as i64-1}});
 });
@@ -64,7 +64,7 @@ option_safe!(reovim_set_init_3, () -> (), {
     let do_redir = !lifecycle::reovim_option_was_set(redir);
     let do_pipe = !lifecycle::reovim_option_was_set(pipe);
     let mut length = 0;
-    let shell_ptr = *(&raw mut crate::startup::globals_retired::p_sh).cast::<*mut u8>();
+    let shell_ptr = *crate::startup::globals_retired::p_sh.get().cast::<*mut u8>();
     let tail = crate::paths::retired::entry_invocation_path_tail(shell_ptr, &mut length);
     let shell = duplicate_option_text(core::slice::from_raw_parts(tail, length));
     let csh = crate::paths::retired::entry_path_fnamecmp(shell, c"csh".as_ptr().cast()) == 0

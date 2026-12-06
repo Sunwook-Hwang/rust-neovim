@@ -322,7 +322,10 @@ pub(crate) unsafe fn reovim_tag_control(
                             *crate::value::window::host::current_win(),
                         )
                         .field(reovim_state::typed_refs::win::SET_CURSWANT) = 1;
-                        if *(&raw const crate::startup::globals_retired::jop_flags).cast::<u32>()
+                        if *crate::startup::globals_retired::jop_flags
+                            .get()
+                            .cast_const()
+                            .cast::<u32>()
                             & VIEW_FLAG
                             != 0
                         {

@@ -43,23 +43,27 @@ pub mod proc_hf {
     }
     #[inline(always)]
     pub fn got_int() -> *mut bool {
-        (&raw mut crate::startup::globals_retired::got_int).cast()
+        crate::startup::globals_retired::got_int.get().cast()
     }
     #[inline(always)]
     pub fn exiting() -> *mut bool {
-        (&raw mut crate::startup::globals_retired::exiting).cast()
+        crate::startup::globals_retired::exiting.get().cast()
     }
     #[inline(always)]
     pub fn main_loop() -> *mut c_void {
-        (&raw mut crate::startup::globals_retired::main_loop).cast()
+        crate::startup::globals_retired::main_loop.get().cast()
     }
     #[inline(always)]
     pub fn ui_channel() -> *mut u64 {
-        (&raw mut crate::startup::globals_retired::ui_client_channel_id).cast()
+        crate::startup::globals_retired::ui_client_channel_id
+            .get()
+            .cast()
     }
     #[inline(always)]
     pub fn ui_status() -> *mut i32 {
-        (&raw mut crate::startup::globals_retired::ui_client_exit_status).cast()
+        crate::startup::globals_retired::ui_client_exit_status
+            .get()
+            .cast()
     }
 }
 pub unsafe fn native_host() -> &'static Host {

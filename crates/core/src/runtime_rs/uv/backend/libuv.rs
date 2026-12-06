@@ -273,5 +273,5 @@ pub(in crate::runtime_rs::uv) mod os;
 pub(in crate::runtime_rs::uv) mod process;
 
 pub fn raw_main_loop() -> *mut c_void {
-    (&raw mut crate::startup::globals_retired::main_loop).cast()
+    crate::startup::globals_retired::main_loop.get().cast()
 }

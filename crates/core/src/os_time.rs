@@ -108,12 +108,17 @@ pub unsafe extern "C" fn reovim_os_now() -> u64 {
 pub unsafe extern "C" fn reovim_os_delay(ms: u64, ignore_input: bool) {
     // SAFETY: Called on the main thread with initialized `main_loop` and input globals.
     unsafe {
-        let event_loop = (&raw mut crate::startup::globals_retired::main_loop).cast::<c_void>();
+        let event_loop = crate::startup::globals_retired::main_loop
+            .get()
+            .cast::<c_void>();
         let mut remaining = clamp_delay_ms(ms);
         let mut before = if remaining > 0 { reovim_os_hrtime() } else { 0 };
         loop {
             let interrupted = if ignore_input {
-                *(&raw const crate::startup::globals_retired::got_int).cast::<bool>()
+                *crate::startup::globals_retired::got_int
+                    .get()
+                    .cast_const()
+                    .cast::<bool>()
             } else {
                 crate::upcalls_l5_input::reovim_upcall_l5i_os_input_ready(ptr::null_mut())
             };

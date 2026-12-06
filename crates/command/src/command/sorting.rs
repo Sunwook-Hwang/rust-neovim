@@ -269,7 +269,10 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_sort(e: *mut Exarg) {
                             }
                             arg = end;
                             ptr::addr_of_mut!((*regexp).ic).write(
-                                (*(&raw const crate::startup::globals_retired::p_ic).cast::<i32>())
+                                (*crate::startup::globals_retired::p_ic
+                                    .get()
+                                    .cast_const()
+                                    .cast::<i32>())
                                     != 0,
                             );
                         } else {
@@ -521,7 +524,10 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_uniq(e: *mut Exarg) {
                             }
                             arg = end;
                             ptr::addr_of_mut!((*regexp).ic).write(
-                                (*(&raw const crate::startup::globals_retired::p_ic).cast::<i32>())
+                                (*crate::startup::globals_retired::p_ic
+                                    .get()
+                                    .cast_const()
+                                    .cast::<i32>())
                                     != 0,
                             );
                         } else {

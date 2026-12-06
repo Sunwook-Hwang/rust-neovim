@@ -66,14 +66,21 @@ struct Options {
 pub(super) unsafe fn walk_windows(mut f: impl FnMut(Native)) {
     unsafe {
         let h = retired::write_layout();
-        let mut tab = *(&raw mut crate::startup::globals_retired::first_tabpage).cast::<Native>();
+        let mut tab = *crate::startup::globals_retired::first_tabpage
+            .get()
+            .cast::<Native>();
         while !tab.is_null() {
-            let mut win =
-                if tab == *(&raw mut crate::startup::globals_retired::curtab).cast::<Native>() {
-                    *(&raw mut crate::startup::globals_retired::firstwin).cast::<Native>()
-                } else {
-                    read(tab, h.tab_first)
-                };
+            let mut win = if tab
+                == *crate::startup::globals_retired::curtab
+                    .get()
+                    .cast::<Native>()
+            {
+                *crate::startup::globals_retired::firstwin
+                    .get()
+                    .cast::<Native>()
+            } else {
+                read(tab, h.tab_first)
+            };
             while !win.is_null() {
                 f(win);
                 win = read(win, h.win_next);
@@ -131,7 +138,9 @@ unsafe fn header(out: &mut Packer, limit: usize) -> bool {
             ApiPair {
                 key: s(b"encoding"),
                 value: string(cstring(
-                    *(&raw mut crate::startup::globals_retired::p_enc).cast::<*mut u8>(),
+                    *crate::startup::globals_retired::p_enc
+                        .get()
+                        .cast::<*mut u8>(),
                 )),
             },
         ];
@@ -341,7 +350,8 @@ unsafe fn write_records(
             w.jumps_size = reovim_shada_init_jumps(w.jumps.as_mut_ptr(), removable);
         }
         if o.history[1] {
-            let highlight = !*(&raw mut crate::startup::globals_retired::no_hlsearch)
+            let highlight = !*crate::startup::globals_retired::no_hlsearch
+                .get()
                 .cast::<bool>()
                 && reovim_find_shada_parameter(i32::from(b'h')).is_null();
             let used = search_was_last_used();
@@ -381,7 +391,9 @@ unsafe fn write_records(
             reovim_shada_initialize_registers(w.registers.as_mut_ptr(), o.reg_lines);
         }
         if o.files > 0 {
-            let mut b = *(&raw mut crate::startup::globals_retired::firstbuf).cast::<Native>();
+            let mut b = *crate::startup::globals_retired::firstbuf
+                .get()
+                .cast::<Native>();
             while !b.is_null() {
                 if !reovim_shada_ignore_buf(b, removable) {
                     capture_file(w, b);
@@ -512,7 +524,7 @@ pub(super) unsafe extern "C" fn reovim_shada_write(
         for i in 0..5 {
             let mut n = reovim_get_shada_parameter(reovim_shada_hist_type2char(i as i32));
             if n == -1 {
-                n = (*(&raw mut crate::startup::globals_retired::p_hi).cast::<i64>()) as i32
+                n = (*crate::startup::globals_retired::p_hi.get().cast::<i64>()) as i32
             }
             if n > 0 {
                 o.history[i] = true;

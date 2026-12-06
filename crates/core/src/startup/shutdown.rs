@@ -134,9 +134,10 @@ pub(crate) unsafe fn reovim_free_all_mem() {
         }
         entered_free_all_mem = true;
         block_autocmds();
-        *(&raw mut crate::startup::globals_retired::p_ea).cast::<i32>() = 0;
-        let first =
-            *(&raw mut crate::startup::globals_retired::first_tabpage).cast::<*mut c_void>();
+        *crate::startup::globals_retired::p_ea.get().cast::<i32>() = 0;
+        let first = *crate::startup::globals_retired::first_tabpage
+            .get()
+            .cast::<*mut c_void>();
         if !first.is_null() && !(*first.byte_add(TAB_NEXT).cast::<*mut c_void>()).is_null() {
             do_cmdline_cmd(c"tabonly!".as_ptr().cast());
         }
@@ -166,7 +167,7 @@ pub(crate) unsafe fn reovim_free_all_mem() {
         free_findfile();
         free_all_autocmds();
         free_all_marks();
-        alist_clear((&raw mut crate::startup::globals_retired::global_alist).cast());
+        alist_clear(crate::startup::globals_retired::global_alist.get().cast());
         free_homedir();
         free_users();
         free_search_patterns();
@@ -179,20 +180,33 @@ pub(crate) unsafe fn reovim_free_all_mem() {
         free_cd_dir();
         free_signs();
         set_expr_line(ptr::null_mut());
-        if !(*(&raw mut crate::startup::globals_retired::curtab).cast::<*mut c_void>()).is_null() {
-            diff_clear(*(&raw mut crate::startup::globals_retired::curtab).cast::<*mut c_void>());
+        if !(*crate::startup::globals_retired::curtab
+            .get()
+            .cast::<*mut c_void>())
+        .is_null()
+        {
+            diff_clear(
+                *crate::startup::globals_retired::curtab
+                    .get()
+                    .cast::<*mut c_void>(),
+            );
         }
         clear_sb_text(true);
         let allocation = &reovim_allocation_host;
         (allocation.free)(
-            (*(&raw mut crate::startup::globals_retired::last_cmdline).cast::<*mut u8>()).cast(),
+            (*crate::startup::globals_retired::last_cmdline
+                .get()
+                .cast::<*mut u8>())
+            .cast(),
         );
         (allocation.free)(
-            (*(&raw mut crate::startup::globals_retired::new_last_cmdline).cast::<*mut u8>())
-                .cast(),
+            (*crate::startup::globals_retired::new_last_cmdline
+                .get()
+                .cast::<*mut u8>())
+            .cast(),
         );
         set_keep_msg(ptr::null(), 0);
-        *(&raw mut crate::startup::globals_retired::p_hi).cast::<i64>() = 0;
+        *crate::startup::globals_retired::p_hi.get().cast::<i64>() = 0;
         init_history();
         free_quickfix();
         close_all_scripts();
@@ -200,9 +214,10 @@ pub(crate) unsafe fn reovim_free_all_mem() {
             crate::value::window::reovim_win_free_all();
         }
         free_all_options();
-        *(&raw mut crate::startup::globals_retired::p_acd).cast::<i32>() = 0;
-        let mut buffer =
-            *(&raw mut crate::startup::globals_retired::firstbuf).cast::<*mut c_void>();
+        *crate::startup::globals_retired::p_acd.get().cast::<i32>() = 0;
+        let mut buffer = *crate::startup::globals_retired::firstbuf
+            .get()
+            .cast::<*mut c_void>();
         while !buffer.is_null() {
             let mut reference = MaybeUninit::<BufferReference>::uninit();
             set_bufref(reference.as_mut_ptr().cast(), buffer);
@@ -213,7 +228,9 @@ pub(crate) unsafe fn reovim_free_all_mem() {
             buffer = if bufref_valid(reference.as_mut_ptr().cast()) {
                 next
             } else {
-                *(&raw mut crate::startup::globals_retired::firstbuf).cast::<*mut c_void>()
+                *crate::startup::globals_retired::firstbuf
+                    .get()
+                    .cast::<*mut c_void>()
             };
         }
         clear_registers();
@@ -221,14 +238,19 @@ pub(crate) unsafe fn reovim_free_all_mem() {
         ResetRedobuff();
         free_highlight();
         reset_last_sourcing();
-        if !(*(&raw mut crate::startup::globals_retired::first_tabpage).cast::<*mut c_void>())
-            .is_null()
+        if !(*crate::startup::globals_retired::first_tabpage
+            .get()
+            .cast::<*mut c_void>())
+        .is_null()
         {
             crate::value::window::reovim_free_tabpage(
-                *(&raw mut crate::startup::globals_retired::first_tabpage).cast::<*mut c_void>(),
+                *crate::startup::globals_retired::first_tabpage
+                    .get()
+                    .cast::<*mut c_void>(),
             );
-            *(&raw mut crate::startup::globals_retired::first_tabpage).cast::<*mut c_void>() =
-                ptr::null_mut();
+            *crate::startup::globals_retired::first_tabpage
+                .get()
+                .cast::<*mut c_void>() = ptr::null_mut();
         }
         msg_hist_clear(0);
         channel_free_all_mem();
@@ -236,9 +258,15 @@ pub(crate) unsafe fn reovim_free_all_mem() {
         reovim_api_indirect_reovim_shutdown_api_extmark_free_all_mem();
         ctx_free_all();
         for map in [
-            (&raw mut crate::startup::globals_retired::buffer_handles).cast::<Map>(),
-            (&raw mut crate::startup::globals_retired::window_handles).cast::<Map>(),
-            (&raw mut crate::startup::globals_retired::tabpage_handles).cast::<Map>(),
+            crate::startup::globals_retired::buffer_handles
+                .get()
+                .cast::<Map>(),
+            crate::startup::globals_retired::window_handles
+                .get()
+                .cast::<Map>(),
+            crate::startup::globals_retired::tabpage_handles
+                .get()
+                .cast::<Map>(),
         ] {
             (allocation.free)((*map).set.keys.cast());
             (allocation.free)((*map).set.hash.hash.cast());
@@ -247,19 +275,28 @@ pub(crate) unsafe fn reovim_free_all_mem() {
         }
         grid_free_all_mem();
         stl_clear_click_defs(
-            (*(&raw mut crate::startup::globals_retired::tab_page_click_defs)
+            (*crate::startup::globals_retired::tab_page_click_defs
+                .get()
                 .cast::<*mut c_void>())
             .cast(),
-            *(&raw mut crate::startup::globals_retired::tab_page_click_defs_size).cast::<usize>(),
+            *crate::startup::globals_retired::tab_page_click_defs_size
+                .get()
+                .cast::<usize>(),
         );
         (allocation.free)(
-            *(&raw mut crate::startup::globals_retired::tab_page_click_defs).cast::<*mut c_void>(),
+            *crate::startup::globals_retired::tab_page_click_defs
+                .get()
+                .cast::<*mut c_void>(),
         );
         clear_hl_tables(false);
         check_quickfix_busy();
         decor_free_all_mem();
         drawline_free_all_mem();
-        if *(&raw mut crate::startup::globals_retired::ui_client_channel_id).cast::<u64>() != 0 {
+        if *crate::startup::globals_retired::ui_client_channel_id
+            .get()
+            .cast::<u64>()
+            != 0
+        {
             ui_client_free_all_mem();
         }
         reovim_api_indirect_reovim_shutdown_remote_ui_free_all_mem();

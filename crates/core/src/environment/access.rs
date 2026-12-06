@@ -141,7 +141,7 @@ pub unsafe extern "C" fn reovim_os_getenv_noalloc(name: *const u8) -> *mut u8 {
     unsafe {
         reovim_os_getenv_buf(
             name,
-            (&raw mut crate::startup::globals_retired::NameBuff).cast(),
+            crate::startup::globals_retired::NameBuff.get().cast(),
             MAXPATHL,
         )
     }
@@ -170,8 +170,9 @@ pub unsafe extern "C" fn reovim_os_env_exists(name: *const u8, nonempty: bool) -
 pub unsafe extern "C" fn reovim_env_init() {
     // SAFETY: Called once during main-thread initialization to populate `nvim_testing`.
     unsafe {
-        *(&raw mut crate::startup::globals_retired::nvim_testing).cast::<bool>() =
-            reovim_os_env_exists(c"NVIM_TEST".as_ptr().cast(), false)
+        *crate::startup::globals_retired::nvim_testing
+            .get()
+            .cast::<bool>() = reovim_os_env_exists(c"NVIM_TEST".as_ptr().cast(), false)
     };
 }
 
@@ -235,9 +236,13 @@ pub unsafe extern "C" fn reovim_vim_unsetenv_ext(name: *const u8) {
     unsafe {
         reovim_os_unsetenv(name);
         if striequal(name, c"VIM".as_ptr().cast()) {
-            *(&raw mut crate::startup::globals_retired::didset_vim).cast::<bool>() = false;
+            *crate::startup::globals_retired::didset_vim
+                .get()
+                .cast::<bool>() = false;
         } else if striequal(name, c"VIMRUNTIME".as_ptr().cast()) {
-            *(&raw mut crate::startup::globals_retired::didset_vimruntime).cast::<bool>() = false;
+            *crate::startup::globals_retired::didset_vimruntime
+                .get()
+                .cast::<bool>() = false;
         }
     }
 }
@@ -248,14 +253,24 @@ pub unsafe extern "C" fn reovim_vim_setenv_ext(name: *const u8, value: *const u8
         reovim_os_setenv(name, value, 1);
         if striequal(name, c"HOME".as_ptr().cast()) {
             super::home::reovim_init_homedir();
-        } else if *(&raw const crate::startup::globals_retired::didset_vim).cast::<bool>()
+        } else if *crate::startup::globals_retired::didset_vim
+            .get()
+            .cast_const()
+            .cast::<bool>()
             && striequal(name, c"VIM".as_ptr().cast())
         {
-            *(&raw mut crate::startup::globals_retired::didset_vim).cast::<bool>() = false;
-        } else if *(&raw const crate::startup::globals_retired::didset_vimruntime).cast::<bool>()
+            *crate::startup::globals_retired::didset_vim
+                .get()
+                .cast::<bool>() = false;
+        } else if *crate::startup::globals_retired::didset_vimruntime
+            .get()
+            .cast_const()
+            .cast::<bool>()
             && striequal(name, c"VIMRUNTIME".as_ptr().cast())
         {
-            *(&raw mut crate::startup::globals_retired::didset_vimruntime).cast::<bool>() = false;
+            *crate::startup::globals_retired::didset_vimruntime
+                .get()
+                .cast::<bool>() = false;
         }
     }
 }

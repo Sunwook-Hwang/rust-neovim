@@ -117,7 +117,9 @@ pub(super) unsafe extern "C" fn reovim_shada_find_buffer(
         .cast::<Native>();
         if created {
             *allocated.cast::<*mut u8>() = xstrdup(filename);
-            let mut buf = *(&raw mut crate::startup::globals_retired::firstbuf).cast::<Native>();
+            let mut buf = *crate::startup::globals_retired::firstbuf
+                .get()
+                .cast::<Native>();
             while !buf.is_null() {
                 let path = read::<*mut u8>(buf, retired::io().fullname);
                 if !path.is_null() && path_fnamecmp(filename, path) == 0 {
@@ -185,7 +187,9 @@ pub(super) unsafe extern "C" fn reovim_shada_get_buflist(set: *mut Set) -> Entry
         let limit = reovim_get_shada_parameter(b'%' as i32);
         let eligible = |buf| !reovim_shada_ignore_buf(buf, set) && read::<i32>(buf, h.listed) != 0;
         let mut count = 0;
-        let mut buf = *(&raw mut crate::startup::globals_retired::firstbuf).cast::<Native>();
+        let mut buf = *crate::startup::globals_retired::firstbuf
+            .get()
+            .cast::<Native>();
         while !buf.is_null() {
             if eligible(buf) && (limit < 0 || count < limit as usize) {
                 count += 1
@@ -195,7 +199,9 @@ pub(super) unsafe extern "C" fn reovim_shada_get_buflist(set: *mut Set) -> Entry
         let stamp = os_time();
         let items = xmalloc(count * size_of::<Buffer>()).cast::<Buffer>();
         let mut index = 0;
-        buf = *(&raw mut crate::startup::globals_retired::firstbuf).cast::<Native>();
+        buf = *crate::startup::globals_retired::firstbuf
+            .get()
+            .cast::<Native>();
         while index < count && !buf.is_null() {
             if eligible(buf) {
                 items.add(index).write(Buffer {
@@ -324,7 +330,9 @@ pub(super) unsafe extern "C" fn reovim_shada_replace_numbered_mark(
 }
 pub(super) unsafe extern "C" fn reovim_shada_find_removable_bufs(set: *mut Set, part: *mut u8) {
     unsafe {
-        let mut buf = *(&raw mut crate::startup::globals_retired::firstbuf).cast::<Native>();
+        let mut buf = *crate::startup::globals_retired::firstbuf
+            .get()
+            .cast::<Native>();
         while !buf.is_null() {
             let name = read::<*mut u8>(buf, retired::io().fullname);
             if !name.is_null() && reovim_shada_removable(name, part) {

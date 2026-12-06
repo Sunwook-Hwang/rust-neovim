@@ -162,13 +162,22 @@ pub(crate) unsafe fn reovim_getsourceline(
         let from_buffer = load::<bool>(cookie, layout.from_buffer);
         let tick = field::<i32>(cookie, layout.tick);
         let breakpoint = field::<i32>(cookie, layout.breakpoint);
-        if *tick < *(&raw mut crate::startup::globals_retired::debug_tick).cast::<i32>()
+        if *tick
+            < *crate::startup::globals_retired::debug_tick
+                .get()
+                .cast::<i32>()
             && !from_buffer
         {
             *breakpoint = dbg_find_breakpoint(true, load(cookie, reader.name), *source_line());
-            *tick = *(&raw mut crate::startup::globals_retired::debug_tick).cast::<i32>();
+            *tick = *crate::startup::globals_retired::debug_tick
+                .get()
+                .cast::<i32>();
         }
-        if *(&raw mut crate::startup::globals_retired::do_profiling).cast::<i32>() == 1 {
+        if *crate::startup::globals_retired::do_profiling
+            .get()
+            .cast::<i32>()
+            == 1
+        {
             crate::upcalls_features::reovim_upcall_feat_prof_script_line_end();
         }
         let number = field::<i32>(cookie, layout.line);
@@ -185,14 +194,20 @@ pub(crate) unsafe fn reovim_getsourceline(
             next.replace(ptr::null_mut())
         };
         if !line.is_null()
-            && *(&raw mut crate::startup::globals_retired::do_profiling).cast::<i32>() == 1
+            && *crate::startup::globals_retired::do_profiling
+                .get()
+                .cast::<i32>()
+                == 1
         {
             crate::upcalls_features::reovim_upcall_feat_prof_script_line_start();
         }
         if !line.is_null()
             && concat
             && !CStr::from_ptr(
-                (*(&raw mut crate::startup::globals_retired::p_cpo).cast::<*mut u8>()).cast(),
+                (*crate::startup::globals_retired::p_cpo
+                    .get()
+                    .cast::<*mut u8>())
+                .cast(),
             )
             .to_bytes()
             .contains(&b'C')
@@ -231,7 +246,9 @@ pub(crate) unsafe fn reovim_getsourceline(
             let name = load(cookie, reader.name);
             dbg_breakpoint(name, *source_line());
             *breakpoint = dbg_find_breakpoint(true, name, *source_line());
-            *tick = *(&raw mut crate::startup::globals_retired::debug_tick).cast::<i32>();
+            *tick = *crate::startup::globals_retired::debug_tick
+                .get()
+                .cast::<i32>();
         }
         line
     }

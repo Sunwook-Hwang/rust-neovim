@@ -125,8 +125,8 @@ evaluation!(clear_evalarg, reovim_clear_evalarg, (e, arg: *mut EvalArg, command:
 evaluation!(eval0, reovim_eval0, (e, arg: *mut u8, ret: *mut Value, command: *mut c_void, context: *mut EvalArg) -> i32, {
     // SAFETY: recursive kernels advance the borrowed source; errors retain original command boundaries.
     unsafe {
-        let before = *(&raw mut crate::startup::globals_retired::did_emsg).cast::<i32>();
-        let called = *(&raw const crate::startup::globals_retired::called_emsg).cast::<i32>();
+        let before = *crate::startup::globals_retired::did_emsg.get().cast::<i32>();
+        let called = *crate::startup::globals_retired::called_emsg.get().cast_const().cast::<i32>();
         let mut p = whitespace(arg);
         let result = eval1(e, &mut p, ret, context);
         let trailing = result != 0 && !eval_host::ends_command(i32::from(*p));
@@ -135,8 +135,8 @@ evaluation!(eval0, reovim_eval0, (e, arg: *mut u8, ret: *mut Value, command: *mu
                 clear_value(ret);
             }
             if !crate::value::expression::evaluator::vars::retired::reovim_evaluator_aborting()
-                && *(&raw mut crate::startup::globals_retired::did_emsg).cast::<i32>() == before
-                && *(&raw const crate::startup::globals_retired::called_emsg).cast::<i32>() == called
+                && *crate::startup::globals_retired::did_emsg.get().cast::<i32>() == before
+                && *crate::startup::globals_retired::called_emsg.get().cast_const().cast::<i32>() == called
             {
                 (crate::value::typval_retired::reovim_value_string_error)(
                     if trailing { eval_host::trailing_arg() } else { eval_host::invexpr() },
@@ -899,8 +899,8 @@ evaluation!(eval1_emsg, reovim_eval1_emsg, (e, arg: *mut *mut u8, ret: *mut Valu
     // SAFETY: context owns temporary source lines; diagnostics are emitted only when none were raised.
     unsafe {
         let start = *arg;
-        let before = *(&raw mut crate::startup::globals_retired::did_emsg).cast::<i32>();
-        let called = *(&raw const crate::startup::globals_retired::called_emsg).cast::<i32>();
+        let before = *crate::startup::globals_retired::did_emsg.get().cast::<i32>();
+        let called = *crate::startup::globals_retired::called_emsg.get().cast_const().cast::<i32>();
         let mut context = EvalArg::parsing();
         fill_evalarg_from_eap(
             e,
@@ -911,8 +911,8 @@ evaluation!(eval1_emsg, reovim_eval1_emsg, (e, arg: *mut *mut u8, ret: *mut Valu
         let result = eval1(e, arg, ret, &mut context);
         if result == 0
             && !crate::value::expression::evaluator::vars::retired::reovim_evaluator_aborting()
-            && *(&raw mut crate::startup::globals_retired::did_emsg).cast::<i32>() == before
-            && *(&raw const crate::startup::globals_retired::called_emsg).cast::<i32>() == called
+            && *crate::startup::globals_retired::did_emsg.get().cast::<i32>() == before
+            && *crate::startup::globals_retired::called_emsg.get().cast_const().cast::<i32>() == called
         {
             (crate::value::typval_retired::reovim_value_string_error)(eval_host::invexpr(), start);
         }
@@ -2760,7 +2760,7 @@ evaluation!(f_escape, reovim_f_escape, (e, args: *mut Value, ret: *mut Value) ->
             false,
             evaluator_escape_remove,
             crate::value::expression::evaluator::retired::hosts::utf8proc_grapheme_break_stateful,
-            *(&raw const crate::startup::globals_retired::p_arshape).cast::<i32>() != 0 && *(&raw const crate::startup::globals_retired::p_tbidi).cast::<i32>() == 0,
+            *crate::startup::globals_retired::p_arshape.get().cast_const().cast::<i32>() != 0 && *crate::startup::globals_retired::p_tbidi.get().cast_const().cast::<i32>() == 0,
             crate::value::expression::evaluator::retired::hosts::xmalloc,
         );
         (*ret).kind = STRING;
@@ -2794,17 +2794,17 @@ evaluation!(f_printf, reovim_f_printf, (e, args: *mut Value, ret: *mut Value) ->
     unsafe {
         (*ret).kind = STRING;
         (*ret).data.string = ptr::null_mut();
-        let saved = *(&raw mut crate::startup::globals_retired::did_emsg).cast::<i32>();
-        *(&raw mut crate::startup::globals_retired::did_emsg).cast::<i32>() = 0;
+        let saved = *crate::startup::globals_retired::did_emsg.get().cast::<i32>();
+        *crate::startup::globals_retired::did_emsg.get().cast::<i32>() = 0;
         let mut buf = [0u8; 65];
         let fmt = unchecked_string(e, args, buf.as_mut_ptr());
         let len = eval_host::format_values(ptr::null_mut(), 0, fmt, args.add(1));
-        if *(&raw mut crate::startup::globals_retired::did_emsg).cast::<i32>() == 0 {
+        if *crate::startup::globals_retired::did_emsg.get().cast::<i32>() == 0 {
             let out = crate::value::expression::evaluator::retired::hosts::xmalloc(len as usize + 1);
             (*ret).data.string = out;
             eval_host::format_values(out, len as usize + 1, fmt, args.add(1));
         }
-        *(&raw mut crate::startup::globals_retired::did_emsg).cast::<i32>() |= saved;
+        *crate::startup::globals_retired::did_emsg.get().cast::<i32>() |= saved;
     }
 });
 evaluation!(f_str2float, reovim_f_str2float, (e, args: *mut Value, ret: *mut Value) -> (), {
@@ -4461,10 +4461,10 @@ evaluation!(f_matchbufline, reovim_f_matchbufline, (e, args: *mut Value, ret: *m
         {
             return;
         }
-        let before = *(&raw mut crate::startup::globals_retired::did_emsg).cast::<i32>();
+        let before = *crate::startup::globals_retired::did_emsg.get().cast::<i32>();
         let buffer = crate::value::expression::evaluator::vars::retired::reovim_evaluator_value_buffer(args, false);
         if buffer.is_null() {
-            if *(&raw mut crate::startup::globals_retired::did_emsg).cast::<i32>() == before {
+            if *crate::startup::globals_retired::did_emsg.get().cast::<i32>() == before {
                 let mut buf = [0u8; 65];
                 (crate::value::typval_retired::reovim_value_string_error)(
                     eval_host::invalid_buffer_name(),
@@ -4479,9 +4479,9 @@ evaluation!(f_matchbufline, reovim_f_matchbufline, (e, args: *mut Value, ret: *m
         }
         let mut buf = [0u8; 65];
         let pattern = unchecked_string(e, args.add(1), buf.as_mut_ptr());
-        let before = *(&raw mut crate::startup::globals_retired::did_emsg).cast::<i32>();
+        let before = *crate::startup::globals_retired::did_emsg.get().cast::<i32>();
         let mut start = tv_get_lnum_buf(&e.expression, args.add(2), buffer);
-        if *(&raw mut crate::startup::globals_retired::did_emsg).cast::<i32>() > before {
+        if *crate::startup::globals_retired::did_emsg.get().cast::<i32>() > before {
             return;
         }
         if start < 1 {
@@ -4489,7 +4489,7 @@ evaluation!(f_matchbufline, reovim_f_matchbufline, (e, args: *mut Value, ret: *m
             return;
         }
         let mut end = tv_get_lnum_buf(&e.expression, args.add(3), buffer);
-        if *(&raw mut crate::startup::globals_retired::did_emsg).cast::<i32>() > before {
+        if *crate::startup::globals_retired::did_emsg.get().cast::<i32>() > before {
             return;
         }
         if end < 1 || end < start {

@@ -42,10 +42,10 @@ struct TryStorage([u8; 512]);
 // `apply_cmdmod`, `undo_cmdmod`, `win_execute_before`/`after`, `aucmd_prepbuf`/`restbuf`)
 // are replaced by that function in the table.
 pub(super) unsafe extern "C-unwind" fn reovim_lua_std_buffer(handle: i32) -> *mut c_void {
-    unsafe { pmap_get_int((&raw mut buffer_handles).cast(), handle) }
+    unsafe { pmap_get_int(buffer_handles.get().cast(), handle) }
 }
 pub(super) unsafe extern "C-unwind" fn reovim_lua_std_window(handle: i32) -> *mut c_void {
-    unsafe { pmap_get_int((&raw mut window_handles).cast(), handle) }
+    unsafe { pmap_get_int(window_handles.get().cast(), handle) }
 }
 pub(super) unsafe extern "C-unwind" fn reovim_lua_std_push_error(
     state: *mut State,

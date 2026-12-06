@@ -50,13 +50,20 @@ fn id(i: usize) -> i32 {
 }
 // Native globals formerly reached through ExecutionHost; casts match the retired initializer.
 pub(super) fn nesting() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::ex_nesting_level).cast::<i32>()
+    crate::startup::globals_retired::ex_nesting_level
+        .get()
+        .cast::<i32>()
 }
 pub(super) fn syntax_error() -> *mut bool {
-    (&raw mut crate::startup::globals_retired::did_emsg_syntax).cast::<bool>()
+    crate::startup::globals_retired::did_emsg_syntax
+        .get()
+        .cast::<bool>()
 }
 fn exiting() -> *const bool {
-    (&raw const crate::startup::globals_retired::exiting).cast::<bool>()
+    crate::startup::globals_retired::exiting
+        .get()
+        .cast_const()
+        .cast::<bool>()
 }
 const TERMINAL_OFFSET: usize = 12480;
 unsafe fn copy_error(source: *const u8, io: *mut u8, size: usize) {

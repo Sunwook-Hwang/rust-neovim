@@ -40,7 +40,9 @@ pub unsafe extern "C" fn reovim_ins_esc(count: *mut i32, command: i32, no_move: 
             .get()
             .cast::<bool>()
         {
-            *(&raw mut crate::startup::globals_retired::RedrawingDisabled).cast::<i32>() -= 1;
+            *crate::startup::globals_retired::RedrawingDisabled
+                .get()
+                .cast::<i32>() -= 1;
             *crate::input::edit::retired::reovim_insert_escape_disabled
                 .get()
                 .cast::<bool>() = false;
@@ -57,8 +59,10 @@ pub unsafe extern "C" fn reovim_ins_esc(count: *mut i32, command: i32, no_move: 
             }
             *count -= 1;
             if *count > 0 {
-                let mut p =
-                    *(&raw const crate::startup::globals_retired::p_cpo).cast::<*const u8>();
+                let mut p = *crate::startup::globals_retired::p_cpo
+                    .get()
+                    .cast_const()
+                    .cast::<*const u8>();
                 while *p != 0 {
                     if *p == b'X' {
                         *crate::input::state::state_hf::mode().cast_mut() &= !0x100;
@@ -70,7 +74,9 @@ pub unsafe extern "C" fn reovim_ins_esc(count: *mut i32, command: i32, no_move: 
                 if matches!(command, 114 | 118) {
                     super::super::buffer::reovim_stuffRedoReadbuff(c"\x1b".as_ptr().cast());
                 }
-                *(&raw mut crate::startup::globals_retired::RedrawingDisabled).cast::<i32>() += 1;
+                *crate::startup::globals_retired::RedrawingDisabled
+                    .get()
+                    .cast::<i32>() += 1;
                 *crate::input::edit::retired::reovim_insert_escape_disabled
                     .get()
                     .cast::<bool>() = true;
@@ -88,14 +94,22 @@ pub unsafe extern "C" fn reovim_ins_esc(count: *mut i32, command: i32, no_move: 
                 .add(crate::input::edit::movement::SET_WANT_OFFSET)
                 .cast::<bool>() = true;
         }
-        if *(&raw const crate::startup::globals_retired::cmdmod).cast::<i32>() & KEEP_JUMPS == 0 {
+        if *crate::startup::globals_retired::cmdmod
+            .get()
+            .cast_const()
+            .cast::<i32>()
+            & KEEP_JUMPS
+            == 0
+        {
             crate::input::edit::retired::reovim_insert_exit_mark();
         }
         if !no_move
             && ((*cursor()).col != 0 || (*cursor()).extra > 0)
             && (*crate::input::buffer::buffer_hf::restart_edit() == 0
                 || (crate::input::edit::lifecycle::cursor_character() == 0
-                    && !*(&raw const crate::startup::globals_retired::VIsual_active)
+                    && !*crate::startup::globals_retired::VIsual_active
+                        .get()
+                        .cast_const()
                         .cast::<bool>()))
             && !*(crate::input::edit::retired::revins_on
                 .get()
@@ -135,7 +149,11 @@ pub unsafe extern "C" fn reovim_ins_esc(count: *mut i32, command: i32, no_move: 
             || *crate::input::buffer::buffer_hf::restart_edit() != 0
         {
             crate::input::edit::controller::show_mode();
-        } else if *((&raw const crate::startup::globals_retired::p_smd).cast::<i32>()) != 0
+        } else if *(crate::startup::globals_retired::p_smd
+            .get()
+            .cast_const()
+            .cast::<i32>())
+            != 0
             && (*crate::input::state::state_hf::interrupted() || !skip_mode())
             && !(*super::retired::p_ch() == 0 && !external_messages())
         {

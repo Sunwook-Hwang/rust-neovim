@@ -10,16 +10,24 @@ use crate::{
 use core::{ffi::c_void, ptr};
 // Redirection state lives in Native globals; these accessors keep the former Host field casts.
 fn file() -> *mut *mut c_void {
-    (&raw mut crate::startup::globals_retired::redir_fd).cast::<*mut c_void>()
+    crate::startup::globals_retired::redir_fd
+        .get()
+        .cast::<*mut c_void>()
 }
 fn register() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::redir_reg).cast::<i32>()
+    crate::startup::globals_retired::redir_reg
+        .get()
+        .cast::<i32>()
 }
 fn variable() -> *mut bool {
-    (&raw mut crate::startup::globals_retired::redir_vname).cast::<bool>()
+    crate::startup::globals_retired::redir_vname
+        .get()
+        .cast::<bool>()
 }
 fn off() -> *mut bool {
-    (&raw mut crate::startup::globals_retired::redir_off).cast::<bool>()
+    crate::startup::globals_retired::redir_off
+        .get()
+        .cast::<bool>()
 }
 /// # Safety
 /// Terminated file/mode strings are borrowed; returned stream is owned by the caller.

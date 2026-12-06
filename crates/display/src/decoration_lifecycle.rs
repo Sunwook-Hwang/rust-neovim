@@ -41,7 +41,9 @@ pub unsafe extern "C" fn reovim_decor_state_free(state: *mut DecorState) {
 pub unsafe extern "C" fn reovim_decor_state_invalidate(buffer: *mut c_void) {
     // SAFETY: `decor_state` is live editor state and any non-null `window` is a live `win_T`.
     unsafe {
-        let state = (&raw mut crate::startup::globals_retired::decor_state).cast::<DecorState>();
+        let state = crate::startup::globals_retired::decor_state
+            .get()
+            .cast::<DecorState>();
         let window = (*state).window;
         if let Some(win) = reovim_state::typed_refs::WindowRef::from_raw(window)
             && win.read(reovim_state::typed_refs::win::BUFFER) == buffer

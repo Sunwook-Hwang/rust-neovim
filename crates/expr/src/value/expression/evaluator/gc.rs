@@ -191,7 +191,7 @@ marking!(garbage_collect,reovim_gc_collect,(testing:bool)->bool,{
   abort=abort || garbage_collect_globvars(id)!=0;
   abort=abort || userfunc::reovim_user_set_ref_in_call_stack(id);
   abort=abort || userfunc::reovim_user_set_ref_in_functions(id);
-  let channels = (&raw mut hosts::channels).cast::<crate::maps::Map>();
+  let channels = hosts::channels.get().cast::<crate::maps::Map>();
   let mut i=0;while i<(*channels).set.hash.keys{
    let channel=*(*channels).values.cast::<*mut u8>().add(i as usize);
    let _=reovim_set_ref_in_callback_reader(channel.add(CHANNEL_OFFSETS[0]).cast(),id,ptr::null_mut(),ptr::null_mut());

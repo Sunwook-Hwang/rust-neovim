@@ -2,12 +2,12 @@
 #[allow(unused_imports)]
 use self::capture_funcs_retired::*;
 use super::*;
-const MESSAGE_SILENT: *mut i32 = (&raw mut msg_silent).cast();
-const ERROR_SILENT: *mut i32 = (&raw mut emsg_silent).cast();
-const ERROR_NO_REDIRECT: *mut bool = (&raw mut emsg_noredir).cast();
-const REDIRECT_OFF: *mut bool = (&raw mut redir_off).cast();
-const CAPTURE: *mut *mut GArray = (&raw mut capture_ga).cast();
-const COLUMN: *mut i32 = (&raw mut msg_col).cast();
+const MESSAGE_SILENT: *mut i32 = msg_silent.get().cast();
+const ERROR_SILENT: *mut i32 = emsg_silent.get().cast();
+const ERROR_NO_REDIRECT: *mut bool = emsg_noredir.get().cast();
+const REDIRECT_OFF: *mut bool = redir_off.get().cast();
+const CAPTURE: *mut *mut GArray = capture_ga.get().cast();
+const COLUMN: *mut i32 = msg_col.get().cast();
 /// # Safety
 /// Capture state and values are native main-thread state; recursive commands preserve stack storage.
 pub unsafe extern "C-unwind" fn reovim_execute_common(

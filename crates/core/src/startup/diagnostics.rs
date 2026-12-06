@@ -41,10 +41,10 @@ pub(super) unsafe fn mainerr(msg: *const c_char, arg: *const c_char, detail: *co
 pub(super) unsafe fn version() {
     unsafe {
         nlua_init(ptr::null_mut(), 0, -1);
-        *(&raw mut globals_retired::info_message).cast::<bool>() = true;
+        *globals_retired::info_message.get().cast::<bool>() = true;
         list_version();
         crate::message::msg_putchar(i32::from(b'\n'));
-        *(&raw mut globals_retired::msg_didout).cast::<bool>() = false;
+        *globals_retired::msg_didout.get().cast::<bool>() = false;
     }
 }
 

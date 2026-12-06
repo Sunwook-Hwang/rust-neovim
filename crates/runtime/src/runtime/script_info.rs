@@ -54,7 +54,9 @@ pub(crate) unsafe fn reovim_ex_scriptnames(e: *mut Exarg) {
         message::reovim_msg_ext_set_kind(c"list_cmd".as_ptr().cast());
         let mut id = 1;
         while id <= script_items.len
-            && !*(&raw mut crate::startup::globals_retired::got_int).cast::<bool>()
+            && !*crate::startup::globals_retired::got_int
+                .get()
+                .cast::<bool>()
         {
             let filename = scripts::name(id);
             if !filename.is_null() {
@@ -69,7 +71,7 @@ pub(crate) unsafe fn reovim_ex_scriptnames(e: *mut Exarg) {
                     ],
                 );
                 if !message::reovim_message_filtered(h.io) {
-                    if *(&raw mut crate::startup::globals_retired::msg_col).cast::<i32>() > 0 {
+                    if *crate::startup::globals_retired::msg_col.get().cast::<i32>() > 0 {
                         message::reovim_msg_putchar(10);
                     }
                     message::reovim_msg_outtrans(h.io, 0, false);
@@ -120,7 +122,7 @@ pub(super) unsafe fn reovim_f_getscriptinfo(args: *const Value, ret: *mut Value)
         let mut id = -1i64;
         let mut pat = ptr::null_mut();
         let mut matches: Match = core::mem::zeroed();
-        matches.ic = *(&raw mut crate::startup::globals_retired::p_ic).cast::<i32>() != 0;
+        matches.ic = *crate::startup::globals_retired::p_ic.get().cast::<i32>() != 0;
         if (*args).kind == 5 {
             let dict = (*args).data.dict;
             let sid = value::reovim_tv_dict_find(dict, c"sid".as_ptr().cast(), 3);

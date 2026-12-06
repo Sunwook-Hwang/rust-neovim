@@ -397,7 +397,9 @@ fn queue_main(text: String) {
     // SAFETY: `main_loop.events` is the main queue, initialised before any callback can
     // run; the event owns the boxed text and `queued_error_event` frees it.
     unsafe {
-        let events = *(&raw const crate::startup::globals_retired::main_loop)
+        let events = *crate::startup::globals_retired::main_loop
+            .get()
+            .cast_const()
             .cast::<u8>()
             .add(crate::event::runtime::LOOP_EVENTS)
             .cast::<*mut crate::event::multiqueue::Queue>();

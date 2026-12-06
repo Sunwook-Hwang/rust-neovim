@@ -128,8 +128,11 @@ pub unsafe extern "C-unwind" fn reovim_path_expand_wildcards(
             reovim_xfree(scratch.cast());
         }
         if *num_files > 1
-            && !((&raw const crate::startup::globals_retired::got_int).cast::<bool>())
-                .read_volatile()
+            && !(crate::startup::globals_retired::got_int
+                .get()
+                .cast_const()
+                .cast::<bool>())
+            .read_volatile()
         {
             let mut primary = 0;
             let su = option_str(K_OPT_SUFFIXES);

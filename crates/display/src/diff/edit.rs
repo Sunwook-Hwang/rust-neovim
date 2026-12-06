@@ -183,8 +183,12 @@ unsafe fn diff_mark_adjust_tp(tab: *mut c_void, slot: usize, mut edit: Edit, h: 
             }
         }
         if tab == *crate::value::window::host::current_tab() {
-            *(&raw mut crate::startup::globals_retired::need_diff_redraw).cast::<bool>() = true;
-            *(&raw mut crate::startup::globals_retired::diff_need_scrollbind).cast::<bool>() = true;
+            *crate::startup::globals_retired::need_diff_redraw
+                .get()
+                .cast::<bool>() = true;
+            *crate::startup::globals_retired::diff_need_scrollbind
+                .get()
+                .cast::<bool>() = true;
         }
     }
 }

@@ -25,15 +25,22 @@ pub(crate) fn command_mode() -> i32 {
 }
 #[inline(always)]
 pub(crate) fn restart() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::restart_edit).cast::<i32>()
+    crate::startup::globals_retired::restart_edit
+        .get()
+        .cast::<i32>()
 }
 #[inline(always)]
 pub(crate) fn stop_insert() -> *mut bool {
-    (&raw mut crate::startup::globals_retired::stop_insert_mode).cast::<bool>()
+    crate::startup::globals_retired::stop_insert_mode
+        .get()
+        .cast::<bool>()
 }
 #[inline(always)]
 pub(crate) fn visual() -> *const bool {
-    (&raw const crate::startup::globals_retired::VIsual_active).cast::<bool>()
+    crate::startup::globals_retired::VIsual_active
+        .get()
+        .cast_const()
+        .cast::<bool>()
 }
 #[inline(always)]
 pub(crate) fn preview() -> *const bool {
@@ -41,39 +48,54 @@ pub(crate) fn preview() -> *const bool {
 }
 #[inline(always)]
 pub(crate) fn disabled() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::RedrawingDisabled).cast::<i32>()
+    crate::startup::globals_retired::RedrawingDisabled
+        .get()
+        .cast::<i32>()
 }
 #[inline(always)]
 pub(crate) fn lazy() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::p_lz).cast::<i32>()
+    crate::startup::globals_retired::p_lz.get().cast::<i32>()
 }
 #[inline(always)]
 pub(crate) fn must_redraw() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::must_redraw).cast::<i32>()
+    crate::startup::globals_retired::must_redraw
+        .get()
+        .cast::<i32>()
 }
 #[inline(always)]
 pub(crate) fn redraw_command() -> *mut bool {
-    (&raw mut crate::startup::globals_retired::redraw_cmdline).cast::<bool>()
+    crate::startup::globals_retired::redraw_cmdline
+        .get()
+        .cast::<bool>()
 }
 #[inline(always)]
 pub(crate) fn need_title() -> *const bool {
-    (&raw const crate::startup::globals_retired::need_maketitle).cast::<bool>()
+    crate::startup::globals_retired::need_maketitle
+        .get()
+        .cast_const()
+        .cast::<bool>()
 }
 #[inline(always)]
 pub(crate) fn message_output() -> *mut bool {
-    (&raw mut crate::startup::globals_retired::msg_didout).cast::<bool>()
+    crate::startup::globals_retired::msg_didout
+        .get()
+        .cast::<bool>()
 }
 #[inline(always)]
 pub(crate) fn message_column() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::msg_col).cast::<i32>()
+    crate::startup::globals_retired::msg_col.get().cast::<i32>()
 }
 #[inline(always)]
 pub(crate) fn wait_return() -> *mut bool {
-    (&raw mut crate::startup::globals_retired::need_wait_return).cast::<bool>()
+    crate::startup::globals_retired::need_wait_return
+        .get()
+        .cast::<bool>()
 }
 #[inline(always)]
 pub(crate) fn exiting() -> *mut bool {
-    (&raw mut crate::startup::globals_retired::exiting).cast::<bool>()
+    crate::startup::globals_retired::exiting
+        .get()
+        .cast::<bool>()
 }
 #[inline(always)]
 pub(crate) unsafe fn check_cursor(wp: *mut c_void) {

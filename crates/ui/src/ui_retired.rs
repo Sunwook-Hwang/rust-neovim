@@ -220,7 +220,10 @@ pub(super) unsafe fn reovim_ui_enqueue_refresh(
         let mut argv = [ptr::null_mut(); 10];
         argv[0] = context;
         multiqueue_put_event(
-            *(&raw const resize_events).cast::<*mut crate::event::multiqueue::Queue>(),
+            *resize_events
+                .get()
+                .cast_const()
+                .cast::<*mut crate::event::multiqueue::Queue>(),
             Event {
                 handler: Some(callback),
                 argv,

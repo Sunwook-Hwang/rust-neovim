@@ -226,7 +226,12 @@ unsafe fn optval_cstr(value: *const c_char) -> OptVal {
 
 pub(super) unsafe fn startup_time_msg(message: *const c_char) {
     unsafe {
-        if !(*(&raw const globals_retired::time_fd).cast::<*mut c_void>()).is_null() {
+        if !(*globals_retired::time_fd
+            .get()
+            .cast_const()
+            .cast::<*mut c_void>())
+        .is_null()
+        {
             crate::upcalls_l4_eval::reovim_upcall_l4e_time_msg(message.cast(), ptr::null());
         }
     }
@@ -312,20 +317,30 @@ pub(super) unsafe fn startup_set_shortmess(value: *mut c_char) {
 
 unsafe extern "C" fn event_teardown() -> bool {
     unsafe {
-        let events = *((&raw const globals_retired::main_loop)
+        let events = *(globals_retired::main_loop
+            .get()
+            .cast_const()
             .cast::<u8>()
             .add(LOOP_EVENTS_OFFSET)
             .cast::<*mut c_void>());
-        reovim_event_teardown((&raw mut globals_retired::main_loop).cast(), events)
+        reovim_event_teardown(globals_retired::main_loop.get().cast(), events)
     }
 }
 
 unsafe extern "C" fn reovim_exit_drain_output() {
     unsafe {
-        if *(&raw const globals_retired::stdout_isatty).cast::<bool>() {
+        if *globals_retired::stdout_isatty
+            .get()
+            .cast_const()
+            .cast::<bool>()
+        {
             tcdrain(1);
         }
-        if *(&raw const globals_retired::stderr_isatty).cast::<bool>() {
+        if *globals_retired::stderr_isatty
+            .get()
+            .cast_const()
+            .cast::<bool>()
+        {
             tcdrain(2);
         }
     }
@@ -388,7 +403,7 @@ pub(super) unsafe fn scan_error(kind: c_int, opt: *const c_char, arg: *const c_c
     unsafe {
         if kind == 6 {
             crate::message::format_to_buf(
-                (&raw mut globals_retired::IObuff).cast(),
+                globals_retired::IObuff.get().cast(),
                 IOSIZE,
                 c"Attempt to open script file again: \"%s %s\"\n"
                     .as_ptr()
@@ -401,7 +416,7 @@ pub(super) unsafe fn scan_error(kind: c_int, opt: *const c_char, arg: *const c_c
             fprintf(
                 c_stderr(),
                 c"%s".as_ptr().cast(),
-                (&raw const globals_retired::IObuff).cast::<c_char>(),
+                globals_retired::IObuff.get().cast_const().cast::<c_char>(),
             );
             os_exit(2);
         }
@@ -419,15 +434,20 @@ pub(super) unsafe fn scan_error(kind: c_int, opt: *const c_char, arg: *const c_c
 
 pub(super) unsafe fn scan_reserve_argument() {
     unsafe {
-        crate::garray::ga_grow((&raw mut globals_retired::global_alist).cast(), 1);
+        crate::garray::ga_grow(globals_retired::global_alist.get().cast(), 1);
     }
 }
 
 pub(super) unsafe fn scan_first_argument() -> *const c_char {
     unsafe {
-        let len = *((&raw const globals_retired::global_alist).cast::<c_int>());
+        let len = *(globals_retired::global_alist
+            .get()
+            .cast_const()
+            .cast::<c_int>());
         if len > 0 {
-            let data = *((&raw const globals_retired::global_alist)
+            let data = *(globals_retired::global_alist
+                .get()
+                .cast_const()
                 .cast::<u8>()
                 .add(16)
                 .cast::<*mut u8>());
@@ -441,7 +461,7 @@ pub(super) unsafe fn scan_first_argument() -> *const c_char {
 pub(super) unsafe fn scan_add_argument(name: *mut c_char, flag: c_int) {
     unsafe {
         alist_add(
-            (&raw mut globals_retired::global_alist).cast(),
+            globals_retired::global_alist.get().cast(),
             name.cast(),
             flag,
         );
@@ -479,14 +499,29 @@ pub(super) unsafe fn entry_stdio_channel() -> bool {
 }
 
 pub(super) unsafe fn entry_has_files() -> bool {
-    unsafe { *((&raw const globals_retired::global_alist).cast::<c_int>()) > 0 }
+    unsafe {
+        *(globals_retired::global_alist
+            .get()
+            .cast_const()
+            .cast::<c_int>())
+            > 0
+    }
 }
 
 pub(super) unsafe fn entry_has_terminal() -> bool {
     unsafe {
-        *(&raw const globals_retired::stdin_isatty).cast::<bool>()
-            || *(&raw const globals_retired::stdout_isatty).cast::<bool>()
-            || *(&raw const globals_retired::stderr_isatty).cast::<bool>()
+        *globals_retired::stdin_isatty
+            .get()
+            .cast_const()
+            .cast::<bool>()
+            || *globals_retired::stdout_isatty
+                .get()
+                .cast_const()
+                .cast::<bool>()
+            || *globals_retired::stderr_isatty
+                .get()
+                .cast_const()
+                .cast::<bool>()
     }
 }
 
@@ -497,7 +532,7 @@ pub(super) unsafe fn entry_program_path() -> *const c_char {
 pub(super) unsafe fn entry_server_error() {
     unsafe {
         diagnostics::mainerr(
-            (&raw const globals_retired::IObuff).cast(),
+            globals_retired::IObuff.get().cast_const().cast(),
             ptr::null(),
             ptr::null(),
         );
@@ -513,19 +548,22 @@ pub(super) unsafe fn entry_unbuffer_stdout() {
 pub(super) unsafe fn entry_set_message_row() {
     unsafe {
         let rows = *(&raw const globals_retired::Rows).cast::<c_int>();
-        let p_ch = *(&raw const globals_retired::p_ch).cast::<i64>();
+        let p_ch = *globals_retired::p_ch.get().cast_const().cast::<i64>();
         debug_assert!(
             p_ch >= 0 && i64::from(rows) >= p_ch && i64::from(rows) - p_ch <= i64::from(i32::MAX)
         );
         let row = rows - (p_ch as c_int);
-        *(&raw mut globals_retired::cmdline_row).cast::<c_int>() = row;
-        *(&raw mut globals_retired::msg_row).cast::<c_int>() = row;
+        *globals_retired::cmdline_row.get().cast::<c_int>() = row;
+        *globals_retired::msg_row.get().cast::<c_int>() = row;
     }
 }
 
 pub(super) unsafe fn entry_save_window_height() {
     unsafe {
-        let firstwin = *(&raw const globals_retired::firstwin).cast::<*mut u8>();
+        let firstwin = *globals_retired::firstwin
+            .get()
+            .cast_const()
+            .cast::<*mut u8>();
         let height = *firstwin.add(WIN_W_HEIGHT).cast::<c_int>();
         *firstwin.add(WIN_W_PREV_HEIGHT).cast::<c_int>() = height;
     }
@@ -541,7 +579,7 @@ pub(super) unsafe fn entry_open_script_output(path: *mut c_char, append: bool) -
                 c"wb".as_ptr().cast()
             },
         );
-        *(&raw mut globals_retired::scriptout).cast::<*mut c_void>() = fp;
+        *globals_retired::scriptout.get().cast::<*mut c_void>() = fp;
         !fp.is_null()
     }
 }
@@ -652,7 +690,10 @@ pub(super) unsafe fn entry_first_error() {
 
 pub(super) unsafe fn entry_diff_first_window() {
     unsafe {
-        let firstwin = *(&raw const globals_retired::firstwin).cast::<*mut u8>();
+        let firstwin = *globals_retired::firstwin
+            .get()
+            .cast_const()
+            .cast::<*mut u8>();
         diff_win_options(firstwin.cast(), false);
     }
 }
@@ -707,7 +748,7 @@ pub(super) unsafe fn entry_stuff_nop() {
 
 pub(super) unsafe fn entry_unnamed_clipboard() -> bool {
     unsafe {
-        (*(&raw const globals_retired::cb_flags).cast::<u32>()
+        (*globals_retired::cb_flags.get().cast_const().cast::<u32>()
             & (K_OPT_CB_FLAG_UNNAMED | K_OPT_CB_FLAG_UNNAMEDPLUS))
             != 0
     }
@@ -719,14 +760,16 @@ pub(super) unsafe fn entry_unnamed_clipboard() -> bool {
 
 pub unsafe extern "C" fn event_init() {
     unsafe {
-        let events_ptr = (&raw const globals_retired::main_loop)
+        let events_ptr = globals_retired::main_loop
+            .get()
+            .cast_const()
             .cast::<u8>()
             .add(LOOP_EVENTS_OFFSET)
             .cast::<*mut c_void>();
         reovim_event_init(
-            (&raw mut globals_retired::main_loop).cast(),
+            globals_retired::main_loop.get().cast(),
             events_ptr,
-            (&raw mut globals_retired::resize_events).cast(),
+            globals_retired::resize_events.get().cast(),
         );
         startup_time_msg(c"event init".as_ptr());
     }
@@ -762,7 +805,13 @@ pub unsafe extern "C" fn os_exit(r: c_int) -> ! {
 
 pub unsafe extern "C" fn getout(exitval: c_int) -> ! {
     unsafe {
-        debug_assert!(*(&raw const globals_retired::ui_client_channel_id).cast::<u64>() == 0);
+        debug_assert!(
+            *globals_retired::ui_client_channel_id
+                .get()
+                .cast_const()
+                .cast::<u64>()
+                == 0
+        );
         let code = reovim_getout(exitval);
         os_exit(code)
     }
@@ -796,8 +845,17 @@ pub unsafe extern "C" fn reovim_exit_next_tab(handle: *mut c_void) -> *mut c_voi
 
 pub unsafe extern "C" fn reovim_exit_first_window(handle: *mut c_void) -> *mut c_void {
     unsafe {
-        if handle == *(&raw const globals_retired::curtab).cast::<*mut c_void>() {
-            (*(&raw const globals_retired::firstwin).cast::<*mut u8>()).cast()
+        if handle
+            == *globals_retired::curtab
+                .get()
+                .cast_const()
+                .cast::<*mut c_void>()
+        {
+            (*globals_retired::firstwin
+                .get()
+                .cast_const()
+                .cast::<*mut u8>())
+            .cast()
         } else {
             *handle
                 .cast::<u8>()
@@ -873,14 +931,20 @@ pub unsafe extern "C" fn reovim_exit_vimleave(pre: bool) {
 
 pub unsafe extern "C" fn reovim_exit_shada_enabled() -> bool {
     unsafe {
-        let p_shada = *(&raw const globals_retired::p_shada).cast::<*const c_char>();
+        let p_shada = *globals_retired::p_shada
+            .get()
+            .cast_const()
+            .cast::<*const c_char>();
         !p_shada.is_null() && *p_shada != 0
     }
 }
 
 pub unsafe extern "C" fn reovim_exit_restore_title() {
     unsafe {
-        let p_titleold = *(&raw const globals_retired::p_titleold).cast::<*const c_char>();
+        let p_titleold = *globals_retired::p_titleold
+            .get()
+            .cast_const()
+            .cast::<*const c_char>();
         let title =
             crate::upcalls_l6_api::reovim_upcall_l6a_entry_cstr_as_string(p_titleold.cast());
         crate::upcalls_l6_ui::reovim_upcall_l6u_c_set_title(title);

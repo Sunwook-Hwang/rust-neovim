@@ -159,7 +159,7 @@ unsafe fn word(character: i32) -> bool {
 text!(reovim_insertchar,(character:i32,flags:i32,second_indent:i32)->(),_h,{
 let mut character=character;let force=flags&1;let width=text_width(force!=0);let blank=crate::input::edit::lifecycle::format_option(98);
  if width>0&&(force!=0||(!white(character)&&!(*crate::input::state::state_hf::mode()&0x100!=0&&*crate::input::state::state_hf::mode()&0x200==0&&*super::lifecycle::cursor_text()!=0)
-  &&((*super::cursor()).line!=(*((&raw mut crate::startup::globals_retired::Insstart).cast::<crate::value::mbyte::Position>())).line||((!crate::input::edit::lifecycle::format_option(108)||*crate::input::edit::retired::Insstart_textlen.get().cast::<i32>()<=width)&&(!blank||*crate::input::edit::retired::Insstart_blank_vcol.get().cast_const().cast::<i32>()<=width))))){
+  &&((*super::cursor()).line!=(*(crate::startup::globals_retired::Insstart.get().cast::<crate::value::mbyte::Position>())).line||((!crate::input::edit::lifecycle::format_option(108)||*crate::input::edit::retired::Insstart_textlen.get().cast::<i32>()<=width)&&(!blank||*crate::input::edit::retired::Insstart_blank_vcol.get().cast_const().cast::<i32>()<=width))))){
   let mut internal=true;let column=super::ui::reovim_get_nolist_virtcol()+crate::value::expression::text::reovim_char2cells(if character!=0{character}else{crate::input::edit::lifecycle::cursor_character()});
   if **super::buffer().add(FORMAT_EXPRESSION_OFFSET).cast::<*const u8>()!=0&&flags&8==0&&(force!=0||column>width){
    internal=expression_format((*super::cursor()).line,1,character)!=0;*crate::input::edit::edit_hf::need_undo().cast_mut()=true;
@@ -167,7 +167,7 @@ let mut character=character;let force=flags&1;let width=text_width(force!=0);let
   if internal{internal_format(width,second_indent,flags,character==0,character);}
  }
  if character==0{return;}
- if *(&raw mut crate::startup::globals_retired::did_ai).cast::<bool>()&&character== *(&raw mut crate::startup::globals_retired::end_comment_pending).cast::<i32>(){
+ if *crate::startup::globals_retired::did_ai.get().cast::<bool>()&&character== *crate::startup::globals_retired::end_comment_pending.get().cast::<i32>(){
   let mut leader=[0u8;50];let line=super::arrow::current_line();let mut option=core::ptr::null_mut();
   let length=crate::storage::change::leader::reovim_change_leader_length(line,&mut option,false,true);
   if length>0&&!CStr::from_ptr(option.cast()).to_bytes().iter().all(|byte|*byte!=b'm'){
@@ -177,15 +177,15 @@ let mut character=character;let force=flags&1;let width=text_width(force!=0);let
    while *option!=0&&*option.sub(1)!=b':'{option=option.add(1);}
    let end=crate::options::reovim_copy_option_part(&mut option,leader.as_mut_ptr(),50,c",".as_ptr().cast_mut().cast())as i32;
    let mut index=(*super::cursor()).col;loop{index-=1;if index<0||!white(*line.add(index as usize)as i32){break;}}index+=1;index-=middle;
-   if index>=0&&end>0&&leader[(end-1)as usize]as i32== *(&raw mut crate::startup::globals_retired::end_comment_pending).cast::<i32>(){
+   if index>=0&&end>0&&leader[(end-1)as usize]as i32== *crate::startup::globals_retired::end_comment_pending.get().cast::<i32>(){
     super::lifecycle::reovim_backspace_until_column(index);
     crate::storage::change::reovim_change_insert_bytes(leader.as_mut_ptr(),(end-1)as usize);
    }
   }
  }
- *(&raw mut crate::startup::globals_retired::end_comment_pending).cast::<i32>()=0;*(&raw mut crate::startup::globals_retired::did_ai).cast::<bool>()=false;*(&raw mut crate::startup::globals_retired::did_si).cast::<bool>()=false;*(&raw mut crate::startup::globals_retired::can_si).cast::<bool>()=false;*(&raw mut crate::startup::globals_retired::can_si_back).cast::<bool>()=false;
+ *crate::startup::globals_retired::end_comment_pending.get().cast::<i32>()=0;*crate::startup::globals_retired::did_ai.get().cast::<bool>()=false;*crate::startup::globals_retired::did_si.get().cast::<bool>()=false;*crate::startup::globals_retired::can_si.get().cast::<bool>()=false;*crate::startup::globals_retired::can_si_back.get().cast::<bool>()=false;
  if !special(character)&&crate::text_unicode::reovim_text_charlen(character)==1&&!has_event(CHARACTER_PRE_EVENT)
-  &&!*super::retired::test_disable_char_avail()&&buffer::reovim_vpeekc()!=0&&*crate::input::state::state_hf::mode()&0x100==0&&!crate::input::edit::controller::indent_on()&&*(&raw mut crate::startup::globals_retired::p_ri).cast::<i32>()==0{
+  &&!*super::retired::test_disable_char_avail()&&buffer::reovim_vpeekc()!=0&&*crate::input::state::state_hf::mode()&0x100==0&&!crate::input::edit::controller::indent_on()&&*crate::startup::globals_retired::p_ri.get().cast::<i32>()==0{
   let mut text=[0u8;101];let mut column=0;text[0]=character as u8;let mut length=1usize;if width>0{column=super::ui::reovim_get_nolist_virtcol();}
   loop{
    character=buffer::reovim_vpeekc();
@@ -249,9 +249,9 @@ text!(reovim_init_prompt,(pending_command:i32)->(),_h,{
   (*prompt_start()).col=prompt_length;(*super::cursor()).line= *super::buffer().add(crate::input::edit::arrow::LINE_COUNT_OFFSET).cast::<i32>();
   crate::input::edit::lifecycle::advance(*crate::input::buffer::buffer_hf::current_window(),crate::input::edit::movement::MAX_COLUMN);
  }
- if (*(&raw const crate::startup::globals_retired::Insstart_orig).cast::<crate::value::mbyte::Position>()).line!=(*prompt_start()).line||(*(&raw const crate::startup::globals_retired::Insstart_orig).cast::<crate::value::mbyte::Position>()).col!=(*prompt_start()).col{
-  (*((&raw mut crate::startup::globals_retired::Insstart).cast::<crate::value::mbyte::Position>())).line=(*prompt_start()).line;(*((&raw mut crate::startup::globals_retired::Insstart).cast::<crate::value::mbyte::Position>())).col=(*prompt_start()).col;*(&raw const crate::startup::globals_retired::Insstart_orig).cast::<crate::value::mbyte::Position>().cast_mut()= *((&raw mut crate::startup::globals_retired::Insstart).cast::<crate::value::mbyte::Position>());
-  *crate::input::edit::retired::Insstart_textlen.get().cast::<i32>()=(*((&raw mut crate::startup::globals_retired::Insstart).cast::<crate::value::mbyte::Position>())).col;*crate::input::edit::retired::Insstart_blank_vcol.get().cast::<i32>()=crate::input::edit::movement::MAX_COLUMN;*super::retired::arrow_used()=false;
+ if (*crate::startup::globals_retired::Insstart_orig.get().cast_const().cast::<crate::value::mbyte::Position>()).line!=(*prompt_start()).line||(*crate::startup::globals_retired::Insstart_orig.get().cast_const().cast::<crate::value::mbyte::Position>()).col!=(*prompt_start()).col{
+  (*(crate::startup::globals_retired::Insstart.get().cast::<crate::value::mbyte::Position>())).line=(*prompt_start()).line;(*(crate::startup::globals_retired::Insstart.get().cast::<crate::value::mbyte::Position>())).col=(*prompt_start()).col;*crate::startup::globals_retired::Insstart_orig.get().cast::<crate::value::mbyte::Position>()= *(crate::startup::globals_retired::Insstart.get().cast::<crate::value::mbyte::Position>());
+  *crate::input::edit::retired::Insstart_textlen.get().cast::<i32>()=(*(crate::startup::globals_retired::Insstart.get().cast::<crate::value::mbyte::Position>())).col;*crate::input::edit::retired::Insstart_blank_vcol.get().cast::<i32>()=crate::input::edit::movement::MAX_COLUMN;*super::retired::arrow_used()=false;
  }
  if pending_command==65{crate::input::edit::lifecycle::advance(*crate::input::buffer::buffer_hf::current_window(),crate::input::edit::movement::MAX_COLUMN);}
  if (*prompt_start()).line==(*super::cursor()).line{(*super::cursor()).col=(*super::cursor()).col.max((*prompt_start()).col);}
@@ -295,12 +295,12 @@ text!(reovim_ins_shift,(character:i32,last:i32)->(),_h,{
 if super::arrow::reovim_stop_arrow()==0{return;}buffer::reovim_AppendCharToRedobuff(character);
  let typ=if character==4&&matches!(last,48|94)&&(*super::cursor()).col>0{
   (*super::cursor()).col-=1;crate::input::edit::lifecycle::delete_character(false);if *crate::input::state::state_hf::mode()&0x100!=0{super::reovim_replace_pop_ins();}
-  if last==94{*(&raw mut crate::startup::globals_retired::old_indent).cast::<i32>()=crate::value::indent::reovim_indent_size_ts(super::arrow::current_line(),*super::buffer().add(crate::value::indent::retired::B_P_TS).cast::<i64>(),*super::buffer().add(crate::value::indent::retired::B_P_VTS_ARRAY).cast::<*mut i32>());}1
+  if last==94{*crate::startup::globals_retired::old_indent.get().cast::<i32>()=crate::value::indent::reovim_indent_size_ts(super::arrow::current_line(),*super::buffer().add(crate::value::indent::retired::B_P_TS).cast::<i64>(),*super::buffer().add(crate::value::indent::retired::B_P_VTS_ARRAY).cast::<*mut i32>());}1
  }else if character==4{3}else{2};
  let mut context:CharacterSizeContext=core::mem::zeroed();crate::value::indent::reovim_change_indent(typ,0,1,true,core::ptr::addr_of_mut!(context).cast());
- if *(&raw mut crate::startup::globals_retired::did_ai).cast::<bool>(){let mut p=super::arrow::current_line();while matches!(*p,b' '|b'\t'){p=p.add(1);}
- if *p!=0{*(&raw mut crate::startup::globals_retired::did_ai).cast::<bool>()=false;}}
- *(&raw mut crate::startup::globals_retired::did_si).cast::<bool>()=false;*(&raw mut crate::startup::globals_retired::can_si).cast::<bool>()=false;*(&raw mut crate::startup::globals_retired::can_si_back).cast::<bool>()=false;*crate::input::edit::edit_hf::cindent()=false;
+ if *crate::startup::globals_retired::did_ai.get().cast::<bool>(){let mut p=super::arrow::current_line();while matches!(*p,b' '|b'\t'){p=p.add(1);}
+ if *p!=0{*crate::startup::globals_retired::did_ai.get().cast::<bool>()=false;}}
+ *crate::startup::globals_retired::did_si.get().cast::<bool>()=false;*crate::startup::globals_retired::can_si.get().cast::<bool>()=false;*crate::startup::globals_retired::can_si_back.get().cast::<bool>()=false;*crate::input::edit::edit_hf::cindent()=false;
 });
 
 #[inline]

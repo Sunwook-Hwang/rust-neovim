@@ -21,7 +21,7 @@ pub mod host {
     use super::*;
     #[inline(always)]
     pub fn fileformats() -> *mut *mut u8 {
-        (&raw mut crate::startup::globals_retired::p_ffs).cast()
+        crate::startup::globals_retired::p_ffs.get().cast()
     }
     #[inline(always)]
     pub fn unicode_property() -> crate::unicode::Property {
@@ -29,20 +29,31 @@ pub mod host {
     }
     #[inline(always)]
     pub fn file_ignore_case() -> *const i32 {
-        (&raw const crate::startup::globals_retired::p_fic).cast()
+        crate::startup::globals_retired::p_fic
+            .get()
+            .cast_const()
+            .cast()
     }
     pub use crate::upcalls_l3::reovim_upcall_l3_regex_free_program as completion_free_regex;
     #[inline(always)]
     pub fn empty() -> *mut u8 {
-        (&raw mut crate::startup::globals_retired::empty_string_option).cast()
+        crate::startup::globals_retired::empty_string_option
+            .get()
+            .cast()
     }
     #[inline(always)]
     pub fn terminal_bidi() -> *const i32 {
-        (&raw const crate::startup::globals_retired::p_tbidi).cast()
+        crate::startup::globals_retired::p_tbidi
+            .get()
+            .cast_const()
+            .cast()
     }
     #[inline(always)]
     pub fn arabic_shape() -> *const i32 {
-        (&raw const crate::startup::globals_retired::p_arshape).cast()
+        crate::startup::globals_retired::p_arshape
+            .get()
+            .cast_const()
+            .cast()
     }
     #[inline(always)]
     pub fn state() -> *const i32 {
@@ -94,11 +105,12 @@ pub mod host {
     }
     #[inline(always)]
     pub fn keymodel_start() -> *mut bool {
-        (&raw mut crate::startup::globals_retired::km_startsel).cast()
+        crate::startup::globals_retired::km_startsel.get().cast()
     }
     #[inline(always)]
     pub fn global_scrolloff() -> *const i64 {
-        (&raw mut crate::startup::globals_retired::p_so)
+        crate::startup::globals_retired::p_so
+            .get()
             .cast_const()
             .cast()
     }
@@ -122,32 +134,34 @@ pub mod host {
     }
     #[inline(always)]
     pub fn completion_error_off() -> *mut i32 {
-        (&raw mut crate::startup::globals_retired::emsg_off).cast()
+        crate::startup::globals_retired::emsg_off.get().cast()
     }
     #[inline(always)]
     pub fn cmdline_no_abbreviation() -> *const bool {
-        (&raw mut crate::startup::globals_retired::no_abbr)
+        crate::startup::globals_retired::no_abbr
+            .get()
             .cast_const()
             .cast()
     }
     #[inline(always)]
     pub fn cmdline_allow_reverse() -> *const i32 {
-        (&raw mut crate::startup::globals_retired::p_ari)
+        crate::startup::globals_retired::p_ari
+            .get()
             .cast_const()
             .cast()
     }
     pub use crate::upcalls_l2_storage::reovim_upcall_l2s_undo_current_changed as buffer_is_changed;
     #[inline(always)]
     pub fn window_border() -> *mut *mut u8 {
-        (&raw mut crate::startup::globals_retired::p_winborder).cast()
+        crate::startup::globals_retired::p_winborder.get().cast()
     }
     #[inline(always)]
     pub fn breakat_flags() -> *mut u8 {
-        (&raw mut crate::startup::globals_retired::breakat_flags).cast()
+        crate::startup::globals_retired::breakat_flags.get().cast()
     }
     #[inline(always)]
     pub fn popup_border() -> *mut *mut u8 {
-        (&raw mut crate::startup::globals_retired::p_pumborder).cast()
+        crate::startup::globals_retired::p_pumborder.get().cast()
     }
     #[inline(always)]
     pub unsafe fn cmdline_arena_array(

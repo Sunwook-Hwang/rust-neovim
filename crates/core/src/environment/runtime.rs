@@ -82,7 +82,10 @@ unsafe fn is_complete_runtime_dir(dir: *const u8) -> bool {
 unsafe fn installed_path(runtime: bool) -> *mut u8 {
     // SAFETY: Called on the main thread; `p_hf` and path helpers use valid NUL-terminated buffers.
     unsafe {
-        let p_hf = *(&raw const crate::startup::globals_retired::p_hf).cast::<*mut u8>();
+        let p_hf = *crate::startup::globals_retired::p_hf
+            .get()
+            .cast_const()
+            .cast::<*mut u8>();
         let use_help = !p_hf.is_null()
             && !core::ffi::CStr::from_ptr(p_hf.cast())
                 .to_bytes()
@@ -168,10 +171,14 @@ pub unsafe extern "C" fn reovim_vim_getenv(name: *const u8) -> *mut u8 {
         if !runtime && key != c"VIM" {
             return ptr::null_mut();
         }
-        let default_vim_dir =
-            *(&raw const crate::startup::globals_retired::default_vim_dir).cast::<*mut u8>();
-        let default_vimruntime_dir =
-            *(&raw const crate::startup::globals_retired::default_vimruntime_dir).cast::<*mut u8>();
+        let default_vim_dir = *crate::startup::globals_retired::default_vim_dir
+            .get()
+            .cast_const()
+            .cast::<*mut u8>();
+        let default_vimruntime_dir = *crate::startup::globals_retired::default_vimruntime_dir
+            .get()
+            .cast_const()
+            .cast::<*mut u8>();
         let mut path = ptr::null_mut();
         if runtime && *default_vimruntime_dir == 0 {
             let dir = reovim_os_getenv(c"VIM".as_ptr().cast());
@@ -200,10 +207,13 @@ pub unsafe extern "C" fn reovim_vim_getenv(name: *const u8) -> *mut u8 {
         if !path.is_null() {
             reovim_os_setenv(name, path, 1);
             if runtime {
-                *(&raw mut crate::startup::globals_retired::didset_vimruntime).cast::<bool>() =
-                    true;
+                *crate::startup::globals_retired::didset_vimruntime
+                    .get()
+                    .cast::<bool>() = true;
             } else {
-                *(&raw mut crate::startup::globals_retired::didset_vim).cast::<bool>() = true;
+                *crate::startup::globals_retired::didset_vim
+                    .get()
+                    .cast::<bool>() = true;
             }
         }
         path
@@ -214,7 +224,7 @@ pub unsafe extern "C" fn reovim_vim_getenv(name: *const u8) -> *mut u8 {
 pub unsafe extern "C" fn os_setenv_append_path(name: *const u8) -> bool {
     // SAFETY: Called on the main thread with a valid NUL-terminated path `name`; `os_buf` is `MAXPATHL` bytes.
     unsafe {
-        let scratch = (&raw mut crate::startup::globals_retired::os_buf).cast::<u8>();
+        let scratch = crate::startup::globals_retired::os_buf.get().cast::<u8>();
         let size = MAXPATHL;
         let sep = ENV_SEPCHAR;
         if !crate::paths::native::is_absolute(name) {

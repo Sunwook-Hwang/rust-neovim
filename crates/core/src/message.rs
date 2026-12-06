@@ -2000,7 +2000,11 @@ unsafe fn start() {
             *host::kept() = ptr::null_mut();
             *host::file_info() = false;
         }
-        if *(&raw const crate::startup::globals_retired::need_highlight_changed).cast::<bool>() {
+        if *crate::startup::globals_retired::need_highlight_changed
+            .get()
+            .cast_const()
+            .cast::<bool>()
+        {
             crate::upcalls_l2::reovim_upcall_l2_highlight_changed();
         }
         if *host::need_clear() || (*host::command_height() == 0 && *host::redrawing_command()) {
@@ -2068,7 +2072,7 @@ unsafe fn delay(mut milliseconds: u64, ignore: bool) {
 export!(reovim_msg_start,()->(), {start()});
 export!(reovim_msg_end,()->bool, {end()});
 export!(reovim_msg_end_prompt,()->(), {*host::wait_return()=false;*host::error_displayed()=false;*host::command_row()= *host::message_row();*host::column()=0;if *host::silent()==0 {clear_eos();}*host::lines_left()= -1;});
-export!(reovim_messaging,()->bool, {!(*(&raw const crate::startup::globals_retired::p_lz).cast::<i32>()!=0 && crate::upcalls_l5_input::reovim_upcall_l5i_buf_char_avail() && !*(&raw const crate::startup::globals_retired::KeyTyped).cast::<bool>()) && (*host::command_height()>0 || *host::ui_ext().add(4))});
+export!(reovim_messaging,()->bool, {!(*crate::startup::globals_retired::p_lz.get().cast_const().cast::<i32>()!=0 && crate::upcalls_l5_input::reovim_upcall_l5i_buf_char_avail() && !*crate::startup::globals_retired::KeyTyped.get().cast_const().cast::<bool>()) && (*host::command_height()>0 || *host::ui_ext().add(4))});
 export!(reovim_msg_delay,(milliseconds:u64,ignore:bool)->(), {delay(milliseconds,ignore)});
 export!(reovim_msg_check_for_delay,(scroll:bool)->(), {if (*host::error_displayed() || (scroll && *host::scroll()!=0)) && !*host::did_wait() && *host::error_silent()==0 && !*host::assert_fails() && !*host::ui_ext().add(4) {delay(1006,true);*host::error_displayed()=false;if scroll {*host::scroll()=0;}}});
 
@@ -2416,11 +2420,19 @@ unsafe fn wait_return(redraw: i32) {
         if *host::silent() != 0 || (*host::headless() && *host::ui_count() == 0) {
             return;
         }
-        if *(&raw mut crate::startup::globals_retired::vgetc_busy).cast::<i32>() > 0 {
+        if *crate::startup::globals_retired::vgetc_busy
+            .get()
+            .cast::<i32>()
+            > 0
+        {
             return;
         }
         *host::wait_return() = true;
-        if *(&raw mut crate::startup::globals_retired::no_wait_return).cast::<i32>() != 0 {
+        if *crate::startup::globals_retired::no_wait_return
+            .get()
+            .cast::<i32>()
+            != 0
+        {
             if !*host::exmode() {
                 *host::command_row() = *host::message_row();
             }
@@ -2457,13 +2469,22 @@ unsafe fn wait_return(redraw: i32) {
                 loop {
                     let interrupted = *host::interrupt();
                     *(&raw mut crate::startup::globals_retired::no_mapping).cast::<i32>() += 1;
-                    *(&raw mut crate::startup::globals_retired::allow_keys).cast::<i32>() += 1;
-                    let saved_recording =
-                        *(&raw mut crate::startup::globals_retired::reg_recording).cast::<i32>();
-                    let saved_output = *(&raw const crate::startup::globals_retired::scriptout)
+                    *crate::startup::globals_retired::allow_keys
+                        .get()
+                        .cast::<i32>() += 1;
+                    let saved_recording = *crate::startup::globals_retired::reg_recording
+                        .get()
+                        .cast::<i32>();
+                    let saved_output = *crate::startup::globals_retired::scriptout
+                        .get()
+                        .cast_const()
                         .cast::<*mut c_void>();
-                    *(&raw mut crate::startup::globals_retired::reg_recording).cast::<i32>() = 0;
-                    *(&raw const crate::startup::globals_retired::scriptout)
+                    *crate::startup::globals_retired::reg_recording
+                        .get()
+                        .cast::<i32>() = 0;
+                    *crate::startup::globals_retired::scriptout
+                        .get()
+                        .cast_const()
                         .cast::<*mut c_void>()
                         .cast_mut() = ptr::null_mut();
                     code = crate::upcalls_l5_input::reovim_upcall_l5i_buf_safe_vgetc();
@@ -2471,10 +2492,15 @@ unsafe fn wait_return(redraw: i32) {
                         *host::interrupt() = false;
                     }
                     *(&raw mut crate::startup::globals_retired::no_mapping).cast::<i32>() -= 1;
-                    *(&raw mut crate::startup::globals_retired::allow_keys).cast::<i32>() -= 1;
-                    *(&raw mut crate::startup::globals_retired::reg_recording).cast::<i32>() =
-                        saved_recording;
-                    *(&raw const crate::startup::globals_retired::scriptout)
+                    *crate::startup::globals_retired::allow_keys
+                        .get()
+                        .cast::<i32>() -= 1;
+                    *crate::startup::globals_retired::reg_recording
+                        .get()
+                        .cast::<i32>() = saved_recording;
+                    *crate::startup::globals_retired::scriptout
+                        .get()
+                        .cast_const()
                         .cast::<*mut c_void>()
                         .cast_mut() = saved_output;
                     if *host::more() != 0 {
@@ -2514,8 +2540,12 @@ unsafe fn wait_return(redraw: i32) {
                     host::mouse_position();
                 } else if !matches!(code, 13 | 10 | 32 | 3 | 113) {
                     crate::upcalls_l5_input::reovim_upcall_l5i_buf_ins_char_typebuf(
-                        *(&raw mut crate::startup::globals_retired::vgetc_char).cast::<i32>(),
-                        *(&raw mut crate::startup::globals_retired::vgetc_mod_mask).cast::<i32>(),
+                        *crate::startup::globals_retired::vgetc_char
+                            .get()
+                            .cast::<i32>(),
+                        *crate::startup::globals_retired::vgetc_mod_mask
+                            .get()
+                            .cast::<i32>(),
                         true,
                     );
                     *host::do_redraw() = true;
@@ -2636,7 +2666,9 @@ unsafe fn source(highlight: i32) {
             return;
         }
         *host::source_recursive() = true;
-        *(&raw mut crate::startup::globals_retired::no_wait_return).cast::<i32>() += 1;
+        *crate::startup::globals_retired::no_wait_return
+            .get()
+            .cast::<i32>() += 1;
         let text = error_source();
         if !text.is_null() {
             *host::scroll() = 1;
@@ -2660,7 +2692,9 @@ unsafe fn source(highlight: i32) {
                 }
             }
         }
-        *(&raw mut crate::startup::globals_retired::no_wait_return).cast::<i32>() -= 1;
+        *crate::startup::globals_retired::no_wait_return
+            .get()
+            .cast::<i32>() -= 1;
         *host::source_recursive() = false;
     }
 }
@@ -3015,7 +3049,9 @@ unsafe fn multihl(
             *clear = true;
             return id;
         }
-        *(&raw mut crate::startup::globals_retired::no_wait_return).cast::<i32>() += 1;
+        *crate::startup::globals_retired::no_wait_return
+            .get()
+            .cast::<i32>() += 1;
         start();
         if *host::silent() == 0 {
             clear_eos();
@@ -3050,7 +3086,9 @@ unsafe fn multihl(
         }
         *host::skip_flush() = false;
         *host::multihl() = 0;
-        *(&raw mut crate::startup::globals_retired::no_wait_return).cast::<i32>() -= 1;
+        *crate::startup::globals_retired::no_wait_return
+            .get()
+            .cast::<i32>() -= 1;
         end();
         if updated && !(history && chunks.size != 0) {
             free_highlighted(chunks);
@@ -3266,7 +3304,9 @@ unsafe fn warning(text: *const u8, highlight: bool, history: bool) {
         }
         let saved = *host::history_off();
         *host::history_off() = !history;
-        *(&raw mut crate::startup::globals_retired::no_wait_return).cast::<i32>() += 1;
+        *crate::startup::globals_retired::no_wait_return
+            .get()
+            .cast::<i32>() += 1;
         crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(host::warning_index(), text, -1);
         reovim_base::allocation::ops::free((*host::kept()).cast());
         *host::kept() = ptr::null_mut();
@@ -3284,7 +3324,9 @@ unsafe fn warning(text: *const u8, highlight: bool, history: bool) {
         *host::did_out() = false;
         *host::nowait() = true;
         *host::column() = 0;
-        *(&raw mut crate::startup::globals_retired::no_wait_return).cast::<i32>() -= 1;
+        *crate::startup::globals_retired::no_wait_return
+            .get()
+            .cast::<i32>() -= 1;
         *host::history_off() = saved;
     }
 }
@@ -3484,7 +3526,9 @@ unsafe fn dialog(text: *const u8, buttons: *const u8, default: i32, ex_command: 
         let saved_silent = *host::silent();
         let old_state = *host::state();
         *host::silent() = 0;
-        *(&raw mut crate::startup::globals_retired::no_wait_return).cast::<i32>() += 1;
+        *crate::startup::globals_retired::no_wait_return
+            .get()
+            .cast::<i32>() += 1;
         let hotkeys = show_dialog(text, buttons, default);
         let result;
         loop {
@@ -3541,7 +3585,9 @@ unsafe fn dialog(text: *const u8, buttons: *const u8, default: i32, ex_command: 
         *host::silent() = saved_silent;
         *host::state() = old_state;
         host::set_mouse();
-        *(&raw mut crate::startup::globals_retired::no_wait_return).cast::<i32>() -= 1;
+        *crate::startup::globals_retired::no_wait_return
+            .get()
+            .cast::<i32>() -= 1;
         *host::wait_return() = false;
         *host::error_displayed() = false;
         *host::command_row() = *host::message_row();

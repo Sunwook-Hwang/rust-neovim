@@ -9,47 +9,70 @@ pub(crate) mod mr_hf {
     use super::*;
     #[inline(always)]
     pub(crate) fn no_zero_mapping() -> *const i32 {
-        (&raw const crate::startup::globals_retired::no_zero_mapping).cast()
+        crate::startup::globals_retired::no_zero_mapping
+            .get()
+            .cast_const()
+            .cast()
     }
     #[inline(always)]
     pub(crate) fn paste() -> *const i32 {
-        (&raw const crate::startup::globals_retired::p_paste).cast()
+        crate::startup::globals_retired::p_paste
+            .get()
+            .cast_const()
+            .cast()
     }
     #[inline(always)]
     pub(crate) fn language_remap() -> *const i32 {
-        (&raw const crate::startup::globals_retired::p_lrm).cast()
+        crate::startup::globals_retired::p_lrm
+            .get()
+            .cast_const()
+            .cast()
     }
     #[inline(always)]
     pub(crate) fn busy() -> *mut i32 {
-        (&raw mut crate::startup::globals_retired::vgetc_busy).cast()
+        crate::startup::globals_retired::vgetc_busy.get().cast()
     }
     #[inline(always)]
     pub(crate) fn maximum_depth() -> *const i64 {
-        (&raw const crate::startup::globals_retired::p_mmd).cast()
+        crate::startup::globals_retired::p_mmd
+            .get()
+            .cast_const()
+            .cast()
     }
     #[inline(always)]
     pub(crate) fn collect() -> *mut bool {
-        (&raw mut crate::startup::globals_retired::may_garbage_collect).cast()
+        crate::startup::globals_retired::may_garbage_collect
+            .get()
+            .cast()
     }
     #[inline(always)]
     pub(crate) fn did_error() -> *const i32 {
-        (&raw const crate::startup::globals_retired::did_emsg).cast()
+        crate::startup::globals_retired::did_emsg
+            .get()
+            .cast_const()
+            .cast()
     }
     #[inline(always)]
     pub(crate) fn message_didout() -> *mut bool {
-        (&raw mut crate::startup::globals_retired::msg_didout).cast()
+        crate::startup::globals_retired::msg_didout.get().cast()
     }
     #[inline(always)]
     pub(crate) fn message_row() -> *mut i32 {
-        (&raw mut crate::startup::globals_retired::msg_row).cast()
+        crate::startup::globals_retired::msg_row.get().cast()
     }
     #[inline(always)]
     pub(crate) fn command_row() -> *const i32 {
-        (&raw const crate::startup::globals_retired::cmdline_row).cast()
+        crate::startup::globals_retired::cmdline_row
+            .get()
+            .cast_const()
+            .cast()
     }
     #[inline(always)]
     pub(crate) fn error_silent() -> *const i32 {
-        (&raw const crate::startup::globals_retired::emsg_silent).cast()
+        crate::startup::globals_retired::emsg_silent
+            .get()
+            .cast_const()
+            .cast()
     }
     #[inline(always)]
     pub(crate) fn recursive_error_text() -> *const u8 {
@@ -469,39 +492,65 @@ pub(crate) mod rh_hf {
     use super::*;
     #[inline(always)]
     pub(crate) fn normal_busy() -> *const i32 {
-        (&raw const crate::startup::globals_retired::ex_normal_busy).cast::<i32>()
+        crate::startup::globals_retired::ex_normal_busy
+            .get()
+            .cast_const()
+            .cast::<i32>()
     }
     #[inline(always)]
     pub(crate) fn was_empty() -> *mut bool {
-        (&raw mut crate::startup::globals_retired::typebuf_was_empty).cast::<bool>()
+        crate::startup::globals_retired::typebuf_was_empty
+            .get()
+            .cast::<bool>()
     }
     #[inline(always)]
     pub(crate) fn autoindent() -> *const bool {
-        (&raw const crate::startup::globals_retired::did_ai).cast::<bool>()
+        crate::startup::globals_retired::did_ai
+            .get()
+            .cast_const()
+            .cast::<bool>()
     }
     #[inline(always)]
     pub(crate) fn mode_displayed() -> *const bool {
-        (&raw const crate::startup::globals_retired::mode_displayed).cast::<bool>()
+        crate::startup::globals_retired::mode_displayed
+            .get()
+            .cast_const()
+            .cast::<bool>()
     }
     #[inline(always)]
     pub(crate) fn timeout() -> *const i32 {
-        (&raw const crate::startup::globals_retired::p_timeout).cast::<i32>()
+        crate::startup::globals_retired::p_timeout
+            .get()
+            .cast_const()
+            .cast::<i32>()
     }
     #[inline(always)]
     pub(crate) fn terminal_timeout() -> *const i32 {
-        (&raw const crate::startup::globals_retired::p_ttimeout).cast::<i32>()
+        crate::startup::globals_retired::p_ttimeout
+            .get()
+            .cast_const()
+            .cast::<i32>()
     }
     #[inline(always)]
     pub(crate) fn timeout_length() -> *const i64 {
-        (&raw const crate::startup::globals_retired::p_tm).cast::<i64>()
+        crate::startup::globals_retired::p_tm
+            .get()
+            .cast_const()
+            .cast::<i64>()
     }
     #[inline(always)]
     pub(crate) fn terminal_timeout_length() -> *const i64 {
-        (&raw const crate::startup::globals_retired::p_ttm).cast::<i64>()
+        crate::startup::globals_retired::p_ttm
+            .get()
+            .cast_const()
+            .cast::<i64>()
     }
     #[inline(always)]
     pub(crate) fn command_window() -> *const i32 {
-        (&raw const crate::startup::globals_retired::cmdwin_type).cast::<i32>()
+        crate::startup::globals_retired::cmdwin_type
+            .get()
+            .cast_const()
+            .cast::<i32>()
     }
     #[inline(always)]
     pub(crate) fn previous_normal_key() -> *mut i32 {
@@ -509,27 +558,43 @@ pub(crate) mod rh_hf {
     }
     #[inline(always)]
     pub(crate) fn pending_exmode() -> *const bool {
-        (&raw const crate::startup::globals_retired::pending_exmode_active).cast()
+        crate::startup::globals_retired::pending_exmode_active
+            .get()
+            .cast_const()
+            .cast()
     }
     #[inline(always)]
     pub(crate) fn exmode() -> *mut bool {
-        (&raw mut crate::startup::globals_retired::exmode_active).cast::<bool>()
+        crate::startup::globals_retired::exmode_active
+            .get()
+            .cast::<bool>()
     }
     #[inline(always)]
     pub(crate) fn lazy_redraw() -> *const i32 {
-        (&raw const crate::startup::globals_retired::p_lz).cast::<i32>()
+        crate::startup::globals_retired::p_lz
+            .get()
+            .cast_const()
+            .cast::<i32>()
     }
     #[inline(always)]
     pub(crate) fn command_star() -> *const i32 {
-        (&raw const crate::startup::globals_retired::cmdline_star).cast::<i32>()
+        crate::startup::globals_retired::cmdline_star
+            .get()
+            .cast_const()
+            .cast::<i32>()
     }
     #[inline(always)]
     pub(crate) fn show_mode() -> *const i32 {
-        (&raw const crate::startup::globals_retired::p_smd).cast::<i32>()
+        crate::startup::globals_retired::p_smd
+            .get()
+            .cast_const()
+            .cast::<i32>()
     }
     #[inline(always)]
     pub(crate) fn redraw_command() -> *mut bool {
-        (&raw mut crate::startup::globals_retired::redraw_cmdline).cast::<bool>()
+        crate::startup::globals_retired::redraw_cmdline
+            .get()
+            .cast::<bool>()
     }
 }
 #[inline]
@@ -833,7 +898,9 @@ pub unsafe extern "C" fn reovim_vgetorpeek(advance: bool) -> i32 {
                         || *rh_hf::lazy_redraw() != 0)
                         && *crate::input::state::state_hf::mode() & 8 == 0
                         && advance
-                        && *((&raw const crate::startup::globals_retired::must_redraw)
+                        && *(crate::startup::globals_retired::must_redraw
+                            .get()
+                            .cast_const()
                             .cast::<i32>())
                             != 0
                         && !*crate::input::state::state_hf::wait_return()

@@ -24,7 +24,7 @@ unsafe fn find(mut p: *mut u8, target: u8) -> *mut u8 {
 
 unsafe fn state(eap: *mut c_void, cmd: *mut Command) -> ExpansionState {
     unsafe {
-        let modifiers: *mut c_void = (&raw mut globals_retired::cmdmod).cast();
+        let modifiers: *mut c_void = globals_retired::cmdmod.get().cast();
         ExpansionState {
             argument: load(eap, retired::EA_ARG),
             arguments: load(eap, retired::EA_ARGS),
@@ -157,7 +157,8 @@ pub unsafe extern "C-unwind" fn reovim_do_ucmd(eap: *mut c_void, preview: bool) 
             buffer = reovim_base::allocation::ops::malloc(total + 1).cast::<u8>();
         }
         let restore = (*cmd).flags & retired::ATTRIBUTE_MASKS[2] == 0;
-        let context = (&raw mut globals_retired::current_sctx)
+        let context = globals_retired::current_sctx
+            .get()
             .cast::<crate::value::abi_types::ScriptContext>();
         let saved = ptr::read(context);
         if restore {

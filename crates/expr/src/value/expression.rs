@@ -13,11 +13,14 @@ pub(crate) struct ExpressionFrame {
 impl ExpressionFrame {
     #[inline(always)]
     fn did_emsg(&self) -> *mut i32 {
-        (&raw mut crate::startup::globals_retired::did_emsg).cast()
+        crate::startup::globals_retired::did_emsg.get().cast()
     }
     #[inline(always)]
     fn called_emsg(&self) -> *const i32 {
-        (&raw const crate::startup::globals_retired::called_emsg).cast()
+        crate::startup::globals_retired::called_emsg
+            .get()
+            .cast_const()
+            .cast()
     }
     #[inline]
     unsafe fn variable(&self, which: usize) -> *mut Value {
@@ -327,8 +330,16 @@ unsafe fn cluster(_e: &ExpressionFrame, p: *const u8) -> usize {
             0,
             false,
             crate::value::expression::evaluator::retired::hosts::utf8proc_grapheme_break_stateful,
-            *(&raw const crate::startup::globals_retired::p_arshape).cast::<i32>() != 0
-                && *(&raw const crate::startup::globals_retired::p_tbidi).cast::<i32>() == 0,
+            *crate::startup::globals_retired::p_arshape
+                .get()
+                .cast_const()
+                .cast::<i32>()
+                != 0
+                && *crate::startup::globals_retired::p_tbidi
+                    .get()
+                    .cast_const()
+                    .cast::<i32>()
+                    == 0,
         ) as usize
     }
 }
@@ -1156,7 +1167,7 @@ expression!(f_reverse, reovim_f_reverse, (e, args: *mut Value, ret: *mut Value) 
                 }
                 blob_set_ret(ret, b);
             }
-            STRING=>{ (*ret).kind=STRING; (*ret).data.string=if (*args).data.string.is_null(){ptr::null_mut()}else{crate::text_unicode::reovim_text_reverse_clusters((*args).data.string,crate::value::expression::evaluator::retired::hosts::utf8proc_grapheme_break_stateful,*(&raw const crate::startup::globals_retired::p_arshape).cast::<i32>() != 0 && *(&raw const crate::startup::globals_retired::p_tbidi).cast::<i32>() == 0,crate::value::expression::evaluator::retired::hosts::xmalloc)}; },
+            STRING=>{ (*ret).kind=STRING; (*ret).data.string=if (*args).data.string.is_null(){ptr::null_mut()}else{crate::text_unicode::reovim_text_reverse_clusters((*args).data.string,crate::value::expression::evaluator::retired::hosts::utf8proc_grapheme_break_stateful,*crate::startup::globals_retired::p_arshape.get().cast_const().cast::<i32>() != 0 && *crate::startup::globals_retired::p_tbidi.get().cast_const().cast::<i32>() == 0,crate::value::expression::evaluator::retired::hosts::xmalloc)}; },
             LIST=>{ let l=(*args).data.list; if !value_check_lock(e,if l.is_null(){2}else{(*l).lock},c"reverse() argument".as_ptr().cast(),crate::value::TV_TRANSLATE) { list_reverse(l); (*ret).kind=LIST; (*ret).data.list=l; if !l.is_null(){(*l).refs+=1;} } },
             _=>unreachable!(),
         }

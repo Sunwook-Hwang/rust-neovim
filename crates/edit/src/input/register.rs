@@ -45,7 +45,7 @@ pub mod reg_hf {
     }
     #[inline(always)]
     pub(crate) fn restart_edit() -> *mut i32 {
-        (&raw mut crate::startup::globals_retired::restart_edit).cast()
+        crate::startup::globals_retired::restart_edit.get().cast()
     }
     #[inline(always)]
     pub(crate) fn last_executed() -> *mut i32 {
@@ -53,31 +53,41 @@ pub mod reg_hf {
     }
     #[inline(always)]
     pub(crate) fn last_command() -> *const *mut u8 {
-        (&raw const crate::startup::globals_retired::last_cmdline).cast()
+        crate::startup::globals_retired::last_cmdline
+            .get()
+            .cast_const()
+            .cast()
     }
     #[inline(always)]
     pub(crate) fn new_command() -> *mut *mut u8 {
-        (&raw mut crate::startup::globals_retired::new_last_cmdline).cast()
+        crate::startup::globals_retired::new_last_cmdline
+            .get()
+            .cast()
     }
     #[inline(always)]
     pub(crate) fn visual_active() -> *const bool {
-        (&raw const crate::startup::globals_retired::VIsual_active).cast()
+        crate::startup::globals_retired::VIsual_active
+            .get()
+            .cast_const()
+            .cast()
     }
     #[inline(always)]
     pub(crate) fn executing() -> *mut i32 {
-        (&raw mut crate::startup::globals_retired::reg_executing).cast()
+        crate::startup::globals_retired::reg_executing.get().cast()
     }
     #[inline(always)]
     pub(crate) fn pending_execution_end() -> *mut bool {
-        (&raw mut crate::startup::globals_retired::pending_end_reg_executing).cast()
+        crate::startup::globals_retired::pending_end_reg_executing
+            .get()
+            .cast()
     }
     #[inline(always)]
     pub(crate) fn recording() -> *mut i32 {
-        (&raw mut crate::startup::globals_retired::reg_recording).cast()
+        crate::startup::globals_retired::reg_recording.get().cast()
     }
     #[inline(always)]
     pub(crate) fn recorded() -> *mut i32 {
-        (&raw mut crate::startup::globals_retired::reg_recorded).cast()
+        crate::startup::globals_retired::reg_recorded.get().cast()
     }
     #[inline(always)]
     pub(crate) fn recording_name() -> *mut i32 {
@@ -85,7 +95,10 @@ pub mod reg_hf {
     }
     #[inline(always)]
     pub(crate) fn command_height() -> *const i64 {
-        (&raw const crate::startup::globals_retired::p_ch).cast()
+        crate::startup::globals_retired::p_ch
+            .get()
+            .cast_const()
+            .cast()
     }
     #[inline(always)]
     pub(crate) fn recording_events() -> [i32; 3] {

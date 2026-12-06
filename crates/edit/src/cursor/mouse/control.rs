@@ -19,12 +19,19 @@ pub struct Command {
 }
 unsafe fn scroll(cap: *mut Command) {
     unsafe {
-        let modifiers = (&raw const crate::startup::globals_retired::mod_mask).cast::<i32>();
+        let modifiers = crate::startup::globals_retired::mod_mask
+            .get()
+            .cast_const()
+            .cast::<i32>();
         let state = (&raw const crate::startup::globals_retired::State).cast::<i32>();
-        let vertical =
-            (&raw const crate::startup::globals_retired::p_mousescroll_vert).cast::<i64>();
-        let horizontal =
-            (&raw const crate::startup::globals_retired::p_mousescroll_hor).cast::<i64>();
+        let vertical = crate::startup::globals_retired::p_mousescroll_vert
+            .get()
+            .cast_const()
+            .cast::<i64>();
+        let horizontal = crate::startup::globals_retired::p_mousescroll_hor
+            .get()
+            .cast_const()
+            .cast::<i64>();
         let shifted = *modifiers & 6 != 0;
         if (*cap).argument == 1 || (*cap).argument == 0 {
             if *state & 1 != 0 && shifted {
@@ -176,7 +183,9 @@ pub unsafe extern "C" fn reovim_mouse_tab_close(number: i32) {
 /// Mouse column indexes the live tab-page click definition array.
 pub unsafe extern "C" fn reovim_move_tab_to_mouse() {
     unsafe {
-        let tab_clicks = (&raw const crate::startup::globals_retired::tab_page_click_defs)
+        let tab_clicks = crate::startup::globals_retired::tab_page_click_defs
+            .get()
+            .cast_const()
             .cast::<*mut crate::value::abi_types::ClickDefinition>();
         let n = (*(*tab_clicks).add(*mouse_col() as usize)).tab;
         crate::value::window::reovim_tabpage_move(if n <= 0 {

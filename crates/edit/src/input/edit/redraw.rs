@@ -50,11 +50,13 @@ pub unsafe extern "C" fn reovim_ins_redraw(ready: bool) {
             return;
         }
         let position = *cursor();
-        let last = *(&raw mut crate::startup::globals_retired::last_cursormoved)
+        let last = *crate::startup::globals_retired::last_cursormoved
+            .get()
             .cast::<crate::value::mbyte::Position>();
         if ready
             && crate::input::edit::text::has_event(EVENTS[0])
-            && (*(&raw mut crate::startup::globals_retired::last_cursormoved_win)
+            && (*crate::startup::globals_retired::last_cursormoved_win
+                .get()
                 .cast::<*mut core::ffi::c_void>()
                 != *crate::input::buffer::buffer_hf::current_window()
                 || last.line != position.line
@@ -63,16 +65,22 @@ pub unsafe extern "C" fn reovim_ins_redraw(ready: bool) {
             && !crate::input::complete::host::popup_visible()
         {
             if syntax(*crate::input::buffer::buffer_hf::current_window())
-                && *((&raw const crate::startup::globals_retired::must_redraw).cast::<i32>()) != 0
+                && *(crate::startup::globals_retired::must_redraw
+                    .get()
+                    .cast_const()
+                    .cast::<i32>())
+                    != 0
             {
                 screen();
             }
             cursor_want();
             super::controller::reovim_ins_apply_autocmds(EVENTS[0]);
-            *(&raw mut crate::startup::globals_retired::last_cursormoved_win)
+            *crate::startup::globals_retired::last_cursormoved_win
+                .get()
                 .cast::<*mut core::ffi::c_void>() =
                 *crate::input::buffer::buffer_hf::current_window();
-            *(&raw mut crate::startup::globals_retired::last_cursormoved)
+            *crate::startup::globals_retired::last_cursormoved
+                .get()
                 .cast::<crate::value::mbyte::Position>() = *cursor();
         }
         for index in 0..2 {
@@ -134,31 +142,65 @@ pub unsafe extern "C" fn reovim_ins_redraw(ready: bool) {
         );
         clear_popup();
         cursor_info(false);
-        if *((&raw const crate::startup::globals_retired::must_redraw).cast::<i32>()) != 0 {
+        if *(crate::startup::globals_retired::must_redraw
+            .get()
+            .cast_const()
+            .cast::<i32>())
+            != 0
+        {
             screen();
         } else {
             status();
             if *([
-                (&raw const crate::startup::globals_retired::clear_cmdline).cast::<bool>(),
-                (&raw const crate::startup::globals_retired::redraw_cmdline).cast::<bool>(),
-                (&raw const crate::startup::globals_retired::redraw_mode).cast::<bool>(),
+                crate::startup::globals_retired::clear_cmdline
+                    .get()
+                    .cast_const()
+                    .cast::<bool>(),
+                crate::startup::globals_retired::redraw_cmdline
+                    .get()
+                    .cast_const()
+                    .cast::<bool>(),
+                crate::startup::globals_retired::redraw_mode
+                    .get()
+                    .cast_const()
+                    .cast::<bool>(),
             ])[0]
                 || *([
-                    (&raw const crate::startup::globals_retired::clear_cmdline).cast::<bool>(),
-                    (&raw const crate::startup::globals_retired::redraw_cmdline).cast::<bool>(),
-                    (&raw const crate::startup::globals_retired::redraw_mode).cast::<bool>(),
+                    crate::startup::globals_retired::clear_cmdline
+                        .get()
+                        .cast_const()
+                        .cast::<bool>(),
+                    crate::startup::globals_retired::redraw_cmdline
+                        .get()
+                        .cast_const()
+                        .cast::<bool>(),
+                    crate::startup::globals_retired::redraw_mode
+                        .get()
+                        .cast_const()
+                        .cast::<bool>(),
                 ])[1]
                 || *([
-                    (&raw const crate::startup::globals_retired::clear_cmdline).cast::<bool>(),
-                    (&raw const crate::startup::globals_retired::redraw_cmdline).cast::<bool>(),
-                    (&raw const crate::startup::globals_retired::redraw_mode).cast::<bool>(),
+                    crate::startup::globals_retired::clear_cmdline
+                        .get()
+                        .cast_const()
+                        .cast::<bool>(),
+                    crate::startup::globals_retired::redraw_cmdline
+                        .get()
+                        .cast_const()
+                        .cast::<bool>(),
+                    crate::startup::globals_retired::redraw_mode
+                        .get()
+                        .cast_const()
+                        .cast::<bool>(),
                 ])[2]
             {
                 crate::input::edit::controller::show_mode();
             }
         }
         crate::input::edit::controller::set_cursor();
-        *(&raw mut crate::startup::globals_retired::emsg_on_display).cast::<bool>() = false;
+        *crate::startup::globals_retired::emsg_on_display
+            .get()
+            .cast::<bool>() = false;
     }
 }
 

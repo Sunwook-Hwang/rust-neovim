@@ -91,7 +91,11 @@ unsafe fn autocmd(event: i32, name: *mut u8) -> bool {
 }
 unsafe fn verbose(kind: i32, name: *const u8) {
     unsafe {
-        if *(&raw mut crate::startup::globals_retired::p_verbose).cast::<i64>() > 1 {
+        if *crate::startup::globals_retired::p_verbose
+            .get()
+            .cast::<i64>()
+            > 1
+        {
             verbose_enter();
             (super::retired::engine_host().message)(kind, name);
             verbose_leave();
@@ -177,7 +181,9 @@ unsafe fn source_vim(cookie: *mut Cookie) -> *mut u8 {
             convert_setup(
                 conversion,
                 c"utf-8".as_ptr().cast_mut().cast(),
-                *(&raw mut crate::startup::globals_retired::p_enc).cast::<*mut u8>(),
+                *crate::startup::globals_retired::p_enc
+                    .get()
+                    .cast::<*mut u8>(),
             );
             let text = line.add(3);
             let converted = string_convert(conversion.cast_const(), text, ptr::null_mut());
@@ -224,8 +230,9 @@ pub(crate) unsafe fn reovim_do_source_ext(
         assert_eq!(size_of::<Cookie>(), h.cookie_size);
         assert_eq!(offset_of!(Cookie, conversion), h.conv_offset);
         let mut cookie: Cookie = core::mem::zeroed();
-        let saved_break_level =
-            *(&raw mut crate::startup::globals_retired::debug_break_level).cast::<i32>();
+        let saved_break_level = *crate::startup::globals_retired::debug_break_level
+            .get()
+            .cast::<i32>();
         let mut name = if fname.is_null() {
             debug_assert!(text.is_null());
             super::commands::reovim_do_source_buffer_init(
@@ -291,32 +298,45 @@ pub(crate) unsafe fn reovim_do_source_ext(
         }
         #[cfg(windows)]
         {
-            let p_ffs = *(&raw mut crate::startup::globals_retired::p_ffs).cast::<*const u8>();
+            let p_ffs = *crate::startup::globals_retired::p_ffs
+                .get()
+                .cast::<*const u8>();
             cookie.fileformat = if *p_ffs == 0 { 1 } else { -1 };
         }
         cookie.breakpoint = dbg_find_breakpoint(true, name, 0);
         cookie.filename = name;
-        cookie.tick = *(&raw mut crate::startup::globals_retired::debug_tick).cast::<i32>();
-        cookie.level = *(&raw mut crate::startup::globals_retired::ex_nesting_level).cast::<i32>();
+        cookie.tick = *crate::startup::globals_retired::debug_tick
+            .get()
+            .cast::<i32>();
+        cookie.level = *crate::startup::globals_retired::ex_nesting_level
+            .get()
+            .cast::<i32>();
 
-        let timed =
-            !(*(&raw mut crate::startup::globals_retired::time_fd).cast::<*mut c_void>()).is_null();
+        let timed = !(*crate::startup::globals_retired::time_fd
+            .get()
+            .cast::<*mut c_void>())
+        .is_null();
         let (mut relative, mut start, mut wait) = (0, 0, 0);
         if timed {
             crate::upcalls_features::reovim_upcall_feat_prof_time_push(&mut relative, &mut start);
         }
-        let profiling =
-            *(&raw mut crate::startup::globals_retired::do_profiling).cast::<i32>() == 1;
+        let profiling = *crate::startup::globals_retired::do_profiling
+            .get()
+            .cast::<i32>()
+            == 1;
         if profiling {
             crate::upcalls_features::reovim_upcall_feat_prof_child_enter(&mut wait);
         }
         let mut call = MaybeUninit::<SavedCall>::uninit();
         save_funccal(call.as_mut_ptr());
-        let saved_context =
-            *(&raw mut crate::startup::globals_retired::current_sctx).cast::<ScriptContext>();
+        let saved_context = *crate::startup::globals_retired::current_sctx
+            .get()
+            .cast::<ScriptContext>();
         *h.sequence += 1;
-        (*(&raw mut crate::startup::globals_retired::current_sctx).cast::<ScriptContext>())
-            .sequence = *h.sequence;
+        (*crate::startup::globals_retired::current_sctx
+            .get()
+            .cast::<ScriptContext>())
+        .sequence = *h.sequence;
         let mut item = ptr::null_mut();
         if sid > 0 {
             item = script(sid);
@@ -334,14 +354,20 @@ pub(crate) unsafe fn reovim_do_source_ext(
         }
         if text.is_null()
             || !super::scripts::reovim_script_is_lua(
-                (*(&raw mut crate::startup::globals_retired::current_sctx).cast::<ScriptContext>())
-                    .id,
+                (*crate::startup::globals_retired::current_sctx
+                    .get()
+                    .cast::<ScriptContext>())
+                .id,
             )
         {
-            (*(&raw mut crate::startup::globals_retired::current_sctx).cast::<ScriptContext>())
-                .id = sid;
-            (*(&raw mut crate::startup::globals_retired::current_sctx).cast::<ScriptContext>())
-                .line = 0;
+            (*crate::startup::globals_retired::current_sctx
+                .get()
+                .cast::<ScriptContext>())
+            .id = sid;
+            (*crate::startup::globals_retired::current_sctx
+                .get()
+                .cast::<ScriptContext>())
+            .line = 0;
         }
         reovim_estack_push(
             1,
@@ -374,7 +400,8 @@ pub(crate) unsafe fn reovim_do_source_ext(
                     if self.timed {
                         crate::upcalls_features::reovim_upcall_feat_prof_time_pop(self.relative);
                     }
-                    *(&raw mut crate::startup::globals_retired::current_sctx)
+                    *crate::startup::globals_retired::current_sctx
+                        .get()
                         .cast::<ScriptContext>() = self.saved_context;
                     restore_funccal();
                     if self.profiling {
@@ -425,14 +452,18 @@ pub(crate) unsafe fn reovim_do_source_ext(
             // A recursive source may grow the script table.
             finish_profile(
                 script(
-                    (*(&raw mut crate::startup::globals_retired::current_sctx)
+                    (*crate::startup::globals_retired::current_sctx
+                        .get()
                         .cast::<ScriptContext>())
                     .id,
                 ),
                 wait,
             );
         }
-        if *(&raw mut crate::startup::globals_retired::got_int).cast::<bool>() {
+        if *crate::startup::globals_retired::got_int
+            .get()
+            .cast::<bool>()
+        {
             (h.message)(4, ptr::null());
         }
         reovim_estack_pop();
@@ -441,16 +472,27 @@ pub(crate) unsafe fn reovim_do_source_ext(
             (h.time_message)(fname, &mut start);
             crate::upcalls_features::reovim_upcall_feat_prof_time_pop(relative);
         }
-        let post = !*(&raw mut crate::startup::globals_retired::got_int).cast::<bool>();
+        let post = !*crate::startup::globals_retired::got_int
+            .get()
+            .cast::<bool>();
         if saved_break_level
-            > *(&raw mut crate::startup::globals_retired::ex_nesting_level).cast::<i32>()
-            && *(&raw mut crate::startup::globals_retired::debug_break_level).cast::<i32>()
-                == *(&raw mut crate::startup::globals_retired::ex_nesting_level).cast::<i32>()
+            > *crate::startup::globals_retired::ex_nesting_level
+                .get()
+                .cast::<i32>()
+            && *crate::startup::globals_retired::debug_break_level
+                .get()
+                .cast::<i32>()
+                == *crate::startup::globals_retired::ex_nesting_level
+                    .get()
+                    .cast::<i32>()
         {
-            *(&raw mut crate::startup::globals_retired::debug_break_level).cast::<i32>() += 1;
+            *crate::startup::globals_retired::debug_break_level
+                .get()
+                .cast::<i32>() += 1;
         }
-        *(&raw mut crate::startup::globals_retired::current_sctx).cast::<ScriptContext>() =
-            saved_context;
+        *crate::startup::globals_retired::current_sctx
+            .get()
+            .cast::<ScriptContext>() = saved_context;
         restore_funccal();
         if profiling {
             crate::upcalls_features::reovim_upcall_feat_prof_child_exit(&mut wait);

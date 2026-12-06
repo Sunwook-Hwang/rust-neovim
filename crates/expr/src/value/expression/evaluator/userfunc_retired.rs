@@ -95,11 +95,11 @@ thread_local! {
     static USER_RUNTIME_TLS: core::cell::UnsafeCell<UserRuntime> = const {
         core::cell::UnsafeCell::new(UserRuntime {
             depth: ptr::null_mut(),
-            max_depth: (&raw const globals_retired::p_mfd).cast(),
-            nesting: (&raw mut globals_retired::ex_nesting_level).cast(),
-            redraw_disabled: (&raw mut globals_retired::RedrawingDisabled).cast(),
-            try_level: (&raw const globals_retired::trylevel).cast(),
-            no_wait: (&raw mut globals_retired::no_wait_return).cast(),
+            max_depth: globals_retired::p_mfd.get().cast_const().cast(),
+            nesting: globals_retired::ex_nesting_level.get().cast(),
+            redraw_disabled: globals_retired::RedrawingDisabled.get().cast(),
+            try_level: globals_retired::trylevel.get().cast_const().cast(),
+            no_wait: globals_retired::no_wait_return.get().cast(),
         })
     };
 }
@@ -299,11 +299,11 @@ pub mod def_host_fns {
 
     #[inline(always)]
     pub fn command_row() -> *mut i32 {
-        (&raw mut globals_retired::cmdline_row).cast()
+        globals_retired::cmdline_row.get().cast()
     }
     #[inline(always)]
     pub fn message_row() -> *const i32 {
-        (&raw const globals_retired::msg_row).cast()
+        globals_retired::msg_row.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn number() -> *mut i32 {
@@ -336,15 +336,15 @@ pub mod user_host {
     }
     #[inline(always)]
     pub fn want_gc() -> *mut bool {
-        (&raw mut globals_retired::want_garbage_collect).cast()
+        globals_retired::want_garbage_collect.get().cast()
     }
     #[inline(always)]
     pub fn backtrace() -> *mut i32 {
-        (&raw mut globals_retired::debug_backtrace_level).cast()
+        globals_retired::debug_backtrace_level.get().cast()
     }
     #[inline(always)]
     pub fn did_emsg() -> *const i32 {
-        (&raw const globals_retired::did_emsg).cast()
+        globals_retired::did_emsg.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn funcargs() -> *mut GArray {
@@ -364,7 +364,7 @@ pub mod user_host {
     }
     #[inline(always)]
     pub fn script_context() -> *const parser::ScriptContext {
-        (&raw const globals_retired::current_sctx).cast()
+        globals_retired::current_sctx.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn modified_error() -> *const u8 {
@@ -372,43 +372,43 @@ pub mod user_host {
     }
     #[inline(always)]
     pub fn debug_tick() -> *const i32 {
-        (&raw const globals_retired::debug_tick).cast()
+        globals_retired::debug_tick.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn profiling() -> *const i32 {
-        (&raw const globals_retired::do_profiling).cast()
+        globals_retired::do_profiling.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn script_id() -> *const i32 {
-        (&raw const globals_retired::current_sctx).cast()
+        globals_retired::current_sctx.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn io_buffer() -> *mut u8 {
-        (&raw mut globals_retired::IObuff).cast()
+        globals_retired::IObuff.get().cast()
     }
     #[inline(always)]
     pub fn thrown() -> *const bool {
-        (&raw const globals_retired::did_throw).cast()
+        globals_retired::did_throw.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn severe() -> *mut bool {
-        (&raw mut globals_retired::emsg_severe).cast()
+        globals_retired::emsg_severe.get().cast()
     }
     #[inline(always)]
     pub fn key_typed() -> *const bool {
-        (&raw const globals_retired::KeyTyped).cast()
+        globals_retired::KeyTyped.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn wait_return() -> *mut bool {
-        (&raw mut globals_retired::need_wait_return).cast()
+        globals_retired::need_wait_return.get().cast()
     }
     #[inline(always)]
     pub fn message_scroll() -> *mut i32 {
-        (&raw mut globals_retired::msg_scroll).cast()
+        globals_retired::msg_scroll.get().cast()
     }
     #[inline(always)]
     pub fn lines_left() -> *mut i32 {
-        (&raw mut globals_retired::lines_left).cast()
+        globals_retired::lines_left.get().cast()
     }
     #[inline(always)]
     pub fn rows() -> *const i32 {
@@ -416,7 +416,7 @@ pub mod user_host {
     }
     #[inline(always)]
     pub fn verbose() -> *const i64 {
-        (&raw const globals_retired::p_verbose).cast()
+        globals_retired::p_verbose.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn script_count() -> *const i32 {

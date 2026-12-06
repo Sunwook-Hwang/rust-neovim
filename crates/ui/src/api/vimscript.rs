@@ -93,7 +93,9 @@ unsafe fn reset(depth: *mut i32) {
     unsafe {
         if *depth == 0 {
             *crate::api::helpers::helpers_hf::force_abort() = false;
-            *(&raw mut crate::startup::globals_retired::suppress_errthrow).cast::<bool>() = false;
+            *crate::startup::globals_retired::suppress_errthrow
+                .get()
+                .cast::<bool>() = false;
             *crate::api::helpers::helpers_hf::throwing() = false;
             *crate::api::helpers::helpers_hf::emsg() = 0;
         }
@@ -104,10 +106,22 @@ unsafe fn exec_impl(id: u64, src: String, o: *const ExecOptions, e: *mut Error) 
     unsafe {
         let output = (*o).output;
         let (silent, redirect, capture, column) = (
-            *(&raw const crate::startup::globals_retired::msg_silent).cast::<i32>(),
-            *(&raw const crate::startup::globals_retired::redir_off).cast::<bool>(),
-            *(&raw const crate::startup::globals_retired::capture_ga).cast::<*mut GArray>(),
-            *(&raw const crate::startup::globals_retired::msg_col).cast::<i32>(),
+            *crate::startup::globals_retired::msg_silent
+                .get()
+                .cast_const()
+                .cast::<i32>(),
+            *crate::startup::globals_retired::redir_off
+                .get()
+                .cast_const()
+                .cast::<bool>(),
+            *crate::startup::globals_retired::capture_ga
+                .get()
+                .cast_const()
+                .cast::<*mut GArray>(),
+            *crate::startup::globals_retired::msg_col
+                .get()
+                .cast_const()
+                .cast::<i32>(),
         );
         let mut local = GArray {
             len: 0,
@@ -117,15 +131,20 @@ unsafe fn exec_impl(id: u64, src: String, o: *const ExecOptions, e: *mut Error) 
             data: ptr::null_mut(),
         };
         if output {
-            *(&raw mut crate::startup::globals_retired::capture_ga).cast::<*mut GArray>() =
-                &mut local;
+            *crate::startup::globals_retired::capture_ga
+                .get()
+                .cast::<*mut GArray>() = &mut local;
         }
         let mut state = mem::zeroed();
         begin(&mut state);
         if output {
-            *(&raw mut crate::startup::globals_retired::msg_silent).cast::<i32>() += 1;
-            *(&raw mut crate::startup::globals_retired::redir_off).cast::<bool>() = false;
-            *(&raw mut crate::startup::globals_retired::msg_col).cast::<i32>() = 0;
+            *crate::startup::globals_retired::msg_silent
+                .get()
+                .cast::<i32>() += 1;
+            *crate::startup::globals_retired::redir_off
+                .get()
+                .cast::<bool>() = false;
+            *crate::startup::globals_retired::msg_col.get().cast::<i32>() = 0;
         }
         struct ExecCleanup {
             output: bool,
@@ -147,14 +166,16 @@ unsafe fn exec_impl(id: u64, src: String, o: *const ExecOptions, e: *mut Error) 
                 // SAFETY: Unwind-only cleanup restoring globals that pointed at stack locals in `exec_impl`.
                 unsafe {
                     if self.output {
-                        *(&raw mut crate::startup::globals_retired::capture_ga)
+                        *crate::startup::globals_retired::capture_ga
+                            .get()
                             .cast::<*mut GArray>() = self.capture;
-                        *(&raw mut crate::startup::globals_retired::msg_silent).cast::<i32>() =
-                            self.silent;
-                        *(&raw mut crate::startup::globals_retired::redir_off).cast::<bool>() =
-                            self.redirect;
-                        *(&raw mut crate::startup::globals_retired::msg_col).cast::<i32>() =
-                            self.column;
+                        *crate::startup::globals_retired::msg_silent
+                            .get()
+                            .cast::<i32>() = self.silent;
+                        *crate::startup::globals_retired::redir_off
+                            .get()
+                            .cast::<bool>() = self.redirect;
+                        *crate::startup::globals_retired::msg_col.get().cast::<i32>() = self.column;
                     }
                     *crate::api::helpers::helpers_hf::script() = self.context;
                     end(&*self.state, self.err);
@@ -180,10 +201,16 @@ unsafe fn exec_impl(id: u64, src: String, o: *const ExecOptions, e: *mut Error) 
         source_text(src.data, c"nvim_exec2()".as_ptr().cast_mut().cast());
         cleanup.armed = false;
         if output {
-            *(&raw mut crate::startup::globals_retired::capture_ga).cast::<*mut GArray>() = capture;
-            *(&raw mut crate::startup::globals_retired::msg_silent).cast::<i32>() = silent;
-            *(&raw mut crate::startup::globals_retired::redir_off).cast::<bool>() = redirect;
-            *(&raw mut crate::startup::globals_retired::msg_col).cast::<i32>() = column;
+            *crate::startup::globals_retired::capture_ga
+                .get()
+                .cast::<*mut GArray>() = capture;
+            *crate::startup::globals_retired::msg_silent
+                .get()
+                .cast::<i32>() = silent;
+            *crate::startup::globals_retired::redir_off
+                .get()
+                .cast::<bool>() = redirect;
+            *crate::startup::globals_retired::msg_col.get().cast::<i32>() = column;
         }
         *crate::api::helpers::helpers_hf::script() = context;
         end(&state, e);
@@ -262,10 +289,14 @@ unsafe fn eval(expr: String, a: *mut Arena, e: *mut Error) -> Object {
             expr.data,
             &mut value,
             ptr::null_mut(),
-            (&raw mut crate::startup::globals_retired::EVALARG_EVALUATE).cast::<EvalArg>(),
+            crate::startup::globals_retired::EVALARG_EVALUATE
+                .get()
+                .cast::<EvalArg>(),
         );
         evaluator::reovim_clear_evalarg(
-            (&raw mut crate::startup::globals_retired::EVALARG_EVALUATE).cast::<EvalArg>(),
+            crate::startup::globals_retired::EVALARG_EVALUATE
+                .get()
+                .cast::<EvalArg>(),
             ptr::null_mut(),
         );
         end(&s, e);
@@ -386,10 +417,14 @@ unsafe fn call_dict(
                     input.data.string.data,
                     &mut value,
                     ptr::null_mut(),
-                    (&raw mut crate::startup::globals_retired::EVALARG_EVALUATE).cast::<EvalArg>(),
+                    crate::startup::globals_retired::EVALARG_EVALUATE
+                        .get()
+                        .cast::<EvalArg>(),
                 );
                 evaluator::reovim_clear_evalarg(
-                    (&raw mut crate::startup::globals_retired::EVALARG_EVALUATE).cast::<EvalArg>(),
+                    crate::startup::globals_retired::EVALARG_EVALUATE
+                        .get()
+                        .cast::<EvalArg>(),
                     ptr::null_mut(),
                 );
                 end(&s, e);

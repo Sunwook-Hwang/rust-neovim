@@ -1568,7 +1568,7 @@ pub mod host_fns {
         unsafe {
             crate::upcalls_l2::reovim_upcall_l2_diff_buf_delete(
                 buffer,
-                (&raw mut super::need_diff_redraw).cast(),
+                super::need_diff_redraw.get().cast(),
                 super::UPDATE_VALID,
             )
         }

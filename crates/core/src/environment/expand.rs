@@ -121,7 +121,7 @@ unsafe fn substitute(src: &[u8], dst: *mut u8, room: usize, esc: bool) -> Option
         }
         #[cfg(windows)]
         {
-            if crate::autocmd::retired::p_ssl != 0
+            if *crate::autocmd::retired::p_ssl.get() != 0
                 && !super::strchr(value.text, i32::from(b'\\')).is_null()
             {
                 value = Value::allocated(crate::allocation::xstrdup(value.text));

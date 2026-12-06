@@ -21,7 +21,7 @@ pub unsafe extern "C" fn reovim_jobwait_stopped(proc: *mut c_void) -> bool {
 }
 /// `multiqueue_new(loop_on_put, &main_loop)`.
 pub unsafe extern "C" fn reovim_jobwait_queue() -> *mut c_void {
-    unsafe { multiqueue_new(loop_on_put, (&raw mut main_loop).cast()) }
+    unsafe { multiqueue_new(loop_on_put, main_loop.get().cast()) }
 }
 /// `emsg(_(e_invarg))`.
 pub unsafe extern "C" fn reovim_jobwait_invalid() {
@@ -32,7 +32,11 @@ pub unsafe extern "C" fn reovim_jobwait_invalid() {
 
 /// `main_loop.events`, the queue job-wait drains while it blocks.
 pub(super) fn main_events() -> *const *mut c_void {
-    (&raw const main_loop).wrapping_byte_add(LOOP_EVENTS).cast()
+    main_loop
+        .get()
+        .cast_const()
+        .wrapping_byte_add(LOOP_EVENTS)
+        .cast()
 }
 
 funcs_retired::builtin_wrappers!(@nohost;

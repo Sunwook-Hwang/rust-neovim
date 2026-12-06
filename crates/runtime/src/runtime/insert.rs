@@ -47,7 +47,10 @@ fn after_component(buf: &[u8]) -> bool {
 unsafe fn positions(root: &CStr) -> Option<(usize, Option<usize>)> {
     unsafe {
         let mut scratch = vec![0; path_limit()];
-        let start = *(&raw const crate::startup::globals_retired::p_rtp).cast::<*mut u8>();
+        let start = *crate::startup::globals_retired::p_rtp
+            .get()
+            .cast_const()
+            .cast::<*mut u8>();
         let mut cursor = start;
         let mut insertion = None;
         while *cursor != 0 {
@@ -149,7 +152,11 @@ pub(super) unsafe fn reovim_add_pack_dir_to_rtp(fname: *mut u8, is_pack: bool) -
             reovim_os_isdir(afterdir)
         };
         let old = CStr::from_ptr(
-            (*(&raw const crate::startup::globals_retired::p_rtp).cast::<*mut u8>()).cast(),
+            (*crate::startup::globals_retired::p_rtp
+                .get()
+                .cast_const()
+                .cast::<*mut u8>())
+            .cast(),
         )
         .to_bytes();
         let file = CStr::from_ptr(fname.cast()).to_bytes();

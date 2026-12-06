@@ -118,7 +118,7 @@ pub(crate) unsafe fn reovim_signal_init() {
         for (i, &num) in SIGNAL_NUMBERS.iter().enumerate() {
             if num >= 0 || i <= TSTP {
                 init(
-                    (&raw mut crate::startup::globals_retired::main_loop).cast(),
+                    crate::startup::globals_retired::main_loop.get().cast(),
                     watcher_ptr(i),
                     ptr::null_mut(),
                 );
@@ -203,7 +203,7 @@ fn signal_name(signum: i32) -> &'static CStr {
 unsafe fn deadly_signal(signum: i32) -> ! {
     unsafe {
         crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_nr(VV_DYING, 1);
-        *(&raw mut crate::startup::globals_retired::v_dying).cast::<i32>() = 1;
+        *crate::startup::globals_retired::v_dying.get().cast::<i32>() = 1;
         let name = signal_name(signum);
         crate::logging::log_fmt(
             2,
@@ -213,14 +213,18 @@ unsafe fn deadly_signal(signum: i32) -> ! {
             true,
             format_args!("got signal {signum} ({})", name.to_string_lossy()),
         );
-        let io_buf = (&raw mut crate::startup::globals_retired::IObuff).cast::<u8>();
+        let io_buf = crate::startup::globals_retired::IObuff.get().cast::<u8>();
         snprintf(
             io_buf,
             IOSIZE,
             c"Nvim: Caught deadly signal '%s'\n".as_ptr().cast(),
             name.as_ptr(),
         );
-        if *(&raw const crate::startup::globals_retired::p_awa).cast::<i32>() != 0
+        if *crate::startup::globals_retired::p_awa
+            .get()
+            .cast_const()
+            .cast::<i32>()
+            != 0
             && signum != SIGNAL_NUMBERS[INT]
             && signum != SIGNAL_NUMBERS[TERM]
         {
@@ -240,7 +244,12 @@ unsafe extern "C" fn on_signal(_watcher: *mut c_void, signum: i32, _data: *mut c
             }
             Some(PIPE) => {}
             Some(TSTP) => {
-                if *(&raw const crate::startup::globals_retired::p_awa).cast::<i32>() != 0 {
+                if *crate::startup::globals_retired::p_awa
+                    .get()
+                    .cast_const()
+                    .cast::<i32>()
+                    != 0
+                {
                     reovim_upcall_l4e_cmd_autowrite_all();
                 }
             }

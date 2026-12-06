@@ -124,7 +124,9 @@ unsafe fn merge_local(w: &mut WriterState, entry: &mut Entry, part: *mut u8) {
                 reovim_shada_free_shada_entry(target);
             }
         } else {
-            let mut buf = *(&raw mut crate::startup::globals_retired::firstbuf).cast::<Native>();
+            let mut buf = *crate::startup::globals_retired::firstbuf
+                .get()
+                .cast::<Native>();
             while !buf.is_null() {
                 let path = read::<*mut u8>(buf, retired::io().fullname);
                 if !path.is_null() && path_fnamecmp(m.filename, path) == 0 {
@@ -303,7 +305,8 @@ pub(super) unsafe extern "C" fn reovim_shada_read_when_writing(
                     } else if name.is_ascii_uppercase() {
                         let idx = usize::from(name - b'A');
                         if w.globals[idx].kind == 0
-                            && (*(&raw mut crate::startup::globals_retired::namedfm)
+                            && (*crate::startup::globals_retired::namedfm
+                                .get()
                                 .cast::<[ExtendedMark; 36]>())[idx]
                                 .mark
                                 .timestamp

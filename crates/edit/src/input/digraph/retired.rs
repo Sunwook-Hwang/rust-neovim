@@ -18,7 +18,10 @@ pub(super) use crate::grapheme::utf8proc_grapheme_break;
 
 #[inline]
 pub(super) fn p_dg_ptr() -> *const i32 {
-    (&raw const crate::startup::globals_retired::p_dg).cast()
+    crate::startup::globals_retired::p_dg
+        .get()
+        .cast_const()
+        .cast()
 }
 #[inline]
 pub(super) fn no_mapping_ptr() -> *mut i32 {
@@ -26,15 +29,21 @@ pub(super) fn no_mapping_ptr() -> *mut i32 {
 }
 #[inline]
 pub(super) fn allow_keys_ptr() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::allow_keys).cast()
+    crate::startup::globals_retired::allow_keys.get().cast()
 }
 #[inline]
 pub(super) fn cmdline_star_ptr() -> *const i32 {
-    (&raw const crate::startup::globals_retired::cmdline_star).cast()
+    crate::startup::globals_retired::cmdline_star
+        .get()
+        .cast_const()
+        .cast()
 }
 #[inline]
 pub(super) fn msg_col_ptr() -> *const i32 {
-    (&raw const crate::startup::globals_retired::msg_col).cast()
+    crate::startup::globals_retired::msg_col
+        .get()
+        .cast_const()
+        .cast()
 }
 #[inline]
 pub(super) fn e_number_exp_ptr() -> *const u8 {
@@ -46,11 +55,11 @@ pub(super) fn curbuf_ptr() -> *mut *mut c_void {
 }
 #[inline]
 pub(super) fn p_enc_ptr() -> *mut *mut u8 {
-    (&raw mut crate::startup::globals_retired::p_enc).cast()
+    crate::startup::globals_retired::p_enc.get().cast()
 }
 #[inline]
 pub(super) fn p_cpo_ptr() -> *mut *mut u8 {
-    (&raw mut crate::startup::globals_retired::p_cpo).cast()
+    crate::startup::globals_retired::p_cpo.get().cast()
 }
 #[inline]
 pub(super) fn curwin_ptr() -> *mut *mut c_void {
@@ -58,7 +67,7 @@ pub(super) fn curwin_ptr() -> *mut *mut c_void {
 }
 #[inline]
 pub(super) fn emsg_skip_ptr() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::emsg_skip).cast()
+    crate::startup::globals_retired::emsg_skip.get().cast()
 }
 // Only its address is taken (`source_getter_identity`).
 pub(super) use crate::runtime::retired::c_getsourceline as getsourceline;

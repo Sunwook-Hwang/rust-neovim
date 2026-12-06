@@ -62,7 +62,10 @@ pub unsafe fn reovim_show_popupmenu(state: i32, active: bool, select: bool, fini
             .add(mode as usize);
         let mode_length = crate::options::bytes(name).len();
         retired::reovim_menu_native_popup_autocmd(name.cast_mut());
-        let mut menu = *(&raw const crate::startup::globals_retired::root_menu).cast::<*mut Menu>();
+        let mut menu = *crate::startup::globals_retired::root_menu
+            .get()
+            .cast_const()
+            .cast::<*mut Menu>();
         while !menu.is_null() {
             if super::reovim_menu_is_popup((*menu).name)
                 && super::prefix(
@@ -99,8 +102,16 @@ pub unsafe fn reovim_execute_menu(
             } else if retired::get_real_state() & 2 != 0 {
                 index = 1;
             } else if (state & 16 != 0
-                || *(&raw const crate::startup::globals_retired::restart_edit).cast::<i32>() != 0)
-                && *(&raw const crate::startup::globals_retired::current_sctx).cast::<i32>() == 0
+                || *crate::startup::globals_retired::restart_edit
+                    .get()
+                    .cast_const()
+                    .cast::<i32>()
+                    != 0)
+                && *crate::startup::globals_retired::current_sctx
+                    .get()
+                    .cast_const()
+                    .cast::<i32>()
+                    == 0
             {
                 index = 4;
             } else if !eap.is_null() && load::<i32>(eap, retired::EXECUTION_OFFSETS[0]) != 0 {
@@ -115,8 +126,9 @@ pub unsafe fn reovim_execute_menu(
                 let end;
                 if load::<i32>(visual.cast(), 0) == line1 && load::<i32>(visual.cast(), 12) == line2
                 {
-                    *(&raw mut crate::startup::globals_retired::VIsual_mode).cast::<i32>() =
-                        load(visual.cast(), 24);
+                    *crate::startup::globals_retired::VIsual_mode
+                        .get()
+                        .cast::<i32>() = load(visual.cast(), 24);
                     end = load::<Position>(visual.cast(), 12);
                     store(
                         curwin,
@@ -129,8 +141,9 @@ pub unsafe fn reovim_execute_menu(
                         load::<i32>(visual.cast(), 28),
                     );
                 } else {
-                    *(&raw mut crate::startup::globals_retired::VIsual_mode).cast::<i32>() =
-                        i32::from(b'V');
+                    *crate::startup::globals_retired::VIsual_mode
+                        .get()
+                        .cast::<i32>() = i32::from(b'V');
                     store(curwin, retired::EXECUTION_OFFSETS[4], line1);
                     store(curwin, retired::EXECUTION_OFFSETS[4] + 4, 1i32);
                     end = Position {
@@ -139,14 +152,23 @@ pub unsafe fn reovim_execute_menu(
                         added: 0,
                     };
                 }
-                *(&raw mut crate::startup::globals_retired::VIsual_active).cast::<bool>() = true;
-                *(&raw mut crate::startup::globals_retired::VIsual_reselect).cast::<i32>() = 1;
+                *crate::startup::globals_retired::VIsual_active
+                    .get()
+                    .cast::<bool>() = true;
+                *crate::startup::globals_retired::VIsual_reselect
+                    .get()
+                    .cast::<i32>() = 1;
                 check_cursor(curwin);
-                *(&raw mut crate::startup::globals_retired::VIsual).cast::<Position>() =
-                    load(curwin, retired::EXECUTION_OFFSETS[4]);
+                *crate::startup::globals_retired::VIsual
+                    .get()
+                    .cast::<Position>() = load(curwin, retired::EXECUTION_OFFSETS[4]);
                 store(curwin, retired::EXECUTION_OFFSETS[4], end);
                 check_cursor(curwin);
-                if **(&raw const crate::startup::globals_retired::p_sel).cast::<*const u8>() == b'e'
+                if **crate::startup::globals_retired::p_sel
+                    .get()
+                    .cast_const()
+                    .cast::<*const u8>()
+                    == b'e'
                     && cursor_character() != 0
                 {
                     let column = load::<i32>(curwin, retired::EXECUTION_OFFSETS[4] + 4);
@@ -160,9 +182,15 @@ pub unsafe fn reovim_execute_menu(
         let bit = index as usize;
         if !(*menu).strings[bit].is_null() && (*menu).modes & (1 << bit) != 0 {
             if eap.is_null()
-                || *(&raw const crate::startup::globals_retired::current_sctx).cast::<i32>() != 0
+                || *crate::startup::globals_retired::current_sctx
+                    .get()
+                    .cast_const()
+                    .cast::<i32>()
+                    != 0
             {
-                *(&raw mut crate::startup::globals_retired::ex_normal_busy).cast::<i32>() += 1;
+                *crate::startup::globals_retired::ex_normal_busy
+                    .get()
+                    .cast::<i32>() += 1;
                 if retired::save_current_state(saved) {
                     retired::exec_normal_cmd(
                         (*menu).strings[bit],
@@ -171,7 +199,9 @@ pub unsafe fn reovim_execute_menu(
                     );
                 }
                 retired::restore_current_state(saved);
-                *(&raw mut crate::startup::globals_retired::ex_normal_busy).cast::<i32>() -= 1;
+                *crate::startup::globals_retired::ex_normal_busy
+                    .get()
+                    .cast::<i32>() -= 1;
             } else {
                 retired::ins_typebuf(
                     (*menu).strings[bit],

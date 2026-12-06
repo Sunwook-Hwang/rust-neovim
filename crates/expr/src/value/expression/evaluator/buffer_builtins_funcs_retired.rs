@@ -10,23 +10,25 @@ pub(super) fn current() -> *const *mut c_void {
 }
 #[inline(always)]
 pub(super) fn last() -> *const *mut c_void {
-    (&raw const lastbuf).cast()
+    lastbuf.get().cast_const().cast()
 }
 #[inline(always)]
 pub(super) fn magic() -> *mut i32 {
-    (&raw mut p_magic).cast()
+    p_magic.get().cast()
 }
 #[inline(always)]
 pub(super) fn compatibility() -> *mut *mut u8 {
-    (&raw mut p_cpo).cast()
+    p_cpo.get().cast()
 }
 #[inline(always)]
 pub(super) fn empty() -> *mut u8 {
-    (&raw mut empty_string_option).cast()
+    empty_string_option.get().cast()
 }
 #[inline(always)]
 pub(super) fn emsg_off() -> *mut i32 {
-    (&raw mut crate::value::expression::evaluator::funcs_retired::native::emsg_off).cast()
+    crate::value::expression::evaluator::funcs_retired::native::emsg_off
+        .get()
+        .cast()
 }
 
 pub use super::{

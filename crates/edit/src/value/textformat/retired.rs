@@ -80,15 +80,15 @@ pub(super) fn curwin() -> *mut *mut c_void {
 }
 #[inline]
 pub(super) fn firstwin() -> *mut *mut c_void {
-    (&raw mut crate::startup::globals_retired::firstwin).cast()
+    crate::startup::globals_retired::firstwin.get().cast()
 }
 #[inline]
 pub(super) fn cmdwin_buf() -> *mut *mut c_void {
-    (&raw mut crate::startup::globals_retired::cmdwin_buf).cast()
+    crate::startup::globals_retired::cmdwin_buf.get().cast()
 }
 #[inline]
 pub(super) fn p_paste() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::p_paste).cast()
+    crate::startup::globals_retired::p_paste.get().cast()
 }
 #[allow(non_snake_case)]
 #[inline]
@@ -97,56 +97,56 @@ pub(super) fn State() -> *mut i32 {
 }
 #[inline]
 pub(super) fn got_int() -> *mut bool {
-    (&raw mut crate::startup::globals_retired::got_int).cast()
+    crate::startup::globals_retired::got_int.get().cast()
 }
 #[allow(non_snake_case)]
 #[inline]
 pub(super) fn Insstart() -> *mut Position {
-    (&raw mut crate::startup::globals_retired::Insstart).cast()
+    crate::startup::globals_retired::Insstart.get().cast()
 }
 #[inline]
 pub(super) fn replace_offset() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::replace_offset).cast()
+    crate::startup::globals_retired::replace_offset.get().cast()
 }
 #[inline]
 pub(super) fn old_indent() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::old_indent).cast()
+    crate::startup::globals_retired::old_indent.get().cast()
 }
 #[inline]
 pub(super) fn did_ai() -> *mut bool {
-    (&raw mut crate::startup::globals_retired::did_ai).cast()
+    crate::startup::globals_retired::did_ai.get().cast()
 }
 #[inline]
 pub(super) fn did_si() -> *mut bool {
-    (&raw mut crate::startup::globals_retired::did_si).cast()
+    crate::startup::globals_retired::did_si.get().cast()
 }
 #[inline]
 pub(super) fn can_si() -> *mut bool {
-    (&raw mut crate::startup::globals_retired::can_si).cast()
+    crate::startup::globals_retired::can_si.get().cast()
 }
 #[inline]
 pub(super) fn can_si_back() -> *mut bool {
-    (&raw mut crate::startup::globals_retired::can_si_back).cast()
+    crate::startup::globals_retired::can_si_back.get().cast()
 }
 #[inline]
 pub(super) fn saved_cursor() -> *mut Position {
-    (&raw mut crate::startup::globals_retired::saved_cursor).cast()
+    crate::startup::globals_retired::saved_cursor.get().cast()
 }
 #[inline]
 pub(super) fn cmdmod() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::cmdmod).cast()
+    crate::startup::globals_retired::cmdmod.get().cast()
 }
 #[inline]
 pub(super) fn p_smd() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::p_smd).cast()
+    crate::startup::globals_retired::p_smd.get().cast()
 }
 #[inline]
 pub(super) fn sandbox() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::sandbox).cast()
+    crate::startup::globals_retired::sandbox.get().cast()
 }
 #[inline]
 pub(super) fn current_sctx() -> *mut u8 {
-    (&raw mut crate::startup::globals_retired::current_sctx).cast()
+    crate::startup::globals_retired::current_sctx.get().cast()
 }
 // File-scope state of the retired C file.
 /// auto_format() added an extra space under the cursor.

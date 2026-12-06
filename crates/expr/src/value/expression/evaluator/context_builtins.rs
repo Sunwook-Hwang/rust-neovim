@@ -9,7 +9,7 @@ const ALL: *const i32 = &raw const kCtxAll;
 const FLAGS: [i32; 6] = [1, 2, 4, 8, 16, 32];
 const DICTIONARY_KIND: i32 = 6;
 const NO_ERROR: i32 = -1;
-const DID_EMSG: *mut i32 = (&raw mut did_emsg).cast();
+const DID_EMSG: *mut i32 = did_emsg.get().cast();
 macro_rules! context_builtin{
  ($name:ident,$symbol:ident,($h:ident $(,$arg:ident:$ty:ty)*)->$ret:ty,$body:block)=>{
   #[allow(unused_variables)]

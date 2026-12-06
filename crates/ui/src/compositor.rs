@@ -23,11 +23,11 @@ impl Compositor {
     }
     #[inline(always)]
     pub(crate) fn default_grid(&self) -> *mut Grid {
-        (&raw mut crate::startup::globals_retired::default_grid).cast()
+        crate::startup::globals_retired::default_grid.get().cast()
     }
     #[inline(always)]
     pub(crate) fn message_grid(&self) -> *mut Grid {
-        (&raw mut crate::startup::globals_retired::msg_grid).cast()
+        crate::startup::globals_retired::msg_grid.get().cast()
     }
     #[inline(always)]
     pub(crate) fn composed_uis(&self) -> *mut i32 {
@@ -75,11 +75,17 @@ impl Compositor {
     }
     #[inline(always)]
     pub(crate) fn debug_flags(&self) -> *const u32 {
-        (&raw const crate::startup::globals_retired::rdb_flags).cast()
+        crate::startup::globals_retired::rdb_flags
+            .get()
+            .cast_const()
+            .cast()
     }
     #[inline(always)]
     pub(crate) fn write_delay(&self) -> *const i64 {
-        (&raw const crate::startup::globals_retired::p_wd).cast()
+        crate::startup::globals_retired::p_wd
+            .get()
+            .cast_const()
+            .cast()
     }
     #[inline(always)]
     pub(crate) fn debug_normal(&self) -> *const i32 {

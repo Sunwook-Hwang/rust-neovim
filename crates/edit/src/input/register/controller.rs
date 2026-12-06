@@ -232,7 +232,11 @@ pub unsafe extern "C" fn reovim_op_yank_reg(
             && (*o).start.col == 0
             && !(*o).inclusive
             && (!(*o).visual
-                || **(&raw const crate::startup::globals_retired::p_sel).cast::<*mut u8>() == b'o')
+                || **crate::startup::globals_retired::p_sel
+                    .get()
+                    .cast_const()
+                    .cast::<*mut u8>()
+                    == b'o')
             && (*o).end.col == 0
             && line_count > 1
         {
@@ -298,7 +302,10 @@ pub unsafe extern "C" fn reovim_op_yank_reg(
             let mut start = 0;
             if (*target).motion == 0
                 && !contains(
-                    *(&raw const crate::startup::globals_retired::p_cpo).cast::<*mut u8>(),
+                    *crate::startup::globals_retired::p_cpo
+                        .get()
+                        .cast_const()
+                        .cast::<*mut u8>(),
                     b'>',
                 )
             {
@@ -337,16 +344,30 @@ pub unsafe extern "C" fn reovim_op_yank_reg(
                 line_count
             };
             if reported
-                > *(&raw const crate::startup::globals_retired::p_report).cast::<i64>() as usize
+                > *crate::startup::globals_retired::p_report
+                    .get()
+                    .cast_const()
+                    .cast::<i64>() as usize
             {
                 update_top(*super::reg_hf::current_window());
-                if *(&raw const crate::startup::globals_retired::must_redraw).cast::<i32>() != 0 {
+                if *crate::startup::globals_retired::must_redraw
+                    .get()
+                    .cast_const()
+                    .cast::<i32>()
+                    != 0
+                {
                     update_screen();
                 }
                 yank_message(reported, motion, (*o).register);
             }
         }
-        if *(&raw const crate::startup::globals_retired::cmdmod).cast::<i32>() & 0x800 == 0 {
+        if *crate::startup::globals_retired::cmdmod
+            .get()
+            .cast_const()
+            .cast::<i32>()
+            & 0x800
+            == 0
+        {
             *op_start() = (*o).start;
             *op_end() = (*o).end;
             if motion == 1 {
@@ -425,7 +446,9 @@ pub unsafe extern "C" fn reovim_ex_display(ex: *mut c_void) {
             argument = ptr::null_mut();
         }
         message_kind(c"list_cmd".as_ptr().cast());
-        *(&raw mut crate::startup::globals_retired::msg_ext_skip_flush).cast::<bool>() = true;
+        *crate::startup::globals_retired::msg_ext_skip_flush
+            .get()
+            .cast::<bool>() = true;
         title();
         for index in -1..39 {
             if *crate::input::input_hf::interrupted() {
@@ -448,9 +471,16 @@ pub unsafe extern "C" fn reovim_ex_display(ex: *mut c_void) {
             super::super::clipboard::reovim_clipboard_get(name, &mut reg, true);
             if name
                 == value::mbyte::reovim_mb_tolower(
-                    *(&raw const crate::startup::globals_retired::redir_reg).cast::<i32>(),
+                    *crate::startup::globals_retired::redir_reg
+                        .get()
+                        .cast_const()
+                        .cast::<i32>(),
                 )
-                || (*(&raw const crate::startup::globals_retired::redir_reg).cast::<i32>() == 34
+                || (*crate::startup::globals_retired::redir_reg
+                    .get()
+                    .cast_const()
+                    .cast::<i32>()
+                    == 34
                     && reg == *super::reg_hf::previous())
             {
                 continue;
@@ -557,7 +587,9 @@ pub unsafe extern "C" fn reovim_ex_display(ex: *mut c_void) {
             put_string(c"\n  c  \"=   ".as_ptr().cast());
             super::reovim_dis_msg(expression, false);
         }
-        *(&raw mut crate::startup::globals_retired::msg_ext_skip_flush).cast::<bool>() = false;
+        *crate::startup::globals_retired::msg_ext_skip_flush
+            .get()
+            .cast::<bool>() = false;
     }
 }
 

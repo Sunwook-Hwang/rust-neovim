@@ -299,7 +299,7 @@ pub(crate) unsafe extern "C" fn reovim_server_init_error(
             c"?".as_ptr().cast()
         };
         let _ = snprintf(
-            (&raw mut globals::IObuff).cast(),
+            globals::IObuff.get().cast(),
             IOSIZE,
             fmt.as_ptr().cast(),
             reason,

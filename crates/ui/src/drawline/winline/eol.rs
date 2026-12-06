@@ -31,7 +31,8 @@ pub(super) unsafe fn reovim_winline_eol_highlight(
                 && (*line).virtual_column == (*line).from_column
                 && (*(*screen_host()).visual_mode() != 22
                     || (*line).line
-                        == (*(&raw mut crate::startup::globals_retired::VIsual)
+                        == (*crate::startup::globals_retired::VIsual
+                            .get()
                             .cast::<crate::value::mbyte::Position>())
                         .line
                     || (*line).line

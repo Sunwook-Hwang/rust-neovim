@@ -135,7 +135,10 @@ pub unsafe extern "C" fn os_chdir(path: *const u8) -> i32 {
     unsafe {
         reovim_os_chdir(
             path,
-            *(&raw const crate::startup::globals_retired::p_verbose).cast::<i64>(),
+            *crate::startup::globals_retired::p_verbose
+                .get()
+                .cast_const()
+                .cast::<i64>(),
         )
     }
 }
@@ -215,7 +218,10 @@ unsafe fn shell_contains(token: &[u8]) -> bool {
     unsafe {
         CStr::from_ptr(
             crate::paths::path_tail(
-                *(&raw const crate::startup::globals_retired::p_sh).cast::<*mut u8>(),
+                *crate::startup::globals_retired::p_sh
+                    .get()
+                    .cast_const()
+                    .cast::<*mut u8>(),
             )
             .cast(),
         )
@@ -229,7 +235,7 @@ unsafe fn shell_contains(token: &[u8]) -> bool {
 pub(crate) unsafe fn reovim_is_executable_ext(name: *const u8, absolute: *mut *mut u8) -> bool {
     // SAFETY: Called on the main thread with a valid NUL-terminated `name` and `MAXPATHL` `os_buf`.
     unsafe {
-        let scratch = (&raw mut crate::startup::globals_retired::os_buf).cast::<u8>();
+        let scratch = crate::startup::globals_retired::os_buf.get().cast::<u8>();
         let scratch_size = MAXPATHL;
         let separators = c";".as_ptr().cast::<u8>();
         let unix_shell =

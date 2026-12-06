@@ -31,11 +31,15 @@ pub(crate) mod os_hf {
     }
     #[inline(always)]
     pub(crate) fn used_stdin() -> *mut bool {
-        (&raw mut crate::startup::globals_retired::used_stdin).cast::<bool>()
+        crate::startup::globals_retired::used_stdin
+            .get()
+            .cast::<bool>()
     }
     #[inline(always)]
     pub(crate) fn loop_state() -> *mut c_void {
-        (&raw mut crate::startup::globals_retired::main_loop).cast::<c_void>()
+        crate::startup::globals_retired::main_loop
+            .get()
+            .cast::<c_void>()
     }
     #[inline(always)]
     pub(crate) fn buffer() -> *mut u8 {
@@ -67,23 +71,36 @@ pub(crate) mod os_hf {
     }
     #[inline(always)]
     pub(crate) fn hold_option() -> *const i64 {
-        (&raw const crate::startup::globals_retired::p_ut).cast::<i64>()
+        crate::startup::globals_retired::p_ut
+            .get()
+            .cast_const()
+            .cast::<i64>()
     }
     #[inline(always)]
     pub(crate) fn mapped_control_c() -> *const i32 {
-        (&raw const crate::startup::globals_retired::mapped_ctrl_c).cast::<i32>()
+        crate::startup::globals_retired::mapped_ctrl_c
+            .get()
+            .cast_const()
+            .cast::<i32>()
     }
     #[inline(always)]
     pub(crate) fn interrupt_control_c() -> *mut bool {
-        (&raw mut crate::startup::globals_retired::ctrl_c_interrupts).cast::<bool>()
+        crate::startup::globals_retired::ctrl_c_interrupts
+            .get()
+            .cast::<bool>()
     }
     #[inline(always)]
     pub(crate) fn silent() -> *const bool {
-        (&raw const crate::startup::globals_retired::silent_mode).cast::<bool>()
+        crate::startup::globals_retired::silent_mode
+            .get()
+            .cast_const()
+            .cast::<bool>()
     }
     #[inline(always)]
     pub(crate) fn hold_triggered() -> *mut bool {
-        (&raw mut crate::startup::globals_retired::did_cursorhold).cast::<bool>()
+        crate::startup::globals_retired::did_cursorhold
+            .get()
+            .cast::<bool>()
     }
     #[inline(always)]
     pub(crate) fn hold_events() -> [i32; 2] {
@@ -95,7 +112,9 @@ pub(crate) mod os_hf {
     }
     #[inline(always)]
     pub(crate) fn current_ui() -> *mut u64 {
-        (&raw mut crate::startup::globals_retired::current_ui).cast::<u64>()
+        crate::startup::globals_retired::current_ui
+            .get()
+            .cast::<u64>()
     }
     #[inline(always)]
     pub(crate) fn mouse_state() -> *mut MouseClicks {
@@ -103,7 +122,10 @@ pub(crate) mod os_hf {
     }
     #[inline(always)]
     pub(crate) fn mouse_time() -> *const i64 {
-        (&raw const crate::startup::globals_retired::p_mouset).cast::<i64>()
+        crate::startup::globals_retired::p_mouset
+            .get()
+            .cast_const()
+            .cast::<i64>()
     }
     #[inline(always)]
     pub(crate) fn mouse_ranges() -> [[i32; 2]; 3] {
@@ -151,11 +173,16 @@ pub(crate) mod os_hf {
     }
     #[inline(always)]
     pub(crate) fn profiling() -> *const i32 {
-        (&raw const crate::startup::globals_retired::do_profiling).cast::<i32>()
+        crate::startup::globals_retired::do_profiling
+            .get()
+            .cast_const()
+            .cast::<i32>()
     }
     #[inline(always)]
     pub(crate) fn blocking_events() -> *const *mut c_void {
-        (&raw const crate::startup::globals_retired::ch_before_blocking_events)
+        crate::startup::globals_retired::ch_before_blocking_events
+            .get()
+            .cast_const()
             .cast::<*mut c_void>()
     }
     #[inline(always)]

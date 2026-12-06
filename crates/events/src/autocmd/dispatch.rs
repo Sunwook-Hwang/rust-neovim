@@ -127,13 +127,19 @@ pub(crate) const BLOCKED: *mut i32 = crate::autocmd::retired::autocmd_blocked.ge
 /// `&termresponse_changed`
 pub(crate) const RESPONSE_CHANGED: *mut bool = crate::autocmd::retired::termresponse_changed.get();
 /// `&did_cursorhold`
-pub(crate) const DID_HOLD: *const bool =
-    (&raw const crate::startup::globals_retired::did_cursorhold).cast();
+pub(crate) const DID_HOLD: *const bool = crate::startup::globals_retired::did_cursorhold
+    .get()
+    .cast_const()
+    .cast();
 /// `&reg_recording`
-pub(crate) const RECORDING: *const i32 =
-    (&raw const crate::startup::globals_retired::reg_recording).cast();
+pub(crate) const RECORDING: *const i32 = crate::startup::globals_retired::reg_recording
+    .get()
+    .cast_const()
+    .cast();
 /// `&typebuf.tb_len`
-pub(crate) const TYPE_LENGTH: *const i32 = (&raw const crate::startup::globals_retired::typebuf)
+pub(crate) const TYPE_LENGTH: *const i32 = crate::startup::globals_retired::typebuf
+    .get()
+    .cast_const()
     .wrapping_byte_add(crate::autocmd::retired::TYPEBUF_LEN)
     .cast();
 /// `{EVENT_CURSORHOLD, EVENT_CURSORHOLDI, EVENT_TERMRESPONSE}`

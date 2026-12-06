@@ -47,13 +47,19 @@ pub(super) struct Fields {
     pub(super) script_name: usize,
 }
 /// `&IObuff`
-const IOBUFF: *mut u8 = (&raw mut crate::startup::globals_retired::IObuff).cast();
+const IOBUFF: *mut u8 = crate::startup::globals_retired::IObuff.get().cast();
 /// `&NameBuff`
-const NAMEBUFF: *mut u8 = (&raw mut crate::startup::globals_retired::NameBuff).cast();
+const NAMEBUFF: *mut u8 = crate::startup::globals_retired::NameBuff.get().cast();
 /// `&p_enc`
-const P_ENC: *const *mut u8 = (&raw const crate::startup::globals_retired::p_enc).cast();
+const P_ENC: *const *mut u8 = crate::startup::globals_retired::p_enc
+    .get()
+    .cast_const()
+    .cast();
 /// `&cmdmod`
-const CMDMOD: *const [u64; 16] = (&raw const crate::startup::globals_retired::cmdmod).cast();
+const CMDMOD: *const [u64; 16] = crate::startup::globals_retired::cmdmod
+    .get()
+    .cast_const()
+    .cast();
 
 unsafe fn push(kind: i32, name: *mut u8, line: i32, reserve: i32) -> *mut StackEntry {
     // SAFETY: Main-thread mutation of global `exestack`.

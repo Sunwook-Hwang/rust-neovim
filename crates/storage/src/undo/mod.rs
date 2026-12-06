@@ -66,7 +66,10 @@ pub const B_DID_WARN: usize = 11169;
 
 #[inline(always)]
 pub fn global_level() -> *const i64 {
-    (&raw const crate::startup::globals_retired::p_ul).cast()
+    crate::startup::globals_retired::p_ul
+        .get()
+        .cast_const()
+        .cast()
 }
 #[inline(always)]
 pub const fn no_local() -> i64 {
@@ -74,11 +77,17 @@ pub const fn no_local() -> i64 {
 }
 #[inline(always)]
 pub fn no_sync() -> *const i32 {
-    (&raw const crate::startup::globals_retired::no_u_sync).cast()
+    crate::startup::globals_retired::no_u_sync
+        .get()
+        .cast_const()
+        .cast()
 }
 #[inline(always)]
 pub fn sandbox() -> *const i32 {
-    (&raw const crate::startup::globals_retired::sandbox).cast()
+    crate::startup::globals_retired::sandbox
+        .get()
+        .cast_const()
+        .cast()
 }
 #[inline(always)]
 pub fn textlock() -> *const i32 {

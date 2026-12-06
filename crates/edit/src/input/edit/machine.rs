@@ -48,7 +48,11 @@ pub unsafe extern "C" fn reovim_insert_execute(
 ) -> i32 {
     unsafe {
         let s = state.cast::<InsertState>();
-        if *(&raw const crate::startup::globals_retired::stop_insert_mode).cast::<bool>() {
+        if *crate::startup::globals_retired::stop_insert_mode
+            .get()
+            .cast_const()
+            .cast::<bool>()
+        {
             if key != IGNORE && key != NO_OP {
                 buffer::reovim_vungetc(key);
             }
@@ -246,24 +250,37 @@ pub unsafe extern "C" fn reovim_insert_check(
             .get()
             .cast::<bool>()
         {
-            *(&raw const crate::startup::globals_retired::Insstart_orig)
+            *crate::startup::globals_retired::Insstart_orig
+                .get()
+                .cast_const()
                 .cast::<crate::value::mbyte::Position>()
-                .cast_mut() = *((&raw mut crate::startup::globals_retired::Insstart)
+                .cast_mut() = *(crate::startup::globals_retired::Insstart
+                .get()
                 .cast::<crate::value::mbyte::Position>());
         }
         if !(*super::buffer()
             .add(TERMINAL_OFFSET)
             .cast::<*mut core::ffi::c_void>())
         .is_null()
-            && !*(&raw const crate::startup::globals_retired::stop_insert_mode).cast::<bool>()
+            && !*crate::startup::globals_retired::stop_insert_mode
+                .get()
+                .cast_const()
+                .cast::<bool>()
         {
-            *(&raw const crate::startup::globals_retired::stop_insert_mode)
+            *crate::startup::globals_retired::stop_insert_mode
+                .get()
+                .cast_const()
                 .cast::<bool>()
                 .cast_mut() = true;
-            *(&raw mut crate::startup::globals_retired::restart_edit).cast::<i32>() = 73;
+            *crate::startup::globals_retired::restart_edit
+                .get()
+                .cast::<i32>() = 73;
             buffer::reovim_stuffcharReadbuff(NO_OP);
         }
-        if *(&raw const crate::startup::globals_retired::stop_insert_mode).cast::<bool>()
+        if *crate::startup::globals_retired::stop_insert_mode
+            .get()
+            .cast_const()
+            .cast::<bool>()
             && !complete::tail::reovim_ins_compl_active()
         {
             (*s).count = 0;
@@ -276,14 +293,26 @@ pub unsafe extern "C" fn reovim_insert_check(
                 .cast::<bool>() = true;
         }
         if buffer::reovim_stuff_empty() {
-            *(&raw mut crate::startup::globals_retired::did_check_timestamps).cast::<bool>() =
-                false;
-            if *(&raw const crate::startup::globals_retired::need_check_timestamps).cast::<bool>() {
+            *crate::startup::globals_retired::did_check_timestamps
+                .get()
+                .cast::<bool>() = false;
+            if *crate::startup::globals_retired::need_check_timestamps
+                .get()
+                .cast_const()
+                .cast::<bool>()
+            {
                 crate::input::edit::retired::reovim_insert_timestamps(0);
             }
         }
-        *(&raw mut crate::startup::globals_retired::msg_scroll).cast::<i32>() = 0;
-        if *(&raw const crate::startup::globals_retired::fdo_flags).cast::<u32>() & FOLD_INSERT != 0
+        *crate::startup::globals_retired::msg_scroll
+            .get()
+            .cast::<i32>() = 0;
+        if *crate::startup::globals_retired::fdo_flags
+            .get()
+            .cast_const()
+            .cast::<u32>()
+            & FOLD_INSERT
+            != 0
         {
             crate::input::edit::arrow::open_fold();
         }
@@ -511,14 +540,26 @@ pub unsafe extern "C" fn reovim_edit(command: i32, start_line: bool, count: i32)
             .cast::<*mut core::ffi::c_void>())
         .is_null()
         {
-            if *(&raw const crate::startup::globals_retired::ex_normal_busy).cast::<i32>() != 0 {
-                *(&raw mut crate::startup::globals_retired::restart_edit).cast::<i32>() = 105;
+            if *crate::startup::globals_retired::ex_normal_busy
+                .get()
+                .cast_const()
+                .cast::<i32>()
+                != 0
+            {
+                *crate::startup::globals_retired::restart_edit
+                    .get()
+                    .cast::<i32>() = 105;
                 *super::retired::force_restart_edit() = true;
                 return false;
             }
             return terminal_enter();
         }
-        if *((&raw const crate::startup::globals_retired::sandbox).cast::<i32>()) != 0 {
+        if *(crate::startup::globals_retired::sandbox
+            .get()
+            .cast_const()
+            .cast::<i32>())
+            != 0
+        {
             error(0);
             return false;
         }

@@ -88,8 +88,12 @@ pub(crate) unsafe extern "C-unwind" fn reovim_show_sub(
     preview_number: i32,
 ) -> i32 {
     unsafe {
-        let saved =
-            reovim_xstrdup(*(&raw const crate::startup::globals_retired::p_shm).cast::<*mut u8>());
+        let saved = reovim_xstrdup(
+            *crate::startup::globals_retired::p_shm
+                .get()
+                .cast_const()
+                .cast::<*mut u8>(),
+        );
         let original = *super::ranges::buffer();
         let results = &(*preview_lines).results;
         set_shortmess(c"F".as_ptr().cast());
@@ -103,7 +107,10 @@ pub(crate) unsafe extern "C-unwind" fn reovim_show_sub(
             }
         }
         crate::upcalls_l5_cursor::reovim_upcall_l5c_update_topline(*super::ranges::window());
-        let preview = **(&raw const crate::startup::globals_retired::p_icm).cast::<*mut u8>()
+        let preview = **crate::startup::globals_retired::p_icm
+            .get()
+            .cast_const()
+            .cast::<*mut u8>()
             == b's'
             && ((*e).line1 != old.line || (*e).line2 != old.line);
         let mut column_width = 0;

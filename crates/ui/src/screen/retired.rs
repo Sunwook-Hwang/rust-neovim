@@ -80,7 +80,10 @@ pub(crate) unsafe extern "C" fn reovim_screen_window_highlight(wp: *mut c_void, 
         let attrs = if !own.is_null() && *super::FAST_NAMESPACE < 0 {
             own
         } else {
-            *(&raw const globals::hl_attr_active).cast::<*mut i32>()
+            *globals::hl_attr_active
+                .get()
+                .cast_const()
+                .cast::<*mut i32>()
         };
         *attrs.offset(hl as isize)
     }
@@ -88,7 +91,13 @@ pub(crate) unsafe extern "C" fn reovim_screen_window_highlight(wp: *mut c_void, 
 /// `HL_ATTR(HLF_MSG)`
 pub(crate) unsafe extern "C" fn reovim_screen_message_highlight() -> i32 {
     // HLF_MSG
-    unsafe { *(*(&raw const globals::hl_attr_active).cast::<*mut i32>()).add(63) }
+    unsafe {
+        *(*globals::hl_attr_active
+            .get()
+            .cast_const()
+            .cast::<*mut i32>())
+        .add(63)
+    }
 }
 /// `ui_call_win_extmark(grid, win, ns, (Integer)mark, row, column);`
 pub(super) unsafe extern "C" fn reovim_screen_send_window_extmark(

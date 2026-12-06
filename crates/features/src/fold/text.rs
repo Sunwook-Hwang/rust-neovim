@@ -146,7 +146,10 @@ pub(super) unsafe fn get_text(
     unsafe {
         let mut result = ptr::null_mut();
         let state = retired::reovim_fold_text_state.get();
-        let saved_error = *(&raw const crate::startup::globals_retired::did_emsg).cast::<i32>();
+        let saved_error = *crate::startup::globals_retired::did_emsg
+            .get()
+            .cast_const()
+            .cast::<i32>();
         if (*state).window.is_null()
             || (*state).window != w
             || (*state).line > first
@@ -155,7 +158,9 @@ pub(super) unsafe fn get_text(
             (*state).error = false;
         }
         if !(*state).error {
-            *(&raw mut crate::startup::globals_retired::did_emsg).cast::<i32>() = 0;
+            *crate::startup::globals_retired::did_emsg
+                .get()
+                .cast::<i32>() = 0;
         }
         if **reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
             .field(reovim_state::typed_refs::win::FOLDTEXT)
@@ -176,17 +181,22 @@ pub(super) unsafe fn get_text(
             if !(*state).error {
                 let current = super::host::current().cast_mut();
                 let saved_window = *current;
-                let saved_context = *(&raw const crate::startup::globals_retired::current_sctx)
+                let saved_context = *crate::startup::globals_retired::current_sctx
+                    .get()
+                    .cast_const()
                     .cast::<crate::value::abi_types::ScriptContext>();
                 *current = w;
                 *(&raw mut crate::startup::globals_retired::curbuf).cast::<*mut c_void>() =
                     *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
                         .field(reovim_state::typed_refs::win::BUFFER)
                         .cast();
-                *(&raw mut crate::startup::globals_retired::current_sctx)
+                *crate::startup::globals_retired::current_sctx
+                    .get()
                     .cast::<crate::value::abi_types::ScriptContext>() =
                     *field(w, retired::W_P_SCRIPT_CTX_FOLDTEXT);
-                *(&raw mut crate::startup::globals_retired::emsg_off).cast::<i32>() += 1;
+                *crate::startup::globals_retired::emsg_off
+                    .get()
+                    .cast::<i32>() += 1;
                 let mut object = ApiObject {
                     kind: 0,
                     data: ApiData { integer: 0 },
@@ -220,9 +230,15 @@ pub(super) unsafe fn get_text(
                     };
                 }
                 crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_api_free_object_native(object);
-                *(&raw mut crate::startup::globals_retired::emsg_off).cast::<i32>() -= 1;
+                *crate::startup::globals_retired::emsg_off
+                    .get()
+                    .cast::<i32>() -= 1;
                 if result.is_null()
-                    || *(&raw const crate::startup::globals_retired::did_emsg).cast::<i32>() != 0
+                    || *crate::startup::globals_retired::did_emsg
+                        .get()
+                        .cast_const()
+                        .cast::<i32>()
+                        != 0
                 {
                     (*state).error = true;
                 }
@@ -231,7 +247,8 @@ pub(super) unsafe fn get_text(
                     *reovim_state::typed_refs::WindowRef::from_raw_unchecked(*current)
                         .field(reovim_state::typed_refs::win::BUFFER)
                         .cast();
-                *(&raw mut crate::startup::globals_retired::current_sctx)
+                *crate::startup::globals_retired::current_sctx
+                    .get()
                     .cast::<crate::value::abi_types::ScriptContext>() = saved_context;
             }
             (*state).line = first;
@@ -241,10 +258,16 @@ pub(super) unsafe fn get_text(
                 ptr::null(),
                 -1,
             );
-            if *(&raw const crate::startup::globals_retired::did_emsg).cast::<i32>() == 0
+            if *crate::startup::globals_retired::did_emsg
+                .get()
+                .cast_const()
+                .cast::<i32>()
+                == 0
                 && saved_error != 0
             {
-                *(&raw mut crate::startup::globals_retired::did_emsg).cast::<i32>() = saved_error;
+                *crate::startup::globals_retired::did_emsg
+                    .get()
+                    .cast::<i32>() = saved_error;
             }
             if !result.is_null() {
                 let mut p = result;

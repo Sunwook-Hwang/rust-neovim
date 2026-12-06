@@ -292,7 +292,9 @@ struct ScriptLine {
 }
 unsafe fn script() -> *mut Script {
     unsafe {
-        let id = (*(&raw const crate::startup::globals_retired::current_sctx)
+        let id = (*crate::startup::globals_retired::current_sctx
+            .get()
+            .cast_const()
             .cast::<crate::value::abi_types::ScriptContext>())
         .id;
         if id <= 0 || id > script_items.len {
@@ -428,7 +430,9 @@ pub unsafe extern "C" fn reovim_profile_script_line_end() {
 /// Native current script ID, if positive, indexes initialized script storage.
 pub unsafe extern "C" fn reovim_profile_script_force() -> bool {
     unsafe {
-        let id = (*(&raw const crate::startup::globals_retired::current_sctx)
+        let id = (*crate::startup::globals_retired::current_sctx
+            .get()
+            .cast_const()
             .cast::<crate::value::abi_types::ScriptContext>())
         .id;
         if id > 0 {

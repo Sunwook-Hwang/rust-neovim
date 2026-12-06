@@ -110,10 +110,15 @@ unsafe fn reovim_cmd_source(name: *mut u8, e: *mut Exarg) {
                 return;
             }
             if e.forceit != 0 {
-                let direct = *(&raw const crate::startup::globals_retired::global_busy)
+                let direct = *crate::startup::globals_retired::global_busy
+                    .get()
+                    .cast_const()
                     .cast::<i32>()
                     != 0
-                    || *(&raw const crate::startup::globals_retired::listcmd_busy).cast::<bool>()
+                    || *crate::startup::globals_retired::listcmd_busy
+                        .get()
+                        .cast_const()
+                        .cast::<bool>()
                     || !e.nextcmd.is_null()
                     || crate::upcalls_features::reovim_upcall_feat_ex_cstack_index(e.cstack.cast())
                         >= 0;

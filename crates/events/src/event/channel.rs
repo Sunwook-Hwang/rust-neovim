@@ -79,7 +79,7 @@ pub mod channel_hf {
     use core::ffi::c_void;
     #[inline(always)]
     pub(crate) fn channels() -> *mut Map {
-        (&raw mut globals_retired::channels).cast()
+        globals_retired::channels.get().cast()
     }
     #[inline(always)]
     pub(crate) fn next_id() -> *mut u64 {
@@ -92,33 +92,37 @@ pub mod channel_hf {
     #[cfg(feature = "exitfree")]
     #[inline(always)]
     pub(crate) fn print_callback() -> *mut Callback {
-        (&raw mut globals_retired::on_print).cast()
+        globals_retired::on_print.get().cast()
     }
     #[inline(always)]
     pub(crate) fn loop_() -> *mut c_void {
-        (&raw mut globals_retired::main_loop).cast()
+        globals_retired::main_loop.get().cast()
     }
     #[inline(always)]
     pub(crate) fn events() -> *mut *mut q::Queue {
-        (&raw mut globals_retired::main_loop)
+        globals_retired::main_loop
+            .get()
             .wrapping_byte_add(retired::LOOP_EVENTS_OFFSET)
             .cast()
     }
     #[inline(always)]
     pub(crate) fn exiting() -> *const bool {
-        (&raw const globals_retired::exiting).cast()
+        globals_retired::exiting.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn headless() -> *const bool {
-        (&raw const globals_retired::headless_mode).cast()
+        globals_retired::headless_mode.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn embedded() -> *const bool {
-        (&raw const globals_retired::embedded_mode).cast()
+        globals_retired::embedded_mode.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn ui_channel() -> *const u64 {
-        (&raw const globals_retired::ui_client_channel_id).cast()
+        globals_retired::ui_client_channel_id
+            .get()
+            .cast_const()
+            .cast()
     }
     #[inline(always)]
     pub(crate) fn curbuf() -> *mut *mut c_void {

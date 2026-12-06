@@ -643,11 +643,11 @@ pub(crate) static fcs_chars: SyncCell<[u32; 21]> = SyncCell::new([0; 21]);
 
 /// `static int *const reovim_paste_globals[]`: &p_sm, &p_sta, &p_ru, &p_ri, &p_paste.
 pub(crate) static PASTE_GLOBALS: SyncWrap<[*mut i32; 5]> = SyncWrap([
-    (&raw mut p_sm).cast(),
-    (&raw mut p_sta).cast(),
-    (&raw mut p_ru).cast(),
-    (&raw mut p_ri).cast(),
-    (&raw mut p_paste).cast(),
+    p_sm.get().cast(),
+    p_sta.get().cast(),
+    p_ru.get().cast(),
+    p_ri.get().cast(),
+    p_paste.get().cast(),
 ]);
 /// `static const void *const reovim_option_completion_variables[]`: &p_syn, &p_ft, &p_keymap,
 /// &p_bdir, &p_dir, &p_path, &p_pp, &p_rtp, &p_cdpath, &p_vdir, &p_tags, &p_sps.
@@ -655,15 +655,15 @@ static COMPLETION_VARIABLES: SyncWrap<[*const c_void; 12]> = SyncWrap([
     p_syn.get().cast_const().cast(),
     p_ft.get().cast_const().cast(),
     p_keymap.get().cast_const().cast(),
-    (&raw mut p_bdir).cast_const().cast(),
-    (&raw mut p_dir).cast_const().cast(),
-    (&raw const p_path).cast(),
-    (&raw const p_pp).cast(),
-    (&raw const p_rtp).cast(),
-    (&raw const p_cdpath).cast(),
-    (&raw const p_vdir).cast(),
-    (&raw const p_tags).cast(),
-    (&raw const p_sps).cast(),
+    p_bdir.get().cast_const().cast(),
+    p_dir.get().cast_const().cast(),
+    p_path.get().cast_const().cast(),
+    p_pp.get().cast_const().cast(),
+    p_rtp.get().cast_const().cast(),
+    p_cdpath.get().cast_const().cast(),
+    p_vdir.get().cast_const().cast(),
+    p_tags.get().cast_const().cast(),
+    p_sps.get().cast_const().cast(),
 ]);
 
 // Immutable tables (values of the C initializers; `kOptCount` = 374,
@@ -1735,7 +1735,7 @@ pub(super) mod host_fns {
 
     #[inline(always)]
     pub fn empty() -> *mut u8 {
-        (&raw mut empty_string_option).cast()
+        empty_string_option.get().cast()
     }
     #[inline(always)]
     pub fn invalid_argument() -> *const u8 {
@@ -1749,11 +1749,11 @@ pub(super) mod host_fns {
     }
     #[inline(always)]
     pub fn breakat_flags() -> *mut u8 {
-        (&raw mut super::breakat_flags).cast()
+        super::breakat_flags.get().cast()
     }
     #[inline(always)]
     pub fn keymodel_start() -> *mut bool {
-        (&raw mut km_startsel).cast()
+        km_startsel.get().cast()
     }
     #[inline(always)]
     pub fn preview_active() -> *const bool {
@@ -1775,11 +1775,11 @@ pub(super) mod host_fns {
     }
     #[inline(always)]
     pub(crate) fn fileformats() -> *mut *mut u8 {
-        (&raw mut p_ffs).cast()
+        p_ffs.get().cast()
     }
     #[inline(always)]
     pub fn magic_override() -> *const i32 {
-        ((&raw mut magic_overruled).cast_const()).cast()
+        (magic_overruled.get().cast_const()).cast()
     }
     #[inline(always)]
     pub fn state() -> *const i32 {
@@ -1787,11 +1787,11 @@ pub(super) mod host_fns {
     }
     #[inline(always)]
     pub fn global_scrolloff() -> *const i64 {
-        ((&raw mut p_so).cast_const()).cast()
+        (p_so.get().cast_const()).cast()
     }
     #[inline(always)]
     pub fn tabline_redraw() -> *mut bool {
-        (&raw mut redraw_tabline).cast()
+        redraw_tabline.get().cast()
     }
     #[inline(always)]
     pub(crate) fn modifiable_error() -> *const u8 {
@@ -1807,7 +1807,7 @@ pub(super) mod host_fns {
     }
     #[inline(always)]
     pub fn name_buffer() -> *mut u8 {
-        (&raw mut NameBuff).cast()
+        NameBuff.get().cast()
     }
     #[inline(always)]
     pub fn insert_mode_global() -> *mut i64 {
@@ -1819,15 +1819,15 @@ pub(super) mod host_fns {
     }
     #[inline(always)]
     pub fn io_buffer() -> *mut u8 {
-        (&raw mut IObuff).cast()
+        IObuff.get().cast()
     }
     #[inline(always)]
     pub fn window_border() -> *mut *mut u8 {
-        (&raw mut p_winborder).cast()
+        p_winborder.get().cast()
     }
     #[inline(always)]
     pub fn popup_border() -> *mut *mut u8 {
-        (&raw mut p_pumborder).cast()
+        p_pumborder.get().cast()
     }
     #[inline(always)]
     pub(crate) fn sandbox_error() -> *const u8 {
@@ -1864,7 +1864,7 @@ pub(super) mod host_fns {
     }
     #[inline(always)]
     pub fn winbar_global() -> *mut *mut u8 {
-        (&raw mut p_wbr).cast()
+        p_wbr.get().cast()
     }
     #[inline(always)]
     pub(crate) fn secure_error() -> *const u8 {
@@ -1876,15 +1876,15 @@ pub(super) mod host_fns {
     }
     #[inline(always)]
     pub fn current_context() -> *const OptionContext {
-        (&raw mut current_sctx).cast_const().cast()
+        current_sctx.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn arabic_shape() -> *const i32 {
-        (&raw const p_arshape).cast()
+        p_arshape.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn terminal_bidi() -> *const i32 {
-        (&raw const p_tbidi).cast()
+        p_tbidi.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn short_message_abbreviations() -> *const u8 {
@@ -1908,7 +1908,7 @@ pub(super) mod host_fns {
     }
     #[inline(always)]
     pub fn file_ignore_case() -> *const i32 {
-        (&raw const p_fic).cast()
+        p_fic.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn cmdline_offsets() -> *const usize {
@@ -1916,15 +1916,15 @@ pub(super) mod host_fns {
     }
     #[inline(always)]
     pub fn cmdline_stars() -> *const i32 {
-        (&raw const cmdline_star).cast()
+        cmdline_star.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn cmdline_silent() -> *const bool {
-        ((&raw mut cmd_silent).cast_const()).cast()
+        (cmd_silent.get().cast_const()).cast()
     }
     #[inline(always)]
     pub fn cmdline_window_type() -> *const i32 {
-        ((&raw mut cmdwin_type).cast_const()).cast()
+        (cmdwin_type.get().cast_const()).cast()
     }
     #[inline(always)]
     pub fn cmdline_window_level() -> *const i32 {
@@ -1936,7 +1936,7 @@ pub(super) mod host_fns {
     }
     #[inline(always)]
     pub fn all_buffer_lock() -> *const i32 {
-        ((&raw mut allbuf_lock).cast_const()).cast()
+        (allbuf_lock.get().cast_const()).cast()
     }
     #[inline(always)]
     pub fn locked_buffer_error() -> *const u8 {
@@ -1952,31 +1952,31 @@ pub(super) mod host_fns {
     }
     #[inline(always)]
     pub fn key_typed() -> *const bool {
-        (&raw mut KeyTyped).cast_const().cast()
+        KeyTyped.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn exmode_active() -> *const bool {
-        ((&raw mut super::exmode_active).cast_const()).cast()
+        (super::exmode_active.get().cast_const()).cast()
     }
     #[inline(always)]
     pub fn message_lines_left() -> *mut i32 {
-        (&raw mut lines_left).cast()
+        lines_left.get().cast()
     }
     #[inline(always)]
     pub fn message_no_more() -> *mut bool {
-        (&raw mut msg_no_more).cast()
+        msg_no_more.get().cast()
     }
     #[inline(always)]
     pub fn skip_redraw() -> *mut bool {
-        ((&raw const super::skip_redraw).cast_mut()).cast()
+        (super::skip_redraw.get()).cast()
     }
     #[inline(always)]
     pub fn cmdline_redrawing() -> *mut bool {
-        (&raw mut redrawing_cmdline).cast()
+        redrawing_cmdline.get().cast()
     }
     #[inline(always)]
     pub fn cmdline_was_drawn() -> *mut bool {
-        (&raw mut cmdline_was_last_drawn).cast()
+        cmdline_was_last_drawn.get().cast()
     }
     #[cfg(not(test))]
     #[inline(always)]
@@ -2005,7 +2005,7 @@ pub(super) mod host_fns {
     }
     #[inline(always)]
     pub fn wild_ignore_case() -> *const i32 {
-        (&raw const p_wic).cast()
+        p_wic.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn completion_too_many() -> *const u8 {
@@ -2013,7 +2013,7 @@ pub(super) mod host_fns {
     }
     #[inline(always)]
     pub fn wildmenu_showing() -> *mut i32 {
-        (&raw const wild_menu_showing).cast_mut().cast()
+        wild_menu_showing.get().cast()
     }
     #[inline(always)]
     pub fn wildmenu_saved_status() -> *mut i32 {
@@ -2029,19 +2029,19 @@ pub(super) mod host_fns {
     }
     #[inline(always)]
     pub fn completion_error_off() -> *mut i32 {
-        (&raw mut emsg_off).cast()
+        emsg_off.get().cast()
     }
     #[inline(always)]
     pub fn completion_message_silent() -> *mut i32 {
-        (&raw mut msg_silent).cast()
+        msg_silent.get().cast()
     }
     #[inline(always)]
     pub fn completion_ignore_case() -> *const i32 {
-        ((&raw mut p_ic).cast_const()).cast()
+        (p_ic.get().cast_const()).cast()
     }
     #[inline(always)]
     pub fn completion_smart_case() -> *const i32 {
-        ((&raw mut p_scs).cast_const()).cast()
+        (p_scs.get().cast_const()).cast()
     }
 
     #[inline(always)]
@@ -2050,19 +2050,19 @@ pub(super) mod host_fns {
     }
     #[inline(always)]
     pub fn completion_search_last() -> *const i32 {
-        (&raw const search_last_line).cast()
+        search_last_line.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn completion_interrupt() -> *mut bool {
-        (&raw mut got_int).cast()
+        got_int.get().cast()
     }
     #[inline(always)]
     pub fn cmdline_paste_mode() -> *const i32 {
-        (&raw mut p_paste).cast_const().cast()
+        p_paste.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn cmdline_no_abbreviation() -> *const bool {
-        ((&raw mut no_abbr).cast_const()).cast()
+        (no_abbr.get().cast_const()).cast()
     }
     #[inline(always)]
     pub fn cmdline_wildmode() -> *const *mut u8 {
@@ -2082,7 +2082,7 @@ pub(super) mod host_fns {
     }
     #[inline(always)]
     pub fn completion_message_didany() -> *mut bool {
-        (&raw mut msg_didany).cast()
+        msg_didany.get().cast()
     }
     #[inline(always)]
     pub fn search_address_offsets() -> *const usize {
@@ -2102,15 +2102,15 @@ pub(super) mod host_fns {
     }
     #[inline(always)]
     pub fn search_highlight_match() -> *mut bool {
-        (&raw mut highlight_match).cast()
+        highlight_match.get().cast()
     }
     #[inline(always)]
     pub fn search_highlight_option() -> *const i32 {
-        (&raw const p_hls).cast()
+        p_hls.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn search_highlight_disabled() -> *const bool {
-        ((&raw mut no_hlsearch).cast_const()).cast()
+        (no_hlsearch.get().cast_const()).cast()
     }
     #[inline(always)]
     pub fn cmdline_trigger_key() -> *const u8 {
@@ -2118,23 +2118,23 @@ pub(super) mod host_fns {
     }
     #[inline(always)]
     pub fn command_normal_busy() -> *const i32 {
-        ((&raw mut ex_normal_busy).cast_const()).cast()
+        (ex_normal_busy.get().cast_const()).cast()
     }
     #[inline(always)]
     pub fn command_typeahead_length() -> *const i32 {
-        (&raw const typebuf).wrapping_byte_add(24).cast()
+        typebuf.get().cast_const().wrapping_byte_add(24).cast()
     }
     #[inline(always)]
     pub fn command_redirect_off() -> *mut bool {
-        (&raw mut redir_off).cast()
+        redir_off.get().cast()
     }
     #[inline(always)]
     pub fn command_quit_more() -> *mut bool {
-        (&raw mut quit_more).cast()
+        quit_more.get().cast()
     }
     #[inline(always)]
     pub fn command_did_error() -> *mut i32 {
-        (&raw mut did_emsg).cast()
+        did_emsg.get().cast()
     }
     #[inline(always)]
     pub fn command_mouse_release_keys() -> *const i32 {
@@ -2142,7 +2142,7 @@ pub(super) mod host_fns {
     }
     #[inline(always)]
     pub fn command_preview_option() -> *const *mut u8 {
-        (&raw const p_icm).cast()
+        p_icm.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn cmdline_history_layout() -> *const usize {
@@ -2158,11 +2158,11 @@ pub(super) mod host_fns {
     }
     #[inline(always)]
     pub fn cmdline_allow_keys() -> *mut i32 {
-        (&raw mut allow_keys).cast()
+        allow_keys.get().cast()
     }
     #[inline(always)]
     pub fn cmdline_error_displayed() -> *mut bool {
-        (&raw mut emsg_on_display).cast()
+        emsg_on_display.get().cast()
     }
     #[inline(always)]
     pub fn cmdline_delete_keys() -> *const i32 {
@@ -2170,19 +2170,19 @@ pub(super) mod host_fns {
     }
     #[inline(always)]
     pub fn cmdpreview_height() -> *const i64 {
-        (&raw const p_cwh).cast()
+        p_cwh.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn cmdpreview_modifiers() -> *mut c_void {
-        (&raw mut cmdmod).cast()
+        cmdmod.get().cast()
     }
     #[inline(always)]
     pub fn cmdpreview_errors_off() -> *mut i32 {
-        (&raw mut emsg_off).cast()
+        emsg_off.get().cast()
     }
     #[inline(always)]
     pub fn cmdpreview_errors_silent() -> *mut i32 {
-        (&raw mut emsg_silent).cast()
+        emsg_silent.get().cast()
     }
     #[inline(always)]
     pub fn cmdline_color_utf8_lengths() -> *const u8 {
@@ -2198,19 +2198,19 @@ pub(super) mod host_fns {
     }
     #[inline(always)]
     pub fn completion_message_grid_view() -> *mut c_void {
-        (&raw mut msg_grid_adj).cast()
+        msg_grid_adj.get().cast()
     }
     #[inline(always)]
     pub fn completion_default_grid_view() -> *mut c_void {
-        (&raw mut default_gridview).cast()
+        default_gridview.get().cast()
     }
     #[inline(always)]
     pub fn cmdline_register_executing() -> *const bool {
-        ((&raw mut exec_from_reg).cast_const()).cast()
+        (exec_from_reg.get().cast_const()).cast()
     }
     #[inline(always)]
     pub fn cmdline_message_didout() -> *mut bool {
-        (&raw mut msg_didout).cast()
+        msg_didout.get().cast()
     }
     #[inline(always)]
     pub fn cmdline_input_options_error() -> *const u8 {
@@ -2234,15 +2234,15 @@ pub(super) mod host_fns {
     }
     #[inline(always)]
     pub fn cmdline_key_stuffed() -> *const i32 {
-        (&raw const KeyStuffed).cast()
+        KeyStuffed.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn cmdline_global_busy() -> *const i32 {
-        ((&raw mut global_busy).cast_const()).cast()
+        (global_busy.get().cast_const()).cast()
     }
     #[inline(always)]
     pub fn cmdline_popup_finish() -> *const bool {
-        (&raw mut pum_want).wrapping_byte_add(9).cast()
+        pum_want.get().wrapping_byte_add(9).cast()
     }
     #[inline(always)]
     pub fn cmdline_escape_option() -> u8 {
@@ -2250,7 +2250,7 @@ pub(super) mod host_fns {
     }
     #[inline(always)]
     pub fn cmdline_rtl() -> *const bool {
-        (&raw const cmdmsg_rl).cast()
+        cmdmsg_rl.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn cmdline_key_rules() -> *const CommandKeyRule {
@@ -2258,11 +2258,11 @@ pub(super) mod host_fns {
     }
     #[inline(always)]
     pub fn cmdline_modifier_mask() -> *mut i32 {
-        (&raw mut mod_mask).cast()
+        mod_mask.get().cast()
     }
     #[inline(always)]
     pub fn cmdline_allow_reverse() -> *const i32 {
-        ((&raw mut p_ari).cast_const()).cast()
+        (p_ari.get().cast_const()).cast()
     }
     #[inline(always)]
     pub fn cmdline_recursion_error() -> *const u8 {
@@ -2274,11 +2274,11 @@ pub(super) mod host_fns {
     }
     #[inline(always)]
     pub fn cmdline_last_command() -> *mut *mut u8 {
-        (&raw mut new_last_cmdline).cast()
+        new_last_cmdline.get().cast()
     }
     #[inline(always)]
     pub fn cmdline_tabline() -> *const *mut u8 {
-        (&raw const p_tal).cast()
+        p_tal.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn cmdline_shell_backslashes() -> bool {
@@ -2286,7 +2286,7 @@ pub(super) mod host_fns {
     }
     #[inline(always)]
     pub fn cmdwin_height() -> *const i64 {
-        (&raw const p_cwh).cast()
+        p_cwh.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn cmdwin_constants() -> *const i32 {

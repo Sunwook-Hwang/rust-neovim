@@ -2,15 +2,21 @@
 #[allow(unused_imports)]
 use self::wait_builtin_funcs_retired::*;
 use super::*;
-const LOOP_POINTER: *mut c_void = (&raw mut main_loop).cast();
-const EVENTS: *const *mut c_void = (&raw const main_loop).wrapping_byte_add(LOOP_EVENTS).cast();
-const CLOSING: *const bool = (&raw const main_loop)
+const LOOP_POINTER: *mut c_void = main_loop.get().cast();
+const EVENTS: *const *mut c_void = main_loop
+    .get()
+    .cast_const()
+    .wrapping_byte_add(LOOP_EVENTS)
+    .cast();
+const CLOSING: *const bool = main_loop
+    .get()
+    .cast_const()
     .wrapping_byte_add(LOOP_CLOSING)
     .cast();
 const WATCHER_SIZE: usize = 192;
 const WATCHER_EVENTS: usize = 176;
-const CALLED_EMSG: *const i32 = (&raw const called_emsg).cast();
-const GOT_INT: *mut bool = (&raw mut got_int).cast();
+const CALLED_EMSG: *const i32 = called_emsg.get().cast_const().cast();
+const GOT_INT: *mut bool = got_int.get().cast();
 /// # Safety
 /// Watcher uses Native allocation and may outlive this call until its close callback runs.
 pub unsafe extern "C" fn reovim_wait_closed(watcher: *mut c_void) {

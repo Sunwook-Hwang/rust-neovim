@@ -64,12 +64,24 @@ unsafe fn edit_stdin_params(parmp: *mut params::StartupParams) -> bool {
         let p = &*parmp;
         edit_stdin(
             p.had_stdin_file,
-            *(&raw const globals_retired::headless_mode).cast::<bool>(),
-            *(&raw const globals_retired::embedded_mode).cast::<bool>(),
-            *(&raw const globals_retired::stdin_fd).cast::<c_int>(),
-            *(&raw const globals_retired::exmode_active).cast::<bool>(),
+            *globals_retired::headless_mode
+                .get()
+                .cast_const()
+                .cast::<bool>(),
+            *globals_retired::embedded_mode
+                .get()
+                .cast_const()
+                .cast::<bool>(),
+            *globals_retired::stdin_fd.get().cast_const().cast::<c_int>(),
+            *globals_retired::exmode_active
+                .get()
+                .cast_const()
+                .cast::<bool>(),
             p.input_istext,
-            *(&raw const globals_retired::stdin_isatty).cast::<bool>(),
+            *globals_retired::stdin_isatty
+                .get()
+                .cast_const()
+                .cast::<bool>(),
             p.edit_type,
             p.scriptin,
         )
@@ -115,9 +127,9 @@ unsafe fn init_startuptime(argc: c_int, argv: *const *const c_char) {
 
 unsafe fn check_and_set_isatty() {
     unsafe {
-        *(&raw mut globals_retired::stdin_isatty).cast::<bool>() = main_retired::os_isatty(0);
-        *(&raw mut globals_retired::stdout_isatty).cast::<bool>() = main_retired::os_isatty(1);
-        *(&raw mut globals_retired::stderr_isatty).cast::<bool>() = main_retired::os_isatty(2);
+        *globals_retired::stdin_isatty.get().cast::<bool>() = main_retired::os_isatty(0);
+        *globals_retired::stdout_isatty.get().cast::<bool>() = main_retired::os_isatty(1);
+        *globals_retired::stderr_isatty.get().cast::<bool>() = main_retired::os_isatty(2);
         main_retired::startup_time_msg(c"window checked".as_ptr());
     }
 }

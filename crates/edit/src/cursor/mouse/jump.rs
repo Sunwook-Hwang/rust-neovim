@@ -52,13 +52,23 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
     unsafe {
         let st = super::retired::reovim_mouse_jump_state.get();
         let drag_window = super::retired::dragwin.get();
-        let past_bottom =
-            (&raw mut crate::startup::globals_retired::mouse_past_bottom).cast::<bool>();
-        let past_eol = (&raw mut crate::startup::globals_retired::mouse_past_eol).cast::<bool>();
-        let dragging = (&raw const crate::startup::globals_retired::mouse_dragging).cast::<i32>();
-        let showmode = (&raw const crate::startup::globals_retired::p_smd).cast::<i32>();
-        let redraw_commandline =
-            (&raw mut crate::startup::globals_retired::redraw_cmdline).cast::<bool>();
+        let past_bottom = crate::startup::globals_retired::mouse_past_bottom
+            .get()
+            .cast::<bool>();
+        let past_eol = crate::startup::globals_retired::mouse_past_eol
+            .get()
+            .cast::<bool>();
+        let dragging = crate::startup::globals_retired::mouse_dragging
+            .get()
+            .cast_const()
+            .cast::<i32>();
+        let showmode = crate::startup::globals_retired::p_smd
+            .get()
+            .cast_const()
+            .cast::<i32>();
+        let redraw_commandline = crate::startup::globals_retired::redraw_cmdline
+            .get()
+            .cast::<bool>();
         let (mut row, mut col, mut grid) = (*mouse_row(), *mouse_col(), *mouse_grid());
         let keep = flags & 1 != 0;
         *past_bottom = false;

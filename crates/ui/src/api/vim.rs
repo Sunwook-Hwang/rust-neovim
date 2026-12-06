@@ -139,15 +139,24 @@ pub mod vim_hf {
     }
     #[inline(always)]
     pub(crate) fn stats() -> *const Stats {
-        ((&raw const crate::startup::globals_retired::g_stats).cast::<Stats>())
+        (crate::startup::globals_retired::g_stats
+            .get()
+            .cast_const()
+            .cast::<Stats>())
     }
     #[inline(always)]
     pub(crate) fn arena_alloc_count() -> *const usize {
-        ((&raw const crate::startup::globals_retired::arena_alloc_count).cast::<usize>())
+        (crate::startup::globals_retired::arena_alloc_count
+            .get()
+            .cast_const()
+            .cast::<usize>())
     }
     #[inline(always)]
     pub(crate) fn query_parse_count() -> *const u64 {
-        ((&raw const crate::startup::globals_retired::tslua_query_parse_count).cast::<u64>())
+        (crate::startup::globals_retired::tslua_query_parse_count
+            .get()
+            .cast_const()
+            .cast::<u64>())
     }
     #[inline(always)]
     pub(crate) fn internal_call_mask() -> u64 {
@@ -191,15 +200,23 @@ pub mod vim_hf {
     }
     #[inline(always)]
     pub(crate) fn compatibility() -> *const *mut u8 {
-        ((&raw const crate::startup::globals_retired::p_cpo).cast::<*mut u8>())
+        (crate::startup::globals_retired::p_cpo
+            .get()
+            .cast_const()
+            .cast::<*mut u8>())
     }
     #[inline(always)]
     pub(crate) fn input_busy() -> *const i32 {
-        ((&raw const crate::startup::globals_retired::vgetc_busy).cast::<i32>())
+        (crate::startup::globals_retired::vgetc_busy
+            .get()
+            .cast_const()
+            .cast::<i32>())
     }
     #[inline(always)]
     pub(crate) fn normal_busy() -> *mut i32 {
-        ((&raw mut crate::startup::globals_retired::ex_normal_busy).cast::<i32>())
+        (crate::startup::globals_retired::ex_normal_busy
+            .get()
+            .cast::<i32>())
     }
     #[inline(always)]
     pub(crate) fn key_special() -> [i32; 3] {
@@ -227,7 +244,9 @@ pub mod vim_hf {
     }
     #[inline(always)]
     pub(crate) fn no_wait_return() -> *mut i32 {
-        ((&raw mut crate::startup::globals_retired::no_wait_return).cast::<i32>())
+        (crate::startup::globals_retired::no_wait_return
+            .get()
+            .cast::<i32>())
     }
     #[inline(always)]
     pub(crate) fn textlock() -> *mut i32 {
@@ -263,7 +282,10 @@ pub mod vim_hf {
     }
     #[inline(always)]
     pub(crate) fn command_buffer() -> *const *mut c_void {
-        ((&raw const crate::startup::globals_retired::cmdwin_buf).cast::<*mut c_void>())
+        (crate::startup::globals_retired::cmdwin_buf
+            .get()
+            .cast_const()
+            .cast::<*mut c_void>())
     }
     #[inline(always)]
     pub(crate) fn command_window_error() -> *const u8 {
@@ -1515,8 +1537,9 @@ unsafe fn inspect_cell(grid: i64, row: i64, col: i64, arena: *mut Arena, err: *m
     unsafe {
         let mut out = helpers::empty_array();
         let mut g = (*vim_hf::grids()).default();
-        let pum_grid =
-            (&raw mut crate::startup::globals_retired::pum_grid).cast::<crate::compositor::Grid>();
+        let pum_grid = crate::startup::globals_retired::pum_grid
+            .get()
+            .cast::<crate::compositor::Grid>();
         if grid == (*pum_grid).handle as i64 {
             g = pum_grid;
         } else if grid > 1 {

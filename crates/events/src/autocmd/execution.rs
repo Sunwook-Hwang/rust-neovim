@@ -101,7 +101,11 @@ unsafe fn match_pattern(pat: *mut Pattern, fname: *mut u8, short: *mut u8, tail:
                     return true;
                 }
                 let pat_bytes = core::slice::from_raw_parts((*pat).pattern, (*pat).len as usize);
-                let ic = *(&raw const crate::startup::globals_retired::p_fic).cast::<i32>() != 0;
+                let ic = *crate::startup::globals_retired::p_fic
+                    .get()
+                    .cast_const()
+                    .cast::<i32>()
+                    != 0;
                 return match kind {
                     super::registration::FAST_PAT_LITERAL => {
                         if ic {
@@ -479,23 +483,29 @@ export!(reovim_autocmd_termresponse,(sequence:ApiString)->(),{
 // Compile-time values that replaced `ExecutionHost` fields (batch 21 h2). Each doc comment is the
 // C initializer expression of the removed field in the retired `autocmd.c`.
 /// `&got_int`
-pub(crate) const INTERRUPTED: *const bool =
-    (&raw const crate::startup::globals_retired::got_int).cast();
+pub(crate) const INTERRUPTED: *const bool = crate::startup::globals_retired::got_int
+    .get()
+    .cast_const()
+    .cast();
 /// `&autocmd_nested`
 pub(crate) const NESTED: *mut bool = crate::autocmd::retired::autocmd_nested.get();
 /// `&current_sctx`
 pub(crate) const SCRIPT: *mut ScriptContext =
-    (&raw mut crate::startup::globals_retired::current_sctx).cast();
+    crate::startup::globals_retired::current_sctx.get().cast();
 /// `offsetof(estack_T, es_name)`
 pub(crate) const STACK_NAME: usize = 8;
 /// `offsetof(estack_T, es_info)`
 pub(crate) const STACK_INFO: usize = 24;
 /// `&autocmd_match`
-pub(crate) const MATCHED: *const *mut u8 =
-    (&raw const crate::startup::globals_retired::autocmd_match).cast();
+pub(crate) const MATCHED: *const *mut u8 = crate::startup::globals_retired::autocmd_match
+    .get()
+    .cast_const()
+    .cast();
 /// `&autocmd_bufnr`
-pub(crate) const NUMBER: *const i32 =
-    (&raw const crate::startup::globals_retired::autocmd_bufnr).cast();
+pub(crate) const NUMBER: *const i32 = crate::startup::globals_retired::autocmd_bufnr
+    .get()
+    .cast_const()
+    .cast();
 /// `reovim_autocmd_dispatch_host.response_changed`
 pub(crate) const RESPONSE_CHANGED: *mut bool = crate::autocmd::retired::termresponse_changed.get();
 /// `EVENT_TERMRESPONSE`

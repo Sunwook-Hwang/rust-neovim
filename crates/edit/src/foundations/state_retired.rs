@@ -38,25 +38,35 @@ pub(crate) mod state_hf {
     use super::*;
     #[inline(always)]
     pub(crate) fn events() -> *const *mut c_void {
-        (&raw const main_loop).wrapping_byte_add(LOOP_EVENTS).cast()
+        main_loop
+            .get()
+            .cast_const()
+            .wrapping_byte_add(LOOP_EVENTS)
+            .cast()
     }
     #[inline(always)]
     pub(crate) fn typeahead_length() -> *const i32 {
-        (&raw const typebuf).wrapping_byte_add(TYPEBUF_LEN).cast()
+        typebuf
+            .get()
+            .cast_const()
+            .wrapping_byte_add(TYPEBUF_LEN)
+            .cast()
     }
     #[inline(always)]
     pub(crate) fn typeahead_change() -> *const i32 {
-        (&raw const typebuf)
+        typebuf
+            .get()
+            .cast_const()
             .wrapping_byte_add(TYPEBUF_CHANGE)
             .cast()
     }
     #[inline(always)]
     pub(crate) fn redraw() -> *const i32 {
-        (&raw const must_redraw).cast()
+        must_redraw.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn wait_return() -> *const bool {
-        (&raw const need_wait_return).cast()
+        need_wait_return.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn mode() -> *const i32 {
@@ -64,43 +74,43 @@ pub(crate) mod state_hf {
     }
     #[inline(always)]
     pub(crate) fn interrupted() -> *const bool {
-        (&raw const got_int).cast()
+        got_int.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn virtual_operation() -> *const i32 {
-        (&raw const virtual_op).cast()
+        virtual_op.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn visual_active() -> *const bool {
-        (&raw const VIsual_active).cast()
+        VIsual_active.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn visual_select() -> *const bool {
-        (&raw const VIsual_select).cast()
+        VIsual_select.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn visual_mode() -> *const i32 {
-        (&raw const VIsual_mode).cast()
+        VIsual_mode.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn finish_operation() -> *const bool {
-        (&raw const finish_op).cast()
+        finish_op.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn restart_visual_select() -> *const i32 {
-        (&raw const restart_VIsual_select).cast()
+        restart_VIsual_select.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn ex_mode() -> *const bool {
-        (&raw const exmode_active).cast()
+        exmode_active.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn motion_force() -> *const i32 {
-        (&raw const super::motion_force).cast()
+        super::motion_force.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn restart_edit() -> *const i32 {
-        (&raw const super::restart_edit).cast()
+        super::restart_edit.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn buffer() -> *const *mut c_void {
@@ -108,15 +118,15 @@ pub(crate) mod state_hf {
     }
     #[inline(always)]
     pub(crate) fn previous_mode() -> *mut u8 {
-        (&raw mut last_mode).cast()
+        last_mode.get().cast()
     }
     #[inline(always)]
     pub(crate) fn global_busy() -> *const i32 {
-        (&raw const super::global_busy).cast()
+        super::global_busy.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn debug_mode() -> *const bool {
-        (&raw const super::debug_mode).cast()
+        super::debug_mode.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn was_safe() -> *mut bool {

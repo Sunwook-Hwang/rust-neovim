@@ -57,8 +57,16 @@ pub fn cellwidths_generation() -> u64 {
 pub fn arabic_shaping() -> bool {
     // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe {
-        *(&raw const crate::startup::globals_retired::p_arshape).cast::<i32>() != 0
-            && *(&raw const crate::startup::globals_retired::p_tbidi).cast::<i32>() == 0
+        *crate::startup::globals_retired::p_arshape
+            .get()
+            .cast_const()
+            .cast::<i32>()
+            != 0
+            && *crate::startup::globals_retired::p_tbidi
+                .get()
+                .cast_const()
+                .cast::<i32>()
+                == 0
     }
 }
 macro_rules! export {
@@ -255,7 +263,10 @@ unsafe fn prefix_case(p: *const u8, s: &[u8]) -> bool {
 }
 unsafe fn mb_toupper(c: i32) -> i32 {
     unsafe {
-        let cmp_flags = *(&raw const crate::startup::globals_retired::cmp_flags).cast::<u32>();
+        let cmp_flags = *crate::startup::globals_retired::cmp_flags
+            .get()
+            .cast_const()
+            .cast::<u32>();
         if c < 128 && cmp_flags & 2 != 0 {
             return if (97..=122).contains(&c) { c - 32 } else { c };
         }
@@ -270,7 +281,10 @@ unsafe fn mb_toupper(c: i32) -> i32 {
 }
 unsafe fn mb_tolower(c: i32) -> i32 {
     unsafe {
-        let cmp_flags = *(&raw const crate::startup::globals_retired::cmp_flags).cast::<u32>();
+        let cmp_flags = *crate::startup::globals_retired::cmp_flags
+            .get()
+            .cast_const()
+            .cast::<u32>();
         if c < 128 && cmp_flags & 2 != 0 {
             return if (65..=90).contains(&c) { c + 32 } else { c };
         }
@@ -408,7 +422,7 @@ unsafe fn show_utf8() {
             retired::mbyte_hf::show(c"NUL".as_ptr().cast());
             return;
         }
-        let io = (&raw mut crate::startup::globals_retired::IObuff).cast::<u8>();
+        let io = crate::startup::globals_retired::IObuff.get().cast::<u8>();
         let mut n = 0usize;
         let mut remaining = 0;
         let hex = b"0123456789abcdef";
@@ -803,7 +817,10 @@ unsafe fn utf_find_illegal() {
             .add(retired::mbyte_hf::buffer_encoding())
             .cast::<*mut u8>();
         if enc_canon_props(encoding) & 1 != 0 {
-            let p_enc = *(&raw const crate::startup::globals_retired::p_enc).cast::<*mut u8>();
+            let p_enc = *crate::startup::globals_retired::p_enc
+                .get()
+                .cast_const()
+                .cast::<*mut u8>();
             convert_setup_ext(&mut conv, p_enc, true, encoding, true);
         }
         let mut allocated: *mut u8 = ptr::null_mut();

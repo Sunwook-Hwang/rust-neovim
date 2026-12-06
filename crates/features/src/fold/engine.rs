@@ -62,10 +62,15 @@ unsafe fn expr_level(info: *mut FoldLine) {
         if line <= 1 {
             (*info).level = 0;
         }
-        let key = *(&raw const crate::startup::globals_retired::KeyTyped).cast::<bool>();
+        let key = *crate::startup::globals_retired::KeyTyped
+            .get()
+            .cast_const()
+            .cast::<bool>();
         let mut character = 0;
         let number = retired::eval_foldexpr((*info).window, (&raw mut character).cast());
-        *(&raw mut crate::startup::globals_retired::KeyTyped).cast::<bool>() = key;
+        *crate::startup::globals_retired::KeyTyped
+            .get()
+            .cast::<bool>() = key;
         match character as u8 {
             b'a' => {
                 if (*info).level >= 0 {
@@ -488,8 +493,10 @@ unsafe fn update(window: *mut c_void, mut top: i32, mut bottom: i32) {
             );
         }
         if method(window, 0, b'd') {
-            let diff_context =
-                *(&raw const crate::startup::globals_retired::diff_context).cast::<i32>();
+            let diff_context = *crate::startup::globals_retired::diff_context
+                .get()
+                .cast_const()
+                .cast::<i32>();
             top = if top > diff_context {
                 top - diff_context
             } else {

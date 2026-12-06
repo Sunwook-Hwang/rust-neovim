@@ -109,7 +109,9 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_move(first: i32, last: i32, mut
         }
         let mut last_line = lines();
         mark_adjust_nofold(first, last, last_line - last, 0, IDS[0]);
-        (*(&raw mut crate::startup::globals_retired::disable_fold_update).cast::<i32>()) += 1;
+        (*crate::startup::globals_retired::disable_fold_update
+            .get()
+            .cast::<i32>()) += 1;
         crate::storage::change::views::changed_lines(
             *super::ranges::buffer(),
             last_line - count + 1,
@@ -118,7 +120,9 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_move(first: i32, last: i32, mut
             count,
             false,
         );
-        (*(&raw mut crate::startup::globals_retired::disable_fold_update).cast::<i32>()) -= 1;
+        (*crate::startup::globals_retired::disable_fold_update
+            .get()
+            .cast::<i32>()) -= 1;
         let mut line_offset = 0;
         let mut byte_offset = 0;
         if dest >= last {
@@ -149,7 +153,9 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_move(first: i32, last: i32, mut
             0,
             IDS[0],
         );
-        (*(&raw mut crate::startup::globals_retired::disable_fold_update).cast::<i32>()) += 1;
+        (*crate::startup::globals_retired::disable_fold_update
+            .get()
+            .cast::<i32>()) += 1;
         crate::storage::change::views::changed_lines(
             *super::ranges::buffer(),
             last_line - count + 1,
@@ -158,7 +164,9 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_move(first: i32, last: i32, mut
             -extra,
             false,
         );
-        (*(&raw mut crate::startup::globals_retired::disable_fold_update).cast::<i32>()) -= 1;
+        (*crate::startup::globals_retired::disable_fold_update
+            .get()
+            .cast::<i32>()) -= 1;
         crate::storage::updates::buf_updates_send_changes(
             *super::ranges::buffer(),
             dest + 1,
@@ -263,7 +271,9 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_append(e: *mut Exarg) {
         }
         loop {
             *normal_native::scroll() = 1;
-            (*(&raw mut crate::startup::globals_retired::need_wait_return).cast::<bool>()) = false;
+            (*crate::startup::globals_retired::need_wait_return
+                .get()
+                .cast::<bool>()) = false;
             if *field::<i32>(*super::ranges::buffer(), 6) != 0 {
                 if *append_indent.get() >= 0 {
                     indent = *append_indent.get();
@@ -315,8 +325,9 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_append(e: *mut Exarg) {
                 *normal_native::state() = saved;
                 text
             };
-            (*(&raw mut crate::startup::globals_retired::lines_left).cast::<i32>()) =
-                *super::ex_cmds_retired::printing_native::rows() - 1;
+            (*crate::startup::globals_retired::lines_left
+                .get()
+                .cast::<i32>()) = *super::ex_cmds_retired::printing_native::rows() - 1;
             if text.is_null() {
                 break;
             }
@@ -385,7 +396,9 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_append(e: *mut Exarg) {
         (*cursor()).line = line;
         check_cursor_lnum(*super::ranges::window());
         crate::command::ex_docmd_retired::beginline(IDS[12]);
-        (*(&raw mut crate::startup::globals_retired::need_wait_return).cast::<bool>()) = false;
+        (*crate::startup::globals_retired::need_wait_return
+            .get()
+            .cast::<bool>()) = false;
         *super::operations::no_reprint() = true;
     }
 }
@@ -394,7 +407,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_append(e: *mut Exarg) {
 /// Cursor data is readable through its cluster; Native display/format callbacks preserve message buffer ownership.
 pub(crate) unsafe extern "C-unwind" fn reovim_do_ascii() {
     unsafe {
-        let io = (&raw mut crate::startup::globals_retired::IObuff).cast::<u8>();
+        let io = crate::startup::globals_retired::IObuff.get().cast::<u8>();
         let data = get_cursor_pos_ptr();
         let len = crate::os_shell::utfc_ptr2len(data) as usize;
         if len == 0 {

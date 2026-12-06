@@ -10,13 +10,13 @@ use reovim_base::SyncCell;
 
 /// `linebuf_char`, `linebuf_attr` and `linebuf_vcol` (grid.h), read at every use.
 pub(super) unsafe fn linebuf_char() -> *mut u32 {
-    unsafe { *(&raw const globals::linebuf_char).cast() }
+    unsafe { *globals::linebuf_char.get().cast_const().cast() }
 }
 pub(super) unsafe fn linebuf_attr() -> *mut i32 {
-    unsafe { *(&raw const globals::linebuf_attr).cast() }
+    unsafe { *globals::linebuf_attr.get().cast_const().cast() }
 }
 pub(super) unsafe fn linebuf_vcol() -> *mut i32 {
-    unsafe { *(&raw const globals::linebuf_vcol).cast() }
+    unsafe { *globals::linebuf_vcol.get().cast_const().cast() }
 }
 pub(super) use crate::terminal::retired::c_terminal_get_line_attributes as terminal_get_line_attributes;
 pub(super) use crate::upcalls_l4_display::{
@@ -122,8 +122,9 @@ pub(super) unsafe fn reovim_line_format_number(
 /// `WinExtmark item = { (NS)ns, mark, row, col }; kv_push(win_extmark_arr, item);`
 pub(super) unsafe fn reovim_line_push_watched(ns: u32, mark: u32, row: i32, col: i32) {
     unsafe {
-        let v =
-            (&raw mut globals::win_extmark_arr).cast::<crate::decoration::NativeVec<WinExtmark>>();
+        let v = globals::win_extmark_arr
+            .get()
+            .cast::<crate::decoration::NativeVec<WinExtmark>>();
         if (*v).size == (*v).capacity {
             (*v).capacity = if (*v).capacity != 0 {
                 (*v).capacity << 1

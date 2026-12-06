@@ -53,24 +53,48 @@ pub unsafe extern "C-unwind" fn reovim_makeopens(file: *mut c_void, directory: *
     unsafe {
         let ssop_ptr = super::retired::ssop_flags_ptr();
         let alloc_free = |p: *mut c_void| reovim_base::allocation::ops::free(p);
-        let first_buffer =
-            (&raw const crate::startup::globals_retired::firstbuf).cast::<*const c_void>();
-        let first_tab =
-            (&raw const crate::startup::globals_retired::first_tabpage).cast::<*const c_void>();
-        let current_tab =
-            (&raw const crate::startup::globals_retired::curtab).cast::<*const c_void>();
-        let first_window =
-            (&raw const crate::startup::globals_retired::firstwin).cast::<*mut c_void>();
+        let first_buffer = crate::startup::globals_retired::firstbuf
+            .get()
+            .cast_const()
+            .cast::<*const c_void>();
+        let first_tab = crate::startup::globals_retired::first_tabpage
+            .get()
+            .cast_const()
+            .cast::<*const c_void>();
+        let current_tab = crate::startup::globals_retired::curtab
+            .get()
+            .cast_const()
+            .cast::<*const c_void>();
+        let first_window = crate::startup::globals_retired::firstwin
+            .get()
+            .cast_const()
+            .cast::<*mut c_void>();
         let current_window =
             (&raw const crate::startup::globals_retired::curwin).cast::<*mut c_void>();
-        let global_directory =
-            (&raw const crate::startup::globals_retired::globaldir).cast::<*const u8>();
-        let global_arguments = (&raw const crate::startup::globals_retired::global_alist).cast();
-        let show_tabline = (&raw const crate::startup::globals_retired::p_stal).cast::<i64>();
-        let window_height = (&raw const crate::startup::globals_retired::p_wh).cast::<i64>();
-        let window_width = (&raw const crate::startup::globals_retired::p_wiw).cast::<i64>();
-        let short_messages =
-            (&raw const crate::startup::globals_retired::p_shm).cast::<*const u8>();
+        let global_directory = crate::startup::globals_retired::globaldir
+            .get()
+            .cast_const()
+            .cast::<*const u8>();
+        let global_arguments = crate::startup::globals_retired::global_alist
+            .get()
+            .cast_const()
+            .cast();
+        let show_tabline = crate::startup::globals_retired::p_stal
+            .get()
+            .cast_const()
+            .cast::<i64>();
+        let window_height = crate::startup::globals_retired::p_wh
+            .get()
+            .cast_const()
+            .cast::<i64>();
+        let window_width = crate::startup::globals_retired::p_wiw
+            .get()
+            .cast_const()
+            .cast::<i64>();
+        let short_messages = crate::startup::globals_retired::p_shm
+            .get()
+            .cast_const()
+            .cast::<*const u8>();
         let only_windows = *ssop_ptr & 1 == 0;
         let mut restore_size = true;
         let mut edited = core::ptr::null_mut();

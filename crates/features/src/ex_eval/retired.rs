@@ -416,27 +416,39 @@ pub mod exc {
     use super::*;
     #[inline(always)]
     pub fn current() -> *mut *mut c_void {
-        (&raw mut crate::startup::globals_retired::current_exception).cast::<*mut c_void>()
+        crate::startup::globals_retired::current_exception
+            .get()
+            .cast::<*mut c_void>()
     }
     #[inline(always)]
     pub fn thrown() -> *mut bool {
-        (&raw mut crate::startup::globals_retired::did_throw).cast::<bool>()
+        crate::startup::globals_retired::did_throw
+            .get()
+            .cast::<bool>()
     }
     #[inline(always)]
     pub fn rethrow() -> *mut bool {
-        (&raw mut crate::startup::globals_retired::need_rethrow).cast::<bool>()
+        crate::startup::globals_retired::need_rethrow
+            .get()
+            .cast::<bool>()
     }
     #[inline(always)]
     pub fn try_level() -> *mut i32 {
-        (&raw mut crate::startup::globals_retired::trylevel).cast::<i32>()
+        crate::startup::globals_retired::trylevel
+            .get()
+            .cast::<i32>()
     }
     #[inline(always)]
     pub fn errors() -> *mut i32 {
-        (&raw mut crate::startup::globals_retired::did_emsg).cast::<i32>()
+        crate::startup::globals_retired::did_emsg
+            .get()
+            .cast::<i32>()
     }
     #[inline(always)]
     pub fn force_abort() -> *mut bool {
-        (&raw mut crate::startup::globals_retired::force_abort).cast::<bool>()
+        crate::startup::globals_retired::force_abort
+            .get()
+            .cast::<bool>()
     }
     #[inline(always)]
     pub(crate) fn cause_abort() -> *mut bool {
@@ -444,15 +456,23 @@ pub mod exc {
     }
     #[inline(always)]
     pub fn interrupted() -> *const bool {
-        (&raw const crate::startup::globals_retired::got_int).cast::<bool>()
+        crate::startup::globals_retired::got_int
+            .get()
+            .cast_const()
+            .cast::<bool>()
     }
     #[inline(always)]
     pub fn silent() -> *const i32 {
-        (&raw const crate::startup::globals_retired::emsg_silent).cast::<i32>()
+        crate::startup::globals_retired::emsg_silent
+            .get()
+            .cast_const()
+            .cast::<i32>()
     }
     #[inline(always)]
     pub fn messages() -> *mut *mut *mut Message {
-        (&raw mut crate::startup::globals_retired::msg_list).cast::<*mut *mut Message>()
+        crate::startup::globals_retired::msg_list
+            .get()
+            .cast::<*mut *mut Message>()
     }
     #[inline(always)]
     pub(crate) fn handle_throw() -> unsafe extern "C-unwind" fn() {
@@ -476,35 +496,54 @@ pub mod life {
     use super::*;
     #[inline(always)]
     pub fn caught() -> *mut *mut Exception {
-        (&raw mut crate::startup::globals_retired::caught_stack).cast::<*mut Exception>()
+        crate::startup::globals_retired::caught_stack
+            .get()
+            .cast::<*mut Exception>()
     }
     #[inline(always)]
     pub fn verbose() -> *const i64 {
-        (&raw const crate::startup::globals_retired::p_verbose).cast::<i64>()
+        crate::startup::globals_retired::p_verbose
+            .get()
+            .cast_const()
+            .cast::<i64>()
     }
     #[inline(always)]
     pub(crate) fn debug() -> *const i32 {
-        (&raw const crate::startup::globals_retired::debug_break_level).cast::<i32>()
+        crate::startup::globals_retired::debug_break_level
+            .get()
+            .cast_const()
+            .cast::<i32>()
     }
     #[inline(always)]
     pub fn silent() -> *mut i32 {
-        (&raw mut crate::startup::globals_retired::msg_silent).cast::<i32>()
+        crate::startup::globals_retired::msg_silent
+            .get()
+            .cast::<i32>()
     }
     #[inline(always)]
     pub fn no_wait() -> *mut i32 {
-        (&raw mut crate::startup::globals_retired::no_wait_return).cast::<i32>()
+        crate::startup::globals_retired::no_wait_return
+            .get()
+            .cast::<i32>()
     }
     #[inline(always)]
     pub(crate) fn scroll() -> *mut i32 {
-        (&raw mut crate::startup::globals_retired::msg_scroll).cast::<i32>()
+        crate::startup::globals_retired::msg_scroll
+            .get()
+            .cast::<i32>()
     }
     #[inline(always)]
     pub(crate) fn command_row() -> *mut i32 {
-        (&raw mut crate::startup::globals_retired::cmdline_row).cast::<i32>()
+        crate::startup::globals_retired::cmdline_row
+            .get()
+            .cast::<i32>()
     }
     #[inline(always)]
     pub(crate) fn message_row() -> *const i32 {
-        (&raw const crate::startup::globals_retired::msg_row).cast::<i32>()
+        crate::startup::globals_retired::msg_row
+            .get()
+            .cast_const()
+            .cast::<i32>()
     }
     #[inline(always)]
     pub(crate) fn verbose_file() -> *const *const u8 {
@@ -512,7 +551,7 @@ pub mod life {
     }
     #[inline(always)]
     pub(crate) fn io() -> *mut u8 {
-        (&raw mut crate::startup::globals_retired::IObuff).cast::<u8>()
+        crate::startup::globals_retired::IObuff.get().cast::<u8>()
     }
     #[inline(always)]
     pub(crate) fn io_size() -> usize {
@@ -520,7 +559,9 @@ pub mod life {
     }
     #[inline(always)]
     pub fn suppress() -> *mut bool {
-        (&raw mut crate::startup::globals_retired::suppress_errthrow).cast::<bool>()
+        crate::startup::globals_retired::suppress_errthrow
+            .get()
+            .cast::<bool>()
     }
     #[inline(always)]
     pub(crate) fn source_name() -> unsafe extern "C-unwind" fn() -> *mut u8 {

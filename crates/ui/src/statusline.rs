@@ -92,11 +92,14 @@ pub(crate) mod status_hf {
     }
     #[inline(always)]
     pub(crate) fn wildmenu_showing() -> *const i32 {
-        (&raw const crate::startup::globals_retired::wild_menu_showing).cast()
+        crate::startup::globals_retired::wild_menu_showing
+            .get()
+            .cast_const()
+            .cast()
     }
     #[inline(always)]
     pub(crate) fn name_buffer() -> *mut u8 {
-        (&raw mut crate::startup::globals_retired::NameBuff).cast()
+        crate::startup::globals_retired::NameBuff.get().cast()
     }
     #[inline(always)]
     pub(crate) fn name_capacity() -> usize {
@@ -124,15 +127,24 @@ pub(crate) mod status_hf {
     }
     #[inline(always)]
     pub(crate) fn tabline() -> *const *mut u8 {
-        (&raw const crate::startup::globals_retired::p_tal).cast()
+        crate::startup::globals_retired::p_tal
+            .get()
+            .cast_const()
+            .cast()
     }
     #[inline(always)]
     pub(crate) fn statusline() -> *const *mut u8 {
-        (&raw const crate::startup::globals_retired::p_stl).cast()
+        crate::startup::globals_retired::p_stl
+            .get()
+            .cast_const()
+            .cast()
     }
     #[inline(always)]
     pub(crate) fn ruler_format() -> *const *mut u8 {
-        (&raw const crate::startup::globals_retired::p_ruf).cast()
+        crate::startup::globals_retired::p_ruf
+            .get()
+            .cast_const()
+            .cast()
     }
     #[inline(always)]
     pub(crate) fn external_ruler() -> bool {
@@ -156,7 +168,7 @@ pub(crate) mod status_hf {
     }
     #[inline(always)]
     pub(crate) fn message_view() -> *mut c_void {
-        (&raw mut crate::startup::globals_retired::msg_grid_adj).cast()
+        crate::startup::globals_retired::msg_grid_adj.get().cast()
     }
     #[inline(always)]
     pub(crate) unsafe fn global_attribute(group: i32) -> i32 {
@@ -169,15 +181,20 @@ pub(crate) mod status_hf {
     }
     #[inline(always)]
     pub(crate) fn redraw_forbidden() -> *mut bool {
-        (&raw mut crate::startup::globals_retired::redraw_not_allowed).cast()
+        crate::startup::globals_retired::redraw_not_allowed
+            .get()
+            .cast()
     }
     #[inline(always)]
     pub(crate) fn typed_key() -> *mut bool {
-        (&raw mut crate::startup::globals_retired::KeyTyped).cast()
+        crate::startup::globals_retired::KeyTyped.get().cast()
     }
     #[inline(always)]
     pub(crate) fn message_error_count() -> *const i32 {
-        (&raw const crate::startup::globals_retired::did_emsg).cast()
+        crate::startup::globals_retired::did_emsg
+            .get()
+            .cast_const()
+            .cast()
     }
     #[inline(always)]
     pub(crate) fn lines() -> *const crate::drawline::LineDeps {
@@ -197,11 +214,14 @@ pub(crate) mod status_hf {
     }
     #[inline(always)]
     pub(crate) fn redraw_tabline() -> *mut bool {
-        (&raw mut crate::startup::globals_retired::redraw_tabline).cast()
+        crate::startup::globals_retired::redraw_tabline.get().cast()
     }
     #[inline(always)]
     pub(crate) fn terminal_colors() -> *const i32 {
-        (&raw const crate::startup::globals_retired::t_colors).cast()
+        crate::startup::globals_retired::t_colors
+            .get()
+            .cast_const()
+            .cast()
     }
     #[inline(always)]
     pub(crate) fn tab_groups() -> [i32; 3] {
@@ -209,7 +229,10 @@ pub(crate) mod status_hf {
     }
     #[inline(always)]
     pub(crate) fn showcmd_buffer() -> *const u8 {
-        (&raw const crate::startup::globals_retired::showcmd_buf).cast()
+        crate::startup::globals_retired::showcmd_buf
+            .get()
+            .cast_const()
+            .cast()
     }
     #[inline(always)]
     pub(crate) fn path_flags() -> u32 {

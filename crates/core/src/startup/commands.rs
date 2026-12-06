@@ -21,7 +21,7 @@ pub(super) unsafe fn execute_env(env: *const c_char) -> c_int {
         if cmd.is_null() {
             return 0;
         }
-        let context = (&raw mut globals_retired::current_sctx).cast::<ScriptContext>();
+        let context = globals_retired::current_sctx.get().cast::<ScriptContext>();
         estack_push(7, env.cast_mut().cast(), 0);
         let saved = *context;
         (*context).id = -4;
@@ -42,7 +42,7 @@ pub(super) unsafe fn exe_pre_commands(params: *const StartupParams) {
             return;
         }
         let cmds = (*params).pre_commands.as_ptr();
-        let context = (&raw mut globals_retired::current_sctx).cast::<ScriptContext>();
+        let context = globals_retired::current_sctx.get().cast::<ScriptContext>();
         *host::startup_cursor() = 0;
         estack_push(6, c"pre-vimrc command line".as_ptr().cast_mut().cast(), 0);
         (*context).id = -2;
@@ -62,8 +62,8 @@ pub(super) unsafe fn exe_commands(params: *const StartupParams) {
         let count = (*params).n_commands;
         let tagname = (*params).tagname;
         let quickfix = (*params).edit_type == host::EDIT_QF;
-        let context = (&raw mut globals_retired::current_sctx).cast::<ScriptContext>();
-        *(&raw mut globals_retired::msg_scroll).cast::<c_int>() = 1;
+        let context = globals_retired::current_sctx.get().cast::<ScriptContext>();
+        *globals_retired::msg_scroll.get().cast::<c_int>() = 1;
         let cursor = host::startup_cursor();
         if tagname.is_null() && *cursor <= 1 {
             *cursor = 0;
@@ -84,8 +84,12 @@ pub(super) unsafe fn exe_commands(params: *const StartupParams) {
         if *cursor == 0 {
             *cursor = 1;
         }
-        if !*(&raw const globals_retired::exmode_active).cast::<bool>() {
-            *(&raw mut globals_retired::msg_scroll).cast::<c_int>() = 0;
+        if !*globals_retired::exmode_active
+            .get()
+            .cast_const()
+            .cast::<bool>()
+        {
+            *globals_retired::msg_scroll.get().cast::<c_int>() = 0;
         }
         if quickfix {
             qf_jump(ptr::null_mut(), 0, 0, 0);

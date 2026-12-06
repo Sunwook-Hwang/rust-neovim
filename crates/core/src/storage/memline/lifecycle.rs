@@ -32,35 +32,47 @@ pub(crate) const PATH_CAPACITY: usize = 4096;
 
 #[inline(always)]
 pub(crate) fn command_flags() -> *const i32 {
-    (&raw const crate::startup::globals_retired::cmdmod).cast()
+    crate::startup::globals_retired::cmdmod
+        .get()
+        .cast_const()
+        .cast()
 }
 #[inline(always)]
 pub(crate) fn update_count() -> *const i64 {
-    (&raw const crate::startup::globals_retired::p_uc).cast()
+    crate::startup::globals_retired::p_uc
+        .get()
+        .cast_const()
+        .cast()
 }
 #[inline(always)]
 pub(crate) fn directory() -> *mut *mut u8 {
-    (&raw mut crate::startup::globals_retired::p_dir).cast()
+    crate::startup::globals_retired::p_dir.get().cast()
 }
 #[inline(always)]
 pub(crate) fn silent() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::msg_silent).cast()
+    crate::startup::globals_retired::msg_silent.get().cast()
 }
 #[inline(always)]
 pub(crate) fn no_wait() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::no_wait_return).cast()
+    crate::startup::globals_retired::no_wait_return.get().cast()
 }
 #[inline(always)]
 pub(crate) fn need_wait() -> *mut bool {
-    (&raw mut crate::startup::globals_retired::need_wait_return).cast()
+    crate::startup::globals_retired::need_wait_return
+        .get()
+        .cast()
 }
 #[inline(always)]
 pub(crate) fn did_check() -> *mut bool {
-    (&raw mut crate::startup::globals_retired::did_check_timestamps).cast()
+    crate::startup::globals_retired::did_check_timestamps
+        .get()
+        .cast()
 }
 #[inline(always)]
 pub(crate) fn need_check() -> *mut bool {
-    (&raw mut crate::startup::globals_retired::need_check_timestamps).cast()
+    crate::startup::globals_retired::need_check_timestamps
+        .get()
+        .cast()
 }
 #[inline(always)]
 pub(crate) fn version() -> *const *mut u8 {

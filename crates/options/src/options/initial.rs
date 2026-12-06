@@ -28,7 +28,9 @@ fn shell_contains(needle: &[u8]) -> bool {
     // SAFETY: Main-thread read of the initialized NUL-terminated `'shell'` global `p_sh`.
     unsafe {
         let name = crate::paths::retired::entry_path_tail(
-            *(&raw mut crate::startup::globals_retired::p_sh).cast::<*mut u8>(),
+            *crate::startup::globals_retired::p_sh
+                .get()
+                .cast::<*mut u8>(),
         );
         bytes(name).windows(needle.len()).any(|part| part == needle)
     }
@@ -48,7 +50,7 @@ option_cb!(reovim_did_set_shellslash,()->*const u8,{
 option_cb!(reovim_set_helplang_default,(language:*const u8)->(),{
     if language.is_null() || lifecycle::reovim_option_was_set(HELP_INDEX) { return; }
     let Some(code) = parse::normalize_helplang(bytes(language)) else { return; };
-    let help_language = (&raw mut crate::startup::globals_retired::p_hlg).cast::<*mut u8>();
+    let help_language = crate::startup::globals_retired::p_hlg.get().cast::<*mut u8>();
     free_option(*help_language);
     *help_language = duplicate_option_text(&code);
 });
@@ -113,6 +115,6 @@ option_cb!(reovim_set_init_expand_env,()->(),{
 });
 option_cb!(reovim_set_init_fenc_default,()->(),{
     let encoding=crate::value::mbyte::retired::enc_locale();
-    let file_encoding = (&raw mut crate::startup::globals_retired::fenc_default).cast::<*mut u8>();
+    let file_encoding = crate::startup::globals_retired::fenc_default.get().cast::<*mut u8>();
     *file_encoding=if encoding.is_null() {duplicate_option_text(b"utf-8")}else{encoding};
 });

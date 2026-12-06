@@ -11,19 +11,34 @@ use core::mem::transmute;
 #[inline]
 pub(super) unsafe fn grid_line_buf_size() -> usize {
     // SAFETY: `grid_line_buf_size` is a process-global `usize` maintained on the main thread.
-    unsafe { *(&raw const globals_retired::grid_line_buf_size).cast::<usize>() }
+    unsafe {
+        *globals_retired::grid_line_buf_size
+            .get()
+            .cast_const()
+            .cast::<usize>()
+    }
 }
 
 #[inline]
 pub(super) unsafe fn grid_line_buf_char() -> *mut u32 {
     // SAFETY: `grid_line_buf_char` is a process-global `*mut u32` maintained on the main thread.
-    unsafe { *(&raw const globals_retired::grid_line_buf_char).cast::<*mut u32>() }
+    unsafe {
+        *globals_retired::grid_line_buf_char
+            .get()
+            .cast_const()
+            .cast::<*mut u32>()
+    }
 }
 
 #[inline]
 pub(super) unsafe fn grid_line_buf_attr() -> *mut i32 {
     // SAFETY: `grid_line_buf_attr` is a process-global `*mut i32` maintained on the main thread.
-    unsafe { *(&raw const globals_retired::grid_line_buf_attr).cast::<*mut i32>() }
+    unsafe {
+        *globals_retired::grid_line_buf_attr
+            .get()
+            .cast_const()
+            .cast::<*mut i32>()
+    }
 }
 
 #[inline]

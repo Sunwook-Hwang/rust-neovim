@@ -21,29 +21,43 @@ pub(crate) fn ids() -> *const i32 {
 }
 #[inline(always)]
 pub(crate) fn last_window() -> *mut *mut c_void {
-    (&raw mut crate::startup::globals_retired::lastwin).cast::<*mut c_void>()
+    crate::startup::globals_retired::lastwin
+        .get()
+        .cast::<*mut c_void>()
 }
 #[inline(always)]
 pub(crate) fn last_tab_ptr() -> *mut *mut c_void {
-    (&raw mut crate::startup::globals_retired::lastused_tabpage).cast::<*mut c_void>()
+    crate::startup::globals_retired::lastused_tabpage
+        .get()
+        .cast::<*mut c_void>()
 }
 #[inline(always)]
 pub(crate) fn topframe() -> *mut *mut c_void {
-    (&raw mut crate::startup::globals_retired::topframe).cast::<*mut c_void>()
+    crate::startup::globals_retired::topframe
+        .get()
+        .cast::<*mut c_void>()
 }
 #[inline(always)]
 pub(crate) fn command_window_type() -> *const i32 {
-    (&raw const crate::startup::globals_retired::cmdwin_type).cast::<i32>()
+    crate::startup::globals_retired::cmdwin_type
+        .get()
+        .cast_const()
+        .cast::<i32>()
 }
 #[inline(always)]
 pub(crate) fn command_window_result() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::cmdwin_result).cast::<i32>()
+    crate::startup::globals_retired::cmdwin_result
+        .get()
+        .cast::<i32>()
 }
 #[inline(always)]
 pub(crate) fn split() -> *const i32 {
-    ((&raw const crate::startup::globals_retired::cmdmod).cast::<u8>())
-        .wrapping_add(4)
-        .cast()
+    (crate::startup::globals_retired::cmdmod
+        .get()
+        .cast_const()
+        .cast::<u8>())
+    .wrapping_add(4)
+    .cast()
 }
 #[inline(always)]
 pub(crate) fn columns() -> *const i32 {
@@ -55,11 +69,16 @@ pub(crate) fn rows() -> *const i32 {
 }
 #[inline(always)]
 pub(crate) fn preview_height() -> *const i64 {
-    (&raw const crate::startup::globals_retired::p_pvh).cast::<i64>()
+    crate::startup::globals_retired::p_pvh
+        .get()
+        .cast_const()
+        .cast::<i64>()
 }
 #[inline(always)]
 pub(crate) fn tag_preview() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::g_do_tagpreview).cast::<i32>()
+    crate::startup::globals_retired::g_do_tagpreview
+        .get()
+        .cast::<i32>()
 }
 #[inline(always)]
 pub(crate) unsafe fn split_view(e: *mut Exarg) {

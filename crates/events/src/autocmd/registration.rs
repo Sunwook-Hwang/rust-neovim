@@ -534,29 +534,38 @@ crate::foundations::layout!(
 /// `{EVENT_MODECHANGED, EVENT_CURSORMOVED, EVENT_CURSORMOVEDI, EVENT_WINSCROLLED, EVENT_WINRESIZED}`
 pub(crate) const EVENTS: [i32; 5] = [84, 39, 41, 144, 143];
 /// `last_mode`
-pub(crate) const MODE: *mut u8 = (&raw mut crate::startup::globals_retired::last_mode).cast();
+pub(crate) const MODE: *mut u8 = crate::startup::globals_retired::last_mode.get().cast();
 /// `&curwin`
 pub(crate) const WINDOW: *const *mut c_void =
     (&raw const crate::startup::globals_retired::curwin).cast();
 /// `&last_cursormoved_win`
 pub(crate) const LAST_WINDOW: *mut *mut c_void =
-    (&raw mut crate::startup::globals_retired::last_cursormoved_win).cast();
+    crate::startup::globals_retired::last_cursormoved_win
+        .get()
+        .cast();
 /// `&last_cursormoved`
-pub(crate) const LAST_CURSOR: *mut Position =
-    (&raw mut crate::startup::globals_retired::last_cursormoved).cast();
+pub(crate) const LAST_CURSOR: *mut Position = crate::startup::globals_retired::last_cursormoved
+    .get()
+    .cast();
 /// `offsetof(win_T, w_cursor)`
 pub(crate) const CURSOR: usize = 136;
 /// `&curtab`
-pub(crate) const TAB: *const *mut c_void =
-    (&raw const crate::startup::globals_retired::curtab).cast();
+pub(crate) const TAB: *const *mut c_void = crate::startup::globals_retired::curtab
+    .get()
+    .cast_const()
+    .cast();
 /// `&first_tabpage`
-pub(crate) const FIRST_TAB: *const *mut c_void =
-    (&raw const crate::startup::globals_retired::first_tabpage).cast();
+pub(crate) const FIRST_TAB: *const *mut c_void = crate::startup::globals_retired::first_tabpage
+    .get()
+    .cast_const()
+    .cast();
 /// `offsetof(tabpage_T, tp_next)`
 pub(crate) const NEXT_TAB: usize = 8;
 /// `&current_sctx`
-pub(crate) const SCRIPT: *const ScriptContext =
-    (&raw const crate::startup::globals_retired::current_sctx).cast();
+pub(crate) const SCRIPT: *const ScriptContext = crate::startup::globals_retired::current_sctx
+    .get()
+    .cast_const()
+    .cast();
 /// `&exestack`
 pub(crate) const STACK: *const GArray = &raw const crate::value::abi_types::exestack;
 /// `sizeof(estack_T)`
@@ -567,5 +576,7 @@ pub(crate) const STACK_LINE: usize = 0;
 pub(crate) const ACTIVE: *const *mut ActiveCommand =
     crate::autocmd::retired::active_apc_list.get().cast_const();
 /// `&p_verbose`
-pub(crate) const VERBOSE: *const i64 =
-    (&raw const crate::startup::globals_retired::p_verbose).cast();
+pub(crate) const VERBOSE: *const i64 = crate::startup::globals_retired::p_verbose
+    .get()
+    .cast_const()
+    .cast();

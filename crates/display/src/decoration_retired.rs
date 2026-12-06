@@ -62,7 +62,7 @@ unsafe fn meta(buffer: *mut c_void, index: usize) -> u32 {
 
 // `static` callbacks of the retired file, ported one to one.
 pub(crate) unsafe extern "C" fn reserve_sign() -> *mut SignHighlight {
-    unsafe { push_slot((&raw mut globals_retired::decor_items).cast()) }
+    unsafe { push_slot(globals_retired::decor_items.get().cast()) }
 }
 pub(crate) unsafe extern "C" fn sign_meta(buffer: *mut c_void) -> u32 {
     unsafe { meta(buffer, K_MT_META_SIGN_TEXT) }
@@ -89,7 +89,7 @@ pub unsafe extern "C" fn visible_namespace(namespace: u32, window: *mut c_void) 
                 0,
             )
         };
-        !has((&raw mut globals_retired::namespace_localscope).cast())
+        !has(globals_retired::namespace_localscope.get().cast())
             || has(window.cast::<u8>().add(WIN_NS_SET))
     }
 }

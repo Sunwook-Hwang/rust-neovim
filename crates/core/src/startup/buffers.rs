@@ -17,7 +17,12 @@ use core::ptr;
 
 unsafe fn check_swap_exists_action() {
     unsafe {
-        if *(&raw const globals_retired::swap_exists_action).cast::<c_int>() == 2 {
+        if *globals_retired::swap_exists_action
+            .get()
+            .cast_const()
+            .cast::<c_int>()
+            == 2
+        {
             ui_call_error_exit(1);
             super::getout(1);
         }
@@ -33,10 +38,19 @@ pub(super) unsafe fn handle_quickfix(edit_type: c_int, file: *mut c_char) {
         if !file.is_null() {
             host::startup_set_errorfile(file);
         }
-        let io = (&raw mut globals_retired::IObuff).cast::<u8>();
-        let p_ef = *(&raw const globals_retired::p_ef).cast::<*mut c_char>();
-        let p_efm = *(&raw const globals_retired::p_efm).cast::<*mut c_char>();
-        let p_menc = *(&raw const globals_retired::p_menc).cast::<*mut c_char>();
+        let io = globals_retired::IObuff.get().cast::<u8>();
+        let p_ef = *globals_retired::p_ef
+            .get()
+            .cast_const()
+            .cast::<*mut c_char>();
+        let p_efm = *globals_retired::p_efm
+            .get()
+            .cast_const()
+            .cast::<*mut c_char>();
+        let p_menc = *globals_retired::p_menc
+            .get()
+            .cast_const()
+            .cast::<*mut c_char>();
         let ef = if p_ef.is_null() {
             b"[NULL]" as &[u8]
         } else {
@@ -67,8 +81,8 @@ pub(super) unsafe fn handle_tag(tag: *const c_char) {
         return;
     }
     unsafe {
-        let io = (&raw mut globals_retired::IObuff).cast::<u8>();
-        *(&raw mut globals_retired::swap_exists_did_quit).cast::<bool>() = false;
+        let io = globals_retired::IObuff.get().cast::<u8>();
+        *globals_retired::swap_exists_did_quit.get().cast::<bool>() = false;
         let tag_bytes = core::ffi::CStr::from_ptr(tag).to_bytes();
         let mut cmd = Vec::with_capacity(3 + tag_bytes.len());
         cmd.extend_from_slice(b"ta ");
@@ -76,7 +90,11 @@ pub(super) unsafe fn handle_tag(tag: *const c_char) {
         crate::message::copy_bytes_to_buf(io, host::IOSIZE, &cmd);
         do_cmdline_cmd(io);
         host::startup_time_msg(c"jumping to tag".as_ptr());
-        if *(&raw const globals_retired::swap_exists_did_quit).cast::<bool>() {
+        if *globals_retired::swap_exists_did_quit
+            .get()
+            .cast_const()
+            .cast::<bool>()
+        {
             ui_call_error_exit(1);
             super::getout(1);
         }
@@ -85,9 +103,12 @@ pub(super) unsafe fn handle_tag(tag: *const c_char) {
 
 pub(super) unsafe fn read_stdin() {
     unsafe {
-        *(&raw mut globals_retired::swap_exists_action).cast::<c_int>() = 1;
-        *(&raw mut globals_retired::no_wait_return).cast::<c_int>() = 1;
-        let didany = *(&raw const globals_retired::msg_didany).cast::<bool>();
+        *globals_retired::swap_exists_action.get().cast::<c_int>() = 1;
+        *globals_retired::no_wait_return.get().cast::<c_int>() = 1;
+        let didany = *globals_retired::msg_didany
+            .get()
+            .cast_const()
+            .cast::<bool>();
         let curbuf = *(&raw const globals_retired::curbuf).cast::<*mut u8>();
         if !(*curbuf.add(host::BUF_B_FFNAME).cast::<*mut c_char>()).is_null() {
             let stdin = buflist_new(ptr::null_mut(), ptr::null_mut(), 0, 2);
@@ -134,8 +155,8 @@ pub(super) unsafe fn read_stdin() {
                 do_cmdline_cmd(c"silent! bwipeout 1".as_ptr().cast());
             }
         }
-        *(&raw mut globals_retired::no_wait_return).cast::<c_int>() = 0;
-        *(&raw mut globals_retired::msg_didany).cast::<bool>() = didany;
+        *globals_retired::no_wait_return.get().cast::<c_int>() = 0;
+        *globals_retired::msg_didany.get().cast::<bool>() = didany;
         host::startup_time_msg(c"reading stdin".as_ptr());
         check_swap_exists_action();
     }

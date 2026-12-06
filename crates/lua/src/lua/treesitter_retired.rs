@@ -44,12 +44,14 @@ pub(super) const TREE_SITTER_MIN_COMPATIBLE_LANGUAGE_VERSION: u32 = 13;
 pub(super) const TREE_SITTER_LANGUAGE_VERSION: u32 = 15;
 
 pub(super) fn io_buff() -> *mut u8 {
-    (&raw mut crate::startup::globals_retired::IObuff).cast()
+    crate::startup::globals_retired::IObuff.get().cast()
 }
 
 pub(super) unsafe fn bump_query_count() {
     unsafe {
-        let p = (&raw mut crate::startup::globals_retired::tslua_query_parse_count).cast::<u64>();
+        let p = crate::startup::globals_retired::tslua_query_parse_count
+            .get()
+            .cast::<u64>();
         *p = (*p).wrapping_add(1);
     }
 }
@@ -188,7 +190,7 @@ pub(super) unsafe fn reaper_delete_tree(tree: *mut c_void) {
         #[cfg(feature = "alloc-hooks")]
         let uses_default_free = unsafe {
             ptr::eq(
-                crate::foundations::memory_retired::mem_free as *const (),
+                *crate::foundations::memory_retired::mem_free.get() as *const (),
                 crate::ffi::libc_ext::free as *const (),
             )
         };

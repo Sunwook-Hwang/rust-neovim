@@ -64,8 +64,9 @@ pub(super) unsafe fn early_init(clean: bool, argv0: *const c_char) {
         set_init_tablocal();
         win_alloc_first();
         host::startup_time_msg(c"init first window".as_ptr());
-        alist_init((&raw mut globals_retired::global_alist).cast());
-        *((&raw mut globals_retired::global_alist)
+        alist_init(globals_retired::global_alist.get().cast());
+        *(globals_retired::global_alist
+            .get()
             .cast::<u8>()
             .add(host::ALIST_ID_OFFSET)
             .cast::<c_int>()) = 0;
@@ -112,15 +113,21 @@ unsafe fn init_path(exename: *const c_char) {
 
 pub(super) unsafe fn get_fname() -> *mut c_char {
     unsafe {
-        let args = (&raw const globals_retired::global_alist).cast::<GArray>();
+        let args = globals_retired::global_alist
+            .get()
+            .cast_const()
+            .cast::<GArray>();
         alist_name((*args).data.cast()).cast()
     }
 }
 
 pub(super) unsafe fn set_argf_var() {
     unsafe {
-        let args = (&raw const globals_retired::global_alist).cast::<GArray>();
-        let namebuf = (&raw mut globals_retired::NameBuff).cast::<c_char>();
+        let args = globals_retired::global_alist
+            .get()
+            .cast_const()
+            .cast::<GArray>();
+        let namebuf = globals_retired::NameBuff.get().cast::<c_char>();
         let list = tv_list_alloc(-3);
         let mut i = 0;
         while i < (*args).len {

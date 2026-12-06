@@ -83,7 +83,10 @@ pub unsafe fn send(name: &CStr, args: &mut [ApiObject]) {
     };
     unsafe {
         rpc_channel::reovim_rpc_channel_rpc_send_event(
-            *(&raw const crate::startup::globals_retired::ui_client_channel_id).cast::<u64>(),
+            *crate::startup::globals_retired::ui_client_channel_id
+                .get()
+                .cast_const()
+                .cast::<u64>(),
             name.as_ptr().cast(),
             array,
         );

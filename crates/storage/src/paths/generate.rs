@@ -106,8 +106,11 @@ pub unsafe extern "C-unwind" fn reovim_path_generate(
         let mut ga = ga.assume_init();
         let mut expanded_in_path = false;
         for i in 0..count {
-            if ((&raw const crate::startup::globals_retired::got_int).cast::<bool>())
-                .read_volatile()
+            if (crate::startup::globals_retired::got_int
+                .get()
+                .cast_const()
+                .cast::<bool>())
+            .read_volatile()
             {
                 break;
             }

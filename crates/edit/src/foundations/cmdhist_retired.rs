@@ -50,7 +50,7 @@ static history_names: SyncCell<[*mut u8; 6]> = SyncCell::new([
 pub unsafe extern "C" fn reovim_input_native_history_row(marker: i32, number: i32) -> i32 {
     unsafe {
         snprintf(
-            (&raw mut IObuff).cast(),
+            IObuff.get().cast(),
             IOSIZE,
             c"%c%6d  ".as_ptr().cast(),
             marker,
@@ -80,7 +80,7 @@ pub mod input_hf {
     }
     #[inline(always)]
     pub(crate) fn option_length() -> *const i64 {
-        (&raw const p_hi).cast()
+        p_hi.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn last_mapping_tick() -> *mut i32 {
@@ -88,11 +88,11 @@ pub mod input_hf {
     }
     #[inline(always)]
     pub(crate) fn mapping_tick() -> *const i32 {
-        (&raw const maptick).cast()
+        maptick.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn command_flags() -> *const i32 {
-        (&raw const cmdmod).cast()
+        cmdmod.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn history_names() -> *const *mut u8 {
@@ -100,7 +100,7 @@ pub mod input_hf {
     }
     #[inline(always)]
     pub(crate) fn interrupted() -> *const bool {
-        (&raw const got_int).cast()
+        got_int.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn columns() -> *const i32 {
@@ -108,7 +108,7 @@ pub mod input_hf {
     }
     #[inline(always)]
     pub(crate) fn io_buffer() -> *mut u8 {
-        (&raw mut IObuff).cast()
+        IObuff.get().cast()
     }
     #[inline(always)]
     pub(crate) fn zero_history_message() -> *const u8 {

@@ -20,20 +20,35 @@ unsafe fn arg_field<T: Copy>(argument: *const c_void, index: usize) -> T {
 pub unsafe extern "C-unwind" fn reovim_ex_mkrc(argument: *mut c_void) {
     // SAFETY: Caller guarantees `argument`, editor globals, and filesystem services are valid.
     unsafe {
-        let view_dir = (&raw const crate::startup::globals_retired::p_vdir).cast::<*const u8>();
-        let view_flags = (&raw const crate::startup::globals_retired::vop_flags).cast::<u32>();
+        let view_dir = crate::startup::globals_retired::p_vdir
+            .get()
+            .cast_const()
+            .cast::<*const u8>();
+        let view_flags = crate::startup::globals_retired::vop_flags
+            .get()
+            .cast_const()
+            .cast::<u32>();
         let ssop_ptr = super::retired::ssop_flags_ptr();
-        let global_directory =
-            (&raw const crate::startup::globals_retired::globaldir).cast::<*const u8>();
+        let global_directory = crate::startup::globals_retired::globaldir
+            .get()
+            .cast_const()
+            .cast::<*const u8>();
         let current_window =
             (&raw const crate::startup::globals_retired::curwin).cast::<*mut c_void>();
         let current_buffer =
             (&raw const crate::startup::globals_retired::curbuf).cast::<*mut c_void>();
-        let current_tab =
-            (&raw const crate::startup::globals_retired::curtab).cast::<*const c_void>();
-        let highlight_search = (&raw const crate::startup::globals_retired::p_hls).cast::<i32>();
-        let no_highlight_search =
-            (&raw const crate::startup::globals_retired::no_hlsearch).cast::<bool>();
+        let current_tab = crate::startup::globals_retired::curtab
+            .get()
+            .cast_const()
+            .cast::<*const c_void>();
+        let highlight_search = crate::startup::globals_retired::p_hls
+            .get()
+            .cast_const()
+            .cast::<i32>();
+        let no_highlight_search = crate::startup::globals_retired::no_hlsearch
+            .get()
+            .cast_const()
+            .cast::<bool>();
         let view = super::retired::reovim_write_commands[0];
         let session = super::retired::reovim_write_commands[1];
         let vimrc = super::retired::reovim_write_commands[2];

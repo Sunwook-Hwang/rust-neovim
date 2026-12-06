@@ -83,8 +83,8 @@ pub unsafe extern "C" fn vim_strsave_escaped_ext(
             bsl,
             rem_backslash_c,
             utf8proc_grapheme_break_stateful,
-            *((&raw const p_arshape).cast::<i32>()) != 0
-                && *((&raw const p_tbidi).cast::<i32>()) == 0,
+            *(p_arshape.get().cast_const().cast::<i32>()) != 0
+                && *(p_tbidi.get().cast_const().cast::<i32>()) == 0,
             alloc_u8,
         )
     }
@@ -130,8 +130,8 @@ pub unsafe extern "C" fn reverse_text(s: *const u8) -> *mut u8 {
         crate::text_unicode::reovim_text_reverse_clusters(
             s,
             utf8proc_grapheme_break_stateful,
-            *((&raw const p_arshape).cast::<i32>()) != 0
-                && *((&raw const p_tbidi).cast::<i32>()) == 0,
+            *(p_arshape.get().cast_const().cast::<i32>()) != 0
+                && *(p_tbidi.get().cast_const().cast::<i32>()) == 0,
             alloc_u8,
         )
     }
@@ -256,8 +256,8 @@ pub unsafe extern "C" fn f_strwidth(argvars: *mut Value, rettv: *mut Value, _fpt
             &raw const options,
             crate::value::mbyte::retired::reovim_unicode_property,
             utf8proc_grapheme_break_stateful,
-            *((&raw const p_arshape).cast::<i32>()) != 0
-                && *((&raw const p_tbidi).cast::<i32>()) == 0,
+            *(p_arshape.get().cast_const().cast::<i32>()) != 0
+                && *(p_tbidi.get().cast_const().cast::<i32>()) == 0,
         );
     }
 }

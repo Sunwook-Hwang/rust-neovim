@@ -81,8 +81,10 @@ unsafe fn reovim_add_pack_plugins(
             for i in 0..n {
                 let file = *files.add(i as usize);
                 let mut present = false;
-                let mut cursor =
-                    *(&raw const crate::startup::globals_retired::p_rtp).cast::<*mut u8>();
+                let mut cursor = *crate::startup::globals_retired::p_rtp
+                    .get()
+                    .cast_const()
+                    .cast::<*mut u8>();
                 while *cursor != 0 {
                     reovim_copy_option_part(
                         &mut cursor,
@@ -169,7 +171,10 @@ unsafe extern "C" fn reovim_add_pack_start_dir(
 unsafe fn in_packages(name: *mut u8, flags: i32, callback: Callback, cookie: *mut c_void) -> i32 {
     unsafe {
         reovim_do_in_path(
-            *(&raw const crate::startup::globals_retired::p_pp).cast::<*mut u8>(),
+            *crate::startup::globals_retired::p_pp
+                .get()
+                .cast_const()
+                .cast::<*mut u8>(),
             c"".as_ptr().cast(),
             name,
             flags,
@@ -192,7 +197,9 @@ pub(super) unsafe fn reovim_add_pack_start_dirs() {
 pub(super) unsafe fn reovim_load_start_packages() {
     // SAFETY: Main-thread loading of start packages.
     unsafe {
-        *(&raw mut crate::startup::globals_retired::did_source_packages).cast::<bool>() = true;
+        *crate::startup::globals_retired::did_source_packages
+            .get()
+            .cast::<bool>() = true;
         for pattern in [c"pack/*/start/*", c"start/*"] {
             in_packages(
                 pattern.as_ptr().cast_mut().cast(),
@@ -207,7 +214,9 @@ pub(super) unsafe fn reovim_load_start_packages() {
 pub(crate) unsafe fn reovim_ex_packloadall(e: *mut Exarg) {
     // SAFETY: `e` points to a valid `Exarg` on the main thread.
     unsafe {
-        if !*(&raw mut crate::startup::globals_retired::did_source_packages).cast::<bool>()
+        if !*crate::startup::globals_retired::did_source_packages
+            .get()
+            .cast::<bool>()
             || (*e).forceit != 0
         {
             reovim_add_pack_start_dirs();
@@ -218,13 +227,22 @@ pub(crate) unsafe fn reovim_ex_packloadall(e: *mut Exarg) {
 pub(crate) unsafe fn reovim_load_plugins() {
     // SAFETY: Main-thread startup plugin loading.
     unsafe {
-        if *(&raw const crate::startup::globals_retired::p_lpl).cast::<i32>() == 0 {
+        if *crate::startup::globals_retired::p_lpl
+            .get()
+            .cast_const()
+            .cast::<i32>()
+            == 0
+        {
             return;
         }
-        let mut path = *(&raw const crate::startup::globals_retired::p_rtp).cast::<*mut u8>();
+        let mut path = *crate::startup::globals_retired::p_rtp
+            .get()
+            .cast_const()
+            .cast::<*mut u8>();
         let pattern = c"plugin/**/*".as_ptr().cast_mut().cast();
-        let owns_path =
-            !*(&raw mut crate::startup::globals_retired::did_source_packages).cast::<bool>();
+        let owns_path = !*crate::startup::globals_retired::did_source_packages
+            .get()
+            .cast::<bool>();
         if owns_path {
             path = xstrdup(path);
             reovim_add_pack_start_dirs();
@@ -237,7 +255,10 @@ pub(crate) unsafe fn reovim_load_plugins() {
         if owns_path {
             xfree(path.cast());
         }
-        if !*(&raw mut crate::startup::globals_retired::did_source_packages).cast::<bool>() {
+        if !*crate::startup::globals_retired::did_source_packages
+            .get()
+            .cast::<bool>()
+        {
             reovim_load_start_packages();
         }
         crate::upcalls_features::reovim_upcall_feat_prof_startup_message(
@@ -257,7 +278,10 @@ pub(crate) unsafe fn reovim_ex_packadd(e: *mut Exarg) {
         let mode = if (*e).forceit != 0 { &ADD_ONLY } else { &BOTH };
         let cookie = token(mode);
         let mut found = 1;
-        if !*(&raw mut crate::startup::globals_retired::did_source_packages).cast::<bool>() {
+        if !*crate::startup::globals_retired::did_source_packages
+            .get()
+            .cast::<bool>()
+        {
             let mut pattern = joined(b"pack/*/start/", CStr::from_ptr((*e).arg.cast()).to_bytes());
             found = in_packages(
                 pattern.as_mut_ptr(),

@@ -952,7 +952,13 @@ pub unsafe extern "C" fn reovim_do_put(
                 (*cursor()).col = len;
             }
         }
-        if *(&raw const crate::startup::globals_retired::cmdmod).cast::<i32>() & 0x800 != 0 {
+        if *crate::startup::globals_retired::cmdmod
+            .get()
+            .cast_const()
+            .cast::<i32>()
+            & 0x800
+            != 0
+        {
             *start() = original_start;
             *end() = original_end;
         }

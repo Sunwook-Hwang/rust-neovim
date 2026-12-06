@@ -1206,8 +1206,13 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_sugcmd_choose_prompt(
         );
         if mouse_used {
             selected = count + 1
-                - (*(&raw mut crate::startup::globals_retired::cmdline_row).cast::<i32>()
-                    - *(&raw const crate::startup::globals_retired::mouse_row).cast::<i32>());
+                - (*crate::startup::globals_retired::cmdline_row
+                    .get()
+                    .cast::<i32>()
+                    - *crate::startup::globals_retired::mouse_row
+                        .get()
+                        .cast_const()
+                        .cast::<i32>());
         }
         *crate::message::host::lines_left() = *crate::message::host::rows();
         *crate::message::host::scroll() = msg_scroll_save;
@@ -1251,10 +1256,16 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_sugcmd_visual_select(
 ) -> i32 {
     // SAFETY: caller provides writable `cursor_col` and `badlen_out`.
     unsafe {
-        if !*(&raw const crate::startup::globals_retired::VIsual_active).cast::<bool>() {
+        if !*crate::startup::globals_retired::VIsual_active
+            .get()
+            .cast_const()
+            .cast::<bool>()
+        {
             return 0;
         }
-        let visual = *(&raw const crate::startup::globals_retired::VIsual)
+        let visual = *crate::startup::globals_retired::VIsual
+            .get()
+            .cast_const()
             .cast::<reovim_text::spell_suggest_command::Pos>();
         if cursor_lnum != visual.lnum {
             crate::upcalls_l6_ui::reovim_upcall_l6u_vim_beep(
@@ -1381,7 +1392,10 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_mb_tolower(c: i32) -> i32
 /// Returns `&raw const globals_retired::p_cpo` for `reovim-text::regex_engine::boundaries`.
 #[unsafe(export_name = "reovim_upcall_l3_regex_p_cpo_ptr")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_p_cpo_ptr() -> *const *mut u8 {
-    (&raw const crate::startup::globals_retired::p_cpo).cast()
+    crate::startup::globals_retired::p_cpo
+        .get()
+        .cast_const()
+        .cast()
 }
 
 /// # Safety
@@ -1416,35 +1430,50 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_mark_position(
 /// Returns `&raw const globals_retired::VIsual`.
 #[unsafe(export_name = "reovim_upcall_l3_regex_visual_pos_ptr")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_visual_pos_ptr() -> *const c_void {
-    (&raw const crate::startup::globals_retired::VIsual).cast()
+    crate::startup::globals_retired::VIsual
+        .get()
+        .cast_const()
+        .cast()
 }
 
 /// # Safety
 /// Returns `&raw const globals_retired::VIsual_active`.
 #[unsafe(export_name = "reovim_upcall_l3_regex_visual_active_ptr")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_visual_active_ptr() -> *const bool {
-    (&raw const crate::startup::globals_retired::VIsual_active).cast()
+    crate::startup::globals_retired::VIsual_active
+        .get()
+        .cast_const()
+        .cast()
 }
 
 /// # Safety
 /// Returns `&raw const globals_retired::VIsual_mode`.
 #[unsafe(export_name = "reovim_upcall_l3_regex_visual_mode_ptr")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_visual_mode_ptr() -> *const i32 {
-    (&raw const crate::startup::globals_retired::VIsual_mode).cast()
+    crate::startup::globals_retired::VIsual_mode
+        .get()
+        .cast_const()
+        .cast()
 }
 
 /// # Safety
 /// Returns `&raw const globals_retired::p_sel`.
 #[unsafe(export_name = "reovim_upcall_l3_regex_p_sel_ptr")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_p_sel_ptr() -> *const *mut u8 {
-    (&raw const crate::startup::globals_retired::p_sel).cast()
+    crate::startup::globals_retired::p_sel
+        .get()
+        .cast_const()
+        .cast()
 }
 
 /// # Safety
 /// Returns `&raw const globals_retired::called_emsg`.
 #[unsafe(export_name = "reovim_upcall_l3_regex_called_emsg_ptr")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_called_emsg_ptr() -> *const i32 {
-    (&raw const crate::startup::globals_retired::called_emsg).cast()
+    crate::startup::globals_retired::called_emsg
+        .get()
+        .cast_const()
+        .cast()
 }
 
 /// # Safety
@@ -1803,7 +1832,12 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_out_iobuff_ptr() -> *mut u8 {
 #[unsafe(export_name = "reovim_upcall_l3_out_p_ic_val")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_out_p_ic_val() -> i32 {
     // SAFETY: `p_ic` is a process-global i32 option flag.
-    unsafe { *(&raw const crate::startup::globals_retired::p_ic).cast::<i32>() }
+    unsafe {
+        *crate::startup::globals_retired::p_ic
+            .get()
+            .cast_const()
+            .cast::<i32>()
+    }
 }
 
 /// Returns mutable pointer to `p_ws` for `reovim-text::spell_output`.
@@ -1815,13 +1849,17 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_out_p_ws_ptr() -> *mut i32 {
 /// Returns mutable pointer to `sub_nsubs` for `reovim-text::spell_output`.
 #[unsafe(export_name = "reovim_upcall_l3_out_sub_nsubs_ptr")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_out_sub_nsubs_ptr() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::sub_nsubs).cast::<i32>()
+    crate::startup::globals_retired::sub_nsubs
+        .get()
+        .cast::<i32>()
 }
 
 /// Returns mutable pointer to `sub_nlines` for `reovim-text::spell_output`.
 #[unsafe(export_name = "reovim_upcall_l3_out_sub_nlines_ptr")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_out_sub_nlines_ptr() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::sub_nlines).cast::<i32>()
+    crate::startup::globals_retired::sub_nlines
+        .get()
+        .cast::<i32>()
 }
 
 /// Appends a line to the current buffer for `reovim-text::spell_output`.

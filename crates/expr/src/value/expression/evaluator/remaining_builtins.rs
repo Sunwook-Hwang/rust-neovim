@@ -26,25 +26,25 @@ fn name_index() -> *mut i32 {
 }
 #[inline(always)]
 fn io() -> *mut u8 {
-    (&raw mut funcs_retired::native::IObuff).cast()
+    funcs_retired::native::IObuff.get().cast()
 }
 #[inline(always)]
 fn emsg_off() -> *mut i32 {
-    (&raw mut funcs_retired::native::emsg_off).cast()
+    funcs_retired::native::emsg_off.get().cast()
 }
 #[inline(always)]
 fn verbose() -> *const i64 {
-    (&raw const funcs_retired::native::p_verbose).cast()
+    funcs_retired::native::p_verbose.get().cast_const().cast()
 }
 #[inline(always)]
 fn wild_ignore_case() -> *const i32 {
-    (&raw const funcs_retired::native::p_wic).cast()
+    funcs_retired::native::p_wic.get().cast_const().cast()
 }
 #[inline(always)]
 fn completeslash() -> *mut *mut u8 {
     #[cfg(windows)]
     {
-        &raw mut funcs_retired::native::p_csl
+        funcs_retired::native::p_csl.get()
     }
     #[cfg(not(windows))]
     {
@@ -55,7 +55,7 @@ fn completeslash() -> *mut *mut u8 {
 fn empty_option() -> *mut u8 {
     #[cfg(windows)]
     {
-        &raw mut funcs_retired::native::empty_string_option
+        funcs_retired::native::empty_string_option.get()
     }
     #[cfg(not(windows))]
     {

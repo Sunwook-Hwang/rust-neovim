@@ -142,10 +142,13 @@ unsafe fn lua_version() -> CString {
 unsafe extern "C" fn reovim_intro_grid_start(window_grid: bool, row: i32) {
     unsafe {
         let grid = if window_grid {
-            let firstwin = *(&raw const globals_retired::firstwin).cast::<*mut c_void>();
+            let firstwin = *globals_retired::firstwin
+                .get()
+                .cast_const()
+                .cast::<*mut c_void>();
             firstwin.cast::<u8>().add(WIN_GRID_OFFSET).cast()
         } else {
-            (&raw mut globals_retired::default_gridview).cast()
+            globals_retired::default_gridview.get().cast()
         };
         grid_line_start(grid, row);
     }
@@ -153,7 +156,10 @@ unsafe extern "C" fn reovim_intro_grid_start(window_grid: bool, row: i32) {
 
 unsafe extern "C" fn reovim_intro_special_key() -> i32 {
     unsafe {
-        let hl_attr_active = *(&raw const globals_retired::hl_attr_active).cast::<*const i32>();
+        let hl_attr_active = *globals_retired::hl_attr_active
+            .get()
+            .cast_const()
+            .cast::<*const i32>();
         *hl_attr_active.add(HLF_8)
     }
 }
@@ -229,8 +235,14 @@ pub unsafe extern "C-unwind" fn list_version() {
             count: 5,
             cflags: ptr::null(),
             sys_vimrc: c"$VIM/sysinit.vim".as_ptr().cast(),
-            vim_dir: *(&raw const globals_retired::default_vim_dir).cast::<*const u8>(),
-            runtime_dir: *(&raw const globals_retired::default_vimruntime_dir).cast::<*const u8>(),
+            vim_dir: *globals_retired::default_vim_dir
+                .get()
+                .cast_const()
+                .cast::<*const u8>(),
+            runtime_dir: *globals_retired::default_vimruntime_dir
+                .get()
+                .cast_const()
+                .cast::<*const u8>(),
             translate: reovim_text_gettext,
         };
         display::reovim_list_version(&info);
@@ -241,7 +253,10 @@ pub unsafe extern "C" fn may_show_intro() -> bool {
     unsafe {
         let buf = *(&raw const globals_retired::curbuf).cast::<*mut c_void>();
         let win = *(&raw const globals_retired::curwin).cast::<*mut c_void>();
-        let p_shm = *(&raw const globals_retired::p_shm).cast::<*const c_char>();
+        let p_shm = *globals_retired::p_shm
+            .get()
+            .cast_const()
+            .cast::<*const c_char>();
         let fname = *buf.cast::<u8>().add(BUF_FNAME_OFFSET).cast::<*const u8>();
         let buf_handle = *buf.cast::<u8>().add(BUF_HANDLE_OFFSET).cast::<i32>();
         let win_handle = *win.cast::<u8>().add(WIN_HANDLE_OFFSET).cast::<i32>();
@@ -259,9 +274,12 @@ pub unsafe extern "C" fn may_show_intro() -> bool {
 
 pub unsafe extern "C-unwind" fn intro_message(colon: bool) {
     unsafe {
-        let p_ls = *(&raw const globals_retired::p_ls).cast::<i64>();
+        let p_ls = *globals_retired::p_ls.get().cast_const().cast::<i64>();
         let frame_height = if p_ls > 1 {
-            let topframe = *(&raw const globals_retired::topframe).cast::<*mut c_void>();
+            let topframe = *globals_retired::topframe
+                .get()
+                .cast_const()
+                .cast::<*mut c_void>();
             *topframe.cast::<u8>().add(FRAME_HEIGHT_OFFSET).cast::<i32>()
         } else {
             0

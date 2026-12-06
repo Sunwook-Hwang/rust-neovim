@@ -57,7 +57,10 @@ unsafe fn window() -> *mut u8 {
 }
 unsafe fn wraps(byte: u8) -> bool {
     unsafe {
-        let mut p = *(&raw const crate::startup::globals_retired::p_ww).cast::<*const u8>();
+        let mut p = *crate::startup::globals_retired::p_ww
+            .get()
+            .cast_const()
+            .cast::<*const u8>();
         while *p != 0 {
             if *p == byte {
                 return true;
@@ -69,9 +72,16 @@ unsafe fn wraps(byte: u8) -> bool {
 }
 unsafe fn prepare() {
     unsafe {
-        if *(&raw const crate::startup::globals_retired::fdo_flags).cast::<u32>() & HORIZONTAL_FOLD
+        if *crate::startup::globals_retired::fdo_flags
+            .get()
+            .cast_const()
+            .cast::<u32>()
+            & HORIZONTAL_FOLD
             != 0
-            && *(&raw const crate::startup::globals_retired::KeyTyped).cast::<bool>()
+            && *crate::startup::globals_retired::KeyTyped
+                .get()
+                .cast_const()
+                .cast::<bool>()
         {
             crate::input::edit::arrow::open_fold();
         }
@@ -252,7 +262,8 @@ unsafe fn vertical(start_column: bool, up: bool) {
                 crate::input::edit::lifecycle::advance(
                     window().cast(),
                     crate::input::edit::movement::start_column(
-                        (&raw mut crate::startup::globals_retired::Insstart)
+                        crate::startup::globals_retired::Insstart
+                            .get()
                             .cast::<crate::value::mbyte::Position>(),
                     ),
                 );
@@ -275,7 +286,9 @@ unsafe fn page(up: bool) {
     unsafe {
         super::ui::reovim_undisplay_dollar();
         if *crate::input::buffer::buffer_hf::modifiers() & 4 != 0 {
-            if !(*(*(&raw const crate::startup::globals_retired::first_tabpage)
+            if !(*(*crate::startup::globals_retired::first_tabpage
+                .get()
+                .cast_const()
                 .cast::<*mut core::ffi::c_void>())
             .cast::<u8>()
             .add(NEXT_TAB_OFFSET)

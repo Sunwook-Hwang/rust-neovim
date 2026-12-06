@@ -36,19 +36,19 @@ const fn columns_ptr() -> *const i32 {
 }
 
 const fn got_int_ptr() -> *const bool {
-    (&raw const globals_retired::got_int).cast::<bool>()
+    globals_retired::got_int.get().cast_const().cast::<bool>()
 }
 
 const fn msg_col_ptr() -> *const i32 {
-    (&raw const globals_retired::msg_col).cast::<i32>()
+    globals_retired::msg_col.get().cast_const().cast::<i32>()
 }
 
 const fn p_verbose_ptr() -> *const i64 {
-    (&raw const globals_retired::p_verbose).cast::<i64>()
+    globals_retired::p_verbose.get().cast_const().cast::<i64>()
 }
 
 const fn starting_ptr() -> *const i32 {
-    (&raw const globals_retired::starting).cast::<i32>()
+    globals_retired::starting.get().cast_const().cast::<i32>()
 }
 
 use super::retired::{intro_message, list_lua_version, list_version};

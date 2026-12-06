@@ -1777,7 +1777,13 @@ impl Fs {
     #[inline]
     unsafe fn fsync_option(&self) -> bool {
         // SAFETY: `p_fs` is a static global integer option flag.
-        unsafe { *(&raw const crate::startup::globals_retired::p_fs).cast::<i32>() != 0 }
+        unsafe {
+            *crate::startup::globals_retired::p_fs
+                .get()
+                .cast_const()
+                .cast::<i32>()
+                != 0
+        }
     }
     #[inline]
     unsafe fn read_link(&self, path: *const u8, buf: *mut u8, cap: usize) -> isize {

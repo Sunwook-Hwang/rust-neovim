@@ -52,12 +52,7 @@ pub(crate) unsafe fn reovim_os_fsync(fd: i32, calls: *mut i64) -> i32 {
     }
 }
 pub unsafe extern "C" fn os_fsync(fd: i32) -> i32 {
-    unsafe {
-        reovim_os_fsync(
-            fd,
-            (&raw mut crate::startup::globals_retired::g_stats).cast(),
-        )
-    }
+    unsafe { reovim_os_fsync(fd, crate::startup::globals_retired::g_stats.get().cast()) }
 }
 pub unsafe extern "C" fn reovim_os_setperm(path: *const u8, mode: i32) -> i32 {
     // SAFETY: the editor passes NUL-terminated paths.

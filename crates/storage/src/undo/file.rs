@@ -163,7 +163,9 @@ pub unsafe fn reovim_undo_write_file(name: *const u8, force: bool, b: *mut c_voi
                     let fd = retired::os_open(filename, retired::READ_FLAGS, 0);
                     if fd < 0 {
                         if !name.is_null()
-                            || *(&raw const crate::startup::globals_retired::p_verbose)
+                            || *crate::startup::globals_retired::p_verbose
+                                .get()
+                                .cast_const()
                                 .cast::<i64>()
                                 > 0
                         {
@@ -177,7 +179,9 @@ pub unsafe fn reovim_undo_write_file(name: *const u8, force: bool, b: *mut c_voi
                     retired::close(fd);
                     if len < 9 || magic != io::MAGIC {
                         if !name.is_null()
-                            || *(&raw const crate::startup::globals_retired::p_verbose)
+                            || *crate::startup::globals_retired::p_verbose
+                                .get()
+                                .cast_const()
                                 .cast::<i64>()
                                 > 0
                         {

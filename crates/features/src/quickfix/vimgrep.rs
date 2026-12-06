@@ -489,7 +489,10 @@ unsafe fn files(
                         dummy::wipe(b, start);
                         b = ptr::null_mut();
                     } else {
-                        if *(&raw const crate::startup::globals_retired::cmdmod).cast::<i32>()
+                        if *crate::startup::globals_retired::cmdmod
+                            .get()
+                            .cast_const()
+                            .cast::<i32>()
                             & FLAGS[3]
                             == 0
                             || matches!(

@@ -9,11 +9,11 @@ pub mod prompt_hf {
     use crate::startup::globals_retired as globals;
     #[inline(always)]
     pub(crate) fn no_wait() -> *mut i32 {
-        (&raw mut globals::no_wait_return).cast()
+        globals::no_wait_return.get().cast()
     }
     #[inline(always)]
     pub(crate) fn command_row() -> *mut i32 {
-        (&raw mut globals::cmdline_row).cast()
+        globals::cmdline_row.get().cast()
     }
     #[inline(always)]
     pub(crate) fn translate(text: *const u8) -> *const u8 {
@@ -81,8 +81,9 @@ pub unsafe extern "C" fn reovim_ask_yesno(question: *const u8) -> i32 {
                 }
             }
         }
-        *(&raw mut crate::startup::globals_retired::need_wait_return).cast::<bool>() =
-            *crate::message::host::scrolled() != 0;
+        *crate::startup::globals_retired::need_wait_return
+            .get()
+            .cast::<bool>() = *crate::message::host::scrolled() != 0;
         *prompt_hf::no_wait() -= 1;
         *mode = saved;
         set_mouse();
@@ -95,9 +96,13 @@ pub unsafe extern "C" fn reovim_ask_yesno(question: *const u8) -> i32 {
 pub unsafe extern "C" fn reovim_get_keystroke(events: *mut c_void) -> i32 {
     unsafe {
         let modifiers = crate::input::buffer::buffer_hf::modifiers().cast_mut();
-        let saved = *(&raw mut crate::startup::globals_retired::mapped_ctrl_c).cast::<i32>();
+        let saved = *crate::startup::globals_retired::mapped_ctrl_c
+            .get()
+            .cast::<i32>();
         *modifiers = 0;
-        *(&raw mut crate::startup::globals_retired::mapped_ctrl_c).cast::<i32>() = 0;
+        *crate::startup::globals_retired::mapped_ctrl_c
+            .get()
+            .cast::<i32>() = 0;
         let mut bytes = ptr::null_mut::<u8>();
         let mut capacity = 150;
         let mut length = 0;
@@ -164,7 +169,9 @@ pub unsafe extern "C" fn reovim_get_keystroke(events: *mut c_void) -> i32 {
             break crate::utf8::reovim_utf_ptr2char(bytes);
         };
         allocation::reovim_xfree(bytes.cast());
-        *(&raw mut crate::startup::globals_retired::mapped_ctrl_c).cast::<i32>() = saved;
+        *crate::startup::globals_retired::mapped_ctrl_c
+            .get()
+            .cast::<i32>() = saved;
         buffer::reovim_merge_modifiers(character, modifiers)
     }
 }
@@ -195,8 +202,10 @@ pub unsafe extern "C" fn reovim_prompt_for_input(
             })
             .cast_mut();
         }
-        *prompt_hf::command_row() =
-            *(&raw const crate::startup::globals_retired::msg_row).cast::<i32>();
+        *prompt_hf::command_row() = *crate::startup::globals_retired::msg_row
+            .get()
+            .cast_const()
+            .cast::<i32>();
         flush();
         *crate::input::buffer::buffer_hf::no_mapping() += 1;
         *crate::input::buffer::buffer_hf::allow_keys() += 1;

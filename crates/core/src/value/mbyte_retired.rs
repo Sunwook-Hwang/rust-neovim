@@ -362,8 +362,16 @@ static REOVIM_ICONV_ERRNOS: [i32; 3] = [ICONV_E2BIG, ICONV_EINVAL, ICONV_EILSEQ]
 #[inline]
 unsafe fn arabic_shape() -> bool {
     unsafe {
-        *(&raw const crate::startup::globals_retired::p_arshape).cast::<i32>() != 0
-            && *(&raw const crate::startup::globals_retired::p_tbidi).cast::<i32>() == 0
+        *crate::startup::globals_retired::p_arshape
+            .get()
+            .cast_const()
+            .cast::<i32>()
+            != 0
+            && *crate::startup::globals_retired::p_tbidi
+                .get()
+                .cast_const()
+                .cast::<i32>()
+                == 0
     }
 }
 
@@ -533,7 +541,10 @@ pub mod mbyte_hf {
     }
     #[inline(always)]
     pub fn default_encoding() -> *const *const u8 {
-        (&raw const crate::startup::globals_retired::fenc_default).cast::<*const u8>()
+        crate::startup::globals_retired::fenc_default
+            .get()
+            .cast_const()
+            .cast::<*const u8>()
     }
     #[inline(always)]
     pub unsafe fn ascii_upper(a0: i32) -> i32 {
@@ -1284,9 +1295,16 @@ pub unsafe extern "C" fn reovim_width_options() -> WidthOptions {
             chartab: reovim_chartab(),
             intervals: *CW_TABLE.get(),
             count: *CW_TABLE_SIZE.get(),
-            ambiguous: **(&raw const crate::startup::globals_retired::p_ambw).cast::<*const u8>()
+            ambiguous: **crate::startup::globals_retired::p_ambw
+                .get()
+                .cast_const()
+                .cast::<*const u8>()
                 == b'd',
-            emoji: *(&raw const crate::startup::globals_retired::p_emoji).cast::<i32>() != 0,
+            emoji: *crate::startup::globals_retired::p_emoji
+                .get()
+                .cast_const()
+                .cast::<i32>()
+                != 0,
         }
     }
 }

@@ -261,7 +261,8 @@ pub(super) unsafe fn reovim_ui_client_enqueue_connect(
     unsafe {
         let mut argv = [ptr::null_mut(); 10];
         argv[0] = address.cast();
-        let fast_events = *(&raw mut main_loop)
+        let fast_events = *main_loop
+            .get()
             .cast::<u8>()
             .add(LOOP_FAST_EVENTS_OFFSET)
             .cast::<*mut c_void>();
@@ -365,14 +366,15 @@ pub(super) unsafe fn reovim_ui_client_parse_highlight(
 
 pub(super) unsafe fn reovim_ui_client_process_events() {
     unsafe {
-        let events = *(&raw mut main_loop)
+        let events = *main_loop
+            .get()
             .cast::<u8>()
             .add(LOOP_EVENTS_OFFSET)
             .cast::<*mut c_void>();
         if !events.is_null() && !multiqueue_empty(events.cast()) {
             multiqueue_process_events(events.cast());
         } else {
-            loop_poll_events((&raw mut main_loop).cast(), -1);
+            loop_poll_events(main_loop.get().cast(), -1);
         }
     }
 }

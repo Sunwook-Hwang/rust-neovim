@@ -22,7 +22,10 @@ fn current_buf() -> *mut *mut c_void {
 }
 #[inline(always)]
 fn splice_pending() -> *const i32 {
-    (&raw const crate::decoration_provider::curbuf_splice_pending).cast()
+    crate::decoration_provider::curbuf_splice_pending
+        .get()
+        .cast_const()
+        .cast()
 }
 const NO_UNDO: u16 = 1 << 4;
 const INVALIDATE: u16 = 1 << 5;

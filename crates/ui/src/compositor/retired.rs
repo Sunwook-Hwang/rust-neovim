@@ -84,7 +84,13 @@ pub(super) unsafe extern "C" fn reovim_compositor_reserve(count: usize) {
 }
 pub(super) unsafe extern "C" fn reovim_compositor_separator_highlight() -> i32 {
     // HL_ATTR(HLF_MSGSEP)
-    unsafe { *(*(&raw const globals_retired::hl_attr_active).cast::<*const i32>()).add(HLF_MSGSEP) }
+    unsafe {
+        *(*globals_retired::hl_attr_active
+            .get()
+            .cast_const()
+            .cast::<*const i32>())
+        .add(HLF_MSGSEP)
+    }
 }
 pub(super) unsafe extern "C" fn reovim_compositor_invalid_position(
     row: bool,

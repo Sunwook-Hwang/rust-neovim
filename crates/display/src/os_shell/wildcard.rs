@@ -115,7 +115,10 @@ unsafe fn style(pats: &[*mut u8]) -> Style {
             &[p] => Some(bytes(p)),
             _ => None,
         };
-        let p_sh = *(&raw const crate::startup::globals_retired::p_sh).cast::<*mut u8>();
+        let p_sh = *crate::startup::globals_retired::p_sh
+            .get()
+            .cast_const()
+            .cast::<*mut u8>();
         style_from_parts(single, bytes(p_sh), bytes(path_tail(p_sh)))
     }
 }
@@ -199,7 +202,10 @@ unsafe fn command(pats: &[*mut u8], style: Style, name: &[u8], flags: i32) -> (V
             #[cfg(unix)]
             {
                 bytes(crate::paths::reovim_path_invocation(
-                    *(&raw const crate::startup::globals_retired::p_sh).cast::<*mut u8>(),
+                    *crate::startup::globals_retired::p_sh
+                        .get()
+                        .cast_const()
+                        .cast::<*mut u8>(),
                     ptr::null_mut(),
                     1,
                     ascii_alpha,
@@ -225,7 +231,9 @@ unsafe fn wild_error(command_failed: bool, flags: i32) {
         if flags & SILENT == 0 {
             if command_failed {
                 message::reovim_msg_putchar(10);
-                *(&raw mut crate::startup::globals_retired::cmdline_row).cast::<i32>() =
+                *crate::startup::globals_retired::cmdline_row
+                    .get()
+                    .cast::<i32>() =
                     *(&raw const crate::startup::globals_retired::Rows).cast::<i32>() - 1;
             }
             message::reovim_msg(
@@ -395,8 +403,16 @@ pub unsafe extern "C" fn reovim_os_expand_wildcards(
             return 1;
         }
         let pats = patterns(count, list);
-        if (*(&raw const crate::startup::globals_retired::sandbox).cast::<i32>() != 0
-            || (*(&raw const crate::startup::globals_retired::secure).cast::<i32>() != 0
+        if (*crate::startup::globals_retired::sandbox
+            .get()
+            .cast_const()
+            .cast::<i32>()
+            != 0
+            || (*crate::startup::globals_retired::secure
+                .get()
+                .cast_const()
+                .cast::<i32>()
+                != 0
                 && pats.iter().any(|&p| bytes(p).contains(&b'`'))))
             && check_secure()
         {

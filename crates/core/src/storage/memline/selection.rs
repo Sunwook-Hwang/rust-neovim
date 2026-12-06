@@ -46,7 +46,10 @@ pub unsafe fn select_swap(
             }
             if *name.add(length - 2) == b'w'
                 && *name.add(length - 1) == b'p'
-                && !*(&raw const crate::startup::globals_retired::recoverymode).cast::<bool>()
+                && !*crate::startup::globals_retired::recoverymode
+                    .get()
+                    .cast_const()
+                    .cast::<bool>()
                 && !buffer_name.is_null()
                 && !*field::<bool>(buffer, BUF_HELP)
                 && *field::<i32>(buffer, lifecycle::B_FLAGS) & DUMMY_FLAG == 0
@@ -75,7 +78,7 @@ pub unsafe fn select_swap(
                             true
                         };
                         if compare {
-                            let name_buffer = (&raw mut native::NameBuff).cast::<u8>();
+                            let name_buffer = native::NameBuff.get().cast::<u8>();
                             native::expand(
                                 (*z).filename.as_ptr(),
                                 name_buffer,
@@ -93,8 +96,11 @@ pub unsafe fn select_swap(
                 if !differ
                     && *field::<i32>(*super::current(), lifecycle::B_FLAGS) & RECOVERED_FLAG == 0
                     && !CStr::from_ptr(
-                        (*(&raw const crate::startup::globals_retired::p_shm).cast::<*mut u8>())
-                            .cast(),
+                        (*crate::startup::globals_retired::p_shm
+                            .get()
+                            .cast_const()
+                            .cast::<*mut u8>())
+                        .cast(),
                     )
                     .to_bytes()
                     .contains(&ATTENTION_FLAG)
@@ -106,14 +112,19 @@ pub unsafe fn select_swap(
                     )) && lifecycle::reovim_storage_swap_unchanged(name)
                     {
                         choice = 4;
-                        if *(&raw const crate::startup::globals_retired::p_verbose).cast::<i64>()
+                        if *crate::startup::globals_retired::p_verbose
+                            .get()
+                            .cast_const()
+                            .cast::<i64>()
                             > 0
                         {
                             native::selection_message(0);
                         }
                     }
                     if choice == 0
-                        && *(&raw const crate::startup::globals_retired::swap_exists_action)
+                        && *crate::startup::globals_retired::swap_exists_action
+                            .get()
+                            .cast_const()
                             .cast::<i32>()
                             != ACTIONS[0]
                         && native::has_swap_event(buffer_name, buffer)
@@ -121,7 +132,9 @@ pub unsafe fn select_swap(
                         choice = discovery::reovim_storage_swap_exists(buffer, name);
                     }
                     if choice == 0
-                        && *(&raw const crate::startup::globals_retired::swap_exists_action)
+                        && *crate::startup::globals_retired::swap_exists_action
+                            .get()
+                            .cast_const()
                             .cast::<i32>()
                             == ACTIONS[1]
                     {
@@ -137,9 +150,13 @@ pub unsafe fn select_swap(
                         };
                         let display = native::home_name(name);
                         report::attention(buffer, name, display, ptr::addr_of_mut!(message).cast());
-                        *(&raw mut crate::startup::globals_retired::got_int).cast::<bool>() = false;
+                        *crate::startup::globals_retired::got_int
+                            .get()
+                            .cast::<bool>() = false;
                         native::flush_input();
-                        if *(&raw const crate::startup::globals_retired::swap_exists_action)
+                        if *crate::startup::globals_retired::swap_exists_action
+                            .get()
+                            .cast_const()
                             .cast::<i32>()
                             != ACTIONS[0]
                         {
@@ -162,21 +179,25 @@ pub unsafe fn select_swap(
                     match choice {
                         1 => *field::<i32>(buffer, lifecycle::B_P_RO) = 1,
                         3 => {
-                            *(&raw mut crate::startup::globals_retired::swap_exists_action)
+                            *crate::startup::globals_retired::swap_exists_action
+                                .get()
                                 .cast::<i32>() = ACTIONS[2]
                         }
                         4 => {
                             native::os_remove(name);
                         }
                         5 => {
-                            *(&raw mut crate::startup::globals_retired::swap_exists_action)
+                            *crate::startup::globals_retired::swap_exists_action
+                                .get()
                                 .cast::<i32>() = ACTIONS[3]
                         }
                         6 => {
-                            *(&raw mut crate::startup::globals_retired::swap_exists_action)
+                            *crate::startup::globals_retired::swap_exists_action
+                                .get()
                                 .cast::<i32>() = ACTIONS[3];
-                            *(&raw mut crate::startup::globals_retired::got_int).cast::<bool>() =
-                                true;
+                            *crate::startup::globals_retired::got_int
+                                .get()
+                                .cast::<bool>() = true;
                         }
                         0 => {
                             native::selection_message(1);

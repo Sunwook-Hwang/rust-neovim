@@ -9,9 +9,9 @@ pub struct Arguments {
     timed_out: i32,
     wrapped: i32,
 }
-const WRAPSCAN: *mut i32 = (&raw mut p_ws).cast();
-const CPOPTIONS: *mut *mut u8 = (&raw mut p_cpo).cast();
-const EMPTY_OPTION: *mut u8 = (&raw mut empty_string_option).cast();
+const WRAPSCAN: *mut i32 = p_ws.get().cast();
+const CPOPTIONS: *mut *mut u8 = p_cpo.get().cast();
+const EMPTY_OPTION: *mut u8 = empty_string_option.get().cast();
 const WINDOW: *const *mut u8 = (&raw const curwin).cast();
 const BUFFER: *const *mut c_void = (&raw const curbuf).cast();
 const CURSOR: usize = 136;

@@ -71,7 +71,10 @@ pub(super) unsafe fn sign_list_placed(requested: *mut c_void, group: *const u8) 
         let ns = group_get_ns(group);
         message(0, ptr::null());
         while !buffer.is_null()
-            && !*(&raw const crate::startup::globals_retired::got_int).cast::<bool>()
+            && !*crate::startup::globals_retired::got_int
+                .get()
+                .cast_const()
+                .cast::<bool>()
         {
             if buf_has_signs(buffer) {
                 message(1, ptr::null());

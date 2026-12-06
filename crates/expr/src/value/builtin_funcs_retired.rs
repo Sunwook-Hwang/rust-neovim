@@ -68,15 +68,22 @@ pub(crate) fn invalid_argument() -> *const u8 {
 }
 #[inline(always)]
 pub(crate) fn typebuf_length() -> *const i32 {
-    (&raw const typebuf).wrapping_byte_add(TYPEBUF_LEN).cast()
+    typebuf
+        .get()
+        .cast_const()
+        .wrapping_byte_add(TYPEBUF_LEN)
+        .cast()
 }
 #[inline(always)]
 pub(crate) fn autocmd_busy() -> *const bool {
-    (&raw const crate::startup::globals_retired::autocmd_busy).cast()
+    crate::startup::globals_retired::autocmd_busy
+        .get()
+        .cast_const()
+        .cast()
 }
 #[inline(always)]
 pub(crate) fn message_scrolled() -> *const i32 {
-    (&raw const msg_scrolled).cast()
+    msg_scrolled.get().cast_const().cast()
 }
 #[inline(always)]
 pub(crate) fn search_keep() -> i32 {
@@ -104,11 +111,11 @@ pub(crate) fn buffer_filetype() -> usize {
 }
 #[inline(always)]
 pub(crate) fn getchar_busy() -> *const i32 {
-    (&raw const vgetc_busy).cast()
+    vgetc_busy.get().cast_const().cast()
 }
 #[inline(always)]
 pub(crate) fn wild_menu() -> *const i32 {
-    (&raw const wild_menu_showing).cast()
+    wild_menu_showing.get().cast_const().cast()
 }
 #[inline(always)]
 pub(crate) fn state() -> *const i32 {
@@ -144,11 +151,11 @@ pub(crate) fn mark_sizes() -> [usize; 2] {
 }
 #[inline(always)]
 pub(crate) fn emsg_off() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::emsg_off).cast()
+    crate::startup::globals_retired::emsg_off.get().cast()
 }
 #[inline(always)]
 pub(crate) fn ignored() -> *mut i32 {
-    (&raw mut vim_ignored).cast()
+    vim_ignored.get().cast()
 }
 #[inline(always)]
 pub(crate) fn block_offsets() -> [usize; 4] {

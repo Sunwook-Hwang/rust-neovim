@@ -384,8 +384,11 @@ unsafe fn colors(
 ) {
     unsafe {
         if !(*ui).extensions[8] {
-            let dark =
-                **(&raw const crate::startup::globals_retired::p_bg).cast::<*mut u8>() == b'd';
+            let dark = **crate::startup::globals_retired::p_bg
+                .get()
+                .cast_const()
+                .cast::<*mut u8>()
+                == b'd';
             if fg == -1 {
                 fg = if dark { 0xffffff } else { 0 };
             }
@@ -1036,14 +1039,18 @@ unsafe fn wait() {
         let r = crate::event::runtime::native_host();
         while crate::ui::reovim_ui_active() == 0 {
             let q: *mut crate::event::multiqueue::Queue = crate::event::loop_state::read(
-                (&raw mut crate::startup::globals_retired::main_loop).cast::<c_void>(),
+                crate::startup::globals_retired::main_loop
+                    .get()
+                    .cast::<c_void>(),
                 crate::event::runtime::LOOP_EVENTS,
             );
             if !q.is_null() && !crate::event::multiqueue::reovim_multiqueue_empty(q) {
                 crate::event::multiqueue::reovim_multiqueue_process_events(q);
             } else {
                 crate::event::loop_state::reovim_event_loop_loop_poll_events(
-                    (&raw mut crate::startup::globals_retired::main_loop).cast::<c_void>(),
+                    crate::startup::globals_retired::main_loop
+                        .get()
+                        .cast::<c_void>(),
                     -1,
                 );
             }
@@ -1099,8 +1106,9 @@ unsafe fn set_option(
                 return;
             }
             b"term_colors" => {
-                *(&raw mut crate::startup::globals_retired::t_colors).cast::<i32>() =
-                    value.data.integer as i32;
+                *crate::startup::globals_retired::t_colors
+                    .get()
+                    .cast::<i32>() = value.data.integer as i32;
                 (*ui).term_colors = value.data.integer as i32;
                 return;
             }
@@ -1115,28 +1123,34 @@ unsafe fn set_option(
                     );
                     return;
                 }
-                if *(&raw const crate::startup::globals_retired::starting).cast::<i32>()
+                if *crate::startup::globals_retired::starting
+                    .get()
+                    .cast_const()
+                    .cast::<i32>()
                     != NO_SCREEN
                 {
                     helpers::set_error(e, 1, b"stdin_fd can only be used with first attached UI");
                     return;
                 }
-                *(&raw mut crate::startup::globals_retired::stdin_fd).cast::<i32>() =
-                    value.data.integer as i32;
+                *crate::startup::globals_retired::stdin_fd
+                    .get()
+                    .cast::<i32>() = value.data.integer as i32;
                 return;
             }
             b"stdin_tty" => {
                 if (*ui).channel == CHAN_STDIO {
-                    *(&raw mut crate::startup::globals_retired::stdin_isatty).cast::<bool>() =
-                        value.data.boolean;
+                    *crate::startup::globals_retired::stdin_isatty
+                        .get()
+                        .cast::<bool>() = value.data.boolean;
                 }
                 (*ui).stdin_tty = value.data.boolean;
                 return;
             }
             b"stdout_tty" => {
                 if (*ui).channel == CHAN_STDIO {
-                    *(&raw mut crate::startup::globals_retired::stdout_isatty).cast::<bool>() =
-                        value.data.boolean;
+                    *crate::startup::globals_retired::stdout_isatty
+                        .get()
+                        .cast::<bool>() = value.data.boolean;
                 }
                 (*ui).stdout_tty = value.data.boolean;
                 return;
@@ -1242,7 +1256,9 @@ unsafe fn attach(
             ptr::null_mut(),
         );
         slot.cast::<*mut RemoteUi>().write(ui);
-        *(&raw mut crate::startup::globals_retired::current_ui).cast::<u64>() = id;
+        *crate::startup::globals_retired::current_ui
+            .get()
+            .cast::<u64>() = id;
         crate::ui::reovim_ui_attach_impl(ui.cast(), id);
         let ch = crate::event::channel::find(id);
         if !ch.is_null() {
@@ -1287,7 +1303,9 @@ unsafe fn focus(id: u64, gained: bool, e: *mut crate::decoration::ApiError) {
             return;
         }
         if gained {
-            *(&raw mut crate::startup::globals_retired::current_ui).cast::<u64>() = id;
+            *crate::startup::globals_retired::current_ui
+                .get()
+                .cast::<u64>() = id;
             may_trigger_vim_suspend_resume(false);
         }
         do_autocmd_focusgained(gained);

@@ -229,7 +229,10 @@ static STATE_HOST: StateCfg = StateCfg {
     mbyte: core::ptr::null(),
     scratch: FF_EXPAND_BUFFER.get(),
     maxpath: MAXPATHL,
-    ignore_case: (&raw const crate::startup::globals_retired::p_fic).cast::<i32>(),
+    ignore_case: crate::startup::globals_retired::p_fic
+        .get()
+        .cast_const()
+        .cast::<i32>(),
     breaks: utf8proc_grapheme_break_stateful,
     compare: path_fnamecmp,
     compare_n: path_fnamencmp,
@@ -239,9 +242,13 @@ static STATE_HOST: StateCfg = StateCfg {
 
 static CURSOR_HOST: cursor::CursorCfg<crate::value::abi_types::ScriptContext> = cursor::CursorCfg {
     state: &raw const STATE_HOST,
-    script: (&raw mut crate::startup::globals_retired::current_sctx)
+    script: crate::startup::globals_retired::current_sctx
+        .get()
         .cast::<crate::value::abi_types::ScriptContext>(),
-    visual: (&raw const crate::startup::globals_retired::VIsual_active).cast::<bool>(),
+    visual: crate::startup::globals_retired::VIsual_active
+        .get()
+        .cast_const()
+        .cast::<bool>(),
     file: fs_buffer_name,
     line: get_cursor_line_ptr_c,
     column: fs_column,
@@ -258,7 +265,10 @@ static CURSOR_HOST: cursor::CursorCfg<crate::value::abi_types::ScriptContext> = 
 
 static CD_HOST: cd::CdCfg = cd::CdCfg {
     state: &raw const STATE_HOST,
-    namebuf: ((&raw mut crate::startup::globals_retired::NameBuff).cast::<[u8; MAXPATHL]>()).cast(),
+    namebuf: (crate::startup::globals_retired::NameBuff
+        .get()
+        .cast::<[u8; MAXPATHL]>())
+    .cast(),
     namecap: MAXPATHL,
     alpha: isalpha,
     current_file: fs_buffer_name,
@@ -267,9 +277,9 @@ static CD_HOST: cd::CdCfg = cd::CdCfg {
     cd: crate::filesystem::executable::os_chdir,
     compare: pathcmp,
     #[cfg(windows)]
-    normal: &raw const psepc,
+    normal: psepc.get().cast_const(),
     #[cfg(windows)]
-    opposite: &raw const psepcN,
+    opposite: psepcN.get().cast_const(),
     #[cfg(not(windows))]
     normal: core::ptr::null(),
     #[cfg(not(windows))]
@@ -283,10 +293,19 @@ static CD_HOST: cd::CdCfg = cd::CdCfg {
 static FIND_HOST: find::FindCfg = find::FindCfg {
     state: &raw const STATE_HOST,
     options: core::ptr::null(),
-    namebuf: ((&raw mut crate::startup::globals_retired::NameBuff).cast::<[u8; MAXPATHL]>()).cast(),
+    namebuf: (crate::startup::globals_retired::NameBuff
+        .get()
+        .cast::<[u8; MAXPATHL]>())
+    .cast(),
     alpha: isalpha,
-    path: (&raw const crate::startup::globals_retired::p_path).cast::<*mut u8>(),
-    cdpath: (&raw const crate::startup::globals_retired::p_cdpath).cast::<*mut u8>(),
+    path: crate::startup::globals_retired::p_path
+        .get()
+        .cast_const()
+        .cast::<*mut u8>(),
+    cdpath: crate::startup::globals_retired::p_cdpath
+        .get()
+        .cast_const()
+        .cast::<*mut u8>(),
     local: fs_local_path,
     suffixes: fs_suffixes,
     expand: fs_expand_env_esc,
@@ -309,7 +328,10 @@ static FIND_HOST: find::FindCfg = find::FindCfg {
 
 static WALK_HOST: iterate::WalkCfg = iterate::WalkCfg {
     options: core::ptr::null(),
-    interrupted: (&raw const crate::startup::globals_retired::got_int).cast::<bool>(),
+    interrupted: crate::startup::globals_retired::got_int
+        .get()
+        .cast_const()
+        .cast::<bool>(),
     breakcheck: fs_breakcheck,
     expand: expand_wildcards,
     exists: crate::filesystem::reovim_os_path_exists,

@@ -205,7 +205,11 @@ pub unsafe extern "C" fn init_locale() {
             c"share/locale".as_ptr().cast(),
             MAXPATHL - tail.offset_from(start) as usize,
         );
-        if !(*(&raw const crate::startup::globals_retired::time_fd).cast::<*mut c_void>()).is_null()
+        if !(*crate::startup::globals_retired::time_fd
+            .get()
+            .cast_const()
+            .cast::<*mut c_void>())
+        .is_null()
         {
             time_msg(c"locale set".as_ptr().cast(), ptr::null());
         }

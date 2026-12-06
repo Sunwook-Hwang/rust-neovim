@@ -518,30 +518,30 @@ pub unsafe fn is_aucmd_win(win: *mut c_void) -> bool {
 // C initializer expression of the removed field in the retired `autocmd.c`.
 /// `&aucmd_win_vec`
 pub(crate) const WINDOWS: *mut Windows =
-    (&raw mut crate::startup::globals_retired::aucmd_win_vec).cast();
+    crate::startup::globals_retired::aucmd_win_vec.get().cast();
 /// `&prevwin`
-pub(crate) const PREVIOUS: *mut *mut c_void =
-    (&raw mut crate::startup::globals_retired::prevwin).cast();
+pub(crate) const PREVIOUS: *mut *mut c_void = crate::startup::globals_retired::prevwin.get().cast();
 /// `&globaldir`
-pub(crate) const GLOBAL_DIR: *mut *mut u8 =
-    (&raw mut crate::startup::globals_retired::globaldir).cast();
+pub(crate) const GLOBAL_DIR: *mut *mut u8 = crate::startup::globals_retired::globaldir.get().cast();
 /// `&p_acd`
-pub(crate) const AUTO_DIR: *mut i32 = (&raw mut crate::startup::globals_retired::p_acd).cast();
+pub(crate) const AUTO_DIR: *mut i32 = crate::startup::globals_retired::p_acd.get().cast();
 /// `&VIsual_active`
-pub(crate) const VISUAL: *mut bool =
-    (&raw mut crate::startup::globals_retired::VIsual_active).cast();
+pub(crate) const VISUAL: *mut bool = crate::startup::globals_retired::VIsual_active.get().cast();
 /// `&VIsual`
 pub(crate) const VISUAL_POSITION: *mut Position =
-    (&raw mut crate::startup::globals_retired::VIsual).cast();
+    crate::startup::globals_retired::VIsual.get().cast();
 /// `&firstbuf`
-pub(crate) const BUFFERS: *const *mut c_void =
-    (&raw const crate::startup::globals_retired::firstbuf).cast();
+pub(crate) const BUFFERS: *const *mut c_void = crate::startup::globals_retired::firstbuf
+    .get()
+    .cast_const()
+    .cast();
 /// `&lastwin`
-pub(crate) const LAST_WINDOW: *const *mut c_void =
-    (&raw const crate::startup::globals_retired::lastwin).cast();
+pub(crate) const LAST_WINDOW: *const *mut c_void = crate::startup::globals_retired::lastwin
+    .get()
+    .cast_const()
+    .cast();
 /// `&window_handles`
-pub(crate) const HANDLES: *mut Map =
-    (&raw mut crate::startup::globals_retired::window_handles).cast();
+pub(crate) const HANDLES: *mut Map = crate::startup::globals_retired::window_handles.get().cast();
 /// `{offsetof(buf_T, b_prompt_insert), offsetof(buf_T, b_s), offsetof(buf_T, b_ml.ml_mfp), offsetof(buf_T, b_ml.ml_line_count), offsetof(buf_T, handle)}`
 pub(crate) const BUFFER: [usize; 5] = [11220, 11264, 16, 8, 0];
 /// `{offsetof(win_T, handle), offsetof(win_T, w_s), offsetof(win_T, w_localdir), offsetof(win_T, w_grid_alloc), offsetof(ScreenGrid, chars), offsetof(ScreenGrid, handle), offsetof(win_T, w_vars), offsetof(win_T, w_topline), offsetof(win_T, w_topfill)}`

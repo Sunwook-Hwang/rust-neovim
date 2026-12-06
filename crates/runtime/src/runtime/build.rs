@@ -122,7 +122,10 @@ pub(super) unsafe fn reovim_runtime_search_path_build() -> SearchPath {
         let mut buf = vec![0; path_limit()];
         let mut packages = Vec::new();
         let mut pack_used = HashMap::new();
-        let mut cursor = *(&raw const crate::startup::globals_retired::p_pp).cast::<*mut u8>();
+        let mut cursor = *crate::startup::globals_retired::p_pp
+            .get()
+            .cast_const()
+            .cast::<*mut u8>();
         while *cursor != 0 {
             let start = cursor;
             let length = next_option(&mut cursor, &mut buf);
@@ -131,13 +134,19 @@ pub(super) unsafe fn reovim_runtime_search_path_build() -> SearchPath {
             pack_used.insert(key.clone(), false);
             packages.push(key);
         }
-        let mut cursor = *(&raw const crate::startup::globals_retired::p_rtp).cast::<*mut u8>();
+        let mut cursor = *crate::startup::globals_retired::p_rtp
+            .get()
+            .cast_const()
+            .cast::<*mut u8>();
         while *cursor != 0 {
             let start = cursor;
             let length = next_option(&mut cursor, &mut buf);
-            let position = start
-                .offset_from(*(&raw const crate::startup::globals_retired::p_rtp).cast::<*mut u8>())
-                as usize;
+            let position = start.offset_from(
+                *crate::startup::globals_retired::p_rtp
+                    .get()
+                    .cast_const()
+                    .cast::<*mut u8>(),
+            ) as usize;
             let is_after = reovim_path_is_after(buf.as_ptr(), length);
             if is_after {
                 cursor = start;
@@ -151,9 +160,12 @@ pub(super) unsafe fn reovim_runtime_search_path_build() -> SearchPath {
                 work.expand_pack_entry(dir.to_bytes(), position);
             }
         }
-        let sentinel = (cursor
-            .offset_from(*(&raw const crate::startup::globals_retired::p_rtp).cast::<*mut u8>())
-            as usize)
+        let sentinel = (cursor.offset_from(
+            *crate::startup::globals_retired::p_rtp
+                .get()
+                .cast_const()
+                .cast::<*mut u8>(),
+        ) as usize)
             .saturating_sub(1);
         for package in packages {
             if !pack_used[&package] {
@@ -170,7 +182,10 @@ pub(super) unsafe fn reovim_runtime_search_path_build() -> SearchPath {
                 CStr::from_ptr(buf.as_ptr().cast()),
                 reovim_path_is_after(buf.as_ptr(), length),
                 start.offset_from(
-                    *(&raw const crate::startup::globals_retired::p_rtp).cast::<*mut u8>(),
+                    *crate::startup::globals_retired::p_rtp
+                        .get()
+                        .cast_const()
+                        .cast::<*mut u8>(),
                 ) as usize,
             );
         }

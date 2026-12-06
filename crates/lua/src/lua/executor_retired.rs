@@ -160,7 +160,8 @@ const fn s(text: &core::ffi::CStr) -> *const u8 {
     text.as_ptr().cast()
 }
 pub(crate) fn main_loop_at(offset: usize) -> *mut c_void {
-    (&raw mut globals::main_loop)
+    globals::main_loop
+        .get()
         .cast::<u8>()
         .wrapping_add(offset)
         .cast()
@@ -464,7 +465,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_lua_require_message(
     start: *const u64,
 ) {
     unsafe {
-        let buffer = (&raw mut globals::IObuff).cast::<u8>();
+        let buffer = globals::IObuff.get().cast::<u8>();
         crate::message::format_to_buf(
             buffer,
             IOSIZE,
@@ -594,7 +595,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_lua_command_ui() -> bool {
 }
 pub(super) unsafe extern "C-unwind" fn reovim_lua_debug_input_line(text: *const u8) {
     unsafe {
-        let buffer = (&raw mut globals::IObuff).cast::<u8>();
+        let buffer = globals::IObuff.get().cast::<u8>();
         snprintf(buffer, IOSIZE, s(c"lua_debug> %s"), text);
         ui_ext_cmdline_block_append(0, buffer);
     }
@@ -602,6 +603,6 @@ pub(super) unsafe extern "C-unwind" fn reovim_lua_debug_input_line(text: *const 
 pub(super) unsafe extern "C-unwind" fn reovim_lua_format_modifiers(buffer: *mut u8) {
     // SAFETY: `buffer` is a valid caller-owned output buffer and `cmdmod` is initialized.
     unsafe {
-        uc_mods(buffer, (&raw const globals::cmdmod).cast(), false);
+        uc_mods(buffer, globals::cmdmod.get().cast_const().cast(), false);
     }
 }

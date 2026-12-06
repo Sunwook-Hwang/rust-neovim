@@ -14,7 +14,10 @@ pub(crate) mod edit_hf {
     }
     #[inline(always)]
     pub(crate) fn offset() -> *const i32 {
-        (&raw const crate::startup::globals_retired::replace_offset).cast()
+        crate::startup::globals_retired::replace_offset
+            .get()
+            .cast_const()
+            .cast()
     }
     #[inline(always)]
     pub(crate) fn last() -> *mut ApiString {

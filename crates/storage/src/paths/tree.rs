@@ -387,15 +387,21 @@ impl Expansion {
                     let dir_searchable = super::is_dir_searchable(std::path::Path::new(dir_os));
                     if starts_dot {
                         handle_entry(b".", dir_searchable.then_some(true));
-                        if !((&raw const crate::startup::globals_retired::got_int).cast::<bool>())
-                            .read_volatile()
+                        if !(crate::startup::globals_retired::got_int
+                            .get()
+                            .cast_const()
+                            .cast::<bool>())
+                        .read_volatile()
                         {
                             handle_entry(b"..", dir_searchable.then_some(true));
                         }
                     }
                     for entry in rd {
-                        if ((&raw const crate::startup::globals_retired::got_int).cast::<bool>())
-                            .read_volatile()
+                        if (crate::startup::globals_retired::got_int
+                            .get()
+                            .cast_const()
+                            .cast::<bool>())
+                        .read_volatile()
                         {
                             break;
                         }
@@ -421,8 +427,11 @@ impl Expansion {
                 let dir = reovim_xmalloc(core::mem::size_of::<DirectoryStorage>());
                 if os_scandir(dir, dirpath) {
                     scandir_next_with_dots(ptr::null_mut());
-                    while !((&raw const crate::startup::globals_retired::got_int).cast::<bool>())
-                        .read_volatile()
+                    while !(crate::startup::globals_retired::got_int
+                        .get()
+                        .cast_const()
+                        .cast::<bool>())
+                    .read_volatile()
                     {
                         let name = scandir_next_with_dots(dir);
                         if name.is_null() {
@@ -441,8 +450,11 @@ impl Expansion {
             }
             let count = ((*self.gap).len - before) as usize;
             if count > 0
-                && !((&raw const crate::startup::globals_retired::got_int).cast::<bool>())
-                    .read_volatile()
+                && !(crate::startup::globals_retired::got_int
+                    .get()
+                    .cast_const()
+                    .cast::<bool>())
+                .read_volatile()
             {
                 path_sort(
                     (*self.gap).data.cast::<*mut u8>().add(before as usize),

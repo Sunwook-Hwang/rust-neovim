@@ -3,14 +3,14 @@
 use self::input_builtins_funcs_retired::*;
 use super::*;
 use crate::value::abi_types::SavedTypeahead;
-const STARS: *mut i32 = (&raw mut cmdline_star).cast();
-const VERBOSE: *const i64 = (&raw const p_verbose).cast();
-const ROW: *mut i32 = (&raw mut msg_row).cast();
+const STARS: *mut i32 = cmdline_star.get().cast();
+const VERBOSE: *const i64 = p_verbose.get().cast_const().cast();
+const ROW: *mut i32 = msg_row.get().cast();
 const ROWS: *const i32 = (&raw const Rows).cast();
-const LINES_LEFT: *mut i32 = (&raw mut lines_left).cast();
-const SCROLL: *mut i32 = (&raw mut msg_scroll).cast();
-const COMMAND_ROW: *const i32 = (&raw const cmdline_row).cast();
-const MOUSE_ROW: *const i32 = (&raw const mouse_row).cast();
+const LINES_LEFT: *mut i32 = lines_left.get().cast();
+const SCROLL: *mut i32 = msg_scroll.get().cast();
+const COMMAND_ROW: *const i32 = cmdline_row.get().cast_const().cast();
+const MOUSE_ROW: *const i32 = mouse_row.get().cast_const().cast();
 macro_rules! input_builtin{
  ($name:ident,$symbol:ident,($h:ident $(,$arg:ident:$ty:ty)*)->$ret:ty,$body:block)=>{
   unsafe fn $name($($arg:$ty),*)->$ret{$body}

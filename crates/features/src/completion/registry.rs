@@ -252,7 +252,7 @@ pub unsafe extern "C-unwind" fn reovim_uc_add_command(
     force: bool,
 ) -> i32 {
     unsafe {
-        let context = (&raw mut globals_retired::current_sctx).cast::<ScriptContext>();
+        let context = globals_retired::current_sctx.get().cast::<ScriptContext>();
         let mut converted = ptr::null_mut();
         retired::replace_termcodes(
             replacement,
@@ -261,7 +261,10 @@ pub unsafe extern "C-unwind" fn reovim_uc_add_command(
             0,
             0,
             ptr::null_mut(),
-            *(&raw const globals_retired::p_cpo).cast::<*const u8>(),
+            *globals_retired::p_cpo
+                .get()
+                .cast_const()
+                .cast::<*const u8>(),
         );
         if converted.is_null() {
             converted = crate::allocation::reovim_xstrdup(replacement);

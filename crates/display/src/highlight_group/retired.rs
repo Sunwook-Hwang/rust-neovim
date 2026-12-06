@@ -3267,7 +3267,7 @@ pub(super) mod host_fns {
     pub(crate) use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_highlight_id_error as id_error;
     #[inline(always)]
     pub(crate) fn terminal_colors() -> *const i32 {
-        (&raw const globals_retired::t_colors).cast()
+        globals_retired::t_colors.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn numbers_8() -> &'static [i32] {
@@ -3291,7 +3291,7 @@ pub(super) mod host_fns {
     }
     #[inline(always)]
     pub(crate) fn highlight_attrs() -> *const i32 {
-        (&raw const globals_retired::highlight_attr).cast()
+        globals_retired::highlight_attr.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn dict_fields() -> [usize; 8] {
@@ -3307,7 +3307,7 @@ pub(super) mod host_fns {
     }
     #[inline(always)]
     pub(crate) fn script_context() -> *const ScriptContext {
-        (&raw const globals_retired::current_sctx).cast()
+        globals_retired::current_sctx.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn script_line() -> usize {
@@ -3315,19 +3315,19 @@ pub(super) mod host_fns {
     }
     #[inline(always)]
     pub(crate) fn normal_fg_mut() -> *mut i32 {
-        (&raw mut globals_retired::normal_fg).cast()
+        globals_retired::normal_fg.get().cast()
     }
     #[inline(always)]
     pub(crate) fn normal_bg_mut() -> *mut i32 {
-        (&raw mut globals_retired::normal_bg).cast()
+        globals_retired::normal_bg.get().cast()
     }
     #[inline(always)]
     pub(crate) fn normal_cterm_fg() -> *mut i32 {
-        (&raw mut globals_retired::cterm_normal_fg_color).cast()
+        globals_retired::cterm_normal_fg_color.get().cast()
     }
     #[inline(always)]
     pub(crate) fn updating_screen() -> *const bool {
-        (&raw const globals_retired::updating_screen).cast()
+        globals_retired::updating_screen.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn had_both() -> bool {
@@ -3351,7 +3351,7 @@ pub(super) mod host_fns {
     }
     #[inline(always)]
     pub(crate) fn previous_attributes() -> *mut i32 {
-        (&raw mut globals_retired::highlight_attr_last).cast()
+        globals_retired::highlight_attr_last.get().cast()
     }
     #[inline(always)]
     pub(crate) fn builtin_count() -> i32 {
@@ -3375,11 +3375,12 @@ pub(super) mod host_fns {
     }
     #[inline(always)]
     pub(crate) fn clear_commandline() -> *mut bool {
-        (&raw mut globals_retired::clear_cmdline).cast()
+        globals_retired::clear_cmdline.get().cast()
     }
     #[inline(always)]
     pub(crate) fn message_blending() -> *mut bool {
-        (&raw mut globals_retired::msg_grid)
+        globals_retired::msg_grid
+            .get()
             .cast::<u8>()
             .wrapping_add(MSG_GRID_BLENDING)
             .cast()
@@ -3406,19 +3407,19 @@ pub(super) mod host_fns {
     }
     #[inline(always)]
     pub(crate) fn interrupted() -> *const bool {
-        (&raw const globals_retired::got_int).cast()
+        globals_retired::got_int.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn verbose() -> *const i64 {
-        (&raw const globals_retired::p_verbose).cast()
+        globals_retired::p_verbose.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn message_column() -> *mut i32 {
-        (&raw mut globals_retired::msg_col).cast()
+        globals_retired::msg_col.get().cast()
     }
     #[inline(always)]
     pub(crate) fn message_silent() -> *const i32 {
-        (&raw const globals_retired::msg_silent).cast()
+        globals_retired::msg_silent.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn columns() -> *const i32 {
@@ -3462,7 +3463,7 @@ pub(super) mod host_fns {
     }
     #[inline(always)]
     pub(crate) fn starting() -> *const i32 {
-        (&raw const globals_retired::starting).cast()
+        globals_retired::starting.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn name_arena() -> *mut crate::allocation::Arena {

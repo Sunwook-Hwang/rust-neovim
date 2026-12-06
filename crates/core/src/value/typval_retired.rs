@@ -251,7 +251,10 @@ pub mod host_fns {
     }
     #[inline(always)]
     pub fn got_int() -> *const bool {
-        (&raw const crate::startup::globals_retired::got_int).cast()
+        crate::startup::globals_retired::got_int
+            .get()
+            .cast_const()
+            .cast()
     }
     #[inline(always)]
     pub fn removed() -> *const u8 {

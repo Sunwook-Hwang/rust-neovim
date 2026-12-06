@@ -361,13 +361,20 @@ export!(reovim_autocmd_queue_free,()->(),||{multiqueue::reovim_multiqueue_free(*
 // Compile-time values that replaced `CommandHost` fields (batch 21 h2). Each doc comment is the
 // C initializer expression of the removed field in the retired `autocmd.c`.
 /// `&got_int`
-pub(crate) const INTERRUPTED: *const bool =
-    (&raw const crate::startup::globals_retired::got_int).cast();
+pub(crate) const INTERRUPTED: *const bool = crate::startup::globals_retired::got_int
+    .get()
+    .cast_const()
+    .cast();
 /// `&msg_col`
-pub(crate) const COLUMN: *const i32 = (&raw const crate::startup::globals_retired::msg_col).cast();
+pub(crate) const COLUMN: *const i32 = crate::startup::globals_retired::msg_col
+    .get()
+    .cast_const()
+    .cast();
 /// `&p_verbose`
-pub(crate) const VERBOSE: *const i64 =
-    (&raw const crate::startup::globals_retired::p_verbose).cast();
+pub(crate) const VERBOSE: *const i64 = crate::startup::globals_retired::p_verbose
+    .get()
+    .cast_const()
+    .cast();
 /// `{HLF_E, HLF_T, HLF_8}`
 pub(crate) const HIGHLIGHTS: [i32; 3] = [6, 23, 1];
 /// `{EXPAND_EVENTS, EXPAND_FILES, EXPAND_NOTHING}`
@@ -380,16 +387,18 @@ pub(crate) const CONTEXT: usize = 8;
 pub(crate) const PATTERN: usize = 0;
 /// `&reovim_allocation_host`
 /// `&main_loop.events`
-pub(crate) const PARENT: *const *mut Queue =
-    (&raw const crate::startup::globals_retired::main_loop)
-        .wrapping_byte_add(crate::autocmd::retired::LOOP_EVENTS)
-        .cast();
+pub(crate) const PARENT: *const *mut Queue = crate::startup::globals_retired::main_loop
+    .get()
+    .cast_const()
+    .wrapping_byte_add(crate::autocmd::retired::LOOP_EVENTS)
+    .cast();
 /// `&deferred_events`
-pub(crate) const DEFERRED: *mut *mut Queue =
-    (&raw mut crate::startup::globals_retired::deferred_events).cast();
+pub(crate) const DEFERRED: *mut *mut Queue = crate::startup::globals_retired::deferred_events
+    .get()
+    .cast();
 /// `&p_ssl` with `BACKSLASH_IN_FILENAME` (MSWIN), else `NULL`.
 #[cfg(windows)]
-pub(crate) const SHELLSLASH: *mut i32 = &raw mut crate::autocmd::retired::p_ssl;
+pub(crate) const SHELLSLASH: *mut i32 = crate::autocmd::retired::p_ssl.get();
 /// `&p_ssl` with `BACKSLASH_IN_FILENAME` (MSWIN), else `NULL`.
 #[cfg(not(windows))]
 pub(crate) const SHELLSLASH: *mut i32 = ptr::null_mut();

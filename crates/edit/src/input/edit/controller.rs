@@ -125,13 +125,17 @@ pub(crate) unsafe fn set_cursor() {
 pub unsafe extern "C" fn reovim_insert_do_complete(state: *mut InsertState) {
     unsafe {
         *crate::input::edit::retired::compl_busy.get().cast::<bool>() = true;
-        *(&raw mut crate::startup::globals_retired::disable_fold_update).cast::<i32>() += 1;
+        *crate::startup::globals_retired::disable_fold_update
+            .get()
+            .cast::<i32>() += 1;
         if complete::reovim_ins_complete((*state).character, true) == 0 {
             complete::tail::reovim_compl_status_clear();
         }
-        *(&raw mut crate::startup::globals_retired::disable_fold_update).cast::<i32>() -= 1;
+        *crate::startup::globals_retired::disable_fold_update
+            .get()
+            .cast::<i32>() -= 1;
         *crate::input::edit::retired::compl_busy.get().cast::<bool>() = false;
-        *(&raw mut crate::startup::globals_retired::can_si).cast::<bool>() = may_smart_indent();
+        *crate::startup::globals_retired::can_si.get().cast::<bool>() = may_smart_indent();
     }
 }
 /// # Safety
@@ -240,14 +244,14 @@ pub unsafe extern "C" fn reovim_ins_ctrl_() {
                 (*super::cursor()).col += 1;
             }
         }
-        *(&raw mut crate::startup::globals_retired::p_ri).cast::<i32>() =
-            i32::from(*(&raw mut crate::startup::globals_retired::p_ri).cast::<i32>() == 0);
+        *crate::startup::globals_retired::p_ri.get().cast::<i32>() =
+            i32::from(*crate::startup::globals_retired::p_ri.get().cast::<i32>() == 0);
         *(crate::input::edit::retired::revins_on
             .get()
             .cast_const()
             .cast::<bool>())
         .cast_mut() = *crate::input::state::state_hf::mode() == 16
-            && *(&raw mut crate::startup::globals_retired::p_ri).cast::<i32>() != 0;
+            && *crate::startup::globals_retired::p_ri.get().cast::<i32>() != 0;
         if *(crate::input::edit::retired::revins_on
             .get()
             .cast_const()
@@ -314,24 +318,29 @@ pub unsafe extern "C" fn reovim_ins_del() {
             } else {
                 (*super::cursor()).col = column;
                 if *crate::input::state::state_hf::mode() & 0x200 != 0
-                    && *(&raw mut crate::startup::globals_retired::orig_line_count).cast::<i32>()
+                    && *crate::startup::globals_retired::orig_line_count
+                        .get()
+                        .cast::<i32>()
                         > *super::buffer()
                             .add(crate::input::edit::arrow::LINE_COUNT_OFFSET)
                             .cast::<i32>()
                 {
-                    *(&raw mut crate::startup::globals_retired::orig_line_count).cast::<i32>() =
-                        *super::buffer()
-                            .add(crate::input::edit::arrow::LINE_COUNT_OFFSET)
-                            .cast::<i32>();
+                    *crate::startup::globals_retired::orig_line_count
+                        .get()
+                        .cast::<i32>() = *super::buffer()
+                        .add(crate::input::edit::arrow::LINE_COUNT_OFFSET)
+                        .cast::<i32>();
                 }
             }
         } else if crate::input::edit::lifecycle::delete_character(false) == 0 {
             crate::input::edit::movement::beep(BACKSPACE_BEEP);
         }
-        *(&raw mut crate::startup::globals_retired::did_ai).cast::<bool>() = false;
-        *(&raw mut crate::startup::globals_retired::did_si).cast::<bool>() = false;
-        *(&raw mut crate::startup::globals_retired::can_si).cast::<bool>() = false;
-        *(&raw mut crate::startup::globals_retired::can_si_back).cast::<bool>() = false;
+        *crate::startup::globals_retired::did_ai.get().cast::<bool>() = false;
+        *crate::startup::globals_retired::did_si.get().cast::<bool>() = false;
+        *crate::startup::globals_retired::can_si.get().cast::<bool>() = false;
+        *crate::startup::globals_retired::can_si_back
+            .get()
+            .cast::<bool>() = false;
         super::super::buffer::reovim_AppendCharToRedobuff(DELETE_KEY);
     }
 }
@@ -358,7 +367,8 @@ pub unsafe extern "C" fn reovim_ins_ctrl_g() {
                     *crate::input::edit::retired::update_Insstart_orig
                         .get()
                         .cast::<bool>() = false;
-                    *((&raw mut crate::startup::globals_retired::Insstart)
+                    *(crate::startup::globals_retired::Insstart
+                        .get()
                         .cast::<crate::value::mbyte::Position>()) = *super::cursor();
                 }
                 85 => {

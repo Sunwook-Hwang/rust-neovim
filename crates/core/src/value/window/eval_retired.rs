@@ -263,7 +263,7 @@ pub unsafe extern "C" fn reovim_window_shorten_names() {
 }
 pub(crate) unsafe extern "C" fn reovim_window_destroy_aucmd_vec() {
     unsafe {
-        let v: *mut c_void = (&raw mut aucmd_win_vec).cast();
+        let v: *mut c_void = aucmd_win_vec.get().cast();
         xfree(*at::<*mut c_void>(v, KV_ITEMS));
         *at::<usize>(v, KV_SIZE) = 0;
         *at::<usize>(v, KV_CAPACITY) = 0;
@@ -300,10 +300,10 @@ pub(crate) unsafe extern "C" fn reovim_window_virtual_active(w: *mut c_void) -> 
 }
 pub(crate) unsafe extern "C" fn reovim_window_clear_command_area() {
     unsafe {
-        let mut grid: *mut c_void = (&raw mut default_gridview).cast();
+        let mut grid: *mut c_void = default_gridview.get().cast();
         if !ui_has(UI_MESSAGES) {
             msg_grid_validate();
-            grid = (&raw mut msg_grid_adj).cast();
+            grid = msg_grid_adj.get().cast();
         }
         grid_clear(
             grid,
@@ -390,18 +390,24 @@ pub(crate) unsafe extern "C" fn reovim_window_send_external_position(grid: i32, 
 pub(crate) unsafe extern "C" fn reovim_window_langmap_key(mut key: i32) -> i32 {
     unsafe {
         // LANGMAP_ADJUST(key, true)
-        if **(&raw const p_langmap).cast::<*mut u8>() != 0
-            && (*(&raw const p_lrm).cast::<i32>() != 0
-                || if *(&raw const vgetc_busy).cast::<i32>() != 0 {
+        if **p_langmap.get().cast_const().cast::<*mut u8>() != 0
+            && (*p_lrm.get().cast_const().cast::<i32>() != 0
+                || if *vgetc_busy.get().cast_const().cast::<i32>() != 0 {
                     typebuf_maplen() == 0
                 } else {
-                    *(&raw const KeyTyped).cast::<bool>()
+                    *KeyTyped.get().cast_const().cast::<bool>()
                 })
-            && *(&raw const KeyStuffed).cast::<i32>() == 0
+            && *KeyStuffed.get().cast_const().cast::<i32>() == 0
             && key >= 0
         {
             key = if key < 256 {
-                i32::from(*(&raw const langmap_mapchar).cast::<u8>().add(key as usize))
+                i32::from(
+                    *langmap_mapchar
+                        .get()
+                        .cast_const()
+                        .cast::<u8>()
+                        .add(key as usize),
+                )
             } else {
                 langmap_adjust_mb(key)
             };
@@ -413,7 +419,7 @@ pub(crate) unsafe extern "C" fn reovim_window_view_quickfix() {
     unsafe { qf_view_result(true) }
 }
 pub(crate) unsafe extern "C" fn reovim_buffer_lookup(number: i32) -> *mut c_void {
-    unsafe { crate::maps::pmap_get_int((&raw mut buffer_handles).cast(), number) }
+    unsafe { crate::maps::pmap_get_int(buffer_handles.get().cast(), number) }
 }
 pub unsafe extern "C" fn reovim_buffer_replace_home(b: *mut c_void, name: *mut u8) -> *mut u8 {
     unsafe { home_replace_save(b, name) }
@@ -558,7 +564,7 @@ pub unsafe extern "C" fn reovim_buffer_apply_event(
 }
 pub(crate) unsafe extern "C" fn reovim_buffer_unregister(number: i32) {
     unsafe {
-        map_del_int_ptr_t((&raw mut buffer_handles).cast(), number, ptr::null_mut());
+        map_del_int_ptr_t(buffer_handles.get().cast(), number, ptr::null_mut());
     }
 }
 pub(crate) unsafe extern "C" fn reovim_buffer_remove_local_autocommands(buffer: *mut c_void) {
@@ -615,7 +621,7 @@ pub(crate) unsafe extern "C" fn reovim_buffer_allocation_error(fatal: bool) {
                     .as_ptr()
                     .cast(),
             ));
-            *(&raw mut v_dying).cast::<i32>() = 2;
+            *v_dying.get().cast::<i32>() = 2;
             getout(2);
         } else {
             emsg(reovim_text_gettext(
@@ -1301,23 +1307,23 @@ pub mod host_fns {
     }
     #[inline(always)]
     pub fn first_win() -> *mut *mut c_void {
-        (&raw mut super::firstwin).cast()
+        super::firstwin.get().cast()
     }
     #[inline(always)]
     pub fn last_win() -> *mut *mut c_void {
-        (&raw mut super::lastwin).cast()
+        super::lastwin.get().cast()
     }
     #[inline(always)]
     pub fn prev_win() -> *mut *mut c_void {
-        (&raw mut super::prevwin).cast()
+        super::prevwin.get().cast()
     }
     #[inline(always)]
     pub fn current_tab() -> *mut *mut c_void {
-        (&raw mut super::curtab).cast()
+        super::curtab.get().cast()
     }
     #[inline(always)]
     pub fn first_tab() -> *mut *mut c_void {
-        (&raw mut super::first_tabpage).cast()
+        super::first_tabpage.get().cast()
     }
     #[inline(always)]
     pub fn current_buf() -> *mut *mut c_void {
@@ -1325,39 +1331,39 @@ pub mod host_fns {
     }
     #[inline(always)]
     pub fn command_win() -> *mut *mut c_void {
-        (&raw mut super::cmdwin_win).cast()
+        super::cmdwin_win.get().cast()
     }
     #[inline(always)]
     pub fn visual_active() -> *mut bool {
-        (&raw mut super::VIsual_active).cast()
+        super::VIsual_active.get().cast()
     }
     #[inline(always)]
     pub fn acd() -> *const i32 {
-        (&raw const super::p_acd).cast()
+        super::p_acd.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn visual() -> *mut crate::value::mbyte::Position {
-        (&raw mut super::VIsual).cast()
+        super::VIsual.get().cast()
     }
     #[inline(always)]
     pub fn cmdwin_type() -> *const i32 {
-        (&raw const super::cmdwin_type).cast()
+        super::cmdwin_type.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn topframe() -> *mut *mut c_void {
-        (&raw mut super::topframe).cast()
+        super::topframe.get().cast()
     }
     #[inline(always)]
     pub fn min_height() -> *const i64 {
-        (&raw const super::p_wmh).cast()
+        super::p_wmh.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn command_height() -> *const i64 {
-        (&raw const super::p_ch).cast()
+        super::p_ch.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn last_status() -> *const i64 {
-        (&raw const super::p_ls).cast()
+        super::p_ls.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn rows() -> *const i32 {
@@ -1365,7 +1371,7 @@ pub mod host_fns {
     }
     #[inline(always)]
     pub fn winbar() -> *const *mut u8 {
-        (&raw const super::p_wbr).cast()
+        super::p_wbr.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn columns() -> *const i32 {
@@ -1373,200 +1379,202 @@ pub mod host_fns {
     }
     #[inline(always)]
     pub fn cmdline_row() -> *mut i32 {
-        (&raw mut super::cmdline_row).cast()
+        super::cmdline_row.get().cast()
     }
     #[inline(always)]
     pub fn redraw_cmdline() -> *mut bool {
-        (&raw mut super::redraw_cmdline).cast()
+        super::redraw_cmdline.get().cast()
     }
     #[inline(always)]
     pub fn split_below() -> *const i32 {
-        (&raw const super::p_sb).cast()
+        super::p_sb.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn split_right() -> *const i32 {
-        (&raw const super::p_spr).cast()
+        super::p_spr.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn lastused_tab() -> *mut *mut c_void {
-        (&raw mut super::lastused_tabpage).cast()
+        super::lastused_tabpage.get().cast()
     }
     #[inline(always)]
     pub fn tab_move_disallowed() -> *const i32 {
-        (&raw const super::tabpage_move_disallowed).cast()
+        super::tabpage_move_disallowed.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn redraw_tabline() -> *mut bool {
-        (&raw mut super::redraw_tabline).cast()
+        super::redraw_tabline.get().cast()
     }
     #[inline(always)]
     pub fn skip_cursor_fix() -> *const bool {
-        (&raw const super::skip_win_fix_cursor).cast()
+        super::skip_win_fix_cursor.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn skip_update_topline() -> *mut bool {
-        (&raw mut super::skip_update_topline).cast()
+        super::skip_update_topline.get().cast()
     }
     #[inline(always)]
     pub fn msg_scrolled() -> *const i32 {
-        (&raw const super::msg_scrolled).cast()
+        super::msg_scrolled.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn tab_max() -> *const i64 {
-        (&raw const super::p_tpm).cast()
+        super::p_tpm.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn restart_edit() -> *mut i32 {
-        (&raw mut super::restart_edit).cast()
+        super::restart_edit.get().cast()
     }
     #[inline(always)]
     pub fn mode_displayed() -> *const bool {
-        (&raw const super::mode_displayed).cast()
+        super::mode_displayed.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn diff_scrollbind() -> *mut bool {
-        (&raw mut super::diff_need_scrollbind).cast()
+        super::diff_need_scrollbind.get().cast()
     }
     #[inline(always)]
     pub fn cmdline_win() -> *mut *mut c_void {
-        (&raw mut super::cmdline_win).cast()
+        super::cmdline_win.get().cast()
     }
     #[inline(always)]
     pub fn window_option() -> *mut i64 {
-        (&raw mut super::p_window).cast()
+        super::p_window.get().cast()
     }
     #[inline(always)]
     pub fn equal_always() -> *const i32 {
-        (&raw const super::p_ea).cast()
+        super::p_ea.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn split_modifiers() -> *const i32 {
-        (&raw const super::cmdmod)
+        super::cmdmod
+            .get()
+            .cast_const()
             .wrapping_byte_add(CMOD_SPLIT)
             .cast()
     }
     #[inline(always)]
     pub fn first_buffer() -> *mut *mut c_void {
-        (&raw mut super::firstbuf).cast()
+        super::firstbuf.get().cast()
     }
     #[inline(always)]
     pub fn cmdwin_old_win() -> *mut *mut c_void {
-        (&raw mut super::cmdwin_old_curwin).cast()
+        super::cmdwin_old_curwin.get().cast()
     }
     #[inline(always)]
     pub fn cmdwin_result() -> *mut i32 {
-        (&raw mut super::cmdwin_result).cast()
+        super::cmdwin_result.get().cast()
     }
     #[inline(always)]
     pub fn switchbuf_flags() -> *const u32 {
-        (&raw const super::swb_flags).cast()
+        super::swb_flags.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn tab_modifier() -> *mut i32 {
-        (&raw mut super::cmdmod).wrapping_byte_add(CMOD_TAB).cast()
+        super::cmdmod.get().wrapping_byte_add(CMOD_TAB).cast()
     }
     #[inline(always)]
     pub fn redrawing_disabled() -> *mut i32 {
-        (&raw mut super::RedrawingDisabled).cast()
+        super::RedrawingDisabled.get().cast()
     }
     #[inline(always)]
     pub fn cmdwin_buffer() -> *mut *mut c_void {
-        (&raw mut super::cmdwin_buf).cast()
+        super::cmdwin_buf.get().cast()
     }
     #[inline(always)]
     pub(crate) fn autocmd_busy() -> *const bool {
-        (&raw const super::autocmd_busy).cast()
+        super::autocmd_busy.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn message_row() -> *mut i32 {
-        (&raw mut super::msg_row).cast()
+        super::msg_row.get().cast()
     }
     #[inline(always)]
     pub fn ruler() -> *const i32 {
-        (&raw const super::p_ru).cast()
+        super::p_ru.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn empty_option() -> *mut u8 {
-        (&raw mut super::empty_string_option).cast()
+        super::empty_string_option.get().cast()
     }
     #[inline(always)]
     pub fn tag_preview() -> *mut i32 {
-        (&raw mut super::g_do_tagpreview).cast()
+        super::g_do_tagpreview.get().cast()
     }
     #[inline(always)]
     pub fn postponed_split() -> *mut i32 {
-        (&raw mut super::postponed_split).cast()
+        super::postponed_split.get().cast()
     }
     #[inline(always)]
     pub fn mouse_row() -> *const i32 {
-        (&raw const super::mouse_row).cast()
+        super::mouse_row.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn mouse_col() -> *const i32 {
-        (&raw const super::mouse_col).cast()
+        super::mouse_col.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn start_of_line() -> *const i32 {
-        (&raw const super::p_sol).cast()
+        super::p_sol.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn readonly_mode() -> *const bool {
-        (&raw const super::readonlymode).cast()
+        super::readonlymode.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn message_scroll() -> *mut i32 {
-        (&raw mut super::msg_scroll).cast()
+        super::msg_scroll.get().cast()
     }
     #[inline(always)]
     pub fn message_silent() -> *mut i32 {
-        (&raw mut super::msg_silent).cast()
+        super::msg_silent.get().cast()
     }
     #[inline(always)]
     pub fn file_ignore_case() -> *const i32 {
-        (&raw const super::p_fic).cast()
+        super::p_fic.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn need_fileinfo() -> *mut bool {
-        (&raw mut super::need_fileinfo).cast()
+        super::need_fileinfo.get().cast()
     }
     #[inline(always)]
     pub fn visual_reselect() -> *mut i32 {
-        (&raw mut super::VIsual_reselect).cast()
+        super::VIsual_reselect.get().cast()
     }
     #[inline(always)]
     pub(crate) fn swap_action() -> *mut i32 {
-        (&raw mut super::swap_exists_action).cast()
+        super::swap_exists_action.get().cast()
     }
     #[inline(always)]
     pub fn buffer_interrupt() -> *const bool {
-        (&raw const super::got_int).cast()
+        super::got_int.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn buffer_cpoptions() -> *mut *mut u8 {
-        (&raw mut super::p_cpo).cast()
+        super::p_cpo.get().cast()
     }
     #[inline(always)]
     pub fn no_wait_return() -> *mut i32 {
-        (&raw mut super::no_wait_return).cast()
+        super::no_wait_return.get().cast()
     }
     #[inline(always)]
     pub fn buffer_no_enter() -> *mut i32 {
-        (&raw mut super::autocmd_no_enter).cast()
+        super::autocmd_no_enter.get().cast()
     }
     #[inline(always)]
     pub fn buffer_no_leave() -> *mut i32 {
-        (&raw mut super::autocmd_no_leave).cast()
+        super::autocmd_no_leave.get().cast()
     }
     #[inline(always)]
     pub fn message_wait_return() -> *const bool {
-        (&raw const super::need_wait_return).cast()
+        super::need_wait_return.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn message_column() -> *const i32 {
-        (&raw const super::msg_col).cast()
+        super::msg_col.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn ex_no_reprint() -> *mut bool {
-        (&raw mut super::ex_no_reprint).cast()
+        super::ex_no_reprint.get().cast()
     }
 }

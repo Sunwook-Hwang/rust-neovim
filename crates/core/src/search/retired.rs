@@ -169,8 +169,8 @@ pub(super) unsafe fn reovim_path_ui(kind: i32, text: *mut u8) {
             8 => crate::message::reovim_msg_puts(c"  (Already listed)".as_ptr().cast()),
             9 => crate::message::reovim_msg_puts(c"  NOT FOUND".as_ptr().cast()),
             10 => {
-                *(&raw mut globals::msg_hist_off).cast::<bool>() = true;
-                let buf = (&raw mut globals::IObuff).cast::<u8>();
+                *globals::msg_hist_off.get().cast::<bool>() = true;
+                let buf = globals::IObuff.get().cast::<u8>();
                 crate::message::format_to_buf(
                     buf,
                     IOSIZE,
@@ -244,23 +244,23 @@ pub(crate) fn saved_lines() -> *mut i32 {
 
 #[inline(always)]
 pub(crate) fn include_option() -> *const *mut u8 {
-    (&raw const globals::p_inc).cast()
+    globals::p_inc.get().cast_const().cast()
 }
 #[inline(always)]
 pub(crate) fn define_option() -> *const *mut u8 {
-    (&raw const globals::p_def).cast()
+    globals::p_def.get().cast_const().cast()
 }
 #[inline(always)]
 pub(crate) fn joinspaces() -> *const i32 {
-    (&raw const globals::p_js).cast()
+    globals::p_js.get().cast_const().cast()
 }
 #[inline(always)]
 pub(crate) fn tag_preview() -> *const i32 {
-    (&raw const globals::g_do_tagpreview).cast()
+    globals::g_do_tagpreview.get().cast_const().cast()
 }
 #[inline(always)]
 pub(crate) fn io_buffer() -> *mut u8 {
-    (&raw mut globals::IObuff).cast()
+    globals::IObuff.get().cast()
 }
 #[inline(always)]
 pub fn patterns() -> *mut Pattern {
@@ -296,11 +296,11 @@ pub fn saved_last_index() -> *mut i32 {
 }
 #[inline(always)]
 pub fn no_smartcase() -> *mut bool {
-    (&raw mut globals::no_smartcase).cast()
+    globals::no_smartcase.get().cast()
 }
 #[inline(always)]
 pub fn no_highlight() -> *mut bool {
-    (&raw mut globals::no_hlsearch).cast()
+    globals::no_hlsearch.get().cast()
 }
 #[inline(always)]
 pub fn saved_highlight() -> *mut bool {
@@ -312,7 +312,7 @@ pub fn saved_last_highlight() -> *mut bool {
 }
 #[inline(always)]
 pub fn highlight_option() -> *const i32 {
-    (&raw const globals::p_hls).cast()
+    globals::p_hls.get().cast_const().cast()
 }
 #[inline(always)]
 pub fn pattern() -> *mut *mut u8 {
@@ -352,27 +352,27 @@ pub fn current_win() -> *const *mut c_void {
 }
 #[inline(always)]
 pub fn cmd_flags() -> *const i32 {
-    (&raw const globals::cmdmod).cast()
+    globals::cmdmod.get().cast_const().cast()
 }
 #[inline(always)]
 pub fn ignorecase() -> *const i32 {
-    (&raw const globals::p_ic).cast()
+    globals::p_ic.get().cast_const().cast()
 }
 #[inline(always)]
 pub fn smartcase() -> *const i32 {
-    (&raw const globals::p_scs).cast()
+    globals::p_scs.get().cast_const().cast()
 }
 #[inline(always)]
 pub fn emsg_off() -> *mut i32 {
-    (&raw mut globals::emsg_off).cast()
+    globals::emsg_off.get().cast()
 }
 #[inline(always)]
 pub fn wrapscan() -> *const i32 {
-    (&raw const globals::p_ws).cast()
+    globals::p_ws.get().cast_const().cast()
 }
 #[inline(always)]
 pub fn key_stuffed() -> *const i32 {
-    (&raw const globals::KeyStuffed).cast()
+    globals::KeyStuffed.get().cast_const().cast()
 }
 #[inline(always)]
 pub fn last_direction() -> *mut i32 {
@@ -384,27 +384,27 @@ pub fn last_until() -> *mut bool {
 }
 #[inline(always)]
 pub fn cpo() -> *const *mut u8 {
-    (&raw const globals::p_cpo).cast()
+    globals::p_cpo.get().cast_const().cast()
 }
 #[inline(always)]
 pub fn reverse_insert() -> *const i32 {
-    (&raw const globals::p_ri).cast()
+    globals::p_ri.get().cast_const().cast()
 }
 #[inline(always)]
 pub fn scrolloff() -> *mut i64 {
-    (&raw mut globals::p_so).cast()
+    globals::p_so.get().cast()
 }
 #[inline(always)]
 pub fn sidescrolloff() -> *mut i64 {
-    (&raw mut globals::p_siso).cast()
+    globals::p_siso.get().cast()
 }
 #[inline(always)]
 pub fn matchtime() -> *const i64 {
-    (&raw const globals::p_mat).cast()
+    globals::p_mat.get().cast_const().cast()
 }
 #[inline(always)]
 pub fn dollar_col() -> *mut i32 {
-    (&raw mut globals::dollar_vcol).cast()
+    globals::dollar_vcol.get().cast()
 }
 #[inline(always)]
 pub fn state() -> *mut i32 {
@@ -412,15 +412,15 @@ pub fn state() -> *mut i32 {
 }
 #[inline(always)]
 pub fn fold_flags() -> *const u32 {
-    (&raw const globals::fdo_flags).cast()
+    globals::fdo_flags.get().cast_const().cast()
 }
 #[inline(always)]
 pub fn key_typed() -> *const bool {
-    (&raw const globals::KeyTyped).cast()
+    globals::KeyTyped.get().cast_const().cast()
 }
 #[inline(always)]
 pub fn max_search_count() -> *const i64 {
-    (&raw const globals::p_msc).cast()
+    globals::p_msc.get().cast_const().cast()
 }
 #[inline(always)]
 pub fn stat_cache() -> *mut SearchStatCache {
@@ -428,7 +428,7 @@ pub fn stat_cache() -> *mut SearchStatCache {
 }
 #[inline(always)]
 pub fn message_silent() -> *const i32 {
-    (&raw const globals::msg_silent).cast()
+    globals::msg_silent.get().cast_const().cast()
 }
 #[inline(always)]
 pub fn match_lines() -> *mut i32 {
@@ -440,11 +440,11 @@ pub fn match_endcol() -> *mut i32 {
 }
 #[inline(always)]
 pub fn command_len() -> *mut i32 {
-    (&raw mut globals::searchcmdlen).cast()
+    globals::searchcmdlen.get().cast()
 }
 #[inline(always)]
 pub fn command_silent() -> *const bool {
-    (&raw const globals::cmd_silent).cast()
+    globals::cmd_silent.get().cast_const().cast()
 }
 #[inline(always)]
 pub fn rows() -> *const i32 {
@@ -456,15 +456,15 @@ pub fn columns() -> *const i32 {
 }
 #[inline(always)]
 pub fn message_row() -> *const i32 {
-    (&raw const globals::msg_row).cast()
+    globals::msg_row.get().cast_const().cast()
 }
 #[inline(always)]
 pub fn message_scrolled() -> *const i32 {
-    (&raw const globals::msg_scrolled).cast()
+    globals::msg_scrolled.get().cast_const().cast()
 }
 #[inline(always)]
 pub fn showcmd_col() -> *const i32 {
-    (&raw const globals::sc_col).cast()
+    globals::sc_col.get().cast_const().cast()
 }
 #[inline(always)]
 pub fn match_position() -> *mut crate::value::mbyte::Position {

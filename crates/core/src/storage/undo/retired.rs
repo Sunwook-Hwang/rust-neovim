@@ -594,20 +594,20 @@ mod l2_upcall_exports {
     pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_global_ptr(which: i32) -> *mut c_void {
         use crate::startup::globals_retired as g;
         match which {
-            0 => (&raw mut g::p_ul).cast(),
-            1 => (&raw mut g::no_u_sync).cast(),
-            2 => (&raw mut g::sandbox).cast(),
+            0 => (g::p_ul.get()).cast(),
+            1 => (g::no_u_sync.get()).cast(),
+            2 => (g::sandbox.get()).cast(),
             3 => (&raw mut g::textlock).cast(),
-            4 => (&raw mut g::p_verbose).cast(),
-            5 => (&raw mut g::p_udir).cast(),
-            6 => (&raw mut g::p_fs).cast(),
-            7 => (&raw mut g::p_cpo).cast(),
-            8 => (&raw mut g::KeyTyped).cast(),
-            9 => (&raw mut g::IObuff).cast(),
-            10 => (&raw mut g::global_busy).cast(),
-            11 => (&raw mut g::fdo_flags).cast(),
-            12 => (&raw mut g::VIsual_active).cast(),
-            _ => (&raw mut g::VIsual).cast(),
+            4 => (g::p_verbose.get()).cast(),
+            5 => (g::p_udir.get()).cast(),
+            6 => (g::p_fs.get()).cast(),
+            7 => (g::p_cpo.get()).cast(),
+            8 => (g::KeyTyped.get()).cast(),
+            9 => (g::IObuff.get()).cast(),
+            10 => (g::global_busy.get()).cast(),
+            11 => (g::fdo_flags.get()).cast(),
+            12 => (g::VIsual_active.get()).cast(),
+            _ => (g::VIsual.get()).cast(),
         }
     }
 
@@ -618,12 +618,12 @@ mod l2_upcall_exports {
 
     #[unsafe(export_name = "reovim_upcall_l2_undo_firstwin_ptr")]
     pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_firstwin_ptr() -> *mut *mut c_void {
-        (&raw mut crate::startup::globals_retired::firstwin).cast()
+        crate::startup::globals_retired::firstwin.get().cast()
     }
 
     #[unsafe(export_name = "reovim_upcall_l2_undo_firstbuf_ptr")]
     pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_firstbuf_ptr() -> *mut *mut c_void {
-        (&raw mut crate::startup::globals_retired::firstbuf).cast()
+        crate::startup::globals_retired::firstbuf.get().cast()
     }
 
     #[unsafe(export_name = "reovim_upcall_l2_undo_buffer_empty")]

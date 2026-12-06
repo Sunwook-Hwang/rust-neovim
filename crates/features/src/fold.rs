@@ -48,7 +48,10 @@ pub mod host {
     }
     #[inline(always)]
     pub(crate) fn foldclose() -> *const *const u8 {
-        (&raw const crate::startup::globals_retired::p_fcl).cast()
+        crate::startup::globals_retired::p_fcl
+            .get()
+            .cast_const()
+            .cast()
     }
     #[inline(always)]
     pub(crate) fn invalid_top() -> *const i32 {
@@ -73,20 +76,29 @@ pub mod host {
 
     #[inline(always)]
     pub(crate) fn first_window() -> *const *mut c_void {
-        (&raw const crate::startup::globals_retired::firstwin).cast()
+        crate::startup::globals_retired::firstwin
+            .get()
+            .cast_const()
+            .cast()
     }
 
     #[inline(always)]
     pub(crate) fn disabled() -> *const i32 {
-        (&raw const crate::startup::globals_retired::disable_fold_update).cast()
+        crate::startup::globals_retired::disable_fold_update
+            .get()
+            .cast_const()
+            .cast()
     }
     #[inline(always)]
     pub(crate) fn diff_redraw() -> *const bool {
-        (&raw const crate::startup::globals_retired::need_diff_redraw).cast()
+        crate::startup::globals_retired::need_diff_redraw
+            .get()
+            .cast_const()
+            .cast()
     }
     #[inline(always)]
     pub(crate) fn interrupted() -> *mut bool {
-        (&raw mut crate::startup::globals_retired::got_int).cast()
+        crate::startup::globals_retired::got_int.get().cast()
     }
 }
 const OPEN: i8 = 0;

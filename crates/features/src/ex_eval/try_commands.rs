@@ -82,12 +82,15 @@ pub unsafe extern "C-unwind" fn reovim_ex_catch(e: *mut c_void) {
                         saved = *end;
                         *end = 0;
                     }
-                    let cpoptions =
-                        (&raw mut crate::startup::globals_retired::p_cpo).cast::<*mut u8>();
-                    let errors_off =
-                        (&raw mut crate::startup::globals_retired::emsg_off).cast::<i32>();
+                    let cpoptions = crate::startup::globals_retired::p_cpo
+                        .get()
+                        .cast::<*mut u8>();
+                    let errors_off = crate::startup::globals_retired::emsg_off
+                        .get()
+                        .cast::<i32>();
                     let saved_cpo = *cpoptions;
-                    *cpoptions = (&raw mut crate::startup::globals_retired::empty_string_option)
+                    *cpoptions = crate::startup::globals_retired::empty_string_option
+                        .get()
                         .cast::<u8>();
                     *errors_off += 1;
                     let mut program = retired::reovim_ex_try_compile(pattern, 3);

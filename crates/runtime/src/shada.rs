@@ -90,7 +90,10 @@ pub(crate) use crate::message::retired::msg::{verbose_enter, verbose_leave};
 use crate::paths::retired::entry_concat_fnames_realloc as concat_fnames_realloc;
 use crate::runtime_rs::uv::error::UvError;
 /// `&p_verbose`
-const P_VERBOSE: *const i64 = (&raw const crate::startup::globals_retired::p_verbose).cast();
+const P_VERBOSE: *const i64 = crate::startup::globals_retired::p_verbose
+    .get()
+    .cast_const()
+    .cast();
 /// `&curbuf`
 const CURBUF: *const Native = (&raw const crate::startup::globals_retired::curbuf).cast();
 #[allow(non_snake_case)]
@@ -141,7 +144,9 @@ unsafe fn eof(fp: *mut File) -> bool {
 unsafe fn reovim_find_shada_parameter(kind: i32) -> *mut u8 {
     // SAFETY: Main-thread read of global NUL-terminated `p_shada`.
     unsafe {
-        let mut p = *(&raw mut crate::startup::globals_retired::p_shada).cast::<*mut u8>();
+        let mut p = *crate::startup::globals_retired::p_shada
+            .get()
+            .cast::<*mut u8>();
         while *p != 0 {
             if i32::from(*p) == kind {
                 return p.add(1);
@@ -186,24 +191,33 @@ unsafe fn reovim_shada_filename(mut name: *const u8) -> *mut u8 {
     // SAFETY: `name` is null or a NUL-terminated C string; globals are read on the main thread.
     unsafe {
         if name.is_null() || *name == 0 {
-            if !(*(&raw mut crate::startup::globals_retired::p_shadafile).cast::<*mut u8>())
-                .is_null()
-                && **(&raw mut crate::startup::globals_retired::p_shadafile).cast::<*mut u8>() != 0
+            if !(*crate::startup::globals_retired::p_shadafile
+                .get()
+                .cast::<*mut u8>())
+            .is_null()
+                && **crate::startup::globals_retired::p_shadafile
+                    .get()
+                    .cast::<*mut u8>()
+                    != 0
             {
                 if CStr::from_ptr(
-                    (*(&raw mut crate::startup::globals_retired::p_shadafile).cast::<*mut u8>())
-                        .cast(),
+                    (*crate::startup::globals_retired::p_shadafile
+                        .get()
+                        .cast::<*mut u8>())
+                    .cast(),
                 ) == c"NONE"
                 {
                     return ptr::null_mut();
                 }
-                name = *(&raw mut crate::startup::globals_retired::p_shadafile).cast::<*mut u8>();
+                name = *crate::startup::globals_retired::p_shadafile
+                    .get()
+                    .cast::<*mut u8>();
             } else {
                 name = reovim_find_shada_parameter(i32::from(b'n'));
                 if name.is_null() || *name == 0 {
                     name = reovim_shada_get_default_file();
                 }
-                let tmp = (&raw mut crate::startup::globals_retired::NameBuff).cast::<u8>();
+                let tmp = crate::startup::globals_retired::NameBuff.get().cast::<u8>();
                 let len = expand_env(name, tmp, retired::io().maxpath as i32);
                 return xmemdupz(tmp.cast(), len).cast();
             }
@@ -216,12 +230,14 @@ unsafe fn reovim_shada_removable(name: *const u8, part: *mut u8) -> bool {
     unsafe {
         let max = retired::io().maxpath;
         let expanded = home_replace_save(false, name);
-        let mut p = *(&raw mut crate::startup::globals_retired::p_shada).cast::<*mut u8>();
+        let mut p = *crate::startup::globals_retired::p_shada
+            .get()
+            .cast::<*mut u8>();
         let mut found = false;
         while *p != 0 {
             copy_option_part(&raw mut p, part, max + 1, c", ".as_ptr().cast_mut().cast());
             if *part == b'r' {
-                let tmp = (&raw mut crate::startup::globals_retired::NameBuff).cast::<u8>();
+                let tmp = crate::startup::globals_retired::NameBuff.get().cast::<u8>();
                 home_replace(false, part.add(1), tmp, max, true);
                 if mb_strnicmp(tmp, expanded, CStr::from_ptr(tmp.cast()).count_bytes()) == 0 {
                     found = true;
@@ -266,7 +282,7 @@ unsafe fn reovim_shada_close_file(fp: *mut File) {
     unsafe {
         let error = crate::filesystem::buffered::entry_file_close(
             fp.cast(),
-            *(&raw mut crate::startup::globals_retired::p_fs).cast::<i32>() != 0,
+            *crate::startup::globals_retired::p_fs.get().cast::<i32>() != 0,
         );
         if error != 0 {
             semsg_fmt(

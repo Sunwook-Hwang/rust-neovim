@@ -100,7 +100,7 @@ pub(crate) unsafe fn grid_host() -> *const crate::grid::controller::GridCtl {
 }
 #[inline]
 pub(crate) unsafe fn decoration_state() -> *mut crate::decoration::DecorState {
-    (&raw mut globals::decor_state).cast()
+    globals::decor_state.get().cast()
 }
 #[inline]
 pub(crate) unsafe fn column_offset(a0: *mut c_void) -> i32 {
@@ -705,7 +705,7 @@ fn cpo_contains_number_flag(cpo: Option<&[u8]>) -> bool {
 unsafe fn cpo_has_number_flag() -> bool {
     // SAFETY: `p_cpo` is a live NUL-terminated global option string on the main thread.
     let cpo = unsafe {
-        let ptr = *(&raw const globals::p_cpo).cast::<*const u8>();
+        let ptr = *globals::p_cpo.get().cast_const().cast::<*const u8>();
         if ptr.is_null() {
             None
         } else {

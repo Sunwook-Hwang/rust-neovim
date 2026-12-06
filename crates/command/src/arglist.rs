@@ -335,11 +335,20 @@ pub mod retired {
 
     pub(super) unsafe fn state_host() -> &'static Host {
         STATE_HOST.get_or_init(|| Host {
-            global: (&raw mut crate::startup::globals_retired::global_alist).cast::<ArgList>(),
-            max_id: (&raw mut crate::startup::globals_retired::max_alist_id).cast::<i32>(),
+            global: crate::startup::globals_retired::global_alist
+                .get()
+                .cast::<ArgList>(),
+            max_id: crate::startup::globals_retired::max_alist_id
+                .get()
+                .cast::<i32>(),
             locked: ARGLIST_LOCKED.get(),
-            had_last: (&raw mut crate::startup::globals_retired::arg_had_last).cast::<bool>(),
-            interrupted: (&raw const crate::startup::globals_retired::got_int).cast::<bool>(),
+            had_last: crate::startup::globals_retired::arg_had_last
+                .get()
+                .cast::<bool>(),
+            interrupted: crate::startup::globals_retired::got_int
+                .get()
+                .cast_const()
+                .cast::<bool>(),
             lock_error,
             #[cfg(windows)]
             adjust_slashes: Some(slash_adjust),

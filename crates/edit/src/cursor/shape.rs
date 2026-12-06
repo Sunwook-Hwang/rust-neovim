@@ -24,7 +24,10 @@ fn table_ptr() -> *mut Entry {
 }
 #[inline]
 fn option_ptr() -> *const *mut u8 {
-    (&raw const crate::startup::globals_retired::p_guicursor).cast()
+    crate::startup::globals_retired::p_guicursor
+        .get()
+        .cast_const()
+        .cast()
 }
 #[inline]
 fn state_ptr() -> *const i32 {
@@ -32,15 +35,24 @@ fn state_ptr() -> *const i32 {
 }
 #[inline]
 fn finish_operator_ptr() -> *const bool {
-    (&raw const crate::startup::globals_retired::finish_op).cast()
+    crate::startup::globals_retired::finish_op
+        .get()
+        .cast_const()
+        .cast()
 }
 #[inline]
 fn visual_ptr() -> *const bool {
-    (&raw const crate::startup::globals_retired::VIsual_active).cast()
+    crate::startup::globals_retired::VIsual_active
+        .get()
+        .cast_const()
+        .cast()
 }
 #[inline]
 fn selection_ptr() -> *const *mut u8 {
-    (&raw const crate::startup::globals_retired::p_sel).cast()
+    crate::startup::globals_retired::p_sel
+        .get()
+        .cast_const()
+        .cast()
 }
 macro_rules! shape {
  ($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$_h:ident,$body:block)=>{

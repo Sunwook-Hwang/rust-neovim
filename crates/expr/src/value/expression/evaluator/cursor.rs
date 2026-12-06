@@ -35,19 +35,19 @@ fn current_buffer() -> *const *mut c_void {
 }
 #[inline(always)]
 fn split_keep() -> *const *const u8 {
-    (&raw const funcs_retired::native::p_spk).cast()
+    funcs_retired::native::p_spk.get().cast_const().cast()
 }
 #[inline(always)]
 fn skip_top() -> *mut bool {
-    (&raw mut funcs_retired::native::skip_update_topline).cast()
+    funcs_retired::native::skip_update_topline.get().cast()
 }
 #[inline(always)]
 fn current_tab() -> *const *mut c_void {
-    (&raw const funcs_retired::native::curtab).cast()
+    funcs_retired::native::curtab.get().cast_const().cast()
 }
 #[inline(always)]
 fn first_window() -> *const *mut u8 {
-    (&raw const funcs_retired::native::firstwin).cast()
+    funcs_retired::native::firstwin.get().cast_const().cast()
 }
 #[inline]
 pub(crate) unsafe fn update_wanted() {

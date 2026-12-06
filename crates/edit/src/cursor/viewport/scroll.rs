@@ -3,11 +3,14 @@ use super::*;
 pub(crate) use crate::value::abi_types::W_BOTFILL;
 #[inline]
 fn dollar_column_ptr() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::dollar_vcol).cast()
+    crate::startup::globals_retired::dollar_vcol.get().cast()
 }
 #[inline]
 fn side_scroll_ptr() -> *const i64 {
-    (&raw const crate::startup::globals_retired::p_ss).cast()
+    crate::startup::globals_retired::p_ss
+        .get()
+        .cast_const()
+        .cast()
 }
 #[inline]
 fn invalid_line_error_ptr() -> *const u8 {
@@ -15,7 +18,10 @@ fn invalid_line_error_ptr() -> *const u8 {
 }
 #[inline]
 fn mouse_dragging_ptr() -> *const i32 {
-    (&raw const crate::startup::globals_retired::mouse_dragging).cast()
+    crate::startup::globals_retired::mouse_dragging
+        .get()
+        .cast_const()
+        .cast()
 }
 #[inline]
 fn cursorbind_previous_window_ptr() -> *mut *mut c_void {
@@ -27,7 +33,7 @@ fn cursorbind_previous_position_ptr() -> *mut Position {
 }
 #[inline]
 fn visual_select_ptr() -> *mut bool {
-    (&raw mut crate::startup::globals_retired::VIsual_select).cast()
+    crate::startup::globals_retired::VIsual_select.get().cast()
 }
 #[repr(C)]
 pub struct LineOffset {
@@ -2263,7 +2269,8 @@ unsafe fn update_top(w: *mut c_void) {
         if *crate::value::window::host::skip_update_topline() {
             return;
         }
-        if (*(&raw mut crate::startup::globals_retired::default_grid)
+        if (*crate::startup::globals_retired::default_grid
+            .get()
             .cast::<crate::value::abi_types::ScreenGrid>())
         .chars
         .is_null()

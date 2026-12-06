@@ -63,7 +63,11 @@ pub(crate) unsafe fn delete_bytes(count: i32, fix: bool, combine: bool) -> i32 {
 #[inline]
 pub(crate) unsafe fn format_option(character: i32) -> bool {
     unsafe {
-        *(&raw const crate::startup::globals_retired::p_paste).cast::<i32>() == 0
+        *crate::startup::globals_retired::p_paste
+            .get()
+            .cast_const()
+            .cast::<i32>()
+            == 0
             && !crate::text_unicode::reovim_text_strchr(
                 *buffer().add(FORMAT_OPTION_OFFSET).cast::<*const u8>(),
                 character,
@@ -171,10 +175,13 @@ pub unsafe extern "C" fn reovim_stop_insert(end: *mut Position, escape: i32, no_
             check_auto_format(true);
             // Re-read the current window/buffer after each formatting or deletion service.
             if no_move == 0
-                && *(&raw mut crate::startup::globals_retired::did_ai).cast::<bool>()
+                && *crate::startup::globals_retired::did_ai.get().cast::<bool>()
                 && (escape != 0
                     || (!compatibility_indent(
-                        *(&raw const crate::startup::globals_retired::p_cpo).cast::<*const u8>(),
+                        *crate::startup::globals_retired::p_cpo
+                            .get()
+                            .cast_const()
+                            .cast::<*const u8>(),
                     ) && (*cursor()).line != (*end).line))
                 && (*end).line
                     <= *buffer()
@@ -203,21 +210,30 @@ pub unsafe extern "C" fn reovim_stop_insert(end: *mut Position, escape: i32, no_
                         (*cursor()).col += 1;
                     }
                 }
-                if *(&raw const crate::startup::globals_retired::VIsual_active).cast::<bool>() {
+                if *crate::startup::globals_retired::VIsual_active
+                    .get()
+                    .cast_const()
+                    .cast::<bool>()
+                {
                     check_visual();
                 }
             }
         }
-        *(&raw mut crate::startup::globals_retired::did_ai).cast::<bool>() = false;
-        *(&raw mut crate::startup::globals_retired::did_si).cast::<bool>() = false;
-        *(&raw mut crate::startup::globals_retired::can_si).cast::<bool>() = false;
-        *(&raw mut crate::startup::globals_retired::can_si_back).cast::<bool>() = false;
+        *crate::startup::globals_retired::did_ai.get().cast::<bool>() = false;
+        *crate::startup::globals_retired::did_si.get().cast::<bool>() = false;
+        *crate::startup::globals_retired::can_si.get().cast::<bool>() = false;
+        *crate::startup::globals_retired::can_si_back
+            .get()
+            .cast::<bool>() = false;
         if !end.is_null() {
             *buffer().add(MARKS[0]).cast::<Position>() =
-                *((&raw mut crate::startup::globals_retired::Insstart)
+                *(crate::startup::globals_retired::Insstart
+                    .get()
                     .cast::<crate::value::mbyte::Position>());
             *buffer().add(MARKS[1]).cast::<Position>() =
-                *(&raw const crate::startup::globals_retired::Insstart_orig)
+                *crate::startup::globals_retired::Insstart_orig
+                    .get()
+                    .cast_const()
                     .cast::<crate::value::mbyte::Position>();
             *buffer().add(MARKS[2]).cast::<Position>() = *end;
         }
@@ -281,16 +297,19 @@ pub unsafe extern "C" fn reovim_ins_start_select(character: i32) -> bool {
 /// Native restart flags and current window must be valid for insert mode.
 pub unsafe extern "C" fn reovim_ins_ctrl_o() {
     unsafe {
-        *((&raw mut crate::startup::globals_retired::restart_VIsual_select).cast::<i32>()) = 0;
+        *(crate::startup::globals_retired::restart_VIsual_select
+            .get()
+            .cast::<i32>()) = 0;
         let mode = *crate::input::state::state_hf::mode();
-        *(&raw mut crate::startup::globals_retired::restart_edit).cast::<i32>() =
-            if mode & 0x200 != 0 {
-                86
-            } else if mode & 0x100 != 0 {
-                82
-            } else {
-                73
-            };
+        *crate::startup::globals_retired::restart_edit
+            .get()
+            .cast::<i32>() = if mode & 0x200 != 0 {
+            86
+        } else if mode & 0x100 != 0 {
+            82
+        } else {
+            73
+        };
         *super::retired::ins_at_eol() =
             if virtual_active(*crate::input::buffer::buffer_hf::current_window()) {
                 false
@@ -334,10 +353,14 @@ pub unsafe extern "C" fn reovim_ins_eol(character: i32) -> bool {
         let result = crate::storage::change::open::reovim_change_open_line(
             1,
             if format_option(114) { 2 } else { 0 },
-            *(&raw mut crate::startup::globals_retired::old_indent).cast::<i32>(),
+            *crate::startup::globals_retired::old_indent
+                .get()
+                .cast::<i32>(),
             ptr::null_mut(),
         );
-        *(&raw mut crate::startup::globals_retired::old_indent).cast::<i32>() = 0;
+        *crate::startup::globals_retired::old_indent
+            .get()
+            .cast::<i32>() = 0;
         *crate::input::edit::edit_hf::cindent() = true;
         crate::input::edit::arrow::open_fold();
         result

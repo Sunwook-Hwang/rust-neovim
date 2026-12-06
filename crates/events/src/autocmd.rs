@@ -343,8 +343,10 @@ pub(crate) const NAMES: *const EventName = (&raw const crate::autocmd::retired::
 /// `NUM_EVENTS`
 pub(crate) const COUNT: i32 = crate::autocmd::retired::NUM_EVENTS as i32;
 /// `&p_ei`
-pub(crate) const IGNORED: *const *mut u8 =
-    (&raw const crate::startup::globals_retired::p_ei).cast();
+pub(crate) const IGNORED: *const *mut u8 = crate::startup::globals_retired::p_ei
+    .get()
+    .cast_const()
+    .cast();
 /// `&curbuf`
 pub(crate) const CURRENT_BUFFER: *const *mut c_void =
     (&raw const crate::startup::globals_retired::curbuf).cast();
@@ -353,5 +355,7 @@ pub(crate) const BUFFER_NUMBER: usize = 0;
 /// `offsetof(buf_T, handle)`
 pub(crate) const BUFFER_HANDLE: usize = 0;
 /// `&autocmd_bufnr`
-pub(crate) const AUTOCMD_BUFFER: *const i32 =
-    (&raw const crate::startup::globals_retired::autocmd_bufnr).cast();
+pub(crate) const AUTOCMD_BUFFER: *const i32 = crate::startup::globals_retired::autocmd_bufnr
+    .get()
+    .cast_const()
+    .cast();

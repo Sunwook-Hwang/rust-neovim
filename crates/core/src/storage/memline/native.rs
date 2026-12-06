@@ -313,9 +313,9 @@ pub(crate) unsafe extern "C-unwind" fn ml_error(kind: i32, buf: *mut c_void, num
             }
             1 => {
                 get_trans_bufname(buf);
-                shorten_dir((&raw mut NameBuff).cast());
+                shorten_dir(NameBuff.get().cast());
                 let fnum = *buf.cast::<u8>().add(BUF_FNUM).cast::<i32>();
-                let name = crate::logging::cstr_lossy((&raw const NameBuff).cast());
+                let name = crate::logging::cstr_lossy(NameBuff.get().cast_const().cast());
                 let text =
                     format!("E316: ml_get: Cannot find line {number}in buffer {fnum} {name}");
                 crate::message::siemsg_bytes(text.as_bytes());

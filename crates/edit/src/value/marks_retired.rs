@@ -72,7 +72,7 @@ pub(crate) unsafe extern "C" fn reovim_mark_row(
     p: *mut Position,
 ) {
     unsafe {
-        let buf = (&raw mut globals::IObuff).cast::<u8>();
+        let buf = globals::IObuff.get().cast::<u8>();
         if kind == 0 {
             snprintf(
                 buf,
@@ -240,11 +240,11 @@ pub mod host_retired {
     }
     #[inline(always)]
     pub fn current_tab() -> *mut *mut c_void {
-        (&raw mut globals::curtab).cast()
+        globals::curtab.get().cast()
     }
     #[inline(always)]
     pub fn global_marks() -> *mut ExtendedMark {
-        (&raw mut globals::namedfm).cast()
+        globals::namedfm.get().cast()
     }
     #[inline(always)]
     pub fn scratch_mark() -> *mut Mark {
@@ -256,31 +256,31 @@ pub mod host_retired {
     }
     #[inline(always)]
     pub fn global_busy() -> *const i32 {
-        (&raw const globals::global_busy).cast()
+        globals::global_busy.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn listcmd_busy() -> *mut bool {
-        (&raw mut globals::listcmd_busy).cast()
+        globals::listcmd_busy.get().cast()
     }
     #[inline(always)]
     pub fn command_flags() -> *const i32 {
-        (&raw const globals::cmdmod).cast()
+        globals::cmdmod.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn jump_flags() -> *const u32 {
-        (&raw const globals::jop_flags).cast()
+        globals::jop_flags.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn first_win() -> *mut *mut c_void {
-        (&raw mut globals::firstwin).cast()
+        globals::firstwin.get().cast()
     }
     #[inline(always)]
     pub fn first_tab() -> *const *mut c_void {
-        (&raw const globals::first_tabpage).cast()
+        globals::first_tabpage.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn saved_cursor() -> *mut Position {
-        (&raw mut globals::saved_cursor).cast()
+        globals::saved_cursor.get().cast()
     }
     #[inline(always)]
     pub fn columns() -> *const i32 {
@@ -288,7 +288,7 @@ pub mod host_retired {
     }
     #[inline(always)]
     pub fn name_buffer() -> *mut u8 {
-        (&raw mut globals::NameBuff).cast()
+        globals::NameBuff.get().cast()
     }
     #[inline(always)]
     pub fn did_title() -> *mut bool {

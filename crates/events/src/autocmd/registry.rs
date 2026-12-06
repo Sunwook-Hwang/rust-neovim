@@ -240,8 +240,10 @@ pub(crate) const COMMANDS: *mut Commands = crate::autocmd::retired::autocmds.get
 /// `NUM_EVENTS`
 pub(crate) const COUNT: i32 = crate::autocmd::retired::NUM_EVENTS as i32;
 /// `&autocmd_busy`
-pub(crate) const BUSY: *const bool =
-    (&raw const crate::startup::globals_retired::autocmd_busy).cast();
+pub(crate) const BUSY: *const bool = crate::startup::globals_retired::autocmd_busy
+    .get()
+    .cast_const()
+    .cast();
 /// `&au_need_clean`
 pub(crate) const NEED_CLEAN: *mut bool = crate::autocmd::retired::au_need_clean.get();
 /// `&map_augroup_name_to_id`

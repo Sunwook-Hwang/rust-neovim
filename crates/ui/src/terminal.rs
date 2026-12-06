@@ -57,9 +57,9 @@ const CURBUF: *mut *mut c_void = (&raw mut globals::curbuf).cast();
 /// `&State`
 const STATE: *mut i32 = (&raw mut globals::State).cast();
 /// `&exiting`
-const EXITING: *const bool = (&raw const globals::exiting).cast();
+const EXITING: *const bool = globals::exiting.get().cast_const().cast();
 /// `&main_loop`
-const MAIN_LOOP: *mut [u64; 1] = (&raw mut globals::main_loop).cast();
+const MAIN_LOOP: *mut [u64; 1] = globals::main_loop.get().cast();
 use crate::autocmd::{block_autocmds, unblock_autocmds};
 unsafe fn current() -> Terminal {
     unsafe { read(*CURBUF, retired::transport().buf_term) }
@@ -122,7 +122,15 @@ unsafe extern "C" fn reovim_terminal_is_filter_char(c: i32) -> bool {
         128..=159 => 64,
         _ => 0,
     };
-    unsafe { *(&raw mut crate::startup::globals_retired::tpf_flags).cast::<u32>() & flag != 0 }
+    // SAFETY: `tpf_flags` is a main-thread-owned `SyncCell<u32>` global; reading through
+    // `.get()` produces a valid aligned pointer to its `u32` value.
+    unsafe {
+        *crate::startup::globals_retired::tpf_flags
+            .get()
+            .cast::<u32>()
+            & flag
+            != 0
+    }
 }
 pub unsafe extern "C" fn reovim_terminal_set_streamed_paste(term: Terminal, streamed: bool) {
     unsafe {
@@ -271,7 +279,10 @@ unsafe extern "C" fn reovim_term_bell(_: Terminal) -> i32 {
 }
 unsafe extern "C" fn reovim_term_theme(dark: *mut bool, _: Terminal) -> i32 {
     unsafe {
-        *dark = **(&raw mut crate::startup::globals_retired::p_bg).cast::<*mut u8>() == b'd';
+        *dark = **crate::startup::globals_retired::p_bg
+            .get()
+            .cast::<*mut u8>()
+            == b'd';
     }
     1
 }

@@ -83,15 +83,15 @@ pub(crate) mod host_retired {
 
     #[inline(always)]
     pub(crate) fn compatibility() -> *const *mut u8 {
-        (&raw const globals::p_cpo).cast()
+        globals::p_cpo.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn current_script() -> *const super::super::MappingScriptContext {
-        (&raw const globals::current_sctx).cast()
+        globals::current_sctx.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn mapped_control_c() -> *mut i32 {
-        (&raw mut globals::mapped_ctrl_c).cast()
+        globals::mapped_ctrl_c.get().cast()
     }
     #[inline(always)]
     pub(crate) fn expansion_modes() -> *mut i32 {
@@ -107,19 +107,19 @@ pub(crate) mod host_retired {
     }
     #[inline(always)]
     pub(crate) fn no_abbreviation() -> *mut bool {
-        (&raw mut globals::no_abbr).cast()
+        globals::no_abbr.get().cast()
     }
     #[inline(always)]
     pub(crate) fn message_column() -> *const i32 {
-        (&raw const globals::msg_col).cast()
+        globals::msg_col.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn message_silent() -> *const i32 {
-        (&raw const globals::msg_silent).cast()
+        globals::msg_silent.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn verbose() -> *const i64 {
-        (&raw const globals::p_verbose).cast()
+        globals::p_verbose.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn global_maps() -> *mut *mut MapBlock {
@@ -139,19 +139,19 @@ pub(crate) mod host_retired {
     }
     #[inline(always)]
     pub(crate) fn language_characters() -> *mut u8 {
-        (&raw mut globals::langmap_mapchar).cast()
+        globals::langmap_mapchar.get().cast()
     }
     #[inline(always)]
     pub(crate) fn language_option() -> *const *mut u8 {
-        (&raw const globals::p_langmap).cast()
+        globals::p_langmap.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn arabic_shape() -> *const i32 {
-        (&raw const globals::p_arshape).cast()
+        globals::p_arshape.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn terminal_bidi() -> *const i32 {
-        (&raw const globals::p_tbidi).cast()
+        globals::p_tbidi.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn grapheme_break() -> crate::grapheme::Break {
@@ -171,11 +171,11 @@ pub(crate) mod host_retired {
     }
     #[inline(always)]
     pub(crate) fn expression_lock() -> *mut i32 {
-        (&raw mut globals::expr_map_lock).cast()
+        globals::expr_map_lock.get().cast()
     }
     #[inline(always)]
     pub(crate) fn message_row() -> *mut i32 {
-        (&raw mut globals::msg_row).cast()
+        globals::msg_row.get().cast()
     }
     #[inline(always)]
     pub(crate) fn api_exists_errors() -> [*const u8; 4] {

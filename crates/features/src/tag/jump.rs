@@ -304,7 +304,7 @@ pub(crate) unsafe fn reovim_tag_jump(
                         *crate::value::window::host::current_win(),
                     );
                 } else {
-                    let secure = (&raw mut crate::startup::globals_retired::secure).cast::<i32>();
+                    let secure = crate::startup::globals_retired::secure.get().cast::<i32>();
                     let old_secure = *secure;
                     *secure = 1;
                     *super::retired::sandbox_ptr() += 1;

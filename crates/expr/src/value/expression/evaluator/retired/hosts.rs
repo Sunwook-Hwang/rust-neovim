@@ -50,51 +50,56 @@ pub(crate) use globals::{VIsual, channels, current_sctx, provider_caller_scope};
 
 #[inline]
 pub(crate) const fn did_emsg_ptr() -> *mut i32 {
-    (&raw mut globals::did_emsg).cast()
+    globals::did_emsg.get().cast()
 }
 #[inline]
 pub(crate) unsafe fn called_emsg() -> i32 {
-    unsafe { *(&raw const globals::called_emsg).cast::<i32>() }
+    unsafe { *globals::called_emsg.get().cast_const().cast::<i32>() }
 }
 #[inline]
 pub(crate) unsafe fn did_throw() -> bool {
-    unsafe { *(&raw const globals::did_throw).cast::<bool>() }
+    unsafe { *globals::did_throw.get().cast_const().cast::<bool>() }
 }
 #[inline]
 pub(crate) const fn emsg_severe_ptr() -> *mut bool {
-    (&raw mut globals::emsg_severe).cast()
+    globals::emsg_severe.get().cast()
 }
 #[inline]
 pub(crate) const fn emsg_skip_ptr() -> *mut i32 {
-    (&raw mut globals::emsg_skip).cast()
+    globals::emsg_skip.get().cast()
 }
 #[inline]
 pub(crate) const fn want_garbage_collect_ptr() -> *mut bool {
-    (&raw mut globals::want_garbage_collect).cast()
+    globals::want_garbage_collect.get().cast()
 }
 #[inline]
 pub(crate) const fn may_garbage_collect_ptr() -> *mut bool {
-    (&raw mut globals::may_garbage_collect).cast()
+    globals::may_garbage_collect.get().cast()
 }
 #[inline]
 pub(crate) const fn garbage_collect_at_exit_ptr() -> *mut bool {
-    (&raw mut globals::garbage_collect_at_exit).cast()
+    globals::garbage_collect_at_exit.get().cast()
 }
 #[inline]
 pub(crate) unsafe fn firstbuf() -> *mut c_void {
-    unsafe { *(&raw const globals::firstbuf).cast::<*mut c_void>() }
+    unsafe { *globals::firstbuf.get().cast_const().cast::<*mut c_void>() }
 }
 #[inline]
 pub(crate) unsafe fn first_tabpage() -> *mut c_void {
-    unsafe { *(&raw const globals::first_tabpage).cast::<*mut c_void>() }
+    unsafe {
+        *globals::first_tabpage
+            .get()
+            .cast_const()
+            .cast::<*mut c_void>()
+    }
 }
 #[inline]
 pub(crate) unsafe fn curtab() -> *mut c_void {
-    unsafe { *(&raw const globals::curtab).cast::<*mut c_void>() }
+    unsafe { *globals::curtab.get().cast_const().cast::<*mut c_void>() }
 }
 #[inline]
 pub(crate) unsafe fn firstwin() -> *mut c_void {
-    unsafe { *(&raw const globals::firstwin).cast::<*mut c_void>() }
+    unsafe { *globals::firstwin.get().cast_const().cast::<*mut c_void>() }
 }
 #[inline]
 pub(crate) unsafe fn curbuf() -> *mut c_void {
@@ -106,51 +111,51 @@ pub(crate) unsafe fn curwin() -> *mut c_void {
 }
 #[inline]
 pub(crate) unsafe fn p_verbose() -> i64 {
-    unsafe { *(&raw const globals::p_verbose).cast::<i64>() }
+    unsafe { *globals::p_verbose.get().cast_const().cast::<i64>() }
 }
 #[inline]
 pub(crate) unsafe fn do_profiling() -> i32 {
-    unsafe { *(&raw const globals::do_profiling).cast::<i32>() }
+    unsafe { *globals::do_profiling.get().cast_const().cast::<i32>() }
 }
 #[inline]
 pub(crate) const fn autocmd_fname_ptr() -> *mut *mut u8 {
-    (&raw mut globals::autocmd_fname).cast()
+    globals::autocmd_fname.get().cast()
 }
 #[inline]
 pub(crate) const fn autocmd_match_ptr() -> *mut *mut u8 {
-    (&raw mut globals::autocmd_match).cast()
+    globals::autocmd_match.get().cast()
 }
 #[inline]
 pub(crate) const fn autocmd_fname_full_ptr() -> *mut bool {
-    (&raw mut globals::autocmd_fname_full).cast()
+    globals::autocmd_fname_full.get().cast()
 }
 #[inline]
 pub(crate) const fn autocmd_bufnr_ptr() -> *mut i32 {
-    (&raw mut globals::autocmd_bufnr).cast()
+    globals::autocmd_bufnr.get().cast()
 }
 #[inline]
 pub(crate) const fn provider_call_nesting_ptr() -> *mut i32 {
-    (&raw mut globals::provider_call_nesting).cast()
+    globals::provider_call_nesting.get().cast()
 }
 #[inline]
 pub(crate) unsafe fn p_lpl() -> i32 {
-    unsafe { *(&raw const globals::p_lpl).cast::<i32>() }
+    unsafe { *globals::p_lpl.get().cast_const().cast::<i32>() }
 }
 #[inline]
 pub(crate) unsafe fn visual_active() -> bool {
-    unsafe { *(&raw const globals::VIsual_active).cast::<bool>() }
+    unsafe { *globals::VIsual_active.get().cast_const().cast::<bool>() }
 }
 #[inline]
 pub(crate) unsafe fn force_abort() -> bool {
-    unsafe { *(&raw const globals::force_abort).cast::<bool>() }
+    unsafe { *globals::force_abort.get().cast_const().cast::<bool>() }
 }
 #[inline]
 pub(crate) unsafe fn msg_didout() -> bool {
-    unsafe { *(&raw const globals::msg_didout).cast::<bool>() }
+    unsafe { *globals::msg_didout.get().cast_const().cast::<bool>() }
 }
 #[inline]
 pub(crate) const fn msg_ext_skip_verbose_ptr() -> *mut bool {
-    (&raw mut globals::msg_ext_skip_verbose).cast()
+    globals::msg_ext_skip_verbose.get().cast()
 }
 
 pub(crate) use crate::os_shell::argv::entry_shell_argv_to_str as shell_argv_to_str;
@@ -545,7 +550,7 @@ pub static reovim_gc_host: u8 = 0;
 
 /// `aucmd_win_vec` (a `kvec_t(aucmdwin_T)`), read through its Rust definition.
 fn aucmd_windows() -> *const crate::decoration::NativeVec<AutocmdWindow> {
-    (&raw const globals::aucmd_win_vec).cast()
+    globals::aucmd_win_vec.get().cast_const().cast()
 }
 
 pub(crate) unsafe extern "C" fn reovim_gc_autocmd_count() -> i32 {
@@ -596,7 +601,7 @@ pub(crate) unsafe extern "C" fn reovim_gc_aborted() {
 pub(crate) unsafe extern "C" fn reovim_timer_initialize(watcher: *mut c_void, data: *mut c_void) {
     unsafe {
         crate::event::watchers::entry_time_watcher_init(
-            (&raw mut globals::main_loop).cast(),
+            globals::main_loop.get().cast(),
             watcher,
             data,
         )
@@ -607,7 +612,7 @@ pub(crate) unsafe extern "C" fn reovim_timer_new_queue() -> *mut c_void {
     unsafe {
         let events = crate::event::runtime::LOOP_EVENTS;
         crate::event::multiqueue::entry_multiqueue_new_child(read(
-            (&raw const globals::main_loop).cast(),
+            globals::main_loop.get().cast_const().cast(),
             events,
         ))
         .cast()

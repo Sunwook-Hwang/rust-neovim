@@ -110,7 +110,9 @@ command!(reovim_ex_if, e, {
     }
 });
 command!(reovim_ex_endif, e, {
-    *(&raw mut crate::startup::globals_retired::did_endif).cast::<bool>() = true;
+    *crate::startup::globals_retired::did_endif
+        .get()
+        .cast::<bool>() = true;
     let s = stack(e);
     if (*s).index < 0 || (*s).flags[(*s).index as usize] & (8 | 16 | 256) != 0 {
         error(e, 1);

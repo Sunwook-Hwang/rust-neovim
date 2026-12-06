@@ -31,15 +31,15 @@ pub(super) unsafe fn reovim_winline_prepare(
                 && !*field::<bool>(block, SYNTAX_SLOW)
                 && !foldtext
             {
-                let saved = *(&raw const globals::did_emsg).cast::<i32>();
-                *(&raw mut globals::did_emsg).cast::<i32>() = 0;
+                let saved = *globals::did_emsg.get().cast_const().cast::<i32>();
+                *globals::did_emsg.get().cast::<i32>() = 0;
                 crate::syntax::reovim_syntax_start(w, (*line).line);
                 let block = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
                     .field(reovim_state::typed_refs::win::SYNTAX);
-                if *(&raw const globals::did_emsg).cast::<i32>() != 0 {
+                if *globals::did_emsg.get().cast_const().cast::<i32>() != 0 {
                     *field::<bool>(block, SYNTAX_ERROR) = true;
                 } else {
-                    *(&raw mut globals::did_emsg).cast::<i32>() = saved;
+                    *globals::did_emsg.get().cast::<i32>() = saved;
                     if !*field::<bool>(block, SYNTAX_SLOW) {
                         (*out).syntax = true;
                         (*out).extra = true;

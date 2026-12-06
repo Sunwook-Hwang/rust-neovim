@@ -434,19 +434,31 @@ pub(crate) mod substitution_native {
         prevcmd.get()
     }
     pub(crate) fn global_default() -> *const i32 {
-        (&raw const crate::startup::globals_retired::p_gd).cast::<i32>()
+        crate::startup::globals_retired::p_gd
+            .get()
+            .cast_const()
+            .cast::<i32>()
     }
     pub(crate) fn ids() -> *const i32 {
         (&raw const reovim_substitution_ids).cast()
     }
     pub(crate) fn shell() -> *const *mut u8 {
-        (&raw const crate::startup::globals_retired::p_sh).cast::<*mut u8>()
+        crate::startup::globals_retired::p_sh
+            .get()
+            .cast_const()
+            .cast::<*mut u8>()
     }
     pub(crate) fn shell_quote() -> *const *mut u8 {
-        (&raw const crate::startup::globals_retired::p_shq).cast::<*mut u8>()
+        crate::startup::globals_retired::p_shq
+            .get()
+            .cast_const()
+            .cast::<*mut u8>()
     }
     pub(crate) fn shell_redir() -> *const *mut u8 {
-        (&raw const crate::startup::globals_retired::p_srr).cast::<*mut u8>()
+        crate::startup::globals_retired::p_srr
+            .get()
+            .cast_const()
+            .cast::<*mut u8>()
     }
 }
 
@@ -467,15 +479,21 @@ pub(crate) mod printing_native {
     }
     #[inline(always)]
     pub(crate) fn silent() -> *mut bool {
-        (&raw mut crate::startup::globals_retired::silent_mode).cast::<bool>()
+        crate::startup::globals_retired::silent_mode
+            .get()
+            .cast::<bool>()
     }
     #[inline(always)]
     pub(crate) fn info() -> *mut bool {
-        (&raw mut crate::startup::globals_retired::info_message).cast::<bool>()
+        crate::startup::globals_retired::info_message
+            .get()
+            .cast::<bool>()
     }
     #[inline(always)]
     pub(crate) fn busy() -> *mut i32 {
-        (&raw mut crate::startup::globals_retired::global_busy).cast::<i32>()
+        crate::startup::globals_retired::global_busy
+            .get()
+            .cast::<i32>()
     }
     #[inline(always)]
     pub(crate) fn need_kind() -> *mut bool {
@@ -487,39 +505,60 @@ pub(crate) mod printing_native {
     }
     #[inline(always)]
     pub(crate) fn did_out() -> *mut bool {
-        (&raw mut crate::startup::globals_retired::msg_didout).cast::<bool>()
+        crate::startup::globals_retired::msg_didout
+            .get()
+            .cast::<bool>()
     }
     #[inline(always)]
     pub(crate) fn message_col() -> *const i32 {
-        (&raw const crate::startup::globals_retired::msg_col).cast::<i32>()
+        crate::startup::globals_retired::msg_col
+            .get()
+            .cast_const()
+            .cast::<i32>()
     }
     #[inline(always)]
     pub(crate) fn scrolled() -> *const i32 {
-        (&raw const crate::startup::globals_retired::msg_scrolled).cast::<i32>()
+        crate::startup::globals_retired::msg_scrolled
+            .get()
+            .cast_const()
+            .cast::<i32>()
     }
     #[inline(always)]
     pub(crate) fn report() -> *const i64 {
-        (&raw const crate::startup::globals_retired::p_report).cast::<i64>()
+        crate::startup::globals_retired::p_report
+            .get()
+            .cast_const()
+            .cast::<i64>()
     }
     #[inline(always)]
     pub(crate) fn key_typed() -> *const bool {
-        (&raw const crate::startup::globals_retired::KeyTyped).cast::<bool>()
+        crate::startup::globals_retired::KeyTyped
+            .get()
+            .cast_const()
+            .cast::<bool>()
     }
     #[inline(always)]
     pub(crate) fn interrupted() -> *const bool {
-        (&raw const crate::startup::globals_retired::got_int).cast::<bool>()
+        crate::startup::globals_retired::got_int
+            .get()
+            .cast_const()
+            .cast::<bool>()
     }
     #[inline(always)]
     pub(crate) fn substitutions() -> *mut i32 {
-        (&raw mut crate::startup::globals_retired::sub_nsubs).cast::<i32>()
+        crate::startup::globals_retired::sub_nsubs
+            .get()
+            .cast::<i32>()
     }
     #[inline(always)]
     pub(crate) fn sub_lines() -> *mut i32 {
-        (&raw mut crate::startup::globals_retired::sub_nlines).cast::<i32>()
+        crate::startup::globals_retired::sub_nlines
+            .get()
+            .cast::<i32>()
     }
     #[inline(always)]
     pub(crate) fn message_buffer() -> *mut u8 {
-        (&raw mut crate::startup::globals_retired::msg_buf).cast::<u8>()
+        crate::startup::globals_retired::msg_buf.get().cast::<u8>()
     }
     #[inline(always)]
     pub(crate) fn rows() -> *const i32 {
@@ -531,21 +570,31 @@ pub(crate) mod printing_native {
     }
     #[inline(always)]
     pub(crate) fn window_height() -> *mut i64 {
-        (&raw mut crate::startup::globals_retired::p_window).cast::<i64>()
+        crate::startup::globals_retired::p_window
+            .get()
+            .cast::<i64>()
     }
     #[inline(always)]
     pub(crate) fn modifier_flags() -> *const i32 {
-        ((&raw const crate::startup::globals_retired::cmdmod).cast::<NativeModifiers>())
-            .wrapping_byte_add(CMOD_FLAGS)
-            .cast()
+        (crate::startup::globals_retired::cmdmod
+            .get()
+            .cast_const()
+            .cast::<NativeModifiers>())
+        .wrapping_byte_add(CMOD_FLAGS)
+        .cast()
     }
     #[inline(always)]
     pub(crate) fn visual_active() -> *const bool {
-        (&raw const crate::startup::globals_retired::VIsual_active).cast::<bool>()
+        crate::startup::globals_retired::VIsual_active
+            .get()
+            .cast_const()
+            .cast::<bool>()
     }
     #[inline(always)]
     pub(crate) fn visual() -> *mut Position {
-        (&raw mut crate::startup::globals_retired::VIsual).cast::<Position>()
+        crate::startup::globals_retired::VIsual
+            .get()
+            .cast::<Position>()
     }
     #[inline(always)]
     pub(crate) fn locale_sort() -> *const bool {
@@ -574,19 +623,26 @@ pub(crate) mod write_native {
     }
     #[inline(always)]
     pub(crate) fn secure() -> *mut i32 {
-        (&raw mut crate::startup::globals_retired::secure).cast::<i32>()
+        crate::startup::globals_retired::secure.get().cast::<i32>()
     }
     #[inline(always)]
     pub(crate) fn sandbox() -> *const i32 {
-        (&raw const crate::startup::globals_retired::sandbox).cast::<i32>()
+        crate::startup::globals_retired::sandbox
+            .get()
+            .cast_const()
+            .cast::<i32>()
     }
     #[inline(always)]
     pub(crate) fn new_buffer() -> *mut BufferReference {
-        (&raw mut crate::startup::globals_retired::au_new_curbuf).cast::<BufferReference>()
+        crate::startup::globals_retired::au_new_curbuf
+            .get()
+            .cast::<BufferReference>()
     }
     #[inline(always)]
     pub(crate) fn redraw_tabline() -> *mut bool {
-        (&raw mut crate::startup::globals_retired::redraw_tabline).cast::<bool>()
+        crate::startup::globals_retired::redraw_tabline
+            .get()
+            .cast::<bool>()
     }
 }
 
@@ -601,16 +657,28 @@ pub(crate) mod write_controller_native {
         (&raw const reovim_write_controller_ids).cast()
     }
     pub(crate) fn write_any() -> *const i32 {
-        (&raw const crate::startup::globals_retired::p_wa).cast::<i32>()
+        crate::startup::globals_retired::p_wa
+            .get()
+            .cast_const()
+            .cast::<i32>()
     }
     pub(crate) fn cpoptions() -> *const *mut u8 {
-        (&raw const crate::startup::globals_retired::p_cpo).cast::<*mut u8>()
+        crate::startup::globals_retired::p_cpo
+            .get()
+            .cast_const()
+            .cast::<*mut u8>()
     }
     pub(crate) fn directory() -> *const *mut u8 {
-        (&raw const crate::startup::globals_retired::p_dir).cast::<*mut u8>()
+        crate::startup::globals_retired::p_dir
+            .get()
+            .cast_const()
+            .cast::<*mut u8>()
     }
     pub(crate) fn error_silent() -> *const i32 {
-        (&raw const crate::startup::globals_retired::emsg_silent).cast::<i32>()
+        crate::startup::globals_retired::emsg_silent
+            .get()
+            .cast_const()
+            .cast::<i32>()
     }
     pub(crate) const PATH_SIZE: usize = MAXPATHL;
 }
@@ -619,7 +687,9 @@ pub(crate) mod write_controller_native {
 pub(crate) mod shell_native {
     use super::*;
     pub(crate) fn modifiers() -> *mut NativeModifiers {
-        (&raw mut crate::startup::globals_retired::cmdmod).cast::<NativeModifiers>()
+        crate::startup::globals_retired::cmdmod
+            .get()
+            .cast::<NativeModifiers>()
     }
     pub(crate) fn offsets() -> *const usize {
         (&raw const reovim_shell_controller_offsets).cast()
@@ -628,31 +698,49 @@ pub(crate) mod shell_native {
         (&raw const reovim_shell_controller_ids).cast()
     }
     pub(crate) fn bang_redo() -> *mut bool {
-        (&raw mut crate::startup::globals_retired::bangredo).cast::<bool>()
+        crate::startup::globals_retired::bangredo
+            .get()
+            .cast::<bool>()
     }
     pub(crate) fn warning() -> *const i32 {
-        (&raw const crate::startup::globals_retired::p_warn).cast::<i32>()
+        crate::startup::globals_retired::p_warn
+            .get()
+            .cast_const()
+            .cast::<i32>()
     }
     pub(crate) fn autocmd_busy() -> *const bool {
-        (&raw const crate::startup::globals_retired::autocmd_busy).cast::<bool>()
+        crate::startup::globals_retired::autocmd_busy
+            .get()
+            .cast_const()
+            .cast::<bool>()
     }
     pub(crate) fn message_silent() -> *const i32 {
-        (&raw const crate::startup::globals_retired::msg_silent).cast::<i32>()
+        crate::startup::globals_retired::msg_silent
+            .get()
+            .cast_const()
+            .cast::<i32>()
     }
     pub(crate) fn message_row() -> *mut i32 {
-        (&raw mut crate::startup::globals_retired::msg_row).cast::<i32>()
+        crate::startup::globals_retired::msg_row.get().cast::<i32>()
     }
     pub(crate) fn message_col() -> *mut i32 {
-        (&raw mut crate::startup::globals_retired::msg_col).cast::<i32>()
+        crate::startup::globals_retired::msg_col.get().cast::<i32>()
     }
     pub(crate) fn did_timestamps() -> *mut bool {
-        (&raw mut crate::startup::globals_retired::did_check_timestamps).cast::<bool>()
+        crate::startup::globals_retired::did_check_timestamps
+            .get()
+            .cast::<bool>()
     }
     pub(crate) fn need_timestamps() -> *mut bool {
-        (&raw mut crate::startup::globals_retired::need_check_timestamps).cast::<bool>()
+        crate::startup::globals_retired::need_check_timestamps
+            .get()
+            .cast::<bool>()
     }
     pub(crate) fn temp_files() -> *const i32 {
-        (&raw const crate::startup::globals_retired::p_stmp).cast::<i32>()
+        crate::startup::globals_retired::p_stmp
+            .get()
+            .cast_const()
+            .cast::<i32>()
     }
 }
 
@@ -670,51 +758,78 @@ pub(crate) mod file_edit_native {
     }
     #[inline]
     pub(crate) fn scrolloff() -> *mut i64 {
-        (&raw mut crate::startup::globals_retired::p_so).cast::<i64>()
+        crate::startup::globals_retired::p_so.get().cast::<i64>()
     }
     #[inline]
     pub(crate) fn startofline() -> *const i32 {
-        (&raw const crate::startup::globals_retired::p_sol).cast::<i32>()
+        crate::startup::globals_retired::p_sol
+            .get()
+            .cast_const()
+            .cast::<i32>()
     }
     #[inline]
     pub(crate) fn undo_reload() -> *const i64 {
-        (&raw const crate::startup::globals_retired::p_ur).cast::<i64>()
+        crate::startup::globals_retired::p_ur
+            .get()
+            .cast_const()
+            .cast::<i64>()
     }
     #[inline]
     pub(crate) fn keep_help() -> *const bool {
-        (&raw const crate::startup::globals_retired::keep_help_flag).cast::<bool>()
+        crate::startup::globals_retired::keep_help_flag
+            .get()
+            .cast_const()
+            .cast::<bool>()
     }
     #[inline]
     pub(crate) fn swap_action() -> *mut i32 {
-        (&raw mut crate::startup::globals_retired::swap_exists_action).cast::<i32>()
+        crate::startup::globals_retired::swap_exists_action
+            .get()
+            .cast::<i32>()
     }
     #[inline]
     pub(crate) fn skip_redraw() -> *const bool {
-        (&raw const crate::startup::globals_retired::skip_redraw).cast::<bool>()
+        crate::startup::globals_retired::skip_redraw
+            .get()
+            .cast_const()
+            .cast::<bool>()
     }
     #[inline]
     pub(crate) fn message_scrolled_ignore() -> *mut bool {
-        (&raw mut crate::startup::globals_retired::msg_scrolled_ign).cast::<bool>()
+        crate::startup::globals_retired::msg_scrolled_ign
+            .get()
+            .cast::<bool>()
     }
     #[inline]
     pub(crate) fn command_window_type() -> *mut i32 {
-        (&raw mut crate::startup::globals_retired::cmdwin_type).cast::<i32>()
+        crate::startup::globals_retired::cmdwin_type
+            .get()
+            .cast::<i32>()
     }
     #[inline]
     pub(crate) fn command_window_buffer() -> *const *mut c_void {
-        (&raw const crate::startup::globals_retired::cmdwin_buf).cast::<*mut c_void>()
+        crate::startup::globals_retired::cmdwin_buf
+            .get()
+            .cast_const()
+            .cast::<*mut c_void>()
     }
     #[inline]
     pub(crate) fn command_window() -> *mut *mut c_void {
-        (&raw mut crate::startup::globals_retired::cmdwin_win).cast::<*mut c_void>()
+        crate::startup::globals_retired::cmdwin_win
+            .get()
+            .cast::<*mut c_void>()
     }
     #[inline]
     pub(crate) fn command_window_old() -> *mut *mut c_void {
-        (&raw mut crate::startup::globals_retired::cmdwin_old_curwin).cast::<*mut c_void>()
+        crate::startup::globals_retired::cmdwin_old_curwin
+            .get()
+            .cast::<*mut c_void>()
     }
     #[inline]
     pub(crate) fn new_autocmd_buffer() -> *mut BufferReference {
-        (&raw mut crate::startup::globals_retired::au_new_curbuf).cast::<BufferReference>()
+        crate::startup::globals_retired::au_new_curbuf
+            .get()
+            .cast::<BufferReference>()
     }
 }
 

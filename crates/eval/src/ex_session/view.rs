@@ -48,8 +48,14 @@ pub unsafe extern "C-unwind" fn reovim_put_view(
     // SAFETY: Caller guarantees window, tab, FILE, and option pointers are live and valid.
     unsafe {
         let ssop_ptr = super::retired::ssop_flags_ptr();
-        let view_flags = (&raw const crate::startup::globals_retired::vop_flags).cast::<u32>();
-        let global_arguments = (&raw const crate::startup::globals_retired::global_alist).cast();
+        let view_flags = crate::startup::globals_retired::vop_flags
+            .get()
+            .cast_const()
+            .cast::<u32>();
+        let global_arguments = crate::startup::globals_retired::global_alist
+            .get()
+            .cast_const()
+            .cast();
         let current_window =
             (&raw mut crate::startup::globals_retired::curwin).cast::<*mut c_void>();
         let current_buffer =

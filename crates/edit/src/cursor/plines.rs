@@ -12,19 +12,28 @@ fn state_ptr() -> *const i32 {
 }
 #[inline]
 fn visual_active_ptr() -> *const bool {
-    (&raw const crate::startup::globals_retired::VIsual_active).cast()
+    crate::startup::globals_retired::VIsual_active
+        .get()
+        .cast_const()
+        .cast()
 }
 #[inline]
 fn selection_ptr() -> *const *mut u8 {
-    (&raw const crate::startup::globals_retired::p_sel).cast()
+    crate::startup::globals_retired::p_sel
+        .get()
+        .cast_const()
+        .cast()
 }
 #[inline]
 fn visual_ptr() -> *mut Position {
-    (&raw mut crate::startup::globals_retired::VIsual).cast()
+    crate::startup::globals_retired::VIsual.get().cast()
 }
 #[inline]
 fn breakat_ptr() -> *const bool {
-    (&raw const crate::startup::globals_retired::breakat_flags).cast()
+    crate::startup::globals_retired::breakat_flags
+        .get()
+        .cast_const()
+        .cast()
 }
 #[inline]
 unsafe fn width_options() -> crate::unicode::WidthOptions {
@@ -694,7 +703,10 @@ unsafe fn vcol_cache_key(w: *mut c_void, lnum: i32, tabstop: bool) -> Option<Vco
             (0, 0)
         };
         let wopts = width_options();
-        let uhex = (*(&raw const crate::startup::globals_retired::dy_flags).cast::<u32>()
+        let uhex = (*crate::startup::globals_retired::dy_flags
+            .get()
+            .cast_const()
+            .cast::<u32>()
             & crate::unicode::DY_FLAG_UHEX)
             != 0;
         let display_width = crate::unicode::DisplayWidthKey::from_options(

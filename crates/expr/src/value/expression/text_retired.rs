@@ -10,15 +10,15 @@ fn curbuf() -> *mut *mut u8 {
 }
 #[inline]
 fn dy_flags() -> *mut u32 {
-    (&raw mut crate::startup::globals_retired::dy_flags).cast()
+    crate::startup::globals_retired::dy_flags.get().cast()
 }
 #[inline]
 fn p_arshape() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::p_arshape).cast()
+    crate::startup::globals_retired::p_arshape.get().cast()
 }
 #[inline]
 fn p_tbidi() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::p_tbidi).cast()
+    crate::startup::globals_retired::p_tbidi.get().cast()
 }
 #[cfg(windows)]
 use crate::autocmd::retired::p_ssl;
@@ -245,7 +245,7 @@ pub(super) unsafe extern "C" fn text_format_error(
 pub(super) unsafe extern "C" fn text_windows_quote() -> bool {
     #[cfg(windows)]
     {
-        unsafe { p_ssl == 0 }
+        unsafe { *p_ssl.get() == 0 }
     }
     #[cfg(not(windows))]
     {

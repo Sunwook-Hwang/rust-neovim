@@ -82,7 +82,7 @@ pub mod ops {
         unsafe {
             #[cfg(feature = "alloc-hooks")]
             {
-                (crate::foundations::memory_retired::mem_malloc)(n)
+                (*crate::foundations::memory_retired::mem_malloc.get())(n)
             }
             #[cfg(not(feature = "alloc-hooks"))]
             {
@@ -97,7 +97,7 @@ pub mod ops {
         unsafe {
             #[cfg(feature = "alloc-hooks")]
             {
-                (crate::foundations::memory_retired::mem_calloc)(n, size)
+                (*crate::foundations::memory_retired::mem_calloc.get())(n, size)
             }
             #[cfg(not(feature = "alloc-hooks"))]
             {
@@ -112,7 +112,7 @@ pub mod ops {
         unsafe {
             #[cfg(feature = "alloc-hooks")]
             {
-                (crate::foundations::memory_retired::mem_realloc)(p, n)
+                (*crate::foundations::memory_retired::mem_realloc.get())(p, n)
             }
             #[cfg(not(feature = "alloc-hooks"))]
             {
@@ -127,7 +127,7 @@ pub mod ops {
         unsafe {
             #[cfg(feature = "alloc-hooks")]
             {
-                (crate::foundations::memory_retired::mem_free)(p)
+                (*crate::foundations::memory_retired::mem_free.get())(p)
             }
             #[cfg(not(feature = "alloc-hooks"))]
             {
@@ -186,12 +186,15 @@ pub mod ops {
     pub unsafe fn mark_outofmem_reported() -> bool {
         // SAFETY: main-thread Neovim OOM reporting globals (`did_outofmem_msg`, `emsg_silent`).
         unsafe {
-            let reported =
-                (&raw mut crate::startup::globals_retired::did_outofmem_msg).cast::<bool>();
+            let reported = crate::startup::globals_retired::did_outofmem_msg
+                .get()
+                .cast::<bool>();
             if *reported {
                 return false;
             }
-            *(&raw mut crate::startup::globals_retired::emsg_silent).cast::<i32>() = 0;
+            *crate::startup::globals_retired::emsg_silent
+                .get()
+                .cast::<i32>() = 0;
             *reported = true;
             true
         }
@@ -211,7 +214,9 @@ pub mod ops {
     pub unsafe fn inc_allocated() {
         // SAFETY: main-thread Neovim global `arena_alloc_count`.
         unsafe {
-            *(&raw mut crate::startup::globals_retired::arena_alloc_count).cast::<usize>() += 1;
+            *crate::startup::globals_retired::arena_alloc_count
+                .get()
+                .cast::<usize>() += 1;
         }
     }
 }

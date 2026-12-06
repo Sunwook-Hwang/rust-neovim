@@ -59,21 +59,33 @@ pub unsafe extern "C" fn reovim_ins_bs(
         let mut did = false;
         let mut fix = false;
         if crate::storage::buffer::reovim_buffer_empty(buffer().cast())
-            || (!*(crate::input::edit::retired::revins_on.get().cast_const().cast::<bool>())
+            || (!*(crate::input::edit::retired::revins_on
+                .get()
+                .cast_const()
+                .cast::<bool>())
                 && (((*cursor()).line == 1 && (*cursor()).col == 0)
                     || (!crate::input::edit::controller::backspace_allowed(115)
                         && ((*super::retired::arrow_used()
-                            && !crate::storage::buffer::reovim_buffer_type(
-                                buffer().cast(),
-                                4
-                            ))
-                            || ((*cursor()).line == (*(&raw const crate::startup::globals_retired::Insstart_orig).cast::<crate::value::mbyte::Position>()).line
-                                && (*cursor()).col <= (*(&raw const crate::startup::globals_retired::Insstart_orig).cast::<crate::value::mbyte::Position>()).col)))
+                            && !crate::storage::buffer::reovim_buffer_type(buffer().cast(), 4))
+                            || ((*cursor()).line
+                                == (*crate::startup::globals_retired::Insstart_orig
+                                    .get()
+                                    .cast_const()
+                                    .cast::<crate::value::mbyte::Position>())
+                                .line
+                                && (*cursor()).col
+                                    <= (*crate::startup::globals_retired::Insstart_orig
+                                        .get()
+                                        .cast_const()
+                                        .cast::<crate::value::mbyte::Position>())
+                                    .col)))
                     || (!crate::input::edit::controller::backspace_allowed(105)
                         && !*super::retired::arrow_used()
-                        && *(&raw mut crate::startup::globals_retired::ai_col).cast::<i32>() > 0
-                        && (*cursor()).col <= *(&raw mut crate::startup::globals_retired::ai_col).cast::<i32>())
-                    || (!crate::input::edit::controller::backspace_allowed(108) && (*cursor()).col == 0)))
+                        && *crate::startup::globals_retired::ai_col.get().cast::<i32>() > 0
+                        && (*cursor()).col
+                            <= *crate::startup::globals_retired::ai_col.get().cast::<i32>())
+                    || (!crate::input::edit::controller::backspace_allowed(108)
+                        && (*cursor()).col == 0)))
         {
             crate::input::edit::movement::beep(crate::input::edit::controller::BACKSPACE_BEEP);
             return false;
@@ -85,7 +97,9 @@ pub unsafe extern "C" fn reovim_ins_bs(
         if in_indent {
             *crate::input::edit::edit_hf::cindent() = false;
         }
-        *(&raw mut crate::startup::globals_retired::end_comment_pending).cast::<i32>() = 0;
+        *crate::startup::globals_retired::end_comment_pending
+            .get()
+            .cast::<i32>() = 0;
         if *(crate::input::edit::retired::revins_on
             .get()
             .cast_const()
@@ -105,7 +119,8 @@ pub unsafe extern "C" fn reovim_ins_bs(
             (*cursor()).extra = 0;
         }
         if (*cursor()).col == 0 {
-            let start_line = (*((&raw mut crate::startup::globals_retired::Insstart)
+            let start_line = (*(crate::startup::globals_retired::Insstart
+                .get()
                 .cast::<crate::value::mbyte::Position>()))
             .line;
             if (*cursor()).line == start_line
@@ -121,13 +136,16 @@ pub unsafe extern "C" fn reovim_ins_bs(
                 {
                     return false;
                 }
-                (*((&raw mut crate::startup::globals_retired::Insstart)
+                (*(crate::startup::globals_retired::Insstart
+                    .get()
                     .cast::<crate::value::mbyte::Position>()))
                 .line -= 1;
-                (*((&raw mut crate::startup::globals_retired::Insstart)
+                (*(crate::startup::globals_retired::Insstart
+                    .get()
                     .cast::<crate::value::mbyte::Position>()))
                 .col = crate::storage::memline::reovim_ml_length(
-                    (*((&raw mut crate::startup::globals_retired::Insstart)
+                    (*(crate::startup::globals_retired::Insstart
+                        .get()
                         .cast::<crate::value::mbyte::Position>()))
                     .line,
                 );
@@ -142,7 +160,9 @@ pub unsafe extern "C" fn reovim_ins_bs(
             } else {
                 if *crate::input::state::state_hf::mode() & 0x200 == 0
                     || (*cursor()).line
-                        > *(&raw mut crate::startup::globals_retired::orig_line_count).cast::<i32>()
+                        > *crate::startup::globals_retired::orig_line_count
+                            .get()
+                            .cast::<i32>()
                 {
                     temp = crate::input::edit::lifecycle::cursor_character();
                     (*cursor()).line -= 1;
@@ -189,7 +209,7 @@ pub unsafe extern "C" fn reovim_ins_bs(
                     *crate::input::state::state_hf::mode().cast_mut() = old;
                 }
             }
-            *(&raw mut crate::startup::globals_retired::did_ai).cast::<bool>() = false;
+            *crate::startup::globals_retired::did_ai.get().cast::<bool>() = false;
         } else {
             if *(crate::input::edit::retired::revins_on
                 .get()
@@ -281,11 +301,13 @@ pub unsafe extern "C" fn reovim_ins_bs(
                     crate::input::edit::edit_hf::decrement();
                     if *crate::input::state::state_hf::mode() & 0x100 != 0 {
                         if (*cursor()).line
-                            != (*((&raw mut crate::startup::globals_retired::Insstart)
+                            != (*(crate::startup::globals_retired::Insstart
+                                .get()
                                 .cast::<crate::value::mbyte::Position>()))
                             .line
                             || (*cursor()).col
-                                >= (*((&raw mut crate::startup::globals_retired::Insstart)
+                                >= (*(crate::startup::globals_retired::Insstart
+                                    .get()
                                     .cast::<crate::value::mbyte::Position>()))
                                 .col
                         {
@@ -297,15 +319,21 @@ pub unsafe extern "C" fn reovim_ins_bs(
                 }
                 while space_column < wanted {
                     if (*cursor()).line
-                        == (*(&raw const crate::startup::globals_retired::Insstart_orig)
+                        == (*crate::startup::globals_retired::Insstart_orig
+                            .get()
+                            .cast_const()
                             .cast::<crate::value::mbyte::Position>())
                         .line
                         && (*cursor()).col
-                            < (*(&raw const crate::startup::globals_retired::Insstart_orig)
+                            < (*crate::startup::globals_retired::Insstart_orig
+                                .get()
+                                .cast_const()
                                 .cast::<crate::value::mbyte::Position>())
                             .col
                     {
-                        (*(&raw const crate::startup::globals_retired::Insstart_orig)
+                        (*crate::startup::globals_retired::Insstart_orig
+                            .get()
+                            .cast_const()
                             .cast::<crate::value::mbyte::Position>()
                             .cast_mut())
                         .col = (*cursor()).col;
@@ -393,11 +421,24 @@ pub unsafe extern "C" fn reovim_ins_bs(
                     if mode == 1 {
                         break;
                     }
-                    if !(*(crate::input::edit::retired::revins_on.get().cast_const().cast::<bool>())
+                    if !(*(crate::input::edit::retired::revins_on
+                        .get()
+                        .cast_const()
+                        .cast::<bool>())
                         || ((*cursor()).col > minimum
                             && (crate::input::edit::controller::backspace_allowed(112)
-                                || (*cursor()).line != (*(&raw const crate::startup::globals_retired::Insstart_orig).cast::<crate::value::mbyte::Position>()).line
-                                || (*cursor()).col != (*(&raw const crate::startup::globals_retired::Insstart_orig).cast::<crate::value::mbyte::Position>()).col)))
+                                || (*cursor()).line
+                                    != (*crate::startup::globals_retired::Insstart_orig
+                                        .get()
+                                        .cast_const()
+                                        .cast::<crate::value::mbyte::Position>())
+                                    .line
+                                || (*cursor()).col
+                                    != (*crate::startup::globals_retired::Insstart_orig
+                                        .get()
+                                        .cast_const()
+                                        .cast::<crate::value::mbyte::Position>())
+                                    .col)))
                     {
                         break;
                     }
@@ -405,39 +446,55 @@ pub unsafe extern "C" fn reovim_ins_bs(
             }
             did = true;
         }
-        *(&raw mut crate::startup::globals_retired::did_si).cast::<bool>() = false;
-        *(&raw mut crate::startup::globals_retired::can_si).cast::<bool>() = false;
-        *(&raw mut crate::startup::globals_retired::can_si_back).cast::<bool>() = false;
+        *crate::startup::globals_retired::did_si.get().cast::<bool>() = false;
+        *crate::startup::globals_retired::can_si.get().cast::<bool>() = false;
+        *crate::startup::globals_retired::can_si_back
+            .get()
+            .cast::<bool>() = false;
         if (*cursor()).col <= 1 {
-            *(&raw mut crate::startup::globals_retired::did_ai).cast::<bool>() = false;
+            *crate::startup::globals_retired::did_ai.get().cast::<bool>() = false;
         }
         if fix {
             crate::value::indent::reovim_fix_indent();
         }
         crate::input::buffer::reovim_AppendCharToRedobuff(character);
         if (*cursor()).line
-            == (*(&raw const crate::startup::globals_retired::Insstart_orig)
+            == (*crate::startup::globals_retired::Insstart_orig
+                .get()
+                .cast_const()
                 .cast::<crate::value::mbyte::Position>())
             .line
             && (*cursor()).col
-                < (*(&raw const crate::startup::globals_retired::Insstart_orig)
+                < (*crate::startup::globals_retired::Insstart_orig
+                    .get()
+                    .cast_const()
                     .cast::<crate::value::mbyte::Position>())
                 .col
         {
-            (*(&raw const crate::startup::globals_retired::Insstart_orig)
+            (*crate::startup::globals_retired::Insstart_orig
+                .get()
+                .cast_const()
                 .cast::<crate::value::mbyte::Position>()
                 .cast_mut())
             .col = (*cursor()).col;
         }
-        let mut opt = *(&raw const crate::startup::globals_retired::p_cpo).cast::<*const u8>();
+        let mut opt = *crate::startup::globals_retired::p_cpo
+            .get()
+            .cast_const()
+            .cast::<*const u8>();
         while *opt != 0 {
             if *opt == b'v' {
-                if *(&raw mut crate::startup::globals_retired::dollar_vcol).cast::<i32>() == -1 {
-                    *(&raw mut crate::startup::globals_retired::dollar_vcol).cast::<i32>() =
-                        *(*crate::input::buffer::buffer_hf::current_window())
-                            .cast::<u8>()
-                            .add(crate::input::edit::ui::VIRTUAL_COLUMN)
-                            .cast::<i32>();
+                if *crate::startup::globals_retired::dollar_vcol
+                    .get()
+                    .cast::<i32>()
+                    == -1
+                {
+                    *crate::startup::globals_retired::dollar_vcol
+                        .get()
+                        .cast::<i32>() = *(*crate::input::buffer::buffer_hf::current_window())
+                        .cast::<u8>()
+                        .add(crate::input::edit::ui::VIRTUAL_COLUMN)
+                        .cast::<i32>();
                 }
                 break;
             }

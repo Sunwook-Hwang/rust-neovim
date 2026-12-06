@@ -156,13 +156,17 @@ unsafe fn prespawn_tui_server(params: *mut Params) -> bool {
         };
         let mut exepath = [0 as c_char; host::MAXPATHL];
         early::resolve_exepath(exename, &mut exepath, true);
-        *(&raw mut globals_retired::ui_client_forward_stdin).cast::<bool>() =
-            !*(&raw const globals_retired::stdin_isatty).cast::<bool>();
+        *globals_retired::ui_client_forward_stdin
+            .get()
+            .cast::<bool>() = !*globals_retired::stdin_isatty
+            .get()
+            .cast_const()
+            .cast::<bool>();
         let channel = ui_client_start_server(exepath.as_ptr().cast(), argc, (*params).argv.cast());
         if channel == 0 {
             return false;
         }
-        *(&raw mut globals_retired::ui_client_channel_id).cast::<u64>() = channel;
+        *globals_retired::ui_client_channel_id.get().cast::<u64>() = channel;
         host::startup_time_msg(c"ui client server spawned".as_ptr());
         true
     }
@@ -205,7 +209,10 @@ unsafe fn initialize(argc: i32, argv: Argv, params: *mut Params) {
 
 unsafe fn connect(argc: i32, argv: Argv, params: *mut Params) -> *mut c_char {
     unsafe {
-        if *(&raw const globals_retired::embedded_mode).cast::<bool>()
+        if *globals_retired::embedded_mode
+            .get()
+            .cast_const()
+            .cast::<bool>()
             && !host::entry_stdio_channel()
         {
             std::process::abort();
@@ -215,13 +222,27 @@ unsafe fn connect(argc: i32, argv: Argv, params: *mut Params) -> *mut c_char {
         } else {
             ptr::null_mut()
         };
-        if *(&raw const globals_retired::recoverymode).cast::<bool>() && fname.is_null() {
-            *(&raw mut globals_retired::headless_mode).cast::<bool>() = true;
+        if *globals_retired::recoverymode
+            .get()
+            .cast_const()
+            .cast::<bool>()
+            && fname.is_null()
+        {
+            *globals_retired::headless_mode.get().cast::<bool>() = true;
         }
         let builtin = host::entry_has_terminal()
-            && !*(&raw const globals_retired::headless_mode).cast::<bool>()
-            && !*(&raw const globals_retired::embedded_mode).cast::<bool>()
-            && !*(&raw const globals_retired::silent_mode).cast::<bool>();
+            && !*globals_retired::headless_mode
+                .get()
+                .cast_const()
+                .cast::<bool>()
+            && !*globals_retired::embedded_mode
+                .get()
+                .cast_const()
+                .cast::<bool>()
+            && !*globals_retired::silent_mode
+                .get()
+                .cast_const()
+                .cast::<bool>();
         if (*params).remote != 0 {
             remote::remote_request(
                 params,
@@ -232,9 +253,19 @@ unsafe fn connect(argc: i32, argv: Argv, params: *mut Params) -> *mut c_char {
                 builtin,
             );
         }
-        if builtin && *(&raw const globals_retired::ui_client_channel_id).cast::<u64>() == 0 {
-            *(&raw mut globals_retired::ui_client_forward_stdin).cast::<bool>() =
-                !*(&raw const globals_retired::stdin_isatty).cast::<bool>();
+        if builtin
+            && *globals_retired::ui_client_channel_id
+                .get()
+                .cast_const()
+                .cast::<u64>()
+                == 0
+        {
+            *globals_retired::ui_client_forward_stdin
+                .get()
+                .cast::<bool>() = !*globals_retired::stdin_isatty
+                .get()
+                .cast_const()
+                .cast::<bool>();
             let channel = ui_client_start_server(
                 host::entry_program_path().cast(),
                 (*params).argc as usize,
@@ -244,13 +275,23 @@ unsafe fn connect(argc: i32, argv: Argv, params: *mut Params) -> *mut c_char {
                 host::entry_stderr_text(c"Failed to start Nvim server!\n".as_ptr());
                 host::os_exit(1);
             }
-            *(&raw mut globals_retired::ui_client_channel_id).cast::<u64>() = channel;
+            *globals_retired::ui_client_channel_id.get().cast::<u64>() = channel;
         }
-        if *(&raw const globals_retired::ui_client_channel_id).cast::<u64>() != 0 {
+        if *globals_retired::ui_client_channel_id
+            .get()
+            .cast_const()
+            .cast::<u64>()
+            != 0
+        {
             ui_client_run();
         }
         debug_assert!(
-            *(&raw const globals_retired::ui_client_channel_id).cast::<u64>() == 0 && !builtin
+            *globals_retired::ui_client_channel_id
+                .get()
+                .cast_const()
+                .cast::<u64>()
+                == 0
+                && !builtin
         );
         if !server_init((*params).listen_addr.cast()) {
             host::entry_server_error();
@@ -265,41 +306,62 @@ unsafe fn prepare_screen(params: *mut Params) -> bool {
         if (*params).diff_mode != 0 && (*params).window_count == -1 {
             (*params).window_count = 0;
         }
-        *(&raw mut globals_retired::RedrawingDisabled).cast::<i32>() += 1;
+        *globals_retired::RedrawingDisabled.get().cast::<i32>() += 1;
         host::entry_unbuffer_stdout();
-        *(&raw mut globals_retired::full_screen).cast::<bool>() =
-            !*(&raw const globals_retired::silent_mode).cast::<bool>();
+        *globals_retired::full_screen.get().cast::<bool>() = !*globals_retired::silent_mode
+            .get()
+            .cast_const()
+            .cast::<bool>();
         win_init_size();
         if (*params).diff_mode != 0 {
             host::entry_diff_first_window();
         }
         host::entry_set_message_row();
         default_grid_alloc();
-        set_init_2(*(&raw const globals_retired::headless_mode).cast::<bool>());
+        set_init_2(
+            *globals_retired::headless_mode
+                .get()
+                .cast_const()
+                .cast::<bool>(),
+        );
         host::startup_time_msg(c"inits 2".as_ptr());
-        *(&raw mut globals_retired::msg_scroll).cast::<i32>() = 1;
-        *(&raw mut globals_retired::no_wait_return).cast::<i32>() = 1;
+        *globals_retired::msg_scroll.get().cast::<i32>() = 1;
+        *globals_retired::no_wait_return.get().cast::<i32>() = 1;
         init_highlight(true, false);
         ui_comp_syn_init();
         host::startup_time_msg(c"init highlight".as_ptr());
-        *(&raw mut globals_retired::debug_break_level).cast::<i32>() =
-            (*params).use_debug_break_level;
-        if !*(&raw const globals_retired::stdin_isatty).cast::<bool>()
+        *globals_retired::debug_break_level.get().cast::<i32>() = (*params).use_debug_break_level;
+        if !*globals_retired::stdin_isatty
+            .get()
+            .cast_const()
+            .cast::<bool>()
             && !(*params).input_istext
-            && *(&raw const globals_retired::silent_mode).cast::<bool>()
-            && *(&raw const globals_retired::exmode_active).cast::<bool>()
+            && *globals_retired::silent_mode
+                .get()
+                .cast_const()
+                .cast::<bool>()
+            && *globals_retired::exmode_active
+                .get()
+                .cast_const()
+                .cast::<bool>()
         {
             input_start();
         }
-        let remote = *(&raw const globals_retired::embedded_mode).cast::<bool>()
-            && !*(&raw const globals_retired::headless_mode).cast::<bool>();
+        let remote = *globals_retired::embedded_mode
+            .get()
+            .cast_const()
+            .cast::<bool>()
+            && !*globals_retired::headless_mode
+                .get()
+                .cast_const()
+                .cast::<bool>();
         if remote {
             host::startup_time_msg(c"waiting for UI".as_ptr());
             remote_ui_wait_for_attach();
             host::startup_time_msg(c"done waiting for UI".as_ptr());
             host::entry_save_window_height();
         }
-        *(&raw mut globals_retired::starting).cast::<i32>() = NO_BUFFERS;
+        *globals_retired::starting.get().cast::<i32>() = NO_BUFFERS;
         screenclear();
         win_new_screensize();
         host::startup_time_msg(c"clear screen".as_ptr());
@@ -325,7 +387,7 @@ unsafe fn configure(params: *mut Params, fname: *mut c_char) {
         host::startup_time_msg(c"init default mappings & autocommands".as_ptr());
         let none = !(*params).use_vimrc.is_null() && CStr::from_ptr((*params).use_vimrc) == c"NONE";
         if none {
-            *(&raw mut globals_retired::p_lpl).cast::<i32>() = i32::from((*params).clean);
+            *globals_retired::p_lpl.get().cast::<i32>() = i32::from((*params).clean);
         }
         commands::exe_pre_commands(params);
         if !none || (*params).clean {
@@ -340,19 +402,31 @@ unsafe fn configure(params: *mut Params, fname: *mut c_char) {
         load_plugins();
         (*params).window_layout =
             super::set_window_layout((*params).diff_mode != 0, (*params).window_layout);
-        if *(&raw const globals_retired::recoverymode).cast::<bool>() && fname.is_null() {
+        if *globals_retired::recoverymode
+            .get()
+            .cast_const()
+            .cast::<bool>()
+            && fname.is_null()
+        {
             host::entry_list_swap_files();
             host::os_exit(0);
         }
         set_init_3();
         host::startup_time_msg(c"inits 3".as_ptr());
         if (*params).no_swap_file != 0 {
-            *(&raw mut globals_retired::p_uc).cast::<i64>() = 0;
+            *globals_retired::p_uc.get().cast::<i64>() = 0;
         }
-        if *(&raw const globals_retired::silent_mode).cast::<bool>() {
-            *(&raw mut globals_retired::p_ut).cast::<i64>() = 1;
+        if *globals_retired::silent_mode
+            .get()
+            .cast_const()
+            .cast::<bool>()
+        {
+            *globals_retired::p_ut.get().cast::<i64>() = 1;
         }
-        let p_shada = *(&raw const globals_retired::p_shada).cast::<*const c_char>();
+        let p_shada = *globals_retired::p_shada
+            .get()
+            .cast_const()
+            .cast::<*const c_char>();
         if *p_shada != 0 {
             shada_read_everything(ptr::null(), false, true);
             host::startup_time_msg(c"reading ShaDa".as_ptr());
@@ -366,23 +440,34 @@ unsafe fn configure(params: *mut Params, fname: *mut c_char) {
 
 unsafe fn open_buffers(params: *mut Params) {
     unsafe {
-        *(&raw mut globals_retired::starting).cast::<i32>() = NO_BUFFERS;
-        *(&raw mut globals_retired::no_wait_return).cast::<i32>() = 0;
-        if !*(&raw const globals_retired::exmode_active).cast::<bool>() {
-            *(&raw mut globals_retired::msg_scroll).cast::<i32>() = 0;
+        *globals_retired::starting.get().cast::<i32>() = NO_BUFFERS;
+        *globals_retired::no_wait_return.get().cast::<i32>() = 0;
+        if !*globals_retired::exmode_active
+            .get()
+            .cast_const()
+            .cast::<bool>()
+        {
+            *globals_retired::msg_scroll.get().cast::<i32>() = 0;
         }
         if (*params).edit_type == EDIT_STDIN
-            && !*(&raw const globals_retired::recoverymode).cast::<bool>()
+            && !*globals_retired::recoverymode
+                .get()
+                .cast_const()
+                .cast::<bool>()
         {
             buffers::read_stdin();
         }
         setmouse();
         host::entry_redraw_window();
-        *(&raw mut globals_retired::no_wait_return).cast::<i32>() = 1;
+        *globals_retired::no_wait_return.get().cast::<i32>() = 1;
         windows::create_windows(params);
         host::startup_time_msg(c"opening buffers".as_ptr());
         host::entry_clear_swap_command();
-        if *(&raw const globals_retired::exmode_active).cast::<bool>() {
+        if *globals_retired::exmode_active
+            .get()
+            .cast_const()
+            .cast::<bool>()
+        {
             host::entry_last_line();
         }
         host::entry_buf_enter();
@@ -394,7 +479,10 @@ unsafe fn open_buffers(params: *mut Params) {
         }
         windows::edit_buffers(params);
         if (*params).diff_mode != 0 {
-            let mut win = *(&raw const globals_retired::firstwin).cast::<Window>();
+            let mut win = *globals_retired::firstwin
+                .get()
+                .cast_const()
+                .cast::<Window>();
             while !win.is_null() {
                 if host::entry_diff_window_valid(win) {
                     diff_win_options(win, true);
@@ -412,10 +500,10 @@ unsafe fn open_buffers(params: *mut Params) {
 
 unsafe fn enter(params: *mut Params, remote: bool) {
     unsafe {
-        *(&raw mut globals_retired::starting).cast::<i32>() = 0;
-        *(&raw mut globals_retired::RedrawingDisabled).cast::<i32>() = 0;
+        *globals_retired::starting.get().cast::<i32>() = 0;
+        *globals_retired::RedrawingDisabled.get().cast::<i32>() = 0;
         host::entry_redraw_all();
-        *(&raw mut globals_retired::no_wait_return).cast::<i32>() = 0;
+        *globals_retired::no_wait_return.get().cast::<i32>() = 0;
         do_autochdir();
         host::entry_vim_enter();
         host::startup_time_msg(c"VimEnter autocommands".as_ptr());
@@ -430,19 +518,28 @@ unsafe fn enter(params: *mut Params, remote: bool) {
             check_scrollbind(0, 0);
             host::startup_time_msg(c"diff scrollbinding".as_ptr());
         }
-        if *(&raw const globals_retired::restart_edit).cast::<i32>() != 0 {
+        if *globals_retired::restart_edit
+            .get()
+            .cast_const()
+            .cast::<i32>()
+            != 0
+        {
             host::entry_stuff_nop();
         }
         if host::entry_unnamed_clipboard() {
             eval_has_provider(c"clipboard".as_ptr().cast(), false);
         }
         if !(*params).luaf.is_null() {
-            *(&raw mut globals_retired::msg_scroll).cast::<i32>() = 1;
+            *globals_retired::msg_scroll.get().cast::<i32>() = 1;
             let ok = nlua_exec_file((*params).luaf.cast());
             host::startup_time_msg(c"executing Lua -l script".as_ptr());
-            if *(&raw const globals_retired::msg_didout).cast::<bool>() {
+            if *globals_retired::msg_didout
+                .get()
+                .cast_const()
+                .cast::<bool>()
+            {
                 crate::message::msg_putchar(i32::from(b'\n'));
-                *(&raw mut globals_retired::msg_didout).cast::<bool>() = false;
+                *globals_retired::msg_didout.get().cast::<bool>() = false;
             }
             super::getout(i32::from(!ok));
         }

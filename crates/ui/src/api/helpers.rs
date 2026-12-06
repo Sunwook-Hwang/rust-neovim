@@ -83,7 +83,9 @@ pub mod helpers_hf {
     }
     #[inline(always)]
     pub(crate) fn current_tab() -> *mut *mut c_void {
-        (&raw mut crate::startup::globals_retired::curtab).cast::<*mut c_void>()
+        crate::startup::globals_retired::curtab
+            .get()
+            .cast::<*mut c_void>()
     }
     #[inline(always)]
     pub(crate) fn max_line() -> i64 {
@@ -95,51 +97,75 @@ pub mod helpers_hf {
     }
     #[inline(always)]
     pub(crate) fn buffer_handles() -> *mut Map {
-        (&raw mut crate::startup::globals_retired::buffer_handles).cast::<Map>()
+        crate::startup::globals_retired::buffer_handles
+            .get()
+            .cast::<Map>()
     }
     #[inline(always)]
     pub(crate) fn window_handles() -> *mut Map {
-        (&raw mut crate::startup::globals_retired::window_handles).cast::<Map>()
+        crate::startup::globals_retired::window_handles
+            .get()
+            .cast::<Map>()
     }
     #[inline(always)]
     pub(crate) fn tabpage_handles() -> *mut Map {
-        (&raw mut crate::startup::globals_retired::tabpage_handles).cast::<Map>()
+        crate::startup::globals_retired::tabpage_handles
+            .get()
+            .cast::<Map>()
     }
     #[inline(always)]
     pub(crate) fn exception() -> *mut *mut c_void {
-        (&raw mut crate::startup::globals_retired::current_exception).cast::<*mut c_void>()
+        crate::startup::globals_retired::current_exception
+            .get()
+            .cast::<*mut c_void>()
     }
     #[inline(always)]
     pub(crate) fn messages() -> *mut *mut *mut c_void {
-        (&raw mut crate::startup::globals_retired::msg_list).cast::<*mut *mut c_void>()
+        crate::startup::globals_retired::msg_list
+            .get()
+            .cast::<*mut *mut c_void>()
     }
     #[inline(always)]
     pub(crate) fn interrupted() -> *mut bool {
-        (&raw mut crate::startup::globals_retired::got_int).cast::<bool>()
+        crate::startup::globals_retired::got_int
+            .get()
+            .cast::<bool>()
     }
     #[inline(always)]
     pub(crate) fn throwing() -> *mut bool {
-        (&raw mut crate::startup::globals_retired::did_throw).cast::<bool>()
+        crate::startup::globals_retired::did_throw
+            .get()
+            .cast::<bool>()
     }
     #[inline(always)]
     pub(crate) fn rethrow() -> *mut bool {
-        (&raw mut crate::startup::globals_retired::need_rethrow).cast::<bool>()
+        crate::startup::globals_retired::need_rethrow
+            .get()
+            .cast::<bool>()
     }
     #[inline(always)]
     pub(crate) fn emsg() -> *mut i32 {
-        (&raw mut crate::startup::globals_retired::did_emsg).cast::<i32>()
+        crate::startup::globals_retired::did_emsg
+            .get()
+            .cast::<i32>()
     }
     #[inline(always)]
     pub(crate) fn force_abort() -> *mut bool {
-        (&raw mut crate::startup::globals_retired::force_abort).cast::<bool>()
+        crate::startup::globals_retired::force_abort
+            .get()
+            .cast::<bool>()
     }
     #[inline(always)]
     pub(crate) fn try_level() -> *mut i32 {
-        (&raw mut crate::startup::globals_retired::trylevel).cast::<i32>()
+        crate::startup::globals_retired::trylevel
+            .get()
+            .cast::<i32>()
     }
     #[inline(always)]
     pub fn script() -> *mut ScriptContext {
-        (&raw mut crate::startup::globals_retired::current_sctx).cast::<ScriptContext>()
+        crate::startup::globals_retired::current_sctx
+            .get()
+            .cast::<ScriptContext>()
     }
     #[inline(always)]
     pub(crate) fn internal_vim() -> u64 {
@@ -163,7 +189,7 @@ pub mod helpers_hf {
     }
     #[inline(always)]
     pub(crate) fn scratch() -> *mut u8 {
-        (&raw mut crate::startup::globals_retired::IObuff).cast::<u8>()
+        crate::startup::globals_retired::IObuff.get().cast::<u8>()
     }
 }
 

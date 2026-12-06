@@ -389,7 +389,7 @@ pub(crate) unsafe extern "C" fn reovim_evaluator_script_dict(id: i32) -> *mut Di
 }
 
 pub(crate) unsafe extern "C" fn reovim_evaluator_resolve_context() {
-    unsafe { crate::upcalls::reovim_lua_set_sctx((&raw mut globals_retired::current_sctx).cast()) }
+    unsafe { crate::upcalls::reovim_lua_set_sctx(globals_retired::current_sctx.get().cast()) }
 }
 
 pub(crate) unsafe extern "C" fn reovim_evaluator_new_script(sid: *mut i32) {
@@ -562,7 +562,7 @@ pub mod eval_host_fns {
     }
     #[inline(always)]
     pub(crate) fn script_id() -> *mut i32 {
-        (&raw mut globals_retired::current_sctx).cast()
+        globals_retired::current_sctx.get().cast()
     }
     #[inline(always)]
     pub(crate) fn script_count() -> *const i32 {
@@ -570,7 +570,7 @@ pub mod eval_host_fns {
     }
     #[inline(always)]
     pub(crate) fn sandbox() -> *const i32 {
-        (&raw const globals_retired::sandbox).cast()
+        globals_retired::sandbox.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn illvar() -> *const u8 {
@@ -594,15 +594,15 @@ pub mod eval_host_fns {
     }
     #[inline(always)]
     pub(crate) fn no_hlsearch() -> *mut bool {
-        (&raw mut globals_retired::no_hlsearch).cast()
+        globals_retired::no_hlsearch.get().cast()
     }
     #[inline(always)]
     pub(crate) fn ignorecase() -> *const i32 {
-        (&raw const globals_retired::p_ic).cast()
+        globals_retired::p_ic.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn emsg_skip() -> *mut i32 {
-        (&raw mut globals_retired::emsg_skip).cast()
+        globals_retired::emsg_skip.get().cast()
     }
     #[inline(always)]
     pub(crate) fn textlock() -> *mut i32 {
@@ -636,11 +636,11 @@ pub mod eval_host_fns {
     }
     #[inline(always)]
     pub(crate) fn emsg_off() -> *mut i32 {
-        (&raw mut globals_retired::emsg_off).cast()
+        globals_retired::emsg_off.get().cast()
     }
     #[inline(always)]
     pub(crate) fn evaluate_context() -> *mut EvalArg {
-        (&raw mut globals_retired::EVALARG_EVALUATE).cast()
+        globals_retired::EVALARG_EVALUATE.get().cast()
     }
     #[inline(always)]
     pub(crate) fn list_end() -> *const u8 {
@@ -648,11 +648,11 @@ pub mod eval_host_fns {
     }
     #[inline(always)]
     pub(crate) fn cpoptions() -> *mut *mut u8 {
-        (&raw mut globals_retired::p_cpo).cast()
+        globals_retired::p_cpo.get().cast()
     }
     #[inline(always)]
     pub(crate) fn empty_option() -> *mut u8 {
-        (&raw mut globals_retired::empty_string_option).cast()
+        globals_retired::empty_string_option.get().cast()
     }
     #[inline(always)]
     pub fn gc() -> *const gc::GcHost {
@@ -672,7 +672,7 @@ pub mod eval_host_fns {
     }
     #[inline(always)]
     pub(crate) fn max_callback_depth() -> *const i64 {
-        (&raw const globals_retired::p_mfd).cast()
+        globals_retired::p_mfd.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn empty_func() -> *const u8 {
@@ -694,7 +694,7 @@ pub mod eval_host_fns {
     }
     #[inline(always)]
     pub(crate) fn need_clear_eos() -> *mut bool {
-        (&raw mut globals_retired::need_clr_eos).cast()
+        globals_retired::need_clr_eos.get().cast()
     }
     #[inline(always)]
     pub(crate) fn unknown_func() -> *const u8 {
@@ -726,15 +726,15 @@ pub mod eval_host_fns {
     }
     #[inline(always)]
     pub(crate) fn current_tab() -> *mut *mut c_void {
-        (&raw mut globals_retired::curtab).cast()
+        globals_retired::curtab.get().cast()
     }
     #[inline(always)]
     pub(crate) fn last_tab() -> *mut *mut c_void {
-        (&raw mut globals_retired::lastused_tabpage).cast()
+        globals_retired::lastused_tabpage.get().cast()
     }
     #[inline(always)]
     pub(crate) fn first_window() -> *mut *mut c_void {
-        (&raw mut globals_retired::firstwin).cast()
+        globals_retired::firstwin.get().cast()
     }
     #[inline(always)]
     pub(crate) fn list_argument() -> *const u8 {
@@ -817,7 +817,7 @@ pub mod var_runtime_host {
     }
     #[inline(always)]
     pub(crate) fn screen_column() -> *const i32 {
-        (&raw const globals_retired::sc_col).cast()
+        globals_retired::sc_col.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn completion() -> *mut VarCompletion {
@@ -833,7 +833,7 @@ pub mod var_runtime_host {
     }
     #[inline(always)]
     pub(crate) fn script_context() -> *mut parser::ScriptContext {
-        (&raw mut globals_retired::current_sctx).cast()
+        globals_retired::current_sctx.get().cast()
     }
     #[inline(always)]
     pub(crate) fn expr_indices() -> *const i32 {
@@ -845,19 +845,19 @@ pub mod var_runtime_host {
     }
     #[inline(always)]
     pub(crate) fn charconvert_expr() -> *mut *mut u8 {
-        (&raw mut globals_retired::p_ccv).cast()
+        globals_retired::p_ccv.get().cast()
     }
     #[inline(always)]
     pub(crate) fn diff_expr() -> *mut *mut u8 {
-        (&raw mut globals_retired::p_dex).cast()
+        globals_retired::p_dex.get().cast()
     }
     #[inline(always)]
     pub(crate) fn patch_expr() -> *mut *mut u8 {
-        (&raw mut globals_retired::p_pex).cast()
+        globals_retired::p_pex.get().cast()
     }
     #[inline(always)]
     pub(crate) fn verbose() -> *const i64 {
-        (&raw const globals_retired::p_verbose).cast()
+        globals_retired::p_verbose.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn invalid_argument() -> *const u8 {
@@ -865,7 +865,7 @@ pub mod var_runtime_host {
     }
     #[inline(always)]
     pub(crate) fn severe() -> *mut bool {
-        (&raw mut globals_retired::emsg_severe).cast()
+        globals_retired::emsg_severe.get().cast()
     }
     #[inline(always)]
     pub(crate) fn lvalue() -> *const lvalue::LValueHost {

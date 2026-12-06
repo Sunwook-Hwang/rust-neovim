@@ -82,10 +82,12 @@ crate::foundations::layout!(reovim_autocmd_trigger_saved_layout, SavedEvent {});
 /// `&pending_vimresume`
 pub(crate) const PENDING: *mut i32 = crate::autocmd::retired::pending_vimresume.get();
 /// `&starting`
-pub(crate) const STARTING: *const i32 =
-    (&raw const crate::startup::globals_retired::starting).cast();
+pub(crate) const STARTING: *const i32 = crate::startup::globals_retired::starting
+    .get()
+    .cast_const()
+    .cast();
 /// `&secure`
-pub(crate) const SECURE: *mut i32 = (&raw mut crate::startup::globals_retired::secure).cast();
+pub(crate) const SECURE: *mut i32 = crate::startup::globals_retired::secure.get().cast();
 /// `&reovim_autocmd_ui_recursive`
 pub(crate) const UI_RECURSIVE: *mut bool =
     crate::autocmd::retired::reovim_autocmd_ui_recursive.get();

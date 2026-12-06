@@ -187,7 +187,7 @@ unsafe extern "C" fn read_cb(
         reovim_tinput_flush(input);
         if eof {
             loop_state::reovim_event_loop_loop_schedule_fast(
-                (&raw mut crate::startup::globals_retired::main_loop).cast(),
+                crate::startup::globals_retired::main_loop.get().cast(),
                 Event {
                     handler: Some(done_event),
                     argv: [ptr::null_mut(); 10],

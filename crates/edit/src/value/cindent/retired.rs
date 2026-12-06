@@ -48,7 +48,7 @@ pub(super) fn curwin() -> *mut *mut c_void {
 }
 #[inline]
 pub(super) fn p_paste() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::p_paste).cast()
+    crate::startup::globals_retired::p_paste.get().cast()
 }
 #[allow(non_snake_case)]
 #[inline]

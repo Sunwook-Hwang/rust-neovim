@@ -53,7 +53,7 @@ unsafe fn padding(buffer: *mut u8, length: &mut usize, target: i64) {
 /// Prefix, ordered arrays and message storage/services obey the original uc_list contract.
 pub(crate) unsafe fn reovim_uc_list(name: *mut u8, name_length: usize) {
     unsafe {
-        let buffer = (&raw mut crate::startup::globals_retired::IObuff).cast::<u8>();
+        let buffer = crate::startup::globals_retired::IObuff.get().cast::<u8>();
         let mut found = false;
         retired::msg_ext_set_kind(c"list_cmd".as_ptr().cast());
         let global = retired::ucmds.get();
@@ -74,7 +74,11 @@ pub(crate) unsafe fn reovim_uc_list(name: *mut u8, name_length: usize) {
                 }
                 found = true;
                 retired::msg_putchar(b'\n' as i32);
-                if *(&raw const crate::startup::globals_retired::got_int).cast::<bool>() {
+                if *crate::startup::globals_retired::got_int
+                    .get()
+                    .cast_const()
+                    .cast::<bool>()
+                {
                     break;
                 }
                 let mut spaces = 4;
@@ -206,14 +210,23 @@ pub(crate) unsafe fn reovim_uc_list(name: *mut u8, name_length: usize) {
                         0
                     },
                 );
-                if *(&raw const crate::startup::globals_retired::p_verbose).cast::<i64>() > 0 {
+                if *crate::startup::globals_retired::p_verbose
+                    .get()
+                    .cast_const()
+                    .cast::<i64>()
+                    > 0
+                {
                     retired::last_set_msg(core::mem::transmute::<
                         crate::value::abi_types::ScriptContext,
                         crate::options::OptionContext,
                     >((*cmd).context));
                 }
                 retired::line_breakcheck();
-                if *(&raw const crate::startup::globals_retired::got_int).cast::<bool>() {
+                if *crate::startup::globals_retired::got_int
+                    .get()
+                    .cast_const()
+                    .cast::<bool>()
+                {
                     break;
                 }
                 i += 1;

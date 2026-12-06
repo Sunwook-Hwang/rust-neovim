@@ -62,8 +62,8 @@ provider!(eval_call_provider,reovim_provider_call,(key:*mut u8,method:*mut u8,ar
  unsafe{
   use super::retired::hosts;
   if !eval_has_provider(key,false){hosts::reovim_provider_diagnostic(3,key,ptr::null());return Value{kind:NUMBER,lock:0,data:Payload{number:0}};}
-  let scope = (&raw mut hosts::provider_caller_scope).cast::<CallerScope>();
-  let script = (&raw const hosts::current_sctx).cast::<parser::ScriptContext>();
+  let scope = hosts::provider_caller_scope.get().cast::<CallerScope>();
+  let script = hosts::current_sctx.get().cast_const().cast::<parser::ScriptContext>();
   let stack = (&raw const hosts::exestack).cast::<GArray>();
   let mut buffer=[0u8;256];let len=name(&mut buffer,b"provider#",key,b"#Call");let saved=*scope;
   *scope=CallerScope{script:*script,entry:*(*stack).data.cast::<StackEntry>().add(((*stack).len-1) as usize),filename:*hosts::autocmd_fname_ptr(),pattern:*hosts::autocmd_match_ptr(),full:*hosts::autocmd_fname_full_ptr(),buffer:*hosts::autocmd_bufnr_ptr(),call:userfunc::reovim_user_get_current_funccal().cast()};

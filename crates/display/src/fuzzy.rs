@@ -70,7 +70,12 @@ unsafe fn character_at(p: *const u8) -> i32 {
 unsafe fn lowercase_character(character: i32) -> i32 {
     unsafe {
         if character < 128
-            && *(&raw const crate::startup::globals_retired::cmp_flags).cast::<u32>() & 2 != 0
+            && *crate::startup::globals_retired::cmp_flags
+                .get()
+                .cast_const()
+                .cast::<u32>()
+                & 2
+                != 0
         {
             if (65..=90).contains(&character) {
                 character + 32
@@ -178,7 +183,12 @@ pub unsafe extern "C" fn reovim_compute_bonus_codepoint(previous: i32, character
             }
             let camel_case = if character < 128
                 && previous < 128
-                && *(&raw const crate::startup::globals_retired::cmp_flags).cast::<u32>() & 2 != 0
+                && *crate::startup::globals_retired::cmp_flags
+                    .get()
+                    .cast_const()
+                    .cast::<u32>()
+                    & 2
+                    != 0
             {
                 (65..=90).contains(&character) && (97..=122).contains(&previous)
             } else {
@@ -951,7 +961,7 @@ pub unsafe extern "C" fn reovim_search_for_fuzzy_match(
             if direction == 1 {
                 current.line += 1;
                 if current.line > line_count() {
-                    if *(&raw mut crate::startup::globals_retired::p_ws).cast::<i32>() != 0 {
+                    if *crate::startup::globals_retired::p_ws.get().cast::<i32>() != 0 {
                         current.line = 1;
                         looped = true;
                     } else {
@@ -961,7 +971,7 @@ pub unsafe extern "C" fn reovim_search_for_fuzzy_match(
             } else {
                 current.line -= 1;
                 if current.line < 1 {
-                    if *(&raw mut crate::startup::globals_retired::p_ws).cast::<i32>() != 0 {
+                    if *crate::startup::globals_retired::p_ws.get().cast::<i32>() != 0 {
                         current.line = line_count();
                         looped = true;
                     } else {

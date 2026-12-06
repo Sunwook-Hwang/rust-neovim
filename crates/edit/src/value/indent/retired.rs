@@ -219,7 +219,7 @@ pub(super) unsafe extern "C" fn native_edit_progress(count: i32, done: bool) {
     };
     unsafe {
         // snprintf(IObuff, IOSIZE, ...): the text always fits.
-        let buffer = (&raw mut IObuff).cast::<u8>();
+        let buffer = IObuff.get().cast::<u8>();
         ptr::copy_nonoverlapping(text.as_ptr(), buffer, text.len());
         *buffer.add(text.len()) = 0;
         let status: &CStr = if done { c"success" } else { c"running" };
@@ -273,12 +273,24 @@ pub(super) unsafe extern "C" fn native_text_too_long() {
 
 // Direct helpers for indent_options (previously IndentOptionHost).
 pub(crate) unsafe fn paste_flag() -> i32 {
-    unsafe { *(&raw const crate::startup::globals_retired::p_paste).cast::<i32>() }
+    unsafe {
+        *crate::startup::globals_retired::p_paste
+            .get()
+            .cast_const()
+            .cast::<i32>()
+    }
 }
 pub(crate) unsafe fn set_got_int_if_not_try() {
     unsafe {
-        if *(&raw const crate::startup::globals_retired::trylevel).cast::<i32>() == 0 {
-            *(&raw mut crate::startup::globals_retired::got_int).cast::<bool>() = true;
+        if *crate::startup::globals_retired::trylevel
+            .get()
+            .cast_const()
+            .cast::<i32>()
+            == 0
+        {
+            *crate::startup::globals_retired::got_int
+                .get()
+                .cast::<bool>() = true;
         }
     }
 }

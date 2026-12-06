@@ -139,10 +139,13 @@ unsafe fn win_hl_attr(wp: *mut c_void, hlf: i32) -> i32 {
         let ns = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(wp)
             .field(reovim_state::typed_refs::win::NS_HL_ATTR)
             .cast::<*const i32>();
-        let table = if !ns.is_null() && *(&raw const globals::ns_hl_fast).cast::<i32>() < 0 {
+        let table = if !ns.is_null() && *globals::ns_hl_fast.get().cast_const().cast::<i32>() < 0 {
             ns
         } else {
-            *(&raw const globals::hl_attr_active).cast::<*const i32>()
+            *globals::hl_attr_active
+                .get()
+                .cast_const()
+                .cast::<*const i32>()
         };
         *table.add(hlf as usize)
     }
@@ -166,7 +169,14 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn page_scroll(dir: i
     }
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn exec_recorded() -> bool {
-    unsafe { do_execreg(*(&raw const globals::reg_recorded).cast::<i32>(), 0, 0, 0) != 0 }
+    unsafe {
+        do_execreg(
+            *globals::reg_recorded.get().cast_const().cast::<i32>(),
+            0,
+            0,
+            0,
+        ) != 0
+    }
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn show_mode() {
     unsafe {
@@ -184,7 +194,7 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn clear_syntax_and_r
             .cast(),
         );
         // FOR_ALL_WINDOWS_IN_TAB(wp, curtab) starts at firstwin for the current tab.
-        let mut wp = *(&raw const globals::firstwin).cast::<*mut c_void>();
+        let mut wp = *globals::firstwin.get().cast_const().cast::<*mut c_void>();
         while !wp.is_null() {
             *at::<bool>(
                 *reovim_state::typed_refs::WindowRef::from_raw_unchecked(wp)
@@ -223,8 +233,8 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn find_par(
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn fdo_block_typed() -> bool {
     unsafe {
-        (*(&raw const globals::fdo_flags).cast::<u32>() & FDO_FLAG_BLOCK) != 0
-            && *(&raw const globals::KeyTyped).cast::<bool>()
+        (*globals::fdo_flags.get().cast_const().cast::<u32>() & FDO_FLAG_BLOCK) != 0
+            && *globals::KeyTyped.get().cast_const().cast::<bool>()
     }
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn mark_move(
@@ -234,10 +244,10 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn mark_move(
     unsafe { mark_move_to(fm.cast(), flags) }
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn fdo_has(flag: i32) -> bool {
-    unsafe { (*(&raw const globals::fdo_flags).cast::<u32>() & flag as u32) != 0 }
+    unsafe { (*globals::fdo_flags.get().cast_const().cast::<u32>() & flag as u32) != 0 }
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn key_typed() -> bool {
-    unsafe { *(&raw const globals::KeyTyped).cast::<bool>() }
+    unsafe { *globals::KeyTyped.get().cast_const().cast::<bool>() }
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn buf_quickfix() -> bool {
     unsafe { bt_quickfix(curbuf()) }
@@ -290,8 +300,8 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn search(
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn redraw_for_hlsearch() {
     unsafe {
-        if *(&raw const globals::p_hls).cast::<i32>() != 0
-            && !*(&raw const globals::no_hlsearch).cast::<bool>()
+        if *globals::p_hls.get().cast_const().cast::<i32>() != 0
+            && !*globals::no_hlsearch.get().cast_const().cast::<bool>()
             && win_hl_attr(curwin(), HLF_LC) != win_hl_attr(curwin(), HLF_L)
         {
             redraw_later(curwin(), UPD_SOME_VALID);
@@ -339,7 +349,7 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn literal() -> i32 {
     unsafe { get_literal(false) }
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn jop_view() -> bool {
-    unsafe { (*(&raw const globals::jop_flags).cast::<u32>() & OPT_JOP_FLAG_VIEW) != 0 }
+    unsafe { (*globals::jop_flags.get().cast_const().cast::<u32>() & OPT_JOP_FLAG_VIEW) != 0 }
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn get_mark(name: i32) -> *mut c_void {
     unsafe { mark_get(curbuf(), curwin(), ptr::null_mut(), K_MARK_ALL, name).cast() }
@@ -382,19 +392,22 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn read_select_regist
         *(&raw mut globals::no_mapping).cast::<i32>() += 1;
         let mut reg = plain_vgetc();
         // LANGMAP_ADJUST(reg, true)
-        if **(&raw const globals::p_langmap).cast::<*const u8>() != NUL
-            && (*(&raw const globals::p_lrm).cast::<i32>() != 0
-                || if *(&raw const globals::vgetc_busy).cast::<i32>() != 0 {
+        if **globals::p_langmap.get().cast_const().cast::<*const u8>() != NUL
+            && (*globals::p_lrm.get().cast_const().cast::<i32>() != 0
+                || if *globals::vgetc_busy.get().cast_const().cast::<i32>() != 0 {
                     typebuf_maplen() == 0
                 } else {
-                    *(&raw const globals::KeyTyped).cast::<bool>()
+                    *globals::KeyTyped.get().cast_const().cast::<bool>()
                 })
-            && *(&raw const globals::KeyStuffed).cast::<i32>() == 0
+            && *globals::KeyStuffed.get().cast_const().cast::<i32>() == 0
             && reg >= 0
         {
             reg = if reg < 256 {
                 i32::from(
-                    (*(&raw const globals::langmap_mapchar).cast::<[u8; 256]>())[reg as usize],
+                    (*globals::langmap_mapchar
+                        .get()
+                        .cast_const()
+                        .cast::<[u8; 256]>())[reg as usize],
                 )
             } else {
                 langmap_adjust_mb(reg)
@@ -405,12 +418,12 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn read_select_regist
             // the unnamed register is 0
             reg = 0;
         }
-        *(&raw mut globals::VIsual_select_reg).cast::<i32>() =
+        *globals::VIsual_select_reg.get().cast::<i32>() =
             if valid_yank_reg(reg, true) { reg } else { 0 };
     }
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn tildeop() -> bool {
-    unsafe { *(&raw const globals::p_to).cast::<i32>() != 0 }
+    unsafe { *globals::p_to.get().cast_const().cast::<i32>() != 0 }
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn is_change(op: i32) -> bool {
     unsafe { op_is_change(op) != 0 }
@@ -444,7 +457,7 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn one_right() -> boo
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn whichwrap_has(c: i32) -> bool {
     unsafe {
         !vim_strchr(
-            (*(&raw const globals::p_ww).cast::<*const c_char>()).cast(),
+            (*globals::p_ww.get().cast_const().cast::<*const c_char>()).cast(),
             c,
         )
         .is_null()
@@ -489,7 +502,7 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn record(c: i32) -> 
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn handle_k_event() {
     unsafe {
         state_handle_k_event();
-        *(&raw mut globals::finish_op).cast::<bool>() = false;
+        *globals::finish_op.get().cast::<bool>() = false;
     }
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn ve_all() -> bool {
@@ -541,7 +554,7 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn check_lnum() {
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn cpo_changew() -> bool {
     unsafe {
         !vim_strchr(
-            (*(&raw const globals::p_cpo).cast::<*const c_char>()).cast(),
+            (*globals::p_cpo.get().cast_const().cast::<*const c_char>()).cast(),
             CPO_CHANGEW,
         )
         .is_null()
@@ -604,8 +617,8 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn exit_hint() {
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn ex_normal_typebuf_empty() -> bool {
     unsafe {
-        *(&raw const globals::ex_normal_busy).cast::<i32>() != 0
-            && *(&raw const globals::typebuf_was_empty).cast::<bool>()
+        *globals::ex_normal_busy.get().cast_const().cast::<i32>() != 0
+            && *globals::typebuf_was_empty.get().cast_const().cast::<bool>()
     }
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn check_col() {
@@ -639,10 +652,10 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn coladvance_virtcol
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn visual_start_redraw() {
     unsafe {
-        if *(&raw const globals::p_smd).cast::<i32>() != 0
-            && *(&raw const globals::msg_silent).cast::<i32>() == 0
+        if *globals::p_smd.get().cast_const().cast::<i32>() != 0
+            && *globals::msg_silent.get().cast_const().cast::<i32>() == 0
         {
-            *(&raw mut globals::redraw_cmdline).cast::<bool>() = true; // show visual mode later
+            *globals::redraw_cmdline.get().cast::<bool>() = true; // show visual mode later
         }
         // Only need to redraw this line, unless still need to redraw an old
         // Visual area (when 'lazyredraw' is set).
@@ -666,13 +679,13 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn end_visual_save() 
     unsafe {
         setmouse();
         // Don't leave the cursor past the end of the line
-        *(&raw mut globals::mouse_dragging).cast::<i32>() = 0;
+        *globals::mouse_dragging.get().cast::<i32>() = 0;
         // Save the current VIsual area for '< and '> marks, and "gv"
-        *at::<i32>(curbuf(), 1448_usize) = *(&raw const globals::VIsual_mode).cast::<i32>();
-        *at::<Pos>(curbuf(), 1424_usize) = *(&raw const globals::VIsual).cast::<Pos>();
+        *at::<i32>(curbuf(), 1448_usize) = *globals::VIsual_mode.get().cast_const().cast::<i32>();
+        *at::<Pos>(curbuf(), 1424_usize) = *globals::VIsual.get().cast_const().cast::<Pos>();
         *at::<Pos>(curbuf(), 1436_usize) = *at::<Pos>(curwin(), 136_usize);
         *at::<i32>(curbuf(), 1452_usize) = *at::<i32>(curwin(), 148_usize);
-        *at::<i32>(curbuf(), 1456_usize) = *(&raw const globals::VIsual_mode).cast::<i32>();
+        *at::<i32>(curbuf(), 1456_usize) = *globals::VIsual_mode.get().cast_const().cast::<i32>();
     }
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn start_visual(c: i32) {
@@ -687,7 +700,7 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn typed() -> bool {
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn selectmode_has(c: i32) -> bool {
     unsafe {
         !vim_strchr(
-            (*(&raw const globals::p_slm).cast::<*const c_char>()).cast(),
+            (*globals::p_slm.get().cast_const().cast::<*const c_char>()).cast(),
             c,
         )
         .is_null()
@@ -783,7 +796,7 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn comment_leader(
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn show_search_count() -> bool {
     unsafe {
         crate::message::reovim_messaging()
-            && *(&raw const globals::msg_silent).cast::<i32>() == 0
+            && *globals::msg_silent.get().cast_const().cast::<i32>() == 0
             && !crate::options::reovim_shortmess(SHM_SEARCHCOUNT)
     }
 }
@@ -802,7 +815,7 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn update_diffs() {
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn finish_startup_timing() {
     unsafe {
-        if !(*(&raw const globals::time_fd).cast::<*mut c_void>()).is_null() {
+        if !(*globals::time_fd.get().cast_const().cast::<*mut c_void>()).is_null() {
             // TIME_MSG("first screen update"); its own NULL check is already satisfied.
             time_msg(c"first screen update".as_ptr().cast(), ptr::null());
             time_finish();

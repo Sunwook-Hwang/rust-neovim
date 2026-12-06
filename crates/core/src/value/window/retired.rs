@@ -140,7 +140,7 @@ pub unsafe extern "C" fn reovim_window_register_window(p: *mut c_void) {
     unsafe {
         let handle = p.cast::<u8>().add(WIN_HANDLE_OFFSET).cast::<i32>().read();
         let slot = map_put_ref_int_ptr_t(
-            (&raw mut window_handles).cast(),
+            window_handles.get().cast(),
             handle,
             ptr::null_mut(),
             ptr::null_mut(),
@@ -151,14 +151,14 @@ pub unsafe extern "C" fn reovim_window_register_window(p: *mut c_void) {
 pub unsafe extern "C" fn reovim_window_unregister_window(p: *mut c_void) {
     unsafe {
         let handle = p.cast::<u8>().add(WIN_HANDLE_OFFSET).cast::<i32>().read();
-        map_del_int_ptr_t((&raw mut window_handles).cast(), handle, ptr::null_mut());
+        map_del_int_ptr_t(window_handles.get().cast(), handle, ptr::null_mut());
     }
 }
 pub unsafe extern "C" fn reovim_window_register_tab(p: *mut c_void) {
     unsafe {
         let handle = p.cast::<u8>().add(TAB_HANDLE_OFFSET).cast::<i32>().read();
         let slot = map_put_ref_int_ptr_t(
-            (&raw mut tabpage_handles).cast(),
+            tabpage_handles.get().cast(),
             handle,
             ptr::null_mut(),
             ptr::null_mut(),
@@ -169,7 +169,7 @@ pub unsafe extern "C" fn reovim_window_register_tab(p: *mut c_void) {
 pub unsafe extern "C" fn reovim_window_delete_tab_handle(p: *mut c_void) {
     unsafe {
         let handle = p.cast::<u8>().add(TAB_HANDLE_OFFSET).cast::<i32>().read();
-        map_del_int_ptr_t((&raw mut tabpage_handles).cast(), handle, ptr::null_mut());
+        map_del_int_ptr_t(tabpage_handles.get().cast(), handle, ptr::null_mut());
     }
 }
 pub unsafe extern "C" fn reovim_window_layout_error(p: *mut c_void, kind: i32) {

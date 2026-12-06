@@ -486,7 +486,7 @@ pub(super) unsafe extern "C" fn reovim_shada_read(fp: *mut File, flags: i32) {
         let mut wanted = 0;
         if flags & 1 != 0 {
             wanted = (1 << 2) | (1 << 3) | (1 << 8) | (1 << 5) | (1 << 7);
-            if *(&raw mut crate::startup::globals_retired::p_hi).cast::<i64>() != 0 {
+            if *crate::startup::globals_retired::p_hi.get().cast::<i64>() != 0 {
                 wanted |= 1 << 4
             }
             if !reovim_find_shada_parameter(i32::from(b'!')).is_null() {
@@ -521,7 +521,7 @@ pub(super) unsafe extern "C" fn reovim_shada_read(fp: *mut File, flags: i32) {
                 reovim_shada_hms_init(
                     h,
                     idx as u8,
-                    (*(&raw mut crate::startup::globals_retired::p_hi).cast::<i64>()) as usize,
+                    (*crate::startup::globals_retired::p_hi.get().cast::<i64>()) as usize,
                     true,
                     true,
                 );

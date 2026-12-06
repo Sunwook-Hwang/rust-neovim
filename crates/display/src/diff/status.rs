@@ -228,7 +228,9 @@ pub unsafe extern "C" fn reovim_diff_redraw(folds: bool) {
         let tabs = diff_tabs();
         let mut other = ptr::null_mut();
         let (mut max_current, mut max_other) = (false, false);
-        *(&raw mut crate::startup::globals_retired::need_diff_redraw).cast::<bool>() = false;
+        *crate::startup::globals_retired::need_diff_redraw
+            .get()
+            .cast::<bool>() = false;
         let mut win = *crate::value::window::host::first_win();
         while !win.is_null() {
             if reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)

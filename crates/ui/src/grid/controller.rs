@@ -21,19 +21,21 @@ impl GridCtl {
     }
     #[inline(always)]
     pub(crate) fn chars(&self) -> *mut *mut u32 {
-        (&raw mut crate::startup::globals_retired::linebuf_char).cast()
+        crate::startup::globals_retired::linebuf_char.get().cast()
     }
     #[inline(always)]
     pub(crate) fn attrs(&self) -> *mut *mut i32 {
-        (&raw mut crate::startup::globals_retired::linebuf_attr).cast()
+        crate::startup::globals_retired::linebuf_attr.get().cast()
     }
     #[inline(always)]
     pub(crate) fn vcols(&self) -> *mut *mut i32 {
-        (&raw mut crate::startup::globals_retired::linebuf_vcol).cast()
+        crate::startup::globals_retired::linebuf_vcol.get().cast()
     }
     #[inline(always)]
     pub(crate) fn scratch(&self) -> *mut *mut c_void {
-        (&raw mut crate::startup::globals_retired::linebuf_scratch).cast()
+        crate::startup::globals_retired::linebuf_scratch
+            .get()
+            .cast()
     }
     #[inline(always)]
     pub(crate) fn grid(&self) -> *mut *mut Grid {
@@ -77,27 +79,42 @@ impl GridCtl {
     }
     #[inline(always)]
     pub(crate) fn full_screen(&self) -> *const bool {
-        (&raw const crate::startup::globals_retired::full_screen).cast()
+        crate::startup::globals_retired::full_screen
+            .get()
+            .cast_const()
+            .cast()
     }
     #[inline(always)]
     pub(crate) fn debug(&self) -> *const u32 {
-        (&raw const crate::startup::globals_retired::rdb_flags).cast()
+        crate::startup::globals_retired::rdb_flags
+            .get()
+            .cast_const()
+            .cast()
     }
     #[inline(always)]
     pub(crate) fn exmode(&self) -> *const bool {
-        (&raw const crate::startup::globals_retired::exmode_active).cast()
+        crate::startup::globals_retired::exmode_active
+            .get()
+            .cast_const()
+            .cast()
     }
     #[inline(always)]
     pub(crate) fn default(&self) -> *mut Grid {
-        (&raw mut crate::startup::globals_retired::default_grid).cast()
+        crate::startup::globals_retired::default_grid.get().cast()
     }
     #[inline(always)]
     pub(crate) fn arabic(&self) -> *const i32 {
-        (&raw const crate::startup::globals_retired::p_arshape).cast()
+        crate::startup::globals_retired::p_arshape
+            .get()
+            .cast_const()
+            .cast()
     }
     #[inline(always)]
     pub(crate) fn bidi(&self) -> *const i32 {
-        (&raw const crate::startup::globals_retired::p_tbidi).cast()
+        crate::startup::globals_retired::p_tbidi
+            .get()
+            .cast_const()
+            .cast()
     }
     #[inline(always)]
     pub(crate) fn last_handle(&self) -> *mut i32 {
@@ -105,15 +122,18 @@ impl GridCtl {
     }
     #[inline(always)]
     pub(crate) fn resizing(&self) -> *const bool {
-        (&raw const crate::startup::globals_retired::resizing_screen).cast()
+        crate::startup::globals_retired::resizing_screen
+            .get()
+            .cast_const()
+            .cast()
     }
     #[inline(always)]
     pub(crate) fn message_grid(&self) -> *mut Grid {
-        (&raw mut crate::startup::globals_retired::msg_grid).cast()
+        crate::startup::globals_retired::msg_grid.get().cast()
     }
     #[inline(always)]
     pub(crate) fn default_hl(&self) -> *mut *mut i32 {
-        (&raw mut crate::startup::globals_retired::hl_attr_active).cast()
+        crate::startup::globals_retired::hl_attr_active.get().cast()
     }
 }
 use crate::ffi::libc_ext::abort;

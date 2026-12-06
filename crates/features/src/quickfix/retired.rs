@@ -56,28 +56,35 @@ macro_rules! global_ptr {
             (&raw mut globals_retired::$sym).cast()
         }
     };
+
+    (cell $fn_name:ident, $sym:ident, $ty:ty) => {
+        #[inline]
+        pub(super) fn $fn_name() -> *mut $ty {
+            globals_retired::$sym.get().cast()
+        }
+    };
 }
-global_ptr!(iobuff_ptr, IObuff, u8);
-global_ptr!(key_typed_ptr, KeyTyped, bool);
-global_ptr!(got_int_ptr, got_int, bool);
+global_ptr!(cell iobuff_ptr, IObuff, u8);
+global_ptr!(cell key_typed_ptr, KeyTyped, bool);
+global_ptr!(cell got_int_ptr, got_int, bool);
 global_ptr!(textlock_ptr, textlock, i32);
-global_ptr!(p_efm_ptr, p_efm, *mut u8);
-global_ptr!(p_qftf_ptr, p_qftf, *mut u8);
-global_ptr!(p_swb_ptr, p_swb, *mut u8);
-global_ptr!(swb_flags_ptr, swb_flags, u32);
-global_ptr!(p_hh_ptr, p_hh, i64);
-global_ptr!(fdo_flags_ptr, fdo_flags, u32);
-global_ptr!(must_redraw_ptr, must_redraw, i32);
-global_ptr!(p_ef_ptr, p_ef, *mut u8);
-global_ptr!(p_menc_ptr, p_menc, *mut u8);
-global_ptr!(p_shq_ptr, p_shq, *mut u8);
-global_ptr!(p_sp_ptr, p_sp, *mut u8);
-global_ptr!(p_mef_ptr, p_mef, *mut u8);
-global_ptr!(p_gp_ptr, p_gp, *mut u8);
-global_ptr!(p_gefm_ptr, p_gefm, *mut u8);
-global_ptr!(p_cpo_ptr, p_cpo, *mut u8);
-global_ptr!(p_mls_ptr, p_mls, i64);
-global_ptr!(p_ic_ptr, p_ic, i32);
+global_ptr!(cell p_efm_ptr, p_efm, *mut u8);
+global_ptr!(cell p_qftf_ptr, p_qftf, *mut u8);
+global_ptr!(cell p_swb_ptr, p_swb, *mut u8);
+global_ptr!(cell swb_flags_ptr, swb_flags, u32);
+global_ptr!(cell p_hh_ptr, p_hh, i64);
+global_ptr!(cell fdo_flags_ptr, fdo_flags, u32);
+global_ptr!(cell must_redraw_ptr, must_redraw, i32);
+global_ptr!(cell p_ef_ptr, p_ef, *mut u8);
+global_ptr!(cell p_menc_ptr, p_menc, *mut u8);
+global_ptr!(cell p_shq_ptr, p_shq, *mut u8);
+global_ptr!(cell p_sp_ptr, p_sp, *mut u8);
+global_ptr!(cell p_mef_ptr, p_mef, *mut u8);
+global_ptr!(cell p_gp_ptr, p_gp, *mut u8);
+global_ptr!(cell p_gefm_ptr, p_gefm, *mut u8);
+global_ptr!(cell p_cpo_ptr, p_cpo, *mut u8);
+global_ptr!(cell p_mls_ptr, p_mls, i64);
+global_ptr!(cell p_ic_ptr, p_ic, i32);
 
 #[inline]
 pub(super) fn dict_number_buffer_ptr() -> *mut u8 {
@@ -276,6 +283,6 @@ pub unsafe extern "C" fn f_setqflist(argvars: *mut Value, rettv: *mut Value, _fp
 pub unsafe extern "C" fn qf_init_stack() {
     // SAFETY: Runs on the editor thread during startup with initialized `p_chi`.
     unsafe {
-        super::reovim_qf_init_stack(*(&raw const globals_retired::p_chi).cast::<i64>() as i32)
+        super::reovim_qf_init_stack(*globals_retired::p_chi.get().cast_const().cast::<i64>() as i32)
     }
 }

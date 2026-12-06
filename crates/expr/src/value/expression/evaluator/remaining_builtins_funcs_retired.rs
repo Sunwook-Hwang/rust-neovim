@@ -29,7 +29,7 @@ pub static reovim_remaining_expand_constants: [i32; 7] = [69, 32, 256, 0, 2, 6, 
 
 /// The `'wrapscan'` option cell the search-flag parser toggles.
 pub(super) fn search_wrapscan() -> *mut i32 {
-    (&raw mut p_ws).cast()
+    p_ws.get().cast()
 }
 
 pub use super::reovim_remaining_function_name as get_function_name;

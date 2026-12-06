@@ -22,31 +22,43 @@ pub struct Screen;
 impl Screen {
     #[inline(always)]
     pub(crate) fn interrupted(&self) -> *mut bool {
-        (&raw mut crate::startup::globals_retired::got_int).cast()
+        crate::startup::globals_retired::got_int.get().cast()
     }
     #[inline(always)]
     pub(crate) fn display_flags(&self) -> *const u32 {
-        (&raw const crate::startup::globals_retired::dy_flags).cast()
+        crate::startup::globals_retired::dy_flags
+            .get()
+            .cast_const()
+            .cast()
     }
     #[inline(always)]
     pub(crate) fn dollar_column(&self) -> *const i32 {
-        (&raw const crate::startup::globals_retired::dollar_vcol).cast()
+        crate::startup::globals_retired::dollar_vcol
+            .get()
+            .cast_const()
+            .cast()
     }
     #[inline(always)]
     pub(crate) fn must_redraw(&self) -> *mut i32 {
-        (&raw mut crate::startup::globals_retired::must_redraw).cast()
+        crate::startup::globals_retired::must_redraw.get().cast()
     }
     #[inline(always)]
     pub(crate) fn ruler(&self) -> *const i32 {
-        (&raw const crate::startup::globals_retired::p_ru).cast()
+        crate::startup::globals_retired::p_ru
+            .get()
+            .cast_const()
+            .cast()
     }
     #[inline(always)]
     pub(crate) fn redraw_cmdline(&self) -> *mut bool {
-        (&raw mut crate::startup::globals_retired::redraw_cmdline).cast()
+        crate::startup::globals_retired::redraw_cmdline.get().cast()
     }
     #[inline(always)]
     pub(crate) fn redraw_tabline(&self) -> *const bool {
-        (&raw const crate::startup::globals_retired::redraw_tabline).cast()
+        crate::startup::globals_retired::redraw_tabline
+            .get()
+            .cast_const()
+            .cast()
     }
     #[inline(always)]
     pub(crate) fn state(&self) -> *const i32 {
@@ -54,15 +66,21 @@ impl Screen {
     }
     #[inline(always)]
     pub(crate) fn ruler_column(&self) -> *mut i32 {
-        (&raw mut crate::startup::globals_retired::ru_col).cast()
+        crate::startup::globals_retired::ru_col.get().cast()
     }
     #[inline(always)]
     pub(crate) fn showcmd(&self) -> *const i32 {
-        (&raw const crate::startup::globals_retired::p_sc).cast()
+        crate::startup::globals_retired::p_sc
+            .get()
+            .cast_const()
+            .cast()
     }
     #[inline(always)]
     pub(crate) fn showcmd_location(&self) -> *const *mut u8 {
-        (&raw const crate::startup::globals_retired::p_sloc).cast()
+        crate::startup::globals_retired::p_sloc
+            .get()
+            .cast_const()
+            .cast()
     }
     #[inline(always)]
     pub(crate) fn columns(&self) -> *const i32 {
@@ -70,27 +88,33 @@ impl Screen {
     }
     #[inline(always)]
     pub(crate) fn default_view(&self) -> *const c_void {
-        (&raw const crate::startup::globals_retired::default_gridview).cast()
+        crate::startup::globals_retired::default_gridview
+            .get()
+            .cast_const()
+            .cast()
     }
     #[inline(always)]
     pub(crate) fn compatibility(&self) -> *const *mut u8 {
-        (&raw const crate::startup::globals_retired::p_cpo).cast()
+        crate::startup::globals_retired::p_cpo
+            .get()
+            .cast_const()
+            .cast()
     }
     #[inline(always)]
     pub(crate) fn message_row(&self) -> *mut i32 {
-        (&raw mut crate::startup::globals_retired::msg_row).cast()
+        crate::startup::globals_retired::msg_row.get().cast()
     }
     #[inline(always)]
     pub(crate) fn message_col(&self) -> *mut i32 {
-        (&raw mut crate::startup::globals_retired::msg_col).cast()
+        crate::startup::globals_retired::msg_col.get().cast()
     }
     #[inline(always)]
     pub(crate) fn default_grid(&self) -> *mut crate::compositor::Grid {
-        (&raw mut crate::startup::globals_retired::default_grid).cast()
+        crate::startup::globals_retired::default_grid.get().cast()
     }
     #[inline(always)]
     pub(crate) fn message_grid(&self) -> *mut crate::compositor::Grid {
-        (&raw mut crate::startup::globals_retired::msg_grid).cast()
+        crate::startup::globals_retired::msg_grid.get().cast()
     }
     #[inline(always)]
     pub(crate) fn rows(&self) -> *const i32 {
@@ -98,39 +122,63 @@ impl Screen {
     }
     #[inline(always)]
     pub(crate) fn tab_click_definitions(&self) -> *mut *mut c_void {
-        (&raw mut crate::startup::globals_retired::tab_page_click_defs).cast()
+        crate::startup::globals_retired::tab_page_click_defs
+            .get()
+            .cast()
     }
     #[inline(always)]
     pub(crate) fn tab_click_count(&self) -> *mut usize {
-        (&raw mut crate::startup::globals_retired::tab_page_click_defs_size).cast()
+        crate::startup::globals_retired::tab_page_click_defs_size
+            .get()
+            .cast()
     }
     #[inline(always)]
     pub(crate) fn updating_screen(&self) -> *const bool {
-        (&raw const crate::startup::globals_retired::updating_screen).cast()
+        crate::startup::globals_retired::updating_screen
+            .get()
+            .cast_const()
+            .cast()
     }
     #[inline(always)]
     pub fn redrawing_disabled(&self) -> *mut i32 {
-        (&raw mut crate::startup::globals_retired::RedrawingDisabled).cast()
+        crate::startup::globals_retired::RedrawingDisabled
+            .get()
+            .cast()
     }
     #[inline(always)]
     pub(crate) fn visual_mode(&self) -> *const i32 {
-        (&raw const crate::startup::globals_retired::VIsual_mode).cast()
+        crate::startup::globals_retired::VIsual_mode
+            .get()
+            .cast_const()
+            .cast()
     }
     #[inline(always)]
     pub(crate) fn show_mode_option(&self) -> *const i32 {
-        (&raw const crate::startup::globals_retired::p_smd).cast()
+        crate::startup::globals_retired::p_smd
+            .get()
+            .cast_const()
+            .cast()
     }
     #[inline(always)]
     pub(crate) fn edit_submode(&self) -> *const *mut u8 {
-        (&raw const crate::startup::globals_retired::edit_submode).cast()
+        crate::startup::globals_retired::edit_submode
+            .get()
+            .cast_const()
+            .cast()
     }
     #[inline(always)]
     pub fn lazyredraw(&self) -> *const i32 {
-        (&raw const crate::startup::globals_retired::p_lz).cast()
+        crate::startup::globals_retired::p_lz
+            .get()
+            .cast_const()
+            .cast()
     }
     #[inline(always)]
     pub(crate) fn do_redraw(&self) -> *const bool {
-        (&raw const crate::startup::globals_retired::do_redraw).cast()
+        crate::startup::globals_retired::do_redraw
+            .get()
+            .cast_const()
+            .cast()
     }
 }
 unsafe fn field<T>(p: *mut c_void, offset: usize) -> *mut T {

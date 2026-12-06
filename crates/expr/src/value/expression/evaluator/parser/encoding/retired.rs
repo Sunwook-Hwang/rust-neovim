@@ -100,7 +100,7 @@ pub(crate) unsafe extern "C" fn reovim_codec_path(
 ) -> *const u8 {
     use crate::message::{FormatArg, format_to_buf};
     unsafe {
-        let buffer = (&raw mut IObuff).cast::<u8>();
+        let buffer = IObuff.get().cast::<u8>();
         match kind {
             0 => format_to_buf(
                 buffer,

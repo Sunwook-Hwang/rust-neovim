@@ -38,32 +38,39 @@ macro_rules! global_ptr {
             (&raw mut globals_retired::$sym).cast()
         }
     };
+
+    (cell $fn_name:ident, $sym:ident, $ty:ty) => {
+        #[inline]
+        pub(super) fn $fn_name() -> *mut $ty {
+            globals_retired::$sym.get().cast()
+        }
+    };
 }
-global_ptr!(p_tl_ptr, p_tl, i64);
-global_ptr!(p_tr_ptr, p_tr, i32);
-global_ptr!(p_hlg_ptr, p_hlg, *mut u8);
-global_ptr!(p_enc_ptr, p_enc, *mut u8);
-global_ptr!(p_ic_ptr, p_ic, i32);
-global_ptr!(p_sft_ptr, p_sft, i32);
-global_ptr!(p_verbose_ptr, p_verbose, i64);
-global_ptr!(p_tags_ptr, p_tags, *mut u8);
-global_ptr!(p_hf_ptr, p_hf, *mut u8);
-global_ptr!(p_tbs_ptr, p_tbs, i32);
-global_ptr!(p_tgst_ptr, p_tgst, i32);
+global_ptr!(cell p_tl_ptr, p_tl, i64);
+global_ptr!(cell p_tr_ptr, p_tr, i32);
+global_ptr!(cell p_hlg_ptr, p_hlg, *mut u8);
+global_ptr!(cell p_enc_ptr, p_enc, *mut u8);
+global_ptr!(cell p_ic_ptr, p_ic, i32);
+global_ptr!(cell p_sft_ptr, p_sft, i32);
+global_ptr!(cell p_verbose_ptr, p_verbose, i64);
+global_ptr!(cell p_tags_ptr, p_tags, *mut u8);
+global_ptr!(cell p_hf_ptr, p_hf, *mut u8);
+global_ptr!(cell p_tbs_ptr, p_tbs, i32);
+global_ptr!(cell p_tgst_ptr, p_tgst, i32);
 global_ptr!(curbuf_ptr, curbuf, *mut c_void);
 global_ptr!(curwin_ptr, curwin, *mut c_void);
-global_ptr!(vim_ignored_ptr, vim_ignored, i32);
+global_ptr!(cell vim_ignored_ptr, vim_ignored, i32);
 global_ptr!(state_ptr, State, i32);
-global_ptr!(got_int_ptr, got_int, bool);
-global_ptr!(tc_flags_ptr, tc_flags, u32);
-global_ptr!(emsg_off_ptr, emsg_off, i32);
-global_ptr!(g_tag_at_cursor_ptr, g_tag_at_cursor, bool);
-global_ptr!(g_do_tagpreview_ptr, g_do_tagpreview, i32);
-global_ptr!(iobuff_ptr, IObuff, u8);
-global_ptr!(keep_help_flag_ptr, keep_help_flag, bool);
-global_ptr!(magic_overruled_ptr, magic_overruled, i32);
-global_ptr!(sandbox_ptr, sandbox, i32);
-global_ptr!(postponed_split_flags_ptr, postponed_split_flags, i32);
+global_ptr!(cell got_int_ptr, got_int, bool);
+global_ptr!(cell tc_flags_ptr, tc_flags, u32);
+global_ptr!(cell emsg_off_ptr, emsg_off, i32);
+global_ptr!(cell g_tag_at_cursor_ptr, g_tag_at_cursor, bool);
+global_ptr!(cell g_do_tagpreview_ptr, g_do_tagpreview, i32);
+global_ptr!(cell iobuff_ptr, IObuff, u8);
+global_ptr!(cell keep_help_flag_ptr, keep_help_flag, bool);
+global_ptr!(cell magic_overruled_ptr, magic_overruled, i32);
+global_ptr!(cell sandbox_ptr, sandbox, i32);
+global_ptr!(cell postponed_split_flags_ptr, postponed_split_flags, i32);
 
 #[inline]
 pub(super) fn dict_number_buffer_ptr() -> *mut u8 {

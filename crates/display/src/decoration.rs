@@ -57,31 +57,38 @@ impl DecorProviders {
     }
     #[inline(always)]
     pub(crate) fn running(&self) -> *mut bool {
-        (&raw mut crate::startup::globals_retired::decor_state)
+        crate::startup::globals_retired::decor_state
+            .get()
             .wrapping_byte_add(core::mem::offset_of!(DecorState, running_provider))
             .cast()
     }
     #[inline(always)]
     pub(crate) fn current_end(&self) -> *const i32 {
-        (&raw const crate::startup::globals_retired::decor_state)
+        crate::startup::globals_retired::decor_state
+            .get()
+            .cast_const()
             .wrapping_byte_add(core::mem::offset_of!(DecorState, current_end))
             .cast()
     }
     #[inline(always)]
     pub(crate) fn future_begin(&self) -> *const i32 {
-        (&raw const crate::startup::globals_retired::decor_state)
+        crate::startup::globals_retired::decor_state
+            .get()
+            .cast_const()
             .wrapping_byte_add(core::mem::offset_of!(DecorState, future_begin))
             .cast()
     }
     #[inline(always)]
     pub(crate) fn ranges_size(&self) -> *const usize {
-        (&raw const crate::startup::globals_retired::decor_state)
+        crate::startup::globals_retired::decor_state
+            .get()
+            .cast_const()
             .wrapping_byte_add(core::mem::offset_of!(DecorState, indices.size))
             .cast()
     }
     #[inline(always)]
     pub(crate) fn active_namespace(&self) -> *mut i32 {
-        (&raw mut crate::startup::globals_retired::ns_hl_active).cast()
+        crate::startup::globals_retired::ns_hl_active.get().cast()
     }
 }
 const ACTIVE: i32 = 1;
@@ -760,7 +767,7 @@ pub struct Decorations;
 impl Decorations {
     #[inline(always)]
     pub(crate) fn items(&self) -> *mut NativeVec<SignHighlight> {
-        (&raw mut crate::startup::globals_retired::decor_items).cast()
+        crate::startup::globals_retired::decor_items.get().cast()
     }
     #[inline(always)]
     pub(crate) fn freelist(&self) -> *mut u32 {
@@ -776,13 +783,16 @@ impl Decorations {
     }
     #[inline(always)]
     pub(crate) fn running(&self) -> *const bool {
-        (&raw const crate::startup::globals_retired::decor_state)
+        crate::startup::globals_retired::decor_state
+            .get()
+            .cast_const()
             .wrapping_byte_add(core::mem::offset_of!(DecorState, running_provider))
             .cast()
     }
     #[inline(always)]
     pub(crate) fn state_window(&self) -> *mut *mut c_void {
-        (&raw mut crate::startup::globals_retired::decor_state)
+        crate::startup::globals_retired::decor_state
+            .get()
             .wrapping_byte_add(core::mem::offset_of!(DecorState, window))
             .cast()
     }

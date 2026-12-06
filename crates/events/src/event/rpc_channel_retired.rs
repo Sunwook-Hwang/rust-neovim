@@ -25,35 +25,44 @@ pub(crate) const UV_EPIPE: i32 = -32;
 
 #[inline(always)]
 pub fn main_loop_ptr() -> *mut c_void {
-    (&raw mut main_loop).cast()
+    main_loop.get().cast()
 }
 #[inline(always)]
 pub(crate) fn events() -> *mut *mut q::Queue {
-    (&raw mut main_loop).wrapping_byte_add(LOOP_EVENTS).cast()
+    main_loop.get().wrapping_byte_add(LOOP_EVENTS).cast()
 }
 #[inline(always)]
 pub(crate) fn fast_events() -> *mut *mut q::Queue {
-    (&raw mut main_loop)
-        .wrapping_byte_add(LOOP_FAST_EVENTS)
-        .cast()
+    main_loop.get().wrapping_byte_add(LOOP_FAST_EVENTS).cast()
 }
 #[inline(always)]
 pub(crate) fn before_blocking() -> *mut *mut q::Queue {
-    (&raw mut crate::startup::globals_retired::ch_before_blocking_events).cast::<*mut q::Queue>()
+    crate::startup::globals_retired::ch_before_blocking_events
+        .get()
+        .cast::<*mut q::Queue>()
 }
 #[inline(always)]
 pub(crate) fn resize_events_ptr() -> *mut *mut q::Queue {
-    (&raw mut resize_events).cast()
+    resize_events.get().cast()
 }
 #[inline(always)]
 pub(crate) fn ui_attached() -> *const bool {
-    (&raw const crate::startup::globals_retired::ui_client_attached).cast::<bool>()
+    crate::startup::globals_retired::ui_client_attached
+        .get()
+        .cast_const()
+        .cast::<bool>()
 }
 #[inline(always)]
 pub(crate) fn ui_channel() -> *const u64 {
-    (&raw const crate::startup::globals_retired::ui_client_channel_id).cast::<u64>()
+    crate::startup::globals_retired::ui_client_channel_id
+        .get()
+        .cast_const()
+        .cast::<u64>()
 }
 #[inline(always)]
 pub(crate) fn ui_error_exit() -> *const i32 {
-    (&raw const crate::startup::globals_retired::ui_client_error_exit).cast::<i32>()
+    crate::startup::globals_retired::ui_client_error_exit
+        .get()
+        .cast_const()
+        .cast::<i32>()
 }

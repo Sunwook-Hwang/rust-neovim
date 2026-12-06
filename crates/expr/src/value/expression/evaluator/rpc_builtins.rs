@@ -183,10 +183,12 @@ pub unsafe extern "C" fn reovim_rpc_request(args: *mut Value, result: *mut Value
         let mut full = false;
         let mut buffer_number = 0;
         let mut entry = core::mem::MaybeUninit::<userfunc::SavedCall>::uninit();
-        let scope =
-            (&raw mut super::retired::hosts::provider_caller_scope).cast::<provider::CallerScope>();
-        let current_script =
-            (&raw mut super::retired::hosts::current_sctx).cast::<parser::ScriptContext>();
+        let scope = super::retired::hosts::provider_caller_scope
+            .get()
+            .cast::<provider::CallerScope>();
+        let current_script = super::retired::hosts::current_sctx
+            .get()
+            .cast::<parser::ScriptContext>();
         let stack = (&raw mut super::retired::hosts::exestack).cast::<GArray>();
         if nesting != 0 {
             script.write(*current_script);

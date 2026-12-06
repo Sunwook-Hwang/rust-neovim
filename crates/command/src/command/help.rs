@@ -21,53 +21,79 @@ fn ids() -> *const i32 {
 }
 #[inline(always)]
 fn io() -> *mut u8 {
-    (&raw mut crate::startup::globals_retired::IObuff).cast::<u8>()
+    crate::startup::globals_retired::IObuff.get().cast::<u8>()
 }
 const IO_SIZE: usize = 1025;
 #[inline(always)]
 fn name() -> *mut u8 {
-    (&raw mut crate::startup::globals_retired::NameBuff).cast::<u8>()
+    crate::startup::globals_retired::NameBuff.get().cast::<u8>()
 }
 const PATH_SIZE: usize = 4096;
 #[inline(always)]
 fn language() -> *const *mut u8 {
-    (&raw const crate::startup::globals_retired::p_hlg).cast::<*mut u8>()
+    crate::startup::globals_retired::p_hlg
+        .get()
+        .cast_const()
+        .cast::<*mut u8>()
 }
 #[inline(always)]
 fn runtime() -> *const *mut u8 {
-    (&raw const crate::startup::globals_retired::p_rtp).cast::<*mut u8>()
+    crate::startup::globals_retired::p_rtp
+        .get()
+        .cast_const()
+        .cast::<*mut u8>()
 }
 #[inline(always)]
 fn helpfile() -> *const *mut u8 {
-    (&raw const crate::startup::globals_retired::p_hf).cast::<*mut u8>()
+    crate::startup::globals_retired::p_hf
+        .get()
+        .cast_const()
+        .cast::<*mut u8>()
 }
 #[inline(always)]
 fn key_typed() -> *mut bool {
-    (&raw mut crate::startup::globals_retired::KeyTyped).cast::<bool>()
+    crate::startup::globals_retired::KeyTyped
+        .get()
+        .cast::<bool>()
 }
 #[inline(always)]
 fn restart() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::restart_edit).cast::<i32>()
+    crate::startup::globals_retired::restart_edit
+        .get()
+        .cast::<i32>()
 }
 #[inline(always)]
 fn modifier_tab() -> *const i32 {
-    ((&raw const crate::startup::globals_retired::cmdmod).cast::<u8>())
-        .wrapping_byte_add(8)
-        .cast()
+    (crate::startup::globals_retired::cmdmod
+        .get()
+        .cast_const()
+        .cast::<u8>())
+    .wrapping_byte_add(8)
+    .cast()
 }
 #[inline(always)]
 fn modifier_split() -> *const i32 {
-    ((&raw const crate::startup::globals_retired::cmdmod).cast::<u8>())
-        .wrapping_byte_add(4)
-        .cast()
+    (crate::startup::globals_retired::cmdmod
+        .get()
+        .cast_const()
+        .cast::<u8>())
+    .wrapping_byte_add(4)
+    .cast()
 }
 #[inline(always)]
 fn modifier_flags() -> *const i32 {
-    ((&raw const crate::startup::globals_retired::cmdmod).cast::<u8>()).cast()
+    (crate::startup::globals_retired::cmdmod
+        .get()
+        .cast_const()
+        .cast::<u8>())
+    .cast()
 }
 #[inline(always)]
 fn split_below() -> *const i32 {
-    (&raw const crate::startup::globals_retired::p_sb).cast::<i32>()
+    crate::startup::globals_retired::p_sb
+        .get()
+        .cast_const()
+        .cast::<i32>()
 }
 #[inline(always)]
 fn columns() -> *const i32 {
@@ -75,11 +101,17 @@ fn columns() -> *const i32 {
 }
 #[inline(always)]
 fn height() -> *const i64 {
-    (&raw const crate::startup::globals_retired::p_hh).cast::<i64>()
+    crate::startup::globals_retired::p_hh
+        .get()
+        .cast_const()
+        .cast::<i64>()
 }
 #[inline(always)]
 fn interrupted() -> *const bool {
-    (&raw const crate::startup::globals_retired::got_int).cast::<bool>()
+    crate::startup::globals_retired::got_int
+        .get()
+        .cast_const()
+        .cast::<bool>()
 }
 unsafe fn help_error(kind: i32, a: *const u8, b: *const u8) {
     use crate::message::FormatArg;

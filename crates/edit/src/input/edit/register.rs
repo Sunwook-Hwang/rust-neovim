@@ -14,7 +14,10 @@ pub unsafe extern "C" fn reovim_ins_reg(_host: *const core::ffi::c_void) {
     unsafe {
         let mut redraw = false;
         let mut literal = 0;
-        let visual = *(&raw const crate::startup::globals_retired::VIsual_active).cast::<bool>();
+        let visual = *crate::startup::globals_retired::VIsual_active
+            .get()
+            .cast_const()
+            .cast::<bool>();
         *crate::input::edit::retired::pc_status.get().cast::<i32>() = 0;
         if crate::input::edit::text::redrawing() && !buffer::reovim_char_avail() {
             super::redraw::reovim_ins_redraw(false);
@@ -31,10 +34,14 @@ pub unsafe extern "C" fn reovim_ins_reg(_host: *const core::ffi::c_void) {
         }
         *crate::input::buffer::buffer_hf::no_mapping() -= 1;
         *crate::input::buffer::buffer_hf::allow_keys() -= 1;
-        *(&raw mut crate::startup::globals_retired::no_u_sync).cast::<i32>() += 1;
+        *crate::startup::globals_retired::no_u_sync
+            .get()
+            .cast::<i32>() += 1;
         if name == 61 {
             let saved = *cursor();
-            *(&raw mut crate::startup::globals_retired::u_sync_once).cast::<i32>() = 2;
+            *crate::startup::globals_retired::u_sync_once
+                .get()
+                .cast::<i32>() = 2;
             name = register::reovim_get_expr_register();
             *cursor() = saved;
             crate::input::edit::text::check_cursor(
@@ -64,21 +71,37 @@ pub unsafe extern "C" fn reovim_ins_reg(_host: *const core::ffi::c_void) {
             } else if register::reovim_insert_reg(name, ptr::null_mut(), literal != 0) == 0 {
                 crate::input::edit::movement::beep(BEEP_FLAGS);
                 redraw = true;
-            } else if *(&raw const crate::startup::globals_retired::stop_insert_mode).cast::<bool>()
+            } else if *crate::startup::globals_retired::stop_insert_mode
+                .get()
+                .cast_const()
+                .cast::<bool>()
             {
                 redraw = true;
             }
         }
-        *(&raw mut crate::startup::globals_retired::no_u_sync).cast::<i32>() -= 1;
-        if *(&raw mut crate::startup::globals_retired::u_sync_once).cast::<i32>() == 1 {
+        *crate::startup::globals_retired::no_u_sync
+            .get()
+            .cast::<i32>() -= 1;
+        if *crate::startup::globals_retired::u_sync_once
+            .get()
+            .cast::<i32>()
+            == 1
+        {
             *crate::input::edit::edit_hf::need_undo().cast_mut() = true;
         }
-        *(&raw mut crate::startup::globals_retired::u_sync_once).cast::<i32>() = 0;
+        *crate::startup::globals_retired::u_sync_once
+            .get()
+            .cast::<i32>() = 0;
         if redraw || buffer::reovim_stuff_empty() {
             super::ui::reovim_edit_unputchar();
         }
         crate::input::edit::text::clear_show();
-        if !visual && *(&raw const crate::startup::globals_retired::VIsual_active).cast::<bool>() {
+        if !visual
+            && *crate::startup::globals_retired::VIsual_active
+                .get()
+                .cast_const()
+                .cast::<bool>()
+        {
             end_visual();
         }
     }

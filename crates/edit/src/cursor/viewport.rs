@@ -5,11 +5,17 @@ use crate::value::mbyte::Position;
 use core::{ffi::c_void, ptr};
 #[inline]
 pub(super) fn scrolljump_ptr() -> *const i64 {
-    (&raw const crate::startup::globals_retired::p_sj).cast()
+    crate::startup::globals_retired::p_sj
+        .get()
+        .cast_const()
+        .cast()
 }
 #[inline]
 fn visual_active_ptr() -> *const bool {
-    (&raw const crate::startup::globals_retired::VIsual_active).cast()
+    crate::startup::globals_retired::VIsual_active
+        .get()
+        .cast_const()
+        .cast()
 }
 #[inline]
 fn current_buf_ptr() -> *mut *mut c_void {
@@ -77,7 +83,10 @@ pub(crate) unsafe fn col_off2(w: *mut c_void) -> i32 {
                 != 0
             || *status != 0)
             && !crate::text_unicode::reovim_text_strchr(
-                *(&raw const crate::startup::globals_retired::p_cpo).cast::<*mut u8>(),
+                *crate::startup::globals_retired::p_cpo
+                    .get()
+                    .cast_const()
+                    .cast::<*mut u8>(),
                 i32::from(b'n'),
             )
             .is_null()
@@ -120,7 +129,10 @@ pub(crate) unsafe fn col_offsets(w: *mut c_void) -> (i32, i32) {
                 * 2;
         let continuation = if number != 0
             && !crate::text_unicode::reovim_text_strchr(
-                *(&raw const crate::startup::globals_retired::p_cpo).cast::<*mut u8>(),
+                *crate::startup::globals_retired::p_cpo
+                    .get()
+                    .cast_const()
+                    .cast::<*mut u8>(),
                 i32::from(b'n'),
             )
             .is_null()

@@ -37,20 +37,32 @@ fn resolve_exit_status(
 unsafe fn set_exiting(val: bool) {
     // SAFETY: Accessed on the editor main thread during process exit.
     unsafe {
-        *(&raw mut crate::startup::globals_retired::exiting).cast::<bool>() = val;
+        *crate::startup::globals_retired::exiting
+            .get()
+            .cast::<bool>() = val;
     }
 }
 
 #[inline]
 unsafe fn ui_client_channel_id() -> u64 {
     // SAFETY: Accessed on the editor main thread during process exit.
-    unsafe { *(&raw const crate::startup::globals_retired::ui_client_channel_id).cast::<u64>() }
+    unsafe {
+        *crate::startup::globals_retired::ui_client_channel_id
+            .get()
+            .cast_const()
+            .cast::<u64>()
+    }
 }
 
 #[inline]
 unsafe fn used_stdin() -> bool {
     // SAFETY: Accessed on the editor main thread during process exit.
-    unsafe { *(&raw const crate::startup::globals_retired::used_stdin).cast::<bool>() }
+    unsafe {
+        *crate::startup::globals_retired::used_stdin
+            .get()
+            .cast_const()
+            .cast::<bool>()
+    }
 }
 
 /// # Safety
@@ -136,7 +148,9 @@ pub unsafe extern "C" fn reovim_os_exit(
         let client_id = ui_client_channel_id();
         let client_status = if client_id != 0 {
             ui_client_stop();
-            *(&raw mut crate::startup::globals_retired::ui_client_exit_status).cast::<i32>()
+            *crate::startup::globals_retired::ui_client_exit_status
+                .get()
+                .cast::<i32>()
         } else {
             crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
             ui_call_stop();

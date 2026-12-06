@@ -15,8 +15,16 @@ unsafe fn characters(buffer: *mut u8, line: i32) -> i32 {
             0,
             false,
             hosts::utf8proc_grapheme_break_stateful,
-            *(&raw const crate::startup::globals_retired::p_arshape).cast::<i32>() != 0
-                && *(&raw const crate::startup::globals_retired::p_tbidi).cast::<i32>() == 0,
+            *crate::startup::globals_retired::p_arshape
+                .get()
+                .cast_const()
+                .cast::<i32>()
+                != 0
+                && *crate::startup::globals_retired::p_tbidi
+                    .get()
+                    .cast_const()
+                    .cast::<i32>()
+                    == 0,
         )
     }
 }
@@ -82,7 +90,7 @@ pub unsafe extern "C" fn reovim_var2fpos(
         } else if *name == b'v' && *name.add(1) == 0 {
             ptr::copy(
                 if hosts::visual_active() && window == hosts::curwin().cast::<u8>() {
-                    (&raw const hosts::VIsual).cast::<Position>()
+                    hosts::VIsual.get().cast_const().cast::<Position>()
                 } else {
                     cursor
                 },

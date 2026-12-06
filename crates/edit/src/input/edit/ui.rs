@@ -63,8 +63,8 @@ macro_rules! ui {
  };
 }
 ui!(reovim_edit_putchar,(character:i32,highlight:bool)->(),_h,{
- if (*window().add(ALLOCATED_CHARACTERS).cast::<*mut u32>()).is_null()&&(*(&raw const crate::startup::globals_retired::default_grid).cast::<crate::value::abi_types::ScreenGrid>()).chars.is_null(){return;}
- update_top(window().cast());validate_cursor(window().cast());let attr=if highlight{*(*(&raw const crate::startup::globals_retired::hl_attr_active).cast::<*const i32>()).add(HIGHLIGHT_INDEX as usize)}else{0};
+ if (*window().add(ALLOCATED_CHARACTERS).cast::<*mut u32>()).is_null()&&(*crate::startup::globals_retired::default_grid.get().cast_const().cast::<crate::value::abi_types::ScreenGrid>()).chars.is_null(){return;}
+ update_top(window().cast());validate_cursor(window().cast());let attr=if highlight{*(*crate::startup::globals_retired::hl_attr_active.get().cast_const().cast::<*const i32>()).add(HIGHLIGHT_INDEX as usize)}else{0};
  *crate::input::edit::retired::pc_row.get().cast::<i32>()= *window().add(ROW).cast::<i32>();*crate::input::edit::retired::pc_status.get().cast::<i32>()=0;grid_start(window().add(GRID).cast(),*crate::input::edit::retired::pc_row.get().cast::<i32>());
  if *window().add(RIGHTLEFT).cast::<i32>()!=0{
   *crate::input::edit::retired::pc_col.get().cast::<i32>()= *window().add(WIDTH).cast::<i32>()-1-*window().add(COLUMN).cast::<i32>();
@@ -85,15 +85,15 @@ ui!(reovim_display_dollar,(column:i32)->(),h,{
 let column=column.max(0);
  if !crate::input::edit::text::redrawing(){return;}let saved=(*cursor()).col;(*cursor()).col=column;
  let line=super::arrow::current_line();(*cursor()).col-=crate::value::mbyte::reovim_utf_head_off(line,line.add(column as usize));
- columns(window().cast(),0);if *window().add(COLUMN).cast::<i32>()<*window().add(WIDTH).cast::<i32>(){reovim_edit_putchar(36,false);*(&raw mut crate::startup::globals_retired::dollar_vcol).cast::<i32>()= *window().add(VIRTUAL_COLUMN).cast::<i32>();}(*cursor()).col=saved;
+ columns(window().cast(),0);if *window().add(COLUMN).cast::<i32>()<*window().add(WIDTH).cast::<i32>(){reovim_edit_putchar(36,false);*crate::startup::globals_retired::dollar_vcol.get().cast::<i32>()= *window().add(VIRTUAL_COLUMN).cast::<i32>();}(*cursor()).col=saved;
 });
 ui!(reovim_undisplay_dollar,()->(),_h,{
- if *(&raw mut crate::startup::globals_retired::dollar_vcol).cast::<i32>()<0{return;}*(&raw mut crate::startup::globals_retired::dollar_vcol).cast::<i32>()= -1;crate::input::edit::arrow::redraw_line(window().cast(),(*cursor()).line);
+ if *crate::startup::globals_retired::dollar_vcol.get().cast::<i32>()<0{return;}*crate::startup::globals_retired::dollar_vcol.get().cast::<i32>()= -1;crate::input::edit::arrow::redraw_line(window().cast(),(*cursor()).line);
 });
 ui!(reovim_get_nolist_virtcol,()->i32,_h,{
 let buf= *window().add(WINDOW_BUFFER).cast::<*mut u8>();
  if buf.is_null()||(*buf.add(BUFFER_FILE).cast::<*mut c_void>()).is_null()||(*cursor()).line>*buf.add(crate::input::edit::arrow::LINE_COUNT_OFFSET).cast::<i32>(){return 0;}
- if *window().add(LIST).cast::<i32>()!=0{let mut p= *(&raw const crate::startup::globals_retired::p_cpo).cast::<*const u8>();let mut found=false;while *p!=0{if *p==b'L'{found=true;break;}p=p.add(1);}
+ if *window().add(LIST).cast::<i32>()!=0{let mut p= *crate::startup::globals_retired::p_cpo.get().cast_const().cast::<*const u8>();let mut found=false;while *p!=0{if *p==b'L'{found=true;break;}p=p.add(1);}
  if !found{return crate::input::edit::movement::start_column(cursor());}}
  validate_virtual(window().cast());*window().add(VIRTUAL_COLUMN).cast::<i32>()
 });

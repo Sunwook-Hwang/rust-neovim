@@ -34,7 +34,7 @@ pub(super) const fn spawn_failed() -> *const u8 {
     (&raw const e_api_spawn_failed).cast()
 }
 pub(super) const fn first_buffer() -> *mut *mut c_void {
-    (&raw mut firstbuf).cast()
+    firstbuf.get().cast()
 }
 
 /// `CALLBACK_NONE` (typval_defs.h): only `type = kCallbackNone` (0) is set.

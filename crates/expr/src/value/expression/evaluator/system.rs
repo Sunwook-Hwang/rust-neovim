@@ -113,7 +113,7 @@ if (*stderr).buffered && (*stderr).callback.kind==0{(*stderr).dict=options;}(*op
 
 system!(find_job,reovim_system_find_job,(id:u64,show:bool)->*mut u8,{
  unsafe{
-  let channels = (&raw mut hosts::channels).cast::<crate::maps::Map>();
+  let channels = hosts::channels.get().cast::<crate::maps::Map>();
   let empty=ptr::null_mut::<u8>();let slot=crate::maps::reovim_map_get(channels,ptr::addr_of!(id).cast(),8,1,core::mem::size_of::<*mut u8>(),ptr::addr_of!(empty).cast());let channel=*slot.cast::<*mut u8>();
   if channel.is_null() || *channel.add(CHANNEL_TYPE).cast::<i32>()!=PROCESS_TYPE || hosts::proc_is_stopped(channel.add(CHANNEL_PROCESS).cast()){
    if show{hosts::reovim_system_diagnostic(if !channel.is_null() && *channel.add(CHANNEL_TYPE).cast::<i32>()!=PROCESS_TYPE{3}else{4},ptr::null());}ptr::null_mut()

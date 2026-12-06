@@ -47,11 +47,11 @@ fn pum_state() -> *mut State {
 }
 #[inline(always)]
 fn pum_want() -> *mut Want {
-    (&raw mut globals_retired::pum_want).cast()
+    globals_retired::pum_want.get().cast()
 }
 #[inline(always)]
 fn pum_grid() -> *mut Grid {
-    (&raw mut globals_retired::pum_grid).cast()
+    globals_retired::pum_grid.get().cast()
 }
 #[inline(always)]
 fn grid_host() -> *const crate::grid::controller::GridCtl {
@@ -337,7 +337,10 @@ unsafe fn compute_size_cached(changed: bool) {
         let widths = crate::value::mbyte::retired::reovim_width_options();
         let grid = &*grid_host();
         let arabic = *grid.arabic() != 0 && *grid.bidi() == 0;
-        let uhex = (*(&raw const crate::startup::globals_retired::dy_flags).cast::<u32>()
+        let uhex = (*crate::startup::globals_retired::dy_flags
+            .get()
+            .cast_const()
+            .cast::<u32>()
             & crate::unicode::DY_FLAG_UHEX)
             != 0;
         let opts_key = crate::unicode::DisplayWidthKey::from_options(&widths, arabic, uhex);
@@ -483,7 +486,7 @@ unsafe fn vertical(
     // SAFETY: Caller invokes on the main editor thread with valid window/global state.
     unsafe {
         let s = pum_state();
-        let p_ph = *(&raw const globals_retired::p_ph).cast::<i64>();
+        let p_ph = *globals_retired::p_ph.get().cast_const().cast::<i64>();
         let place_above = should_place_above(size, cursor, above, below, border, p_ph);
         (*s).above = place_above;
         let is_cmd = *(&raw const globals_retired::State).cast::<i32>() & COMMAND_MODE != 0
@@ -511,7 +514,10 @@ unsafe fn vertical(
                             .read(reovim_state::typed_refs::win::WROW),
                 )
             };
-            let cmdline_row = *(&raw const globals_retired::cmdline_row).cast::<i32>();
+            let cmdline_row = *globals_retired::cmdline_row
+                .get()
+                .cast_const()
+                .cast::<i32>();
             compute_vertical_below(VerticalBelowInput {
                 size,
                 cursor,
@@ -530,8 +536,8 @@ unsafe fn vertical(
 unsafe fn aligned_width(width: i32, available: i32) -> bool {
     // SAFETY: Caller invokes on the main editor thread with valid popupmenu globals.
     unsafe {
-        let p_pw = *(&raw const globals_retired::p_pw).cast::<i64>();
-        let p_pmw = *(&raw const globals_retired::p_pmw).cast::<i64>();
+        let p_pw = *globals_retired::p_pw.get().cast_const().cast::<i64>();
+        let p_pmw = *globals_retired::p_pmw.get().cast_const().cast::<i64>();
         let (final_width, fits) = compute_aligned_width(width, p_pw, p_pmw, available);
         (*pum_state()).width = final_width;
         fits
@@ -558,7 +564,7 @@ unsafe fn horizontal(target: *mut c_void, cursor: i32, border: i32) {
         if aligned_width(desired, available) {
             return;
         }
-        if available as i64 > *(&raw const globals_retired::p_pw).cast::<i64>() {
+        if available as i64 > *globals_retired::p_pw.get().cast_const().cast::<i64>() {
             (*s).width = available;
             return;
         }
@@ -567,8 +573,8 @@ unsafe fn horizontal(target: *mut c_void, cursor: i32, border: i32) {
         } else {
             available += cursor;
         }
-        if available as i64 > *(&raw const globals_retired::p_pw).cast::<i64>() {
-            (*s).width = *(&raw const globals_retired::p_pw).cast::<i64>() as i32 + 1;
+        if available as i64 > *globals_retired::p_pw.get().cast_const().cast::<i64>() {
+            (*s).width = *globals_retired::p_pw.get().cast_const().cast::<i64>() as i32 + 1;
             (*s).col = if (*s).rightleft {
                 (*s).width + (*s).scrollbar + border
             } else {
@@ -849,7 +855,7 @@ unsafe fn grid_puts_with_attrs(
 }
 unsafe fn align_order(order: *mut i32) {
     unsafe {
-        let flags = *(&raw const globals_retired::cia_flags).cast::<u32>();
+        let flags = *globals_retired::cia_flags.get().cast_const().cast::<u32>();
         *order = if flags == 0 { 0 } else { (flags / 100) as i32 };
         *order.add(1) = if flags == 0 {
             1
@@ -914,7 +920,7 @@ unsafe fn undisplay(immediate: bool) {
         PUM_SIZE_CACHE.with_borrow_mut(|cache| cache.clear_session());
         (*pum_state()).visible = false;
         (*pum_state()).array = ptr::null_mut();
-        *(&raw mut globals_retired::must_redraw_pum).cast::<bool>() = false;
+        *globals_retired::must_redraw_pum.get().cast::<bool>() = false;
         if immediate {
             check_clear();
         }
@@ -950,9 +956,9 @@ unsafe fn position_at_mouse(minimum_width: i32) {
             *(&raw const globals_retired::Columns).cast::<i32>(),
         );
         let (mut grid, mut row, mut col) = (
-            *(&raw const globals_retired::mouse_grid).cast::<i32>(),
-            *(&raw const globals_retired::mouse_row).cast::<i32>(),
-            *(&raw const globals_retired::mouse_col).cast::<i32>(),
+            *globals_retired::mouse_grid.get().cast_const().cast::<i32>(),
+            *globals_retired::mouse_row.get().cast_const().cast::<i32>(),
+            *globals_retired::mouse_col.get().cast_const().cast::<i32>(),
         );
         (*s).window_row_offset = 0;
         (*s).window_col_offset = 0;
@@ -1028,9 +1034,9 @@ unsafe fn select_mouse() {
     unsafe {
         let s = pum_state();
         let (mut grid, mut row, mut col) = (
-            *(&raw const globals_retired::mouse_grid).cast::<i32>(),
-            *(&raw const globals_retired::mouse_row).cast::<i32>(),
-            *(&raw const globals_retired::mouse_col).cast::<i32>(),
+            *globals_retired::mouse_grid.get().cast_const().cast::<i32>(),
+            *globals_retired::mouse_row.get().cast_const().cast::<i32>(),
+            *globals_retired::mouse_col.get().cast_const().cast::<i32>(),
         );
         if grid == 0 {
             crate::cursor::mouse::reovim_mouse_find_win_outer(&mut grid, &mut row, &mut col);
@@ -1225,17 +1231,27 @@ unsafe fn display(
             let current = *crate::value::window::host::current_win();
             let command = *(&raw const globals_retired::State).cast::<i32>() & COMMAND_MODE != 0;
             let mut above = 0;
-            let mut below = (*(&raw const globals_retired::cmdline_row).cast::<i32>()).max(
+            let mut below = (*globals_retired::cmdline_row
+                .get()
+                .cast_const()
+                .cast::<i32>())
+            .max(
                 reovim_state::typed_refs::WindowRef::from_raw_unchecked(current)
                     .read(reovim_state::typed_refs::win::ROW)
                     + reovim_state::typed_refs::WindowRef::from_raw_unchecked(current)
                         .read(reovim_state::typed_refs::win::VIEW_HEIGHT),
             );
             if command {
-                below = *(&raw const globals_retired::cmdline_row).cast::<i32>();
+                below = *globals_retired::cmdline_row
+                    .get()
+                    .cast_const()
+                    .cast::<i32>();
             }
             let target = if command {
-                *(&raw const globals_retired::cmdline_win).cast::<*mut c_void>()
+                *globals_retired::cmdline_win
+                    .get()
+                    .cast_const()
+                    .cast::<*mut c_void>()
             } else {
                 current
             };
@@ -1244,8 +1260,10 @@ unsafe fn display(
             let mut row;
             let mut col;
             if command {
-                let command_window =
-                    *(&raw const globals_retired::cmdline_win).cast::<*mut c_void>();
+                let command_window = *globals_retired::cmdline_win
+                    .get()
+                    .cast_const()
+                    .cast::<*mut c_void>();
                 let external_command = *crate::ui::ui_hf::extensions();
                 row = if !command_window.is_null() {
                     reovim_state::typed_refs::WindowRef::from_raw_unchecked(command_window)
@@ -1253,7 +1271,10 @@ unsafe fn display(
                 } else if external_command {
                     0
                 } else {
-                    *(&raw const globals_retired::cmdline_row).cast::<i32>()
+                    *globals_retired::cmdline_row
+                        .get()
+                        .cast_const()
+                        .cast::<i32>()
                 };
                 col = (if command_window.is_null() {
                     0
@@ -1521,7 +1542,7 @@ unsafe fn set_info(selected: i32, info: *mut u8, scratch: *mut c_void) -> *mut c
         }
         crate::autocmd::retired::block_autocmds();
         *crate::value::window::host::redrawing_disabled() += 1;
-        *(&raw mut globals_retired::no_u_sync).cast::<i32>() += 1;
+        *globals_retired::no_u_sync.get().cast::<i32>() += 1;
         let mut window = crate::value::window::reovim_win_float_find_preview();
         if window.is_null() {
             window = crate::value::window::reovim_win_float_create_preview(false, true);
@@ -1543,7 +1564,7 @@ unsafe fn set_info(selected: i32, info: *mut u8, scratch: *mut c_void) -> *mut c
         let mut line = 0;
         let mut width = 0;
         preview_text(window, info, &mut line, &mut width);
-        *(&raw mut globals_retired::no_u_sync).cast::<i32>() -= 1;
+        *globals_retired::no_u_sync.get().cast::<i32>() -= 1;
         *crate::value::window::host::redrawing_disabled() -= 1;
         crate::screen::reovim_redraw_later(window, REDRAW_NOT_VALID);
         if !adjust_info(window, width, scratch) {
@@ -1580,9 +1601,15 @@ unsafe fn show_menu(
         (*state).size = 0;
         let mode = crate::menu::execution::reovim_get_menu_mode_flag(
             *(&raw const globals_retired::State).cast::<i32>(),
-            *(&raw const crate::startup::globals_retired::VIsual_active).cast::<bool>(),
-            *(&raw const globals_retired::VIsual_select).cast::<bool>(),
-            *(&raw const globals_retired::finish_op).cast::<bool>(),
+            *crate::startup::globals_retired::VIsual_active
+                .get()
+                .cast_const()
+                .cast::<bool>(),
+            *globals_retired::VIsual_select
+                .get()
+                .cast_const()
+                .cast::<bool>(),
+            *globals_retired::finish_op.get().cast_const().cast::<bool>(),
         );
         let mut entry = (*menu).children;
         while !entry.is_null() {
@@ -1630,7 +1657,7 @@ unsafe fn show_menu(
         position_at_mouse(20);
         (*state).selected = -1;
         (*state).first = 0;
-        if *(&raw const globals_retired::p_mousemev).cast::<i32>() == 0 {
+        if *globals_retired::p_mousemev.get().cast_const().cast::<i32>() == 0 {
             mouse_event_option(true);
         }
         loop {
@@ -1685,7 +1712,7 @@ unsafe fn show_menu(
         }
         reovim_base::allocation::ops::free(array.cast());
         undisplay(true);
-        if *(&raw const globals_retired::p_mousemev).cast::<i32>() == 0 {
+        if *globals_retired::p_mousemev.get().cast_const().cast::<i32>() == 0 {
             mouse_event_option(false);
         }
     }
@@ -1704,12 +1731,16 @@ unsafe fn make_popup(
                 .cast::<u8>()
                 .add(crate::value::window::WIN_GRIDVIEW)
                 .cast::<crate::grid::controller::View>();
-            *(&raw const globals_retired::mouse_row)
+            *globals_retired::mouse_row
+                .get()
+                .cast_const()
                 .cast::<i32>()
                 .cast_mut() = (*view).row
                 + reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
                     .read(reovim_state::typed_refs::win::WROW);
-            *(&raw const globals_retired::mouse_col)
+            *globals_retired::mouse_col
+                .get()
+                .cast_const()
                 .cast::<i32>()
                 .cast_mut() = (*view).col
                 + if reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
@@ -1726,18 +1757,26 @@ unsafe fn make_popup(
                         .read(reovim_state::typed_refs::win::WCOL)
                 };
             if *crate::ui::ui_hf::extensions().add(6) {
-                *(&raw const globals_retired::mouse_grid)
+                *globals_retired::mouse_grid
+                    .get()
+                    .cast_const()
                     .cast::<i32>()
                     .cast_mut() = (*(*view).target).handle;
             } else if (*view).target != (*grid_host()).default() {
-                *(&raw const globals_retired::mouse_grid)
+                *globals_retired::mouse_grid
+                    .get()
+                    .cast_const()
                     .cast::<i32>()
                     .cast_mut() = 0;
-                *(&raw const globals_retired::mouse_row)
+                *globals_retired::mouse_row
+                    .get()
+                    .cast_const()
                     .cast::<i32>()
                     .cast_mut() += reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
                     .read(reovim_state::typed_refs::win::ROW);
-                *(&raw const globals_retired::mouse_col)
+                *globals_retired::mouse_col
+                    .get()
+                    .cast_const()
                     .cast::<i32>()
                     .cast_mut() += reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
                     .read(reovim_state::typed_refs::win::COL);
@@ -1837,16 +1876,16 @@ unsafe fn set_selected(selected: i32, repeat: i32, scratch: *mut c_void) -> bool
                 if floating {
                     crate::autocmd::retired::block_autocmds();
                 }
-                *(&raw mut globals_retired::g_do_tagpreview).cast::<i32>() = 3;
-                if *(&raw const globals_retired::p_pvh).cast::<i64>() > 0
-                    && *(&raw const globals_retired::p_pvh).cast::<i64>()
-                        < *(&raw mut globals_retired::g_do_tagpreview).cast::<i32>() as i64
+                *globals_retired::g_do_tagpreview.get().cast::<i32>() = 3;
+                if *globals_retired::p_pvh.get().cast_const().cast::<i64>() > 0
+                    && *globals_retired::p_pvh.get().cast_const().cast::<i64>()
+                        < *globals_retired::g_do_tagpreview.get().cast::<i32>() as i64
                 {
-                    *(&raw mut globals_retired::g_do_tagpreview).cast::<i32>() =
-                        *(&raw const globals_retired::p_pvh).cast::<i64>() as i32;
+                    *globals_retired::g_do_tagpreview.get().cast::<i32>() =
+                        *globals_retired::p_pvh.get().cast_const().cast::<i64>() as i32;
                 }
                 *crate::value::window::host::redrawing_disabled() += 1;
-                *(&raw mut globals_retired::no_u_sync).cast::<i32>() += 1;
+                *globals_retired::no_u_sync.get().cast::<i32>() += 1;
                 if !floating {
                     resized = crate::command::printing::reovim_tag_prepare_preview(false);
                 } else {
@@ -1859,9 +1898,9 @@ unsafe fn set_selected(selected: i32, repeat: i32, scratch: *mut c_void) -> bool
                         resized = true;
                     }
                 }
-                *(&raw mut globals_retired::no_u_sync).cast::<i32>() -= 1;
+                *globals_retired::no_u_sync.get().cast::<i32>() -= 1;
                 *crate::value::window::host::redrawing_disabled() -= 1;
-                *(&raw mut globals_retired::g_do_tagpreview).cast::<i32>() = 0;
+                *globals_retired::g_do_tagpreview.get().cast::<i32>() = 0;
                 if reovim_state::typed_refs::WindowRef::from_raw_unchecked(
                     *crate::value::window::host::current_win(),
                 )
@@ -1888,7 +1927,7 @@ unsafe fn set_selected(selected: i32, repeat: i32, scratch: *mut c_void) -> bool
                     {
                         crate::value::window::reovim_buf_clear();
                     } else {
-                        *(&raw mut globals_retired::no_u_sync).cast::<i32>() += 1;
+                        *globals_retired::no_u_sync.get().cast::<i32>() += 1;
                         result = crate::command::file_edit::reovim_do_ecmd(
                             0,
                             ptr::null_mut(),
@@ -1898,7 +1937,7 @@ unsafe fn set_selected(selected: i32, repeat: i32, scratch: *mut c_void) -> bool
                             0,
                             ptr::null_mut(),
                         );
-                        *(&raw mut globals_retired::no_u_sync).cast::<i32>() -= 1;
+                        *globals_retired::no_u_sync.get().cast::<i32>() -= 1;
                         if result == 1 {
                             use crate::options::{OptionData, OptionString, OptionValue};
                             for (index, text) in SCRATCH_OPTIONS.into_iter().zip([
@@ -1942,8 +1981,9 @@ unsafe fn set_selected(selected: i32, repeat: i32, scratch: *mut c_void) -> bool
                             &mut width,
                         );
                         if repeat == 0 && !floating {
-                            line =
-                                line.min(*(&raw const globals_retired::p_pvh).cast::<i64>() as i32);
+                            line = line.min(
+                                *globals_retired::p_pvh.get().cast_const().cast::<i64>() as i32,
+                            );
                             if reovim_state::typed_refs::WindowRef::from_raw_unchecked(
                                 *crate::value::window::host::current_win(),
                             )
@@ -2027,9 +2067,9 @@ unsafe fn set_selected(selected: i32, repeat: i32, scratch: *mut c_void) -> bool
                                 REDRAW_SOME_VALID,
                             );
                             if resized && valid_window(saved_window) {
-                                *(&raw mut globals_retired::no_u_sync).cast::<i32>() += 1;
+                                *globals_retired::no_u_sync.get().cast::<i32>() += 1;
                                 enter_window(saved_window, true);
-                                *(&raw mut globals_retired::no_u_sync).cast::<i32>() -= 1;
+                                *globals_retired::no_u_sync.get().cast::<i32>() -= 1;
                                 (*screen_host())
                                     .update_topline(*crate::value::window::host::current_win());
                             }
@@ -2037,9 +2077,9 @@ unsafe fn set_selected(selected: i32, repeat: i32, scratch: *mut c_void) -> bool
                             crate::screen::reovim_update_screen();
                             (*s).visible = true;
                             if !resized && valid_window(saved_window) {
-                                *(&raw mut globals_retired::no_u_sync).cast::<i32>() += 1;
+                                *globals_retired::no_u_sync.get().cast::<i32>() += 1;
                                 enter_window(saved_window, true);
-                                *(&raw mut globals_retired::no_u_sync).cast::<i32>() -= 1;
+                                *globals_retired::no_u_sync.get().cast::<i32>() -= 1;
                             }
                             (*s).visible = false;
                             crate::screen::reovim_update_screen();
@@ -2235,7 +2275,8 @@ unsafe fn redraw(config: *mut c_void) {
                 col_off += 1;
             }
         }
-        (*pum_grid()).blending = *(&raw const globals_retired::p_pb).cast::<i64>() > 0 || shadow;
+        (*pum_grid()).blending =
+            *globals_retired::p_pb.get().cast_const().cast::<i64>() > 0 || shadow;
         grid::reovim_grid_grid_assign_handle(pum_grid());
         (*s).left_col = (*s).col - col_off;
         (*s).right_col = (*s).left_col + grid_width;
@@ -2250,7 +2291,7 @@ unsafe fn redraw(config: *mut c_void) {
         );
         let invalid = moved || (*s).invalid;
         (*s).invalid = false;
-        *(&raw mut globals_retired::must_redraw_pum).cast::<bool>() = false;
+        *globals_retired::must_redraw_pum.get().cast::<bool>() = false;
         if (*pum_grid()).chars.is_null()
             || (*pum_grid()).rows != (*s).height + border
             || (*pum_grid()).cols != grid_width + border

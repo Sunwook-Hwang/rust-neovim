@@ -103,20 +103,33 @@ unsafe fn wait(proc: *mut c_void, r: &Request, buf: &mut NativeVec<u8>) -> i32 {
         if r.forward {
             msg::reovim_msg_sb_eol();
             msg::reovim_msg_start();
-            *(&raw mut crate::startup::globals_retired::msg_no_more).cast::<bool>() = true;
-            *(&raw mut crate::startup::globals_retired::lines_left).cast::<i32>() = -1;
+            *crate::startup::globals_retired::msg_no_more
+                .get()
+                .cast::<bool>() = true;
+            *crate::startup::globals_retired::lines_left
+                .get()
+                .cast::<i32>() = -1;
         }
         let code = child::reovim_event_proc_proc_wait(proc, -1, ptr::null_mut());
-        if !*(&raw const crate::startup::globals_retired::got_int).cast::<bool>()
+        if !*crate::startup::globals_retired::got_int
+            .get()
+            .cast_const()
+            .cast::<bool>()
             && display::reovim_out_data_decide_throttle(0)
         {
             display::reovim_out_data_ring(ptr::null(), usize::MAX);
         }
         if r.forward {
-            *(&raw mut crate::startup::globals_retired::no_wait_return).cast::<i32>() += 1;
+            *crate::startup::globals_retired::no_wait_return
+                .get()
+                .cast::<i32>() += 1;
             msg::reovim_msg_end();
-            *(&raw mut crate::startup::globals_retired::no_wait_return).cast::<i32>() -= 1;
-            *(&raw mut crate::startup::globals_retired::msg_no_more).cast::<bool>() = false;
+            *crate::startup::globals_retired::no_wait_return
+                .get()
+                .cast::<i32>() -= 1;
+            *crate::startup::globals_retired::msg_no_more
+                .get()
+                .cast::<bool>() = false;
         }
         crate::upcalls_l6_ui::reovim_upcall_l6u_busy_stop();
         if !r.output.is_null() {

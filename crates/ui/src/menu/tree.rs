@@ -193,7 +193,10 @@ pub(crate) unsafe fn reovim_find_menu(
 pub(crate) unsafe fn reovim_menu_getbyname(path: *const u8) -> *mut Menu {
     unsafe {
         let saved = reovim_xstrdup(path);
-        let mut menu = *(&raw const crate::startup::globals_retired::root_menu).cast::<*mut Menu>();
+        let mut menu = *crate::startup::globals_retired::root_menu
+            .get()
+            .cast_const()
+            .cast::<*mut Menu>();
         let mut name = saved;
         let mut gave_error = false;
         while *name != 0 {
@@ -229,7 +232,10 @@ pub(crate) unsafe fn reovim_menu_getbyname(path: *const u8) -> *mut Menu {
 /// Path and Native tree follow menu_find's submenu-only lookup contract.
 pub unsafe fn reovim_menu_find(path: *const u8) -> *mut Menu {
     unsafe {
-        let mut menu = *(&raw const crate::startup::globals_retired::root_menu).cast::<*mut Menu>();
+        let mut menu = *crate::startup::globals_retired::root_menu
+            .get()
+            .cast_const()
+            .cast::<*mut Menu>();
         let saved = reovim_xstrdup(path);
         let mut name = saved;
         let mut path_error = false;

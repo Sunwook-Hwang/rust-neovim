@@ -10,19 +10,22 @@ use crate::value::mbyte::Position;
 use core::{ffi::c_void, ptr};
 #[inline(always)]
 pub(super) fn mouse_grid() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::mouse_grid).cast()
+    crate::startup::globals_retired::mouse_grid.get().cast()
 }
 #[inline(always)]
 pub(super) fn mouse_row() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::mouse_row).cast()
+    crate::startup::globals_retired::mouse_row.get().cast()
 }
 #[inline(always)]
 pub(super) fn mouse_col() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::mouse_col).cast()
+    crate::startup::globals_retired::mouse_col.get().cast()
 }
 #[inline(always)]
 pub(super) fn mouse_model() -> *const *mut u8 {
-    (&raw const crate::startup::globals_retired::p_mousem).cast()
+    crate::startup::globals_retired::p_mousem
+        .get()
+        .cast_const()
+        .cast()
 }
 macro_rules! mouse {
  ($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:block)=>{
@@ -288,7 +291,11 @@ unsafe fn word_start(p: *mut Position) {
 unsafe fn word_end(p: *mut Position) {
     unsafe {
         let line = crate::storage::memline::reovim_ml_get((*p).line);
-        if **(&raw const crate::startup::globals_retired::p_sel).cast::<*mut u8>() == b'e'
+        if **crate::startup::globals_retired::p_sel
+            .get()
+            .cast_const()
+            .cast::<*mut u8>()
+            == b'e'
             && (*p).col > 0
         {
             (*p).col -= 1;
@@ -302,7 +309,12 @@ unsafe fn word_end(p: *mut Position) {
                     crate::value::mbyte::retired::utf_composinglike,
                 );
             if class(line.add(col as usize)) != category {
-                if **(&raw const crate::startup::globals_retired::p_sel).cast::<*mut u8>() == b'e' {
+                if **crate::startup::globals_retired::p_sel
+                    .get()
+                    .cast_const()
+                    .cast::<*mut u8>()
+                    == b'e'
+                {
                     (*p).col = col;
                 }
                 break;
@@ -314,11 +326,15 @@ unsafe fn word_end(p: *mut Position) {
 unsafe fn grid_window(gridp: *mut i32, rowp: *mut i32, colp: *mut i32) -> *mut c_void {
     unsafe {
         if *gridp
-            == (*(&raw mut crate::startup::globals_retired::msg_grid)
+            == (*crate::startup::globals_retired::msg_grid
+                .get()
                 .cast::<crate::value::abi_types::ScreenGrid>())
             .handle
         {
-            *rowp += *(&raw const crate::startup::globals_retired::msg_grid_pos).cast::<i32>();
+            *rowp += *crate::startup::globals_retired::msg_grid_pos
+                .get()
+                .cast_const()
+                .cast::<i32>();
             *gridp = 1;
         } else if *gridp > 1 {
             let w = crate::upcalls_l6_grid::reovim_upcall_l6g_get_win_by_grid_handle(*gridp);
@@ -358,7 +374,7 @@ unsafe fn grid_window(gridp: *mut i32, rowp: *mut i32, colp: *mut i32) -> *mut c
             }
         } else if *gridp == 0 {
             let grid = crate::upcalls_l6_grid::reovim_upcall_l6g_ui_comp_mouse_focus(*rowp, *colp);
-            if grid == (&raw mut crate::startup::globals_retired::pum_grid).cast() {
+            if grid == crate::startup::globals_retired::pum_grid.get().cast() {
                 *gridp = (*grid).handle;
                 *rowp -= (*grid).comp_row;
                 *colp -= (*grid).comp_col;

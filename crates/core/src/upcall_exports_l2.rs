@@ -289,7 +289,12 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_fs_os_file_mkdir(path: *mut u8,
 #[unsafe(export_name = "reovim_upcall_l2_fs_stdin_fd")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_fs_stdin_fd() -> i32 {
     // SAFETY: `stdin_fd` is a static global `i32`.
-    unsafe { *(&raw const crate::startup::globals_retired::stdin_fd).cast::<i32>() }
+    unsafe {
+        *crate::startup::globals_retired::stdin_fd
+            .get()
+            .cast_const()
+            .cast::<i32>()
+    }
 }
 
 /// # Safety
@@ -372,7 +377,10 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_ml_curbuf_ptr() -> *mut *mut c_
 /// Returns pointer to `inhibit_delete_count` for `reovim-storage::memline`.
 #[unsafe(export_name = "reovim_upcall_l2_ml_inhibit_ptr")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_ml_inhibit_ptr() -> *const i32 {
-    (&raw const crate::startup::globals_retired::inhibit_delete_count).cast()
+    crate::startup::globals_retired::inhibit_delete_count
+        .get()
+        .cast_const()
+        .cast()
 }
 
 /// Reports a memline internal error for `reovim-storage::memline`.
@@ -419,7 +427,12 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_ml_utfc_ptr2len(text: *const u8
 #[unsafe(export_name = "reovim_upcall_l2_fileio_p_enc")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_p_enc() -> *mut u8 {
     // SAFETY: `p_enc` is a process-global option string pointer.
-    unsafe { *(&raw const crate::startup::globals_retired::p_enc).cast::<*mut u8>() }
+    unsafe {
+        *crate::startup::globals_retired::p_enc
+            .get()
+            .cast_const()
+            .cast::<*mut u8>()
+    }
 }
 
 /// Returns global `'charconvert'` pointer for `reovim-storage::fileio_read_stream`.
@@ -446,7 +459,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_p_ffs() -> *mut u8 {
 /// Returns mutable pointer to `got_int` for `reovim-storage::fileio_read_stream`.
 #[unsafe(export_name = "reovim_upcall_l2_fileio_got_int_ptr")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_got_int_ptr() -> *mut bool {
-    (&raw mut crate::startup::globals_retired::got_int).cast()
+    crate::startup::globals_retired::got_int.get().cast()
 }
 
 /// Returns canonical encoding properties for `reovim-storage::fileio_encoding`.
@@ -816,13 +829,13 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_path_arabic_shaping() -> bool {
 /// Returns mutable pointer to `emsg_off` for `reovim-storage::paths`.
 #[unsafe(export_name = "reovim_upcall_l2_path_emsg_off_ptr")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_path_emsg_off_ptr() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::emsg_off).cast()
+    crate::startup::globals_retired::emsg_off.get().cast()
 }
 
 /// Returns mutable pointer to `emsg_silent` for `reovim-storage::paths`.
 #[unsafe(export_name = "reovim_upcall_l2_path_emsg_silent_ptr")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_path_emsg_silent_ptr() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::emsg_silent).cast()
+    crate::startup::globals_retired::emsg_silent.get().cast()
 }
 
 /// Fixes filename case on case-insensitive filesystems for `reovim-storage::paths::resolve`.
@@ -859,7 +872,12 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_path_mb_tolower(c: i32) -> i32 
 #[unsafe(export_name = "reovim_upcall_l2_fs_p_cpo")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_fs_p_cpo() -> *mut u8 {
     // SAFETY: `p_cpo` is a process-global option string pointer.
-    unsafe { *(&raw const crate::startup::globals_retired::p_cpo).cast::<*mut u8>() }
+    unsafe {
+        *crate::startup::globals_retired::p_cpo
+            .get()
+            .cast_const()
+            .cast::<*mut u8>()
+    }
 }
 
 /// Reports invalid path depth/syntax error for `reovim-storage::paths::file_search::init`.

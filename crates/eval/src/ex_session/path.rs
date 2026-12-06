@@ -33,7 +33,10 @@ pub unsafe extern "C-unwind" fn reovim_ses_get_fname(
     unsafe {
         let short = buffer_name(buffer, 0);
         let ssop_ptr = super::retired::ssop_flags_ptr();
-        let autochdir = *(&raw const crate::startup::globals_retired::p_acd).cast::<i32>();
+        let autochdir = *crate::startup::globals_retired::p_acd
+            .get()
+            .cast_const()
+            .cast::<i32>();
         if !short.is_null()
             && flags == ssop_ptr
             && *ssop_ptr & (4096 | 2048) != 0
@@ -209,7 +212,10 @@ pub unsafe extern "C-unwind" fn reovim_get_view_file(character: u8) -> *mut u8 {
                 .count()
         };
         let name_length = name.len();
-        let view_dir = *(&raw const crate::startup::globals_retired::p_vdir).cast::<*const u8>();
+        let view_dir = *crate::startup::globals_retired::p_vdir
+            .get()
+            .cast_const()
+            .cast::<*const u8>();
         let dir_length = bytes(view_dir).len();
         let result = reovim_xmalloc(name_length + extra + dir_length + 9).cast::<u8>();
         ptr::copy_nonoverlapping(view_dir, result, dir_length + 1);

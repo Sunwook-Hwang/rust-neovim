@@ -370,16 +370,19 @@ unsafe fn normal_need_redraw_mode_message(s: *mut NormalState) -> bool {
         let same_visual_pos = *crate::value::normal_mode::host::visual_active()
             && (*s).old_pos.line == (*pos).line
             && (*s).old_pos.col == (*pos).col;
-        let mode_overwrites_message =
-            *(&raw const crate::startup::globals_retired::p_smd).cast::<i32>() != 0
-                && *crate::message::host::silent() == 0
-                && (restart || same_visual_pos)
-                && (*crate::value::normal_mode::host::clear_cmdline()
-                    || *crate::message::host::redraw_command())
-                && (*crate::message::host::did_out()
-                    || (*crate::message::host::did_any() && *crate::message::host::scroll() != 0))
-                && !*crate::message::host::nowait()
-                && crate::value::normal_mode::retired::callbacks::key_typed();
+        let mode_overwrites_message = *crate::startup::globals_retired::p_smd
+            .get()
+            .cast_const()
+            .cast::<i32>()
+            != 0
+            && *crate::message::host::silent() == 0
+            && (restart || same_visual_pos)
+            && (*crate::value::normal_mode::host::clear_cmdline()
+                || *crate::message::host::redraw_command())
+            && (*crate::message::host::did_out()
+                || (*crate::message::host::did_any() && *crate::message::host::scroll() != 0))
+            && !*crate::message::host::nowait()
+            && crate::value::normal_mode::retired::callbacks::key_typed();
         (mode_overwrites_message
             || (restart
                 && !*crate::value::normal_mode::host::visual_active()
@@ -413,7 +416,10 @@ unsafe fn normal_redraw_mode_message(_s: *mut NormalState) {
         if *crate::value::normal_mode::host::restart_edit() != 0 {
             *crate::value::normal_mode::host::state() = 0x10;
         }
-        if *(&raw mut crate::startup::globals_retired::must_redraw).cast::<i32>() != 0
+        if *crate::startup::globals_retired::must_redraw
+            .get()
+            .cast::<i32>()
+            != 0
             && !(*crate::message::host::kept()).is_null()
             && !*crate::message::host::error_displayed()
         {
@@ -452,7 +458,11 @@ unsafe fn normal_redraw(_s: *mut NormalState) {
     unsafe {
         update_normal_cursor();
         crate::upcalls_l6_screen::reovim_upcall_l6s_show_cursor_info_later(false);
-        if *(&raw mut crate::startup::globals_retired::must_redraw).cast::<i32>() != 0 {
+        if *crate::startup::globals_retired::must_redraw
+            .get()
+            .cast::<i32>()
+            != 0
+        {
             crate::upcalls_l6_screen::reovim_upcall_l6s_update_screen();
         } else {
             crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_statuslines();

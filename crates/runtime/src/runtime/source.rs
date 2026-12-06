@@ -182,7 +182,10 @@ pub(super) unsafe fn reovim_do_in_path_and_pp(
                         break;
                     }
                     done |= reovim_do_in_path(
-                        *(&raw const crate::startup::globals_retired::p_pp).cast::<*const u8>(),
+                        *crate::startup::globals_retired::p_pp
+                            .get()
+                            .cast_const()
+                            .cast::<*const u8>(),
                         part.as_ptr().cast(),
                         name,
                         search_flags,
@@ -211,7 +214,10 @@ pub unsafe fn reovim_do_in_runtimepath(
         }
         if flags & (START | OPT) != 0 && (done == 0 || flags & ALL != 0) {
             done |= reovim_do_in_path_and_pp(
-                *(&raw const crate::startup::globals_retired::p_rtp).cast::<*const u8>(),
+                *crate::startup::globals_retired::p_rtp
+                    .get()
+                    .cast_const()
+                    .cast::<*const u8>(),
                 name,
                 flags,
                 callback,

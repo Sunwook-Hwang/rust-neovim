@@ -1227,7 +1227,10 @@ pub(crate) mod host {
     }
     #[inline(always)]
     pub(crate) fn sid() -> *const i32 {
-        (&raw const crate::startup::globals_retired::current_sctx).cast::<i32>()
+        crate::startup::globals_retired::current_sctx
+            .get()
+            .cast_const()
+            .cast::<i32>()
     }
     #[inline(always)]
     pub(crate) unsafe fn message(msg: *const u8) {

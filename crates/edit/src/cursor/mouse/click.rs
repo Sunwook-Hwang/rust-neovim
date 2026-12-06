@@ -13,7 +13,10 @@ fn equal(a: Position, b: Position) -> bool {
 }
 unsafe fn click(defs: *mut crate::value::abi_types::ClickDefinition, col: i32, button: i32) {
     unsafe {
-        let masks = *(&raw const crate::startup::globals_retired::mod_mask).cast::<i32>();
+        let masks = *crate::startup::globals_retired::mod_mask
+            .get()
+            .cast_const()
+            .cast::<i32>();
         let mut modifiers = [
             if masks & 2 != 0 { b's' } else { b' ' },
             if masks & 4 != 0 { b'c' } else { b' ' },
@@ -132,7 +135,10 @@ unsafe fn popup(button: i32, area: i32, mut pos: Position) -> i32 {
             *(&raw const crate::startup::globals_retired::State).cast::<i32>(),
             *crate::value::window::host::visual_active(),
             *crate::input::buffer::buffer_hf::visual_select(),
-            *(&raw const crate::startup::globals_retired::finish_op).cast::<bool>(),
+            *crate::startup::globals_retired::finish_op
+                .get()
+                .cast_const()
+                .cast::<bool>(),
         );
         *super::retired::got_click.get() = false;
         flags
@@ -161,23 +167,39 @@ pub unsafe extern "C" fn reovim_do_mouse(
 ) -> bool {
     unsafe {
         let state = (&raw const crate::startup::globals_retired::State).cast::<i32>();
-        let modifiers = (&raw mut crate::startup::globals_retired::mod_mask).cast::<i32>();
-        let tab_clicks = (&raw const crate::startup::globals_retired::tab_page_click_defs)
+        let modifiers = crate::startup::globals_retired::mod_mask
+            .get()
+            .cast::<i32>();
+        let tab_clicks = crate::startup::globals_retired::tab_page_click_defs
+            .get()
+            .cast_const()
             .cast::<*mut crate::value::abi_types::ClickDefinition>();
         let provider =
             &raw const crate::value::expression::evaluator::funcs_retired::native::reovim_provider_host;
         let got_click = super::retired::got_click.get();
         let in_tab_line = super::retired::reovim_click_in_tab_line.get();
         let original_cursor = super::retired::reovim_click_original_cursor.get();
-        let paste_start =
-            (&raw mut crate::startup::globals_retired::where_paste_started).cast::<Position>();
-        let dragging = (&raw mut crate::startup::globals_retired::mouse_dragging).cast::<i32>();
-        let past_bottom =
-            (&raw const crate::startup::globals_retired::mouse_past_bottom).cast::<bool>();
-        let past_eol = (&raw const crate::startup::globals_retired::mouse_past_eol).cast::<bool>();
-        let showmode = (&raw const crate::startup::globals_retired::p_smd).cast::<i32>();
-        let redraw_commandline =
-            (&raw mut crate::startup::globals_retired::redraw_cmdline).cast::<bool>();
+        let paste_start = crate::startup::globals_retired::where_paste_started
+            .get()
+            .cast::<Position>();
+        let dragging = crate::startup::globals_retired::mouse_dragging
+            .get()
+            .cast::<i32>();
+        let past_bottom = crate::startup::globals_retired::mouse_past_bottom
+            .get()
+            .cast_const()
+            .cast::<bool>();
+        let past_eol = crate::startup::globals_retired::mouse_past_eol
+            .get()
+            .cast_const()
+            .cast::<bool>();
+        let showmode = crate::startup::globals_retired::p_smd
+            .get()
+            .cast_const()
+            .cast::<i32>();
+        let redraw_commandline = crate::startup::globals_retired::redraw_cmdline
+            .get()
+            .cast::<bool>();
         let (mut button, mut is_click, mut is_drag);
         loop {
             is_click = false;
@@ -710,7 +732,9 @@ pub unsafe extern "C" fn reovim_do_mouse(
                         *position(*crate::value::window::host::current_win()) = *matched;
                         if (*oap).motion == 1 {
                             *mode = 86;
-                        } else if **(&raw const crate::startup::globals_retired::p_sel)
+                        } else if **crate::startup::globals_retired::p_sel
+                            .get()
+                            .cast_const()
                             .cast::<*mut u8>()
                             == b'e'
                         {
@@ -737,7 +761,10 @@ pub unsafe extern "C" fn reovim_do_mouse(
                         let p = crate::storage::memline::reovim_ml_position(position(
                             *crate::value::window::host::current_win(),
                         ));
-                        if **(&raw const crate::startup::globals_retired::p_sel).cast::<*mut u8>()
+                        if **crate::startup::globals_retired::p_sel
+                            .get()
+                            .cast_const()
+                            .cast::<*mut u8>()
                             == b'e'
                             && *p != 0
                         {

@@ -76,7 +76,7 @@ pub(crate) unsafe extern "C" fn reovim_tui_start(
     unsafe {
         let h = super::retired::life_host();
         let tui = xcalloc(1, h.size);
-        let loop_ = (&raw mut crate::startup::globals_retired::main_loop).cast();
+        let loop_ = crate::startup::globals_retired::main_loop.get().cast();
         write(tui, h.is_starting, true);
         write(tui, h.loop_, loop_);
         write(tui, h.url, -1i32);
@@ -124,7 +124,7 @@ unsafe extern "C" fn reovim_tui_terminal_start(tui: Tui) {
         if read::<Tui>(tui, h.input_loop).is_null() {
             tinput_init(
                 input,
-                (&raw mut crate::startup::globals_retired::main_loop).cast(),
+                crate::startup::globals_retired::main_loop.get().cast(),
                 tui.byte_add(h.ti),
             );
         }
@@ -189,10 +189,13 @@ unsafe extern "C" fn reovim_tui_terminfo_disable(tui: Tui) {
 unsafe extern "C" fn reovim_tui_terminfo_stop(tui: Tui) {
     unsafe {
         let h = super::retired::life_host();
-        let exit_status =
-            &mut *(&raw mut crate::startup::globals_retired::ui_client_exit_status).cast::<i32>();
-        let error_exit =
-            *(&raw const crate::startup::globals_retired::ui_client_error_exit).cast::<i32>();
+        let exit_status = &mut *crate::startup::globals_retired::ui_client_exit_status
+            .get()
+            .cast::<i32>();
+        let error_exit = *crate::startup::globals_retired::ui_client_error_exit
+            .get()
+            .cast_const()
+            .cast::<i32>();
         if *exit_status == 0 && error_exit > 0 {
             *exit_status = error_exit;
         }

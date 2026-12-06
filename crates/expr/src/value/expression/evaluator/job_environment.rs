@@ -4,7 +4,7 @@ use self::job_environment_funcs_retired::*;
 use super::*;
 const IGNORED: *const *const u8 = (&raw const pty_ignored_env_vars).cast();
 const REQUIRED: *const *const u8 = (&raw const required_env_vars).cast();
-const TRUECOLOR: *const i32 = (&raw const p_tgc).cast();
+const TRUECOLOR: *const i32 = p_tgc.get().cast_const().cast();
 const MICROSOFT: bool = cfg!(windows);
 unsafe fn replace(dict: *mut Dict, key: *const u8, len: usize, text: *const u8) {
     unsafe {

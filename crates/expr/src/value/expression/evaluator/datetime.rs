@@ -55,7 +55,10 @@ pub unsafe extern "C" fn reovim_f_strftime(args: *mut Value, ret: *mut Value, tm
         let enc = mbyte::reovim_enc_locale();
         setup(
             conv.as_mut_ptr(),
-            *(&raw const crate::startup::globals_retired::p_enc).cast::<*mut u8>(),
+            *crate::startup::globals_retired::p_enc
+                .get()
+                .cast_const()
+                .cast::<*mut u8>(),
             enc,
         );
         if (*conv.as_ptr()).kind != 0 {
@@ -78,7 +81,10 @@ pub unsafe extern "C" fn reovim_f_strftime(args: *mut Value, ret: *mut Value, tm
         setup(
             conv.as_mut_ptr(),
             enc,
-            *(&raw const crate::startup::globals_retired::p_enc).cast::<*mut u8>(),
+            *crate::startup::globals_retired::p_enc
+                .get()
+                .cast_const()
+                .cast::<*mut u8>(),
         );
         (*ret).data.string = if (*conv.as_ptr()).kind != 0 {
             convert(conv.as_ptr(), output.as_mut_ptr())
@@ -103,7 +109,10 @@ pub unsafe extern "C" fn reovim_f_strptime(args: *mut Value, ret: *mut Value, tm
         let enc = mbyte::reovim_enc_locale();
         setup(
             conv.as_mut_ptr(),
-            *(&raw const crate::startup::globals_retired::p_enc).cast::<*mut u8>(),
+            *crate::startup::globals_retired::p_enc
+                .get()
+                .cast_const()
+                .cast::<*mut u8>(),
             enc,
         );
         if (*conv.as_ptr()).kind != 0 {

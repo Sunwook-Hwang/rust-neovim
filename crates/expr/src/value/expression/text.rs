@@ -60,8 +60,8 @@ impl TextFrame {
                 usize::MAX,
                 first,
                 crate::value::expression::evaluator::retired::hosts::utf8proc_grapheme_break_stateful,
-                *(&raw const crate::startup::globals_retired::p_arshape).cast::<i32>() != 0
-                    && *(&raw const crate::startup::globals_retired::p_tbidi).cast::<i32>() == 0,
+                *crate::startup::globals_retired::p_arshape.get().cast_const().cast::<i32>() != 0
+                    && *crate::startup::globals_retired::p_tbidi.get().cast_const().cast::<i32>() == 0,
             );
             (len, first.1)
         }

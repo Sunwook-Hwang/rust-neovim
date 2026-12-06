@@ -22,7 +22,10 @@ pub(crate) fn ids() -> *const i32 {
 }
 #[inline(always)]
 pub(crate) fn had_last() -> *const bool {
-    (&raw const crate::startup::globals_retired::arg_had_last).cast::<bool>()
+    crate::startup::globals_retired::arg_had_last
+        .get()
+        .cast_const()
+        .cast::<bool>()
 }
 #[inline(always)]
 pub(crate) fn quit_more() -> *mut i32 {
@@ -30,21 +33,33 @@ pub(crate) fn quit_more() -> *mut i32 {
 }
 #[inline(always)]
 pub(crate) fn mapping_lock() -> *const i32 {
-    (&raw const crate::startup::globals_retired::expr_map_lock).cast::<i32>()
+    crate::startup::globals_retired::expr_map_lock
+        .get()
+        .cast_const()
+        .cast::<i32>()
 }
 #[inline(always)]
 pub(crate) fn interrupted() -> *const bool {
-    (&raw const crate::startup::globals_retired::got_int).cast::<bool>()
+    crate::startup::globals_retired::got_int
+        .get()
+        .cast_const()
+        .cast::<bool>()
 }
 #[inline(always)]
 pub(crate) fn loop_() -> *mut c_void {
-    ((&raw mut crate::startup::globals_retired::main_loop).cast::<u8>()).cast()
+    (crate::startup::globals_retired::main_loop
+        .get()
+        .cast::<u8>())
+    .cast()
 }
 #[inline(always)]
 pub(crate) fn events() -> *const *mut c_void {
-    ((&raw const crate::startup::globals_retired::main_loop).cast::<u8>())
-        .wrapping_add(1072)
-        .cast()
+    (crate::startup::globals_retired::main_loop
+        .get()
+        .cast_const()
+        .cast::<u8>())
+    .wrapping_add(1072)
+    .cast()
 }
 #[inline(always)]
 pub unsafe fn empty(q: *mut c_void) -> bool {

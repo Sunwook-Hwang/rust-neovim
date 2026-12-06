@@ -98,7 +98,7 @@ unsafe fn slash_adjust(path: *mut u8) {
         {
             return;
         }
-        let (normal, opposite) = if p_ssl != 0 {
+        let (normal, opposite) = if *p_ssl.get() != 0 {
             (b'/', b'\\')
         } else {
             (b'\\', b'/')
@@ -116,7 +116,7 @@ unsafe fn slash_adjust(path: *mut u8) {
 pub unsafe fn store_display_name(name: &[u8]) {
     unsafe {
         if name.len() < IO_BUFF_SIZE {
-            let io = (&raw mut crate::startup::globals_retired::IObuff).cast::<u8>();
+            let io = crate::startup::globals_retired::IObuff.get().cast::<u8>();
             ptr::copy_nonoverlapping(name.as_ptr(), io, name.len());
             *io.add(name.len()) = 0;
         }
@@ -125,7 +125,7 @@ pub unsafe fn store_display_name(name: &[u8]) {
 
 pub unsafe extern "C" fn reovim_get_appname(namelike: bool) -> *const u8 {
     unsafe {
-        let name = (&raw mut crate::startup::globals_retired::NameBuff).cast::<u8>();
+        let name = crate::startup::globals_retired::NameBuff.get().cast::<u8>();
         if access::reovim_os_getenv_noalloc(c"NVIM_APPNAME".as_ptr().cast()).is_null() {
             reovim_text_strlcpy(name, c"rvim".as_ptr().cast(), NAME_BUFF_SIZE);
         }
@@ -235,7 +235,7 @@ pub unsafe extern "C" fn reovim_get_xdg_home(index: usize) -> *mut u8 {
         let total = app_size + suffix.len();
         let mut spill = Vec::new();
         let buf = if total < IO_BUFF_SIZE {
-            (&raw mut crate::startup::globals_retired::IObuff).cast::<u8>()
+            crate::startup::globals_retired::IObuff.get().cast::<u8>()
         } else {
             spill.resize(total + 1, 0);
             spill.as_mut_ptr()

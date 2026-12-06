@@ -52,13 +52,15 @@ pub(crate) mod host {
     }
     #[inline(always)]
     pub(crate) fn normal_fg() -> *const i32 {
-        (&raw mut crate::startup::globals_retired::normal_fg)
+        crate::startup::globals_retired::normal_fg
+            .get()
             .cast_const()
             .cast()
     }
     #[inline(always)]
     pub fn normal_bg() -> *const i32 {
-        (&raw mut crate::startup::globals_retired::normal_bg)
+        crate::startup::globals_retired::normal_bg
+            .get()
             .cast_const()
             .cast()
     }
@@ -68,39 +70,57 @@ pub(crate) mod host {
     }
     #[inline(always)]
     pub fn include_none() -> *const i32 {
-        (&raw const crate::startup::globals_retired::include_none).cast()
+        crate::startup::globals_retired::include_none
+            .get()
+            .cast_const()
+            .cast()
     }
     #[inline(always)]
     pub fn include_default() -> *const i32 {
-        (&raw const crate::startup::globals_retired::include_default).cast()
+        crate::startup::globals_retired::include_default
+            .get()
+            .cast_const()
+            .cast()
     }
     #[inline(always)]
     pub fn include_link() -> *const i32 {
-        (&raw const crate::startup::globals_retired::include_link).cast()
+        crate::startup::globals_retired::include_link
+            .get()
+            .cast_const()
+            .cast()
     }
     #[inline(always)]
     pub(crate) fn normal_sp() -> *mut i32 {
-        (&raw mut crate::startup::globals_retired::normal_sp).cast()
+        crate::startup::globals_retired::normal_sp.get().cast()
     }
     #[inline(always)]
     pub fn normal_cterm_bg() -> *mut i32 {
-        (&raw mut crate::startup::globals_retired::cterm_normal_bg_color).cast()
+        crate::startup::globals_retired::cterm_normal_bg_color
+            .get()
+            .cast()
     }
     #[inline(always)]
     pub fn need_changed() -> *mut bool {
-        (&raw mut crate::startup::globals_retired::need_highlight_changed).cast()
+        crate::startup::globals_retired::need_highlight_changed
+            .get()
+            .cast()
     }
     #[inline(always)]
     pub(crate) fn background() -> *const *mut u8 {
-        (&raw const crate::startup::globals_retired::p_bg).cast()
+        crate::startup::globals_retired::p_bg
+            .get()
+            .cast_const()
+            .cast()
     }
     #[inline(always)]
     pub fn user_attributes() -> *mut i32 {
-        (&raw mut crate::startup::globals_retired::highlight_user).cast()
+        crate::startup::globals_retired::highlight_user.get().cast()
     }
     #[inline(always)]
     pub fn inactive_attributes() -> *mut i32 {
-        (&raw mut crate::startup::globals_retired::highlight_stlnc).cast()
+        crate::startup::globals_retired::highlight_stlnc
+            .get()
+            .cast()
     }
 }
 unsafe fn set_background(dark: bool) {

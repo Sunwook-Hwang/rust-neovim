@@ -8,7 +8,10 @@ pub(crate) fn depth() -> *mut i32 {
 }
 #[inline(always)]
 pub(crate) fn maximum_depth() -> *const i64 {
-    (&raw const crate::startup::globals_retired::p_mfd).cast::<i64>()
+    crate::startup::globals_retired::p_mfd
+        .get()
+        .cast_const()
+        .cast::<i64>()
 }
 #[inline(always)]
 pub(crate) unsafe fn end() {

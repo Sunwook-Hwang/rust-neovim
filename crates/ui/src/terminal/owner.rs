@@ -312,7 +312,9 @@ pub(super) unsafe extern "C" fn reovim_terminal_close(
                 read::<unsafe extern "C" fn(Terminal)>(term, h.close)(read(term, t.data));
             }
         } else if !only_destroy {
-            let mut win = *(&raw mut crate::startup::globals_retired::firstwin).cast::<Terminal>();
+            let mut win = *crate::startup::globals_retired::firstwin
+                .get()
+                .cast::<Terminal>();
             while !win.is_null() {
                 if read::<Terminal>(win, h.win_buf) == buf {
                     write(win, h.status, true);

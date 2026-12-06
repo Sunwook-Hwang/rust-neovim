@@ -349,9 +349,15 @@ pub unsafe extern "C" fn get_menu_mode_flag() -> i32 {
     unsafe {
         reovim_get_menu_mode_flag(
             *(&raw const globals_retired::State).cast::<i32>(),
-            *(&raw const globals_retired::VIsual_active).cast::<bool>(),
-            *(&raw const globals_retired::VIsual_select).cast::<bool>(),
-            *(&raw const globals_retired::finish_op).cast::<bool>(),
+            *globals_retired::VIsual_active
+                .get()
+                .cast_const()
+                .cast::<bool>(),
+            *globals_retired::VIsual_select
+                .get()
+                .cast_const()
+                .cast::<bool>(),
+            *globals_retired::finish_op.get().cast_const().cast::<bool>(),
         )
     }
 }
@@ -363,9 +369,15 @@ pub unsafe extern "C" fn show_popupmenu() {
     unsafe {
         reovim_show_popupmenu(
             *(&raw const globals_retired::State).cast::<i32>(),
-            *(&raw const globals_retired::VIsual_active).cast::<bool>(),
-            *(&raw const globals_retired::VIsual_select).cast::<bool>(),
-            *(&raw const globals_retired::finish_op).cast::<bool>(),
+            *globals_retired::VIsual_active
+                .get()
+                .cast_const()
+                .cast::<bool>(),
+            *globals_retired::VIsual_select
+                .get()
+                .cast_const()
+                .cast::<bool>(),
+            *globals_retired::finish_op.get().cast_const().cast::<bool>(),
         )
     }
 }

@@ -51,7 +51,7 @@ unsafe fn os_uv_homedir() -> *mut u8 {
 #[cfg(windows)]
 unsafe fn windows_home(mut home: *mut u8) -> *mut u8 {
     unsafe {
-        let os = (&raw mut crate::startup::globals_retired::os_buf).cast::<u8>();
+        let os = crate::startup::globals_retired::os_buf.get().cast::<u8>();
         if home.is_null() {
             let drive = reovim_os_getenv(c"HOMEDRIVE".as_ptr().cast());
             let path = reovim_os_getenv(c"HOMEPATH".as_ptr().cast());
@@ -106,8 +106,8 @@ pub(super) unsafe extern "C" fn reovim_init_homedir() {
         let home = windows_home(env);
         #[cfg(unix)]
         let home = {
-            let io = (&raw mut crate::startup::globals_retired::IObuff).cast::<u8>();
-            let os = (&raw mut crate::startup::globals_retired::os_buf).cast::<u8>();
+            let io = crate::startup::globals_retired::IObuff.get().cast::<u8>();
+            let os = crate::startup::globals_retired::os_buf.get().cast::<u8>();
             let mut home = if env.is_null() { os_uv_homedir() } else { env };
             if !home.is_null() && !os_realpath(home, io, IOSIZE).is_null() {
                 home = io;

@@ -197,26 +197,26 @@ unsafe fn push<T>(v: &mut NativeVec<T>, item: T) {
 }
 unsafe fn free_all() {
     unsafe {
-        let n = (*(&raw mut namespace_ids).cast::<crate::maps::Map>())
+        let n = (*namespace_ids.get().cast::<crate::maps::Map>())
             .set
             .hash
             .keys as usize;
         for i in 0..n {
-            let name = *(*(&raw mut namespace_ids).cast::<crate::maps::Map>())
+            let name = *(*namespace_ids.get().cast::<crate::maps::Map>())
                 .set
                 .keys
                 .cast::<String>()
                 .add(i);
             allocation::reovim_xfree(name.data.cast());
         }
-        maps::reovim_map_destroy((&raw mut namespace_ids).cast::<crate::maps::Map>());
-        maps::reovim_set_destroy((&raw mut namespace_localscope).cast::<crate::maps::Set>());
+        maps::reovim_map_destroy(namespace_ids.get().cast::<crate::maps::Map>());
+        maps::reovim_set_destroy(namespace_localscope.get().cast::<crate::maps::Set>());
     }
 }
 unsafe fn create_namespace(name: String) -> i64 {
     unsafe {
         let found = maps::reovim_map_ref(
-            (&raw mut namespace_ids).cast::<crate::maps::Map>(),
+            namespace_ids.get().cast::<crate::maps::Map>(),
             ptr::addr_of!(name).cast(),
             mem::size_of::<String>(),
             3,
@@ -232,7 +232,7 @@ unsafe fn create_namespace(name: String) -> i64 {
         if name.size > 0 {
             let key = helpers::copy_string(name, ptr::null_mut());
             maps::reovim_map_put_ref(
-                (&raw mut namespace_ids).cast::<crate::maps::Map>(),
+                namespace_ids.get().cast::<crate::maps::Map>(),
                 ptr::addr_of!(key).cast(),
                 mem::size_of::<String>(),
                 3,
@@ -247,18 +247,18 @@ unsafe fn create_namespace(name: String) -> i64 {
 }
 unsafe fn namespaces(arena: *mut Arena) -> Dict {
     unsafe {
-        let count = (*(&raw mut namespace_ids).cast::<crate::maps::Map>())
+        let count = (*namespace_ids.get().cast::<crate::maps::Map>())
             .set
             .hash
             .keys as usize;
         let mut out = helpers::arena_dict(arena, count);
         for i in 0..count {
-            let name = *(*(&raw mut namespace_ids).cast::<crate::maps::Map>())
+            let name = *(*namespace_ids.get().cast::<crate::maps::Map>())
                 .set
                 .keys
                 .cast::<String>()
                 .add(i);
-            let id = *(*(&raw mut namespace_ids).cast::<crate::maps::Map>())
+            let id = *(*namespace_ids.get().cast::<crate::maps::Map>())
                 .values
                 .cast::<i32>()
                 .add(i);
@@ -270,17 +270,17 @@ unsafe fn namespaces(arena: *mut Arena) -> Dict {
 }
 unsafe fn describe(ns: i32, unknown: *const u8) -> *const u8 {
     unsafe {
-        for i in 0..(*(&raw mut namespace_ids).cast::<crate::maps::Map>())
+        for i in 0..(*namespace_ids.get().cast::<crate::maps::Map>())
             .set
             .hash
             .keys as usize
         {
-            let name = *(*(&raw mut namespace_ids).cast::<crate::maps::Map>())
+            let name = *(*namespace_ids.get().cast::<crate::maps::Map>())
                 .set
                 .keys
                 .cast::<String>()
                 .add(i);
-            let id = *(*(&raw mut namespace_ids).cast::<crate::maps::Map>())
+            let id = *(*namespace_ids.get().cast::<crate::maps::Map>())
                 .values
                 .cast::<i32>()
                 .add(i);
@@ -865,25 +865,16 @@ unsafe fn ns_set(ns: i64, opts: *const NamespaceOptions, err: *mut Error) {
             });
             maps::reovim_set_destroy(&mut windows);
         }
-        let present = has(
-            (&raw mut namespace_localscope).cast::<crate::maps::Set>(),
-            ns,
-        );
+        let present = has(namespace_localscope.get().cast::<crate::maps::Set>(), ns);
         if scoped && !present {
-            insert(
-                (&raw mut namespace_localscope).cast::<crate::maps::Set>(),
-                ns,
-            );
+            insert(namespace_localscope.get().cast::<crate::maps::Set>(), ns);
             each_window(|win| {
                 if buffer_has_namespace(win, ns) {
                     changed_window(win);
                 }
             });
         } else if !scoped && present {
-            delete(
-                (&raw mut namespace_localscope).cast::<crate::maps::Set>(),
-                ns,
-            );
+            delete(namespace_localscope.get().cast::<crate::maps::Set>(), ns);
             each_window(|win| {
                 if buffer_has_namespace(win, ns) {
                     changed_window(win);
@@ -900,7 +891,7 @@ unsafe fn ns_get(ns: i64, arena: *mut Arena, err: *mut Error) -> NamespaceOption
         };
         if !validate_namespace(ns, err)
             || !has(
-                (&raw mut namespace_localscope).cast::<crate::maps::Set>(),
+                namespace_localscope.get().cast::<crate::maps::Set>(),
                 ns as u32,
             )
         {
@@ -1334,7 +1325,8 @@ unsafe fn set_mark(
                 col2 = 0;
             }
             let _dh = &crate::decoration::Decorations;
-            let state = (&raw mut crate::startup::globals_retired::decor_state)
+            let state = crate::startup::globals_retired::decor_state
+                .get()
                 .cast::<decoration::DecorState>();
             let win = (*state).window;
             if o.ephemeral
@@ -2265,7 +2257,8 @@ pub unsafe fn ephemeral_decor_context(buf: i32, ns: i64) -> Option<(*mut c_void,
             }
             return None;
         }
-        let state = (&raw mut crate::startup::globals_retired::decor_state)
+        let state = crate::startup::globals_retired::decor_state
+            .get()
             .cast::<decoration::DecorState>();
         let win = (*state).window;
         if win.is_null()
@@ -2311,7 +2304,8 @@ pub unsafe fn add_ephemeral_ts_highlight(
         if hl.highlight <= 0 && spell == 0 {
             return;
         }
-        let state = (&raw mut crate::startup::globals_retired::decor_state)
+        let state = crate::startup::globals_retired::decor_state
+            .get()
             .cast::<decoration::DecorState>();
         let mut sh = decoration::reovim_decor_sh_from_inline(hl);
         decoration::reovim_decor_range_add_sh(

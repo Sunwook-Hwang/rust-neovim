@@ -686,9 +686,13 @@ unsafe fn set_lines(
                     1i32,
                     0i32,
                 );
-                let visual = (&raw mut crate::startup::globals_retired::VIsual)
+                let visual = crate::startup::globals_retired::VIsual
+                    .get()
                     .cast::<crate::value::mbyte::Position>();
-                if *(&raw const crate::startup::globals_retired::VIsual_active).cast::<bool>()
+                if *crate::startup::globals_retired::VIsual_active
+                    .get()
+                    .cast_const()
+                    .cast::<bool>()
                     && b == *crate::value::window::host::current_buf()
                     && (*visual).line >= start as i32
                 {
@@ -896,13 +900,21 @@ unsafe fn set_text(
                 1i32,
                 0i32,
             );
-            if *(&raw const crate::startup::globals_retired::VIsual_active).cast::<bool>()
+            if *crate::startup::globals_retired::VIsual_active
+                .get()
+                .cast_const()
+                .cast::<bool>()
                 && b == *crate::value::window::host::current_buf()
-                && *(&raw const crate::startup::globals_retired::VIsual_mode).cast::<i32>() != 22
+                && *crate::startup::globals_retired::VIsual_mode
+                    .get()
+                    .cast_const()
+                    .cast::<i32>()
+                    != 22
             {
                 fix_position(
                     b,
-                    (&raw mut crate::startup::globals_retired::VIsual)
+                    crate::startup::globals_retired::VIsual
+                        .get()
                         .cast::<crate::value::mbyte::Position>(),
                     sr as i32,
                     sc as i32,

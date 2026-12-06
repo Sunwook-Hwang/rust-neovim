@@ -135,7 +135,7 @@ unsafe fn load_user_config(candidates: [InitCandidate; 2]) -> Option<bool> {
                         host::startup_conflict(candidate.path.0, other.path.0);
                     }
                 }
-                let exrc = *(&raw const globals_retired::p_exrc).cast::<i32>() != 0;
+                let exrc = *globals_retired::p_exrc.get().cast_const().cast::<i32>() != 0;
                 return Some(match candidate.kind {
                     InitKind::Vim => exrc && !host::startup_same_vimrc(candidate.path.0),
                     InitKind::Lua => exrc,
@@ -188,9 +188,9 @@ unsafe fn maybe_emit_rvim_migration_hint() {
 
 unsafe fn do_user_initialization() -> bool {
     unsafe {
-        let initial = *(&raw const globals_retired::p_exrc).cast::<i32>() != 0;
+        let initial = *globals_retired::p_exrc.get().cast_const().cast::<i32>() != 0;
         if commands::execute_env(c"VIMINIT".as_ptr()) == 1 {
-            return *(&raw const globals_retired::p_exrc).cast::<i32>() != 0;
+            return *globals_retired::p_exrc.get().cast_const().cast::<i32>() != 0;
         }
         let user_candidates = InitKind::ORDER.map(|kind| InitCandidate {
             kind,
@@ -211,7 +211,7 @@ unsafe fn do_user_initialization() -> bool {
             return exrc;
         }
         if commands::execute_env(c"EXINIT".as_ptr()) == 1 {
-            *(&raw const globals_retired::p_exrc).cast::<i32>() != 0
+            *globals_retired::p_exrc.get().cast_const().cast::<i32>() != 0
         } else {
             maybe_emit_rvim_migration_hint();
             initial
@@ -227,7 +227,11 @@ pub(super) unsafe fn source_startup_scripts(params: *const StartupParams) {
             if !matches!(vimrc_bytes, b"NONE" | b"NORC") && !source(vimrc, false) {
                 host::startup_unreadable(vimrc);
             }
-        } else if !*(&raw const globals_retired::silent_mode).cast::<bool>() {
+        } else if !*globals_retired::silent_mode
+            .get()
+            .cast_const()
+            .cast::<bool>()
+        {
             do_system_initialization();
             if do_user_initialization() {
                 diagnostics::do_exrc_initialization();

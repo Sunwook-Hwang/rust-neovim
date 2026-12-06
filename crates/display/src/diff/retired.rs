@@ -215,7 +215,7 @@ unsafe fn diff_files() -> &'static Files {
             tabs: diff_tabs(),
             format: crate::options::BUFFER_FORMAT,
             mem_flags: 40_usize,
-            modifiers: (&raw mut crate::startup::globals_retired::cmdmod).cast(),
+            modifiers: crate::startup::globals_retired::cmdmod.get().cast(),
             expr,
             redirect,
             ascii_diff: DIFF_A_WORKS.get(),
@@ -277,7 +277,8 @@ pub(super) unsafe fn diff_window_host() -> &'static SavedOptions {
             lock: crate::options::BUFFER_READ_LOCK,
             diff_option: K_OPT_DIFF,
             split_command: CMD_SPLIT,
-            tab_modifier: (&raw mut crate::startup::globals_retired::cmdmod)
+            tab_modifier: crate::startup::globals_retired::cmdmod
+                .get()
                 .cast::<i32>()
                 .add(2),
         }
@@ -355,8 +356,10 @@ pub unsafe extern "C" fn diffopt_changed() -> i32 {
         i32::from(options::reovim_diffopt_changed(
             dip,
             diff_tabs(),
-            (&raw mut crate::startup::globals_retired::diff_context).cast(),
-            (&raw mut crate::startup::globals_retired::diff_foldcolumn).cast(),
+            crate::startup::globals_retired::diff_context.get().cast(),
+            crate::startup::globals_retired::diff_foldcolumn
+                .get()
+                .cast(),
             LINEMATCH_LINES.get(),
             DIFF_ALGORITHM.get(),
         ))
@@ -420,7 +423,10 @@ pub unsafe extern "C" fn diff_infold(wp: *mut c_void, lnum: i32) -> bool {
         super::reovim_diff_infold(
             wp,
             lnum,
-            (&raw const crate::startup::globals_retired::diff_context).cast(),
+            crate::startup::globals_retired::diff_context
+                .get()
+                .cast_const()
+                .cast(),
             diff_tabs(),
         )
     }

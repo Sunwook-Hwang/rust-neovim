@@ -432,18 +432,23 @@ pub(crate) const NESTING: *mut i32 = crate::autocmd::retired::reovim_autocmd_nes
 pub(crate) const SHELL_BUSY: *mut bool = crate::autocmd::retired::reovim_autocmd_shell_busy.get();
 /// `&autocmd_fname`
 pub(crate) const FILENAME: *mut *mut u8 =
-    (&raw mut crate::startup::globals_retired::autocmd_fname).cast();
+    crate::startup::globals_retired::autocmd_fname.get().cast();
 /// `&autocmd_fname_full`
-pub(crate) const FILENAME_FULL: *mut bool =
-    (&raw mut crate::startup::globals_retired::autocmd_fname_full).cast();
+pub(crate) const FILENAME_FULL: *mut bool = crate::startup::globals_retired::autocmd_fname_full
+    .get()
+    .cast();
 /// `&autocmd_busy`
-pub(crate) const BUSY: *mut bool = (&raw mut crate::startup::globals_retired::autocmd_busy).cast();
+pub(crate) const BUSY: *mut bool = crate::startup::globals_retired::autocmd_busy.get().cast();
 /// `&autocmd_no_enter`
-pub(crate) const NO_ENTER: *const i32 =
-    (&raw const crate::startup::globals_retired::autocmd_no_enter).cast();
+pub(crate) const NO_ENTER: *const i32 = crate::startup::globals_retired::autocmd_no_enter
+    .get()
+    .cast_const()
+    .cast();
 /// `&autocmd_no_leave`
-pub(crate) const NO_LEAVE: *const i32 =
-    (&raw const crate::startup::globals_retired::autocmd_no_leave).cast();
+pub(crate) const NO_LEAVE: *const i32 = crate::startup::globals_retired::autocmd_no_leave
+    .get()
+    .cast_const()
+    .cast();
 /// `&ENGINE_FLAGS`
 pub(crate) const FLAGS: *const u16 = (&raw const crate::autocmd::retired::ENGINE_FLAGS).cast();
 /// `{offsetof(win_T, w_buffer), offsetof(win_T, w_p_eiw), offsetof(win_T, w_next)}`
@@ -451,27 +456,36 @@ pub(crate) const WINDOW: [usize; 3] = [8, 840, 112];
 /// `offsetof(tabpage_T, tp_firstwin)`
 pub(crate) const TAB_FIRST: usize = 40;
 /// `&firstwin`
-pub(crate) const FIRST_WINDOW: *const *mut c_void =
-    (&raw const crate::startup::globals_retired::firstwin).cast();
+pub(crate) const FIRST_WINDOW: *const *mut c_void = crate::startup::globals_retired::firstwin
+    .get()
+    .cast_const()
+    .cast();
 /// `&au_pending_free_buf`
 pub(crate) const PENDING_BUFFER: *mut *mut c_void =
-    (&raw mut crate::startup::globals_retired::au_pending_free_buf).cast();
+    crate::startup::globals_retired::au_pending_free_buf
+        .get()
+        .cast();
 /// `&au_pending_free_win`
 pub(crate) const PENDING_WINDOW: *mut *mut c_void =
-    (&raw mut crate::startup::globals_retired::au_pending_free_win).cast();
+    crate::startup::globals_retired::au_pending_free_win
+        .get()
+        .cast();
 /// `&RedrawingDisabled`
-pub(crate) const REDRAW_DISABLED: *mut i32 =
-    (&raw mut crate::startup::globals_retired::RedrawingDisabled).cast();
+pub(crate) const REDRAW_DISABLED: *mut i32 = crate::startup::globals_retired::RedrawingDisabled
+    .get()
+    .cast();
 /// `&do_profiling`
-pub(crate) const PROFILING: *const i32 =
-    (&raw const crate::startup::globals_retired::do_profiling).cast();
+pub(crate) const PROFILING: *const i32 = crate::startup::globals_retired::do_profiling
+    .get()
+    .cast_const()
+    .cast();
 /// `&KeyTyped`
-pub(crate) const KEY_TYPED: *mut bool = (&raw mut crate::startup::globals_retired::KeyTyped).cast();
+pub(crate) const KEY_TYPED: *mut bool = crate::startup::globals_retired::KeyTyped.get().cast();
 /// `&need_maketitle`
 pub(crate) const NEED_TITLE: *mut bool =
-    (&raw mut crate::startup::globals_retired::need_maketitle).cast();
+    crate::startup::globals_retired::need_maketitle.get().cast();
 /// `&did_emsg`
-pub(crate) const DID_EMSG: *mut i32 = (&raw mut crate::startup::globals_retired::did_emsg).cast();
+pub(crate) const DID_EMSG: *mut i32 = crate::startup::globals_retired::did_emsg.get().cast();
 /// `MAXPATHL`
 pub(crate) const MAX_PATH: usize = 4096;
 /// `ETYPE_AUCMD`

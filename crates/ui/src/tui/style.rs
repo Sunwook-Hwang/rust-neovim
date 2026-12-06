@@ -179,7 +179,10 @@ pub(super) unsafe extern "C" fn reovim_tui_mode_change(tui: Tui, mode: i64) {
         if h.unix_platform
             && starting
             && read::<bool>(tui, h.out_isatty)
-            && !*(&raw const crate::startup::globals_retired::stdin_isatty).cast::<bool>()
+            && !*crate::startup::globals_retired::stdin_isatty
+                .get()
+                .cast_const()
+                .cast::<bool>()
         {
             for tty_mode in [0, 2] {
                 let ret = legacy::set_tty_mode(tui.byte_add(h.output_handle), tty_mode);
@@ -292,7 +295,10 @@ pub unsafe extern "C" fn reovim_tui_option_set(tui: Tui, name: ApiString, value:
                 write(tui, h.rgb, rgb);
                 write(tui, m.attr, -1i32);
                 render::events::reovim_tui_invalidate(tui, 0, (*g).height, 0, (*g).width);
-                if *(&raw const crate::startup::globals_retired::ui_client_channel_id).cast::<u64>()
+                if *crate::startup::globals_retired::ui_client_channel_id
+                    .get()
+                    .cast_const()
+                    .cast::<u64>()
                     != 0
                 {
                     send(

@@ -32,60 +32,70 @@ pub(super) use crate::value::typval_retired::{
 
 #[inline]
 pub(super) fn called_vim_beep() -> *mut bool {
-    (&raw mut crate::startup::globals_retired::called_vim_beep).cast()
+    crate::startup::globals_retired::called_vim_beep
+        .get()
+        .cast()
 }
 #[inline]
 pub(super) fn suppress_errthrow() -> *mut bool {
-    (&raw mut crate::startup::globals_retired::suppress_errthrow).cast()
+    crate::startup::globals_retired::suppress_errthrow
+        .get()
+        .cast()
 }
 #[inline]
 pub(super) fn emsg_silent() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::emsg_silent).cast()
+    crate::startup::globals_retired::emsg_silent.get().cast()
 }
 #[inline]
 pub(super) fn emsg_on_display() -> *mut bool {
-    (&raw mut crate::startup::globals_retired::emsg_on_display).cast()
+    crate::startup::globals_retired::emsg_on_display
+        .get()
+        .cast()
 }
 #[allow(non_snake_case)]
 #[inline]
 pub(super) fn IObuff() -> *mut [u8; IOSIZE] {
-    (&raw mut crate::startup::globals_retired::IObuff).cast()
+    crate::startup::globals_retired::IObuff.get().cast()
 }
 #[inline]
 pub(super) fn trylevel() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::trylevel).cast()
+    crate::startup::globals_retired::trylevel.get().cast()
 }
 #[inline]
 pub(super) fn called_emsg() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::called_emsg).cast()
+    crate::startup::globals_retired::called_emsg.get().cast()
 }
 #[inline]
 pub(super) fn in_assert_fails() -> *mut bool {
-    (&raw mut crate::startup::globals_retired::in_assert_fails).cast()
+    crate::startup::globals_retired::in_assert_fails
+        .get()
+        .cast()
 }
 #[inline]
 pub(super) fn no_wait_return() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::no_wait_return).cast()
+    crate::startup::globals_retired::no_wait_return.get().cast()
 }
 #[inline]
 pub(super) fn did_emsg() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::did_emsg).cast()
+    crate::startup::globals_retired::did_emsg.get().cast()
 }
 #[inline]
 pub(super) fn got_int() -> *mut bool {
-    (&raw mut crate::startup::globals_retired::got_int).cast()
+    crate::startup::globals_retired::got_int.get().cast()
 }
 #[inline]
 pub(super) fn msg_col() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::msg_col).cast()
+    crate::startup::globals_retired::msg_col.get().cast()
 }
 #[inline]
 pub(super) fn need_wait_return() -> *mut bool {
-    (&raw mut crate::startup::globals_retired::need_wait_return).cast()
+    crate::startup::globals_retired::need_wait_return
+        .get()
+        .cast()
 }
 #[inline]
 pub(super) fn lines_left() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::lines_left).cast()
+    crate::startup::globals_retired::lines_left.get().cast()
 }
 #[allow(non_snake_case)]
 #[inline]
@@ -94,15 +104,21 @@ pub(super) fn Rows() -> *mut i32 {
 }
 #[inline]
 pub(super) fn emsg_assert_fails_msg() -> *mut *mut u8 {
-    (&raw mut crate::startup::globals_retired::emsg_assert_fails_msg).cast()
+    crate::startup::globals_retired::emsg_assert_fails_msg
+        .get()
+        .cast()
 }
 #[inline]
 pub(super) fn emsg_assert_fails_lnum() -> *mut c_long {
-    (&raw mut crate::startup::globals_retired::emsg_assert_fails_lnum).cast()
+    crate::startup::globals_retired::emsg_assert_fails_lnum
+        .get()
+        .cast()
 }
 #[inline]
 pub(super) fn emsg_assert_fails_context() -> *mut *mut u8 {
-    (&raw mut crate::startup::globals_retired::emsg_assert_fails_context).cast()
+    crate::startup::globals_retired::emsg_assert_fails_context
+        .get()
+        .cast()
 }
 #[inline]
 pub(super) fn e_cant_read_file_str() -> *const u8 {

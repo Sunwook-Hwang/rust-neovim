@@ -14,23 +14,36 @@ fn ids() -> *const i32 {
 }
 #[inline(always)]
 fn shada() -> *mut *mut u8 {
-    (&raw mut crate::startup::globals_retired::p_shada).cast::<*mut u8>()
+    crate::startup::globals_retired::p_shada
+        .get()
+        .cast::<*mut u8>()
 }
 #[inline(always)]
 fn recovery() -> *mut bool {
-    (&raw mut crate::startup::globals_retired::recoverymode).cast::<bool>()
+    crate::startup::globals_retired::recoverymode
+        .get()
+        .cast::<bool>()
 }
 #[inline(always)]
 fn autowrite() -> *const i32 {
-    (&raw const crate::startup::globals_retired::p_awa).cast::<i32>()
+    crate::startup::globals_retired::p_awa
+        .get()
+        .cast_const()
+        .cast::<i32>()
 }
 #[inline(always)]
 fn exmode() -> *const bool {
-    (&raw const crate::startup::globals_retired::exmode_active).cast::<bool>()
+    crate::startup::globals_retired::exmode_active
+        .get()
+        .cast_const()
+        .cast::<bool>()
 }
 #[inline(always)]
 fn cpoptions() -> *const *mut u8 {
-    (&raw const crate::startup::globals_retired::p_cpo).cast::<*mut u8>()
+    crate::startup::globals_retired::p_cpo
+        .get()
+        .cast_const()
+        .cast::<*mut u8>()
 }
 const ALTERNATE_READ: u8 = 97;
 #[inline(always)]

@@ -219,7 +219,9 @@ pub(super) unsafe extern "C" fn reovim_tui_terminfo_start(tui: Tui) {
             family(b"conemu") || family(b"cygwin") || family(b"win32con") || family(b"interix"),
         );
         write(tui, h.bce, (*ent).bce);
-        *(&raw mut crate::startup::globals_retired::t_colors).cast::<i32>() = (*ent).max_colors;
+        *crate::startup::globals_retired::t_colors
+            .get()
+            .cast::<i32>() = (*ent).max_colors;
         for id in [h.enter_ca_mode, h.keypad_xmit, h.clear_screen] {
             ti(tui, id);
         }

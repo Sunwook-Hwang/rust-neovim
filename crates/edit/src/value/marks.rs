@@ -1254,7 +1254,7 @@ unsafe fn fname2fnum(m: *mut ExtendedMark) {
                 crate::value::marks::retired::MAXPATHL,
             );
         }
-        let io = (&raw mut crate::startup::globals_retired::IObuff).cast::<u8>();
+        let io = crate::startup::globals_retired::IObuff.get().cast::<u8>();
         crate::value::marks::retired::reovim_mark_directory(
             io,
             crate::value::mbyte::retired::IOSIZE,

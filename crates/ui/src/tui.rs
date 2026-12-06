@@ -42,9 +42,15 @@ pub(super) struct Modes {
 #[cfg(unix)]
 use crate::ffi::libc_ext::tcgetattr;
 /// `&p_ttimeout`
-const P_TTIMEOUT: *const i32 = (&raw const crate::startup::globals_retired::p_ttimeout).cast();
+const P_TTIMEOUT: *const i32 = crate::startup::globals_retired::p_ttimeout
+    .get()
+    .cast_const()
+    .cast();
 /// `&p_ttm`
-const P_TTM: *const i64 = (&raw const crate::startup::globals_retired::p_ttm).cast();
+const P_TTM: *const i64 = crate::startup::globals_retired::p_ttm
+    .get()
+    .cast_const()
+    .cast();
 unsafe fn out(tui: Tui, bytes: &[u8]) {
     unsafe {
         (retired::modes().out)(tui, bytes.as_ptr(), bytes.len());
@@ -78,7 +84,11 @@ pub unsafe extern "C" fn reovim_tui_handle_term_mode(tui: Tui, mode: i32, state:
         if !matches!(state, 0..=4) {
             return;
         }
-        if !*(&raw const crate::startup::globals_retired::nvim_testing).cast::<bool>() {
+        if !*crate::startup::globals_retired::nvim_testing
+            .get()
+            .cast_const()
+            .cast::<bool>()
+        {
             let status = if detected { "detected" } else { "unavailable" };
             crate::logging::log_fmt(
                 3,

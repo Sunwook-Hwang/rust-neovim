@@ -5,6 +5,7 @@
 //! with this table, exactly as the C wrappers did (checked by
 //! `tests/core_retired_garray_memory_verify.py`).
 #![allow(non_upper_case_globals)]
+use crate::SyncCell;
 #[cfg(not(test))]
 use crate::allocation::ReusePool;
 use crate::allocation::{
@@ -32,10 +33,10 @@ pub type MemFree = unsafe extern "C" fn(*mut c_void);
 
 // The ON build compiles memory.c with `UNIT_TESTING` (nvim_bin, LuaJIT builds), which routes
 // `malloc`/`calloc`/`realloc`/`free` through these replaceable hooks for the unit tests.
-pub static mut mem_malloc: MemMalloc = malloc;
-pub static mut mem_free: MemFree = free;
-pub static mut mem_calloc: MemCalloc = calloc;
-pub static mut mem_realloc: MemRealloc = realloc;
+pub static mem_malloc: SyncCell<MemMalloc> = SyncCell::new(malloc);
+pub static mem_free: SyncCell<MemFree> = SyncCell::new(free);
+pub static mem_calloc: SyncCell<MemCalloc> = SyncCell::new(calloc);
+pub static mem_realloc: SyncCell<MemRealloc> = SyncCell::new(realloc);
 
 // File-scope `static` state of the retired file.
 #[cfg(not(test))]

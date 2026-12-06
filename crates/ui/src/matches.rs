@@ -77,31 +77,31 @@ pub(crate) fn offsets() -> [usize; 10] {
 }
 #[inline(always)]
 pub(crate) fn called_error() -> *const i32 {
-    (&raw const retired::called_emsg).cast()
+    retired::called_emsg.get().cast_const().cast()
 }
 #[inline(always)]
 pub(crate) fn interrupted() -> *mut bool {
-    (&raw mut retired::got_int).cast()
+    retired::got_int.get().cast()
 }
 #[inline(always)]
 pub(crate) fn redraw_time() -> *const i64 {
-    (&raw const retired::p_rdt).cast()
+    retired::p_rdt.get().cast_const().cast()
 }
 #[inline(always)]
 pub(crate) fn first_line() -> *const i32 {
-    (&raw const retired::search_first_line).cast()
+    retired::search_first_line.get().cast_const().cast()
 }
 #[inline(always)]
 pub(crate) fn last_line() -> *const i32 {
-    (&raw const retired::search_last_line).cast()
+    retired::search_last_line.get().cast_const().cast()
 }
 #[inline(always)]
 pub(crate) fn cursor_line() -> *mut i32 {
-    (&raw mut retired::search_hl_has_cursor_lnum).cast()
+    retired::search_hl_has_cursor_lnum.get().cast()
 }
 #[inline(always)]
 pub(crate) fn compatibility() -> *const *const u8 {
-    (&raw const retired::p_cpo).cast()
+    retired::p_cpo.get().cast_const().cast()
 }
 #[inline(always)]
 pub(crate) fn clock() -> unsafe extern "C" fn() -> u64 {

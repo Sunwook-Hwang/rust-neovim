@@ -7,7 +7,7 @@ const UNIX: bool = cfg!(unix);
 const OFFSETS: [usize; 7] = [1848, 0, 1752, 32, 32, 0, 24];
 const PARTS: [i32; 5] = [4, 0, 1, 2, 3];
 const PTY_TYPE: i32 = 1;
-const PRINT_CALLBACK: *mut Callback = (&raw mut on_print).cast();
+const PRINT_CALLBACK: *mut Callback = on_print.get().cast();
 macro_rules! channel_builtin{
  ($name:ident,$symbol:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:block)=>{
   unsafe fn $name($($arg:$ty),*)->$ret{$body}
@@ -30,7 +30,7 @@ unsafe fn find(id: u64) -> *mut u8 {
     unsafe {
         let empty = ptr::null_mut::<u8>();
         let slot = crate::maps::reovim_map_get(
-            (&raw mut super::retired::hosts::channels).cast(),
+            super::retired::hosts::channels.get().cast(),
             ptr::addr_of!(id).cast(),
             8,
             1,

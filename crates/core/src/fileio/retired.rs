@@ -128,32 +128,47 @@ struct Request {
 #[inline]
 pub(crate) unsafe fn p_fencs() -> *mut u8 {
     // SAFETY: Accessed on the editor main thread where global option storage is initialized.
-    unsafe { *(&raw const globals_retired::p_fencs).cast::<*mut u8>() }
+    unsafe {
+        *globals_retired::p_fencs
+            .get()
+            .cast_const()
+            .cast::<*mut u8>()
+    }
 }
 #[inline]
 pub(crate) unsafe fn p_ccv() -> *mut u8 {
     // SAFETY: Accessed on the editor main thread where global option storage is initialized.
-    unsafe { *(&raw const globals_retired::p_ccv).cast::<*mut u8>() }
+    unsafe { *globals_retired::p_ccv.get().cast_const().cast::<*mut u8>() }
 }
 #[inline]
 pub(super) unsafe fn msg_listdo_overwrite() -> i32 {
     // SAFETY: Accessed on the editor main thread where global message state is initialized.
-    unsafe { *(&raw const globals_retired::msg_listdo_overwrite).cast::<i32>() }
+    unsafe {
+        *globals_retired::msg_listdo_overwrite
+            .get()
+            .cast_const()
+            .cast::<i32>()
+    }
 }
 #[inline]
 pub(super) unsafe fn stdin_fd() -> i32 {
     // SAFETY: Accessed on the editor main thread where global stdio state is initialized.
-    unsafe { *(&raw const globals_retired::stdin_fd).cast::<i32>() }
+    unsafe { *globals_retired::stdin_fd.get().cast_const().cast::<i32>() }
 }
 #[inline]
 pub(super) unsafe fn recoverymode() -> bool {
     // SAFETY: Accessed on the editor main thread where global recovery state is initialized.
-    unsafe { *(&raw const globals_retired::recoverymode).cast::<bool>() }
+    unsafe {
+        *globals_retired::recoverymode
+            .get()
+            .cast_const()
+            .cast::<bool>()
+    }
 }
 #[inline]
 pub(super) unsafe fn cmdmod() -> i32 {
     // SAFETY: Accessed on the editor main thread where global command modifier state is initialized.
-    unsafe { *(&raw const globals_retired::cmdmod).cast::<i32>() }
+    unsafe { *globals_retired::cmdmod.get().cast_const().cast::<i32>() }
 }
 
 #[cfg(target_os = "linux")]
@@ -465,7 +480,7 @@ pub(crate) unsafe fn temp_log(message: i32, path: *const u8, user: *const u8, nu
 
 pub(super) unsafe fn undo_limit() -> i64 {
     // SAFETY: Accessed on the editor main thread where global option `p_ur` is initialized.
-    unsafe { *(&raw const globals_retired::p_ur).cast::<i64>() }
+    unsafe { *globals_retired::p_ur.get().cast_const().cast::<i64>() }
 }
 
 pub(super) fn bad_char_offset() -> usize {
@@ -485,15 +500,18 @@ pub(super) fn ro_locked_offset() -> usize {
 }
 
 pub(super) fn no_check_timestamps_ptr() -> *const i32 {
-    (&raw const globals_retired::no_check_timestamps).cast()
+    globals_retired::no_check_timestamps
+        .get()
+        .cast_const()
+        .cast()
 }
 
 pub(super) fn did_check_timestamps_ptr() -> *mut bool {
-    (&raw mut globals_retired::did_check_timestamps).cast()
+    globals_retired::did_check_timestamps.get().cast()
 }
 
 pub(super) fn need_check_timestamps_ptr() -> *mut bool {
-    (&raw mut globals_retired::need_check_timestamps).cast()
+    globals_retired::need_check_timestamps.get().cast()
 }
 
 pub(super) fn already_warned_ptr() -> *mut bool {
@@ -501,11 +519,11 @@ pub(super) fn already_warned_ptr() -> *mut bool {
 }
 
 pub(super) fn allbuf_lock_ptr() -> *mut i32 {
-    (&raw mut globals_retired::allbuf_lock).cast()
+    globals_retired::allbuf_lock.get().cast()
 }
 
 pub(super) fn autoread_ptr() -> *const i32 {
-    (&raw const globals_retired::p_ar).cast()
+    globals_retired::p_ar.get().cast_const().cast()
 }
 
 pub(super) const INPUT_EVENTS: [i32; 11] = [
@@ -832,7 +850,7 @@ pub unsafe extern "C" fn c_vim_rename(from: *const u8, to: *const u8) -> i32 {
     unsafe {
         let mut use_tmp = false;
         if crate::paths::native::fnamecmp(from, to) == 0 {
-            if *(&raw const globals_retired::p_fic).cast::<i32>() == 0
+            if *globals_retired::p_fic.get().cast_const().cast::<i32>() == 0
                 || CStr::from_ptr(crate::paths::native::tail(from).cast())
                     == CStr::from_ptr(crate::paths::native::tail(to).cast())
             {

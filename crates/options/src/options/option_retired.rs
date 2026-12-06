@@ -152,7 +152,7 @@ static EXPAND_OPTION_APPEND: SyncCell<bool> = SyncCell::new(false);
 
 /// `char *p_vfile = empty_string_option;` ('verbosefile' before options are initialized).
 #[allow(non_upper_case_globals)]
-pub static p_vfile: SyncCell<*mut u8> = SyncCell::new((&raw mut empty_string_option).cast());
+pub static p_vfile: SyncCell<*mut u8> = SyncCell::new(empty_string_option.get().cast());
 
 /// kOptBackupdir, kOptViewdir, kOptDirectory, kOptUndodir, kOptRuntimepath, kOptPackpath,
 /// kOptTtyfast, kOptTermbidi, kOptWindow, kOptShellpipe, kOptShellredir.
@@ -161,11 +161,7 @@ pub(super) static STARTUP_INDICES: [i32; 11] =
 /// offsetof(buf_T,b_p_ac), offsetof(buf_T,b_p_ar), offsetof(buf_T,b_p_fs).
 pub(super) static STARTUP_SENTINELS: [usize; 3] = [10104, 10848, 10532];
 pub(super) static STARTUP_CLEAR_STRINGS: crate::value::abi_types::SyncWrap<[*mut *mut u8; 3]> =
-    crate::value::abi_types::SyncWrap([
-        (&raw mut fenc_default).cast(),
-        P_TERM.get(),
-        P_TTYTYPE.get(),
-    ]);
+    crate::value::abi_types::SyncWrap([fenc_default.get().cast(), P_TERM.get(), P_TTYTYPE.get()]);
 
 static COMPLETION_STATE: OptionCompletionState = OptionCompletionState {
     index: EXPAND_OPTION_IDX.get(),
@@ -315,7 +311,7 @@ static OPERATIONS: [BufferOptionOperation; 147] = [
     op(0, 0, 10576, 4, p_ml.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_ml)
     op(2, 191, 9312, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptModeline]) kOptModeline
     op(0, 0, 10580, 4, P_ML_NOBIN.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_ml_nobin)
-    op(0, 0, 10440, 4, (&raw const p_inf).cast(), 0), // offsetof(buf_T,b_p_inf)
+    op(0, 0, 10440, 4, p_inf.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_inf)
     op(2, 150, 9072, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptInfercase]) kOptInfercase
     op(6, 297, 10672, 4, p_swf.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_swf) kOptSwapfile
     op(1, 0, 10256, 8, p_cpt.get().cast_const().cast(), 0),   // offsetof(buf_T,b_p_cpt)
@@ -327,7 +323,7 @@ static OPERATIONS: [BufferOptionOperation; 147] = [
     op(1, 0, 10304, 8, p_ofu.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_ofu)
     op(2, 208, 9408, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptOmnifunc]) kOptOmnifunc
     op(5, 0, 0, 0, ptr::null(), 2),       // 0 2
-    op(1, 0, 10328, 8, (&raw const p_tfu).cast(), 0), // offsetof(buf_T,b_p_tfu)
+    op(1, 0, 10328, 8, p_tfu.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_tfu)
     op(2, 307, 9864, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptTagfunc]) kOptTagfunc
     op(5, 0, 0, 0, ptr::null(), 3),       // 0 3
     op(0, 0, 10648, 8, p_sts.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_sts)

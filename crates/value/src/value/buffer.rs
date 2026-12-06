@@ -8,7 +8,7 @@ fn current_buf() -> *mut *mut c_void {
 }
 #[inline(always)]
 fn first_buf() -> *mut *mut c_void {
-    (&raw mut crate::startup::globals_retired::firstbuf).cast()
+    crate::startup::globals_retired::firstbuf.get().cast()
 }
 #[inline(always)]
 fn current_win() -> *mut *mut c_void {
@@ -16,31 +16,33 @@ fn current_win() -> *mut *mut c_void {
 }
 #[inline(always)]
 fn current_tab() -> *mut *mut c_void {
-    (&raw mut crate::startup::globals_retired::curtab).cast()
+    crate::startup::globals_retired::curtab.get().cast()
 }
 #[inline(always)]
 fn first_tab() -> *mut *mut c_void {
-    (&raw mut crate::startup::globals_retired::first_tabpage).cast()
+    crate::startup::globals_retired::first_tabpage.get().cast()
 }
 #[inline(always)]
 fn command_buf() -> *mut *mut c_void {
-    (&raw mut crate::startup::globals_retired::cmdwin_buf).cast()
+    crate::startup::globals_retired::cmdwin_buf.get().cast()
 }
 #[inline(always)]
 fn visual_active() -> *mut bool {
-    (&raw mut crate::startup::globals_retired::VIsual_active).cast()
+    crate::startup::globals_retired::VIsual_active.get().cast()
 }
 #[inline(always)]
 fn swap_action() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::swap_exists_action).cast()
+    crate::startup::globals_retired::swap_exists_action
+        .get()
+        .cast()
 }
 #[inline(always)]
 fn emsg_off() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::emsg_off).cast()
+    crate::startup::globals_retired::emsg_off.get().cast()
 }
 #[inline(always)]
 fn did_emsg() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::did_emsg).cast()
+    crate::startup::globals_retired::did_emsg.get().cast()
 }
 #[inline(always)]
 fn buf_next() -> usize {
@@ -124,7 +126,7 @@ fn tab_firstwin() -> usize {
 }
 #[inline(always)]
 fn first_win() -> *mut *mut c_void {
-    (&raw mut crate::startup::globals_retired::firstwin).cast()
+    crate::startup::globals_retired::firstwin.get().cast()
 }
 #[inline(always)]
 fn cob_window() -> usize {
@@ -148,7 +150,7 @@ fn cob_size() -> usize {
 }
 #[inline(always)]
 fn sync_once() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::u_sync_once).cast()
+    crate::startup::globals_retired::u_sync_once.get().cast()
 }
 #[inline(always)]
 fn prompt_new_line() -> usize {

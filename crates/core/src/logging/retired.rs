@@ -80,7 +80,7 @@ unsafe extern "C" fn reovim_log_identity(
 
 unsafe fn log_output(scratch: *mut u8, size: usize) -> records::Output {
     records::Output {
-        ui: unsafe { *((&raw const ui_client_channel_id).cast::<u64>()) != 0 },
+        ui: unsafe { *(ui_client_channel_id.get().cast_const().cast::<u64>()) != 0 },
         scratch,
         capacity: size,
         time: reovim_log_timestamp,
@@ -165,7 +165,8 @@ pub(super) unsafe fn log_text(
         let cleanup = entered_free_all_mem;
         #[cfg(not(feature = "exitfree"))]
         let cleanup = false;
-        let skipped = (&raw mut g_stats)
+        let skipped = g_stats
+            .get()
             .cast::<u8>()
             .add(OFF_G_STATS_LOG_SKIP)
             .cast::<i16>();
@@ -173,7 +174,7 @@ pub(super) unsafe fn log_text(
             &record,
             &streams,
             skipped,
-            *((&raw const g_min_log_level).cast::<i32>()),
+            *(g_min_log_level.get().cast_const().cast::<i32>()),
             cleanup,
         )
     }

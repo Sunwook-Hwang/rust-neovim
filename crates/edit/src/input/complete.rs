@@ -2848,16 +2848,20 @@ unsafe fn cpt_only_builtin_word_sources() -> bool {
                 b'.' | b'w' | b'b' | b'u' | b'U' | b'k' | b'i' | b'd' | b']' => {}
                 b't' => {
                     let b_tfu = host::buffer_tagfunc(buf);
-                    let g_tfu =
-                        *(&raw const crate::startup::globals_retired::p_tfu).cast::<*const u8>();
+                    let g_tfu = *crate::startup::globals_retired::p_tfu
+                        .get()
+                        .cast_const()
+                        .cast::<*const u8>();
                     if (!b_tfu.is_null() && *b_tfu != 0) || (!g_tfu.is_null() && *g_tfu != 0) {
                         return false;
                     }
                 }
                 b's' => {
                     let b_tsrfu = host::buffer_thesaurusfunc(buf);
-                    let g_tsrfu =
-                        *(&raw const crate::startup::globals_retired::p_tsrfu).cast::<*const u8>();
+                    let g_tsrfu = *crate::startup::globals_retired::p_tsrfu
+                        .get()
+                        .cast_const()
+                        .cast::<*const u8>();
                     if (!b_tsrfu.is_null() && *b_tsrfu != 0)
                         || (!g_tsrfu.is_null() && *g_tsrfu != 0)
                     {

@@ -13,7 +13,10 @@ pub(crate) mod libuv_proc_hf {
     }
     #[inline(always)]
     pub(crate) fn forward_stdin() -> *const bool {
-        (&raw const crate::startup::globals_retired::ui_client_forward_stdin).cast()
+        crate::startup::globals_retired::ui_client_forward_stdin
+            .get()
+            .cast_const()
+            .cast()
     }
 }
 pub use super::libuv_proc::retired::{reovim_libuv_is_cmd, reovim_libuv_to_env};

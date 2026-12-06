@@ -55,22 +55,26 @@ pub struct MemFile {
 pub const BUFFER_MEMFILE: usize = 16;
 #[inline(always)]
 pub fn interrupt() -> *mut bool {
-    (&raw mut crate::startup::globals_retired::got_int).cast()
+    crate::startup::globals_retired::got_int.get().cast()
 }
 #[inline(always)]
 pub fn write_error() -> *mut bool {
-    (&raw mut crate::startup::globals_retired::did_swapwrite_msg).cast()
+    crate::startup::globals_retired::did_swapwrite_msg
+        .get()
+        .cast()
 }
 #[inline(always)]
 pub fn recursive() -> *const i32 {
-    (&raw const crate::startup::globals_retired::main_loop)
+    crate::startup::globals_retired::main_loop
+        .get()
+        .cast_const()
         .cast::<u8>()
         .wrapping_add(1920)
         .cast()
 }
 #[inline(always)]
 pub fn first_buffer() -> *mut *mut c_void {
-    (&raw mut crate::startup::globals_retired::firstbuf).cast()
+    crate::startup::globals_retired::firstbuf.get().cast()
 }
 #[inline(always)]
 pub const fn flags() -> [i32; 5] {

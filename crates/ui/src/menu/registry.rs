@@ -42,7 +42,9 @@ pub(crate) unsafe fn reovim_add_menu_path(
         let mut priority = 0;
         let mut old_modes = 0;
         let path_copy = reovim_xstrdup(path);
-        let root = (&raw mut crate::startup::globals_retired::root_menu).cast::<*mut Menu>();
+        let root = crate::startup::globals_retired::root_menu
+            .get()
+            .cast::<*mut Menu>();
         let mut link = root;
         let mut name = path_copy;
         let mut failed = false;
@@ -320,7 +322,9 @@ pub(crate) unsafe fn reovim_ex_menu(
             retired::reovim_menu_native_registry_error(6, mapping);
             return;
         }
-        let root = (&raw mut crate::startup::globals_retired::root_menu).cast::<*mut Menu>();
+        let root = crate::startup::globals_retired::root_menu
+            .get()
+            .cast::<*mut Menu>();
         if enable != -1 {
             if crate::options::bytes(path) == b"*" {
                 path = c"".as_ptr().cast_mut().cast();
@@ -367,7 +371,10 @@ pub(crate) unsafe fn reovim_ex_menu(
                     0,
                     2,
                     ptr::null_mut(),
-                    *(&raw const crate::startup::globals_retired::p_cpo).cast::<*const u8>(),
+                    *crate::startup::globals_retired::p_cpo
+                        .get()
+                        .cast_const()
+                        .cast::<*const u8>(),
                 );
             }
             let mut argument = MaybeUninit::<Menu>::uninit();

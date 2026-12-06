@@ -55,7 +55,8 @@ pub unsafe extern "C" fn reovim_ins_tab(_host: *const core::ffi::c_void) -> bool
             .cast::<i32>()
             == crate::input::edit::movement::MAX_COLUMN
             && (*cursor()).line
-                == (*((&raw mut crate::startup::globals_retired::Insstart)
+                == (*(crate::startup::globals_retired::Insstart
+                    .get()
                     .cast::<crate::value::mbyte::Position>()))
                 .line
         {
@@ -90,10 +91,12 @@ pub unsafe extern "C" fn reovim_ins_tab(_host: *const core::ffi::c_void) -> bool
         if super::arrow::reovim_stop_arrow() == 0 {
             return true;
         }
-        *(&raw mut crate::startup::globals_retired::did_ai).cast::<bool>() = false;
-        *(&raw mut crate::startup::globals_retired::did_si).cast::<bool>() = false;
-        *(&raw mut crate::startup::globals_retired::can_si).cast::<bool>() = false;
-        *(&raw mut crate::startup::globals_retired::can_si_back).cast::<bool>() = false;
+        *crate::startup::globals_retired::did_ai.get().cast::<bool>() = false;
+        *crate::startup::globals_retired::did_si.get().cast::<bool>() = false;
+        *crate::startup::globals_retired::can_si.get().cast::<bool>() = false;
+        *crate::startup::globals_retired::can_si_back
+            .get()
+            .cast::<bool>() = false;
         crate::input::buffer::reovim_AppendToRedobuff(c"\t".as_ptr().cast());
         let mut padding = if *super::retired::p_sta() != 0 && in_indent {
             let width = shift();
@@ -153,8 +156,10 @@ pub unsafe extern "C" fn reovim_ins_tab(_host: *const core::ffi::c_void) -> bool
                 p = super::lifecycle::cursor_text();
                 target_cursor = cursor();
             }
-            let mut option =
-                *(&raw const crate::startup::globals_retired::p_cpo).cast::<*const u8>();
+            let mut option = *crate::startup::globals_retired::p_cpo
+                .get()
+                .cast_const()
+                .cast::<*const u8>();
             let mut list_width = false;
             while *option != 0 {
                 if *option == b'L' {
@@ -176,20 +181,24 @@ pub unsafe extern "C" fn reovim_ins_tab(_host: *const core::ffi::c_void) -> bool
             }
             if *crate::input::state::state_hf::mode() & 0x100 != 0
                 && first.line
-                    == (*((&raw mut crate::startup::globals_retired::Insstart)
+                    == (*(crate::startup::globals_retired::Insstart
+                        .get()
                         .cast::<crate::value::mbyte::Position>()))
                     .line
                 && first.col
-                    < (*((&raw mut crate::startup::globals_retired::Insstart)
+                    < (*(crate::startup::globals_retired::Insstart
+                        .get()
                         .cast::<crate::value::mbyte::Position>()))
                     .col
             {
                 p = p.add(
-                    ((*((&raw mut crate::startup::globals_retired::Insstart)
+                    ((*(crate::startup::globals_retired::Insstart
+                        .get()
                         .cast::<crate::value::mbyte::Position>()))
                     .col - first.col) as usize,
                 );
-                first.col = (*((&raw mut crate::startup::globals_retired::Insstart)
+                first.col = (*(crate::startup::globals_retired::Insstart
+                    .get()
                     .cast::<crate::value::mbyte::Position>()))
                 .col;
             }
@@ -228,15 +237,18 @@ pub unsafe extern "C" fn reovim_ins_tab(_host: *const core::ffi::c_void) -> bool
                     if change_column < 0 {
                         change_column = first.col;
                         if first.line
-                            == (*((&raw mut crate::startup::globals_retired::Insstart)
+                            == (*(crate::startup::globals_retired::Insstart
+                                .get()
                                 .cast::<crate::value::mbyte::Position>()))
                             .line
                             && first.col
-                                < (*((&raw mut crate::startup::globals_retired::Insstart)
+                                < (*(crate::startup::globals_retired::Insstart
+                                    .get()
                                     .cast::<crate::value::mbyte::Position>()))
                                 .col
                         {
-                            (*((&raw mut crate::startup::globals_retired::Insstart)
+                            (*(crate::startup::globals_retired::Insstart
+                                .get()
                                 .cast::<crate::value::mbyte::Position>()))
                             .col = first.col;
                         }

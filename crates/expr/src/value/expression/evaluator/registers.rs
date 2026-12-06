@@ -6,9 +6,9 @@ use crate::value::expression::text;
 const VIM_REGISTER: i32 = 32;
 const FLAGS: [i32; 2] = [2, 4];
 const MOTIONS: [i32; 4] = [0, 1, 2, -1];
-const EXECUTING: *const i32 = (&raw const reg_executing).cast();
-const RECORDING: *const i32 = (&raw const reg_recording).cast();
-const RECORDED: *const i32 = (&raw const reg_recorded).cast();
+const EXECUTING: *const i32 = reg_executing.get().cast_const().cast();
+const RECORDING: *const i32 = reg_recording.get().cast_const().cast();
+const RECORDED: *const i32 = reg_recorded.get().cast_const().cast();
 macro_rules! register{
  ($name:ident,$symbol:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:block)=>{
   unsafe fn $name($($arg:$ty),*)->$ret{$body}

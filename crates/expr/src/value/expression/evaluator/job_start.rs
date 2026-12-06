@@ -11,9 +11,9 @@ const OFFSETS: [usize; 13] = [
 ];
 const MICROSOFT: bool = cfg!(windows);
 const EVENTS: [i32; 2] = [5, 4];
-const NAME_BUFFER: *mut u8 = (&raw mut NameBuff).cast();
+const NAME_BUFFER: *mut u8 = NameBuff.get().cast();
 const HOST_NAME_SIZE: usize = NAME_SIZE;
-const IO: *mut u8 = (&raw mut IObuff).cast();
+const IO: *mut u8 = IObuff.get().cast();
 const HOST_IO_SIZE: usize = IO_SIZE;
 use crate::ffi::libc_ext::snprintf;
 unsafe fn option(dict: *const Dict, key: *const u8) -> i64 {

@@ -78,7 +78,9 @@ pub fn poll_main(timeout_ms: i64) -> UvResult<bool> {
             {
                 return Err(UvError::BUSY);
             }
-            let interrupt = (&raw mut crate::startup::globals_retired::got_int).cast::<bool>();
+            let interrupt = crate::startup::globals_retired::got_int
+                .get()
+                .cast::<bool>();
             let queue = editor_loop
                 .byte_add(runtime::LOOP_FAST_EVENTS)
                 .cast::<*mut multiqueue::Queue>()

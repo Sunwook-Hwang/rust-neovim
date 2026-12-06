@@ -45,47 +45,49 @@ pub(crate) fn curwin() -> *mut *mut c_void {
 }
 #[inline]
 pub(crate) fn p_cpo() -> *mut *const u8 {
-    (&raw mut crate::startup::globals_retired::p_cpo).cast()
+    crate::startup::globals_retired::p_cpo.get().cast()
 }
 #[inline]
 pub(crate) fn p_sections() -> *mut *const u8 {
-    (&raw mut crate::startup::globals_retired::p_sections).cast()
+    crate::startup::globals_retired::p_sections.get().cast()
 }
 #[inline]
 pub(crate) fn p_para() -> *mut *const u8 {
-    (&raw mut crate::startup::globals_retired::p_para).cast()
+    crate::startup::globals_retired::p_para.get().cast()
 }
 #[inline]
 pub(crate) fn p_sel() -> *mut *const u8 {
-    (&raw mut crate::startup::globals_retired::p_sel).cast()
+    crate::startup::globals_retired::p_sel.get().cast()
 }
 #[allow(non_snake_case)]
 #[inline]
 pub(crate) fn VIsual_active() -> *mut bool {
-    (&raw mut crate::startup::globals_retired::VIsual_active).cast()
+    crate::startup::globals_retired::VIsual_active.get().cast()
 }
 #[allow(non_snake_case)]
 #[inline]
 pub(crate) fn VIsual_mode() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::VIsual_mode).cast()
+    crate::startup::globals_retired::VIsual_mode.get().cast()
 }
 #[allow(non_snake_case)]
 #[inline]
 pub(crate) fn VIsual_select_exclu_adj() -> *mut bool {
-    (&raw mut crate::startup::globals_retired::VIsual_select_exclu_adj).cast()
+    crate::startup::globals_retired::VIsual_select_exclu_adj
+        .get()
+        .cast()
 }
 #[allow(non_snake_case)]
 #[inline]
 pub(crate) fn VIsual() -> *mut Position {
-    (&raw mut crate::startup::globals_retired::VIsual).cast()
+    crate::startup::globals_retired::VIsual.get().cast()
 }
 #[inline]
 pub(crate) fn redraw_cmdline() -> *mut bool {
-    (&raw mut crate::startup::globals_retired::redraw_cmdline).cast()
+    crate::startup::globals_retired::redraw_cmdline.get().cast()
 }
 #[inline]
 pub(crate) fn p_ws() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::p_ws).cast()
+    crate::startup::globals_retired::p_ws.get().cast()
 }
 
 /// `static bool cls_bigword;` -- true for "W", "B" or "E".

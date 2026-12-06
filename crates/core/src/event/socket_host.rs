@@ -26,7 +26,7 @@ pub(crate) mod socket_hf {
     }
     #[inline(always)]
     pub(crate) fn main_loop() -> *mut c_void {
-        (&raw mut crate::startup::globals_retired::main_loop).cast()
+        crate::startup::globals_retired::main_loop.get().cast()
     }
 }
 pub unsafe fn native_host() -> &'static Host {

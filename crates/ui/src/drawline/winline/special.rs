@@ -287,7 +287,10 @@ pub(super) unsafe fn kernel_special(
             line.extra_attribute = attribute(w, NONTEXT_ATTRIBUTE);
             state.saved_attribute = line.character_attribute;
             state.cell = super::super::ascii_cell(state.code as u8);
-        } else if *(&raw const crate::startup::globals_retired::VIsual_active).cast::<bool>()
+        } else if *crate::startup::globals_retired::VIsual_active
+            .get()
+            .cast_const()
+            .cast::<bool>()
             && (*screen.visual_mode() == 22 || *screen.visual_mode() == b'v' as i32)
             && crate::foundations::state_retired::entry_virtual_active(w)
             && line.to_column != i32::MAX

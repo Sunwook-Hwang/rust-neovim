@@ -253,7 +253,10 @@ unsafe fn setup(
                 &raw mut (*s).conversion,
                 enc,
                 true,
-                *(&raw const crate::startup::globals_retired::p_enc).cast::<*mut u8>(),
+                *crate::startup::globals_retired::p_enc
+                    .get()
+                    .cast_const()
+                    .cast::<*mut u8>(),
                 true,
             );
         }

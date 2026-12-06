@@ -83,7 +83,9 @@ fn convert_modifiers(key: &mut i32, mask: i32, modifiers: &mut i32) {
 }
 unsafe extern "C" fn reovim_terminal_convert_key(key: *mut i32, modifiers: *mut i32) -> u32 {
     unsafe {
-        let mut mask = *(&raw mut crate::startup::globals_retired::mod_mask).cast::<i32>();
+        let mut mask = *crate::startup::globals_retired::mod_mask
+            .get()
+            .cast::<i32>();
         *key = unsimplify_key(*key, &mut mask);
         convert_modifiers(&mut *key, mask, &mut *modifiers);
         if *key >= 0 {
@@ -212,9 +214,15 @@ pub(super) unsafe extern "C" fn reovim_terminal_send_mouse_event(
     unsafe {
         let h = retired::mouse();
         let (mut grid, mut row, mut col) = (
-            *(&raw mut crate::startup::globals_retired::mouse_grid).cast::<i32>(),
-            *(&raw mut crate::startup::globals_retired::mouse_row).cast::<i32>(),
-            *(&raw mut crate::startup::globals_retired::mouse_col).cast::<i32>(),
+            *crate::startup::globals_retired::mouse_grid
+                .get()
+                .cast::<i32>(),
+            *crate::startup::globals_retired::mouse_row
+                .get()
+                .cast::<i32>(),
+            *crate::startup::globals_retired::mouse_col
+                .get()
+                .cast::<i32>(),
         );
         let win = mouse_find_win_inner(&raw mut grid, &raw mut row, &raw mut col);
         if !win.is_null() {
@@ -233,7 +241,9 @@ pub(super) unsafe extern "C" fn reovim_terminal_send_mouse_event(
                         let mut modifiers = 0;
                         convert_modifiers(
                             &mut c,
-                            *(&raw mut crate::startup::globals_retired::mod_mask).cast::<i32>(),
+                            *crate::startup::globals_retired::mod_mask
+                                .get()
+                                .cast::<i32>(),
                             &mut modifiers,
                         );
                         reovim_terminal_mouse_action(
@@ -289,11 +299,18 @@ pub(super) unsafe extern "C" fn reovim_terminal_send_mouse_event(
             return false;
         }
         let len = ins_char_typebuf(
-            *(&raw mut crate::startup::globals_retired::vgetc_char).cast::<i32>(),
-            *(&raw mut crate::startup::globals_retired::vgetc_mod_mask).cast::<i32>(),
+            *crate::startup::globals_retired::vgetc_char
+                .get()
+                .cast::<i32>(),
+            *crate::startup::globals_retired::vgetc_mod_mask
+                .get()
+                .cast::<i32>(),
             true,
         );
-        if *(&raw mut crate::startup::globals_retired::KeyTyped).cast::<bool>() {
+        if *crate::startup::globals_retired::KeyTyped
+            .get()
+            .cast::<bool>()
+        {
             ungetchars(len);
         }
         true

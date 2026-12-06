@@ -7,14 +7,19 @@ use crate::upcalls_l4_eval::{
 unsafe fn visual() {
     unsafe {
         let w = *super::host::current();
-        if !*(&raw const crate::startup::globals_retired::VIsual_active).cast::<bool>()
+        if !*crate::startup::globals_retired::VIsual_active
+            .get()
+            .cast_const()
+            .cast::<bool>()
             || reovim_fold_any(w) == 0
         {
             return;
         }
         let cursor = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
             .field(reovim_state::typed_refs::win::CURSOR);
-        let visual = (&raw mut crate::startup::globals_retired::VIsual).cast::<Position>();
+        let visual = crate::startup::globals_retired::VIsual
+            .get()
+            .cast::<Position>();
         let a = *visual;
         let b = *cursor;
         let (start, end) = if (a.line, a.col, a.extra) <= (b.line, b.col, b.extra) {
@@ -44,7 +49,11 @@ unsafe fn visual() {
         }
         (*end).col = retired::ml_get_len((*end).line);
         if (*end).col > 0
-            && **(&raw const crate::startup::globals_retired::p_sel).cast::<*const u8>() == b'o'
+            && **crate::startup::globals_retired::p_sel
+                .get()
+                .cast_const()
+                .cast::<*const u8>()
+                == b'o'
         {
             (*end).col -= 1;
         }

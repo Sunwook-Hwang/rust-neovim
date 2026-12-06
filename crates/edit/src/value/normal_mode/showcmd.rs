@@ -7,7 +7,13 @@ const COLS: usize = 10;
 const CAPACITY: usize = 41;
 
 unsafe fn enabled() -> bool {
-    unsafe { *(&raw const crate::startup::globals_retired::p_sc).cast::<i32>() != 0 }
+    unsafe {
+        *crate::startup::globals_retired::p_sc
+            .get()
+            .cast_const()
+            .cast::<i32>()
+            != 0
+    }
 }
 
 unsafe fn external() -> bool {
@@ -22,7 +28,11 @@ unsafe fn display_showcmd() {
     unsafe {
         let clear = *crate::value::normal_mode::host::showcmd() == 0;
         *crate::value::normal_mode::host::showcmd_clear() = clear;
-        match **(&raw const crate::startup::globals_retired::p_sloc).cast::<*mut u8>() {
+        match **crate::startup::globals_retired::p_sloc
+            .get()
+            .cast_const()
+            .cast::<*mut u8>()
+        {
             b's' => {
                 if clear {
                     *field::<bool>(*crate::value::normal_mode::host::current_win(), 700_usize) =
@@ -36,8 +46,9 @@ unsafe fn display_showcmd() {
             }
             b't' => {
                 if clear {
-                    *(&raw mut crate::startup::globals_retired::redraw_tabline).cast::<bool>() =
-                        true;
+                    *crate::startup::globals_retired::redraw_tabline
+                        .get()
+                        .cast::<bool>() = true;
                 } else {
                     crate::upcalls_l6_grid::reovim_upcall_l6g_stl_draw_tabline();
                     crate::upcalls_l6_screen::reovim_upcall_l6s_setcursor();

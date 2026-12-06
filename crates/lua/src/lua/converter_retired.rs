@@ -33,14 +33,18 @@ pub(super) unsafe extern "C-unwind" fn reovim_lua_container_stack_error(size: i3
 }
 pub(super) unsafe extern "C-unwind" fn reovim_lua_nil_reference() -> i32 {
     unsafe {
-        let refs = *(&raw const crate::startup::globals_retired::nlua_global_refs)
+        let refs = *crate::startup::globals_retired::nlua_global_refs
+            .get()
+            .cast_const()
             .cast::<*const RefState>();
         (*refs).nil_ref
     }
 }
 pub(super) unsafe extern "C-unwind" fn reovim_lua_empty_dictionary() -> i32 {
     unsafe {
-        let refs = *(&raw const crate::startup::globals_retired::nlua_global_refs)
+        let refs = *crate::startup::globals_retired::nlua_global_refs
+            .get()
+            .cast_const()
             .cast::<*const RefState>();
         (*refs).empty_dict_ref
     }

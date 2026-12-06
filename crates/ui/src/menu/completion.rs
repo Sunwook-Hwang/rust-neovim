@@ -65,8 +65,10 @@ pub(crate) unsafe fn reovim_set_context_in_menu_cmd(
             if !unmenu {
                 *retired::expand_modes.get() = 127;
             }
-            let mut menu =
-                *(&raw const crate::startup::globals_retired::root_menu).cast::<*mut Menu>();
+            let mut menu = *crate::startup::globals_retired::root_menu
+                .get()
+                .cast_const()
+                .cast::<*mut Menu>();
             let path = if after_dot != argument {
                 reovim_xmemdupz(
                     argument.cast(),

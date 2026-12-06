@@ -43,21 +43,28 @@ macro_rules! global_ptr {
             (&raw mut globals_retired::$sym).cast()
         }
     };
+
+    (cell $fn_name:ident, $sym:ident, $ty:ty) => {
+        #[inline]
+        pub(crate) fn $fn_name() -> *mut $ty {
+            globals_retired::$sym.get().cast()
+        }
+    };
 }
 global_ptr!(curwin_ptr, curwin, *mut c_void);
 global_ptr!(curbuf_ptr, curbuf, *mut c_void);
-global_ptr!(firstbuf_ptr, firstbuf, *mut c_void);
-global_ptr!(firstwin_ptr, firstwin, *mut c_void);
-global_ptr!(p_enc_ptr, p_enc, *mut u8);
-global_ptr!(p_arshape_ptr, p_arshape, i32);
-global_ptr!(p_tbidi_ptr, p_tbidi, i32);
-global_ptr!(p_ws_ptr, p_ws, i32);
-global_ptr!(p_verbose_ptr, p_verbose, i64);
-global_ptr!(p_msm_ptr, p_msm, *mut u8);
-global_ptr!(p_sps_ptr, p_sps, *mut u8);
-global_ptr!(starting_ptr, starting, i32);
-global_ptr!(got_int_ptr, got_int, bool);
-global_ptr!(iobuff_ptr, IObuff, u8);
+global_ptr!(cell firstbuf_ptr, firstbuf, *mut c_void);
+global_ptr!(cell firstwin_ptr, firstwin, *mut c_void);
+global_ptr!(cell p_enc_ptr, p_enc, *mut u8);
+global_ptr!(cell p_arshape_ptr, p_arshape, i32);
+global_ptr!(cell p_tbidi_ptr, p_tbidi, i32);
+global_ptr!(cell p_ws_ptr, p_ws, i32);
+global_ptr!(cell p_verbose_ptr, p_verbose, i64);
+global_ptr!(cell p_msm_ptr, p_msm, *mut u8);
+global_ptr!(cell p_sps_ptr, p_sps, *mut u8);
+global_ptr!(cell starting_ptr, starting, i32);
+global_ptr!(cell got_int_ptr, got_int, bool);
+global_ptr!(cell iobuff_ptr, IObuff, u8);
 
 #[inline]
 pub(crate) unsafe fn verbose_enter() {
@@ -214,8 +221,8 @@ pub(crate) unsafe extern "C" fn reovim_spell_wordtree_compressing() {
         reovim_msg_start();
         reovim_msg_puts(s(c"Compressing word tree..."));
         reovim_msg_clr_eos();
-        *(&raw mut globals_retired::msg_didout).cast::<bool>() = false;
-        *(&raw mut globals_retired::msg_col).cast::<i32>() = 0;
+        *globals_retired::msg_didout.get().cast::<bool>() = false;
+        *globals_retired::msg_col.get().cast::<i32>() = 0;
         crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
     }
 }
@@ -352,8 +359,8 @@ pub(crate) unsafe extern "C-unwind" fn reovim_spell_wordfile_progress(
         reovim_msg_start();
         reovim_msg_outtrans_long(message.as_ptr(), 0);
         reovim_msg_clr_eos();
-        *(&raw mut globals_retired::msg_didout).cast::<bool>() = false;
-        *(&raw mut globals_retired::msg_col).cast::<i32>() = 0;
+        *globals_retired::msg_didout.get().cast::<bool>() = false;
+        *globals_retired::msg_col.get().cast::<i32>() = 0;
         crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
     }
 }
@@ -462,7 +469,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_spell_wordlist_message(
                 emsg(s(c"E139: File is loaded in another buffer"));
             }
             5 | 8 => {
-                let nb = (&raw mut globals_retired::NameBuff).cast::<u8>();
+                let nb = globals_retired::NameBuff.get().cast::<u8>();
                 home_replace_c(ptr::null(), fname, nb, MAXPATHL, true);
                 let out = format_wordlist_word_msg(
                     kind == 8,
@@ -584,7 +591,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_spell_sugcommand_message(
                 crate::message::smsg_bytes(0, &buf[..written]);
             }
             4 | 5 => {
-                let rtl = *(&raw const globals_retired::cmdmsg_rl).cast::<bool>();
+                let rtl = *globals_retired::cmdmsg_rl.get().cast_const().cast::<bool>();
                 if let Some(out) = format_sugcommand_prompt(kind, rtl, cstr_prefix_bytes(text, n)) {
                     let io = iobuff_ptr();
                     crate::message::copy_bytes_to_buf(io, IOSIZE, &out);

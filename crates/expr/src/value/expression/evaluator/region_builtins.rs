@@ -7,8 +7,8 @@ use crate::value::mbyte::{self};
 type Pos = mbyte::Position;
 const BUFFER: *mut *mut u8 = (&raw mut curbuf).cast();
 const WINDOW: *const *mut u8 = (&raw const curwin).cast();
-const VIRTUAL_MODE: *mut i32 = (&raw mut virtual_op).cast();
-const SELECTION: *const *const u8 = (&raw const p_sel).cast();
+const VIRTUAL_MODE: *mut i32 = virtual_op.get().cast();
+const SELECTION: *const *const u8 = p_sel.get().cast_const().cast();
 const OFFSETS: [usize; 3] = [16, 8, 8];
 fn zero() -> Pos {
     Pos {

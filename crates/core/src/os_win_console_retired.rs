@@ -42,7 +42,7 @@ pub unsafe extern "C" fn os_icon_reset() {
 pub unsafe extern "C" fn os_icon_init() {
     unsafe {
         reovim_os_icon_init(
-            (&raw mut crate::startup::globals_retired::NameBuff).cast(),
+            crate::startup::globals_retired::NameBuff.get().cast(),
             MAXPATHL,
         )
     }

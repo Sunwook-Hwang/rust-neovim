@@ -13,7 +13,11 @@ pub(crate) unsafe fn reovim_show_menus_recursive(mut menu: *mut Menu, modes: i32
         }
         if !menu.is_null() {
             retired::msg_putchar(i32::from(b'\n'));
-            if *(&raw const crate::startup::globals_retired::got_int).cast::<bool>() {
+            if *crate::startup::globals_retired::got_int
+                .get()
+                .cast_const()
+                .cast::<bool>()
+            {
                 return;
             }
             for _ in 0..depth {
@@ -35,7 +39,11 @@ pub(crate) unsafe fn reovim_show_menus_recursive(mut menu: *mut Menu, modes: i32
                 let bit = remaining.trailing_zeros() as usize;
                 next = bit + 1;
                 retired::msg_putchar(i32::from(b'\n'));
-                if *(&raw const crate::startup::globals_retired::got_int).cast::<bool>() {
+                if *crate::startup::globals_retired::got_int
+                    .get()
+                    .cast_const()
+                    .cast::<bool>()
+                {
                     return;
                 }
                 for _ in 0..depth + 2 {
@@ -70,13 +78,19 @@ pub(crate) unsafe fn reovim_show_menus_recursive(mut menu: *mut Menu, modes: i32
             }
         } else {
             if menu.is_null() {
-                menu = *(&raw const crate::startup::globals_retired::root_menu).cast::<*mut Menu>();
+                menu = *crate::startup::globals_retired::root_menu
+                    .get()
+                    .cast_const()
+                    .cast::<*mut Menu>();
                 depth -= 1;
             } else {
                 menu = (*menu).children;
             }
             while !menu.is_null()
-                && !*(&raw const crate::startup::globals_retired::got_int).cast::<bool>()
+                && !*crate::startup::globals_retired::got_int
+                    .get()
+                    .cast_const()
+                    .cast::<bool>()
             {
                 if !super::reovim_menu_is_hidden((*menu).displayed) {
                     reovim_show_menus_recursive(menu, modes, depth + 1);
@@ -93,7 +107,10 @@ pub(crate) unsafe fn reovim_show_menus(path: *mut u8, modes: i32) -> i32 {
         let mut menu = ptr::null_mut();
         if *path != 0 {
             menu = reovim_find_menu(
-                *(&raw const crate::startup::globals_retired::root_menu).cast::<*mut Menu>(),
+                *crate::startup::globals_retired::root_menu
+                    .get()
+                    .cast_const()
+                    .cast::<*mut Menu>(),
                 path,
                 modes,
             );

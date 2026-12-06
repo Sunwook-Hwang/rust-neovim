@@ -13,11 +13,15 @@ pub(crate) fn offsets() -> *const usize {
 }
 #[inline(always)]
 pub(crate) fn first_buffer() -> *mut *mut c_void {
-    (&raw mut crate::startup::globals_retired::firstbuf).cast::<*mut c_void>()
+    crate::startup::globals_retired::firstbuf
+        .get()
+        .cast::<*mut c_void>()
 }
 #[inline(always)]
 pub(crate) fn last_buffer() -> *mut *mut c_void {
-    (&raw mut crate::startup::globals_retired::lastbuf).cast::<*mut c_void>()
+    crate::startup::globals_retired::lastbuf
+        .get()
+        .cast::<*mut c_void>()
 }
 #[inline(always)]
 pub(crate) fn buffer() -> *mut *mut c_void {
@@ -29,15 +33,21 @@ pub(crate) fn window() -> *mut *mut c_void {
 }
 #[inline(always)]
 pub(crate) fn first_window() -> *mut *mut c_void {
-    (&raw mut crate::startup::globals_retired::firstwin).cast::<*mut c_void>()
+    crate::startup::globals_retired::firstwin
+        .get()
+        .cast::<*mut c_void>()
 }
 #[inline(always)]
 pub(crate) fn tab() -> *mut *mut c_void {
-    (&raw mut crate::startup::globals_retired::curtab).cast::<*mut c_void>()
+    crate::startup::globals_retired::curtab
+        .get()
+        .cast::<*mut c_void>()
 }
 #[inline(always)]
 pub(crate) fn first_tab() -> *mut *mut c_void {
-    (&raw mut crate::startup::globals_retired::first_tabpage).cast::<*mut c_void>()
+    crate::startup::globals_retired::first_tabpage
+        .get()
+        .cast::<*mut c_void>()
 }
 #[inline(always)]
 pub(crate) fn ids() -> *const i32 {

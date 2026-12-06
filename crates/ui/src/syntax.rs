@@ -87,11 +87,11 @@ pub(crate) mod syn_hf {
     }
     #[inline(always)]
     pub(crate) fn first_win() -> *mut *mut c_void {
-        (&raw mut globals_retired::firstwin).cast()
+        globals_retired::firstwin.get().cast()
     }
     #[inline(always)]
     pub(crate) fn got_int() -> *const bool {
-        (&raw const globals_retired::got_int).cast()
+        globals_retired::got_int.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn depth() -> i32 {
@@ -115,7 +115,7 @@ pub(crate) mod syn_hf {
     }
     #[inline(always)]
     pub(crate) fn msg_col() -> *const i32 {
-        (&raw const globals_retired::msg_col).cast()
+        globals_retired::msg_col.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn columns() -> *const i32 {
@@ -135,7 +135,7 @@ pub(crate) mod syn_hf {
     }
     #[inline(always)]
     pub(crate) fn emsg_skip() -> *mut i32 {
-        (&raw mut globals_retired::emsg_skip).cast()
+        globals_retired::emsg_skip.get().cast()
     }
     #[inline(always)]
     pub(crate) fn expand_what() -> i32 {
@@ -159,7 +159,7 @@ pub(crate) mod syn_hf {
     }
     #[inline(always)]
     pub(crate) fn cpo() -> *mut *mut u8 {
-        (&raw mut globals_retired::p_cpo).cast()
+        globals_retired::p_cpo.get().cast()
     }
     #[inline(always)]
     pub(crate) fn try_next_column() -> bool {

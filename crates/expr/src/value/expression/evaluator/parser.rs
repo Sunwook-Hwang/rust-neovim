@@ -2453,7 +2453,7 @@ parser!(eval_to_string_safe, (e, source:*mut u8, sandbox:bool, simple:bool)->*mu
 use crate::options::ids::{K_OPT_FOLDEXPR, K_OPT_FOLDTEXT};
 parser!(eval_foldexpr, (e, window:*const c_void, prefix:*mut i32)->i32, {
     unsafe {
-        let script_context = (&raw mut super::retired::hosts::current_sctx).cast::<ScriptContext>();
+        let script_context = super::retired::hosts::current_sctx.get().cast::<ScriptContext>();
         let saved = ptr::read(script_context);
         let sandbox = crate::options::reovim_was_set_insecurely(window.cast_mut(), K_OPT_FOLDEXPR, 2) != 0;
         let source = whitespace(super::retired::hosts::reovim_parser_window_expression(window, false));

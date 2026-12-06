@@ -113,14 +113,21 @@ fn next_damage_burst_state(now_ms: u64, last_ms: u64, burst_count: u8) -> (u64, 
 unsafe fn windows(mut action: impl FnMut(Terminal)) {
     unsafe {
         let h = retired::refresh_host();
-        let mut tab = *(&raw mut crate::startup::globals_retired::first_tabpage).cast::<Terminal>();
+        let mut tab = *crate::startup::globals_retired::first_tabpage
+            .get()
+            .cast::<Terminal>();
         while !tab.is_null() {
-            let mut win =
-                if tab == *(&raw mut crate::startup::globals_retired::curtab).cast::<Terminal>() {
-                    *(&raw mut crate::startup::globals_retired::firstwin).cast::<Terminal>()
-                } else {
-                    read(tab, h.tp_first)
-                };
+            let mut win = if tab
+                == *crate::startup::globals_retired::curtab
+                    .get()
+                    .cast::<Terminal>()
+            {
+                *crate::startup::globals_retired::firstwin
+                    .get()
+                    .cast::<Terminal>()
+            } else {
+                read(tab, h.tp_first)
+            };
             while !win.is_null() {
                 action(win);
                 win = read(win, h.win_next);

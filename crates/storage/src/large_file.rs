@@ -165,7 +165,9 @@ pub fn has_active() -> bool {
 fn is_interrupted() -> bool {
     // SAFETY: `got_int` is a global 1-byte flag updated by the main thread / signal handler.
     unsafe {
-        (&raw const crate::startup::globals_retired::got_int)
+        crate::startup::globals_retired::got_int
+            .get()
+            .cast_const()
             .cast::<bool>()
             .read_volatile()
     }

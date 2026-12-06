@@ -51,29 +51,30 @@ unsafe fn file(list: *mut List, name: *mut u8, m: *mut Match) {
         }
         let mut line = 1i32;
         while !crate::fileio::stdio::vim_fgets(
-            (&raw mut crate::startup::globals_retired::IObuff).cast::<u8>(),
+            crate::startup::globals_retired::IObuff.get().cast::<u8>(),
             1025,
             fd,
         ) && !*retired::got_int_ptr()
         {
             if regex::reovim_vim_regexec_string(
                 m,
-                (&raw mut crate::startup::globals_retired::IObuff).cast::<u8>(),
+                crate::startup::globals_retired::IObuff.get().cast::<u8>(),
                 0,
                 false,
             ) {
-                let mut n =
-                    string_len((&raw mut crate::startup::globals_retired::IObuff).cast::<u8>());
+                let mut n = string_len(crate::startup::globals_retired::IObuff.get().cast::<u8>());
                 // Native compares plain char; retain the platform's signedness for high bytes.
                 while n > 0
                     && (i32::from(
-                        *(&raw mut crate::startup::globals_retired::IObuff)
+                        *crate::startup::globals_retired::IObuff
+                            .get()
                             .cast::<u8>()
                             .add(n - 1) as c_char,
                     )) <= i32::from(b' ')
                 {
                     n -= 1;
-                    *(&raw mut crate::startup::globals_retired::IObuff)
+                    *crate::startup::globals_retired::IObuff
+                        .get()
                         .cast::<u8>()
                         .add(n) = 0;
                 }
@@ -83,16 +84,16 @@ unsafe fn file(list: *mut List, name: *mut u8, m: *mut Match) {
                     name,
                     ptr::null_mut(),
                     0,
-                    (&raw mut crate::startup::globals_retired::IObuff).cast::<u8>(),
+                    crate::startup::globals_retired::IObuff.get().cast::<u8>(),
                     line,
                     0,
-                    (*m).start[0].offset_from(
-                        (&raw mut crate::startup::globals_retired::IObuff).cast::<u8>(),
-                    ) as i32
+                    (*m).start[0]
+                        .offset_from(crate::startup::globals_retired::IObuff.get().cast::<u8>())
+                        as i32
                         + 1,
-                    (*m).end[0].offset_from(
-                        (&raw mut crate::startup::globals_retired::IObuff).cast::<u8>(),
-                    ) as i32
+                    (*m).end[0]
+                        .offset_from(crate::startup::globals_retired::IObuff.get().cast::<u8>())
+                        as i32
                         + 1,
                     0,
                     ptr::null_mut(),
@@ -152,17 +153,20 @@ unsafe fn directory(list: *mut List, dir: *mut u8, m: *mut Match, lang: *const u
 }
 unsafe fn runtime(list: *mut List, m: *mut Match, lang: *const u8) {
     unsafe {
-        let mut p = *(&raw const crate::startup::globals_retired::p_rtp).cast::<*mut u8>();
+        let mut p = *crate::startup::globals_retired::p_rtp
+            .get()
+            .cast_const()
+            .cast::<*mut u8>();
         while *p != 0 && !*retired::got_int_ptr() {
             options::reovim_copy_option_part(
                 &mut p,
-                (&raw mut crate::startup::globals_retired::NameBuff).cast::<u8>(),
+                crate::startup::globals_retired::NameBuff.get().cast::<u8>(),
                 4096,
                 c",".as_ptr().cast_mut().cast(),
             );
             directory(
                 list,
-                (&raw mut crate::startup::globals_retired::NameBuff).cast::<u8>(),
+                crate::startup::globals_retired::NameBuff.get().cast::<u8>(),
                 m,
                 lang,
             );

@@ -68,15 +68,17 @@ pub(crate) fn namespace_recursive() -> *mut i32 {
 }
 #[inline(always)]
 pub fn attributes() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::highlight_attr).cast()
+    crate::startup::globals_retired::highlight_attr.get().cast()
 }
 #[inline(always)]
 pub(crate) fn last_attributes() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::highlight_attr_last).cast()
+    crate::startup::globals_retired::highlight_attr_last
+        .get()
+        .cast()
 }
 #[inline(always)]
 pub fn active_attributes() -> *mut *mut i32 {
-    (&raw mut crate::startup::globals_retired::hl_attr_active).cast()
+    crate::startup::globals_retired::hl_attr_active.get().cast()
 }
 #[inline(always)]
 pub(crate) fn names() -> *const *const u8 {
@@ -95,23 +97,31 @@ pub(crate) fn constants() -> [i32; 6] {
 }
 #[inline(always)]
 pub fn ns_fast() -> *const i32 {
-    (&raw const crate::startup::globals_retired::ns_hl_fast).cast()
+    crate::startup::globals_retired::ns_hl_fast
+        .get()
+        .cast_const()
+        .cast()
 }
 #[inline(always)]
 pub(crate) fn ns_win() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::ns_hl_win).cast()
+    crate::startup::globals_retired::ns_hl_win.get().cast()
 }
 #[inline(always)]
 pub fn ns_global() -> *const i32 {
-    (&raw const crate::startup::globals_retired::ns_hl_global).cast()
+    crate::startup::globals_retired::ns_hl_global
+        .get()
+        .cast_const()
+        .cast()
 }
 #[inline(always)]
 pub(crate) fn ns_active() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::ns_hl_active).cast()
+    crate::startup::globals_retired::ns_hl_active.get().cast()
 }
 #[inline(always)]
 pub(crate) fn need_changed() -> *mut bool {
-    (&raw mut crate::startup::globals_retired::need_highlight_changed).cast()
+    crate::startup::globals_retired::need_highlight_changed
+        .get()
+        .cast()
 }
 #[inline(always)]
 pub(crate) fn current_window() -> *mut *mut c_void {
@@ -119,11 +129,16 @@ pub(crate) fn current_window() -> *mut *mut c_void {
 }
 #[inline(always)]
 pub(crate) fn popup_blend() -> *const i64 {
-    (&raw const crate::startup::globals_retired::p_pb).cast()
+    crate::startup::globals_retired::p_pb
+        .get()
+        .cast_const()
+        .cast()
 }
 #[inline(always)]
 pub(crate) fn redraw_popup() -> *mut bool {
-    (&raw mut crate::startup::globals_retired::must_redraw_pum).cast()
+    crate::startup::globals_retired::must_redraw_pum
+        .get()
+        .cast()
 }
 #[inline(always)]
 pub fn window_offsets() -> [usize; 13] {
@@ -637,10 +652,23 @@ pub unsafe extern "C" fn get_colors_force(mut attrs: HlAttrs) -> HlAttrs {
     unsafe {
         reovim_hl_force_colors(
             &mut attrs,
-            *(&raw const crate::startup::globals_retired::normal_fg).cast::<i32>(),
-            *(&raw const crate::startup::globals_retired::normal_bg).cast::<i32>(),
-            *(&raw const crate::startup::globals_retired::normal_sp).cast::<i32>(),
-            **(&raw const crate::startup::globals_retired::p_bg).cast::<*mut u8>() == b'd',
+            *crate::startup::globals_retired::normal_fg
+                .get()
+                .cast_const()
+                .cast::<i32>(),
+            *crate::startup::globals_retired::normal_bg
+                .get()
+                .cast_const()
+                .cast::<i32>(),
+            *crate::startup::globals_retired::normal_sp
+                .get()
+                .cast_const()
+                .cast::<i32>(),
+            **crate::startup::globals_retired::p_bg
+                .get()
+                .cast_const()
+                .cast::<*mut u8>()
+                == b'd',
         );
         attrs
     }

@@ -249,7 +249,9 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_oldfiles(e: *mut Exarg) {
             return;
         }
         crate::message::reovim_msg_start();
-        *(&raw mut crate::startup::globals_retired::msg_scroll).cast::<i32>() = 1;
+        *crate::startup::globals_retired::msg_scroll
+            .get()
+            .cast::<i32>() = 1;
         let mut item = (*list).first;
         while !item.is_null() {
             if *super::ex_cmds_retired::printing_native::interrupted() {
@@ -273,7 +275,9 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_oldfiles(e: *mut Exarg) {
         }
         *super::ex_cmds_retired::printing_native::interrupted().cast_mut() = false;
         if (*dispatch_native::modifiers()).flags & IDS[5] != 0 {
-            *(&raw mut crate::startup::globals_retired::quit_more).cast::<bool>() = false;
+            *crate::startup::globals_retired::quit_more
+                .get()
+                .cast::<bool>() = false;
             number = crate::upcalls_l5_input::reovim_upcall_l5i_prompt_for_input(
                 ptr::null_mut(),
                 0,
@@ -318,7 +322,10 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_substitute_preview_entry(
             let result = reovim_do_sub(
                 e,
                 crate::profile::reovim_profile_setlimit(
-                    *(&raw const crate::startup::globals_retired::p_rdt).cast::<i64>(),
+                    *crate::startup::globals_retired::p_rdt
+                        .get()
+                        .cast_const()
+                        .cast::<i64>(),
                     crate::os_time::reovim_os_hrtime,
                 ),
                 namespace,

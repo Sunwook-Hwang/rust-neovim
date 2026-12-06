@@ -435,8 +435,8 @@ pub(in crate::completion) unsafe extern "C" fn reovim_usercmd_native_attribute_e
 /// `static bool reovim_expansion_arabic(void) { return p_arshape && !p_tbidi; }`
 pub(in crate::completion) unsafe extern "C" fn reovim_usercmd_native_expansion_arabic() -> bool {
     unsafe {
-        *(&raw const globals_retired::p_arshape).cast::<i32>() != 0
-            && *(&raw const globals_retired::p_tbidi).cast::<i32>() == 0
+        *globals_retired::p_arshape.get().cast_const().cast::<i32>() != 0
+            && *globals_retired::p_tbidi.get().cast_const().cast::<i32>() == 0
     }
 }
 

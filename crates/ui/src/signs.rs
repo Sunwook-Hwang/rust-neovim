@@ -46,11 +46,11 @@ pub(super) fn host_names() -> *mut Map {
 }
 #[inline(always)]
 pub(super) fn host_namespaces() -> *mut Map {
-    (&raw mut retired::namespace_ids).cast()
+    retired::namespace_ids.get().cast()
 }
 #[inline(always)]
 pub(super) fn host_items() -> *mut NativeVec<SignHighlight> {
-    (&raw mut retired::decor_items).cast()
+    retired::decor_items.get().cast()
 }
 #[inline(always)]
 pub(super) fn host_first_break() -> unsafe extern "C" fn(i32, i32) -> bool {
@@ -78,7 +78,7 @@ pub(super) fn host_create_namespace() -> unsafe extern "C" fn(ApiString) -> i64 
 }
 #[inline(always)]
 pub(super) fn host_first_buffer() -> *const *mut c_void {
-    (&raw const retired::firstbuf).cast()
+    retired::firstbuf.get().cast_const().cast()
 }
 #[inline(always)]
 pub(super) fn host_describe_namespace() -> unsafe extern "C" fn(i32, *const u8) -> *const u8 {
@@ -273,8 +273,16 @@ unsafe fn init_sign_text(definition: *mut Definition, output: *mut u32, text: *m
             }
             s = s.add(1);
         }
-        let arabic = *(&raw const crate::startup::globals_retired::p_arshape).cast::<i32>() != 0
-            && *(&raw const crate::startup::globals_retired::p_tbidi).cast::<i32>() == 0;
+        let arabic = *crate::startup::globals_retired::p_arshape
+            .get()
+            .cast_const()
+            .cast::<i32>()
+            != 0
+            && *crate::startup::globals_retired::p_tbidi
+                .get()
+                .cast_const()
+                .cast::<i32>()
+                == 0;
         let mut cells = 0i32;
         s = text;
         while s < end {

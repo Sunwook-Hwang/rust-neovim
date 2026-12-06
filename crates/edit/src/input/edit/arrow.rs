@@ -25,7 +25,7 @@ macro_rules! controller {
  };
 }
 controller!(reovim_check_spell_redraw,()->(),_h,{
- if *(&raw mut crate::startup::globals_retired::spell_redraw_lnum).cast::<i32>()!=0{let line= *(&raw mut crate::startup::globals_retired::spell_redraw_lnum).cast::<i32>();*(&raw mut crate::startup::globals_retired::spell_redraw_lnum).cast::<i32>()=0;redraw_line(*crate::input::buffer::buffer_hf::current_window(),line);}
+ if *crate::startup::globals_retired::spell_redraw_lnum.get().cast::<i32>()!=0{let line= *crate::startup::globals_retired::spell_redraw_lnum.get().cast::<i32>();*crate::startup::globals_retired::spell_redraw_lnum.get().cast::<i32>()=0;redraw_line(*crate::input::buffer::buffer_hf::current_window(),line);}
 });
 controller!(reovim_start_arrow_common,(end:*mut Position,end_change:bool)->(),h,{
  if !*super::retired::arrow_used()&&end_change{input_buffer::reovim_AppendToRedobuff(c"\x1b".as_ptr().cast());super::lifecycle::reovim_stop_insert(end,0,0);*super::retired::arrow_used()=true;}
@@ -38,16 +38,16 @@ controller!(reovim_start_arrow_with_change,(end:*mut Position,end_change:bool)->
 controller!(reovim_stop_arrow,()->i32,h,{
 let need=crate::input::edit::edit_hf::need_undo().cast_mut();
  if *super::retired::arrow_used(){
-  *((&raw mut crate::startup::globals_retired::Insstart).cast::<crate::value::mbyte::Position>())= *cursor();if (*((&raw mut crate::startup::globals_retired::Insstart).cast::<crate::value::mbyte::Position>())).col>(*(&raw const crate::startup::globals_retired::Insstart_orig).cast::<crate::value::mbyte::Position>()).col&&!*need{*crate::input::edit::retired::update_Insstart_orig.get().cast::<bool>()=false;}
+  *(crate::startup::globals_retired::Insstart.get().cast::<crate::value::mbyte::Position>())= *cursor();if (*(crate::startup::globals_retired::Insstart.get().cast::<crate::value::mbyte::Position>())).col>(*crate::startup::globals_retired::Insstart_orig.get().cast_const().cast::<crate::value::mbyte::Position>()).col&&!*need{*crate::input::edit::retired::update_Insstart_orig.get().cast::<bool>()=false;}
   *crate::input::edit::retired::Insstart_textlen.get().cast::<i32>()=crate::input::edit::retired::reovim_insert_line_width(current_line());
   if crate::storage::undo::reovim_undo_save_cursor()==1{*super::retired::arrow_used()=false;*need=false;}
-  *(&raw mut crate::startup::globals_retired::ai_col).cast::<i32>()=0;
-  if *crate::input::state::state_hf::mode()&0x200!=0{*(&raw mut crate::startup::globals_retired::orig_line_count).cast::<i32>()= *buffer().add(LINE_COUNT_OFFSET).cast::<i32>();*(&raw mut crate::startup::globals_retired::vr_lines_changed).cast::<i32>()=1;}
+  *crate::startup::globals_retired::ai_col.get().cast::<i32>()=0;
+  if *crate::input::state::state_hf::mode()&0x200!=0{*crate::startup::globals_retired::orig_line_count.get().cast::<i32>()= *buffer().add(LINE_COUNT_OFFSET).cast::<i32>();*crate::startup::globals_retired::vr_lines_changed.get().cast::<i32>()=1;}
   input_buffer::reovim_ResetRedobuff();input_buffer::reovim_AppendToRedobuff(c"1i".as_ptr().cast());*crate::input::edit::retired::new_insert_skip.get().cast::<i32>()=2;
  }else if *need&&crate::storage::undo::reovim_undo_save_cursor()==1{*need=false;}
  open_fold();i32::from(!(*super::retired::arrow_used()||*need))
 });
 controller!(reovim_echeck_abbr,(character:i32)->bool,h,{
- if *(&raw const crate::startup::globals_retired::p_paste).cast::<i32>()!=0||*super::retired::no_abbr()||*super::retired::arrow_used(){return false;}
-let position=cursor();super::super::mapping::reovim_check_abbr(character,current_line(),(*position).col,if (*position).line==(*((&raw mut crate::startup::globals_retired::Insstart).cast::<crate::value::mbyte::Position>())).line{(*((&raw mut crate::startup::globals_retired::Insstart).cast::<crate::value::mbyte::Position>())).col}else{0})
+ if *crate::startup::globals_retired::p_paste.get().cast_const().cast::<i32>()!=0||*super::retired::no_abbr()||*super::retired::arrow_used(){return false;}
+let position=cursor();super::super::mapping::reovim_check_abbr(character,current_line(),(*position).col,if (*position).line==(*(crate::startup::globals_retired::Insstart.get().cast::<crate::value::mbyte::Position>())).line{(*(crate::startup::globals_retired::Insstart.get().cast::<crate::value::mbyte::Position>())).col}else{0})
 });

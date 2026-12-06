@@ -71,12 +71,18 @@ pub(super) static reovim_write_defaults: [ConstPtr; 3] = [
 
 #[inline]
 pub(crate) const fn ssop_flags_ptr() -> *const u32 {
-    (&raw const crate::startup::globals_retired::ssop_flags).cast::<u32>()
+    crate::startup::globals_retired::ssop_flags
+        .get()
+        .cast_const()
+        .cast::<u32>()
 }
 
 #[inline]
 pub(crate) const fn topframe_ptr() -> *const *const c_void {
-    (&raw const crate::startup::globals_retired::topframe).cast::<*const c_void>()
+    crate::startup::globals_retired::topframe
+        .get()
+        .cast_const()
+        .cast::<*const c_void>()
 }
 
 #[inline]

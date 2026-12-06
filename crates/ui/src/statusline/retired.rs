@@ -220,7 +220,11 @@ pub(super) unsafe extern "C" fn reovim_status_home_replace(
 pub(crate) unsafe extern "C" fn reovim_status_global_attribute(group: i32) -> i32 {
     // SAFETY: `hl_attr_active` is initialized with `HLF_COUNT` slots and `group` is a valid HLF index.
     unsafe {
-        *(*(&raw const globals_retired::hl_attr_active).cast::<*const i32>()).offset(group as isize)
+        *(*globals_retired::hl_attr_active
+            .get()
+            .cast_const()
+            .cast::<*const i32>())
+        .offset(group as isize)
     }
 }
 /// `ui_call_tabline_update((Tabpage)tab, tabs, (Buffer)buffer, buffers);`
