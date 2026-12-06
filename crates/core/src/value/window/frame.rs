@@ -3908,7 +3908,7 @@ unsafe fn alloc_tabpage(h: &WindowHost) -> *mut c_void {
             vars,
             field::<u8>(tab, crate::value::window::TAB_WINVAR).cast(),
         );
-        *field::<bool>(tab, crate::value::window::TAB_DIFF_INVALID) = true;
+        *field::<i32>(tab, crate::value::window::TAB_DIFF_INVALID) = 1;
         *field::<i64>(tab, super::TAB_CH_USED) = *h.command_height();
         tab
     }

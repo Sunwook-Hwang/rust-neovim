@@ -240,7 +240,7 @@ unsafe fn set_cursor(id: i32, pos: Array, e: *mut Error) {
         };
         let viewport = (&raw const crate::cursor::viewport::retired::reovim_viewport_host);
         cursor::reovim_check_cursor_col(p, crate::cursor::hosts::cursor());
-        *field::<bool>(p, crate::value::window::WIN_SET_CURSWANT) = true;
+        *field::<i32>(p, crate::value::window::WIN_SET_CURSWANT) = 1;
         let mut saved = mem::zeroed();
         window::reovim_switch_win(
             &mut saved,

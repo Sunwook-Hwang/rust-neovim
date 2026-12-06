@@ -2932,7 +2932,7 @@ unsafe fn ex_buffer_all(h: &WindowHost, args: *mut c_void) {
                     || incomplete
                     || (had_tab > 0 && window != *h.first_win()))
                     && *h.first_win() != *h.last_win()
-                    && load::<i32>(window, crate::value::window::WIN_LOCKED) == 0
+                    && !load::<bool>(window, crate::value::window::WIN_LOCKED)
                     && load::<i32>(buffer, crate::value::window::BUFFER_LOCKED) <= 0
                     && !crate::value::window::eval_retired::reovim_window_aucmd(window)
                 {
@@ -3549,7 +3549,7 @@ unsafe fn do_buffer_ext(
                 return empty_curbuf(h, true, flags & crate::value::window::FORCE_BUFFER_FLAG, action);
             }
             while buffer == *h.current_buf()
-                && load::<i32>(*h.current_win(), crate::value::window::WIN_LOCKED) == 0
+                && !load::<bool>(*h.current_win(), crate::value::window::WIN_LOCKED)
                 && load::<i32>(
                     load::<*mut c_void>(*h.current_win(), crate::value::window::WIN_BUFFER),
                     crate::value::window::BUFFER_LOCKED,

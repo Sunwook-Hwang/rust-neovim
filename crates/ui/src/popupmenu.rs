@@ -1844,8 +1844,8 @@ unsafe fn set_selected(selected: i32, repeat: i32, scratch: *mut c_void) -> bool
                         buffer
                             .cast::<u8>()
                             .add(crate::value::window::BUFFER_CHANGED_FLAG)
-                            .cast::<bool>()
-                            .write(false);
+                            .cast::<i32>()
+                            .write(0);
                         buffer
                             .cast::<u8>()
                             .add(PREVIEW_BUFFER[0])

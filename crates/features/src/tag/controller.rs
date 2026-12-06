@@ -296,8 +296,7 @@ pub(crate) unsafe fn reovim_tag_control(
                         }
                         (*field::<Position>(*w.current_win(), super::function::WINDOW_CURSOR))
                             .col = (*saved).position.col;
-                        *field::<bool>(*w.current_win(), crate::value::window::WIN_SET_CURSWANT) =
-                            true;
+                        *field::<i32>(*w.current_win(), crate::value::window::WIN_SET_CURSWANT) = 1;
                         if *(&raw const crate::startup::globals_retired::jop_flags).cast::<u32>()
                             & VIEW_FLAG
                             != 0

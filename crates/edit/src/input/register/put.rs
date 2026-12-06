@@ -1060,7 +1060,7 @@ pub unsafe extern "C" fn reovim_do_put(
             *window()
                 .cast::<u8>()
                 .add(crate::cursor::WIN_SET_CURSWANT)
-                .cast::<bool>() = true;
+                .cast::<i32>() = 1;
             let len = length((*cursor()).line);
             if (*cursor()).col > len {
                 if ve == 4 {

@@ -1561,10 +1561,10 @@ unsafe extern "C-unwind" fn reovim_ops_alpha_upper(c: i32) -> i32 {
 
 unsafe extern "C-unwind" fn reovim_ops_set_curswant() {
     unsafe {
-        *field::<bool>(
+        *field::<i32>(
             *(&raw mut crate::startup::globals_retired::curwin).cast::<*mut c_void>(),
             WIN_SET_CURSWANT,
-        ) = true;
+        ) = 1;
     }
 }
 

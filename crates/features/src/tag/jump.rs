@@ -141,8 +141,8 @@ pub(crate) unsafe fn reovim_tag_jump(
                     *w.redrawing_disabled() -= 1;
                     break 'work;
                 }
-                *slot::<bool>(*w.current_win(), crate::value::window::WIN_SCROLLBIND) = false;
-                *slot::<bool>(*w.current_win(), crate::value::window::WIN_CURSORBIND) = false;
+                *slot::<i32>(*w.current_win(), crate::value::window::WIN_SCROLLBIND) = 0;
+                *slot::<i32>(*w.current_win(), crate::value::window::WIN_CURSORBIND) = 0;
             }
             if keep_help {
                 *super::retired::keep_help_flag_ptr() = if preview != 0 {
@@ -168,7 +168,7 @@ pub(crate) unsafe fn reovim_tag_jump(
             }
             *super::retired::keep_help_flag_ptr() = false;
             if getfile <= 0 {
-                *slot::<bool>(*w.current_win(), crate::value::window::WIN_SET_CURSWANT) = true;
+                *slot::<i32>(*w.current_win(), crate::value::window::WIN_SET_CURSWANT) = 1;
                 *w.postponed_split() = 0;
                 let old_magic = *super::retired::magic_overruled_ptr();
                 *super::retired::magic_overruled_ptr() = MAGIC_OFF;

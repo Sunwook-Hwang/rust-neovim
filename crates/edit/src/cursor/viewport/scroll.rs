@@ -930,7 +930,7 @@ unsafe fn cursor_bind(s: &ScrollHost) {
         *cursorbind_previous_window_ptr() = current();
         *cursorbind_previous_position_ptr() = p;
         let want = load::<i32>(current(), crate::value::window::WIN_CURSWANT);
-        let set_want = load::<bool>(current(), crate::value::window::WIN_SET_CURSWANT);
+        let set_want = load::<i32>(current(), crate::value::window::WIN_SET_CURSWANT);
         let old_window = current();
         let old_buffer = *wh.current_buf();
         let old_select = *visual_select_ptr();
@@ -953,7 +953,7 @@ unsafe fn cursor_bind(s: &ScrollHost) {
                 (*position(h, current())).col = p.col;
                 (*position(h, current())).extra = p.extra;
                 *field::<i32>(current(), crate::value::window::WIN_CURSWANT) = want;
-                *field::<bool>(current(), crate::value::window::WIN_SET_CURSWANT) = set_want;
+                *field::<i32>(current(), crate::value::window::WIN_SET_CURSWANT) = set_want;
                 let restart = *wh.restart_edit();
                 *wh.restart_edit() = 1;
                 crate::cursor::reovim_check_cursor(current(), cursor_host());

@@ -628,7 +628,7 @@ export!(reovim_keymap_ga_clear,(array:*mut GArray)->(),h,{
     }
 });
 export!(reovim_keymap_unload,()->(),h,{
-    if *keymap_field::<i32>(retired::B_KMAP_STATE) & 2==0 {return;}
+    if *keymap_field::<i16>(retired::B_KMAP_STATE) & 2==0 {return;}
     let saved= *retired::p_cpo_ptr();(*retired::p_cpo_ptr())=c"C".as_ptr().cast_mut().cast();
     let array=keymap_field::<GArray>(retired::B_KMAP_GA);
     let entries=(*array).data.cast::<KeymapEntry>();
@@ -641,11 +641,11 @@ export!(reovim_keymap_unload,()->(),h,{
     reovim_keymap_ga_clear(keymap_field(retired::B_KMAP_GA));
     (*retired::p_cpo_ptr())=saved;
     crate::garray::clear(&raw const retired::reovim_array_host,keymap_field(retired::B_KMAP_GA));
-    *keymap_field::<i32>(retired::B_KMAP_STATE) &= !2;
+    *keymap_field::<i16>(retired::B_KMAP_STATE) &= !2;
     redraw();
 });
 export!(reovim_keymap_init,()->*mut u8,h,{
-    *keymap_field::<i32>(retired::B_KMAP_STATE) &= !1;
+    *keymap_field::<i16>(retired::B_KMAP_STATE) &= !1;
     let name= *keymap_field::<*mut u8>(retired::B_P_KEYMAP);
     if *name==0 {
         reovim_keymap_unload();command(c"unlet! b:keymap_name".as_ptr().cast());
@@ -671,7 +671,7 @@ export!(reovim_ex_loadkeymap,(command:*mut c_void)->(),h,{
     if !source_getter(command) {error(c"E105: Using :loadkeymap not in a sourced file".as_ptr().cast());return;}
     let saved= *retired::p_cpo_ptr();
     reovim_keymap_unload();
-    *keymap_field::<i32>(retired::B_KMAP_STATE)=0;
+    *keymap_field::<i16>(retired::B_KMAP_STATE)=0;
     let array=keymap_field::<GArray>(retired::B_KMAP_GA);
     array.write(GArray {len:0,maxlen:0,itemsize:core::mem::size_of::<KeymapEntry>() as i32,growsize:20,data:ptr::null_mut()});
     (*retired::p_cpo_ptr())=c"C".as_ptr().cast_mut().cast();
@@ -704,7 +704,7 @@ export!(reovim_ex_loadkeymap,(command:*mut c_void)->(),h,{
         super::mapping::reovim_do_map(0,buffer.as_mut_ptr(),32,false,&raw const retired::reovim_mapping_host);index+=1;
     }
     (*retired::p_cpo_ptr())=saved;
-    *keymap_field::<i32>(retired::B_KMAP_STATE)|=2;
+    *keymap_field::<i16>(retired::B_KMAP_STATE)|=2;
     redraw();
 });
 export!(reovim_get_keymap_str,(window:*mut c_void,format:*mut u8,output:*mut u8,length:i32)->i32,h,{
@@ -720,7 +720,7 @@ export!(reovim_get_keymap_str,(window:*mut c_void,format:*mut u8,output:*mut u8,
     let mut name=evaluated;
     if name.is_null() || *name==0 {
         let buffer= *window.cast::<u8>().add(retired::W_BUFFER).cast::<*mut c_void>();
-        name=if *buffer.cast::<u8>().add(retired::B_KMAP_STATE).cast::<i32>() & 2!=0 {
+        name=if *buffer.cast::<u8>().add(retired::B_KMAP_STATE).cast::<i16>() & 2!=0 {
             *buffer.cast::<u8>().add(retired::B_P_KEYMAP).cast::<*mut u8>()
         } else {c"lang".as_ptr().cast_mut().cast()};
     }

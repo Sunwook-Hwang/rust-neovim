@@ -126,7 +126,7 @@ unsafe fn goto_line(line: i32, column: i32, visual: i8, pattern: *mut u8) {
                 } else {
                     (*field::<Position>(*w.current_win(), w.win_cursor())).col = column - 1;
                 }
-                *field::<bool>(*w.current_win(), crate::value::window::WIN_SET_CURSWANT) = true;
+                *field::<i32>(*w.current_win(), crate::value::window::WIN_SET_CURSWANT) = 1;
                 crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(*w.current_win());
             } else {
                 crate::upcalls_l5_input::reovim_upcall_l5i_edit_beginline(1 | 4);
