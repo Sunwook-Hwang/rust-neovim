@@ -172,34 +172,12 @@ pub(super) unsafe fn cmdmod() -> i32 {
     unsafe { *globals_retired::cmdmod.get().cast_const().cast::<i32>() }
 }
 
-#[cfg(target_os = "linux")]
-use crate::ffi::libc_ext::__errno_location;
-#[cfg(target_os = "macos")]
-use crate::ffi::libc_ext::__error;
-#[cfg(windows)]
-use crate::ffi::libc_ext::_errno;
 use crate::runtime_rs::uv::error::UvError;
 
 #[cfg(unix)]
 use crate::ffi::libc_ext::{closedir, dirfd, dup, flock, readlink, symlink, umask};
 
-unsafe fn errno_ptr() -> *const i32 {
-    #[cfg(target_os = "macos")]
-    // SAFETY: `__error` returns a valid thread-local `errno` pointer on macOS.
-    unsafe {
-        __error()
-    }
-    #[cfg(target_os = "linux")]
-    // SAFETY: `__errno_location` returns a valid thread-local `errno` pointer on Linux.
-    unsafe {
-        __errno_location()
-    }
-    #[cfg(windows)]
-    // SAFETY: `_errno` returns a valid thread-local `errno` pointer on Windows.
-    unsafe {
-        _errno()
-    }
-}
+use reovim_storage::filesystem_buffered::errno_ptr;
 
 pub(super) unsafe extern "C-unwind" fn read_changed_error() {
     // SAFETY: Called on the main thread with a static NUL-terminated error message.
@@ -851,7 +829,7 @@ pub unsafe extern "C-unwind" fn c_vim_deltempdir() {
 }
 pub unsafe extern "C" fn c_vim_fgets(buf: *mut u8, size: i32, fp: *mut c_void) -> bool {
     // SAFETY: Caller passes valid output buffer and `FILE*` pointer.
-    unsafe { stdio::reovim_fileio_fgets(buf, size, fp, errno_ptr().cast_mut(), EINTR) }
+    unsafe { stdio::reovim_fileio_fgets(buf, size, fp, errno_ptr(), EINTR) }
 }
 pub unsafe extern "C" fn c_vim_rename(from: *const u8, to: *const u8) -> i32 {
     // SAFETY: Caller passes valid NUL-terminated source and destination path pointers.

@@ -21,11 +21,7 @@ use reovim_base::text::{halve_with, length};
 const K_OPT_PATH: i32 = 3;
 const K_OPT_CDPATH: i32 = 4;
 
-#[inline]
-unsafe fn option_str(opt_idx: i32) -> *mut u8 {
-    // SAFETY: `reovim_upcall_l2_path_option_var` returns a valid pointer to the string option slot.
-    unsafe { *(crate::upcalls::reovim_upcall_l2_path_option_var(opt_idx).cast::<*mut u8>()) }
-}
+use super::expand::option_str;
 
 /// Returns `true` if `pat` starts with `./` or `../` (using platform path separators).
 fn is_dot_relative(pat: &[u8], platform: u32) -> bool {

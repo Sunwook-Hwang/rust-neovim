@@ -22,7 +22,7 @@ const K_OPT_WILDIGNORE: i32 = 1;
 const K_OPT_SUFFIXES: i32 = 2;
 
 #[inline]
-unsafe fn option_str(opt_idx: i32) -> *mut u8 {
+pub(super) unsafe fn option_str(opt_idx: i32) -> *mut u8 {
     // SAFETY: `reovim_upcall_l2_path_option_var` returns a valid pointer to the string option slot.
     unsafe { *(crate::upcalls::reovim_upcall_l2_path_option_var(opt_idx).cast::<*mut u8>()) }
 }

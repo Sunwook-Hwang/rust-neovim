@@ -4,10 +4,6 @@
 #![allow(non_upper_case_globals, non_snake_case, clippy::missing_safety_doc)]
 
 use super::{List, SwitchWin, Value};
-#[cfg(any(target_os = "linux", target_os = "android"))]
-use crate::ffi::libc_ext::__errno_location;
-#[cfg(any(target_os = "macos", target_os = "ios", target_os = "freebsd"))]
-use crate::ffi::libc_ext::__error;
 use crate::ffi::libc_ext::{iconv, iconv_close, time};
 use crate::maps::{Map, Set, reovim_set_destroy};
 use crate::script::api_object::ApiString;
@@ -843,18 +839,7 @@ pub struct SyncCallbacks(pub [*const c_void; 74]);
 // SAFETY: Function pointers in `SyncCallbacks` are immutable static code addresses.
 unsafe impl Sync for SyncCallbacks {}
 
-unsafe fn errno() -> *mut i32 {
-    #[cfg(any(target_os = "macos", target_os = "ios", target_os = "freebsd"))]
-    // SAFETY: `__error()` returns the thread-local `errno` pointer on Apple/BSD targets.
-    unsafe {
-        __error()
-    }
-    #[cfg(any(target_os = "linux", target_os = "android"))]
-    // SAFETY: `__errno_location()` returns the thread-local `errno` pointer on Linux/Android.
-    unsafe {
-        __errno_location()
-    }
-}
+use reovim_storage::filesystem_buffered::errno_ptr as errno;
 
 // The functions eval/window.c exported, bound to this host.
 

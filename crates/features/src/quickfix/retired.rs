@@ -84,12 +84,6 @@ pub(super) fn dict_number_buffer_ptr() -> *mut u8 {
     dict_num_buf.get().cast()
 }
 
-#[cfg(target_os = "linux")]
-use crate::ffi::libc_ext::__errno_location;
-#[cfg(target_os = "macos")]
-use crate::ffi::libc_ext::__error;
-#[cfg(windows)]
-use crate::ffi::libc_ext::_errno;
 pub(super) use crate::ffi::libc_ext::{fclose, fdopen, ferror, fgets};
 
 pub(super) unsafe fn eval_expr(arg: *mut u8, eap: *mut Exarg) -> *mut Value {
@@ -135,20 +129,7 @@ pub(super) static reovim_qf_make_start: SyncCell<i32> = SyncCell::new(-1);
 pub(super) static reovim_qf_make_offset: SyncCell<i32> = SyncCell::new(0);
 
 // Static callback shims matching the retired `quickfix.c` helpers.
-pub(super) unsafe fn reovim_qf_input_errno() -> *mut i32 {
-    #[cfg(target_os = "macos")]
-    unsafe {
-        __error()
-    }
-    #[cfg(target_os = "linux")]
-    unsafe {
-        __errno_location()
-    }
-    #[cfg(windows)]
-    unsafe {
-        _errno()
-    }
-}
+pub(super) use crate::filesystem::buffered::errno_ptr as reovim_qf_input_errno;
 
 pub(super) unsafe fn reovim_qf_buffer_filetype() {
     unsafe {

@@ -34,12 +34,6 @@ use core::{
 use reovim_base::SyncCell;
 use reovim_base::typed_refs::{BufferRef, WindowRef};
 
-#[cfg(target_os = "linux")]
-use crate::ffi::libc_ext::__errno_location;
-#[cfg(target_os = "macos")]
-use crate::ffi::libc_ext::__error;
-#[cfg(windows)]
-use crate::ffi::libc_ext::_errno;
 #[cfg(unix)]
 use crate::ffi::libc_ext::nl_langinfo;
 use crate::ffi::libc_ext::{isalnum, setlocale, strcmp, towlower, towupper};
@@ -467,21 +461,7 @@ pub unsafe extern "C" fn reovim_mbyte_show(text: *const u8) {
 }
 
 pub unsafe extern "C" fn reovim_mbyte_errno() -> i32 {
-    #[cfg(target_os = "macos")]
-    {
-        // SAFETY: `__error()` returns the thread-local `errno` pointer on macOS.
-        unsafe { *__error() }
-    }
-    #[cfg(target_os = "linux")]
-    {
-        // SAFETY: `__errno_location()` returns the thread-local `errno` pointer on Linux.
-        unsafe { *__errno_location() }
-    }
-    #[cfg(windows)]
-    {
-        // SAFETY: `_errno()` returns the thread-local `errno` pointer on Windows.
-        unsafe { *_errno() }
-    }
+    reovim_storage::filesystem_buffered::current_errno()
 }
 
 pub unsafe extern "C" fn reovim_mbyte_alnum(c: i32) -> bool {

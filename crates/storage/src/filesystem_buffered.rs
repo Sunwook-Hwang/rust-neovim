@@ -78,7 +78,7 @@ use reovim_base::libc_ext::__error;
 #[cfg(windows)]
 use reovim_base::libc_ext::_errno;
 
-unsafe fn errno_ptr() -> *mut i32 {
+pub unsafe extern "C" fn errno_ptr() -> *mut i32 {
     #[cfg(any(
         target_os = "macos",
         target_os = "ios",
@@ -104,6 +104,12 @@ unsafe fn errno_ptr() -> *mut i32 {
     unsafe {
         _errno()
     }
+}
+
+/// Returns the current thread's `errno` value safely.
+pub fn current_errno() -> i32 {
+    // SAFETY: `errno_ptr()` always returns a valid pointer to the thread-local `errno`.
+    unsafe { *errno_ptr() }
 }
 
 /// Translates Neovim `kFile*` open flags into native OS `open(2)` flags.

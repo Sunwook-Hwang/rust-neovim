@@ -2,16 +2,6 @@
 use crate::allocation::{reovim_time_to_bytes, reovim_xfree, reovim_xmallocz};
 use core::{ffi::c_void, ptr};
 
-#[cfg(target_os = "linux")]
-use crate::ffi::libc_ext::__errno_location;
-#[cfg(target_os = "android")]
-use crate::ffi::libc_ext::__errno_location;
-#[cfg(target_os = "macos")]
-use crate::ffi::libc_ext::__error;
-#[cfg(any(target_os = "ios", target_os = "freebsd", target_os = "dragonfly"))]
-use crate::ffi::libc_ext::__error;
-#[cfg(windows)]
-use crate::ffi::libc_ext::_errno;
 use crate::ffi::libc_ext::fwrite;
 #[cfg(test)]
 use crate::ffi::libc_ext::rewind;
@@ -21,28 +11,7 @@ use crate::ffi::libc_ext::{feof, ferror, fgetc, fgets, fputc};
 
 const EINTR: i32 = 4;
 
-unsafe fn errno_ptr() -> *mut i32 {
-    #[cfg(any(
-        target_os = "macos",
-        target_os = "ios",
-        target_os = "freebsd",
-        target_os = "dragonfly"
-    ))]
-    // SAFETY: Platform libc returns thread-local `errno` pointer.
-    unsafe {
-        __error()
-    }
-    #[cfg(any(target_os = "linux", target_os = "android"))]
-    // SAFETY: Platform libc returns thread-local `errno` pointer.
-    unsafe {
-        __errno_location()
-    }
-    #[cfg(windows)]
-    // SAFETY: Platform CRT returns thread-local `errno` pointer.
-    unsafe {
-        _errno()
-    }
-}
+use crate::filesystem_buffered::errno_ptr;
 
 #[inline]
 fn big_endian_byte(number: u64, byte_index_from_lsb: usize) -> u8 {

@@ -2593,12 +2593,6 @@ use crate::grapheme::utf8proc_grapheme_break;
 use crate::grapheme::utf8proc_grapheme_break_stateful;
 use crate::text_unicode::reovim_utf8proc_decompose_casefold as utf8proc_decompose_char;
 
-#[cfg(all(unix, not(target_vendor = "apple")))]
-use crate::ffi::libc_ext::__errno_location;
-#[cfg(target_vendor = "apple")]
-use crate::ffi::libc_ext::__error;
-#[cfg(windows)]
-use crate::ffi::libc_ext::_errno;
 use crate::ffi::libc_ext::atol;
 #[allow(clippy::too_many_arguments)]
 unsafe fn do_search(
@@ -3528,24 +3522,7 @@ unsafe extern "C" fn alloc_u8(size: usize) -> *mut u8 {
     unsafe { crate::allocation::xmalloc(size).cast() }
 }
 
-#[inline]
-unsafe fn errno_ptr() -> *mut i32 {
-    #[cfg(target_vendor = "apple")]
-    // SAFETY: `__error` returns a valid thread-local `errno` pointer on Apple platforms.
-    unsafe {
-        __error()
-    }
-    #[cfg(all(unix, not(target_vendor = "apple")))]
-    // SAFETY: `__errno_location` returns a valid thread-local `errno` pointer on Unix.
-    unsafe {
-        __errno_location()
-    }
-    #[cfg(windows)]
-    // SAFETY: `_errno` returns a valid thread-local `errno` pointer on Windows.
-    unsafe {
-        _errno()
-    }
-}
+use reovim_storage::filesystem_buffered::errno_ptr;
 
 use crate::message::reovim_iemsg as error;
 use crate::os_time::reovim_os_time as time;

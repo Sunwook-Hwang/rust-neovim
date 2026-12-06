@@ -36,23 +36,7 @@ unsafe extern "C" fn read_rewind(fd: i32) -> bool {
     unsafe { reovim_base::libc_ext::lseek(fd, 0, 0) == 0 }
 }
 
-unsafe extern "C" fn read_errno_address() -> *const i32 {
-    #[cfg(target_vendor = "apple")]
-    {
-        // SAFETY: macOS libc `__error()` returns thread-local errno pointer.
-        unsafe { reovim_base::libc_ext::__error() }
-    }
-    #[cfg(all(unix, not(target_vendor = "apple")))]
-    {
-        // SAFETY: Unix libc `__errno_location()` returns thread-local errno pointer.
-        unsafe { reovim_base::libc_ext::__errno_location() }
-    }
-    #[cfg(windows)]
-    {
-        // SAFETY: Windows CRT `_errno()` returns thread-local errno pointer.
-        unsafe { reovim_base::libc_ext::_errno() }
-    }
-}
+use crate::filesystem_buffered::errno_ptr as read_errno_address;
 
 use core::{
     ffi::{CStr, c_void},

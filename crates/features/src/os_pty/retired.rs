@@ -21,29 +21,16 @@ type SpeedT = c_ulong;
 #[cfg(not(target_os = "macos"))]
 type SpeedT = u32;
 
-#[cfg(target_os = "linux")]
-use crate::ffi::libc_ext::__errno_location;
 #[cfg(not(target_os = "macos"))]
 use crate::ffi::libc_ext::environ;
-#[cfg(target_os = "macos")]
-use crate::ffi::libc_ext::{__error, _NSGetEnviron};
 use crate::ffi::libc_ext::{cfsetispeed, cfsetospeed, forkpty, signal};
 
 // `sizeof(struct termios)` is 72 bytes on macOS arm64 and 60 bytes on Linux.
 static REOVIM_DEFAULT_TERMIOS: SyncCell<[u64; 9]> = SyncCell::new([0; 9]);
 
-unsafe extern "C" fn reovim_pty_errno() -> *mut i32 {
-    #[cfg(target_os = "macos")]
-    // SAFETY: `__error()` returns the thread-local errno pointer on macOS.
-    unsafe {
-        __error()
-    }
-    #[cfg(target_os = "linux")]
-    // SAFETY: `__errno_location()` returns the thread-local errno pointer on Linux.
-    unsafe {
-        __errno_location()
-    }
-}
+#[cfg(target_os = "macos")]
+use crate::ffi::libc_ext::_NSGetEnviron;
+use crate::filesystem::buffered::errno_ptr as reovim_pty_errno;
 
 unsafe extern "C" fn reovim_pty_reset_signal(sig: i32) {
     // SAFETY: Resetting a child signal handler to SIG_DFL (0) is safe after fork.

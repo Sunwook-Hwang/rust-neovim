@@ -89,19 +89,6 @@ pub static reovim_fs_io: IoConstants = IoConstants {
 
 const STDIN_FILENO: i32 = 0;
 
-#[cfg(any(target_os = "openbsd", target_os = "netbsd"))]
-use reovim_base::libc_ext::__errno;
-#[cfg(target_os = "linux")]
-use reovim_base::libc_ext::__errno_location;
-#[cfg(any(
-    target_os = "macos",
-    target_os = "ios",
-    target_os = "freebsd",
-    target_os = "dragonfly",
-))]
-use reovim_base::libc_ext::__error;
-#[cfg(windows)]
-use reovim_base::libc_ext::{_errno, _get_osfhandle, _read, _write};
 use reovim_base::libc_ext::{dup, fdopen};
 #[cfg(unix)]
 use reovim_base::libc_ext::{fcntl, read, readv, write};
@@ -112,33 +99,7 @@ unsafe extern "system" {
     fn SetHandleInformation(handle: isize, mask: u32, flags: u32) -> i32;
 }
 
-unsafe fn errno_ptr() -> *mut i32 {
-    #[cfg(any(
-        target_os = "macos",
-        target_os = "ios",
-        target_os = "freebsd",
-        target_os = "dragonfly",
-    ))]
-    // SAFETY: Platform libc returns thread-local `errno` pointer.
-    unsafe {
-        __error()
-    }
-    #[cfg(any(target_os = "openbsd", target_os = "netbsd"))]
-    // SAFETY: Platform libc returns thread-local `errno` pointer.
-    unsafe {
-        __errno()
-    }
-    #[cfg(target_os = "linux")]
-    // SAFETY: Platform libc returns thread-local `errno` pointer.
-    unsafe {
-        __errno_location()
-    }
-    #[cfg(windows)]
-    // SAFETY: Platform CRT returns thread-local `errno` pointer.
-    unsafe {
-        _errno()
-    }
-}
+use crate::filesystem_buffered::errno_ptr;
 
 /// Translates a stdio `fopen` mode string (`"r"`, `"w+"`, `"rb"`, etc.) to native open flags.
 fn parse_fopen_flags(bytes: &[u8]) -> i32 {

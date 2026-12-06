@@ -22,12 +22,6 @@ fn p_tbidi() -> *mut i32 {
 }
 #[cfg(windows)]
 use crate::autocmd::retired::p_ssl;
-#[cfg(target_os = "linux")]
-use crate::ffi::libc_ext::__errno_location;
-#[cfg(target_os = "macos")]
-use crate::ffi::libc_ext::__error;
-#[cfg(windows)]
-use crate::ffi::libc_ext::_errno;
 pub(super) use crate::ffi::libc_ext::isspace;
 use crate::grapheme::utf8proc_grapheme_break_stateful;
 use crate::options::option_retired::c_csh_like_shell as csh_like_shell;
@@ -143,20 +137,7 @@ pub(super) unsafe extern "C" fn text_buffer_lisp(buffer: *mut c_void) -> bool {
     unsafe { *(buffer.cast::<u8>().add(BUF_B_P_LISP).cast::<i32>()) != 0 }
 }
 
-pub(super) unsafe extern "C" fn text_errno() -> *mut i32 {
-    #[cfg(target_os = "macos")]
-    {
-        unsafe { __error() }
-    }
-    #[cfg(target_os = "linux")]
-    {
-        unsafe { __errno_location() }
-    }
-    #[cfg(windows)]
-    {
-        unsafe { _errno() }
-    }
-}
+pub(super) use crate::filesystem::buffered::errno_ptr as text_errno;
 
 pub(super) unsafe extern "C" fn text_shell_kind(kind: i32) -> bool {
     unsafe {
