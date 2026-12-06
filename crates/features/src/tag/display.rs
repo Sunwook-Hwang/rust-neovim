@@ -84,9 +84,7 @@ pub(crate) unsafe fn reovim_tag_show_stack() {
         }
     }
 }
-unsafe fn cells(p: *const u8) -> i32 {
-    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_t_ptr2cells(p) }
-}
+use crate::upcalls_l4_eval::reovim_upcall_l4e_t_ptr2cells as cells;
 pub(crate) unsafe fn reovim_tag_print_matches(
     new_tag: bool,
     use_stack: bool,

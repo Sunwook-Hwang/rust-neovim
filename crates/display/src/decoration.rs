@@ -98,9 +98,7 @@ const ACTIVE: i32 = 1;
 const WIN_DISABLED: i32 = 2;
 const REDRAW_DISABLED: i32 = 3;
 const DISABLED: i32 = 4;
-unsafe fn load<T: Copy>(p: *mut c_void, offset: usize) -> T {
-    unsafe { p.cast::<u8>().add(offset).cast::<T>().read() }
-}
+use crate::options::load;
 unsafe fn provider(h: &DecorProviders, index: usize) -> *mut Provider {
     unsafe { (*h.providers()).items.add(index) }
 }

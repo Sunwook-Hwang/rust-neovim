@@ -17,15 +17,7 @@ pub(crate) fn maximum_depth() -> *const i64 {
 pub(crate) unsafe fn end() {
     unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_cb_end_batch() }
 }
-#[inline(always)]
-pub(crate) unsafe fn command(
-    cmdline: *mut u8,
-    fgetline: Option<Getter>,
-    cookie: *mut c_void,
-    flags: i32,
-) -> i32 {
-    unsafe { super::ex_docmd_retired::do_cmdline(cmdline, fgetline, cookie, flags) }
-}
+pub(crate) use super::ex_docmd_retired::do_cmdline as command;
 #[inline(always)]
 pub(crate) fn command_flags() -> i32 {
     11

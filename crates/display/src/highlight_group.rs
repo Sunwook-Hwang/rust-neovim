@@ -166,7 +166,7 @@ unsafe fn command_error(kind: i32, text: *const u8) {
 unsafe fn group(index: i32) -> *mut Group {
     unsafe { (*host::groups()).data.cast::<Group>().add(index as usize) }
 }
-unsafe fn lookup(name: *const u8, len: usize) -> i32 {
+pub unsafe extern "C" fn lookup(name: *const u8, len: usize) -> i32 {
     unsafe {
         if len == 0 || len > 200 {
             return 0;
@@ -188,9 +188,7 @@ unsafe fn lookup(name: *const u8, len: usize) -> i32 {
 }
 /// # Safety
 /// Name has len readable bytes, host points to the native highlight map.
-pub unsafe extern "C" fn reovim_syn_name2id_len(name: *const u8, len: usize) -> i32 {
-    unsafe { lookup(name, len) }
-}
+pub use self::lookup as reovim_syn_name2id_len;
 /// # Safety
 /// Index names a live native highlight group.
 pub unsafe extern "C" fn reovim_highlight_clear(index: i32) {
@@ -214,7 +212,7 @@ pub unsafe extern "C" fn reovim_highlight_clear(index: i32) {
         (*g).script_context = (*g).default_context;
     }
 }
-unsafe fn add_group(name: *const u8, len: usize) -> i32 {
+pub unsafe extern "C" fn add_group(name: *const u8, len: usize) -> i32 {
     unsafe {
         for i in 0..len {
             let c = *name.add(i);
@@ -268,10 +266,8 @@ unsafe fn add_group(name: *const u8, len: usize) -> i32 {
 }
 /// # Safety
 /// Name has len readable bytes and host points to native highlight storage.
-pub unsafe extern "C" fn reovim_syn_add_group(name: *const u8, len: usize) -> i32 {
-    unsafe { add_group(name, len) }
-}
-unsafe fn check_group(name: *const u8, len: usize) -> i32 {
+pub use self::add_group as reovim_syn_add_group;
+pub unsafe extern "C" fn check_group(name: *const u8, len: usize) -> i32 {
     unsafe {
         if len > 200 {
             group_error(3);
@@ -283,10 +279,8 @@ unsafe fn check_group(name: *const u8, len: usize) -> i32 {
 }
 /// # Safety
 /// Name has len readable bytes and host points to native highlight storage.
-pub unsafe extern "C" fn reovim_syn_check_group(name: *const u8, len: usize) -> i32 {
-    unsafe { check_group(name, len) }
-}
-unsafe fn final_id(namespace: *mut i32, id: *mut i32) -> bool {
+pub use self::check_group as reovim_syn_check_group;
+pub unsafe extern "C" fn final_id(namespace: *mut i32, id: *mut i32) -> bool {
     unsafe {
         let mut current = *id;
         let mut used = false;
@@ -324,9 +318,7 @@ unsafe fn final_id(namespace: *mut i32, id: *mut i32) -> bool {
 }
 /// # Safety
 /// Output pointers are writable; host references the active namespace state.
-pub unsafe extern "C" fn reovim_syn_ns_get_final_id(namespace: *mut i32, id: *mut i32) -> bool {
-    unsafe { final_id(namespace, id) }
-}
+pub use self::final_id as reovim_syn_ns_get_final_id;
 /// # Safety
 /// ID resolves to a native group; optional and host reference live editor storage.
 pub unsafe extern "C" fn reovim_syn_ns_id2attr(
@@ -861,7 +853,7 @@ pub unsafe extern "C" fn reovim_combine_stl_hlt(
     }
 }
 
-unsafe fn has_settings(index: i32, check_link: bool) -> bool {
+pub unsafe extern "C" fn has_settings(index: i32, check_link: bool) -> bool {
     unsafe {
         let g = group(index);
         !(*g).cleared
@@ -884,9 +876,7 @@ unsafe fn update_script(context: *mut ScriptContext) {
 }
 /// # Safety
 /// Index refers to a live native highlight group.
-pub unsafe extern "C" fn reovim_hl_has_settings(index: i32, check_link: bool) -> bool {
-    unsafe { has_settings(index, check_link) }
-}
+pub use self::has_settings as reovim_hl_has_settings;
 /// # Safety
 /// Dict follows the native highlight keyset layout; group and callbacks remain live.
 pub unsafe extern "C" fn reovim_set_hl_group(
@@ -988,7 +978,7 @@ pub unsafe extern "C" fn reovim_set_hl_group(
     }
 }
 
-unsafe fn load_colors(name: *mut u8) -> i32 {
+pub unsafe extern "C" fn load_colors(name: *mut u8) -> i32 {
     unsafe {
         if host::loading_colors() {
             return 1;
@@ -1022,9 +1012,7 @@ unsafe fn load_colors(name: *mut u8) -> i32 {
 }
 /// # Safety
 /// Colorscheme name remains a valid native string across synchronous callbacks.
-pub unsafe extern "C" fn reovim_load_colors(name: *mut u8) -> i32 {
-    unsafe { load_colors(name) }
-}
+pub use self::load_colors as reovim_load_colors;
 unsafe fn apply_init_link(entry: &init_tables::InitLink, force: bool, init: bool) {
     unsafe {
         let from_bytes = entry.from.to_bytes();
@@ -1559,7 +1547,12 @@ pub unsafe extern "C" fn reovim_set_context_in_highlight_cmd(completion: *mut u8
     }
 }
 
-unsafe fn list_header(did_header: bool, output_length: i32, id: i32, force_newline: bool) -> bool {
+pub unsafe extern "C" fn list_header(
+    did_header: bool,
+    output_length: i32,
+    id: i32,
+    force_newline: bool,
+) -> bool {
     unsafe {
         let mut endcol = 19;
         let mut newline = true;
@@ -1655,7 +1648,7 @@ fn parse_attr_list(mut input: &[u8]) -> Option<i32> {
     Some(attr)
 }
 
-unsafe fn list_argument(
+pub unsafe extern "C" fn list_argument(
     id: i32,
     did_header: bool,
     kind: i32,
@@ -1702,27 +1695,10 @@ unsafe fn list_argument(
 }
 /// # Safety
 /// ID and strings follow native highlight listing contracts.
-pub unsafe extern "C" fn reovim_highlight_list_arg(
-    id: i32,
-    did_header: bool,
-    kind: i32,
-    integer: i32,
-    text: *const u8,
-    name: *const u8,
-) -> bool {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { list_argument(id, did_header, kind, integer, text, name) }
-}
+pub use self::list_argument as reovim_highlight_list_arg;
 /// # Safety
 /// ID names a native highlight group and message services remain live.
-pub unsafe extern "C" fn reovim_syn_list_header(
-    did_header: bool,
-    output_length: i32,
-    id: i32,
-    force_newline: bool,
-) -> bool {
-    unsafe { list_header(did_header, output_length, id, force_newline) }
-}
+pub use self::list_header as reovim_syn_list_header;
 /// # Safety
 /// ID names a live native group; message callbacks obey native listing lifetime rules.
 pub unsafe extern "C" fn reovim_highlight_list_one(id: i32) {
@@ -1834,7 +1810,7 @@ unsafe fn put_dict(
         dict.size += 1;
     }
 }
-unsafe fn group_dict(
+pub unsafe extern "C" fn group_dict(
     dict: *mut crate::decoration::ApiDict,
     namespace: i32,
     id: i32,
@@ -1914,14 +1890,7 @@ unsafe fn current_final_id(mut id: i32) -> i32 {
 }
 /// # Safety
 /// ID and namespace follow native highlight lookup contracts; arena outlives the result.
-pub unsafe extern "C" fn reovim_hlgroup2dict(
-    dict: *mut crate::decoration::ApiDict,
-    namespace: i32,
-    id: i32,
-    arena: *mut crate::script::api_object::UiArena,
-) -> bool {
-    unsafe { group_dict(dict, namespace, id, arena) }
-}
+pub use self::group_dict as reovim_hlgroup2dict;
 /// # Safety
 /// Options follow the native get_highlight keyset; error and arena are native-owned.
 pub unsafe extern "C" fn reovim_ns_get_hl_defs(

@@ -46,10 +46,7 @@ if *language()==0{(crate::value::typval_retired::reovim_value_message)(c"E756: S
  }
 });
 
-#[inline]
-unsafe fn cursor_text() -> *mut u8 {
-    unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_get_cursor_pos_ptr() }
-}
+use crate::upcalls_l5_cursor::reovim_upcall_l5c_get_cursor_pos_ptr as cursor_text;
 
 #[path = "spell_builtins_funcs_retired.rs"]
 pub(crate) mod spell_builtins_funcs_retired;

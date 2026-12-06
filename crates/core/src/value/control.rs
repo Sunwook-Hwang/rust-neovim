@@ -104,7 +104,7 @@ pub struct SortInfo {
     selfdict: *mut Dict,
     error: bool,
 }
-unsafe fn parse_sort_args(args: *mut Value, info: *mut SortInfo) -> i32 {
+pub unsafe extern "C" fn parse_sort_args(args: *mut Value, info: *mut SortInfo) -> i32 {
     unsafe {
         (*info).ignorecase = 0;
         (*info).locale = false;
@@ -180,9 +180,7 @@ unsafe fn parse_sort_args(args: *mut Value, info: *mut SortInfo) -> i32 {
 }
 /// # Safety
 /// Three Native argument slots and the mutable sort-info record are valid.
-pub unsafe extern "C" fn reovim_value_parse_sort(args: *mut Value, info: *mut SortInfo) -> i32 {
-    unsafe { parse_sort_args(args, info) }
-}
+pub use self::parse_sort_args as reovim_value_parse_sort;
 crate::foundations::layout!(
     reovim_sort_info_layout,
     SortInfo {
@@ -222,7 +220,7 @@ unsafe fn stable_result(
         }
     }
 }
-unsafe fn item_compare(a: *const c_void, b: *const c_void, keep_zero: bool) -> i32 {
+pub unsafe extern "C" fn item_compare(a: *const c_void, b: *const c_void, keep_zero: bool) -> i32 {
     unsafe {
         let info = *crate::value::typval_retired::ctrl_hf::sort_info();
         let a = a.cast::<SortItem>();
@@ -316,7 +314,11 @@ unsafe fn item_compare(a: *const c_void, b: *const c_void, keep_zero: bool) -> i
         stable_result(a, b, result, keep_zero)
     }
 }
-unsafe fn item_compare_function(a: *const c_void, b: *const c_void, keep_zero: bool) -> i32 {
+pub unsafe extern "C" fn item_compare_function(
+    a: *const c_void,
+    b: *const c_void,
+    keep_zero: bool,
+) -> i32 {
     unsafe {
         let info = *crate::value::typval_retired::ctrl_hf::sort_info();
         if (*info).error {
@@ -378,22 +380,10 @@ unsafe fn item_compare_function(a: *const c_void, b: *const c_void, keep_zero: b
 }
 /// # Safety
 /// Sort info is active; uniq passes item pointers and never reads the absent index.
-pub unsafe extern "C" fn reovim_value_compare(
-    a: *const c_void,
-    b: *const c_void,
-    keep_zero: bool,
-) -> i32 {
-    unsafe { item_compare(a, b, keep_zero) }
-}
+pub use self::item_compare as reovim_value_compare;
 /// # Safety
 /// User comparator state, items and function-call hosts follow Native ownership.
-pub unsafe extern "C" fn reovim_value_compare_function(
-    a: *const c_void,
-    b: *const c_void,
-    keep_zero: bool,
-) -> i32 {
-    unsafe { item_compare_function(a, b, keep_zero) }
-}
+pub use self::item_compare_function as reovim_value_compare_function;
 unsafe extern "C" fn compare_plain(
     _context: *const c_void,
     a: *const c_void,

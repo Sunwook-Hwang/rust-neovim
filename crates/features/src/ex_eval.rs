@@ -184,6 +184,4 @@ pub mod try_commands;
 
 pub mod retired;
 
-pub unsafe fn aborting() -> bool {
-    unsafe { reovim_aborting() }
-}
+pub use reovim_aborting as aborting;

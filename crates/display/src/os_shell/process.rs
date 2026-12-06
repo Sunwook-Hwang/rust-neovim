@@ -261,7 +261,7 @@ pub(super) unsafe extern "C" fn reovim_do_os_system(
         code
     }
 }
-unsafe extern "C" fn reovim_os_system(
+pub unsafe extern "C" fn reovim_os_system(
     argv: *mut *mut u8,
     input: *const u8,
     len: usize,
@@ -273,12 +273,4 @@ unsafe extern "C" fn reovim_os_system(
 
 /// # Safety
 /// Retains Neovim's `os_system` C entry point contract.
-pub unsafe extern "C" fn entry_os_system(
-    argv: *mut *mut u8,
-    input: *const u8,
-    len: usize,
-    output: *mut *mut u8,
-    nread: *mut usize,
-) -> i32 {
-    unsafe { reovim_os_system(argv, input, len, output, nread) }
-}
+pub use self::reovim_os_system as entry_os_system;

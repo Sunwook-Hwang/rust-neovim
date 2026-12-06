@@ -58,7 +58,7 @@ unsafe fn goto(w: *mut c_void, n: i32) {
             .cast();
     }
 }
-unsafe fn position(s: *mut Stack, old: i32) -> bool {
+pub unsafe extern "C" fn position(s: *mut Stack, old: i32) -> bool {
     unsafe {
         let n = (*current_list(s)).index;
         let w = properties::reovim_qf_find_window(s);
@@ -361,6 +361,4 @@ pub unsafe extern "C" fn reovim_qf_buffer_titles_native(s: *mut Stack) {
 }
 /// # Safety
 /// Native supplies a live list and previous index with the canonical buffer owner.
-pub unsafe extern "C" fn reovim_qf_buffer_position_native(s: *mut Stack, old: i32) -> bool {
-    unsafe { position(s, old) }
-}
+pub use self::position as reovim_qf_buffer_position_native;

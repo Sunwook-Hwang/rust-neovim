@@ -14,10 +14,7 @@ pub mod metadata {
     use core::{ffi::c_void, ptr};
     pub use reovim_storage::undo::metadata::{file_name, has_undofile, reovim_undo_hash};
 
-    #[inline]
-    unsafe fn field<T>(b: *mut c_void, o: usize) -> *mut T {
-        unsafe { b.cast::<u8>().add(o).cast() }
-    }
+    use crate::options::field;
     #[inline]
     unsafe fn current() -> *mut c_void {
         unsafe { *crate::storage::memline::current() }

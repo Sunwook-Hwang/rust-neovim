@@ -10,10 +10,7 @@ pub fn size() -> usize {
     unsafe { ffi::uv_loop_size() }
 }
 
-pub unsafe fn run(loop_: *mut c_void, mode: i32) -> i32 {
-    // SAFETY: The caller owns a live loop and chooses a native run mode.
-    unsafe { ffi::uv_run_unwind(loop_, mode) }
-}
+pub use ffi::uv_run_unwind as run;
 
 pub unsafe fn walk(
     loop_: *mut c_void,

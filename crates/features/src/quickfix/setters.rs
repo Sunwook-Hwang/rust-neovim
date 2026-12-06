@@ -110,7 +110,13 @@ unsafe fn add_dict(l: *mut List, d: *mut Dict, first: bool, valid_entry: *mut bo
         result
     }
 }
-unsafe fn closer(e: *const Entry, other: *const Entry, file: i32, line: i32, col: i32) -> bool {
+pub unsafe extern "C" fn closer(
+    e: *const Entry,
+    other: *const Entry,
+    file: i32,
+    line: i32,
+    col: i32,
+) -> bool {
     unsafe {
         if file == 0 {
             return false;
@@ -436,15 +442,7 @@ export!(reovim_qf_set_callback,callback,(l:*mut List,di:*mut DictItem)->i32);
 export!(reovim_qf_add_dict,add_dict,(l:*mut List,d:*mut Dict,first:bool,valid:*mut bool)->i32);
 /// # Safety
 /// Entries are live; distances follow Native defined integer inputs.
-pub unsafe extern "C" fn reovim_qf_closer(
-    e: *const Entry,
-    other: *const Entry,
-    file: i32,
-    line: i32,
-    col: i32,
-) -> bool {
-    unsafe { closer(e, other, file, line, col) }
-}
+pub use self::closer as reovim_qf_closer;
 export!(reovim_qf_add_entries,add_entries,(s:*mut Stack,index:i32,items:*mut Values,title:*mut u8,action:i32)->i32);
 export!(reovim_qf_set_index,index,(s:*const Stack,what:*const Dict,action:i32,new:*mut bool)->i32);
 export!(reovim_qf_set_title,title,(s:*mut Stack,index:i32,what:*const Dict,di:*const DictItem)->i32);

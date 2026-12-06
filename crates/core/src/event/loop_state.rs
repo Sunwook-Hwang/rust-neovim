@@ -3,15 +3,13 @@ use super::{
     multiqueue as q,
     runtime::{self, Host, native_host},
 };
+pub use crate::options::load as read;
 use crate::runtime_rs::uv::{legacy, os};
 use crate::{
     allocation::{reovim_xfree, reovim_xmalloc},
     os_time::reovim_os_hrtime,
 };
 use core::{ffi::c_void, mem, ptr};
-pub unsafe fn read<T: Copy>(base: *mut c_void, offset: usize) -> T {
-    unsafe { ptr::read(base.byte_add(offset).cast::<T>()) }
-}
 pub unsafe fn write<T>(base: *mut c_void, offset: usize, value: T) {
     unsafe { ptr::write(base.byte_add(offset).cast::<T>(), value) }
 }

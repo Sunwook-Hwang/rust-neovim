@@ -183,7 +183,7 @@ unsafe fn free_list(list: *mut List) {
         (*list).changed = 0;
     }
 }
-unsafe fn get_list(stack: *mut Stack, index: i32) -> *mut List {
+pub unsafe extern "C" fn get_list(stack: *mut Stack, index: i32) -> *mut List {
     unsafe { (*stack).lists.add(index as usize) }
 }
 unsafe fn free_stack_items(stack: *mut Stack) {
@@ -345,7 +345,7 @@ unsafe fn decrement_busy() {
         }
     }
 }
-unsafe fn id_index(stack: *const Stack, id: u32) -> i32 {
+pub unsafe extern "C" fn id_index(stack: *const Stack, id: u32) -> i32 {
     unsafe {
         let mut i = 0;
         while i < (*stack).count {
@@ -357,7 +357,7 @@ unsafe fn id_index(stack: *const Stack, id: u32) -> i32 {
         -1
     }
 }
-unsafe fn restore(stack: *mut Stack, id: u32) -> i32 {
+pub unsafe extern "C" fn restore(stack: *mut Stack, id: u32) -> i32 {
     unsafe {
         if (*get_list(stack, (*stack).current)).id == id {
             return 1;
@@ -421,9 +421,7 @@ pub unsafe extern "C" fn reovim_qf_list_valid(list: *const List) -> bool {
 }
 /// # Safety
 /// The index belongs to the stack's allocated history array.
-pub unsafe extern "C" fn reovim_qf_get_list(stack: *mut Stack, index: i32) -> *mut List {
-    unsafe { get_list(stack, index) }
-}
+pub use self::get_list as reovim_qf_get_list;
 /// # Safety
 /// The current index belongs to the stack's allocated history array.
 pub unsafe extern "C" fn reovim_qf_current_list(stack: *mut Stack) -> *mut List {
@@ -436,14 +434,10 @@ pub unsafe extern "C" fn reovim_qf_changed(list: *mut List) {
 }
 /// # Safety
 /// The initialized history array is live for the duration of the lookup.
-pub unsafe extern "C" fn reovim_qf_id_index(stack: *const Stack, id: u32) -> i32 {
-    unsafe { id_index(stack, id) }
-}
+pub use self::id_index as reovim_qf_id_index;
 /// # Safety
 /// The history's current index and initialized lists obey the Native contract.
-pub unsafe extern "C" fn reovim_qf_restore(stack: *mut Stack, id: u32) -> i32 {
-    unsafe { restore(stack, id) }
-}
+pub use self::restore as reovim_qf_restore;
 /// # Safety
 /// The editor owns the busy counter on its single thread.
 pub unsafe extern "C" fn reovim_qf_increment_busy() {

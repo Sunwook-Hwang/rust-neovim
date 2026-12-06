@@ -163,11 +163,7 @@ pub static reovim_eval_window_native_constants: [i64; 18] = [
     CONFIG_CMDLINE_OFFSET as i64,
 ];
 
-#[inline]
-unsafe fn at<T>(base: *mut c_void, offset: usize) -> *mut T {
-    // SAFETY: Caller guarantees `base` is a valid C struct pointer with a `T` field at `offset`.
-    unsafe { base.cast::<u8>().add(offset).cast() }
-}
+use crate::options::field as at;
 
 #[inline]
 fn window_resize_event_id(resize: bool) -> i32 {

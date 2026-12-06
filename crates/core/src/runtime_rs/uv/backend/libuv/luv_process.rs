@@ -88,15 +88,9 @@ pub unsafe fn spawn(loop_: *mut c_void, h: *mut c_void, options: &SpawnOptions) 
     unsafe { legacy::spawn_process(loop_, h, (&raw const *options).cast()) }
 }
 
-pub unsafe fn pid(h: *mut c_void) -> i32 {
-    // SAFETY: h is a process initialized by uv_spawn.
-    unsafe { uv::uv_process_get_pid(h) }
-}
+pub use uv::uv_process_get_pid as pid;
 
-pub unsafe fn kill_process(h: *mut c_void, sig: i32) -> i32 {
-    // SAFETY: h is a validated process handle on its owning loop.
-    unsafe { uv::uv_process_kill(h, sig) }
-}
+pub use uv::uv_process_kill as kill_process;
 
 pub fn kill(pid: i32, sig: i32) -> i32 {
     crate::runtime_rs::uv::native::helpers::uv_kill(pid, sig)

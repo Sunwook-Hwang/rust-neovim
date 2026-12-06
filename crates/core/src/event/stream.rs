@@ -124,16 +124,14 @@ pub(crate) unsafe fn handle_stream_closed(handle: *mut c_void) {
         close_callback(handle, native_host());
     }
 }
-pub(crate) unsafe fn set_blocking(fd: i32, blocking: bool) -> i32 {
+pub unsafe extern "C" fn set_blocking(fd: i32, blocking: bool) -> i32 {
     // SAFETY: the stream caller retains the existing descriptor ownership contract.
     unsafe { legacy::set_blocking(fd, blocking) }
 }
 
 /// # Safety
 /// Retains Neovim's C `stream_set_blocking` entry point contract.
-pub unsafe extern "C" fn entry_stream_set_blocking(fd: i32, blocking: bool) -> i32 {
-    unsafe { set_blocking(fd, blocking) }
-}
+pub use self::set_blocking as entry_stream_set_blocking;
 
 macro_rules! export {
     (entry $c_name:literal, $entry:ident, $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*)) => {

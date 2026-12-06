@@ -89,7 +89,7 @@ pub(crate) fn skip_ex_range(bytes: &[u8]) -> (usize, bool) {
 }
 
 #[inline(always)]
-unsafe fn colon_white(p: *const u8, leading: bool) -> *mut u8 {
+pub unsafe extern "C" fn colon_white(p: *const u8, leading: bool) -> *mut u8 {
     // SAFETY: Caller guarantees `p` is NUL-terminated; `offset <= bytes.len()`.
     unsafe {
         let bytes = CStr::from_ptr(p.cast()).to_bytes();
@@ -99,10 +99,7 @@ unsafe fn colon_white(p: *const u8, leading: bool) -> *mut u8 {
 }
 /// # Safety
 /// p is readable through NUL.
-pub unsafe extern "C" fn reovim_ex_colon_white(p: *const u8, leading: bool) -> *mut u8 {
-    // SAFETY: the host supplies a terminated command line.
-    unsafe { colon_white(p, leading) }
-}
+pub use self::colon_white as reovim_ex_colon_white;
 /// # Safety
 /// p is terminated; ctx is null or a writable, disjoint completion context.
 pub unsafe extern "C" fn reovim_ex_range(p: *const u8, ctx: *mut i32, nothing: i32) -> *mut u8 {

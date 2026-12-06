@@ -168,10 +168,7 @@ unsafe fn free(p: *mut u8) {
     // SAFETY: `p` is null or allocated by `reovim_xmalloc`.
     unsafe { reovim_xfree(p.cast()) }
 }
-unsafe fn duplicate(p: *const u8) -> *mut u8 {
-    // SAFETY: `p` is a valid NUL-terminated C string.
-    unsafe { reovim_xstrdup(p) }
-}
+use reovim_xstrdup as duplicate;
 unsafe fn prefix(p: *const u8, s: &[u8]) -> bool {
     // SAFETY: `p` is a valid NUL-terminated C string.
     unsafe { slice::from_raw_parts(p, string_len(p)).starts_with(s) }

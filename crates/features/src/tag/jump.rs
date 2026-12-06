@@ -8,10 +8,7 @@ const KEEP_SEARCH: i32 = 1024;
 pub(super) const FOLD_TAG: u32 = 128;
 const VALID_REDRAW: i32 = 10;
 const BUFREAD_EVENT: i32 = 12;
-#[inline]
-unsafe fn slot<T>(p: *mut c_void, offset: usize) -> *mut T {
-    unsafe { p.cast::<u8>().add(offset).cast() }
-}
+use crate::options::field as slot;
 unsafe fn search(dir: i32, p: *mut u8, len: usize, flags: i32) -> i32 {
     unsafe {
         crate::search::patterns::reovim_do_search(

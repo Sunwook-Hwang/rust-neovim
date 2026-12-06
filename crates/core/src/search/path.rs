@@ -682,11 +682,7 @@ pub(crate) unsafe fn split_window() -> bool {
     // SAFETY: Called on the main thread with valid editor window state.
     unsafe { crate::value::window::reovim_win_split(0, 0) != 0 }
 }
-#[inline]
-pub(crate) unsafe fn valid_window(a0: *mut c_void) -> bool {
-    // SAFETY: Called on the main thread to validate window pointer `a0`.
-    unsafe { crate::value::window::control::valid_window(a0) }
-}
+pub(crate) use crate::value::window::control::valid_window;
 #[inline]
 pub(crate) unsafe fn enter_window(a0: *mut c_void) {
     // SAFETY: Caller verified `a0` is a valid window pointer on the main thread.

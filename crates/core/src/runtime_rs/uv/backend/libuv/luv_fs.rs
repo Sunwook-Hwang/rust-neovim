@@ -17,7 +17,7 @@ pub use ffi::{
     fs_stat_unwind as stat, fs_statfs_unwind as statfs, fs_symlink_unwind as symlink,
     fs_unlink_unwind as unlink, fs_utime_unwind as utime, fs_write_unwind as write,
 };
-use ffi::{fs_readdir_unwind as submit_readdir, uv_fs_get_type};
+pub use ffi::{fs_readdir_unwind as readdir, uv_fs_get_type as kind};
 pub use ffi::{
     uv_fs_get_path as path, uv_fs_get_ptr as output, uv_fs_get_result as result,
     uv_fs_get_statbuf as statbuf, uv_fs_req_cleanup as cleanup, uv_req_get_type as req_kind,
@@ -62,11 +62,6 @@ pub mod kind {
     pub const LUTIME: i32 = 36;
 }
 
-pub unsafe fn kind(req: *mut c_void) -> i32 {
-    // SAFETY: req is a submitted uv_fs_t.
-    unsafe { uv_fs_get_type(req) }
-}
-
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Dirent {
@@ -96,11 +91,6 @@ pub unsafe fn directory_entry(dir: *mut c_void, index: usize) -> Dirent {
     // SAFETY: the caller only reads entries reported initialized by successful uv_fs_readdir,
     // before request cleanup frees the entry names.
     unsafe { (*dir.cast::<DirectoryPrefix>()).entries.add(index).read() }
-}
-
-pub unsafe fn readdir(loop_: *mut c_void, req: *mut c_void, dir: *mut c_void, cb: Callback) -> i32 {
-    // SAFETY: caller keeps the directory and its entry array live until request completion.
-    unsafe { submit_readdir(loop_, req, dir, cb) }
 }
 
 pub unsafe fn scandir_next(req: *mut c_void) -> Result<Option<Dirent>, i32> {

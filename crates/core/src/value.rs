@@ -220,7 +220,7 @@ fn clear_scalar_ref(tv: &mut Value) -> bool {
 }
 
 #[inline(always)]
-unsafe fn clear_scalar(tv: *mut Value) -> bool {
+pub unsafe extern "C" fn clear_scalar(tv: *mut Value) -> bool {
     // SAFETY: Caller passes null or a live exclusively accessible `Value`.
     match unsafe { tv.as_mut() } {
         Some(value) => clear_scalar_ref(value),
@@ -229,10 +229,7 @@ unsafe fn clear_scalar(tv: *mut Value) -> bool {
 }
 /// # Safety
 /// tv is NULL or a live exclusively accessible C typval_T.
-pub unsafe extern "C" fn reovim_value_clear_scalar(tv: *mut Value) -> bool {
-    // SAFETY: false requests the unchanged C traversal for containers and function references.
-    unsafe { clear_scalar(tv) }
-}
+pub use self::clear_scalar as reovim_value_clear_scalar;
 #[inline(always)]
 pub unsafe fn clear_value(tv: *mut Value) {
     // SAFETY: primitive values clear without C reentry; all owning values use the original host traversal.

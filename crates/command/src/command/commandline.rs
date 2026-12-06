@@ -50,7 +50,7 @@ unsafe fn clear_lines(lines: *mut GArray) {
 }
 /// # Safety
 /// Native command/error globals and callback cookies remain live; every stack/cookie passed to a recursive callback has function scope lifetime.
-pub unsafe extern "C-unwind" fn reovim_do_cmdline(
+pub unsafe fn reovim_do_cmdline(
     cmdline: *mut u8,
     getter: Option<Getter>,
     cookie: *mut c_void,
@@ -576,14 +576,7 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline(
     }
 }
 
-pub unsafe fn do_cmdline(
-    cmdline: *mut u8,
-    getter: Option<Getter>,
-    cookie: *mut c_void,
-    flags: i32,
-) -> i32 {
-    unsafe { reovim_do_cmdline(cmdline, getter, cookie, flags) }
-}
+pub use self::reovim_do_cmdline as do_cmdline;
 
 pub(crate) unsafe fn source_getter() -> *const c_void {
     commandline_native::source_getter()

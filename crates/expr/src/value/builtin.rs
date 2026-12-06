@@ -10,10 +10,7 @@ unsafe fn duplicate(text: *const u8) -> *mut u8 {
         out
     }
 }
-unsafe fn string(value: *const Value) -> *const u8 {
-    // SAFETY: `value` is a live `typval_T*`.
-    unsafe { control::reovim_value_get_string(value) }
-}
+use control::reovim_value_get_string as string;
 macro_rules! builtin {
     ($name:ident,($args:ident,$ret:ident),$body:block) => {
         /// # Safety

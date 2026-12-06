@@ -831,23 +831,11 @@ pub unsafe extern "C" fn reovim_linematch_nbuffers(
 
 /// # Safety
 /// Retains Neovim's `fastforward_buf_to_lnum` C entry point contract.
-pub unsafe extern "C" fn entry_fastforward_buf_to_lnum(file: File, line: i32) -> File {
-    // SAFETY: Delegates directly to `reovim_fastforward_buf_to_lnum` with the same FFI contract.
-    unsafe { reovim_fastforward_buf_to_lnum(file, line) }
-}
+pub use self::reovim_fastforward_buf_to_lnum as entry_fastforward_buf_to_lnum;
 
 /// # Safety
 /// Retains Neovim's `linematch_nbuffers` C entry point contract.
-pub unsafe extern "C" fn entry_linematch_nbuffers(
-    files: *const *const File,
-    lengths: *const i32,
-    n: usize,
-    out: *mut *mut i32,
-    white: bool,
-) -> usize {
-    // SAFETY: Delegates directly to `reovim_linematch_nbuffers` with the same FFI contract.
-    unsafe { reovim_linematch_nbuffers(files, lengths, n, out, white) }
-}
+pub use self::reovim_linematch_nbuffers as entry_linematch_nbuffers;
 
 #[cfg(test)]
 mod tests {

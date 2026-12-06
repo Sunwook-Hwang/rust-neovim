@@ -12,9 +12,7 @@ pub struct TextState {
     pub entered: bool,
 }
 use crate::ffi::libc_ext::snprintf;
-unsafe fn white(p: *mut u8) -> *mut u8 {
-    unsafe { crate::text::reovim_text_skipwhite(p) }
-}
+use crate::text::reovim_text_skipwhite as white;
 fn iswhite(c: u8) -> bool {
     c == b' ' || c == b'\t'
 }

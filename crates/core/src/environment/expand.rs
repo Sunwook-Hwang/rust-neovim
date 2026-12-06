@@ -213,7 +213,7 @@ pub unsafe extern "C" fn reovim_expand_env_esc(
     }
 }
 
-pub unsafe extern "C" fn reovim_expand_env(src: *const u8, dst: *mut u8, capacity: i32) -> usize {
+pub unsafe fn reovim_expand_env(src: *const u8, dst: *mut u8, capacity: i32) -> usize {
     unsafe { reovim_expand_env_esc(src, dst, capacity, false, false, ptr::null()) }
 }
 
@@ -239,9 +239,7 @@ pub unsafe extern "C" fn expand_env_save_c(src: *const u8) -> *mut u8 {
     unsafe { reovim_expand_env_save(src, MAXPATHL) }
 }
 
-pub unsafe fn expand_env(src: *const u8, dst: *mut u8, capacity: i32) -> usize {
-    unsafe { reovim_expand_env(src, dst, capacity) }
-}
+pub use self::reovim_expand_env as expand_env;
 
 pub unsafe fn expand_env_save(src: *const u8) -> *mut u8 {
     unsafe { reovim_expand_env_save(src, MAXPATHL) }

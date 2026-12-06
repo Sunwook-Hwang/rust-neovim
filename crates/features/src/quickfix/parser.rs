@@ -399,7 +399,7 @@ unsafe fn buffer_size(input: *const u8) -> usize {
         42 + (crate::text::length(input) << 2) + PATTERNS.iter().map(|p| p.len()).sum::<usize>() + 2
     }
 }
-unsafe fn part_length(input: *const u8) -> i32 {
+pub unsafe extern "C" fn part_length(input: *const u8) -> i32 {
     // SAFETY: `input` is a NUL-terminated errorformat string.
     unsafe { efm_part_length(core::ffi::CStr::from_ptr(input.cast()).to_bytes()) as i32 }
 }
@@ -466,9 +466,7 @@ export!(reovim_qf_efm_free,free_formats,(slot:*mut *mut Format)->());
 export!(reovim_qf_efm_buffer_size,buffer_size,(input:*const u8)->usize);
 /// # Safety
 /// Input is terminated;the returned byte length must fit the Native int contract.
-pub unsafe extern "C" fn reovim_qf_efm_part_length(input: *const u8) -> i32 {
-    unsafe { part_length(input) }
-}
+pub use self::part_length as reovim_qf_efm_part_length;
 export!(reovim_qf_efm_parse,parse,(input:*mut u8)->*mut Format);
 export!(reovim_qf_fields_alloc,allocate_fields,(fields:*mut Fields)->());
 export!(reovim_qf_fields_free,free_fields,(fields:*mut Fields)->());
@@ -589,7 +587,7 @@ unsafe fn field(
         1
     }
 }
-unsafe fn tail(m: *mut crate::regex::Match, index: i32, slot: *mut *mut u8) -> i32 {
+pub unsafe extern "C" fn tail(m: *mut crate::regex::Match, index: i32, slot: *mut *mut u8) -> i32 {
     unsafe {
         let p = (*m).start[index as usize];
         if p.is_null() {
@@ -600,7 +598,7 @@ unsafe fn tail(m: *mut crate::regex::Match, index: i32, slot: *mut *mut u8) -> i
     }
 }
 #[allow(clippy::too_many_arguments)]
-unsafe fn extract(
+pub unsafe extern "C" fn extract(
     input: *const u8,
     len: usize,
     fmt: *mut Format,
@@ -701,19 +699,7 @@ export!(reovim_qf_nomatch,nomatch,(input:*const u8,len:usize,fields:*mut Fields)
 export!(reovim_qf_parse_fields,get_fields,(input:*mut u8,len:usize,fmt:*mut Format,fields:*mut Fields,multiline:i32,multiscan:i32,tail:*mut *mut u8)->i32);
 /// # Safety
 /// Captures and borrowed fields follow the original regex parser contract.
-#[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn reovim_qf_extract(
-    input: *const u8,
-    len: usize,
-    fmt: *mut Format,
-    matched: *mut crate::regex::Match,
-    fields: *mut Fields,
-    multiline: i32,
-    multiscan: i32,
-    tail: *mut *mut u8,
-) -> i32 {
-    unsafe { extract(input, len, fmt, matched, fields, multiline, multiscan, tail) }
-}
+pub use self::extract as reovim_qf_extract;
 macro_rules! field_export {
     ($name:ident,$code:expr) => {
         /// # Safety
@@ -751,14 +737,7 @@ pub unsafe extern "C" fn reovim_qf_field_f(
 }
 /// # Safety
 /// The capture index and tail output slot are valid.
-pub unsafe extern "C" fn reovim_qf_field_r(
-    m: *mut crate::regex::Match,
-    index: i32,
-    out: *mut *mut u8,
-) -> i32 {
-    // SAFETY: Caller provides valid regex match and output slot.
-    unsafe { tail(m, index, out) }
-}
+pub use self::tail as reovim_qf_field_r;
 
 #[cfg(test)]
 mod tests {

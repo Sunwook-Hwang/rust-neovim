@@ -67,14 +67,8 @@ macro_rules! export {
         }
     };
 }
-unsafe fn field<T>(p: *mut c_void, o: usize) -> *mut T {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe { p.cast::<u8>().add(o).cast() }
-}
-unsafe fn load<T: Copy>(p: *mut c_void, o: usize) -> T {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe { ptr::read(field(p, o)) }
-}
+use crate::options::field;
+use crate::options::load;
 unsafe fn number(v: *mut Value) -> i64 {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {

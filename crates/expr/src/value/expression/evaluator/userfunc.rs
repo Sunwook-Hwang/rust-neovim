@@ -1407,11 +1407,7 @@ unsafe fn prefix(key: *const u8, word: &[u8]) -> bool {
             .starts_with(word)
     }
 }
-#[inline]
-unsafe fn body_white(key: *const u8) -> *mut u8 {
-    // SAFETY: `key` is a valid NUL-terminated C string.
-    unsafe { crate::text::reovim_text_skipwhite(key) }
-}
+use crate::text::reovim_text_skipwhite as body_white;
 #[inline]
 unsafe fn body_command(p: *mut *mut u8, key: &core::ffi::CStr, min: i32) -> bool {
     // SAFETY: `p` points to a live command cursor and `key` is a NUL-terminated static literal.

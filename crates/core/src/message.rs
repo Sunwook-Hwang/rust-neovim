@@ -4304,7 +4304,7 @@ pub enum FormatArg {
     Float(f64),
 }
 
-unsafe fn format_values(
+pub unsafe fn format_values(
     dst: *mut u8,
     capacity: usize,
     format: *const u8,
@@ -4452,15 +4452,7 @@ pub unsafe fn append_bytes_to_buf(dst: *mut u8, capacity: usize, text: &[u8]) ->
     copy_fixed_message(slice, text)
 }
 
-pub unsafe fn format_to_buf(
-    dst: *mut u8,
-    capacity: usize,
-    format: *const u8,
-    args: &[FormatArg],
-) -> i32 {
-    // SAFETY: Caller guarantees destination buffer capacity and format arguments are valid.
-    unsafe { format_values(dst, capacity, format, args) }
-}
+pub use self::format_values as format_to_buf;
 
 pub unsafe fn format_to_buf_safelen(
     dst: *mut u8,
