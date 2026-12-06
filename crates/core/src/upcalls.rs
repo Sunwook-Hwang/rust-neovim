@@ -98,109 +98,14 @@ unsafe extern "C-unwind" {
     pub fn reovim_lua_ex_trust(command: *mut crate::value::abi_types::ExCommand);
 }
 
-/// # Safety
-/// `command` must be a valid `exarg_T` pointer.
-#[inline(always)]
-pub unsafe extern "C-unwind" fn ex_lua(command: *mut crate::value::abi_types::ExCommand) {
-    // SAFETY: `reovim_lua_runtime_host` is a static marker valid for the program lifetime.
-    unsafe { reovim_lua_ex_lua(command) }
-}
-
-/// # Safety
-/// `command` must be a valid `exarg_T` pointer.
-#[inline(always)]
-pub unsafe extern "C-unwind" fn ex_trust(command: *mut crate::value::abi_types::ExCommand) {
-    // SAFETY: Caller guarantees `command` is a valid `exarg_T` pointer.
-    unsafe { reovim_lua_ex_trust(command) }
-}
-
-/// # Safety
-/// `command` must be a valid `exarg_T` pointer.
-#[inline(always)]
-pub unsafe extern "C-unwind" fn ex_luado(command: *mut crate::value::abi_types::ExCommand) {
-    // SAFETY: `reovim_lua_runtime_host` is a static marker valid for the program lifetime.
-    unsafe { reovim_lua_ex_luado(command) }
-}
-
-/// # Safety
-/// `command` must be a valid `exarg_T` pointer.
-#[inline(always)]
-pub unsafe extern "C-unwind" fn ex_luafile(command: *mut crate::value::abi_types::ExCommand) {
-    // SAFETY: `reovim_lua_runtime_host` is a static marker valid for the program lifetime.
-    unsafe { reovim_lua_ex_luafile(command) }
-}
-
-/// # Safety
-/// Forwards directly to the link-time `reovim_lua_exec_file` upcall.
-#[inline(always)]
-pub unsafe fn nlua_exec_file(path: *const u8) -> bool {
-    // SAFETY: `reovim_lua_runtime_host` is a static marker valid for the program lifetime.
-    unsafe { reovim_lua_exec_file(path) }
-}
-
-/// # Safety
-/// Forwards directly to the link-time `reovim_lua_exec_ga` upcall.
-#[inline(always)]
-pub unsafe fn nlua_exec_ga(array: *mut GArray, name: *const u8) {
-    // SAFETY: `reovim_lua_runtime_host` is a static marker valid for the program lifetime.
-    unsafe { reovim_lua_exec_ga(array, name) }
-}
-
-/// # Safety
-/// Forwards directly to the link-time `reovim_lua_init` upcall.
-#[inline(always)]
-pub unsafe fn nlua_init(args: *mut *mut u8, count: i32, arg0: i32) {
-    // SAFETY: `reovim_lua_runtime_host` is a static marker valid for the program lifetime.
-    unsafe { reovim_lua_init(args, count, arg0) }
-}
-
-/// # Safety
-/// Forwards directly to the link-time `reovim_lua_init_defaults` upcall.
-#[inline(always)]
-pub unsafe fn nlua_init_defaults() {
-    // SAFETY: `reovim_lua_runtime_host` is a static marker valid for the program lifetime.
-    unsafe { reovim_lua_init_defaults() }
-}
-
-/// # Safety
-/// Forwards directly to the link-time `reovim_lua_pcall` upcall.
-#[inline(always)]
-pub unsafe fn nlua_pcall(state: *mut State, nargs: i32, nresults: i32) -> i32 {
-    // SAFETY: `reovim_lua_runtime_host` is a static marker valid for the program lifetime.
-    unsafe { reovim_lua_pcall(state, nargs, nresults) }
-}
-
-/// # Safety
-/// Forwards directly to the link-time `reovim_lua_run_script` upcall.
-#[inline(always)]
-pub unsafe fn nlua_run_script(args: *mut *mut u8, count: i32, arg0: i32) -> ! {
-    // SAFETY: `reovim_lua_runtime_host` is a static marker valid for the program lifetime.
-    unsafe { reovim_lua_run_script(args, count, arg0) }
-}
-
-/// # Safety
-/// Forwards directly to the link-time `reovim_lua_copy_ref` upcall.
-#[inline(always)]
-pub unsafe fn api_new_luaref(original: i32) -> i32 {
-    // SAFETY: `reovim_lua_runtime_host` is a static marker valid for the program lifetime.
-    unsafe { reovim_lua_copy_ref(original) }
-}
-
-/// # Safety
-/// Forwards directly to the link-time `reovim_lua_call_ref` upcall.
-#[inline(always)]
-pub unsafe fn nlua_call_ref(
-    ref_: i32,
-    name: *const u8,
-    args: ApiArray,
-    mode: i32,
-    arena: *mut Arena,
-    error: *mut ApiError,
-) -> ApiObject {
-    // SAFETY: `reovim_lua_runtime_host` is a static marker valid for the program lifetime.
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { reovim_lua_call_ref(ref_, name, args, mode, arena, error) }
-}
+pub use self::{
+    reovim_lua_call_ref as nlua_call_ref, reovim_lua_copy_ref as api_new_luaref,
+    reovim_lua_ex_lua as ex_lua, reovim_lua_ex_luado as ex_luado,
+    reovim_lua_ex_luafile as ex_luafile, reovim_lua_ex_trust as ex_trust,
+    reovim_lua_exec_file as nlua_exec_file, reovim_lua_exec_ga as nlua_exec_ga,
+    reovim_lua_init as nlua_init, reovim_lua_init_defaults as nlua_init_defaults,
+    reovim_lua_pcall as nlua_pcall, reovim_lua_run_script as nlua_run_script,
+};
 
 #[cfg(test)]
 pub use test_stubs::*;

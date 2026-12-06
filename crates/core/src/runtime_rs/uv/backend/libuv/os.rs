@@ -74,12 +74,10 @@ pub fn total_memory() -> u64 {
     ffi::uv_get_total_memory()
 }
 
-/// # Safety
-/// A non-null path must point to a NUL-terminated string.
-pub unsafe fn chdir_legacy(path: *const u8) -> i32 {
-    // SAFETY: The caller supplies the original C ABI path, including its null case.
-    unsafe { ffi::uv_chdir(path) }
-}
+pub use ffi::{
+    uv_chdir as chdir_legacy, uv_exepath as exepath_into, uv_os_setenv as setenv,
+    uv_os_unsetenv as unsetenv,
+};
 
 pub fn chdir(path: &CStr) -> UvResult<()> {
     // SAFETY: A CStr supplies a readable NUL-terminated path.
@@ -91,13 +89,6 @@ pub fn chdir(path: &CStr) -> UvResult<()> {
 pub unsafe fn cwd_into(buf: *mut u8, size: &mut usize) -> i32 {
     // SAFETY: libuv updates size with the length or required capacity.
     unsafe { ffi::uv_cwd(buf, size) }
-}
-
-/// # Safety
-/// size must point to the capacity and buf must be writable for that capacity.
-pub unsafe fn exepath_into(buf: *mut u8, size: *mut usize) -> i32 {
-    // SAFETY: The caller supplies the output storage and length expected by libuv.
-    unsafe { ffi::uv_exepath(buf, size) }
 }
 
 /// # Safety
@@ -225,20 +216,6 @@ pub unsafe fn getenv_into(name: *const u8, buf: *mut u8, size: &mut usize) -> i3
     unsafe { ffi::uv_os_getenv(name, buf, size) }
 }
 
-/// # Safety
-/// name and value must be C strings. The caller must uphold the editor's environment access rules.
-pub unsafe fn setenv(name: *const u8, value: *const u8) -> i32 {
-    // SAFETY: Name and value remain readable for the call.
-    unsafe { ffi::uv_os_setenv(name, value) }
-}
-
-/// # Safety
-/// name must be a C string. The caller must uphold the editor's environment access rules.
-pub unsafe fn unsetenv(name: *const u8) -> i32 {
-    // SAFETY: Name remains readable for the call.
-    unsafe { ffi::uv_os_unsetenv(name) }
-}
-
 pub fn kill(pid: i32, signal: i32) -> UvResult<()> {
     UvError::from_status(crate::runtime_rs::uv::native::helpers::uv_kill(pid, signal)).map(|_| ())
 }
@@ -270,33 +247,10 @@ impl ThreadId {
     }
 }
 
-/// # Safety
-/// mutex must point to writable storage matching the native mutex layout.
-pub unsafe fn mutex_init(mutex: *mut c_void) -> i32 {
-    // SAFETY: The caller supplies uninitialized native mutex storage.
-    unsafe { crate::runtime_rs::uv::native::thread::uv_mutex_init(mutex) }
-}
-
-/// # Safety
-/// mutex must be initialized and unlocked, with no future users.
-pub unsafe fn mutex_destroy(mutex: *mut c_void) {
-    // SAFETY: The caller owns the mutex and has stopped all access.
-    unsafe { crate::runtime_rs::uv::native::thread::uv_mutex_destroy(mutex) }
-}
-
-/// # Safety
-/// mutex must be initialized and must outlive the subsequent unlock.
-pub unsafe fn mutex_lock(mutex: *mut c_void) {
-    // SAFETY: The caller supplies an initialized mutex.
-    unsafe { crate::runtime_rs::uv::native::thread::uv_mutex_lock(mutex) }
-}
-
-/// # Safety
-/// mutex must be initialized and currently locked by the calling thread.
-pub unsafe fn mutex_unlock(mutex: *mut c_void) {
-    // SAFETY: The caller holds the mutex.
-    unsafe { crate::runtime_rs::uv::native::thread::uv_mutex_unlock(mutex) }
-}
+pub use crate::runtime_rs::uv::native::thread::{
+    uv_mutex_destroy as mutex_destroy, uv_mutex_init as mutex_init, uv_mutex_lock as mutex_lock,
+    uv_mutex_unlock as mutex_unlock,
+};
 
 pub fn error_name(status: i32) -> *const u8 {
     ffi::uv_err_name(status)

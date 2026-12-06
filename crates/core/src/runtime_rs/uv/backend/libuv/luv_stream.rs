@@ -29,15 +29,10 @@ impl Buffer {
 
 type StatusCallback = unsafe extern "C-unwind" fn(*mut c_void, i32);
 
-pub unsafe fn shutdown(req: *mut c_void, h: *mut c_void, cb: StatusCallback) -> i32 {
-    // SAFETY: the caller keeps the request and stream alive until completion or synchronous rejection.
-    unsafe { uv::uv_shutdown_unwind(req, h, cb) }
-}
-
-pub unsafe fn listen(h: *mut c_void, backlog: i32, cb: StatusCallback) -> i32 {
-    // SAFETY: the caller provides a live stream and a callback with libuv's connection ABI.
-    unsafe { uv::uv_listen_unwind(h, backlog, cb) }
-}
+pub use uv::{
+    uv_is_readable as readable, uv_is_writable as writable, uv_listen_unwind as listen,
+    uv_shutdown_unwind as shutdown, uv_stream_set_blocking as set_blocking,
+};
 
 unsafe extern "C-unwind" fn allocate_read(_: *mut c_void, size: usize, buf: *mut c_void) {
     // SAFETY: libuv provides writable buffer output and accepts a null base on allocation failure.
@@ -86,17 +81,21 @@ pub unsafe fn try_write(h: *mut c_void, bufs: *const Buffer, count: u32, send: *
     }
 }
 
-pub unsafe fn readable(h: *mut c_void) -> i32 {
-    // SAFETY: the caller supplies an initialized stream.
-    unsafe { uv::uv_is_readable(h) }
-}
+#[cfg(test)]
+mod tests {
+    use super::Buffer;
+    use core::ptr;
 
-pub unsafe fn writable(h: *mut c_void) -> i32 {
-    // SAFETY: the caller supplies an initialized stream.
-    unsafe { uv::uv_is_writable(h) }
-}
+    #[test]
+    fn buffer_new_records_base_and_len() {
+        let empty = Buffer::new(ptr::null_mut(), 0);
+        assert!(empty.base.is_null());
+        assert_eq!(empty.len, 0);
 
-pub unsafe fn set_blocking(h: *mut c_void, flag: i32) -> i32 {
-    // SAFETY: the caller supplies an initialized stream and an integer boolean.
-    unsafe { uv::uv_stream_set_blocking(h, flag) }
+        let mut byte = 42u8;
+        let ptr = ptr::from_mut(&mut byte);
+        let filled = Buffer::new(ptr, 1);
+        assert_eq!(filled.base, ptr);
+        assert_eq!(filled.len, 1);
+    }
 }

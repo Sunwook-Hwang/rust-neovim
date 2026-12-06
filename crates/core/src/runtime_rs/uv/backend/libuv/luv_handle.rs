@@ -4,15 +4,13 @@ use crate::ffi::libuv as uv;
 use core::ffi::c_void;
 
 pub use super::legacy::{handle_data, handle_is_closing, set_handle_data, unref_handle};
+pub use uv::{
+    uv_handle_get_type as kind, uv_has_ref as has_ref, uv_is_active as is_active, uv_ref as add_ref,
+};
 
 pub fn handle_size(kind: i32) -> usize {
     // SAFETY: the libuv query takes only a scalar handle type.
     unsafe { uv::uv_handle_size(kind) }
-}
-
-pub unsafe fn kind(h: *mut c_void) -> i32 {
-    // SAFETY: the caller passes an initialized native handle.
-    unsafe { uv::uv_handle_get_type(h) }
 }
 
 pub fn kind_name(kind: i32) -> *const u8 {
@@ -22,21 +20,6 @@ pub fn kind_name(kind: i32) -> *const u8 {
 pub unsafe fn close(h: *mut c_void, cb: unsafe extern "C-unwind" fn(*mut c_void)) {
     // SAFETY: the caller owns the live handle until libuv invokes cb on the handle's loop.
     unsafe { uv::uv_close_unwind(h, Some(cb)) };
-}
-
-pub unsafe fn has_ref(h: *mut c_void) -> i32 {
-    // SAFETY: h is an initialized handle on the calling thread.
-    unsafe { uv::uv_has_ref(h) }
-}
-
-pub unsafe fn is_active(h: *mut c_void) -> i32 {
-    // SAFETY: h is an initialized handle on the calling thread.
-    unsafe { uv::uv_is_active(h) }
-}
-
-pub unsafe fn add_ref(h: *mut c_void) {
-    // SAFETY: h is an initialized handle on the calling thread.
-    unsafe { uv::uv_ref(h) };
 }
 
 pub unsafe fn buffer_size(h: *mut c_void, send: bool, value: &mut i32) -> i32 {

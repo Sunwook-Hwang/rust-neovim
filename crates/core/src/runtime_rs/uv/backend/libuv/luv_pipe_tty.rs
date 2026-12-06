@@ -12,34 +12,17 @@ pub const WRITABLE: i32 = 2;
 
 type ConnectCallback = unsafe extern "C-unwind" fn(*mut c_void, i32);
 
-pub unsafe fn pipe_init(loop_: *mut c_void, h: *mut c_void, ipc: i32) -> i32 {
-    // SAFETY: The caller supplies a live loop and aligned storage for UV_NAMED_PIPE.
-    unsafe { uv::uv_pipe_init(loop_, h, ipc) }
-}
-
-pub unsafe fn pipe_open(h: *mut c_void, fd: i32) -> i32 {
-    // SAFETY: The caller supplies a live UV_NAMED_PIPE handle and permits it to own fd on success.
-    unsafe { uv::uv_pipe_open(h, fd) }
-}
+pub use uv::{
+    uv_pipe_bind2 as pipe_bind2, uv_pipe_chmod as pipe_chmod,
+    uv_pipe_connect_unwind as pipe_connect, uv_pipe_init as pipe_init, uv_pipe_open as pipe_open,
+    uv_pipe_pending_count as pipe_pending_count,
+    uv_pipe_pending_instances as pipe_pending_instances, uv_pipe_pending_type as pipe_pending_type,
+    uv_tty_init as tty_init, uv_tty_set_mode as tty_set_mode,
+};
 
 pub unsafe fn pipe_bind(h: *mut c_void, name: *const u8) -> i32 {
     // SAFETY: h is a live UV_NAMED_PIPE handle and name is a NUL-terminated string.
     unsafe { uv::uv_pipe_bind(h, name.cast()) }
-}
-
-pub unsafe fn pipe_bind2(h: *mut c_void, name: *const u8, len: usize, flags: u32) -> i32 {
-    // SAFETY: h is a live UV_NAMED_PIPE handle and name holds len bytes.
-    unsafe { uv::uv_pipe_bind2(h, name, len, flags) }
-}
-
-pub unsafe fn pipe_connect(
-    req: *mut c_void,
-    h: *mut c_void,
-    name: *const u8,
-    callback: ConnectCallback,
-) {
-    // SAFETY: name is NUL-terminated; the caller anchors the pipe and request until completion.
-    unsafe { uv::uv_pipe_connect_unwind(req, h, name, callback) };
 }
 
 pub unsafe fn pipe_connect2(
@@ -68,26 +51,6 @@ pub unsafe fn pipe_name(h: *mut c_void, buf: &mut [u8], peer: bool) -> Result<us
     if status < 0 { Err(status) } else { Ok(len) }
 }
 
-pub unsafe fn pipe_pending_instances(h: *mut c_void, count: i32) {
-    // SAFETY: The caller supplies a live UV_NAMED_PIPE handle on its owning loop.
-    unsafe { uv::uv_pipe_pending_instances(h, count) };
-}
-
-pub unsafe fn pipe_pending_count(h: *mut c_void) -> i32 {
-    // SAFETY: The caller supplies a live UV_NAMED_PIPE handle on its owning loop.
-    unsafe { uv::uv_pipe_pending_count(h) }
-}
-
-pub unsafe fn pipe_pending_type(h: *mut c_void) -> i32 {
-    // SAFETY: The caller supplies a live UV_NAMED_PIPE handle on its owning loop.
-    unsafe { uv::uv_pipe_pending_type(h) }
-}
-
-pub unsafe fn pipe_chmod(h: *mut c_void, flags: i32) -> i32 {
-    // SAFETY: The caller supplies a live UV_NAMED_PIPE handle on its owning loop.
-    unsafe { uv::uv_pipe_chmod(h, flags) }
-}
-
 pub fn pipe_fds(read_flags: i32, write_flags: i32) -> Result<[i32; 2], i32> {
     let mut fds = [-1; 2];
     // SAFETY: fds is writable for two uv_file values; ownership transfers on success.
@@ -95,16 +58,6 @@ pub fn pipe_fds(read_flags: i32, write_flags: i32) -> Result<[i32; 2], i32> {
         crate::runtime_rs::uv::native::helpers::uv_pipe(fds.as_mut_ptr(), read_flags, write_flags)
     };
     if status < 0 { Err(status) } else { Ok(fds) }
-}
-
-pub unsafe fn tty_init(loop_: *mut c_void, h: *mut c_void, fd: i32, readable: i32) -> i32 {
-    // SAFETY: The caller supplies a live loop and aligned storage for UV_TTY.
-    unsafe { uv::uv_tty_init(loop_, h, fd, readable) }
-}
-
-pub unsafe fn tty_set_mode(h: *mut c_void, mode: i32) -> i32 {
-    // SAFETY: The caller supplies a live UV_TTY handle and validated native mode.
-    unsafe { uv::uv_tty_set_mode(h, mode) }
 }
 
 pub fn tty_reset_mode() -> i32 {
