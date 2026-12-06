@@ -1806,6 +1806,27 @@ unsafe extern "C-unwind" fn ts_inj_plan_gc(s: *mut State) -> i32 {
     }
 }
 
+/// Pure Safe Rust `#offset!` range validator: applies `[dr1, dc1, dr2, dc2]` deltas to a node's
+/// start/end `(row, col)` and returns `Some([sr, sc, er, ec])` only if non-negative and ordered.
+pub fn apply_range_offset(
+    s_row: u32,
+    s_col: u32,
+    e_row: u32,
+    e_col: u32,
+    offset: [i32; 4],
+) -> Option<[i64; 4]> {
+    let [dr1, dc1, dr2, dc2] = offset;
+    let sr = i64::from(s_row) + i64::from(dr1);
+    let sc = i64::from(s_col) + i64::from(dc1);
+    let er = i64::from(e_row) + i64::from(dr2);
+    let ec = i64::from(e_col) + i64::from(dc2);
+    if sr >= 0 && sc >= 0 && er >= 0 && ec >= 0 && (sr < er || (sr == er && sc <= ec)) {
+        Some([sr, sc, er, ec])
+    } else {
+        None
+    }
+}
+
 unsafe fn compute_range6_with_offset(buf: i32, node: Node, offset: Option<[i32; 4]>) -> [u32; 6] {
     // SAFETY: `node` belongs to a live `TSTree`; `entry_nvim_buf_get_offset` runs on the main thread.
     unsafe {
@@ -1813,34 +1834,31 @@ unsafe fn compute_range6_with_offset(buf: i32, node: Node, offset: Option<[i32; 
         let e = ts_node_end_point(node);
         let sb = ts_node_start_byte(node);
         let eb = ts_node_end_byte(node);
-        if let Some([dr1, dc1, dr2, dc2]) = offset {
-            let sr = s.row as i64 + i64::from(dr1);
-            let sc = s.column as i64 + i64::from(dc1);
-            let er = e.row as i64 + i64::from(dr2);
-            let ec = e.column as i64 + i64::from(dc2);
-            if sr >= 0 && sc >= 0 && er >= 0 && ec >= 0 && (sr < er || (sr == er && sc <= ec)) {
-                let mut err = reovim_state::script::api_object::ApiError {
-                    kind: -1,
-                    message: ptr::null_mut(),
-                };
-                let s_off = reovim_ui::api::buffer::entry_nvim_buf_get_offset(buf, sr, &mut err);
-                let e_off = if err.kind == -1 {
-                    reovim_ui::api::buffer::entry_nvim_buf_get_offset(buf, er, &mut err)
-                } else {
-                    -1
-                };
-                if err.kind != -1 {
-                    reovim_ui::api::helpers::api_clear_error(&mut err);
-                } else if s_off >= 0 && e_off >= 0 {
-                    return [
-                        sr as u32,
-                        sc as u32,
-                        (s_off + sc) as u32,
-                        er as u32,
-                        ec as u32,
-                        (e_off + ec) as u32,
-                    ];
-                }
+        if let Some(off) = offset
+            && let Some([sr, sc, er, ec]) =
+                apply_range_offset(s.row, s.column, e.row, e.column, off)
+        {
+            let mut err = reovim_state::script::api_object::ApiError {
+                kind: -1,
+                message: ptr::null_mut(),
+            };
+            let s_off = reovim_ui::api::buffer::entry_nvim_buf_get_offset(buf, sr, &mut err);
+            let e_off = if err.kind == -1 {
+                reovim_ui::api::buffer::entry_nvim_buf_get_offset(buf, er, &mut err)
+            } else {
+                -1
+            };
+            if err.kind != -1 {
+                reovim_ui::api::helpers::api_clear_error(&mut err);
+            } else if s_off >= 0 && e_off >= 0 {
+                return [
+                    sr as u32,
+                    sc as u32,
+                    (s_off + sc) as u32,
+                    er as u32,
+                    ec as u32,
+                    (e_off + ec) as u32,
+                ];
             }
         }
         [s.row, s.column, sb, e.row, e.column, eb]
@@ -2239,5 +2257,12 @@ mod tests {
             tup(range_intersection(p(2, 3), p(5, 8), p(1, 0), p(4, 2))),
             Some(((2, 3), (4, 2)))
         );
+
+        assert_eq!(
+            apply_range_offset(1, 2, 3, 4, [0, 1, 0, -1]),
+            Some([1, 3, 3, 3])
+        );
+        assert_eq!(apply_range_offset(0, 0, 1, 0, [-1, 0, 0, 0]), None);
+        assert_eq!(apply_range_offset(2, 5, 2, 5, [0, 1, 0, 0]), None);
     }
 }

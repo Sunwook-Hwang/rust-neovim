@@ -111,6 +111,22 @@ pub unsafe fn can_be_compound(
         true
     }
 }
+/// Pure Safe Rust bonus adjuster for frequent words in suggestion scoring.
+pub const fn apply_wordcount_bonus(score: i32, count: i32, split: bool) -> i32 {
+    let bonus = if count < SCORE_THRES2 {
+        SCORE_COMMON1
+    } else if count < SCORE_THRES3 {
+        SCORE_COMMON2
+    } else {
+        SCORE_COMMON3
+    };
+    let adjusted = if split {
+        score - bonus / 2
+    } else {
+        score - bonus
+    };
+    if adjusted < 0 { 0 } else { adjusted }
+}
 /// Adjust `score` for how often `word` was seen; a split word gets half the bonus.
 pub unsafe fn wordcount_adj(slang: *mut Slang, score: i32, word: *const u8, split: bool) -> i32 {
     unsafe {
@@ -122,19 +138,7 @@ pub unsafe fn wordcount_adj(slang: *mut Slang, score: i32, word: *const u8, spli
             return score;
         }
         let count = i32::from(*(*hi).key.sub(2).cast::<u16>());
-        let bonus = if count < SCORE_THRES2 {
-            SCORE_COMMON1
-        } else if count < SCORE_THRES3 {
-            SCORE_COMMON2
-        } else {
-            SCORE_COMMON3
-        };
-        let newscore = if split {
-            score - bonus / 2
-        } else {
-            score - bonus
-        };
-        newscore.max(0)
+        apply_wordcount_bonus(score, count, split)
     }
 }
 /// Like captype() but for a KEEPCAP word add ONECAP if the word starts with a capital, and
@@ -624,7 +628,10 @@ pub unsafe fn edit_score_limit(
 
 #[cfg(test)]
 mod spell_suggest_score_safe_tests {
-    use super::{cmp_suggestion_scores, decode_sug_offset};
+    use super::{
+        SCORE_COMMON1, SCORE_COMMON2, SCORE_COMMON3, SCORE_THRES2, SCORE_THRES3,
+        apply_wordcount_bonus, cmp_suggestion_scores, decode_sug_offset,
+    };
     use crate::spell_sugtable::encode_sug_offset;
 
     #[test]
@@ -655,5 +662,20 @@ mod spell_suggest_score_safe_tests {
         assert_eq!(cmp_suggestion_scores(10, 5, 10, 9), -1);
         assert_eq!(cmp_suggestion_scores(10, 9, 10, 5), 1);
         assert_eq!(cmp_suggestion_scores(10, 5, 10, 5), 0);
+
+        assert_eq!(apply_wordcount_bonus(100, 1, false), 100 - SCORE_COMMON1);
+        assert_eq!(
+            apply_wordcount_bonus(100, SCORE_THRES2, false),
+            100 - SCORE_COMMON2
+        );
+        assert_eq!(
+            apply_wordcount_bonus(100, SCORE_THRES3, false),
+            100 - SCORE_COMMON3
+        );
+        assert_eq!(
+            apply_wordcount_bonus(100, SCORE_THRES3, true),
+            100 - SCORE_COMMON3 / 2
+        );
+        assert_eq!(apply_wordcount_bonus(5, SCORE_THRES3, false), 0);
     }
 }

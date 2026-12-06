@@ -57,9 +57,13 @@ unsafe fn transformed(c: i32, once: &mut i32, all: i32) -> i32 {
         }
     }
 }
+/// Pure Safe Rust bounds check for whether a regex substitution output buffer has room.
+pub const fn has_sub_room(copy: bool, offset: usize, needed: usize, capacity: i32) -> bool {
+    !(copy && offset as i64 + needed as i64 > capacity as i64)
+}
 unsafe fn room(copy: bool, offset: usize, needed: usize, capacity: i32) -> bool {
     unsafe {
-        if copy && offset as i64 + needed as i64 > i64::from(capacity) {
+        if !has_sub_room(copy, offset, needed, capacity) {
             super::reovim_regex_sub_error(2);
             false
         } else {
@@ -503,7 +507,7 @@ export!(reovim_vim_regsub_multi,vim_regsub_multi,(m:*mut MultiMatch,line:i32,sou
 
 #[cfg(test)]
 mod substitute_safe_tests {
-    use super::{CaseTransform, next_case_transform, normalize_eval_sub_bytes};
+    use super::{CaseTransform, has_sub_room, next_case_transform, normalize_eval_sub_bytes};
 
     #[test]
     fn case_transform_and_eval_sub_normalization() {
@@ -520,5 +524,9 @@ mod substitute_safe_tests {
         let mut plain = b"a\nb".to_vec();
         assert!(!normalize_eval_sub_bytes(&mut plain, true));
         assert_eq!(&plain, b"a\nb");
+
+        assert!(has_sub_room(false, 100, 50, 10));
+        assert!(has_sub_room(true, 6, 4, 10));
+        assert!(!has_sub_room(true, 7, 4, 10));
     }
 }
