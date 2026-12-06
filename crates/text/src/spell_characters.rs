@@ -510,6 +510,12 @@ unsafe fn valid_language(value: *const u8) -> bool {
     // SAFETY: caller guarantees `value` is NUL-terminated.
     unsafe { valid_name(value, c".-_,@".as_ptr().cast()) }
 }
+/// Pure Safe validator for a single `'spellfile'` entry: length in `4..4092`,
+/// ends with `.add`, and every byte satisfies `is_fname`.
+pub(crate) fn is_valid_spellfile_entry(name: &[u8], is_fname: impl Fn(u8) -> bool) -> bool {
+    (4..4092).contains(&name.len()) && name.ends_with(b".add") && name.iter().all(|&b| is_fname(b))
+}
+
 unsafe fn valid_file(value: *const u8) -> bool {
     // SAFETY: caller guarantees `value` is NUL-terminated.
     unsafe {
@@ -522,15 +528,8 @@ unsafe fn valid_file(value: *const u8) -> bool {
                 4096,
                 c",".as_ptr().cast_mut().cast(),
             );
-            if !(4..4092).contains(&n) || &name[n - 4..n] != b".add" {
+            if !is_valid_spellfile_entry(&name[..n], |b| text_fname(b.into())) {
                 return false;
-            }
-            let mut s = name.as_ptr();
-            while *s != 0 {
-                if !text_fname((*s).into()) {
-                    return false;
-                }
-                s = s.add(1);
             }
         }
         true
@@ -611,5 +610,17 @@ mod spell_characters_safe_tests {
         assert!(!utf8_contains_codepoint(s, -1));
         assert!(!utf8_contains_codepoint(s, 0xD800));
         assert!(!utf8_contains_codepoint(b"", i32::from(b'a')));
+
+        let is_ascii_fname = |b: u8| b.is_ascii_alphanumeric() || b == b'.' || b == b'_';
+        assert!(super::is_valid_spellfile_entry(
+            b"en.utf8.add",
+            is_ascii_fname
+        ));
+        assert!(!super::is_valid_spellfile_entry(b"en.txt", is_ascii_fname));
+        assert!(!super::is_valid_spellfile_entry(b"a.a", is_ascii_fname));
+        assert!(!super::is_valid_spellfile_entry(
+            b"bad name.add",
+            is_ascii_fname
+        ));
     }
 }

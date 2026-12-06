@@ -1945,16 +1945,18 @@ kernel!(reginsert_limits,(op:i32,min:i64,max:i64,p:*mut u8)->(), {
         regtail(p, end);
     }
 });
+/// Pure Safe check for whether a regex pattern tail contains a lookbehind atom
+/// (`@<=` or `@<!`), avoiding raw pointer OOB reads past NUL.
+pub(crate) fn has_lookbehind_atom(bytes: &[u8]) -> bool {
+    bytes
+        .windows(3)
+        .any(|w| w[0] == b'@' && w[1] == b'<' && (w[2] == b'!' || w[2] == b'='))
+}
+
 kernel!(seen_endbrace,(n:i32)->i32, {
     if *had_endbrace().offset(n as isize) == 0 {
-        let mut p = *regparse();
-        while *p != 0 {
-            if *p == b'@' && *p.add(1) == b'<' && (*p.add(2) == b'!' || *p.add(2) == b'=') {
-                break;
-            }
-            p = p.add(1)
-        }
-        if *p == 0 {
+        let rest = core::ffi::CStr::from_ptr((*regparse()).cast()).to_bytes();
+        if !has_lookbehind_atom(rest) {
             message(c"E65: Illegal back reference".as_ptr().cast());
             *rc_did_emsg() = true;
             return 0;
@@ -5604,5 +5606,11 @@ mod posix_char_class_tests {
         assert_eq!(parse_posix_char_class(b"[digit:]"), None);
         assert_eq!(parse_posix_char_class(b"[:unknown:]"), None);
         assert_eq!(parse_posix_char_class(b"[:digit]"), None);
+
+        assert!(super::has_lookbehind_atom(b"foo\\@<=bar"));
+        assert!(super::has_lookbehind_atom(b"@<!"));
+        assert!(!super::has_lookbehind_atom(b"@<"));
+        assert!(!super::has_lookbehind_atom(b"@>="));
+        assert!(!super::has_lookbehind_atom(b""));
     }
 }
