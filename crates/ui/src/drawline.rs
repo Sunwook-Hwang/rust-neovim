@@ -698,19 +698,21 @@ pub(crate) unsafe fn reovim_get_line_number_str(
         );
     }
 }
-pub(crate) unsafe fn reovim_get_line_number_attr(win: *mut c_void, line: *mut LineVars) -> i32 {
-    unsafe { number_attribute(win, line) }
+fn cpo_contains_number_flag(cpo: Option<&[u8]>) -> bool {
+    cpo.is_some_and(|bytes| bytes.contains(&b'n'))
 }
 #[inline]
 unsafe fn cpo_has_number_flag() -> bool {
     // SAFETY: `p_cpo` is a live NUL-terminated global option string on the main thread.
-    unsafe {
+    let cpo = unsafe {
         let ptr = *(&raw const globals::p_cpo).cast::<*const u8>();
-        !ptr.is_null()
-            && core::ffi::CStr::from_ptr(ptr.cast())
-                .to_bytes()
-                .contains(&b'n')
-    }
+        if ptr.is_null() {
+            None
+        } else {
+            Some(core::ffi::CStr::from_ptr(ptr.cast()).to_bytes())
+        }
+    };
+    cpo_contains_number_flag(cpo)
 }
 
 pub(crate) unsafe fn reovim_draw_lnum_col(win: *mut c_void, line: *mut LineVars) {
@@ -1614,7 +1616,7 @@ pub(crate) unsafe fn reovim_draw_statuscol(
                 SIGN_HIGHLIGHT
             },
         );
-        let number_attr = reovim_get_line_number_attr(win, line);
+        let number_attr = number_attribute(win, line);
         let mut attr = number_attr;
         let mut record = (*column).highlights;
         while !(*record).start.is_null() {
@@ -1844,3 +1846,18 @@ impl Drop for StatusColScratch {
 
 pub mod retired;
 pub mod winline;
+
+#[cfg(test)]
+mod tests {
+    use super::cpo_contains_number_flag;
+
+    #[test]
+    fn cpo_number_flag_detection() {
+        assert!(!cpo_contains_number_flag(None));
+        assert!(!cpo_contains_number_flag(Some(b"")));
+        assert!(!cpo_contains_number_flag(Some(b"aABceFs_")));
+        assert!(!cpo_contains_number_flag(Some(b"N")));
+        assert!(cpo_contains_number_flag(Some(b"n")));
+        assert!(cpo_contains_number_flag(Some(b"aABcenFs")));
+    }
+}

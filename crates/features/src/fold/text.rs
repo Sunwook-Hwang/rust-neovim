@@ -47,7 +47,7 @@ unsafe fn cleanup(base: *mut u8) {
         while start_len > 0 && iswhite(*cms.add(start_len - 1)) {
             start_len -= 1;
         }
-        let mut end = marker_strstr(cms, c"%s".as_ptr().cast());
+        let mut end = crate::ffi::libc_ext::strstr(cms, c"%s".as_ptr().cast());
         let mut end_len = 0;
         if !end.is_null() {
             end_len = start_len.wrapping_sub(end.offset_from(cms) as usize);
@@ -67,19 +67,20 @@ unsafe fn cleanup(base: *mut u8) {
                 || *s
                     == **reovim_state::typed_refs::WindowRef::from_raw_unchecked(window())
                         .field(reovim_state::typed_refs::win::FOLDMARKER))
-                && marker_compare(
-                    s,
-                    *reovim_state::typed_refs::WindowRef::from_raw_unchecked(window())
-                        .field(reovim_state::typed_refs::win::FOLDMARKER),
+                && crate::ffi::libc_ext::strncmp(
+                    s.cast(),
+                    (*reovim_state::typed_refs::WindowRef::from_raw_unchecked(window())
+                        .field(reovim_state::typed_refs::win::FOLDMARKER))
+                    .cast(),
                     *retired::foldstartmarkerlen.get(),
                 ) == 0
             {
                 *retired::foldstartmarkerlen.get()
             } else if (*retired::foldendmarkerlen.get() == 0
                 || *s == **retired::foldendmarker.get())
-                && marker_compare(
-                    s,
-                    *retired::foldendmarker.get(),
+                && crate::ffi::libc_ext::strncmp(
+                    s.cast(),
+                    (*retired::foldendmarker.get()).cast(),
                     *retired::foldendmarkerlen.get(),
                 ) == 0
             {
@@ -96,7 +97,8 @@ unsafe fn cleanup(base: *mut u8) {
                     p = p.sub(1);
                 }
                 if p.offset_from(base) as usize >= start_len
-                    && marker_compare(p.sub(start_len), cms, start_len) == 0
+                    && crate::ffi::libc_ext::strncmp(p.sub(start_len).cast(), cms.cast(), start_len)
+                        == 0
                 {
                     len += s.offset_from(p) as usize + start_len;
                     s = p.sub(start_len);
@@ -105,14 +107,14 @@ unsafe fn cleanup(base: *mut u8) {
                 if !did_start
                     && start_len > 0
                     && *s == *cms
-                    && marker_compare(s, cms, start_len) == 0
+                    && crate::ffi::libc_ext::strncmp(s.cast(), cms.cast(), start_len) == 0
                 {
                     len = start_len;
                     did_start = true;
                 } else if !did_end
                     && end_len > 0
                     && *s == *end
-                    && marker_compare(s, end, end_len) == 0
+                    && crate::ffi::libc_ext::strncmp(s.cast(), end.cast(), end_len) == 0
                 {
                     len = end_len;
                     did_end = true;

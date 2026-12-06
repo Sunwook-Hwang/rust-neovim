@@ -140,7 +140,7 @@ pub(crate) unsafe fn reovim_tag_next_filename(n: *mut NameState, first: i32, buf
         let result;
         loop {
             if (*n).initialized != 0 {
-                let p = super::retired::vim_findfile((*n).context);
+                let p = crate::paths::file_search::vim_findfile((*n).context.cast());
                 if !p.is_null() {
                     result = p;
                     break;
@@ -148,7 +148,7 @@ pub(crate) unsafe fn reovim_tag_next_filename(n: *mut NameState, first: i32, buf
                 (*n).initialized = 0;
             } else {
                 if *(*n).next == 0 {
-                    super::retired::vim_findfile_cleanup((*n).context);
+                    crate::paths::file_search::vim_findfile_cleanup((*n).context.cast());
                     (*n).context = ptr::null_mut();
                     return 0;
                 }
@@ -172,7 +172,7 @@ pub(crate) unsafe fn reovim_tag_next_filename(n: *mut NameState, first: i32, buf
                     .cast::<u8>()
                     .add(BUFFER_FILENAME)
                     .cast::<*mut u8>();
-                (*n).context = super::retired::vim_findfile_init(
+                (*n).context = crate::paths::file_search::vim_findfile_init(
                     buf,
                     filename,
                     crate::text::length(filename),
@@ -180,10 +180,11 @@ pub(crate) unsafe fn reovim_tag_next_filename(n: *mut NameState, first: i32, buf
                     100,
                     0,
                     0,
-                    (*n).context,
+                    (*n).context.cast(),
                     1,
                     relative,
-                );
+                )
+                .cast();
                 if !(*n).context.is_null() {
                     (*n).initialized = 1;
                 }

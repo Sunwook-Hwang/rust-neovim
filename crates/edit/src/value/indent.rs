@@ -170,54 +170,60 @@ unsafe fn indent_size_no_ts(s: *const u8) -> i32 {
     }
 }
 export!(reovim_indent_size_no_ts,indent_size_no_ts,(s:*const u8) -> i32);
-unsafe fn indent_size_ts(mut s: *const u8, ts: i64, vts: *mut i32) -> i32 {
-    unsafe {
-        let mut col = 0;
-        let width;
-        let mut next;
-        if vts.is_null() || *vts < 1 {
-            width = if ts == 0 { 8 } else { ts as i32 };
-            next = width;
-        } else {
-            let mut item = vts.add(1);
-            let last = vts.add(*vts as usize);
-            while item != last {
-                let mut current = col;
-                col += *item;
-                item = item.add(1);
-                loop {
-                    let c = *s;
-                    s = s.add(1);
-                    match c {
-                        b' ' => current += 1,
-                        b'\t' => break,
-                        _ => return current,
-                    }
-                    if current == col {
-                        break;
-                    }
+fn indent_size_ts_bytes(bytes: &[u8], ts: i64, vts: &[i32]) -> i32 {
+    let mut col = 0;
+    let width;
+    let mut next;
+    let mut iter = bytes.iter().copied();
+    if let Some((&last_width, head)) = vts.split_last() {
+        for &stop in head {
+            let mut current = col;
+            col += stop;
+            loop {
+                match iter.next() {
+                    Some(b' ') => current += 1,
+                    Some(b'\t') => break,
+                    _ => return current,
+                }
+                if current == col {
+                    break;
                 }
             }
-            width = *last;
-            next = col + width;
         }
-        loop {
-            let c = *s;
-            s = s.add(1);
-            match c {
-                b' ' => {
-                    col += 1;
-                    if col == next {
-                        next += width;
-                    }
-                }
-                b'\t' => {
-                    col = next;
+        width = last_width;
+        next = col + width;
+    } else {
+        width = if ts == 0 { 8 } else { ts as i32 };
+        next = width;
+    }
+    for c in iter {
+        match c {
+            b' ' => {
+                col += 1;
+                if col == next {
                     next += width;
                 }
-                _ => return col,
             }
+            b'\t' => {
+                col = next;
+                next += width;
+            }
+            _ => return col,
         }
+    }
+    col
+}
+unsafe fn indent_size_ts(s: *const u8, ts: i64, vts: *mut i32) -> i32 {
+    // SAFETY: caller passes a NUL-terminated line `s` and either a null/empty `vts`
+    // pointer or a length-prefixed tabstop array whose first element is its count.
+    unsafe {
+        let bytes = core::ffi::CStr::from_ptr(s.cast()).to_bytes();
+        let vts_slice = if vts.is_null() || *vts < 1 {
+            &[]
+        } else {
+            core::slice::from_raw_parts(vts.add(1), *vts as usize)
+        };
+        indent_size_ts_bytes(bytes, ts, vts_slice)
     }
 }
 export!(reovim_indent_size_ts,indent_size_ts,(s:*const u8,ts:i64,vts:*mut i32) -> i32);
@@ -268,55 +274,143 @@ unsafe fn get_number_indent(line: i32) -> i32 {
     }
 }
 export!(reovim_get_number_indent,get_number_indent,(line:i32) -> i32);
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct BreakindentOptions {
+    shift: i32,
+    min: i32,
+    sbr: bool,
+    list: i32,
+    vcol: i32,
+}
+
+fn parse_briopt_decimal(bytes: &[u8], strict: bool) -> (i64, usize) {
+    let mut i = 0;
+    while bytes
+        .get(i)
+        .is_some_and(|b| b.is_ascii_whitespace() || *b == 0x0b)
+    {
+        i += 1;
+    }
+    let mut neg = false;
+    if let Some(&sign) = bytes.get(i) {
+        if sign == b'-' {
+            neg = true;
+            i += 1;
+        } else if sign == b'+' {
+            i += 1;
+        }
+    }
+    let digit_start = i;
+    let cutoff = if neg {
+        (i64::MAX as u64) + 1
+    } else {
+        i64::MAX as u64
+    };
+    let mut acc: u64 = 0;
+    let mut overflow = false;
+    while let Some(&b) = bytes.get(i) {
+        if !b.is_ascii_digit() {
+            break;
+        }
+        let d = u64::from(b - b'0');
+        if acc > cutoff / 10 || (acc == cutoff / 10 && d > cutoff % 10) {
+            overflow = true;
+        } else {
+            acc = acc * 10 + d;
+        }
+        i += 1;
+    }
+    if i == digit_start {
+        if strict {
+            std::process::abort();
+        }
+        return (0, 0);
+    }
+    if overflow {
+        if strict {
+            std::process::abort();
+        }
+        return (0, i);
+    }
+    let val = if neg {
+        (acc as i64).wrapping_neg()
+    } else {
+        acc as i64
+    };
+    (val, i)
+}
+
+fn parse_briopt_bytes(mut bytes: &[u8]) -> Option<BreakindentOptions> {
+    let mut opts = BreakindentOptions {
+        shift: 0,
+        min: 20,
+        sbr: false,
+        list: 0,
+        vcol: 0,
+    };
+    while !bytes.is_empty() {
+        if let Some(rest) = bytes.strip_prefix(b"shift:")
+            && (rest.first() == Some(&b'-') && rest.get(1).is_some_and(u8::is_ascii_digit)
+                || rest.first().is_some_and(u8::is_ascii_digit))
+        {
+            let (val, consumed) = parse_briopt_decimal(rest, true);
+            debug_assert!(i32::try_from(val).is_ok());
+            opts.shift = val as i32;
+            bytes = &rest[consumed..];
+        } else if let Some(rest) = bytes.strip_prefix(b"min:")
+            && rest.first().is_some_and(u8::is_ascii_digit)
+        {
+            let (val, consumed) = parse_briopt_decimal(rest, true);
+            debug_assert!(i32::try_from(val).is_ok());
+            opts.min = val as i32;
+            bytes = &rest[consumed..];
+        } else if let Some(rest) = bytes.strip_prefix(b"sbr") {
+            opts.sbr = true;
+            bytes = rest;
+        } else if let Some(rest) = bytes.strip_prefix(b"list:") {
+            let (val, consumed) = parse_briopt_decimal(rest, false);
+            opts.list = val as i32;
+            bytes = &rest[consumed..];
+        } else if let Some(rest) = bytes.strip_prefix(b"column:") {
+            let (val, consumed) = parse_briopt_decimal(rest, false);
+            opts.vcol = val as i32;
+            bytes = &rest[consumed..];
+        }
+        match bytes.first() {
+            None => break,
+            Some(&b',') => bytes = &bytes[1..],
+            Some(_) => return None,
+        }
+    }
+    Some(opts)
+}
+
 unsafe fn briopt_check(briopt: *mut u8, w: *mut c_void) -> bool {
+    // SAFETY: `briopt` (or `w->w_p_briopt` when `briopt` is null) is a NUL-terminated string,
+    // and `w` is either null or a valid window pointer.
     unsafe {
-        let (mut shift, mut min, mut list, mut vcol) = (0, 20, 0, 0);
-        let mut sbr = false;
-        let mut p = if !briopt.is_null() {
+        let p = if !briopt.is_null() {
             briopt
         } else if !w.is_null() {
             load(w, retired::W_P_BRIOPT)
         } else {
             crate::value::host::empty().cast_mut()
         };
-        while *p != 0 {
-            if prefix(p, b"shift:")
-                && (*p.add(6) == b'-' && (*p.add(7)).is_ascii_digit()
-                    || (*p.add(6)).is_ascii_digit())
-            {
-                p = p.add(6);
-                shift = super::expression::text::reovim_getdigits_int(&mut p, true, 0);
-            } else if prefix(p, b"min:") && (*p.add(4)).is_ascii_digit() {
-                p = p.add(4);
-                min = super::expression::text::reovim_getdigits_int(&mut p, true, 0);
-            } else if prefix(p, b"sbr") {
-                p = p.add(3);
-                sbr = true;
-            } else if prefix(p, b"list:") {
-                p = p.add(5);
-                list = super::expression::text::reovim_getdigits(&mut p, false, 0) as i32;
-            } else if prefix(p, b"column:") {
-                p = p.add(7);
-                vcol = super::expression::text::reovim_getdigits(&mut p, false, 0) as i32;
-            }
-            if *p != b',' && *p != 0 {
-                return false;
-            }
-            if *p == b',' {
-                p = p.add(1);
-            }
-        }
+        let bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
+        let Some(opts) = parse_briopt_bytes(bytes) else {
+            return false;
+        };
         if !w.is_null() {
             *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-                .field(reovim_state::typed_refs::win::BRIOPT_SHIFT) = shift;
+                .field(reovim_state::typed_refs::win::BRIOPT_SHIFT) = opts.shift;
             *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-                .field(reovim_state::typed_refs::win::BRIOPT_MIN) = min;
+                .field(reovim_state::typed_refs::win::BRIOPT_MIN) = opts.min;
             *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-                .field(reovim_state::typed_refs::win::BRIOPT_SBR) = sbr;
+                .field(reovim_state::typed_refs::win::BRIOPT_SBR) = opts.sbr;
             *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-                .field(reovim_state::typed_refs::win::BRIOPT_LIST) = list;
+                .field(reovim_state::typed_refs::win::BRIOPT_LIST) = opts.list;
             *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-                .field(reovim_state::typed_refs::win::BRIOPT_VCOL) = vcol;
+                .field(reovim_state::typed_refs::win::BRIOPT_VCOL) = opts.vcol;
         }
         true
     }
@@ -1774,5 +1868,55 @@ mod tests {
         let key_two = make_key(Some(&vts_buf));
         assert_eq!(&*key_two.vartabstop, &[4, 8]);
         assert_ne!(key_one, key_two);
+    }
+
+    #[test]
+    fn indent_size_ts_bytes_handles_fixed_and_variable_tabstops() {
+        assert_eq!(indent_size_ts_bytes(b"", 4, &[]), 0);
+        assert_eq!(indent_size_ts_bytes(b"   x", 4, &[]), 3);
+        assert_eq!(indent_size_ts_bytes(b"\tx", 4, &[]), 4);
+        assert_eq!(indent_size_ts_bytes(b"  \tx", 4, &[]), 4);
+        assert_eq!(indent_size_ts_bytes(b"\t  \tx", 0, &[]), 16);
+        assert_eq!(indent_size_ts_bytes(b"\t\t\tx", 8, &[2, 4, 8]), 14);
+        assert_eq!(indent_size_ts_bytes(b" \t  \tx", 8, &[3, 5]), 8);
+        assert_eq!(indent_size_ts_bytes(b"  x", 8, &[4, 8]), 2);
+    }
+
+    #[test]
+    fn parse_briopt_bytes_parses_valid_and_rejects_malformed_options() {
+        assert_eq!(
+            parse_briopt_bytes(b""),
+            Some(BreakindentOptions {
+                shift: 0,
+                min: 20,
+                sbr: false,
+                list: 0,
+                vcol: 0,
+            })
+        );
+        assert_eq!(
+            parse_briopt_bytes(b"shift:-4,min:12,sbr,list:-1,column:30"),
+            Some(BreakindentOptions {
+                shift: -4,
+                min: 12,
+                sbr: true,
+                list: -1,
+                vcol: 30,
+            })
+        );
+        assert_eq!(
+            parse_briopt_bytes(b"sbr,"),
+            Some(BreakindentOptions {
+                shift: 0,
+                min: 20,
+                sbr: true,
+                list: 0,
+                vcol: 0,
+            })
+        );
+        assert_eq!(parse_briopt_bytes(b"shift:"), None);
+        assert_eq!(parse_briopt_bytes(b"min:-3"), None);
+        assert_eq!(parse_briopt_bytes(b"unknown:1"), None);
+        assert_eq!(parse_briopt_bytes(b"sbr:1"), None);
     }
 }

@@ -4,13 +4,11 @@
 
 use super::{
     controller::reovim_tag_control,
-    display::reovim_tag_show_stack,
-    enumerate::reovim_tag_next_filename,
-    files::{NameState, reovim_tag_free_match, reovim_tag_free_name},
-    resources::{reovim_tag_option_local, reovim_tag_option_reference, reovim_tag_option_set},
+    files::NameState,
+    resources::reovim_tag_option_set,
     results::{reovim_tag_expand, reovim_tag_get_results},
     search::reovim_tag_find,
-    stack::{Entry, reovim_tag_stack_free, reovim_tag_stack_get, reovim_tag_stack_set},
+    stack::Entry,
 };
 pub(super) use crate::paths::retired::{
     entry_path_full_compare as path_full_compare, entry_simplify_filename as simplify_filename,
@@ -18,10 +16,9 @@ pub(super) use crate::paths::retired::{
 use crate::{
     garray::GArray,
     options::OptionSet,
-    paths::file_search,
     startup::globals_retired,
     value::{
-        Callback, CallbackPayload, Dict, List,
+        Callback, CallbackPayload, List,
         abi_types::{Mark, MarkView as View},
         mbyte::Position,
         typval_retired::reovim_dictionary_number_buffer as dict_num_buf,
@@ -33,45 +30,6 @@ use core::{
     ptr,
 };
 use reovim_base::SyncCell;
-
-#[inline]
-pub(super) unsafe fn vim_findfile_cleanup(ctx: *mut c_void) {
-    unsafe { file_search::vim_findfile_cleanup(ctx.cast()) }
-}
-#[inline]
-pub(super) unsafe fn vim_findfile(search_ctx: *mut c_void) -> *mut u8 {
-    unsafe { file_search::vim_findfile(search_ctx.cast()) }
-}
-#[inline]
-#[allow(clippy::too_many_arguments)]
-pub(super) unsafe fn vim_findfile_init(
-    path: *mut u8,
-    filename: *mut u8,
-    filename_len: usize,
-    stopdirs: *mut u8,
-    level: i32,
-    free_visited: i32,
-    find_what: i32,
-    search_ctx_arg: *mut c_void,
-    tagfile: i32,
-    rel_fname: *mut u8,
-) -> *mut c_void {
-    unsafe {
-        file_search::vim_findfile_init(
-            path,
-            filename,
-            filename_len,
-            stopdirs,
-            level,
-            free_visited,
-            find_what,
-            search_ctx_arg.cast(),
-            tagfile,
-            rel_fname,
-        )
-        .cast()
-    }
-}
 
 macro_rules! global_ptr {
     ($fn_name:ident, $sym:ident, $ty:ty) => {
@@ -182,22 +140,6 @@ pub(crate) unsafe extern "C" fn free_tagfunc_option() {
     unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(tfu_cb.get().cast()) }
 }
 
-/// `bool set_ref_in_tagfunc(int copyID)`
-///
-/// # Safety
-/// Runs on the editor thread during garbage collection.
-pub unsafe extern "C" fn set_ref_in_tagfunc(copy_id: i32) -> bool {
-    unsafe { reovim_tag_option_reference(copy_id) }
-}
-
-/// `void set_buflocal_tfu_callback(buf_T *buf)`
-///
-/// # Safety
-/// `buf` is a live buffer pointer.
-pub unsafe extern "C" fn set_buflocal_tfu_callback(buf: *mut c_void) {
-    unsafe { reovim_tag_option_local(buf) }
-}
-
 /// `void do_tag(char *tag, int type, int count, int forceit, bool verbose)`
 ///
 /// # Safety
@@ -210,6 +152,7 @@ pub unsafe extern "C-unwind" fn do_tag(
     verbose: bool,
 ) {
     let mut frame = MaybeUninit::<Expand>::uninit();
+    // SAFETY: Caller satisfies `do_tag` contract; `frame` provides aligned `expand_T` scratch storage.
     unsafe {
         reovim_tag_control(
             tag,
@@ -220,22 +163,6 @@ pub unsafe extern "C-unwind" fn do_tag(
             frame.as_mut_ptr().cast(),
         );
     }
-}
-
-/// `void tag_freematch(void)`
-///
-/// # Safety
-/// Runs on the editor thread.
-pub unsafe extern "C" fn tag_freematch() {
-    unsafe { reovim_tag_free_match() }
-}
-
-/// `void do_tags(exarg_T *eap)`
-///
-/// # Safety
-/// Runs on the editor thread.
-pub unsafe extern "C-unwind" fn do_tags(_eap: *mut c_void) {
-    unsafe { reovim_tag_show_stack() }
 }
 
 /// `int find_tags(char *pat, int *num_matches, char ***matchesp, int flags, int mincount, char *buf_ffname)`
@@ -251,6 +178,7 @@ pub unsafe extern "C-unwind" fn find_tags(
     buf_ffname: *mut u8,
 ) -> i32 {
     let mut frame = MaybeUninit::<Expand>::uninit();
+    // SAFETY: Caller satisfies `find_tags` contract; `frame` provides aligned `expand_T` scratch storage.
     unsafe {
         reovim_tag_find(
             pat,
@@ -264,30 +192,6 @@ pub unsafe extern "C-unwind" fn find_tags(
     }
 }
 
-/// `int get_tagfname(tagname_T *tnp, int first, char *buf)`
-///
-/// # Safety
-/// `tnp` and `buf` follow the C `get_tagfname` contract.
-pub unsafe extern "C-unwind" fn get_tagfname(tnp: *mut NameState, first: i32, buf: *mut u8) -> i32 {
-    unsafe { reovim_tag_next_filename(tnp, first, buf) }
-}
-
-/// `void tagname_free(tagname_T *tnp)`
-///
-/// # Safety
-/// `tnp` is a live `tagname_T`.
-pub unsafe extern "C" fn tagname_free(tnp: *mut NameState) {
-    unsafe { reovim_tag_free_name(tnp) }
-}
-
-/// `void tagstack_clear_entry(taggy_T *item)`
-///
-/// # Safety
-/// `item` is a live `taggy_T`.
-pub unsafe extern "C" fn tagstack_clear_entry(item: *mut Entry) {
-    unsafe { reovim_tag_stack_free(item) }
-}
-
 /// `int expand_tags(bool tagnames, char *pat, int *num_file, char ***file)`
 ///
 /// # Safety
@@ -299,6 +203,7 @@ pub unsafe extern "C-unwind" fn expand_tags(
     file: *mut *mut *mut u8,
 ) -> i32 {
     let mut frame = MaybeUninit::<Expand>::uninit();
+    // SAFETY: Caller satisfies `expand_tags` contract; `frame` provides aligned `expand_T` scratch storage.
     unsafe { reovim_tag_expand(tagnames, pat, num_file, file, frame.as_mut_ptr().cast()) }
 }
 
@@ -308,21 +213,6 @@ pub unsafe extern "C-unwind" fn expand_tags(
 /// Arguments follow the C `get_tags` contract.
 pub unsafe extern "C-unwind" fn get_tags(list: *mut List, pat: *mut u8, buf_fname: *mut u8) -> i32 {
     let mut frame = MaybeUninit::<Expand>::uninit();
+    // SAFETY: Caller satisfies `get_tags` contract; `frame` provides aligned `expand_T` scratch storage.
     unsafe { reovim_tag_get_results(list, pat, buf_fname, frame.as_mut_ptr().cast()) }
-}
-
-/// `void get_tagstack(win_T *wp, dict_T *retdict)`
-///
-/// # Safety
-/// `wp` and `retdict` are live pointers.
-pub unsafe extern "C" fn get_tagstack(wp: *mut c_void, retdict: *mut Dict) {
-    unsafe { reovim_tag_stack_get(wp, retdict) }
-}
-
-/// `int set_tagstack(win_T *wp, const dict_T *d, int action)`
-///
-/// # Safety
-/// `wp` and `d` are live pointers.
-pub unsafe extern "C-unwind" fn set_tagstack(wp: *mut c_void, d: *const Dict, action: i32) -> i32 {
-    unsafe { reovim_tag_stack_set(wp, d, action) }
 }

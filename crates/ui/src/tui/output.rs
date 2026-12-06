@@ -53,17 +53,22 @@ pub(super) unsafe extern "C" fn reovim_tui_terminfo_set_if_empty(
         }
     }
 }
+fn colorterm_has_truecolor(colorterm: Option<&[u8]>) -> bool {
+    matches!(colorterm, Some(b"truecolor" | b"24bit"))
+}
 pub(super) unsafe extern "C" fn reovim_tui_term_has_truecolor(
     tui: Tui,
     colorterm: *const u8,
 ) -> bool {
+    // SAFETY: `colorterm` is either null or a live NUL-terminated env string; `tui` is a live TUI instance.
     unsafe {
+        let colorterm_bytes = if colorterm.is_null() {
+            None
+        } else {
+            Some(CStr::from_ptr(colorterm.cast()).to_bytes())
+        };
         let h = super::retired::output_host();
-        (!colorterm.is_null()
-            && matches!(
-                CStr::from_ptr(colorterm.cast()).to_bytes(),
-                b"truecolor" | b"24bit"
-            ))
+        colorterm_has_truecolor(colorterm_bytes)
             || read::<bool>(tui, h.rgb)
             || !(*cap(tui, h.fg)).is_null() && !(*cap(tui, h.bg)).is_null()
     }
@@ -355,5 +360,20 @@ pub(super) unsafe fn spaces(tui: Tui, mut left: usize) {
             }
             reovim_tui_flush_buf(tui);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::colorterm_has_truecolor;
+
+    #[test]
+    fn colorterm_truecolor_detection() {
+        assert!(colorterm_has_truecolor(Some(b"truecolor")));
+        assert!(colorterm_has_truecolor(Some(b"24bit")));
+        assert!(!colorterm_has_truecolor(None));
+        assert!(!colorterm_has_truecolor(Some(b"")));
+        assert!(!colorterm_has_truecolor(Some(b"256color")));
+        assert!(!colorterm_has_truecolor(Some(b"TRUECOLOR")));
     }
 }

@@ -162,59 +162,90 @@ macro_rules! export {
         }
     };
 }
-unsafe fn exact(first: i32, second: i32, meta: bool) -> i32 {
-    unsafe {
-        if first < 0 || second < 0 {
-            return second;
-        }
-        // No stored digraph key can match an integer outside the byte range.
-        if first > u8::MAX as i32 || second > u8::MAX as i32 {
-            return if first == 32 && meta {
-                second | 0x80
-            } else {
-                second
-            };
-        }
-        let key = u16::from_ne_bytes([first as u8, second as u8]);
-        let mut result = 0;
-        let users = (*retired::user_digraphs.get()).data.cast::<Digraph>();
-        for index in 0..(*retired::user_digraphs.get()).len {
-            let entry = &*users.add(index as usize);
-            if ptr::read_unaligned(ptr::addr_of!(entry.first).cast::<u16>()) == key {
-                result = entry.result;
-                break;
-            }
-        }
-        if result == 0 {
-            let mut entry = (&raw const retired::DIGRAPHDEFAULT).cast::<Digraph>();
-            while (*entry).first != 0 {
-                if ptr::read_unaligned(ptr::addr_of!((*entry).first).cast::<u16>()) == key {
-                    result = (*entry).result;
-                    break;
-                }
-                entry = entry.add(1);
-            }
-        }
-        if result != 0 {
-            result
-        } else if first == 32 && meta {
+fn find_digraph_exact(
+    first: i32,
+    second: i32,
+    meta: bool,
+    user: &[Digraph],
+    defaults: &[Digraph],
+) -> i32 {
+    if first < 0 || second < 0 {
+        return second;
+    }
+    // No stored digraph key can match an integer outside the byte range.
+    if first > u8::MAX as i32 || second > u8::MAX as i32 {
+        return if first == 32 && meta {
             second | 0x80
         } else {
             second
+        };
+    }
+    let (f, s) = (first as u8, second as u8);
+    let mut result = user
+        .iter()
+        .find(|entry| entry.first == f && entry.second == s)
+        .map_or(0, |entry| entry.result);
+    if result == 0 {
+        result = defaults
+            .iter()
+            .take_while(|entry| entry.first != 0)
+            .find(|entry| entry.first == f && entry.second == s)
+            .map_or(0, |entry| entry.result);
+    }
+    if result != 0 {
+        result
+    } else if first == 32 && meta {
+        second | 0x80
+    } else {
+        second
+    }
+}
+
+fn lookup_digraph(
+    first: i32,
+    second: i32,
+    meta: bool,
+    user: &[Digraph],
+    defaults: &[Digraph],
+) -> i32 {
+    let mut result = find_digraph_exact(first, second, meta, user, defaults);
+    if result == second && first != second {
+        result = find_digraph_exact(second, first, meta, user, defaults);
+        if result == first {
+            result = second;
+        }
+    }
+    result
+}
+
+fn find_digraph_for_char(
+    character: i32,
+    user: &[Digraph],
+    defaults: &[Digraph],
+) -> Option<(u8, u8)> {
+    user.iter()
+        .chain(defaults.iter().take_while(|entry| entry.first != 0))
+        .find(|entry| entry.result == character)
+        .map(|entry| (entry.first, entry.second))
+}
+
+unsafe fn user_digraph_slice() -> &'static [Digraph] {
+    // SAFETY: `user_digraphs` is a valid `GArray` of `Digraph` entries on the editor thread;
+    // when `len <= 0` or `data` is null we return an empty slice without dereferencing.
+    unsafe {
+        let ga = &*retired::user_digraphs.get();
+        if ga.len <= 0 || ga.data.is_null() {
+            &[]
+        } else {
+            core::slice::from_raw_parts(ga.data.cast::<Digraph>(), ga.len as usize)
         }
     }
 }
+
 unsafe fn lookup(first: i32, second: i32, meta: bool) -> i32 {
-    unsafe {
-        let mut result = exact(first, second, meta);
-        if result == second && first != second {
-            result = exact(second, first, meta);
-            if result == first {
-                result = second;
-            }
-        }
-        result
-    }
+    // SAFETY: `user_digraph_slice` borrows the live editor digraph table for the call duration.
+    let user = unsafe { user_digraph_slice() };
+    lookup_digraph(first, second, meta, user, &retired::DIGRAPHDEFAULT)
 }
 export!(reovim_digraph_get,(first:i32,second:i32,meta:bool)->i32,h,{lookup(first,second,meta)});
 export!(reovim_do_digraph,(character:i32)->i32,h,{
@@ -231,19 +262,13 @@ export!(reovim_do_digraph,(character:i32)->i32,h,{
     character
 });
 export!(reovim_get_digraph_for_char,(character:i32)->*mut u8,h,{
-    for defaults in [false,true] {
-        let mut entry = if defaults { (&raw const retired::DIGRAPHDEFAULT).cast::<Digraph>() } else { (*retired::user_digraphs.get()).data.cast::<Digraph>() };
-        let mut index = 0;
-        while if defaults { (*entry).first != 0 } else { index < (*retired::user_digraphs.get()).len } {
-            if (*entry).result == character {
-                *(retired::reovim_digraph_result.get().cast::<u8>()) = (*entry).first;
-                *(retired::reovim_digraph_result.get().cast::<u8>()).add(1) = (*entry).second;
-                *(retired::reovim_digraph_result.get().cast::<u8>()).add(2) = 0;
-                return (retired::reovim_digraph_result.get()).cast::<u8>();
-            }
-            index += 1;
-            entry = entry.add(1);
-        }
+    let user = user_digraph_slice();
+    if let Some((first, second)) = find_digraph_for_char(character, user, &retired::DIGRAPHDEFAULT) {
+        let buf = retired::reovim_digraph_result.get().cast::<u8>();
+        *buf = first;
+        *buf.add(1) = second;
+        *buf.add(2) = 0;
+        return buf;
     }
     ptr::null_mut()
 });
@@ -397,7 +422,13 @@ export!(reovim_listdigraphs,(use_headers:bool)->(),h,{
     let mut entry = (&raw const retired::DIGRAPHDEFAULT).cast::<Digraph>();
     while (*entry).first != 0 && !*crate::input::input_hf::interrupted() {
         let mut temporary = *entry;
-        temporary.result = exact(temporary.first as i32,temporary.second as i32,false);
+        temporary.result = find_digraph_exact(
+            temporary.first as i32,
+            temporary.second as i32,
+            false,
+            user_digraph_slice(),
+            &retired::DIGRAPHDEFAULT,
+        );
         if temporary.result != 0 && temporary.result != temporary.second as i32 {
             print(&temporary,if use_headers { &mut previous } else { ptr::null_mut() });
         }
@@ -440,7 +471,13 @@ unsafe fn get_list(all: bool, result: *mut Value) {
             let mut entry = (&raw const retired::DIGRAPHDEFAULT).cast::<Digraph>();
             while (*entry).first != 0 && !*crate::input::input_hf::interrupted() {
                 let mut temporary = *entry;
-                temporary.result = exact(temporary.first as i32, temporary.second as i32, false);
+                temporary.result = find_digraph_exact(
+                    temporary.first as i32,
+                    temporary.second as i32,
+                    false,
+                    user_digraph_slice(),
+                    &retired::DIGRAPHDEFAULT,
+                );
                 if temporary.result != 0 && temporary.result != temporary.second as i32 {
                     append_pair(&temporary, (*result).data.list);
                 }
@@ -676,3 +713,101 @@ export!(reovim_get_keymap_str,(window:*mut c_void,format:*mut u8,output:*mut u8,
     if written<0 || written>length-1 {*output=0;written=0;}
     written
 });
+
+#[cfg(test)]
+mod tests {
+    use super::{Digraph, find_digraph_exact, find_digraph_for_char, lookup_digraph};
+
+    #[test]
+    fn lookup_digraph_respects_user_override_reverse_and_meta_fallback() {
+        let defaults = [
+            Digraph {
+                first: b'a',
+                second: b'!',
+                result: 0x00e0,
+            },
+            Digraph {
+                first: 0,
+                second: 0,
+                result: 0,
+            },
+            Digraph {
+                first: b'z',
+                second: b'z',
+                result: 0x9999,
+            },
+        ];
+        let user = [Digraph {
+            first: b'a',
+            second: b'!',
+            result: 0x1234,
+        }];
+
+        // User table overrides default table.
+        assert_eq!(
+            lookup_digraph(i32::from(b'a'), i32::from(b'!'), false, &user, &defaults),
+            0x1234
+        );
+        // Reversed key order falls back to matching pair.
+        assert_eq!(
+            lookup_digraph(i32::from(b'!'), i32::from(b'a'), false, &[], &defaults),
+            0x00e0
+        );
+        // Entries past the NUL sentinel in defaults are ignored.
+        assert_eq!(
+            find_digraph_exact(i32::from(b'z'), i32::from(b'z'), false, &[], &defaults),
+            i32::from(b'z')
+        );
+        // Meta-space sets high bit when no digraph matches.
+        assert_eq!(
+            find_digraph_exact(32, i32::from(b'A'), true, &[], &defaults),
+            i32::from(b'A') | 0x80
+        );
+        // Negative / out-of-byte-range inputs fall back to second.
+        assert_eq!(
+            find_digraph_exact(-1, i32::from(b'x'), true, &[], &defaults),
+            i32::from(b'x')
+        );
+        assert_eq!(
+            find_digraph_exact(300, i32::from(b'x'), false, &[], &defaults),
+            i32::from(b'x')
+        );
+    }
+
+    #[test]
+    fn find_digraph_for_char_searches_user_then_defaults_until_sentinel() {
+        let defaults = [
+            Digraph {
+                first: b'a',
+                second: b'e',
+                result: 0x00e6,
+            },
+            Digraph {
+                first: 0,
+                second: 0,
+                result: 0,
+            },
+            Digraph {
+                first: b'x',
+                second: b'y',
+                result: 0x2603,
+            },
+        ];
+        let user = [Digraph {
+            first: b'A',
+            second: b'E',
+            result: 0x00e6,
+        }];
+
+        assert_eq!(
+            find_digraph_for_char(0x00e6, &user, &defaults),
+            Some((b'A', b'E'))
+        );
+        assert_eq!(
+            find_digraph_for_char(0x00e6, &[], &defaults),
+            Some((b'a', b'e'))
+        );
+        assert_eq!(find_digraph_for_char(0x2603, &[], &defaults), None);
+        assert_eq!(find_digraph_for_char(0x0041, &[], &[]), None);
+    }
+}

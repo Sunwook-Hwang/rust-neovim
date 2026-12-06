@@ -85,7 +85,7 @@ unsafe fn find_start_comment(ind_maxcomment: i32) -> *mut Position {
 
             // Check if the comment start we found is inside a string.
             // If it is then restrict the search to below this line and try again.
-            if is_pos_in_string(retired::line((*pos).line), (*pos).col) == 0 {
+            if is_pos_in_string(retired::ml_get((*pos).line), (*pos).col) == 0 {
                 break;
             }
             cur_maxcomment = i64::from((*cursor()).line - (*pos).line - 1);
@@ -150,7 +150,7 @@ unsafe fn find_start_rawstring(ind_maxcomment: i32) -> *mut Position {
 
             // Check if the raw string start we found is inside a string.
             // If it is then restrict the search to below this line and try again.
-            if is_pos_in_string(retired::line((*pos).line), (*pos).col) == 0 {
+            if is_pos_in_string(retired::ml_get((*pos).line), (*pos).col) == 0 {
                 break;
             }
             cur_maxcomment = (*cursor()).line - (*pos).line - 1;
@@ -163,104 +163,113 @@ unsafe fn find_start_rawstring(ind_maxcomment: i32) -> *mut Position {
     }
 }
 
-/// Skip to the end of a "string" and a 'c' character.
-/// If there is no string or character, return argument unmodified.
-unsafe fn skip_string(mut p: *const u8) -> *const u8 {
-    unsafe {
-        // We loop, because strings may be concatenated: "date""time".
-        'next: loop {
-            'again: {
-                if *p == b'\'' {
-                    // 'c' or '\n' or '\000'
-                    if *p.add(1) == 0 {
-                        // ' at end of line
-                        break 'again;
-                    }
-                    let mut i = 2;
-                    if *p.add(1) == b'\\' && *p.add(2) != 0 {
-                        // '\n' or '\000'
-                        i += 1;
-                        while (*p.add(i - 1)).is_ascii_digit() {
-                            i += 1;
-                        }
-                    }
-                    if *p.add(i - 1) != 0 && *p.add(i) == b'\'' {
-                        // check for trailing '
-                        p = p.add(i + 1);
-                        continue 'next;
-                    }
-                } else if *p == b'"' {
-                    // start of string
-                    p = p.add(1);
-                    while *p != 0 {
-                        if *p == b'\\' && *p.add(1) != 0 {
-                            p = p.add(1);
-                        } else if *p == b'"' {
-                            // end of string
-                            break;
-                        }
-                        p = p.add(1);
-                    }
-                    if *p == b'"' {
-                        p = p.add(1);
-                        continue 'next; // continue for another string
-                    }
-                } else if *p == b'R' && *p.add(1) == b'"' {
-                    // Raw string: R"[delim](...)[delim]"
-                    let delim = p.add(2);
-                    let mut paren = delim;
-                    while *paren != 0 && *paren != b'(' {
-                        paren = paren.add(1);
-                    }
-                    if *paren == b'(' {
-                        let delim_len = paren.offset_from(delim) as usize;
-
-                        p = p.add(3);
-                        while *p != 0 {
-                            if *p == b')'
-                                && same_prefix(p.add(1), delim, delim_len)
-                                && *p.add(delim_len + 1) == b'"'
-                            {
-                                p = p.add(delim_len + 1);
-                                break;
-                            }
-                            p = p.add(1);
-                        }
-                        if *p == b'"' {
-                            p = p.add(1);
-                            continue 'next; // continue for another string
-                        }
+/// Pure safe core of `skip_string`: returns the byte offset from `bytes[0]` to the
+/// end of any leading C character literal, string literal, or C++ raw string literal
+/// (concatenated literals included). Matches the C convention of backing up by 1 when
+/// scanning stops at the NUL terminator (returning `-1` on an empty slice).
+fn skip_string_offset(bytes: &[u8]) -> isize {
+    let mut i = 0usize;
+    'next: loop {
+        let rest = &bytes[i..];
+        if rest.first() == Some(&b'\'') {
+            // 'c' or '\n' or '\000'
+            if rest.len() > 1 {
+                let mut j = 2usize;
+                if rest[1] == b'\\' && rest.len() > 2 {
+                    j += 1;
+                    while rest.get(j - 1).is_some_and(u8::is_ascii_digit) {
+                        j += 1;
                     }
                 }
+                if rest.get(j - 1).is_some() && rest.get(j) == Some(&b'\'') {
+                    i += j + 1;
+                    continue 'next;
+                }
             }
-            break; // no string found
+        } else if rest.first() == Some(&b'"') {
+            i += 1;
+            while i < bytes.len() {
+                if bytes[i] == b'\\' && i + 1 < bytes.len() {
+                    i += 1;
+                } else if bytes[i] == b'"' {
+                    break;
+                }
+                i += 1;
+            }
+            if bytes.get(i) == Some(&b'"') {
+                i += 1;
+                continue 'next;
+            }
+        } else if rest.starts_with(b"R\"") {
+            // Raw string: R"[delim](...)[delim]"
+            let after_prefix = &rest[2..];
+            if let Some(delim_len) = after_prefix.iter().position(|&b| b == b'(') {
+                let delim = &after_prefix[..delim_len];
+                let mut k = 3usize;
+                while k < rest.len() {
+                    if rest[k] == b')'
+                        && rest[k + 1..].starts_with(delim)
+                        && rest.get(k + 1 + delim_len) == Some(&b'"')
+                    {
+                        k += delim_len + 1;
+                        break;
+                    }
+                    k += 1;
+                }
+                if rest.get(k) == Some(&b'"') {
+                    i += k + 1;
+                    continue 'next;
+                }
+                i += k;
+            }
         }
-        if *p == 0 {
-            p = p.sub(1); // backup from NUL
-        }
-        p
+        break;
+    }
+    if i == bytes.len() {
+        i as isize - 1
+    } else {
+        i as isize
+    }
+}
+
+/// Skip to the end of a "string" and a 'c' character.
+/// If there is no string or character, return argument unmodified.
+unsafe fn skip_string(p: *const u8) -> *const u8 {
+    // SAFETY: `p` is a valid NUL-terminated string; `skip_string_offset` stays within
+    // `[-1, len)` matching the original C backup-from-NUL contract.
+    unsafe {
+        let bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
+        p.offset(skip_string_offset(bytes))
     }
 }
 /// # Safety
 /// "p" is a NUL-terminated line.
 pub unsafe extern "C-unwind" fn reovim_skip_string(p: *const u8) -> *const u8 {
+    // SAFETY: caller upholds the NUL-terminated line contract.
     unsafe { skip_string(p) }
+}
+
+fn is_pos_in_string_bytes(bytes: &[u8], col: i32) -> bool {
+    let mut pos = 0usize;
+    while pos < bytes.len() && (pos as i32) < col {
+        let advance = skip_string_offset(&bytes[pos..]);
+        pos = (pos as isize + advance + 1) as usize;
+    }
+    (pos as i32) > col
 }
 
 /// Whether column "col" of "line" is inside a C string.
 unsafe fn is_pos_in_string(line: *const u8, col: i32) -> i32 {
+    // SAFETY: `line` is a valid NUL-terminated line.
     unsafe {
-        let mut p = line;
-        while *p != 0 && (p.offset_from(line) as i32) < col {
-            p = skip_string(p);
-            p = p.add(1);
-        }
-        i32::from((p.offset_from(line) as i32) > col)
+        let bytes = core::ffi::CStr::from_ptr(line.cast()).to_bytes();
+        i32::from(is_pos_in_string_bytes(bytes, col))
     }
 }
 /// # Safety
 /// "line" is a NUL-terminated line.
 pub unsafe extern "C-unwind" fn reovim_is_pos_in_string(line: *const u8, col: i32) -> i32 {
+    // SAFETY: caller upholds the NUL-terminated line contract.
     unsafe { is_pos_in_string(line, col) }
 }
 
@@ -310,74 +319,98 @@ unsafe fn cindent_on() -> bool {
 }
 export!(reovim_cindent_on,cindent_on,() -> bool);
 
+fn cin_skipcomment_offset(bytes: &[u8], hash_comment: bool) -> usize {
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let prev = i;
+        while i < bytes.len() && matches!(bytes[i], b' ' | b'\t') {
+            i += 1;
+        }
+        // Perl/shell # comment continues until eol. Require a space
+        // before # to avoid recognizing $#array.
+        if hash_comment && i != prev && bytes.get(i) == Some(&b'#') {
+            return bytes.len();
+        }
+        if bytes.get(i) != Some(&b'/') {
+            break;
+        }
+        i += 1;
+        if bytes.get(i) == Some(&b'/') {
+            // slash-slash comment continues till eol
+            return bytes.len();
+        }
+        if bytes.get(i) != Some(&b'*') {
+            break;
+        }
+        i += 1;
+        while i < bytes.len() {
+            // skip slash-star comment
+            if bytes[i] == b'*' && bytes.get(i + 1) == Some(&b'/') {
+                i += 2;
+                break;
+            }
+            i += 1;
+        }
+    }
+    i
+}
+
 /// Skip over white space and C comments within the line.
 /// Also skip over Perl/shell comments if desired.
-unsafe fn cin_skipcomment(mut s: *const u8) -> *const u8 {
+unsafe fn cin_skipcomment(s: *const u8) -> *const u8 {
+    // SAFETY: `s` is a valid NUL-terminated line and `curbuf` is initialized.
     unsafe {
-        while *s != 0 {
-            let prev_s = s;
-
-            s = skipwhite(s);
-
-            // Perl/shell # comment continues until eol.  Require a space
-            // before # to avoid recognizing $#array.
-            if reovim_state::typed_refs::BufferRef::from_raw_unchecked(*retired::curbuf())
+        let hash_comment =
+            reovim_state::typed_refs::BufferRef::from_raw_unchecked(*retired::curbuf())
                 .read(reovim_state::typed_refs::buf::IND_HASH_COMMENT)
-                != 0
-                && s != prev_s
-                && *s == b'#'
-            {
-                s = s.add(strlen(s));
-                break;
-            }
-            if *s != b'/' {
-                break;
-            }
-            s = s.add(1);
-            if *s == b'/' {
-                // slash-slash comment continues till eol
-                s = s.add(strlen(s));
-                break;
-            }
-            if *s != b'*' {
-                break;
-            }
-            s = s.add(1);
-            while *s != 0 {
-                // skip slash-star comment
-                if *s == b'*' && *s.add(1) == b'/' {
-                    s = s.add(2);
-                    break;
-                }
-                s = s.add(1);
-            }
-        }
-        s
+                != 0;
+        let bytes = core::ffi::CStr::from_ptr(s.cast()).to_bytes();
+        s.add(cin_skipcomment_offset(bytes, hash_comment))
     }
 }
 
 /// Return true if there is no code at *s.  White space and comments are
 /// not considered code.
 unsafe fn cin_nocode(s: *const u8) -> i32 {
+    // SAFETY: `s` is a valid NUL-terminated line.
     unsafe { i32::from(*cin_skipcomment(s) == 0) }
+}
+
+fn is_c_comment_start(bytes: &[u8]) -> bool {
+    matches!(bytes, [b'/', b'*' | b'/', ..])
 }
 
 /// Recognize the start of a C or C++ comment.
 unsafe fn cin_iscomment(p: *const u8) -> i32 {
-    unsafe { i32::from(*p == b'/' && (*p.add(1) == b'*' || *p.add(1) == b'/')) }
+    // SAFETY: `p` is a valid NUL-terminated string.
+    unsafe {
+        let bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
+        i32::from(is_c_comment_start(bytes))
+    }
 }
 /// # Safety
 /// "p" is a NUL-terminated string.
 pub unsafe extern "C-unwind" fn reovim_cin_iscomment(p: *const u8) -> i32 {
+    // SAFETY: caller upholds the NUL-terminated string contract.
     unsafe { cin_iscomment(p) }
 }
+
+fn is_line_comment_start(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"//")
+}
+
 /// Recognize the start of a "//" comment.
 unsafe fn cin_islinecomment(p: *const u8) -> i32 {
-    unsafe { i32::from(*p == b'/' && *p.add(1) == b'/') }
+    // SAFETY: `p` is a valid NUL-terminated string.
+    unsafe {
+        let bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
+        i32::from(is_line_comment_start(bytes))
+    }
 }
 /// # Safety
 /// "p" is a NUL-terminated string.
 pub unsafe extern "C-unwind" fn reovim_cin_islinecomment(p: *const u8) -> i32 {
+    // SAFETY: caller upholds the NUL-terminated string contract.
     unsafe { cin_islinecomment(p) }
 }
 
@@ -391,7 +424,7 @@ unsafe fn find_line_comment() -> *mut Position {
             if (*pos).line <= 0 {
                 break;
             }
-            let line = retired::line((*pos).line);
+            let line = retired::ml_get((*pos).line);
             let p = skipwhite(line);
             if cin_islinecomment(p) != 0 {
                 (*pos).col = p.offset_from(line.cast_const()) as i32;
@@ -448,7 +481,7 @@ unsafe fn cin_islabel_skip(s: *mut *const u8) -> bool {
         }
 
         while retired::vim_isIDc(i32::from(**s)) {
-            *s = (*s).add(retired::ptr2len(*s) as usize);
+            *s = (*s).add(retired::utfc_ptr2len(*s) as usize);
         }
 
         *s = cin_skipcomment(*s);
@@ -792,7 +825,7 @@ unsafe fn after_label(mut l: *const u8) -> *const u8 {
 /// Return 0 if there is nothing after the label.
 unsafe fn get_indent_nolabel(lnum: i32) -> i32 {
     unsafe {
-        let l: *const u8 = retired::line(lnum);
+        let l: *const u8 = retired::ml_get(lnum);
         let p = after_label(l);
         if p.is_null() {
             return 0;
@@ -914,11 +947,11 @@ unsafe fn cin_first_id_amount() -> i32 {
 ///      here";
 unsafe fn cin_get_equal_amount(lnum: i32) -> i32 {
     unsafe {
-        if lnum > 1 && ends_in_backslash(retired::line(lnum - 1)) {
+        if lnum > 1 && ends_in_backslash(retired::ml_get(lnum - 1)) {
             return -1;
         }
 
-        let line: *const u8 = retired::line(lnum);
+        let line: *const u8 = retired::ml_get(lnum);
         let mut s = line;
         while *s != 0 && !b"=;{}\"'".contains(&*s) {
             if cin_iscomment(s) != 0 {
@@ -986,14 +1019,14 @@ unsafe fn cin_ispreproc_cont(pp: *mut *const u8, lnump: *mut i32, amount: *mut i
                 break;
             }
             lnum -= 1;
-            line = retired::line(lnum);
+            line = retired::ml_get(lnum);
             if !ends_in_backslash(line) {
                 break;
             }
         }
 
         if lnum != *lnump {
-            *pp = retired::line(*lnump);
+            *pp = retired::ml_get(*lnump);
         }
         if retval != 0 {
             *amount = candidate_amount;
@@ -1066,7 +1099,7 @@ unsafe fn cin_isfuncdecl(sp: *mut *const u8, first_lnum: i32, min_lnum: i32) -> 
         let mut just_started = true;
 
         let mut s: *const u8 = if sp.is_null() {
-            retired::line(lnum)
+            retired::ml_get(lnum)
         } else {
             *sp
         };
@@ -1083,7 +1116,7 @@ unsafe fn cin_isfuncdecl(sp: *mut *const u8, first_lnum: i32, min_lnum: i32) -> 
                     (*cursor()).line = save_lnum;
                     return 0;
                 }
-                s = retired::line(lnum);
+                s = retired::ml_get(lnum);
             }
         }
         (*cursor()).line = save_lnum;
@@ -1124,7 +1157,7 @@ unsafe fn cin_isfuncdecl(sp: *mut *const u8, first_lnum: i32, min_lnum: i32) -> 
                     //       #if defined(x) && {backslash}
                     //		 defined(y)
                     lnum = first_lnum - 1;
-                    s = retired::line(lnum);
+                    s = retired::ml_get(lnum);
                     if *s == 0 || *s.add(strlen(s) - 1) != b'\\' {
                         retval = 1;
                     }
@@ -1143,7 +1176,7 @@ unsafe fn cin_isfuncdecl(sp: *mut *const u8, first_lnum: i32, min_lnum: i32) -> 
                             break;
                         }
                         lnum += 1;
-                        s = retired::line(lnum);
+                        s = retired::ml_get(lnum);
                         if cin_ispreproc(s) == 0 {
                             break;
                         }
@@ -1169,7 +1202,7 @@ unsafe fn cin_isfuncdecl(sp: *mut *const u8, first_lnum: i32, min_lnum: i32) -> 
         }
 
         if lnum != first_lnum && !sp.is_null() {
-            *sp = retired::line(first_lnum);
+            *sp = retired::ml_get(first_lnum);
         }
 
         retval
@@ -1220,7 +1253,7 @@ unsafe fn cin_iswhileofdo(p: *const u8, lnum: i32) -> i32 {
                 reovim_state::typed_refs::BufferRef::from_raw_unchecked(*retired::curbuf())
                     .read(reovim_state::typed_refs::buf::IND_MAXPAREN),
             ));
-            if !trypos.is_null() && *cin_skipcomment(retired::pos_ptr(trypos).add(1)) == b';' {
+            if !trypos.is_null() && *cin_skipcomment(retired::ml_get_pos(trypos).add(1)) == b';' {
                 retval = 1;
             }
             *cursor() = cursor_save;
@@ -1305,7 +1338,7 @@ unsafe fn cin_iswhileofdo_end(terminated: i32) -> i32 {
                             .read(reovim_state::typed_refs::buf::IND_MAXPAREN),
                     );
                     if !trypos.is_null() {
-                        s = cin_skipcomment(retired::line((*trypos).line));
+                        s = cin_skipcomment(retired::ml_get((*trypos).line));
                         if *s == b'}' {
                             // accept "} while (cond);"
                             s = cin_skipcomment(s.add(1));
@@ -1389,7 +1422,7 @@ unsafe fn cin_is_cpp_baseclass(cached: *mut BaseclassCache) -> i32 {
         //		somethingelse(3)
         //	{}
         while lnum > 1 {
-            line = retired::line(lnum - 1);
+            line = retired::ml_get(lnum - 1);
             s = skipwhite(line);
             if *s == b'#' || *s == 0 {
                 break;
@@ -1410,7 +1443,7 @@ unsafe fn cin_is_cpp_baseclass(cached: *mut BaseclassCache) -> i32 {
         }
 
         (*cached).lnum = lnum;
-        line = retired::line(lnum);
+        line = retired::ml_get(lnum);
         s = line;
         loop {
             if *s == 0 {
@@ -1419,7 +1452,7 @@ unsafe fn cin_is_cpp_baseclass(cached: *mut BaseclassCache) -> i32 {
                 }
                 // Continue in the cursor line.
                 lnum += 1;
-                line = retired::line(lnum);
+                line = retired::ml_get(lnum);
                 s = line;
             }
             if s == line {
@@ -1603,7 +1636,7 @@ unsafe fn cin_is_cpp_extern_c(s: *const u8) -> i32 {
 /// Return the column of the first non-comment/string text up to "trypos".
 unsafe fn cin_skip2pos(trypos: *mut Position) -> i32 {
     unsafe {
-        let line: *const u8 = retired::line((*trypos).line);
+        let line: *const u8 = retired::ml_get((*trypos).line);
         let mut p = line;
         while *p != 0 && (p.offset_from(line) as i32) < (*trypos).col {
             if cin_iscomment(p) != 0 {
@@ -1781,7 +1814,7 @@ unsafe fn set_ind(buf: *mut c_void, offset: usize, value: i32) {
 unsafe fn parse_cino(buf: *mut c_void) {
     unsafe {
         let mut fraction = 0;
-        let sw = retired::sw_value(buf);
+        let sw = retired::get_sw_value(buf);
 
         // Set the default values.
         for (offset, value) in [
@@ -1839,7 +1872,7 @@ unsafe fn parse_cino(buf: *mut c_void) {
             if *p == b'.' {
                 // ".5s" means a fraction.
                 p = p.add(1);
-                fraction = retired::atoi_(p);
+                fraction = retired::atoi(p);
                 while (*p).is_ascii_digit() {
                     p = p.add(1);
                     if divider != 0 {
@@ -1960,7 +1993,7 @@ unsafe fn get_c_indent() -> i32 {
         let ind = |offset: usize| -> i32 { load::<i32>(b, offset) };
         let cur = cursor();
         let cl = || -> *const u8 { retired::get_cursor_line_ptr() };
-        let gl = |lnum: i32| -> *const u8 { retired::line(lnum) };
+        let gl = |lnum: i32| -> *const u8 { retired::ml_get(lnum) };
         let maxparen = || -> i32 {
             reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
                 .read(reovim_state::typed_refs::buf::IND_MAXPAREN)
@@ -2010,7 +2043,7 @@ unsafe fn get_c_indent() -> i32 {
         // Get a copy of the current contents of the line.
         // This is required, because only the most recent line obtained with
         // ml_get is valid!
-        let src: *const u8 = retired::line(cur_curpos.line);
+        let src: *const u8 = retired::ml_get(cur_curpos.line);
         let src_len = strlen(src);
         let mut linecopy = core::slice::from_raw_parts(src, src_len + 1).to_vec();
 
@@ -2092,7 +2125,8 @@ unsafe fn get_c_indent() -> i32 {
                     if trypos.is_null() && (*cur).line > 1 {
                         // There may be a statement before the comment, search from the end
                         // of the line for a comment start.
-                        linecomment_pos.col = retired::check_linecomment_(gl((*cur).line - 1));
+                        linecomment_pos.col =
+                            retired::check_linecomment(gl((*cur).line - 1).cast_mut());
                         if linecomment_pos.col != MAXCOL {
                             trypos = &raw mut linecomment_pos;
                             (*trypos).line = (*cur).line - 1;
@@ -2192,8 +2226,8 @@ unsafe fn get_c_indent() -> i32 {
                                 if start_off != 0 {
                                     amount += start_off;
                                 } else if start_align == b'r' {
-                                    amount += retired::strsize(lead_start.as_ptr())
-                                        - retired::strsize(lead_middle.as_ptr());
+                                    amount += retired::vim_strsize(lead_start.as_ptr())
+                                        - retired::vim_strsize(lead_middle.as_ptr());
                                 }
                                 break;
                             }
@@ -2208,8 +2242,8 @@ unsafe fn get_c_indent() -> i32 {
                                 if off != 0 {
                                     amount += off;
                                 } else if align == b'r' {
-                                    amount += retired::strsize(lead_start.as_ptr())
-                                        - retired::strsize(lead_middle.as_ptr());
+                                    amount += retired::vim_strsize(lead_start.as_ptr())
+                                        - retired::vim_strsize(lead_middle.as_ptr());
                                 }
                                 done = true;
                                 break;
@@ -2481,7 +2515,7 @@ unsafe fn get_c_indent() -> i32 {
                                 col = our_paren_pos.col;
                                 while our_paren_pos.col > ignore_paren_col {
                                     our_paren_pos.col -= 1;
-                                    match *retired::pos_ptr(&raw mut our_paren_pos) {
+                                    match *retired::ml_get_pos(&raw mut our_paren_pos) {
                                         b'(' => {
                                             amount += ind(retired::B_IND_UNCLOSED2);
                                             col = our_paren_pos.col;
@@ -4195,7 +4229,7 @@ unsafe fn in_cinkeys(keytyped: i32, when: i32, line_is_empty: bool) -> bool {
             let parsed = cache.get_or_parse(raw, |tail| {
                 // `tail` is a subslice of `raw` which is NUL-terminated at `look.add(raw_len)`.
                 let offset = tail.as_ptr().offset_from(look);
-                retired::special_key_code(look.offset(offset))
+                retired::get_special_key_code(look.offset(offset))
             });
 
             if (0..128).contains(&keytyped) {
@@ -4263,7 +4297,7 @@ unsafe fn in_cinkeys(keytyped: i32, when: i32, line_is_empty: bool) -> bool {
                             let mut matched = false;
                             let same = |s: *const u8| -> bool {
                                 if *icase {
-                                    retired::strnicmp(s, text.as_ptr(), text.len()) == 0
+                                    retired::mb_strnicmp(s, text.as_ptr(), text.len()) == 0
                                 } else {
                                     same_prefix(s, text.as_ptr(), text.len())
                                 }
@@ -4274,7 +4308,7 @@ unsafe fn in_cinkeys(keytyped: i32, when: i32, line_is_empty: bool) -> bool {
                                 let mut s = line.offset((*cur).col as isize);
                                 while s > line {
                                     let n = retired::prevptr(line, s);
-                                    if !retired::iswordp(n) {
+                                    if !retired::vim_iswordp(n) {
                                         break;
                                     }
                                     s = n;
@@ -4287,7 +4321,7 @@ unsafe fn in_cinkeys(keytyped: i32, when: i32, line_is_empty: bool) -> bool {
                                 if keytyped == last
                                     || (*icase
                                         && (0..256).contains(&keytyped)
-                                        && retired::tolower_(keytyped) == retired::tolower_(last))
+                                        && retired::tolower(keytyped) == retired::tolower(last))
                                 {
                                     let line: *const u8 = retired::get_cursor_pos_ptr();
                                     if ((*cur).col as isize == len
@@ -4301,7 +4335,7 @@ unsafe fn in_cinkeys(keytyped: i32, when: i32, line_is_empty: bool) -> bool {
                             if matched
                                 && try_match_word
                                 && !try_match
-                                && retired::whitecols() as isize != (*cur).col as isize - len
+                                && retired::getwhitecols_curline() != (*cur).col as isize - len
                             {
                                 matched = false;
                             }
@@ -4399,3 +4433,55 @@ unsafe fn f_cindent(argvars: *mut c_void, rettv: *mut c_void, _fptr: *mut c_void
     }
 }
 export!(reovim_f_cindent,f_cindent,(argvars:*mut c_void,rettv:*mut c_void,fptr:*mut c_void) -> ());
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        cin_skipcomment_offset, is_c_comment_start, is_line_comment_start, is_pos_in_string_bytes,
+        skip_string_offset,
+    };
+
+    #[test]
+    fn skip_string_offset_handles_char_string_and_raw_literals() {
+        assert_eq!(skip_string_offset(b""), -1);
+        assert_eq!(skip_string_offset(b"abc"), 0);
+        assert_eq!(skip_string_offset(b"'a'x"), 3);
+        assert_eq!(skip_string_offset(b"'\\n'y"), 4);
+        assert_eq!(skip_string_offset(b"'"), 0);
+        assert_eq!(skip_string_offset(b"\"hi\"\"lo\"z"), 8);
+        assert_eq!(skip_string_offset(b"\"a\\\"b\""), 5);
+        assert_eq!(skip_string_offset(b"\"unterminated"), 12);
+        assert_eq!(skip_string_offset(b"R\"tag(a)b)tag\"!"), 14);
+        assert_eq!(skip_string_offset(b"R\"(unclosed"), 10);
+    }
+
+    #[test]
+    fn is_pos_in_string_bytes_tracks_string_boundaries() {
+        let line = b"foo(\"bar\", 'x');";
+        assert!(!is_pos_in_string_bytes(line, 0));
+        assert!(!is_pos_in_string_bytes(line, 4));
+        assert!(is_pos_in_string_bytes(line, 5));
+        assert!(is_pos_in_string_bytes(line, 8));
+        assert!(!is_pos_in_string_bytes(line, 10));
+        assert!(is_pos_in_string_bytes(line, 12));
+        assert!(!is_pos_in_string_bytes(line, 15));
+        assert!(!is_pos_in_string_bytes(b"", 0));
+    }
+
+    #[test]
+    fn cin_skipcomment_offset_skips_c_cpp_and_hash_comments() {
+        assert_eq!(cin_skipcomment_offset(b"", false), 0);
+        assert_eq!(cin_skipcomment_offset(b"  \tcode", false), 3);
+        assert_eq!(cin_skipcomment_offset(b"/* a */  /* b */x", false), 16);
+        assert_eq!(cin_skipcomment_offset(b"  // rest of line", false), 17);
+        assert_eq!(cin_skipcomment_offset(b" /not_comment", false), 2);
+        assert_eq!(cin_skipcomment_offset(b"  # shell comment", true), 17);
+        assert_eq!(cin_skipcomment_offset(b"#no_leading_space", true), 0);
+        assert_eq!(cin_skipcomment_offset(b"  # not enabled", false), 2);
+        assert!(is_c_comment_start(b"/*x"));
+        assert!(is_c_comment_start(b"//x"));
+        assert!(!is_c_comment_start(b"/x"));
+        assert!(is_line_comment_start(b"//x"));
+        assert!(!is_line_comment_start(b"/*x"));
+    }
+}

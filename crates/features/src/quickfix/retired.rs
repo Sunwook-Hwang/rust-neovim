@@ -2,12 +2,10 @@
 //! and static C callback shims.
 #![allow(non_upper_case_globals, non_snake_case)]
 
-use super::{
-    Delete, Stack, command, control, display, help, intake, jump, lifecycle, make, navigation,
-    open, parser::Format, vimgrep, window_state,
-};
+use super::{Delete, Stack, command, parser::Format};
 pub(super) use crate::fileio::retired::c_shorten_buf_fname as shorten_buf_fname;
 pub(super) use crate::filesystem::descriptors::os_open_stdin_fd;
+pub(super) use crate::message::reovim_internal_error as internal_error;
 pub(super) use crate::storage::undo::retired::entry_u_clearallandblockfree as u_clearallandblockfree;
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_alist_exp as get_arglist_exp;
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_v_internal_str as set_internal_string_var;
@@ -23,13 +21,12 @@ pub(super) use crate::value::window::retired::check_lnums;
 use crate::{
     filesystem::reovim_os_fileinfo_link,
     garray::GArray,
-    message::reovim_internal_error,
     startup::globals_retired,
     storage::buffer,
     upcalls_l4_display::reovim_upcall_l4d_em_splice as extmark_splice,
     value::abi_types::Exarg,
     value::{
-        Callback, Dict, List as Values, Value, abi_types::EvalFuncData,
+        Callback, Value, abi_types::EvalFuncData,
         typval_retired::reovim_dictionary_number_buffer as dict_num_buf,
     },
 };
@@ -41,10 +38,6 @@ use core::{
 use reovim_base::SyncCell;
 
 #[inline]
-pub unsafe fn internal_error(where_: *const u8) {
-    unsafe { reovim_internal_error(where_) }
-}
-#[inline]
 pub(super) unsafe fn get_region_bytecount(
     buf: *mut c_void,
     start_row: i32,
@@ -52,6 +45,7 @@ pub(super) unsafe fn get_region_bytecount(
     start_col: i32,
     end_col: i32,
 ) -> isize {
+    // SAFETY: Caller passes a valid buffer pointer and region coordinates.
     unsafe { operators_get_region_bytecount(buf, start_row, end_row, start_col, end_col) as isize }
 }
 
@@ -223,23 +217,7 @@ pub(super) unsafe fn reovim_qf_make_exists(name: *const u8) -> bool {
     unsafe { reovim_os_fileinfo_link(name, info.as_mut_ptr()) }
 }
 
-// All 40 non-static C entry points of the retired `quickfix.c`.
-
-/// `int cexpr_core(const exarg_T *eap, typval_T *tv)`
-///
-/// # Safety
-/// `eap` and `tv` obey the Neovim C contract.
-pub unsafe extern "C-unwind" fn cexpr_core(eap: *const Exarg, tv: *mut Value) -> i32 {
-    unsafe { intake::reovim_qf_intake_expr_core(eap, tv) }
-}
-
-/// `void copy_loclist_stack(win_T *from, win_T *to)`
-///
-/// # Safety
-/// `from` and `to` are live windows.
-pub unsafe extern "C" fn copy_loclist_stack(from: *mut c_void, to: *mut c_void) {
-    unsafe { control::reovim_qf_copy_stack(from, to) }
-}
+// Exported C entry points and stateful startup shim of the retired `quickfix.c`.
 
 /// `const char *did_set_quickfixtextfunc(optset_T *args)`
 ///
@@ -247,111 +225,8 @@ pub unsafe extern "C" fn copy_loclist_stack(from: *mut c_void, to: *mut c_void) 
 /// `args` obeys the option callback contract.
 #[unsafe(export_name = "did_set_quickfixtextfunc")]
 pub unsafe extern "C" fn did_set_quickfixtextfunc(args: *mut c_void) -> *const u8 {
+    // SAFETY: Caller obeys the Neovim option-set callback contract.
     unsafe { command::reovim_qf_command_option(args) }
-}
-
-/// `void ex_cbelow(exarg_T *eap)`
-///
-/// # Safety
-/// `eap` is a live Ex command argument.
-pub unsafe extern "C-unwind" fn ex_cbelow(eap: *mut Exarg) {
-    unsafe { navigation::reovim_qf_nearby(eap) }
-}
-
-/// `void ex_cbottom(exarg_T *eap)`
-///
-/// # Safety
-/// `eap` is a live Ex command argument.
-pub unsafe extern "C" fn ex_cbottom(eap: *mut Exarg) {
-    unsafe { command::reovim_qf_command_bottom(eap) }
-}
-
-/// `void ex_cbuffer(exarg_T *eap)`
-///
-/// # Safety
-/// `eap` is a live Ex command argument.
-pub unsafe extern "C-unwind" fn ex_cbuffer(eap: *mut Exarg) {
-    unsafe { intake::reovim_qf_intake_buffer(eap) }
-}
-
-/// `void ex_cc(exarg_T *eap)`
-///
-/// # Safety
-/// `eap` is a live Ex command argument.
-pub unsafe extern "C-unwind" fn ex_cc(eap: *mut Exarg) {
-    unsafe { navigation::reovim_qf_select(eap) }
-}
-
-/// `void ex_cclose(exarg_T *eap)`
-///
-/// # Safety
-/// `eap` is a live Ex command argument.
-pub unsafe extern "C" fn ex_cclose(eap: *mut Exarg) {
-    unsafe { command::reovim_qf_command_close(eap) }
-}
-
-/// `void ex_cexpr(exarg_T *eap)`
-///
-/// # Safety
-/// `eap` is a live Ex command argument.
-pub unsafe extern "C-unwind" fn ex_cexpr(eap: *mut Exarg) {
-    unsafe { intake::reovim_qf_intake_expr(eap) }
-}
-
-/// `void ex_cfile(exarg_T *eap)`
-///
-/// # Safety
-/// `eap` is a live Ex command argument.
-pub unsafe extern "C-unwind" fn ex_cfile(eap: *mut Exarg) {
-    unsafe { intake::reovim_qf_intake_file(eap) }
-}
-
-/// `void ex_cnext(exarg_T *eap)`
-///
-/// # Safety
-/// `eap` is a live Ex command argument.
-pub unsafe extern "C-unwind" fn ex_cnext(eap: *mut Exarg) {
-    unsafe { navigation::reovim_qf_next(eap) }
-}
-
-/// `void ex_copen(exarg_T *eap)`
-///
-/// # Safety
-/// `eap` is a live Ex command argument.
-pub unsafe extern "C-unwind" fn ex_copen(eap: *mut Exarg) {
-    unsafe { open::reovim_qf_open(eap) }
-}
-
-/// `void ex_cwindow(exarg_T *eap)`
-///
-/// # Safety
-/// `eap` is a live Ex command argument.
-pub unsafe extern "C" fn ex_cwindow(eap: *mut Exarg) {
-    unsafe { command::reovim_qf_command_window(eap) }
-}
-
-/// `void ex_helpgrep(exarg_T *eap)`
-///
-/// # Safety
-/// `eap` is a live Ex command argument.
-pub unsafe extern "C-unwind" fn ex_helpgrep(eap: *mut Exarg) {
-    unsafe { help::reovim_qf_help(eap) }
-}
-
-/// `void ex_make(exarg_T *eap)`
-///
-/// # Safety
-/// `eap` is a live Ex command argument.
-pub unsafe extern "C-unwind" fn ex_make(eap: *mut Exarg) {
-    unsafe { make::reovim_qf_make(eap) }
-}
-
-/// `void ex_vimgrep(exarg_T *eap)`
-///
-/// # Safety
-/// `eap` is a live Ex command argument.
-pub unsafe extern "C-unwind" fn ex_vimgrep(eap: *mut Exarg) {
-    unsafe { vimgrep::reovim_qf_vimgrep(eap) }
 }
 
 /// `void f_getloclist(typval_T *argvars, typval_T *rettv, EvalFuncData fptr)`
@@ -360,6 +235,7 @@ pub unsafe extern "C-unwind" fn ex_vimgrep(eap: *mut Exarg) {
 /// `argvars` and `rettv` obey the Vimscript builtin contract.
 #[unsafe(export_name = "f_getloclist")]
 pub unsafe extern "C" fn f_getloclist(argvars: *mut Value, rettv: *mut Value, _fptr: EvalFuncData) {
+    // SAFETY: Caller obeys the Vimscript builtin contract.
     unsafe { command::reovim_qf_command_get_location(argvars, rettv) }
 }
 
@@ -369,6 +245,7 @@ pub unsafe extern "C" fn f_getloclist(argvars: *mut Value, rettv: *mut Value, _f
 /// `argvars` and `rettv` obey the Vimscript builtin contract.
 #[unsafe(export_name = "f_getqflist")]
 pub unsafe extern "C" fn f_getqflist(argvars: *mut Value, rettv: *mut Value, _fptr: EvalFuncData) {
+    // SAFETY: Caller obeys the Vimscript builtin contract.
     unsafe { command::reovim_qf_command_get_quick(argvars, rettv) }
 }
 
@@ -378,6 +255,7 @@ pub unsafe extern "C" fn f_getqflist(argvars: *mut Value, rettv: *mut Value, _fp
 /// `argvars` and `rettv` obey the Vimscript builtin contract.
 #[unsafe(export_name = "f_setloclist")]
 pub unsafe extern "C" fn f_setloclist(argvars: *mut Value, rettv: *mut Value, _fptr: EvalFuncData) {
+    // SAFETY: Caller obeys the Vimscript builtin contract.
     unsafe { command::reovim_qf_command_set_location(argvars, rettv) }
 }
 
@@ -387,102 +265,8 @@ pub unsafe extern "C" fn f_setloclist(argvars: *mut Value, rettv: *mut Value, _f
 /// `argvars` and `rettv` obey the Vimscript builtin contract.
 #[unsafe(export_name = "f_setqflist")]
 pub unsafe extern "C" fn f_setqflist(argvars: *mut Value, rettv: *mut Value, _fptr: EvalFuncData) {
+    // SAFETY: Caller obeys the Vimscript builtin contract.
     unsafe { command::reovim_qf_command_set_quick(argvars, rettv) }
-}
-
-/// `int grep_internal(cmdidx_T cmdidx)`
-///
-/// # Safety
-/// Runs on the editor thread.
-pub unsafe extern "C-unwind" fn grep_internal(cmdidx: i32) -> i32 {
-    unsafe { make::reovim_qf_make_internal(cmdidx) }
-}
-
-/// `void ll_resize_stack(win_T *wp, int n)`
-///
-/// # Safety
-/// `wp` is a live window.
-pub unsafe extern "C" fn ll_resize_stack(wp: *mut c_void, n: i32) {
-    unsafe { window_state::reovim_qf_resize_location(wp, n) }
-}
-
-/// `void qf_age(exarg_T *eap)`
-///
-/// # Safety
-/// `eap` is a live Ex command argument.
-pub unsafe extern "C-unwind" fn qf_age(eap: *mut Exarg) {
-    unsafe { navigation::reovim_qf_age(eap) }
-}
-
-/// `linenr_T qf_current_entry(win_T *wp)`
-///
-/// # Safety
-/// `wp` is a live window or null.
-pub unsafe extern "C" fn qf_current_entry(wp: *mut c_void) -> i32 {
-    unsafe { window_state::reovim_qf_current(wp) }
-}
-
-/// `void qf_free_all(win_T *wp)`
-///
-/// # Safety
-/// `wp` is a live window or null.
-pub unsafe extern "C" fn qf_free_all(wp: *mut c_void) {
-    unsafe { super::reovim_qf_free_all(wp) }
-}
-
-/// `size_t qf_get_cur_idx(exarg_T *eap)`
-///
-/// # Safety
-/// `eap` is a live Ex command argument.
-pub unsafe extern "C" fn qf_get_cur_idx(eap: *mut Exarg) -> usize {
-    unsafe { command::reovim_qf_command_index(eap) }
-}
-
-/// `int qf_get_cur_valid_idx(exarg_T *eap)`
-///
-/// # Safety
-/// `eap` is a live Ex command argument.
-pub unsafe extern "C" fn qf_get_cur_valid_idx(eap: *mut Exarg) -> i32 {
-    unsafe { command::reovim_qf_command_valid_index(eap) }
-}
-
-/// `size_t qf_get_size(exarg_T *eap)`
-///
-/// # Safety
-/// `eap` is a live Ex command argument.
-pub unsafe extern "C" fn qf_get_size(eap: *mut Exarg) -> usize {
-    unsafe { command::reovim_qf_command_size(eap) }
-}
-
-/// `size_t qf_get_valid_size(exarg_T *eap)`
-///
-/// # Safety
-/// `eap` is a live Ex command argument.
-pub unsafe extern "C" fn qf_get_valid_size(eap: *mut Exarg) -> usize {
-    unsafe { command::reovim_qf_command_valid_size(eap) }
-}
-
-/// `void qf_history(exarg_T *eap)`
-///
-/// # Safety
-/// `eap` is a live Ex command argument.
-pub unsafe extern "C-unwind" fn qf_history(eap: *mut Exarg) {
-    unsafe { navigation::reovim_qf_history(eap) }
-}
-
-/// `int qf_init(win_T *wp, const char *efile, char *errorformat, int newlist, const char *qf_title, char *enc)`
-///
-/// # Safety
-/// Arguments obey the Neovim C contract.
-pub unsafe extern "C" fn qf_init(
-    wp: *mut c_void,
-    efile: *const u8,
-    errorformat: *mut u8,
-    newlist: i32,
-    qf_title: *const u8,
-    enc: *mut u8,
-) -> i32 {
-    unsafe { command::reovim_qf_command_initialize(wp, efile, errorformat, newlist, qf_title, enc) }
 }
 
 /// `void qf_init_stack(void)`
@@ -490,84 +274,8 @@ pub unsafe extern "C" fn qf_init(
 /// # Safety
 /// Runs once during editor startup.
 pub unsafe extern "C" fn qf_init_stack() {
+    // SAFETY: Runs on the editor thread during startup with initialized `p_chi`.
     unsafe {
         super::reovim_qf_init_stack(*(&raw const globals_retired::p_chi).cast::<i64>() as i32)
     }
-}
-
-/// `void qf_jump(qf_info_T *qi, int dir, int errornr, int forceit)`
-///
-/// # Safety
-/// `qi` is a live quickfix stack or null.
-pub unsafe extern "C-unwind" fn qf_jump(qi: *mut Stack, dir: i32, errornr: i32, forceit: i32) {
-    unsafe { jump::reovim_qf_jump(qi, dir, errornr, forceit) }
-}
-
-/// `void qf_list(exarg_T *eap)`
-///
-/// # Safety
-/// `eap` is a live Ex command argument.
-pub unsafe extern "C-unwind" fn qf_list(eap: *mut Exarg) {
-    unsafe { display::reovim_qf_display_list(eap) }
-}
-
-/// `bool qf_mark_adjust(buf_T *buf, win_T *wp, linenr_T line1, linenr_T line2, linenr_T amount, linenr_T amount_after)`
-///
-/// # Safety
-/// `buf` and `wp` obey the Neovim mark-adjust contract.
-pub unsafe extern "C" fn qf_mark_adjust(
-    buf: *mut c_void,
-    wp: *mut c_void,
-    line1: i32,
-    line2: i32,
-    amount: i32,
-    amount_after: i32,
-) -> bool {
-    unsafe { window_state::reovim_qf_adjust(buf, wp, line1, line2, amount, amount_after) }
-}
-
-/// `void qf_resize_stack(int n)`
-///
-/// # Safety
-/// Runs on the editor thread after `qf_init_stack`.
-pub unsafe extern "C" fn qf_resize_stack(n: i32) {
-    unsafe { super::reovim_qf_resize_global(n) }
-}
-
-/// `int qf_stack_get_bufnr(void)`
-///
-/// # Safety
-/// Runs on the editor thread after `qf_init_stack`.
-pub unsafe extern "C" fn qf_stack_get_bufnr() -> i32 {
-    unsafe { super::reovim_qf_stack_buffer() }
-}
-
-/// `void qf_view_result(bool split)`
-///
-/// # Safety
-/// Runs on the editor thread.
-pub unsafe extern "C-unwind" fn qf_view_result(split: bool) {
-    unsafe { navigation::reovim_qf_view(split) }
-}
-
-/// `int set_errorlist(win_T *wp, list_T *list, int action, char *title, dict_T *what)`
-///
-/// # Safety
-/// Arguments obey the Neovim C contract.
-pub unsafe extern "C" fn set_errorlist(
-    wp: *mut c_void,
-    list: *mut Values,
-    action: i32,
-    title: *mut u8,
-    what: *mut Dict,
-) -> i32 {
-    unsafe { lifecycle::reovim_qf_set_errors(wp, list, action, title, what) }
-}
-
-/// `bool set_ref_in_quickfix(int copyID)`
-///
-/// # Safety
-/// Runs during Vimscript garbage collection.
-pub unsafe extern "C" fn set_ref_in_quickfix(copy_id: i32) -> bool {
-    unsafe { lifecycle::reovim_qf_mark(copy_id) }
 }

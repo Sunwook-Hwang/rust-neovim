@@ -314,16 +314,8 @@ pub(crate) mod syn_hf {
     pub(crate) const fn ex_argt() -> usize {
         68
     }
-    #[inline]
-    pub(crate) unsafe fn line(buf: *mut c_void, lnum: i32) -> *mut u8 {
-        // SAFETY: `line` upholds native syntax pointer, GArray, and host lifetime invariants.
-        unsafe { crate::storage::memline::reovim_ml_get_buf(buf, lnum) }
-    }
-    #[inline]
-    pub(crate) unsafe fn line_len(buf: *mut c_void, lnum: i32) -> i32 {
-        // SAFETY: `line_len` upholds native syntax pointer, GArray, and host lifetime invariants.
-        unsafe { crate::storage::memline::reovim_ml_get_length(buf, lnum) }
-    }
+    pub(crate) use crate::storage::memline::reovim_ml_get_buf as line;
+    pub(crate) use crate::storage::memline::reovim_ml_get_length as line_len;
     #[inline]
     pub(crate) unsafe fn strcmp_ic(ic: bool, a: *const u8, b: *const u8) -> i32 {
         // SAFETY: `strcmp_ic` upholds native syntax pointer, GArray, and host lifetime invariants.
@@ -338,26 +330,10 @@ pub(crate) mod syn_hf {
             )
         }
     }
-    #[inline]
-    pub(crate) unsafe fn fold_syntax(win: *mut c_void) -> bool {
-        // SAFETY: `fold_syntax` upholds native syntax pointer, GArray, and host lifetime invariants.
-        unsafe { crate::fold::reovim_fold_method_syntax(win) }
-    }
-    #[inline]
-    pub(crate) unsafe fn fold_update(win: *mut c_void) {
-        // SAFETY: `fold_update` upholds native syntax pointer, GArray, and host lifetime invariants.
-        unsafe { crate::fold::reovim_fold_update_all(win) }
-    }
-    #[inline]
-    pub(crate) unsafe fn poll() {
-        // SAFETY: `poll` upholds native syntax pointer, GArray, and host lifetime invariants.
-        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck() }
-    }
-    #[inline]
-    pub(crate) unsafe fn clock() -> u64 {
-        // SAFETY: `clock` upholds native syntax pointer, GArray, and host lifetime invariants.
-        unsafe { crate::os_time::reovim_os_hrtime() }
-    }
+    pub(crate) use crate::fold::reovim_fold_method_syntax as fold_syntax;
+    pub(crate) use crate::fold::reovim_fold_update_all as fold_update;
+    pub(crate) use crate::os_time::reovim_os_hrtime as clock;
+    pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck as poll;
     #[inline]
     pub(crate) unsafe fn slow_message() {
         // SAFETY: `slow_message` upholds native syntax pointer, GArray, and host lifetime invariants.
@@ -389,44 +365,11 @@ pub(crate) mod syn_hf {
             )
         }
     }
-    #[inline]
-    pub(crate) unsafe fn head_off(base: *const u8, p: *const u8) -> i32 {
-        // SAFETY: `head_off` upholds native syntax pointer, GArray, and host lifetime invariants.
-        unsafe { crate::value::mbyte::reovim_utf_head_off(base, p) }
-    }
-    #[inline]
-    pub(crate) unsafe fn hash_add(
-        table: *mut HashTable,
-        item: *mut crate::hashtab::HashItem,
-        key: *const u8,
-        hash: usize,
-    ) {
-        // SAFETY: `hash_add` upholds native syntax pointer, GArray, and host lifetime invariants.
-        unsafe {
-            crate::hashtab::reovim_hash_add_item_full(table, item, key, hash);
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn hash_remove(table: *mut HashTable, item: *mut crate::hashtab::HashItem) {
-        // SAFETY: `hash_remove` upholds native syntax pointer, GArray, and host lifetime invariants.
-        unsafe {
-            crate::hashtab::reovim_hash_remove_full(table, item);
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn hash_unlock(table: *mut HashTable) {
-        // SAFETY: `hash_unlock` upholds native syntax pointer, GArray, and host lifetime invariants.
-        unsafe {
-            crate::hashtab::reovim_hash_unlock_full(table);
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn hash_clear(table: *mut HashTable) {
-        // SAFETY: `hash_clear` upholds native syntax pointer, GArray, and host lifetime invariants.
-        unsafe {
-            crate::hashtab::reovim_hash_clear(table);
-        }
-    }
+    pub(crate) use crate::hashtab::reovim_hash_add_item_full as hash_add;
+    pub(crate) use crate::hashtab::reovim_hash_clear as hash_clear;
+    pub(crate) use crate::hashtab::reovim_hash_remove_full as hash_remove;
+    pub(crate) use crate::hashtab::reovim_hash_unlock_full as hash_unlock;
+    pub(crate) use crate::value::mbyte::reovim_utf_head_off as head_off;
     #[inline]
     pub(crate) unsafe fn regfree(prog: *mut c_void) {
         // SAFETY: `regfree` upholds native syntax pointer, GArray, and host lifetime invariants.
@@ -434,21 +377,13 @@ pub(crate) mod syn_hf {
             crate::regex::boundaries::reovim_regex_free_program(prog.cast());
         }
     }
-    #[inline]
-    pub(crate) unsafe fn clear_option(pp: *mut *mut u8) {
-        // SAFETY: `clear_option` upholds native syntax pointer, GArray, and host lifetime invariants.
-        unsafe { crate::options::reovim_clear_string_option(pp) }
-    }
+    pub(crate) use crate::options::reovim_clear_string_option as clear_option;
     #[inline]
     pub(crate) unsafe fn strdup_up(s: *const u8) -> *mut u8 {
         // SAFETY: `strdup_up` upholds native syntax pointer, GArray, and host lifetime invariants.
         unsafe { crate::text::reovim_save_upper(s, 0, false) }
     }
-    #[inline]
-    pub(crate) unsafe fn strndup(s: *const u8, len: usize) -> *mut u8 {
-        // SAFETY: `strndup` upholds native syntax pointer, GArray, and host lifetime invariants.
-        unsafe { crate::allocation::reovim_xstrnsave(s, len) }
-    }
+    pub(crate) use crate::allocation::reovim_xstrnsave as strndup;
     #[inline]
     pub(crate) unsafe fn foldcase(n: *mut u8, l: i32, b: *mut u8, c: i32) -> *mut u8 {
         // SAFETY: link-time L4 eval text upcall; caller satisfies editor invariants.
@@ -473,36 +408,12 @@ pub(crate) mod syn_hf {
             }
         }
     }
-    #[inline]
-    pub(crate) unsafe fn puts(s: *const u8) {
-        // SAFETY: `puts` upholds native syntax pointer, GArray, and host lifetime invariants.
-        unsafe { crate::message::reovim_msg_puts(s) }
-    }
-    #[inline]
-    pub(crate) unsafe fn title(s: *const u8) {
-        // SAFETY: `title` upholds native syntax pointer, GArray, and host lifetime invariants.
-        unsafe { crate::message::reovim_msg_puts_title(s) }
-    }
-    #[inline]
-    pub(crate) unsafe fn puts_hl(s: *const u8, hl: i32, hist: bool) {
-        // SAFETY: `puts_hl` upholds native syntax pointer, GArray, and host lifetime invariants.
-        unsafe { crate::message::reovim_msg_puts_hl(s, hl, hist) }
-    }
-    #[inline]
-    pub(crate) unsafe fn putchar(c: i32) {
-        // SAFETY: `putchar` upholds native syntax pointer, GArray, and host lifetime invariants.
-        unsafe { crate::message::reovim_msg_putchar(c) }
-    }
-    #[inline]
-    pub(crate) unsafe fn outnum(n: i32) {
-        // SAFETY: `outnum` upholds native syntax pointer, GArray, and host lifetime invariants.
-        unsafe { crate::message::reovim_msg_outnum(n) }
-    }
-    #[inline]
-    pub(crate) unsafe fn advance_col(col: i32) {
-        // SAFETY: `advance_col` upholds native syntax pointer, GArray, and host lifetime invariants.
-        unsafe { crate::message::reovim_msg_advance(col) }
-    }
+    pub(crate) use crate::message::reovim_msg_advance as advance_col;
+    pub(crate) use crate::message::reovim_msg_outnum as outnum;
+    pub(crate) use crate::message::reovim_msg_putchar as putchar;
+    pub(crate) use crate::message::reovim_msg_puts as puts;
+    pub(crate) use crate::message::reovim_msg_puts_hl as puts_hl;
+    pub(crate) use crate::message::reovim_msg_puts_title as title;
     #[inline]
     pub(crate) unsafe fn outtrans(s: *const u8) {
         // SAFETY: `outtrans` upholds native syntax pointer, GArray, and host lifetime invariants.
@@ -510,11 +421,7 @@ pub(crate) mod syn_hf {
             crate::message::reovim_msg_outtrans(s, 0, false);
         }
     }
-    #[inline]
-    pub(crate) unsafe fn translate(s: *const u8) -> *const u8 {
-        // SAFETY: `translate` upholds native syntax pointer, GArray, and host lifetime invariants.
-        unsafe { crate::value::typval_retired::reovim_value_translate(s) }
-    }
+    pub(crate) use crate::value::typval_retired::reovim_value_translate as translate;
     #[inline]
     pub(crate) unsafe fn list_kind() {
         // SAFETY: `list_kind` upholds native syntax pointer, GArray, and host lifetime invariants.
@@ -618,26 +525,10 @@ pub(crate) mod syn_hf {
             }
         }
     }
-    #[inline]
-    pub(crate) unsafe fn find_nextcmd(p: *const u8) -> *mut u8 {
-        // SAFETY: `find_nextcmd` upholds native syntax pointer, GArray, and host lifetime invariants.
-        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_find_nextcmd(p) }
-    }
-    #[inline]
-    pub(crate) unsafe fn check_nextcmd(p: *mut u8) -> *mut u8 {
-        // SAFETY: `check_nextcmd` upholds native syntax pointer, GArray, and host lifetime invariants.
-        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_check_nextcmd(p) }
-    }
-    #[inline]
-    pub(crate) unsafe fn unlet(name: *const u8, len: usize, force: bool) -> i32 {
-        // SAFETY: link-time L4 eval upcall; caller satisfies editor invariants.
-        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_p_do_unlet(name, len, force) }
-    }
-    #[inline]
-    pub(crate) unsafe fn duplicate(s: *const u8) -> *mut u8 {
-        // SAFETY: `duplicate` upholds native syntax pointer, GArray, and host lifetime invariants.
-        unsafe { crate::allocation::xstrdup(s) }
-    }
+    pub(crate) use crate::allocation::xstrdup as duplicate;
+    pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_check_nextcmd as check_nextcmd;
+    pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_find_nextcmd as find_nextcmd;
+    pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_p_do_unlet as unlet;
     #[inline]
     pub(crate) unsafe fn init_chartab(b: *mut c_void, global: bool) -> bool {
         // SAFETY: `init_chartab` upholds native syntax pointer, GArray, and host lifetime invariants.
@@ -651,11 +542,7 @@ pub(crate) mod syn_hf {
             crate::message::reovim_msg_outtrans(text, 0, false);
         }
     }
-    #[inline]
-    pub(crate) unsafe fn command(cmd: *const u8) -> i32 {
-        // SAFETY: `command` upholds native syntax pointer, GArray, and host lifetime invariants.
-        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd(cmd) }
-    }
+    pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd as command;
     #[inline]
     pub(crate) unsafe fn syntax_event(name: *mut u8, buffer: *mut c_void) {
         // SAFETY: `syntax_event` upholds native syntax pointer, GArray, and host lifetime invariants.
@@ -667,18 +554,8 @@ pub(crate) mod syn_hf {
             crate::autocmd::dispatch::reovim_autocmd_apply(110, name, fname, true, buffer);
         }
     }
-    #[inline]
-    pub(crate) unsafe fn get_var(name: *const u8) -> *mut u8 {
-        // SAFETY: `get_var` upholds native syntax pointer, GArray, and host lifetime invariants.
-        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_var_value(name) }
-    }
-    #[inline]
-    pub(crate) unsafe fn set_var(name: *const u8, value: *mut u8) {
-        // SAFETY: `set_var` upholds native syntax pointer, GArray, and host lifetime invariants.
-        unsafe {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_v_internal_str(name, value);
-        }
-    }
+    pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_var_value as get_var;
+    pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_v_internal_str as set_var;
     #[inline]
     pub(crate) unsafe fn format_source(p: *mut u8, size: usize, name: *const u8) {
         // SAFETY: `format_source` upholds native syntax pointer, GArray, and host lifetime invariants.
@@ -697,11 +574,7 @@ pub(crate) mod syn_hf {
             )
         }
     }
-    #[inline]
-    pub(crate) unsafe fn profile_divide(tm: u64, count: i32) -> u64 {
-        // SAFETY: pure arithmetic profile division via L4 link-time upcall.
-        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_profile_divide(tm, count) }
-    }
+    pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_profile_divide as profile_divide;
     #[inline]
     pub(crate) unsafe fn outtrans_len(s: *const u8, n: i32) {
         // SAFETY: `outtrans_len` upholds native syntax pointer, GArray, and host lifetime invariants.
@@ -709,16 +582,8 @@ pub(crate) mod syn_hf {
             crate::message::reovim_msg_outtrans_len(s, n, 0, false);
         }
     }
-    #[inline]
-    pub(crate) unsafe fn digits(pp: *mut *mut u8, strict: bool, def: i32) -> i32 {
-        // SAFETY: link-time L4 eval text upcall; caller satisfies editor invariants.
-        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_t_getdigits_int(pp, strict, def) }
-    }
-    #[inline]
-    pub(crate) unsafe fn path_absolute(p: *const u8) -> bool {
-        // SAFETY: `path_absolute` upholds native syntax pointer, GArray, and host lifetime invariants.
-        unsafe { reovim_state::paths::native::is_absolute(p) }
-    }
+    pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_t_getdigits_int as digits;
+    pub(crate) use reovim_state::paths::native::is_absolute as path_absolute;
     #[inline]
     pub(crate) unsafe fn plain_error(error: *const u8) {
         // SAFETY: `plain_error` upholds native syntax pointer, GArray, and host lifetime invariants.
@@ -741,11 +606,7 @@ pub(crate) mod syn_hf {
             }
         }
     }
-    #[inline]
-    pub(crate) unsafe fn digits32(pp: *mut *mut u8, strict: bool, def: i32) -> i32 {
-        // SAFETY: link-time L4 eval text upcall; caller satisfies editor invariants.
-        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_t_getdigits_int32(pp, strict, def) }
-    }
+    pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_t_getdigits_int32 as digits32;
 }
 
 macro_rules! export {
@@ -3703,22 +3564,30 @@ unsafe fn syn_get_sub_char() -> i32 {
     unsafe { (*syn_hf::runtime_state()).current_sub_char }
 }
 export!(entry "syn_get_sub_char", entry_syn_get_sub_char, reovim_syn_get_sub_char, syn_get_sub_char,()->i32);
-unsafe fn skipwhite(mut p: *mut u8) -> *mut u8 {
-    // SAFETY: `skipwhite` upholds native syntax pointer, GArray, and host lifetime invariants.
+fn skipwhite_offset(bytes: &[u8]) -> usize {
+    bytes
+        .iter()
+        .position(|&byte| byte != b' ' && byte != b'\t')
+        .unwrap_or(bytes.len())
+}
+fn skiptowhite_offset(bytes: &[u8]) -> usize {
+    bytes
+        .iter()
+        .position(|&byte| byte == b' ' || byte == b'\t')
+        .unwrap_or(bytes.len())
+}
+unsafe fn skipwhite(p: *mut u8) -> *mut u8 {
+    // SAFETY: Caller passes a valid NUL-terminated byte string.
     unsafe {
-        while *p == b' ' || *p == b'\t' {
-            p = p.add(1);
-        }
-        p
+        let bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
+        p.add(skipwhite_offset(bytes))
     }
 }
-unsafe fn skiptowhite(mut p: *mut u8) -> *mut u8 {
-    // SAFETY: `skiptowhite` upholds native syntax pointer, GArray, and host lifetime invariants.
+unsafe fn skiptowhite(p: *mut u8) -> *mut u8 {
+    // SAFETY: Caller passes a valid NUL-terminated byte string.
     unsafe {
-        while *p != 0 && *p != b' ' && *p != b'\t' {
-            p = p.add(1);
-        }
-        p
+        let bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
+        p.add(skiptowhite_offset(bytes))
     }
 }
 fn ends_command(byte: u8) -> bool {
@@ -4874,11 +4743,61 @@ unsafe fn set_context_in_echohl_cmd(xp: *mut c_void, arg: *const u8) {
     }
 }
 export!(entry "set_context_in_echohl_cmd", entry_set_context_in_echohl_cmd, reovim_set_context_in_echohl_cmd, set_context_in_echohl_cmd,(xp:*mut c_void,arg:*const u8)->());
-unsafe fn prefix_case(p: *const u8, length: usize, token: &[u8]) -> bool {
-    // SAFETY: `prefix_case` upholds native syntax pointer, GArray, and host lifetime invariants.
-    unsafe {
-        length <= token.len()
-            && core::slice::from_raw_parts(p, length).eq_ignore_ascii_case(&token[..length])
+fn prefix_case_bytes(slice: &[u8], token: &[u8]) -> bool {
+    slice.len() <= token.len() && slice.eq_ignore_ascii_case(&token[..slice.len()])
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SyntaxCmdContext {
+    Subcommand,
+    ExpandWhat { pattern_offset: usize, what: i32 },
+    Highlight { pattern_offset: usize },
+    Nothing { pattern_offset: usize },
+}
+fn classify_syntax_cmd_context(arg: &[u8]) -> SyntaxCmdContext {
+    if arg.is_empty() {
+        return SyntaxCmdContext::Subcommand;
+    }
+    let word_end = skiptowhite_offset(arg);
+    if word_end == arg.len() {
+        return SyntaxCmdContext::Subcommand;
+    }
+    let pattern_offset = word_end + skipwhite_offset(&arg[word_end..]);
+    let after_pattern = pattern_offset + skiptowhite_offset(&arg[pattern_offset..]);
+    if after_pattern < arg.len() {
+        return SyntaxCmdContext::Nothing { pattern_offset };
+    }
+    let cmd = &arg[..word_end];
+    if prefix_case_bytes(cmd, b"case") {
+        SyntaxCmdContext::ExpandWhat {
+            pattern_offset,
+            what: 1,
+        }
+    } else if prefix_case_bytes(cmd, b"spell") {
+        SyntaxCmdContext::ExpandWhat {
+            pattern_offset,
+            what: 2,
+        }
+    } else if prefix_case_bytes(cmd, b"sync") {
+        SyntaxCmdContext::ExpandWhat {
+            pattern_offset,
+            what: 3,
+        }
+    } else if prefix_case_bytes(cmd, b"list") {
+        if arg.get(pattern_offset) == Some(&b'@') {
+            SyntaxCmdContext::ExpandWhat {
+                pattern_offset,
+                what: 4,
+            }
+        } else {
+            SyntaxCmdContext::Highlight { pattern_offset }
+        }
+    } else if prefix_case_bytes(cmd, b"keyword")
+        || prefix_case_bytes(cmd, b"region")
+        || prefix_case_bytes(cmd, b"match")
+    {
+        SyntaxCmdContext::Highlight { pattern_offset }
+    } else {
+        SyntaxCmdContext::Nothing { pattern_offset }
     }
 }
 unsafe fn set_context_in_syntax_cmd(xp: *mut c_void, arg: *const u8) {
@@ -4889,36 +4808,24 @@ unsafe fn set_context_in_syntax_cmd(xp: *mut c_void, arg: *const u8) {
         *field::<*mut u8>(xp, syn_hf::xp_pattern()) = arg.cast_mut();
         *include_link_ptr() = 0;
         *include_default_ptr() = 0;
-        if *arg == 0 {
-            return;
-        }
-        let p = skiptowhite(arg.cast_mut());
-        if *p == 0 {
-            return;
-        }
-        *field::<*mut u8>(xp, syn_hf::xp_pattern()) = skipwhite(p);
-        let length = p.offset_from(arg) as usize;
-        if *skiptowhite(load(xp, syn_hf::xp_pattern())) != 0 {
-            *field::<i32>(xp, syn_hf::xp_context()) = syn_hf::expand_nothing();
-        } else if prefix_case(arg, length, b"case") {
-            syn_hf::set_expand_what(1);
-        } else if prefix_case(arg, length, b"spell") {
-            syn_hf::set_expand_what(2);
-        } else if prefix_case(arg, length, b"sync") {
-            syn_hf::set_expand_what(3);
-        } else if prefix_case(arg, length, b"list") {
-            if *skipwhite(p) == b'@' {
-                syn_hf::set_expand_what(4);
-            } else {
+        let bytes = core::ffi::CStr::from_ptr(arg.cast()).to_bytes();
+        match classify_syntax_cmd_context(bytes) {
+            SyntaxCmdContext::Subcommand => {}
+            SyntaxCmdContext::ExpandWhat {
+                pattern_offset,
+                what,
+            } => {
+                *field::<*mut u8>(xp, syn_hf::xp_pattern()) = arg.add(pattern_offset).cast_mut();
+                syn_hf::set_expand_what(what);
+            }
+            SyntaxCmdContext::Highlight { pattern_offset } => {
+                *field::<*mut u8>(xp, syn_hf::xp_pattern()) = arg.add(pattern_offset).cast_mut();
                 *field::<i32>(xp, syn_hf::xp_context()) = syn_hf::expand_highlight();
             }
-        } else if prefix_case(arg, length, b"keyword")
-            || prefix_case(arg, length, b"region")
-            || prefix_case(arg, length, b"match")
-        {
-            *field::<i32>(xp, syn_hf::xp_context()) = syn_hf::expand_highlight();
-        } else {
-            *field::<i32>(xp, syn_hf::xp_context()) = syn_hf::expand_nothing();
+            SyntaxCmdContext::Nothing { pattern_offset } => {
+                *field::<*mut u8>(xp, syn_hf::xp_pattern()) = arg.add(pattern_offset).cast_mut();
+                *field::<i32>(xp, syn_hf::xp_context()) = syn_hf::expand_nothing();
+            }
         }
     }
 }
@@ -4989,6 +4896,84 @@ unsafe fn get_syntax_name(xp: *mut c_void, index: i32) -> *mut u8 {
     }
 }
 export!(entry "get_syntax_name", entry_get_syntax_name, reovim_get_syntax_name, get_syntax_name,(xp:*mut c_void,index:i32)->*mut u8);
+fn parse_syn_offset_int(bytes: &[u8]) -> (i32, usize) {
+    let mut idx = 0;
+    while idx < bytes.len() && bytes[idx].is_ascii_whitespace() {
+        idx += 1;
+    }
+    let neg = match bytes.get(idx) {
+        Some(b'-') => {
+            idx += 1;
+            true
+        }
+        Some(b'+') => {
+            idx += 1;
+            false
+        }
+        _ => false,
+    };
+    let digit_start = idx;
+    let mut acc: i64 = 0;
+    while idx < bytes.len() && bytes[idx].is_ascii_digit() {
+        acc = acc
+            .saturating_mul(10)
+            .saturating_add(i64::from(bytes[idx] - b'0'));
+        idx += 1;
+    }
+    if idx == digit_start {
+        return (0, 0);
+    }
+    let val = if neg { -acc } else { acc };
+    (val as i32, idx)
+}
+fn parse_syn_pattern_offsets(bytes: &[u8], offsets: &mut [i32; 7], off_flags: &mut i16) -> usize {
+    const NAMES: [&[u8; 3]; 7] = [b"ms=", b"me=", b"hs=", b"he=", b"rs=", b"re=", b"lc="];
+    let mut pos = 0;
+    loop {
+        let tail = &bytes[pos..];
+        let Some(slot) = (0..7).rev().find(|&i| tail.starts_with(NAMES[i])) else {
+            break;
+        };
+        let flag_bit = if slot == 6 {
+            6
+        } else {
+            match tail.get(3) {
+                Some(b's' | b'b') => slot,
+                Some(b'e') => slot + 7,
+                _ => break,
+            }
+        };
+        *off_flags |= (1 << flag_bit) as i16;
+        if slot == 6 {
+            pos += 3;
+            let (val, n) = parse_syn_offset_int(&bytes[pos..]);
+            pos += n;
+            offsets[6] = val;
+            if *off_flags & 1 == 0 {
+                *off_flags |= 1;
+                offsets[0] = val;
+            }
+        } else {
+            pos += 4;
+            if bytes.get(pos) == Some(&b'+') {
+                pos += 1;
+                let (val, n) = parse_syn_offset_int(&bytes[pos..]);
+                pos += n;
+                offsets[slot] = val;
+            } else if bytes.get(pos) == Some(&b'-') {
+                pos += 1;
+                let (val, n) = parse_syn_offset_int(&bytes[pos..]);
+                pos += n;
+                offsets[slot] = -val;
+            }
+        }
+        if bytes.get(pos) != Some(&b',') {
+            break;
+        }
+        pos += 1;
+    }
+    pos
+}
 unsafe fn get_syn_pattern(arg: *mut u8, pat: *mut SynPattern) -> *mut u8 {
     // SAFETY: `get_syn_pattern` upholds native syntax pointer, GArray, and host lifetime invariants.
     unsafe {
@@ -5018,55 +5003,9 @@ unsafe fn get_syn_pattern(arg: *mut u8, pat: *mut SynPattern) -> *mut u8 {
         (*pat).ic = (*window_block()).ic;
         syn_clear_time(ptr::addr_of_mut!((*pat).time));
         end = end.add(1);
-        let names = [b"ms=", b"me=", b"hs=", b"he=", b"rs=", b"re=", b"lc="];
-        loop {
-            let mut index = -1;
-            let bytes = std::ffi::CStr::from_ptr(end.cast()).to_bytes();
-            for i in (0..7).rev() {
-                if bytes.starts_with(names[i]) {
-                    index = i as i32;
-                    break;
-                }
-            }
-            if index < 0 {
-                break;
-            }
-            let offset = ptr::addr_of_mut!((*pat).offsets)
-                .cast::<i32>()
-                .add(index as usize);
-            if index != 6 {
-                match *end.add(3) {
-                    b's' | b'b' => {}
-                    b'e' => index += 7,
-                    _ => index = -1,
-                }
-            }
-            if index < 0 {
-                break;
-            }
-            (*pat).off_flags |= (1 << index) as i16;
-            if index == 6 {
-                end = end.add(3);
-                *offset = syn_hf::digits(&mut end, true, 0);
-                if (*pat).off_flags & 1 == 0 {
-                    (*pat).off_flags |= 1;
-                    (*pat).offsets[0] = *offset;
-                }
-            } else {
-                end = end.add(4);
-                if *end == b'+' {
-                    end = end.add(1);
-                    *offset = syn_hf::digits(&mut end, true, 0);
-                } else if *end == b'-' {
-                    end = end.add(1);
-                    *offset = -syn_hf::digits(&mut end, true, 0);
-                }
-            }
-            if *end != b',' {
-                break;
-            }
-            end = end.add(1);
-        }
+        let tail = core::ffi::CStr::from_ptr(end.cast()).to_bytes();
+        let consumed = parse_syn_pattern_offsets(tail, &mut (*pat).offsets, &mut (*pat).off_flags);
+        end = end.add(consumed);
         if !ends_command(*end) && *end != b' ' && *end != b'\t' {
             syn_hf::error(8, arg);
             return ptr::null_mut();
@@ -6560,5 +6499,109 @@ mod tests {
         let data = [10i16, 20, 30, 0];
         // SAFETY: `data` is `0`-terminated.
         assert_eq!(unsafe { id_list_slice(data.as_ptr()) }, &[10, 20, 30]);
+    }
+
+    #[test]
+    fn skipwhite_and_skiptowhite_offsets() {
+        assert_eq!(skipwhite_offset(b""), 0);
+        assert_eq!(skipwhite_offset(b" \t  abc"), 4);
+        assert_eq!(skipwhite_offset(b"   \t"), 4);
+        assert_eq!(skipwhite_offset(b"abc"), 0);
+
+        assert_eq!(skiptowhite_offset(b""), 0);
+        assert_eq!(skiptowhite_offset(b"keyword foo"), 7);
+        assert_eq!(skiptowhite_offset(b"tab\tsep"), 3);
+        assert_eq!(skiptowhite_offset(b"single"), 6);
+        assert_eq!(skiptowhite_offset(b" leading"), 0);
+    }
+
+    #[test]
+    fn classify_syntax_cmd_context_cases() {
+        assert_eq!(
+            classify_syntax_cmd_context(b""),
+            SyntaxCmdContext::Subcommand
+        );
+        assert_eq!(
+            classify_syntax_cmd_context(b"key"),
+            SyntaxCmdContext::Subcommand
+        );
+        assert_eq!(
+            classify_syntax_cmd_context(b"CASE ig"),
+            SyntaxCmdContext::ExpandWhat {
+                pattern_offset: 5,
+                what: 1,
+            }
+        );
+        assert_eq!(
+            classify_syntax_cmd_context(b"sp top"),
+            SyntaxCmdContext::ExpandWhat {
+                pattern_offset: 3,
+                what: 2,
+            }
+        );
+        assert_eq!(
+            classify_syntax_cmd_context(b"sy "),
+            SyntaxCmdContext::ExpandWhat {
+                pattern_offset: 3,
+                what: 3,
+            }
+        );
+        assert_eq!(
+            classify_syntax_cmd_context(b"list @Cluster"),
+            SyntaxCmdContext::ExpandWhat {
+                pattern_offset: 5,
+                what: 4,
+            }
+        );
+        assert_eq!(
+            classify_syntax_cmd_context(b"list Comment"),
+            SyntaxCmdContext::Highlight { pattern_offset: 5 }
+        );
+        assert_eq!(
+            classify_syntax_cmd_context(b"reg String"),
+            SyntaxCmdContext::Highlight { pattern_offset: 4 }
+        );
+        assert_eq!(
+            classify_syntax_cmd_context(b"keyword Foo bar"),
+            SyntaxCmdContext::Nothing { pattern_offset: 8 }
+        );
+        assert_eq!(
+            classify_syntax_cmd_context(b"unknown arg"),
+            SyntaxCmdContext::Nothing { pattern_offset: 8 }
+        );
+    }
+
+    #[test]
+    fn parse_syn_pattern_offsets_specs() {
+        let mut offsets = [0i32; 7];
+        let mut flags = 0i16;
+        let consumed =
+            parse_syn_pattern_offsets(b"ms=s+2,me=e-1,hs=b+1,lc=3 rest", &mut offsets, &mut flags);
+        assert_eq!(consumed, 25);
+        assert_eq!(offsets[0], 2);
+        assert_eq!(offsets[1], -1);
+        assert_eq!(offsets[2], 1);
+        assert_eq!(offsets[6], 3);
+        assert_eq!(flags, (1 << 0) | (1 << 8) | (1 << 2) | (1 << 6));
+
+        // Standalone lc= populates ms= (offsets[0]) and sets bit 0 when ms= was not given.
+        let mut lc_offsets = [0i32; 7];
+        let mut lc_flags = 0i16;
+        assert_eq!(
+            parse_syn_pattern_offsets(b"lc=4", &mut lc_offsets, &mut lc_flags),
+            4
+        );
+        assert_eq!(lc_offsets[6], 4);
+        assert_eq!(lc_offsets[0], 4);
+        assert_eq!(lc_flags, (1 << 6) | 1);
+
+        // Invalid anchor stops before consuming the token.
+        let mut bad_offsets = [0i32; 7];
+        let mut bad_flags = 0i16;
+        assert_eq!(
+            parse_syn_pattern_offsets(b"ms=x+1", &mut bad_offsets, &mut bad_flags),
+            0
+        );
+        assert_eq!(bad_flags, 0);
     }
 }

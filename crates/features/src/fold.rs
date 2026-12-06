@@ -1429,31 +1429,138 @@ pub struct FoldLine {
     pub end: i32,
     pub previous_end: i32,
 }
-use crate::ffi::libc_ext::{
-    atoi as marker_number, strncmp as marker_compare_native, strstr as marker_strstr,
-};
-unsafe fn marker_compare(a: *const u8, b: *const u8, length: usize) -> i32 {
-    unsafe { marker_compare_native(a.cast(), b.cast(), length) }
+fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    if needle.is_empty() {
+        return Some(0);
+    }
+    haystack.windows(needle.len()).position(|w| w == needle)
 }
+
+fn parse_foldmarker_option(fmr: &[u8]) -> Option<(usize, usize, usize)> {
+    let comma = fmr.iter().position(|&b| b == b',')?;
+    let end_offset = comma + 1;
+    Some((comma, end_offset, fmr.len() - end_offset))
+}
+
+fn find_fold_marker_span(line: &[u8], marker: &[u8], comment: &[u8]) -> Option<(usize, usize)> {
+    if marker.is_empty() {
+        return None;
+    }
+    let mut column = find_subslice(line, marker)?;
+    let mut length = marker.len();
+    if line.get(column + length).is_some_and(u8::is_ascii_digit) {
+        length += 1;
+    }
+    if !comment.is_empty()
+        && let Some(prefix_len) = find_subslice(comment, b"%s")
+    {
+        let prefix = &comment[..prefix_len];
+        let suffix = &comment[prefix_len + 2..];
+        if column >= prefix_len
+            && &line[column - prefix_len..column] == prefix
+            && line[column + length..].starts_with(suffix)
+        {
+            column -= prefix_len;
+            length += comment.len() - 2;
+        }
+    }
+    Some((column, length))
+}
+
+fn parse_ascii_digits(bytes: &[u8]) -> i32 {
+    let mut value: i32 = 0;
+    for &byte in bytes {
+        if !byte.is_ascii_digit() {
+            break;
+        }
+        value = value.wrapping_mul(10).wrapping_add(i32::from(byte - b'0'));
+    }
+    value
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FoldMarkerScan {
+    level: i32,
+    next_level: i32,
+    start: i32,
+}
+
+fn scan_fold_marker_level(
+    line: &[u8],
+    start_marker: &[u8],
+    end_marker: &[u8],
+    initial: i32,
+    mut non_ascii_len: impl FnMut(usize) -> usize,
+) -> FoldMarkerScan {
+    let mut level = initial;
+    let mut next_level = initial;
+    let mut start = 0;
+    let mut i = 0;
+    while i < line.len() {
+        let rest = &line[i..];
+        if !start_marker.is_empty() && rest.starts_with(start_marker) {
+            i += start_marker.len();
+            if line.get(i).is_some_and(u8::is_ascii_digit) {
+                let number = parse_ascii_digits(&line[i..]);
+                if number > 0 {
+                    level = number;
+                    next_level = number;
+                    start = (number - initial).max(1);
+                }
+            } else {
+                level += 1;
+                next_level += 1;
+                start += 1;
+            }
+        } else if !end_marker.is_empty() && rest.starts_with(end_marker) {
+            i += end_marker.len();
+            if line.get(i).is_some_and(u8::is_ascii_digit) {
+                let number = parse_ascii_digits(&line[i..]);
+                if number > 0 {
+                    level = number;
+                    next_level = (number - 1).min(initial);
+                }
+            } else {
+                next_level -= 1;
+            }
+        } else {
+            // Match canonical utfc_ptr2len's ASCII short path; keep cluster semantics otherwise.
+            let step = if line[i] < 0x80 && line.get(i + 1).copied().unwrap_or(0) < 0x80 {
+                1
+            } else {
+                non_ascii_len(i).max(1)
+            };
+            i = (i + step).min(line.len());
+        }
+    }
+    FoldMarkerScan {
+        level,
+        next_level: next_level.max(0),
+        start,
+    }
+}
+
 unsafe fn parse_markers(window: *mut c_void) {
+    // SAFETY: `window` is a live `win_T` whose `w_p_fmr` points to a NUL-terminated option string.
     unsafe {
         let start = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
             .field(reovim_state::typed_refs::win::FOLDMARKER);
-        let mut end = start;
-        while *end != b',' {
-            end = end.add(1);
-        }
-        *retired::foldstartmarkerlen.get() = end.offset_from(start) as usize;
-        end = end.add(1);
-        *retired::foldendmarker.get() = end;
-        *retired::foldendmarkerlen.get() = garray::string_len(end);
+        let fmr = core::ffi::CStr::from_ptr(start.cast()).to_bytes();
+        let (start_len, end_offset, end_len) =
+            parse_foldmarker_option(fmr).unwrap_or((fmr.len(), fmr.len(), 0));
+        *retired::foldstartmarkerlen.get() = start_len;
+        *retired::foldendmarker.get() = start.add(end_offset);
+        *retired::foldendmarkerlen.get() = end_len;
     }
 }
 unsafe fn add_marker(buffer: *mut c_void, position: Position, marker: *const u8, length: usize) {
+    // SAFETY: `buffer` is a live `buf_T`, `marker` points to `length` readable bytes, and
+    // `commentstring` / line storage are NUL-terminated C strings.
     unsafe {
         let comment = *reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
             .field(reovim_state::typed_refs::buf::COMMENTSTRING);
-        let placeholder = marker_strstr(comment, c"%s".as_ptr().cast());
+        let comment_bytes = core::ffi::CStr::from_ptr(comment.cast()).to_bytes();
+        let placeholder_offset = find_subslice(comment_bytes, b"%s");
         let mut is_comment = false;
         let line = retired::ml_get_buf(buffer, position.line);
         let line_length = retired::ml_get_buf_len(buffer, position.line) as usize;
@@ -1461,25 +1568,26 @@ unsafe fn add_marker(buffer: *mut c_void, position: Position, marker: *const u8,
             return;
         }
         retired::skip_comment(line, false, false, &mut is_comment);
-        let comment_length = garray::string_len(comment);
+        let comment_length = comment_bytes.len();
         let newline =
             reovim_base::array_host::alloc(line_length + length + comment_length + 1).cast::<u8>();
         ptr::copy_nonoverlapping(line, newline, garray::string_len(line) + 1);
-        let added = if placeholder.is_null() || is_comment {
-            ptr::copy_nonoverlapping(marker, newline.add(line_length), length);
-            *newline.add(line_length + length) = 0;
-            length
-        } else {
-            let prefix = placeholder.offset_from(comment) as usize;
+        let added = if let Some(prefix) = placeholder_offset
+            && !is_comment
+        {
             ptr::copy_nonoverlapping(comment, newline.add(line_length), comment_length + 1);
             ptr::copy_nonoverlapping(marker, newline.add(line_length + prefix), length);
             ptr::copy_nonoverlapping(
-                placeholder.add(2),
+                comment.add(prefix + 2),
                 newline.add(line_length + prefix + length),
                 // The first %s is within the already measured comment string.
                 comment_length - prefix - 1,
             );
             length + comment_length - 2
+        } else {
+            ptr::copy_nonoverlapping(marker, newline.add(line_length), length);
+            *newline.add(line_length + length) = 0;
+            length
         };
         retired::ml_replace_buf(buffer, position.line, newline, false, false);
         if added != 0 {
@@ -1500,6 +1608,8 @@ unsafe fn delete_marker(
     marker: *const u8,
     marker_length: usize,
 ) {
+    // SAFETY: `buffer` is a live `buf_T`, `marker` points to `marker_length` readable bytes,
+    // and `commentstring` / line storage are NUL-terminated C strings.
     unsafe {
         if line_number
             > *reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
@@ -1510,56 +1620,32 @@ unsafe fn delete_marker(
         let comment = *reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
             .field(reovim_state::typed_refs::buf::COMMENTSTRING);
         let line = retired::ml_get_buf(buffer, line_number);
-        let mut position = line;
-        while *position != 0 {
-            if marker_compare(position, marker, marker_length) != 0 {
-                position = position.add(1);
-                continue;
-            }
-            let mut length = marker_length;
-            if (*position.add(length)).is_ascii_digit() {
-                length += 1;
-            }
-            if *comment != 0 {
-                let placeholder = marker_strstr(comment, c"%s".as_ptr().cast());
-                if !placeholder.is_null() {
-                    let prefix = placeholder.offset_from(comment) as usize;
-                    if position.offset_from(line) >= prefix as isize
-                        && marker_compare(position.sub(prefix), comment, prefix) == 0
-                        && marker_compare(
-                            position.add(length),
-                            placeholder.add(2),
-                            garray::string_len(placeholder.add(2)),
-                        ) == 0
-                    {
-                        position = position.sub(prefix);
-                        length += garray::string_len(comment) - 2;
-                    }
-                }
-            }
-            if retired::u_save(line_number - 1, line_number + 1) == 1 {
-                let newline = reovim_base::array_host::alloc(
-                    retired::ml_get_buf_len(buffer, line_number) as usize - length + 1,
-                )
-                .cast::<u8>();
-                let column = position.offset_from(line) as usize;
-                ptr::copy_nonoverlapping(line, newline, column);
-                ptr::copy_nonoverlapping(
-                    position.add(length),
-                    newline.add(column),
-                    garray::string_len(position.add(length)) + 1,
-                );
-                retired::ml_replace_buf(buffer, line_number, newline, false, false);
-                retired::extmark_splice_cols(
-                    buffer,
-                    line_number - 1,
-                    column as i32,
-                    length as i32,
-                    0,
-                    retired::EXTMARK_UNDO,
-                );
-            }
-            break;
+        let line_bytes = core::ffi::CStr::from_ptr(line.cast()).to_bytes();
+        let marker_bytes = core::slice::from_raw_parts(marker, marker_length);
+        let comment_bytes = core::ffi::CStr::from_ptr(comment.cast()).to_bytes();
+        if let Some((column, length)) =
+            find_fold_marker_span(line_bytes, marker_bytes, comment_bytes)
+            && retired::u_save(line_number - 1, line_number + 1) == 1
+        {
+            let newline = reovim_base::array_host::alloc(
+                retired::ml_get_buf_len(buffer, line_number) as usize - length + 1,
+            )
+            .cast::<u8>();
+            ptr::copy_nonoverlapping(line, newline, column);
+            ptr::copy_nonoverlapping(
+                line.add(column + length),
+                newline.add(column),
+                line_bytes.len() - (column + length) + 1,
+            );
+            retired::ml_replace_buf(buffer, line_number, newline, false, false);
+            retired::extmark_splice_cols(
+                buffer,
+                line_number - 1,
+                column as i32,
+                length as i32,
+                0,
+                retired::EXTMARK_UNDO,
+            );
         }
     }
 }
@@ -1623,68 +1709,31 @@ unsafe fn delete_markers(window: *mut c_void, fold: *mut Fold, recursive: bool, 
     }
 }
 unsafe fn marker_level(info: *mut FoldLine) {
+    // SAFETY: `info` is a live `FoldLine` with a live window/buffer, parsed marker globals,
+    // and a NUL-terminated line from `ml_get_buf`.
     unsafe {
         let initial = (*info).level;
-        let start_marker = *reovim_state::typed_refs::WindowRef::from_raw_unchecked((*info).window)
-            .field(reovim_state::typed_refs::win::FOLDMARKER)
-            .cast::<*const u8>();
-        let start_byte = *start_marker;
-        let end_marker = *retired::foldendmarker.get();
-        let end_byte = *end_marker;
-        (*info).start = 0;
-        (*info).next_level = (*info).level;
+        let start_marker_ptr =
+            *reovim_state::typed_refs::WindowRef::from_raw_unchecked((*info).window)
+                .field(reovim_state::typed_refs::win::FOLDMARKER)
+                .cast::<*const u8>();
+        let start_marker =
+            core::slice::from_raw_parts(start_marker_ptr, *retired::foldstartmarkerlen.get());
+        let end_marker = core::slice::from_raw_parts(
+            *retired::foldendmarker.get(),
+            *retired::foldendmarkerlen.get(),
+        );
         let buffer = *reovim_state::typed_refs::WindowRef::from_raw_unchecked((*info).window)
             .field(reovim_state::typed_refs::win::BUFFER);
-        let mut position = retired::ml_get_buf(buffer, (*info).line + (*info).offset);
-        while *position != 0 {
-            if *position == start_byte
-                && marker_compare(
-                    position.add(1),
-                    start_marker.add(1),
-                    *retired::foldstartmarkerlen.get() - 1,
-                ) == 0
-            {
-                position = position.add(*retired::foldstartmarkerlen.get());
-                if (*position).is_ascii_digit() {
-                    let number = marker_number(position);
-                    if number > 0 {
-                        (*info).level = number;
-                        (*info).next_level = number;
-                        (*info).start = (number - initial).max(1);
-                    }
-                } else {
-                    (*info).level += 1;
-                    (*info).next_level += 1;
-                    (*info).start += 1;
-                }
-            } else if *position == end_byte
-                && marker_compare(
-                    position.add(1),
-                    end_marker.add(1),
-                    *retired::foldendmarkerlen.get() - 1,
-                ) == 0
-            {
-                position = position.add(*retired::foldendmarkerlen.get());
-                if (*position).is_ascii_digit() {
-                    let number = marker_number(position);
-                    if number > 0 {
-                        (*info).level = number;
-                        (*info).next_level = (number - 1).min(initial);
-                    }
-                } else {
-                    (*info).next_level -= 1;
-                }
-            } else {
-                // Match canonical utfc_ptr2len's ASCII short path; keep cluster semantics otherwise.
-                let length = if *position < 0x80 && *position.add(1) < 0x80 {
-                    1
-                } else {
-                    retired::utfc_ptr2len(position) as usize
-                };
-                position = position.add(length);
-            }
-        }
-        (*info).next_level = (*info).next_level.max(0);
+        let line_ptr = retired::ml_get_buf(buffer, (*info).line + (*info).offset);
+        let line_bytes = core::ffi::CStr::from_ptr(line_ptr.cast()).to_bytes();
+        let scan =
+            scan_fold_marker_level(line_bytes, start_marker, end_marker, initial, |offset| {
+                retired::utfc_ptr2len(line_ptr.add(offset)) as usize
+            });
+        (*info).level = scan.level;
+        (*info).next_level = scan.next_level;
+        (*info).start = scan.start;
     }
 }
 macro_rules! marker_export {($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:block)=>{
@@ -1693,6 +1742,83 @@ macro_rules! marker_export {($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body
  pub(super) unsafe fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
 };}
 marker_export!(reovim_fold_marker_level,(info:*mut FoldLine)->(),{marker_level(info)});
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        FoldMarkerScan, find_fold_marker_span, parse_foldmarker_option, scan_fold_marker_level,
+    };
+
+    #[test]
+    fn foldmarker_option_splits_start_and_end_markers() {
+        assert_eq!(parse_foldmarker_option(b"{{{,}}}"), Some((3, 4, 3)));
+        assert_eq!(parse_foldmarker_option(b"/*{,}*/"), Some((3, 4, 3)));
+        assert_eq!(parse_foldmarker_option(b"a,bcde"), Some((1, 2, 4)));
+        assert_eq!(parse_foldmarker_option(b"missing_comma"), None);
+        assert_eq!(parse_foldmarker_option(b""), None);
+    }
+
+    #[test]
+    fn fold_marker_span_handles_plain_digits_and_commentstring() {
+        assert_eq!(
+            find_fold_marker_span(b"code {{{1 end", b"{{{", b""),
+            Some((5, 4))
+        );
+        assert_eq!(
+            find_fold_marker_span(b"code /*{{{2*/ tail", b"{{{", b"/*%s*/"),
+            Some((5, 8))
+        );
+        assert_eq!(
+            find_fold_marker_span(b"code {{{ tail", b"{{{", b"/*%s*/"),
+            Some((5, 3))
+        );
+        assert_eq!(find_fold_marker_span(b"no markers", b"{{{", b"//%s"), None);
+        assert_eq!(find_fold_marker_span(b"{{{", b"", b""), None);
+    }
+
+    #[test]
+    fn fold_marker_level_tracks_relative_and_explicit_levels() {
+        let open = scan_fold_marker_level(b"fn a() { // {{{", b"{{{", b"}}}", 0, |_| 1);
+        assert_eq!(
+            open,
+            FoldMarkerScan {
+                level: 1,
+                next_level: 1,
+                start: 1
+            }
+        );
+
+        let explicit_open = scan_fold_marker_level(b"// {{{3", b"{{{", b"}}}", 1, |_| 1);
+        assert_eq!(
+            explicit_open,
+            FoldMarkerScan {
+                level: 3,
+                next_level: 3,
+                start: 2
+            }
+        );
+
+        let explicit_close = scan_fold_marker_level(b"// }}}2", b"{{{", b"}}}", 2, |_| 1);
+        assert_eq!(
+            explicit_close,
+            FoldMarkerScan {
+                level: 2,
+                next_level: 1,
+                start: 0
+            }
+        );
+
+        let underflow_clamped = scan_fold_marker_level(b"}}}}}}", b"{{{", b"}}}", 0, |_| 1);
+        assert_eq!(
+            underflow_clamped,
+            FoldMarkerScan {
+                level: 0,
+                next_level: 0,
+                start: 0
+            }
+        );
+    }
+}
 
 pub mod engine;
 

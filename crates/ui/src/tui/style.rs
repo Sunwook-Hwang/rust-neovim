@@ -52,25 +52,32 @@ pub(super) struct Style {
 }
 static ENABLED: AtomicBool = AtomicBool::new(false);
 use crate::ffi::libc_ext::{fclose, fopen, fprintf};
-unsafe fn tui_cursor_decode_shape(name: *const u8) -> i32 {
-    unsafe {
-        match CStr::from_ptr(name.cast()).to_bytes() {
-            b"block" => 0,
-            b"horizontal" => 1,
-            b"vertical" => 2,
-            _ => {
-                crate::logging::log_fmt(
-                    3,
-                    ptr::null(),
-                    c"tui_cursor_decode_shape",
-                    line!(),
-                    true,
-                    format_args!("Unknown shape value '{}'", crate::logging::cstr_lossy(name)),
-                );
-                0
-            }
-        }
+fn decode_cursor_shape_bytes(name: &[u8]) -> Option<i32> {
+    match name {
+        b"block" => Some(0),
+        b"horizontal" => Some(1),
+        b"vertical" => Some(2),
+        _ => None,
     }
+}
+unsafe fn tui_cursor_decode_shape(name: *const u8) -> i32 {
+    // SAFETY: Caller passes a valid NUL-terminated cursor shape name from the UI API dict.
+    let bytes = unsafe { CStr::from_ptr(name.cast()).to_bytes() };
+    if let Some(shape) = decode_cursor_shape_bytes(bytes) {
+        return shape;
+    }
+    // SAFETY: `name` is a valid NUL-terminated string for diagnostic logging.
+    unsafe {
+        crate::logging::log_fmt(
+            3,
+            ptr::null(),
+            c"tui_cursor_decode_shape",
+            line!(),
+            true,
+            format_args!("Unknown shape value '{}'", crate::logging::cstr_lossy(name)),
+        );
+    }
+    0
 }
 unsafe fn decode_cursor_entry(args: ApiDict) -> Entry {
     unsafe {
@@ -366,5 +373,20 @@ unsafe extern "C" fn reovim_tui_show_verbose_terminfo(tui: Tui) {
         };
         send(c"nvim_echo", &mut [array(&mut chunks), boolean(true), dict]);
         xfree(text.data.cast());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::decode_cursor_shape_bytes;
+
+    #[test]
+    fn decode_cursor_shape_bytes_cases() {
+        assert_eq!(decode_cursor_shape_bytes(b"block"), Some(0));
+        assert_eq!(decode_cursor_shape_bytes(b"horizontal"), Some(1));
+        assert_eq!(decode_cursor_shape_bytes(b"vertical"), Some(2));
+        assert_eq!(decode_cursor_shape_bytes(b""), None);
+        assert_eq!(decode_cursor_shape_bytes(b"BLOCK"), None);
+        assert_eq!(decode_cursor_shape_bytes(b"underline"), None);
     }
 }

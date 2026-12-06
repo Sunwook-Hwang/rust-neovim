@@ -1488,6 +1488,43 @@ pub struct ItemPrefix {
     pub maximum: i32,
     pub zero_pad: bool,
 }
+fn scan_stl_click_label(bytes: &[u8]) -> Option<usize> {
+    bytes.iter().position(|&byte| byte == b'@')
+}
+
+fn is_allowed_stl_item(allowed: &[u8], item: u8) -> bool {
+    item != 0 && allowed.contains(&item)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct StlExpressionScan {
+    reevaluate: bool,
+    body_start: usize,
+    copy_len: usize,
+    closed: bool,
+}
+
+fn scan_stl_expression_body(bytes: &[u8], max_len: usize) -> StlExpressionScan {
+    let reevaluate = bytes.first() == Some(&b'%');
+    let body_start = usize::from(reevaluate);
+    let mut idx = body_start;
+    let mut copy_len = 0;
+    while idx < bytes.len() && copy_len < max_len {
+        if bytes[idx] == b'}' && (!reevaluate || (idx > 0 && bytes[idx - 1] == b'%')) {
+            break;
+        }
+        idx += 1;
+        copy_len += 1;
+    }
+    let closed = bytes.get(idx) == Some(&b'}');
+    StlExpressionScan {
+        reevaluate,
+        body_start,
+        copy_len,
+        closed,
+    }
+}
+
 /// # Safety
 /// Native format, output, item arrays and group/evaluation state remain valid through parsing.
 /// Returns -1 to stop parsing, 0 to continue with the next format token, or 1 to expand an item.
@@ -1558,17 +1595,17 @@ pub unsafe extern "C" fn reovim_stl_item_prefix(
         if **format == b'@' {
             *format = (*format).add(1);
             let begin = *format;
-            while **format != b'@' && **format != 0 {
-                *format = (*format).add(1);
-            }
-            if **format != b'@' {
+            let tail = core::ffi::CStr::from_ptr(begin.cast()).to_bytes();
+            let Some(label_len) = scan_stl_click_label(tail) else {
+                *format = begin.add(tail.len());
                 return -1;
-            }
+            };
+            *format = begin.add(label_len);
             let item = items.add(*current as usize);
             (*item).kind = 9;
             (*item).start = output;
             (*item).command = if capture_clicks {
-                duplicate_bytes(begin, (*format).offset_from(begin) as usize)
+                duplicate_bytes(begin, label_len)
             } else {
                 ptr::null_mut()
             };
@@ -1602,11 +1639,8 @@ pub unsafe extern "C" fn reovim_stl_item_prefix(
             *evaluation_depth -= 1;
             return 0;
         }
-        let mut allowed = status_hf::allowed_items();
-        while *allowed != 0 && *allowed != **format {
-            allowed = allowed.add(1);
-        }
-        if *allowed == 0 {
+        let allowed = core::ffi::CStr::from_ptr(status_hf::allowed_items().cast()).to_bytes();
+        if !is_allowed_stl_item(allowed, **format) {
             if **format == 0 {
                 return -1;
             }
@@ -1877,21 +1911,18 @@ unsafe fn stl_expression(
     // SAFETY: Caller guarantees valid native window, format, and output pointers.
     unsafe {
         let block_start = (*format).sub(1);
-        let reevaluate = **format == b'%';
         *flag = true;
-        if reevaluate {
-            *format = (*format).add(1);
-        }
+        let max_len = output_end.offset_from(*output).max(0) as usize;
+        let scan = scan_stl_expression_body(
+            core::ffi::CStr::from_ptr((*format).cast()).to_bytes(),
+            max_len,
+        );
+        let reevaluate = scan.reevaluate;
         let begin = *output;
-        while (**format != b'}' || (reevaluate && *(*format).sub(1) != b'%'))
-            && **format != 0
-            && *output < output_end
-        {
-            **output = **format;
-            *output = (*output).add(1);
-            *format = (*format).add(1);
-        }
-        if **format != b'}' {
+        ptr::copy_nonoverlapping((*format).add(scan.body_start), begin, scan.copy_len);
+        *output = begin.add(scan.copy_len);
+        *format = (*format).add(scan.body_start + scan.copy_len);
+        if !scan.closed {
             return false;
         }
         *format = (*format).add(1);
@@ -2918,5 +2949,77 @@ mod layout_tests {
 
         let mut next = StatuscolFormatGuard::take();
         assert!(next.get_mut().capacity() <= MAX_RETAINED_STATUSCOL_FORMAT_CAP);
+    }
+
+    #[test]
+    fn stl_click_label_and_allowed_item_scanning() {
+        assert_eq!(scan_stl_click_label(b"MyFunc@rest"), Some(6));
+        assert_eq!(scan_stl_click_label(b"@empty"), Some(0));
+        assert_eq!(scan_stl_click_label(b"unterminated"), None);
+        assert_eq!(scan_stl_click_label(b""), None);
+
+        assert!(is_allowed_stl_item(b"fFmMrRhHwW", b'f'));
+        assert!(is_allowed_stl_item(b"fFmMrRhHwW", b'W'));
+        assert!(!is_allowed_stl_item(b"fFmMrRhHwW", b'z'));
+        assert!(!is_allowed_stl_item(b"fFmMrRhHwW", 0));
+        assert!(!is_allowed_stl_item(b"", b'f'));
+    }
+
+    #[test]
+    fn stl_expression_body_scanning() {
+        assert_eq!(
+            scan_stl_expression_body(b"v:lnum}tail", 64),
+            StlExpressionScan {
+                reevaluate: false,
+                body_start: 0,
+                copy_len: 6,
+                closed: true,
+            }
+        );
+        assert_eq!(
+            scan_stl_expression_body(b"%v:lnum%}tail", 64),
+            StlExpressionScan {
+                reevaluate: true,
+                body_start: 1,
+                copy_len: 7,
+                closed: true,
+            }
+        );
+        assert_eq!(
+            scan_stl_expression_body(b"%a}b%}rest", 64),
+            StlExpressionScan {
+                reevaluate: true,
+                body_start: 1,
+                copy_len: 4,
+                closed: true,
+            }
+        );
+        assert_eq!(
+            scan_stl_expression_body(b"%unclosed}", 64),
+            StlExpressionScan {
+                reevaluate: true,
+                body_start: 1,
+                copy_len: 9,
+                closed: false,
+            }
+        );
+        assert_eq!(
+            scan_stl_expression_body(b"abcdef}", 3),
+            StlExpressionScan {
+                reevaluate: false,
+                body_start: 0,
+                copy_len: 3,
+                closed: false,
+            }
+        );
+        assert_eq!(
+            scan_stl_expression_body(b"%}", 16),
+            StlExpressionScan {
+                reevaluate: true,
+                body_start: 1,
+                copy_len: 0,
+                closed: true,
+            }
+        );
     }
 }

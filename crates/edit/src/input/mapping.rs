@@ -935,40 +935,71 @@ export!(reovim_map_mode_to_chars,(mode:i32,buffer:*mut u8)->(),_h,{
     }
     *buffer.add(length)=0;
 });
-unsafe fn command_mode(command: *mut *mut u8, force: i32) -> i32 {
-    unsafe {
-        let text = *command;
-        let mode = match *text {
+fn parse_command_mode(bytes: &[u8], force: bool) -> (i32, usize) {
+    let mode = match bytes.first().copied() {
+        Some(b'i') => 16,
+        Some(b'l') => 32,
+        Some(b'c') => 8,
+        Some(b'n') if bytes.get(1) != Some(&b'o') => 1,
+        Some(b'v') => 66,
+        Some(b'x') => 2,
+        Some(b's') => 64,
+        Some(b'o') => 4,
+        Some(b't') => 128,
+        _ => return (if force { 24 } else { 71 }, 0),
+    };
+    (mode, 1)
+}
+
+fn parse_map_mode_string(bytes: &[u8], abbreviation: bool) -> i32 {
+    let bytes = if bytes.is_empty() {
+        b" ".as_slice()
+    } else {
+        bytes
+    };
+    let mut mode = 0i32;
+    for &byte in bytes {
+        mode |= match byte {
             b'i' => 16,
             b'l' => 32,
             b'c' => 8,
-            b'n' if *text.add(1) != b'o' => 1,
-            b'v' => 66,
+            b'n' => 1,
             b'x' => 2,
             b's' => 64,
             b'o' => 4,
             b't' => 128,
-            _ => return if force != 0 { 24 } else { 71 },
+            b'v' => 66,
+            b'!' => 24,
+            b' ' => 71,
+            _ => return 0,
         };
-        *command = text.add(1);
+    }
+    if abbreviation && mode & !24 != 0 {
+        return 0;
+    }
+    if !abbreviation
+        && mode & (mode - 1) != 0
+        && !((mode & 24 != 0 && mode & !24 == 0) || (mode & 71 != 0 && mode & !71 == 0))
+    {
+        return 0;
+    }
+    mode
+}
+
+unsafe fn command_mode(command: *mut *mut u8, force: i32) -> i32 {
+    // SAFETY: `command` points to a valid NUL-terminated command name pointer.
+    unsafe {
+        let text = *command;
+        let bytes = CStr::from_ptr(text.cast()).to_bytes();
+        let (mode, consumed) = parse_command_mode(bytes, force != 0);
+        *command = text.add(consumed);
         mode
     }
 }
 export!(reovim_get_map_mode,(command:*mut *mut u8,force:i32)->i32,_h,{command_mode(command,force)});
 export!(reovim_get_map_mode_string,(string:*const u8,abbreviation:bool)->i32,_h,{
-    let mut cursor=if *string==0 { c" ".as_ptr().cast::<u8>() } else { string };
-    let mut mode=0i32;
-    while *cursor!=0 {
-        mode|=match *cursor {
-            b'i'=>16,b'l'=>32,b'c'=>8,b'n'=>1,b'x'=>2,b's'=>64,b'o'=>4,b't'=>128,b'v'=>66,b'!'=>24,b' '=>71,
-            _=>return 0,
-        };
-        cursor=cursor.add(1);
-    }
-    if abbreviation && mode & !24 !=0 { return 0; }
-    if !abbreviation && mode & (mode-1)!=0
-        && !((mode & 24 !=0 && mode & !24 ==0) || (mode & 71 !=0 && mode & !71 ==0)) { return 0; }
-    mode
+    let bytes = CStr::from_ptr(string.cast()).to_bytes();
+    parse_map_mode_string(bytes, abbreviation)
 });
 export!(reovim_map_clear_mode,(buffer:*mut c_void,mode:i32,local:bool,abbreviation:bool)->(),h,{
     for index in 0..if abbreviation { 1 } else { 256 } {
@@ -1711,3 +1742,35 @@ export!(reovim_modify_keymap,(channel:u64,buffer:i32,unmap:bool,mode:ApiString,l
 
 pub mod entry;
 pub mod retired;
+
+#[cfg(test)]
+mod tests {
+    use super::{parse_command_mode, parse_map_mode_string};
+
+    #[test]
+    fn parse_command_mode_distinguishes_normal_from_noremap_and_defaults() {
+        assert_eq!(parse_command_mode(b"nmap", false), (1, 1));
+        assert_eq!(parse_command_mode(b"n", false), (1, 1));
+        assert_eq!(parse_command_mode(b"noremap", false), (71, 0));
+        assert_eq!(parse_command_mode(b"noremap", true), (24, 0));
+        assert_eq!(parse_command_mode(b"imap", false), (16, 1));
+        assert_eq!(parse_command_mode(b"vmap", false), (66, 1));
+        assert_eq!(parse_command_mode(b"tmap", false), (128, 1));
+        assert_eq!(parse_command_mode(b"", false), (71, 0));
+        assert_eq!(parse_command_mode(b"", true), (24, 0));
+    }
+
+    #[test]
+    fn parse_map_mode_string_validates_combinations_and_abbreviations() {
+        assert_eq!(parse_map_mode_string(b"", false), 71);
+        assert_eq!(parse_map_mode_string(b"", true), 0);
+        assert_eq!(parse_map_mode_string(b"!", false), 24);
+        assert_eq!(parse_map_mode_string(b"!", true), 24);
+        assert_eq!(parse_map_mode_string(b"ic", true), 24);
+        assert_eq!(parse_map_mode_string(b"n", true), 0);
+        assert_eq!(parse_map_mode_string(b"v", false), 66);
+        assert_eq!(parse_map_mode_string(b"nv", false), 67);
+        assert_eq!(parse_map_mode_string(b"ni", false), 0);
+        assert_eq!(parse_map_mode_string(b"z", false), 0);
+    }
+}

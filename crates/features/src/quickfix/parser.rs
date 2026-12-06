@@ -86,167 +86,303 @@ unsafe fn append(mut out: *mut u8, text: &[u8]) -> *mut u8 {
         out
     }
 }
-unsafe fn write(out: *mut u8, text: &[u8]) -> *mut u8 {
-    unsafe {
-        ptr::copy_nonoverlapping(text.as_ptr(), out, text.len());
-        out.add(text.len())
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct EfmState {
+    captures: [i8; 14],
+    prefix: i8,
+    flags: i8,
+    continue_here: i32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct EfmError {
+    code: i32,
+    ch: i32,
+}
+
+fn byte_at(slice: &[u8], index: usize) -> u8 {
+    slice.get(index).copied().unwrap_or(0)
+}
+
+fn efm_specifier_safe(
+    code_byte: u8,
+    next_byte: u8,
+    state: &mut EfmState,
+    index: usize,
+    round: i32,
+    out: &mut Vec<u8>,
+) -> Result<(), EfmError> {
+    if state.captures[index] != 0 {
+        return Err(EfmError {
+            code: 372,
+            ch: i32::from(code_byte),
+        });
+    }
+    if (index != 0 && index < 9 && b"DXOPQ".contains(&(state.prefix as u8)))
+        || (index == 9 && !b"OPQ".contains(&(state.prefix as u8)))
+    {
+        return Err(EfmError {
+            code: 373,
+            ch: i32::from(code_byte),
+        });
+    }
+    state.captures[index] = round.wrapping_add(1) as i8;
+    out.extend_from_slice(b"\\(");
+    if code_byte == b'f' && next_byte != 0 {
+        out.extend_from_slice(if !matches!(next_byte, b'\\' | b'%') {
+            b".\\{-1,}"
+        } else {
+            b"\\f\\+"
+        });
+    } else {
+        out.extend_from_slice(PATTERNS[index]);
+    }
+    out.extend_from_slice(b"\\)");
+    Ok(())
+}
+
+fn efm_scanf_safe(
+    full: &[u8],
+    pos: &mut usize,
+    end: usize,
+    out: &mut Vec<u8>,
+) -> Result<(), EfmError> {
+    let mut i = *pos;
+    let first = byte_at(full, i);
+    if !matches!(first, b'[' | b'\\') {
+        return Err(EfmError {
+            code: 375,
+            ch: i32::from(first),
+        });
+    }
+    out.push(first);
+    if first == b'[' {
+        if byte_at(full, i + 1) == b'^' {
+            i += 1;
+            out.push(byte_at(full, i));
+        }
+        if i < end {
+            i += 1;
+            out.push(byte_at(full, i));
+            while i < end {
+                i += 1;
+                let b = byte_at(full, i);
+                out.push(b);
+                if b == b']' {
+                    break;
+                }
+            }
+            if i == end {
+                return Err(EfmError { code: 374, ch: 0 });
+            }
+        }
+    } else if i < end {
+        i += 1;
+        out.push(byte_at(full, i));
+    }
+    out.extend_from_slice(b"\\+");
+    *pos = i;
+    Ok(())
+}
+
+fn efm_prefix_safe(full: &[u8], pos: &mut usize, state: &mut EfmState) -> Result<(), EfmError> {
+    let mut i = *pos;
+    let mut b = byte_at(full, i);
+    if matches!(b, b'+' | b'-') {
+        state.flags = b as i8;
+        i += 1;
+        b = byte_at(full, i);
+    }
+    if b"DXAEWINCZGOPQ".contains(&b) {
+        state.prefix = b as i8;
+        *pos = i;
+        Ok(())
+    } else {
+        Err(EfmError {
+            code: 376,
+            ch: i32::from(b),
+        })
     }
 }
+
+fn compile_efm_pattern(full: &[u8], len: usize, state: &mut EfmState) -> Result<Vec<u8>, EfmError> {
+    let mut out = Vec::with_capacity(len * 2 + 16);
+    out.push(b'^');
+    let mut round = 0;
+    let mut i = 0;
+    while i < len {
+        let mut b = byte_at(full, i);
+        if b == b'%' {
+            i += 1;
+            let code = byte_at(full, i);
+            if let Some(idx) = CODES.iter().position(|&c| c == code) {
+                efm_specifier_safe(code, byte_at(full, i + 1), state, idx, round, &mut out)?;
+                round += 1;
+            } else if code == b'*' {
+                i += 1;
+                efm_scanf_safe(full, &mut i, len, &mut out)?;
+            } else if b"%\\.^$~[".contains(&code) {
+                out.push(code);
+            } else if code == b'#' {
+                out.push(b'*');
+            } else if code == b'>' {
+                state.continue_here = 1;
+            } else if i == 1 {
+                efm_prefix_safe(full, &mut i, state)?;
+            } else {
+                return Err(EfmError {
+                    code: 377,
+                    ch: i32::from(code),
+                });
+            }
+        } else {
+            if b == b'\\' && i + 1 < len {
+                i += 1;
+                b = byte_at(full, i);
+            } else if b".*^$~[".contains(&b) {
+                out.push(b'\\');
+            }
+            if b != 0 {
+                out.push(b);
+            }
+        }
+        i += 1;
+    }
+    out.push(b'$');
+    Ok(out)
+}
+
+fn efm_part_length(input: &[u8]) -> usize {
+    let mut i = 0;
+    while i < input.len() {
+        match input[i] {
+            b',' => break,
+            b'\\' => {
+                i += 1;
+                if i < input.len() {
+                    i += 1;
+                }
+            }
+            _ => i += 1,
+        }
+    }
+    i
+}
+
 unsafe fn specifier(
     input: *const u8,
-    mut output: *mut u8,
+    output: *mut u8,
     info: *mut Format,
     index: i32,
     round: i32,
 ) -> *mut u8 {
+    // SAFETY: `input` is a NUL-terminated errorformat tail, `info` is a live `Format`,
+    // and `output` has capacity allocated by `buffer_size`.
     unsafe {
-        let idx = index as usize;
-        if (*info).captures[idx] != 0 {
-            parser_error(372, i32::from(*input));
-            return ptr::null_mut();
-        }
-        if (index != 0 && index < 9 && b"DXOPQ".contains(&((*info).prefix as u8)))
-            || (index == 9 && !b"OPQ".contains(&((*info).prefix as u8)))
-        {
-            parser_error(373, i32::from(*input));
-            return ptr::null_mut();
-        }
-        (*info).captures[idx] = round.wrapping_add(1) as i8;
-        output = write(output, b"\\(");
-        if *input == b'f' && *input.add(1) != 0 {
-            output = append(
-                output,
-                if !matches!(*input.add(1), b'\\' | b'%') {
-                    b".\\{-1,}"
-                } else {
-                    b"\\f\\+"
-                },
-            );
-        } else {
-            output = append(output, PATTERNS[idx]);
-        }
-        write(output, b"\\)")
-    }
-}
-unsafe fn scanf(slot: *mut *const u8, base: *const u8, len: i32, mut output: *mut u8) -> *mut u8 {
-    unsafe {
-        let mut p = *slot;
-        let end = base.add(len as usize);
-        if matches!(*p, b'[' | b'\\') {
-            let first = *p;
-            *output = first;
-            output = output.add(1);
-            if first == b'[' {
-                if *p.add(1) == b'^' {
-                    p = p.add(1);
-                    *output = *p;
-                    output = output.add(1);
-                }
-                if p < end {
-                    p = p.add(1);
-                    *output = *p;
-                    output = output.add(1);
-                    while p < end {
-                        p = p.add(1);
-                        *output = *p;
-                        output = output.add(1);
-                        if *p == b']' {
-                            break;
-                        }
-                    }
-                    if p == end {
-                        parser_error(374, 0);
-                        return ptr::null_mut();
-                    }
-                }
-            } else if p < end {
-                p = p.add(1);
-                *output = *p;
-                output = output.add(1);
+        let mut state = EfmState {
+            captures: (*info).captures,
+            prefix: (*info).prefix,
+            flags: (*info).flags,
+            continue_here: (*info).continue_here,
+        };
+        let code_byte = *input;
+        let next_byte = if code_byte == 0 { 0 } else { *input.add(1) };
+        let mut buf = Vec::with_capacity(16);
+        let result = efm_specifier_safe(
+            code_byte,
+            next_byte,
+            &mut state,
+            index as usize,
+            round,
+            &mut buf,
+        );
+        (*info).captures = state.captures;
+        match result {
+            Ok(()) => {
+                ptr::copy_nonoverlapping(buf.as_ptr(), output, buf.len());
+                output.add(buf.len())
             }
-            output = write(output, b"\\+");
-        } else {
-            parser_error(375, i32::from(*p));
-            return ptr::null_mut();
-        }
-        *slot = p;
-        output
-    }
-}
-unsafe fn prefix(mut p: *const u8, info: *mut Format) -> *const u8 {
-    unsafe {
-        if matches!(*p, b'+' | b'-') {
-            (*info).flags = *p as i8;
-            p = p.add(1);
-        }
-        if b"DXAEWINCZGOPQ".contains(&*p) {
-            (*info).prefix = *p as i8;
-        } else {
-            parser_error(376, i32::from(*p));
-            return ptr::null();
-        }
-        p
-    }
-}
-unsafe fn compile_pattern(base: *const u8, len: i32, info: *mut Format, mut out: *mut u8) -> i32 {
-    unsafe {
-        *out = b'^';
-        out = out.add(1);
-        let mut round = 0;
-        let mut p = base;
-        let end = base.add(len as usize);
-        while p < end {
-            if *p == b'%' {
-                p = p.add(1);
-                if let Some(i) = CODES.iter().position(|c| *c == *p) {
-                    out = specifier(p, out, info, i as i32, round);
-                    if out.is_null() {
-                        return 0;
-                    }
-                    round += 1;
-                } else if *p == b'*' {
-                    p = p.add(1);
-                    out = scanf(&mut p, base, len, out);
-                    if out.is_null() {
-                        return 0;
-                    }
-                } else if b"%\\.^$~[".contains(&*p) {
-                    *out = *p;
-                    out = out.add(1);
-                } else if *p == b'#' {
-                    *out = b'*';
-                    out = out.add(1);
-                } else if *p == b'>' {
-                    (*info).continue_here = 1;
-                } else if p == base.add(1) {
-                    p = prefix(p, info);
-                    if p.is_null() {
-                        return 0;
-                    }
-                } else {
-                    parser_error(377, i32::from(*p));
-                    return 0;
-                }
-            } else {
-                if *p == b'\\' && p.add(1) < end {
-                    p = p.add(1);
-                } else if b".*^$~[".contains(&*p) {
-                    *out = b'\\';
-                    out = out.add(1);
-                }
-                if *p != 0 {
-                    *out = *p;
-                    out = out.add(1);
-                }
+            Err(err) => {
+                parser_error(err.code, err.ch);
+                ptr::null_mut()
             }
-            p = p.add(1);
         }
-        *out = b'$';
-        *out.add(1) = 0;
-        1
+    }
+}
+unsafe fn scanf(slot: *mut *const u8, base: *const u8, len: i32, output: *mut u8) -> *mut u8 {
+    // SAFETY: `base` is NUL-terminated with `*slot` inside `base..=base+len`, and `output`
+    // has capacity allocated by `buffer_size`.
+    unsafe {
+        let full = core::ffi::CStr::from_ptr(base.cast()).to_bytes();
+        let mut pos = (*slot).offset_from(base) as usize;
+        let mut buf = Vec::with_capacity(16);
+        match efm_scanf_safe(full, &mut pos, len as usize, &mut buf) {
+            Ok(()) => {
+                ptr::copy_nonoverlapping(buf.as_ptr(), output, buf.len());
+                *slot = base.add(pos);
+                output.add(buf.len())
+            }
+            Err(err) => {
+                parser_error(err.code, err.ch);
+                ptr::null_mut()
+            }
+        }
+    }
+}
+unsafe fn prefix(p: *const u8, info: *mut Format) -> *const u8 {
+    // SAFETY: `p` is a NUL-terminated errorformat tail and `info` is a live `Format`.
+    unsafe {
+        let full = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
+        let mut pos = 0;
+        let mut state = EfmState {
+            captures: (*info).captures,
+            prefix: (*info).prefix,
+            flags: (*info).flags,
+            continue_here: (*info).continue_here,
+        };
+        let result = efm_prefix_safe(full, &mut pos, &mut state);
+        (*info).flags = state.flags;
+        (*info).prefix = state.prefix;
+        match result {
+            Ok(()) => p.add(pos),
+            Err(err) => {
+                parser_error(err.code, err.ch);
+                ptr::null()
+            }
+        }
+    }
+}
+unsafe fn compile_pattern(base: *const u8, len: i32, info: *mut Format, out: *mut u8) -> i32 {
+    // SAFETY: `base` is a NUL-terminated errorformat string of at least `len` bytes,
+    // `info` is a live `Format`, and `out` has capacity from `buffer_size`.
+    unsafe {
+        let full = core::ffi::CStr::from_ptr(base.cast()).to_bytes();
+        let mut state = EfmState {
+            captures: (*info).captures,
+            prefix: (*info).prefix,
+            flags: (*info).flags,
+            continue_here: (*info).continue_here,
+        };
+        let result = compile_efm_pattern(full, len as usize, &mut state);
+        (*info).captures = state.captures;
+        (*info).prefix = state.prefix;
+        (*info).flags = state.flags;
+        (*info).continue_here = state.continue_here;
+        match result {
+            Ok(compiled) => {
+                ptr::copy_nonoverlapping(compiled.as_ptr(), out, compiled.len());
+                *out.add(compiled.len()) = 0;
+                1
+            }
+            Err(err) => {
+                parser_error(err.code, err.ch);
+                0
+            }
+        }
     }
 }
 unsafe fn free_formats(slot: *mut *mut Format) {
+    // SAFETY: `*slot` is a valid singly-linked list of `Format` nodes allocated by `parse`.
     unsafe {
         while !(*slot).is_null() {
             let f = *slot;
@@ -258,43 +394,14 @@ unsafe fn free_formats(slot: *mut *mut Format) {
     }
 }
 unsafe fn buffer_size(input: *const u8) -> usize {
+    // SAFETY: `input` is a NUL-terminated errorformat string.
     unsafe {
         42 + (crate::text::length(input) << 2) + PATTERNS.iter().map(|p| p.len()).sum::<usize>() + 2
     }
 }
-unsafe fn part_length(mut input: *const u8) -> i32 {
-    unsafe {
-        let base = input;
-        let mut literals = 0;
-        while !matches!(*input, 0 | b',') {
-            if *input == b'\\' {
-                if *input.add(1) != 0 {
-                    input = input.add(1);
-                }
-                literals = 0;
-            } else if literals == 8 {
-                let comma = crate::text::reovim_text_find_nul(input, b',' as _).cast_const();
-                input = comma;
-                if *comma == 0 {
-                    break;
-                }
-                let mut slash = comma;
-                while slash > base && *slash.sub(1) == b'\\' {
-                    slash = slash.sub(1);
-                }
-                if comma.offset_from(slash) % 2 == 0 {
-                    break;
-                }
-                input = comma.add(1);
-                literals = 0;
-                continue;
-            } else {
-                literals += 1;
-            }
-            input = input.add(1);
-        }
-        input.offset_from(base) as i32
-    }
+unsafe fn part_length(input: *const u8) -> i32 {
+    // SAFETY: `input` is a NUL-terminated errorformat string.
+    unsafe { efm_part_length(core::ffi::CStr::from_ptr(input.cast()).to_bytes()) as i32 }
 }
 unsafe fn parse(mut input: *mut u8) -> *mut Format {
     unsafe {
@@ -649,5 +756,55 @@ pub unsafe extern "C" fn reovim_qf_field_r(
     index: i32,
     out: *mut *mut u8,
 ) -> i32 {
+    // SAFETY: Caller provides valid regex match and output slot.
     unsafe { tail(m, index, out) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{EfmError, EfmState, compile_efm_pattern, efm_part_length};
+
+    #[test]
+    fn efm_part_length_respects_backslash_escaped_commas() {
+        assert_eq!(efm_part_length(b""), 0);
+        assert_eq!(efm_part_length(b"%f:%l:%m,%f:%m"), 8);
+        assert_eq!(efm_part_length(b"foo\\,bar,baz"), 8);
+        assert_eq!(efm_part_length(b"foo\\\\,bar"), 5);
+        assert_eq!(efm_part_length(b"trailing\\"), 9);
+    }
+
+    #[test]
+    fn efm_compile_pattern_builds_regex_and_reports_errors() {
+        let mut state = EfmState::default();
+        let regex = compile_efm_pattern(b"%f:%l:%c: %m", 12, &mut state).unwrap();
+        assert_eq!(
+            regex,
+            b"^\\(.\\{-1,}\\):\\(\\d\\+\\):\\(\\d\\+\\): \\(.\\+\\)$"
+        );
+        assert_eq!(state.captures[0], 1); // %f
+        assert_eq!(state.captures[3], 2); // %l
+        assert_eq!(state.captures[5], 3); // %c
+        assert_eq!(state.captures[8], 4); // %m
+
+        let mut dup_state = EfmState::default();
+        assert_eq!(
+            compile_efm_pattern(b"%l:%l", 5, &mut dup_state),
+            Err(EfmError {
+                code: 372,
+                ch: i32::from(b'l')
+            })
+        );
+
+        let mut bracket_state = EfmState::default();
+        assert_eq!(
+            compile_efm_pattern(b"%*[a-z", 6, &mut bracket_state),
+            Err(EfmError { code: 374, ch: 0 })
+        );
+
+        let mut prefix_state = EfmState::default();
+        let prefixed = compile_efm_pattern(b"%-Gignore.%#", 12, &mut prefix_state).unwrap();
+        assert_eq!(prefixed, b"^ignore\\.*$");
+        assert_eq!(prefix_state.flags, b'-' as i8);
+        assert_eq!(prefix_state.prefix, b'G' as i8);
+    }
 }

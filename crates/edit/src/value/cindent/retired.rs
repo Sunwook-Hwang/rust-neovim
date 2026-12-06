@@ -122,9 +122,6 @@ pub(super) static reovim_cindent_match_pos: SyncCell<Position> = SyncCell::new(N
 pub(super) unsafe fn findmatch_back(what: i32, maxtravel: i64) -> *mut Position {
     unsafe { findmatchlimit(ptr::null_mut(), what, FM_BACKWARD, maxtravel) }
 }
-pub(super) unsafe fn line(lnum: i32) -> *mut u8 {
-    unsafe { ml_get(lnum) }
-}
 pub(super) unsafe fn option_part(
     option: *mut *mut u8,
     buf: *mut u8,
@@ -132,9 +129,6 @@ pub(super) unsafe fn option_part(
     sep: *const u8,
 ) -> usize {
     unsafe { copy_option_part(option, buf, maxlen, sep.cast_mut()) }
-}
-pub(super) unsafe fn ptr2len(p: *const u8) -> i32 {
-    unsafe { utfc_ptr2len(p) }
 }
 pub(super) unsafe fn vcol(fp: *mut Position) -> i32 {
     let mut col = 0;
@@ -149,38 +143,11 @@ pub(super) unsafe fn vcol(fp: *mut Position) -> i32 {
     };
     col
 }
-pub(super) unsafe fn sw_value(buf: *mut c_void) -> i32 {
-    unsafe { get_sw_value(buf) }
-}
 pub(super) unsafe fn getdigits(pp: *mut *mut u8) -> i32 {
     unsafe { getdigits_int(pp, true, 0) }
 }
-pub(super) unsafe fn atoi_(p: *const u8) -> i32 {
-    unsafe { atoi(p) }
-}
-pub(super) unsafe fn check_linecomment_(line: *const u8) -> i32 {
-    unsafe { check_linecomment(line.cast_mut()) }
-}
-pub(super) unsafe fn strsize(s: *const u8) -> i32 {
-    unsafe { vim_strsize(s) }
-}
-pub(super) unsafe fn special_key_code(name: *const u8) -> i32 {
-    unsafe { get_special_key_code(name) }
-}
-pub(super) unsafe fn strnicmp(a: *const u8, b: *const u8, n: usize) -> i32 {
-    unsafe { mb_strnicmp(a, b, n) }
-}
 pub(super) unsafe fn prevptr(line: *const u8, p: *const u8) -> *const u8 {
     unsafe { mb_prevptr(line.cast_mut(), p.cast_mut()) }
-}
-pub(super) unsafe fn iswordp(p: *const u8) -> bool {
-    unsafe { vim_iswordp(p) }
-}
-pub(super) unsafe fn tolower_(c: i32) -> i32 {
-    unsafe { tolower(c) }
-}
-pub(super) unsafe fn whitecols() -> i32 {
-    unsafe { getwhitecols_curline() as i32 }
 }
 pub(crate) unsafe extern "C" fn get_c_indent_c() -> i32 {
     unsafe { get_c_indent() }
@@ -202,9 +169,6 @@ pub(super) unsafe fn findmatchlimit_(what: i32, flags: i32, maxtravel: i64) -> *
 }
 pub(super) unsafe fn findmatch_any(maxtravel: i64) -> *mut Position {
     unsafe { findmatchlimit(ptr::null_mut(), 0, 0, maxtravel) }
-}
-pub(super) unsafe fn pos_ptr(pos: *mut Position) -> *mut u8 {
-    unsafe { ml_get_pos(pos) }
 }
 
 // Entry points `indent_c.c` exported, with their C names and signatures.

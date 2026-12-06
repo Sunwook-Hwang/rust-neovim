@@ -70,30 +70,56 @@ unsafe fn prefix(text: *const u8, expected: &[u8]) -> bool {
         true
     }
 }
+fn parse_tag_line_spans(line: &[u8]) -> Option<(usize, usize, usize)> {
+    let name_end = line.iter().position(|&b| b == b'\t')?;
+    let filename_start = name_end + 1;
+    let filename_rel = line[filename_start..].iter().position(|&b| b == b'\t')?;
+    let filename_end = filename_start + filename_rel;
+    let command_start = filename_end + 1;
+    if command_start >= line.len() {
+        return None;
+    }
+    Some((name_end, filename_end, command_start))
+}
+
+fn is_static_tag_command(command: &[u8]) -> bool {
+    let mut rest = command;
+    while let Some(tab) = rest.iter().position(|&b| b == b'\t') {
+        rest = &rest[tab + 1..];
+        if rest.starts_with(b"file:") {
+            return true;
+        }
+    }
+    false
+}
+
+fn compare_ascii_nocase(left: &[u8], right: &[u8], count: usize) -> i32 {
+    for i in 0..count {
+        let l = left.get(i).copied().unwrap_or(0);
+        let r = right.get(i).copied().unwrap_or(0);
+        let difference = i32::from(l.to_ascii_uppercase()) - i32::from(r.to_ascii_uppercase());
+        if difference != 0 {
+            return difference;
+        }
+        if l == 0 {
+            break;
+        }
+    }
+    0
+}
+
 unsafe fn parse_line(line: *mut u8, t: *mut Pointers) -> i32 {
+    // SAFETY: `line` is a NUL-terminated tag line buffer and `t` is a live `Pointers` struct.
     unsafe {
         (*t).name = line;
-        let mut p = find(line, b'\t');
-        if p.is_null() {
+        let bytes = core::ffi::CStr::from_ptr(line.cast()).to_bytes();
+        let Some((name_end, filename_end, command_start)) = parse_tag_line_spans(bytes) else {
             return 0;
-        }
-        (*t).name_end = p;
-        if *p != 0 {
-            p = p.add(1);
-        }
-        (*t).filename = p;
-        p = find(p, b'\t');
-        if p.is_null() {
-            return 0;
-        }
-        (*t).filename_end = p;
-        if *p != 0 {
-            p = p.add(1);
-        }
-        if *p == 0 {
-            return 0;
-        }
-        (*t).command = p;
+        };
+        (*t).name_end = line.add(name_end);
+        (*t).filename = line.add(name_end + 1);
+        (*t).filename_end = line.add(filename_end);
+        (*t).command = line.add(command_start);
         1
     }
 }
@@ -208,36 +234,18 @@ unsafe fn parse_match(mut line: *mut u8, t: *mut Pointers) -> i32 {
     }
 }
 unsafe fn static_tag(t: *const Pointers) -> bool {
+    // SAFETY: `(*t).command` is a valid NUL-terminated C string from a parsed tag line.
     unsafe {
-        let mut p = (*t).command;
-        loop {
-            p = find(p, b'\t');
-            if p.is_null() {
-                return false;
-            }
-            p = p.add(1);
-            if prefix(p, b"file:") {
-                return true;
-            }
-        }
+        let command = core::ffi::CStr::from_ptr((*t).command.cast()).to_bytes();
+        is_static_tag_command(command)
     }
 }
-unsafe fn compare(mut left: *const u8, mut right: *const u8, mut count: usize) -> i32 {
+unsafe fn compare(left: *const u8, right: *const u8, count: usize) -> i32 {
+    // SAFETY: `left` and `right` are valid NUL-terminated C strings.
     unsafe {
-        while count > 0 {
-            let difference =
-                (*left).to_ascii_uppercase() as i32 - (*right).to_ascii_uppercase() as i32;
-            if difference != 0 {
-                return difference;
-            }
-            if *left == 0 {
-                break;
-            }
-            left = left.add(1);
-            right = right.add(1);
-            count -= 1;
-        }
-        0
+        let l = core::ffi::CStr::from_ptr(left.cast()).to_bytes();
+        let r = core::ffi::CStr::from_ptr(right.cast()).to_bytes();
+        compare_ascii_nocase(l, r, count)
     }
 }
 unsafe fn prepare(p: *mut Pattern, has_regex: bool) {
@@ -313,3 +321,38 @@ pub mod jump;
 
 pub mod controller;
 pub mod retired;
+
+#[cfg(test)]
+mod tests {
+    use super::{compare_ascii_nocase, is_static_tag_command, parse_tag_line_spans};
+
+    #[test]
+    fn tag_line_spans_parses_three_fields_and_rejects_malformed() {
+        assert_eq!(
+            parse_tag_line_spans(b"my_func\tsrc/lib.rs\t/^fn my_func/;\""),
+            Some((7, 18, 19))
+        );
+        assert_eq!(parse_tag_line_spans(b""), None);
+        assert_eq!(parse_tag_line_spans(b"no_tabs"), None);
+        assert_eq!(parse_tag_line_spans(b"only_one\ttab"), None);
+        assert_eq!(parse_tag_line_spans(b"empty_cmd\tfile.rs\t"), None);
+    }
+
+    #[test]
+    fn static_tag_command_detects_tab_file_marker() {
+        assert!(is_static_tag_command(b"/^static fn foo/;\t\"\tf\tfile:"));
+        assert!(is_static_tag_command(b"12;\"\tfile:foo.c"));
+        assert!(!is_static_tag_command(b"/^fn foo/;\"\tf"));
+        assert!(!is_static_tag_command(b"file:not_after_tab"));
+        assert!(!is_static_tag_command(b""));
+    }
+
+    #[test]
+    fn compare_ascii_nocase_handles_case_and_prefix_bounds() {
+        assert_eq!(compare_ascii_nocase(b"FooBar", b"foobar", 6), 0);
+        assert_eq!(compare_ascii_nocase(b"FooBar", b"foobaz", 5), 0);
+        assert!(compare_ascii_nocase(b"FooBar", b"foobaz", 6) < 0);
+        assert!(compare_ascii_nocase(b"foo", b"fo", 5) > 0);
+        assert_eq!(compare_ascii_nocase(b"", b"", 4), 0);
+    }
+}

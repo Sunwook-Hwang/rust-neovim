@@ -14,8 +14,8 @@ use core::{
 };
 
 pub(super) use crate::command::ex_docmd_retired::handle_did_throw;
-use crate::cursor::retired::entry_get_cursor_line_ptr as get_cursor_line_ptr;
-use crate::input::edit::retired::entry_get_nolist_virtcol as get_nolist_virtcol;
+pub(crate) use crate::cursor::retired::entry_get_cursor_line_ptr as get_cursor_line_ptr;
+pub(crate) use crate::input::edit::retired::entry_get_nolist_virtcol as get_nolist_virtcol;
 pub(super) use crate::input::edit::retired::{
     entry_backspace_until_column as backspace_until_column, entry_beginline as beginline,
     entry_replace_join as replace_join, entry_replace_push_nul as replace_push_nul,
@@ -30,9 +30,10 @@ pub(super) use crate::regex::{
 use crate::startup::globals_retired::{IObuff, e_interr, e_modifiable, e_resulting_text_too_long};
 pub(super) use crate::storage::change::retired::{changed_bytes, ins_bytes, ins_str};
 use crate::storage::change::retired::{changed_lines, get_leader_len};
-use crate::storage::memline::native::{
-    ml_get as ml_get_unwind, ml_get_buf, ml_get_buf as ml_get_buf_unwind, ml_get_buf_len,
+pub(crate) use crate::storage::memline::native::{
+    ml_get as ml_get_unwind, ml_get_buf as ml_get_buf_unwind,
 };
+use crate::storage::memline::native::{ml_get_buf, ml_get_buf_len};
 use crate::storage::undo::retired::{
     entry_u_clearline as u_clearline, entry_u_savecommon as u_savecommon,
 };
@@ -42,14 +43,14 @@ pub(super) use crate::storage::undo::retired::{
 pub(super) use crate::text::vim_strsize;
 use crate::upcalls_l4_display::reovim_upcall_l4d_em_splice_cols as extmark_splice_cols;
 use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later as redraw_curbuf_later;
-use crate::value::cindent::retired::native_in_cinkeys as in_cinkeys;
+pub(crate) use crate::value::cindent::retired::native_in_cinkeys as in_cinkeys;
 pub(super) use crate::value::cindent::retired::{
     native_cindent_on as cindent_on, native_do_c_expr_indent as do_c_expr_indent,
 };
 use crate::value::expression::entry_tv_get_lnum as tv_get_lnum;
 use crate::value::expression::evaluator::vars::set_vim_var_nr;
 pub(super) use crate::value::expression::text::retired::entry_byte2cells as byte2cells;
-use crate::value::expression::text::retired::entry_getwhitecols_curline as getwhitecols_curline;
+pub(crate) use crate::value::expression::text::retired::entry_getwhitecols_curline as getwhitecols_curline;
 use crate::value::operators::retired::shift_line;
 use crate::value::textformat::retired::entry_has_format_option as has_format_option;
 
@@ -113,10 +114,10 @@ pub(super) const EX_LINE2: usize = 88;
 const _: () =
     assert!(size_of::<CharacterSizeContext>() == 256 && align_of::<CharacterSizeContext>() == 8);
 
-unsafe fn curbuf() -> *mut c_void {
+pub(crate) unsafe fn curbuf() -> *mut c_void {
     unsafe { *(&raw const crate::startup::globals_retired::curbuf).cast::<*mut c_void>() }
 }
-unsafe fn curwin() -> *mut c_void {
+pub(crate) unsafe fn curwin() -> *mut c_void {
     unsafe { *(&raw const crate::startup::globals_retired::curwin).cast::<*mut c_void>() }
 }
 
@@ -271,12 +272,6 @@ pub(super) unsafe extern "C" fn native_text_too_long() {
 }
 
 // Direct helpers for indent_options (previously IndentOptionHost).
-pub(crate) unsafe fn current_buf() -> *mut c_void {
-    unsafe { curbuf() }
-}
-pub(crate) unsafe fn current_win() -> *mut c_void {
-    unsafe { curwin() }
-}
 pub(crate) unsafe fn paste_flag() -> i32 {
     unsafe { *(&raw const crate::startup::globals_retired::p_paste).cast::<i32>() }
 }
@@ -287,36 +282,9 @@ pub(crate) unsafe fn set_got_int_if_not_try() {
         }
     }
 }
-pub(crate) unsafe fn nolist_virtcol() -> i32 {
-    unsafe { get_nolist_virtcol() }
-}
-pub(crate) unsafe fn whitecols_curline() -> isize {
-    unsafe { getwhitecols_curline() }
-}
-pub(crate) unsafe fn cursor_line() -> *mut u8 {
-    unsafe { get_cursor_line_ptr() }
-}
-pub(crate) unsafe fn option_in_cinkeys(key: i32, when: i32, empty: bool) -> bool {
-    unsafe { in_cinkeys(key, when, empty) }
-}
-pub(crate) unsafe fn option_tabstop_at(col: i32, ts: i64, vts: *const i32, left: bool) -> i32 {
-    unsafe { native_option_tabstop_at(col, ts, vts, left) }
-}
-pub(crate) unsafe fn option_size(p: *const u8, ts: i64, vts: *mut i32) -> i32 {
-    unsafe { native_option_size(p, ts, vts) }
-}
-pub(crate) unsafe fn option_line(line: i32) -> *mut u8 {
-    unsafe { native_option_line(line) }
-}
-pub(crate) unsafe fn option_buf_line(buf: *mut c_void, line: i32) -> *mut u8 {
-    unsafe { native_option_buf_line(buf, line) }
-}
-pub(crate) unsafe fn option_too_long() {
-    unsafe { native_option_too_long() }
-}
 
 // reovim_indent_option_host callbacks
-unsafe extern "C" fn native_option_tabstop_at(
+pub(crate) unsafe extern "C" fn native_option_tabstop_at(
     col: i32,
     ts: i64,
     vts: *const i32,
@@ -324,7 +292,7 @@ unsafe extern "C" fn native_option_tabstop_at(
 ) -> i32 {
     unsafe { crate::regex::reovim_tabstop_at(col, ts, vts, left) }
 }
-unsafe extern "C" fn native_option_size(p: *const u8, ts: i64, vts: *mut i32) -> i32 {
+pub(crate) unsafe extern "C" fn native_option_size(p: *const u8, ts: i64, vts: *mut i32) -> i32 {
     unsafe { super::indent_size_ts(p, ts, vts) }
 }
 unsafe extern "C-unwind" fn native_option_line(line: i32) -> *mut u8 {
@@ -333,7 +301,7 @@ unsafe extern "C-unwind" fn native_option_line(line: i32) -> *mut u8 {
 unsafe extern "C-unwind" fn native_option_buf_line(buf: *mut c_void, line: i32) -> *mut u8 {
     unsafe { ml_get_buf_unwind(buf, line) }
 }
-unsafe extern "C-unwind" fn native_option_too_long() {
+pub(crate) unsafe extern "C-unwind" fn native_option_too_long() {
     unsafe {
         emsg((&raw const e_resulting_text_too_long).cast());
     }
@@ -409,9 +377,7 @@ entry!("tabstop_fromto",entry_tabstop_fromto,(start:i32,end:i32,ts:i32,vts:*cons
 entry!("tabstop_copy",entry_tabstop_copy,(old:*const i32)->*mut i32,crate::regex::reovim_tabstop_copy(old));
 entry!("tabstop_count",entry_tabstop_count,(ts:*mut i32)->i32,crate::regex::reovim_tabstop_count(ts));
 entry!("tabstop_first",entry_tabstop_first,(ts:*mut i32)->i32,crate::regex::reovim_tabstop_first(ts));
-pub(super) unsafe fn tabstop_eq(ts1: *const i32, ts2: *const i32) -> bool {
-    unsafe { crate::regex::reovim_tabstop_eq(ts1, ts2) }
-}
+pub(super) use crate::regex::reovim_tabstop_eq as tabstop_eq;
 entry!("get_sw_value",entry_get_sw_value,(b:Buffer)->i32,options::get_sw_value(b));
 entry!("get_sw_value_indent",entry_get_sw_value_indent,(b:Buffer,left:bool)->i32,
     options::get_sw_value_indent(b,left));

@@ -15,7 +15,7 @@ pub(crate) unsafe fn get_sw_value_col(b: *mut c_void, col: i32, left: bool) -> i
         if sw != 0 {
             sw as i32
         } else {
-            retired::option_tabstop_at(
+            retired::native_option_tabstop_at(
                 col,
                 reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
                     .read(reovim_state::typed_refs::buf::TABSTOP_VALUE),
@@ -32,15 +32,15 @@ pub(crate) unsafe fn get_sw_value(b: *mut c_void) -> i32 {
 
 unsafe fn get_sw_value_pos(b: *mut c_void, pos: *mut Position, left: bool) -> i32 {
     unsafe {
-        let cursor = retired::current_win()
+        let cursor = retired::curwin()
             .cast::<u8>()
             .add(retired::W_CURSOR)
             .cast::<Position>();
         let saved = *cursor;
         *cursor = *pos;
-        let sw = get_sw_value_col(b, retired::nolist_virtcol(), left);
+        let sw = get_sw_value_col(b, retired::get_nolist_virtcol(), left);
         // The window is still current: the callback only measures the line.
-        let cursor = retired::current_win()
+        let cursor = retired::curwin()
             .cast::<u8>()
             .add(retired::W_CURSOR)
             .cast::<Position>();
@@ -51,20 +51,19 @@ unsafe fn get_sw_value_pos(b: *mut c_void, pos: *mut Position, left: bool) -> i3
 
 pub(crate) unsafe fn get_sw_value_indent(b: *mut c_void, left: bool) -> i32 {
     unsafe {
-        let mut pos =
-            reovim_state::typed_refs::WindowRef::from_raw_unchecked(retired::current_win())
-                .read(reovim_state::typed_refs::win::CURSOR);
-        pos.col = retired::whitecols_curline() as i32;
+        let mut pos = reovim_state::typed_refs::WindowRef::from_raw_unchecked(retired::curwin())
+            .read(reovim_state::typed_refs::win::CURSOR);
+        pos.col = retired::getwhitecols_curline() as i32;
         get_sw_value_pos(b, &raw mut pos, left)
     }
 }
 
 pub(crate) unsafe fn get_sts_value() -> i32 {
     unsafe {
-        let sts = reovim_state::typed_refs::BufferRef::from_raw_unchecked(retired::current_buf())
+        let sts = reovim_state::typed_refs::BufferRef::from_raw_unchecked(retired::curbuf())
             .read(reovim_state::typed_refs::buf::SOFT_TABSTOP);
         if sts < 0 {
-            get_sw_value(retired::current_buf())
+            get_sw_value(retired::curbuf())
         } else {
             sts as i32
         }
@@ -73,7 +72,7 @@ pub(crate) unsafe fn get_sts_value() -> i32 {
 
 unsafe fn buffer_indent(b: *mut c_void, line: *mut u8) -> i32 {
     unsafe {
-        retired::option_size(
+        retired::native_option_size(
             line,
             reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
                 .read(reovim_state::typed_refs::buf::TABSTOP_VALUE),
@@ -83,21 +82,24 @@ unsafe fn buffer_indent(b: *mut c_void, line: *mut u8) -> i32 {
 }
 
 pub(crate) unsafe fn get_indent() -> i32 {
-    unsafe { buffer_indent(retired::current_buf(), retired::cursor_line()) }
+    // SAFETY: caller upholds that `curbuf` and its cursor line are initialized.
+    unsafe { buffer_indent(retired::curbuf(), retired::get_cursor_line_ptr()) }
 }
 
 pub(crate) unsafe fn get_indent_lnum(line: i32) -> i32 {
-    unsafe { buffer_indent(retired::current_buf(), retired::option_line(line)) }
+    // SAFETY: caller upholds that `curbuf` is valid and `line` is within buffer bounds.
+    unsafe { buffer_indent(retired::curbuf(), retired::ml_get_unwind(line)) }
 }
 
 pub(crate) unsafe fn get_indent_buf(b: *mut c_void, line: i32) -> i32 {
-    unsafe { buffer_indent(b, retired::option_buf_line(b, line)) }
+    // SAFETY: caller upholds that `b` is a valid buffer pointer and `line` is within bounds.
+    unsafe { buffer_indent(b, retired::ml_get_buf_unwind(b, line)) }
 }
 
 /// Whether a '#' line start keeps preprocessor lines at the left margin.
 pub(crate) unsafe fn preprocs_left() -> bool {
     unsafe {
-        let b = retired::current_buf();
+        let b = retired::curbuf();
         let si = reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
             .read(reovim_state::typed_refs::buf::SMARTINDENT)
             != 0;
@@ -106,7 +108,7 @@ pub(crate) unsafe fn preprocs_left() -> bool {
             != 0;
         (si && !cin)
             || (cin
-                && retired::option_in_cinkeys(i32::from(b'#'), i32::from(b' '), true)
+                && retired::in_cinkeys(i32::from(b'#'), i32::from(b' '), true)
                 && reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
                     .read(reovim_state::typed_refs::buf::IND_HASH_COMMENT)
                     == 0)
@@ -115,7 +117,7 @@ pub(crate) unsafe fn preprocs_left() -> bool {
 
 pub(crate) unsafe fn may_do_si() -> bool {
     unsafe {
-        let b = retired::current_buf();
+        let b = retired::curbuf();
         reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
             .read(reovim_state::typed_refs::buf::SMARTINDENT)
             != 0
@@ -132,7 +134,7 @@ pub(crate) unsafe fn may_do_si() -> bool {
 
 pub(crate) unsafe fn emsg_text_too_long() {
     unsafe {
-        retired::option_too_long();
+        retired::native_option_too_long();
         // When not inside a try/catch set got_int to break out of any loop.
         retired::set_got_int_if_not_try();
     }
@@ -140,7 +142,7 @@ pub(crate) unsafe fn emsg_text_too_long() {
 
 pub(crate) unsafe fn use_indentexpr_for_lisp() -> bool {
     unsafe {
-        let b = retired::current_buf();
+        let b = retired::curbuf();
         reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
             .read(reovim_state::typed_refs::buf::LISP)
             != 0

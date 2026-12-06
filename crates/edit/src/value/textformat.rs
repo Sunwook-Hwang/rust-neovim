@@ -146,7 +146,7 @@ unsafe fn internal_format(
                         != 0
                 {
                     // Check for a line comment after code.
-                    let comment_start = retired::reovim_textformat_linecomment(line);
+                    let comment_start = retired::check_linecomment(line);
                     if comment_start != MAXCOL {
                         leader_len = retired::get_leader_len(
                             line.add(comment_start as usize),
@@ -208,7 +208,7 @@ unsafe fn internal_format(
                     // find start of sequence of blanks
                     let mut wcc = 0; // counter for whitespace chars
                     while (*cursor()).col > 0 && whitechar(cc) {
-                        retired::reovim_textformat_dec();
+                        retired::dec_cursor();
                         cc = retired::gchar_cursor();
 
                         // Increment count of how many whitespace chars in this
@@ -242,7 +242,7 @@ unsafe fn internal_format(
                             break;
                         }
                         col = (*cursor()).col;
-                        retired::reovim_textformat_dec();
+                        retired::dec_cursor();
                         cc = retired::gchar_cursor();
 
                         if whitechar(cc) {
@@ -251,7 +251,7 @@ unsafe fn internal_format(
                         (*cursor()).col = col;
                     }
 
-                    retired::reovim_textformat_inc();
+                    retired::inc_cursor();
 
                     end_foundcol = end_col + 1;
                     foundcol = (*cursor()).col;
@@ -269,7 +269,7 @@ unsafe fn internal_format(
                             break;
                         }
                         col = (*cursor()).col;
-                        retired::reovim_textformat_inc();
+                        retired::inc_cursor();
                         ncc = retired::gchar_cursor();
                         allow_break = retired::utf_allow_break(cc, ncc);
 
@@ -291,7 +291,7 @@ unsafe fn internal_format(
                     ncc = cc;
                     col = (*cursor()).col;
 
-                    retired::reovim_textformat_dec();
+                    retired::dec_cursor();
                     cc = retired::gchar_cursor();
 
                     if whitechar(cc) {
@@ -332,7 +332,7 @@ unsafe fn internal_format(
                             // it's safe to inc_cursor.
                             col = (*cursor()).col;
 
-                            retired::reovim_textformat_inc();
+                            retired::inc_cursor();
                             cc = ncc;
                             ncc = retired::gchar_cursor();
                             // handle insert
@@ -353,7 +353,7 @@ unsafe fn internal_format(
                 if (*cursor()).col == 0 {
                     break;
                 }
-                retired::reovim_textformat_dec();
+                retired::dec_cursor();
             }
 
             if foundcol == 0 {
@@ -382,7 +382,7 @@ unsafe fn internal_format(
                 if !(whitechar(cc) && (!fo_white_par || (*cursor()).col < startcol)) {
                     break;
                 }
-                retired::reovim_textformat_inc();
+                retired::inc_cursor();
             }
             startcol -= (*cursor()).col;
             startcol = startcol.max(0);
@@ -524,7 +524,7 @@ unsafe fn fmt_check_par(
 ) -> i32 {
     unsafe {
         let mut flags: *mut u8 = ptr::null_mut();
-        let line = retired::reovim_textformat_line(lnum);
+        let line = retired::ml_get(lnum);
         if do_comments {
             *leader_len = retired::get_leader_len(line, leader_flags, false, true);
         } else {
@@ -554,11 +554,11 @@ unsafe fn fmt_check_par(
 /// Whether line "lnum" ends in a white character.
 unsafe fn ends_in_white(lnum: i32) -> bool {
     unsafe {
-        let s = retired::reovim_textformat_line(lnum);
+        let s = retired::ml_get(lnum);
         if *s == 0 {
             return false;
         }
-        let l = retired::reovim_textformat_line_len(lnum) - 1;
+        let l = retired::ml_get_len(lnum) - 1;
         white(i32::from(*s.offset(l as isize)))
     }
 }
@@ -593,7 +593,7 @@ unsafe fn same_leader(
                     return false;
                 }
                 if *p == COM_START {
-                    let line_len = retired::reovim_textformat_line_len(lnum);
+                    let line_len = retired::ml_get_len(lnum);
                     if line_len <= leader1_len {
                         return false;
                     }
@@ -615,15 +615,12 @@ unsafe fn same_leader(
 
         // Get current line and next line, compare the leaders.
         // The first line has to be saved, only one line can be locked at a time.
-        let line1 = retired::xstrnsave(
-            retired::reovim_textformat_line(lnum),
-            retired::reovim_textformat_line_len(lnum) as usize,
-        );
+        let line1 = retired::xstrnsave(retired::ml_get(lnum), retired::ml_get_len(lnum) as usize);
         let mut idx1: usize = 0;
         while white(i32::from(*line1.add(idx1))) {
             idx1 += 1;
         }
-        let line2 = retired::reovim_textformat_line(lnum + 1);
+        let line2 = retired::ml_get(lnum + 1);
         let mut idx2: i32 = 0;
         while idx2 < leader2_len {
             if !white(i32::from(*line2.add(idx2 as usize))) {
@@ -657,7 +654,7 @@ unsafe fn paragraph_start(lnum: i32) -> bool {
         if lnum <= 1 {
             return true; // start of the file
         }
-        let p = retired::reovim_textformat_line(lnum - 1);
+        let p = retired::ml_get(lnum - 1);
         if *p == 0 {
             return true; // after empty line
         }
@@ -725,10 +722,10 @@ unsafe fn auto_format(trailblank: bool, prev_line: bool) {
         // next they are not joined back together.
         let wasatend = pos.col == retired::get_cursor_line_len();
         if *old != 0 && !trailblank && wasatend {
-            retired::reovim_textformat_dec();
+            retired::dec_cursor();
             let mut cc = retired::gchar_cursor();
             if !whitechar(cc) && (*cursor()).col > 0 && has(b'1') {
-                retired::reovim_textformat_dec();
+                retired::dec_cursor();
             }
             cc = retired::gchar_cursor();
             if whitechar(cc) {
@@ -835,9 +832,9 @@ unsafe fn check_auto_format(end_insert: bool) {
         } else {
             let mut c = i32::from(b' ');
             if !end_insert {
-                retired::reovim_textformat_inc();
+                retired::inc_cursor();
                 c = retired::gchar_cursor();
-                retired::reovim_textformat_dec();
+                retired::dec_cursor();
             }
             if c != 0 {
                 // The space is no longer at the end of the line, delete it.
@@ -910,7 +907,7 @@ unsafe fn op_format(oap: *mut c_void, keep_cursor: bool) {
         // can put it back there.
         *cursor() = load(oap, retired::OA_CURSOR_START);
 
-        if retired::reovim_textformat_save(
+        if retired::u_save(
             load::<Position>(oap, retired::OA_START).line - 1,
             load::<Position>(oap, retired::OA_END).line + 1,
         ) == FAIL
@@ -1169,9 +1166,7 @@ unsafe fn format_lines(line_count: i32, avoid_fex: bool) {
                     && prev_is_end_par
                     && (*cursor()).line < lines()
                 {
-                    if do_second_indent
-                        && *retired::reovim_textformat_line((*cursor()).line + 1) != 0
-                    {
+                    if do_second_indent && *retired::ml_get((*cursor()).line + 1) != 0 {
                         if leader_len == 0 && next_leader_len == 0 {
                             // no comment found
                             second_indent = retired::get_indent_lnum((*cursor()).line + 1);
@@ -1205,8 +1200,7 @@ unsafe fn format_lines(line_count: i32, avoid_fex: bool) {
                         || !(*next_leader_flags == b':'
                             && *next_leader_flags.add(1) == b'/'
                             && *next_leader_flags.add(2) == b'/')
-                        || retired::reovim_textformat_linecomment(retired::get_cursor_line_ptr())
-                            == MAXCOL
+                        || retired::check_linecomment(retired::get_cursor_line_ptr()) == MAXCOL
                     {
                         is_end_par = true;
                     }
@@ -1251,7 +1245,7 @@ unsafe fn format_lines(line_count: i32, avoid_fex: bool) {
                     (*retired::State()) = MODE_NORMAL; // don't go past end-of-line
                     retired::reovim_textformat_coladvance(MAXCOL);
                     while (*cursor()).col != 0 && space(retired::gchar_cursor()) {
-                        retired::reovim_textformat_dec();
+                        retired::dec_cursor();
                     }
 
                     // do the formatting, without 'showmode'

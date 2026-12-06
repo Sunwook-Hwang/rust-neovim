@@ -207,16 +207,6 @@ pub(super) unsafe extern "C-unwind" fn reovim_textformat_coladvance(col: i32) {
         coladvance(*curwin(), col);
     }
 }
-pub(super) unsafe extern "C-unwind" fn reovim_textformat_dec() {
-    unsafe {
-        dec_cursor();
-    }
-}
-pub(super) unsafe extern "C-unwind" fn reovim_textformat_inc() {
-    unsafe {
-        inc_cursor();
-    }
-}
 pub(super) unsafe extern "C-unwind" fn reovim_textformat_next_composing() -> bool {
     unsafe { utf_iscomposing_first(utf_ptr2char(get_cursor_pos_ptr().add(1))) }
 }
@@ -249,17 +239,8 @@ pub(super) unsafe extern "C-unwind" fn reovim_textformat_redraw_valid() {
 pub(super) unsafe extern "C-unwind" fn reovim_textformat_redraw_inverted() {
     unsafe { redraw_curbuf_later(UPD_INVERTED) }
 }
-pub(super) unsafe extern "C-unwind" fn reovim_textformat_line(lnum: i32) -> *mut u8 {
-    unsafe { ml_get(lnum) }
-}
-pub(super) unsafe extern "C-unwind" fn reovim_textformat_line_len(lnum: i32) -> i32 {
-    unsafe { ml_get_len(lnum) }
-}
 pub(super) unsafe extern "C-unwind" fn reovim_textformat_start_ps(lnum: i32) -> bool {
     unsafe { startPS(lnum, 0, false) }
-}
-pub(super) unsafe extern "C-unwind" fn reovim_textformat_save(top: i32, bot: i32) -> i32 {
-    unsafe { u_save(top, bot) }
 }
 pub(super) unsafe extern "C-unwind" fn reovim_textformat_insertchar(
     flags: i32,
@@ -319,9 +300,6 @@ pub(super) unsafe extern "C-unwind" fn reovim_textformat_col_adjust(lnum: i32, a
 }
 pub(super) unsafe extern "C-unwind" fn reovim_textformat_whitecols() -> i32 {
     unsafe { getwhitecols_curline() as i32 }
-}
-pub(super) unsafe fn reovim_textformat_linecomment(line: *const u8) -> i32 {
-    unsafe { check_linecomment(line.cast_mut()) }
 }
 pub(super) unsafe extern "C-unwind" fn reovim_textformat_join() -> i32 {
     unsafe { do_join(2, true, false, false, false) }
