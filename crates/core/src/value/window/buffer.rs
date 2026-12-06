@@ -1322,7 +1322,43 @@ unsafe fn chk_modeline(line_number: i32, flags: i32) -> i32 {
     }
 }
 export!(reovim_chk_modeline,chk_modeline,(line_number:i32,flags:i32)->i32);
-unsafe fn col_print(buffer: *mut u8,
+fn col_print_slice(dst: &mut [u8], col: i32, virtual_col: i32) -> usize {
+    if dst.is_empty() {
+        return 0;
+    }
+    let first = WindowDecimal::new(i64::from(col));
+    let second = WindowDecimal::new(i64::from(virtual_col));
+    let columns_differ = col != virtual_col;
+    let max_len = dst.len() - 1;
+    let mut length = 0usize;
+    for &byte in first
+        .digits()
+        .iter()
+        .chain(if columns_differ {
+            b"-".as_slice()
+        } else {
+            b"".as_slice()
+        })
+        .chain(if columns_differ {
+            second.digits()
+        } else {
+            b"".as_slice()
+        })
+    {
+        if length == max_len {
+            break;
+        }
+        dst[length] = byte;
+        length += 1;
+    }
+    dst[length] = 0;
+    length
+}
+
+/// # Safety
+/// Caller supplies a writable `buffer` of at least `capacity` bytes.
+pub unsafe extern "C" fn reovim_col_print(
+    buffer: *mut u8,
     capacity: usize,
     col: i32,
     virtual_col: i32,
@@ -1330,37 +1366,40 @@ unsafe fn col_print(buffer: *mut u8,
     if capacity == 0 {
         return 0;
     }
-    let first = WindowDecimal::new(i64::from(col));
-    let second = WindowDecimal::new(i64::from(virtual_col));
-    let mut length = 0;
-    let columns_differ = col != virtual_col;
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        for &byte in first
-            .digits()
-            .iter()
-            .chain(if columns_differ {
-                b"-".as_slice()
-            } else {
-                b"".as_slice()
-            })
-            .chain(if columns_differ {
-                second.digits()
-            } else {
-                b"".as_slice()
-            })
-        {
-            if length == capacity - 1 {
-                break;
-            }
-            *buffer.add(length) = byte;
-            length += 1;
-        }
-        *buffer.add(length) = 0;
-    }
-    length as i32
+    // SAFETY: Caller supplies a writable `buffer` of at least `capacity` bytes.
+    let dst = unsafe { core::slice::from_raw_parts_mut(buffer, capacity) };
+    col_print_slice(dst, col, virtual_col) as i32
 }
-export!(reovim_col_print,col_print,(buffer:*mut u8,capacity:usize,col:i32,virtual_col:i32)->i32);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RelativePosition {
+    All,
+    Bottom,
+    Top,
+    Percent(i32),
+}
+
+impl RelativePosition {
+    fn from_counts(above: i32, below: i32, pct: impl FnOnce(i64, i64) -> i32) -> Self {
+        if below <= 0 {
+            if above != 0 { Self::Bottom } else { Self::All }
+        } else if above <= 0 {
+            Self::Top
+        } else {
+            Self::Percent(pct(i64::from(above), i64::from(above.wrapping_add(below))))
+        }
+    }
+
+    fn to_kind_and_percent(self) -> (i32, i32) {
+        match self {
+            Self::All => (0, 0),
+            Self::Bottom => (1, 0),
+            Self::Top => (2, 0),
+            Self::Percent(pct) => (3, pct),
+        }
+    }
+}
+
 unsafe fn get_rel_pos(window: *mut c_void, buffer: *mut u8, capacity: i32) -> i32 {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
@@ -1378,16 +1417,9 @@ unsafe fn get_rel_pos(window: *mut c_void, buffer: *mut u8, capacity: i32) -> i3
         let below = load::<i32>(load(window, crate::value::window::WIN_BUFFER), crate::value::window::BUF_LINES)
             .wrapping_sub(load(window, crate::value::window::WIN_BOTLINE))
             .wrapping_add(1);
-        let (kind, percentage) = if below <= 0 {
-            (i32::from(above != 0), 0)
-        } else if above <= 0 {
-            (2, 0)
-        } else {
-            (
-                3,
-                calc_percentage(i64::from(above), i64::from(above.wrapping_add(below))),
-            )
-        };
+        let (kind, percentage) =
+            RelativePosition::from_counts(above, below, |a, t| calc_percentage(a, t))
+                .to_kind_and_percent();
         super::host::format_relative_position(buffer, capacity as usize, kind, percentage)
     }
 }
@@ -3288,7 +3320,7 @@ unsafe fn fileinfo(full: i32, short_help: i32, dont_truncate: bool) {
             if !ruler {
                 super::host::validate_virtual_column(*super::host::current_win());
                 let cursor = load::<crate::value::mbyte::Position>(*super::host::current_win(), super::host::win_cursor());
-                length += col_print(output.add(length),
+                length += reovim_col_print(output.add(length),
                     1025 - length,
                     cursor.col + 1,
                     load::<i32>(*super::host::current_win(), crate::value::window::WINDOW_VIRTUAL_COLUMN) + 1,
@@ -4070,5 +4102,33 @@ mod buffer_layout_tests {
         assert!(matches_wininfo_fallback(false, true, false, true));
         assert!(!matches_wininfo_fallback(false, true, false, false));
         assert!(!matches_wininfo_fallback(true, false, true, true));
+    }
+
+    #[test]
+    fn col_print_slice_and_relative_position_handle_boundaries() {
+        use super::{RelativePosition, col_print_slice};
+        let mut buf = [0xffu8; 16];
+        assert_eq!(col_print_slice(&mut buf, 5, 5), 1);
+        assert_eq!(&buf[..2], b"5\0");
+
+        assert_eq!(col_print_slice(&mut buf, 5, 12), 4);
+        assert_eq!(&buf[..5], b"5-12\0");
+
+        let mut tiny = [0xffu8; 3];
+        assert_eq!(col_print_slice(&mut tiny, 10, 20), 2);
+        assert_eq!(&tiny, b"10\0");
+        assert_eq!(col_print_slice(&mut [], 1, 2), 0);
+
+        let pct = |a: i64, t: i64| ((a * 100) / t) as i32;
+        assert_eq!(RelativePosition::from_counts(0, 0, pct), RelativePosition::All);
+        assert_eq!(
+            RelativePosition::from_counts(10, 0, pct),
+            RelativePosition::Bottom
+        );
+        assert_eq!(RelativePosition::from_counts(0, 10, pct), RelativePosition::Top);
+        assert_eq!(
+            RelativePosition::from_counts(1, 1, pct),
+            RelativePosition::Percent(50)
+        );
     }
 }

@@ -2322,6 +2322,28 @@ unsafe fn string_truncate(text: *const u8, force: bool) -> *mut u8 {
         ptr::null_mut()
     }
 }
+/// Computes the leading truncation offset in `buf` when `total_cells > room`,
+/// writes `b'<'` at that offset, and returns the offset.
+fn truncate_prefix_offset(
+    buf: &mut [u8],
+    room: i32,
+    mut size: i32,
+    cells_at: impl Fn(&[u8]) -> i32,
+    cluster_at: impl Fn(&[u8]) -> usize,
+) -> usize {
+    if size <= room || buf.is_empty() {
+        return 0;
+    }
+    let mut n = 0usize;
+    while size >= room && n < buf.len() {
+        size -= cells_at(&buf[n..]);
+        n += cluster_at(&buf[n..]).max(1);
+    }
+    let offset = n.saturating_sub(1).min(buf.len() - 1);
+    buf[offset] = b'<';
+    offset
+}
+
 unsafe fn may_truncate(force: bool, mut text: *mut u8) -> *mut u8 {
     // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
@@ -2331,24 +2353,26 @@ unsafe fn may_truncate(force: bool, mut text: *mut u8) -> *mut u8 {
         let room = (*host::rows() - *host::command_row() - 1) * *host::columns()
             + *host::ruler_column()
             - 1;
+        let len = crate::garray::string_len(text);
         if room > 0
             && (force
                 || (crate::options::reovim_shortmess(retired::TRUNCATE_FLAGS[1])
                     && !*host::exmode()))
-            && crate::garray::string_len(text) as i32 - room > 0
+            && len as i32 - room > 0
         {
-            let mut size = screen_size(text);
+            let size = screen_size(text);
             if size <= room {
                 return text;
             }
-            let mut n = 0;
-            while size >= room {
-                size -= unicode_cells(text.add(n));
-                n += cluster(text.add(n), 0, false) as usize;
-            }
-            n -= 1;
-            text = text.add(n);
-            *text = b'<';
+            let buf = core::slice::from_raw_parts_mut(text, len);
+            let offset = truncate_prefix_offset(
+                buf,
+                room,
+                size,
+                |s| unicode_cells(s.as_ptr()),
+                |s| cluster(s.as_ptr(), 0, false) as usize,
+            );
+            text = text.add(offset);
         }
         text
     }
@@ -5174,5 +5198,20 @@ mod tests {
             *host::bidi().cast_mut() = saved_bidi;
             *host::display_flags().cast_mut() = saved_display_flags;
         }
+    }
+
+    #[test]
+    fn truncate_prefix_offset_marks_leading_angle_bracket() {
+        let mut buf = b"abcdefghij".to_vec();
+        let off = super::truncate_prefix_offset(&mut buf, 5, 10, |_| 1, |_| 1);
+        assert_eq!(off, 5);
+        assert_eq!(&buf[off..], b"<ghij");
+
+        let mut short = b"abc".to_vec();
+        assert_eq!(
+            super::truncate_prefix_offset(&mut short, 5, 3, |_| 1, |_| 1),
+            0
+        );
+        assert_eq!(&short, b"abc");
     }
 }
