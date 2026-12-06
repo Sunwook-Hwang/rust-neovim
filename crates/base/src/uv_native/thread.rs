@@ -315,7 +315,7 @@ pub unsafe fn uv_thread_create_ex(
     let stack_size = if params.is_null() {
         0
     } else {
-        // SAFETY: Caller passes a valid `ThreadOptions` pointer when non-null.
+        // SAFETY: Caller passes a live `ThreadOptions` pointer when non-null.
         requested_stack_size(unsafe { &*params.cast::<ThreadOptions>() })
     };
 
